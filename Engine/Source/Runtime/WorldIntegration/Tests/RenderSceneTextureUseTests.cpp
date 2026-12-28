@@ -119,6 +119,8 @@ TEST(WorldIntegration_TextureUsesMergeSections) {
     REQUIRE(rig.Step());
     REQUIRE(rig.recorded.LiveCount() == 1);
     CHECK(rig.recorded.Live()->uses.Size() == 2);
+    CHECK(rig.recorded.Live()->world == rig.scene->TextureWorld());
+    CHECK(rig.recorded.Live()->place.margin == 0.0f);
     CHECK(rig.recorded.Measures(SharedTexture, 80.0f) && rig.recorded.Measures(OwnTexture, 20.0f));
     CHECK(rig.BoundsMatch<StaticMeshComponent>(rig.component));
     CHECK(rig.resources.Find(MaterialAsset)->unmeasuredUsers == 0 &&
@@ -207,6 +209,54 @@ TEST(WorldIntegration_TextureUsesMaterialScales) {
         REQUIRE(use != nullptr);
         CHECK(use->kind == TextureUseKind::FullMips);
     }
+}
+
+// 머티리얼이 표면을 bounds 밖으로 밀 수 있는 만큼을 자리에 적는다. 섹션마다의 최댓값이고, 변위만
+// 물체의 배율을 따른다. 스트리밍 거리 배율은 표면을 밀지 않으므로 넣지 않는다.
+TEST(WorldIntegration_TextureUsesMarginFollowsMaterials) {
+    StaticUseRig rig;
+    rig.resources.sectionCount = 2;
+    REQUIRE(rig.Open());
+    rig.resources.Ensure(MaterialAsset).worldOffsetReach = 10.0f;
+    rig.resources.Ensure(MaterialAsset).displacementReach = 3.0f;
+    rig.resources.Ensure(OtherMaterial).worldOffsetReach = 4.0f;
+    rig.resources.Ensure(OtherMaterial).displacementReach = 5.0f;
+    REQUIRE(rig.Edit([](StaticMeshComponent& mesh) noexcept {
+        return mesh.SetStreamingDistanceMultiplier(7.0f).IsOk();
+    }));
+    REQUIRE(rig.Reload(MaterialAsset, OtherMaterial) && rig.SetScale(Vec3d(1.0, -2.0, 0.5)));
+    REQUIRE(rig.Step() && rig.Step());
+    REQUIRE(rig.recorded.LiveCount() == 1);
+    const auto margin = [&rig]() noexcept { return rig.recorded.Live()->place.margin; };
+    CHECK(margin() == 10.0f + 5.0f * 2.0f);
+    CHECK(rig.StaysQuiet());
+
+    REQUIRE(rig.SetScale(Vec3d(3.0, 3.0, 3.0)) && rig.Step());
+    CHECK(margin() == 10.0f + 5.0f * 3.0f);
+    CHECK(rig.BoundsMatch<StaticMeshComponent>(rig.component));
+
+    // 머티리얼을 고쳐 저장하면 물체가 그대로여도 자리를 다시 적는다.
+    rig.resources.Ensure(MaterialAsset).worldOffsetReach = 0.0f;
+    rig.resources.listedMaterials[0] = MaterialAsset;
+    rig.recorded.ClearCounts();
+    REQUIRE(rig.Step());
+    CHECK(rig.recorded.moves == 1 && margin() == 4.0f + 5.0f * 3.0f);
+
+    // 적지 못하면 다음 프레임에 다시 적는다.
+    rig.resources.Ensure(OtherMaterial).displacementReach = 0.0f;
+    rig.resources.listedMaterials[0] = OtherMaterial;
+    rig.recorded.failure = ErrorCode::OutOfMemory;
+    REQUIRE(rig.Step());
+    rig.recorded.failure = ErrorCode::None;
+    REQUIRE(rig.Step());
+    CHECK(margin() == 4.0f + 3.0f * 3.0f);
+    CHECK(rig.StaysQuiet());
+
+    // 아주 커도 기록할 수 있는 값이다.
+    rig.resources.Ensure(OtherMaterial).displacementReach = NumericLimits<float>::Max();
+    rig.resources.listedMaterials[0] = OtherMaterial;
+    REQUIRE(rig.Step());
+    CHECK(margin() == NumericLimits<float>::Max());
 }
 
 // 스트리밍 거리 배율을 곱한다. 크기를 정하는 데서 빼 둔 컴포넌트도 쓴다는 것은 적는다: 적지 않으면
@@ -529,7 +579,8 @@ TEST(WorldIntegration_TextureUsesSkinned) {
                rig.BoundsMatch<SkeletalMeshComponent>(follower, 1);
     };
     CHECK(followed());
-    Box<double> before[2] = {rig.recorded.Live(0)->bounds, rig.recorded.Live(1)->bounds};
+    Box<double> before[2] = {rig.recorded.Live(0)->place.bounds,
+                             rig.recorded.Live(1)->place.bounds};
     REQUIRE(edit([](SkeletalMeshComponent& component) noexcept {
         return component.SetBoundsScale(3.0f).IsOk();
     }));
@@ -538,8 +589,8 @@ TEST(WorldIntegration_TextureUsesSkinned) {
     CHECK(followed() && !rig.BoundsMatch<SkeletalMeshComponent>(follower, 0) ==
                             rig.BoundsMatch<SkeletalMeshComponent>(follower, 1));
     for (const Box<double>& bounds : before) {
-        CHECK(rig.recorded.Live(0)->bounds.max != bounds.max &&
-              rig.recorded.Live(1)->bounds.max != bounds.max);
+        CHECK(rig.recorded.Live(0)->place.bounds.max != bounds.max &&
+              rig.recorded.Live(1)->place.bounds.max != bounds.max);
     }
 }
 
@@ -622,6 +673,13 @@ TEST(WorldIntegration_TextureViewpointsCollectWorlds) {
     REQUIRE(rig.secondScene->SetStreamingViews(Span<const render::ViewDesc>(views + 2, 1)));
     REQUIRE(rig.connection->TextureViewpoints().Size() == 3);
     CHECK(rig.connection->TextureViewpoints()[2].sampleWidth == 802.0f);
+    // 관찰 지점과 사용자는 같은 번호로 자기 World를 말한다.
+    const uint32 firstWorld = rig.scene->TextureWorld();
+    const uint32 secondWorld = rig.secondScene->TextureWorld();
+    CHECK(firstWorld != secondWorld);
+    CHECK(rig.connection->TextureViewpoints()[0].world == firstWorld &&
+          rig.connection->TextureViewpoints()[1].world == firstWorld &&
+          rig.connection->TextureViewpoints()[2].world == secondWorld);
 
     // 첫 view만 남기고 둘째만 다시 그린다.
     rig.scene->KeepLodView(views[0].id);

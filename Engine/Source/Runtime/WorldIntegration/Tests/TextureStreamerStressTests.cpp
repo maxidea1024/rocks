@@ -16,6 +16,7 @@ namespace {
 
 constexpr uint32 TextureCount = 12;
 constexpr uint32 UserCount = 40;
+constexpr uint32 WorldCount = 2;
 
 // 무작위 장면이다. 같은 씨앗이면 같은 변경을 같은 Tick에 한다.
 class RandomScene {
@@ -24,6 +25,13 @@ public:
         for (uint32 index = 0; index < TextureCount; ++index) {
             descs_[index] = rig.Describe(AssetOf(index + 1), 7 + random_.NextUInt32Below(4), 3);
         }
+
+        for (uint32 world = 0; world < WorldCount; ++world) {
+            views_[world] = streaming::residency_test::ViewAt(world * 200.0);
+            views_[world].world = world;
+        }
+
+        rig.input.viewpoints = views_;
     }
 
     // 변경 하나를 하고 모형에도 적는다.
@@ -54,8 +62,8 @@ public:
             break;
         case 4:
             if (!users_[user].IsNull()) {
-                bounds_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
-                CHECK(rig_.streamer.MoveUser(users_[user], bounds_[user]));
+                places_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+                CHECK(rig_.streamer.MoveUser(users_[user], places_[user]));
             }
             break;
         case 5:
@@ -89,7 +97,7 @@ public:
         settings.framesPerUpdate = 1;
         REQUIRE(planner.SetSettings(settings));
         usize planned = 0;
-        usize measured = 0;
+        usize planUses = 0;
         uint64 fixedBytes = 0;
         for (uint32 index = 0; index < TextureCount; ++index) {
             const StreamedTextureId id = textures_[index];
@@ -107,37 +115,20 @@ public:
             }
 
             ++planned;
-            streaming::StreamingTextureDesc desc = descs_[index].plan;
-            desc.usesComplete = true;
             usize uses = 0;
-            for (uint32 user = 0; user < UserCount; ++user) {
-                for (uint32 use = 0; use < useCounts_[user]; ++use) {
-                    const TextureUse& each = uses_[user][use];
-                    const bool same = each.texture == descs_[index].asset;
-                    desc.forceResident =
-                        desc.forceResident || (same && each.kind == TextureUseKind::FullMips);
-                    desc.usesComplete =
-                        desc.usesComplete && !(same && each.kind == TextureUseKind::Ignored);
-                }
-            }
-
-            auto texture = planner.AddTexture(desc, resident);
+            auto texture = planner.AddTexture(descs_[index].plan, resident);
             REQUIRE(texture);
             for (uint32 user = 0; user < UserCount; ++user) {
                 for (uint32 use = 0; use < useCounts_[user]; ++use) {
                     const TextureUse& each = uses_[user][use];
-                    if (each.texture == descs_[index].asset &&
-                        each.kind == TextureUseKind::Measured) {
-                        streaming::TextureUseDesc described;
-                        described.texelFactor = each.texelFactor;
-                        described.bounds = bounds_[user];
-                        CHECK(planner.AddUse(texture.Value(), described));
+                    if (each.texture == descs_[index].asset) {
+                        CHECK(planner.AddUse(texture.Value(), PlanUseOf(user, each)));
                         ++uses;
                     }
                 }
             }
 
-            measured += uses;
+            planUses += uses;
             streaming::ResidencyInput input;
             input.viewpoints = rig_.input.viewpoints;
             REQUIRE(planner.Begin(input));
@@ -151,7 +142,7 @@ public:
         CHECK(stats.plannedTextures == planned && stats.pendingChanges == 0);
         CHECK(stats.fixedBytes == fixedBytes);
         CHECK(planned == 0 ||
-              (stats.plan.textureCount == planned && stats.plan.useCount == measured));
+              (stats.plan.textureCount == planned && stats.plan.useCount == planUses));
     }
 
     // 지금까지의 상주 mip 수를 하나의 값으로 섞는다. 두 실행이 같은지 Tick마다 견준다.
@@ -165,6 +156,17 @@ public:
     }
 
 private:
+    streaming::TextureUseDesc PlanUseOf(uint32 user, const TextureUse& use) const noexcept {
+        streaming::TextureUseDesc desc;
+        desc.kind = use.kind == TextureUseKind::FullMips  ? streaming::StreamingUseKind::FullMips
+                    : use.kind == TextureUseKind::Ignored ? streaming::StreamingUseKind::Unsized
+                                                          : streaming::StreamingUseKind::Distance;
+        desc.texelFactor = use.texelFactor;
+        desc.bounds = places_[user].bounds;
+        desc.world = worlds_[user];
+        return desc;
+    }
+
     void Remove(uint32 texture) noexcept {
         rig_.streamer.Remove(textures_[texture]);
         textures_[texture] = {};
@@ -187,8 +189,9 @@ private:
 
         const Span<const TextureUse> uses(next, count);
         if (users_[user].IsNull()) {
-            bounds_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
-            auto added = rig_.streamer.AddUser(bounds_[user], uses);
+            places_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+            worlds_[user] = random_.NextUInt32Below(WorldCount);
+            auto added = rig_.streamer.AddUser(worlds_[user], places_[user], uses);
             REQUIRE(added);
             users_[user] = added.Value();
         } else {
@@ -207,7 +210,10 @@ private:
     StreamedTextureId textures_[TextureCount];
     uint32 resident_[TextureCount] = {};
     TextureUserId users_[UserCount];
-    Box<double> bounds_[UserCount];
+    TextureUserPlace places_[UserCount];
+    uint32 worlds_[UserCount] = {};
+    // World 둘의 관찰 지점이다.
+    streaming::StreamingViewpoint views_[WorldCount];
     TextureUse uses_[UserCount][4];
     uint32 useCounts_[UserCount] = {};
 };
@@ -390,11 +396,11 @@ TEST(TextureStreamer_RecoversFromEveryFailedAllocation) {
             textures[index] = added.Value();
         }
 
-        auto user = rig.streamer.AddUser(StreamerRig::At(1.0), uses);
+        auto user = rig.streamer.AddUser(MainWorld, StreamerRig::At(1.0), uses);
         if (!user) {
             CHECK(user.Error() == ErrorCode::OutOfMemory);
             CHECK(rig.streamer.Stats().users == 0 && rig.streamer.Stats().uses == 0);
-            user = rig.streamer.AddUser(StreamerRig::At(1.0), uses);
+            user = rig.streamer.AddUser(MainWorld, StreamerRig::At(1.0), uses);
         }
 
         REQUIRE(user);

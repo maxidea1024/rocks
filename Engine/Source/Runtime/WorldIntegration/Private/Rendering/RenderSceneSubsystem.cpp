@@ -2133,7 +2133,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 bool RenderSceneSubsystem::WaitsForTextures(uint32 pendingLoads) noexcept {
     // 매 프레임 새 텍스처를 쓰기 시작하는 장면에서도 capture를 찍게 한다(초당 60프레임에서 2초).
     constexpr uint32 MaxFrames = 120;
-    if (connection_ == nullptr || connection_->SettlingTextures() == 0) {
+    if (connection_ == nullptr || connection_->SettlingTextures(TextureWorld()) == 0) {
         textureSettleFrames_ = 0;
         return false;
     }

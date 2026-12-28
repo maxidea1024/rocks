@@ -13,8 +13,7 @@ constexpr int32 RetentionVisible = 1024;
 constexpr int32 RetentionNotHuge = 512;
 constexpr int32 RetentionCheapOrImportant = 256;
 
-int32 RetentionPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn,
-                          uint32 decayFrames) noexcept {
+int32 RetentionPriorityOf(const PlannedTexture& texture, uint32 decayFrames) noexcept {
     const StreamingTextureDesc& desc = texture.desc;
     const TextureResidency& result = texture.result;
     const uint64 bytes = desc.BytesFor(result.idealMips);
@@ -33,7 +32,7 @@ int32 RetentionPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn
     priority += desc.highPriority || (texture.isWanted && bytes <= detail::SmallTextureBytes)
                     ? RetentionCheapOrImportant
                     : 0;
-    priority += visible ? 0 : detail::HiddenPriority(framesSinceDrawn, decayFrames);
+    priority += visible ? 0 : detail::HiddenPriority(texture.unseenFrames, decayFrames);
     return priority;
 }
 
@@ -85,10 +84,8 @@ void ResidencyPlanner::DistributeBudget() noexcept {
             continue;
         }
 
-        const uint64 sinceDrawn =
-            drawnFramesKnown_ ? detail::FramesSince(texture.usedFrame, confirmedFrame_) : 0;
         texture.result.retentionPriority =
-            RetentionPriorityOf(texture, sinceDrawn, cycleSettings_.priorityDecayFrames);
+            RetentionPriorityOf(texture, cycleSettings_.priorityDecayFrames);
         const bool canDrop = !texture.desc.terrain && !texture.desc.hierarchicalLod &&
                              texture.result.budgetedMips > texture.result.minMips;
         if (canDrop) {

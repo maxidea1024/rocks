@@ -182,11 +182,16 @@ enum class IrOp : uint8 {
     // 행) 다. 형·빈도·접기 규칙은 SubsurfaceProfile과 같다.
     ToonProfile = 103,
     // specular profile 행 / 255다(LayeredSurface 12.3절). 규칙은 ToonProfile과 같다.
-    SpecularProfile = 104
+    SpecularProfile = 104,
+    // 원본 텍스처 기준의 mip을 장치 텍스처의 mip으로 바꾼다(TextureStreaming 5.8.1절). 스트리밍은
+    // 텍스처를 큰 mip 없이 올리므로 장치의 mip 0이 원본의 mip 0이 아닐 수 있다. 피연산자 [텍스처,
+    // 논리 크기(TextureSize), mip Float1], 결과 Float1. 즉시값 [0]은 IrResidentMip이다. 접지
+    // 않는다.
+    ResidentTextureMip = 105
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 105;
+inline constexpr uint32 IrOpCount = 106;
 
 // sparse volume texture 속성 수(A·B)다.
 inline constexpr uint32 IrSparseVolumeAttributes = 2;

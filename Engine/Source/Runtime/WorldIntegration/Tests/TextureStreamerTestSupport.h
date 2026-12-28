@@ -19,6 +19,9 @@ namespace rocks::texture_streamer_test {
 
 using streaming::residency_test::Mebibyte;
 
+// StreamerRig의 관찰 지점이 보는 World다.
+inline constexpr uint32 MainWorld = 0;
+
 inline AssetId AssetOf(uint64 number) noexcept {
     return AssetId{Guid{0x7e57000000000000ull, number}};
 }
@@ -114,16 +117,23 @@ struct StreamerRig {
         return Add(desc);
     }
 
-    static Box<double> At(double distance) noexcept {
-        return Box<double>(Vector3<double>(distance, 0.0, 0.0),
-                           Vector3<double>(distance, 0.0, 0.0));
+    // x축 위의 점이다.
+    static TextureUserPlace At(double distance) noexcept {
+        const Vector3<double> point(distance, 0.0, 0.0);
+        return TextureUserPlace{.bounds = Box<double>(point, point)};
     }
 
-    TextureUserId Use(AssetId asset, double distance, float texelFactor) noexcept {
+    TextureUserId Use(AssetId asset, double distance, float texelFactor,
+                      uint32 world = MainWorld) noexcept {
         const TextureUse use{.texture = asset, .texelFactor = texelFactor};
-        auto added = streamer.AddUser(At(distance), Span<const TextureUse>(&use, 1));
+        auto added = streamer.AddUser(world, At(distance), Span<const TextureUse>(&use, 1));
         CHECK(added);
         return added ? added.Value() : TextureUserId{};
+    }
+
+    // 관찰 지점이 direction 쪽만 보게 한다. 부르기 전에는 모든 것이 보인다.
+    void Look(const Vector3<double>& direction) noexcept {
+        view.frustum = streaming::residency_test::LooksToward(direction);
     }
 
     static void EndFrameOnLane(render::RenderLaneContext& context, FrameEnd&) noexcept {

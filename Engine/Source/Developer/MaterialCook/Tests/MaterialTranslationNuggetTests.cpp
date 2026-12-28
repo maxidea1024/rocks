@@ -81,7 +81,7 @@ bool SameConstantPart(const MaterialArtifact& left, const MaterialArtifact& righ
         const MaterialTextureSlot& b = right.textures[index];
         same = same && a.source == b.source && a.kind == b.kind && a.sampler == b.sampler &&
                a.parameter == b.parameter && a.texture == b.texture &&
-               a.logicalSize == b.logicalSize;
+               a.logicalSize == b.logicalSize && a.wholeResident == b.wholeResident;
     }
 
     return same;
@@ -664,6 +664,59 @@ TEST(MaterialCook_TranslationValueOriginsAndArtifact) {
           ErrorCode::InvalidArgument);
 }
 
+// 전체 상주 표시가 왕복한다. 스트리밍하지 않는 종류에 표시가 있으면 손상이다.
+TEST(MaterialCook_TranslationNuggetWholeResident) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    // 종류마다 표시가 있는 것과 없는 것이다. 스트리밍하지 않는 종류에는 표시가 없다.
+    constexpr IrTextureKind Kinds[] = {IrTextureKind::Texture2D, IrTextureKind::Texture2DArray,
+                                       IrTextureKind::Texture3D, IrTextureKind::TextureCube};
+    MaterialTranslationValue value(env.allocator);
+    for (const IrTextureKind kind : Kinds) {
+        for (const bool whole : {false, true}) {
+            if (whole && !StreamsTextureMips(kind)) {
+                continue;
+            }
+
+            IrTexture texture;
+            texture.id = Guid{0x57484f4cull, value.textures.Size() + 1};
+            texture.defaultAsset = texture.id;
+            texture.kind = kind;
+            texture.wholeResident = whole;
+            MaterialTextureSample sample;
+            sample.texture = static_cast<uint32>(value.textures.Size());
+            sample.kind = MaterialTextureSampleKind::Unmeasured;
+            REQUIRE(
+                (value.textures.TryPushBack(texture) && value.textureSamples.TryPushBack(sample)));
+        }
+    }
+
+    Array<NuggetValue> parts(env.allocator);
+    MaterialTranslationValue read(env.allocator);
+    REQUIRE(WriteMaterialTranslationNugget(value, parts));
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    REQUIRE(read.textures.Size() == value.textures.Size());
+    for (usize index = 0; index < read.textures.Size(); ++index) {
+        CHECK(read.textures[index].id == value.textures[index].id);
+        CHECK(read.textures[index].kind == value.textures[index].kind);
+        CHECK(read.textures[index].wholeResident == value.textures[index].wholeResident);
+    }
+
+    // 표시는 텍스처를 올리는 방법이고 셰이더에 들지 않는다: 셰이더 집합 id는 그대로다.
+    auto shared = MaterialShaderSetId(value);
+    read.textures[0].wholeResident = !read.textures[0].wholeResident;
+    auto changed = MaterialShaderSetId(read);
+    REQUIRE((shared && changed));
+    CHECK(shared.Value() == changed.Value());
+
+    // cube에는 표시가 있을 수 없다.
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue&) noexcept {}) ==
+          ErrorCode::None);
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              probe.textures[probe.textures.Size() - 1].wholeResident = true;
+          }) == ErrorCode::CorruptData);
+}
+
 // 텍스처를 읽는 배율(part 6): 그래프에서 구한 값이 왕복하고, 범위를 벗어난 항목은 손상이다.
 TEST(MaterialCook_TranslationNuggetTextureSamples) {
     TranslatorEnv env;
@@ -809,6 +862,7 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     texture.id = TextureParameterId;
     texture.kind = IrTextureKind::Texture2D;
     texture.sampler = IrTextureSampler::SharedWrap;
+    texture.wholeResident = true;
     REQUIRE(value.textures.TryPushBack(texture));
     IrParameter wide;
     wide.id = Guid{0x44424c45ull, 1};
@@ -876,6 +930,7 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     CHECK(slot.parameter == MaterialParameterIndex);
     CHECK(slot.texture == MaterialTextureIndex);
     CHECK(slot.logicalSize);
+    CHECK(slot.wholeResident);
     // 배율은 그대로 옮긴다. 인수의 파라미터는 artifact 번호다(머티리얼 표의 번호가 아니다).
     REQUIRE((artifact.textureSamples.Size() == 1 && artifact.textureSampleFactors.Size() == 1));
     CHECK(artifact.textureSamples[0].slopes[3] == 3.0f);

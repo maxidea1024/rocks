@@ -24,19 +24,10 @@ constexpr bool WinsTie(uint64 leftBreaker, uint32 leftIndex, uint64 rightBreaker
     return leftBreaker != rightBreaker ? leftBreaker > rightBreaker : leftIndex > rightIndex;
 }
 
-// frame에서 now까지 지난 프레임 수다. 그린 적이 없으면 최댓값이고, frame이 now보다 뒤면 0이다.
-constexpr uint64 FramesSince(uint64 frame, uint64 now) noexcept {
-    if (frame == NeverDrawnFrame) {
-        return NumericLimits<uint64>::Max();
-    }
-
-    return now > frame ? now - frame : 0;
-}
-
-// 숨은 텍스처의 우선순위다. 최근에 그렸을수록 크다.
-constexpr int32 HiddenPriority(uint64 framesSinceDrawn, uint32 decayFrames) noexcept {
-    const uint64 decay = framesSinceDrawn / decayFrames;
-    return decay >= static_cast<uint64>(HiddenPriorityRange - 1)
+// 숨은 텍스처의 우선순위다. 최근에 보였을수록 크다. 보인 적이 없으면 1이다.
+constexpr int32 HiddenPriority(uint32 unseenFrames, uint32 decayFrames) noexcept {
+    const uint32 decay = unseenFrames / decayFrames;
+    return unseenFrames == NeverSeenFrames || decay >= static_cast<uint32>(HiddenPriorityRange - 1)
                ? 1
                : HiddenPriorityRange - static_cast<int32>(decay);
 }
@@ -45,9 +36,9 @@ constexpr int32 HiddenPriority(uint64 framesSinceDrawn, uint32 decayFrames) noex
 // 구하므로 호스트마다 값이 같다. 예: 1 → 1, 512 → 10, 513 → 11.
 uint32 MipsForSize(double size, uint32 minimum, uint32 maximum) noexcept;
 
-// 관찰 지점들이 기록 하나에 요구하는 크기의 최댓값을 demand에 적는다. visible이면 보이는 크기도
-// 적는다.
-void MeasureUse(const TextureUseDesc& desc, Span<const PlannedViewpoint> viewpoints, bool visible,
-                UseDemand& demand) noexcept;
+// 기록 하나를 그 World의 관찰 지점들과 견줘 demand에 적는다. 화면을 벗어난 지 visibleFrames 안이면
+// 아직 보이는 것이고, 앞 계산에서 elapsedFrames만큼 지났다. 관찰 지점이 없으면 demand가 그대로다.
+void MeasureUse(const TextureUseDesc& desc, Span<const PlannedViewpoint> viewpoints,
+                uint32 elapsedFrames, uint32 visibleFrames, UseDemand& demand) noexcept;
 
 } // namespace rocks::streaming::detail

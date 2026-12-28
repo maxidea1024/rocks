@@ -37,6 +37,9 @@ struct CustomCodeScan {
     // 주석·문자열 밖 clip 호출(식별자 clip 뒤 공백·주석을 지나 '(')·식별자 discard가 있는가.
     bool clipCall = false;
     bool discardWord = false;
+    // 생성 원문의 텍스처 이름(MaterialTexture<번호>…) 가운데 처음 쓴 것이다(없으면 빈 값). 번호는
+    // 번역이 매기므로 코드가 기댈 수 없다.
+    StringView generatedTexture;
 };
 
 // index번 금지 단어다(범위 밖이면 빈 값).
@@ -44,6 +47,9 @@ StringView CustomForbiddenWord(usize index) noexcept;
 
 // text를 검사해 scan을 채운다(scan은 기본값이어야 한다).
 void ScanCustomCode(StringView text, CustomCodeScan& scan) noexcept;
+
+// HLSL 식별자의 첫 글자 뒤에 올 수 있는 문자인가([A-Za-z0-9_]).
+bool IsCustomIdentifierPart(char character) noexcept;
 
 // HLSL 식별자인가([A-Za-z_][A-Za-z0-9_]*).
 bool IsCustomIdentifier(StringView text) noexcept;

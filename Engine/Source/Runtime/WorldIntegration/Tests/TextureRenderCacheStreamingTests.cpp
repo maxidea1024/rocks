@@ -357,7 +357,18 @@ TEST(WorldIntegration_TextureCacheReportsRecovery) {
     cache.Streamer().SetEnabled(false);
     REQUIRE(rig.SettleStreaming());
     CHECK(!cache.HasReadyNext());
+
+    // 되살아난 뒤에는 실패를 잊는다. 줄었다가 다시 다 올라와도 알리지 않는다.
+    REQUIRE(cache.Acquire(FixedId(TextureA), Streamed));
     REQUIRE(cache.Release(FixedId(TextureA), Full));
+    REQUIRE(cache.Streamer().SetSettings(TinyPool()));
+    cache.Streamer().SetEnabled(true);
+    REQUIRE(rig.SettleStreaming());
+    CHECK(StateOf(rig, Full) != TextureRenderState::Ready);
+    cache.Streamer().SetEnabled(false);
+    REQUIRE(rig.SettleStreaming());
+    CHECK(StateOf(rig, Full) == TextureRenderState::Ready && !cache.HasReadyNext());
+    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
 }
 
 // 새 판의 바이트는 장치에 만든 때부터 세고, 바꾼 옛 판은 놓기를 기다리지 않고 뺀다.
@@ -923,9 +934,7 @@ TEST(WorldIntegration_TextureCacheNextVersionFollowsStreamedOptionalMips) {
     settings.poolBytes = uint64{64} << 20;
     REQUIRE(rig.cache->Streamer().SetSettings(settings));
     const TextureUse use{.texture = FixedId(TextureA), .kind = TextureUseKind::FullMips};
-    REQUIRE(rig.cache->Streamer().AddUser(
-        Box<double>(Vector3<double>(0.0, 0.0, 0.0), Vector3<double>(0.0, 0.0, 0.0)),
-        Span<const TextureUse>(&use, 1)));
+    REQUIRE(rig.cache->Streamer().AddUser(0, TextureUserPlace{}, Span<const TextureUse>(&use, 1)));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(IsReadyWith(rig, Streamed, 0));
     const render::RenderHandle old = rig.InfoOf(TextureA, Streamed).handle;

@@ -24,17 +24,18 @@ struct TextureUseHandle {
                                      const TextureUseHandle&) noexcept = default;
 };
 
-// "한 번도 그리지 않음"을 뜻하는 프레임 번호다. 실제 프레임 번호는 1부터 쓴다.
-inline constexpr uint64 NeverDrawnFrame = 0;
-
 // 사용 기록이 필요한 크기를 정하는 방식이다.
 enum class StreamingUseKind : uint8 {
     // 크기 = texelFactor × 화면 크기 ÷ bounds까지의 거리다. 보통의 메시가 쓴다.
     Distance,
     // 거리와 상관없이 texelFactor가 곧 필요한 크기(texel)다. 지형 heightmap이 쓴다.
     FixedSize,
-    // 관찰 지점이 하나라도 있으면 모든 mip이 필요하다.
+    // 모든 mip이 필요하다. 밀도나 표본 배율을 모르는 메시가 쓴다. 화면에 보이는지는 올리고 깎는
+    // 순서만 정한다.
     FullMips,
+    // 크기를 정하지 않는다. 같은 텍스처의 다른 종류 기록이 있으면 그것만으로 정한다. 없으면 화면에
+    // 보이는 동안 모든 mip이 필요하고, 보인 적이 있으면 그 뒤로 숨은 것으로 친다.
+    Unsized,
 };
 
 // 텍스처가 장면에서 쓰이는 한 곳이다.
@@ -46,8 +47,13 @@ struct TextureUseDesc {
     // Distance는 UV 밀도 × 객체 scale ÷ 머티리얼 표본 배율이고, FixedSize는 texel 크기다. 0 이상의
     // 유한 값이어야 한다.
     float texelFactor = 0.0f;
-    // 물체의 world bounds(cm)다. Distance만 쓴다. 다른 종류에서는 읽지도 확인하지도 않는다.
+    // 물체의 world bounds(cm)다. FixedSize에서는 읽지도 확인하지도 않는다.
     Box<double> bounds;
+    // bounds 밖으로 더 그려질 수 있는 길이(cm)다. 머티리얼이 정점을 밀거나 변위하면 그 최댓값을
+    // 넣는다. 화면에 보이는지를 볼 때만 쓰고 거리에는 쓰지 않는다. 0 이상의 유한 값이어야 한다.
+    float boundsMargin = 0.0f;
+    // 물체가 있는 World의 번호다. 같은 번호의 관찰 지점하고만 견준다. World가 하나면 0으로 둔다.
+    uint32 world = 0;
 };
 
 // 화면을 보는 한 지점이다. view마다 하나씩 넣는다.
@@ -60,6 +66,11 @@ struct StreamingViewpoint {
     // 0보다 크면 물체까지의 거리(cm) 대신 쓴다. 어디서나 크기가 같은 직교 view가 화면 폭이 덮는
     // 길이의 절반을 넣는다. 0이면 position에서 bounds까지의 거리를 잰다.
     float fixedDistance = 0.0f;
+    // 이 지점이 보는 World의 번호다(TextureUseDesc::world).
+    uint32 world = 0;
+    // 화면에 보이는 영역이다. 평면의 normal은 안쪽을 향하고, 좌표는 position에서 본 상대
+    // 좌표다. 평면이 없으면(기본값) 모든 것이 보인다. 크기가 아니라 보이는지만 정한다.
+    ConvexVolume<double> frustum{};
 };
 
 // 상주 계획의 설정이다. 기본값은 UE 5.8과 같다. 창은 모두 프레임 수이며 기본은 초당 60프레임으로
@@ -84,13 +95,8 @@ struct ResidencySettings {
     // 표본 해상도의 상한이다. 0이면 상한이 없다.
     float maxEffectiveScreenSize = 0.0f;
 
-    // 마지막으로 그린 지 이 프레임 수 안이면 "보임"이다(0.5초).
+    // 화면을 벗어난 지 이 프레임 수 안이면 아직 "보임"이다(0.5초).
     uint32 visibleFrames = 30;
-    // 요구 크기를 모르는 텍스처(적지 않은 쓰임이 있을 수 있거나 관찰 지점이 없다)의 두 창이다(5초와
-    // 90초). 짧은 창 안에 그렸으면 보이는 것으로, 긴 창 안이면 숨은 것으로 보고 최대 크기를
-    // 요구한다. 짧은 창이 긴 창보다 길 수 없다.
-    uint32 unknownVisibleFrames = 300;
-    uint32 unknownKeepFrames = 5400;
     // 숨은 텍스처의 우선순위가 1씩 떨어지는 간격이다(1초). 1 이상이다.
     uint32 priorityDecayFrames = 60;
 
@@ -102,11 +108,9 @@ struct ResidencySettings {
 // 있으면 된다.
 struct ResidencyInput {
     Span<const StreamingViewpoint> viewpoints;
-    // 화면에 그린 결과가 확정된 마지막 프레임 번호다. 지금까지 알린 그린 신호의 프레임보다 작을 수
-    // 없다.
-    uint64 confirmedFrame = 0;
-    // 렌더러가 그린 신호를 보내는지다. 거짓이면 모두 보이는 것으로 본다.
-    bool drawnFramesKnown = false;
+    // 앞의 Begin 뒤로 지난 프레임 수다. 화면을 벗어난 물체가 이만큼 오래된 것이 된다. 계산을 쉰
+    // 동안은 넣지 않아도 된다: 그러면 방금까지 보던 것이 오래 쉰 뒤에도 보이는 것으로 남는다.
+    uint32 elapsedFrames = 0;
     // 비스트리밍 텍스처가 쓰는 바이트다. 풀에서 먼저 뺀다.
     uint64 nonStreamingBytes = 0;
 };
@@ -170,9 +174,9 @@ struct TextureResidency {
     int32 loadPriority = 0;
     // 요구가 최대 해상도를 크게 넘어서, 다 올려도 흐릿하게 보인다.
     bool looksLowResolution = false;
-    // 요구 크기를 알 수 없어서(적지 않은 쓰임이 있을 수 있거나 관찰 지점이 없다) 그린 신호만으로
-    // 정했다.
-    bool unknownUse = false;
+    // 필요한 크기를 아직 모르는 기록이 있어(그 World에 관찰 지점이 있은 적이 없거나 계산 도중에
+    // 더했다) 지금 있는 mip을 지켰다.
+    bool sizeUnknown = false;
 
     constexpr uint32 DroppedMips() const noexcept {
         return idealMips > budgetedMips ? idealMips - budgetedMips : 0;
@@ -196,6 +200,9 @@ struct ResidencyStats {
     usize deferredTransfers = 0;
     // 내려야 하지만 앞서 내림이 실패해 요청하지 않은 텍스처의 수다.
     usize failedStreamOuts = 0;
+    // 지금은 화면 밖이지만 아직 보이는 것으로 치는 기록의 수다. 0이 아니면 프레임이 지나는 것만으로
+    // 결과가 바뀐다.
+    usize expiringUses = 0;
 };
 
 } // namespace rocks::streaming

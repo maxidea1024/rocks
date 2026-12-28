@@ -28,7 +28,6 @@ TEST(TextureStreaming_StaleHandlesAreRejected) {
     CHECK(FailsWith(planner.RemoveTexture(texture), ErrorCode::StaleHandle));
     CHECK(FailsWith(planner.UpdateTexture(texture, SquareTexture(5)), ErrorCode::StaleHandle));
     CHECK(FailsWith(planner.SetResidency(texture, 1, 1), ErrorCode::StaleHandle));
-    CHECK(FailsWith(planner.ReportTextureDrawn(texture, 1), ErrorCode::StaleHandle));
     CHECK(FailsWith(planner.ReportFailure(texture, 1), ErrorCode::StaleHandle));
     CHECK(FailsWith(planner.ClearFailures(texture), ErrorCode::StaleHandle));
     CHECK(FailsWith(planner.AddUse(texture, UseAt(1.0, 8.0f)), ErrorCode::StaleHandle));
@@ -42,7 +41,6 @@ TEST(TextureStreaming_StaleHandlesAreRejected) {
     REQUIRE(planner.RemoveUse(use));
     CHECK(FailsWith(planner.RemoveUse(use), ErrorCode::StaleHandle));
     CHECK(FailsWith(planner.UpdateUse(use, UseAt(1.0, 8.0f)), ErrorCode::StaleHandle));
-    CHECK(FailsWith(planner.ReportUseDrawn(use, 1), ErrorCode::StaleHandle));
     CHECK(fixture.Ideal(replacement) == 2);
     REQUIRE(planner.RemoveUse(fixed));
 }
@@ -71,6 +69,18 @@ TEST(TextureStreaming_InvalidInputsAreRejected) {
     use = UseAt(1.0, 1.0f);
     use.bounds = Box<double>::Empty();
     CHECK(FailsWith(planner.AddUse(texture, use), ErrorCode::InvalidArgument));
+    for (const StreamingUseKind kind : {StreamingUseKind::FullMips, StreamingUseKind::Unsized}) {
+        use.kind = kind;
+        CHECK(FailsWith(planner.AddUse(texture, use), ErrorCode::InvalidArgument));
+    }
+
+    use = UseAt(1.0, 1.0f);
+    use.boundsMargin = -1.0f;
+    CHECK(FailsWith(planner.AddUse(texture, use), ErrorCode::InvalidArgument));
+    use.boundsMargin = NumericLimits<float>::Max() * 2.0f;
+    CHECK(FailsWith(planner.AddUse(texture, use), ErrorCode::InvalidArgument));
+    // 고정 크기는 자리를 읽지 않는다.
+    use.bounds = Box<double>::Empty();
     use.kind = StreamingUseKind::FixedSize;
     const auto fixed = fixture.Use(texture, use);
     use.kind = static_cast<StreamingUseKind>(17);
@@ -84,6 +94,14 @@ TEST(TextureStreaming_InvalidInputsAreRejected) {
     CHECK(rejectsView(ViewAt(0.0, 0.0f)));
     CHECK(rejectsView(ViewAt(0.0, 1.0f, 0.0f)));
     CHECK(rejectsView(ViewAt(NumericLimits<double>::Max() * 2.0)));
+    StreamingViewpoint bent = ViewAt(0.0);
+    bent.frustum = LooksToward(Vector3<double>(2.0, 0.0, 0.0));
+    CHECK(rejectsView(bent));
+    bent.frustum = LooksToward(Front, NumericLimits<double>::Max() * 2.0);
+    CHECK(rejectsView(bent));
+    bent.frustum = LooksToward(Front);
+    bent.frustum.planeCount = ConvexVolumeMaxPlanes + 1;
+    CHECK(rejectsView(bent));
 
     const auto rejectsSettings = [&planner](auto&& change) noexcept {
         ResidencySettings settings;
@@ -97,7 +115,6 @@ TEST(TextureStreaming_InvalidInputsAreRejected) {
     CHECK(rejectsSettings([](ResidencySettings& settings) { settings.maxHiddenBoost = 0.0f; }));
     CHECK(rejectsSettings(
         [](ResidencySettings& settings) { settings.maxEffectiveScreenSize = -1.0f; }));
-    CHECK(rejectsSettings([](ResidencySettings& settings) { settings.unknownKeepFrames = 10; }));
     CHECK(rejectsSettings([](ResidencySettings& settings) { settings.priorityDecayFrames = 0; }));
 }
 
@@ -166,42 +183,36 @@ TEST(TextureStreaming_ChangesDuringACycle) {
 TEST(TextureStreaming_ReplacedUseKeepsResidentMips) {
     // 컴포넌트를 다시 등록하면 계산 도중에 기록이 바뀐다. 새 기록의 크기를 모르는 동안 내리거나 다
     // 올리지 않는다.
-    for (const bool signals : {false, true}) {
-        for (const bool addsFirst : {false, true}) {
-            for (const uint32 stepsBefore : {0u, 4u}) {
-                Fixture fixture;
-                fixture.input.drawnFramesKnown = signals;
-                fixture.input.confirmedFrame = 1000;
-                // 상주 mip이 예산만으로는 남지 않게, 풀을 요구보다 작게 두지는 않되 유지분은
-                // 없앤다.
-                ResidencySettings settings;
-                settings.marginBytes = 0;
-                settings.poolBytes = SquareTexture(11).BytesFor(5);
-                fixture.Configure(settings);
-                ResidencyPlanner& planner = fixture.planner;
-                const auto texture = fixture.Add(SquareTexture(11), 5);
-                const auto old = fixture.Use(texture, FixedUse(16.0f));
-                REQUIRE(planner.ReportUseDrawn(old, 1000));
-                REQUIRE(planner.ReportTextureDrawn(texture, 1000));
-                REQUIRE(planner.Begin(fixture.input));
-                for (uint32 step = 0; step < stepsBefore; ++step) {
-                    REQUIRE(planner.Advance());
-                }
-
-                if (addsFirst) {
-                    fixture.Use(texture, FixedUse(16.0f));
-                    REQUIRE(planner.RemoveUse(old));
-                } else {
-                    REQUIRE(planner.RemoveUse(old));
-                    fixture.Use(texture, FixedUse(16.0f));
-                }
-
-                fixture.Finish();
-                CHECK(fixture.Get(texture).idealMips == 5);
-                CHECK(!fixture.Get(texture).unknownUse);
-                CHECK(planner.StreamIns().Size() == 0 && planner.StreamOuts().Size() == 0);
-                CHECK(fixture.Ideal(texture) == 5 && planner.Stats().useCount == 1);
+    for (const bool addsFirst : {false, true}) {
+        for (const uint32 stepsBefore : {0u, 4u}) {
+            Fixture fixture;
+            // 상주 mip이 예산만으로는 남지 않게, 풀을 요구보다 작게 두지는 않되 유지분은 없앤다.
+            ResidencySettings settings;
+            settings.marginBytes = 0;
+            settings.poolBytes = SquareTexture(11).BytesFor(5);
+            fixture.Configure(settings);
+            ResidencyPlanner& planner = fixture.planner;
+            const auto texture = fixture.Add(SquareTexture(11), 5);
+            const auto old = fixture.Use(texture, FixedUse(16.0f));
+            REQUIRE(planner.Begin(fixture.input));
+            for (uint32 step = 0; step < stepsBefore; ++step) {
+                REQUIRE(planner.Advance());
             }
+
+            if (addsFirst) {
+                fixture.Use(texture, FixedUse(16.0f));
+                REQUIRE(planner.RemoveUse(old));
+            } else {
+                REQUIRE(planner.RemoveUse(old));
+                fixture.Use(texture, FixedUse(16.0f));
+            }
+
+            fixture.Finish();
+            CHECK(fixture.Get(texture).idealMips == 5);
+            CHECK(fixture.Get(texture).sizeUnknown);
+            CHECK(planner.StreamIns().Size() == 0 && planner.StreamOuts().Size() == 0);
+            CHECK(fixture.Ideal(texture) == 5 && planner.Stats().useCount == 1);
+            CHECK(!fixture.Get(texture).sizeUnknown);
         }
     }
 }
@@ -250,7 +261,7 @@ TEST(TextureStreaming_RemovedUseIsGatheredAgain) {
 
             fixture.Finish();
             CHECK(planner.Stats().useCount == removed);
-            CHECK(fixture.Get(texture).idealMips == (removed == 0 ? 11u : removed + 1));
+            CHECK(fixture.Get(texture).idealMips == removed + 1);
         }
     }
 }
@@ -287,7 +298,7 @@ TEST(TextureStreaming_UsesOfARemovedTextureUnlinkSafely) {
 }
 
 TEST(TextureStreaming_ResidencyChangedDuringACycleMakesNoRequest) {
-    const StreamingTextureDesc desc = SquareTexture(9, 1);
+    const StreamingTextureDesc desc = UsedAnywhere(SquareTexture(9, 1));
     Fixture fixture;
     ResidencyPlanner& planner = fixture.planner;
     StreamingTextureDesc biased = desc;
@@ -303,7 +314,7 @@ TEST(TextureStreaming_ResidencyChangedDuringACycleMakesNoRequest) {
     REQUIRE(planner.Begin(fixture.input));
     REQUIRE(planner.SetResidency(finished, 9, 9));
     REQUIRE(planner.SetResidency(started, 1, 9));
-    StreamingTextureDesc next = SquareTexture(7, 1);
+    StreamingTextureDesc next = UsedAnywhere(SquareTexture(7, 1));
     next.revision = 3;
     REQUIRE(planner.UpdateTexture(revised, next));
     fixture.Finish();
@@ -405,7 +416,7 @@ TEST(TextureStreaming_FailedBeginKeepsTheRunningCycle) {
 TEST(TextureStreaming_RemovedTextureLeavesTheRequestLists) {
     Fixture fixture;
     ResidencyPlanner& planner = fixture.planner;
-    const StreamingTextureDesc desc = SquareTexture(9);
+    const StreamingTextureDesc desc = UsedAnywhere(SquareTexture(9));
     StreamingTextureDesc biased = desc;
     biased.mipBias = 2;
     const auto rises = fixture.Add(desc);

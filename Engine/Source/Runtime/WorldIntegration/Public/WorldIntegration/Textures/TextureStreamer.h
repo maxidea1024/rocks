@@ -30,24 +30,27 @@ namespace rocks {
 //   TextureStreamer streamer(allocator, &scheduler, lane, device, provider);
 //   auto id = streamer.Add({.asset = asset, .handle = handle, .fullDesc = full, .plan = plan,
 //                           .residentMips = tail});
-//   auto user = streamer.AddUser(worldBounds, uses);      // 컴포넌트 하나
+//   auto user = streamer.AddUser(world, {.bounds = worldBounds}, uses);  // 컴포넌트 하나
 //   // 프레임마다:
 //   streamer.Tick({.viewpoints = viewpoints});
 //   for (const StreamedTextureChange& change : streamer.Changes()) { ... }
-//   // 물체가 움직이면: streamer.MoveUser(user.Value(), newBounds);
+//   // 물체가 움직이면: streamer.MoveUser(user.Value(), {.bounds = newBounds});
 //   // 텍스처를 놓을 때(handle을 Retire하기 전): streamer.Remove(id.Value());
 //   // 끝낼 때(렌더 lane의 종료보다 먼저): streamer.Shutdown();
 //
 // 등록과 사용 기록은 따로다. 기록은 AssetId를 가리키므로 텍스처를 등록하기 전에 넣어도 되고,
 // 등록을 지웠다 다시 해도 남는다.
 //
+// 화면에 보이는지는 상주 계획이 사용자의 자리와 관찰 지점의 절두체로 판단한다(5.8.2절).
+//
 // 등록마다 목표를 정하는 방법이 하나다:
 // - 계획: 사용 기록과 관찰 지점, 예산으로 정한다.
 // - 고정: SetFixedMips로 준 mip 수까지 올리고 내리지 않는다. 스트리밍을 끄면(SetEnabled) 모든
 //   등록의 고정 목표가 읽을 수 있는 mip 전부다.
 //
-// 결정성: 계산은 시작한 뒤 framesPerUpdate번째 Tick에서 거둔다. worker의 빠르기와 수, 등록한
-// 순서는 결과를 바꾸지 않는다. 전송이 끝나는 프레임은 IO와 장치에 달려 있다.
+// 결정성: 계산은 시작한 뒤 framesPerUpdate번째 Tick에서 거둔다. 사용 기록이 10만 개를 넘으면 10만
+// 개마다 한 Tick 늦다. worker의 빠르기와 수, 등록한 순서는 결과를 바꾸지 않는다. 전송이 끝나는
+// 프레임은 IO와 장치에 달려 있다.
 //
 // 스레드: 모든 함수는 게임 lane(RenderLane을 시작한 스레드)에서 부른다.
 // 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. 계산은 worker에서
@@ -74,7 +77,8 @@ public:
     // 범위가 틀리면 InvalidArgument이고 아무것도 바꾸지 않는다. 처음 한 번은 로그에도 적는다.
     Result<void> ApplySettings(const render::TextureStreamingSettings& settings) noexcept;
 
-    // 다음 계산부터 쓸 설정이다. framesPerUpdate는 계산을 시작해서 거둘 때까지의 Tick 수다. 오류:
+    // 다음 계산부터 쓸 설정이다. framesPerUpdate는 계산을 시작해서 거둘 때까지의 Tick 수다(기록
+    // 10만 개마다 하나씩 더한다). 오류:
     // 값의 범위가 틀리면 InvalidArgument(ResidencyPlanner::SetSettings와 같다. 설정은 그대로다).
     // 지금과 같은 값이면 아무 일도 하지 않는다.
     Result<void> SetSettings(const streaming::ResidencySettings& settings) noexcept;
@@ -138,23 +142,23 @@ public:
 
     // ---- 사용 기록(TextureUseRecorder) ----
 
-    // 컴포넌트 하나를 더한다. bounds는 그 컴포넌트의 world bounds(cm)다. 같은 텍스처가 여러 번
-    // 있으면 가장 큰 요구가 듣는다. 오류: bounds나 texelFactor가 틀리거나 texture가 null이면
-    // InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패 OutOfMemory.
-    Result<TextureUserId> AddUser(const Box<double>& bounds,
+    // 컴포넌트 하나를 더한다. 같은 텍스처가 여러 번 있으면 가장 큰 요구가 듣는다. 오류: place나
+    // texelFactor가 틀리거나 texture가 null이면 InvalidArgument, Shutdown 뒤 ShuttingDown, 할당
+    // 실패 OutOfMemory.
+    Result<TextureUserId> AddUser(uint32 world, const TextureUserPlace& place,
                                   Span<const TextureUse> uses) noexcept override;
-    // 쓰는 텍스처의 목록을 바꾼다. 실패하면 전의 목록이 남는다. 오류는 AddUser와 같고, 죽은 id는
-    // StaleHandle이다.
+    // 쓰는 텍스처의 목록을 바꾼다. 실패하면 전의 목록이 남는다. 두 목록에 다 있는
+    // 텍스처는 화면에 보인 때를 이어받는다. 오류는 AddUser와 같고, 죽은 id는 StaleHandle이다.
     Result<void> SetUses(TextureUserId user, Span<const TextureUse> uses) noexcept override;
-    // bounds만 바꾼다. 오류: 틀린 bounds InvalidArgument, 죽은 id StaleHandle.
-    Result<void> MoveUser(TextureUserId user, const Box<double>& bounds) noexcept override;
+    // 자리만 바꾼다. 오류: 틀린 place InvalidArgument, 죽은 id StaleHandle.
+    Result<void> MoveUser(TextureUserId user, const TextureUserPlace& place) noexcept override;
     // 죽은 id는 무시한다.
     void RemoveUser(TextureUserId user) noexcept override;
     bool IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept override;
 
-    // 크기를 재지 않는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
-    // 텍스처는 관찰 지점이 없어도 모든 mip을 요구한다. 오류: null InvalidArgument, Shutdown 뒤
-    // ShuttingDown, 할당 실패 OutOfMemory.
+    // 자리를 모르는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
+    // 텍스처는 늘 보이는 것으로 치고 모든 mip을 요구한다. 관찰 지점이 없어도 같다. 오류: null
+    // InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패 OutOfMemory.
     // 없는 것을 빼면 무시한다.
     Result<void> AddUnmeasuredUser(AssetId texture) noexcept override;
     void RemoveUnmeasuredUser(AssetId texture) noexcept override;
@@ -173,20 +177,26 @@ public:
     }
 
     // 더 바뀔 것이 없는지다: 진행 중인 전송과 넣지 않은 변경이 없고, 고정 목표에 모두 닿았고(실패한
-    // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았다. 화면
-    // 시험과 썸네일이 이것을 기다린다. 카메라나 물체가 움직이면 끝내 참이 되지 않을 수 있으므로
-    // 기다리는 쪽이 상한을 둔다. 움직이는 장면에서는 SettlingTextures를 쓴다.
+    // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았고, 곧
+    // 숨은 것으로 바뀔 물체가 없다. 화면이 멈춘 뒤 30여 프레임 안에 참이 된다. 화면 시험과 썸네일이
+    // 이것을 기다린다. 카메라나 물체가 움직이면 끝내 참이 되지 않을 수 있으므로 기다리는 쪽이
+    // 상한을 둔다. 움직이는 장면에서는 SettlingTextures를 쓴다.
     bool IsSettled() const noexcept;
 
     // 새로 쓰기 시작한 뒤 필요한 mip이 아직 다 올라오지 않은 텍스처의 수다(Docs/Design/
-    // TextureStreaming 5.7.7절). 한 번 다 올라온 텍스처는 카메라가 다가와도 다시 세지 않는다.
+    // TextureStreaming 5.7.7·5.8.2절). 한 번 다 올라온 텍스처는 카메라가 다가와도 다시 세지 않는다.
     // 그래서 움직이는 장면에서도 0이 된다. 읽지 못한 텍스처는 세지 않고, 메모리가 모자란 동안에는
     // 0이다. 반사 캡처처럼 그림을 한 번 남기는 쪽이 이것을 기다린다.
     //
-    //   if (streamer.SettlingTextures() == 0 || ++waited > MaxFrames) { 찍는다. }
+    //   if (streamer.SettlingTextures(world) == 0 || ++waited > MaxFrames) { 찍는다. }
     //
     // 매 프레임 새 텍스처를 쓰기 시작하는 장면에서는 0이 되지 않을 수 있으므로 상한을 둔다.
+    //
+    // world를 주면 그 World가 쓰는 것과, 자리를 모르는 사용자가 쓰는 것을 센다. 그 World에 아직
+    // 관찰 지점이 없으면 필요한 크기를 모르므로 계속 센다. 인자가 없으면 관찰 지점이 있는 모든
+    // World를 센다(하나도 없으면 모든 World). 한 텍스처를 여러 World가 쓰면 World마다 센다.
     uint32 SettlingTextures() const noexcept;
+    uint32 SettlingTextures(uint32 world) const noexcept;
 
     // texture가 위의 뜻으로 마지막에 다 올라온 때의 번호다. 그때 mip이 늘지 않았으면 그대로다. 0은
     // 아직 없음이거나 모르는 텍스처다. 텍스처로 모양을 그려 두는 쪽(그림자 캐시)이 적어 둔 번호와
@@ -208,6 +218,8 @@ public:
 
 private:
     static constexpr uint32 NoIndex = NumericLimits<uint32>::Max();
+    // World를 모르는 사용자의 AssetWorldRow::world다. World의 번호는 uint32라 겹치지 않는다.
+    static constexpr uint64 Anywhere = NumericLimits<uint64>::Max();
 
     struct AssetIdHash {
         uint64 operator()(const AssetId& id) const noexcept {
@@ -250,38 +262,48 @@ private:
         uint64 countedBytes = 0;
     };
 
-    // 새로 쓰기 시작한 에셋이 다 올라올 때까지 지켜보는 값이다.
-    struct AssetWatch {
-        // 쓰기 시작한 때의 changeSerial_이다. 이보다 앞선 계산은 그 크기를 모른다.
-        uint64 serial = 0;
-        // 지켜보는 동안 또 새로 쓰기 시작한 마지막 때다. 0이면 없다.
-        uint64 nextSerial = 0;
-        // 그때 있던 mip 수다.
-        uint32 startMips = 0;
-        // 상주해야 하는 mip 수다. UseRow::wantedMips와 같다.
-        uint32 wantedMips = 0;
-        // watchedAssets_에 들어 있다.
-        bool active = false;
-    };
-
     // 등록이나 기록이 가리키는 에셋 하나다. 둘 다 없으면 지운다.
     struct AssetRow {
         AssetId id;
         StreamedTextureId primary;
         // 이 에셋의 등록 수다(primary가 아닌 것 포함).
         uint32 textures = 0;
-        // 모든 mip을 요구하는 사용자와, 크기를 정하는 데 넣지 않는 쓰임의 수다.
+        // 자리를 모르는 사용자와, 모든 mip을 요구하는 쓰임의 수다.
         uint32 unmeasured = 0;
-        uint32 ignored = 0;
+        uint32 fullMips = 0;
         uint32 firstUse = NoIndex;
-        AssetWatch watch;
+        // 이 에셋을 쓰는 World마다 하나다(AssetWorldRow).
+        uint32 firstWorld = NoIndex;
         // 마지막으로 다 올라왔을 때의 번호다(SettledRevisionOf).
         uint64 settledRevision = 0;
+    };
+
+    // World 하나가 에셋 하나를 쓰는 것이다. 그 World에서 새로 쓰기 시작하면 다 올라올 때까지
+    // 지켜본다.
+    struct AssetWorldRow {
+        uint32 asset = NoIndex;
+        uint32 nextOfAsset = NoIndex;
+        // World의 번호다. 자리를 모르는 사용자는 Anywhere다.
+        uint64 world = 0;
+        // 쓰임(Anywhere면 사용자)의 수다. 0이 되면 지운다.
+        uint32 users = 0;
+
+        // 지켜보는 중인가다. 참이면 watchedWorlds_에 들어 있다. 아래는 참일 때만 뜻이 있다.
+        bool watched = false;
+        // 쓰기 시작한 때의 changeSerial_이다. 이보다 앞선 계산은 그 크기를 모른다.
+        uint64 serial = 0;
+        // 지켜보는 동안 또 새로 쓰기 시작했거나 등록이 바뀐 마지막 때다. 0이면 없다.
+        uint64 nextSerial = 0;
+        // 그때 있던 mip 수다.
+        uint32 startMips = 0;
+        // 상주해야 하는 mip 수다. UseRow::wantedMips와 같다.
+        uint32 wantedMips = 0;
     };
 
     struct UseRow {
         uint32 user = NoIndex;
         uint32 asset = NoIndex;
+        uint32 assetWorld = NoIndex;
         float texelFactor = 0.0f;
         TextureUseKind kind = TextureUseKind::Measured;
         // 필요한 만큼 올라온 적이 있다(IsUserSettled).
@@ -300,7 +322,8 @@ private:
     };
 
     struct UserRow {
-        Box<double> bounds;
+        TextureUserPlace place;
+        uint32 world = 0;
         uint32 firstUse = NoIndex;
         // 새 텍스처를 쓰기 시작했을 때의 changeSerial_이다. 이보다 앞선 계산은 그 크기를 모른다.
         uint64 usesSerial = 0;
@@ -317,15 +340,21 @@ private:
     };
 
     // ---- 표 ----
+    static bool IsPlaceValid(const TextureUserPlace& place) noexcept;
     static bool AreUsesValid(Span<const TextureUse> uses) noexcept;
     Result<uint32> FindOrAddAsset(AssetId id) noexcept;
     void ReleaseAssetIfUnused(uint32 asset) noexcept;
     Result<uint32> AddUses(uint32 user, Span<const TextureUse> uses) noexcept;
     void RemoveUses(uint32 first) noexcept;
-    // kind가 Measured가 아닌 쓰임 하나를 세거나 뺀다.
-    void CountUnsized(uint32 asset, TextureUseKind kind, bool add) noexcept;
-    // 새 목록 first에, 옛 목록 previous도 쓰던 텍스처의 기다림을 옮긴다. 새 텍스처가 있으면 참이다.
-    bool KeepWaits(uint32 first, uint32 previous) noexcept;
+    // world가 asset을 쓰는 행을 찾거나 만들고 사용자 하나를 센다. 오류: 할당 실패.
+    Result<uint32> AddAssetWorld(uint32 asset, uint64 world) noexcept;
+    // 사용자 하나를 뺀다. 마지막이면 행을 지운다.
+    void RemoveAssetWorld(uint32 assetWorld) noexcept;
+    // 자리를 모르는 사용자가 생기거나 없어졌다. 등록의 설정을 다시 넣게 한다.
+    void NoteUnmeasuredChanged(uint32 asset) noexcept;
+    // 새 목록 first에, 옛 목록 previous도 쓰던 텍스처의 기다림과 계획 기록을 옮긴다. 새 텍스처가
+    // 있으면 참이다.
+    bool InheritUses(uint32 first, uint32 previous) noexcept;
     // 목표나 상주 mip 수, 전송이 바뀐 등록이다. 다음 계산에 넣고 바이트의 합을 고친다.
     void MarkTexture(uint32 index) noexcept;
     // 등록이 계획의 예산에서 빼는 바이트다. 계획이 정하는 등록이면 0이다.
@@ -344,13 +373,19 @@ private:
     // 계산을 거둔 뒤에 부른다. 기다리는 사용자를 새 결정과 견준다.
     void SettleWatchedUsers() noexcept;
     static bool HasUses(const AssetRow& asset) noexcept;
-    // 에셋을 새로 쓰기 시작했다. 다 올라올 때까지 지켜본다. restart면 등록이 바뀐 것이므로
-    // 지켜보던 것을 버리고 처음부터 본다.
-    void WatchAsset(uint32 asset, bool restart) noexcept;
-    // 지켜보는 에셋 하나를 새 결정과 견준다. 참이면 그만 지켜본다.
-    bool StepWatch(AssetRow& asset) noexcept;
+    // World 하나가 에셋을 새로 쓰기 시작했거나, 쓰던 에셋의 등록이 바뀌었다. 다 올라올 때까지
+    // 지켜본다. 이미 지켜보는 중이면 그것이 끝난 뒤 한 번 더 본다.
+    void WatchWorld(uint32 assetWorld) noexcept;
+    // 에셋의 등록이 바뀌었다. 그 에셋을 쓰는 모든 World가 지켜본다.
+    void WatchAsset(uint32 asset) noexcept;
+    // 지켜보는 것 하나를 새 결정과 견준다. 참이면 그만 지켜본다.
+    bool StepWatch(AssetWorldRow& watch) noexcept;
     // SettleWatchedUsers와 같은 때에 부른다.
-    void SettleWatchedAssets() noexcept;
+    void SettleWatchedWorlds() noexcept;
+    // 메모리가 모자라 언제 올라올지 모르는가다.
+    bool IsShort() const noexcept {
+        return shortTicks_ != 0 || planFailureLogged_;
+    }
 
     // ---- 목표 ----
     static uint32 RequiredMips(const TextureRow& row) noexcept;
@@ -409,6 +444,7 @@ private:
 
     SlotArray<TextureRow> textures_;
     SlotArray<AssetRow> assets_;
+    SlotArray<AssetWorldRow> assetWorlds_;
     SlotArray<UserRow> users_;
     SlotArray<UseRow> uses_;
     HashMap<AssetId, uint32, AssetIdHash> assetIndices_;
@@ -422,8 +458,8 @@ private:
     Array<StreamedTextureId> waitingFixed_;
     // IsUserSettled가 거짓이었던 사용자다.
     Array<TextureUserId> watchedUsers_;
-    // 새로 쓰기 시작한 뒤 아직 다 올라오지 않은 에셋이다.
-    Array<SlotHandle> watchedAssets_;
+    // 지켜보는 AssetWorldRow다.
+    Array<SlotHandle> watchedWorlds_;
     // 계획의 자리 번호를 등록의 자리 번호로 바꾼다.
     Array<uint32> texturesByPlan_;
     // 전송의 자리 번호로 찾는다.
@@ -434,7 +470,11 @@ private:
     // 마지막 Tick의 입력이다.
     Array<streaming::StreamingViewpoint> viewpoints_;
     uint64 nonStreamingBytes_ = 0;
-    bool drawnFramesKnown_ = false;
+
+    // 마지막 계산을 시작한 뒤로 지난 Tick 수와, 도는 계산에 준 수다. 계산을 쉬는 동안은 세지
+    // 않는다.
+    uint32 elapsedFrames_ = 0;
+    uint32 cycleElapsedFrames_ = 0;
 
     // 도는 계산의 입력이다. 그동안의 Tick이 viewpoints_를 바꾸므로 따로 둔다.
     Array<streaming::StreamingViewpoint> cycleViewpoints_;
@@ -453,7 +493,7 @@ private:
     // 성공한 마지막 계산이 본 변경이다.
     uint64 finishedSerial_ = 0;
     uint64 cyclesStarted_ = 0;
-    // 새 요청을 내지 않은 마지막 계산이 본 변경이다.
+    // 새 요청을 내지 않은 마지막 계산이 본 변경이다. 요청을 낸 계산을 거두면 0이 된다.
     uint64 settledSerial_ = 0;
     streaming::ResidencyStats planStats_;
     // 계획에 등록된 텍스처의 수다.
@@ -467,8 +507,6 @@ private:
     // 전송의 메모리가 모자란 적이 있는 뒤로 남은 Tick 수다. 이 동안은 언제 올라올지 모르므로
     // 기다리지 않는다(IsUserSettled). 전송이 끝나면 0이 된다.
     uint32 shortTicks_ = 0;
-    // watchedAssets_ 가운데 살아 있는 것의 수다.
-    uint32 settlingAssets_ = 0;
     // 마지막으로 준 AssetRow::settledRevision이다.
     uint64 settledRevision_ = 0;
     uint32 enabledChanges_ = 0;

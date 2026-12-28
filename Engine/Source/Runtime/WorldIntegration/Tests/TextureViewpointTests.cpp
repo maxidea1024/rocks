@@ -1,6 +1,8 @@
 #include <Base/InitializerList.h>
+#include <Core/Math/IntersectionOverlap.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <RenderData/ViewFrustum.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Textures/TextureViewpoint.h>
 
@@ -113,6 +115,60 @@ TEST(TextureViewpoint_BoostAndOrthographic) {
     CHECK(TextureViewpointOf(view).Value().fixedDistance == 0.25f);
 }
 
+// 보이는 영역은 렌더러가 물체를 고르는 것과 같다. 투영 방식과 카메라의 방향, 화면 비율, 먼 거리를
+// 그대로 따른다.
+TEST(TextureViewpoint_FrustumIsTheRenderersOwn) {
+    const auto matches = [](const render::ViewDesc& view, uint32 planes) noexcept {
+        const auto viewpoint = TextureViewpointOf(view);
+        const auto frustum = render::TryMakeViewFrustum(view);
+        if (!viewpoint.HasValue() || !frustum || viewpoint.Value().frustum.planeCount != planes ||
+            frustum.Value().planeCount != planes) {
+            return false;
+        }
+
+        for (uint32 index = 0; index < planes; ++index) {
+            const Plane<double>& seen = viewpoint.Value().frustum.planes[index];
+            const Plane<double>& drawn = frustum.Value().planes[index];
+            if (!(seen.normal == drawn.normal) || seen.distance != drawn.distance) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto sees = [](const render::ViewDesc& view, const Vec3d& offset) noexcept {
+        const auto viewpoint = TextureViewpointOf(view);
+        return viewpoint.HasValue() &&
+               Overlap(viewpoint.Value().frustum, Box<double>(offset, offset)) != QueryResult::Miss;
+    };
+
+    render::ViewDesc view = UpsampledView();
+    view.horizontalFov = math::HalfPi<double>;
+    CHECK(matches(view, render::PerspectiveFrustumPlanes));
+    CHECK(sees(view, Vec3d(100.0, 90.0, 0.0)) && !sees(view, Vec3d(100.0, 110.0, 0.0)));
+    CHECK(!sees(view, Vec3d(100.0, 0.0, 90.0)) && !sees(view, Vec3d(-100.0, 0.0, 0.0)));
+
+    // 세로로 긴 화면이다.
+    view.renderSize = IntVec2(540, 960);
+    CHECK(matches(view, render::PerspectiveFrustumPlanes));
+    CHECK(sees(view, Vec3d(100.0, 0.0, 150.0)));
+
+    // 오른쪽(+Y)을 본다.
+    view.cameraRotation = Rotator<double>(0.0, 90.0, 0.0);
+    CHECK(matches(view, render::PerspectiveFrustumPlanes));
+    CHECK(sees(view, Vec3d(0.0, 100.0, 0.0)) && !sees(view, Vec3d(100.0, 0.0, 0.0)));
+
+    view.maxViewDistance = 500.0;
+    CHECK(matches(view, render::PerspectiveFrustumPlanes + 1));
+    CHECK(sees(view, Vec3d(0.0, 499.0, 0.0)) && !sees(view, Vec3d(0.0, 501.0, 0.0)));
+
+    view = UpsampledView();
+    view.projection = render::ViewProjection::Orthographic;
+    view.orthoWidth = 1000.0;
+    CHECK(matches(view, render::OrthographicFrustumPlanes));
+    CHECK(sees(view, Vec3d(10.0, 490.0, 0.0)) && !sees(view, Vec3d(10.0, 510.0, 0.0)));
+}
+
 // 그릴 것이 없거나 값이 틀린 view에는 관찰 지점이 없다. 하나라도 틀리면 계획이 입력 전체를
 // 거부하기 때문이다.
 TEST(TextureViewpoint_SkipsUnusableViews) {
@@ -133,5 +189,10 @@ TEST(TextureViewpoint_SkipsUnusableViews) {
     view = UpsampledView();
     view.projection = render::ViewProjection::Orthographic;
     view.orthoWidth = 0.0;
+    CHECK(!TextureViewpointOf(view).HasValue());
+
+    // 크기는 구할 수 있지만 보이는 영역을 만들지 못한다.
+    view = UpsampledView();
+    view.maxViewDistance = -1.0;
     CHECK(!TextureViewpointOf(view).HasValue());
 }

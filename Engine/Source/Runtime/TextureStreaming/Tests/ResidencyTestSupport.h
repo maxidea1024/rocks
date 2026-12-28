@@ -27,6 +27,12 @@ inline StreamingTextureDesc SquareTexture(uint32 mips, uint32 tail = 1, uint64 u
     return desc;
 }
 
+// 자리를 모르는 사용자가 쓰는 텍스처다. 기록이 없어도 늘 모든 mip을 바란다.
+inline StreamingTextureDesc UsedAnywhere(StreamingTextureDesc desc) noexcept {
+    desc.usedAnywhere = true;
+    return desc;
+}
+
 // center를 가운데로 하는 한 변 2·half의 정육면체에 거리 식으로 쓰는 기록이다.
 inline TextureUseDesc UseAt(double x, float texelFactor, double half = 0.0) noexcept {
     TextureUseDesc desc;
@@ -48,8 +54,30 @@ inline StreamingViewpoint ViewAt(double x, float width = 2.0f, float boost = 1.0
         .position = Vector3<double>(x, 0.0, 0.0), .sampleWidth = width, .boost = boost};
 }
 
+// 원점에서 direction(단위 벡터) 쪽으로 1 cm 떨어진 점에 쓰는 기록이다. 요구 크기가 texelFactor다.
+inline TextureUseDesc UseToward(const Vector3<double>& direction, float texelFactor) noexcept {
+    TextureUseDesc desc;
+    desc.texelFactor = texelFactor;
+    desc.bounds = Box<double>(direction, direction);
+    return desc;
+}
+
+// 관찰 지점에서 direction 쪽으로 distance보다 먼 곳만 보는 절두체다.
+inline ConvexVolume<double> LooksToward(const Vector3<double>& direction,
+                                        double distance = 0.5) noexcept {
+    ConvexVolume<double> volume;
+    volume.planes[0] = Plane<double>(direction, distance);
+    volume.planeCount = 1;
+    return volume;
+}
+
+inline constexpr Vector3<double> Front{1.0, 0.0, 0.0};
+inline constexpr Vector3<double> Back{-1.0, 0.0, 0.0};
+inline constexpr Vector3<double> Side{0.0, 1.0, 0.0};
+inline constexpr Vector3<double> Above{0.0, 0.0, 1.0};
+
 // 계획 하나를 원점의 관찰 지점(가로 2 texel, 화면 크기 1)으로 돌린다. 그래서 기록의 요구 크기는
-// texelFactor ÷ 거리다.
+// texelFactor ÷ 거리다. 절두체가 없으므로 Look을 부르기 전에는 모든 것이 보인다.
 class Fixture {
 public:
     Fixture() noexcept : planner(allocator) {
@@ -76,6 +104,14 @@ public:
     void Run() noexcept {
         REQUIRE(planner.Begin(input));
         Finish();
+    }
+
+    // 앞 계산에서 frames만큼 지난 뒤 direction 쪽만 보고 계산한다.
+    void Look(const Vector3<double>& direction, uint32 frames = 0) noexcept {
+        view.frustum = LooksToward(direction);
+        input.elapsedFrames = frames;
+        Run();
+        input.elapsedFrames = 0;
     }
 
     // 시작한 계산을 끝까지 돌린다.

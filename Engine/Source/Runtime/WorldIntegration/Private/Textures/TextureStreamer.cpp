@@ -27,11 +27,11 @@ TextureStreamer::TextureStreamer(Allocator& allocator, WorkerScheduler* schedule
                                  TextureMipProvider& provider) noexcept
     : allocator_(allocator), scheduler_(scheduler), lane_(lane), provider_(provider),
       planner_(allocator), transfers_(allocator, lane, device), textures_(allocator),
-      assets_(allocator), users_(allocator), uses_(allocator), assetIndices_(allocator),
-      dirtyTextures_(allocator), dirtyUses_(allocator), removedTextures_(allocator),
-      removedUses_(allocator), waitingFixed_(allocator), watchedUsers_(allocator),
-      watchedAssets_(allocator), texturesByPlan_(allocator), activeTransfers_(allocator),
-      results_(allocator), changes_(allocator), viewpoints_(allocator),
+      assets_(allocator), assetWorlds_(allocator), users_(allocator), uses_(allocator),
+      assetIndices_(allocator), dirtyTextures_(allocator), dirtyUses_(allocator),
+      removedTextures_(allocator), removedUses_(allocator), waitingFixed_(allocator),
+      watchedUsers_(allocator), watchedWorlds_(allocator), texturesByPlan_(allocator),
+      activeTransfers_(allocator), results_(allocator), changes_(allocator), viewpoints_(allocator),
       cycleViewpoints_(allocator) {
 }
 
@@ -207,8 +207,8 @@ Result<StreamedTextureId> TextureStreamer::Add(const StreamedTextureDesc& desc) 
     }
 
     UpdateTarget(id.slot.index);
-    if (desc.primary && HasUses(assetRow)) {
-        WatchAsset(asset.Value(), true);
+    if (desc.primary) {
+        WatchAsset(asset.Value());
     }
 
     return Added::Success(id);
@@ -261,7 +261,7 @@ void TextureStreamer::MakePrimary(StreamedTextureId texture) noexcept {
     const uint32 previous = IndexOf(assetRow.primary);
     assetRow.primary = texture;
     MarkUsesOfAsset(asset);
-    // 재지 않는 사용자는 primary 등록의 desc에만 든다.
+    // 자리를 모르는 사용자는 primary 등록의 desc에만 든다.
     const uint32 changed[2] = {previous, index};
     for (const uint32 each : changed) {
         if (each != NoIndex) {
@@ -271,9 +271,7 @@ void TextureStreamer::MakePrimary(StreamedTextureId texture) noexcept {
     }
 
     // 새 판은 옛 판만큼만 채우고 바꾼다. mip이 더 많은 판은 이제부터 마저 올라온다.
-    if (HasUses(assetRow)) {
-        WatchAsset(asset, true);
-    }
+    WatchAsset(asset);
 }
 
 void TextureStreamer::SetFixedMips(StreamedTextureId texture, uint32 mips) noexcept {
@@ -381,13 +379,6 @@ Result<uint32> TextureStreamer::FindOrAddAsset(AssetId id) noexcept {
         return Result<uint32>::Success(*found);
     }
 
-    // 지켜보기를 시작하는 일이 실패하지 않게 한다. 지운 에셋의 옛 항목이 남아 있을 수 있다.
-    if (auto reserved =
-            watchedAssets_.TryEnsureCapacity(watchedAssets_.Size() + assets_.Size() + 1);
-        !reserved) {
-        return Result<uint32>::Failure(reserved.Error());
-    }
-
     AssetRow row;
     row.id = id;
     auto added = assets_.TryAdd(row);
@@ -406,30 +397,74 @@ Result<uint32> TextureStreamer::FindOrAddAsset(AssetId id) noexcept {
 
 void TextureStreamer::ReleaseAssetIfUnused(uint32 asset) noexcept {
     const AssetRow& row = assets_.ElementAt(asset);
-    // 세는 것이 남았으면 그 사용자가 뺄 때까지 둔다. ignored의 쓰임은 기록이 있다.
     if (row.textures != 0 || HasUses(row)) {
         return;
     }
 
-    // watchedAssets_의 옛 항목은 꺼낼 때 살아 있는지 보고 거른다.
-    settlingAssets_ -= row.watch.active ? 1u : 0u;
     (void)assetIndices_.Erase(row.id);
     (void)assets_.TryRemove(assets_.HandleAt(asset));
 }
 
-void TextureStreamer::CountUnsized(uint32 asset, TextureUseKind kind, bool add) noexcept {
-    AssetRow& row = assets_.ElementAt(asset);
-    uint32& count = kind == TextureUseKind::FullMips ? row.unmeasured : row.ignored;
-    count += add ? 1u : ~0u;
-    const bool crossed = count == (add ? 1u : 0u);
-    const uint32 texture = crossed ? IndexOf(row.primary) : NoIndex;
-    if (texture != NoIndex) {
+Result<uint32> TextureStreamer::AddAssetWorld(uint32 asset, uint64 world) noexcept {
+    for (uint32 index = assets_.ElementAt(asset).firstWorld; index != NoIndex;) {
+        AssetWorldRow& known = assetWorlds_.ElementAt(index);
+        if (known.world == world) {
+            ++known.users;
+            return Result<uint32>::Success(index);
+        }
+
+        index = known.nextOfAsset;
+    }
+
+    // 지켜보기를 시작하는 일이 실패하지 않게 한다. 지운 행의 옛 항목이 남아 있을 수 있다.
+    if (auto reserved =
+            watchedWorlds_.TryEnsureCapacity(watchedWorlds_.Size() + assetWorlds_.Size() + 1);
+        !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    AssetWorldRow row;
+    row.asset = asset;
+    row.world = world;
+    row.users = 1;
+    row.nextOfAsset = assets_.ElementAt(asset).firstWorld;
+    auto added = assetWorlds_.TryAdd(row);
+    if (!added) {
+        return Result<uint32>::Failure(added.Error());
+    }
+
+    assets_.ElementAt(asset).firstWorld = added.Value().index;
+    return Result<uint32>::Success(added.Value().index);
+}
+
+void TextureStreamer::RemoveAssetWorld(uint32 assetWorld) noexcept {
+    AssetWorldRow& row = assetWorlds_.ElementAt(assetWorld);
+    if (--row.users != 0) {
+        return;
+    }
+
+    uint32* link = &assets_.ElementAt(row.asset).firstWorld;
+    while (*link != assetWorld) {
+        link = &assetWorlds_.ElementAt(*link).nextOfAsset;
+    }
+
+    *link = row.nextOfAsset;
+    // watchedWorlds_의 옛 항목은 꺼낼 때 살아 있는지 보고 거른다.
+    (void)assetWorlds_.TryRemove(assetWorlds_.HandleAt(assetWorld));
+}
+
+void TextureStreamer::NoteUnmeasuredChanged(uint32 asset) noexcept {
+    if (const uint32 texture = IndexOf(assets_.ElementAt(asset).primary); texture != NoIndex) {
         textures_.ElementAt(texture).descChanged = true;
         MarkTexture(texture);
     }
 }
 
 // ---- 사용 기록 ----
+
+bool TextureStreamer::IsPlaceValid(const TextureUserPlace& place) noexcept {
+    return place.bounds.IsValid() && math::IsFinite(place.margin) && place.margin >= 0.0f;
+}
 
 bool TextureStreamer::AreUsesValid(Span<const TextureUse> uses) noexcept {
     for (const TextureUse& use : uses) {
@@ -464,16 +499,26 @@ Result<uint32> TextureStreamer::AddUses(uint32 user, Span<const TextureUse> uses
             return asset;
         }
 
+        auto assetWorld = AddAssetWorld(asset.Value(), users_.ElementAt(user).world);
+        if (!assetWorld) {
+            ReleaseAssetIfUnused(asset.Value());
+            RemoveUses(first);
+            return assetWorld;
+        }
+
         UseRow row;
         row.user = user;
         row.asset = asset.Value();
-        row.texelFactor = use.texelFactor;
+        row.assetWorld = assetWorld.Value();
+        // 다른 종류의 계수는 뜻이 없다.
+        row.texelFactor = use.kind == TextureUseKind::Measured ? use.texelFactor : 0.0f;
         row.kind = use.kind;
         row.nextOfUser = first;
         AssetRow& assetRow = assets_.ElementAt(asset.Value());
         row.nextOfAsset = assetRow.firstUse;
         auto added = uses_.TryAdd(row);
         if (!added) {
+            RemoveAssetWorld(assetWorld.Value());
             ReleaseAssetIfUnused(asset.Value());
             RemoveUses(first);
             return Result<uint32>::Failure(added.Error());
@@ -485,11 +530,8 @@ Result<uint32> TextureStreamer::AddUses(uint32 user, Span<const TextureUse> uses
         }
 
         assetRow.firstUse = first;
-        if (use.kind == TextureUseKind::Measured) {
-            MarkUse(first);
-        } else {
-            CountUnsized(asset.Value(), use.kind, true);
-        }
+        assetRow.fullMips += use.kind == TextureUseKind::FullMips ? 1u : 0u;
+        MarkUse(first);
     }
 
     return Result<uint32>::Success(first);
@@ -502,35 +544,34 @@ void TextureStreamer::RemoveUses(uint32 first) noexcept {
             (void)removedUses_.TryPushBack(row.planHandle);
         }
 
+        AssetRow& asset = assets_.ElementAt(row.asset);
         if (row.previousOfAsset != NoIndex) {
             uses_.ElementAt(row.previousOfAsset).nextOfAsset = row.nextOfAsset;
         } else {
-            assets_.ElementAt(row.asset).firstUse = row.nextOfAsset;
+            asset.firstUse = row.nextOfAsset;
         }
 
         if (row.nextOfAsset != NoIndex) {
             uses_.ElementAt(row.nextOfAsset).previousOfAsset = row.previousOfAsset;
         }
 
+        asset.fullMips -= row.kind == TextureUseKind::FullMips ? 1u : 0u;
         (void)uses_.TryRemove(uses_.HandleAt(index));
-        if (row.kind != TextureUseKind::Measured) {
-            CountUnsized(row.asset, row.kind, false);
-        }
-
+        RemoveAssetWorld(row.assetWorld);
         ReleaseAssetIfUnused(row.asset);
         ++changeSerial_;
         index = row.nextOfUser;
     }
 }
 
-Result<TextureUserId> TextureStreamer::AddUser(const Box<double>& bounds,
+Result<TextureUserId> TextureStreamer::AddUser(uint32 world, const TextureUserPlace& place,
                                                Span<const TextureUse> uses) noexcept {
     using Added = Result<TextureUserId>;
     if (shutDown_) {
         return Added::Failure(ErrorCode::ShuttingDown);
     }
 
-    if (!bounds.IsValid() || !AreUsesValid(uses)) {
+    if (!IsPlaceValid(place) || !AreUsesValid(uses)) {
         return Added::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -541,7 +582,8 @@ Result<TextureUserId> TextureStreamer::AddUser(const Box<double>& bounds,
     }
 
     UserRow row;
-    row.bounds = bounds;
+    row.place = place;
+    row.world = world;
     auto added = users_.TryAdd(row);
     if (!added) {
         return Added::Failure(added.Error());
@@ -558,7 +600,7 @@ Result<TextureUserId> TextureStreamer::AddUser(const Box<double>& bounds,
     stored.usesSerial = changeSerial_;
     for (uint32 index = stored.firstUse; index != NoIndex;
          index = uses_.ElementAt(index).nextOfUser) {
-        WatchAsset(uses_.ElementAt(index).asset, false);
+        WatchWorld(uses_.ElementAt(index).assetWorld);
     }
 
     return Added::Success(TextureUserId{added.Value()});
@@ -580,7 +622,7 @@ Result<void> TextureStreamer::SetUses(TextureUserId user, Span<const TextureUse>
         return Result<void>::Failure(first.Error());
     }
 
-    const bool startsTexture = KeepWaits(first.Value(), row->firstUse);
+    const bool startsTexture = InheritUses(first.Value(), row->firstUse);
     RemoveUses(row->firstUse);
     row->firstUse = first.Value();
     // 배율만 매 프레임 바뀌는 물체도 언젠가 계산이 따라잡도록, 새 텍스처가 없으면 그대로 둔다.
@@ -588,44 +630,56 @@ Result<void> TextureStreamer::SetUses(TextureUserId user, Span<const TextureUse>
     return Result<void>::Success();
 }
 
-bool TextureStreamer::KeepWaits(uint32 first, uint32 previous) noexcept {
+bool TextureStreamer::InheritUses(uint32 first, uint32 previous) noexcept {
     bool startsTexture = false;
     for (uint32 index = first; index != NoIndex; index = uses_.ElementAt(index).nextOfUser) {
         UseRow& use = uses_.ElementAt(index);
-        uint32 known = previous;
-        while (known != NoIndex && uses_.ElementAt(known).asset != use.asset) {
-            known = uses_.ElementAt(known).nextOfUser;
+        bool known = false;
+        for (uint32 old = previous; old != NoIndex; old = uses_.ElementAt(old).nextOfUser) {
+            UseRow& row = uses_.ElementAt(old);
+            if (row.asset != use.asset) {
+                continue;
+            }
+
+            if (!known) {
+                known = true;
+                use.settled = row.settled;
+                use.wantedMips = row.wantedMips;
+            }
+
+            // 계획 기록은 마지막으로 보인 때를 갖고 있다. 하나를 둘이 갖지 않도록 옛 것에서 뗀다.
+            if (row.planned) {
+                use.planned = true;
+                use.planHandle = row.planHandle;
+                use.planTexture = row.planTexture;
+                row.planned = false;
+                break;
+            }
         }
 
-        if (known == NoIndex) {
+        if (!known) {
             startsTexture = true;
-            WatchAsset(use.asset, false);
-            continue;
+            WatchWorld(use.assetWorld);
         }
-
-        use.settled = uses_.ElementAt(known).settled;
-        use.wantedMips = uses_.ElementAt(known).wantedMips;
     }
 
     return startsTexture;
 }
 
-Result<void> TextureStreamer::MoveUser(TextureUserId user, const Box<double>& bounds) noexcept {
+Result<void> TextureStreamer::MoveUser(TextureUserId user, const TextureUserPlace& place) noexcept {
     UserRow* row = users_.Find(user.slot);
     if (row == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (!bounds.IsValid()) {
+    if (!IsPlaceValid(place)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    row->bounds = bounds;
+    row->place = place;
     for (uint32 index = row->firstUse; index != NoIndex;
          index = uses_.ElementAt(index).nextOfUser) {
-        if (uses_.ElementAt(index).kind == TextureUseKind::Measured) {
-            MarkUse(index);
-        }
+        MarkUse(index);
     }
 
     return Result<void>::Success();
@@ -653,10 +707,16 @@ Result<void> TextureStreamer::AddUnmeasuredUser(AssetId texture) noexcept {
         return Result<void>::Failure(asset.Error());
     }
 
-    CountUnsized(asset.Value(), TextureUseKind::FullMips, true);
-    if (assets_.ElementAt(asset.Value()).unmeasured == 1) {
+    auto assetWorld = AddAssetWorld(asset.Value(), Anywhere);
+    if (!assetWorld) {
+        ReleaseAssetIfUnused(asset.Value());
+        return Result<void>::Failure(assetWorld.Error());
+    }
+
+    if (++assets_.ElementAt(asset.Value()).unmeasured == 1) {
         // 그 뒤의 사용자는 이미 요구한 것과 같은 mip을 쓴다.
-        WatchAsset(asset.Value(), false);
+        NoteUnmeasuredChanged(asset.Value());
+        WatchWorld(assetWorld.Value());
     }
 
     return Result<void>::Success();
@@ -669,7 +729,16 @@ void TextureStreamer::RemoveUnmeasuredUser(AssetId texture) noexcept {
     }
 
     const uint32 asset = *found;
-    CountUnsized(asset, TextureUseKind::FullMips, false);
+    if (--assets_.ElementAt(asset).unmeasured == 0) {
+        NoteUnmeasuredChanged(asset);
+    }
+
+    uint32 assetWorld = assets_.ElementAt(asset).firstWorld;
+    while (assetWorlds_.ElementAt(assetWorld).world != Anywhere) {
+        assetWorld = assetWorlds_.ElementAt(assetWorld).nextOfAsset;
+    }
+
+    RemoveAssetWorld(assetWorld);
     ReleaseAssetIfUnused(asset);
 }
 
@@ -715,9 +784,7 @@ void TextureStreamer::MarkUse(uint32 index) noexcept {
 void TextureStreamer::MarkUsesOfAsset(uint32 asset) noexcept {
     for (uint32 index = assets_.ElementAt(asset).firstUse; index != NoIndex;
          index = uses_.ElementAt(index).nextOfAsset) {
-        if (uses_.ElementAt(index).kind == TextureUseKind::Measured) {
-            MarkUse(index);
-        }
+        MarkUse(index);
     }
 }
 

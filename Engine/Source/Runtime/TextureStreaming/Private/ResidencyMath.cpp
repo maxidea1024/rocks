@@ -23,6 +23,34 @@ double DistanceSquaredToBox(const Vector3<double>& point, const Box<double>& box
     return x * x + y * y + z * z;
 }
 
+// box를 margin만큼 키운 것이 평면들의 안쪽에 걸치는지다. 평면은 origin에서 본 상대 좌표다. 모서리
+// 밖에서는 걸친다고 할 수 있다(렌더러의 판정과 같다).
+bool Overlaps(Span<const Plane<double>> planes, const Vector3<double>& origin,
+              const Box<double>& box, double margin) noexcept {
+    const Vector3<double> center = (box.min + box.max) * 0.5 - origin;
+    const Vector3<double> extent =
+        (box.max - box.min) * 0.5 + Vector3<double>(margin, margin, margin);
+    for (const Plane<double>& plane : planes) {
+        const double reach = math::Abs(plane.normal.x) * extent.x +
+                             math::Abs(plane.normal.y) * extent.y +
+                             math::Abs(plane.normal.z) * extent.z;
+        if (plane.SignedDistance(center) + reach < 0.0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+double SizeSeenFrom(const PlannedViewpoint& viewpoint, const TextureUseDesc& desc) noexcept {
+    const double distance =
+        viewpoint.fixedDistance > 0.0
+            ? viewpoint.fixedDistance
+            : math::Sqrt(math::Max(DistanceSquaredToBox(viewpoint.position, desc.bounds),
+                                   MinimumDistanceSquared));
+    return desc.texelFactor * viewpoint.screenSize / distance;
+}
+
 } // namespace
 
 uint32 MipsForSize(double size, uint32 minimum, uint32 maximum) noexcept {
@@ -36,43 +64,56 @@ uint32 MipsForSize(double size, uint32 minimum, uint32 maximum) noexcept {
     return math::Clamp(1 + (biased - DoubleExponentBias) + roundUp, minimum, maximum);
 }
 
-void MeasureUse(const TextureUseDesc& desc, Span<const PlannedViewpoint> viewpoints, bool visible,
-                UseDemand& demand) noexcept {
-    demand.hiddenSize = 0.0;
-    demand.visibleSize = 0.0;
-
+void MeasureUse(const TextureUseDesc& desc, Span<const PlannedViewpoint> viewpoints,
+                uint32 elapsedFrames, uint32 visibleFrames, UseDemand& demand) noexcept {
+    demand.expiring = false;
+    demand.loadsFully = desc.kind == StreamingUseKind::Distance && desc.loadFully;
     if (desc.kind == StreamingUseKind::FixedSize) {
         demand.hiddenSize = desc.texelFactor;
         demand.visibleSize = desc.texelFactor;
+        demand.unseenFrames = 0;
+        demand.measured = true;
         return;
     }
 
-    if (viewpoints.Size() == 0) {
-        return;
-    }
-
-    if (desc.kind == StreamingUseKind::FullMips) {
-        demand.hiddenSize = FullMipsSize;
-        demand.visibleSize = visible ? FullMipsSize : 0.0;
-        return;
-    }
-
+    bool measured = false;
+    bool seen = false;
+    double hiddenSize = 0.0;
+    double visibleSize = 0.0;
     for (const PlannedViewpoint& viewpoint : viewpoints) {
-        const double distance =
-            viewpoint.fixedDistance > 0.0
-                ? viewpoint.fixedDistance
-                : math::Sqrt(math::Max(DistanceSquaredToBox(viewpoint.position, desc.bounds),
-                                       MinimumDistanceSquared));
-        const double size = desc.texelFactor * viewpoint.screenSize / distance;
-        demand.hiddenSize = math::Max(demand.hiddenSize, size);
-        if (visible) {
-            demand.visibleSize = math::Max(demand.visibleSize, size * viewpoint.visibleBoost);
+        if (viewpoint.world != desc.world) {
+            continue;
+        }
+
+        measured = true;
+        seen =
+            seen || Overlaps(viewpoint.planes, viewpoint.position, desc.bounds, desc.boundsMargin);
+        if (desc.kind == StreamingUseKind::Distance) {
+            const double size = SizeSeenFrom(viewpoint, desc);
+            hiddenSize = math::Max(hiddenSize, size);
+            visibleSize = math::Max(visibleSize, size * viewpoint.visibleBoost);
         }
     }
 
-    if (desc.loadFully) {
-        demand.hiddenSize = FullMipsSize;
+    // 그 World를 보는 view가 없으면 앞에서 본 것이 남는다.
+    if (!measured) {
+        return;
     }
+
+    demand.measured = true;
+    demand.hiddenSize = hiddenSize;
+    demand.visibleSize = visibleSize;
+    if (seen) {
+        demand.unseenFrames = 0;
+        return;
+    }
+
+    if (demand.unseenFrames != NeverSeenFrames) {
+        const uint32 room = NeverSeenFrames - 1 - demand.unseenFrames;
+        demand.unseenFrames += math::Min(elapsedFrames, room);
+    }
+
+    demand.expiring = demand.unseenFrames <= visibleFrames;
 }
 
 } // namespace rocks::streaming::detail

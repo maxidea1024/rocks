@@ -75,12 +75,13 @@ struct StreamedTextureDesc {
 
 // 쓰임 하나가 상주 mip을 정하는 방식이다. 같은 텍스처의 쓰임을 합칠 때는 큰 값이 이긴다.
 enum class TextureUseKind : uint8 {
-    // 크기를 정하는 데 넣지 않는다. 다른 Measured 쓰임이 있으면 그것만으로 정한다. 없으면 필요한
-    // 크기를 모르는 텍스처가 되어, 그리는 동안 모든 mip을 요구한다.
+    // 크기를 정하는 데 넣지 않는다. 같은 텍스처의 다른 쓰임이 있으면 그것만으로 정한다. 없으면
+    // 화면에 보이는 동안 모든 mip을 요구하고, 보인 적이 있으면 그 뒤로 숨은 것으로 친다.
     Ignored,
     // 화면에 보이는 크기로 정한다.
     Measured,
-    // 크기를 재지 못한다. 관찰 지점과 상관없이 모든 mip을 요구한다.
+    // 크기를 재지 못한다. 관찰 지점과 상관없이 모든 mip을 요구한다. 보이는지는 올리고 깎는 순서만
+    // 정한다.
     FullMips
 };
 
@@ -93,13 +94,19 @@ struct TextureUse {
     TextureUseKind kind = TextureUseKind::Measured;
 };
 
+// 사용자가 있는 자리다.
+struct TextureUserPlace {
+    // world bounds(cm)다.
+    Box<double> bounds;
+    // 표면이 bounds 밖으로 더 나갈 수 있는 길이(cm)다. 머티리얼이 정점을 밀거나 변위하면 그
+    // 최댓값을 넣는다. 화면에 보이는지를 볼 때만 쓴다. 0 이상의 유한 값이어야 한다.
+    float margin = 0.0f;
+};
+
 // 프레임 하나의 입력이다. 값은 Tick이 끝날 때까지만 살아 있으면 된다.
 struct TextureStreamerInput {
+    // view마다 하나다. 사용자는 자기 World(StreamingViewpoint::world)의 것하고만 견준다.
     Span<const streaming::StreamingViewpoint> viewpoints;
-    // 화면에 그린 결과가 확정된 마지막 프레임 번호와, 렌더러가 그린 신호를 보내는지다
-    // (ResidencyInput의 같은 칸).
-    uint64 confirmedFrame = 0;
-    bool drawnFramesKnown = false;
     // 스트리밍하지 않는 텍스처가 쓰는 바이트다. 고정 목표인 등록은 streamer가 더하므로 넣지 않는다.
     uint64 nonStreamingBytes = 0;
 };

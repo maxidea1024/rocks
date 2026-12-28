@@ -162,3 +162,4 @@
 - 개정 105(2026-12-26): 실패한 readback(지형 TNR10 리뷰). 오류를 실은 `ReadbackReady` 통지에는 가져갈 결과가 없고 lane도 그 자리를 지운다(전에는 실패마다 자리가 하나씩 남았다). `PostReadbackResult`가 결과를 보관하지 못하면 같은 tag에 오류를 실은 통지를 보낸다. 기다리는 쪽이 답을 잃지 않는다.
 - 개정 111(2026-12-28): `RenderLane::SubmitUploads`(5.6절). 프레임 없이 업로드를 이어 가는 텍스처 스트리밍이 staging과 회수 대기 자원을 돌려받는다. 106–110은 지형 브랜치가 쓴다.
 - 개정 114(2026-12-29): `GraphImportOptions::mipLevelsFromDevice`와 `RenderGraph::MipLevels`(7.4절). 스트리밍이 mip을 바꾼 텍스처를 전에 적어 둔 수로 들이면 그래프 전체가 실패했다. 112와 113은 다른 브랜치가 쓴다.
+- 개정 115(2026-12-29): 5.2절 완료 통지에서 텍스처 스트리밍의 보임 신호를 뺐다. 보이는지는 상주 계획이 view의 절두체로 판단한다([텍스처 스트리밍](../TextureStreaming/README.ko.md) 결정 T3을 바꿈).

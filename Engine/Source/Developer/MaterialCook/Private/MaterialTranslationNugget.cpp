@@ -211,6 +211,7 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
             WriteGuid(writer, texture.id);
             writer.WriteU8(static_cast<uint8>(texture.kind));
             writer.WriteU8(static_cast<uint8>(texture.sampler));
+            writer.WriteU8(texture.wholeResident ? 1 : 0);
         }
 
         break;
@@ -464,7 +465,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
     case 4: {
         uint32 count = 0;
-        constexpr usize TextureBytes = 1 + 16 + 1 + 1;
+        constexpr usize TextureBytes = 1 + 16 + 1 + 1 + 1;
         if (!ReadCount(reader, TextureBytes, count)) {
             return false;
         }
@@ -475,14 +476,16 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
             texture.id = ReadGuid(reader);
             const uint8 kind = reader.ReadU8();
             const uint8 sampler = reader.ReadU8();
+            const uint8 wholeResident = reader.ReadU8();
             if (reader.Failed() || source > LastTextureSource || kind > LastTextureKind ||
-                sampler > LastTextureSampler) {
+                sampler > LastTextureSampler || wholeResident > 1) {
                 return false;
             }
 
             texture.source = static_cast<material::IrTextureSource>(source);
             texture.kind = static_cast<material::IrTextureKind>(kind);
             texture.sampler = static_cast<material::IrTextureSampler>(sampler);
+            texture.wholeResident = wholeResident != 0;
             // 참조 텍스처의 기본 asset은 자기 자신이다(파라미터는 처리기가 그래프에서 채운다).
             texture.defaultAsset =
                 texture.source == material::IrTextureSource::Asset ? texture.id : Guid{};
@@ -870,6 +873,13 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
     for (const material::IrTexture& texture : value.textures) {
         if (texture.source == material::IrTextureSource::Parameter &&
             !HasOrigin(value.origins.View(), texture.id)) {
+            return false;
+        }
+    }
+
+    // 스트리밍하지 않는 종류에는 전체 상주 표시가 없다.
+    for (const material::IrTexture& texture : value.textures) {
+        if (texture.wholeResident && !material::StreamsTextureMips(texture.kind)) {
             return false;
         }
     }

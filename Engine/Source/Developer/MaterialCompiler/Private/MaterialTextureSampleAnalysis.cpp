@@ -96,7 +96,7 @@ private:
         for (usize index = 0; index < values_.Size(); ++index) {
             const IrValue& value = values_[index];
             // 크기는 내용이 아니다. sparse volume texture는 상주를 따로 관리한다.
-            if (value.op == IrOp::TextureSize) {
+            if (value.op == IrOp::TextureSize || value.op == IrOp::ResidentTextureMip) {
                 continue;
             }
 
@@ -247,6 +247,11 @@ private:
             } else if (IsContextValue(sum.operands[0], ViewMipBias)) {
                 value = sum.operands[1];
             }
+        }
+
+        // 상주 mip에 맞추는 연산은 화면 미분을 쓰는 셰이더의 bias를 바꾸지 않는다.
+        if (values_[value].op == IrOp::ResidentTextureMip) {
+            value = values_[value].operands[2];
         }
 
         const UvSlope& bias = slopes_.AtPixel(value).components[0];

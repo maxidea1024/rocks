@@ -352,6 +352,7 @@ Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource&
         slot.sampler = static_cast<material::MaterialSamplerSource>(texture.sampler);
         slot.parameter = links.textureParameters[index];
         slot.texture = links.textures[index];
+        slot.wholeResident = texture.wholeResident;
         // 논리 크기 사용: TextureSize 명령의 피연산자(Texture 명령)가 이 slot이다.
         for (const material::IrValue& step : source.steps) {
             if (step.op != IrOp::TextureSize || step.operandCount == 0 ||

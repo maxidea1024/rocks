@@ -1,5 +1,7 @@
 #include "ResidencyTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 using namespace rocks;
 // 예산 배분과 전송 요청 시험이다(Docs/Design/TextureStreaming 4.5·4.7·4.10절).
 namespace texture_streaming_budget_tests_file {
@@ -21,16 +23,17 @@ ResidencySettings PoolOf(uint64 bytes) noexcept {
 
 TEST(TextureStreaming_BudgetDropsLowestPriorityFirst) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 10000;
     const StreamingTextureDesc desc = SquareTexture(11, 1);
     const auto visible = fixture.Add(desc);
     const auto recent = fixture.Add(desc);
     const auto old = fixture.Add(desc);
-    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(visible, UseAt(1.0, 1024.0f)), 10000));
-    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(recent, UseAt(1.0, 1024.0f)), 9000));
-    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(old, UseAt(1.0, 1024.0f)), 2000));
-    fixture.Run();
+    fixture.Use(visible, UseToward(Front, 1024.0f));
+    fixture.Use(recent, UseToward(Side, 1024.0f));
+    fixture.Use(old, UseToward(Above, 1024.0f));
+    // 1000프레임 전까지 recent를, 그보다 7000프레임 전까지 old를 보았다.
+    fixture.Look(Above);
+    fixture.Look(Side, 7000);
+    fixture.Look(Front, 1000);
     CHECK(fixture.Get(visible).retentionPriority > fixture.Get(recent).retentionPriority);
     CHECK(fixture.Get(recent).retentionPriority > fixture.Get(old).retentionPriority);
     const uint64 all = desc.BytesFor(11) + 2 * desc.BytesFor(10);
@@ -58,17 +61,11 @@ TEST(TextureStreaming_BudgetDropsLowestPriorityFirst) {
 
 TEST(TextureStreaming_RetentionPriorityTable) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 10000;
     const auto priority = [&fixture](const StreamingTextureDesc& desc, const TextureUseDesc& use,
-                                     bool drawn) noexcept {
+                                     bool seen) noexcept {
         const auto texture = fixture.Add(desc);
         const auto handle = fixture.Use(texture, use);
-        if (drawn) {
-            CHECK(fixture.planner.ReportUseDrawn(handle, 10000));
-        }
-
-        fixture.Run();
+        fixture.Look(seen ? Front : Back);
         const int32 value = fixture.Get(texture).retentionPriority;
         CHECK(fixture.planner.RemoveUse(handle));
         CHECK(fixture.planner.RemoveTexture(texture));
@@ -103,13 +100,12 @@ TEST(TextureStreaming_RetentionPriorityTable) {
 // 아무도 쓰지 않는 텍스처는 보이는 것이 아니다. 방금 시야를 벗어난 텍스처보다 먼저 깎인다.
 TEST(TextureStreaming_UnusedTextureYieldsToARecentlyHiddenOne) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 10000;
     const StreamingTextureDesc desc = SquareTexture(11);
     const auto hidden = fixture.Add(desc, 11);
     const auto unused = fixture.Add(desc, 11);
-    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(hidden, UseAt(1.0, 1024.0f)), 9900));
-    fixture.Run();
+    fixture.Use(hidden, UseToward(Side, 1024.0f));
+    fixture.Look(Side);
+    fixture.Look(Front, 100);
     CHECK(fixture.Get(hidden).retentionPriority > fixture.Get(unused).retentionPriority);
     // 숨은 것이 원하는 만큼(mip 10개)과 조금만 남는다.
     fixture.Configure(PoolOf(desc.BytesFor(10) + desc.BytesFor(5)));
@@ -120,11 +116,11 @@ TEST(TextureStreaming_UnusedTextureYieldsToARecentlyHiddenOne) {
 
 TEST(TextureStreaming_TerrainAndHlodAreNeverDropped) {
     Fixture fixture;
-    StreamingTextureDesc terrain = SquareTexture(11);
+    StreamingTextureDesc terrain = UsedAnywhere(SquareTexture(11));
     terrain.terrain = true;
-    StreamingTextureDesc hlod = SquareTexture(11);
+    StreamingTextureDesc hlod = UsedAnywhere(SquareTexture(11));
     hlod.hierarchicalLod = true;
-    StreamingTextureDesc forced = SquareTexture(11);
+    StreamingTextureDesc forced = UsedAnywhere(SquareTexture(11));
     forced.forceResident = true;
     const auto terrainTexture = fixture.Add(terrain);
     const auto hlodTexture = fixture.Add(hlod);
@@ -217,8 +213,6 @@ TEST(TextureStreaming_SmallPoolIsUsedFromTheStart) {
 
 TEST(TextureStreaming_RequestsAreOrderedByLoadPriority) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 10000;
     const StreamingTextureDesc desc = SquareTexture(9, 1);
     StreamingTextureDesc first = desc;
     first.highPriority = true;
@@ -227,16 +221,15 @@ TEST(TextureStreaming_RequestsAreOrderedByLoadPriority) {
     const auto visibleFirst = fixture.Add(first, 7);
     const auto hiddenRecent = fixture.Add(desc, 7);
     const auto hiddenOld = fixture.Add(desc, 7);
-    const auto useAndDraw = [&fixture](StreamingTextureHandle texture, float size,
-                                       uint64 frame) noexcept {
-        REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(texture, UseAt(1.0, size)), frame));
-    };
-    useAndDraw(visibleFar, 256.0f, 10000);
-    useAndDraw(visibleMissing, 256.0f, 10000);
-    useAndDraw(visibleFirst, 256.0f, 10000);
-    useAndDraw(hiddenRecent, 256.0f, 9900);
-    useAndDraw(hiddenOld, 256.0f, 5000);
-    fixture.Run();
+    for (const auto texture : {visibleFar, visibleMissing, visibleFirst}) {
+        fixture.Use(texture, UseToward(Front, 256.0f));
+    }
+
+    fixture.Use(hiddenRecent, UseToward(Side, 256.0f));
+    fixture.Use(hiddenOld, UseToward(Above, 256.0f));
+    fixture.Look(Above);
+    fixture.Look(Side, 4900);
+    fixture.Look(Front, 100);
 
     const Span<const MipTransferRequest> requests = fixture.planner.StreamIns();
     REQUIRE(requests.Size() == 5);
@@ -250,6 +243,68 @@ TEST(TextureStreaming_RequestsAreOrderedByLoadPriority) {
     // 보이면서, 먼저 올릴 텍스처이거나 많이 모자란 것만 급하다.
     CHECK(requests[0].urgent && requests[1].urgent);
     CHECK(!requests[2].urgent && !requests[3].urgent && !requests[4].urgent);
+}
+
+// 크기를 재지 못해 모든 mip을 요구한 것은 화면에 보이는 다른 텍스처보다 앞서지 않는다. 먼저 올리는
+// 것은 forceResident뿐이다.
+TEST(TextureStreaming_UnmeasuredTexturesDoNotJumpTheQueue) {
+    Fixture fixture;
+    const StreamingTextureDesc desc = SquareTexture(9, 1);
+    StreamingTextureDesc anywhereDesc = desc;
+    anywhereDesc.usedAnywhere = true;
+    StreamingTextureDesc forcedDesc = desc;
+    forcedDesc.forceResident = true;
+    const auto wall = fixture.Add(desc, 1);
+    fixture.Use(wall, UseToward(Front, 256.0f));
+    TextureUseDesc full = UseToward(Back, 0.0f);
+    full.kind = StreamingUseKind::FullMips;
+    const auto behind = fixture.Add(desc, 1);
+    fixture.Use(behind, full);
+    const auto anywhere = fixture.Add(anywhereDesc, 1);
+    const auto forced = fixture.Add(forcedDesc, 1);
+    fixture.Look(Front);
+    const Span<const MipTransferRequest> requests = fixture.planner.StreamIns();
+    REQUIRE(requests.Size() == 4);
+    // 우선순위가 같으면 자리 번호가 큰 것이 먼저다.
+    CHECK(requests[0].texture == anywhere && requests[0].priority == 1024 + 256);
+    CHECK(requests[1].texture == wall && requests[1].priority == 1024 + 256);
+    CHECK(requests[2].texture == forced && requests[2].priority == 1 + 512 + 256);
+    CHECK(requests[3].texture == behind && requests[3].priority == 1 + 256);
+    CHECK(requests[0].urgent && requests[1].urgent && !requests[2].urgent && !requests[3].urgent);
+    CHECK(fixture.Get(anywhere).retentionPriority == fixture.Get(wall).retentionPriority);
+    CHECK(fixture.Get(behind).retentionPriority == 512 + 256 + 1);
+    CHECK(fixture.Get(forced).retentionPriority == 2048 + 512 + 256 + 1);
+
+    // 예산이 모자라면 등 뒤의 것부터 깎는다.
+    fixture.Configure(PoolOf(4 * desc.BytesFor(9) - 1));
+    fixture.Run();
+    CHECK(fixture.Get(behind).budgetedMips == 8 && fixture.Get(wall).budgetedMips == 9);
+    CHECK(fixture.Get(anywhere).budgetedMips == 9 && fixture.Get(forced).budgetedMips == 9);
+}
+
+// 등 뒤의 가까운 물체와 앞의 먼 물체가 함께 쓰는 텍스처다. 목표가 보이는 mip보다 커도, 보이는
+// 만큼이 많이 모자라면 급하다.
+TEST(TextureStreaming_UrgencyFollowsTheVisibleMips) {
+    Fixture fixture;
+    const StreamingTextureDesc desc = SquareTexture(11, 1);
+    const auto shared = fixture.Add(desc, 1);
+    fixture.Use(shared, UseToward(Back, 1024.0f));
+    const auto front = fixture.Use(shared, UseToward(Front, 8.0f));
+    fixture.Look(Front);
+    CHECK(fixture.Get(shared).visibleMips == 4 && fixture.Get(shared).budgetedMips == 10);
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(fixture.planner.StreamIns()[0].urgent);
+    // 보이는 만큼은 두 mip만 모자라면 급하지 않다. 목표까지는 많이 남았어도 그렇다.
+    REQUIRE(fixture.planner.UpdateUse(front, UseToward(Front, 4.0f)));
+    fixture.Look(Front);
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(!fixture.planner.StreamIns()[0].urgent);
+    CHECK(fixture.planner.StreamIns()[0].priority == 1024 + 256);
+    // 보이는 만큼은 다 있으면 급하지 않다.
+    REQUIRE(fixture.planner.SetResidency(shared, 4, 4));
+    fixture.Look(Front);
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(!fixture.planner.StreamIns()[0].urgent);
 }
 
 TEST(TextureStreaming_StreamOutOrder) {

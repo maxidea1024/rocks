@@ -122,6 +122,11 @@ struct MaterialRenderInfo {
     // TextureStreaming 5.7.7절). 셰이더가 그 자리에 텍스처를 실제로 쓰는지는 보지 않는다. desc가
     // 있을 때만 뜻이 있다.
     bool hasTexturedShape = false;
+    // 표면이 메시의 bounds 밖으로 나갈 수 있는 길이(cm)다. 앞은 정점을 미는 길이(WPO)로 world의
+    // 길이이고, 뒤는 변위로 인스턴스 배율 1의 길이다. 쓰지 않으면 0이다. WPO의 한도를 정하지 않은
+    // 머티리얼도 0이다: 얼마나 나갈지 모르므로 렌더러도 bounds를 키우지 않는다.
+    float worldOffsetReach = 0.0f;
+    float displacementReach = 0.0f;
 };
 
 // 준비가 끝난 머티리얼 새 판을 지금 보일지다(Docs/Design/RocksStrata 49.4절 2항).

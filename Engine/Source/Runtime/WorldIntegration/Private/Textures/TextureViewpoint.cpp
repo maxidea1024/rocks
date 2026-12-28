@@ -1,6 +1,7 @@
 #include <WorldIntegration/Textures/TextureViewpoint.h>
 
 #include <Core/Math/MathUtility.h>
+#include <RenderData/ViewFrustum.h>
 
 namespace rocks {
 
@@ -17,13 +18,15 @@ bool AccumulatesAtOutputSize(const render::ViewDesc& view) noexcept {
 } // namespace
 
 Optional<streaming::StreamingViewpoint> TextureViewpointOf(const render::ViewDesc& view) noexcept {
-    if (view.renderSize.x <= 0 || !view.cameraLocation.IsFinite()) {
+    const auto frustum = render::TryMakeViewFrustum(view);
+    if (!frustum) {
         return NullOpt;
     }
 
     const bool upsampled = view.outputSize.x > 0 && AccumulatesAtOutputSize(view);
     streaming::StreamingViewpoint viewpoint;
     viewpoint.position = view.cameraLocation;
+    viewpoint.frustum = frustum.Value();
     // 출력보다 크게 그리면(supersampling) 렌더러는 mip을 렌더 해상도에 맞춰 고른다.
     viewpoint.sampleWidth = static_cast<float>(
         upsampled ? math::Max(view.outputSize.x, view.renderSize.x) : view.renderSize.x);

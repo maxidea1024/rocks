@@ -168,16 +168,19 @@ private:
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
-            : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
-              textures(allocator), textureExtents(allocator), textureShapes(allocator),
-              textureScales(allocator), profiles(allocator), userSceneTextures(allocator),
-              baseValues(allocator), sparseVolumeTextureAssets(allocator) {
+            : parameters(allocator), textureAssets(allocator), textureUsers(allocator),
+              textureErrors(allocator), textures(allocator), textureExtents(allocator),
+              textureShapes(allocator), textureScales(allocator), profiles(allocator),
+              userSceneTextures(allocator), baseValues(allocator),
+              sparseVolumeTextureAssets(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
         // 텍스처 표 칸마다 텍스처 에셋이다(null이면 텍스처 없음 — TextureRenderCache 사용자는
         // null이 아닌 칸마다 하나).
         Array<AssetId> textureAssets;
+        // 칸마다 텍스처를 잡은 사용자 종류다. 같은 종류로 찾고 놓는다.
+        Array<TextureUserKind> textureUsers;
         // 칸마다 텍스처 요청 오류다(MaterialRenderInfo::textureErrors).
         Array<ErrorCode> textureErrors;
         Array<render::RenderTextureRef> textures;
@@ -202,6 +205,9 @@ private:
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
         // MaterialRenderInfo::hasTexturedShape다.
         bool hasTexturedShape = false;
+        // MaterialRenderInfo의 같은 이름이다.
+        float worldOffsetReach = 0.0f;
+        float displacementReach = 0.0f;
         render::RenderMaterialDesc desc;
     };
 
@@ -267,6 +273,9 @@ private:
     bool IsRefreshPending(AssetId material, const Entry& entry) const noexcept;
     // 텍스처의 새 판을 기다리며 비워 둔 칸이 지금 판에 있는지다.
     static bool HasBlankTexture(const Entry& entry) noexcept;
+    // 칸 index의 텍스처를 그 칸의 사용자 종류로 찾는다. 모든 mip이 필요한 텍스처의 큰 mip을 읽지
+    // 못했으면 지금 있는 mip이다.
+    bool FindTexture(const Storage& storage, usize index, TextureRenderInfo& out) const noexcept;
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
     bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;

@@ -278,4 +278,13 @@ TEST(WorldIntegration_RenderSceneTextureSettleHoldsCaptures) {
     CHECK(!settling() && !rig.frame.packets[1].changes.texturesSettling);
     rig.resources.settlingTextures = 1;
     CHECK(countHeld() == CaptureWaitFrames);
+
+    // 다른 World의 텍스처는 기다리지 않는다.
+    rig.resources.settlingTextures = 0;
+    CHECK(!settling());
+    rig.resources.settlingTextures = 1;
+    rig.resources.settlingWorld = rig.secondScene->TextureWorld();
+    CHECK(!settling() && rig.frame.packets[1].changes.texturesSettling);
+    rig.resources.settlingWorld = rig.scene->TextureWorld();
+    CHECK(settling() && !rig.frame.packets[1].changes.texturesSettling);
 }

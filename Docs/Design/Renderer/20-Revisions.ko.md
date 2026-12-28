@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 827(2026-12-29): 투영의 검사와 절두체를 만드는 코드를 RenderData의 `ViewFrustum.h`로 옮겼다(22.4절). 변위의 범위(`PolyteDisplacementRange`)도 RenderData에 둔다. 텍스처 스트리밍이 렌더러와 같은 영역으로 보이는지를 판단한다. 결과는 바뀌지 않는다.
 - 개정 826(2026-12-29): 처음 찍는 반사 capture와 sky 장면 capture는 텍스처의 큰 mip이 처음 올라올 때까지 기다린다(30.3절). 게임 lane이 `SceneChangeList::texturesSettling`으로 알리고 상한도 게임 lane이 센다. 이미 찍은 capture는 기다리지 않는다. 자세한 규칙은 TextureStreaming 5.7.7절이다.
 - 개정 820(2026-12-28): Radia 지형 카드의 최소 크기는 여유(`terrain_margin`)만큼 넓히기 전의 상자로 잰다(37.5s절 4). 전에는 넓힌 상자로 재서 `mesh_cards.min_size`보다 작은 지형도 카드를 받았다.
 - 개정 819(2026-12-28): 지형이 `affectDynamicIndirectLighting`을 따른다(37.5s절 RDD168). `TerrainRenderDesc`에 같은 이름의 필드를 더한다. 끄면 Radia 카드가 없고, 경로 추적의 간접 광선에 보이지 않는다. `affectDistanceFieldLighting`만 끈 지형은 이제 카드를 남긴다(전에는 카드도 없었다). 셰이더 셋(`GlobalDistanceFieldTerrain*.rsf`)이 바뀌어 엔진 셰이더를 다시 쿠킹한다.

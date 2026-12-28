@@ -57,7 +57,9 @@ enum class MaterialDiagnosticCode : uint32 {
     // ThinTranslucent는 Renderer 32.12절 RS9d2).
     ShadingModelRule = 109,
     // 영역·블렌드 모드·반투명 pass의 조합이 맞지 않는다(6.8절 "머티리얼 설정 규칙").
-    DomainBlendRule = 110
+    DomainBlendRule = 110,
+    // 텍스처를 스트리밍하지 않고 모든 mip을 메모리에 둔다(정보 — TextureStreaming 5.8.1절).
+    WholeResidentTexture = 111
 };
 
 constexpr uint32 ToDiagnosticCode(MaterialDiagnosticCode code) noexcept {

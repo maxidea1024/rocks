@@ -724,6 +724,106 @@ TEST(WorldIntegration_RuntimeMaterialCacheRefreshed) {
           bench.resources.Find(ParentAsset)->users == 0);
 }
 
+// 값으로 넣은 텍스처는 그 파라미터를 읽는 셰이더가 바라는 종류로 잡는다. 같은 텍스처라도 모든 mip이
+// 필요한 파라미터만 모든 mip을 기다리고, 큰 mip을 읽지 못하면 있는 mip으로 그린다.
+TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentTextures) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    // Weights(slot 0)만 모든 mip이 필요하다.
+    bench.parent.artifacts[0].textures[0].wholeResident = true;
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
+    texture.textureTailOnly = true;
+    for (const StringView name : {StringView("Weights"), StringView("Detail")}) {
+        REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named(name),
+                                       RuntimeMaterialTexture(FirstTexture)));
+    }
+
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
+    const auto shows = [&bench](uint32 parameter) noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[parameter].texture].slot ==
+               bench.resources.TextureSlot(FirstTexture);
+    };
+    CHECK(!shows(WeightsParameter) && shows(DetailParameter));
+    CHECK(texture.streamedUsers > 0 && texture.users > texture.streamedUsers);
+
+    // 모든 mip이 올라왔다.
+    texture.textureTailOnly = false;
+    bench.cache.Update();
+    CHECK(shows(WeightsParameter) && shows(DetailParameter));
+    bench.cache.Release(bench.id);
+    CHECK(texture.users == 0 && texture.streamedUsers == 0);
+
+    // 큰 mip을 읽지 못했다.
+    texture.textureTailOnly = true;
+    texture.textureTailFailed = true;
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.Update();
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(shows(WeightsParameter) && shows(DetailParameter));
+    bench.cache.Release(bench.id);
+    CHECK(texture.users == 0 && texture.streamedUsers == 0);
+}
+
+// 부모의 새 판에서 텍스처는 그대로이고 종류만 바뀐다. 새 종류로 준비될 때까지 옛 종류로 쥔 것을
+// 그린다.
+TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentChanges) {
+    for (const bool whole : {false, true}) {
+        Bench bench;
+        REQUIRE(bench.ready);
+        bench.parent.artifacts[0].textures[0].wholeResident = !whole;
+        bench.ParentReady();
+        bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+        FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
+        REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                       RuntimeMaterialTexture(FirstTexture)));
+        REQUIRE(bench.cache.Acquire(bench.id));
+        bench.cache.MarkSent(bench.id);
+        const auto shows = [&bench]() noexcept {
+            const render::RenderMaterialDesc& desc = *bench.Info().desc;
+            return desc.textures[desc.parameters[WeightsParameter].texture].slot ==
+                   bench.resources.TextureSlot(FirstTexture);
+        };
+        REQUIRE(shows());
+        CHECK(texture.streamedUsers == (whole ? texture.users : 0));
+
+        Array<material::MaterialArtifact> artifacts(bench.allocator);
+        REQUIRE(artifacts.TryEmplaceBack(bench.allocator));
+        for (const material::MaterialTextureSlot& old : bench.parent.artifacts[0].textures) {
+            material::MaterialTextureSlot slot = old;
+            slot.wholeResident = whole && slot.parameter == WeightsParameter;
+            const uint32 number = static_cast<uint32>(artifacts[0].textures.Size());
+            REQUIRE((artifacts[0].textures.TryPushBack(slot) &&
+                     artifacts[0].textureSamples.TryPushBack(PlainSample(number))));
+        }
+
+        render::RenderMaterialDesc next = bench.resources.materialDesc;
+        next.artifacts = artifacts.View();
+        bench.resources.Ensure(ParentAsset).desc = &next;
+        // 지금은 꼬리만 있어 Full 사용자는 기다린다.
+        texture.textureTailOnly = true;
+        RenderResourceSwap swap(bench.allocator);
+        REQUIRE(swap.materials.TryPushBack(ParentAsset));
+        bench.cache.NoteRefreshed(swap);
+        bench.cache.Update();
+        CHECK(shows());
+        texture.textureTailOnly = false;
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            bench.cache.Update();
+            bench.cache.MarkSent(bench.id);
+        }
+
+        CHECK(shows());
+        CHECK(!bench.cache.HasPendingRefresh());
+        bench.cache.Release(bench.id);
+        CHECK(texture.users == 0 && texture.streamedUsers == 0);
+        CHECK(bench.resources.Find(ParentAsset)->users == 0);
+    }
+}
+
 // 실패한 부모를 고쳐 저장하면 런타임 머티리얼도 살아난다.
 TEST(WorldIntegration_RuntimeMaterialCacheParentRecovers) {
     Bench bench;

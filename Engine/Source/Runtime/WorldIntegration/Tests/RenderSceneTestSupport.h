@@ -71,6 +71,8 @@ struct FakeResources final : public RenderSceneResources {
     TextureUseRecorder* textureUses = nullptr;
     // 큰 mip이 올라오는 중인 텍스처의 수와, 다 올라온 마지막 때의 번호다.
     uint32 settlingTextures = 0;
+    static constexpr uint32 AnyWorld = ~0u;
+    uint32 settlingWorld = AnyWorld;
     uint64 settledTextureRevision = 0;
     // 항목 하나의 profile 칸 상한이다.
     static constexpr usize MaxProfileSlots = 4;
@@ -152,6 +154,9 @@ struct FakeResources final : public RenderSceneResources {
         // 텍스처의 큰 mip이 다 올라온 때의 번호와, 머티리얼의 모양이 텍스처에 달렸는지다.
         uint64 settledRevision = 0;
         bool hasTexturedShape = false;
+        // 머티리얼이 표면을 bounds 밖으로 밀 수 있는 길이다(MaterialRenderInfo의 같은 이름).
+        float worldOffsetReach = 0.0f;
+        float displacementReach = 0.0f;
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
@@ -274,8 +279,10 @@ struct FakeResources final : public RenderSceneResources {
         return textureUses;
     }
 
-    uint32 SettlingTextures() const noexcept override {
-        return settlingTextures;
+    // world가 settlingWorld이거나, 그것을 정하지 않았으면 settlingTextures다.
+    uint32 SettlingTextures(uint32 world) const noexcept override {
+        const bool counted = settlingWorld == AnyWorld || settlingWorld == world;
+        return counted ? settlingTextures : 0;
     }
 
     uint64 SettledTextureRevision() const noexcept override {
@@ -338,6 +345,8 @@ struct FakeResources final : public RenderSceneResources {
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         out.polyte = entry->polyte;
         out.hasTexturedShape = entry->hasTexturedShape;
+        out.worldOffsetReach = entry->worldOffsetReach;
+        out.displacementReach = entry->displacementReach;
         return true;
     }
 

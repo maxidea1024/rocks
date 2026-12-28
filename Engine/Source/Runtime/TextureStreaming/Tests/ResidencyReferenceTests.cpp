@@ -17,39 +17,88 @@ namespace {
 constexpr usize TextureCount = 60;
 constexpr usize UseCount = 400;
 constexpr usize ViewCount = 3;
-constexpr uint64 Now = 20000;
+// 앞의 몇 개는 크기를 정하지 않는 기록만 갖고, 뒤의 몇 개는 기록이 없다.
+constexpr uint32 UnsizedTextures = 8;
+constexpr uint32 UnusedTextures = 8;
+// 관찰 지점은 앞의 두 World에만 있다. 셋째 World의 기록은 크기를 끝내 모른다.
+constexpr uint32 ViewedWorlds = 2;
 
 struct SceneTexture {
     StreamingTextureDesc desc;
     uint32 resident = 0;
     uint32 requested = 0;
-    uint64 drawn = NeverDrawnFrame;
+};
+
+// 기준 모형이 기록마다 적어 두는 것이다. 단위는 계획과 같지만 따로 계산한다.
+struct UseHistory {
+    bool everSeen = false;
+    uint64 framesSinceSeen = 0;
+    bool measured = false;
+    bool expiring = false;
+    double hidden = 0.0;
+    double visible = 0.0;
 };
 
 struct SceneUse {
     TextureUseDesc desc;
     usize texture = 0;
-    uint64 drawn = NeverDrawnFrame;
+    UseHistory history;
 };
 
 struct Scene {
     SceneTexture textures[TextureCount];
     SceneUse uses[UseCount];
     StreamingViewpoint views[ViewCount];
+    usize viewCount = 0;
+    uint32 elapsedFrames = 0;
     ResidencySettings settings;
     uint64 nonStreamingBytes = 0;
-    bool drawnFramesKnown = false;
 };
 
-uint64 RandomFrame(RandomStream& random) noexcept {
-    switch (random.NextUInt32Below(4)) {
-    case 0:
-        return NeverDrawnFrame;
-    case 1:
-        return Now - random.NextUInt32Below(60);
-    default:
-        return Now - random.NextUInt32Below(12000);
+TextureUseDesc RandomUse(RandomStream& random, bool unsized) noexcept {
+    TextureUseDesc desc =
+        UseAt(random.NextFloatInRange(-5000.0f, 5000.0f), random.NextFloatInRange(0.0f, 400.0f),
+              random.NextFloatInRange(1.0f, 300.0f));
+    desc.boundsMargin = random.NextBool() ? random.NextFloatInRange(0.0f, 200.0f) : 0.0f;
+    desc.world =
+        random.NextUInt32Below(16) == 0 ? ViewedWorlds : random.NextUInt32Below(ViewedWorlds);
+    const uint32 kind = random.NextUInt32Below(24);
+    if (unsized || kind == 2) {
+        desc.kind = StreamingUseKind::Unsized;
+    } else if (kind == 0) {
+        desc = FixedUse(random.NextFloatInRange(0.0f, 2048.0f));
+    } else if (kind == 1) {
+        desc.kind = StreamingUseKind::FullMips;
     }
+
+    desc.loadFully = random.NextUInt32Below(24) == 0;
+    return desc;
+}
+
+// 다음 계산의 관찰 지점과 지난 프레임 수를 새로 고른다. 관찰 지점이 하나도 없을 때도 있다.
+void MoveViews(Scene& scene, RandomStream& random) noexcept {
+    scene.viewCount = random.NextUInt32Below(static_cast<uint32>(ViewCount) + 1);
+    for (StreamingViewpoint& view : scene.views) {
+        view =
+            ViewAt(random.NextFloatInRange(-5000.0f, 5000.0f),
+                   random.NextFloatInRange(640.0f, 3840.0f), random.NextFloatInRange(0.5f, 4.0f));
+        view.world = random.NextUInt32Below(ViewedWorlds);
+        view.frustum.planeCount = random.NextUInt32Below(4);
+        for (uint32 plane = 0; plane < view.frustum.planeCount; ++plane) {
+            // 물체가 x축을 따라 있으므로 x 쪽으로 기운 평면이 고르게 가른다.
+            const Vector3<double> direction(random.NextFloatInRange(-3.0f, 3.0f),
+                                            random.NextFloatInRange(-1.0f, 1.0f),
+                                            random.NextFloatInRange(-1.0f, 1.0f));
+            auto made =
+                Plane<double>::TryMake(direction, random.NextFloatInRange(-6000.0f, 1500.0f));
+            REQUIRE(made);
+            view.frustum.planes[plane] = made.Value();
+        }
+    }
+
+    constexpr uint32 Elapsed[] = {0, 1, 5, 15, 30, 31};
+    const uint32 pick = random.NextUInt32Below(8);
+    scene.elapsedFrames = pick < 6 ? Elapsed[pick] : random.NextUInt32Below(9000);
 }
 
 void MakeScene(Scene& scene, uint64 seed) noexcept {
@@ -70,38 +119,21 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
         desc.hierarchicalLod = random.NextUInt32Below(12) == 0;
         desc.highPriority = random.NextUInt32Below(5) == 0;
         desc.lightmap = random.NextUInt32Below(8) == 0;
+        desc.usedAnywhere = random.NextUInt32Below(12) == 0;
         desc.tieBreaker = random.NextUInt32Below(3);
         texture.desc = desc;
         texture.resident = tail + random.NextUInt32Below(mips - tail + 1);
         texture.requested = random.NextUInt32Below(3) == 0
                                 ? tail + random.NextUInt32Below(mips - tail + 1)
                                 : texture.resident;
-        texture.drawn = RandomFrame(random);
     }
 
     for (SceneUse& use : scene.uses) {
-        const float x = random.NextFloatInRange(-5000.0f, 5000.0f);
-        use.desc =
-            UseAt(x, random.NextFloatInRange(0.0f, 400.0f), random.NextFloatInRange(1.0f, 300.0f));
-        const uint32 kind = random.NextUInt32Below(20);
-        if (kind == 0) {
-            use.desc = FixedUse(random.NextFloatInRange(0.0f, 2048.0f));
-        } else if (kind == 1) {
-            use.desc.kind = StreamingUseKind::FullMips;
-        }
-
-        use.desc.loadFully = random.NextUInt32Below(20) == 0;
-        // 뒤의 텍스처 일부는 기록이 없다.
-        use.texture = random.NextUInt32Below(static_cast<uint32>(TextureCount - 8));
-        use.drawn = RandomFrame(random);
+        use.texture = random.NextUInt32Below(static_cast<uint32>(TextureCount) - UnusedTextures);
+        use.desc = RandomUse(random, use.texture < UnsizedTextures);
     }
 
-    for (StreamingViewpoint& view : scene.views) {
-        view =
-            ViewAt(random.NextFloatInRange(-5000.0f, 5000.0f),
-                   random.NextFloatInRange(640.0f, 3840.0f), random.NextFloatInRange(0.5f, 4.0f));
-    }
-
+    MoveViews(scene, random);
     scene.settings = ResidencySettings{};
     scene.settings.poolBytes = (20ull + random.NextUInt32Below(300)) * Mebibyte;
     scene.settings.marginBytes = random.NextUInt32Below(5) * Mebibyte;
@@ -111,7 +143,6 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
     constexpr float HiddenScales[] = {0.1f, 0.25f, 0.5f, 1.0f};
     scene.settings.hiddenScale = HiddenScales[random.NextUInt32Below(4)];
     scene.nonStreamingBytes = random.NextUInt32Below(20) * Mebibyte;
-    scene.drawnFramesKnown = random.NextUInt32Below(4) != 0;
 }
 
 // ---- 기준 모형 ----
@@ -130,6 +161,7 @@ struct Model {
     int32 load = 0;
     bool full = false;
     bool low = false;
+    bool unknown = false;
 };
 
 uint32 ModelMips(double size, const Model& model) noexcept {
@@ -150,29 +182,94 @@ double ModelDistance(const StreamingViewpoint& view, const Box<double>& box) noe
                      math::Sqrt(offset.x * offset.x + offset.y * offset.y + offset.z * offset.z));
 }
 
-bool DrawnWithin(uint64 frame, uint64 window) noexcept {
-    return frame != NeverDrawnFrame && frame + window >= Now;
-}
+// 여유만큼 키운 상자의 모서리 하나라도 안쪽에 있어야 그 평면을 지난다.
+bool ModelSees(const StreamingViewpoint& view, const TextureUseDesc& desc) noexcept {
+    const double margin = desc.boundsMargin;
+    for (uint32 plane = 0; plane < view.frustum.planeCount; ++plane) {
+        bool inside = false;
+        for (uint32 corner = 0; corner < 8; ++corner) {
+            const Vector3<double> point(
+                (corner & 1) != 0 ? desc.bounds.max.x + margin : desc.bounds.min.x - margin,
+                (corner & 2) != 0 ? desc.bounds.max.y + margin : desc.bounds.min.y - margin,
+                (corner & 4) != 0 ? desc.bounds.max.z + margin : desc.bounds.min.z - margin);
+            const Vector3<double> offset = point - view.position;
+            const Plane<double>& side = view.frustum.planes[plane];
+            inside = inside || offset.x * side.normal.x + offset.y * side.normal.y +
+                                       offset.z * side.normal.z >=
+                                   side.distance;
+        }
 
-int32 ModelDecay(uint64 drawn, bool known) noexcept {
-    if (!known) {
-        return 255;
-    }
-
-    return drawn == NeverDrawnFrame
-               ? 1
-               : math::Clamp(255 - static_cast<int32>((Now - drawn) / 60), 1, 255);
-}
-
-uint64 LastDrawn(const Scene& scene, usize index) noexcept {
-    uint64 drawn = scene.textures[index].drawn;
-    for (const SceneUse& use : scene.uses) {
-        if (use.texture == index) {
-            drawn = math::Max(drawn, use.drawn);
+        if (!inside) {
+            return false;
         }
     }
 
-    return drawn;
+    return true;
+}
+
+// 계산 한 번만큼 기록의 이력을 나아간다.
+void StepHistory(const Scene& scene, SceneUse& use) noexcept {
+    UseHistory& history = use.history;
+    history.expiring = false;
+    if (use.desc.kind == StreamingUseKind::FixedSize) {
+        history = UseHistory{.everSeen = true,
+                             .framesSinceSeen = 0,
+                             .measured = true,
+                             .expiring = false,
+                             .hidden = use.desc.texelFactor,
+                             .visible = use.desc.texelFactor};
+        return;
+    }
+
+    bool watched = false;
+    bool seen = false;
+    double hidden = 0.0;
+    double visible = 0.0;
+    for (usize index = 0; index < scene.viewCount; ++index) {
+        const StreamingViewpoint& view = scene.views[index];
+        if (view.world != use.desc.world) {
+            continue;
+        }
+
+        watched = true;
+        seen = seen || ModelSees(view, use.desc);
+        double width = view.sampleWidth;
+        if (scene.settings.maxEffectiveScreenSize > 0.0f) {
+            width = math::Min<double>(width, scene.settings.maxEffectiveScreenSize);
+        }
+
+        const double base =
+            use.desc.texelFactor * width * 0.5 / ModelDistance(view, use.desc.bounds);
+        hidden = math::Max(hidden, base * math::Min(view.boost, 1.5f));
+        visible = math::Max(visible, base * view.boost);
+    }
+
+    if (!watched) {
+        return;
+    }
+
+    history.measured = true;
+    history.hidden = hidden;
+    history.visible = visible;
+    if (seen) {
+        history.everSeen = true;
+        history.framesSinceSeen = 0;
+    } else {
+        history.framesSinceSeen += scene.elapsedFrames;
+        history.expiring = history.everSeen && history.framesSinceSeen <= 30;
+    }
+}
+
+int32 ModelDecay(const Scene& scene, usize index) noexcept {
+    int32 decay = 1;
+    for (const SceneUse& use : scene.uses) {
+        if (use.texture == index && use.history.everSeen) {
+            const uint64 lost = math::Min<uint64>(use.history.framesSinceSeen / 60, 254);
+            decay = math::Max(decay, 255 - static_cast<int32>(lost));
+        }
+    }
+
+    return decay;
 }
 
 void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
@@ -192,76 +289,98 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
                         ? math::Clamp(desc.mipCount - static_cast<uint32>(desc.streamedMips), tail,
                                       model.maximum)
                         : tail;
+    const double top = static_cast<double>(1u << (model.maximum - 1));
 
+    // 크기를 재는 기록이다.
     double all = 0.0;
     double visible = 0.0;
-    bool used = false;
+    usize sizedUses = 0;
+    bool wantsAll = desc.usedAnywhere;
+    bool showsAll = desc.usedAnywhere;
+    bool loadsFully = false;
+    bool unknown = false;
+    // 크기를 정하지 않는 기록이다.
+    usize unsizedUses = 0;
+    bool unsizedVisible = false;
+    bool unsizedSeen = false;
+    bool unsizedUnknown = false;
     for (const SceneUse& use : scene.uses) {
         if (use.texture != index) {
             continue;
         }
 
-        used = true;
-        const bool seen = !scene.drawnFramesKnown || DrawnWithin(use.drawn, 30);
-        if (use.desc.kind == StreamingUseKind::FixedSize) {
-            all = math::Max<double>(all, use.desc.texelFactor);
-            visible = math::Max<double>(visible, use.desc.texelFactor);
-        } else if (use.desc.kind == StreamingUseKind::FullMips) {
-            all = Everything;
-            visible = seen ? Everything : visible;
-        } else {
-            for (const StreamingViewpoint& view : scene.views) {
-                double width = view.sampleWidth;
-                if (scene.settings.maxEffectiveScreenSize > 0.0f) {
-                    width = math::Min<double>(width, scene.settings.maxEffectiveScreenSize);
-                }
+        const UseHistory& history = use.history;
+        const bool seen = history.everSeen && history.framesSinceSeen <= 30;
+        if (use.desc.kind == StreamingUseKind::Unsized) {
+            ++unsizedUses;
+            unsizedVisible = unsizedVisible || seen;
+            unsizedSeen = unsizedSeen || history.everSeen;
+            unsizedUnknown = unsizedUnknown || !history.measured;
+            continue;
+        }
 
-                const double base =
-                    use.desc.texelFactor * width * 0.5 / ModelDistance(view, use.desc.bounds);
-                all = math::Max(all, base * math::Min(view.boost, 1.5f));
-                visible = seen ? math::Max(visible, base * view.boost) : visible;
-            }
+        ++sizedUses;
+        if (use.desc.kind == StreamingUseKind::FullMips) {
+            wantsAll = true;
+            showsAll = showsAll || seen;
+            continue;
+        }
 
-            all = use.desc.loadFully ? Everything : all;
+        loadsFully =
+            loadsFully || (use.desc.loadFully && use.desc.kind == StreamingUseKind::Distance);
+        unknown = unknown || !history.measured;
+        if (history.measured) {
+            all = math::Max(all, history.hidden);
+            visible = seen ? math::Max(visible, history.visible) : visible;
         }
     }
 
-    const double top = static_cast<double>(1u << (model.maximum - 1));
-    if (all < Everything && visible < Everything) {
-        model.low = math::Max(all, visible) > 0.0 &&
-                    math::Max(math::Max(all, visible), top) / top >= desc.assetScale * 2.0;
-        all *= desc.assetScale;
-        visible *= desc.assetScale;
+    model.low = math::Max(all, visible) > 0.0 &&
+                math::Max(math::Max(all, visible), top) / top >= desc.assetScale * 2.0;
+    all *= desc.assetScale;
+    visible *= desc.assetScale;
+    if (sizedUses == 0 && unsizedUses != 0) {
+        all = unsizedSeen ? top : 0.0;
+        visible = unsizedVisible ? top : 0.0;
+        unknown = unsizedUnknown;
     }
 
-    if (!used) {
-        if (!scene.drawnFramesKnown || DrawnWithin(texture.drawn, 5400)) {
-            all = top;
-        }
-
-        if (!scene.drawnFramesKnown || DrawnWithin(texture.drawn, 300)) {
-            visible = top;
-        }
-    }
-
-    all = desc.forceResident ? Everything : all;
-    model.full = all >= Everything || visible >= Everything;
+    all = wantsAll ? math::Max(all, top) : all;
+    visible = showsAll ? math::Max(visible, top) : visible;
+    model.full = desc.forceResident || loadsFully;
+    all = model.full ? Everything : all;
     model.visible = ModelMips(visible, model);
-    const bool scaled = !desc.terrain && !model.full && !model.low;
-    model.hidden = ModelMips(scaled ? all * scene.settings.hiddenScale : all, model);
-    model.budgeted = math::Max(model.visible, model.hidden);
-    model.missing = scaled ? math::Max(ModelMips(all, model), model.budgeted) - model.budgeted : 0;
+    bool wantsAllMips = false;
+    for (const SceneUse& use : scene.uses) {
+        wantsAllMips =
+            wantsAllMips || (use.texture == index && use.desc.kind == StreamingUseKind::FullMips);
+    }
 
+    const bool scaled = !desc.terrain && !model.full && !model.low && !wantsAllMips;
+    model.hidden = ModelMips(scaled ? all * scene.settings.hiddenScale : all, model);
+    model.unknown = unknown;
+    model.missing = scaled
+                        ? math::Max(ModelMips(all, model), math::Max(model.visible, model.hidden)) -
+                              math::Max(model.visible, model.hidden)
+                        : 0;
+    const uint32 held = math::Min(texture.requested, model.maximum);
+    if (unknown && held > math::Max(model.visible, model.hidden)) {
+        model.visible = held;
+        model.missing = 0;
+    }
+
+    model.budgeted = math::Max(model.visible, model.hidden);
     const uint64 bytes = desc.BytesFor(model.budgeted);
     const bool huge = bytes >= 8 * Mebibyte && !desc.lightmap;
-    const bool seen = model.visible >= model.hidden && visible > 0.0;
-    const bool wanted = all > 0.0 || visible > 0.0;
+    const bool looked = visible > 0.0 || unknown;
+    const bool seen = model.visible >= model.hidden && looked;
+    const bool wanted = all > 0.0 || looked;
     model.retention = 0;
     model.retention += desc.terrain || model.full || (model.low && !huge) ? 2048 : 0;
     model.retention += seen ? 1024 : 0;
     model.retention += wanted && !huge ? 512 : 0;
     model.retention += desc.highPriority || (wanted && bytes <= 200 * 1024) ? 256 : 0;
-    model.retention += seen ? 0 : ModelDecay(LastDrawn(scene, index), scene.drawnFramesKnown);
+    model.retention += seen ? 0 : ModelDecay(scene, index);
 }
 
 // 우선순위가 같을 때 left가 먼저인지다. desc의 값이 큰 것, 그다음 번호가 큰 것이 먼저다.
@@ -366,7 +485,6 @@ void Register(ResidencyPlanner& planner, const Scene& scene, Handles& handles) n
         REQUIRE(added);
         handles.textures[index] = added.Value();
         REQUIRE(planner.SetResidency(added.Value(), texture.resident, texture.requested));
-        REQUIRE(planner.ReportTextureDrawn(added.Value(), texture.drawn));
     }
 
     for (usize index = 0; index < UseCount; ++index) {
@@ -374,15 +492,13 @@ void Register(ResidencyPlanner& planner, const Scene& scene, Handles& handles) n
         auto added = planner.AddUse(handles.textures[use.texture], use.desc);
         REQUIRE(added);
         handles.uses[index] = added.Value();
-        REQUIRE(planner.ReportUseDrawn(added.Value(), use.drawn));
     }
 }
 
 void RunScene(ResidencyPlanner& planner, const Scene& scene, WorkerScheduler* scheduler) noexcept {
     ResidencyInput input;
-    input.viewpoints = Span<const StreamingViewpoint>(scene.views, ViewCount);
-    input.confirmedFrame = Now;
-    input.drawnFramesKnown = scene.drawnFramesKnown;
+    input.viewpoints = Span<const StreamingViewpoint>(scene.views, scene.viewCount);
+    input.elapsedFrames = scene.elapsedFrames;
     input.nonStreamingBytes = scene.nonStreamingBytes;
     REQUIRE(planner.Begin(input));
     while (planner.IsRunning()) {
@@ -470,7 +586,7 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
         if (target < texture.resident) {
             model.load = (first ? 0 : 1024) + (seen ? 0 : 512);
         } else {
-            model.load = seen ? 1024 : ModelDecay(LastDrawn(scene, index), scene.drawnFramesKnown);
+            model.load = seen ? 1024 : ModelDecay(scene, index);
             model.load += first ? 512 : 0;
             model.load += target - texture.resident > (model.low ? 1u : 2u) ? 256 : 0;
         }
@@ -521,8 +637,13 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
             CHECK(request.residentMips == scene.textures[best].resident);
             CHECK(request.targetMips == models[best].budgeted);
             CHECK(request.priority == models[best].load);
-            CHECK(request.urgent == (rises && models[best].budgeted <= models[best].visible &&
-                                     models[best].load >= 1024 + 256));
+            const Model& model = models[best];
+            const uint32 resident = scene.textures[best].resident;
+            const StreamingTextureDesc& desc = scene.textures[best].desc;
+            const bool first = model.full || desc.terrain || desc.highPriority;
+            const uint32 shown = math::Min(model.budgeted, model.visible);
+            CHECK(request.urgent ==
+                  (shown > resident && (first || shown > resident + (model.low ? 1u : 2u))));
             ++taken;
         }
 
@@ -534,14 +655,75 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
     CHECK(planner.Stats().deferredTransfers == deferred);
 }
 
-} // namespace
-
-TEST(TextureStreaming_RandomScenesMatchReference) {
+// 무작위 장면들이 지난 갈래의 수다.
+struct Coverage {
     uint64 dropped = 0;
     uint64 kept = 0;
     usize requests = 0;
     usize cancellations = 0;
     usize deferred = 0;
+    usize urgent = 0;
+    usize expiring = 0;
+    usize unknown = 0;
+    usize shown = 0;
+    usize hidden = 0;
+};
+
+// 계획과 모형을 한 계산 나아간 뒤 모든 결과를 견준다.
+void RunAndCheck(ResidencyPlanner& planner, Scene& scene, const Handles& handles,
+                 Coverage& coverage) noexcept {
+    RunScene(planner, scene, nullptr);
+    usize expiring = 0;
+    for (SceneUse& use : scene.uses) {
+        StepHistory(scene, use);
+        expiring += use.history.expiring ? 1u : 0u;
+    }
+
+    Model models[TextureCount];
+    Model ideal[TextureCount];
+    for (usize index = 0; index < TextureCount; ++index) {
+        PlanModel(scene, index, models[index]);
+        ideal[index] = models[index];
+    }
+
+    BudgetModels(scene, models);
+    for (usize index = 0; index < TextureCount; ++index) {
+        auto found = planner.FindResidency(handles.textures[index]);
+        REQUIRE(found);
+        const TextureResidency& result = found.Value();
+        CHECK(result.minMips == models[index].minimum);
+        CHECK(result.maxMips == models[index].maximum);
+        CHECK(result.visibleMips == models[index].visible);
+        CHECK(result.hiddenMips == models[index].hidden);
+        CHECK(result.idealMips == ideal[index].budgeted);
+        CHECK(result.looksLowResolution == models[index].low);
+        CHECK(result.sizeUnknown == models[index].unknown);
+        CHECK(result.retentionPriority == models[index].retention);
+        CHECK(result.budgetedMips == models[index].budgeted);
+        coverage.unknown += result.sizeUnknown ? 1u : 0u;
+        coverage.shown += result.visibleMips > result.hiddenMips ? 1u : 0u;
+        coverage.hidden += result.visibleMips < result.hiddenMips ? 1u : 0u;
+    }
+
+    CheckRequests(planner, scene, handles, models);
+    CHECK(planner.Stats().expiringUses == expiring);
+    CHECK(planner.Stats().useCount == UseCount);
+    for (const MipTransferRequest& request : planner.StreamIns()) {
+        coverage.urgent += request.urgent ? 1u : 0u;
+    }
+
+    coverage.dropped += planner.Stats().droppedMips;
+    coverage.kept += planner.Stats().keptMips;
+    coverage.requests += planner.StreamIns().Size() + planner.StreamOuts().Size();
+    coverage.cancellations += planner.Cancellations().Size();
+    coverage.deferred += planner.Stats().deferredTransfers;
+    coverage.expiring += expiring;
+}
+
+} // namespace
+
+TEST(TextureStreaming_RandomScenesMatchReference) {
+    Coverage coverage;
     for (uint64 seed = 1; seed <= 200; ++seed) {
         Scene scene;
         MakeScene(scene, seed);
@@ -549,43 +731,19 @@ TEST(TextureStreaming_RandomScenesMatchReference) {
         ResidencyPlanner planner(allocator);
         Handles handles;
         Register(planner, scene, handles);
-        RunScene(planner, scene, nullptr);
-
-        Model models[TextureCount];
-        for (usize index = 0; index < TextureCount; ++index) {
-            PlanModel(scene, index, models[index]);
+        // 물체와 텍스처는 그대로이고 카메라만 움직인다.
+        RandomStream random(seed + 500);
+        for (uint32 cycle = 0; cycle < 5; ++cycle) {
+            RunAndCheck(planner, scene, handles, coverage);
+            MoveViews(scene, random);
         }
-
-        Model ideal[TextureCount];
-        for (usize index = 0; index < TextureCount; ++index) {
-            ideal[index] = models[index];
-        }
-
-        BudgetModels(scene, models);
-        for (usize index = 0; index < TextureCount; ++index) {
-            auto found = planner.FindResidency(handles.textures[index]);
-            REQUIRE(found);
-            const TextureResidency& result = found.Value();
-            CHECK(result.minMips == models[index].minimum);
-            CHECK(result.maxMips == models[index].maximum);
-            CHECK(result.visibleMips == models[index].visible);
-            CHECK(result.hiddenMips == models[index].hidden);
-            CHECK(result.idealMips == ideal[index].budgeted);
-            CHECK(result.looksLowResolution == models[index].low);
-            CHECK(result.retentionPriority == models[index].retention);
-            CHECK(result.budgetedMips == models[index].budgeted);
-        }
-
-        CheckRequests(planner, scene, handles, models);
-        dropped += planner.Stats().droppedMips;
-        kept += planner.Stats().keptMips;
-        requests += planner.StreamIns().Size() + planner.StreamOuts().Size();
-        cancellations += planner.Cancellations().Size();
-        deferred += planner.Stats().deferredTransfers;
     }
 
     // 무작위 장면이 모든 갈래를 지났는지다.
-    CHECK(dropped > 100 && kept > 100 && requests > 100 && cancellations > 100 && deferred > 100);
+    CHECK(coverage.dropped > 100 && coverage.kept > 100 && coverage.requests > 100);
+    CHECK(coverage.cancellations > 100 && coverage.deferred > 100 && coverage.urgent > 100);
+    CHECK(coverage.expiring > 100 && coverage.unknown > 100);
+    CHECK(coverage.shown > 100 && coverage.hidden > 100);
 }
 
 TEST(TextureStreaming_SplitAndParallelCyclesMatchOneStep) {
@@ -598,26 +756,33 @@ TEST(TextureStreaming_SplitAndParallelCyclesMatchOneStep) {
         Scene scene;
         MakeScene(scene, seed);
         scene.settings.framesPerUpdate = 1;
-        ResidencyPlanner whole(allocator);
-        Handles handles;
-        Register(whole, scene, handles);
-        RunScene(whole, scene, nullptr);
         for (const uint32 steps : {2u, 5u, 7u, 1000u}) {
+            ResidencyPlanner whole(allocator);
+            Handles handles;
+            Register(whole, scene, handles);
             Scene split = scene;
             split.settings.framesPerUpdate = steps;
             ResidencyPlanner planner(allocator);
             Handles other;
             Register(planner, split, other);
-            RunScene(planner, split, steps == 5 ? &scheduler : nullptr);
-            CHECK(SameResults(whole, planner, handles));
+            // 앞 계산에서 이어지는 값도 같은지 몇 번 이어서 본다.
+            RandomStream random(seed + 700);
+            for (uint32 cycle = 0; cycle < 3; ++cycle) {
+                MoveViews(split, random);
+                RunScene(whole, split, nullptr);
+                RunScene(planner, split, steps == 5 ? &scheduler : nullptr);
+                CHECK(SameResults(whole, planner, handles));
+            }
         }
     }
 
     REQUIRE(scheduler.Shutdown(WorkerShutdownMode::Drain));
 }
 
-TEST(TextureStreaming_ChangedPlannerMatchesNewPlanner) {
-    // 바뀐 것만 옮기는 계획이, 같은 상태로 새로 만든 계획과 늘 같은 결과를 내는지다.
+TEST(TextureStreaming_ChangesBetweenCyclesMatchReference) {
+    // 계획은 바뀐 것만 옮기고 앞 계산의 값을 이어 쓴다. 기록과 텍스처를 바꾸고, 지우고, 새로 넣어도
+    // 늘 기준 모형과 같은지다.
+    Coverage coverage;
     for (uint64 seed = 1; seed <= 10; ++seed) {
         Scene scene;
         MakeScene(scene, seed);
@@ -630,23 +795,31 @@ TEST(TextureStreaming_ChangedPlannerMatchesNewPlanner) {
             for (uint32 change = 0; change < 30; ++change) {
                 const usize at = random.NextUInt32Below(static_cast<uint32>(UseCount));
                 SceneUse& use = scene.uses[at];
-                switch (random.NextUInt32Below(3)) {
-                case 0:
-                    use.desc = UseAt(random.NextFloatInRange(-5000.0f, 5000.0f),
-                                     random.NextFloatInRange(0.0f, 400.0f), 20.0);
+                const bool unsized = use.texture < UnsizedTextures;
+                switch (random.NextUInt32Below(4)) {
+                case 0: {
+                    // 종류가 달라지면 잰 크기만 잊는다.
+                    const StreamingUseKind kind = use.desc.kind;
+                    use.desc = RandomUse(random, unsized);
+                    use.history.measured = use.history.measured && kind == use.desc.kind;
                     REQUIRE(planner.UpdateUse(handles.uses[at], use.desc));
                     break;
-                case 1:
-                    use.drawn = Now - random.NextUInt32Below(20);
+                }
+                case 1: {
+                    // 같은 자리를 다시 쓰는 새 기록이다.
                     REQUIRE(planner.RemoveUse(handles.uses[at]));
-                    {
-                        auto added = planner.AddUse(handles.textures[use.texture], use.desc);
-                        REQUIRE(added);
-                        handles.uses[at] = added.Value();
-                    }
-
-                    REQUIRE(planner.ReportUseDrawn(handles.uses[at], use.drawn));
+                    use.history = {};
+                    auto added = planner.AddUse(handles.textures[use.texture], use.desc);
+                    REQUIRE(added);
+                    handles.uses[at] = added.Value();
                     break;
+                }
+                case 2: {
+                    // 크기만 바꾼다.
+                    use.desc.texelFactor = random.NextFloatInRange(0.0f, 400.0f);
+                    REQUIRE(planner.UpdateUse(handles.uses[at], use.desc));
+                    break;
+                }
                 default: {
                     const usize index = random.NextUInt32Below(static_cast<uint32>(TextureCount));
                     SceneTexture& texture = scene.textures[index];
@@ -660,14 +833,12 @@ TEST(TextureStreaming_ChangedPlannerMatchesNewPlanner) {
                 }
             }
 
-            ResidencyPlanner fresh(allocator);
-            Handles other;
-            Register(fresh, scene, other);
-            RunScene(planner, scene, nullptr);
-            RunScene(fresh, scene, nullptr);
-            CHECK(SameResults(planner, fresh, handles));
+            MoveViews(scene, random);
+            RunAndCheck(planner, scene, handles, coverage);
         }
     }
+
+    CHECK(coverage.expiring > 100 && coverage.unknown > 100);
 }
 
 TEST(TextureStreaming_ManyUsesOnWorkersMatchOneThread) {
@@ -698,16 +869,11 @@ TEST(TextureStreaming_ManyUsesOnWorkersMatchOneThread) {
         auto first = alone.AddUse(texture, desc);
         auto second = shared.AddUse(texture, desc);
         REQUIRE(first && second);
-        const uint64 drawn = RandomFrame(random);
-        REQUIRE(alone.ReportUseDrawn(first.Value(), drawn) &&
-                shared.ReportUseDrawn(second.Value(), drawn));
     }
 
-    const StreamingViewpoint views[] = {ViewAt(0.0, 1920.0f), ViewAt(50000.0, 1280.0f, 3.0f)};
+    StreamingViewpoint views[] = {ViewAt(0.0, 1920.0f), ViewAt(50000.0, 1280.0f, 3.0f)};
     ResidencyInput input;
-    input.viewpoints = views;
-    input.confirmedFrame = Now;
-    input.drawnFramesKnown = true;
+    input.viewpoints = Span<const StreamingViewpoint>(views, 2);
     const auto run = [&input](ResidencyPlanner& planner, uint32 steps,
                               WorkerScheduler* workers) noexcept {
         ResidencySettings settings;
@@ -718,10 +884,17 @@ TEST(TextureStreaming_ManyUsesOnWorkersMatchOneThread) {
             REQUIRE(planner.Advance(workers));
         }
     };
-    run(alone, 1, nullptr);
-    CHECK(alone.Stats().useCount == ManyUses);
+    double looked = 0.0;
     for (const uint32 steps : {1u, 3u, 5u}) {
+        // 카메라가 앞으로 가며 뒤의 물체를 하나씩 벗어난다.
+        views[0].frustum = LooksToward(Front, looked);
+        views[1].frustum = LooksToward(Back, -20000.0 + looked);
+        looked += 10000.0;
+        input.elapsedFrames = 20;
+        run(alone, 1, nullptr);
+        CHECK(alone.Stats().useCount == ManyUses && shared.IsRunning() == false);
         run(shared, steps, &scheduler);
+        CHECK(shared.Stats().expiringUses == alone.Stats().expiringUses);
         CHECK(shared.Stats().useCount == ManyUses);
         CHECK(SameResults(alone, shared, handles));
     }

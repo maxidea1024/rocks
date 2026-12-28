@@ -338,6 +338,12 @@ public:
         return textureViewpoints_.View();
     }
 
+    // 텍스처 스트리밍이 이 World를 가리키는 번호다(streaming::StreamingViewpoint::world). 한
+    // 연결에 붙은 World끼리 겹치지 않는다.
+    uint32 TextureWorld() const noexcept {
+        return scene_.index;
+    }
+
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
     void RemoveLight(SlotHandle light) noexcept override;
@@ -548,10 +554,13 @@ private:
     // 텍스처를 쓰는 크기의 기록 하나다(RenderSceneTextureUses.cpp).
     struct TextureUserRecord {
         TextureUserId user;
-        // 마지막으로 적은 bounds와 배율이다.
-        Box<double> bounds;
+        // 마지막으로 적은 자리와 배율이다.
+        TextureUserPlace place;
         double scale = 0.0;
-        // 쓰는 텍스처나 배율을 다시 적어야 하는지, bounds를 다시 봐야 하는지다.
+        // 쓰는 머티리얼이 bounds 밖으로 밀 수 있는 길이다(MaterialRenderInfo의 같은 이름).
+        float worldOffsetReach = 0.0f;
+        float displacementReach = 0.0f;
+        // 쓰는 텍스처나 배율을 다시 적어야 하는지, 자리를 다시 봐야 하는지다.
         bool usesDirty = true;
         bool moved = false;
     };
@@ -843,7 +852,9 @@ private:
     // 컴포넌트에서 읽은 텍스처 사용자의 값이다.
     struct TextureUserValues {
         Box<double> bounds;
-        // UV 밀도에 곱할 배율이다(컴포넌트·인스턴스·스플라인 scale × 스트리밍 거리 배율).
+        // 그려지는 배율이다(컴포넌트·인스턴스·스플라인 scale). 변위의 길이에 곱한다.
+        double worldScale = 1.0;
+        // UV 밀도에 곱할 배율이다(worldScale × 스트리밍 거리 배율).
         double scale = 1.0;
         // 크기를 정하는 데 넣지 않는다(StaticMeshComponent::IgnoresInstanceForTextureStreaming).
         bool ignored = false;
@@ -870,9 +881,11 @@ private:
     // 컴포넌트가 없으면 거짓이다(놓은 뒤에도 그리는 옛 인스턴스).
     bool ReadTextureUser(ObjectHandle component, render::RenderInstanceKind kind,
                          TextureUserValues& out) noexcept;
-    // section마다의 텍스처를 textureUses_에 모은다. 오류: 할당 실패.
+    // section마다의 텍스처를 textureUses_에 모으고, 머티리얼이 밀 수 있는 길이를 record에 적는다.
+    // 오류: 할당 실패.
     Result<void> CollectTextureUses(const TextureUserSections& sections,
-                                    const TextureUserValues& values) noexcept;
+                                    const TextureUserValues& values,
+                                    TextureUserRecord& record) noexcept;
     void ReleaseTextureUser(TextureUserRecord& record) noexcept;
     // 쓰는 런타임 머티리얼의 텍스처가 바뀌었는가다(NoteRuntimeTexturesChanged).
     bool HasChangedRuntimeTextures(Span<const SceneMaterialRef> materials) const noexcept;

@@ -1,5 +1,7 @@
 #include "MaterialTextureScales.h"
 
+#include "MaterialSlotTexture.h"
+
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureSampleScale.h>
@@ -8,18 +10,6 @@
 namespace rocks {
 
 namespace {
-
-// slot이 지금 읽는 텍스처의 칸 번호다. 없으면 NoMaterialReference다.
-uint32 TextureOfSlot(const material::MaterialTextureSlot& slot,
-                     const render::RenderMaterialDesc& desc) noexcept {
-    uint32 texture = slot.texture;
-    if (slot.parameter != material::NoMaterialReference) {
-        texture = slot.parameter < desc.parameters.Size() ? desc.parameters[slot.parameter].texture
-                                                          : material::NoMaterialReference;
-    }
-
-    return texture < desc.referencedTextureCount ? texture : material::NoMaterialReference;
-}
 
 Result<void> AddTextureScale(Array<MaterialTextureScale>& scales,
                              const MaterialTextureScale& added) noexcept {
@@ -49,7 +39,7 @@ Result<void> BuildMaterialTextureScales(const render::RenderMaterialDesc& desc,
             }
 
             MaterialTextureScale scale;
-            scale.texture = TextureOfSlot(artifact.textures[sample.texture], desc);
+            scale.texture = MaterialSlotTexture(artifact.textures[sample.texture], desc);
             scale.uvChannel = sample.uvChannel;
             scale.scale =
                 material::MaterialTextureSampleScale(sample, artifact.textureSampleFactors.View(),

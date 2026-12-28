@@ -27,25 +27,23 @@ bool IsLoadedFirst(const PlannedTexture& texture) noexcept {
     return texture.forcedFull || texture.desc.terrain || texture.desc.highPriority;
 }
 
-// 올림의 목표가 지금보다 많이 큰지다.
-bool MissesManyMips(const PlannedTexture& texture) noexcept {
-    const TextureResidency& result = texture.result;
-    const uint32 allowed =
-        result.looksLowResolution ? ImportantMissingMipsLowResolution : ImportantMissingMips;
-    return result.budgetedMips > texture.residentMips &&
-           result.budgetedMips - texture.residentMips > allowed;
+// target이 지금보다 많이 큰지다.
+bool MissesManyMips(const PlannedTexture& texture, uint32 target) noexcept {
+    const uint32 allowed = texture.result.looksLowResolution ? ImportantMissingMipsLowResolution
+                                                             : ImportantMissingMips;
+    return target > texture.residentMips && target - texture.residentMips > allowed;
 }
 
-// UE가 IO 우선순위를 올리는 조건과 같다(StreamingTexture.cpp의 StreamWantedMips).
+// 화면에 보이는 만큼이 모자란지다. UE는 목표가 보이는 mip보다 크면 급하지 않은 것으로 본다. 그러면
+// 등 뒤의 가까운 물체와 앞의 먼 물체가 함께 쓰는 텍스처를 늦게 읽는다.
 bool IsUrgent(const PlannedTexture& texture) noexcept {
     const TextureResidency& result = texture.result;
-    return result.budgetedMips > texture.residentMips &&
-           result.budgetedMips <= result.visibleMips &&
-           (IsLoadedFirst(texture) || MissesManyMips(texture));
+    const uint32 shown = math::Min(result.budgetedMips, result.visibleMips);
+    return shown > texture.residentMips &&
+           (IsLoadedFirst(texture) || MissesManyMips(texture, shown));
 }
 
-int32 LoadPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn,
-                     uint32 decayFrames) noexcept {
+int32 LoadPriorityOf(const PlannedTexture& texture, uint32 decayFrames) noexcept {
     const TextureResidency& result = texture.result;
     const uint32 target = result.budgetedMips;
     const bool visible = texture.residentMips < result.visibleMips;
@@ -54,8 +52,8 @@ int32 LoadPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn,
         return (first ? 0 : LoadOutNotFirst) + (visible ? 0 : LoadOutHidden);
     }
 
-    return (visible ? LoadInVisible : detail::HiddenPriority(framesSinceDrawn, decayFrames)) +
-           (first ? LoadInFirst : 0) + (MissesManyMips(texture) ? LoadInImportant : 0);
+    return (visible ? LoadInVisible : detail::HiddenPriority(texture.unseenFrames, decayFrames)) +
+           (first ? LoadInFirst : 0) + (MissesManyMips(texture, target) ? LoadInImportant : 0);
 }
 
 // 진행 중인 전송이 이제 맞지 않는지다: 너무 많이 올리거나, 필요한 상주 mip을 내린다.
@@ -116,10 +114,7 @@ void ResidencyPlanner::BuildRequests() noexcept {
                 continue;
             }
 
-            const uint64 sinceDrawn =
-                drawnFramesKnown_ ? detail::FramesSince(texture.usedFrame, confirmedFrame_) : 0;
-            result.loadPriority =
-                LoadPriorityOf(texture, sinceDrawn, cycleSettings_.priorityDecayFrames);
+            result.loadPriority = LoadPriorityOf(texture, cycleSettings_.priorityDecayFrames);
             (void)order_.TryPushBack(static_cast<uint32>(index));
         } else if (MustCancel(texture)) {
             texture.listed = true;

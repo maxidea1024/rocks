@@ -132,6 +132,7 @@ constexpr OperationRow Operations[] = {
     {IrOp::SparseVolumeCombine, Unsupported, nullptr},
     {IrOp::ToonProfile, Exact, nullptr},
     {IrOp::SpecularProfile, Exact, nullptr},
+    {IrOp::ResidentTextureMip, Exact, bake_material::OpResidentTextureMip},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

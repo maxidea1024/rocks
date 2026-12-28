@@ -170,10 +170,11 @@ public:
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
 
-    // 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수다(TextureStreamer::
-    // SettlingTextures). 스트리밍하지 않으면 0이다.
-    uint32 SettlingTextures() const noexcept {
-        return resources_.SettlingTextures();
+    // world가 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수다(TextureStreamer::
+    // SettlingTextures(world)). 스트리밍하지 않으면 0이다. world는
+    // RenderSceneSubsystem::TextureWorld다.
+    uint32 SettlingTextures(uint32 world) const noexcept {
+        return resources_.SettlingTextures(world);
     }
 
     // 공급자가 마지막으로 만든 엔진·머티리얼 셰이더 라이브러리의 순번이다. 어느 쪽이든 다시

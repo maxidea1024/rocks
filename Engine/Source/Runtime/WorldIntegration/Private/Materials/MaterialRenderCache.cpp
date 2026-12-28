@@ -1,7 +1,9 @@
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
+#include "FindMaterialTexture.h"
 #include "MaterialTextureExtentOf.h"
 #include "MaterialTextureScales.h"
+#include "MaterialTextureUsers.h"
 #include "ResolvedAssetId.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -25,6 +27,7 @@
 #include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <RenderData/PolyteDisplacementRange.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
@@ -353,6 +356,8 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         info.polyte = storage.polyte;
         info.hasTexturedShape = storage.hasTexturedShape;
+        info.worldOffsetReach = storage.worldOffsetReach;
+        info.displacementReach = storage.displacementReach;
         if (storage.hasPostProcess) {
             info.rootMaterial = storage.rootMaterial;
             info.isInstance = storage.isInstance;
@@ -728,7 +733,11 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             ownerParameters = ownerValue.Value()->staticPermutation.parameters.View();
         }
 
+        bool usesWorldOffset = false;
+        bool usesDisplacement = false;
         if (material::MaterialShaderTraitsFixed shader; ReadTraits(desc.artifacts, shader)) {
+            usesWorldOffset = shader.usesWpo;
+            usesDisplacement = shader.usesDisplacement;
             storage.polyte = material::PolyteMaterialSupportOf(shader);
             storage.hasTexturedShape = shader.usesOpacityMask || shader.usesWpo || shader.usesPdo ||
                                        shader.usesDisplacement;
@@ -854,6 +863,9 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.displacement.fadeStartSizePixels = traits.enableFade ? traits.fadeStartSizePixels : 0;
         desc.displacement.fadeEndSizePixels = traits.enableFade ? traits.fadeEndSizePixels : 0;
         desc.maxWorldPositionOffset = worldOffset.Value();
+        storage.worldOffsetReach = usesWorldOffset ? desc.maxWorldPositionOffset : 0.0f;
+        storage.displacementReach =
+            usesDisplacement ? render::PolyteDisplacementRangeOf(desc.displacement).Reach() : 0.0f;
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.toonProfileCount = static_cast<uint32>(storage.profiles.toonAssets.Size());
@@ -864,6 +876,11 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
         if (auto scales = BuildMaterialTextureScales(desc, storage.textureScales); !scales) {
             error = scales.Error();
+            return;
+        }
+
+        if (auto users = BuildMaterialTextureUsers(desc, storage.textureUsers); !users) {
+            error = users.Error();
         }
     });
     if (!opened) {
@@ -872,6 +889,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
 
     if (error != ErrorCode::None) {
         storage.textureAssets.Clear();
+        storage.textureUsers.Clear();
         storage.textureErrors.Clear();
         storage.textureScales.Clear();
         storage.profiles.Clear();
@@ -888,7 +906,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             continue;
         }
 
-        if (auto acquired = textures_.Acquire(texture, TextureUserKind::Streamed); !acquired) {
+        if (auto acquired = textures_.Acquire(texture, storage.textureUsers[index]); !acquired) {
             Log::Warning(LogMaterialRenderCache,
                          "Material {Asset} texture {Texture} could not be requested: {Error}",
                          material, texture, ErrorCodeName(acquired.Error()));
@@ -1048,6 +1066,14 @@ bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& stor
     return true;
 }
 
+bool MaterialRenderCache::FindTexture(const Storage& storage, usize index,
+                                      TextureRenderInfo& out) const noexcept {
+    return FindMaterialTexture(storage.textureUsers[index], out,
+                               [&](TextureUserKind kind, TextureRenderInfo& info) noexcept {
+                                   return textures_.Find(storage.textureAssets[index], info, kind);
+                               });
+}
+
 bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bool next) noexcept {
     Storage& storage = *version.storage;
     if (!storage.textures.TryResize(storage.textureAssets.Size()) ||
@@ -1066,7 +1092,7 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
         }
 
         TextureRenderInfo info;
-        if (!textures_.Find(texture, info, TextureUserKind::Streamed)) {
+        if (!FindTexture(storage, index, info)) {
             continue;
         }
 
@@ -1131,8 +1157,7 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
 
         TextureRenderInfo info;
         TextureShape& shape = storage.textureShapes[index];
-        if (!(listed || shape.waiting) || texture.IsNull() ||
-            !textures_.Find(texture, info, TextureUserKind::Streamed)) {
+        if (!(listed || shape.waiting) || texture.IsNull() || !FindTexture(storage, index, info)) {
             continue;
         }
 
@@ -1189,9 +1214,10 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
     }
 
     RemoveUnmeasured(version);
-    for (const AssetId texture : version.storage->textureAssets) {
-        if (!texture.IsNull()) {
-            (void)textures_.Release(texture, TextureUserKind::Streamed);
+    const Storage& storage = *version.storage;
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        if (!storage.textureAssets[index].IsNull()) {
+            (void)textures_.Release(storage.textureAssets[index], storage.textureUsers[index]);
         }
     }
 
@@ -1201,6 +1227,7 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
                           });
 
     version.storage->textureAssets.Clear();
+    version.storage->textureUsers.Clear();
     version.storage->textureErrors.Clear();
     version.storage->profiles.Clear();
 }

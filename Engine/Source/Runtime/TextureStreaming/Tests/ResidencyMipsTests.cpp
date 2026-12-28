@@ -28,19 +28,18 @@ TEST(TextureStreaming_MipsForSizeIsExact) {
     CHECK(MipsForSize(4096.0, 5, 10) == 10);
 }
 
-TEST(TextureStreaming_FramesAndHiddenPriority) {
-    using rocks::streaming::detail::FramesSince;
+TEST(TextureStreaming_HiddenPriorityFallsWithTime) {
     using rocks::streaming::detail::HiddenPriority;
-    CHECK(FramesSince(NeverDrawnFrame, 100) == NumericLimits<uint64>::Max());
-    CHECK(FramesSince(40, 100) == 60);
-    CHECK(FramesSince(100, 100) == 0);
-    CHECK(FramesSince(120, 100) == 0);
+    using rocks::streaming::detail::NeverSeenFrames;
     CHECK(HiddenPriority(0, 60) == 255);
     CHECK(HiddenPriority(59, 60) == 255);
     CHECK(HiddenPriority(60, 60) == 254);
     CHECK(HiddenPriority(253 * 60, 60) == 2);
     CHECK(HiddenPriority(254 * 60, 60) == 1);
-    CHECK(HiddenPriority(NumericLimits<uint64>::Max(), 60) == 1);
+    CHECK(HiddenPriority(NeverSeenFrames - 1, 60) == 1);
+    CHECK(HiddenPriority(NeverSeenFrames, 60) == 1);
+    // 떨어지는 간격이 아무리 길어도 보인 적이 없으면 가장 낮다.
+    CHECK(HiddenPriority(NeverSeenFrames, NumericLimits<uint32>::Max()) == 1);
 }
 
 TEST(TextureStreaming_DescValidation) {
@@ -110,9 +109,9 @@ TEST(TextureStreaming_LargestDemandOfViewpointsAndUsesWins) {
     // 기록이 여럿이면 큰 요구가 이긴다.
     fixture.Use(texture, UseAt(850.0, 102400.0f));
     CHECK(fixture.Ideal(texture) == 11);
-    // 관찰 지점이 없으면 요구도 없다.
+    // 관찰 지점이 없어지면 앞에서 잰 것을 지킨다.
     fixture.input.viewpoints = {};
-    CHECK(fixture.Ideal(texture) == 1);
+    CHECK(fixture.Ideal(texture) == 11);
 }
 
 TEST(TextureStreaming_ScreenSizeCapAndBoost) {
@@ -121,7 +120,7 @@ TEST(TextureStreaming_ScreenSizeCapAndBoost) {
     settings.maxEffectiveScreenSize = 1024.0f;
     fixture.Configure(settings);
     const auto texture = fixture.Add(SquareTexture(14));
-    const auto use = fixture.Use(texture, UseAt(1.0, 1.0f));
+    fixture.Use(texture, UseToward(Front, 1.0f));
     fixture.view = ViewAt(0.0, 8192.0f);
     CHECK(fixture.Ideal(texture) == 10);
     settings.maxEffectiveScreenSize = 0.0f;
@@ -130,93 +129,345 @@ TEST(TextureStreaming_ScreenSizeCapAndBoost) {
 
     // boost 4 가운데 1.5까지만 숨은 것에 듣는다. 보이는 것은 4배 전부다.
     fixture.view = ViewAt(0.0, 256.0f, 4.0f);
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 1000;
-    REQUIRE(fixture.planner.ReportUseDrawn(use, 1000));
-    fixture.Run();
+    fixture.Look(Front);
     CHECK(fixture.Get(texture).visibleMips == 10);
     // 128 × 1.5 × 숨은 축소 0.5 = 96 → mip 8.
     CHECK(fixture.Get(texture).hiddenMips == 8);
-    fixture.input.confirmedFrame = 2000;
-    CHECK(fixture.Ideal(texture) == 8);
+    fixture.Look(Back, 31);
+    CHECK(fixture.Get(texture).idealMips == 8);
 }
 
 TEST(TextureStreaming_VisibleWindowAndHiddenScale) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
     const auto texture = fixture.Add(SquareTexture(11));
-    const auto use = fixture.Use(texture, UseAt(1.0, 256.0f));
-    // 한 번도 그리지 않았다.
-    fixture.input.confirmedFrame = 1000;
+    fixture.Use(texture, UseToward(Front, 256.0f));
+    const auto looksAfter = [&](const Vector3<double>& direction, uint32 frames) noexcept {
+        fixture.Look(direction, frames);
+        return fixture.Get(texture).idealMips;
+    };
+    // 한 번도 보지 않았다. 처음부터 숨은 것이다.
+    CHECK(looksAfter(Back, 0) == 8);
+    CHECK(fixture.Get(texture).visibleMips == 1);
+    CHECK(fixture.planner.Stats().expiringUses == 0);
+    // 보면 바로 보이는 것이다.
+    CHECK(looksAfter(Front, 5) == 9);
+    CHECK(fixture.planner.Stats().expiringUses == 0);
+    // 벗어나도 30프레임까지는 보이는 것으로 친다. 계산을 몇 번에 나눠 해도 같다.
+    CHECK(looksAfter(Back, 5) == 9);
+    CHECK(fixture.planner.Stats().expiringUses == 1);
+    CHECK(looksAfter(Back, 25) == 9);
+    CHECK(fixture.planner.Stats().expiringUses == 1);
+    CHECK(looksAfter(Back, 0) == 9);
+    CHECK(looksAfter(Back, 1) == 8);
+    CHECK(fixture.Get(texture).visibleMips == 1);
+    CHECK(fixture.planner.Stats().expiringUses == 0);
+    CHECK(looksAfter(Front, 1000) == 9);
+    // 한꺼번에 31프레임이 지나도 같다.
+    CHECK(looksAfter(Back, 31) == 8);
+    // 아주 오래 지나도 "보인 적이 없음"이 되거나 되돌아오지 않는다.
+    CHECK(looksAfter(Back, NumericLimits<uint32>::Max()) == 8);
+    CHECK(looksAfter(Back, NumericLimits<uint32>::Max()) == 8);
+    CHECK(fixture.Get(texture).retentionPriority == 512 + 256 + 1);
+    // 절두체가 없는 관찰 지점은 모든 것을 본다.
+    fixture.view.frustum = {};
+    CHECK(fixture.Ideal(texture) == 9);
+
+    // 창이 0이면 벗어난 바로 다음 프레임에 숨는다.
+    ResidencySettings settings;
+    settings.visibleFrames = 0;
+    fixture.Configure(settings);
+    CHECK(looksAfter(Back, 0) == 9 && fixture.planner.Stats().expiringUses == 1);
+    CHECK(looksAfter(Back, 1) == 8 && fixture.planner.Stats().expiringUses == 0);
+}
+
+TEST(TextureStreaming_FrustumTestsTheWholeBounds) {
+    Fixture fixture;
+    fixture.view = ViewAt(1000.0);
+    const auto texture = fixture.Add(SquareTexture(11));
+    const auto use = fixture.Use(texture, UseAt(1200.0, 25600.0f, 50.0));
+    const auto isSeen = [&](const ConvexVolume<double>& frustum) noexcept {
+        fixture.view.frustum = frustum;
+        fixture.input.elapsedFrames = 1000;
+        fixture.Run();
+        return fixture.Get(texture).visibleMips > 1;
+    };
+    // 평면은 관찰 지점에서 본 상대 좌표다. 물체는 150에서 250까지다.
+    CHECK(isSeen(LooksToward(Front, 249.0)));
+    CHECK(!isSeen(LooksToward(Front, 251.0)));
+    CHECK(isSeen(LooksToward(Back, -151.0)));
+    CHECK(!isSeen(LooksToward(Back, -149.0)));
+    // 비스듬한 평면은 가장 가까운 모서리로 잰다: (250 + 50) ÷ √2 = 212.1.
+    const double slope = 0.70710678118654752;
+    CHECK(isSeen(LooksToward(Vector3<double>(slope, slope, 0.0), 212.0)));
+    CHECK(!isSeen(LooksToward(Vector3<double>(slope, slope, 0.0), 212.3)));
+    CHECK(isSeen(LooksToward(Vector3<double>(slope, 0.0, -slope), 212.0)));
+    CHECK(!isSeen(LooksToward(Vector3<double>(slope, 0.0, -slope), 212.3)));
+    // 모든 평면의 안쪽이어야 한다.
+    ConvexVolume<double> slab = LooksToward(Front, 100.0);
+    slab.planes[1] = Plane<double>(Back, -300.0);
+    slab.planeCount = 2;
+    CHECK(isSeen(slab));
+    slab.planes[1] = Plane<double>(Back, -120.0);
+    CHECK(!isSeen(slab));
+    slab.planes[1] = Plane<double>(Side, 60.0);
+    CHECK(!isSeen(slab));
+    // 여유만큼은 더 보인다. 요구 크기는 그대로다.
+    TextureUseDesc wide = UseAt(1200.0, 25600.0f, 50.0);
+    wide.boundsMargin = 11.0f;
+    CHECK(isSeen(LooksToward(Front, 200.0)));
+    const uint32 mips = fixture.Get(texture).visibleMips;
+    REQUIRE(fixture.planner.UpdateUse(use, wide));
+    CHECK(isSeen(slab) && fixture.Get(texture).visibleMips == mips);
+    wide.boundsMargin = 9.0f;
+    REQUIRE(fixture.planner.UpdateUse(use, wide));
+    CHECK(!isSeen(slab));
+}
+
+TEST(TextureStreaming_AnyViewpointMakesAUseVisible) {
+    Fixture fixture;
+    const auto texture = fixture.Add(SquareTexture(11));
+    fixture.Use(texture, UseAt(100.0, 25600.0f));
+    // 가까운 지점은 등지고 있고, 먼 지점이 본다. 크기는 가까운 쪽이 정한다.
+    StreamingViewpoint views[] = {ViewAt(0.0), ViewAt(-900.0)};
+    views[0].frustum = LooksToward(Back);
+    views[1].frustum = LooksToward(Front);
+    fixture.input.viewpoints = Span<const StreamingViewpoint>(views, 2);
+    CHECK(fixture.Ideal(texture) == 9);
+    CHECK(fixture.Get(texture).visibleMips == 9);
+    views[1].frustum = LooksToward(Back);
+    fixture.input.elapsedFrames = 31;
     CHECK(fixture.Ideal(texture) == 8);
     CHECK(fixture.Get(texture).visibleMips == 1);
-    REQUIRE(fixture.planner.ReportUseDrawn(use, 1000));
-    CHECK(fixture.Ideal(texture) == 9);
-    fixture.input.confirmedFrame = 1030;
-    CHECK(fixture.Ideal(texture) == 9);
-    fixture.input.confirmedFrame = 1031;
-    CHECK(fixture.Ideal(texture) == 8);
-    // 옛 프레임 신호는 새 신호를 되돌리지 않는다.
-    REQUIRE(fixture.planner.ReportUseDrawn(use, 1025));
-    REQUIRE(fixture.planner.ReportUseDrawn(use, 3));
-    CHECK(fixture.Ideal(texture) == 9);
-    // 그린 신호를 모르는 렌더러에서는 모두 보인다.
-    fixture.input.confirmedFrame = 9000;
-    fixture.input.drawnFramesKnown = false;
-    CHECK(fixture.Ideal(texture) == 9);
+}
+
+TEST(TextureStreaming_WorldsAreJudgedApart) {
+    Fixture fixture;
+    const auto shared = fixture.Add(SquareTexture(11));
+    const auto level = fixture.Add(SquareTexture(11));
+    TextureUseDesc levelUse = UseToward(Front, 256.0f);
+    levelUse.world = 1;
+    fixture.Use(level, levelUse);
+    fixture.Use(shared, levelUse);
+    TextureUseDesc previewUse = UseToward(Front, 16.0f);
+    previewUse.world = 2;
+    fixture.Use(shared, previewUse);
+
+    // 레벨을 등지고 있는 지점과, 같은 자리에서 앞을 보는 미리보기의 지점이다.
+    StreamingViewpoint views[] = {ViewAt(0.0), ViewAt(0.0)};
+    views[0].world = 1;
+    views[0].frustum = LooksToward(Back);
+    views[1].world = 2;
+    fixture.input.viewpoints = Span<const StreamingViewpoint>(views, 2);
+    fixture.Run();
+    CHECK(fixture.Get(level).visibleMips == 1 && fixture.Get(level).hiddenMips == 8);
+    CHECK(fixture.Get(shared).visibleMips == 5 && fixture.Get(shared).hiddenMips == 8);
+
+    // 레벨을 보다가 그 지점이 없어졌다. 미리보기만 남아도 레벨의 기록은 보이던 그대로다.
+    views[0].frustum = {};
+    fixture.Run();
+    CHECK(fixture.Get(level).visibleMips == 9);
+    fixture.input.viewpoints = Span<const StreamingViewpoint>(views + 1, 1);
+    fixture.input.elapsedFrames = 100000;
+    fixture.Run();
+    CHECK(fixture.Get(level).visibleMips == 9 && !fixture.Get(level).sizeUnknown);
+    CHECK(fixture.planner.Stats().expiringUses == 0);
+    // 돌아왔는데 등지고 있으면 그때부터 센다.
+    views[0].frustum = LooksToward(Back);
+    fixture.input.viewpoints = Span<const StreamingViewpoint>(views, 2);
+    fixture.input.elapsedFrames = 30;
+    fixture.Run();
+    CHECK(fixture.Get(level).visibleMips == 9 && fixture.planner.Stats().expiringUses == 2);
+    fixture.input.elapsedFrames = 1;
+    fixture.Run();
+    CHECK(fixture.Get(level).visibleMips == 1 && fixture.planner.Stats().expiringUses == 0);
+}
+
+// 관찰 지점이 있은 적이 없는 World의 기록은 크기를 모른다. 지금 있는 mip을 지킨다.
+TEST(TextureStreaming_UnmeasuredUseKeepsItsMips) {
+    Fixture fixture;
+    ResidencyPlanner& planner = fixture.planner;
+    fixture.input.viewpoints = {};
+    const auto loaded = fixture.Add(SquareTexture(11), 7);
+    const auto rising = fixture.Add(SquareTexture(11), 1);
+    const auto tail = fixture.Add(SquareTexture(11, 3), 3);
+    REQUIRE(planner.SetResidency(rising, 1, 6));
+    const TextureUseDesc desc = UseToward(Front, 256.0f);
+    fixture.Use(loaded, desc);
+    fixture.Use(rising, desc);
+    fixture.Use(tail, desc);
+    // 예산이 남아서 지키는 것과 구별되게 한다.
+    ResidencySettings settings;
+    settings.marginBytes = 0;
+    settings.poolBytes = SquareTexture(11).BytesFor(7) + SquareTexture(11).BytesFor(6) +
+                         SquareTexture(11, 3).BytesFor(3);
+    fixture.Configure(settings);
+    fixture.Run();
+    CHECK(fixture.Get(loaded).idealMips == 7 && fixture.Get(loaded).sizeUnknown);
+    CHECK(fixture.Get(rising).idealMips == 6 && fixture.Get(tail).idealMips == 3);
+    CHECK(planner.StreamIns().Size() == 0 && planner.StreamOuts().Size() == 0 &&
+          planner.Cancellations().Size() == 0);
+    // 보이는 것과 같은 등급이다.
+    CHECK(fixture.Get(loaded).retentionPriority == 1024 + 512 + 256);
+
+    // 크기를 아는 큰 기록이 있으면 그만큼 올린다.
+    fixture.Use(loaded, FixedUse(512.0f));
+    fixture.Run();
+    CHECK(fixture.Get(loaded).idealMips == 10 && fixture.Get(loaded).sizeUnknown);
+    // 관찰 지점이 생기면 안다.
+    fixture.input.viewpoints = Span<const StreamingViewpoint>(&fixture.view, 1);
+    fixture.Run();
+    CHECK(fixture.Get(rising).idealMips == 9 && !fixture.Get(rising).sizeUnknown);
+}
+
+// 자리를 다시 쓴 기록과 종류를 바꾼 기록은 앞의 값을 물려받지 않는다.
+TEST(TextureStreaming_ReusedUseStartsOver) {
+    Fixture fixture;
+    ResidencyPlanner& planner = fixture.planner;
+    const auto texture = fixture.Add(SquareTexture(11));
+    const auto first = fixture.Use(texture, UseToward(Front, 256.0f));
+    fixture.Look(Front);
+    CHECK(fixture.Get(texture).visibleMips == 9);
+    REQUIRE(planner.RemoveUse(first));
+    const auto second = fixture.Use(texture, UseToward(Front, 256.0f));
+    CHECK(second.slot.index == first.slot.index);
+    // 앞 기록은 방금까지 보였지만, 새 기록은 본 적이 없다.
+    fixture.Look(Back, 1);
+    CHECK(fixture.Get(texture).visibleMips == 1 && planner.Stats().expiringUses == 0);
+
+    // 같은 기록의 값만 바꾸면 보인 때가 남는다.
+    fixture.Look(Front);
+    REQUIRE(planner.UpdateUse(second, UseToward(Front, 512.0f)));
+    fixture.Look(Back, 1);
+    CHECK(fixture.Get(texture).visibleMips == 10 && planner.Stats().expiringUses == 1);
+
+    // 종류가 바뀌면 크기는 모르는 것이 되고, 보인 때는 남는다.
+    TextureUseDesc unsized = UseToward(Front, 0.0f);
+    unsized.kind = StreamingUseKind::Unsized;
+    fixture.Look(Front);
+    REQUIRE(planner.UpdateUse(second, unsized));
+    fixture.Look(Back, 1);
+    CHECK(fixture.Get(texture).visibleMips == 11);
+    fixture.input.viewpoints = {};
+    REQUIRE(planner.UpdateUse(second, UseToward(Front, 512.0f)));
+    fixture.Run();
+    CHECK(fixture.Get(texture).idealMips == 1 && fixture.Get(texture).sizeUnknown);
+    // 고정 크기였던 기록은 보이는 것으로 친다.
+    REQUIRE(planner.UpdateUse(second, FixedUse(8.0f)));
+    fixture.Run();
+    CHECK(fixture.Get(texture).visibleMips == 4 && !fixture.Get(texture).sizeUnknown);
 }
 
 TEST(TextureStreaming_UseKinds) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 1000;
     const auto fixed = fixture.Add(SquareTexture(11));
-    fixture.Use(fixed, FixedUse(128.0f));
+    TextureUseDesc fixedDesc = FixedUse(128.0f);
+    // 고정 크기는 자리와 World를 보지 않는다.
+    fixedDesc.world = 9;
+    fixture.Use(fixed, fixedDesc);
     const auto full = fixture.Add(SquareTexture(11));
-    TextureUseDesc fullDesc;
+    TextureUseDesc fullDesc = UseToward(Side, 0.0f);
     fullDesc.kind = StreamingUseKind::FullMips;
-    const auto fullUse = fixture.Use(full, fullDesc);
+    fixture.Use(full, fullDesc);
     const auto loaded = fixture.Add(SquareTexture(11));
-    TextureUseDesc loadDesc = UseAt(1.0, 16.0f);
+    TextureUseDesc loadDesc = UseToward(Front, 16.0f);
     loadDesc.loadFully = true;
-    const auto loadedUse = fixture.Use(loaded, loadDesc);
-    REQUIRE(fixture.planner.ReportUseDrawn(loadedUse, 1000));
+    fixture.Use(loaded, loadDesc);
 
-    fixture.Run();
-    // 고정 크기는 그린 신호와 관찰 지점에 상관없이 보이는 요구다.
+    fixture.Look(Front);
     CHECK(fixture.Get(fixed).visibleMips == 8);
     // 모든 mip: 숨었으면 숨은 요구만 최대다. 숨은 축소를 하지 않는다.
     CHECK(fixture.Get(full).visibleMips == 1 && fixture.Get(full).hiddenMips == 11);
+    CHECK(!fixture.Get(full).looksLowResolution);
     // 보이는 요구는 화면 크기대로이고, 숨은 요구가 전부다.
     CHECK(fixture.Get(loaded).visibleMips == 5 && fixture.Get(loaded).hiddenMips == 11);
-
-    REQUIRE(fixture.planner.ReportUseDrawn(fullUse, 1000));
-    fixture.Run();
+    fixture.Look(Side);
     CHECK(fixture.Get(full).visibleMips == 11);
 
-    // 관찰 지점이 없으면 최근에 그린 것만 지킨다. 고정 크기는 그대로다.
+    // 관찰 지점이 없어도 고정 크기와 모든 mip은 요구한다.
     fixture.input.viewpoints = {};
+    const auto late = fixture.Add(SquareTexture(11));
+    fixture.Use(late, fullDesc);
     fixture.Run();
-    CHECK(fixture.Get(fixed).idealMips == 8 && !fixture.Get(fixed).unknownUse);
-    CHECK(fixture.Get(full).idealMips == 11 && fixture.Get(full).unknownUse);
+    CHECK(fixture.Get(fixed).idealMips == 8 && !fixture.Get(fixed).sizeUnknown);
+    CHECK(fixture.Get(full).visibleMips == 11);
+    CHECK(fixture.Get(late).visibleMips == 1 && fixture.Get(late).idealMips == 11);
+    CHECK(!fixture.Get(late).sizeUnknown);
     CHECK(fixture.Get(loaded).idealMips == 11);
-    // 숨은 것의 창이 지나면 한 mip 낮추고, 긴 창이 지나면 놓는다.
-    fixture.input.confirmedFrame = 1301;
+}
+
+TEST(TextureStreaming_UnsizedUsesDecideAlone) {
+    Fixture fixture;
+    ResidencyPlanner& planner = fixture.planner;
+    const auto texture = fixture.Add(SquareTexture(11));
+    TextureUseDesc desc = UseToward(Front, 0.0f);
+    desc.kind = StreamingUseKind::Unsized;
+    const auto use = fixture.Use(texture, desc);
+    // 본 적이 없으면 최소다.
+    fixture.Look(Back);
+    CHECK(fixture.Get(texture).idealMips == 1 && !fixture.Get(texture).sizeUnknown);
+    CHECK(fixture.Get(texture).retentionPriority == 1);
+    fixture.Look(Front);
+    CHECK(fixture.Get(texture).visibleMips == 11);
+    fixture.Look(Back, 30);
+    CHECK(fixture.Get(texture).visibleMips == 11 && planner.Stats().expiringUses == 1);
+    // 숨은 뒤에는 한 mip 낮고, 오래 지나도 그대로다.
+    fixture.Look(Back, 1);
+    CHECK(fixture.Get(texture).visibleMips == 1 && fixture.Get(texture).hiddenMips == 10);
+    fixture.Look(Back, 1000000);
+    CHECK(fixture.Get(texture).idealMips == 10);
+
+    // 다른 종류의 기록이 하나라도 있으면 그것만으로 정한다. 그것이 숨었어도 그렇다.
+    const auto sized = fixture.Use(texture, UseToward(Side, 16.0f));
+    fixture.Look(Front);
+    CHECK(fixture.Get(texture).idealMips == 4 && fixture.Get(texture).visibleMips == 1);
+    REQUIRE(planner.RemoveUse(sized));
+    fixture.Look(Front);
+    CHECK(fixture.Get(texture).visibleMips == 11);
+
+    // 크기를 정하지 않는 것끼리는 하나라도 보이면 된다.
+    TextureUseDesc other = desc;
+    other.bounds = UseToward(Side, 0.0f).bounds;
+    fixture.Use(texture, other);
+    fixture.Look(Side, 31);
+    CHECK(fixture.Get(texture).visibleMips == 11);
+    // 기록이 없으면 아무도 쓰지 않는 것이다.
+    REQUIRE(planner.RemoveUse(use));
+    const auto unused = fixture.Add(SquareTexture(11));
+    fixture.Look(Side);
+    CHECK(fixture.Get(unused).idealMips == 1 && !fixture.Get(unused).sizeUnknown);
+
+    // 관찰 지점이 있은 적이 없으면 지금 있는 mip을 지킨다. 크기를 아는 기록이 있으면 지키지 않는다.
+    fixture.input.viewpoints = {};
+    const auto kept = fixture.Add(SquareTexture(11), 6);
+    fixture.Use(kept, desc);
     fixture.Run();
-    CHECK(fixture.Get(full).idealMips == 10 && fixture.Get(full).visibleMips == 1);
-    fixture.input.confirmedFrame = 6401;
+    CHECK(fixture.Get(kept).idealMips == 6 && fixture.Get(kept).sizeUnknown);
+    fixture.Use(kept, FixedUse(4.0f));
     fixture.Run();
-    CHECK(fixture.Get(full).idealMips == 1 && fixture.Get(loaded).idealMips == 1);
-    // 그린 신호가 없으면 기록이 있는 텍스처는 관찰 지점이 생길 때까지 올리지 않는다.
-    fixture.input.drawnFramesKnown = false;
-    fixture.Run();
-    CHECK(fixture.Get(full).idealMips == 1 && !fixture.Get(full).unknownUse);
+    CHECK(fixture.Get(kept).idealMips == 3 && !fixture.Get(kept).sizeUnknown);
+}
+
+// 자리를 모르는 사용자가 쓰는 텍스처는 늘 보이는 것이다.
+TEST(TextureStreaming_UsedAnywhereIsAlwaysVisible) {
+    Fixture fixture;
+    StreamingTextureDesc desc = SquareTexture(11);
+    desc.usedAnywhere = true;
+    const auto texture = fixture.Add(desc);
+    CHECK(fixture.Ideal(texture) == 11);
+    CHECK(fixture.Get(texture).visibleMips == 11);
+    fixture.Use(texture, UseToward(Front, 16.0f));
+    fixture.Look(Back, 1000);
+    CHECK(fixture.Get(texture).visibleMips == 11);
+    CHECK(!fixture.Get(texture).looksLowResolution);
+    fixture.input.viewpoints = {};
+    CHECK(fixture.Ideal(texture) == 11);
+    desc.usedAnywhere = false;
+    REQUIRE(fixture.planner.UpdateTexture(texture, desc));
+    CHECK(fixture.Ideal(texture) == 4);
 }
 
 TEST(TextureStreaming_AssetScaleAndLowResolution) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 1000;
     StreamingTextureDesc desc = SquareTexture(11);
     desc.assetScale = 0.71f;
     const auto texture = fixture.Add(desc);
@@ -235,21 +486,21 @@ TEST(TextureStreaming_AssetScaleAndLowResolution) {
     // 저해상도로 보이는 것은 숨어도 줄이지 않는다.
     StreamingTextureDesc small = SquareTexture(5);
     const auto lowered = fixture.Add(small);
-    const auto loweredUse = fixture.Use(lowered, UseAt(1.0, 16.0f));
+    const auto loweredUse = fixture.Use(lowered, UseToward(Front, 16.0f));
+    fixture.view.frustum = LooksToward(Back);
     CHECK(fixture.Ideal(lowered) == 4);
-    REQUIRE(fixture.planner.UpdateUse(loweredUse, UseAt(1.0, 32.0f)));
+    REQUIRE(fixture.planner.UpdateUse(loweredUse, UseToward(Front, 32.0f)));
     CHECK(fixture.Ideal(lowered) == 5);
     CHECK(fixture.Get(lowered).looksLowResolution);
 }
 
 TEST(TextureStreaming_TerrainAndForcedAreNotScaledDown) {
     Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 1000;
+    fixture.view.frustum = LooksToward(Back);
     StreamingTextureDesc terrain = SquareTexture(11);
     terrain.terrain = true;
     const auto terrainTexture = fixture.Add(terrain);
-    fixture.Use(terrainTexture, UseAt(1.0, 256.0f));
+    fixture.Use(terrainTexture, UseToward(Front, 256.0f));
     CHECK(fixture.Ideal(terrainTexture) == 9);
 
     StreamingTextureDesc forced = SquareTexture(11);
@@ -259,124 +510,6 @@ TEST(TextureStreaming_TerrainAndForcedAreNotScaledDown) {
     // 쓰는 곳이 없어도 모두 올린다. 보이는 요구는 아니다.
     CHECK(fixture.Get(forcedTexture).idealMips == 11);
     CHECK(fixture.Get(forcedTexture).visibleMips == 1);
-}
-
-TEST(TextureStreaming_UnknownUseWindows) {
-    Fixture fixture;
-    fixture.input.confirmedFrame = 10000;
-    const auto texture = fixture.Add(SquareTexture(11));
-    // 신호가 없는 렌더러: 기록 없는 텍스처는 모두 보이는 것으로 본다.
-    CHECK(fixture.Ideal(texture) == 11);
-    CHECK(fixture.Get(texture).unknownUse && fixture.Get(texture).visibleMips == 11);
-
-    fixture.input.drawnFramesKnown = true;
-    CHECK(fixture.Ideal(texture) == 1);
-    CHECK(!fixture.Get(texture).unknownUse);
-    REQUIRE(fixture.planner.ReportTextureDrawn(texture, 10000));
-    CHECK(fixture.Ideal(texture) == 11);
-    fixture.input.confirmedFrame = 10300;
-    CHECK(fixture.Ideal(texture) == 11);
-    // 짧은 창이 지나면 숨은 요구만 남는다(한 mip 낮다).
-    fixture.input.confirmedFrame = 10301;
-    CHECK(fixture.Ideal(texture) == 10);
-    CHECK(fixture.Get(texture).visibleMips == 1);
-    fixture.input.confirmedFrame = 15400;
-    CHECK(fixture.Ideal(texture) == 10);
-    fixture.input.confirmedFrame = 15401;
-    CHECK(fixture.Ideal(texture) == 1);
-}
-
-// 쓰는 곳을 빠짐없이 적는 텍스처는 기록이 없으면 아무도 쓰지 않는 것이다. 강제 상주는 그대로
-// 듣는다.
-TEST(TextureStreaming_CompleteUsesAreNeverUnknown) {
-    Fixture fixture;
-    StreamingTextureDesc desc = SquareTexture(11);
-    desc.usesComplete = true;
-    const auto texture = fixture.Add(desc);
-    for (const bool known : {false, true}) {
-        fixture.input.drawnFramesKnown = known;
-        fixture.input.confirmedFrame = 1000;
-        REQUIRE(fixture.planner.ReportTextureDrawn(texture, 1000));
-        CHECK(fixture.Ideal(texture) == 1 && !fixture.Get(texture).unknownUse);
-    }
-
-    fixture.input.drawnFramesKnown = false;
-    const auto use = fixture.Use(texture, UseAt(1.0, 16.0f));
-    CHECK(fixture.Ideal(texture) == 5);
-    REQUIRE(fixture.planner.RemoveUse(use));
-    CHECK(fixture.Ideal(texture) == 1);
-    desc.forceResident = true;
-    REQUIRE(fixture.planner.UpdateTexture(texture, desc));
-    CHECK(fixture.Ideal(texture) == 11);
-}
-
-TEST(TextureStreaming_RemovedUseDoesNotLookUnknown) {
-    Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 1000;
-    const auto texture = fixture.Add(SquareTexture(11));
-    const auto use = fixture.Use(texture, UseAt(1.0, 16.0f));
-    REQUIRE(fixture.planner.ReportTextureDrawn(texture, 1000));
-    CHECK(fixture.Ideal(texture) == 4);
-    // 마지막 기록을 지운 직후의 그린 신호는 그 기록의 것이다.
-    REQUIRE(fixture.planner.RemoveUse(use));
-    CHECK(fixture.Ideal(texture) == 1);
-    fixture.input.confirmedFrame = 1300;
-    REQUIRE(fixture.planner.ReportTextureDrawn(texture, 1300));
-    CHECK(fixture.Ideal(texture) == 1);
-    // 창이 지난 뒤에도 그려지면 기록을 만들지 않는 쓰임이다.
-    fixture.input.confirmedFrame = 1301;
-    REQUIRE(fixture.planner.ReportTextureDrawn(texture, 1301));
-    CHECK(fixture.Ideal(texture) == 11);
-    // 계산 도중에 지워도 같다.
-    const auto again = fixture.Use(texture, UseAt(1.0, 16.0f));
-    REQUIRE(fixture.planner.Begin(fixture.input));
-    REQUIRE(fixture.planner.RemoveUse(again));
-    for (uint32 step = 0; step < 5; ++step) {
-        REQUIRE(fixture.planner.Advance());
-    }
-    CHECK(fixture.Get(texture).idealMips == 1);
-}
-
-TEST(TextureStreaming_RemovalTimeFollowsTheLastDraw) {
-    // 계획이 쉬는 동안 그린 신호가 쌓였다가 기록을 지우면, 옛 확정 프레임이 아니라 마지막으로 그린
-    // 프레임을 지운 때로 본다.
-    for (const bool reportsTexture : {false, true}) {
-        Fixture fixture;
-        fixture.input.drawnFramesKnown = true;
-        fixture.input.confirmedFrame = 1000;
-        const auto texture = fixture.Add(SquareTexture(11));
-        const auto use = fixture.Use(texture, UseAt(1.0, 16.0f));
-        fixture.Run();
-        REQUIRE(fixture.planner.ReportUseDrawn(use, 2000));
-        if (reportsTexture) {
-            REQUIRE(fixture.planner.ReportTextureDrawn(texture, 2000));
-        }
-
-        REQUIRE(fixture.planner.RemoveUse(use));
-        REQUIRE(fixture.planner.ReportTextureDrawn(texture, 2000));
-        fixture.input.confirmedFrame = 2000;
-        CHECK(fixture.Ideal(texture) == 1);
-        REQUIRE(fixture.planner.ReportTextureDrawn(texture, 2301));
-        fixture.input.confirmedFrame = 2301;
-        CHECK(fixture.Ideal(texture) == 11);
-    }
-}
-
-TEST(TextureStreaming_UnconfirmedDrawsAreRejected) {
-    Fixture fixture;
-    fixture.input.drawnFramesKnown = true;
-    fixture.input.confirmedFrame = 1000;
-    const auto texture = fixture.Add(SquareTexture(11));
-    const auto use = fixture.Use(texture, UseAt(1.0, 16.0f));
-    REQUIRE(fixture.planner.ReportUseDrawn(use, 1005));
-    auto begun = fixture.planner.Begin(fixture.input);
-    CHECK(!begun && begun.Error() == ErrorCode::InvalidArgument && !fixture.planner.IsRunning());
-    fixture.input.confirmedFrame = 1005;
-    CHECK(fixture.Ideal(texture) == 5);
-    REQUIRE(fixture.planner.ReportTextureDrawn(texture, 1006));
-    begun = fixture.planner.Begin(fixture.input);
-    CHECK(!begun && begun.Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(TextureStreaming_MaximumLimits) {
@@ -458,7 +591,7 @@ TEST(TextureStreaming_FixedDistanceReplacesTheDistance) {
 
 TEST(TextureStreaming_FailureLowersMaximumUntilCleared) {
     Fixture fixture;
-    StreamingTextureDesc desc = SquareTexture(11, 5);
+    StreamingTextureDesc desc = UsedAnywhere(SquareTexture(11, 5));
     const auto texture = fixture.Add(desc, 7);
     REQUIRE(fixture.planner.ReportFailure(texture, 10));
     CHECK(fixture.Ideal(texture) == 9);

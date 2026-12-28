@@ -25,27 +25,36 @@ bool AreSettingsValid(const ResidencySettings& settings) noexcept {
            IsPositiveFinite(settings.hiddenScale) && settings.hiddenScale <= 1.0f &&
            IsPositiveFinite(settings.maxHiddenBoost) &&
            math::IsFinite(settings.maxEffectiveScreenSize) &&
-           settings.maxEffectiveScreenSize >= 0.0f &&
-           settings.unknownVisibleFrames <= settings.unknownKeepFrames &&
-           settings.priorityDecayFrames > 0;
+           settings.maxEffectiveScreenSize >= 0.0f && settings.priorityDecayFrames > 0;
 }
 
 bool IsUseValid(const TextureUseDesc& desc) noexcept {
-    const bool kindValid = desc.kind == StreamingUseKind::Distance ||
-                           desc.kind == StreamingUseKind::FixedSize ||
-                           desc.kind == StreamingUseKind::FullMips;
-    const bool boundsValid = desc.kind != StreamingUseKind::Distance || desc.bounds.IsValid();
-    return kindValid && boundsValid && math::IsFinite(desc.texelFactor) && desc.texelFactor >= 0.0f;
+    const bool factorValid = math::IsFinite(desc.texelFactor) && desc.texelFactor >= 0.0f;
+    const bool boundsValid =
+        desc.bounds.IsValid() && math::IsFinite(desc.boundsMargin) && desc.boundsMargin >= 0.0f;
+    switch (desc.kind) {
+    case StreamingUseKind::FixedSize:
+        return factorValid;
+    case StreamingUseKind::Distance:
+    case StreamingUseKind::FullMips:
+    case StreamingUseKind::Unsized:
+        return factorValid && boundsValid;
+    }
+
+    return false;
 }
 
 bool IsViewpointValid(const StreamingViewpoint& viewpoint) noexcept {
     return viewpoint.position.IsFinite() && IsPositiveFinite(viewpoint.sampleWidth) &&
            IsPositiveFinite(viewpoint.boost) && math::IsFinite(viewpoint.fixedDistance) &&
-           viewpoint.fixedDistance >= 0.0f;
+           viewpoint.fixedDistance >= 0.0f &&
+           (viewpoint.frustum.planeCount == 0 || viewpoint.frustum.IsValid());
 }
 
-// 관찰 지점의 화면 크기를 구한다. 계수가 화면 절반을 기준으로 하므로 0.5를 곱한다.
+// 관찰 지점의 화면 크기를 구한다. 계수가 화면 절반을 기준으로 하므로 0.5를 곱한다. planes는 옮겨
+// 적은 절두체의 평면이다.
 PlannedViewpoint PlanViewpoint(const StreamingViewpoint& viewpoint,
+                               Span<const Plane<double>> planes,
                                const ResidencySettings& settings) noexcept {
     const float width = settings.maxEffectiveScreenSize > 0.0f
                             ? math::Min(settings.maxEffectiveScreenSize, viewpoint.sampleWidth)
@@ -54,15 +63,31 @@ PlannedViewpoint PlanViewpoint(const StreamingViewpoint& viewpoint,
     return PlannedViewpoint{.position = viewpoint.position,
                             .screenSize = static_cast<double>(width) * 0.5 * hiddenBoost,
                             .visibleBoost = static_cast<double>(viewpoint.boost) / hiddenBoost,
-                            .fixedDistance = viewpoint.fixedDistance};
+                            .fixedDistance = viewpoint.fixedDistance,
+                            .world = viewpoint.world,
+                            .planes = planes};
+}
+
+void ClearDemand(PlannedTexture& texture) noexcept {
+    texture.hiddenSize = 0.0;
+    texture.visibleSize = 0.0;
+    texture.unseenFrames = detail::NeverSeenFrames;
+    texture.unsizedUnseenFrames = detail::NeverSeenFrames;
+    texture.useCount = 0;
+    texture.hasSizedUse = false;
+    texture.hasUnmeasuredUse = false;
+    texture.hasUnmeasuredUnsizedUse = false;
+    texture.needsAllMips = false;
+    texture.showsAllMips = false;
+    texture.loadsFully = false;
 }
 
 } // namespace
 
 ResidencyPlanner::ResidencyPlanner(Allocator& allocator) noexcept
     : textures_(allocator), uses_(allocator), changedTextures_(allocator), changedUses_(allocator),
-      drawnUses_(allocator), plannedTextures_(allocator), plannedUses_(allocator),
-      demands_(allocator), viewpoints_(allocator), order_(allocator), streamOuts_(allocator),
+      plannedTextures_(allocator), plannedUses_(allocator), demands_(allocator),
+      viewpoints_(allocator), frustumPlanes_(allocator), order_(allocator), streamOuts_(allocator),
       streamIns_(allocator), cancellations_(allocator) {
 }
 
@@ -240,22 +265,6 @@ Result<void> ResidencyPlanner::SetResidency(StreamingTextureHandle texture, uint
     return Result<void>::Success();
 }
 
-Result<void> ResidencyPlanner::ReportTextureDrawn(StreamingTextureHandle texture,
-                                                  uint64 frame) noexcept {
-    TextureRow* row = FindTexture(texture);
-    if (row == nullptr) {
-        return Result<void>::Failure(ErrorCode::StaleHandle);
-    }
-
-    if (frame > row->drawnFrame) {
-        row->drawnFrame = frame;
-        reportedFrame_ = math::Max(reportedFrame_, frame);
-        changedTextures_[texture.slot.index] = true;
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> ResidencyPlanner::ReportFailure(StreamingTextureHandle texture, uint32 mips) noexcept {
     TextureRow* row = FindTexture(texture);
     if (row == nullptr) {
@@ -326,11 +335,9 @@ Result<TextureUseHandle> ResidencyPlanner::AddUse(StreamingTextureHandle texture
         }
     }
 
-    for (BitArray* bits : {&changedUses_, &drawnUses_}) {
-        if (bits->Size() < required) {
-            if (auto grown = bits->TryResize(required); !grown) {
-                return Added::Failure(grown.Error());
-            }
+    if (changedUses_.Size() < required) {
+        if (auto grown = changedUses_.TryResize(required); !grown) {
+            return Added::Failure(grown.Error());
         }
     }
 
@@ -390,17 +397,7 @@ Result<void> ResidencyPlanner::RemoveUse(TextureUseHandle use) noexcept {
             texture->firstUse = row->nextUse;
         }
 
-        if (--texture->useCount == 0) {
-            texture->usesRemoved = true;
-            texture->usesRemovedFrame =
-                math::Max(confirmedFrame_, math::Max(texture->drawnFrame, row->drawnFrame));
-            changedTextures_[row->texture.slot.index] = true;
-
-            // 진행 중인 계산도 마지막 기록이 사라진 것을 바로 알아야 한다.
-            planned.usesRemoved = true;
-            planned.usesRemovedFrame = texture->usesRemovedFrame;
-        }
-
+        --texture->useCount;
         // 이 기록의 요구를 이미 모았으면 그 텍스처를 다시 모은다.
         planned.usesStale =
             planned.usesStale || (plannedUse.alive && use.slot.index < gatheredUses_);
@@ -408,21 +405,6 @@ Result<void> ResidencyPlanner::RemoveUse(TextureUseHandle use) noexcept {
 
     plannedUse.alive = false;
     return uses_.TryRemove(use.slot);
-}
-
-Result<void> ResidencyPlanner::ReportUseDrawn(TextureUseHandle use, uint64 frame) noexcept {
-    UseRow* row = uses_.Find(use.slot);
-    if (row == nullptr) {
-        return Result<void>::Failure(ErrorCode::StaleHandle);
-    }
-
-    if (frame > row->drawnFrame) {
-        row->drawnFrame = frame;
-        reportedFrame_ = math::Max(reportedFrame_, frame);
-        drawnUses_[use.slot.index] = true;
-    }
-
-    return Result<void>::Success();
 }
 
 // ---- 계산 ----
@@ -438,9 +420,6 @@ void ResidencyPlanner::CopyChangedRows() noexcept {
 
         PlannedTexture& planned = plannedTextures_[index];
         planned.desc = row->desc;
-        planned.drawnFrame = row->drawnFrame;
-        planned.usesRemovedFrame = row->usesRemovedFrame;
-        planned.usesRemoved = row->usesRemoved;
         planned.residentMips = row->residentMips;
         planned.requestedMips = row->requestedMips;
         planned.failedMips = row->failedMips;
@@ -460,34 +439,28 @@ void ResidencyPlanner::CopyChangedRows() noexcept {
         PlannedUse& planned = plannedUses_[index];
         planned.desc = row->desc;
         planned.texture = row->texture;
+        planned.generation = uses_.HandleAt(index).generation;
         planned.alive = true;
-        demands_[index].drawnFrame = row->drawnFrame;
-    }
-
-    for (usize index = drawnUses_.Find(true); index != BitArray::NotFound;
-         index = drawnUses_.Find(true, index + 1)) {
-        drawnUses_[index] = false;
-        const UseRow* row = uses_.FindAt(index);
-        if (row != nullptr) {
-            demands_[index].drawnFrame = row->drawnFrame;
-        }
     }
 }
 
 Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
+    usize planeCount = 0;
     for (const StreamingViewpoint& viewpoint : input.viewpoints) {
         if (!IsViewpointValid(viewpoint)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
-    }
 
-    if (reportedFrame_ > input.confirmedFrame) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        planeCount += viewpoint.frustum.planeCount;
     }
 
     // 마지막 조각이 실패하지 않도록 쓸 메모리를 모두 먼저 확보한다.
     const usize count = textures_.Size();
     if (auto reserved = viewpoints_.TryReserve(input.viewpoints.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = frustumPlanes_.TryReserve(planeCount); !reserved) {
         return reserved;
     }
 
@@ -507,9 +480,15 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
         return reserved;
     }
 
+    // 용량을 앞에서 잡았으므로 담은 평면의 자리는 옮겨지지 않는다.
     viewpoints_.Clear();
+    frustumPlanes_.Clear();
     for (const StreamingViewpoint& viewpoint : input.viewpoints) {
-        (void)viewpoints_.TryPushBack(PlanViewpoint(viewpoint, settings_));
+        const Span<const Plane<double>> planes = viewpoint.frustum.Planes();
+        const usize first = frustumPlanes_.Size();
+        (void)frustumPlanes_.TryAppend(planes);
+        (void)viewpoints_.TryPushBack(
+            PlanViewpoint(viewpoint, frustumPlanes_.View().Slice(first, planes.Size()), settings_));
     }
 
     streamOuts_.Clear();
@@ -523,17 +502,14 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
     gatheredUses_ = 0;
     ++cycle_;
     for (PlannedTexture& texture : plannedTextures_) {
-        texture.hiddenSize = 0.0;
-        texture.visibleSize = 0.0;
-        texture.usedFrame = texture.drawnFrame;
-        texture.useCount = 0;
+        ClearDemand(texture);
         texture.usesStale = false;
         texture.listed = false;
     }
 
-    confirmedFrame_ = input.confirmedFrame;
     nonStreamingBytes_ = input.nonStreamingBytes;
-    drawnFramesKnown_ = input.drawnFramesKnown;
+    elapsedFrames_ = input.elapsedFrames;
+    expiringUses_ = 0;
     nextStep_ = 0;
     running_ = true;
     return Result<void>::Success();
@@ -591,30 +567,58 @@ void ResidencyPlanner::MeasureUses(usize begin, usize end) noexcept {
             continue;
         }
 
-        const bool visible =
-            !drawnFramesKnown_ ||
-            detail::FramesSince(demand.drawnFrame, confirmedFrame_) <= cycleSettings_.visibleFrames;
-        detail::MeasureUse(use.desc, viewpoints_.View(), visible, demand);
+        // 자리를 다시 쓴 기록은 앞 기록의 값을 물려받지 않는다. 종류가 바뀌면 크기의 뜻이 다르다.
+        if (demand.generation != use.generation) {
+            demand = UseDemand{};
+            demand.generation = use.generation;
+        }
+
+        if (demand.kind != use.desc.kind) {
+            demand.kind = use.desc.kind;
+            demand.measured = false;
+        }
+
+        detail::MeasureUse(use.desc, viewpoints_.View(), elapsedFrames_,
+                           cycleSettings_.visibleFrames, demand);
         demand.texture = use.texture.slot.index;
     }
 }
 
-namespace {
-
-void AddDemand(PlannedTexture& texture, const UseDemand& demand) noexcept {
+void ResidencyPlanner::AddDemand(PlannedTexture& texture, const UseDemand& demand) const noexcept {
     ++texture.useCount;
-    texture.hiddenSize = math::Max(texture.hiddenSize, demand.hiddenSize);
-    texture.visibleSize = math::Max(texture.visibleSize, demand.visibleSize);
-    texture.usedFrame = math::Max(texture.usedFrame, demand.drawnFrame);
-}
+    texture.unseenFrames = math::Min(texture.unseenFrames, demand.unseenFrames);
+    if (demand.kind == StreamingUseKind::Unsized) {
+        texture.unsizedUnseenFrames = math::Min(texture.unsizedUnseenFrames, demand.unseenFrames);
+        texture.hasUnmeasuredUnsizedUse = texture.hasUnmeasuredUnsizedUse || !demand.measured;
+        return;
+    }
 
-} // namespace
+    const bool visible = demand.unseenFrames <= cycleSettings_.visibleFrames;
+    texture.hasSizedUse = true;
+    if (demand.kind == StreamingUseKind::FullMips) {
+        texture.needsAllMips = true;
+        texture.showsAllMips = texture.showsAllMips || visible;
+        return;
+    }
+
+    texture.loadsFully = texture.loadsFully || demand.loadsFully;
+    if (!demand.measured) {
+        texture.hasUnmeasuredUse = true;
+        return;
+    }
+
+    texture.hiddenSize = math::Max(texture.hiddenSize, demand.hiddenSize);
+    if (visible) {
+        texture.visibleSize = math::Max(texture.visibleSize, demand.visibleSize);
+    }
+}
 
 void ResidencyPlanner::GatherUses(usize begin, usize end) noexcept {
     for (usize index = begin; index < end; ++index) {
         const UseDemand& demand = demands_[index];
         if (demand.texture != UseDemand::NoTexture) {
             AddDemand(plannedTextures_[demand.texture], demand);
+            expiringUses_ += demand.expiring ? 1u : 0u;
         }
     }
 
@@ -623,10 +627,7 @@ void ResidencyPlanner::GatherUses(usize begin, usize end) noexcept {
 
 void ResidencyPlanner::GatherAgain(usize textureIndex) noexcept {
     PlannedTexture& texture = plannedTextures_[textureIndex];
-    texture.hiddenSize = 0.0;
-    texture.visibleSize = 0.0;
-    texture.usedFrame = texture.drawnFrame;
-    texture.useCount = 0;
+    ClearDemand(texture);
     const TextureRow* row = textures_.FindAt(textureIndex);
     for (uint32 use = row != nullptr ? row->firstUse : NoUse; use != NoUse;
          use = uses_.FindAt(use)->nextUse) {
@@ -656,6 +657,8 @@ void ResidencyPlanner::PlanTextures() noexcept {
         stats_.requiredBytes += texture.desc.BytesFor(texture.result.idealMips);
         stats_.residentBytes += texture.desc.BytesFor(texture.residentMips);
     }
+
+    stats_.expiringUses = expiringUses_;
 }
 
 // ---- 결과 ----

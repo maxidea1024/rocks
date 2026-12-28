@@ -40,6 +40,19 @@ Box<double> BoxOf(const ComponentBounds& bounds) noexcept {
     return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
 }
 
+bool AreSame(const TextureUserPlace& left, const TextureUserPlace& right) noexcept {
+    return left.bounds.min == right.bounds.min && left.bounds.max == right.bounds.max &&
+           left.margin == right.margin;
+}
+
+// 렌더러가 bounds를 키우는 것과 같다(RenderScene::UpdatePaddedBounds): 변위만 물체의 배율을 따른다.
+float MarginOf(float worldOffsetReach, float displacementReach, double scale) noexcept {
+    constexpr double Largest = NumericLimits<float>::Max();
+    const double margin =
+        static_cast<double>(worldOffsetReach) + static_cast<double>(displacementReach) * scale;
+    return static_cast<float>(math::Min(margin, Largest));
+}
+
 double LargestScaleOf(const SceneComponent& component) noexcept {
     return component.WorldScale3D().MaxAbsComponent();
 }
@@ -143,25 +156,31 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         return Result<void>::Success();
     }
 
+    // 아래에서 실패하면 다음 프레임에 다시 적도록 먼저 표시한다.
     const bool added = !record.user.IsNull();
-    if (added &&
-        (record.bounds.min != values.bounds.min || record.bounds.max != values.bounds.max)) {
-        if (auto moved = recorder.MoveUser(record.user, values.bounds); !moved) {
+    record.moved = false;
+    record.usesDirty = record.usesDirty || !added || record.scale != values.scale;
+    if (record.usesDirty) {
+        if (auto collected = CollectTextureUses(sections, values, record); !collected) {
+            return collected;
+        }
+    }
+
+    // 머티리얼이 바뀌면 자리의 여유도 바뀐다.
+    const TextureUserPlace place{
+        .bounds = values.bounds,
+        .margin = MarginOf(record.worldOffsetReach, record.displacementReach, values.worldScale)};
+    if (added && !AreSame(record.place, place)) {
+        if (auto moved = recorder.MoveUser(record.user, place); !moved) {
+            record.moved = true;
             return moved;
         }
 
-        record.bounds = values.bounds;
+        record.place = place;
     }
 
-    record.moved = false;
-    // 아래에서 실패하면 다음 프레임에 다시 적도록 먼저 표시한다.
-    record.usesDirty = record.usesDirty || record.scale != values.scale;
-    if (added && !record.usesDirty) {
+    if (!record.usesDirty) {
         return Result<void>::Success();
-    }
-
-    if (auto collected = CollectTextureUses(sections, values); !collected) {
-        return collected;
     }
 
     if (added) {
@@ -169,13 +188,13 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
             return set;
         }
     } else if (!textureUses_.IsEmpty()) {
-        auto user = recorder.AddUser(values.bounds, textureUses_.View());
+        auto user = recorder.AddUser(TextureWorld(), place, textureUses_.View());
         if (!user) {
             return Result<void>::Failure(user.Error());
         }
 
         record.user = user.Value();
-        record.bounds = values.bounds;
+        record.place = place;
     }
 
     record.scale = values.scale;
@@ -187,13 +206,14 @@ bool RenderSceneSubsystem::ReadTextureUser(ObjectHandle component, render::Rende
                                            TextureUserValues& out) noexcept {
     if (kind == render::RenderInstanceKind::SkinnedMesh) {
         return world_
-            ->With<SkinnedMeshComponent>(component,
-                                         [&out](SkinnedMeshComponent& mesh) noexcept {
-                                             out.bounds = BoxOf(mesh.Bounds());
-                                             out.scale = LargestScaleOf(mesh) *
-                                                         static_cast<double>(
-                                                             mesh.StreamingDistanceMultiplier());
-                                         })
+            ->With<SkinnedMeshComponent>(
+                component,
+                [&out](SkinnedMeshComponent& mesh) noexcept {
+                    out.bounds = BoxOf(mesh.Bounds());
+                    out.worldScale = LargestScaleOf(mesh);
+                    out.scale =
+                        out.worldScale * static_cast<double>(mesh.StreamingDistanceMultiplier());
+                })
             .IsOk();
     }
 
@@ -201,32 +221,36 @@ bool RenderSceneSubsystem::ReadTextureUser(ObjectHandle component, render::Rende
                            ->With<MeshComponent>(component,
                                                  [&out](MeshComponent& mesh) noexcept {
                                                      out.bounds = BoxOf(mesh.Bounds());
-                                                     out.scale = LargestScaleOf(mesh);
+                                                     out.worldScale = LargestScaleOf(mesh);
                                                  })
                            .IsOk();
+    if (kind == render::RenderInstanceKind::InstancedStaticMesh) {
+        (void)world_->With<InstancedStaticMeshComponent>(
+            component, [&out](InstancedStaticMeshComponent& mesh) noexcept {
+                out.worldScale *= static_cast<double>(mesh.LargestInstanceScale());
+            });
+    } else if (kind == render::RenderInstanceKind::SplineMesh) {
+        (void)world_->With<SplineMeshComponent>(component,
+                                                [&out](SplineMeshComponent& mesh) noexcept {
+                                                    out.worldScale *= mesh.Curve().LargestStretch();
+                                                });
+    }
+
+    out.scale = out.worldScale;
     // 실행 중 만든 메시의 컴포넌트에는 스트리밍 설정이 없다.
     (void)world_->With<StaticMeshComponent>(component, [&out](StaticMeshComponent& mesh) noexcept {
         out.scale *= static_cast<double>(mesh.StreamingDistanceMultiplier());
         out.ignored = mesh.IgnoresInstanceForTextureStreaming();
     });
-    if (kind == render::RenderInstanceKind::InstancedStaticMesh) {
-        (void)world_->With<InstancedStaticMeshComponent>(
-            component, [&out](InstancedStaticMeshComponent& mesh) noexcept {
-                out.scale *= static_cast<double>(mesh.LargestInstanceScale());
-            });
-    } else if (kind == render::RenderInstanceKind::SplineMesh) {
-        (void)world_->With<SplineMeshComponent>(component,
-                                                [&out](SplineMeshComponent& mesh) noexcept {
-                                                    out.scale *= mesh.Curve().LargestStretch();
-                                                });
-    }
-
     return found;
 }
 
 Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections& sections,
-                                                      const TextureUserValues& values) noexcept {
+                                                      const TextureUserValues& values,
+                                                      TextureUserRecord& record) noexcept {
     textureUses_.Clear();
+    record.worldOffsetReach = 0.0f;
+    record.displacementReach = 0.0f;
     MeshRenderInfo mesh;
     if (sections.mesh != nullptr) {
         (void)connection_->FindMesh(*sections.mesh, mesh);
@@ -250,6 +274,8 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
             continue;
         }
 
+        record.worldOffsetReach = math::Max(record.worldOffsetReach, info.worldOffsetReach);
+        record.displacementReach = math::Max(record.displacementReach, info.displacementReach);
         for (const MaterialTextureScale& scale : info.textureScales) {
             const AssetId texture = info.textureAssets[scale.texture];
             if (texture.IsNull()) {

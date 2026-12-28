@@ -464,12 +464,24 @@ struct StreamedSceneRig {
         return residency ? residency.Value().idealMips : 0;
     }
 
+    // 카메라 하나로 가까이에서 물체를 보거나(0도) 등진다(180도).
+    void LookNear(double yaw) noexcept {
+        scene.Look(StaticDistances[1]);
+        scene.cameraYaws[0] = yaw;
+    }
+
     // scene이 먼저 사라지며 기록을 뺀다.
     streamer_test::StreamerRig streamed;
     MeshUvDensity density;
     LodRig scene;
     bool switched = false;
 };
+
+// StreamedSceneRig의 가까운 자리에서 보일 때와 숨었을 때 필요한 mip 수다.
+constexpr uint32 NearMips = 6;
+constexpr uint32 HiddenMips = 5;
+// 화면에서 벗어난 뒤의 유예(30프레임)와 계산이 끝나는 데 넉넉한 프레임 수다.
+constexpr uint32 HiddenFrames = 60;
 
 } // namespace render_scene_texture_wait_tests_file
 
@@ -521,6 +533,102 @@ TEST(WorldIntegration_TextureStreamingFollowsTheScene) {
     }
 
     CHECK(rig.switched);
+}
+
+// 카메라가 등지면 유예 뒤에 한 mip 낮은 것만 필요하고, 다시 보면 돌아온다. 등진 채로 머티리얼을
+// 바꾸면 낮은 것까지만 기다린다.
+TEST(WorldIntegration_TextureStreamingFollowsTheCameraDirection) {
+    StreamedSceneRig rig;
+    const StreamedTextureId oldTexture = rig.streamed.Add(OldTexture, 12, 4);
+    const StreamedTextureId newTexture = rig.streamed.Add(NewTexture, 12, 4);
+    rig.LookNear(0.0);
+    REQUIRE(rig.scene.Begin() && rig.scene.AddStatic());
+    REQUIRE(rig.Run(20));
+    REQUIRE(rig.IdealMips(oldTexture) == NearMips);
+
+    rig.LookNear(180.0);
+    REQUIRE(rig.Run(20));
+    CHECK(rig.IdealMips(oldTexture) == NearMips);
+    REQUIRE(rig.Run(HiddenFrames));
+    CHECK(rig.IdealMips(oldTexture) == HiddenMips);
+
+    rig.LookNear(0.0);
+    REQUIRE(rig.Run(20));
+    CHECK(rig.IdealMips(oldTexture) == NearMips);
+
+    rig.LookNear(180.0);
+    REQUIRE(rig.Run(HiddenFrames));
+    StaticMeshLoadInfo info = rig.scene.MeshInfo();
+    info.renderSlotMaterials[0] = OtherMaterial;
+    rig.streamed.mips.source.immediate = false;
+    REQUIRE(rig.scene.ApplyMesh(info));
+    for (uint32 frame = 0; frame < 20; ++frame) {
+        REQUIRE(rig.Run(1));
+        CHECK(!rig.switched);
+    }
+
+    CHECK(rig.IdealMips(newTexture) == HiddenMips);
+    rig.streamed.mips.source.immediate = true;
+    rig.streamed.mips.source.CompleteAll();
+    for (uint32 frame = 0; frame < 40 && !rig.switched; ++frame) {
+        const uint32 resident = rig.streamed.streamer.ResidentMips(newTexture);
+        REQUIRE(rig.Run(1));
+        CHECK(!rig.switched || resident == HiddenMips);
+    }
+
+    CHECK(rig.switched);
+}
+
+// 화면 밖에서 새로 나타난 물체는 처음부터 낮은 mip만 올린다.
+TEST(WorldIntegration_TextureStreamingStartsHiddenObjectsLow) {
+    StreamedSceneRig rig;
+    const StreamedTextureId texture = rig.streamed.Add(OldTexture, 12, 4);
+    rig.LookNear(180.0);
+    REQUIRE(rig.scene.Begin() && rig.scene.AddStatic());
+    for (uint32 frame = 0; frame < HiddenFrames; ++frame) {
+        REQUIRE(rig.Run(1));
+        CHECK(rig.IdealMips(texture) <= HiddenMips);
+    }
+
+    CHECK(rig.streamed.streamer.ResidentMips(texture) == HiddenMips);
+}
+
+// 다시 그리지 않는 view가 보던 물체는 그대로 보이는 것이다. 다른 view만 그려도 내려가지 않는다.
+TEST(WorldIntegration_TextureStreamingKeepsWhatAKeptViewSees) {
+    StreamedSceneRig rig;
+    const StreamedTextureId texture = rig.streamed.Add(OldTexture, 12, 4);
+    rig.LookNear(0.0);
+    rig.scene.cameras[1] = rig.scene.cameras[0];
+    rig.scene.cameraYaws[1] = 180.0;
+    rig.scene.viewCount = 2;
+    REQUIRE(rig.scene.Begin() && rig.scene.AddStatic());
+    REQUIRE(rig.Run(20));
+    REQUIRE(rig.IdealMips(texture) == NearMips);
+
+    rig.scene.keepsFirstView = true;
+    REQUIRE(rig.Run(HiddenFrames));
+    CHECK(rig.IdealMips(texture) == NearMips);
+
+    // 첫 view도 등진 채로 다시 그리면 숨는다.
+    rig.scene.keepsFirstView = false;
+    rig.scene.cameraYaws[0] = 180.0;
+    REQUIRE(rig.Run(HiddenFrames));
+    CHECK(rig.IdealMips(texture) == HiddenMips);
+}
+
+// bounds가 화면 바로 밖이어도 머티리얼이 정점을 화면 안까지 밀 수 있으면 보이는 것이다.
+TEST(WorldIntegration_TextureStreamingCountsPushedVertices) {
+    for (const float reach : {0.0f, 100.0f}) {
+        StreamedSceneRig rig;
+        const StreamedTextureId texture = rig.streamed.Add(OldTexture, 12, 4);
+        rig.scene.resources.Ensure(MaterialAsset).worldOffsetReach = reach;
+        // 시야각이 90도라 옆을 보면 300 cm 앞의 물체(반지름 100 cm)는 옆 평면에서 약 71 cm 밖이다.
+        // 100 cm의 여유는 그 평면 쪽으로 약 141 cm를 더한다.
+        rig.LookNear(90.0);
+        REQUIRE(rig.scene.Begin() && rig.scene.AddStatic());
+        REQUIRE(rig.Run(HiddenFrames));
+        CHECK(rig.IdealMips(texture) == (reach > 0.0f ? NearMips : HiddenMips));
+    }
 }
 
 } // namespace rocks::test

@@ -6,6 +6,20 @@
 // 5.7.4절)과, 텍스처를 새로 쓰기 시작한 뒤 처음 다 올라올 때까지 지켜보는 것(5.7.7절)이다.
 namespace rocks {
 
+namespace {
+
+bool HasViewpoint(Span<const streaming::StreamingViewpoint> viewpoints, uint64 world) noexcept {
+    for (const streaming::StreamingViewpoint& viewpoint : viewpoints) {
+        if (viewpoint.world == world) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 bool TextureStreamer::HasReached(const TextureRow& row, uint64 serial,
                                  uint32& wantedMips) const noexcept {
     const uint32 kept = KeptMipsOf(row);
@@ -111,48 +125,57 @@ void TextureStreamer::SettleWatchedUsers() noexcept {
 // ---- 처음 올라오기 ----
 
 bool TextureStreamer::HasUses(const AssetRow& asset) noexcept {
-    return asset.firstUse != NoIndex || asset.unmeasured != 0;
+    return asset.firstWorld != NoIndex;
 }
 
-void TextureStreamer::WatchAsset(uint32 index, bool restart) noexcept {
-    AssetRow& asset = assets_.ElementAt(index);
-    const TextureRow* row = textures_.Find(asset.primary.slot);
+void TextureStreamer::WatchWorld(uint32 index) noexcept {
+    AssetWorldRow& watch = assetWorlds_.ElementAt(index);
+    const TextureRow* row = textures_.Find(assets_.ElementAt(watch.asset).primary.slot);
     if (row == nullptr || KeptMipsOf(*row) >= AvailableMips(*row)) {
         return;
     }
 
-    AssetWatch& watch = asset.watch;
-    if (watch.active && !restart) {
-        // 지금 지켜보는 것이 끝난 뒤에 본다. 매 프레임 새로 쓰기 시작해도 앞의 것은 끝난다.
-        watch.nextSerial = changeSerial_;
+    if (watch.watched) {
+        // 지금 지켜보는 것이 끝난 뒤에 본다. 매 프레임 새로 쓰기 시작하거나 새 판이 와도 앞의 것은
+        // 끝난다. 같은 때에 두 번 부른 것은 한 번이다.
+        watch.nextSerial = watch.serial != changeSerial_ ? changeSerial_ : watch.nextSerial;
         return;
     }
 
-    const bool listed = watch.active;
-    watch = {.serial = changeSerial_, .startMips = KeptMipsOf(*row), .active = true};
-    if (!listed) {
-        // 자리는 에셋을 더할 때 잡아 두었다.
-        (void)watchedAssets_.TryPushBack(assets_.HandleAt(index));
-        ++settlingAssets_;
+    watch.watched = true;
+    watch.serial = changeSerial_;
+    watch.nextSerial = 0;
+    watch.startMips = KeptMipsOf(*row);
+    watch.wantedMips = 0;
+    // 자리는 행을 더할 때 잡아 두었다.
+    (void)watchedWorlds_.TryPushBack(assetWorlds_.HandleAt(index));
+}
+
+void TextureStreamer::WatchAsset(uint32 asset) noexcept {
+    for (uint32 index = assets_.ElementAt(asset).firstWorld; index != NoIndex;
+         index = assetWorlds_.ElementAt(index).nextOfAsset) {
+        WatchWorld(index);
     }
 }
 
-bool TextureStreamer::StepWatch(AssetRow& asset) noexcept {
+bool TextureStreamer::StepWatch(AssetWorldRow& watch) noexcept {
+    AssetRow& asset = assets_.ElementAt(watch.asset);
     const TextureRow* row = textures_.Find(asset.primary.slot);
-    if (row == nullptr || !HasUses(asset)) {
+    if (row == nullptr) {
         return true;
     }
 
-    // 관찰 지점이 없던 계산은 재는 사용자에게 필요한 크기를 모른다. 이미 다 올라왔거나 고정
-    // 목표면 계산과 상관없다.
-    AssetWatch& watch = asset.watch;
-    const bool blind = cycleViewpoints_.IsEmpty() && asset.unmeasured == 0 &&
-                       FixedTarget(*row) == 0 && KeptMipsOf(*row) < AvailableMips(*row);
-    if (blind || !HasReached(*row, watch.serial, watch.wantedMips)) {
+    // 관찰 지점이 없는 World가 재는 쓰임은 필요한 크기를 모른다. 고정 목표이거나, 모든 mip을
+    // 요구하는 쓰임이 있거나, 이미 다 올라왔으면 관찰 지점과 상관없다.
+    const uint32 kept = KeptMipsOf(*row);
+    const bool needsViewpoint = watch.world != Anywhere && asset.unmeasured == 0 &&
+                                asset.fullMips == 0 && FixedTarget(*row) == 0 &&
+                                kept < AvailableMips(*row);
+    if ((needsViewpoint && !HasViewpoint(cycleViewpoints_.View(), watch.world)) ||
+        !HasReached(*row, watch.serial, watch.wantedMips)) {
         return false;
     }
 
-    const uint32 kept = KeptMipsOf(*row);
     if (kept > watch.startMips) {
         asset.settledRevision = ++settledRevision_;
     }
@@ -161,34 +184,54 @@ bool TextureStreamer::StepWatch(AssetRow& asset) noexcept {
         return true;
     }
 
-    watch = {.serial = watch.nextSerial, .startMips = kept, .active = true};
+    watch.serial = watch.nextSerial;
+    watch.nextSerial = 0;
+    watch.startMips = kept;
+    watch.wantedMips = 0;
     return false;
 }
 
-void TextureStreamer::SettleWatchedAssets() noexcept {
+void TextureStreamer::SettleWatchedWorlds() noexcept {
     usize kept = 0;
-    for (usize index = 0; index < watchedAssets_.Size(); ++index) {
-        const SlotHandle handle = watchedAssets_[index];
-        AssetRow* asset = assets_.Find(handle);
-        if (asset == nullptr) {
+    for (usize index = 0; index < watchedWorlds_.Size(); ++index) {
+        const SlotHandle handle = watchedWorlds_[index];
+        AssetWorldRow* watch = assetWorlds_.Find(handle);
+        if (watch == nullptr) {
             continue;
         }
 
-        if (StepWatch(*asset)) {
-            asset->watch = {};
-            --settlingAssets_;
+        if (StepWatch(*watch)) {
+            watch->watched = false;
             continue;
         }
 
-        watchedAssets_[kept++] = handle;
+        watchedWorlds_[kept++] = handle;
     }
 
-    (void)watchedAssets_.TryResize(kept);
+    (void)watchedWorlds_.TryResize(kept);
 }
 
 uint32 TextureStreamer::SettlingTextures() const noexcept {
-    // 메모리가 모자라면 언제 올라올지 모르므로 기다리게 하지 않는다.
-    return shortTicks_ != 0 || planFailureLogged_ ? 0 : settlingAssets_;
+    uint32 count = 0;
+    for (usize index = 0; index < watchedWorlds_.Size() && !IsShort(); ++index) {
+        const AssetWorldRow* watch = assetWorlds_.Find(watchedWorlds_[index]);
+        count += watch != nullptr && (watch->world == Anywhere || viewpoints_.IsEmpty() ||
+                                      HasViewpoint(viewpoints_.View(), watch->world))
+                     ? 1u
+                     : 0u;
+    }
+
+    return count;
+}
+
+uint32 TextureStreamer::SettlingTextures(uint32 world) const noexcept {
+    uint32 count = 0;
+    for (usize index = 0; index < watchedWorlds_.Size() && !IsShort(); ++index) {
+        const AssetWorldRow* watch = assetWorlds_.Find(watchedWorlds_[index]);
+        count += watch != nullptr && (watch->world == Anywhere || watch->world == world) ? 1u : 0u;
+    }
+
+    return count;
 }
 
 uint64 TextureStreamer::SettledRevisionOf(AssetId texture) const noexcept {

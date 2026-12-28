@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Error.h>
 #include <Core/Result.h>
 #include <Material/EngineMaterialIds.h>
@@ -97,6 +98,16 @@ public:
 
     rocks::TextureUseRecorder* TextureUses() noexcept override {
         return nullptr;
+    }
+
+    // 텍스처를 스트리밍하지 않으므로 큰 mip을 기다리는 것도, 다 올라온 때도 없다.
+    rocks::uint32 SettlingTextures(rocks::uint32 world) const noexcept override {
+        (void)world;
+        return 0;
+    }
+
+    rocks::uint64 SettledTextureRevision() const noexcept override {
+        return 0;
     }
 
     rocks::Result<void> AcquireSparseVolumeTexture(rocks::AssetId svt) noexcept override {

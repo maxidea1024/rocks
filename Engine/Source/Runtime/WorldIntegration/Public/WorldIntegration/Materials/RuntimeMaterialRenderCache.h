@@ -13,6 +13,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Materials/SlotHandleHash.h>
 #include <WorldIntegration/Materials/RuntimeMaterialValue.h>
+#include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 namespace rocks::material {
 
@@ -236,8 +237,11 @@ private:
     // 렌더러가 새 사본을 받았다 — 앞 사본을 놓을 목록에 넣는다.
     void RetireAccepted(Entry& entry) noexcept;
     void ReportIgnored(Entry& entry, const RuntimeMaterialValue& value, ErrorCode error) noexcept;
-    Result<void> Hold(const RuntimeMaterialTexture& texture) noexcept;
-    void Drop(const RuntimeMaterialTexture& texture) noexcept;
+    Result<void> Hold(const RuntimeMaterialTexture& texture, TextureUserKind user) noexcept;
+    void Drop(const RuntimeMaterialTexture& texture, TextureUserKind user) noexcept;
+    // 그릴 수 있는 텍스처를 찾는다. 모든 mip이 필요한 텍스처의 큰 mip을 읽지 못했으면 지금 있는
+    // mip이다.
+    bool FindTexture(AssetId texture, TextureUserKind user, TextureRenderInfo& out) const noexcept;
     void DropSnapshot(UniquePtr<Snapshot>& snapshot) noexcept;
     void ReleaseEntry(Entry& entry) noexcept;
     // 재지 않는 사용자가 있는지에 맞춰 부모의 사용자와 자기 텍스처의 재지 않는 사용자를 맞춘다.

@@ -139,8 +139,10 @@ Span<const streaming::StreamingViewpoint> RenderSceneConnection::TextureViewpoin
         for (const Optional<streaming::StreamingViewpoint>& viewpoint :
              world->TextureViewpoints()) {
             if (viewpoint.HasValue()) {
+                streaming::StreamingViewpoint stored = viewpoint.Value();
+                stored.world = world->TextureWorld();
                 // 용량을 앞에서 잡았다.
-                (void)textureViewpoints_.TryPushBack(viewpoint.Value());
+                (void)textureViewpoints_.TryPushBack(stored);
             }
         }
     }

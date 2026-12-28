@@ -265,6 +265,13 @@ material::IrValueId BuildSize(WarpCaseBuilder& b, const WarpCase& item) noexcept
     return b.Pack(b.Take(b.Ir().Binary(IrOp::Multiply, size, b.Operand(0, components))));
 }
 
+// 모든 mip이 있는 텍스처의 mip이다. parameter는 IrResidentMip이다.
+material::IrValueId BuildResidentMip(WarpCaseBuilder& b, const WarpCase& item) noexcept {
+    return b.Pack(
+        b.Take(b.Ir().ResidentTextureMip(TextureOf(b, item), b.Operand(0, 1),
+                                         static_cast<material::IrResidentMip>(item.parameter))));
+}
+
 constexpr material::IrTextureSampleDesc
 SampleDesc(IrTextureMipMode mode, SamplerType type = SamplerType::LinearColor,
            IrSamplerSource source = IrSamplerSource::Own,
@@ -388,6 +395,17 @@ constexpr WarpCase SizeCase(StringView name, const WarpTexture& texture, uint64 
     return item;
 }
 
+constexpr WarpCase ResidentMipCase(StringView name, const WarpTexture& texture,
+                                   material::IrResidentMip meaning) noexcept {
+    WarpCase item;
+    item.name = name;
+    item.op = IrOp::ResidentTextureMip;
+    item.build = BuildResidentMip;
+    item.texture = &texture;
+    item.parameter = static_cast<uint64>(meaning);
+    return item;
+}
+
 constexpr WarpCase TwoSamplersCase() noexcept {
     WarpCase item = SampleCase("Texture.twoSamplers", WrapPoint, LevelSample);
     item.op = IrOp::Texture;
@@ -464,6 +482,11 @@ const WarpCase TextureCases[] = {
     SizeCase("TextureSize.array", SizedArray, 0),
     SizeCase("TextureSize.3d", SizedVolume, 0),
     SizeCase("TextureSize.3d.texel", SizedVolume, 1),
+    // 원본의 mip을 장치의 mip으로 바꾸는 식이다. 모든 mip이 있으면 빼는 수가 0이다.
+    ResidentMipCase("ResidentTextureMip.2d", SizedPlane, material::IrResidentMip::Level),
+    ResidentMipCase("ResidentTextureMip.array", SizedArray, material::IrResidentMip::Level),
+    ResidentMipCase("ResidentTextureMip.3d", SizedVolume, material::IrResidentMip::Level),
+    ResidentMipCase("ResidentTextureMip.bias", SizedPlane, material::IrResidentMip::Bias),
 };
 
 } // namespace warp_texture_cases_file

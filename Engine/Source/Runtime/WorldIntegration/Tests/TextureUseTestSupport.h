@@ -3,6 +3,7 @@
 #include "RenderSceneTestSupport.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <WorldIntegration/Textures/TextureUseRecorder.h>
 
@@ -20,7 +21,8 @@ public:
 
         bool live = false;
         uint32 generation = 0;
-        Box<double> bounds;
+        uint32 world = 0;
+        TextureUserPlace place;
         Array<TextureUse> uses;
     };
 
@@ -28,18 +30,19 @@ public:
         : allocator_(allocator), users_(allocator), unmeasured_(allocator) {
     }
 
-    Result<TextureUserId> AddUser(const Box<double>& bounds,
+    Result<TextureUserId> AddUser(uint32 world, const TextureUserPlace& place,
                                   Span<const TextureUse> uses) noexcept override {
         ++adds;
         if (failure != ErrorCode::None) {
             return Result<TextureUserId>::Failure(failure);
         }
 
-        CHECK(bounds.IsValid());
+        CHECK(IsValid(place));
         User user(allocator_);
         user.live = true;
         user.generation = 1;
-        user.bounds = bounds;
+        user.world = world;
+        user.place = place;
         CHECK(Store(user, uses));
         CHECK(users_.TryPushBack(Move(user)));
         return Result<TextureUserId>::Success(
@@ -57,11 +60,11 @@ public:
         return Result<void>::Success();
     }
 
-    Result<void> MoveUser(TextureUserId id, const Box<double>& bounds) noexcept override {
+    Result<void> MoveUser(TextureUserId id, const TextureUserPlace& place) noexcept override {
         ++moves;
         User* user = Find(id);
-        CHECK(user != nullptr && bounds.IsValid());
-        user->bounds = bounds;
+        CHECK(user != nullptr && IsValid(place));
+        user->place = place;
         return Result<void>::Success();
     }
 
@@ -185,6 +188,10 @@ public:
     uint32 asks = 0;
 
 private:
+    static bool IsValid(const TextureUserPlace& place) noexcept {
+        return place.bounds.IsValid() && place.margin >= 0.0f && math::IsFinite(place.margin);
+    }
+
     static bool Store(User& user, Span<const TextureUse> uses) noexcept {
         user.uses.Clear();
         return user.uses.TryAppend(uses).IsOk();
@@ -230,8 +237,8 @@ struct TextureUseRig : SceneRig {
         const RecordedTextureUses::User* user = recorded.Live(index);
         return user != nullptr && IsTrue(world->With<T>(component, [user](T& value) noexcept {
                    const ComponentBounds bounds = value.Bounds();
-                   return user->bounds.min == bounds.origin - bounds.boxExtent &&
-                          user->bounds.max == bounds.origin + bounds.boxExtent;
+                   return user->place.bounds.min == bounds.origin - bounds.boxExtent &&
+                          user->place.bounds.max == bounds.origin + bounds.boxExtent;
                }));
     }
 

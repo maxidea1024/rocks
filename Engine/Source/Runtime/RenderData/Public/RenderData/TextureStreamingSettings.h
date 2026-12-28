@@ -17,7 +17,7 @@ struct TextureStreamingSettings {
     uint32 poolMebibytes = 1000;
     // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한(MiB)이다. 1 이상이다.
     uint32 temporaryMebibytes = 50;
-    // 계산을 시작해서 거둘 때까지의 프레임 수다. 1 이상이다.
+    // 계산을 시작해서 거둘 때까지의 프레임 수다. 기록 10만 개마다 하나씩 더한다. 1 이상이다.
     uint32 framesPerUpdate = 5;
     // 모든 스트리밍 텍스처에서 빼는 위쪽 mip의 수다. 지형 height·weight 맵과 멀리 있는 물체를 합친
     // 텍스처(HierarchicalLOD 그룹)에서는 빼지 않는다.

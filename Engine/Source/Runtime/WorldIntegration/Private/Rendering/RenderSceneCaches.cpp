@@ -71,8 +71,8 @@ TextureUseRecorder* RenderSceneCaches::TextureUses() noexcept {
     return &textures_.Streamer();
 }
 
-uint32 RenderSceneCaches::SettlingTextures() const noexcept {
-    return textures_.Streamer().SettlingTextures();
+uint32 RenderSceneCaches::SettlingTextures(uint32 world) const noexcept {
+    return textures_.Streamer().SettlingTextures(world);
 }
 
 uint64 RenderSceneCaches::SettledTextureRevision() const noexcept {

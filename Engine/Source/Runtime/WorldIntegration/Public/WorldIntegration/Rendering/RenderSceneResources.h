@@ -89,10 +89,10 @@ public:
     // 텍스처를 쓰는 크기를 적는 곳이다(Docs/Design/TextureStreaming 5.7.4절). 스트리밍하지 않는
     // 자원이면 null이고, 그때 쓰는 쪽은 아무것도 적지 않는다. 수명은 이 자원과 같다.
     virtual TextureUseRecorder* TextureUses() noexcept = 0;
-    // 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수와, 다 올라온 마지막 때의
-    // 번호다(TextureStreamer의 SettlingTextures와 SettledRevision). 스트리밍하지 않는 자원이면 둘
-    // 다 0이다. 텍스처마다의 번호는 FindTexture가 준다(TextureRenderInfo::settledRevision).
-    virtual uint32 SettlingTextures() const noexcept = 0;
+    // world가 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수와, 다 올라온 마지막
+    // 때의 번호다(TextureStreamer의 SettlingTextures와 SettledRevision). 스트리밍하지 않는 자원이면
+    // 둘 다 0이다. 텍스처마다의 번호는 FindTexture가 준다(TextureRenderInfo::settledRevision).
+    virtual uint32 SettlingTextures(uint32 world) const noexcept = 0;
     virtual uint64 SettledTextureRevision() const noexcept = 0;
     // sparse volume texture(Renderer 48.9절 10 — SVT3b)다. NoteSparseVolumeTextureAddSent는 그
     // desc를 실은 추가를 BuildFrame이 packet에 넣었을 때(제출 전) 한 번,

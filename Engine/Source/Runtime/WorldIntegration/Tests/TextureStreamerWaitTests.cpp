@@ -18,7 +18,7 @@ TextureUse Unsized(AssetId texture, TextureUseKind kind) noexcept {
 }
 
 TextureUserId AddUses(StreamerRig& rig, double distance, Span<const TextureUse> uses) noexcept {
-    auto added = rig.streamer.AddUser(StreamerRig::At(distance), uses);
+    auto added = rig.streamer.AddUser(MainWorld, StreamerRig::At(distance), uses);
     CHECK(added);
     return added ? added.Value() : TextureUserId{};
 }
@@ -381,8 +381,8 @@ TEST(TextureStreamer_IgnoredUsesDoNotDecideTheSize) {
     CHECK(left.Value().idealMips == 4);
 }
 
-// 바뀐 것이 없으면 계산하지 않는다. 무엇이든 바뀌면 다시 한다. 그린 신호가 있으면 프레임이 지나는
-// 것만으로 요구가 바뀌므로 쉬지 않는다.
+// 바뀐 것이 없으면 계산하지 않는다. 무엇이든 바뀌면 다시 한다. 화면을 벗어난 물체가 있으면 숨은
+// 것이 될 때까지는 쉬지 않는다.
 TEST(TextureStreamer_IdleFramesStartNoCycle) {
     StreamerRig rig;
     rig.Add(AssetOf(1));
@@ -413,7 +413,12 @@ TEST(TextureStreamer_IdleFramesStartNoCycle) {
     rig.Configure();
     CHECK(starts(20) != 0 && starts(20) == 0);
 
-    rig.input.drawnFramesKnown = true;
-    rig.input.confirmedFrame = 1000;
-    CHECK(starts(20) >= 19 && starts(20) >= 19);
+    // 카메라가 제자리에서 돌기만 해도 바뀐 것이다.
+    rig.Look(streaming::residency_test::Front);
+    CHECK(starts(20) != 0 && starts(20) == 0);
+    rig.Look(streaming::residency_test::Back);
+    CHECK(starts(25) >= 24);
+    CHECK(!rig.streamer.IsSettled());
+    CHECK(starts(20) != 0);
+    CHECK(starts(20) == 0 && rig.streamer.IsSettled());
 }

@@ -12,10 +12,26 @@ namespace {
 
 constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
+// 기록이 이만큼 늘 때마다 계산을 한 프레임 더 늦게 거둔다. 기록 10만 개의 계산이 worker 하나에서 약
+// 7–11 ms라(Docs/Design/TextureStreaming 4.10절) 초당 60프레임이면 거둘 때까지 끝난다. 걸린 시간이
+// 아니라 수로 정하므로 결과가 worker의 빠르기에 따라 달라지지 않는다.
+constexpr usize UsesPerExtraTick = 100000;
+
+bool AreSame(const ConvexVolume<double>& left, const ConvexVolume<double>& right) noexcept {
+    bool same = left.planeCount == right.planeCount;
+    for (uint32 index = 0; same && index < left.planeCount; ++index) {
+        same = left.planes[index].normal == right.planes[index].normal &&
+               left.planes[index].distance == right.planes[index].distance;
+    }
+
+    return same;
+}
+
 bool AreSame(const streaming::StreamingViewpoint& left,
              const streaming::StreamingViewpoint& right) noexcept {
     return left.position == right.position && left.sampleWidth == right.sampleWidth &&
-           left.boost == right.boost && left.fixedDistance == right.fixedDistance;
+           left.boost == right.boost && left.fixedDistance == right.fixedDistance &&
+           left.world == right.world && AreSame(left.frustum, right.frustum);
 }
 
 bool AreSame(Span<const streaming::StreamingViewpoint> left,
@@ -33,6 +49,23 @@ bool AreSame(Span<const streaming::StreamingViewpoint> left,
     return true;
 }
 
+streaming::StreamingUseKind PlanKindOf(TextureUseKind kind) noexcept {
+    switch (kind) {
+    case TextureUseKind::Ignored:
+        return streaming::StreamingUseKind::Unsized;
+    case TextureUseKind::FullMips:
+        return streaming::StreamingUseKind::FullMips;
+    case TextureUseKind::Measured:
+        break;
+    }
+
+    return streaming::StreamingUseKind::Distance;
+}
+
+uint32 AddSaturated(uint32 left, uint32 right) noexcept {
+    return left + math::Min(right, NumericLimits<uint32>::Max() - left);
+}
+
 } // namespace
 
 void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
@@ -43,6 +76,7 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
 
     retryTicks_ -= retryTicks_ != 0 ? 1u : 0u;
     shortTicks_ -= shortTicks_ != 0 ? 1u : 0u;
+    elapsedFrames_ = AddSaturated(elapsedFrames_, 1);
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
     CollectTransfers();
@@ -61,7 +95,7 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
 
     if (!cycleRunning_) {
         SettleWatchedUsers();
-        SettleWatchedAssets();
+        SettleWatchedWorlds();
         if (stored) {
             StartCycle(input);
         }
@@ -69,10 +103,8 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
 }
 
 bool TextureStreamer::StoreInput(const TextureStreamerInput& input) noexcept {
-    if (input.nonStreamingBytes != nonStreamingBytes_ ||
-        input.drawnFramesKnown != drawnFramesKnown_) {
+    if (input.nonStreamingBytes != nonStreamingBytes_) {
         nonStreamingBytes_ = input.nonStreamingBytes;
-        drawnFramesKnown_ = input.drawnFramesKnown;
         ++changeSerial_;
     }
 
@@ -145,6 +177,8 @@ bool TextureStreamer::CollectCycle() noexcept {
     WaitForCycle();
     cycleRunning_ = false;
     if (cycleError_ != ErrorCode::None) {
+        // 물체가 화면을 벗어난 지 지난 프레임을 잃지 않게 다음 계산에 준다.
+        elapsedFrames_ = AddSaturated(elapsedFrames_, cycleElapsedFrames_);
         LogPlanFailure(cycleError_);
         return false;
     }
@@ -152,18 +186,21 @@ bool TextureStreamer::CollectCycle() noexcept {
     planFailureLogged_ = false;
     finishedSerial_ = cycleSerial_;
     planStats_ = planner_.Stats();
-    if (planner_.Cancellations().IsEmpty() && planner_.StreamOuts().IsEmpty() &&
-        planner_.StreamIns().IsEmpty() && planStats_.deferredTransfers == 0) {
-        settledSerial_ = cycleSerial_;
-    }
+    const bool settled = planner_.Cancellations().IsEmpty() && planner_.StreamOuts().IsEmpty() &&
+                         planner_.StreamIns().IsEmpty() && planStats_.deferredTransfers == 0;
+    // 프레임이 지나 숨은 것이 생긴 계산은 바뀐 것이 없어도 요청을 낸다. 그 요청을 시작하지 못할 수
+    // 있으므로 전의 표시를 지운다. 그러지 않으면 카메라가 움직일 때까지 다시 하지 않는다.
+    settledSerial_ = settled ? cycleSerial_ : 0;
 
     return true;
 }
 
 void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
-    // 앞 계산이 새 요청을 내지 않았고 그 뒤로 바뀐 것이 없으면 다시 해도 같다. 그린 신호가 있으면
-    // 프레임이 지나는 것만으로 숨은 텍스처의 요구가 바뀌므로 계속 계산한다.
-    if (settledSerial_ == changeSerial_ && !drawnFramesKnown_) {
+    // 앞 계산이 새 요청을 내지 않았고, 그 뒤로 바뀐 것이 없고, 프레임이 지나는 것만으로 숨은 것이
+    // 될 물체도 없으면 다시 해도 같다. 쉬는 동안의 프레임은 세지 않는다: 오래 쉰 뒤 카메라를 돌려도
+    // 방금까지 보던 것은 아직 보이는 것이다.
+    if (settledSerial_ == changeSerial_ && planStats_.expiringUses == 0) {
+        elapsedFrames_ = 0;
         return;
     }
 
@@ -178,6 +215,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
         planStats_ = {};
         planFailureLogged_ = false;
         settledSerial_ = cycleSerial_;
+        elapsedFrames_ = 0;
         return;
     }
 
@@ -193,8 +231,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
 
     streaming::ResidencyInput& plan = cycleInput_;
     plan.viewpoints = cycleViewpoints_.View();
-    plan.confirmedFrame = input.confirmedFrame;
-    plan.drawnFramesKnown = input.drawnFramesKnown;
+    plan.elapsedFrames = elapsedFrames_;
     plan.nonStreamingBytes = input.nonStreamingBytes + fixedBytes_;
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
@@ -205,11 +242,14 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
         return;
     }
 
+    cycleElapsedFrames_ = elapsedFrames_;
+    elapsedFrames_ = 0;
     ++cyclesStarted_;
     cycleRunning_ = true;
     cycleDone_ = false;
     cycleError_ = ErrorCode::None;
-    cycleTicks_ = settings_.framesPerUpdate;
+    cycleTicks_ = AddSaturated(settings_.framesPerUpdate,
+                               static_cast<uint32>(uses_.Size() / UsesPerExtraTick));
     if (scheduler_ != nullptr) {
         // 내지 못하면 거두는 Tick이 바로 계산한다. 결과와 거두는 때는 같다.
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
@@ -281,9 +321,8 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
     const AssetRow& asset = assets_.ElementAt(row->asset);
     // 지형 맵과 멀리 있는 물체를 합친 텍스처의 해상도는 전역 값으로 깎지 않는다.
     desc.mipBias += desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
-    desc.forceResident = desc.forceResident || (primary && asset.unmeasured != 0);
-    // 크기를 정하지 않는 쓰임만 있는 텍스처는 그리는 동안 다 올린다. 쓰임이 없으면 올리지 않는다.
-    desc.usesComplete = !primary || asset.ignored == 0;
+    // 자리를 모르는 사용자가 있으면 늘 보이는 것으로 친다. 자리를 아는 쓰임은 기록으로 넣는다.
+    desc.usedAnywhere = primary && asset.unmeasured != 0;
     if (!row->planned) {
         auto added = planner_.AddTexture(desc, row->residentMips);
         if (!added) {
@@ -335,8 +374,12 @@ bool TextureStreamer::SyncUse(uint32 index) noexcept {
 
     if (wanted) {
         streaming::TextureUseDesc desc;
+        const UserRow& user = users_.ElementAt(row->user);
+        desc.kind = PlanKindOf(row->kind);
         desc.texelFactor = row->texelFactor;
-        desc.bounds = users_.ElementAt(row->user).bounds;
+        desc.bounds = user.place.bounds;
+        desc.boundsMargin = user.place.margin;
+        desc.world = user.world;
         if (row->planned) {
             (void)planner_.UpdateUse(row->planHandle, desc);
         } else {
@@ -358,8 +401,8 @@ bool TextureStreamer::SyncUse(uint32 index) noexcept {
 // ---- 상태 ----
 
 bool TextureStreamer::IsSettled() const noexcept {
-    return shutDown_ || (settledSerial_ == changeSerial_ && waitingFixed_.IsEmpty() &&
-                         transfers_.ActiveCount() == 0);
+    return shutDown_ || (settledSerial_ == changeSerial_ && planStats_.expiringUses == 0 &&
+                         waitingFixed_.IsEmpty() && transfers_.ActiveCount() == 0);
 }
 
 void TextureStreamer::LogPlanFailure(ErrorCode error) noexcept {
@@ -407,8 +450,7 @@ void TextureStreamer::Shutdown() noexcept {
     fixedBytes_ = 0;
     waitingFixed_.Clear();
     watchedUsers_.Clear();
-    watchedAssets_.Clear();
-    settlingAssets_ = 0;
+    watchedWorlds_.Clear();
     dirtyTextures_.Clear();
     dirtyUses_.Clear();
     removedTextures_.Clear();
@@ -416,6 +458,7 @@ void TextureStreamer::Shutdown() noexcept {
     texturesByPlan_.Clear();
     uses_.Clear();
     users_.Clear();
+    assetWorlds_.Clear();
     textures_.Clear();
     assets_.Clear();
     assetIndices_.Clear();

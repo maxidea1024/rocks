@@ -123,6 +123,10 @@ Result<void> TextureRenderCache::Release(AssetId texture, TextureUserKind kind) 
 
     const bool full = kind == TextureUserKind::Full;
     if ((full ? entry->fullUsers : entry->users - entry->fullUsers) == 0) {
+        // 잡은 종류와 다른 종류로 놓았다. 사용자가 새어 텍스처가 메모리에 남는다.
+        Log::Error(LogTextureRenderCache,
+                   "Texture {Asset} was released as a {Kind} user but has no such user", texture,
+                   full ? "full" : "streamed");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

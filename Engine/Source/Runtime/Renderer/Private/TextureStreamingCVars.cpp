@@ -34,8 +34,9 @@ constinit CVar<int32> TemporaryVar =
 constinit CVar<int32> FramesPerUpdateVar =
     cvar::Var("render.texture_streaming.frames_per_update",
               static_cast<int32>(Defaults.framesPerUpdate))
-        .Help("Frames one update of the texture residency takes (UE "
-              "r.Streaming.FramesForFullUpdate).")
+        .Help(
+            "Frames one update of the texture residency takes. Every 100000 recorded uses add one "
+            "(UE r.Streaming.FramesForFullUpdate).")
         .Range(1, 1000);
 
 constinit CVar<int32> MipBiasVar =

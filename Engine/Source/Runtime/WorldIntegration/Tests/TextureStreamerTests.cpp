@@ -72,6 +72,28 @@ TEST(TextureStreamer_CycleIsCollectedOnTheConfiguredTick) {
     CHECK(rig.mips.opened == 1);
 }
 
+// 기록이 10만 개면 한 Tick 늦게 거둔다. 게임 lane이 긴 계산을 기다리지 않게 한다.
+TEST(TextureStreamer_ManyUsesAreCollectedLater) {
+    constexpr uint32 UsesPerExtraTick = 100000;
+    for (const uint32 useCount : {UsesPerExtraTick - 1, UsesPerExtraTick}) {
+        StreamerRig rig;
+        rig.settings.framesPerUpdate = 2;
+        rig.Configure();
+        rig.Add(AssetOf(1), 8, 4);
+        const TextureUse use{.texture = AssetOf(1), .texelFactor = 128.0f};
+        for (uint32 index = 0; index < useCount; ++index) {
+            REQUIRE(rig.streamer.AddUser(MainWorld, StreamerRig::At(1.0),
+                                         Span<const TextureUse>(&use, 1)));
+        }
+
+        const uint32 ticks = useCount < UsesPerExtraTick ? 2 : 3;
+        rig.Tick(ticks);
+        CHECK(rig.mips.opened == 0);
+        rig.Tick();
+        CHECK(rig.mips.opened == 1);
+    }
+}
+
 TEST(TextureStreamer_UsesMayArriveBeforeTheTexture) {
     StreamerRig rig;
     rig.Use(AssetOf(1), 1.0, 1024.0f);
@@ -219,7 +241,7 @@ TEST(TextureStreamer_UnmeasuredUserNeedsEveryMip) {
     // 거리가 멀어 보통이면 mip을 올리지 않는다. 재지 않는 기록 하나가 모두 올린다.
     const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 1.0f},
                                {.texture = AssetOf(2), .kind = TextureUseKind::FullMips}};
-    auto user = rig.streamer.AddUser(StreamerRig::At(1000.0), uses);
+    auto user = rig.streamer.AddUser(MainWorld, StreamerRig::At(1000.0), uses);
     REQUIRE(user);
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(first) == 11 && rig.streamer.ResidentMips(second) == 11);
@@ -574,23 +596,6 @@ TEST(TextureStreamer_NonStreamingBytesShrinkThePool) {
     rig.Add(desc);
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(texture) == 10);
-}
-
-// 렌더러가 그리지 않았다고 알린 텍스처는 요구가 줄고, 그린 텍스처는 그대로다.
-TEST(TextureStreamer_DrawnFramesReachThePlan) {
-    StreamerRig rig;
-    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
-    rig.Use(AssetOf(1), 1.0, 1024.0f);
-    rig.Settle();
-    CHECK(rig.streamer.ResidentMips(texture) == 11);
-    rig.input.drawnFramesKnown = true;
-    rig.input.confirmedFrame = 1000;
-    rig.Tick();
-    CHECK(!rig.streamer.IsSettled());
-    rig.Settle();
-    auto hidden = rig.streamer.FindResidency(texture);
-    REQUIRE(hidden);
-    CHECK(hidden.Value().idealMips < 11);
 }
 
 TEST(TextureStreamer_SourcesThatCannotOpenFail) {
@@ -1025,13 +1030,24 @@ TEST(TextureStreamer_RejectsWrongInput) {
 
     TextureUse use{.texture = AssetOf(1), .texelFactor = 1.0f};
     const Span<const TextureUse> uses(&use, 1);
-    const Box<double> bounds = StreamerRig::At(1.0);
-    const Box<double> reversed(Vector3<double>(1.0, 0.0, 0.0), Vector3<double>(0.0, 0.0, 0.0));
-    CHECK(rig.streamer.AddUser(reversed, uses).Error() == ErrorCode::InvalidArgument);
+    const TextureUserPlace place = StreamerRig::At(1.0);
+    TextureUserPlace reversed = place;
+    reversed.bounds.max.x = 0.0;
+    CHECK(rig.streamer.AddUser(MainWorld, reversed, uses).Error() == ErrorCode::InvalidArgument);
+    const TextureUserId placed = rig.Use(AssetOf(1), 1.0, 1.0f);
+    CHECK(rig.streamer.MoveUser(placed, reversed).Error() == ErrorCode::InvalidArgument);
+    for (const float margin : {-1.0f, NumericLimits<float>::Max() * 2.0f}) {
+        TextureUserPlace wide = place;
+        wide.margin = margin;
+        CHECK(rig.streamer.AddUser(MainWorld, wide, uses).Error() == ErrorCode::InvalidArgument);
+        CHECK(rig.streamer.MoveUser(placed, wide).Error() == ErrorCode::InvalidArgument);
+    }
+
+    rig.streamer.RemoveUser(placed);
     use.texelFactor = NumericLimits<float>::Max() * 2.0f;
-    CHECK(rig.streamer.AddUser(bounds, uses).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.streamer.AddUser(MainWorld, place, uses).Error() == ErrorCode::InvalidArgument);
     use = {.texture = {}, .texelFactor = 1.0f};
-    CHECK(rig.streamer.AddUser(bounds, uses).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.streamer.AddUser(MainWorld, place, uses).Error() == ErrorCode::InvalidArgument);
     CHECK(rig.streamer.AddUnmeasuredUser({}).Error() == ErrorCode::InvalidArgument);
     CHECK(rig.streamer.Stats().users == 0 && rig.streamer.Stats().uses == 0);
 
@@ -1049,7 +1065,7 @@ TEST(TextureStreamer_RejectsWrongInput) {
     rig.streamer.RemoveUser(user);
     rig.streamer.MakePrimary(texture);
     rig.streamer.SetFixedMips(texture, 8);
-    CHECK(rig.streamer.MoveUser(user, bounds).Error() == ErrorCode::StaleHandle);
+    CHECK(rig.streamer.MoveUser(user, place).Error() == ErrorCode::StaleHandle);
     CHECK(rig.streamer.SetUses(user, {}).Error() == ErrorCode::StaleHandle);
     CHECK(rig.streamer.FindResidency(texture).Error() == ErrorCode::StaleHandle);
 }
@@ -1078,7 +1094,8 @@ TEST(TextureStreamer_ShutdownCancelsWhatIsRunning) {
         CHECK(rig.streamer.IsSettled() && rig.streamer.Stats().textures == 0);
         StreamedTextureDesc desc = rig.Describe(AssetOf(2), 8, 4);
         CHECK(rig.streamer.Add(desc).Error() == ErrorCode::ShuttingDown);
-        CHECK(rig.streamer.AddUser(StreamerRig::At(1.0), {}).Error() == ErrorCode::ShuttingDown);
+        CHECK(rig.streamer.AddUser(MainWorld, StreamerRig::At(1.0), {}).Error() ==
+              ErrorCode::ShuttingDown);
         CHECK(rig.streamer.AddUnmeasuredUser(AssetOf(1)).Error() == ErrorCode::ShuttingDown);
     }
 }

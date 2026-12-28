@@ -300,7 +300,7 @@ TEST(TextureStreamer_FirstArrivalWithoutAViewpointCanEnd) {
     CHECK(Settling(rig) == 0);
 }
 
-// 지켜보는 중에 등록이 바뀌면 처음부터 다시 보고, 텍스처 하나로 센다.
+// 지켜보는 중에 등록이 바뀌어도 하나로 세고, 새 등록이 다 올라올 때까지 본다.
 TEST(TextureStreamer_FirstArrivalCountsATextureOnce) {
     StreamerRig rig;
     rig.mips.source.immediate = false;
