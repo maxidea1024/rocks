@@ -371,7 +371,7 @@ TEST(Plume_PortRegistryRejects) {
     }
 
     for (const PlumePortFunctionFlags flags :
-         {PlumePortFunctionFlags::Member | static_cast<PlumePortFunctionFlags>(1u << 9),
+         {PlumePortFunctionFlags::Member | static_cast<PlumePortFunctionFlags>(1u << 10),
           PlumePortFunctionFlags::RequiresSerial}) {
         DescCopy copy;
         copy.functions[0].flags = flags;

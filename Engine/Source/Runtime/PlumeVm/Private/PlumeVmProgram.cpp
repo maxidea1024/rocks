@@ -421,6 +421,7 @@ void PlumeVmProgram::Clear() noexcept {
     inputRowsMask_ = 0;
     inputFirstRowMask_ = 0;
     requiresSerial_ = false;
+    usesRandomCounter_ = false;
 }
 
 PlumeVmExternalDecl PlumeVmProgram::External(uint32 index) const noexcept {
@@ -621,6 +622,7 @@ Result<void> PlumeVmProgram::Load(Span<const uint8> bytes, PlumeVmProgram& out,
         const ExternalEntry& entry = out.externals_[index];
         verifier.SetExternal(index, entry.inputCount, entry.outputCount);
         out.requiresSerial_ |= (entry.flags & PlumeVmExternalRequiresSerial) != 0;
+        out.usesRandomCounter_ |= (entry.flags & PlumeVmExternalUsesRandomCounter) != 0;
     }
 
     uint32 masks[5] = {};

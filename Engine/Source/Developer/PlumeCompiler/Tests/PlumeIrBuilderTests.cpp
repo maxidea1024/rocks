@@ -395,12 +395,13 @@ TEST(PlumeCompiler_BuilderRejectsDeclarations) {
         CHECK(static_cast<bool>(ir.Finish()));
     }
 
-    // 외부 함수 flags: RequiresSerial·Pure 말고 다른 bit.
+    // 외부 함수 flags: RequiresSerial·Pure·UsesRandomCounter 말고 다른 bit.
     CHECK(FinishFails([](PlumeIrBuilder& ir) {
-        constexpr uint8 UnknownFlag = 0x04;
+        constexpr uint8 UnknownFlag = 0x08;
         ir.AddExternal(0, "F", Span<const PlumeIrType>(), Span<const PlumeIrType>(), UnknownFlag);
     }));
-    for (const uint8 flags : {PlumeVmExternalRequiresSerial, PlumeVmExternalPure}) {
+    for (const uint8 flags :
+         {PlumeVmExternalRequiresSerial, PlumeVmExternalPure, PlumeVmExternalUsesRandomCounter}) {
         PlumeIrBuilder ir;
         ir.AddExternal(0, "F", Span<const PlumeIrType>(), Span<const PlumeIrType>(), flags);
         CHECK(static_cast<bool>(ir.Finish()));

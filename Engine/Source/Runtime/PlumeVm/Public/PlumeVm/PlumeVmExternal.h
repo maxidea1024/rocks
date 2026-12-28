@@ -54,6 +54,15 @@ public:
     // 값이다.
     float Random01(int32 row, uint32 stream = 0) const noexcept;
 
+    // 그 행의 난수 카운터를 돌려주고 하나 올린다(UE Context.GetRandCounters()[row]++ —
+    // Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절). 카운터는 실행마다
+    // 실행 행(StartRow() + row)마다 0에서 시작하고, 같은 행에서 부를 때마다(다른 함수·다른 호출도)
+    // 는다. chunk 분할·병렬과 무관하다(행마다 한 worker만 쓴다). 사용 예(결정 난수 하나):
+    //   const int32 counter = context.NextRandomCounter(row);
+    // 전제: 0 ≤ row < RowCount()이고, 이 함수의 선언 flag에 PlumeVmExternalUsesRandomCounter가
+    // 있어야 한다(없으면 platform::Fatal — 개발 오류).
+    int32 NextRandomCounter(int32 row) const noexcept;
+
 private:
     friend class PlumeVmExternalContextAccess;
 
@@ -67,6 +76,8 @@ private:
     uint32 outputCount_ = 0;
     uint32 seed_ = 0;
     uint32 site_ = 0;
+    // 실행 행마다 카운터다(행 번호로 index). 선언 flag가 없는 함수면 null이다.
+    int32* randomCounters_ = nullptr;
 };
 
 // 외부 함수다. ErrorCode::None이 아니면 실행이 그 오류로 끝난다. 병렬 실행에서는 여러 worker가

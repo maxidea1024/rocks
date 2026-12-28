@@ -15,7 +15,7 @@
 // PlumeVmCallRows),
 //   half·noadvance 입출력,
 //   uniform, NaN 보고(가장 작은 행·앞 명령), 통계, 바인딩 검사 음성,
-//   update_id 범위 밖·free 용량 부족.
+//   update_id 범위 밖·free 용량 부족, 행 난수 카운터(09.20.6절).
 namespace plume_vm_execution_tests_file {
 
 using namespace rocks;
@@ -527,6 +527,97 @@ ErrorCode CallTwoPieces(const PlumeVmExternalContext& context) noexcept {
 }
 
 } // namespace
+
+namespace {
+
+// 행마다 행 난수 카운터를 하나 받아 int 출력에 쓴다(UE Context.GetRandCounters()[row]++).
+ErrorCode TakeCounter(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputInt(0, row, context.NextRandomCounter(row));
+    }
+
+    return ErrorCode::None;
+}
+
+// 행마다 PlumeVmCallRows로 TakeCounter를 부른다(나눈 호출도 같은 실행 행 카운터를 쓴다).
+ErrorCode TakeCounterEachRow(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        if (ErrorCode error = PlumeVmCallRows(context, row, 1, {&TakeCounter, nullptr});
+            error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+// 카운터 함수 호출 셋(같은 함수 두 자리 + 행 나누기 함수 한 자리)의 결과를 int 출력 셋에 쓴다.
+PlumeVmProgram BuildCounterProgram() noexcept {
+    PlumeVmProgramBuilder builder;
+    const uint16 dataSet = builder.AddDataSet({{0, 0, 0}, {0, 3, 0}});
+    const uint16 take =
+        builder.AddExternal(0, "TakeCounter", 0, 1, PlumeVmExternalUsesRandomCounter);
+    const uint16 takeRows =
+        builder.AddExternal(1, "TakeCounterEachRow", 0, 1, PlumeVmExternalUsesRandomCounter);
+    const uint16 first = builder.AddRegister();
+    const uint16 second = builder.AddRegister();
+    const uint16 third = builder.AddRegister();
+    builder.Emit(PlumeVmOp::ExternalFuncCall, {take, first});
+    builder.Emit(PlumeVmOp::ExternalFuncCall, {take, second});
+    builder.Emit(PlumeVmOp::ExternalFuncCall, {takeRows, third});
+    builder.Emit(PlumeVmOp::AcquireIndex, {dataSet, builder.LiteralInt(-1)});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, 0, first});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, 1, second});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, 2, third});
+    builder.Emit(PlumeVmOp::Done, {});
+    return LoadBuilt(builder);
+}
+
+} // namespace
+
+// 행 난수 카운터(Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절): 실행마다
+// 행마다 0에서 시작하고, 같은 행에서 부를 때마다(같은 함수 다른 자리·다른 함수·PlumeVmCallRows로
+// 나눈 호출) 하나씩 는다. chunk 크기·병렬과 무관하다(실행 행 번호로 센다 — PUD344). flag가 없는
+// 프로그램은 카운터를 쓰지 않는다.
+TEST(PlumeVm_RowRandomCounter) {
+    constexpr int32 Rows = 300;
+    const PlumeVmProgram program = BuildCounterProgram();
+    CHECK(program.UsesRandomCounter());
+    CHECK(!program.RequiresSerial());
+    CHECK(!BuildExternalProgram(0, false).program.UsesRandomCounter());
+    TestScheduler workers;
+    for (const uint32 chunkRows : {64u, 1024u}) {
+        for (const bool parallel : {false, true}) {
+            // 두 번 돌려 카운터가 실행마다 다시 0에서 시작하는지 본다.
+            for (int32 run = 0; run < 2; ++run) {
+                int32 first[Rows];
+                int32 second[Rows];
+                int32 third[Rows];
+                int32* outputs[] = {first, second, third};
+                PlumeVmDataSetBinding binding;
+                binding.outputInt32 = outputs;
+                binding.outputCapacity = Rows;
+                const PlumeVmBoundExternal bound[] = {{&TakeCounter, nullptr},
+                                                      {&TakeCounterEachRow, nullptr}};
+                PlumeVmExecuteArgs args;
+                args.rowCount = Rows;
+                args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+                args.externals = bound;
+                args.options.chunkRows = chunkRows;
+                args.options.parallelThreshold = 0;
+                args.scheduler = parallel ? &workers.scheduler : nullptr;
+                auto ran = ExecutePlumeVm(program, args);
+                REQUIRE(static_cast<bool>(ran));
+                REQUIRE(ran.Value().outputCount[0] == Rows);
+                for (int32 row = 0; row < Rows; ++row) {
+                    CHECK(first[row] == 0);
+                    CHECK(second[row] == 1);
+                    CHECK(third[row] == 2);
+                }
+            }
+        }
+    }
+}
 
 // PlumeVmCallRows(09.10.5절): 행마다·두 조각으로 나눠 불러도 나누지 않은 호출과 같은 출력(register
 // 입력·상수 입력·버림 출력·Random01)이고, userData는 결합 값, 시작 행은 실행 행 번호다. 범위 밖·빈

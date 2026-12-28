@@ -53,7 +53,8 @@ constexpr PlumePortArgument EchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.Echo.Out", "Same value"}, {}, {}},
 };
 
-// GpuOnly·SystemOnly·EmitterOnly·EventOnly 출력이다(대상·역할 시험 — 09.8.11절).
+// GpuOnly·SystemOnly·EmitterOnly·EventOnly·Counter 출력이다(대상·역할 시험 — 09.8.11절, 행 난수
+// 카운터 시험 — 9.20.6절).
 constexpr PlumePortArgument StageOutputs[] = {
     {"result", "float", {"Plume.Fixture.Stage.Result", "Value"}, {}, {}},
 };
@@ -195,6 +196,16 @@ const PlumePortFunction FixtureFunctions[] = {
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
               PlumePortFunctionFlags::CompileTagGenerator},
+    {.name = "Counter",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Counter", "Returns the row random counter"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter},
 };
 
 constexpr PlumePortArgument OtherOutputs[] = {

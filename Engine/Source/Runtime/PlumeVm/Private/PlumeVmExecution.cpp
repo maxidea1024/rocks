@@ -182,6 +182,9 @@ struct ExecutionPlan {
     Array<uint32> constants{detail::PlumeVmAllocator()};
     Array<int32> keptCounts{detail::PlumeVmAllocator()};      // chunk × dataSet
     Array<PlumeVmNaNReport> nans{detail::PlumeVmAllocator()}; // chunk마다(checkNaN)
+    // 실행 행마다 난수 카운터다(UsesRandomCounter — 9.20.6절). 병렬 분할 앞에 0으로 만들고 행마다
+    // 한 worker만 쓴다.
+    Array<int32> randomCounters{detail::PlumeVmAllocator()};
     Array<int32> updateIds[PlumeVmMaxDataSets] = {
         Array<int32>(detail::PlumeVmAllocator()), Array<int32>(detail::PlumeVmAllocator()),
         Array<int32>(detail::PlumeVmAllocator()), Array<int32>(detail::PlumeVmAllocator()),
@@ -217,6 +220,15 @@ ErrorCode PreparePlan(ExecutionPlan& plan) noexcept {
 
     if (args.options.checkNaN && !plan.nans.TryResize(plan.chunkCount)) {
         return ErrorCode::OutOfMemory;
+    }
+
+    if (program.UsesRandomCounter()) {
+        if (!plan.randomCounters.TryResize(static_cast<usize>(args.rowCount))) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        platform::MemorySet(plan.randomCounters.Data(), 0,
+                            plan.randomCounters.Size() * sizeof(int32));
     }
 
     for (uint32 index = 0; index < plan.dataSetCount; ++index) {
@@ -272,6 +284,7 @@ ErrorCode RunChunkRange(ExecutionPlan& plan, usize begin, usize end, bool compac
     context.seed = args.randomSeed;
     context.seedHash = plan.seedHash;
     context.externals = args.externals;
+    context.randomCounters = plan.randomCounters.Data();
     context.program = &program;
     context.checkNaN = args.options.checkNaN;
     context.collectStats = args.options.collectStats;

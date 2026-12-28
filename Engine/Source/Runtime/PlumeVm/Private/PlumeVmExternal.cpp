@@ -1,6 +1,7 @@
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
+#include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 
 #include "PlumeVmExternalContextAccess.h"
@@ -50,6 +51,16 @@ void PlumeVmExternalContext::SetOutputInt(uint32 output, int32 row, int32 value)
 float PlumeVmExternalContext::Random01(int32 row, uint32 stream) const noexcept {
     return PlumeVmRandom01(seed_, static_cast<uint32>(startRow_ + row),
                            site_ + (stream << ExternalStreamShift));
+}
+
+int32 PlumeVmExternalContext::NextRandomCounter(int32 row) const noexcept {
+    if (randomCounters_ == nullptr) {
+        platform::Fatal("PlumeVm external function used the row random counter without declaring "
+                        "PlumeVmExternalUsesRandomCounter");
+    }
+
+    // 실행 행 번호로 센다(PUD344 — chunk 안 자리로 세는 UE와 달리 chunk 분할과 무관하다).
+    return randomCounters_[startRow_ + row]++;
 }
 
 ErrorCode PlumeVmCallRows(const PlumeVmExternalContext& context, int32 firstRow, int32 rowCount,

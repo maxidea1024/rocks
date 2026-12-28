@@ -21,6 +21,7 @@ public:
         uint32 outputCount = 0;
         uint32 seed = 0;
         uint32 site = 0;
+        int32* randomCounters = nullptr;
     };
 
     static void Fill(PlumeVmExternalContext& context, const Fields& fields) noexcept {
@@ -34,6 +35,7 @@ public:
         context.outputCount_ = fields.outputCount;
         context.seed_ = fields.seed;
         context.site_ = fields.site;
+        context.randomCounters_ = fields.randomCounters;
     }
 
     static Fields Read(const PlumeVmExternalContext& context) noexcept {
@@ -48,6 +50,7 @@ public:
         fields.outputCount = context.outputCount_;
         fields.seed = context.seed_;
         fields.site = context.site_;
+        fields.randomCounters = context.randomCounters_;
         return fields;
     }
 };

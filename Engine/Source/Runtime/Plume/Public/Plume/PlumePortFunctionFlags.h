@@ -11,6 +11,8 @@ namespace rocks {
 // - Read·Write: 시뮬레이션 단계 쓰기 대상 판정(PU10).
 // - Hidden: 메뉴에 안 나온다. SoftDeprecated: 메뉴에 안 나오고 노드 Info 진단.
 // - Experimental: 노드에 실험 문구. CompileTagGenerator: 컴파일 태그를 만든다(PUO19).
+// - UsesRandomCounter: 행 난수 카운터를 쓴다(외부 함수 flag PlumeVmExternalUsesRandomCounter로
+//   옮긴다 — 09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절, UE Context.GetRandCounters).
 enum class PlumePortFunctionFlags : uint16 {
     None = 0,
     Member = 1u << 0,
@@ -22,10 +24,11 @@ enum class PlumePortFunctionFlags : uint16 {
     SoftDeprecated = 1u << 6,
     Experimental = 1u << 7,
     CompileTagGenerator = 1u << 8,
+    UsesRandomCounter = 1u << 9,
 };
 
 // 아는 bit 전부다.
-inline constexpr uint16 PlumePortKnownFunctionFlags = 0x01FF;
+inline constexpr uint16 PlumePortKnownFunctionFlags = 0x03FF;
 
 constexpr PlumePortFunctionFlags operator|(PlumePortFunctionFlags left,
                                            PlumePortFunctionFlags right) noexcept {

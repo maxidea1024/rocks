@@ -641,6 +641,10 @@ uint32 PlumeScriptTranslator::FindOrAddExternal(uint32 port, const PlumePortFunc
         flags = static_cast<uint8>(flags | PlumeVmExternalPure);
     }
 
+    if (HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::UsesRandomCounter)) {
+        flags = static_cast<uint8>(flags | PlumeVmExternalUsesRandomCounter);
+    }
+
     // IR 선언은 이 표와 같은 차례다(번역기만 선언한다 — 9.8.6절 불변식).
     return builder_.AddExternal(static_cast<uint16>(port), function.name, inputs, outputs, flags);
 }
