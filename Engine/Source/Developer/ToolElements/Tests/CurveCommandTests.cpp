@@ -1,5 +1,6 @@
 #include "CurveViewTestBench.h"
 
+#include <Base/InitializerList.h>
 #include <ToolElements/Curves/CurveKeyFields.h>
 #include <ToolElements/Curves/CurveViewCommands.h>
 #include <UiCore/KeyChord.h>
@@ -351,6 +352,28 @@ TEST(ToolElements_CurveViewMenuFollowsWhatWasClicked) {
     // 끌면 옮기기이고 메뉴는 열리지 않는다.
     REQUIRE(bench.Drag({200, 100}, {240, 100}, input::MouseButton::Right));
     CHECK(bench.view->ContextMenuContent() == nullptr);
+    bench.app.Shutdown();
+}
+
+// 밖에서 더한 항목은 화면의 명령 뒤에 온다.
+TEST(ToolElements_CurveViewMenuExtension) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    bench.view->SetMenuExtension(MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+        menu.AddEntry(Invariant("Extra"), {});
+        return Result<void>::Success();
+    }));
+    Array<MenuRow*> rows(bench.allocator);
+    for (const Vec2 at : {bench.At(5, 0.5), bench.At(1, 0.8)}) {
+        REQUIRE(bench.Click(at, input::MouseButton::Right));
+        REQUIRE(bench.view->ContextMenuContent() != nullptr);
+        rows.Clear();
+        CollectRows(*bench.view->ContextMenuContent(), rows);
+        REQUIRE(rows.Size() > 1);
+        CHECK(rows[rows.Size() - 1]->LabelText() == "Extra");
+        REQUIRE(bench.Tap(input::Key::Escape));
+    }
+
     bench.app.Shutdown();
 }
 
