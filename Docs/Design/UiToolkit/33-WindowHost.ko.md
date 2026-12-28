@@ -326,8 +326,8 @@ Rocks Strata 레벨 viewport(RocksStrata 37장 STD199 — ST9b1)는 장면을 UI
 요소가 자기 창 위에 모달이 아닌 창을 띄운다(UE `FSlateApplication::AddWindowAsNativeChild`). 연 창도 그대로 쓸 수 있다. 첫 쓰임은 Inspector의 떨어진 곡선 창이다(RocksStrata 29.08e).
 
 1. **서비스 `ChildWindowService`(UiCore).** `OpenChild(요청, 내용)`, `CloseChild(번호)`, `RevealChild(번호)`다. `ModalWindowService`와 같은 길로 창마다 하나를 달고 `UiHostServices`에서 찾는다. 창이 빠지면 떼며 그 뒤의 호출은 NotFound다.
-2. **요청 `ChildWindowRequest`.** 제목, 크기, 가장 작은 크기, 크기 조절과 최대화를 허용하는지, 놓을 자리 `near`, 닫힘 알림 `onClosed`다. 최소화는 없다. 내용은 부모가 없고 다른 창의 루트가 아니어야 한다.
-3. **자리.** `near`는 연 창의 좌표(논리 픽셀)다. 창을 그 점의 오른쪽 아래에 둔다. 오른쪽이 모자라면 왼쪽에 두고, 그래도 넘치면 작업 영역 안으로 민다(UE `CalculatePopupWindowPosition`). `near`가 없거나 플랫폼이 자리를 모르면 연 창 가운데다.
+2. **요청 `ChildWindowRequest`.** 제목, 크기, 가장 작은 크기, 크기 조절과 최대화를 허용하는지, 놓을 자리 `beside`, 닫힘 알림 `onClosed`다. 최소화는 없다. 내용은 부모가 없고 다른 창의 루트가 아니어야 한다.
+3. **자리.** `beside`는 연 창의 UI 좌표다(`PointerEvent::position`과 같은 client 픽셀). 창을 그 점의 오른쪽 아래에 둔다. 오른쪽이 모자라면 왼쪽에 두고, 그래도 넘치면 작업 영역 안으로 민다(UE `CalculatePopupWindowPosition`). `beside`가 없거나 플랫폼이 자리를 모르면 연 창 가운데다.
 4. **주인.** OS owner 창이라 연 창 위에 늘 있고 함께 최소화된다. 연 창이 빠지면 자식이 먼저 빠진다. 자식 창도 자식을 열 수 있다.
 5. **닫기.** 사용자가 닫으면 다른 창과 같은 길(33.12절)로 빠지고, 빠진 뒤 `onClosed`를 한 번 부른다. 연 창이 빠져 함께 닫힐 때도 부른다. `CloseChild`로 닫으면 부르지 않는다. `CloseChild`는 입력 콜백 안에서 불러도 되게 다음 `Step` 앞에서 뺀다.
 6. **모달.** 모달이 열리면 자식 창도 다른 창처럼 입력이 막힌다. 모달 위에서도 자식 창을 열 수 있지만, 그 모달이 떠 있는 동안에는 막혀 있다.

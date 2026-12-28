@@ -257,6 +257,14 @@ const SharedPtr<ModalWindowService>& UiHostServices::ModalWindows() const noexce
     return modalWindows_;
 }
 
+void UiHostServices::SetChildWindowService(SharedPtr<ChildWindowService> service) noexcept {
+    childWindows_ = Move(service);
+}
+
+const SharedPtr<ChildWindowService>& UiHostServices::ChildWindows() const noexcept {
+    return childWindows_;
+}
+
 void UiHostServices::SetSystemModalService(SharedPtr<SystemModalService> service) noexcept {
     systemModal_ = Move(service);
 }

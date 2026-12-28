@@ -139,6 +139,27 @@ void Application::RemoveWindowCommands(const CommandList& commands) noexcept {
     }
 }
 
+SharedPtr<CommandList> Application::FindWindowCommands(const Element& element,
+                                                       Guid id) const noexcept {
+    for (const WindowCommands& entry : windowCommands_) {
+        if (!entry.list || !entry.list->IsMapped(id)) {
+            continue;
+        }
+
+        const SharedPtr<Element> scope = entry.scope.Lock();
+        const Element* at = &element;
+        while (scope && at != nullptr && at != scope.Get()) {
+            at = at->Parent();
+        }
+
+        if (!entry.scoped || (scope && at != nullptr)) {
+            return entry.list;
+        }
+    }
+
+    return {};
+}
+
 bool Application::ProcessCommands(const Element* scope, KeyChord chord,
                                   bool repeat) const noexcept {
     if (!scope) {

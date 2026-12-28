@@ -92,12 +92,47 @@ Result<void> UiWindowSet::AttachModalService(UiWindow& window) noexcept {
     return window.app_.SetModalWindowService(service.Value());
 }
 
+bool UiWindowSet::IsFreeContent(const SharedPtr<Element>& content) noexcept {
+    return content && !content->Parent() && content->FindUiHostServices() == nullptr;
+}
+
+Result<void> UiWindowSet::ResolveOwnedTitle(UiWindow& owner, const Text& title,
+                                            String& out) noexcept {
+    // OS 창은 owner 창의 언어로 푼 제목으로 만든다(그 뒤 언어가 바뀌면 SyncTitle이 다시 푼다).
+    // 해석 실패는 ResolveDisplayText가 로그를 남기고 원문 패턴을 담는다(메모리 부족만 오류).
+    if (title.IsValid() && owner.app_.GetRoot()) {
+        auto resolved = owner.app_.GetRoot()->ResolveDisplayText(title, out);
+        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(resolved.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<UniquePtr<platform::Window>>
+UiWindowSet::MakeOwnedWindow(const platform::WindowDesc& desc) noexcept {
+    if (windowFactory_.IsBound()) {
+        return windowFactory_.Execute(desc);
+    }
+
+    platform::WindowCreateReport report;
+    auto made = platform::Window::Create(allocator_, desc, &report);
+    if (!made) {
+        Log::Error(platform::LogPlatformWindow,
+                   "An owned window could not be created at {Call}: {OsError}", report.call,
+                   report.osError);
+    }
+
+    return made;
+}
+
 Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
                                                   const SharedPtr<Element>& content,
                                                   UiWindow& owner) noexcept {
     // 내용은 어느 트리에도 없어야 한다(부모 있음·다른 창의 루트는 거부 — 한 요소를 두 창이 쥐지
     // 않는다).
-    if (!content || content->Parent() || content->FindUiHostServices()) {
+    if (!IsFreeContent(content)) {
         return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -116,14 +151,9 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
         return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // OS 창은 owner 창의 언어로 푼 제목으로 만든다(그 뒤 언어가 바뀌면 SyncTitle이 다시 푼다).
-    // 해석 실패는 ResolveDisplayText가 로그를 남기고 원문 패턴을 담는다(메모리 부족만 오류).
     String title(allocator_);
-    if (request.title.IsValid() && owner.app_.GetRoot()) {
-        auto resolved = owner.app_.GetRoot()->ResolveDisplayText(request.title, title);
-        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
-            return Result<ModalWindowId>::Failure(resolved.Error());
-        }
+    if (auto resolved = ResolveOwnedTitle(owner, request.title, title); !resolved) {
+        return Result<ModalWindowId>::Failure(resolved.Error());
     }
 
     const platform::WindowDesc desc{.title = title.View(),
@@ -137,20 +167,7 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
                                     .minimizable = false,
                                     .maximizable = false,
                                     .centerOnOwner = true};
-    Result<UniquePtr<platform::Window>> made =
-        Result<UniquePtr<platform::Window>>::Failure(ErrorCode::NotReady);
-    if (windowFactory_.IsBound()) {
-        made = windowFactory_.Execute(desc);
-    } else {
-        platform::WindowCreateReport report;
-        made = platform::Window::Create(allocator_, desc, &report);
-        if (!made) {
-            Log::Error(platform::LogPlatformWindow,
-                       "A modal window could not be created at {Call}: {OsError}", report.call,
-                       report.osError);
-        }
-    }
-
+    auto made = MakeOwnedWindow(desc);
     if (!made) {
         return Result<ModalWindowId>::Failure(made.Error());
     }

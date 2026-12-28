@@ -26,6 +26,7 @@
 
 namespace rocks::ui {
 
+class UiWindowChildService;
 class UiWindowModalService;
 class UiWindowSystemModalService;
 class UiWindowSet;
@@ -160,6 +161,8 @@ private:
     SharedPtr<WindowAccessibility> accessibility_;
     // 이 창이 owner인 모달 창 서비스다(41.3절 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowModalService> modal_;
+    // 이 창이 여는 자식 창 서비스다(33.27절 — UiWindowSet::Add가 단다).
+    SharedPtr<UiWindowChildService> child_;
     // 이 창이 owner인 시스템 모달 서비스다(RocksStrata 23장 STD59 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowSystemModalService> systemModal_;
     // 모달에 막혀 입력을 정리했다(풀리면 기억한 초점을 되돌린다 — 41.3절).
