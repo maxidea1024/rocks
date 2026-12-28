@@ -747,10 +747,11 @@ bool PlumeScriptTranslator::PortCompileTags(uint32 node, const PlumePortFunction
                                             Span<const uint32> values,
                                             Array<PlumePortSpecifierValue>& specifiers) noexcept {
     const Guid id = GraphNodeOf(node).id;
-    // 1. 접두: 생성 함수의 specifier는 하나다(서술 검사 — UE GenerateCompilerTagPrefix).
+    // 1. 접두: 생성 함수의 specifier는 하나다(서술 검사 — UE GenerateCompilerTagPrefix). 값이 None
+    // (빈 글·"None")이면 접두가 없다. None의 글은 "None"이라 글이 아니라 Name으로 본다(UE IsNone).
     NameLease prefixLease;
-    const StringView prefix =
-        specifiers.Size() == 1 ? NameText(specifiers[0].value, prefixLease) : StringView();
+    const bool named = specifiers.Size() == 1 && !specifiers[0].value.IsNone();
+    const StringView prefix = named ? NameText(specifiers[0].value, prefixLease) : StringView();
     if (prefix.IsEmpty()) {
         Report(PlumeCompileMessageCode::PortCompileTagPrefixMissing, id, Name(), function.name);
         return false;

@@ -6,6 +6,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <Plume/PlumeCompileTagLookup.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledTagData.h>
 #include <Plume/PlumeControlColumns.h>
@@ -1656,7 +1657,11 @@ Result<bool> CompiledReadExternal(CompiledReadCursor& cursor,
         return Result<bool>::Success(cursor.Fail("an external function version does not match"));
     }
 
-    if (specifierCount != described->specifiers.Size()) {
+    // 태그 생성 함수는 서명 specifier 뒤에 컴파일러가 더한 CompilerTagKey 하나가 있다(9.19.3절 4).
+    const usize signatureCount = described->specifiers.Size();
+    const bool generator =
+        HasPlumePortFunctionFlag(described->flags, PlumePortFunctionFlags::CompileTagGenerator);
+    if (specifierCount != signatureCount + (generator ? 1u : 0u)) {
         return Result<bool>::Success(
             cursor.Fail("external specifiers do not match the function signature"));
     }
@@ -1672,9 +1677,15 @@ Result<bool> CompiledReadExternal(CompiledReadCursor& cursor,
             return Result<bool>::Success(false);
         }
 
-        if (key != described->specifiers[index].key) {
+        const StringView expected = index < signatureCount ? described->specifiers[index].key
+                                                           : PlumeCompilerTagKeySpecifier;
+        if (key != expected) {
             return Result<bool>::Success(
                 cursor.Fail("external specifier keys are not in signature order"));
+        }
+
+        if (index >= signatureCount && value.IsEmpty()) {
+            return Result<bool>::Success(cursor.Fail("a compiler tag key is empty"));
         }
 
         PlumeCompiledSpecifierData pair(detail::PlumeAllocator());
