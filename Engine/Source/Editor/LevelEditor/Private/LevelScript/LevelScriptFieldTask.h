@@ -64,8 +64,6 @@ public:
     LevelScriptWaitResult Try(EditorLevelSession& levels, Text& problem) noexcept override;
 
 private:
-    Text Named(const TextLiteral& pattern) const noexcept;
-
     Allocator& allocator_;
     EntityRef actor_;
     String className_;

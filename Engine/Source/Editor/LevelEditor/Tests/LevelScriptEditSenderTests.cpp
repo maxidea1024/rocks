@@ -38,12 +38,12 @@ constexpr StringView OldSource = "class Stage : LevelScript {\n}\n";
 constexpr StringView NewSource = "class Stage : LevelScript {\n    @edit var Gate: Actor?;\n}\n";
 constexpr usize ReadBytes = 256;
 
-// 실행 폴더의 파일 하나와, 설정한 편집기로 여는 서비스다.
+// 시험 폴더의 파일 하나와, 설정한 편집기로 여는 서비스다. 폴더는 끝나면 지운다.
 struct SenderBench {
     explicit SenderBench(Allocator& memory) noexcept
         : allocator(memory), types(memory), registration(types, memory), names(memory),
           objects(memory, types, SenderConfigContext, OptionsOf(names)), launcher(memory),
-          path(memory), edit(memory) {
+          folder(memory), path(memory), edit(memory) {
         REQUIRE(names.Initialize());
         REQUIRE(generated::EditorBackend::RegisterModuleTypes(registration));
         auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
@@ -58,7 +58,10 @@ struct SenderBench {
         REQUIRE(opened);
         access = Move(opened.Value());
 
-        path.AppendFormat("rocks-level-script-sender-{}.spark", platform::CurrentProcessId());
+        folder.AppendFormat("rocks-level-script-sender-{}", platform::CurrentProcessId());
+        REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), folder.View().Data(),
+                                            folder.ByteCount()));
+        path.AppendFormat("{}/Stage.spark", folder.View());
         WriteFile(OldSource);
         request.className = "Stage";
         request.reference = {.name = "Gate", .type = "Actor", .module = {}};
@@ -71,7 +74,8 @@ struct SenderBench {
     }
 
     ~SenderBench() noexcept {
-        (void)platform::PhysicalFileSystem().Delete(path.View().Data(), path.ByteCount());
+        CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), folder.View().Data(),
+                                            folder.ByteCount()));
         access.Reset();
         settings.Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));
@@ -128,6 +132,7 @@ struct SenderBench {
     RecordingLauncher launcher;
     editor::EditorNotifications notifications;
     UniquePtr<editor::SourceCodeAccess> access;
+    StringBuilder<ReadBytes> folder;
     StringBuilder<ReadBytes> path;
     LevelScriptEditRequest request;
     LevelScriptEdit edit;

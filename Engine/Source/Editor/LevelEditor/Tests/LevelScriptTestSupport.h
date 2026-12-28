@@ -216,6 +216,11 @@ struct FakeTryoutState final : editor::ShellTryoutState {
 // 장면의 레벨이 쓰는 게임플레이 타입과 시험용 타입을 등록한다. 하나라도 실패하면 거짓이다.
 bool RegisterLevelScriptSceneTypes(ModuleRegistration& modules) noexcept;
 
+// 값을 끝까지 읽지 못하는 객체를 outer 아래에 만든다(값의 깊이가 경로의 상한을 넘는다). 실패하면 빈
+// 참조다.
+RootRef<Object> MakeUnreadableObject(TypeRegistry& types, World& world,
+                                     ObjectHandle outer) noexcept;
+
 // 셰이퍼와 대화상자를 받는 창이다.
 struct LevelScriptWindow {
     explicit LevelScriptWindow(Allocator& allocator) noexcept

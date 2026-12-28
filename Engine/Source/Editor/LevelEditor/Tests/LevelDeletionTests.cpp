@@ -8,7 +8,6 @@
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
-#include <ReflectionTestFixtures/InstancedStructFixture.generated.h>
 #include <World/Component.generated.h>
 #include <World/EntityRef.h>
 #include <World/SoftEntityId.generated.h>
@@ -250,13 +249,9 @@ TEST(LevelDeletion_AsksWhenAValueCannotBeRead) {
     REQUIRE(env.Ready());
     DeletionBench bench(env);
     const ObjectHandle other = bench.stage.Spawn("Other");
-    auto part = bench.Edited().AddComponent<CommandShapeProbeComponent>(bench.stage.bench.Script());
-    REQUIRE(part);
-    REQUIRE(bench.Edited().With<CommandShapeProbeComponent>(
-        part.Value(), [&](CommandShapeProbeComponent& value) noexcept {
-            CHECK(value.payload.Emplace<reflection_fixture::InstancedDepth16>(
-                env.types, bench.Edited().Objects().ObjectAllocator()));
-        }));
+    const RootRef<Object> unreadable =
+        MakeUnreadableObject(env.types, bench.Edited(), bench.stage.bench.Script());
+    REQUIRE(!unreadable.Handle().IsNull());
     bench.Select(other);
     bench.Run();
     REQUIRE(bench.deletion->Dialog() != nullptr);

@@ -76,21 +76,17 @@ bool LevelScriptFieldTask::IsFor(World& world, ObjectHandle level,
     return !actor.IsNull() && world.Resolve(actor_, level) == actor;
 }
 
-Text LevelScriptFieldTask::Named(const TextLiteral& pattern) const noexcept {
-    return Text::Format(pattern, {{"Field", Text::FromValue(field_.View())},
-                                  {"Actor", Text::FromValue(actorName_.View())}});
-}
-
 Text LevelScriptFieldTask::WaitingText() const noexcept {
-    return Named(WaitingLiteral);
+    return Text::Format(WaitingLiteral, {{"Field", Text::FromValue(field_.View())}});
 }
 
 Text LevelScriptFieldTask::DoneText() const noexcept {
-    return Named(DoneLiteral);
+    return Text::Format(DoneLiteral, {{"Field", Text::FromValue(field_.View())},
+                                      {"Actor", Text::FromValue(actorName_.View())}});
 }
 
 Text LevelScriptFieldTask::FailedText() const noexcept {
-    return Named(FailedLiteral);
+    return Text::Format(FailedLiteral, {{"Field", Text::FromValue(field_.View())}});
 }
 
 bool LevelScriptFieldTask::IsObsolete(EditorLevelSession& levels) const noexcept {
@@ -132,7 +128,7 @@ LevelScriptWaitResult LevelScriptFieldTask::Try(EditorLevelSession& levels,
 
     const ObjectHandle actor = world.Resolve(actor_, levels.Level());
     if (actor.IsNull()) {
-        problem = Named(ActorGoneText);
+        problem = Text::Format(ActorGoneText, {{"Actor", Text::FromValue(actorName_.View())}});
         return LevelScriptWaitResult::Failed;
     }
 

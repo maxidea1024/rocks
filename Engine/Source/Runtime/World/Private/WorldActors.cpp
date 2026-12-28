@@ -1385,6 +1385,13 @@ ObjectHandle World::DescendEntityPath(ObjectHandle actor, StringView path) noexc
             return ObjectHandle{};
         }
 
+        // 파괴된 객체도 GC가 거둘 때까지 이름으로 찾아진다. 가리키던 것이 없는 것과 같다.
+        auto lifecycle = objects_.InspectLifecycle(Access(), child.Value());
+        if (!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive ||
+            IsPendingDestroy(child.Value())) {
+            return ObjectHandle{};
+        }
+
         current = child.Value();
         start = end + 1;
     }

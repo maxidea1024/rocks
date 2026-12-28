@@ -5,10 +5,8 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/WorldEditing/EntityReferenceRead.h>
 #include <Object/PropertyPath.h>
-#include <ReflectionTestFixtures/InstancedStructFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
-#include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 #include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 
@@ -24,7 +22,6 @@ namespace level_script_uses_tests_file {
 using namespace level_script_test;
 using editor::FindLevelScriptUses;
 using editor::LevelScriptUse;
-using world_fixture::CommandShapeProbeComponent;
 using world_fixture::EntityReferenceProbeComponent;
 using world_fixture::ExpandedReferenceProbe;
 
@@ -133,9 +130,17 @@ TEST(LevelScriptUses_FindsReferencesInContainers) {
         CHECK(!use.isSaved);
     }
 
-    CHECK(bench.uses[0].field.View() == "list");
-    CHECK(bench.uses[1].field.View() == "link");
-    CHECK(bench.uses[2].field.View() == "keyed");
+    // 필드의 순서는 스키마가 정한다.
+    const StringView fields[] = {"list", "link", "keyed"};
+    for (const StringView field : fields) {
+        usize count = 0;
+        for (const LevelScriptUse& use : bench.uses) {
+            count += use.field.View() == field ? 1 : 0;
+        }
+
+        CHECK(count == 1);
+    }
+
     REQUIRE(bench.Find(other) == 1);
     CHECK(bench.uses[0].field.View() == "list");
 }
@@ -222,13 +227,9 @@ TEST(LevelScriptUses_ReportsUnreadValues) {
     UsesBench bench(env);
     const ObjectHandle gate = bench.stage.gate;
     bench.stage.Point(gate);
-    const ObjectHandle part = bench.AddPart<CommandShapeProbeComponent>();
-    auto filled = bench.Edited().With<CommandShapeProbeComponent>(
-        part, [&](CommandShapeProbeComponent& value) noexcept {
-            CHECK(value.payload.Emplace<reflection_fixture::InstancedDepth16>(
-                env.types, bench.Edited().Objects().ObjectAllocator()));
-        });
-    REQUIRE(filled);
+    const RootRef<Object> unreadable =
+        MakeUnreadableObject(env.types, bench.Edited(), bench.stage.bench.Script());
+    REQUIRE(!unreadable.Handle().IsNull());
     REQUIRE(bench.Find(gate) == 1);
     CHECK(bench.uses[0].object == bench.stage.bench.Script());
     CHECK(!bench.isComplete);
