@@ -1,0 +1,300 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <ControlRig/RigChildMotion.h>
+#include <ControlRig/RigControlSettings.h>
+#include <ControlRig/RigControlValue.h>
+#include <ControlRig/RigElementKey.h>
+#include <ControlRig/RigParentChange.h>
+#include <ControlRig/RigParentWeight.h>
+#include <ControlRig/RigPoseKind.h>
+#include <ControlRig/RigSpace.h>
+#include <Core/Assert.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+// rig의 요소(본, 피벗, 컨트롤, 커브)와 그 자세다(Docs/Design/ControlRig 2장, UE URigHierarchy).
+//
+// 요소는 0부터의 번호로 부른다. 더하고 빼는 일은 RigHierarchyBuilder가 하고, 그때마다
+// TopologyVersion이 오른다. 그 밖에는 번호가 바뀌지 않는다. 번호가 범위 밖이면 debug에서 멈춘다.
+//
+// 변환은 Initial과 Current 두 벌이고 벌마다 local과 global이 있다. 쓴 쪽이 원본이고 짝은 읽을 때
+// 구한다. 그래서 읽는 함수도 안의 값을 고친다: 한 객체는 한 번에 한 스레드만 쓴다.
+//
+//   RigHierarchy hierarchy(allocator);
+//   {
+//       RigHierarchyBuilder builder(hierarchy);
+//       auto arm = builder.AddBone(armName, RigHierarchy::NoElement, armLocal);
+//       auto hand = builder.AddControl(handName, arm.Value(), settings, offset);
+//   }
+//   hierarchy.SetTransform(hand, reach, RigSpace::Global);
+//   const Transform3d local = hierarchy.Transform(hand, RigSpace::Local);
+class ROCKS_CONTROLRIG_API RigHierarchy {
+public:
+    static constexpr uint32 NoElement = NumericLimits<uint32>::Max();
+    static constexpr uint32 MaxElements = 65535;
+    static constexpr uint32 MaxParents = 255;
+
+    explicit RigHierarchy(Allocator& allocator) noexcept;
+    RigHierarchy(RigHierarchy&&) noexcept = default;
+    RigHierarchy& operator=(RigHierarchy&&) noexcept = default;
+
+    // source와 같게 한다. 자리가 남아 있으면 할당하지 않는다. 오류: OutOfMemory(앞의 내용이
+    // 남는다).
+    Result<void> CopyFrom(const RigHierarchy& source) noexcept;
+
+    // --- 요소 ---
+
+    uint32 ElementCount() const noexcept {
+        return static_cast<uint32>(elements_.Size());
+    }
+
+    // 요소를 더하거나 빼면 오른다. 번호를 기억한 쪽은 이 값이 바뀌면 다시 찾는다.
+    uint32 TopologyVersion() const noexcept {
+        return topologyVersion_;
+    }
+
+    const RigElementKey& Key(uint32 element) const noexcept {
+        return elements_[element].key;
+    }
+
+    RigElementKind Kind(uint32 element) const noexcept {
+        return elements_[element].key.kind;
+    }
+
+    // 없으면 NoElement다.
+    uint32 Find(const RigElementKey& key) const noexcept;
+
+    // --- 변환 ---
+
+    // 커브가 아닌 요소에만 쓴다.
+    Transform3d Transform(uint32 element, RigSpace space,
+                          RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 컨트롤은 종류에 없는 성분을 버리고 제한으로 자른다. 거짓이면 아무것도 바꾸지 않았다: 변환이
+    // 유한하지 않거나 회전의 길이가 0이거나 커브다.
+    bool SetTransform(uint32 element, const Transform3d& value, RigSpace space,
+                      RigPoseKind pose = RigPoseKind::Current,
+                      RigChildMotion children = RigChildMotion::Follow) noexcept;
+
+    // 모든 요소의 지금 자세와 부모 가중을 Initial과 같게 한다. 커브는 지운다.
+    void ResetToInitial() noexcept;
+
+    // kind의 요소만 Initial의 local로 되돌린다. 다른 요소는 local을 지키고 따라간다.
+    void ResetToInitial(RigElementKind kind) noexcept;
+
+    // 지금 자세와 부모 가중을 Initial로 삼는다. 만들기 이벤트의 끝에 쓴다.
+    void StoreAsInitial() noexcept;
+
+    // --- 부모 ---
+
+    uint32 ParentCount(uint32 element) const noexcept {
+        return elements_[element].parentCount;
+    }
+
+    // index번째 부모다. 더한 차례다.
+    uint32 Parent(uint32 element, uint32 index) const noexcept;
+    RigParentWeight ParentWeight(uint32 element, uint32 index,
+                                 RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 실제로 따르는 첫 부모다. 없으면 NoElement다.
+    uint32 FirstParent(uint32 element, RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 지금 따르는 자식을 더한 차례로 out에 담는다. out의 앞 내용은 지운다. 오류: OutOfMemory.
+    Result<void> GatherChildren(uint32 element, Array<uint32>& out) const noexcept;
+
+    // element가 other를 직접 또는 거쳐서 따르거나 둘이 같으면 참이다. 가중이 0인 부모는 보지
+    // 않는다.
+    bool DependsOn(uint32 element, uint32 other,
+                   RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 이미 있는 부모의 가중을 바꾼다. 오류: InvalidArgument(피벗이나 컨트롤이 아님, 채널, 목록에
+    // 없는 부모, 유한하지 않은 가중), CycleDetected. 실패하면 바뀐 것이 없다.
+    Result<void> SetParentWeight(uint32 element, uint32 parent, const RigParentWeight& weight,
+                                 RigParentChange change = RigParentChange::KeepGlobal,
+                                 RigPoseKind pose = RigPoseKind::Current) noexcept;
+
+    // parent 하나만 따르게 한다. NoElement면 rig의 원점을 따른다. 목록에 없던 부모는 더한다. 오류:
+    // SetParentWeight와 같고, 커브인 부모는 InvalidArgument, 부모가 MaxParents를 넘으면
+    // CapacityExceeded, OutOfMemory.
+    Result<void> SwitchParent(uint32 element, uint32 parent,
+                              RigParentChange change = RigParentChange::KeepGlobal,
+                              RigPoseKind pose = RigPoseKind::Current) noexcept;
+
+    // --- 컨트롤 --- 컨트롤에만 쓴다.
+
+    const RigControlSettings& ControlSettings(uint32 element) const noexcept {
+        return ControlOf(element).settings;
+    }
+
+    // 제한과 모양을 바꾼다. 지금 값과 Initial을 새 제한으로 자른다. 거짓이면 바꾸지 않았다: 종류,
+    // 축, 회전 차례가 다르거나 값이 유한하지 않다.
+    bool SetControlSettings(uint32 element, const RigControlSettings& settings) noexcept;
+
+    RigControlValue ControlValue(uint32 element,
+                                 RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 제한으로 자른 값을 쓴다. 각도는 적은 대로 기억한다(370°는 370°다). 거짓이면 바꾸지 않았다:
+    // 쓰는 수가 유한하지 않다.
+    bool SetControlValue(uint32 element, const RigControlValue& value,
+                         RigPoseKind pose = RigPoseKind::Current,
+                         RigChildMotion children = RigChildMotion::Follow) noexcept;
+
+    // 값이 0일 때의 자리다. 부모 기준이거나 rig 기준이다.
+    Transform3d ControlOffset(uint32 element, RigSpace space = RigSpace::Local,
+                              RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 값은 그대로이고 컨트롤의 global이 바뀐다. 거짓이면 바꾸지 않았다: 유한하지 않은 변환이다.
+    bool SetControlOffset(uint32 element, const Transform3d& value,
+                          RigSpace space = RigSpace::Local, RigPoseKind pose = RigPoseKind::Current,
+                          RigChildMotion children = RigChildMotion::Follow) noexcept;
+
+    // --- 커브 --- 커브에만 쓴다.
+
+    // 값이 없으면 0이다.
+    double CurveValue(uint32 element) const noexcept;
+    bool HasCurveValue(uint32 element) const noexcept;
+    // 거짓이면 바꾸지 않았다: 유한하지 않다.
+    bool SetCurveValue(uint32 element, double value) noexcept;
+    void ClearCurveValue(uint32 element) noexcept;
+
+    // --- 태그 ---
+
+    bool HasTag(uint32 element, Name tag) const noexcept;
+    // 이미 있으면 그대로 성공한다. 오류: InvalidArgument(빈 이름), OutOfMemory.
+    Result<void> AddTag(uint32 element, Name tag) noexcept;
+    // 있던 태그를 지웠으면 참이다.
+    bool RemoveTag(uint32 element, Name tag) noexcept;
+
+private:
+    friend class RigHierarchyBuilder;
+
+    static constexpr uint32 PoseCount = 2;
+
+    // local과 global이 함께 낡는 일은 없다. global이 낡은 요소를 따르는 요소는 global이 모두
+    // 낡았다.
+    struct ElementPose {
+        Transform3d local;
+        Transform3d global;
+        bool isLocalValid = true;
+        bool isGlobalValid = false;
+    };
+
+    struct Element {
+        RigElementKey key;
+        // 컨트롤이나 커브면 그 자료의 번호다.
+        uint32 detail = NoElement;
+        uint32 firstParent = NoElement;
+        uint32 lastParent = NoElement;
+        uint32 firstChild = NoElement;
+        uint32 lastChild = NoElement;
+        uint32 parentCount = 0;
+        uint32 firstTag = NoElement;
+        ElementPose poses[PoseCount];
+    };
+
+    // 부모와 자식을 잇는다. 부모의 자식 목록과 자식의 부모 목록에 함께 든다.
+    struct Link {
+        uint32 parent = NoElement;
+        uint32 child = NoElement;
+        uint32 nextParent = NoElement;
+        uint32 nextChild = NoElement;
+        RigParentWeight weights[PoseCount];
+    };
+
+    struct Control {
+        RigControlSettings settings;
+        Transform3d offsets[PoseCount];
+        // local의 회전을 각도 셋으로 기억한 것이다. 한 바퀴를 넘은 것을 잃지 않는다.
+        Rotator<double> angles[PoseCount];
+    };
+
+    struct Curve {
+        double value = 0.0;
+        bool hasValue = false;
+    };
+
+    struct Tag {
+        Name name;
+        uint32 next = NoElement;
+    };
+
+    static constexpr uint32 IndexOf(RigPoseKind pose) noexcept {
+        return static_cast<uint32>(pose);
+    }
+
+    const Control& ControlOf(uint32 element) const noexcept {
+        ROCKS_ASSERT(Kind(element) == RigElementKind::Control);
+        return controls_[elements_[element].detail];
+    }
+
+    Control& ControlOf(uint32 element) noexcept {
+        ROCKS_ASSERT(Kind(element) == RigElementKind::Control);
+        return controls_[elements_[element].detail];
+    }
+
+    const Curve& CurveOf(uint32 element) const noexcept {
+        ROCKS_ASSERT(Kind(element) == RigElementKind::Curve);
+        return curves_[elements_[element].detail];
+    }
+
+    // 요소의 local에 오프셋을 더한 것이다.
+    Transform3d OffsetLocal(uint32 element, uint32 pose) const noexcept;
+    // base를 부모들의 global에 붙인다. 부모의 global은 이미 구한 것이어야 한다.
+    Transform3d ApplyParents(uint32 element, uint32 pose, const Transform3d& base) const noexcept;
+    // ApplyParents의 역이다. 되구할 수 없는 성분은 previous의 것이다.
+    Transform3d RemoveParents(uint32 element, uint32 pose, const Transform3d& global,
+                              const Transform3d& previous) const noexcept;
+    void UpdateGlobal(uint32 element, uint32 pose) const noexcept;
+    void UpdateParents(uint32 element, uint32 pose) const noexcept;
+    void UpdateLocal(uint32 element, uint32 pose) const noexcept;
+    void ComputeLocal(uint32 element, uint32 pose) const noexcept;
+    Transform3d LocalFromGlobal(uint32 element, uint32 pose,
+                                const Transform3d& global) const noexcept;
+
+    // element를 따르는 요소의 global을 낡게 한다. element가 바뀌기 전에 부른다.
+    void InvalidateFollowers(uint32 element, uint32 pose) noexcept;
+    // element의 자식이 제자리에 있게 한다. element가 바뀌기 전에 부른다.
+    void HoldChildren(uint32 element, uint32 pose) noexcept;
+    void WriteLocal(uint32 element, uint32 pose, const Transform3d& local,
+                    RigChildMotion children) noexcept;
+    void WriteGlobal(uint32 element, uint32 pose, const Transform3d& global,
+                     RigChildMotion children) noexcept;
+    void WriteControlValue(uint32 element, uint32 pose, const RigControlValue& value,
+                           RigChildMotion children) noexcept;
+    void WriteControlLocal(uint32 element, uint32 pose, const Transform3d& local,
+                           RigChildMotion children) noexcept;
+    void InvalidateGlobals(uint32 pose) noexcept;
+
+    uint32 FindLink(uint32 element, uint32 parent) const noexcept;
+    uint32 LinkAt(uint32 element, uint32 index) const noexcept;
+    bool AllowsParentChange(uint32 element) const noexcept;
+    // 요소의 부모 가중을 바꾸는 edit를 앞뒤로 감싼다.
+    template <class Edit>
+    void ChangeParents(uint32 element, uint32 pose, RigParentChange change, Edit&& edit) noexcept;
+    void AppendLink(uint32 link) noexcept;
+
+    // 읽는 함수가 낡은 변환을 구해 넣는다.
+    mutable Array<Element> elements_;
+    Array<Link> links_;
+    mutable Array<Control> controls_;
+    Array<Curve> curves_;
+    Array<Tag> tags_;
+    uint32 freeTag_ = NoElement;
+    HashMap<RigElementKey, uint32> indices_;
+    uint32 topologyVersion_ = 0;
+
+    // 계층을 훑을 때 쓴다. 크기는 요소의 수와 같다.
+    mutable Array<uint32> stack_;
+    mutable Array<uint32> visits_;
+    mutable uint32 visit_ = 0;
+};
+
+} // namespace rocks

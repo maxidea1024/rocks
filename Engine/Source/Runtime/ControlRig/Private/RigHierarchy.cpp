@@ -1,0 +1,156 @@
+#include <ControlRig/RigHierarchy.h>
+
+#include <Core/Math/MathUtility.h>
+
+namespace rocks {
+
+RigHierarchy::RigHierarchy(Allocator& allocator) noexcept
+    : elements_(allocator), links_(allocator), controls_(allocator), curves_(allocator),
+      tags_(allocator), indices_(allocator), stack_(allocator), visits_(allocator) {
+}
+
+Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
+    if (this == &source) {
+        return Result<void>::Success();
+    }
+
+    // 자리를 모두 얻은 뒤에 바꾼다.
+    const usize count = source.elements_.Size();
+    if (auto reserved = elements_.TryEnsureCapacity(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = links_.TryEnsureCapacity(source.links_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = controls_.TryEnsureCapacity(source.controls_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = curves_.TryEnsureCapacity(source.curves_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = tags_.TryEnsureCapacity(source.tags_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = indices_.Reserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = stack_.TryEnsureCapacity(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = visits_.TryEnsureCapacity(count); !reserved) {
+        return reserved;
+    }
+
+    const auto copy = [](auto& to, const auto& from) noexcept {
+        to.Clear();
+        const auto copied = to.TryAppend(from.View());
+        ROCKS_ASSERT(copied.IsOk());
+    };
+    copy(elements_, source.elements_);
+    copy(links_, source.links_);
+    copy(controls_, source.controls_);
+    copy(curves_, source.curves_);
+    copy(tags_, source.tags_);
+    copy(visits_, source.visits_);
+    freeTag_ = source.freeTag_;
+    visit_ = source.visit_;
+    stack_.Clear();
+    indices_.Clear();
+    for (uint32 element = 0; element < ElementCount(); ++element) {
+        const auto inserted = indices_.Insert(elements_[element].key, element);
+        ROCKS_ASSERT(inserted.IsOk());
+    }
+
+    ++topologyVersion_;
+    return Result<void>::Success();
+}
+
+uint32 RigHierarchy::Find(const RigElementKey& key) const noexcept {
+    const uint32* found = indices_.Find(key);
+    return found != nullptr ? *found : NoElement;
+}
+
+double RigHierarchy::CurveValue(uint32 element) const noexcept {
+    const Curve& curve = CurveOf(element);
+    return curve.hasValue ? curve.value : 0.0;
+}
+
+bool RigHierarchy::HasCurveValue(uint32 element) const noexcept {
+    return CurveOf(element).hasValue;
+}
+
+bool RigHierarchy::SetCurveValue(uint32 element, double value) noexcept {
+    ROCKS_ASSERT(Kind(element) == RigElementKind::Curve);
+    if (!math::IsFinite(value)) {
+        return false;
+    }
+
+    curves_[elements_[element].detail] = Curve{value, true};
+    return true;
+}
+
+void RigHierarchy::ClearCurveValue(uint32 element) noexcept {
+    ROCKS_ASSERT(Kind(element) == RigElementKind::Curve);
+    curves_[elements_[element].detail] = Curve{};
+}
+
+bool RigHierarchy::HasTag(uint32 element, Name tag) const noexcept {
+    for (uint32 index = elements_[element].firstTag; index != NoElement;
+         index = tags_[index].next) {
+        if (tags_[index].name == tag) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> RigHierarchy::AddTag(uint32 element, Name tag) noexcept {
+    if (!tag.IsValid() || tag.IsNone()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (HasTag(element, tag)) {
+        return Result<void>::Success();
+    }
+
+    uint32 index = freeTag_;
+    if (index != NoElement) {
+        freeTag_ = tags_[index].next;
+    } else {
+        index = static_cast<uint32>(tags_.Size());
+        if (auto added = tags_.TryPushBack(Tag{}); !added) {
+            return added;
+        }
+    }
+
+    tags_[index] = Tag{tag, elements_[element].firstTag};
+    elements_[element].firstTag = index;
+    return Result<void>::Success();
+}
+
+bool RigHierarchy::RemoveTag(uint32 element, Name tag) noexcept {
+    uint32* previous = &elements_[element].firstTag;
+    while (*previous != NoElement) {
+        const uint32 index = *previous;
+        if (tags_[index].name == tag) {
+            *previous = tags_[index].next;
+            tags_[index].next = freeTag_;
+            freeTag_ = index;
+            return true;
+        }
+
+        previous = &tags_[index].next;
+    }
+
+    return false;
+}
+
+} // namespace rocks
