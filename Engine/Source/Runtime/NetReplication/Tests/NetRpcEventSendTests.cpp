@@ -260,7 +260,8 @@ TEST(NetRpcEvents_TheLargestArgumentAlwaysFits) {
     ReplicationTypes types;
     // 머리가 가장 큰 설정이다: 경계 표식, 합, 가장 큰 번호.
     RpcEventBed bed(
-        types, {.server = {.maxObjects = 1'048'576, .recordGuards = true, .checksumInterval = 1},
+        types, {.settings = {.maxLargeBytes = 0},
+                .server = {.maxObjects = 1'048'576, .recordGuards = true, .checksumInterval = 1},
                 .client = {.recordGuards = true, .checksum = true}});
     const auto object = bed.Add();
     usize largest = 0;

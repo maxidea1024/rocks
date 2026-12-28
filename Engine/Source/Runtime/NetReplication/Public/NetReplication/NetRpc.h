@@ -52,6 +52,10 @@ struct NetRpcSubmit {
     ErrorCode error = ErrorCode::None;
 };
 
+// 신뢰 RPC 하나의 인자가 아무리 커도 넘지 못하는 byte 수다. 받는 쪽은 자기 설정과 무관하게 여기까지
+// 받는다(Docs/Design/GameNetworking 8.17절).
+inline constexpr uint32 NetRpcMaxLargeBytes = 64 * 1024;
+
 // 연결 하나의 한도다(CVar net.rpc.*). 두 쪽이 같은 값을 쓰면 정상 클라이언트가 보낸 것은 서버의
 // 한도를 넘지 않는다. 마지막 판정은 서버가 한다.
 struct NetRpcSettings {
@@ -65,8 +69,18 @@ struct NetRpcSettings {
     double floodFactor = 4.0;
     // 확정되지 않은 신뢰 RPC의 합이다. 넘으면 ReliableOverflow다.
     uint32 maxPendingBytes = 256 * 1024;
+    // 패킷에 들어가지 않는 신뢰 RPC의 인자의 상한이다. maxPendingBytes의 절반과
+    // NetRpcMaxLargeBytes도 넘지 못한다. 0이면 패킷에 들어가는 것만 보낸다.
+    uint32 maxLargeBytes = 16 * 1024;
     // 비신뢰 RPC가 이만큼 기다려도 실리지 못하면 버린다. 부른 뒤의 첫 송신 단계는 언제나 해 본다.
     uint32 unreliableLifeMs = 100;
+
+    // 실제로 보낼 수 있는 큰 인자의 byte 수다.
+    constexpr uint32 LargeLimit() const noexcept {
+        const uint32 half = maxPendingBytes / 2;
+        const uint32 limit = maxLargeBytes < half ? maxLargeBytes : half;
+        return limit < NetRpcMaxLargeBytes ? limit : NetRpcMaxLargeBytes;
+    }
 };
 
 } // namespace rocks::net

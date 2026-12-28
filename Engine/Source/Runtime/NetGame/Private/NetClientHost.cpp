@@ -448,6 +448,10 @@ void NetClientHost::PrepareCalls() noexcept {
     }
 
     calls_->BeginPass(shared_.Replication().rpc);
+    if (NetConnection* connection = session_->Connection()) {
+        NetConnectionSender sender(*connection);
+        calls_->SendMessages(sender);
+    }
 }
 
 void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
@@ -487,6 +491,12 @@ void NetClientHost::OnPacketFate(NetConnection&, const NetPacketFate& fate) noex
     }
 }
 
+void NetClientHost::OnMessageDelivered(NetConnection&, uint32 sequence) noexcept {
+    if (calls_) {
+        calls_->OnMessageDelivered(sequence);
+    }
+}
+
 NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
                                        NetBitReader& reader) noexcept {
     if (kind != NetFrameKind::State) {
@@ -501,7 +511,8 @@ NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
 NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
     const uint8 kind = message.IsEmpty() ? uint8{0} : message[0];
     if (kind != NetLargeRecordMessageKind && kind != NetLevelBlockMessageKind &&
-        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind) {
+        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind &&
+        kind != NetRpcMessageKind) {
         return NetFrameOutcome::Rejected;
     }
 

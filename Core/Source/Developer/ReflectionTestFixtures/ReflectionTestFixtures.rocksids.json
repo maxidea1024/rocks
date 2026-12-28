@@ -7587,8 +7587,22 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Pour",
+      "id": "aa6bc935d6ec46789ebbe993b186f839",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::RpcCommands::Slow",
       "id": "fd3980f174b14988ae1f6188230832d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Spray",
+      "id": "c7a69e0525d149bcb5a27b67088ad195",
       "aliases": [],
       "retired": false
     },
@@ -7657,8 +7671,22 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Pour",
+      "id": "fec69206f3004247be28197b7c5ad5c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::RpcEvents::Show",
       "id": "4c9e823d794c4cc6a36fea7aa14a3c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Spray",
+      "id": "3d9e5e6980b84f66a3314b3d0bec58e0",
       "aliases": [],
       "retired": false
     },

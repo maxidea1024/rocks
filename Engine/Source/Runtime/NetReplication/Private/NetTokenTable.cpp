@@ -216,8 +216,7 @@ Result<NetToken> ReadToken(NetBitReader& reader, NetTokenKind kind, NamePool* na
 }
 
 void WriteLiteralToken(NetBitWriter& writer, const NetToken& token, StringView text) noexcept {
-    const auto form =
-        token.kind == NetTokenKind::None ? NetTokenForm::Null : NetTokenForm::Literal;
+    const auto form = token.kind == NetTokenKind::None ? NetTokenForm::Null : NetTokenForm::Literal;
     writer.WriteBits(static_cast<uint8>(form), NetTokenFormBits);
     if (form == NetTokenForm::Literal) {
         WriteTokenContent(writer, token, text);
@@ -257,8 +256,9 @@ Result<NetLiteralToken> ReadLiteralToken(NetBitReader& reader, NetTokenKind kind
         return Read::Success(NetLiteralToken{.token = NetToken::Of(known.Value())});
     }
 
-    return known.Error() == ErrorCode::OutOfMemory ? Read::Failure(known.Error())
-                                                   : Read::Success(NetLiteralToken{.unknown = true});
+    return known.Error() == ErrorCode::OutOfMemory
+               ? Read::Failure(known.Error())
+               : Read::Success(NetLiteralToken{.unknown = true});
 }
 
 } // namespace rocks::net

@@ -196,6 +196,62 @@ Result<void> NetRpcInbox::Read(NetBitReader& reader, uint32 index,
     return read_.IsEmpty() || !known_ ? Result<void>::Success() : TryReserve(index, *slot);
 }
 
+Result<void> NetRpcInbox::ReadLarge(NetBitReader& reader, const NetRpcItem& item,
+                                    const NetClientReplication::Slot* slot,
+                                    uint64 serverTick) noexcept {
+    const NetRpcDrop refused = stopped_ != NetRpcDrop::None ? stopped_
+                               : slot == nullptr            ? NetRpcDrop::NoObject
+                               : !slot->hasStream || slot->stream != item.stream
+                                   ? NetRpcDrop::StaleEpoch
+                                   : NetRpcDrop::None;
+    if (refused != NetRpcDrop::None) {
+        Count(StatRpcReceived);
+        CountDrop(refused);
+        return Result<void>::Success();
+    }
+
+    const uint32 index = item.object.Index();
+    const Flow* flow = FindFlow(index);
+    const uint16 expected = flow != nullptr ? flow->expected : uint16{0};
+    if (const auto ahead = static_cast<int16>(static_cast<uint16>(item.sequence - expected));
+        ahead < 0) {
+        Count(StatRpcDuplicate); // 파괴와 함께 온 빈 순번이 먼저 닿았다
+        return Result<void>::Success();
+    } else if (ahead > 0) {
+        Log::Error(LogNetRepl,
+                   "A large RPC of object {Index} arrived as number {Sequence}, but {Expected} is "
+                   "next",
+                   index, uint32{item.sequence}, uint32{expected});
+        return Corrupt(reader);
+    }
+
+    read_.Clear();
+    lost_ = 0;
+    known_ = true;
+    Arrived arrived{.sequence = item.sequence, .reliable = true, .live = true};
+    if (auto read = ReadCall(reader, item, index, *slot, serverTick, arrived); !read) {
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            Count(StatRpcRetried);
+        } else {
+            reader.MarkFailed();
+        }
+
+        return read;
+    }
+
+    if (!read_.TryPushBack(Move(arrived))) {
+        Count(StatRpcRetried);
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto reserved = TryReserve(index, *slot); !reserved) {
+        return reserved;
+    }
+
+    Accept(index);
+    return Result<void>::Success();
+}
+
 // reader는 인자의 처음이다.
 Result<void> NetRpcInbox::ReadCall(NetBitReader& reader, const NetRpcItem& item, uint32 index,
                                    const NetClientReplication::Slot& slot, uint64 serverTick,

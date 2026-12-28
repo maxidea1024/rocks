@@ -723,6 +723,13 @@ NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,
                            : NetFrameOutcome::Accepted;
     }
 
+    if (!message.IsEmpty() && message[0] == NetRpcMessageKind) {
+        const uint32 sender = ReplicationLinkOf(player.Id());
+        return sender != 0 && rpcs_
+                   ? rpcs_->ReadMessage(sender, message, session_.Endpoint().NowNs(), tick_.value)
+                   : NetFrameOutcome::Accepted;
+    }
+
     NetStateRequest request;
     if (checksumInterval_ == 0 || !ReadStateRequest(message, request)) {
         return NetFrameOutcome::Rejected;

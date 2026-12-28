@@ -2,6 +2,8 @@
 
 #include "NetStateWire.h"
 
+#include <NetReplication/NetReplicationMessages.h>
+
 namespace rocks::net {
 namespace {
 
@@ -11,6 +13,12 @@ constexpr uint32 GenerationBits = NetObjectId::GenerationBits;
 constexpr uint32 BasePartBits = 8;
 constexpr uint32 NumberBits = 8;
 constexpr uint32 ShortLengthBits = 7;
+constexpr uint32 WholeSequenceBits = 16;
+constexpr uint32 ServerTickBits = 32;
+static_assert(NetBitsPerByte + WorldEpochBits + IndexBitsBits + ServerTickBits +
+                  NetObjectId::IndexBits + GenerationBits + NetRpcStreamBits + WholeSequenceBits +
+                  1 + NetPartSerialBits + NumberBits + NetRpcLargeLengthBits + NetBitsPerByte <=
+              NetRpcMessageOverheadBytes * NetBitsPerByte);
 
 void WritePart(NetBitWriter& writer, uint32 part) noexcept {
     const bool added = part >= NetObjectReference::AddedPart;
@@ -33,6 +41,25 @@ uint32 ReadPart(NetBitReader& reader) noexcept {
     }
 
     return NetObjectReference::AddedPart + serial;
+}
+
+void WriteObject(NetBitWriter& writer, const NetRpcItem& item, uint32 indexBits) noexcept {
+    writer.WriteBits(item.object.Index(), indexBits);
+    writer.WriteBits(item.object.Generation(), GenerationBits);
+    writer.WriteBits(item.stream, NetRpcStreamBits);
+}
+
+bool ReadObject(NetBitReader& reader, NetRpcItem& item, uint32 indexBits,
+                uint32 maxObjects) noexcept {
+    const auto index = static_cast<uint32>(reader.ReadBits(indexBits));
+    if (index == 0 || index >= maxObjects) {
+        reader.MarkFailed();
+        return false;
+    }
+
+    item.object = NetObjectId(index, static_cast<uint8>(reader.ReadBits(GenerationBits)));
+    item.stream = static_cast<uint8>(reader.ReadBits(NetRpcStreamBits));
+    return true;
 }
 
 // 거짓이면 빈 순번이라 뒤가 없다.
@@ -79,9 +106,7 @@ NetRpcHeader ReadRpcHeader(NetBitReader& reader) noexcept {
 
 void WriteRpcItem(NetBitWriter& writer, const NetRpcItem& item, uint32 indexBits) noexcept {
     writer.WriteBool(true);
-    writer.WriteBits(item.object.Index(), indexBits);
-    writer.WriteBits(item.object.Generation(), GenerationBits);
-    writer.WriteBits(item.stream, NetRpcStreamBits);
+    WriteObject(writer, item, indexBits);
     if (!WriteOrder(writer, item)) {
         return;
     }
@@ -93,15 +118,7 @@ void WriteRpcItem(NetBitWriter& writer, const NetRpcItem& item, uint32 indexBits
 
 NetRpcItem ReadRpcItem(NetBitReader& reader, uint32 indexBits, uint32 maxObjects) noexcept {
     NetRpcItem item;
-    const auto index = static_cast<uint32>(reader.ReadBits(indexBits));
-    if (index == 0 || index >= maxObjects) {
-        reader.MarkFailed();
-        return item;
-    }
-
-    item.object = NetObjectId(index, static_cast<uint8>(reader.ReadBits(GenerationBits)));
-    item.stream = static_cast<uint8>(reader.ReadBits(NetRpcStreamBits));
-    if (!ReadOrder(reader, item)) {
+    if (!ReadObject(reader, item, indexBits, maxObjects) || !ReadOrder(reader, item)) {
         return item;
     }
 
@@ -151,6 +168,51 @@ NetRpcItem ReadRecordRpc(NetBitReader& reader) noexcept {
 
     item.number = static_cast<uint8>(reader.ReadBits(NumberBits));
     ReadCall(reader, item, reader.ReadBool() ? NetRpcLengthBits : ShortLengthBits);
+    return item;
+}
+
+void WriteRpcMessage(NetBitWriter& writer, const NetRpcHeader& header, const uint32* serverTick,
+                     const NetRpcItem& item) noexcept {
+    writer.WriteBits(NetRpcMessageKind, NetBitsPerByte);
+    WriteRpcHeader(writer, header.worldEpoch, header.indexBits);
+    if (serverTick != nullptr) {
+        writer.WriteBits(*serverTick, ServerTickBits);
+    }
+
+    WriteObject(writer, item, header.indexBits);
+    writer.WriteBits(item.sequence, WholeSequenceBits);
+    WritePart(writer, item.part);
+    writer.WriteBits(item.number, NumberBits);
+    writer.WriteBits(item.length, NetRpcLargeLengthBits);
+}
+
+NetRpcItem ReadRpcMessage(NetBitReader& reader, uint32 indexBits, uint32 maxObjects,
+                          uint32* serverTick) noexcept {
+    if (serverTick != nullptr) {
+        *serverTick = static_cast<uint32>(reader.ReadBits(ServerTickBits));
+    }
+
+    NetRpcItem item{.reliable = true, .large = true};
+    if (!ReadObject(reader, item, indexBits, maxObjects)) {
+        return item;
+    }
+
+    item.sequence = static_cast<uint16>(reader.ReadBits(WholeSequenceBits));
+    item.part = ReadPart(reader);
+    item.number = static_cast<uint8>(reader.ReadBits(NumberBits));
+    ReadCall(reader, item, NetRpcLargeLengthBits);
+    if (reader.HasFailed() || item.length > NetRpcMaxLargeBits) {
+        reader.MarkFailed();
+        return item;
+    }
+
+    NetBitReader end = reader;
+    end.SkipBits(item.length);
+    end.AlignToByte();
+    if (end.HasFailed() || end.RemainingBits() != 0) {
+        reader.MarkFailed();
+    }
+
     return item;
 }
 

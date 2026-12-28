@@ -533,7 +533,7 @@ TEST(NetRpcDoomed_CutWarningsAreLimited) {
 // 지금 패킷에 들어가지 않는 파괴가 다른 객체의 것을 막지 않는다. 다음 패킷에는 그것이 앞이다.
 TEST(NetRpcDoomed_LargeEndsDoNotHoldOthers) {
     ReplicationTypes types;
-    RpcEventBed bed(types);
+    RpcEventBed bed(types, {.settings = {.maxLargeBytes = 0}});
     const auto small = bed.Add();
     const auto large = bed.Add();
     const auto other = bed.Add();

@@ -291,12 +291,13 @@ Result<void> NetServerRpcs::TryPrepare() noexcept {
     return Result<void>::Success();
 }
 
-NetFrameOutcome NetServerRpcs::ReadFrame(uint32 connection, NetBitReader& reader, uint64 nowNs,
-                                         uint64 serverTick) noexcept {
-    RequireIdle();
-    const NetRpcHeader header = ReadRpcHeader(reader);
+NetServerRpcs::Connection* NetServerRpcs::BeginRead(uint32 connection, const NetBitReader& reader,
+                                                    const NetRpcHeader& header,
+                                                    NetFrameOutcome& outcome) noexcept {
+    outcome = NetFrameOutcome::Accepted;
     if (reader.HasFailed()) {
-        return NetFrameOutcome::Rejected;
+        outcome = NetFrameOutcome::Rejected;
+        return nullptr;
     }
 
     // World를 바꾸는 동안 엇갈린 것이다. 그 World의 객체는 이제 없다.
@@ -305,47 +306,91 @@ NetFrameOutcome NetServerRpcs::ReadFrame(uint32 connection, NetBitReader& reader
             stats_->Add(StatRpcEpochSkipped);
         }
 
-        return NetFrameOutcome::Accepted;
+        return nullptr;
     }
 
     if (header.indexBits != replication_->IndexBits()) {
-        return NetFrameOutcome::Rejected;
+        outcome = NetFrameOutcome::Rejected;
+        return nullptr;
     }
 
     Connection* from = FindConnection(connection);
     if (from == nullptr || from->stopped) {
-        return NetFrameOutcome::Accepted;
+        return nullptr;
     }
 
     reading_ = true;
-    NetFrameOutcome outcome = NetFrameOutcome::Accepted;
-    if (!from->started) {
+    if (from->started && TryPrepare()) {
+        return from;
+    }
+
+    if (from->started) {
+        outcome = NetFrameOutcome::Retry;
+    } else {
         CountDrop(NetRpcDrop::NotStarted);
         if (stats_ != nullptr) {
             stats_->Add(StatRpcReceived);
         }
 
         host_->OnViolation(connection, {}, "sends RPCs before it has started");
-    } else if (!TryPrepare()) {
-        outcome = NetFrameOutcome::Retry;
-    } else {
-        while (outcome == NetFrameOutcome::Accepted && !from->stopped && reader.ReadBool()) {
-            const NetRpcItem item =
-                ReadRpcItem(reader, header.indexBits, replication_->MaxObjects());
-            outcome = reader.HasFailed() ? NetFrameOutcome::Rejected
-                                         : ReadItem(*from, item, reader, nowNs, serverTick);
-        }
-
-        if (outcome == NetFrameOutcome::Accepted && !from->stopped) {
-            reader.AlignToByte();
-            outcome = reader.HasFailed() || reader.RemainingBits() != 0 ? NetFrameOutcome::Rejected
-                                                                        : outcome;
-        }
     }
 
+    EndRead();
+    return nullptr;
+}
+
+void NetServerRpcs::EndRead() noexcept {
     reading_ = false;
     EraseRemoved();
     PublishGauges();
+}
+
+NetFrameOutcome NetServerRpcs::ReadFrame(uint32 connection, NetBitReader& reader, uint64 nowNs,
+                                         uint64 serverTick) noexcept {
+    RequireIdle();
+    const NetRpcHeader header = ReadRpcHeader(reader);
+    NetFrameOutcome outcome{};
+    Connection* from = BeginRead(connection, reader, header, outcome);
+    if (from == nullptr) {
+        return outcome;
+    }
+
+    while (outcome == NetFrameOutcome::Accepted && !from->stopped && reader.ReadBool()) {
+        const NetRpcItem item = ReadRpcItem(reader, header.indexBits, replication_->MaxObjects());
+        outcome = reader.HasFailed() ? NetFrameOutcome::Rejected
+                                     : ReadItem(*from, item, reader, nowNs, serverTick);
+    }
+
+    if (outcome == NetFrameOutcome::Accepted && !from->stopped) {
+        reader.AlignToByte();
+        outcome =
+            reader.HasFailed() || reader.RemainingBits() != 0 ? NetFrameOutcome::Rejected : outcome;
+    }
+
+    EndRead();
+    return outcome;
+}
+
+NetFrameOutcome NetServerRpcs::ReadMessage(uint32 connection, Span<const uint8> message,
+                                           uint64 nowNs, uint64 serverTick) noexcept {
+    RequireIdle();
+    NetBitReader reader(message);
+    if (reader.ReadBits(NetBitsPerByte) != NetRpcMessageKind) {
+        return NetFrameOutcome::Rejected;
+    }
+
+    const NetRpcHeader header = ReadRpcHeader(reader);
+    NetFrameOutcome outcome{};
+    Connection* from = BeginRead(connection, reader, header, outcome);
+    if (from == nullptr) {
+        return outcome;
+    }
+
+    const NetRpcItem item =
+        ReadRpcMessage(reader, header.indexBits, replication_->MaxObjects(), nullptr);
+    outcome = reader.HasFailed() ? NetFrameOutcome::Rejected
+                                 : ReadItem(*from, item, reader, nowNs, serverTick);
+    EndRead();
     return outcome;
 }
 
@@ -385,6 +430,19 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
         if (stream == nullptr) {
             count(StatRpcRetried);
             return NetFrameOutcome::Retry;
+        }
+
+        if (item.large && item.sequence != stream->expected) {
+            // 앞의 것이 모두 확정된 뒤에만 보낸다. 순번은 적지 않는다.
+            count(StatRpcReceived);
+            CountDrop(NetRpcDrop::Violation);
+            if (from.rates.NoteItem(cost, nowNs)) {
+                stopFlood(NameOf(item));
+            } else {
+                Report(from, NameOf(item), "sends a large RPC out of order");
+            }
+
+            return NetFrameOutcome::Accepted;
         }
 
         const int32 offset = NetRpcSequenceOffset(stream->expected, item.sequence);
@@ -469,14 +527,18 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
     if (judged.flood) {
         stopFlood(judged.rpc);
     } else if (judged.drop == NetRpcDrop::Violation) {
-        host_->OnViolation(from.id, judged.rpc, judged.violation);
-        // 닫았으면 같은 frame의 나머지를 읽지 않는다.
-        if (NetRpcSender sender; !host_->FindSender(from.id, sender)) {
-            from.Stop(NetRpcDrop::CallerGone);
-        }
+        Report(from, judged.rpc, judged.violation);
     }
 
     return NetFrameOutcome::Accepted;
+}
+
+void NetServerRpcs::Report(Connection& from, StringView rpc, StringView what) noexcept {
+    host_->OnViolation(from.id, rpc, what);
+    // 닫았으면 같은 frame의 나머지를 읽지 않는다.
+    if (NetRpcSender sender; !host_->FindSender(from.id, sender)) {
+        from.Stop(NetRpcDrop::CallerGone);
+    }
 }
 
 NetServerRpcs::Stream* NetServerRpcs::OpenStream(Connection& from, NetObjectId id,
@@ -509,8 +571,9 @@ NetServerRpcs::Judged NetServerRpcs::Judge(Connection& from, const NetRpcItem& i
                                            bool waits, uint64 nowNs) noexcept {
     Judged judged;
     if (!peer.owned) {
-        // 소유가 아님을 확인한 뒤에 보낸 것이면 엇갈린 것일 수 없다.
-        if (peer.roleConfirmed) {
+        // 소유가 아님을 확인한 뒤에 보낸 것이면 엇갈린 것일 수 없다. 메시지는 조각을 다시 보내는
+        // 동안 소유가 바뀔 수 있다.
+        if (peer.roleConfirmed && !item.large) {
             judged.Violate("calls an RPC of an object that it does not own");
         } else {
             judged.Refuse(NetRpcDrop::NotOwner);

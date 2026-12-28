@@ -163,7 +163,31 @@ Result<void> NetSchemaBuilder::Fail(ErrorCode error, const char* reason) noexcep
     return Result<void>::Failure(error);
 }
 
+Result<void> NetSchemaBuilder::CheckContainer(uint64 maxBits, bool holdsText) noexcept {
+    if (arguments_) {
+        return maxBits <= NetMaxArgumentBits
+                   ? Result<void>::Success()
+                   : Fail(
+                         ErrorCode::CapacityExceeded,
+                         holdsText
+                             ? "the container can need more than 524288 bits; lower NetMaxCount or "
+                               "NetMaxElementBytes (a string counts as 1024 bytes without it)"
+                             : "the container can need more than 524288 bits; lower NetMaxCount or "
+                               "reduce the element");
+    }
+
+    return maxBits <= NetMaxContainerBits
+               ? Result<void>::Success()
+               : Fail(ErrorCode::CapacityExceeded,
+                      holdsText
+                          ? "the container can need more than 16384 bits; lower NetMaxCount or "
+                            "NetMaxElementBytes (a string counts as 1024 bytes without it)"
+                          : "the container can need more than 16384 bits; lower NetMaxCount or "
+                            "reduce the element");
+}
+
 Result<void> NetSchemaBuilder::Build(const NetSchemaSource& source) noexcept {
+    arguments_ = source.arguments;
     schema_.type_ = source.type;
     numberedObjects_ = source.numberedObjects;
     if (auto named = schema_.name_.TryAssign(source.name); !named) {
@@ -841,15 +865,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
         SetCell<NetStateBlock*>(node, fullBits);
     }
 
-    if (node.maxBits > NetMaxContainerBits) {
-        return Fail(ErrorCode::CapacityExceeded,
-                    holdsText ? "the container can need more than 16384 bits; lower NetMaxCount or "
-                                "NetMaxElementBytes (a string counts as 1024 bytes without it)"
-                              : "the container can need more than 16384 bits; lower NetMaxCount or "
-                                "reduce the element");
-    }
-
-    return Result<void>::Success();
+    return CheckContainer(node.maxBits, holdsText);
 }
 
 } // namespace rocks::net

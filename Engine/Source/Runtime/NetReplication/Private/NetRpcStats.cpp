@@ -71,6 +71,8 @@ constinit DropStat SendDrops[] = {
          "RPCs not sent because the object was destroyed"),
     Drop(NetRpcDrop::ObjectTooLarge, "net.rpc.dropped.object_too_large",
          "RPCs not sent because the object is too large to be sent"),
+    Drop(NetRpcDrop::TooLarge, "net.rpc.dropped.too_large",
+         "RPCs not sent because they are larger than a message may be"),
     Drop(NetRpcDrop::NoMemory, "net.rpc.dropped.no_memory", "RPCs not sent because memory ran out"),
     Drop(NetRpcDrop::Disconnected, "net.rpc.dropped.disconnected",
          "RPCs not confirmed when the connection closed"),
@@ -141,6 +143,9 @@ constinit NetStat StatRpcUnreliableSent{"net.rpc.unreliable_sent", NetStatKind::
 constinit NetStat StatRpcResent{"net.rpc.resent",   NetStatKind::Counter,
                                 NetStatScope::Host, NetStatAlways,
                                 NetStatUnit::Count, "Reliable RPCs sent again after a loss"};
+constinit NetStat StatRpcLarge{"net.rpc.large",    NetStatKind::Counter,
+                               NetStatScope::Host, NetStatAlways,
+                               NetStatUnit::Count, "Reliable RPCs sent as a message of their own"};
 constinit NetStat StatRpcUnresolvedArg{
     "net.rpc.unresolved_arg",
     NetStatKind::Counter,
@@ -270,9 +275,10 @@ Result<void> TryRegisterNetRpcStats() noexcept {
     InlineArray<NetStat*, 64> stats;
     for (NetStat* stat :
          {&StatRpcCalled, &StatRpcLocal, &StatRpcQueued, &StatRpcEnqueued, &StatRpcConfirmed,
-          &StatRpcUnreliableSent, &StatRpcResent, &StatRpcUnresolvedArg, &StatRpcReceived,
-          &StatRpcExecuted, &StatRpcEmpty, &StatRpcDuplicate, &StatRpcRetried, &StatRpcDeferredRate,
-          &StatRpcEpochSkipped, &StatRpcQueueDepth, &StatRpcWaiting, &StatRpcHolding}) {
+          &StatRpcUnreliableSent, &StatRpcResent, &StatRpcLarge, &StatRpcUnresolvedArg,
+          &StatRpcReceived, &StatRpcExecuted, &StatRpcEmpty, &StatRpcDuplicate, &StatRpcRetried,
+          &StatRpcDeferredRate, &StatRpcEpochSkipped, &StatRpcQueueDepth, &StatRpcWaiting,
+          &StatRpcHolding}) {
         stats.PushBack(stat);
     }
 

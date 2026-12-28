@@ -20,6 +20,7 @@ class NetPlacedDirectory;
 class NetRpcReceivedReferences;
 class NetServerReplication;
 class NetStatBlock;
+struct NetRpcHeader;
 struct NetRpcItem;
 struct NetRpcPeer;
 struct NetRpcSchema;
@@ -66,7 +67,8 @@ struct NetServerRpcsDesc {
 // 않는다.
 //
 // World마다 하나를 만든다. Registry의 소유 스레드에서만 쓴다. replication·registry·host는 이것보다
-// 오래 살아야 한다. 본문 안에서 ReadFrame·Run·AddConnection을 부르거나 이것을 없애면 Fatal이다.
+// 오래 살아야 한다. 본문 안에서 ReadFrame·ReadMessage·Run·AddConnection을 부르거나 이것을 없애면
+// Fatal이다.
 //
 // 사용 예:
 //   NetServerRpcs rpcs(replication, registry, access, host, {.stats = &stats});
@@ -75,6 +77,8 @@ struct NetServerRpcsDesc {
 //   rpcs.SetStarted(link); // PlayerStart를 보낼 때
 //   // NetConnectionClient::OnFrame에서 종류가 Rpc면
 //   return rpcs.ReadFrame(link, reader, nowNs, tick);
+//   // OnMessage에서 종류가 NetRpcMessageKind면
+//   return rpcs.ReadMessage(link, message, nowNs, tick);
 //   // 스텝의 앞에서
 //   rpcs.Run(nowNs);
 class NetServerRpcs {
@@ -110,6 +114,12 @@ public:
     ROCKS_NETREPLICATION_API NetFrameOutcome ReadFrame(uint32 connection, NetBitReader& reader,
                                                        uint64 nowNs, uint64 serverTick) noexcept;
 
+    // 종류가 NetRpcMessageKind인 메시지 하나를 읽는다(8.17절). 결과와 인자는 ReadFrame과 같다.
+    // 위반은 세고 알릴 뿐 거절하지 않는다. 메시지를 거절하면 연결이 바로 닫힌다.
+    ROCKS_NETREPLICATION_API NetFrameOutcome ReadMessage(uint32 connection,
+                                                         Span<const uint8> message, uint64 nowNs,
+                                                         uint64 serverTick) noexcept;
+
     // 받은 것을 받은 순서로 돌린다. 게임 코드가 돈다. 빈도를 넘긴 신뢰 RPC는 남는다.
     ROCKS_NETREPLICATION_API void Run(uint64 nowNs) noexcept;
 
@@ -135,6 +145,12 @@ private:
 
     Connection* FindConnection(uint32 connection) const noexcept;
     Result<void> TryPrepare() noexcept;
+    // 머리를 읽은 뒤 항목을 읽을 준비를 한다. null이면 outcome이 답이다. 아니면 EndRead로 끝낸다.
+    Connection* BeginRead(uint32 connection, const NetBitReader& reader, const NetRpcHeader& header,
+                          NetFrameOutcome& outcome) noexcept;
+    void EndRead() noexcept;
+    // 위반을 알린다. 연결을 닫을 수 있다.
+    void Report(Connection& from, StringView rpc, StringView what) noexcept;
     NetFrameOutcome ReadItem(Connection& from, const NetRpcItem& item, NetBitReader& reader,
                              uint64 nowNs, uint64 serverTick) noexcept;
     // 소유부터 참조까지 본다(8.16절의 7–11). waits면 앞의 것이 아직이다. reader는 인자의 처음이다.

@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
+#include <NetTransport/NetPacketWriter.h>
 #include <Object/FunctionCall.h>
 
 namespace rocks::net {
@@ -106,6 +107,24 @@ Result<void> NetRpcArguments::Store(FunctionCall& call,
     }
 
     return Result<void>::Success();
+}
+
+Result<Span<uint8>> TryTakeRpcBuffer(Array<uint8>& scratch, const NetRpcSettings& settings,
+                                     bool reliable) noexcept {
+    const usize large = reliable ? settings.LargeLimit() : 0;
+    const usize bytes = large > NetGuaranteedContentBytes ? large : NetGuaranteedContentBytes;
+    if (scratch.Size() < bytes) {
+        if (auto grown = scratch.TryResize(bytes); !grown) {
+            return Result<Span<uint8>>::Failure(grown.Error());
+        }
+    }
+
+    return Result<Span<uint8>>::Success(Span<uint8>(scratch.Data(), bytes));
+}
+
+bool CanSendRpc(uint32 bits, uint32 packetBits, const NetRpcSettings& settings,
+                bool reliable) noexcept {
+    return bits <= packetBits || (reliable && bits <= settings.LargeLimit() * NetBitsPerByte);
 }
 
 } // namespace rocks::net

@@ -19,6 +19,8 @@ inline constexpr usize NetMaxSchemaGroups = 8;
 inline constexpr usize NetMaxStateBytes = 64 * 1024;
 // 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.
 inline constexpr uint64 NetMaxContainerBits = 16 * 1024;
+// RPC의 컨테이너 매개변수의 상한이다(NetRpcMaxLargeBytes).
+inline constexpr uint64 NetMaxArgumentBits = 64 * 1024 * 8;
 // 원소 단위로 복제하는 컨테이너(NetArray·NetList·NetMap·NetSet)의 상한이다. 원소 하나와, 전체를 한
 // 번에 보낼 때의 bit 수다(6.16절).
 inline constexpr uint64 NetMaxKeyedEntryBits = 16 * 1024;
@@ -96,6 +98,9 @@ struct NetSchemaSource {
     // 이 타입의 객체 참조는 복제하는 객체만 가리킨다. 복제하지 않는 것은 레벨에 저장된 것이어도
     // null이다. 붙은 부모처럼, 대상의 자리가 두 쪽에서 같아야 뜻이 있는 필드에 쓴다.
     bool numberedObjects = false;
+    // RPC의 인자다. 한 번 가고 말므로 컨테이너의 상한이 NetMaxContainerBits가 아니라
+    // NetMaxArgumentBits다(8.17절).
+    bool arguments = false;
 };
 
 // 양자화하거나 객체에 쓴 값이 가리킨 대상 하나다(NetReferenceIndex).

@@ -1,6 +1,7 @@
 #include "../Private/NetRpcWire.h"
 
 #include <Base/InitializerList.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpc.h>
 #include <NetReplication/NetRpcStats.h>
@@ -144,6 +145,80 @@ TEST(NetRpcWire_TheLargestArgumentAlwaysFits) {
     CHECK((!writer.HasOverflowed() &&
            writer.BitPosition() - start == NetGuaranteedContentBytes * NetBitsPerByte));
     CHECK(packet.EndFrame());
+}
+
+// 메시지 하나로 가는 것이다. 순번을 모두 싣고, 서버가 보낸 것에만 틱이 있다.
+TEST(NetRpcWire_MessagesRoundTrip) {
+    static uint8 bytes[NetRpcMaxLargeBytes + NetRpcMessageOverheadBytes];
+    for (const bool byServer : {true, false}) {
+        for (const uint32 length : {0U, 1U, 7U, 40U, NetRpcMaxLargeBits}) {
+            NetRpcItem item = LiveItem();
+            item.large = true;
+            item.sequence = 0xFEDC;
+            item.part = NetObjectReference::AddedPart + 65'535;
+            item.length = length;
+            const uint32 tick = 0xFFFF'FFF0;
+            NetBitWriter writer{Span<uint8>(bytes)};
+            WriteRpcMessage(writer, {.worldEpoch = 13, .indexBits = NetObjectId::IndexBits},
+                            byServer ? &tick : nullptr, item);
+            const usize head = writer.BitPosition();
+            CHECK(head + NetBitsPerByte <= NetRpcMessageOverheadBytes * NetBitsPerByte);
+            for (uint32 bit = 0; bit < length; ++bit) {
+                writer.WriteBool(true);
+            }
+
+            REQUIRE(!writer.HasOverflowed());
+            const usize size = (writer.BitPosition() + NetBitsPerByte - 1) / NetBitsPerByte;
+            const auto read = [&](usize given, NetRpcItem& out, uint32& outTick) noexcept {
+                NetBitReader reader(Span<const uint8>(bytes, given));
+                CHECK(reader.ReadBits(NetBitsPerByte) == NetRpcMessageKind);
+                const NetRpcHeader header = ReadRpcHeader(reader);
+                CHECK((header.worldEpoch == 13 && header.indexBits == NetObjectId::IndexBits));
+                out = ReadRpcMessage(reader, header.indexBits, MaxObjects,
+                                     byServer ? &outTick : nullptr);
+                return !reader.HasFailed() && reader.BitPosition() == head;
+            };
+            NetRpcItem got;
+            uint32 gotTick = 0;
+            CHECK(read(size, got, gotTick));
+            CHECK((got.object == item.object && got.stream == item.stream));
+            CHECK((got.reliable && got.live && got.large && got.sequence == item.sequence));
+            CHECK((got.part == item.part && got.number == item.number && got.length == length));
+            CHECK(gotTick == (byServer ? tick : 0));
+            // 모자라거나 남으면 틀린 것이다.
+            CHECK(!read(size - 1, got, gotTick));
+            if (size < sizeof(bytes)) {
+                CHECK(!read(size + 1, got, gotTick));
+            }
+        }
+    }
+}
+
+TEST(NetRpcWire_BrokenMessagesFail) {
+    static uint8 bytes[NetRpcMaxLargeBytes + 2 * NetRpcMessageOverheadBytes];
+    const auto fails = [](const NetRpcItem& item) noexcept {
+        NetBitWriter writer{Span<uint8>(bytes)};
+        WriteRpcMessage(writer, {.worldEpoch = 1, .indexBits = IndexBits}, nullptr, item);
+        const usize size =
+            (writer.BitPosition() + item.length + NetBitsPerByte - 1) / NetBitsPerByte;
+        NetBitReader reader(Span<const uint8>(bytes, size));
+        (void)reader.ReadBits(NetBitsPerByte);
+        (void)ReadRpcHeader(reader);
+        (void)ReadRpcMessage(reader, IndexBits, MaxObjects, nullptr);
+        return reader.HasFailed();
+    };
+    CHECK(!fails(LiveItem()));
+    NetRpcItem item = LiveItem();
+    item.length = NetRpcMaxLargeBits + 1; // 길이의 폭에는 든다
+    CHECK(fails(item));
+    item = LiveItem();
+    item.object = NetObjectId(0, 1);
+    CHECK(fails(item));
+    item.object = NetObjectId(MaxObjects, 1);
+    CHECK(fails(item));
+    item = LiveItem();
+    item.part = NetObjectReference::AddedPart;
+    CHECK(fails(item));
 }
 
 TEST(NetRpcStats_EveryReasonHasItsOwnName) {

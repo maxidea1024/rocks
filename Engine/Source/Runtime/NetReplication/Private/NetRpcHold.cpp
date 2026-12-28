@@ -34,6 +34,7 @@ Result<void> NetRpcHold::TryAdd(ObjectHandle root, UniquePtr<NetHeldRpc> call) n
     }
 
     const usize bytes = call->bytes;
+    usize& total = call->large ? line->largeBytes : line->bytes;
     if (auto added = line->calls.TryPushBack(Move(call)); !added) {
         return added;
     }
@@ -49,7 +50,7 @@ Result<void> NetRpcHold::TryAdd(ObjectHandle root, UniquePtr<NetHeldRpc> call) n
         }
     }
 
-    line->bytes += bytes;
+    total += bytes;
     ++count_;
     return Result<void>::Success();
 }

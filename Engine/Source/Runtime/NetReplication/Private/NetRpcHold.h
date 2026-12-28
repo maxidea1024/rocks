@@ -25,6 +25,7 @@ struct NetHeldRpc {
     uint32 number = 0;
     uint64 calledNs = 0;
     usize bytes = 0;
+    bool large = false;  // 메시지로 갈 크기다
     bool waited = false; // 송신 패스 하나를 지났다
     NetRpcArguments values;
     NetRpcLiterals literals;
@@ -40,6 +41,7 @@ public:
         ObjectHandle root;
         Array<UniquePtr<NetHeldRpc>> calls; // 부른 순서다
         usize bytes = 0;
+        usize largeBytes = 0; // 큰 인자는 bytes에 들지 않는다
     };
 
     NetRpcHold() noexcept;
@@ -54,9 +56,10 @@ public:
     void Sift(Line& line, Visit&& visit) noexcept {
         usize kept = 0;
         for (usize at = 0; at < line.calls.Size(); ++at) {
+            usize& total = line.calls[at]->large ? line.largeBytes : line.bytes;
             const usize bytes = line.calls[at]->bytes;
             if (visit(*line.calls[at])) {
-                line.bytes -= bytes;
+                total -= bytes;
                 --count_;
                 line.calls[at].Reset();
             } else {

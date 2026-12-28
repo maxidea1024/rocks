@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
@@ -96,6 +97,27 @@ public:
     }
     ROCKS_RPC_SENDER(SendPoint, RpcActor::Point)
 
+    // 패킷에 들어가지 않는 크기까지 받는다. bytes는 ByteOf(amount, 자리)로 채운 것이어야 한다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Upload(int32 amount,
+                ROCKS_PARAMETER(NetMaxCount = 60000) const Array<uint8>& bytes) noexcept {
+        ++uploads;
+        Take(amount, bytes);
+    }
+    ROCKS_RPC_SENDER(SendUpload, RpcActor::Upload)
+
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Spread(int32 amount,
+                ROCKS_PARAMETER(NetMaxCount = 60000) const Array<uint8>& bytes) noexcept {
+        ++spreads;
+        Take(amount, bytes);
+    }
+    ROCKS_RPC_SENDER(SendSpread, RpcActor::Spread)
+
+    static uint8 ByteOf(int32 amount, usize at) noexcept {
+        return static_cast<uint8>(static_cast<usize>(amount) * 31 + at * 7 + (at >> 8));
+    }
+
     Result<void> OnAwake() noexcept override {
         CallRpcMomentHook(this, nullptr, RpcMoment::Awake);
         return Result<void>::Success();
@@ -124,8 +146,21 @@ public:
     ROCKS_NATIVE() uint32 flashes = 0;
     ROCKS_NATIVE() uint32 shouts = 0;
     ROCKS_NATIVE() uint32 points = 0;
+    ROCKS_NATIVE() uint32 uploads = 0;
+    ROCKS_NATIVE() uint32 spreads = 0;
+    ROCKS_NATIVE() uint32 wrongBytes = 0;
     ROCKS_NATIVE() ObjectHandle pointed;
     ROCKS_NATIVE() int32 lastAmount = 0;
+
+private:
+    void Take(int32 amount, const Array<uint8>& bytes) noexcept {
+        lastAmount = amount;
+        for (usize at = 0; at < bytes.Size(); ++at) {
+            wrongBytes += bytes[at] == ByteOf(amount, at) ? 0 : 1;
+        }
+
+        CallRpcHook(*this);
+    }
 };
 
 ROCKS_CLASS()

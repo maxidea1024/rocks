@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringView.h>
+#include <NetReplication/NetRpc.h>
 #include <NetReplication/NetTypeSchema.h>
 
 namespace rocks {
@@ -52,5 +53,14 @@ private:
     const NetSchema* schema_ = nullptr;
     Array<uint64> cells_;
 };
+
+// 인자를 쓸 자리다. 신뢰 RPC면 큰 인자(8.17절)까지 들어간다. scratch는 그만큼 늘어난 채 남는다.
+// 오류: OutOfMemory.
+Result<Span<uint8>> TryTakeRpcBuffer(Array<uint8>& scratch, const NetRpcSettings& settings,
+                                     bool reliable) noexcept;
+
+// bits만큼의 인자를 보낼 수 있는지다. packetBits는 한 패킷에 언제나 들어가는 것이다.
+bool CanSendRpc(uint32 bits, uint32 packetBits, const NetRpcSettings& settings,
+                bool reliable) noexcept;
 
 } // namespace rocks::net

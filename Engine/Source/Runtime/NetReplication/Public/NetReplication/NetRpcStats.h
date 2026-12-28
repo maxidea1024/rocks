@@ -19,6 +19,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcEnqueued;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcConfirmed;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcUnreliableSent;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcResent;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcLarge;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcUnresolvedArg;
 
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcReceived;

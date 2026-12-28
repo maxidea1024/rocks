@@ -942,6 +942,10 @@ void NetServerReplication::OnMessageDelivered(uint32 connection, uint32 sequence
         return;
     }
 
+    if (rpcs_->OnMessageDelivered(connection, sequence)) {
+        return;
+    }
+
     if (target->messages.IsEmpty() || target->messages[0].sequence != sequence) {
         levels_->OnMessageDelivered(connection, sequence);
         return;

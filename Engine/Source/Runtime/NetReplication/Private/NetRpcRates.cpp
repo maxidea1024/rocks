@@ -128,12 +128,12 @@ bool NetRpcRates::NoteItem(uint32 cost, uint64 nowNs) noexcept {
     const bool countOver =
         countFlood_.Add(nowNs, startNs_, 1.0,
                         {.limit = count * factor, .rate = count, .burst = count * WholeBurst});
-    // byte는 하나까지 넘겨 쓸 수 있다.
-    const bool byteOver = byteFlood_.Add(
-        nowNs, startNs_, cost,
-        {.limit = bytes * factor,
-         .rate = bytes,
-         .burst = bytes * WholeBurst + static_cast<double>(NetGuaranteedContentBytes)});
+    // byte는 하나까지 넘겨 쓸 수 있다. 회선이 멈춘 동안 넘겨 쓴 것 둘이 이어 와도 된다.
+    const bool byteOver =
+        byteFlood_.Add(nowNs, startNs_, cost,
+                       {.limit = bytes * factor,
+                        .rate = bytes,
+                        .burst = bytes * WholeBurst + static_cast<double>(NetRpcMaxLargeBytes)});
     return countOver || byteOver;
 }
 

@@ -2756,8 +2756,22 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Spread",
+      "id": "4cd6df28b73e437c86df2dd3de42e3c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::RpcActor::Tell",
       "id": "8a305f1883de4f9bbef8bd5416ee3cc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Upload",
+      "id": "eee40b48eef84311a11f35123ea32806",
       "aliases": [],
       "retired": false
     },

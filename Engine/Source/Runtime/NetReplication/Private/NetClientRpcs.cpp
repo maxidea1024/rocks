@@ -11,6 +11,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetClientRpcs.h>
+#include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetStateText.h>
@@ -35,6 +36,11 @@ NetPacketItem ItemOf(NetObjectId object, uint16 sequence, uint8 epoch) noexcept 
 
 struct NetClientRpcs::Call {
     explicit Call(Allocator& allocator) noexcept : bits(allocator) {
+    }
+
+    // frame에 들어가지 않아 메시지로 간다.
+    bool IsLarge() const noexcept {
+        return length > NetRpcMaxArgumentBits;
     }
 
     SharedPtr<const NetTypeSchema> type;
@@ -66,7 +72,7 @@ struct NetClientRpcs::Stream {
     // 확정되지 않은 것이다. 순번 순서다.
     Array<Call> reliable;
     Array<Call> unreliable; // 부른 순서다
-    usize bytes = 0;        // reliable의 인자의 byte 수
+    usize bytes = 0;        // reliable의 인자의 byte 수. 큰 것은 빼고 센다
     bool warned = false;    // 상한의 절반을 넘은 것을 알렸다
 };
 
@@ -82,8 +88,8 @@ NetClientRpcs::NetClientRpcs(const NetClientReplication& replication, ObjectRegi
                              const NetClientRpcsDesc& desc) noexcept
     : replication_(&replication), registry_(&registry), access_(access), placed_(desc.placed),
       settings_(desc.settings), streams_(NetAllocator()), positions_(NetAllocator()),
-      written_(NetAllocator()), firstPacket_(desc.firstPacket),
-      worldEpoch_(desc.worldEpoch & NetWorldEpochMask) {
+      written_(NetAllocator()), messages_(NetAllocator()), scratch_(NetAllocator()),
+      firstPacket_(desc.firstPacket), worldEpoch_(desc.worldEpoch & NetWorldEpochMask) {
 }
 
 NetClientRpcs::~NetClientRpcs() = default;
@@ -190,10 +196,16 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
                                   .error = taken.Error()};
     }
 
-    uint8 encoded[NetGuaranteedContentBytes];
-    NetBitWriter writer{Span<uint8>(encoded)};
+    const auto buffer = TryTakeRpcBuffer(scratch_, settings_, schema.Net().reliable);
+    if (!buffer) {
+        return {.drop = NetRpcDrop::NoMemory};
+    }
+
+    NetBitWriter writer{buffer.Value()};
     values.Write(writer, context);
-    if (writer.HasOverflowed() || writer.BitPosition() > NetRpcMaxArgumentBits) {
+    if (writer.HasOverflowed() ||
+        !CanSendRpc(static_cast<uint32>(writer.BitPosition()), NetRpcMaxArgumentBits, settings_,
+                    schema.Net().reliable)) {
         return {.drop = NetRpcDrop::TooLarge};
     }
 
@@ -262,7 +274,8 @@ NetClientRpcs::Stream* NetClientRpcs::OpenStream(NetObjectId id, uint8 epoch,
 
 NetRpcDrop NetClientRpcs::AddReliable(Stream& stream, Call&& call, StringView name) noexcept {
     const usize bytes = call.bits.Size();
-    if (stream.reliable.Size() >= MaxStreamCalls || stream.bytes + bytes > MaxStreamBytes ||
+    const usize small = call.IsLarge() ? 0 : bytes;
+    if (stream.reliable.Size() >= MaxStreamCalls || stream.bytes + small > MaxStreamBytes ||
         pendingBytes_ + bytes > settings_.maxPendingBytes) {
         ReportOverflow(stream.object, name);
         return NetRpcDrop::Disconnected;
@@ -274,7 +287,7 @@ NetRpcDrop NetClientRpcs::AddReliable(Stream& stream, Call&& call, StringView na
     }
 
     ++stream.next;
-    stream.bytes += bytes;
+    stream.bytes += small;
     pendingBytes_ += bytes;
     WarnHalfFull(stream, name);
     return NetRpcDrop::None;
@@ -327,13 +340,25 @@ void NetClientRpcs::DropCalls(Stream& stream, NetRpcDrop why, NetStatBlock* stat
     usize live = stream.unreliable.Size();
     for (const Call& call : stream.reliable) {
         live += call.live ? 1 : 0;
+        ReleaseBytes(stream, call);
     }
 
     CountRpcDrop(stats, NetRpcStage::Send, why, live);
-    pendingBytes_ -= stream.bytes;
-    stream.bytes = 0;
     stream.reliable.Clear();
     stream.unreliable.Clear();
+}
+
+void NetClientRpcs::ReleaseBytes(Stream& stream, const Call& call) noexcept {
+    stream.bytes -= call.IsLarge() ? 0 : call.bits.Size();
+    pendingBytes_ -= call.bits.Size();
+}
+
+void NetClientRpcs::Empty(Stream& stream, Call& call) noexcept {
+    ReleaseBytes(stream, call);
+    call.live = false;
+    call.length = 0;
+    call.bits = Array<uint8>(NetAllocator());
+    call.type = {};
 }
 
 void NetClientRpcs::RemoveStream(usize position) noexcept {
@@ -384,12 +409,7 @@ void NetClientRpcs::RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* sta
         }
 
         CountRpcDrop(stats, NetRpcStage::Send, why);
-        stream.bytes -= call.bits.Size();
-        pendingBytes_ -= call.bits.Size();
-        call.live = false;
-        call.length = 0;
-        call.bits = Array<uint8>(NetAllocator());
-        call.type = {};
+        Empty(stream, call);
     }
 
     for (usize at = 0; at < stream.unreliable.Size();) {
@@ -408,6 +428,86 @@ void NetClientRpcs::RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* sta
         CountRpcDrop(stats, NetRpcStage::Send, why);
         (void)stream.unreliable.TryRemoveAt(at);
     }
+}
+
+void NetClientRpcs::SendMessages(NetMessageSender& sender, NetStatBlock* stats) noexcept {
+    if (!started_ || closed_ || overflowed_ || replication_->IndexBits() == 0) {
+        return;
+    }
+
+    const usize count = streams_.Size();
+    const usize first = nextMessage_ < count ? nextMessage_ : 0;
+    for (usize step = 0; step < count; ++step) {
+        const usize at = first + step < count ? first + step : first + step - count;
+        if (!SendHead(*streams_[at], sender, stats)) {
+            nextMessage_ = at;
+            return;
+        }
+    }
+}
+
+bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
+                             NetStatBlock* stats) noexcept {
+    // 앞의 것이 모두 확정된 뒤에만 보낸다. 그래서 닿으면 언제나 차례다.
+    if (stream.reliable.IsEmpty() || !stream.reliable[0].IsLarge() || stream.reliable[0].inFlight) {
+        return true;
+    }
+
+    const NetMessageRoom room = sender.MessageRoom();
+    Call& head = stream.reliable[0];
+    const usize most = NetRpcMessageOverheadBytes + head.bits.Size();
+    if (room.largest == 0 || // 닫는 중이다
+        (scratch_.Size() < most && !scratch_.TryResize(most)) ||
+        !messages_.TryEnsureCapacity(messages_.Size() + 1)) {
+        return false;
+    }
+
+    NetBitWriter writer(Span<uint8>(scratch_.Data(), most));
+    WriteRpcMessage(writer, {.worldEpoch = worldEpoch_, .indexBits = replication_->IndexBits()},
+                    nullptr,
+                    NetRpcItem{.object = stream.object,
+                               .stream = stream.epoch,
+                               .reliable = true,
+                               .live = true,
+                               .large = true,
+                               .sequence = head.sequence,
+                               .part = head.part,
+                               .number = head.number,
+                               .length = head.length});
+    WriteRpcBits(writer, head.bits.View(), head.length);
+    writer.AlignToByte();
+    const Span<const uint8> message = writer.View();
+    if (message.Size() > room.largest) {
+        // 기다려도 보낼 수 없다. 두면 뒤의 것이 영영 가지 않는다.
+        Log::Error(LogNetRepl,
+                   "The reliable RPC {Rpc} of object {Object} takes {Bytes} bytes and the server "
+                   "takes messages of at most {Largest}. It was not sent. Lower "
+                   "net.rpc.max_large_bytes or raise net.reliable.max_message",
+                   head.type->Rpcs()[head.number].FullName(), stream.object.Index(), message.Size(),
+                   room.largest);
+        CountRpcDrop(stats, NetRpcStage::Send, NetRpcDrop::TooLarge);
+        Empty(stream, head);
+        return true;
+    }
+
+    if (message.Size() > room.now) {
+        return false;
+    }
+
+    const auto sequence = sender.TrySendMessage(message);
+    if (!sequence) {
+        return false; // 메모리가 없거나 닫는 중이다
+    }
+
+    (void)messages_.TryPushBack(Message{
+        .sequence = sequence.Value(), .item = ItemOf(stream.object, head.sequence, stream.epoch)});
+    head.inFlight = true;
+    head.sent = true;
+    if (stats != nullptr) {
+        stats->Add(StatRpcLarge);
+    }
+
+    return true;
 }
 
 bool NetClientRpcs::TryWrite(NetPacketWriter& packet, const Stream& stream, const Call& call,
@@ -455,7 +555,7 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
         const Stream& stream = at(step);
         any = !stream.unreliable.IsEmpty();
         for (usize call = 0; call < stream.reliable.Size() && !any; ++call) {
-            any = !stream.reliable[call].inFlight;
+            any = !stream.reliable[call].inFlight && !stream.reliable[call].IsLarge();
         }
     }
 
@@ -491,7 +591,9 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
                 break; // 앞의 것이 확정돼야 간다
             }
 
-            if (!stream.reliable[call].inFlight && !take(stream, call, true)) {
+            // 큰 것은 메시지로 간다. 뒤의 것은 먼저 가도 받는 쪽이 붙잡는다.
+            if (!stream.reliable[call].inFlight && !stream.reliable[call].IsLarge() &&
+                !take(stream, call, true)) {
                 more = true;
                 cursor_ = (first + step + (written_.Size() != before ? 1 : 0)) % count;
             }
@@ -555,33 +657,49 @@ void NetClientRpcs::OnPacketFate(const NetPacketFate& fate, NetStatBlock* stats)
     }
 
     for (const NetPacketItem& item : fate.items) {
-        const uint32* position =
-            item.kind == NetRpcItemKind ? positions_.Find(uint32{item.id}) : nullptr;
-        if (position == nullptr) {
+        if (item.kind == NetRpcItemKind) {
+            Settle(item, fate.delivered, stats);
+        }
+    }
+}
+
+void NetClientRpcs::OnMessageDelivered(uint32 sequence, NetStatBlock* stats) noexcept {
+    for (usize at = 0; at < messages_.Size(); ++at) {
+        if (messages_[at].sequence == sequence) {
+            const NetPacketItem item = messages_[at].item;
+            (void)messages_.TryRemoveAt(at);
+            Settle(item, true, stats);
+            return;
+        }
+    }
+}
+
+void NetClientRpcs::Settle(const NetPacketItem& item, bool delivered,
+                           NetStatBlock* stats) noexcept {
+    const uint32* position = positions_.Find(uint32{item.id});
+    if (position == nullptr) {
+        return;
+    }
+
+    Stream& stream = *streams_[*position];
+    for (usize at = 0; at < stream.reliable.Size(); ++at) {
+        Call& call = stream.reliable[at];
+        const NetPacketItem mine = ItemOf(stream.object, call.sequence, stream.epoch);
+        if (mine.first != item.first || mine.second != item.second) {
             continue;
         }
 
-        Stream& stream = *streams_[*position];
-        for (usize at = 0; at < stream.reliable.Size(); ++at) {
-            Call& call = stream.reliable[at];
-            const NetPacketItem mine = ItemOf(stream.object, call.sequence, stream.epoch);
-            if (mine.first != item.first || mine.second != item.second) {
-                continue;
+        call.inFlight = false;
+        if (delivered) {
+            if (call.live && stats != nullptr) {
+                stats->Add(StatRpcConfirmed);
             }
 
-            call.inFlight = false;
-            if (fate.delivered) {
-                if (call.live && stats != nullptr) {
-                    stats->Add(StatRpcConfirmed);
-                }
-
-                stream.bytes -= call.bits.Size();
-                pendingBytes_ -= call.bits.Size();
-                (void)stream.reliable.TryRemoveAt(at);
-            }
-
-            break;
+            ReleaseBytes(stream, call);
+            (void)stream.reliable.TryRemoveAt(at);
         }
+
+        return;
     }
 }
 
@@ -593,6 +711,7 @@ void NetClientRpcs::Close(NetRpcDrop why, NetStatBlock* stats) noexcept {
 
     streams_.Clear();
     positions_.Clear();
+    messages_.Clear();
 }
 
 usize NetClientRpcs::PendingCalls() const noexcept {

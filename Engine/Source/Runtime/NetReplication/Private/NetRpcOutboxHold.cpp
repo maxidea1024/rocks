@@ -49,22 +49,34 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
     const bool reliable = schema.Net().reliable;
     // 보낼 수 없는 크기는 부른 자리에서 가린다. 기다리는 객체는 가장 긴 번호로 잰다.
-    uint8 encoded[NetGuaranteedContentBytes];
-    NetBitWriter writer{Span<uint8>(encoded)};
+    const auto buffer = TryTakeRpcBuffer(scratch_, settings_, reliable);
+    if (!buffer) {
+        if (target.ready && reliable) {
+            FailReceivers(target, schema);
+        }
+
+        return {.drop = NetRpcDrop::NoMemory};
+    }
+
+    NetBitWriter writer{buffer.Value()};
     references_->Begin(stats_, literals);
     references_->SetMeasuring(true);
     values.Write(writer, {.references = references_.Get()});
     references_->SetMeasuring(false);
-    if (writer.HasOverflowed() || writer.BitPosition() > NetStateRpcMaxArgumentBits) {
+    const auto bits = static_cast<uint32>(writer.BitPosition());
+    if (writer.HasOverflowed() ||
+        !CanSendRpc(bits, NetStateRpcMaxArgumentBits, settings_, reliable)) {
         return {.drop = NetRpcDrop::TooLarge};
     }
 
+    const bool large = bits > NetStateRpcMaxArgumentBits;
+    const usize most = large ? MaxHeldLargeBytes : MaxHeldBytes;
     const usize bytes = writer.View().Size();
     const NetRpcHold::Line* line = hold_->Find(target.root);
     const usize calls = line != nullptr ? line->calls.Size() : 0;
-    const usize held = line != nullptr ? line->bytes : 0;
+    const usize held = line == nullptr ? 0 : large ? line->largeBytes : line->bytes;
     // 받을 연결이 정해진 객체의 줄은 아래에서 풀므로 더 쌓이지 않는다.
-    if (!target.rooted && (calls >= MaxHeldCalls || held + bytes > MaxHeldBytes)) {
+    if (!target.rooted && (calls >= MaxHeldCalls || held + bytes > most)) {
         return {.drop = NetRpcDrop::TooEarly};
     }
 
@@ -88,6 +100,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
         call.number = rpc;
         call.calledNs = nowNs;
         call.bytes = bytes;
+        call.large = large;
     }
 
     if (!made || !hold_->TryAdd(target.root, Move(made.Value()))) {
@@ -98,9 +111,11 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
         return {.drop = NetRpcDrop::NoMemory};
     }
 
-    const bool halfStream = calls + 1 >= MaxStreamCalls / 2 || held + bytes >= MaxStreamBytes / 2;
-    if (target.rooted &&
-        (halfStream || calls + 1 >= MaxHeldCalls / 2 || held + bytes >= MaxHeldBytes / 2)) {
+    const bool halfStream =
+        calls + 1 >= MaxStreamCalls / 2 || (!large && held + bytes >= MaxStreamBytes / 2);
+    // 큰 것 하나만으로는 풀지 않는다.
+    const bool halfBytes = held + bytes >= most / 2 && (!large || held != 0);
+    if (target.rooted && (halfStream || calls + 1 >= MaxHeldCalls / 2 || halfBytes)) {
         DeliverHeld(target.root, nowNs, halfStream ? Release::All : Release::Arguments);
         hold_->Trim();
     }

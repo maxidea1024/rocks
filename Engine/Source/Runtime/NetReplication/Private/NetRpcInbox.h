@@ -47,6 +47,10 @@ public:
     // 다시 받는다. 그 밖의 것은 상대의 잘못이다.
     Result<void> Read(NetBitReader& reader, uint32 index, const NetClientReplication::Slot* slot,
                       uint64 serverTick) noexcept;
+    // 메시지로 온 것 하나를 읽고 받는다(8.17절). reader는 인자의 처음이다. slot이 null이면 이쪽에
+    // 없는 객체다. 오류는 Read와 같다.
+    Result<void> ReadLarge(NetBitReader& reader, const NetRpcItem& item,
+                           const NetClientReplication::Slot* slot, uint64 serverTick) noexcept;
     // 방금 읽은 것을 받는다. 레코드가 틀렸으면 부르지 않는다.
     void Accept(uint32 index) noexcept;
 

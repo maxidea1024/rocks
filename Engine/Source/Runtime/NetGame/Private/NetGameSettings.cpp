@@ -136,6 +136,13 @@ constinit CVar<int32> RpcMaxPendingBytesVar =
               "needs more is closed.")
         .Range(1024, 64 * 1024 * 1024)
         .Clamp();
+constinit CVar<int32> RpcMaxLargeBytesVar =
+    cvar::Var("net.rpc.max_large_bytes", static_cast<int32>(Defaults.rpc.maxLargeBytes))
+        .Help("Bytes of arguments that one reliable RPC call may have. A call that does not fit in "
+              "a packet is sent as a message of its own. It may also use no more than half of "
+              "net.rpc.max_pending_bytes. 0 sends only the calls that fit in a packet.")
+        .Range(0, static_cast<int32>(NetRpcMaxLargeBytes))
+        .Clamp();
 constinit CVar<int32> RpcUnreliableLifeVar =
     cvar::Var("net.rpc.unreliable_life_ms", static_cast<int32>(Defaults.rpc.unreliableLifeMs))
         .Help("Milliseconds that an unreliable RPC call waits for room in a packet before it is "
@@ -188,9 +195,9 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
         MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar,
         ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (registered) {
-        registered =
-            context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
-                             RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcUnreliableLifeVar);
+        registered = context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
+                                      RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcMaxLargeBytesVar,
+                                      RpcUnreliableLifeVar);
     }
 
     if (!registered) {
@@ -271,6 +278,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.rpc.maxBytesPerSecond = RpcMaxBytesVar.Get();
     settings.rpc.floodFactor = RpcFloodFactorVar.Get();
     settings.rpc.maxPendingBytes = static_cast<uint32>(RpcMaxPendingBytesVar.Get());
+    settings.rpc.maxLargeBytes = static_cast<uint32>(RpcMaxLargeBytesVar.Get());
     settings.rpc.unreliableLifeMs = static_cast<uint32>(RpcUnreliableLifeVar.Get());
     return settings;
 }

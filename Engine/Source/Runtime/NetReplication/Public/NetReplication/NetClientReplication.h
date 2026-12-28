@@ -119,9 +119,9 @@ public:
                                                     const NetValueContext& context) noexcept;
 
     // NetLargeRecordMessageKind와 레벨의 메시지(NetLevelBlockMessageKind,
-    // NetLevelClosedMessageKind, NetLevelReloadMessageKind) 하나를 읽고 객체에 쓴다. message는
-    // 종류까지다. 오류와 다른 월드의 처리는 ReadState와 같다. OutOfMemory면 같은 메시지를 다음에
-    // 다시 넣는다.
+    // NetLevelClosedMessageKind, NetLevelReloadMessageKind, NetRpcMessageKind) 하나를 읽고 객체에
+    // 쓴다. message는 종류까지다. 오류와 다른 월드의 처리는 ReadState와 같다. OutOfMemory면 같은
+    // 메시지를 다음에 다시 넣는다.
     ROCKS_NETREPLICATION_API Result<void> ReadMessage(Span<const uint8> message,
                                                       const NetValueContext& context) noexcept;
 
@@ -669,6 +669,7 @@ private:
     Result<bool> OpenState(NetBitReader& reader, uint32 oldest,
                            const NetValueContext& context) noexcept;
     Result<void> ReadRecords(NetBitReader& reader, const NetValueContext& context) noexcept;
+    Result<void> ReadRpc(NetBitReader& reader, const NetValueContext& context) noexcept;
     Result<void> ReadLargeRecord(NetBitReader& reader, const NetValueContext& context) noexcept;
     Result<void> ReadObject(NetBitReader& reader, uint32 index, bool create,
                             const NetValueContext& context) noexcept;

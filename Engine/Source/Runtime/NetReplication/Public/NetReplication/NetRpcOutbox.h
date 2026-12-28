@@ -18,6 +18,7 @@ struct FunctionNetMeta;
 namespace rocks::net {
 
 class NetBitWriter;
+class NetMessageSender;
 class NetRpcArguments;
 class NetRpcHold;
 class NetPacketWriter;
@@ -79,8 +80,8 @@ enum class NetRpcOutboxFailure : uint8 {
 //   if (rpcs.FailureOf(connection) != NetRpcOutboxFailure::None) { /* 연결을 닫는다 */ }
 class NetRpcOutbox {
 public:
-    // 연결 하나의 객체 하나에서 확정되지 않은 신뢰 RPC의 상한이다. 연결 전체는
-    // NetRpcSettings::maxPendingBytes다.
+    // 연결 하나의 객체 하나에서 확정되지 않은 신뢰 RPC의 상한이다. 큰 인자(8.17절)는 수에만 든다.
+    // 연결 전체는 큰 인자까지 NetRpcSettings::maxPendingBytes다.
     static constexpr usize MaxStreamCalls = 256;
     static constexpr usize MaxStreamBytes = 64 * 1024;
     // 연결 하나의 객체 하나에서 기다리는 비신뢰 RPC의 상한이다. 넘으면 오래된 것부터 버린다.
@@ -90,6 +91,8 @@ public:
     // 등록되지 않은 인자를 null로 보낸다.
     static constexpr usize MaxHeldCalls = 32;
     static constexpr usize MaxHeldBytes = 16 * 1024;
+    // 큰 인자의 크기는 따로 센다.
+    static constexpr usize MaxHeldLargeBytes = 64 * 1024;
     // 인자나, 등록된 객체에 더하는 부분이 등록되기를 이보다 오래 기다리지 않는다. 부분의 것은
     // 버린다(too_early). 그 뒤에 선 같은 객체의 것이 영영 막히지 않게 한다. 뒤에 선 것이 흐름의
     // 상한의 절반이 되어도 그렇다.
@@ -129,6 +132,12 @@ public:
     // 쥔 호출 가운데 이제 갈 수 있는 것을 보내고, 낡은 비신뢰 RPC와 없어진 부분에서 부른 것을
     // 버린다. 복제의 BeginPass 바로 뒤에 부른다. nowNs는 줄지 않는다.
     ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs) noexcept;
+
+    // 패킷에 들어가지 않는 신뢰 RPC를 차례가 되었으면 메시지로 보낸다(8.17절). BeginPass 뒤, 송신
+    // 단계마다 연결마다 한 번 부른다. 자리가 없으면 다음 단계에 남은 객체부터 한다. 도착은
+    // NetServerReplication::OnMessageDelivered로 듣는다.
+    ROCKS_NETREPLICATION_API void SendMessages(uint32 connection,
+                                               NetMessageSender& sender) noexcept;
 
     // object에 쥔 것을 이 까닭으로 끝낸다. 레벨과 함께 없어지는 객체에 쓴다. 이미 흐름에 넣은 것은
     // 그대로다.
@@ -226,6 +235,8 @@ private:
     // 실은 것이 패킷에 남았다.
     void CommitWritten(uint32 connection) noexcept;
     void OnItem(uint32 connection, const NetPacketItem& item, bool delivered) noexcept;
+    // SendMessages가 보낸 것이면 참이다.
+    bool OnMessageDelivered(uint32 connection, uint32 sequence) noexcept;
 
     // 레코드에 싣는 항목의 머리다.
     static NetRpcItem ItemFor(const Entry& entry, bool reliable) noexcept;
@@ -272,6 +283,12 @@ private:
     // 비우고 센다.
     void Empty(Peer& peer, Stream& stream, NetRpcDrop why) noexcept;
     void ReleaseBytes(Peer& peer, Stream& stream, const Entry& entry) noexcept;
+    // 상대가 본 적이 없는 끝의 빈 순번을 되돌린다.
+    void TrimTail(Stream& stream) noexcept;
+    // 흐름의 맨 앞이 큰 인자이고 지금 보낼 수 있는지다.
+    bool IsHeadDue(const Peer& peer, const Stream& stream) const noexcept;
+    // 거짓이면 자리나 메모리가 없다.
+    bool SendHead(Peer& peer, Stream& stream, NetMessageSender& sender) noexcept;
     // 레코드에 "실을 것이 있음"을 적는다.
     void MarkReady(const Peer& peer, const Stream& stream) noexcept;
     void CountDrop(NetRpcDrop why, uint64 count = 1) const noexcept;
@@ -287,6 +304,8 @@ private:
     UniquePtr<NetRpcHold> hold_;
     Array<UniquePtr<Peer>> peers_; // 연결 번호 - 1의 자리
     Array<Written> written_;
+    Array<uint8> scratch_; // 인자를 쓰는 자리다
+    Array<uint8> message_;
     uint64 nowNs_ = 0; // 마지막으로 받은 시각이다
     // 묶음에 다 들어가지 않은 것을 다시 알릴 시각과, 그사이 알리지 않은 수다.
     uint64 nextCutWarningNs_ = 0;

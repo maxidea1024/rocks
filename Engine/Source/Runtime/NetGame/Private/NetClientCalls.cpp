@@ -46,6 +46,14 @@ bool NetClientCalls::WriteFrames(NetPacketWriter& packet) noexcept {
     return rpcs_.WriteFrames(packet, &Stats());
 }
 
+void NetClientCalls::SendMessages(NetMessageSender& sender) noexcept {
+    rpcs_.SendMessages(sender, &Stats());
+}
+
+void NetClientCalls::OnMessageDelivered(uint32 sequence) noexcept {
+    rpcs_.OnMessageDelivered(sequence, &Stats());
+}
+
 void NetClientCalls::OnPacketFate(const NetPacketFate& fate) noexcept {
     rpcs_.OnPacketFate(fate, &Stats());
 }

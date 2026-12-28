@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
+#include <NetTransport/NetSendLedger.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 
@@ -17,6 +18,7 @@ class StringBuilderBase;
 namespace rocks::net {
 
 class NetClientReplication;
+class NetMessageSender;
 class NetPacketWriter;
 class NetPlacedDirectory;
 class NetRpcRates;
@@ -51,13 +53,16 @@ struct NetClientRpcsDesc {
 //   rpcs.SetStarted();
 //   // 송신 단계마다 한 번, 그 뒤 NetConnectionClient::WriteFrames마다
 //   rpcs.BeginPass(nowNs, &stats);
+//   rpcs.SendMessages(sender, &stats);
 //   return rpcs.WriteFrames(packet, &stats);
 //   // 연결의 결말마다
 //   rpcs.OnPacketFate(fate, &stats);
+//   rpcs.OnMessageDelivered(sequence, &stats);
 class NetClientRpcs {
 public:
     // 객체 하나의 확정되지 않은 신뢰 RPC의 상한이다. 넘으면 연결을 닫는다. 한꺼번에 가는 것은
-    // 그중 앞의 32개다. 회선이 몇 초 멈춰도 계속 부르는 게임이 닫히지 않을 만큼 둔다.
+    // 그중 앞의 32개다. 회선이 몇 초 멈춰도 계속 부르는 게임이 닫히지 않을 만큼 둔다. 큰 인자
+    // (8.17절)는 수에만 든다.
     static constexpr usize MaxStreamCalls = 256;
     static constexpr usize MaxStreamBytes = 64 * 1024;
     // 객체 하나에서 기다리는 비신뢰 RPC의 상한이다. 넘으면 가장 오래된 것을 버린다.
@@ -90,12 +95,19 @@ public:
     // 송신 단계를 시작한다. 이제 보낼 수 없는 것을 버리고 오래 기다린 비신뢰 RPC를 버린다.
     ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs, NetStatBlock* stats) noexcept;
 
+    // frame에 들어가지 않는 신뢰 RPC를 차례가 되었으면 메시지로 보낸다(8.17절). BeginPass 뒤에 한
+    // 번 부른다. 자리가 없으면 다음 단계에 남은 객체부터 한다.
+    ROCKS_NETREPLICATION_API void SendMessages(NetMessageSender& sender,
+                                               NetStatBlock* stats) noexcept;
+
     // Rpc frame 하나를 쓴다. 더 쓸 것이 남았으면 참이다.
     ROCKS_NETREPLICATION_API bool WriteFrames(NetPacketWriter& packet,
                                               NetStatBlock* stats) noexcept;
 
     ROCKS_NETREPLICATION_API void OnPacketFate(const NetPacketFate& fate,
                                                NetStatBlock* stats) noexcept;
+    // 상대가 메시지를 처리했다. SendMessages가 보낸 것이 아니면 아무 일도 하지 않는다.
+    ROCKS_NETREPLICATION_API void OnMessageDelivered(uint32 sequence, NetStatBlock* stats) noexcept;
 
     // 남은 것을 모두 버리고 더 받지 않는다. why는 Disconnected나 WorldEnded다.
     ROCKS_NETREPLICATION_API void Close(NetRpcDrop why, NetStatBlock* stats) noexcept;
@@ -121,6 +133,12 @@ private:
     struct Stream;
     struct Target;
 
+    // 도착을 기다리는 메시지 하나다.
+    struct Message {
+        uint32 sequence = 0;
+        NetPacketItem item{};
+    };
+
     // 여는 중인 frame에 넣은 것 하나다.
     struct Written {
         Stream* stream = nullptr;
@@ -140,6 +158,14 @@ private:
     void RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* stats) noexcept;
     void DropCalls(Stream& stream, NetRpcDrop why, NetStatBlock* stats) noexcept;
     void RemoveStream(usize position) noexcept;
+    // 신뢰 RPC의 크기를 상한에서 뺀다.
+    void ReleaseBytes(Stream& stream, const Call& call) noexcept;
+    // 빈 순번으로 바꾼다.
+    void Empty(Stream& stream, Call& call) noexcept;
+    // 거짓이면 자리나 메모리가 없다.
+    bool SendHead(Stream& stream, NetMessageSender& sender, NetStatBlock* stats) noexcept;
+    // item으로 보낸 것의 결말이다.
+    void Settle(const NetPacketItem& item, bool delivered, NetStatBlock* stats) noexcept;
     // 자리가 모자라면 아무것도 남기지 않고 거짓이다.
     bool TryWrite(NetPacketWriter& packet, const Stream& stream, const Call& call,
                   bool reliable) const noexcept;
@@ -156,9 +182,12 @@ private:
     Array<UniquePtr<Stream>> streams_;
     HashMap<uint32, uint32> positions_; // 객체의 자리 → streams_의 자리
     Array<Written> written_;
+    Array<Message> messages_; // 도착을 기다리는 것이다
+    Array<uint8> scratch_;    // 인자나 메시지를 쓰는 자리다
     uint64 firstPacket_;
     usize pendingBytes_ = 0;
     uint32 cursor_ = 0;
+    usize nextMessage_ = 0; // SendMessages가 먼저 볼 streams_의 자리다
     uint8 worldEpoch_;
     bool started_ = false;
     bool closed_ = false;

@@ -195,7 +195,8 @@ TEST(NetRpcSpace_CallsDoNotBlockALargeRecord) {
 TEST(NetRpcSpace_SumsLeaveRoomForTheLargestCall) {
     ReplicationTypes types;
     RpcEventBed bed(
-        types, {.server = {.maxObjects = 1'048'576, .recordGuards = true, .checksumInterval = 1},
+        types, {.settings = {.maxLargeBytes = 0},
+                .server = {.maxObjects = 1'048'576, .recordGuards = true, .checksumInterval = 1},
                 .client = {.recordGuards = true, .checksum = true}});
     const auto object = bed.Add({.sync = false});
     constexpr usize Added = 40;

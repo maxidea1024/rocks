@@ -211,4 +211,130 @@ TEST(NetGameRpcDestroy_GroupsLastUntilTheLastCalls) {
     CHECK((host.RemoveGroup(red.Value()) && games.IsBalanced()));
 }
 
+// OnDestroy 안에서 다른 Actor를 없애거나, 자기의 복제를 끄고 켜거나, 자기 레벨을 내린다. 무엇을
+// 해도 부른 것이 빠짐없이 끝나고 클라이언트에 남는 객체가 없다.
+TEST(NetGameRpcDestroy_EndingActorsMayChangeOthers) {
+    enum class Act : uint32 {
+        DestroyOther,
+        StopSelf,
+        RestartSelf,
+        DestroyLevel,
+        Count
+    };
+    for (uint32 act = 0; act < static_cast<uint32>(Act::Count); ++act) {
+        for (const bool pending : {true, false}) {
+            GameLogCounter logs(NetAllocator());
+            BodyLog bodies;
+            Games games;
+            games.Join();
+            rules = &games.server.state;
+            World& world = *games.server.Current();
+            ObjectHandle level;
+            if (static_cast<Act>(act) == Act::DestroyLevel) {
+                auto made = world.CreateLevel("Annex");
+                REQUIRE(made);
+                level = made.Value();
+            }
+
+            const auto spawn = [&]() noexcept -> ObjectHandle {
+                rules = &games.server.state;
+                SpawnParams params;
+                params.level = level;
+                auto actor = world.SpawnActor<RpcActor>(params);
+                CHECK(actor);
+                if (!actor) {
+                    return {};
+                }
+
+                CHECK(world.With<Actor>(actor.Value(), [](Actor& value) noexcept {
+                    return value.SetReplicated(true);
+                }));
+                return actor.Value();
+            };
+            const ObjectHandle actor = spawn();
+            const ObjectHandle other = spawn();
+            REQUIRE(games.RunUntil([&]() noexcept {
+                return !games.Remote(actor).IsNull() && !games.Remote(other).IsNull();
+            }));
+            games.Run(5);
+            const ObjectHandle here = games.Remote(actor);
+            const ObjectHandle otherHere = games.Remote(other);
+
+            struct State {
+                Act act;
+                ObjectHandle actor;
+                ObjectHandle other;
+                ObjectHandle level;
+                uint32 calls = 0;
+            } state{.act = static_cast<Act>(act), .actor = actor, .other = other, .level = level};
+            world_fixture::SetRpcMomentHook(
+                [](RpcActor* self, RpcComponent*, RpcMoment moment, void* user) noexcept {
+                    auto& now = *static_cast<State*>(user);
+                    if (self == nullptr || moment != RpcMoment::Destroy ||
+                        !self->GetWorld().HasAuthority()) {
+                        return;
+                    }
+
+                    World& there = self->GetWorld();
+                    ++now.calls;
+                    self->SendShout(1);
+                    if (self->Handle() == now.actor) {
+                        switch (now.act) {
+                        case Act::DestroyOther:
+                            CHECK(there.DestroyActor(now.other));
+                            break;
+                        case Act::StopSelf:
+                            (void)self->SetReplicated(false);
+                            break;
+                        case Act::RestartSelf:
+                            (void)self->SetReplicated(false);
+                            (void)self->SetReplicated(true);
+                            break;
+                        case Act::DestroyLevel:
+                            (void)there.DestroyLevel(now.level);
+                            break;
+                        case Act::Count:
+                            break;
+                        }
+                    }
+
+                    self->SendShout(2);
+                },
+                &state);
+            if (pending) {
+                for (const ObjectHandle one : {actor, other}) {
+                    games.Tell(one, [](RpcActor& value) noexcept { value.SendShout(0); });
+                }
+            }
+
+            rules = &games.server.state;
+            CHECK(world.DestroyActor(actor));
+            games.Run(20);
+            const NetRpcOutbox& rpcs = games.server.Host().ServerReplication()->Rpcs();
+            CHECK((games.IsBalanced() && rpcs.PendingCalls(LinkAt(games.server, 0)) == 0 &&
+                   rpcs.HeldCalls() == 0));
+            CHECK(!games.client.Current()->HasActor(here));
+            CHECK(games.server.Host().ServerReplication()->Find(actor).IsNull());
+            const bool both = state.act == Act::DestroyOther || !world.HasActor(other);
+            CHECK(state.calls == (both ? 2 : 1));
+            CHECK(games.client.Current()->HasActor(otherHere) == !both);
+            if (state.act == Act::DestroyOther) {
+                CHECK(bodies.count == (pending ? 6 : 4));
+            }
+
+            // 남은 것은 여전히 듣는다.
+            if (!both) {
+                const uint32 before = bodies.count;
+                games.Tell(other, [](RpcActor& value) noexcept { value.SendShout(5); });
+                games.Run(5);
+                CHECK(bodies.count == before + 1);
+            }
+
+            world_fixture::SetRpcMomentHook(nullptr, nullptr);
+            CHECK((logs.errors == 0 && logs.replicationErrors == 0));
+            CHECK(games.client.Host().State() == NetHostState::Started);
+        }
+    }
+}
+
 } // namespace rocks::net::test::net_game_rpc_destroy_tests_file

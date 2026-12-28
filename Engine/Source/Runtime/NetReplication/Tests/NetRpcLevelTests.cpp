@@ -1,9 +1,11 @@
 #include "NetLevelTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NetBase/NetMemory.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetRpcStats.h>
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 받은 RPC가 시작 처리를 기다리는 동안 레벨이 없어지거나 번호가 다시 쓰이는 때다
 // (Docs/Design/GameNetworking 8.15절의 "받는 쪽이 미룬 객체를 두는 법").
@@ -194,6 +196,48 @@ TEST(NetRpcLevel_BlocksReuseTheNumber) {
         CHECK(level.heard == (destroys ? 0 : 1));
         CHECK(level.Drops(NetRpcDrop::NotStarted) == (destroys ? 1 : 0));
     }
+}
+
+// 서버가 구성원의 복제를 껐다 켜서 같은 객체가 새 번호를 받는다. 앞 번호로 온 것이 메모리가 없어
+// 돌지 못하면 새 번호로 온 것도 기다린다.
+TEST(NetRpcLevel_RestartedMembersKeepTheOrder) {
+    ReplicationTypes types;
+    rocks::test::NFailAllocator failing(types.allocator);
+    ScopedNetAllocatorOverride scope(failing);
+    uint32 postponed = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 60; ++attempt) {
+        WaitingLevel level(types);
+        level.End(false);
+        const NetObjectId next = level.rig.AddLate(*level.rig.FindOpen(1), Speaker);
+        level.rig.Exchange();
+        CHECK(next != level.id);
+        NetClientReplication& client = level.rig.client.replication;
+        REQUIRE(client.Find(next) == level.rig.Placed(level.serial, Speaker));
+        CHECK(level.rig.server.replication.AddSubobject(next, level.part.Handle(),
+                                                        level.rig.server.context));
+        level.rig.Exchange();
+        RpcEvents* again = level.rig.client.Get<RpcEvents>(next, client.PartCount(next) - 1);
+        REQUIRE(again != nullptr);
+        again->hook = level.mine->hook;
+        again->hookUser = &level;
+        level.Tell(2);
+        level.rig.Exchange(1);
+        REQUIRE((client.WaitingRpcCount() == 2 && level.heard == 0));
+
+        level.rig.client.host.playing = true;
+        failing.FailOnAttempt(attempt);
+        client.RunRpcs(level.rig.client.context);
+        finished = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        // 앞의 것이 남았으면 뒤의 것도 남는다.
+        CHECK((client.WaitingRpcCount() + level.heard == 2 && level.last == int32(level.heard)));
+        postponed += level.heard == 0 ? 1 : 0;
+        client.RunRpcs(level.rig.client.context);
+        CHECK((level.heard == 2 && level.last == 2 && client.WaitingRpcCount() == 0));
+    }
+
+    CHECK((finished && postponed >= 1));
 }
 
 } // namespace rocks::net::test::net_rpc_level_tests_file

@@ -231,8 +231,8 @@ TEST(NetRpcDestroy_OnlyOneRecordCarriesThem) {
             (recorder.Is(0, static_cast<int32>(NetRpcWindow)) && bed.Client().host.destroyed == 1));
     }
 
-    // 크기의 상한이다. 가장 큰 것 하나는 언제나 간다.
-    RpcEventBed bed(types);
+    // 크기의 상한이다. 레코드에 들어가는 가장 큰 것 하나는 언제나 간다.
+    RpcEventBed bed(types, {.settings = {.maxLargeBytes = 0}});
     const auto object = bed.Add();
     Recorder recorder(types);
     recorder.Listen(bed.On(object));

@@ -42,8 +42,11 @@ public:
     }
 
     void BeginPass(const NetRpcSettings& settings) noexcept;
+    // BeginPass 뒤에 한 번이다.
+    void SendMessages(NetMessageSender& sender) noexcept;
     bool WriteFrames(NetPacketWriter& packet) noexcept;
     void OnPacketFate(const NetPacketFate& fate) noexcept;
+    void OnMessageDelivered(uint32 sequence) noexcept;
 
     // 접속이 닫히기 시작했다. 쌓인 것을 버리고 더 받지 않는다.
     void Close() noexcept;

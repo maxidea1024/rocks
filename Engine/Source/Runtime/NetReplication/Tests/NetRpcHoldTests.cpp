@@ -99,7 +99,7 @@ TEST(NetRpcHold_ArgumentsAreTheOnesOfTheCall) {
 // 등록되지 않을 객체와, 기다리다 그렇게 된 객체다. 보낼 수 없는 것은 부른 자리에서 안다.
 TEST(NetRpcHold_ObjectsThatNeverRegisterLoseTheirCalls) {
     ReplicationTypes types;
-    RpcEventBed bed(types);
+    RpcEventBed bed(types, {.settings = {.maxLargeBytes = 0}});
     RpcEventBed::Object stranger{.root = bed.server.Make<RpcEvents>()};
     bed.Server(stranger).SendTell(1);
     CHECK((bed.last.drop == NetRpcDrop::NotRegistered && !bed.last.held));
@@ -352,7 +352,7 @@ TEST(NetRpcHold_UnreliableCallsLeaveRoom) {
 // 버리면 약속을 어긴다.
 TEST(NetRpcHold_SizesAreMeasuredAtTheirLongest) {
     ReplicationTypes types;
-    RpcEventBed bed(types);
+    RpcEventBed bed(types, {.settings = {.maxLargeBytes = 0}});
     const auto object = bed.Add();
     auto other = MakePending(bed);
     const auto gather = [&](usize count, ObjectHandle target) noexcept {

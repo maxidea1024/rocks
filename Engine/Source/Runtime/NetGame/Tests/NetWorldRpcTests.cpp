@@ -36,6 +36,23 @@ struct RpcLevelLink : LevelLink {
     }
 
     NetRpcDrop Shout(int32 amount) noexcept {
+        const void* const arguments[] = {&amount};
+        return Submit("RpcActor::Shout", arguments);
+    }
+
+    // 패킷에 들어가지 않는 것이다.
+    NetRpcDrop Spread(int32 amount) noexcept {
+        Array<uint8> bytes(server.allocator);
+        CHECK(bytes.TryResize(12'000));
+        for (usize at = 0; at < bytes.Size(); ++at) {
+            bytes[at] = RpcActor::ByteOf(amount, at);
+        }
+
+        const void* const arguments[] = {&amount, &bytes};
+        return Submit("RpcActor::Spread", arguments);
+    }
+
+    NetRpcDrop Submit(StringView rpc, Span<const void* const> arguments) noexcept {
         const NetServerReplication& replication = server.Server();
         const NetObjectPart* part =
             replication.PartOf({.object = replication.Find(SpeakerThere())});
@@ -43,7 +60,7 @@ struct RpcLevelLink : LevelLink {
                                                   ? replication.Table().At(part->schema)->Rpcs()
                                                   : Span<const NetRpcSchema>();
         uint32 number = 0;
-        while (number < rpcs.Size() && rpcs[number].FullName() != "RpcActor::Shout") {
+        while (number < rpcs.Size() && rpcs[number].FullName() != rpc) {
             ++number;
         }
 
@@ -52,7 +69,6 @@ struct RpcLevelLink : LevelLink {
             return NetRpcDrop::NotRegistered;
         }
 
-        const void* const arguments[] = {&amount};
         return server.Server().Rpcs().Submit(SpeakerThere(), number, arguments, 0).drop;
     }
 
@@ -85,6 +101,27 @@ TEST(NetWorldRpc_UntouchedActorsHear) {
     link.Settle();
     CHECK((link.Heard() == 2 && link.server.Server().IsSettled(link.connection)));
     CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 0);
+    CHECK(IsQuiet(link.logs));
+}
+
+// 처음 부른 것이 크다. 번호와 회차가 먼저 가고 메시지는 그 뒤에 간다.
+TEST(NetWorldRpc_TheFirstCallMayBeLarge) {
+    RpcLevelLink link;
+    link.OpenBoth();
+    link.Settle();
+    CHECK((link.Touch() == NetTouch::None && !link.SpeakerHere().IsNull()));
+    CHECK((link.Spread(3) == NetRpcDrop::None && link.Shout(4) == NetRpcDrop::None));
+    CHECK(link.Touch() == NetTouch::Rpc);
+    for (uint32 pass = 0;
+         pass < 10 && link.server.Server().Rpcs().PendingCalls(link.connection) != 0; ++pass) {
+        link.Settle();
+    }
+
+    CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 0);
+    CHECK(link.Client().With<RpcActor>(link.SpeakerHere(), [](RpcActor& value) noexcept {
+        CHECK((value.spreads == 1 && value.shouts == 1 && value.wrongBytes == 0));
+        CHECK(value.lastAmount == 4);
+    }));
     CHECK(IsQuiet(link.logs));
 }
 

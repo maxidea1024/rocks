@@ -2,6 +2,7 @@
 
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
+#include <Base/InitializerList.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetBase/NetBitReader.h>
@@ -384,6 +385,26 @@ TEST(NetRpcSchema_SaysWhichParameterCannotBeSent) {
         CHECK(!made && made.Error() == ErrorCode::Unsupported);
         CHECK((failure.field == StringView("PlayHit") && failure.member == StringView("points")));
         CHECK(StringView(failure.reason).Contains("NetArray"));
+    }
+
+    // 인자의 컨테이너는 필드의 것보다 크게 잡을 수 있다. 64 KiB까지다.
+    for (const uint32 count : {10'000U, 17'000U}) {
+        ModelParts parts;
+        const usize hit = parts.Find("PlayHit");
+        parts.parameterNets[hit][2].maxCount = count;
+        Scene scene;
+        REQUIRE(GeneratedType<ReplicatedHit>::Register(scene.types));
+        scene.Register(parts);
+        NetSchemaFailure failure;
+        auto made = NetTypeSchema::TryMake(scene.Acquire<RpcModel>(), &failure);
+        if (count == 10'000) {
+            CHECK(made);
+            continue;
+        }
+
+        CHECK((!made && made.Error() == ErrorCode::CapacityExceeded));
+        CHECK((failure.field == StringView("PlayHit") && failure.member == StringView("points")));
+        CHECK(StringView(failure.reason).Contains("524288"));
     }
 }
 

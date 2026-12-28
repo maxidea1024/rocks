@@ -13,6 +13,7 @@
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcStats.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 
@@ -500,6 +501,16 @@ Result<void> NetClientReplication::ReadMessage(Span<const uint8> message,
         return CloseRead(levels_.Read(kind, reader, context), context);
     }
 
+    if (kind == NetRpcMessageKind) {
+        if (auto ready = TryPrepare(); !ready) {
+            return CloseRead(Move(ready), given);
+        }
+
+        rpcs_->SetStats(given.stats);
+        const NetValueContext context = WithReferences(given);
+        return CloseRead(ReadRpc(reader, context), context);
+    }
+
     if (kind != NetLargeRecordMessageKind) {
         return CloseRead(Corrupt(reader), given);
     }
@@ -513,6 +524,35 @@ Result<void> NetClientReplication::ReadMessage(Span<const uint8> message,
     const NetValueContext context = WithReferences(given);
     return opened.Value() ? CloseRead(ReadLargeRecord(reader, context), context)
                           : Result<void>::Success();
+}
+
+Result<void> NetClientReplication::ReadRpc(NetBitReader& reader,
+                                           const NetValueContext& context) noexcept {
+    const NetRpcHeader header = ReadRpcHeader(reader);
+    if (reader.HasFailed()) {
+        return Corrupt(reader);
+    }
+
+    if (header.worldEpoch != (worldEpoch_ & NetWorldEpochMask)) {
+        Count(context, StatRpcEpochSkipped);
+        return Result<void>::Success();
+    }
+
+    // 서버는 객체를 확인받은 뒤에만 보낸다. 그러므로 폭을 이미 안다.
+    if (header.indexBits != indexBits_) {
+        return Corrupt(reader);
+    }
+
+    uint32 serverTick = 0;
+    const NetRpcItem item = ReadRpcMessage(reader, indexBits_, maxObjects_, &serverTick);
+    if (reader.HasFailed()) {
+        return Corrupt(reader);
+    }
+
+    const Slot* slot = FindSlot(item.object.Index());
+    const bool mine =
+        slot != nullptr && slot->generation == item.object.Generation() && !slot->detaching;
+    return rpcs_->ReadLarge(reader, item, mine ? slot : nullptr, serverTick);
 }
 
 Result<void> NetClientReplication::CloseRead(Result<void> read,

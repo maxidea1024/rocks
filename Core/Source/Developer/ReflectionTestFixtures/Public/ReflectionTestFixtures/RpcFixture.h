@@ -163,6 +163,24 @@ public:
     }
     ROCKS_RPC_SENDER(SendGather, RpcCommands::Gather)
 
+    // 메시지로만 갈 수 있는 크기까지 받는다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Pour(WeakObjectRef<Object> other,
+              ROCKS_PARAMETER(NetMaxCount = 60000) const Array<uint8>& bytes) noexcept {
+        target = other.Handle();
+        blob.Clear();
+        failed = !blob.TryAppend(bytes.View());
+        Ran(static_cast<int32>(bytes.Size()));
+    }
+    ROCKS_RPC_SENDER(SendPour, RpcCommands::Pour)
+
+    // 비신뢰는 패킷보다 크면 가지 못한다.
+    ROCKS_FUNCTION(Rpc = "Server", Unreliable, NetRateLimit = 10000)
+    void Spray(ROCKS_PARAMETER(NetMaxCount = 2000) const Array<uint8>& bytes) noexcept {
+        Ran(static_cast<int32>(bytes.Size()));
+    }
+    ROCKS_RPC_SENDER(SendSpray, RpcCommands::Spray)
+
     ROCKS_PROPERTY(Replicated) int32 score = 0;
 
     // 본문이 받은 값이다. 온 순서다.
@@ -261,6 +279,24 @@ public:
         Ran(static_cast<int32>(objects.Size()));
     }
     ROCKS_RPC_SENDER(SendGather, RpcEvents::Gather)
+
+    // 메시지로만 갈 수 있는 크기까지 받는다.
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Pour(WeakObjectRef<Object> other,
+              ROCKS_PARAMETER(NetMaxCount = 60000) const Array<uint8>& bytes) noexcept {
+        target = other.Handle();
+        blob.Clear();
+        failed = !blob.TryAppend(bytes.View());
+        Ran(static_cast<int32>(bytes.Size()));
+    }
+    ROCKS_RPC_SENDER(SendPour, RpcEvents::Pour)
+
+    // 비신뢰는 패킷보다 크면 가지 못한다.
+    ROCKS_FUNCTION(Rpc = "AllClients", Unreliable)
+    void Spray(ROCKS_PARAMETER(NetMaxCount = 2000) const Array<uint8>& bytes) noexcept {
+        Ran(static_cast<int32>(bytes.Size()));
+    }
+    ROCKS_RPC_SENDER(SendSpray, RpcEvents::Spray)
 
     ROCKS_PROPERTY(Replicated) int32 score = 0;
 

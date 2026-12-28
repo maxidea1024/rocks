@@ -3,6 +3,7 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetRpc.h>
 #include <NetTransport/NetPacketWriter.h>
 
 // Rpc frame의 문법이다(Docs/Design/GameNetworking 8.16절). 쓰는 쪽과 읽는 쪽이 함께 쓴다.
@@ -18,6 +19,13 @@
 //   rpc    := reliable(1) [seq(6) live(1)] [part number(8) length args(length bit)]
 //   part   := hasPart(1) [added(1) (serial(16) | base(8))]
 //   length := long(1) (14 | 7)
+//
+// 둘 다에 들어가지 않는 신뢰 RPC는 제어 흐름의 메시지 하나로 간다(8.17절).
+//
+//   Message := kind(8) worldEpoch(4) indexBits(5) [serverTick(32)]
+//              index generation(8) stream(8) seq(16) part number(8) length(20) args(length bit)
+//
+// serverTick은 서버가 보낼 때만 있다. 끝은 byte로 맞추고 남는 것이 없어야 한다.
 //
 // live가 0이면 빈 순번이다. 보내는 쪽이 순번을 준 뒤에 보낼 수 없게 된 것이고, 받는 쪽은 받은
 // 것으로 치고 넘어간다.
@@ -53,13 +61,21 @@ static_assert(NetStateRpcMaxArgumentBits < uint32{1} << NetRpcLengthBits);
 inline constexpr uint32 NetRecordRpcMaxItemBits = 50;
 inline constexpr uint32 NetDestroyRpcBits = NetStateRpcMaxArgumentBits + NetRecordRpcMaxItemBits;
 
+inline constexpr uint32 NetRpcLargeLengthBits = 20;
+inline constexpr uint32 NetRpcMaxLargeBits = NetRpcMaxLargeBytes * NetBitsPerByte;
+static_assert(NetRpcMaxLargeBits < uint32{1} << NetRpcLargeLengthBits);
+// 메시지에서 인자를 뺀 것의 상한이다. byte 맞춤도 센다.
+inline constexpr usize NetRpcMessageOverheadBytes = 32;
+
 struct NetRpcItem {
     // 레코드에 붙는 것이면 비어 있다.
     NetObjectId object{};
     uint8 stream = 0;
     bool reliable = false;
     bool live = true;
-    // 하위 NetRpcSequenceBits만 싣는다. reliable일 때만 뜻이 있다.
+    // 메시지로 간다. 언제나 reliable이고 live다.
+    bool large = false;
+    // 하위 NetRpcSequenceBits만 싣는다. large면 모두 싣는다. reliable일 때만 뜻이 있다.
     uint16 sequence = 0;
     // 아래는 live일 때만 뜻이 있다.
     uint32 part = 0; // NetObjectReference::part
@@ -97,6 +113,15 @@ void WriteRpcBits(NetBitWriter& writer, Span<const uint8> bits, uint32 length) n
 ROCKS_NETREPLICATION_API void WriteRecordRpc(NetBitWriter& writer, const NetRpcItem& item) noexcept;
 // 앞의 1 bit는 이미 읽었다. 나머지는 ReadRpcItem과 같다.
 ROCKS_NETREPLICATION_API NetRpcItem ReadRecordRpc(NetBitReader& reader) noexcept;
+
+// 메시지를 종류부터 인자 바로 앞까지 쓴다. serverTick은 서버만 준다.
+ROCKS_NETREPLICATION_API void WriteRpcMessage(NetBitWriter& writer, const NetRpcHeader& header,
+                                              const uint32* serverTick,
+                                              const NetRpcItem& item) noexcept;
+// ReadRpcHeader 뒤부터 인자 바로 앞까지 읽는다. serverTick이 null이면 클라이언트가 보낸 것이다.
+// 인자 뒤에 byte 맞춤 말고 남는 것이 있어도 틀린 것이다.
+ROCKS_NETREPLICATION_API NetRpcItem ReadRpcMessage(NetBitReader& reader, uint32 indexBits,
+                                                   uint32 maxObjects, uint32* serverTick) noexcept;
 
 // 받은 하위 bit가 다음에 기다리는 순번 expected에서 얼마나 떨어졌는지다. 음수면 이미 받은 것이다.
 constexpr int32 NetRpcSequenceOffset(uint16 expected, uint16 received) noexcept {

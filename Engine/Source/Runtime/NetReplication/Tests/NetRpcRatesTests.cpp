@@ -178,8 +178,10 @@ TEST(NetRpcRates_FloodCountsTheWholeConnection) {
     settings.floodFactor = 3.0;
     NetRpcRates sized(settings, Start);
     const uint32 upload = sized.Find(RpcOf<RpcCommands>(types, "Upload")).Value();
-    CHECK(Receive(sized, upload, 1, Start, 2'000) == 0);
-    CHECK(Receive(sized, upload, 1, Start + 1'000 * MsNs, 500) == 0);
+    // 부를 수 있던 것은 2 s 어치와 가장 큰 인자 하나, 그 뒤 1 s에 125다.
+    constexpr uint32 Burst = 200 + NetRpcMaxLargeBytes;
+    CHECK(Receive(sized, upload, 1, Start, Burst - 500) == 0);
+    CHECK(Receive(sized, upload, 1, Start + 1'000 * MsNs, 625) == 0);
     CHECK(Receive(sized, upload, 1, Start + 1'000 * MsNs, 1) == 1);
 }
 

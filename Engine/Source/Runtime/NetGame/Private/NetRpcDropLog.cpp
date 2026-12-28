@@ -30,7 +30,9 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
     case NetRpcDrop::BadArgument:
         return "an argument cannot be sent";
     case NetRpcDrop::TooLarge:
-        return "its arguments do not fit in a packet";
+        return "its arguments are too large: an unreliable RPC has to fit in a packet, and a "
+               "reliable one may have net.rpc.max_large_bytes and half of "
+               "net.rpc.max_pending_bytes";
     case NetRpcDrop::NoMemory:
         return "there is no memory for its arguments";
     case NetRpcDrop::Disconnected:

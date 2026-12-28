@@ -50,7 +50,9 @@ Result<void> AddRpc(const TypeLease& type, uint32 number, NetSchemaFailure& fail
     auto built = tree.BuildArguments(type, number, failure);
     if (built) {
         auto arguments = NetSchema::TryMake(
-            NetSchemaSource{.type = function.id, .name = name, .fields = tree.Fields()}, &failure);
+            NetSchemaSource{
+                .type = function.id, .name = name, .fields = tree.Fields(), .arguments = true},
+            &failure);
         if (arguments) {
             Array<TypeLease> opened = tree.TakeTypes();
             for (TypeLease& each : opened) {

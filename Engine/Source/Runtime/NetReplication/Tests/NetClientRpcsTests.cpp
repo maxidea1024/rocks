@@ -116,7 +116,7 @@ TEST(NetClientRpcs_RefusedCallsSayWhy) {
 TEST(NetClientRpcs_BadArgumentsAreNamed) {
     ReplicationTypes types;
     // 한꺼번에 넷까지다.
-    RpcBed bed(types, {.settings = {.maxPerSecond = 2.0}});
+    RpcBed bed(types, {.settings = {.maxPerSecond = 2.0, .maxLargeBytes = 0}});
     const auto object = bed.Add<RpcCommands>();
     RpcCommands& mine = *bed.On<RpcCommands>(object.id);
     for (uint32 turn = 0; turn < 20; ++turn) {
@@ -143,7 +143,7 @@ TEST(NetClientRpcs_BadArgumentsAreNamed) {
 // 한 패킷의 끝까지 채우는 인자다.
 TEST(NetClientRpcs_TheLargestArgumentsTravel) {
     ReplicationTypes types;
-    RpcBed bed(types);
+    RpcBed bed(types, {.settings = {.maxLargeBytes = 0}});
     const auto object = bed.Add<RpcCommands>();
     RpcCommands& mine = *bed.On<RpcCommands>(object.id);
     usize largest = 0;
