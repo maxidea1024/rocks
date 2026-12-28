@@ -601,7 +601,7 @@ public:
     // 규칙: 고정 역할 정확히 한 번씩 + 접두 역할, 역할 없는 원본 하나는 유일한 고정 역할), 기록
     // 원본은 버린다. 비거나 규칙 위반이면 InvalidImportOption이다.
     //
-    // 첫 임포트(7.1절 31 A2p): path에 임포트 기록이 없어도 overrides를 줬고 그 타입을 채우는
+    // 첫 임포트(7.1절 32 A2q): path에 임포트 기록이 없어도 overrides를 줬고 그 타입을 채우는
     // 임포터(AssetImporterInfo::fillsExistingAsset)가 있으면 그 임포터로 넣는다. overrides가 새
     // 원본 전체다(replaceSources와 같다). 판정한 뒤 파일에 기록이 생겼으면 ExternalModification /
     // StaleHandle이다.
@@ -972,12 +972,12 @@ private:
     Result<void> FindRecordedImporter(Guid importerId, uint32 version, AssetId mainId,
                                       AssetImporter*& importer, AssetDiagnostic* failure) noexcept;
     // 색인 요약으로 하는 재임포트 판정이다(소유 기록·임포터·기록 출력의 상태와 열림).
-    // hasSources는 새 원본을 받았는지다: 기록이 없으면 그 타입을 채우는 임포터를 고른다(7.1절 31).
+    // hasSources는 새 원본을 받았는지다: 기록이 없으면 그 타입을 채우는 임포터를 고른다(7.1절 32).
     Result<void> JudgeIndexedReimport(const AssetIndexEntry& main, Span<const AssetId> before,
                                       bool hasSources, AssetImporter*& importer,
                                       AssetDiagnostic* failure) noexcept;
     // 기록 없는 에셋 mainId의 첫 임포트에 쓸 기록을 run.recorded에 만든다(출력은 자신 하나, 원본
-    // 없음 — 7.1절 31).
+    // 없음 — 7.1절 32).
     Result<void> MakeFirstRecord(ImportRun& run, TypeId type, const AssetImporter& importer,
                                  AssetDiagnostic* failure) noexcept;
     Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,

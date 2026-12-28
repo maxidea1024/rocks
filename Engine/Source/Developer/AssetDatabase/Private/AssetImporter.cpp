@@ -166,7 +166,7 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
         }
     }
 
-    // 읽을 수 있는 확장자(A2p)는 기본 확장자와 같은 규칙이고 겹치지 않는다.
+    // 읽을 수 있는 확장자(A2q)는 기본 확장자와 같은 규칙이고 겹치지 않는다.
     if (info.readableExtensions.Size() > MaxImporterExtensions ||
         HasDuplicate(info.readableExtensions)) {
         return invalid();
@@ -184,7 +184,7 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
         }
     }
 
-    // 빈 에셋을 채우는 임포터(A2p)는 파일 하나를 받는다.
+    // 빈 에셋을 채우는 임포터(A2q)는 파일 하나를 받는다.
     if (info.fillsExistingAsset && (info.variableSourcesOnly || info.roles.Size() > 1)) {
         return invalid();
     }

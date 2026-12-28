@@ -64,11 +64,11 @@ struct AssetImporterInfo {
     // `[a-z0-9]`)다. 비면 `--importer=`나 다른 임포터의 미리 보기 답
     // (AssetImportInspection::importer)으로만 고른다.
     Span<const StringView> extensions{};
-    // 기본 임포터는 아니지만 읽을 수 있는 원본 확장자다(Docs/Design/AssetSystem 7.1절 31 A2p).
+    // 기본 임포터는 아니지만 읽을 수 있는 원본 확장자다(Docs/Design/AssetSystem 7.1절 32 A2q).
     // 규칙과 수의 상한은 extensions와 같고 extensions와 겹치지 않는다(아니면 등록 InvalidArgument).
     // 다른 임포터의 확장자와는 겹쳐도 된다. outputType 에셋에 넣을 파일을 고르는 대화상자만 쓴다.
     Span<const StringView> readableExtensions{};
-    // 빈 채로 만든(임포트 기록이 없는) outputType 에셋을 이 임포터가 채울 수 있는지다(7.1절 31 —
+    // 빈 채로 만든(임포트 기록이 없는) outputType 에셋을 이 임포터가 채울 수 있는지다(7.1절 32 —
     // AssetService::Reimport·ReimportOpen이 새 원본으로 처음 임포트한다). 그때도
     // AssetImportContext::IsReimport()가 참이므로 사용자가 고친 설정을 남긴다. 고정 역할이 정확히
     // 하나여야 하고(아니면 등록 InvalidArgument) outputType마다 임포터 하나다(둘째는

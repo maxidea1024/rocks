@@ -1066,7 +1066,7 @@ TEST(AssetIndex_ImportRecords) {
         CHECK(entry.importRecord.generated == (shape == RecordShape::Generated));
         CHECK(entry.importRecord.CanReimport(entry.id) == (shape == RecordShape::Owner));
         CHECK(entry.importRecord.present == present);
-        // 읽지 못한 기록은 기록 없음과 다르다(원본을 처음 넣을 수 없다 — 7.1절 31).
+        // 읽지 못한 기록은 기록 없음과 다르다(원본을 처음 넣을 수 없다 — 7.1절 32).
         const bool unreadable = shape == RecordShape::OtherSchema || shape == RecordShape::Newer ||
                                 shape == RecordShape::Corrupt;
         CHECK(entry.importRecord.unreadable == unreadable);

@@ -433,7 +433,7 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
     }
 
     const AssetIndexImportSummary& summary = main.importRecord;
-    // 기록 없는 에셋의 첫 임포트다(Docs/Design/AssetSystem 7.1절 31).
+    // 기록 없는 에셋의 첫 임포트다(Docs/Design/AssetSystem 7.1절 32).
     const AssetImporter* importer =
         summary.IsAbsent() && !newSource.IsEmpty() ? importers_->FindFiller(main.type) : nullptr;
     if (importer == nullptr) {

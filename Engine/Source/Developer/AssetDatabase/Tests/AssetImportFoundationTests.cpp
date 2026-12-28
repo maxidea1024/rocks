@@ -514,7 +514,7 @@ TEST(ImportRecord_SourceLocations) {
     }
 }
 
-// 빈 에셋을 채우는 임포터와 읽을 수 있는 확장자다(7.1절 31): 출력 타입마다 하나, 정확한 타입으로
+// 빈 에셋을 채우는 임포터와 읽을 수 있는 확장자다(7.1절 32): 출력 타입마다 하나, 정확한 타입으로
 // 찾기, 확장자는 다른 임포터의 기본과 겹쳐도 됨, 규칙 위반.
 TEST(AssetImporterTable_FillsExistingAsset) {
     AssetEnv env;

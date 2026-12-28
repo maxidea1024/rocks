@@ -222,7 +222,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 기록 없는 에셋의 첫 임포트다(7.1절 31). 닫힌 채면 색인이 임포터를 골랐다.
+    // 기록 없는 에셋의 첫 임포트다(7.1절 32). 닫힌 채면 색인이 임포터를 골랐다.
     const bool unrecorded = mainInfo->importRecord.IsEmpty();
     if (open && unrecorded) {
         importer = !overrides.IsEmpty() && importers_ != nullptr ? importers_->FindFiller(main.type)

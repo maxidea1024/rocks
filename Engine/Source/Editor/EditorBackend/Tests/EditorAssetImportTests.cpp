@@ -269,7 +269,7 @@ TEST(EditorAssetImport_Reimport) {
     CHECK(session.History().UndoCount() == 1 && fixture.importer.calls == 4);
 }
 
-// 임포트 기록 없는 에셋에 처음 넣기다(Docs/Design/AssetSystem 7.1절 31): CanImportInto의 조건, 없는
+// 임포트 기록 없는 에셋에 처음 넣기다(Docs/Design/AssetSystem 7.1절 32): CanImportInto의 조건, 없는
 // 파일이면 아무것도 닫지 않음, 넣은 뒤에는 보통 재임포트다.
 TEST(EditorAssetImport_FirstImport) {
     AssetEnv env;

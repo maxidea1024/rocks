@@ -377,7 +377,7 @@ public:
         return open_ && importers_ != nullptr && !IsEngineOnly();
     }
 
-    // path의 에셋에 원본 파일을 처음 넣을 수 있는지다(Docs/Design/AssetSystem 7.1절 31): 색인에
+    // path의 에셋에 원본 파일을 처음 넣을 수 있는지다(Docs/Design/AssetSystem 7.1절 32): 색인에
     // 있고 임포트 기록이 없으며, 그 타입을 채우는 임포터(AssetImporterInfo::fillsExistingAsset)가
     // 있다. 쓰기 보호는 부르는 쪽이 본다.
     //

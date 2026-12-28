@@ -68,7 +68,7 @@ struct AssetIndexImportSummary {
         return present && owner == id && !generated;
     }
 
-    // 기록이 아예 없는 에셋인지다. 원본을 처음 넣을 수 있다(7.1절 31). 읽지 못한 기록은 다른 에셋의
+    // 기록이 아예 없는 에셋인지다. 원본을 처음 넣을 수 있다(7.1절 32). 읽지 못한 기록은 다른 에셋의
     // 출력일 수 있어 거짓이다.
     bool IsAbsent() const noexcept {
         return !present && !unreadable;
