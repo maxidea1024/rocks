@@ -1,0 +1,18 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <ControlRig/RigNodeFailure.h>
+
+namespace rocks {
+
+// 이벤트를 한 번 실행한 결과다. 노드의 실패는 그 노드만 건너뛰므로 isComplete는 참으로 남는다.
+struct RigExecuteResult {
+    // 거짓이면 명령의 한도에 걸려 중간에 멈췄다.
+    bool isComplete = true;
+    // 이번 실행에서 난 오류의 수다. 반복 안에서 차례마다 난 것도 센다.
+    uint32 failureCount = 0;
+    // failureCount가 0이 아니면 처음 난 오류다.
+    RigNodeFailure firstFailure;
+};
+
+} // namespace rocks

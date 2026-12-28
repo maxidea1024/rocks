@@ -16,6 +16,8 @@ enum class RigElementKind : uint8 {
     Curve
 };
 
+inline constexpr uint32 RigElementKindCount = 4;
+
 constexpr bool HasRigTransform(RigElementKind kind) noexcept {
     return kind != RigElementKind::Curve;
 }

@@ -1,0 +1,308 @@
+#include <Base/Checked.h>
+#include <ControlRig/RigNodeRegistry.h>
+#include <Core/Assert.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/StringBuilder.h>
+#include <Serialization/Record.h>
+
+namespace rocks {
+
+namespace {
+
+// 도구가 문서 노드로 등록할 때 쓸 수 없는 접두다(nodegraph::CommonNodeTypePrefix).
+constexpr StringView ReservedNodePrefix = "Graph.";
+
+bool IsNodeKeyValid(StringView key) noexcept {
+    if (key.IsEmpty() || key.ByteCount() > RigNodeRegistry::MaxKeyBytes ||
+        NameTextEquals(key, StringView())) {
+        return false;
+    }
+
+    for (usize index = 0; index < key.ByteCount(); ++index) {
+        const char c = key.Data()[index];
+        const bool allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                             (c >= '0' && c <= '9') || c == '_' || c == '.';
+        if (!allowed) {
+            return false;
+        }
+    }
+
+    return key.ByteCount() < ReservedNodePrefix.ByteCount() ||
+           !EqualsIgnoringAsciiCase(StringView(key.Data(), ReservedNodePrefix.ByteCount()),
+                                    ReservedNodePrefix);
+}
+
+// 기본값을 읽을 수 있는지다. 이름은 언제나 읽을 수 있으므로 빈 이름 하나로 대신한다. 쓰지 않는 수는
+// 0이어야 한다.
+bool IsPinDefaultValid(const RigNodePin& pin) noexcept {
+    const RigPinDefault& value = pin.defaultValue;
+    const bool usesName = pin.kind == RigPinKind::Value && !pin.isArray &&
+                          (pin.type == RigValueType::Name || pin.type == RigValueType::Element);
+    if (!usesName && !value.name.IsEmpty()) {
+        return false;
+    }
+
+    const bool hasValue = pin.kind == RigPinKind::Value && !pin.isArray;
+    const uint32 used = hasValue ? RigValueLayoutOf(pin.type).numberCount : 0;
+    for (uint32 index = used; index < RigPinDefault::MaxNumbers; ++index) {
+        // Any와 배열과 실행 핀은 기본값을 적지 않는다.
+        if (value.numbers[index] != 0.0) {
+            return false;
+        }
+    }
+
+    if (!hasValue) {
+        return true;
+    }
+
+    alignas(MaxRigValueAlignment) uint8 storage[sizeof(Transform3d)];
+    static_assert(sizeof(RigElementRef) <= sizeof(storage));
+    const Name name;
+    return ReadRigValue(pin.type, Span<const double>(value.numbers, used),
+                        Span<const Name>(&name, 1), storage);
+}
+
+bool IsPinValid(const RigNodePin& pin) noexcept {
+    return !NameTextEquals(pin.key, StringView()) &&
+           static_cast<uint32>(pin.type) < RigValueTypeCount && pin.kind <= RigPinKind::Any &&
+           pin.direction <= RigPinDirection::InOut &&
+           (pin.kind != RigPinKind::Execution ||
+            (!pin.isArray && pin.direction != RigPinDirection::InOut)) &&
+           IsPinDefaultValid(pin);
+}
+
+// 종류마다 가질 수 있는 핀이다. isFixedOnly면 속성에서 핀이 더 나올 수 있어 모자란 것은 보지
+// 않는다.
+bool IsPinSetValid(const RigNodeType& type, Span<const RigNodePin> pins,
+                   bool isFixedOnly) noexcept {
+    uint32 executeInputs = 0;
+    uint32 executeOutputs = 0;
+    uint32 valueOutputs = 0;
+    bool hasInOut = false;
+    bool hasAny = false;
+    for (const RigNodePin& pin : pins) {
+        const bool isInput = pin.direction == RigPinDirection::Input;
+        if (pin.kind == RigPinKind::Execution) {
+            ++(isInput ? executeInputs : executeOutputs);
+            continue;
+        }
+
+        valueOutputs += isInput ? 0 : 1;
+        hasInOut = hasInOut || pin.direction == RigPinDirection::InOut;
+        hasAny = hasAny || pin.kind == RigPinKind::Any;
+    }
+
+    if (hasAny && type.anyTypes.IsEmpty()) {
+        return false;
+    }
+
+    if (!isFixedOnly && !hasAny && !type.anyTypes.IsEmpty()) {
+        return false;
+    }
+
+    // 값 노드는 여러 곳에서 결과를 함께 쓰므로 받은 값을 고치지 않는다.
+    return type.kind == RigNodeKind::Pure ? executeInputs == 0 && executeOutputs == 0 &&
+                                                !hasInOut && (valueOutputs != 0 || isFixedOnly)
+                                          : executeInputs == 1 && executeOutputs == 1;
+}
+
+bool IsNodeDataValid(uint32 size, uint32 alignment) noexcept {
+    return size <= RigNodeRegistry::MaxNodeDataBytes && IsPowerOfTwo(alignment) &&
+           alignment <= MaxRigValueAlignment;
+}
+
+bool AreAnyTypesValid(Span<const RigValueType> types) noexcept {
+    for (usize index = 0; index < types.Size(); ++index) {
+        if (static_cast<uint32>(types[index]) >= RigValueTypeCount) {
+            return false;
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (types[other] == types[index]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool IsNodeTypeValid(const RigNodeType& type) noexcept {
+    const bool hasProperties = type.properties != nullptr;
+    const bool hasSettings = type.settingsSize != 0;
+    const bool isPure = type.kind == RigNodeKind::Pure;
+    return IsNodeKeyValid(type.key) && type.version != 0 &&
+           (type.version == 1 || type.migrate != nullptr) && !type.displayName.IsEmpty() &&
+           (hasProperties || (type.describePins == nullptr && type.readSettings == nullptr)) &&
+           hasSettings == (type.readSettings != nullptr) &&
+           IsNodeDataValid(type.settingsSize, type.settingsAlign) &&
+           IsNodeDataValid(type.stateSize, type.stateAlign) && AreAnyTypesValid(type.anyTypes) &&
+           isPure == (type.evaluate != nullptr) && !isPure == (type.execute != nullptr);
+}
+
+} // namespace
+
+Result<void> RigNodePinList::Add(const RigNodePin& pin) noexcept {
+    if (!IsPinValid(pin) || pins_.Size() >= MaxPins) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const RigNodePin& existing : pins_) {
+        if (NameTextEquals(existing.key, pin.key)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return pins_.TryPushBack(pin);
+}
+
+Result<StringView> RigNodePinList::NumberedKey(StringView text, uint32 number) noexcept {
+    using Key = Result<StringView>;
+    StringBuilder<> joined(texts_.GetAllocator());
+    if (auto added = joined.TryAppendFormat("{}{}", text, number); !added) {
+        return Key::Failure(added.Error());
+    }
+
+    Array<char> kept(texts_.GetAllocator());
+    const StringView view = joined.View();
+    if (auto added = kept.TryAppend(Span<const char>(view.Data(), view.ByteCount())); !added) {
+        return Key::Failure(added.Error());
+    }
+
+    if (auto added = texts_.TryPushBack(Move(kept)); !added) {
+        return Key::Failure(added.Error());
+    }
+
+    const Array<char>& last = texts_.Last();
+    return Key::Success(StringView(last.Data(), last.Size()));
+}
+
+Result<uint64> RigNodeRegistry::Register(const RigNodeType& type, ModuleLease lease) noexcept {
+    if (type.kind != RigNodeKind::Pure && type.kind != RigNodeKind::Execution) {
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!IsNodeTypeValid(type)) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RigNodePinList pins(nodes_.GetAllocator());
+    for (const RigNodePin& pin : type.pins) {
+        if (auto added = pins.Add(pin); !added) {
+            return Result<uint64>::Failure(added.Error());
+        }
+    }
+
+    if (!IsPinSetValid(type, type.pins, type.describePins != nullptr)) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const RegisteredRigNode& node : nodes_) {
+        if (NameTextEquals(node.type.key, type.key)) {
+            return Result<uint64>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    RegisteredRigNode entry;
+    entry.id = nextId_;
+    entry.type = type;
+    entry.lease = Move(lease);
+    if (auto added = nodes_.TryPushBack(Move(entry)); !added) {
+        return Result<uint64>::Failure(added.Error());
+    }
+
+    ++revision_;
+    return Result<uint64>::Success(nextId_++);
+}
+
+Result<void> RigNodeRegistry::Unregister(uint64 id) noexcept {
+    for (usize index = 0; index < nodes_.Size(); ++index) {
+        if (nodes_[index].id != id) {
+            continue;
+        }
+
+        // 모듈을 놓는 콜백이 표를 다시 볼 수 있어 표에서 먼저 뺀다.
+        const ModuleLease lease = Move(nodes_[index].lease);
+        if (auto removed = nodes_.TryRemoveAt(index); !removed) {
+            return removed;
+        }
+
+        ++revision_;
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+const RegisteredRigNode* RigNodeRegistry::Find(StringView key) const noexcept {
+    for (const RegisteredRigNode& node : nodes_) {
+        if (node.type.key == key) {
+            return &node;
+        }
+    }
+
+    return nullptr;
+}
+
+RigNodeRegistry& EngineRigNodes() noexcept {
+    // 모듈의 시작 함수보다 먼저 쓰일 수 있어 함수 안 정적 객체로 둔다.
+    struct SharedNodes {
+        SharedNodes() noexcept : registry(allocator) {
+        }
+
+        SystemAllocator allocator;
+        RigNodeRegistry registry;
+    };
+
+    static SharedNodes shared;
+    return shared.registry;
+}
+
+Result<nodegraph::NodePropertyReader> OpenRigNodeProperties(const RigNodeType& type,
+                                                            Span<const uint8> bytes,
+                                                            Allocator& allocator) noexcept {
+    const TypeSchema& schema = type.properties();
+    if (!bytes.IsEmpty()) {
+        auto header = ReadRecordHeader(bytes);
+        if (!header) {
+            return Result<nodegraph::NodePropertyReader>::Failure(header.Error());
+        }
+
+        if (header.Value().schema == schema.id && header.Value().schemaVersion != schema.version) {
+            return Result<nodegraph::NodePropertyReader>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    return nodegraph::NodePropertyReader::Open(allocator, bytes, schema);
+}
+
+Result<void> CollectRigNodePins(const RigNodeType& type, Span<const uint8> propertyBytes,
+                                Allocator& allocator, RigNodePinList& pins) noexcept {
+    pins.Clear();
+    for (const RigNodePin& pin : type.pins) {
+        if (auto added = pins.Add(pin); !added) {
+            return added;
+        }
+    }
+
+    if (type.describePins == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto properties = OpenRigNodeProperties(type, propertyBytes, allocator);
+    if (!properties) {
+        return Result<void>::Failure(properties.Error());
+    }
+
+    if (auto described = type.describePins(properties.Value(), pins); !described) {
+        return described;
+    }
+
+    return IsPinSetValid(type, pins.View(), false)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+} // namespace rocks

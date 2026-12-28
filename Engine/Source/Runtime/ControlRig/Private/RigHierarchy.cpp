@@ -6,16 +6,19 @@ namespace rocks {
 
 RigHierarchy::RigHierarchy(Allocator& allocator) noexcept
     : elements_(allocator), links_(allocator), controls_(allocator), curves_(allocator),
-      tags_(allocator), indices_(allocator), stack_(allocator), visits_(allocator) {
+      tags_(allocator), metadata_(allocator), indices_(allocator), stack_(allocator),
+      visits_(allocator) {
 }
 
 RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
     : elements_(Move(other.elements_)), links_(Move(other.links_)),
       controls_(Move(other.controls_)), curves_(Move(other.curves_)), tags_(Move(other.tags_)),
-      freeTag_(other.freeTag_), indices_(Move(other.indices_)),
+      freeTag_(other.freeTag_), metadata_(Move(other.metadata_)),
+      freeMetadata_(other.freeMetadata_), indices_(Move(other.indices_)),
       topologyVersion_(other.topologyVersion_), stack_(Move(other.stack_)),
       visits_(Move(other.visits_)), visit_(other.visit_) {
     other.freeTag_ = NoElement;
+    other.freeMetadata_ = NoElement;
     other.visit_ = 0;
     ++other.topologyVersion_;
 }
@@ -31,6 +34,8 @@ RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
     curves_ = Move(other.curves_);
     tags_ = Move(other.tags_);
     freeTag_ = other.freeTag_;
+    metadata_ = Move(other.metadata_);
+    freeMetadata_ = other.freeMetadata_;
     indices_ = Move(other.indices_);
     stack_ = Move(other.stack_);
     visits_ = Move(other.visits_);
@@ -38,6 +43,7 @@ RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
     // 번호를 기억한 쪽이 어느 객체에서 왔든 다시 찾게 한다.
     topologyVersion_ = math::Max(topologyVersion_, other.topologyVersion_) + 1;
     other.freeTag_ = NoElement;
+    other.freeMetadata_ = NoElement;
     other.visit_ = 0;
     ++other.topologyVersion_;
     return *this;
@@ -82,6 +88,10 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
         return reserved;
     }
 
+    if (auto reserved = ReserveMetadata(source); !reserved) {
+        return reserved;
+    }
+
     const auto copy = [](auto& to, const auto& from) noexcept {
         to.Clear();
         const auto copied = to.TryAppend(from.View());
@@ -93,6 +103,7 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
     copy(curves_, source.curves_);
     copy(tags_, source.tags_);
     copy(visits_, source.visits_);
+    CopyMetadata(source);
     freeTag_ = source.freeTag_;
     visit_ = source.visit_;
     stack_.Clear();
@@ -102,7 +113,9 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
         ROCKS_ASSERT(inserted.IsOk());
     }
 
-    ++topologyVersion_;
+    // 옮겨 온 메타데이터의 요소가 source의 번호를 기억할 수 있으므로 source의 앞 값과도 달라야
+    // 한다.
+    topologyVersion_ = math::Max(topologyVersion_, source.topologyVersion_) + 1;
     return Result<void>::Success();
 }
 

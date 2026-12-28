@@ -1,0 +1,58 @@
+#pragma once
+
+#include <Base/TypeTraits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/FrameArena.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
+#include <NodeGraph/NodePropertyReader.h>
+
+namespace rocks {
+
+// 노드의 속성을 실행용 설정으로 바꿀 때 쓰는 문맥이다.
+//
+// 사용 예:
+//   Result<void> ReadEaseSettings(RigSettingsReader& reader, EaseSettings& out) noexcept {
+//       auto power = reader.Properties().ReadDouble("power", 2.0);
+//       if (!power) { return Result<void>::Failure(power.Error()); }
+//       out.power = power.Value();
+//       return Result<void>::Success();
+//   }
+class RigSettingsReader {
+public:
+    RigSettingsReader(nodegraph::NodePropertyReader& properties, NamePool& names,
+                      FrameArena& arena) noexcept
+        : properties_(properties), names_(names), arena_(arena) {
+    }
+
+    RigSettingsReader(const RigSettingsReader&) = delete;
+    RigSettingsReader& operator=(const RigSettingsReader&) = delete;
+
+    nodegraph::NodePropertyReader& Properties() noexcept {
+        return properties_;
+    }
+
+    // Name 필드다. 비어 있으면 빈 이름이다.
+    Result<Name> ReadName(StringView field) noexcept {
+        auto text = properties_.ReadText(field);
+        return text ? names_.TryIntern(text.Value()) : Result<Name>::Failure(text.Error());
+    }
+
+    // 설정이 가리킬 배열이다. 값 초기화되어 있고 프로그램과 함께 없어진다. T는 소멸자가 없어야
+    // 한다.
+    template <typename T>
+    Result<Span<T>> NewArray(usize count) noexcept {
+        static_assert(IsTriviallyDestructibleV<T>, "Rig settings have no destructor");
+        return arena_.TryNewArray<T>(count);
+    }
+
+private:
+    nodegraph::NodePropertyReader& properties_;
+    NamePool& names_;
+    FrameArena& arena_;
+};
+
+} // namespace rocks

@@ -1,0 +1,179 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <ControlRig/RigExecuteInput.h>
+#include <ControlRig/RigExecuteResult.h>
+#include <ControlRig/RigHierarchy.h>
+#include <ControlRig/RigNodeFailure.h>
+#include <ControlRig/RigProgram.h>
+#include <ControlRig/RigValueSlot.h>
+#include <ControlRig/RigValueView.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+class RigExecutionContext;
+
+// rig 프로그램 하나를 계층 하나에 대고 도는 실행기다(Docs/Design/ControlRig 7.4·7.5절). 작업 값,
+// 변수, 노드의 상태를 갖는다. 캐릭터마다 하나씩 만든다.
+//
+// 만들 때 메모리를 모두 잡는다. 그 뒤로는 배열이 전보다 커지거나 반복이 전보다 많이 돌 때만
+// 할당한다. 한 번에 한 스레드만 쓴다. program과 hierarchy는 실행기보다 오래 살고 옮기지 않아야
+// 한다.
+//
+// 사용 예:
+//   RigProgramRunner runner(allocator);
+//   if (auto created = runner.Create(program, hierarchy); !created) { return created; }
+//   const uint32 forward = program.FindEvent(RigEvent::Forward);
+//   RigExecuteInput input;
+//   input.deltaSeconds = deltaSeconds;
+//   const RigExecuteResult result = runner.Execute(forward, input);
+class ROCKS_CONTROLRIG_API RigProgramRunner {
+public:
+    // Failures()가 갖는 기록의 수의 상한이다.
+    static constexpr uint32 MaxFailures = 64;
+    // 반복 안의 노드 하나가 가질 수 있는 상태의 수다. 넘는 차례에서는 그 노드가 LimitExceeded로
+    // 실패한다.
+    static constexpr uint32 MaxStatesPerNode = 65536;
+
+    explicit RigProgramRunner(Allocator& allocator) noexcept;
+
+    RigProgramRunner(const RigProgramRunner&) = delete;
+    RigProgramRunner& operator=(const RigProgramRunner&) = delete;
+
+    // program을 hierarchy에 대고 돌 준비를 한다. 전에 만든 것은 버린다. 변수는 기본값이고 상태는
+    // 없다. program은 연결된 것이어야 한다.
+    //
+    // 오류: 할당 실패. 그때 실행기는 비어 있다.
+    Result<void> Create(const RigProgram& program, RigHierarchy& hierarchy) noexcept;
+
+    // 이벤트 하나를 끝까지 돈다. event는 RigProgram::FindEvent의 번호다.
+    //
+    // 노드가 실패해도 멈추지 않는다. 그 노드의 결과는 기본값이고, 계층에는 쓰지 않는다. 노드의 함수
+    // 안에서 부르지 않는다.
+    RigExecuteResult Execute(uint32 event, const RigExecuteInput& input) noexcept;
+
+    // 변수의 자리다. variable은 RigProgram::FindVariable의 번호다. 읽고 쓴다. 다음 Create까지
+    // 유효하다.
+    //
+    // 사용 예:
+    //   runner.Variable(speed).Get<double>() = 120.0;
+    RigValueSlot Variable(uint32 variable) noexcept;
+
+    // 변수를 모두 기본값으로 되돌린다. 오류: 배열의 할당 실패. 그때 앞의 변수만 되돌아갔을 수 있다.
+    Result<void> ResetVariables() noexcept;
+
+    // 노드의 상태를 모두 버린다. 다음 실행에서 모든 노드의 IsFirstRun이 참이다. 순간 이동처럼 앞
+    // 프레임과 이어지지 않을 때 부른다.
+    void ResetState() noexcept;
+
+    // 만든 뒤로, 또는 ClearFailures 뒤로 난 오류다. 같은 노드의 같은 오류는 한 번만 있다.
+    // MaxFailures개까지이고 난 순서다.
+    Span<const RigNodeFailure> Failures() const noexcept {
+        return failures_.View();
+    }
+
+    void ClearFailures() noexcept;
+
+private:
+    using Block = RigProgram::Block;
+    using CopyMode = RigProgram::CopyMode;
+
+    struct Copy {
+        const void* source = nullptr;
+        void* target = nullptr;
+        CopyMode mode = CopyMode::Bytes;
+        uint32 size = 0;
+    };
+
+    struct Loop {
+        // 배열이면 array만, 아니면 count만 있다.
+        const RigArray* array = nullptr;
+        const int32* count = nullptr;
+        int32* index = nullptr;
+        double* ratio = nullptr;
+        void* element = nullptr;
+        uint32 elementSize = 0;
+        bool needsSlice = false;
+        // 겹친 반복의 차례 번호 표다. 없으면 NoIndex다.
+        uint32 slices = RigProgram::NoIndex;
+    };
+
+    // 노드 하나의 상태들이다. 차례 번호로 고른다.
+    struct NodeState {
+        explicit NodeState(Allocator& allocator) noexcept : memory(allocator), lastRuns(allocator) {
+        }
+
+        Array<Block> memory;
+        // 차례마다 마지막으로 실행한 회차다. 0이면 실행한 적이 없다.
+        Array<uint64> lastRuns;
+        uint32 blockCount = 0;
+    };
+
+    // 도는 중인 반복이다.
+    struct Frame {
+        const Loop* loop = nullptr;
+        uint32 begin = 0;
+        uint32 end = 0;
+        uint32 iteration = 0;
+        uint32 count = 0;
+        uint32 slice = 0;
+    };
+
+    // Execute 한 번의 진행이다.
+    struct Run {
+        RigExecutionContext& context;
+        RigExecuteResult result;
+        uint64 remaining = 0;
+    };
+
+    using SliceMap = HashMap<uint64, uint32>;
+
+    void Clear() noexcept;
+    Result<void> Build(const RigProgram& program) noexcept;
+    Result<void> BuildValues(const RigProgram& program) noexcept;
+    Result<void> BuildFlow(const RigProgram& program) noexcept;
+    Result<void> BuildStates(const RigProgram& program) noexcept;
+    const void* Address(const RigProgram::Location& location) const noexcept;
+    void* MutableAddress(const RigProgram::Location& location) noexcept;
+    const RigArray& ArrayAt(const RigProgram::Location& location) const noexcept;
+    static bool IsArrayHome(RigProgram::Home home) noexcept;
+
+    bool RunEvent(uint32 index, Run& run) noexcept;
+    // 반복의 다음 차례를 준비한다. 거짓이면 명령의 한도를 넘었다.
+    bool StartIteration(Frame& frame, const Frame* outer, Run& run) noexcept;
+    uint32 NestedSlice(SliceMap& slices, uint32 outer, uint32 iteration) noexcept;
+    void CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept;
+    bool SelectState(uint32 index, uint32 slice, uint64 eventRun,
+                     RigExecutionContext& context) noexcept;
+    void RunCopy(const Copy& copy, Run& run) noexcept;
+    uint32 FindJump(const RigInstruction& instruction, uint32 next) const noexcept;
+    void Record(uint32 node, uint32 errors, RigExecuteResult& result) noexcept;
+    static bool Spend(Run& run, uint32 instructions) noexcept;
+
+    Allocator& allocator_;
+    const RigProgram* program_ = nullptr;
+    RigHierarchy* hierarchy_ = nullptr;
+    // 작업, 변수, Element 상수의 사본이다.
+    Array<Block> values_;
+    Array<RigArray> arrays_;
+    // 프로그램의 표를 이 인스턴스의 주소로 바꾼 것이다. 순서와 번호는 프로그램과 같다.
+    Array<RigValueView> inputs_;
+    Array<RigValueSlot> outputs_;
+    Array<const void*> conditions_;
+    Array<Copy> copies_;
+    Array<Loop> loops_;
+    Array<SliceMap> slices_;
+    Array<NodeState> states_;
+    // 이벤트마다 실행한 회차다.
+    Array<uint64> eventRuns_;
+    Array<RigNodeFailure> failures_;
+    // 노드마다 failures_에 적은 오류의 bit이다. 마지막은 노드가 없는 오류의 것이다.
+    Array<uint16> recordedErrors_;
+};
+
+} // namespace rocks

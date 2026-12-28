@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <ControlRig/RigArray.h>
 #include <ControlRig/RigChildMotion.h>
 #include <ControlRig/RigControlSettings.h>
 #include <ControlRig/RigControlShape.h>
@@ -11,6 +12,9 @@
 #include <ControlRig/RigParentWeight.h>
 #include <ControlRig/RigPoseKind.h>
 #include <ControlRig/RigSpace.h>
+#include <ControlRig/RigValueSlot.h>
+#include <ControlRig/RigValueType.h>
+#include <ControlRig/RigValueView.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -194,6 +198,38 @@ public:
     // 있던 태그를 지웠으면 참이다.
     bool RemoveTag(uint32 element, Name tag) noexcept;
 
+    // --- 메타데이터 --- 요소마다 이름과 값이나 배열을 단다. 자세가 아니므로 ResetToInitial이
+    // 지우지 않는다.
+
+    // 거짓이면 그 이름이 없고 value는 그대로다. value는 이 요소들의 메타데이터를 더하거나 빼거나
+    // 타입을 바꾸기 전까지 유효하다.
+    //
+    // 사용 예:
+    //   RigValueView value;
+    //   if (rig.FindMetadata(bone, lengthName, value) && value.Type() == RigValueType::Float) {
+    //       length = value.Get<double>();
+    //   }
+    bool FindMetadata(uint32 element, Name name, RigValueView& value) const noexcept;
+
+    // 이 이름의 메타데이터를 쓸 자리다. 없으면 기본값이나 빈 배열로 만든다. 있는데 타입이나
+    // 배열인지가 다르면 새 타입의 기본값으로 바꾼다. 자리는 FindMetadata의 value와 같은 동안
+    // 유효하다. 오류: InvalidArgument(빈 이름), OutOfMemory. 실패하면 바뀐 것이 없다.
+    //
+    // 사용 예:
+    //   auto slot = rig.EnsureMetadata(bone, lengthName, RigValueType::Float, false);
+    //   if (!slot) { return Result<void>::Failure(slot.Error()); }
+    //   slot.Value().Get<double>() = length;
+    Result<RigValueSlot> EnsureMetadata(uint32 element, Name name, RigValueType type,
+                                        bool isArray) noexcept;
+
+    // 있던 것을 지웠으면 참이다.
+    bool RemoveMetadata(uint32 element, Name name) noexcept;
+    void ClearMetadata(uint32 element) noexcept;
+
+    uint32 MetadataCount(uint32 element) const noexcept;
+    // index번째 메타데이터의 이름이다. 마지막에 만든 것이 0이다.
+    Name MetadataName(uint32 element, uint32 index) const noexcept;
+
 private:
     friend class RigHierarchyBuilder;
 
@@ -218,6 +254,7 @@ private:
         uint32 lastChild = NoElement;
         uint32 parentCount = 0;
         uint32 firstTag = NoElement;
+        uint32 firstMetadata = NoElement;
         ElementPose poses[PoseCount];
     };
 
@@ -244,6 +281,17 @@ private:
 
     struct Tag {
         Name name;
+        uint32 next = NoElement;
+    };
+
+    struct Metadata {
+        explicit Metadata(Allocator& allocator) noexcept : value(RigValueType::Float, allocator) {
+        }
+
+        Name name;
+        // 배열이 아니면 원소가 하나다. 지워도 메모리를 남겨 다음에 쓴다.
+        RigArray value;
+        bool isArray = false;
         uint32 next = NoElement;
     };
 
@@ -308,6 +356,11 @@ private:
     void ChangeParents(uint32 element, uint32 pose, RigParentChange change, Edit&& edit) noexcept;
     void AppendLink(uint32 link) noexcept;
 
+    uint32 FindMetadataIndex(uint32 element, Name name) const noexcept;
+    // CopyFrom이 실패하지 않고 옮길 자리를 얻는다. 지금 내용은 그대로다.
+    Result<void> ReserveMetadata(const RigHierarchy& source) noexcept;
+    void CopyMetadata(const RigHierarchy& source) noexcept;
+
     // 읽는 함수가 낡은 변환을 구해 넣는다.
     mutable Array<Element> elements_;
     Array<Link> links_;
@@ -315,6 +368,8 @@ private:
     Array<Curve> curves_;
     Array<Tag> tags_;
     uint32 freeTag_ = NoElement;
+    Array<Metadata> metadata_;
+    uint32 freeMetadata_ = NoElement;
     HashMap<RigElementKey, uint32> indices_;
     uint32 topologyVersion_ = 0;
 

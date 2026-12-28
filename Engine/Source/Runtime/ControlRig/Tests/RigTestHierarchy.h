@@ -37,6 +37,11 @@ inline bool NearTransform(const Transform3d& left, const Transform3d& right,
            NearRotation(left.rotation, right.rotation);
 }
 
+inline bool IsIdentity(const Transform3d& value) noexcept {
+    return value.rotation == Quatd::Identity() && value.translation == Vec3d::Zero() &&
+           value.scale == Vec3d::One();
+}
+
 inline Transform3d RandomTransform(RandomStream& random) noexcept {
     const auto number = [&random](double low, double high) noexcept {
         return low + (high - low) * random.NextDouble01();

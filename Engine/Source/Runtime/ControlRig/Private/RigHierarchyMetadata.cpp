@@ -1,0 +1,159 @@
+#include <ControlRig/RigHierarchy.h>
+
+namespace rocks {
+
+uint32 RigHierarchy::FindMetadataIndex(uint32 element, Name name) const noexcept {
+    uint32 index = elements_[element].firstMetadata;
+    while (index != NoElement && metadata_[index].name != name) {
+        index = metadata_[index].next;
+    }
+
+    return index;
+}
+
+bool RigHierarchy::FindMetadata(uint32 element, Name name, RigValueView& value) const noexcept {
+    const uint32 index = FindMetadataIndex(element, name);
+    if (index == NoElement) {
+        return false;
+    }
+
+    const Metadata& found = metadata_[index];
+    value = found.isArray ? RigValueView(found.value)
+                          : RigValueView(found.value.Type(), found.value.At(0));
+    return true;
+}
+
+Result<RigValueSlot> RigHierarchy::EnsureMetadata(uint32 element, Name name, RigValueType type,
+                                                  bool isArray) noexcept {
+    ROCKS_ASSERT(element < ElementCount());
+    if (!name.IsValid() || name.IsNone() || static_cast<uint32>(type) >= RigValueTypeCount) {
+        return Result<RigValueSlot>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    uint32 index = FindMetadataIndex(element, name);
+    const bool isNew = index == NoElement;
+    if (isNew) {
+        if (freeMetadata_ == NoElement) {
+            const uint32 added = static_cast<uint32>(metadata_.Size());
+            if (auto pushed = metadata_.TryPushBack(Metadata(elements_.GetAllocator())); !pushed) {
+                return Result<RigValueSlot>::Failure(pushed.Error());
+            }
+
+            freeMetadata_ = added;
+        }
+
+        index = freeMetadata_;
+    }
+
+    Metadata& entry = metadata_[index];
+    if (isNew || entry.value.Type() != type || entry.isArray != isArray) {
+        if (auto reset = entry.value.Reset(type, isArray ? 0 : 1); !reset) {
+            return Result<RigValueSlot>::Failure(reset.Error());
+        }
+
+        entry.isArray = isArray;
+    }
+
+    if (isNew) {
+        freeMetadata_ = entry.next;
+        entry.name = name;
+        entry.next = elements_[element].firstMetadata;
+        elements_[element].firstMetadata = index;
+    }
+
+    return Result<RigValueSlot>::Success(isArray ? RigValueSlot(entry.value)
+                                                 : RigValueSlot(type, entry.value.At(0)));
+}
+
+bool RigHierarchy::RemoveMetadata(uint32 element, Name name) noexcept {
+    uint32* previous = &elements_[element].firstMetadata;
+    while (*previous != NoElement) {
+        const uint32 index = *previous;
+        if (metadata_[index].name == name) {
+            *previous = metadata_[index].next;
+            metadata_[index].next = freeMetadata_;
+            freeMetadata_ = index;
+            return true;
+        }
+
+        previous = &metadata_[index].next;
+    }
+
+    return false;
+}
+
+void RigHierarchy::ClearMetadata(uint32 element) noexcept {
+    uint32& first = elements_[element].firstMetadata;
+    while (first != NoElement) {
+        const uint32 index = first;
+        first = metadata_[index].next;
+        metadata_[index].next = freeMetadata_;
+        freeMetadata_ = index;
+    }
+}
+
+uint32 RigHierarchy::MetadataCount(uint32 element) const noexcept {
+    uint32 count = 0;
+    for (uint32 index = elements_[element].firstMetadata; index != NoElement;
+         index = metadata_[index].next) {
+        ++count;
+    }
+
+    return count;
+}
+
+Name RigHierarchy::MetadataName(uint32 element, uint32 index) const noexcept {
+    uint32 entry = elements_[element].firstMetadata;
+    for (; index != 0 && entry != NoElement; --index) {
+        entry = metadata_[entry].next;
+    }
+
+    ROCKS_ASSERT(entry != NoElement);
+    return metadata_[entry].name;
+}
+
+Result<void> RigHierarchy::ReserveMetadata(const RigHierarchy& source) noexcept {
+    const uint32 count = static_cast<uint32>(source.metadata_.Size());
+    if (auto reserved = metadata_.TryEnsureCapacity(count); !reserved) {
+        return reserved;
+    }
+
+    // 모자란 항목은 쓰지 않는 것으로 더한다.
+    while (metadata_.Size() < count) {
+        Metadata entry(elements_.GetAllocator());
+        entry.next = freeMetadata_;
+        freeMetadata_ = static_cast<uint32>(metadata_.Size());
+        (void)metadata_.TryPushBack(Move(entry));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        if (auto reserved = metadata_[index].value.ReserveFor(source.metadata_[index].value);
+            !reserved) {
+            return reserved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RigHierarchy::CopyMetadata(const RigHierarchy& source) noexcept {
+    const uint32 count = static_cast<uint32>(source.metadata_.Size());
+    for (uint32 index = 0; index < count; ++index) {
+        const Metadata& from = source.metadata_[index];
+        Metadata& to = metadata_[index];
+        to.name = from.name;
+        to.isArray = from.isArray;
+        to.next = from.next;
+        to.value.Reset(from.value.Type());
+        const auto copied = to.value.CopyFrom(from.value);
+        ROCKS_ASSERT(copied.IsOk());
+    }
+
+    freeMetadata_ = source.freeMetadata_;
+    for (uint32 index = count; index < metadata_.Size(); ++index) {
+        metadata_[index].next = freeMetadata_;
+        freeMetadata_ = index;
+    }
+}
+
+} // namespace rocks

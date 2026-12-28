@@ -304,6 +304,7 @@ void RigHierarchyBuilder::Remove(uint32 element) noexcept {
         (void)rig.RemoveTag(element, rig.tags_[rig.elements_[element].firstTag].name);
     }
 
+    rig.ClearMetadata(element);
     const RigElementKind kind = rig.Kind(element);
     const uint32 detail = rig.elements_[element].detail;
     (void)rig.indices_.Erase(rig.Key(element));
@@ -346,6 +347,8 @@ void RigHierarchyBuilder::Clear() noexcept {
     rig.curves_.Clear();
     rig.tags_.Clear();
     rig.freeTag_ = NoElement;
+    rig.metadata_.Clear();
+    rig.freeMetadata_ = NoElement;
     rig.indices_.Clear();
     rig.stack_.Clear();
     rig.visits_.Clear();

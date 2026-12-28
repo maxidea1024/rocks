@@ -1,0 +1,203 @@
+#include "RigTestHierarchy.h"
+#include "RigTestNodes.h"
+
+#include <NodeGraph/NodePropertyWriter.h>
+#include <TestSupport/NFailAllocator.h>
+
+using namespace rocks;
+using namespace rocks::rig_test;
+
+namespace {
+
+RigNodeType AddNode() noexcept {
+    return PureNode("Test.Add", AddPins, &EvaluateAdd);
+}
+
+template <typename Change>
+ErrorCode RegisterChanged(const RigNodeType& base, Change change) noexcept {
+    SystemAllocator allocator;
+    RigNodeRegistry nodes(allocator);
+    RigNodeType type = base;
+    change(type);
+    const auto registered = nodes.Register(type, ModuleLease());
+    CHECK(nodes.Nodes().Size() == (registered ? 1u : 0u));
+    return registered.Error();
+}
+
+template <typename Change>
+bool IsInvalid(const RigNodeType& base, Change change) noexcept {
+    return RegisterChanged(base, change) == ErrorCode::InvalidArgument;
+}
+
+// 핀 하나를 바꾼 Test.Add다.
+template <typename Change>
+bool IsPinInvalid(Change change) noexcept {
+    RigNodePin pins[] = {AddPins[0], AddPins[1], AddPins[2]};
+    change(pins);
+    return IsInvalid(AddNode(), [&pins](RigNodeType& type) noexcept { type.pins = pins; });
+}
+
+Result<void> MigrateNothing(const nodegraph::NodeMigrationInput&,
+                            nodegraph::NodeMigrationResult&) noexcept {
+    return Result<void>::Success();
+}
+
+constexpr RigValueType RepeatedTypes[] = {RigValueType::Float, RigValueType::Float};
+
+} // namespace
+
+TEST(RigNodeRegistry_RegistersAndFinds) {
+    SystemAllocator allocator;
+    RigNodeRegistry nodes(allocator);
+    RegisterTestNodes(nodes);
+    const uint64 revision = nodes.Revision();
+    const RegisteredRigNode* const found = nodes.Find("Test.Add");
+    REQUIRE(found != nullptr);
+    CHECK(found->type.evaluate == &EvaluateAdd);
+    CHECK(nodes.Find("test.add") == nullptr && nodes.Find("") == nullptr);
+    CHECK(nodes.Register(AddNode(), ModuleLease()).Error() == ErrorCode::AlreadyExists);
+    RigNodeType lower = AddNode();
+    lower.key = "test.ADD";
+    CHECK(nodes.Register(lower, ModuleLease()).Error() == ErrorCode::AlreadyExists);
+    CHECK(nodes.Revision() == revision);
+    const uint64 id = found->id;
+    REQUIRE(nodes.Unregister(id));
+    CHECK(nodes.Find("Test.Add") == nullptr && nodes.Revision() == revision + 1);
+    CHECK(nodes.Unregister(id).Error() == ErrorCode::NotFound);
+    auto again = nodes.Register(lower, ModuleLease());
+    REQUIRE(again);
+    CHECK(again.Value() != id);
+    CHECK(&EngineRigNodes() == &EngineRigNodes());
+}
+
+TEST(RigNodeRegistry_ChecksTheDescription) {
+    const RigNodeType add = AddNode();
+    const auto key = [&add](StringView text) noexcept {
+        return RegisterChanged(add, [text](RigNodeType& type) noexcept { type.key = text; });
+    };
+    CHECK(key("") == ErrorCode::InvalidArgument);
+    CHECK(key("Test Add") == ErrorCode::InvalidArgument);
+    CHECK(key("Graph.Add") == ErrorCode::InvalidArgument);
+    CHECK(key("graph.Add") == ErrorCode::InvalidArgument);
+    CHECK(key("None") == ErrorCode::InvalidArgument);
+    CHECK(key("Graphs.Add_1") == ErrorCode::None);
+    char longKey[RigNodeRegistry::MaxKeyBytes + 1];
+    for (char& character : longKey) {
+        character = 'a';
+    }
+
+    CHECK(key(StringView(longKey, RigNodeRegistry::MaxKeyBytes)) == ErrorCode::None);
+    CHECK(key(StringView(longKey, RigNodeRegistry::MaxKeyBytes + 1)) == ErrorCode::InvalidArgument);
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.version = 0; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.version = 2; }));
+    CHECK(RegisterChanged(add, [](RigNodeType& type) noexcept {
+              type.version = 2;
+              type.migrate = &MigrateNothing;
+          }) == ErrorCode::None);
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.displayName = ""; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.evaluate = nullptr; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.execute = &ExecuteAppend; }));
+    CHECK(RegisterChanged(add, [](RigNodeType& type) noexcept {
+              type.kind = RigNodeKind::Event;
+          }) == ErrorCode::Unsupported);
+    CHECK(RegisterChanged(add, [](RigNodeType& type) noexcept { type.kind = RigNodeKind::Flow; }) ==
+          ErrorCode::Unsupported);
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept {
+        type.stateSize = RigNodeRegistry::MaxNodeDataBytes + 1;
+    }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.stateAlign = 32; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.stateAlign = 3; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.stateAlign = 0; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.settingsSize = 8; }));
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.describePins = &DescribeSumPins; }));
+    CHECK(IsInvalid(SumNode(), [](RigNodeType& type) noexcept { type.properties = nullptr; }));
+    CHECK(IsInvalid(SumNode(), [](RigNodeType& type) noexcept { type.readSettings = nullptr; }));
+    CHECK(IsInvalid(SumNode(), [](RigNodeType& type) noexcept { type.settingsAlign = 32; }));
+}
+
+TEST(RigNodeRegistry_ChecksPins) {
+    CHECK(!IsPinInvalid([](RigNodePin*) noexcept {}));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = ""; }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = "none"; }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = "b"; }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0].type = static_cast<RigValueType>(RigValueTypeCount);
+    }));
+    CHECK(
+        IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].kind = static_cast<RigPinKind>(3); }));
+    CHECK(IsPinInvalid(
+        [](RigNodePin* pins) noexcept { pins[0].direction = static_cast<RigPinDirection>(3); }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0].defaultValue.numbers[0] = platform::PlatformMath::QuietNaN<double>();
+    }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].defaultValue.numbers[1] = 1.0; }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].defaultValue.name = "x"; }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0].isArray = true;
+        pins[0].defaultValue.numbers[0] = 1.0;
+    }));
+    CHECK(!IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0] = RigInputPin("A", RigValueType::Name, StringView("hand"));
+    }));
+    // 값 노드에는 실행 핀과 고치는 핀이 없고 결과가 있다.
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0] = RigExecuteInputPin(); }));
+    CHECK(IsPinInvalid(
+        [](RigNodePin* pins) noexcept { pins[0].direction = RigPinDirection::InOut; }));
+    CHECK(IsPinInvalid(
+        [](RigNodePin* pins) noexcept { pins[2].direction = RigPinDirection::Input; }));
+    // 실행 노드에는 실행 입력과 출력이 하나씩이다.
+    const RigNodeType append = ExecutionNode("Test.Append", AppendPins, &ExecuteAppend);
+    CHECK(IsInvalid(append, [](RigNodeType& type) noexcept {
+        type.pins = Span<const RigNodePin>(AppendPins, 3);
+    }));
+    CHECK(IsInvalid(append, [](RigNodeType& type) noexcept {
+        type.pins = Span<const RigNodePin>(AppendPins + 1, 3);
+    }));
+    // Any 핀과 타입의 목록은 함께 있다.
+    RigNodeType pass = PureNode("Test.Pass", PassPins, &EvaluatePass);
+    CHECK(IsInvalid(pass, [](RigNodeType&) noexcept {}));
+    CHECK(IsInvalid(pass, [](RigNodeType& type) noexcept { type.anyTypes = RepeatedTypes; }));
+    CHECK(IsInvalid(AddNode(), [](RigNodeType& type) noexcept { type.anyTypes = PassTypes; }));
+}
+
+TEST(RigNodeRegistry_CollectsPinsFromProperties) {
+    SystemAllocator allocator;
+    RigNodePinList pins(allocator);
+    REQUIRE(CollectRigNodePins(SumNode(), Span<const uint8>(), allocator, pins));
+    CHECK(pins.View().Size() == 2);
+    const auto collect = [&](uint32 count) noexcept {
+        nodegraph::NodePropertyWriter writer(allocator,
+                                             GeneratedType<nodegraph::GraphEdge>::Schema());
+        CHECK(writer.WriteInteger("order", count));
+        auto bytes = writer.Finish();
+        CHECK(bytes);
+        return bytes ? CollectRigNodePins(SumNode(), bytes.Value().View(), allocator, pins).Error()
+                     : bytes.Error();
+    };
+    CHECK(collect(3) == ErrorCode::None);
+    REQUIRE(pins.View().Size() == 5);
+    CHECK(pins.View()[4].key == StringView("Item2"));
+    CHECK(collect(RigNodePinList::MaxPins - 2) == ErrorCode::None);
+    CHECK(pins.View()[2].key == StringView("Item0"));
+    CHECK(collect(RigNodePinList::MaxPins - 1) == ErrorCode::InvalidArgument);
+    const uint8 garbage[] = {1, 2, 3};
+    CHECK(!CollectRigNodePins(SumNode(), garbage, allocator, pins));
+}
+
+TEST(RigNodeRegistry_FailsCleanlyWithoutMemory) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    for (uint64 attempt = 1;; ++attempt) {
+        RigNodeRegistry nodes(failing);
+        failing.FailOnAttempt(attempt);
+        const auto registered = nodes.Register(AddNode(), ModuleLease());
+        failing.DisableFailure();
+        if (registered) {
+            CHECK(attempt > 1);
+            break;
+        }
+
+        CHECK(registered.Error() == ErrorCode::OutOfMemory && nodes.Nodes().IsEmpty());
+        CHECK(nodes.Revision() == 0);
+    }
+}
