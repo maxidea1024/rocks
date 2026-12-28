@@ -62,6 +62,26 @@ struct Fixture {
     VirtualTextureCells cells;
     uint64 frame = 100;
 };
+// 테이블 텍스처의 크기다. 칸으로 나누면 전체의 크기가 아니라 긴 축이 정한 정사각형이다.
+TEST(VirtualTextureTableExtent_PlainAndAdaptive) {
+    const VirtualTextureTableExtent plain = MakeVirtualTextureTableExtent(64, 16, 6, true);
+    CHECK(plain.width == 64 && plain.height == 16 && plain.mips == 7);
+    // 64×16, 32×8, 16×4, 8×2, 4×1, 2×1, 1×1이다.
+    CHECK(plain.ByteCount() == (1024 + 256 + 64 + 16 + 4 + 2 + 1) * 4);
+    const VirtualTextureTableExtent off =
+        MakeVirtualTextureTableExtent(1u << 14, 1u << 14, 14, false);
+    CHECK(off.width == 1u << 14 && off.height == 1u << 14 && off.mips == 15);
+
+    const VirtualTextureTableExtent small =
+        MakeVirtualTextureTableExtent(1u << 14, 1u << 9, 14, true);
+    CHECK(small.width == 1024 && small.height == 1024 && small.mips == 9);
+    const VirtualTextureTableExtent middle =
+        MakeVirtualTextureTableExtent(1u << 15, 1u << 17, 17, true);
+    CHECK(middle.width == 2048 && middle.height == 2048 && middle.mips == 10);
+    const VirtualTextureTableExtent large =
+        MakeVirtualTextureTableExtent(1u << 20, 1u << 20, 20, true);
+    CHECK(large.width == 4096 && large.height == 4096 && large.mips == 11);
+}
 
 TEST(VirtualTextureCells_LayoutFollowsTheLongAxis) {
     struct Expected {

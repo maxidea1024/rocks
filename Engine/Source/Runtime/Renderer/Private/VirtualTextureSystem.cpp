@@ -698,6 +698,8 @@ Result<void> VirtualTextureSystem::ChangeCells(SceneState& scene,
         statistics_.cellsGrown += counters.grown;
         statistics_.cellsShrunk += counters.shrunk;
         statistics_.cellsRefused += counters.refused;
+        statistics_.cellTableTexels += texture->cells.Table().Texels();
+        statistics_.cellTableTexelsUsed += texture->cells.Table().UsedTexels();
         hasMoved = hasMoved || counters.grown + counters.shrunk > 0;
     }
 

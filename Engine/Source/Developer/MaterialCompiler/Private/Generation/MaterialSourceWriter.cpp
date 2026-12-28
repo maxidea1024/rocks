@@ -1612,6 +1612,11 @@ Result<void> SourceWriter::VirtualTexture(const IrValue& value) noexcept {
     }
 
     const uint64 slot = texture.immediate[3];
+    if (slot >= module_.Textures().Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool isAdaptive = module_.Textures()[static_cast<usize>(slot)].isAdaptive;
     Result<void> written = Result<void>::Success();
     const auto step = [&written](Result<void> next) noexcept {
         if (written && !next) {
@@ -1632,8 +1637,9 @@ Result<void> SourceWriter::VirtualTexture(const IrValue& value) noexcept {
     switch (value.op) {
     case IrOp::VirtualTextureUv: {
         const bool isDirection = value.immediate[0] != 0;
-        step(Raw(isDirection ? StringView("MaterialVirtualTextureUvDirection(")
-                             : StringView("MaterialVirtualTextureUv(")));
+        step(Raw(isDirection  ? StringView("MaterialVirtualTextureUvDirection(")
+                 : isAdaptive ? StringView("MaterialAdaptiveVirtualTextureUv(")
+                              : StringView("MaterialVirtualTextureUv(")));
         step(Operand(value.operands[1]));
         if (!isDirection) {
             constant(OriginTile);
@@ -1646,7 +1652,8 @@ Result<void> SourceWriter::VirtualTexture(const IrValue& value) noexcept {
     }
 
     case IrOp::VirtualTextureLoad:
-        step(Raw("LoadMaterialVirtualTexture("));
+        step(Raw(isAdaptive ? StringView("LoadMaterialAdaptiveVirtualTexture(")
+                            : StringView("LoadMaterialVirtualTexture(")));
         step(TextureName(slot, StringView()));
         for (uint32 vector = 0; vector < LookupVectors; ++vector) {
             constant(vector);

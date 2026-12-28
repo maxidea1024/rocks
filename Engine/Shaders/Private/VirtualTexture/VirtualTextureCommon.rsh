@@ -16,6 +16,9 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Shared/VirtualTextureLayout.h"
 
+// 1보다 작은 가장 큰 float다. 아주 작은 음수의 frac은 1로 반올림된다.
+static const float VirtualTextureBelowOne = 0.99999994;
+
 // C++ VirtualTextureLookupConstants(Renderer/VirtualTextureSampling.h)를 푼 것이다.
 struct VirtualTextureLookup {
     // level 0의 페이지 수다.
@@ -31,6 +34,8 @@ struct VirtualTextureLookup {
     // 풀 텍스처 크기의 역수다.
     float2 poolTexelSize;
     float maxAnisotropy;
+    // 칸 하나의 level 수다. 칸으로 나누지 않으면 0이다(VirtualTextureAdaptive.rsh).
+    uint cellLevels;
 };
 
 // 페이지 하나를 찾은 결과다. valid가 거짓이면 나머지를 쓰지 않는다.
@@ -39,6 +44,8 @@ struct VirtualTexturePageSample {
     float2 uv;
     float2 dx;
     float2 dy;
+    // 찾은 페이지 안의 자리([0, 1))다.
+    float2 offset;
     // 찾은 페이지의 level이다. 요청한 level이 없으면 그보다 크다.
     uint level;
     bool valid;
@@ -55,6 +62,7 @@ VirtualTextureLookup MakeVirtualTextureLookup(float4 pages, float4 tile, float4 
     lookup.enabled = tile.w > 0.0;
     lookup.poolTexelSize = pool.xy;
     lookup.maxAnisotropy = pool.z;
+    lookup.cellLevels = uint(pool.w);
     return lookup;
 }
 
@@ -98,17 +106,19 @@ uint VirtualTextureRequestAt(VirtualTextureLookup lookup, float2 uv, uint level)
            (lookup.space << VirtualTextureRequestSpaceShift);
 }
 
-// level의 페이지를 찾는다. 없으면 가장 가까운 조상을 쓴다. 그마저 없으면 valid가 거짓이다.
-VirtualTexturePageSample LoadVirtualTexturePage(Texture2D<uint> pageTable, VirtualTextureLookup lookup, float2 uv,
-                                                float2 dxUv, float2 dyUv, uint level) {
-    const uint entry = pageTable.Load(int3(int2(VirtualTexturePageOf(lookup, uv, level)), int(level)));
-    const uint entryLevel = (entry >> VirtualTextureEntryLevelShift) & VirtualTextureEntryLevelMask;
+uint VirtualTextureEntryLevel(uint entry) {
+    return (entry >> VirtualTextureEntryLevelShift) & VirtualTextureEntryLevelMask;
+}
+
+// 페이지 테이블의 값으로 풀의 자리를 낸다. offset은 그 값의 페이지 안의 자리다.
+VirtualTexturePageSample MakeVirtualTexturePageSample(VirtualTextureLookup lookup, uint entry, float2 offset,
+                                                      float2 dxUv, float2 dyUv) {
     const float2 tile =
         float2(uint2(entry, entry >> VirtualTextureEntryTileBits) & VirtualTextureEntryTileMask);
-    // 찾은 페이지의 level에서 다시 센 자리다.
-    const float2 pagesAtLevel = lookup.pages / float(1u << entryLevel);
+    const uint level = VirtualTextureEntryLevel(entry);
+    const float2 pagesAtLevel = lookup.pages / float(1u << level);
     const float border = 0.5 * (lookup.paddedTileSize - lookup.tileSize);
-    const float2 texel = tile * lookup.paddedTileSize + border + frac(uv * pagesAtLevel) * lookup.tileSize;
+    const float2 texel = tile * lookup.paddedTileSize + border + offset * lookup.tileSize;
     float2 dx = dxUv * pagesAtLevel * lookup.tileSize;
     float2 dy = dyUv * pagesAtLevel * lookup.tileSize;
     // 비등방 표본은 중심에서 긴 쪽의 절반까지 나간다. 테두리를 넘으면 옆 타일이 섞인다. bilinear가 쓰는 한 texel을 뺀다.
@@ -119,7 +129,17 @@ VirtualTexturePageSample LoadVirtualTexturePage(Texture2D<uint> pageTable, Virtu
     result.uv = texel * lookup.poolTexelSize;
     result.dx = dx * lookup.poolTexelSize;
     result.dy = dy * lookup.poolTexelSize;
-    result.level = entryLevel;
+    result.offset = offset;
+    result.level = level;
     result.valid = entry != 0u;
     return result;
+}
+
+// level의 페이지를 찾는다. 없으면 가장 가까운 조상을 쓴다. 그마저 없으면 valid가 거짓이다.
+VirtualTexturePageSample LoadVirtualTexturePage(Texture2D<uint> pageTable, VirtualTextureLookup lookup, float2 uv,
+                                                float2 dxUv, float2 dyUv, uint level) {
+    const uint entry = pageTable.Load(int3(int2(VirtualTexturePageOf(lookup, uv, level)), int(level)));
+    // 찾은 페이지의 level에서 다시 센 자리다.
+    const float2 offset = frac(uv * (lookup.pages / float(1u << VirtualTextureEntryLevel(entry))));
+    return MakeVirtualTexturePageSample(lookup, entry, offset, dxUv, dyUv);
 }

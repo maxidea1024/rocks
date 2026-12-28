@@ -75,7 +75,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 ## 4.2 페이지 테이블 텍스처
 
-- 공간마다 `R32Uint` 2D 텍스처 하나이고 mip은 level 수와 같다. 크기는 타일 수를 2의 제곱으로 올린 것이다.
+- 공간마다 `R32Uint` 2D 텍스처 하나이고 mip은 level 수와 같다. 크기는 타일 수를 2의 제곱으로 올린 것이다. adaptive는 11.2절의 정사각형이다.
 - 고치기는 mip마다 pass 하나다. 3.3절의 목록을 인스턴스 사각형으로 그린다. 블렌드가 없고 인스턴스 순서가 곧 쓰는 순서다. compute shader는 겹치는 사각형의 순서를 지키지 못하므로 쓰지 않는다.
 - 고칠 것이 없는 mip은 pass를 만들지 않는다.
 - 만든 프레임에 모든 mip을 0으로 지운다.
@@ -138,7 +138,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 ## 4.6 통계
 
-`VirtualTextureStatistics`(요청한 페이지와 없던 페이지, 만들고 다시 그리고 이어 고친 타일, 버린 것과 미룬 것)와 `VirtualTexturePoolStatistics`(풀마다 쓰는 타일과 잠근 타일과 mip bias)다. `render.virtual_texture.stats`를 켜면 화면에 글자로 보인다(9.1.5절).
+`VirtualTextureStatistics`(요청한 페이지와 없던 페이지, 만들고 다시 그리고 이어 고친 타일, 버린 것과 미룬 것)와 `VirtualTexturePoolStatistics`(풀마다 쓰는 타일과 잠근 타일과 mip bias)다. `render.virtual_texture.stats`를 켜면 화면에 글자로 보인다(9.1.5절). adaptive인 것이 있으면 칸의 수, 테이블의 크기와 쓴 양, 키우고 줄이고 거절한 칸을 더한다.
 
 **자리 잡음**(`RuntimeVirtualTextureGpu::IsSettled`). 다시 그릴 것과 임시 타일(6.6절)이 없고, 피드백이 한 바퀴(칸² 프레임) 도는 동안 없는 페이지가 한 번도 나오지 않으면 자리 잡은 것이다. 한 프레임은 픽셀의 1/256만 보므로 한 번 깨끗한 것으로는 모자란다. 그 사이에 이 장면의 타일이 빠지면 처음부터 다시 센다. 카메라를 옮긴 쪽은 다시 세기를 직접 부른다(`RestartCleanFeedback`). 머티리얼이 n번 읽으면 n바퀴, 두 level을 섞는 view는 그 두 배가 필요하다. 화면 자체 시험과 캡처는 시간을 재지 않고 이 값을 기다린다. 시험은 `feedback_tile_size`를 4로 낮춰 한 바퀴를 16프레임으로 줄인다. 화면이 커서 판이 장치의 한도를 넘으면 칸을 넓히므로 한 바퀴도 길어진다(`VirtualTextureGpu::FeedbackLap`).
 

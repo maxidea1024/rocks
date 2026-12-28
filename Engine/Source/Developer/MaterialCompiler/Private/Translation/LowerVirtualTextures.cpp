@@ -298,7 +298,8 @@ Result<IrValueId> VirtualTextureWorldPosition(LoweringContext& context, Position
     return context.Coerce(position.Value(), MaterialPinType::Double3, "WorldPosition");
 }
 
-// 읽는 자리의 UV(Float2)다. 진단했으면 NoIrValue다.
+// 읽는 자리의 UV다. Float2이고, adaptive면 Float4(높은 쪽 둘, 낮은 쪽 둘)다. 진단했으면
+// NoIrValue다.
 Result<IrValueId> VirtualTextureReadUv(LoweringContext& context, IrValueId texture,
                                        const VirtualTextureReadSettings& settings) noexcept {
     auto hasCoordinates = context.IsConnected("Coordinates");
@@ -323,8 +324,14 @@ Result<IrValueId> VirtualTextureReadUv(LoweringContext& context, IrValueId textu
                                 ? IrAddressModeWrap
                                 : IrAddressModeClamp;
         const uint32 modes = axis | axis << IrAddressModeBits;
-        return FitFloat(context, coordinates.Value(), VirtualTextureUvComponents, modes,
-                        "Coordinates", "Texture coordinates must be numeric", true);
+        auto fitted = FitFloat(context, coordinates.Value(), VirtualTextureUvComponents, modes,
+                               "Coordinates", "Texture coordinates must be numeric", true);
+        if (!settings.isAdaptive || !fitted || fitted.Value() == NoIrValue) {
+            return fitted;
+        }
+
+        auto low = context.Zero(IrFloat(VirtualTextureUvComponents));
+        return low ? context.Append(fitted.Value(), low.Value()) : Move(low);
     }
 
     auto world = VirtualTextureWorldPosition(context, settings.origin, hasPosition.Value());
@@ -380,10 +387,33 @@ Result<IrValueId> VirtualTextureGivenGradients(LoweringContext& context, IrValue
     return context.Append(gradients[0], gradients[1]);
 }
 
+// uv의 화면 미분 하나(Float2)다. 두 float로 나눈 UV면 두 쪽의 미분을 더한다. 진단했으면
+// NoIrValue다.
+Result<IrValueId> VirtualTextureScreenGradient(LoweringContext& context, IrOp axis, IrValueId uv,
+                                               bool isAdaptive) noexcept {
+    static constexpr uint8 High[] = {0, 1};
+    static constexpr uint8 Low[] = {2, 3};
+    auto gradient = context.Unary(axis, uv, NumberRule::FloatOnly);
+    if (!isAdaptive || !gradient || gradient.Value() == NoIrValue) {
+        return gradient;
+    }
+
+    auto high = context.Swizzle(gradient.Value(), High);
+    auto low = context.Swizzle(gradient.Value(), Low);
+    if (!high || !low) {
+        return !high ? Move(high) : Move(low);
+    }
+
+    return high.Value() == NoIrValue || low.Value() == NoIrValue
+               ? Result<IrValueId>::Success(NoIrValue)
+               : context.Binary(IrOp::Add, high.Value(), low.Value(), NumberRule::FloatOnly);
+}
+
 // uv의 화면 미분(Float4)이다.
-Result<IrValueId> VirtualTextureScreenGradients(LoweringContext& context, IrValueId uv) noexcept {
-    auto ddx = context.Unary(IrOp::Ddx, uv, NumberRule::FloatOnly);
-    auto ddy = context.Unary(IrOp::Ddy, uv, NumberRule::FloatOnly);
+Result<IrValueId> VirtualTextureScreenGradients(LoweringContext& context, IrValueId uv,
+                                                bool isAdaptive) noexcept {
+    auto ddx = VirtualTextureScreenGradient(context, IrOp::Ddx, uv, isAdaptive);
+    auto ddy = VirtualTextureScreenGradient(context, IrOp::Ddy, uv, isAdaptive);
     if (!ddx || !ddy) {
         return !ddx ? Move(ddx) : Move(ddy);
     }
@@ -439,9 +469,10 @@ Result<bool> ApplyVirtualTextureViewBias(LoweringContext& context,
 
 // mip 방식대로 정한 미분과 mip 값이다(7.6절의 표). 진단했으면 거짓이다.
 Result<bool> VirtualTextureMipOf(LoweringContext& context, IrValueId texture, IrValueId uv,
-                                 RuntimeVirtualTextureMipValueMode mode,
+                                 const VirtualTextureReadSettings& settings,
                                  VirtualTextureMip& out) noexcept {
     using Mode = RuntimeVirtualTextureMipValueMode;
+    const Mode mode = settings.mipMode;
     const bool isGiven = mode == Mode::DerivativeUV || mode == Mode::DerivativeWorld;
     const bool readsMip = mode == Mode::MipLevel || mode == Mode::MipBias;
     // 픽셀 밖의 단계에는 화면 미분이 없다. 미분을 준 방식은 그대로 둔다.
@@ -450,7 +481,7 @@ Result<bool> VirtualTextureMipOf(LoweringContext& context, IrValueId texture, Ir
     auto gradients =
         isGiven ? VirtualTextureGivenGradients(context, texture, mode == Mode::DerivativeWorld)
         : out.isLevel ? context.Zero(IrFloat(MaxIrComponents))
-                      : VirtualTextureScreenGradients(context, uv);
+                      : VirtualTextureScreenGradients(context, uv, settings.isAdaptive);
     if (!gradients || gradients.Value() == NoIrValue) {
         return gradients ? Result<bool>::Success(false) : Result<bool>::Failure(gradients.Error());
     }
@@ -539,8 +570,7 @@ Result<void> LowerVirtualTextureRead(LoweringContext& context, bool isParameterN
     }
 
     VirtualTextureMip mip;
-    auto resolved =
-        VirtualTextureMipOf(context, texture.Value(), uv.Value(), settings.mipMode, mip);
+    auto resolved = VirtualTextureMipOf(context, texture.Value(), uv.Value(), settings, mip);
     if (!resolved || !resolved.Value()) {
         return resolved ? Result<void>::Success() : Result<void>::Failure(resolved.Error());
     }

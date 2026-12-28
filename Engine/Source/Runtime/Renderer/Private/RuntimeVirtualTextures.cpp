@@ -29,7 +29,7 @@ bool SameTransform(const Transform& left, const Transform& right) noexcept {
 bool SameRoom(const RuntimeVirtualTextureShape& left,
               const RuntimeVirtualTextureShape& right) noexcept {
     return left.layout == right.layout && left.tiles == right.tiles &&
-           left.maxLevel == right.maxLevel;
+           left.maxLevel == right.maxLevel && left.values.isAdaptive == right.values.isAdaptive;
 }
 
 RuntimeVirtualTextureShape ShapeOf(const graphics::Device& device,
@@ -55,6 +55,7 @@ VirtualTextureDesc SystemDescOf(const RenderSceneId& scene,
     desc.maxLevel = shape.maxLevel;
     desc.priority = static_cast<uint8>(RuntimeVirtualTexturePriority(shape.values));
     desc.continuousUpdate = shape.values.continuousUpdate;
+    desc.isAdaptive = shape.values.isAdaptive;
     return desc;
 }
 
@@ -80,15 +81,16 @@ void ReportCreated(RenderVirtualTextureId texture,
                    const RuntimeVirtualTextureShape& shape) noexcept {
     constexpr uint64 BytesPerMegabyte = 1024 * 1024;
     const VirtualTexturePoolLayout& pool = shape.layout.pool;
-    Log::Info(LogRenderer,
-              "Runtime virtual texture {Asset}: {Content}, {Columns} x {Rows} tiles of {TileSize} "
-              "texels, {LayerCount} layers from {Format}, compression {Compression}, {Megabytes} "
-              "MB if every tile was in memory",
-              texture.asset, VirtualTextureContentName(shape.values.content), shape.tiles.x,
-              shape.tiles.y, pool.tileSize, pool.layerCount,
-              graphics::PixelFormatName(pool.layers[0]),
-              RuntimeVirtualTextureCompressionName(shape.layout.compression),
-              RuntimeVirtualTextureByteCount(pool, shape.tiles, shape.maxLevel) / BytesPerMegabyte);
+    Log::Info(
+        LogRenderer,
+        "Runtime virtual texture {Asset}: {Content}, {Columns} x {Rows} tiles of {TileSize} "
+        "texels, {LayerCount} layers from {Format}, compression {Compression}, {PageTable} page "
+        "table, {Megabytes} MB if every tile was in memory",
+        texture.asset, VirtualTextureContentName(shape.values.content), shape.tiles.x,
+        shape.tiles.y, pool.tileSize, pool.layerCount, graphics::PixelFormatName(pool.layers[0]),
+        RuntimeVirtualTextureCompressionName(shape.layout.compression),
+        shape.values.isAdaptive ? "adaptive" : "plain",
+        RuntimeVirtualTextureByteCount(pool, shape.tiles, shape.maxLevel) / BytesPerMegabyte);
 }
 
 } // namespace

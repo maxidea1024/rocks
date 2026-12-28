@@ -23,7 +23,9 @@ VirtualTexturePatternOutput PatternPS(float4 position : SV_Position) {
     const uint2 owner = uint2(texel) / uint(tileSize);
     const uint odd = (uint(texel.x) + uint(texel.y) + Pattern.page.w) & 1u;
     VirtualTexturePatternOutput output;
-    output.page = float4(float2(owner) * 16.0, 64.0 + 64.0 * float(odd), 16.0 + 32.0 * float(Pattern.page.z)) / 255.0;
-    output.level = (24.0 + 48.0 * float(Pattern.page.z)) / 255.0;
+    // 큰 가상 텍스처에서는 열여섯 페이지와 네 level마다 되풀이한다.
+    const float shade = float(Pattern.page.z & 3u);
+    output.page = float4(float2(owner & 15u) * 16.0, 64.0 + 64.0 * float(odd), 16.0 + 32.0 * shade) / 255.0;
+    output.level = (24.0 + 48.0 * shade) / 255.0;
     return output;
 }

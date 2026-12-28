@@ -507,6 +507,24 @@ TEST(MaterialIr_VirtualTextureOperandRules) {
               .Error() == Invalid);
 
     CHECK(builder.TextureSample({}, v, x2, NoIrValue, NoIrValue).Error() == Invalid);
+
+    // adaptive면 위치의 UV와 읽기의 UV가 두 float로 나뉜 Float4다. 방향은 그대로 Float2다.
+    IrTexture wide = ground;
+    wide.id = Guid{0x54, 3};
+    wide.defaultAsset = wide.id;
+    wide.isAdaptive = true;
+    auto adaptive = builder.Texture(wide, 0);
+    REQUIRE(adaptive);
+    const IrValueId a = adaptive.Value();
+    auto precise = builder.VirtualTextureUv(a, world.Value(), false);
+    auto axis = builder.VirtualTextureUv(a, x3, true);
+    REQUIRE(precise && axis);
+    CHECK(builder.Value(precise.Value()).type == IrFloat(4));
+    CHECK(builder.Value(axis.Value()).type == IrFloat(2));
+    CHECK(builder.VirtualTextureLoad(a, precise.Value(), x4, x1, 0, false, true).IsOk());
+    CHECK(builder.VirtualTextureLoad(a, x2, x4, x1, 0, false, true).Error() == Invalid);
+    CHECK(builder.VirtualTextureLoad(v, precise.Value(), x4, x1, 0, false, true).Error() ==
+          Invalid);
 }
 
 } // namespace material_ir_tests_file

@@ -39,7 +39,7 @@ slot k의 이름은 sparse volume texture와 같은 규칙이다.
 
 1. 타일 수 X와 Y, 가장 높은 level, mip bias(풀 + CVar)
 2. 타일 크기, 테두리를 더한 타일 크기, 공간 번호, 켜짐 여부
-3. 풀 텍스처 크기의 역수 xy, 비등방의 상한, 0
+3. 풀 텍스처 크기의 역수 xy, 비등방의 상한, 칸 하나의 level 수(adaptive가 아니면 0. 11.4절)
 4. 볼륨 원점의 높은 부분 xyz, 높이의 범위(1 cm 이상)
 5. 볼륨 원점의 낮은 부분 xyz, 높이의 최솟값
 6. U축: 세계 → U의 xyz, 0
@@ -53,7 +53,7 @@ layer는 모두 공유 샘플러 `SharedClampSampler`로 읽는다(UE도 공유 
 
 ## 7.3 계산
 
-`Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`에 두고, 다른 엔진 셰이더도 같은 함수를 쓴다.
+`Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`에 두고, 다른 엔진 셰이더도 같은 함수를 쓴다. adaptive인 자원은 `VirtualTextureAdaptive.rsh`로 자리를 찾는다(11.4절). 아래의 1과 4–6이 달라지고 나머지는 같다.
 
 1. UV = ((위치 − 원점)·U축, (위치 − 원점)·V축). 빼기는 Double이고 결과는 float다. 주소 방식은 `Clamp`(페이지 안쪽 반 texel에서 자름)와 `Wrap`이다.
 2. 변화량은 level 0의 texel 단위다: UV 미분 × 타일 수 × 타일 크기. level = 0.5 × log2(변화량²) + 풀의 bias + 노드의 bias. 비스듬한 면은 짧은 쪽 변화량을 쓰되 비율을 `max_anisotropy`로 자른다. 샘플러가 비등방이 아니어도 그렇다(UE와 같다). view의 자동 mip bias는 번역이 미분이나 mip 값에 넣는다(7.6절). 여기서는 다시 더하지 않는다.

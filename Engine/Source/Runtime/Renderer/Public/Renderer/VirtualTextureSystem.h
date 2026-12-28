@@ -86,6 +86,10 @@ struct VirtualTextureStatistics {
     uint32 cellsGrown = 0;
     uint32 cellsShrunk = 0;
     uint32 cellsRefused = 0;
+    // 칸으로 나눈 페이지 테이블의 texel 수와 그 가운데 자리를 준 것이다. 그런 테이블이 없으면
+    // 0이다.
+    uint64 cellTableTexels = 0;
+    uint64 cellTableTexelsUsed = 0;
 };
 
 // 가상 텍스처의 페이지를 관리한다(Docs/Design/VirtualTexture 3장 — UE FVirtualTextureSystem). 풀과

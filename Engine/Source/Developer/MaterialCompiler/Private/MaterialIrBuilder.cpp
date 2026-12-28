@@ -448,6 +448,11 @@ bool IrBuilder::IsVirtualTexture(IrValueId id) const noexcept {
     return IsValid(id) && values_[id].type == IrTextureType(IrTextureKind::RuntimeVirtualTexture);
 }
 
+IrType IrBuilder::VirtualTextureUvType(IrValueId texture) const noexcept {
+    const usize slot = static_cast<usize>(values_[texture].immediate[3]);
+    return IrFloat(textures_[slot].isAdaptive ? 4 : 2);
+}
+
 bool IrBuilder::IsVirtualTextureLoad(IrValueId id) const noexcept {
     return IsValid(id) && values_[id].op == IrOp::VirtualTextureLoad;
 }
@@ -1664,7 +1669,7 @@ Result<IrValueId> IrBuilder::VirtualTextureUv(IrValueId texture, IrValueId world
     }
 
     IrValue value;
-    value.type = IrFloat(2);
+    value.type = isDirection ? IrFloat(2) : VirtualTextureUvType(texture);
     value.op = IrOp::VirtualTextureUv;
     value.operandCount = 2;
     value.operands[0] = texture;
@@ -1678,8 +1683,9 @@ Result<IrValueId> IrBuilder::VirtualTextureLoad(IrValueId texture, IrValueId uv,
                                                 uint64 addressMode, bool isLevel,
                                                 bool hasFeedback) noexcept {
     if (!IsVirtualTexture(texture) || !IsNumeric(uv) || !IsNumeric(gradients) || !IsNumeric(mip) ||
-        !(values_[uv].type == IrFloat(2)) || !(values_[gradients].type == IrFloat(4)) ||
-        !(values_[mip].type == IrFloat(1)) || addressMode > IrVirtualTextureWrap) {
+        !(values_[uv].type == VirtualTextureUvType(texture)) ||
+        !(values_[gradients].type == IrFloat(4)) || !(values_[mip].type == IrFloat(1)) ||
+        addressMode > IrVirtualTextureWrap) {
         return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
     }
 

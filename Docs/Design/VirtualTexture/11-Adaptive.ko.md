@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-VT8a까지 구현했다. 아직 에셋에서 켤 수 없다. 페이지 테이블은 한 축에 타일 2^12개까지다. 그보다 큰 가상 텍스처는 테이블을 통째로 만들 수 없다. 한 축이 2^16이면 테이블만 23 GB다. 전체를 격자로 나누고, 지금 보는 칸에만 필요한 크기의 테이블을 준다. UE의 `FAdaptiveVirtualTexture`에 해당한다.
+VT8b까지 구현했다. 아직 에셋에서 켤 수 없다. 페이지 테이블은 한 축에 타일 2^12개까지다. 그보다 큰 가상 텍스처는 테이블을 통째로 만들 수 없다. 한 축이 2^16이면 테이블만 23 GB다. 전체를 격자로 나누고, 지금 보는 칸에만 필요한 크기의 테이블을 준다. UE의 `FAdaptiveVirtualTexture`에 해당한다.
 
 UE 경로는 `Engine/Source/Runtime/` 아래이고, `A` = `Renderer/Private/VT/AdaptiveVirtualTexture.cpp`, `S` = 같은 폴더의 `VirtualTextureSystem.cpp`, `E` = `Engine/Private/VT/RuntimeVirtualTexture.cpp`다. 이 장에서 N은 긴 축의 타일 수(log2), level은 전체 가상 텍스처의 level, mip은 테이블 텍스처의 mip이다.
 
@@ -127,7 +127,7 @@ Rocks에서는 **타일의 주인이 늘 전체 가상 텍스처의 페이지다
 | 단계 | 내용 |
 | --- | --- |
 | VT8a | 64 bit 키, Double 영역, 테이블 좌표의 목록, `VirtualTextureTableAllocator`, `VirtualTextureCells`, 시스템과의 연결. 장치 없이 시험하고 보통의 가상 텍스처는 결과가 같다. **구현함** |
-| VT8b | `isAdaptive` 값과 크기, GPU 테이블, 항목 5 bit, 셰이더의 읽기와 피드백, 두 float의 UV, 묶기의 비교, 보기 모드와 통계 |
+| VT8b | `isAdaptive` 값과 크기, GPU 테이블, 항목 5 bit, 셰이더의 읽기와 피드백, 두 float의 UV, 묶기의 비교, 보기 모드와 통계. **구현함** |
 | VT8c | 에셋 필드, 쿠킹, 번역의 거절을 없애기, 에디터의 노드와 속성 행, 시험 에셋과 Sandbox 장면의 칸 |
 
 장치 없이:

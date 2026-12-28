@@ -103,6 +103,9 @@ SANDBOX_PIXEL(VirtualTexturePatternPS, "VirtualTexturePattern.rsf", "PatternPS")
 SANDBOX_PIXEL(VirtualTextureReadPS, "VirtualTextureRead.rsf", "ReadPS")
 SANDBOX_PIXEL_REQUIRES(VirtualTextureFeedbackPS, "VirtualTextureRead.rsf", "FeedbackPS",
                        ::rocks::shader::ShaderFeaturePixelStorage)
+SANDBOX_PIXEL(VirtualTextureAdaptiveReadPS, "VirtualTextureRead.rsf", "AdaptiveReadPS")
+SANDBOX_PIXEL_REQUIRES(VirtualTextureAdaptiveFeedbackPS, "VirtualTextureRead.rsf",
+                       "AdaptiveFeedbackPS", ::rocks::shader::ShaderFeaturePixelStorage)
 
 SANDBOX_COMPUTE(BlockCompressionBc1CS, "BlockCompression.rsf", "Bc1CS")
 SANDBOX_COMPUTE(BlockCompressionBc3CS, "BlockCompression.rsf", "Bc3CS")

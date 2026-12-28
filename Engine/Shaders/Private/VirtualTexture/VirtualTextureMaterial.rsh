@@ -8,15 +8,15 @@
 
 #include "/Engine/Private/Common/SharedSamplers.rsh"
 #include "/Engine/Private/Material/MaterialDouble.rsh"
+#include "/Engine/Private/Math/ExtendedPrecision.rsh"
 #include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureUnpack.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureAdaptive.rsh"
 #include "/Engine/Private/VirtualTexture/VirtualTextureCommon.rsh"
 #include "/Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh"
 
 // 번역기가 넘기는 주소 방식이다(노드의 RuntimeVirtualTextureAddressMode와 같은 번호).
 static const uint MaterialVirtualTextureClamp = 0u;
 static const uint MaterialVirtualTextureWrap = 1u;
-// 1보다 작은 가장 큰 float다. 아주 작은 음수의 frac은 1로 반올림된다.
-static const float MaterialVirtualTextureBelowOne = 0.99999994;
 // 보기 모드가 긋는 페이지 경계선 폭의 상한이다(페이지의 비율).
 static const float MaterialVirtualTextureMaxLine = 0.1;
 
@@ -66,7 +66,7 @@ void RecordMaterialVirtualTextureRequest(uint request) {
 }
 
 // 읽기 가운데 차이가 가장 큰 것을 남긴다. 같으면 먼저 읽은 것이다.
-void RecordMaterialVirtualTextureView(VirtualTextureLookup lookup, float2 uv, float4 gradients, uint requestedLevel,
+void RecordMaterialVirtualTextureView(VirtualTextureLookup lookup, float4 gradients, uint requestedLevel,
                                       VirtualTexturePageSample page) {
     if (!materialVirtualTextureState.showsReads) {
         return;
@@ -84,8 +84,7 @@ void RecordMaterialVirtualTextureView(VirtualTextureLookup lookup, float2 uv, fl
         const float2 pages = lookup.pages / float(1u << page.level);
         const float2 width =
             clamp((abs(gradients.xy) + abs(gradients.zw)) * pages, 1.0 / lookup.tileSize, MaterialVirtualTextureMaxLine);
-        const float2 place = frac(uv * pages);
-        view.border = any(min(place, 1.0 - place) < width);
+        view.border = any(min(page.offset, 1.0 - page.offset) < width);
     }
 
     view.count = kept.count + 1u;
@@ -100,23 +99,38 @@ float2 MaterialVirtualTextureUv(MaterialDouble3 position, float4 originTile, flo
     return float2(dot(offset, axisU.xyz), dot(offset, axisV.xyz));
 }
 
+// 칸으로 나눈 가상 텍스처의 UV다. (높은 쪽 둘, 낮은 쪽 둘)이고 둘의 합이 좌표다. 페이지가 2^20개면 float 하나로는 texel을
+// 가를 수 없다.
+float4 MaterialAdaptiveVirtualTextureUv(MaterialDouble3 position, float4 originTile, float4 originOffset, float4 axisU,
+                                        float4 axisV) {
+    // tile의 차이는 정수이고 tile의 크기는 2의 거듭제곱이라 곱이 정확하다.
+    ExtendedFloat3 tiles;
+    tiles.high = (position.tile - originTile.xyz) * MaterialDoubleTileSize;
+    tiles.low = (float3)0.0;
+    ExtendedFloat3 offsets;
+    TwoSum(position.offset, -originOffset.xyz, offsets.high, offsets.low);
+    const ExtendedFloat3 offset = ExtendedAdd(tiles, offsets);
+    const float2 u = ExtendedDot(offset, axisU.xyz);
+    const float2 v = ExtendedDot(offset, axisV.xyz);
+    return float4(u.x, v.x, u.y, v.y);
+}
+
 // 세계의 방향이나 변화량을 UV의 변화량으로 바꾼다.
 float2 MaterialVirtualTextureUvDirection(float3 direction, float4 axisU, float4 axisV) {
     return float2(dot(direction, axisU.xyz), dot(direction, axisV.xyz));
 }
 
-// 페이지 테이블을 읽는다. gradients는 (ddx, ddy)이고 mip은 isLevel이면 읽을 level, 아니면 더하는 bias다. 결과의 줄은
-// (두 level의 uv), (첫 level의 ddx, ddy), (둘째 level의 ddx, ddy), (페이지가 있으면 1, 섞는 비율, 0, 0)이다.
-float4x4 LoadMaterialVirtualTexture(Texture2D<uint> pageTable, float4 pages, float4 tile, float4 pool, float2 uv,
-                                    float4 gradients, float mip, uint addressMode, bool isLevel, bool hasFeedback) {
-    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(pages, tile, pool);
-    if (!lookup.enabled) {
-        return (float4x4)0.0;
-    }
+// 섞을 두 level이다. blend가 0이면 첫 level만 읽는다.
+struct MaterialVirtualTextureLevels {
+    uint first;
+    uint second;
+    float blend;
+    // 샘플러에 줄 미분이다.
+    float4 gradients;
+};
 
-    const float2 address = addressMode == MaterialVirtualTextureWrap
-                               ? min(frac(uv), MaterialVirtualTextureBelowOne)
-                               : ClampVirtualTextureUv(lookup, uv);
+MaterialVirtualTextureLevels PickMaterialVirtualTextureLevels(VirtualTextureLookup lookup, float4 gradients, float mip,
+                                                              bool isLevel) {
     float level;
     if (isLevel) {
         level = floor(mip + lookup.mipBias);
@@ -128,35 +142,91 @@ float4x4 LoadMaterialVirtualTexture(Texture2D<uint> pageTable, float4 pages, flo
     }
 
     level = clamp(level, 0.0, float(lookup.maxLevel));
-    const uint firstLevel = uint(level);
-    const uint secondLevel = min(firstLevel + 1u, lookup.maxLevel);
-    float blend = level - float(firstLevel);
-
+    MaterialVirtualTextureLevels levels;
+    levels.first = uint(level);
+    levels.second = min(levels.first + 1u, lookup.maxLevel);
+    levels.blend = level - float(levels.first);
     // 미분이 0이면 샘플러가 비등방으로 거르지 않는다.
-    const float4 filterGradients = isLevel || lookup.maxAnisotropy <= 1.0 ? (float4)0.0 : gradients;
-    const VirtualTexturePageSample first =
-        LoadVirtualTexturePage(pageTable, lookup, address, filterGradients.xy, filterGradients.zw, firstLevel);
-    RecordMaterialVirtualTextureView(lookup, address, gradients, firstLevel, first);
+    levels.gradients = isLevel || lookup.maxAnisotropy <= 1.0 ? (float4)0.0 : gradients;
+    return levels;
+}
+
+// 섞는 두 level을 번갈아 적는다. 한쪽만 적으면 다른 쪽이 끝내 오지 않는다.
+bool TakesSecondMaterialVirtualTextureLevel(MaterialVirtualTextureLevels levels) {
+    return levels.blend > 0.0 && VirtualTextureFeedbackTakesSecondLevel(materialVirtualTextureState.feedback,
+                                                                        materialVirtualTextureState.pixel);
+}
+
+// 읽은 두 페이지의 값이다. 줄은 (두 level의 uv), (첫 level의 ddx, ddy), (둘째 level의 ddx, ddy), (페이지가 있으면 1, 섞는
+// 비율, 0, 0)이다.
+float4x4 PackMaterialVirtualTexturePages(VirtualTexturePageSample first, VirtualTexturePageSample second, float blend) {
+    return float4x4(float4(first.uv, second.uv), float4(first.dx, first.dy), float4(second.dx, second.dy),
+                    float4(first.valid ? 1.0 : 0.0, second.valid ? blend : 0.0, 0.0, 0.0));
+}
+
+// 페이지 테이블을 읽는다. gradients는 (ddx, ddy)이고 mip은 isLevel이면 읽을 level, 아니면 더하는 bias다. 결과는
+// PackMaterialVirtualTexturePages의 것이다.
+float4x4 LoadMaterialVirtualTexture(Texture2D<uint> pageTable, float4 pages, float4 tile, float4 pool, float2 uv,
+                                    float4 gradients, float mip, uint addressMode, bool isLevel, bool hasFeedback) {
+    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(pages, tile, pool);
+    if (!lookup.enabled) {
+        return (float4x4)0.0;
+    }
+
+    const float2 address = addressMode == MaterialVirtualTextureWrap
+                               ? min(frac(uv), VirtualTextureBelowOne)
+                               : ClampVirtualTextureUv(lookup, uv);
+    const MaterialVirtualTextureLevels levels = PickMaterialVirtualTextureLevels(lookup, gradients, mip, isLevel);
+    const VirtualTexturePageSample first = LoadVirtualTexturePage(pageTable, lookup, address, levels.gradients.xy,
+                                                                  levels.gradients.zw, levels.first);
+    RecordMaterialVirtualTextureView(lookup, gradients, levels.first, first);
     VirtualTexturePageSample second = first;
-    bool readsSecond = false;
-    if (blend > 0.0) {
-        readsSecond = true;
-        second =
-            LoadVirtualTexturePage(pageTable, lookup, address, filterGradients.xy, filterGradients.zw, secondLevel);
-        blend = second.valid ? blend : 0.0;
+    if (levels.blend > 0.0) {
+        second = LoadVirtualTexturePage(pageTable, lookup, address, levels.gradients.xy, levels.gradients.zw,
+                                        levels.second);
     }
 
     if (hasFeedback) {
-        // 섞는 두 level을 번갈아 적는다. 한쪽만 적으면 다른 쪽이 끝내 오지 않는다.
-        const bool takesSecond =
-            readsSecond && VirtualTextureFeedbackTakesSecondLevel(materialVirtualTextureState.feedback,
-                                                                  materialVirtualTextureState.pixel);
-        RecordMaterialVirtualTextureRequest(
-            VirtualTextureRequestAt(lookup, address, takesSecond ? secondLevel : firstLevel));
+        RecordMaterialVirtualTextureRequest(VirtualTextureRequestAt(
+            lookup, address, TakesSecondMaterialVirtualTextureLevel(levels) ? levels.second : levels.first));
     }
 
-    return float4x4(float4(first.uv, second.uv), float4(first.dx, first.dy), float4(second.dx, second.dy),
-                    float4(first.valid ? 1.0 : 0.0, blend, 0.0, 0.0));
+    return PackMaterialVirtualTexturePages(first, second, levels.blend);
+}
+
+// 칸으로 나눈 페이지 테이블을 읽는다. uv는 MaterialAdaptiveVirtualTextureUv의 것이고 나머지는
+// LoadMaterialVirtualTexture와 같다.
+float4x4 LoadMaterialAdaptiveVirtualTexture(Texture2D<uint> pageTable, float4 pages, float4 tile, float4 pool,
+                                            float4 uv, float4 gradients, float mip, uint addressMode, bool isLevel,
+                                            bool hasFeedback) {
+    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(pages, tile, pool);
+    if (!lookup.enabled) {
+        return (float4x4)0.0;
+    }
+
+    const AdaptiveVirtualTexturePosition position =
+        MakeAdaptiveVirtualTexturePosition(lookup, uv, addressMode == MaterialVirtualTextureWrap);
+    const MaterialVirtualTextureLevels levels = PickMaterialVirtualTextureLevels(lookup, gradients, mip, isLevel);
+    const AdaptiveVirtualTexturePlace firstPlace =
+        FindAdaptiveVirtualTexturePlace(pageTable, lookup, position.page, levels.first);
+    const VirtualTexturePageSample first = LoadAdaptiveVirtualTexturePage(
+        pageTable, lookup, position, firstPlace, levels.gradients.xy, levels.gradients.zw);
+    RecordMaterialVirtualTextureView(lookup, gradients, levels.first, first);
+    AdaptiveVirtualTexturePlace secondPlace = firstPlace;
+    VirtualTexturePageSample second = first;
+    if (levels.blend > 0.0) {
+        secondPlace = FindAdaptiveVirtualTexturePlace(pageTable, lookup, position.page, levels.second);
+        second = LoadAdaptiveVirtualTexturePage(pageTable, lookup, position, secondPlace, levels.gradients.xy,
+                                                levels.gradients.zw);
+    }
+
+    if (hasFeedback) {
+        const bool takesSecond = TakesSecondMaterialVirtualTextureLevel(levels);
+        RecordMaterialVirtualTextureRequest(takesSecond ? AdaptiveVirtualTextureRequestAt(lookup, secondPlace)
+                                                        : AdaptiveVirtualTextureRequestAt(lookup, firstPlace));
+    }
+
+    return PackMaterialVirtualTexturePages(first, second, levels.blend);
 }
 
 // layer 하나를 읽는다. 비었으면 읽지 않고 0이다.

@@ -28,8 +28,22 @@ struct VirtualTextureTableLayout {
     uint32 MaxMip(uint32 maxLevel) const noexcept;
 };
 
-// 긴 축의 페이지가 이보다 적으면(log2) 칸으로 나누지 않는다(UE GMinAdaptiveSize).
-inline constexpr uint32 VirtualTextureMinCellPagesLog2 = 11;
+// 페이지 테이블 텍스처의 크기다.
+struct VirtualTextureTableExtent {
+    uint32 width = 0;
+    uint32 height = 0;
+    uint32 mips = 0;
+
+    // mip을 모두 더한 byte다.
+    ROCKS_RENDERER_API uint64 ByteCount() const noexcept;
+
+    bool operator==(const VirtualTextureTableExtent&) const noexcept = default;
+};
+
+// 가상 텍스처의 페이지 테이블에 필요한 크기다. columns와 rows는 level 0의 페이지 수다. 칸으로
+// 나누면 보통 테이블보다 훨씬 작다.
+ROCKS_RENDERER_API VirtualTextureTableExtent MakeVirtualTextureTableExtent(
+    uint32 columns, uint32 rows, uint32 maxLevel, bool isAdaptive) noexcept;
 
 // 칸으로 나눌 만큼 큰지다.
 ROCKS_RENDERER_API bool UsesVirtualTextureCells(uint32 columns, uint32 rows) noexcept;

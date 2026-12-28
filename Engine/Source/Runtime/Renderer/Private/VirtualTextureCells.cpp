@@ -2,6 +2,7 @@
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <RenderData/RuntimeVirtualTextureValues.h>
 #include <Renderer/VirtualTextureCells.h>
 
 #include "PowerOfTwo.h"
@@ -24,21 +25,42 @@ uint32 BlockKey(const VirtualTextureTableBlock& block) noexcept {
 
 } // namespace
 
+uint64 VirtualTextureTableExtent::ByteCount() const noexcept {
+    uint64 texels = 0;
+    for (uint32 mip = 0; mip < mips; ++mip) {
+        texels += uint64{math::Max(width >> mip, 1u)} * math::Max(height >> mip, 1u);
+    }
+
+    return texels * sizeof(uint32);
+}
+
+VirtualTextureTableExtent MakeVirtualTextureTableExtent(uint32 columns, uint32 rows,
+                                                        uint32 maxLevel, bool isAdaptive) noexcept {
+    if (!isAdaptive || !UsesVirtualTextureCells(columns, rows)) {
+        return {columns, rows, maxLevel + 1};
+    }
+
+    const VirtualTextureTableLayout layout = MakeVirtualTextureTableLayout(columns, rows);
+    const uint32 side = 1u << layout.sideLog2;
+    return {side, side, layout.MaxMip(maxLevel) + 1};
+}
+
 uint32 VirtualTextureTableLayout::MaxMip(uint32 maxLevel) const noexcept {
     return math::Max(cellLevels, maxLevel - math::Min(maxLevel, cellLevels));
 }
 
 bool UsesVirtualTextureCells(uint32 columns, uint32 rows) noexcept {
-    return FloorLog2(math::Max(columns, rows)) >= VirtualTextureMinCellPagesLog2;
+    return AdaptiveVirtualTextureCellLevels(
+               IntVec2(static_cast<int32>(columns), static_cast<int32>(rows))) != 0;
 }
 
 VirtualTextureTableLayout MakeVirtualTextureTableLayout(uint32 columns, uint32 rows) noexcept {
     ROCKS_ASSERT(UsesVirtualTextureCells(columns, rows));
     const uint32 pages = FloorLog2(math::Max(columns, rows));
     VirtualTextureTableLayout layout;
-    // UE GetPageTableSize의 값이다.
-    layout.sideLog2 = pages <= 14 ? 10 : pages <= 17 ? 11 : 12;
-    layout.cellLevels = layout.sideLog2 - CellHeadroomLog2;
+    layout.cellLevels = AdaptiveVirtualTextureCellLevels(
+        IntVec2(static_cast<int32>(columns), static_cast<int32>(rows)));
+    layout.sideLog2 = layout.cellLevels + CellHeadroomLog2;
     layout.gridLog2 = pages - layout.cellLevels;
     layout.cellColumns = math::Max(columns >> layout.cellLevels, 1u);
     layout.cellRows = math::Max(rows >> layout.cellLevels, 1u);
