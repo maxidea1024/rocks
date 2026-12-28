@@ -256,7 +256,7 @@ Result<void> AnimationEventDraft::MoveEvents(Span<const AnimationEventMove> move
 
     // 묶음이 0초와 끝 안에 남을 만큼만 옮긴다. 비유한 시간은 자르는 데 쓰지 않는다.
     double back = 0.0;
-    double forth = length > 0.0 ? length : NumericLimits<double>::Max();
+    double forth = NumericLimits<double>::Max();
     bool isTimed = false;
     for (const AnimationEventMove& move : moves) {
         if (move.event >= events_.Size() || !IsUsableTrack(move.track)) {

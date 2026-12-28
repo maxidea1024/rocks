@@ -191,6 +191,29 @@ TEST(EditorAnimation_CompositionEventAndCurveProblems) {
     edits.EndEdit(false);
 }
 
+// 트랙이 없는 에셋은 검사가 모든 번호를 받는다. 초안이 만들지 않은 트랙의 이벤트는 문제다.
+TEST(EditorAnimation_CompositionEventOnAMissingTrack) {
+    CompositionBench bench;
+    REQUIRE(bench.ready && bench.Modify([](AnimationComposition& composition) noexcept {
+        composition.eventTracks.Clear();
+        composition.events[0].track = 100000;
+        return true;
+    }));
+    AnimationCompositionEdits& edits = bench.edits;
+    (void)edits.Revision();
+    CHECK(edits.Draft().Events().Tracks().Size() == 1);
+    REQUIRE(edits.FindEventIssue(0) != nullptr);
+    CHECK(edits.FindEventIssue(0)->clipIssue == ClipIssue::EventTrack);
+
+    // 만들어 보이는 트랙의 이벤트는 문제가 아니다.
+    REQUIRE(bench.Modify([](AnimationComposition& composition) noexcept {
+        composition.events[0].track = 7;
+        return true;
+    }));
+    (void)edits.Revision();
+    CHECK(edits.Draft().Events().Tracks().Size() == 8 && edits.FindEventIssue(0) == nullptr);
+}
+
 TEST(EditorAnimation_CompositionPreviewDecidesTitleAndTimes) {
     CompositionBench bench;
     REQUIRE(bench.ready);

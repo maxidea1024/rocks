@@ -274,6 +274,31 @@ AnimationCompositionEdits::ReadProblems(const AnimationComposition& composition)
         }
     }
 
+    return composition.eventTracks.IsEmpty() ? ReadMissingTracks() : Result<void>::Success();
+}
+
+Result<void> AnimationCompositionEdits::ReadMissingTracks() noexcept {
+    const AnimationEventDraft& events = read_.Events();
+    for (uint32 index = 0; index < events.Events().Size(); ++index) {
+        // 음수는 에셋의 검사가 이미 찾았다.
+        const int32 track = events.Events()[index].track;
+        if (track < 0 || static_cast<usize>(track) < events.Tracks().Size()) {
+            continue;
+        }
+
+        AnimationCompositionProblem problem;
+        problem.diagnostic = {.code = AssetDiagnosticCode::InvalidAnimationComposition,
+                              .error = ErrorCode::InvalidArgument,
+                              .issue = AnimationCompositionIssue::Event,
+                              .clipIssue = ClipIssue::EventTrack,
+                              .index = index};
+        problem.kind = AnimationCompositionItemKind::Event;
+        problem.number = EventNumber(index);
+        if (auto added = problems_.TryPushBack(problem); !added) {
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 }
 

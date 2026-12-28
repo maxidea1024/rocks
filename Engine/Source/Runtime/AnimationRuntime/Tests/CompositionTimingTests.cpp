@@ -206,6 +206,22 @@ TEST(CompositionTiming_JoinsTracks) {
     CHECK(scene.timings[1].hit.track == 0 && scene.timings[2].hit.track == 1);
 }
 
+// 같은 위치에서 한 트랙은 구간의 중간부터, 다른 트랙은 처음부터 시작하면 처음부터의 차례다.
+TEST(CompositionTiming_JoinedBeginIsTheEarliest) {
+    TimingScene scene;
+    REQUIRE(scene.ready && scene.AddSection(1.0f) && scene.AddEvent(scene.swing, 0.25f, 1.0f));
+    REQUIRE(scene.AddTrack() && scene.AddSegment(Aim, 0.0f, 1.0f) &&
+            scene.AddSegment(Swing, 0.5f, 2.0f));
+    REQUIRE(scene.AddTrack() && scene.AddSegment(Aim, 0.0f, 0.75f) &&
+            scene.AddSegment(Swing, 0.0f, 1.5f));
+    REQUIRE(scene.Order());
+    CHECK(scene.TimingsAre({{Timing::Section, 0.0f, Own, 0},
+                            {Timing::EventBegin, 1.0f, Swing, 0},
+                            {Timing::Section, 1.0f, Own, 1},
+                            {Timing::EventEnd, 2.0f, Swing, 0}}));
+    CHECK(scene.timings[1].hit.track == 1 && scene.timings[3].hit.track == 1);
+}
+
 // 거꾸로 재생하는 세그먼트는 클립의 뒤에 있는 것이 먼저다.
 TEST(CompositionTiming_ReverseSegment) {
     TimingScene scene;

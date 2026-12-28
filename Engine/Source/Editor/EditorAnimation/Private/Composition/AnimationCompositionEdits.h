@@ -254,6 +254,9 @@ private:
                             Array<Optional<ContentHash>>& out) const noexcept;
     // 진단의 자리를 번호로 바꿔 둔다.
     Result<void> ReadProblems(const AnimationComposition& composition) noexcept;
+    // 초안이 만들지 않은 트랙의 이벤트를 문제로 둔다. 에셋에 트랙이 없으면 검사는 모든 번호를
+    // 받는다.
+    Result<void> ReadMissingTracks() noexcept;
     // 다시 읽는다. 읽지 못하면 비우고 Warning을 남긴다. 그때는 다음에 읽을 때까지 고칠 수 없다.
     // 묶음이 열린 동안에는 부르지 않는다.
     void Reload() noexcept;

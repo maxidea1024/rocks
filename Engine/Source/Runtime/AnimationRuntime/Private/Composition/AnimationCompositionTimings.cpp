@@ -296,6 +296,13 @@ Result<void> OrderAnimationCompositionTimings(const AnimationCompositionData& da
         const ClipEvent& event = EventOf(data, hit);
         if (event.duration > 0.0f) {
             if (EventInterval* const continued = FindContinued(intervals, hit)) {
+                // 뽑는 차례는 한 위치 안에서 트랙의 차례다. 중간에서 시작한 조각이 처음부터 시작한
+                // 조각보다 먼저 올 수 있다.
+                if (AnimationCompositionBeginPoint(hit).IsBefore(
+                        AnimationCompositionBeginPoint(continued->first), true)) {
+                    continued->first = hit;
+                }
+
                 // 앞의 것 안에 다 들어가는 조각이면 끝은 그대로다.
                 if (AnimationCompositionEndPoint(continued->last)
                         .IsBefore(AnimationCompositionEndPoint(hit), true)) {
