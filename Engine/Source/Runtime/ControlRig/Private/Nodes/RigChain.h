@@ -36,6 +36,9 @@ struct RigChain {
     void Write(RigExecutionContext& context, double weight, RigChildMotion children) noexcept;
 };
 
+// 요소가 least개보다 적으면 InvalidValue를 알리고 거짓이다.
+bool HasEnoughItems(RigNodeContext& context, Span<const RigElementRef> items, usize least) noexcept;
+
 // items를 사슬로 찾아 out에 적는다. 하나라도 틀리면 거짓이고 오류를 모두 알렸다: 없거나 자리가 없는
 // 요소, 두 번 나온 요소, 앞의 것의 조상인 요소. out의 길이는 items와 같다.
 bool FindChain(RigNodeContext& context, Span<const RigElementRef> items, Span<uint32> out) noexcept;

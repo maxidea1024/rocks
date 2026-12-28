@@ -177,13 +177,7 @@ void ExecuteSetAll(RigExecutionContext& context, const void*, Inputs inputs, Out
         memory[used++] = RigTransformWrite{target, Rotator<double>(), element, item, 0};
     }
 
-    const Span<RigTransformWrite> writes = memory.Left(KeepLastWrites(memory.Left(used)));
-    for (const RigPoseKind pose : writer.Poses()) {
-        SortWrites(context.Hierarchy(), pose, writes);
-        for (const RigTransformWrite& write : writes) {
-            writer.Write(write.element, write.target, pose);
-        }
-    }
+    WriteAll(context.Hierarchy(), writer, memory.Left(used));
 }
 
 void ExecuteOffset(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {

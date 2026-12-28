@@ -30,4 +30,15 @@ void SortWrites(const RigHierarchy& hierarchy, RigPoseKind pose,
     });
 }
 
+void WriteAll(const RigHierarchy& hierarchy, const RigElementWriter& writer,
+              Span<RigTransformWrite> writes) noexcept {
+    const Span<RigTransformWrite> kept = writes.Left(KeepLastWrites(writes));
+    for (const RigPoseKind pose : writer.Poses()) {
+        SortWrites(hierarchy, pose, kept);
+        for (const RigTransformWrite& write : kept) {
+            writer.Write(write.element, write.target, pose);
+        }
+    }
+}
+
 } // namespace rocks::rig_nodes

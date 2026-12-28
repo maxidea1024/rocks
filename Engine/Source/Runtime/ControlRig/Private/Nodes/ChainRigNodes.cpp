@@ -89,15 +89,6 @@ bool BeginChain(RigExecutionContext& context, Span<const RigElementRef> items, R
     return true;
 }
 
-bool HasChain(RigNodeContext& context, Span<const RigElementRef> items) noexcept {
-    if (items.Size() >= 2) {
-        return true;
-    }
-
-    context.Fail(RigNodeError::InvalidValue);
-    return false;
-}
-
 // 마디의 방향이 바뀐 만큼 요소를 돌린다. 마지막 요소의 회전은 그대로다.
 void TurnToSegments(RigChain& chain) noexcept {
     for (usize index = 0; index + 1 < chain.elements.Size(); ++index) {
@@ -114,7 +105,7 @@ void ExecuteFabrik(RigExecutionContext& context, const void*, Inputs inputs, Out
     ChainIkOptions options;
     const Span<const RigElementRef> items = inputs[0].Values<RigElementRef>();
     const usize count = items.Size();
-    if (!ReadWeight(context, inputs[5], weight) || !HasChain(context, items) ||
+    if (!ReadWeight(context, inputs[5], weight) || !HasEnoughItems(context, items, 2) ||
         !ReadIterations(context, inputs[2], inputs[3], count, options)) {
         return;
     }
@@ -171,7 +162,7 @@ void ExecuteCcd(RigExecutionContext& context, const void*, Inputs inputs, Output
     const Span<const RigElementRef> items = inputs[0].Values<RigElementRef>();
     const Span<const double> given = inputs[6].Values<double>();
     const usize count = items.Size();
-    if (!ReadWeight(context, inputs[8], weight) || !HasChain(context, items) ||
+    if (!ReadWeight(context, inputs[8], weight) || !HasEnoughItems(context, items, 2) ||
         !ReadFinite(context, inputs[5], options.stepLimit)) {
         return;
     }

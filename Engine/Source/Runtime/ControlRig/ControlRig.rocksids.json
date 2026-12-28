@@ -486,6 +486,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigFitChainProperties::alignment",
+      "id": "8256325128914dda8fb0a561e0738956",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFitChainProperties::isPoleInSpace",
+      "id": "1330ea18d96047bcb385e7c186a55ac4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFitChainProperties::poleKind",
+      "id": "5020b729bef04afd85176a16863970aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigFullBodyIkProperties::allowsStretch",
       "id": "c89607cdddd347f0bed0eb3845f5b8f2",
       "aliases": [],
@@ -572,6 +593,13 @@
       "kind": "field",
       "name": "rocks::RigMetadataProperties::type",
       "id": "87ab9aaebae046d091febd9041d3915b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModifyTransformsProperties::mode",
+      "id": "815ecedc64d04955945618769f711818",
       "aliases": [],
       "retired": false
     },
@@ -885,6 +913,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigChainAlignment",
+      "id": "0745006b3ecd462b9791186c4fa159a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigClampShape",
       "id": "65e7f62e1f234ccfa07ea127fa63169d",
       "aliases": [],
@@ -962,6 +997,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigFitChainProperties",
+      "id": "56903d60d6364200bb6f31b84de5758f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigFullBodyIkProperties",
       "id": "b0c7640249844c01b250b692921d6ba3",
       "aliases": [],
@@ -985,6 +1027,20 @@
       "kind": "type",
       "name": "rocks::RigMetadataType",
       "id": "ab6fe82eb04f4c34a21699999cb86298",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModifyMode",
+      "id": "3ab2e4e2e7714cc187feb495ab557b6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModifyTransformsProperties",
+      "id": "2c59a490ac86420dbba49ec4eb79009a",
       "aliases": [],
       "retired": false
     },

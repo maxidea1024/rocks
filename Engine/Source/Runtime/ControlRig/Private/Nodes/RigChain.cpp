@@ -58,6 +58,16 @@ void RigChain::Write(RigExecutionContext& context, double weight,
     }
 }
 
+bool HasEnoughItems(RigNodeContext& context, Span<const RigElementRef> items,
+                    usize least) noexcept {
+    if (items.Size() >= least) {
+        return true;
+    }
+
+    context.Fail(RigNodeError::InvalidValue);
+    return false;
+}
+
 bool FindChain(RigNodeContext& context, Span<const RigElementRef> items,
                Span<uint32> out) noexcept {
     if (!context.Spend(items.Size() * items.Size() / 8 + items.Size())) {

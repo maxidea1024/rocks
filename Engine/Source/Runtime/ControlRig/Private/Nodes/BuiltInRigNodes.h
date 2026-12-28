@@ -32,6 +32,8 @@ Span<const RigNodeType> ArrayEditNodes() noexcept;
 Span<const RigNodeType> NameNodes() noexcept;
 // 요소의 변환을 읽고 쓰기다.
 Span<const RigNodeType> ElementTransformNodes() noexcept;
+// 여러 요소를 한꺼번에 돌리고 고치기다.
+Span<const RigNodeType> ListTransformNodes() noexcept;
 // 다른 요소나 World를 기준으로 읽고 쓰기다.
 Span<const RigNodeType> SpaceNodes() noexcept;
 // 컨트롤의 값, 제한, 오프셋, 모양이다.
@@ -68,6 +70,10 @@ Span<const RigNodeType> AimNodes() noexcept;
 Span<const RigNodeType> TwoBoneNodes() noexcept;
 // 긴 사슬과 갈라지는 사슬이다.
 Span<const RigNodeType> ChainNodes() noexcept;
+// 사슬을 비틀고 밀고 재기다.
+Span<const RigNodeType> ChainShapeNodes() noexcept;
+// 사슬을 곡선에 놓기다.
+Span<const RigNodeType> CurveChainNodes() noexcept;
 // 몸 전체를 여러 목표로 끌기다.
 Span<const RigNodeType> FullBodyNodes() noexcept;
 // 화면에 그리고 적기다.

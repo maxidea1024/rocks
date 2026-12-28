@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RigElementWriter.h"
+
 #include <Base/Types.h>
 #include <ControlRig/RigHierarchy.h>
 #include <Core/Containers/Span.h>
@@ -26,5 +28,10 @@ uint32 KeepLastWrites(Span<RigTransformWrite> writes) noexcept;
 // 따르는 모든 부모가 자식보다 앞서게 한다. 같은 요소는 하나뿐이어야 한다.
 void SortWrites(const RigHierarchy& hierarchy, RigPoseKind pose,
                 Span<RigTransformWrite> writes) noexcept;
+
+// 정한 것을 writer의 자세마다 부모부터 쓴다. 같은 요소가 여럿이면 목록의 뒤의 것만 쓴다. writes의
+// 차례는 바뀐다.
+void WriteAll(const RigHierarchy& hierarchy, const RigElementWriter& writer,
+              Span<RigTransformWrite> writes) noexcept;
 
 } // namespace rocks::rig_nodes

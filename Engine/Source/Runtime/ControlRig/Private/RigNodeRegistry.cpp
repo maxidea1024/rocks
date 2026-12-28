@@ -324,6 +324,7 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::ArrayEditNodes(),
         rig_nodes::NameNodes(),
         rig_nodes::ElementTransformNodes(),
+        rig_nodes::ListTransformNodes(),
         rig_nodes::SpaceNodes(),
         rig_nodes::ControlNodes(),
         rig_nodes::ParentNodes(),
@@ -342,6 +343,8 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::AimNodes(),
         rig_nodes::TwoBoneNodes(),
         rig_nodes::ChainNodes(),
+        rig_nodes::ChainShapeNodes(),
+        rig_nodes::CurveChainNodes(),
         rig_nodes::FullBodyNodes(),
         rig_nodes::DebugNodes(),
     };

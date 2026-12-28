@@ -36,7 +36,8 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
              {ArrayModelNodes(), ElementTransformNodeTests(), ControlNodeTests(), ParentNodeTests(),
               SearchNodeTests(), MetadataNodeTests(), BuildNodeTests(), PoseNodeTests(),
               TimeNodeTests(), RandomNodeTests(), DebugNodeTests(), ConstraintNodeTests(),
-              AimNodeTests(), TwoBoneNodeTests(), ChainNodeTests(), FullBodyNodeTests()}) {
+              AimNodeTests(), TwoBoneNodeTests(), ChainNodeTests(), FullBodyNodeTests(),
+              ChainShapeNodeTests(), CurveChainNodeTests(), ListTransformNodeTests()}) {
             for (const StringView each : tested) {
                 if (each == key) {
                     return true;
