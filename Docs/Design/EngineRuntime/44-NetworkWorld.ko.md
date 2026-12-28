@@ -49,7 +49,7 @@
 - 앞의 세 자리는 시작 처리보다 앞이다. 그래서 `NetReceive`가 복제로 만든 Actor는 같은 프레임 시작 처리에서 `OnStart`를 받고, 첫 가변 Tick은 보간된 관찰 객체를 본다.
 - 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
 - `NetSend`가 `LevelStreaming` 뒤라 그 프레임에 편입한 레벨의 복제 객체도 같은 프레임에 등록하고 보낼 수 있다. `NetSend` 콜백은 게임 객체를 만들거나 파괴하지 않는다. 이 구간에 worker가 게임 객체를 읽는다(게임 네트워킹 2.4절).
-- `NetStarted`는 받은 Actor의 RPC를 그 Actor의 `OnStart` 뒤, 첫 Tick 앞에 돌리는 자리다(게임 네트워킹 8.15절). 곧 시작할 것인지는 `World::WaitsToStart`가 답한다. 꺼진 채 첫 시작 처리를 지난 것은 언제 시작할지 모르므로 기다리지 않는다. 콜백이 Spawn한 Actor는 다음 프레임의 시작 처리에서 시작한다.
+- `NetStarted`는 받은 Actor의 RPC를 그 Actor의 `OnStart` 뒤, 첫 Tick 앞에 돌리는 자리다(게임 네트워킹 8.15절). 곧 시작할 것인지는 `World::WaitsToStart`가 답한다. 외부 언어의 시작 함수가 멈춰 있는 것(시작 보류)도 기다리는 것으로 답한다. 꺼진 채 첫 시작 처리를 지난 것은 언제 시작할지 모르므로 기다리지 않는다. 콜백이 Spawn한 Actor는 다음 프레임의 시작 처리에서 시작한다.
 - 일곱 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
 - `NetStepBegin`·`NetStepEnd`와 스텝마다의 `PhysicsResults`도 문맥에 스텝 번호와 스텝 수를 채운다. 지금 `World::RunEngineStage`는 `PhysicsSimulate`·`ScriptFixedResume`에만 채운다.
 - 실패 집계, 진단 시간, 스크립트 변경 지연 창은 15.4절 규칙을 그대로 따른다. 열거 값은 `LevelStreaming` 뒤, `Count` 앞에 더한다.
