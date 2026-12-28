@@ -117,16 +117,18 @@ ShadowMeasure Measure(const Array<uint8>& image, const Array<uint8>& unshadowed)
     return result;
 }
 
-// 두 프레임의 가시도 차이의 최댓값이다. 빛이 거의 닿지 않는 화소는 뺀다.
-double VisibilityDifference(const Array<uint8>& left, const Array<uint8>& right,
-                            const Array<uint8>& unshadowed) noexcept {
+// image의 가시도가 boxOnly × wallOnly와 다른 최댓값이다. 빛이 거의 닿지 않는 화소는 뺀다.
+double SplitDifference(const Array<uint8>& image, const Array<uint8>& boxOnly,
+                       const Array<uint8>& wallOnly, const Array<uint8>& unshadowed) noexcept {
     constexpr double MinLit = 0.05;
     double difference = 0.0;
     for (int32 y = 0; y < ShadowQualitySceneSize.y; ++y) {
         for (int32 x = 0; x < ShadowQualitySceneSize.x; ++x) {
             if (Green(unshadowed, x, y) - Emissive >= MinLit) {
-                difference = math::Max(difference, math::Abs(Visibility(left, unshadowed, x, y) -
-                                                             Visibility(right, unshadowed, x, y)));
+                const double expected =
+                    Visibility(boxOnly, unshadowed, x, y) * Visibility(wallOnly, unshadowed, x, y);
+                difference = math::Max(difference,
+                                       math::Abs(Visibility(image, unshadowed, x, y) - expected));
             }
         }
     }
@@ -196,7 +198,11 @@ Mat4d ShadowQualityWallTransform() noexcept {
 }
 
 uint32 ShadowQualityBoxFlags(ShadowQualityFrame frame) noexcept {
-    uint32 flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    uint32 flags = render::RenderInstanceVisible;
+    if (frame != ShadowQualityFrame::SpotWallOnly) {
+        flags |= render::RenderInstanceCastShadow;
+    }
+
     if (frame == ShadowQualityFrame::Inset) {
         flags |= render::RenderInstanceCastInsetShadow;
     } else if (frame == ShadowQualityFrame::SelfOnly || frame == ShadowQualityFrame::SelfOnlyWall) {
@@ -207,7 +213,11 @@ uint32 ShadowQualityBoxFlags(ShadowQualityFrame frame) noexcept {
 }
 
 uint32 ShadowQualityWallFlags(ShadowQualityFrame frame) noexcept {
-    uint32 flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    uint32 flags = render::RenderInstanceVisible;
+    if (frame != ShadowQualityFrame::SpotBoxOnly) {
+        flags |= render::RenderInstanceCastShadow;
+    }
+
     if (frame == ShadowQualityFrame::SelfOnlyWall) {
         flags |= render::RenderInstanceSelfShadowOnly;
     }
@@ -298,17 +308,26 @@ void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityChe
     };
     const Array<uint8>& spotUnshadowed = imageOf(ShadowQualityFrame::SpotUnshadowed);
     const Array<uint8>& spotWhole = imageOf(ShadowQualityFrame::SpotWhole);
+    const Array<uint8>& boxOnly = imageOf(ShadowQualityFrame::SpotBoxOnly);
+    const Array<uint8>& wallOnly = imageOf(ShadowQualityFrame::SpotWallOnly);
     const double spotCenter = Measure(spotWhole, spotUnshadowed).center;
-    const double bakedBox =
-        VisibilityDifference(imageOf(ShadowQualityFrame::SpotBakedBox), spotWhole, spotUnshadowed);
-    const double movingBox =
-        VisibilityDifference(imageOf(ShadowQualityFrame::SpotMovingBox), spotWhole, spotUnshadowed);
-    printf("    scene OS spot: center %.4f, baked box difference %.4f, moving box difference "
-           "%.4f\n",
-           spotCenter, bakedBox, movingBox);
-    check(math::Abs(spotCenter) <= LitTolerance, "scene OS spot shadow falls on the wall");
+    const double boxCenter = Measure(boxOnly, spotUnshadowed).center;
+    const double wallCenter = Measure(wallOnly, spotUnshadowed).center;
+    const double bakedBox = SplitDifference(imageOf(ShadowQualityFrame::SpotBakedBox), boxOnly,
+                                            wallOnly, spotUnshadowed);
+    const double movingBox = SplitDifference(imageOf(ShadowQualityFrame::SpotMovingBox), boxOnly,
+                                             wallOnly, spotUnshadowed);
+    printf("    scene OS spot: center %.4f (box only %.4f, wall only %.4f), baked box difference "
+           "%.4f, moving box difference %.4f\n",
+           spotCenter, boxCenter, wallCenter, bakedBox, movingBox);
+    check(math::Abs(spotCenter) <= LitTolerance && math::Abs(boxCenter) <= LitTolerance,
+          "scene OS spot shadow falls on the wall");
+    // 벽이 스스로 가린 몫(약 0.1)은 남는다. 상자를 뺐는지만 본다.
+    constexpr double MinimumWallLit = 0.5;
+    check(wallCenter >= MinimumWallLit,
+          "scene OS spot lights the wall when the box casts no shadow");
     check(bakedBox <= LitTolerance && movingBox <= LitTolerance,
-          "scene OS stationary spot draws the same shadow whichever object is baked");
+          "scene OS stationary spot multiplies the box and wall shadows whichever is baked");
 }
 
 } // namespace sandbox

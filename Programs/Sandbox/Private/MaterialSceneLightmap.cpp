@@ -2,6 +2,7 @@
 
 #include "MaterialSceneLightOverlap.h"
 #include "MaterialSceneSpecifiedCapture.h"
+#include "MaterialSceneStoredColor.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
@@ -56,8 +57,6 @@ constexpr Color UnusedSkyTexel(255, 128, 255, 20);
 // cube 해상도로 적분한 SH의 오차다. 비율은 서로 나눠 없어진다.
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
-// 다층 저장이 색을 한 번 더 양자화해 생기는 오차다(장면 LS의 평균 한도와 같다).
-constexpr double LayeredColorTolerance = 0.03;
 
 // 반사 capture다. 배율을 재기 쉽게 반사만 밝게 한다. 평균 밝기에는 이 값이 들어가지 않는다.
 constexpr double CaptureBrightness = 10.0;
@@ -80,9 +79,10 @@ constexpr double KeptTolerance = 0.002;
 // 배율이 이만큼은 1에서 벗어나야 대조에 뜻이 있다.
 constexpr double MinimumMixChange = 0.1;
 
-// 선반(cm)이다. 그림의 가운데 몇 줄만 가린다.
-constexpr Vec3d ShelfLow(230.0, -260.0, -6.0);
-constexpr Vec3d ShelfHigh(300.0, -40.0, 6.0);
+// 선반(cm)이다. 그림의 가운데 네 줄(30–33)을 가린다. Forward+의 화면 AO는 furthest HZB만 읽으므로
+// 앞면이 HZB texel(2×2 화소) 두 줄을 모두 덮어야 한다.
+constexpr Vec3d ShelfLow(230.0, -260.0, -15.0);
+constexpr Vec3d ShelfHigh(300.0, -40.0, 15.0);
 constexpr double MeshSide = 100.0;
 constexpr int32 ShelfFirstRow = 29;
 constexpr int32 ShelfLastRow = 35;
@@ -375,22 +375,45 @@ render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept {
 
 namespace {
 
+// 채널마다 value ÷ expected의 최소와 최대다.
+struct ChannelRange {
+    Vec3d low = Vec3d::Splat(1.0e9);
+    Vec3d high = Vec3d::Splat(-1.0e9);
+
+    void Add(const Vec3d& value, const Vec3d& expected) noexcept {
+        const Vec3d ratio(value.x / expected.x, value.y / expected.y, value.z / expected.z);
+        low =
+            Vec3d(math::Min(low.x, ratio.x), math::Min(low.y, ratio.y), math::Min(low.z, ratio.z));
+        high = Vec3d(math::Max(high.x, ratio.x), math::Max(high.y, ratio.y),
+                     math::Max(high.z, ratio.z));
+    }
+
+    void Print(const char* side, const char* name) const noexcept {
+        printf("    scene LM %s sky, %s light over the reference: red %.5f to %.5f, green %.5f to "
+               "%.5f, blue %.5f to %.5f\n",
+               side, name, low.x, high.x, low.y, high.y, low.z, high.z);
+    }
+};
+
 // 하늘 프레임 다섯을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
 void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool readsSkyOcclusion,
                            DecalCheck check) noexcept {
-    const double colorTolerance = layered ? LayeredColorTolerance : 0.0;
     const Array<uint8>& base = frames[static_cast<usize>(LightmapSceneFrame::SkyBaked)];
     const double weight = SkyLobe(Vec3d(-1.0, 0.0, 0.0)) * (1.0 - Metallic);
     const Vec3d expected(SkyColor.x * SkyLowerColor.x * BaseColor.x * weight,
                          SkyColor.y * SkyLowerColor.y * BaseColor.y * weight,
                          SkyColor.z * SkyLowerColor.z * BaseColor.z * weight);
+    const LayeredStoredDiffuse storedDiffuse(BaseColor, Metallic);
     for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
         const double ratio = readsSkyOcclusion ? ExpectedSkyRatio(side) : 1.0;
         double dynamicError = 0.0;
         double lightmapError = 0.0;
+        double referenceError = 0.0;
         double recapturedError = 0.0;
         double ratioError = 0.0;
         double ratioSample = 0.0;
+        ChannelRange storedRange;
+        ChannelRange bakedRange;
         for (int32 y = FirstRow; y < LastRow; ++y) {
             for (int32 x = FirstColumn; x < LastColumn; ++x) {
                 const int32 column = side == 0 ? x : SpecifiedCaptureSceneSize.x - 1 - x;
@@ -400,12 +423,18 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
                 const auto added = [&](LightmapSceneFrame frame) noexcept {
                     return PixelAt(frames[static_cast<usize>(frame)], pixel) - PixelAt(base, pixel);
                 };
-                const Vec3d dynamic = added(LightmapSceneFrame::SkyDynamic);
+                // 동적 하늘빛만 저장한 확산색을 쓴다. 라이트맵과 더하는 하늘빛은 base pass가
+                // 저장하기 전의 색으로 더한다.
+                const Vec3d stored = added(LightmapSceneFrame::SkyDynamic);
+                const Vec3d dynamic = layered ? storedDiffuse.Restore(stored, expected) : stored;
                 const Vec3d unoccluded = added(LightmapSceneFrame::SkyUnoccluded);
                 const Vec3d recaptured = added(LightmapSceneFrame::SkyRecaptured);
                 const Vec3d occluded = added(LightmapSceneFrame::SkyOccluded);
+                storedRange.Add(stored, expected);
+                bakedRange.Add(unoccluded, expected);
                 dynamicError = math::Max(dynamicError, RelativeError(dynamic, expected));
                 lightmapError = math::Max(lightmapError, RelativeError(unoccluded, dynamic));
+                referenceError = math::Max(referenceError, RelativeError(unoccluded, expected));
                 recapturedError = math::Max(recapturedError, RelativeError(recaptured, unoccluded));
                 ratioSample = occluded.x / unoccluded.x;
                 ratioError = math::Max(
@@ -416,16 +445,20 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
         }
 
         const char* name = side == 0 ? "left" : "right";
-        printf(
-            "    scene LM %s sky: dynamic error %.5f, lightmap error %.5f, recaptured error %.5f, "
-            "occlusion %.4f, reference %.4f, error %.5f\n",
-            name, dynamicError, lightmapError, recapturedError, ratioSample, ratio, ratioError);
-        check(dynamicError <= SkyTolerance + colorTolerance,
+        printf("    scene LM %s sky: dynamic error %.5f, lightmap error %.5f (reference %.5f), "
+               "recaptured error %.5f, occlusion %.4f, reference %.4f, error %.5f\n",
+               name, dynamicError, lightmapError, referenceError, recapturedError, ratioSample,
+               ratio, ratioError);
+        storedRange.Print(name, "dynamic");
+        bakedRange.Print(name, "lightmap");
+        check(dynamicError <= SkyTolerance,
               "scene LM dynamic sky light matches the lower hemisphere irradiance");
-        check(lightmapError <= RelativeTolerance + colorTolerance,
+        check(lightmapError <= RelativeTolerance,
               "scene LM sky light added with the lightmap matches the dynamic sky light");
+        check(referenceError <= SkyTolerance,
+              "scene LM sky light added with the lightmap matches the CPU irradiance");
         check(
-            recapturedError <= RelativeTolerance + colorTolerance,
+            recapturedError <= RelativeTolerance,
             "scene LM sky light added with the lightmap is kept in a frame that captures the sky");
         check(ratioError <= SkyRatioTolerance,
               side == 0
@@ -647,28 +680,50 @@ struct DensityMeasure {
     }
 };
 
-// 정면으로 보는 벽의 화면 → 메시 UV 식이다. LightmapUvs 프레임의 왼쪽 벽에서 구한다.
+// 정면으로 보는 벽의 화면 → 메시 UV 식이다. LightmapUvs 프레임의 왼쪽 벽에서 구한다. half로 읽은
+// UV의 반올림이 남지 않게 벽의 화소 전체로 최소제곱한다. cube 옆면의 u는 화면의 세로라 두 방향의
+// 기울기를 UV 축마다 둔다.
 struct WallUvMap {
     explicit WallUvMap(const Array<uint8>& image) noexcept {
-        const Vec2d first = Read(image, FirstColumn, FirstRow);
-        const Vec2d last = Read(image, LastColumn - 1, LastRow - 1);
-        perPixel = Vec2d((last.x - first.x) / (LastColumn - 1 - FirstColumn),
-                         (last.y - first.y) / (LastRow - 1 - FirstRow));
-        origin = Vec2d(first.x - perPixel.x * FirstColumn, first.y - perPixel.y * FirstRow);
+        constexpr double CenterColumn = 0.5 * (FirstColumn + LastColumn - 1);
+        constexpr double CenterRow = 0.5 * (FirstRow + LastRow - 1);
+        double columnSquares = 0.0;
+        double rowSquares = 0.0;
+        double count = 0.0;
+        for (int32 y = FirstRow; y < LastRow; ++y) {
+            for (int32 x = FirstColumn; x < LastColumn; ++x) {
+                const Vec3d pixel = PixelAt(image, ScenePixel(0, x, y));
+                const Vec2d uv((pixel.x - CoordinateScaleBias.z) / CoordinateScaleBias.x,
+                               (pixel.y - CoordinateScaleBias.w) / CoordinateScaleBias.y);
+                const double column = x - CenterColumn;
+                const double row = y - CenterRow;
+                perColumn = perColumn + uv * column;
+                perRow = perRow + uv * row;
+                origin = origin + uv;
+                columnSquares += column * column;
+                rowSquares += row * row;
+                count += 1.0;
+            }
+        }
+
+        perColumn = perColumn * (1.0 / columnSquares);
+        perRow = perRow * (1.0 / rowSquares);
+        origin = origin * (1.0 / count) - perColumn * CenterColumn - perRow * CenterRow;
     }
 
-    static Vec2d Read(const Array<uint8>& image, int32 x, int32 y) noexcept {
-        const Vec3d pixel = PixelAt(image, ScenePixel(0, x, y));
-        return Vec2d((pixel.x - CoordinateScaleBias.z) / CoordinateScaleBias.x,
-                     (pixel.y - CoordinateScaleBias.w) / CoordinateScaleBias.y);
-    }
-
-    // 벽의 정면은 메시 UV의 축이 화면의 축과 나란하다. x와 y는 화소 번호다.
+    // x와 y는 화소 번호다.
     Vec2d At(double x, double y) const noexcept {
-        return Vec2d(origin.x + perPixel.x * x, origin.y + perPixel.y * y);
+        return origin + perColumn * x + perRow * y;
     }
 
-    Vec2d perPixel;
+    // 메시 UV 1이 texels일 때 화소 하나의 texel 폭이다(셰이더의 |ddx| + |ddy|).
+    Vec2d PixelWidth(const Vec2d& texels) const noexcept {
+        return Vec2d((math::Abs(perColumn.x) + math::Abs(perRow.x)) * texels.x,
+                     (math::Abs(perColumn.y) + math::Abs(perRow.y)) * texels.y);
+    }
+
+    Vec2d perColumn;
+    Vec2d perRow;
     Vec2d origin;
 };
 
@@ -720,8 +775,7 @@ void CheckLightmapSceneDensity(const Array<Array<uint8>>& frames, bool layered,
             const double rise =
                 material && !masked ? WpoOffset / WallDistance * PixelsPerSlope : 0.0;
             const double column = side == 0 ? 0.0 : WallSpacing / WallDistance * PixelsPerSlope;
-            const Vec2d width(math::Abs(uvMap.perPixel.x) * texels[side].x,
-                              math::Abs(uvMap.perPixel.y) * texels[side].y);
+            const Vec2d width = uvMap.PixelWidth(texels[side]);
             DensityMeasure measure;
             double gridError = 0.0;
             double holeLight = 0.0;
@@ -803,8 +857,7 @@ void CheckLightmapSceneTexels(const Array<Array<uint8>>& frames, DecalCheck chec
                        static_cast<double>(DensityScaleBias.y) * (LightmapSceneAtlasSize / 2));
     const Vec2d start(static_cast<double>(DensityScaleBias.z) * LightmapSceneAtlasSize,
                       static_cast<double>(DensityScaleBias.w) * (LightmapSceneAtlasSize / 2));
-    const Vec2d width(math::Abs(uvMap.perPixel.x) * texels.x,
-                      math::Abs(uvMap.perPixel.y) * texels.y);
+    const Vec2d width = uvMap.PixelWidth(texels);
     const auto isNearEdge = [](double texel) noexcept {
         const double inside = texel - math::Floor(texel);
         return inside < TexelEdgeMargin || inside > 1.0 - TexelEdgeMargin;
@@ -968,8 +1021,12 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     // 태양 확산만의 휘도다(정반사가 있어 화소는 이보다 밝다).
     const double weight = -LightmapSceneSun(LightmapSceneFrame::Unbaked).direction.x *
                           (1.0 - Metallic) / math::Pi<double>;
-    const Vec3d sun(BaseColor.x * SunColor.x * weight, BaseColor.y * SunColor.y * weight,
-                    BaseColor.z * SunColor.z * weight);
+    // 태양은 저장한 확산색을 비춘다. 다층 저장은 원래 색보다 어두운 값을 고르는 화소가 있다.
+    const Vec3d stored =
+        layered ? LayeredStoredDiffuse(BaseColor, Metallic).Lowest() : Vec3d::Splat(1.0);
+    const Vec3d sun(BaseColor.x * SunColor.x * weight * stored.x,
+                    BaseColor.y * SunColor.y * weight * stored.y,
+                    BaseColor.z * SunColor.z * weight * stored.z);
     double errors[LightmapSceneSideCount] = {};
     // 둘째 프레임에 더해진 태양 ÷ 가려지지 않은 태양과 CPU mask의 차이다.
     const double masks[LightmapSceneSideCount] = {readsMasks ? ExpectedMask(0) : 1.0,
