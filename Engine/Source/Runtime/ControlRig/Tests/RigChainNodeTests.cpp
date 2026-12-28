@@ -259,6 +259,8 @@ TEST(RigChainNodes_CcdKeepsTheTurnLimits) {
         const double turned =
             AngularDistance(before[link], scene.Local(scene.links[link]).rotation) * 180.0 / Pi;
         CHECK(turned <= math::Max(degrees[link], 0.0) + 1.0e-6);
+        // 등 뒤의 목표라 돌 수 있는 첫 마디는 한계까지 돈다.
+        CHECK(link != 0 || turned > 1.0);
     }
 
     CHECK(scene.HoldsTogether());

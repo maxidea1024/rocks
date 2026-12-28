@@ -152,19 +152,13 @@ bool Aim(RigNodeContext& context, const RigAimProperties& chosen, Inputs inputs,
     }
 
     const RigValueView& secondaryWeight = inputs[next++];
+    // 가중이 0인 축은 돌리지 않는다. 할 일이 없는 것이 아니다.
     if (!ReadWeight(context, inputs[next++], weight) ||
         !ReadAimAxis(context, primaryAxis, axes.primary) ||
-        !ReadAimAxis(context, secondaryAxis, axes.secondary)) {
+        !ReadAimAxis(context, secondaryAxis, axes.secondary) ||
+        !ReadWeightOrZero(context, primaryWeight, axes.primaryWeight) ||
+        !ReadWeightOrZero(context, secondaryWeight, axes.secondaryWeight)) {
         return false;
-    }
-
-    // 가중이 0인 축은 돌리지 않는다. 할 일이 없는 것이 아니다.
-    if (!ReadWeight(context, primaryWeight, axes.primaryWeight)) {
-        axes.primaryWeight = 0.0;
-    }
-
-    if (!ReadWeight(context, secondaryWeight, axes.secondaryWeight)) {
-        axes.secondaryWeight = 0.0;
     }
 
     value.rotation = AimRotation(value.rotation, value.translation, axes, target, up);

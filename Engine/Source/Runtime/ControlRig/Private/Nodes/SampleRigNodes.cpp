@@ -155,18 +155,23 @@ struct TimedSum {
     void Add(const Transform3d& from, const Transform3d& to, double seconds) noexcept {
         place += (from.translation + to.translation) * (0.5 * seconds);
         scale += (from.scale + to.scale) * (0.5 * seconds);
-        AddTurn(from.rotation, 0.5 * seconds);
         AddTurn(to.rotation, 0.5 * seconds);
+        AddTurn(from.rotation, 0.5 * seconds);
         total += seconds;
     }
 
     void AddTurn(const Quatd& rotation, double seconds) noexcept {
-        const double sign = Dot(rotation, near) < 0.0 ? -seconds : seconds;
-        turn = Quatd(turn.x + rotation.x * sign, turn.y + rotation.y * sign,
-                     turn.z + rotation.z * sign, turn.w + rotation.w * sign);
+        if (Dot(rotation, near) < 0.0) {
+            near = Quatd(-rotation.x, -rotation.y, -rotation.z, -rotation.w);
+        } else {
+            near = rotation;
+        }
+
+        turn = Quatd(turn.x + near.x * seconds, turn.y + near.y * seconds,
+                     turn.z + near.z * seconds, turn.w + near.w * seconds);
     }
 
-    // 부호를 맞출 회전이다. 가장 새 값의 것이다.
+    // 부호를 맞춘 바로 앞의 회전이다. 이웃끼리 맞춰야 반 바퀴를 넘게 돈 구간의 가운데가 나온다.
     Quatd near;
     Quatd turn = Quatd(0.0, 0.0, 0.0, 0.0);
     Vec3d place;
@@ -194,8 +199,8 @@ void EvaluateAverage(RigNodeContext& context, const void* settings, Inputs input
             }
 
             const auto turn = sum.turn.TryNormalize();
-            return Transform3d(turn ? turn.Value() : sum.near, sum.place / sum.total,
-                               sum.scale / sum.total);
+            return Transform3d(turn ? turn.Value() : ring.Last().value.rotation,
+                               sum.place / sum.total, sum.scale / sum.total);
         });
 }
 

@@ -203,6 +203,45 @@ TEST(RigTimer_FinishesAtOnceWithoutADuration) {
     CHECK(probe.Flag(2));
 }
 
+// 첫 실행이 틀린 입력으로 끝나면 다음 실행이 시작한다. 그 실행의 지난 시간도 세지 않는다.
+TEST(RigClockNodes_StartAfterABadRun) {
+    const auto begin = [](TimedProbe& probe, uint32 pin, double value) noexcept {
+        probe.Give(pin, NotNumber);
+        CHECK(probe.Fails(0.1, NotFinite));
+        probe.Give(pin, value);
+        probe.Step(0.1);
+    };
+    TimedProbe time("Rig.AccumulatedTime", Type::Float);
+    begin(time, 0, 1.0);
+    CHECK(time.Number(0) == 0.0);
+    time.Step(0.25);
+    CHECK(time.Number(0) == 0.25);
+
+    LoopProbe loop;
+    begin(loop, LoopProbe::Speed, 1.0);
+    CHECK(loop.Shows(0.0, 0.0, 0.0, true));
+    loop.Step(0.25);
+    CHECK(loop.Shows(0.25, 0.25, 0.25, true));
+
+    TimerProbe timer;
+    begin(timer, TimerProbe::Duration, 1.0);
+    CHECK(timer.Shows(0.0, 0.0, true, false, true));
+    timer.Step(0.25);
+    CHECK(timer.Shows(0.25, 0.25, false, false, true));
+
+    TimedProbe flip("Rig.FlipFlop", Type::Float);
+    begin(flip, 1, 0.0);
+    CHECK(!flip.Flag(0));
+    flip.Step(0.1);
+    CHECK(flip.Flag(0));
+
+    TimedProbe once("Rig.Once", Type::Float);
+    begin(once, 0, 0.0);
+    CHECK(once.Flag(0));
+    once.Step(0.1);
+    CHECK(!once.Flag(0));
+}
+
 // 멈춘 동안 바뀐 것은 다시 흐르는 첫 실행에 알린다.
 TEST(RigToggled_NoticesTheChange) {
     TimedProbe probe("Rig.Toggled", Type::Float);

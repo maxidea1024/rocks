@@ -36,13 +36,7 @@ void RigChain::Load(const RigHierarchy& hierarchy) noexcept {
 
 void RigChain::Write(RigExecutionContext& context, double weight,
                      RigChildMotion children) noexcept {
-    const RigElementWriter writer(context, RigSpace::Global, RigPoseKind::Current, children);
-    for (usize index = 0; index < elements.Size(); ++index) {
-        if (weight >= 1.0) {
-            writer.Write(elements[index], after[index], RigPoseKind::Current);
-            continue;
-        }
-
+    for (usize index = 0; weight < 1.0 && index < elements.Size(); ++index) {
         blended[index] = BlendTransforms(before[index], after[index], weight);
         if (index != 0) {
             const uint32 parent = ParentOf(index);
@@ -54,8 +48,22 @@ void RigChain::Write(RigExecutionContext& context, double weight,
                 blended[parent].translation +
                 blended[parent].rotation.RotateVector(BlendSegment(start, end, weight));
         }
+    }
 
-        writer.Write(elements[index], blended[index], RigPoseKind::Current);
+    // 하나라도 넘쳤으면 사슬을 반만 쓰지 않는다.
+    const Span<const Transform3d> results = weight < 1.0 ? blended : after;
+    for (usize index = 0; index < elements.Size(); ++index) {
+        const Transform3d& result = results[index];
+        if (!result.rotation.IsFinite() || !result.translation.IsFinite() ||
+            !result.scale.IsFinite()) {
+            context.Fail(RigNodeError::NotFinite, context.Hierarchy().Key(elements[index]));
+            return;
+        }
+    }
+
+    const RigElementWriter writer(context, RigSpace::Global, RigPoseKind::Current, children);
+    for (usize index = 0; index < elements.Size(); ++index) {
+        writer.Write(elements[index], results[index], RigPoseKind::Current);
     }
 }
 

@@ -211,7 +211,7 @@ Quatd FitChildRotation(Span<const Vec3d> from, Span<const Vec3d> to, const Vec3d
 
 | 노드 | 핀 |
 |---|---|
-| `FABRIK` | `Items[]`, `Target`(Transform), `Precision` 1, `Max Iterations` 10(1–100), `Set End` 참, `Weight`, `Move Children` |
+| `FABRIK` | `Items[]`, `Target`(Transform), `Precision` 1, `Max Iterations` 10(1 이상. 위는 명령의 한도가 막는다), `Set End` 참, `Weight`, `Move Children` |
 | `CCDIK` | `Items[]`, `Target`, `Precision` 1, `Max Iterations` 10, `Start From Tail` 참, `Step Limit` 30°, `Turn Limits[]`(도), `Set End` 참, `Weight`, `Move Children` |
 | `Multi FABRIK` | `Root`, `Ends[]`, `Targets[]`(Vec3), `Precision` 1, `Max Iterations` 4, `Weight`, `Move Children` |
 

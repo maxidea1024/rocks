@@ -306,6 +306,8 @@ TEST(RigTwoBoneNodes_RejectBadInput) {
          Invalid},
         {[](LimbScene& scene) noexcept { scene.Number(UpperLength) = NotNumber; }, NotFinite},
         {[](LimbScene& scene) noexcept { scene.Number(Weight) = NotNumber; }, NotFinite},
+        {[](LimbScene& scene) noexcept { scene.Number(SecondaryAxisWeight) = NotNumber; },
+         NotFinite},
     };
     for (const BadLimb& bad : cases) {
         LimbScene scene;

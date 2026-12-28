@@ -326,6 +326,44 @@ TEST(RigRbf_BlendsRotationsTheShortWay) {
     }
 }
 
+// 가중이 0인 목표는 어디에 적어도 결과를 바꾸지 않는다. 179도와 181도 사이를 끊김 없이 지난다.
+TEST(RigRbf_IgnoresTheFarRotation) {
+    for (uint32 far = 0; far < 3; ++far) {
+        RbfProbe probe(Vectors(Place::Euclidean, Kernel::Linear), Type::Quaternion);
+        double degrees[3];
+        uint32 used = 0;
+        for (uint32 index = 0; index < 3; ++index) {
+            const bool isFar = index == far;
+            probe.Add(Vec3d(isFar ? 100.0 : 5.0 * used, 0.0, 0.0));
+            degrees[index] = isFar ? 0.0 : 179.0 + 2.0 * used;
+            used += isFar ? 0 : 1;
+        }
+
+        for (uint32 index = 0; index < 3; ++index) {
+            probe.Input(2).Values<Quatd>()[index] = About(UnitZ, degrees[index]);
+        }
+
+        for (uint32 step = 0; step <= 20; ++step) {
+            const double part = step / 20.0;
+            probe.Aim(Vec3d(5.0 * part, 0.0, 0.0));
+            probe.MustRun();
+            CHECK(probe.Weight(far) == 0.0);
+            CHECK(GapOf(probe.Output(0).Get<Quatd>(), About(UnitZ, 179.0 + 2.0 * part)) < 1.0e-5);
+        }
+    }
+}
+
+// 서로 반대쪽인 회전이 같은 가중으로 맞서면 앞의 것이다.
+TEST(RigRbf_OppositeRotationsKeepOne) {
+    RbfProbe probe(Vectors(Place::Euclidean, Kernel::Linear), Type::Quaternion);
+    probe.Add(Vec3d());
+    probe.Add(Vec3d(5.0, 0.0, 0.0));
+    probe.Input(2).Values<Quatd>()[1] = Quatd(0.0, 0.0, 1.0, 0.0);
+    probe.Aim(Vec3d(2.5, 0.0, 0.0));
+    probe.MustRun();
+    CHECK(GapOf(probe.Output(0).Get<Quatd>(), Quatd::Identity()) < 1.0e-12);
+}
+
 TEST(RigRbf_ReportsWrongInputs) {
     RbfProbe probe(Rotations(Turn::ArcLength));
     probe.Add(Quatd::Identity(), 1.0);

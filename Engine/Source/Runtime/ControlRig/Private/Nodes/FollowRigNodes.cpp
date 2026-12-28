@@ -319,7 +319,7 @@ VerletTuning MakeVerletTuning(double strength, double damping, double blend,
     VerletTuning tuning;
     tuning.blend = math::Clamp(blend * RigStepSeconds, 0.0, 1.0);
     tuning.keep = math::Clamp(1.0 - damping, 0.0, 1.0);
-    // 이보다 세면 걸음마다 멀어진다.
+    // 이보다 세면 걸음마다 목표를 지나쳐 떨고, 두 배부터는 멀어진다.
     const double gain = RigStepSeconds * tuning.blend * tuning.keep;
     const double most = 1.0 + (1.0 - tuning.blend) * tuning.keep;
     constexpr double Least = 1.0e-4;

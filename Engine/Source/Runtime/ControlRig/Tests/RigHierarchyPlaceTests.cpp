@@ -1,5 +1,6 @@
 #include "RigTestHierarchy.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 노드가 쓰는 계층의 함수를 시험한다: 컨트롤을 놓기, 부모의 차례, 부모를 한꺼번에 바꾸기
@@ -285,6 +286,31 @@ TEST(RigHierarchyPlace_SetParentsReplacesTheWeights) {
     CHECK(rig.SetParents(child, Span<const uint32>(), Span<const RigParentWeight>()));
     CHECK(rig.FirstParent(child) == NoElement &&
           NearTransform(scene.Global(child), At(9.0, 2.0, 0.0)));
+}
+
+// 가중이 거의 없는 부모는 첫째여도 나머지 둘의 회전을 뒤집지 않는다.
+TEST(RigHierarchyPlace_FaintParentsKeepTheRotation) {
+    RigScene scene;
+    const Vec3d up(0.0, 0.0, 1.0);
+    const auto bone = [&scene, &up](StringView name, double degrees) noexcept {
+        return scene.Bone(
+            name, NoElement,
+            Transform3d(Quatd::FromUnitAxisAngle(up, degrees * math::Pi<double> / 180.0), Vec3d(),
+                        Vec3d::One()));
+    };
+    const uint32 faint = bone("faint", 0.0);
+    const uint32 left = bone("left", 179.0);
+    const uint32 right = bone("right", 181.0);
+    const uint32 child = scene.Pivot("child", faint, Transform3d());
+    const uint32 parents[] = {faint, left, right};
+    for (const double part : {0.3, 0.499, 0.5, 0.501, 0.7}) {
+        const RigParentWeight weights[] = {RigParentWeight(1.0e-6), RigParentWeight(1.0 - part),
+                                           RigParentWeight(part)};
+        CHECK(scene.hierarchy.SetParents(child, parents, weights, RigParentChange::KeepLocal));
+        const Quatd expected =
+            Quatd::FromUnitAxisAngle(up, (179.0 + 2.0 * part) * math::Pi<double> / 180.0);
+        CHECK(AngularDistance(scene.Global(child).rotation, expected) < 1.0e-4);
+    }
 }
 
 TEST(RigHierarchyPlace_SetParentsFailsWhole) {

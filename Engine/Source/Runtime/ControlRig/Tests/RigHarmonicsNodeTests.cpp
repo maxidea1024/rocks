@@ -226,6 +226,32 @@ TEST(RigWaveNodes_KeepThePhase) {
     }
 }
 
+// 틀린 입력으로 끝난 실행은 위상을 바꾸지 않고, 첫 실행이면 다음 실행이 시작한다.
+TEST(RigWaveNodes_BadRunsKeepThePhase) {
+    for (const bool isChain : {false, true}) {
+        for (const uint32 pin : {WaveSpeed, WaveAmplitude}) {
+            SpatialRandom random(7);
+            const RandomTail tail(random);
+            const Wave wave(random);
+            SwayScene scene(isChain ? WaveKey : HarmonicsKey, tail.locals);
+            wave.Give(scene);
+            const Vec3d given = scene.Input(pin).Get<Vec3d>();
+            scene.Input(pin).Get<Vec3d>() = Vec3d(0.0, NotNumber, 0.0);
+            CHECK(scene.Frame(0.5, scene.home).firstFailure.error == NotFinite);
+            scene.Input(pin).Get<Vec3d>() = given;
+            scene.Rest(0.5);
+            CHECK(wave.Fits(scene, Vec3d(), isChain, 1.0e-6));
+            scene.Rest(0.25);
+            CHECK(wave.Fits(scene, wave.speed * 0.25, isChain, 1.0e-6));
+            scene.Input(pin).Get<Vec3d>() = Vec3d(0.0, NotNumber, 0.0);
+            CHECK(scene.Frame(0.5, scene.home).firstFailure.error == NotFinite);
+            scene.Input(pin).Get<Vec3d>() = given;
+            scene.Rest(0.0);
+            CHECK(wave.Fits(scene, wave.speed * 0.25, isChain, 1.0e-6));
+        }
+    }
+}
+
 // 기본값에서 Y축 둘레의 오른손 방향으로 돈다. 비율 0의 첫 위상은 1라디안이다.
 TEST(RigItemHarmonics_TurnsRightHanded) {
     const Transform3d locals[] = {At(0.0, 0.0, 0.0), At(10.0, 0.0, 0.0)};
@@ -249,15 +275,19 @@ TEST(RigWaveNodes_TakeTheRatios) {
         wave.Give(scene);
         const RigValueSlot ratios = scene.Input(WaveRatios);
         CHECK(ratios.Resize(RandomTail::Count));
+        // Chain Wave의 기본 곡선은 0에서 1까지에서만 비율 그대로다.
+        const auto ratioOf = [key](uint32 link) noexcept {
+            return key == WaveKey ? 0.9 - 0.8 * link / RandomTail::Count : link * 0.7 - 1.0;
+        };
         for (uint32 link = 0; link < RandomTail::Count; ++link) {
-            ratios.Values<double>()[link] = link * 0.7 - 1.0;
+            ratios.Values<double>()[link] = ratioOf(link);
         }
 
         scene.Rest(0.0);
         for (uint32 link = 0; link < RandomTail::Count; ++link) {
-            const Quatd turn = wave.Turn(Vec3d(), link * 0.7 - 1.0, key == WaveKey);
-            CHECK(key == WaveKey || GapOf(scene.Local(scene.links[link]).rotation,
-                                          tail.locals[link].rotation * turn) < 1.0e-9);
+            const Quatd turn = wave.Turn(Vec3d(), ratioOf(link), key == WaveKey);
+            CHECK(GapOf(scene.Local(scene.links[link]).rotation,
+                        tail.locals[link].rotation * turn) < 1.0e-6);
         }
 
         ratios.Values<double>()[2] = NotNumber;

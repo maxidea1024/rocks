@@ -65,12 +65,14 @@ Transform3d BlendedGlobal(const RigHierarchy& hierarchy, uint32 element,
     } else if (rotationCount > 2) {
         double sums[4] = {};
         for (uint32 index = 0; index < rotationCount; ++index) {
-            const double share =
-                Dot(rotations[0], rotations[index]) < 0.0 ? -shares[index] : shares[index];
-            sums[0] += rotations[index].x * share;
-            sums[1] += rotations[index].y * share;
-            sums[2] += rotations[index].z * share;
-            sums[3] += rotations[index].w * share;
+            const Quatd& rotation = rotations[index];
+            const double side = sums[0] * rotation.x + sums[1] * rotation.y + sums[2] * rotation.z +
+                                sums[3] * rotation.w;
+            const double share = side < 0.0 ? -shares[index] : shares[index];
+            sums[0] += rotation.x * share;
+            sums[1] += rotation.y * share;
+            sums[2] += rotation.z * share;
+            sums[3] += rotation.w * share;
         }
 
         const auto normalized = Quatd(sums[0], sums[1], sums[2], sums[3]).TryNormalize();

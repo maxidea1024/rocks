@@ -96,6 +96,18 @@ bool ReadPoints(RigNodeContext& context, const RigValueView& value,
     return true;
 }
 
+// 결과에 유한하지 않은 것이 있으면 NotFinite를 알리고 비운다.
+void RefuseNotFinite(RigNodeContext& context, const RigValueSlot& output) noexcept {
+    for (const Transform3d& value : output.Values<Transform3d>()) {
+        if (!value.translation.IsFinite() || !value.scale.IsFinite() ||
+            !value.rotation.IsFinite()) {
+            output.Clear();
+            context.Fail(RigNodeError::NotFinite);
+            return;
+        }
+    }
+}
+
 void EvaluateMake(RigNodeContext& context, const void* settings, Inputs inputs,
                   Outputs outputs) noexcept {
     const auto& chosen = *static_cast<const RigMakeSplineProperties*>(settings);
@@ -144,14 +156,7 @@ void EvaluateMake(RigNodeContext& context, const void* settings, Inputs inputs,
     }
 
     builder.Turn(chosen.frames);
-    for (const Transform3d& sample : builder.samples) {
-        if (!sample.translation.IsFinite() || !sample.scale.IsFinite() ||
-            !sample.rotation.IsFinite()) {
-            outputs[0].Clear();
-            context.Fail(RigNodeError::NotFinite);
-            return;
-        }
-    }
+    RefuseNotFinite(context, outputs[0]);
 }
 
 constexpr RigNodePin SamplePins[] = {
@@ -359,6 +364,8 @@ void EvaluateChainPoints(RigNodeContext& context, const void* settings, Inputs i
         points[index] = curve.Blended(segment, part);
         points[index].translation = curve.At(segment, part, slope);
     }
+
+    RefuseNotFinite(context, outputs[0]);
 }
 
 constexpr RigNodeType Nodes[] = {

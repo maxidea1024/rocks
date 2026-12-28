@@ -387,6 +387,25 @@ TEST(RigMakeSpline_CarriedFramesDoNotFlip) {
     CHECK(largestExtraTurn(RigSplineFrames::Carried, true) < Pi / 100.0);
 }
 
+// 첫 점의 앞뒤가 같은 자리면 그 점의 접선이 없다. 그래도 이음매에서 틀이 구르지 않는다.
+TEST(RigMakeSpline_CarriedClosesWithoutATangent) {
+    const Vec3d places[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(10.0, 0.0, 0.0), Vec3d(20.0, 10.0, 0.0),
+                            Vec3d(20.0, -3.0, 15.0), Vec3d(10.0, 0.0, 0.0)};
+    Transform3d points[5];
+    for (uint32 index = 0; index < 5; ++index) {
+        points[index].translation = places[index];
+    }
+
+    MakeProbe probe({.isClosed = true, .frames = RigSplineFrames::Carried});
+    const Span<const Transform3d> samples = probe.Make(points, 64);
+    const Quatd& before = samples[samples.Size() - 2].rotation;
+    const Quatd& last = samples.Last().rotation;
+    CHECK(GapOf(last, samples[0].rotation) == 0.0);
+    // 접선은 거꾸로 돌아선다. 접선이 도는 것보다 더 돌지는 않는다.
+    CHECK(AngularDistance(before, last) - AngleBetween(before.GetAxisX(), last.GetAxisX()) <
+          Pi / 60.0);
+}
+
 // 첫 틀은 첫 조절점의 회전을 접선으로 가장 짧게 돌린 것이다.
 TEST(RigMakeSpline_CarriedStartsAtTheFirstPoint) {
     for (uint32 seed = 1; seed <= 20; ++seed) {
@@ -931,5 +950,17 @@ TEST(RigPointsFromChain_FollowsTheItems) {
         CHECK(probe.Fails(Invalid));
         probe.AimAll(0, bones[0], bones[1]);
         CHECK(isClosed ? probe.Fails(Invalid) : probe.Run().failureCount == 0);
+
+        // 접선이 넘치는 자리는 내지 않는다.
+        const double distant[] = {-1.0e308, 0.7e308, 1.6e308, 1.6e308};
+        for (uint32 index = 0; index < 4; ++index) {
+            CHECK(probe.hierarchy.SetTransform(bones[index], At(distant[index], 0.0, 0.0),
+                                               RigSpace::Global));
+        }
+
+        probe.AimAll(0, bones[0], bones[1], bones[2], bones[3]);
+        probe.Input(1).Get<int32>() = 40;
+        CHECK(probe.Fails(NotFinite));
+        CHECK(probe.Output(0).AsArray().Count() == 0);
     }
 }

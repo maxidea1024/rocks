@@ -266,6 +266,14 @@ TEST(RigAimNodes_RejectBadAxes) {
             scene.Vector(pin) = value;
         }
 
+        // 축의 가중이 틀리면 다른 축도 돌리지 않는다.
+        for (const uint32 pin : {PrimaryWeight, SecondaryWeight}) {
+            const double value = scene.Number(pin);
+            scene.Number(pin) = NotNumber;
+            CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, RigElementKey()) && rests());
+            scene.Number(pin) = value;
+        }
+
         scene.Number(AimWeight) = 0.0;
         scene.MustRun();
         CHECK(rests());

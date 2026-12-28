@@ -37,6 +37,8 @@ void RigSplineBuilder::Place() noexcept {
 
     CloseSeam();
     FillSlopes();
+    // 채운 접선은 앞뒤가 다를 수 있다. 이음매는 첫 표본의 것이다.
+    CloseSeam();
 }
 
 void RigSplineBuilder::LimitLength(Span<const Transform3d> rest, double compression,

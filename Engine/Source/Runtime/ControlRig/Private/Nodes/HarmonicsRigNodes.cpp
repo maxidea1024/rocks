@@ -98,6 +98,7 @@ constexpr RigNodePin WavePins[] = {
 struct WaveState {
     // 축마다 쌓인 위상(라디안)이다.
     Vec3d phase;
+    bool hasStarted;
 };
 
 // 물결의 모양이다. 축마다의 값이다.
@@ -129,16 +130,17 @@ Result<void> ReadWave(RigSettingsReader& reader, WaveSettings& out) noexcept {
     return read ? ReadRigCurve(reader, "curve", out.curve) : Move(read);
 }
 
-// 지난 시간만큼 위상을 나아가게 한다. 거짓이면 유한하지 않은 속도라 NotFinite를 알렸고 위상은
-// 그대로다.
-bool AdvancePhase(RigNodeContext& context, const Vec3d& speed, Vec3d& phase) noexcept {
-    const Vec3d next = context.IsFirstRun() ? Vec3d() : phase + speed * context.DeltaSeconds();
+// 지난 시간만큼 위상을 나아가게 한다. 처음은 0이다. 거짓이면 유한하지 않은 속도라 NotFinite를
+// 알렸고 상태는 그대로다.
+bool AdvancePhase(RigNodeContext& context, const Vec3d& speed, WaveState& state) noexcept {
+    const Vec3d next =
+        state.hasStarted ? state.phase + speed * context.DeltaSeconds() : state.phase;
     if (!speed.IsFinite() || !next.IsFinite()) {
         context.Fail(RigNodeError::NotFinite);
         return false;
     }
 
-    phase = next;
+    state = WaveState{next, true};
     return true;
 }
 
@@ -184,21 +186,22 @@ void RunWave(RigExecutionContext& context, Inputs inputs, RigRotationOrder order
              StrengthOf strengthOf) noexcept {
     const Span<const RigElementRef> items = inputs[WaveItems].Values<RigElementRef>();
     const Span<const double> ratios = inputs[WaveRatios].Values<double>();
-    Vec3d& phase = context.State<WaveState>().phase;
+    WaveState& state = context.State<WaveState>();
     double weight = 0.0;
     WaveShape shape;
-    // 가중이 0이어도 위상은 나아간다.
-    if (!AdvancePhase(context, inputs[WaveSpeed].Get<Vec3d>(), phase) ||
-        !ReadWeight(context, inputs[WaveWeight], weight) || !ReadShape(context, inputs, shape)) {
+    if (!ReadWeightOrZero(context, inputs[WaveWeight], weight) ||
+        (weight > 0.0 && !ReadShape(context, inputs, shape))) {
         return;
     }
 
-    if (!ratios.IsEmpty() && ratios.Size() != items.Size()) {
+    if (weight > 0.0 && !ratios.IsEmpty() && ratios.Size() != items.Size()) {
         context.Fail(RigNodeError::InvalidValue);
         return;
     }
 
-    if (items.IsEmpty() || !context.Spend(static_cast<uint64>(items.Size()) * 4)) {
+    // 가중이 0이어도 위상은 나아간다.
+    if (!AdvancePhase(context, inputs[WaveSpeed].Get<Vec3d>(), state) || weight <= 0.0 ||
+        items.IsEmpty() || !context.Spend(static_cast<uint64>(items.Size()) * 4)) {
         return;
     }
 
@@ -207,26 +210,25 @@ void RunWave(RigExecutionContext& context, Inputs inputs, RigRotationOrder order
         return;
     }
 
-    TurnItems(context, items, weight, ReadChildMotion(inputs[WaveMoveChildren]), writes,
-              [&](usize item, Quatd& turn) noexcept {
-                  const double ratio =
-                      ratios.IsEmpty() ? EvenRatio(item, items.Size()) : ratios[item];
-                  if (!math::IsFinite(ratio)) {
-                      context.Fail(RigNodeError::NotFinite, items[item].key);
-                      return false;
-                  }
+    TurnItems(
+        context, items, weight, ReadChildMotion(inputs[WaveMoveChildren]), writes,
+        [&](usize item, Quatd& turn) noexcept {
+            const double ratio = ratios.IsEmpty() ? EvenRatio(item, items.Size()) : ratios[item];
+            if (!math::IsFinite(ratio)) {
+                context.Fail(RigNodeError::NotFinite, items[item].key);
+                return false;
+            }
 
-                  const Vec3d angles = WaveAngles(shape, phase, ratio, strengthOf(shape, ratio));
-                  if (!angles.IsFinite()) {
-                      context.Fail(RigNodeError::NotFinite, items[item].key);
-                      return false;
-                  }
+            const Vec3d angles = WaveAngles(shape, state.phase, ratio, strengthOf(shape, ratio));
+            if (!angles.IsFinite()) {
+                context.Fail(RigNodeError::NotFinite, items[item].key);
+                return false;
+            }
 
-                  // Rotator의 pitch와 roll은 축 둘레의 각과 부호가 반대다.
-                  turn =
-                      RigRotationFromAngles(Rotator<double>(-angles.y, angles.z, -angles.x), order);
-                  return true;
-              });
+            // Rotator의 pitch와 roll은 축 둘레의 각과 부호가 반대다.
+            turn = RigRotationFromAngles(Rotator<double>(-angles.y, angles.z, -angles.x), order);
+            return true;
+        });
 }
 
 void ExecuteHarmonics(RigExecutionContext& context, const void* settings, Inputs inputs,

@@ -3,6 +3,7 @@
 #include "RigNumbers.h"
 #include "RigPropertyFields.h"
 #include "RigRadialWeights.h"
+#include "RigRotationMean.h"
 #include "RigScratch.h"
 #include "RigSpatialMath.h"
 
@@ -256,7 +257,7 @@ public:
 
             sum_.translation += value.translation * weight;
             sum_.scale += value.scale * weight;
-            AddTurn(value.rotation, weight);
+            turn_.Add(value.rotation, weight);
             return true;
         }
 
@@ -266,7 +267,7 @@ public:
                 return false;
             }
 
-            AddTurn(rotation, weight);
+            turn_.Add(rotation, weight);
             return true;
         }
 
@@ -285,9 +286,7 @@ public:
             return;
         }
 
-        // 반대쪽 회전이 서로를 지우면 큰 쪽이다.
-        const auto unit = sum_.rotation.TryNormalize();
-        const Quatd rotation = unit ? unit.Value() : heaviest_;
+        const Quatd rotation = turn_.Result();
         if (type_ == Type::Quaternion) {
             WriteRotation(context_, rotation, output);
         } else {
@@ -296,29 +295,12 @@ public:
     }
 
 private:
-    void AddTurn(const Quatd& rotation, double weight) noexcept {
-        first_ = hasFirst_ ? first_ : rotation;
-        hasFirst_ = true;
-        if (weight > most_) {
-            most_ = weight;
-            heaviest_ = rotation;
-        }
-
-        const double signedWeight = Dot(rotation, first_) < 0.0 ? -weight : weight;
-        Quatd& turn = sum_.rotation;
-        turn = Quatd(turn.x + rotation.x * signedWeight, turn.y + rotation.y * signedWeight,
-                     turn.z + rotation.z * signedWeight, turn.w + rotation.w * signedWeight);
-    }
-
     RigNodeContext& context_;
     Type type_;
     RigNumbers numbers_;
-    Transform3d sum_ = Transform3d(Quatd(0.0, 0.0, 0.0, 0.0), Vec3d(), Vec3d());
-    // 부호를 맞출 회전과 가중이 가장 큰 회전이다.
-    Quatd first_;
-    Quatd heaviest_;
-    double most_ = -1.0;
-    bool hasFirst_ = false;
+    // 회전은 turn_에 있다.
+    Transform3d sum_ = Transform3d(Quatd(), Vec3d(), Vec3d());
+    RigRotationMean turn_;
 };
 
 // 가중을 고르고 Default의 몫을 돌려준다.

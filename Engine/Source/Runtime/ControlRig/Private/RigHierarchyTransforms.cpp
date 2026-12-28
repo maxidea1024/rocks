@@ -44,8 +44,9 @@ struct RigWeightSum {
     }
 };
 
-// 회전을 가중으로 섞는다. 둘이면 구면 보간, 셋부터는 첫 회전과 같은 쪽으로 부호를 맞춘 평균이다(UE
-// IntegrateParentConstraintQuat).
+// 회전을 가중으로 섞는다. 둘이면 구면 보간, 셋부터는 앞까지의 합과 같은 쪽으로 부호를 맞춘
+// 평균이다. UE IntegrateParentConstraintQuat은 첫 회전과 맞춘다. 가중이 거의 없는 첫 부모가 부호를
+// 정하면 가까운 두 부모가 서로를 지운다.
 class RigRotationBlend {
 public:
     explicit RigRotationBlend(uint32 count) noexcept : isPair_(count == 2) {
@@ -59,7 +60,7 @@ public:
             pair_ = Slerp(first_, rotation, weight);
         }
 
-        const double sign = count_ != 0 && Dot(rotation, first_) <= 0.0 ? -weight : weight;
+        const double sign = count_ != 0 && Dot(rotation, sum_) < 0.0 ? -weight : weight;
         sum_ = Quatd(sum_.x + rotation.x * sign, sum_.y + rotation.y * sign,
                      sum_.z + rotation.z * sign, sum_.w + rotation.w * sign);
         ++count_;

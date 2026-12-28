@@ -142,6 +142,16 @@ TEST(RigSampleNodes_AverageRotationsTheShortWay) {
     CHECK(AngularDistance(past.Take(0).rotation, About(UnitZ, 210.0)) < 1.0e-6);
 }
 
+// 반 바퀴를 넘게 돈 구간의 평균도 지나온 길의 가운데다.
+TEST(RigSampleNodes_AverageALongTurn) {
+    TimedProbe average(AverageKey, Type::Transform);
+    average.Give(1, 1.0);
+    Walk(average, 2.0, 100, [](double seconds) noexcept {
+        return Transform3d(About(UnitZ, 300.0 * seconds), Vec3d(), Vec3d::One());
+    });
+    CHECK(AngularDistance(average.Take(0).rotation, About(UnitZ, 450.0)) < 1.0e-2);
+}
+
 TEST(RigSampleNodes_KeepBadValuesOut) {
     for (const StringView key : {AverageKey, PastKey}) {
         TimedProbe probe(key, Type::Float);

@@ -43,6 +43,7 @@ constexpr RigNodePin OncePins[] = {RigInputPin("Duration", Type::Float), BoolRes
 
 struct TimeState {
     double time;
+    bool hasStarted;
 };
 
 struct LoopState {
@@ -50,11 +51,15 @@ struct LoopState {
     double relative;
     // 지난 바퀴의 수가 홀수인지다.
     bool isOdd;
+    bool hasStarted;
 };
 
 struct TimerState {
     double time;
+    // 시간이 흐르기 시작했는지다. Reset도 시작한 실행이다.
     bool hasStarted;
+    // 지난 Reset 뒤로 센 적이 있는지다.
+    bool isCounting;
     bool isFinished;
 };
 
@@ -67,11 +72,15 @@ struct ToggledState {
 struct FlipFlopState {
     double elapsed;
     bool isFlipped;
+    bool hasStarted;
 };
 
-// 첫 실행이면 0이다. 첫 실행의 지난 시간은 이 노드가 돌기 전의 것이다.
-double PassedSeconds(const RigNodeContext& context) noexcept {
-    return context.IsFirstRun() ? 0.0 : context.DeltaSeconds();
+// 시작하는 실행이면 0이고 시작한 것으로 적는다. 그 실행의 지난 시간은 이 노드가 돌기 전의 것이다.
+// 틀린 입력으로 끝난 실행은 시작이 아니므로 입력을 다 읽은 뒤에 부른다.
+double PassedSeconds(const RigNodeContext& context, bool& hasStarted) noexcept {
+    const double passed = hasStarted ? context.DeltaSeconds() : 0.0;
+    hasStarted = true;
+    return passed;
 }
 
 // time을 0과 duration 사이로 감고, 넘어간 횟수가 홀수면 isOdd를 뒤집는다. duration은 0보다 크다.
@@ -89,7 +98,7 @@ void EvaluateTime(RigNodeContext& context, const void*, Inputs inputs, Outputs o
         return;
     }
 
-    const double next = state.time + speed * PassedSeconds(context);
+    const double next = state.time + speed * PassedSeconds(context, state.hasStarted);
     WriteNumber(context, next, false, outputs[0]);
     state.time = math::IsFinite(next) ? next : state.time;
 }
@@ -102,7 +111,7 @@ void EvaluateLoop(RigNodeContext& context, const void*, Inputs inputs, Outputs o
         return;
     }
 
-    const double step = speed * PassedSeconds(context);
+    const double step = speed * PassedSeconds(context, state.hasStarted);
     LoopState next = state;
     next.absolute += step;
     next.relative += step;
@@ -140,15 +149,15 @@ void EvaluateTimer(RigNodeContext& context, const void*, Inputs inputs, Outputs 
     }
 
     if (inputs[3].Get<bool>()) {
-        state = TimerState{};
+        state = TimerState{0.0, true, false, false};
         return;
     }
 
-    const bool isStarting = !state.hasStarted;
+    const bool isStarting = !state.isCounting;
     const bool repeats = inputs[2].Get<bool>() && duration > 0.0;
-    double passed = PassedSeconds(context);
+    const double passed = PassedSeconds(context, state.hasStarted);
     bool isFinishing = false;
-    state.hasStarted = true;
+    state.isCounting = true;
     if (!state.isFinished && (isStarting || passed > 0.0)) {
         state.time += math::Max(speed, 0.0) * passed;
         isFinishing = state.time >= duration;
@@ -190,7 +199,7 @@ void EvaluateFlipFlop(RigNodeContext& context, const void*, Inputs inputs,
         return;
     }
 
-    const double passed = PassedSeconds(context);
+    const double passed = PassedSeconds(context, state.hasStarted);
     if (passed > 0.0) {
         if (duration > 0.0) {
             state.elapsed += passed;
@@ -215,8 +224,9 @@ void EvaluateOnce(RigNodeContext& context, const void*, Inputs inputs, Outputs o
         return;
     }
 
-    state.time += PassedSeconds(context);
-    outputs[0].Get<bool>() = context.IsFirstRun() || state.time < duration;
+    const bool isStarting = !state.hasStarted;
+    state.time += PassedSeconds(context, state.hasStarted);
+    outputs[0].Get<bool>() = isStarting || state.time < duration;
 }
 
 constexpr StringView Category = "Simulation|Time";
