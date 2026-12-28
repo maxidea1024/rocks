@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 908(2026-12-28): 장면 IG의 voxel run이 `VoxelRowMoveThreshold`보다 크게 움직이게 고쳤다. 개정 906 뒤로 낱개 메시만 문턱을 따라 옛 voxel을 유지해, 묶음과 낱개의 대조가 프레임 3–5에서 실패했다. 묶음 안의 인스턴스에 문턱을 두지 않는 까닭을 55.5절에 적었다.
 - 개정 907(2026-12-27): 머티리얼을 render target에 그리는 pass(`RendererTargetDraws.cpp`, [RenderTargetTexture 7장](../RenderTargetTexture/04-DrawMaterial.ko.md)). 장면의 그래프에서 voxel 만들기와 view보다 먼저 그린다. 그래서 noise 시스템 텍스처의 import를 cone tracing 앞으로 옮겼다. 결과는 `RendererLaneScenes::FinishFrame`이 요청마다 통지 하나로 돌려준다.
 - 개정 906(2026-12-27): 인스턴스 묶음의 voxel화(55.5절 RSI3a)를 두 층 clipmap과 삼각형 묶음 고르기(36.7절)에 합쳤다. 낱개 행은 `VoxelRowTracker`가, 인스턴스 묶음은 `VoxelGroupTracker`(전의 `VoxelMeshTracker`)가 맡는다. 묶음도 움직임 문턱, 머티리얼 값의 간격, 빠른 행 빼기(36.8절)를 따른다. `RenderInstancePolyteOnly`와 `RenderInstanceNoDistanceField`인 행은 낱개와 묶음 모두 넣지 않는다. 프레임 생성 장은 55장에서 57장으로 옮겼다.
 - 개정 905(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
@@ -12,6 +13,8 @@
 - 개정 902(2026-12-26): 지형 묶음을 heightmap과 Polyte 메시 가운데 하나로 그린다(지형 16.6절). `TerrainRenderDesc::polyteInstance`와 `TerrainPolyteChoice`를 더했다. view의 `visibleRows`와 `visibleTerrain`은 이 판정으로 거른 결과다. `RenderInstancePolyteOnly` 행은 거리장, Radia 카드, voxel, 물체별 그림자에 들어가지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.
 - 개정 901(2026-12-26): `Polyte` 셰이더만 가진 머티리얼을 받는다(45.2.12절, 지형 16.5절). `polyteShaders`를 `meshReady`와 따로 판정하고, `RenderInstancePolyteOnly`(비트 27) 행은 그것으로 섹션 머티리얼을 고른다. 이유 `NoPolyteShaders`를 더했다.
 - 개정 900(2026-12-27): 지형 세션이 장면 IG와 SM을 장치에서 처음 돌려 찾은 것을 고쳤다. 인스턴스 묶음도 직교 view에서 그리기 거리로 자른다(55.5절 — 낱개 메시와 UE의 규칙이다. 묶음만 자르지 않아 같은 메시의 직교 화면이 달랐다). 카드 capture의 정점 셰이더는 거리 판정을 부르지 않는다. 휘어 쓰는 Polyte 메시의 `maxEdgeLengthFactor`를 적었다(56.10.6절). 그림자 캐시 대조의 허용을 텍셀의 기울기로 정했다(55.8절). 번호 900–919는 지형 세션 몫이다.
+- 개정 809(2026-12-28): 프레임 생성(57장)의 FidelityFX v1.1.4를 새 라이브러리 폴더 `FidelityFXFrameGeneration`에 들이는 것으로 고쳤다. 전에 적은 `FidelityFX/` 안에는 manifest와 정책 규칙 때문에 둘 수 없다. 반입 파일 28개, 패치 넷, optical flow의 고정 옵션을 정했고, 공용 헤더의 MIT 고지 확인을 마쳤다.
+- 개정 808(2026-12-28): 화면 공간 반사의 노이즈 주기를 8프레임에서 32프레임으로 늘렸다(34.2절). UE와 같은 8에서는 카메라가 멈춰도 바닥의 반사에 그물무늬가 굳어 남았다.
 - 개정 787(2026-12-27): RayScene 개정 29. OpenGL ES가 만들지 못하는 형식의 빈 그림자 마스크 때문에 직접광을 그리는 모든 view가 실패하던 결함을 고친다.
 - 개정 786(2026-12-27): RayScene 개정 28(후보 삼각형의 앞뒤). 장면 LS의 기대값: 법선 decal을 광원 반대쪽으로 기울이고, Forward+ 금속은 환경 BRDF 근사식(30.2절)의 차이를 허용한다.
 - 개정 785(2026-12-27): 경로 추적이 volumetric fog를 켠 height fog와 참조 대기를 경로 안에서 적분한다. 그때 그 view는 height fog, 볼륨 안개, 하늘 pass를 그리지 않는다. 후처리 `pathTracingEnableReferenceAtmosphere`와 CVar 다섯이 는다(RayScene 13장 PT5a).
