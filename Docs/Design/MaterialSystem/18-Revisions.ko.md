@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 8. 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
 | 198 | 2026-12-28 | 6.8절: 번역 규칙 버전 7. 개정 195의 문맥 인자 이름이 Custom HLSL 노드가 있는 그래프의 생성 원문을 바꾼다. 개정 196·197이 버전 5·6을 먼저 써서 그다음 번호를 쓴다 |
 | 197 | 2026-12-28 | 6.8절: 번역 규칙 버전 6. 지형 레이어 가중치가 weightmap 좌표의 배율과 오프셋을 읽고 지형 출력 노드가 셰이더 특성을 바꿔 같은 그래프의 번역이 달라짐 |
 | 196 | 2026-12-28 | 6.8절: 번역 규칙 버전 5. 표면 lowering과 LayeredSurface(specular profile, 색 투과 블렌드)가 바뀌어 같은 그래프의 번역이 달라짐 |
