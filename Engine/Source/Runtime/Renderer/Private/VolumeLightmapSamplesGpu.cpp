@@ -18,6 +18,14 @@ namespace {
 
 TraceScopeName VolumeLightmapSamplesPassName("Renderer.VolumeLightmapSamples");
 
+// 셰이더가 읽는 버퍼의 이름 자리다(VolumeLightmapSamplesParameters의 버퍼 칸과 같은 이름).
+graphics::PipelineBindingNames VolumeLightmapSamplesBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "volumeLightmapSampleBricks";
+    names.bufferViews[1] = "volumeLightmapConstants";
+    return names;
+}
+
 // 표본 하나의 사각형 정점 수(VolumeLightmapSamples.rsf 표)다.
 constexpr uint32 VolumeLightmapSampleQuadVertices = 6;
 // 벽돌 하나가 셰이더 버퍼에서 차지하는 낱말 수다.
@@ -77,6 +85,7 @@ GraphicsPipelineRequest PipelineRequestFor(ShaderSet& shaders,
     // UE CF_DepthNearOrEqual(reversed-Z)이다.
     request.state.depthStencil.depthCompare = graphics::CompareFunction::GreaterEqual;
     request.state.raster.cullMode = graphics::CullMode::None;
+    request.state.bindings = VolumeLightmapSamplesBindingNames();
     request.state.drawConstantBytes = sizeof(VolumeLightmapSamplesConstants);
     return request;
 }
@@ -110,7 +119,7 @@ Result<void> OpenVolumeLightmapSamples(Allocator& allocator, ShaderSet& shaders,
 
     auto resourceMap = ShaderResourceMap::Build(
         allocator, shader::ShaderParameterLayoutOf<VolumeLightmapSamplesParameters>(), stages,
-        graphics::PipelineBindingNames{}, &reason);
+        VolumeLightmapSamplesBindingNames(), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer volume lightmap samples resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
