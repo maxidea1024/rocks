@@ -21,6 +21,13 @@ constexpr uint64 FeedbackKeyOf(const RadiaFeedbackPage& page) noexcept {
     return (uint64{page.card} << 32) | (uint64{page.level} << 24) | page.page;
 }
 
+// 칸의 위치를 덮는 페이지의 단계 안 번호다.
+constexpr uint32 PageInLevelOf(const RadiaFeedbackElement& element,
+                               const RadiaCardLevel& layout) noexcept {
+    return ((element.v * layout.pagesY) >> RadiaFeedbackPositionBits) * layout.pagesX +
+           ((element.u * layout.pagesX) >> RadiaFeedbackPositionBits);
+}
+
 } // namespace
 
 uint32 RadiaFeedbackTileSizeOf(const RadiaSettings& settings) noexcept {
@@ -62,14 +69,18 @@ bool DecodeRadiaFeedbackElement(Span<const uint8> bytes, RadiaFeedbackElement& o
 
 Result<void> RadiaFeedbackPages::Count(Span<const uint8> board,
                                        const RadiaSurfaceCache& cache) noexcept {
-    pages_.Clear();
-    pageOfKey_.Clear();
+    Clear();
     for (usize offset = 0; offset + RadiaFeedbackElementBytes <= board.Size();
          offset += RadiaFeedbackElementBytes) {
         RadiaFeedbackElement element;
         if (!DecodeRadiaFeedbackElement(board.Slice(offset, RadiaFeedbackElementBytes), element) ||
             !cache.HasCard(element.card) || cache.BaseLevel(element.card) == 0) {
             continue;
+        }
+
+        if (auto added = AddRead(element, cache); !added) {
+            Clear();
+            return added;
         }
 
         const uint32 level = math::Clamp(element.level, RadiaMinCardLevel, RadiaMaxCardLevel);
@@ -81,16 +92,34 @@ Result<void> RadiaFeedbackPages::Count(Span<const uint8> board,
         RadiaFeedbackPage page;
         page.card = element.card;
         page.level = level;
-        page.page = ((element.v * layout.pagesY) >> RadiaFeedbackPositionBits) * layout.pagesX +
-                    ((element.u * layout.pagesX) >> RadiaFeedbackPositionBits);
+        page.page = PageInLevelOf(element, layout);
         if (auto added = Add(page); !added) {
-            pages_.Clear();
-            pageOfKey_.Clear();
+            Clear();
             return added;
         }
     }
 
     return Result<void>::Success();
+}
+
+void RadiaFeedbackPages::Clear() noexcept {
+    pages_.Clear();
+    reads_.Clear();
+    pageOfKey_.Clear();
+}
+
+Result<void> RadiaFeedbackPages::AddRead(const RadiaFeedbackElement& element,
+                                         const RadiaSurfaceCache& cache) noexcept {
+    // 셰이더(LocateRadiaCardPage)와 같이 가장 고운 단계의 페이지가 가리키는 표본 페이지다.
+    const RadiaResidentLevel& finest = cache.Level(element.card, cache.FinestLevel(element.card));
+    const RadiaSurfacePage& requested =
+        cache.Page(finest.firstPage + PageInLevelOf(element, finest.layout));
+    if (requested.sampleLevelX == 0 ||
+        cache.Page(requested.samplePage).level <= cache.BaseLevel(element.card)) {
+        return Result<void>::Success();
+    }
+
+    return reads_.TryPushBack(requested.samplePage);
 }
 
 Result<void> RadiaFeedbackPages::Add(const RadiaFeedbackPage& page) noexcept {

@@ -500,6 +500,34 @@ TEST(RadiaScene_FeedbackMakesDetailPages) {
     CHECK(cache.MappedPageCount() == mapped);
 }
 
+// 원하는 단계가 거칠어져도, 화면이 읽고 있는 고운 페이지는 수명이 지나도 남는다.
+TEST(RadiaScene_FeedbackKeepsReadPages) {
+    Bench bench;
+    bench.settings.keepUnusedFrames = 8;
+    REQUIRE(bench.ready && bench.Add(InstanceAddOf(0, TranslationOf(0.0))) && bench.Settle());
+    const RadiaSurfaceCache& cache = bench.radia.SurfaceCache();
+    const uint32 card = bench.radia.MeshCards(bench.radia.MeshCardsOf(0)).firstCard;
+    REQUIRE(cache.BaseLevel(card) == 4);
+    REQUIRE(WantPage(bench.radia, bench.allocator, card, 9, 255, 0,
+                     bench.settings.feedback.minPageHits + 1));
+    REQUIRE(bench.Apply());
+    REQUIRE(cache.DetailPageCount() == 1);
+    // 늘 있는 단계를 원하는 칸 하나면 된다. 다시 찍지도 않는다.
+    for (uint32 step = 0; step < 30; ++step) {
+        REQUIRE(WantPage(bench.radia, bench.allocator, card, 4, 255, 0, 1));
+        REQUIRE(bench.Apply());
+        CHECK(cache.DetailPageCount() == 1 && cache.Captures().IsEmpty());
+    }
+
+    // 다른 자리를 읽으면 묵어서 버려진다.
+    for (uint32 step = 0; step < 12; ++step) {
+        REQUIRE(WantPage(bench.radia, bench.allocator, card, 4, 0, 255, 1));
+        REQUIRE(bench.Apply());
+    }
+
+    CHECK(cache.DetailPageCount() == 0 && cache.FinestLevel(card) == 4);
+}
+
 TEST(RadiaScene_FeedbackHonorsSettings) {
     Bench bench;
     REQUIRE(bench.ready && bench.Add(InstanceAddOf(0, TranslationOf(0.0))) && bench.Settle());

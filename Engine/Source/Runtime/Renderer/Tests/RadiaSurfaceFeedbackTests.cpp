@@ -152,9 +152,49 @@ TEST(RadiaFeedback_SkipsUnusableElements) {
     CHECK(bench.pages.Pages().IsEmpty());
 }
 
+// 원한 단계가 무엇이든 그 자리의 가장 고운 페이지를 읽었다고 낸다.
+TEST(RadiaFeedback_ReportsReadPages) {
+    FeedbackBench bench;
+    REQUIRE(bench.ready);
+    // 고운 페이지가 없으면 늘 있는 페이지를 읽으므로 낼 것이 없다.
+    REQUIRE(bench.Write(3, RadiaMaxCardLevel, 0, 0));
+    REQUIRE(bench.pages.Count(bench.board.View(), bench.cache));
+    CHECK(bench.pages.ReadPages().IsEmpty() && bench.pages.Pages().Size() == 1);
+
+    // 9단계의 첫 페이지와 11단계의 마지막 페이지만 놓는다.
+    const uint32 last = RadiaCardLevelOf(RadiaMaxCardLevel, SquareCard).PageCount() - 1;
+    const RadiaPageRequest requests[] = {{3, 9, 0}, {3, RadiaMaxCardLevel, last}};
+    REQUIRE(bench.cache.Process(2, requests, RadiaCaptureBudget{}));
+    REQUIRE(bench.cache.DetailPageCount() == 2);
+    const uint32 middle = bench.cache.Level(3, 9).firstPage;
+    const uint32 fine = bench.cache.Level(3, RadiaMaxCardLevel).firstPage + last;
+
+    bench.board.Clear();
+    // 늘 있는 단계를 원해도 고운 페이지를 읽는다.
+    REQUIRE(bench.Write(3, RadiaMinCardLevel, 255, 255));
+    // 11단계에 자리가 없으면 9단계의 것을 읽는다. 원한 것은 11단계다.
+    REQUIRE(bench.Write(3, RadiaMaxCardLevel, 0, 0));
+    // 둘 다 없는 자리는 늘 있는 페이지를 읽는다.
+    REQUIRE(bench.Write(3, 9, 255, 0));
+    // 자리가 없는 카드와 없는 카드다.
+    REQUIRE(bench.Write(5, 9, 0, 0));
+    REQUIRE(bench.Write(1, 9, 0, 0));
+    REQUIRE(bench.pages.Count(bench.board.View(), bench.cache));
+    const Span<const uint32> reads = bench.pages.ReadPages();
+    REQUIRE(reads.Size() == 2);
+    CHECK(reads[0] == fine && reads[1] == middle);
+    REQUIRE(bench.pages.Pages().Size() == 2);
+    CHECK(bench.pages.Pages()[0].level == RadiaMaxCardLevel && bench.pages.Pages()[1].level == 9);
+
+    REQUIRE(bench.pages.Count(Span<const uint8>(), bench.cache));
+    CHECK(bench.pages.ReadPages().IsEmpty());
+}
+
 TEST(RadiaFeedback_RecoversFromAllocationFailure) {
     FeedbackBench bench;
     REQUIRE(bench.ready);
+    const RadiaPageRequest detail[] = {{0, RadiaMaxCardLevel, 0}};
+    REQUIRE(bench.cache.Process(2, detail, RadiaCaptureBudget{}));
     for (uint32 step = 0; step < 16; ++step) {
         REQUIRE(bench.Write(0, RadiaMaxCardLevel, step * 16, step * 16));
     }
@@ -166,15 +206,16 @@ TEST(RadiaFeedback_RecoversFromAllocationFailure) {
         allocator.FailOnAttempt(attempt);
         if (const auto counted = pages.Count(bench.board.View(), bench.cache); !counted) {
             ++failures;
-            CHECK(counted.Error() == ErrorCode::OutOfMemory && pages.Pages().IsEmpty());
+            CHECK(counted.Error() == ErrorCode::OutOfMemory && pages.Pages().IsEmpty() &&
+                  pages.ReadPages().IsEmpty());
         }
 
         allocator.DisableFailure();
         REQUIRE(pages.Count(bench.board.View(), bench.cache));
-        CHECK(!pages.Pages().IsEmpty());
+        CHECK(!pages.Pages().IsEmpty() && pages.ReadPages().Size() == 1);
     }
 
-    CHECK(failures >= 2);
+    CHECK(failures >= 3);
 }
 
 TEST(RadiaFeedback_ReadbackKeepsTheSizes) {
