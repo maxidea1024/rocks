@@ -17,6 +17,10 @@ Result<void> BuildRadiaTerrains(const TerrainFieldScene& fields, const RenderTer
     }
 
     for (const TerrainFieldEntry& entry : fields.Entries()) {
+        if (!entry.hasCard) {
+            continue;
+        }
+
         TerrainDrawItem item;
         const TerrainMaterialOutcome outcome =
             ChooseTerrainCardItem(table, materials, entry.row, item);

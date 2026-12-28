@@ -169,8 +169,10 @@ void PackGlobalFieldTerrain(const TerrainFieldEntry& entry, const Vec3d& center,
         boxExtent.x, boxExtent.y, boxExtent.z, 1.0 / entry.localToWorld.GetScaledAxis(1).Length());
     out[GlobalDistanceFieldTerrainHoleOffset] =
         TerrainFieldFloat4(entry.holeOffset.x, entry.holeOffset.y, thickness, 0.0);
+    const uint32 uses = (entry.inDistanceField ? GlobalDistanceFieldTerrainInField : 0u) |
+                        (entry.hasCard ? GlobalDistanceFieldTerrainHasCard : 0u);
     out[GlobalDistanceFieldTerrainRow] =
-        TerrainFieldFloat4(entry.gpuRow & 0xFFFFu, entry.gpuRow >> 16u, 0.0, 0.0);
+        TerrainFieldFloat4(entry.gpuRow & 0xFFFFu, entry.gpuRow >> 16u, uses, 0.0);
 }
 
 GlobalFieldTerrainDistance DistanceToGlobalFieldTerrain(const ShaderFloat4* row,

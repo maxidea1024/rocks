@@ -28,6 +28,8 @@ struct GlobalFieldTerrain {
     float2 holeOffset;
     float thickness;
     uint sceneRow;
+    // GlobalDistanceFieldTerrainInField와 GlobalDistanceFieldTerrainHasCard다.
+    uint uses;
 };
 
 float4 GlobalFieldTerrainRow(uint terrain, uint slot) {
@@ -55,6 +57,7 @@ GlobalFieldTerrain LoadGlobalFieldTerrain(uint terrain) {
     result.holeOffset = hole.xy;
     result.thickness = hole.z;
     result.sceneRow = uint(row.x) | (uint(row.y) << 16u);
+    result.uses = uint(row.z);
     return result;
 }
 
@@ -151,21 +154,22 @@ float GlobalFieldTerrainSurfaceDistance(GlobalFieldTerrain terrain, GlobalFieldT
     return distance < -terrain.thickness ? -terrain.thickness - distance : distance;
 }
 
-// 이 pass가 보는 지형 가운데 점을 덮는 첫 지형의 번호(목록 안)다. 없으면 found가 거짓이다. reach는 상자의 밖으로 더
-// 보는 거리다.
+// 이 pass가 보는 지형 가운데 쓰임새가 use이고 점을 덮는 첫 지형이다. 없으면 found가 거짓이다. reach는 상자의 밖으로
+// 더 보는 거리다.
 struct GlobalFieldTerrainHit {
     float distance;
     uint sceneRow;
     bool found;
 };
 
-GlobalFieldTerrainHit GlobalFieldDistanceToTerrains(float3 position, float reach) {
+GlobalFieldTerrainHit GlobalFieldDistanceToTerrains(float3 position, float reach, uint use) {
     GlobalFieldTerrainHit hit = (GlobalFieldTerrainHit)0;
     const uint2 range = GlobalDistanceFieldUpdateRoot.terrains.xy;
     [loop]
     for (uint index = 0u; index < range.x && !hit.found; ++index) {
         const GlobalFieldTerrain terrain = LoadGlobalFieldTerrain(range.y + index);
-        if (GlobalFieldBoxDistanceSquared(terrain.center, terrain.extent, position, 0.0) < reach * reach) {
+        if ((terrain.uses & use) != 0u &&
+            GlobalFieldBoxDistanceSquared(terrain.center, terrain.extent, position, 0.0) < reach * reach) {
             const GlobalFieldTerrainSurface surface = FindGlobalFieldTerrainSurface(terrain, position);
             if (surface.found) {
                 hit.distance = GlobalFieldTerrainSurfaceDistance(terrain, surface, position);

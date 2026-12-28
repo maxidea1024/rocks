@@ -797,6 +797,20 @@ void RunTerrainSteps(GlobalFieldBench& bench, const FieldTerrain& terrain,
     bench.changes.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates + 1, 1);
     bench.Step("moved terrain", 1);
 
+    // 한 지형은 거리장만, 다른 지형은 카드만 쓴다(RDD168). 카드만 쓰는 지형도 객체 격자에 든다.
+    updates[0].desc.affectDynamicIndirectLighting = false;
+    updates[1].desc.affectDistanceFieldLighting = false;
+    bench.changes.terrainUpdates = updates;
+    bench.Step("terrain only in the field or only with a card", 1);
+    updates[0].desc.affectDistanceFieldLighting = false;
+    updates[0].desc.affectDynamicIndirectLighting = true;
+    bench.changes.terrainUpdates = updates;
+    bench.Step("terrain only with cards", 1);
+    updates[0].desc.affectDistanceFieldLighting = true;
+    updates[1].desc.affectDistanceFieldLighting = true;
+    bench.changes.terrainUpdates = updates;
+    bench.Step("terrain in the field and with cards again", 1);
+
     // 영향 반경보다 얇은 껍질과 두꺼운 껍질이다.
     global.terrainThickness = 2.0f;
     bench.Step("thin terrain", 1);

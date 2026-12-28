@@ -102,6 +102,24 @@ TEST(RadiaTerrain_FollowsTheDistanceFieldList) {
     CHECK(terrains[0].contentStamp != stamp);
 }
 
+// 카드는 간접 조명 설정만 따른다. 거리장에서 뺀 지형도 카드를 둔다(RDD168).
+TEST(RadiaTerrain_CardFollowsTheIndirectLightingSetting) {
+    FieldBench bench;
+    REQUIRE(bench.ready);
+    Array<RadiaTerrain> terrains(bench.allocator);
+    const RenderTextureRef heightmap = bench.ReadyTexture();
+    TerrainRenderDesc fieldOnly = DescAt(0, heightmap);
+    fieldOnly.affectDynamicIndirectLighting = false;
+    TerrainRenderDesc cardOnly = DescAt(1, heightmap);
+    cardOnly.affectDistanceFieldLighting = false;
+    REQUIRE(bench.Add(0, fieldOnly) && bench.Add(1, cardOnly));
+    REQUIRE(bench.Frame() && bench.Frame());
+    REQUIRE(bench.field.Entries().Size() == 2);
+    REQUIRE(BuildRadiaTerrains(bench.field, bench.table, bench.materials.table, terrains));
+    REQUIRE(terrains.Size() == 1);
+    CHECK(terrains[0].row == 1);
+}
+
 TEST(RadiaTerrain_PlacesOneCardFromAbove) {
     RadiaBench bench;
     REQUIRE(bench.ready);

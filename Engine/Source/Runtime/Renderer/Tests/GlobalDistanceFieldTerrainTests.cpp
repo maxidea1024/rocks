@@ -8,6 +8,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/GlobalDistanceFieldTerrain.h>
 #include <Renderer/TerrainFieldScene.h>
+#include <Shared/GlobalDistanceFieldLayout.h>
 #include <TestSupport/Test.h>
 
 // 지형까지의 거리식의 시험이다(Docs/Design/Renderer 37.5s절 3.3, 7). 평면인 지형은 거리를 식으로
@@ -17,6 +18,8 @@ using namespace rocks;
 namespace global_distance_field_terrain_tests_file {
 
 using render::DistanceToGlobalFieldTerrain;
+using render::GlobalDistanceFieldTerrainHasCard;
+using render::GlobalDistanceFieldTerrainInField;
 using render::GlobalFieldTerrainDistance;
 using render::GlobalFieldTerrainImages;
 using render::GlobalFieldTerrainRowFloat4s;
@@ -208,13 +211,22 @@ TEST(GlobalDistanceFieldTerrain_HolesAndEdges) {
     CHECK(found(10.0, 3.0) && found(13.5, 13.5));
 }
 
-// GPU Scene의 행은 float가 정확히 담는 두 조각이다.
+// GPU Scene의 행은 float가 정확히 담는 두 조각이고, 그 뒤에 쓰임새가 온다.
 TEST(GlobalDistanceFieldTerrain_PacksTheSceneRow) {
-    const TerrainFieldEntry entry = EntryOf(Mat4d::Identity());
+    TerrainFieldEntry entry = EntryOf(Mat4d::Identity());
     ShaderFloat4 row[GlobalFieldTerrainRowFloat4s];
     PackGlobalFieldTerrain(entry, Vec3d(), 40.0, row);
     const ShaderFloat4& packed = row[GlobalFieldTerrainRowFloat4s - 1];
     CHECK((static_cast<uint32>(packed.x) | (static_cast<uint32>(packed.y) << 16u)) == entry.gpuRow);
+    CHECK(static_cast<uint32>(packed.z) ==
+          (GlobalDistanceFieldTerrainInField | GlobalDistanceFieldTerrainHasCard));
+    entry.hasCard = false;
+    PackGlobalFieldTerrain(entry, Vec3d(), 40.0, row);
+    CHECK(static_cast<uint32>(packed.z) == GlobalDistanceFieldTerrainInField);
+    entry.hasCard = true;
+    entry.inDistanceField = false;
+    PackGlobalFieldTerrain(entry, Vec3d(), 40.0, row);
+    CHECK(static_cast<uint32>(packed.z) == GlobalDistanceFieldTerrainHasCard);
 }
 
 } // namespace global_distance_field_terrain_tests_file

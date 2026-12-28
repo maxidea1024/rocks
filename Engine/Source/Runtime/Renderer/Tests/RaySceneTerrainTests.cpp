@@ -438,6 +438,17 @@ TEST(RaySceneTerrain_MasksFollowTheTerrainFlags) {
     REQUIRE(bench.instances.Candidates().Size() == 1);
     CHECK(bench.MaskOf(0) == SeenMask);
 
+    // 간접 조명에서 뺀 지형은 경로 추적의 간접 광선에만 보이지 않는다(Renderer 37.5s절 RDD168).
+    desc.affectDynamicIndirectLighting = false;
+    REQUIRE(bench.Change(0, desc));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    CHECK(bench.MaskOf(0) == (SeenMask & ~uint32{RayMaskPathIndirect}));
+    desc.visibleInMainPass = false;
+    REQUIRE(bench.Change(0, desc));
+    CHECK(bench.instances.Candidates().IsEmpty());
+    desc.visibleInMainPass = true;
+    desc.affectDynamicIndirectLighting = true;
+
     // 거리 상한을 넘은 component는 뺀 수에 든다.
     desc.bounds.origin = Vec3d(1.0e6, 0.0, 0.0);
     REQUIRE(bench.Change(0, desc));

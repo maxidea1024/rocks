@@ -2,7 +2,8 @@
 // Docs/Design/Renderer 37.5s절 3.2, UE MarkHeightfieldPagesCS). 스레드 하나가 page 하나다(간접, 64개씩).
 //
 // page의 8 × 8 기둥마다 표면점의 높이를 page 안으로 자른 점에서 표면을 찾고, 기둥이 지나는 거리의 구간을 본다. 구간이
-// 윗면의 둘레나 껍질 아래 면의 바깥에 걸치면 page의 어딘가에 담을 거리가 있다.
+// 윗면의 둘레나 껍질 아래 면의 바깥에 걸치면 page의 어딘가에 담을 거리가 있다. 카드만 쓰는 지형도 객체 격자에 자리가
+// 있어야 하므로 표시한다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldTerrainPagesParameters.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
