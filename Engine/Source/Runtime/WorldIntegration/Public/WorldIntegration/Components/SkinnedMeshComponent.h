@@ -177,22 +177,44 @@ public:
 
     // --- LOD(38.7절) ---
 
-    // 예측 LOD다(UE GetPredictedLODLevel — skinning·렌더가 쓴다).
+    // 평가하는 LOD다(UE GetPredictedLODLevel). 필요 본, 클립 이벤트, 애니메이션 그래프가 쓴다.
     int32 PredictedLod() const noexcept {
         return predictedLod_;
     }
 
     // 렌더 몫 LOD 수다(렌더 몫이 없으면 0 — UE GetNumLODs).
     int32 NumLods() const noexcept;
-    // skinning·렌더가 쓰는 LOD다(예측 LOD를 [0, NumLods − 1]로 자른 값 — 렌더 몫이 없으면 0,
-    // Renderer 38.5d절 RS12d2).
+    // 그리는 LOD다. 메시, skinning 행렬, morph, 천이 쓴다. 보통 PredictedLod와 같고, Polyte로
+    // 그리는 메시는 멀어져도 0이다(Docs/Design/Polyte 8.1.1절). 렌더 몫이 없으면 0이다.
     int32 RenderLod() const noexcept;
+
+    // 렌더 장면이 이 메시를 Polyte로 그리는지 알린다. 다음 UpdateLodStatus가 RenderLod에 쓴다.
+    // 메시가 바뀌어도 다음 알림까지 남는다. Polyte가 없는 메시와 고정 LOD에는 쓰지 않는다.
+    void SetDrawsPolyteFromRender(bool draws) noexcept {
+        drawsPolyteFromRender_ = draws;
+    }
+
+    bool DrawsPolyteFromRender() const noexcept {
+        return drawsPolyteFromRender_;
+    }
+
+    // Polyte로 그리면 RenderLod가 0에 머물 수 있는 메시인가다. Polyte가 있고, LOD를 고정하지
+    // 않았고, 최소 LOD가 0이다. 머티리얼과 렌더 설정은 보지 않는다.
+    bool SupportsPolyteLod() const noexcept;
+
+    // PredictedLod가 predicted이고 SetDrawsPolyteFromRender가 drawsPolyte일 때의 RenderLod다.
+    // 렌더 장면이 그 LOD를 먼저 올린다. 바꾸지 않는다.
+    int32 RenderLodFor(int32 predicted, bool drawsPolyte) const noexcept;
+
+    // 지금 메시에 Polyte가 있는지다. 렌더 데이터가 없으면 거짓이다.
+    bool HasPolyte() const noexcept;
 
     // 최소 LOD다(UE ComputeMinLOD — override·메시 최소·데이터 있는 첫 LOD, 38.7절).
     int32 ComputeMinLod() const noexcept;
 
-    // 예측 LOD를 다시 고른다(UE UpdateLODStatus — 우선순위 38.7절). 바뀌면 morph 가중치를 다시
-    // 잡고 skinning 갱신을 표시하며 참이다. Tick이 부르고, 메시를 넣을 때도 부른다.
+    // PredictedLod와 RenderLod를 다시 고른다(UE UpdateLODStatus — 우선순위 38.7절). 하나라도
+    // 바뀌면 skinning 갱신을 표시하고 참이다. RenderLod가 바뀌면 morph 가중치도 새 LOD의 차례로
+    // 옮긴다. Tick이 부르고, 메시를 넣을 때도 부른다.
     bool UpdateLodStatus() noexcept;
 
     // 렌더가 화면 크기로 고른 LOD다(RS12 — UE MeshObject MinDesiredLODLevel). 음수면 값 없음이다.
@@ -250,7 +272,7 @@ public:
 
     // --- skinning·morph(38.7절) ---
 
-    // 예측 LOD의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
+    // RenderLod의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
     // frame·같은 배치의 두 번째 부름은 그 frame을 다시 연다(이어진 이전은 지난 프레임 값, 아니면
     // 이전 = 다시 쓴 현재). renderStatic이면 참조 pose다. 오류: 이력 할당 실패(이력 그대로).
     Result<void> RefreshSkinning(uint64 frame) noexcept;
@@ -280,7 +302,7 @@ public:
         return static_cast<int32>(skinningLayout_ & SkinningLayoutLodMask);
     }
 
-    // 예측 LOD morph target 순서의 가중치다(채우는 쪽은 SkeletalMeshComponent — CM7e). LOD가
+    // RenderLod morph target 순서의 가중치다(채우는 쪽은 SkeletalMeshComponent — CM7e). LOD가
     // 바뀌면 같은 이름 target 값을 옮긴다.
     Span<const float> MorphWeights() const noexcept {
         return morphWeights_.View();
@@ -768,8 +790,13 @@ protected:
     // 이 컴포넌트를 따르는 모든 컴포넌트가 필요로 하는 본을 더한다. 오류: 할당 실패.
     Result<void> AppendFollowerRequiredBones(Array<uint16>& bones) const noexcept;
 
-    // AppendFollowerRequiredBones의 결과가 달라질 수 있을 때마다 늘어나는 번호다(follower가
-    // 붙거나 떨어지거나 메시나 LOD를 바꿀 때).
+    // follower들이 그리는 LOD의 skinning 본을 이 컴포넌트의 본 번호로 더한다. 이 컴포넌트가
+    // PredictedLod에서 평가하지 않아도 component 변환은 채워야 하는 본이다(Docs/Design/Polyte
+    // 8.1.1절). 오류: 할당 실패.
+    Result<void> AppendFollowerDrawnBones(Array<uint16>& bones) const noexcept;
+
+    // AppendFollowerRequiredBones와 AppendFollowerDrawnBones의 결과가 달라질 수 있을 때마다
+    // 늘어나는 번호다(follower가 붙거나 떨어지거나 메시나 LOD를 바꿀 때).
     uint32 FollowerRevision() const noexcept {
         return followerRevision_;
     }
@@ -834,7 +861,7 @@ private:
     bool TryOwnerRootTransform(Transform& out) const noexcept;
     // 이름 원문을 사본의 이름 pool에서 찾는다(없으면 None — intern하지 않는다).
     Name FindPoseName(StringView text) const noexcept;
-    // 예측 LOD의 morph target 순서로 다시 잡는다. 지금 가중치가 fromLod 순서면 같은 이름 값을
+    // RenderLod의 morph target 순서로 다시 잡는다. 지금 가중치가 fromLod 순서면 같은 이름 값을
     // 옮기고 나머지는 0이다(fromLod < 0이면 모두 0). 할당 실패면 Warning 뒤 비운다.
     void RemapMorphWeights(int32 fromLod) noexcept;
     // 부착 부모가 skinned 메시면 그 예측 LOD, 아니면 −1이다.
@@ -1059,9 +1086,11 @@ private:
     ROCKS_NATIVE() Array<Transform3f> componentSpace_;
     // 메시 본 보이기 상태(사본 메시 본 수)다.
     ROCKS_NATIVE() Array<BoneVisibility> boneVisibility_;
-    // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
+    // 평가하는 LOD와 그리는 LOD, 렌더 장면이 알린 LOD와 Polyte로 그리는지다(38.7절).
     ROCKS_NATIVE() int32 predictedLod_ = 0;
+    ROCKS_NATIVE() int32 renderLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    ROCKS_NATIVE() bool drawsPolyteFromRender_ = false;
     // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
     ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.
@@ -1070,7 +1099,7 @@ private:
     ROCKS_NATIVE() uint64 skinningLayout_ = 0;
     ROCKS_NATIVE() bool hasSkinningFrame_ = false;
     ROCKS_NATIVE() uint8 skinningRefreshes_ = 0;
-    // 예측 LOD morph 가중치다.
+    // RenderLod morph 가중치다.
     ROCKS_NATIVE() Array<float> morphWeights_;
     // leader pose(38.8절): leader(가장 위), 이 컴포넌트를 따르는 것, 본 → leader 본 표, leader
     // 숨김을 옮긴 보이기 상태(메시 본 수), follower pose Tick 여부, follower 숨김 Warning 표지다.

@@ -128,7 +128,7 @@ void SubsurfaceSetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gro
 // inputBilinear에 장면 범위를 받는다).
 uint SubsurfaceSceneProfileNumber(float2 uv) {
     const float2 clamped = clamp(uv, SubsurfaceSeparable.inputBilinear.xy, SubsurfaceSeparable.inputBilinear.zw);
-    return SubsurfaceProfileNumber(gbufferD.Load(int3(SubsurfaceSceneTexel(clamped), 0)).r);
+    return SubsurfaceProfileNumber(gbufferD.Load(int4(SubsurfaceSceneTexel(clamped), GBufferCustomDataLayer, 0)).r);
 }
 
 // Burley 갈래 setup이다(UE SetupIndirectCS — 강제 분리형이 아닌 판, 32.9.2절): 값은 SubsurfaceSetupCompute와 같고,
@@ -216,7 +216,7 @@ void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV
     // 강제 분리형이 아니면 중심 profile(GBuffer D r — 자르지 않은 번호)이 Burley인 픽셀은 쓰지 않는다(UE
     // MainIndirectDispatchCS — 32.9.1절 4).
     if ((SubsurfaceSeparable.controls.y & SubsurfaceSeparableFlagSkipBurley) != 0u &&
-        SubsurfaceProfileUsesBurley(SubsurfaceProfileNumber(gbufferD.Load(int3(SubsurfaceSceneTexel(bufferUv), 0)).r))) {
+        SubsurfaceProfileUsesBurley(SubsurfaceProfileNumber(gbufferD.Load(int4(SubsurfaceSceneTexel(bufferUv), GBufferCustomDataLayer, 0)).r))) {
         return;
     }
 
@@ -227,7 +227,7 @@ void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV
     if (outDepth > 0.0) {
         // 세기(UE GetSubsurfaceStrength)와 중심 profile(UE GetGBufferData)은 자르지 않은 UV의 장면 GBuffer다.
         const int2 centerTexel = SubsurfaceSceneTexel(bufferUv);
-        const float4 centerData = gbufferD.Load(int3(centerTexel, 0));
+        const float4 centerData = gbufferD.Load(int4(centerTexel, GBufferCustomDataLayer, 0));
         const uint profile = SubsurfaceProfileNumber(centerData.r);
         const bool perPixel = SubsurfaceIsPerPixel(profile);
         const float3 distanceMm = DecodeSubsurfaceScatterDistance(centerData.gba);
@@ -254,7 +254,7 @@ void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV
                 // 이웃 profile은 입력 viewport bilinear 범위로 자른 UV의 장면 GBuffer다(UE GetSubsurfaceProfileId).
                 const float2 profileUv =
                     clamp(localUv, SubsurfaceSeparable.inputBilinear.xy, SubsurfaceSeparable.inputBilinear.zw);
-                const uint localProfile = SubsurfaceProfileNumber(gbufferD.Load(int3(SubsurfaceSceneTexel(profileUv), 0)).r);
+                const uint localProfile = SubsurfaceProfileNumber(gbufferD.Load(int4(SubsurfaceSceneTexel(profileUv), GBufferCustomDataLayer, 0)).r);
                 const bool sameOrInvalid = localProfile == profile || localProfile == SubsurfaceInvalidProfileRow;
                 const float3 tint = sameOrInvalid ? float3(1.0, 1.0, 1.0) : boundaryBleed;
                 const float localDepth = color.a;

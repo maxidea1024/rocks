@@ -61,15 +61,19 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
         MakeMaterialShaderTraits(glassOut, translucent, MaterialQualityLevel::None, glassTraits));
     CHECK(!glassTraits.writesVelocity);
     CHECK(!glassTraits.castsShadow);
+    // 광선의 그림자는 따로다. 반투명도 끄지 않으면 드리운다.
+    CHECK(glassTraits.castsRayTracedShadow);
     CHECK(!glassTraits.responsiveAntialiasing);
     CHECK(glassTraits.translucencyPass == TranslucencyPass::AfterMotionBlur);
     translucent.outputTranslucentVelocity = true;
     translucent.castDynamicShadowAsMasked = true;
+    translucent.castRayTracedShadows = false;
     translucent.responsiveAntialiasing = true;
     REQUIRE(
         MakeMaterialShaderTraits(glassOut, translucent, MaterialQualityLevel::None, glassTraits));
     CHECK(glassTraits.writesVelocity);
     CHECK(glassTraits.castsShadow);
+    CHECK(!glassTraits.castsRayTracedShadow);
     CHECK(glassTraits.responsiveAntialiasing);
     CHECK(!glassTraits.velocityFromDepth);
     // 깊이로만 구하는 velocity는 velocity를 켠 반투명만이다(Renderer 54.6절).
@@ -226,6 +230,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.frontLayerTranslucency = true;
     traits.composesTransmittance = true;
     traits.usesTerrainGrass = true;
+    traits.usesDisplacement = true;
+    traits.castsRayTracedShadow = false;
     traits.virtualTextureOutputs = 0xA5;
     traits.usesVirtualTexture = true;
     String bent(env.allocator);
@@ -292,6 +298,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(fixed.frontLayerTranslucency && read.frontLayerTranslucency);
     CHECK(fixed.composesTransmittance && read.composesTransmittance);
     CHECK(fixed.usesTerrainGrass && read.usesTerrainGrass);
+    CHECK(fixed.usesDisplacement && read.usesDisplacement);
+    CHECK(!fixed.castsRayTracedShadow && !read.castsRayTracedShadow);
     CHECK(fixed.virtualTextureOutputs == 0xA5 && read.virtualTextureOutputs == 0xA5);
     CHECK(fixed.usesVirtualTexture && read.usesVirtualTexture);
 
@@ -306,9 +314,10 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     // WPO 평가(57번 — 버전 16, 53.5절)·responsive AA(58번 — 버전 17, 53.8절)·화소 애니메이션(59번 —
     // 버전 18, 54.1절)·깊이로만 구하는 velocity·temporal 반응성·motion vector offset(60–62번 — 버전
     // 19, 54.6절)·앞층 반사(63번 — 버전 20, 37.5r절)·투과 합성(64번 — 버전 21, LayeredSurface
-    // 10.3절)·grass weight(65번 — 버전 22, 55.7절)·가상 텍스처 읽기(67번 — 버전 24, VirtualTexture
-    // 7.6절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
-    // 가상 텍스처의 출력(66번 — 버전 23, VirtualTexture 6.3절)은 여덟 bit가 모두 뜻이 있다.
+    // 10.3절)·grass weight(65번 — 버전 22, 55.7절)·변위(66번 — 버전 23, Polyte 9장)·광선의
+    // 그림자(67번 — 버전 24, RayScene 1.4절)·가상 텍스처
+    // 읽기(69번 — 버전 26, VirtualTexture 7.6절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // 가상 텍스처의 출력(68번 — 버전 25, VirtualTexture 6.3절)은 여덟 bit가 모두 뜻이 있다.
     REQUIRE(bytes[41] == traits.decalWrites);
     REQUIRE(bytes[42] == static_cast<uint8>(traits.decalResponse));
     REQUIRE(bytes[43] == 1);
@@ -332,10 +341,12 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(bytes[63] == 1);
     REQUIRE(bytes[64] == 1);
     REQUIRE(bytes[65] == 1);
-    REQUIRE(bytes[66] == 0xA5);
-    REQUIRE(bytes[67] == 1);
-    const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52, 53,
-                               54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 67};
+    REQUIRE(bytes[66] == 1);
+    REQUIRE(bytes[67] == 0);
+    REQUIRE(bytes[68] == 0xA5);
+    REQUIRE(bytes[69] == 1);
+    const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52, 53, 54,
+                               55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));

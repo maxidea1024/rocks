@@ -195,6 +195,7 @@ private:
         Array<render::RenderVirtualTextureId> virtualTextures;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
+        material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
         render::RenderMaterialDesc desc;
     };
 

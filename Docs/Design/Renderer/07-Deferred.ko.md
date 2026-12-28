@@ -68,7 +68,7 @@ DeferredLightingPass (전체 화면 PS, 렌더 타깃은 SceneColor 하나·가�
 
 ### 7.4 단계당 SRV 예산
 
-**제약(결정 RN13, 2026-11-18 사용자 결정으로 개정).** 셰이더 원문은 모든 형식에 하나다. 단계당 SRV 텍스처(typed buffer 포함) 상한은 **형식 정의**(`sampledTextures`, 셰이더 시스템 12.1절)가 정한다. D3D12·Vulkan·Metal·D3D11 SM5 형식은 넓게(128), GLES 형식은 보장치 16으로 둔다(D3D11은 2026-12-25 사용자 결정으로 16에서 128로 올렸다 — 셰이더 시스템 개정 94). 렌더러 pass 셰이더는 GLES에서도 쓰므로 **렌더러 자원은 16 안**에 둔다(아래 표). 머티리얼 텍스처 상한은 (pass, 퍼뮤테이션, 형식)마다 `형식 상한 − 렌더러 합계`다. 그래서 같은 머티리얼이 데스크톱 형식에서는 쿠킹되고 GLES 형식에서는 상한을 넘을 수 있으며, 그때는 **그 형식을 쿠킹할 때 명시 오류**다(UE 모바일 머티리얼의 샘플러 제약과 같은 성격, `Engine/Source/Developer/ShaderFormatOpenGL/Private/OpenGLShaderCompiler.cpp:868–877`). 이 검사는 셰이더 시스템 7.2절 4항의 프로필 공통 상한(형식들의 최소값)이 아니라 job 형식의 상한으로 한다(RQ22).
+**제약(결정 RN13, 2026-11-18과 2026-12-25 사용자 결정으로 개정).** 셰이더 원문은 모든 형식에 하나다. 단계당 SRV 텍스처(typed buffer 포함) 상한은 **형식 정의**(`sampledTextures`, 셰이더 시스템 12.1절)가 정한다. D3D12·Vulkan·Metal·D3D11 SM5 형식은 128, GLES 형식은 보장치 16으로 둔다. 렌더러 pass 셰이더는 GLES에서도 쓰므로 **렌더러 자원은 16 안**에 둔다(아래 표). 머티리얼 텍스처 상한은 (pass, 퍼뮤테이션, 형식)마다 `형식 상한 − 렌더러 합계`다. 그래서 같은 머티리얼이 데스크톱 형식에서는 쿠킹되고 GLES 형식에서는 상한을 넘을 수 있으며, 그때는 **그 형식을 쿠킹할 때 명시 오류**다(UE 모바일 머티리얼의 샘플러 제약과 같은 성격, `Engine/Source/Developer/ShaderFormatOpenGL/Private/OpenGLShaderCompiler.cpp:868–877`). 이 검사는 셰이더 시스템 7.2절 4항의 프로필 공통 상한(형식들의 최소값)이 아니라 job 형식의 상한으로 한다(RQ22).
 
 **샘플러.** 텍스처·샘플러 1:1 짝 규칙(셰이더 시스템 7.2절 9항)에서는 자기 샘플러를 쓰는 텍스처 수가 형식의 `samplers` 상한에 묶인다. 지금 형식 정의의 `samplers`는 모든 형식이 16이고, Metal은 장치 상한이 16이다(UE `ML_MaxSamplers = 16`, `Apple/MetalRHI/Private/MetalPipeline.h:47`). 그래서 넓은 형식이 실제로 16장을 넘으려면 짝 규칙의 예외인 **공유 샘플러**(UE `SSM_Wrap_WorldGroupSettings`·`SSM_Clamp_WorldGroupSettings`, `EN/Classes/Engine/EngineTypes.h:283–292`, 생성 `EN/Private/Materials/HLSLMaterialTranslator.cpp:7364–7388`)가 필요하다. 셰이더 시스템에서 후속이던 것을 요구로 올렸고(RQ23), 셰이더 시스템 개정 13이 SH2로 앞당겨 규칙을 정했다(셰이더 시스템 7.2절 9항: `SharedWrapSampler`·`SharedClampSampler`, 텍스처마다 출처 하나). 그 전에는 모든 형식에서 짝 규칙대로 `samplers − 렌더러 샘플러 수`가 실제 상한이다.
 
@@ -94,10 +94,11 @@ DeferredLightingPass (전체 화면 PS, 렌더 타깃은 SceneColor 하나·가�
 | **렌더러 합계** | 12–16 | 7–23 |
 | 머티리얼 텍스처에 남는 수 | — | 형식 상한 − 렌더러 합계 |
 
-Scene 머티리얼(DepthFade·SceneColor·SceneDepth·SceneTexture 노드)의 투명 pass는 장면 깊이와 색 복사본 2장, GBuffer id를 쓰면 GBuffer A–D 4장, AmbientOcclusion id를 쓰면 화면 AO 1장, 최대 7장을 더 묶는다(28.7절·28.7.1절). 경로가 실행 중에 갈려 Forward+만 쓰는 형식에서도 GBuffer 넷을 지우지 못한다. 16장 형식(GLES·D3D11)에서 그 머티리얼의 텍스처 몫이 그만큼 줄고, 넘으면 위 제약대로 그 형식 쿠킹 오류다. GBuffer·AO는 정수 Load라 샘플러 slot은 늘지 않는다.
+Scene 머티리얼(DepthFade·SceneColor·SceneDepth·SceneTexture 노드)의 투명 pass는 장면 깊이와 색 복사본 2장, GBuffer id를 쓰면 GBuffer A–D 4장, AmbientOcclusion id를 쓰면 화면 AO 1장, 최대 7장을 더 묶는다(28.7절·28.7.1절). 경로가 실행 중에 갈려 Forward+만 쓰는 형식에서도 GBuffer 넷을 지우지 못한다. 16장 형식(GLES)에서 그 머티리얼의 텍스처 몫이 그만큼 줄고, 넘으면 위 제약대로 그 형식 쿠킹 오류다. GBuffer·AO는 정수 Load라 샘플러 slot은 늘지 않는다.
 
-- `GBuffer` pass의 렌더러 합계는 정적 조명 0–3과 sky 조도 0–1(RS7e2)뿐이고, depth 계열 pass(`Depth`·`DepthVelocity`·`DepthAux`·`ShadowDepth`·`Velocity`)는 0이다.
+- Forward+ 불투명·투명·물 pass는 정적 조명 정책이 있으면 sky 조도 텍스처를 묶지 않고 광원 데이터의 행에서 읽는다(30.6.12절, 개정 752). 정책이 없으면 전과 같다.
+- `GBuffer` pass의 렌더러 합계는 정적 조명 0–3과 sky 조도 0–1(라이트맵 정책만 — 30.6.9절 RS7e2d)뿐이고, depth 계열 pass(`Depth`·`DepthVelocity`·`DepthAux`·`ShadowDepth`·`Velocity`)는 0이다.
 - 머티리얼 텍스처가 형식 상한을 넘으면 셰이더 워커의 형식별 상한 검사가 그 (머티리얼, pass, 퍼뮤테이션, 형식)의 쿠킹 오류를 낸다. 머티리얼 컴파일러는 번역 때 프로필 형식마다 이 값을 계산해 편집기·쿠커 진단에 보여 준다(머티리얼 시스템 5.4절 V9, RQ18).
-- GLES·D3D11 형식에서는 선택 자원을 모두 켠 조합(합계 15)에 머티리얼 텍스처가 1개만 남고, 정적 조명 2·GI·atlas·DBuffer만 켜도(합계 13) 3개다. 이런 조합의 실제 영향은 머티리얼 시스템 측정 MM5로 본다. 데스크톱 형식은 형식 상한이 넓어 같은 조합에서도 남는다(공유 샘플러 전에는 위 샘플러 문단의 상한).
-- 표 밖 자원(개정 514): Forward+ SSR 2장(34.2절 RS10d), rect light atlas 1장, 지형 정점 입력의 heightmap 1장·instance buffer 1장이 더 묶일 수 있다. D3D11 형식은 typed buffer도 SRV로 센다. 그래서 D3D11 지형 PS는 SSR을 컴파일하지 않는다(34.2절).
+- GLES 형식에서는 선택 자원을 모두 켠 조합(합계 15)에 머티리얼 텍스처가 1개만 남고, 정적 조명 2·GI·atlas·DBuffer만 켜도(합계 13) 3개다. 이런 조합의 실제 영향은 머티리얼 시스템 측정 MM5로 본다. 데스크톱 형식은 형식 상한이 넓어 같은 조합에서도 남는다(공유 샘플러 전에는 위 샘플러 문단의 상한).
+- 표 밖 자원(개정 514): Forward+ SSR 2장(34.2절 RS10d), rect light atlas 1장, 지형 정점 입력의 heightmap 1장·instance buffer 1장이 더 묶일 수 있다. D3D11 형식은 typed buffer도 SRV로 세지만 상한이 128이라(개정 746) 모두 묶는다.
 - bindless(셰이더 시스템 7.2절 10항)는 이 결정 밖의 후속이다.

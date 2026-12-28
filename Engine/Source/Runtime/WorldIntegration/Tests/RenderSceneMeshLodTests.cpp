@@ -1,129 +1,13 @@
-#include "MeshLodRig.h"
-#include "RenderSceneTestSupport.h"
-#include "SkinnedMeshTestSupport.h"
+#include "MeshLodTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Math/MathUtility.h>
 #include <TestSupport/Test.h>
-#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
-#include <WorldIntegration/Components/SkeletalMeshComponent.h>
 
 // 렌더 장면이 화면 크기로 메시 LOD를 고르는 시험이다(Docs/Design/EngineRuntime 30.9절 ML2·ML3):
 // 정적 메시는 고른 LOD로 바꾸고, 스킨 메시는 새 LOD를 올린 뒤 자세와 함께 바꾼다.
 namespace rocks::test {
 
-namespace render_scene_mesh_lod_tests_file {
-
-using namespace rocks::test::mesh_lod_rig;
-using namespace rocks::test::render_scene_test_support;
-using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
-using rocks::test::skinned_mesh_component_tests_file::SettingsFixture;
-using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
-using rocks::test::skinned_mesh_component_tests_file::VillainAsset;
-
-// 스킨 시험 메시에서 LOD 0·1·2를 고르는 거리다.
-constexpr double SkinnedDistances[] = {60.0, 150.0, 5000.0};
-
-// 할당 실패를 차례로 넣는 시험의 상한이다. 한 프레임의 할당은 이보다 훨씬 적다.
-constexpr uint64 MaxFailedAttempts = 64;
-// 실패한 프레임 뒤 LOD를 모두 바꾸고 놓을 것을 놓기까지 넉넉한 프레임 수다.
-constexpr int32 RecoveryFrames = 6;
-
-// 스킨 메시 장면이다. 메시 최소 LOD는 0이고 slot 0 머티리얼은 MaterialAsset이다.
-struct SkinnedLodRig : LodRig {
-    explicit SkinnedLodRig(int32 minLod = 0) noexcept : settings(allocator, types), assets(*this) {
-        ready = settings.ready && assets.ready;
-        if (auto mesh = assets.Write(); mesh && mesh.Value().Get()) {
-            mesh.Value().Get().Value()->minLod.defaultValue = minLod;
-        }
-
-        lods = assets.ReadWithLods(allocator, MeshLodCount);
-        ready = ready && lods && Begin();
-        resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
-    }
-
-    ObjectHandle AddSkinned(AssetId asset = HeroAsset) noexcept {
-        auto spawned = world->SpawnActor<SceneActor>();
-        if (!spawned) {
-            return {};
-        }
-
-        auto added = world->AddComponent<SkeletalMeshComponent>(spawned.Value());
-        if (!added || !Skinned(added.Value(), [&](SkeletalMeshComponent& mesh) noexcept {
-                SoftObjectRef<SkinnedAsset> hero(allocator);
-                SoftObjectRef<MaterialBase> material(allocator);
-                return hero.TryAssign(asset, {}).IsOk() &&
-                       material.TryAssign(MaterialAsset, {}).IsOk() &&
-                       mesh.SetSkinnedAsset(hero).IsOk() && mesh.SetMaterial(0, material).IsOk() &&
-                       mesh.ApplyLoadedSkinnedMesh(asset, lods).IsOk();
-            })) {
-            return {};
-        }
-
-        return added.Value();
-    }
-
-    // 스킨 메시 하나를 놓고 LOD 0을 그린다.
-    bool ShowSkinned() noexcept {
-        Look(SkinnedDistances[0]);
-        component = ready ? AddSkinned() : ObjectHandle{};
-        RenderSceneFrame frame;
-        if (component.IsNull() || !ViewFrame(frame) || Changes(frame).adds.Size() != 1) {
-            return false;
-        }
-
-        connection->Commit(true);
-        return StaysFor(1) && Lod(component) == 0;
-    }
-
-    template <class Edit>
-    bool Skinned(ObjectHandle mesh, Edit&& edit) noexcept {
-        return IsTrue(world->With<SkeletalMeshComponent>(mesh, edit));
-    }
-
-    int32 Lod(ObjectHandle mesh) noexcept {
-        auto lod = world->With<SkeletalMeshComponent>(
-            mesh, [](SkeletalMeshComponent& value) noexcept { return value.RenderLod(); });
-        return lod ? lod.Value() : -1;
-    }
-
-    // 다음 두 프레임 안에 lod로 바뀌는지다: 준비를 확인한 프레임, 컴포넌트가 바꾼 프레임이다.
-    // instances는 함께 바뀌는 메시 수다.
-    bool SwitchesTo(int32 lod, usize instances = 1) noexcept {
-        RenderSceneFrame frame;
-        if (!StaysFor(1) || !ViewFrame(frame)) {
-            return false;
-        }
-
-        // 새 인스턴스는 새 LOD의 자세를 같은 packet에 갖는다.
-        const render::SceneChangeList& changes = Changes(frame);
-        bool switched = changes.adds.Size() == instances && changes.removes.Size() == instances &&
-                        Lod(component) == lod;
-        for (const render::RenderInstanceAdd& add : changes.adds) {
-            usize poses = 0;
-            for (const render::RenderSkinPose& pose : changes.skinPoses) {
-                poses +=
-                    pose.id == add.id && pose.morphWeights.Size() == static_cast<usize>(lod) + 1
-                        ? 1u
-                        : 0u;
-            }
-
-            switched = switched && poses == 1;
-        }
-
-        connection->Commit(true);
-        return switched;
-    }
-
-    SettingsFixture settings;
-    SkinnedAssets assets;
-    SharedPtr<const SkinnedMeshShared> lods;
-    bool ready = false;
-};
-
-} // namespace render_scene_mesh_lod_tests_file
-
-using namespace render_scene_mesh_lod_tests_file;
+using namespace rocks::test::mesh_lod_test_support;
 
 // 카메라가 멀어지고 가까워지면 한 프레임에 LOD를 바꾼다. 그대로면 packet에 변화가 없다.
 TEST(WorldIntegration_StaticLodFollowsDistance) {

@@ -37,6 +37,8 @@ constexpr double MinimumContentChange = 0.2;
 constexpr double MinimumFarPlaneChange = 0.03;
 constexpr double MinimumSkyChange = 0.005;
 constexpr double SkyTolerance = 0.03;
+// 같은 내용을 다시 찍은 평균 밝기의 허용 비다.
+constexpr double BrightnessTolerance = 0.001;
 
 struct Bounds {
     Vec3d low;
@@ -119,7 +121,9 @@ render::RenderReflectionCaptureDesc CaptureRefreshCapture(CaptureRefreshFrame fr
         desc.finiteFarPlane = true;
     }
 
-    const float skyScale = frame == CaptureRefreshFrame::SkyScale0   ? 0.0f
+    const bool dark =
+        frame == CaptureRefreshFrame::SkyScale0 || frame == CaptureRefreshFrame::SkyExcluded;
+    const float skyScale = dark                                      ? 0.0f
                            : frame == CaptureRefreshFrame::SkyScale1 ? 1.0f
                            : frame == CaptureRefreshFrame::SkyScale2 ? 2.0f
                                                                      : 0.1f;
@@ -128,6 +132,7 @@ render::RenderReflectionCaptureDesc CaptureRefreshCapture(CaptureRefreshFrame fr
 }
 
 void CheckCaptureRefreshScene(const Array<Array<uint8>>& images,
+                              const float (&brightness)[CaptureRefreshFrameCount],
                               CaptureRefreshCheck check) noexcept {
     constexpr usize pixels = static_cast<usize>(CaptureRefreshSceneSize.x) *
                              static_cast<usize>(CaptureRefreshSceneSize.y);
@@ -206,6 +211,19 @@ void CheckCaptureRefreshScene(const Array<Array<uint8>>& images,
     printf("    scene RC sky light scale: change %.5f, error %.5f\n", skyChange, skyError);
     check(skyChange > MinimumSkyChange && skyError <= skyChange * SkyTolerance,
           "scene RC scales the sky light inside the capture");
+
+    // 하늘로 뺀 화소는 반사에 남지 않지만 평균 밝기에는 들어간다(UE는 알파를 곱하기 전에 잰다).
+    const double excluded = difference(Frame::SkyExcluded, Frame::SkyScale0, Frame::SkyScale0, 0.0);
+    const double leaked =
+        difference(Frame::SkyExcluded, Frame::SkyNoCapture, Frame::SkyNoCapture, 0.0);
+    const double kept = static_cast<double>(brightness[static_cast<usize>(Frame::SkyScale0)]);
+    const double counted = static_cast<double>(brightness[static_cast<usize>(Frame::SkyExcluded)]);
+    printf("    scene RC sky exclusion: change %.5f, left %.5f, brightness %.5f, reference %.5f\n",
+           excluded, leaked, counted, kept);
+    check(excluded > peak * MinimumFarPlaneChange && leaked <= tolerance,
+          "scene RC leaves excluded sky pixels out of the reflection");
+    check(kept > 0.0 && math::Abs(counted / kept - 1.0) <= BrightnessTolerance,
+          "scene RC counts excluded sky pixels in the average brightness");
 }
 
 } // namespace sandbox

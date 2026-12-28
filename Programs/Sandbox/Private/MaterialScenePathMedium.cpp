@@ -183,6 +183,7 @@ void CheckPathInsideGlass(const PathTracingSceneReadback& run,
     const render::ViewDesc view = MakePathTracingSceneView(Content, {});
     const RadiaCameraRays rays(view, PathTracingSceneSize);
     const Vec3d start = view.cameraLocation;
+    const Vec3d forward = view.cameraRotation.RotateVector(Vec3d(1.0, 0.0, 0.0));
     const uint32 width = static_cast<uint32>(PathTracingSceneSize.x);
     const uint32 height = static_cast<uint32>(PathTracingSceneSize.y);
     uint32 count = 0;
@@ -198,7 +199,9 @@ void CheckPathInsideGlass(const PathTracingSceneReadback& run,
             }
 
             const usize index = static_cast<usize>(row) * width + column;
-            const Vec3d expected = FloorEmissive * TransmittedAlong(absorption, face.distance);
+            // 광선은 눈이 아니라 near 평면에서 시작한다(10.4절).
+            const double travelled = face.distance - view.nearPlane / Dot(direction, forward);
+            const Vec3d expected = FloorEmissive * TransmittedAlong(absorption, travelled);
             const double error = LargestRelativeError(
                 PixelColor(run.Of(PathTracingSceneImage::Full), index), expected, MediumFloor);
             worst = math::Max(worst, error);

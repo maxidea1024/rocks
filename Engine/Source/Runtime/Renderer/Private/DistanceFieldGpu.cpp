@@ -210,7 +210,7 @@ Result<void> DistanceFieldGpu::Prepare(const SceneGpuFrame& frame, RendererDista
         graphAtlas_ = GraphTexture{};
         graphAssets_ = GraphBufferView{};
         graphIndirection_ = GraphBufferView{};
-        shared = PrepareShared(frame, fields.Streaming());
+        shared = PrepareShared(frame, fields.Streaming(), fields.HasTerrains());
         if (!shared) {
             graphAtlas_ = GraphTexture{};
         }
@@ -251,8 +251,11 @@ Result<void> DistanceFieldGpu::Prepare(const SceneGpuFrame& frame, RendererDista
         return uploaded;
     }
 
+    // 셰이더는 표의 밖을 0으로 읽는다. 객체가 하나도 없으면 행 0이 객체 0으로 보이지 않게 막는다.
+    static constexpr uint32 NoRows[] = {NoDistanceFieldObject};
     SceneTableContents gpuRows;
-    gpuRows.bytes = engine_compute::BytesOf(objects->GpuRowObjects());
+    gpuRows.bytes = engine_compute::BytesOf(
+        objects->GpuRowObjects().IsEmpty() ? Span<const uint32>(NoRows) : objects->GpuRowObjects());
     gpuRows.dirty = objects->DirtyGpuRowObjects();
     gpuRows.strideBytes = sizeof(uint32);
     gpuRows.format = graphics::PixelFormat::R32Uint;
@@ -277,7 +280,8 @@ Result<void> DistanceFieldGpu::Prepare(const SceneGpuFrame& frame, RendererDista
 }
 
 Result<void> DistanceFieldGpu::PrepareShared(const SceneGpuFrame& frame,
-                                             MeshDistanceFieldStreaming& streaming) noexcept {
+                                             MeshDistanceFieldStreaming& streaming,
+                                             bool keepsEmptyTables) noexcept {
     auto state = frame.handles.State(atlas_);
     if (atlas_.IsNull() || !state || state.Value() != RenderResourceState::Ready) {
         // 처음이거나, 자원을 놓았거나, atlas를 만든 그래프가 실패했다. 올라왔다고 적은 mip을 모두
@@ -296,16 +300,18 @@ Result<void> DistanceFieldGpu::PrepareShared(const SceneGpuFrame& frame,
 
     // 갱신이 실패해도 이미 자리를 준 것은 올린다.
     Result<void> updated = streaming.Update();
-    if (streaming.AssetRows().IsEmpty()) {
+    if (streaming.AssetRows().IsEmpty() && !keepsEmptyTables) {
         return updated;
     }
+
+    const bool createsAtlas = atlas_.IsNull();
 
     if (auto prepared = PrepareAtlas(frame, math::Max(streaming.AtlasDepth(), 1u)); !prepared) {
         return prepared;
     }
 
     const bool changed = !streaming.DirtyAssets().IsEmpty();
-    if (auto uploaded = UploadBricks(frame, streaming); !uploaded) {
+    if (auto uploaded = UploadBricks(frame, streaming, createsAtlas); !uploaded) {
         return uploaded;
     }
 
@@ -413,9 +419,12 @@ Result<void> DistanceFieldGpu::PrepareAtlas(const SceneGpuFrame& frame, uint32 d
 }
 
 Result<void> DistanceFieldGpu::UploadBricks(const SceneGpuFrame& frame,
-                                            const MeshDistanceFieldStreaming& streaming) noexcept {
+                                            const MeshDistanceFieldStreaming& streaming,
+                                            bool createsAtlas) noexcept {
     const Span<const uint32> bricks = streaming.UploadBricks();
-    if (bricks.IsEmpty()) {
+    // 막 만든 atlas는 올릴 것이 없어도 pass 하나가 써야 그래프가 읽게 한다(그 pass는 아무것도 쓰지
+    // 않고, 어떤 객체도 그 brick을 가리키지 않는다).
+    if (bricks.IsEmpty() && !createsAtlas) {
         return Result<void>::Success();
     }
 
@@ -441,7 +450,7 @@ Result<void> DistanceFieldGpu::UploadBricks(const SceneGpuFrame& frame,
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.upload.entry, *shaders_.upload.map,
         DistanceFieldUploadBindingNames(), parameters, constants, GraphTextureView{},
-        WrapGroupCount(count), DistanceFieldUploadPassName);
+        WrapGroupCount(math::Max(count, 1u)), DistanceFieldUploadPassName);
 }
 
 void DistanceFieldGpu::ReportSettled(const MeshDistanceFieldStreaming& streaming) noexcept {

@@ -494,11 +494,11 @@ TEST(GpuScene_ExternalRowsFollowTheGrowingBuffer) {
     CHECK(exceeded);
 }
 
-// 장치가 허용하는 원소 수가 설정보다 작으면 그만큼만 쓴다.
+// 장치가 허용하는 원소 수가 설정보다 작으면 그만큼만 쓴다. 끝의 한 행은 볼륨 라이트맵 행이다.
 TEST(GpuScene_DeviceLimitsTheRows) {
     SystemAllocator allocator;
     const render::GpuScene gpu(allocator, render::GpuSceneDesc{1u << 20, 2, 65536, 1u << 20});
-    CHECK(gpu.Capacity() == 65536 / render::GpuSceneInstanceFloat4Count);
+    CHECK(gpu.Capacity() == 65536 / render::GpuSceneInstanceFloat4Count - 1);
 }
 
 // GPU Scene의 할당이 어디에서 실패해도 다음 Update가 잃은 변경까지 맞춘다.

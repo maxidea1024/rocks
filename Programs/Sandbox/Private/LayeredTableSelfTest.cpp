@@ -1,4 +1,5 @@
 #include "EngineShaderComputeProbes.h"
+#include "PolyteTessellationProbe.h"
 #include "SandboxShaders.h"
 
 #include <Core/Math/MathUtility.h>
@@ -6,7 +7,8 @@
 // 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
 // LS2c1·LS2f, 8.9절 LS2g1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과
 // 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다. 경로
-// 추적의 유리와 매질의 식(Docs/Design/RayScene 10.14.8절)도 같은 방식의 표라 여기서 돌린다.
+// 추적의 유리와 매질의 식(Docs/Design/RayScene 10.14.8절)과 Polyte 변위의 격자(Docs/Design/Polyte
+// 9.9절)도 같은 방식의 표라 여기서 돌린다.
 namespace sandbox::engine_shaders {
 
 namespace {
@@ -242,6 +244,18 @@ constexpr float ExpectedExports[][TableRecordWords] = {
     {0.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f, 0.0f},
+    {2.0f, 1.0f, 1.0f, 0.0f},
+    {1.0f, 0.0f, 0.0f, 0.2f},
+    {0.0f, 0.0f, 1.0f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 0.3f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.8f, 0.4f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
 };
 
 constexpr uint32 ExportRecords =
@@ -252,7 +266,8 @@ constexpr TableGroup ExportGroups[] = {
     {"three closures", 12},
     {"bottom only", 24},
     {"opaque coat only", 36},
-    {"nothing visible", ExportRecords},
+    {"nothing visible", 48},
+    {"clear coat over scattering", ExportRecords},
 };
 
 // LayeredDecals.rsh의 식(base color·metallic·specular로 바꿔 블렌드하고, 바꾸며 생긴 차이는 덮지
@@ -462,7 +477,7 @@ constexpr TableGroup PathTracingModelGroups[] = {
 // 경로 추적이 표면 아래를 걷는 계산이다. 걸음 하나의 식은 셰이더가 구한 답과의 차이이고, 걷기
 // 전체는 따로 구한 기준값과의 차이다(PathTracingWalkProbes.rsf).
 constexpr uint32 PathTracingWalkStepRecords = 4;
-constexpr uint32 PathTracingWalkRecords = 11;
+constexpr uint32 PathTracingWalkRecords = 12;
 constexpr float ExpectedPathTracingWalk[PathTracingWalkRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingWalkGroups[] = {
@@ -474,13 +489,56 @@ constexpr TableGroup PathTracingWalkGroups[] = {
 // (PathTracingVolumeProbes.rsf). 걷기의 표준오차는 0.001쯤이다.
 constexpr uint32 PathTracingVolumeDepthRecords = 3;
 constexpr uint32 PathTracingVolumeWalkRecords = 9;
-constexpr uint32 PathTracingVolumeRecords = 11;
+constexpr uint32 PathTracingVolumePhaseRecords = 11;
+constexpr uint32 PathTracingVolumeRecords = 15;
 constexpr float ExpectedPathTracingVolume[PathTracingVolumeRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingVolumeGroups[] = {
     {"depths match fine sums", PathTracingVolumeDepthRecords, 5.0e-4f},
     {"walks match the integrals", PathTracingVolumeWalkRecords, 6.0e-3f},
-    {"phase sampling matches its density", PathTracingVolumeRecords, 1.0e-3f},
+    {"phase sampling matches its density", PathTracingVolumePhaseRecords, 1.0e-3f},
+    {"held volumes cover their share", PathTracingVolumeRecords, 6.0e-3f},
+};
+
+// 경로 추적이 이질 볼륨의 격자를 걷는 계산이다. 셰이더가 잘게 나눈 적분과의 차이다
+// (PathTracingVoxelGridProbes.rsf). 표준오차는 0.0015쯤이다.
+constexpr uint32 PathTracingVoxelGridRecords = 24;
+constexpr float ExpectedPathTracingVoxelGrid[PathTracingVoxelGridRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingVoxelGridGroups[] = {
+    {"walks match the integrals", PathTracingVoxelGridRecords, 7.0e-3f},
+};
+
+// 경로 추적이 구름을 걷는 계산과 구름이 섞인 위상 함수다. 셰이더가 잘게 나눈 적분과의 차이다
+// (PathTracingCloudProbes.rsf). 표준오차는 0.0015쯤이다.
+constexpr uint32 PathTracingCloudWalkRecords = 24;
+constexpr uint32 PathTracingCloudRecords = 27;
+constexpr float ExpectedPathTracingCloud[PathTracingCloudRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingCloudGroups[] = {
+    {"walks match the integrals", PathTracingCloudWalkRecords, 7.0e-3f},
+    {"phase sampling matches its density", PathTracingCloudRecords, 4.0e-3f},
+};
+
+// 경로 추적이 광선 위에서 국소 광원을 고르는 계산과 볼륨 조명 lobe, 구름 층의 아래쪽 구다. 셰이더가
+// 잘게 나눈 적분과의 차이다(PathTracingSegmentProbes.rsf).
+constexpr uint32 PathTracingSegmentRays = 16;
+constexpr uint32 PathTracingSegmentLobes = 22;
+constexpr uint32 PathTracingSegmentRecords = 24;
+constexpr float ExpectedPathTracingSegment[PathTracingSegmentRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingSegmentGroups[] = {
+    {"lights along rays match the integrals", PathTracingSegmentRays, 1.5e-3f},
+    {"volume lit lobe is normalized", PathTracingSegmentLobes, 1.0e-4f},
+    {"rays leave below the clouds", PathTracingSegmentRecords, 1.0e-3f},
+};
+
+// 격자의 해시와 수는 정수라 정확히 같다.
+constexpr TableGroup PolyteTessellationGroups[] = {
+    {"grids match the reference", PolyteTessellationGridRecords},
+    {"edge factors match the reference", PolyteTessellationFactorRecords},
+    {"displacement fades", PolyteTessellationLengthRecords, 1.0e-5f},
+    {"displaced places invert", PolyteTessellationRecords, 5.0e-3f},
 };
 
 void CheckTable(ProbeContext& context, const ProbeTable& table,
@@ -570,6 +628,8 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
 } // namespace
 
 void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
+    float expectedTessellation[PolyteTessellationRecords][TableRecordWords] = {};
+    FillExpectedPolyteTessellation(expectedTessellation);
     const ProbeTable tables[] = {
         {"LayeredSurface.Operators", &shaders::LayeredOperatorProbe, ExpectedOperators,
          OperatorRecords, Span<const TableGroup>(OperatorGroups), OperatorTolerance},
@@ -607,6 +667,18 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          PathTracingWalkRecords, Span<const TableGroup>(PathTracingWalkGroups), OperatorTolerance},
         {"PathTracing.Volumes", &shaders::PathTracingVolumeProbe, ExpectedPathTracingVolume,
          PathTracingVolumeRecords, Span<const TableGroup>(PathTracingVolumeGroups),
+         OperatorTolerance},
+        {"PathTracing.VoxelGrid", &shaders::PathTracingVoxelGridProbe, ExpectedPathTracingVoxelGrid,
+         PathTracingVoxelGridRecords, Span<const TableGroup>(PathTracingVoxelGridGroups),
+         OperatorTolerance},
+        {"PathTracing.Clouds", &shaders::PathTracingCloudProbe, ExpectedPathTracingCloud,
+         PathTracingCloudRecords, Span<const TableGroup>(PathTracingCloudGroups),
+         OperatorTolerance},
+        {"PathTracing.Segments", &shaders::PathTracingSegmentProbe, ExpectedPathTracingSegment,
+         PathTracingSegmentRecords, Span<const TableGroup>(PathTracingSegmentGroups),
+         OperatorTolerance},
+        {"Polyte.Tessellation", &shaders::PolyteTessellationProbe, expectedTessellation,
+         PolyteTessellationRecords, Span<const TableGroup>(PolyteTessellationGroups),
          OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);

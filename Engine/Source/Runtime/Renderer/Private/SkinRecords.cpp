@@ -94,8 +94,9 @@ Result<void> BuildSkinRecords(const RenderScene& scene, const RenderMeshTable& m
         return sized;
     }
 
-    // 원소 합을 먼저 센다(넘침이면 아무것도 쓰지 않는다).
-    uint64 elements = 0;
+    // 원소 합을 먼저 센다(넘침이면 아무것도 쓰지 않는다). 헤더는 빈 자리까지 모두 있다.
+    const uint32 slots = scene.SkinSlotCount();
+    uint64 elements = uint64{slots} * SkinRecordHeaderElements;
     uint64 deltaElements = 0;
     uint64 weightCount = 0;
     usize jobCount = 0;
@@ -111,7 +112,7 @@ Result<void> BuildSkinRecords(const RenderScene& scene, const RenderMeshTable& m
         }
 
         const RowMorph rowMorph = MorphOf(scene, *mesh, row, frame);
-        elements += SkinRecordHeaderElements + (rowMorph.active ? SkinRecordMorphElements : 0u) +
+        elements += (rowMorph.active ? SkinRecordMorphElements : 0u) +
                     2ull * SkinRecordBoneElements * static_cast<uint64>(mesh->boneCount);
         if (rowMorph.active) {
             const uint64 sets = rowMorph.moving ? 2u : 1u;
@@ -147,6 +148,8 @@ Result<void> BuildSkinRecords(const RenderScene& scene, const RenderMeshTable& m
         return reserved;
     }
 
+    // 용량은 위에서 확보했다. 행이 채우지 않는 헤더는 0으로 남는다.
+    (void)data.TryResize(usize{slots} * SkinRecordHeaderElements * SkinRecordElementFloats);
     const RenderSkinBone identity = IdentitySkinBone();
     uint32 deltaFirst = 0;
     for (uint32 row = 0; row < rows; ++row) {
@@ -161,15 +164,16 @@ Result<void> BuildSkinRecords(const RenderScene& scene, const RenderMeshTable& m
 
         const RowMorph rowMorph = MorphOf(scene, *mesh, row, frame);
         const uint32 bones = mesh->boneCount;
-        const uint32 header = static_cast<uint32>(data.Size() / SkinRecordElementFloats);
-        const uint32 morphHeader = header + SkinRecordHeaderElements;
+        const uint32 header = scene.SkinSlot(row) * SkinRecordHeaderElements;
+        const uint32 morphHeader = static_cast<uint32>(data.Size() / SkinRecordElementFloats);
         const uint32 current = morphHeader + (rowMorph.active ? SkinRecordMorphElements : 0u);
         const uint32 previous = current + bones * SkinRecordBoneElements;
         records[row] = header;
-        (void)data.TryPushBack(static_cast<float>(current));
-        (void)data.TryPushBack(static_cast<float>(previous));
-        (void)data.TryPushBack(static_cast<float>(bones));
-        (void)data.TryPushBack(rowMorph.active ? static_cast<float>(morphHeader) : SkinNoMorph);
+        float* const headerValues = data.Data() + usize{header} * SkinRecordElementFloats;
+        headerValues[0] = static_cast<float>(current);
+        headerValues[1] = static_cast<float>(previous);
+        headerValues[2] = static_cast<float>(bones);
+        headerValues[3] = rowMorph.active ? static_cast<float>(morphHeader) : SkinNoMorph;
         if (rowMorph.active) {
             const uint32 setElements = MorphDeltaUintsPerVertex * mesh->vertexCount;
             const uint32 currentDelta = deltaFirst;
@@ -206,6 +210,11 @@ Result<void> BuildSkinRecords(const RenderScene& scene, const RenderMeshTable& m
 
     morph.deltaElements = deltaFirst;
     return Result<void>::Success();
+}
+
+Result<void> BuildEmptySkinRecords(uint32 slotCount, Array<float>& data) noexcept {
+    data.Clear();
+    return data.TryResize(usize{slotCount} * SkinRecordHeaderElements * SkinRecordElementFloats);
 }
 
 } // namespace rocks::render

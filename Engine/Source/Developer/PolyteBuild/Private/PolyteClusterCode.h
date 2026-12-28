@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <PolyteBuild/PolyteClusterSet.h>
 
+#include "PolyteBoneSet.h"
 #include "PolytePositionGrid.h"
 
 // cluster 하나를 page에 적는 방법이다(Docs/Design/Polyte 3.2절).
@@ -25,6 +26,8 @@ struct CodeFormat {
     PositionGrid grid;
     uint32 normalBits = 0;
     uint32 tangentBits = 0;
+    // 본이 움직이지 않는 메시는 0이다.
+    uint32 boneWeightBits = 0;
 };
 
 // 조각을 적는 데 드는 bit 수와 크기다. source는 PolyteClusterSet::clusters 안 번호다.
@@ -40,11 +43,17 @@ struct ClusterCode {
     uint32 sectionRanges = 0;
     // 섹션 구간을 머리에 적지 못해 표를 쓴다.
     bool sectionTable = false;
-    // UV 범위와 섹션 표, 삼각형, 위치, 속성의 크기(word)다.
+    // 정점마다의 영향 수(0이면 스킨 자료가 없다)와 본 번호·가중치의 bit 수다.
+    uint32 influences = 0;
+    uint32 boneIndexBits = 0;
+    uint32 boneWeightBits = 0;
+    BoneSet bones;
+    // UV 범위와 섹션 표, 삼각형, 위치, 속성, 스킨 자료의 크기(word)다.
     uint32 infoWords = 0;
     uint32 triangleWords = 0;
     uint32 positionWords = 0;
     uint32 attributeWords = 0;
+    uint32 skinWords = 0;
     // 격자에 놓은 뒤의 상자다.
     Vec3 boxMin{};
     Vec3 boxMax{};
@@ -52,6 +61,11 @@ struct ClusterCode {
     // 머리까지 더한 크기다.
     uint32 Words() const noexcept;
 };
+
+// 본 목록이 차지하는 word 수와, 0으로 채운 words에 그것을 적는 일이다. cluster와 계층 노드가 같은
+// 모양으로 적는다.
+uint32 BoneWords(const BoneSet& bones) noexcept;
+void WriteBones(const BoneSet& bones, Span<uint32> words) noexcept;
 
 void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
                     const CodeFormat& format, ClusterCode& out) noexcept;
@@ -62,6 +76,7 @@ struct ClusterPlaces {
     uint32 triangles = 0;
     uint32 positions = 0;
     uint32 attributes = 0;
+    uint32 skin = 0;
 };
 
 // 0으로 채운 page에 index번째 cluster로 적는다.

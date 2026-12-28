@@ -6,12 +6,14 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <Renderer/GpuInstanceGroups.h>
 #include <Renderer/GpuRowRanges.h>
 #include <RenderData/RenderStaticLightingDesc.h>
+#include <Renderer/VolumeLightmapLayout.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // GPU Scene의 CPU 부분이다(Docs/Design/Renderer 22.7절, 21.7절 항목). 장면마다 하나이고 렌더러가
@@ -87,6 +89,9 @@ struct GpuSceneExternalEntry {
     Vec3d actorWorldPosition;
     // local bounds(머티리얼 object bounds 공급 — 21.6.1절)다.
     RenderLocalBounds localBounds;
+    // Stationary directional의 정적 그림자를 볼륨 라이트맵에서 한 점으로
+    // 읽는가다(Renderer 30.6.10절 — RenderInstanceSingleSampleStationaryShadow와 같은 뜻).
+    bool singleSampleStationaryShadow = false;
     // 편집 선택 표시(RenderInstanceEditorSelectionMask 안의 비트 — 45.2.13절)다.
     uint32 editorFlags = 0;
 };
@@ -155,8 +160,8 @@ public:
         return sceneRow < gpuRowOf_.Size() ? gpuRowOf_[sceneRow] : NoGpuSceneRow;
     }
 
-    // 장면 행의 라이트맵 GPU 행이다(30.6.3절). 인스턴스 행의 바로 다음이다. 라이트맵이 없거나 기다리는
-    // 행이면 NoGpuSceneRow다.
+    // 장면 행의 라이트맵 GPU 행이다(30.6.3절). 인스턴스 행의 바로 다음이다. 라이트맵이 없지만 굽기
+    // 전 해상도가 있으면 그 값의 행이다. 둘 다 없거나 기다리는 행이면 NoGpuSceneRow다.
     uint32 LightmapRowOf(uint32 sceneRow) const noexcept {
         return InstanceRowCount(sceneRow) == 2 ? gpuRowOf_[sceneRow] + 1 : NoGpuSceneRow;
     }
@@ -302,7 +307,8 @@ private:
         bool live = false;
     };
 
-    // 묶음이 아닌 장면 행이 가진 GPU 행 수다. 라이트맵 행이 있으면 2이고, 행이 없으면 0이다.
+    // 묶음이 아닌 장면 행이 가진 GPU 행 수다. 라이트맵 행이나 굽기 전 라이트맵 행이 있으면 2이고,
+    // 행이 없으면 0이다.
     uint32 InstanceRowCount(uint32 sceneRow) const noexcept;
     // sceneRowOf_ 값이 바깥 행이면 그 번호, 아니면 NoGpuSceneRow다.
     uint32 ExternalIndexOf(uint32 gpuRow) const noexcept;
@@ -354,15 +360,15 @@ private:
     bool uploaded_ = true;
 };
 
-// Polyte로 그릴 수 있는 종류인가다: 낱개 정적 메시, 그 묶음, 스플라인 메시다.
+// Polyte로 그릴 수 있는 종류인가다: 입자가 아닌 메시(정적, 묶음, 스킨, 스플라인)다.
 ROCKS_RENDERER_API bool IsPolyteKind(RenderInstanceKind kind) noexcept;
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
-// 인스턴스 플래그, 라이트맵, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5·6).
+// 인스턴스 플래그, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5).
 ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
-// 장면 행 하나의 GPU Scene 항목(float4 12개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
+// 장면 행 하나의 GPU Scene 항목(float4 13개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
 // GpuSceneInstanceFloat4Count개다. splineElement는 스플라인 메시의 곡선이 놓인 자리다
 // (GpuInstanceGroups::SplineElementOf — 56.3절).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
@@ -370,11 +376,22 @@ ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 scene
                                           const PolyteSectionTable* sections = nullptr,
                                           uint32 splineElement = NoSplineMeshElement) noexcept;
 
-// 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. highQuality는 atlas의 인코딩이고 out은
+// 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. atlas는 그 인스턴스가 쓰는 atlas이고 out은
 // GpuSceneInstanceFloat4Count개다.
 ROCKS_RENDERER_API void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
-                                                bool highQuality,
+                                                const RenderLightmapAtlasDesc& atlas,
                                                 shader::ShaderFloat4* out) noexcept;
+
+// 굽기 전 라이트맵 행 하나(Ignis 14.19.3절 — 밀도 보기만 읽는다)를 채운다. lightmap은 해상도가 0이
+// 아닌 값이고 out은 GpuSceneInstanceFloat4Count개다.
+ROCKS_RENDERER_API void PackGpuSceneUnbuiltLightmapRow(const RenderUnbuiltLightmapDesc& lightmap,
+                                                       shader::ShaderFloat4* out) noexcept;
+
+// 볼륨 라이트맵 행 하나(30.6.10절 RS7e4)를 채운다. bounds는 켜진 바탕의 범위, layout은 비어 있지
+// 않은 배치이고 out은 GpuSceneInstanceFloat4Count개다.
+ROCKS_RENDERER_API void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds,
+                                                      const VolumeLightmapLayout& layout,
+                                                      shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
 // 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가

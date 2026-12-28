@@ -33,6 +33,7 @@ bool SameState(const material::MaterialRenderState& left,
            left.twoSided == right.twoSided && left.shadingModels == right.shadingModels &&
            left.usesOpacityMask == right.usesOpacityMask && left.usesWpo == right.usesWpo &&
            left.usesPdo == right.usesPdo && left.castsShadow == right.castsShadow &&
+           left.castsRayTracedShadow == right.castsRayTracedShadow &&
            left.engineDefaultMaterial == right.engineDefaultMaterial &&
            left.floatVectors == right.floatVectors && left.textureSlots == right.textureSlots;
 }

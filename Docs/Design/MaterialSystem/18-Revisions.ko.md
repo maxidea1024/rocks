@@ -4,8 +4,11 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 24), 번역 너겟의 값 버전 7 |
+| 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 26), 번역 너겟의 값 버전 7 |
 | 202 | 2026-12-28 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
+| 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 24)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
+| 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
+| 199 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 23). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |
 | 198 | 2026-12-28 | 6.8절: 번역 규칙 버전 7. 개정 195의 문맥 인자 이름이 Custom HLSL 노드가 있는 그래프의 생성 원문을 바꾼다. 개정 196·197이 버전 5·6을 먼저 써서 그다음 번호를 쓴다 |
 | 197 | 2026-12-28 | 6.8절: 번역 규칙 버전 6. 지형 레이어 가중치가 weightmap 좌표의 배율과 오프셋을 읽고 지형 출력 노드가 셰이더 특성을 바꿔 같은 그래프의 번역이 달라짐 |
 | 196 | 2026-12-28 | 6.8절: 번역 규칙 버전 5. 표면 lowering과 LayeredSurface(specular profile, 색 투과 블렌드)가 바뀌어 같은 그래프의 번역이 달라짐 |

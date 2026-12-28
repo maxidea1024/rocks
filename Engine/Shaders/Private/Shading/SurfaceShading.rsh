@@ -121,9 +121,18 @@ struct ShadingParameters {
     float2 irisCausticCode;
     // 물체별 그림자 받기(ObjectShadowReceiver*)다. MakeShadingParameters는 받지 않음이고 불투명 조명 pass가 채운다.
     uint objectShadowReceiver;
-    // 라이트맵으로 그린 화소인가다(Docs/Design/Renderer 30.6.9절 RS7e1 — sky light 확산을 이미 담았을 수 있다).
-    // MakeShadingParameters는 거짓이고 불투명 조명 pass가 채운다.
-    bool staticLighting;
+    // 구운 정적 그림자 채널 넷이다(1 = 빛 — Docs/Design/Renderer 30.6.7절 RS7e2b). 아래 두 표지가 모두 거짓이면 읽지
+    // 않는다.
+    float4 staticShadows;
+    // 화소의 정적 조명 표지다(StaticLighting/StaticLightingMarks.rsh — 30.6.10절 RS7e4). MakeShadingParameters는 거짓이고
+    // 불투명 조명 pass가 채운다. 차례로 채널 넷이 모두 유효함(라이트맵 화소), Stationary sky light의 확산을 base pass가
+    // 이미 다룸, 채널 0만 directional의 한 점 그림자로 유효함이다.
+    bool hasStaticShadowMask;
+    bool hasBakedSkyDiffuse;
+    bool hasSingleSampleShadow;
+    // 구운 확산이 앞면에 준 빛의 휘도다(Docs/Design/Renderer 30.6.8절 RS7e3). 구운 조명이 있는 view에서 반사 capture와
+    // 섞는 데 쓴다. MakeShadingParameters는 0이고 불투명 조명 pass가 채운다.
+    float indirectIrradiance;
 #if LAYERED_SLAB_SHADING
     // 다층 표면 closure와 그 접선(Docs/Design/LayeredSurface 8.7절)이다. closure 조명 pass만 채우고 읽는다.
     LayeredSlab slab;
@@ -210,7 +219,11 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
     shading.irisCausticCode = surface.irisCausticCode;
     shading.objectShadowReceiver = ObjectShadowReceiverNone;
-    shading.staticLighting = false;
+    shading.staticShadows = float4(1.0, 1.0, 1.0, 1.0);
+    shading.hasStaticShadowMask = false;
+    shading.hasBakedSkyDiffuse = false;
+    shading.hasSingleSampleShadow = false;
+    shading.indirectIrradiance = 0.0;
 #if LAYERED_SLAB_SHADING
     shading.slab = DefaultLayeredSlab();
     shading.tangent = float3(1.0, 0.0, 0.0);

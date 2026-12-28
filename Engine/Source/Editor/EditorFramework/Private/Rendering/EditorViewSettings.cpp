@@ -24,6 +24,7 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     render::FillViewDepthOfFieldSettings(view.depthOfFieldSettings);
     render::FillViewMotionBlurSettings(view.motionBlurSettings);
     render::FillViewCustomDepthSettings(view.customDepthSettings);
+    render::FillViewReflectionMixingSettings(view.reflectionMixingSettings);
     render::FillViewPostMaterialSettings(view.postMaterialSettings);
     render::FillViewLensSettings(view.lensSettings);
     render::FillViewBloomSettings(view.bloomSettings);

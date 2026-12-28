@@ -347,41 +347,12 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
 
             // Polyte의 섹션 번호는 LOD 0의 것이다. 고정 LOD로 그리는 다른 LOD는 보통 메시다.
             if (key.lod == 0 && asset.polyte.IsPresent()) {
-                auto storage = UniquePtr<MeshPolyteRenderStorage>::TryMake(allocator_, allocator_);
-                auto tables = packageValue.Value()->BulkBytes(asset.polyte.tables);
-                if (!storage || !tables) {
-                    error = !storage ? storage.Error() : tables.Error();
-                    return;
-                }
-
-                if (asset.polyte.rootPageCount > asset.polyte.pages.Size()) {
-                    error = ErrorCode::CorruptData;
-                    return;
-                }
-
-                Array<Span<const uint8>> roots(allocator_);
-                for (uint32 page = 0; page < asset.polyte.rootPageCount; ++page) {
-                    auto root = packageValue.Value()->BulkBytes(asset.polyte.pages[page]);
-                    if (!root) {
-                        error = root.Error();
-                        return;
-                    }
-
-                    if (auto pushed = roots.TryPushBack(root.Value()); !pushed) {
-                        error = pushed.Error();
-                        return;
-                    }
-                }
-
-                if (auto made = MakeMeshPolyteRenderDesc(asset.polyte, tables.Value(), roots.View(),
-                                                         *storage.Value(), polyteParts);
+                if (auto made = AttachPolyte(*packageValue.Value(), asset.polyte, entry,
+                                             entry.staticStreams->desc, polyteParts);
                     !made) {
                     error = made.Error();
                     return;
                 }
-
-                entry.polyte = Move(storage.Value());
-                entry.staticStreams->desc.polyte = &entry.polyte->desc;
             }
 
             upload(bytes.Value(), lod.data.rawBytes, [](uint8*) noexcept {});
@@ -477,6 +448,17 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
             return;
         }
 
+        // 스킨 메시의 Polyte는 LOD 0의 본 차례를 쓴다(Docs/Design/Polyte 8.1절). 다른 LOD는 보통
+        // 경로로 그린다.
+        if (key.lod == 0 && asset.polyte.IsPresent()) {
+            if (auto made = AttachPolyte(*packageValue.Value(), asset.polyte, entry,
+                                         entry.skinnedStreams->desc, polyteParts);
+                !made) {
+                error = made.Error();
+                return;
+            }
+        }
+
         upload(bytes.Value(), layout.totalBytes, [&](uint8* data) noexcept {
             if (csr.offsets.IsEmpty()) {
                 return;
@@ -528,16 +510,60 @@ void MeshRenderCache::OpenDistanceFieldSource(
     entry.distanceField->desc.source = source.Value();
 }
 
+Result<void>
+MeshRenderCache::AttachPolyte(const Package& package, const MeshPolyte& polyte, Entry& entry,
+                              render::RenderMeshDesc& desc,
+                              Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept {
+    auto storage = UniquePtr<MeshPolyteRenderStorage>::TryMake(allocator_, allocator_);
+    if (!storage) {
+        return Result<void>::Failure(storage.Error());
+    }
+
+    auto tables = package.BulkBytes(polyte.tables);
+    if (!tables) {
+        return Result<void>::Failure(tables.Error());
+    }
+
+    if (polyte.rootPageCount > polyte.pages.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    Array<Span<const uint8>> roots(allocator_);
+    for (uint32 page = 0; page < polyte.rootPageCount; ++page) {
+        auto root = package.BulkBytes(polyte.pages[page]);
+        if (!root) {
+            return Result<void>::Failure(root.Error());
+        }
+
+        if (auto pushed = roots.TryPushBack(root.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto made =
+            MakeMeshPolyteRenderDesc(polyte, tables.Value(), roots.View(), *storage.Value(), parts);
+        !made) {
+        return made;
+    }
+
+    entry.polyte = Move(storage.Value());
+    desc.polyte = &entry.polyte->desc;
+    return Result<void>::Success();
+}
+
 void MeshRenderCache::OpenPolyteSource(
     const RenderMeshKey& key, Entry& entry,
     Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept {
     auto source = StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
     if (!source) {
-        entry.staticStreams->desc.polyte = nullptr;
+        render::RenderMeshDesc& desc = key.kind == RenderMeshKind::Skinned
+                                           ? entry.skinnedStreams->desc
+                                           : entry.staticStreams->desc;
+        desc.polyte = nullptr;
         entry.polyte.Reset();
         Log::Warning(LogMeshRenderCache,
-                     "The Polyte pages of static mesh {Asset} cannot be streamed ({Error}); it is "
-                     "drawn with its fallback mesh",
+                     "The Polyte pages of mesh {Asset} cannot be streamed ({Error}); it is drawn "
+                     "with its regular mesh",
                      key.asset, ErrorCodeName(source.Error()));
         return;
     }

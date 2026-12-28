@@ -153,6 +153,17 @@ public:
     // 오류: 음수·비유한, Mobility.
     Result<void> SetFarShadowDistance(float distance) noexcept;
 
+    // Stationary일 때 구운 그림자가 없는 물체마다 그림자를 따로 만든다(UE
+    // bUseInsetShadowsForMovableObjects — 기본 켬). 그래서 CSM 거리 밖에서도 움직이는 물체의
+    // 그림자가 있다. dynamicShadowDistanceStationaryLight가
+    // 크면(render.shadow.object.max_stationary_distance) 쓰지 않는다.
+    bool UsesInsetShadowsForMovableObjects() const noexcept {
+        return useInsetShadowsForMovableObjects_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetUseInsetShadowsForMovableObjects(bool use) noexcept;
+
     // Forward 경로에서 주 방향광을 고르는 우선순위다(큰 값 우선).
     int32 ForwardShadingPriority() const noexcept {
         return forwardShadingPriority_;
@@ -420,6 +431,15 @@ private:
                    Help = "Distance covered by far shadow cascades.")
     float farShadowDistance_ = DefaultFarShadowDistance;
     ROCKS_SETTER(AssignFarShadowDistance, farShadowDistance_)
+    ROCKS_PROPERTY(
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "useInsetShadowsForMovableObjects",
+        Edit, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility == ComponentMobility::Stationary",
+        DisplayName = "Inset Shadows For Movable Objects",
+        Help = "Give each object without baked shadows its own shadow when the light is "
+               "stationary, so it keeps a shadow outside the cascades.")
+    bool useInsetShadowsForMovableObjects_ = true;
+    ROCKS_SETTER(AssignUseInsetShadowsForMovableObjects, useInsetShadowsForMovableObjects_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
                    Name = "forwardShadingPriority", Edit, Advanced, Category = "Light", Min = 0,
                    Help = "Priority for being the main directional light in forward shading.")

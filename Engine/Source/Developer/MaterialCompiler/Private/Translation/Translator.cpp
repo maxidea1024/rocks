@@ -43,12 +43,8 @@ constexpr OutputSlot OutputSlots[] = {
     {"Opacity", IrEntry::Opacity, MaterialPinType::Float1},
     {"OpacityMask", IrEntry::OpacityMask, MaterialPinType::Float1},
     {"PixelDepthOffset", IrEntry::PixelDepthOffset, MaterialPinType::Float1},
+    {"Displacement", IrEntry::Displacement, MaterialPinType::Float1},
 };
-
-// 아직 번역하지 않는 출력 핀이다(연결이 있으면 NotYetLowered — Displacement는 MS2d 뒤 단계).
-// Surface는 TranslateSurface가, Attributes는 useMaterialAttributes일 때 진입점마다 번역한다(6.11절
-// MS2d1, 6.12절 MS2e1).
-constexpr StringView PendingOutputPins[] = {"Displacement"};
 
 // CustomizedUv 출력 핀 키이자 Vertex 결과 slot이다(UE MP_CustomizedUVs0–7).
 constexpr StringView CustomizedUvPins[] = {"CustomizedUv0", "CustomizedUv1", "CustomizedUv2",
@@ -97,6 +93,13 @@ bool SlotInContext(IrEntry entry, EvaluationContext context) noexcept {
 
 bool IsTranslucent(BlendMode mode) noexcept {
     return mode != BlendMode::Opaque && mode != BlendMode::Masked;
+}
+
+// 슬롯의 값을 읽는 pass가 있는 재질인가다. 밀어낸 표면은 Polyte가 그리는 Surface 영역의 Opaque와
+// Masked에만 있다(Docs/Design/Polyte 9.1절).
+bool SlotHasPass(const OutputSlot& slot, const MaterialTraitsDesc& traits) noexcept {
+    return slot.entry != IrEntry::Displacement ||
+           (traits.domain == MaterialDomain::Surface && !IsTranslucent(traits.blendMode));
 }
 
 // Surface 미연결 고전 핀이다(5.6.1절 MS11 — 픽셀 문맥 뿌리, 숨은 변환 고전 표면의 입력).
@@ -1353,26 +1356,6 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
     }
 
     LoweringContext context(*this, output, *definition);
-    // 속성 집합 출력이면 개별 핀은 비활성(V5)이다(아래 — 6.12절 MS2e1).
-    for (StringView pin : PendingOutputPins) {
-        if (input_.traits.useMaterialAttributes) {
-            break;
-        }
-
-        auto connected = context.IsConnected(pin);
-        if (!connected) {
-            return Result<void>::Failure(connected.Error());
-        }
-
-        if (connected.Value()) {
-            if (auto reported = context.Error(MaterialDiagnosticCode::NotYetLowered, pin,
-                                              "Output pin is not translated in this stage yet");
-                !reported) {
-                return reported;
-            }
-        }
-    }
-
     // 속성 집합 출력이면 진입점 칸을 기록에서 읽는다(6.12절 MS2e1). 개별 핀 연결은 V5다. 아니면
     // Attributes 핀 연결이 V5다.
     const bool attributes = input_.traits.useMaterialAttributes;
@@ -1384,20 +1367,6 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
             return record;
         }
 
-        // Displacement 칸은 개별 핀처럼 아직 번역하지 않는다(6.12절 MS2e1 —
-        // MPQ-VirtualizedGeometry).
-        const MaterialAttributeDefinition* displacement = FindAttributeByName("Displacement");
-        for (const MaterialAttributeEntry& entry : entries) {
-            if (context_ == EvaluationContext::Pixel && displacement != nullptr &&
-                entry.id == displacement->id) {
-                if (auto reported =
-                        context.Error(MaterialDiagnosticCode::NotYetLowered, "Attributes",
-                                      "Displacement attribute is not translated in this stage yet");
-                    !reported) {
-                    return reported;
-                }
-            }
-        }
     } else if (context_ == EvaluationContext::Pixel) {
         auto connected = context.IsConnected("Attributes");
         if (!connected) {
@@ -1482,13 +1451,24 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
 
     for (const OutputSlot& slot : OutputSlots) {
         if (attributes) {
-            if (!SlotInContext(slot.entry, context_) || !OutputPinActive(slot.pin, nullptr)) {
+            if (!SlotInContext(slot.entry, context_) || !OutputPinActive(slot.pin, nullptr) ||
+                !SlotHasPass(slot, input_.traits)) {
                 continue;
             }
 
             const MaterialAttributeDefinition* definition = FindAttributeByName(slot.pin);
             if (definition == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 설정하지 않은 높이는 0이 아니라 "변위 없음"이다.
+            bool stored = slot.entry != IrEntry::Displacement;
+            for (const MaterialAttributeEntry& entry : entries) {
+                stored = stored || entry.id == definition->id;
+            }
+
+            if (!stored) {
+                continue;
             }
 
             auto value = context.AttributeValue(entries.View(), *definition);
@@ -1525,7 +1505,7 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
             continue;
         }
 
-        if (!OutputPinActive(slot.pin, nullptr)) {
+        if (!OutputPinActive(slot.pin, nullptr) || !SlotHasPass(slot, input_.traits)) {
             if (connected.Value()) {
                 if (auto reported = context.Warning(
                         MaterialDiagnosticCode::InactiveOutput, slot.pin,
@@ -1536,6 +1516,10 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
                 }
             }
 
+            continue;
+        }
+
+        if (slot.entry == IrEntry::Displacement && !connected.Value()) {
             continue;
         }
 
@@ -1783,10 +1767,10 @@ Result<void> Translator::CheckContextValues() noexcept {
         }
     }
 
-    // V15(6.9절 MS2b3): 깊이에 닿는 진입점(WPO·OpacityMask·PDO)에서 렌더 경로 조건 값이 닿으면
-    // 오류다(공통 depth pass와 경로 전용 base pass의 깊이가 달라진다 — 5장 V15).
+    // V15(6.9절 MS2b3): 깊이에 닿는 진입점(WPO·OpacityMask·PDO·Displacement)에서 렌더 경로 조건
+    // 값이 닿으면 오류다(공통 depth pass와 경로 전용 base pass의 깊이가 달라진다 — 5장 V15).
     const IrEntry depthEntries[] = {IrEntry::Vertex, IrEntry::VertexPrevious, IrEntry::OpacityMask,
-                                    IrEntry::PixelDepthOffset};
+                                    IrEntry::PixelDepthOffset, IrEntry::Displacement};
     const MaterialContextValue* deferred = FindMaterialContextValue("RenderPathDeferred");
     const MaterialContextValue* forward = FindMaterialContextValue("RenderPathForwardPlus");
     for (bool& item : visited) {
@@ -1830,7 +1814,7 @@ Result<void> Translator::CheckContextValues() noexcept {
                     Report(nodegraph::GraphDiagnosticSeverity::Error,
                            MaterialDiagnosticCode::RenderPathDepth, value.site.node, Name(),
                            "Render path switch reaches WorldPositionOffset, "
-                           "OpacityMask or PixelDepthOffset");
+                           "OpacityMask, PixelDepthOffset or Displacement");
                 !reported) {
                 return reported;
             }

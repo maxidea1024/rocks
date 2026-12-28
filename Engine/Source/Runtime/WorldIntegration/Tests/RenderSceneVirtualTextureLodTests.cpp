@@ -1,4 +1,4 @@
-#include "MeshLodRig.h"
+#include "MeshLodTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -9,7 +9,7 @@ namespace rocks::test {
 
 namespace render_scene_virtual_texture_lod_tests_file {
 
-using namespace rocks::test::mesh_lod_rig;
+using namespace rocks::test::mesh_lod_test_support;
 using namespace rocks::test::render_scene_test_support;
 
 constexpr AssetId PaintedAsset{Guid{0x5256544c4f440000ull, 1}};

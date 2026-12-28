@@ -48,6 +48,7 @@ pass 셰이더(.rsf, Renderer 스펙)                 MaterialCommon.rsh와 Vert
 | `float EvaluateMaterialOpacity(in MaterialInputs c)` | 반투명 coverage(`SurfaceAttributes.opacity`와 같은 값, 표면 전체 없이) |
 | `float EvaluateMaterialOpacityMask(in MaterialInputs c)` | 마스크 값. depth·shadow pass가 표면 전체를 계산하지 않게 따로 둔다(10.4절 D8) |
 | `float EvaluateMaterialPixelDepthOffset(in MaterialInputs c)` | PDO(cm) |
+| `float EvaluateMaterialDisplacement(in MaterialInputs c)`, `MATERIAL_USES_DISPLACEMENT` | 밀어내는 높이(Polyte 9.2절). 쓰는 재질에만 낸다. Polyte의 정점 셰이더가 `MATERIAL_DISPLACEMENT_DERIVATIVES`(7.9절)로 부른다 |
 | `float4 EvaluateMaterialCustomOutput_<이름><i>(in MaterialInputs c)` | 머티리얼이 정의한 custom 출력의 번호 i(6.11절 MS2d3 — UE `<Fn><i>`). 정점 빈도 출력은 `(in MaterialVertexInputs c)`와 `EvaluateMaterialCustomOutputPrevious_<이름><i>`. 존재 정의 `MATERIAL_CUSTOM_OUTPUT_<NAME>`(출력 수)·`MATERIAL_HAS_CUSTOM_OUTPUT_<NAME><i>` |
 | `float4 EvaluateMaterialPreview(in MaterialInputs c)` | 지금은 늘 0을 낸다. 노드 미리보기는 Emissive Color를 쓴다(11.4절). 굽기 시험이 부른다 |
 
@@ -151,6 +152,7 @@ visibility buffer에서 표면을 되찾는 pass(Polyte, [Polyte 6.2절](../Poly
 - **세 번 계산하는 값.** 암묵 샘플(mip 방식 Implicit, Bias)의 좌표와 `ddx`, `ddy`의 입력에서 거슬러 닿는 값 가운데 픽셀마다 바뀌는 것만이다. 문맥 값은 표의 미분 성질(19.3절 `derivative`)이 0이면 바뀌지 않는 값이다. 상수, 파라미터, 물체 값은 이 자리의 것을 그대로 쓴다. 보통 머티리얼에서는 TexCoord와 타일 배율뿐이다.
 - **기울기.** `(이웃 − 이 자리)`다. 배열 텍스처의 층 번호는 뺀다. Bias는 기울기에 `exp2(bias)`를 곱한다. `ddx`, `ddy`는 그 차 자체다.
 - **이웃 자리의 샘플.** 좌표가 다른 샘플에서 나오면(시차 매핑, 좌표를 비트는 노이즈 텍스처) 이웃에서도 샘플한다. mip은 이 자리의 기울기로 정한다. 두 번 미분한 값은 0이다.
+- **변위만 켜는 판.** `EvaluateMaterialDisplacement`의 앞 블록은 `MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES`에서 켜진다. Polyte의 래스터 pass는 변위를 정점 셰이더에서 부르지만 opacity mask는 픽셀 셰이더에서 하드웨어 미분으로 부르기 때문이다. 이 판에서 이웃 문맥은 변위 함수만 쓴다(Polyte 9.2절).
 - **빠지는 것.** Custom 노드의 본문이 직접 부르는 `Sample`과 `ddx`는 하드웨어 미분을 쓴다. 노드의 입력이 좌표로 이어지면 함수를 세 번 부르므로 그 밖은 맞다.
 - **UE와의 차이.** UE는 연산마다 도함수 식을 만든다(`MaterialDerivativeAutogen`). 도함수가 없는 연산은 0이거나 하드웨어 미분이다. 여기서는 모든 연산에 같은 규칙이다.
 - **시험(MS-T3).** golden `MaterialSource_Derivatives.txt`와 `MaterialDerivativeSource_*`, 시험 pass를 `MATERIAL_ANALYTIC_DERIVATIVES`로 컴파일하는 퍼뮤테이션(7.8절).

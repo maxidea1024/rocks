@@ -13,6 +13,8 @@ namespace rocks {
 inline constexpr uint32 PolytePageMaxUvChannels = 8;
 // cluster 하나의 섹션 구간 수 상한이다.
 inline constexpr uint32 PolytePageMaxSectionRanges = 128;
+// 정점 하나의 본 영향 수 상한이다.
+inline constexpr uint32 PolytePageMaxInfluences = 8;
 
 // 섹션이 같은 삼각형 구간이다.
 struct PolyteSectionRange {
@@ -54,6 +56,20 @@ struct PolytePageCluster {
     uint32 positionPlace = 0;
     uint32 attributePlace = 0;
     uint32 uvInfoPlace = 0;
+
+    // 정점마다의 본 영향 수다. 0이면 본이 움직이지 않는 메시다.
+    uint32 influences = 0;
+    uint32 boneIndexBits = 0;
+    // 영향이 하나뿐이면 0이고 그 가중치는 1이다.
+    uint32 boneWeightBits = 0;
+    // cluster가 쓰는 본의 수다. 영향이 있는데 0이면 본이 16개를 넘어 적지 않았다.
+    uint32 boneCount = 0;
+    uint32 skinPlace = 0;
+};
+
+struct PolytePageInfluence {
+    uint32 bone = 0;
+    float weight = 0.0f;
 };
 
 struct PolytePageVertex {
@@ -69,7 +85,7 @@ struct PolytePageVertex {
 // page 하나를 읽는다. Open이 모든 자리와 번호를 검사하므로 그 뒤의 읽기는 실패하지 않는다.
 //
 // 사용 예:
-//   auto page = PolytePageView::Open(words, sectionCount);
+//   auto page = PolytePageView::Open(words, sectionCount, boneCount);
 //   if (!page) { return Result<void>::Failure(page.Error()); }
 //   for (uint32 index = 0; index < page.Value().ClusterCount(); ++index) {
 //       const PolytePageCluster cluster = page.Value().Cluster(index);
@@ -81,9 +97,12 @@ class PolytePageView {
 public:
     // words를 검사하고 연다. 오류: 배치에 맞지 않으면 CorruptData다 — 크기나 자리가 page를 벗어남,
     // bit 수가 한도를 넘음, 정점 번호가 정점 수 이상, 창(앞서 쓴 가장 큰 번호에서 32칸)을 벗어난
-    // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 유한하지 않은 상자나 구.
-    ROCKS_POLYTEDATA_API static Result<PolytePageView> Open(Span<const uint32> words,
-                                                            uint32 sectionCount) noexcept;
+    // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 유한하지 않은 상자나 구, boneCount
+    // 이상인 본, 합이 1이 아닌 가중치, 정점이 쓰는 본이 빠진 본 목록.
+    //
+    // boneCount는 본이 움직이지 않는 메시면 0이다. 그때 영향이 있는 cluster는 틀린 것이다.
+    ROCKS_POLYTEDATA_API static Result<PolytePageView>
+    Open(Span<const uint32> words, uint32 sectionCount, uint32 boneCount = 0) noexcept;
 
     ROCKS_POLYTEDATA_API uint32 ClusterCount() const noexcept;
 
@@ -104,11 +123,20 @@ public:
     ROCKS_POLYTEDATA_API PolytePageVertex Attributes(const PolytePageCluster& cluster,
                                                      uint32 vertex) const noexcept;
 
+    // cluster가 쓰는 index번째 본이다(cluster.boneCount 미만, 오름차순).
+    ROCKS_POLYTEDATA_API uint32 Bone(const PolytePageCluster& cluster, uint32 index) const noexcept;
+
+    // 정점의 영향이다(influence는 cluster.influences 미만). 가중치가 큰 것부터이고 남는 칸은 0이다.
+    ROCKS_POLYTEDATA_API PolytePageInfluence Influence(const PolytePageCluster& cluster,
+                                                       uint32 vertex,
+                                                       uint32 influence) const noexcept;
+
 private:
     explicit PolytePageView(Span<const uint32> words) noexcept : words_(words) {
     }
 
     bool CheckCluster(uint32 index, uint32 sectionCount) const noexcept;
+    bool CheckSkin(uint32 index, uint32 boneCount) const noexcept;
     uint32 Header(uint32 cluster, uint32 word) const noexcept;
     float HeaderFloat(uint32 cluster, uint32 word) const noexcept;
     // place번째 word부터 bit만큼 뒤에서 count(≤ 32) bit를 읽는다.

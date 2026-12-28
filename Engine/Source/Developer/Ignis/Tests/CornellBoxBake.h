@@ -74,7 +74,7 @@ public:
         }
 
         PrintDiagnostics(extracted_);
-        auto units = ignis::ListBakeWorkUnits(Scene(), fixture_.env.allocator);
+        auto units = ignis::ListBakeWorkUnits(Scene(), 0, fixture_.env.allocator);
         if (extracted_.status != BakeExtractStatus::Ok || !units) {
             return false;
         }
@@ -359,6 +359,8 @@ private:
             case ignis::BakeWorkUnitKind::ShadowDepthMap:
                 isRead = Keep(ignis::ReadBakeDepthMapUnitFile(bytes.View(), allocator), unit,
                               depthMaps_);
+                break;
+            case ignis::BakeWorkUnitKind::VolumeBricks:
                 break;
             }
 

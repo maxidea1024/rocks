@@ -8,8 +8,9 @@
 // 스킨 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 6.7.2절 — MA5b2). SkeletalMesh의 쿠킹
 // 패키지를 만든다: 본 계층 검사 → LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC
 // Record) → 미적중이면 원본 로드·빌드(BuildSkinnedMeshLod)·패킹(PackSkinnedMeshLod)·Put →
-// renderData·inverse-bind와 대상 프로파일 값 채우기 → 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) →
-// 에디터 객체 되돌리기(성공·실패 모두). 스켈레톤은 읽지 않는다(Build 의존 없음 — 6.7.2절 3).
+// 켠 메시면 Polyte(Docs/Design/Polyte 8.4절) → renderData·inverse-bind와 대상 프로파일 값 채우기 →
+// 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패 모두). 스켈레톤은 읽지
+// 않는다(Build 의존 없음 — 6.7.2절 3).
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   SkeletalMeshCookProcessor skinCook;
@@ -29,9 +30,10 @@ inline constexpr uint32 SkeletalMeshStreamingBulkAlignment = 4096;
 // (Docs/Design/MeshEditor 5.6절). 4: 섹션 접선 다시 구하기(MeshEditor 8.6절). 5: baked가 있는
 // inline 축소 LOD의 생성 판정(Docs/Design/MeshAnimationAssets 6.7.1절 4, 개정 43 — 너겟 키에는
 // 고른 원본이 들어 있어 아래 정체성은 그대로다). 6: LOD 축소와 본 빼기(6.8절).
+// 7: Polyte(Docs/Design/Polyte 8.4절).
 inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d56ull, 0x0000000000000006ull}};
+    Guid{0x524f434b534b4d56ull, 0x0000000000000007ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·inverse-bind·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 // 2: 머리 버전 2·LOD 덩어리의 천 매핑 stream. 3: part 2 천 계산 값(LOD 덩어리는 part 3부터 —
@@ -41,6 +43,11 @@ inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
 inline constexpr NuggetProcessorId SkeletalMeshNuggetProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
     Guid{0x524f434b534b4d4eull, 0x0000000000000006ull}};
+
+// Polyte 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
+inline constexpr NuggetProcessorId SkeletalMeshPolyteNuggetProcessorId{
+    Guid{0x524f434b534b504full, 0x0000000000000001ull},
+    Guid{0x524f434b534b504eull, 0x0000000000000001ull}};
 
 // 스킨 메시 쿠킹 처리기다(TypeIdOf<SkeletalMesh>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 // Cook 오류: SkeletalMesh가 아님 TypeMismatch, 원본 LOD 수가 SkeletalMeshMaxLods를 넘음
@@ -64,9 +71,18 @@ public:
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
+    // 너겟 키에 넣는 빌드 규칙의 버전들을 적는다. 버전만 올려도 패키지를 다시 쿠킹한다.
+    void WriteSettingsKey(NuggetKeyWriter& writer,
+                          const AssetIndexEntry& entry) const noexcept override;
+
     // 빌드한 LOD 수다(시험 — 너겟 적중이면 오르지 않는다).
     uint64 Builds() const noexcept {
         return builds_;
+    }
+
+    // Polyte를 만든 횟수다(시험 — 너겟 적중이면 오르지 않는다).
+    uint64 PolyteBuilds() const noexcept {
+        return polyteBuilds_;
     }
 
     // 마지막 Cook이 만든 SCC key다(시험 — 너겟 캐시가 없었으면 앞 값 그대로).
@@ -76,6 +92,7 @@ public:
 
 private:
     mutable uint64 builds_ = 0;
+    mutable uint64 polyteBuilds_ = 0;
     mutable ContentHash lastKey_{};
 };
 

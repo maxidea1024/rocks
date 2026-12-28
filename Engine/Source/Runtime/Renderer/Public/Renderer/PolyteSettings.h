@@ -11,6 +11,9 @@ struct PolyteSettings {
     // 거짓이면 Masked 머티리얼을 쓰는 인스턴스는 대체 메시로 그린다(UE
     // r.Nanite.AllowMaskedMaterials).
     bool allowMasked = true;
+    // 거짓이면 스킨 메시는 Polyte 데이터가 있어도 보통 메시로 그린다(8장, UE
+    // r.Nanite.AllowSkinnedMeshes).
+    bool allowSkinned = true;
     // 스트리밍 page가 쓰는 GPU 메모리(MiB)다. 루트 page는 여기에 넣지 않는다(UE
     // r.Nanite.Streaming.StreamingPoolSize).
     uint32 streamingPoolMb = 512;
@@ -32,6 +35,15 @@ struct PolyteSettings {
     // 깊이를 머티리얼이 정하는 cluster의 목록이 자랄 수 있는 항목 수다. cluster 하나가 머티리얼마다
     // 한 번씩 든다.
     uint32 maxMaterialClusters = 4u << 20;
+    // 거짓이면 변위 머티리얼도 밀지 않은 바탕 삼각형으로 그린다(9장, UE r.Nanite.Tessellation).
+    bool tessellation = true;
+    // 변위 표면을 나눈 작은 삼각형의 변이 이만큼의 픽셀이 된다(UE r.Nanite.DicingRate).
+    // maxPixelsPerEdge와 곱해 쓴다.
+    float dicingRate = 2.0f;
+    // 나누는 중인 patch와 다 나눈 patch 목록 각각이, 그리고 작은 삼각형 목록이 자랄 수 있는 항목
+    // 수다(UE r.Nanite.MaxCandidatePatches, MaxVisiblePatches).
+    uint32 maxPatches = 1u << 20;
+    uint32 maxMicroTriangles = 8u << 20;
 };
 
 // 장치가 Polyte를 그릴 수 있는가와, page 버퍼 하나의 최대 byte다(PolyteCapsOf).

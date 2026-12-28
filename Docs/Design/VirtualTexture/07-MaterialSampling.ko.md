@@ -123,7 +123,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **HLSL.** 가상 텍스처 slot이 하나라도 있으면 `VirtualTextureMaterial.rsh`를 include하고 `MATERIAL_USES_VIRTUAL_TEXTURE`를 1로 정의한다. 선언하는 이름은 7.2절이다. layer는 종류가 갖는 만큼 선언하고 샘플러는 선언하지 않는다. 셰이더가 읽지 않는 layer는 반영된 결과에 없으므로 묶지 않는다.
 
-**산출물.** 산출물의 slot 종류 8, slot의 내용 종류와 adaptive(`MaterialTextureSlot::virtualTextureContent`, `isAdaptive`. 묶을 때의 비교에 쓴다), 검증(`ValidateMaterialArtifact`)의 테이블 크기 인자 `virtualTextures`를 더하고, 번역 키의 배치(13), 번역 너겟의 값 버전(7)과 id, 셰이더 특성의 버전(24)을 올린다. 머티리얼이 가상 텍스처를 읽는지는 `MaterialShaderTraits::usesVirtualTexture`가 렌더러와 셰이더 타입에 알린다. 형식이 픽셀 단계의 저장 이미지를 지원하지 않으면 1의 상수라 이 값은 거짓이다.
+**산출물.** 산출물의 slot 종류 8, slot의 내용 종류와 adaptive(`MaterialTextureSlot::virtualTextureContent`, `isAdaptive`. 묶을 때의 비교에 쓴다), 검증(`ValidateMaterialArtifact`)의 테이블 크기 인자 `virtualTextures`를 더하고, 번역 키의 배치(13), 번역 너겟의 값 버전(7)과 id, 셰이더 특성의 버전(25)을 올린다. 머티리얼이 가상 텍스처를 읽는지는 `MaterialShaderTraits::usesVirtualTexture`가 렌더러와 셰이더 타입에 알린다. 형식이 픽셀 단계의 저장 이미지를 지원하지 않으면 1의 상수라 이 값은 거짓이다.
 
 ## 7.7 값을 렌더러로(VT5c)
 
@@ -161,7 +161,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 - 픽셀 위치는 view 사각형 안의 좌표다. Radia 카드만 대상 전체의 좌표를 쓴다(`MATERIAL_PASS_FEEDBACK_WHOLE_TARGET`). 카드마다 view 사각형이 달라, 빼면 카드들이 판의 같은 칸에 겹친다.
 - D3D11은 픽셀 단계의 쓰기 자원과 렌더 타깃이 한 번호를 나눠 갖는다. 그래서 판을 `register(u7)`로 못박는다. 렌더 타깃은 많아야 일곱이다. FXC가 실패한 셰이더의 대체 경로(SPIRV-Cross)도 이 번호를 지킨다(ShaderSystem 7.2절 13항).
 
-**적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. 투명은 픽셀마다 조명하는 셰이더와 Deferred view에서 볼륨으로 조명하는 셰이더(`TranslucentVolumePixel`)가 모두 적는다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
+**적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. 투명은 픽셀마다 조명하는 셰이더와 Deferred view에서 볼륨으로 조명하는 셰이더(`TranslucentVolumePixel`)가 모두 적는다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 구운 조명을 읽는 pass(Forward, GBuffer, layer 표면, 투명, 물)에는 정적 조명 방식마다 둘을 둔다. 번호는 방식 + 방식의 수 × 피드백(`StaticLightingFeedbackPermutation`)이다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
 
 Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나로 보고 자기 자리를 판에 받는다. 적지 않으면 처음 찍힌 때의 거친 페이지가 카드에 남는다. 카드는 돌아가며 다시 찍히므로 페이지가 온 다음 바퀴에 자세해진다. 반사 capture는 찍는 순간이 한 번이라 적지 않고, 그때 있던 페이지로 읽는다.
 

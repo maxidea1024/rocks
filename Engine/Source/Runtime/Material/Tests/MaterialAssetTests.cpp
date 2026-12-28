@@ -13,6 +13,7 @@
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialDisplacementResolution.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionBase.generated.h>
@@ -1683,8 +1684,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept { m.traits.displacement.enableFade = true; },
-         MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
          MaterialPrerequisite::VirtualTexture, "traits.relaxVirtualTextureRestrictions"},
         {[](Material& m) noexcept { m.physicalMaterialMask.assetId = asset_test::FixedId(1); },
@@ -1745,10 +1744,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.virtualizedGeometryOverride = material::MaterialAssetReference{};
          },
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.traitOverrides.displacementCenter = 0.1f;
-         },
-         MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1963,6 +1958,9 @@ TEST(Material_PostProcessChain) {
             value.traits.postProcess.outputAlpha = true;
             value.traits.postProcess.userSceneTexture = heat;
             value.traits.maxWorldPositionOffset = 60.0f;
+            value.traits.displacement.enableTessellation = true;
+            value.traits.displacement.magnitude = 12.0f;
+            value.traits.displacement.center = 0.25f;
             return true;
         });
     };
@@ -1973,6 +1971,9 @@ TEST(Material_PostProcessChain) {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorAfterDepthOfField;
             value.traitOverrides.blendablePriority = -3;
             value.traitOverrides.maxWorldPositionOffset = 25.0f;
+            value.traitOverrides.displacementMagnitude = 8.0f;
+            value.traitOverrides.enableDisplacementFade = true;
+            value.traitOverrides.displacementFadeStartSizePixels = 6.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({Name{}, bloom}).IsOk() &&
@@ -1982,6 +1983,7 @@ TEST(Material_PostProcessChain) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, leaf, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::ReplacingTonemapper;
+            value.traitOverrides.displacementMagnitude = 3.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, warm}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, Name{}}).IsOk() &&
                    source.SetReference(access, leaf, value.parent, parent).IsOk();
@@ -1990,6 +1992,7 @@ TEST(Material_PostProcessChain) {
         source, locked, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorBeforeBloom;
             value.traitOverrides.maxWorldPositionOffset = -5.0f;
+            value.traitOverrides.displacementFadeEndSizePixels = -1.0f;
             return source.SetReference(access, locked, value.parent, replacing).IsOk();
         }));
 
@@ -2030,6 +2033,23 @@ TEST(Material_PostProcessChain) {
     CHECK(limit(locked) == 0.0f);
     CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, ObjectHandle{}).Error() ==
           ErrorCode::InvalidArgument);
+    // 변위(Polyte 9.2절): 칸마다 잎에 가까운 값이 이기고, 나머지는 물려받는다. 음수 fade는 오류다.
+    const auto displacement = [&](ObjectHandle target) noexcept {
+        auto resolved = ResolveMaterialDisplacement(source, access, target);
+        return resolved ? resolved.Value() : material::MaterialDisplacementTraits{};
+    };
+    const material::MaterialDisplacementTraits own = displacement(root);
+    CHECK(own.enableTessellation && own.magnitude == 12.0f && own.center == 0.25f &&
+          !own.enableFade);
+    const material::MaterialDisplacementTraits middle = displacement(parent);
+    CHECK(middle.enableTessellation && middle.magnitude == 8.0f && middle.center == 0.25f);
+    CHECK(middle.enableFade && middle.fadeStartSizePixels == 6.0f &&
+          middle.fadeEndSizePixels == 1.0f);
+    const material::MaterialDisplacementTraits last = displacement(leaf);
+    CHECK(last.magnitude == 3.0f && last.center == 0.25f && last.fadeStartSizePixels == 6.0f);
+    CHECK(ResolveMaterialDisplacement(source, access, locked).Error() == ErrorCode::CorruptData);
+    CHECK(ResolveMaterialDisplacement(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, parent, [&](MaterialInstance& value) noexcept {
             return source.SetReference(access, parent, value.parent, leaf).IsOk();
@@ -2038,6 +2058,7 @@ TEST(Material_PostProcessChain) {
           ErrorCode::CorruptData);
     CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, leaf).Error() ==
           ErrorCode::CorruptData);
+    CHECK(ResolveMaterialDisplacement(source, access, leaf).Error() == ErrorCode::CorruptData);
 }
 
 // subsurface profile 에셋(Renderer 32.6.5절): settings 왕복, Material::subsurfaceProfiles는 Hard

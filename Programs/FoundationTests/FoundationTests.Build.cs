@@ -283,8 +283,11 @@ public abstract class TestsModule : ModuleRules
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
         // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
         // profile and make a lighting data asset.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime",
-            "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
+        // The lighting view feed tests (Docs/Design/Ignis section 14.19.8, IG7g5b) adopt a level with baked lighting through the registry
+        // fixture of StaticLightingWorld.
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Material",
+            "ObjectSerialization", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+            "StaticLighting", "StaticLightingWorld", "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
         // context (Docs/Design/MaterialEditor section 6.5).
@@ -297,8 +300,10 @@ public abstract class TestsModule : ModuleRules
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
         ["PlatformWindow"] = ["PlatformWindowTestFixtures"],
+        // The volume lightmap table tests (Docs/Design/Renderer section 30.6.13) compare the merged bricks with the StaticLighting CPU
+        // sampling.
         // The Polyte streaming tests encode meshes with the PolyteBuild test meshes (Docs/Design/Polyte section 7.2).
-        ["Renderer"] = ["ConfigTestFixtures", "MeshReduction", "PolyteBuild", "PolyteData"],
+        ["Renderer"] = ["ConfigTestFixtures", "MeshReduction", "PolyteBuild", "PolyteData", "StaticLighting"],
         // Gameplay diagnostics tests drive the console commands through the Config test fixture context; the input asset tests
         // (InputActions IA6b) cook input context packages with the asset test scene support; the character movement collision tests
         // (Docs/Design/EngineRuntime section 35.11) put the PhysicsWorldSubsystem in the game world and the path following tests (section 39.7)
@@ -529,9 +534,9 @@ public abstract class TestsModule : ModuleRules
         // The bake worker tests (section 14.10.12, IG5e) share the bake folder helper with the IgnisRunner tests. The publish tests (section 14.16.10,
         // IG7d2) save level assets and register the level asset hooks.
         // The bake-lighting tests build the Cornell box of the Ignis tests in a project on disk (Ignis/Tests, AssetCommandlets/Tests).
-        ["IgnisCommandlets"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Gameplay", "GraphicsTypes", "IgnisCore",
+        ["IgnisCommandlets"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "EnginePlume", "Gameplay", "GraphicsTypes", "IgnisCore",
             "LevelAssetsEditor", "Material", "MaterialSchema", "Mesh", "MeshSource", "MeshTools", "NodeGraph", "Prefab", "PrefabEditor", "ProductAssetHooks",
-            "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration"],
+            "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration", "WorldStreaming"],
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
             "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration", "WorldTestFixtures"],
@@ -742,6 +747,7 @@ public abstract class TestsModule : ModuleRules
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],
+        ["EditorFramework"] = ["AssetRuntime"],
         ["AssetDatabase"] = ["AssetRuntime"],
         ["LevelAssetsEditor"] = ["AssetRuntime"],
         ["MeshComponentCook"] = ["AssetRuntime"],

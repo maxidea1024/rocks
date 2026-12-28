@@ -47,8 +47,16 @@ bool SameState(const material::MaterialRenderState& left,
            left.twoSided == right.twoSided && left.shadingModels == right.shadingModels &&
            left.usesOpacityMask == right.usesOpacityMask && left.usesWpo == right.usesWpo &&
            left.usesPdo == right.usesPdo && left.castsShadow == right.castsShadow &&
+           left.castsRayTracedShadow == right.castsRayTracedShadow &&
            left.engineDefaultMaterial == right.engineDefaultMaterial &&
            left.floatVectors == right.floatVectors && left.textureSlots == right.textureSlots;
+}
+
+bool IsValidDisplacement(const RenderMaterialDisplacement& displacement) noexcept {
+    return math::IsFinite(displacement.magnitude) && math::IsFinite(displacement.center) &&
+           math::IsFinite(displacement.fadeStartSizePixels) &&
+           math::IsFinite(displacement.fadeEndSizePixels) &&
+           displacement.fadeStartSizePixels >= 0.0f && displacement.fadeEndSizePixels >= 0.0f;
 }
 
 bool SamePostProcess(const material::MaterialPostProcessTraits& left,
@@ -407,7 +415,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         update.specularProfiles.Size() != material.specularProfileCount ||
         update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount ||
         update.virtualTextures.Size() != material.virtualTextures.Size() ||
-        !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f) {
+        !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f ||
+        !IsValidDisplacement(update.displacement)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -462,8 +471,12 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     texturesChanged =
         texturesChanged || !(material.sceneColorTextureName == update.sceneColorTextureName);
     material.sceneColorTextureName = update.sceneColorTextureName;
-    const bool extentChanged = material.maxWorldPositionOffset != update.maxWorldPositionOffset;
+    const bool displacementChanged =
+        material.traits.usesDisplacement && !(material.displacement == update.displacement);
+    const bool extentChanged =
+        material.maxWorldPositionOffset != update.maxWorldPositionOffset || displacementChanged;
     material.maxWorldPositionOffset = update.maxWorldPositionOffset;
+    material.displacement = update.displacement;
 
     if (auto copied = CopyTextures(material, update.textures, update.textureExtents); !copied) {
         return copied;
@@ -500,6 +513,11 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
              texturesChanged ? EvaluateCause::Textures : EvaluateCause::Values);
     // 최대 변위는 셰이더가 읽지 않지만 쓰는 행의 bounds와 GPU Scene 항목을 바꾼다. 행을 다시
     // 만들게 적는다(structureRevision은 그대로라 셰이더는 다시 열지 않는다).
+    if (displacementChanged) {
+        // 민 표면의 그림자가 달라진다.
+        material.shadowRevision = ++shadowRevisionCounter_;
+    }
+
     if (extentChanged) {
         MarkChanged(update.id.slot.index, RenderMaterialChange::Structure);
     }
@@ -658,7 +676,8 @@ Result<void> RenderMaterialTable::CheckDesc(const RenderMaterialDesc& desc) cons
         desc.toonProfiles.Size() != desc.toonProfileCount ||
         desc.specularProfiles.Size() != desc.specularProfileCount ||
         desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount ||
-        !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f) {
+        !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f ||
+        !IsValidDisplacement(desc.displacement)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -724,6 +743,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
                              postProcessChanged);
     material.sceneColorTextureName = desc.sceneColorTextureName;
     material.maxWorldPositionOffset = desc.maxWorldPositionOffset;
+    material.displacement = desc.displacement;
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
@@ -973,7 +993,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         }
 
         // 값만 바뀌었다. 그림자 깊이를 이 머티리얼의 셰이더로 그릴 때만 장면이 본다.
-        if (ShadowDepthMaterialNeeded(material.traits)) {
+        if (ShadowDepthMaterialNeeded(material.traits) || material.traits.usesDisplacement) {
             material.shadowRevision = ++shadowRevisionCounter_;
             MarkChanged(row, RenderMaterialChange::ShadowValues);
         }

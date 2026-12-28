@@ -27,11 +27,19 @@
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
+// 구운 조명을 받는 pass는 텍스처 한 장을 아끼려고 sky 조도를 광원 데이터에서 읽는다(Renderer 30.6.12절 — 16장
+// 형식에서 머티리얼 텍스처의 자리가 는다).
+#if defined(STATIC_LIGHTING_POLICY)
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#define SKY_LIGHTING_IRRADIANCE_IN_LIGHT_DATA 1
+#endif
+#endif
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Lighting/ScreenIndirectDiffuse.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
 
 // 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).
 static const float ForwardFullyRoughDiffuseScale = 0.45;
@@ -54,8 +62,9 @@ ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttribu
 #else
     shading.clearCoatBottomNormal = inputs.pixelNormal;
 #endif
-#if defined(STATIC_LIGHTING_POLICY) && STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
-    shading.staticLighting = true;
+#if defined(FORWARD_STATIC_LIGHTING_MARKS)
+    // 구운 조명을 읽는 pass가 정의한다(30.6.10절 RS7e4, 30.7절 RS7e5).
+    ApplyStaticLightingMarks(shading, FORWARD_STATIC_LIGHTING_MARKS);
 #endif
     if (reflectionCaptureParameters.x != 0u) {
         shading.diffuseColor += ForwardFullyRoughDiffuseScale * shading.f0;
@@ -109,25 +118,82 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     return LightingSplitSum(ForwardDirectLightingSplit(inputs, surface));
 }
 
+// 구운 조명을 읽는 표면의 직접광 합이다. staticShadows는 구운 그림자 채널 넷(SampleStaticShadows — Docs/Design/Renderer
+// 30.6.7절 RS7e2b)이다.
+float3 ForwardDirectLightingWithStaticShadows(MaterialInputs inputs, SurfaceAttributes surface, float4 staticShadows) {
+    LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (ViewModeDirectLighting()) {
+        DirectLightingSurface lit = ForwardDirectLightingSurface(inputs, surface);
+        lit.shading.staticShadows = staticShadows;
+        lighting = EvaluateDirectLighting(lit);
+    }
+
+    return LightingSplitSum(lighting);
+}
+
 #if DIRECT_LIGHTING_CLOUD_SHADOW == 2
 // 대표 directional 광원(번호 0)에 정점 구름 그림자 cloudShadow를 곱한 직접광이다(44.5d절 VC4b3b —
-// 반투명·물 PS가 VS 보간 값을 넘긴다).
+// 반투명·물 PS가 VS 보간 값을 넘긴다). staticShadows는 구운 그림자 채널 넷이고, 구운 조명을 읽지 않으면 1이다.
 LightingSplit ForwardDirectLightingSplitWithCloudShadow(MaterialInputs inputs, SurfaceAttributes surface,
-                                                        float cloudShadow) {
+                                                        float cloudShadow, float4 staticShadows) {
     LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (ViewModeDirectLighting()) {
         DirectLightingSurface lit = ForwardDirectLightingSurface(inputs, surface);
         lit.directionalCloudShadow = cloudShadow;
+        lit.shading.staticShadows = staticShadows;
         lighting = EvaluateDirectLighting(lit);
     }
 
     return lighting;
 }
 
-float3 ForwardDirectLightingWithCloudShadow(MaterialInputs inputs, SurfaceAttributes surface, float cloudShadow) {
-    return LightingSplitSum(ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow));
+float3 ForwardDirectLightingWithCloudShadow(MaterialInputs inputs, SurfaceAttributes surface, float cloudShadow,
+                                            float4 staticShadows) {
+    return LightingSplitSum(ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow, staticShadows));
 }
 #endif
+
+// 정점 조명에서 빼고 화소에서 더하는 directional인가다(30.7.4절 RS7e5b). 정점은 화소의 구운 mask를 읽지 못한다.
+bool ForwardVertexSkipsLight(ForwardLight light) {
+#if defined(STATIC_LIGHTING_POLICY)
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    return light.castsShadows && light.usesStaticShadow;
+#else
+    return false;
+#endif
+#else
+    return false;
+#endif
+}
+
+// ForwardVertexDirectLighting이 뺀 directional의 흰 확산 직접광(1/π)이다. shading은 표지와 staticShadows를 담은
+// 값이다. cloudShadow는 정점 구름 그림자(번호 0)다.
+float3 ForwardMaskedDirectionalDiffuse(MaterialInputs inputs, ShadingParameters shading, float cloudShadow) {
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    if (!ViewModeDirectLighting()) {
+        return lighting;
+    }
+
+    const float3 P = inputs.translatedWorldPosition;
+    const float3 N = inputs.pixelNormal;
+    const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
+    const ForwardProfileTransmission noTransmission = (ForwardProfileTransmission)0;
+    [loop] for (uint index = 0u; index < forwardLightCounts.x; ++index) {
+        const ForwardLight light = LoadForwardLight(index);
+        if (!ForwardVertexSkipsLight(light) || (light.channels & ForwardPrimitiveLightingChannels) == 0u) {
+            continue;
+        }
+
+        const float NoL = saturate(dot(N, light.direction));
+        const float shadow =
+            ForwardLightShadowTerms(light, P, N, viewDepth, NoL, ShadowNoSubsurfaceDensity, noTransmission, false,
+                                    false, ObjectShadowReceiverNone, EvaluateForwardStaticShadow(light, shading, viewDepth))
+                .x;
+        lighting += light.color * (NoL * shadow * (index == 0u ? cloudShadow : 1.0));
+    }
+
+    return lighting * (1.0 / Pi);
+}
 
 // 정점 forward 확산 직접광이다(Renderer 52.12절 TLV6b2 — UE GetForwardDirectLightingForVertexLighting,
 // ForwardLightingCommon.ush:379–434). 흰 확산(1/π — 확산 색은 PS가 곱한다)이고 반사는 없다. directional은 Lambert NoL ×
@@ -148,7 +214,7 @@ float3 ForwardVertexDirectLighting(float3 P, float3 N, float4 clip, float direct
     const ForwardProfileTransmission noTransmission = (ForwardProfileTransmission)0;
     [loop] for (uint index = 0u; index < directionalCount; ++index) {
         const ForwardLight light = LoadForwardLight(index);
-        if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
+        if ((light.channels & ForwardPrimitiveLightingChannels) == 0u || ForwardVertexSkipsLight(light)) {
             continue;
         }
 
@@ -221,9 +287,12 @@ float ForwardIndirectOcclusion(float4 svPosition) {
 // 층을 쓰지 않는다).
 // 확산(sky SH)·반사(IBL)를 따로 돌려준다(ThinTranslucent — 32.12절 RS9d2). ssr은 Forward+ screen-space 반사(34.2절
 // RS10d — 불투명 base pass만, 그 밖은 0)다.
-LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion, float4 ssr) {
+// indirectIrradiance는 구운 확산이 준 빛의 휘도다(30.6.8절 RS7e3 — 구운 조명을 받지 않는 표면은 0).
+LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectIrradiance,
+                                   float indirectOcclusion, float4 ssr) {
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
-    const ShadingParameters shading = ForwardShadingParameters(inputs, surface);
+    ShadingParameters shading = ForwardShadingParameters(inputs, surface);
+    shading.indirectIrradiance = indirectIrradiance;
     if (shading.shadingModel != ShadingModelUnlit && shading.supported) {
         const bool captureFace = reflectionCaptureParameters.x != 0u;
         const float roughness = captureFace ? 1.0 : saturate(surface.roughness);
@@ -237,6 +306,7 @@ LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surf
     return result;
 }
 
-float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion, float4 ssr) {
-    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectOcclusion, ssr));
+float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectIrradiance, float indirectOcclusion,
+                       float4 ssr) {
+    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectIrradiance, indirectOcclusion, ssr));
 }
