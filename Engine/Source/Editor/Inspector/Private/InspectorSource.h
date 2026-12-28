@@ -764,11 +764,11 @@ private:
         Member,
     };
 
-    // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
-    // 행의 짝 하나다. 다시 지은 표에 같은 키와 같은 값 형식이 있으면 남는다.
+    // 행의 짝 하나다. 다시 지은 표에 키, 값 형식, 배열 안의 자리가 같은 행이 있으면 남는다.
     struct RowCompanion {
         uint64 key = 0;
         ValueType type{};
+        uint64 place = 0;
         UniquePtr<InspectorRowCompanion> companion;
     };
 
@@ -776,11 +776,15 @@ private:
     void ClearTable() noexcept;
     // targets가 지금 대상과 같은 문서의 같은 객체들인지다.
     bool ShowsSameTargets(const InspectorTargets& targets) const noexcept;
+    // row를 담은 배열들의 원소 수와 맵·집합의 키를 섞은 값이다. 행의 키는 번호로 짓는다. 이 값이
+    // 다르면 같은 키가 다른 원소일 수 있다.
+    uint64 ElementPlace(const InspectorNode& row) const noexcept;
     void DropCompanions() noexcept;
     // 새 표에 자기 행이 없는 짝을 부순다.
     void DropLostCompanions() noexcept;
     void RefreshCompanions() noexcept;
 
+    // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
     struct LiveCell {
         uint64 key = 0;
         WeakPtr<ui::Element> element;

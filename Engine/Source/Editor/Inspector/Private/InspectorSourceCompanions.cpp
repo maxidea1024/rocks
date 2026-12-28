@@ -2,6 +2,7 @@
 #include "InspectorSource.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 
@@ -23,7 +24,10 @@ Result<void> InspectorSource::SetCompanion(uint64 key,
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    return companions_.TryPushBack({.key = key, .type = node->value, .companion = Move(companion)});
+    return companions_.TryPushBack({.key = key,
+                                    .type = node->value,
+                                    .place = ElementPlace(*node),
+                                    .companion = Move(companion)});
 }
 
 InspectorRowCompanion* InspectorSource::Companion(uint64 key) const noexcept {
@@ -51,6 +55,36 @@ bool InspectorSource::ShowsSameTargets(const InspectorTargets& targets) const no
     return true;
 }
 
+uint64 InspectorSource::ElementPlace(const InspectorNode& row) const noexcept {
+    uint64 place = 0;
+    const InspectorNode* node = &row;
+    while (node != nullptr) {
+        const InspectorNode* container = ContainerOf(*node);
+        const ValueKind kind =
+            container != nullptr ? container->field->value.kind : ValueKind::StaticArray;
+        if (kind == ValueKind::Set || kind == ValueKind::Map) {
+            const Span<const uint8> wire = table_.LastKey(*node).wire;
+            place =
+                HashCombine(place, HashStringBytes(StringView(
+                                       reinterpret_cast<const char*>(wire.Data()), wire.Size())));
+        } else if (kind != ValueKind::StaticArray) {
+            place = HashCombine(place, container->count);
+        }
+
+        for (usize index = 0;
+             node->pathCustom != InspectorNoCustom && index < table_.pathArrays.Size(); ++index) {
+            const InspectorPathArray& array = table_.pathArrays[index];
+            if (array.custom == node->pathCustom) {
+                place = HashCombine(place, array.counts);
+            }
+        }
+
+        node = node->parent != InspectorNoNode ? &table_.nodes[node->parent] : nullptr;
+    }
+
+    return place;
+}
+
 void InspectorSource::DropCompanions() noexcept {
     // 부수는 동안 이 목록을 다시 볼 수 있어 먼저 비운다.
     const Array<RowCompanion> dropped = Move(companions_);
@@ -66,7 +100,7 @@ void InspectorSource::DropLostCompanions() noexcept {
         const RowCompanion& entry = companions_[index - 1];
         const InspectorNode* node = table_.Find(entry.key);
         if (node != nullptr && node->value.kind == entry.type.kind &&
-            node->value.type == entry.type.type) {
+            node->value.type == entry.type.type && ElementPlace(*node) == entry.place) {
             continue;
         }
 

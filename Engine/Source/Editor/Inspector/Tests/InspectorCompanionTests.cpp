@@ -188,6 +188,38 @@ TEST(InspectorCompanion_EndsWithTheLostRow) {
     CHECK(holder.destroyed == 0 && holder.refreshed == 1);
 }
 
+// 배열의 원소 수가 바뀌면 같은 번호의 행이 다른 원소일 수 있다. 그 배열 안의 짝은 부순다.
+TEST(InspectorCompanion_EndsWhenTheArrayMoves) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorHolderComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    const auto edit = [&](StringView row, ContainerOp op) noexcept {
+        auto edited = source.Handle(source.FindKey(row)).EditContainer(op);
+        return edited && edited.Value().IsSuccess() &&
+               source.SetTargets(fixture.Targets(one)).IsOk();
+    };
+    REQUIRE(edit(HoldersRow, ContainerOp::Add) && edit(HoldersRow, ContainerOp::Add));
+
+    Counts element;
+    Counts holder;
+    const auto attach = [&](StringView row, Counts& counts) noexcept {
+        return source.Handle(source.FindKey(row)).SetCompanion(Make(fixture, counts)).IsOk();
+    };
+    REQUIRE(attach(FirstHolderRow, element) && attach(HolderRow, holder));
+    // 수가 그대로면 남는다.
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(element.destroyed == 0);
+    REQUIRE(edit(FirstHolderRow, ContainerOp::Insert));
+    CHECK(element.destroyed == 1);
+    REQUIRE(attach(FirstHolderRow, element));
+    REQUIRE(edit(FirstHolderRow, ContainerOp::Delete));
+    CHECK(element.destroyed == 2 && holder.destroyed == 0);
+}
+
 } // namespace inspector_companion_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA
