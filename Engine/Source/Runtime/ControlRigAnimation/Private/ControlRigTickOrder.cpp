@@ -95,6 +95,10 @@ Result<void> ControlRigTickOrder::CollectMovers(World& world, ObjectHandle scene
             return collected;
         }
 
+        if (auto noted = read_.TryPushBack(scene); !noted) {
+            return noted;
+        }
+
         // 스스로 움직이는 컴포넌트와, 자기 컴포넌트를 옮기는 Actor다.
         Result<void> added = before_.TryPushBack(scene);
         if (added) {
@@ -123,6 +127,7 @@ Result<void> ControlRigTickOrder::CollectWanted(World& world, ObjectHandle rig,
                                                 Span<const ObjectHandle> posed) noexcept {
     wanted_.Clear();
     before_.Clear();
+    read_.Clear();
     if (auto collected = CollectMovers(world, rig); !collected) {
         return collected;
     }
@@ -181,6 +186,14 @@ Result<void> ControlRigTickOrder::Update(World& world, ObjectHandle rig,
         return collected;
     }
 
+    if (auto* const drivers = world.GetSubsystem<ControlRigDriverSubsystem>()) {
+        if (auto set = drivers->SetRead(rig, read_.View()); !set) {
+            return set;
+        }
+    }
+
+    // 여기부터는 도중에 메모리가 모자라도 다음에 처음부터 다시 맞춘다.
+    isCurrent_ = false;
     // 걸 자리를 먼저 마련해야 건 간선을 잊지 않는다.
     if (auto reserved = edges_.TryReserve(edges_.Size() + wanted_.Size()); !reserved) {
         return reserved;
@@ -195,11 +208,22 @@ Result<void> ControlRigTickOrder::Update(World& world, ObjectHandle rig,
     }
 
     const ObjectHandle parent = control_rig_tick_order::ParentOf(world, rig);
-    WaitForParent(world, rig, control_rig_tick_order::Has(posed, parent) ? parent : ObjectHandle{});
+    const bool isParentPosed = control_rig_tick_order::Has(posed, parent);
+    if (auto waited = WaitForParent(world, rig, isParentPosed ? parent : ObjectHandle{}); !waited) {
+        return waited;
+    }
+
     for (const Edge& edge : wanted_) {
-        if (!Contains(edges_, edge) &&
-            world.AddTickPrerequisite({edge.after}, {edge.before}, edge.source)) {
+        if (Contains(edges_, edge)) {
+            continue;
+        }
+
+        // Tick하지 않는 것처럼 걸 수 없는 것은 기다릴 까닭도 없다. 순환은 World가 알린다.
+        auto added = world.AddTickPrerequisite({edge.after}, {edge.before}, edge.source);
+        if (added) {
             (void)edges_.TryPushBack(edge);
+        } else if (added.Error() == ErrorCode::OutOfMemory) {
+            return added;
         }
     }
 
@@ -214,20 +238,24 @@ void ControlRigTickOrder::Clear(World& world) noexcept {
     }
 
     edges_.Clear();
-    WaitForParent(world, rig_, {});
+    // 걸지 못했으면 부모를 기억해 두므로 다음 Update가 다시 한다.
+    (void)WaitForParent(world, rig_, {});
     isCurrent_ = false;
 }
 
-void ControlRigTickOrder::WaitForParent(World& world, ObjectHandle rig,
-                                        ObjectHandle posedParent) noexcept {
+Result<void> ControlRigTickOrder::WaitForParent(World& world, ObjectHandle rig,
+                                                ObjectHandle posedParent) noexcept {
     if (posedParent == ignoredParent_) {
-        return;
+        return Result<void>::Success();
     }
 
     // 그 사이에 떼었거나 다시 붙였으면 World가 이미 맞췄다.
     if (!ignoredParent_.IsNull() &&
         control_rig_tick_order::ParentOf(world, rig) == ignoredParent_) {
-        (void)world.AddTickPrerequisite({rig}, {ignoredParent_}, TickEdgeSource::Attachment);
+        auto added = world.AddTickPrerequisite({rig}, {ignoredParent_}, TickEdgeSource::Attachment);
+        if (!added && added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
     }
 
     if (!posedParent.IsNull()) {
@@ -236,6 +264,7 @@ void ControlRigTickOrder::WaitForParent(World& world, ObjectHandle rig,
 
     ignoredParent_ = posedParent;
     rig_ = rig;
+    return Result<void>::Success();
 }
 
 } // namespace rocks::detail

@@ -99,12 +99,14 @@ private:
 
     ControlRigLinkState Find(World& world, ObjectHandle self, const ControlRigInstance& rig,
                              const ControlRigLink& link, ControlRigLinkSlot& slot) noexcept;
-    // direction인 줄만 다시 본다.
+    // direction인 줄만 다시 본다. usesPose는 자세를 주고받는 줄을 볼지, 자리를 주고받는 줄을
+    // 볼지다.
     void RefreshMeshes(World& world, ObjectHandle self, const ControlRigInstance& rig,
                        Span<const ControlRigMeshLink> links,
                        ControlRigLinkDirection direction) noexcept;
     void RefreshLinks(World& world, ObjectHandle self, const ControlRigInstance& rig,
-                      Span<const ControlRigLink> links, ControlRigLinkDirection direction) noexcept;
+                      Span<const ControlRigLink> links, ControlRigLinkDirection direction,
+                      bool usesPose) noexcept;
     ControlRigLinkState FindMesh(World& world, ObjectHandle self, const ControlRigMeshLink& link,
                                  ControlRigMeshLinkSlot& slot) noexcept;
     static ControlRigLinkState FindInstance(World& world, int32 instance,
@@ -118,6 +120,8 @@ private:
                                         ControlRigLinkSlot& slot) noexcept;
     // 출력 가운데 component에 자세를 주는 것이 있는지다. 출력을 모두 찾은 뒤에 부른다.
     bool GivesPose(ObjectHandle component) const noexcept;
+    // component가 이 컴포넌트가 자세를 주는 메시의 본이나 소켓 아래에 있는지다.
+    bool IsUnderPosedBone(World& world, ObjectHandle component) const noexcept;
     // 출력으로 움직여도 되는지다.
     ControlRigLinkState CheckOutput(World& world, const ControlRigLink& link,
                                     const ControlRigLinkSlot& slot) const noexcept;

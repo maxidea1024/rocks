@@ -62,8 +62,8 @@ const char* ReasonOf(State state) noexcept {
         return "this component poses the mesh and would read its own result; use a Control Rig "
                "node in the animation graph of the mesh";
     case State::AttachedToBone:
-        return "the rig component is attached to a bone or socket of the mesh it poses; attach it "
-               "to the mesh itself";
+        return "the rig component or the output is attached to a bone or socket of a mesh this "
+               "component poses; attach it to the mesh itself, or link it in relative space";
     case State::NotMovable:
         return "the component is not movable";
     case State::Simulating:
@@ -178,12 +178,14 @@ ControlRigLinkState ControlRigLinkTable::CheckPose(World& world, ObjectHandle se
                                                    ControlRigLinkDirection direction,
                                                    uint64& generation) const noexcept {
     generation = 0;
+    ObjectHandle leader;
     const bool isOutput = direction == ControlRigLinkDirection::Output;
     ErrorCode error = ErrorCode::None;
     const auto found = world.With<SkeletalMeshComponent>(
         component, [&](const SkeletalMeshComponent& mesh) noexcept {
             const SkeletalMeshPoseView pose = mesh.PoseView();
             generation = pose.IsReady() ? pose.mesh->generation : 0;
+            leader = mesh.LeaderPoseComponent();
             if (isOutput) {
                 const auto allowed = mesh.CanTakePose(self);
                 error = allowed ? ErrorCode::None : allowed.Error();
@@ -203,8 +205,10 @@ ControlRigLinkState ControlRigLinkTable::CheckPose(World& world, ObjectHandle se
     }
 
     if (!isOutput) {
-        return GivesPose(component) ? ControlRigLinkState::ReadsOwnPose
-                                    : ControlRigLinkState::Linked;
+        // 다른 메시를 따르는 메시는 그 메시의 자세를 보인다.
+        return GivesPose(component) || (!leader.IsNull() && GivesPose(leader))
+                   ? ControlRigLinkState::ReadsOwnPose
+                   : ControlRigLinkState::Linked;
     }
 
     for (const Ancestor& ancestor : ancestors_) {
@@ -237,7 +241,9 @@ ControlRigLinkState ControlRigLinkTable::FindBone(World& world, const ControlRig
 
 bool ControlRigLinkTable::GivesPose(ObjectHandle component) const noexcept {
     for (const ControlRigMeshLinkSlot& mesh : meshes_) {
-        if (mesh.component == component && mesh.givesPose) {
+        // 이름이 같은 것이 없는 메시에는 주지 않는다. 짝지은 뒤에 알게 되므로 다음에 볼 때 풀린다.
+        if (mesh.component == component && mesh.givesPose &&
+            mesh.state != ControlRigLinkState::NothingInCommon) {
             return true;
         }
     }
@@ -264,6 +270,22 @@ ControlRigLinkState ControlRigLinkTable::FindMesh(World& world, ObjectHandle sel
     return state;
 }
 
+bool ControlRigLinkTable::IsUnderPosedBone(World& world, ObjectHandle component) const noexcept {
+    bool isUnder = false;
+    while (!component.IsNull() && !isUnder) {
+        ObjectHandle parent;
+        bool isBySocket = false;
+        (void)world.With<SceneComponent>(component, [&](const SceneComponent& value) noexcept {
+            parent = value.Parent();
+            isBySocket = !value.AttachSocketName().IsEmpty();
+        });
+        isUnder = isBySocket && GivesPose(parent);
+        component = parent;
+    }
+
+    return isUnder;
+}
+
 ControlRigLinkState
 ControlRigLinkTable::CheckOutput(World& world, const ControlRigLink& link,
                                  const ControlRigLinkSlot& slot) const noexcept {
@@ -277,6 +299,11 @@ ControlRigLinkTable::CheckOutput(World& world, const ControlRigLink& link,
         if (ancestor.component == slot.component) {
             return ControlRigLinkState::CarriesTheRig;
         }
+    }
+
+    // World의 자리는 소켓의 앞 프레임 자리로 셈하게 된다. 부모 기준의 자리는 소켓과 함께 움직인다.
+    if (link.space == ControlRigLinkSpace::World && IsUnderPosedBone(world, slot.component)) {
+        return ControlRigLinkState::AttachedToBone;
     }
 
     (void)world.With<SceneComponent>(slot.component, [&](const SceneComponent& value) noexcept {
@@ -411,7 +438,8 @@ Result<void> ControlRigLinkTable::Refresh(World& world, ObjectHandle self,
     // 자세를 주는 메시를 먼저 알아야 그 메시를 읽는 입력을 거른다.
     for (const auto direction : {ControlRigLinkDirection::Output, ControlRigLinkDirection::Input}) {
         RefreshMeshes(world, self, rig, meshLinks, direction);
-        RefreshLinks(world, self, rig, links, direction);
+        RefreshLinks(world, self, rig, links, direction, true);
+        RefreshLinks(world, self, rig, links, direction, false);
     }
 
     isEdited_ = false;
@@ -462,10 +490,10 @@ void ControlRigLinkTable::RefreshMeshes(World& world, ObjectHandle self,
 void ControlRigLinkTable::RefreshLinks(World& world, ObjectHandle self,
                                        const ControlRigInstance& rig,
                                        Span<const ControlRigLink> links,
-                                       ControlRigLinkDirection direction) noexcept {
+                                       ControlRigLinkDirection direction, bool usesPose) noexcept {
     for (usize index = 0; index < slots_.Size(); ++index) {
         const ControlRigLink& link = links[index];
-        if (link.direction != direction) {
+        if (link.direction != direction || control_rig_link_table::UsesPose(link) != usesPose) {
             continue;
         }
 

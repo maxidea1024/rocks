@@ -31,10 +31,10 @@ void ControlRigDriverSubsystem::RemoveRig(ObjectHandle rig) noexcept {
     }
 }
 
-bool ControlRigDriverSubsystem::HasSame(ObjectHandle rig,
-                                        Span<const ObjectHandle> components) const noexcept {
+bool ControlRigDriverSubsystem::HasSame(Span<const Entry> entries, ObjectHandle rig,
+                                        Span<const ObjectHandle> components) noexcept {
     usize count = 0;
-    for (const Entry& entry : entries_) {
+    for (const Entry& entry : entries) {
         if (entry.rig != rig) {
             continue;
         }
@@ -49,37 +49,91 @@ bool ControlRigDriverSubsystem::HasSame(ObjectHandle rig,
     return count == components.Size();
 }
 
+bool ControlRigDriverSubsystem::Erase(Array<Entry>& entries, ObjectHandle rig) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < entries.Size(); ++index) {
+        if (entries[index].rig != rig) {
+            entries[kept++] = entries[index];
+        }
+    }
+
+    const bool isErased = kept != entries.Size();
+    if (isErased) {
+        (void)entries.TryResize(kept);
+    }
+
+    return isErased;
+}
+
+Result<bool> ControlRigDriverSubsystem::Replace(Array<Entry>& entries, ObjectHandle rig,
+                                                Span<const ObjectHandle> components) noexcept {
+    if (HasSame(entries.View(), rig, components)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reserved = entries.TryReserve(entries.Size() + components.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    (void)Erase(entries, rig);
+    for (const ObjectHandle component : components) {
+        (void)entries.TryPushBack(Entry{component, rig});
+    }
+
+    return Result<bool>::Success(true);
+}
+
 Result<void> ControlRigDriverSubsystem::SetDriven(ObjectHandle rig,
                                                   Span<const ObjectHandle> components) noexcept {
-    if (HasSame(rig, components)) {
-        return Result<void>::Success();
+    const auto replaced = Replace(entries_, rig, components);
+    if (!replaced) {
+        return Result<void>::Failure(replaced.Error());
     }
 
-    if (auto reserved = entries_.TryReserve(entries_.Size() + components.Size()); !reserved) {
-        return reserved;
+    serial_ += replaced.Value() ? 1 : 0;
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigDriverSubsystem::SetRead(ObjectHandle rig,
+                                                Span<const ObjectHandle> components) noexcept {
+    const auto replaced = Replace(read_, rig, components);
+    return replaced ? Result<void>::Success() : Result<void>::Failure(replaced.Error());
+}
+
+Result<void> ControlRigDriverSubsystem::CollectReaders(ObjectHandle rig,
+                                                       Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    for (const Entry& driven : entries_) {
+        if (driven.rig != rig) {
+            continue;
+        }
+
+        for (const Entry& read : read_) {
+            if (read.component != driven.component || read.rig == rig) {
+                continue;
+            }
+
+            bool isAdded = false;
+            for (const ObjectHandle reader : out) {
+                isAdded = isAdded || reader == read.rig;
+            }
+
+            if (isAdded) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(read.rig); !added) {
+                return added;
+            }
+        }
     }
 
-    Remove(rig);
-    for (const ObjectHandle component : components) {
-        (void)entries_.TryPushBack(Entry{component, rig});
-    }
-
-    ++serial_;
     return Result<void>::Success();
 }
 
 void ControlRigDriverSubsystem::Remove(ObjectHandle rig) noexcept {
-    usize kept = 0;
-    for (usize index = 0; index < entries_.Size(); ++index) {
-        if (entries_[index].rig != rig) {
-            entries_[kept++] = entries_[index];
-        }
-    }
-
-    if (kept != entries_.Size()) {
-        (void)entries_.TryResize(kept);
-        ++serial_;
-    }
+    (void)Erase(read_, rig);
+    serial_ += Erase(entries_, rig) ? 1 : 0;
 }
 
 } // namespace rocks

@@ -280,6 +280,10 @@ TEST(ControlRigComponentAsset_ReportsWhatItCannotRead) {
         CHECK(scene.HeightOf(component) == AssetWorld::NoRig);
         CHECK(logs.Contains("failed to load"));
         CHECK(logs.Warnings() > before);
+        // 같은 것을 다시 주면 다시 읽어 본다.
+        const auto failed = logs.Warnings();
+        REQUIRE((scene.Assign(component, number) && scene.Settle()));
+        CHECK(logs.Warnings() > failed);
     }
 }
 

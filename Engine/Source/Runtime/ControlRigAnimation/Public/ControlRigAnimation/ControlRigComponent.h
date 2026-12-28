@@ -356,6 +356,7 @@ public:
 
 protected:
     Result<void> OnRegister() noexcept override;
+    void OnEnable() noexcept override;
     void OnStart() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
     void OnDisable() noexcept override;
@@ -396,9 +397,11 @@ private:
     // 잇기를 다시 찾고 Tick 순서를 맞춘다. 오류: OutOfMemory.
     Result<void> RefreshLinks() noexcept;
     void OnMeshLinksChanged() noexcept;
-    // 자세를 주던 메시를 놓는다. 다시 돌면 잡는다.
+    // 자세를 주던 메시를 놓는다. 다시 돌면 잡는다. 게임의 코드가 돌아 state_가 없어질 수 있다.
     void ReleasePoses() noexcept;
     Result<void> UpdateTickOrder() noexcept;
+    // 이 rig가 움직이는 것을 읽는 다른 rig들이 순서를 다시 정하게 한다.
+    void RefreshReaders() noexcept;
 
     // --- 한 프레임(ControlRigComponentUpdate.cpp) ---
 
@@ -515,6 +518,8 @@ private:
     // 게임이 준 값이다. rig를 놓아도 남는다. 처음 줄 때 만든다.
     ROCKS_NATIVE() UniquePtr<detail::ControlRigGameValues> values_;
     ROCKS_NATIVE() bool isActive_ = false;
+    // 컴포넌트와 Actor가 모두 켜져 있다. IsEnabled는 이 컴포넌트의 것만 본다.
+    ROCKS_NATIVE() bool isSwitchedOn_ = false;
     // 마지막으로 돈 뒤에 순간 이동했다.
     ROCKS_NATIVE() bool wasTeleported_ = false;
 };

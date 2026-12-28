@@ -29,6 +29,16 @@ bool IsSame(const Transform3d& left, const Transform3d& right) noexcept {
            left.scale == right.scale;
 }
 
+bool Has(Span<const ObjectHandle> components, ObjectHandle component) noexcept {
+    for (const ObjectHandle value : components) {
+        if (value == component) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 앞의 count줄 가운데 본이 같은 것이 있는지다.
 bool HasBone(Span<const ControlRigMeshRow> rows, usize count, uint32 bone) noexcept {
     for (usize index = 0; index < count; ++index) {
@@ -291,22 +301,60 @@ Result<void> ControlRigMeshRows::Refresh(World& world, ObjectHandle self,
         return finished;
     }
 
-    const Array<Mesh> before = Move(outputs_);
+    Array<ObjectHandle> claimed(claimed_.GetAllocator());
+    if (auto reserved = claimed.TryReserve(outputs.Size() + claimed_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const Mesh& mesh : outputs) {
+        (void)claimed.TryPushBack(mesh.component);
+    }
+
+    for (const ObjectHandle component : claimed_) {
+        if (!control_rig_mesh_rows::Has(claimed.View(), component) &&
+            IsWaiting(table, links, meshLinks, component)) {
+            (void)claimed.TryPushBack(component);
+        }
+    }
+
+    const Array<ObjectHandle> before = Move(claimed_);
     inputs_ = Move(inputs);
     outputs_ = Move(outputs);
+    claimed_ = Move(claimed);
     serial_ = table.Serial();
-    for (const Mesh& old : before) {
-        bool isKept = false;
-        for (const Mesh& mesh : outputs_) {
-            isKept = isKept || mesh.component == old.component;
-        }
-
-        if (!isKept) {
-            ReleaseMesh(world, self, old.component);
+    for (const ObjectHandle old : before) {
+        if (!control_rig_mesh_rows::Has(claimed_.View(), old)) {
+            ReleaseMesh(world, self, old);
         }
     }
 
     return Result<void>::Success();
+}
+
+bool ControlRigMeshRows::IsWaiting(const ControlRigLinkTable& table,
+                                   Span<const ControlRigLink> links,
+                                   Span<const ControlRigMeshLink> meshLinks,
+                                   ObjectHandle component) noexcept {
+    const Span<const ControlRigLinkSlot> slots = table.Slots();
+    for (usize index = 0; index < slots.Size(); ++index) {
+        if (slots[index].component == component && slots[index].usesPose &&
+            slots[index].found == ControlRigLinkState::WaitingForMesh &&
+            links[index].direction == ControlRigLinkDirection::Output &&
+            RigLinkWeight(links[index].weight) > 0.0f) {
+            return true;
+        }
+    }
+
+    const Span<const ControlRigMeshLinkSlot> meshes = table.Meshes();
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        if (meshes[index].component == component &&
+            meshes[index].found == ControlRigLinkState::WaitingForMesh &&
+            meshLinks[index].direction == ControlRigLinkDirection::Output) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void ControlRigMeshRows::ReleaseMesh(World& world, ObjectHandle self,
@@ -318,7 +366,10 @@ void ControlRigMeshRows::ReleaseMesh(World& world, ObjectHandle self,
 void ControlRigMeshRows::Release(World& world, ObjectHandle self) noexcept {
     for (Mesh& mesh : outputs_) {
         mesh.isCurrent = false;
-        ReleaseMesh(world, self, mesh.component);
+    }
+
+    for (const ObjectHandle component : claimed_) {
+        ReleaseMesh(world, self, component);
     }
 }
 
@@ -471,7 +522,8 @@ Result<void> ControlRigMeshRows::Write(World& world, ObjectHandle self, usize in
             const bool isInPlace =
                 !mesh.usesWorld || (control_rig_mesh_rows::IsSame(mesh.givenRig, rigToWorld) &&
                                     control_rig_mesh_rows::IsSame(mesh.givenMesh, meshToWorld));
-            if (mesh.isCurrent && isInPlace && component.PoseSource() == self) {
+            // 메시를 바꿨다가 되돌리면 자료는 같아도 준 자세는 버려졌다.
+            if (mesh.isCurrent && isInPlace && component.HoldsPoseOf(self)) {
                 return;
             }
 

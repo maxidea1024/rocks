@@ -66,8 +66,8 @@ struct ControlRigMeshRow {
 class ControlRigMeshRows {
 public:
     explicit ControlRigMeshRows(Allocator& allocator) noexcept
-        : inputs_(allocator), outputs_(allocator), places_(allocator), local_(allocator),
-          posed_(allocator) {
+        : inputs_(allocator), outputs_(allocator), claimed_(allocator), places_(allocator),
+          local_(allocator), posed_(allocator) {
     }
 
     // 표가 바뀌었으면 다시 짝짓는다. 더는 자세를 주지 않는 메시는 놓는다. 놓으면 메시가 재생을
@@ -114,6 +114,10 @@ public:
         for (Mesh& mesh : outputs_) {
             body(mesh.component);
         }
+
+        for (ObjectHandle& component : claimed_) {
+            body(component);
+        }
     }
 
 private:
@@ -154,10 +158,16 @@ private:
                                     Array<Mesh>& meshes) noexcept;
     // 자세를 주지 않을 메시를 빼고, 본을 번호 순으로 놓는다.
     static Result<void> FinishOutputs(Array<Mesh>& meshes) noexcept;
+    // 자세를 주던 component가 새 메시를 읽는 중인지다. 놓으면 읽은 뒤에 자기 재생을 시작한다.
+    static bool IsWaiting(const ControlRigLinkTable& table, Span<const ControlRigLink> links,
+                          Span<const ControlRigMeshLink> meshLinks,
+                          ObjectHandle component) noexcept;
     static void ReleaseMesh(World& world, ObjectHandle self, ObjectHandle component) noexcept;
 
     Array<Mesh> inputs_;
     Array<Mesh> outputs_;
+    // 자세를 주는 메시다. outputs_의 것과, 새 메시를 읽는 동안 놓지 않는 것이다.
+    Array<ObjectHandle> claimed_;
     uint64 serial_ = 0;
     // 아래는 작업 버퍼다.
     Array<Transform3d> places_;

@@ -67,7 +67,9 @@ bool ControlRigComponent::IsRigLoadPending() const noexcept {
 
 void ControlRigComponent::ReloadRig() noexcept {
     const bool isPart = rig_.objectPath.ByteCount() != 0;
-    if (!isActive_ || (held_ == rig_.asset && !isPart)) {
+    // 읽지 못한 에셋은 같은 것을 다시 주어도 다시 읽는다.
+    const bool isHeld = held_ == rig_.asset && !isPart && (data_ || IsRigLoadPending());
+    if (!isActive_ || isHeld) {
         return;
     }
 

@@ -17,7 +17,7 @@ namespace rocks::detail {
 class ControlRigTickOrder {
 public:
     explicit ControlRigTickOrder(Allocator& allocator) noexcept
-        : edges_(allocator), wanted_(allocator), before_(allocator) {
+        : edges_(allocator), wanted_(allocator), before_(allocator), read_(allocator) {
     }
 
     // rig의 간선을 inputs와 outputs에 맞춘다. posed는 outputs 가운데 rig가 자세를 주는 메시다.
@@ -53,7 +53,8 @@ private:
                                Span<const ObjectHandle> outputs,
                                Span<const ObjectHandle> posed) noexcept;
     // 부모의 Tick을 기다리지 않게 하거나(parent가 있을 때) 다시 기다리게 한다.
-    void WaitForParent(World& world, ObjectHandle rig, ObjectHandle posedParent) noexcept;
+    // 오류: OutOfMemory. 그때는 앞의 부모를 잊지 않는다.
+    Result<void> WaitForParent(World& world, ObjectHandle rig, ObjectHandle posedParent) noexcept;
 
     Array<Edge> edges_;
     // 부착의 간선을 떼어 둔 부모와 그 자식인 rig다.
@@ -64,6 +65,8 @@ private:
     // 아래는 작업 버퍼다.
     Array<Edge> wanted_;
     Array<ObjectHandle> before_;
+    // 움직이는 것을 찾으며 지난 컴포넌트다.
+    Array<ObjectHandle> read_;
 };
 
 } // namespace rocks::detail

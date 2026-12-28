@@ -343,6 +343,10 @@ TEST(ControlRigComponentEvents_StoppingInsideStopsTheFrame) {
         },
         [](EventScene& self, ControlRigComponent&) noexcept {
             CHECK(self.world->DestroyActor(self.actor));
+        },
+        [](EventScene& self, ControlRigComponent&) noexcept {
+            CHECK(self.world->With<Actor>(
+                self.actor, [](Actor& value) noexcept { CHECK(value.SetEnabled(false)); }));
         }};
     const StringView notes[] = {"b", "bCc", "bCcs", "bCcsFf"};
     for (uint32 index = 0; index < EventScene::Count; ++index) {
@@ -433,7 +437,7 @@ TEST(ControlRigComponentOrder_ReadsAfterTheMovement) {
 TEST(ControlRigComponentOrder_ChainsTwoRigs) {
     for (const bool readerFirst : {false, true}) {
         ComponentScene scene;
-        scene.Control("hook", NoElement, RigControlType::Transform);
+        scene.Control("hook", NoElement, RigControlType::Transform, At(0.0, 0.0, 7.0));
         REQUIRE(scene.Start());
         const ObjectHandle other = scene.AddRig(scene.actor, "Other");
         const ObjectHandle writer = readerFirst ? other : scene.component;
@@ -447,7 +451,9 @@ TEST(ControlRigComponentOrder_ChainsTwoRigs) {
             CHECK(rig.AddLink(scene.Input("Part", RigElementKind::Control, "hook")));
             CHECK(rig.AddLink(scene.Output("End", RigElementKind::Control, "hook")));
         });
-        scene.Step(2);
+        // 첫 프레임부터 앞의 rig가 쓴 것을 읽는다.
+        scene.Step();
+        CHECK(scene.Place(end).translation == Vec3d(0.0, 0.0, 7.0));
         for (int frame = 1; frame <= 3; ++frame) {
             const Vec3d target(0.0, 0.0, 10.0 * frame);
             scene.WithRig(writer, [&](ControlRigComponent& rig) noexcept {

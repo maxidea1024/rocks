@@ -39,8 +39,8 @@ struct ControlRigComponentState {
     explicit ControlRigComponentState(Allocator& allocator) noexcept
         : rig(allocator), links(allocator), meshes(allocator), reference(allocator),
           order(allocator), inputs(allocator), outputs(allocator), inputComponents(allocator),
-          outputComponents(allocator), posedMeshes(allocator), curves(allocator),
-          recorder(allocator) {
+          outputComponents(allocator), posedMeshes(allocator), readers(allocator),
+          curves(allocator), recorder(allocator) {
     }
 
     ControlRigInstance rig;
@@ -87,6 +87,7 @@ struct ControlRigComponentState {
     Array<ObjectHandle> inputComponents;
     Array<ObjectHandle> outputComponents;
     Array<ObjectHandle> posedMeshes;
+    Array<ObjectHandle> readers;
     Array<ControlRigCurveInput> curves;
 
     ControlRigDebugRecorder recorder;

@@ -196,10 +196,11 @@ TEST(ControlRigInstance_ConstructionRetriesWhenNodesRunOutOfMemory) {
     const RigExecuteResult failed = scene.Run(RigEvent::Construction);
     CHECK(!failed.isComplete && failed.isOutOfMemory && failed.failureCount == 1);
     CHECK(!scene.Run().isComplete && scene.calls == 3);
-    CHECK(!scene.rig.IsConstructionStopped() && scene.rig.ConstructionSerial() == serial);
+    // 반만 만든 계층의 요소는 쓰지 못한다.
+    CHECK(!scene.rig.IsConstructionStopped() && scene.rig.ConstructionSerial() == 0);
     scene.mode = 0;
     CHECK(scene.Run().isComplete && scene.calls == 4);
-    CHECK(scene.Float("moved") == 5.0 && scene.rig.ConstructionSerial() != serial);
+    CHECK(scene.Float("moved") == 5.0 && scene.rig.ConstructionSerial() > serial);
 }
 
 // 만들기를 기다리는 동안 준 값은 만들기가 더하는 컨트롤에도 들어간다.
@@ -258,12 +259,12 @@ TEST(ControlRigInstance_StoppedConstructionWaitsForARequest) {
     scene.On(RigEvent::Forward, Moving);
     scene.Start();
     CHECK(scene.Run().isComplete && scene.SetFloat("moved", 5.0));
-    const uint64 serial = scene.rig.ConstructionSerial();
+    REQUIRE(scene.rig.ConstructionSerial() != 0);
     scene.mode = 1;
     scene.calls = 0;
     CHECK(!scene.Run(RigEvent::Construction).isComplete);
     CHECK(!scene.Run().isComplete && !scene.Run().isComplete && scene.calls == 1);
-    CHECK(scene.rig.ConstructionSerial() == serial);
+    CHECK(scene.rig.ConstructionSerial() == 0);
     scene.rig.LogNewFailures();
     scene.rig.LogNewFailures();
     CHECK(logs.Count(0) == 1);

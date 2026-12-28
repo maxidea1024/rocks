@@ -74,13 +74,13 @@ uint32 AttachmentDepth(World& world, ObjectHandle scene) noexcept {
 
 bool ControlRigComponent::CanRun() const noexcept {
     return state_ && state_->rig.IsBound() && !state_->needsBind && data_ &&
-           IsControlRigEnabled() && IsEnabled() && GetState() == ComponentState::Playing &&
+           IsControlRigEnabled() && isSwitchedOn_ && GetState() == ComponentState::Playing &&
            !HasZeroRigScale(WorldScale3D());
 }
 
 bool ControlRigComponent::CanContinue() const noexcept {
     return !state_->isStopped && !state_->needsLinks && HasWorld() && IsRegistered() &&
-           IsEnabled() && GetState() == ComponentState::Playing;
+           isSwitchedOn_ && GetState() == ComponentState::Playing;
 }
 
 void ControlRigComponent::OnTick(const TickContext& context) noexcept {
@@ -123,9 +123,11 @@ Result<RigExecuteResult> ControlRigComponent::Execute(Name event, double seconds
     auto ran = Ran::Failure(ErrorCode::NotFound);
     if (state_->rig.HasEvent(RigEvent::Named, event)) {
         state_->needsSolve = true;
-        ran = !isIdle || Construct(seconds)
-                  ? Ran::Success(state_->rig.Execute(event, MakeInput(seconds)))
-                  : Ran::Failure(ErrorCode::NotReady);
+        // 프레임과 같은 차례다. 잇기를 새로 바꿨으면 여기서 먼저 맞춘다.
+        const bool isReady =
+            !isIdle || (CheckMemory(RefreshLinks()) && CanContinue() && Construct(seconds));
+        ran = isReady ? Ran::Success(state_->rig.Execute(event, MakeInput(seconds)))
+                      : Ran::Failure(ErrorCode::NotReady);
     }
 
     if (isIdle) {
@@ -171,7 +173,7 @@ bool ControlRigComponent::BeginRun() noexcept {
         if (state_) {
             state_->isInterrupted = true;
             // 메모리가 모자라거나 크기가 0인 동안에는 마지막 자세가 남는다.
-            if (!IsControlRigEnabled() || !IsEnabled()) {
+            if (!IsControlRigEnabled() || !isSwitchedOn_) {
                 ReleasePoses();
             }
         }
@@ -656,9 +658,18 @@ bool ControlRigComponent::WriteComponent(uint32 index, TeleportMode teleport) no
             target = detail::BlendRigTransforms(base, relative.Value().ToTransform3d(), weight);
         }
 
-        isUsable = control_rig_component_update::IsSamePlace(current.ToTransform3d(), target) ||
-                   scene.SetRelativeTransform(target.ToTransform(), teleport).IsOk();
-        slot.base.Remember(control_rig_component_update::ValueOf(scene.RelativeTransform()));
+        const Transform wanted = target.ToTransform();
+        if (control_rig_component_update::IsSamePlace(current.ToTransform3d(), target)) {
+            slot.base.Remember(control_rig_component_update::ValueOf(current));
+            return;
+        }
+
+        isUsable = scene.SetRelativeTransform(wanted, teleport).IsOk();
+        // 옮긴 알림에서 게임의 코드가 다시 옮겼으면 그것은 남이 옮긴 것이다. 다음에 새 바탕이 된다.
+        const Transform now = scene.RelativeTransform();
+        const bool isKept = !isUsable || control_rig_component_update::IsSamePlace(
+                                             now.ToTransform3d(), wanted.ToTransform3d());
+        slot.base.Remember(control_rig_component_update::ValueOf(isKept ? now : wanted));
     });
     return isUsable;
 }

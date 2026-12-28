@@ -18,7 +18,7 @@ namespace rocks {
 class ROCKS_CONTROLRIGANIMATION_API ControlRigDriverSubsystem final : public WorldSubsystem {
 public:
     explicit ControlRigDriverSubsystem(Allocator& allocator) noexcept
-        : rigs_(allocator), entries_(allocator) {
+        : rigs_(allocator), entries_(allocator), read_(allocator) {
     }
 
     // World Subsystem 목록에 넣을 생성 정보다(이름 "ControlRigDrivers").
@@ -35,9 +35,15 @@ public:
     // rig가 움직이는 것을 components로 바꾼다. 겹친 것이 있어도 된다. 오류: OutOfMemory. 그때는
     // 앞의 것이 남는다.
     Result<void> SetDriven(ObjectHandle rig, Span<const ObjectHandle> components) noexcept;
+    // rig의 순서가 달린 것(읽는 컴포넌트와 그 부착 조상)을 바꾼다. 오류: OutOfMemory. 그때는 앞의
+    // 것이 남는다.
+    Result<void> SetRead(ObjectHandle rig, Span<const ObjectHandle> components) noexcept;
+    // rig가 움직이는 것을 읽는 다른 rig를 out에 하나씩 적는다. 오류: OutOfMemory.
+    Result<void> CollectReaders(ObjectHandle rig, Array<ObjectHandle>& out) const noexcept;
+    // rig의 두 목록을 모두 지운다.
     void Remove(ObjectHandle rig) noexcept;
 
-    // 바뀔 때마다 오른다.
+    // 움직이는 것이 바뀔 때마다 오른다.
     uint64 Serial() const noexcept {
         return serial_;
     }
@@ -60,11 +66,18 @@ private:
         friend bool operator==(const Entry&, const Entry&) noexcept = default;
     };
 
+    // entries에서 rig의 것을 components로 바꾸고, 달라졌는지 돌려준다. 오류: OutOfMemory.
+    static Result<bool> Replace(Array<Entry>& entries, ObjectHandle rig,
+                                Span<const ObjectHandle> components) noexcept;
     // rig의 것이 components와 같은 차례로 같은지다.
-    bool HasSame(ObjectHandle rig, Span<const ObjectHandle> components) const noexcept;
+    static bool HasSame(Span<const Entry> entries, ObjectHandle rig,
+                        Span<const ObjectHandle> components) noexcept;
+    // 지운 것이 있으면 참이다.
+    static bool Erase(Array<Entry>& entries, ObjectHandle rig) noexcept;
 
     Array<ObjectHandle> rigs_;
     Array<Entry> entries_;
+    Array<Entry> read_;
     uint64 serial_ = 0;
 };
 

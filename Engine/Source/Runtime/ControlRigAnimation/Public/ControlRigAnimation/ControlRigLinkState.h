@@ -40,7 +40,8 @@ enum class ControlRigLinkState : uint8 {
     FollowsAnotherMesh,
     // 이 컴포넌트가 자세를 주는 메시의 본이나 커브를 읽으려 한다.
     ReadsOwnPose,
-    // 이 컴포넌트가, 자세를 주려는 메시의 본이나 소켓에 붙어 있다.
+    // 이 컴포넌트가, 자세를 주려는 메시의 본이나 소켓에 붙어 있다. World 공간의 출력이 그런 메시의
+    // 본이나 소켓 아래에 붙어 있다.
     AttachedToBone,
     // 물리가 움직인다.
     Simulating,

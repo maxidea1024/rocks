@@ -244,7 +244,13 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     body.runner.ClearFailures();
     body.runner.ResetState();
     body.loggedFailures = 0;
-    if (!body.kept.Collect(body.hierarchy) || !body.hierarchy.CopyFrom(rig_->hierarchy)) {
+    if (!body.kept.Collect(body.hierarchy)) {
+        return false;
+    }
+
+    // 여기부터 끝까지 만들 때까지는 계층이 온전하지 않다. 앞의 요소의 번호를 쓰지 못하게 한다.
+    body.serial = 0;
+    if (!body.hierarchy.CopyFrom(rig_->hierarchy)) {
         return false;
     }
 
@@ -392,6 +398,7 @@ Result<void> ControlRigInstance::CopyFrom(const ControlRigInstance& source) noex
     Body& body = *body_;
     const Body& from = *source.body_;
     body.state = Body::State::Broken;
+    body.serial = 0;
     if (auto copied = body.hierarchy.CopyFrom(from.hierarchy); !copied) {
         return copied;
     }

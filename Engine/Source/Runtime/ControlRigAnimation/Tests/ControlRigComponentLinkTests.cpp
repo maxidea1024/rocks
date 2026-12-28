@@ -361,6 +361,33 @@ TEST(ControlRigComponent_RefusesTargetsItWouldFight) {
     CHECK(NearTransform(scene.Place(part), At(0.0, 0.0, 10.0)));
 }
 
+// 출력을 옮긴 알림에서 게임이 다시 옮기면 그 자리가 새 바탕이다.
+TEST(ControlRigComponent_AHandlerThatMovesTheOutputSetsTheBase) {
+    ComponentScene scene;
+    scene.Bone("arm", NoElement, At(0.0, 0.0, 10.0));
+    REQUIRE(scene.Start());
+    const ObjectHandle part = scene.AddPart(scene.actor, "Part");
+    ControlRigLink link = scene.Output("Part", RigElementKind::Bone, "arm");
+    link.weight = 0.5f;
+    (void)scene.Link(link);
+    int moved = 0;
+    scene.WithScene(part, [&](SceneComponent& value) noexcept {
+        CHECK(value.transformUpdated.TryAddLambda([&](auto&&...) noexcept {
+            if (++moved == 1) {
+                scene.WithScene(part, [](SceneComponent& self) noexcept {
+                    CHECK(self.SetRelativeTransform(At(0.0, 0.0, 100.0).ToTransform()));
+                });
+            }
+        }));
+    });
+    scene.Step();
+    CHECK(NearTransform(scene.Place(part), At(0.0, 0.0, 100.0)));
+    scene.Step();
+    CHECK(NearTransform(scene.Place(part), At(0.0, 0.0, 55.0)));
+    scene.Step(5);
+    CHECK(NearTransform(scene.Place(part), At(0.0, 0.0, 55.0)));
+}
+
 // 입력으로 루트를 읽는 것은 된다.
 TEST(ControlRigComponent_ReadsWhatItIsAttachedTo) {
     ComponentScene scene;

@@ -34,9 +34,9 @@ struct ReadingScene : MeshScene {
     }
 
     // 메시의 자세를 정하고 두 프레임을 돌린다. 첫 프레임에 메시가 새 자세가 된다.
-    void Show(const Transform3d& arm, float smile = 0.0f) noexcept {
-        const Transform3d local[] = {At(1.0, 0.0, 0.0), At(0.0, 0.0, 40.0), arm,
-                                     At(10.0, 0.0, 0.0)};
+    void Show(const Transform3d& arm, float smile = 0.0f,
+              const Transform3d& hand = At(10.0, 0.0, 0.0)) noexcept {
+        const Transform3d local[] = {At(1.0, 0.0, 0.0), At(0.0, 0.0, 40.0), arm, hand};
         Pose(body, poser, Span<const Transform3d>(local), smile);
         Step(2);
     }
@@ -91,7 +91,8 @@ TEST(ControlRigMeshInput_BonesTheLodDropsFollow) {
     REQUIRE(scene.UseMesh(scene.body, OtherMesh, scene.kit.Make(MeshScene::Bones(), 3)));
     (void)scene.LinkMesh(scene.MeshInput("Body"));
     const Transform3d arm = Turned(0.0, 50.0, 0.0, 25.0);
-    scene.Show(arm);
+    // 계산하지 않는 hand에 준 값은 쓰이지 않는다.
+    scene.Show(arm, 0.0f, At(77.0, 5.0, 0.0));
     const Transform3d place = PlaceRigTransform(arm, At(1.0, 0.0, 40.0));
     CHECK(IsNear(scene.Element(RigElementKind::Bone, "arm"), place));
     CHECK(IsNear(scene.Element(RigElementKind::Bone, "hand"),

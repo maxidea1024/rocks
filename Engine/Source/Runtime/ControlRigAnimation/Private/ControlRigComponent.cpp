@@ -58,6 +58,11 @@ Result<void> ControlRigComponent::OnRegister() noexcept {
     return Result<void>::Success();
 }
 
+void ControlRigComponent::OnEnable() noexcept {
+    SceneComponent::OnEnable();
+    isSwitchedOn_ = true;
+}
+
 void ControlRigComponent::OnStart() noexcept {
     SceneComponent::OnStart();
     // 첫 프레임부터 입력 뒤에 돌게 한다. 실패하면 첫 프레임에 다시 한다.
@@ -67,6 +72,7 @@ void ControlRigComponent::OnStart() noexcept {
 }
 
 void ControlRigComponent::OnDisable() noexcept {
+    isSwitchedOn_ = false;
     if (state_) {
         state_->isInterrupted = true;
         ReleasePoses();
@@ -304,8 +310,23 @@ ControlRigLinkState ControlRigComponent::MeshLinkState(uint32 index) const noexc
 }
 
 void ControlRigComponent::ReleasePoses() noexcept {
-    if (state_ && HasWorld()) {
-        state_->meshes.Release(GetWorld(), Handle());
+    if (!state_ || !HasWorld()) {
+        return;
+    }
+
+    // 메시를 놓으면 게임의 코드가 돌아 이 컴포넌트를 다시 부를 수 있다. 놓는 동안에는 도는 중으로
+    // 보고, 그 사이에 rig를 놓았으면 여기서 지운다.
+    const bool isIdle = !IsRunning();
+    if (isIdle) {
+        state_->phase = ControlRigRunPhase::Working;
+    }
+
+    state_->meshes.Release(GetWorld(), Handle());
+    if (isIdle) {
+        state_->phase = ControlRigRunPhase::Idle;
+        if (!data_) {
+            state_.Reset();
+        }
     }
 }
 
@@ -384,13 +405,43 @@ Result<void> ControlRigComponent::UpdateTickOrder() noexcept {
     }
 
     World& world = GetWorld();
+    bool isDrivenChanged = false;
     if (auto* const drivers = world.GetSubsystem<ControlRigDriverSubsystem>()) {
+        const uint64 serial = drivers->Serial();
         if (auto set = drivers->SetDriven(Handle(), outputs.View()); !set) {
             return set;
         }
+
+        isDrivenChanged = serial != drivers->Serial();
     }
 
-    return state_->order.Update(world, Handle(), inputs.View(), outputs.View(), posed.View());
+    auto updated =
+        state_->order.Update(world, Handle(), inputs.View(), outputs.View(), posed.View());
+    if (isDrivenChanged) {
+        RefreshReaders();
+    }
+
+    return updated;
+}
+
+void ControlRigComponent::RefreshReaders() noexcept {
+    World& world = GetWorld();
+    const auto* const drivers = world.GetSubsystem<ControlRigDriverSubsystem>();
+    Array<ObjectHandle>& readers = state_->readers;
+    // 모으지 못하면 읽는 rig가 다음에 돌 때 스스로 맞춘다. 한 프레임 늦을 뿐이다.
+    if (drivers == nullptr || !drivers->CollectReaders(Handle(), readers)) {
+        return;
+    }
+
+    for (const ObjectHandle reader : readers) {
+        (void)world.With<ControlRigComponent>(reader, [](ControlRigComponent& rig) noexcept {
+            // 자기가 움직이는 것은 그대로라 여기로 다시 오지 않는다.
+            if (rig.Instance() != nullptr && !rig.IsRunning() && !rig.state_->needsLinks &&
+                !rig.state_->needsMeshLinks) {
+                (void)rig.UpdateTickOrder();
+            }
+        });
+    }
 }
 
 // --- 값 ---

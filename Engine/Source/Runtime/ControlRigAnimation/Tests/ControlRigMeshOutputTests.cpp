@@ -302,6 +302,10 @@ TEST(ControlRigMeshOutput_SurvivesAllocationFailures) {
         scene.Step(2);
         CHECK(scene.MeshState(0) == ControlRigLinkState::Linked);
         CHECK(scene.IsPosed());
+        // 순서의 간선을 잃었으면 바뀐 자세가 한 프레임 늦다.
+        scene.arm = At(static_cast<double>(attempt), 3.0, 70.0);
+        scene.Step();
+        CHECK(scene.IsPosed());
     }
 }
 

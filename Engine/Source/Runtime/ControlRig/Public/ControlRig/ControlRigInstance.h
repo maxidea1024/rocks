@@ -90,8 +90,9 @@ public:
     // 만들기가 명령의 한도에 걸려 멈춘 채인지다.
     bool IsConstructionStopped() const noexcept;
 
-    // 만들 때마다 다른 수다. 만든 적이 없으면 0이다. 요소의 번호를 기억한 쪽이 다시 찾을 때를
-    // 안다.
+    // 만들 때마다 다른 수다. 요소의 번호를 기억한 쪽이 다시 찾을 때를 안다. 만든 적이 없거나 마지막
+    // 만들기가 도중에 실패했으면 0이다. 그때는 계층이 온전하지 않으므로 요소를 쓰지 않는다.
+    // 만들기를 요청만 했으면 앞의 수다.
     uint64 ConstructionSerial() const noexcept;
 
     // name은 Named에만 쓴다.

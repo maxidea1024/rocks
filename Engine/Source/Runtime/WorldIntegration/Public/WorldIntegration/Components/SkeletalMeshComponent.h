@@ -1471,6 +1471,9 @@ public:
 
     // pose를 주는 컴포넌트다. 없으면 null이다.
     ObjectHandle PoseSource() const noexcept;
+    // source가 GivePose로 준 pose를 지금 갖고 있는지다. 메시가 바뀌면 준 pose를 버리므로, 같은 것을
+    // 다시 주지 않으려는 쪽은 PoseSource가 아니라 이것으로 견준다.
+    bool HoldsPoseOf(ObjectHandle source) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // --- 편집 미리 보기의 본 옮기기(38.16절 — UE UAnimPreviewInstance) ---

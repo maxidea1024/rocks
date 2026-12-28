@@ -166,6 +166,10 @@ ObjectHandle SkeletalMeshComponent::PoseSource() const noexcept {
     return givenPose_ ? givenPose_->Source() : ObjectHandle{};
 }
 
+bool SkeletalMeshComponent::HoldsPoseOf(ObjectHandle source) const noexcept {
+    return HasGivenPose() && givenPose_->Source() == source;
+}
+
 bool SkeletalMeshComponent::HasGivenPose() const noexcept {
     return givenPose_ && givenPose_->HasPose();
 }

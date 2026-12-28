@@ -171,5 +171,47 @@ TEST(ControlRigMeshLinkState_RigOnABoneOfItsMesh) {
     CHECK((scene.MeshState(0) == State::Linked && scene.State(0) == State::Linked));
 }
 
+// 다른 메시를 따르는 메시는 그 메시의 자세를 보인다. 그것도 제 결과다.
+TEST(ControlRigMeshLinkState_DoesNotReadItsOwnPoseThroughAFollower) {
+    StateScene scene;
+    REQUIRE(scene.Start());
+    const ObjectHandle follower = scene.AddMesh(scene.actor, "Follower", scene.body);
+    scene.WithMesh(follower, [&](SkeletalMeshComponent& mesh) noexcept {
+        CHECK(mesh.SetLeaderPoseComponent(scene.body));
+    });
+    (void)scene.LinkMesh(scene.MeshInput("Follower"));
+    (void)scene.LinkMesh(scene.MeshOutput("Body"));
+    scene.Step(3);
+    CHECK((scene.MeshState(0) == State::ReadsOwnPose && scene.MeshState(1) == State::Linked));
+    CHECK(IsNear(scene.MeshBone(scene.body, "arm"), At(1.0, 2.0, 3.0)));
+}
+
+// 자세를 주는 메시의 소켓에 붙은 출력은 부모 기준으로만 쓴다.
+TEST(ControlRigMeshLinkState_OutputOnABoneOfAPosedMesh) {
+    StateScene scene;
+    REQUIRE(scene.Start());
+    const ObjectHandle part = scene.AddPart(scene.actor, "Part");
+    scene.WithScene(part, [&](SceneComponent& value) noexcept {
+        CHECK(value.AttachTo(scene.body, AttachmentRules::KeepRelativeTransform(),
+                             StringView("grip")));
+    });
+    ControlRigLink link = scene.Output("Part", RigElementKind::Bone, "arm");
+    link.space = ControlRigLinkSpace::World;
+    (void)scene.Link(link);
+    // 자세를 주는 줄이 뒤에 있어도 먼저 본다.
+    (void)scene.Link(scene.BoneOutput("Body", "arm"));
+    scene.Step();
+    CHECK((scene.State(0) == State::AttachedToBone && scene.State(1) == State::Linked));
+    CHECK(scene.log.Count("attached to a bone or socket") == 1);
+    link.space = ControlRigLinkSpace::Component;
+    scene.With([&](ControlRigComponent& rig) noexcept {
+        const ControlRigLink links[] = {link, scene.BoneOutput("Body", "arm")};
+        CHECK(rig.SetLinks(Span<const ControlRigLink>(links)));
+    });
+    scene.Step(2);
+    CHECK((scene.State(0) == State::Linked && scene.State(1) == State::Linked));
+    CHECK(IsNear(scene.Relative(part), At(1.0, 2.0, 3.0)));
+}
+
 } // namespace control_rig_mesh_link_state_tests_file
 } // namespace rocks::test
