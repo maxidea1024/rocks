@@ -38,7 +38,7 @@ constexpr TextLiteral HeaderGroupText =
         {.note = "Name of the timeline row with the sections. {Group} is a slot group."});
 constexpr TextLiteral HeaderToolTip =
     Loc("AnimationCompositionEditor.Track.HeaderToolTip",
-        "This composition uses the group '{Group}'. The group is set by the first slot.");
+        "This composition uses the group ''{Group}''. The group is set by the first slot.");
 constexpr TextLiteral SlotText = Invariant("{Group}.{Slot}");
 constexpr TextLiteral SlotMenuText =
     Loc("AnimationCompositionEditor.Track.SlotMenu", "Slot",

@@ -91,7 +91,7 @@ constexpr TextLiteral QuestionTitle =
     Loc("AnimationCompositionEditor.Question.Title", "Animation Composition Editor");
 constexpr TextLiteral DeleteSyncText =
     Loc("AnimationCompositionEditor.Question.DeleteSyncSlot",
-        "The composition takes its sync markers from the slot '{Slot}'. If you delete the slot, "
+        "The composition takes its sync markers from the slot ''{Slot}''. If you delete the slot, "
         "the sync markers come from the first track.\n\nDo you want to delete the slot?");
 
 } // namespace animation_composition_slot_commands
