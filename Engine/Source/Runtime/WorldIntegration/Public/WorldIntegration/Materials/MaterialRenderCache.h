@@ -257,12 +257,15 @@ private:
     bool IsRefreshPending(AssetId material, const Entry& entry) const noexcept;
     // 텍스처의 새 판을 기다리며 비워 둔 칸이 지금 판에 있는지다.
     static bool HasBlankTexture(const Entry& entry) noexcept;
-    // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
-    // 텍스처의 새 판까지 기다린다).
-    bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
+    // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. version이 새 판이면 shown은 지금
+    // 판이고 텍스처의 새 판까지 기다린다. 아니면 shown은 null이다.
+    bool TexturesSettled(AssetId material, Version& version, const Version* shown) noexcept;
     // changedTextures를 쓰는 칸과 profile 텍스처의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
-    bool RefillTextures(AssetId material, Version& version,
+    // shown은 위와 같다.
+    bool RefillTextures(AssetId material, Version& version, const Version* shown,
                         Span<const AssetId> changedTextures) noexcept;
+    // shown이 texture의 정수 형식을 이미 알렸는지다. 새 판은 같은 것을 또 알리지 않는다.
+    static bool HasReportedInteger(const Version* shown, AssetId texture) noexcept;
     // storage의 profile 텍스처(toon 패턴, specular profile 텍스처)마다
     // visit(AssetId&, render::RenderProfileTexture&)를 부른다(null 에셋은 건너뛴다).
     template <class Visitor>
