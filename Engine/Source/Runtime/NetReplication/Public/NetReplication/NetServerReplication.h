@@ -750,6 +750,13 @@ private:
 
     static constexpr usize PhaseCount = 4;
 
+    // 한 패킷에서 단계 하나가 끝난 모습이다.
+    enum class PhaseEnd : uint8 {
+        Done,
+        RpcsLeft, // 레코드는 모두 실었고 RPC가 남았다
+        Full,
+    };
+
     // 한 단계에서 보낼 것이 있는 객체다.
     struct PendingObjects {
         explicit PendingObjects(Allocator& allocator) noexcept : bits(allocator) {
@@ -762,7 +769,7 @@ private:
 
     // 상대가 아직 처리하지 않은 큰 레코드의 메시지다.
     struct LargeRecord {
-        explicit LargeRecord(Allocator& allocator) noexcept : tokens(allocator) {
+        explicit LargeRecord(Allocator& allocator) noexcept : tokens(allocator), rpcs(allocator) {
         }
 
         uint32 sequence = 0;
@@ -770,6 +777,8 @@ private:
         NetPacketItem item{};
         // 함께 정의한 번호다.
         Array<uint32> tokens;
+        // 함께 실은 신뢰 RPC다.
+        Array<NetPacketItem> rpcs;
     };
 
     struct Connection {
@@ -811,9 +820,11 @@ private:
 
     // 레코드 하나에 RPC를 싣는 자리다.
     struct RpcSpace {
-        usize items = 0; // 패킷의 장부에 남은 항목이다. 레코드의 것은 뺐다
-        usize count = 0; // 실은 수
+        usize items = 0;     // 패킷의 장부에 남은 항목이다. 레코드의 것은 뺐다
+        bool wanted = false; // 실을 것이 있다
+        usize count = 0;     // 실은 수
         bool left = false;
+        bool headLeft = false; // 맨 앞의 신뢰 RPC가 들어가지 않았다
     };
 
     enum class WriteOutcome : uint8 {
@@ -935,18 +946,18 @@ private:
     NetStateRef StateOf(const NetObjectPart& part) const noexcept;
     NetFieldMask VisibleFields(uint32 number, const Slot& slot, const NetObjectPart& part,
                                const NetSchema& schema, bool first) const noexcept;
-    bool WritePhase(uint32 number, Phase phase, NetPacketWriter& packet, bool roomy,
-                    const NetValueContext& context) noexcept;
-    // rpcs가 null이면 RPC를 싣지 않는다(메시지).
+    PhaseEnd WritePhase(uint32 number, Phase phase, NetPacketWriter& packet, bool roomy,
+                        const NetValueContext& context) noexcept;
     WriteOutcome WriteRecord(uint32 number, const Record& record, uint32 index,
-                             NetBitWriter& writer, RpcSpace* rpcs,
+                             NetBitWriter& writer, RpcSpace& rpcs,
                              const NetValueContext& context) noexcept;
     WriteOutcome WriteObject(uint32 number, const Record& record, const Slot& slot, bool create,
                              NetBitWriter& writer, const NetValueContext& context) noexcept;
     void WriteStructure(const Slot& slot, NetBitWriter& writer) const noexcept;
     // 레벨에 놓인 객체의 기본 부분 가운데 없는 것이 있는지다.
     static bool LacksBasePart(const Slot& slot) noexcept;
-    void WriteSums(uint32 number, const Slot& slot, NetBitWriter& writer) noexcept;
+    // allowed가 거짓이면 이번에는 싣지 않는다고 적는다.
+    void WriteSums(uint32 number, const Slot& slot, bool allowed, NetBitWriter& writer) noexcept;
     static bool HasRoom(const Connection& connection, const NetMessageRoom& room,
                         usize bytes) noexcept;
     WriteOutcome WriteMessage(uint32 number, Connection& connection, uint32 index,

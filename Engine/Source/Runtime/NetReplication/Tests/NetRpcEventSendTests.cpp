@@ -372,8 +372,13 @@ TEST(NetRpcEvents_LeavingTheScopeDropsThem) {
         (void)bed.Sync();
         // 늦은 결말이 새 회차의 같은 순번을 확정하지 않는다.
         bed.Server(object).SendTell(6);
+        bed.Pass();
+        TestPacket held;
+        bed.Write(held);
         bed.Resolve(flying, true);
         bed.Resolve(destroy, arrived);
+        CHECK(bed.Rpcs().PendingCalls(bed.Connection()) == 1);
+        bed.Resolve(held, false);
         (void)bed.Sync();
         const RpcEvents* mine = bed.On(object);
         REQUIRE(mine != nullptr);
@@ -412,7 +417,7 @@ TEST(NetRpcEvents_PausedObjectsForgetWaitingOnes) {
         (void)bed.Sync();
         const RpcEvents* mine = bed.On(object);
         REQUIRE(mine->log.Size() == (delivered ? 2 : 1));
-        CHECK((mine->log.Last() == 5 && bed.Got(StatRpcEmpty) == (delivered ? 1 : 2)));
+        CHECK((mine->log.Last() == 5 && bed.Got(StatRpcEmpty) == (delivered ? 0 : 1)));
         CHECK(bed.Client().replication.WaitingRpcCount() == 0);
     }
 }
@@ -591,7 +596,7 @@ TEST(NetRpcEvents_StoppingWaitsForThem) {
     CHECK(bed.Sent(StatRpcConfirmed) == 2);
 }
 
-// 패킷에 들어가지 않는 객체의 것은 그 상태가 메시지로 닿은 뒤에 간다.
+// 패킷에 들어가지 않는 객체의 것은 메시지에 함께 실린다. 메시지가 가는 동안 부른 것은 그 뒤에 간다.
 TEST(NetRpcEvents_FollowALargeRecord) {
     ReplicationTypes types;
     for (const bool fresh : {true, false}) {
@@ -625,7 +630,7 @@ TEST(NetRpcEvents_FollowALargeRecord) {
         CHECK(messages.DeliverNext(bed.server, bed.Client(), bed.Connection()));
         const RpcEvents* mine = bed.Client().Get<RpcEvents>(id, 1);
         REQUIRE(mine != nullptr);
-        CHECK(mine->log.IsEmpty());
+        CHECK((mine->log.Size() == 1 && bed.Rpcs().PendingCalls(bed.Connection()) == 1));
         bed.Drain();
         CHECK((mine->log.Size() == 2 && mine->log[0] == 1 && mine->log[1] == 2));
     }

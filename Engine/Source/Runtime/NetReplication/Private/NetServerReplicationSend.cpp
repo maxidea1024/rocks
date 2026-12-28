@@ -5,6 +5,7 @@
 #include "NetSumReferences.h"
 #include "NetTrafficMeter.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <NetBase/NetMemory.h>
@@ -225,9 +226,15 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
                                             .serverTick = serverTick_,
                                             .indexBits = indexBits_});
     written_.Clear();
-    const bool more = WritePhase(connection, Phase::Destroy, packet, roomy, context) ||
-                      WritePhase(connection, Phase::Required, packet, roomy, context) ||
-                      WritePhase(connection, Phase::Rest, packet, roomy, context);
+    bool more = false;
+    for (const Phase phase : {Phase::Destroy, Phase::Required, Phase::Rest}) {
+        const PhaseEnd end = WritePhase(connection, phase, packet, roomy, context);
+        more = more || end != PhaseEnd::Done;
+        if (end == PhaseEnd::Full) {
+            break;
+        }
+    }
+
     if (written_.IsEmpty() || !packet.EndFrame()) {
         if (written_.IsEmpty()) {
             packet.CancelFrame();
@@ -243,9 +250,9 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
     return more && packet.HasLedgerSpace();
 }
 
-// 자리가 모자라 멈췄으면 참이다.
-bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWriter& packet,
-                                      bool roomy, const NetValueContext& context) noexcept {
+NetServerReplication::PhaseEnd
+NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWriter& packet, bool roomy,
+                                 const NetValueContext& context) noexcept {
     Connection& connection = *ConnectionOf(number);
     NetBitWriter& writer = packet.Bits();
     PendingObjects& pending = connection.pending[static_cast<usize>(phase)];
@@ -271,7 +278,7 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
 
             if (packet.RemainingItems() == 0) {
                 pending.cursor = index;
-                return true;
+                return PhaseEnd::Full;
             }
 
             Record& record = RecordOf(connection, index);
@@ -281,13 +288,17 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
             references_->BeginRecord(packet.RemainingItems() - 1);
             const usize fields = meter_->PendingFields();
             const usize firstRpc = rpcs_->WrittenCount();
-            RpcSpace rpcs{.items = packet.RemainingItems() - 1};
-            WriteOutcome outcome = WriteRecord(number, record, index, writer, &rpcs, context);
+            RpcSpace rpcs{.items = packet.RemainingItems() - 1, .wanted = record.rpcs};
+            WriteOutcome outcome = WriteRecord(number, record, index, writer, rpcs, context);
+            const bool written = outcome == WriteOutcome::Written;
+            const bool present = record.state == NetRecordState::Present;
             // RPC만 남은 객체다. 하나도 들어가지 않은 레코드는 되풀이해도 나아가지 않는다.
-            const bool idle = outcome == WriteOutcome::Written && rpcs.left && rpcs.count == 0 &&
-                              record.state == NetRecordState::Present &&
+            const bool idle = written && present && rpcs.left && rpcs.count == 0 &&
                               slots_[index].revision <= record.sent;
-            outcome = idle ? WriteOutcome::Full : outcome;
+            // 빈 패킷을 필드가 다 썼다. 이어지면 메시지로 함께 보낸다.
+            const bool crowded = written && present && !idle && rpcs.headLeft && roomy &&
+                                 written_.IsEmpty() && rpcs_->NoteCrowded(number, index);
+            outcome = idle || crowded ? WriteOutcome::Full : outcome;
             if (outcome != WriteOutcome::Written) {
                 writer.RollBack(mark);
                 references_->RollBackRecord();
@@ -310,7 +321,7 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
                 }
 
                 rpcs_->Track(number, packet, firstRpc);
-                if (rpcs.left && unfinished == 0 && record.state == NetRecordState::Present) {
+                if (rpcs.left && unfinished == 0 && present) {
                     unfinished = index;
                 }
 
@@ -327,7 +338,7 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
             case WriteOutcome::Full:
                 if (!roomy || !written_.IsEmpty()) {
                     pending.cursor = index;
-                    return true;
+                    return PhaseEnd::Full;
                 }
 
                 if (idle) {
@@ -349,7 +360,7 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
 
     // 다른 객체는 모두 실었다. 다음 패킷은 남은 것부터다.
     pending.cursor = unfinished != 0 ? unfinished : pending.cursor;
-    return unfinished != 0;
+    return unfinished != 0 ? PhaseEnd::RpcsLeft : PhaseEnd::Done;
 }
 
 // 이 연결에 보이는 변화가 없다. 결말을 기다리는 것도 없으면 지금 순번까지 확인한 것과 같다.
@@ -407,7 +418,7 @@ NetFieldMask NetServerReplication::VisibleFields(uint32 number, const Slot& slot
 
 NetServerReplication::WriteOutcome
 NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 index,
-                                  NetBitWriter& writer, RpcSpace* rpcs,
+                                  NetBitWriter& writer, RpcSpace& rpcs,
                                   const NetValueContext& context) noexcept {
     const Slot& slot = slots_[index];
     if (record.state == NetRecordState::Destroying) {
@@ -435,15 +446,15 @@ NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 in
     writer.WriteBits(index, indexBits_);
     NetRecordGuardWriter guard(writer, recordGuards_);
     const WriteOutcome outcome = WriteObject(number, record, slot, create, writer, context);
-    if (rpcs != nullptr && record.rpcs && outcome == WriteOutcome::Written &&
-        !writer.HasOverflowed()) {
+    if (rpcs.wanted && outcome == WriteOutcome::Written && !writer.HasOverflowed()) {
         // 이 레코드가 정의한 번호도 장부의 자리를 쓴다.
         const usize definitions = references_->RecordDefinitions().Size();
-        const usize items = rpcs->items > definitions ? rpcs->items - definitions : 0;
+        const usize items = rpcs.items > definitions ? rpcs.items - definitions : 0;
         const uint32 tail = 1 + (recordGuards_ ? NetRecordGuardWriter::TailBits : 0);
         const NetRpcOutbox::Batch batch = rpcs_->Write(number, index, writer, items, tail);
-        rpcs->count = batch.count;
-        rpcs->left = batch.left;
+        rpcs.count = batch.count;
+        rpcs.left = batch.left;
+        rpcs.headLeft = batch.headLeft;
     }
 
     writer.WriteBool(false); // RPC의 끝
@@ -585,7 +596,8 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         }
 
         writer.WriteBits(record.epoch, NetRecordEpochBits);
-        WriteSums(number, slot, writer);
+        // RPC만 있는 레코드에는 가장 큰 RPC도 들어가야 한다.
+        WriteSums(number, slot, create || !parts.IsEmpty() || !record.rpcs, writer);
     }
 
     return WriteOutcome::Written;
@@ -633,13 +645,13 @@ void NetServerReplication::WriteStructure(const Slot& slot, NetBitWriter& writer
 }
 
 // 갱신에 실릴 수 있는 필드의 합이다. 받는 쪽은 보이는 필드를 모르므로 mask도 싣는다.
-void NetServerReplication::WriteSums(uint32 number, const Slot& slot,
+void NetServerReplication::WriteSums(uint32 number, const Slot& slot, bool allowed,
                                      NetBitWriter& writer) noexcept {
     const NetValueContext context{.references = sumReferences_.Get()};
     const NetAudience audience =
         slot.controller == number ? NetAudience::Controller : NetAudience::Observer;
     const NetBitMark mark = writer.Mark();
-    const bool wanted = ++checksumCount_ % checksumInterval_ == 0;
+    const bool wanted = allowed && ++checksumCount_ % checksumInterval_ == 0;
     writer.WriteBool(wanted);
     for (const NetObjectPart& part : slot.parts) {
         if (!wanted || part.object.IsNull()) {
@@ -753,8 +765,10 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
         const uint32 index = pending.cursor < count ? pending.cursor : 0;
         const uint64 rest = pending.bits[index / PendingWordBits] >> (index % PendingWordBits);
         if ((rest & 1) == 0) {
-            // 빈 word는 통째로 건너뛴다.
-            const uint32 skipped = rest != 0 ? 1 : PendingWordBits - index % PendingWordBits;
+            // 빈 word는 통째로 건너뛴다. 끝을 넘겨 세면 앞쪽을 보기 전에 한 바퀴가 끝난다.
+            const uint32 whole = PendingWordBits - index % PendingWordBits;
+            const uint32 empty = whole < count - index ? whole : count - index;
+            const uint32 skipped = rest != 0 ? 1 : empty;
             pending.cursor = index + skipped;
             step += skipped - 1;
             continue;
@@ -763,6 +777,7 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
         const WriteOutcome outcome = WriteMessage(connection, *target, index, sender, context);
         // 보내지 못한 레코드의 필드가 다음 레코드의 것으로 세이지 않게 한다.
         meter_->DropFields(0);
+        rpcs_->DropWritten(0);
         if (outcome == WriteOutcome::Full) {
             break;
         }
@@ -792,7 +807,10 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     }
 
     Record& record = RecordOf(connection, index);
-    NetBitWriter writer(Span<uint8>(message_.Data(), message_.Size()));
+    // 상한까지만 쓴다. RPC가 레코드를 상한 밖으로 밀어내지 않는다.
+    const NetMessageRoom room = sender.MessageRoom();
+    const usize limit = room.largest < message_.Size() ? room.largest : message_.Size();
+    NetBitWriter writer(Span<uint8>(message_.Data(), limit));
     writer.WriteBits(NetLargeRecordMessageKind, NetBitsPerByte);
     WriteStateHeader(writer, NetStateHeader{.worldEpoch = worldEpoch_,
                                             .revision = revision_,
@@ -804,8 +822,9 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     references_->BeginRecord(NetMaxTokens);
     Record based = record;
     based.sent = record.acked;
-    based.rpcs = false; // 메시지가 처리된 뒤의 레코드에 실린다
-    const WriteOutcome outcome = WriteRecord(number, based, index, writer, nullptr, context);
+    based.rpcs = false; // RPC만 남았으면 패킷으로 간다
+    RpcSpace rpcs{.items = ~usize{0}, .wanted = record.rpcs};
+    const WriteOutcome outcome = WriteRecord(number, based, index, writer, rpcs, context);
     writer.AlignToByte();
     if (outcome == WriteOutcome::Nothing) {
         SettleNothing(connection, index);
@@ -817,7 +836,6 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     }
 
     const usize bytes = writer.View().Size();
-    const NetMessageRoom room = sender.MessageRoom();
     const bool fits = outcome == WriteOutcome::Written && bytes <= room.largest;
     if (fits && !HasRoom(connection, room, bytes)) {
         connection.waitingIndex = index;
@@ -831,7 +849,8 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
 
     // 보낸 뒤에는 실패할 수 없으므로 정의한 번호를 먼저 옮겨 적는다.
     LargeRecord message(NetAllocator());
-    if (fits && !message.tokens.TryAppend(references_->RecordDefinitions())) {
+    if (fits && (!message.tokens.TryAppend(references_->RecordDefinitions()) ||
+                 !rpcs_->TryListWritten(number, message.rpcs))) {
         CountDeferred(context);
         return WriteOutcome::Full;
     }
@@ -890,6 +909,7 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     }
 
     record.messageInFlight = true;
+    rpcs_->CommitWritten(number);
     CommitRecord(connection, index, bytes * NetBitsPerByte, 0, meter_->PendingFields(), context);
     if (context.stats != nullptr) {
         context.stats->Add(StatReplLargeRecords);
@@ -917,6 +937,10 @@ void NetServerReplication::OnMessageDelivered(uint32 connection, uint32 sequence
     RecordOf(*target, message.item.id & NetObjectId::MaxIndex).messageInFlight = false;
     for (const uint32 token : message.tokens) {
         NetServerReferences::MarkKnown(target->knownTokens, token);
+    }
+
+    for (const NetPacketItem& item : message.rpcs) {
+        rpcs_->OnItem(connection, item, true);
     }
 
     ResolveItem(*target, message.item, true);

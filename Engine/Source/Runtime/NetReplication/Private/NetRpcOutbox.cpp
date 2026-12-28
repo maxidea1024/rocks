@@ -103,6 +103,7 @@ struct NetRpcOutbox::Stream {
     usize bytes = 0;         // reliable의 인자의 byte 수
     bool warned = false;     // 상한의 절반을 넘은 것을 알렸다
     bool listed = false;     // Peer::busy에 있다
+    bool crowded = false;    // 필드에 밀려 빈 패킷에도 들어가지 않은 적이 있다
     bool ended = false;      // 상대가 이 흐름을 더 받지 않는다. 다시 쓰면 풀린다
 };
 
@@ -602,6 +603,13 @@ bool NetRpcOutbox::DropWaiting(Peer& peer, Stream& stream, Why&& why) noexcept {
         changed = true;
     }
 
+    // 상대가 본 적이 없는 끝의 순번은 되돌린다. 빈 순번이 상한을 차지하지 않는다.
+    while (!stream.reliable.IsEmpty() && !stream.reliable.Last().IsLive() &&
+           !stream.reliable.Last().sent) {
+        (void)stream.reliable.TryPopBack();
+        --stream.next;
+    }
+
     return changed;
 }
 
@@ -632,6 +640,7 @@ void NetRpcOutbox::Drop(uint32 connection, uint32 index, NetRpcDrop why) noexcep
     MarkReady(peer, *stream);
     stream->next = 0;
     stream->warned = false;
+    stream->crowded = false;
     stream->ended = true;
     if (!stream->listed) {
         (void)peer.streams.Erase(index); // 아니면 BeginPass가 지운다
@@ -737,6 +746,7 @@ NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitW
         if (writer.HasOverflowed() || writer.RemainingBits() < tailBits) {
             writer.RollBack(mark);
             batch.left = true;
+            batch.headLeft = batch.headLeft || (reliable && batch.count == 0);
             return false;
         }
 
@@ -769,6 +779,34 @@ void NetRpcOutbox::Track(uint32 connection, NetPacketWriter& packet, usize first
     }
 }
 
+Result<void> NetRpcOutbox::TryListWritten(uint32 connection,
+                                          Array<NetPacketItem>& out) const noexcept {
+    NetServerReplication::Connection& target = *replication_->ConnectionOf(connection);
+    for (const Written& entry : written_) {
+        if (!entry.reliable) {
+            continue;
+        }
+
+        const uint32 index = entry.stream->index;
+        const NetObjectId id(index, replication_->slots_[index].generation);
+        if (auto added =
+                out.TryPushBack(ItemOf(id, entry.stream->reliable[entry.entry].sequence,
+                                       NetServerReplication::RecordOf(target, index).stream));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool NetRpcOutbox::NoteCrowded(uint32 connection, uint32 index) noexcept {
+    Stream& stream = *FindStream(connection, index);
+    const bool again = stream.crowded;
+    stream.crowded = true;
+    return again;
+}
+
 void NetRpcOutbox::DropWritten(usize first) noexcept {
     (void)written_.TryResize(first);
 }
@@ -783,6 +821,7 @@ void NetRpcOutbox::CommitWritten(uint32 connection) noexcept {
             resent += entry.sent ? 1 : 0;
             entry.sent = true;
             entry.inFlight = true;
+            stream.crowded = false;
         } else {
             // 앞에서부터 실었다.
             (void)stream.unreliable.TryRemoveAt(0);

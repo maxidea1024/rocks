@@ -85,6 +85,7 @@ private:
         uint16 sequence = 0;
         bool reliable = false;
         bool live = false;
+        bool received = false; // 이미 받은 순번이다
         NetRpcDrop drop = NetRpcDrop::None;
         UniquePtr<Call> call{};
     };

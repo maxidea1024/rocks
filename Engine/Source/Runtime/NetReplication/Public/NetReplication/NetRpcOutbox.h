@@ -159,7 +159,8 @@ private:
     // 레코드 하나에 실은 결과다.
     struct Batch {
         usize count = 0;
-        bool left = false; // 자리가 모자라 남은 것이 있다
+        bool left = false;     // 자리가 모자라 남은 것이 있다
+        bool headLeft = false; // 신뢰 RPC를 하나도 싣지 못했다
     };
 
     // 아래는 복제가 부른다.
@@ -183,6 +184,10 @@ private:
 
     // first번째부터 실은 것을 packet의 장부에 적는다.
     void Track(uint32 connection, NetPacketWriter& packet, usize first) const noexcept;
+    // 메시지에 실은 것을 out에 더한다. 메시지가 처리되면 OnItem으로 돌려준다.
+    Result<void> TryListWritten(uint32 connection, Array<NetPacketItem>& out) const noexcept;
+    // 레코드가 빈 패킷을 다 써서 신뢰 RPC를 싣지 못했다. 이어서 두 번째면 참이다.
+    bool NoteCrowded(uint32 connection, uint32 index) noexcept;
     void DropWritten(usize first) noexcept;
     // 실은 것이 패킷에 남았다.
     void CommitWritten(uint32 connection) noexcept;

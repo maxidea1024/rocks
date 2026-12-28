@@ -137,12 +137,12 @@ Result<void> NetRpcInbox::Read(NetBitReader& reader, uint32 index,
         }
 
         Arrived arrived{.sequence = item.sequence, .reliable = item.reliable, .live = item.live};
-        const bool received = item.reliable && !slot.stale &&
-                              (flow != nullptr ? flow->Ahead(item.sequence)
-                                               : NetRpcSequenceOffset(0, item.sequence)) < 0;
+        arrived.received = item.reliable && !slot.stale &&
+                           (flow != nullptr ? flow->Ahead(item.sequence)
+                                            : NetRpcSequenceOffset(0, item.sequence)) < 0;
         if (slot.stale && item.live) {
             arrived.drop = NetRpcDrop::NoObject;
-        } else if (item.live && !received) {
+        } else if (item.live && !arrived.received) {
             if (auto read = ReadCall(arguments, item, index, slot, serverTick, arrived); !read) {
                 if (read.Error() == ErrorCode::OutOfMemory) {
                     Count(StatRpcRetried);
@@ -308,7 +308,8 @@ void NetRpcInbox::Accept(uint32 index) noexcept {
 void NetRpcInbox::AcceptOne(Flow* flow, Arrived& arrived) noexcept {
     // 흐름이 없으면 받을 객체가 없는 것이다. 순번도 적지 않는다.
     const int32 ahead = arrived.reliable && flow != nullptr ? flow->Ahead(arrived.sequence) : 0;
-    if (ahead < 0) {
+    // 앞 항목이 기다리는 순번을 옮겼어도 읽을 때의 판정을 따른다. 인자를 읽지 않았다.
+    if (ahead < 0 || arrived.received) {
         Count(StatRpcDuplicate);
         return;
     }
@@ -593,8 +594,7 @@ NetRpcInbox::Readiness NetRpcInbox::Ask(const Call& call, ObjectHandle& object) 
     }
 
     switch (owner_->host_->PhaseOf(root, object)) {
-    case NetObjectPhase::Playing:
-        return Readiness::Ready;
+    case NetObjectPhase::Playing: // 시작 함수가 아직 끝나지 않았을 수 있다
     case NetObjectPhase::BeforePlay:
         return owner_->host_->WaitsToStart(root, object) ? Readiness::Waiting : Readiness::Ready;
     case NetObjectPhase::Ending:

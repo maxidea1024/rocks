@@ -69,6 +69,22 @@ TEST(NetRpcInbox_DisabledObjectsDoNotWait) {
     CHECK(bed.Heard(object, 1, 2));
 }
 
+// 시작했지만 외부 언어의 시작 함수가 아직 끝나지 않은 객체다. 끝날 때까지 기다린다.
+TEST(NetRpcInbox_SuspendedStartsWait) {
+    ReplicationTypes types;
+    RpcEventBed bed(types);
+    const auto object = bed.Add();
+    bed.Client().host.playing = true;
+    bed.Client().host.startSuspended = true;
+    bed.Server(object).SendTell(1);
+    (void)bed.Sync();
+    bed.Started();
+    CHECK((bed.HeardCount(object) == 0 && bed.Client().replication.WaitingRpcCount() == 1));
+    bed.Client().host.startSuspended = false;
+    bed.Started();
+    CHECK(bed.Heard(object, 1, 1));
+}
+
 // 비신뢰 RPC는 이번 프레임의 시작 처리까지만 기다린다.
 TEST(NetRpcInbox_UnreliableOnesWaitOnce) {
     ReplicationTypes types;
@@ -573,6 +589,20 @@ TEST(NetRpcInbox_WrongRecordsAreRejected) {
               value.Write(bits);
           }) == ErrorCode::None);
     CHECK((bed.ReceiveDrops(NetRpcDrop::NoObject) == 1 && bed.Heard(object, 5, 1)));
+
+    // 읽을 때 지난 순번이던 것은 앞 항목이 돈 뒤에도 지난 순번이다.
+    RpcEventBed wrapped(types);
+    const auto turned = wrapped.Add();
+    CHECK(Forge(wrapped, turned.id, [&](NetBitWriter& bits) noexcept {
+              for (const uint16 sequence : {uint16{0}, uint16{32}}) {
+                  NetRpcItem next = good;
+                  next.sequence = sequence;
+                  WriteRecordRpc(bits, next);
+                  value.Write(bits);
+              }
+          }) == ErrorCode::None);
+    CHECK((wrapped.Heard(turned, 5, 1) && wrapped.Got(StatRpcDuplicate) == 1));
+    CHECK((wrapped.IsBalanced() && wrapped.Client().replication.WaitingRpcCount() == 0));
 
     // 창보다 많은 신뢰 RPC와 상한보다 많은 비신뢰 RPC다.
     for (const bool reliable : {true, false}) {
