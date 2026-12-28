@@ -783,6 +783,8 @@ public abstract class TestsModule : ModuleRules
         ["SmartObjects"] = ["AssetRuntime"],
         ["IkRig"] = ["AssetRuntime"],
         ["PoseRetarget"] = ["IkRig", "AssetRuntime"],
+        // IkRigAnimationSettings.h: the component tests attach meshes with the component scene of the IkRigAnimation tests.
+        ["PoseRetargetAnimation"] = ["AssetRuntime", "IkRigAnimation"],
         ["PoseRetargetTools"] = ["AssetRuntime"],
         ["PoseRetargetCommandlets"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
