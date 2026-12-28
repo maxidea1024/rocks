@@ -110,6 +110,16 @@ struct Bench {
                device->ReadPixels(target, Span<uint8>(pixels, columns * 4)).IsOk();
     }
 
+    // 그리지 않고 전이만 제출한다. 다음 업로드 기록은 여기서 남긴 상태에서 시작한다.
+    bool SubmitTransition(const ResourceTransition& transition) noexcept {
+        auto frame = device->BeginOffscreen(target, {});
+        if (!frame) {
+            return false;
+        }
+        frame.Value()->Transition(Span<const ResourceTransition>(&transition, 1));
+        return device->EndFrame().IsOk();
+    }
+
     const uint8* Pixel(uint32 column) const noexcept {
         return pixels + column * 4;
     }
@@ -607,15 +617,22 @@ void RunFilters(Device& device) noexcept {
 }
 
 // staging 업로드: 배열·cube·3D의 mip 하나를 staging(offset 0과 512)에서 올리고 ReadTexture로
-// 대조한다. 3D 64×4×4 RGBA8은 행이 256 byte라 D3D12가 staging에서 바로 복사하는 footprint 경로를,
-// 배열·cube는 ring 경로(D3D12)와 layerCount 복사(Vulkan)를 탄다.
+// 대조한다. 행이 256 byte인 폭 64의 3D와 2D 배열은 D3D12가 staging에서 바로 복사하는 경로를 탄다
+// (배열은 slice마다 복사 하나다). 작은 배열·cube는 ring 경로(D3D12)와 layerCount 복사(Vulkan)를,
+// 높이가 1인 폭 64 배열은 slice의 시작이 512 byte 정렬에서 어긋나 ring 경로를 탄다.
 void RunStagingUploads(Device& device, Allocator& allocator) noexcept {
-    TextureDesc descs[3] = {ColorDesc(TextureDimension::Texture2DArray, 3, 1, 2),
-                            ColorDesc(TextureDimension::TextureCube, 1, 1, 2),
-                            ColorDesc(TextureDimension::Texture3D, 1, 4, 1)};
+    constexpr uint32 KindCount = 5;
+    TextureDesc descs[KindCount] = {ColorDesc(TextureDimension::Texture2DArray, 3, 1, 2),
+                                    ColorDesc(TextureDimension::TextureCube, 1, 1, 2),
+                                    ColorDesc(TextureDimension::Texture3D, 1, 4, 1),
+                                    ColorDesc(TextureDimension::Texture2DArray, 3, 1, 1),
+                                    ColorDesc(TextureDimension::Texture2DArray, 3, 1, 1)};
     descs[2].width = 64;
-    const char* labels[3] = {"2D array", "cube", "3D"};
-    for (uint32 kind = 0; kind < 3; ++kind) {
+    descs[3].width = 64;
+    descs[4].width = 64;
+    descs[4].height = 1;
+    const char* labels[KindCount] = {"2D array", "cube", "3D", "wide 2D array", "one row 2D array"};
+    for (uint32 kind = 0; kind < KindCount; ++kind) {
         const TextureDesc& desc = descs[kind];
         if (desc.dimension == TextureDimension::Texture3D &&
             !HasPixelFormatCaps(device.GetPixelFormatCaps(desc.format),
@@ -669,22 +686,23 @@ void RunStagingUploads(Device& device, Allocator& allocator) noexcept {
     }
 }
 
-// mip 복사 시험의 텍스처 하나다. 전체 사슬은 mip 셋(16·8·4)이다.
+// mip 복사 시험의 텍스처 하나다. 전체 사슬은 16×16에서 시작하는 mipLevels개다. 블록 압축은 다섯
+// 개라 블록보다 작은 mip(2×2, 1×1)도 복사한다.
 struct MipCopyCase {
     const char* label;
     TextureDimension dimension;
     PixelFormat format;
     uint32 arraySize;
     uint32 depth;
+    uint32 mipLevels;
 };
 
 constexpr uint32 MipCopyExtent = 16;
-constexpr uint32 MipCopyLevels = 3;
 
 // 전체 사슬에서 위 mip skipped개를 뺀 텍스처다(내용은 나중에 채운다).
 TextureDesc MipCopyDesc(const MipCopyCase& value, uint32 skipped) noexcept {
     TextureDesc desc = ColorDesc(value.dimension, value.arraySize, MipExtent(value.depth, skipped),
-                                 MipCopyLevels - skipped);
+                                 value.mipLevels - skipped);
     desc.width = MipExtent(MipCopyExtent, skipped);
     desc.height = desc.width;
     desc.format = value.format;
@@ -721,7 +739,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
     const TextureDesc tail = MipCopyDesc(value, 2);
     const usize top = static_cast<usize>(TextureMipBytes(full, 0));
     const usize middle = static_cast<usize>(TextureMipBytes(full, 1));
-    const usize last = static_cast<usize>(TextureMipBytes(full, 2));
+    const usize last = static_cast<usize>(TextureDataBytes(full)) - top - middle;
     Array<uint8> data(allocator);
     if (!data.TryResize(top + middle + last)) {
         Check(false, "mip copy data allocation");
@@ -730,7 +748,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
     FillBytes(data.View(), 77 + static_cast<uint32>(value.dimension));
     const bool compressed = GetPixelFormatInfo(value.format).kind == PixelFormatKind::Compressed;
     if (compressed) {
-        // 마지막 mip은 블록 모두가 한 색(순수한 초록, RGB565 0x07e0)인 BC1이다. 압축 텍스처를
+        // 셋째 mip부터는 블록 모두가 한 색(순수한 초록, RGB565 0x07e0)인 BC1이다. 압축 텍스처를
         // 읽지 못하는 backend(OpenGL ES)도 그려서 확인한다.
         for (usize block = top + middle; block < data.Size(); block += 8) {
             const uint8 green[8] = {0xe0, 0x07, 0xe0, 0x07, 0, 0, 0, 0};
@@ -759,19 +777,32 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
     snprintf(what, sizeof(what), "%s mip copy rejects bad ranges", value.label);
     auto same = device.CopyTextureMips(grown.Value(), 1, grown.Value(), 1, 1);
     auto size = device.CopyTextureMips(grown.Value(), 0, small.Value(), 0, 1);
-    auto range = device.CopyTextureMips(grown.Value(), 1, small.Value(), 0, 3);
+    auto range = device.CopyTextureMips(grown.Value(), 1, small.Value(), 0, value.mipLevels);
     Check(!same && same.Error() == ErrorCode::InvalidArgument && !size &&
               size.Error() == ErrorCode::InvalidArgument && !range &&
               range.Error() == ErrorCode::InvalidArgument,
           what);
 
+    // 앞 프레임이 원본을 셰이더 읽기가 아닌 상태로 두었어도 복사한다.
+    Bench states;
+    if (value.dimension == TextureDimension::Texture2D && !compressed) {
+        ResourceTransition transition;
+        transition.texture = small.Value();
+        transition.before = ResourceAccess::SrvGraphics;
+        transition.after = ResourceAccess::CopySource;
+        snprintf(what, sizeof(what), "%s source is left in the copy state", value.label);
+        Check(states.Initialize(device, 1, shaders::TextureLoadPS, "Source") &&
+                  states.SubmitTransition(transition),
+              what);
+    }
+
     platform::MemoryCopy(staging.Value().data, data.Data(), top);
     auto uploaded = device.UploadTextureFromStaging(grown.Value(), 0, staging.Value().handle, 0);
     device.ReleaseStaging(staging.Value().handle);
-    auto copied = device.CopyTextureMips(grown.Value(), 1, small.Value(), 0, 2);
+    auto copied = device.CopyTextureMips(grown.Value(), 1, small.Value(), 0, half.mipLevels);
     device.Retire(small.Value());
     // 같은 묶음 안에서 방금 쓴 텍스처를 원본으로 다시 읽는다(호출 순서대로 실행된다).
-    auto lowered = device.CopyTextureMips(shrunk.Value(), 0, grown.Value(), 2, 1);
+    auto lowered = device.CopyTextureMips(shrunk.Value(), 0, grown.Value(), 2, tail.mipLevels);
     snprintf(what, sizeof(what), "%s mips are copied", value.label);
     Check(uploaded.IsOk() && copied.IsOk() && lowered.IsOk(), what);
     if (!uploaded || !copied || !lowered) {
@@ -781,7 +812,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
     if (!compressed || device.Info().backend != Backend::OpenGL) {
         snprintf(what, sizeof(what), "%s grown texture holds every mip", value.label);
         Check(MipsMatch(device, grown.Value(), full, data.Data(), allocator), what);
-        snprintf(what, sizeof(what), "%s shrunk texture holds the last mip", value.label);
+        snprintf(what, sizeof(what), "%s shrunk texture holds the last mips", value.label);
         Check(MipsMatch(device, shrunk.Value(), tail, data.Data() + top + middle, allocator), what);
     }
 
@@ -799,6 +830,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
         bench.Release();
     }
 
+    states.Release();
     snprintf(what, sizeof(what), "%s mip copies raise no validation error", value.label);
     Check(device.ValidationErrorCount() == validationBefore, what);
     device.Retire(grown.Value());
@@ -807,12 +839,14 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
 
 void RunMipCopies(Device& device, Allocator& allocator) noexcept {
     const MipCopyCase cases[] = {
-        {"2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 1, 1},
-        {"2D array", TextureDimension::Texture2DArray, PixelFormat::RGBA8Unorm, 3, 1},
-        {"cube", TextureDimension::TextureCube, PixelFormat::RGBA8Unorm, 1, 1},
-        {"3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 1, 8},
-        {"BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 1, 1},
-        {"BC1 cube", TextureDimension::TextureCube, PixelFormat::BC1Unorm, 1, 1}};
+        {"2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 1, 1, 3},
+        {"2D array", TextureDimension::Texture2DArray, PixelFormat::RGBA8Unorm, 3, 1, 3},
+        {"cube", TextureDimension::TextureCube, PixelFormat::RGBA8Unorm, 1, 1, 3},
+        {"3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 1, 8, 3},
+        {"BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 1, 1, 5},
+        {"BC1 2D array", TextureDimension::Texture2DArray, PixelFormat::BC1Unorm, 3, 1, 5},
+        {"BC1 cube", TextureDimension::TextureCube, PixelFormat::BC1Unorm, 1, 1, 5},
+        {"BC1 3D", TextureDimension::Texture3D, PixelFormat::BC1Unorm, 1, 8, 5}};
     for (const MipCopyCase& value : cases) {
         const TextureDesc desc = MipCopyDesc(value, 0);
         if (HasPixelFormatCaps(device.GetPixelFormatCaps(value.format),

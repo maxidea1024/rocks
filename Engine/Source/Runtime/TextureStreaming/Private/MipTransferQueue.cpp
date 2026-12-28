@@ -85,22 +85,6 @@ bool IsGrowing(const MipTransferDesc& desc) noexcept {
     return desc.targetMips > desc.residentMips;
 }
 
-bool IsTransferValid(const MipTransferDesc& desc) noexcept {
-    const uint32 mipLevels = desc.fullDesc.mipLevels;
-    const bool countsValid = desc.residentMips > 0 && desc.targetMips > 0 &&
-                             desc.residentMips != desc.targetMips &&
-                             desc.residentMips <= mipLevels && desc.targetMips <= mipLevels &&
-                             mipLevels <= detail::MaxTransferMips;
-    if (!countsValid || desc.texture.IsNull() || (IsGrowing(desc) && desc.source == nullptr)) {
-        return false;
-    }
-
-    // 형식과 용도는 mip 복사의 규칙과 같다. 공유 mip을 복사하지 못하면 전송할 수 없다.
-    const bool usageValid = desc.fullDesc.usage == graphics::TextureUsage::Sampled;
-    return usageValid && graphics::ValidateTextureDesc(desc.fullDesc).IsOk() &&
-           graphics::CheckTextureMipCopy(desc.fullDesc, 0, desc.fullDesc, 0, 1).IsOk();
-}
-
 // 가장 작은 mip부터 mips개만 가진 텍스처의 설정이다.
 graphics::TextureDesc ResidentDesc(const graphics::TextureDesc& fullDesc, uint32 mips) noexcept {
     graphics::TextureDesc desc = fullDesc;
@@ -114,6 +98,29 @@ graphics::TextureDesc ResidentDesc(const graphics::TextureDesc& fullDesc, uint32
     desc.mipLevels = mips;
     desc.deferredContents = true;
     return desc;
+}
+
+// 블록 압축 텍스처의 가장 큰 mip은 폭과 높이가 블록 크기의 배수여야 한다(D3D의 규칙).
+bool IsBlockAligned(const graphics::TextureDesc& desc) noexcept {
+    const graphics::PixelFormatInfo& info = graphics::GetPixelFormatInfo(desc.format);
+    return desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0;
+}
+
+bool IsTransferValid(const MipTransferDesc& desc) noexcept {
+    const uint32 mipLevels = desc.fullDesc.mipLevels;
+    const bool countsValid = desc.residentMips > 0 && desc.targetMips > 0 &&
+                             desc.residentMips != desc.targetMips &&
+                             desc.residentMips <= mipLevels && desc.targetMips <= mipLevels &&
+                             mipLevels <= detail::MaxTransferMips;
+    if (!countsValid || desc.texture.IsNull() || (IsGrowing(desc) && desc.source == nullptr)) {
+        return false;
+    }
+
+    // 형식과 용도는 mip 복사의 규칙과 같다. 공유 mip을 복사하지 못하면 전송할 수 없다.
+    const bool usageValid = desc.fullDesc.usage == graphics::TextureUsage::Sampled;
+    return usageValid && graphics::ValidateTextureDesc(desc.fullDesc).IsOk() &&
+           graphics::CheckTextureMipCopy(desc.fullDesc, 0, desc.fullDesc, 0, 1).IsOk() &&
+           IsBlockAligned(ResidentDesc(desc.fullDesc, desc.targetMips));
 }
 
 // 새 텍스처를 채운다: 새 mip은 staging에서, 공유 mip은 옛 텍스처에서.
@@ -139,6 +146,13 @@ Result<void> FillTexture(graphics::Device& device, const MipTransferState& trans
                                   desc.targetMips);
 }
 
+// 렌더 handle을 찾지 못한 까닭을 전송의 결과로 바꾼다. 회수는 표의 상태에 따라 여러 값으로 오므로
+// 하나로 모은다. NotFound를 그대로 두면 "소스에 그 mip이 없음"과 섞인다.
+ErrorCode HandleError(ErrorCode error) noexcept {
+    const bool retired = error == ErrorCode::NotFound || error == ErrorCode::ShuttingDown;
+    return retired ? ErrorCode::StaleHandle : error;
+}
+
 // 새 장치 텍스처를 만들어 채우고 handle이 가리키게 한다. 실패하면 만든 것을 놓고 handle은 옛
 // 텍스처를 그대로 가리킨다. Busy는 기록이 옛 텍스처를 쓰고 있다는 뜻이다.
 Result<void> ReplaceTexture(render::RenderLaneContext& context,
@@ -147,7 +161,7 @@ Result<void> ReplaceTexture(render::RenderLaneContext& context,
     render::RenderHandleTable& handles = context.Handles();
     auto current = handles.Texture(desc.texture);
     if (!current) {
-        return Result<void>::Failure(current.Error());
+        return Result<void>::Failure(HandleError(current.Error()));
     }
 
     // 바꾸지 못할 것을 알면 장치 텍스처를 만들지 않는다.
@@ -170,7 +184,7 @@ Result<void> ReplaceTexture(render::RenderLaneContext& context,
     auto previous = handles.ExchangeTexture(desc.texture, created.Value());
     if (!previous) {
         device.Retire(created.Value());
-        return Result<void>::Failure(previous.Error());
+        return Result<void>::Failure(HandleError(previous.Error()));
     }
 
     device.Retire(previous.Value());

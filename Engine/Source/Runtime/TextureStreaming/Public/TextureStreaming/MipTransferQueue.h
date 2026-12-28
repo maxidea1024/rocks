@@ -64,8 +64,8 @@ struct MipTransferResult {
     uint32 residentMips = 0;
     // 목표였던 mip 수다(ResidencyPlanner::ReportFailure에 준다).
     uint32 targetMips = 0;
-    // None이면 바뀌었다. Cancelled는 취소, CorruptData는 읽은 데이터의 손상, NotFound와
-    // StaleHandle은 텍스처가 그 사이 회수됨이다. 그 밖은 IO나 장치의 오류다.
+    // None이면 바뀌었다. Cancelled는 취소, CorruptData는 읽은 데이터의 손상, NotFound는 소스에 그
+    // mip이 없음, StaleHandle은 텍스처가 그 사이 회수됨이다. 그 밖은 IO나 장치의 오류다.
     ErrorCode error = ErrorCode::None;
 };
 
@@ -85,22 +85,29 @@ struct MipTransferStats {
 };
 
 // staging 안에서 mip마다의 시작이 맞추는 정렬이다. D3D12는 시작이 이 정렬이고 행 간격도 맞으면
-// 업로드 ring을 거치지 않고 staging에서 바로 복사한다.
+// 업로드 ring을 거치지 않고 staging에서 바로 복사한다(스펙 5.4절).
 inline constexpr uint64 StagingMipAlignment = 512;
 
 // 텍스처의 상주 mip 수를 바꾸는 전송을 진행한다(Docs/Design/TextureStreaming 5장). 올림은 새 mip을
 // staging에 읽고, 렌더 lane 작업 하나가 새 장치 텍스처를 만들어 옛 mip을 복사하고 새 mip을 올린 뒤
-// handle이 가리키는 텍스처를 바꾼다. 내림은 읽기가 없을 뿐 같다. GPU나 fence를 기다리지 않는다.
+// handle이 가리키는 텍스처를 바꾼다. 내림은 읽기가 없을 뿐 같다. 전송은 fence를 기다리는 단계가
+// 없다. 다만 staging에서 바로 복사하지 못하는 작은 mip은 장치가 업로드 ring에 옮겨 올리므로, ring이
+// 가득 찬 때에는 렌더 lane이 앞 업로드를 기다릴 수 있다(Device::UploadTextureFromStaging).
 //
 // 사용 예(게임 lane, 프레임마다):
 //
 //   for (const MipTransferRequest& request : planner.StreamIns()) {
 //       auto begun = transfers.Begin(MakeTransfer(request));
-//       if (!begun && begun.Error() == ErrorCode::CapacityExceeded) { break; }  // 다음 프레임에
+//       if (begun) { continue; }
+//       if (begun.Error() == ErrorCode::CapacityExceeded) { break; }   // 다음 프레임에 다시
+//       planner.ReportFailure(..., request.targetMips, ...);           // 다시 해도 안 될 요청이다
 //   }
 //   transfers.Update(results);      // 읽기가 끝난 것을 렌더 lane에 넘기고 끝난 것을 받는다
 //   for (const MipTransferResult& result : results) {
 //       planner.SetResidency(..., result.residentMips, result.residentMips);
+//       if (result.error != ErrorCode::None && result.error != ErrorCode::Cancelled) {
+//           planner.ReportFailure(..., result.targetMips, ...);
+//       }
 //   }
 //
 // 계약:
@@ -134,7 +141,8 @@ public:
     // 않고 Update의 결과로 준다.
     // 오류(아무것도 시작하지 않는다): staging 예산이 찼으면 CapacityExceeded(앞의 전송이 끝난 뒤
     // 다시 부른다), mip 수가 틀리거나(같음, 0, N 초과) 올림에 source가 없거나 fullDesc가 위 규칙에
-    // 맞지 않거나 새 mip이 staging 예산보다 크면 InvalidArgument, 할당 실패 OutOfMemory.
+    // 맞지 않거나, 블록 압축 텍스처의 새 가장 큰 mip이 블록 크기의 배수가 아니거나, 새 mip이
+    // staging 예산보다 크면 InvalidArgument(다시 불러도 같다), 할당 실패 OutOfMemory.
     Result<MipTransferHandle> Begin(const MipTransferDesc& desc) noexcept;
 
     // 취소를 요청한다. 결과는 Update로 받는다. 끝난 전송과 죽은 핸들은 무시한다.

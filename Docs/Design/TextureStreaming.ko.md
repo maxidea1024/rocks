@@ -1,6 +1,6 @@
 # 텍스처 스트리밍 설계
 
-기준일: 2026-12-28, 개정 11. [엔진 구현 계획](EngineImplementationPlan.ko.md) 9.5절 "필수 Texture Streaming"을 구현 스펙으로 정한다. 계획 9.5절은 요구와 수용 시험(TX01–TX08)을 정하고, 이 문서는 구조·계산식·실행 단계·Graphics 요구·단계를 정한다. 사용자 분담 결정(2026-11-16 "이것도 니가해")에 따라 렌더 세션이 맡는다. 압축·색 보정은 에셋 세션 몫이다.
+기준일: 2026-12-28, 개정 12. [엔진 구현 계획](EngineImplementationPlan.ko.md) 9.5절 "필수 Texture Streaming"을 구현 스펙으로 정한다. 계획 9.5절은 요구와 수용 시험(TX01–TX08)을 정하고, 이 문서는 구조·계산식·실행 단계·Graphics 요구·단계를 정한다. 사용자 분담 결정(2026-11-16 "이것도 니가해")에 따라 렌더 세션이 맡는다. 압축·색 보정은 에셋 세션 몫이다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론)의 현재 기본 경로다. 경로는 `Engine/Source/Runtime/` 기준이며 다음 약어를 쓴다.
 - `ES/` = `Engine/Private/Streaming/`
@@ -356,7 +356,7 @@ Rocks 규칙:
 | 단계 | 실행하는 곳 | 올림 | 내림 |
 |---|---|---|---|
 | 1 승인 | 게임 lane | 임시 peak·staging·업로드 예산 승인. 실패하면 다음 프레임으로 미룬다 | 임시 peak 승인 |
-| 2 읽기 | 게임 lane이 내고 IO가 채운다 | staging을 확보하고, 올릴 mip마다 `StreamedBulk`로 staging에 바로 읽는다 | 없음 |
+| 2 읽기 | 게임 lane이 내고 IO가 채운다 | staging을 확보하고, 올릴 mip마다 소스(`StreamedBulk`)에 읽기를 낸다. 소스는 검증한 byte를 staging에 쓴다(5.4절) | 없음 |
 | 3 검증 | IO 완료 worker | `StreamedBulk`가 덮는 sidecar 블록의 해시로 검증한다. 다르면 `CorruptData`로 끝낸다(TX01) | 없음 |
 | 4 할당 | 렌더 lane | 새 mip 수의 장치 텍스처를 만든다. 읽기가 모두 끝난 뒤라 구+신이 함께 있는 시간이 짧고, 취소된 전송은 장치 자원을 만들지 않는다 | 새 작은 텍스처를 만든다 |
 | 5 기록 | 렌더 lane(4와 같은 작업) | 공유 mip을 옛 텍스처에서 새 텍스처로 GPU 복사하고, 새 mip을 staging에서 올린다. 둘 다 업로드 기록에 쌓여 다음 프레임보다 먼저 실행된다 | 공유 mip GPU 복사 |
@@ -403,11 +403,14 @@ Rocks 규칙:
 ### 5.4 staging pool과 IO
 
 - 스트리밍 staging pool은 프레임 업로드 ring(GX8)과 따로 둔다. 2K BC3 텍스처의 mip 하나가 수 MB이므로 프레임 ring에 맞지 않는다.
-- 할당 대상은 IO 목적지로 직접 쓸 수 있는 CPU 가시 메모리다. RenderBase 6.5절의 4 KiB 정렬과 맞물려, 압축이 없는 덩어리는 staging에 바로 읽는다. 패키지 압축이 있으면 CPU 버퍼(decode staging 예산)에 읽고, Core 압축 모듈이 staging에 해제한다.
+- 할당 대상은 IO 목적지로 직접 쓸 수 있는 CPU 가시 메모리다. RenderBase 6.5절의 4 KiB 정렬과 맞물려, 압축도 검증도 없는 덩어리는 staging에 바로 읽을 수 있다. 지금의 `StreamedBulk`는 그렇게 하지 않는다: 해시를 블록 단위로 확인하려고 요청 범위를 덮는 블록들을 자기 scratch 메모리에 읽고, 확인한 뒤 staging에 복사한다. 그래서 읽는 동안 같은 크기의 CPU 메모리가 하나 더 든다. 패키지 압축이 있으면 CPU 버퍼(decode staging 예산)에 읽고, Core 압축 모듈이 staging에 해제한다.
 - OpenGL ES는 staging이 CPU 메모리다.
   - 업로드는 `glTexSubImage*`, 블록 압축은 `glCompressedTexSubImage*`다.
   - client 메모리 업로드는 호출이 반환되면 staging을 다시 써도 된다.
   - 업로드를 pixel buffer object로 바꾸면 그 staging은 fence 뒤에 회수한다.
+- staging에서 텍스처로 가는 복사는 바로 하는 것이 기본이다. 배치가 장치 규칙에 맞지 않으면 프레임 업로드 ring에 옮겨 올린다. ring이 가득 차 있으면 앞 업로드의 fence를 기다릴 수 있다.
+  - D3D12: 행의 byte 수가 256의 배수이고 slice마다의 시작이 512 byte 정렬이면 바로 복사한다. RGBA8은 폭 64, BC7·BC3은 폭 64, BC1은 폭 128부터다. 그보다 작은 mip은 ring을 거치지만 작다.
+  - Vulkan: 시작이 texel 블록 크기의 정렬이면 바로 복사한다. 전송은 512 byte 정렬로 놓으므로 블록 크기가 2의 거듭제곱인 형식은 늘 그렇다(3채널 형식만 ring을 거칠 수 있다).
 - 회수는 업로드 fence 완료 뒤다. 크기 상한은 4.5절 IO·decode staging 예산이다.
 - IO 우선순위는 로드 우선순위(4.7절)로 정한다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
 - IO·hash 실패는 그 전송을 오류로 끝낸다. 그 텍스처는 현재 상주 상태를 유지하고 실패 상한(4.7절)에 기록한다. 상주 꼬리 실패는 4.6절 fallback이다.
@@ -448,7 +451,7 @@ TS2는 다섯 단계로 나눈다. 앞의 것이 뒤의 것의 기반이다.
 
 **`ExchangeTexture`.** Ready인 handle이 가리키는 장치 텍스처를 바꾸고 옛 것을 돌려준다. 옛 것의 `Retire`는 부른 쪽이 한다.
 - handle 값은 바뀌지 않는다. 그래서 프레임 packet, 머티리얼의 텍스처 표, UI 등록을 다시 만들지 않는다. 그리는 쪽은 프레임마다 handle로 장치 텍스처를 찾는다.
-- lease가 남아 있으면 `Busy`다. 렌더 그래프는 프레임 작업이 끝날 때 lease를 놓으므로, 프레임 사이의 작업에서는 lease가 없다. `Busy`인 전송은 만든 것을 버리고 실패로 끝내지 않는다. 다음 lane 작업에서 다시 한다.
+- lease가 남아 있으면 `Busy`다. 렌더 그래프는 프레임 작업이 끝날 때 lease를 놓으므로, 프레임 사이의 작업에서는 lease가 없다. 전송은 장치 텍스처를 만들기 전에 lease를 먼저 보고, 있으면 실패로 끝내지 않고 다음 lane 작업에서 다시 한다.
 - Retire 대행자(`RenderRetireSink`)가 있는 handle은 `InvalidArgument`다. 그 장치 자원의 소유자가 따로 있다.
 
 **`MipTransferQueue`(TS2b).** 전송 하나를 `Begin`으로 시작하고 결과를 `Update`로 받는다. 모든 함수는 게임 lane에서 부른다.
@@ -463,10 +466,11 @@ TS2는 다섯 단계로 나눈다. 앞의 것이 뒤의 것의 기반이다.
 - **렌더 lane 작업을 callback이 아니라 `Update`가 내는 까닭.** Inline 모드의 lane은 작업을 낸 스레드에서 돈다. IO worker가 내면 장치를 소유하지 않은 스레드가 장치를 부른다. 읽기가 끝난 뒤 다음 프레임까지 기다리지만, 게시는 어차피 프레임 사이에 한다.
 - **읽는 곳.** `RenderStreamSource`로 읽는다. 조각 번호는 전체 사슬의 mip 번호다. 그래서 이 모듈은 에셋 런타임을 부르지 않고, 시험은 메모리로 읽는다. 실제 소스는 World 연결(TS2c)이 `StreamedBulk`로 만든다. 큐는 결과를 줄 때 `OnRendererReleased`를 한 번 부른다. `Begin`이 실패하면 부르지 않는다.
 - **읽기 실패.** 첫 오류를 결과로 준다. 남은 읽기는 취소를 요청하고, 모두 끝난 뒤에 staging을 놓는다. `Read`가 바로 돌려준 실패도 같은 길로 온다. 그래서 부른 쪽은 읽기 오류를 한 곳에서만 다룬다.
-- **staging이 모자람.** `Begin`이 `CapacityExceeded`이고 아무것도 시작하지 않는다. 다음 프레임에 다시 부른다.
+- **staging이 모자람.** `Begin`이 `CapacityExceeded`이고 아무것도 시작하지 않는다. 다음 프레임에 다시 부른다. 새 mip이 예산 전체보다 크면 기다려도 자리가 나지 않으므로 `InvalidArgument`다. 부른 쪽은 이것을 계획에 실패로 알려(`ReportFailure`) 같은 요청이 매 프레임 되풀이되지 않게 한다.
+- **블록 압축의 크기.** 새 텍스처의 가장 큰 mip은 폭과 높이가 블록 크기의 배수여야 한다(D3D의 규칙이다). 아니면 `Begin`이 `InvalidArgument`다. 정사각 2의 거듭제곱 텍스처는 4×4까지 줄일 수 있다. TS2c는 등록할 때 그런 mip을 상주 하한 아래로 넣는다.
 - **취소.** 읽는 중이면 읽기가 끝난 뒤에, 넘길 차례면 다음 `Update`에서 끝난다. lane 작업은 시작할 때 취소 표시를 한 번 본다. 그 뒤의 취소는 성공으로 끝난다(5.2절의 부분 성공). 취소한 전송은 장치 텍스처를 만들지 않는다.
 - **lease.** 옛 텍스처의 lease가 남아 있으면 장치 텍스처를 만들지 않고 "넘길 차례"로 되돌린다. 다음 `Update`가 다시 낸다. lane에서 바로 다시 내면 lease가 풀릴 때까지 lane이 헛돈다.
-- **게시하지 못한 전송.** 텍스처가 회수되었거나 장치가 실패하면 만든 텍스처를 놓고 오류를 준다. handle은 옛 텍스처를 그대로 가리키고, 결과의 상주 수는 시작할 때의 값이다.
+- **게시하지 못한 전송.** 텍스처가 회수되었거나 장치가 실패하면 만든 텍스처를 놓고 오류를 준다. 회수는 늘 `StaleHandle`이다. `NotFound`는 소스에 그 mip이 없다는 뜻으로만 쓴다(5.4절의 선택 mip). handle은 옛 텍스처를 그대로 가리키고, 결과의 상주 수는 시작할 때의 값이다.
 - **세대.** 큐는 asset revision을 모른다. 판이 바뀌면 캐시가 새 handle을 만들므로, 옛 handle의 전송이 새 판의 텍스처를 바꿀 수 없다. 옛 handle은 회수되고 그 전송은 오류로 끝난다.
 - **끝내기.** `CancelAll`, `WaitForReads`, `Update`, lane의 `Drain`, `Update`의 순서다. 결과를 받지 않은 전송이 남은 채 큐를 없애면 `Fatal`이다. IO가 staging에 쓰고 있을 수 있기 때문이다.
 

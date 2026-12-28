@@ -309,7 +309,9 @@ void StartRead(StreamedBulkReadOp* op) noexcept {
     const StreamedBulkFileRecord& file = *op->file;
     uint64 rangeEnd = 0;
     WidenToBlocks(file, op->fileOffset, op->destination.Size(), op->rangeStart, rangeEnd);
-    if (auto sized = op->scratch.TryResize(static_cast<usize>(rangeEnd - op->rangeStart)); !sized) {
+    // IO가 전부 채우므로 0으로 지우지 않는다(mip 하나가 수 MB다).
+    const usize scratchBytes = static_cast<usize>(rangeEnd - op->rangeStart);
+    if (auto sized = op->scratch.TryAppendUninitialized(scratchBytes); !sized) {
         FailSubmitted(op, sized.Error());
         return;
     }

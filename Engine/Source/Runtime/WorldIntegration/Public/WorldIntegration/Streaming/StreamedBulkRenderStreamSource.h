@@ -35,8 +35,9 @@ namespace rocks {
 //   // 추가 packet을 실을 때 source->Retain(), 그 packet이 거부되면 source->Drop()
 //   // 다 쓰면: source->Detach(); source->Drop();
 //
-// 스레드: Read·Cancel·OnRendererReleased는 렌더 lane, Create·Detach는 게임 lane(AssetManager 소유
-// 스레드), Retain·Drop은 아무 스레드다. StreamedBulk callback(worker 스레드 — 제출 실패면 Read·
+// 스레드: Read·Cancel·OnRendererReleased는 소스를 쓰는 쪽의 스레드 하나(렌더 lane이나 게임 lane —
+// RenderStreamSource.h), Create·Detach는 게임 lane(AssetManager 소유 스레드), Retain·Drop은 아무
+// 스레드다. StreamedBulk callback(worker 스레드 — 제출 실패면 Read·
 // Cancel 안)은 자기 읽기 기록만 정리하고 read.complete를 부른다.
 class ROCKS_WORLDINTEGRATION_API StreamedBulkRenderStreamSource final
     : public render::RenderStreamSource {

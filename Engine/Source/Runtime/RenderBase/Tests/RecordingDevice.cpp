@@ -154,6 +154,10 @@ Result<StagingBuffer> RecordingDevice::AcquireStaging(uint64 bytes) noexcept {
 Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                                        StagingHandle staging,
                                                        uint64 offset) noexcept {
+    if (stagingUploadError_ != ErrorCode::None) {
+        return Result<void>::Failure(stagingUploadError_);
+    }
+
     const TextureState* target = textures_.Find(texture.slot);
     auto memory = staging_.Find(staging);
     if (target == nullptr || !memory) {
@@ -183,6 +187,10 @@ Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, ui
 Result<void> RecordingDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                               TextureHandle source, uint32 sourceMip,
                                               uint32 mipCount) noexcept {
+    if (copyTextureMipsError_ != ErrorCode::None) {
+        return Result<void>::Failure(copyTextureMipsError_);
+    }
+
     const TextureState* to = textures_.Find(destination.slot);
     const TextureState* from = textures_.Find(source.slot);
     if (to == nullptr || from == nullptr) {

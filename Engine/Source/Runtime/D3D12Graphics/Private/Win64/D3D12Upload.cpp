@@ -367,21 +367,19 @@ Result<void> D3D12Device::UploadTextureFromStaging(TextureHandle handle, uint32 
         bytes > memory.Value().size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
-    // 다중 plane과 slice 여럿(배열·cube)은 subresource마다 footprint가 달라 ring에 옮겨 올린다.
-    if (PixelFormatPlaneCount(record->format) != 1 || record->slices != 1) {
-        return RecordTextureUpload(
-            *record, mipLevel, 1,
-            Span<const uint8>(memory.Value().data + offset, static_cast<usize>(bytes)), true);
-    }
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
     UINT64 total = 0;
     const D3D12_RESOURCE_DESC resourceDesc = record->resource->GetDesc();
     device_->GetCopyableFootprints(&resourceDesc, mipLevel, 1, 0, &footprint, nullptr, nullptr,
                                    &total);
-    // 행 간격이 장치 정렬과 같고 시작이 배치 정렬이면 staging에서 바로 복사한다(3D 깊이 면도
-    // RowPitch × 행 수 간격으로 이어진다). 아니면 ring에 장치 정렬로 다시 옮긴다(RenderBase 6.5절:
-    // 장치 정렬은 렌더 업로드가 맞춘다).
-    if (footprint.Footprint.RowPitch != rowBytes || offset % TexturePlacementAlignment != 0) {
+    // 행 간격이 장치 정렬과 같고 slice마다의 시작이 배치 정렬이면 staging에서 바로 복사한다(3D 깊이
+    // 면은 RowPitch × 행 수 간격으로 이어진다). 아니면 ring에 장치 정렬로 다시 옮긴다(RenderBase
+    // 6.5절: 장치 정렬은 렌더 업로드가 맞춘다). 다중 plane은 plane마다 footprint가 달라 늘 옮긴다.
+    const uint64 sliceBytes = bytes / record->slices;
+    const bool placed = offset % TexturePlacementAlignment == 0 &&
+                        (record->slices == 1 || sliceBytes % TexturePlacementAlignment == 0);
+    if (PixelFormatPlaneCount(record->format) != 1 || footprint.Footprint.RowPitch != rowBytes ||
+        !placed) {
         return RecordTextureUpload(
             *record, mipLevel, 1,
             Span<const uint8>(memory.Value().data + offset, static_cast<usize>(bytes)), true);
@@ -394,9 +392,14 @@ Result<void> D3D12Device::UploadTextureFromStaging(TextureHandle handle, uint32 
     if (!marked) {
         return marked;
     }
-    footprint.Offset = offset;
-    CopyTextureFrom(*record, mipLevel, 0, mipLevel,
-                    static_cast<ID3D12Resource*>(memory.Value().resource), footprint, true);
+    // 같은 mip의 slice는 footprint의 모양이 같고 시작만 다르다.
+    for (uint32 slice = 0; slice < record->slices; ++slice) {
+        footprint.Offset = offset + sliceBytes * slice;
+        CopyTextureFrom(
+            *record, mipLevel, slice,
+            d3d12::SubresourceIndex(mipLevel, slice, 0, record->mipLevels, record->slices),
+            static_cast<ID3D12Resource*>(memory.Value().resource), footprint, true);
+    }
     return Result<void>::Success();
 }
 

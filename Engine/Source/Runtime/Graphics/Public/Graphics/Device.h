@@ -928,6 +928,9 @@ public:
     virtual Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept = 0;
 
     // staging의 offset부터 텍스처 mip 하나(모든 slice·깊이 면, UpdateTexture와 같은 배치)를 올린다.
+    // 배치가 장치의 복사 규칙에 맞으면 staging에서 바로 복사한다(D3D12: 행의 byte 수가 256의
+    // 배수이고 slice마다의 시작이 512 byte 정렬). 아니면 업로드 ring에 옮겨 올리며, 이때는
+    // UpdateTexture처럼 ring이 빌 때까지 기다릴 수 있다.
     // 실패: stale handle StaleHandle, 범위 밖 InvalidArgument. staging은 이 업로드의 fence 뒤까지
     // 재사용되지 않는다.
     virtual Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,

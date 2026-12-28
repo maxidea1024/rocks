@@ -617,6 +617,16 @@ public:
         createTextureError_ = error;
     }
 
+    // None이 아니면 UploadTextureFromStaging·CopyTextureMips가 이 오류로 실패하고 아무것도 쌓지
+    // 않는다(텍스처를 채우다 실패하는 경로 시험). 장치를 쓰기 전에 부른다.
+    void SetStagingUploadError(ErrorCode error) noexcept {
+        stagingUploadError_ = error;
+    }
+
+    void SetCopyTextureMipsError(ErrorCode error) noexcept {
+        copyTextureMipsError_ = error;
+    }
+
     // None이 아니면 CreateBuffer가 이 오류로 실패한다(버퍼 생성 실패 경로 시험).
     void SetCreateBufferError(ErrorCode error) noexcept {
         createBufferError_ = error;
@@ -888,6 +898,8 @@ private:
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
     ErrorCode createBufferError_ = ErrorCode::None;
+    ErrorCode stagingUploadError_ = ErrorCode::None;
+    ErrorCode copyTextureMipsError_ = ErrorCode::None;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;
