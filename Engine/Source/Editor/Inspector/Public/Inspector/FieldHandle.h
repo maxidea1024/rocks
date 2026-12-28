@@ -4,6 +4,7 @@
 #include <Inspector/InspectorSliderRange.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
@@ -116,6 +117,14 @@ enum class InspectorRotationAxis : uint8 {
 
 // 회전 축 수다(InspectorRotationAxis 값이 0부터 이 수 앞까지의 번호다).
 inline constexpr uint32 InspectorRotationAxisCount = 3;
+
+// struct 멤버를 C++ 값으로 보는 함수다(FieldHandle::VisitMember). value는 멤버 값의 사본이고 부르는
+// 동안만 유효하다. target은 대상 번호다.
+using InspectorMemberVisitor = Delegate<void(const void* value, uint32 target)>;
+
+// struct 멤버를 C++ 값으로 고치는 함수다(FieldHandle::EditMember). value는 대상 값의 사본이고, 참을
+// 돌려주면 그 사본이 대상에 들어간다. 거짓이면 그 대상은 그대로다. 실패하면 그 대상은 쓰지 않는다.
+using InspectorMemberEditor = Delegate<Result<bool>(void* value, uint32 target)>;
 
 // Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
 // 행 키만 쥐고, 부를 때마다 원본이 지금 마디를 다시 찾는다(원본이 다시 지어 행이 없어졌으면
@@ -532,6 +541,39 @@ public:
     // Success가 아니면 Transaction을 취소하고 그 결과를 돌려준다. 오류: struct가 아닌 행
     // Unsupported, 없는 멤버 NotFound, 나머지는 Set과 같다.
     Result<CommandResult> SetMembers(Span<const InspectorMemberValue> values) const noexcept;
+
+    // struct 행의 멤버를 C++ 값으로 읽고 고친다(29장 ST6d18, STD415). 행으로 보이지 않는
+    // 멤버(내놓지 않은 필드)도 된다. FieldValue로 나타낼 수 없는 값을 칸 하나가 통째로 편집할 때
+    // 쓴다(곡선). member는 멤버 필드의 도구 이름, type은 그 멤버의 struct 형식이다. 함수가 받는
+    // 주소는 그 C++ 형식의 사본이다.
+    //
+    // EditMember는 되돌리기 하나다. 모든 대상이 거짓이면 기록 없이 성공이다. title이 비면 "Edit
+    // {이름}"이다. 값의 검증 hook이 거부한 사본은 들어가지 않는다(Failed). 최상위 필드에 setter가
+    // 있으면 명령이 거부한다(NotEditable).
+    // BeginEdit와 EndEdit 사이의 EditMember는 되돌리기 하나로 모인다(이 행의 끌기다 — IsDragging,
+    // 그동안 다른 쓰기는 Busy). EndEdit(false), CancelDrag, 다시 짓기는 시작 값으로 되돌린다. 그
+    // 사이에 실패한 쓰기가 있으면 EndEdit(true)도 취소한다. 쓴 것이 없으면 기록을 남기지 않는다.
+    //
+    // 오류: 없는 행이나 멤버 NotFound, struct 행이 아님 Unsupported, 멤버가 type이 아님
+    // TypeMismatch, 읽기 전용 PermissionDenied, 끌기 중인 다른 행 Busy, 열지 않은 EndEdit
+    // WrongContext, 묶이지 않은 함수 InvalidArgument, 사본을 뜰 수 없는 값(강한 참조를 담음)
+    // Unsupported, 할당 실패. 명령의 거부·충돌·실패는 성공 결과 안의 CommandResult다.
+    //
+    // 사용 예(곡선에 키 하나 더하기):
+    //   auto edited = handle.EditMember(
+    //       "curve", GeneratedType<TangentCurve>::Id(),
+    //       InspectorMemberEditor::CreateLambda([&](void* value, uint32) -> Result<bool> {
+    //           auto added = static_cast<TangentCurve*>(value)->TryAddKey(key);
+    //           return added ? Result<bool>::Success(true)
+    //                        : Result<bool>::Failure(added.Error());
+    //       }));
+    Result<void> VisitMember(StringView member, TypeId type,
+                             const InspectorMemberVisitor& visitor) const noexcept;
+    Result<CommandResult> EditMember(StringView member, TypeId type,
+                                     const InspectorMemberEditor& editor,
+                                     StringView title = {}) const noexcept;
+    Result<CommandResult> BeginEdit(StringView title = {}) const noexcept;
+    Result<CommandResult> EndEdit(bool keep) const noexcept;
 
     // 값 칸이 쓰는 대상 Registry 도움이다(29.4절 4).
     // enum 필드의 enum 스키마 lease다(Enum()으로 읽는다 — 쥐는 동안 스키마가 산다). 오류: 없는 행

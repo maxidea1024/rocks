@@ -1117,7 +1117,8 @@ Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
 
 Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& value,
                                                 bool commit) noexcept {
-    if (key == 0 || dragKey_ != key || dragKind_ == DragKind::Rotation) {
+    if (key == 0 || dragKey_ != key || dragKind_ == DragKind::Rotation ||
+        dragKind_ == DragKind::Member) {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
@@ -1166,7 +1167,8 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
-    // 회전·비율 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2 — 시작 값으로 돌아간다).
+    // 회전·비율·멤버 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2·ST6d18 — 시작 값으로
+    // 돌아간다).
     const bool transaction = TransactionDrag();
     const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result =
@@ -1359,10 +1361,12 @@ void InspectorSource::ClearDrag() noexcept {
     dragKind_ = DragKind::Value;
     rotationStarts_.Clear();
     ratioStarts_.Clear();
+    memberWritten_ = false;
+    memberFailed_ = false;
 }
 
 bool InspectorSource::TransactionDrag() const noexcept {
-    return dragKind_ == DragKind::Rotation || dragKind_ == DragKind::Ratio;
+    return dragKind_ != DragKind::Value;
 }
 
 void InspectorSource::AbandonDrag() noexcept {
@@ -1725,7 +1729,10 @@ Result<SharedPtr<ui::Element>> InspectorSource::KeepCell(uint64 key,
                                                          InspectorValueCell&& cell) noexcept {
     // 다시 보일 칸을 기억한다(같은 행의 앞 칸은 격자가 버렸다 — 새 칸으로 바꾼다).
     if (cell.element && cell.sync.IsBound()) {
-        LiveCell live{.key = key, .element = cell.element, .sync = Move(cell.sync)};
+        LiveCell live{.key = key,
+                      .element = cell.element,
+                      .sync = Move(cell.sync),
+                      .syncsWhileFocused = cell.syncsWhileFocused};
         LiveCell* same = nullptr;
         for (LiveCell& existing : cells_) {
             if (existing.key == key) {
@@ -1778,7 +1785,7 @@ void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
             focused = at == element.Get();
         }
 
-        if (focused) {
+        if (focused && !cell.syncsWhileFocused) {
             continue;
         }
 

@@ -235,6 +235,14 @@ public:
     // ST6d2c1).
     Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,
                                        StringView title = {}) noexcept;
+    // struct 멤버를 C++ 값으로 읽고 고친다(29장 ST6d18 — 규칙은 FieldHandle::VisitMember 주석).
+    Result<void> VisitMember(uint64 key, StringView member, TypeId type,
+                             const InspectorMemberVisitor& visitor) const noexcept;
+    Result<CommandResult> EditMember(uint64 key, StringView member, TypeId type,
+                                     const InspectorMemberEditor& editor,
+                                     StringView title) noexcept;
+    Result<CommandResult> BeginMemberEdit(uint64 key, StringView title) noexcept;
+    Result<CommandResult> EndMemberEdit(uint64 key, bool keep) noexcept;
     // quaternion 행 회전 편집이다(29장 ST6d2b — 규칙은 FieldHandle::SetRotationAxis 주석).
     // quaternion 행의 축별 Euler 각이다(규칙은 FieldHandle::ReadRotationAxes 주석).
     Result<void> ReadRotationAxes(uint64 key,
@@ -686,7 +694,26 @@ private:
                                          StringView title, bool skipSame, uint32& written) noexcept;
     // 끌기를 끝낸다(종류·시작 값 상태를 지운다).
     void ClearDrag() noexcept;
-    // 끌기가 BeginTransaction 범위인지다(회전·비율 끌기 — 취소는 CancelTransaction).
+    // 행의 멤버까지의 경로다(29장 ST6d18). 키는 표의 것이라 다시 지을 때까지 유효하다.
+    struct MemberLocation {
+        PropertyPath View() const noexcept {
+            return PropertyPath{Span<const PathStep>(steps, count), keys};
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        usize count = 0;
+        Span<const PathKey> keys{};
+    };
+
+    // key 행(struct)의 멤버까지의 경로를 out에 둔다. 오류: 없는 행이나 멤버 NotFound, 멤버 행이
+    // 없는 행 Unsupported, 멤버가 type struct가 아님 TypeMismatch, 경로가 너무 깊음
+    // InvalidArgument, 스키마 조회 오류.
+    Result<void> MemberPath(uint64 key, StringView member, TypeId type,
+                            MemberLocation& out) const noexcept;
+    // 대상 하나의 멤버 사본을 editor로 고쳐 넣는다(EditFields 안 — 참이면 바뀌었다).
+    Result<bool> EditMemberOf(ObjectHandle target, uint32 index, PropertyPath path,
+                              const InspectorMemberEditor& editor) const noexcept;
+    // 끌기가 BeginTransaction 범위인지다(회전·비율·멤버 끌기 — 취소는 CancelTransaction).
     bool TransactionDrag() const noexcept;
 
     // 비율 행과 그 멤버 마디(x·y·z 순), 쓰는 멤버 번호다(29장 ST6d2c2).
@@ -717,12 +744,13 @@ private:
     Result<CommandResult> BeginRatioDrag(uint64 key, InspectorNode& member) noexcept;
     Result<CommandResult> StepRatioDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
 
-    // 끌기 종류다(값 — 명령 끌기 BeginInteractive, 회전·비율 — 멤버를 대상마다 쓰는
+    // 끌기 종류다(값 — 명령 끌기 BeginInteractive, 회전·비율·멤버 — 멤버를 대상마다 쓰는
     // BeginTransaction 범위).
     enum class DragKind : uint8 {
         Value,
         Rotation,
         Ratio,
+        Member,
     };
 
     // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
@@ -730,6 +758,7 @@ private:
         uint64 key = 0;
         WeakPtr<ui::Element> element;
         InspectorValueSync sync;
+        bool syncsWhileFocused = false;
     };
 
     Allocator& allocator_;
@@ -758,6 +787,9 @@ private:
     DragKind dragKind_ = DragKind::Value;
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
+    // 멤버 편집 묶음이 쓴 것이 있는지, 실패한 쓰기가 있는지다(29장 ST6d18 — EndMemberEdit).
+    bool memberWritten_ = false;
+    bool memberFailed_ = false;
     InspectorPreferences* preferences_ = nullptr;
     // 보기의 기준과 지금 대상이 준 기준이다(대상의 것이 먼저다 — Defaults).
     InspectorDefaultsProvider* defaults_ = nullptr;

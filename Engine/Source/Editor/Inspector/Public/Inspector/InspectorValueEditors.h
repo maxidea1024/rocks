@@ -60,6 +60,9 @@ using InspectorValueSync =
 struct InspectorValueCell {
     SharedPtr<ui::Element> element{};
     InspectorValueSync sync{};
+    // 참이면 초점이 칸 안에 있어도 sync를 부른다(29장 ST6d18). 치던 글자를 잃을 일이 없는 칸에
+    // 쓴다: 곡선 화면에 초점을 둔 채 되돌려도 곡선이 따라온다. 이 행의 끌기 중에는 부르지 않는다.
+    bool syncsWhileFocused = false;
 };
 
 // 값 칸 공장이다(UE IPropertyTypeCustomization::CustomizeHeader의 값 칸 몫). 실패는 그 오류다(행

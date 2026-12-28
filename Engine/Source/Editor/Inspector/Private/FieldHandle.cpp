@@ -378,6 +378,26 @@ FieldHandle::SetMembers(Span<const InspectorMemberValue> values) const noexcept 
     return source_ != nullptr ? source_->WriteMembers(key_, values) : NoSource();
 }
 
+Result<void> FieldHandle::VisitMember(StringView member, TypeId type,
+                                      const InspectorMemberVisitor& visitor) const noexcept {
+    return source_ != nullptr ? source_->VisitMember(key_, member, type, visitor)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<CommandResult> FieldHandle::EditMember(StringView member, TypeId type,
+                                              const InspectorMemberEditor& editor,
+                                              StringView title) const noexcept {
+    return source_ != nullptr ? source_->EditMember(key_, member, type, editor, title) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::BeginEdit(StringView title) const noexcept {
+    return source_ != nullptr ? source_->BeginMemberEdit(key_, title) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::EndEdit(bool keep) const noexcept {
+    return source_ != nullptr ? source_->EndMemberEdit(key_, keep) : NoSource();
+}
+
 Result<TypeLease> FieldHandle::AcquireEnum() const noexcept {
     if (source_ == nullptr) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
