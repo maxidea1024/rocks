@@ -175,11 +175,11 @@ Result<void> ControlRigGraphSchema::FitNewNodeToPin(const nodegraph::NodeTypeDes
                                                     Allocator& allocator,
                                                     Array<uint8>& properties) const noexcept {
     const ControlRigCatalogNode* created = catalog_.Find(type.type);
-    const bool isVariable =
-        IsFlow(created, Kind::GetVariable) || IsFlow(created, Kind::SetVariable);
+    const bool picksType = IsFlow(created, Kind::GetVariable) ||
+                           IsFlow(created, Kind::SetVariable) || IsFlow(created, Kind::Constant);
     const bool isSwitch = IsFlow(created, Kind::Switch);
     const ControlRigEnum* found = catalog_.PinTypes().Enum(from.type);
-    if ((!isVariable && !isSwitch) || !IsRigValuePinType(from.type) ||
+    if ((!picksType && !isSwitch) || !IsRigValuePinType(from.type) ||
         (isSwitch && (found == nullptr || IsRigArrayPinType(from.type)))) {
         return Result<void>::Success();
     }

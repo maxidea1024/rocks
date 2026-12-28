@@ -139,13 +139,15 @@ private:
         Bytes,
         Array,
         BoolToInt,
+        BoolToFloat,
         IntToFloat,
         QuaternionToRotator,
         RotatorToQuaternion,
         // 색의 성분은 메모리에 float로 있다.
         SingleToDouble,
         DoubleToSingle,
-        IntToSingle
+        IntToSingle,
+        BoolToSingle
     };
 
     struct Copy {

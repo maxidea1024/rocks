@@ -109,9 +109,10 @@ Result<bool> ControlRigCompilation::ReadPinValue(uint32 node, uint32 pin,
         }
     }
 
-    const bool usesPreset = !isWritten && source.kind == RigPinKind::Value;
+    const RigValueType valueType = RigPinValueType(type);
     if (auto filled = FillDefault(
-            type, usesPreset ? source.defaultValue : RigPinDefault::Of(RigPinValueType(type)), out);
+            type, isWritten ? RigPinDefault::Of(valueType) : RigPinDefaultAs(source, valueType),
+            out);
         !filled) {
         return Result<bool>::Failure(filled.Error());
     }
@@ -133,8 +134,15 @@ Result<RigOperand> ControlRigCompilation::PinConstant(uint32 node, uint32 pin) n
     }
 
     if (!isValid.Value()) {
-        auto reported = ReportFormat(Code::InvalidPinValue, node, key.Value(),
-                                     "The value of the pin is not a valid {}", TypeName(type));
+        // 이어진 것이 모두 Int라 정수로 정해진 노드에 소수를 적은 것이다.
+        const bool isWhole = PinsOf(node)[pin].pin.kind == RigPinKind::Any &&
+                             RigPinValueType(type) == RigValueType::Int;
+        auto reported =
+            isWhole ? Report(Code::InvalidPinValue, node, key.Value(),
+                             "The node computes with Int because every connection is Int. Connect "
+                             "the input through To Float to use fractions")
+                    : ReportFormat(Code::InvalidPinValue, node, key.Value(),
+                                   "The value of the pin is not a valid {}", TypeName(type));
         return reported ? DefaultConstant(type) : Result<RigOperand>::Failure(reported.Error());
     }
 

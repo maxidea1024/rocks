@@ -171,7 +171,8 @@ TEST(ControlRigEdit_NewNodesFitThePin) {
     for (const nodegraph::PinTypeId type :
          {RigPinTypeOf(RigValueType::Name, false), RigPinTypeOf(RigValueType::Transform, true),
           nodegraph::PinTypeId(order), nodegraph::PinTypeId(order + 1)}) {
-        for (const StringView key : {ControlRigGetVariableNodeKey, ControlRigSetVariableNodeKey}) {
+        for (const StringView key : {ControlRigGetVariableNodeKey, ControlRigSetVariableNodeKey,
+                                     ControlRigConstantNodeKey}) {
             CHECK(TypeOfPin(scene, AddFitted(scene, key, type), "Value") == type);
         }
     }
@@ -451,6 +452,15 @@ TEST(ControlRigEdit_AnyPinValuesFollowTheConnections) {
     scene.Connect(source, "Int", number, "Value0");
     scene.Connect(source, "Float", number, "Value1");
     CHECK(kindIs(number, "Value3", GraphPinValueKind::Float));
+
+    // Int를 받아 Float로 내면 하나씩이라 Float다. Int가 더 많으면 Int다.
+    const Guid mixed = scene.Add(ControlRigSelectNodeKey, env.PinCount(4));
+    scene.Connect(source, "Int", mixed, "Value0");
+    CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Integer));
+    scene.Connect(mixed, "Result", target, "Vec3.X");
+    CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Float));
+    scene.Connect(source, "Int", mixed, "Value1");
+    CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Integer));
 
     // 회전은 서로 바뀐다. 하나씩이면 번호가 작은 것이고 많은 쪽을 따른다.
     const Guid rotation = scene.Add(ControlRigSelectNodeKey, env.PinCount(4));

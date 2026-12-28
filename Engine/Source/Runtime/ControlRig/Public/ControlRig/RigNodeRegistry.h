@@ -62,12 +62,20 @@ public:
     }
 
 private:
+    friend ROCKS_CONTROLRIG_API Result<void>
+    RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept;
+
     Array<RegisteredRigNode> nodes_;
     uint64 nextId_ = 1;
     uint64 revision_ = 0;
 };
 
-// 프로세스가 함께 쓰는 등록표다. 게임 모듈의 시작 함수와 쿠킹 도구가 엔진 객체 없이 쓴다.
+// 엔진의 노드를 모두 등록한다(Docs/Design/ControlRig 9·10장). 이미 있으면 그대로 성공한다. 시험과
+// 도구가 자기 등록표에 부른다. 오류: 할당 실패. 그때 표는 그대로다.
+ROCKS_CONTROLRIG_API Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept;
+
+// 프로세스가 함께 쓰는 등록표다. 엔진의 노드가 들어 있다. 게임 모듈의 시작 함수와 쿠킹 도구가 엔진
+// 객체 없이 쓴다.
 ROCKS_CONTROLRIG_API RigNodeRegistry& EngineRigNodes() noexcept;
 
 // 속성 Record를 연다. 지금 버전만 받는다. 버전이 다르면 Unsupported다. bytes가 비어 있으면 모두

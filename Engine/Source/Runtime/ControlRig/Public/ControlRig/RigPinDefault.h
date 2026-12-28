@@ -67,6 +67,35 @@ struct RigPinDefault {
 
         return value;
     }
+
+    // type의 1이다. 벡터와 색은 성분마다 1이고, 1이 없는 타입은 기본값이다.
+    static constexpr RigPinDefault OneOf(RigValueType type) noexcept {
+        RigPinDefault value = Of(type);
+        uint32 count = 0;
+        switch (type) {
+        case RigValueType::Int:
+        case RigValueType::Float:
+            count = 1;
+            break;
+        case RigValueType::Vec2:
+            count = 2;
+            break;
+        case RigValueType::Vec3:
+            count = 3;
+            break;
+        case RigValueType::Color:
+            count = 4;
+            break;
+        default:
+            break;
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            value.numbers[index] = 1.0;
+        }
+
+        return value;
+    }
 };
 
 } // namespace rocks

@@ -1,3 +1,5 @@
+#include "Nodes/BuiltInRigNodes.h"
+
 #include <Base/Checked.h>
 #include <Base/NumericLimits.h>
 #include <ControlRig/RigComponentPath.h>
@@ -112,6 +114,8 @@ bool IsPinValid(const RigNodePin& pin) noexcept {
            pin.kind <= RigPinKind::Any && pin.direction <= RigPinDirection::InOut &&
            (pin.kind != RigPinKind::Execution ||
             (!pin.isArray && pin.direction != RigPinDirection::InOut)) &&
+           (!pin.startsAtOne || (pin.kind == RigPinKind::Any && !pin.isArray &&
+                                 pin.direction == RigPinDirection::Input)) &&
            IsPinDefaultValid(pin) && IsPinEnumValid(pin);
 }
 
@@ -294,10 +298,40 @@ const RegisteredRigNode* RigNodeRegistry::Find(StringView key) const noexcept {
     return nullptr;
 }
 
+Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
+    const Span<const RigNodeType> groups[] = {
+        rig_nodes::ArithmeticNodes(), rig_nodes::RangeNodes(), rig_nodes::TrigonometryNodes(),
+        rig_nodes::VectorNodes(),     rig_nodes::LogicNodes(), rig_nodes::MakeNodes(),
+    };
+
+    if (registry.Find(groups[0][0].key) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    const usize first = registry.nodes_.Size();
+    for (const Span<const RigNodeType>& group : groups) {
+        for (const RigNodeType& type : group) {
+            auto added = registry.Register(type, ModuleLease());
+            if (added) {
+                continue;
+            }
+
+            while (registry.nodes_.Size() > first) {
+                (void)registry.nodes_.TryPopBack();
+            }
+
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 RigNodeRegistry& EngineRigNodes() noexcept {
     // 모듈의 시작 함수보다 먼저 쓰일 수 있어 함수 안 정적 객체로 둔다.
     struct SharedNodes {
         SharedNodes() noexcept : registry(allocator) {
+            ROCKS_ASSERT(static_cast<bool>(RegisterBuiltInRigNodes(registry)));
         }
 
         SystemAllocator allocator;

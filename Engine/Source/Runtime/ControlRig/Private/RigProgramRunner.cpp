@@ -279,6 +279,12 @@ bool RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
     case CopyMode::BoolToInt:
         Write<int32>(copy.target, Read<bool>(copy.source) ? 1 : 0);
         break;
+    case CopyMode::BoolToFloat:
+        Write<double>(copy.target, Read<bool>(copy.source) ? 1.0 : 0.0);
+        break;
+    case CopyMode::BoolToSingle:
+        Write<float>(copy.target, Read<bool>(copy.source) ? 1.0f : 0.0f);
+        break;
     case CopyMode::IntToFloat:
         Write<double>(copy.target, static_cast<double>(Read<int32>(copy.source)));
         break;

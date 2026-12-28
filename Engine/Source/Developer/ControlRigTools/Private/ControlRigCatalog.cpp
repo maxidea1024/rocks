@@ -275,6 +275,7 @@ Result<void> ControlRigCatalog::Add(nodegraph::NodeTypeRegistry& registry,
         }
     } else {
         descriptor.menu.category = entry.node.type.category;
+        descriptor.menu.keywords = entry.node.type.keywords;
         descriptor.menu.tooltip = entry.node.type.tooltip;
         descriptor.migrate = entry.node.type.migrate;
     }

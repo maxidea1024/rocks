@@ -235,7 +235,8 @@ bool ControlRigCompilation::IsValueNode(uint32 node) const noexcept {
         return false;
     }
 
-    return type->flow != nullptr ? IsFlow(node, Kind::If) || IsFlow(node, Kind::Select)
+    return type->flow != nullptr ? IsFlow(node, Kind::If) || IsFlow(node, Kind::Select) ||
+                                       IsFlow(node, Kind::Constant)
                                  : type->node.type.kind == RigNodeKind::Pure;
 }
 
@@ -245,7 +246,8 @@ bool ControlRigCompilation::IsExecuted(const ControlRigCatalogNode& type) const 
     }
 
     return !IsControlRigEvent(type.flow->kind) && type.flow->kind != Kind::If &&
-           type.flow->kind != Kind::Select && type.flow->kind != Kind::GetVariable;
+           type.flow->kind != Kind::Select && type.flow->kind != Kind::GetVariable &&
+           type.flow->kind != Kind::Constant;
 }
 
 Span<const ControlRigNodePin> ControlRigCompilation::PinsOf(uint32 node) const noexcept {

@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ControlRigConstantProperties::enumType",
+      "id": "c4d2acb63d9c482e90437fe2036650c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConstantProperties::isArray",
+      "id": "c72853f4c09e47f8a5ba1a9cb6189e34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConstantProperties::type",
+      "id": "0518942f55f44a42b8acc9a42c90f61a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRigEventProperties::name",
       "id": "77527122181b4228a7be7dd46c237bd0",
       "aliases": [],
@@ -54,6 +75,13 @@
       "kind": "field",
       "name": "rocks::ControlRigVariableProperties::type",
       "id": "f3a6ba1707d046b3b9bbfcfc6400c324",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigConstantProperties",
+      "id": "5e353858809d457797d5cd619a067410",
       "aliases": [],
       "retired": false
     },

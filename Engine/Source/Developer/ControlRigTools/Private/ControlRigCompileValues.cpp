@@ -63,7 +63,9 @@ Result<void> ControlRigCompilation::EnsureValue(uint32 node) noexcept {
         const uint32 current = top.node;
         // If와 Select는 고르는 조건만 먼저 구한다.
         const Span<const Connection> inputs =
-            nodes_[current].type->flow == nullptr ? InputsOf(current) : Span<const Connection>();
+            nodes_[current].type->flow == nullptr || IsFlow(current, Kind::Constant)
+                ? InputsOf(current)
+                : Span<const Connection>();
         if (top.next < inputs.Size()) {
             const uint32 source = inputs[top.next++].source;
             if (!IsValueNode(source) || IsVisible(source)) {
@@ -114,11 +116,39 @@ Result<void> ControlRigCompilation::EmitValue(uint32 node) noexcept {
     // 명령마다 어느 노드의 것인지 적는다.
     const uint32 outer = current_;
     current_ = node;
-    auto emitted = IsFlow(node, Kind::If)       ? EmitIf(node)
-                   : IsFlow(node, Kind::Select) ? EmitSelect(node)
-                                                : EmitCall(node);
+    auto emitted = IsFlow(node, Kind::If)         ? EmitIf(node)
+                   : IsFlow(node, Kind::Select)   ? EmitSelect(node)
+                   : IsFlow(node, Kind::Constant) ? EmitConstant(node)
+                                                  : EmitCall(node);
     current_ = outer;
     return emitted;
+}
+
+Result<void> ControlRigCompilation::EmitConstant(uint32 node) noexcept {
+    if (auto added = AddPlaces(node); !added) {
+        return added;
+    }
+
+    const uint32 value = FindPinIndex(node, "Value");
+    const uint32 result = FindPinIndex(node, "Result");
+    if (InputsOf(node, value).IsEmpty()) {
+        auto constant = PinConstant(node, value);
+        if (!constant) {
+            return Result<void>::Failure(constant.Error());
+        }
+
+        PlaceOf(node, result) = constant.Value();
+        return Result<void>::Success();
+    }
+
+    // 이은 값은 지금의 것을 담는다. 변수가 뒤에 바뀌어도 이 노드의 결과는 그대로다.
+    auto work = NewWork(TypeOf(node, result));
+    if (!work) {
+        return Result<void>::Failure(work.Error());
+    }
+
+    PlaceOf(node, result) = work.Value();
+    return AssignInput(node, value, work.Value());
 }
 
 Result<void> ControlRigCompilation::EmitCall(uint32 node) noexcept {

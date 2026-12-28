@@ -22,7 +22,8 @@ enum class ControlRigFlowKind : uint8 {
     If,
     Select,
     GetVariable,
-    SetVariable
+    SetVariable,
+    Constant
 };
 
 // 실행 줄의 시작인지다.

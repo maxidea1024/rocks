@@ -1,0 +1,241 @@
+#include "RigNodeProbe.h"
+
+#include <stdio.h>
+
+// 값 노드에 무작위 값을 넣는 시험이다(Docs/Design/ControlRig 10.11절).
+using namespace rocks;
+using namespace rocks::rig_test;
+
+namespace {
+
+using Type = RigValueType;
+
+constexpr double NotNumber = __builtin_nan("");
+constexpr double Infinite = __builtin_inf();
+
+double Between(RandomStream& random, double low, double high) noexcept {
+    return low + (high - low) * random.NextDouble01();
+}
+
+double AnyNumber(RandomStream& random) noexcept {
+    constexpr double Edges[] = {0.0,    -0.0,   1.0,      -1.0,      0.5,       1.0e-9,
+                                1.0e-5, 1.0e30, -1.0e200, 1.0e308,   -1.0e308,  2147483648.0,
+                                -3.0,   7.25,   Infinite, -Infinite, NotNumber, 5.0e-324};
+    constexpr int32 Count = static_cast<int32>(sizeof(Edges) / sizeof(Edges[0]));
+    const int32 edge = random.NextInt32InRange(0, Count * 2 - 1);
+    return edge < Count ? Edges[edge] : Between(random, -10.0, 10.0);
+}
+
+void Randomize(RigNodeProbe& probe, const RigValueSlot& slot, RandomStream& random,
+               void* data) noexcept {
+    double numbers[10] = {};
+    for (double& number : numbers) {
+        number = AnyNumber(random);
+    }
+
+    switch (slot.Type()) {
+    case Type::Int:
+        numbers[0] =
+            random.NextInt32InRange(0, 3) == 0 ? -2147483648.0 : random.NextInt32InRange(-3, 3);
+        break;
+    case Type::Name:
+    case Type::Element:
+        numbers[0] = random.NextInt32InRange(0, 2);
+        numbers[1] = random.NextInt32InRange(0, 2);
+        break;
+    case Type::Enum:
+        numbers[0] = random.NextInt32InRange(0, 3);
+        break;
+    default:
+        break;
+    }
+
+    (void)probe.WriteValue(slot.Type(), numbers, data);
+}
+
+// 표의 노드와 견줄 수를 한 번에 넣고 첫 출력을 읽는다.
+template <typename... Values>
+double Evaluate(RigNodeProbe& probe, Values... values) noexcept {
+    const double numbers[] = {static_cast<double>(values)...};
+    for (uint32 pin = 0; pin < sizeof...(values); ++pin) {
+        (void)probe.WriteValue(probe.Input(pin).Type(), numbers + pin, probe.Input(pin).Data());
+    }
+
+    CHECK(probe.Run().isComplete);
+    double found[10] = {};
+    (void)RigNodeProbe::ReadValue(probe.Output(0), found);
+    return found[0];
+}
+
+bool IsClose(double found, double expected, double scale) noexcept {
+    return math::Abs(found - expected) <= 1.0e-9 * math::Max(1.0, scale);
+}
+
+} // namespace
+
+// 무엇을 넣어도 결과는 유한하다. 뒤의 노드와 본에 NaN이 번지지 않는다.
+TEST(RigValueNodes_ResultsAreAlwaysFinite) {
+    RandomStream random(20261228);
+    for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
+        const Type fixed[] = {Type::Float};
+        const Span<const Type> types =
+            node.type.anyTypes.IsEmpty() ? Span<const Type>(fixed) : node.type.anyTypes;
+        for (const Type type : types) {
+            RigNodeProbe probe(node.type.key, type);
+            for (uint32 round = 0; round < 200; ++round) {
+                for (uint32 pin = 0; pin < probe.inputs.Size(); ++pin) {
+                    const RigValueSlot slot = probe.Input(pin);
+                    if (!slot.IsArray()) {
+                        Randomize(probe, slot, random, slot.Data());
+                        continue;
+                    }
+
+                    const uint32 count = static_cast<uint32>(random.NextInt32InRange(0, 5));
+                    CHECK(slot.Resize(count));
+                    for (uint32 item = 0; item < count; ++item) {
+                        Randomize(probe, slot, random, const_cast<void*>(slot.AsArray().At(item)));
+                    }
+                }
+
+                CHECK(probe.Run().isComplete);
+                bool isFinite = true;
+                for (uint32 pin = 0; pin < probe.outputs.Size(); ++pin) {
+                    double found[10] = {};
+                    const uint32 count = RigNodeProbe::ReadValue(probe.Output(pin), found);
+                    for (uint32 number = 0; number < count; ++number) {
+                        isFinite = isFinite && math::IsFinite(found[number]);
+                    }
+                }
+
+                CHECK(isFinite);
+                if (!isFinite) {
+                    fprintf(stderr, "  %.*s, type %u, round %u\n",
+                            static_cast<int>(node.type.key.ByteCount()), node.type.key.Data(),
+                            static_cast<uint32>(type), round);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// UE FMath::Wrap과 FRigVMFunction_MathDoubleRemap의 식을 옮긴 것과 견준다.
+TEST(RigValueNodes_WrapAndRemapFollowUnreal) {
+    RandomStream random(11);
+    RigNodeProbe wrap("Rig.Math.Wrap", Type::Float);
+    RigNodeProbe remap("Rig.Math.Remap", Type::Float);
+    for (uint32 round = 0; round < 2000; ++round) {
+        const double value = Between(random, -50.0, 50.0);
+        const double minimum = Between(random, -10.0, 0.0);
+        const double maximum = Between(random, 0.1, 10.0);
+        const double size = maximum - minimum;
+        double wrapped = value;
+        if (value < minimum) {
+            const double rest = math::Fmod(minimum - value, size);
+            wrapped = rest != 0.0 ? maximum - rest : minimum;
+        } else if (value > maximum) {
+            const double rest = math::Fmod(value - maximum, size);
+            wrapped = rest != 0.0 ? minimum + rest : maximum;
+        }
+
+        CHECK(IsClose(Evaluate(wrap, value, minimum, maximum), wrapped, 50.0));
+
+        const double low = Between(random, -10.0, 10.0);
+        const double high = Between(random, -10.0, 10.0);
+        const bool isClamped = random.NextInt32InRange(0, 1) != 0;
+        double ratio = (value - minimum) / size;
+        ratio = isClamped ? math::Min(math::Max(ratio, 0.0), 1.0) : ratio;
+        CHECK(IsClose(Evaluate(remap, value, minimum, maximum, low, high, isClamped),
+                      low + (high - low) * ratio, 200.0));
+    }
+}
+
+// 각으로 만든 삼각형의 변을 넣으면 그 각이 나온다.
+TEST(RigValueNodes_LawOfCosinesInvertsTriangles) {
+    RandomStream random(12);
+    RigNodeProbe triangle("Rig.Math.LawOfCosines", Type::Float);
+    for (uint32 round = 0; round < 1000; ++round) {
+        const double alpha = Between(random, 0.1, 1.5);
+        const double beta = Between(random, 0.1, 1.5);
+        const double gamma = math::Pi<double> - alpha - beta;
+        const double size = Between(random, 0.01, 1000.0);
+        CHECK(IsClose(Evaluate(triangle, size * math::Sin(alpha), size * math::Sin(beta),
+                               size * math::Sin(gamma)),
+                      alpha, 10.0));
+        CHECK(IsClose(triangle.Output(1).Get<double>(), beta, 10.0));
+        CHECK(IsClose(triangle.Output(2).Get<double>(), gamma, 10.0));
+        CHECK(triangle.Output(3).Get<bool>());
+    }
+}
+
+TEST(RigValueNodes_VectorsFollowTheirMeaning) {
+    RandomStream random(13);
+    RigNodeProbe angle("Rig.Math.AngleBetween", Type::Vec3);
+    RigNodeProbe reflect("Rig.Math.ReflectVector", Type::Vec3);
+    RigNodeProbe bezier("Rig.Math.Bezier", Type::Vec3);
+    const auto vector = [&random]() noexcept {
+        return Vec3d(Between(random, -9.0, 9.0), Between(random, -9.0, 9.0),
+                     Between(random, -9.0, 9.0));
+    };
+    for (uint32 round = 0; round < 500; ++round) {
+        // 돌린 각이 그대로 나온다.
+        const Vec3d start = vector();
+        const auto axis = Quatd::TryFromAxisAngle(Cross(start, vector()), 1.0);
+        const double turned = Between(random, 0.0, math::Pi<double>);
+        if (!axis) {
+            continue;
+        }
+
+        const Vec3d direction(axis.Value().x, axis.Value().y, axis.Value().z);
+        const auto turn = Quatd::TryFromAxisAngle(direction, turned);
+        REQUIRE(turn);
+        angle.Input(0).Get<Vec3d>() = start;
+        angle.Input(1).Get<Vec3d>() = turn.Value().RotateVector(start) * 2.5;
+        CHECK(angle.Run().failureCount == 0);
+        CHECK(IsClose(angle.Output(0).Get<double>(), turned, 100.0));
+
+        // 두 번 뒤집으면 제자리다.
+        const Vec3d normal = vector();
+        reflect.Input(0).Get<Vec3d>() = start;
+        reflect.Input(1).Get<Vec3d>() = normal;
+        CHECK(reflect.Run().failureCount == 0);
+        const Vec3d flipped = reflect.Output(0).Get<Vec3d>();
+        CHECK(IsClose(Dot(flipped, normal), -Dot(start, normal), 1000.0));
+        reflect.Input(0).Get<Vec3d>() = flipped;
+        CHECK(reflect.Run().failureCount == 0);
+        CHECK((reflect.Output(0).Get<Vec3d>() - start).GetAbs().MaxComponent() < 1.0e-9);
+
+        // 다항식으로 편 곡선과 그 미분이다.
+        Vec3d points[4];
+        for (uint32 index = 0; index < 4; ++index) {
+            points[index] = vector();
+            bezier.Input(index).Get<Vec3d>() = points[index];
+        }
+
+        const double t = random.NextDouble01();
+        const double rest = 1.0 - t;
+        bezier.Input(4).Get<double>() = t;
+        CHECK(bezier.Run().failureCount == 0);
+        const Vec3d place = points[0] * (rest * rest * rest) + points[1] * (3.0 * rest * rest * t) +
+                            points[2] * (3.0 * rest * t * t) + points[3] * (t * t * t);
+        const Vec3d slope = (points[1] - points[0]) * (rest * rest) +
+                            (points[2] - points[1]) * (2.0 * rest * t) +
+                            (points[3] - points[2]) * (t * t);
+        CHECK((bezier.Output(0).Get<Vec3d>() - place).GetAbs().MaxComponent() < 1.0e-9);
+        const Vec3d tangent = bezier.Output(1).Get<Vec3d>();
+        CHECK(IsClose(Dot(tangent, tangent), 1.0, 1.0));
+        CHECK(Cross(tangent, slope).GetAbs().MaxComponent() < 1.0e-8 && Dot(tangent, slope) > 0.0);
+    }
+}
+
+// 같은 입력으로 다시 돌릴 때 할당하지 않고, 앞의 결과가 남지 않는다.
+TEST(RigValueNodes_RunsDoNotKeepResults) {
+    RigNodeProbe divide("Rig.Math.Divide", Type::Vec3);
+    divide.Input(0).Get<Vec3d>() = Vec3d(2.0, 4.0, 6.0);
+    divide.Input(1).Get<Vec3d>() = Vec3d(2.0, 2.0, 2.0);
+    CHECK(divide.Run().failureCount == 0);
+    CHECK(divide.Output(0).Get<Vec3d>() == Vec3d(1.0, 2.0, 3.0));
+    divide.Input(1).Get<Vec3d>() = Vec3d(2.0, 0.0, 2.0);
+    CHECK(divide.Run().firstFailure.error == RigNodeError::InvalidValue);
+    CHECK(divide.Output(0).Get<Vec3d>() == Vec3d::Zero());
+}

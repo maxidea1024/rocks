@@ -44,7 +44,11 @@ struct RigNodePin {
     bool isArray = false;
     // 자주 쓰지 않는 핀이다. 화면이 접어 둔다.
     bool isAdvanced = false;
+    // Any 핀에는 적지 않는다.
     RigPinDefault defaultValue;
+    // Any 입력의 기본값이 고른 타입의 1이다. 벡터와 색은 성분마다 1이다. 곱하는 노드를 새로 놓았을
+    // 때 결과가 늘 0이지 않게 한다.
+    bool startsAtOne = false;
     // type이 Enum이면 꼭 있어야 하고, 아니면 없어야 한다. RigEnumPin이 채운다.
     RigEnumSchemaFn enumType = nullptr;
 };
@@ -108,6 +112,22 @@ constexpr RigNodePin RigAnyPin(StringView key, RigPinDirection direction) noexce
     pin.kind = RigPinKind::Any;
     pin.direction = direction;
     return pin;
+}
+
+// 기본값이 1인 Any 입력이다. 예: RigAnyFactorPin("B")
+constexpr RigNodePin RigAnyFactorPin(StringView key) noexcept {
+    RigNodePin pin = RigAnyPin(key, RigPinDirection::Input);
+    pin.startsAtOne = true;
+    return pin;
+}
+
+// 핀의 타입이 type일 때의 기본값이다. Any 핀이 아니면 type은 핀의 타입이다.
+constexpr RigPinDefault RigPinDefaultAs(const RigNodePin& pin, RigValueType type) noexcept {
+    if (pin.kind == RigPinKind::Value) {
+        return pin.defaultValue;
+    }
+
+    return pin.startsAtOne ? RigPinDefault::OneOf(type) : RigPinDefault::Of(type);
 }
 
 // 같은 핀의 배열이다. 예: RigArrayPin(RigInputPin("Weights", RigValueType::Float))

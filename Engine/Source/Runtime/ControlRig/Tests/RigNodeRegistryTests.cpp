@@ -253,3 +253,65 @@ TEST(RigNodeRegistry_FailsCleanlyWithoutMemory) {
         CHECK(nodes.Revision() == 0);
     }
 }
+
+TEST(RigNodeRegistry_BuiltInNodesRegisterOnce) {
+    SystemAllocator allocator;
+    RigNodeRegistry nodes(allocator);
+    REQUIRE(RegisterBuiltInRigNodes(nodes));
+    const usize count = nodes.Nodes().Size();
+    CHECK(count > 60 && count == EngineRigNodes().Nodes().Size());
+    REQUIRE(RegisterBuiltInRigNodes(nodes));
+    CHECK(nodes.Nodes().Size() == count);
+}
+
+// 할당이 어디서 실패해도 엔진 노드가 일부만 남지 않고, 먼저 있던 노드는 그대로다.
+TEST(RigNodeRegistry_BuiltInRegistrationRollsBack) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    uint64 attempts = 0;
+    {
+        RigNodeRegistry nodes(failing);
+        failing.DisableFailure();
+        CHECK(nodes.Register(AddNode(), ModuleLease()));
+        const uint64 before = failing.Attempts();
+        REQUIRE(RegisterBuiltInRigNodes(nodes));
+        attempts = failing.Attempts() - before;
+    }
+
+    CHECK(attempts > 0);
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        RigNodeRegistry nodes(failing);
+        failing.DisableFailure();
+        CHECK(nodes.Register(AddNode(), ModuleLease()));
+        failing.FailOnAttempt(attempt);
+        const auto registered = RegisterBuiltInRigNodes(nodes);
+        CHECK(!registered && registered.Error() == ErrorCode::OutOfMemory);
+        CHECK(nodes.Nodes().Size() == 1);
+        failing.DisableFailure();
+        CHECK(RegisterBuiltInRigNodes(nodes));
+    }
+}
+
+// 1에서 시작하는 것은 배열이 아닌 Any 입력뿐이다.
+TEST(RigNodeRegistry_OnlyAnyInputsStartAtOne) {
+    CHECK(RigPinDefaultAs(RigAnyFactorPin("B"), RigValueType::Vec3).numbers[2] == 1.0);
+    CHECK(RigPinDefaultAs(RigAnyFactorPin("B"), RigValueType::Vec2).numbers[2] == 0.0);
+    CHECK(RigPinDefaultAs(RigAnyFactorPin("B"), RigValueType::Transform).numbers[0] == 0.0);
+    CHECK(RigPinDefaultAs(RigAnyFactorPin("B"), RigValueType::Bool).numbers[0] == 0.0);
+    CHECK(RigPinDefaultAs(RigAnyPin("B", RigPinDirection::Input), RigValueType::Int).numbers[0] ==
+          0.0);
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[1].startsAtOne = true; }));
+    const auto isAnyInvalid = [](RigNodePin pin) noexcept {
+        const RigNodePin pins[] = {pin, RigAnyPin("Result", RigPinDirection::Output)};
+        const RigValueType types[] = {RigValueType::Float};
+        return IsInvalid(AddNode(), [&](RigNodeType& type) noexcept {
+            type.pins = pins;
+            type.anyTypes = types;
+        });
+    };
+    CHECK(!isAnyInvalid(RigAnyFactorPin("B")));
+    CHECK(isAnyInvalid(RigArrayPin(RigAnyFactorPin("B"))));
+    RigNodePin output = RigAnyFactorPin("B");
+    output.direction = RigPinDirection::Output;
+    CHECK(isAnyInvalid(output));
+}

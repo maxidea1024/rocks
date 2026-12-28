@@ -519,6 +519,8 @@ Result<void> RigProgramLinker::LinkCopies() noexcept {
             linked.mode = from.isSinglePrecision ? Mode::SingleToDouble : Mode::DoubleToSingle;
         } else if (from.type == RigValueType::Bool && to.type == RigValueType::Int) {
             linked.mode = Mode::BoolToInt;
+        } else if (from.type == RigValueType::Bool && to.type == RigValueType::Float) {
+            linked.mode = to.isSinglePrecision ? Mode::BoolToSingle : Mode::BoolToFloat;
         } else if (from.type == RigValueType::Int && to.type == RigValueType::Float) {
             linked.mode = to.isSinglePrecision ? Mode::IntToSingle : Mode::IntToFloat;
         } else if (from.type == RigValueType::Quaternion && to.type == RigValueType::Rotator) {

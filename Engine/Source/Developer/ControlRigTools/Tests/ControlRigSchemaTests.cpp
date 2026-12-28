@@ -15,9 +15,9 @@ constexpr StringView ValuePins[] = {"Bool",    "Int",     "Float",      "Name", 
                                     "Vec3",    "Rotator", "Quaternion", "Transform", "Color",
                                     "Element", "Enum",    "Floats",     "Ints"};
 
-// 타입이 달라도 이어지는 것은 이 넷뿐이다.
+// 타입이 달라도 이어지는 것은 이 다섯뿐이다.
 bool Converts(StringView from, StringView to) noexcept {
-    return (from == StringView("Bool") && to == StringView("Int")) ||
+    return (from == StringView("Bool") && (to == StringView("Int") || to == StringView("Float"))) ||
            (from == StringView("Int") && to == StringView("Float")) ||
            (from == StringView("Rotator") && to == StringView("Quaternion")) ||
            (from == StringView("Quaternion") && to == StringView("Rotator"));

@@ -20,6 +20,7 @@ inline constexpr StringView ControlRigBreakNodeKey = "Rig.Break";
 inline constexpr StringView ControlRigContinueNodeKey = "Rig.Continue";
 inline constexpr StringView ControlRigIfNodeKey = "Rig.If";
 inline constexpr StringView ControlRigSelectNodeKey = "Rig.Select";
+inline constexpr StringView ControlRigConstantNodeKey = "Rig.Constant";
 inline constexpr StringView ControlRigGetVariableNodeKey = "Rig.GetVariable";
 inline constexpr StringView ControlRigSetVariableNodeKey = "Rig.SetVariable";
 

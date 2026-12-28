@@ -1,0 +1,22 @@
+#pragma once
+
+#include <ControlRig/RigNodeType.h>
+#include <Core/Containers/Span.h>
+
+// 엔진의 노드 목록이다(Docs/Design/ControlRig 9·10장). 파일마다 한 묶음이다.
+namespace rocks::rig_nodes {
+
+// 사칙, 거듭제곱, 배열의 합이다.
+Span<const RigNodeType> ArithmeticNodes() noexcept;
+// 반올림, 범위, 섞기, 수의 타입 바꾸기다.
+Span<const RigNodeType> RangeNodes() noexcept;
+// 삼각 함수와 각도다.
+Span<const RigNodeType> TrigonometryNodes() noexcept;
+// 길이, 방향, 벡터 둘의 관계다.
+Span<const RigNodeType> VectorNodes() noexcept;
+// 참·거짓과 비교다.
+Span<const RigNodeType> LogicNodes() noexcept;
+// 성분을 묶고 나누기다.
+Span<const RigNodeType> MakeNodes() noexcept;
+
+} // namespace rocks::rig_nodes

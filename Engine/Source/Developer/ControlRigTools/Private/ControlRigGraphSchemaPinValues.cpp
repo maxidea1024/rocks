@@ -181,11 +181,12 @@ ControlRigGraphSchema::DescribePinValue(const nodegraph::GraphPinValueQuery& que
         return Result<void>::Success();
     }
 
-    // Any 핀은 기본값이 없어 0이다. 이름의 기본값은 노드 모듈의 정적 자료다.
-    const RigNodePin& pin = pins.View()[path.pin].pin;
-    const uint32 count = RigValueLayoutOf(RigPinValueType(type.Value())).numberCount;
-    (void)ReadNumbers(kind, Span<const double>(pin.defaultValue.numbers, count), out.defaultValue);
-    out.defaultValue.text = pin.defaultValue.name;
+    // 이름의 기본값은 노드 모듈의 정적 자료다.
+    const RigValueType valueType = RigPinValueType(type.Value());
+    const RigPinDefault preset = RigPinDefaultAs(pins.View()[path.pin].pin, valueType);
+    const uint32 count = RigValueLayoutOf(valueType).numberCount;
+    (void)ReadNumbers(kind, Span<const double>(preset.numbers, count), out.defaultValue);
+    out.defaultValue.text = preset.name;
     return Result<void>::Success();
 }
 

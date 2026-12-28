@@ -1,4 +1,5 @@
 #include <Base/NumericLimits.h>
+#include <ControlRigTools/ControlRigConstantProperties.generated.h>
 #include <ControlRigTools/ControlRigEventProperties.generated.h>
 #include <ControlRigTools/ControlRigFlowNodeType.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
@@ -192,8 +193,9 @@ Result<void> DescribeSwitchPins(nodegraph::NodePropertyReader& properties,
     return pins.Add(RigExecuteOutputPin("Completed"));
 }
 
-Result<void> AddVariablePin(nodegraph::NodePropertyReader& properties, RigPinDirection direction,
-                            ControlRigNodePinList& pins) noexcept {
+// 속성이 고른 타입의 핀이다.
+Result<void> AddTypedPin(nodegraph::NodePropertyReader& properties, StringView key,
+                         RigPinDirection direction, ControlRigNodePinList& pins) noexcept {
     auto type = properties.ReadInteger("type", static_cast<int64>(RigValueType::Float));
     auto isArray = properties.ReadBool("isArray", false);
     auto enumType = properties.ReadText("enumType");
@@ -211,17 +213,26 @@ Result<void> AddVariablePin(nodegraph::NodePropertyReader& properties, RigPinDir
     const nodegraph::PinTypeId pinType =
         valueType == RigValueType::Enum ? pins.Types().FindEnum(enumType.Value(), isArray.Value())
                                         : RigPinTypeOf(valueType, isArray.Value());
-    return pins.Add(ValuePin("Value", direction, pinType, pins.Types()), pinType);
+    return pins.Add(ValuePin(key, direction, pinType, pins.Types()), pinType);
 }
 
 Result<void> DescribeGetVariablePins(nodegraph::NodePropertyReader& properties,
                                      ControlRigNodePinList& pins) noexcept {
-    return AddVariablePin(properties, RigPinDirection::Output, pins);
+    return AddTypedPin(properties, "Value", RigPinDirection::Output, pins);
 }
 
 Result<void> DescribeSetVariablePins(nodegraph::NodePropertyReader& properties,
                                      ControlRigNodePinList& pins) noexcept {
-    return AddVariablePin(properties, RigPinDirection::Input, pins);
+    return AddTypedPin(properties, "Value", RigPinDirection::Input, pins);
+}
+
+Result<void> DescribeConstantPins(nodegraph::NodePropertyReader& properties,
+                                  ControlRigNodePinList& pins) noexcept {
+    if (auto added = AddTypedPin(properties, "Value", RigPinDirection::Input, pins); !added) {
+        return added;
+    }
+
+    return AddTypedPin(properties, "Result", RigPinDirection::Output, pins);
 }
 
 constexpr RigPropertiesSchemaFn EventProperties = &GeneratedType<ControlRigEventProperties>::Schema;
@@ -229,6 +240,8 @@ constexpr RigPropertiesSchemaFn CountProperties =
     &GeneratedType<ControlRigPinCountProperties>::Schema;
 constexpr RigPropertiesSchemaFn SwitchProperties =
     &GeneratedType<ControlRigSwitchProperties>::Schema;
+constexpr RigPropertiesSchemaFn ConstantProperties =
+    &GeneratedType<ControlRigConstantProperties>::Schema;
 constexpr RigPropertiesSchemaFn VariableProperties =
     &GeneratedType<ControlRigVariableProperties>::Schema;
 
@@ -439,6 +452,18 @@ constexpr ControlRigFlowNodeType FlowNodes[] = {
      .category = "Variables",
      .keywords = "Write Assign Store",
      .tooltip = "Writes a variable. The value stays after the event."},
+    {.kind = Kind::Constant,
+     .key = ControlRigConstantNodeKey,
+     .pins = {},
+     .describePins = &DescribeConstantPins,
+     .properties = ConstantProperties,
+     .anyTypes = {},
+     .anyAcceptsArrays = false,
+     .isSinglePerDocument = false,
+     .displayName = "Constant",
+     .category = "Math",
+     .keywords = "Value Literal Make",
+     .tooltip = "Returns the value written on the pin. Use it to share one value between nodes."},
 };
 
 constexpr usize FlowNodeCount = sizeof(FlowNodes) / sizeof(FlowNodes[0]);
@@ -450,7 +475,7 @@ constexpr bool AreFlowNodesInOrder() noexcept {
         }
     }
 
-    return FlowNodeCount == static_cast<usize>(Kind::SetVariable) + 1;
+    return FlowNodeCount == static_cast<usize>(Kind::Constant) + 1;
 }
 
 static_assert(AreFlowNodesInOrder(), "flow nodes are listed in the order of their kinds");

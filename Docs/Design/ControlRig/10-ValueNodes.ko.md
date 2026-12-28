@@ -4,7 +4,7 @@
 
 ## 10.1 계산의 규칙
 
-- **잘못된 계산은 0이다.** 0으로 나누기, 음수의 제곱근, 범위 밖의 `Arc Sine`은 0을 내고 `InvalidValue`를 알린다. 벡터는 한 성분이라도 틀리면 전체가 0이다. 결과가 유한하지 않으면 그 성분을 0으로 하고 `NotFinite`다. 애니메이션 그래프 13.4절과 같다. `Remap`만 다르다(10.2절).
+- **잘못된 계산은 0이다.** 0으로 나누기, 음수의 제곱근, 범위 밖의 `Arc Sine`은 0을 내고 `InvalidValue`를 알린다. 벡터는 한 성분이라도 틀리면 전체가 0이다. 결과가 유한하지 않으면 그 성분을 0으로 하고 `NotFinite`다. 애니메이션 그래프 13.4절과 같다. `Remap`과 `Wrap`만 다르다(10.2절).
 - **0에 가깝다**는 것은 절댓값이 1e-8 이하다(UE `SMALL_NUMBER`). 벡터는 길이가 1e-4 이하면 0으로 본다. UE는 성분마다 1e-4와 견준다.
 - **정수의 넘침**은 2의 보수로 감는다. 0으로 나누면 0이고, 최솟값을 −1로 나누면 최솟값이다.
 - **각도**는 수학 함수에서 라디안이고 `Rotator`에서 도다. UE와 같다. 핀의 화면 이름에 단위를 적는다(`Angle (Radians)`). 바꾸는 노드가 있다.
@@ -26,17 +26,17 @@
 | `Clamp`(`Maximum` 1) | 수, 벡터 | 최소가 최대보다 크면 최소다 |
 | `Negate`, `Absolute`, `Sign` | 수, 벡터 | `Sign`은 0이면 1이다(UE와 같다) |
 | `One Minus` | `Float` | |
-| `Power` | 수 | 정수의 음수 지수는 0이고 밑이 1이나 −1이면 그대로 계산한다. 밑이 0이고 지수가 음수면 `InvalidValue` |
+| `Power`(`Exponent` 1) | 수 | 정수의 음수 지수는 0이고 밑이 1이나 −1이면 그대로 계산한다. 밑이 0이고 지수가 음수면 `InvalidValue` |
 | `Square Root`, `Exponential` | `Float` | |
-| `Floor`, `Ceiling`, `Round` | `Float`, 벡터 | `Round`는 0.5를 더해 내린다 |
+| `Floor`, `Ceiling`, `Round` | `Float`, 벡터 | `Round`는 절반을 위로 올린다. UE처럼 0.5를 더한 뒤 내리지 않는다. 2의 52제곱을 넘는 수에서 한 칸 밀린다 |
 | `Floor To Int`, `Ceiling To Int`, `Round To Int`, `Truncate To Int` | `Float` → `Int` | `int32` 밖이면 가까운 끝값. UE의 `To Int`는 `Floor To Int`다 |
 | `To Float` | `Int` → `Float` | 이어도 저절로 바뀌지만, `Any` 노드가 `Float`로 계산하게 할 때 쓴다 |
 | `Enum To Int` | `Enum` → `Int` | |
-| `Wrap`(`Maximum` 1) | `Float` | 범위 안으로 감는다. 폭이 0이면 최소다 |
-| `Remap`(두 `Maximum`이 1) | `Float`, 벡터 | `Clamp` 핀(거짓). 들어오는 폭이 0인 성분은 나가는 최소이고 `InvalidValue`다(UE와 같다) |
-| `Lerp` | `Float`, 벡터, `Color`, `Quaternion`, `Transform` | 비율을 자르지 않는다. 회전은 짧은 쪽의 slerp. 각도를 이으면 사원수로 바뀌어 섞인다 |
+| `Wrap`(`Maximum` 1) | `Float` | 범위 안으로 감는다. 양 끝은 그대로다. 폭이 0이면 최소다. 최소가 최대보다 크면 최소이고 `InvalidValue`다 |
+| `Remap`(두 `Maximum`이 1) | `Float`, 벡터 | `Clamp` 핀(거짓). 들어오는 폭이 0인 성분은 나가는 최소이고 `InvalidValue`다. 나머지 성분은 그대로 계산한다. UE는 벡터의 한 성분만 폭이 0이어도 전체를 최소로 한다 |
+| `Lerp`(`B` 1) | `Float`, 벡터, `Color`, `Quaternion`, `Transform` | 회전과 변환의 `B`는 항등이다. 비율을 자르지 않는다. 회전은 짧은 쪽의 slerp. 각도를 이으면 사원수로 바뀌어 섞인다 |
 | `Sum`, `Average` | 배열의 `Int`, `Float`, 벡터 | 비면 0이다. 정수의 평균은 버린다 |
-| `Math Constant` | `Float` | 속성으로 고른다: `Pi`, `Half Pi`, `Two Pi`, `E` |
+| `Math Constant` | `Float` | 열거형 핀으로 고른다: `Pi`, `Half Pi`, `Two Pi`, `E` |
 
 `Int`와 `Float`를 섞으면 `Float`로 계산한다(8.6절). 예: `For Loop`의 `Index`를 4로 나눠 `Float` 핀에 이으면 0, 0.25, 0.5다. 양쪽이 모두 `Int`일 때만 정수의 나눗셈이다. 이어진 것이 `Index`뿐이고 핀에 0.5를 적었으면 `Int`로 정해져 오류다. 오류의 글이 `To Float`를 쓰라고 알린다.
 
@@ -51,11 +51,12 @@
 | `Cross` | `Vec3` |
 | `Length`, `Length Squared`, `Distance` | 벡터 → `Float` |
 | `Normalize` | 벡터, `Quaternion`. 길이가 0이면 0벡터(사원수는 항등)이고 `InvalidValue` |
-| `Set Length`(1), `Clamp Length`(최대 1) | 벡터. 길이가 0이면 0벡터 |
-| `Reflect Vector` | `Vec3`를 법선으로 뒤집는다. UE `Mirror` |
-| `Angle Between` | `Vec3` 둘 → 라디안 |
-| `Is Parallel`, `Is Orthogonal` | `Vec3` 둘과 `Tolerance`(1e-4) → `Bool` |
-| `Bezier` | 점 넷과 비율 → 자리와 접선. UE 노드는 낡았지만 척추와 꼬리를 휘는 데 흔해 둔다. 점 넷을 묶는 타입은 두지 않는다 |
+| `Set Length`(1) | 벡터. 길이가 0이면 0벡터이고 `InvalidValue` |
+| `Clamp Length`(최대 1) | 벡터. 범위 안이면 그대로다. 0벡터는 최소가 0보다 클 때만 `InvalidValue`다. UE는 늘 알리는데, 쉬는 자세의 0벡터는 잘못이 아니다. 음수인 한도는 0이고, 최소가 최대보다 크면 최소다 |
+| `Reflect Vector`(법선 X) | `Vec3`를 법선으로 뒤집는다. UE `Mirror`. 법선의 길이가 0이면 0벡터이고 `InvalidValue` |
+| `Angle Between` | `Vec3` 둘 → 라디안. 길이가 0인 것이 있으면 0이고 `InvalidValue` |
+| `Is Parallel`, `Is Orthogonal` | `Vec3` 둘과 `Tolerance`(0.0175) → `Bool`. 허용치는 어긋난 각의 sin이고 기본은 약 1°다. UE도 약 1°로 견주지만 핀이 없다 |
+| `Bezier` | 점 넷과 비율 → 자리와 접선. UE 노드는 낡았지만 척추와 꼬리를 휘는 데 흔해 둔다. 점 넷을 묶는 타입은 두지 않는다. 점이 겹쳐 방향이 없으면 접선은 0벡터이고 알리지 않는다(UE와 같다) |
 
 ## 10.4 참·거짓, 비교, 상수, 나누기
 
@@ -70,7 +71,7 @@
 | `Make Vector 2D`, `Make Vector`, `Make Rotator`, `Make Transform`, `Make Color` | 성분 → 값 |
 | `Break Vector 2D`, `Break Vector`, `Break Rotator`, `Break Transform`, `Break Color` | 값 → 성분. `Transform`은 이동, 회전, 크기 |
 
-- `Constant`는 컴파일러의 노드다(8.5절). 명령을 내지 않고 프로그램의 상수가 된다. 속성은 `Get Variable`의 타입 부분과 같다.
+- `Constant`는 컴파일러의 노드다(8.5절). 명령을 내지 않고 프로그램의 상수가 된다. 핀에 다른 노드를 이으면 처음 쓸 때의 값을 담는다. 속성은 `Get Variable`의 타입 부분과 같다.
 - `Make`와 `Break`는 핀의 타입이 정해져 있어 `Any` 노드의 앞뒤에서 타입을 정하는 일도 한다.
 - `Int`를 열거형으로 바꾸는 노드는 두지 않는다. 값이 그 열거형에 없을 수 있다. `Select`로 상수를 고른다.
 

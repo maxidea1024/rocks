@@ -63,7 +63,7 @@ constexpr nodegraph::PinTypeId RigPinTypeAs(nodegraph::PinTypeId type, bool isAr
 }
 
 // from의 값을 to에 이을 수 있는지다. 둘 다 값 핀이다. 같은 타입이거나 저절로 바꾸는 타입이다:
-// Bool을 Int로, Int를 Float로, Quaternion과 Rotator를 서로. 배열은 바꾸지 않는다.
+// Bool을 Int와 Float로, Int를 Float로, Quaternion과 Rotator를 서로. 배열은 바꾸지 않는다.
 constexpr bool CanConnectRigPinTypes(nodegraph::PinTypeId from, nodegraph::PinTypeId to) noexcept {
     if (!IsRigValuePinType(from) || !IsRigValuePinType(to) || IsRigUnknownEnumPinType(from) ||
         IsRigUnknownEnumPinType(to)) {
@@ -80,7 +80,8 @@ constexpr bool CanConnectRigPinTypes(nodegraph::PinTypeId from, nodegraph::PinTy
 
     const RigValueType source = RigPinValueType(from);
     const RigValueType target = RigPinValueType(to);
-    return (source == RigValueType::Bool && target == RigValueType::Int) ||
+    return (source == RigValueType::Bool &&
+            (target == RigValueType::Int || target == RigValueType::Float)) ||
            (source == RigValueType::Int && target == RigValueType::Float) ||
            (source == RigValueType::Quaternion && target == RigValueType::Rotator) ||
            (source == RigValueType::Rotator && target == RigValueType::Quaternion);

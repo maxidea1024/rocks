@@ -409,6 +409,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigMathConstant",
+      "id": "dbb8777bb0564678b4011067e0fa4a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigRotationOrder",
       "id": "fae80427df77488eb03fe9442d4b6e82",
       "aliases": [],

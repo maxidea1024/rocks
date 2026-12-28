@@ -201,6 +201,7 @@ private:
     Result<void> EnsureInputs(uint32 node) noexcept;
     Result<void> EmitValue(uint32 node) noexcept;
     Result<void> EmitCall(uint32 node) noexcept;
+    Result<void> EmitConstant(uint32 node) noexcept;
     Result<void> PlaceCallInputs(uint32 node) noexcept;
     Result<void> EmitIf(uint32 node) noexcept;
     Result<void> EmitSelect(uint32 node) noexcept;

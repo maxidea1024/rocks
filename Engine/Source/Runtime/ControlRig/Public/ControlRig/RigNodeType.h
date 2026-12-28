@@ -111,6 +111,8 @@ struct RigNodeType {
     // 영어다.
     StringView displayName;
     StringView category;
+    // 메뉴에서 찾을 때 이름과 함께 보는 말이다. 빈칸으로 나눈다. 다른 엔진에서 쓰는 이름을 넣는다.
+    StringView keywords;
     StringView tooltip;
 };
 

@@ -270,8 +270,15 @@ private:
                                                      ? RigPinTypeAs(constraints_[0].type, false)
                                                      : RigPinTypeOf(type, false);
             uint32 exact = 0;
-            if (RigPinValueType(element) != type || !CountExact(element, exact) ||
-                (out_.status == ControlRigAnyStatus::Resolved && exact <= best)) {
+            if (RigPinValueType(element) != type || !CountExact(element, exact)) {
+                continue;
+            }
+
+            // 반복의 번호를 나눠 비율을 만드는 일이 흔해 Int와 Float가 같으면 Float다.
+            const bool isWider =
+                type == RigValueType::Float && RigPinValueType(out_.element) == RigValueType::Int;
+            if (out_.status == ControlRigAnyStatus::Resolved &&
+                (exact < best || (exact == best && !isWider))) {
                 continue;
             }
 
