@@ -944,6 +944,19 @@ namespace Rocks.Build.Cli
             customOutput is null ? EnginePlanning.DefaultOutput(root, platformName, program, configuration)
                 : customOutput + "-" + program.ToLowerInvariant();
 
+        // 도구의 진단 없이 실패한 action(시간 초과, 출력 게시 실패 등 — 종료 코드 -1)을 Visual Studio 오류 목록에 잡히는 한 줄로 만든다
+        // (Docs/Design/ProjectFiles.ko.md 7.1절). 도구가 종료 코드로 실패했으면 도구의 진단이 이미 잡히므로 null이다.
+        internal static string? IdeErrorLine(NativeActionResult action)
+        {
+            if (action.Succeeded || action.ExitCode != -1)
+            {
+                return null;
+            }
+
+            string? message = action.StdErr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            return $"error RB0001: {message ?? $"{action.Kind} action for {action.OutputPath} failed."}";
+        }
+
         internal static void Print(NativeBuildResult result)
         {
             foreach (var action in result.Actions.Where(action => action.Executed))
@@ -951,6 +964,10 @@ namespace Rocks.Build.Cli
                 Console.WriteLine($"[{action.Kind}] {action.Module}: {action.Id}");
                 Console.Write(action.StdOut);
                 Console.Error.Write(action.StdErr);
+                if (Environment.GetEnvironmentVariable("ROCKS_IDE_BUILD") == "1" && IdeErrorLine(action) is string line)
+                {
+                    Console.WriteLine(line);
+                }
             }
 
             // 첫 #include 앞의 #define 때문에 묶음에서 뺀 파일을 알린다(Docs/Design/UnityBuildPch.ko.md 6.1절 — 단독 번역 단위로 컴파일한다).

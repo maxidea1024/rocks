@@ -1,6 +1,6 @@
 # Visual Studio 프로젝트 파일 생성 설계
 
-기준일: 2026-12-15, 개정 23. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
+기준일: 2026-12-29, 개정 24. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
 - **엔진 모드**: 저장소 루트에서 `projectfiles --root`로 엔진·Programs·C# 도구 솔루션을 만든다. 엔진에는 `.rocksproject`가 없다.
 - **IntelliSense**: 부작용 없는 IDE 계획 모드로 빌드 계획의 논리 compile 명령(`compile_commands.json`과 같은 원천)을 만들고, 파일별 설정으로 옮긴다.
 - **NMake 빌드**: 프로젝트의 빌드·다시 빌드·정리는 Rocks.Build를 부른다. Visual Studio가 직접 컴파일하지 않는다.
@@ -231,7 +231,7 @@ UE도 Build·Rebuild·Clean 배치 파일을 부르고(`VCProject.cs:2233-2235, 
 2. `dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll build --root <root> --target <T> --configuration <C> --compiler <경로> [--platform android]`. Rebuild는 같은 잠금 안에서 `clean` 다음 `build`다.
 3. 종료 코드를 그대로 돌려준다.
 
-잠금을 기다려야 하면 기다리기 전에 `Waiting for the IDE build lock ...`을 한 줄 낸다(V7이 이 줄로 순서를 단언한다). **환경 정리.** Visual Studio는 Makefile 프로젝트도 NMake 명령 전에 `SetBuildDefaultEnvironmentVariables`로 `INCLUDE`·`EXTERNAL_INCLUDE`·`LIB`·`LIBPATH`·`PATH`를 넣는다(`Microsoft.Cpp.Current.targets:80-114`). `VCToolsInstallDir`는 넣지 않으므로 빌드가 VsDevCmd를 다시 부르고, VsDevCmd는 기존 `INCLUDE` 앞에 자기 경로를 덧붙인다. 그러면 keyed 환경(`INCLUDE`·`LIB`)의 원문이 터미널과 달라 도구 모음 key가 갈라지고(IDE 빌드 뒤 터미널 빌드가 전부 다시 컴파일한다), 같은 `INCLUDE`로 렌더링한 props 때문에 `RPF0001` 거짓 경고가 난다. 그래서 `IdeBuild.ps1`은 CLI를 부르기 전에 이 네 변수를 지운다. UE도 같은 이유로 `INCLUDE`를 비운다(`VCToolChain.cs:151-154`). 최상위 실패는 `error RB0001: …`(CLI)·`error RB0002: …`(도구 준비) 한 줄을 더 내 Visual Studio 오류 목록에 잡히게 한다. `IdeBuild.bat`는 `pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0IdeBuild.ps1" %*`만 하는 얇은 껍데기다. `pwsh`가 없으면 설치 안내를 영어로 내고 1을 돌려준다. 컴파일 진단은 clang-cl의 MSVC 형식(`file(line,col): error`)이라 Visual Studio 오류 목록에 그대로 잡힌다.
+잠금을 기다려야 하면 기다리기 전에 `Waiting for the IDE build lock ...`을 한 줄 낸다(V7이 이 줄로 순서를 단언한다). **환경 정리.** Visual Studio는 Makefile 프로젝트도 NMake 명령 전에 `SetBuildDefaultEnvironmentVariables`로 `INCLUDE`·`EXTERNAL_INCLUDE`·`LIB`·`LIBPATH`·`PATH`를 넣는다(`Microsoft.Cpp.Current.targets:80-114`). `VCToolsInstallDir`는 넣지 않으므로 빌드가 VsDevCmd를 다시 부르고, VsDevCmd는 기존 `INCLUDE` 앞에 자기 경로를 덧붙인다. 그러면 keyed 환경(`INCLUDE`·`LIB`)의 원문이 터미널과 달라 도구 모음 key가 갈라지고(IDE 빌드 뒤 터미널 빌드가 전부 다시 컴파일한다), 같은 `INCLUDE`로 렌더링한 props 때문에 `RPF0001` 거짓 경고가 난다. 그래서 `IdeBuild.ps1`은 CLI를 부르기 전에 이 네 변수를 지운다. UE도 같은 이유로 `INCLUDE`를 비운다(`VCToolChain.cs:151-154`). 최상위 실패는 `error RB0001: …`(CLI)·`error RB0002: …`(도구 준비) 한 줄을 더 내 Visual Studio 오류 목록에 잡히게 한다. 도구의 진단 없이 실패한 action(시간 초과, 출력 게시 실패)도 `error RB0001: …` 한 줄을 낸다. `IdeBuild.bat`는 `pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0IdeBuild.ps1" %*`만 하는 얇은 껍데기다. `pwsh`가 없으면 설치 안내를 영어로 내고 1을 돌려준다. 컴파일 진단은 clang-cl의 MSVC 형식(`file(line,col): error`)이라 Visual Studio 오류 목록에 그대로 잡힌다.
 
 ### 7.2 직렬화와 도구 준비
 
@@ -790,3 +790,4 @@ Visual Studio 없이 결정적으로 검사한다. 시험은 `Rocks.Build.Tests`
 | 21 | 2026-11-22 | 최종 리뷰 반영. (1) 탐색기 메뉴는 `SystemFileAssociations` 동사, `.rocksproject` 기본값은 비었을 때만, `OpenWithProgids` 추가, 해제는 우리 값만(PJD44, UE와 다른 점). (2) `RPF0001`은 늘 `warning`이고 `Directory.Build.rsp`에 `-warnNotAsError:RPF0001`. (3) 메뉴는 cmd 없이 `pwsh -File <shim> -Project "%1"`, shim이 SDK의 `GenerateProjectFiles.ps1`을 IDE 잠금 안에서 부르고 SDK·dotnet 없음을 안내. (4) 손상된 manifest는 그 SDK만 버린다. (5) "UE도 SHChangeNotify" 문구 정정. (6) 게임 Ctrl+F7도 컴파일하는 타깃 안내, 안내 단계 catch를 넓힘. (7) 시험: `RemoveOrphans`, 대소문자가 다른 경로의 같은 object 이름, 실제 엔진의 안내 문구, 경로 표시와 `ROCKS_REQUIRE_VS_MSBUILD`, 남의 연결을 심은 등록·해제, shim 회귀(`%`·`!`·공백 경로, SDK·dotnet 없음) |
 | 22 | 2026-11-22 | 루트에 `GenerateProjectFiles.ps1`을 더했다(12절, PJD27). bat과 같은 진입점을 PowerShell에서 쓰도록 `Build/GenerateProjectFiles.ps1`에 인자를 그대로 넘기고 종료 코드를 돌려준다. 정책 `build-file-english` 루트 목록에 더했고, IntegrationTests가 인자 전달·종료 코드·5.1 거부를 확인한다 |
 | 23 | 2026-12-15 | 최상위 `Intermediate/`를 게임 입력에서 뺀다(10.6절, PJD19). 편집기가 실행 중에 그 아래 Sparks 사전·에셋 DB 잠금·색인 캐시를 써서, Strata를 연 채 `game`을 돌리면 끝 대조가 가짜로 실패할 수 있었다([ScriptRuntime](ScriptRuntime/33-EI6d.ko.md) 32.91절 f3r-D2). snapshot·규칙 탐색·Sparks 패키지 찾기·템플릿 복사가 같은 `GameProjectLayout.IsExcluded`를 쓴다 |
+| 24 | 2026-12-29 | 도구의 진단 없이 실패한 action도 `error RB0001`을 낸다(7.1절). 시간 초과가 최상위 예외에서 action 실패로 바뀌면서([유니티 빌드·PCH](UnityBuildPch.ko.md) 13.1절) 오류 목록에서 빠지지 않게 했다. 출력 게시 실패처럼 전부터 빠지던 것도 이제 잡힌다 |

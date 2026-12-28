@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json5Edit.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
 
@@ -114,6 +115,90 @@ TEST(Json5Edit_SetInsertsMembers) {
     // CRLF 원문은 CRLF로 넣는다.
     CHECK(SetIs("{\r\n  a: 1\r\n}\r\n", first, "1",
                 "{\r\n  a: 1,\r\n  \"Render\": {\r\n    \"x\": 1\r\n  }\r\n}\r\n"));
+}
+
+// ASCII 밖의 글자는 값·키·여러 줄 값·중첩 경로 어디서나 그대로 남는다.
+TEST(Json5Edit_SetKeepsNonAsciiText) {
+    const StringView name[] = {"name"};
+    CHECK(SetIs("{\n  name: 'a', // \uC774\uB984\n}\n", name, "\"\uBC14\uC704 \u2026\"",
+                "{\n  name: \"\uBC14\uC704 \u2026\", // \uC774\uB984\n}\n"));
+    const StringView added[] = {"R", "\uD0A4"};
+    CHECK(SetIs("{\n  a: 1\n}\n", added, "[\"\uAC00\", \"b\\n\U0001F600\"]",
+                "{\n"
+                "  a: 1,\n"
+                "  \"R\": {\n"
+                "    \"\uD0A4\": [\n"
+                "      \"\uAC00\",\n"
+                "      \"b\\n\U0001F600\"\n"
+                "    ]\n"
+                "  }\n"
+                "}\n"));
+    CHECK(SetIs("{\r\n}\r\n", name, "\"\uB3CC\"", "{\r\n  \"name\": \"\uB3CC\"\r\n}\r\n"));
+    CHECK(SetIs("{ a: 1 }", name, "\"\uB3CC\"", "{ a: 1, \"name\": \"\uB3CC\" }"));
+}
+
+// 메모리가 모자라면 실패로 알린다: 어느 할당이 실패해도 일부가 빠진 결과를 성공으로 돌려주지
+// 않는다(값 바꾸기, 빈 객체, 한 줄 객체, 여러 줄 객체).
+TEST(Json5Edit_SetReportsEveryAllocationFailure) {
+    SystemAllocator system;
+    // 안쪽 버퍼를 넘겨 조립 중에도 할당하게 하는 긴 값이다.
+    StringBuilder<1024> value(system);
+    value.Append("[\"");
+    REQUIRE(value.TryAppendRepeated('v', 600));
+    value.Append("\", {\"x\": 1}]");
+    REQUIRE(value.Status());
+    const StringView path[] = {"name"};
+    const StringView sources[] = {"{\n  name: 1\n}\n", "{\n}\n", "{ a: 1 }", "{\n  a: 1\n}\n"};
+    for (const StringView source : sources) {
+        String expected(system);
+        auto done = Json5SetMember(source, path, value.View(), expected, {});
+        REQUIRE(done && done.Value());
+
+        test::NFailAllocator failing(system);
+        bool completed = false;
+        for (uint64 attempt = 1; !completed; ++attempt) {
+            String out(failing);
+            failing.FailOnAttempt(attempt);
+            auto changed = Json5SetMember(source, path, value.View(), out, {});
+            completed = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            if (completed) {
+                CHECK(attempt > 1);
+            }
+
+            // 실패를 삼켰으면 결과가 온전해야 하고, 알리면 메모리 부족이다(잘못된 입력이 아니다).
+            CHECK((changed && changed.Value() && Same(out.View(), expected.View())) ||
+                  (!completed && !changed && changed.Error() == ErrorCode::OutOfMemory &&
+                   out.View().IsEmpty()));
+        }
+    }
+}
+
+// 멤버를 뺄 때의 할당 실패도 메모리 부족으로 알리고 out을 바꾸지 않는다.
+TEST(Json5Edit_RemoveReportsEveryAllocationFailure) {
+    SystemAllocator system;
+    const StringView source = "{\n  a: { b: 1 },\n  c: 2\n}\n";
+    const StringView path[] = {"a", "b"};
+    String expected(system);
+    auto done = Json5RemoveMember(source, path, expected, {});
+    REQUIRE(done && done.Value());
+
+    test::NFailAllocator failing(system);
+    bool completed = false;
+    for (uint64 attempt = 1; !completed; ++attempt) {
+        String out(failing);
+        failing.FailOnAttempt(attempt);
+        auto changed = Json5RemoveMember(source, path, out, {});
+        completed = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        if (completed) {
+            CHECK(attempt > 1);
+        }
+
+        CHECK((changed && changed.Value() && Same(out.View(), expected.View())) ||
+              (!completed && !changed && changed.Error() == ErrorCode::OutOfMemory &&
+               out.View().IsEmpty()));
+    }
 }
 
 // 같은 값 글자면 바뀌지 않고, 잘못된 입력은 InvalidArgument다.
