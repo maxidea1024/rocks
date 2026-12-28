@@ -476,8 +476,10 @@ TEST(UiRender_MaterialTableRuntimeTextureSlot) {
     TestContext context;
     const TestMaterial base(allocator, {.usesTexture = true, .textureParameter = true});
     REQUIRE(base.ready);
+    material::DynamicMaterialReferenceCounts counts;
+    counts.textures = 1;
     auto instance =
-        material::DynamicMaterialInstance::TryCreate(base.parameters.View(), 1, 0, allocator);
+        material::DynamicMaterialInstance::TryCreate(base.parameters.View(), counts, allocator);
     REQUIRE(instance);
     REQUIRE(instance.Value().SetTextureCount(2));
     REQUIRE(instance.Value().SetTexture(0, 1));

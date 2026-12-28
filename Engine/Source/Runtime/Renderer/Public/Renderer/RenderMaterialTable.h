@@ -173,8 +173,8 @@ struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
         : parameters(allocator), textures(allocator), textureExtents(allocator),
           subsurfaceProfiles(allocator), toonProfiles(allocator), specularProfiles(allocator),
-          sparseVolumeTextures(allocator), userSceneTextureOverrides(allocator),
-          textureReferences(allocator), constants(allocator) {
+          sparseVolumeTextures(allocator), virtualTextures(allocator),
+          userSceneTextureOverrides(allocator), textureReferences(allocator), constants(allocator) {
     }
 
     Array<material::MaterialParameterInfo> parameters;
@@ -204,6 +204,8 @@ struct RenderMaterial {
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // RenderMaterialDesc::virtualTextures의 복사본이다. 수가 검증 테이블 크기다.
+    Array<RenderVirtualTextureId> virtualTextures;
     // 마지막으로 받은 삽입 텍스처 내용의 번호다(RenderMaterialDesc::textureContentRevision).
     uint64 textureContentRevision = 0;
     // 후처리 속성(복사본 — 51.9.6절 PP6c, hasPostProcess가 거짓이면 기본값)과 사용자 장면 텍스처
@@ -231,7 +233,7 @@ struct RenderMaterial {
     // render target에 그릴 셰이더가 있는가다(판정이 Draw·Wait일 때만 참일 수 있다,
     // Docs/Design/RenderTargetTexture 7.3절). UserInterface 머티리얼은 이것만 참이다.
     bool quadReady = false;
-    // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures 번호다
+    // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures·virtualTextures 번호다
     // (MaterialTextureReference). 목록은 그대로 두고 파라미터가 가리키는 번호만 바꾼 갱신을
     // 알아본다.
     Array<uint32> textureReferences;
@@ -309,10 +311,11 @@ public:
 
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
     // textures 수가 referencedTextureCount와 다름, profile 표들의 수가 desc의 수와
-    // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
-    // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
-    // index의 지난 generation 이하), 할당 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라
-    // 자원 Failed(판정 Skip, Log Error 한 번)다.
+    // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름, 갱신의
+    // virtualTextures 수가 추가 때와 다름), NotFound(살아 있지 않은 profile·override·SVT),
+    // AlreadyExists(같은 index가 살아 있음), StaleHandle(그 index의 지난 generation 이하), 할당
+    // 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라 자원 Failed(판정 Skip, Log Error 한
+    // 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
     // 살아 있는 머티리얼의 기술 전체를 바꾸고 다시 판정한다(다시 쿠킹한 머티리얼 — artifact·칸 수가

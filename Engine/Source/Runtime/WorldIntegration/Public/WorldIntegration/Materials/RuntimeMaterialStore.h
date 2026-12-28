@@ -93,6 +93,11 @@ public:
                          bool value, bool optional = false) noexcept;
     Result<void> SetTexture(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                             const RuntimeMaterialTexture& value, bool optional = false) noexcept;
+    // 런타임 가상 텍스처 에셋이다(null이면 비어 있는 것으로 읽는다). 저장소는 번호만 갖고 에셋을
+    // 읽지 않으므로 내용의 종류를 모른다. 종류가 부모의 것과 다르면 그릴 때 비어 있는 것으로 읽고
+    // Warning을 남긴다.
+    Result<void> SetVirtualTexture(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                                   AssetId value, bool optional = false) noexcept;
     // 바꾼 값을 지워 부모 값으로 되돌린다(바꾼 적이 없으면 무동작). 이름으로 적은 값은 이름으로,
     // 키로 적은 값은 키로 지운다. 오류: 모르는 번호 NotFound.
     Result<void> Clear(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter) noexcept;

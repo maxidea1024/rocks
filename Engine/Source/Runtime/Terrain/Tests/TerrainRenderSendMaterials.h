@@ -231,6 +231,15 @@ public:
         return Result<RuntimeRenderTargetId>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> SetVirtualTexture(RuntimeMaterialId, Name, AssetId,
+                                   RuntimeMaterialMissing) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<AssetId> GetVirtualTexture(RuntimeMaterialId, Name) const noexcept override {
+        return Result<AssetId>::Failure(ErrorCode::Unsupported);
+    }
+
     RuntimeMaterialParameterState FindParameter(const SceneMaterialRef&, Name,
                                                 RuntimeMaterialValueKind) const noexcept override {
         return RuntimeMaterialParameterState::Unknown;

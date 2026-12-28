@@ -146,9 +146,7 @@ public:
         Assets(instance_.textureOverrides, material::MaterialParameterType::Texture);
         Assets(instance_.sparseVolumeTextureOverrides,
                material::MaterialParameterType::SparseVolumeTexture);
-        if (auto applied = ApplyVirtualTextures(); !applied) {
-            return applied;
-        }
+        ApplyVirtualTextures();
 
         // 아직 적용하지 않는 종류(MS6 후속)는 맞는 파라미터가 있으면 Warning이다.
         Pending(instance_.textureCollectionOverrides,
@@ -181,9 +179,10 @@ private:
                      : ContentResult::Failure(value.Error());
     }
 
-    // 내용의 종류가 지금 값과 다르면 버린다. 번역된 식이 기본 에셋의 채널 배치로 읽는다
-    // (Docs/Design/VirtualTexture 7.5절 5).
-    Result<void> ApplyVirtualTextures() noexcept {
+    // 내용의 종류가 지금 값과 다르거나 에셋을 읽을 수 없으면 그 override만 버린다. 번역된 식이 기본
+    // 에셋의 채널 배치로 읽는다(Docs/Design/VirtualTexture 7.5절 5). adaptive는 에셋에 그 필드가
+    // 생기는 VT8에서 함께 비교한다.
+    void ApplyVirtualTextures() noexcept {
         const auto& overrides = instance_.virtualTextureOverrides;
         for (usize at = overrides.Size(); at-- > 0;) {
             const auto& item = overrides[at];
@@ -197,7 +196,12 @@ private:
             auto wanted = ContentOf(item.value.Handle());
             auto original = ContentOf(current.IsNull() ? item.value.Handle() : current);
             if (!wanted || !original) {
-                return Result<void>::Failure(wanted ? original.Error() : wanted.Error());
+                Log::Warning(LogMaterialInstance,
+                             "Material instance {Asset} cannot read the virtual texture of "
+                             "parameter {Parameter} (error {Error}); the parent value is used",
+                             instance_.Id(), item.key.parameterId,
+                             static_cast<uint32>(wanted ? original.Error() : wanted.Error()));
+                continue;
             }
 
             if (wanted.Value() != original.Value()) {
@@ -213,8 +217,6 @@ private:
 
             textures_[index_] = item.value.Handle();
         }
-
-        return Result<void>::Success();
     }
 
     // key의 루트 파라미터가 type이면 그 항목이다. 표에 없으면 null(UE처럼 무시), 종류가 다르면

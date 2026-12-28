@@ -29,6 +29,8 @@
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -58,6 +60,10 @@ constexpr uint64 VolumeA = 0x71;
 constexpr uint64 VolumeB = 0x72;
 constexpr uint64 VolumeMaterial = 0x81;
 constexpr uint64 VolumeInstance = 0x82;
+constexpr uint64 GroundA = 0x73;
+constexpr uint64 GroundB = 0x74;
+constexpr uint64 GroundMaterial = 0x83;
+constexpr uint64 GroundInstance = 0x84;
 constexpr Guid VolumeParameterId{0x83, 1};
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float DistanceA = 0.25f;
@@ -440,6 +446,74 @@ struct MaterialCacheRig {
                        registry
                            .SetElementReference(access, instance, overrides, index.Value(),
                                                 overrides[index.Value()].value, HandleOf(volume))
+                           .IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), instance);
+    }
+
+    bool AddGround(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle ground = Make<RuntimeVirtualTexture>(
+            registry, GeneratedType<RuntimeVirtualTexture>::Id(), package.Value().Handle(), "");
+        return !ground.IsNull() && Publish(id, Move(package.Value()), ground);
+    }
+
+    // 가상 텍스처 표 하나(ground)와 그것을 기본값으로 갖는 파라미터 하나인 머티리얼 패키지다.
+    bool AddGroundMaterial(uint64 id, uint64 ground) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialParameterInfo info(value.parameters.GetAllocator());
+            SetVolumeKey(info.key, id);
+            info.type = material::MaterialParameterType::RuntimeVirtualTexture;
+            info.texture = 0;
+            return registry
+                       .AddReference(access, material, value.referencedVirtualTextures,
+                                     HandleOf(ground))
+                       .IsOk() &&
+                   value.parameters.TryPushBack(Move(info)).IsOk();
+        });
+        return linked && Publish(id, Move(package.Value()), material);
+    }
+
+    // parent의 가상 텍스처 파라미터를 ground로 바꾼 인스턴스 패키지다.
+    bool AddGroundInstance(uint64 id, uint64 parent, uint64 ground) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                auto& overrides = value.virtualTextureOverrides;
+                auto index = registry.AddElement(access, instance, overrides);
+                if (!index) {
+                    return false;
+                }
+
+                SetVolumeKey(overrides[index.Value()].key, parent);
+                return registry.SetReference(access, instance, value.parent, HandleOf(parent))
+                           .IsOk() &&
+                       registry
+                           .SetElementReference(access, instance, overrides, index.Value(),
+                                                overrides[index.Value()].value, HandleOf(ground))
                            .IsOk();
             });
         return linked && Publish(id, Move(package.Value()), instance);
@@ -965,6 +1039,41 @@ TEST(WorldIntegration_MaterialRenderCacheSparseVolumeTextures) {
 
     CHECK(rig.materials->Release(FixedId(VolumeInstance)));
     CHECK(rig.materials->Release(FixedId(VolumeMaterial)));
+}
+
+// 가상 텍스처를 읽는 머티리얼의 desc는 표 칸마다 에셋의 id를 바로 갖는다. 장면 연결이 채울 것이
+// 없다 (VirtualTexture 7.7절). 인스턴스 override는 표 뒤에 붙는다.
+TEST(WorldIntegration_MaterialRenderCacheVirtualTextures) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddGround(GroundA));
+    REQUIRE(rig.AddGround(GroundB));
+    REQUIRE(rig.AddGroundMaterial(GroundMaterial, GroundA));
+    REQUIRE(rig.AddGroundInstance(GroundInstance, GroundMaterial, GroundB));
+    REQUIRE(rig.Start());
+
+    REQUIRE(rig.materials->Acquire(FixedId(GroundMaterial)));
+    MaterialRenderInfo root;
+    REQUIRE(rig.Run(FixedId(GroundMaterial), root));
+    REQUIRE(root.state == MaterialRenderState::Ready);
+    REQUIRE(root.desc->virtualTextures.Size() == 1);
+    CHECK(root.desc->virtualTextures[0].asset == FixedId(GroundA));
+    CHECK(root.desc->referencedTextureCount == 0);
+    REQUIRE(root.desc->parameters.Size() == 1);
+    CHECK(root.desc->parameters[0].texture == 0);
+
+    REQUIRE(rig.materials->Acquire(FixedId(GroundInstance)));
+    MaterialRenderInfo instance;
+    REQUIRE(rig.Run(FixedId(GroundInstance), instance));
+    REQUIRE(instance.state == MaterialRenderState::Ready);
+    REQUIRE(instance.desc->virtualTextures.Size() == 2);
+    CHECK(instance.desc->virtualTextures[0].asset == FixedId(GroundA));
+    CHECK(instance.desc->virtualTextures[1].asset == FixedId(GroundB));
+    REQUIRE(instance.desc->parameters.Size() == 1);
+    CHECK(instance.desc->parameters[0].texture == 1);
+
+    CHECK(rig.materials->Release(FixedId(GroundInstance)));
+    CHECK(rig.materials->Release(FixedId(GroundMaterial)));
 }
 
 // 텍스처를 쓰는 머티리얼 시험의 에셋이다(AssetId 오름차순).

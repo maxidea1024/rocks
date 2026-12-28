@@ -74,6 +74,7 @@ struct RuntimeMaterialValue {
     bool byKey = false;
     material::MaterialParameterType type = material::MaterialParameterType::Scalar;
     double numbers[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
+    // 가상 텍스처 값(RuntimeVirtualTexture)이면 asset만 쓴다.
     RuntimeMaterialTexture texture;
     // 이 머티리얼 안에서 겹치지 않는 번호다(종류가 바뀌면 새 번호 — 같은 문제를 한 번만 알릴 때
     // 쓴다).

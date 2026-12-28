@@ -322,6 +322,15 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
         }
     }
 
+    // 부르는 머티리얼의 번역이 내용의 종류를 읽는다(VirtualTexture 7.5절).
+    for (usize index = 0; index < instance.virtualTextureOverrides.Size(); ++index) {
+        if (auto added =
+                AddAssetOf(context, instance.virtualTextureOverrides[index].value.Handle(), sink);
+            !added) {
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 #else
     return Result<void>::Success();

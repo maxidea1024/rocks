@@ -52,9 +52,12 @@ Result<SharedPtr<MaterialBrush>> MaterialBrush::TryCreate(UiRenderer& renderer,
         return fail(ErrorCode::Unsupported);
     }
 
-    auto instance = material::DynamicMaterialInstance::TryCreate(
-        desc.parameters, static_cast<uint32>(desc.textures.Size()),
-        desc.referencedSparseVolumeTextureCount, allocator);
+    material::DynamicMaterialReferenceCounts counts;
+    counts.textures = static_cast<uint32>(desc.textures.Size());
+    counts.sparseVolumeTextures = desc.referencedSparseVolumeTextureCount;
+    counts.virtualTextures = desc.virtualTextureCount;
+    auto instance =
+        material::DynamicMaterialInstance::TryCreate(desc.parameters, counts, allocator);
     if (!instance) {
         return fail(instance.Error());
     }

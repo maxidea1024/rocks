@@ -45,6 +45,8 @@ public:
 
     Result<void> SetRenderTarget(RuntimeMaterialId id, Name parameter, RuntimeRenderTargetId target,
                                  RuntimeMaterialMissing missing) noexcept override;
+    Result<void> SetVirtualTexture(RuntimeMaterialId id, Name parameter, AssetId texture,
+                                   RuntimeMaterialMissing missing) noexcept override;
 
     Result<void> ClearValue(RuntimeMaterialId id, Name parameter) noexcept override;
     Result<void> ClearValues(RuntimeMaterialId id) noexcept override;
@@ -55,6 +57,7 @@ public:
     Result<AssetId> GetTexture(RuntimeMaterialId id, Name parameter) const noexcept override;
     Result<RuntimeRenderTargetId> GetRenderTarget(RuntimeMaterialId id,
                                                   Name parameter) const noexcept override;
+    Result<AssetId> GetVirtualTexture(RuntimeMaterialId id, Name parameter) const noexcept override;
 
     RuntimeMaterialParameterState
     FindParameter(const SceneMaterialRef& material, Name parameter,

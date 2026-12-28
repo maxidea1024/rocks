@@ -77,7 +77,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 2. **노드 속성.** 두 노드에서 `singlePhysicalSpace`를 지운다(VTD5). `RuntimeVirtualTextureMaterialType`은 RenderData의 `VirtualTextureContent`와 값이 같은 사본이므로 지우고 그것을 쓴다. `.Missing(MaterialPrerequisite::VirtualTexture)`를 지우고 `LoweringVersion(2)`로 올린다. 스트리밍 가상 텍스처와 material cache 노드의 선행 표시는 남는다. 그래서 `MaterialPrerequisite::VirtualTexture`도 남는다.
 3. **머티리얼의 테이블.** `Material::referencedVirtualTextures`와 `MaterialInstance::layerVirtualTextures`(둘 다 `ObjectRefArray<RuntimeVirtualTexture>`, Hard). 번호 공간은 `MaterialReferenceTables::virtualTextures`다. Material 모듈이 `VirtualTextureTypes`에 의존한다(VTD2).
 4. **override.** `RuntimeVirtualTextureParameterOverride { key; ObjectRef<RuntimeVirtualTexture> value; }`. `MaterialInstance`, `MaterialFunctionInstance`의 `virtualTextureOverrides`가 이 형식이 된다. 저장된 옛 값은 없다(두 노드가 쿠킹된 적이 없다). 함수 인스턴스의 override는 텍스처처럼 머티리얼 테이블에 합친다. 선행 검사의 `virtualTextureOverrides` 두 줄을 지운다.
-5. **해석.** `ResolveMaterialInstanceParameters`가 SVT와 같은 규칙으로 유효 값을 고른다. override의 내용 종류와 adaptive가 파라미터의 기본 에셋과 다르면 그 override를 버리고 Warning을 한 번 남긴다. 번역된 식이 기본 에셋의 배치를 읽기 때문이다. UE는 검사하지 않아 뒤섞인 채널을 읽는다.
+5. **해석.** `ResolveMaterialInstanceParameters`가 SVT와 같은 규칙으로 유효 값을 고른다. override의 내용 종류와 adaptive가 파라미터의 기본 에셋과 다르거나 override의 에셋을 읽을 수 없으면 그 override만 버리고 Warning을 한 번 남긴다. adaptive의 비교는 에셋에 그 필드가 생기는 VT8에서 넣는다. 번역된 식이 기본 에셋의 배치를 읽기 때문이다. UE는 검사하지 않아 뒤섞인 채널을 읽는다.
 6. **쿠킹.** 참조 동기화, 번호 대조(`MaterialReferencesOutOfSync`), 번호 연결(`MaterialTranslationLinker`), 파라미터 테이블, 따라가는 의존의 타입 목록, 인스턴스의 override 목록에 넣는다. 에셋 자체의 쿠킹은 VT3에서 끝났다. 쓰는 텍스처 목록(`MaterialUsedTextures`)에는 넣지 않는다. 그 목록은 미리 불러 둘 텍스처를 정하는 데 쓰고, 가상 텍스처에는 불러올 그림이 없다. 목록을 만드는 번역은 `runtimeVirtualTextures`를 켠다. 끄면 가상 텍스처를 읽는 식이 상수가 되어, 그 식의 좌표로만 쓰인 보통 텍스처가 목록에서 빠진다.
 7. **에디터.** override의 형식이 바뀌므로 이 단계에서 함께 맞춘다. 인스턴스 편집기의 칸(`MaterialInstanceCell::VirtualTexture`)과 복사와 붙여넣기, 노드의 에셋 칸, 두 번 눌러 Asset Browser에서 보이기, 에셋을 그래프에 놓으면 생기는 노드(`Material.RuntimeVirtualTextureSample`)다. 에셋을 놓거나 고르면 노드의 `materialType`과 `adaptive`를 에셋에 맞춘다(UE와 같다).
 8. **교환.** Unreal 교환이 쓰는 인스턴스 override의 값이 에셋 참조의 모양으로 바뀐다(`ExchangeParameterOverrides`).
@@ -93,7 +93,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 **노드 lowering.** 순서와 오류는 UE(`MaterialExpressions.cpp:3324–3720`, `HLSLMaterialTranslator.cpp:8686–8837`)와 같다.
 
 1. 파라미터 노드의 에셋이 null이면 "Missing input Virtual Texture" 오류다. 파라미터가 아닌 노드의 에셋이 null이면 모든 출력이 상수다. 형식이 가상 텍스처를 지원하지 않거나(`runtimeVirtualTextures` 거짓) UI와 PostProcess처럼 볼륨이 있는 장면을 그리지 않는 도메인이어도 상수다. 상수가 된 노드는 진단 `VirtualTextureUnavailable`(111)을 남긴다. 도메인 때문이면 Warning이고, 셰이더 형식 때문이면 Info다. 형식은 만든 사람이 고칠 수 있는 것이 아니고 플랫폼마다 되풀이된다.
-2. 에셋의 종류나 adaptive가 노드의 속성과 다르면 오류다. "Material type is '<노드>', should be '<에셋>' to match <에셋 이름>", "Adaptive page table is '<노드>', should be '<에셋>' to match <에셋 이름>"이다.
+2. 에셋의 종류나 adaptive가 노드의 속성과 다르면 오류다. "Material type is '<노드>', should be '<에셋>' to match <id>", "Adaptive page table is '<노드>', should be '<에셋>' to match <id>"이다. 번역기는 에셋의 이름을 모르므로 끝에 `AssetId`를 적는다.
 3. 좌표: `Coordinates`와 `WorldPosition`이 모두 이어졌으면 "Only one of 'Coordinates' and 'WorldPosition' can be used" 오류다. `Coordinates`면 그 값이 UV다. 아니면 `WorldPosition`(이어지지 않았으면 절대 세계 위치)을 `VirtualTextureUv`로 바꾼다. 카메라 기준 위치를 이으면 절대 위치로 옮긴다.
 4. mip 방식:
 
@@ -129,7 +129,9 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 - `RenderMaterialDesc::virtualTextures`와 `RenderMaterialUpdate`의 같은 목록은 `RenderVirtualTextureId`의 배열이다. 번호 공간은 7.5절 3이다. id는 에셋의 `AssetId`라(VTD18) 만들고 없애는 순서를 맞출 것이 없다. 머티리얼은 가상 텍스처가 없어도 준비된 것이다.
 - 머티리얼 render cache는 파라미터 slot의 유효 값을 이 배열에 적는다. 에셋의 내용이 바뀌어도 머티리얼을 다시 만들지 않는다. 볼륨이 새 값을 보낸다. 종류나 adaptive가 바뀌면 에디터가 그 에셋을 쓰는 머티리얼을 다시 번역한다(텍스처 사실이 바뀔 때와 같은 길).
-- 동적 인스턴스는 보통 텍스처의 길을 따른다. `DynamicMaterialInstance::SetVirtualTexture(slot, reference)`는 테이블의 번호를 받고, `SetVirtualTextureCount`가 테이블 뒤에 붙인 런타임 칸의 수를 알린다. 런타임 칸은 인스턴스를 가진 쪽(머티리얼 render cache의 런타임 머티리얼)이 갖는다. 에셋을 받는 API(UE `SetRuntimeVirtualTextureParameterValue`)는 거기에 있고, 내용의 종류가 기본 에셋과 다르면 `InvalidArgument`이고 값은 그대로다. null이면 비어 있는 것으로 읽는다.
+- 동적 인스턴스는 보통 텍스처의 길을 따른다. `DynamicMaterialInstance::SetVirtualTexture(slot, reference)`는 테이블의 번호를 받고, `SetVirtualTextureCount`가 테이블 뒤에 붙인 런타임 칸의 수를 알린다. 런타임 칸은 인스턴스를 가진 쪽(머티리얼 render cache의 런타임 머티리얼)이 갖는다. 에셋을 받는 API(UE `SetRuntimeVirtualTextureParameterValue`)는 `RenderMaterialScene::SetVirtualTexture`다. `AssetId`만 적고 에셋을 읽지 않으므로 내용의 종류를 그 자리에서 검사하지 않는다. 다른 종류는 묶을 때 비어 있는 것이 되고 Warning이 남는다(7.8절. UE도 이 함수에서 검사하지 않는다). null이면 비어 있는 것으로 읽는다. 런타임 칸은 파라미터마다 하나이고 처음부터 표 뒤에 있으므로, 값을 바꿔도 표의 크기와 산출물 검증의 결과가 바뀌지 않는다.
+- 기본 에셋이 없는 파라미터는 번역 때 상수가 되어(1.2절 21) 읽는 칸이 없다. 인스턴스가 값을 정해도 테이블에 넣지 않는다.
+- UI의 재질도 같은 수를 갖는다(`UiMaterialDesc::virtualTextureCount`). UI 영역에서는 노드가 상수이므로 산출물 검증의 크기로만 쓴다.
 - Ignis의 굽기는 가상 텍스처를 비어 있는 것으로 계산한다. 굽는 결과가 카메라가 본 페이지에 따라 달라지면 안 된다. 굽기의 번역 대상은 `runtimeVirtualTextures`를 끄므로 노드가 1.2절 21의 상수가 된다. 연산 넷은 굽기의 평가기에 오지 않고, 오면 계약 위반이다. 상수가 된 머티리얼마다 `IGN021`을 Warning으로 한 번 남긴다(VT5b에서 구현했다).
 
 ## 7.8 묶기와 피드백(VT5d)

@@ -26,6 +26,8 @@ material::MaterialParameterType RuntimeParameterTypeOf(RuntimeMaterialValueKind 
         return material::MaterialParameterType::DynamicBool;
     case RuntimeMaterialValueKind::Texture:
         return material::MaterialParameterType::Texture;
+    case RuntimeMaterialValueKind::VirtualTexture:
+        return material::MaterialParameterType::RuntimeVirtualTexture;
     }
 
     return material::MaterialParameterType::Scalar;
@@ -181,6 +183,20 @@ Result<void> RuntimeMaterialScene::SetRenderTarget(RuntimeMaterialId id, Name pa
     return StoreTexture(id, parameter, RuntimeMaterialTexture(target), missing);
 }
 
+Result<void> RuntimeMaterialScene::SetVirtualTexture(RuntimeMaterialId id, Name parameter,
+                                                     AssetId texture,
+                                                     RuntimeMaterialMissing missing) noexcept {
+    const Admission admission =
+        Admit(id, parameter, material::MaterialParameterType::RuntimeVirtualTexture, missing);
+    if (!admission.store) {
+        return admission.error == ErrorCode::None ? Result<void>::Success()
+                                                  : Result<void>::Failure(admission.error);
+    }
+
+    return scene_.RuntimeMaterials().SetVirtualTexture(id, parameter, texture,
+                                                       IsRuntimeMaterialValueOptional(missing));
+}
+
 Result<void> RuntimeMaterialScene::ClearValue(RuntimeMaterialId id, Name parameter) noexcept {
     return scene_.RuntimeMaterials().Clear(id, parameter);
 }
@@ -286,6 +302,19 @@ Result<AssetId> RuntimeMaterialScene::GetTexture(RuntimeMaterialId id,
     return texture.lane.IsNull() && texture.renderTarget.IsNull()
                ? Result<AssetId>::Success(texture.asset)
                : Result<AssetId>::Failure(ErrorCode::Unsupported);
+}
+
+Result<AssetId> RuntimeMaterialScene::GetVirtualTexture(RuntimeMaterialId id,
+                                                        Name parameter) const noexcept {
+    auto value = ReadValue(id, parameter, material::MaterialParameterType::RuntimeVirtualTexture);
+    if (!value) {
+        return Result<AssetId>::Failure(value.Error());
+    }
+
+    // 바꾼 값이 없다고 알았으면 연결과 부모가 있다.
+    return value.Value() != nullptr
+               ? Result<AssetId>::Success(value.Value()->texture.asset)
+               : scene_.Connection()->RuntimeMaterials().ParentVirtualTexture(id, parameter);
 }
 
 Result<RuntimeRenderTargetId> RuntimeMaterialScene::GetRenderTarget(RuntimeMaterialId id,

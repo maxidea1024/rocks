@@ -792,8 +792,11 @@ Result<void> LowerTextureSample(LoweringContext& context) noexcept {
         // UE TextureSample — SVT는 MCT_Texture가 아니다(HT:7020–7024). 가상 텍스처를 내는 노드는
         // 없다.
         if (IsBundledIrTexture(value.type.texture)) {
-            return context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject",
-                                 "Sampling unknown texture type: SparseVolumeTexture");
+            return context.Error(
+                MaterialDiagnosticCode::TypeMismatch, "TextureObject",
+                value.type.texture == IrTextureKind::RuntimeVirtualTexture
+                    ? StringView("Sampling unknown texture type: RuntimeVirtualTexture")
+                    : StringView("Sampling unknown texture type: SparseVolumeTexture"));
         }
 
         texture = input.Value();

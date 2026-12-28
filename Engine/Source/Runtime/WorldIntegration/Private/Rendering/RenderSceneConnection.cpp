@@ -2333,6 +2333,7 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         update.specularProfiles = desc.specularProfiles;
         update.specularProfileOverride = desc.specularProfileOverride;
         update.sparseVolumeTextures = desc.sparseVolumeTextures;
+        update.virtualTextures = desc.virtualTextures;
         update.textureContentRevision = desc.textureContentRevision;
         update.postProcess = desc.postProcess;
         update.userSceneTextureOverrides = desc.userSceneTextureOverrides;

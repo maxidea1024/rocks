@@ -406,6 +406,7 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         update.toonProfiles.Size() != material.toonProfileCount ||
         update.specularProfiles.Size() != material.specularProfileCount ||
         update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount ||
+        update.virtualTextures.Size() != material.virtualTextures.Size() ||
         !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -446,6 +447,11 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
                                                update.sparseVolumeTextures[index]);
     }
 
+    for (usize index = 0; index < update.virtualTextures.Size(); ++index) {
+        texturesChanged =
+            texturesChanged || !(material.virtualTextures[index] == update.virtualTextures[index]);
+    }
+
     // 후처리 속성도 revision을 올린다(그리는 자리와 상태가 바뀐다).
     if (auto replaced = ReplacePostProcess(material, update.postProcess,
                                            update.userSceneTextureOverrides, texturesChanged);
@@ -472,6 +478,10 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
                     material.specularProfiles, material.specularProfileOverride);
     for (usize index = 0; index < update.sparseVolumeTextures.Size(); ++index) {
         material.sparseVolumeTextures[index] = update.sparseVolumeTextures[index];
+    }
+
+    for (usize index = 0; index < update.virtualTextures.Size(); ++index) {
+        material.virtualTextures[index] = update.virtualTextures[index];
     }
 
     if (sameLayout) {
@@ -528,6 +538,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.textureExtents.Clear();
     material.sparseVolumeTextures.Clear();
     material.referencedSparseVolumeTextureCount = 0;
+    material.virtualTextures.Clear();
     material.textureReferences.Clear();
     material.hasPostProcess = false;
     material.postProcess = material::MaterialPostProcessTraits{};
@@ -686,6 +697,11 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
         return reserved;
     }
 
+    if (auto reserved = material.virtualTextures.TryEnsureCapacity(desc.virtualTextures.Size());
+        !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = material.userSceneTextureOverrides.TryEnsureCapacity(
             desc.userSceneTextureOverrides.Size());
         !reserved) {
@@ -711,6 +727,8 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
+    material.virtualTextures.Clear();
+    (void)material.virtualTextures.TryAppend(desc.virtualTextures);
     ReplaceProfiles(profiles_, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride,
                     material.subsurfaceProfiles, material.subsurfaceProfileOverride);
     ReplaceProfiles(toonProfiles_, desc.toonProfiles, desc.toonProfileOverride,
@@ -813,6 +831,11 @@ RenderMaterialTable::TextureExtentOf(const RenderMaterial& material,
                    : material::MaterialTextureExtent{};
     }
 
+    // 가상 텍스처의 크기를 묻는 노드는 없다(번역이 거부한다 — VirtualTexture 7.6절).
+    if (artifact.textures[slot].kind == material::MaterialTextureKind::RuntimeVirtualTexture) {
+        return material::MaterialTextureExtent{};
+    }
+
     if (reference == material::NoMaterialReference || reference >= material.textures.Size() ||
         material.textures[reference].IsNull()) {
         return material::MaterialTextureExtent{};
@@ -873,6 +896,7 @@ Result<void> RenderMaterialTable::EvaluateConstants(
         extents_[slot] = TextureExtentOf(*material, artifact, slot);
         const material::MaterialTextureSlot& texture = artifact.textures[slot];
         if (texture.kind == material::MaterialTextureKind::SparseVolumeTexture ||
+            texture.kind == material::MaterialTextureKind::RuntimeVirtualTexture ||
             texture.parameter == material::NoMaterialReference) {
             continue;
         }
@@ -985,7 +1009,8 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
                    material.parameters.View(), material.artifacts, material.formatArtifacts,
                    material.referencedTextureCount, material.parameterCollectionCount,
                    material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount,
-                   material.toonProfileCount, material.specularProfileCount)) {
+                   material.toonProfileCount, material.specularProfileCount,
+                   material.virtualTextures.Size())) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
         return;
     }
@@ -1048,8 +1073,11 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             material::MaterialTextureReference(artifact, material.parameters.View(), slot);
         referencesChanged = referencesChanged || material.textureReferences[slot] != reference;
         material.textureReferences[slot] = reference;
-        // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 샘플 — UE와 같다, 48.10절 4).
-        if (artifact.textures[slot].kind == material::MaterialTextureKind::SparseVolumeTexture) {
+        // SVT와 가상 텍스처의 slot은 상태에 들지 않는다. 아직 GPU 자원이 없으면 SVT는 0 샘플(UE와
+        // 같다, 48.10절 4), 가상 텍스처는 비어 있는 것이다(VirtualTexture 7.8절).
+        const material::MaterialTextureKind kind = artifact.textures[slot].kind;
+        if (kind == material::MaterialTextureKind::SparseVolumeTexture ||
+            kind == material::MaterialTextureKind::RuntimeVirtualTexture) {
             continue;
         }
 

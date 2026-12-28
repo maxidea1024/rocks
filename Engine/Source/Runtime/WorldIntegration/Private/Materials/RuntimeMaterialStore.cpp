@@ -180,6 +180,13 @@ Result<void> RuntimeMaterialStore::SetTexture(RuntimeMaterialId id,
                  optional);
 }
 
+Result<void> RuntimeMaterialStore::SetVirtualTexture(RuntimeMaterialId id,
+                                                     const RuntimeMaterialParameter& parameter,
+                                                     AssetId value, bool optional) noexcept {
+    return Store(id, parameter, material::MaterialParameterType::RuntimeVirtualTexture, nullptr, 0,
+                 RuntimeMaterialTexture(value), optional);
+}
+
 Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
                                          const RuntimeMaterialParameter& parameter,
                                          material::MaterialParameterType type,

@@ -941,14 +941,15 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     AssetDependencySink functionSink(env.allocator);
     REQUIRE(table.CollectBuildDependencies(source, access, function, TypeOf<MaterialFunction>(),
                                            asset_test::FixedId(0x6a1), functionSink));
-    REQUIRE(functionSink.Dependencies().Size() == 4);
+    REQUIRE(functionSink.Dependencies().Size() == 5);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x6a3));
     // ColorRamp 색 커브도 번역이 읽는 Build 의존이다(6.13절 MS2f4).
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
-    // 함수에는 Hard 필드가 없으므로 SVT도 적는다(12.8절 개정 184).
+    // 함수에는 Hard 필드가 없으므로 SVT와 런타임 가상 텍스처도 적는다(12.8절 개정 184).
     CHECK(functionSink.Dependencies()[3].asset == asset_test::FixedId(0x6a9));
+    CHECK(functionSink.Dependencies()[4].asset == asset_test::FixedId(0x6aa));
     registrations.Clear();
 }
 

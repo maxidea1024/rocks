@@ -40,6 +40,20 @@ Result<uint32> FindRuntimeParameter(const MaterialRenderInfo& parent,
                : material::FindMaterialParameter(parent.desc->parameters, parameter.name);
 }
 
+// 부모의 가상 텍스처 파라미터 가운데 parameter가 몇 번째인가다. 부모 테이블 뒤에 붙인 런타임 칸의
+// 차례다.
+uint32 VirtualTextureOrdinal(Span<const material::MaterialParameterInfo> parameters,
+                             uint32 parameter) noexcept {
+    uint32 ordinal = 0;
+    for (uint32 index = 0; index < parameter; ++index) {
+        ordinal += parameters[index].type == material::MaterialParameterType::RuntimeVirtualTexture
+                       ? 1u
+                       : 0u;
+    }
+
+    return ordinal;
+}
+
 // 이미 알린 문제(RuntimeMaterialStore::NoteReported) 가운데 텍스처의 것이다. 나머지는 값의
 // 번호(32 bit)다.
 constexpr uint64 TextureProblemBit = 1ull << 63;
@@ -51,7 +65,7 @@ struct RuntimeMaterialRenderCache::Snapshot {
     Snapshot(Allocator& allocator, material::DynamicMaterialInstance&& instance) noexcept
         : values(Move(instance)), textures(allocator), textureExtents(allocator),
           textureAssets(allocator), textureErrors(allocator), renderTargets(allocator),
-          held(allocator) {
+          virtualTextures(allocator), held(allocator) {
     }
 
     material::DynamicMaterialInstance values;
@@ -60,6 +74,9 @@ struct RuntimeMaterialRenderCache::Snapshot {
     Array<AssetId> textureAssets;
     Array<ErrorCode> textureErrors;
     Array<RuntimeRenderTargetId> renderTargets;
+    // 부모 테이블과, 부모의 가상 텍스처 파라미터마다 하나씩 붙인 런타임 칸이다. 에셋의 id라 읽기를
+    // 기다리지 않는다.
+    Array<render::RenderVirtualTextureId> virtualTextures;
     // 이 사본이 사용자를 잡은 텍스처다(부모 칸은 부모가 잡고 있다).
     Array<RuntimeMaterialTexture> held;
     render::RenderMaterialDesc desc;
@@ -770,6 +787,22 @@ Result<AssetId> RuntimeMaterialRenderCache::ParentTextureAsset(
         texture < parent.textureAssets.Size() ? parent.textureAssets[texture] : AssetId{});
 }
 
+Result<AssetId> RuntimeMaterialRenderCache::ParentVirtualTexture(
+    RuntimeMaterialId id, const RuntimeMaterialParameter& parameter) const noexcept {
+    auto found =
+        ParentParameter(id, parameter, material::MaterialParameterType::RuntimeVirtualTexture);
+    if (!found) {
+        return Result<AssetId>::Failure(found.Error());
+    }
+
+    MaterialRenderInfo parent;
+    (void)FindParent(id, parent);
+    const uint32 texture = found.Value()->texture;
+    return Result<AssetId>::Success(texture < parent.desc->virtualTextures.Size()
+                                        ? parent.desc->virtualTextures[texture].asset
+                                        : AssetId{});
+}
+
 Result<const RuntimeMaterialValue*>
 RuntimeMaterialRenderCache::AppliedValue(RuntimeMaterialId id,
                                          const RuntimeMaterialParameter& parameter,
@@ -996,9 +1029,12 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
                                          const RuntimeMaterialStore::Record& record) noexcept {
     using Made = Result<UniquePtr<Snapshot>>;
     const render::RenderMaterialDesc& parent = *layout.parentInfo.desc;
-    auto created = material::DynamicMaterialInstance::TryCreate(
-        parent.parameters, parent.referencedTextureCount, parent.referencedSparseVolumeTextureCount,
-        allocator_);
+    material::DynamicMaterialReferenceCounts counts;
+    counts.textures = parent.referencedTextureCount;
+    counts.sparseVolumeTextures = parent.referencedSparseVolumeTextureCount;
+    counts.virtualTextures = static_cast<uint32>(parent.virtualTextures.Size());
+    auto created =
+        material::DynamicMaterialInstance::TryCreate(parent.parameters, counts, allocator_);
     if (!created) {
         return Made::Failure(created.Error());
     }
@@ -1032,8 +1068,25 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
                                             : ErrorCode::None;
     }
 
+    const uint32 virtualTotal =
+        counts.virtualTextures +
+        VirtualTextureOrdinal(parent.parameters, static_cast<uint32>(parent.parameters.Size()));
+    if (!snapshot.virtualTextures.TryResize(virtualTotal)) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 index = 0; index < virtualTotal; ++index) {
+        snapshot.virtualTextures[index] = index < counts.virtualTextures
+                                              ? parent.virtualTextures[index]
+                                              : render::RenderVirtualTextureId{};
+    }
+
     material::DynamicMaterialInstance& values = snapshot.values;
     if (auto counted = values.SetTextureCount(static_cast<uint32>(total)); !counted) {
+        return Made::Failure(counted.Error());
+    }
+
+    if (auto counted = values.SetVirtualTextureCount(virtualTotal); !counted) {
         return Made::Failure(counted.Error());
     }
 
@@ -1054,6 +1107,16 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
             applied = values.SetDoubleVector(parameter.Value(), value.numbers);
         } else if (value.type == material::MaterialParameterType::DynamicBool) {
             applied = values.SetBool(parameter.Value(), value.numbers[0] != 0.0);
+        } else if (value.type == material::MaterialParameterType::RuntimeVirtualTexture) {
+            const uint32 slot = counts.virtualTextures +
+                                VirtualTextureOrdinal(parent.parameters, parameter.Value());
+            const bool isNull = value.texture.asset.IsNull();
+            applied = values.SetVirtualTexture(parameter.Value(),
+                                               isNull ? material::NoMaterialReference : slot);
+            if (applied && !isNull) {
+                snapshot.virtualTextures[slot] =
+                    render::RenderVirtualTextureId{value.texture.asset};
+            }
         } else if (values.Parameters()[parameter.Value()].type != value.type) {
             // 텍스처 값은 아래에서 칸으로 넣는다 — 여기서는 종류만 본다.
             applied = Result<void>::Failure(ErrorCode::TypeMismatch);
@@ -1096,6 +1159,7 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
     snapshot.desc.textures = snapshot.textures.View();
     snapshot.desc.textureExtents = snapshot.textureExtents.View();
     snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
+    snapshot.desc.virtualTextures = snapshot.virtualTextures.View();
     snapshot.desc.textureContentRevision = entry.textureContentRevision;
 
     return made;

@@ -1083,6 +1083,64 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     CHECK(scene->MissingDefaultSections() == 0);
 }
 
+// 가상 텍스처의 참조는 장면에 있는지 묻지 않는다. slot은 텍스처 상태에 들지 않는다. 같은 값의
+// 갱신은 revision이 그대로이고 바꾸면 오른다. 수가 다른 갱신은 거부하고, 표 밖을 가리키는 slot은
+// 손상이다 (VirtualTexture 7.7절).
+TEST(RenderMaterial_VirtualTextureReferences) {
+    using render::RenderMaterial;
+    using render::RenderMaterialDesc;
+    using render::RenderMaterialTable;
+    using render::RenderMaterialUpdate;
+    using render::RenderResourceState;
+    using render::RenderVirtualTextureId;
+    SystemAllocator allocator;
+    RenderMaterialTable materials(allocator);
+    renderer_test::TestMaterialContext context;
+    context.texture = RenderResourceState::Failed;
+    materials.SetContext(&context.context);
+    renderer_test::TestMaterial test(allocator, renderer_test::TestMaterialOptions{});
+    material::MaterialTextureSlot slot;
+    slot.kind = material::MaterialTextureKind::RuntimeVirtualTexture;
+    slot.texture = 0;
+    REQUIRE(test.ready);
+    REQUIRE(test.artifacts[0].textures.TryPushBack(slot));
+    const RenderVirtualTextureId ground{AssetId{Guid{0x5254, 1}}};
+    const RenderVirtualTextureId other{AssetId{Guid{0x5254, 2}}};
+    const RenderMaterialId first{SlotHandle{0, 1}};
+    const RenderMaterialId second{SlotHandle{1, 1}};
+    RenderMaterialDesc desc = test.Desc();
+    desc.virtualTextures = Span<const RenderVirtualTextureId>(&ground, 1);
+    REQUIRE(materials.Add(first, desc));
+    const RenderMaterial* material = materials.Find(first);
+    REQUIRE(material != nullptr);
+    CHECK(material->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(material->virtualTextures.Size() == 1);
+    CHECK(material->virtualTextures[0] == ground);
+    const uint64 revision = material->revision;
+
+    RenderMaterialUpdate update;
+    update.id = first;
+    update.parameters = test.parameters.View();
+    update.textures = test.textures.View();
+    update.textureExtents = test.textureExtents.View();
+    update.virtualTextures = desc.virtualTextures;
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision == revision);
+    update.virtualTextures = Span<const RenderVirtualTextureId>(&other, 1);
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision > revision && material->virtualTextures[0] == other);
+    update.virtualTextures = {};
+    CHECK(materials.Update(update).Error() == ErrorCode::InvalidArgument);
+    CHECK(material->virtualTextures[0] == other);
+
+    REQUIRE(materials.Add(second, test.Desc()));
+    const RenderMaterial* broken = materials.Find(second);
+    REQUIRE(broken != nullptr);
+    CHECK(broken->verdict == RenderMaterialVerdict::Skip);
+    CHECK(broken->reason == RenderMaterialReason::Failed);
+    REQUIRE(materials.Remove(first));
+}
+
 // 시험 11: 대체 판정 함수(23.6절) — 넷의 대체와 Wait 비대체, 기본 머티리얼 없음(문맥 있으면
 // MissingDefault — 렌더러 Fatal, 문맥 없으면 Wait).
 TEST(RenderMaterial_ChooseSectionMaterial) {

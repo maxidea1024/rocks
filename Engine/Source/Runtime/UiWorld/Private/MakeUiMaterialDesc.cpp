@@ -18,6 +18,7 @@ Result<void> MakeUiMaterialDesc(const Material& material, Span<const UiTextureId
     out.parameterCollectionCount = static_cast<uint32>(material.parameterCollections.Size());
     out.referencedSparseVolumeTextureCount =
         static_cast<uint32>(material.referencedSparseVolumeTextures.Size());
+    out.virtualTextureCount = static_cast<uint32>(material.referencedVirtualTextures.Size());
     out.textures = textures;
     return Result<void>::Success();
 }
@@ -35,6 +36,7 @@ Result<void> MakeUiMaterialDesc(const render::RenderMaterialDesc& material,
     out.referencedTextureCount = material.referencedTextureCount;
     out.parameterCollectionCount = material.parameterCollectionCount;
     out.referencedSparseVolumeTextureCount = material.referencedSparseVolumeTextureCount;
+    out.virtualTextureCount = static_cast<uint32>(material.virtualTextures.Size());
     out.textures = textures;
     return Result<void>::Success();
 }

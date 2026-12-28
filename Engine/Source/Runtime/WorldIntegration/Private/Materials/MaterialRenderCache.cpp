@@ -24,6 +24,8 @@
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Materials/MaterialTextureTable.h>
 
@@ -750,6 +752,32 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             storage.sparseVolumeTextureAssets[index] = asset.Value();
         }
 
+        // 런타임 가상 텍스처 표다. 렌더러의 id가 에셋의 id라 바로 채운다(VirtualTexture 7.7절).
+        Array<ObjectHandle> virtualTextures(allocator_);
+        if (auto built = BuildMaterialVirtualTextureTable(owner.virtualTextures.View(),
+                                                          parameterTextures.View(),
+                                                          storage.parameters, virtualTextures);
+            !built) {
+            error = built.Error();
+            return;
+        }
+
+        if (!storage.virtualTextures.TryResize(virtualTextures.Size())) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
+        for (usize index = 0; index < virtualTextures.Size(); ++index) {
+            auto asset = detail::ResolvedAssetId<RuntimeVirtualTexture>(registry, access,
+                                                                        virtualTextures[index]);
+            if (!asset) {
+                error = asset.Error();
+                return;
+            }
+
+            storage.virtualTextures[index] = render::RenderVirtualTextureId{asset.Value()};
+        }
+
         // 이종 볼륨이 쓰는 첫 SVT 파라미터다(Renderer 47.5g절 6). SVT를 쓰지 않는 머티리얼은 찾지
         // 않는다.
         if (!volumes.IsEmpty()) {
@@ -805,6 +833,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
             static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
+        desc.virtualTextures = storage.virtualTextures.View();
     });
     if (!opened) {
         error = opened.Error();
@@ -815,6 +844,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         storage.textureErrors.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
+        storage.virtualTextures.Clear();
         storage.firstSparseVolumeTexture = AssetId{};
         Fail(material, entry, version, error);
         return;

@@ -220,4 +220,47 @@ TEST(WorldIntegration_MaterialSparseVolumeTextureTable) {
     }
 }
 
+// 런타임 가상 텍스처 표(VirtualTexture 7.7절): 번호 공간이 텍스처와 따로이고, override한
+// parameter만 표 뒤의 새 번호를 가리킨다.
+TEST(WorldIntegration_MaterialVirtualTextureTable) {
+    SystemAllocator allocator;
+    const ObjectHandle base[] = {ObjectHandle{1, 1, 1}, ObjectHandle{1, 2, 1}};
+    const ObjectHandle texture{1, 3, 1};
+    const ObjectHandle chosen{1, 4, 1};
+    constexpr auto Ground = material::MaterialParameterType::RuntimeVirtualTexture;
+    struct Row {
+        material::MaterialParameterType type;
+        uint32 reference;
+        ObjectHandle value;
+        uint32 expected;
+    };
+
+    const Row rows[] = {
+        // 텍스처 parameter는 번호가 표 안이어도 그대로다.
+        {material::MaterialParameterType::Texture, 0, texture, 0},
+        {Ground, 1, chosen, 2},
+        // 바꾸지 않은 것, 기본값과 같은 것이다. 기본 에셋이 없는 것은 번역 때 상수가 되어 읽는 칸이
+        // 없다.
+        {Ground, 1, ObjectHandle{}, 1},
+        {Ground, 0, base[0], 0},
+        {Ground, material::NoMaterialReference, chosen, material::NoMaterialReference},
+    };
+    Array<material::MaterialParameterInfo> parameters(allocator);
+    Array<ObjectHandle> values(allocator);
+    for (const Row& row : rows) {
+        REQUIRE(parameters.TryEmplaceBack(allocator));
+        parameters.Last().type = row.type;
+        parameters.Last().texture = row.reference;
+        REQUIRE(values.TryPushBack(row.value));
+    }
+
+    Array<ObjectHandle> table(allocator);
+    REQUIRE(BuildMaterialVirtualTextureTable(base, values.View(), parameters, table));
+    REQUIRE(table.Size() == 3);
+    CHECK(table[0] == base[0] && table[1] == base[1] && table[2] == chosen);
+    for (usize index = 0; index < parameters.Size(); ++index) {
+        CHECK(parameters[index].texture == rows[index].expected);
+    }
+}
+
 } // namespace material_texture_table_tests_file
