@@ -513,6 +513,7 @@ struct ReadLaneRig {
 
     ~ReadLaneRig() noexcept {
         reads.Shutdown();
+        CHECK((texture.IsNull() || lane.Retire(texture)));
         CHECK(lane.Shutdown());
         CHECK(device.LiveReadbacks() == 0);
     }
