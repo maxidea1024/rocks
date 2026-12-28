@@ -925,11 +925,18 @@ bool BuildSparseVolume(GraphFixture& fixture, StringView code, Guid& sink, bool&
     return !outputs.Overflowed();
 }
 
+// 읽는 내용 종류의 구간이다. 모두 읽으면 텍스처가 스물둘이라 GLES의 열여섯을 넘는다.
+struct VirtualTextureRecipeState {
+    uint8 begin = 0;
+    uint8 end = 0;
+};
+
 // 런타임 가상 텍스처를 내용 종류마다 읽어 출력 전부를 모은다(Docs/Design/VirtualTexture 7.6절).
 // mip 방식 다섯, 좌표와 세계 위치, 주소 방식 둘, 피드백 켬과 끔이 섞인다. 마지막은 읽은 값으로 다른
-// 가상 텍스처의 좌표를 비튼다(이웃 자리에서도 읽는다).
+// 가상 텍스처의 좌표를 비튼다(이웃 자리에서도 읽는다). state는 VirtualTextureRecipeState다.
 bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
-                          const void*) noexcept {
+                          const void* state) noexcept {
+    const VirtualTextureRecipeState& range = *static_cast<const VirtualTextureRecipeState*>(state);
     using Mode = RuntimeVirtualTextureMipValueMode;
     constexpr Mode Modes[] = {Mode::None, Mode::MipLevel, Mode::MipBias, Mode::DerivativeUV,
                               Mode::DerivativeWorld};
@@ -939,9 +946,9 @@ bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
     ProbeSource probes(fixture, true);
     SinkList outputs;
     Guid previous{};
-    for (uint8 content = 0; content < CorpusGroundContents; ++content) {
+    for (uint8 content = range.begin; content < range.end; ++content) {
         const Mode mode = Modes[content % ModeCount];
-        const bool isLast = content + 1 == CorpusGroundContents;
+        const bool isLast = content + 1 == range.end;
         RuntimeVirtualTextureSampleProperties properties;
         properties.virtualTexture.assetId = AssetId{Guid{CorpusGroundIdHigh, content}};
         properties.materialType = static_cast<VirtualTextureContent>(content);
@@ -974,7 +981,7 @@ bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
             (void)outputs.Add(fixture, sample, output, MaterialPinType::Numeric);
         }
 
-        previous = content == 0 ? sample : previous;
+        previous = content == range.begin ? sample : previous;
     }
 
     sink = outputs.Connect(fixture, code, false);
@@ -1608,6 +1615,8 @@ TEST(MaterialShaders_CompileCorpus) {
     // 손 모음이다(두 엔트리).
     MaterialTraitsDesc customizedUv = Traits();
     customizedUv.customizedUvCount = 1;
+    const VirtualTextureRecipeState firstGrounds{0, CorpusGroundContents / 2};
+    const VirtualTextureRecipeState otherGrounds{CorpusGroundContents / 2, CorpusGroundContents};
     struct HandItem {
         StringView name;
         HandRecipe recipe;
@@ -1624,7 +1633,10 @@ TEST(MaterialShaders_CompileCorpus) {
         {"Noise", HandRecipe(&BuildNoise), Traits()},
         {"RampAndTextures", HandRecipe(&BuildRampAndTextures), Traits()},
         {"SparseVolume", HandRecipe(&BuildSparseVolume), Traits()},
-        {"VirtualTextures", HandRecipe(&BuildVirtualTextures), Traits(), false, true},
+        {"VirtualTextures", HandRecipe(&BuildVirtualTextures, &firstGrounds), Traits(), false,
+         true},
+        {"VirtualTexturesRest", HandRecipe(&BuildVirtualTextures, &otherGrounds), Traits(), false,
+         true},
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},
         {"ViewProperties", HandRecipe(&BuildViewProperties), Traits()},
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
