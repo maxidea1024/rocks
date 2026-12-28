@@ -28,4 +28,7 @@ enum class RigNodeError : uint8 {
 
 inline constexpr uint32 RigNodeErrorCount = 9;
 
+// 로그와 편집기에 보일 영어의 글이다. 정적 글자다.
+ROCKS_CONTROLRIG_API const char* DescribeRigNodeError(RigNodeError error) noexcept;
+
 } // namespace rocks

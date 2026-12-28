@@ -19,6 +19,7 @@
 
 namespace rocks {
 
+class ControlRigBones;
 class RigDebugOutput;
 class RigProgramRunner;
 
@@ -68,6 +69,11 @@ public:
     // 노드만 쓴다.
     RigDebugOutput* Debug() const noexcept {
         return debug_;
+    }
+
+    // rig를 쓰는 메시의 뼈대다. 메시 없이 도는 rig면 nullptr이다.
+    const ControlRigBones* Bones() const noexcept {
+        return bones_;
     }
 
     // 프로그램에서 이 노드의 번호다. RigDebugOutput::Print에 준다.
@@ -209,6 +215,7 @@ private:
 
     RigProgramRunner* runner_ = nullptr;
     RigDebugOutput* debug_ = nullptr;
+    const ControlRigBones* bones_ = nullptr;
     // 이벤트에 남은 명령의 수다.
     uint64 remaining_ = 0;
     // 계층을 훑은 수 가운데 명령으로 센 것이다.

@@ -1,6 +1,7 @@
 #include "RigNodeCase.h"
 
 #include <Base/InitializerList.h>
+#include <ControlRig/ControlRigBones.h>
 
 // 만들기 이벤트에서 요소를 더하고 빼는 노드를 시험한다(Docs/Design/ControlRig 9.9절).
 using namespace rocks;
@@ -12,7 +13,7 @@ using Type = RigValueType;
 
 constexpr StringView BuildNodes[] = {
     "Rig.AddBone",   "Rig.AddPivot",     "Rig.AddControl", "Rig.AddCurve",       "Rig.AddParent",
-    "Rig.SetParent", "Rig.RemoveParent", "Rig.RemoveItem", "Rig.RemoveAllItems",
+    "Rig.SetParent", "Rig.RemoveParent", "Rig.RemoveItem", "Rig.RemoveAllItems", "Rig.ImportBones",
 };
 
 constexpr RigPoseKind Poses[] = {RigPoseKind::Initial, RigPoseKind::Current};
@@ -399,4 +400,98 @@ TEST(RigBuildNodes_FailedAllocationsAddNothing) {
 
         CHECK(isComplete);
     }
+}
+
+namespace {
+
+// 본 셋과 소켓 하나, 커브 둘인 메시를 쓰는 Import Bones다.
+struct ImportScene : BuildScene {
+    ImportScene() noexcept : BuildScene("Rig.ImportBones") {
+        const ControlRigBone list[] = {
+            {Text("base"), -1, At(1.0, 0.0, 0.0), false},
+            {Text("arm"), 0, At(2.0, 0.0, 0.0), false},
+            {Text("palm"), 1, At(3.0, 0.0, 0.0), false},
+            {Text("grip"), 2, At(4.0, 0.0, 0.0), true},
+        };
+        const Name curves[] = {Text("blink"), Text("smile")};
+        auto made = ControlRigBones::Create(list, curves, allocator);
+        REQUIRE(made);
+        bones = made.Value();
+        input.bones = bones.Get();
+    }
+
+    uint32 Find(RigElementKind kind, StringView name) noexcept {
+        return hierarchy.Find(RigElementKey{kind, Text(name)});
+    }
+
+    SharedPtr<const ControlRigBones> bones;
+};
+
+} // namespace
+
+// 없는 것만 메시의 기준 자세로 더한다. 이미 있는 본은 rig의 부모와 자세를 지킨다.
+TEST(RigBuildNodes_ImportAddsOnlyWhatIsMissing) {
+    ImportScene scene;
+    const uint32 pivot = scene.Pivot("arm", NoElement, At(9.0, 0.0, 0.0));
+    const uint32 arm = scene.Bone("arm", pivot, At(100.0, 0.0, 0.0));
+    CHECK(scene.Run().failureCount == 0);
+    const uint32 base = scene.Find(RigElementKind::Bone, "base");
+    const uint32 palm = scene.Find(RigElementKind::Bone, "palm");
+    const uint32 grip = scene.Find(RigElementKind::Bone, "grip");
+    const uint32 blink = scene.Find(RigElementKind::Curve, "blink");
+    const uint32 smile = scene.Find(RigElementKind::Curve, "smile");
+    CHECK(scene.Gives(0, base, palm, grip, blink, smile));
+    CHECK(scene.hierarchy.FirstParent(base) == NoElement);
+    CHECK(scene.hierarchy.FirstParent(arm) == pivot && scene.hierarchy.FirstParent(palm) == arm);
+    CHECK(scene.hierarchy.FirstParent(grip) == palm);
+    CHECK(scene.IsPlaced(arm, RigSpace::Local, At(100.0, 0.0, 0.0)));
+    CHECK(scene.IsPlaced(base, RigSpace::Local, At(1.0, 0.0, 0.0)));
+    CHECK(scene.IsPlaced(grip, RigSpace::Global, At(116.0, 0.0, 0.0)));
+    CHECK(!scene.hierarchy.HasCurveValue(blink));
+    // 두 번째는 더할 것이 없다.
+    CHECK(scene.Run().failureCount == 0 && scene.Gives(0));
+    CHECK(scene.hierarchy.ElementCount() == 9);
+}
+
+TEST(RigBuildNodes_ImportWithoutCurvesOrAMesh) {
+    ImportScene scene;
+    scene.Input(0).Get<bool>() = false;
+    scene.input.bones = nullptr;
+    CHECK(scene.Run().failureCount == 0 && scene.Gives(0) && scene.hierarchy.ElementCount() == 2);
+    scene.input.bones = scene.bones.Get();
+    CHECK(scene.Run().failureCount == 0 && scene.hierarchy.ElementCount() == 6);
+    CHECK(scene.Find(RigElementKind::Curve, "blink") == NoElement);
+    // 메시 없이 돌면 앞의 출력을 남기지 않는다.
+    scene.input.bones = nullptr;
+    CHECK(scene.Run().failureCount == 0 && scene.Gives(0));
+}
+
+// 어디서 실패하든 오류가 하나 나고, 더한 본은 부모가 맞다. 다시 부르면 나머지를 더한다.
+TEST(RigBuildNodes_ImportSurvivesFailedAllocations) {
+    ImportScene scene;
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        test::NFailAllocator failing(scene.allocator);
+        RigHierarchy rig(failing);
+        RigProgramRunner runner(failing);
+        REQUIRE(runner.Create(scene.program, rig));
+        runner.Variable(scene.inputs[0]).Get<bool>() = true;
+        const uint32 event = scene.program.FindEvent(RigEvent::Construction);
+        failing.FailOnAttempt(attempt);
+        const RigExecuteResult result = runner.Execute(event, scene.input);
+        const bool hasFailed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        if (!hasFailed) {
+            CHECK(result.failureCount == 0 && rig.ElementCount() == 6);
+            break;
+        }
+
+        ++failures;
+        CHECK(result.failureCount == 1 && result.firstFailure.error == RigNodeError::OutOfMemory);
+        CHECK(runner.Execute(event, scene.input).failureCount == 0 && rig.ElementCount() == 6);
+        const uint32 grip = rig.Find(RigElementKey{RigElementKind::Bone, scene.Text("grip")});
+        CHECK(NearTransform(rig.Transform(grip, RigSpace::Global), At(10.0, 0.0, 0.0)));
+    }
+
+    CHECK(failures > 4);
 }

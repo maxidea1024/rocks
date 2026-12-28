@@ -32,11 +32,8 @@ struct ControlRigElement {
     ROCKS_PROPERTY(Edit, Category = "Element") Transform3d transform;
     ROCKS_PROPERTY(Edit, Category = "Element") Array<Name> tags;
     ROCKS_PROPERTY(Edit, Category = "Element") Array<ControlRigMetadata> metadata;
-
-#if ROCKS_WITH_EDITOR_DATA
-    // 스켈레톤에서 가져온 본이다. 다시 가져올 때 바뀌거나 빠진다.
-    ROCKS_PROPERTY(EditorOnly) bool isFromSkeleton = false;
-#endif
+    // 스켈레톤에서 가져온 본이다. 다시 가져올 때 바뀌거나 빠지고, 메시에 없으면 알린다.
+    ROCKS_PROPERTY() bool isFromSkeleton = false;
 };
 
 } // namespace rocks

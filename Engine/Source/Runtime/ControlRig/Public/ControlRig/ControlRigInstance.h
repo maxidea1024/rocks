@@ -1,0 +1,133 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <ControlRig/ControlRigBones.h>
+#include <ControlRig/ControlRigData.h>
+#include <ControlRig/ControlRigInstanceOptions.h>
+#include <ControlRig/RigControlType.h>
+#include <ControlRig/RigControlValue.h>
+#include <ControlRig/RigEvent.h>
+#include <ControlRig/RigExecuteInput.h>
+#include <ControlRig/RigExecuteResult.h>
+#include <ControlRig/RigHierarchy.h>
+#include <ControlRig/RigValueSlot.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+
+namespace rocks {
+
+// rig 하나를 캐릭터 하나에 쓰는 상태다(Docs/Design/ControlRig 11.3절). 계층의 사본, 변수, 노드의
+// 상태를 갖는다. World와 애니메이션을 모른다. pose와 주고받는 것은 RigPoseTransfer가 한다.
+//
+// 한 번에 한 스레드만 쓴다. 이름 풀은 인스턴스보다 오래 산다.
+//
+// 사용 예:
+//   ControlRigInstance rig(allocator);
+//   if (auto bound = rig.Bind(data, bones); !bound) { return bound; }
+//   if (const uint32 speed = rig.FindVariable(speedName); speed != RigProgram::NoIndex) {
+//       rig.Variable(speed).Get<double>() = 120.0;
+//   }
+//
+//   RigExecuteInput input;
+//   input.deltaSeconds = deltaSeconds;
+//   const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
+//   rig.LogNewFailures();
+class ROCKS_CONTROLRIG_API ControlRigInstance {
+public:
+    explicit ControlRigInstance(Allocator& allocator) noexcept;
+    ~ControlRigInstance() noexcept;
+
+    ControlRigInstance(const ControlRigInstance&) = delete;
+    ControlRigInstance& operator=(const ControlRigInstance&) = delete;
+
+    // rig를 연결하고 만들기를 예약한다. 변수는 기본값이고 컨트롤은 처음 값이다. bones는 rig를 쓸
+    // 메시의 뼈대이고, 메시 없이 돌면 비운다. 오류: OutOfMemory. 그때는 앞의 연결이 남는다.
+    Result<void> Bind(const SharedPtr<const ControlRigData>& rig,
+                      const SharedPtr<const ControlRigBones>& bones,
+                      const ControlRigInstanceOptions& options = {}) noexcept;
+
+    bool IsBound() const noexcept {
+        return body_ != nullptr;
+    }
+
+    // 아래는 모두 연결한 뒤에만 부른다(ROCKS_ASSERT).
+
+    const ControlRigData& Rig() const noexcept;
+
+    // 변수의 번호다. 없으면 RigProgram::NoIndex다.
+    uint32 FindVariable(Name name) const noexcept;
+
+    // 변수의 자리다. 다음 Bind까지 유효하다. 만들기에서 읽는 변수를 바꿨으면 RequestConstruction을
+    // 부른다.
+    RigValueSlot Variable(uint32 variable) noexcept;
+
+    // 컨트롤의 지금 값을 정한다. type은 value를 만든 종류다. 만들기를 기다리는 동안 준 값은
+    // 기억했다가 만든 뒤에 넣는다. 그때도 없거나 종류가 다르면 버리고 LogNewFailures가 알린다.
+    //
+    // 오류: NotFound, TypeMismatch, InvalidArgument(유한하지 않음), OutOfMemory.
+    //
+    // 사용 예:
+    //   (void)rig.SetControlValue(handName, RigControlType::Position,
+    //                             RigControlValue::FromVec3(target));
+    Result<void> SetControlValue(Name control, RigControlType type,
+                                 const RigControlValue& value) noexcept;
+
+    // 다음에 실행하기 전에 다시 만들게 한다. 변수는 그대로이고, 처음 값과 다른 컨트롤은 그 값을
+    // 지킨다.
+    void RequestConstruction() noexcept;
+
+    // 예약된 만들기를 한다. 예약이 없으면 바로 돌아간다. 거짓이면 rig를 쓸 수 없다: 메모리가
+    // 모자랐거나(다음에 다시 한다) 명령의 한도에 걸렸다(다시 요청할 때까지 하지 않는다).
+    bool ConstructIfRequested(const RigExecuteInput& input) noexcept;
+
+    // 만들 때마다 다른 수다. 만든 적이 없으면 0이다. 요소의 번호를 기억한 쪽이 다시 찾을 때를
+    // 안다.
+    uint64 ConstructionSerial() const noexcept;
+
+    // name은 Named에만 쓴다.
+    bool HasEvent(RigEvent event, Name name = Name()) const noexcept;
+
+    // 이벤트 하나를 끝까지 실행한다. 예약된 만들기를 먼저 한다. rig에 없는 이벤트면 아무 일도 하지
+    // 않고 isComplete가 참이다. 쓸 수 없는 rig면 거짓이다. Construction이면 다시 만든다. input의
+    // bones는 이 인스턴스의 것으로 바꾼다. 로그는 적지 않는다.
+    RigExecuteResult Execute(RigEvent event, const RigExecuteInput& input) noexcept;
+    // 이름을 붙인 이벤트다.
+    RigExecuteResult Execute(Name event, const RigExecuteInput& input) noexcept;
+
+    // 프레임을 잇는 상태(RigStateUse::Continuous)만 처음부터 하게 한다. 한동안 쉬었거나 순간
+    // 이동했을 때 부른다.
+    void InterruptState() noexcept;
+    // 난수의 차례까지 모든 상태를 처음부터 하게 한다.
+    void ResetSimulation() noexcept;
+
+    // 연결한 때로 되돌린다: 변수는 기본값, 컨트롤은 처음 값이고 만들기를 예약한다. 오류:
+    // OutOfMemory. 그때는 변수의 일부만 되돌아갔을 수 있다. 다시 부르면 된다.
+    Result<void> Reset() noexcept;
+
+    // source와 같은 상태로 만든다. 다음 실행의 결과가 같다. 같은 rig와 뼈대에 이어져 있지 않으면
+    // 먼저 잇는다. 커진 것이 없으면 두 번째부터 할당하지 않는다. 오류: OutOfMemory. 그때는 다시
+    // 옮기거나 이을 때까지 쓰지 않는다.
+    Result<void> CopyFrom(const ControlRigInstance& source) noexcept;
+
+    RigHierarchy& Hierarchy() noexcept;
+    const RigHierarchy& Hierarchy() const noexcept;
+
+    // 앞에서 알린 뒤 새로 난 오류를 로그에 적는다. 노드와 오류의 종류마다 만들기 한 번에 한 번이다.
+    void LogNewFailures() noexcept;
+
+private:
+    struct Body;
+
+    RigExecuteResult ExecuteEvent(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<const ControlRigData> rig_;
+    SharedPtr<const ControlRigBones> bones_;
+    ControlRigInstanceOptions options_;
+    UniquePtr<Body> body_;
+};
+
+} // namespace rocks

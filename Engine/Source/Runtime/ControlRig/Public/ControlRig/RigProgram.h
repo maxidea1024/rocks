@@ -83,6 +83,11 @@ public:
     // 변수의 번호다. 없으면 NoIndex다.
     uint32 FindVariable(Name name) const noexcept;
 
+    // 연결할 때 받은 이름 풀이다. 연결한 프로그램에만 쓴다.
+    NamePool& Names() const noexcept {
+        return *names_;
+    }
+
     // 노드의 수다. RigNodeFailure::node는 이보다 작다. 번호는 RigProgramTables::nodes와 같다.
     uint32 NodeCount() const noexcept {
         return static_cast<uint32>(nodes_.Size());

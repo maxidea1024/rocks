@@ -50,6 +50,8 @@ Span<const RigNodeType> MetadataNodes() noexcept;
 Span<const RigNodeType> TagNodes() noexcept;
 // 만들기에서 요소를 더하고 빼고 부모를 정하기다.
 Span<const RigNodeType> BuildNodes() noexcept;
+// 만들기에서 메시의 본을 더하기다.
+Span<const RigNodeType> ImportNodes() noexcept;
 // 여러 요소의 자세를 담고 섞고 되돌리기다.
 Span<const RigNodeType> PoseNodes() noexcept;
 // 만들기에서 컨트롤을 더하기다.

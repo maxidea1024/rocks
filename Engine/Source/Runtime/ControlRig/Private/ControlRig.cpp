@@ -55,6 +55,17 @@ Result<void> ReadControlRigData(const ControlRig& rig, NamePool& names, ControlR
         return built;
     }
 
+    for (const ControlRigElement& element : rig.elements) {
+        if (!element.isFromSkeleton || element.kind != RigElementKind::Bone) {
+            continue;
+        }
+
+        const RigElementKey key{element.kind, element.name};
+        if (auto added = data.skeletonBones.TryPushBack(data.hierarchy.Find(key)); !added) {
+            return added;
+        }
+    }
+
     auto program = LoadRigProgram(rig.program.View(), nodes, names, allocator);
     if (!program) {
         Log::Error(LogControlRig, "The program of control rig {Asset} cannot be loaded ({Error})",

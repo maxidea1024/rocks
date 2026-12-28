@@ -81,6 +81,15 @@ public:
     // 프레임과 이어지지 않을 때 부른다.
     void ResetState() noexcept;
 
+    // Continuous인 상태만 다음 실행에서 처음부터 시작하게 한다. 난수처럼 이어지는 상태는 그대로다.
+    // 한동안 쉬었다가 다시 돌 때 부른다.
+    void InterruptState() noexcept;
+
+    // 같은 program으로 만든 source의 변수, 상태, 오류의 기록을 옮긴다. 다음 실행의 결과가 source와
+    // 같다. 계층은 옮기지 않는다: 부르는 쪽이 이 실행기의 계층도 source의 것과 같게 한다. 자리가
+    // 남아 있으면 할당하지 않는다. 오류: OutOfMemory. 그때는 다시 옮길 때까지 실행하지 않는다.
+    Result<void> CopyFrom(const RigProgramRunner& source) noexcept;
+
     // 만든 뒤로, 또는 ClearFailures 뒤로 난 오류다. 같은 노드의 같은 오류는 한 번만 있다.
     // MaxFailures개까지이고 난 순서다.
     Span<const RigNodeFailure> Failures() const noexcept {

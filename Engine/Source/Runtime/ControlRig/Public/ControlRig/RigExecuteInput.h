@@ -5,6 +5,7 @@
 
 namespace rocks {
 
+class ControlRigBones;
 class RigDebugOutput;
 
 // 이벤트를 한 번 실행할 때 밖에서 주는 것이다(Docs/Design/ControlRig 4.1절).
@@ -22,6 +23,8 @@ struct RigExecuteInput {
     uint64 maxInstructions = 1000000;
     // 디버그 노드가 그리는 곳이다. nullptr이면 디버그 노드는 아무 일도 하지 않는다.
     RigDebugOutput* debug = nullptr;
+    // rig를 쓰는 메시의 뼈대다. 만들기의 Import Bones가 읽는다. ControlRigInstance가 채운다.
+    const ControlRigBones* bones = nullptr;
 };
 
 } // namespace rocks

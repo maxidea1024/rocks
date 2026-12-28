@@ -36,9 +36,7 @@ void FillAsset(RigScene& scene, ControlRig& rig) noexcept {
     CHECK(metadata.value.numbers.TryPushBack(1.0));
     CHECK(metadata.value.names.TryPushBack(scene.Text("grip")));
     CHECK(hand.metadata.TryPushBack(Move(metadata)));
-#if ROCKS_WITH_EDITOR_DATA
     hand.isFromSkeleton = true;
-#endif
     CHECK(rig.elements.TryPushBack(Move(hand)));
 
     ControlRigControl control(allocator);
@@ -111,13 +109,12 @@ TEST(ControlRigAsset_KeepsValuesThroughSaving) {
         CHECK(
             detail::ValueSame<Array<ControlRigControl>>::Same(loaded->controls, source->controls));
         REQUIRE(loaded->elements.Size() == 1);
+        CHECK(loaded->elements[0].isFromSkeleton);
 #if ROCKS_WITH_EDITOR_DATA
-        // 가져온 본의 표시, 변수, 문서는 편집기만 쓴다.
-        CHECK(loaded->elements[0].isFromSkeleton == isEditor);
+        // 변수와 문서는 편집기만 쓴다.
         CHECK(loaded->variables.Size() == (isEditor ? 1u : 0u));
         CHECK(!isEditor || detail::ValueSame<Array<ControlRigVariable>>::Same(loaded->variables,
                                                                               source->variables));
-        source->elements[0].isFromSkeleton = isEditor;
 #endif
         CHECK(
             detail::ValueSame<Array<ControlRigElement>>::Same(loaded->elements, source->elements));

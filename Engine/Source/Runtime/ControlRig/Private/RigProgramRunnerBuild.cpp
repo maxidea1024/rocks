@@ -262,12 +262,15 @@ Result<void> RigProgramRunner::ResetVariables() noexcept {
     return Result<void>::Success();
 }
 
-void RigProgramRunner::ResetState() noexcept {
+void RigProgramRunner::InterruptState() noexcept {
     // 회차를 하나 건너뛰면 Continuous인 상태는 모두 이어지지 않은 것이 된다.
     for (uint64& run : eventRuns_) {
         ++run;
     }
+}
 
+void RigProgramRunner::ResetState() noexcept {
+    InterruptState();
     // 나머지는 실행한 적이 없는 것으로 한다. 겹친 반복의 번호도 새로 매기므로 기억도 버린다.
     for (NodeState& state : states_) {
         for (uint64& run : state.lastRuns) {
@@ -278,6 +281,60 @@ void RigProgramRunner::ResetState() noexcept {
     for (SliceMap& slices : slices_) {
         slices.Clear();
     }
+}
+
+Result<void> RigProgramRunner::CopyFrom(const RigProgramRunner& source) noexcept {
+    ROCKS_ASSERT(program_ != nullptr && program_ == source.program_);
+    if (this == &source) {
+        return Result<void>::Success();
+    }
+
+    const auto copy = [](auto& to, const auto& from) noexcept -> Result<void> {
+        to.Clear();
+        if (auto reserved = to.TryEnsureCapacity(from.Size()); !reserved) {
+            return reserved;
+        }
+
+        return to.TryAppend(from.View());
+    };
+
+    // 표에 든 주소는 이 실행기의 메모리를 가리키므로 자리는 두고 값만 옮긴다.
+    ROCKS_ASSERT(values_.Size() == source.values_.Size());
+    platform::MemoryCopy(values_.Data(), source.values_.Data(), values_.Size() * sizeof(Block));
+    for (usize index = 0; index < arrays_.Size(); ++index) {
+        if (auto copied = arrays_[index].CopyFrom(source.arrays_[index]); !copied) {
+            return copied;
+        }
+    }
+
+    for (usize index = 0; index < states_.Size(); ++index) {
+        if (auto copied = copy(states_[index].memory, source.states_[index].memory); !copied) {
+            return copied;
+        }
+
+        if (auto copied = copy(states_[index].lastRuns, source.states_[index].lastRuns); !copied) {
+            return copied;
+        }
+    }
+
+    for (usize index = 0; index < slices_.Size(); ++index) {
+        SliceMap& slices = slices_[index];
+        slices.Clear();
+        if (auto reserved = slices.Reserve(source.slices_[index].Count()); !reserved) {
+            return reserved;
+        }
+
+        source.slices_[index].ForEach([&](const uint64& key, const uint32& slice) noexcept {
+            (void)slices.Insert(key, slice);
+        });
+    }
+
+    // 이 둘의 자리는 만들 때 모두 잡았다.
+    (void)copy(eventRuns_, source.eventRuns_);
+    (void)copy(failures_, source.failures_);
+    (void)copy(recordedErrors_, source.recordedErrors_);
+    newNameCount_ = source.newNameCount_;
+    return Result<void>::Success();
 }
 
 void RigProgramRunner::ClearFailures() noexcept {
