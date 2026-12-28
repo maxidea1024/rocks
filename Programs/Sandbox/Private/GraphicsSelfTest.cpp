@@ -71,6 +71,7 @@
 #include "PolyteMaterialClusterSelfTest.h"
 #include "PolyteRasterSelfTest.h"
 #include "PolyteShadingSelfTest.h"
+#include "PacedPresentSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
@@ -79,6 +80,7 @@
 #include "TransientHeapSelfTest.h"
 #include "VertexSelfTest.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -996,6 +998,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunSwapChainShareChecks(name, device, result.triangle.GetAllocator());
     // 스왑체인 색 공간(Renderer 51.8.16절): sRGB·HDR10·scRGB 백버퍼의 값과 화면 조회.
     failures += RunSwapChainColorSpaceChecks(name, device, result.triangle.GetAllocator());
+    // 프레임 생성의 표시(Renderer 55.6절 FG3): Paced 방식의 차례·수·크기·색 공간·전환·최소화.
+    failures += RunPacedPresentChecks(name, device, result.triangle.GetAllocator());
     // 렌더 쪽 compute(GX3·GX4 compute 연결): 파이프라인 캐시·그래프 버퍼 view·직접·간접 dispatch.
     failures += RunComputeChecks(name, device, result.triangle.GetAllocator());
     // 상수 버퍼 묶기(GX6, RenderBase 9.11절): handle 두 수명·기록 명령·갱신 순서·D3D12 root 예산.
@@ -1290,6 +1294,14 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     const bool probes = !engineShadersOnly && !texturesOnly && selectedDevice == nullptr;
     if (probes) {
         RunD3D12CreateReportProbe(allocator);
+        // 표시가 남은 채 장치를 닫는다(Renderer 55.6절 FG3).
+        for (const graphics::DeviceDesc* closing : {&desc, &software}) {
+            if (auto device = graphics::CreateD3D12Device(allocator, *closing, &report); device) {
+                failures +=
+                    RunPacedPresentShutdownChecks(closing->preferSoftware ? "D3D12 WARP" : "D3D12",
+                                                  Move(device.Value()), allocator);
+            }
+        }
     }
 
     if (GraphicsSelfTestDeviceSelected("D3D11")) {

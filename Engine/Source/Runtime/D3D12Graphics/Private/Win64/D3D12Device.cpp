@@ -27,6 +27,11 @@ D3D12Device::~D3D12Device() {
     if (!ownership_.IsOwner() && !ownership_.Acquire()) {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
+    // 표시 스레드는 graphics fence를 기다리므로 관찰 스레드보다 먼저 끝낸다.
+    for (SwapChainRecord& record : swapChains_) {
+        record.presenter.Reset();
+    }
+
     // 초기화가 staging pool 전에 실패했으면 아무것도 제출하지 않았다(WaitIdle의 회수가 pool을
     // 쓰므로 부르지 않는다).
     if (queue_ && fence_ && fenceEvent_ != nullptr && staging_) {
@@ -88,6 +93,13 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     if (FAILED(factoryCreated)) {
         return Fail("CreateDXGIFactory2", factoryCreated);
     }
+
+    ComRef<IDXGIFactory5> factory5;
+    BOOL tearing = FALSE;
+    allowTearing_ = SUCCEEDED(factory_.TryQueryAs(factory5)) &&
+                    SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                                                            &tearing, sizeof(tearing))) &&
+                    tearing != FALSE;
 
     ComRef<IDXGIAdapter1> adapter;
     if (!desc.preferSoftware) {

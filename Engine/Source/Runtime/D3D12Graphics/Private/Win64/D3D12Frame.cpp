@@ -33,6 +33,12 @@ Result<CommandContext*> D3D12Device::BeginFrame(const SwapChainPassDesc& desc) n
         return Result<CommandContext*>::Failure(ErrorCode::Destroyed);
     }
 
+    if (record->mode == SwapChainPresentMode::Paced) {
+        return FailCode<CommandContext*>(
+            ErrorCode::InvalidArgument,
+            "a paced swap chain is drawn through AcquirePacedFrame, not BeginFrame");
+    }
+
     if (record->broken) {
         return FailWith<CommandContext*>("swap chain has no buffers after a failed resize");
     }
@@ -146,8 +152,9 @@ Result<GpuFencePoint> D3D12Device::EndFrame() noexcept {
         SwapChainRecord* record = swapChains_.Find(presentTarget_.slot);
         if (record != nullptr) {
             record->frameOpen = false;
+            const UINT flags = !record->vsync && allowTearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0u;
             const uint64 start = platform::MonotonicNanoseconds();
-            const HRESULT presented = record->swapChain->Present(record->vsync ? 1 : 0, 0);
+            const HRESULT presented = record->swapChain->Present(record->vsync ? 1 : 0, flags);
             ReportSlowPresent(*record, platform::MonotonicNanoseconds() - start);
             if (FAILED(presented)) {
                 // Fail이 장치 제거를 판정해 손실 전이 때 한 번 Error로 남긴다.

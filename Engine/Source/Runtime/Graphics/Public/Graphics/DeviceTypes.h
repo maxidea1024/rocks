@@ -180,6 +180,19 @@ struct SwapChainDesc {
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
 };
 
+// 스왑체인을 내보내는 방식이다(Renderer 55.6절).
+enum class SwapChainPresentMode : uint8 {
+    // 백버퍼에 그리고 EndFrame이 내보낸다(BeginFrame).
+    Direct,
+    // 장치가 준 텍스처에 생성 프레임과 그린 프레임을 그리고 표시 스레드가 간격을 맞춰
+    // 내보낸다(AcquirePacedFrame·PresentPaced).
+    Paced
+};
+
+constexpr bool IsValidSwapChainPresentMode(SwapChainPresentMode mode) noexcept {
+    return mode <= SwapChainPresentMode::Paced;
+}
+
 // 스왑체인의 창이 놓인 화면이다(Renderer 51.8.16절 PP5d2). 화면이 알리지 않은 값은 기본값이다.
 struct SwapChainDisplay {
     // 화면이 지금 HDR로 켜져 있는가다.
@@ -1208,6 +1221,41 @@ struct GpuFencePoint {
     }
 
     bool operator==(const GpuFencePoint&) const noexcept = default;
+};
+
+// Paced 스왑체인이 빌려준 표시 텍스처 쌍이다(Device::AcquirePacedFrame). 둘 다 스왑체인
+// 크기이고 형식은 SwapChainBufferFormat(colorSpace)이며 RenderTarget이다. 형식이 말하듯 셰이더가
+// 부호화한 값을 쓴다(SwapChainEncoding::Raw와 같은 값). 장치가 소유하므로 Retire하지 않는다.
+struct PacedFrame {
+    // 앞 프레임과 이번 프레임 가운데의 그림이다. 먼저 나간다.
+    TextureHandle generated;
+    // 이번 프레임이다.
+    TextureHandle rendered;
+};
+
+// 빌린 쌍을 내보내는 요청이다(Device::PresentPaced).
+struct PacedPresentDesc {
+    // 쌍을 다 그린 graphics queue의 지점이다(EndFrame이 돌려준 값).
+    GpuFencePoint ready;
+    // 거짓이면 generated를 쓰지 않고 rendered만 바로 내보낸다.
+    bool hasGenerated = false;
+    // 이 프레임이 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)이다. 모르면 0이다.
+    uint64 inputTime = 0;
+    // 내보낸 차례대로 백버퍼를 그대로 복사받는 텍스처다(시험·갈무리용). [0]이 먼저 나간 그림이고,
+    // hasGenerated가 거짓이면 [0]만 쓴다. 창과 크기·형식이 같은 RenderTarget이어야 한다. null이면
+    // 복사하지 않는다. 표시가 끝난 뒤(스왑체인을 다시 만들거나 놓은 뒤)에 읽는다. 그때까지 그
+    // 텍스처를 다른 기록에 쓰지 않는다.
+    TextureHandle captures[2];
+};
+
+// Paced 스왑체인의 표시 기록이다(Device::GetPacedPresentStatistics). 방식을 바꾸면 0부터 다시 센다.
+struct PacedPresentStatistics {
+    uint64 generatedPresents = 0;
+    uint64 renderedPresents = 0;
+    // 마지막으로 간격을 맞춘 표시가 목표보다 늦은 시간(ns)이다.
+    uint64 pacingError = 0;
+    // 마지막 그린 프레임이 입력을 읽고 나갈 때까지 걸린 시간(ns)이다. inputTime이 없었으면 0이다.
+    uint64 inputToPresent = 0;
 };
 
 // fence 완료 통지 함수다(Device::NotifyFence). result는 완료면 None, 장치 손실이면 Destroyed, 완료
