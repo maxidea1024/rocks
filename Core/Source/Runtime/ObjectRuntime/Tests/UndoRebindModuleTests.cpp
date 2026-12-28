@@ -15,7 +15,8 @@
 // 다른 모듈의 연산 표를 쓰는 revision에 undo 참조 기록을 다시 묶고 쓰는 시험이다(Docs/Design/
 // ChangeNotification.ko.md CN-D32 "모듈 사이의 같은 형식" — 값 상자는 UndoRebindTests.cpp): 참조
 // 배열·참조 Map의 준비 표와 struct 원소 배열의 원소 표가 모듈마다 달라도 C++ 형식이 같으면 되고,
-// 형식 이름이 없으면 TypeMismatch다. struct 배열 값은 struct 등록이 바뀌면 이름이 같아도 거부한다.
+// 형식 이름이 없으면 TypeMismatch다. 다시 묶은 기록은 지금 모듈의 표를 쥔다. struct 배열 값은
+// struct 등록이 바뀌면 이름이 같아도 거부한다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -45,6 +46,13 @@ Guid Id(const char* name) noexcept {
     }
 
     return Guid{};
+}
+
+// 다른 모듈의 원소 표(UseForeignElements)로 원소를 없앤 수다.
+int32 foreignDestroyed = 0;
+
+ObjectHandle KeepHandle(void*, ObjectHandle handle) noexcept {
+    return handle;
 }
 
 // 타입을 하나씩 등록해 token을 쥐고, 만든 객체의 root를 쥔다(소멸: 객체 → Registry → 등록).
@@ -148,8 +156,14 @@ struct Fixture {
     // object의 items가 다른 모듈의 생성자가 넣은 원소 표를 가리키게 한다(내용은 같고 주소가
     // 다르다).
     ErrorCode UseForeignElements(ObjectHandle object) noexcept {
-        static const detail::StructElementOps foreign =
-            detail::StructElementOpsOf<AssignMixed>::Value;
+        static const detail::StructElementOps foreign = [] {
+            detail::StructElementOps made = detail::StructElementOpsOf<AssignMixed>::Value;
+            made.destroy = [](void* memory) noexcept {
+                ++foreignDestroyed;
+                detail::StructElementOpsOf<AssignMixed>::Value.destroy(memory);
+            };
+            return made;
+        }();
         return Edit(object, [](AssignHolder& value) noexcept {
             detail::StructRefArrayAccess::Storage(value.items).element = &foreign;
             return Result<void>::Success();
@@ -273,6 +287,44 @@ TEST(UndoRebindModule_ReferenceRecordsRebind) {
         CHECK(IsBare(value));
         return Result<void>::Success();
     }) == ErrorCode::None);
+}
+
+// 다시 묶은 기록은 지금 모듈의 표를 쥔다: 참조 Map 기록의 handle 교체와 struct 원소 기록의 버리기가
+// 새 표의 함수를 부른다(옛 모듈이 내려가도 기록을 다룰 수 있다).
+TEST(UndoRebindModule_ReboundRecordsUseCurrentTables) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE((fixture.ReviseHolderFrom<0, true>()));
+    const ObjectHandle old = fixture.Make<AssignHolder>();
+    const ObjectHandle a = fixture.Make<AssignTarget>();
+    const ObjectHandle b = fixture.Make<AssignTarget>();
+    REQUIRE(!old.IsNull() && !a.IsNull() && !b.IsNull());
+    REQUIRE(Fill(fixture, old, a, b) == ErrorCode::None);
+
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    UndoReferenceValue named(objects);
+    UndoReferenceValue items(objects);
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, old, Id("named"), named));
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, old, Id("items"), items));
+
+    REQUIRE((fixture.ReviseHolderFrom<1, true>()));
+    const ObjectHandle fresh = fixture.Make<AssignHolder>();
+    REQUIRE(!fresh.IsNull());
+    REQUIRE(fixture.UseForeignElements(fresh) == ErrorCode::None);
+    const int32 oldCalls = foreign_module_test::replaceCount<0>;
+    const int32 newCalls = foreign_module_test::replaceCount<1>;
+    CHECK(named.ReplaceTargets(&KeepHandle, nullptr) == 0);
+    CHECK(foreign_module_test::replaceCount<0> == oldCalls + 1);
+
+    REQUIRE(RebindUndoReferences(fixture.registry, fixture.access, fresh, named));
+    REQUIRE(RebindUndoReferences(fixture.registry, fixture.access, fresh, items));
+    CHECK(named.ReplaceTargets(&KeepHandle, nullptr) == 0);
+    CHECK(foreign_module_test::replaceCount<0> == oldCalls + 1);
+    CHECK(foreign_module_test::replaceCount<1> == newCalls + 1);
+    const int32 destroyed = foreignDestroyed;
+    items.Reset();
+    CHECK(foreignDestroyed == destroyed + 1);
 }
 
 // 이름이 없는 준비 표는 주소가 다르면 다른 형식이다: 다시 묶기와 쓰기 모두 TypeMismatch이고 객체는

@@ -472,10 +472,11 @@ ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoReferences(ObjectRegistry& regis
 // 기록을 새 객체·새 revision에 잇는다, Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절). 모양
 // 대조(종류·값·원소·키 형식·원소 상한)에 더해, 그 필드를 지금 분리하면 상자가 쥘 값 형
 // 레코드(값 연산 표·경로 진입 함수·enum·키 enum·struct)가 box가 쥔 것과 같아야 한다 — 같은
-// TypeId라도 새 revision struct·enum은 배치가 다를 수 있으므로 묶지 않는다. 확인을 위해 지금 값을
-// 한 번 분리한다(편집 동작용 — 값 크기에 비례). 묶으면 box는 새 필드 스키마·유효 플래그와 그 형의
-// lease를 쥐고 옛 revision lease를 놓는다. 값은 바꾸지 않고 객체에도 쓰지 않는다. 이미 지금 필드에
-// 묶였으면 무동작 성공이다.
+// TypeId라도 새 revision struct·enum은 배치가 다를 수 있으므로 묶지 않는다. 값 연산 표와 진입
+// 함수는 다른 모듈이 만든 것이면 C++ 형식 이름·크기·정렬로 견준다(CN-D32 "모듈 사이의 같은 형식").
+// 확인을 위해 지금 값을 한 번 분리한다(편집 동작용 — 값 크기에 비례). 묶으면 box는 새 필드
+// 스키마·유효 플래그와 그 형의 lease를 쥐고 옛 revision lease를 놓는다. 값은 바꾸지 않고 객체에도
+// 쓰지 않는다. 이미 지금 필드에 묶였으면 무동작 성공이다.
 //
 // 오류: 빈 상자 InvalidArgument, 접근(WrongThread·WrongContext)·object 조회(StaleHandle·Destroyed),
 // 지금 형에 그 필드가 없음 NotFound, 모양이나 값 형 레코드가 다름 TypeMismatch,
@@ -492,10 +493,10 @@ ROCKS_OBJECTRUNTIME_API Result<void> RebindUndoValue(ObjectRegistry& registry,
                                                      DetachedValue& box) noexcept;
 
 // 참조 기록 record를 object의 지금 형에서 같은 FieldId 필드에 다시 묶는다(CN-D32). 같은
-// 모양(Single·Array·Map)이어야 하고, Map이면 지금 필드의 컨테이너 형식·컨테이너 allocator도 같아야
-// 한다(확인을 위해 지금 Map을 한 번 사본으로 읽는다). 묶으면 record는 그 형의 lease를 쥐고 옛
-// revision lease를 놓는다. handle은 바꾸지 않는다(UndoReferenceValue::ReplaceTargets). 이미 지금
-// revision이면 무동작 성공이다.
+// 모양(Single·Array·Map)이어야 하고, Map이면 지금 필드의 컨테이너 형식·키 enum의 등록·컨테이너
+// allocator도 같아야 한다(확인을 위해 지금 Map을 한 번 사본으로 읽는다). 묶으면 record는 그 형의
+// lease를 쥐고 옛 revision lease를 놓는다. handle은 바꾸지 않는다
+// (UndoReferenceValue::ReplaceTargets). 이미 지금 revision이면 무동작 성공이다.
 //
 // 오류: 빈 기록 InvalidArgument, 접근·object 조회 오류, 필드가 없음 NotFound, 모양·Map 형이 다름
 // TypeMismatch, Map 사본 읽기(CaptureUndoReferences)의 오류. 실패하면 record는 그대로다.

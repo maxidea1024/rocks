@@ -13,8 +13,10 @@
 //   const bool same = !left.typeName.IsEmpty() && left.typeName == right.typeName;
 namespace rocks::detail {
 
-// T의 이름을 담은 글자다(정적 수명 — T가 다르면 다르다). 이름 없는 namespace의 형식을 담은 형식은
-// 빈 view다: 번역 단위마다 다른 형식이 같은 이름을 가진다.
+// T의 이름을 담은 글자다(정적 수명). namespace나 클래스 안에 선언한 형식은 T가 다르면 글자도
+// 다르다. 이름 없는 namespace의 형식을 담은 형식은 빈 view다: 번역 단위마다 다른 형식이 같은 이름을
+// 가진다. 함수 안에 선언한 형식은 쓰지 않는다: 글자에 그 함수가 들어가지 않아 서로 다른 형식이 같은
+// 이름을 가질 수 있다(리플렉션 필드의 형식은 함수 안에 둘 수 없다).
 template <class T>
 constexpr StringView NativeTypeText() noexcept {
     constexpr StringView Unnamed = "anonymous";

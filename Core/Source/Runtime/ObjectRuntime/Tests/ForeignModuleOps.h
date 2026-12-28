@@ -18,6 +18,10 @@ namespace rocks::foreign_module_test {
 template <int Module>
 inline int32 swapCount = 0;
 
+// Module의 참조 Map 사본 연산(replaceMatching)을 부른 수다(기록이 쥔 표가 어느 모듈의 것인지 본다).
+template <int Module>
+inline int32 replaceCount = 0;
+
 template <class T, int Module, bool Named>
 const RuntimeValueOps& ValueOps() noexcept {
     static const RuntimeValueOps ops = [] {
@@ -70,6 +74,15 @@ template <class Stage, class Container, int Module, bool Named>
 const detail::ReferenceStageOps& StageOps() noexcept {
     static const detail::ReferenceStageOps ops = [] {
         detail::ReferenceStageOps made = Stage::Ops();
+        if (made.replaceMatching != nullptr) {
+            made.replaceMatching = [](void* clone,
+                                      ObjectHandle (*replace)(void*, ObjectHandle) noexcept,
+                                      void* user) noexcept {
+                ++replaceCount<Module>;
+                return Stage::Ops().replaceMatching(clone, replace, user);
+            };
+        }
+
         made.typeName = Named ? detail::NativeTypeText<Container>() : StringView();
         return made;
     }();
