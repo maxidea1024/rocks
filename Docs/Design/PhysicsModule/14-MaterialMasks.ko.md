@@ -87,7 +87,7 @@ struct MaterialMaskData {
 4. **로드**는 `BodyShapeElement::triangleUvs`(`SharedPtr<const TriangleUvData>`)로 붙인다. 개발 구성의 원본 삼각형과 Release의 쿠킹 형상이 같은 값을 쓴다. 공유 형상 키에는 넣지 않는다. 형상이 아니라 부분이 쥔다.
 5. **스플라인 메시**는 거울상으로 휘는 구간에서 삼각형의 두 모서리를 바꾸므로(`BendTriangleMesh`) UV를 그대로 쓰면 어긋난다. `FindMirroredTriangles`가 그 삼각형의 번호를 찾고 `BendTriangleUvs`가 UV의 두 모서리를 바꾼다. 뒤집힌 삼각형이 없으면 메시의 UV를 나눠 쓴다. 배포 빌드에는 소스 삼각형이 없으므로 쿠킹한 행(`SplineMeshCookedCollision`)이 번호를 싣는다(EngineRuntime 46.6절).
 6. 인스턴스 메시는 메시의 UV를 그대로 쓴다. 스킨 메시의 삼각형 충돌, 절차 메시, 지형에는 없다(UE도 마스크를 쓰지 않는다).
-7. UV를 둘지는 늘 그 메시의 `supportPhysicalMaterialMasks`가 정한다. `complexCollisionMesh`의 설정은 보지 않는다. UE는 대상 메시의 설정(또는 프로젝트의 `bSupportUVFromHitResults`)이 UV를 정하고 body의 표지는 자기 메시가 정하므로, 둘 다 켜야 마스크가 동작한다(SM 9267·9310·9542행). Rocks는 쓰는 메시에서만 켜면 된다.
+7. UV를 둘지는 그 메시의 `supportPhysicalMaterialMasks`가 정한다. 물리 설정 `supportUvFromHitResults`(14.11절)를 켜면 모든 메시에 둔다. `complexCollisionMesh`의 설정은 보지 않는다. UE는 대상 메시의 설정(또는 프로젝트의 `bSupportUVFromHitResults`)이 UV를 정하고 body의 표지는 자기 메시가 정하므로, 둘 다 켜야 마스크가 동작한다(SM 9267·9310·9542행). Rocks는 쓰는 메시에서만 켜면 된다.
 8. 쿠킹한 UV의 길이가 채널과 삼각형으로 나뉘지 않거나, 소스 삼각형이 있는 구성에서 삼각형 수가 다르면 손상이다. 메시를 로드하지 않고 Warning을 남긴다.
 9. 다른 메시의 삼각형으로 구운 형상에는 `StaticMeshCookedCollision::trianglesFromOtherMesh`가 있다. 이때 자기 렌더 LOD는 그 형상의 소스가 아니므로 개발 구성도 LOD 삼각형을 읽지 않는다. 배포 구성과 같은 동작이다. 쿠킹한 행이 없는 스플라인 메시는 이런 메시의 삼각형 충돌을 휠 수 없고, Warning을 남긴다.
 
@@ -134,7 +134,7 @@ struct MaterialMaskData {
 | PH15b | 메시 필드, UV 꺼내기·쿠킹·로드(14.6절) | 없음 |
 | PH15c | 머티리얼 필드와 해석(14.7절) | PH15a. Materials 세션에 알린다 |
 | PH15d | 표와 찾기, 경고(14.8절) | PH15a–c |
-| PH15e | UV를 돌려주는 `FindCollisionUv`와 프로젝트 설정(UE `bSupportUVFromHitResults`, `UGameplayStatics::FindCollisionUV`) | PH15b |
+| PH15e | UV를 돌려주는 `FindCollisionUv`와 물리 설정(UE `bSupportUVFromHitResults`, `UGameplayStatics::FindCollisionUV` — 14.11절) | PH15b |
 | PH15f | 에디터: 임포트·재임포트, 새 에셋 메뉴, 썸네일, 정적 메시 창의 Physical Material Masks 보기(MeshEditor MX8h) | PH15a. 보기는 렌더러가 먼저다 |
 | PH15g | Unreal 교환: 마스크 에셋과 머티리얼의 두 칸, 메시의 표지(UnrealExchange 19장) | PH15c |
 
@@ -146,3 +146,20 @@ struct MaterialMaskData {
 - **메시**: UV의 차례가 삼각형의 차례와 같음, 충돌을 끈 섹션 빼기, 채널 여럿, 끈 메시에는 없음, 쿠킹과 원본의 값이 같음, 손상된 길이, 복잡 충돌 메시, 서버 프로파일, 거울상으로 휜 스플라인 메시(소스와 쿠킹한 행).
 - **머티리얼**: 마스크와 칸 읽기, 인스턴스는 부모를 보지 않음, 빈 칸.
 - **장면**: 사각형 하나에 색 넷을 칠하고 칸마다 line trace. 회전·균일하지 않은 배율·거울상 배율, 원점에서 먼 곳, weld 자식, compound, 인스턴스 메시. 모르는 색과 빈 칸은 삼각형의 재질. override가 있으면 마스크를 쓰지 않음. 접촉의 마찰은 그대로. `returnPhysicalMaterial`이 꺼지면 읽지 않음. 쿠킹 형상만 있는 원소도 같음. 경고는 한 번.
+- **hit의 UV**: 회전·배율·거울상 배율·먼 원점, weld 자식, 쿠킹 형상만 있는 원소, sweep, 채널 둘. 설정을 켜고 끈 쿠킹과 절차 메시. 오류 셋(14.11절 3).
+
+## 14.11 hit의 UV
+
+맞은 자리의 메시 UV를 게임 코드가 쓴다. 예: 벽을 쏘면 그 자리의 UV로 페인트 텍스처에 자국을 그린다.
+
+1. **설정.** `PhysicsSettings::supportUvFromHitResults`(기본 거짓, Optimization 칸)를 켜면 삼각형 충돌이 있는 모든 메시가 UV를 둔다.
+   - 정적 메시는 쿠킹할 때 읽는다. 값은 쿠킹 키에 들므로 바꾸면 정적 메시를 다시 쿠킹한다. 쿠킹한 충돌이 없는 메시의 삼각형을 실행 중에 읽을 때는 메시의 표지만 본다.
+   - 절차 메시는 충돌을 만들 때 읽는다. UE처럼 UV 채널 0만 둔다. 정점만 옮기면 UV는 그대로다.
+   - `supportPhysicalMaterialMasks`를 켠 메시는 설정이 꺼져 있어도 UV가 있으므로 찾을 수 있다. UE는 설정이 꺼져 있으면 늘 실패한다.
+   - 설정으로 UV를 둔 메시에서는 메시의 표지를 켜지 않아도 마스크가 동작한다.
+2. **찾기.** `FindCollisionUv(world, hit, channel)`이다. 질의는 `traceComplex`와 `returnFaceIndex`를 켠다.
+   - 질의가 `HitResult::body`와 `HitResult::triangleWeights`(맞은 삼각형 안의 자리)를 채운다. 자리는 14.8절 2와 같은 계산이다. 맞은 원소에 UV가 있을 때만 계산하므로 설정을 켜지 않은 프로젝트의 질의는 느려지지 않는다.
+   - UE는 `Hit.Location`을 지금의 컴포넌트 자세로 되돌려 자리를 다시 계산한다. 그래서 컴포넌트가 움직인 뒤에는 다른 자리의 UV가 나오고, sweep은 형상 중심을 삼각형에 내린 자리의 UV이고, weld한 body와 인스턴스 메시에서는 자세가 맞지 않는다. Rocks는 질의할 때의 닿은 점을 쓴다.
+   - body의 형상이 바뀐 뒤에는 원소와 삼각형 번호가 다른 것을 가리킬 수 있다. 질의한 프레임에 부른다.
+3. **오류.** 맞은 삼각형이 없으면(번호를 청하지 않은 질의, 상자 같은 형상, 시작 겹침, 접촉 hit) `InvalidArgument`, body가 없어졌으면 `StaleHandle`, 메시에 그 채널의 UV가 없으면 `NotFound`다. UE는 이유 없이 거짓이다.
+4. Sparks의 `Raycast`는 삼각형 번호를 청하지 않는다. Sparks에서 쓰는 이름은 질의 인자를 여는 단계에서 정한다.

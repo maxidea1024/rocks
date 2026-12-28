@@ -192,6 +192,7 @@ public:
     Result<bool> TraceLine(const Vec3d& start, const Vec3d& end, const QueryFilter& filter,
                            const QueryParams& params, TraceMode mode, HitResult* first,
                            Array<HitResult>* all) const noexcept override;
+    Result<Vec2> FindHitUv(const HitResult& hit, uint32 uvChannel) const noexcept override;
     Result<bool> TraceShape(const Vec3d& start, const Vec3d& end, const Quatd& rotation,
                             const CollisionShape& shape, const QueryFilter& filter,
                             const QueryParams& params, TraceMode mode, HitResult* first,
@@ -641,6 +642,17 @@ private:
     static const BodyMaterial& PartMaterialAt(const BodyPart& part, const JPH::Shape& root,
                                               const JPH::SubShapeID& subShape) noexcept;
 
+    // subShape가 맞은 삼각형 메시 원소의 UV와 그 원소 안의 삼각형 번호다. 원소에 UV가 없거나
+    // 번호가 UV의 범위 밖이면 null이다.
+    static const TriangleUvData* HitTriangleUvs(const BodySlot& slot, const JPH::Shape& root,
+                                                const JPH::SubShapeID& subShape,
+                                                uint32& triangle) noexcept;
+
+    // 월드 point(cm)의 맞은 삼각형 안 자리다(세 모서리의 비율, 합 1). 맞은 형상이 삼각형 메시가
+    // 아니거나 삼각형에 넓이가 없으면 거짓이다.
+    static bool HitTriangleWeights(const JPH::Body& body, const JPH::SubShapeID& subShape,
+                                   const Vec3d& point, Vec3d& weights) noexcept;
+
     // 월드 point(cm)에서 맞은 삼각형의 마스크가 고른 재질이다(14.8절 2). 부분에 마스크 표가 없거나,
     // 맞은 슬롯에 마스크가 없거나, 원소에 UV가 없거나, 색 칸이 비면 null이다(삼각형의 재질을 쓴다).
     static const BodyMaterial* MaskMaterialAt(const BodySlot& slot, const BodyPart& part,
@@ -649,7 +661,7 @@ private:
                                               const Vec3d& point) noexcept;
 
     // 질의가 고른 값을 hit에 더 채운다: 맞은 표면의 물리 재질·표면 종류(returnPhysicalMaterial —
-    // 7.1.32절 PH7b3)와 삼각형 번호(returnFaceIndex — 4.5절).
+    // 7.1.32절 PH7b3)와 삼각형 번호·삼각형 안 자리(returnFaceIndex — 4.5·14.11절).
     void FillHitDetails(const QueryHitRecord& record, const QueryParams& params,
                         HitResult& hit) const noexcept;
 

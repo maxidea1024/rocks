@@ -364,6 +364,10 @@ public:
                                    const QueryParams& params, TraceMode mode, HitResult* first,
                                    Array<HitResult>* all) const noexcept = 0;
 
+    // hit가 맞은 삼각형의 UV다(PhysicsModule 14.11절 — FindCollisionUv의 구현). 오류는
+    // FindCollisionUv와 같다.
+    virtual Result<Vec2> FindHitUv(const HitResult& hit, uint32 uvChannel) const noexcept = 0;
+
     // rotation으로 놓은 shape를 start → end로 쓸고 가는 trace다(4.4·4.5절, 7.1.8절 — 시작 겹침 규칙
     // 포함). 값은 유한하고 shape는 Line이 아니며 거의 0이 아니어야 한다(World가 line trace로
     // 바꾼다). rotation은 정규화해 쓴다. 길이 0이면 시작 겹침만 찾는다. 결과 포인터·반환 값은

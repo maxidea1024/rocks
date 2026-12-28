@@ -1,6 +1,7 @@
 // 물리 재질 마스크를 쓰는 질의의 시험이다(Docs/Design/PhysicsModule 14.10절 장면): 맞은 점의 색이
 // hit의 물리 재질을 고르고, 회전·배율·거울상·먼 원점·weld·여러 원소·나뉜 메시에서도 같다. 색이나
-// UV가 없으면 삼각형의 재질이다. 접촉에는 쓰지 않는다.
+// UV가 없으면 삼각형의 재질이다. 접촉에는 쓰지 않는다. hit의 UV 찾기(14.11절)도 같은 사각형으로
+// 본다.
 #include "../Private/JoltPhysicsScene.h"
 
 #include <Base/Compiler.h>
@@ -534,6 +535,135 @@ TEST(PhysicsMaterialMask_ContactsIgnoreTheMask) {
 
     CHECK(speeds[0] == speeds[1]);
     CHECK(speeds[0] < 0.8 * SlideSpeed);
+}
+
+// FindCollisionUv를 부를 질의의 인자다.
+QueryParams FaceQuery() noexcept {
+    QueryParams params;
+    params.traceComplex = true;
+    params.returnFaceIndex = true;
+    return params;
+}
+
+// 사각형 공간 (x, y)의 채널 1 UV와 채널 0 UV를 hit에서 찾은 값과 견준다(MakeUvs 설명).
+void CheckHitUv(const physics::JoltPhysicsScene& scene, const HitResult& hit, double x,
+                double y) noexcept {
+    constexpr float Tolerance = 1.0e-3f;
+    auto mapped = scene.FindHitUv(hit, 1);
+    auto flat = scene.FindHitUv(hit, 0);
+    CHECK(mapped && flat);
+    if (!mapped || !flat) {
+        return;
+    }
+
+    const auto near = [](float value, double expected) noexcept {
+        return math::Abs(value - static_cast<float>(expected)) <= Tolerance;
+    };
+    CHECK(near(mapped.Value().x, (x + QuadHalf) / (2.0 * QuadHalf)));
+    CHECK(near(mapped.Value().y, (y + QuadHalf) / (2.0 * QuadHalf)));
+    CHECK(near(flat.Value().x, 0.1) && near(flat.Value().y, 0.1));
+}
+
+// hit의 UV는 맞은 점의 UV다(14.11절). 회전·배율·거울상 배율·먼 원점, 쿠킹 형상만 있는 원소, weld한
+// 자식에서도 같다. body가 움직인 뒤에도 맞은 점의 UV다.
+TEST(PhysicsHitUv_MatchesTheHitPoint) {
+    const Transform placements[] = {
+        At(Vec3d::Zero(), Quatd::Identity(), Vec3d::One()),
+        At(Vec3d(30.0, -40.0, 500.0), Tilted(), Vec3d(2.0, 0.5, 3.0)),
+        At(Vec3d::Zero(), Tilted(), Vec3d(1.0, -2.0, 1.0)),
+        At(Vec3d(1.0e7, -2.0e7, 5.0e6), Tilted(), Vec3d(1.0, 1.0, -1.0)),
+    };
+    for (const bool cooked : {false, true}) {
+        if (!cooked && !RuntimeMeshes) {
+            continue;
+        }
+
+        for (const Transform& placement : placements) {
+            MaskScene scene;
+            REQUIRE(scene.scene);
+            const BodyShapeElement elements[] = {QuadElement(scene.allocator, cooked)};
+            const PhysicsBodyHandle body = scene.Add(elements, placement, {});
+            REQUIRE(!body.IsNull());
+            BodyWeldDesc weld;
+            weld.component = ObjectHandle{FakeRegistry, ChildTag, FakeGeneration};
+            weld.actor = weld.component;
+            weld.geometry = elements;
+            weld.relative = At(Vec3d(0.0, 1000.0, 0.0), Quatd::Identity(), Vec3d(1.0, 1.0, 1.0));
+            const bool uniform = placement.scale == Vec3d::One();
+            REQUIRE(!uniform || scene.scene->WeldBody(body, weld));
+            for (const Sample& sample : Samples) {
+                const auto trace = [&](const Vec3d& shift, HitResult& hit) noexcept {
+                    const Vec3d above(sample.x, sample.y, TraceReach);
+                    const Vec3d below(sample.x, sample.y, -TraceReach);
+                    auto traced =
+                        scene.scene->TraceLine(placement.TransformPoint(above + shift),
+                                               placement.TransformPoint(below + shift),
+                                               QueryFilter::ByObjectTypes(MaskScene::AnyType),
+                                               FaceQuery(), TraceMode::First, &hit, nullptr);
+                    return traced && traced.Value();
+                };
+                HitResult hit;
+                REQUIRE(trace(Vec3d::Zero(), hit));
+                CHECK(hit.body == body);
+                CheckHitUv(*scene.scene, hit, sample.x, sample.y);
+                if (uniform) {
+                    REQUIRE(trace(weld.relative.translation, hit));
+                    CHECK(hit.component == weld.component && hit.body == body);
+                    CheckHitUv(*scene.scene, hit, sample.x, sample.y);
+                }
+            }
+        }
+    }
+}
+
+// sweep은 닿은 점의 UV다. 답이 없는 hit는 이유마다 오류가 다르다.
+TEST(PhysicsHitUv_SweepAndErrors) {
+    MaskScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement box = BodyShapeElement::Box(Vec3d(10.0, 10.0, 10.0));
+    box.center = Vec3d(-1000.0, 0.0, 0.0);
+    BodyShapeElement bare = QuadElement(scene.allocator, !RuntimeMeshes, Vec3d(1000.0, 0.0, 0.0));
+    bare.triangleUvs.Reset();
+    const BodyShapeElement elements[] = {box, bare, QuadElement(scene.allocator, !RuntimeMeshes)};
+    const PhysicsBodyHandle body = scene.Add(elements, Transform{}, {});
+    REQUIRE(!body.IsNull());
+    constexpr double Radius = 5.0;
+    const auto sweep = [&](double height, HitResult& hit) noexcept {
+        const Vec3d from(-50.0, -60.0, height);
+        auto traced = scene.scene->TraceShape(from, from - Vec3d(0.0, 0.0, 2.0 * TraceReach),
+                                              Quatd::Identity(), CollisionShape::Sphere(Radius),
+                                              QueryFilter::ByObjectTypes(MaskScene::AnyType),
+                                              FaceQuery(), TraceMode::First, &hit, nullptr);
+        return traced && traced.Value();
+    };
+    HitResult touched;
+    REQUIRE(sweep(TraceReach, touched));
+    CheckHitUv(*scene.scene, touched, -50.0, -60.0);
+    CHECK(scene.scene->FindHitUv(touched, UvChannels).Error() == ErrorCode::NotFound);
+
+    HitResult inside;
+    REQUIRE(sweep(0.5 * Radius, inside));
+    CHECK(inside.startPenetrating);
+    CHECK(scene.scene->FindHitUv(inside, 1).Error() == ErrorCode::InvalidArgument);
+
+    const auto line = [&](double x, const QueryParams& params) noexcept {
+        HitResult hit;
+        auto traced = scene.scene->TraceLine(Vec3d(x, 5.0, TraceReach), Vec3d(x, 5.0, -TraceReach),
+                                             QueryFilter::ByObjectTypes(MaskScene::AnyType), params,
+                                             TraceMode::First, &hit, nullptr);
+        CHECK(traced && traced.Value());
+        return scene.scene->FindHitUv(hit, 1);
+    };
+    // 상자, UV가 없는 메시, 삼각형 번호를 청하지 않은 질의다.
+    CHECK(line(-1000.0, FaceQuery()).Error() == ErrorCode::InvalidArgument);
+    CHECK(line(1000.0, FaceQuery()).Error() == ErrorCode::NotFound);
+    QueryParams noFace = FaceQuery();
+    noFace.returnFaceIndex = false;
+    CHECK(line(0.0, noFace).Error() == ErrorCode::InvalidArgument);
+    CHECK(line(0.0, FaceQuery()));
+
+    scene.scene->DestroyBody(body);
+    CHECK(scene.scene->FindHitUv(touched, 1).Error() == ErrorCode::StaleHandle);
 }
 
 } // namespace physics_material_mask_tests_file

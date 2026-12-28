@@ -106,7 +106,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
     WriteCookedShapeFormatKey(writer, physics);
     writer.WriteI64(mesh.lodForCollision);
     writer.WriteBool(complexTriangles);
-    writer.WriteBool(mesh.supportPhysicalMaterialMasks);
+    writer.WriteBool(mesh.supportPhysicalMaterialMasks || physics.supportUvFromHitResults);
     // complex 충돌 메시(7.1.30절 PH6e5a — 없으면 표지만).
     writer.WriteBool(!complex.mesh.IsNull());
     if (!complex.mesh.IsNull()) {
@@ -733,7 +733,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             complexTriangles = StaticMeshUsesComplexTriangles(value.Value()->complexity,
                                                               value.Value()->simpleCollision);
             complexHandle = value.Value()->complexCollisionMesh.Handle();
-            keepTriangleUvs = value.Value()->supportPhysicalMaterialMasks;
+            keepTriangleUvs =
+                value.Value()->supportPhysicalMaterialMasks || physics_.supportUvFromHitResults;
         }
 
         if (complexTriangles) {
@@ -1432,6 +1433,7 @@ void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     writer.WriteU32(PolyteBuildVersion);
     writer.WriteU32(PolytePageLayoutVersion);
     WriteCookedShapeFormatKey(writer, physics_);
+    writer.WriteBool(physics_.supportUvFromHitResults);
 }
 
 Result<void> StaticMeshCookProcessor::SetPhysicsSettings(const PhysicsSettings& settings) noexcept {

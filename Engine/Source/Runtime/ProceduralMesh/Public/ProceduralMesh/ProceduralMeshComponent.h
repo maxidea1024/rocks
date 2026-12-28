@@ -319,6 +319,9 @@ private:
     MakeCollisionShape(Allocator& allocator) const noexcept;
     Result<void> AppendCollisionTriangles(detail::ProceduralCollisionShape& shape,
                                           Allocator& allocator) const noexcept;
+    // 마지막 원소인 삼각형 메시에 모서리 UV를 붙인다(PhysicsModule 14.11절).
+    Result<void> AppendCollisionUvs(detail::ProceduralCollisionShape& shape,
+                                    Allocator& allocator) const noexcept;
     Result<void> AppendCollisionHulls(detail::ProceduralCollisionShape& shape,
                                       Allocator& allocator) const noexcept;
     bool HasCollisionTriangles() const noexcept;

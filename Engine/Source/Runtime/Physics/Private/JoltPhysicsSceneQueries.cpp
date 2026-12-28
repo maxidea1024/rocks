@@ -472,6 +472,7 @@ HitResult JoltPhysicsScene::MakeLineHit(const Vec3d& start, const Vec3d& end,
     hit.item = part.bodyIndex;
     hit.boneName = part.boneName;
     hit.elementIndex = HitElementIndex(record);
+    hit.body = PhysicsBodyHandle{record.slot, slots_[record.slot].generation};
     if (record.fraction <= 0.0f) {
         // 시작점이 볼록 형상 안이다(mTreatConvexAsSolid — UE line trace의 시작 겹침: 점 = 시작,
         // 법선 = −trace 방향, 깊이 0 — CollisionConversions.cpp:378-421).
@@ -561,8 +562,8 @@ void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryP
     }
 
     const JPH::Shape& shape = *lock.GetBody().GetShape();
+    const BodySlot& slot = slots_[record.slot];
     if (params.returnPhysicalMaterial) {
-        const BodySlot& slot = slots_[record.slot];
         const BodyPart& part = PartOf(slot, record.part);
         // 시작부터 겹친 hit에는 맞은 점이 없어 마스크를 찾지 않는다(14.8절 3).
         const BodyMaterial* masked =
@@ -577,6 +578,13 @@ void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryP
 
     if (params.returnFaceIndex) {
         hit.faceIndex = FaceIndexAt(shape, record.subShape);
+        uint32 triangle = 0;
+        Vec3d weights;
+        if (!hit.startPenetrating &&
+            HitTriangleUvs(slot, shape, record.subShape, triangle) != nullptr &&
+            HitTriangleWeights(lock.GetBody(), record.subShape, hit.impactPoint, weights)) {
+            hit.triangleWeights = Vec3(weights);
+        }
     }
 }
 
@@ -648,6 +656,7 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
     hit.item = part.bodyIndex;
     hit.boneName = part.boneName;
     hit.elementIndex = HitElementIndex(record);
+    hit.body = PhysicsBodyHandle{record.slot, slots_[record.slot].generation};
     hit.impactPoint = FromJoltPosition(record.contact);
     // 형상을 밀어낼 방향(쓸고 간 형상 쪽 법선)이다 — Jolt penetration axis는 맞은 body를 밀어낼
     // 방향이다.

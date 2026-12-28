@@ -52,7 +52,8 @@ struct StaticMeshCookedCollision {
     // 비면 삼각형별 재질 없음).
     ROCKS_PROPERTY() Array<uint16> triangleSlots;
     // 삼각형마다 모서리 UV다(PhysicsModule 14.6절 — EncodeTriangleUvs의 byte). 물리 재질 마스크를
-    // 쓰는 메시(StaticMesh::supportPhysicalMaterialMasks)만 있다. triangles가 비면 함께 빈다.
+    // 쓰는 메시(StaticMesh::supportPhysicalMaterialMasks)와 물리 설정 supportUvFromHitResults를 켠
+    // 쿠킹만 있다. triangles가 비면 함께 빈다.
     ROCKS_PROPERTY() BulkDataRef triangleUvs;
     // triangleUvs의 UV 채널 수다. triangleUvs가 비면 0이다.
     ROCKS_PROPERTY() uint32 triangleUvChannels = 0;

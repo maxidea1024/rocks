@@ -7,12 +7,14 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/Physics/TriangleMeshData.h>
+#include <World/Physics/TriangleUvData.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -256,6 +258,43 @@ ProceduralMeshComponent::AppendCollisionTriangles(detail::ProceduralCollisionSha
     return shape.elements.TryPushBack(element);
 }
 
+Result<void> ProceduralMeshComponent::AppendCollisionUvs(detail::ProceduralCollisionShape& shape,
+                                                         Allocator& allocator) const noexcept {
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    BodyShapeElement& element = shape.elements.Last();
+    TriangleUvData& data = *made.Value();
+    // UE처럼 UV 채널 0만 둔다.
+    data.channelCount = 1;
+    data.triangleCount =
+        static_cast<uint32>(element.triangles->indices.Size() / TriangleMeshIndicesPerTriangle);
+    if (auto reserved = data.uvs.TryReserve(element.triangles->indices.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize section = 0; section < sections_.Size(); ++section) {
+        if (!IsCollisionSection(section)) {
+            continue;
+        }
+
+        const Array<ProceduralMeshVertex>& vertices = sections_[section].vertices;
+        const Span<const uint32> indices = sections_[section].indices.View();
+        for (usize first = 0; first < indices.Size(); first += 3) {
+            // 모서리 차례는 AppendCollisionTriangles와 같다. 자리를 앞에서 잡았으므로 실패하지
+            // 않는다.
+            const Vec2 corners[] = {vertices[indices[first]].uv0, vertices[indices[first + 2]].uv0,
+                                    vertices[indices[first + 1]].uv0};
+            (void)data.uvs.TryAppend(Span<const Vec2>(corners));
+        }
+    }
+
+    element.triangleUvs = SharedPtr<const TriangleUvData>(Move(made.Value()));
+    return Result<void>::Success();
+}
+
 Result<void> ProceduralMeshComponent::AppendCollisionHulls(detail::ProceduralCollisionShape& shape,
                                                            Allocator& allocator) const noexcept {
     const bool complexAsSimple = useComplexAsSimpleCollision_ && HasCollisionTriangles();
@@ -298,6 +337,11 @@ ProceduralMeshComponent::MakeCollisionShape(Allocator& allocator) const noexcept
     if (HasCollisionTriangles()) {
         if (auto added = AppendCollisionTriangles(*made.Value(), allocator); !added) {
             return ShapeResult::Failure(added.Error());
+        }
+        if (IsRegistered() && WorldPhysicsSettings(GetWorld()).supportUvFromHitResults) {
+            if (auto added = AppendCollisionUvs(*made.Value(), allocator); !added) {
+                return ShapeResult::Failure(added.Error());
+            }
         }
     }
 

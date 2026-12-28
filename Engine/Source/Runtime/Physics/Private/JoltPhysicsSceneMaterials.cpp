@@ -56,7 +56,7 @@ bool HitTriangle(const JPH::Body& body, const JPH::SubShapeID& subShape, const J
 
 // 원점의 무게중심 좌표다. 0 이상이고 합이 1이다(원점이 반올림으로 삼각형을 벗어나면 자른다).
 // 넓이가 없는 삼각형이면 거짓이다.
-bool OriginWeights(const Vec3d (&corners)[HitCorners], double (&weights)[HitCorners]) noexcept {
+bool OriginWeights(const Vec3d (&corners)[HitCorners], Vec3d& weights) noexcept {
     const Vec3d first = corners[1] - corners[0];
     const Vec3d second = corners[2] - corners[0];
     const Vec3d normal = Cross(first, second);
@@ -65,19 +65,29 @@ bool OriginWeights(const Vec3d (&corners)[HitCorners], double (&weights)[HitCorn
         return false;
     }
 
-    weights[1] = math::Max(Dot(Cross(-corners[0], second), normal) / area, 0.0);
-    weights[2] = math::Max(Dot(Cross(first, -corners[0]), normal) / area, 0.0);
-    weights[0] = math::Max(1.0 - weights[1] - weights[2], 0.0);
-    const double sum = weights[0] + weights[1] + weights[2];
+    weights.y = math::Max(Dot(Cross(-corners[0], second), normal) / area, 0.0);
+    weights.z = math::Max(Dot(Cross(first, -corners[0]), normal) / area, 0.0);
+    weights.x = math::Max(1.0 - weights.y - weights.z, 0.0);
+    const double sum = weights.x + weights.y + weights.z;
     if (!(sum > 0.0) || !math::IsFinite(sum)) {
         return false;
     }
 
-    for (double& weight : weights) {
-        weight /= sum;
-    }
-
+    weights = weights * (1.0 / sum);
     return true;
+}
+
+// 삼각형 triangle의 세 모서리 UV를 weights로 섞는다.
+void BlendUvs(const TriangleUvData& uvs, uint32 channel, uint32 triangle, const Vec3d& weights,
+              double& u, double& v) noexcept {
+    const double parts[HitCorners] = {weights.x, weights.y, weights.z};
+    u = 0.0;
+    v = 0.0;
+    for (uint32 corner = 0; corner < HitCorners; ++corner) {
+        const Vec2& uv = uvs.At(channel, triangle, corner);
+        u += parts[corner] * static_cast<double>(uv.x);
+        v += parts[corner] * static_cast<double>(uv.y);
+    }
 }
 
 } // namespace
@@ -110,6 +120,63 @@ const BodyMaterial& JoltPhysicsScene::PartMaterialAt(const BodyPart& part, const
     return part.material;
 }
 
+const TriangleUvData* JoltPhysicsScene::HitTriangleUvs(const BodySlot& slot, const JPH::Shape& root,
+                                                       const JPH::SubShapeID& subShape,
+                                                       uint32& triangle) noexcept {
+    ElementTag tag;
+    if (!UnpackElementUserData(ElementUserDataAt(root, subShape), tag) ||
+        tag.index >= slot.geometry.Size() || !slot.geometry[tag.index].triangleUvs) {
+        return nullptr;
+    }
+
+    const TriangleUvData& uvs = *slot.geometry[tag.index].triangleUvs;
+    const int32 face = FaceIndexAt(root, subShape);
+    if (face < 0 || static_cast<uint32>(face) >= uvs.triangleCount) {
+        return nullptr;
+    }
+
+    triangle = static_cast<uint32>(face);
+    return &uvs;
+}
+
+bool JoltPhysicsScene::HitTriangleWeights(const JPH::Body& body, const JPH::SubShapeID& subShape,
+                                          const Vec3d& point, Vec3d& weights) noexcept {
+    // 맞은 점을 원점으로 두어 큰 좌표에서도 정밀도가 남는다.
+    Vec3d corners[HitCorners];
+    return HitTriangle(body, subShape, ToJoltPosition(point), corners) &&
+           OriginWeights(corners, weights);
+}
+
+Result<Vec2> JoltPhysicsScene::FindHitUv(const HitResult& hit, uint32 uvChannel) const noexcept {
+    AssertNotStepping();
+    if (hit.faceIndex < 0 || hit.elementIndex < 0) {
+        return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BodySlot* slot = FindSlot(hit.body);
+    if (slot == nullptr) {
+        return Result<Vec2>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto element = static_cast<usize>(hit.elementIndex);
+    const auto triangle = static_cast<uint32>(hit.faceIndex);
+    const TriangleUvData* uvs =
+        element < slot->geometry.Size() ? slot->geometry[element].triangleUvs.Get() : nullptr;
+    if (uvs == nullptr || uvChannel >= uvs->channelCount || triangle >= uvs->triangleCount) {
+        return Result<Vec2>::Failure(ErrorCode::NotFound);
+    }
+
+    // 시작 겹침이다.
+    if (hit.triangleWeights == Vec3::Zero()) {
+        return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    double u = 0.0;
+    double v = 0.0;
+    BlendUvs(*uvs, uvChannel, triangle, Vec3d(hit.triangleWeights), u, v);
+    return Result<Vec2>::Success(Vec2(static_cast<float>(u), static_cast<float>(v)));
+}
+
 const BodyMaterial* JoltPhysicsScene::MaskMaterialAt(const BodySlot& slot, const BodyPart& part,
                                                      const JPH::Body& body,
                                                      const JPH::SubShapeID& subShape,
@@ -127,36 +194,18 @@ const BodyMaterial* JoltPhysicsScene::MaskMaterialAt(const BodySlot& slot, const
     }
 
     const TriangleMaterialMask& mask = *slots[triangleSlot];
-    ElementTag tag;
-    if (!UnpackElementUserData(ElementUserDataAt(root, subShape), tag) ||
-        tag.index >= slot.geometry.Size() || !slot.geometry[tag.index].triangleUvs) {
-        return nullptr;
-    }
-
-    const TriangleUvData& uvs = *slot.geometry[tag.index].triangleUvs;
+    uint32 triangle = 0;
+    const TriangleUvData* uvs = HitTriangleUvs(slot, root, subShape, triangle);
     const uint32 channel = mask.mask->uvChannel;
-    const int32 triangle = FaceIndexAt(root, subShape);
-    if (channel >= uvs.channelCount || triangle < 0 ||
-        static_cast<uint32>(triangle) >= uvs.triangleCount) {
-        return nullptr;
-    }
-
-    // 맞은 점을 원점으로 두어 큰 좌표에서도 정밀도가 남는다.
-    Vec3d corners[HitCorners];
-    double weights[HitCorners];
-    if (!HitTriangle(body, subShape, ToJoltPosition(point), corners) ||
-        !OriginWeights(corners, weights)) {
+    Vec3d weights;
+    if (uvs == nullptr || channel >= uvs->channelCount ||
+        !HitTriangleWeights(body, subShape, point, weights)) {
         return nullptr;
     }
 
     double u = 0.0;
     double v = 0.0;
-    for (uint32 corner = 0; corner < HitCorners; ++corner) {
-        const Vec2& uv = uvs.At(channel, static_cast<uint32>(triangle), corner);
-        u += weights[corner] * static_cast<double>(uv.x);
-        v += weights[corner] * static_cast<double>(uv.y);
-    }
-
+    BlendUvs(*uvs, channel, triangle, weights, u, v);
     return mask.MaterialAt(u, v);
 }
 

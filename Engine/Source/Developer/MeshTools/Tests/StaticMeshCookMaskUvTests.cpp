@@ -267,6 +267,47 @@ TEST(StaticMeshCookMaskUv_ComplexCollisionMesh) {
     CHECK(none.loaded && none.hasTriangles && none.bytes.IsEmpty() && none.channels == 0);
 }
 
+// 물리 설정을 켜면 모든 메시가 UV를 싣는다. 메시의 표지로 켠 것과 같은 값이고, 설정이 바뀌면 다시
+// 쿠킹한다.
+TEST(StaticMeshCookMaskUv_ProjectSetting) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    StaticMeshCookProcessor processor;
+    REQUIRE(scene.Make(37) && UseQuadUvs(scene));
+    CookOut flagged(scene.allocator);
+    REQUIRE(scene.Cook(processor, flagged));
+    const CookedUvs expected = ReadCookedUvs(scene, flagged.sink.Bytes());
+    REQUIRE(expected.loaded && !expected.bytes.IsEmpty());
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.supportPhysicalMaterialMasks = false;
+        return true;
+    }));
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-setting-uv");
+    REQUIRE(nuggets.ready);
+    CookOut off(scene.allocator);
+    REQUIRE(scene.Cook(processor, off, nuggets.cache.Get()));
+    CHECK(ReadCookedUvs(scene, off.sink.Bytes()).bytes.IsEmpty());
+    const ContentHash offKey = processor.LastNuggetKey();
+
+    PhysicsSettings settings;
+    settings.supportUvFromHitResults = true;
+    StaticMeshCookProcessor project;
+    REQUIRE(project.SetPhysicsSettings(settings));
+    CookOut on(scene.allocator);
+    REQUIRE(scene.Cook(project, on, nuggets.cache.Get()));
+    CHECK(project.LastNuggetKey() != offKey);
+    CHECK(SameUvs(ReadCookedUvs(scene, on.sink.Bytes()), expected));
+    const AssetIndexEntry entry(scene.allocator);
+    const auto settingsKey = [&](const CookProcessor& value) noexcept {
+        NuggetKeyWriter writer;
+        value.WriteSettingsKey(writer, entry);
+        auto finished = writer.Finish();
+        CHECK(finished);
+        return finished ? finished.Value() : ContentHash{};
+    };
+    CHECK(settingsKey(project) != settingsKey(processor));
+}
+
 // 장치 없는 프로파일은 정점을 버리지만 충돌 UV는 남긴다.
 TEST(StaticMeshCookMaskUv_ServerProfile) {
     CookScene client;
