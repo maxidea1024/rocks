@@ -461,6 +461,17 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     caches_->Update();
     connection_->Update();
 
+    // mip이 바뀌어도 텍스처 handle은 그대로라 packet에는 바뀐 것이 없다. Realtime이 꺼진 viewport도
+    // 선명해지게 다시 그린다.
+    bool haveMipsChanged = false;
+    for (const StreamedTextureChange& change : textures_->Streamer().Changes()) {
+        haveMipsChanged = haveMipsChanged || change.error == ErrorCode::None;
+    }
+
+    if (haveMipsChanged) {
+        views_.NotifyContentChanged();
+    }
+
     // 셰이더 컴파일은 packet의 바뀜이 아니다. 기다리는 동안 그려서 렌더 lane이 새 묶음을 채택할
     // 프레임을 주고, 끝난 프레임에 한 번 더 그려 Realtime이 꺼진 viewport도 제 머티리얼을 보인다
     // (37.16절 STD321).
@@ -939,6 +950,14 @@ void ShellSceneRendering::ReleaseDraftDefaults(AssetId owner) noexcept {
 bool ShellSceneRendering::IsContentLoading() const noexcept {
     return connection_ != nullptr && (SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
                                       connection_->IsWaitingForMaterialShaders());
+}
+
+uint32 ShellSceneRendering::SettlingTextures() const noexcept {
+    return connection_ != nullptr ? textures_->Streamer().SettlingTextures() : 0;
+}
+
+bool ShellSceneRendering::AreTexturesSettled() const noexcept {
+    return connection_ == nullptr || textures_->Streamer().IsSettled();
 }
 
 uint64 ShellSceneRendering::PendingContentCount() const noexcept {

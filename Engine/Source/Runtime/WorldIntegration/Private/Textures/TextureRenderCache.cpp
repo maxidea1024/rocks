@@ -534,6 +534,7 @@ bool TextureRenderCache::Find(AssetId texture, TextureRenderInfo& out,
     }
 
     out = InfoOf(entry->current, kind);
+    out.settledRevision = streamer_.SettledRevisionOf(texture);
     out.refreshing = static_cast<bool>(entry->next);
     out.refreshFailed = entry->nextFailed;
     return true;

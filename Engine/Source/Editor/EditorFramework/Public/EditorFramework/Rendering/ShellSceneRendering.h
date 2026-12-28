@@ -276,6 +276,15 @@ public:
     // self-test가 다 갖춘 그림을 기다리는 gate다.
     bool IsContentLoading() const noexcept;
 
+    // 로드가 끝난 뒤 텍스처의 큰 mip을 기다릴 때 쓴다(Docs/Design/TextureStreaming 5.7.7절). 연결이
+    // 없으면 0과 참이다.
+    // - SettlingTextures: 새로 쓰기 시작한 뒤 아직 다 올라오지 않은 텍스처의 수다. 장면이 움직여도
+    //   0이 된다.
+    // - AreTexturesSettled: 지금 카메라에 필요한 mip이 모두 올라왔는가다. 어느 뷰포트든 움직이는
+    //   것이 있으면 끝내 참이 되지 않을 수 있으므로 상한을 둔다.
+    uint32 SettlingTextures() const noexcept;
+    bool AreTexturesSettled() const noexcept;
+
     // 셸 UI 렌더러다(재료가 쿠킹 텍스처와 머티리얼을 UI에 잇는다).
     ui::LaneUiRenderer& UiRenderer() const noexcept {
         return ui_;

@@ -83,6 +83,11 @@ public:
     // 준비 대기, 메시·머티리얼·텍스처 로드·업로드 대기, 돌릴 GC. 서지 않았으면 거짓이다.
     bool HasPendingWork() const noexcept;
 
+    // 유휴 대기를 하지 않고 프레임을 이어서 돌려야 하는가다. HasPendingWork이거나 텍스처의 mip이
+    // 아직 맞춰지는 중이다. 뒤의 것은 움직이는 물체가 있으면 끝나지 않을 수 있으므로, 일이 끝나기를
+    // 기다리는 쪽은 HasPendingWork를 본다.
+    bool NeedsFrames() const noexcept;
+
     // 재료가 서 있는가다.
     bool IsRunning() const noexcept {
         return connection_.Get() != nullptr;

@@ -61,6 +61,7 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
 
     if (!cycleRunning_) {
         SettleWatchedUsers();
+        SettleWatchedAssets();
         if (stored) {
             StartCycle(input);
         }
@@ -412,6 +413,8 @@ void TextureStreamer::Shutdown() noexcept {
     fixedTransferBytes_ = 0;
     waitingFixed_.Clear();
     watchedUsers_.Clear();
+    watchedAssets_.Clear();
+    settlingAssets_ = 0;
     dirtyTextures_.Clear();
     dirtyUses_.Clear();
     removedTextures_.Clear();

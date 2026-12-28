@@ -29,6 +29,9 @@ struct ReflectionCapturePlanInputs {
     uint32 capturesPerFrame = DefaultReflectionCapturesPerFrame;
     // 거짓이면(장면이 아직 그릴 준비가 안 됐다 — RS7b4) 찍지 않고 셰이딩 목록만 만든다.
     bool allowCapture = true;
+    // 참이면(텍스처의 큰 mip이 아직 올라오는 중이다) 장면을 찍는 capture 가운데 한 번도 찍지 않은
+    // 것을 미룬다. 찍은 것은 그대로 다시 찍는다.
+    bool texturesSettling = false;
     // 대기가 없으면 runtimeCapture를 켠 capture를 오래된 것부터 다시 찍는다.
     bool continuous = false;
     // 거리 순서의 기준이다(hasViewOrigin이 거짓이면 거리를 보지 않는다).
@@ -59,6 +62,9 @@ struct ReflectionCapturePlan {
     // 한도 때문에 뺀 capture 수와 sky light 변화로 모두 다시 찍는가다(진단·시험).
     uint32 dropped = 0;
     bool recaptureAll = false;
+    // texturesSettling 때문에 미룬 capture 수와, 이번 계획부터 미루기 시작했는지다.
+    uint32 waitingForTextures = 0;
+    bool textureWaitStarted = false;
 };
 
 // 장면 반사 capture 표다(Docs/Design/Renderer 30.3절 RS7b — UE FReflectionEnvironmentSceneData의
@@ -213,6 +219,8 @@ private:
     Array<bool> slotUsed_;
     // 첫 적재분을 다 찍었는가다(그 뒤부터 capturesPerFrame을 지킨다).
     bool firstCapturesDone_ = false;
+    // 마지막으로 고를 때 텍스처를 기다린 capture가 있었다.
+    bool waitedForTextures_ = false;
     bool skyKnown_ = false;
     bool skyPresent_ = false;
     double skyThreshold_ = 0.0;

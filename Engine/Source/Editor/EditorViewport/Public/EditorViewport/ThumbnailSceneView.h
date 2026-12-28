@@ -5,6 +5,7 @@
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/ThumbnailFrameGate.h>
 #include <UiCore/Rendering/UiTexture.h>
 
 namespace rocks {
@@ -18,8 +19,8 @@ namespace rocks::editor {
 class ShellSceneRendering;
 
 // World 하나를 렌더 타깃에 한 장 그리는 썸네일 view다(Docs/Design/RocksStrata 52.4절 3). 장면
-// 콘텐츠가 모두 준비된 프레임이 이어지면 다 그린 것이다. 보기 모드는 Lit, 시간은 0이고 편집 표시
-// (격자·gizmo·외곽선)는 그리지 않는다.
+// 콘텐츠와 텍스처가 모두 준비된 프레임이 이어지면 다 그린 것이다(ThumbnailFrameGate). 보기 모드는
+// Lit, 시간은 0이고 편집 표시 (격자·gizmo·외곽선)는 그리지 않는다.
 //
 // 사용 예(AssetThumbnailJob):
 //   ThumbnailSceneView view_{*args.preview.scenes};
@@ -58,10 +59,7 @@ private:
     ui::UiTextureId target_{};
     IntVec2 size_{};
     uint32 frameIndex_ = 0;
-    // 콘텐츠가 모두 준비된 뒤 이어서 그린 프레임 수다.
-    uint32 settledFrames_ = 0;
-    // 방금 채운 view가 모두 준비된 콘텐츠를 그리는가다.
-    bool isSettledFill_ = false;
+    ThumbnailFrameGate gate_{};
     SceneViewRegistration registration_{};
 };
 

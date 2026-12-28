@@ -428,6 +428,12 @@ void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& i
             continue;
         }
 
+        if (inputs.texturesSettling && capturedVersions_[row] == 0 &&
+            descs_[row].source != RenderReflectionCaptureSource::SpecifiedCubemap) {
+            ++out.waitingForTextures;
+            continue;
+        }
+
         (void)out.captures.TryPushBack(ReflectionCaptureJob{row, ReflectionCaptureNoSlot});
     }
 
@@ -437,7 +443,10 @@ void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& i
     });
     // capture가 있는데 대기가 비면 첫 적재가 끝난 것이다.
     const bool idle = out.captures.IsEmpty() && !blending;
-    if (idle && !out.shadingRows.IsEmpty()) {
+    const bool waits = out.waitingForTextures != 0;
+    out.textureWaitStarted = waits && !waitedForTextures_;
+    waitedForTextures_ = waits;
+    if (idle && !waits && !out.shadingRows.IsEmpty()) {
         firstCapturesDone_ = true;
     }
 
@@ -458,9 +467,10 @@ void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& i
         return;
     }
 
-    // 계속 찍기: 가장 오래전에 찍은 것부터 예산만큼(0이어도 하나)이다.
+    // 계속 찍기: 가장 오래전에 찍은 것부터 예산만큼(0이어도 하나)이다. 처음 찍기를 텍스처 때문에
+    // 미룬 것은 뺀다.
     for (const uint32 row : out.shadingRows) {
-        if (descs_[row].runtimeCapture) {
+        if (descs_[row].runtimeCapture && capturedVersions_[row] != 0) {
             (void)out.captures.TryPushBack(ReflectionCaptureJob{row, ReflectionCaptureNoSlot});
         }
     }
@@ -516,6 +526,8 @@ Result<void> ReflectionCaptureTable::PlanCaptures(const ReflectionCapturePlanInp
     out.shadingRows.Clear();
     out.slotCount = 0;
     out.recaptureAll = false;
+    out.waitingForTextures = 0;
+    out.textureWaitStarted = false;
     auto sorted = BuildSortedRows(inputs.limit, out.shadingRows);
     if (!sorted) {
         return Result<void>::Failure(sorted.Error());

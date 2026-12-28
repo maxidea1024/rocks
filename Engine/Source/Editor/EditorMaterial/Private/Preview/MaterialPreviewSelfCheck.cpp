@@ -144,7 +144,7 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
                                       info.state == MaterialRenderState::Ready);
         return !isFlat_ && !IsScreenUpdating() && !viewport_->IsFramePending() &&
                viewport_->Hint() == EditorPreviewHint::None && viewport_->View().HasSceneImage() &&
-               !scenes_->IsContentLoading() && isMaterialReady;
+               !scenes_->IsContentLoading() && scenes_->SettlingTextures() == 0 && isMaterialReady;
     };
     if (DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
                   [this]() noexcept { return HasFailedToShow(); })) {
@@ -153,10 +153,12 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
 
     Log::Error(LogEditorMaterial,
                "The preview did not settle: problem {Problem}, flat {Flat}, updating {Updating}, "
-               "frame pending {Pending}, hint {Hint}, image {Image}, loading {Loading}",
+               "frame pending {Pending}, hint {Hint}, image {Image}, loading {Loading}, "
+               "settling textures {Textures}",
                static_cast<uint32>(problem_), isFlat_, IsScreenUpdating(),
                viewport_->IsFramePending(), static_cast<uint32>(viewport_->Hint()),
-               viewport_->View().HasSceneImage(), scenes_->IsContentLoading());
+               viewport_->View().HasSceneImage(), scenes_->IsContentLoading(),
+               scenes_->SettlingTextures());
     return false;
 }
 

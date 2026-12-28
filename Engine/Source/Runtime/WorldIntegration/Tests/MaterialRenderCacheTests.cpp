@@ -311,6 +311,13 @@ struct MaterialCacheRig {
 
     // 쿠킹한 셰이더 특성의 섞기가 blend인 머티리얼 패키지다.
     bool AddBlendMaterial(uint64 id, BlendMode blend) noexcept {
+        material::MaterialShaderTraits traits(allocator);
+        traits.blendMode = blend;
+        return AddTraitMaterial(id, traits);
+    }
+
+    // 셰이더 특성이 traits인 머티리얼 패키지다.
+    bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits) noexcept {
         ObjectRegistry& registry = *source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
@@ -321,8 +328,6 @@ struct MaterialCacheRig {
         const ObjectHandle material =
             Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
         const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
-            material::MaterialShaderTraits traits(allocator);
-            traits.blendMode = blend;
             material::MaterialArtifact artifact(value.artifacts.GetAllocator());
             return material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk() &&
                    value.artifacts.TryPushBack(Move(artifact)).IsOk();
@@ -833,6 +838,38 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(rig.materials->Release(FixedId(RootMaterial)));
     CHECK(rig.materials->Release(FixedId(OverrideInstance)));
     CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
+}
+
+// 그림자 캐시에 남는 모양이 텍스처에 달릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/
+// TextureStreaming 5.7.7절).
+TEST(WorldIntegration_MaterialRenderCacheTexturedShape) {
+    using Traits = material::MaterialShaderTraits;
+    struct Case {
+        uint64 id;
+        bool Traits::* trait;
+    };
+    const Case cases[] = {{MaskedMaterial, &Traits::usesOpacityMask},
+                          {TranslucentMaterial, &Traits::usesWpo},
+                          {MaskedInstance, &Traits::usesPdo},
+                          {BrokenMaterial, &Traits::usesDisplacement},
+                          {RootMaterial, nullptr}};
+    for (const Case& entry : cases) {
+        MaterialCacheRig rig;
+        REQUIRE(rig.ready);
+        Traits traits(rig.allocator);
+        if (entry.trait != nullptr) {
+            traits.*entry.trait = true;
+        }
+
+        REQUIRE(rig.AddTraitMaterial(entry.id, traits));
+        REQUIRE(rig.Start());
+        REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(entry.id), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        CHECK(info.hasTexturedShape == (entry.trait != nullptr));
+        CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
 }
 
 // Polyte로 그릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/Polyte 8.1.1절). 인스턴스는

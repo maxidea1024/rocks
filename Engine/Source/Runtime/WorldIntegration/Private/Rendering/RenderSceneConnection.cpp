@@ -1897,6 +1897,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     // 이번 프레임에도 쓰지 않는 기록을 지운다. render state를 다시 만든 컴포넌트는 위에서 다시
     // 잡았으므로 버퍼를 다시 올리지 않는다.
     RetireUnusedSceneMeshes();
+    NoteSettledTextures();
 
     // 전역 추가(준비된 것만 — 인스턴스는 준비된 메시·머티리얼만 쓴다)와 제거다.
     usize meshAdds = 0;
@@ -2137,6 +2138,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                                  ? materialAddArray.Value()[material++]
                                                  : materialReplaceArray.Value()[replace++];
             add = render::RenderMaterialAdd{render::RenderMaterialId{shared.slot}, *info.desc};
+            add.desc.textureContentRevision += shared.settledCount;
+            shared.settledTextures = math::Max(shared.settledTextures, SettledTexturesOf(info));
             if (filled) {
                 filled = CopyTextures(arena, add.desc);
             }
@@ -2503,6 +2506,43 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     return Result<void>::Success();
 }
 
+uint64 RenderSceneConnection::SettledTexturesOf(const MaterialRenderInfo& material) const noexcept {
+    uint64 latest = 0;
+    if (material.hasTexturedShape) {
+        for (const AssetId texture : material.textureAssets) {
+            TextureRenderInfo info;
+            if (!texture.IsNull() &&
+                resources_.FindTexture(texture, TextureUserKind::Streamed, info)) {
+                latest = math::Max(latest, info.settledRevision);
+            }
+        }
+    }
+
+    return latest;
+}
+
+void RenderSceneConnection::NoteSettledTextures() noexcept {
+    const uint64 latest = resources_.SettledTextureRevision();
+    if (latest == seenSettledTextures_) {
+        return;
+    }
+
+    seenSettledTextures_ = latest;
+    materials_.ForEach([this](const SceneMaterialRef& ref, Shared& shared) noexcept {
+        MaterialRenderInfo info;
+        // 아직 보내지 않은 머티리얼은 처음부터 지금의 텍스처로 그린다.
+        if (!shared.added || !FindMaterial(ref, info)) {
+            return;
+        }
+
+        if (const uint64 settled = SettledTexturesOf(info); settled > shared.settledTextures) {
+            shared.settledTextures = settled;
+            ++shared.settledCount;
+            shared.settledUpdateNeeded = true;
+        }
+    });
+}
+
 Result<Span<const render::RenderMaterialUpdate>>
 RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
     using Built = Result<Span<const render::RenderMaterialUpdate>>;
@@ -2510,11 +2550,19 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         // 교체를 실었으면 그것이 값도 싣는다. 교체가 기다리는 중이면(SVT 준비) 렌더러에 있는 옛
         // 판의 배치로 값만 보낸다. 삽입 텍스처와 렌더 타깃의 주인이 옛 handle을 바로 놓을 수 있다.
-        const bool sendable = ref.IsRuntime() && shared.added && !shared.replaceInFlight;
-        shared.updateInFlight =
-            sendable &&
+        const bool sendable = shared.added && !shared.replaceInFlight;
+        const bool values =
+            sendable && ref.IsRuntime() &&
             (shared.replaceNeeded ? runtimeMaterials_.PrepareHeldValues(ref.runtime) != nullptr
                                   : runtimeMaterials_.HasUnsentValues(ref.runtime));
+        // 텍스처의 새 번호만 보내는 것은 급하지 않다. 교체가 기다리면 그것이 싣고, 런타임 사본을
+        // 다시 만들지 못했으면 다음 프레임에 보낸다.
+        MaterialRenderInfo info;
+        const bool settled =
+            sendable && shared.settledUpdateNeeded && !shared.replaceNeeded &&
+            !(ref.IsRuntime() && runtimeMaterials_.IsRebuildPending(ref.runtime)) &&
+            FindMaterial(ref, info) && info.desc != nullptr;
+        shared.updateInFlight = values || settled;
         count += shared.updateInFlight ? 1u : 0u;
     });
     auto updates = arena.TryNewArray<render::RenderMaterialUpdate>(count);
@@ -2524,7 +2572,7 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
 
     usize written = 0;
     Result<void> filled = Result<void>::Success();
-    materials_.ForEach([&](const SceneMaterialRef& ref, const Shared& shared) noexcept {
+    materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         MaterialRenderInfo info;
         if (!filled || !shared.updateInFlight) {
             return;
@@ -2539,7 +2587,13 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         } else if (FindMaterial(ref, info)) {
             // profile·SVT id는 추가 때 잡은 목록 그대로다(추가와 같은 채우기로 수를 맞춘다).
             desc = *info.desc;
-            filled = FillProfileIds(arena, ref, desc);
+            shared.settledTextures = math::Max(shared.settledTextures, SettledTexturesOf(info));
+            // 런타임 사본은 렌더러가 놓을 때까지 바뀌지 않지만 에셋의 표는 제자리에서 바뀐다.
+            filled = ref.IsRuntime() ? Result<void>::Success() : CopyTextures(arena, desc);
+            if (filled) {
+                filled = FillProfileIds(arena, ref, desc);
+            }
+
             if (filled) {
                 filled = FillSparseVolumeIds(arena, ref, desc);
             }
@@ -2557,7 +2611,8 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         update.specularProfiles = desc.specularProfiles;
         update.specularProfileOverride = desc.specularProfileOverride;
         update.sparseVolumeTextures = desc.sparseVolumeTextures;
-        update.textureContentRevision = desc.textureContentRevision;
+        // 둘 다 늘기만 하므로 어느 쪽이 바뀌어도 렌더러가 안다.
+        update.textureContentRevision = desc.textureContentRevision + shared.settledCount;
         update.postProcess = desc.postProcess;
         update.userSceneTextureOverrides = desc.userSceneTextureOverrides;
         update.sceneColorTextureName = desc.sceneColorTextureName;
@@ -2632,6 +2687,8 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
             }
         }
 
+        const bool sent = shared.addInFlight || shared.replaceInFlight || shared.updateInFlight;
+        shared.settledUpdateNeeded = shared.settledUpdateNeeded && !(accepted && sent);
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
         shared.replaceNeeded = shared.replaceNeeded && !(accepted && shared.replaceInFlight);

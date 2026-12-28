@@ -7,13 +7,6 @@
 
 namespace rocks::editor {
 
-namespace {
-
-// 콘텐츠가 다 올라온 뒤 그려야 하는 프레임 수다(마지막으로 올라온 자원이 실린 다음 프레임까지).
-constexpr uint32 ThumbnailSettledFrames = 2;
-
-} // namespace
-
 Result<void> ThumbnailSceneView::Start(World& world, const EditorViewportCamera& camera,
                                        ui::UiTextureId target) noexcept {
     Stop();
@@ -35,15 +28,14 @@ Result<void> ThumbnailSceneView::Start(World& world, const EditorViewportCamera&
 }
 
 bool ThumbnailSceneView::IsDrawn() const noexcept {
-    return settledFrames_ >= ThumbnailSettledFrames;
+    return gate_.IsDrawn();
 }
 
 void ThumbnailSceneView::Stop() noexcept {
     registration_.Reset();
     target_ = ui::NoUiTexture;
     frameIndex_ = 0;
-    settledFrames_ = 0;
-    isSettledFill_ = false;
+    gate_.Reset();
 }
 
 bool ThumbnailSceneView::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
@@ -69,12 +61,12 @@ bool ThumbnailSceneView::FillSceneView(render::ViewDesc& view, render::ViewId id
     }
 
     ++frameIndex_;
-    isSettledFill_ = !scenes_.IsContentLoading();
+    gate_.Fill(scenes_.IsContentLoading(), scenes_.AreTexturesSettled());
     return true;
 }
 
 void ThumbnailSceneView::OnSceneViewDrawn() noexcept {
-    settledFrames_ = isSettledFill_ ? settledFrames_ + 1 : 0;
+    gate_.NoteDrawn();
 }
 
 void ThumbnailSceneView::OnSceneChanged() noexcept {

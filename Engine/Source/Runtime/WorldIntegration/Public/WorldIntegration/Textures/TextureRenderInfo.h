@@ -68,6 +68,9 @@ struct TextureRenderInfo {
     // 지금 GPU 텍스처의 맨 위 mip이다. GPU mip i는 논리 mip baseMip + i다. 스트리밍하는
     // 텍스처에서는 Streamed 사용자에게 프레임마다 다를 수 있으므로 값으로 적어 두지 않는다.
     uint32 baseMip = 0;
+    // 큰 mip이 마지막으로 다 올라온 때의 번호다(TextureStreamer::SettledRevisionOf). 스트리밍하지
+    // 않는 텍스처는 0이다.
+    uint64 settledRevision = 0;
     // 거리장 메타다(AssetSystem 12.18 TP8 — 거리장이 아니면 모두 0). 거리장이면 width·height는
     // 여백을 더한 크기(contentSize + 2·spread)다. UI 유리 모양이 안쪽 uv를 잇는다(UiToolkit 43.8절
     // 16).

@@ -40,6 +40,8 @@ public:
     bool FindTexture(AssetId texture, TextureUserKind kind,
                      TextureRenderInfo& out) const noexcept override;
     TextureUseRecorder* TextureUses() noexcept override;
+    uint32 SettlingTextures() const noexcept override;
+    uint64 SettledTextureRevision() const noexcept override;
     Result<void> AcquireSparseVolumeTexture(AssetId svt) noexcept override;
     void ReleaseSparseVolumeTexture(AssetId svt) noexcept override;
     bool FindSparseVolumeTexture(AssetId svt,

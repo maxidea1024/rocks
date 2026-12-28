@@ -388,6 +388,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.Lights().Apply(packet.changes);
     scene.LightmapTexels().Apply(packet.changes);
     scene.SetPendingLoads(packet.changes.pendingLoads);
+    scene.SetTexturesSettling(packet.changes.texturesSettling);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체 → 다시 찍기 요청)다.
     scene.ReflectionCaptures().Apply(packet.changes);
     // decal(30.5절 RS7d — 제거 → 추가 → 값 교체)이다.
@@ -1315,14 +1316,18 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         // capture와 같은 적재 대기 조건 — 30.3절 RS7b4) 이번 프레임에 face view 6개로 찍는다.
         const bool changed = !planned.captured || planned.resolution != skyLight_.resolution ||
                              !SameSkyLightCapture(planned.desc, skyLight_.desc);
-        const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0;
+        // 처음 찍을 때는 텍스처의 큰 mip까지 기다린다.
+        const bool texturesReady = planned.captured || !scene.TexturesSettling();
+        const bool sceneReady =
+            scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && texturesReady;
         if (changed && !sceneReady && !planned.deferredReported) {
             planned.deferredReported = true;
             Log::Info(LogRenderer,
                       "The sky light scene capture waits for the scene to load: {Sections} "
-                      "sections wait for materials and {Loads} instances or cubemaps are still "
-                      "loading",
-                      scene.WaitingSections(), scene.PendingLoads());
+                      "sections wait for materials, {Loads} instances or cubemaps are still "
+                      "loading, textures are {Textures}",
+                      scene.WaitingSections(), scene.PendingLoads(),
+                      texturesReady ? "ready" : "still sharpening");
         }
 
         planned.deferredReported = planned.deferredReported && changed && !sceneReady;
@@ -3466,6 +3471,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     inputs.limit = maxReflectionCaptures_;
     inputs.capturesPerFrame = reflectionCapturesPerFrame_;
     inputs.allowCapture = sceneReady;
+    inputs.texturesSettling = scene.TexturesSettling();
     inputs.continuous = reflectionCaptureUpdate_.continuous;
     inputs.fadeInSeconds = reflectionCaptureUpdate_.fadeInTime;
     inputs.smoothBlendSeconds = reflectionCaptureUpdate_.smoothBlendTime;
@@ -3485,6 +3491,13 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
 
     if (auto planned = table.PlanCaptures(inputs, capturePlan_); !planned) {
         return planned;
+    }
+
+    if (capturePlan_.textureWaitStarted) {
+        Log::Info(LogRenderer,
+                  "{Count} reflection captures wait for their first picture until the textures "
+                  "have sharpened",
+                  capturePlan_.waitingForTextures);
     }
 
     ReflectionCaptureFrame& out = reflectionCaptures_;

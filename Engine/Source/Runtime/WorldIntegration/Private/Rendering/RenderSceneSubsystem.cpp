@@ -2122,7 +2122,26 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return built;
     }
 
-    return BuildLightChanges(arena, out);
+    if (auto built = BuildLightChanges(arena, out); !built) {
+        return built;
+    }
+
+    out.texturesSettling = WaitsForTextures(out.pendingLoads);
+    return Result<void>::Success();
+}
+
+bool RenderSceneSubsystem::WaitsForTextures(uint32 pendingLoads) noexcept {
+    // 매 프레임 새 텍스처를 쓰기 시작하는 장면에서도 capture를 찍게 한다(초당 60프레임에서 2초).
+    constexpr uint32 MaxFrames = 120;
+    if (connection_ == nullptr || connection_->SettlingTextures() == 0) {
+        textureSettleFrames_ = 0;
+        return false;
+    }
+
+    // 로드가 남은 동안에는 어차피 찍지 않는다. 그 시간이 상한을 다 쓰지 않게 세지 않는다.
+    const bool waits = pendingLoads == 0 && textureSettleFrames_ < MaxFrames;
+    textureSettleFrames_ += waits ? 1u : 0u;
+    return waits;
 }
 
 render::RenderInstanceId

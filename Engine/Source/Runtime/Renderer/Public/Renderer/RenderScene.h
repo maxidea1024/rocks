@@ -507,6 +507,16 @@ public:
         pendingLoads_ = count;
     }
 
+    // 게임 lane이 마지막 packet에서 알린 SceneChangeList::texturesSettling이다. 참이면 처음 찍는
+    // capture를 미룬다.
+    bool TexturesSettling() const noexcept {
+        return texturesSettling_;
+    }
+
+    void SetTexturesSettling(bool settling) noexcept {
+        texturesSettling_ = settling;
+    }
+
     // 지금 머티리얼을 기다리는 section 수다(Wait — 반사 capture는 0일 때만 찍는다, 30.3절 RS7b4).
     uint64 WaitingSections() const noexcept {
         return waiting_;
@@ -868,6 +878,7 @@ private:
     uint64 waiting_ = 0;
     uint64 skySections_ = 0;
     uint32 pendingLoads_ = 0;
+    bool texturesSettling_ = false;
     double viewDistanceScale_ = 1.0;
     bool viewDistanceScaleChanged_ = false;
     bool anyDirtyPending_ = false;

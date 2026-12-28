@@ -415,6 +415,11 @@ struct SceneChangeList {
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
     uint32 pendingLoads = 0;
+    // 로드는 끝났지만 새로 쓰기 시작한 텍스처의 큰 mip이 아직 올라오는 중이다(Docs/Design/
+    // TextureStreaming 5.7.7절). 참이면 렌더러가 한 번도 찍지 않은 반사 capture와 sky 장면
+    // capture를 미룬다. 이미 찍은 것은 상관없다. packet마다 지금 값을 보내고, 기다리는 상한은 게임
+    // lane이 센다.
+    bool texturesSettling = false;
     // 엔진 기본 머티리얼이다(Docs/Design/Renderer 21.4·23.6절 — 머티리얼 없음·Skip section을
     // 그린다). null이면 그대로다. 같은 packet의 머티리얼 추가 뒤에 받으며, 렌더러가 붙잡아 지워지지
     // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.

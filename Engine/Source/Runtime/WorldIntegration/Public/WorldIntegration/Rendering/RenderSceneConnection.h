@@ -170,6 +170,12 @@ public:
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
 
+    // 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수다(TextureStreamer::
+    // SettlingTextures). 스트리밍하지 않으면 0이다.
+    uint32 SettlingTextures() const noexcept {
+        return resources_.SettlingTextures();
+    }
+
     // 공급자가 마지막으로 만든 엔진·머티리얼 셰이더 라이브러리의 순번이다. 어느 쪽이든 다시
     // 만들면 오른다. 렌더 lane은 프레임을 받을 때만 새 라이브러리를 채택하므로, 호스트는 순번이
     // 바뀌면 그릴 것이 없어도 프레임을 하나 보낸다. 셰이더 호스트나 공급자가 없는 실행(쿠킹된
@@ -513,8 +519,14 @@ private:
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
-        // 이번 BuildFrame에 런타임 머티리얼 값 교체를 실었다.
+        // 이번 BuildFrame에 머티리얼 값 교체를 실었다(런타임 머티리얼의 새 값, 아래의 새 번호).
         bool updateInFlight = false;
+        // 쓰는 텍스처의 settledRevision 가운데 가장 큰 것과, 그것이 커진 횟수다. 렌더러에 간
+        // 머티리얼의 모양이 텍스처에 달렸을 때만 센다. 새 횟수를 아직 보내지 못했으면
+        // settledUpdateNeeded가 참이다(받아들여지면 지운다).
+        uint64 settledTextures = 0;
+        uint64 settledCount = 0;
+        bool settledUpdateNeeded = false;
         // 라이트맵 atlas의 새 판을 그릴 수 없다고 알렸다(그릴 수 있게 되면 지운다).
         bool replaceFailureReported = false;
         // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
@@ -744,8 +756,14 @@ private:
     // 렌더러가 마지막으로 받은 추가·교체의 id를 채운다. 오류: arena 할당 실패.
     Result<void> FillSentIds(FrameArena& arena, const SceneMaterialRef& material,
                              render::RenderMaterialDesc& desc) const noexcept;
-    // 렌더러가 가진 런타임 머티리얼 가운데 값이 바뀐 것의 값 교체를 arena에 만든다(updateInFlight를
-    // 세운다). 오류: arena 할당 실패.
+    // 큰 mip이 새로 올라온 텍스처로 모양을 정하는 머티리얼을 표시한다(Docs/Design/TextureStreaming
+    // 5.7.7절). 그림자 캐시와 voxel이 다시 그려진다.
+    void NoteSettledTextures() noexcept;
+    // material이 쓰는 텍스처의 settledRevision 가운데 가장 큰 것이다. 모양이 텍스처에 달리지 않은
+    // 머티리얼은 0이다.
+    uint64 SettledTexturesOf(const MaterialRenderInfo& material) const noexcept;
+    // 렌더러가 가진 머티리얼 가운데 런타임 머티리얼의 바뀐 값과 NoteSettledTextures가 표시한 것의
+    // 값 교체를 arena에 만든다(updateInFlight를 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
     BuildMaterialUpdates(FrameArena& arena) noexcept;
     // --- 실행 중 만든 메시(RenderSceneMeshes.cpp) ---
@@ -849,6 +867,8 @@ private:
     Array<PolyteReportSlot> polyteReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
+    // NoteSettledTextures가 마지막으로 본 RenderSceneResources::SettledTextureRevision이다.
+    uint64 seenSettledTextures_ = 0;
     // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.
     uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.

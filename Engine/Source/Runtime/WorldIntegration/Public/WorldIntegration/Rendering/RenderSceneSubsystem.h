@@ -796,6 +796,9 @@ private:
     Result<render::RenderLightId> AllocateLightId() noexcept;
     void ResolveLights() noexcept;
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 처음 찍는 capture를 미룰 만큼 텍스처의 큰 mip이 덜 올라왔는가다(SceneChangeList::
+    // texturesSettling). 로드가 끝난 뒤 정한 프레임이 지나면 거짓이다. 프레임마다 한 번 부른다.
+    bool WaitsForTextures(uint32 pendingLoads) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 렌더러가 받은 capture의 다시 찍기 요청을 싣는다(Renderer 53.9절).
     Result<void> BuildCaptureRefreshes(FrameArena& arena, render::SceneChangeList& out) noexcept;
@@ -1328,6 +1331,8 @@ private:
     AssetId skyCubemapInFlight_{};
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
     uint32 pendingTextures_ = 0;
+    // 로드가 끝난 뒤 텍스처의 큰 mip을 기다린 프레임 수다(WaitsForTextures).
+    uint32 textureSettleFrames_ = 0;
     // 이번 BuildChanges가 컴포넌트를 읽지 못해 옛 값으로 남은 광원 수다.
     uint32 unreadLights_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.

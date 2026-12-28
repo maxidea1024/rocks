@@ -203,8 +203,9 @@ Result<void> UvSlopeTable::Build(const IrModule& module) noexcept {
             continue;
         }
 
-        const uint32 channel = static_cast<uint32>(result.slot.Data()[CustomizedUvSlot.ByteCount()]) -
-                               static_cast<uint32>('0');
+        const uint32 channel =
+            static_cast<uint32>(result.slot.Data()[CustomizedUvSlot.ByteCount()]) -
+            static_cast<uint32>('0');
         if (channel < MaxUvChannels) {
             customizedUvs_[channel] = result.value;
         }

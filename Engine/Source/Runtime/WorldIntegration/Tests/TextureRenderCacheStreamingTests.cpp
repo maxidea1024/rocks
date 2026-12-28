@@ -133,6 +133,25 @@ TEST(WorldIntegration_TextureCacheStreamsEverythingWhenDisabled) {
     }
 }
 
+// 큰 mip이 처음 다 올라온 때의 번호를 정보에 싣는다(5.7.7절).
+TEST(WorldIntegration_TextureCacheReportsTheFirstArrival) {
+    TextureRenderCacheRig rig;
+    REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
+    rig.streamed.hold = true;
+    REQUIRE(rig.cache->Streamer().SetSettings({}));
+    REQUIRE(rig.cache->Streamer().AddUnmeasuredUser(FixedId(TextureA)));
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.InfoOf(TextureA, Streamed).settledRevision == 0);
+    rig.streamed.hold = false;
+    rig.streamed.Complete();
+    REQUIRE(rig.SettleStreaming());
+    CHECK(IsReadyWith(rig, Streamed, 0));
+    CHECK(rig.InfoOf(TextureA, Streamed).settledRevision == 1);
+    CHECK(rig.InfoOf(TextureA, Full).settledRevision == 1);
+    rig.cache->Streamer().RemoveUnmeasuredUser(FixedId(TextureA));
+    REQUIRE(rig.cache->Release(FixedId(TextureA), Streamed));
+}
+
 // 켜져 있으면 Streamed 사용자는 꼬리만으로 Ready다. Full 사용자가 오면 그 사용자만 기다리고, 떠나면
 // 계획이 정한 만큼으로 줄어든다. 그동안 handle은 바뀌지 않는다.
 TEST(WorldIntegration_TextureCacheFullUserJoinsAndLeaves) {

@@ -942,7 +942,8 @@ bool ScreenHost::IsSceneLoading(World& world) const noexcept {
         return true;
     }
 
-    return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
+    return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_) ||
+           scenes_->SettlingTextures() != 0;
 }
 
 bool ScreenHost::SceneContentStarting(World& world) noexcept {

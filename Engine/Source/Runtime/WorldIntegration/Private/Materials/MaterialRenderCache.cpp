@@ -38,18 +38,12 @@ namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
 
-// 쿠킹한 셰이더 특성으로 Polyte로 그릴 수 있는지 정한다. 읽지 못하면 렌더러가 엔진 기본
-// 머티리얼(불투명)로 바꾸므로 Opaque다.
-material::PolyteMaterialSupport
-PolyteSupportOf(Span<const material::MaterialArtifact> artifacts) noexcept {
-    material::MaterialShaderTraitsFixed traits;
+// 쿠킹한 셰이더 특성을 읽는다. 읽지 못하면 렌더러가 엔진 기본 머티리얼(불투명)로 바꾸므로 거짓이다.
+bool ReadTraits(Span<const material::MaterialArtifact> artifacts,
+                material::MaterialShaderTraitsFixed& out) noexcept {
     usize consumed = 0;
-    if (artifacts.IsEmpty() ||
-        !material::ReadMaterialShaderTraitsFixed(artifacts[0].traits.View(), traits, consumed)) {
-        return material::PolyteMaterialSupport::Opaque;
-    }
-
-    return material::PolyteMaterialSupportOf(traits);
+    return !artifacts.IsEmpty() &&
+           material::ReadMaterialShaderTraitsFixed(artifacts[0].traits.View(), out, consumed);
 }
 
 // 화면에 같은 값이다(NaN은 NaN과 같다).
@@ -358,6 +352,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         info.polyte = storage.polyte;
+        info.hasTexturedShape = storage.hasTexturedShape;
         if (storage.hasPostProcess) {
             info.rootMaterial = storage.rootMaterial;
             info.isInstance = storage.isInstance;
@@ -733,7 +728,11 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             ownerParameters = ownerValue.Value()->staticPermutation.parameters.View();
         }
 
-        storage.polyte = PolyteSupportOf(desc.artifacts);
+        if (material::MaterialShaderTraitsFixed shader; ReadTraits(desc.artifacts, shader)) {
+            storage.polyte = material::PolyteMaterialSupportOf(shader);
+            storage.hasTexturedShape = shader.usesOpacityMask || shader.usesWpo || shader.usesPdo ||
+                                       shader.usesDisplacement;
+        }
 
         // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
         // override를 덧붙인 표를 만들고 칸마다 에셋 id를 얻는다.

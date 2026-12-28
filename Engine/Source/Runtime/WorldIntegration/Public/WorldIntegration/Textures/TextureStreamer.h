@@ -171,8 +171,28 @@ public:
 
     // 더 바뀔 것이 없는지다: 진행 중인 전송과 넣지 않은 변경이 없고, 고정 목표에 모두 닿았고(실패한
     // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았다. 화면
-    // 시험, 썸네일, 반사 캡처가 이것을 기다린다.
+    // 시험과 썸네일이 이것을 기다린다. 카메라나 물체가 움직이면 끝내 참이 되지 않을 수 있으므로
+    // 기다리는 쪽이 상한을 둔다. 움직이는 장면에서는 SettlingTextures를 쓴다.
     bool IsSettled() const noexcept;
+
+    // 새로 쓰기 시작한 뒤 필요한 mip이 아직 다 올라오지 않은 텍스처의 수다(Docs/Design/
+    // TextureStreaming 5.7.7절). 한 번 다 올라온 텍스처는 카메라가 다가와도 다시 세지 않는다.
+    // 그래서 움직이는 장면에서도 0이 된다. 읽지 못한 텍스처는 세지 않고, 메모리가 모자란 동안에는
+    // 0이다. 반사 캡처처럼 그림을 한 번 남기는 쪽이 이것을 기다린다.
+    //
+    //   if (streamer.SettlingTextures() == 0 || ++waited > MaxFrames) { 찍는다. }
+    //
+    // 매 프레임 새 텍스처를 쓰기 시작하는 장면에서는 0이 되지 않을 수 있으므로 상한을 둔다.
+    uint32 SettlingTextures() const noexcept;
+
+    // texture가 위의 뜻으로 마지막에 다 올라온 때의 번호다. 그때 mip이 늘지 않았으면 그대로다. 0은
+    // 아직 없음이거나 모르는 텍스처다. 텍스처로 모양을 그려 두는 쪽(그림자 캐시)이 적어 둔 번호와
+    // 견줘 다시 그린다. handle은 바뀌지 않으므로 이것으로만 안다.
+    uint64 SettledRevisionOf(AssetId texture) const noexcept;
+    // 모든 텍스처의 그 번호 가운데 가장 나중 것이다. 바뀌지 않았으면 텍스처마다 묻지 않아도 된다.
+    uint64 SettledRevision() const noexcept {
+        return settledRevision_;
+    }
 
     // 모든 전송을 취소하고 끝날 때까지 기다린 뒤 등록과 기록을 지운다. handle은 놓지 않는다. 렌더
     // lane이 멈추기 전에 부른다. 두 번째 호출은 무동작이다.
@@ -225,6 +245,20 @@ private:
         bool descChanged = false;
     };
 
+    // 새로 쓰기 시작한 에셋이 다 올라올 때까지 지켜보는 값이다.
+    struct AssetWatch {
+        // 쓰기 시작한 때의 changeSerial_이다. 이보다 앞선 계산은 그 크기를 모른다.
+        uint64 serial = 0;
+        // 지켜보는 동안 또 새로 쓰기 시작한 마지막 때다. 0이면 없다.
+        uint64 nextSerial = 0;
+        // 그때 있던 mip 수다.
+        uint32 startMips = 0;
+        // 상주해야 하는 mip 수다. UseRow::wantedMips와 같다.
+        uint32 wantedMips = 0;
+        // watchedAssets_에 들어 있다.
+        bool active = false;
+    };
+
     // 등록이나 기록이 가리키는 에셋 하나다. 둘 다 없으면 지운다.
     struct AssetRow {
         AssetId id;
@@ -235,6 +269,9 @@ private:
         uint32 unmeasured = 0;
         uint32 ignored = 0;
         uint32 firstUse = NoIndex;
+        AssetWatch watch;
+        // 마지막으로 다 올라왔을 때의 번호다(SettledRevisionOf).
+        uint64 settledRevision = 0;
     };
 
     struct UseRow {
@@ -289,11 +326,23 @@ private:
     void MarkUsesOfAsset(uint32 asset) noexcept;
     uint32 IndexOf(StreamedTextureId texture) const noexcept;
 
-    // ---- 기다림(IsUserSettled) ----
+    // ---- 다 올라왔는지 ----
+    // row가 필요한 만큼 올라왔거나 더 올릴 수 없는가다. serial은 그 쓰임이 생긴 때의
+    // changeSerial_이고, wantedMips는 필요한 mip 수의 기억이다(처음에는 0, 줄기만 한다). 계산이
+    // 도는 동안에는 계획을 읽지 못하므로 거짓일 수 있다.
+    bool HasReached(const TextureRow& row, uint64 serial, uint32& wantedMips) const noexcept;
     bool IsUseSettled(UseRow& use, const UserRow& user) const noexcept;
     bool SettleUses(const UserRow& user) noexcept;
     // 계산을 거둔 뒤에 부른다. 기다리는 사용자를 새 결정과 견준다.
     void SettleWatchedUsers() noexcept;
+    static bool HasUses(const AssetRow& asset) noexcept;
+    // 에셋을 새로 쓰기 시작했다. 다 올라올 때까지 지켜본다. restart면 등록이 바뀐 것이므로
+    // 지켜보던 것을 버리고 처음부터 본다.
+    void WatchAsset(uint32 asset, bool restart) noexcept;
+    // 지켜보는 에셋 하나를 새 결정과 견준다. 참이면 그만 지켜본다.
+    bool StepWatch(AssetRow& asset) noexcept;
+    // SettleWatchedUsers와 같은 때에 부른다.
+    void SettleWatchedAssets() noexcept;
 
     // ---- 목표 ----
     static uint32 RequiredMips(const TextureRow& row) noexcept;
@@ -365,6 +414,8 @@ private:
     Array<StreamedTextureId> waitingFixed_;
     // IsUserSettled가 거짓이었던 사용자다.
     Array<TextureUserId> watchedUsers_;
+    // 새로 쓰기 시작한 뒤 아직 다 올라오지 않은 에셋이다.
+    Array<SlotHandle> watchedAssets_;
     // 계획의 자리 번호를 등록의 자리 번호로 바꾼다.
     Array<uint32> texturesByPlan_;
     // 전송의 자리 번호로 찾는다.
@@ -406,6 +457,10 @@ private:
     // 전송의 메모리가 모자란 적이 있는 뒤로 남은 Tick 수다. 이 동안은 언제 올라올지 모르므로
     // 기다리지 않는다(IsUserSettled). 전송이 끝나면 0이 된다.
     uint32 shortTicks_ = 0;
+    // watchedAssets_ 가운데 살아 있는 것의 수다.
+    uint32 settlingAssets_ = 0;
+    // 마지막으로 준 AssetRow::settledRevision이다.
+    uint64 settledRevision_ = 0;
     uint32 enabledChanges_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;

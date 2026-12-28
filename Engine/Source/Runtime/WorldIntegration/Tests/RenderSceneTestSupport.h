@@ -69,6 +69,9 @@ inline Span<const MaterialTextureScale> PlainScales(usize count) noexcept {
 struct FakeResources final : public RenderSceneResources {
     // 장면이 적은 텍스처 사용 기록이다. null이면 스트리밍하지 않는 자원이다.
     TextureUseRecorder* textureUses = nullptr;
+    // 큰 mip이 올라오는 중인 텍스처의 수와, 다 올라온 마지막 때의 번호다.
+    uint32 settlingTextures = 0;
+    uint64 settledTextureRevision = 0;
     // 항목 하나의 profile 칸 상한이다.
     static constexpr usize MaxProfileSlots = 4;
     // 머티리얼 항목 하나의 SVT 칸 상한이다.
@@ -146,6 +149,9 @@ struct FakeResources final : public RenderSceneResources {
         Span<const AssetId> textures;
         // 텍스처 칸을 읽는 배율이다. 비어 있으면 모든 칸을 메시 UV 0 그대로 읽는다.
         Span<const MaterialTextureScale> textureScales;
+        // 텍스처의 큰 mip이 다 올라온 때의 번호와, 머티리얼의 모양이 텍스처에 달렸는지다.
+        uint64 settledRevision = 0;
+        bool hasTexturedShape = false;
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
@@ -268,6 +274,19 @@ struct FakeResources final : public RenderSceneResources {
         return textureUses;
     }
 
+    uint32 SettlingTextures() const noexcept override {
+        return settlingTextures;
+    }
+
+    uint64 SettledTextureRevision() const noexcept override {
+        return settledTextureRevision;
+    }
+
+    // texture의 큰 mip이 다 올라온 것으로 한다.
+    void SettleTexture(AssetId texture) noexcept {
+        Ensure(texture).settledRevision = ++settledTextureRevision;
+    }
+
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override {
         const Entry* entry = Find(material);
         if (entry == nullptr ||
@@ -318,6 +337,7 @@ struct FakeResources final : public RenderSceneResources {
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         out.polyte = entry->polyte;
+        out.hasTexturedShape = entry->hasTexturedShape;
         return true;
     }
 
@@ -355,6 +375,7 @@ struct FakeResources final : public RenderSceneResources {
         out.dimension = entry->dimension;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;
+        out.settledRevision = entry->settledRevision;
         out.width = entry->textureWidth;
         out.height = entry->textureHeight;
         out.swizzle = entry->textureSwizzle;

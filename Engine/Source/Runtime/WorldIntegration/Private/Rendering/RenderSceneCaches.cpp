@@ -71,6 +71,14 @@ TextureUseRecorder* RenderSceneCaches::TextureUses() noexcept {
     return &textures_.Streamer();
 }
 
+uint32 RenderSceneCaches::SettlingTextures() const noexcept {
+    return textures_.Streamer().SettlingTextures();
+}
+
+uint64 RenderSceneCaches::SettledTextureRevision() const noexcept {
+    return textures_.Streamer().SettledRevision();
+}
+
 Result<void> RenderSceneCaches::AcquireSparseVolumeTexture(AssetId svt) noexcept {
     return sparseVolumeTextures_.Acquire(svt);
 }

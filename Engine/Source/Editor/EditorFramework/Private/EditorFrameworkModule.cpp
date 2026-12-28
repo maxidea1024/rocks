@@ -1041,7 +1041,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->lightBake->IsBuilding() ||
                background->unbuiltLighting->HasPendingWork() ||
                background->lightingViews->HasPendingWork() ||
-               background->sceneConnection->HasPendingWork() ||
+               background->sceneConnection->NeedsFrames() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
                background->extensions->FrameExtensionsNeedFrames();

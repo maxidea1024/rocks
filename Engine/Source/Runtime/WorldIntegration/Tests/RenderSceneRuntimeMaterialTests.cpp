@@ -255,6 +255,45 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialSendsValuesWhileReplaceWaits) {
     CHECK(scene.rig.resources.Find(ParentAsset)->users == 0);
 }
 
+// 새 판이 SVT를 기다리는 동안 텍스처가 다 올라온 것은 급하지 않다. 교체가 그 번호를 싣는다. 그동안
+// 값을 바꾸면 그 갱신이 싣는다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialSettlesWhileReplaceWaits) {
+    WaitingScene scene;
+    FakeResources::Entry& parent = scene.rig.resources.Ensure(ParentAsset);
+    parent.textures = Span<const AssetId>(&FirstTexture, 1);
+    parent.hasTexturedShape = true;
+    // Weights에는 렌더 타깃이 들어가므로 Detail이 쓰는 칸이 부모의 텍스처를 본다.
+    scene.rig.resources.Ensure(FirstTexture);
+    REQUIRE(scene.Begin());
+    scene.RefreshParent(&scene.editedDesc, SecondVolume);
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.SettleTexture(FirstTexture);
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(scene.Commit(true));
+    REQUIRE(scene.SetWetness(1.0f));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].textureContentRevision == 1);
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.Ensure(SecondVolume).svtState = SparseVolumeTextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialReplaces.Size() == 1);
+    CHECK(changes->materialUpdates.IsEmpty());
+    CHECK(changes->materialReplaces[0].desc.textureContentRevision == 1);
+    REQUIRE(scene.Commit(true));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(scene.Commit(true));
+}
+
 // 새 판을 실은 packet이 거절된 뒤 부모가 또 새 판을 기다려도, 렌더러가 받은 첫 판의 배치로 보낸다.
 TEST(WorldIntegration_RenderSceneRuntimeMaterialKeepsSentLayoutAfterRejectedReplace) {
     WaitingScene scene;

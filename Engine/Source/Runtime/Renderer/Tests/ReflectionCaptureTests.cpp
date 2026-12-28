@@ -863,6 +863,82 @@ TEST(Renderer_ReflectionCaptureContinuous) {
     CHECK(plan.captures.IsEmpty());
 }
 
+// 텍스처의 큰 mip을 기다리기(Docs/Design/TextureStreaming 5.7.7절): 한 번도 찍지 않은 장면
+// capture만 미룬다. 기다리는 동안 첫 적재는 끝난 것이 아니므로, 끝난 프레임에 예산과 상관없이 모두
+// 찍는다.
+TEST(Renderer_ReflectionCaptureWaitsForTextures) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    RenderReflectionCaptureDesc specified = Sphere(100.0);
+    specified.source = render::RenderReflectionCaptureSource::SpecifiedCubemap;
+    specified.cubemap = render::RenderTextureRef{SlotHandle{7, 1}};
+    specified.cubemapMips = 3;
+    const RenderReflectionCaptureAdd adds[] = {
+        {Capture(0), SphereAt(0.0)}, {Capture(1), specified}, {Capture(2), SphereAt(2000.0)}};
+    SceneChangeList first;
+    first.reflectionCaptureAdds = adds;
+    Apply(table, first);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    inputs.texturesSettling = true;
+    // 적재 중에는 텍스처를 기다린다고 하지 않는다.
+    inputs.allowCapture = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.waitingForTextures == 0 && !plan.textureWaitStarted);
+    inputs.allowCapture = true;
+    // 지정 cube는 텍스처와 상관없이 찍는다.
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.Size() == 1);
+    CHECK(plan.captures[0].row == 1 && plan.shadingRows.Size() == 1);
+    CHECK(plan.waitingForTextures == 2 && plan.textureWaitStarted);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.waitingForTextures == 2 && !plan.textureWaitStarted);
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 2 && plan.shadingRows.Size() == 3);
+    CHECK(plan.waitingForTextures == 0);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty());
+
+    // 이미 찍은 것의 다시 찍기와 바뀐 sky는 기다리지 않는다.
+    inputs.texturesSettling = true;
+    const render::RenderReflectionCaptureRefresh requests[] = {{Capture(2)}};
+    RefreshCaptures(table, requests);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 2);
+    inputs.capturesPerFrame = 0;
+    inputs.skyLightPresent = true;
+    inputs.skyDistanceThreshold = 1000.0;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.recaptureAll && plan.captures.Size() == 3 && plan.waitingForTextures == 0);
+}
+
+// 새 capture가 텍스처를 기다리는 동안에도 계속 찍기는 이미 찍은 것끼리 돈다.
+TEST(Renderer_ReflectionCaptureContinuesWhileTexturesSettle) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    FillCapturedTable(table, plan, true);
+    RenderReflectionCaptureAdd late{Capture(3), SphereAt(3000.0)};
+    late.desc.runtimeCapture = true;
+    SceneChangeList changes;
+    changes.reflectionCaptureAdds = Span<const RenderReflectionCaptureAdd>(&late, 1);
+    Apply(table, changes);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    inputs.continuous = true;
+    inputs.texturesSettling = true;
+    for (uint32 frame = 0; frame < 6; ++frame) {
+        REQUIRE(table.PlanCaptures(inputs, plan));
+        REQUIRE(plan.captures.Size() == 1);
+        CHECK(plan.captures[0].row == frame % 3 && plan.waitingForTextures == 1);
+        CHECK(plan.textureWaitStarted == (frame == 0));
+    }
+
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 3);
+}
+
 // 실행 중 capture 값(53.9절): 켠 capture의 face view만 먼 거리와 sky light 배율을 받는다.
 TEST(Renderer_ReflectionCaptureRuntimeViews) {
     SystemAllocator allocator;
@@ -1073,6 +1149,20 @@ TEST(Renderer_SkyLightSceneCaptureViews) {
     CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
     CHECK(SkyCaptureViews(renderer) == 0);
     REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().captureViews);
+
+    // 텍스처의 큰 mip이 올라오는 중이어도 이미 찍은 sky는 바뀌면 바로 찍는다. 처음 찍는 것만
+    // 기다린다(TextureStreaming 5.7.7절).
+    render::SceneChangeList sharpening = withSky(brighter);
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::SkippedMeshes);
+    sharpening = render::SceneChangeList{};
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
+    REQUIRE(apply(withSky(moved)));
     CHECK(renderer.SkyLight().captureViews);
 
     // 실시간·지정 cube는 view로 찍지 않고, 다시 장면 capture가 되면 찍는다.
