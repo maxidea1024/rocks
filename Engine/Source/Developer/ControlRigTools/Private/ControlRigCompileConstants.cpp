@@ -289,6 +289,11 @@ Result<void> ControlRigCompilation::WarnUnknownElements(uint32 node, Name pin,
         return Result<void>::Success();
     }
 
+    // 함수만 있는 rig에는 계층이 없다.
+    if (IsChecking() && input_.hierarchy->ElementCount() == 0) {
+        return Result<void>::Success();
+    }
+
     for (usize index = 0; index < value.names.Size(); ++index) {
         const RigElementKey key{static_cast<RigElementKind>(value.numbers[index]),
                                 value.names[index]};

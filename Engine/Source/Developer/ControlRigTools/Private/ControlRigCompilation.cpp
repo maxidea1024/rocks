@@ -1,4 +1,5 @@
 #include "ControlRigCompilation.h"
+#include "ControlRigCompileUnused.h"
 
 #include <ContentHashing/ContentHasher.h>
 #include <ControlRig/ControlRig.h>
@@ -18,14 +19,14 @@
 // 문서의 확인, 그래프의 색인, 결과의 확인이다.
 namespace rocks {
 
-ControlRigCompilation::ControlRigCompilation(const ControlRigCompileInput& input,
+ControlRigCompilation::ControlRigCompilation(ControlRigCompileLibrary& library, Reported& reported,
                                              Allocator& allocator,
                                              nodegraph::GraphDiagnosticList& diagnostics) noexcept
-    : input_(input), allocator_(allocator), diagnostics_(diagnostics),
-      names_(input.registry.Names()), library_(input, allocator), scopes_(allocator),
-      nodes_(allocator), reached_(allocator), connections_(allocator), uses_(allocator),
-      ends_(allocator), events_(allocator), calls_(allocator), namedEvents_(allocator),
-      variableIndices_(allocator), storages_(allocator), reported_(allocator),
+    : input_(library.Input()), allocator_(allocator), diagnostics_(diagnostics),
+      names_(library.Input().registry.Names()), library_(library), reported_(reported),
+      scopes_(allocator), nodes_(allocator), reached_(allocator), connections_(allocator),
+      uses_(allocator), ends_(allocator), events_(allocator), calls_(allocator),
+      namedEvents_(allocator), variableIndices_(allocator), storages_(allocator),
       instructions_(allocator), instructionNodes_(allocator), operands_(allocator),
       constants_(allocator), constantIndices_(allocator), nextConstants_(allocator),
       pendingNumbers_(allocator), numbers_(allocator), constantNames_(allocator),
@@ -35,12 +36,25 @@ ControlRigCompilation::ControlRigCompilation(const ControlRigCompileInput& input
       insertionKeys_(allocator), blocks_(allocator), places_(allocator), pending_(allocator) {
 }
 
+Result<void> ControlRigCompilation::RunSteps(Span<const Step> steps) noexcept {
+    for (const Step step : steps) {
+        if (auto done = (this->*step)(); !done) {
+            return done;
+        }
+
+        if (hasErrors_) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ControlRigCompilation::Run(Array<uint8>& out) noexcept {
     if (!input_.catalog.IsCurrent()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    using Step = Result<void> (ControlRigCompilation::*)() noexcept;
     constexpr Step Steps[] = {
         &ControlRigCompilation::CheckDocument,    &ControlRigCompilation::CheckVariables,
         &ControlRigCompilation::OpenDocument,     &ControlRigCompilation::FindEvents,
@@ -50,14 +64,8 @@ Result<void> ControlRigCompilation::Run(Array<uint8>& out) noexcept {
         &ControlRigCompilation::CheckEventCalls,  &ControlRigCompilation::WarnUnexecuted,
         &ControlRigCompilation::MarkLive,         &ControlRigCompilation::EmitEvents,
     };
-    for (const Step step : Steps) {
-        if (auto done = (this->*step)(); !done) {
-            return done;
-        }
-
-        if (hasErrors_) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (auto done = RunSteps(Steps); !done) {
+        return done;
     }
 
     if (auto written = Write(out); !written) {
@@ -352,13 +360,15 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
     const bool isError = severity == nodegraph::GraphDiagnosticSeverity::Error;
     hasErrors_ = hasErrors_ || isError;
     if (node == None) {
-        return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset,
-                                input_.document.mainGraph, Guid{}, pin, message);
+        // 검사하는 중이면 앞의 컴파일이 이미 적었다.
+        return IsChecking()
+                   ? Result<void>::Success()
+                   : AddDiagnostic(code, severity, input_.document.mainGraph, Guid{}, pin, message);
     }
 
     // 편집기가 열고 있는 문서의 노드라야 찾아갈 수 있다.
     uint32 place = node;
-    while (!IsOwnNode(place)) {
+    while (!IsProbe(place) && !IsOwnNode(place)) {
         place = scopes_[nodes_[place].scope].call;
     }
 
@@ -368,8 +378,10 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
     }
 
     // 값 노드는 블록마다 다시 만들고 함수는 부르는 자리마다 펼치므로 같은 잘못을 여러 번 만난다.
-    uint64 key = HashCombine(Hash<Name>{}(pin), reinterpret_cast<usize>(nodes_[node].graph));
-    key = HashCombine(key, reinterpret_cast<usize>(nodes_[place].graph));
+    const nodegraph::GraphNode* const at = IsProbe(node) ? checked_.input : nodes_[node].graph;
+    uint64 key = HashCombine(Hash<Name>{}(pin), reinterpret_cast<usize>(at));
+    key = HashCombine(key, place == node ? reinterpret_cast<usize>(at)
+                                         : reinterpret_cast<usize>(nodes_[place].graph));
     key = HashCombine(key, static_cast<uint64>(code));
     auto added = reported_.FindOrAdd(key, uint32(node));
     if (!added) {
@@ -380,10 +392,14 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
         return Result<void>::Success();
     }
 
+    if (IsProbe(node)) {
+        // 부르는 노드의 핀은 Function Input의 것이다.
+        return AddDiagnostic(code, severity, checked_.graph->id, checked_.input->id, pin, message);
+    }
+
     if (place == node) {
         const ControlRigSourceNode source = SourceOf(node, &pin);
-        return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
-                                source.node, pin, message);
+        return AddDiagnostic(code, severity, source.graph, source.node, pin, message);
     }
 
     auto properties =
@@ -402,8 +418,15 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
     }
 
     const ControlRigSourceNode source = SourceOf(place);
-    return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
-                            source.node, Name(), text.View());
+    return AddDiagnostic(code, severity, source.graph, source.node, Name(), text.View());
+}
+
+Result<void> ControlRigCompilation::AddDiagnostic(Code code,
+                                                  nodegraph::GraphDiagnosticSeverity severity,
+                                                  Guid graph, Guid node, Name pin,
+                                                  StringView message) noexcept {
+    return diagnostics_.Add(IsChecking() ? nodegraph::GraphDiagnosticSeverity::Warning : severity,
+                            static_cast<uint32>(code), input_.asset, graph, node, pin, message);
 }
 
 Result<void> ControlRigCompilation::Stop(Code code, uint32 node, StringView message) noexcept {
@@ -422,10 +445,16 @@ Result<void> CompileControlRigGraph(const ControlRigCompileInput& input, Allocat
         sourceMap->Clear();
     }
 
-    ControlRigCompilation compilation(input, allocator, diagnostics);
+    ControlRigCompileLibrary library(input, allocator);
+    ControlRigCompilation::Reported reported(allocator);
+    ControlRigCompilation compilation(library, reported, allocator, diagnostics);
     auto compiled = compilation.Run(out);
     if (compiled && sourceMap != nullptr) {
         compiled = compilation.FillSourceMap(out.View(), *sourceMap);
+    }
+
+    if (compiled) {
+        compiled = CheckUnusedControlRigFunctions(library, reported, allocator, diagnostics);
     }
 
     if (!compiled) {

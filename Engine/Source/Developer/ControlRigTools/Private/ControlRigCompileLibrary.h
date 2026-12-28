@@ -30,6 +30,16 @@ public:
     // 컴파일하는 rig의 문서다. 불변식은 부르는 쪽이 본다. 오류: 이름과 할당의 오류.
     Result<const ControlRigCompileDocument*> OpenMain() noexcept;
 
+    // OpenMain이 준비한 문서다.
+    const ControlRigCompileDocument& Main() const noexcept {
+        return *documents_[0];
+    }
+
+    // OpenGraph로 준비한 그래프인지다.
+    bool IsOpen(const ControlRigCompileDocument& document, Guid graph) const noexcept {
+        return FindGraph(document, graph) != nullptr;
+    }
+
     // Find가 준 문서를 준비한다. 문서가 rig가 아니거나 불변식을 어겼으면 nullptr이다. 오류: 이름과
     // 할당의 오류.
     Result<const ControlRigCompileDocument*> Open(Guid rig,
@@ -46,6 +56,8 @@ public:
     }
 
 private:
+    const ControlRigCompileGraph* FindGraph(const ControlRigCompileDocument& document,
+                                            Guid graph) const noexcept;
     Result<const ControlRigCompileDocument*> Add(const nodegraph::GraphDocument& document,
                                                  Guid asset) noexcept;
 

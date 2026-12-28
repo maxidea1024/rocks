@@ -361,8 +361,8 @@ Result<uint32> ControlRigCompilation::FindStorage(uint32 node, uint32& reportAt)
     for (uint32 scope = nodes_[node].scope; scope != 0;) {
         const uint32 call = scopes_[scope].call;
         scope = nodes_[call].scope;
-        if (GraphOf(call).Document().Asset() ==
-            scopes_[nodes_[call].callee].graph->Document().Asset()) {
+        if (IsProbe(call) || GraphOf(call).Document().Asset() ==
+                                 scopes_[nodes_[call].callee].graph->Document().Asset()) {
             continue;
         }
 
@@ -499,6 +499,12 @@ Result<void> ControlRigCompilation::AddEventCall(uint32 node) noexcept {
     }
 
     const uint32* const callee = namedEvents_.Find(*name.Value());
+    if (callee == nullptr && IsChecking()) {
+        // 부르는 rig에만 있을 수 있다.
+        nodes_[node].reference = 0;
+        return Result<void>::Success();
+    }
+
     if (callee == nullptr) {
         auto text = names_.Acquire(*name.Value());
         return text ? ReportFormat(Code::UnknownEvent, node, Name(), "The rig has no event '{}'",

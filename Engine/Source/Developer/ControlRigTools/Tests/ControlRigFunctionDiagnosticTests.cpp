@@ -92,18 +92,19 @@ TEST(ControlRigFunction_ReportsAMissingOrBrokenFunction) {
     }
 }
 
-// 닿지 않는 호출은 틀려도 컴파일을 막지 않는다. 부르지 않는 함수도 그렇다.
+// 닿지 않는 호출은 틀려도 컴파일을 막지 않는다. 부르지 않는 함수의 잘못은 경고다.
 TEST(ControlRigFunction_UnreachedMistakesDoNotStopTheRig) {
     ToolsEnv env;
     REQUIRE(env.ready);
     CompileScene scene(env);
     FunctionGraph broken(scene, 1);
-    broken.Join(broken.Add("Test.Missing"));
+    const Guid missing = broken.Join(broken.Add("Test.Missing"));
     broken.Store();
     const Guid loose = scene.AddCall(7);
     scene.Log(2.0);
-    REQUIRE(scene.Start(1));
+    REQUIRE(scene.Start(2));
     CHECK(scene.Has(Code::NodeNotExecuted, loose));
+    CHECK(scene.Has(Code::UnknownNodeType, missing));
     CHECK(scene.Logs(2.0));
 }
 

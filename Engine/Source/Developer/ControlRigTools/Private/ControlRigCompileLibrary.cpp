@@ -69,14 +69,24 @@ ControlRigCompileLibrary::Open(Guid rig, const ControlRigCompileDocument& from) 
     return Add(*found, asset);
 }
 
+const ControlRigCompileGraph*
+ControlRigCompileLibrary::FindGraph(const ControlRigCompileDocument& document,
+                                    Guid graph) const noexcept {
+    for (const UniquePtr<ControlRigCompileGraph>& opened : graphs_) {
+        if (&opened->Document() == &document && opened->Id() == graph) {
+            return opened.Get();
+        }
+    }
+
+    return nullptr;
+}
+
 Result<const ControlRigCompileGraph*>
 ControlRigCompileLibrary::OpenGraph(const ControlRigCompileDocument& document, Guid graph,
                                     nodegraph::FlattenProblem& problem) noexcept {
     using Opened = Result<const ControlRigCompileGraph*>;
-    for (const UniquePtr<ControlRigCompileGraph>& opened : graphs_) {
-        if (&opened->Document() == &document && opened->Id() == graph) {
-            return Opened::Success(opened.Get());
-        }
+    if (const ControlRigCompileGraph* const opened = FindGraph(document, graph)) {
+        return Opened::Success(opened);
     }
 
     auto made = UniquePtr<ControlRigCompileGraph>::TryMake(allocator_, document, graph, allocator_);

@@ -175,6 +175,13 @@ Result<void> ControlRigCompilation::Gather() noexcept {
         }
     }
 
+    // 검사하는 값 함수는 읽는 노드가 없다.
+    if (probe_ != None) {
+        if (auto reached = Reach(probe_); !reached) {
+            return reached;
+        }
+    }
+
     for (usize index = 0; index < reached_.Size(); ++index) {
         const uint32 node = reached_[index];
         if (auto opened = Open(node); !opened) {

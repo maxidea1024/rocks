@@ -26,6 +26,21 @@ constexpr usize MaxFunctionNodes = 65536;
 // --- 찾기 ---
 
 Result<void> ControlRigCompilation::OpenCall(uint32 node) noexcept {
+    if (IsProbe(node)) {
+        // 출력을 모두 읽는 것으로 하고 본다. 출력은 핀의 끝에 있다.
+        for (uint32 pin = 0; pin < PinsOf(node).Size(); ++pin) {
+            const RigNodePin& each = PinsOf(node)[pin].pin;
+            uses_[nodes_[node].firstUse + pin].isRead =
+                each.kind != RigPinKind::Execution && each.direction == RigPinDirection::Output;
+        }
+
+        nodegraph::FlattenProblem problem;
+        const ControlRigCompileDocument& document = library_.Main();
+        auto graph = library_.OpenGraph(document, checked_.graph->id, problem);
+        return graph ? OpenFunction(node, document, *graph.Value(), checked_)
+                     : Result<void>::Failure(graph.Error());
+    }
+
     auto properties = OpenRigNodeProperties(
         nodes_[node].type->Properties()(), nodes_[node].graph->properties.bytes.View(), allocator_);
     auto rig = properties ? properties.Value().ReadGuid("rig", Guid{})
@@ -106,7 +121,7 @@ Result<void> ControlRigCompilation::OpenFunction(uint32 node,
         return Result<void>::Failure(isPublic.Error());
     }
 
-    if (isPublic && !isPublic.Value() && &document != &GraphOf(node).Document()) {
+    if (isPublic && !isPublic.Value() && !IsProbe(node) && &document != &GraphOf(node).Document()) {
         return Report(Code::FunctionNotPublic, node, Name(),
                       "The function is not public. Only its own rig can use it");
     }
@@ -509,6 +524,11 @@ Result<void> ControlRigCompilation::EmitCallFunction(uint32 node) noexcept {
     loopBase_ = outerBase;
     const uint32 outputBlock = scopes_[callee].outputBlock;
     if (!isRead || outputBlock == block_) {
+        return Result<void>::Success();
+    }
+
+    if (outputBlock == None && IsProbe(node)) {
+        // 읽는 노드가 없다. 돌지 않는 것은 WarnUnexecuted가 알렸다.
         return Result<void>::Success();
     }
 

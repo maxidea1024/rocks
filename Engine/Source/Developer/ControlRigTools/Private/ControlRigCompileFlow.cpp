@@ -108,6 +108,12 @@ Result<void> ControlRigCompilation::EmitEvent(uint32 event) noexcept {
         return emitted;
     }
 
+    if (probe_ != None && IsValueNode(probe_)) {
+        if (auto ensured = EnsureValue(probe_); !ensured) {
+            return ensured;
+        }
+    }
+
     CloseBlock();
     current_ = events_[event].node;
     if (auto emitted = Emit(RigOpcode::End); !emitted) {

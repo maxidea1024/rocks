@@ -32,10 +32,20 @@ namespace rocks {
 // 진단을 적고 InvalidArgument로 끝낸다. 그 밖의 오류는 할당처럼 문서와 상관없는 것이다.
 class ControlRigCompilation {
 public:
-    ControlRigCompilation(const ControlRigCompileInput& input, Allocator& allocator,
+    // 적은 진단이다. 열쇠는 Report가 만든다. 같은 library를 쓰는 컴파일들이 함께 쓰면 같은 것을 두
+    // 번 적지 않는다.
+    using Reported = HashMap<uint64, uint32>;
+
+    ControlRigCompilation(ControlRigCompileLibrary& library, Reported& reported,
+                          Allocator& allocator,
                           nodegraph::GraphDiagnosticList& diagnostics) noexcept;
 
     Result<void> Run(Array<uint8>& out) noexcept;
+
+    // 어느 이벤트에서도 부르지 않는 함수 하나를 이벤트에서 부른 것처럼 컴파일해 본다(16.7절).
+    // library는 Run이 성공한 것이다. 함수의 잘못은 모두 경고로 적고 성공한다. 오류: 할당처럼 문서와
+    // 상관없는 것.
+    Result<void> CheckFunction(Guid function) noexcept;
 
     // Run이 성공한 뒤에 부른다.
     Result<void> FillSourceMap(Span<const uint8> program, ControlRigSourceMap& out) const noexcept;
@@ -167,6 +177,11 @@ private:
         uint32 node = 0;
         uint32 next = 0;
     };
+
+    using Step = Result<void> (ControlRigCompilation::*)() noexcept;
+
+    // 차례로 부른다. 문서에 오류가 있으면 그 단계까지 하고 InvalidArgument다.
+    Result<void> RunSteps(Span<const Step> steps) noexcept;
 
     // --- 문서(ControlRigCompilation.cpp) ---
     Result<void> CheckDocument() noexcept;
@@ -382,6 +397,13 @@ private:
     }
     // 문서의 자리다. pin은 그 노드의 핀으로 바꾼다.
     ControlRigSourceNode SourceOf(uint32 node, Name* pin = nullptr) const noexcept;
+    // CheckFunction이 함수를 부르려고 만든 노드인지다. 문서에는 없다.
+    bool IsProbe(uint32 node) const noexcept {
+        return node != None && node == probe_;
+    }
+    bool IsChecking() const noexcept {
+        return checked_.graph != nullptr;
+    }
 
     // --- 진단 ---
     // 같은 노드의 같은 핀에 같은 코드는 한 번만 적는다. node가 None이면 문서의 진단이다. 다른 rig의
@@ -401,6 +423,9 @@ private:
         return Report(code, node, pin, message.View());
     }
 
+    // 검사하는 중이면 언제나 경고다.
+    Result<void> AddDiagnostic(Code code, nodegraph::GraphDiagnosticSeverity severity, Guid graph,
+                               Guid node, Name pin, StringView message) noexcept;
     // 진단을 적고 컴파일을 끝낸다.
     Result<void> Stop(Code code, uint32 node, StringView message) noexcept;
 
@@ -410,7 +435,11 @@ private:
     NamePool& names_;
     bool hasErrors_ = false;
 
-    ControlRigCompileLibrary library_;
+    ControlRigCompileLibrary& library_;
+    Reported& reported_;
+    // CheckFunction이 보는 함수와 그것을 부르는 노드다.
+    ControlRigFunctionNodes checked_;
+    uint32 probe_ = None;
     Array<Scope> scopes_;
     const Optional<ControlRigPendingEdge> nothingPending_{};
 
@@ -426,7 +455,6 @@ private:
     HashMap<Name, uint32> namedEvents_;
     HashMap<Name, uint32> variableIndices_;
     Array<Storage> storages_;
-    HashMap<uint64, uint32> reported_;
 
     // --- 프로그램의 표 ---
     Array<RigInstruction> instructions_;
