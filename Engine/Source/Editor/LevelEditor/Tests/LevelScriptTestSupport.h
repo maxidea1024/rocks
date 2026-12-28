@@ -20,7 +20,6 @@
 #include <Gameplay/LocalPlayer.h>
 #include <Object/ObjectRegistry.h>
 #include <Projects/EngineDirectory.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/ModalWindowService.h>
@@ -214,10 +213,8 @@ struct FakeTryoutState final : editor::ShellTryoutState {
     bool inProgress = false;
 };
 
-inline bool RegisterLevelScriptSceneTypes(ModuleRegistration& modules) noexcept {
-    return RegisterGameplayTypes(modules).IsOk() &&
-           generated::ReflectionTestFixtures::RegisterModuleTypes(modules).IsOk();
-}
+// 장면의 레벨이 쓰는 게임플레이 타입과 시험용 타입을 등록한다. 하나라도 실패하면 거짓이다.
+bool RegisterLevelScriptSceneTypes(ModuleRegistration& modules) noexcept;
 
 // 셰이퍼와 대화상자를 받는 창이다.
 struct LevelScriptWindow {

@@ -1,6 +1,7 @@
 #include "../Private/LevelScript/LevelScriptReferences.h"
 #include "LevelScriptStageTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>

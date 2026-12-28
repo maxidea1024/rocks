@@ -2,6 +2,7 @@
 #include "../Private/Selection/LevelDeletion.h"
 #include "LevelScriptStageTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/WorldEditing/EntityReferenceRead.h>
 #include <Object/PropertyPath.h>

@@ -4,6 +4,7 @@
 #include "../Private/LevelScript/LevelScriptWait.h"
 #include "LevelScriptStageTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
