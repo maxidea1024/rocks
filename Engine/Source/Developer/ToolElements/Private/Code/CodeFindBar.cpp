@@ -1,7 +1,6 @@
 #include "CodeFindBar.h"
 
-#include "../Editing/EditPaint.h"
-
+#include <ToolElements/Editing/EditPaint.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>

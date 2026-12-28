@@ -28,7 +28,7 @@ struct NameRig {
             event.name = Intern(names, text);
             event.time = static_cast<float>(clip.events.Size());
             event.type = Intern(names, "Step");
-            if (!clip.events.TryPushBack(event)) {
+            if (!clip.events.TryPushBack(Move(event))) {
                 return false;
             }
         }
@@ -162,9 +162,7 @@ TEST(AnimationNameEditing_ReplacesCompositionNames) {
     NameRig rig;
     AnimationComposition composition(rig.allocator);
     REQUIRE(rig.Fill());
-    for (const ClipEvent& event : rig.clip.events) {
-        REQUIRE(composition.events.TryPushBack(event));
-    }
+    REQUIRE(CopyClipEvents(rig.clip.events.View(), composition.events));
 
     for (ClipCurve& curve : rig.clip.source.curves) {
         REQUIRE(composition.curves.TryPushBack(Move(curve)));
@@ -213,7 +211,7 @@ TEST(AnimationNameEditing_RemovesCompositionNames) {
     CHECK(rig.found.Size() == 1u && rig.found[0] == Intern(rig.names, "Lost"));
     RemoveCompositionNames(composition, AnimationNameKind::Curve, rig.found.View());
     CHECK(composition.timeStretchCurve.IsNone());
-    REQUIRE(composition.events.TryPushBack(rig.clip.events[0]));
+    REQUIRE(CopyClipEvents(rig.clip.events.View().Slice(0, 1), composition.events));
     const Name step[] = {Intern(rig.names, "Step")};
     RemoveCompositionNames(composition, AnimationNameKind::Notify, step);
     CHECK(composition.events.IsEmpty());
@@ -280,12 +278,14 @@ TEST(AnimationNameEditing_TagsNames) {
 
     REQUIRE(asset_test::WithBorrow<AnimationClip>(source, clip, [&](AnimationClip& value) noexcept {
         ClipEvent event;
+        ClipEvent again;
         event.name = Intern(*source.Names(), "Step");
+        again.name = event.name;
         ClipSyncMarker marker;
         marker.name = Intern(*source.Names(), "Foot_L");
         ClipCurve curve(source.ObjectAllocator());
         curve.name = Intern(*source.Names(), "Smile");
-        return value.events.TryPushBack(event) && value.events.TryPushBack(event) &&
+        return value.events.TryPushBack(Move(event)) && value.events.TryPushBack(Move(again)) &&
                value.syncMarkers.TryPushBack(marker) &&
                value.source.curves.TryPushBack(Move(curve));
     }));

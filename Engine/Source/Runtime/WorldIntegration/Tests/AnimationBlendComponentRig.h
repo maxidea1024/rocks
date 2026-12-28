@@ -123,7 +123,7 @@ struct BlendRig : SlotRig {
         event.name = N(name);
         event.time = time;
         event.duration = duration;
-        return ClipOf(blend, clip).events.TryPushBack(event).IsOk();
+        return ClipOf(blend, clip).events.TryPushBack(Move(event)).IsOk();
     }
 
     // clip의 morph 커브 m0을 내내 value로 둔다.

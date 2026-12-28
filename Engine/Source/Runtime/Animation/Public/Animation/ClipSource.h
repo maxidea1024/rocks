@@ -103,6 +103,22 @@ ROCKS_ANIMATION_API ObjectHandle AnimationClipBaseClip(const AnimationClip& clip
 ROCKS_ANIMATION_API Result<void> CopyClipCurves(Span<const ClipCurve> curves,
                                                 Array<ClipCurve>& out) noexcept;
 
+// event의 깊은 복사다. 설정(ClipEvent::settings)의 값은 allocator로 만든다. 설정은 자기 타입의
+// 등록을 붙잡으므로 사본이 남아 있는 동안 그 타입을 등록 해제할 수 없다.
+//
+// 오류: 할당 실패, 타입의 등록을 붙잡지 못함(ShuttingDown, Overflow), 복사할 수 없는 설정
+// Unsupported. 설정이 없으면 실패하지 않는다. 스레드: 어느 스레드든 된다. 사본을 지우는 것도 같다.
+ROCKS_ANIMATION_API Result<ClipEvent> CloneClipEvent(const ClipEvent& event,
+                                                     Allocator& allocator) noexcept;
+
+// events를 out 뒤에 깊게 복사해 덧붙인다. 설정의 값은 out의 할당기로 만든다. 오류는
+// CloneClipEvent와 같고, 그때 out에는 앞부분이 남을 수 있다.
+ROCKS_ANIMATION_API Result<void> CopyClipEvents(Span<const ClipEvent> events,
+                                                Array<ClipEvent>& out) noexcept;
+
+// 설정이 있는 이벤트가 하나라도 있는지다.
+ROCKS_ANIMATION_API bool HasClipEventSettings(Span<const ClipEvent> events) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 // clip의 에디터 데이터를 본다(7.5절 11): 원본 머리(비율·프레임 수), 커브(이름·중복·키·변환 커브
 // 채널), 이벤트(시간·길이·확률·트랙·즉시 이벤트 아님·정렬), 동기 마커(이름·시간·트랙·정렬),

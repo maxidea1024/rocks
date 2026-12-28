@@ -3,7 +3,6 @@
 #include "../EditorMeshLog.h"
 #include "../MeshNotice.h"
 #include "../NoneName.h"
-#include "../ObjectValue.h"
 #include "MorphTargetRenameDialog.h"
 #include "MorphTargetState.h"
 
@@ -12,6 +11,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
