@@ -13,6 +13,7 @@
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorPreferences.h>
+#include <Inspector/InspectorRowCompanion.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Object/ObjectRegistry.h>
@@ -238,6 +239,9 @@ public:
     uint32 TargetCount(uint64 key) const noexcept;
     // 필드 공장을 뺀 이 행의 공장이다(없으면 null).
     InspectorValueFactory TypeFactory(uint64 key) const noexcept;
+    // 행의 짝이다(29장 STD418 — 규칙은 FieldHandle::SetCompanion 주석).
+    Result<void> SetCompanion(uint64 key, UniquePtr<InspectorRowCompanion> companion) noexcept;
+    InspectorRowCompanion* Companion(uint64 key) const noexcept;
     // title이 비면 행 제목("Edit {Name}" — 구획 행 "Set {이름}")이다(붙여넣기는 "Paste ..." —
     // ST6d2c1).
     Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,
@@ -761,6 +765,22 @@ private:
     };
 
     // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
+    // 행의 짝 하나다. 다시 지은 표에 같은 키와 같은 값 형식이 있으면 남는다.
+    struct RowCompanion {
+        uint64 key = 0;
+        ValueType type{};
+        UniquePtr<InspectorRowCompanion> companion;
+    };
+
+    // 짝을 남긴 채 대상과 표를 비운다(ClearTargets의 몫과 다시 짓기).
+    void ClearTable() noexcept;
+    // targets가 지금 대상과 같은 문서의 같은 객체들인지다.
+    bool ShowsSameTargets(const InspectorTargets& targets) const noexcept;
+    void DropCompanions() noexcept;
+    // 새 표에 자기 행이 없는 짝을 부순다.
+    void DropLostCompanions() noexcept;
+    void RefreshCompanions() noexcept;
+
     struct LiveCell {
         uint64 key = 0;
         WeakPtr<ui::Element> element;
@@ -840,6 +860,7 @@ private:
     // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
     HashSet<uint64> warnedReads_;
     Array<LiveCell> cells_;
+    Array<RowCompanion> companions_;
     // 마지막 짓기의 ShowIf 판정이다(세부 3).
     Array<ShowCheck> showChecks_;
     Array<PathStep> showSteps_;

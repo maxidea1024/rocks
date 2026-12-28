@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorRowCompanion.h>
 #include <Inspector/InspectorSliderRange.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -550,6 +551,12 @@ public:
     FieldHandle Parent() const noexcept;
     // 이 행이 보는 대상 객체의 수다. 없는 행이면 0이다.
     uint32 TargetCount() const noexcept;
+    // 이 행의 짝이다(InspectorRowCompanion — 값 칸보다 오래 사는 상태). 행 하나에 하나다. 원본이
+    // 쥐고, 돌려준 포인터는 대상을 바꾸거나 다시 짓기 전까지 쓴다. 오류: 없는 행 NotFound, 빈 값
+    // InvalidArgument, 이미 있으면 AlreadyExists, 할당 실패.
+    Result<void> SetCompanion(UniquePtr<InspectorRowCompanion> companion) const noexcept;
+    // 없으면 null이다.
+    InspectorRowCompanion* Companion() const noexcept;
 
     // 이 행의 값 칸을 만든다(격자가 행에 넣는 것과 같은 칸이고, 값이 바뀌면 원본이 다시 보인다).
     // 다른 행의 칸 안에 넣을 때 쓴다(MakeMemberCell). 오류: 없는 행 NotFound, 범주처럼 값 칸이

@@ -226,12 +226,13 @@ InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
       warnedLayout_(allocator), customShown_(allocator), customOff_(allocator),
       warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
-      showKeys_(allocator), platformList_(allocator) {
+      warnedReads_(allocator), cells_(allocator), companions_(allocator), showChecks_(allocator),
+      showSteps_(allocator), showKeys_(allocator), platformList_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
     AbandonDrag();
+    DropCompanions();
     // 남은 다시 짓기 요청이 사라진 보기를 부르지 않게 한다(요청은 신호를 약하게 가리킨다).
     if (refreshSignal_) {
         refreshSignal_->request.Unbind();
@@ -257,6 +258,11 @@ void InspectorSource::ForgetDocument() noexcept {
 }
 
 void InspectorSource::ClearTargets() noexcept {
+    ClearTable();
+    DropCompanions();
+}
+
+void InspectorSource::ClearTable() noexcept {
     AbandonDrag();
     table_.Clear();
     targets_.Clear();
@@ -335,7 +341,12 @@ Result<void> InspectorSource::DropMissingTargets() noexcept {
 }
 
 Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexcept {
-    ClearTargets();
+    const bool same = ShowsSameTargets(targets);
+    ClearTable();
+    if (!same) {
+        DropCompanions();
+    }
+
     if (auto accepted = AcceptTargets(targets); !accepted) {
         ClearTargets();
         return accepted;
@@ -428,6 +439,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
     refreshRequested_ = false;
     advancedPending_ = true;
     ReadValues();
+    DropLostCompanions();
+    RefreshCompanions();
     return Result<void>::Success();
 }
 
@@ -1849,6 +1862,8 @@ void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
                      "({Error}); those rows keep the old values",
                      failed, firstFailed->persistId.View(), ErrorCodeName(firstError));
     }
+
+    RefreshCompanions();
 }
 
 void InspectorSource::SetValueEditors(const InspectorValueEditors* editors,

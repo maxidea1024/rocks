@@ -369,6 +369,15 @@ FieldHandle FieldHandle::Parent() const noexcept {
     return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
 }
 
+Result<void> FieldHandle::SetCompanion(UniquePtr<InspectorRowCompanion> companion) const noexcept {
+    return source_ != nullptr ? source_->SetCompanion(key_, Move(companion))
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+InspectorRowCompanion* FieldHandle::Companion() const noexcept {
+    return source_ != nullptr ? source_->Companion(key_) : nullptr;
+}
+
 uint32 FieldHandle::TargetCount() const noexcept {
     return source_ != nullptr ? source_->TargetCount(key_) : 0;
 }
