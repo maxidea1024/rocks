@@ -165,9 +165,10 @@ bool SameChords(const CommandChords& a, const CommandChords& b) noexcept {
     return a.primary == b.primary && a.secondary == b.secondary;
 }
 
+// 숨긴 명령도 실행한다. isVisible은 메뉴와 툴바의 자리만 정하고, 실행을 막는 것은 canExecute다(UE
+// FUICommandList::TryExecuteAction은 보임을 보지 않는다).
 bool RunAction(const SharedPtr<CommandAction>& action) noexcept {
-    if (!action || (action->isVisible && !action->isVisible.Execute()) ||
-        (action->canExecute && !action->canExecute.Execute())) {
+    if (!action || (action->canExecute && !action->canExecute.Execute())) {
         return false;
     }
 
