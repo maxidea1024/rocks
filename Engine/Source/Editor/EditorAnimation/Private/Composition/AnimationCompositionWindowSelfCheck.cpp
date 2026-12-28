@@ -8,6 +8,7 @@
 #include "AnimationCompositionWindow.h"
 #include "Preview/AnimationCompositionPreview.h"
 #include "AnimationCompositionSelection.h"
+#include "Preview/AnimationCompositionSectionsPanel.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
@@ -35,6 +36,7 @@ constexpr StringView UpperSlot = "UpperBody";
 constexpr StringView SectionNames[] = {"Attack", "Recover"};
 constexpr StringView EmptyCapture = "AnimationCompositionWindowEmpty.ppm";
 constexpr StringView FilledCapture = "AnimationCompositionWindowSegments.ppm";
+constexpr StringView SectionsCapture = "AnimationCompositionWindowSections.ppm";
 
 struct ClipRow {
     StringView path;
@@ -183,6 +185,10 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
                         docks_->IsActiveInGroup(AnimationCompositionDetailsTab),
                     EditorName,
                     "the viewport and Preview Scene Settings tabs are open behind Details", passed);
+    ExpectSelfCheck(docks_->IsOpen(AnimationCompositionSectionsTab) &&
+                        docks_->IsActiveInGroup(AnimationCompositionAssetBrowserTab),
+                    EditorName, "the Composition Sections tab is open behind the Asset Browser",
+                    passed);
     ExpectSelfCheck(docks_->IsTabWellHidden(AnimationCompositionTimelineTab) &&
                         docks_->IsTabWellHidden(AnimationCompositionViewportTab),
                     EditorName, "the tab wells of the viewport and the timeline are hidden",
@@ -208,6 +214,12 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
     timeline_->ZoomToFit();
     ExpectSelfCheck(context.capture.Execute(FilledCapture), EditorName,
                     "the filled composition is captured", passed);
+    ShowTab(AnimationCompositionSectionsTab);
+    ExpectSelfCheck(sections_->Items().Size() == edits_.Stored().Sections().Size(), EditorName,
+                    "one row shows every section", passed);
+    ExpectSelfCheck(context.capture.Execute(SectionsCapture), EditorName,
+                    "the Composition Sections tab is captured", passed);
+    ShowTab(AnimationCompositionAssetBrowserTab);
     // 둘째 줄이 첫 줄보다 짧아 알림이 있다.
     ExpectSelfCheck(
         edits_.Draft().SegmentCount(0) + edits_.Draft().SegmentCount(1) == SegmentCount &&

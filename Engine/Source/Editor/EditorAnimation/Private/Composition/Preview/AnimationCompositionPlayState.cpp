@@ -53,6 +53,12 @@ AnimationCompositionPlayState::SetContent(const AnimationCompositionPlayContent&
     if (startsAtEntry_) {
         startsAtEntry_ = false;
         place_ = PathEntry();
+    } else if (wantedTime_) {
+        const float wanted = *wantedTime_;
+        place_ = PlaceAt(wanted);
+        if (content.isLatest || wanted <= Length()) {
+            wantedTime_.Reset();
+        }
     }
 
     ResumeWaiting(content.isLatest);
@@ -127,20 +133,18 @@ void AnimationCompositionPlayState::Seek(double seconds) noexcept {
     }
 
     isPlaying_ = false;
+    const float wanted = math::Max(static_cast<float>(seconds), 0.0f);
     if (!HasContent()) {
         waiting_.Reset();
         startsAtEntry_ = false;
-        place_.time = static_cast<float>(math::Max(seconds, 0.0));
+        wantedTime_ = wanted;
         return;
     }
 
-    const float time = math::Clamp(static_cast<float>(seconds), 0.0f, Length());
-    const uint32 section = SectionAt(time);
-    if (!path_.Contains(section)) {
-        ChoosePath(section, AnimationCompositionNoSection);
+    MoveTo(PlaceAt(wanted));
+    if (wanted > Length()) {
+        wantedTime_ = wanted;
     }
-
-    MoveTo({.section = section, .time = time});
 }
 
 void AnimationCompositionPlayState::Step(int32 frames) noexcept {
@@ -169,6 +173,7 @@ void AnimationCompositionPlayState::GoToSection(uint32 number,
     const uint32 section = FindNumber(number);
     if (section == AnimationCompositionNoSection) {
         waiting_ = Waiting{.number = number, .head = head, .hasMoved = false};
+        wantedTime_.Reset();
         return;
     }
 
@@ -188,6 +193,7 @@ void AnimationCompositionPlayState::GoToSection(uint32 number,
 void AnimationCompositionPlayState::PreviewAll() noexcept {
     isAll_ = true;
     waiting_.Reset();
+    wantedTime_.Reset();
     if (!HasContent()) {
         startsAtEntry_ = true;
         return;
@@ -262,6 +268,16 @@ uint32 AnimationCompositionPlayState::SectionAt(float seconds) const noexcept {
     return found;
 }
 
+AnimationCompositionPlace AnimationCompositionPlayState::PlaceAt(float seconds) noexcept {
+    const float time = math::Clamp(seconds, 0.0f, Length());
+    const uint32 section = SectionAt(time);
+    if (!path_.Contains(section)) {
+        ChoosePath(section, AnimationCompositionNoSection);
+    }
+
+    return {.section = section, .time = time};
+}
+
 void AnimationCompositionPlayState::ChoosePath(uint32 section, uint32 head) noexcept {
     AnimationCompositionPreviewPath path(sections_.GetAllocator());
     // 메모리가 없으면 보던 길이 남는다. 그러면 section은 어디로도 이어지지 않는다.
@@ -304,6 +320,8 @@ bool AnimationCompositionPlayState::IsInChain(uint32 section, uint32 head) const
 
 void AnimationCompositionPlayState::MoveTo(const AnimationCompositionPlace& place) noexcept {
     waiting_.Reset();
+    wantedTime_.Reset();
+    ++moveCount_;
     RestartAt(place);
 }
 

@@ -341,6 +341,44 @@ TEST(EditorAnimation_CompositionPlayStateWaitsForNewSections) {
     CHECK(bench.IsPlaced(0, 0.5f));
 }
 
+// 늘어난 구간을 긁으면 늘어난 판이 온 뒤에 간다. 그동안 도는 판은 끝에 있다.
+TEST(EditorAnimation_CompositionPlayStateWaitsForALaterTime) {
+    StateBench bench;
+    REQUIRE(bench.GiveThree());
+    bench.state.Seek(3.5);
+    CHECK(bench.IsPlaced(2, 3.0f) && bench.state.ShownTime() == 3.5f);
+    // 밀린 앞 판이 먼저 와도 기다린다.
+    REQUIRE(bench.Give({1, 2, None}, {10, 11, 12}, 1.0f, false));
+    CHECK(bench.IsPlaced(2, 3.0f) && bench.state.ShownTime() == 3.5f);
+    REQUIRE(bench.Give({1, 2, 3, None}, {10, 11, 12, 13}));
+    CHECK(bench.IsPlaced(3, 3.5f) && bench.state.ShownTime() == 3.5f);
+
+    // 다른 곳으로 옮기거나, 가장 새 판도 짧으면 버린다.
+    bench.state.Seek(4.5);
+    bench.state.Seek(0.5);
+    REQUIRE(bench.Give({1, 2, 3, 4, None}, {10, 11, 12, 13, 14}));
+    CHECK(bench.IsPlaced(0, 0.5f));
+    bench.state.Seek(5.5);
+    REQUIRE(bench.GiveThree());
+    CHECK(bench.IsPlaced(2, 3.0f) && bench.state.ShownTime() == 3.0f);
+    REQUIRE(bench.Give({1, 2, 3, 4, 5, None}, {10, 11, 12, 13, 14, 15}));
+    CHECK(bench.IsPlaced(2, 3.0f));
+}
+
+// 있던 자리로 옮긴 것도 센다. 재생이 간 것은 세지 않는다.
+TEST(EditorAnimation_CompositionPlayStateCountsMoves) {
+    StateBench bench;
+    REQUIRE(bench.GiveThree());
+    (void)bench.TakeStart();
+    const uint32 moves = bench.state.MoveCount();
+    (void)bench.state.See({0, 0.5f});
+    bench.state.Play(Reverse);
+    CHECK(bench.state.MoveCount() == moves);
+    bench.state.ToStart();
+    bench.state.ToStart();
+    CHECK(bench.state.MoveCount() == moves + 2);
+}
+
 // 연결을 고치고 바로 그 줄을 누르면, 섹션은 도는 판에 있어도 줄의 사슬은 아직 없다.
 TEST(EditorAnimation_CompositionPlayStateWaitsForTheChain) {
     // N(12)을 만들어 B(11)로 잇고 N 줄의 B를 누른다.

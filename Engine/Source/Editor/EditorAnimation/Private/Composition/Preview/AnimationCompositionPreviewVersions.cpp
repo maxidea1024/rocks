@@ -46,10 +46,48 @@ bool IsVersionOf(const AnimationCompositionPreviewVersion& version,
     return true;
 }
 
+// 이름이 모두 같은 version이 data의 연결과 시작 시간까지 같은지다.
+bool HasSameSections(const AnimationCompositionPreviewVersion& version,
+                     const AnimationCompositionData& data, NamePool& names) noexcept {
+    for (usize index = 0; index < data.sections.Size(); ++index) {
+        const AnimationCompositionSection& section = data.sections[index];
+        if (version.startTimes[index] != section.startTime ||
+            !IsNamed(version.nextNames[index], section.nextSection, names)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool AreSameTexts(const Array<Text>& left, const Array<Text>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!left[index].IsIdentical(right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IsSameVersion(const AnimationCompositionPreviewVersion& left,
+                   const AnimationCompositionPreviewVersion& right) noexcept {
+    return left.sections == right.sections && left.startTimes == right.startTimes &&
+           left.tracks == right.tracks && left.frameRate == right.frameRate &&
+           AreSameTexts(left.sectionNames, right.sectionNames) &&
+           AreSameTexts(left.nextNames, right.nextNames) &&
+           AreSameTexts(left.slotNames, right.slotNames);
+}
+
 } // namespace animation_composition_preview_versions
 
 Result<void>
 AnimationCompositionPreviewVersions::Add(const AnimationCompositionEdits& edits) noexcept {
+    using namespace animation_composition_preview_versions;
     if (edits.IsEditing()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -61,6 +99,16 @@ AnimationCompositionPreviewVersions::Add(const AnimationCompositionEdits& edits)
         auto named = version.sectionNames.TryPushBack(edits.NameText(sections[index].name));
         if (!named) {
             return Result<void>::Failure(named.Error());
+        }
+
+        auto linked = version.nextNames.TryPushBack(edits.NameText(sections[index].nextSection));
+        if (!linked) {
+            return Result<void>::Failure(linked.Error());
+        }
+
+        auto timed = version.startTimes.TryPushBack(sections[index].startTime);
+        if (!timed) {
+            return Result<void>::Failure(timed.Error());
         }
 
         auto numbered =
@@ -83,6 +131,16 @@ AnimationCompositionPreviewVersions::Add(const AnimationCompositionEdits& edits)
     }
 
     version.frameRate = edits.TimelineRate().AsDecimal();
+    if (!versions_.IsEmpty() && IsSameVersion(versions_.Last(), version)) {
+        return Result<void>::Success();
+    }
+
+    if (versions_.Size() >= MaxVersions) {
+        if (auto dropped = versions_.TryRemoveAt(0); !dropped) {
+            return dropped;
+        }
+    }
+
     auto added = versions_.TryPushBack(Move(version));
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
@@ -91,18 +149,23 @@ const AnimationCompositionPreviewVersion*
 AnimationCompositionPreviewVersions::Match(const AnimationCompositionData& data,
                                            NamePool& names) noexcept {
     using namespace animation_composition_preview_versions;
-    usize found = versions_.Size();
-    while (found > 0 && !IsVersionOf(versions_[found - 1], data, names)) {
-        --found;
+    isLatest_ = false;
+    const AnimationCompositionPreviewVersion* named = nullptr;
+    for (usize index = versions_.Size(); index > 0; --index) {
+        const AnimationCompositionPreviewVersion& version = versions_[index - 1];
+        if (!IsVersionOf(version, data, names)) {
+            continue;
+        }
+
+        if (HasSameSections(version, data, names)) {
+            isLatest_ = index == versions_.Size();
+            return &version;
+        }
+
+        named = named != nullptr ? named : &version;
     }
 
-    if (found == 0) {
-        return nullptr;
-    }
-
-    // 앞의 판은 다시 오지 않는다.
-    const Result<void> dropped = versions_.TryRemoveAt(0, found - 1);
-    return dropped ? &versions_[0] : &versions_[found - 1];
+    return named;
 }
 
 } // namespace rocks::editor

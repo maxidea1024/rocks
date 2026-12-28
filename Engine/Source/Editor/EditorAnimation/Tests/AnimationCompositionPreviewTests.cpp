@@ -6,6 +6,7 @@
 
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Time/TrackLaneView.h>
 #include <UiFramework/Application/Commands.h>
 
 #include <Base/InitializerList.h>
@@ -175,7 +176,7 @@ TEST(EditorAnimation_CompositionPreviewMessageOrder) {
     CHECK(AnimationCompositionPreviewMessageText(Message::None).IsEmpty());
 }
 
-// 로드한 자료와 쓴 판을 이름으로 짝짓는다. 이름을 되돌리면 가장 나중 판이고, 지나간 판은 버린다.
+// 로드한 자료와 쓴 판을 이름으로 짝짓는다. 이름을 되돌리면 가장 나중 판이다.
 TEST(EditorAnimation_CompositionPreviewVersionsMatchByName) {
     CompositionBench bench;
     REQUIRE(bench.ready);
@@ -204,7 +205,6 @@ TEST(EditorAnimation_CompositionPreviewVersionsMatchByName) {
     found = versions.Match(after, bench.env.names);
     REQUIRE(found != nullptr);
     CHECK(found->sections[1] == loop && versions.IsLatest());
-    CHECK(versions.Match(before, bench.env.names) == nullptr);
 
     REQUIRE(bench.History().Undo());
     (void)bench.edits.Revision();
@@ -219,6 +219,57 @@ TEST(EditorAnimation_CompositionPreviewVersionsMatchByName) {
     bench.edits.EndEdit(false, "Move");
     versions.Clear();
     CHECK(versions.Match(before, bench.env.names) == nullptr);
+}
+
+// 이름이 같아도 연결이나 시작 시간이 다르면 가장 새 판이 아니다. 번호는 준다.
+TEST(EditorAnimation_CompositionPreviewVersionsTellTheLatest) {
+    CompositionBench bench;
+    REQUIRE(bench.ready);
+    AnimationCompositionPreviewVersions versions(bench.env.allocator);
+    AnimationCompositionData moved(bench.env.allocator);
+    AnimationCompositionData linked(bench.env.allocator);
+    const uint32 loop = bench.edits.SectionNumber(1);
+    const auto change = [&](auto&& edit) noexcept {
+        const bool isDone =
+            bench.edits
+                .Edit("Change", AnimationCompositionDraftEdit::CreateLambda(
+                                    [&edit](AnimationCompositionDraft& draft) noexcept {
+                                        AnimationCompositionSection section = draft.Sections()[1];
+                                        edit(section);
+                                        return draft.SetSection(1, section);
+                                    }))
+                .IsOk();
+        (void)bench.edits.Revision();
+        return isDone && versions.Add(bench.edits).IsOk();
+    };
+    REQUIRE(
+        change([](AnimationCompositionSection& section) noexcept { section.startTime = 1.25f; }));
+    REQUIRE(FillNames(bench.edits.Stored(), moved));
+    REQUIRE(
+        change([](AnimationCompositionSection& section) noexcept { section.nextSection = {}; }));
+    REQUIRE(FillNames(bench.edits.Stored(), linked) && versions.Count() == 2);
+
+    const AnimationCompositionPreviewVersion* found = versions.Match(moved, bench.env.names);
+    REQUIRE(found != nullptr);
+    CHECK(found->sections[1] == loop && !versions.IsLatest());
+    REQUIRE(versions.Match(linked, bench.env.names) != nullptr);
+    CHECK(versions.IsLatest());
+    // 적은 적이 없는 시작 시간이면 이름으로만 찾는다.
+    moved.sections[1].startTime = 1.5f;
+    found = versions.Match(moved, bench.env.names);
+    REQUIRE(found != nullptr);
+    CHECK(found->sections[1] == loop && !versions.IsLatest());
+
+    // 섹션이 그대로면 더하지 않고, 아무리 고쳐도 정한 수만 남는다.
+    REQUIRE(versions.Add(bench.edits));
+    CHECK(versions.Count() == 2);
+    for (usize index = 0; index < AnimationCompositionPreviewVersions::MaxVersions; ++index) {
+        const float time = index % 2 == 0 ? 1.5f : 1.75f;
+        REQUIRE(change(
+            [time](AnimationCompositionSection& section) noexcept { section.startTime = time; }));
+    }
+
+    CHECK(versions.Count() == AnimationCompositionPreviewVersions::MaxVersions);
 }
 
 TEST(EditorAnimation_CompositionPreviewFollowsLoads) {
@@ -330,6 +381,30 @@ TEST(EditorAnimation_CompositionPreviewGoesToANewSection) {
     CHECK(bench.PlayedSection() == 0 && bench.IsAt(0.75));
 }
 
+// 멈춘 채 짧아졌다가 되돌아오면 눈금도 자세의 시간으로 돌아온다.
+TEST(EditorAnimation_CompositionPreviewRulerReturnsAfterUndo) {
+    CompositionPreviewBench bench;
+    REQUIRE(bench.OpenPlaying() && bench.SeekTo(2.25) && bench.IsAt(2.25));
+    REQUIRE(bench.Change("Delete", [](AnimationCompositionDraft& draft) noexcept {
+        const AnimationCompositionSegmentIndex segment{.track = 0, .segment = 2};
+        return draft.RemoveSegments(Span<const AnimationCompositionSegmentIndex>(&segment, 1));
+    }));
+    CHECK(IsNear(bench.Timeline().CurrentTime(), 2.0));
+    REQUIRE(bench.assets.History().Undo() && bench.Settle());
+    CHECK(bench.IsAt(2.25));
+}
+
+// 있던 자리로 옮겨도 눈금이 돌아온다. 눈금만 옮겨 두었을 때다.
+TEST(EditorAnimation_CompositionPreviewCommandsBringTheRulerBack) {
+    CompositionPreviewBench bench;
+    REQUIRE(bench.OpenPlaying() && bench.SeekTo(0.0));
+    bench.Timeline().SetCurrentTime(1.5);
+    REQUIRE(bench.Step(0.0));
+    CHECK(IsNear(bench.Timeline().CurrentTime(), 1.5));
+    REQUIRE(bench.Run(Command::ToStart) && bench.Step(0.0));
+    CHECK(bench.IsAt(0.0));
+}
+
 // 길이가 줄어도 재생은 멈추지 않는다.
 TEST(EditorAnimation_CompositionPreviewKeepsPlayingWhenItGetsShorter) {
     CompositionPreviewBench bench;
@@ -353,6 +428,56 @@ TEST(EditorAnimation_CompositionPreviewLeavesTheOldGroup) {
     REQUIRE(bench.LoadComposition({.slotGroup = "FaceGroup"}));
     CHECK(!PlaysInGroup(bench, "DefaultGroup") && PlaysInGroup(bench, "FaceGroup"));
     CHECK(bench.IsAt(0.5));
+}
+
+// 새 판을 재생하지 못하면 알리고 앞의 재생을 둔다. 다음 판이 오면 그 자리에서 잇는다.
+TEST(EditorAnimation_CompositionPreviewKeepsTheOldPlaybackOnFailure) {
+    CompositionPreviewBench bench;
+    REQUIRE(bench.OpenPlaying() && bench.SeekTo(0.5));
+    REQUIRE(bench.LoadComposition({.skeleton = CompositionId}));
+    CHECK(Shows(bench, Message::PlayFailed));
+    CHECK(PlaysInGroup(bench, "DefaultGroup") && bench.IsPosedAt(0.5));
+    REQUIRE(bench.LoadComposition());
+    CHECK(Shows(bench, Message::None) && bench.IsAt(0.5));
+}
+
+// viewport가 가려진 동안 여러 번 고쳐도 다시 보일 때 보던 섹션을 찾는다.
+TEST(EditorAnimation_CompositionPreviewFollowsEditsWhileHidden) {
+    CompositionPreviewBench bench;
+    REQUIRE(bench.OpenPlaying() && bench.SeekTo(1.5) && bench.PlayedSection() == 1);
+    ui::DockManager& docks = *bench.content.docks;
+    REQUIRE(docks.CloseTab(AnimationCompositionViewportTab) && bench.Settle());
+    const Name spin = bench.assets.N("Spin");
+    REQUIRE(bench.Change("Rename", [spin](AnimationCompositionDraft& draft) noexcept {
+        AnimationCompositionSection section = draft.Sections()[1];
+        section.name = spin;
+        section.nextSection = spin;
+        return draft.SetSection(1, section);
+    }));
+    REQUIRE(AddSection(bench, "Middle", 0.5) && AddSection(bench, "Early", 0.25));
+    REQUIRE(docks.OpenTab(AnimationCompositionViewportTab) && bench.Settle() &&
+            bench.LoadComposition());
+    CHECK(bench.PlayedSection() == 3 && bench.IsAt(1.5));
+}
+
+// 미리 보기 에셋이 없는 셸에서는 원래 에셋을 재생한다. 끄는 동안의 값은 적지 않고, 놓은 판에서
+// 보던 섹션을 찾는다.
+TEST(EditorAnimation_CompositionPreviewDragsTheOriginalAsset) {
+    CompositionPreviewBench bench;
+    bench.hasAppliedEdits = false;
+    REQUIRE(bench.OpenPlaying() && bench.SeekTo(1.5));
+    CHECK(bench.Preview().PlayedAsset() == FixedId(CompositionId));
+    AnimationCompositionEdits& edits = bench.Edits();
+    const uint32 loop = edits.SectionNumber(1);
+    REQUIRE(edits.BeginEdit());
+    for (const double offset : {1.2, 1.6, 2.0}) {
+        REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, offset)) && bench.Settle());
+    }
+
+    edits.EndEdit(true, "Move Segment");
+    REQUIRE(bench.Settle() && bench.LoadComposition());
+    CHECK(Shows(bench, Message::None) && bench.PreviewWrites() == 0);
+    CHECK(bench.Preview().State().NumberOf(bench.PlayedSection()) == loop);
 }
 
 // 문제가 있는 채로 열면 재생할 것이 없고, 고치면 재생한다.

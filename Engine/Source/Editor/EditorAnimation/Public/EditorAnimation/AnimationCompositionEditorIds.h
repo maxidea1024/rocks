@@ -19,6 +19,7 @@ inline constexpr StringView AnimationCompositionAssetBrowserTab =
 inline constexpr StringView AnimationCompositionViewportTab = "AnimationCompositionEditor.Viewport";
 inline constexpr StringView AnimationCompositionPreviewSceneTab =
     "AnimationCompositionEditor.PreviewScene";
+inline constexpr StringView AnimationCompositionSectionsTab = "AnimationCompositionEditor.Sections";
 
 // 명령 셋이다(부모는 공용 편집 셋).
 inline constexpr StringView AnimationCompositionEditorCommandSetName =

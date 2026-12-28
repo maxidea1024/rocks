@@ -39,7 +39,8 @@ public:
     AnimationCompositionSlotCommands(Allocator& allocator, AnimationCompositionCommands& owner,
                                      const AnimationCompositionWorkspace& workspace) noexcept;
 
-    // 줄의 메뉴다: Slot Name, New Slot, Duplicate Slot, Delete Slot, Set as Root Motion Source.
+    // 줄의 메뉴다: Slot Name, New Slot, Duplicate Slot, Delete Slot, Preview Slot(미리 보기가
+    // 있을 때), Set as Root Motion Source.
     void FillTrackMenu(ui::MenuBuilder& menu, uint32 track) noexcept;
     // New Slot 하나다.
     void FillNewSlot(ui::MenuBuilder& menu) noexcept;

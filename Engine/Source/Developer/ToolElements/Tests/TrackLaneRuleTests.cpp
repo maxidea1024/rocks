@@ -452,6 +452,54 @@ TEST(ToolElements_TrackLaneDoubleClick) {
     CHECK(calls == 2);
 }
 
+TEST(ToolElements_TrackLaneClick) {
+    TrackBench bench;
+    REQUIRE(bench.Make());
+    int32 calls = 0;
+    double time = -1;
+    TrackHit clicked;
+    const auto listen = [&]() noexcept {
+        bench.view->SetOnClick(TrackLaneView::ClickHandler::CreateLambda(
+            [&](const PointerEvent&, double at, const TrackHit& hit) noexcept {
+                ++calls;
+                time = at;
+                clicked = hit;
+            }));
+    };
+    listen();
+    // 누를 때가 아니라 뗄 때 알린다.
+    REQUIRE(bench.Send(PointerEventType::Down, {100, 10}));
+    CHECK(calls == 0 && bench.Selected(1));
+    REQUIRE(bench.Send(PointerEventType::Up, {100, 10}));
+    CHECK(calls == 1 && Near(time, 2.5) && IsHit(clicked, 1));
+    // 이미 고른 것을 다시 눌러도, 읽기 전용 항목도, 빈 곳도 알린다.
+    REQUIRE(bench.Click({100, 10}));
+    CHECK(calls == 2);
+    REQUIRE(bench.Click({60, 50}));
+    CHECK(calls == 3 && IsHit(clicked, 3));
+    REQUIRE(bench.Click({300, 30}));
+    CHECK(calls == 4 && IsHit(clicked, 0) && Near(time, 7.5));
+
+    // 끌기, 끌 수 없는 항목을 끌려 한 것, 취소, 오른쪽, 수정 키는 누름이 아니다.
+    REQUIRE(bench.Drag({100, 10}, {140, 10}) && bench.Drag({60, 50}, {100, 50}) &&
+            bench.Drag({300, 25}, {340, 35}));
+    REQUIRE(bench.Click({140, 10}, input::MouseButton::Right));
+    REQUIRE(bench.Send(PointerEventType::Down, {140, 10}) && bench.Tap(input::Key::Escape) &&
+            bench.Send(PointerEventType::Up, {140, 10}));
+    REQUIRE(bench.Key(input::Key::LeftShift) && bench.Click({140, 10}) && bench.Click({300, 30}) &&
+            bench.Key(input::Key::LeftShift, false));
+    CHECK(calls == 4);
+
+    // 처리기는 실행되는 동안에 뗄 수 있다.
+    bench.view->SetOnClick(TrackLaneView::ClickHandler::CreateLambda(
+        [&](const PointerEvent&, double, const TrackHit&) noexcept {
+            ++calls;
+            bench.view->SetOnClick({});
+        }));
+    REQUIRE(bench.Click({140, 10}) && bench.Click({140, 10}));
+    CHECK(calls == 5);
+}
+
 TEST(ToolElements_TrackLaneTellsTheDraggedTime) {
     TrackBench bench;
     REQUIRE(bench.Make());

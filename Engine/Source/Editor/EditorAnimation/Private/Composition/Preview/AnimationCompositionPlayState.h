@@ -54,6 +54,11 @@ public:
     // 실패. 그때 앞의 판이 남는다.
     Result<void> SetContent(const AnimationCompositionPlayContent& content) noexcept;
 
+    // 부르는 쪽이 자리를 옮긴 횟수다. 옮긴 곳이 있던 자리여도 는다. 재생과 새 판은 세지 않는다.
+    uint32 MoveCount() const noexcept {
+        return moveCount_;
+    }
+
     // 재생할 판이 있는지다.
     bool HasContent() const noexcept {
         return !path_.IsEmpty();
@@ -90,6 +95,12 @@ public:
         return place_;
     }
 
+    // 타임라인에 보일 시간이다. Place의 시간과 같고, Seek이 새 판을 기다리며 멈춰 있는 동안에만
+    // 바란 시간이다.
+    float ShownTime() const noexcept {
+        return wantedTime_ && !isPlaying_ ? *wantedTime_ : place_.time;
+    }
+
     // Place에서 재생을 새로 시작해야 하는지다.
     bool NeedsStart() const noexcept {
         return needsStart_;
@@ -111,7 +122,8 @@ public:
     bool See(const AnimationCompositionPlace& place) noexcept;
 
     // 멈추고 seconds로 간다. 범위 밖은 끝에 맞추고, 유한하지 않은 값은 무시한다. 그 섹션이 길에
-    // 없으면 그것이 든 첫 사슬을 본다. 판이 아직 없으면 처음 시작할 시간이 된다.
+    // 없으면 그것이 든 첫 사슬을 본다. 판이 아직 없거나 판의 길이를 넘으면 그 시간을 기억했다가
+    // 새 판에서 간다. 늘린 길이가 아직 로드되지 않았을 때다. 그동안 다른 곳으로 옮기면 버린다.
     void Seek(double seconds) noexcept;
     // 멈추고 frames만큼 길을 따라간다. 음수면 뒤로다.
     void Step(int32 frames) noexcept;
@@ -179,6 +191,8 @@ private:
     uint32 FindNumber(uint32 number) const noexcept;
     // seconds가 놓인 섹션이다. 두 섹션이 만나는 시간은 뒤 섹션이고 끝을 넘으면 마지막 섹션이다.
     uint32 SectionAt(float seconds) const noexcept;
+    // seconds의 자리다. 범위 밖은 끝에 맞춘다. 그 섹션이 길에 없으면 길을 바꾼다.
+    AnimationCompositionPlace PlaceAt(float seconds) noexcept;
     // section을 지나는 길로 다시 짓는다. head가 지금도 그 섹션이 든 사슬의 처음이면 그것이고,
     // 아니면 section이 든 첫 사슬이다. 새 재생이 연결도 다시 준다.
     void ChoosePath(uint32 section, uint32 head) noexcept;
@@ -188,9 +202,9 @@ private:
     bool IsInChain(uint32 section, uint32 head) const noexcept;
     // 새 판에서 기다리던 섹션으로 옮긴다.
     void ResumeWaiting(bool isLatest) noexcept;
-    // 부르는 쪽이 옮긴 것이다. 기다리던 섹션을 버린다.
+    // 부르는 쪽이 옮긴 것이다. 기다리던 섹션과 시간을 버린다.
     void MoveTo(const AnimationCompositionPlace& place) noexcept;
-    // place에서 다시 시작한다. 기다리던 섹션은 그대로다.
+    // place에서 다시 시작한다. 기다리던 것은 그대로다.
     void RestartAt(const AnimationCompositionPlace& place) noexcept;
     // 시간이 가는 방향의 처음이다. 멈춰 있으면 시작이다.
     AnimationCompositionPlace PathEntry() const noexcept;
@@ -213,10 +227,13 @@ private:
     AnimationCompositionPreviewPath path_;
     AnimationCompositionPlace place_{};
     Optional<Waiting> waiting_;
+    // 새 판을 기다리는 시간이다. waiting_과 함께 있지 않다.
+    Optional<float> wantedTime_;
     double speed_ = 1.0;
     double frameRate_ = 30.0;
     float rateScale_ = 1.0f;
     AnimationPreviewDirection direction_ = AnimationPreviewDirection::Forward;
+    uint32 moveCount_ = 0;
     bool isPlaying_ = true;
     bool isLooping_ = true;
     bool isAll_ = false;

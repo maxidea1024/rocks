@@ -24,6 +24,9 @@ namespace animation_composition_section_commands {
 constexpr StringView AddTitle = "Add Section";
 constexpr StringView RenameTitle = "Rename Section";
 constexpr StringView MoveTitle = "Move Section";
+constexpr StringView SetNextTitle = "Set Next Section";
+constexpr StringView LinkTitle = "Create Default Section Order";
+constexpr StringView ClearLinksTitle = "Clear Section Order";
 constexpr StringView DeleteTitle = "Delete Section";
 constexpr StringView DeleteManyTitle = "Delete Sections";
 
@@ -37,6 +40,21 @@ constexpr TextLiteral BadNameText =
     Loc("AnimationCompositionEditor.Section.BadName", "This name cannot be used.");
 constexpr TextLiteral NameTakenText =
     Loc("AnimationCompositionEditor.Section.NameTaken", "A section already has this name.");
+
+// 놓인 순서에서 section 바로 뒤에 있는 섹션의 이름이다. 마지막이면 None이다.
+Name FollowingName(Span<const AnimationCompositionSection> sections, usize section) noexcept {
+    const AnimationCompositionSection* following = nullptr;
+    for (usize index = 0; index < sections.Size(); ++index) {
+        const float time = sections[index].startTime;
+        const bool isAfter = time > sections[section].startTime ||
+                             (time == sections[section].startTime && index > section);
+        if (isAfter && (following == nullptr || time < following->startTime)) {
+            following = &sections[index];
+        }
+    }
+
+    return following != nullptr ? following->name : Name{};
+}
 
 } // namespace animation_composition_section_commands
 
@@ -188,6 +206,67 @@ void AnimationCompositionSectionCommands::SetTime(uint32 number, double time) no
                              return draft.MoveSections(Span<const uint32>(&index, 1),
                                                        time - draft.Sections()[index].startTime);
                          }));
+}
+
+// ---- 연결 ----
+
+void AnimationCompositionSectionCommands::SetNext(uint32 number,
+                                                  const Optional<uint32>& next) noexcept {
+    AnimationCompositionEdits& edits = *workspace_.edits;
+    (void)edits.Revision();
+    const Optional<uint32> section = edits.FindSection(number);
+    const Optional<uint32> target = next ? edits.FindSection(*next) : Optional<uint32>();
+    if (!section || (next && !target)) {
+        return;
+    }
+
+    (void)edits.Edit(
+        animation_composition_section_commands::SetNextTitle,
+        AnimationCompositionDraftEdit::CreateLambda([&](AnimationCompositionDraft& draft) noexcept {
+            AnimationCompositionSection value = draft.Sections()[*section];
+            value.nextSection = target ? draft.Sections()[*target].name : Name{};
+            return draft.SetSection(*section, value);
+        }));
+}
+
+bool AnimationCompositionSectionCommands::CanLinkInOrder() const noexcept {
+    (void)workspace_.edits->Revision();
+    const Span<const AnimationCompositionSection> sections = workspace_.edits->Draft().Sections();
+    for (usize index = 0; index < sections.Size(); ++index) {
+        if (!(sections[index].nextSection ==
+              animation_composition_section_commands::FollowingName(sections, index))) {
+            return workspace_.edits->CanEdit();
+        }
+    }
+
+    return false;
+}
+
+void AnimationCompositionSectionCommands::LinkInOrder() noexcept {
+    (void)workspace_.edits->Edit(
+        animation_composition_section_commands::LinkTitle,
+        AnimationCompositionDraftEdit::CreateLambda(
+            [](AnimationCompositionDraft& draft) noexcept { return draft.LinkSectionsInOrder(); }));
+}
+
+bool AnimationCompositionSectionCommands::CanClearLinks() const noexcept {
+    (void)workspace_.edits->Revision();
+    for (const AnimationCompositionSection& section : workspace_.edits->Draft().Sections()) {
+        if (!section.nextSection.IsNone()) {
+            return workspace_.edits->CanEdit();
+        }
+    }
+
+    return false;
+}
+
+void AnimationCompositionSectionCommands::ClearLinks() noexcept {
+    (void)workspace_.edits->Edit(
+        animation_composition_section_commands::ClearLinksTitle,
+        AnimationCompositionDraftEdit::CreateLambda([](AnimationCompositionDraft& draft) noexcept {
+            draft.ClearSectionLinks();
+            return Result<void>::Success();
+        }));
 }
 
 // ---- 고른 것 ----

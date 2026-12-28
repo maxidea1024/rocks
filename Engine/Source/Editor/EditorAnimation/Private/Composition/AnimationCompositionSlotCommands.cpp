@@ -11,6 +11,7 @@
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
 #include "AnimationCompositionSelection.h"
+#include "Preview/AnimationCompositionPreview.h"
 
 #include <Animation/Composition/AnimationComposition.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -45,6 +46,10 @@ constexpr TextLiteral DuplicateToolTip =
 constexpr TextLiteral DeleteText = Loc("AnimationCompositionEditor.Slot.Delete", "Delete Slot");
 constexpr TextLiteral LastSlotText =
     Loc("AnimationCompositionEditor.Slot.Last", "A composition needs at least one slot.");
+constexpr TextLiteral PreviewText = Loc("AnimationCompositionEditor.Slot.Preview", "Preview Slot");
+constexpr TextLiteral PreviewToolTip =
+    Loc("AnimationCompositionEditor.Slot.PreviewToolTip",
+        "Shows this slot on the whole body in the viewport. The composition is not changed.");
 constexpr TextLiteral RootMotionText =
     Loc("AnimationCompositionEditor.Slot.RootMotion", "Set as Root Motion Source");
 constexpr TextLiteral RootMotionToolTip =
@@ -251,6 +256,22 @@ void AnimationCompositionSlotCommands::FillTrackMenu(ui::MenuBuilder& menu, uint
     menu.AddEntry(Text(DeleteText), {.execute = runs(&AnimationCompositionSlotCommands::Remove),
                                      .canExecute = allows(canEdit && !isLast),
                                      .toolTip = isLast ? Text(LastSlotText) : Text()});
+    if (workspace_.preview.Lock()) {
+        const WeakPtr<AnimationCompositionPreview>& preview = workspace_.preview;
+        menu.AddEntry(Text(PreviewText),
+                      {.execute = Delegate<void()>::CreateLambda([preview, track]() noexcept {
+                           if (const SharedPtr<AnimationCompositionPreview> self = preview.Lock()) {
+                               self->ShowTrack(track);
+                           }
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda([preview, track]() noexcept {
+                           const SharedPtr<AnimationCompositionPreview> self = preview.Lock();
+                           return self && self->ShownTrack() == track;
+                       }),
+                       .check = ui::MenuCheckKind::Radio,
+                       .toolTip = Text(PreviewToolTip)});
+    }
+
     menu.AddEntry(Text(RootMotionText),
                   {.execute = runs(&AnimationCompositionSlotCommands::MoveToFront),
                    .canExecute = allows(canEdit && !isFirst),

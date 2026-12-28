@@ -345,10 +345,13 @@ void TimeRuler::CancelGesture() noexcept {
     const Gesture ended = gesture_;
     gesture_ = Gesture::None;
     switch (ended) {
-    case Gesture::Scrub:
-        scale_->SetCurrentTime(startTime_, startEvaluated_);
-        onScrub_.ExecuteIfBound(startTime_, EditChange::Final, startEvaluated_);
+    case Gesture::Scrub: {
+        // 화면을 옮긴 긁기만 화면을 되돌린다.
+        const bool hasEvaluated = button_ != input::MouseButton::Middle;
+        scale_->SetCurrentTime(startTime_, hasEvaluated || startEvaluated_);
+        onScrub_.ExecuteIfBound(startTime_, EditChange::Final, hasEvaluated);
         break;
+    }
     case Gesture::Range:
         WriteRange(startRange_, EditChange::Final);
         if (listener_) {

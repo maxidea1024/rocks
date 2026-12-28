@@ -20,6 +20,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AnimationCompositionEdits;
+class AnimationCompositionPreview;
 class AnimationCompositionTracks;
 class AnimationTimelineView;
 
@@ -30,6 +31,8 @@ struct AnimationCompositionWorkspace {
     AnimationCompositionTracks* tracks = nullptr;
     EditorPackageSet* packages = nullptr;
     SharedPtr<AnimationTimelineView> timeline{};
+    // 줄의 Preview Slot이 고치는 것이다. 없으면 그 항목이 없다.
+    WeakPtr<AnimationCompositionPreview> preview{};
     SharedPtr<ui::TextShaper> shaper{};
     // 클립보드다. 없는 함수의 명령은 꺼진다.
     ui::Platform platform{};

@@ -89,6 +89,10 @@ void TrackLaneView::SetOnDoubleClick(ClickHandler&& handler) noexcept {
     ReplaceHandler(onDoubleClick_, Move(handler));
 }
 
+void TrackLaneView::SetOnClick(ClickHandler&& handler) noexcept {
+    ReplaceHandler(onClick_, Move(handler));
+}
+
 void TrackLaneView::SetOnDragged(DragHandler&& handler) noexcept {
     ReplaceHandler(onDragged_, Move(handler));
 }
@@ -502,6 +506,7 @@ PointerReply TrackLaneView::OnPress(const PointerEvent& event, Vec2 local) noexc
             return {.handled = true};
         }
 
+        isPlainPress_ = mode == SelectMode::Replace;
         if (hit.id == TrackItemId::None) {
             gesture_ = Gesture::PressEmpty;
             break;
@@ -767,6 +772,17 @@ PointerReply TrackLaneView::OnRelease(const PointerEvent& event, Vec2 local) noe
         // 빈 곳을 그냥 누르면 선택을 지운다.
         if (mode == SelectMode::Replace) {
             ClearSelection();
+        }
+
+        if (isPlainPress_) {
+            onClick_.ExecuteIfBound(event, pressTime_, TrackHit{});
+        }
+
+        break;
+    case Gesture::PressItem:
+        gesture_ = Gesture::None;
+        if (isPlainPress_) {
+            onClick_.ExecuteIfBound(event, pressTime_, TrackHit{pressItem_, pressPart_});
         }
 
         break;

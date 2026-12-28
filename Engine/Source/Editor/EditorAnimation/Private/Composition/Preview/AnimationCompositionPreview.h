@@ -108,6 +108,11 @@ public:
     // 것이다.
     Optional<double> Time() const noexcept;
 
+    // 자리를 옮긴 횟수다. 있던 자리로 옮겨도 는다. 눈금을 다시 맞출 때를 안다.
+    uint32 MoveCount() const noexcept {
+        return state_.MoveCount();
+    }
+
     // 멈추고 seconds로 간다. 아직 재생할 것이 없으면 처음 재생할 때 그 시간에서 시작한다.
     void SeekTime(double seconds) noexcept;
 

@@ -26,6 +26,7 @@ class Element;
 class MenuBuilder;
 class TextShaper;
 class ToolBarBuilder;
+struct TrackHit;
 class UiTimer;
 
 } // namespace rocks::ui
@@ -37,6 +38,7 @@ class AnimationCompositionDetails;
 class AnimationCompositionDropTarget;
 class AnimationCompositionItemDetails;
 class AnimationCompositionPreview;
+class AnimationCompositionSectionsPanel;
 struct AnimationCompositionWorkspace;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
@@ -66,8 +68,8 @@ struct AnimationCompositionWindowArgs {
 
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
 // FAnimationEditor). 독 영역에 미리 보기, 타임라인과 재생 줄, Asset Details, 고른 것의 Details,
-// Preview Scene Settings, 놓을 수 있는 클립의 Asset Browser를 두고 편집 클래스와 트랙을 잇는다. UI
-// 스레드 전용이다.
+// Preview Scene Settings, 놓을 수 있는 클립의 Asset Browser, Composition Sections를 두고 편집
+// 클래스와 트랙을 잇는다. UI 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -125,6 +127,11 @@ public:
         return preview_;
     }
 
+    // Composition Sections 탭의 내용이다. 요소는 Release 뒤에도 남는다.
+    const SharedPtr<AnimationCompositionSectionsPanel>& Sections() const noexcept {
+        return sections_;
+    }
+
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
@@ -148,9 +155,15 @@ private:
     Result<void> BuildPreviewScene(const AnimationCompositionWindowArgs& args,
                                    ui::DockManager& area) noexcept;
     void ConnectPreviewScene() noexcept;
+    // 명령을 지은 뒤에 부른다.
+    Result<void> BuildSections() noexcept;
+    // 타임라인에서 누른 섹션을 미리 본다.
+    void OnItemClicked(const ui::TrackHit& hit) noexcept;
     // 미리 보기를 문서에 맞추고 그 시간을 눈금에 보인다.
     void UpdatePreview() noexcept;
     void ShowPreviewTime() noexcept;
+    // 문서의 길이와 frame rate를 눈금에 준다.
+    void UpdateTimeline() noexcept;
     // 타임라인과 미리 보기가 서로 부르지 않게 한다.
     void DisconnectPreview() noexcept;
     void ReleasePreview() noexcept;
@@ -203,9 +216,13 @@ private:
     SharedPtr<AnimationTimelineView> timeline_;
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<AnimationCompositionSectionsPanel> sections_;
     SharedPtr<ui::CommandList> windowCommands_;
     // 눈금에 마지막으로 준 미리 보기의 시간이다. 같으면 다시 주지 않아 눈금만 옮길 수 있다.
     Optional<double> followedTime_;
+    uint32 followedMoves_ = 0;
+    // 그때의 눈금의 시간이다. 달라졌으면 사용자가 눈금만 옮긴 것이다.
+    double shownTime_ = 0.0;
     SharedPtr<AnimationCompositionCommands> commands_;
     SharedPtr<AnimationCompositionDropTarget> drops_;
     // 두 속성 화면의 칸이다. 화면을 놓기 전에 비운다.

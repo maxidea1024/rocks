@@ -10,7 +10,11 @@
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
 #include "../Timeline/AnimationTimelineView.h"
+#include "AnimationCompositionCommands.h"
+#include "AnimationCompositionItem.h"
+#include "AnimationCompositionSelection.h"
 #include "Preview/AnimationCompositionPreview.h"
+#include "Preview/AnimationCompositionSectionsPanel.h"
 
 #include <Core/Delegate.h>
 #include <Core/Move.h>
@@ -19,10 +23,13 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/PreviewSceneTab.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Time/TrackHit.h>
+#include <ToolElements/Time/TrackLaneView.h>
 #include <UiFramework/Application/Commands.h>
 
 // 컴포지션 창의 미리 보기 연결이다(Docs/Design/AnimationComposition 13.15.7, 13.15.8절): 타임라인
-// 아래의 재생 줄, 눈금과 재생의 시간, Preview Scene Settings 탭, 창의 명령.
+// 아래의 재생 줄, 눈금과 재생의 시간, 섹션 누르기, Composition Sections와 Preview Scene Settings
+// 탭, 창의 명령.
 namespace rocks::editor {
 
 Result<void>
@@ -73,7 +80,38 @@ AnimationCompositionWindow::BuildPreview(const AnimationCompositionWindowArgs& a
                 preview_->SeekTime(time);
             }
         }));
+    timeline_->Lanes().SetOnClick(ui::TrackLaneView::ClickHandler::CreateLambda(
+        [this](const ui::PointerEvent&, double, const ui::TrackHit& hit) noexcept {
+            OnItemClicked(hit);
+        }));
     return timeline_->SetFooter(preview_->PlaybackBar());
+}
+
+void AnimationCompositionWindow::OnItemClicked(const ui::TrackHit& hit) noexcept {
+    // 보던 길에 든 섹션이면 길은 그대로다.
+    if (KindOfTrackItem(hit.id) == AnimationCompositionItemKind::Section) {
+        preview_->GoToSection(NumberOfTrackItem(hit.id));
+    }
+}
+
+Result<void> AnimationCompositionWindow::BuildSections() noexcept {
+    auto made = SharedPtr<AnimationCompositionSectionsPanel>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    sections_ = Move(made.Value());
+    return sections_->Build(
+        {.shaper = shaper_,
+         .edits = &edits_,
+         .commands = &commands_->Sections(),
+         .preview = preview_.Get(),
+         .onPicked = Delegate<void(uint32)>::CreateLambda([this](uint32 number) noexcept {
+             const ui::TrackItemId item =
+                 ToTrackItemId(AnimationCompositionItemKind::Section, number);
+             SelectAnimationCompositionItems(*timeline_, tracks_,
+                                             Span<const ui::TrackItemId>(&item, 1));
+         })});
 }
 
 Result<void>
@@ -106,6 +144,7 @@ void AnimationCompositionWindow::ConnectPreviewScene() noexcept {
 void AnimationCompositionWindow::UpdatePreview() noexcept {
     preview_->Update();
     ShowPreviewTime();
+    sections_->Update();
 }
 
 void AnimationCompositionWindow::ShowPreviewTime() noexcept {
@@ -117,19 +156,35 @@ void AnimationCompositionWindow::ShowPreviewTime() noexcept {
     }
 
     // 긁는 동안 한 프레임 늦은 시간을 주면 눈금이 되돌아간다. 같은 시간을 다시 주지 않으므로 자세를
-    // 두고 옮긴 눈금은 재생이 움직일 때까지 남는다.
-    if (timeline_->IsScrubbing() || (followedTime_ && *followedTime_ == *time)) {
+    // 두고 옮긴 눈금은 재생이 움직이거나 사용자가 자리를 옮길 때까지 남는다.
+    const uint32 moves = preview_->MoveCount();
+    const bool isShown = followedTime_ && *followedTime_ == *time && followedMoves_ == moves;
+    if (timeline_->IsScrubbing() || isShown) {
         return;
     }
 
     followedTime_ = time;
+    followedMoves_ = moves;
     timeline_->SetCurrentTime(*time);
+    shownTime_ = timeline_->CurrentTime();
+}
+
+void AnimationCompositionWindow::UpdateTimeline() noexcept {
+    const double length = timeline_->Length();
+    const bool isFollowing = followedTime_ && timeline_->CurrentTime() == shownTime_;
+    // 끄는 동안 눈금의 끝이 움직이면 포인터 밑의 시간이 달라진다. 놓은 뒤에 맞춘다.
+    timeline_->SetTimeline(edits_.Stored().Length(), Optional<FrameRate>(edits_.TimelineRate()));
+    // 짧아져 끝으로 잘린 눈금은 다시 길어지면 미리 보기의 시간으로 돌아온다.
+    if (isFollowing && timeline_->Length() != length) {
+        followedTime_.Reset();
+    }
 }
 
 void AnimationCompositionWindow::DisconnectPreview() noexcept {
     // 만들다 실패한 창에는 앞의 것만 있다.
     if (timeline_) {
         timeline_->SetOnTimeChanged({});
+        timeline_->Lanes().SetOnClick({});
         // 재생 줄은 미리 보기의 것이다. 비우는 것은 실패하지 않는다.
         (void)timeline_->SetFooter({});
     }

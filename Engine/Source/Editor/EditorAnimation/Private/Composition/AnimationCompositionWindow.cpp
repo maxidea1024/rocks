@@ -17,6 +17,7 @@
 #include "AnimationCompositionSelection.h"
 #include "AnimationCompositionWorkspace.h"
 #include "Preview/AnimationCompositionPreview.h"
+#include "Preview/AnimationCompositionSectionsPanel.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -65,6 +66,8 @@ constexpr TextLiteral DetailsText = Loc("AnimationCompositionEditor.Tab.Details"
 constexpr TextLiteral NothingSelectedText =
     Loc("AnimationCompositionEditor.Details.NothingSelected",
         "Select a section or a segment to see its details");
+constexpr TextLiteral SectionsText =
+    Loc("AnimationCompositionEditor.Tab.Sections", "Composition Sections");
 constexpr TextLiteral ClipsText =
     Loc("AnimationCompositionEditor.Tab.AssetBrowser", "Asset Browser");
 
@@ -192,6 +195,10 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
     }
 
     if (built) {
+        built = BuildSections();
+    }
+
+    if (built) {
         built = BuildDetails(args);
     }
 
@@ -243,6 +250,7 @@ AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept
             .tracks = &tracks_,
             .packages = &session_->Packages(),
             .timeline = timeline_,
+            .preview = WeakPtr<AnimationCompositionPreview>(preview_),
             .shaper = shaper_,
             .platform = platform,
             .onNotice =
@@ -398,7 +406,8 @@ Result<void> AnimationCompositionWindow::RegisterTabs(ui::DockManager& area) noe
          panel_icons::Details, details_.lease},
         {AnimationCompositionDetailsTab, DetailsText, itemDetails_.element, panel_icons::Details,
          itemDetails_.lease},
-        {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent}};
+        {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent},
+        {AnimationCompositionSectionsTab, SectionsText, sections_->Element(), {}}};
     for (const Row& row : rows) {
         auto spawner =
             ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content, row.lease);
@@ -436,6 +445,16 @@ Result<void> AnimationCompositionWindow::PlaceTabs(const AnimationCompositionWin
     }
 
     if (ready) {
+        ready = area.Dock(AnimationCompositionSectionsTab, AnimationCompositionAssetBrowserTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready) {
+        // 새로 넣은 탭이 앞에 온다.
+        ready = area.ActivateTab(AnimationCompositionAssetBrowserTab);
+    }
+
+    if (ready) {
         ready = area.DockAtEdge(AnimationCompositionAssetDetailsTab, ui::DockSide::Left, SideShare);
     }
 
@@ -469,6 +488,11 @@ void AnimationCompositionWindow::Release() noexcept {
     clips_.Reset();
     ReleaseDetails();
     DisconnectPreview();
+    // 명령과 미리 보기를 부르지 않게 먼저 놓는다.
+    if (sections_) {
+        sections_->Release();
+    }
+
     // 열린 메뉴와 물음을 먼저 닫는다. 메뉴의 칸이 닫히며 확정할 수 있어 edits_가 있어야 한다.
     if (commands_) {
         commands_->Release();
@@ -693,8 +717,7 @@ void AnimationCompositionWindow::Update() noexcept {
     }
 
     const uint64 revision = edits_.Revision();
-    // 끄는 동안 눈금의 끝이 움직이면 포인터 밑의 시간이 달라진다. 놓은 뒤에 맞춘다.
-    timeline_->SetTimeline(edits_.Stored().Length(), Optional<FrameRate>(edits_.TimelineRate()));
+    UpdateTimeline();
     UpdatePreview();
     if (session_->Revision() != listedIndex_ || !(edits_.Skeleton() == listedSkeleton_)) {
         listedIndex_ = session_->Revision();

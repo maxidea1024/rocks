@@ -53,7 +53,8 @@ public:
         EditListener* listener = nullptr;
     };
 
-    // 현재 시간을 옮긴다. evaluate가 거짓이면 화면을 그 시간으로 평가하지 않는다.
+    // 현재 시간을 옮긴다. evaluate가 거짓이면 화면을 그 시간으로 평가하지 않는다. 취소하면 처음
+    // 시간을 알리고, evaluate는 그 긁기가 화면을 옮겼는지다.
     using ScrubHandler = Delegate<void(double time, EditChange change, bool evaluate)>;
     using RangeHandler = Delegate<void(const Interval<double>& range, EditChange change)>;
     // 끌지 않은 오른쪽 클릭이다. time은 누른 자리의 시간(맞추지 않은 값)이다.

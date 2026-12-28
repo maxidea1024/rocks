@@ -32,6 +32,8 @@ struct PlayedCompositionSpec {
     bool hasEvents = false;
     float rateScale = 1.0f;
     StringView slotGroup = "DefaultGroup";
+    // 컴포지션의 스켈레톤이다. 메시의 것과 다르면 재생할 수 없다.
+    uint64 skeleton = SkeletonId;
 };
 
 // 장면은 CompositionBench의 것이다. 창을 열면 첫 사슬(Default → Loop, Loop는 자기로 돌아간다)을
@@ -107,7 +109,7 @@ struct CompositionPreviewBench : PreviewWindowBench<CompositionEditorBench> {
 
         const AnimationCompositionDraft& draft = Edits().Stored();
         AnimationCompositionShared& data = *made.Value();
-        data.skeleton = FixedId(SkeletonId);
+        data.skeleton = FixedId(spec.skeleton);
         data.slotGroup = meshes.Intern(spec.slotGroup);
         data.hasRootMotion = spec.hasRootMotion;
         data.rateScale = spec.rateScale;

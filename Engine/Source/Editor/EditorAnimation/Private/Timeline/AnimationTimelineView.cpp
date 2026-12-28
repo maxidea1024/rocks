@@ -635,7 +635,10 @@ void AnimationTimelineView::OnScrub(double time, ui::EditChange change, bool eva
     (void)change;
     // 눈금 줄은 양쪽의 여유까지 긁힌다. 축에는 긁은 시간이 이미 들어 있다.
     const double inside = math::Clamp(time, 0.0, length_);
-    scale_->SetCurrentTime(inside, evaluate);
+    if (inside != scale_->CurrentTime()) {
+        scale_->SetCurrentTime(inside, evaluate);
+    }
+
     ShowTime();
     onTimeChanged_.ExecuteIfBound(inside, evaluate);
 }

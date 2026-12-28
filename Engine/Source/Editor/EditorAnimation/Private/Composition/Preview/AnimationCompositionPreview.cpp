@@ -15,6 +15,7 @@
 #include <Animation/Composition/AnimationComposition.h>
 #include <AnimationTools/AnimationCompositionDraft.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -243,6 +244,11 @@ void AnimationCompositionPreview::FollowWritten() noexcept {
         return;
     }
 
+    // 원래 에셋을 재생하면 끄는 동안에도 번호가 바뀐다. 놓은 뒤에 한 번 적는다.
+    if (args_.edits->IsEditing()) {
+        return;
+    }
+
     recorded_ = written;
     if (auto added = versions_.Add(*args_.edits); !added) {
         // 재생은 된다. 고친 뒤에 보던 섹션을 이름이 아니라 시간으로 찾을 뿐이다.
@@ -353,13 +359,14 @@ Result<void> AnimationCompositionPreview::SetCustomSpeed(double speed) noexcept 
 }
 
 Optional<double> AnimationCompositionPreview::Time() const noexcept {
-    return CanSeek() ? Optional<double>(static_cast<double>(state_.Place().time))
+    return CanSeek() ? Optional<double>(static_cast<double>(state_.ShownTime()))
                      : Optional<double>();
 }
 
 void AnimationCompositionPreview::SeekTime(double seconds) noexcept {
+    // 문서의 길이까지만 간다. 도는 판보다 길면 새 판을 기다린다.
     if (CanPlay()) {
-        state_.Seek(seconds);
+        state_.Seek(math::Min(seconds, args_.edits->Stored().Length()));
     }
 }
 

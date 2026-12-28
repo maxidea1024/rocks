@@ -106,6 +106,10 @@ public:
     // 수정 키 없이 왼쪽을 두 번 눌렀을 때다. 그 항목만 고른 뒤 부른다. 빈 곳도 알린다. 그 누름은
     // 끌기를 시작하지 않는다. 비어 있으면 두 번째 누름도 보통 누름이다.
     void SetOnDoubleClick(ClickHandler&& handler) noexcept;
+    // 수정 키 없이 왼쪽으로 누른 항목을 끌지 않고 뗐을 때다. 고른 뒤 부른다. 빈 곳도 알린다. 끌 수
+    // 없는 항목을 끌려 한 것은 누름이 아니다. 고른 것이 바뀐 때가 아니라 누른 때를 알아야 할 때
+    // 쓴다(예: 누른 자리로 재생을 옮긴다).
+    void SetOnClick(ClickHandler&& handler) noexcept;
     // 항목을 끌어 옮기거나 자를 때마다 부른다. 놓을 때의 마지막 자리도 알리고, 취소하면 알리지
     // 않는다. 끄는 시간을 미리 보기가 따라가게 할 때 쓴다.
     void SetOnDragged(DragHandler&& handler) noexcept;
@@ -288,6 +292,7 @@ private:
     ChangedHandler onSelectionChanged_;
     ClickHandler onRightClick_;
     ClickHandler onDoubleClick_;
+    ClickHandler onClick_;
     DragHandler onDragged_;
     SharedPtr<UiTimer> poll_;
 
@@ -321,6 +326,8 @@ private:
     Vec2 pressAt_{};
     Vec2 dragAt_{};
     double pressTime_ = 0;
+    // 수정 키 없이 눌렀는지다.
+    bool isPlainPress_ = false;
     UniquePtr<TimeNavigation> navigation_;
     UniquePtr<TrackItemDrag> drag_;
     // 이번 끌기에서 붙을 시간들과 지금 붙은 시간이다.

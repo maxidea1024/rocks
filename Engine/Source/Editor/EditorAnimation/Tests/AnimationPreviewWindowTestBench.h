@@ -85,7 +85,7 @@ struct PreviewWindowBench : PreviewServices, PreviewBenchClock, Bench {
         CHECK(document);
         args.details.document = document ? document.Value() : nullptr;
         args.details.object = this->assets.Asset(assetId);
-        args.appliedEdits = applied.Get();
+        args.appliedEdits = hasAppliedEdits ? applied.Get() : nullptr;
         args.preview.worlds = &host;
         return args;
     }
@@ -238,6 +238,9 @@ struct PreviewWindowBench : PreviewServices, PreviewBenchClock, Bench {
     AssetEditorContent content;
     // 창을 열 에셋이다.
     uint64 assetId = 0;
+    // 거짓이면 미리 보기 에셋을 만들지 못하는 셸이다. 창은 원래 에셋을 재생한다. 창을 열기 전에
+    // 정한다.
+    bool hasAppliedEdits = true;
 
 private:
     bool StartEdits() noexcept {
