@@ -274,7 +274,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 #### 부르는 쪽의 쿠킹(ME9d1)
 
-머티리얼은 함수 안의 텍스처·컬렉션·profile까지 자기 참조 표에 갖고 있고, 표는 그 머티리얼을 저장할 때만 채운다. 함수에 텍스처를 더하고 적용하면 부르는 에셋이 모두 `MaterialReferencesOutOfSync`로 쿠킹에 실패한다. 함수 인스턴스가 텍스처를 덮을 때도 같다. UE는 표를 열 때 다시 만들므로 실패하지 않는다.
+머티리얼은 함수 안의 텍스처·컬렉션·profile까지 자기 참조 표에 갖고 있고, 표는 그 머티리얼을 저장할 때만 채운다. ME9d1 전에는 함수에 텍스처를 더하고 적용하면 부르는 에셋이 모두 `MaterialReferencesOutOfSync`로 쿠킹에 실패했다. 함수 인스턴스가 텍스처를 덮을 때도 같았다. UE는 표를 열 때 다시 만들므로 실패하지 않는다.
 
 - 쿠킹은 표를 늘 그래프에서 다시 만든다. artifact의 번호와 Hard 의존은 다시 만든 표를 따른다. 저장된 표는 색인의 의존 기록으로만 쓴다(MaterialSystem 12.8절 개정 184).
 - 함수도 자기 텍스처·컬렉션·profile을 Build 의존으로 적는다. 쿠킹 대상 고르기는 함수를 거쳐 그것들까지 넓힌다. 에디터의 준비 폐포와 전체 쿠킹이 같은 규칙을 쓴다(AssetSystem 10.2절 개정 61).

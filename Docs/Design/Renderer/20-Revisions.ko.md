@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 908(2026-12-28): 장면 IG의 voxel run이 `VoxelRowMoveThreshold`보다 크게 움직이게 고쳤다. 개정 906 뒤로 낱개 메시만 문턱을 따라 옛 voxel을 유지해, 묶음과 낱개의 대조가 프레임 3–5에서 실패했다. 묶음 안의 인스턴스에 문턱을 두지 않는 까닭을 55.5절에 적었다.
 - 개정 906(2026-12-27): 인스턴스 묶음의 voxel화(55.5절 RSI3a)를 두 층 clipmap과 삼각형 묶음 고르기(36.7절)에 합쳤다. 낱개 행은 `VoxelRowTracker`가, 인스턴스 묶음은 `VoxelGroupTracker`(전의 `VoxelMeshTracker`)가 맡는다. 묶음도 움직임 문턱, 머티리얼 값의 간격, 빠른 행 빼기(36.8절)를 따른다. `RenderInstancePolyteOnly`와 `RenderInstanceNoDistanceField`인 행은 낱개와 묶음 모두 넣지 않는다. 프레임 생성 장은 55장에서 57장으로 옮겼다.
 - 개정 905(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
 - 개정 904(2026-12-26): 지형 브랜치의 인스턴스 묶음·스플라인 메시와 라이트맵(RS7e1)을 합쳤다(30.6.3절). 라이트맵 행은 인스턴스 행 바로 다음 행이고, 있다는 것은 인스턴스 표지 `GpuSceneInstanceFlagLightmap`(64)으로 안다. 항목 9번의 w는 묶음과 스플라인의 연결만 담는다. 휘어서 굽는 스플라인 메시도 라이트맵을 가진다(`CanHaveLightmap`, `HasLightmapPolicy`). 인스턴스 묶음은 가지지 않는다.
