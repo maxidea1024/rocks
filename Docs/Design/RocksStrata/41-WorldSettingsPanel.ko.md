@@ -93,7 +93,7 @@ UE `FWorldTreeItem`·`SWorldTreeLabel`(`WorldTreeItem.cpp`)·`FActorBrowsingMode
    - 거르는 자리는 `SelectionSet::BuildNext`의 넣는 관문(admit)이다 — 넣는 쪽 전부(Replace·Add·Toggle의 새 원소)와 명령을 거치지 않는 `Apply`(구조 명령의 `select` 등)가 같은 관문을 지난다. Clear·Remove·Toggle의 빼는 쪽은 거르지 않는다(이미 든 것을 뺄 수 있다).
    - 뺀 수는 새 칸 `SelectionOutcome::unselectable`이다(같은 handle은 한 번 — `skipped`는 지금처럼 문서 객체가 아닌 handle 수).
    - Replace가 넣을 것이 하나도 없고 고를 수 없는 것이 있으면 선택을 그대로 둔다(WorldSettings만 누른 Replace가 선택을 비우지 않게 — 바뀜 없음, Transaction 없음).
-   - `EditCommands::Select`는 결과의 `unselectable`이 0이 아니면 Warning "{Count} objects cannot be selected (a level's world settings)"를 한 번 남긴다.
+   - `EditCommands::Select`는 결과의 `unselectable`이 0이 아니면 Warning "{Count} objects cannot be selected (world settings or generated actors)"를 한 번 남긴다.
 2. **삭제·교체·만들기.** 선택에 들 수 없으므로 편집기 삭제 명령은 닿지 않는다.
    - `WorldCommands::DestroyObjects`는 대상 Actor에 WorldSettings가 있으면 아무것도 지우지 않고 거부(`CommandIssue::InvalidTarget`, 그 대상 번호, InvalidArgument), Warning "Can't delete or replace a level's world settings."(UE `CanDeleteSelectedActor` 문구 — 쓰기 전에 전체를 본다: 일부만 지워지지 않게). 판정 오류는 Failed(그 오류)다. Replace Selected Actors 명령은 아직 없다(생기면 같은 검사).
    - `WorldCommands::SpawnActor`는 WorldSettings 파생 형을 거부한다(`CommandIssue::InvalidValue`, InvalidArgument, Warning "A level's world settings are created with the level and can't be spawned."). Level마다 하나는 World가 만든다 — 떠도는 WorldSettings는 고를 수도 지울 수도 없게 되기 때문이다(UE WorldSettings는 배치 불가 클래스).

@@ -126,6 +126,10 @@ public:
     Result<const MaterialStaticParameterValue*>
     FindStaticParameter(Guid id, MaterialStaticParameterKind kind) noexcept;
 
+    // 그래프에 노드가 없는 정적 스위치 id가 켜졌는지다(IsGeneratedStaticSwitch). 값이 없으면
+    // 거짓이다. 레이어 안에서도 Global 값을 본다.
+    bool GeneratedSwitch(Guid id) const noexcept;
+
     // 도달 판정 모드인가다(MaterialTranslationInput::allStaticBranches — 5.4절 V12 개정 65).
     bool AllStaticBranches() const noexcept;
     // 번역 입력의 칠 layer weight와 미리보기 여부다(지형 14.6.2절).

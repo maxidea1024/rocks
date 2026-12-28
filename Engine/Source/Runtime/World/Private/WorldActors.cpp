@@ -68,6 +68,11 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 저장하지 않는 Actor는 이어받을 영속 ID가 없다(17.3절 ERD236).
+    if (params.transient && params.entityGuid != Guid{}) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     if (params.editorPreview && Kind() != WorldKind::Editor) {
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
@@ -129,7 +134,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 32장 32.75절 c6a-D1).
     const bool runtime = placement != nullptr
                              ? placement->spawnedList
-                             : editorPreview || CreatesRuntimeObjects() ||
+                             : params.transient || editorPreview || CreatesRuntimeObjects() ||
                                    (params.spawnedDuringPlay && RunsGameplayHooks());
     const ObjectOrigin origin = placement != nullptr ? placement->origin
                                 : runtime            ? ObjectOrigin::Runtime
@@ -285,7 +290,11 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
     record.entityId = entityGuid;
-    if (params.entityGuid == Guid{}) {
+    record.transient = placement != nullptr ? placement->transient : params.transient;
+    if (params.transient) {
+        // 순번 없이 entityId로 seed를 정한다(다른 Actor의 순번을 밀지 않는다 — 17.3절 ERD236).
+        record.runtimeSpawn = 0;
+    } else if (params.entityGuid == Guid{}) {
         record.runtimeSpawn = ++runtimeSpawns_;
     } else if (params.spawnedDuringPlay) {
         record.runtimeSpawn = ++respawns_;
@@ -819,7 +828,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     }
 
     // Component 등록 hook(17.8절 — UE PostRegisterAllComponents). 편집 World도 부른다. 게임 World는
-    // PreAwake 전이다. 표지를 먼저 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다.
+    // PreAwake 전이다. 마커를 먼저 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다.
     // 거짓이면 hook 안에서 Actor 파괴가 요청됐다(OnRegister 안 파괴와 같다 — OnDestroy 없이 정리).
     auto notifyComponentsRegistered = [this, actor]() noexcept {
         ActorRecord* current = FindActorRecord(actor);
@@ -1464,7 +1473,7 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         RefreshTicks(object);
     }
 
-    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 컴포넌트 분기는
+    // Actor의 숨김·충돌 마커 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 컴포넌트 분기는
     // Actor handle을 받지 않는다).
     if (actor && (bits & EditEffectBit(EditEffect::Visibility)) != 0) {
         ApplyActorVisibility(object);
@@ -1473,11 +1482,21 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
     if (actor && (bits & EditEffectBit(EditEffect::ActorCollision)) != 0) {
         ApplyActorCollision(object);
     }
+
+    // 값을 모두 고친 뒤의 모습으로 알리도록 마지막에 한다.
+    if (actor && (bits & EditEffectBit(EditEffect::Navigation)) != 0) {
+        (void)With<Actor>(object, [](Actor& value) noexcept { value.OnNavigationValuesEdited(); });
+    }
 }
 
 bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr && record->hidden;
+}
+
+bool World::IsTransientActor(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->transient;
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -1601,7 +1620,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 레벨 스크립트도 같은 허용 표지만 지운다(수명 만료·KillZ 등 — LevelScript 11.4절).
+    // 레벨 스크립트도 같은 허용 마커만 지운다(수명 만료·KillZ 등 — LevelScript 11.4절).
     if (!levelActorTeardown_ && IsProtectedLevelScript(actor)) {
         return RejectLevelScriptDestroy(actor);
     }

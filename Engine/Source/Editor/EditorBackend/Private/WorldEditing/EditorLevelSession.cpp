@@ -145,6 +145,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     desc.subsystems = subsystemTypes_.View();
     desc.settings = config_.settings;
     desc.outerSubsystems = config_.outerSubsystems;
+    desc.gcScheduler = config_.scheduler;
     desc.worldSettingsType = config_.worldSettingsType;
     auto madeWorld = UniquePtr<World>::TryMake(allocator_, allocator_, *config_.types, desc);
     if (!madeWorld) {

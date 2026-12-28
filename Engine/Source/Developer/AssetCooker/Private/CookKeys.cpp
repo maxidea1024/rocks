@@ -223,6 +223,7 @@ private:
             return sized;
         }
 
+        const CookDerivedEdges declared(*request_.index, request_.processors, request_.profile);
         for (usize at = 0; at < limit; ++at) {
             first[at] = static_cast<uint32>(targets.Size());
             auto add = [&](AssetId dependency) noexcept -> Result<void> {
@@ -231,7 +232,7 @@ private:
                                                          : targets.TryPushBack(*node);
             };
             if (kind == PackageDependencyKind::Hard) {
-                if (auto added = ForEachHardCookEdge(*request_.index, *nodes_[at], add); !added) {
+                if (auto added = ForEachHardCookEdge(declared, *nodes_[at], add); !added) {
                     return added;
                 }
 

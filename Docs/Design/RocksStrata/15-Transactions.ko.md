@@ -57,7 +57,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
    - **되쓰기:** UE `Cancel`은 기록만 버리고 바뀐 값을 그대로 둔다. Rocks는 되돌린다 — 취소 뒤 기록 없는 변경이 남으면 다음 undo가 그것을 건너뛰어 상태가 어긋나기 때문이다.
    - `ApplyUndo`가 Failure(`ShuttingDown`·`OutOfMemory` 등 — 아무것도 쓰지 않음)면 Transaction을 목록에 되돌리고 열린 상태를 유지한 채 오류를 돌려준다(호출자가 End로 확정하거나 다시 Cancel한다). 대상별 실패(살아 있지 않은 객체)는 로그로 남기고 결과로 돌려준다.
    - 성공하면 Transaction을 해제하고 떼어 둔 redo·예산 초과분을 되살린다. 깊이 0. 통지 `Canceled`.
-4. **TransactionScope** — 생성자가 Begin, 소멸자가 End(그 id)다. `Cancel()` 뒤 소멸자는 End를 부르지 않는다(UE `IsOutstanding`). Begin이 실패한 범위는 아무것도 하지 않고(`IsOpen()` 거짓) 원인을 로그로 남긴다.
+4. **TransactionScope** — 생성자가 Begin, 소멸자가 End(그 id)다. `Cancel()` 뒤 소멸자는 End를 부르지 않는다(UE `IsOutstanding`). 다른 쪽이 이미 취소한 범위는 `Abandon()`으로 놓는다(아직 열려 있으면 계약 위반이다). Begin이 실패한 범위는 아무것도 하지 않고(`IsOpen()` 거짓) 원인을 로그로 남긴다.
 5. **TransactionToken** — 여러 프레임에 걸친 작업용이다. `TransactionHistory::BeginToken(제목)`이 열고, 토큰의 `End()`·`Cancel()`이 닫는다. 끝내지 않고 소멸하면 End다(drag가 놓쳐도 기록이 남게 — 소멸 경로는 경고 로그). **규칙:** `InteractiveEdit::Begin`은 열린 Transaction(범위나 토큰) 안에서 부른다. Update는 `OnBeforeEdit`를 다시 부르지 않으므로 drag 중간에 연 Transaction은 아무것도 기록하지 못하기 때문이다. 열린 Transaction 없이 Begin한 drag는 15.4절 규칙대로 진단 로그가 남는다.
 
 ### 15.4 기록

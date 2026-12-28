@@ -63,6 +63,8 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     // 에셋 창으로 연다).
     {"TerrainLayerInfo", Loc("AssetKind.TerrainLayerInfo", "Terrain Layer Info"),
      KindIcon("AssetBrowser/Landscape"), ui::ThemeSlot::AccentBlue, AssetCategory::Misc},
+    {"TerrainGrassType", Loc("AssetKind.TerrainGrassType", "Terrain Grass Type"),
+     KindIcon("AssetBrowser/Landscape"), ui::ThemeSlot::AccentBlue, AssetCategory::Misc},
 };
 
 } // namespace

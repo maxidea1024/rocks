@@ -137,6 +137,48 @@ TEST(Renderer_SimpleElementNearPlaneClip) {
     }
 }
 
+// 선의 depthBias(39.5e절 RS13d2d)는 장치 깊이(z / w)에 그대로 더해진다: w가 다른 두 끝, 1픽셀 선과
+// 두꺼운 선이 모두 같다. 유한하지 않은 값이 있는 집합은 그리지 않는다.
+TEST(Renderer_SimpleElementDepthBias) {
+    SystemAllocator allocator;
+    render::RenderView view = IdentityView();
+    // w = z, z = 1(행 벡터)이라 장치 깊이는 1 / 거리다(reversed-Z 원근).
+    Mat4d perspective = Mat4d::Identity();
+    perspective.At(2, 2) = 0.0;
+    perspective.At(3, 2) = 1.0;
+    perspective.At(2, 3) = 1.0;
+    perspective.At(3, 3) = 0.0;
+    view.translatedWorldToClip = perspective;
+    constexpr float bias = 0.125f;
+    constexpr double near = 4.0;
+    constexpr double far = 16.0;
+    RenderSimpleLine lines[] = {{Vec3d(0.0, 0.0, near), Vec3d(1.0, 0.0, far), Red, 0.0f},
+                                {Vec3d(0.0, 0.0, near), Vec3d(1.0, 0.0, far), Red, 2.0f}};
+    lines[0].depthBias = bias;
+    lines[1].depthBias = bias;
+    RenderSimpleElementSet set;
+    set.lines = lines;
+    SimpleElementViewVertices out(allocator);
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 1u << 10, out) == 0);
+    const render::SimpleElementBatch& world = WorldNormal(out);
+    REQUIRE(world.lines.Size() == 2 && world.triangles.Size() == 6);
+    const auto depthOf = [](const render::SimpleElementVertex& vertex) noexcept {
+        return vertex.clip[2] / vertex.clip[3];
+    };
+    CHECK(Near(depthOf(world.lines[0]), 1.0 / near + bias));
+    CHECK(Near(depthOf(world.lines[1]), 1.0 / far + bias));
+    for (const render::SimpleElementVertex& vertex : world.triangles) {
+        CHECK(Near(depthOf(vertex), 1.0 / static_cast<double>(vertex.clip[3]) + bias));
+    }
+
+    float infinity = 0.0f;
+    platform::MemoryCopy(&infinity, &FloatInfinityBits, sizeof(infinity));
+    lines[1].depthBias = infinity;
+    CHECK(!render::IsValidSimpleElementSet(set));
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&set, 1), 1u << 10, out) == 0);
+    CHECK(out.IsEmpty());
+}
+
 // 정점 상한을 넘으면 그 요소부터 빼고 수를 돌려준다. 유효하지 않은 집합·다른 view 집합은
 // 건너뛴다.
 TEST(Renderer_SimpleElementLimitsAndFilters) {

@@ -116,7 +116,7 @@ struct SkinnedBoxMesh {
 //   REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
 //   CHECK(bench.instances.Candidates().Size() == 1);
 struct Bench {
-    Bench() noexcept
+    explicit Bench(uint32 maxRows = 64, uint32 growthRows = 4096) noexcept
         : single(50.0), split(50.0), skinned(50.0), meshes(allocator), materials(allocator),
           masked(allocator, OptionsOf(MaskedMaterial)),
           twoSided(allocator, OptionsOf(TwoSidedMaterial)),
@@ -124,7 +124,7 @@ struct Bench {
           additive(allocator, OptionsOf(AdditiveMaterial)), sky(allocator, OptionsOf(SkyMaterial)),
           waving(allocator, OptionsOf(WavingMaterial)), water(allocator, OptionsOf(WaterMaterial)),
           skin(allocator, OptionsOf(SkinMaterial)), scene(allocator, Scene),
-          gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
+          gpu(allocator, GpuSceneDesc{maxRows, 2, 0, growthRows}), geometries(allocator),
           opacity(allocator, geometries), hits(allocator), instances(allocator) {
         split.desc.sections = splitSections;
         geometries.SetTriangleBudget(settings.buildTrianglesPerFrame);

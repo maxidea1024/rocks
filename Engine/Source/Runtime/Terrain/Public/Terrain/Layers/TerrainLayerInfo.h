@@ -20,7 +20,7 @@ struct TerrainSettings;
 
 // 칠 layer 하나의 정의 에셋이다(Docs/Design/Terrain 2.6절 — UE ULandscapeLayerInfoObject,
 // L/Classes/LandscapeLayerInfoObject.h:56–263). 지형의 targetLayers가 칠 layer 이름 → 이 에셋으로
-// 잇고, 편집 원천·병합은 이 에셋의 id로 칠 layer를 가리킨다. 구멍 layer는 엔진 콘텐츠
+// 잇고, 편집 소스·병합은 이 에셋의 id로 칠 layer를 가리킨다. 구멍 layer는 엔진 콘텐츠
 // `/Engine/Terrain/HoleLayer`(EngineTerrainHoleLayerId)다.
 //
 // 필드 배치는 UE와 같다: 이름·물리 재질·단단함·사용 표시 색·섞기 방식·섞기 묶음은 모든 빌드,

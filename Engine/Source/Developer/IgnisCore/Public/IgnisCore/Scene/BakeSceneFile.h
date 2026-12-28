@@ -30,6 +30,8 @@ inline constexpr uint8 BakeSceneMagic[4] = {'R', 'I', 'G', 'B'};
 inline constexpr uint32 BakeSceneFormatVersion = 1;
 // chunk마다 첫 값으로 두는 schema 판이다. 한 chunk의 내용만 늘릴 때 그 chunk의 판을 올린다.
 inline constexpr uint32 BakeSceneChunkSchemaVersion = 1;
+// Meshes chunk의 schema 판이다(CM6b3 — variant를 더했다, Docs/Design/Ignis 14.8.3절).
+inline constexpr uint32 BakeSceneMeshesSchemaVersion = 2;
 // Settings chunk의 schema 판이다(IG7a — supportLowQualityLightmaps를 더했다, Docs/Design/Ignis
 // 14.15.3절).
 inline constexpr uint32 BakeSceneSettingsSchemaVersion = 2;

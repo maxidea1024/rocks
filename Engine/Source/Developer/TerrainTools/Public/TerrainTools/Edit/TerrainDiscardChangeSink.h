@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 
 namespace rocks {
@@ -23,6 +24,13 @@ public:
         (void)entry;
         return Result<void>::Success();
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& record) noexcept override {
+        (void)record;
+        return Result<void>::Success();
+    }
+#endif
 };
 
 } // namespace rocks

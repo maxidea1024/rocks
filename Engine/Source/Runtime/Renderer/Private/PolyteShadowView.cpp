@@ -1,11 +1,16 @@
 #include <Renderer/PolyteShadowView.h>
 
 #include <Platform/PlatformMath.h>
+#include <Renderer/InstanceVisibility.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/ShadowViewConstants.h>
 
 namespace rocks::render {
 
 namespace {
+
+static_assert(PolyteCullCameraCount == MaxShadowCullCameras);
 
 // clip z를 w − z로 바꾼다.
 Mat4d WithReversedShadowDepth(Mat4d matrix) noexcept {
@@ -28,7 +33,8 @@ Mat4d ShadowViewToClip(const ShadowViewSetup& setup) noexcept {
 
 } // namespace
 
-PolyteCullView PolyteShadowViewOf(const ShadowViewSetup& setup) noexcept {
+PolyteCullView PolyteShadowViewOf(const ShadowViewSetup& setup,
+                                  Span<const RenderViewResult> cameras) noexcept {
     const bool ortho = IsOrthographicShadow(setup.kind);
     PolyteCullView view;
     PolyteCullCamera& camera = view.current;
@@ -45,6 +51,9 @@ PolyteCullView PolyteShadowViewOf(const ShadowViewSetup& setup) noexcept {
     view.nearPlane = ortho ? 1.0f : static_cast<float>(setup.nearZ);
     view.nearClip = !ortho;
     view.raster = PolyteRasterMode::Hardware;
+    float cameraCount = 0.0f;
+    WriteShadowCullCameras(cameras, setup.origin, view.cullCameras, cameraCount);
+    view.cullCameraCount = static_cast<uint32>(cameraCount);
     return view;
 }
 

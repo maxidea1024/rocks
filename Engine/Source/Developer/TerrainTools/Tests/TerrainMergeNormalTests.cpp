@@ -33,7 +33,7 @@ struct ReferenceNormal {
 
 // ExtractSampleInfo(:79–86): 격자 밖이나 component 없는 칸은 w = 0. 위치는
 // float3((좌표 + 0.5) * LandscapeGridScale.xy, ScaleHeight(높이))이고, 좌표는 지형 전체 정점 좌표
-// (격자 원점 + 격자 안 좌표 — Rocks 5.3절 4)다.
+// (격자 원점 + 격자 안 좌표 — Rocks 5.3절 4)다. scale은 크기만 쓴다(Rocks 5.3절 4).
 ReferenceSample ReferenceExtractSampleInfo(const TerrainNormalGrid& grid, int32 x,
                                            int32 y) noexcept {
     const bool inside = x >= 0 && y >= 0 && x < grid.width && y < grid.height;
@@ -42,11 +42,14 @@ ReferenceSample ReferenceExtractSampleInfo(const TerrainNormalGrid& grid, int32 
     // 격자 밖 표본의 높이는 w = 0이라 결과에 들어가지 않는다(UE는 clamp 표본을 읽는다).
     const float packedHeight = inside ? static_cast<float>(grid.heights[index]) : 32768.0f;
     ReferenceSample sample;
-    sample.x = (static_cast<float>(grid.originX + x) + 0.5f) * static_cast<float>(grid.scale.x);
-    sample.y = (static_cast<float>(grid.originY + y) + 0.5f) * static_cast<float>(grid.scale.y);
+    sample.x =
+        (static_cast<float>(grid.originX + x) + 0.5f) * math::Abs(static_cast<float>(grid.scale.x));
+    sample.y =
+        (static_cast<float>(grid.originY + y) + 0.5f) * math::Abs(static_cast<float>(grid.scale.y));
     // ScaleHeight(:69–72): (InHeight − LANDSCAPE_MID_VALUE) * InLandscapeGridScale.z *
     // TERRAIN_ZSCALE.
-    sample.z = (packedHeight - 32768.0f) * static_cast<float>(grid.scale.z) * (1.0f / 128.0f);
+    sample.z =
+        (packedHeight - 32768.0f) * math::Abs(static_cast<float>(grid.scale.z)) * (1.0f / 128.0f);
     sample.w = hasComponent ? 1.0f : 0.0f;
     return sample;
 }
@@ -442,14 +445,35 @@ TEST(TerrainTools_NormalsRejectInvalidArguments) {
     uint8 edgeY[9] = {};
     CHECK(TerrainMerge::ComputeNormals(edgeOrigin, 0, 0, 3, 3, Span<uint8>(edgeX),
                                        Span<uint8>(edgeY)));
+}
 
-    // 음수 scale Z(뒤집힌 지형)는 받는다.
-    TerrainNormalGrid flipped = grid;
-    flipped.scale = Vec3d(100.0, 100.0, -100.0);
-    uint8 flippedX[9] = {};
-    uint8 flippedY[9] = {};
-    CHECK(TerrainMerge::ComputeNormals(flipped, 0, 0, 3, 3, Span<uint8>(flippedX),
-                                       Span<uint8>(flippedY)));
+// 뒤집힌 지형(음수 scale)의 법선은 뒤집지 않은 지형과 같다: 그릴 때 local → world 축이 뒤집는다.
+TEST(TerrainTools_NormalsOfMirroredScale) {
+    const uint16 heights[9] = {Mid,       Mid + 64,  Mid + 200, Mid - 100, Mid + 30,
+                               Mid + 500, Mid + 900, Mid - 700, Mid + 10};
+    TerrainNormalGrid grid;
+    grid.width = 3;
+    grid.height = 3;
+    grid.heights = Span<const uint16>(heights);
+    grid.scale = Vec3d(97.3, 101.7, 113.1);
+    const Vec3 plain = TerrainMerge::ComputeNormal(grid, 1, 1);
+    CHECK(plain.x != 0.0f && plain.y != 0.0f && plain.z > 0.0f);
+    uint8 plainX[9] = {};
+    uint8 plainY[9] = {};
+    REQUIRE(
+        TerrainMerge::ComputeNormals(grid, 0, 0, 3, 3, Span<uint8>(plainX), Span<uint8>(plainY)));
+    for (int32 signs = 1; signs < 8; ++signs) {
+        TerrainNormalGrid mirrored = grid;
+        mirrored.scale = Vec3d((signs & 1) != 0 ? -97.3 : 97.3, (signs & 2) != 0 ? -101.7 : 101.7,
+                               (signs & 4) != 0 ? -113.1 : 113.1);
+        uint8 mirroredX[9] = {};
+        uint8 mirroredY[9] = {};
+        REQUIRE(TerrainMerge::ComputeNormals(mirrored, 0, 0, 3, 3, Span<uint8>(mirroredX),
+                                             Span<uint8>(mirroredY)));
+        for (usize index = 0; index < 9; ++index) {
+            CHECK(mirroredX[index] == plainX[index] && mirroredY[index] == plainY[index]);
+        }
+    }
 }
 
 } // namespace rocks::test::terrain_merge_normal_tests_file

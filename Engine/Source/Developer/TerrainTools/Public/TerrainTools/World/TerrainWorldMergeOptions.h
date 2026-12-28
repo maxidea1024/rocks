@@ -4,6 +4,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Object/AssetId.h>
+
 namespace rocks {
 
 // World 병합 처리 한 번(TerrainWorldMerge::Process)의 선택이다(Docs/Design/Terrain 5.7절
@@ -21,6 +25,16 @@ namespace rocks {
 //   auto merged = TerrainWorldMerge::Process(world, guid, paintLayers, world.Access(), options);
 struct TerrainWorldMergeOptions {
     bool deferFieldWrites = false;
+    // 같은 LOD 그룹의 다른 지형을 보지 않는다(9.3.1절 "끄는 동안"). 경계 법선은 저장된 줄로
+    // 구하고, 줄을 바꾸거나 다른 지형의 병합을 예약하지 않는다. 지형의 위치를 끄는 동안에 쓰고,
+    // 놓은 뒤 그룹 지형을 다시 견준다(TerrainEditorGroupWatch).
+    bool holdGroups = false;
+    // 병합을 예약한 다른 지형의 GUID를 더한다(비우지 않는다 — 같은 지형은 처리 한 번에 하나다).
+    // 처리가 실패해도 그때까지 예약한 것이 들어 있다. null이면 모으지 않는다.
+    Array<Guid>* groupTerrains = nullptr;
+    // 로드되지 않아 이번에 패치가 빠진 레벨을 더한다(15.7절 — 이미 있으면 더하지 않는다). 부르는
+    // 쪽이 레벨의 이름을 찾아 알린다. null이면 처리가 레벨의 id로 Warning을 남긴다.
+    Array<AssetId>* missingPatchLevels = nullptr;
 };
 
 } // namespace rocks

@@ -252,10 +252,11 @@ Result<void> CopyBuildMesh(const MeshSource& source, bool copyWeights, MeshSourc
 
 // 사본에 값 정리(SanitizeMeshSource)를 하고 경고를 원본 속성 번호로 바꿔 out 뒤에 붙인다. 실패
 // 진단(failure — 늘 있다)의 속성 번호도 원본 번호로 바꾼다. options.scratch는 null이 아니어야 한다.
+// settings가 UV를 float로 두면 UvOutOfRange는 붙이지 않는다(half에서만 정밀도를 잃는다).
 // 오류: 값 정리 실패(가중치 합 0), 할당 실패.
 Result<void> SanitizeWorkMesh(MeshSource& work, const WorkAttributes& attributes,
-                              const MeshValidateOptions& options, Array<MeshDiagnostic>& out,
-                              MeshDiagnostic* failure) noexcept;
+                              const MeshBuildSettings& settings, const MeshValidateOptions& options,
+                              Array<MeshDiagnostic>& out, MeshDiagnostic* failure) noexcept;
 
 // 5.2절 3·5단계 결과다. basis의 span은 work의 코너 속성 값을 가리킨다.
 struct LodBases {

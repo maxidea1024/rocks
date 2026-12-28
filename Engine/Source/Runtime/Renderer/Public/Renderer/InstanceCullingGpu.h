@@ -42,6 +42,8 @@ PrepareInstanceCullingPipelines(ShaderSet& shaders, PipelineCache& cache,
 struct InstanceCullingInputs {
     // GPU Scene(RGBA32Float typed SRV)과 CPU InstanceIndices·후보 목록(R32Uint typed SRV)이다.
     GraphBufferView sceneData;
+    // 인스턴스 묶음 값(RGBA32Float — 55.4절)이다. 묶음이 없는 장면도 1원소다.
+    GraphBufferView instanceGroups;
     GraphBufferView indices;
     GraphBufferView entryCandidates;
     // view 항목 범위(InstanceIndices 안 절대 위치)와 항목마다 그 묶음 시작(R32Uint, 범위 크기)이다.
@@ -58,8 +60,8 @@ struct InstanceCullingInputs {
 };
 
 // 판정 CS 하나를 더한다(phase 1·2). viewRows는 단계 view 값(translated world → clip 네 행, 카메라
-// 위치 상위·하위 — 1차는 직전 값)이고 hzb는 그 단계 HZB furthest(전체 mip view)다. constants의
-// counts.x·y는 이 함수가 채운다. 오류: 그래프 생성 실패.
+// 위치 상위·하위 — 1차는 직전 값, 지금 카메라 위치 상위·하위)이고 hzb는 그 단계 HZB furthest(전체
+// mip view)다. constants의 counts.x·y는 이 함수가 채운다. 오류: 그래프 생성 실패.
 ROCKS_RENDERER_API Result<void>
 AddInstanceCullPass(RenderGraph& graph, const InstanceCullingPipelines& pipelines,
                     const InstanceCullingInputs& inputs, uint32 phase,

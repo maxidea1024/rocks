@@ -4,10 +4,48 @@
 
 #include <Core/Module/ModuleEntry.h>
 #include <MaterialCook/MaterialCookFormats.h>
+#include <Meta/GeneratedType.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 
 // 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
 // STD212).
 namespace rocks {
+
+namespace {
+
+// 레벨 처리기에 지형 행 쿠커 둘을 건다(Docs/Design/Terrain 9.7.5절).
+Result<void> AddTerrainLevelCookers(ProductCookProcessors& processors) noexcept {
+    if (auto set = processors.terrainCollision.SetPhysicsSettings(
+            processors.staticMesh.GetPhysicsSettings());
+        !set) {
+        return set;
+    }
+
+    if (auto added = processors.level.AddComponentDataCooker(GeneratedType<TerrainComponent>::Id(),
+                                                             processors.terrainComponents);
+        !added) {
+        return added;
+    }
+
+    return processors.level.AddComponentDataCooker(GeneratedType<TerrainCollisionComponent>::Id(),
+                                                   processors.terrainCollision);
+}
+
+// 레벨 처리기에 메시 컴포넌트의 행 쿠커를 건다(Docs/Design/EngineRuntime 46.6절).
+Result<void> AddMeshLevelCookers(ProductCookProcessors& processors) noexcept {
+    if (auto set = processors.splineMeshCollision.SetPhysicsSettings(
+            processors.staticMesh.GetPhysicsSettings());
+        !set) {
+        return set;
+    }
+
+    return processors.level.AddComponentDataCooker(GeneratedType<SplineMeshComponent>::Id(),
+                                                   processors.splineMeshCollision);
+}
+
+} // namespace
 
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept {
     if (state == nullptr) {
@@ -130,6 +168,20 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto added = AddMeshLevelCookers(processors); !added) {
+        return added;
+    }
+
+    if (auto added = AddTerrainLevelCookers(processors); !added) {
+        return added;
+    }
+
+    if (auto registered =
+            RegisterTerrainGrassTypeCookProcessor(&processors.terrainGrassType, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterPrefabCookProcessor(&processors.prefab, table); !registered) {
         return registered;
     }
@@ -226,7 +278,16 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    return table.AddDerivedGenerator(processors.terrainCombination);
+    if (auto registered = table.AddDerivedGenerator(processors.terrainCombination); !registered) {
+        return registered;
+    }
+
+    if (auto registered = table.AddDerivedGenerator(processors.terrainLayerPreview); !registered) {
+        return registered;
+    }
+
+    return table.AddDerivedGenerator(processors.terrainPolyte,
+                                     &TerrainPolyteGenerator::IsCookedFor);
 }
 
 void SetProductScriptClassCookSource(ProductCookProcessors& processors,

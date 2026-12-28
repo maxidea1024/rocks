@@ -34,7 +34,7 @@ public:
 
     // 노드가 쓰는 파생 에셋의 레시피를 더한다(Docs/Design/AssetSystem 24.2절 — 색인 태그는
     // AssetTagSink::AddDerivedAsset과 같은 글이다). 레벨은 원본 에셋을 Hard로 참조하고, 쿠킹하면
-    // 파생 에셋이 레벨과 함께 실린다.
+    // 파생 에셋을 그 노드가 든 본문과 함께 읽는다(스트리밍 레벨이면 셀, 아니면 레벨).
     //
     // 사용 예: sink.AddDerivedAsset({"TerrainMaterial", material, "0:grass,1:rock"});
     //

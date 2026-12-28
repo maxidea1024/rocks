@@ -613,6 +613,15 @@ void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
     }
 }
 
+void MeshComponent::MarkRenderPrimitiveSplineMeshDirty() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->MarkSplineMeshDirty(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+}
+
 void MeshComponent::OnTransformUpdated() noexcept {
     PrimitiveComponent::OnTransformUpdated();
     MarkRenderPrimitiveTransformDirty();

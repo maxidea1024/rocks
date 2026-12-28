@@ -17,6 +17,10 @@
 //   instance->staticLayerWeights.TryPushBack(grass);
 namespace rocks::material {
 
+// 텍스처를 읽지 않고 weight가 늘 1이라는 weightmapIndex다. 칠 layer 하나의 썸네일이 쓴다
+// (Docs/Design/Terrain 14.5.2절).
+inline constexpr uint32 FullLayerWeight = NumericLimits<uint32>::Max();
+
 ROCKS_STRUCT()
 struct StaticLayerWeightOverride {
     ROCKS_GENERATED_BODY()

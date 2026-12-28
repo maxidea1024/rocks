@@ -9,6 +9,7 @@
 #define VERTEX_INPUT_POSITION_ONLY 1
 #define VERTEX_INPUT_MATERIAL_PASS 0
 #include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
 
 // 위치만이다(단계 사이 struct 규칙 — 셰이더 시스템 7.2절 7항).
 struct PositionOnlyDepthVaryings {
@@ -19,6 +20,7 @@ PositionOnlyDepthVaryings DepthPositionOnlyVertex(VertexInputAttributes input, u
     const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
     PositionOnlyDepthVaryings varyings;
     varyings.position =
-        GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));
+        InstanceClipInView(instance, VertexInputDrawLimits(instance),
+                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance))));
     return varyings;
 }

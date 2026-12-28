@@ -1,3 +1,4 @@
+#include "InstanceGroupBench.h"
 #include "RadiaTestScene.h"
 #include "RendererTestInstances.h"
 
@@ -23,6 +24,13 @@ using namespace rocks::render;
 
 namespace radia_card_capture_tests_file {
 
+using renderer_test::GroupAddOf;
+using renderer_test::GroupChanges;
+using renderer_test::GroupId;
+using renderer_test::GroupLocal;
+using renderer_test::GroupLocalAt;
+using renderer_test::GroupUpdate;
+using renderer_test::GroupValues;
 using renderer_test::InstanceAddOf;
 using renderer_test::RadiaBench;
 using renderer_test::TranslationOf;
@@ -189,13 +197,13 @@ TEST(RadiaCaptureDraws_GroupsThePagesOfAnInstance) {
     uint32 seen = 0;
     for (uint32 number = 0; number < 3; ++number) {
         const RadiaCaptureRow& row = draws.rows[number];
-        CHECK(row.sceneRow == number && !row.pending);
+        CHECK(row.instance.row == number && !row.pending);
         CHECK(row.firstCapture == next && row.captureCount == 6);
         next += row.captureCount;
         for (uint32 index = row.firstCapture; index < next; ++index) {
             const uint32 capture = draws.captures[index];
             const RadiaCard& card = bench.radia.Card(captures[capture].card);
-            CHECK(bench.radia.MeshCards(card.meshCards).sceneRow == row.sceneRow);
+            CHECK(bench.radia.MeshCards(card.meshCards).instance == row.instance);
             CHECK((seen & (1u << capture)) == 0);
             seen |= 1u << capture;
         }
@@ -214,6 +222,51 @@ TEST(RadiaCaptureDraws_GroupsThePagesOfAnInstance) {
                                    draws));
     CHECK(draws.captures.IsEmpty() && draws.rows.IsEmpty() && draws.batches.IsEmpty() &&
           draws.indices.IsEmpty());
+}
+
+// 묶음의 카드는 그 카드를 가진 인스턴스 하나만 그려 찍는다.
+TEST(RadiaCaptureDraws_DrawOneInstanceOfAGroup) {
+    RadiaBench bench;
+    REQUIRE(bench.ready);
+    GpuSceneDesc gpuDesc;
+    gpuDesc.capacity = 1024;
+    gpuDesc.frameSlots = 2;
+    GpuScene gpuScene(bench.allocator, gpuDesc);
+    // 첫 chunk의 둘과, 둘째 chunk의 거울상 하나다.
+    constexpr uint32 Slots[] = {0, 7, 69};
+    GroupUpdate update(bench.allocator, GroupId(0), GroupValues(70));
+    update.Spawn(Slots[0], GroupLocalAt(0.0, 0.0, 0.0));
+    update.Spawn(Slots[1], GroupLocalAt(500.0, 0.0, 0.0));
+    update.Spawn(Slots[2], GroupLocal(Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0)) *
+                                      Mat4d::Translation(Vec3d(-500.0, 0.0, 0.0))));
+    const RenderInstanceAdd add = GroupAddOf(0, TranslationOf(0.0));
+    REQUIRE(bench.Apply(GroupChanges(update.View(), &add)));
+    REQUIRE(gpuScene.Update(bench.scene, bench.meshes, bench.frame));
+    RadiaCaptureDraws draws(bench.allocator);
+    REQUIRE(BuildRadiaCaptureDraws(bench.radia, bench.scene, gpuScene, nullptr, bench.allocator,
+                                   draws));
+    const Span<const RadiaCapture> captures = bench.radia.SurfaceCache().Captures();
+    REQUIRE(captures.Size() == 18 && draws.captures.Size() == 18 && draws.rows.Size() == 3);
+    CHECK(draws.skipped == 0 && draws.indices.Size() == 3);
+    uint32 seen = 0;
+    for (const RadiaCaptureRow& row : draws.rows) {
+        CHECK(row.instance.row == 0 && !row.pending && !row.polyte && row.captureCount == 6);
+        for (uint32 index = row.firstCapture; index < row.firstCapture + row.captureCount;
+             ++index) {
+            const RadiaCard& card = bench.radia.Card(captures[draws.captures[index]].card);
+            CHECK(bench.radia.MeshCards(card.meshCards).instance == row.instance);
+        }
+
+        REQUIRE(row.batchCount == 1);
+        const InstanceBatch& batch = draws.batches[row.firstBatch];
+        CHECK(batch.count == 1);
+        CHECK(draws.indices[batch.offset] == gpuScene.GroupRowsOf(0).first + row.instance.slot);
+        for (uint32 number = 0; number < 3; ++number) {
+            seen |= row.instance.slot == Slots[number] ? 1u << number : 0u;
+        }
+    }
+
+    CHECK(seen == 7);
 }
 
 // GPU 행이 아직 없는 인스턴스는 그리지 못한다고 알린다.

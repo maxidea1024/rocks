@@ -3,6 +3,7 @@
 #include "ComponentTree/ComponentTreeView.h"
 #include "InspectorLog.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -204,11 +205,78 @@ void InspectorPanel::Follow() noexcept {
                      ErrorCodeName(read.Error()));
     }
 
+    ShowRead(*document);
+}
+
+void InspectorPanel::OnInspectRequested(EditorWorldSource&,
+                                        Span<const ObjectHandle> objects) noexcept {
+    WorldDocument* document = worldSource_.Document();
+    if (document == nullptr || view_->IsLocked()) {
+        return;
+    }
+
+    if (auto read = selected_.Read(document->GetWorld(), objects); !read) {
+        Log::Warning(LogInspector, "The Inspector could not read the requested objects ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    if (!selected_.Actors().IsEmpty() || !selected_.Components().IsEmpty()) {
+        ShowRead(*document);
+        return;
+    }
+
+    // Actor도 컴포넌트도 아닌 레벨의 객체다(지형의 edit layer 등). 트리에 보일 Actor가 없다.
+    Array<ObjectHandle> others(allocator_);
+    for (const ObjectHandle object : objects) {
+        if (!document->Contains(object)) {
+            continue;
+        }
+
+        if (auto added = others.TryPushBack(object); !added) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not read the requested objects ({Error})",
+                         ErrorCodeName(added.Error()));
+            return;
+        }
+    }
+
+    if (others.IsEmpty()) {
+        Follow();
+        return;
+    }
+
+    ShowComponents({}, {});
+    // 실패는 보기가 알린다.
+    (void)view_->SetTargets(
+        {.document = document, .commands = &worldSource_.Commands(), .objects = others.View()});
+}
+
+ObjectHandle InspectorPanel::ReadActor(World& world) const noexcept {
+    const Span<const ObjectHandle> actors = selected_.Actors();
+    if (!actors.IsEmpty()) {
+        return actors.Size() == 1 ? actors[0] : ObjectHandle{};
+    }
+
+    ObjectHandle owner{};
+    for (const ObjectHandle component : selected_.Components()) {
+        const ObjectHandle actor = world.GetOwningActor(component);
+        if (!owner.IsNull() && actor != owner) {
+            return {};
+        }
+
+        owner = actor;
+    }
+
+    return owner;
+}
+
+void InspectorPanel::ShowRead(WorldDocument& document) noexcept {
     const Span<const ObjectHandle> actors = selected_.Actors();
     const Span<const ObjectHandle> components = selected_.Components();
-    ShowComponents(actors.Size() == 1 ? actors[0] : ObjectHandle{}, components);
+    ShowComponents(ReadActor(document.GetWorld()), components);
     // 실패는 보기가 알린다(대상 없음 안내가 된다).
-    (void)view_->SetTargets({.document = document,
+    (void)view_->SetTargets({.document = &document,
                              .commands = &worldSource_.Commands(),
                              .objects = components.IsEmpty() ? actors : components});
 }
@@ -373,6 +441,7 @@ void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noe
     CommandHeader header;
     header.document = document->Id();
     header.expectedRevision = AnyRevision;
+    const uint64 selectionSerial = document->Selection().Serial();
     const CommandResult result = worldSource_.Commands().Select(
         header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles.View()},
         InspectorTreePickTitle);
@@ -381,6 +450,13 @@ void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noe
                      "The picked components could not be selected ({Status}, {Issue})",
                      CommandStatusName(result.status), CommandIssueName(result.issue));
         // 트리를 편집기 선택으로 되돌린다.
+        Follow();
+        return;
+    }
+
+    // 편집 모드가 보여 달라고 한 객체를 보이는 동안(RequestInspect) 레벨 선택과 같은 줄을 고르면
+    // 선택이 바뀌지 않아 알림이 없다.
+    if (document->Selection().Serial() == selectionSerial) {
         Follow();
     }
 }

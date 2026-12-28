@@ -2,6 +2,7 @@
 #include <EditorBackend/Transactions/TransactionScope.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::editor {
 
@@ -41,6 +42,14 @@ Result<TransactionOutcome> TransactionScope::Cancel() noexcept {
     }
 
     return canceled;
+}
+
+void TransactionScope::Abandon() noexcept {
+    if (open_ && history_.OpenId() == id_) {
+        platform::Fatal("A transaction scope was abandoned while its transaction is still open");
+    }
+
+    open_ = false;
 }
 
 } // namespace rocks::editor

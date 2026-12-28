@@ -1,9 +1,11 @@
 #include <Renderer/RendererLaneScenes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <RenderData/SceneBufferLimits.h>
 #include <Renderer/FsrUpscaler.h>
 #include <Renderer/PathTracingDenoiserRegistry.h>
 #include <Renderer/RendererLog.h>
@@ -134,6 +136,9 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         // 인스턴스 목록과 light grid 버퍼의 상한은 장치 값이다(24.4절 RS1c2).
         renderer_.SetMaxInstanceIndices(device.Caps().limits.texelBufferElements);
         renderer_.SetMaxLightGridEntries(device.Caps().limits.texelBufferElements);
+        // GPU Scene과 묶음 테이블 버퍼의 상한도 장치 값이다(55.4절).
+        renderer_.SetMaxSceneBufferElements(SceneBufferElementLimit(
+            device.Caps().limits.texelBufferElements, device.Caps().limits.bufferBytes));
         // 그림자 atlas 상한도 장치 값이다(26.4절 — 넘으면 낮은 우선부터 강등).
         renderer_.SetShadowAtlasDeviceLimit(device.Caps().limits.textureSize2D);
         // 지형 자료 버퍼 원소 상한도 장치 값이다(45.2.9절 TNR1b3 — typed buffer).
@@ -189,6 +194,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
 
     packetsApplied_ = false;
     gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
+    gpu_.PostTerrainGrassReadbacks(lane, executed, packets, retired);
 }
 
 void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {

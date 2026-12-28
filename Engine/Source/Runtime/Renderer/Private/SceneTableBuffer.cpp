@@ -23,8 +23,10 @@ Result<void> SceneTableBuffer::Update(const SceneGpuFrame& frame, Allocator& all
                                       const SceneTableContents& contents) noexcept {
     const uint64 bytes = contents.bytes.Size();
     if (handle_.IsNull() || bytes > capacityBytes_) {
-        const uint64 limit = uint64{frame.device.Caps().limits.texelBufferElements} *
-                             graphics::GetPixelFormatInfo(contents.format).blockBytes;
+        const graphics::DeviceLimits& limits = frame.device.Caps().limits;
+        const uint64 limit = math::Min(uint64{limits.texelBufferElements} *
+                                           graphics::GetPixelFormatInfo(contents.format).blockBytes,
+                                       limits.bufferBytes);
         if (bytes > limit) {
             if (!tooLargeReported_) {
                 tooLargeReported_ = true;
