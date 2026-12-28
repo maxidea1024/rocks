@@ -169,7 +169,7 @@ struct NetInitialSync {
 //   ...
 //   // 송신 때마다
 //   replication.BeginPass(tick, context);
-//   replication.SendLargeRecords(connection.Value(), sender, context);
+//   replication.SendLarge(connection.Value(), sender, context);
 //   // NetConnectionClient::WriteFrames
 //   return replication.WriteState(connection.Value(), packet, context);
 //   // NetConnectionClient::OnPacketFate
@@ -419,6 +419,12 @@ public:
     // 없으면 frame을 만들지 않는다.
     ROCKS_NETREPLICATION_API bool WriteState(uint32 connection, NetPacketWriter& packet,
                                              const NetValueContext& context) noexcept;
+
+    // 한 패킷에 들어가지 않는 RPC(Rpcs().SendMessages)와 레코드(SendLargeRecords)를 신뢰 메시지로
+    // 보낸다. 둘이 자리를 다투면 번갈아 보낸다. BeginPass 뒤, WriteState 앞에 송신 단계마다
+    // 연결마다 한 번 부른다.
+    ROCKS_NETREPLICATION_API void SendLarge(uint32 connection, NetMessageSender& sender,
+                                            const NetValueContext& context) noexcept;
 
     // 한 패킷에 들어가지 않는다고 밝혀진 레코드를 신뢰 메시지로 보낸다. BeginPass 뒤, WriteState
     // 앞에 부른다. 연결마다 한 번에 NetMaxReliableMessageBytes까지만 보내 두고, 다 보내지 못한 것은
@@ -797,6 +803,8 @@ private:
         // 자리가 없어 기다리는 큰 레코드다. 그만한 자리가 나기 전에는 다시 만들지 않는다.
         uint32 waitingIndex = 0;
         usize waitingBytes = 0;
+        // 큰 RPC가 자리를 썼다. 기다리는 큰 레코드가 있으면 그것이 먼저다(SendLarge).
+        bool stateTurn = false;
         // 이보다 앞선 패킷은 다른 복제가 보냈다.
         uint64 firstPacket = 0;
         // 상대가 아는 토큰 번호의 bitmap이다.

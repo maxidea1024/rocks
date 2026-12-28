@@ -28,6 +28,8 @@ public:
     // 넘으면 접속을 닫는다. byte는 풀어 놓은 인자의 메모리다.
     static constexpr usize MaxQueuedCalls = 1024;
     static constexpr usize MaxQueuedBytes = 256 * 1024;
+    // 큰 인자(8.17절)는 하나가 위의 상한을 채울 수 있어 따로 센다. 64 KiB의 bool은 풀면 512 KiB다.
+    static constexpr usize MaxQueuedLargeBytes = 8 * 1024 * 1024;
     // 루트 하나의 비신뢰 RPC다. NetStarted가 오지 않는 동안 쌓이지 않게 한다. 넘는 것은 버린다.
     static constexpr usize MaxUnreliable = 64;
 
@@ -60,18 +62,18 @@ public:
     // 이 자리의 객체가 없어졌다. 남은 것을 버린다.
     void Remove(uint32 index, NetRpcDrop why) noexcept;
     // 이 자리는 비지만 객체는 이쪽에 남는다. 돌릴 차례인 것을 객체에 묶어 둔다. slot의 상태를
-    // 버리기 앞에 부른다. 남은 것이 있으면 참이다. dropsParts면 그 부분들을 다 돈 뒤에
-    // 놓는다(NetObjectHost::DropKeptPart).
+    // 버리기 앞에 부른다. 이 객체에 남은 것이 있으면, 곧 앞의 번호로 받은 것까지, 참이다.
+    // dropsParts면 그것이 다 돈 뒤에 부분을 놓는다(NetObjectHost::DropKeptParts).
     bool Keep(uint32 index, const NetClientReplication::Slot& slot, bool dropsParts) noexcept;
     void Clear(NetRpcDrop why) noexcept;
     // 남은 것을 버리고, 그 뒤에 오는 것도 이 까닭으로 버린다. Clear로 푼다. 본문 안에서 부르면 그
     // 본문이 끝난 뒤부터다.
     void Stop(NetRpcDrop why) noexcept;
 
-    // 돌릴 차례인 것이 남았는지다.
-    bool HasCalls(uint32 index) const noexcept;
-    // 마지막 Run에서 메모리가 없어 돌지 못한 신뢰 RPC가 남았는지다.
-    bool IsStarved(uint32 index) const noexcept;
+    // 이 객체에 돌릴 차례인 것이 남았는지다. 같은 객체가 앞의 번호로 받은 것도 센다.
+    bool HasCalls(uint32 index, const NetClientReplication::Slot& slot) const noexcept;
+    // 그 가운데 마지막 Run에서 메모리가 없어 돌지 못한 신뢰 RPC가 있는지다.
+    bool IsStarved(uint32 index, const NetClientReplication::Slot& slot) const noexcept;
 
     // 받은 순서로 돌린다. 게임 코드가 돈다. 대상이 시작하기를 기다리는 것은 남는다. last면 이번
     // 프레임의 마지막이라 비신뢰 RPC는 남기지 않는다.
@@ -123,10 +125,15 @@ private:
     // 지금 slot의 부분을 flow에 적는다. 실패하지 않는다.
     void NoteParts(Flow& flow, const NetClientReplication::Slot& slot) const noexcept;
     ObjectHandle RootOf(const Call& call) const noexcept;
+    // 아직 만들지 않았으면 null이다.
+    ObjectHandle RootOf(const NetClientReplication::Slot& slot) const noexcept;
     // 같은 객체가 앞의 번호로 받은 것이 이번 Run에서 돌지 못했다.
     bool IsBehindKept(const Call& call) const noexcept;
-    // 쥐고 있던 부분을 놓는다.
-    void LetGo(const Flow& flow) noexcept;
+    // root에 묶인 흐름 가운데 test(flow)가 참인 것이 있는지다.
+    template <class Test>
+    bool AnyKept(ObjectHandle root, Test&& test) const noexcept;
+    // kept_[at]을 끝낸다. 같은 객체의 마지막이면 쥐고 있던 부분을 놓는다.
+    void EndKept(usize at) noexcept;
     Readiness AskHost(ObjectHandle root, ObjectHandle object) const noexcept;
     // later면 메모리가 없어 본문을 부르지 못했다.
     NetRpcDrop Invoke(const Call& call, ObjectHandle object, bool& later) noexcept;

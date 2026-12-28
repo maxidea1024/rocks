@@ -775,7 +775,7 @@ void NetClientReplication::ReleaseSettled(const NetValueContext& context) noexce
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
         // 남은 RPC는 객체가 시작한 뒤에 돈다.
-        if (slot.detaching && !HasWork(slot) && !(rpcs_ && rpcs_->HasCalls(index))) {
+        if (slot.detaching && !HasWork(slot) && !(rpcs_ && rpcs_->HasCalls(index, slot))) {
             Release(index, slot, context); // queue_에서도 빠진다
         } else {
             ++entry;
@@ -1024,7 +1024,10 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
     }
 
     const NetValueContext context = WithReferences(given);
+    // 이번 프레임에 온 것을 모두 읽었다. 패킷마다 하면 바로 뒤 패킷의 부모를 놓친다.
+    orphans_ = Orphans::All;
     ApplyGroup(Reach::All, context);
+    orphans_ = Orphans::None;
     NoteWaits(nowNs);
     levels_.NoteWaits(nowNs);
     ReleaseOverdue(nowNs, context);

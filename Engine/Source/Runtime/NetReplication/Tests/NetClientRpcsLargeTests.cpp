@@ -279,9 +279,9 @@ TEST(NetClientRpcsLarge_ObjectsTakeTurns) {
         bed.sender.SendMessages(narrow, &bed.client.stats);
         CHECK(courier.messages.Count() == 1);
         CHECK(courier.Deliver() == NetFrameOutcome::Accepted);
+        bed.Run();
     }
 
-    bed.Run();
     CHECK((bed.server.Get(objects[1].root).log.Size() == 1 &&
            bed.server.Get(objects[2].root).log.Size() == 1));
     courier.Drain();

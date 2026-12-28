@@ -40,6 +40,7 @@ struct NetServerRpcs::Call {
     usize bytes = 0; // 대기열의 상한에 세는 크기
     uint8 number = 0;
     bool reliable = false;
+    bool large = false;
     bool deferred = false; // 빈도 때문에 미룬 것을 세었다
 };
 
@@ -93,7 +94,8 @@ struct NetServerRpcs::Connection {
     NetRpcRates rates;
     HashMap<uint32, UniquePtr<Stream>> streams; // 객체의 자리로 찾는다
     usize queued = 0;
-    usize queuedBytes = 0;
+    usize queuedBytes = 0; // 큰 인자는 빼고 센다
+    usize queuedLarge = 0; // 큰 인자의 수다
     usize heldBytes = 0;
     bool started = false;
     // 남은 것을 돌리지 않는다. 까닭은 why다.
@@ -456,6 +458,13 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
         ahead = static_cast<uint32>(offset);
     }
 
+    // 메시지는 받을 때까지 다시 온다. 그때마다 풀지 않게 자리부터 본다. 크기는 세지 않으므로 풀기
+    // 전에 알 수 있다.
+    if (item.large && !HasRoomForLarge(from, *stream)) {
+        count(StatRpcRetried);
+        return NetFrameOutcome::Retry;
+    }
+
     // 내용이 없거나 뒤의 검사에서 끝나는 것도 센다. 중복은 세지 않는다. 다른 항목 때문에 패킷을
     // 물리면 정상 클라이언트도 이미 받은 것을 다시 보낸다.
     if (from.rates.NoteItem(cost, nowNs)) {
@@ -498,7 +507,9 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
 
     if (stream != nullptr) {
         // 넘쳐서 끊을 연결이면 자리를 보지 않는다. 대기열도 곧 비운다.
-        if (ahead == 0 && !judged.flood && !HasRoomToRelease(from, *stream, judged.call.Get())) {
+        if (ahead == 0 && !judged.flood &&
+            !HasRoomToRelease(from, *stream, judged.call ? 1 : 0,
+                              judged.call && !item.large ? judged.call->bytes : 0)) {
             WarnFull(from, judged.rpc);
             return postpone(judged);
         }
@@ -623,9 +634,13 @@ NetServerRpcs::Judged NetServerRpcs::Judge(Connection& from, const NetRpcItem& i
     // 비어 있으면 크기와 무관하게 하나는 받는다. 앞의 것을 기다리지 않는 것은 붙잡는 상한에 걸리지
     // 않는다. 그것이 와야 붙잡은 것이 풀린다.
     const auto isFull = [&](usize bytes) noexcept {
+        if (item.large) {
+            return false; // HasRoomForLarge가 보았다
+        }
+
         return waits ? from.heldBytes != 0 && from.heldBytes + bytes > MaxHeldBytes
                      : from.queued >= MaxQueuedCalls ||
-                           (from.queued != 0 && from.queuedBytes + bytes > MaxQueuedBytes);
+                           (from.queuedBytes != 0 && from.queuedBytes + bytes > MaxQueuedBytes);
     };
     const usize bytes = sizeof(Call) + judged.cost + schema.arguments->StateSize();
     if (isFull(bytes)) {
@@ -650,6 +665,7 @@ NetServerRpcs::Judged NetServerRpcs::Judge(Connection& from, const NetRpcItem& i
     judged.call->bytes = bytes;
     judged.call->number = item.number;
     judged.call->reliable = item.reliable;
+    judged.call->large = item.large;
     ReadCall(from, item, schema, reader, judged);
     // 짧은 인자가 큰 배열로 풀릴 수 있으므로 읽은 뒤에 다시 본다.
     if (judged.call && isFull(judged.call->bytes)) {
@@ -685,10 +701,8 @@ void NetServerRpcs::ReadCall(Connection& from, const NetRpcItem& item, const Net
     }
 }
 
-bool NetServerRpcs::HasRoomToRelease(const Connection& from, const Stream& stream,
-                                     const Call* call) const noexcept {
-    usize count = call != nullptr ? 1 : 0;
-    usize bytes = call != nullptr ? call->bytes : 0;
+bool NetServerRpcs::HasRoomToRelease(const Connection& from, const Stream& stream, usize count,
+                                     usize bytes) const noexcept {
     uint32 empty = stream.empty;
     uint16 next = stream.expected;
     for (bool known = true; known;) {
@@ -702,8 +716,16 @@ bool NetServerRpcs::HasRoomToRelease(const Connection& from, const Stream& strea
         }
     }
 
-    return count == 0 || from.queued == 0 ||
-           (from.queued + count <= MaxQueuedCalls && from.queuedBytes + bytes <= MaxQueuedBytes);
+    // queuedBytes에는 큰 것이 들지 않으므로 수와 크기를 따로 본다.
+    return count == 0 || ((from.queued == 0 || from.queued + count <= MaxQueuedCalls) &&
+                          (from.queuedBytes == 0 || from.queuedBytes + bytes <= MaxQueuedBytes));
+}
+
+bool NetServerRpcs::HasRoomForLarge(const Connection& from, const Stream& stream) const noexcept {
+    // 큰 것도 대기열의 수에 든다. 뒤에 붙잡힌 것이 함께 풀릴 자리까지 본다. 여기서 빠뜨린 것이
+    // 있으면 다시 올 때마다 풀고 버린다.
+    return from.stopped ||
+           (from.queuedLarge < MaxQueuedLarge && HasRoomToRelease(from, stream, 1, 0));
 }
 
 bool NetServerRpcs::TryAccept(Connection& from, Stream& stream, uint32 ahead,
@@ -781,7 +803,8 @@ void NetServerRpcs::Enqueue(Connection& from, Stream* stream, UniquePtr<Call> ca
         ++stream->queued;
     }
 
-    from.queuedBytes += call->bytes;
+    from.queuedBytes += call->large ? 0 : call->bytes;
+    from.queuedLarge += call->large ? 1 : 0;
     if (!queue_.TryPushBack(Move(call))) {
         platform::Fatal("a received RPC had no reserved place in the queue");
     }
@@ -808,7 +831,8 @@ void NetServerRpcs::Run(uint64 nowNs) noexcept {
         Connection& from = *FindConnection(call.connection);
         if (Execute(from, call, nowNs)) {
             --from.queued;
-            from.queuedBytes -= call.bytes;
+            from.queuedBytes -= call.large ? 0 : call.bytes;
+            from.queuedLarge -= call.large ? 1 : 0;
             if (call.reliable) {
                 --(*from.streams.Find(call.target.object.Index()))->queued;
             }

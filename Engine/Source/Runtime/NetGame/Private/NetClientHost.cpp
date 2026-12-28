@@ -17,6 +17,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetRpc.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
 #include <Platform/Clock.h>
@@ -619,8 +620,14 @@ Result<void> NetClientHost::SendServerLine(StringView line, StringBuilderBase& o
     const auto sent = world_->With<PlayerController>(
         gameplay->ReceivedPlayerController(),
         [line](PlayerController& controller) noexcept { controller.SendServerCommand(line); });
-    return out.TryAppend(sent ? "sent to the server\n"
-                              : "the server has not given this game a player controller yet\n");
+    if (!sent) {
+        return out.TryAppend("the server has not given this game a player controller yet\n");
+    }
+
+    const NetRpcDrop drop = calls_ ? calls_->LastDrop() : NetRpcDrop::Disconnected;
+    return drop == NetRpcDrop::None
+               ? out.TryAppend("sent to the server\n")
+               : out.TryAppendFormat("not sent to the server ({})\n", NetRpcDropName(drop));
 }
 
 void NetClientHost::EndCalls() noexcept {

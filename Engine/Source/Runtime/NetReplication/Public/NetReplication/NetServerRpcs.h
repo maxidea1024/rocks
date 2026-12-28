@@ -86,6 +86,8 @@ public:
     // 연결 하나의 실행 대기열의 상한이다. 넘으면 받지 않고 다시 보내게 한다.
     static constexpr usize MaxQueuedCalls = 256;
     static constexpr usize MaxQueuedBytes = 128 * 1024;
+    // 큰 인자(8.17절)는 하나가 위의 byte를 다 쓸 수 있어 수로 센다. MaxQueuedCalls에는 함께 든다.
+    static constexpr usize MaxQueuedLarge = 4;
     // 앞의 것이 아직 오지 않아 붙잡아 두는 것의 상한이다. 둘 다 풀어 놓은 인자의 메모리를 센다.
     static constexpr usize MaxHeldBytes = 128 * 1024;
 
@@ -159,10 +161,12 @@ private:
     void ReadCall(Connection& from, const NetRpcItem& item, const NetRpcSchema& schema,
                   const NetBitReader& reader, Judged& judged) noexcept;
     Stream* OpenStream(Connection& from, NetObjectId id, uint8 epoch) noexcept;
-    // 차례인 것(내용이 없으면 null)과 그것이 풀어 줄 붙잡은 것까지 대기열에 들어가는지다. 대기열이
-    // 비었으면 언제나 들어간다.
-    bool HasRoomToRelease(const Connection& from, const Stream& stream,
-                          const Call* call) const noexcept;
+    // 차례인 것과 그것이 풀어 줄 붙잡은 것까지 대기열에 들어가는지다. count와 bytes는 차례인 것의
+    // 것이고, 내용이 없으면 0개, 큰 것이면 0 byte다. 대기열이 비었으면 언제나 들어간다.
+    bool HasRoomToRelease(const Connection& from, const Stream& stream, usize count,
+                          usize bytes) const noexcept;
+    // 차례인 큰 인자 하나를 넣을 수 있는지다. 인자를 읽기 전에 안다.
+    bool HasRoomForLarge(const Connection& from, const Stream& stream) const noexcept;
     // 이 순번을 받은 것으로 적고, 차례가 된 것을 대기열에 넣는다. 메모리가 없으면 아무것도 바꾸지
     // 않고 거짓이다. call이 null이면 순번만 적는다.
     bool TryAccept(Connection& from, Stream& stream, uint32 ahead, UniquePtr<Call>& call) noexcept;

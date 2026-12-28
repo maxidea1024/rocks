@@ -163,6 +163,14 @@ public:
     }
     ROCKS_RPC_SENDER(SendGather, RpcCommands::Gather)
 
+    // null이 1 bit라 작은 인자 몇 개가 받는 쪽에서 서버 대기열의 상한보다 크게 풀린다.
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
+    void Crowd(ROCKS_PARAMETER(NetMaxCount = 3000)
+                   const Array<WeakObjectRef<Object>>& objects) noexcept {
+        Ran(static_cast<int32>(objects.Size()));
+    }
+    ROCKS_RPC_SENDER(SendCrowd, RpcCommands::Crowd)
+
     // 메시지로만 갈 수 있는 크기까지 받는다.
     ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
     void Pour(WeakObjectRef<Object> other,

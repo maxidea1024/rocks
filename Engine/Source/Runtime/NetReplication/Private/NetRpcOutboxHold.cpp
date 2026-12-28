@@ -111,8 +111,11 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
         return {.drop = NetRpcDrop::NoMemory};
     }
 
+    // 큰 것이 넘치게 쌓이면 등록되지 않는 부분의 것까지 푼다. 두면 한꺼번에 흐름에 들어가 접속을
+    // 닫는다.
     const bool halfStream =
-        calls + 1 >= MaxStreamCalls / 2 || (!large && held + bytes >= MaxStreamBytes / 2);
+        calls + 1 >= MaxStreamCalls / 2 || (large ? held != 0 && held + bytes > MaxHeldLargeBytes
+                                                  : held + bytes >= MaxStreamBytes / 2);
     // 큰 것 하나만으로는 풀지 않는다.
     const bool halfBytes = held + bytes >= most / 2 && (!large || held != 0);
     if (target.rooted && (halfStream || calls + 1 >= MaxHeldCalls / 2 || halfBytes)) {

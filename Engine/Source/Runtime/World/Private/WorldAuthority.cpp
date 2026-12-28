@@ -236,6 +236,16 @@ bool World::HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexce
     return false;
 }
 
+usize World::CountNetObjects(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->netHeld ? record->netHeld->Size() : 0;
+}
+
+ObjectHandle World::GetNetObject(ObjectHandle actor, usize index) const noexcept {
+    return index < CountNetObjects(actor) ? (*FindActorRecord(actor)->netHeld)[index].Handle()
+                                          : ObjectHandle{};
+}
+
 bool World::HasOwnNetMembers(ObjectHandle object, bool actor) noexcept {
     // 파생 타입의 표는 base의 것을 앞에 두고 늘기만 하므로 합만 견줘도 된다.
     const auto count = [](const TypeLease& type) noexcept {

@@ -187,7 +187,7 @@ private:
     uint64 firstPacket_;
     usize pendingBytes_ = 0;
     uint32 cursor_ = 0;
-    usize nextMessage_ = 0; // SendMessages가 먼저 볼 streams_의 자리다
+    uint32 nextMessage_ = 0; // SendMessages가 이 번호의 객체부터 본다
     uint8 worldEpoch_;
     bool started_ = false;
     bool closed_ = false;

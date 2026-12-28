@@ -167,7 +167,7 @@ struct NetRpcOutbox::Peer {
     // 내용이 있을 수 있는 흐름이다. BeginPass가 이것만 훑는다.
     Array<Stream*> busy;
     Array<Message> messages;
-    usize nextMessage = 0; // SendMessages가 먼저 볼 busy의 자리다
+    uint32 nextMessage = 0; // SendMessages가 이 번호의 객체부터 본다
     usize pendingBytes = 0;
     bool warned = false;
     NetRpcOutboxFailure failure = NetRpcOutboxFailure::None;
@@ -867,7 +867,7 @@ void NetRpcOutbox::SealStream(Peer& peer, Stream& stream) noexcept {
             LogNetRepl,
             "Object {Object} was destroyed while reliable RPCs waited that its last record "
             "cannot carry. Connection {Connection} may not get {Count} of them: {Rpcs}. "
-            "{Arrived} later ones had arrived and do not run either. {Quiet} "
+            "{Arrived} later ones were confirmed and do not run either. {Quiet} "
             "others were lost this way since the last warning",
             stream.index, peer.number, cut, text.View(), behind - dropped, quietCuts_);
         nextCutWarningNs_ = nowNs_ + CutWarningNs;
@@ -954,6 +954,16 @@ bool NetRpcOutbox::HasCalls(uint32 connection, uint32 index) const noexcept {
 void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
     replication_->RequireNotSending();
     nowNs_ = nowNs;
+    if (quietCuts_ != 0 && nowNs >= nextCutWarningNs_) {
+        // 뒤에 잃는 것이 없으면 위의 경고가 이 수를 말할 기회가 없다.
+        Log::Warning(LogNetRepl,
+                     "{Count} more reliable RPCs were lost because their objects were destroyed "
+                     "with more waiting than the last record carries",
+                     quietCuts_);
+        nextCutWarningNs_ = nowNs + CutWarningNs;
+        quietCuts_ = 0;
+    }
+
     for (usize line = 0; line < hold_->Lines(); ++line) {
         DeliverHeld(hold_->At(line).root, nowNs, Release::None);
     }
@@ -961,6 +971,8 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
     hold_->Trim();
     ReportHeld();
     const uint64 lifeNs = uint64{settings_.unreliableLifeMs} * 1'000'000;
+    NetRpcNameCounts partCalls;
+    uint64 partCallCount = 0;
     for (const UniquePtr<Peer>& entry : peers_) {
         if (!entry) {
             continue;
@@ -986,6 +998,11 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
             const NetObjectId id(stream.index, slot.generation);
             const auto why = [&](const Entry& waiting, const Call& call) noexcept {
                 if (live && replication_->PartOf({.object = id, .part = call.part}) == nullptr) {
+                    if (call.reliable) {
+                        partCalls.Add(call.Name());
+                        ++partCallCount;
+                    }
+
                     return NetRpcDrop::PartGone;
                 }
 
@@ -1010,6 +1027,35 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
             }
         }
     }
+
+    WarnPartCalls(partCalls, partCallCount);
+}
+
+void NetRpcOutbox::WarnPartCalls(const NetRpcNameCounts& names, uint64 count) noexcept {
+    if (nowNs_ < nextPartWarningNs_) {
+        quietPartCalls_ += count;
+        return;
+    }
+
+    if (count != 0) {
+        StringBuilder<> text(NetAllocator());
+        (void)names.Write(text);
+        Log::Warning(LogNetRepl,
+                     "{Count} reliable RPCs were lost because the subobjects that they were called "
+                     "on stopped replicating before they were sent: {Rpcs}. Call the last ones on "
+                     "the root object. {Quiet} others were lost this way since the last warning",
+                     count, text.View(), quietPartCalls_);
+    } else if (quietPartCalls_ != 0) {
+        Log::Warning(LogNetRepl,
+                     "{Count} more reliable RPCs were lost because the subobjects that they were "
+                     "called on stopped replicating before they were sent",
+                     quietPartCalls_);
+    } else {
+        return;
+    }
+
+    nextPartWarningNs_ = nowNs_ + CutWarningNs;
+    quietPartCalls_ = 0;
 }
 
 bool NetRpcOutbox::IsHeadDue(const Peer& peer, const Stream& stream) const noexcept {
@@ -1046,31 +1092,45 @@ bool NetRpcOutbox::IsHeadDue(const Peer& peer, const Stream& stream) const noexc
     return state.IsValid() && replication_->store_.Creation(state) <= record.acked;
 }
 
-void NetRpcOutbox::SendMessages(uint32 connection, NetMessageSender& sender) noexcept {
+NetRpcMessagesSent NetRpcOutbox::SendMessages(uint32 connection,
+                                              NetMessageSender& sender) noexcept {
     replication_->RequireNotSending();
     Peer* peer = FindPeer(connection);
+    NetRpcMessagesSent result;
     if (peer == nullptr || peer->failure != NetRpcOutboxFailure::None) {
-        return;
+        return result;
     }
 
     // sender가 이 안에서 연결을 빼면 peer가 사라진다.
     const NetServerReplication::Sending sending(*replication_);
-    const usize count = peer->busy.Size();
-    const usize first = peer->nextMessage < count ? peer->nextMessage : 0;
-    for (usize step = 0; step < count; ++step) {
-        const usize at = first + step < count ? first + step : first + step - count;
-        if (!SendHead(*peer, *peer->busy[at], sender)) {
-            peer->nextMessage = at;
-            return;
+    for (;;) {
+        // 차례는 객체의 번호로 돈다. busy에서는 하나가 빠질 때 마지막 것이 그 자리로 옮겨 온다.
+        // 그 자리로 차례를 정하면 거듭 지나친 자리로 옮겨져 굶는 객체가 생긴다.
+        Stream* next = nullptr;
+        for (Stream* stream : peer->busy) {
+            if (IsHeadDue(*peer, *stream) &&
+                (next == nullptr ||
+                 stream->index - peer->nextMessage < next->index - peer->nextMessage)) {
+                next = stream;
+            }
         }
+
+        if (next == nullptr) {
+            return result;
+        }
+
+        if (!SendHead(*peer, *next, sender)) {
+            peer->nextMessage = next->index;
+            result.waiting = true;
+            return result;
+        }
+
+        peer->nextMessage = next->index + 1;
+        ++result.sent;
     }
 }
 
 bool NetRpcOutbox::SendHead(Peer& peer, Stream& stream, NetMessageSender& sender) noexcept {
-    if (!IsHeadDue(peer, stream)) {
-        return true;
-    }
-
     const NetMessageRoom room = sender.MessageRoom();
     Entry& head = stream.reliable[0];
     if (room.largest == 0 || // 닫는 중이다

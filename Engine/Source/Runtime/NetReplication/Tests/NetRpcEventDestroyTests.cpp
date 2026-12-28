@@ -185,6 +185,36 @@ TEST(NetRpcDestroy_CallsInFlightAreRepeated) {
     }
 }
 
+// 없앤 객체의 묶음도 확정될 때까지 연결의 상한에 든다. 한꺼번에 많이 없애면 접속이 닫힌다. 도착한
+// 만큼 다시 부를 수 있다.
+TEST(NetRpcDestroy_LastWordsShareTheLimit) {
+    ReplicationTypes types;
+    for (const bool delivers : {true, false}) {
+        LogCounter logs(types.allocator);
+        RpcEventBed bed(types, {.settings = {.maxPendingBytes = 8 * 1024}});
+        Array<RpcEventBed::Object> objects(types.allocator);
+        for (uint32 at = 0; at < 12; ++at) {
+            CHECK(objects.TryPushBack(bed.Add()));
+        }
+
+        Array<uint8> bytes(types.allocator);
+        CHECK(bytes.TryResize(1'000));
+        const auto failure = [&]() noexcept { return bed.Rpcs().FailureOf(bed.Connection()); };
+        uint32 ended = 0;
+        for (; ended < 12 && failure() == NetRpcOutboxFailure::None; ++ended) {
+            bed.Server(objects[ended]).SendLoad(bytes);
+            bed.server.replication.Unregister(objects[ended].id);
+            if (delivers) {
+                (void)bed.Sync(FullPacket);
+            }
+        }
+
+        CHECK(failure() == (delivers ? NetRpcOutboxFailure::None : NetRpcOutboxFailure::Overflow));
+        CHECK(ended == (delivers ? 12 : 9));
+        CHECK(bed.Got(StatRpcExecuted) == (delivers ? 12 : 0));
+    }
+}
+
 // 비워 둔 순번이 앞에 있어도 뒤의 것이 돈다.
 TEST(NetRpcDestroy_EmptySequencesAreCarried) {
     ReplicationTypes types;

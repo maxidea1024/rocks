@@ -179,11 +179,12 @@ TEST(NetRpcDoomed_OthersThatEndFirstAreGone) {
     CHECK(bed.Client().host.destroyed == 3);
 }
 
-// 받은 자리로 옮길 수 있는지를 시험이 정한다. below는 above에, above는 이미 없는 것에 붙었다.
+// 받은 자리로 옮길 수 있는지를 시험이 정한다. below는 above에 붙었다. above는 이미 없는 것에
+// 붙었거나, hasRoot면 기다릴 것이 없다.
 class Orphans final : public PlacementAnswers {
 public:
     NetPlacementAnswer PlacementOf(NetObjectId id) noexcept override {
-        if (id == above) {
+        if (id == above && !hasRoot) {
             return {.state = NetPlacementState::Missing};
         }
 
@@ -216,7 +217,27 @@ public:
     NetObjectId first{}; // 먼저 끝낸 것이다
     NetObjectId above{};
     NetObjectId below{};
+    bool hasRoot = false;
 };
+
+struct PlacedEvents {
+    RootRef<RpcEvents> root;
+    RootRef<ReplicatedPlace> place;
+    NetObjectId id{};
+};
+
+// 배치를 나르는 부분이 달린 객체다.
+PlacedEvents AddPlaced(RpcEventBed& bed) noexcept {
+    PlacedEvents made{.root = bed.server.Make<RpcEvents>(),
+                      .place = bed.server.Make<ReplicatedPlace>()};
+    const NetBasePart parts[] = {{.object = made.place.Handle()}};
+    auto known = bed.server.replication.Register(
+        {.root = made.root.Handle(), .subobjects = Span<const NetBasePart>(parts)},
+        bed.server.context);
+    CHECK(known);
+    made.id = known ? known.Value() : NetObjectId{};
+    return made;
+}
 
 // 새 객체가 붙을 부모와 함께 없어진다. 자리를 모르는 채 시작하고, 부른 것이 돈다.
 TEST(NetRpcDoomed_NewObjectsDoNotWaitForGoneParents) {
@@ -230,30 +251,21 @@ TEST(NetRpcDoomed_NewObjectsDoNotWaitForGoneParents) {
             bed.Client().host.placement = &orphans;
             bed.Client().host.firstPart = TypeIdOf<ReplicatedPlace>();
             bed.Client().host.playing = playing;
-            RootRef<RpcEvents> roots[2] = {bed.server.Make<RpcEvents>(),
-                                           bed.server.Make<RpcEvents>()};
-            RootRef<ReplicatedPlace> places[2] = {bed.server.Make<ReplicatedPlace>(),
-                                                  bed.server.Make<ReplicatedPlace>()};
-            NetObjectId ids[2];
-            for (uint32 at = 0; at < 2; ++at) {
-                const NetBasePart parts[] = {{.object = places[at].Handle()}};
-                auto made = bed.server.replication.Register(
-                    {.root = roots[at].Handle(), .subobjects = Span<const NetBasePart>(parts)},
-                    bed.server.context);
-                REQUIRE(made);
-                ids[at] = made.Value();
-            }
-
-            orphans.above = ids[belowFirst ? 1 : 0];
-            orphans.below = ids[belowFirst ? 0 : 1];
+            const PlacedEvents objects[] = {AddPlaced(bed), AddPlaced(bed)};
+            orphans.above = objects[belowFirst ? 1 : 0].id;
+            orphans.below = objects[belowFirst ? 0 : 1].id;
             (void)bed.Sync(FullPacket);
             // 아직 파괴를 듣지 않았으면 부모를 기다린다.
             CHECK((bed.Client().host.spawned == 2 && bed.Client().host.finished == 0));
-            bed.server.Get(roots[0]).SendTell(1);
-            bed.server.Get(roots[1]).SendTell(1);
-            bed.server.replication.Unregister(ids[0]);
-            bed.server.replication.Unregister(ids[1]);
+            for (const PlacedEvents& object : objects) {
+                bed.server.Get(object.root).SendTell(1);
+                bed.server.replication.Unregister(object.id);
+            }
+
+            // 부모가 뒤의 패킷에 있을 수 있으므로 패킷만 읽고는 시작하지 않는다.
             (void)bed.Sync(FullPacket);
+            CHECK(bed.Client().host.finished == 0);
+            (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
             CHECK(bed.Client().host.finished == 2);
             CHECK(orphans.first == orphans.above);
             if (!playing) {
@@ -265,6 +277,243 @@ TEST(NetRpcDoomed_NewObjectsDoNotWaitForGoneParents) {
             CHECK((bed.Got(StatRpcExecuted) == 2 && bed.Client().host.destroyed == 2));
             CHECK(bed.Client().replication.ObjectCount() == 0);
         }
+    }
+}
+
+// 자식의 만들기와 파괴가 부모의 만들기보다 먼저 닿는다. 곧 올 부모를 없는 것으로 치지 않는다.
+TEST(NetRpcDoomed_NewObjectsWaitForLateParents) {
+    enum class Parent : uint8 {
+        SameFrame,      // 이번 수신 단계 안에 온다
+        BeforeTheWorld, // 몇 단계 뒤에 오지만 World가 아직 시작하지 않았다
+        Never,          // 이 단계까지 오지 않았다
+        NumberReused    // 단계가 끝나기 전에 자식의 번호가 다시 쓰인다
+    };
+    ReplicationTypes types;
+    for (const Parent parent :
+         {Parent::SameFrame, Parent::BeforeTheWorld, Parent::Never, Parent::NumberReused}) {
+        Orphans orphans;
+        orphans.hasRoot = true;
+        RpcEventBed bed(types, {.server = {.maxObjects = 3},
+                                .client = {.placementType = TypeIdOf<ReplicatedPlace>()}});
+        RegistryHost& host = bed.Client().host;
+        host.onCall = &Orphans::OnCall;
+        host.onCallUser = &orphans;
+        host.placement = &orphans;
+        host.firstPart = TypeIdOf<ReplicatedPlace>();
+        host.playing = host.started = parent != Parent::BeforeTheWorld;
+        const auto apply = [&]() noexcept {
+            (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
+        };
+
+        const PlacedEvents above = AddPlaced(bed);
+        orphans.above = above.id;
+        bed.Pass();
+        TestPacket lost;
+        bed.Write(lost);
+        const PlacedEvents below = AddPlaced(bed);
+        orphans.below = below.id;
+        bed.server.Get(below.root).SendTell(1);
+        bed.Pass();
+        TestPacket created;
+        bed.Write(created);
+        bed.server.replication.Unregister(below.id);
+        bed.Pass();
+        TestPacket ended;
+        bed.Write(ended);
+        for (const TestPacket* packet : {&created, &ended}) {
+            CHECK(bed.Read(*packet) == ErrorCode::None);
+            bed.Resolve(*packet, true);
+        }
+
+        CHECK((host.spawned == 1 && host.finished == 0 && bed.Got(StatRpcExecuted) == 0));
+        PlacedEvents next;
+        if (parent == Parent::BeforeTheWorld) {
+            apply();
+            apply();
+            CHECK((host.finished == 0 && host.destroyed == 0));
+        } else if (parent == Parent::NumberReused) {
+            next = AddPlaced(bed);
+            REQUIRE(next.id.Index() == below.id.Index());
+            bed.Pass();
+            TestPacket packet;
+            bed.Write(packet);
+            CHECK(bed.Read(packet) == ErrorCode::None);
+            bed.Resolve(packet, true);
+        }
+
+        const bool late = parent == Parent::SameFrame || parent == Parent::BeforeTheWorld;
+        if (late) {
+            bed.Resolve(lost, false);
+            (void)bed.Sync();
+        }
+
+        apply();
+        CHECK(orphans.first == (late ? above.id : below.id));
+        if (parent == Parent::BeforeTheWorld) {
+            CHECK((bed.Got(StatRpcExecuted) == 0 && host.destroyed == 0));
+            host.playing = host.started = true;
+        }
+
+        bed.Started();
+        CHECK((bed.Got(StatRpcExecuted) == 1 && host.destroyed == 1));
+        CHECK(bed.Client().replication.Find(below.id).IsNull());
+        CHECK(bed.Client().replication.Find(above.id).IsNull() == !late);
+        CHECK(bed.ReceiveDrops(NetRpcDrop::NotStarted) == 0);
+        if (!late) {
+            bed.Resolve(lost, false);
+            (void)bed.Sync();
+        }
+    }
+}
+
+// 자식마다 부모를 정한다. 부모가 끝나야 자식을 옮길 수 있다.
+class Families final : public PlacementAnswers {
+public:
+    struct Pair {
+        NetObjectId child{};
+        NetObjectId parent{};
+    };
+
+    NetPlacementAnswer PlacementOf(NetObjectId id) noexcept override {
+        for (const Pair& pair : pairs) {
+            if (id == pair.child && !id.IsNull() && OrderOf(pair.parent) == 0) {
+                return {.state = NetPlacementState::Missing, .blocker = pair.parent};
+            }
+        }
+
+        return {};
+    }
+
+    bool Place(NetObjectId) noexcept override {
+        return true;
+    }
+
+    bool Hold(NetObjectId) noexcept override {
+        return false;
+    }
+
+    bool UseFinalPlace(NetObjectId) noexcept override {
+        return false;
+    }
+
+    static void OnCall(void* user, HostCall call, NetObjectId id) noexcept {
+        auto& self = *static_cast<Families*>(user);
+        if (call == HostCall::Finish) {
+            CHECK(self.count < 16);
+            self.done[self.count++ % 16] = id;
+        }
+    }
+
+    // 몇 번째로 끝났는지다. 아직이면 0이다.
+    uint32 OrderOf(NetObjectId id) const noexcept {
+        for (uint32 at = 0; at < count; ++at) {
+            if (done[at] == id) {
+                return at + 1;
+            }
+        }
+
+        return 0;
+    }
+
+    Pair pairs[3];
+    NetObjectId done[16]{};
+    uint32 count = 0;
+};
+
+// 번호 하나를 비우려고 시작하는 것은 그 객체와 그것이 기다리는 것뿐이다. 다른 것의 부모는 뒤의
+// 패킷에 있을 수 있다.
+TEST(NetRpcDoomed_FreeingANumberStartsOnlyItsOwn) {
+    ReplicationTypes types;
+    for (const bool chained : {false, true}) {
+        Families families;
+        RpcEventBed bed(types, {.server = {.maxObjects = 5},
+                                .client = {.placementType = TypeIdOf<ReplicatedPlace>()}});
+        RegistryHost& host = bed.Client().host;
+        host.onCall = &Families::OnCall;
+        host.onCallUser = &families;
+        host.placement = &families;
+        host.firstPart = TypeIdOf<ReplicatedPlace>();
+        host.playing = host.started = true;
+
+        // 첫 패킷은 늦는다. 부모들이 거기에 있다. chained면 하나의 부모는 자식과 함께 오고, 그
+        // 부모가 오지 않을 것을 기다린다.
+        PlacedEvents parents[2];
+        parents[0] = AddPlaced(bed);
+        if (!chained) {
+            parents[1] = AddPlaced(bed);
+        }
+
+        bed.Pass();
+        TestPacket lost;
+        bed.Write(lost);
+        if (chained) {
+            parents[1] = AddPlaced(bed);
+            families.pairs[2] = {.child = parents[1].id, .parent = NetObjectId(900, 1)};
+        }
+
+        const PlacedEvents children[] = {AddPlaced(bed), AddPlaced(bed)};
+        for (uint32 at = 0; at < 2; ++at) {
+            families.pairs[at] = {.child = children[at].id, .parent = parents[at].id};
+            bed.server.Get(children[at].root).SendTell(1);
+        }
+
+        if (chained) {
+            bed.server.Get(parents[1].root).SendTell(1);
+        }
+
+        bed.Pass();
+        TestPacket created;
+        bed.Write(created, 0, FullPacket);
+        for (const PlacedEvents& child : children) {
+            bed.server.replication.Unregister(child.id);
+        }
+
+        if (chained) {
+            bed.server.replication.Unregister(parents[1].id);
+        }
+
+        bed.Pass();
+        TestPacket ended;
+        bed.Write(ended, 0, FullPacket);
+        for (const TestPacket* packet : {&created, &ended}) {
+            CHECK(bed.Read(*packet) == ErrorCode::None);
+            bed.Resolve(*packet, true);
+        }
+
+        CHECK((families.count == 0 && host.spawned == (chained ? 3 : 2)));
+        const PlacedEvents next = AddPlaced(bed);
+        const auto takes = [&](const PlacedEvents& object) noexcept {
+            return next.id.Index() == object.id.Index();
+        };
+        const uint32 freed = takes(children[1]) || (chained && takes(parents[1])) ? 1 : 0;
+        REQUIRE((freed == 1 || takes(children[0])));
+        const uint32 kept = 1 - freed;
+        bed.Pass();
+        TestPacket packet;
+        bed.Write(packet);
+        CHECK(bed.Read(packet) == ErrorCode::None);
+        bed.Resolve(packet, true);
+        CHECK(families.OrderOf(children[kept].id) == 0);
+        CHECK(families.OrderOf(children[freed].id) != 0);
+        CHECK(bed.Got(StatRpcExecuted) == (chained && freed == 1 ? 2 : 1));
+        if (chained && freed == 1) {
+            CHECK(families.OrderOf(parents[1].id) != 0);
+            CHECK(families.OrderOf(parents[1].id) < families.OrderOf(children[1].id));
+        }
+
+        // 남은 것의 부모가 온다.
+        bed.Resolve(lost, false);
+        (void)bed.Sync(FullPacket);
+        (void)bed.Client().replication.ApplyPending(bed.Client().context, bed.now);
+        bed.Started();
+        CHECK(families.OrderOf(children[kept].id) != 0);
+        if (!chained || kept == 0) {
+            const uint32 parent = families.OrderOf(parents[kept].id);
+            CHECK((parent != 0 && parent < families.OrderOf(children[kept].id)));
+        }
+
+        CHECK(bed.Got(StatRpcExecuted) == (chained ? 3 : 2));
+        CHECK(bed.ReceiveDrops(NetRpcDrop::NotStarted) == 0);
     }
 }
 
@@ -499,7 +748,7 @@ TEST(NetRpcDoomed_CutCallsNameWhatWaitedForThem) {
     const uint32 before = logs.warnings;
     bed.server.replication.Unregister(object.id);
     CHECK((logs.warnings == before + 1 && bed.SendDrops(NetRpcDrop::WithObject) == 1));
-    CHECK(text.View().Contains("1 later ones had arrived"));
+    CHECK(text.View().Contains("1 later ones were confirmed"));
     (void)bed.Sync(FullPacket);
     CHECK((bed.Got(StatRpcExecuted) == 1 && bed.Client().host.destroyed == 1));
     CHECK(bed.ReceiveDrops(NetRpcDrop::NoObject) == 1);
@@ -523,11 +772,22 @@ TEST(NetRpcDoomed_CutWarningsAreLimited) {
     lose(objects[0]);
     lose(objects[1]);
     CHECK((logs.warnings == before + 1 && bed.SendDrops(NetRpcDrop::WithObject) == 16));
-    bed.now += 1'000 * RpcEventBed::MsNs;
+    // 뒤에 잃는 것이 없어도 그사이의 수를 말한다.
+    bed.now += 1'000 * RpcEventBed::MsNs - 1;
     bed.Pass();
+    CHECK(logs.warnings == before + 1);
+    ++bed.now;
+    bed.Pass();
+    CHECK((logs.warnings == before + 2 && text.View().Contains("8 more reliable RPCs were lost")));
     lose(objects[2]);
     CHECK((logs.warnings == before + 2 && bed.SendDrops(NetRpcDrop::WithObject) == 24));
-    CHECK(text.View().Contains("8 others were lost"));
+    const auto late = bed.Add();
+    bed.now += 1'000 * RpcEventBed::MsNs;
+    lose(late);
+    CHECK((logs.warnings == before + 3 && text.View().Contains("8 others were lost this way")));
+    bed.now += 1'000 * RpcEventBed::MsNs;
+    bed.Pass();
+    CHECK(logs.warnings == before + 3);
 }
 
 // 지금 패킷에 들어가지 않는 파괴가 다른 객체의 것을 막지 않는다. 다음 패킷에는 그것이 앞이다.

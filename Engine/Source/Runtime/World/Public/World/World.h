@@ -1004,6 +1004,10 @@ public:
     // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.
     bool DropNetObject(ObjectHandle actor, ObjectHandle object) noexcept;
     bool HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexcept;
+    // actor에 그렇게 잡은 객체의 수와 그 하나다. index가 넘으면 null이다. 하나를 놓으면 마지막 것이
+    // 그 자리로 오므로, 놓으며 훑을 때는 뒤에서부터 본다.
+    usize CountNetObjects(ObjectHandle actor) const noexcept;
+    ObjectHandle GetNetObject(ObjectHandle actor, usize index) const noexcept;
 
     // --- 위치의 복제(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6d장) ---
 

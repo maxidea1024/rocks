@@ -319,26 +319,42 @@ bool NetClientReplication::FinishReadyRoots(Reach reach, const NetValueContext& 
 // 않으면 받은 RPC가 돌지 못하므로 자리를 모르는 채 시작한다. 다른 것이 모두 나아가지 못할 때만
 // 한다.
 bool NetClientReplication::StartOrphan(Reach reach, const NetValueContext& context) noexcept {
-    if (doomedCount_ == 0) {
+    if (doomedCount_ == 0 || orphans_ == Orphans::None || !host_->HasStarted()) {
         return false;
     }
 
+    const auto canStart = [&](const Slot* slot) noexcept {
+        return slot != nullptr && slot->doomed && Includes(reach, *slot) && WantsStart(*slot);
+    };
     uint32 chosen = 0;
-    for (const uint32 index : queue_) {
-        Slot& slot = *FindSlot(index);
-        if (!slot.doomed || !Includes(reach, slot) || !WantsStart(slot)) {
-            continue;
-        }
-
-        // 위의 것이 먼저 시작하면 이것은 제자리에서 시작한다.
-        chosen = index;
-        const Slot* above = FindSlot(AskPlacement(index, slot).blocker);
-        if (above == nullptr || !above->doomed || !WantsStart(*above)) {
-            break;
+    if (orphans_ == Orphans::One) {
+        chosen = canStart(FindSlot(orphan_)) ? orphan_ : 0;
+    } else {
+        for (const uint32 index : queue_) {
+            if (canStart(FindSlot(index))) {
+                chosen = index;
+                break;
+            }
         }
     }
 
-    return chosen != 0 && StartRoot(reach, chosen, *FindSlot(chosen), context);
+    // 위의 것이 먼저 시작하면 이것은 제자리에서 시작한다. 고리면 몇 번 돌고 만다.
+    for (usize step = 0; chosen != 0 && step < queue_.Size(); ++step) {
+        const NetObjectId above = AskPlacement(chosen, *FindSlot(chosen)).blocker;
+        if (!canStart(FindSlot(above))) {
+            break;
+        }
+
+        chosen = above.Index();
+    }
+
+    if (chosen == 0) {
+        return false;
+    }
+
+    Slot& slot = *FindSlot(chosen);
+    NoteStep("started without its parent", NetObjectId(chosen, slot.generation));
+    return StartRoot(reach, chosen, slot, context);
 }
 
 bool NetClientReplication::StartRoot(Reach reach, uint32 index, Slot& slot,

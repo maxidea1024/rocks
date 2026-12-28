@@ -164,7 +164,7 @@ private:
         NetObjectId id{};
         // 서버가 놓았지만 World에 적을 메모리가 없었다. 다음 Settle이 다시 한다.
         bool releasing = false;
-        // 놓은 뒤에도 부분을 하나씩 놓는다(DropKeptPart).
+        // 놓은 뒤에도 DropKeptParts까지 부분을 쥔다.
         bool keepsParts = false;
 
         // 아래는 배치다(NetWorldReceiverPlacement.cpp). 위치를 나르는 NetTransform이다.
@@ -264,7 +264,8 @@ private:
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept override;
-    void DropKeptPart(ObjectHandle root, ObjectHandle object) noexcept override;
+    void DropKeptParts(ObjectHandle root) noexcept override;
+    bool HasStarted() const noexcept override;
     ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
     Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
                       Span<ObjectHandle> parts) noexcept override;

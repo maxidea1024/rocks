@@ -116,6 +116,55 @@ TEST(NetWorldRpc_ItemsOfReleasedActorsStayForTheirCalls) {
     }
 }
 
+// 기다리는 것이 있는 채로 부분이 더 온 뒤에 떼어 낸다. 마지막 호출까지 모두 있고, 그 뒤에 한꺼번에
+// 놓는다.
+TEST(NetWorldRpc_KeptPartsAreReleasedTogether) {
+    Glows glows;
+    WorldLink link(false);
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<RpcActor>(), true);
+    RootRef<Object> items[4];
+    const auto add = [&](uint32 at) noexcept {
+        World& world = *link.server.world;
+        const StringView names[] = {"Lamp0", "Lamp1", "Lamp2", "Lamp3"};
+        auto made = world.Objects().NewObject<Object>(world.Access(), ObjectTypeIdOf<RpcItem>(),
+                                                      actor, names[at]);
+        REQUIRE(made);
+        items[at] = Move(made.Value());
+        REQUIRE(link.server.AddItem(actor, items[at].Handle()));
+    };
+    REQUIRE(link.Step());
+    const ObjectHandle here = link.Remote(actor);
+    REQUIRE(!here.IsNull());
+    World& world = *link.client.world;
+    const usize own = world.CountNetObjects(here); // 엔진이 만든 것(배치 등)이다
+    add(0);
+    REQUIRE(link.Step());
+    CHECK(world.CountNetObjects(here) == own + 1);
+    CHECK(Submit(link.server, items[0].Handle(), "RpcItem::Glow") == NetRpcDrop::None);
+    REQUIRE(link.Step());
+    for (uint32 at = 1; at < 4; ++at) {
+        add(at);
+    }
+
+    REQUIRE(link.Step());
+    CHECK(world.CountNetObjects(here) == own + 4);
+    // 가운데 것을 놓아도 나머지의 차례가 어긋나지 않는다.
+    REQUIRE(link.server.RemoveItem(actor, items[1].Handle()));
+    REQUIRE(link.Step());
+    CHECK(world.CountNetObjects(here) == own + 3);
+    REQUIRE(link.server.Stop(actor, true));
+    REQUIRE(link.Step());
+    REQUIRE(link.Step());
+    CHECK((link.Remote(actor).IsNull() && link.client.IsLive(here)));
+    CHECK((world.CountNetObjects(here) == own + 3 && glows.calls == 0));
+    REQUIRE(world.BeginPlay());
+    link.client.Frame();
+    link.client.receiver->RunRpcs(nullptr);
+    CHECK((glows.calls == 1 && world.CountNetObjects(here) == 0));
+    CHECK((link.client.IsLive(here) && link.error == ErrorCode::None));
+    CHECK(link.client.receiver->Replication().WaitingRpcCount() == 0);
+}
+
 // World가 시작하기 전에 온 것이다. 그사이의 시작 처리가 버리지 않는다. 함께 온 파괴도 기다린다.
 TEST(NetWorldRpc_CallsWaitForTheWorldToBegin) {
     Glows heard;

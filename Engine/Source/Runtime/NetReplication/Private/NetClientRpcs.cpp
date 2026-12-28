@@ -435,24 +435,36 @@ void NetClientRpcs::SendMessages(NetMessageSender& sender, NetStatBlock* stats) 
         return;
     }
 
-    const usize count = streams_.Size();
-    const usize first = nextMessage_ < count ? nextMessage_ : 0;
-    for (usize step = 0; step < count; ++step) {
-        const usize at = first + step < count ? first + step : first + step - count;
-        if (!SendHead(*streams_[at], sender, stats)) {
-            nextMessage_ = at;
+    // 앞의 것이 모두 확정된 뒤에만 보낸다. 그래서 닿으면 언제나 차례다.
+    const auto isDue = [](const Stream& stream) noexcept {
+        return !stream.reliable.IsEmpty() && stream.reliable[0].IsLarge() &&
+               !stream.reliable[0].inFlight;
+    };
+    for (;;) {
+        // 차례는 객체의 번호로 돈다. streams_의 자리는 하나가 빠질 때 바뀐다.
+        Stream* next = nullptr;
+        for (const UniquePtr<Stream>& stream : streams_) {
+            if (isDue(*stream) && (next == nullptr || stream->object.Index() - nextMessage_ <
+                                                          next->object.Index() - nextMessage_)) {
+                next = stream.Get();
+            }
+        }
+
+        if (next == nullptr) {
             return;
         }
+
+        if (!SendHead(*next, sender, stats)) {
+            nextMessage_ = next->object.Index();
+            return;
+        }
+
+        nextMessage_ = next->object.Index() + 1;
     }
 }
 
 bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
                              NetStatBlock* stats) noexcept {
-    // 앞의 것이 모두 확정된 뒤에만 보낸다. 그래서 닿으면 언제나 차례다.
-    if (stream.reliable.IsEmpty() || !stream.reliable[0].IsLarge() || stream.reliable[0].inFlight) {
-        return true;
-    }
-
     const NetMessageRoom room = sender.MessageRoom();
     Call& head = stream.reliable[0];
     const usize most = NetRpcMessageOverheadBytes + head.bits.Size();

@@ -20,13 +20,15 @@ struct NetHostShared;
 
 // 접속한 사람이 보낸 콘솔 줄을 돌리고 답한다(Docs/Design/GameNetworking 8.18절). 권한은 확인된
 // 계정의 NetAuthAdmin·NetAuthDeveloper다. 줄은 콘솔의 대기열에서 돌므로 답은 나중에 간다. 돌린
-// 것과 거절한 것을 모두 LogNetAudit에 남긴다.
+// 것과 거절한 것을 모두 LogNetAudit에 남긴다. 권한이 없는 계정의 것만 접속자마다
+// RefusalReportNs에 하나를 적고 나머지는 수를 적는다. 아무나 감사 기록을 채울 수 있기 때문이다.
 class NetServerCommands final : public ServerCommandHandler {
 public:
     // 접속자마다 끝나지 않았거나 답이 나가지 않은 줄의 상한이다. 뒤의 것은 거절의 답까지 센
     // 상한이고, 넘으면 답하지 않는다.
     static constexpr usize MaxLines = 8;
     static constexpr usize MaxReplies = 16;
+    static constexpr uint64 RefusalReportNs = 10'000'000'000;
 
     // 둘 다 이것보다 오래 산다.
     NetServerCommands(NetServerHost& host, NetHostShared& shared) noexcept
@@ -62,6 +64,17 @@ private:
         SharedPtr<Reply> reply;
     };
 
+    // 권한이 없는 접속자의 거절을 마지막으로 적은 때와 그 뒤의 수다.
+    struct Refused {
+        uint32 connection = 0;
+        uint32 quiet = 0;
+        uint64 loggedNs = 0;
+    };
+
+    // 참이면 이 거절을 적는다. 거짓이면 세어 두었다.
+    bool ShouldLogRefused(uint32 connection) noexcept;
+    // 때가 되었거나 나간 접속자의, 적지 않은 수를 적는다. all이면 모두 적고 비운다.
+    void ReportRefused(bool all) noexcept;
     // 빈 글이면 돌려도 된다. 아니면 거절하는 까닭이다.
     StringView Refusal(const NetSessionPlayer& player, StringView line) const noexcept;
     usize CountLines(uint32 connection) const noexcept;
@@ -76,6 +89,7 @@ private:
     NetHostShared& shared_;
     World* world_ = nullptr;
     Array<Line> lines_{NetAllocator()};
+    Array<Refused> refused_{NetAllocator()};
 };
 
 } // namespace rocks::net

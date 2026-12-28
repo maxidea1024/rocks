@@ -4,6 +4,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -457,6 +458,47 @@ TEST(NetRpcEvents_RemovedPartsDoNotBlockTheRest) {
         CHECK((bed.Heard(object, 3, 1) && bed.SendDrops(NetRpcDrop::PartGone) == 1));
         CHECK(bed.Got(StatRpcEmpty) == 1);
     }
+}
+
+// 부분을 빼기 직전에 부른 신뢰 RPC는 가지 못한다. 조용히 잃지 않는다. 경고는 1초에 하나다.
+TEST(NetRpcEvents_CallsLostWithPartsAreTold) {
+    ReplicationTypes types;
+    String text(types.allocator);
+    LogCounter logs(types.allocator, &text);
+    RpcEventBed bed(types);
+    const auto object = bed.Add();
+    const auto lose = [&](bool reliable, uint64 laterNs = 0) noexcept {
+        auto part = bed.server.Make<RpcEvents>();
+        CHECK(bed.server.replication.AddSubobject(object.id, part.Handle(), bed.server.context));
+        (void)bed.Sync();
+        if (reliable) {
+            bed.server.Get(part).SendTell(1);
+        } else {
+            bed.server.Get(part).SendFlash(1);
+        }
+
+        CHECK(bed.server.replication.RemoveSubobject(part.Handle()));
+        bed.now += laterNs;
+        bed.Pass();
+    };
+    lose(false);
+    CHECK((logs.warnings == 0 && bed.SendDrops(NetRpcDrop::PartGone) == 1));
+    lose(true);
+    CHECK((logs.warnings == 1 && text.View().Contains("RpcEvents::Tell x1")));
+    lose(true);
+    lose(true);
+    CHECK((logs.warnings == 1 && bed.SendDrops(NetRpcDrop::PartGone) == 4));
+    bed.now += 1'000 * RpcEventBed::MsNs;
+    bed.Pass();
+    CHECK((logs.warnings == 2 && text.View().Contains("2 more reliable RPCs were lost")));
+    bed.now += 1'000 * RpcEventBed::MsNs;
+    bed.Pass();
+    CHECK(logs.warnings == 2);
+    lose(true);
+    lose(true);
+    lose(true, 1'000 * RpcEventBed::MsNs);
+    CHECK((logs.warnings == 4 && text.View().Contains("1 others were lost this way")));
+    CHECK((logs.errors == 0 && bed.Got(StatRpcReceived) == 0));
 }
 
 // 부분이 더해진 레코드에 그 부분의 RPC가 함께 간다.

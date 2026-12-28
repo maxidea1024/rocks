@@ -216,6 +216,7 @@ TEST(NetGameServerCommand_TheAccountDecidesWhatRuns) {
     };
     for (const uint32 flags : {uint32{0}, NetAuthDeveloper, NetAuthAdmin | NetAuthDeveloper}) {
         Desk desk(flags);
+        bool first = true;
         for (const Case& entry : Cases) {
             desk.Ask(entry.line);
             const bool allowed =
@@ -226,7 +227,9 @@ TEST(NetGameServerCommand_TheAccountDecidesWhatRuns) {
 
             CHECK(desk.Has(Refused) != allowed);
             CHECK(desk.Has(" ran a console line") == allowed);
-            CHECK(desk.Has(" was refused a console line") != allowed);
+            // 권한이 없는 계정의 것은 처음 것만 적는다.
+            CHECK(desk.Has(" was refused a console line") == (!allowed && (flags != 0 || first)));
+            first = false;
             desk.games->Run(10); // 한 플레이어의 빈도를 넘기지 않는다
         }
 
@@ -243,16 +246,110 @@ TEST(NetGameServerCommand_ACheatKnowsWhoCalledIt) {
     CHECK(cheat.world == desk.games->server.Current());
     CHECK((!cheat.caller.IsNull() && cheat.caller == ControllerAt(desk.games->server, 0)));
 
-    // 서버가 치트를 껐으면 콘솔이 거절하고 그 까닭이 답이다.
+    // 서버가 치트를 껐으면 콘솔에 넣지 않는다.
     desk.settings.Set("cheat.enabled", "false");
     desk.Ask("cheat.grant 13");
-    CHECK((cheat.calls == 1 && !desk.Has(Refused) && desk.Has("[server] cheat.grant ")));
+    CHECK((cheat.calls == 1 && desk.Has("[server] refused: cheats are off on this server\n")));
 
     // 서버의 콘솔에서 친 것에는 부른 사람이 없다.
     desk.settings.Set("cheat.enabled", "true");
     CHECK(desk.settings.Context().ExecuteConsoleLine("cheat.grant 14", {}));
     desk.games->Run(3);
     CHECK((cheat.calls == 2 && cheat.i32 == 14 && cheat.caller.IsNull()));
+}
+
+// 콘솔은 치트가 꺼져 있어도 치트 변수를 되돌린다. 개발자는 그것도 못 하고, 관리자는 한다.
+TEST(NetGameServerCommand_DevelopersCannotResetCheatsThatAreOff) {
+    for (const uint32 flags : {NetAuthDeveloper, NetAuthAdmin}) {
+        Desk desk(flags);
+        auto made = SharedPtr<ConsoleText>::TryMake(NetAllocator());
+        REQUIRE(made);
+        SharedPtr<ConsoleText> console = Move(made.Value());
+        const auto delay = [&]() noexcept {
+            console->text.Clear();
+            CHECK(desk.settings.Context().ExecuteConsoleLine("net.sim.delay", console));
+            CHECK(desk.settings.Context().Sync());
+            String text(NetAllocator());
+            CHECK(text.TryAssign(console->text.View()));
+            return text;
+        };
+        const String original = delay();
+        CHECK(desk.settings.Context().ExecuteConsoleLine("net.sim.delay 7", {}));
+        CHECK(desk.settings.Context().Sync());
+        const String changed = delay();
+        CHECK(changed.View() != original.View());
+        desk.settings.Set("cheat.enabled", "false");
+        const String off = delay();
+        desk.Ask("net.sim.delay reset");
+        CHECK(desk.Has(Refused) == (flags == NetAuthDeveloper));
+        CHECK((flags != NetAuthDeveloper || delay().View() == off.View()));
+        desk.Ask("net.sim.delay");
+        CHECK(desk.Has(Refused) == (flags == NetAuthDeveloper));
+        // 보기만 하는 것은 치트와 무관하다.
+        desk.Ask("net.status");
+        CHECK((!desk.Has(Refused) && desk.IsConnected()));
+    }
+}
+
+// 아무나 감사 기록을 채우지 못한다.
+TEST(NetGameServerCommand_RefusedAccountsDoNotFillTheLog) {
+    constexpr const char* Line = " was refused a console line";
+    Desk desk(0);
+    for (uint32 again = 0; again < 30; ++again) {
+        desk.Hand("net.kick 1");
+    }
+
+    CHECK((CountOf(desk.transcript.View(), Line) == 1 && desk.Has("(acct-7) was refused")));
+    desk.games->Run(9 * Second);
+    CHECK(!desk.Has(" more console lines"));
+    desk.games->Run(2 * Second);
+    CHECK(CountOf(desk.transcript.View(), " was refused 29 more console lines") == 1);
+
+    // 때가 지났으면 다시 적는다. 그사이에 없었으면 수를 적지 않는다.
+    desk.transcript.Clear();
+    desk.Hand("net.kick 2");
+    CHECK((CountOf(desk.transcript.View(), Line) == 1 && desk.Has("net.kick 2")));
+    desk.games->Run(11 * Second);
+    CHECK(!desk.Has(" more console lines"));
+
+    // 나가거나 World가 끝나면 남은 수를 바로 적는다.
+    desk.Hand("net.kick 3");
+    desk.Hand("net.kick 4");
+    desk.Hand("net.kick 5");
+    desk.games->client.Host().Disconnect();
+    CHECK(desk.games->RunUntil(
+        [&]() noexcept { return desk.games->server.Host().PlayerCount() == 0; }));
+    desk.games->Run(3);
+    CHECK(CountOf(desk.transcript.View(), " was refused 2 more console lines") == 1);
+
+    Desk ending(0);
+    ending.Hand("net.kick 6");
+    ending.Hand("net.kick 7");
+    ending.games.Reset();
+    CHECK(CountOf(ending.transcript.View(), " was refused 1 more console lines") == 1);
+    CHECK((desk.logs.errors == 0 && ending.logs.errors == 0));
+}
+
+// 이쪽의 빈도 한도를 넘은 줄은 가지 않는다. 보냈다고 하지 않는다.
+TEST(NetGameServerCommand_TheAnswerSaysWhatWasNotSent) {
+    Desk desk;
+    uint32 sent = 0;
+    uint32 lost = 0;
+    for (uint32 again = 0; again < 60; ++again) {
+        StringBuilder<> answer(NetAllocator());
+        CHECK(desk.games->client.Host().SendServerLine("net.test.echo x", answer));
+        const bool went = answer.View() == "sent to the server\n";
+        CHECK((went || answer.View() == "not sent to the server (rate)\n"));
+        ++(went ? sent : lost);
+    }
+
+    CHECK((sent != 0 && lost != 0));
+    desk.games->Run(3 * Second);
+    CHECK(CountOf(desk.transcript.View(), " ran a console line") +
+              CountOf(desk.transcript.View(), " was refused a console line") ==
+          sent);
+    desk.Ask("net.test.echo again");
+    CHECK((desk.Has("[server] again\n") && desk.IsConnected()));
 }
 
 TEST(NetGameServerCommand_AServerWithoutAConsoleSaysSo) {

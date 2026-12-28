@@ -21,6 +21,7 @@ class NetBitWriter;
 class NetMessageSender;
 class NetRpcArguments;
 class NetRpcHold;
+class NetRpcNameCounts;
 class NetPacketWriter;
 class NetPlacedDirectory;
 class NetRpcSharedReferences;
@@ -59,6 +60,12 @@ enum class NetRpcOutboxFailure : uint8 {
     None,
     Overflow, // 확정되지 않은 것이 상한을 넘었다. ReliableOverflow로 닫는다
     Memory,   // 넣을 메모리가 없었다. InternalError로 닫는다
+};
+
+// SendMessages가 한 일이다.
+struct NetRpcMessagesSent {
+    uint32 sent = 0;      // 이번에 흐름의 앞에서 나간 것의 수다
+    bool waiting = false; // 자리를 기다리는 것이 남았다
 };
 
 // 서버가 클라이언트로 보내는 RPC다(Docs/Design/GameNetworking 8.15절). 인자는 부른 때에 한 번만
@@ -135,9 +142,10 @@ public:
 
     // 패킷에 들어가지 않는 신뢰 RPC를 차례가 되었으면 메시지로 보낸다(8.17절). BeginPass 뒤, 송신
     // 단계마다 연결마다 한 번 부른다. 자리가 없으면 다음 단계에 남은 객체부터 한다. 도착은
-    // NetServerReplication::OnMessageDelivered로 듣는다.
-    ROCKS_NETREPLICATION_API void SendMessages(uint32 connection,
-                                               NetMessageSender& sender) noexcept;
+    // NetServerReplication::OnMessageDelivered로 듣는다. 큰 상태와 자리를 나눠 쓰려면
+    // NetServerReplication::SendLarge로 부른다.
+    ROCKS_NETREPLICATION_API NetRpcMessagesSent SendMessages(uint32 connection,
+                                                             NetMessageSender& sender) noexcept;
 
     // object에 쥔 것을 이 까닭으로 끝낸다. 레벨과 함께 없어지는 객체에 쓴다. 이미 흐름에 넣은 것은
     // 그대로다.
@@ -296,6 +304,8 @@ private:
     // 레코드에 "실을 것이 있음"을 적는다.
     void MarkReady(const Peer& peer, const Stream& stream) noexcept;
     void CountDrop(NetRpcDrop why, uint64 count = 1) const noexcept;
+    // 이번 단계에 부분과 함께 잃은 것을 1초에 한 번까지 알린다.
+    void WarnPartCalls(const NetRpcNameCounts& names, uint64 count) noexcept;
 
     NetServerReplication* replication_;
     ObjectRegistry* registry_;
@@ -314,6 +324,9 @@ private:
     // 묶음에 다 들어가지 않은 것을 다시 알릴 시각과, 그사이 알리지 않은 수다.
     uint64 nextCutWarningNs_ = 0;
     uint64 quietCuts_ = 0;
+    // 부분이 먼저 없어져 잃은 신뢰 RPC의 같은 것이다.
+    uint64 nextPartWarningNs_ = 0;
+    uint64 quietPartCalls_ = 0;
 };
 
 } // namespace rocks::net

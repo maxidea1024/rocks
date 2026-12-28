@@ -211,6 +211,40 @@ TEST(NetGameRpcDestroy_GroupsLastUntilTheLastCalls) {
     CHECK((host.RemoveGroup(red.Value()) && games.IsBalanced()));
 }
 
+// OnDestroy 안에서 소유자를 바꿔도 마지막 말은 끝나기 전의 소유자에게 간다.
+TEST(NetGameRpcDestroy_TheLastOwnerHearsTheEnd) {
+    for (const bool owned : {true, false}) {
+        GameLogCounter logs(NetAllocator());
+        BodyLog bodies;
+        Games games;
+        games.Join();
+        const ObjectHandle player = ControllerAt(games.server, 0);
+        const ObjectHandle actor = games.SpawnFor(owned ? player : ObjectHandle{});
+        struct Change {
+            ObjectHandle owner;
+            uint32 calls = 0;
+        } change{.owner = owned ? ObjectHandle{} : player};
+        world_fixture::SetRpcMomentHook(
+            [](RpcActor* self, RpcComponent*, RpcMoment moment, void* user) noexcept {
+                auto& now = *static_cast<Change*>(user);
+                if (self != nullptr && moment == RpcMoment::Destroy &&
+                    self->GetWorld().HasAuthority()) {
+                    ++now.calls;
+                    (void)self->SetOwner(now.owner);
+                    self->SendTell(7);
+                }
+            },
+            &change);
+        rules = &games.server.state;
+        CHECK(games.server.Current()->DestroyActor(actor));
+        games.Run(10);
+        world_fixture::SetRpcMomentHook(nullptr, nullptr);
+        CHECK((change.calls == 1 && bodies.count == (owned ? 1u : 0u)));
+        CHECK(CallDrops(games, NetRpcDrop::NoOwner) == (owned ? 0u : 1u));
+        CHECK((games.IsBalanced() && logs.warnings == 0 && logs.errors == 0));
+    }
+}
+
 // OnDestroy 안에서 다른 Actor를 없애거나, 자기의 복제를 끄고 켜거나, 자기 레벨을 내린다. 무엇을
 // 해도 부른 것이 빠짐없이 끝나고 클라이언트에 남는 객체가 없다.
 TEST(NetGameRpcDestroy_EndingActorsMayChangeOthers) {
@@ -219,6 +253,9 @@ TEST(NetGameRpcDestroy_EndingActorsMayChangeOthers) {
         StopSelf,
         RestartSelf,
         DestroyLevel,
+        ChangeOwner,
+        AddComponent,
+        RemoveComponent,
         Count
     };
     for (uint32 act = 0; act < static_cast<uint32>(Act::Count); ++act) {
@@ -253,6 +290,11 @@ TEST(NetGameRpcDestroy_EndingActorsMayChangeOthers) {
             };
             const ObjectHandle actor = spawn();
             const ObjectHandle other = spawn();
+            auto button = world.AddComponent<RpcComponent>(actor);
+            REQUIRE(button);
+            CHECK(world.With<Component>(button.Value(), [](Component& value) noexcept {
+                return value.SetReplicated(true);
+            }));
             REQUIRE(games.RunUntil([&]() noexcept {
                 return !games.Remote(actor).IsNull() && !games.Remote(other).IsNull();
             }));
@@ -265,8 +307,13 @@ TEST(NetGameRpcDestroy_EndingActorsMayChangeOthers) {
                 ObjectHandle actor;
                 ObjectHandle other;
                 ObjectHandle level;
+                ObjectHandle button;
                 uint32 calls = 0;
-            } state{.act = static_cast<Act>(act), .actor = actor, .other = other, .level = level};
+            } state{.act = static_cast<Act>(act),
+                    .actor = actor,
+                    .other = other,
+                    .level = level,
+                    .button = button.Value()};
             world_fixture::SetRpcMomentHook(
                 [](RpcActor* self, RpcComponent*, RpcMoment moment, void* user) noexcept {
                     auto& now = *static_cast<State*>(user);
@@ -292,6 +339,26 @@ TEST(NetGameRpcDestroy_EndingActorsMayChangeOthers) {
                             break;
                         case Act::DestroyLevel:
                             (void)there.DestroyLevel(now.level);
+                            break;
+                        case Act::ChangeOwner:
+                            (void)self->SetOwner(now.other);
+                            break;
+                        case Act::AddComponent:
+                            // 끝나는 Actor에는 더할 수 없다. 더해졌다면 그 호출도 빠짐없이 끝난다.
+                            if (auto late = there.AddComponent<RpcComponent>(now.actor)) {
+                                (void)there.With<RpcComponent>(late.Value(),
+                                                               [](RpcComponent& value) noexcept {
+                                                                   (void)value.SetReplicated(true);
+                                                                   value.SendRing();
+                                                               });
+                            }
+
+                            break;
+                        case Act::RemoveComponent:
+                            CHECK(there.With<RpcComponent>(
+                                now.button,
+                                [](RpcComponent& value) noexcept { value.SendRing(); }));
+                            (void)there.DestroyComponent(now.button);
                             break;
                         case Act::Count:
                             break;

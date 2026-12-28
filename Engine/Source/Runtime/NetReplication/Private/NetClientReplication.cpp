@@ -767,8 +767,12 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
         --doomedCount_;
         NoteStep("came back", NetObjectId(index, generation));
     } else if (slot.doomed) {
-        // NetStarted가 한 번도 오지 않은 사이에 서버가 번호를 다시 썼다.
+        // NetStarted가 한 번도 오지 않은 사이에 서버가 번호를 다시 썼다. 더 기다릴 때가 없다.
+        // 나머지의 부모는 뒤의 패킷에 있을 수 있다.
+        orphans_ = Orphans::One;
+        orphan_ = index;
         ApplyGroup(Reach::All, context);
+        orphans_ = Orphans::None;
         if (slot.doomed) {
             EndDoomed(index, slot);
             TellRemovals();
@@ -1336,7 +1340,7 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
         const NetDestroyReason reason = end == NetRecordEnd::OutOfScope
                                             ? NetDestroyReason::OutOfScope
                                             : NetDestroyReason::Destroyed;
-        if (rpcs_ == nullptr || !rpcs_->HasCalls(index)) {
+        if (rpcs_ == nullptr || !rpcs_->HasCalls(index, *slot)) {
             Remove(index, *slot, reason);
             return Result<void>::Success();
         }
@@ -1374,9 +1378,9 @@ void NetClientReplication::Remove(uint32 index, Slot& slot, NetDestroyReason rea
 
 void NetClientReplication::EndDoomed(uint32 index, Slot& slot) noexcept {
     // 돌릴 차례인 것이 없으면 남은 것은 오지 않을 앞의 것을 기다리던 것이다.
-    rpcs_->Remove(index, !rpcs_->HasCalls(index)   ? NetRpcDrop::NoObject
-                         : rpcs_->IsStarved(index) ? NetRpcDrop::NoMemory
-                                                   : NetRpcDrop::NotStarted);
+    rpcs_->Remove(index, !rpcs_->HasCalls(index, slot)   ? NetRpcDrop::NoObject
+                         : rpcs_->IsStarved(index, slot) ? NetRpcDrop::NoMemory
+                                                         : NetRpcDrop::NotStarted);
     Remove(index, slot, slot.doomReason);
 }
 
@@ -1390,7 +1394,8 @@ bool NetClientReplication::EndAllDoomed(bool last) noexcept {
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
         // 메모리가 없어 돌지 못한 것은 다음에 다시 해 본다.
-        if (slot.doomed && (!rpcs_->HasCalls(index) || (last && !rpcs_->IsStarved(index)))) {
+        if (slot.doomed &&
+            (!rpcs_->HasCalls(index, slot) || (last && !rpcs_->IsStarved(index, slot)))) {
             EndDoomed(index, slot); // queue_에서도 빠진다
         } else {
             ++entry;

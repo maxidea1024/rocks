@@ -283,7 +283,7 @@ bool RegistryHost::LoseBasePart(ObjectHandle root, usize base) noexcept {
     return true;
 }
 
-void RegistryHost::DropKeptPart(ObjectHandle, ObjectHandle) noexcept {
+void RegistryHost::DropKeptParts(ObjectHandle) noexcept {
     ++keptPartsDropped;
 }
 

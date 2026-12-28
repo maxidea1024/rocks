@@ -741,6 +741,37 @@ void NetServerReplication::CommitRecord(Connection& connection, uint32 index, us
     }
 }
 
+void NetServerReplication::SendLarge(uint32 connection, NetMessageSender& sender,
+                                     const NetValueContext& context) noexcept {
+    // sender가 연결을 뺄 수 있으므로 부른 뒤마다 다시 찾는다.
+    Connection* target = ConnectionOf(connection);
+    bool stateWaits = false;
+    if (target != nullptr && target->stateTurn) {
+        const usize sent = SendLargeRecords(connection, sender, context);
+        target = ConnectionOf(connection);
+        stateWaits = target != nullptr && sent == 0 && target->waitingBytes != 0;
+        if (stateWaits && target->waitingBytes > sender.MessageRoom().now) {
+            return; // RPC를 넣으면 이만한 자리가 끝없이 나지 않는다
+        }
+
+        // 자리는 있고 제 앞의 메시지가 도착하기를 기다리면 그동안 RPC가 쓴다. 차례는 남긴다.
+        if (target != nullptr) {
+            target->stateTurn = stateWaits;
+        }
+    }
+
+    const NetRpcMessagesSent calls = rpcs_->SendMessages(connection, sender);
+    // RPC가 자리를 기다리는 동안에는 레코드를 넣지 않는다. 까닭은 위와 같다.
+    if (!calls.waiting && !stateWaits) {
+        (void)SendLargeRecords(connection, sender, context);
+    }
+
+    target = ConnectionOf(connection);
+    if (target != nullptr && calls.sent != 0 && (calls.waiting || target->waitingBytes != 0)) {
+        target->stateTurn = true;
+    }
+}
+
 usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender& sender,
                                              const NetValueContext& given) noexcept {
     RequireNotSending();

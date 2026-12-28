@@ -803,7 +803,7 @@ private:
     bool StartRoot(Reach reach, uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     // 서로를 기다리는 새 객체들의 고리마다 하나를 자리를 모르는 채 끝낸다.
     bool StartCycles(Reach reach, const NetValueContext& context) noexcept;
-    // 없애기로 한 새 객체 하나를, 부모가 없어도 끝낸다.
+    // 없애기로 한 새 객체 하나를, 부모가 없어도 끝낸다. orphans_가 허락하는 것만 한다.
     bool StartOrphan(Reach reach, const NetValueContext& context) noexcept;
     bool StartUnplaced(Reach reach, uint32 index, const NetValueContext& context) noexcept;
     // 고리 가운데 받은 배치와 다른 데 붙은 것을 다시 옮기게 한다.
@@ -978,6 +978,14 @@ private:
     Array<uint8> sumScratch_;
     uint32 liveCount_ = 0;
     usize doomedCount_ = 0; // doomed인 자리의 수다
+    // 이 적용까지 오지 않은 부모를 없는 것으로 칠 객체다(StartOrphan).
+    enum class Orphans : uint8 {
+        None,
+        One, // orphan_과 그것이 기다리는 것
+        All,
+    };
+    Orphans orphans_ = Orphans::None;
+    uint32 orphan_ = 0;
     uint32 lastRevision_ = 0;
     // 지금 읽는 레코드의 순번이다. 메시지는 lastRevision_보다 앞설 수 있다.
     uint32 readRevision_ = 0;

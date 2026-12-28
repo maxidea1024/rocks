@@ -58,6 +58,11 @@ public:
         return rpcs_;
     }
 
+    // 마지막으로 부른 RPC를 보내지 않은 까닭이다. 보냈거나 이쪽에서 돌았으면 None이다.
+    NetRpcDrop LastDrop() const noexcept {
+        return lastDrop_;
+    }
+
     RpcRoute Route(ObjectHandle object, uint32 rpc) noexcept override;
     void Submit(ObjectHandle object, uint32 rpc,
                 Span<const void* const> arguments) noexcept override;
@@ -76,6 +81,7 @@ private:
     const NetTick& tick_;
     NetClientRpcs rpcs_;
     NetRpcDropLog log_;
+    NetRpcDrop lastDrop_ = NetRpcDrop::None;
     // 메모리가 없어 신뢰 RPC를 넣지 못했다.
     bool lostReliable_ = false;
 };

@@ -64,6 +64,11 @@ public:
         return session_;
     }
 
+    // 세션이 쓰는 시계의 지금이다.
+    uint64 NowNs() noexcept {
+        return session_.Endpoint().NowNs();
+    }
+
     uint32 PlayerCount() const noexcept {
         return static_cast<uint32>(players_.Size());
     }

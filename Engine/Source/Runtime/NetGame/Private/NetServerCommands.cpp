@@ -53,6 +53,10 @@ bool OnlyShows(StringView name) noexcept {
     return false;
 }
 
+bool MayRunLines(const NetSessionPlayer& player) noexcept {
+    return (player.AuthFlags() & (NetAuthAdmin | NetAuthDeveloper)) != 0;
+}
+
 } // namespace
 
 class NetServerCommands::Sink final : public config::ConsoleSink {
@@ -126,6 +130,7 @@ void NetServerCommands::Detach() noexcept {
 
     world_ = nullptr;
     lines_.Clear();
+    ReportRefused(true);
 }
 
 StringView NetServerCommands::Refusal(const NetSessionPlayer& player,
@@ -135,8 +140,7 @@ StringView NetServerCommands::Refusal(const NetSessionPlayer& player,
         return "the line is empty, too long or has control characters";
     }
 
-    const uint32 flags = player.AuthFlags();
-    if ((flags & (NetAuthAdmin | NetAuthDeveloper)) == 0) {
+    if (!MayRunLines(player)) {
         return "this account may not run console lines on the server";
     }
 
@@ -144,8 +148,16 @@ StringView NetServerCommands::Refusal(const NetSessionPlayer& player,
         return "this server has no console";
     }
 
-    if ((flags & NetAuthAdmin) == 0 && !OnlyShows(name) && !shared_.settings->HasCheatFlag(name)) {
-        return "a developer may only run cheats and commands that show the state of the server";
+    if ((player.AuthFlags() & NetAuthAdmin) == 0 && !OnlyShows(name)) {
+        if (!shared_.settings->HasCheatFlag(name)) {
+            return "a developer may only run cheats and commands that show the state of the server";
+        }
+
+        // 콘솔은 치트가 꺼져 있어도 치트 변수를 읽고 되돌리게 둔다. 되돌리면 운영하는 서버의 값이
+        // 바뀐다.
+        if (!shared_.settings->CheatsAllowed({})) {
+            return "cheats are off on this server";
+        }
     }
 
     return CountLines(player.Id()) >= MaxLines ? "too many lines are waiting for their reply"
@@ -186,9 +198,49 @@ void NetServerCommands::OnServerCommand(ObjectHandle controller, StringView line
         return;
     }
 
-    Log::Info(LogNetAudit, "Player {Player} ({Account}) was refused a console line, {Why}: {Line}",
-              player->Id(), player->Account(), refusal, shown);
+    if (MayRunLines(*player) || ShouldLogRefused(player->Id())) {
+        Log::Info(LogNetAudit,
+                  "Player {Player} ({Account}) was refused a console line, {Why}: {Line}",
+                  player->Id(), player->Account(), refusal, shown);
+    }
+
     Refuse(player->Id(), refusal);
+}
+
+bool NetServerCommands::ShouldLogRefused(uint32 connection) noexcept {
+    ReportRefused(false);
+    for (Refused& known : refused_) {
+        if (known.connection == connection) {
+            ++known.quiet;
+            return false;
+        }
+    }
+
+    // 메모리가 없으면 다음 것도 적는다.
+    (void)refused_.TryPushBack(Refused{.connection = connection, .loggedNs = host_.NowNs()});
+    return true;
+}
+
+void NetServerCommands::ReportRefused(bool all) noexcept {
+    const uint64 now = refused_.IsEmpty() ? 0 : host_.NowNs();
+    for (usize index = 0; index < refused_.Size();) {
+        Refused& entry = refused_[index];
+        if (!all && now - entry.loggedNs < RefusalReportNs &&
+            !host_.ControllerOf(entry.connection).IsNull()) {
+            ++index;
+            continue;
+        }
+
+        if (entry.quiet != 0) {
+            Log::Info(LogNetAudit,
+                      "Player {Player} was refused {Count} more console lines, this account may "
+                      "not run them",
+                      entry.connection, entry.quiet);
+        }
+
+        // 다음 것은 다시 적는다.
+        (void)refused_.TryRemoveAtSwap(index);
+    }
 }
 
 Result<void> NetServerCommands::TryRun(const NetSessionPlayer& player, ObjectHandle controller,
@@ -293,6 +345,7 @@ bool NetServerCommands::TryAnswer(const Line& line) noexcept {
 }
 
 void NetServerCommands::SendReplies() noexcept {
+    ReportRefused(false);
     for (usize index = 0; index < lines_.Size();) {
         // 답은 친 차례대로 간다.
         if (IsFirst(index) && TryAnswer(lines_[index])) {

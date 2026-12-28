@@ -78,6 +78,7 @@ NetRpcDrop NetClientCalls::CheckLocal(ObjectHandle object) const noexcept {
 
 RpcRoute NetClientCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
     Stats().Add(StatRpcCalled);
+    lastDrop_ = NetRpcDrop::None;
     const auto type = world_.Objects().AcquireType(world_.Access(), object);
     const bool forOwner = type && type.Value().NetRpcAt(rpc).net->target == RpcTarget::OwnerClient;
     const NetRpcDrop drop = forOwner ? CheckLocal(object) : rpcs_.Check(object, rpc);
@@ -110,6 +111,7 @@ void NetClientCalls::Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noex
 }
 
 void NetClientCalls::Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept {
+    lastDrop_ = drop.drop;
     CountRpcDrop(&Stats(), NetRpcStage::Call, drop.drop);
     log_.Note(world_.Objects(), world_.Access(), object, rpc, drop, session_.Endpoint().NowNs());
     if (drop.drop != NetRpcDrop::NoMemory) {

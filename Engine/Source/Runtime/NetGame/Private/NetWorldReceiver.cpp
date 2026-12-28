@@ -468,8 +468,18 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root, bool keepsParts) n
     Release(root);
 }
 
-void NetWorldReceiver::DropKeptPart(ObjectHandle root, ObjectHandle object) noexcept {
-    (void)world_.DropNetObject(root, object); // component면 이쪽이 놓을 것이 없다
+void NetWorldReceiver::DropKeptParts(ObjectHandle root) noexcept {
+    // component는 이쪽이 쥔 것이 아니라 놓을 것이 없다.
+    for (usize at = world_.CountNetObjects(root); at-- != 0;) {
+        const ObjectHandle object = world_.GetNetObject(root, at);
+        if (!IsReceivedPart(root, object)) {
+            (void)world_.DropNetObject(root, object);
+        }
+    }
+}
+
+bool NetWorldReceiver::HasStarted() const noexcept {
+    return world_.State() == WorldState::Playing;
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {

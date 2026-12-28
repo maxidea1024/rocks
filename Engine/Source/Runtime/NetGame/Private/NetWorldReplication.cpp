@@ -316,9 +316,7 @@ void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
 
 void NetWorldReplication::SendMessages(uint32 connection, NetMessageSender& sender) noexcept {
     replication_.Levels().SendMessages(connection, sender, stats_);
-    // 큰 상태가 이어져도 자리를 얻게 앞에 둔다.
-    replication_.Rpcs().SendMessages(connection, sender);
-    (void)replication_.SendLargeRecords(connection, sender, Context());
+    replication_.SendLarge(connection, sender, Context());
 }
 
 bool NetWorldReplication::WriteState(uint32 connection, NetPacketWriter& packet) noexcept {
