@@ -150,7 +150,9 @@ TEST(RenderMeshTable_SkinnedPolyte) {
     wrong.boneCount = Bones + 1;
     CHECK(ValidateRenderMeshDesc(wrong).Error() == ErrorCode::InvalidArgument);
 
+    // Polyte가 없으면 받는 morph 메시다. 거부하는 까닭이 Polyte뿐이도록 나머지 값을 모두 채운다.
     RenderMeshDesc morphed = box.desc;
+    morphed.vertexCount = 24;
     morphed.morphTargetCount = 1;
     morphed.morphOffsets.buffer = RenderBufferRef{SlotHandle{4, 1}};
     morphed.morphEntries.buffer = RenderBufferRef{SlotHandle{5, 1}};

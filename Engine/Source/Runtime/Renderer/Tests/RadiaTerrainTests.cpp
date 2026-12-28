@@ -214,7 +214,10 @@ TEST(RadiaTerrain_WritesTheTablesAndTheDraws) {
     gpuDesc.capacity = 64;
     gpuDesc.frameSlots = 2;
     GpuScene gpuScene(bench.allocator, gpuDesc);
-    const RenderTerrainAdd adds[] = {{TerrainId(0), DescAt(0, {})}};
+    // 지형 표는 heightmap이 없는 지형을 받지 않는다. 이 시험은 표본하지 않으므로 아무 handle이나
+    // 준다.
+    const RenderTextureRef heightmap{SlotHandle{9, 1}};
+    const RenderTerrainAdd adds[] = {{TerrainId(0), DescAt(0, heightmap)}};
     SceneChangeList changes;
     changes.terrainAdds = adds;
     REQUIRE(bench.scene.Terrains().Reserve(changes));
@@ -245,17 +248,11 @@ TEST(RadiaTerrain_WritesTheTablesAndTheDraws) {
                  RadiaMeshCardsUint4Count, RadiaMeshCardsHeightfield));
     CHECK(tables.Instances()[terrains[0].gpuRow] == index);
 
-    // 지형 목록에는 메시가 들지 않고, 그림자를 끄면 다음 갱신에 따라온다.
+    // 지형 목록에는 메시가 들지 않는다.
     REQUIRE(tables.Heightfields().Size() == RadiaHeightfieldUints);
     CHECK(tables.Heightfields()[RadiaHeightfieldCard] ==
           (RadiaHeightfieldEntry | RadiaHeightfieldCastShadow | placed.firstCard));
     CHECK(tables.Heightfields()[RadiaHeightfieldRow] == terrains[0].gpuRow);
-    terrains[0].castShadow = false;
-    REQUIRE(Update(bench, terrains));
-    REQUIRE(tables.Update(bench.radia, gpuScene));
-    REQUIRE(tables.Heightfields().Size() == RadiaHeightfieldUints);
-    CHECK(tables.Heightfields()[RadiaHeightfieldCard] ==
-          (RadiaHeightfieldEntry | placed.firstCard));
 
     // 재질 표나 LOD 블록이 없으면 다음 프레임에 다시 찍는다.
     RadiaCaptureDraws draws(bench.allocator);
@@ -278,6 +275,15 @@ TEST(RadiaTerrain_WritesTheTablesAndTheDraws) {
     }
 
     CHECK(!mesh.terrain && placed.terrain);
+
+    // 그림자를 끄면 다음 갱신에 따라온다. 그 갱신은 찍은 카드를 다시 찍지 않는다.
+    terrains[0].castShadow = false;
+    REQUIRE(Update(bench, terrains));
+    REQUIRE(tables.Update(bench.radia, gpuScene));
+    REQUIRE(tables.Heightfields().Size() == RadiaHeightfieldUints);
+    CHECK(tables.Heightfields()[RadiaHeightfieldCard] ==
+          (RadiaHeightfieldEntry | placed.firstCard));
+    CHECK(!bench.radia.CapturesTerrain());
     bench.scene.Terrains().Clear(bench.materials.table);
 }
 
