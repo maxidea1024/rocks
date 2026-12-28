@@ -108,6 +108,14 @@ struct SimulationSide {
         return at ? at.Value() : Vec3d();
     }
 
+    bool SetRoot(ObjectHandle actor, ObjectHandle component) noexcept {
+        return world
+            ->With<Actor>(
+                actor,
+                [component](Actor& value) noexcept { return value.SetRootComponent(component); })
+            .IsOk();
+    }
+
     ObjectHandle RootOf(ObjectHandle actor) noexcept {
         auto root =
             world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
@@ -282,6 +290,8 @@ TEST(SimulationChanges_CopiesPlacement) {
         gameActors[index] = scene.game.Spawn(index + 1);
         editRoots[index] = scene.edit.Add<SceneComponent>(editActor);
         gameRoots[index] = scene.game.Add<SceneComponent>(gameActors[index]);
+        REQUIRE(scene.edit.SetRoot(editActor, editRoots[index]) &&
+                scene.game.SetRoot(gameActors[index], gameRoots[index]));
         const auto place = [&at](SceneComponent& root) noexcept {
             return root.SetRelativeLocation(at);
         };

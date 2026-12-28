@@ -208,9 +208,10 @@ void EditorViewportView::StopInput() noexcept {
     LoseInteractionPress();
     ReleaseInteractionKeys(user_);
     ClosePress();
-    navigation_.ReleaseAll();
+    const uint64 revision = navigation_.Revision();
+    navigation_.StopFlight();
     cursorLocked_ = false;
-    UpdateTimer();
+    AfterInput(revision);
 }
 
 Result<void> EditorViewportView::SetFieldOfView(double degrees) noexcept {

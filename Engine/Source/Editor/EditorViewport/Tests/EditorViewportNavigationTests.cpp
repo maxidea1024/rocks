@@ -577,6 +577,28 @@ TEST(EditorViewport_NavigationFovRecoilStep) {
     CHECK(!navigation.NeedsTick());
 }
 
+// 바로 멈추면 남은 속도로 더 가지 않고, 비행하며 바꾼 화각은 돌아온다.
+TEST(EditorViewport_NavigationStopFlight) {
+    EditorViewportNavigation navigation;
+    navigation.ButtonDown(EditorViewportButton::Right);
+    (void)navigation.KeyDown(input::Key::W, {});
+    (void)navigation.KeyDown(input::Key::Z, {});
+    REQUIRE(navigation.Tick(0.1, {}));
+    const Vec3d flown = navigation.Camera().perspective.location;
+    CHECK(navigation.Camera().fovDegrees > 90.0);
+    uint64 revision = navigation.Revision();
+    navigation.StopFlight();
+    CHECK(!navigation.AnyButtonDown() && !navigation.IsKeyDown(input::Key::W));
+    CHECK(navigation.Camera().fovDegrees == 90.0 && navigation.Revision() == revision + 1);
+    CHECK(!navigation.NeedsTick() && !navigation.Tick(0.1, {}));
+    CHECK(navigation.Camera().perspective.location == flown);
+
+    // 멈춰 있으면 무동작이다.
+    revision = navigation.Revision();
+    navigation.StopFlight();
+    CHECK(navigation.Revision() == revision);
+}
+
 TEST(EditorViewport_NavigationCameraAndSettings) {
     EditorViewportNavigation navigation;
     (void)navigation.TakeCut();

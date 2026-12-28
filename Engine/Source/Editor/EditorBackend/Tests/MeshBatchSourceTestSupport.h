@@ -7,6 +7,7 @@
 #include <EditorBackend/AssetEditing/AssetWriteScope.h>
 #include <Prefab/PrefabModule.h>
 #include <PrefabEditor/EditorLevelWorld.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -50,6 +51,12 @@ bool EditSavedLevel(LevelScene& scene, AssetEnv& env, uint64 level, Fn&& fn) noe
     desc.context = SourceContext;
     EditorLevelWorld world(env.allocator);
     if (!world.Open(desc)) {
+        return false;
+    }
+
+    // fn이 놓은 prefab도 저장한다.
+    auto sync = PrefabPlacementSync::Create(env.allocator, world.Placements());
+    if (!sync) {
         return false;
     }
 

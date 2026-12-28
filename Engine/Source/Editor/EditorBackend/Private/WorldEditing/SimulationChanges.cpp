@@ -364,6 +364,11 @@ bool SimulationCopier::IsKeptField(const TypeSchema& schema, const FieldSchema& 
         return false;
     }
 
+    // 여러 필드를 함께 고치는 검사는 화면에 내놓지 않은 필드도 받으므로 여기서 거른다.
+    if (field.editor == nullptr || field.editor->exposure != EditExposure::Edit) {
+        return false;
+    }
+
     // Inspector에서 이 인스턴스에 쓸 수 있는 필드만이다. 조건(EnableIf) 필드도 함께 옮기므로 조건은
     // 보지 않는다.
     const PathStep step{.fieldId = field.id};

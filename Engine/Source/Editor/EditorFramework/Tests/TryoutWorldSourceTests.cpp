@@ -646,6 +646,8 @@ TEST(EditorWorldView_KeepsThePlayerThatChangesMaps) {
     // 고른 게임이 끝나면 푼다.
     second.Follow(nullptr);
     CHECK(view.Choice() == EditorWorldChoice::Auto && view.ShownPlayer() == 0);
+    // fixture가 nextMap보다 늦게 사라진다.
+    fixture.source.Follow(nullptr);
 }
 
 } // namespace tryout_world_source_tests_file

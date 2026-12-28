@@ -154,8 +154,10 @@ Transform ViewportPanelRelative(World& world, ObjectHandle root) noexcept {
     return invalid;
 }
 
-// 루트의 world 위치다(읽지 못하면 유한하지 않은 값).
+// 루트의 world 위치다(읽지 못하면 유한하지 않은 값). 편집은 다음 갱신 때 world 변환에 반영되므로
+// 그것부터 한다.
 Vec3d ViewportPanelWorldLocation(World& world, ObjectHandle root) noexcept {
+    world.FlushDeferredEditEffects();
     auto location = world.With<SceneComponent>(
         root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
     return location ? location.Value() : Vec3d::Splat(platform::PlatformMath::QuietNaN<double>());
@@ -1263,16 +1265,17 @@ TEST(LevelViewportPanel_PossessEndsTheGameDrag) {
         const ObjectHandle actor = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
         const ObjectHandle handles[] = {actor};
         REQUIRE(!actor.IsNull() && view.Select(handles));
+        TransactionHistory& history = view.source.Document()->History();
+        const usize records = history.UndoCount();
         REQUIRE(view.Press(Vec3d()));
         LevelViewportPanel& panel = *view.panel;
         REQUIRE(panel.Gizmo()->IsDragging());
-        TransactionHistory& history = view.source.Document()->History();
         CHECK(history.IsOpen());
         REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
 
         view.viewports.Possess();
         CHECK(!panel.Gizmo()->IsDragging() && !history.IsOpen());
-        CHECK(history.UndoCount() == 1);
+        CHECK(history.UndoCount() == records + 1);
         CHECK(!view.app.HasMouseCapture(panel.Viewport(), 0, 0));
         CHECK(!scene.levels->Document()->History().IsOpen());
     }
@@ -1323,6 +1326,8 @@ TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
         const ObjectHandle actor = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
         const ObjectHandle handles[] = {actor};
         REQUIRE(!actor.IsNull() && view.Select(handles));
+        const TransactionHistory& history = view.source.Document()->History();
+        const usize records = history.UndoCount();
         REQUIRE(view.DrawFrame());
         REQUIRE(draw(*view.game));
         REQUIRE(view.Press(Vec3d()));
@@ -1331,7 +1336,7 @@ TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
         modes.RequestUpdate();
         CHECK(panel.Gizmo()->IsDragging());
         REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
-        CHECK(view.source.Document()->History().UndoCount() == 1);
+        CHECK(history.UndoCount() == records + 1);
         CHECK(script.Take("") && script.drawn == 0);
 
         // 모드가 시작한 일은 놓은 동안에도 Tick에서 끝난다.

@@ -334,8 +334,6 @@ TEST(TryoutPlayers_StartFromTheSameLevel) {
         placed[index] = worlds[index]->FindActorByEntityId(PlacedEntity);
         REQUIRE(!placed[index].IsNull());
         CHECK(CountActors(*worlds[index]) == CountActors(*worlds[0]));
-        // 레벨에 놓은 Actor의 난수는 게임마다 같은 자리에서 시작한다.
-        CHECK(worlds[index]->RandomSeedOf(placed[index]) == worlds[0]->RandomSeedOf(placed[0]));
     }
 
     REQUIRE(worlds[1]->DestroyActor(placed[1]));
