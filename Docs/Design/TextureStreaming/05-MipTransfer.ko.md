@@ -146,13 +146,13 @@ TS2c는 텍스처 캐시, 상주 계획, 전송 큐를 잇고 장면에서 사�
 | TS2c6 | 머티리얼의 표본 배율(`textureSamplingScales`)을 번역이 채운다. 지금은 칸만 있다 |
 | TS2c7 | 다시 그리기와 완료 판단: 에디터 뷰포트, 썸네일, 반사 캡처, 그림자 캐시 |
 
-**켜는 때.** CVar `r.textureStreaming.enable`의 기본값은 TS2d가 끝날 때까지 거짓이다. 명시 LOD 표본이 아직 물리 mip을 그대로 읽으므로, 그 전에 켜면 명시 LOD를 쓰는 머티리얼이 더 흐린 mip을 읽는다. 꺼져 있으면 모든 텍스처의 목표가 전체 mip이고, 다 올라올 때까지 `Uploading`이다. 화면은 지금과 같다.
+**켜는 때.** CVar `render.texture_streaming.enable`의 기본값은 TS2d가 끝날 때까지 거짓이다. 명시 LOD 표본이 아직 물리 mip을 그대로 읽으므로, 그 전에 켜면 명시 LOD를 쓰는 머티리얼이 더 흐린 mip을 읽는다. 꺼져 있으면 모든 텍스처의 목표가 전체 mip이고, 다 올라올 때까지 `Uploading`이다. 화면은 지금과 같다. 머티리얼도 텍스처가 `Uploading`인 동안 기다린다(5.7.3절).
 
 #### 5.7.1 슬롯의 UV 밀도(TS2c1)
 
 밀도는 UV 1이 메시 공간에서 몇 cm인지다. 텍스처가 화면에서 필요로 하는 texel 수는 `밀도 × 화면 크기 ÷ 거리`다(4.2절).
-- 식은 UE `FUVDensityAccumulator`와 같다. 삼각형마다 √(넓이 ÷ UV 넓이)를 구해 정렬하고, 양 끝 10%를 버린 뒤 √넓이로 가중 평균한다. 넓이나 UV 넓이가 거의 0인 삼각형은 세지 않는다.
-- 슬롯 하나의 값은 그 슬롯을 쓰는 모든 LOD의 섹션을 합친 가중 평균이다. LOD의 가중치는 같다(UE와 같다).
+- 식은 UE `FUVDensityAccumulator`와 같다. 삼각형마다 √(넓이 ÷ UV 넓이)를 구해 정렬하고, 양 끝 10%를 버린 뒤 √넓이로 가중 평균한다. 정렬하고 버리는 것은 LOD의 섹션마다 한다. 넓이나 UV 넓이가 거의 0인 삼각형은 세지 않는다.
+- 슬롯 하나의 값은 그 슬롯을 쓰는 모든 LOD의 섹션을 합친 가중 평균이다. LOD의 가중치는 같다(UE와 같다). UE는 voxel로 모양을 지키는 Nanite 메시만 원본 메시로 재는데, 여기서는 늘 쿠킹한 LOD로 잰다. voxel로 바뀌는 것은 Polyte 데이터뿐이고 LOD는 삼각형 그대로다.
 - `overrideDensities`가 참인 슬롯은 바꾸지 않는다. UV가 없는 채널은 0이다.
 - 결과는 쿠킹한 메시의 `materialSlots[].uvDensity`에 쓴다. 저장한 에셋은 바꾸지 않는다. 정적 메시와 스킨 메시의 쿠킹 버전을 하나씩 올린다.
 - Polyte의 섹션 밀도(`MeshPolyte::uvDensities`)는 그대로 둔다. 변위의 mip만 정하므로 넓이의 비로 충분하고, 바꾸면 화면이 달라진다.
@@ -211,7 +211,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 **다 올라왔는지(`IsSettled`).** 다음이 모두 참이면 참이다: 진행 중인 전송과 넣지 않은 변경이 없다, 고정 목표에 못 미친 등록이 없다(실패한 것은 뺀다), 마지막 변경과 마지막 관찰 지점 뒤에 시작한 계산이 끝났고 그 계산이 낸 요청과 미룬 요청이 없다. 화면 시험, 썸네일, 반사 캡처가 이것을 기다린다.
 
-**크기를 재지 않는 사용자.** `AddUnmeasuredUser(AssetId)`로 센다. 하나라도 있으면 그 텍스처는 관찰 지점과 상관없이 모든 mip을 요구한다(desc의 `forceResident`). 기록 종류 `FullMips`를 쓰지 않는 까닭은 관찰 지점이 없는 화면(메뉴, 미리보기)에서 0이 되기 때문이다.
+**크기를 재지 않는 사용자.** `AddUnmeasuredUser(AssetId)`로 센다. 하나라도 있으면 그 텍스처는 관찰 지점과 상관없이 모든 mip을 요구한다(desc의 `forceResident`). 에셋이 켠 `forceResident`는 사용자 수가 0이 되어도 그대로다. 컴포넌트의 묶음에서 크기를 잴 수 없는 텍스처도 이 수로 센다. 묶음의 항목에 `measured` 칸을 두고, 묶음을 지우거나 바꿀 때 함께 뺀다. 기록 종류 `FullMips`를 쓰지 않는 까닭은 관찰 지점이 없는 화면(메뉴, 미리보기)에서 0이 되기 때문이다.
 
 **끝내기.** `Shutdown`은 먼저 계산 작업을 기다리고, 그다음 5.6절의 순서(`CancelAll` → `WaitForReads` → `Update` → lane `Drain` → `Update`)로 끝낸다. 텍스처 캐시의 `Shutdown`이 handle을 회수하기 전에 부른다. 전송이 모두 끝나면 열린 소스가 없으므로 `AssetManager`를 없앨 수 있다.
 
@@ -225,17 +225,18 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 **쿠킹한 mip의 자리.** 텍스처 쿠킹은 스트리밍 mip을 패키지 안(`Package`)에 두었다. 패키지 안의 bulk는 패키지와 함께 메모리에 올라오므로 스트리밍할 수 없다. TS2c3에서 스트리밍 mip을 sidecar(`Sidecar`)로 옮긴다. 상주 꼬리와 비스트리밍 텍스처는 패키지 안에 그대로 있다.
 - 처리기 버전을 5에서 6으로 올린다. 너겟의 값은 그대로라 다시 압축하지 않는다.
 - sidecar를 만들지 않는 쿠킹(서버)과 저장하지 않은 편집 중의 텍스처는 전처럼 패키지 안이다. 이런 텍스처는 전체를 한 번에 올리고 스트리밍하지 않는다.
-- sidecar의 mip은 `Package::BulkBytes`로 읽을 수 없다. 모든 mip을 읽던 곳은 전송을 쓴다. CPU에서 읽는 도구와 시험은 `StreamedBulk`를 쓴다.
+- sidecar의 mip은 `Package::BulkBytes`로 읽을 수 없다. 모든 mip을 읽던 곳은 전송을 쓴다. CPU에서 읽는 도구와 시험은 `StreamedBulk`를 쓴다. Ignis의 `BakeTextureInput.cpp`는 에디터가 연 패키지를 읽는다. sidecar가 있는 쿠킹 패키지를 받으면 원인을 적은 오류로 끝낸다.
 - 선택 mip의 사본(`DuplicateNonOptionalMips`)은 계속 만들지 않는다. UE는 한 파일을 이어 읽으려고 사본을 둔다. 여기서는 mip마다 따로 읽으므로 이득이 없다.
 
 **사용자의 두 종류.** GPU 텍스처의 크기나 mip 수를 값으로 적어 두는 쪽과, 지금 있는 mip으로 표본하면 되는 쪽이 있다. 앞의 것은 상주 mip이 바뀌면 틀린 값을 쥐게 된다. 그래서 `Acquire`, `Release`, `Find`가 사용자의 종류를 받는다.
 
 | `TextureUserKind` | 쓰는 곳 | 뜻 |
 |---|---|---|
-| `Full`(기본) | UI, 광원과 IES, 라이트맵, profile 텍스처, 도구 화면, 시험 | 모든 mip이 상주할 때까지 `Uploading`이고, 그 뒤로 내리지 않는다 |
+| `Full`(기본) | UI, 광원과 IES, 라이트맵, 머티리얼의 profile 텍스처, 후처리의 LUT와 kernel, sky와 반사 cubemap, 도구 화면, 시험 | 모든 mip이 상주할 때까지 `Uploading`이고, 그 뒤로 내리지 않는다 |
 | `Streamed` | 머티리얼과 런타임 머티리얼의 텍스처 테이블 | 꼬리가 준비되면 `Ready`다. 상주 mip이 프레임 사이에 바뀔 수 있다 |
 
-- 기본이 `Full`이므로, 이 규칙을 모르는 코드는 지금과 같은 텍스처를 받는다.
+- 기본이 `Full`이므로, 이 규칙을 모르는 코드는 지금과 같은 텍스처를 받는다. 렌더 자원 인터페이스(`RenderSceneResources::AcquireTexture`, `ReleaseTexture`, `FindTexture`)도 종류를 받는다.
+- 머티리얼은 텍스처가 `Uploading`인 동안 준비된 것으로 보지 않는다(`TexturesSettled`, `ProfileTexturesSettled`, 런타임 머티리얼의 같은 판단). 지금은 `Loading`만 기다린다. 그대로 두면 꺼져 있을 때도 꼬리로 그렸다가 선명해지고, profile 텍스처는 꼬리의 크기와 mip 수를 값으로 적은 채 다시 고쳐지지 않는다.
 - 텍스처를 만들 때는 늘 꼬리만 올린다. sidecar의 mip은 비동기로만 읽을 수 있기 때문이다. `Full` 사용자가 있으면 고정 목표를 전체로 두고 전송으로 마저 올린다.
 - `Full` 사용자가 나중에 생겨도 같다. handle이 바뀌지 않으므로 이미 그리던 `Streamed` 사용자는 아무것도 다시 만들지 않는다.
 - `Full` 사용자가 모두 떠나면 고정 목표를 푼다.
@@ -255,25 +256,30 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 #### 5.7.4 사용 기록과 관찰 지점(TS2c4)
 
 **묶음 하나는 컴포넌트다.** 한 컴포넌트의 여러 섹션이 같은 텍스처를 쓰면 계수의 최댓값으로 합친다. bounds는 컴포넌트의 world bounds다. 섹션마다 나누지 않는 것은 UE의 동적 컴포넌트와 같다.
-- 계수 = max(슬롯 밀도[UV 채널] ÷ |표본 배율|) × 컴포넌트 scale의 절댓값 가운데 가장 큰 축이다. 배율을 모르면 UV 0의 밀도를 쓴다(UE와 같다). 밀도나 배율이 0이면 `FullMips`다. UE는 0을 넘겨 그 텍스처를 흐리게 두지만, 여기서는 조용히 흐려지지 않게 한다.
+- 계수 = max(슬롯 밀도[UV 채널] ÷ |표본 배율|) × 컴포넌트 scale의 절댓값 가운데 가장 큰 축이다. 배율을 모르면 UV 0의 밀도를 쓴다(UE와 같다). 그 채널의 밀도가 0이어도 UV 0을 쓴다(UE와 같다). 그래도 0이거나 배율이 0이면 재지 않은 것으로 세어 모든 mip을 요구한다. UE는 그 기록을 빼므로, 다른 물체의 기록만으로 정해져 흐려질 수 있다.
 - 인스턴스 메시는 컴포넌트 하나가 묶음 하나다. 인스턴스 scale의 최댓값을 곱한다.
-- 스플라인 메시는 변형된 길이 ÷ 원래 길이도 곱한다(1보다 작으면 1). 길게 늘인 도로는 UV 1이 더 긴 거리에 걸린다.
+- 스플라인 메시는 변형된 길이 ÷ 원래 길이와 단면 scale(`startScale`, `endScale`) 가운데 큰 값도 곱한다(1보다 작으면 1). 길게 늘인 도로는 UV 1이 더 긴 거리에 걸린다.
+- 인스턴스와 스플라인의 배율은 UE의 스트리밍 기록에 없다(컴포넌트 scale만 곱한다). 여기서는 넣는다. 빠지면 그 물체의 텍스처가 흐려진다.
 - 묶음은 프리미티브를 렌더러에 보낼 때 만들고, 뺄 때 지운다. 머티리얼이나 메시가 바뀌면 목록을 다시 만든다. 움직이면 bounds만 바꾼다.
 - 머티리얼의 새 판으로 텍스처 테이블이 바뀌면 그 머티리얼을 쓰는 프리미티브의 목록을 다시 만든다.
 - 런타임 머티리얼은 값이 바뀔 때 프리미티브를 다시 보내지 않는다. 사본의 텍스처 번호(`textureVersion`)가 바뀌면 그 머티리얼을 쓰는 프리미티브의 목록을 다시 만든다. 보이는 텍스처와 기다리는 텍스처를 둘 다 넣는다.
 - 꺼져 있을 때도 묶음은 만든다. 그래야 실행 중에 켤 때 다시 만들지 않아도 된다.
 
 **크기를 재지 않는 쓰임.** 데칼, 후처리, 광원 함수, 지형, Plume, UI 머티리얼이 그렇다. 이런 사용자가 있는 머티리얼의 텍스처를 메시의 기록만으로 정하면, 멀리 있는 메시와 가까운 데칼이 함께 쓰는 텍스처가 흐려진다.
-- `MaterialRenderCache::Acquire`가 사용자의 종류(잰다, 재지 않는다)를 받고, 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브뿐이다. 장면을 거치지 않고 캐시를 바로 쓰는 쪽(머티리얼 미리보기, UI)도 이 기본값으로 안전하다.
+- 머티리얼의 사용자도 종류(`MaterialUserKind`: 잰다, 재지 않는다)를 갖는다. `MaterialRenderCache`, `RuntimeMaterialRenderCache`, `RenderSceneResources`의 `Acquire`와 `Release`, `RenderSceneConnection`의 `UseMaterial`과 `UnuseMaterial`이 받는다. 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브(LOD 미리 읽기, 스킨 Polyte 포함)와 엔진 기본 머티리얼이다.
+- 연결의 공유 표는 종류마다 따로 세고, 어느 종류든 0과 1을 오갈 때 캐시에 알린다. 하나로 세면 나중에 온 다른 종류의 사용자가 캐시에 닿지 않는다.
+- 런타임 머티리얼은 자기 사용자의 종류를 부모에 넘긴다. 부모를 기본값으로 잡으면 런타임 머티리얼 하나가 부모의 텍스처를 모두 전체 상주로 만든다.
+- 장면을 거치지 않고 캐시를 바로 쓰는 쪽(머티리얼 미리보기, UI)도 이 기본값으로 안전하다.
 - 재지 않는 사용자가 하나라도 있는 머티리얼은 텍스처마다 `AddUnmeasuredUser`를 부른다.
 - 데칼과 지형의 기록은 그쪽 단계에서 더한다.
 
 **관찰 지점.** 등록된 모든 view에서 만든다. 다음 계산이 쓴다.
 - 다시 그리지 않은 view(Realtime을 끈 에디터 뷰포트)는 마지막 관찰 지점을 그대로 쓴다. view의 등록이 풀릴 때 지운다. LOD 선택의 `KeepUndrawnViews`와 같은 까닭이다. 이렇게 하지 않으면 한 번 그린 뒤 관찰 지점이 사라져 텍스처가 내려간다.
-- `sampleWidth` = 출력 폭이다. temporal 경로는 mip bias로 출력 해상도 기준 표본을 고른다. Native와 Spatial 경로는 렌더 폭이다(4.1절).
-- `boost` = 1 ÷ clamp(tan(가로 FOV ÷ 2), 0.2, 1) × `r.textureStreaming.boost`다. FOV 90도가 1이다.
+- `sampleWidth` = 출력 폭이다. temporal 경로는 mip bias로 출력 해상도 기준 표본을 고른다. mip bias에 더하는 −0.3은 세지 않는다(UE와 같다). `outputSize`가 0이면 렌더 폭이다. Native와 Spatial 경로는 렌더 폭이다(4.1절).
+- `boost` = 1 ÷ clamp(`ViewDesc::lodDistanceFactor`, 0.2, 1) × `render.texture_streaming.boost`다(UE와 같다). `lodDistanceFactor`는 지금 FOV와 카메라 기본 FOV의 비다. 확대해 볼 때 커진다.
 - 직교 view는 어디서나 크기가 같다. `fixedDistance = orthoWidth ÷ 2`를 준다. 원근 view의 식에서 화면 폭이 덮는 길이가 `2 × 거리`(FOV 90도)이므로, 필요한 texel이 `계수 × 출력 폭 ÷ orthoWidth`가 된다. `boost`는 CVar 값만 곱한다.
 - 반사 캡처의 위치는 캡처를 기다리는 동안 관찰 지점으로 넣는다.
+- 관찰 지점은 World를 가리지 않는다. 에디터의 여러 World가 같은 좌표에 있으면 더 많이 요구할 수 있다. World마다 나누는 것은 TS4다.
 
 **보임 신호.** TS2d까지 `drawnFramesKnown`은 거짓이다. 모두 보이는 것으로 본다.
 
@@ -281,24 +287,34 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 | CVar | 기본 | 뜻 |
 |---|---|---|
-| `r.textureStreaming.enable` | false(TS2d 뒤 true) | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
-| `r.textureStreaming.pool_size_mb` | 1000 | 상주 풀 |
-| `r.textureStreaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
-| `r.textureStreaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수 |
-| `r.textureStreaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |
-| `r.textureStreaming.boost` | 1 | 요구 크기에 곱한다 |
-| `r.textureStreaming.hidden_scale` | 0.5 | 숨은 것의 요구 |
+| `render.texture_streaming.enable` | false(TS2d 뒤 true) | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
+| `render.texture_streaming.pool_size_mb` | 1000 | 상주 풀 |
+| `render.texture_streaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
+| `render.texture_streaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수 |
+| `render.texture_streaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |
+| `render.texture_streaming.boost` | 1 | 요구 크기에 곱한다 |
+| `render.texture_streaming.hidden_scale` | 0.5 | 숨은 것의 요구 |
 
 풀의 크기를 장치 메모리에서 정하는 것은 TS3이다. 선택 mip은 `Package::OptionalPayload()`가 `Available`일 때만 `optionalMipsAvailable`을 켠다.
 
 #### 5.7.6 머티리얼의 표본 배율(TS2c6)
 
 UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드). Rocks는 번역이 만든 IR에서 구한다. 쿠킹할 때 장치가 없어도 되고 결과가 늘 같다.
-- 텍스처를 표본하는 값의 좌표 식을 거슬러 올라간다. `UV 채널 × 상수 + 무엇이든`이면 배율은 상수다. 곱하기, 더하기, 성분 고르기와 묶기, 상수 회전 행렬만 따라간다.
+- 텍스처를 표본하는 값의 좌표 식을 거슬러 올라간다. `UV 채널 × 상수 + 픽셀마다 변하지 않는 값`이면 배율은 상수다. 더하는 값은 빈도(`IrFrequency`)가 `Uniform` 이하일 때만 무시한다. 노이즈나 다른 UV를 더하면 배율이 상수가 아니다.
+- 따라가는 것은 곱하기, 더하기, 빼기, 성분 고르기와 묶기, 형 변환(`Convert`, `Splat`), 정점에서 보간한 값(`Interpolate`), 텍스처 주소용 변환(`AddressDemote`)이다. Rotator는 빼기와 `Dot`으로 번역된다. 회전은 길이를 바꾸지 않으므로 각도와 상관없이 배율 1로 본다.
 - 두 축의 배율이 다르면 작은 쪽을 쓴다. 필요한 크기는 밀도를 배율로 나눈 값이므로 작은 쪽이 더 높은 해상도를 요구한다.
 - 같은 텍스처를 여러 번 표본하면 표본마다 항목을 둔다. 쓰는 쪽이 최댓값을 고른다.
-- 파라미터로 곱한 배율은 기본값을 쓰지 않고 "모름"으로 둔다. 인스턴스가 바꿀 수 있기 때문이다. 모르는 표본은 UV 0의 밀도, 배율 1이다.
-- 스크린 좌표나 world 좌표로 표본하면 `FullMips`다. 메시의 UV와 상관이 없다.
+- 목록은 artifact마다 둔다. 텍스처 slot 번호가 artifact마다 다를 수 있기 때문이다. 지금 `MaterialBase`에 있는 칸은 옮긴다.
+- 항목은 표본의 종류를 갖는다. 셋이다.
+
+| 종류 | 언제 | 요구 |
+|---|---|---|
+| 잰 값 | 위 규칙으로 배율을 구함 | 슬롯 밀도[UV 채널] ÷ 배율 |
+| 파라미터 | 배율에 스칼라 파라미터 하나가 곱해져 있음 | 상수 배율에 그 인스턴스의 파라미터 값을 곱해 쓴다. 파라미터가 바뀌면 묶음을 다시 만든다 |
+| 재지 않음 | world 좌표, 스크린 좌표, 픽셀마다 변하는 값, 그 밖에 따라갈 수 없는 식 | 재지 않는 텍스처로 센다 |
+
+- UE는 배율을 구하지 못하면 1로 본다. 실제 배율이 0.1이면 필요한 해상도의 10분의 1만 요구해 조용히 흐려진다. 여기서는 재지 않은 것으로 세어 모든 mip을 요구한다.
+- 이 단계 전까지는 모든 표본을 UV 0, 배율 1로 본다. 기본이 꺼져 있는 동안의 임시 값이다. 켜는 때(TS2d 뒤)는 이 단계보다 늦다.
 
 #### 5.7.7 다시 그리기와 완료 판단(TS2c7)
 
