@@ -26,7 +26,11 @@
           {
             "id": "756eee34-7ca1-515e-895e-fac555718151",
             "type": "Material.SurfaceSlab",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceSlabProperties",
+              "value": {}
+            }
           },
           {
             "id": "e1691514-237d-5f45-8faf-43dcde9cac63",

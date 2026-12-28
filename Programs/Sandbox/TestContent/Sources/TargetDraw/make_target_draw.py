@@ -158,7 +158,8 @@ def transmittance(mode):
 
 def slab(g):
     """무게를 준 slab 하나다. 평균 자유 경로가 없어 덮은 부분은 뒤를 다 가린다."""
-    layer = g.op("Material.SurfaceSlab", DiffuseAlbedo=(0.0, 0.0, 0.0), EmissiveColor=COLOR)
+    layer = g.op("Material.SurfaceSlab", "SurfaceSlabProperties", {},
+                 DiffuseAlbedo=(0.0, 0.0, 0.0), EmissiveColor=COLOR)
     g.link(g.op("Material.SurfaceWeight", A=layer, Weight=OPACITY), g.output, "Surface")
     return "a weighted emissive slab.", {
         **SURFACE, "traits.blendMode": "Translucent",
