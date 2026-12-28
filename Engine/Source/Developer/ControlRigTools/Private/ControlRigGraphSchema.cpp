@@ -1,8 +1,10 @@
 #include "ControlRigAnyResolver.h"
 #include "ControlRigGraphLinks.h"
+#include "ControlRigNodeBuilder.h"
 
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigDiagnosticCode.h>
+#include <ControlRigTools/ControlRigFunctionNodes.h>
 #include <ControlRigTools/ControlRigGraphSchema.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigPinType.h>
@@ -273,28 +275,28 @@ Result<void>
 ControlRigGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                           nodegraph::GraphIdSource& ids,
                                           nodegraph::GraphCommandList& out) const noexcept {
-    (void)domainRole;
-    if (role != nodegraph::GraphRole::Main) {
+    ControlRigNodeBuilder builder(catalog_, graph, ids, scratch_, out);
+    if (role == nodegraph::GraphRole::Main) {
+        auto added = builder.Add(ControlRigForwardNodeKey, Vec2());
+        return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    if (role != nodegraph::GraphRole::DomainDefined || domainRole != ControlRigFunctionGraphRole) {
         return Result<void>::Success();
     }
 
-    const ControlRigCatalogNode* type = catalog_.Find(catalog_.FindName(ControlRigForwardNodeKey));
-    if (type == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    auto input = builder.Add(ControlRigFunctionInputNodeKey, Vec2());
+    if (!input) {
+        return Result<void>::Failure(input.Error());
     }
 
-    auto id = ids.Next();
-    if (!id) {
-        return Result<void>::Failure(id.Error());
+    auto output =
+        builder.Add(ControlRigFunctionOutputNodeKey, ControlRigNodeBuilder::OutputPosition);
+    if (!output) {
+        return Result<void>::Failure(output.Error());
     }
 
-    nodegraph::GraphNode node(scratch_);
-    node.id = id.Value();
-    node.type = type->type;
-    node.typeSchemaVersion = type->Version();
-    nodegraph::NodeLayout layout(scratch_);
-    layout.node = node.id;
-    return out.AddNode(graph, node, layout);
+    return builder.Connect(input.Value(), "Then", output.Value(), "Execute");
 }
 
 } // namespace rocks

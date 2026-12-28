@@ -23,7 +23,7 @@ public:
     CanConnect(const nodegraph::GraphReadView& view,
                const nodegraph::ConnectQuery& query) const noexcept override;
     StringView ConnectReasonMessage(uint32 reasonCode) const noexcept override;
-    // 새 문서에는 Forward 이벤트 하나가 있다.
+    // 새 문서에는 Forward 이벤트 하나가, 새 함수에는 시작과 끝의 노드가 있다.
     Result<void> CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
@@ -40,6 +40,12 @@ public:
                                    Span<const nodegraph::GraphIdMapping> ids,
                                    nodegraph::GraphIdSource& source, Allocator& allocator,
                                    Span<nodegraph::GraphNode> nodes) const noexcept override;
+    // 비워 두면 자기 rig를 뜻하는 부르는 노드에 원래 rig를 적고, 붙이는 rig의 함수면 비운다.
+    Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator& allocator,
+                                    Span<nodegraph::GraphNode> nodes) const noexcept override;
+    // 함수에는 이벤트를 두지 않고, 시작과 끝의 노드는 함수 바로 안에 하나씩만 둔다(16.8절).
+    bool CanPlaceNode(const nodegraph::Graph& context,
+                      const nodegraph::NodeTypeDescriptor& type) const noexcept override;
     Span<const StringView>
     NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept override;
     Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,

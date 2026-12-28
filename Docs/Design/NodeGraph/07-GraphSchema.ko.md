@@ -44,6 +44,9 @@ public:
     // 붙인 노드의 속성을 문서에 넣기 전에 고친다(이름·식별자·서로 가리키는 필드 — 9.4절 GD-V147)
     virtual Result<void> AdjustPastedNodes(const GraphReadView&, Span<const GraphIdMapping>,
                                            GraphIdSource&, Allocator&, Span<GraphNode>) const;
+    // 다른 에셋에서 복사한 노드를 그보다 먼저 고친다(에셋을 비워 둔 필드 — 9.4절 GD-V154)
+    virtual Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator&,
+                                            Span<GraphNode>) const;
 
     // 문서 검증(빠른 구조 검사). 컴파일 진단과 별개
     virtual void Validate(const GraphReadView&, DiagnosticSink&) const {}
@@ -64,7 +67,7 @@ public:
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
 // CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
 // NodeIdentityFields — 개정 43, AdjustPastedNodes — 개정 74,
-// FitNewNodeToPin — 개정 76).
+// FitNewNodeToPin — 개정 76, AdjustForeignNodes — 개정 85).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,

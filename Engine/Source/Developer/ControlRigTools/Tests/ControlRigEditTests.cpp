@@ -1,4 +1,4 @@
-#include "ControlRigToolsTestEnv.h"
+#include "ControlRigEditScene.h"
 
 #include <ControlRig/RigMetadataType.h>
 #include <ControlRig/RigNodeRegistry.h>
@@ -22,43 +22,6 @@ using nodegraph::GraphPinValue;
 using nodegraph::GraphPinValueInfo;
 using nodegraph::GraphPinValueKind;
 using nodegraph::GraphPinValueReject;
-
-constexpr uint64 TestIdSeed = 0x5249474544495431ull;
-constexpr uint64 TestSource = 1;
-constexpr Guid TestAssetId{0x5249474153534554ull, 1};
-
-// 문서를 고치는 편집기다. 배치는 모두 원점이다.
-struct EditScene {
-    explicit EditScene(GraphScene& source) noexcept
-        : scene(source), layout(source.env.allocator), ids(TestIdSeed, TestAssetId),
-          mutator(source.document, layout, source.env.documentNodes.Registry(), ids) {
-        source.Canonicalize();
-        ready = true;
-        for (const nodegraph::Graph& graph : source.document.graphs) {
-            nodegraph::GraphLayout placed(source.env.allocator);
-            placed.graph = graph.id;
-            for (const nodegraph::GraphNode& node : graph.nodes) {
-                nodegraph::NodeLayout at(source.env.allocator);
-                at.node = node.id;
-                ready = ready && placed.nodes.TryPushBack(Move(at)).IsOk();
-            }
-
-            ready = ready && layout.graphs.TryPushBack(Move(placed)).IsOk();
-        }
-
-        ready = ready && mutator.Initialize().IsOk();
-    }
-
-    bool Execute(const nodegraph::GraphCommandList& list) noexcept {
-        return mutator.Execute(TestSource, mutator.Revision(), list).IsOk();
-    }
-
-    GraphScene& scene;
-    nodegraph::GraphDocumentLayout layout;
-    nodegraph::SeededGraphIdSource ids;
-    nodegraph::GraphMutator mutator;
-    bool ready = false;
-};
 
 const nodegraph::NodeTypeDescriptor& Descriptor(ToolsEnv& env, StringView type) noexcept {
     const nodegraph::RegisteredNodeType* registered =

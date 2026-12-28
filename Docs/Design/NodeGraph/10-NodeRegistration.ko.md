@@ -195,9 +195,9 @@ struct NodeTypeDescriptor {
 
 | 지우는 그래프 | `CanDelete`가 거짓인 노드가 있으면 |
 |---|---|
-| 주인이 있는 도메인 그래프. 주인과 함께 지우든 `RemoveGraph`로 지우든 같다 | 함께 지운다. 상태 그래프의 출력 pose처럼 늘 들어 있기 때문이다 |
+| 도메인 그래프. 주인과 함께 지우든 `RemoveGraph`로 지우든 같고, 주인이 없어도 같다(개정 85) | 함께 지운다. 상태 그래프의 출력 pose나 함수의 시작 노드처럼 늘 들어 있기 때문이다 |
 | 그런 도메인 그래프를 거쳐 닿은 그래프 | 함께 지운다 |
-| 그 밖의 접힌 그래프, 주인이 없는 도메인 그래프 | 지금처럼 `CannotDelete`로 거부한다 |
+| 그 밖의 접힌 그래프 | 지금처럼 `CannotDelete`로 거부한다 |
 
 - `RemoveGraph`: 접힌 그래프는 지금처럼 `GraphReferenced`로 거부한다. 도메인 그래프는 주인이 있어도 지울 수 있다. 전이를 `Custom`에서 다른 방식으로 바꿀 때 전이 그래프만 지운다(UE `AnimStateTransitionNode.cpp:506–517`). 지우면 안 되는 역할은 도메인이 명령을 만들지 않고, 지워졌으면 컴파일러가 오류로 알린다.
 - `AddNode`, `InsertNode`, `MoveNodesToGraph`: 노드를 자기가 가진 그래프 안이나 그 아래에 둘 수 없다(`CollapsedCycle`의 이름을 `OwnerCycle`로 바꾼다). 등록되지 않은 종류와 migration 전 노드도 같다. 목록 끝에도 주인을 따라 올라가 순환이 없는지 다시 본다.

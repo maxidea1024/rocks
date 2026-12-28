@@ -338,6 +338,17 @@ public:
     virtual Result<bool> FindPassThroughPins(const GraphReadView& view, const Graph& graph,
                                              const GraphNode& node, Allocator& scratch,
                                              PassThroughPair& out) const noexcept;
+
+    // 다른 에셋에서 복사한 노드를 붙이기 전에 고친다(9.4절 GD-V154 — 예: 비워 두면 자기 에셋을
+    // 뜻하는 필드에 원래 에셋을 적는다). 두 에셋을 모두 알고 서로 다를 때만 AdjustPastedNodes의
+    // 바로 앞에 부른다. nodes는 AdjustPastedNodes의 것과 같고, 고칠 수 있는 것은 properties뿐이다.
+    // 속성을 읽지 못한 노드는 그대로 둔다. 기본은 아무것도 고치지 않는다.
+    //
+    // 인자: sourceAsset은 노드를 복사한 에셋, targetAsset은 붙이는 에셋이다. 오류: 할당
+    // 실패(붙여넣기 전체가 실패한다).
+    virtual Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset,
+                                            Allocator& allocator,
+                                            Span<GraphNode> nodes) const noexcept;
 };
 
 } // namespace rocks::nodegraph

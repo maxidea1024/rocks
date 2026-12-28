@@ -34,4 +34,9 @@ constexpr bool IsControlRigEvent(ControlRigFlowKind kind) noexcept {
     return kind <= ControlRigFlowKind::NamedEvent;
 }
 
+// 함수 그래프와 함께 생기는 노드인지다. 혼자 지우거나 복사할 수 없다.
+constexpr bool IsBuiltWithControlRigFunction(ControlRigFlowKind kind) noexcept {
+    return kind == ControlRigFlowKind::FunctionInput || kind == ControlRigFlowKind::FunctionOutput;
+}
+
 } // namespace rocks

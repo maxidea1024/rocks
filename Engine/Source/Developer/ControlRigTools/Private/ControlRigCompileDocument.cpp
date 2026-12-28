@@ -1,5 +1,6 @@
 #include "ControlRigCompileDocument.h"
 
+#include "ControlRigCallTarget.h"
 #include "ControlRigCompileLibrary.h"
 #include "ControlRigFunctionPinRecord.h"
 
@@ -113,24 +114,18 @@ Result<void> ControlRigCompileDocument::RefreshCall(const ControlRigCompileLibra
     const Span<const uint8> properties = call.properties.bytes.View();
     // 읽을 수 없는 노드와 없는 함수는 그대로 둔다. 이벤트에서 닿으면 컴파일이 진단한다.
     const auto isIgnored = [](ErrorCode error) noexcept { return error != ErrorCode::OutOfMemory; };
-    auto reader = OpenRigNodeProperties(GeneratedType<ControlRigCallFunctionProperties>::Schema(),
-                                        properties, allocator);
-    auto rig =
-        reader ? reader.Value().ReadGuid("rig", Guid{}) : Result<Guid>::Failure(reader.Error());
-    auto function =
-        rig ? reader.Value().ReadGuid("function", Guid{}) : Result<Guid>::Failure(rig.Error());
-    if (!function) {
-        return isIgnored(function.Error()) ? Result<void>::Success()
-                                           : Result<void>::Failure(function.Error());
+    auto target = ControlRigCallTarget::Read(properties, allocator);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
     }
 
-    const nodegraph::GraphDocument* const document = library.Find(rig.Value(), *this);
+    const nodegraph::GraphDocument* const document = library.Find(target.Value().rig, *this);
     if (document == nullptr) {
         return Result<void>::Success();
     }
 
     const ControlRigFunctionNodes found =
-        FindControlRigFunction(*document, function.Value(), library.Input().catalog);
+        FindControlRigFunction(*document, target.Value().function, library.Input().catalog);
     if (!found.isValid) {
         return Result<void>::Success();
     }

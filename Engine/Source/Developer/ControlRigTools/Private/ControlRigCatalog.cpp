@@ -103,6 +103,7 @@ Result<void> ControlRigCatalog::Register(nodegraph::NodeTypeRegistry& registry) 
     }
 
     schemaId_ = schema.Value();
+    names_ = &registry.Names();
     schemaRegistered_ = true;
     if (auto added = AddMissing(registry); !added) {
         (void)Unregister(registry);
@@ -150,8 +151,14 @@ Result<void> ControlRigCatalog::Unregister(nodegraph::NodeTypeRegistry& registry
     }
 
     schemaRegistered_ = false;
+    names_ = nullptr;
     domain_ = Name();
     return Result<void>::Success();
+}
+
+NamePool& ControlRigCatalog::Names() const noexcept {
+    ROCKS_ASSERT(names_ != nullptr);
+    return *names_;
 }
 
 Result<void> ControlRigCatalog::AddMissing(nodegraph::NodeTypeRegistry& registry) noexcept {
@@ -264,7 +271,13 @@ Result<void> ControlRigCatalog::Add(nodegraph::NodeTypeRegistry& registry,
         descriptor.dynamicPinsContext = &entry;
     }
 
-    descriptor.menu.displayName = entry.DisplayName();
+    // 메뉴 이름이 비어 있으면 메뉴에 나오지 않는다. 제목은 schema가 준다. 부르는 노드는 함수마다의
+    // 항목으로 나온다(16.8절).
+    if (entry.flow == nullptr || (!IsBuiltWithControlRigFunction(entry.flow->kind) &&
+                                  entry.flow->kind != ControlRigFlowKind::CallFunction)) {
+        descriptor.menu.displayName = entry.DisplayName();
+    }
+
     if (entry.flow != nullptr) {
         descriptor.menu.category = entry.flow->category;
         descriptor.menu.keywords = entry.flow->keywords;
@@ -272,6 +285,10 @@ Result<void> ControlRigCatalog::Add(nodegraph::NodeTypeRegistry& registry,
         if (entry.flow->isSinglePerDocument) {
             descriptor.capabilities =
                 descriptor.capabilities | nodegraph::NodeCapabilities::SinglePerDocument;
+        }
+
+        if (IsBuiltWithControlRigFunction(entry.flow->kind)) {
+            descriptor.capabilities = nodegraph::NodeCapabilities::None;
         }
     } else {
         descriptor.menu.category = entry.node.type.category;

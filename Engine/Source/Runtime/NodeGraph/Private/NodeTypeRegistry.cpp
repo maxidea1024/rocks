@@ -85,6 +85,16 @@ Result<void> GraphSchema::AdjustPastedNodes(const GraphReadView& view,
     return Result<void>::Success();
 }
 
+Result<void> GraphSchema::AdjustForeignNodes(Guid sourceAsset, Guid targetAsset,
+                                             Allocator& allocator,
+                                             Span<GraphNode> nodes) const noexcept {
+    static_cast<void>(sourceAsset);
+    static_cast<void>(targetAsset);
+    static_cast<void>(allocator);
+    static_cast<void>(nodes);
+    return Result<void>::Success();
+}
+
 bool GraphSchema::CanPlaceNode(const Graph& context,
                                const NodeTypeDescriptor& type) const noexcept {
     static_cast<void>(context);

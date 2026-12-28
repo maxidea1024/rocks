@@ -1,9 +1,12 @@
+#include "ControlRigCallTarget.h"
+
 #include <ControlRig/RigControlValueProperties.generated.h>
 #include <ControlRig/RigMetadataProperties.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigSpaceValueProperties.generated.h>
 #include <ControlRig/RigValueType.generated.h>
 #include <ControlRigTools/ControlRigCatalog.h>
+#include <ControlRigTools/ControlRigFunctionNodes.h>
 #include <ControlRigTools/ControlRigGraphSchema.h>
 #include <ControlRigTools/ControlRigPinType.h>
 #include <Core/Containers/Array.h>
@@ -29,6 +32,7 @@ constexpr StringView NameField = "name";
 constexpr StringView TypeField = "type";
 constexpr StringView IsArrayField = "isArray";
 constexpr StringView EnumTypeField = "enumType";
+constexpr StringView RigField = "rig";
 
 bool IsFlow(const ControlRigCatalogNode* type, Kind kind) noexcept {
     return type != nullptr && type->flow != nullptr && type->flow->kind == kind;
@@ -47,6 +51,31 @@ Result<StringView> ReadNodeName(const nodegraph::GraphNode& node, const ControlR
     }
 
     return name;
+}
+
+// 함수의 시작 노드나 부르는 노드에 보일 함수의 이름이다. 이 문서의 함수를 부르면 함수의 지금
+// 이름이고, 다른 rig의 것이면 마지막으로 가져온 이름이다. 오류: 할당 실패.
+Result<StringView> FunctionTitle(const nodegraph::GraphDocument& document,
+                                 const nodegraph::GraphNode& node,
+                                 const ControlRigCatalogNode& type,
+                                 const ControlRigCatalog& catalog, Allocator& allocator) noexcept {
+    using Read = Result<StringView>;
+    if (type.flow->kind == Kind::CallFunction) {
+        auto target = ControlRigCallTarget::Read(node.properties.bytes.View(), allocator);
+        if (!target) {
+            return Read::Failure(target.Error());
+        }
+
+        const ControlRigFunctionNodes found =
+            target.Value().rig == Guid{}
+                ? FindControlRigFunction(document, target.Value().function, catalog)
+                : ControlRigFunctionNodes();
+        if (found.isValid) {
+            return ReadNodeName(*found.input, *catalog.Find(found.input->type), allocator);
+        }
+    }
+
+    return ReadNodeName(node, type, allocator);
 }
 
 // 문서에 있는 이벤트의 이름을 모은다.
@@ -385,20 +414,91 @@ ControlRigGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
     return Result<void>::Success();
 }
 
+Result<void>
+ControlRigGraphSchema::AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator& allocator,
+                                          Span<nodegraph::GraphNode> nodes) const noexcept {
+    for (nodegraph::GraphNode& node : nodes) {
+        const ControlRigCatalogNode* type = catalog_.Find(node.type);
+        if (!IsFlow(type, Kind::CallFunction)) {
+            continue;
+        }
+
+        auto target = ControlRigCallTarget::Read(node.properties.bytes.View(), allocator);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        // 읽을 수 없는 노드와 셋째 rig의 함수를 부르는 노드는 그대로 둔다.
+        const Guid rig = target.Value().rig;
+        if (target.Value().function == Guid{} || (rig != Guid{} && rig != targetAsset)) {
+            continue;
+        }
+
+        const Guid changed = rig == Guid{} ? sourceAsset : Guid{};
+        const StringView fields[] = {RigField};
+        if (auto rewritten =
+                RewriteFields(type->Properties()(), fields, allocator, node.properties.bytes,
+                              [changed](nodegraph::NodePropertyWriter& writer) noexcept {
+                                  return writer.WriteGuid(RigField, changed);
+                              });
+            !rewritten) {
+            return rewritten;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ControlRigGraphSchema::CanPlaceNode(const nodegraph::Graph& context,
+                                         const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    const ControlRigCatalogNode* placed = catalog_.Find(type.type);
+    if (placed == nullptr || placed->flow == nullptr) {
+        return true;
+    }
+
+    const bool isFunction = IsControlRigFunction(context);
+    if (!IsBuiltWithControlRigFunction(placed->flow->kind)) {
+        return !isFunction || !IsControlRigEvent(placed->flow->kind);
+    }
+
+    // context에는 놓은 노드가 이미 있다. 접힌 그래프 안에 놓았으면 context에 없다.
+    uint32 count = 0;
+    for (const nodegraph::GraphNode& node : context.nodes) {
+        count += node.type == type.type ? 1 : 0;
+    }
+
+    return isFunction && count == 1;
+}
+
 Span<const StringView> ControlRigGraphSchema::NodeIdentityFields(
     const nodegraph::NodeTypeDescriptor& type) const noexcept {
-    static constexpr StringView EventFields[] = {NameField};
-    return IsFlow(catalog_.Find(type.type), Kind::NamedEvent) ? Span<const StringView>(EventFields)
-                                                              : Span<const StringView>();
+    static constexpr StringView NameFields[] = {NameField};
+    const ControlRigCatalogNode* found = catalog_.Find(type.type);
+    return IsFlow(found, Kind::NamedEvent) || IsFlow(found, Kind::FunctionInput)
+               ? Span<const StringView>(NameFields)
+               : Span<const StringView>();
 }
 
 Result<void>
 ControlRigGraphSchema::DescribeNodeTitle(const nodegraph::GraphReadView& view,
                                          const nodegraph::GraphNode& node, Allocator& allocator,
                                          nodegraph::GraphNodeTitle& out) const noexcept {
-    (void)view;
     out.Clear();
     const ControlRigCatalogNode* type = catalog_.Find(node.type);
+    // 함수의 노드는 메뉴 이름이 없으므로 여기서 언제나 제목을 준다.
+    if (IsFlow(type, Kind::FunctionOutput)) {
+        return out.name.TryAppend(type->DisplayName());
+    }
+
+    if (IsFlow(type, Kind::CallFunction) || IsFlow(type, Kind::FunctionInput)) {
+        auto name = FunctionTitle(view.Document(), node, *type, catalog_, allocator);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        return out.name.TryAppend(name.Value().IsEmpty() ? type->DisplayName() : name.Value());
+    }
+
     StringView verb;
     if (IsFlow(type, Kind::CallEvent)) {
         verb = "Call ";

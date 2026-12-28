@@ -85,4 +85,22 @@ Result<Array<uint8>> RefreshControlRigFunctionCall(Span<const uint8> call,
     return writer.Finish();
 }
 
+Result<Array<uint8>> WriteControlRigFunctionCall(Guid rig, const ControlRigFunctionNodes& function,
+                                                 Allocator& allocator) noexcept {
+    using Written = Result<Array<uint8>>;
+    nodegraph::NodePropertyWriter writer(allocator,
+                                         GeneratedType<ControlRigCallFunctionProperties>::Schema());
+    if (auto written = writer.WriteGuid("rig", rig); !written) {
+        return Written::Failure(written.Error());
+    }
+
+    if (auto written = writer.WriteGuid("function", function.graph->id); !written) {
+        return Written::Failure(written.Error());
+    }
+
+    auto call = writer.Finish();
+    return call ? RefreshControlRigFunctionCall(call.Value().View(), function, allocator)
+                : Move(call);
+}
+
 } // namespace rocks

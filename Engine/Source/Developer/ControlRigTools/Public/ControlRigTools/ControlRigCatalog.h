@@ -10,6 +10,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -87,6 +88,9 @@ public:
         return domain_;
     }
 
+    // 문서의 이름이 든 pool이다. 등록한 동안에만 부른다.
+    NamePool& Names() const noexcept;
+
     const RigNodeRegistry& Nodes() const noexcept {
         return nodes_;
     }
@@ -114,6 +118,7 @@ private:
     // registry의 서술이 노드를 가리키므로 주소가 바뀌지 않게 따로 할당한다.
     Array<UniquePtr<ControlRigCatalogNode>> entries_;
     nodegraph::SchemaRegistrationId schemaId_;
+    NamePool* names_ = nullptr;
     Name domain_;
     uint64 revision_ = 0;
     bool schemaRegistered_ = false;

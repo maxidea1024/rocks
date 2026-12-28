@@ -49,4 +49,10 @@ ROCKS_CONTROLRIGTOOLS_API Result<Array<uint8>>
 RefreshControlRigFunctionCall(Span<const uint8> call, const ControlRigFunctionNodes& function,
                               Allocator& allocator) noexcept;
 
+// rig의 function을 부르는 새 노드의 속성이다. 부르는 문서의 함수면 rig를 비운다. function은
+// isValid인 것이다. 오류: 읽을 수 없는 함수의 속성, 할당 실패.
+ROCKS_CONTROLRIGTOOLS_API Result<Array<uint8>>
+WriteControlRigFunctionCall(Guid rig, const ControlRigFunctionNodes& function,
+                            Allocator& allocator) noexcept;
+
 } // namespace rocks
