@@ -152,28 +152,28 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `bUsedWithSkeletalMesh` | 702 | SkinnedMesh 정점 입력 | 구현(정점 입력 타입 있음 또는 MeshAnimationAssets MR4) |
 | `bUsedWithMeshDeformer` | 710 | MeshDeformer 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithEditorCompositing` | 718 | 에디터 합성 pass | 다른 곳(에디터 pass) |
-| `bUsedWithParticleSprites` | 726 | 파티클 sprite 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithBeamTrails` | 734 | 파티클 beam·trail 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithMeshParticles` | 742 | 메시 파티클 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithNiagaraSprites` | 750 | VFX sprite 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithNiagaraRibbons` | 754 | VFX ribbon 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithNiagaraMeshParticles` | 758 | VFX 메시 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithParticleSprites` | 726 | 파티클 sprite 정점 입력 | 구현(`PlumeSprite`) |
+| `bUsedWithBeamTrails` | 734 | 파티클 beam·trail 정점 입력 | 구현(`PlumeRibbon`) |
+| `bUsedWithMeshParticles` | 742 | 메시 파티클 정점 입력 | 구현(`PlumeMesh`) |
+| `bUsedWithNiagaraSprites` | 750 | VFX sprite 정점 입력 | 구현(`PlumeSprite`) |
+| `bUsedWithNiagaraRibbons` | 754 | VFX ribbon 정점 입력 | 구현(`PlumeRibbon`) |
+| `bUsedWithNiagaraMeshParticles` | 758 | VFX 메시 정점 입력 | 구현(`PlumeMesh`) |
 | `bUsedWithGeometryCache` | 762 | GeometryCache 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithStaticLighting` | 770 | 조명 굽기 데이터(lightmap) 변형 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithMorphTargets` | 778 | morph 특성(MeshAnimationAssets MR4) | 구현(정점 입력 타입 있음 또는 MeshAnimationAssets MR4) |
 | `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | 완료(8.4절 "스플라인 메시 사용 대상", 개정 179) |
-| `bUsedWithInstancedStaticMeshes` | 794 | Instanced 정적 메시 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithInstancedStaticMeshes` | 794 | Instanced 정적 메시 정점 입력 | 구현(`StaticMesh` — 인스턴스도 같은 정점 입력으로 그린다, Renderer 55장) |
 | `bUsedWithGeometryCollections` | 802 | GeometryCollection 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithClothing` | 823 | Cloth 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithClothing` | 823 | Cloth 정점 입력 | 구현(`SkinnedMeshCloth`) |
 | `bUsedWithWater` | 831 | 물 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithHairStrands` | 839 | Hair strand 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithLidarPointCloud` | 846 | 점 구름 정점 입력(플러그인) | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithVirtualHeightfieldMesh` | 854 | VHM 정점 입력(플러그인) | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithNanite` | 862 | 가상화 geometry | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithNanite` | 862 | 가상화 geometry | 구현(`Polyte` — 사람이 고르지 않고 쿠커가 profile에 따라 더하고 뺀다) |
 | `bUsedWithVoxels` | 870 | voxel 렌더링 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithCurves` | 878 | 곡선(hair card 등) 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithVolumetricCloud` | 886 | Volume 영역 cloud pass | TODO(그 정점 입력 타입·pass가 생기면 등록) |
-| `bUsedWithHeterogeneousVolumes` | 894 | heterogeneous volume pass | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithVolumetricCloud` | 886 | Volume 영역 cloud pass | 구현(정점 입력 축이 없는 pass라 사용 대상이 필요 없다 — Volume 영역으로 거른다) |
+| `bUsedWithHeterogeneousVolumes` | 894 | heterogeneous volume pass | 구현(정점 입력 축이 없는 compute라 사용 대상이 필요 없다 — Renderer 47장) |
 | `bUsedWithInstancedSkinnedMesh` | 902 | Instanced skinned 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithStaticMesh` | 910 | StaticMesh 정점 입력 | 구현(정점 입력 타입 있음 또는 MeshAnimationAssets MR4) |
 | `bUsedWithNeuralNetworks` | 1161 | 신경망 후처리 pass | TODO(그 정점 입력 타입·pass가 생기면 등록) |
