@@ -61,7 +61,7 @@ Result<ShaderCompileJob> MakeShaderLibraryJob(const ShaderLibraryCombination& pl
 
     job.parameterLayouts = plan.type->parameterLayouts;
     job.requiredFeatures = ShaderLibraryCombinationFeatures(plan);
-    job.developmentOnly = plan.developmentOnly;
+    job.developmentOnly = ShaderUsesDebugBuffer(*plan.type, plan.developmentOnly);
     if (plan.vertexInputType != NoVertexInputType) {
         const ShaderVertexInputType* input = registry.FindVertexInputType(plan.vertexInputType);
         job.vertexInputSource = input != nullptr ? input->sourcePath : StringView();

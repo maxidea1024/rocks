@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/AlphaHoldout.h>
@@ -51,6 +52,7 @@ static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
 static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
 static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
+static_assert(ViewFlagBakedLighting == VIEW_FLAG_BAKED_LIGHTING);
 static_assert(ViewFlagLayeredRoughRefraction == VIEW_FLAG_LAYERED_ROUGH_REFRACTION);
 static_assert(ViewFlagRoughDiffuse == VIEW_FLAG_ROUGH_DIFFUSE);
 
@@ -78,14 +80,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
       terrainPolyte_(allocator), rayTerrainLods_(allocator), rayShadowViews_(allocator),
-      terrainVoxelLods_(allocator), particles_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), postMaterialReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
-      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      terrainVoxelLods_(allocator), terrainCardLods_(allocator), particles_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -154,6 +156,19 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     lightAtlases_ = settings.lightAtlases;
     lightDistance_ = settings.lightDistance;
     viewDistanceScale_ = settings.viewDistanceScale;
+    lightmapDensity_ = settings.lightmapDensity;
+    // 범위 안의 두 CVar도 서로 뒤바뀔 수 있다.
+    if (!IsValidLightmapDensitySettings(lightmapDensity_)) {
+        lightmapDensity_ = LightmapDensitySettings{};
+        if (!lightmapDensityReported_) {
+            lightmapDensityReported_ = true;
+            Log::Warning(LogRenderer,
+                         "render.lightmap_density.ideal must be greater than 0 and less than "
+                         "render.lightmap_density.max; the default values are used");
+        }
+    } else {
+        lightmapDensityReported_ = false;
+    }
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
     polyte_.SetSettings(settings.polyte);
@@ -214,6 +229,14 @@ void ReleaseUnappliedStreamSources(const RendererFramePacket& packet) noexcept {
     ReleaseStreamSources(packet.changes, 0, 0);
 }
 
+void RejectUnappliedVolumeLightmaps(const RendererFramePacket& packet) noexcept {
+    for (const RenderVolumeLightmapAdd& add : packet.changes.volumeLightmapAdds) {
+        if (add.desc.status != nullptr) {
+            add.desc.status->PublishRejected(ErrorCode::DependencyFailed);
+        }
+    }
+}
+
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     // 넘겨받은 스트리밍 소스(SVT·메시 거리장)는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다.
     // 추가 전에 실패해 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한
@@ -228,6 +251,13 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     ROCKS_ON_SCOPE_EXIT {
         if (!particlesFinished) {
             particles_.Clear();
+        }
+    };
+    // 볼륨 라이트맵 추가도 적용 전에 실패해 돌아가면 거부로 알린다(30.6.10절).
+    bool areVolumeLightmapsApplied = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!areVolumeLightmapsApplied) {
+            RejectUnappliedVolumeLightmaps(packet);
         }
     };
     viewCount_ = 0;
@@ -253,6 +283,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     GpuScene& gpuScene = *gpuScenes_[found.Value()];
     // 장면 행·메시 테이블 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절
     // 개정 23).
+    scene.LightmapTexels().SetMaxElements(maxLightmapTexelElements_);
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
         return reserved;
     }
@@ -343,6 +374,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return added;
     }
 
+    // 볼륨 라이트맵(30.6.10절 RS7e4 — 제거 → 추가 → 켜기)이다. 인스턴스와 광원의 구운 결과가 같은
+    // packet에서 바뀐다.
+    scene.VolumeLightmaps().Apply(packet.changes);
+    areVolumeLightmapsApplied = true;
     scene.SetViewDistanceScale(viewDistanceScale_);
     if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, materials_, frame);
         !applied) {
@@ -351,6 +386,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
     scene.Lights().Apply(packet.changes);
+    scene.LightmapTexels().Apply(packet.changes);
     scene.SetPendingLoads(packet.changes.pendingLoads);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체 → 다시 찍기 요청)다.
     scene.ReflectionCaptures().Apply(packet.changes);
@@ -429,11 +465,15 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     // Radia 장면(37.5f절 3.5)이다. 전역 거리장의 범위를 쓰므로 그 갱신 뒤다.
-    if (auto updated = radia_.Update(scene, distanceFields_, views, frame); !updated) {
+    if (auto updated = radia_.Update(scene, materials_, distanceFields_, views, frame); !updated) {
         return updated;
     }
 
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
+    sceneConstants_.lightmapDensityIdealSquaredBits =
+        platform::BitCast<uint32>(lightmapDensity_.ideal * lightmapDensity_.ideal);
+    sceneConstants_.lightmapDensityMaxSquaredBits =
+        platform::BitCast<uint32>(lightmapDensity_.max * lightmapDensity_.max);
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
     // 반사 capture view 앞에 덧붙는다)이다.
     BuildSkyLightFrame(scene);
@@ -476,6 +516,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.terrainDraws.Clear();
         terrain_.Clear();
         return built;
+    }
+
+    if (packet.polyteReport != nullptr) {
+        packet.polyteReport->Write(packet.scene.index, polyte_.Use());
     }
 
     if (auto lit = BuildRadiaLighting(scene); !lit) {
@@ -703,6 +747,16 @@ GpuScene* Renderer::FindGpuScene(RenderSceneId id) noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->Id() == id) {
             return gpuScenes_[index].Get();
+        }
+    }
+
+    return nullptr;
+}
+
+RenderVolumeLightmapTable* Renderer::FindVolumeLightmaps(RenderSceneId id) noexcept {
+    for (UniquePtr<RenderScene>& scene : scenes_) {
+        if (scene->Id() == id) {
+            return &scene->VolumeLightmaps();
         }
     }
 
@@ -1605,6 +1659,40 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, Span<const 
             }
         }
 
+        // Lightmap Density와 Lightmap Texels는 개발 전용 셰이더로 그린다(Ignis 14.19.3절 — Shipping
+        // 라이브러리에는 없다).
+        if ((desc.viewMode == RenderViewMode::LightmapDensity ||
+             desc.viewMode == RenderViewMode::LightmapTexels) &&
+            !lightmapDensityShaders_) {
+            lowered = desc;
+            lowered.viewMode = RenderViewMode::Lit;
+            effective = &lowered;
+            if (!lightmapDensityUnsupportedReported_) {
+                lightmapDensityUnsupportedReported_ = true;
+                Log::Error(LogRenderer,
+                           "Lightmap Density and Lightmap Texels view modes need the development "
+                           "shaders of the engine shader library; the view {Index}:{Generation} "
+                           "is drawn as Lit",
+                           desc.id.slot.index, desc.id.slot.generation);
+            }
+        }
+
+        // Stationary Light Overlap도 개발 전용 셰이더다(Ignis 14.19.4절).
+        if (desc.viewMode == RenderViewMode::StationaryLightOverlap &&
+            !stationaryLightOverlapShaders_) {
+            lowered = desc;
+            lowered.viewMode = RenderViewMode::Lit;
+            effective = &lowered;
+            if (!stationaryLightOverlapUnsupportedReported_) {
+                stationaryLightOverlapUnsupportedReported_ = true;
+                Log::Error(LogRenderer,
+                           "Stationary Light Overlap view mode needs the development shaders of "
+                           "the engine shader library; the view {Index}:{Generation} is drawn as "
+                           "Lit",
+                           desc.id.slot.index, desc.id.slot.generation);
+            }
+        }
+
         auto made = MakeRenderView(*effective);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
@@ -1843,6 +1931,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.constants.viewFlags |= ViewFlagPropagateAlpha;
     }
 
+    // 구운 조명이 있는 view다(30.6.8절 RS7e3·30.6.10절 RS7e4c). capture view도 같은 GBuffer
+    // 부호화를 쓴다.
+    const bool bakedLighting = scene.HasLightmapInstances() || scene.VolumeLightmaps().IsEnabled();
+    if (bakedLighting) {
+        result.constants.viewFlags |= ViewFlagBakedLighting;
+    }
+
     // 겉층의 거친 굴절(LayeredSurface 11.2절)은 조명을 그리는 Deferred view만 한다.
     result.layeredRoughRefraction = layeredRoughRefraction_;
     result.layeredRoughRefraction.enabled = layeredRoughRefraction_.Active() &&
@@ -1874,9 +1969,14 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     const Span<const ReflectionCaptureSlotUse> captureSlots =
         reflectionCapture ? Span<const ReflectionCaptureSlotUse>()
                           : reflectionCaptures_.shadingSlots.View();
+    result.readsStaticShadows = ReadsStaticShadows(result.view.renderPath, staticShadowCaps_);
+    LightGridSettings gridSettings = lightGrid_;
+    gridSettings.readsStaticShadows = result.readsStaticShadows;
+    gridSettings.reflectionMixing = MakeReflectionMixing(result.view.reflectionMixingSettings);
+    gridSettings.reflectionCaptureSlots = bakedLighting ? reflectionCaptures_.slotCount : 0u;
     if (auto grid =
             BuildViewLightGrid(result.view, result.lights, scene.Lights(), captures, captureSlots,
-                               lightGrid_, maxLightGridEntries_, result.lightGrid);
+                               gridSettings, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
     }
@@ -1917,6 +2017,22 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ? MakePathTracingVolumes(scene.Lights(), result.view.cameraLocation,
                                      PathTracingSettingsOf(result.view.post, pathTracing_))
             : PathTracingVolumes{};
+    if (result.view.pathTraced && heterogeneousVolume_.enabled &&
+        result.view.heterogeneousVolumes) {
+        if (auto built = SetupHeterogeneousVolumePathTracingGrid(
+                heterogeneousVolume_, scene.HeterogeneousVolumes(), result.view,
+                pathTracing_.heterogeneousVoxelSize, result.pathTracingGrid);
+            !built) {
+            return built;
+        }
+
+        SetPathTracingVoxelGrid(result.pathTracingGrid, result.view.cameraLocation,
+                                result.pathTracingVolumes);
+    } else {
+        // 앞 프레임의 격자가 남으면 끈 볼륨이 경로 추적에 계속 보인다.
+        result.pathTracingGrid.Clear();
+    }
+
     const bool fogDrawn = fog.present && result.view.lighting && !result.pathTracingVolumes.fog &&
                           (!skyMeshes || fog.visibleInRealTimeSkyCaptures);
     result.fog = fogDrawn;
@@ -1992,8 +2108,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // Forward+ view는 그리지 않는다(UE는 Deferred만 — 47.5b절, 조용히 빠지지 않게 한 번 알린다).
+    // 경로 추적 view는 렌더 경로와 상관없이 그린다(RayScene 13.8절).
     if (result.view.renderPath == RenderPath::ForwardPlus && heterogeneousVolume_.enabled &&
-        result.view.heterogeneousVolumes && !reflectionCapture &&
+        result.view.heterogeneousVolumes && !reflectionCapture && !result.view.pathTraced &&
         scene.HeterogeneousVolumes().LiveCount() > 0 && !heterogeneousVolumeForwardReported_) {
         heterogeneousVolumeForwardReported_ = true;
         Log::Warning(LogRenderer, "Renderer heterogeneous volumes are drawn only in Deferred "
@@ -2053,8 +2170,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         // 하늘 메시 capture는 실시간 capture 표시를 본다(53.2절).
         const bool cloudShown = skyMeshes ? cloud.visibleInRealTimeSkyCaptures
                                           : cloud.renderInMainPass || reflectionCapture;
-        result.volumetricCloud = cloud.present && cloudShown && volumetricCloud_.enabled &&
-                                 result.view.lighting && !cloud.material.IsNull();
+        const bool cloudDrawn = cloud.present && cloudShown && volumetricCloud_.enabled &&
+                                result.view.lighting && !cloud.material.IsNull();
+        // 경로가 구름을 지나는 view는 구름도 그 그림자 맵도 그리지 않는다(Docs/Design/RayScene
+        // 13.9절).
+        const bool cloudWalked =
+            cloudDrawn && result.pathTracingVolumes.atmosphere && pathTracing_.referenceClouds;
+        result.volumetricCloud = cloudDrawn && !cloudWalked;
         result.volumetricCloudMaterial = cloud.material;
         // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
         result.volumetricCloudMode =
@@ -2081,7 +2203,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             const RenderLightDesc* light = cloudLights.AtmosphereLight(index);
             result.volumetricCloudShadowWanted[index] =
                 cloud.present && volumetricCloud_.enabled && result.view.lighting &&
-                !cloud.material.IsNull() && VolumetricCloudShadowMapWanted(light, volumetricCloud_);
+                !cloud.material.IsNull() && !cloudWalked &&
+                VolumetricCloudShadowMapWanted(light, volumetricCloud_);
             result.volumetricCloudShadowLights[index] =
                 light != nullptr ? *light : RenderLightDesc{};
             result.volumetricCloudShadowDirectional[index] = -1;
@@ -2099,6 +2222,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }
 
+        if (cloudWalked) {
+            SetPathTracingClouds(
+                cloudLights, result.volumetricCloudLayer, result.view.cameraLocation,
+                result.volumetricCloudShadowDirectional,
+                PathTracingSettingsOf(result.view.post, pathTracing_), result.pathTracingVolumes);
+        }
+
         // 구름 sky AO 맵(44.5e절 VC5 — 대기 광원 조건 없음, 세기 0도 만든다).
         result.volumetricCloudSkyAoLight = cloudLights.SkyLight();
         result.volumetricCloudSkyAo =
@@ -2106,7 +2236,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             !cloud.material.IsNull() &&
             VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
 
-        if (result.volumetricCloud) {
+        if (result.volumetricCloud || cloudWalked) {
             VolumetricCloudViewInputs cloudView;
             cloudView.cameraLocationCm = result.view.cameraLocation;
             cloudView.traceSize = result.volumetricCloudTraceSize;
@@ -2215,8 +2345,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // 지형의 Polyte 메시는 Polyte를 그리는 view에만 있다(지형 16.6절).
-    const bool terrainPolyte =
-        result.view.renderPath == RenderPath::Deferred && !result.view.wireframe && !skyMeshes;
+    const bool terrainPolyte = result.view.renderPath == RenderPath::Deferred &&
+                               !result.view.IsViewModePass() && !skyMeshes;
     terrainPolyte_.FilterInstances(scene, terrainPolyte, result.visibleRows);
     if (auto selected = SelectViewInstances(scene, result.view, result.visibleRows.View(),
                                             *scheduler_, *allocator_, result.visibleInstances);
@@ -2252,6 +2382,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.radiaFrontLayerBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
+    result.lightmapDensityBatches.Clear();
     result.customDepthBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
     // 입자 색인은 view마다 정렬·컬링한다(53.13절). capture view는 불투명·masked만 그려 정렬하지
@@ -2289,6 +2420,21 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         undrawn += drawn.Value();
+        return Result<void>::Success();
+    }
+
+    // Lightmap Density view(Ignis 14.19.3절)도 묶음 하나만 만든다. 대상은 base pass 항목과 같다.
+    if (result.view.lightmapDensity) {
+        auto density = AppendInstanceBatches(scene, gpuScene, result.VisibleDrawRows(),
+                                             MeshPass::BasePass, maxInstanceIndices_, *allocator_,
+                                             instanceIndices_, result.lightmapDensityBatches, false,
+                                             &instanceCandidates_, InstanceCandidateUnculledGroup,
+                                             nullptr, RenderInstanceNoMainPass);
+        if (!density) {
+            return Result<void>::Failure(density.Error());
+        }
+
+        undrawn += density.Value();
         return Result<void>::Success();
     }
 
@@ -2340,6 +2486,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             continue;
         }
 
+        // Stationary Light Overlap view(Ignis 14.19.4절)는 depth만 그린다.
+        if (result.view.stationaryLightOverlap && entry.group != InstanceCandidateDepthGroup) {
+            continue;
+        }
+
         auto appended = AppendInstanceBatches(
             scene, gpuScene, result.MeshRows(), entry.pass, maxInstanceIndices_, *allocator_,
             instanceIndices_, *entry.batches, false, &instanceCandidates_, entry.group, nullptr,
@@ -2356,7 +2507,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.skyAtmosphereConstants.atmosphereFlags.x |= SkyAtmosphereFlagSkipSkyPixels;
     }
 
-    if (skyMeshes) {
+    if (skyMeshes || result.view.stationaryLightOverlap) {
         return Result<void>::Success();
     }
 
@@ -2487,6 +2638,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         undrawn += customDepth.Value();
+        if (auto terrain = AppendTerrainCustomDepthBatches(
+                scene.Terrains(), materials_, result.visibleTerrain.View(),
+                result.terrainLods.View(), static_cast<uint32>(&result - views_.Data()),
+                result.customDepthBatches);
+            !terrain) {
+            return terrain;
+        }
     }
 
     return AppendFogVoxelizeBatches(scene, gpuScene, terrainBatches, result, undrawn);
@@ -2647,7 +2805,8 @@ Result<Span<const uint32>>
 Renderer::SplitListRows(const RenderScene& scene, const GpuScene& gpuScene, Span<const uint32> rows,
                         PolyteListUse use, bool allowed, RenderViewResult& result) noexcept {
     // 표면이 대체 메시인 view는 이 pass들도 대체 메시여야 한다.
-    if (!allowed || result.view.renderPath != RenderPath::Deferred || result.view.wireframe) {
+    if (!allowed || result.view.renderPath != RenderPath::Deferred || result.view.wireframe ||
+        result.view.lightmapDensity) {
         return Result<Span<const uint32>>::Success(rows);
     }
 
@@ -3302,7 +3461,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
 
     capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
     ReflectionCapturePlanInputs inputs;
-    inputs.skyLightPresent = sky.present;
+    inputs.skyLightPresent = ReflectionCaptureExcludesSky(sky);
     inputs.skyDistanceThreshold = sky.skyDistanceThreshold;
     inputs.limit = maxReflectionCaptures_;
     inputs.capturesPerFrame = reflectionCapturesPerFrame_;
@@ -3334,7 +3493,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     out.jobs.Clear();
     out.slotCount = capturePlan_.slotCount;
     out.resolution = reflectionCaptureResolution_;
-    out.skyLightPresent = sky.present;
+    out.skyLightPresent = ReflectionCaptureExcludesSky(sky);
     out.skyDistanceThreshold = sky.skyDistanceThreshold;
     if (!out.shadingDescs.TryEnsureCapacity(capturePlan_.shadingRows.Size()) ||
         !out.shadingSlots.TryEnsureCapacity(capturePlan_.shadingRows.Size()) ||

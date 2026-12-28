@@ -3,12 +3,15 @@
 #include <Core/Error.h>
 #include <Ignis/BakeDiagnosticText.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
+#include <IgnisCore/Volume/BakeVolumeGrid.h>
+#include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <Localization/Loc.h>
 #include <MaterialCompiler/MaterialIrOp.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include "../Extract/BakeDiagnosticDetail.h"
+#include "../Lightmap/BakeVolumeMismatch.h"
 #include "../Material/BakeMaterialScan.h"
 #include "CheckPublishLevels.h"
 
@@ -20,6 +23,8 @@ namespace {
 constexpr uint64 LowMask = NumericLimits<uint32>::Max();
 constexpr uint64 OperationMask = 0xFFu;
 constexpr uint64 BytesPerMiB = 1024 * 1024;
+// 진단에 담는 길이의 단위 수(cm마다)다.
+constexpr double LengthUnitsPerCentimeter = 1000.0;
 
 uint64 MiB(uint64 bytes) noexcept {
     return (bytes + BytesPerMiB - 1) / BytesPerMiB;
@@ -372,6 +377,48 @@ Text StreamingCellsText(const BakeDiagnostic& diagnostic) noexcept {
     return Text::Format(pattern, {{"Error", ErrorText(diagnostic.detail)}});
 }
 
+Text VolumeCellSizeText(const BakeDiagnostic& diagnostic) noexcept {
+    const Text pattern =
+        static_cast<ignis::BakeVolumeGrowth>(diagnostic.detail) == ignis::BakeVolumeGrowth::Memory
+            ? Loc("Ignis.Diagnostic.VolumeCellSizeMemory",
+                  "A volume lightmap with {Configured} cm cells does not fit in its memory limit, "
+                  "so {Used} cm cells were used. Raise the limit, use a larger cell size, or add "
+                  "importance volumes around the parts that need it.")
+            : Loc("Ignis.Diagnostic.VolumeCellSizeIndex",
+                  "The level is too large for a volume lightmap with {Configured} cm cells, so "
+                  "{Used} cm cells were used. Use a larger cell size, or add importance volumes "
+                  "around the parts that need it.");
+    return Text::Format(
+        pattern,
+        {{"Configured", static_cast<double>(diagnostic.values[0]) / LengthUnitsPerCentimeter},
+         {"Used", static_cast<double>(diagnostic.values[1]) / LengthUnitsPerCentimeter}});
+}
+
+Text VolumeMismatchText(uint64 detail) noexcept {
+    switch (static_cast<BakeVolumeMismatch>(detail)) {
+    case BakeVolumeMismatch::NeighborBricks:
+        return Loc("Ignis.Diagnostic.VolumeNeighborBricks",
+                   "The volume lightmap of the main level is older than this level's, so seams can "
+                   "show between them. Build lighting for both levels together.");
+    case BakeVolumeMismatch::StalePart:
+        return Loc("Ignis.Diagnostic.VolumeStalePart",
+                   "The volume lightmap of the main level changed shape, so the one baked for this "
+                   "level is not used. Build lighting for both levels together.");
+    case BakeVolumeMismatch::None:
+    case BakeVolumeMismatch::Grid:
+        break;
+    }
+
+    return Loc(
+        "Ignis.Diagnostic.VolumeGridMismatch",
+        "The volume lightmap of this level was not saved because the main level has no matching "
+        "one. Build lighting for both levels together.");
+}
+
+bool IsVolumeSample(const BakeDiagnostic& diagnostic) noexcept {
+    return diagnostic.values[1] == static_cast<uint64>(ignis::BakeSampleSource::Volume);
+}
+
 Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
     // 하늘 capture의 진단은 끝낸 표본 수를 담지 않는다.
     if (diagnostic.values[0] == 0) {
@@ -380,8 +427,13 @@ Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
         return Text::Format(pattern, {{"Count", diagnostic.detail}});
     }
 
-    const Text pattern = Loc("Ignis.Diagnostic.SamplesDiscarded",
-                             "Samples with invalid values were discarded ({Count} of {Total}).");
+    const Text pattern =
+        IsVolumeSample(diagnostic)
+            ? Loc("Ignis.Diagnostic.VolumeSamplesDiscarded",
+                  "Volume lightmap samples with invalid values were discarded ({Count} of "
+                  "{Total}).")
+            : Loc("Ignis.Diagnostic.SamplesDiscarded",
+                  "Samples with invalid values were discarded ({Count} of {Total}).");
     return Text::Format(pattern, {{"Count", diagnostic.detail}, {"Total", diagnostic.values[0]}});
 }
 
@@ -496,9 +548,14 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
     }
 
     case IgnisDiagnosticCode::TranslucentLayersExceeded: {
-        const Text pattern = Loc("Ignis.Diagnostic.TranslucentLayers",
-                                 "Some rays crossed too many translucent layers and were treated "
-                                 "as blocked (count: {Count}).");
+        const Text pattern =
+            IsVolumeSample(diagnostic)
+                ? Loc("Ignis.Diagnostic.VolumeTranslucentLayers",
+                      "Some rays of the volume lightmap crossed too many translucent layers and "
+                      "were treated as blocked (count: {Count}).")
+                : Loc("Ignis.Diagnostic.TranslucentLayers",
+                      "Some rays crossed too many translucent layers and were treated as blocked "
+                      "(count: {Count}).");
         return Text::Format(pattern, {{"Count", detail}});
     }
 
@@ -506,9 +563,12 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         return TextureSourceText(detail);
     case IgnisDiagnosticCode::VolumeBricksDropped: {
         const Text pattern = Loc("Ignis.Diagnostic.BricksDropped",
-                                 "Volume lightmap bricks were dropped to stay inside the memory "
-                                 "limit (count: {Count}).");
-        return Text::Format(pattern, {{"Count", detail}});
+                                 "Volume lightmap bricks were dropped to stay inside the {Limit} "
+                                 "MiB memory limit (dropped: {Count}, kept: {Kept}).");
+        return Text::Format(pattern, {{"Limit", static_cast<double>(diagnostic.values[1]) /
+                                                    static_cast<double>(BytesPerMiB)},
+                                      {"Count", detail},
+                                      {"Kept", diagnostic.values[0]}});
     }
 
     case IgnisDiagnosticCode::ResumeNotPossible: {
@@ -564,6 +624,16 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         return PublishText(diagnostic);
     case IgnisDiagnosticCode::StreamingCellsUnavailable:
         return StreamingCellsText(diagnostic);
+    case IgnisDiagnosticCode::VolumeCellSizeIncreased:
+        return VolumeCellSizeText(diagnostic);
+    case IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel:
+        return VolumeMismatchText(detail);
+    case IgnisDiagnosticCode::TexelMarksNotWritten:
+        return Text::Format(Loc("Ignis.Diagnostic.TexelMarksNotWritten",
+                                "The lightmap texel states could not be written ({Error}). The "
+                                "Lightmap Texel State view shows the level as unknown until its "
+                                "lighting is built again."),
+                            {{"Error", ErrorText(detail)}});
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

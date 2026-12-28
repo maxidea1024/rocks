@@ -1,10 +1,13 @@
 #include <WorldIntegration/Meshes/MeshPolyteRenderDesc.h>
 
 #include <Base/NumericLimits.h>
+#include <Mesh/Common/MeshUvDensity.h>
 
 namespace rocks {
 
-Result<void> MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const uint8> tables,
+static_assert(render::RenderMeshPolyteUvChannels == MeshUvDensityChannels);
+
+Result<void> MakeMeshPolyteRenderDesc(const MeshPolyte& polyte, Span<const uint8> tables,
                                       Span<const Span<const uint8>> rootPages,
                                       MeshPolyteRenderStorage& out,
                                       Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept {
@@ -20,6 +23,7 @@ Result<void> MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const
     out.tables.Clear();
     out.pageBytes.Clear();
     out.rootPages.Clear();
+    out.uvDensities.Clear();
     out.desc = render::RenderMeshPolyteDesc{};
     parts.Clear();
     if (auto reserved = out.pageBytes.TryReserve(polyte.pages.Size()); !reserved) {
@@ -61,6 +65,10 @@ Result<void> MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const
         return copied;
     }
 
+    if (auto copied = out.uvDensities.TryAppend(polyte.uvDensities.View()); !copied) {
+        return copied;
+    }
+
     out.desc.counts = polyte.TableCounts();
     out.desc.sectionCount = polyte.sectionCount;
     out.desc.positionPrecision = polyte.positionPrecision;
@@ -68,6 +76,7 @@ Result<void> MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const
     out.desc.tangentBits = polyte.tangentBits;
     out.desc.texCoordChannels = polyte.texCoordChannels;
     out.desc.colors = polyte.colors;
+    out.desc.uvDensities = out.uvDensities.View();
     out.desc.tables = out.tables.View();
     out.desc.pageBytes = out.pageBytes.View();
     out.desc.rootPages = out.rootPages.View();

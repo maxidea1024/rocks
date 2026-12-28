@@ -1,6 +1,7 @@
 #include <Renderer/PolyteRasterReference.h>
 
 #include "PolyteReferenceTransform.h"
+#include "PolyteSkinReference.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -179,7 +180,8 @@ Result<const PolytePageView*> Walker::FindPage(uint32 unit) noexcept {
     // 루트 page면 뒤에 다른 page가 이어지지만 자리는 모두 page 안을 가리킨다.
     const usize count =
         math::Min(usize{layout::PolyteStreamingPageWords}, inputs_.pages.Size() - first);
-    auto page = PolytePageView::Open(inputs_.pages.Slice(first, count), inputs_.sectionCount);
+    auto page = PolytePageView::Open(inputs_.pages.Slice(first, count), inputs_.sectionCount,
+                                     inputs_.boneCount);
     if (!page) {
         return Out::Failure(page.Error());
     }
@@ -224,6 +226,11 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
     const bool flipped = negative != bend.Value().IsMirrored();
     const uint32 table = static_cast<uint32>(entry[GpuSceneWorldOffsetFloat4].w);
     const PolyteCullCamera& camera = inputs_.view->current;
+    const auto pose = polyte_reference::SkinPose::Open(entry, inputs_.skin);
+    if (!pose) {
+        return Result<void>::Failure(pose.Error());
+    }
+
     const PolytePageCluster cluster = view.Cluster(number);
     for (uint32 range = 0; range < cluster.sectionRangeCount; ++range) {
         const PolyteSectionRange section = view.SectionRange(number, range);
@@ -243,8 +250,12 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
             view.Triangle(cluster, index, vertices);
             ClipPosition corners[3];
             for (uint32 corner = 0; corner < 3; ++corner) {
-                const Vec3d local =
-                    bend.Value().DeformPoint(Vec3d(view.Position(cluster, vertices[corner])));
+                const auto posed = pose.Value().Position(view, cluster, vertices[corner]);
+                if (!posed) {
+                    return Result<void>::Failure(posed.Error());
+                }
+
+                const Vec3d local = bend.Value().DeformPoint(posed.Value());
                 corners[corner] = polyte_reference::ToClip(
                     camera, polyte_reference::Translate(transform, camera, local));
             }

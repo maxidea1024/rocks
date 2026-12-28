@@ -1,0 +1,374 @@
+// 변위 섹션의 삼각형을 화면 크기에 맞게 나눠 작은 삼각형의 목록을 만든다(엔진 셰이더 타입 PolyteTessellate*Compute —
+// Docs/Design/Polyte 9.3–9.4절, UE NaniteSplit.usf와 NaniteDice.ush). 나누는 식은 PolyteTessellation.rsh다.
+//
+// 차례: Clusters → Args → Triangles → (Args → Split) × PolytePatchSplits → Rows → Args → List. 자료는 버퍼
+// polyteTessellation 하나에 모은다(배치는 Shared/PolyteTessellationLayout.h). 줄은 PolyteMaterialClusters.rsf와 같다:
+// 메인 view는 셰이딩 bin, 깊이만 그리는 view는 view마다, 칸마다다.
+//
+// root 상수 PolyteTessellate:
+//   polyteTessellationSizes = (줄 수, cluster 목록의 용량, 보이는 목록의 용량, view 하나의 칸 수). 메인 view는 칸 수가 0이다.
+//   polyteTessellationPlaces = cluster 목록, 나눌 patch, 완성 patch, 작은 삼각형이 시작하는 word다.
+//   polyteTessellationLimits = (두 patch 목록 각각의 용량, 작은 삼각형의 용량, 만들 인자의 종류, 마지막 나누기인가)다.
+#include "/Engine/Generated/RendererShaders/PolyteTessellateConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteTessellateParameters.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Polyte/PolyteAddedCluster.rsh"
+#include "/Engine/Private/Polyte/PolyteDeform.rsh"
+#include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolyteTessellation.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+#include "/Engine/Shared/PolyteShadingLayout.h"
+
+// 어느 줄에도 들지 않는다.
+static const uint PolyteNoTessellationRow = ~0u;
+
+uint PolyteTessellationRowOffset(uint row, uint field) {
+    return (PolyteTessellationHeaderWords + row * PolyteBinStateWords + field) * 4u;
+}
+
+// 섹션을 그리는 줄이다. 밀지 않거나 숨긴 섹션, 이 pass가 그리지 않는 섹션은 줄이 없다.
+uint PolyteTessellationRowOf(uint state, uint view) {
+    const uint columns = PolyteTessellate.polyteTessellationSizes.w;
+    const uint bin = state >> PolyteSectionBinShift;
+    const uint column = columns != 0u ? polyteBinRemap[bin] : bin;
+    const bool drawn = (state & (PolyteSectionDisplaced | PolyteSectionHidden)) == PolyteSectionDisplaced;
+    return drawn && column != 0u ? view * columns + column : PolyteNoTessellationRow;
+}
+
+// ---- 바탕 삼각형 ----
+
+struct PolyteBaseTriangle {
+    uint surface;
+    uint row;
+    PolyteDisplacementUse use;
+    // 카메라 상대 위치(cm — 스킨과 곡선 변형 뒤, WPO와 변위 앞)다.
+    float3 positions[3];
+    // clip = (xyz, 1) × 이 행렬이다. w는 view 깊이(직교면 1)다.
+    float4x4 toClip;
+    // 표면이 바탕 위치에서 떨어질 수 있는 만큼 넓힌 화면이다. 옆면 넷(PolyteSideDistances의 차례)과 가까운 면에서 이보다 멀리
+    // 바깥이면 밀린 자리도 바깥이다.
+    float4 sidePad;
+    float nearPad;
+    // 인스턴스 배율이다.
+    float scale;
+    // 화면 밖을 보지 않는다.
+    bool always;
+    bool clipsNear;
+};
+
+// 화면의 왼쪽, 오른쪽, 아래, 위 면에서 안쪽으로의 거리에 면의 법선 길이를 곱한 값이다.
+float4 PolyteSideDistances(float4 clip) {
+    precise const float4 distances = float4(clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y);
+    return distances;
+}
+
+// 축마다 pad까지 옮긴 자리가 법선 normal인 면에서 멀어지는 가장 큰 거리다(|normal|을 곱한 값). WPO는 축마다 따로 잘리므로
+// 대각선으로 옮긴 자리는 pad보다 멀리 간다.
+float PolytePlanePad(float3 normal, float pad) {
+    precise const float reach = pad * (abs(normal.x) + abs(normal.y) + abs(normal.z));
+    return reach;
+}
+
+// surface는 이 단계에 고른 cluster의 삼각형이고 줄이 있어야 한다.
+PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster cluster, uint surface, uint row) {
+    const uint view = draw.view * PolyteViewFloat4Count;
+    const float4 cameraHigh = polyteViews[view + PolyteViewCameraHigh];
+    const uint viewFlags = (uint)polyteViews[view + PolyteViewForward].w;
+    PolyteBaseTriangle base;
+    base.surface = surface;
+    base.row = row;
+    base.use = LoadPolyteDisplacement(row);
+    base.toClip = float4x4(polyteViews[view + PolyteViewClip], polyteViews[view + PolyteViewClip + 1u],
+                           polyteViews[view + PolyteViewClip + 2u], polyteViews[view + PolyteViewClip + 3u]);
+    const PolyteTransform transform =
+        MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4, cameraHigh.xyz,
+                            polyteViews[view + PolyteViewCameraLow].xyz, base.toClip);
+    const float pad = polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
+    const float3 axisX = float3(base.toClip[0].x, base.toClip[1].x, base.toClip[2].x);
+    const float3 axisY = float3(base.toClip[0].y, base.toClip[1].y, base.toClip[2].y);
+    const float3 axisW = float3(base.toClip[0].w, base.toClip[1].w, base.toClip[2].w);
+    base.sidePad = float4(PolytePlanePad(axisW + axisX, pad), PolytePlanePad(axisW - axisX, pad),
+                          PolytePlanePad(axisW + axisY, pad), PolytePlanePad(axisW - axisY, pad));
+    base.nearPad = PolytePlanePad(axisW, pad);
+    base.scale = PolyteLargestScale(transform.column0.xyz, transform.column1.xyz, transform.column2.xyz);
+    base.always = (draw.flags & PolyteAlwaysVisible) != 0u;
+    base.clipsNear = (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u;
+    const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+    const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
+    const uint3 corners = LoadPolyteTriangle(polytePages, cluster, surface & PolyteVisibilityTriangleMask);
+    [unroll]
+    for (uint corner = 0u; corner < 3u; ++corner) {
+        base.positions[corner] = PolyteTranslatedPosition(
+            transform, DeformPolytePosition(deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster,
+                                                                            corners[corner], pose.current)));
+    }
+
+    return base;
+}
+
+// patch 꼭짓점의 카메라 상대 위치와 clip 좌표다.
+struct PolytePatchPlaces {
+    float3 positions[3];
+    float4 clip[3];
+};
+
+PolytePatchPlaces PolytePlacesOf(PolyteBaseTriangle base, uint3 patchCorners) {
+    PolytePatchPlaces places;
+    [unroll]
+    for (uint corner = 0u; corner < 3u; ++corner) {
+        const float3 position = PolytePatchMix(base.positions[0], base.positions[1], base.positions[2],
+                                               PolytePatchWeights(patchCorners[corner]));
+        precise const float4 clip = mul(float4(position, 1.0), base.toClip);
+        places.positions[corner] = position;
+        places.clip[corner] = clip;
+    }
+
+    return places;
+}
+
+// 점들이 모두 넓힌 화면의 한 면 밖인가다. sides는 면마다의 가장 큰 PolyteSideDistances, depth는 가장 큰 view 깊이다.
+bool IsPolyteBeyondView(PolyteBaseTriangle base, float4 sides, float depth) {
+    precise const float ahead = depth - base.use.nearDepth;
+    return any(sides < -base.sidePad) || (base.clipsNear && ahead < -base.nearPad);
+}
+
+// 밀린 patch가 화면에 걸칠 수 있는가다.
+bool IsPolytePatchSeen(PolyteBaseTriangle base, PolytePatchPlaces places) {
+    const float4 sides =
+        max(PolyteSideDistances(places.clip[0]),
+            max(PolyteSideDistances(places.clip[1]), PolyteSideDistances(places.clip[2])));
+    const float depth = max(places.clip[0].w, max(places.clip[1].w, places.clip[2].w));
+    return base.always || !IsPolyteBeyondView(base, sides, depth);
+}
+
+// 화면 밖의 변은 나누지 않는다. 뒤에 있는 변은 깊이를 가까운 면으로 자르므로, 나누면 보이지 않는 자리가 목록을 모두 쓴다. 변의
+// 두 끝만으로 정하므로 이웃한 두 삼각형이 같은 답을 얻는다.
+uint3 PolytePatchFactors(PolyteBaseTriangle base, PolytePatchPlaces places) {
+    const float fadeEnd = base.use.displacement.fadeEnd * base.scale;
+    uint3 factors;
+    [unroll]
+    for (uint edge = 0u; edge < 3u; ++edge) {
+        const uint next = (edge + 1u) % 3u;
+        const float4 clip0 = places.clip[edge];
+        const float4 clip1 = places.clip[next];
+        const bool beyond = IsPolyteBeyondView(base, max(PolyteSideDistances(clip0), PolyteSideDistances(clip1)),
+                                               max(clip0.w, clip1.w));
+        factors[edge] = beyond ? 1u
+                               : PolyteEdgeFactor(places.positions[edge], places.positions[next], clip0.w, clip1.w,
+                                                  base.use.nearDepth, base.use.scale, fadeEnd);
+    }
+
+    return factors;
+}
+
+// ---- 목록 ----
+
+// 화면에 걸치는 patch를 완성 목록이나 나눌 목록에 넣는다. 자리가 없으면 버린다(카운터가 용량을 넘어 CPU가 안다).
+void PushPolytePatch(PolyteBaseTriangle base, uint3 patchCorners, uint largestFactor) {
+    const PolytePatchPlaces places = PolytePlacesOf(base, patchCorners);
+    if (!IsPolytePatchSeen(base, places)) {
+        return;
+    }
+
+    const uint3 factors = min(PolytePatchFactors(base, places), largestFactor);
+    const uint count = PolytePatchCount(factors);
+    const bool fits = count <= PolytePatchMaxFactor;
+    uint at = 0u;
+    polyteTessellation.InterlockedAdd((fits ? PolyteTessellationPatches : PolyteTessellationPending) * 4u, 1u, at);
+    if (at >= PolyteTessellate.polyteTessellationLimits.x) {
+        return;
+    }
+
+    if (fits) {
+        const uint offset = (PolyteTessellate.polyteTessellationPlaces.z + at * PolytePatchWords) * 4u;
+        const uint code = base.row | (factors.x << PolytePatchRowBits) |
+                          (factors.y << (PolytePatchRowBits + PolytePatchFactorBits)) |
+                          (factors.z << (PolytePatchRowBits + PolytePatchFactorBits * 2u));
+        polyteTessellation.Store4(offset, uint4(base.surface, patchCorners));
+        polyteTessellation.Store(offset + 16u, code);
+        polyteTessellation.InterlockedAdd(PolyteTessellationRowOffset(base.row, PolyteBinStateCount), count * count);
+    } else {
+        polyteTessellation.Store4(
+            (PolyteTessellate.polyteTessellationPlaces.y + at * PolytePendingPatchWords) * 4u,
+            uint4(base.surface, patchCorners));
+    }
+}
+
+// 변위 섹션이 있는 cluster를 목록에 넣는다.
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateClustersCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const PolyteAddedCluster added =
+        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteTessellationGroupSize),
+                               PolyteTessellate.polyteTessellationSizes.z);
+    const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
+    for (uint range = 0u; range < ranges; ++range) {
+        const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
+        if (PolyteTessellationRowOf(state, added.view) != PolyteNoTessellationRow) {
+            uint at = 0u;
+            polyteTessellation.InterlockedAdd(PolyteTessellationClusters * 4u, 1u, at);
+            if (at < PolyteTessellate.polyteTessellationSizes.y) {
+                polyteTessellation.Store((PolyteTessellate.polyteTessellationPlaces.x + at) * 4u, added.visible);
+            }
+
+            break;
+        }
+    }
+}
+
+// 다음 간접 dispatch의 인자다. 마지막 것은 넣으려 한 수를 culling의 카운터에 남긴다.
+[numthreads(1, 1, 1)]
+void PolyteTessellateArgsCompute() {
+    const uint4 sizes = PolyteTessellate.polyteTessellationSizes;
+    const uint4 limits = PolyteTessellate.polyteTessellationLimits;
+    const uint clusters = polyteTessellation.Load(PolyteTessellationClusters * 4u);
+    const uint pending = polyteTessellation.Load(PolyteTessellationPending * 4u);
+    const uint patches = polyteTessellation.Load(PolyteTessellationPatches * 4u);
+    uint threads = min(patches, limits.x) * PolyteTessellationGroupSize;
+    if (limits.z == PolyteTessellationArgsTriangles) {
+        threads = min(clusters, sizes.y) * PolyteLayoutMaxTriangles;
+    } else if (limits.z == PolyteTessellationArgsSplit) {
+        const uint begin = polyteTessellation.Load(PolyteTessellationLevelEnd * 4u);
+        const uint end = min(pending, limits.x);
+        polyteTessellation.Store2(PolyteTessellationLevelBegin * 4u, uint2(begin, end));
+        threads = (end - begin) * PolyteTessellationGroupSize;
+    } else {
+        polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u, clusters);
+        polyteState.InterlockedMax(PolyteStatePatches * 4u, max(pending, patches));
+        polyteState.InterlockedMax(PolyteStateMicroTriangles * 4u,
+                                   polyteTessellation.Load(PolyteTessellationTriangles * 4u));
+        polyteTessellation.Store(PolyteTessellationPatchStart * 4u, PolyteTessellate.polyteTessellationPlaces.z);
+    }
+
+    WriteDispatchArguments(polyteArguments, 0u, DispatchArgumentsForThreads(threads, PolyteTessellationGroupSize));
+}
+
+// 목록의 cluster에 든 변위 삼각형마다 바탕 삼각형 전체인 patch를 만든다.
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateTrianglesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint thread = UnwrapDispatchThreadId(groupId, groupIndex, PolyteTessellationGroupSize);
+    const uint index = thread / PolyteLayoutMaxTriangles;
+    const uint triangleIndex = thread % PolyteLayoutMaxTriangles;
+    const uint clusters =
+        min(polyteTessellation.Load(PolyteTessellationClusters * 4u), PolyteTessellate.polyteTessellationSizes.y);
+    if (index >= clusters) {
+        return;
+    }
+
+    const uint visible = polyteTessellation.Load((PolyteTessellate.polyteTessellationPlaces.x + index) * 4u);
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    if (triangleIndex >= cluster.triangleCount) {
+        return;
+    }
+
+    const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, triangleIndex));
+    const uint row = PolyteTessellationRowOf(state, draw.view);
+    if (row != PolyteNoTessellationRow) {
+        const PolyteBaseTriangle base =
+            LoadPolyteBaseTriangle(draw, cluster, PolyteSurfaceCode(visible, triangleIndex), row);
+        PushPolytePatch(base, PolyteWholePatch(), PolyteMaxEdgeFactor);
+    }
+}
+
+// 그룹 하나가 나누는 patch다.
+groupshared PolyteBaseTriangle PolyteSplitBase;
+groupshared uint3 PolyteSplitCorners;
+groupshared uint3 PolyteSplitCounts;
+
+// 나눌 patch 하나를 작은 patch들로 나눈다. 새 patch의 factor는 자기 꼭짓점으로 다시 구한다.
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateSplitCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint2 level = polyteTessellation.Load2(PolyteTessellationLevelBegin * 4u);
+    const uint index = level.x + UnwrapLinearGroupId(groupId);
+    if (groupIndex == 0u) {
+        PolyteSplitCounts = uint3(0u, 0u, 0u);
+        if (index < level.y) {
+            const uint4 pending = polyteTessellation.Load4(
+                (PolyteTessellate.polyteTessellationPlaces.y + index * PolytePendingPatchWords) * 4u);
+            const PolyteDrawCluster draw =
+                LoadPolyteDrawCluster((pending.x >> PolyteVisibilityTriangleBits) - 1u);
+            const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+            const uint state = PolyteSectionState(
+                draw.row, LoadPolyteSection(polytePages, cluster, pending.x & PolyteVisibilityTriangleMask));
+            const PolyteBaseTriangle base =
+                LoadPolyteBaseTriangle(draw, cluster, pending.x, PolyteTessellationRowOf(state, draw.view));
+            const uint3 factors = PolytePatchFactors(base, PolytePlacesOf(base, pending.yzw));
+            PolyteSplitBase = base;
+            PolyteSplitCorners = pending.yzw;
+            PolyteSplitCounts =
+                uint3(PolyteSplitCount(factors.x), PolyteSplitCount(factors.y), PolyteSplitCount(factors.z));
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const uint count = PolytePatchCount(PolyteSplitCounts);
+    if (groupIndex < count * count) {
+        uint3 corners;
+        [unroll]
+        for (uint corner = 0u; corner < 3u; ++corner) {
+            corners[corner] = PolyteMicroCorner(PolyteSplitCorners, PolyteSplitCounts, count, groupIndex, corner);
+        }
+
+        if (PolytePatchArea(corners) != 0) {
+            const PolyteBaseTriangle base = PolyteSplitBase;
+            const bool isLast = PolyteTessellate.polyteTessellationLimits.w != 0u;
+            PushPolytePatch(base, corners, isLast ? PolytePatchMaxFactor : PolyteMaxEdgeFactor);
+        }
+    }
+}
+
+// 줄마다 목록의 시작과 간접 그리기 인자를 정한다.
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateRowsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint row = UnwrapDispatchThreadId(groupId, groupIndex, PolyteTessellationGroupSize);
+    if (row >= PolyteTessellate.polyteTessellationSizes.x) {
+        return;
+    }
+
+    const uint capacity = PolyteTessellate.polyteTessellationLimits.y;
+    const uint wanted = polyteTessellation.Load(PolyteTessellationRowOffset(row, PolyteBinStateCount));
+    uint fitting = 0u;
+    if (wanted != 0u) {
+        uint start = 0u;
+        polyteTessellation.InterlockedAdd(PolyteTessellationTriangles * 4u, wanted, start);
+        polyteTessellation.Store(PolyteTessellationRowOffset(row, PolyteBinStateStart),
+                                 PolyteTessellate.polyteTessellationPlaces.w + start);
+        fitting = min(wanted, capacity - min(start, capacity));
+    }
+
+    polyteBinArguments.Store4(row * PolyteBinArgumentWords * 4u, uint4(fitting * 3u, 1u, 0u, 0u));
+}
+
+groupshared uint PolyteListPlace;
+groupshared uint PolyteListCount;
+
+// 완성 patch 하나의 작은 삼각형을 줄의 구간에 적는다.
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateListCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 limits = PolyteTessellate.polyteTessellationLimits;
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (groupIndex == 0u) {
+        PolyteListPlace = 0u;
+        PolyteListCount = 0u;
+        if (index < min(polyteTessellation.Load(PolyteTessellationPatches * 4u), limits.x)) {
+            const uint code = polyteTessellation.Load(
+                (PolyteTessellate.polyteTessellationPlaces.z + index * PolytePatchWords + 4u) * 4u);
+            const uint row = code & (PolytePatchMaxRows - 1u);
+            const uint count = PolytePatchCount(UnpackPolytePatchFactors(code));
+            uint written = 0u;
+            polyteTessellation.InterlockedAdd(PolyteTessellationRowOffset(row, PolyteBinStateWritten), count * count,
+                                              written);
+            PolyteListPlace =
+                polyteTessellation.Load(PolyteTessellationRowOffset(row, PolyteBinStateStart)) + written;
+            PolyteListCount = count * count;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const uint place = PolyteListPlace + groupIndex;
+    if (groupIndex < PolyteListCount && place < PolyteTessellate.polyteTessellationPlaces.w + limits.y) {
+        polyteTessellation.Store(place * 4u, (index << PolyteMicroPatchShift) | groupIndex);
+    }
+}

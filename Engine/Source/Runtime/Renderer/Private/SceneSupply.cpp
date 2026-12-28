@@ -190,8 +190,9 @@ IntVec2 ScenePointTexel(const Vec2d& bufferUv, IntVec2 size) noexcept {
     return IntVec2(axis(bufferUv.x, size.x), axis(bufferUv.y, size.y));
 }
 
-SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels) noexcept {
+SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels, bool bakedLighting) noexcept {
     SceneGBufferSample sample;
+    sample.bakedLighting = bakedLighting;
     sample.a =
         Vec4d(static_cast<double>(texels.a & SceneGBufferUnorm10Mask) / SceneGBufferUnorm10Max,
               static_cast<double>((texels.a >> SceneGBufferGreenShift) & SceneGBufferUnorm10Mask) /
@@ -288,7 +289,7 @@ Vec4d SceneGBufferLookupValue(uint32 sceneTextureId, const SceneGBufferSample& s
     const double metallic = shadingModel == SHADINGMODEL_EYE ? 0.0 : sample.b.x;
     const double specular = storedSpecular;
     const double roughness = sample.b.z;
-    const double gbufferAo = sample.c.w;
+    const double gbufferAo = sample.bakedLighting ? 1.0 : sample.c.w;
     const Vec4d customData = SceneSupplyInMask(SHADINGMODEL_CUSTOM_DATA_MASK, shadingModel)
                                  ? sample.d
                                  : Vec4d(0.0, 0.0, 0.0, 0.0);

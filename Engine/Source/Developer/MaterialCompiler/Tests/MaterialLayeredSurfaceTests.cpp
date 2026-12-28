@@ -240,6 +240,63 @@ TEST(MaterialLayeredSurface_DiffusionScattersOnScreen) {
     }
 }
 
+// subsurface profile만 있고 MFP를 잇지 않은 slab도 맨 아래이고 불투명하면 Profile로 산란한다. 섞은
+// slab과 예산으로 접은 slab도 그렇다. 위에 얹거나 반투명이면 화면 공간 산란을 쓰지 않는다.
+TEST(MaterialLayeredSurface_ProfileScattersOnScreen) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    // UE SSS_TYPE_PROFILE이다(LayeredSurfaceLayout.h LayeredScatterProfile).
+    constexpr uint64 ScatterProfile = 4;
+    enum class Placement : uint8 {
+        Alone,
+        Mixed,
+        Above
+    };
+    const struct {
+        BlendMode blend;
+        Placement placement;
+        uint32 closures;
+        bool scatters;
+    } cases[] = {
+        {BlendMode::Opaque, Placement::Alone, LargeClosures, true},
+        {BlendMode::Masked, Placement::Alone, LargeClosures, true},
+        {BlendMode::Translucent, Placement::Alone, LargeClosures, false},
+        {BlendMode::Opaque, Placement::Mixed, LargeClosures, true},
+        {BlendMode::Opaque, Placement::Mixed, 1, true},
+        {BlendMode::Opaque, Placement::Above, LargeClosures, false},
+    };
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        SurfaceSlabProperties properties;
+        properties.subsurfaceProfile.assetId = AssetId{Guid{0x50524f46ull, 2}};
+        Guid slab = fixture.Add("Material.SurfaceSlab", env.Save(properties));
+        if (item.placement == Placement::Mixed) {
+            slab = Mix(fixture, slab, AddSlab(fixture, 0.25f), 0.25f);
+        } else if (item.placement == Placement::Above) {
+            slab = Layer(fixture, slab, AddSlab(fixture, 0.25f));
+        }
+
+        ConnectSurface(fixture, slab);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(
+            Translate(fixture, Traits(item.blend), out, LayeredTarget(LargeBytes, item.closures)));
+        REQUIRE(out.succeeded);
+        const uint32 model = 1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile);
+        CHECK(((out.surfaceLayout.layeredShadingModels & model) != 0) == item.scatters);
+        const uint16 features = static_cast<uint16>(
+            SurfaceFeatureBit(SurfaceFeature::Sss) |
+            SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat));
+        CHECK((out.surfaceLayout.features & features) == features);
+        const IrResult* scatter = FindResult(out, "items[0].scatter");
+        REQUIRE(scatter != nullptr);
+        const IrValue& kind = ValueOf(out, scatter->value);
+        CHECK((kind.op == IrOp::Constant && kind.immediate[0] == ScatterProfile) == item.scatters);
+        const IrResult* id = FindResult(out, "items[0].scatterProfile");
+        REQUIRE(id != nullptr);
+        CHECK((ValueOf(out, id->value).op == IrOp::SubsurfaceProfile) == item.scatters);
+    }
+}
+
 // closure 예산 2면 가장 깊은 세로 층이 하나로 접히고, 1이면 전체가 하나로 접힌다.
 TEST(MaterialLayeredSurface_BudgetFoldsDeepest) {
     TranslatorEnv env;

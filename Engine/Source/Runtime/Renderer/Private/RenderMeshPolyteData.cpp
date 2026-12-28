@@ -2,6 +2,7 @@
 
 #include <Base/Endian.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Shared/PolyteLayout.h>
 
 namespace rocks::render {
@@ -18,6 +19,21 @@ bool IsPolyteFormatValid(const RenderMeshPolyteDesc& desc) noexcept {
            desc.texCoordChannels <= PolyteLayoutMaxUvChannels;
 }
 
+bool AreUvDensitiesValid(const RenderMeshPolyteDesc& desc) noexcept {
+    if (!desc.uvDensities.IsEmpty() &&
+        desc.uvDensities.Size() != usize{desc.sectionCount} * RenderMeshPolyteUvChannels) {
+        return false;
+    }
+
+    for (const float density : desc.uvDensities) {
+        if (!math::IsFinite(density) || density < 0.0f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<void> ValidateRenderMeshPolyte(const RenderMeshPolyteDesc& desc,
@@ -29,7 +45,8 @@ Result<void> ValidateRenderMeshPolyte(const RenderMeshPolyteDesc& desc,
         counts.nodes == 0 || counts.nodes > PolyteMaxNodes ||
         desc.pageBytes.Size() != counts.pages ||
         desc.tables.Size() != counts.Words() * sizeof(uint32) ||
-        (desc.source == nullptr && counts.pages != counts.rootPages)) {
+        (desc.source == nullptr && counts.pages != counts.rootPages) ||
+        !AreUvDensitiesValid(desc)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

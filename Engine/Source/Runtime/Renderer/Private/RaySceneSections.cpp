@@ -52,8 +52,9 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexc
         flags |= RayGeometryTwoSided;
     }
 
-    // 물은 그림자를 드리우지 않는다(10.14.5절).
-    if (material->state.castsShadow && !water &&
+    // 물은 그림자를 드리우지 않는다(10.14.5절). 그림자 맵의 설정(castsShadow)은 보지 않는다. 그것은
+    // 반투명이면 마스크처럼 드리우는가라서 색 있는 그림자가 사라진다.
+    if (material->state.castsRayTracedShadow && !water &&
         material->traits.blendMode != BlendMode::Additive) {
         flags |= RayGeometryCastShadow;
     }

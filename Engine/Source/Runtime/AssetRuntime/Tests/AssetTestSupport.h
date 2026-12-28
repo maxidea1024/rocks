@@ -164,8 +164,8 @@ struct TestBulkSource final : PackageBulkSource {
         return ref;
     }
 
-    // 등록할 수 있는 bulk 수다(조명 자료 왕복이 열 개를 쓴다).
-    static constexpr usize Capacity = 16;
+    // 등록할 수 있는 bulk 수다(볼륨이 둘인 조명 자료가 스무 개를 쓴다).
+    static constexpr usize Capacity = 24;
     Entry entries[Capacity];
     usize count = 0;
 };

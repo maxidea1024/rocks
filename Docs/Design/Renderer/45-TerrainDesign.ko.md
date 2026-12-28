@@ -46,7 +46,7 @@
   - 텍스처: `heightmap`(`RenderTextureRef`)과 `heightmapScaleBias`(Vec4f — UE `HeightmapUVScaleBias`), `weightmapScaleBias`·`weightmapSubsectionOffset`(UE `WeightmapUVScaleBias`·`WeightmapSubsectionOffset` — 머티리얼 weightmap UV 공급, 지형 3.3절). weightmap 텍스처 자체는 component 머티리얼(instance)의 텍스처 파라미터로 묶이므로(UE `Weightmap<i>` — 지형 3.1절 6) 렌더 값에 없다.
   - 머티리얼: `materials`(`Span<const RenderMaterialId>`)와 `lodToMaterial`(LOD마다 그 목록 번호 — UE `LODIndexToMaterialIndex`). 구멍이 있는 component는 지형이 구멍을 뚫는 조합을 이 목록에 넣는다(개정 649, 지형 14.7.1절). **채우는 쪽:** 지형 모듈은 `materials`를 비워 두고(렌더 머티리얼 id를 만들 수 없다), `WorldIntegration` 구현이 45.2.1의 캐시 결과로 채운다.
   - LOD 설정(지형 3.1절 1의 결과 — 렌더러는 계산하지 않고 받는다, UE `FLandscapeRenderSystem` LOD 값과 같은 뜻): `lod0ScreenSizeSquared`, `lod1ScreenSizeSquared`, `lodOnePlusDistributionScalarSquared`, `lastLodScreenSizeSquared`, `lastLodIndex`, `forcedLod`(−1 = 없음), `lodBias`(heightmap의 첫 상주 mip — UE `ComputeLODBias` = `GetCurrentFirstMip()`(`LandscapeRender.cpp:4510–4522`)이고 UE는 프레임마다 다시 읽는다(`FetchHeightmapLODBiases` — `:1112–1123`). Rocks 지형 heightmap은 mip 사슬 전체가 늘 있는 삽입 텍스처라(45.2.1) 0이다. heightmap 스트리밍이 생기면 렌더러가 프레임마다 텍스처의 첫 상주 mip으로 채운다. 정점 셰이더가 heightmap mip에서 뺀다 — UE `LodValue − LodBias`, `.ush:673·677`. 지형 component의 `lodBias`(UE `ULandscapeComponent::LODBias`)와는 다른 값이다), `lodBlendRange`(UE `InvLODBlendRange`의 역수). 기본값은 UE 지형 기본값(`LOD0ScreenSize` 0.5, `LOD0DistributionSetting` 1.25, `LODDistributionSetting` 3, `LODBlendRange` 0.1 — `LandscapeProxy.h:546–578`)에서 나온 값(0.25, 0.16, 9, 0.1)이다.
-  - 마커: `castShadow`, `renderCustomDepth`·`customDepthStencilValue`, `visibleInMainPass`, `maxDrawDistance`(0 = 끝없음). `affectDistanceFieldLighting`은 두지 않는다(Rocks 거리장 없음).
+  - 마커: `castShadow`, `renderCustomDepth`·`customDepthStencilValue`, `visibleInMainPass`, `maxDrawDistance`(0 = 끝없음). `affectDistanceFieldLighting`(기본 참)과 구멍 텍스처·channel은 전역 거리장과 Radia 카드가 읽는다(37.5s절, 개정 793).
   - `mipToMipMaxDeltas`(`Span<const float>` — mip 사이 최대 높이 차, LOD 오차 bounds 보정 — UE `MipToMipMaxDeltas`).
   - **Span 수명.** `materials`·`mipToMipMaxDeltas`는 호출자 메모리를 가리킨다. 구현은 packet에 실을 때 frame arena로 복사한다(정적 메시 `CopyToArena` — `RenderSceneSubsystem.cpp:37·600`).
 - **`SceneChangeList`**에 종류별 목록을 더한다(데칼·국소 안개 볼륨과 같은 모양): `terrainRemoves`(id), `terrainAdds`(`RenderTerrainAdd{id, desc}`), `terrainUpdates`(`RenderTerrainUpdate{id, desc}`). 적용 순서는 제거 → 추가 → 갱신(4.2절)이고 `materialAdds` 뒤다(머티리얼 id가 먼저 있어야 한다).
@@ -219,7 +219,7 @@
 
 - **slot 정정.** 45.2.9 "장면 자원 하나"의 `TerrainDataSlot = 7`을 고친다. 렌더 HV6b(이질 볼륨 그림자 AVSM — 렌더 로컬, 아직 push 전)가 메시 pass slot 7(`HeterogeneousVolumeShadowAvsmSlot`)을 쓴다. 지형은 slot 8이다(`TerrainDataSlot = 8`). `terrainData` 하나에 LOD 블록과 레코드를 함께 담는 결정은 그대로다(slot 수를 아끼는 몫이 아니라도 레코드와 블록을 한 버퍼에서 읽는 편이 접근 선언·묶기가 하나다).
 - **TNR1b3b0 — 이름 붙은 slot 상한 16(Graphics 기반 보강).**
-  - `graphics::MaxPipelineNamedSlots`(`ShaderCode.h`)와 `graphics::MaxDrawBufferViews`(`DeviceTypes.h` — static_assert로 같다)를 8에서 16으로 올린다. 읽기 이름(`PipelineBindingNames::bufferViews`)과 쓰기 이름(`writableBuffers`·`writableTextures`)이 같은 상수를 쓴다.
+  - `graphics::MaxPipelineNamedSlots`(`ShaderCode.h`)와 `graphics::MaxDrawBufferViews`(`DeviceTypes.h` — static_assert로 같다)를 8에서 16으로 올린다(개정 815에서 24). 읽기 이름(`PipelineBindingNames::bufferViews`)과 쓰기 이름(`writableBuffers`·`writableTextures`)이 같은 상수를 쓴다.
   - 하드웨어 위치는 그대로 셰이더 layout이 정한다. 그래서 장치 상한과는 관계가 없다(실제로 쓰는 수만 장치 상한에 닿는다). 백엔드마다 확인한 것:
     - D3D11: SRV·UAV를 셰이더 위치마다 하나씩 묶는다(`CSSetUnorderedAccessViews(location, 1, …)`). 풀 때는 `MaxBoundUnorderedViews`를 쓴다. 상한 16은 장치 UAV 8(feature level 11_0)과 무관하다.
     - D3D12: `srvBindings`·`uavBindings`·`sources`가 셰이더 사용 수만큼 descriptor를 채운다(배열 크기만 커진다).
@@ -251,7 +251,7 @@
     - 머티리얼 묶기 공유: 메시 머티리얼 그리기의 머티리얼 묶기 몫(텍스처·샘플러·상수·파이프라인 상태)을 `RendererGpu::BuildMaterialDraw` 멤버로 꺼내 메시와 지형이 같이 쓴다(같은 규칙을 두 벌 두지 않는다).
     - 묶기 풀기: 지형 그리기 뒤 단계마다 `ClearTexture`와 `SetSampler(…, nullptr)`를 둘 다 한다(샘플러만 풀면 다음 그리기가 같은 자리 텍스처를 다시 묶지 않을 때 지형 heightmap이 남는다).
     - 진단 기록: `TerrainDrawRecord{pass, shadowCache, row, record, blockStart, firstIndex, indexCount, fallbackHeightmap}`(공개 `TerrainDrawRecord.h`)이고 pass는 따로 enum을 두지 않고 `MeshPass`(depth·base·그림자·Wireframe)와 `shadowCache`(그림자 캐시 정적 pass면 참)로 나타낸다.
-    - pass 묶음: `TerrainPassGroup{Depth, Base, Shadow, Wireframe}`과 `TerrainDrawRequest`(묶음·항목·블록 시작·sample 수·GBuffer 여부·P1 여부·그림자 캐시 여부), 결과 `TerrainDrawOutcome{incomplete, pending}`이다. `incomplete`는 캐시 완전성, `pending`은 capture 다시 찍기에 쓴다.
+    - pass 묶음: `TerrainPassGroup{Depth, Base, Shadow, Wireframe, LightmapDensity}`(마지막은 개정 813 — Ignis 14.19.3절)과 `TerrainDrawRequest`(묶음·항목·블록 시작·sample 수·GBuffer 여부·P1 여부·그림자 캐시 여부), 결과 `TerrainDrawOutcome{incomplete, pending}`이다. `incomplete`는 캐시 완전성, `pending`은 capture 다시 찍기에 쓴다.
     - 캐시 완전성: `ShadowCacheQuery::entryComplete`(새 칸)를 둔다. `PrepareShadowCache`가 항목의 `complete`를 넘기고 `ChooseShadowCacheMode`는 `entryComplete`가 거짓이면 Reuse 대신 Refresh다. 새 Refresh 항목의 `complete`는 `ExportShadowCacheEntry(…, view, complete)`가 정한다(인자를 더한다).
     - GBuffer 판정: `ViewNeedsGBufferD`·`ViewShadingModelMask`가 지형 base 항목도 본다(인자 `Span<const TerrainDrawItem>` 더함 — 지형만 Subsurface 등을 쓰면 GBuffer D를 빠뜨리지 않게).
     - 머티리얼 대체: 지형 머티리얼이 `Terrain` pass를 갖지 않으면 엔진 기본 머티리얼(`M_DefaultSurface` — 모든 정점 입력으로 쿠킹된다)로 그리고 Warning 한 번이다. 엔진 기본 머티리얼도 `Terrain` pass가 없으면(옛 쿠킹) Error 한 번·그리지 않는다.

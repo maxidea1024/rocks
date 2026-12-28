@@ -498,7 +498,11 @@ enum class AssetDiagnosticCode : uint16 {
     // Plume 렌더러 정보 포트 쿠킹(Docs/Design/Plume/09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md
     // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
     // (detail = 포트 근원 번호, related = 시스템 에셋 id).
-    PlumePortRendererOutsideSystem
+    PlumePortRendererOutsideSystem,
+    // 빌드할 때 굽는 변위의 경고다(Docs/Design/Polyte 9.8.4절): trimRelativeError가 0이라 밀지
+    // 않았다(setting 0), 높이 그림의 sRGB가 켜져 있어 머티리얼이 읽는 값과 다르다(1), 삼각형이
+    // 너무 많아 목표에 이르기 전에 멈췄다(2).
+    PolyteDisplacement
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

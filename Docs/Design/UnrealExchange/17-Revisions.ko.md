@@ -88,3 +88,5 @@
 - 개정 88(2026-12-25): grass 종류(24.2절 5번) 리뷰 반영. UE처럼 0과 음수 배율을 받는다. 시험의 기대값을 UE 규칙에 맞게 고쳤다. 문법 검사만 했다.
 - 개정 89(2026-12-25): 지형 grass 출력 노드의 `GrassType` 참조를 `TerrainGrassInput::grassType`으로 옮긴다(8.7절 15번 — 지형 TN11a). `ULandscapeGrassType` 추출과 임포터는 지형 TN11f다. 합치기 전에는 이 브랜치의 개정 66이었다.
 - 개정 90(2026-12-27): grass 종류의 `GrassVarieties` 행이 Rocks 필드 이름 `varieties`를 밝힌다(24.2절). 이름이 없어 variety의 설정이 옮겨지지 않았다.
+- 개정 95(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 199): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.
+- 개정 96(2026-12-28): 정적 메시의 `NaniteSettings.DisplacementMaps`를 `StaticMesh::displacementMaps`로 옮긴다(5.5절 4번, Polyte 9.8절). 정적 메시 임포터 버전 3.

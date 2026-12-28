@@ -3,7 +3,6 @@
 #include "PolyteSceneBench.h"
 
 #include <Renderer/PolyteRowSource.h>
-#include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/SceneInstance.h>
 #include <Shared/GpuSceneLayout.h>
 #include <TestSupport/Test.h>
@@ -61,31 +60,90 @@ TEST(PolyteFallback_ReasonsFollowTheConditions) {
     CHECK(source.FallbackReasonOf(1) == Reason::NoData);
 }
 
-// 라이트맵을 가진 인스턴스는 보통 메시다. 라이트맵 행이 GPU Scene의 다음 행에 있고 Polyte 섹션은
-// 없다.
-TEST(PolyteFallback_LightmapDrawsTheMesh) {
+// 스킨 메시는 설정(render.polyte.skinned)이 켜져 있을 때만 Polyte다(8.1절). 컴포넌트가 끄면 그것이
+// 이유다.
+TEST(PolyteFallback_SkinnedMeshesFollowTheSetting) {
+    constexpr uint32 Bones = 6;
+    constexpr uint32 SkinnedMeshIndex = 2;
+    SystemAllocator allocator;
+    polyte_test::TestMesh sphere(allocator);
+    polyte_test::MakeSphere(sphere, 24, 48, 1);
+    polyte_test::TestSkin skin(allocator);
+    skin.Fill(sphere, 4, Bones);
+    polyte_streaming_test::StreamedMesh encoded(allocator);
+    encoded.Build(sphere, 1, 1, &skin);
+    polyte_streaming_test::PageSource pages(allocator, encoded);
+    const RenderMeshPolyteDesc desc = encoded.Desc(&pages);
+    renderer_test::SkinnedBoxMesh mesh(50.0, Bones);
+    mesh.desc.polyte = &desc;
+
     PolyteSceneBench bench;
     REQUIRE(bench.ready);
-    RenderLightmapAtlasTable atlases(bench.allocator);
-    constexpr RenderLightmapAtlasId Atlas{SlotHandle{0, 1}};
-    RenderLightmapAtlasDesc atlas;
-    atlas.coefficients = RenderTextureRef{SlotHandle{0, 1}};
-    REQUIRE(atlases.Add(Atlas, atlas).IsOk());
-    bench.scene.SetLightmapAtlases(&atlases);
+    const RenderMeshId id = renderer_test::BoxMeshId(SkinnedMeshIndex);
+    REQUIRE(bench.meshes.Add(id, mesh.desc).IsOk());
+    REQUIRE(bench.polyte.TrackMesh(SkinnedMeshIndex, desc).IsOk());
+    bench.meshes.SetPolyteRow(id, bench.polyte.RowOf(SkinnedMeshIndex));
 
-    RenderInstanceAdd add = renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(0.0));
-    add.desc.staticLighting.atlas = Atlas;
+    RenderInstanceAdd adds[2] = {
+        renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(0.0), PlainInstanceFlags, id),
+        renderer_test::InstanceAddOf(1, renderer_test::TranslationOf(200.0),
+                                     PlainInstanceFlags | RenderInstanceNoPolyte, id)};
+    for (RenderInstanceAdd& add : adds) {
+        add.desc.kind = RenderInstanceKind::SkinnedMesh;
+    }
+
     SceneChangeList changes;
-    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    changes.adds = adds;
     REQUIRE(bench.Apply(changes));
-    const PolyteRowSource source(bench.scene, bench.gpu, bench.meshes, bench.polyte);
-    CHECK(source.FallbackReasonOf(0) == Reason::Lightmap);
-    CHECK(!source.Draws(0));
+    const auto reasonOf = [&bench](uint32 row) {
+        return PolyteRowSource(bench.scene, bench.gpu, bench.meshes, bench.polyte)
+            .FallbackReasonOf(row);
+    };
+    CHECK(reasonOf(0) == Reason::None && reasonOf(1) == Reason::Component);
+    // GPU Scene 항목은 메시 행과 skin 레코드 자리(+ 1)를 갖는다.
     const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
-    CHECK(bench.gpu.LightmapRowOf(0) == bench.gpu.GpuRowOf(0) + 1);
+    CHECK(entry[GpuSceneWorldOffsetFloat4].z ==
+          static_cast<float>(bench.polyte.RowOf(SkinnedMeshIndex) + 1));
+    CHECK(entry[GpuSceneBoundsPadFloat4].y == static_cast<float>(bench.scene.SkinSlot(0) + 1));
     CHECK(entry[GpuSceneBoundsExtentFloat4].w == 0.0f);
-    CHECK(entry[GpuSceneWorldOffsetFloat4].z == 0.0f && entry[GpuSceneWorldOffsetFloat4].w == 0.0f);
-    REQUIRE(bench.Remove(0));
+
+    PolyteSettings settings = bench.polyte.Settings();
+    settings.allowSkinned = false;
+    bench.polyte.SetSettings(settings);
+    REQUIRE(bench.Apply());
+    CHECK(reasonOf(0) == Reason::Skinned && reasonOf(1) == Reason::Component);
+
+    // 정적 메시에는 설정이 닿지 않는다.
+    REQUIRE(bench.Add(3, DrawMaterialId));
+    CHECK(reasonOf(3) == Reason::None);
+    const RenderInstanceId removed[] = {InstanceId(0), InstanceId(1), InstanceId(3)};
+    SceneChangeList removes;
+    removes.removes = removed;
+    REQUIRE(bench.Apply(removes));
+    pages.CompleteAll();
+}
+
+// 라이트맵을 가진 인스턴스도 Polyte로 그린다(Renderer 30.8절). 라이트맵 행은 GPU Scene의 다음
+// 행이고 인스턴스 행에는 Polyte 행이 있다. 스플라인 메시도 같다.
+TEST(PolyteFallback_LightmapRowsDrawPolyte) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, PolyteSceneBench::LitId, PlainInstanceFlags, 0, 1,
+                                     PolyteSceneBench::AtlasId(0)));
+    const PolyteRowSource source(bench.scene, bench.gpu, bench.meshes, bench.polyte);
+    REQUIRE(bench.AddSpline(1, PolyteSceneBench::LitId, PlainInstanceFlags,
+                            PolyteSceneBench::AtlasId(1)));
+    for (uint32 row = 0; row < 2; ++row) {
+        CHECK(source.FallbackReasonOf(row) == Reason::None);
+        CHECK(source.Draws(row));
+        REQUIRE(bench.gpu.GpuRowOf(row) != NoGpuSceneRow);
+        CHECK(bench.gpu.LightmapRowOf(row) == bench.gpu.GpuRowOf(row) + 1);
+        shader::ShaderFloat4 entry[GpuSceneInstanceFloat4Count];
+        PackGpuSceneEntry(bench.scene, row, bench.meshes, entry, bench.Sections());
+        CHECK((static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w) &
+               GpuSceneInstanceFlagLightmap) != 0);
+        CHECK(entry[GpuSceneWorldOffsetFloat4].z != 0.0f);
+        CHECK(entry[GpuSceneWorldOffsetFloat4].w != 0.0f);
+    }
 }
 
 // 루트 page가 없거나 렌더러가 Polyte를 끄면 그 이유다.

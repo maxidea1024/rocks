@@ -1,8 +1,10 @@
 #include "BakeUnitFrame.h"
 
+#include <Base/NumericLimits.h>
 #include <IgnisCore/Backend/BakeDepthMapSize.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
+#include <IgnisCore/Volume/BakeVolumeAccumulator.h>
 
 #include "BakeFileArchive.h"
 #include "BakePackedFile.h"
@@ -28,8 +30,11 @@ void WritePreamble(BakeFileWriter& writer, const BakeUnitPreamble& preamble) noe
     writer.U32(header.unit.rect.y);
     writer.U32(header.unit.rect.width);
     writer.U32(header.unit.rect.height);
+    writer.U32(header.unit.firstBrick);
+    writer.U32(header.unit.brickCount);
     writer.U32(header.hemispheres);
     writer.U32(header.targetSamples);
+    writer.Hash(header.volumeTree);
     writer.U64(preamble.overflowRays);
     writer.U64(preamble.bodyBytes);
     writer.U64(preamble.packedBytes);
@@ -43,6 +48,16 @@ Result<BakeUnitBody> FailedRead(ErrorCode error) noexcept {
     return Result<BakeUnitBody>::Failure(error);
 }
 
+// 표본이 두 반구에 있고 벽돌을 하나 이상 가진 볼륨 단위인지다.
+bool IsValidVolumeHeader(const BakeUnitFileHeader& header) noexcept {
+    const BakeWorkUnit& unit = header.unit;
+    return unit.allocation == BakeNoIndex && unit.light == BakeNoIndex &&
+           unit.rect == BakeTexelRect{} && unit.brickCount >= 1 &&
+           unit.brickCount <= BakeBricksPerUnit &&
+           unit.firstBrick <= NumericLimits<uint32>::Max() - unit.brickCount &&
+           header.hemispheres == BakeVolumeHemisphereCount;
+}
+
 bool IsDepthMapSide(uint32 side) noexcept {
     return side >= BakeMinDepthMapSide && side <= BakeMaxDepthMapSide;
 }
@@ -53,7 +68,16 @@ bool IsValidBakeUnitHeader(const BakeUnitFileHeader& header) noexcept {
     using namespace BakeUnitFrame_cpp;
     const BakeTexelRect& rect = header.unit.rect;
     if (static_cast<uint32>(header.backend) > static_cast<uint32>(BakeBackendKind::Gpu) ||
-        rect.width == 0 || rect.height == 0 || header.targetSamples == 0) {
+        header.targetSamples == 0) {
+        return false;
+    }
+
+    if (header.unit.kind == BakeWorkUnitKind::VolumeBricks) {
+        return IsValidVolumeHeader(header);
+    }
+
+    if (rect.width == 0 || rect.height == 0 || header.unit.firstBrick != 0 ||
+        header.unit.brickCount != 0 || header.volumeTree != ContentHash{}) {
         return false;
     }
 
@@ -71,6 +95,8 @@ bool IsValidBakeUnitHeader(const BakeUnitFileHeader& header) noexcept {
                rect.x == 0 && rect.y == 0 && IsDepthMapSide(rect.width) &&
                IsDepthMapSide(rect.height) && rect.TexelCount() <= BakeMaxDepthMapTexels &&
                header.hemispheres == 1 && header.targetSamples == 1;
+    case BakeWorkUnitKind::VolumeBricks:
+        break;
     }
 
     return false;
@@ -102,14 +128,17 @@ Result<BakeUnitPreamble> ReadBakeUnitPreamble(Span<const uint8> file) noexcept {
     header.unit.rect.y = reader.U32();
     header.unit.rect.width = reader.U32();
     header.unit.rect.height = reader.U32();
+    header.unit.firstBrick = reader.U32();
+    header.unit.brickCount = reader.U32();
     header.hemispheres = reader.U32();
     header.targetSamples = reader.U32();
+    header.volumeTree = reader.Hash();
     out.overflowRays = reader.U64();
     out.bodyBytes = reader.U64();
     out.packedBytes = reader.U64();
     // enum으로 바꾸면 잘리므로 먼저 본다.
     if (reader.Failed() || backend > static_cast<uint32>(BakeBackendKind::Gpu) ||
-        kind > static_cast<uint32>(BakeWorkUnitKind::ShadowDepthMap)) {
+        kind > static_cast<uint32>(BakeWorkUnitKind::VolumeBricks)) {
         return Result<BakeUnitPreamble>::Failure(ErrorCode::CorruptData);
     }
 

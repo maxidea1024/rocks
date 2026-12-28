@@ -17,6 +17,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/ReflectionBrightnessGpu.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLight.h>
@@ -520,6 +521,7 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
     render::RenderHandle captureHandle;
     render::RenderHandle convolvedHandle;
     render::RenderHandle irradianceHandle;
+    render::RenderHandle irradianceRowsHandle;
     render::RenderHandle distantHandle;
     render::GraphTexture distantLut;
     if (ok) {
@@ -579,7 +581,16 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                                                  graphics::ResourceAccess::SrvCompute);
             auto irradiance = graph.ExportTexture(captured.Value().irradiance,
                                                   graphics::ResourceAccess::SrvCompute);
-            ok = capture && convolved && irradiance;
+            // 구운 조명 정책이 읽는 조도 행(Renderer 30.6.12절)이다.
+            auto rows = render::AddSkyIrradianceRowsPass(graph, rig.cache, set, rig.sky, bindings,
+                                                         captured.Value().irradiance);
+            SkyCheck(rows && !rows.Value().IsNull(), "the sky irradiance rows pass is added");
+            auto exportedRows =
+                rows && !rows.Value().IsNull()
+                    ? graph.ExportBuffer(rows.Value(), graphics::ResourceAccess::CopySource)
+                    : Result<render::RenderHandle>::Failure(ErrorCode::NotFound);
+            irradianceRowsHandle = exportedRows ? exportedRows.Value() : render::RenderHandle{};
+            ok = capture && convolved && irradiance && exportedRows;
             if (ok && !distantLut.IsNull()) {
                 auto distant =
                     graph.ExportTexture(distantLut, graphics::ResourceAccess::SrvCompute);
@@ -615,6 +626,15 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                  .ReadTexture(irradianceTexture.Value(), 0, 0,
                               Span<uint8>(reinterpret_cast<uint8*>(values), sizeof(values)))
                  .IsOk();
+        float rowValues[render::SkyIrradianceElementCount * 4];
+        auto irradianceRows = rig.handles.Buffer(irradianceRowsHandle);
+        ok = ok && irradianceRows &&
+             rig.device
+                 .ReadBuffer(irradianceRows.Value(), 0,
+                             Span<uint8>(reinterpret_cast<uint8*>(rowValues), sizeof(rowValues)))
+                 .IsOk();
+        SkyCheck(ok && platform::MemoryCompare(rowValues, values, sizeof(values)) == 0,
+                 "the sky irradiance rows hold the bits of the irradiance texture");
         for (uint32 index = 0; ok && index < render::SkyIrradianceElementCount; ++index) {
             out.irradiance[index] = Vec4d(values[index * 4], values[index * 4 + 1],
                                           values[index * 4 + 2], values[index * 4 + 3]);
@@ -639,6 +659,7 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
     rig.Retire(captureHandle);
     rig.Retire(convolvedHandle);
     rig.Retire(irradianceHandle);
+    rig.Retire(irradianceRowsHandle);
     rig.Retire(distantHandle);
     viewBlock.Release(rig.device);
     skyBlock.Release(rig.device);
@@ -1243,10 +1264,11 @@ bool RunCaptureCubemap(SkyRig& rig, render::ShaderSet& set, render::RenderHandle
             rig.device, rig.handles, graph, render::RenderTextureRef{source.slot}, SkySourceMips);
         auto array = graph.CreateTexture(render::ReflectionCaptureArrayDesc(SkyCopyTestSize, 1),
                                          "SkyTestCaptureArray");
-        ok = imported && array &&
-             render::AddReflectionCaptureCubemapPasses(graph, rig.cache, set, rig.sky, bindings,
-                                                       imported.Value(), angleDegrees,
-                                                       SkyCopyTestSize, array.Value(), 0)
+        auto brightness = render::CreateReflectionBrightnessBuffer(graph, 1);
+        ok = imported && array && brightness &&
+             render::AddReflectionCaptureCubemapPasses(
+                 graph, rig.cache, set, rig.sky, bindings, imported.Value(), angleDegrees,
+                 SkyCopyTestSize, array.Value(), brightness.Value(), 0)
                  .IsOk();
         SkyCheck(ok, "(g) the specified reflection capture passes are added");
         if (ok) {
@@ -1291,9 +1313,11 @@ bool ReadArrayMip(SkyRig& rig, render::RenderHandle handle, uint32 size, uint32 
     return true;
 }
 
-// (h) 배열 slot 둘(30.3절 RS7b5c): 지정 cube를 slot 0·1에 쓰고 slot 0을 지운다. mip 0·1을 읽는다.
+// (h) 배열 slot 둘(30.3절 RS7b5c): 지정 cube를 slot 0·1에 쓰고 slot 0을 지운다. mip 0·1과
+// slot마다의 평균 밝기(30.6.8절 RS7e3)를 읽는다.
 bool RunCaptureSlots(SkyRig& rig, render::ShaderSet& set, render::RenderHandle source,
-                     Array<float>& mip0, Array<float>& mip1) noexcept {
+                     Array<float>& mip0, Array<float>& mip1,
+                     float (&average)[SkySlotTestCubes]) noexcept {
     const render::SharedConstantBindings bindings(shaders::Host().SharedConstantSlots());
     (void)rig.arena.Reset();
     render::RenderGraphDesc graphDesc;
@@ -1303,6 +1327,7 @@ bool RunCaptureSlots(SkyRig& rig, render::ShaderSet& set, render::RenderHandle s
     graphDesc.arena = &rig.arena;
     graphDesc.frame = ++rig.frame;
     render::RenderHandle arrayHandle;
+    render::RenderHandle brightnessHandle;
     bool ok = false;
     {
         render::RenderGraph graph(graphDesc);
@@ -1311,23 +1336,30 @@ bool RunCaptureSlots(SkyRig& rig, render::ShaderSet& set, render::RenderHandle s
         auto array = graph.CreateTexture(
             render::ReflectionCaptureArrayDesc(SkySpecifiedSize, SkySlotTestCubes),
             "SkyTestCaptureSlots");
-        ok = imported && array;
+        auto brightness = render::CreateReflectionBrightnessBuffer(graph, SkySlotTestCubes);
+        ok = imported && array && brightness;
         for (uint32 slot = 0; ok && slot < SkySlotTestCubes; ++slot) {
             ok = render::AddReflectionCaptureCubemapPasses(graph, rig.cache, set, rig.sky, bindings,
                                                            imported.Value(), 0.0f, SkySpecifiedSize,
-                                                           array.Value(), slot)
+                                                           array.Value(), brightness.Value(), slot)
                      .IsOk();
         }
 
-        ok = ok && render::AddReflectionCaptureClearPasses(graph, rig.cache, set, rig.sky, bindings,
-                                                           SkySpecifiedSize, array.Value(), 0)
-                       .IsOk();
+        ok = ok &&
+             render::AddReflectionCaptureClearPasses(graph, rig.cache, set, rig.sky, bindings,
+                                                     SkySpecifiedSize, array.Value(), 0)
+                 .IsOk() &&
+             render::AddReflectionBrightnessClearPass(graph, brightness.Value(), 0).IsOk();
         SkyCheck(ok, "(h) the reflection capture slot passes are added");
         if (ok) {
             auto exported =
                 graph.ExportTexture(array.Value(), graphics::ResourceAccess::SrvCompute);
-            ok = exported.IsOk();
+            auto exportedBrightness =
+                graph.ExportBuffer(brightness.Value(), graphics::ResourceAccess::CopySource);
+            ok = exported.IsOk() && exportedBrightness.IsOk();
             arrayHandle = exported ? exported.Value() : render::RenderHandle{};
+            brightnessHandle =
+                exportedBrightness ? exportedBrightness.Value() : render::RenderHandle{};
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
             SkyCheck(executed.IsOk(), "(h) the reflection capture slot graph executes");
@@ -1338,8 +1370,18 @@ bool RunCaptureSlots(SkyRig& rig, render::ShaderSet& set, render::RenderHandle s
     SkyCheck(rig.device.WaitIdle().IsOk(), "the device finishes the reflection capture slots");
     ok = ok && ReadArrayMip(rig, arrayHandle, SkySpecifiedSize, SkySlotTestCubes, 0, mip0) &&
          ReadArrayMip(rig, arrayHandle, SkySpecifiedSize, SkySlotTestCubes, 1, mip1);
+    if (ok) {
+        auto buffer = rig.handles.Buffer(brightnessHandle);
+        ok = buffer && rig.device
+                           .ReadBuffer(buffer.Value(), 0,
+                                       Span<uint8>(reinterpret_cast<uint8*>(average),
+                                                   SkySlotTestCubes * sizeof(float)))
+                           .IsOk();
+    }
+
     SkyCheck(ok, "(h) the reflection capture slots read back");
     rig.Retire(arrayHandle);
+    rig.Retire(brightnessHandle);
     return ok;
 }
 
@@ -1374,6 +1416,29 @@ void CheckCaptureSlots(const Array<float>& texels, uint32 size, const char* what
     }
 
     SkyCheck(cleared && written && brightest > 0.0f, what);
+}
+
+// (h) 평균 밝기 대조(30.6.8절 RS7e3): 지운 slot 0은 내용이 없는 slot이고, slot 1은 여섯 면
+// 색(복사가 음수를 0으로 막는다)의 평균 × 채널 합 × 0.3333이다.
+void CheckCaptureBrightness(const float (&average)[SkySlotTestCubes]) noexcept {
+    constexpr double ChannelAverage = 0.3333;
+    constexpr double FaceCount = 6.0;
+    // 원본을 줄이며 면 경계에서 이웃 면의 색이 섞인다.
+    constexpr double Tolerance = 0.03;
+    double expected = 0.0;
+    for (const auto& color : SkySourceFaceColors) {
+        for (const float value : color) {
+            expected += static_cast<double>(value > 0.0f ? value : 0.0f);
+        }
+    }
+
+    expected *= ChannelAverage / FaceCount;
+    printf("    (h) average brightness: cleared %.4f, written %.4f, reference %.4f\n",
+           static_cast<double>(average[0]), static_cast<double>(average[1]), expected);
+    SkyCheck(average[0] == render::ReflectionCaptureEmptyBrightness,
+             "(h) a cleared slot has no average brightness");
+    SkyCheck(math::Abs(static_cast<double>(average[1]) / expected - 1.0) <= Tolerance,
+             "(h) a captured slot stores the average brightness of its six faces");
 }
 
 // 지정 cube 복사 대조(f): face가 분명한 capture texel은 돌린 방향의 원본 face 색(아래 반구 lerp,
@@ -2098,7 +2163,9 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                 // RS-T21 해결).
                 Array<float> slotMip0(allocator);
                 Array<float> slotMip1(allocator);
-                if (RunCaptureSlots(rig, *set, source, slotMip0, slotMip1)) {
+                float average[SkySlotTestCubes] = {};
+                if (RunCaptureSlots(rig, *set, source, slotMip0, slotMip1, average)) {
+                    CheckCaptureBrightness(average);
                     CheckCaptureSlots(slotMip0, SkySpecifiedSize,
                                       "(h) slot 0 is cleared and slot 1 holds the cube at mip 0");
                     CheckCaptureSlots(slotMip1, SkySpecifiedSize / 2,

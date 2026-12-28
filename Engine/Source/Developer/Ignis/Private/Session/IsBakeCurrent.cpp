@@ -2,14 +2,12 @@
 
 #include "../Fingerprint/BakeFingerprints.h"
 #include "../IgnisAllocator.h"
+#include "../Lightmap/FindPublishLevel.h"
 #include "../OpenPackages.h"
 #include "../Publish/PublishTarget.h"
+#include "../Publish/VisitLightingData.h"
 
-#include <AssetDatabase/EditorPackageSet.h>
 #include <Ignis/BakeExtractResult.h>
-#include <Object/ObjectRegistry.h>
-#include <StaticLighting/LevelLightingData.generated.h>
-#include <StaticLighting/LevelLightingData.h>
 
 namespace rocks::bake_session {
 
@@ -42,7 +40,30 @@ bool HasSameOwners(const LevelLightingData& data, const BakeExtractResult& extra
     return true;
 }
 
-bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extracted,
+// 게시할 항목이 모두 있는지다. 라이트맵 없는 가림 물체의 항목(9.6절)을 쓰기 전에 구운 자료에는
+// 그 항목이 없고, 지문으로는 알 수 없다. 두 표 모두 (key, lod) 순이다.
+bool HasEveryInstance(const LevelLightingData& data, const BakeExtractResult& extracted,
+                      uint32 level) noexcept {
+    const Array<BakeInstance>& instances = extracted.scene.instances;
+    usize at = 0;
+    for (usize number = 0; number < instances.Size(); ++number) {
+        if (extracted.instanceFingerprints[number] == 0 ||
+            bake_publish::FindPublishLevel(extracted, extracted.instanceLevels[number]) != level) {
+            continue;
+        }
+
+        if (at == data.instances.Size() || !(data.instances[at].key == instances[number].key) ||
+            data.instances[at].lod != instances[number].lod) {
+            return false;
+        }
+
+        ++at;
+    }
+
+    return at == data.instances.Size();
+}
+
+bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extracted, uint32 level,
                    StringView workerVersion, bool isStreaming) noexcept {
     if (!data.Validate()) {
         return false;
@@ -57,6 +78,7 @@ bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extra
            data.bakeFingerprint == extracted.bakeFingerprint &&
            data.backendVersion.View() == workerVersion &&
            data.bakedSettings == LightBakeWorldSettingsFrom(extracted.scene.settings) &&
+           HasEveryInstance(data, extracted, level) &&
            (!isStreaming || HasSameOwners(data, extracted));
 }
 
@@ -65,30 +87,12 @@ bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extra
 template <class Fn>
 Result<bool> TestData(EditorPackageSet& packages, AssetId id, bool whenIncomplete,
                       Fn&& fn) noexcept {
-    auto package = packages.Open(id);
-    if (!package) {
-        return package.Error() == ErrorCode::OutOfMemory
-                   ? Result<bool>::Failure(ErrorCode::OutOfMemory)
-                   : Result<bool>::Success(false);
-    }
-
-    if (!packages.Find(id)->unresolved.IsEmpty()) {
-        return Result<bool>::Success(whenIncomplete);
-    }
-
-    auto object = packages.Registry().FindChild(packages.Access(), package.Value(), "");
-    if (!object) {
-        return Result<bool>::Success(false);
-    }
-
-    auto borrowed =
-        packages.Registry().Resolve<LevelLightingData>(packages.Access(), object.Value());
-    if (!borrowed) {
-        return Result<bool>::Success(false);
-    }
-
-    auto data = borrowed.Value().Get();
-    return Result<bool>::Success(data && fn(*data.Value()));
+    bool answer = false;
+    auto visited = bake_publish::VisitLightingData(
+        packages, id, [&](const LevelLightingData& data, const EditorPackageInfo& info) noexcept {
+            answer = info.unresolved.IsEmpty() ? fn(data) : whenIncomplete;
+        });
+    return visited ? Result<bool>::Success(answer) : Result<bool>::Failure(visited.Error());
 }
 
 Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,
@@ -106,7 +110,7 @@ Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult&
     }
 
     return TestData(packages, target.data, false, [&](const LevelLightingData& data) noexcept {
-        return IsDataCurrent(data, extracted, workerVersion, isStreaming);
+        return IsDataCurrent(data, extracted, level, workerVersion, isStreaming);
     });
 }
 

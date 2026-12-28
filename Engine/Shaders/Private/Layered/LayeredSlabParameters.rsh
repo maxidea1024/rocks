@@ -9,18 +9,10 @@
 
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
-#include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 
 // normal은 closure의 단위 법선, tangent는 접선(이방성이 없으면 쓰지 않는다)이다. 보기 모드 재정의를 적용한다.
 ShadingParameters LayeredSlabShadingParameters(LayeredSlab slab, float3 normal, float3 tangent) {
-    SurfaceAttributes surface = LayeredClosureModel(slab);
-    LayeredMetallicFromSlab(slab.diffuseAlbedo, slab.f0, surface);
-#if CLEAR_COAT_BOTTOM_NORMAL
-    surface.clearCoatBottomNormal = DecodeClearCoatBottomNormal(slab.clearCoatBottomNormal, normal);
-#endif
-    ShadingParameters shading = MakeShadingParameters(surface);
-    shading.diffuseColor = slab.diffuseAlbedo;
-    shading.f0 = slab.f0;
+    ShadingParameters shading = LayeredClosureShading(slab, normal);
     ApplyViewModeShadingOverride(shading);
     shading.slab = slab;
     shading.slab.f0 = shading.f0;

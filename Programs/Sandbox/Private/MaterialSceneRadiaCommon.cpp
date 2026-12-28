@@ -204,6 +204,16 @@ Mat4d RadiaSceneTransform(uint32 object) noexcept {
            Mat4d::Translation(ObjectCenters[object]);
 }
 
+Vec3d RadiaSceneHalfSize(uint32 object) noexcept {
+    return ObjectHalves[object];
+}
+
+Vec3d RadiaLightTangent(const Vec3d& direction) noexcept {
+    // 방향과 가장 어긋난 축과의 외적이다.
+    const Vec3d axis = math::Abs(direction.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+    return Cross(axis, direction).NormalizedOr(Vec3d(0.0, 1.0, 0.0));
+}
+
 render::RenderLightDesc RadiaSceneSun() noexcept {
     render::RenderLightDesc light;
     light.kind = render::RenderLightKind::Directional;
