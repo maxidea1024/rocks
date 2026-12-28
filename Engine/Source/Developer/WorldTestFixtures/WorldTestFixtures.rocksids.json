@@ -2096,6 +2096,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::level",
+      "id": "7f87f3fd8e504e49afa5e3a90eaf2c5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::note",
+      "id": "3adb4135ecbc40b4916b74c5afa1698f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicaDefaultsPart::boost",
+      "id": "85a3ba1d62f24fe3b1f9aa47eb50df13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReplicatedActor::score",
       "id": "2126d191014440058f6ecd4712bf4afb",
       "aliases": [],
@@ -2954,6 +2975,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::PlacedCrate::box",
       "id": "7e77a0aea6dc49f3b491130b5065b4e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::part",
+      "id": "8c8a9421be3b4e1393af2310d418fb34",
       "aliases": [],
       "retired": false
     },
@@ -3906,6 +3934,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReferenceProbeComponent",
       "id": "8fa1ba7ed1a145c4b2bf67fb2b97cb6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor",
+      "id": "86d785a3a67e4ddba17c782185d82296",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicaDefaultsPart",
+      "id": "e667019f380e46c8b5afcc8d7ee502c6",
       "aliases": [],
       "retired": false
     },

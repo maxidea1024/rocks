@@ -52,7 +52,7 @@ struct BakeSurfacePlan {
 // 재질 공간 채널의 한 변이다: baseSize × scale을 2의 거듭제곱으로 올리고 [16, 2048]로 자른다.
 //
 // 예: BakeMaterialChannelSize(128, 1.0f) == 128, BakeMaterialChannelSize(128, 3.0f) == 512.
-uint32 BakeMaterialChannelSize(uint32 baseSize, float scale) noexcept;
+ROCKS_IGNIS_API uint32 BakeMaterialChannelSize(uint32 baseSize, float scale) noexcept;
 
 // 조합의 계획을 만든다. traits는 그 번역의 유효 traits, settings는
 // ResolveMaterialLightBakeSettings의 결과다. 오류: 결과 값의 번호나 형이 채널 규칙과 다르면
@@ -61,13 +61,13 @@ uint32 BakeMaterialChannelSize(uint32 baseSize, float scale) noexcept;
 // 예:
 //   auto plan = MakeBakeSurfacePlan(module, record.traits, record.settings, record.space);
 //   for (uint32 pass = 0; pass < plan.Value().passCount; ++pass) { ... }
-Result<BakeSurfacePlan> MakeBakeSurfacePlan(const material::IrModule& module,
-                                            const material::MaterialTraitsDesc& traits,
-                                            const MaterialLightBakeSettings& settings,
-                                            BakeMaterialSpace space) noexcept;
+ROCKS_IGNIS_API Result<BakeSurfacePlan>
+MakeBakeSurfacePlan(const material::IrModule& module, const material::MaterialTraitsDesc& traits,
+                    const MaterialLightBakeSettings& settings, BakeMaterialSpace space) noexcept;
 
 // Volume 도메인 머티리얼의 계획이다: 빛이 그대로 지나가는 표면이다(렌더러는 볼륨 안개에만 그린다).
 // 번역도 평가도 필요 없다.
-BakeSurfacePlan MakeBakeVolumeSurfacePlan(const material::MaterialTraitsDesc& traits) noexcept;
+ROCKS_IGNIS_API BakeSurfacePlan
+MakeBakeVolumeSurfacePlan(const material::MaterialTraitsDesc& traits) noexcept;
 
 } // namespace rocks::bake_surface

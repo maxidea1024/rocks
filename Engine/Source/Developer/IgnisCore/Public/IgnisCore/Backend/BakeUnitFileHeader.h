@@ -25,6 +25,11 @@ struct BakeUnitFileHeader {
             return BakeUnitFileField::BackendVersion;
         }
 
+        // 나무가 다르면 단위의 벽돌 수도 다를 수 있으므로 단위보다 먼저 본다.
+        if (volumeTree != expected.volumeTree && unit.kind == expected.unit.kind) {
+            return BakeUnitFileField::VolumeTree;
+        }
+
         if (unit != expected.unit || hemispheres != expected.hemispheres) {
             return BakeUnitFileField::Unit;
         }
@@ -39,6 +44,8 @@ struct BakeUnitFileHeader {
     BakeWorkUnit unit;
     uint32 hemispheres = 1;
     uint32 targetSamples = 0;
+    // 볼륨 단위의 나무(HashBakeVolumeTree)다. 다른 단위는 0이다.
+    ContentHash volumeTree;
 };
 
 } // namespace rocks::ignis

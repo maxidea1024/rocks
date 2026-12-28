@@ -6,6 +6,7 @@
 namespace rocks {
 
 class DynamicMesh;
+struct MeshCornerTangents;
 
 // 접선 층(MeshAttributes::Tangents)을 UV와 법선에서 다시 만든다(UE
 // TMeshTangents::ComputeDefaultOverlayTangents — Docs/Design/DynamicMesh 5.6절). 노멀 맵을 쓰는
@@ -16,9 +17,8 @@ class DynamicMesh;
 // 것이다.
 //
 // - UV가 한 점이나 선으로 눌린 삼각형과 넓이가 없는 삼각형은 이웃의 원소를 함께 쓰고, 그럴 이웃이
-// 없으면 법선에
-//   수직인 아무 방향이다.
-// - 법선이 없는 삼각형은 면의 법선을 쓰고 이웃과 나눠 쓰지 않는다.
+//   없으면 법선에 수직인 아무 방향이다.
+// - 법선이 없거나 길이가 0인 코너는 면의 법선을 쓰고 이웃 삼각형과 나눠 쓰지 않는다.
 // - UV가 없는 삼각형에는 접선도 없다.
 //
 // 접선 층이 없으면 켠다. 법선이나 UV를 고친 뒤에는 다시 부른다. 오류: uvLayer나 법선 층이 없으면
@@ -28,5 +28,11 @@ class DynamicMesh;
 //   if (auto computed = ComputeNormalsByAngle(mesh, 40.0); !computed) { return computed; }
 //   if (auto computed = ComputeTangents(mesh); !computed) { return computed; }
 ROCKS_DYNAMICMESH_API Result<void> ComputeTangents(DynamicMesh& mesh, uint32 uvLayer = 0) noexcept;
+
+// 같은 접선을 메시에 넣지 않고 tangents에 준다. 메시를 고치지 않고 그릴 때 쓴다. 법선 층이 없으면
+// 모든 삼각형이 면의 법선을 쓴다. tangents의 앞 내용은 지운다. 오류: uvLayer가 없으면
+// InvalidArgument, 그 밖은 allocator 오류다(tangents는 비었다).
+ROCKS_DYNAMICMESH_API Result<void> ComputeCornerTangents(const DynamicMesh& mesh, uint32 uvLayer,
+                                                         MeshCornerTangents& tangents) noexcept;
 
 } // namespace rocks

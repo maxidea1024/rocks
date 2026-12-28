@@ -1,5 +1,6 @@
 // 표면 아래로 들어간 경로가 다음 추적까지 들고 있는 매질이다(Docs/Design/RayScene 12.5.1절, 배치는 Shared/RaySceneLayout.h).
-// 들어간 자리와 바깥을 보는 법선은 RayPath의 start와 direction에 있다. 걷는 경로는 alive와 background가 함께 참이다.
+// 들어간 자리(면 위의 점)와 바깥을 보는 셰이딩 법선은 RayPath의 start와 direction에 있다. 면 법선과 거리는 들어간 히트의 기록에
+// 그대로 남아 있다. 걷는 경로는 alive와 background가 함께 참이다.
 //
 // 사용 예:
 //   if (IsWalkingRayPath(path)) { const PathWalkState state = LoadPathWalkState(rayPathsOutput, address); ... }
@@ -10,8 +11,8 @@
 #include "/Engine/Private/RayTracing/RaySurface.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
 
-// 걷는 광선이 면을 지난 뒤 자리를 띄우는 거리의 하한(cm)과, 좌표의 크기에 곱하는 값(float의 16 ulp)이다. 짧은 평균 자유
-// 경로보다 훨씬 작아야 한다.
+// 면에서 떠나는 광선의 시작을 띄우는 거리의 하한(cm)과, 좌표의 크기에 곱하는 값(float의 16 ulp)이다. 광선이 그 면을 다시 맞지
+// 않게 할 뿐이고, 걸은 자리에는 넣지 않는다. 넣으면 평균 자유 경로가 짧은 매질이 그만큼 어두워진다(12.5.2절).
 static const float PathWalkBias = 0.00390625;
 static const float PathWalkRelativeBias = 1.9073486328125e-6;
 

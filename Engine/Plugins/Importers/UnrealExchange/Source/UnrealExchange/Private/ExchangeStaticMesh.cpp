@@ -327,6 +327,39 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
                                     CollisionShapeDetail, defaults.customResponses);
     }
 
+    // 빌드할 때 메시를 미는 높이 그림이다(5.5절 4번 — UE는 Nanite 설정 안에 둔다). references에
+    // 없는 텍스처는 비우고 자리는 남긴다. 번호가 슬롯이기 때문이다.
+    Result<void> ReadDisplacementMaps() noexcept {
+        using namespace exchange_static_mesh;
+        constexpr uint64 Detail = static_cast<uint64>(SettingRow::NaniteSettings);
+        const JsonValue items =
+            Member(Member(input.asset->settings, "NaniteSettings"), "DisplacementMaps");
+        if (!OptArray(items)) {
+            return Corrupt(Detail);
+        }
+
+        for (usize index = 0; index < items.Size(); ++index) {
+            const JsonValue item = items.At(index);
+            StaticMeshImportDisplacementMap map;
+            if (!item.IsObject() || !OptFloat(Member(item, "Magnitude"), map.magnitude) ||
+                !OptFloat(Member(item, "Center"), map.center)) {
+                return Corrupt(Detail);
+            }
+
+            bool present = false;
+            if (auto read = DumpReference(Member(item, "Texture"), map.texture, present, Detail);
+                !read) {
+                return read;
+            }
+
+            if (auto pushed = mesh.displacementMaps_.TryPushBack(map); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 에셋 설정이다(5.5절 5번).
     Result<void> ReadAssetSettings() noexcept {
         using namespace exchange_static_mesh;
@@ -359,6 +392,9 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
              SettingRow::DistanceFieldSelfShadowBias},
             {OptBool(Member(root, "GenerateMeshDistanceField"), spec.generateMeshDistanceField),
              SettingRow::GenerateMeshDistanceField},
+            {OptBool(Member(root, "SupportPhysicalMaterialMasks"),
+                     spec.supportPhysicalMaterialMasks),
+             SettingRow::SupportPhysicalMaterialMasks},
         };
 
         for (const Check& check : checks) {
@@ -373,6 +409,10 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         if (auto read = ImportValue(Member(root, "NaniteSettings"), spec.virtualGeometry,
                                     static_cast<uint64>(SettingRow::NaniteSettings));
             !read) {
+            return read;
+        }
+
+        if (auto read = ReadDisplacementMaps(); !read) {
             return read;
         }
 
@@ -393,6 +433,7 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         spec.sectionInfo = mesh.sections_.View();
         spec.sockets = mesh.sockets_.View();
         spec.convexes = mesh.convexes_.View();
+        spec.displacementMaps = mesh.displacementMaps_.View();
         spec.defaultCollision = &mesh.defaultCollision_;
         spec.replaceSettingsOnReimport = true;
         // UE가 이미 적용한 라이트맵 설정을 그대로 받는다(Docs/Design/Ignis 14.7.3절).
@@ -403,8 +444,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
 ExchangeStaticMesh::ExchangeStaticMesh(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), meshes_(allocator), lodMeshes_(allocator),
       lods_(allocator), slots_(allocator), sections_(allocator), sockets_(allocator),
-      collision_(allocator), convexes_(allocator), defaultCollision_(allocator),
-      warnings_(allocator) {
+      displacementMaps_(allocator), collision_(allocator), convexes_(allocator),
+      defaultCollision_(allocator), warnings_(allocator) {
 }
 
 const MeshSource* ExchangeStaticMesh::LodSource(usize lod) const noexcept {

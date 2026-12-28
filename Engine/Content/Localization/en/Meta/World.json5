@@ -792,6 +792,10 @@
       "source": "Density of the radial fog at the center of the unit sphere.",
       "context": "rocks::LocalFogVolumeComponent::radialFogExtinction_ Help"
     },
+    "186d0d52-f664-0c79-5e3b-7a6975d641c6": {
+      "source": "Prevent the navigation mesh from being generated under the surface of the primitive.",
+      "context": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_ Help"
+    },
     "18793653-a8b9-ef10-db69-018445abc917": {
       "source": "Largest number of substeps per tick.",
       "context": "rocks::PathMoverComponent::maxSimulationIterations_ Help"
@@ -2228,6 +2232,10 @@
       "source": "Sensor Height",
       "context": "rocks::CameraFilmbackSettings::sensorHeight DisplayName"
     },
+    "41a31585-d822-abe2-101e-92a3432c1837": {
+      "source": "Give each object without baked shadows its own shadow when the light is stationary, so it keeps a shadow outside the cascades.",
+      "context": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_ Help"
+    },
     "41bbed4b-3f82-e43c-8489-055462fb4481": {
       "source": "My Item",
       "context": "rocks::HitResult::myItem DisplayName"
@@ -2411,10 +2419,6 @@
     "478834a1-2b75-76d0-cd94-a2e16292ddae": {
       "source": "Bloom Tint",
       "context": "rocks::LightComponent::bloomTint_ DisplayName"
-    },
-    "47f451e2-95bd-e02b-eee4-1b28987bfe2c": {
-      "source": "Overrides",
-      "context": "Category Overrides"
     },
     "47fba70f-1f3b-2e5a-8f36-be9bc677f472": {
       "source": "Can Character Step Up On",
@@ -3232,6 +3236,10 @@
       "source": "Streaming Grid",
       "context": "rocks::StreamingGrid DisplayName"
     },
+    "614c0eaa-64c9-b91b-583e-721c43825c03": {
+      "source": "Fill Collision Underneath for Navigation",
+      "context": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_ DisplayName"
+    },
     "6193a941-c38c-cea8-f599-a277e794c294": {
       "source": "Pointer Hit Source",
       "context": "rocks::PointerHitSource DisplayName"
@@ -3708,6 +3716,10 @@
       "source": "Streaming Source",
       "context": "rocks::StreamingSource DisplayName"
     },
+    "6f6f0742-75a0-576a-8814-a051faf51b07": {
+      "source": "Static Fraction",
+      "context": "rocks::PostProcessSettings::ambientOcclusionStaticFraction DisplayName"
+    },
     "6f6f0fef-8218-8e5e-402c-9b426ac28a44": {
       "source": "Duration",
       "context": "rocks::PathMoverComponent::duration_ DisplayName"
@@ -3847,6 +3859,10 @@
     "745b8d03-549f-4a13-a2b2-03be91bd4528": {
       "source": "Additional Grids",
       "context": "rocks::WorldStreamingSettings::additionalGrids DisplayName"
+    },
+    "747f7266-6053-8703-cd2b-7c4671228f8a": {
+      "source": "Selectable",
+      "context": "rocks::PrimitiveComponent::selectable_ DisplayName"
     },
     "74b7a386-768c-86fd-fc11-3cd492013e3a": {
       "source": "Indirect Specular",
@@ -4115,6 +4131,10 @@
     "7d5de603-67af-1017-90ad-e36d66d29147": {
       "source": "Override Bloom Intensity",
       "context": "rocks::PostProcessSettings::overrideBloomIntensity DisplayName"
+    },
+    "7d623af2-0e18-4d88-7e6a-3061d363eb24": {
+      "source": "Inset Shadows For Movable Objects",
+      "context": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_ DisplayName"
     },
     "7d836460-5951-426c-66dc-7d199d7f23d0": {
       "source": "Actor",
@@ -6040,6 +6060,10 @@
       "source": "Scales the cloud shadow map resolution. The base resolution is 512.",
       "context": "rocks::DirectionalLightComponent::cloudShadowMapResolutionScale_ Help"
     },
+    "b5d89c11-bf37-410a-64bd-0cb6358e8fd5": {
+      "source": "Visible in Ray Tracing",
+      "context": "rocks::PrimitiveComponent::visibleInRayTracing_ DisplayName"
+    },
     "b5f25e9d-8c77-a177-0d2f-27b817ce8837": {
       "source": "Perspective",
       "context": "rocks::CameraProjection::Perspective DisplayName"
@@ -6267,6 +6291,10 @@
     "bd23af1e-e062-9719-8173-fd8f87fc80e6": {
       "source": "Sends the location and rotation of the component while it replicates.",
       "context": "rocks::SceneComponent::replicateTransform_ Help"
+    },
+    "bd288014-4b1f-862e-c193-e47b9fcf2ff1": {
+      "source": "Visible in ray tracing effects. Turning it off removes the primitive from ray traced reflections, shadows and indirect lighting and from path tracing.",
+      "context": "rocks::PrimitiveComponent::visibleInRayTracing_ Help"
     },
     "bd60ed68-7f84-e621-1ef1-0e2bc6c395e9": {
       "source": "Order within the same phase. Lower values run first.",
@@ -6603,6 +6631,10 @@
     "c7685977-06a7-b599-0037-828ad95c4cf4": {
       "source": "Occlusion",
       "context": "rocks::PostProcessSettings::depthOfFieldOcclusion DisplayName"
+    },
+    "c791034b-375f-12f4-1235-00298eb1b3f9": {
+      "source": "Override Ambient Occlusion Static Fraction",
+      "context": "rocks::PostProcessSettings::overrideAmbientOcclusionStaticFraction DisplayName"
     },
     "c7ef753b-9f7d-f3f0-bb18-22772e1e8f39": {
       "source": "Sky Atmosphere",
@@ -7019,10 +7051,6 @@
     "d22a1a9a-de39-7360-5cbb-e834d4725365": {
       "source": "Whether the component is enabled. A disabled component does not tick.",
       "context": "rocks::Component::enabled_ Help"
-    },
-    "d23de79d-605a-fdfd-492e-8847bdf1a061": {
-      "source": "Channels",
-      "context": "Category Channels"
     },
     "d267ba4d-1d58-fa2b-9f3b-58ae8bdc76d5": {
       "source": "Gamma",

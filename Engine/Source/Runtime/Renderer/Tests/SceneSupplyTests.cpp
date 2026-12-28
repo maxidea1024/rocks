@@ -347,6 +347,11 @@ TEST(SceneSupply_GBufferSampleOfTexels) {
     CHECK(math::Abs(sample.c.x - 1.0) <= 1.0e-4 && Near(sample.c.y, 0.0) &&
           Near(sample.c.w, 128.0 / 255.0));
     CHECK(Near(sample.d.z, 1.0) && Near(sample.d.x, 0.0));
+    // 구운 조명이 있는 view는 c의 알파가 간접 조도라서 MaterialAO가 1이다(Renderer 30.6.8절 RS7e3).
+    constexpr uint32 MaterialAoId = 12;
+    CHECK(Near(render::SceneGBufferLookupValue(MaterialAoId, sample).x, 128.0 / 255.0));
+    CHECK(render::SceneGBufferLookupValue(MaterialAoId, render::SceneGBufferSampleOf(texels, true))
+              .x == 1.0);
 }
 
 // DBuffer clear 값(decal이 없는 texel·1×1 기본 셋)은 세 색인 모두 (0, 0, 0, 1)이다(28.7.2절 — B

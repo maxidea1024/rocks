@@ -9,6 +9,7 @@
 #include <MeshTools/MeshLodEditing.h>
 #include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Platform/Memory.h>
 
 using namespace rocks;
@@ -87,7 +88,7 @@ TEST(StaticMeshCookReduction_ChainsLods) {
     // 굽기 LOD는 정점 순서를 빼면 같은 결과다.
     Array<StaticMeshBuildResult> bakes(scene.allocator);
     REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
-        return BuildStaticMeshBakeLods(value, scene.sourceBulk, scene.names, bakes).IsOk();
+        return BuildStaticMeshBakeLods(value, scene.sourceBulk, scene.names, {}, bakes).IsOk();
     }));
     REQUIRE(bakes.Size() == 3);
     for (usize lod = 0; lod < 3; ++lod) {

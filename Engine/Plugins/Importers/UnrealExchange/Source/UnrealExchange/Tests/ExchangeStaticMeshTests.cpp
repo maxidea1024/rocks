@@ -581,12 +581,16 @@ TEST(UnrealExchange_StaticMeshSettings) {
         OrderedMap<String, AssetId> references(allocator);
         const AssetId fieldId{Guid{0x31, 0x32}};
         const AssetId complexId{Guid{0x41, 0x42}};
+        const AssetId heightId{Guid{0x51, 0x52}};
         String field(allocator);
         String complex(allocator);
+        String height(allocator);
         REQUIRE(field.TryAssign("/Game/M/SM_Field.SM_Field"));
         REQUIRE(complex.TryAssign("/Game/M/SM_Complex.SM_Complex"));
         REQUIRE(references.Insert(Move(field), fieldId));
         REQUIRE(references.Insert(Move(complex), complexId));
+        REQUIRE(height.TryAssign("/Game/T/T_Height.T_Height"));
+        REQUIRE(references.Insert(Move(height), heightId));
 
         const JsonEdit edits[] = {
             {"settings.SourceModels.0.BuildSettings.BuildScale3D", R"({"X": 2, "Y": 3, "Z": 4})"},
@@ -619,6 +623,10 @@ TEST(UnrealExchange_StaticMeshSettings) {
             {"settings.NaniteSettings.NormalPrecision", "5"},
             {"settings.NaniteSettings.TargetMinimumResidencyInKB", "64"},
             {"settings.NaniteSettings.DisplacementUVChannel", "2"},
+            {"settings.NaniteSettings.DisplacementMaps",
+             R"([{"Texture": null, "Magnitude": 0, "Center": 0},)"
+             R"( {"Texture": {"objectPath": "/Game/T/T_Height.T_Height"},)"
+             R"( "Magnitude": 4, "Center": 0.5}])"},
             {"settings.NaniteSettings.NaniteAssemblyData", R"({"Parts": [1], "Nodes": []})"},
             {"settings.ComplexCollisionMesh", R"({"objectPath": "/Game/M/SM_Complex.SM_Complex"})"},
         };
@@ -647,6 +655,11 @@ TEST(UnrealExchange_StaticMeshSettings) {
               nanite.displacementUvChannel == 2);
         CHECK(spec.distanceFieldReplacementMesh == fieldId &&
               spec.complexCollisionMesh == complexId);
+        REQUIRE(spec.displacementMaps.Size() == 2);
+        CHECK(spec.displacementMaps[0].texture.IsNull() &&
+              spec.displacementMaps[1].texture == heightId &&
+              Near(spec.displacementMaps[1].magnitude, 4.0) &&
+              Near(spec.displacementMaps[1].center, 0.5));
         // 경고: PerPlatform 화면 크기(SourceModels 행)·최소 LOD, 모르는 키, NeverStream, Nanite
         // 조립 데이터.
         CHECK(attempt.mesh.Warnings().Size() == 5);
@@ -668,6 +681,8 @@ TEST(UnrealExchange_StaticMeshSettings) {
         REQUIRE(unresolved.error == ErrorCode::None);
         CHECK(unresolved.mesh.Spec().complexCollisionMesh == AssetId{} &&
               unresolved.mesh.Spec().distanceFieldReplacementMesh == AssetId{});
+        REQUIRE(unresolved.mesh.Spec().displacementMaps.Size() == 2);
+        CHECK(unresolved.mesh.Spec().displacementMaps[1].texture.IsNull());
 
         // LOD 0이 아닌 거리장 대체 메시는 에셋 칸이 없어 경고다(LOD 두 개 — 0번을 복제).
         StringBuilder<> model(allocator);
@@ -702,6 +717,14 @@ TEST(UnrealExchange_StaticMeshSettings) {
         const JsonEdit naniteBad[] = {{"settings.NaniteSettings.NumRays", R"("many")"}};
         CHECK(Rejects(env, allocator, cube, blobs, naniteBad, AssetDiagnosticCode::InvalidSource,
                       ErrorCode::CorruptData, RowOf("NaniteSettings")));
+        for (const StringView bad :
+             {StringView("1"), StringView("[1]"), StringView(R"([{"Magnitude": "x"}])"),
+              StringView(R"([{"Texture": "/Game/T/T_Height.T_Height"}])")}) {
+            const JsonEdit mapsBad[] = {{"settings.NaniteSettings.DisplacementMaps", bad}};
+            CHECK(Rejects(env, allocator, cube, blobs, mapsBad, AssetDiagnosticCode::CorruptBundle,
+                          ErrorCode::CorruptData, RowOf("NaniteSettings")));
+        }
+
         const struct {
             JsonEdit edit;
             StringView key;
@@ -789,12 +812,14 @@ TEST(UnrealExchange_StaticMeshSlotsSectionsSockets) {
                                   {"settings.SectionInfoMap", Sections},
                                   {"settings.Sockets", Sockets},
                                   {"settings.bGenerateMeshDistanceField", "true"},
+                                  {"settings.bSupportPhysicalMaterialMasks", "true"},
                                   {"settings.DistanceFieldSelfShadowBias", "12.5"}};
         Attempt attempt(allocator);
         Run(env, allocator, cube, blobs, edits, attempt, ExchangeMeshNormals::Unreal, &references);
         REQUIRE(attempt.error == ErrorCode::None);
         const StaticMeshImportSpec& spec = attempt.mesh.Spec();
-        CHECK(spec.generateMeshDistanceField && spec.distanceFieldSelfShadowBias == 12.5f);
+        CHECK(spec.generateMeshDistanceField && spec.distanceFieldSelfShadowBias == 12.5f &&
+              spec.supportPhysicalMaterialMasks);
         REQUIRE(spec.slots.Size() == 2);
         CHECK(spec.slots[0].slotName == "A" && spec.slots[0].importedSlotName.IsEmpty() &&
               spec.slots[0].material == materialId && spec.slots[0].overlayMaterial == AssetId{});
@@ -1118,6 +1143,8 @@ TEST(UnrealExchange_StaticMeshSettingRows) {
               "ComplexCollisionMesh" &&
           rows[static_cast<usize>(ExchangeStaticMeshSettingRow::AutoComputeLodScreenSize)].ueKey ==
               "bAutoComputeLODScreenSize" &&
+          rows[static_cast<usize>(ExchangeStaticMeshSettingRow::SupportPhysicalMaterialMasks)]
+                  .ueKey == "bSupportPhysicalMaterialMasks" &&
           rows[ExchangeStaticMeshSettingRowCount - 1].kind == ExchangeSettingKind::Unsupported);
 }
 

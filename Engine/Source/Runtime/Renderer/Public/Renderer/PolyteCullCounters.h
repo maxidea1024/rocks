@@ -9,17 +9,21 @@
 // 넘치면 자란다.
 namespace rocks::render {
 
-// 목록의 항목 수다. material은 머티리얼 래스터의 목록(5.7.2절)이다.
+// 목록의 항목 수다. material은 머티리얼 래스터의 목록(5.7.2절), patches와 microTriangles는 변위의
+// 목록(9.4절)이다.
 struct PolyteCullCapacity {
     uint32 nodes = 2u << 20;
     uint32 clusters = 4u << 20;
     uint32 visible = 2u << 20;
     uint32 material = 2u << 20;
+    uint32 patches = 1u << 17;
+    uint32 microTriangles = 1u << 21;
 
     bool operator==(const PolyteCullCapacity&) const noexcept = default;
 };
 
-// 한 프레임의 값이다. nodes·clusters·visible·materialClusters는 넣으려 한 수라 용량을 넘을 수 있다.
+// 한 프레임의 값이다. 목록의 수(nodes, clusters, visible, materialClusters, patches,
+// microTriangles)는 넣으려 한 수라 용량을 넘을 수 있다.
 struct PolyteCullCounters {
     // 뿌리 노드를 넣은 인스턴스와, 그 가운데 Main에서 가려져 다시 본 인스턴스 수다.
     uint32 instances = 0;
@@ -30,6 +34,9 @@ struct PolyteCullCounters {
     uint32 softwareClusters = 0;
     uint32 hardwareClusters = 0;
     uint32 materialClusters = 0;
+    // 변위를 나눈 pass 하나에서 가장 많았던 patch와 작은 삼각형의 수다.
+    uint32 patches = 0;
+    uint32 microTriangles = 0;
     // 보이는 cluster에 든 삼각형 수다.
     uint32 softwareTriangles = 0;
     uint32 hardwareTriangles = 0;
@@ -37,7 +44,7 @@ struct PolyteCullCounters {
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
 // /Engine/Private/Polyte/PolyteCullCounters.rsf다.
-inline constexpr uint32 PolyteCullCountersWidth = 18;
+inline constexpr uint32 PolyteCullCountersWidth = 20;
 inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
 inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
 

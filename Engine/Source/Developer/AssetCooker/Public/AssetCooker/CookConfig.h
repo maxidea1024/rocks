@@ -189,7 +189,9 @@ enum class CookConfigField : uint8 {
     // 다층 표면 예산(TargetProfileField와 같은 뜻 — LayeredSurface 8.4절).
     LayeredBudget,
     // 메시 거리장 설정(TargetProfileField와 같은 뜻 — Renderer 37.5a절).
-    MeshDistanceFields
+    MeshDistanceFields,
+    // 메시 LOD 그룹(TargetProfileField와 같은 뜻 — MeshAnimationAssets 5.8.1절).
+    MeshLodGroup
 };
 
 // TargetProfiles 실패 칸·파일의 대응이다(같은 이름 값 1:1 — 10.3.1절).

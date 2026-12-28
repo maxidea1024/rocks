@@ -370,6 +370,11 @@ struct TranslucencyVolumeInjectLightData {
     double heterogeneousRecord = ForwardLightNoHeterogeneousVolumeShadow;
     // directional의 화소별 대기 투과율 기록 위치(칸 8.y — 0이면 없음, 53.6절)다.
     double atmosphereRecord = 0.0;
+    // directional이 볼륨 라이트맵의 채널 0 가림을 정적 그림자로 쓰는가와, view 깊이에서 구운 값으로
+    // 넘어가는 식(배율, 더할 값 — 칸 7.xy)이다.
+    bool readsSunVisibility = false;
+    double distanceFadeScale = 0.0;
+    double distanceFadeBias = 0.0;
 };
 
 TranslucencyVolumeInjectLightData
@@ -392,6 +397,10 @@ TranslucencyVolumeDecodeLight(Span<const shader::ShaderFloat4> lightData, uint32
     light.lightFunctionRow = d[7].w;
     light.heterogeneousRecord = d[10].y;
     light.atmosphereRecord = d[AtmosphereTransmittanceRecordCell].y;
+    const uint32 flags = static_cast<uint32>(d[5].z + 0.5f);
+    light.readsSunVisibility = (flags & (1u << ForwardLightStaticShadowShift)) != 0;
+    light.distanceFadeScale = d[7].x;
+    light.distanceFadeBias = d[7].y;
     return light;
 }
 
@@ -958,6 +967,7 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
         if (light.kind == static_cast<uint32>(RenderLightKind::Directional)) {
             const Vec3d L = light.direction / light.direction.Length();
             const Vec3d lightingPosition = P - L * (0.5 * voxelSize);
+            const double depth = Dot(P, options.viewForward);
             double masking = 1.0;
             double shadow = 1.0;
             if (shadowSelect != 0) {
@@ -966,7 +976,6 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
                 const usize base = usize{views.first} + usize{cascadeIndex} * ShadowViewFloat4Count;
                 const Vec4d split = TranslucencyVolumeRow(lightData, base + 7);
                 const bool last = cascadeIndex + 1 >= views.count;
-                const double depth = Dot(P, options.viewForward);
                 const double nearDistance = depth - split.x;
                 const double farDistance = last ? 1.0 : split.y - depth;
                 if (nearDistance < 0.0 || farDistance < 0.0) {
@@ -989,6 +998,17 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
                 if (options.directionalCsm) {
                     shadow = TranslucencyVolumeShadow2D(lightData, base, lightingPosition, options);
                 }
+            }
+
+            // CSM 거리 밖으로 갈수록 구운 그림자다(30.7.4절 RS7e5b).
+            if (light.readsSunVisibility) {
+                const double ratio = TranslucencyVolumeSaturate(depth * light.distanceFadeScale +
+                                                                light.distanceFadeBias);
+                const double baked =
+                    options.samplers.sunVisibility != nullptr
+                        ? options.samplers.sunVisibility(options.samplers.context, lightingPosition)
+                        : 1.0;
+                shadow += (baked - shadow) * ratio * ratio;
             }
 
             // 광원 함수·구름·HV는 그림자 항에 곱한다(그림자 없는 directional도 — 52.8절).

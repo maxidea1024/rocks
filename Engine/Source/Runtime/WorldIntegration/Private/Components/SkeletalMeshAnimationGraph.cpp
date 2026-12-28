@@ -28,6 +28,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAnimationInputs.h"
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
@@ -567,8 +568,87 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShar
                                                            const RequiredBones& required,
                                                            bool isQuery, Span<Transform3f> local,
                                                            CurveSet& curves) noexcept {
-    return graphPlayback_->Evaluate(required, MakeGraphEvaluation(mesh, required, isQuery), local,
-                                    curves);
+    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, isQuery);
+    AnimationInputStorage storage;
+    if (CollectAnimationInputs(*this, graphPlayback_->Instance(), storage, options.inputs) &&
+        !isQuery) {
+        WaitForAnimationInputs(storage.waits);
+    }
+
+    return graphPlayback_->Evaluate(required, options, local, curves);
+}
+
+void SkeletalMeshComponent::WaitForAnimationInputs(
+    const AnimationTickPrerequisites& inputs) noexcept {
+    if (inputs.IsIncomplete() && !warnedTooManyInputs_) {
+        warnedTooManyInputs_ = true;
+        Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                     "Skinned mesh {Mesh} waits for only {Count} of the components that its "
+                     "animation graph reads; the others can be one frame late",
+                     GetSkinnedAsset().asset, AnimationTickPrerequisites::MaxComponents);
+    }
+
+    World& world = GetWorld();
+    const TickPoint self{Handle()};
+    AnimationTickPrerequisites linkedInputs;
+    for (const ObjectHandle old : waitedInputs_.Components()) {
+        if (!inputs.Contains(old)) {
+            (void)world.RemoveTickPrerequisite(self, TickPoint{old}, TickEdgeSource::Framework);
+        }
+    }
+
+    for (const ObjectHandle added : inputs.Components()) {
+        if (waitedInputs_.Contains(added)) {
+            (void)linkedInputs.Add(added);
+            continue;
+        }
+
+        const auto linked =
+            world.AddTickPrerequisite(self, TickPoint{added}, TickEdgeSource::Framework);
+        if (linked) {
+            (void)linkedInputs.Add(added);
+            continue;
+        }
+
+        // 걸지 못한 것은 다음 평가에서 다시 건다. Tick하지 않는 컴포넌트는 기다릴 것이 없고, Tick을
+        // 켜면 그때 걸린다.
+        if (linked.Error() != ErrorCode::InvalidArgument) {
+            Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                         "Skinned mesh {Mesh} could not wait for component #{Component} that its "
+                         "animation graph reads: {Error}",
+                         GetSkinnedAsset().asset, added.slot, ErrorCodeName(linked.Error()));
+        }
+    }
+
+    waitedInputs_ = linkedInputs;
+}
+
+bool SkeletalMeshComponent::ReadsAnimationInputs() const noexcept {
+    return (IsAnimationGraphPlaying() && graphPlayback_->Instance().UsesInputs()) ||
+           (RunsPostProcess() && postProcess_->playback.Instance().UsesInputs());
+}
+
+void SkeletalMeshComponent::OnDetachingFromParent() noexcept {
+    SkinnedMeshComponent::OnDetachingFromParent();
+    // 옛 부모가 이 메시에 붙으면 부착의 순서가 이 간선과 순환한다.
+    const ObjectHandle parent = FindParentMesh(*this);
+    if (!waitedInputs_.Contains(parent)) {
+        return;
+    }
+
+    AnimationTickPrerequisites kept;
+    for (const ObjectHandle input : waitedInputs_.Components()) {
+        if (input != parent) {
+            (void)kept.Add(input);
+        }
+    }
+
+    WaitForAnimationInputs(kept);
+}
+
+bool SkeletalMeshComponent::PoseReadsCurves() const noexcept {
+    return (IsAnimationGraphPlaying() && graphPlayback_->Instance().ReadsCurves()) ||
+           (RunsPostProcess() && postProcess_->playback.Instance().ReadsCurves());
 }
 
 AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const SkinnedMeshShared& mesh,
@@ -576,12 +656,12 @@ AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const Skinne
                                                                     bool isQuery) const noexcept {
     AnimationGraphEvaluation options;
     options.isQuery = isQuery;
-    options.evaluatesCurves = allowAnimCurveEvaluation_ && !isQuery;
-    // 물어보기만 하면 관성 노드가 위치를 보지 않는다.
+    options.evaluatesCurves = allowAnimCurveEvaluation_ && (!isQuery || PoseReadsCurves());
+    const PoseInertializerFrame frame = SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
+    // world의 자리를 쓰는 노드(IK)는 물어볼 때도 본다.
+    options.componentToWorld = frame.componentToWorld;
+    // 물어보기만 하면 관성 노드가 순간 이동을 보지 않는다.
     if (!isQuery) {
-        const PoseInertializerFrame frame =
-            SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
-        options.componentToWorld = frame.componentToWorld;
         options.attachParent = frame.attachParent;
         options.teleportDistance = frame.teleportDistance;
     }

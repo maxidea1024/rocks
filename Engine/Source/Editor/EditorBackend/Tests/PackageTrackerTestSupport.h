@@ -29,8 +29,15 @@ public:
         return true;
     }
 
-    // object를 package에 둔다. 표가 차면 거짓이다.
+    // object를 package에 둔다(이미 다른 패키지에 있으면 옮긴다). 표가 차면 거짓이다.
     bool Assign(ObjectHandle object, AssetId package) noexcept {
+        for (usize index = 0; index < objectCount_; ++index) {
+            if (objects_[index].object == object) {
+                objects_[index].package = package;
+                return true;
+            }
+        }
+
         if (objectCount_ == MaxObjects) {
             return false;
         }

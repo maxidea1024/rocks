@@ -543,11 +543,12 @@ public:
     Result<TransactionOutcome> RevertCaptured(Span<ObjectCapture> captures, StringView title,
                                               bool othersChanged = false) noexcept;
 
-    // 같은 패키지의 captures가 모두 맨 앞 것의 패키지 상태(그때 dirty였는지·저장 수)를 갖게 한다.
-    // 여러 객체를 차례로 뜨는 동안 앞선 변경이 패키지를 dirty로 만들었을 수 있어, DropField로 앞
-    // 것이 비기 전에 부른다. captures는 뜬 순서다. 오류: 할당 실패(그때 일부만 맞췄다).
-    static Result<void> ShareFirstPackages(Allocator& allocator,
-                                           Span<ObjectCapture> captures) noexcept;
+    // 같은 패키지의 captures가 모두 그 패키지의 맨 앞 상태(그때 dirty였는지·저장 수)를 갖게 한다.
+    // 열린 Transaction이 적은 패키지면 그 기록이고, 아니면 맨 앞 것의 상태다. 여러 객체를 차례로
+    // 뜨는 동안 앞선 변경이 패키지를 dirty로 만들었을 수 있어, 그 Transaction을 닫거나 취소하기
+    // 전, DropField로 앞 것이 비기 전에 부른다. captures는 뜬 순서다. 오류: 할당 실패(그때 일부만
+    // 맞췄다).
+    Result<void> ShareFirstPackages(Span<ObjectCapture> captures) const noexcept;
 
     // 열린 Transaction의 확정된 값 기록이 담은 (객체, 필드)를 out에 더한다(같은 것이 여러 단계에
     // 있으면 여러 번). 열린 Transaction이 없으면 더하지 않는다. 오류: 할당 실패.
@@ -759,6 +760,9 @@ private:
     // object의 저장되는 필드와 패키지 상태를 capture에 뜬다(CaptureObject·CaptureForRecord의 몸통 —
     // 진입 검사는 부르는 쪽이 한다).
     Result<void> CaptureInto(ObjectHandle object, ObjectCapture& capture) noexcept;
+    // 기록하지 않은 변경이 package를 바꿨다. 이미 있는 기록이 그 패키지를 깨끗하다고 되돌리지
+    // 못하게 한다(되돌린 상태에도 그 변경이 없는 디스크와 다르다 — 19.3절).
+    void MarkRecordsDirty(AssetId package) noexcept;
     // transaction에 package의 기록이 있는지다.
     static bool HasPackage(const Transaction& transaction, AssetId package) noexcept;
     // 적용 전 fence 규칙이다: 기록마다 새 dirty를 두고 지금 값을 기록에 넣는다. previous에 바꾸기

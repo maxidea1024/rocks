@@ -11,6 +11,7 @@
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/LayeredRoughRefraction.h>
 #include <Renderer/LightShaft.h>
+#include <Renderer/LightmapDensitySettings.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawSettings.h>
 #include <Renderer/PolyteSettings.h>
@@ -29,6 +30,8 @@
 #include <Renderer/SpecularProfileAtlas.h>
 #include <Renderer/ToonProfileAtlas.h>
 #include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/VolumeLightmapSamples.h>
+#include <Renderer/VolumeLightmapUploadPlan.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
 
@@ -103,6 +106,12 @@ struct RendererSystemSettings {
     LightDistanceSettings lightDistance;
     // render.view_distance_scale이다(53.5절 — 메시 그리기 거리와 WPO 끄기 거리의 배율).
     double viewDistanceScale = 1.0;
+    // render.lightmap_density.*다(보기 모드 Lightmap Density — Ignis 14.19.3절).
+    LightmapDensitySettings lightmapDensity;
+    // render.volume_lightmap.max_upload_kib_per_frame이다(30.6.10절 RS7e4).
+    uint32 volumeLightmapMaxUploadKib = DefaultVolumeLightmapMaxUploadKib;
+    // render.volume_lightmap.sample_*다(볼륨 라이트맵 표본 구 — Ignis 14.19.5절).
+    VolumeLightmapSampleSettings volumeLightmapSamples;
     // render.particles.*다(53.13절).
     ParticleDrawSettings particles;
     // render.distance_fields.*다(37.5b절).

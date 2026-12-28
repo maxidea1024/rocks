@@ -1,0 +1,153 @@
+// 변위 tessellation의 격자와 변위 식의 probe다(Docs/Design/Polyte 9.9절). 답은 CPU 기준(Renderer
+// PolyteTessellationReference)으로 만든다(Sandbox PolyteTessellationProbe.cpp).
+//
+// 앞의 여덟은 변 0–1의 factor(1–8)마다 하나다. 나머지 두 변의 모든 factor와 patch 둘에서:
+//   xy 작은 삼각형의 꼭짓점을 차례로 섞은 해시(아래 16 bit, 위 16 bit)
+//   z  뒤집힌 삼각형의 수
+//   w  넓이가 0인 삼각형의 수
+// 다음 둘은 변의 factor 넷과, 나누는 수의 합(1–4096, 1–64)과 끝값 둘이다. 그다음 둘은 약해지는 정도와 변위의 길이다. 마지막 넷은
+// 밀린 자리에서 되찾은 무게와 길이의 가장 큰 오차다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#include "/Engine/Private/Polyte/PolyteDisplacement.rsh"
+#include "/Engine/Private/Polyte/PolyteTessellation.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint GridRecords = 8u;
+static const uint RecordCount = 16u;
+static const uint InverseCases = 256u;
+
+uint3 ProbePatch(uint index) {
+    return index == 0u ? PolyteWholePatch()
+                       : uint3(PackPolytePatchPlace(12288u, 9001u), PackPolytePatchPlace(20480u, 4096u),
+                               PackPolytePatchPlace(14000u, 17000u));
+}
+
+float4 GridRecord(uint factor01) {
+    uint hash = 2166136261u;
+    uint flipped = 0u;
+    uint empty = 0u;
+    [loop]
+    for (uint grid = 0u; grid < 128u; ++grid) {
+        const uint3 corners = ProbePatch(grid / 64u);
+        const uint3 factors = uint3(factor01, 1u + grid % 8u, 1u + grid / 8u % 8u);
+        const uint count = PolytePatchCount(factors);
+        [loop]
+        for (uint index = 0u; index < count * count; ++index) {
+            uint3 micro;
+            micro.x = PolyteMicroCorner(corners, factors, count, index, 0u);
+            micro.y = PolyteMicroCorner(corners, factors, count, index, 1u);
+            micro.z = PolyteMicroCorner(corners, factors, count, index, 2u);
+            hash = (hash ^ micro.x) * 16777619u;
+            hash = (hash ^ micro.y) * 16777619u;
+            hash = (hash ^ micro.z) * 16777619u;
+            const int area = PolytePatchArea(micro);
+            flipped += area < 0 ? 1u : 0u;
+            empty += area == 0 ? 1u : 0u;
+        }
+    }
+
+    return float4(float(hash & 0xffffu), float(hash >> 16u), float(flipped), float(empty));
+}
+
+float4 EdgeFactorRecord() {
+    const float one = Probe.parameters.x;
+    const float3 from = float3(0.0, 0.0, 0.0);
+    const float3 to = float3(3.0, 4.0, 0.0) * one;
+    return float4(float(PolyteEdgeFactor(from, to, 100.0, 250.0, 10.0, 490.0, 1.0e30)),
+                  float(PolyteEdgeFactor(to, from, -30.0, 250.0, 10.0, 490.0, 1.0e30)),
+                  float(PolyteEdgeFactor(from, to * 1.0e8, 100.0, 250.0, 10.0, 490.0, 1.0e30)),
+                  float(PolyteEdgeFactor(from, to, 201.0, 250.0, 10.0, 490.0, 200.0)));
+}
+
+float4 SplitCountRecord() {
+    uint all = 0u;
+    uint small = 0u;
+    [loop]
+    for (uint factor = 1u; factor <= PolyteMaxEdgeFactor; ++factor) {
+        const uint pieces = PolyteSplitCount(factor);
+        all += pieces;
+        small += factor <= 64u ? pieces : 0u;
+    }
+
+    return float4(float(all), float(small), float(PolyteSplitCount(1u)), float(PolyteSplitCount(9u)));
+}
+
+PolyteDisplacementRow ProbeDisplacement() {
+    PolyteDisplacementRow displacement;
+    displacement.magnitude = 8.0 * Probe.parameters.x;
+    displacement.center = 0.25;
+    displacement.fadeStart = 1500.0;
+    displacement.fadeEnd = 6000.0;
+    return displacement;
+}
+
+float4 FadeRecord() {
+    const PolyteDisplacementRow displacement = ProbeDisplacement();
+    return float4(PolyteDisplacementFade(displacement, 1000.0), PolyteDisplacementFade(displacement, 3750.0),
+                  PolyteDisplacementFade(displacement, 7000.0), PolyteLowestDisplacement(displacement));
+}
+
+float4 LengthRecord() {
+    const PolyteDisplacementRow displacement = ProbeDisplacement();
+    return float4(PolyteDisplacementLength(displacement, 2.0, 1.0, false),
+                  PolyteDisplacementLength(displacement, 0.75, 0.5, false),
+                  PolyteDisplacementLength(displacement, 0.75, 0.5, true),
+                  PolyteDisplacementLength(displacement, 0.75, 0.0, true));
+}
+
+// 카메라에서 수 미터 안의, 한 변이 10 cm쯤인 삼각형을 변의 절반까지 민다.
+float4 InverseRecord(uint group) {
+    float worstWeight = 0.0;
+    float worstOffset = 0.0;
+    [loop]
+    for (uint index = 0u; index < InverseCases; ++index) {
+        const uint at = group * InverseCases + index;
+        const float3 up = ProbeDirection(at, 0u);
+        const float3 right = normalize(cross(up, abs(up.z) < 0.7 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+        const float3 ahead = cross(up, right);
+        const float3 position0 = ProbeVector(at, 3u) * 256.0;
+        const float3 position1 = position0 + right * (5.0 + 7.0 * ProbeUnit(at, 6u));
+        const float3 position2 =
+            position0 + ahead * (5.0 + 7.0 * ProbeUnit(at, 7u)) + right * (10.0 * ProbeUnit(at, 8u) - 4.0);
+        const float3 normal0 = normalize(up + ProbeVector(at, 9u) * 0.25);
+        const float3 normal1 = normalize(up + ProbeVector(at, 12u) * 0.25);
+        const float3 normal2 = normalize(up + ProbeVector(at, 15u) * 0.25);
+        const float along1 = ProbeUnit(at, 18u);
+        const float along2 = ProbeUnit(at, 19u) * (1.0 - along1);
+        const float3 weights = float3(1.0 - along1 - along2, along1, along2);
+        const float offset = 8.0 * ProbeUnit(at, 20u) - 4.0;
+        const float3 displaced = PolytePatchMix(position0, position1, position2, weights) +
+                                 PolytePatchMix(normal0, normal1, normal2, weights) * offset;
+        const PolyteDisplacedPlace found =
+            FindPolyteDisplacedPlace(position0, position1, position2, normal0, normal1, normal2, displaced);
+        worstWeight = max(worstWeight, length(found.weights - weights));
+        worstOffset = max(worstOffset, abs(found.offset - offset));
+    }
+
+    return float4(worstWeight, worstOffset, 0.0, 0.0);
+}
+
+[numthreads(RecordCount, 1, 1)]
+void PolyteTessellationProbe(uint3 thread : SV_GroupThreadID) {
+    const uint row = thread.x;
+    float4 record;
+    [branch]
+    if (row < GridRecords) {
+        record = GridRecord(row + 1u);
+    } else if (row == GridRecords) {
+        record = EdgeFactorRecord();
+    } else if (row == GridRecords + 1u) {
+        record = SplitCountRecord();
+    } else if (row == GridRecords + 2u) {
+        record = FadeRecord();
+    } else if (row == GridRecords + 3u) {
+        record = LengthRecord();
+    } else {
+        record = InverseRecord(row - GridRecords - 4u);
+    }
+
+    ProbeRecords[row] = asuint(record);
+}

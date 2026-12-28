@@ -4,6 +4,7 @@
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
 #include <IgnisCore/Sky/TraceBakeSky.h>
+#include <IgnisCore/Volume/BakeVolumeSampler.h>
 #include <IgnisCpu/CpuBackendVersion.h>
 #include <IgnisCpu/MakeCpuBackend.h>
 
@@ -59,6 +60,19 @@ bool AreRowsAt(const BakeUnitData& data, BakeRowRange rows, uint32 firstSample) 
              hemisphere < data.hemispheres && !data.points.PointsOf(texel).IsEmpty();
              ++hemisphere) {
             if (data.At(texel, hemisphere).FinishedSamples() != firstSample) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 점이 모두 firstSample개까지 끝났는지다.
+bool ArePointsAt(Span<const BakeVolumeAccumulator> accumulators, uint32 firstSample) noexcept {
+    for (const BakeVolumeAccumulator& accumulator : accumulators) {
+        for (const BakeVolumeHemisphere& hemisphere : accumulator.hemispheres) {
+            if (hemisphere.FinishedSamples() != firstSample) {
                 return false;
             }
         }
@@ -172,6 +186,50 @@ ErrorCode CpuBackend::AccumulateRows(BakeRowRange rows, uint32 firstSample, uint
 
             CountWork(options_);
         }
+    }
+
+    return ErrorCode::None;
+}
+
+Result<void> CpuBackend::AccumulateVolume(Span<const BakeVolumePoint> points, uint32 firstSample,
+                                          uint32 sampleCount,
+                                          Span<BakeVolumeAccumulator> accumulators,
+                                          const CancelToken& cancel) noexcept {
+    if (!rays_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (points.Size() != accumulators.Size() ||
+        sampleCount > NumericLimits<uint32>::Max() - firstSample ||
+        !CpuBackend_cpp::ArePointsAt(accumulators, firstSample)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ErrorCode error = ErrorCode::None;
+    RunDeterministicBody([&]() noexcept {
+        error = AccumulatePoints(points, firstSample, sampleCount, accumulators, cancel);
+    });
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+ErrorCode CpuBackend::AccumulatePoints(Span<const BakeVolumePoint> points, uint32 firstSample,
+                                       uint32 sampleCount, Span<BakeVolumeAccumulator> accumulators,
+                                       const CancelToken& cancel) const noexcept {
+    using namespace CpuBackend_cpp;
+    const BakeVolumeSampler sampler(trace_.Value(), lighting_.Value(), rays_.Value());
+    for (usize index = 0; index < points.Size(); ++index) {
+        if (cancel.IsCancellationRequested()) {
+            return ErrorCode::Cancelled;
+        }
+
+        for (uint32 offset = 0; offset < sampleCount; ++offset) {
+            sampler.Add(points[index], firstSample + offset, accumulators[index]);
+            if ((offset + 1) % SamplesPerWork == 0) {
+                CountWork(options_);
+            }
+        }
+
+        CountWork(options_);
     }
 
     return ErrorCode::None;

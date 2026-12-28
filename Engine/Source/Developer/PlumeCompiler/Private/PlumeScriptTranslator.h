@@ -149,6 +149,15 @@ public:
         return compileTagsEditorOnly_;
     }
 
+    // 계산 값이 지운 태그 이름·타입이다(값·근원은 빈다 — 보간 생성 link가 생성 쪽에 적용, PUD338).
+    Array<PlumeCompileTag>& CompileTagsErased() noexcept {
+        return compileTagsErased_;
+    }
+
+    Array<PlumeCompileTag>& CompileTagsEditorOnlyErased() noexcept {
+        return compileTagsEditorOnlyErased_;
+    }
+
     // 그래프가 다룬 맵 이름·타입·저장 기본값이다(6.12.9절 PU4d4c1 — 모은 표). 다음 번역에 넘긴다.
     const FrontGatheredTable& Gathered() const noexcept {
         return gathered_;
@@ -375,6 +384,10 @@ private:
     uint32 PortArgumentValue(uint32 node, const PlumePortArgument& argument, PlumeTypeId type,
                              Name key) noexcept;
     // 포트 함수 호출 노드를 낮춘다(9.8.5절 검사 1–14).
+    // 태그 생성 포트 함수의 접두·CompilerTagKey·입력 태그다(09.19.3절). values는 서명 입력 차례
+    // 값이다. 접두가 비면 PortCompileTagPrefixMissing을 남기고 false다(할당 실패면 outOfMemory_).
+    bool PortCompileTags(uint32 node, const PlumePortFunction& function, Span<const uint32> values,
+                         Array<PlumePortSpecifierValue>& specifiers) noexcept;
     bool LowerPortCall(uint32 node) noexcept;
     // 커밋한 사슬의 주 이름공간 포트 쓰기를 원소 mapWrites에 담는다(9.8.4절 쓰기). 할당 실패면
     // 거짓.
@@ -730,8 +743,15 @@ private:
     // 밖 입력마다 태그를 남긴다. 값이 상수·uniform이 아니면 emitMessage일 때 OutputTagNotConstant
     // (severity)를 낸다. false는 할당 실패뿐이다.
     bool LowerOutputTag(uint32 node) noexcept;
-    bool WriteCompileTag(uint32 node, Name pin, uint32 value, bool editorOnly, bool emitMessage,
-                         PlumeCompileSeverity severity) noexcept;
+    // 태그 하나를 남긴다. prefix가 있으면 이름은 "<prefix>.<pinText>"(태그 생성 포트 함수 —
+    // 09.19.3절), 없으면 이미터 별칭(시스템·이미터 단계) + pinText다. 계산 값이면 앞의 같은
+    // 이름·타입 태그를 지우고 지운 목록에 더한다(PUD338). pin은 메시지 자리다. false는 할당
+    // 실패뿐이다.
+    bool WriteCompileTag(uint32 node, StringView prefix, StringView pinText, Name pin, uint32 value,
+                         bool editorOnly, bool emitMessage, PlumeCompileSeverity severity) noexcept;
+    // tags에서 tag와 같은 이름·타입을 지우고 erased에 (이름, 타입)을 한 번 더한다.
+    bool EraseCompileTag(Array<PlumeCompileTag>& tags, Array<PlumeCompileTag>& erased,
+                         PlumeCompileTag&& tag) noexcept;
     // 값의 태그 값(상수 byte 또는 uniform 이름)이다. 상수·uniform이 아니면 found 거짓이다.
     bool CompileTagValue(uint32 value, PlumeCompileTag& tag, bool& found) noexcept;
     // 이미터 slot의 이미터 틀을 연다(열지 못하면 메시지를 남기고 FrontNone).
@@ -1077,6 +1097,8 @@ private:
     // 컴파일 태그(같은 이름·타입은 마지막 값 — PUD118)다.
     Array<PlumeCompileTag> compileTags_;
     Array<PlumeCompileTag> compileTagsEditorOnly_;
+    Array<PlumeCompileTag> compileTagsErased_;
+    Array<PlumeCompileTag> compileTagsEditorOnlyErased_;
     // 이벤트 쓰기·읽기(08.21.3절)다. eventWrites_는 eventsWritten_와 같은 차례이고 eventValues_가
     // payload 값 번호를 차례로 가진다. eventWriteNames_는 값 결함으로 남기지 않은 쓰기까지 본
     // 이름이다(DuplicateEventWrite를 값 결함과 따로 알린다). readEventNode_는 처음 본 ReadEvent

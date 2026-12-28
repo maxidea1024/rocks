@@ -136,6 +136,8 @@ struct RenderView {
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.
     ViewCustomDepthSettings customDepthSettings;
+    // 반사 capture와 구운 조명 섞기(30.6.8절 RS7e3 — ViewDesc 값 그대로)다.
+    ViewReflectionMixingSettings reflectionMixingSettings;
     // 후처리 머티리얼 설정(51.9.6절 PP6c — ViewDesc 값 그대로)이다. 그릴 목록은
     // RenderViewResult::postMaterials다.
     ViewPostMaterialSettings postMaterialSettings;
@@ -168,6 +170,21 @@ struct RenderView {
     // 렌더러가 Lit으로 바꿔 만들므로 거짓이다).
     bool wireframe = false;
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
+    // Lightmap Density나 Lightmap Texels 보기 모드로 그리는가다(Ignis 14.19.3·14.19.6절 — 셰이더가
+    // 없으면 렌더러가 Lit으로 바꿔 만들므로 거짓이다). 둘은 pass가 같다.
+    bool lightmapDensity = false;
+    // Stationary Light Overlap 보기 모드로 그리는가다(Ignis 14.19.4절 — depth prepass와 전체 화면
+    // pass 하나, 셰이더가 없으면 렌더러가 Lit으로 바꿔 만든다).
+    bool stationaryLightOverlap = false;
+    // 볼륨 라이트맵 표본 구를 그리는가다(Ignis 14.19.5절 — 조명이 있는 view만).
+    bool showVolumeLightmapSamples = false;
+
+    // 장면 색을 보기 모드 pass 하나로 그리는가다(base pass·decal·조명이 없다). depth prepass는
+    // stationaryLightOverlap만 그린다.
+    bool IsViewModePass() const noexcept {
+        return wireframe || lightmapDensity || stationaryLightOverlap;
+    }
+
     // 지형 강제 LOD다(ViewDesc::forcedLod 그대로 — 45.2.9절 TNR1b3, −1 = 없음).
     int32 forcedLod = -1;
     // Subsurface 투과 기준 거리(m — ViewDesc 값을 [0.05, 1]로 자른 것, 32.3절 RS9a1)다.

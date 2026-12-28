@@ -73,77 +73,142 @@ Result<GraphTexture> RendererGpu::ImportMaterialTexture(graphics::Device& device
 Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     const MaterialGpu& material, const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
-    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared) noexcept {
-    using Out = Result<const MaterialDraw*>;
-    auto draw = graph.Arena().TryNew<MaterialDraw>();
-    auto textures = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-    auto sparseVolumes = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
+    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
+    const StaticLightingTextures& staticLighting) noexcept {
+    MaterialDrawOverrides overrides;
+    overrides.staticLighting = staticLighting;
+    const char* failedStep = nullptr;
+    auto draw = BuildMaterialDraw(device, handles, graph, importedTextures, declared, accesses,
+                                  material, shaders, failedStep, overrides);
+    return draw ? Result<const MaterialDraw*>::Success(draw.Value())
+                : Result<const MaterialDraw*>::Failure(draw.Error());
+}
+
+Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
+    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
+    GraphPassAccesses& accesses, const MaterialGpu& material, const MaterialPassShaders& shaders,
+    const char*& failedStep, const MaterialDrawOverrides& overrides) noexcept {
+    auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
+    auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
+        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1 +
+        StaticLightingTextureCount);
+    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
         material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
-    if (!draw || !textures || !sparseVolumes) {
-        return Out::Failure(ErrorCode::OutOfMemory);
+    if (!drawMaterial || !bindings || !sparseBindings) {
+        failedStep = "frame arena";
+        return Result<MaterialDraw*>::Failure(ErrorCode::OutOfMemory);
     }
 
     const graphics::ResourceAccess access = shaders.compute ? graphics::ResourceAccess::SrvCompute
                                                             : graphics::ResourceAccess::SrvGraphics;
-    uint32 textureCount = 0;
+    // import한 텍스처 가운데 처음 보는 것만 이 pass의 SRV로 선언한다.
+    const auto declareTexture = [&](Result<GraphTexture> texture,
+                                    const char* step) noexcept -> Result<GraphTexture> {
+        if (!texture) {
+            failedStep = step;
+            return texture;
+        }
+
+        for (const GraphTexture& entry : declared) {
+            if (entry == texture.Value()) {
+                return texture;
+            }
+        }
+
+        accesses.Texture(texture.Value(), access);
+        if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
+            failedStep = "frame arena";
+            return Result<GraphTexture>::Failure(pushed.Error());
+        }
+
+        return texture;
+    };
+
+    uint32 textureBindings = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
         // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-        if (material.textures[slot].IsNull()) {
+        if (material.textureKinds[slot] == material::MaterialTextureKind::SparseVolumeTexture) {
             continue;
         }
 
-        auto texture = ImportMaterialTexture(device, handles, graph, importedTextures, material,
-                                             slot, material.textures[slot]);
-        if (!texture) {
-            return Out::Failure(texture.Error());
-        }
-
-        bool seen = false;
-        for (const GraphTexture& entry : declared) {
-            seen = seen || entry == texture.Value();
-        }
-
-        if (!seen) {
-            accesses.Texture(texture.Value(), access);
-            if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
-                return Out::Failure(pushed.Error());
+        RenderHandle textureHandle = material.textures[slot];
+        for (const RenderMaterialTextureOverride& entry : overrides.textures) {
+            if (entry.parameter == material.textureParameters[slot]) {
+                textureHandle = RenderHandle{entry.texture.slot};
             }
+        }
+
+        auto texture =
+            declareTexture(ImportMaterialTexture(device, handles, graph, importedTextures, material,
+                                                 slot, textureHandle),
+                           "texture import");
+        if (!texture) {
+            return Result<MaterialDraw*>::Failure(texture.Error());
         }
 
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             const uint32 bindSlot = shaders.textureSlots[slot * MaterialStageCount + stage];
             if (bindSlot != NoMaterialBindingSlot) {
-                textures.Value()[textureCount++] = MaterialTextureBinding{
+                bindings.Value()[textureBindings++] = MaterialTextureBinding{
                     MaterialBindStage(shaders.compute, stage), bindSlot, texture.Value()};
             }
         }
     }
 
-    uint32 sparseVolumeCount = 0;
+    // 메시 pass는 SVT 프레임 0이다(48.10절 4).
+    uint32 sparseVolumeBindings = 0;
     if (auto appended = AppendMaterialSparseVolumeBindings(
-            graph, accesses, access, material, shaders, 0, textures.Value().Data(), textureCount,
-            sparseVolumes.Value().Data(), sparseVolumeCount, &declared);
+            graph, accesses, access, material, shaders, 0, bindings.Value().Data(), textureBindings,
+            sparseBindings.Value().Data(), sparseVolumeBindings, &declared);
         !appended) {
-        return Out::Failure(appended.Error());
+        failedStep = "sparse volume texture bindings";
+        return Result<MaterialDraw*>::Failure(appended.Error());
     }
 
-    MaterialDraw& bound = *draw.Value();
+    // 정적 조명 정책의 셰이더가 읽는 텍스처만 자리가 있다(30.6.4절 RS7e1·30.6.10절 RS7e4c).
+    for (uint32 index = 0; index < StaticLightingTextureCount; ++index) {
+        const uint32 slot = shaders.staticLightingSlots.textures[index];
+        const bool lightmap = index < LightmapTextureCount;
+        const RenderHandle handle =
+            lightmap ? overrides.staticLighting.lightmap[index] : RenderHandle{};
+        const GraphTexture volume =
+            index == VolumeLightmapStackTexture     ? overrides.staticLighting.volume.stack
+            : index == VolumeLightmapAmbientTexture ? overrides.staticLighting.volume.ambient
+                                                    : GraphTexture{};
+        if (slot == NoMaterialBindingSlot || (lightmap ? handle.IsNull() : volume.IsNull())) {
+            continue;
+        }
+
+        auto texture = declareTexture(
+            lightmap ? ImportTextureOnce(device, handles, graph, importedTextures, handle)
+                     : Result<GraphTexture>::Success(volume),
+            "lightmap atlas import");
+        if (!texture) {
+            return Result<MaterialDraw*>::Failure(texture.Error());
+        }
+
+        bindings.Value()[textureBindings++] =
+            MaterialTextureBinding{graphics::ShaderStage::Pixel, slot, texture.Value()};
+    }
+
+    MaterialDraw& bound = *drawMaterial.Value();
     bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
-    bound.constants = material.constants;
+    bound.constants = overrides.constants.IsNull() ? material.constants : overrides.constants;
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         bound.constantSlots[stage] = shaders.constantSlots[stage];
         bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
         bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
     }
 
-    bound.textures = textures.Value().Data();
-    bound.textureCount = textureCount;
-    bound.sparseVolumes = sparseVolumes.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeCount;
-    return Out::Success(draw.Value());
+    bound.textures = bindings.Value().Data();
+    bound.textureCount = textureBindings;
+    bound.sparseVolumes = sparseBindings.Value().Data();
+    bound.sparseVolumeCount = sparseVolumeBindings;
+    bound.staticLightingSlots = shaders.staticLightingSlots;
+    return Result<MaterialDraw*>::Success(drawMaterial.Value());
 }
 
 } // namespace rocks::render

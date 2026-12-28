@@ -82,6 +82,9 @@ struct SceneGBufferSample {
     Vec4d b = Vec4d(0.0, 0.0, 0.0, 0.0);
     Vec4d c = Vec4d(0.0, 0.0, 0.0, 0.0);
     Vec4d d = Vec4d(0.0, 0.0, 0.0, 0.0);
+    // 구운 조명이 있는 view인가다(ViewFlagBakedLighting — 30.6.8절 RS7e3). c의 알파가 간접 조도라
+    // MaterialAO는 1이다(UE와 같다).
+    bool bakedLighting = false;
 };
 
 // SceneTextureLookup이 읽는 그 texel의 scene 값이다.
@@ -100,7 +103,8 @@ struct SceneTextureLookupInputs {
 
 // 렌더 타깃 byte 셋을 GPU Load 값으로 바꾼다(self-test가 GBuffer readback에서 부른다).
 // 예: texels.b = {255, 128, 64, 1} → b = (1, 128/255, 64/255, 1/255).
-ROCKS_RENDERER_API SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels) noexcept;
+ROCKS_RENDERER_API SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels,
+                                                           bool bakedLighting = false) noexcept;
 
 // UE GetShadingModelColor다(번호 0–12의 표, 그 밖은 흰색). 예: DefaultLit(1) → (0.1, 1, 0.1).
 ROCKS_RENDERER_API Vec3d SceneShadingModelColor(uint32 shadingModel) noexcept;

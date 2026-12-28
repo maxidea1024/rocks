@@ -56,6 +56,9 @@ struct RadiaLightingSettings {
     bool meshDistanceFields = true;
     // 그 광선을 표면에서 띄우는 거리(cm — …DirectLighting.MeshSDF.ShadowRayBias)다.
     float meshShadowBias = 2.0f;
+    // 지형에서 시작한 그림자 광선이 그 지형을 다시 맞지 않게 하는 거리다(카드 texel의 배수 —
+    // …DirectLighting.Heightfield.ShadowRayBias, UE의 단위는 반 texel).
+    float terrainShadowBias = 1.0f;
     // 광원에서 본 평면을 나누는 타일의 목표 크기(cm — r.DFShadowCullTileWorldSize)와, 타일마다
     // 담는 객체 수의 평균 상한(r.DFShadowAverageObjectsPerCullTile)이다. 넘친 타일은 전역 거리장을
     // 추적한다.
@@ -137,6 +140,9 @@ struct RadiaSettings {
     float captureFactor = 64.0f;
     // 전역 거리장보다 이만큼(cm) 먼 카드까지 둔다(…SurfaceCache.CardCaptureMargin).
     float captureMargin = 0.0f;
+    // 지형 카드의 상자를 이만큼(cm) 넓힌다(…SurfaceCache.HeightfieldCaptureMargin). 바꾸면 카드를
+    // 모두 다시 놓는다.
+    float terrainMargin = 10.0f;
     // 한 프레임에 카드를 빼는 인스턴스 수다(…SurfaceCache.RemovesPerFrame).
     uint32 removesPerFrame = 512;
     // 임시 캡처 atlas와 찍는 수 가운데 오래된 페이지를 다시 찍는 데 쓰는 비율이다
@@ -171,6 +177,10 @@ struct RadiaSettings {
     // 광선이 가는 가장 먼 거리(PostRadiaSettings::maxTraceDistance)에 곱한다
     // (r.Lumen.TraceDistanceScale).
     float traceDistanceScale = 1.0f;
+    // 지형 카드의 깊이를 추적하는 걸음 수(1–256 — r.LumenScene.Heightfield.MaxTracingSteps)와,
+    // 지형에서 시작한 광선이 그 지형을 다시 맞지 않게 하는 거리(카드 texel의 배수)다(37.5s절 5).
+    uint32 terrainTraceSteps = 32;
+    float terrainTraceBias = 1.0f;
     // 다층 저장 view에서 간접광과 반사를 따로 구하는 closure의 최대 수(1–8)다. 1이면 화소마다 한
     // 번만 구한다(LayeredSurface 14.1절).
     uint32 layeredClosures = 8;

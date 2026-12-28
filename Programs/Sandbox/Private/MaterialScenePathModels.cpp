@@ -16,19 +16,19 @@ using radia_test::RadiaFaceSum;
 
 const Vec3d ModelPlateHalf(90.0, 90.0, 2.0);
 const PathTranslucencyBox ModelPlates[] = {
-    {Vec3d(-170.0, 80.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LitConstant},
-    {Vec3d(30.0, 80.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::ClearCoat},
-    {Vec3d(230.0, 80.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::Cloth},
-    {Vec3d(-170.0, -120.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::TwoSidedFoliage},
-    {Vec3d(30.0, -120.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::Hair},
-    {Vec3d(230.0, -120.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::HairRough}};
+    {Vec3d(-210.0, 100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LitConstant},
+    {Vec3d(-10.0, 100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::ClearCoat},
+    {Vec3d(190.0, 100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::Cloth},
+    {Vec3d(-210.0, -100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::TwoSidedFoliage},
+    {Vec3d(-10.0, -100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::Hair},
+    {Vec3d(190.0, -100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::HairRough}};
 const PathTranslucencyBox LayeredPlates[] = {
-    {Vec3d(-170.0, 80.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerA},
-    {Vec3d(30.0, 80.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerB},
-    {Vec3d(230.0, 80.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::Cloth},
-    {Vec3d(-170.0, -120.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerMix},
-    {Vec3d(30.0, -120.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerCoat},
-    {Vec3d(230.0, -120.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerSpecularProfile}};
+    {Vec3d(-210.0, 100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerA},
+    {Vec3d(-10.0, 100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerB},
+    {Vec3d(190.0, 100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::Cloth},
+    {Vec3d(-210.0, -100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerMix},
+    {Vec3d(-10.0, -100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerCoat},
+    {Vec3d(190.0, -100.0, 0.0), ModelPlateHalf, PathTranslucencyMaterial::LayerSpecularProfile}};
 
 // 픽셀 필터(폭 3픽셀)가 닿는 자리다.
 constexpr double ModelFilterHalf = 1.5;

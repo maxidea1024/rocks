@@ -29,6 +29,8 @@ namespace {
 
 constexpr TextLiteral ImportTitleText =
     Loc("AssetBrowser.ImportDialog.Title", "Import to ''{Folder}''");
+constexpr TextLiteral ImportIntoTitleText =
+    Loc("AssetBrowser.ImportIntoDialog.Title", "Import into ''{Name}''");
 constexpr TextLiteral ReimportTitleText =
     Loc("AssetBrowser.ReimportDialog.Title", "Reimport ''{Name}''");
 
@@ -181,6 +183,16 @@ bool AssetBrowserView::IsImportOwned(StringView path) const noexcept {
     return found.importRecord.CanReimport(found.id);
 }
 
+TypeId AssetBrowserView::AssetTypeAt(StringView path) const noexcept {
+    auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return TypeId{};
+    }
+
+    auto entry = session_.Service().Index().FindByPath(parsed.Value());
+    return entry ? entry.Value()->type : TypeId{};
+}
+
 void AssetBrowserView::OpenImportDialog() noexcept {
     if (!CanImportHere()) {
         return;
@@ -239,6 +251,16 @@ Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
     return Result<void>::Success();
 }
 
+void AssetBrowserView::ImportIntoSelection() noexcept {
+    RebuildIfStale();
+    Array<StringView> paths(allocator_);
+    if (!MenuState().importInto || !SelectedAssetPaths(paths) || paths.Size() != 1) {
+        return;
+    }
+
+    RequestFileDialog(AssetBrowserFileDialogPurpose::ImportInto, paths[0]);
+}
+
 void AssetBrowserView::ReimportSelection() noexcept {
     RebuildIfStale();
     Array<StringView> paths(allocator_);
@@ -269,6 +291,8 @@ void AssetBrowserView::ShowDialogFailure(AssetBrowserFileDialogPurpose purpose,
 
     prompter_->ShowFailure({.action = purpose == AssetBrowserFileDialogPurpose::Import
                                           ? AssetBrowserActionKind::Import
+                                      : purpose == AssetBrowserFileDialogPurpose::ImportInto
+                                          ? AssetBrowserActionKind::ImportInto
                                           : AssetBrowserActionKind::Reimport,
                             .kind = AssetBrowserFailureKind::General,
                             .path = StringView(),
@@ -286,13 +310,16 @@ void AssetBrowserView::RequestFileDialog(AssetBrowserFileDialogPurpose purpose,
     Result<void> opened = dialogTarget_.TryAssign(target);
     if (opened) {
         const bool import = purpose == AssetBrowserFileDialogPurpose::Import;
+        const bool into = purpose == AssetBrowserFileDialogPurpose::ImportInto;
         dialogPurpose_ = purpose;
         ImportFileDialogRequest request;
-        request.title =
-            import
-                ? Text::Format(ImportTitleText, {{"Folder", Text::FromValue(target)}})
-                : Text::Format(ReimportTitleText, {{"Name", Text::FromValue(AssetNameOf(target))}});
+        request.title = import
+                            ? Text::Format(ImportTitleText, {{"Folder", Text::FromValue(target)}})
+                            : Text::Format(into ? ImportIntoTitleText : ReimportTitleText,
+                                           {{"Name", Text::FromValue(AssetNameOf(target))}});
         request.multiple = import;
+        // 넣을 수 있는 파일은 그 타입의 임포터가 읽는 것뿐이다.
+        request.outputType = into ? AssetTypeAt(target) : TypeId{};
         opened = ImportFileDialog::Open(importDialog_, *this, Move(request));
     }
 
@@ -334,6 +361,11 @@ void AssetBrowserView::OnFilesPicked(const Result<bool>& chosen,
     };
     if (purpose == AssetBrowserFileDialogPurpose::Import) {
         WarnImportStart(actions_->Import(paths.View(), target, done()), "import");
+        return;
+    }
+
+    if (purpose == AssetBrowserFileDialogPurpose::ImportInto) {
+        WarnImportStart(actions_->ImportInto(target, paths[0], done()), "import");
         return;
     }
 

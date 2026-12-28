@@ -3,6 +3,7 @@
 #include "../../IgnisCore/Tests/BakeTraceTestScene.h"
 #include "BakePlueckerQuery.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
@@ -10,6 +11,7 @@
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
 #include <IgnisCore/Estimate/BakePathEstimator.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
+#include <IgnisCore/Volume/BakeVolumeSampler.h>
 #include <IgnisCpu/MakeCpuBackend.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
@@ -22,6 +24,8 @@ namespace {
 
 constexpr uint32 Resolution = 10;
 constexpr uint32 Samples = 6;
+// directional 가림의 상한보다 많다.
+constexpr uint32 VolumeSamples = BakeVolumeShadowSamples + 8;
 constexpr uint32 WorkerCount = 3;
 constexpr float RoomHalfSize = 100.0f;
 
@@ -50,6 +54,7 @@ public:
         scene.settings.maxBounces = 3;
         BakeInstance& floor = scene.instances[Floor];
         floor.allocation = 0;
+        floor.lightmapResolution = Resolution;
         if (isTwoSided) {
             floor.flags |= BakeInstanceFlagBit(BakeInstanceFlags::UseTwoSidedLighting);
         }
@@ -64,7 +69,7 @@ public:
                    builder_.IsReady();
     }
 
-    const BakeScene& Scene() noexcept {
+    BakeScene& Scene() noexcept {
         return builder_.Scene();
     }
 
@@ -136,6 +141,63 @@ bool MatchesWhole(const BakeUnitData& part, const BakeUnitData& whole) noexcept 
     }
 
     return true;
+}
+
+// 방의 안팎에 격자로 놓은 볼륨 표본점이다. 채널 0의 태양이 방을 비스듬히 비춘다.
+class VolumeRoom {
+public:
+    static constexpr uint32 Side = 4;
+    static constexpr uint32 PointCount = Side * Side * Side;
+
+    explicit VolumeRoom(Allocator& allocator) noexcept : room_(allocator) {
+        BakeScene& scene = room_.Scene();
+        BakeLight sun;
+        sun.key.low = 2;
+        sun.type = BakeLightType::Directional;
+        sun.mobility = BakeLightMobility::Stationary;
+        sun.brightness = 2.0f;
+        sun.direction = Vec3(0.6f, 0.0f, -0.8f);
+        isReady_ = room_.IsReady() &&
+                   static_cast<bool>(scene.lights.TryPushBack(static_cast<BakeLight&&>(sun))) &&
+                   static_cast<bool>(scene.shadowChannels.TryPushBack(0));
+        for (uint32 index = 0; index < PointCount; ++index) {
+            constexpr double Spacing = 80.0;
+            const uint32 x = index % Side;
+            const uint32 y = index / Side % Side;
+            const uint32 z = index / (Side * Side);
+            BakeVolumePoint& point = points_[index];
+            point.gridPoint = BakeVolumeGridPoint{x, y, z};
+            // z의 첫 층은 바닥에 꼭 놓인다.
+            point.position = Vec3d(-130.0 + Spacing * x, -120.0 + Spacing * y,
+                                   -double{RoomHalfSize} + Spacing * z);
+            point.spacing = Spacing;
+        }
+    }
+
+    const BakeScene& Scene() noexcept {
+        return room_.Scene();
+    }
+
+    Span<const BakeVolumePoint> Points() const noexcept {
+        return points_;
+    }
+
+    bool IsReady() const noexcept {
+        return isReady_;
+    }
+
+private:
+    RoomScene room_;
+    BakeVolumePoint points_[PointCount];
+    bool isReady_ = false;
+};
+
+bool SamePoint(const BakeVolumeAccumulator& a, const BakeVolumeAccumulator& b) noexcept {
+    // 반구는 네 바이트 칸만 있어 여백이 없으므로 byte 비교가 bit 비교다.
+    static_assert(sizeof(BakeVolumeHemisphere) % sizeof(uint32) == 0);
+    return platform::MemoryCompare(a.hemispheres, b.hemispheres, sizeof(a.hemispheres)) == 0 &&
+           a.shadowSampleCount == b.shadowSampleCount && a.shadowOpenCount == b.shadowOpenCount &&
+           a.overflowRays == b.overflowRays;
 }
 
 } // namespace
@@ -415,6 +477,119 @@ TEST(CpuBackend_RejectsWrongCalls) {
     BackendRig cancelled(allocator);
     CHECK(cancelled.Backend().Prepare(room.Scene(), cancel.Value().Token()).Error() ==
           ErrorCode::Cancelled);
+}
+
+// 볼륨 표본점의 값이 전수 교차 질의로 하나씩 더한 값과 같다. 방 안과 벽 너머, 벽 위의 점을 함께
+// 본다.
+TEST(CpuBackend_VolumeMatchesExhaustiveSampler) {
+    SystemAllocator allocator;
+    VolumeRoom room(allocator);
+    REQUIRE(room.IsReady());
+    BackendRig rig(allocator);
+    REQUIRE(rig.Backend().Prepare(room.Scene(), {}));
+    BakeVolumeAccumulator actual[VolumeRoom::PointCount];
+    REQUIRE(rig.Backend().AccumulateVolume(room.Points(), 0, VolumeSamples, actual, {}));
+
+    auto trace = BakeTraceScene::TryMake(room.Scene(), allocator);
+    auto lighting = BakeLighting::TryMake(room.Scene(), allocator);
+    REQUIRE((trace && lighting));
+    const BakePlueckerQuery query(trace.Value(), allocator);
+    REQUIRE(query.IsReady());
+    uint32 lit = 0;
+    uint32 invalid = 0;
+    uint32 open = 0;
+    RunDeterministicBody([&]() noexcept {
+        const BakeVolumeSampler sampler(trace.Value(), lighting.Value(), query);
+        for (uint32 point = 0; point < VolumeRoom::PointCount; ++point) {
+            BakeVolumeAccumulator expected;
+            for (uint32 sample = 0; sample < VolumeSamples; ++sample) {
+                sampler.Add(room.Points()[point], sample, expected);
+            }
+
+            CHECK(SamePoint(actual[point], expected));
+            lit += expected.hemispheres[0].gathered.coefficients[0].x > 0.0f ? 1 : 0;
+            invalid += expected.IsInvalid() ? 1 : 0;
+            open += expected.shadowOpenCount > 0 ? 1 : 0;
+        }
+    });
+    CHECK((lit > 0 && invalid > 0 && open > 0));
+    CHECK((invalid < VolumeRoom::PointCount && open < VolumeRoom::PointCount));
+}
+
+// 표본 구간, 점의 묶음, 스레드 수를 바꿔도 점의 bit가 같다. 그래서 고른 벽돌만 구워도 값이 같다.
+TEST(CpuBackend_VolumeSplittingKeepsBits) {
+    SystemAllocator allocator;
+    VolumeRoom room(allocator);
+    REQUIRE(room.IsReady());
+    BackendRig rig(allocator);
+    REQUIRE(rig.Backend().Prepare(room.Scene(), {}));
+    constexpr uint32 Count = VolumeRoom::PointCount;
+    const Span<const BakeVolumePoint> points = room.Points();
+    BakeVolumeAccumulator whole[Count];
+    REQUIRE(rig.Backend().AccumulateVolume(points, 0, VolumeSamples, whole, {}));
+
+    // 표본을 셋으로 나눈다. 가운데 경계는 directional 가림의 상한 앞이다.
+    BakeVolumeAccumulator resumed[Count];
+    const uint32 cuts[] = {0, 1, BakeVolumeShadowSamples - 3, VolumeSamples};
+    for (uint32 part = 0; part + 1 < 4; ++part) {
+        REQUIRE(rig.Backend().AccumulateVolume(points, cuts[part], cuts[part + 1] - cuts[part],
+                                               resumed, {}));
+    }
+
+    // 점마다 따로, 새 백엔드에서 여러 스레드로 한다.
+    BackendRig other(allocator);
+    REQUIRE(other.Backend().Prepare(room.Scene(), {}));
+    BakeVolumeAccumulator shared[Count];
+    ParallelForOptions options;
+    options.maxHelpers = WorkerCount;
+    auto done = ParallelFor(
+        other.Scheduler(), allocator, Count,
+        [&](usize begin, usize end) noexcept {
+            auto added = other.Backend().AccumulateVolume(
+                points.Slice(begin, end - begin), 0, VolumeSamples,
+                Span<BakeVolumeAccumulator>(shared + begin, end - begin), {});
+            return added ? ErrorCode::None : added.Error();
+        },
+        options);
+    REQUIRE(done);
+    for (uint32 point = 0; point < Count; ++point) {
+        CHECK(SamePoint(resumed[point], whole[point]));
+        CHECK(SamePoint(shared[point], whole[point]));
+    }
+}
+
+TEST(CpuBackend_RejectsWrongVolumeCalls) {
+    SystemAllocator allocator;
+    VolumeRoom room(allocator);
+    REQUIRE(room.IsReady());
+    BackendRig rig(allocator);
+    BakeVolumeAccumulator points[VolumeRoom::PointCount];
+    const auto call = [&](uint32 first, uint32 count, usize pointCount,
+                          const CancelToken& cancel = {}) noexcept {
+        auto done = rig.Backend().AccumulateVolume(
+            room.Points(), first, count, Span<BakeVolumeAccumulator>(points, pointCount), cancel);
+        return done ? ErrorCode::None : done.Error();
+    };
+    constexpr usize All = VolumeRoom::PointCount;
+    CHECK(call(0, 1, All) == ErrorCode::NotReady);
+    REQUIRE(rig.Backend().Prepare(room.Scene(), {}));
+    CHECK(call(0, 1, All - 1) == ErrorCode::InvalidArgument);
+    CHECK(call(1, 1, All) == ErrorCode::InvalidArgument);
+    // 마지막 점의 아래 반구만 앞서 있어도 아무 점에도 더하지 않는다.
+    points[All - 1].hemispheres[1].Add(BakeVolumePathSample{});
+    CHECK(call(0, 1, All) == ErrorCode::InvalidArgument);
+    CHECK(points[0].hemispheres[0].FinishedSamples() == 0);
+    points[All - 1] = BakeVolumeAccumulator{};
+
+    auto cancel = CancelSource::Create(allocator);
+    REQUIRE(cancel);
+    (void)cancel.Value().Cancel();
+    CHECK(call(0, 1, All, cancel.Value().Token()) == ErrorCode::Cancelled);
+    CHECK(points[0].hemispheres[0].FinishedSamples() == 0);
+
+    CHECK(call(0, 1, All) == ErrorCode::None);
+    CHECK(call(1, NumericLimits<uint32>::Max(), All) == ErrorCode::InvalidArgument);
+    CHECK(call(1, 0, All) == ErrorCode::None);
 }
 
 } // namespace rocks::ignis::test::cpu_backend_tests_file

@@ -17,7 +17,7 @@ namespace rocks::detail {
 //   FixedStringBuilder label(buffer);
 //   marks.AppendLabel(item, label);
 //   out.AddPoint(location, 30.0f, marks.ColorOf(item), label.View());
-class EqsItemMarks {
+class ROCKS_AI_API EqsItemMarks {
 public:
     // record는 이 객체보다 오래 산다.
     explicit EqsItemMarks(const EnvQueryRecord& record) noexcept;

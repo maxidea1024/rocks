@@ -7,6 +7,10 @@
 //   VERTEX_INPUT_MATERIAL_PASS  1이면 머티리얼 문맥 채우기와 정점 → 픽셀 출력을 더한다. 이때
 //                               MaterialCommon.rsh(생성 머티리얼 원문 포함)와 MaterialPassSupply.rsh 뒤에
 //                               include해야 한다.
+//   VERTEX_INPUT_LIGHTMAP_TEXEL  1이면 라이트맵 UV를 texel 좌표로 준다(밀도 보기 — Ignis 14.19.3절). 정의하지
+//                               않으면 0이다. 주는 정점 입력(정적·스플라인 메시)은 VERTEX_INPUT_HAS_LIGHTMAP_TEXEL을 1로
+//                               정의한다: 위치 전용은 GetVertexInputLightmapTexel, 머티리얼 pass는
+//                               VertexInputGetLightmapUv가 texel 좌표다. 나머지는 pass가 "받지 않음"으로 그린다.
 //   VERTEX_INPUT_PREVIOUS_POSITION  1이면 이전 프레임 위치(이전 WPO 포함)를 픽셀로 보낸다(머티리얼
 //                               velocity — Renderer 53.5절 FU5). 정의하지 않으면 0이다.
 //
@@ -75,6 +79,17 @@
 #endif
 #endif
 
+#ifndef VERTEX_INPUT_LIGHTMAP_TEXEL
+#define VERTEX_INPUT_LIGHTMAP_TEXEL 0
+#endif
+#if VERTEX_INPUT_LIGHTMAP_TEXEL && defined(STATIC_LIGHTING_POLICY)
+#error "VERTEX_INPUT_LIGHTMAP_TEXEL cannot be combined with a static lighting policy"
+#endif
+#if VERTEX_INPUT_LIGHTMAP_TEXEL && !STATIC_MESH_SKINNED && !STATIC_MESH_PARTICLE
+#define STATIC_MESH_LIGHTMAP_TEXCOORD 1
+#define VERTEX_INPUT_HAS_LIGHTMAP_TEXEL 1
+#endif
+
 #include "/Engine/Private/VertexInput/StaticMeshVertexFetch.rsh"
 #include "/Engine/Private/Common/ViewModeIds.rsh"
 
@@ -111,7 +126,13 @@
 #error "the previous position uses the top vertex interpolator slot (see Renderer 53.5)"
 #endif
 
-#if STATIC_MESH_LIGHTMAP_TEXCOORD && (MATERIAL_NUM_INTERPOLANT_VECTORS > 4 || VERTEX_INPUT_TRANSLUCENCY_SLOTS > 0)
+// 라이트맵 UV의 자리다: 14, 정점 반투명 조명이 14·15를 모두 쓰면 그 둘의 남는 성분 w다(Renderer 30.7.4절 RS7e5b).
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
+#define STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY 1
+#else
+#define STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY 0
+#endif
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && MATERIAL_NUM_INTERPOLANT_VECTORS > 4
 #error "the lightmap texture coordinate uses vertex interpolator slot 14 (see Renderer 30.6.3)"
 #endif
 
@@ -171,7 +192,7 @@ struct VertexInputVaryings {
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
     float4 interpolant4 : TEXCOORD14;
 #endif
-#if STATIC_MESH_LIGHTMAP_TEXCOORD
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && !STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
     // atlas 좌표로 바꾼 라이트맵 UV다. 머티리얼 보간은 MATERIAL_MAX_INTERPOLANT_VECTORS(4)까지라 이 자리는 늘 비어 있다.
     float2 lightmapUv : TEXCOORD14;
 #endif
@@ -186,8 +207,14 @@ struct VertexInputVaryings {
     // AmbientLightingVector·DirectionalLightingVector). TEXCOORD 번호는 16 미만이라(셰이더 시스템 7.2절 7항) 사용자
     // 보간의 맨 위 자리(VERTEX_INPUT_TRANSLUCENCY_SLOTS개)를 쓴다 — 머티리얼 보간이 그 자리까지 쓰면 컴파일 오류(UE에
     // 없는 한도, 52.12절 TLV6b 차이)다.
+#if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
+    // w 둘은 라이트맵 UV다.
+    float4 translucencyVolumeAmbient : TEXCOORD14;
+    float4 translucencyVolumeDirectional : TEXCOORD15;
+#else
     float3 translucencyVolumeAmbient : TEXCOORD14;
     float3 translucencyVolumeDirectional : TEXCOORD15;
+#endif
 #elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 1
     float3 translucencyVolumeAmbient : TEXCOORD15;
 #elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
@@ -382,15 +409,29 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
     varyings.interpolant5 = result.interpolants[5];
 #endif
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
-    varyings.lightmapUv = GetVertexInputLightmapUv(input, intermediates.instanceIndex);
+#if VERTEX_INPUT_LIGHTMAP_TEXEL
+    const float2 lightmapUv = GetVertexInputLightmapTexel(input, intermediates.instanceIndex);
+#else
+    const float2 lightmapUv = GetVertexInputLightmapUv(input, intermediates.instanceIndex);
+#endif
+#if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
+    varyings.translucencyVolumeAmbient.w = lightmapUv.x;
+    varyings.translucencyVolumeDirectional.w = lightmapUv.y;
+#else
+    varyings.lightmapUv = lightmapUv;
+#endif
 #endif
     return varyings;
 }
 
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
-// atlas 좌표로 바꾼 라이트맵 UV다.
+// atlas 좌표로 바꾼 라이트맵 UV다. VERTEX_INPUT_LIGHTMAP_TEXEL이면 texel 좌표다.
 float2 VertexInputGetLightmapUv(VertexInputVaryings varyings) {
+#if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
+    return float2(varyings.translucencyVolumeAmbient.w, varyings.translucencyVolumeDirectional.w);
+#else
     return varyings.lightmapUv;
+#endif
 }
 #endif
 
@@ -416,6 +457,9 @@ VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], floa
     STATIC_MESH_INTERPOLATE(tangentToWorld0);
     STATIC_MESH_INTERPOLATE(tangentToWorld2);
     STATIC_MESH_INTERPOLATE(vertexColor);
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    STATIC_MESH_INTERPOLATE(lightmapUv);
+#endif
 #if MATERIAL_USES_WPO
     STATIC_MESH_INTERPOLATE(translatedWorldPositionNoOffsets);
 #endif

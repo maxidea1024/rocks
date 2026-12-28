@@ -582,6 +582,11 @@ bool NetServerLevels::IsReady(uint32 connection) const noexcept {
     return peer != nullptr && peer->ready;
 }
 
+bool NetServerLevels::HasUnsent(uint32 connection) const noexcept {
+    const Peer* peer = PeerOf(connection);
+    return peer != nullptr && peer->dirty;
+}
+
 const NetLevelMismatch* NetServerLevels::MismatchOf(uint32 connection) const noexcept {
     const Peer* peer = PeerOf(connection);
     return peer != nullptr && peer->mismatched ? &peer->mismatch : nullptr;

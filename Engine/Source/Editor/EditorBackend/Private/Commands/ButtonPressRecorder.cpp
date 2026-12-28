@@ -143,8 +143,7 @@ Result<void> ButtonPressRecorder::KeepChanges() noexcept {
     const auto fail = [&error](ErrorCode cause) noexcept {
         error = error == ErrorCode::None ? cause : error;
     };
-    if (auto shared = TransactionHistory::ShareFirstPackages(allocator_, captures_.View());
-        !shared) {
+    if (auto shared = history_.ShareFirstPackages(captures_.View()); !shared) {
         fail(shared.Error());
     }
 

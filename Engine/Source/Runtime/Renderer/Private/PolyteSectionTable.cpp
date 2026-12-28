@@ -28,6 +28,15 @@ uint32 WantedCount(const RenderScene& scene, uint32 row, const RenderMeshTable& 
                : 0;
 }
 
+// 섹션마다 상태 하나와 UV 밀도의 word다.
+constexpr uint32 ElementsOf(uint32 sections) noexcept {
+    return sections * (1u + polyte_layout::PolyteSectionDensityWords);
+}
+
+constexpr uint32 DensitiesOf(uint32 sections) noexcept {
+    return sections * polyte_layout::PolyteSectionDensityWords;
+}
+
 } // namespace polyte_section_table_file
 
 using namespace polyte_section_table_file;
@@ -59,6 +68,10 @@ Result<void> PolyteSectionTable::Update(const RenderScene& scene, const RenderMe
             if (auto written = WriteStates(scene, materials, sceneRow, row); !written) {
                 return written;
             }
+
+            if (auto written = WriteUvDensities(scene, meshes, sceneRow, row); !written) {
+                return written;
+            }
         }
     }
 
@@ -68,7 +81,7 @@ Result<void> PolyteSectionTable::Update(const RenderScene& scene, const RenderMe
 Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
     if (row.count != 0) {
         ReleaseBins(row);
-        ranges_.Free(row.first, row.count);
+        ranges_.Free(row.first - DensitiesOf(row.count), ElementsOf(row.count));
     }
 
     const bool overflowed = row.overflowed;
@@ -77,7 +90,7 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
         return Result<void>::Success();
     }
 
-    auto first = ranges_.Allocate(count);
+    auto first = ranges_.Allocate(ElementsOf(count));
     if (!first) {
         if (first.Error() != ErrorCode::CapacityExceeded) {
             return Result<void>::Failure(first.Error());
@@ -98,13 +111,13 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
     for (Array<uint32>* const values : columns) {
         if (values->Size() < ranges_.Size()) {
             if (auto resized = values->TryResize(ranges_.Size()); !resized) {
-                ranges_.Free(first.Value(), count);
+                ranges_.Free(first.Value(), ElementsOf(count));
                 return resized;
             }
         }
     }
 
-    row.first = first.Value();
+    row.first = first.Value() + DensitiesOf(count);
     row.count = count;
     recovered_ = recovered_ || overflowed;
     return Result<void>::Success();
@@ -171,6 +184,41 @@ void PolyteSectionTable::ReportMissingShaders(const RenderMaterialTable& materia
     }
 }
 
+Result<void> PolyteSectionTable::SetElement(uint32 element, uint32 value) noexcept {
+    if (states_[element] == value) {
+        return Result<void>::Success();
+    }
+
+    // 표시가 실패하면 값도 그대로 두어 다음에 다시 바뀐 것으로 본다.
+    if (auto marked = dirty_.Mark(element); !marked) {
+        return marked;
+    }
+
+    states_[element] = value;
+    return Result<void>::Success();
+}
+
+Result<void> PolyteSectionTable::WriteUvDensities(const RenderScene& scene,
+                                                  const RenderMeshTable& meshes, uint32 sceneRow,
+                                                  const Row& row) noexcept {
+    constexpr uint32 Words = polyte_layout::PolyteSectionDensityWords;
+    const RenderMesh* const mesh = meshes.Find(scene.Mesh(sceneRow));
+    const Span<const uint32> densities =
+        mesh != nullptr ? mesh->polyteUvDensities.View() : Span<const uint32>();
+    for (uint32 section = 0; section < row.count; ++section) {
+        for (uint32 word = 0; word < Words; ++word) {
+            const usize at = usize{section} * Words + word;
+            if (auto written = SetElement(row.first - Words * (section + 1u) + word,
+                                          at < densities.Size() ? densities[at] : 0u);
+                !written) {
+                return written;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                                              const RenderMaterialTable& materials, uint32 sceneRow,
                                              Row& row) noexcept {
@@ -181,6 +229,7 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
 
     row.drawable = true;
     const BasePassDrawState drawState = BasePassDrawStateOf(scene.Flags(sceneRow));
+    const bool drawsBackFaces = scene.DrawsBackFaces(sceneRow);
     uint32 shaded = 0;
     for (const DrawItemKey& item : scene.DrawItems(sceneRow)) {
         if (item.pass == MeshPass::BasePass) {
@@ -191,7 +240,7 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                 }
             }
 
-            const PolyteShadingKey key{item.material, drawState};
+            const PolyteShadingKey key{item.material, drawState, item.lightmapAtlas};
             if (auto assigned = AssignBin(row.first + shaded, &key, row); !assigned) {
                 return assigned;
             }
@@ -205,12 +254,18 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
             }
 
             ++shaded;
-            scratch_[item.section] |=
-                item.cull == graphics::CullMode::None ? polyte_layout::PolyteSectionTwoSided : 0u;
+            scratch_[item.section] |= drawsBackFaces || item.cull == graphics::CullMode::None
+                                          ? polyte_layout::PolyteSectionTwoSided
+                                          : 0u;
             // velocity 항목으로 정하면 Masked 섹션이 빠진다. 그 항목은 머티리얼 velocity이지만
             // Polyte는 Masked만으로 머티리얼 velocity를 그리지 않는다.
             scratch_[item.section] |= material != nullptr && material->traits.hasPixelAnimation
                                           ? polyte_layout::PolyteSectionPixelAnimation
+                                          : 0u;
+            // 미는 표면은 다른 pass가 깊이를 머티리얼로 그리는지와 상관없이 스스로 래스터한다.
+            scratch_[item.section] |= material != nullptr && material->traits.usesDisplacement
+                                          ? polyte_layout::PolyteSectionDisplaced |
+                                                polyte_layout::PolyteSectionMaterialRaster
                                           : 0u;
         } else if (item.pass == MeshPass::MaterialDepth) {
             scratch_[item.section] |= polyte_layout::PolyteSectionMaterialRaster;
@@ -233,16 +288,9 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                                  ? polyte_layout::PolyteSectionNotOutlined
                                  : 0u;
         scratch_[section] |= bins_[element] << polyte_layout::PolyteSectionBinShift;
-        if (states_[element] == scratch_[section]) {
-            continue;
+        if (auto written = SetElement(element, scratch_[section]); !written) {
+            return written;
         }
-
-        // 표시가 실패하면 값도 그대로 두어 다음에 다시 바뀐 것으로 본다.
-        if (auto marked = dirty_.Mark(element); !marked) {
-            return marked;
-        }
-
-        states_[element] = scratch_[section];
     }
 
     return Result<void>::Success();

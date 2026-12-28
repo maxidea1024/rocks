@@ -18,6 +18,7 @@
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextOverflow.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -136,13 +137,20 @@ Result<void> MorphTargetRow::Initialize() noexcept {
     suffix_ = Move(suffix.Value());
     automatic_ = Move(automatic.Value());
     vertices_ = Move(vertices.Value());
-    // 이름은 도움말을 받는다. 누름은 행이 처리하지 않아 목록으로 올라간다.
-    suffix_->SetVisibility(ui::Visibility::HitTestInvisible);
+    // 이름과 상태 글은 도움말을 받는다. 누름은 행이 처리하지 않아 목록으로 올라간다.
     vertices_->SetVisibility(ui::Visibility::HitTestInvisible);
     name_->SetClipping(ui::ElementClipping::OnDemand);
-    suffix_->SetClipping(ui::ElementClipping::OnDemand);
     vertices_->SetClipping(ui::ElementClipping::OnDemand);
-    return BuildWeight();
+    // 이름의 도움말은 가져온 파일이므로(BindToolTips) 줄인 글로 덮지 않는다.
+    auto marker = ui::MakeEllipsisMarker(allocator_, list_.Shaper(), ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    name_->SetEllipsisMarker(Move(marker.Value()));
+    name_->SetOverflow(ui::TextOverflow::End);
+    ready = ui::EnableEllipsis(*suffix_, allocator_, list_.Shaper(), ui::NormalFontSize);
+    return ready ? BuildWeight() : Move(ready);
 }
 
 Result<void> MorphTargetRow::BuildWeight() noexcept {

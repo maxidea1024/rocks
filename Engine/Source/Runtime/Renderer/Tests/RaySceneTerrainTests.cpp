@@ -192,6 +192,19 @@ TEST(RaySceneTerrain_HiddenFromRayTracing) {
     CHECK(bench.instances.Candidates().Size() == 2);
 }
 
+// holdout인 지형도 기록의 flag로 안다(13.12절).
+TEST(RaySceneTerrain_HoldoutFlagReachesTheRecords) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    TerrainRenderDesc desc = TerrainAt(200.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    desc.holdout = true;
+    REQUIRE(bench.Change(1, desc));
+    const Span<const shader::ShaderUint4> records = bench.instances.Records();
+    CHECK(records[bench.RecordOf(0)].y == RayGeometryCastShadow);
+    CHECK(records[bench.RecordOf(1)].y == (RayGeometryCastShadow | RayGeometryHoldout));
+}
+
 // 바뀐 것이 없으면 갱신하지 않고도 장면에 있다. 자기 LOD나 더 거친 이웃의 LOD가 바뀌면 고친다.
 TEST(RaySceneTerrain_UpdatesOnlyWhenTheShapeChanges) {
     Bench bench;

@@ -48,6 +48,10 @@ public:
     Result<void> Read(TargetProfile& profile, Array<shader::ShaderFormatFacts>& formats,
                       Array<String>* compilable = nullptr) noexcept;
 
+    // 프로필만 읽는다(메시 LOD 그룹처럼 셰이더 형식이 필요 없는 곳). 실패하면 까닭을 Error 로그에
+    // 남긴다. 오류: 쿠커 모듈을 올리지 못함, 프로필을 읽지 못함, 할당 실패.
+    Result<void> ReadProfile(TargetProfile& profile) noexcept;
+
     // 쿠킹 설정의 렌더 경로(ShaderRenderPathBits)를 읽는다. 머티리얼 번역 대상이 표면을 저장하는
     // 방식을 정할 때 쓴다(MakeMaterialCookTarget). 실패하면 까닭을 Error 로그에 남긴다. 오류: 쿠커
     // 모듈을 올리지 못함, 설정을 읽지 못함, 할당 실패.

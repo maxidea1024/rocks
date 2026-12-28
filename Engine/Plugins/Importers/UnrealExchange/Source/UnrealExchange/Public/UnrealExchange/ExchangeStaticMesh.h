@@ -107,6 +107,7 @@ private:
     Array<StaticMeshImportSlot> slots_;
     Array<MeshSectionInfoEntry> sections_;
     Array<StaticMeshImportSocket> sockets_;
+    Array<StaticMeshImportDisplacementMap> displacementMaps_;
     SimpleCollision collision_;
     Array<ConvexGeometry> convexes_;
     // 메시 기본 충돌 값이다(BodySetup DefaultInstance — 없으면 기본값).

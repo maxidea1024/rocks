@@ -11,6 +11,7 @@
 #include <Object/SoftObjectRef.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/Materials/SceneMaterialRef.h>
+#include <World/Physics/TriangleMaterialMask.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Meshes/SceneMesh.h>
 
@@ -56,8 +57,8 @@ public:
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
           materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
-          overrideSlotStates_(allocator), runtimeMaterials_(allocator),
-          overrideSlotRequests_(allocator) {
+          overrideSlotMasks_(allocator), overrideSlotStates_(allocator),
+          runtimeMaterials_(allocator), overrideSlotRequests_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
         // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
@@ -92,6 +93,14 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
+    // 번호가 count 이상인 override 슬롯을 없앤다(UE UDynamicMeshComponent::SetNumMaterials). 그
+    // 슬롯의 런타임 머티리얼은 놓고 메시 슬롯 머티리얼로 돌아간다. 슬롯이 count보다 많지 않으면
+    // 아무것도 하지 않는다. 오류: 필드 통지를 낼 수 없는 문맥이면 그 오류다(값 유지).
+    //
+    // 사용 예(override를 모두 없앤다 — UE EmptyOverrideMaterials):
+    //   (void)mesh.TruncateOverrideMaterials(0);
+    Result<void> TruncateOverrideMaterials(usize count) noexcept;
+
     // 렌더 장면에 프리미티브가 있는지다. 숨었거나 메시나 렌더 장면이 없으면 Render 상태가 있어도
     // 거짓이다.
     bool HasRenderPrimitive() const noexcept {
@@ -102,7 +111,8 @@ public:
 
     // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
     // state를 다시 만들게 표시한다(MarkRenderStateDirtyIfPresent). 앞 메시와 새 메시는 한
-    // packet에서 바뀐다. 머티리얼 슬롯은 section 번호다. 메시 에셋을 그리는 컴포넌트는 null이다.
+    // packet에서 바뀐다. section의 머티리얼은 SectionMaterial이다. 메시 에셋을 그리는 컴포넌트는
+    // null이다.
     // SkinnedMeshComponent 파생은 쓸 수 없다(늘 메시 에셋을 그린다).
     //
     // 파생은 Render 상태도 만든다: WantsSystemState(Render)가 참이고, CreateSystemState(Render)가
@@ -110,6 +120,13 @@ public:
     // 부른다. 변환은 이 클래스가 보낸다.
     virtual SharedPtr<SceneMesh> RuntimeMesh() const noexcept {
         return nullptr;
+    }
+
+    // RuntimeMesh의 section을 그리는 머티리얼이다. 기반은 section 번호를 슬롯 번호로 본다.
+    // section마다 슬롯을 따로 정하는 파생(DynamicMeshComponent)이 재정의하고, 답이 달라지면 render
+    // state를 다시 만들게 표시한다.
+    virtual SceneMaterialRef SectionMaterial(uint32 section) const noexcept {
+        return RenderMaterial(section);
     }
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 실행 중 메시의 section 수, 없으면 0.
@@ -183,6 +200,12 @@ public:
     // 재정의)는 render state를 다시 만든다.
     virtual Color WireframeColorForSceneProxy() const noexcept;
 
+    // 머티리얼이 양면이 아니어도 뒷면을 그리는가다(UE bDisableBackfaceCulling). 뒷면의 법선은
+    // 앞면과 같다. 답이 바뀌면 render state를 다시 만든다.
+    virtual bool DrawsBackFaces() const noexcept {
+        return false;
+    }
+
     // RenderSceneSubsystem의 프리미티브 자리다(RenderPrimitiveId::slot). 렌더 장면에 없으면
     // null이다.
     SlotHandle RenderPrimitiveSlot() const noexcept {
@@ -221,12 +244,24 @@ public:
     // 받지 않았거나 로드에 실패했으면 nullptr이고 메시 슬롯 머티리얼을 쓴다, UE GetMaterial).
     const BodyMaterial* OverrideSlotBodyMaterial(usize index) const noexcept;
 
+    // override 슬롯 index 머티리얼의 물리 재질 마스크다(PhysicsModule 14.8절). 머티리얼을 받지
+    // 않았거나 마스크가 없으면 null이다.
+    SharedPtr<const TriangleMaterialMask> OverrideSlotMaterialMask(usize index) const noexcept;
+
     // 준비 통지가 override 슬롯 index의 물리 재질 값을 넣는다(성공이면 material — 머티리얼에 물리
-    // 재질이 없으면 기본 재질 값, 로드·해석 실패면 nullptr). 오류: index가 범위 밖이거나
-    // requested가 지금 override(경로 없는 대표 에셋)와 다름(InvalidArgument — 늦은 옛 요청, 값
-    // 유지), 범위 밖 값(InvalidArgument).
+    // 재질이 없으면 기본 재질 값, 로드·해석 실패면 nullptr). mask는 그 머티리얼의 물리 재질
+    // 마스크다(없으면 null). 오류: index가 범위 밖이거나 requested가 지금 override(경로 없는 대표
+    // 에셋)와 다름(InvalidArgument — 늦은 옛 요청, 값 유지), 범위 밖 값(InvalidArgument).
     Result<void> ApplyOverrideMaterialPhysics(usize index, AssetId requested,
-                                              const BodyMaterial* material) noexcept;
+                                              const BodyMaterial* material,
+                                              SharedPtr<const TriangleMaterialMask> mask =
+                                                  SharedPtr<const TriangleMaterialMask>()) noexcept;
+
+    // 머티리얼의 물리 재질 마스크를 쓰는 컴포넌트인지다. 거짓이면 override 머티리얼의 마스크를 읽지
+    // 않는다. 기본은 거짓이다(정적 메시 계열만 쓴다).
+    virtual bool UsesMaterialMasks() const noexcept {
+        return false;
+    }
 
     // override 머티리얼 요청이 통지를 기다리는지다(World 밖·등록 전이면 거짓).
     bool IsMaterialLoadPending() const noexcept;
@@ -287,6 +322,9 @@ protected:
     // caster일 때 월드 렌더 장면에 프리미티브로 넣는다(UE ShouldComponentAddToScene — 가시성이
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
     Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
+    // 월드에 렌더러와 이어진 장면이 있고 컴포넌트가 거기 들어가야 하는지다(보이거나 숨은 그림자
+    // caster이거나 숨어도 간접 조명에 기여한다). 메시를 만들기 전에 필요한지 볼 때 쓴다.
+    bool WantsRenderPrimitive() const noexcept;
     void DestroyRenderPrimitive() noexcept;
     // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
@@ -374,6 +412,7 @@ private:
     // override 슬롯마다의 물리 재질 값과 상태다(실행 상태 — 상태 값은 MeshComponent.cpp
     // MaterialSlotState).
     ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
+    ROCKS_NATIVE() Array<SharedPtr<const TriangleMaterialMask>> overrideSlotMasks_;
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
     // 슬롯마다의 런타임 머티리얼이다(실행 상태 — null 번호면 없음, 사용자를 잡았다).
     ROCKS_NATIVE() Array<RuntimeMaterialId> runtimeMaterials_;

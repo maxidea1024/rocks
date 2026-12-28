@@ -78,6 +78,16 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
     return schema;
 }
 
+uint32 NetSchema::FieldHash(usize field) const noexcept {
+    const ContentHash hash = HashNetSchemaField(*this, field);
+    uint32 value = 0;
+    for (usize index = 0; index < sizeof(value); ++index) {
+        value |= uint32{hash.bytes[index]} << (index * NetBitsPerByte);
+    }
+
+    return value;
+}
+
 void NetSchema::InitializeState(Span<uint8> state) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
     // 처음 상태는 상태 밖 블록이 없다.

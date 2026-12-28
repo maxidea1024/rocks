@@ -31,7 +31,9 @@ static_assert(static_cast<uint32>(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) ==
                   SubsurfaceShadowShadingModels,
               "the shader SSS shadow model set must match SubsurfaceShadowShadingModels");
 static_assert(RendererGBufferDTarget + 1 == GBufferPassTargetsWithCustomData,
-              "GBuffer D is the last GBuffer base pass target");
+              "GBuffer D is the target after GBuffer C");
+static_assert(RendererGBufferETarget + 1 == GBufferPassTargetsWithStaticShadow,
+              "GBuffer E is the last GBuffer base pass target");
 
 bool ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
                                    bool rendererClearCoatBottomNormal) noexcept {
@@ -73,26 +75,59 @@ uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
     return passHasD ? uint8{0} : GBufferDrawFailureMissingTarget;
 }
 
-void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer, bool gbufferD,
-                             bool writesD) noexcept {
-    state.colorTargetCount = !gbuffer ? 1 : gbufferD ? GBufferPassTargetsWithCustomData : 4;
+void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer,
+                             GBufferOptionalTargets attached,
+                             GBufferOptionalTargets written) noexcept {
+    constexpr uint32 RequiredTargets = 4;
+    state.colorTargetCount = 1;
     state.colorFormats[0] = RendererSceneColorFormat;
     if (!gbuffer) {
         return;
     }
 
+    state.colorTargetCount = attached.staticShadow ? GBufferPassTargetsWithStaticShadow
+                             : attached.customData ? GBufferPassTargetsWithCustomData
+                                                   : RequiredTargets;
     state.colorFormats[1] = RendererGBufferAFormat;
     state.colorFormats[2] = RendererGBufferBFormat;
     state.colorFormats[3] = RendererGBufferCFormat;
-    if (gbufferD) {
-        state.colorFormats[RendererGBufferDTarget] = RendererGBufferDFormat;
-        state.blend[RendererGBufferDTarget].writeMask =
-            writesD ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None;
+    const auto attach = [&state](uint32 target, bool isWritten) noexcept {
+        state.colorFormats[target] = RendererGBufferDFormat;
+        state.blend[target].writeMask =
+            isWritten ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None;
+    };
+    if (attached.customData || attached.staticShadow) {
+        attach(RendererGBufferDTarget, written.customData);
+    }
+
+    if (attached.staticShadow) {
+        attach(RendererGBufferETarget, written.staticShadow);
     }
 }
 
 bool RendererGpu::WritesGBufferD(const MaterialPassShaders& shaders) noexcept {
     return shaders.ready && (shaders.pixelRenderTargetMask & (1u << RendererGBufferDTarget)) != 0;
+}
+
+bool RendererGpu::WritesGBufferE(const MaterialPassShaders& shaders) noexcept {
+    return shaders.ready && (shaders.pixelRenderTargetMask & (1u << RendererGBufferETarget)) != 0;
+}
+
+StaticShadowCaps RendererGpu::StaticShadowCapsFor(const graphics::Device& device) const noexcept {
+    if (project_ == nullptr) {
+        return {};
+    }
+
+    const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+    const graphics::DeviceCaps& deviceCaps = device.Caps();
+    const DeferredStorage storage = SelectDeferredStorage(
+        facts.renderPaths, deviceCaps.features.pixelStores, desc_.layeredSurfaceStorage);
+    StaticShadowSupport support;
+    support.staticLighting = facts.staticLighting;
+    support.formatColorTargets = facts.limits.renderTargets;
+    support.deviceColorTargets = deviceCaps.limits.colorAttachments;
+    support.independentBlend = deviceCaps.features.independentBlend;
+    return ResolveStaticShadowCaps(storage, support);
 }
 
 uint8 RendererGpu::GBufferDrawFailure(const MaterialGpu& material, bool passHasD,
@@ -140,6 +175,69 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device, Span<const Instanc
         const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
         if (passes.passes != nullptr && WritesGBufferD(passes.passes->gbuffer) &&
             GBufferDrawFailure(*passes.passes, true, features) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches,
+                                    Span<const TerrainDrawItem> terrain, bool hasVolumeLightmap,
+                                    bool layered) noexcept {
+    if (!StaticShadowCapsFor(device).deferred) {
+        return false;
+    }
+
+    const auto bakedOf =
+        [layered](const MaterialGpu& material) noexcept -> const StaticLightingPassShaders& {
+        return layered ? material.layeredGBufferBaked : material.gbufferBaked;
+    };
+    for (const InstanceBatch& batch : batches) {
+        const bool usesLightmap = !batch.lightmapAtlas.IsNull();
+        if (!usesLightmap && !hasVolumeLightmap) {
+            continue;
+        }
+
+        // 그리기와 같은 셰이더 묶음을 고른다(recordMaterialDraws). 정점을 옮기는 묶음과 입자는 그
+        // 정점 입력의 것이고, 없으면 엔진 기본 머티리얼의 것이다.
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        const MaterialGpu* passes = material;
+        const auto formPasses = [&](const auto& formOf) noexcept -> const MaterialGpu* {
+            if (material != nullptr && formOf(*material) == nullptr) {
+                material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
+            }
+
+            return material != nullptr ? formOf(*material) : nullptr;
+        };
+        const Optional<DeformedMeshInput> deformedInput =
+            DeformedInputOf(batch, renderer_->Meshes().Find(batch.mesh));
+        if (deformedInput.HasValue()) {
+            const uint32 input = static_cast<uint32>(deformedInput.Value());
+            passes = formPasses(
+                [input](const MaterialGpu& value) noexcept { return value.deformed[input].Get(); });
+        } else if (batch.particleDraw != NoParticleDraw) {
+            const uint32 shape =
+                static_cast<uint32>(renderer_->Particles().Draws()[batch.particleDraw].shape);
+            passes = formPasses([shape](const MaterialGpu& value) noexcept {
+                return value.particles[shape].Get();
+            });
+        }
+
+        if (passes != nullptr &&
+            WritesGBufferE(usesLightmap ? bakedOf(*passes).lightmap : bakedOf(*passes).volume)) {
+            return true;
+        }
+    }
+
+    // 지형에는 라이트맵이 없어 볼륨 정책만 있다(30.7.7절).
+    for (const TerrainDrawItem& item : terrain) {
+        if (!hasVolumeLightmap || item.pass != MeshPass::BasePass) {
+            continue;
+        }
+
+        const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
+        if (passes.passes != nullptr && WritesGBufferE(bakedOf(*passes.passes).volume)) {
             return true;
         }
     }

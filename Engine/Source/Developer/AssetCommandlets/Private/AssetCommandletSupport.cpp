@@ -26,6 +26,22 @@ bool FailOnOutOfMemory(ErrorCode error, Result<int32>& failure) noexcept {
     return true;
 }
 
+bool StartModule(CommandletOutput& output, Allocator& allocator, StringView command,
+                 const EditSession& session, StringView module, Result<int32>& failure) noexcept {
+    const ModuleLoadReport loaded = session.context->modules->Load(module);
+    if (loaded.IsOk()) {
+        return true;
+    }
+
+    const ErrorCode error = loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported;
+    if (!FailOnOutOfMemory(error, failure)) {
+        failure = Fail(output, allocator, command, 1, "{}: {}: cannot start the module",
+                       ErrorCodeName(error), module);
+    }
+
+    return false;
+}
+
 } // namespace
 
 bool CollectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
@@ -553,6 +569,22 @@ bool ResolveAssetArgument(CommandletOutput& output, Allocator& allocator, String
     }
 
     id = entry.Value()->id;
+    return true;
+}
+
+bool StartLevelTypeModules(CommandletOutput& output, Allocator& allocator, StringView command,
+                           const EditSession& session, StringView commandModule,
+                           Result<int32>& failure) noexcept {
+    if (!StartModule(output, allocator, command, session, commandModule, failure)) {
+        return false;
+    }
+
+    for (const StringView module : LevelTypeModules) {
+        if (!StartModule(output, allocator, command, session, module, failure)) {
+            return false;
+        }
+    }
+
     return true;
 }
 

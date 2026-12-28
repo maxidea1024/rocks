@@ -150,6 +150,13 @@ void CheckView(const ViewCheck& run) noexcept {
     run.Point("place the box moved away from", moved.front.x, moved.front.y,
               moved.front.z - BoxHalf + 6.0, Expected{});
 
+    const Vec3d terrain = CustomDepthSceneTerrainCenter;
+    const Expected land{terrain.x, CustomDepthSceneTerrainStencil};
+    const double inset = CustomDepthSceneTerrainSize * 0.5 * FaceInset;
+    run.Point("terrain", terrain.x, terrain.y, terrain.z, land);
+    run.Point("upper corner of the terrain", terrain.x, terrain.y + inset, terrain.z + inset, land);
+    run.Point("lower corner of the terrain", terrain.x, terrain.y - inset, terrain.z - inset, land);
+
     // 벽은 custom depth를 켜지 않았다.
     run.Point("wall without custom depth", BoxDistance, 0.0, -80.0, Expected{});
 }

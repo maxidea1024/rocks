@@ -8,10 +8,13 @@
 #define VIEW_FLAG_DEFERRED 128
 // 이 view가 거울 view다(C++ ViewFlagMirrored — UE View.CullingSign −1).
 #define VIEW_FLAG_MIRRORED 256
-// Radia가 이 view의 간접 확산광을 만든다(C++ ViewFlagRadiaGather — 37.5m절 6). 불투명 표면은 sky light의 확산을
-// 더하지 않는다.
+// Radia가 이 view의 간접 확산광을 만든다(C++ ViewFlagRadiaGather — 37.5m절 6). 불투명 표면은 sky
+// light의 확산을 더하지 않는다.
 #define VIEW_FLAG_RADIA_GATHER 512
 // 이 view가 겉층의 거친 굴절을 저장하고 흐린다(C++ ViewFlagLayeredRoughRefraction — LayeredSurface 11.2절).
 #define VIEW_FLAG_LAYERED_ROUGH_REFRACTION 1024
 // 이 view의 직접광이 거친 확산(DiffuseRough)을 쓴다(C++ ViewFlagRoughDiffuse — LayeredSurface 12.1절).
 #define VIEW_FLAG_ROUGH_DIFFUSE 2048
+// 장면에 구운 조명을 쓰는 물체가 있다(C++ ViewFlagBakedLighting — 30.6.8절 RS7e3). GBuffer C 알파가
+// AO 대신 간접 조도를 담고, 반사 capture를 그 조도와 섞는다.
+#define VIEW_FLAG_BAKED_LIGHTING 4096

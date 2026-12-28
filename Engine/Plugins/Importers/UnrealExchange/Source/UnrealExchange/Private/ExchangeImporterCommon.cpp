@@ -172,6 +172,13 @@ constexpr StringView BakedPropertiesKey = "properties";
 constexpr StringView BakedPropertyKey = "property";
 constexpr StringView BakedLinearKey = "linear";
 constexpr StringView BakedSourceKey = "source";
+constexpr StringView ObjectPathKey = "objectPath";
+constexpr StringView PhysicalMaterialMapKey = "PhysicalMaterialMap";
+constexpr StringView PhysicalMaterialMapField = "physicalMaterialMap";
+// UE EPhysicalMaterialMaskColor 순서의 MaskPhysicalMaterials 필드다.
+constexpr StringView MaskColorFields[] = {"red",     "green",  "blue",  "cyan",
+                                          "magenta", "yellow", "white", "black"};
+constexpr usize MaskColorFieldCount = sizeof(MaskColorFields) / sizeof(MaskColorFields[0]);
 
 // 설정의 참조 텍스트(UE objectPath)를 옵션 references의 AssetId로 열어 Hard로 건다(10.6절 8번).
 // 필드가 Soft면 AssetId만 적는다(24.2절 4번). 대상의 타입은 두 쪽 모두 열어서 본다.
@@ -421,10 +428,36 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
     return Result<void>::Success();
 }
 
+namespace {
+
+// 덤프의 참조 값에서 objectPath를 읽는다. 값이 없거나 null이면 빈 경로다. 참조 모양
+// ({"objectPath": 문자열} — 다른 멤버 없음)이 아니면 거짓이다.
+bool ReadReferencePath(JsonValue reference, StringView& path) noexcept {
+    path = StringView();
+    if (!reference.IsValid() || reference.IsNull()) {
+        return true;
+    }
+
+    const JsonValue text = Member(reference, ObjectPathKey);
+    if (!text.IsString() || reference.Size() != 1) {
+        return false;
+    }
+
+    path = text.GetString();
+    return true;
+}
+
+} // namespace
+
 Result<void> ImportReferenceField(AssetImportContext& context,
                                   const UnrealExchangeImportOptions& options, ObjectHandle output,
-                                  StringView field, StringView objectPath,
+                                  StringView field, JsonValue reference,
                                   Allocator& allocator) noexcept {
+    StringView objectPath;
+    if (!ReadReferencePath(reference, objectPath)) {
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData);
+    }
+
     // 대상이 없거나(빈 objectPath — UE null) references에 없으면 비운다(재임포트가 옛 참조를 남기지
     // 않게 — 누락 진단은 계획이 냈다).
     const bool linked = !objectPath.IsEmpty() && options.references.Find(objectPath) != nullptr;
@@ -444,6 +477,76 @@ Result<void> ImportReferenceField(AssetImportContext& context,
 
     if (auto ended = writer.EndObject(); !ended) {
         return ended;
+    }
+
+    if (auto finished = writer.Finish(); !finished) {
+        return Result<void>::Failure(finished.Error());
+    }
+
+    return ImportTranslatedJson(context, options, text.View(), output, allocator);
+}
+
+namespace {
+
+// {physicalMaterialMap: {red: 참조, …}}를 쓴다. slots는 참조 여덟의 배열이거나 없는 값이다.
+// references에 없는 대상은 null이다.
+Result<void> WriteMaterialMap(JsonWriter& writer, JsonValue slots,
+                              const UnrealExchangeImportOptions& options) noexcept {
+    if (auto opened = writer.BeginObject(); !opened) {
+        return opened;
+    }
+
+    if (auto key = writer.Key(PhysicalMaterialMapField); !key) {
+        return key;
+    }
+
+    if (auto opened = writer.BeginObject(); !opened) {
+        return opened;
+    }
+
+    for (usize index = 0; index < MaskColorFieldCount; ++index) {
+        if (auto key = writer.Key(MaskColorFields[index]); !key) {
+            return key;
+        }
+
+        // 모양은 호출한 쪽이 보았다.
+        StringView path;
+        (void)ReadReferencePath(slots.IsArray() ? slots.At(index) : JsonValue(), path);
+        const bool linked = !path.IsEmpty() && options.references.Find(path) != nullptr;
+        if (auto value = linked ? writer.String(path) : writer.Null(); !value) {
+            return value;
+        }
+    }
+
+    if (auto closed = writer.EndObject(); !closed) {
+        return closed;
+    }
+
+    return writer.EndObject();
+}
+
+} // namespace
+
+Result<void> ImportPhysicalMaterialMap(AssetImportContext& context,
+                                       const UnrealExchangeImportOptions& options,
+                                       JsonValue settings, ObjectHandle output,
+                                       Allocator& allocator) noexcept {
+    const JsonValue slots = Member(settings, PhysicalMaterialMapKey);
+    if (slots.IsValid() && (!slots.IsArray() || slots.Size() != MaskColorFieldCount)) {
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData);
+    }
+
+    for (usize index = 0; slots.IsValid() && index < MaskColorFieldCount; ++index) {
+        StringView path;
+        if (!ReadReferencePath(slots.At(index), path)) {
+            return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData, index);
+        }
+    }
+
+    StringBuilder<1024> text(allocator);
+    JsonWriter writer(text);
+    if (auto written = WriteMaterialMap(writer, slots, options); !written) {
+        return written;
     }
 
     if (auto finished = writer.Finish(); !finished) {

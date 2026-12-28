@@ -26,6 +26,12 @@ constexpr double GuideTolerance = 0.02;
 // 거울에 비친 것은 경로를 끝내는 확률 때문에 표본마다 다르다.
 constexpr double GuideMirroredTolerance = 0.2;
 constexpr double GuideMirroredAverageTolerance = 0.04;
+// 하늘을 비춘 거울의 광선이 PathMirroredOf가 본 폭 밖의 물체로 빠지는 확률의 상한이다. GGX의 법선이
+// t보다 기울 확률은 α² ÷ (α² + t²)다. M_SsrMirror의 거칠기 0.05는 α가 0.0025이고, t는 그 폭 0.08의
+// 반이다.
+constexpr double GuideTailShare = 0.004;
+// 한 픽셀에서 그렇게 빠지는 표본의 수다. 표본 64개에서 5개 이상 빠지는 픽셀은 백만 개에 일곱이다.
+constexpr double GuideTailSamples = 4.0;
 
 // 안내 그림 하나를 결과로 복사한다.
 class PathSceneDenoiser final : public render::PathTracingDenoiser {
@@ -131,15 +137,20 @@ void CheckPathDenoised(PathTracingSceneContent content, const PathTracingSceneRe
         }
     }
 
-    printf("        denoised %u times; %u object pixels off by %.4f, %u mirrored sky by %.4f, %u "
-           "mirrored objects by %.4f (average %.4f)\n",
-           run.denoises, objects.count, objects.worst, skies.count, skies.worst, mirrored.count,
-           mirrored.worst, mirrored.Average());
+    printf("        denoised %u times; %u object pixels off by %.4f, %u mirrored sky by %.4f "
+           "(average %.4f), %u mirrored objects by %.4f (average %.4f)\n",
+           run.denoises, objects.count, objects.worst, skies.count, skies.worst, skies.Average(),
+           mirrored.count, mirrored.worst, mirrored.Average());
     check(run.denoises == 1, "scene PA the denoiser runs once, after the last sample");
     check(objects.count >= GuideMinimumPixels && objects.worst <= GuideTolerance,
           normals ? "scene PA the normal guide holds the normals of the surfaces"
                   : "scene PA the albedo guide holds the colors of the surfaces");
-    check(skies.count >= GuideMinimumPixels && skies.worst <= GuideTolerance,
+    // 표본 하나가 바꾸는 가장 큰 양이다. 색은 1까지고 법선은 반대쪽을 볼 수 있다.
+    const double largest = normals ? 2.0 : 1.0;
+    const double skyTolerance =
+        GuideTolerance + GuideTailSamples * largest / view.post.pathTracing.samplesPerPixel;
+    check(skies.count >= GuideMinimumPixels && skies.worst <= skyTolerance &&
+              skies.Average() <= GuideTailShare * largest,
           normals ? "scene PA the normal guide holds the normal of the mirror"
                   : "scene PA the albedo guide leaves out the color of a smooth mirror");
     if (!normals) {

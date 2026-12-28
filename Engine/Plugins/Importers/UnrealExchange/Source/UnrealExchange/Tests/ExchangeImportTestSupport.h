@@ -124,22 +124,23 @@ struct Scene {
                static_cast<bool>(file.Close());
     }
 
-    // 프로젝트 안 파일의 내용이 text를 담는지다(저장된 패키지의 태그 문자열 확인).
-    bool FileContains(StringView relative, StringView text) noexcept {
+    // 프로젝트 안 파일의 내용을 bytes에 둔다.
+    bool ReadBytes(StringView relative, Array<char>& bytes) noexcept {
         StringBuilder<1024> path(allocator);
         platform::File file;
         uint64 size = 0;
-        Array<char> bytes(allocator);
-        if (!path.TryAppendFormat("{}/{}", root.Root(), relative) ||
-            !file.Open(platform::PhysicalFileSystem(), path.CString(), path.ByteCount(),
-                       platform::FileOpenMode::ReadExisting) ||
-            !file.Size(size) || !bytes.TryResize(static_cast<usize>(size)) ||
-            !file.ReadExact(bytes.Data(), bytes.Size()).status) {
-            return false;
-        }
+        return path.TryAppendFormat("{}/{}", root.Root(), relative) &&
+               file.Open(platform::PhysicalFileSystem(), path.CString(), path.ByteCount(),
+                         platform::FileOpenMode::ReadExisting) &&
+               file.Size(size) && bytes.TryResize(static_cast<usize>(size)) &&
+               file.ReadExact(bytes.Data(), bytes.Size()).status;
+    }
 
-        return StringView(bytes.Data(), bytes.Size())
-            .Contains(text, StringComparison::CaseSensitive);
+    // 프로젝트 안 파일의 내용이 text를 담는지다(저장된 패키지의 태그 문자열 확인).
+    bool FileContains(StringView relative, StringView text) noexcept {
+        Array<char> bytes(allocator);
+        return ReadBytes(relative, bytes) && StringView(bytes.Data(), bytes.Size())
+                                                 .Contains(text, StringComparison::CaseSensitive);
     }
 
     Allocator& allocator;

@@ -166,6 +166,29 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
         }
     }
 
+    // 읽을 수 있는 확장자(A2q)는 기본 확장자와 같은 규칙이고 겹치지 않는다.
+    if (info.readableExtensions.Size() > MaxImporterExtensions ||
+        HasDuplicate(info.readableExtensions)) {
+        return invalid();
+    }
+
+    for (StringView extension : info.readableExtensions) {
+        if (!IsToken(extension, MaxImporterExtensionBytes, false, false)) {
+            return invalid();
+        }
+
+        for (StringView own : info.extensions) {
+            if (extension == own) {
+                return invalid();
+            }
+        }
+    }
+
+    // 빈 에셋을 채우는 임포터(A2q)는 파일 하나를 받는다.
+    if (info.fillsExistingAsset && (info.variableSourcesOnly || info.roles.Size() > 1)) {
+        return invalid();
+    }
+
     for (StringView role : info.roles) {
         if (!IsRole(role)) {
             return invalid();
@@ -292,6 +315,11 @@ Result<AssetImporterRegistration> AssetImporterTable::Register(AssetImporter& im
             return Out::Failure(ErrorCode::AlreadyExists);
         }
 
+        if (info.fillsExistingAsset && existing.fillsExistingAsset &&
+            existing.outputType == info.outputType) {
+            return Out::Failure(ErrorCode::AlreadyExists);
+        }
+
         for (StringView extension : info.extensions) {
             for (StringView taken : existing.extensions) {
                 if (extension == taken) {
@@ -314,6 +342,17 @@ Result<AssetImporterRegistration> AssetImporterTable::Register(AssetImporter& im
 AssetImporter* AssetImporterTable::FindById(Guid id) const noexcept {
     for (const Entry& entry : importers_) {
         if (entry.importer->Info().id == id) {
+            return entry.importer;
+        }
+    }
+
+    return nullptr;
+}
+
+AssetImporter* AssetImporterTable::FindFiller(TypeId outputType) const noexcept {
+    for (const Entry& entry : importers_) {
+        const AssetImporterInfo& info = entry.importer->Info();
+        if (info.fillsExistingAsset && info.outputType == outputType) {
             return entry.importer;
         }
     }

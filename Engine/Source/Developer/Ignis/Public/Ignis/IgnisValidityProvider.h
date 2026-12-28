@@ -4,14 +4,17 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 
 namespace rocks {
 
 class EditorPackageSet;
+struct TargetProfile;
 
 // 구운 조명이 지금 편집 상태와 맞는지 판정하는 에디터 hook이다(Docs/Design/Ignis 14.9.10절). 저장된
 // 지문과 관련 광원은 조명 자료의 에디터 패키지에서, 메시 모양 키는 메시의 에디터 패키지에서 읽어
@@ -29,7 +32,7 @@ class EditorPackageSet;
 //   RetryUpdates번 뒤에 다시 읽는다. 읽을 수 있게 될 때까지 Warning은 한 번이다.
 //
 // 사용 예(편집기 셸):
-//   IgnisValidityProvider provider(packages);
+//   IgnisValidityProvider provider(packages, HostProfile::CreateRaw(this, &Shell::Profile));
 //   LightingValidityProvider* previous = SetLightingValidityProvider(&provider);
 //   // 프레임마다
 //   provider.Update();
@@ -46,7 +49,21 @@ public:
     // 잠깐 읽을 수 없던 에셋을 다시 읽기까지의 Update 횟수다.
     static constexpr uint32 RetryUpdates = 30;
 
-    explicit IgnisValidityProvider(EditorPackageSet& packages) noexcept;
+    // 이 에디터의 대상 프로파일을 준다(성공이면 null이 아니다). 메시의 LOD 그룹은 플랫폼마다 굽기
+    // LOD의 모양을 바꾸므로, 굽기(BakeExtractOptions::profile)와 같은 프로파일이어야 한다. LOD
+    // 그룹이 있는 메시를 읽을 때만 부르고, 돌려준 프로파일은 그 Update 동안 쓴다.
+    //
+    // 읽지 못하면 그 오류를 돌려준다. 메시를 읽지 못한 것과 같이 다룬다: 잠깐의 실패
+    // (IsPassingFailure)면 앞선 답을 두고 다시 읽고, 아니면 그 메시를 쓰는 인스턴스는 무효다.
+    using HostProfile = Delegate<Result<const TargetProfile*>()>;
+
+    // 에셋이나 설정의 잘못이 아니라 나중에 같은 읽기가 성공할 수 있는 실패인지다(메모리 부족, 다른
+    // 프로그램이 파일을 쥠 등).
+    static bool IsPassingFailure(ErrorCode error) noexcept;
+
+    // hostProfile을 주지 않으면 LOD 그룹의 보정이 없는 것으로 본다.
+    explicit IgnisValidityProvider(EditorPackageSet& packages,
+                                   HostProfile hostProfile = {}) noexcept;
     ~IgnisValidityProvider() override;
 
     IgnisValidityProvider(const IgnisValidityProvider&) = delete;
@@ -100,6 +117,7 @@ private:
     Result<void> ReadPackage(AssetState& state, ObjectHandle package) noexcept;
 
     EditorPackageSet& packages_;
+    HostProfile hostProfile_;
     // 주소가 고정되어 표 포인터가 다음 Update까지 산다.
     Array<UniquePtr<AssetState>> assets_;
     // 에셋 id → assets_ 번호다.

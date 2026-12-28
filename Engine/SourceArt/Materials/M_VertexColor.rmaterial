@@ -1,0 +1,34 @@
+// Shows the vertex colors as they are (Docs/Design/DynamicMesh 6.6): Unlit, Opaque, Emissive = vertex color.
+// DynamicMeshComponent draws with it when its color override is on, and finds it by a fixed asset id:
+//   asset-import /Engine/Materials/M_VertexColor <this file> --asset-id=b9546239-0602-4339-843c-30b748eb1464
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0d9f-0000-000000000001",
+    "graphs": [
+      {
+        "id": "00000000-0000-0d9f-0000-000000000001",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0d9f-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0d9f-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0d9f-0001-000000000003", "type": "Material.VertexColor", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0d9f-0001-000000000002", "Result"], "to": ["00000000-0000-0d9f-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0d9f-0001-000000000003", "Result"], "to": ["00000000-0000-0d9f-0001-000000000002", "EmissiveColor"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

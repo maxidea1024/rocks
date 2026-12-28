@@ -55,7 +55,7 @@
 namespace rocks::shader {
 
 // 묶음 하나의 소유 사본이다(MaterialShaderBundle의 빌린 값을 복사한다).
-struct DevelopmentMaterialBundle {
+struct ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundle {
     explicit DevelopmentMaterialBundle(Allocator& allocator) noexcept
         : formatId(allocator), source(allocator), traits(allocator), vertexInputTypes(allocator) {
     }
@@ -70,7 +70,7 @@ struct DevelopmentMaterialBundle {
     AssetId asset{};
 
     // 빌린 값이다(이 사본이 사는 동안 유효하다).
-    ROCKS_SHADERCOMPILER_API MaterialShaderBundle View() const noexcept;
+    MaterialShaderBundle View() const noexcept;
 };
 
 // bundle의 공유 사본을 allocator에 만든다(여러 snapshot이 같은 사본을 가리킨다 — 다시 올리기는

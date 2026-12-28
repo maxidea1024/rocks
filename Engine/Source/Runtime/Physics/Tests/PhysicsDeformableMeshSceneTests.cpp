@@ -674,10 +674,11 @@ TEST(Physics_PreparedShapesRejectOtherElements) {
     for (BodyShapeElement* element : {&box, &assetHull, &assetMesh}) {
         CHECK(PrepareBodyShape(*element, unit, PhysicsSettings{}).Error() ==
               ErrorCode::InvalidArgument);
-        CHECK(!element->prepared);
+        CHECK(!CanPrepareBodyShape(*element) && !element->prepared);
     }
 
     BodyShapeElement mesh = BodyShapeElement::DeformableTriangleMesh(DeformQuad());
+    CHECK(CanPrepareBodyShape(mesh));
     REQUIRE(PrepareBodyShape(mesh, unit, PhysicsSettings{}));
     DeformScene scene;
     REQUIRE(scene.scene);

@@ -634,12 +634,24 @@ TEST(AssetKindRegistry_Placement) {
     CHECK(registry.Placement(TypeId{}) == nullptr);
 }
 
+// 기본값으로 만들 수 있는 셸 종류는 정한 것뿐이다(33장 33.12절 13).
+TEST(ShellAssetKinds_CreatableRows) {
+    usize creatable = 0;
+    for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
+        creatable += row.create ? 1 : 0;
+        CHECK(row.create ==
+              (row.toolName == "PhysicalMaterial" || row.toolName == "PhysicalMaterialMask"));
+    }
+
+    CHECK(creatable == 2);
+}
+
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     SystemAllocator allocator;
     CurveTypes curves(allocator);
     AssetKindRegistry registry(allocator, &curves.types);
 
-    // 입력 액션 모듈만 있으면 그 형식만 등록되고 나머지는 Warning 뒤 빠진다.
+    // 커브 에셋 모듈만 있으면 그 형식만 등록되고 나머지는 Warning 뒤 빠진다.
     usize curveRows = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
         auto lease = curves.types.AcquireByToolName(
@@ -649,7 +661,7 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
 
     REQUIRE(curveRows != 0);
     editor::ShellAssetKinds kinds(allocator);
-    REQUIRE(kinds.Register(registry, curves.types));
+    REQUIRE(kinds.Register(registry, curves.types, nullptr));
     CHECK(kinds.Count() == curveRows);
     CHECK(registry.Count() == curveRows);
 
@@ -659,7 +671,7 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     CHECK((curve->categories & AssetCategoryBit(AssetCategory::Misc)) != 0);
     CHECK(!curve->open.IsBound());
 
-    auto twice = kinds.Register(registry, curves.types);
+    auto twice = kinds.Register(registry, curves.types, nullptr);
     REQUIRE(!twice);
     CHECK(twice.Error() == ErrorCode::AlreadyExists);
 
@@ -669,7 +681,7 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     CHECK(registry.Count() == 0);
     auto taken = registry.Register(MakeKind(GeneratedType<FloatCurveAsset>::Id(), "Taken"));
     REQUIRE(taken);
-    auto clash = kinds.Register(registry, curves.types);
+    auto clash = kinds.Register(registry, curves.types, nullptr);
     REQUIRE(clash);
     CHECK(kinds.Count() == all - 1);
     CHECK(registry.Count() == all);
