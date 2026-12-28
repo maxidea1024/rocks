@@ -39,6 +39,17 @@ struct alignas(16) RuntimeVirtualTexturePassConstants {
     shader::ShaderFloat4 runtimeVirtualTextureHeight;
 };
 
+// 화면이 원한 페이지를 적는 머티리얼 pass의 상수다(7.8절). view마다 하나이고, 0으로 채우면 적지
+// 않는다. 만드는 쪽은 Renderer/VirtualTextureSampling.h의 MakeVirtualTextureFeedbackConstants, 푸는
+// 쪽은 /Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualTextureFeedback")
+struct alignas(16) VirtualTextureFeedbackConstants {
+    // 화면 타일의 한 변, 이 프레임에 적는 픽셀의 타일 안 자리 xy, 모든 자리를 지난 횟수다.
+    shader::ShaderUint4 virtualTextureFeedbackSelection;
+    // view의 첫 줄, 프레임 번호의 아래 32 bit, 0, 0이다.
+    shader::ShaderUint4 virtualTextureFeedbackPlace;
+};
+
 // 그린 페이지의 격자다. 압축 CS와 정리 CS의 파라미터가 이름 pageTargets로 포함한다(HLSL 이름은
 // pageTargets_target0이다). 종류가 쓰지 않는 target은 비운다(6.3절의 표).
 ROCKS_SHADER_PARAMETERS()

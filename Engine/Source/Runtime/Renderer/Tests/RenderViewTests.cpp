@@ -537,6 +537,7 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     // 산란은 Deferred ∧ enable ∧ 배율 > 0이다(Forward+는 enable이어도 끔).
     desc.subsurfaceTransmittanceDistance = render::DefaultSubsurfaceTransmittanceDistance;
     desc.renderPath = render::RenderPath::ForwardPlus;
+    desc.post.antiAliasing = render::AntiAliasingMethod::Fxaa;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.viewFlags == 0u);
@@ -547,6 +548,14 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.viewFlags == (render::SubsurfaceViewDualSpecular |
                                   render::SubsurfaceViewScattering | render::ViewFlagDeferred));
+    // 시간 누적이 있는 view만 가상 텍스처의 level에 noise를 더한다(VirtualTexture 7.8절).
+    CHECK((constants.viewFlags & render::ViewFlagVirtualTextureNoise) == 0u);
+    desc.realtimeUpdate = true;
+    desc.post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK((constants.viewFlags & render::ViewFlagVirtualTextureNoise) != 0u);
+    desc.realtimeUpdate = false;
+    desc.post.antiAliasing = render::AntiAliasingMethod::Fxaa;
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);

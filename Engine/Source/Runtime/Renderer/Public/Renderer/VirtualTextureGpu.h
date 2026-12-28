@@ -152,7 +152,8 @@ public:
     Result<void> KeepLayers(const SceneGpuFrame& frame, VirtualTexturePoolId pool) noexcept;
 
     // 장면의 피드백 판을 만들고 비운다. renderSizes는 view마다의 렌더 크기이고 줄을 차례로 나눠
-    // 갖는다. 준비된 가상 텍스처가 없으면 만들지 않는다. 오류: 그래프와 할당 오류.
+    // 갖는다. 크기가 0인 view는 적지 않는다. 적는 view나 준비된 가상 텍스처가 없으면 만들지 않는다.
+    // 오류: 그래프와 할당 오류.
     Result<void> PrepareFeedback(const SceneGpuFrame& frame, const RenderSceneId& scene,
                                  Span<const IntVec2> renderSizes) noexcept;
 
@@ -167,7 +168,8 @@ public:
     Result<VirtualTextureBinding> Binding(const SceneGpuFrame& frame,
                                           VirtualTextureId texture) noexcept;
 
-    // PrepareFeedback에 준 순서의 view다. 이 프레임에 판이 없으면 board가 null이다.
+    // PrepareFeedback에 준 순서의 view다. 이 프레임에 판이 없거나 적지 않는 view면 board가
+    // null이다.
     VirtualTextureFeedbackBinding Feedback(const RenderSceneId& scene, usize view) const noexcept;
 
     // 그래프의 결과를 알린다. 부르지 않고 다음 BeginFrame이 오면 실패로 본다.

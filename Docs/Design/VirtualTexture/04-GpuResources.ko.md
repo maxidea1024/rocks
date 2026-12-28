@@ -46,7 +46,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 피드백을 쓰는 셰이더에는 쓰지 않는 permutation을 함께 둔다. 이 차원은 가상 텍스처를 읽는 머티리얼에만 있다. 쓰지 않는 쪽을 고르는 경우는 둘이다. 셰이더 형식은 지원하지만 장치가 지원하지 않을 때 물체가 사라지지 않게 하는 길이다.
 
 - 장치에 `pixelStores`가 없다.
-- 픽셀 단계의 저장 이미지 수가 장치의 상한을 넘는다. layered base pass는 이미 하나를 쓴다.
+- 픽셀 단계의 저장 이미지 수가 장치의 상한을 넘는다. layered base pass는 이미 하나를 쓴다. 색 대상과 합해서 세는 장치에서는 그 합도 본다(7.8절).
 
 ### GPU 블록 압축(셰이더)
 
@@ -103,7 +103,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
   - 픽셀 깊이를 고치는 머티리얼도 켤 수 없다.
   - 켜지 못한 것은 가려진 픽셀도 적는다. 보이는 면의 요청을 덮지 않도록 덧그리는 칸에 적는다. 머티리얼마다의 표는 7.8절이다.
 - 쓰는 pass: 불투명 base pass(보통, Polyte, 지형), 물, 데칼, 투명. 광원 함수, 볼륨, 후처리 머티리얼, UI는 UE와 달리 쓰지 않는다. 읽을 수는 있고, 다른 pass가 부른 페이지나 가장 거친 페이지를 본다. 이런 곳에서만 읽는 가상 텍스처는 미리 부르기로 채운다. 그림자, 깊이, velocity, capture도 쓰지 않는다.
-- D3D11에서 저장 이미지의 자리는 render target 뒤에 온다. `BasePass/LayeredGBufferPass.rsf`가 이미 쓰는 규칙을 따른다.
+- D3D11에서 저장 이미지는 render target과 번호를 나눠 갖는다. 판은 `register(u7)`에 둔다(7.8절).
 - 칸의 자리와 바퀴 번호는 CPU가 구해 셰이더 상수로 준다(`VirtualTextureFeedbackOffset`).
 - **readback.** 지금의 `SizedReadbackRing`을 쓴다. 준비된 것을 모두 합쳐 처리한다. 프레임마다 다른 픽셀을 보므로 하나를 버리면 그 요청을 잃는다. 판마다 프레임 번호를 붙인다(3.4절 2).
 - 판의 용도는 `RenderTarget | Storage`다. 장치의 readback이 렌더 타깃만 읽는다.

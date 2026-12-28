@@ -60,6 +60,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     limits.viewports = 1;
     limits.colorAttachments =
         Smaller(Query(gl_, GL_MAX_DRAW_BUFFERS), Query(gl_, GL_MAX_COLOR_ATTACHMENTS));
+    limits.pixelOutputs = Query(gl_, GL_MAX_COMBINED_SHADER_OUTPUT_RESOURCES);
     const uint64 uniformBlock = Query64(gl_, GL_MAX_UNIFORM_BLOCK_SIZE);
     limits.constantBufferBytes = uniformBlock > NumericLimits<uint32>::Max()
                                      ? NumericLimits<uint32>::Max()

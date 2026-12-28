@@ -2,9 +2,24 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/SlotArray.h>
-#include <Shared/VirtualTextureLayout.h>
 
 namespace rocks::render {
+
+// 요청과 페이지 테이블 항목의 bit 배치다. 셰이더의 Shared/VirtualTextureLayout.h와 같은 값이고 뜻도
+// 그 파일에 있다. 그 헤더는 Renderer 밖에서 넣을 수 없으므로 여기에 값을 둔다.
+inline constexpr uint32 VirtualTextureRequestCoordinateBits = 12;
+inline constexpr uint32 VirtualTextureRequestCoordinateMask = 0xFFFu;
+inline constexpr uint32 VirtualTextureRequestLevelShift = 24;
+inline constexpr uint32 VirtualTextureRequestLevelMask = 0xFu;
+inline constexpr uint32 VirtualTextureRequestSpaceShift = 28;
+inline constexpr uint32 VirtualTextureRequestLevelBias = 3;
+inline constexpr uint32 VirtualTextureRequestNone = 0xFFFFFFFFu;
+inline constexpr uint32 VirtualTextureEntryTileBits = 10;
+inline constexpr uint32 VirtualTextureEntryTileMask = 0x3FFu;
+inline constexpr uint32 VirtualTextureEntryLevelShift = 20;
+inline constexpr uint32 VirtualTextureEntryLevelMask = 0xFu;
+inline constexpr uint32 VirtualTextureFeedbackColumns = 5;
+inline constexpr uint32 VirtualTextureFeedbackOpaqueColumn = 0;
 
 // 한 축의 페이지 수와 level의 상한이다. 요청의 bit 수가 정한다.
 inline constexpr uint32 VirtualTextureMaxPagesPerAxis = 1u << VirtualTextureRequestCoordinateBits;

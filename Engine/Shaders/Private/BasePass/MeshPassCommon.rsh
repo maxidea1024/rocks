@@ -53,6 +53,8 @@
 #define MESH_PASS_WRITES_DEPTH 0
 #endif
 
+#include "/Engine/Private/VirtualTexture/VirtualTextureFeedbackPass.rsh"
+
 #if MATERIAL_USES_WPO
 // 인스턴스의 WPO 끄기와 최대 변위를 적용한 오프셋이다(Renderer 53.5절 FU5 — UE GetMaterialWorldPositionOffset).
 float3 MeshPassLimitWorldOffset(GpuSceneInstance instance, float3 offset) {
@@ -156,6 +158,7 @@ float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId
 
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.
 MaterialInputs MeshPassMaterialPixelInputs(VertexInputVaryings varyings, bool isFrontFace) {
+    BeginMaterialVirtualTexture(varyings.position.xy);
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
     VertexInputFinishMaterialInputs(inputs);
     return inputs;
@@ -264,5 +267,10 @@ MeshPassPixelInput MeshPassStageVertex(MeshPassVertexInput input, uint instanceI
 
 MaterialInputs MeshPassStagePixelInputs(MeshPassPixelInput varyings, bool isFrontFace) {
     return MeshPassMaterialPixelInputs(varyings, isFrontFace);
+}
+
+// 그리는 물체의 GPU Scene 행이다.
+uint MeshPassStageInstanceIndex(MeshPassPixelInput varyings) {
+    return VertexInputGetInstanceIndex(varyings);
 }
 #endif

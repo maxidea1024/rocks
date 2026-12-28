@@ -162,6 +162,10 @@ void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, ui
 void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
                                      uint32* out) noexcept;
 
+// 피드백 판의 쓰기 텍스처 자리다(VirtualTexture 7.8절). 자리 0은 다층 저장과 Polyte의 것이고,
+// 반투명 조명 볼륨의 표지 pass는 이 자리도 자기 이미지로 바꾼다.
+inline constexpr uint32 VirtualTextureFeedbackSlot = 1;
+
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
 struct MaterialDraw {
@@ -181,6 +185,10 @@ struct MaterialDraw {
     // 라이트맵 계수 atlas의 픽셀 단계 샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만,
     // 텍스처는 textures에 있다). 샘플러는 trilinear·clamp다.
     uint32 lightmapSamplerSlot = NoMaterialBindingSlot;
+    // 피드백을 적는 셰이더의 상수 자리다(VirtualTexture 7.8절). 없으면 아래 둘을 묶지 않는다.
+    uint32 feedbackConstantsSlot = NoMaterialBindingSlot;
+    GraphTextureView feedbackBoard;
+    GraphConstantBuffer feedbackConstants;
 };
 
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
@@ -221,7 +229,7 @@ graphics::SamplerDesc LightmapSamplerDesc() noexcept;
 
 // 머티리얼 상수·텍스처·공유 샘플러·SVT 샘플러와 상수 블록을 묶는다. 샘플러 값 묶기가 실패하면
 // 거짓이다(그 그리기는 건너뛴다).
-bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept;
+ROCKS_RENDERER_API bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept;
 
 // view 설정이 가리키는 2D 텍스처를 import한 결과다. reason이 null이 아니면 쓸 수 없는 이유(영어,
 // "The … {reason}" 꼴)이고 texture는 null이다.

@@ -27,10 +27,11 @@ namespace rocks {
 // 0d: 결과에 이어진 TexCoord만 세는 맞춤 UV(6장, 개정 178)와 custom 출력 module 배치(IR 판 11).
 // 0e·0f: 색 투과와 closure의 specular profile(LayeredSurface 10장·12.3절).
 // 10: 위 둘(0d와 0f)을 합친 생성 원문.
-// 11: 런타임 가상 텍스처를 읽는 노드와 텍스처 slot의 내용 종류(VirtualTexture 7.6절).
+// 11: Displacement 핀의 번역(Rendering).
+// 12: 런타임 가상 텍스처를 읽는 노드와 텍스처 slot의 내용 종류(VirtualTexture 7.6절).
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
     Guid{0x524f434b4d415452ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d41544eull, 0x0000000000000011ull}};
+    Guid{0x524f434b4d41544eull, 0x0000000000000012ull}};
 
 // 번역 너겟 bucket이다(소문자 규칙 — UE "MaterialTranslation" 버킷 대응, 12.1절).
 inline constexpr char MaterialTranslationBucket[] = "material_translation";

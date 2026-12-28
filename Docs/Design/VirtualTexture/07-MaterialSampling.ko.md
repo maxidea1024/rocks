@@ -154,11 +154,14 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **view 상수.** `ViewConstants`의 크기는 늘리지 않는다. OpenGL ES의 compute 상수 상한까지 남은 자리가 거의 없다. noise를 쓰는지는 `viewFlags`의 bit 하나이고, 프레임 번호는 이미 있는 값을 쓴다. 다른 카메라의 view(그림자, 반사 capture)는 bit가 꺼져 두 level을 섞는다. level의 noise는 view의 값이라 깊이 pass와 base pass가 같은 픽셀에서 같은 level을 고른다. 다르면 opacity mask가 두 pass에서 달라져 구멍이 난다.
 
-**피드백 상수.** 판과 함께 pass의 자원 구조체 `VirtualTextureFeedbackPass`에 둔다: 판(저장 이미지)과 `VirtualTextureFeedbackConstants`의 두 uint4(칸의 크기, 이번 프레임의 자리, 바퀴 번호, view의 첫 줄, 전체 프레임 번호). 피드백 permutation의 셰이더만 이 구조체를 선언한다. 해시에는 전체 프레임 번호가 필요하다. 8로 나눈 나머지를 쓰면 칸의 픽셀 수가 8의 배수라 한 픽셀이 늘 같은 요청을 고른다.
+**피드백 상수.** 피드백 permutation의 셰이더만 판(저장 이미지)과 상수 블록 `VirtualTextureFeedback`을 선언한다. 블록은 두 uint4다: 칸의 크기, 이번 프레임의 자리, 바퀴 번호, view의 첫 줄, 전체 프레임 번호. 렌더러는 둘을 머티리얼의 자원과 함께 그리기마다 묶는다(`BindMaterial`). 모든 셰이더가 나눠 쓰는 상수의 자리(`RendererSharedConstantSlots`)에는 넣지 않는다. 자리가 모자라고, 가상 텍스처를 읽지 않는 그리기에는 쓸모가 없다. 판의 자리는 `writableTextures`의 둘째다. 첫째는 layer 표면의 저장 이미지다. 해시에는 전체 프레임 번호가 필요하다. 8로 나눈 나머지를 쓰면 칸의 픽셀 수가 8의 배수라 한 픽셀이 늘 같은 요청을 고른다.
 
-**셰이더.** `VirtualTextureMaterial.rsh`가 정적 변수 하나에 이 픽셀의 상태(noise, 피드백 여부, 요청)를 둔다. `MATERIAL_PASS_FILL_VIEW_FIELDS`가 view 상수와 픽셀 위치로 채운다. 채우지 않는 pass에서는 0이고, 두 level을 섞고 적지 않는 안전한 기본값이다. `VirtualTextureLoad`는 요청을 만나면 하나를 고른다(k번째 요청이 1/k의 확률로 남는다). pass의 픽셀 셰이더는 머티리얼을 계산한 뒤 남은 요청 하나를 판에 적는다(`MaterialVirtualTextureFeedback`).
+**셰이더.** `VirtualTextureMaterial.rsh`가 정적 변수 하나에 이 픽셀의 상태(noise, 피드백 여부, 요청)를 둔다. `BeginMaterialVirtualTexture`가 view 상수와 픽셀 위치로 채운다. 채우지 않는 pass에서는 0이고, 두 level을 섞고 적지 않는 안전한 기본값이다. `VirtualTextureLoad`는 요청을 만나면 하나를 고른다(k번째 요청이 1/k의 확률로 남는다). pass의 픽셀 셰이더는 머티리얼을 계산한 뒤 남은 요청 하나를 판에 적는다(`WriteMaterialVirtualTextureFeedback`).
 
-**적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
+- 픽셀 위치는 view 사각형 안의 좌표다. Radia 카드만 대상 전체의 좌표를 쓴다(`MATERIAL_PASS_FEEDBACK_WHOLE_TARGET`). 카드마다 view 사각형이 달라, 빼면 카드들이 판의 같은 칸에 겹친다.
+- D3D11은 픽셀 단계의 쓰기 자원과 렌더 타깃이 한 번호를 나눠 갖는다. 그래서 판을 `register(u7)`로 못박는다. 렌더 타깃은 많아야 일곱이다. FXC가 실패한 셰이더의 대체 경로(SPIRV-Cross)도 이 번호를 지킨다(ShaderSystem 7.2절 13항).
+
+**적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. 투명은 픽셀마다 조명하는 셰이더와 Deferred view에서 볼륨으로 조명하는 셰이더(`TranslucentVolumePixel`)가 모두 적는다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
 
 Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나로 보고 자기 자리를 판에 받는다. 적지 않으면 처음 찍힌 때의 거친 페이지가 카드에 남는다. 카드는 돌아가며 다시 찍히므로 페이지가 온 다음 바퀴에 자세해진다. 반사 capture는 찍는 순간이 한 번이라 적지 않고, 그때 있던 페이지로 읽는다.
 
@@ -175,20 +178,39 @@ Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나�
 | 물: 자르지 않음 / 자름 | 켬 / 끔 | 덧그림 |
 | 데칼, 투명(깊이를 쓰지 않음) | 켬 | 덧그림 |
 
-- 자르면서 가상 텍스처를 읽는 머티리얼이 장면에 있으면 그 장면의 view는 깊이 pass를 반드시 돌리고, 그 머티리얼의 base pass는 깊이를 쓰지 않는다. layer 표면 view의 규칙과 같은 자리다. 이 까닭만으로 돌린 깊이 pass는 AO와 가림 컬링을 켤지 정하는 데 쓰지 않는다. 물체가 드나들 때 그 효과가 켜졌다 꺼지기 때문이다.
+- 자르면서 가상 텍스처를 읽는 물체가 view에 보이면 그 view는 깊이 pass를 반드시 돌리고(`VirtualTextureFeedbackNeedsDepthPass`), 그 머티리얼의 base pass는 깊이를 쓰지 않는다. layer 표면 view의 규칙과 같은 자리다. 이 까닭만으로 돌린 깊이 pass는 AO와 가림 컬링과 voxel 확산을 켤지 정하는 데 쓰지 않는다. 물체가 드나들 때 그 효과가 켜졌다 꺼지기 때문이다(`steadyPrepass`). Forward의 화면 공간 반사는 켜진 채로 HZB의 프레임만 달라지므로, 깊이 pass가 있으면 이번 프레임의 것을 쓴다.
 - 이른 깊이 시험을 켤 수 없는 것은 가려진 픽셀도 적는다. 불투명 칸에 적으면 뒤에 있는 것이 앞에 보이는 것의 요청을 덮어, 보이는 면이 끝내 자세해지지 않을 수 있다. 덧그림 칸은 넷이고 프레임마다 자리가 흩어지므로 덮어도 다음에 적힌다.
 - wireframe view에서는 잘린 픽셀이 깊이를 남길 수 있다. 선의 픽셀뿐이라 그대로 둔다.
 
-**렌더러의 순서.** 장면의 view들을 준비한 뒤 `PrepareFeedback`을 부르고, view 상수에 `Feedback(view)`의 값을 넣는다. 피드백 판을 쓰는 view는 화면을 그리는 view뿐이다. 판을 만들지 못하면 Error를 한 번 남기고 그 프레임은 적지 않는다.
+**렌더러의 순서.** 렌더러는 `RuntimeVirtualTextureFeedback` 하나를 갖는다. 장면마다 다음 차례로 쓴다.
+
+1. 페이지를 묶은 뒤 `OpenScene`에 view마다의 크기와 Radia 카드 atlas의 크기를 준다. 여기서 `PrepareFeedback`이 판의 줄을 나눈다. 반사 capture와 하늘빛 capture의 크기는 0이고, 크기가 0인 view는 줄을 받지 않는다.
+2. view나 카드를 그리기 전에 `SelectView`로 줄을 고른다. 고르지 않은 동안과 줄이 없는 view에서는 1×1의 판과 0인 상수를 묶는다.
+3. 그리기를 기록할 때 `Current`가 판과 상수를 준다. pass는 판을 쓰기로 선언한다. 같은 판을 여러 pass가 쓰므로 렌더 그래프가 그 사이에 순서를 둔다.
+4. `CloseScene`이 판을 닫는다.
+
+판을 만들지 못한 장면은 Error를 남기고 그 프레임에 적지 않는다. 모든 장면이 성공한 프레임이 지나기 전에는 다시 남기지 않는다. 그래서 장면 하나만 계속 실패해도 한 번이다.
+
+**permutation 고르기.** 피드백이 있는 셰이더는 다음을 모두 지킬 때 고른다(`WritesVirtualTextureFeedback`).
+
+- 산출물에 피드백 permutation이 있다. 가상 텍스처를 읽는 머티리얼이고 형식이 픽셀 단계의 저장 이미지를 지원한다.
+- 장치에 `pixelStores`가 있다.
+- 픽셀 단계의 저장 이미지 수가 장치의 상한 안이다. layer 표면의 base pass는 하나를 이미 쓴다.
+- 장치가 색 대상과 저장 이미지를 합해서 세면(`DeviceLimits::pixelOutputs`), 형식이 허락하는 색 대상의 수와 저장 이미지의 수를 더해 그 안이다. OpenGL ES의 `GL_MAX_COMBINED_SHADER_OUTPUT_RESOURCES`와 Vulkan의 `maxFragmentCombinedOutputResources`다. D3D와 Metal에는 이런 상한이 없어 값이 0이고, 0은 견주지 않는다. 픽셀 단계의 storage buffer도 이 상한에 들지만 더하지 않는다. 피드백이 없는 permutation과 수가 같고, 셰이더를 열기 전에는 알 수 없다.
+
+장치에 `pixelStores`가 있는데 상한 때문에 고르지 못하면 Warning을 한 번 남긴다. 그런 장치에서는 다른 pass가 부른 페이지와 미리 부른 페이지만 온다.
+
+pass의 실제 색 대상 수가 아니라 형식의 최댓값으로 견준다. 깊이 pass를 반드시 돌릴지는 pass를 열기 전에 정하므로, pass마다 답이 다르면 자르는 물체가 깊이 pass 없이 이른 깊이 시험을 받는다.
 
 **시험.** 번역은 golden과 규칙마다의 오류, 묶기는 기록 장치에서 pass의 선언과 상수, 셰이더는 세 형식의 컴파일이다. 픽셀은 VT5e다. 다음은 실수를 놓치기 쉬워 따로 둔다.
 
 - 실제 쿠킹의 길(`MakeMaterialTranslationTarget`)로 번역한 머티리얼의 `usesVirtualTexture`가 참이다. 시험만 켜 주면 제품에서 늘 상수여도 모른다.
-- 장치에 `pixelStores`가 없으면 피드백 없는 셰이더로 그린다. 그리기 수가 0이 아니다.
+- 장치에 `pixelStores`가 없으면 피드백 없는 셰이더로 그린다. 그리기 수가 0이 아니다(VT5e의 장면).
+- 렌더러가 pass마다 판의 쓰기를 선언하고 묶는다. 렌더러 전체가 있어야 볼 수 있으므로 VT5e의 장면에서 페이지가 끝까지 자세해지는 것으로 확인한다. 자르는 물체와 볼륨 조명 투명과 데칼과 Radia 카드가 읽는 페이지를 따로 둔다.
+- D3D11의 두 컴파일 경로에서 판의 번호가 7이다.
 - 픽셀마다 가상 텍스처를 넷 읽을 때, 화면 타일 하나의 픽셀들이 한 바퀴 동안 적은 요청에 넷이 모두 있다(셰이더와 같은 식의 C++ 계산). 한 픽셀은 바퀴마다 하나를 고르므로 픽셀 하나로는 단언하지 않는다.
 - 해석적 미분을 쓰는 생성 원문에서 피드백이 있는 읽기는 노드마다 하나다.
-
-**확인할 것.** OpenGL ES의 `MAX_COMBINED_SHADER_OUTPUT_RESOURCES`(렌더 타깃과 저장 이미지의 합)를 지금은 검사하지 않는다. 장치의 상한으로 읽어 4.1절의 둘째 경우에 넣는다.
+- 크기가 0인 view와 고르지 않은 view는 1×1의 판을 받고 다른 view의 줄에 적지 않는다.
 
 ## 7.9 시험 장면(VT5e)
 

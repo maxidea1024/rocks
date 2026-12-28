@@ -53,6 +53,7 @@ static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
 static_assert(ViewFlagLayeredRoughRefraction == VIEW_FLAG_LAYERED_ROUGH_REFRACTION);
 static_assert(ViewFlagRoughDiffuse == VIEW_FLAG_ROUGH_DIFFUSE);
+static_assert(ViewFlagVirtualTextureNoise == VIEW_FLAG_VIRTUAL_TEXTURE_NOISE);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),

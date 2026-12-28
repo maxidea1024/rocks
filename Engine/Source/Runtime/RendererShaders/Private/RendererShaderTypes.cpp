@@ -474,6 +474,55 @@ static_assert(static_cast<uint32>(StaticLightingPolicy::None) == STATIC_LIGHTING
 constexpr shader::ShaderPermutationDimension StaticLightingPolicyDimensions[] = {
     shader::ShaderPermutationDimension::Enum("STATIC_LIGHTING_POLICY", StaticLightingPolicyNames)};
 
+// 피드백을 적는 픽셀 셰이더의 차원이다(Docs/Design/VirtualTexture 7.8절).
+constexpr shader::ShaderPermutationDimension VirtualTextureFeedbackDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("VIRTUAL_TEXTURE_FEEDBACK")};
+constexpr shader::ShaderPermutationDimension StaticLightingFeedbackDimensions[] = {
+    StaticLightingPolicyDimensions[0], VirtualTextureFeedbackDimensions[0]};
+
+// 피드백 차원을 더한 타입의 거르기다. BaseCount는 앞 차원의 퍼뮤테이션 수다. 적지 않는 쪽은
+// BaseFilter 그대로다.
+template <shader::ShaderMaterialShouldCompileFunction BaseFilter, uint32 BaseCount>
+bool FeedbackPassShouldCompile(Span<const uint8> traitsBytes,
+                               shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                               const shader::ShaderFormatFacts& format) noexcept {
+    if (!BaseFilter(traitsBytes, vertexInputType, permutationId % BaseCount, format)) {
+        return false;
+    }
+
+    if (permutationId < BaseCount) {
+        return true;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && VirtualTextureFeedbackPassNeeded(traits, format);
+}
+
+// 적는 쪽만 픽셀 단계의 저장 이미지가 필요하다. 이 기능이 없는 형식에서도 나머지는 남는다.
+template <uint32 BaseCount>
+uint32 FeedbackPassFeatures(Span<const uint8>, shader::VertexInputTypeId, uint32 permutationId,
+                            const shader::ShaderFormatFacts& format) noexcept {
+    return permutationId < BaseCount ? 0u : format.features & shader::ShaderFeaturePixelStorage;
+}
+
+// 픽셀 셰이더 타입 desc에 피드백 차원을 더한다. BaseFilter는 desc의 거르기다.
+template <shader::ShaderMaterialShouldCompileFunction BaseFilter>
+constexpr shader::ShaderTypeDesc WithVirtualTextureFeedback(shader::ShaderTypeDesc desc) noexcept {
+    desc.materialShouldCompile = &FeedbackPassShouldCompile<BaseFilter, 1>;
+    desc.materialFeatures = &FeedbackPassFeatures<1>;
+    desc.permutation.dimensions = VirtualTextureFeedbackDimensions;
+    return desc;
+}
+
+// 정적 조명 정책 차원이 있는 타입이다.
+template <shader::ShaderMaterialShouldCompileFunction BaseFilter>
+constexpr shader::ShaderTypeDesc WithStaticLightingFeedback(shader::ShaderTypeDesc desc) noexcept {
+    desc.materialShouldCompile = &FeedbackPassShouldCompile<BaseFilter, StaticLightingPolicyCount>;
+    desc.materialFeatures = &FeedbackPassFeatures<StaticLightingPolicyCount>;
+    desc.permutation.dimensions = StaticLightingFeedbackDimensions;
+    return desc;
+}
+
 // 엔진 메시 타입의 거르기: 메시 정점
 // 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth)만(velocity).
 bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
@@ -495,7 +544,8 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
-    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>()};
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 // renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
 constexpr shader::ShaderTypeDesc
@@ -540,10 +590,12 @@ constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeStaticLightingPas
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
     &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
     shader::ShaderRenderPathForwardPlus);
-constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeStaticLightingPass(
-    ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
-    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
-    shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = WithStaticLightingFeedback<
+    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>>(
+    MakeStaticLightingPass(
+        ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
+        &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
+        shader::ShaderRenderPathForwardPlus));
 // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
 // 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
 // 메시 pass 자원에 Polyte 정점 입력이 보이는 표면을 되찾는 자원을 더한 것이다(Docs/Design/Polyte
@@ -556,7 +608,8 @@ constexpr shader::ShaderParameterLayout PolyteSurfacePassLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
-    shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>()};
+    shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeGBufferPass(shader::ShaderTypeName name, StringView entry,
                                                  uint32 stage) noexcept {
@@ -571,7 +624,8 @@ constexpr shader::ShaderTypeDesc MakeGBufferPass(shader::ShaderTypeName name, St
 constexpr shader::ShaderTypeDesc GBufferVertexDesc =
     MakeGBufferPass(GBufferVertexType, "GBufferVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc GBufferPixelDesc =
-    MakeGBufferPass(GBufferPixelType, "GBufferPixel", shader::ShaderStagePixel);
+    WithStaticLightingFeedback<&StaticLightingPassShouldCompile<&GBufferPassShouldCompile>>(
+        MakeGBufferPass(GBufferPixelType, "GBufferPixel", shader::ShaderStagePixel));
 
 // 메시 pass 자원에 visibility buffer로 래스터하는 자원을 더한 것이다(Docs/Design/Polyte 5.7절).
 constexpr shader::ShaderParameterLayout PolyteMaterialRasterLayouts[] = {
@@ -671,7 +725,8 @@ constexpr shader::ShaderParameterLayout PolyteViewDepthMaterialLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
-    shader::ShaderParameterLayoutOf<PolyteClusterListParameters>()};
+    shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 constexpr shader::ShaderTypeDesc MakePolyteViewDepthMaterial(shader::ShaderTypeName name,
                                                              uint32 stage) noexcept {
@@ -710,9 +765,11 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName n
 constexpr shader::ShaderTypeDesc LayeredGBufferVertexDesc =
     MakeLayeredGBufferPass(LayeredGBufferVertexType, "LayeredGBufferVertex",
                            shader::ShaderStageVertex, shader::ShaderFeatureAdaptiveSurface);
-constexpr shader::ShaderTypeDesc LayeredGBufferPixelDesc = MakeLayeredGBufferPass(
-    LayeredGBufferPixelType, "LayeredGBufferPixel", shader::ShaderStagePixel,
-    shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage);
+constexpr shader::ShaderTypeDesc LayeredGBufferPixelDesc =
+    WithVirtualTextureFeedback<&MaterialPassShouldCompile<&OpaquePassNeeded>>(
+        MakeLayeredGBufferPass(
+            LayeredGBufferPixelType, "LayeredGBufferPixel", shader::ShaderStagePixel,
+            shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage));
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -1030,8 +1087,9 @@ constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
     MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
                      shader::ShaderStageVertex, &RadiaCardCaptureShouldCompile, 0);
 constexpr shader::ShaderTypeDesc RadiaCardCapturePixelDesc =
-    MakeMaterialPass(RadiaCardCapturePixelType, RadiaCardCaptureSource, "RadiaCardCapturePixel",
-                     shader::ShaderStagePixel, &RadiaCardCaptureShouldCompile, 0);
+    WithVirtualTextureFeedback<&RadiaCardCaptureShouldCompile>(
+        MakeMaterialPass(RadiaCardCapturePixelType, RadiaCardCaptureSource, "RadiaCardCapturePixel",
+                         shader::ShaderStagePixel, &RadiaCardCaptureShouldCompile, 0));
 
 // 정점 입력 Polyte의 카드 캡처다(Docs/Design/Polyte 5.8.4절). 불투명과 마스크 머티리얼이면 늘 있다.
 bool PolyteRadiaCardShouldCompile(Span<const uint8> traitsBytes,
@@ -1055,7 +1113,8 @@ constexpr shader::ShaderTypeDesc MakePolyteRadiaCard(shader::ShaderTypeName name
 constexpr shader::ShaderTypeDesc PolyteRadiaCardVertexDesc =
     MakePolyteRadiaCard(PolyteRadiaCardVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc PolyteRadiaCardPixelDesc =
-    MakePolyteRadiaCard(PolyteRadiaCardPixelType, shader::ShaderStagePixel);
+    WithVirtualTextureFeedback<&PolyteRadiaCardShouldCompile>(
+        MakePolyteRadiaCard(PolyteRadiaCardPixelType, shader::ShaderStagePixel));
 
 // 앞층 반사의 표면(37.5r절 4.1)의 거르기다. OpenGL에는 Radia가 없다.
 bool RadiaFrontLayerShouldCompile(Span<const uint8> traitsBytes,
@@ -1828,7 +1887,8 @@ constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
-    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
@@ -1842,7 +1902,8 @@ constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name
 constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
     MakeTranslucentPass(TranslucentVertexType, "TranslucentVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
-    MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
+    WithVirtualTextureFeedback<&MaterialPassShouldCompile<&TranslucentPassNeeded>>(
+        MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel));
 
 // 볼륨 조명 투명 pass(52.12절 TLV6a — 머티리얼 pass, Deferred만, 투명 pass 레이아웃 +
 // TranslucencyLightingVolume, 엔트리는 투명 pass와 같은 이름)다.
@@ -1855,7 +1916,8 @@ constexpr shader::ShaderParameterLayout TranslucentVolumeLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
-    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>()};
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 stage) noexcept {
@@ -1869,8 +1931,10 @@ MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 
 
 constexpr shader::ShaderTypeDesc TranslucentVolumeVertexDesc = MakeTranslucentVolumePass(
     TranslucentVolumeVertexType, "TranslucentVertex", shader::ShaderStageVertex);
-constexpr shader::ShaderTypeDesc TranslucentVolumePixelDesc = MakeTranslucentVolumePass(
-    TranslucentVolumePixelType, "TranslucentPixel", shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc TranslucentVolumePixelDesc =
+    WithVirtualTextureFeedback<&MaterialPassShouldCompile<&TranslucentVolumePassNeeded>>(
+        MakeTranslucentVolumePass(TranslucentVolumePixelType, "TranslucentPixel",
+                                  shader::ShaderStagePixel));
 
 // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 머티리얼 pass, Deferred만, 메시 pass 넷 +
 // TranslucencyLightingVolume·TranslucencyVolumeMark, 요구 기능 pixelStorage)다.
@@ -1942,7 +2006,8 @@ constexpr shader::ShaderParameterLayout SingleLayerWaterLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
-    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeWaterPass(shader::ShaderTypeName name, StringView entry,
                                                uint32 stage, uint32 renderPaths) noexcept {
@@ -1956,11 +2021,13 @@ constexpr shader::ShaderTypeDesc MakeWaterPass(shader::ShaderTypeName name, Stri
 constexpr shader::ShaderTypeDesc SingleLayerWaterVertexDesc = MakeWaterPass(
     SingleLayerWaterVertexType, "SingleLayerWaterVertex", shader::ShaderStageVertex, 0);
 constexpr shader::ShaderTypeDesc SingleLayerWaterForwardPixelDesc =
-    MakeWaterPass(SingleLayerWaterForwardPixelType, "SingleLayerWaterForwardPixel",
-                  shader::ShaderStagePixel, shader::ShaderRenderPathForwardPlus);
+    WithVirtualTextureFeedback<&SingleLayerWaterPassShouldCompile>(
+        MakeWaterPass(SingleLayerWaterForwardPixelType, "SingleLayerWaterForwardPixel",
+                      shader::ShaderStagePixel, shader::ShaderRenderPathForwardPlus));
 constexpr shader::ShaderTypeDesc SingleLayerWaterGBufferPixelDesc =
-    MakeWaterPass(SingleLayerWaterGBufferPixelType, "SingleLayerWaterGBufferPixel",
-                  shader::ShaderStagePixel, shader::DeferredShaderRenderPaths);
+    WithVirtualTextureFeedback<&SingleLayerWaterPassShouldCompile>(
+        MakeWaterPass(SingleLayerWaterGBufferPixelType, "SingleLayerWaterGBufferPixel",
+                      shader::ShaderStagePixel, shader::DeferredShaderRenderPaths));
 
 constexpr shader::ShaderTypeDesc MakeDistortionPass(shader::ShaderTypeName name, StringView entry,
                                                     uint32 stage) noexcept {
@@ -1982,7 +2049,8 @@ constexpr shader::ShaderParameterLayout DecalLayouts[] = {
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<DecalConstants>()};
+    shader::ShaderParameterLayoutOf<DecalConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualTextureFeedbackConstants>()};
 
 constexpr shader::ShaderParameterLayout DecalVertexLayouts[] = {
     shader::ShaderParameterLayoutOf<DecalConstants>()};
@@ -2000,16 +2068,15 @@ bool DecalPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTy
     return StageCondition(traits);
 }
 
+template <shader::ShaderMaterialShouldCompileFunction Filter>
 constexpr shader::ShaderTypeDesc MakeDecalPixel(shader::ShaderTypeName name, StringView source,
-                                                shader::ShaderMaterialShouldCompileFunction filter,
                                                 uint32 renderPaths) noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, name.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
-    desc.materialShouldCompile = filter;
     desc.renderPaths = renderPaths;
     desc.parameterLayouts = DecalLayouts;
-    return desc;
+    return WithVirtualTextureFeedback<Filter>(desc);
 }
 
 constexpr shader::ShaderTypeDesc MakeDecalVertex() noexcept {
@@ -2021,18 +2088,20 @@ constexpr shader::ShaderTypeDesc MakeDecalVertex() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc DeferredDecalVertexDesc = MakeDecalVertex();
-constexpr shader::ShaderTypeDesc DeferredDecalPixelDesc = MakeDecalPixel(
-    DeferredDecalPixelType, DeferredDecalGBufferSource,
-    &DecalPassShouldCompile<&DeferredDecalPassNeeded>, shader::ShaderRenderPathDeferred);
-constexpr shader::ShaderTypeDesc DBufferDecalPixelDesc = MakeDecalPixel(
-    DBufferDecalPixelType, DBufferDecalSource, &DecalPassShouldCompile<&DBufferDecalPassNeeded>,
-    shader::DBufferShaderRenderPaths);
-constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc = MakeDecalPixel(
-    DeferredDecalEmissivePixelType, DeferredDecalEmissiveSource,
-    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::DBufferShaderRenderPaths);
-constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDecalPixel(
-    DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
-    &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::DeferredShaderRenderPaths);
+constexpr shader::ShaderTypeDesc DeferredDecalPixelDesc =
+    MakeDecalPixel<&DecalPassShouldCompile<&DeferredDecalPassNeeded>>(
+        DeferredDecalPixelType, DeferredDecalGBufferSource, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc DBufferDecalPixelDesc =
+    MakeDecalPixel<&DecalPassShouldCompile<&DBufferDecalPassNeeded>>(
+        DBufferDecalPixelType, DBufferDecalSource, shader::DBufferShaderRenderPaths);
+constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc =
+    MakeDecalPixel<&DecalPassShouldCompile<&DecalEmissivePassNeeded>>(
+        DeferredDecalEmissivePixelType, DeferredDecalEmissiveSource,
+        shader::DBufferShaderRenderPaths);
+constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc =
+    MakeDecalPixel<&DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>>(
+        DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
+        shader::DeferredShaderRenderPaths);
 
 // 광선이 맞은 자리에 쌓는 CS(Docs/Design/RayScene 10.15.3절)의 거르기다. 히트의 표면과 같은
 // 쿠킹에만 있다.
@@ -4637,6 +4706,11 @@ bool RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& 
            (traits.engineDefaultMaterial || traits.virtualTextureOutputs != 0);
 }
 
+bool VirtualTextureFeedbackPassNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                      const shader::ShaderFormatFacts& format) noexcept {
+    return traits.usesVirtualTexture && (format.features & shader::ShaderFeaturePixelStorage) != 0;
+}
+
 bool RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
                                       uint32 permutationId) noexcept {
     const uint8 outputs = RuntimeVirtualTexturePassOutputs(
@@ -4693,6 +4767,21 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
 
+    // 피드백을 적을 수 있는 픽셀 셰이더다(Docs/Design/VirtualTexture 7.8절). 가상 텍스처를 읽는
+    // 머티리얼은 적는 쪽도 있어야 한다.
+    const bool feedback = VirtualTextureFeedbackPassNeeded(traits, facts);
+    const auto presentFeedback = [&](const shader::ShaderTypeDesc& type, bool needed,
+                                     uint32 permutation) noexcept {
+        return !needed || !feedback || !shader::ShaderTypeAvailableInFormat(type, facts) ||
+               set.FindMaterialEntry(bundleId, type.nameHash,
+                                     traits.domain == MaterialDomain::DeferredDecal
+                                         ? shader::NoVertexInputType
+                                         : vertexInputType,
+                                     permutation)
+                   .IsOk();
+    };
+    constexpr uint32 Writes = VirtualTextureFeedbackPermutation(true);
+
     // 라이트맵 정책 퍼뮤테이션(30.6.4절 RS7e1)이다. 거르기와 같은 조건이다.
     const auto presentLightmap = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
         return !needed || !StaticLightingPermutationNeeded(traits, vertexInputType, facts) ||
@@ -4706,8 +4795,10 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // 영역은 메시 pass 타입이 없어 그릴 수 없다.
     if (traits.domain == MaterialDomain::DeferredDecal) {
         const auto decal = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
-            return !needed || !shader::ShaderTypeAvailableInFormat(type, facts) ||
-                   set.FindMaterialEntry(bundleId, type.nameHash, shader::NoVertexInputType).IsOk();
+            return presentFeedback(type, needed, Writes) &&
+                   (!needed || !shader::ShaderTypeAvailableInFormat(type, facts) ||
+                    set.FindMaterialEntry(bundleId, type.nameHash, shader::NoVertexInputType)
+                        .IsOk());
         };
         const bool complete =
             decal(DeferredDecalPixelDesc, DeferredDecalPassNeeded(traits)) &&
@@ -4783,9 +4874,26 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                  .IsOk());
     }
 
+    const bool opaque = !translucent && !water;
+    constexpr uint32 PlainWrites =
+        StaticLightingFeedbackPermutation(StaticLightingPolicy::None, true);
+    constexpr uint32 LightmapWrites =
+        StaticLightingFeedbackPermutation(StaticLightingPolicy::Lightmap, true);
+    const bool lightmaps = StaticLightingPermutationNeeded(traits, vertexInputType, facts);
+    const bool feedbackPixels =
+        presentFeedback(ForwardOpaquePixelDesc, opaque, PlainWrites) &&
+        presentFeedback(ForwardOpaquePixelDesc, opaque && lightmaps, LightmapWrites) &&
+        presentFeedback(GBufferPixelDesc, gbuffer, PlainWrites) &&
+        presentFeedback(GBufferPixelDesc, gbuffer && lightmaps, LightmapWrites) &&
+        presentFeedback(LayeredGBufferPixelDesc, opaque, Writes) &&
+        presentFeedback(SingleLayerWaterForwardPixelDesc, water, Writes) &&
+        presentFeedback(SingleLayerWaterGBufferPixelDesc, water, Writes) &&
+        presentFeedback(TranslucentPixelDesc, translucent, Writes) &&
+        presentFeedback(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits), Writes);
+
     const bool complete =
         present(RuntimeVirtualTextureVertexDesc, virtualTexture) && virtualTexturePixels &&
-        present(ForwardOpaqueVertexDesc, !translucent && !water) &&
+        feedbackPixels && present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&
         present(SingleLayerWaterVertexDesc, water) &&
         present(SingleLayerWaterForwardPixelDesc, water) &&
@@ -4830,8 +4938,20 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                          GBufferPassFitsFormat(traits, facts);
     const bool layered = shader::ShaderTypeAvailableInFormat(LayeredGBufferPixelDesc, facts);
     const bool raster = DepthPassVertexNeeded(traits);
+    // 가상 텍스처를 읽는 머티리얼은 피드백을 적는 픽셀 셰이더도 있어야 한다.
+    const bool feedback = VirtualTextureFeedbackPassNeeded(traits, facts);
+    const auto foundFeedback = [&](const shader::ShaderTypeDesc& type,
+                                   uint32 permutation) noexcept {
+        return !feedback || set.FindMaterialEntry(bundleId, type.nameHash,
+                                                  PolyteVertexInputName.hash, permutation)
+                                .IsOk();
+    };
+    constexpr uint32 Writes = VirtualTextureFeedbackPermutation(true);
     return (gbuffer || layered) && found(PolyteRadiaCardVertexDesc) &&
-           found(PolyteRadiaCardPixelDesc) &&
+           found(PolyteRadiaCardPixelDesc) && foundFeedback(PolyteRadiaCardPixelDesc, Writes) &&
+           (!gbuffer || foundFeedback(GBufferPixelDesc, StaticLightingFeedbackPermutation(
+                                                            StaticLightingPolicy::None, true))) &&
+           (!layered || foundFeedback(LayeredGBufferPixelDesc, Writes)) &&
            (!raster ||
             (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc) &&
              found(PolyteViewDepthMaterialVertexDesc) && found(PolyteViewDepthMaterialPixelDesc) &&

@@ -43,6 +43,8 @@
 #define MATERIAL_PASS_LAYERED_LIGHTING 1
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 깊이를 쓰지 않는 pass다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Distortion/DistortionCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
@@ -625,6 +627,7 @@ void WriteTranslucentComposition(TranslucentComposition composition, float4 fog,
 }
 #endif
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     // 대표 directional 광원의 정점 구름 그림자(보간 값)다.
@@ -712,5 +715,6 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
         output.target0 = float4(0.0, 0.0, 0.0, holdoutCoverage);
     }
 
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
     return output;
 }

@@ -2412,6 +2412,8 @@ private:
         // 퍼뮤테이션만, 아니면 없음).
         uint32 lightmapTextureSlot = 0xFFFF'FFFFu;
         uint32 lightmapSamplerSlot = 0xFFFF'FFFFu;
+        // 피드백을 적는 픽셀 셰이더의 상수 자리다(VirtualTexture 7.8절 — 적지 않으면 없음).
+        uint32 feedbackConstantsSlot = 0xFFFF'FFFFu;
         bool ready = false;
     };
 
@@ -2859,6 +2861,25 @@ private:
         MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
         Array<GraphTexture>* declared) noexcept;
 
+    // 셰이더가 피드백을 적으면 지금 고른 view의 판과 상수를 draw에 넣고 판의 쓰기를 pass에
+    // 선언한다(VirtualTexture 7.8절). declared는 AppendMaterialVirtualTextureBindings의 것이다.
+    // 오류: 그래프 오류, 할당 실패.
+    Result<void> AttachVirtualTextureFeedback(RenderGraph& graph, GraphPassAccesses& accesses,
+                                              const MaterialPassShaders& shaders,
+                                              Array<GraphTexture>& declared,
+                                              MaterialDraw& draw) noexcept;
+
+    // 이 머티리얼을 피드백을 적는 셰이더로 그리는가다(WritesVirtualTextureFeedback). 장치가 픽셀
+    // 단계의 저장 이미지를 지원하는데 상한이 모자라 적지 못하면 Warning을 한 번 남긴다.
+    bool UsesVirtualTextureFeedback(const graphics::Device& device,
+                                    const material::MaterialShaderTraitsFixed& traits,
+                                    uint32 otherStorageImages) noexcept;
+
+    // view의 base pass가 피드백을 적으면서 자르는 머티리얼을 그리는가다. 그런 view는 깊이 pass를
+    // 먼저 그린다(VirtualTextureFeedbackNeedsDepthPass).
+    bool FeedbackNeedsDepthPass(const graphics::Device& device,
+                                const RenderViewResult& view) const noexcept;
+
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
     static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
@@ -3243,8 +3264,9 @@ private:
                                     StringView device) noexcept;
     // DeferredDecal 머티리얼의 decal PS를 연다(30.5절 RS7d2 — RendererDecals.cpp). 실패면 영어
     // 이유다.
-    const char* PrepareDecalPasses(const RenderMaterial& material, uint32 textureCount,
-                                   uint32 renderPaths, MaterialGpu& entry) noexcept;
+    const char* PrepareDecalPasses(const graphics::Device& device, const RenderMaterial& material,
+                                   uint32 textureCount, uint32 renderPaths,
+                                   MaterialGpu& entry) noexcept;
     // LightFunction 머티리얼의 atlas slot PS를 연다(32.14.7절 RS9e4 —
     // RendererLightFunctionAtlas.cpp, 호환 아닌 머티리얼은 열지 않는다). 실패면 영어 이유다.
     const char* PrepareLightFunctionPass(const RenderMaterial& material, uint32 textureCount,
@@ -4348,6 +4370,8 @@ private:
     bool translucencyVolumeMarkUnsupportedReported_ = false;
     // 표지 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.11절 TLV5b3)다.
     bool translucencyVolumeMarkMaterialReported_ = false;
+    // 장치의 상한 때문에 가상 텍스처의 피드백을 적지 못한다고 알렸는가(한 번)다.
+    bool virtualTextureFeedbackLimitReported_ = false;
     // 반투명 그림자 깊이 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.12절 TLV6c2)다.
     bool translucentShadowDepthMaterialReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
@@ -4561,6 +4585,8 @@ private:
     RuntimeVirtualTextureGpu virtualTextures_;
     // 지금 장면의 머티리얼 pass가 읽는 가상 텍스처다.
     RuntimeVirtualTextureBindings virtualTextureBindings_;
+    // 그 pass가 피드백을 적는 곳이다.
+    RuntimeVirtualTextureFeedback virtualTextureFeedback_;
     // 페이지에서 상한에 걸려 그리지 못한 인스턴스를 알렸는가다.
     bool virtualTextureLimitReported_ = false;
     // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster

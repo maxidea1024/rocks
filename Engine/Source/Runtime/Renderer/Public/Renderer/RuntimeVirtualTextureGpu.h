@@ -9,6 +9,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/RuntimeVirtualTextureBindings.h>
+#include <Renderer/RuntimeVirtualTextureFeedback.h>
 #include <Renderer/RuntimeVirtualTexturePageGpu.h>
 #include <Renderer/RuntimeVirtualTextureWaits.h>
 #include <Renderer/RuntimeVirtualTextures.h>
@@ -133,6 +134,14 @@ public:
     void OpenBindings(const SceneGpuFrame& frame, const RenderSceneId& scene,
                       RuntimeVirtualTextureBindings& bindings) noexcept {
         bindings.OpenScene(frame, scene, runtimeTextures_, textures_);
+    }
+
+    // 장면의 머티리얼 pass가 피드백을 적게 한다. 부르는 때는 OpenBindings와 같다. renderSizes는
+    // RuntimeVirtualTextureFeedback::OpenScene의 것이다.
+    void OpenFeedback(const SceneGpuFrame& frame, const RenderSceneId& scene,
+                      Span<const IntVec2> renderSizes,
+                      RuntimeVirtualTextureFeedback& feedback) noexcept {
+        feedback.OpenScene(frame, scene, renderSizes, textures_);
     }
 
     const RuntimeVirtualTextures& Textures() const noexcept {

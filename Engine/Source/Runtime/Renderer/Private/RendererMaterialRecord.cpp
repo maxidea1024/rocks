@@ -196,6 +196,11 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
     bound.textureCount = textureCount;
     bound.pagedTextures = pagedTextures.Value().Data();
     bound.pagedTextureCount = pagedTextureCount;
+    if (auto attached = AttachVirtualTextureFeedback(graph, accesses, shaders, declared, bound);
+        !attached) {
+        return Out::Failure(attached.Error());
+    }
+
     return Out::Success(draw.Value());
 }
 

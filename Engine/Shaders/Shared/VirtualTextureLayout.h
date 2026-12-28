@@ -1,12 +1,13 @@
-// 가상 텍스처의 요청과 페이지 테이블 항목의 배치다(Docs/Design/VirtualTexture 3.1절). HLSL과
-// C++(Renderer/VirtualTexturePage.h)이 같은 번호를 쓴다.
+// 가상 텍스처의 요청과 페이지 테이블 항목의 배치다(Docs/Design/VirtualTexture 3.1절). C++은
+// Renderer/VirtualTexturePage.h의 같은 이름 상수를 쓰고, VirtualTexturePageMap.cpp가 두 값이 같은지
+// 컴파일할 때 확인한다.
 #pragma once
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
 #define ROCKS_VIRTUAL_TEXTURE_CONSTANT static const uint
 #else
 #include <Base/Types.h>
-namespace rocks::render {
+namespace rocks::render::virtual_texture_layout {
 #define ROCKS_VIRTUAL_TEXTURE_CONSTANT inline constexpr rocks::uint32
 #endif
 
@@ -35,5 +36,5 @@ ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureFeedbackOpaqueColumn = 0;
 
 #undef ROCKS_VIRTUAL_TEXTURE_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)
-} // namespace rocks::render
+} // namespace rocks::render::virtual_texture_layout
 #endif

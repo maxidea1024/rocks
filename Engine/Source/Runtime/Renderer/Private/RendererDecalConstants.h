@@ -12,6 +12,7 @@ namespace rocks::render {
 //
 // 사용 예:
 //   DecalConstants constants = MakeDecalConstants(decal, view);
-DecalConstants MakeDecalConstants(const ViewDecal& decal, const RenderView& view) noexcept;
+ROCKS_RENDERER_API DecalConstants MakeDecalConstants(const ViewDecal& decal,
+                                                     const RenderView& view) noexcept;
 
 } // namespace rocks::render

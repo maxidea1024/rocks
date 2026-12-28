@@ -3,10 +3,13 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Graphics/Device.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RuntimeVirtualTextureFeedback.h>
 #include <Renderer/RuntimeVirtualTexturePageView.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -73,6 +76,82 @@ const char* RendererGpu::PrepareVirtualTexturePasses(const RenderMaterial& mater
     }
 
     return nullptr;
+}
+
+Result<void> RendererGpu::AttachVirtualTextureFeedback(RenderGraph& graph,
+                                                       GraphPassAccesses& accesses,
+                                                       const MaterialPassShaders& shaders,
+                                                       Array<GraphTexture>& declared,
+                                                       MaterialDraw& draw) noexcept {
+    if (shaders.feedbackConstantsSlot == NoMaterialBindingSlot) {
+        return Result<void>::Success();
+    }
+
+    auto target = virtualTextureFeedback_.Current(graph);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    draw.feedbackConstantsSlot = shaders.feedbackConstantsSlot;
+    draw.feedbackBoard = target.Value().board;
+    draw.feedbackConstants = target.Value().constants;
+    for (const GraphTexture& entry : declared) {
+        if (entry == target.Value().texture) {
+            return Result<void>::Success();
+        }
+    }
+
+    accesses.TextureView(target.Value().board, graphics::ResourceAccess::UavGraphics);
+    return declared.TryPushBack(target.Value().texture);
+}
+
+bool RendererGpu::UsesVirtualTextureFeedback(const graphics::Device& device,
+                                             const material::MaterialShaderTraitsFixed& traits,
+                                             uint32 otherStorageImages) noexcept {
+    const graphics::DeviceCaps& caps = device.Caps();
+    const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+    if (WritesVirtualTextureFeedback(caps, traits, facts, otherStorageImages)) {
+        return true;
+    }
+
+    if (!virtualTextureFeedbackLimitReported_ && caps.features.pixelStores &&
+        VirtualTextureFeedbackPassNeeded(traits, facts)) {
+        virtualTextureFeedbackLimitReported_ = true;
+        Log::Warning(LogRenderer,
+                     "This device allows {Images} storage images in a pixel shader and {Outputs} "
+                     "pixel outputs in all (0: no shared limit), too few for materials to report "
+                     "the virtual texture pages they read; pages only they read stay coarse",
+                     caps.limits.pixel.storageImages, caps.limits.pixelOutputs);
+    }
+
+    return false;
+}
+
+bool RendererGpu::FeedbackNeedsDepthPass(const graphics::Device& device,
+                                         const RenderViewResult& view) const noexcept {
+    if (project_ == nullptr) {
+        return false;
+    }
+
+    const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+    const auto needs = [&](RenderMaterialId id) noexcept {
+        const RenderMaterial* const material = renderer_->Materials().Find(id);
+        return material != nullptr &&
+               VirtualTextureFeedbackNeedsDepthPass(device.Caps(), material->traits, facts);
+    };
+    for (const InstanceBatch& batch : view.baseBatches) {
+        if (needs(batch.material)) {
+            return true;
+        }
+    }
+
+    for (const TerrainDrawItem& item : view.terrainDraws) {
+        if (item.pass == MeshPass::BasePass && needs(item.material)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> RendererGpu::AppendMaterialVirtualTextureBindings(

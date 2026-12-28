@@ -1,6 +1,31 @@
 #include <Renderer/VirtualTexturePageMap.h>
+#include <Shared/VirtualTextureLayout.h>
 
 namespace rocks::render {
+
+// 셰이더와 같은 값이다.
+static_assert(VirtualTextureRequestCoordinateBits ==
+              virtual_texture_layout::VirtualTextureRequestCoordinateBits);
+static_assert(VirtualTextureRequestCoordinateMask ==
+              virtual_texture_layout::VirtualTextureRequestCoordinateMask);
+static_assert(VirtualTextureRequestLevelShift ==
+              virtual_texture_layout::VirtualTextureRequestLevelShift);
+static_assert(VirtualTextureRequestLevelMask ==
+              virtual_texture_layout::VirtualTextureRequestLevelMask);
+static_assert(VirtualTextureRequestSpaceShift ==
+              virtual_texture_layout::VirtualTextureRequestSpaceShift);
+static_assert(VirtualTextureRequestLevelBias ==
+              virtual_texture_layout::VirtualTextureRequestLevelBias);
+static_assert(VirtualTextureRequestNone == virtual_texture_layout::VirtualTextureRequestNone);
+static_assert(VirtualTextureEntryTileBits == virtual_texture_layout::VirtualTextureEntryTileBits);
+static_assert(VirtualTextureEntryTileMask == virtual_texture_layout::VirtualTextureEntryTileMask);
+static_assert(VirtualTextureEntryLevelShift ==
+              virtual_texture_layout::VirtualTextureEntryLevelShift);
+static_assert(VirtualTextureEntryLevelMask == virtual_texture_layout::VirtualTextureEntryLevelMask);
+static_assert(VirtualTextureFeedbackColumns ==
+              virtual_texture_layout::VirtualTextureFeedbackColumns);
+static_assert(VirtualTextureFeedbackOpaqueColumn ==
+              virtual_texture_layout::VirtualTextureFeedbackOpaqueColumn);
 
 namespace {
 

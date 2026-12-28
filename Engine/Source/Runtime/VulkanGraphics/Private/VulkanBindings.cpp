@@ -40,6 +40,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     limits.pipelineUavs = NotApplicableLimit;
     limits.boundDescriptorSets = device.maxBoundDescriptorSets;
     limits.colorAttachments = device.maxColorAttachments;
+    limits.pixelOutputs = device.maxFragmentCombinedOutputResources;
     limits.viewports = enabledFeatures_.multiViewport == VK_TRUE ? device.maxViewports : 1u;
     limits.constantBufferBytes = device.maxUniformBufferRange;
     limits.rootConstantBytes = device.maxPushConstantsSize;

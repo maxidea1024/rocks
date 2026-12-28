@@ -14,6 +14,10 @@
 #define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 이 pass가 깊이를 쓰므로 자르는
+// 머티리얼은 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MATERIAL_USES_OPACITY_MASK
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
@@ -104,6 +108,7 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
     return result;
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void SingleLayerWaterForwardPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                                   out float4 sceneColor : SV_Target0) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
@@ -114,8 +119,11 @@ void SingleLayerWaterForwardPixel(VertexInputVaryings varyings, bool isFrontFace
     if (MeshPassPrimitiveAlphaHoldout()) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
     }
+
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                                   out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
                                   out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3) {
@@ -144,4 +152,5 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }

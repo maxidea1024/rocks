@@ -31,6 +31,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[RadiaTranslucencyProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
     names.bufferViews[InstanceGroupsSlot] = "sceneResources_instanceGroups";
     names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
+    names.writableTextures[VirtualTextureFeedbackSlot] = VirtualTextureFeedbackBoardName;
     return names;
 }
 
@@ -135,6 +136,12 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
                                  &lightmap)) {
             return false;
         }
+    }
+
+    if (material.feedbackConstantsSlot != NoMaterialBindingSlot) {
+        commands.SetWritableTexture(VirtualTextureFeedbackSlot, pass.View(material.feedbackBoard));
+        commands.SetConstantBuffer(graphics::ShaderStage::Pixel, material.feedbackConstantsSlot,
+                                   pass.Constants(material.feedbackConstants));
     }
 
     for (uint32 index = 0; index < material.textureCount; ++index) {

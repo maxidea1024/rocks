@@ -15,3 +15,6 @@
 #define VIEW_FLAG_LAYERED_ROUGH_REFRACTION 1024
 // 이 view의 직접광이 거친 확산(DiffuseRough)을 쓴다(C++ ViewFlagRoughDiffuse — LayeredSurface 12.1절).
 #define VIEW_FLAG_ROUGH_DIFFUSE 2048
+// 이 view는 가상 텍스처의 두 level을 섞는 대신 level에 noise를 더해 하나만 읽는다(C++ ViewFlagVirtualTextureNoise —
+// Docs/Design/VirtualTexture 7.8절). 시간 누적 anti-aliasing이 noise를 없애는 view만이다.
+#define VIEW_FLAG_VIRTUAL_TEXTURE_NOISE 4096

@@ -26,7 +26,8 @@ namespace rocks::shader {
 // 7: FXC 결과 분류·대체 경로 X3571 끄기·경고 옵션(ShaderSystem 16.4절 SSD79–SSD81).
 // 8: D3D11 대체 경로의 SPIR-V 정점 BuiltIn Position Invariant 장식(RewriteSpirv — ShaderSystem 개정
 // 73).
-inline constexpr uint32 D3DShaderProcessorVersion = 8;
+// 9: D3D11 대체 경로가 원문의 register(uN)을 지킴(ShaderSystem 개정 108).
+inline constexpr uint32 D3DShaderProcessorVersion = 9;
 
 class ROCKS_SHADERFORMATD3D_API D3DShaderFormatBackend final : public ShaderFormatBackend {
 public:

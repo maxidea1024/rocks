@@ -315,7 +315,7 @@ TEST(VirtualTextureGpu_DrawsLockedPagesThenBinds) {
     CHECK(bench.binding.layers[1].IsNull());
     CHECK(bench.binding.constants.tile.w == 1.0f);
     CHECK(!bench.feedback.board.IsNull());
-    CHECK(bench.feedback.constants.selection.x == 16);
+    CHECK(bench.feedback.constants.virtualTextureFeedbackSelection.x == 16);
 }
 
 TEST(VirtualTextureGpu_DrawsOnlyTheMipsThatChanged) {
@@ -660,17 +660,30 @@ TEST(VirtualTextureGpu_FeedbackRowsFollowTheViews) {
     REQUIRE(bench.Frame(id));
     const IntVec2 views[] = {IntVec2(33, 17), IntVec2(64, 16), IntVec2(16, 16)};
     REQUIRE(bench.Frame(id, views));
-    CHECK(bench.textures.Feedback(GpuScene, 0).constants.board.x == 0);
-    CHECK(bench.textures.Feedback(GpuScene, 1).constants.board.x == 2);
-    CHECK(bench.textures.Feedback(GpuScene, 2).constants.board.x == 3);
+    CHECK(bench.textures.Feedback(GpuScene, 0).constants.virtualTextureFeedbackPlace.x == 0);
+    CHECK(bench.textures.Feedback(GpuScene, 1).constants.virtualTextureFeedbackPlace.x == 2);
+    CHECK(bench.textures.Feedback(GpuScene, 2).constants.virtualTextureFeedbackPlace.x == 3);
     CHECK(bench.textures.Feedback(GpuScene, 3).board.IsNull());
     CHECK(bench.textures.Feedback(GpuOtherScene, 0).board.IsNull());
+
+    // 크기가 0인 view는 자리를 받지 않고, 남의 자리에도 적지 않는다.
+    const IntVec2 skipped[] = {IntVec2(0, 0), IntVec2(33, 17), IntVec2(0, 16), IntVec2(16, 16)};
+    REQUIRE(bench.Frame(id, skipped));
+    CHECK(bench.textures.Feedback(GpuScene, 0).board.IsNull());
+    CHECK(bench.textures.Feedback(GpuScene, 0).constants.virtualTextureFeedbackSelection.x == 0);
+    CHECK(bench.textures.Feedback(GpuScene, 1).constants.virtualTextureFeedbackPlace.x == 0);
+    CHECK(bench.textures.Feedback(GpuScene, 2).board.IsNull());
+    CHECK(bench.textures.Feedback(GpuScene, 3).constants.virtualTextureFeedbackPlace.x == 2);
+    const IntVec2 none[] = {IntVec2(0, 0), IntVec2(0, 0)};
+    REQUIRE(bench.Frame(id, none));
+    CHECK(bench.textures.Feedback(GpuScene, 0).board.IsNull());
+    CHECK(bench.graphs.device.ValidationErrorCount() == 0);
 
     // 판이 장치의 한도를 넘으면 칸 하나가 맡는 화면이 넓어진다: 64 / 5 = 12칸.
     bench.graphs.device.MutableCaps().limits.textureSize2D = 64;
     const IntVec2 wide[] = {IntVec2(300, 200)};
     REQUIRE(bench.Frame(id, wide));
-    CHECK(bench.feedback.constants.selection.x == 32);
+    CHECK(bench.feedback.constants.virtualTextureFeedbackSelection.x == 32);
 }
 
 TEST(VirtualTextureGpu_ResizesThePool) {

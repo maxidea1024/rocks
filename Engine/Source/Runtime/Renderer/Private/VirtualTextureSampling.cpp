@@ -46,10 +46,11 @@ VirtualTextureFeedbackConstants MakeVirtualTextureFeedbackConstants(uint64 frame
                                                                     uint32 firstRow) noexcept {
     const IntVec2 offset = VirtualTextureFeedbackOffset(frame, tileSize);
     VirtualTextureFeedbackConstants constants{};
-    constants.selection =
+    constants.virtualTextureFeedbackSelection =
         shader::ShaderUint4{tileSize, static_cast<uint32>(offset.x), static_cast<uint32>(offset.y),
                             static_cast<uint32>(frame / (uint64{tileSize} * tileSize))};
-    constants.board = shader::ShaderUint4{firstRow, static_cast<uint32>(frame), 0u, 0u};
+    constants.virtualTextureFeedbackPlace =
+        shader::ShaderUint4{firstRow, static_cast<uint32>(frame), 0u, 0u};
     return constants;
 }
 

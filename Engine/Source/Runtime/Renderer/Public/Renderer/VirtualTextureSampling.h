@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Renderer/VirtualTexturePool.h>
 #include <Renderer/VirtualTextureProducer.h>
+#include <RendererShaders/VirtualTextureShaderParameters.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // 셰이더가 가상 텍스처를 읽고 피드백을 적는 데 쓰는
@@ -20,14 +21,6 @@ struct alignas(16) VirtualTextureLookupConstants {
     shader::ShaderFloat4 tile;
     // 풀 텍스처 크기의 역수 xy, 비등방의 상한, 0이다.
     shader::ShaderFloat4 pool;
-};
-
-// VirtualTextureFeedback의 원본이다. 0으로 채우면 적지 않는다.
-struct alignas(16) VirtualTextureFeedbackConstants {
-    // 화면 타일의 한 변, 이 프레임에 적는 픽셀의 타일 안 자리 xy, 모든 자리를 지난 횟수다.
-    shader::ShaderUint4 selection;
-    // view의 첫 줄, 프레임 번호의 아래 32 bit, 0, 0이다.
-    shader::ShaderUint4 board;
 };
 
 // 화면 타일의 한 변의 상한이다. 더 크면 모든 픽셀을 지나는 데 너무 오래 걸린다.

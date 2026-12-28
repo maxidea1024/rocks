@@ -107,3 +107,4 @@ VT6 뒤에 산맥 장면에서 잰다: base pass의 GPU 시간(직접 계산과 
 - 개정 26(2026-12-28): VT5b 구현(7.5–7.8절). 상수가 된 노드의 진단 111과 수준, 쓰는 텍스처 목록에서 가상 텍스처를 빼는 까닭, 굽기의 번역 대상과 `IGN021` Warning을 적었다. 요청 고르기의 시험은 픽셀 하나가 아니라 화면 타일 하나로 단언한다.
 - 개정 27(2026-12-28): VT5a·VT5b 리뷰 반영과 VT5c 구현(7.4, 7.5, 7.7절). 함수 인스턴스의 override를 Build 의존에 적는다. 읽을 수 없는 override 하나가 인스턴스 전체를 실패로 만들지 않는다. 실행 중에 바꾸는 API는 에셋을 읽지 않으므로 내용의 종류를 검사하지 않고 묶을 때 알린다. 런타임 칸의 자리, 기본 에셋이 없는 파라미터, UI 재질의 수를 적었다.
 - 개정 28(2026-12-28): VT5d의 묶기를 구현했다(7.8절). sparse volume texture와 런타임 가상 텍스처를 `AppendMaterialPagedTextureBindings` 하나로 묶어 한쪽만 빠지는 pass가 없게 했다. 묶을 페이지는 페이지 pass 다음에 여는 `RuntimeVirtualTextureBindings`가 정한다. voxel cone tracing과 레이 트레이싱의 준비를 페이지 pass 다음으로 옮겼다.
+- 개정 29(2026-12-28): VT5d의 피드백을 구현했다(7.8절). 상수와 판은 pass의 자원 구조체가 아니라 머티리얼과 함께 그리기마다 묶는다. Radia 카드는 atlas 전체의 좌표로 적는다. 색 대상과 저장 이미지를 합해서 세는 장치의 상한을 `DeviceLimits::pixelOutputs`로 읽어 permutation을 고를 때 본다.

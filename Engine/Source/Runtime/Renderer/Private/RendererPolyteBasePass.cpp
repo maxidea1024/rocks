@@ -38,10 +38,11 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     const uint64 input = PolyteVertexInputName.hash;
     const auto open = [&](const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
-                          const shader::ShaderParameterLayout& polyte,
-                          MaterialPassShaders& out) noexcept -> const char* {
+                          const shader::ShaderParameterLayout& polyte, MaterialPassShaders& out,
+                          uint32 pixelPermutation = 0) noexcept -> const char* {
         auto vertex = project_->FindMaterialEntry(found.bundleId, vertexType.hash, input);
-        auto pixel = project_->FindMaterialEntry(found.bundleId, pixelType.hash, input);
+        auto pixel =
+            project_->FindMaterialEntry(found.bundleId, pixelType.hash, input, pixelPermutation);
         if (!vertex || !pixel) {
             return "Polyte shaders are missing from the project shader set";
         }
@@ -102,10 +103,13 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         target.hasVelocity = true;
     }
 
+    // 가상 텍스처의 피드백을 적는 퍼뮤테이션이다(VirtualTexture 7.8절).
+    const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+    const bool feedback = UsesVirtualTextureFeedback(device, found.traits, 0);
     // 5.8.4절
-    if (const char* reason =
-            open(PolyteRadiaCardVertexType, PolyteRadiaCardPixelType,
-                 shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(), target.radia)) {
+    if (const char* reason = open(PolyteRadiaCardVertexType, PolyteRadiaCardPixelType,
+                                  shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(),
+                                  target.radia, VirtualTextureFeedbackPermutation(feedback))) {
         return reason;
     }
 
@@ -113,17 +117,20 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     // 두 저장의 조건은 보통 메시의 것과 같다(PrepareMaterial).
     if ((renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
         device.Caps().features.pixelStores) {
-        if (const char* reason = open(LayeredGBufferVertexType, LayeredGBufferPixelType, surface,
-                                      target.layeredGBuffer)) {
+        const bool layeredFeedback =
+            UsesVirtualTextureFeedback(device, found.traits, LayeredStorageImages);
+        if (const char* reason =
+                open(LayeredGBufferVertexType, LayeredGBufferPixelType, surface,
+                     target.layeredGBuffer, VirtualTextureFeedbackPermutation(layeredFeedback))) {
             return reason;
         }
     }
 
     if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
-        target.gbufferUnsupported =
-            !GBufferPassFitsFormat(found.traits, project_->Library().Facts());
+        target.gbufferUnsupported = !GBufferPassFitsFormat(found.traits, facts);
         if (!target.gbufferUnsupported) {
-            return open(GBufferVertexType, GBufferPixelType, surface, target.gbuffer);
+            return open(GBufferVertexType, GBufferPixelType, surface, target.gbuffer,
+                        StaticLightingFeedbackPermutation(StaticLightingPolicy::None, feedback));
         }
     }
 

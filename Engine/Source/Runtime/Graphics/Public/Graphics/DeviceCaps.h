@@ -73,6 +73,10 @@ struct DeviceLimits {
     // color attachment(MRT) 수다(D3D 8, Vulkan maxColorAttachments, OpenGL ES GL_MAX_DRAW_BUFFERS와
     // GL_MAX_COLOR_ATTACHMENTS의 작은 값).
     uint32 colorAttachments = 0;
+    // pass 하나의 색 대상과 픽셀 단계의 storage buffer·image를 합한 한도다(Vulkan
+    // maxFragmentCombinedOutputResources, OpenGL ES GL_MAX_COMBINED_SHADER_OUTPUT_RESOURCES). 둘 다
+    // 넷까지만 보장한다. D3D와 Metal은 나눠 갖지 않으므로 NotApplicableLimit다.
+    uint32 pixelOutputs = 0;
     // 한 그리기가 고를 수 있는 viewport 수다(D3D 16, Vulkan은 multiViewport를 켰으면 maxViewports·
     // 아니면 1, OpenGL ES 1). SV_ViewportArrayIndex 출력은 이 안의 번호만 쓴다.
     uint32 viewports = 0;

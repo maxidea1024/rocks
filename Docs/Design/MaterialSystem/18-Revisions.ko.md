@@ -4,8 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 199 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 24), 번역 너겟의 값 버전 7 |
-| 198 | 2026-12-28 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
+| 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 24), 번역 너겟의 값 버전 7 |
+| 202 | 2026-12-28 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
 | 197 | 2026-12-28 | 6.8절: 번역 규칙 버전 6. 지형 레이어 가중치가 weightmap 좌표의 배율과 오프셋을 읽고 지형 출력 노드가 셰이더 특성을 바꿔 같은 그래프의 번역이 달라짐 |
 | 196 | 2026-12-28 | 6.8절: 번역 규칙 버전 5. 표면 lowering과 LayeredSurface(specular profile, 색 투과 블렌드)가 바뀌어 같은 그래프의 번역이 달라짐 |
 | 192 | 2026-12-27 | 19.4.3절: `Opaque` 참조 선언이 받는 클래스를 준다(`MaterialAssetReferenceField::assetType`). 전에는 에디터의 참조 칸이 클래스를 몰라 지형 grass 노드의 에셋을 고를 수 없었다 |

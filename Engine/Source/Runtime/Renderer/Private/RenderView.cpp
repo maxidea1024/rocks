@@ -786,7 +786,9 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
-        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u);
+        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u) |
+        // noise는 시간 누적이 있어야 사라진다(VirtualTexture VTD12).
+        (IsTemporalAntiAliasing(current.post.antiAliasing) ? ViewFlagVirtualTextureNoise : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.

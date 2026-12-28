@@ -14,7 +14,7 @@
 #include "/Engine/Private/Math/IntegerHash.rsh"
 #include "/Engine/Shared/VirtualTextureLayout.h"
 
-// C++ VirtualTextureFeedbackConstants(Renderer/VirtualTextureSampling.h)를 푼 것이다.
+// C++ VirtualTextureFeedbackConstants(RendererShaders/VirtualTextureShaderParameters.h)를 푼 것이다.
 struct VirtualTextureFeedback {
     // 화면 타일의 한 변이다. 0이면 적지 않는다.
     uint tileSize;

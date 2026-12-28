@@ -52,6 +52,26 @@ enum class StaticLightingPolicy : uint8 {
 };
 
 inline constexpr uint32 StaticLightingPolicyCount = 2;
+
+// 가상 텍스처의 피드백을 적을 수 있는 픽셀 셰이더의
+// 퍼뮤테이션이다(Docs/Design/VirtualTexture 7.8절, 차원 VIRTUAL_TEXTURE_FEEDBACK). 적는 쪽은
+// VirtualTextureFeedbackPassNeeded인 머티리얼에만 있다. 정적 조명 정책이 있는
+// 타입(ForwardOpaquePixel, GBufferPixel)은 정책이 앞 차원이다.
+//
+// 사용 예:
+//   const bool writes = VirtualTextureFeedbackPassNeeded(traits, facts) && device pixelStores;
+//   set.FindMaterialEntry(bundleId, ForwardOpaquePixelType.hash, vertexInput,
+//                         StaticLightingFeedbackPermutation(StaticLightingPolicy::None, writes));
+constexpr uint32 VirtualTextureFeedbackPermutation(bool writesFeedback) noexcept {
+    return writesFeedback ? 1u : 0u;
+}
+
+constexpr uint32 StaticLightingFeedbackPermutation(StaticLightingPolicy policy,
+                                                   bool writesFeedback) noexcept {
+    return static_cast<uint32>(policy) +
+           StaticLightingPolicyCount * VirtualTextureFeedbackPermutation(writesFeedback);
+}
+
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
@@ -681,6 +701,12 @@ ROCKS_SHADER_TYPE_NAME(LayeredVisualizePixelType, "LayeredVisualizePixel");
 // LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
 // 배열).
 inline constexpr char LayeredStorageName[] = "LayeredStorage";
+// 그 셰이더가 피드백 판 말고 쓰는 저장 이미지의 수다.
+inline constexpr uint32 LayeredStorageImages = 1;
+// 피드백을 적는 픽셀 셰이더의 저장 이미지 이름이다(VirtualTextureFeedbackPass.rsh — R32Uint).
+inline constexpr char VirtualTextureFeedbackBoardName[] = "VirtualTextureFeedbackBoard";
+// 그 셰이더의 상수 블록 이름이다(VirtualTextureFeedbackConstants). 그리기마다 판과 함께 묶는다.
+inline constexpr char VirtualTextureFeedbackConstantsName[] = "VirtualTextureFeedback";
 inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
 inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
@@ -1470,6 +1496,13 @@ RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& trait
 ROCKS_RENDERERSHADERS_API bool
 RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
                                  uint32 permutationId) noexcept;
+
+// 이 머티리얼의 픽셀 셰이더에 피드백을 적는 퍼뮤테이션이
+// 있는가다(Docs/Design/VirtualTexture 7.8절): 가상 텍스처를 읽고, 형식이 픽셀 단계의 저장 이미지를
+// 지원한다. 장치에 그 기능이 없으면 렌더러가 적지 않는 쪽을 쓴다.
+ROCKS_RENDERERSHADERS_API bool
+VirtualTextureFeedbackPassNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                 const shader::ShaderFormatFacts& format) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

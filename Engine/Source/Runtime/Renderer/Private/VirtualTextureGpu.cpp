@@ -44,6 +44,8 @@ constexpr uint32 MaxAnisotropy = 16;
 constexpr uint32 WordsPerEdit = 2;
 constexpr uint32 VerticesPerEdit = 6;
 constexpr uint64 NoFrame = NumericLimits<uint64>::Max();
+// 피드백을 적지 않는 view의 첫 줄이다.
+constexpr uint32 NoFeedbackRow = NumericLimits<uint32>::Max();
 
 graphics::PipelineBindingNames PageTableBindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -999,7 +1001,12 @@ Result<void> VirtualTextureGpu::PrepareFeedback(const SceneGpuFrame& frame,
         uint32 rows = 0;
         for (usize view = 0; view < renderSizes.Size(); ++view) {
             const IntVec2 tiles = VirtualTextureFeedbackTiles(renderSizes[view], tileSize);
-            feedback->firstRows[view] = rows;
+            const bool isWritten = tiles.x > 0 && tiles.y > 0;
+            feedback->firstRows[view] = isWritten ? rows : NoFeedbackRow;
+            if (!isWritten) {
+                continue;
+            }
+
             columns = math::Max(columns, static_cast<uint32>(tiles.x));
             rows += static_cast<uint32>(tiles.y);
         }
@@ -1010,6 +1017,10 @@ Result<void> VirtualTextureGpu::PrepareFeedback(const SceneGpuFrame& frame,
             tileSize >= VirtualTextureMaxFeedbackTileSize) {
             break;
         }
+    }
+
+    if (desc.height == 0) {
+        return Result<void>::Success();
     }
 
     desc.format = graphics::PixelFormat::R32Uint;
@@ -1110,7 +1121,7 @@ VirtualTextureFeedbackBinding VirtualTextureGpu::Feedback(const RenderSceneId& s
     VirtualTextureFeedbackBinding binding;
     const SceneFeedback* feedback = FindFeedback(scene);
     if (feedback == nullptr || feedback->boardFrame != frame_ ||
-        view >= feedback->firstRows.Size()) {
+        view >= feedback->firstRows.Size() || feedback->firstRows[view] == NoFeedbackRow) {
         return binding;
     }
 

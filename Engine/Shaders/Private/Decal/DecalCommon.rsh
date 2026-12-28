@@ -17,6 +17,8 @@
 #endif
 
 #define MATERIAL_SUPPLY_SCENE 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 깊이를 쓰지 않는 pass다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
 #include "/Engine/Private/Decal/DecalSupply.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Decal/DecalSceneDepth.rsh"
@@ -51,6 +53,7 @@ float DecalMipmapLevel(float2 textureSize) {
 #define MaterialPassDecalDerivativeY(c) DecalUvDerivative(float4(0.0, 1.0, 0.0, 0.0))
 
 #include "/Engine/Private/Material/MaterialCommon.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureFeedbackPass.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 
 #include "/Engine/Private/Decal/DecalMaterial.rsh"
@@ -129,11 +132,13 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
     const float3 swizzle = (local * 0.5 + 0.5).zyx;
     DecalPassUv = swizzle.xy;
     DecalPassSvPosition = svPosition;
+    BeginMaterialVirtualTexture(svPosition.xy);
     MaterialInputs inputs = DecalMaterialInputs(swizzle, translated, svPosition);
     FinishDecalMaterialInputs(inputs);
 
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     const float opacity = DecalMaterialOpacity(inputs, swizzle);
+    WriteMaterialVirtualTextureFeedback(uint(decalParams.z));
 
     // UE DecalCommonOutput(DC:89–168).
 #if DECAL_RENDERSTAGE == DECAL_RENDERSTAGE_AO

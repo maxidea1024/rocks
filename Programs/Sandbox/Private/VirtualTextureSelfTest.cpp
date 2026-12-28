@@ -409,7 +409,7 @@ private:
             textures_.BeginFrame(frame);
             textures_.Update(TestScene, frame_);
             const IntVec2 views[] = {IntVec2(ScreenWidth, ScreenHeight)};
-            const bool recorded = textures_.AddPasses(frame).IsOk() &&
+            const bool recorded = textures_.AddPasses(frame, TestScene).IsOk() &&
                                   textures_.PrepareFeedback(frame, TestScene, views).IsOk() &&
                                   AddScreenPass(frame, capture, images);
             Check(recorded, "the passes are recorded");

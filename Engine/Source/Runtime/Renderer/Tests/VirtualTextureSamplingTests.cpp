@@ -7,6 +7,77 @@
 using namespace rocks;
 using namespace rocks::render;
 
+namespace {
+
+// Math/IntegerHash.rsh와 VirtualTexture/VirtualTextureFeedback.rsh의 식이다.
+uint32 HashPcg(uint32 value) noexcept {
+    const uint32 state = value * 747796405u + 2891336453u;
+    const uint32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+uint32 HashMix32(uint32 h) noexcept {
+    h ^= h >> 16u;
+    h *= 0x85ebca6bu;
+    h ^= h >> 13u;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16u;
+    return h;
+}
+
+uint32 HashCombineLikeShader(uint32 seed, uint32 value) noexcept {
+    return seed ^ (HashMix32(value) + 0x9e3779b9u + (seed << 6u) + (seed >> 2u));
+}
+
+uint32 FeedbackHash(uint32 frame, uint32 key) noexcept {
+    return HashPcg(HashCombineLikeShader(HashPcg(key), frame));
+}
+
+uint32 FeedbackChoice(uint32 frame, IntVec2 pixel, uint32 count) noexcept {
+    const uint32 place = static_cast<uint32>(pixel.x) | (static_cast<uint32>(pixel.y) << 16u);
+    return FeedbackHash(frame, HashCombineLikeShader(count, place)) % count;
+}
+
+// 한 픽셀이 요청을 requests개 만났을 때 남는 것의 번호다(RecordMaterialVirtualTextureRequest).
+uint32 KeptRequest(uint32 frame, IntVec2 pixel, uint32 requests) noexcept {
+    uint32 kept = 0;
+    for (uint32 count = 1; count <= requests; ++count) {
+        if (FeedbackChoice(frame, pixel, count) == 0) {
+            kept = count - 1;
+        }
+    }
+
+    return kept;
+}
+
+} // namespace
+
+// 픽셀마다 가상 텍스처를 여러 번 읽어도, 화면 타일 하나는 한 바퀴 동안 그 모두를 적는다. 한 픽셀은
+// 바퀴마다 하나만 적는다.
+TEST(VirtualTextureFeedbackReachesEveryRequestOfATile) {
+    constexpr uint32 Requests = 4;
+    constexpr uint32 TileSize = 16;
+    constexpr uint32 Round = TileSize * TileSize;
+    const IntVec2 tiles[] = {IntVec2(0, 0), IntVec2(5, 3), IntVec2(119, 66), IntVec2(239, 134)};
+    for (const IntVec2& tile : tiles) {
+        for (uint32 round = 0; round < 4; ++round) {
+            uint32 seen[Requests] = {};
+            for (uint32 step = 0; step < Round; ++step) {
+                const uint32 frame = round * Round + step;
+                const IntVec2 offset = VirtualTextureFeedbackOffset(frame, TileSize);
+                const IntVec2 pixel(tile.x * static_cast<int32>(TileSize) + offset.x,
+                                    tile.y * static_cast<int32>(TileSize) + offset.y);
+                ++seen[KeptRequest(frame, pixel, Requests)];
+            }
+
+            // 고르게 나뉘면 64다.
+            for (const uint32 count : seen) {
+                CHECK(count > Round / Requests / 2);
+            }
+        }
+    }
+}
+
 TEST(VirtualTextureFeedbackOffsetVisitsEveryPixelOnce) {
     SystemAllocator allocator;
     for (uint32 tileSize = 4; tileSize <= VirtualTextureMaxFeedbackTileSize; tileSize *= 2) {
@@ -60,16 +131,16 @@ TEST(VirtualTextureFeedbackConstantsFollowTheFrame) {
     const VirtualTextureFeedbackConstants constants =
         MakeVirtualTextureFeedbackConstants(Frame, 16, 9);
     const IntVec2 offset = VirtualTextureFeedbackOffset(Frame, 16);
-    CHECK(constants.selection.x == 16);
-    CHECK(constants.selection.y == static_cast<uint32>(offset.x));
-    CHECK(constants.selection.z == static_cast<uint32>(offset.y));
-    CHECK(constants.selection.w == 3);
-    CHECK(constants.board.x == 9);
-    CHECK(constants.board.y == Frame);
+    CHECK(constants.virtualTextureFeedbackSelection.x == 16);
+    CHECK(constants.virtualTextureFeedbackSelection.y == static_cast<uint32>(offset.x));
+    CHECK(constants.virtualTextureFeedbackSelection.z == static_cast<uint32>(offset.y));
+    CHECK(constants.virtualTextureFeedbackSelection.w == 3);
+    CHECK(constants.virtualTextureFeedbackPlace.x == 9);
+    CHECK(constants.virtualTextureFeedbackPlace.y == Frame);
     // 32 bit를 넘는 프레임도 받는다.
     const VirtualTextureFeedbackConstants late =
         MakeVirtualTextureFeedbackConstants((uint64{1} << 32) + 2, 16, 0);
-    CHECK(late.board.y == 2);
+    CHECK(late.virtualTextureFeedbackPlace.y == 2);
 }
 
 TEST(VirtualTextureLookupConstantsDescribeThePool) {

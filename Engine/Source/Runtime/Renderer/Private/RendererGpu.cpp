@@ -4482,6 +4482,12 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     bound.textureCount = textureBindings;
     bound.pagedTextures = pagedBindings.Value().Data();
     bound.pagedTextureCount = pagedTextureBindings;
+    if (auto attached = AttachVirtualTextureFeedback(graph, accesses, shaders, declared, bound);
+        !attached) {
+        failedStep = "virtual texture feedback";
+        return Result<MaterialDraw*>::Failure(attached.Error());
+    }
+
     return Result<MaterialDraw*>::Success(drawMaterial.Value());
 }
 
@@ -4989,6 +4995,8 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
         SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingCoefficientsName));
     out.lightmapSamplerSlot =
         SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingCoefficientsSamplerName));
+    out.feedbackConstantsSlot = SlotOrNone(
+        graphics::FindConstantBufferSlot(*stages[1], VirtualTextureFeedbackConstantsName));
     out.ready = true;
     return Result<void>::Success();
 }
@@ -5040,6 +5048,7 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     out.FindTextureSlots(layout, 0);
     const shader::ShaderBindingLayout noPixelStage(*allocator_);
     out.terrainSlots = FindTerrainBindingSlots(layout, noPixelStage);
+    out.feedbackConstantsSlot = NoMaterialBindingSlot;
     out.compute = true;
     out.computeSet = &set;
     out.computeEntry = entry;
@@ -5244,11 +5253,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     MaterialGpu* target = entry;
     const auto openBase = [&](const shader::ShaderTypeName& vertexType,
                               const shader::ShaderTypeName& pixelType, MaterialPassShaders& out,
-                              uint32 permutation = 0) noexcept -> const char* {
-        auto vertex =
-            project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput, permutation);
-        auto pixel =
-            project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput, permutation);
+                              uint32 pixelPermutation = 0,
+                              uint32 vertexPermutation = 0) noexcept -> const char* {
+        auto vertex = project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput,
+                                                  vertexPermutation);
+        auto pixel = project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput,
+                                                 pixelPermutation);
         if (!vertex || !pixel) {
             return "base pass shaders are missing from the project shader set";
         }
@@ -5264,7 +5274,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // DeferredDecal 머티리얼은 decal PS만 연다(30.5절 RS7d2 — 메시 pass 타입이 없다).
     const bool decal = found->traits.domain == MaterialDomain::DeferredDecal;
     if (decal) {
-        if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
+        if (const char* reason =
+                PrepareDecalPasses(device, *found, textureCount, renderPaths, *entry)) {
             return fail(reason);
         }
 
@@ -5333,12 +5344,20 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
         const bool translucent = !meshless && TranslucentPassNeeded(traits);
         // 라이트맵 정책의 base pass도 연다(30.6.4절 RS7e1 — 셰이더 거르기와 같은 조건).
-        constexpr uint32 LightmapPermutation = static_cast<uint32>(StaticLightingPolicy::Lightmap);
+        constexpr uint32 LightmapVertexPermutation =
+            static_cast<uint32>(StaticLightingPolicy::Lightmap);
         const bool lightmaps = !meshless && project_->Library().Facts().staticLighting &&
                                HasLightmapPolicy(meshInput) && StaticLightingPassNeeded(traits);
+        // 가상 텍스처의 피드백을 적는 퍼뮤테이션이다(VirtualTexture 7.8절).
+        const bool feedback = UsesVirtualTextureFeedback(device, traits, 0);
+        const uint32 feedbackPermutation = VirtualTextureFeedbackPermutation(feedback);
+        const uint32 basePixelPermutation =
+            StaticLightingFeedbackPermutation(StaticLightingPolicy::None, feedback);
+        const uint32 lightmapPixelPermutation =
+            StaticLightingFeedbackPermutation(StaticLightingPolicy::Lightmap, feedback);
         if (translucent) {
-            if (const char* reason =
-                    openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
+            if (const char* reason = openBase(TranslucentVertexType, TranslucentPixelType,
+                                              target->translucent, feedbackPermutation)) {
                 return reason;
             }
 
@@ -5350,8 +5369,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 (renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 auto volumeVertex = project_->FindMaterialEntry(
                     found->bundleId, TranslucentVolumeVertexType.hash, meshInput);
-                auto volumePixel = project_->FindMaterialEntry(
-                    found->bundleId, TranslucentVolumePixelType.hash, meshInput);
+                auto volumePixel =
+                    project_->FindMaterialEntry(found->bundleId, TranslucentVolumePixelType.hash,
+                                                meshInput, feedbackPermutation);
                 if (volumeVertex && volumePixel) {
                     if (!OpenMaterialPass(*project_, volumeVertex.Value(), *project_,
                                           volumePixel.Value(), textureCount,
@@ -5416,7 +5436,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterForwardPixelType,
-                                 target->water)) {
+                                 target->water, feedbackPermutation)) {
                     return reason;
                 }
             }
@@ -5424,7 +5444,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             if ((renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
-                                 target->waterGBuffer)) {
+                                 target->waterGBuffer, feedbackPermutation)) {
                     return reason;
                 }
             }
@@ -5434,14 +5454,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         if (!meshless && !translucent && !water &&
             (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
-            if (const char* reason =
-                    openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->base)) {
+            if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
+                                              target->base, basePixelPermutation)) {
                 return reason;
             }
 
             if (lightmaps) {
                 if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
-                                                  target->baseLightmap, LightmapPermutation)) {
+                                                  target->baseLightmap, lightmapPixelPermutation,
+                                                  LightmapVertexPermutation)) {
                     return reason;
                 }
             }
@@ -5452,8 +5473,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         if (!meshless && !translucent && !water &&
             (renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
             device.Caps().features.pixelStores) {
+            const bool layeredFeedback =
+                UsesVirtualTextureFeedback(device, traits, LayeredStorageImages);
             if (const char* reason = openBase(LayeredGBufferVertexType, LayeredGBufferPixelType,
-                                              target->layeredGBuffer)) {
+                                              target->layeredGBuffer,
+                                              VirtualTextureFeedbackPermutation(layeredFeedback))) {
                 return reason;
             }
 
@@ -5467,13 +5491,13 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // RN4: Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
             if (!GBufferPassFitsFormat(traits, project_->Library().Facts())) {
                 target->gbufferUnsupported = true;
-            } else if (const char* reason =
-                           openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
+            } else if (const char* reason = openBase(GBufferVertexType, GBufferPixelType,
+                                                     target->gbuffer, basePixelPermutation)) {
                 return reason;
             } else if (lightmaps) {
                 if (const char* lightmapReason =
                         openBase(GBufferVertexType, GBufferPixelType, target->gbufferLightmap,
-                                 LightmapPermutation)) {
+                                 lightmapPixelPermutation, LightmapVertexPermutation)) {
                     return lightmapReason;
                 }
             }
@@ -5607,8 +5631,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시 입력에만 있다.
             auto cardVertex = project_->FindMaterialEntry(
                 found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
-            auto cardPixel = project_->FindMaterialEntry(found->bundleId,
-                                                         RadiaCardCapturePixelType.hash, meshInput);
+            auto cardPixel = project_->FindMaterialEntry(
+                found->bundleId, RadiaCardCapturePixelType.hash, meshInput, feedbackPermutation);
             if (cardVertex && cardPixel) {
                 if (!OpenMaterialPass(*project_, cardVertex.Value(), *project_, cardPixel.Value(),
                                       textureCount, target->radia)) {
@@ -6677,6 +6701,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     virtualTextureBindings_.BeginGraph(renderer_->FrameNumber());
+    virtualTextureFeedback_.BeginGraph(renderer_->FrameNumber());
     // sparse volume texture 갱신이 view pass보다 먼저다(48.8절 9 — UE BeginAsyncUpdate 자리).
     if (auto prepared = PrepareSparseVolumeTextures(device, handles, graph, cache, retired);
         !prepared) {
@@ -8713,6 +8738,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         virtualTextureBindings_.CloseScene();
     };
 
+    // 화면을 그리는 view마다, 그리고 Radia 카드의 캡처 atlas에 피드백의 자리를 준다. capture는 찍는
+    // 순간이 한 번이라 적지 않는다.
+    const usize radiaCardFeedbackView = views.Size();
+    auto feedbackSizes = graph.Arena().TryNewArray<IntVec2>(views.Size() + 1);
+    if (!feedbackSizes) {
+        return Result<void>::Failure(feedbackSizes.Error());
+    }
+
+    for (usize index = 0; index < views.Size(); ++index) {
+        const RenderViewResult& view = views[index];
+        feedbackSizes.Value()[index] =
+            view.reflectionCapture || view.skyLightCapture ? IntVec2(0, 0) : view.view.renderSize;
+    }
+
+    const RadiaScene* const capturedCards = renderer_->Radia().FindScene(scene);
+    const int32 cardAtlasSize =
+        capturedCards != nullptr && !capturedCards->SurfaceCache().Captures().IsEmpty()
+            ? static_cast<int32>(capturedCards->SurfaceCache().CapturePages() *
+                                 RadiaPhysicalPageSize)
+            : 0;
+    feedbackSizes.Value()[radiaCardFeedbackView] = IntVec2(cardAtlasSize, cardAtlasSize);
+    virtualTextures_.OpenFeedback(sceneFrame, scene, feedbackSizes.Value(),
+                                  virtualTextureFeedback_);
+    ROCKS_ON_SCOPE_EXIT {
+        virtualTextureFeedback_.CloseScene();
+    };
+
     // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
     if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
                                                *gpuScene, imported, importedTextures, retired);
@@ -9636,6 +9688,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 카드 View의 표본 수는 1이다.
         viewConstantSamples = 1;
         recordingRadiaCards = true;
+        virtualTextureFeedback_.SelectView(radiaCardFeedbackView);
         usize pageBlockIndex = 0;
         // 페이지 하나의 View 상수를 만들고 그릴 자리를 정한다. views가 비었으면 부르지 않는다.
         struct CardPageTarget {
@@ -9812,6 +9865,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        virtualTextureFeedback_.SelectNone();
         // 옛 조명은 페이지를 옮기기 전에 읽고, 새 색으로 다시 합쳐 쓴다(37.5h절 4.1).
         if (auto moved = radiaLighting_.RecordMove(sceneFrame, radiaScene->SurfaceCache(), scene);
             !moved) {
@@ -10371,6 +10425,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
+        virtualTextureFeedback_.SelectView(viewIndex);
         // capture view는 자기 그림자 묶음의 atlas를 바로 앞에서 그린다(53.3절 RS-T19). 화면 view는
         // capture view 뒤에 오므로 묶음 0의 atlas로 되돌린다.
         if (view.shadowGroup != 0) {
@@ -10819,14 +10874,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Radia의 자원 없이 광선만 쏘는 view다(RayScene 9장).
         const bool rayTracedIndirect =
             rayTracedReflections || view.view.indirectLighting.gi == DynamicGiMethod::RayTraced;
-        prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
-                                     gatherForcesPrepass || viewSamples > 1 || layeredView);
+        const bool steadyPrepass =
+            !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
+                               gatherForcesPrepass || viewSamples > 1 || layeredView);
+        // 자르는 머티리얼이 가상 텍스처의 피드백을 적으면 깊이 pass가 있어야 한다(VirtualTexture
+        // 7.8절). 이 까닭은 물체가 드나들 때마다 바뀌므로, 화면 AO와 occlusion culling과 voxel
+        // 확산은 steadyPrepass로 정한다.
+        prepass = steadyPrepass ||
+                  (!wireframeView && drawMaterials && FeedbackNeedsDepthPass(device, view));
 
         // 확산 간접광을 모으거나 voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로
         // 더한다(30.6.5절). 앞에서 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을
         // 묶는다.
         if (drawMaterials && (DynamicGiReplacesBakedDiffuse(view.view.indirectLighting) ||
-                              DrawsVoxelDiffuse(buffers, view, deferred, prepass))) {
+                              DrawsVoxelDiffuse(buffers, view, deferred, steadyPrepass))) {
             ViewConstants constants = view.constants;
             constants.msaaSampleCount = viewConstantSamples;
             if (auto changed =
@@ -11071,7 +11132,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             culling.flags = flags.Value();
         }
 
-        // occlusion 허용(27.5절): prepass 켬 ∧ CPU 몫(설정·이어짐·크기) ∧ 직전 HZB 있음.
+        // occlusion 허용(27.5절): 정한 prepass 켬 ∧ CPU 몫(설정·이어짐·크기) ∧ 직전 HZB 있음.
         RendererHzbHandles previousHzb;
         for (const HzbEntry& entry : buffers.previousHzb) {
             if (entry.view == view.view.id) {
@@ -11079,7 +11140,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        const bool occlusion = prepass && view.occlusionFromHistory && !previousHzb.IsNull();
+        const bool occlusion = steadyPrepass && view.occlusionFromHistory && !previousHzb.IsNull();
         // 단계 view 값(translated world → clip 네 행, 카메라 위치 상위·하위, 지금 카메라 위치
         // 상위·하위)과 투영 상수다.
         const auto cullView = [&](const shader::ShaderFloat4x4& toClip,
@@ -11666,7 +11727,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Success();
             }
 
-            if (!deferred && !prepass) {
+            if (!deferred && !steadyPrepass) {
                 // UE forward는 base pass 앞 HZB가 없으면 화면 AO가 없다(CL:539·649).
                 if (!ambientOcclusionForwardPrepassReported_) {
                     Log::Info(LogRenderer,
@@ -13511,7 +13572,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // VoxelConeTracing voxel AO(36.4a절 VC3b — base pass가 읽는 화면 AO 자리)다.
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
-                        graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
+                        graph, cache, buffers, view, false, steadyPrepass, bindings, depth.Value(),
                         GraphTexture{}, GraphTexture{}, output.velocity, aoWhite,
                         forwardIndirectOcclusion, viewIrradiance, viewSpecular,
                         viewTranslucencyVolume, retired);
@@ -13740,7 +13801,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // VoxelConeTracing voxel AO(36.4a절 VC3b — 화면 AO 자리를 바꾼다)다.
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
-                        graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
+                        graph, cache, buffers, view, true, steadyPrepass, bindings, depth.Value(),
                         output.gbufferA, output.gbufferB, output.velocity, aoWhite, screenAo,
                         viewIrradiance, viewSpecular, viewTranslucencyVolume, retired);
                     !added) {

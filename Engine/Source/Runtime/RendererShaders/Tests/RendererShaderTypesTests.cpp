@@ -1775,7 +1775,9 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"}) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
-        REQUIRE(type->permutation.dimensions.Size() == 1);
+        // 픽셀 쪽은 피드백 차원이 뒤에 하나 더 있다(VirtualTexture 7.8절).
+        const bool pixel = StringView(name).EndsWith("Pixel");
+        REQUIRE(type->permutation.dimensions.Size() == (pixel ? 2u : 1u));
         CHECK(type->permutation.dimensions[0].kind == shader::ShaderPermutationKind::Enum);
         CHECK(type->permutation.dimensions[0].defineName == "STATIC_LIGHTING_POLICY");
         const auto compiles = [&](const Array<uint8>& traits, uint64 vertexInput,
@@ -1797,6 +1799,80 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
         CHECK(!compiles(litBytes, render::SkinnedMeshVertexInputName.hash, Lightmap, format));
         CHECK(compiles(litBytes, render::TerrainVertexInputName.hash, None, format));
         CHECK(!compiles(litBytes, render::TerrainVertexInputName.hash, Lightmap, format));
+    }
+}
+
+// 피드백을 적는 퍼뮤테이션(VirtualTexture 7.8절)은 가상 텍스처를 읽는 머티리얼과 픽셀 단계의 저장
+// 이미지가 있는 형식에만 있고, 그쪽만 그 기능을 요구한다. 적지 않는 쪽은 어디서나 그대로다.
+TEST(RendererShaders_VirtualTextureFeedbackPermutations) {
+    shader::ShaderFormatFacts format = FormatFacts("D3D12_SM6");
+    format.renderPaths = shader::AllShaderRenderPaths;
+    format.staticLighting = true;
+    REQUIRE((format.features & shader::ShaderFeaturePixelStorage) != 0);
+    shader::ShaderFormatFacts noStorage = format;
+    noStorage.features &= ~shader::ShaderFeaturePixelStorage;
+
+    MaterialShaderTraits surface(manager_test::TestAllocator());
+    surface.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::Translucent;
+    MaterialShaderTraits volumeLit(manager_test::TestAllocator());
+    volumeLit.shadingModels = Bit(ShadingModel::DefaultLit);
+    volumeLit.blendMode = BlendMode::Translucent;
+    volumeLit.translucencyLightingMode = material::TranslucencyLightingMode::VolumetricDirectional;
+    MaterialShaderTraits water(manager_test::TestAllocator());
+    water.shadingModels = Bit(ShadingModel::SingleLayerWater);
+    MaterialShaderTraits decal(manager_test::TestAllocator());
+    decal.domain = MaterialDomain::DeferredDecal;
+    decal.shadingModels = Bit(ShadingModel::DefaultLit);
+    decal.blendMode = BlendMode::Translucent;
+    decal.decalWrites = material::MaterialDecalWriteBaseColor;
+    struct Case {
+        const char* type;
+        MaterialShaderTraits* traits;
+        uint64 vertexInput;
+        uint32 policies;
+    };
+    const uint64 mesh = render::StaticMeshVertexInputName.hash;
+    const Case cases[] = {{"ForwardOpaquePixel", &surface, mesh, 2},
+                          {"GBufferPixel", &surface, mesh, 2},
+                          {"LayeredGBufferPixel", &surface, mesh, 1},
+                          {"RadiaCardCapturePixel", &surface, mesh, 1},
+                          {"PolyteRadiaCardPixel", &surface, render::PolyteVertexInputName.hash, 1},
+                          {"TranslucentPixel", &translucent, mesh, 1},
+                          {"TranslucentVolumePixel", &volumeLit, mesh, 1},
+                          {"SingleLayerWaterForwardPixel", &water, mesh, 1},
+                          {"SingleLayerWaterGBufferPixel", &water, mesh, 1},
+                          {"DBufferDecalPixel", &decal, shader::NoVertexInputType, 1},
+                          {"DeferredDecalPixel", &decal, shader::NoVertexInputType, 1}};
+    for (const Case& item : cases) {
+        const shader::ShaderTypeDesc* type = FindType(item.type);
+        REQUIRE(type != nullptr && type->materialFeatures != nullptr);
+        const usize dimensions = type->permutation.dimensions.Size();
+        REQUIRE(dimensions == (item.policies == 2 ? 2u : 1u));
+        CHECK(type->permutation.dimensions[dimensions - 1].defineName ==
+              "VIRTUAL_TEXTURE_FEEDBACK");
+        item.traits->usesVirtualTexture = false;
+        const Array<uint8> plain = TraitsBytes(*item.traits);
+        item.traits->usesVirtualTexture = true;
+        const Array<uint8> reads = TraitsBytes(*item.traits);
+        for (uint32 policy = 0; policy < item.policies; ++policy) {
+            const uint32 writes = item.policies + policy;
+            const auto compiles = [&](const Array<uint8>& traits, uint32 permutation,
+                                      const shader::ShaderFormatFacts& facts) noexcept {
+                return type->materialShouldCompile(traits.View(), item.vertexInput, permutation,
+                                                   facts);
+            };
+            CHECK(compiles(plain, policy, format));
+            CHECK(!compiles(plain, writes, format));
+            CHECK(compiles(reads, policy, format));
+            CHECK(compiles(reads, writes, format));
+            CHECK(!compiles(reads, writes, noStorage));
+            CHECK(type->materialFeatures(reads.View(), item.vertexInput, policy, format) == 0);
+            CHECK(type->materialFeatures(reads.View(), item.vertexInput, writes, format) ==
+                  shader::ShaderFeaturePixelStorage);
+        }
     }
 }
 
