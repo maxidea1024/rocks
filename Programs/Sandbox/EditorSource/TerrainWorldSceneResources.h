@@ -19,6 +19,12 @@ public:
         : defaultMaterial_(defaultMaterial) {
     }
 
+    // 에셋을 읽지 않는 자원이라 어느 manager의 lease도 받지 않는다.
+    bool UsesAssetManager(const rocks::AssetManager& manager) const noexcept override {
+        (void)manager;
+        return false;
+    }
+
     rocks::Result<void> AcquireMesh(const rocks::RenderMeshKey& mesh,
                                     const rocks::AssetLease* held) noexcept override {
         (void)mesh;
