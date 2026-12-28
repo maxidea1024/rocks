@@ -69,6 +69,9 @@ Result<void> CurveBinding::Show(const InspectorValueArgs& args) noexcept {
     }
 
     handle_ = args.handle;
+    // 원본이 다시 지으며 끌기를 취소했다. 떨어진 창은 그 뒤에도 끌고 있을 수 있다. 이어지는 쓰기가
+    // 되돌리기를 하나씩 남기지 않게 이 편집은 여기서 끝난 것으로 본다.
+    editing_ = editing_ && handle_.IsDragging();
     locked_ = args.item.readOnly || !args.item.enabled;
     propertyName_ = args.item.displayName.text.Clone();
     for (usize part = 0; part < parts_.Size(); ++part) {

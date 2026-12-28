@@ -5,6 +5,7 @@
 #include "../Private/CurveCell.h"
 #include "../Private/CurveCellRegistration.h"
 #include "../Private/ExternalCurveCell.h"
+#include "FakeChildWindows.h"
 
 #include <Core/Math/MathUtility.h>
 #include <CurveAssets/CurveAssetsModule.h>
@@ -82,7 +83,10 @@ struct CurveCellScene {
             UniquePtr<editor::AssetEditing>::TryMake(allocator, allocator, Packages(), documents);
         auto madeShaper =
             SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
-        ready = made && madeShaper && made.Value()->Start().IsOk() &&
+        auto madeWindows = SharedPtr<FakeChildWindows>::TryMake(allocator, allocator);
+        ready = made && madeShaper && madeWindows &&
+                app.SetChildWindowService(madeWindows.Value()).IsOk() &&
+                made.Value()->Start().IsOk() &&
                 editor::RegisterDefaultValueEditors(editors).IsOk() &&
                 editor::RegisterCurveCells(editors).IsOk();
         if (!ready) {
@@ -91,6 +95,7 @@ struct CurveCellScene {
 
         editing = Move(made.Value());
         shaper = madeShaper.Value();
+        windows = madeWindows.Value();
         auto opened = editing->OpenDocument(FixedId(HolderId));
         ready = opened.IsOk();
         document = ready ? opened.Value() : nullptr;
@@ -210,15 +215,44 @@ struct CurveCellScene {
         return Stored(holder).floatSource.curve.Keys();
     }
 
-    static Vec2 At(CurveCell& cell, double time, double value) noexcept {
-        const ui::CurveView& curves = *cell.View();
+    static Vec2 At(const CurveCell& cell, double time, double value) noexcept {
+        return At(*cell.View(), time, value);
+    }
+
+    static Vec2 At(const ui::CurveView& curves, double time, double value) noexcept {
         return curves.GetGeometry().render.Apply(curves.Space().ToPixel(time, value));
     }
 
-    bool Send(ui::PointerEventType type, Vec2 at) noexcept {
+    bool Send(ui::PointerEventType type, Vec2 at,
+              input::MouseButton button = input::MouseButton::Left, uint8 clicks = 1) noexcept {
+        ui::PointerEvent event{type, at};
+        event.button = button;
+        event.clickCount = clicks;
+        return app.RoutePointer(event).IsOk() && Step();
+    }
+
+    // at을 왼쪽 단추로 두 번 누른다.
+    bool DoubleClick(Vec2 at) noexcept {
+        return Send(ui::PointerEventType::Down, at) && Send(ui::PointerEventType::Up, at) &&
+               Send(ui::PointerEventType::Down, at, input::MouseButton::Left, 2) &&
+               Send(ui::PointerEventType::Up, at) && Step();
+    }
+
+    // 떨어진 창에 보낸다. 두 창의 프레임이 함께 간다.
+    bool SendToWindow(ui::PointerEventType type, Vec2 at) noexcept {
         ui::PointerEvent event{type, at};
         event.button = input::MouseButton::Left;
-        return app.RoutePointer(event).IsOk() && Step();
+        return windows->app.RoutePointer(event).IsOk() && windows->Step() && Step();
+    }
+
+    bool StepBoth() noexcept {
+        return windows->Step() && Step() && windows->Step();
+    }
+
+    // 열린 창의 곡선 화면이다. 닫혀 있으면 null이다.
+    editor::CurvePane* WindowPane() noexcept {
+        usize left = 0;
+        return Find<editor::CurvePane>(windows->content.Get(), left);
     }
 
     bool Press(input::Key key) noexcept {
@@ -276,6 +310,7 @@ struct CurveCellScene {
     ui::Application app;
     UniquePtr<editor::AssetEditing> editing;
     SharedPtr<editor::test::GraphViewTestShaper> shaper;
+    SharedPtr<FakeChildWindows> windows;
     SharedPtr<InspectorView> view;
     editor::AssetDocument* document = nullptr;
     editor::InspectorTargets shown{};
