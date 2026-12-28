@@ -34,10 +34,10 @@ inline constexpr usize TryoutProgramFileBytes = 1024;
 // 설정 boot의 봉인 전 대입으로 넘기고, Engine Subsystem 목록에 ScriptGameSubsystem과
 // ScriptDebugSubsystem을 더한다.
 //
-// 사용(ShellTryout::StartSession):
+// 사용(TryoutPlayer::Start):
 //   ShellTryoutSparks sparks(allocator, scripts, known, &NotifyFunction, this);
 //   if (!sparks.Boot(tryoutSettings)) { /* 시작 실패 */ }
-//   if (!sparks.AddEngineSubsystems(subsystems)) { /* 시작 실패 */ }
+//   if (!sparks.AddEngineSubsystems(subsystems, true)) { /* 시작 실패 */ }
 //
 // 수명: 시작 한 번 동안 쓴다(ProgramFile view는 이 객체가 살아 있는 동안). UI 스레드 전용이다.
 class ShellTryoutSparks final {
@@ -71,9 +71,11 @@ public:
         return scripts_ ? programFile_.View() : StringView();
     }
 
-    // Scripts()면 subsystems 뒤에 ScriptGameSubsystem과 ScriptDebugSubsystem의 Type()을 더한다.
-    // 오류는 할당 실패다.
-    Result<void> AddEngineSubsystems(Array<EngineSubsystemType>& subsystems) const noexcept;
+    // Scripts()면 subsystems 뒤에 ScriptGameSubsystem의 Type()을, debugs면 그 뒤에
+    // ScriptDebugSubsystem의 Type()도 더한다. 디버거는 게임 하나에만 묶인다(STD386). 오류는 할당
+    // 실패다.
+    Result<void> AddEngineSubsystems(Array<EngineSubsystemType>& subsystems,
+                                     bool debugs) const noexcept;
 
 private:
     // 판정을 기록·알림으로 바꾼다. 목록으로 시작하면 참이다.

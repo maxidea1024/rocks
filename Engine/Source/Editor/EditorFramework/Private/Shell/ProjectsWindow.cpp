@@ -1,11 +1,14 @@
 #include "ProjectsWindow.h"
 
+#include "../Projects/NewProjectSession.h"
+#include "../Projects/NewProjectView.h"
 #include "../Projects/ProjectsView.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/ScopeExit.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Application/Application.h>
@@ -18,16 +21,21 @@ namespace rocks::editor {
 
 namespace {
 
-// 창 제목이다(UE CreateProjectBrowserWindow 열기 모드 "Open Project").
+// 창 제목이다(UE CreateProjectBrowserWindow "Open Project"·"New Project").
 constexpr TextLiteral ProjectsWindowTitleText = Loc("Shell.ProjectsWindow.Title", "Open Project");
+constexpr TextLiteral NewProjectWindowTitleText =
+    Loc("Shell.ProjectsWindow.NewTitle", "New Project");
+
+const TextLiteral& WindowTitle(ProjectsWindowMode mode) noexcept {
+    return mode == ProjectsWindowMode::NewProject ? NewProjectWindowTitleText
+                                                  : ProjectsWindowTitleText;
+}
 
 } // namespace
 
 ProjectsWindow::ProjectsWindow(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                               RecentProjects& recent, ShellProjectSwitch& projects,
-                               bool hidden) noexcept
-    : allocator_(allocator), shaper_(Move(shaper)), recent_(recent), projects_(projects),
-      hidden_(hidden) {
+                               const ProjectsWindowArgs& args) noexcept
+    : allocator_(allocator), shaper_(Move(shaper)), args_(args) {
 }
 
 ProjectsWindow::~ProjectsWindow() noexcept {
@@ -53,54 +61,118 @@ void ProjectsWindow::Detach() noexcept {
         return;
     }
 
-    // 창 집합이 창을 나중에 부숴도 Cancel이 이 객체를 부르지 않게 끊는다.
-    if (view_) {
-        view_->SetOnCancel({});
-    }
-
+    // 창 집합이 창을 나중에 부숴도 내용이 이 객체를 부르지 않게 끊는다.
+    DropContent();
     windows_->RemoveListener(*this);
     windows_ = nullptr;
     primary_ = nullptr;
     window_ = nullptr;
-    view_.Reset();
+    next_.Reset();
     closing_ = false;
 }
 
-Result<void> ProjectsWindow::Open() noexcept {
+void ProjectsWindow::DropContent() noexcept {
+    if (view_) {
+        view_->SetOnCancel({});
+    }
+
+    view_.Reset();
+    session_.Reset();
+}
+
+Result<void> ProjectsWindow::Open(ProjectsWindowMode mode) noexcept {
     if (windows_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 하나만 연다: 있는 창을 앞으로 가져와 깜박인다(UE BringToFront·FlashWindow). 깜박임이 없는
-    // 플랫폼(Unsupported)은 앞으로 가져오기만으로 충분하다.
-    if (window_ != nullptr) {
-        closing_ = false;
-        if (!hidden_) {
-            platform::Window& native = window_->NativeWindow();
-            native.ShowAndActivate();
-            (void)native.DrawAttention(platform::WindowAttention::UntilActivated);
-        }
+    next_.Reset();
+    if (window_ == nullptr) {
+        return OpenWindow(mode);
+    }
 
+    const bool creating = session_ && session_->IsRunning();
+    if (mode_ != mode && !creating) {
+        // 내용과 크기가 다른 창이라 닫고 다시 연다(STD388 — UE는 앞의 창을 그대로 남긴다).
+        next_ = mode;
+        closing_ = true;
         return Result<void>::Success();
     }
 
-    auto view =
-        SharedPtr<ProjectsView>::TryMake(allocator_, allocator_, shaper_, recent_, projects_);
+    closing_ = false;
+    BringToFront();
+    return Result<void>::Success();
+}
+
+void ProjectsWindow::BringToFront() noexcept {
+    // 깜박임이 없는 플랫폼(Unsupported)은 앞으로 가져오기만으로 충분하다.
+    if (!args_.hidden) {
+        platform::Window& native = window_->NativeWindow();
+        native.ShowAndActivate();
+        (void)native.DrawAttention(platform::WindowAttention::UntilActivated);
+    }
+}
+
+Result<SharedPtr<ui::Element>> ProjectsWindow::MakeContent(ProjectsWindowMode mode) noexcept {
+    ProjectsWindow* self = this;
+    auto close = Delegate<void()>::CreateLambda([self]() noexcept { self->Close(); });
+    if (mode == ProjectsWindowMode::NewProject) {
+        auto session =
+            SharedPtr<NewProjectSession>::TryMake(allocator_, allocator_, shaper_, args_.recent,
+                                                  args_.created, args_.projects, args_.images);
+        if (!session) {
+            return Result<SharedPtr<ui::Element>>::Failure(session.Error());
+        }
+
+        if (auto ready = session.Value()->Initialize({.executablePath = args_.executablePath,
+                                                      .configuration = args_.configuration,
+                                                      .tools = tools_,
+                                                      .onClose = Move(close)});
+            !ready) {
+            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+        }
+
+        session_ = session.Value();
+        return Result<SharedPtr<ui::Element>>::Success(session_->View());
+    }
+
+    auto view = SharedPtr<ProjectsView>::TryMake(allocator_, allocator_, shaper_, args_.recent,
+                                                 args_.projects);
     if (!view) {
-        return Result<void>::Failure(view.Error());
+        return Result<SharedPtr<ui::Element>>::Failure(view.Error());
     }
 
     if (auto ready = view.Value()->Initialize(); !ready) {
-        return ready;
+        return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
     }
 
-    ProjectsWindow* self = this;
-    view.Value()->SetOnCancel(Delegate<void()>::CreateLambda([self]() noexcept { self->Close(); }));
+    view_ = view.Value();
+    view_->SetOnCancel(Move(close));
+    return Result<SharedPtr<ui::Element>>::Success(view_);
+}
+
+Result<void> ProjectsWindow::OpenWindow(ProjectsWindowMode mode) noexcept {
+    auto content = MakeContent(mode);
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    // 여는 데 실패하면 내용을 놓는다.
+    bool opened = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!opened) {
+            DropContent();
+        }
+    };
+
+    const bool creates = mode == ProjectsWindowMode::NewProject;
+    const TextLiteral& title = WindowTitle(mode);
     platform::WindowDesc desc;
-    desc.title = ProjectsWindowTitleText.Source();
-    desc.width = ProjectsWindowWidth;
-    desc.height = ProjectsWindowHeight;
-    desc.visible = !hidden_;
+    desc.title = title.Source();
+    desc.width = creates ? NewProjectWindowWidth : ProjectsWindowWidth;
+    desc.height = creates ? NewProjectWindowHeight : ProjectsWindowHeight;
+    desc.minimumWidth = creates ? NewProjectWindowMinimumWidth : 0;
+    desc.minimumHeight = creates ? NewProjectWindowMinimumHeight : 0;
+    desc.visible = !args_.hidden;
     desc.icons = windows_->WindowIcons();
     // 주 창의 native child다(UE AddWindowAsNativeChild): 주 창 위, 작업 표시줄 단추 없음, 주 창
     // 가운데. UE처럼 크기는 바꾸고 최소화·최대화는 없다.
@@ -129,22 +201,34 @@ Result<void> ProjectsWindow::Open() noexcept {
     Result<void> filled =
         background.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel));
     if (filled) {
-        filled = background.Value()->TryAddChild(view.Value());
+        filled = background.Value()->TryAddChild(content.Value());
     }
 
     if (!filled) {
         return filled;
     }
 
-    auto added =
-        windows_->Add(Move(window.Value()), background.Value(), Text(ProjectsWindowTitleText));
+    auto added = windows_->Add(Move(window.Value()), background.Value(), Text(title));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
     window_ = added.Value();
-    view_ = view.Value();
+    mode_ = mode;
     closing_ = false;
+    opened = true;
+    if (session_) {
+        // 타이머만 없는 창이라 쓸 수 있다(오류 글은 글자를 고칠 때 바뀐다).
+        if (auto attached = session_->AttachWindow(*window_); !attached) {
+            Log::Warning(LogEditorFramework,
+                         "The New Project window will not check its folder again ({Error})",
+                         ErrorCodeName(attached.Error()));
+        }
+
+        Log::Info(LogEditorFramework, "The New Project window is open");
+        return Result<void>::Success();
+    }
+
     // 키보드만으로 고르고 열 수 있게 목록에 초점을 둔다(Enter = Open, Escape = Cancel).
     if (auto focused = window_->App().SetFocus(0, *view_->List()); !focused) {
         Log::Info(LogEditorFramework, "The Open Project list could not take focus ({Error})",
@@ -162,9 +246,33 @@ void ProjectsWindow::Close() noexcept {
     }
 }
 
+void ProjectsWindow::Show(ProjectsWindowMode mode) noexcept {
+    if (auto opened = Open(mode); !opened) {
+        Log::Warning(LogEditorFramework, "The project window could not be opened ({Error})",
+                     ErrorCodeName(opened.Error()));
+    }
+}
+
 void ProjectsWindow::Refresh() noexcept {
     if (view_) {
         view_->Refresh();
+    }
+}
+
+void ProjectsWindow::OnStepBegin() noexcept {
+    if (session_) {
+        session_->Tick();
+    }
+
+    if (window_ != nullptr || !next_) {
+        return;
+    }
+
+    const ProjectsWindowMode mode = next_.Value();
+    next_.Reset();
+    if (auto opened = OpenWindow(mode); !opened) {
+        Log::Warning(LogEditorFramework, "The project window could not be opened ({Error})",
+                     ErrorCodeName(opened.Error()));
     }
 }
 
@@ -172,16 +280,21 @@ bool ProjectsWindow::ShouldCloseWindow(ui::UiWindow& window) noexcept {
     return &window == window_ && closing_;
 }
 
+Result<void> ProjectsWindow::OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept {
+    // OS 닫기만 막는다. 스스로 닫는 창은 이미 끝났고, 셸이 끝날 때는 창을 빼며 취소한다.
+    if (&window != window_ || !closeRequested || !session_ || session_->RequestClose()) {
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::Busy);
+}
+
 void ProjectsWindow::OnWindowRemoved(ui::UiWindow& window) noexcept {
     if (&window != window_) {
         return;
     }
 
-    if (view_) {
-        view_->SetOnCancel({});
-    }
-
-    view_.Reset();
+    DropContent();
     window_ = nullptr;
     closing_ = false;
 }

@@ -64,15 +64,15 @@ public:
     virtual void OnWindowFrame(UiWindow&, bool /*visible*/) noexcept {
     }
 
-    // 주 창이 아닌 창을 닫을 이유가 따로 있는지다(OS 닫기 요청은 집합이 이미 본다). Step이 창
-    // 프레임 뒤 묻는다.
+    // 주 창이 아닌 창을 닫을 이유가 따로 있는지다(OS 닫기 요청은 집합이 이미 본다). Step이 그
+    // 차례의 프레임을 낸 뒤 묻는다.
     virtual bool ShouldCloseWindow(UiWindow&) noexcept {
         return false;
     }
 
-    // 주 창이 아닌 창을 닫기 직전이다. closeRequested는 OS 닫기 요청이 있었는지다(Run 끝에 남은
-    // 창은 거짓). 실패를 돌려주면 Step은 닫기를 취소하고(닫기 요청을 지운다) Run 끝은 그 오류를
-    // 돌려준다.
+    // 주 창이 아닌 창을 닫기 직전이다. 그 차례의 프레임은 이미 냈으므로 창 내용과 브러시를 여기서
+    // 놓아도 된다. closeRequested는 OS 닫기 요청이 있었는지다(Run 끝에 남은 창은 거짓). 실패를
+    // 돌려주면 Step은 닫기를 취소하고(닫기 요청을 지운다) Run 끝은 그 오류를 돌려준다.
     virtual Result<void> OnWindowClosing(UiWindow&, bool /*closeRequested*/) noexcept {
         return Result<void>::Success();
     }

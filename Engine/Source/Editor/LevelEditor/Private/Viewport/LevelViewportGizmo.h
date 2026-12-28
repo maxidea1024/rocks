@@ -15,6 +15,7 @@
 namespace rocks::editor {
 
 class EditDocument;
+class EditorMode;
 class EditorModeManager;
 class EditorWorldSource;
 class EditorViewportGizmoGuideView;
@@ -76,6 +77,11 @@ public:
         modes_ = modes;
     }
 
+    // 활성 모드를 건너뛴다(조종을 놓은 화면 — Docs/Design/RocksStrata 54장 STD396). 켜면
+    // Selection일 때와 같이 선택만 움직인다. 모드가 바꾼 기즈모 종류는 되돌렸다가 끌 때 다시
+    // 바꾼다. 기즈모를 끄는 동안 부르지 않는다.
+    void SkipModes(bool skips) noexcept;
+
     // 활성 모드가 준 대상이다(없으면 null).
     EditorViewportGizmoTarget* ModeTarget() const noexcept;
 
@@ -87,6 +93,11 @@ public:
     // 보던 World를 곧 놓는다. 선택 구독을 놓고 진행 중 끌기를 잊는다(기록은 World를 놓는 쪽이
     // 취소한다 — EditorWorldSourceListener::OnWorldReleasing).
     void Release() noexcept;
+    // 도는 게임이 한 프레임 나아갔다. 끌 수 있는 것을 다음에 다시 읽는다(게임은 부모나 Mobility를
+    // 문서 revision을 올리지 않고 바꾼다 — EditorWorldSourceListener::OnWorldAdvanced).
+    void OnWorldAdvanced() noexcept {
+        rootsRead_ = false;
+    }
 
     EditorViewportGizmoMode Mode() const noexcept {
         return mode_;
@@ -103,6 +114,7 @@ public:
     // 기억한 모드를 잊는다(편집 모드가 바뀌었다).
     void ForgetTakenMode() noexcept {
         returnMode_.Reset();
+        retakeMode_.Reset();
     }
     // Translate → Rotate → Scale → Translate다(UE CycleTransformGizmos). Select면 그대로다(gizmo가
     // 없다 — UE OnCycleWidgetMode).
@@ -144,6 +156,8 @@ private:
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
 
+    // 물을 활성 모드다(없거나 건너뛰면 null).
+    EditorMode* ActiveMode() const noexcept;
     // 선택을 움직이는 gizmo가 보이는지다(모드가 끄지 않음).
     bool UsesSelection() const noexcept;
     // frame에 놓은 지금 모드의 gizmo다(대상이 쓰지 않는 부위는 숨긴다).
@@ -158,9 +172,12 @@ private:
     // 지금 선택의 gizmo 틀이다(끌 수 있는 것이 없으면 없다).
     Optional<EditorViewportGizmoFrame> Frame() noexcept;
     // 지금 선택의 끌 수 있는 컴포넌트다(고른 순서 — 선택이나 문서가 바뀌었을 때만 다시 읽는다).
+    // 게임 World에서는 Movable인 것만이다(UE CanMoveElement의 ETypedElementWorldType::Game).
     Span<const ObjectHandle> Roots() noexcept;
     // 끌기 대상의 시작 상태를 모은다(없으면 거짓 — 할당 실패는 Warning 뒤 거짓).
     bool CollectTargets() noexcept;
+    // 끄는 동안 게임이 지웠거나 움직일 수 없게 한 대상을 뺀다. 남은 것은 계속 끌린다.
+    void DropLostTargets(World& world) noexcept;
     // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
     bool ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
     // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다).
@@ -192,6 +209,9 @@ private:
     // 편집 모드가 바꾼 모드와 그 전의 모드다. 바꾸지 않았으면 비어 있다.
     EditorViewportGizmoMode takenMode_ = EditorViewportGizmoMode::Translate;
     Optional<EditorViewportGizmoMode> returnMode_;
+    // 모드를 건너뛰는 동안 미룬 TakeMode다.
+    Optional<EditorViewportGizmoMode> retakeMode_;
+    bool skipsModes_ = false;
     EditorViewportGizmoSpace space_ = EditorViewportGizmoSpace::World;
     EditorViewportGizmoPart hovered_ = EditorViewportGizmoPart::None;
     EditorViewportGizmoDrag drag_;

@@ -22,6 +22,8 @@ enum class UiShader {
     AlphaMask,
     Blur,
     RoundedBox,
+    RoundedImage,
+    GammaRoundedImage,
     Line,
     SdfText,
     MsdfText,
@@ -47,9 +49,10 @@ constexpr uint32 UiGlassConstantBytes = 112;
 // UiLines.rsf UiLineConstants(화면·params)다.
 constexpr uint32 UiLineConstantBytes = 32;
 
-// 정점 속성 수다(위치·색, 텍스처는 UV를 더한다).
+// 정점 속성 수다(위치·색, 텍스처는 UV를, 텍스처를 곱한 둥근 상자는 로컬 uv도 더한다).
 constexpr uint32 SolidAttributeCount = 2;
 constexpr uint32 TexturedAttributeCount = 3;
+constexpr uint32 RoundedImageAttributeCount = 4;
 
 // stencil 설정을 desc에 넣는다(45.7절 SH-F4). zone 쓰기는 색을 쓰지 않는다.
 void ApplyPipelineStencil(const UiPipelineStencil& stencil, graphics::PipelineDesc& desc) noexcept {
@@ -95,31 +98,35 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                        shader == UiShader::HdrComposite;
     const bool textured =
         shader != UiShader::Solid && shader != UiShader::Blur && shader != UiShader::Glass;
+    const bool roundedImage =
+        shader == UiShader::RoundedImage || shader == UiShader::GammaRoundedImage;
+    const uint32 attributeCount = roundedImage ? RoundedImageAttributeCount
+                                  : textured   ? TexturedAttributeCount
+                                               : SolidAttributeCount;
     const graphics::VertexAttribute attributes[] = {
         {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
         {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
-        {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)}};
+        {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)},
+        {3, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, material)}};
     const graphics::VertexStream streams[] = {
         {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
     graphics::PipelineDesc desc;
     if (!chain) {
-        desc.layout = {Span<const graphics::VertexAttribute>(
-                           attributes, textured ? TexturedAttributeCount : SolidAttributeCount),
-                       streams};
+        desc.layout = {Span<const graphics::VertexAttribute>(attributes, attributeCount), streams};
     }
 
     // 복사 셰이더는 그리기별 상수를 읽지 않는다.
-    desc.drawConstantBytes = shader == UiShader::PresentCopy    ? 0
-                             : shader == UiShader::ColorVision  ? UiColorVisionConstantBytes
-                             : shader == UiShader::HdrComposite ? UiHdrCompositeConstantBytes
-                             : chain                            ? UiBlurPassConstantBytes
-                             : shader == UiShader::Blur         ? UiBlurConstantBytes
-                             : shader == UiShader::Glass        ? UiGlassConstantBytes
-                             : shader == UiShader::RoundedBox   ? UiRoundedBoxConstantBytes
-                             : shader == UiShader::Line         ? UiLineConstantBytes
-                             : shader == UiShader::SdfText || shader == UiShader::MsdfText
-                                 ? UiDistanceFieldConstantBytes
-                                 : UiDrawConstantBytes;
+    desc.drawConstantBytes =
+        shader == UiShader::PresentCopy                               ? 0
+        : shader == UiShader::ColorVision                             ? UiColorVisionConstantBytes
+        : shader == UiShader::HdrComposite                            ? UiHdrCompositeConstantBytes
+        : chain                                                       ? UiBlurPassConstantBytes
+        : shader == UiShader::Blur                                    ? UiBlurConstantBytes
+        : shader == UiShader::Glass                                   ? UiGlassConstantBytes
+        : shader == UiShader::RoundedBox || roundedImage              ? UiRoundedBoxConstantBytes
+        : shader == UiShader::Line                                    ? UiLineConstantBytes
+        : shader == UiShader::SdfText || shader == UiShader::MsdfText ? UiDistanceFieldConstantBytes
+                                                                      : UiDrawConstantBytes;
     desc.colorFormats[0] = format;
     // 흐림 합성·사슬·유리·복사는 블렌드 없이 쓴다(합성은 원본과 직접 lerp — 18.9절 4·43.4절).
     if (shader != UiShader::Blur && shader != UiShader::Glass && !chain) {
@@ -155,6 +162,12 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     case UiShader::RoundedBox:
         return CreateUiPipeline(device, shaders, UiRoundedBoxVertexType, UiRoundedBoxPixelType,
                                 desc, output);
+    case UiShader::RoundedImage:
+        return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
+                                desc, UiPixelPermutation(gamma, false));
+    case UiShader::GammaRoundedImage:
+        return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
+                                desc, UiPixelPermutation(gamma, true));
     case UiShader::Line:
         return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc, output);
     case UiShader::SdfText:
@@ -246,6 +259,19 @@ DrawBatchRenderer::CreateRoundedBoxPipeline(graphics::Device& device, render::Sh
                                             graphics::PixelFormat format,
                                             const UiPipelineStencil& stencil) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::RoundedBox, stencil);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateRoundedImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                              graphics::PixelFormat format,
+                                              const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::RoundedImage, stencil);
+}
+
+Result<graphics::PipelineHandle> DrawBatchRenderer::CreateGammaRoundedImagePipeline(
+    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::GammaRoundedImage, stencil);
 }
 
 Result<graphics::PipelineHandle>

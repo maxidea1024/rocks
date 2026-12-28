@@ -5,7 +5,7 @@
 // 억지, 사람이 붙인 것, 거부와 실패, 저장하고 다시 열기.
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "EditorLevelSessionTestSupport.h"
+#include "MeshBatchSourceTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -18,19 +18,12 @@
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelMeshBatching/LevelMeshBatchContents.h>
-#include <Prefab/PrefabModule.h>
-#include <PrefabEditor/EditorLevelWorld.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
-#include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
-#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
-#include <WorldIntegration/Components/StaticMeshComponent.h>
-#include <WorldIntegration/WorldIntegrationTypes.h>
 
 using namespace rocks;
 
@@ -47,23 +40,14 @@ using editor::MeshBatchRebuildInput;
 using editor_level_session_test::LevelScene;
 using editor_level_session_test::MainLevelId;
 using editor_level_session_test::OtherLevelId;
+using mesh_batch_source_test::ChairMesh;
+using mesh_batch_source_test::Place;
+using mesh_batch_source_test::RegisterBatchTypes;
+using mesh_batch_source_test::TableMesh;
 
 namespace {
 
-// 색인에 없는 메시다. 묶기는 값만 본다.
-constexpr uint64 ChairMesh = 5761;
-constexpr uint64 TableMesh = 5762;
-constexpr ContextId SourceContext{0x4d42414354ull, 1};
 constexpr ContextId RebuildContext{0x4d42414354ull, 2};
-constexpr double PlaceStep = 100.0;
-
-Transform Place(int32 index) noexcept {
-    return Transform(Quatd::Identity(), Vec3d(PlaceStep * double(index), 0.0, 0.0), Vec3d::One());
-}
-
-bool RegisterBatchTypes(ModuleRegistration& modules) noexcept {
-    return RegisterPrefabTypes(modules).IsOk() && RegisterWorldIntegrationTypes(modules).IsOk();
-}
 
 // 구운 컴포넌트 하나의 모습이다.
 struct BakedPart {
@@ -125,56 +109,16 @@ struct RebuildScene {
         return key ? key.Value() : Guid{};
     }
 
-    // 원본 레벨을 고쳐 저장한다. 편집 세션의 패키지 집합을 쓴다.
+    // 원본 레벨을 고쳐 저장한다.
     template <class Fn>
     bool EditSource(Fn&& fn) noexcept {
-        EditorPackageSet& packages = scene.base.session.Packages();
-        EditorLevelWorldDesc desc;
-        desc.packages = &packages;
-        desc.types = &env.types;
-        desc.names = &env.names;
-        desc.name = "MeshBatchSource";
-        desc.context = SourceContext;
-        EditorLevelWorld world(allocator);
-        if (!world.Open(desc)) {
-            return false;
-        }
-
-        auto opened = world.OpenLevel(FixedId(OtherLevelId), true, nullptr);
-        if (!opened || !fn(world.Get(), opened.Value().level) || !world.Get().Settle()) {
-            return false;
-        }
-
-        auto scope = scene.base.session.BeginWrite();
-        return scope && SaveLevel(allocator, packages, scope.Value().Lock(), world.Get(),
-                                  opened.Value().level, FixedId(OtherLevelId))
-                            .IsOk();
+        return mesh_batch_source_test::EditSavedLevel(
+            scene, env, OtherLevelId,
+            [&](EditorLevelWorld& world, ObjectHandle level) { return fn(world.Get(), level); });
     }
 
     bool AddToSource(std::initializer_list<uint64> meshes) noexcept {
-        return EditSource([&](World& world, ObjectHandle level) noexcept {
-            int32 index = 0;
-            for (const uint64 mesh : meshes) {
-                auto made =
-                    world.SpawnActor<StaticMeshActor>(SpawnParams::At(Place(index++), level));
-                SoftObjectRef<StaticMesh> reference(allocator);
-                if (!made || !reference.TryAssign(FixedId(mesh), StringView())) {
-                    return false;
-                }
-
-                ObjectHandle root;
-                (void)world.With<Actor>(
-                    made.Value(), [&](Actor& value) noexcept { root = value.RootComponent(); });
-                if (!world.With<StaticMeshComponent>(root,
-                                                     [&](StaticMeshComponent& value) noexcept {
-                                                         return value.SetStaticMesh(reference);
-                                                     })) {
-                    return false;
-                }
-            }
-
-            return true;
-        });
+        return mesh_batch_source_test::AddMeshesToLevel(scene, env, OtherLevelId, meshes);
     }
 
     ComponentEditTarget Target() noexcept {

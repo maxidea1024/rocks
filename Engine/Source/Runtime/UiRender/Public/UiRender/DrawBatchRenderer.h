@@ -79,6 +79,17 @@ public:
     CreateRoundedBoxPipeline(graphics::Device& device, render::ShaderSet& shaders,
                              graphics::PixelFormat format,
                              const UiPipelineStencil& stencil = {}) noexcept;
+    // 둥근 상자의 채움색에 직선 알파 텍스처를 곱한다(brush uv로 읽는다). 그리기 상수는 둥근 상자와
+    // 같다.
+    static Result<graphics::PipelineHandle>
+    CreateRoundedImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                               graphics::PixelFormat format,
+                               const UiPipelineStencil& stencil = {}) noexcept;
+    // 위와 같고 텍스처가 부호화된 값을 담은 감마 렌더 타깃이다.
+    static Result<graphics::PipelineHandle>
+    CreateGammaRoundedImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                    graphics::PixelFormat format,
+                                    const UiPipelineStencil& stencil = {}) noexcept;
     // 안티에일리어싱 선(uv = 가장자리 거리, straight 알파)을 그린다(Docs/Design/UiToolkit 30.2절).
     static Result<graphics::PipelineHandle>
     CreateLinePipeline(graphics::Device& device, render::ShaderSet& shaders,

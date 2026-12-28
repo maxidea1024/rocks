@@ -76,8 +76,22 @@ public:
         return navigation_;
     }
 
+    // 지금 Realtime으로 도는지다(덮어쓴 값이 있으면 그 값이다).
     bool IsRealtime() const noexcept {
+        return realtimeOverride_.HasValue() ? realtimeOverride_.Value() : realtime_;
+    }
+
+    // 사용자가 고른 Realtime이다(저장할 값 — 덮어쓴 값을 보지 않는다).
+    bool ChosenRealtime() const noexcept {
         return realtime_;
+    }
+
+    // 고른 Realtime 대신 쓸 값을 정한다(빈 값이면 고른 값으로 돌아간다 — UE AddRealtimeOverride).
+    // 고른 값과 저장은 그대로이고, 있는 동안 Realtime 명령은 꺼진다. 바뀌면 바뀜 처리기를 부르고
+    // 다시 그린다.
+    void SetRealtimeOverride(Optional<bool> realtime) noexcept;
+    bool HasRealtimeOverride() const noexcept {
+        return realtimeOverride_.HasValue();
     }
 
     // Realtime을 바꾼다(같으면 아무 일도 없다). 바뀌면 Realtime 처리기와 바뀜 처리기를 부르고 다시
@@ -175,6 +189,18 @@ public:
     // view는 cut이다. 유한하지 않은 값이면 InvalidArgument다(카메라 그대로).
     Result<void> FrameBox(const Vec3d& center, const Vec3d& extent) noexcept;
 
+    // 카메라를 통째로 바꾸고 다시 그린다(보기 종류 포함). 다음 view는 cut이다. 오류:
+    // EditorViewportNavigation::SetCamera와 같다(카메라 그대로).
+    Result<void> SetCamera(const EditorViewportCamera& camera) noexcept;
+
+    // 받고 있는 입력을 모두 놓는다: 마우스를 놓고, hook의 끌기는 지금 값으로 끝내고, 눌린 키와
+    // 단추로 움직이던 카메라를 멈춘다. 초점은 그대로다. 보이는 것을 바꾸기 전에 부른다.
+    //
+    // 사용 예:
+    //   view.StopInput();                  // 앞 World에서 끌던 gizmo가 여기서 끝난다
+    //   (void)view.SetCamera(saved);
+    void StopInput() noexcept;
+
     // 원근 화각(도)을 바꾸고 다시 그린다(툴바 Field of View — EditorViewportNavigation::
     // SetFieldOfView 규칙).
     Result<void> SetFieldOfView(double degrees) noexcept;
@@ -239,6 +265,13 @@ public:
         return target_.Texture();
     }
 
+    // 지금 World의 장면을 이번 배치 크기로 그려 둔 렌더 타깃이다. 화면에 보이는 그림이 있는가를
+    // 따로 알아야 하는 쪽(프로젝트 썸네일)이 쓴다. 아직 그리지 않았거나, 그리던 World가 빠졌거나,
+    // 크기를 맞추지 못했으면 NoUiTexture다.
+    ui::UiTextureId ShownTarget() const noexcept {
+        return sceneImage_ && target_.Fits(pixelSize_) ? target_.Texture() : ui::NoUiTexture;
+    }
+
     // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
     // 0이거나 handle이 비었거나 다시 그릴 일이 없으면(NeedsRedraw 거짓) 거짓이다. 성공하면
     // frameIndex를 늘리고 cut을 소비한다.
@@ -256,7 +289,8 @@ public:
 
     // 장면이 바뀌었다 — Realtime이 꺼져 있어도 다음 장면 프레임에 다시 그린다(37.13절 4 바뀜 마커).
     void RequestRedraw() noexcept;
-    // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다).
+    // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다). 창에 보이지
+    // 않는 동안(뒤에 있는 탭 안)은 거짓이고 바뀜은 남아, 다시 보이면 그린다(43.4.4절 6).
     bool NeedsRedraw() const noexcept;
     // 다시 그리기 바뀜 수다(시험·진단 — 크기·보기 종류·보기 모드·Frame·Realtime·RequestRedraw가
     // 하나씩 센다, 카메라는 조작 revision이 따로 센다).
@@ -381,6 +415,7 @@ private:
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    Optional<bool> realtimeOverride_;
     bool keepsDrawing_ = false;
     bool gridVisible_ = true;
     bool volumeLightmapSamplesVisible_ = false;

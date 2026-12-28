@@ -290,6 +290,7 @@ public:
     // 사용 예(문서 닫기):
     //   if (auto canceled = commands.CancelDocumentDrags(document.Id()); !canceled) { return ...; }
     //   (void)editing.CloseDocument(document);
+    // 문서의 문(EditDocumentGate)이 닫혀 있으면 그 오류다(끌기는 그대로다).
     Result<usize> CancelDocumentDrags(DocumentId document) noexcept;
 
 private:

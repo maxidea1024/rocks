@@ -54,6 +54,7 @@ void ClearReport(MeshBatchReport& report) noexcept {
     report.skipped.Clear();
     report.reduced.Clear();
     report.isUpToDate = false;
+    report.hasNothingToBatch = false;
 }
 
 } // namespace rocks::mesh_batch

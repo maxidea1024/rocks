@@ -335,8 +335,8 @@ public:
             out.subduedName = notedRows;
             out.nameNote = notedRows ? PropertyGridText(Text::FromValue("R: Near\nG: Far"))
                                      : PropertyGridText();
-            out.nameWarning = warnedRows ? PropertyGridText(Text::FromValue("Needs a light"))
-                                         : PropertyGridText();
+            out.nameWarning =
+                warnedRows ? PropertyGridText(Text::FromValue(warningText)) : PropertyGridText();
             out.nameWarningIsError = brokenRows;
             out.filterText = "shadow lighting";
             return true;
@@ -381,8 +381,8 @@ public:
 
     Result<SharedPtr<Element>> MakeNameElement(const PropertyGridItem& item,
                                                Allocator& allocator) noexcept override {
-        // 글을 다는 시험은 격자가 만든 이름을 본다.
-        if (item.key != CastShadowKey || notedRows) {
+        // 이름 아래에 글이나 경고를 다는 시험은 격자가 만든 이름을 본다.
+        if (item.key != CastShadowKey || notedRows || warnedRows) {
             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
         }
 
@@ -583,6 +583,7 @@ public:
     // Cast Shadow의 이름 아래에 경고(또는 오류)를 단다.
     bool warnedRows = false;
     bool brokenRows = false;
+    StringView warningText = "Needs a light";
 
 private:
     void Record(Array<uint64>& list, uint64 key) noexcept {
@@ -2172,6 +2173,47 @@ TEST(ToolElements_PropertyGridNameWarnings) {
         CHECK(!grid.IsItemVisible(CastShadowKey));
         bench.app.Shutdown();
     }
+}
+
+// 이름 칸보다 긴 경고는 잘리지 않고 줄을 바꾼다. 행 전체에는 들어가는 길이여도 그렇다. 행이 그만큼
+// 높아져 다음 행과 겹치지 않고, 짧은 경고로 바뀌면 도로 낮아진다.
+TEST(ToolElements_PropertyGridNameWarningWraps) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.warnedRows = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    Element* shadow = grid.RowElement(CastShadowKey);
+    REQUIRE(shadow);
+    const float oneLine = shadow->GetGeometry().size.y;
+
+    constexpr StringView Long = "This one needs a light in the level";
+    static_assert(static_cast<float>(Long.ByteCount()) * GridGlyphAdvance <
+                  PropertyGridTestWindow.x);
+    bench.source.warningText = Long;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    bench.Frame(0);
+    shadow = grid.RowElement(CastShadowKey);
+    REQUIRE(shadow);
+    const TextLabel* warning = FindGridLabel(*shadow, Long);
+    REQUIRE(warning);
+    CHECK(warning->Layout().Lines().Size() > 1);
+    CHECK(shadow->GetGeometry().size.y > oneLine);
+    const Geometry& label = warning->GetGeometry();
+    const Geometry& row = shadow->GetGeometry();
+    CHECK(label.size.y + 0.01f >= warning->ComputeDesiredSize(1).y);
+    CHECK(label.render.Apply({}).y + label.size.y <= row.render.Apply({}).y + row.size.y);
+
+    bench.source.warningText = "Needs a light";
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    bench.Frame(0);
+    shadow = grid.RowElement(CastShadowKey);
+    REQUIRE(shadow);
+    CHECK(shadow->GetGeometry().size.y == oneLine);
+    bench.app.Shutdown();
 }
 
 // 원본이 이름을 비운 행(기본 PropertyGridText — 무효 Text)도 빈 이름 label로 지어진다(Docs/Design/

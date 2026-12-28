@@ -95,6 +95,20 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
            delta.scale == Vec3d(1.0, 1.0, 1.0);
 }
 
+// component를 끌 수 있는지다. 게임 World에서는 Movable인 것만, 편집 World에서는 모두 끌 수 있다.
+bool CanMoveComponent(World& world, ObjectHandle component) noexcept {
+    if (world.IsPendingDestroy(component)) {
+        return false;
+    }
+
+    const bool anyMobility = world.Kind() != WorldKind::Game && world.Kind() != WorldKind::Tryout;
+    const auto movable =
+        world.With<SceneComponent>(component, [anyMobility](SceneComponent& scene) noexcept {
+            return anyMobility || scene.Mobility() == ComponentMobility::Movable;
+        });
+    return movable && movable.Value();
+}
+
 } // namespace
 
 LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
@@ -163,7 +177,38 @@ void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
     viewport_.RequestRedraw();
 }
 
+void LevelViewportGizmo::SkipModes(bool skips) noexcept {
+    if (skips == skipsModes_) {
+        return;
+    }
+
+    if (skips) {
+        const bool isTaken = returnMode_.HasValue() && mode_ == takenMode_;
+        if (isTaken) {
+            ReturnMode();
+            retakeMode_ = takenMode_;
+        }
+
+        skipsModes_ = true;
+    } else {
+        skipsModes_ = false;
+        if (const Optional<EditorViewportGizmoMode> mode = retakeMode_) {
+            retakeMode_.Reset();
+            TakeMode(*mode);
+        }
+    }
+
+    hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
+    viewport_.RequestRedraw();
+}
+
 void LevelViewportGizmo::TakeMode(EditorViewportGizmoMode mode) noexcept {
+    if (skipsModes_) {
+        retakeMode_ = mode;
+        return;
+    }
+
     if (drag_.IsActive()) {
         return;
     }
@@ -178,6 +223,11 @@ void LevelViewportGizmo::TakeMode(EditorViewportGizmoMode mode) noexcept {
 }
 
 void LevelViewportGizmo::ReturnMode() noexcept {
+    if (skipsModes_) {
+        ForgetTakenMode();
+        return;
+    }
+
     if (drag_.IsActive() || !returnMode_) {
         return;
     }
@@ -250,13 +300,17 @@ LevelViewportGizmo::DrawState(const EditorViewportGizmoFrame& frame) const noexc
     return state;
 }
 
+EditorMode* LevelViewportGizmo::ActiveMode() const noexcept {
+    return modes_ != nullptr && !skipsModes_ ? modes_->Active() : nullptr;
+}
+
 EditorViewportGizmoTarget* LevelViewportGizmo::ModeTarget() const noexcept {
-    EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    EditorMode* mode = ActiveMode();
     return mode != nullptr ? mode->GizmoTarget() : nullptr;
 }
 
 bool LevelViewportGizmo::UsesSelection() const noexcept {
-    const EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    const EditorMode* mode = ActiveMode();
     return mode == nullptr || mode->UsesTransformGizmo();
 }
 
@@ -405,6 +459,10 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         return;
     }
 
+    if (World* const world = worldSource_.GetWorld(); world != nullptr) {
+        DropLostTargets(*world);
+    }
+
     if (!ApplyDelta(drag_.Update(pixel))) {
         failed_ = true;
     }
@@ -495,6 +553,15 @@ Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
     Result<void> read = selected_.Read(*world, listened_->Selection().Elements());
     if (read) {
         read = selected_.ManipulationRoots(*world, roots_);
+        usize kept = 0;
+        for (const ObjectHandle root : roots_) {
+            if (CanMoveComponent(*world, root)) {
+                roots_[kept++] = root;
+            }
+        }
+
+        // 줄이기는 실패하지 않는다.
+        (void)roots_.TryResize(kept);
     }
 
     if (!read) {
@@ -610,6 +677,18 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
     }
 
     return !targets_.IsEmpty();
+}
+
+void LevelViewportGizmo::DropLostTargets(World& world) noexcept {
+    usize kept = 0;
+    for (const LevelViewportGizmoTarget& target : targets_) {
+        if (CanMoveComponent(world, target.component)) {
+            targets_[kept++] = target;
+        }
+    }
+
+    // 줄이기는 실패하지 않는다.
+    (void)targets_.TryResize(kept);
 }
 
 bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
@@ -730,7 +809,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
         }
     }
 
-    if (!IsIdentityDelta(delta)) {
+    if (!targets_.IsEmpty() && !IsIdentityDelta(delta)) {
         written_ = true;
     }
 

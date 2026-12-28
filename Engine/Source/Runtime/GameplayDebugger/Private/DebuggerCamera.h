@@ -53,6 +53,11 @@ public:
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override;
     ObjectHandle StreamingSourceOwner() const noexcept override;
 
+    // 플레이어의 화면이 이 카메라를 본다(UE DebugCameraController도 PlayerController다).
+    bool IsPlayerView() const noexcept override {
+        return true;
+    }
+
 private:
     enum class OrbitRequest : uint8 {
         None,

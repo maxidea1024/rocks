@@ -68,6 +68,10 @@ usize CaptureToolbarMenus(ui::Element& root, const PanelSelfCheckContext& contex
 } // namespace
 
 bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    if (IsEjected()) {
+        return CheckTryoutEditing(context);
+    }
+
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {

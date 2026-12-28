@@ -10,6 +10,8 @@ namespace rocks::editor {
 enum class LevelViewportTransitionKind : uint8 {
     // Tryout이 시작되어 게임 화면이 들어왔다.
     StartingTryout,
+    // 조종을 놓아 편집 화면이 게임 World를 보인다(54.5절).
+    EjectingPlayer,
     // Tryout이 끝나 편집 화면으로 돌아왔다.
     ReturningToEditor
 };
