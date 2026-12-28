@@ -1,4 +1,5 @@
 #include "BuiltInRigNodes.h"
+#include "RigNameText.h"
 #include "RigNodeTable.h"
 
 #include <Base/NumericLimits.h>
@@ -7,7 +8,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
-#include <Platform/Memory.h>
 
 // 이름의 글을 잇고 자르고 찾는 노드다(Docs/Design/ControlRig 10.7절).
 namespace rocks::rig_nodes {
@@ -74,27 +74,6 @@ bool IsSame(const NameInputs& left, const NameInputs& right) noexcept {
 
     return isSame;
 }
-
-// 결과의 글을 모으는 자리다. 이름의 한도를 넘으면 한 바이트만 더 담아 두고, 그러면 이름을 만들 때
-// LimitExceeded가 된다.
-class NameText {
-public:
-    void Append(StringView text) noexcept {
-        const usize count = math::Min(text.ByteCount(), sizeof(bytes_) - size_);
-        if (count != 0) {
-            platform::MemoryCopy(bytes_ + size_, text.Data(), count);
-            size_ += count;
-        }
-    }
-
-    StringView View() const noexcept {
-        return StringView(bytes_, size_);
-    }
-
-private:
-    char bytes_[RigNodeContext::MaxNameBytes + 1];
-    usize size_ = 0;
-};
 
 // 노드의 계산이다. 거짓이면 오류를 알렸고 결과를 기억하지 않는다.
 struct NameWork {
@@ -178,7 +157,7 @@ bool Concat(const NameWork& work) noexcept {
         return work.Keep(work.texts[0].IsEmpty() ? 1 : 0);
     }
 
-    NameText text;
+    RigNameText text;
     text.Append(work.texts[0]);
     text.Append(work.texts[1]);
     return work.Make(text.View());
@@ -199,49 +178,18 @@ bool AppendNumber(const NameWork& work) noexcept {
         shown[--first] = '-';
     }
 
-    NameText text;
+    RigNameText text;
     text.Append(work.texts[0]);
     text.Append(StringView(shown + first, sizeof(shown) - first));
     return work.Make(text.View());
 }
 
 bool Replace(const NameWork& work) noexcept {
-    const StringView old = work.texts[1];
+    RigNameText text;
     const auto match = static_cast<RigTextMatch>(work.given.numbers[0]);
-    StringView rest = work.texts[0];
-    const bool isFound = !old.IsEmpty() && (match == RigTextMatch::End     ? rest.EndsWith(old)
-                                            : match == RigTextMatch::Start ? rest.StartsWith(old)
-                                                                           : rest.Contains(old));
-    if (!isFound) {
-        return work.Keep(0);
-    }
-
-    NameText text;
-    if (match == RigTextMatch::End) {
-        text.Append(rest.SliceBytes(0, rest.ByteCount() - old.ByteCount()));
-        text.Append(work.texts[2]);
-        return work.Make(text.View());
-    }
-
-    // 찾은 것마다 그 앞까지 옮기고 새 글을 넣는다. 넣은 글에서는 다시 찾지 않는다.
-    bool isOpen = true;
-    while (isOpen) {
-        const usize found = rest.Find(old);
-        const bool isUsed =
-            found != StringView::NotFound && (match == RigTextMatch::Anywhere || found == 0);
-        if (!isUsed) {
-            break;
-        }
-
-        text.Append(rest.SliceBytes(0, found));
-        text.Append(work.texts[2]);
-        const usize next = found + old.ByteCount();
-        rest = rest.SliceBytes(next, rest.ByteCount() - next);
-        isOpen = match == RigTextMatch::Anywhere;
-    }
-
-    text.Append(rest);
-    return work.Make(text.View());
+    return ReplaceNameText(work.texts[0], work.texts[1], work.texts[2], match, text)
+               ? work.Make(text.View())
+               : work.Keep(0);
 }
 
 // UTF-8의 코드 포인트가 시작하는 바이트인지다.

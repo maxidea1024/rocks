@@ -105,6 +105,80 @@ TEST(RigHierarchyPlace_ZeroScaleKeepsTheOldOffset) {
     CHECK(NearTransform(scene.hierarchy.PlacedLocal(control), placed));
 }
 
+// 축마다 크기가 다른 거울에서도 쓴 자리가 그대로 읽힌다. 행렬에서 회전을 뽑으면 어긋난다.
+TEST(RigHierarchyPlace_UnevenMirrorsComeBack) {
+    RandomStream random(77);
+    const auto uneven = [&random]() noexcept {
+        Transform3d value = RandomTransform(random);
+        const auto side = [&random]() noexcept {
+            return (random.NextUInt32Below(2) == 0 ? -1.0 : 1.0) *
+                   (0.5 + 2.0 * random.NextDouble01());
+        };
+        value.scale = Vec3d(side(), side(), side());
+        return value;
+    };
+    for (uint32 round = 0; round < 200; ++round) {
+        RigScene scene;
+        RigHierarchy& rig = scene.hierarchy;
+        const uint32 parent = scene.Bone("parent", NoElement, uneven());
+        const uint32 bone = scene.Bone("bone", parent, uneven());
+        const uint32 control =
+            scene.Control("control", parent, RigControlType::Transform, uneven());
+        CHECK(rig.SetTransform(control, uneven(), RigSpace::Local));
+
+        const Transform3d placed = uneven();
+        const RigSpace space = round % 2 == 0 ? RigSpace::Local : RigSpace::Global;
+        CHECK(rig.PlaceControl(control, placed, space));
+        CHECK(NearTransform(space == RigSpace::Local ? rig.PlacedLocal(control)
+                                                     : scene.Global(control),
+                            placed, 1.0e-5));
+
+        const Transform3d target = uneven();
+        CHECK(rig.SetTransform(control, target, RigSpace::Global));
+        CHECK(rig.SetTransform(bone, target, RigSpace::Global));
+        // 부모를 다시 쓰면 기억한 global을 버리고 local에서 새로 구한다.
+        const Transform3d kept = scene.Global(parent);
+        CHECK(rig.SetTransform(parent, uneven(), RigSpace::Global));
+        CHECK(rig.SetTransform(parent, kept, RigSpace::Global));
+        CHECK(NearTransform(scene.Global(control), target, 1.0e-5));
+        CHECK(NearTransform(scene.Global(bone), target, 1.0e-5));
+    }
+}
+
+// 가중만 바뀌면 차례를 다시 세지 않는다. 섞는 비율은 매 프레임 바뀐다.
+TEST(RigHierarchyPlace_RanksStayWhenOnlyWeightsChange) {
+    RigScene scene;
+    RigHierarchy& rig = scene.hierarchy;
+    const uint32 first = scene.Bone("first", NoElement, At(1.0, 0.0, 0.0));
+    const uint32 second = scene.Bone("second", NoElement, At(2.0, 0.0, 0.0));
+    const uint32 item = scene.Pivot("item", NoElement, At(0.0, 0.0, 0.0));
+    const uint32 parents[] = {first, second};
+    const auto follow = [&](double left, double right) noexcept {
+        const RigParentWeight weights[] = {RigParentWeight(left), RigParentWeight(right)};
+        CHECK(rig.SetParents(item, parents, weights, RigParentChange::KeepLocal));
+    };
+    const auto countRank = [&]() noexcept {
+        const uint64 before = rig.VisitedCount();
+        CHECK(rig.ParentRank(item) < rig.ElementCount());
+        return rig.VisitedCount() - before;
+    };
+    follow(0.3, 0.7);
+    CHECK(countRank() != 0);
+    follow(0.4, 0.6);
+    CHECK(countRank() == 0);
+    follow(0.0, 1.0);
+    CHECK(countRank() != 0);
+    follow(1.0, 1.0);
+    CHECK(countRank() != 0);
+    CHECK(rig.ParentRank(first) < rig.ParentRank(item) &&
+          rig.ParentRank(second) < rig.ParentRank(item));
+
+    // 같은 값을 다시 쓰면 순환도 찾지 않는다.
+    const uint64 before = rig.VisitedCount();
+    follow(1.0, 1.0);
+    CHECK(rig.VisitedCount() == before);
+}
+
 TEST(RigHierarchyPlace_RanksFollowEveryChange) {
     RandomStream random(5150);
     for (uint32 round = 0; round < 40; ++round) {

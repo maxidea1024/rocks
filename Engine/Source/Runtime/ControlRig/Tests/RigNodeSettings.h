@@ -1,6 +1,8 @@
 #pragma once
 
+#include <ControlRig/RigAddControlProperties.generated.h>
 #include <ControlRig/RigControlValueProperties.generated.h>
+#include <ControlRig/RigMetadataProperties.generated.h>
 #include <ControlRig/RigParentTargetProperties.generated.h>
 #include <ControlRig/RigParentWeightProperties.generated.h>
 #include <ControlRig/RigPinCountProperties.generated.h>
@@ -38,6 +40,29 @@ struct RigNodeSettings {
 
     RigNodeSettings(RigParentTarget target) noexcept {
         WriteEnum(GeneratedType<RigParentTargetProperties>::Schema(), "target", target);
+    }
+
+    RigNodeSettings(RigMetadataType type) noexcept {
+        WriteEnum(GeneratedType<RigMetadataProperties>::Schema(), "type", type);
+    }
+
+    RigNodeSettings(const RigAddControlProperties& control) noexcept {
+        Write(GeneratedType<RigAddControlProperties>::Schema(),
+              [&control](nodegraph::NodePropertyWriter& writer) noexcept -> Result<void> {
+                  const Result<void> written[] = {
+                      writer.WriteEnum("type", control.type),
+                      writer.WriteEnum("role", control.role),
+                      writer.WriteEnum("primaryAxis", control.primaryAxis),
+                      writer.WriteEnum("rotationOrder", control.rotationOrder),
+                      writer.WriteBool("hasMinimum", control.hasMinimum),
+                      writer.WriteBool("hasMaximum", control.hasMaximum),
+                  };
+                  for (const Result<void>& each : written) {
+                      CHECK(each);
+                  }
+
+                  return Result<void>::Success();
+              });
     }
 
     // Set Parent Weights의 Per Component다.

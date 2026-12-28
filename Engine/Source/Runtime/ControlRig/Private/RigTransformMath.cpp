@@ -46,40 +46,29 @@ Quatd MirroredRigRotation(const Quatd& rotation, const Vec3d& signs) noexcept {
 
 Transform3d PlaceRigTransform(const Transform3d& base, const Transform3d& parent) noexcept {
     Transform3d placed;
-    if (HasZeroRigScale(base.scale) || HasZeroRigScale(parent.scale)) {
-        placed.translation =
-            parent.rotation.RotateVector(base.translation * parent.scale) + parent.translation;
-        placed.rotation =
-            parent.rotation * MirroredRigRotation(base.rotation, RigScaleSigns(parent.scale));
-        placed.scale = base.scale * parent.scale;
-    } else {
-        placed = Transform3d::MultiplyDiscardShear(base, parent);
-    }
-
-    placed.rotation = NormalizedRigRotation(placed.rotation);
+    placed.translation =
+        parent.rotation.RotateVector(base.translation * parent.scale) + parent.translation;
+    placed.rotation = NormalizedRigRotation(
+        parent.rotation * MirroredRigRotation(base.rotation, RigScaleSigns(parent.scale)));
+    placed.scale = base.scale * parent.scale;
     return placed;
 }
 
 Transform3d RemoveRigTransform(const Transform3d& placed, const Transform3d& parent,
                                const Transform3d& previous) noexcept {
+    const Quatd inverse = parent.rotation.Conjugate();
+    const Vec3d offset = inverse.RotateVector(placed.translation - parent.translation);
     Transform3d base;
-    if (HasZeroRigScale(placed.scale) || HasZeroRigScale(parent.scale)) {
-        const Quatd inverse = parent.rotation.Conjugate();
-        const Vec3d offset = inverse.RotateVector(placed.translation - parent.translation);
-        base.translation =
-            Vec3d(SafeRigDivide(offset.x, parent.scale.x), SafeRigDivide(offset.y, parent.scale.y),
-                  SafeRigDivide(offset.z, parent.scale.z));
-        base.rotation = MirroredRigRotation(inverse * placed.rotation, RigScaleSigns(parent.scale));
-        base.scale = Vec3d(SafeRigDivide(placed.scale.x, parent.scale.x),
-                           SafeRigDivide(placed.scale.y, parent.scale.y),
-                           SafeRigDivide(placed.scale.z, parent.scale.z));
-        base.translation = KeepZeroScaleAxes(base.translation, parent.scale, previous.translation);
-        base.scale = KeepZeroScaleAxes(base.scale, parent.scale, previous.scale);
-    } else {
-        base = placed.RelativeToDiscardShear(parent);
-    }
-
-    base.rotation = NormalizedRigRotation(base.rotation);
+    base.translation = KeepZeroScaleAxes(Vec3d(SafeRigDivide(offset.x, parent.scale.x),
+                                               SafeRigDivide(offset.y, parent.scale.y),
+                                               SafeRigDivide(offset.z, parent.scale.z)),
+                                         parent.scale, previous.translation);
+    base.rotation = NormalizedRigRotation(
+        MirroredRigRotation(inverse * placed.rotation, RigScaleSigns(parent.scale)));
+    base.scale = KeepZeroScaleAxes(Vec3d(SafeRigDivide(placed.scale.x, parent.scale.x),
+                                         SafeRigDivide(placed.scale.y, parent.scale.y),
+                                         SafeRigDivide(placed.scale.z, parent.scale.z)),
+                                   parent.scale, previous.scale);
     return base;
 }
 

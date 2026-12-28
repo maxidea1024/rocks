@@ -5,6 +5,7 @@ namespace rocks {
 uint32 RigHierarchy::FindMetadataIndex(uint32 element, Name name) const noexcept {
     uint32 index = elements_[element].firstMetadata;
     while (index != NoElement && metadata_[index].name != name) {
+        ++visitedCount_;
         index = metadata_[index].next;
     }
 

@@ -1,5 +1,6 @@
 #include "../RigControlTransform.h"
 #include "BuiltInRigNodes.h"
+#include "RigControlNumbers.h"
 #include "RigElementAccess.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
@@ -10,7 +11,6 @@
 #include <ControlRig/RigNodePinList.h>
 #include <ControlRig/RigRotationOrder.generated.h>
 #include <ControlRig/RigSpace.generated.h>
-#include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -62,16 +62,6 @@ constexpr RigNodePin SetColorPins[] = {RigExecuteInputPin(), ControlPin, ColorPi
                                        RigExecuteOutputPin()};
 constexpr RigNodePin SetVisibilityPins[] = {RigExecuteInputPin(), ControlPin, VisiblePin,
                                             RigExecuteOutputPin()};
-
-Result<void> AddPins(RigNodePinList& pins, Span<const RigNodePin> added) noexcept {
-    for (const RigNodePin& pin : added) {
-        if (auto result = pins.Add(pin); !result) {
-            return result;
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 // 속성이 고른 핀의 타입이다.
 Result<Type> ReadPinType(nodegraph::NodePropertyReader& properties) noexcept {
@@ -174,33 +164,6 @@ uint32 FindControl(RigNodeContext& context, const RigValueView& control) noexcep
     return context.FindElement(control, RigElementKind::Control);
 }
 
-// first부터의 수를 핀에 쓴다. Transform은 받지 않는다.
-void WriteControlNumbers(RigNodeContext& context, const RigControlValue& value, uint32 first,
-                         const RigValueSlot& target) noexcept {
-    switch (target.Type()) {
-    case Type::Bool:
-        target.Get<bool>() = value.AsBool();
-        break;
-    case Type::Int:
-        target.Get<int32>() = value.AsInt();
-        break;
-    case Type::Float:
-        WriteNumber(context, value.numbers[first], false, target);
-        break;
-    case Type::Vec2:
-        target.Get<Vec2d>() = value.AsVec2();
-        break;
-    case Type::Vec3:
-        target.Get<Vec3d>() = value.AsVec3(first);
-        break;
-    case Type::Rotator:
-        target.Get<Rotator<double>>() = value.AsRotator(first);
-        break;
-    default:
-        break;
-    }
-}
-
 void EvaluateGetValue(RigNodeContext& context, const void*, Inputs inputs,
                       Outputs outputs) noexcept {
     const uint32 control = FindControl(context, inputs[0]);
@@ -225,32 +188,6 @@ void EvaluateGetValue(RigNodeContext& context, const void*, Inputs inputs,
                         FirstNumber(settings.type, outputs[0].Type()), outputs[0]);
     if (outputs[0].Type() == Type::Rotator) {
         outputs[1].Get<int32>() = static_cast<int32>(settings.rotationOrder);
-    }
-}
-
-// 핀의 값을 컨트롤의 수에 넣는다. Transform은 받지 않는다.
-void PutControlNumbers(const RigValueView& value, uint32 first, RigControlValue& target) noexcept {
-    switch (value.Type()) {
-    case Type::Bool:
-        target = RigControlValue::FromBool(value.Get<bool>());
-        break;
-    case Type::Int:
-        target = RigControlValue::FromInt(value.Get<int32>());
-        break;
-    case Type::Float:
-        target.numbers[first] = value.Get<double>();
-        break;
-    case Type::Vec2:
-        target = RigControlValue::FromVec2(value.Get<Vec2d>());
-        break;
-    case Type::Vec3:
-        target.SetVec3(first, value.Get<Vec3d>());
-        break;
-    case Type::Rotator:
-        target.SetRotator(first, value.Get<Rotator<double>>());
-        break;
-    default:
-        break;
     }
 }
 
@@ -409,21 +346,6 @@ void EvaluateGetShape(RigNodeContext& context, const void*, Inputs inputs,
     WriteTransform(context, shape.transform, outputs[3]);
 }
 
-// 모양의 색은 채널마다 1바이트다. 0에서 1 밖의 성분은 자른다. 유한하지 않으면 NotFinite를 알리고
-// 거짓이다.
-bool ReadShapeColor(RigNodeContext& context, uint32 control, const RigValueView& value,
-                    Color& out) noexcept {
-    const LinearColor& color = value.Get<LinearColor>();
-    if (!math::IsFinite(color.r) || !math::IsFinite(color.g) || !math::IsFinite(color.b) ||
-        !math::IsFinite(color.a)) {
-        context.Fail(RigNodeError::NotFinite, context.Hierarchy().Key(control));
-        return false;
-    }
-
-    out = color.ToSRGB();
-    return true;
-}
-
 void ExecuteSetShape(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
     const uint32 control = FindControl(context, inputs[0]);
     if (control == RigHierarchy::NoElement) {
@@ -434,7 +356,7 @@ void ExecuteSetShape(RigExecutionContext& context, const void*, Inputs inputs, O
     shape.isVisible = inputs[1].Get<bool>();
     shape.name = inputs[3].Get<Name>();
     shape.transform = inputs[4].Get<Transform3d>();
-    if (ReadShapeColor(context, control, inputs[2], shape.color) &&
+    if (ReadShapeColor(context, context.Hierarchy().Key(control), inputs[2], shape.color) &&
         NormalizeTarget(context, control, shape.transform)) {
         (void)context.Hierarchy().SetControlShape(control, shape);
     }
@@ -447,7 +369,7 @@ void ExecuteSetColor(RigExecutionContext& context, const void*, Inputs inputs, O
     }
 
     RigControlShape shape = context.Hierarchy().ControlSettings(control).shape;
-    if (ReadShapeColor(context, control, inputs[1], shape.color)) {
+    if (ReadShapeColor(context, context.Hierarchy().Key(control), inputs[1], shape.color)) {
         (void)context.Hierarchy().SetControlShape(control, shape);
     }
 }

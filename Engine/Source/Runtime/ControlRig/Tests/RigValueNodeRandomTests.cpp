@@ -1,5 +1,6 @@
 #include "RigNodeProbe.h"
 
+#include <Base/InitializerList.h>
 #include <stdio.h>
 
 // 값 노드에 무작위 값을 넣는 시험이다(Docs/Design/ControlRig 10.11절).
@@ -87,7 +88,7 @@ void AddElements(RigNodeProbe& probe) noexcept {
 
 // 받은 값을 그대로 옮기는 노드다. NaN을 넣으면 NaN이 나온다. 계산하거나 요소에 쓰는 노드가 막는다.
 bool MovesValues(StringView key) noexcept {
-    return key.StartsWith("Rig.Array.");
+    return key.StartsWith("Rig.Array.") || key.StartsWith("Rig.GetMetadata");
 }
 
 } // namespace
@@ -150,6 +151,64 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
                             static_cast<uint32>(type), round);
                     break;
                 }
+            }
+        }
+    }
+}
+
+// 만들기에서 무엇을 넣어도 계층이 온전하다: 요소마다 이름으로 찾히고, 부모가 먼저인 차례가 있다.
+TEST(RigValueNodes_ConstructionKeepsTheHierarchyWhole) {
+    RandomStream random(16);
+    for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
+        if (node.type.kind != RigNodeKind::Execution ||
+            !node.type.category.StartsWith("Hierarchy")) {
+            continue;
+        }
+
+        RigNodeProbe probe(node.type.key, Type::Float, {}, RigEvent::Construction);
+        const RigHierarchy& rig = probe.hierarchy;
+        for (uint32 round = 0; round < 200; ++round) {
+            if (rig.ElementCount() == 0) {
+                AddElements(probe);
+            }
+
+            for (uint32 pin = 0; pin < probe.inputs.Size(); ++pin) {
+                const RigValueSlot slot = probe.Input(pin);
+                if (!slot.IsArray()) {
+                    Randomize(probe, slot, random, slot.Data());
+                    continue;
+                }
+
+                const uint32 count = static_cast<uint32>(random.NextInt32InRange(0, 5));
+                CHECK(slot.Resize(count));
+                for (uint32 item = 0; item < count; ++item) {
+                    Randomize(probe, slot, random, slot.Item(item));
+                }
+            }
+
+            const uint32 before = rig.ElementCount();
+            const RigExecuteResult result = probe.Run();
+            bool isWhole = result.isComplete;
+            // 실패를 알렸으면 요소의 수는 그대로다.
+            isWhole = isWhole && (result.failureCount == 0 || rig.ElementCount() == before);
+            for (uint32 element = 0; element < rig.ElementCount(); ++element) {
+                isWhole = isWhole && rig.Find(rig.Key(element)) == element;
+                for (const RigPoseKind pose : {RigPoseKind::Initial, RigPoseKind::Current}) {
+                    isWhole = isWhole && rig.ParentRank(element, pose) < rig.ElementCount();
+                    for (uint32 index = 0; index < rig.ParentCount(element); ++index) {
+                        isWhole =
+                            isWhole && (!rig.ParentWeight(element, index, pose).AffectsAny() ||
+                                        rig.ParentRank(rig.Parent(element, index), pose) <
+                                            rig.ParentRank(element, pose));
+                    }
+                }
+            }
+
+            CHECK(isWhole);
+            if (!isWhole) {
+                fprintf(stderr, "  %.*s, round %u\n", static_cast<int>(node.type.key.ByteCount()),
+                        node.type.key.Data(), round);
+                break;
             }
         }
     }

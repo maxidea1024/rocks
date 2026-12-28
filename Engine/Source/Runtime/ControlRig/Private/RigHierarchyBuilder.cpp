@@ -168,6 +168,8 @@ void RigHierarchyBuilder::ChangeParents(uint32 element, RigParentChange change,
         change = RigParentChange::KeepLocal;
     }
 
+    // 부모의 목록이 바뀌므로 가중만 견주어서는 차례가 그대로인지 알 수 없다.
+    hierarchy_.MarkRanksStale();
     // edit는 두 자세의 부모를 함께 바꾼다. 안쪽이 바꾼 뒤에 바깥쪽이 마저 맞춘다.
     hierarchy_.ChangeParents(
         element, 0, change, [&]() noexcept { hierarchy_.ChangeParents(element, 1, change, edit); });

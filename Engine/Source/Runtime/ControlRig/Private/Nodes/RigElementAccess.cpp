@@ -57,9 +57,14 @@ Transform3d ReadElement(const RigHierarchy& hierarchy, uint32 element, RigSpace 
 }
 
 bool NormalizeTarget(RigNodeContext& context, uint32 element, Transform3d& target) noexcept {
+    return NormalizeTarget(context, context.Hierarchy().Key(element), target);
+}
+
+bool NormalizeTarget(RigNodeContext& context, const RigElementKey& key,
+                     Transform3d& target) noexcept {
     const auto rotation = target.rotation.TryNormalize();
     if (!rotation || !target.translation.IsFinite() || !target.scale.IsFinite()) {
-        context.Fail(RigNodeError::NotFinite, context.Hierarchy().Key(element));
+        context.Fail(RigNodeError::NotFinite, key);
         return false;
     }
 

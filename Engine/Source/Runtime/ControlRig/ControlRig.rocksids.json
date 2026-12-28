@@ -325,8 +325,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigAddControlProperties::hasMaximum",
+      "id": "ea9b94b89d6c437aa09cbaf19a70e405",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::hasMinimum",
+      "id": "af4ffb3cadd241f8b2f6961d4dc4a04b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::primaryAxis",
+      "id": "0672b979c01945578e4a24ecafae9e9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::role",
+      "id": "321b866028f74a67ad7d4ee1e82ebd4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::rotationOrder",
+      "id": "0f419f2eacd44b14a9b796d1c95a67f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::type",
+      "id": "13cbe30c9fc2440c85d789f2b1cd51e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigControlValueProperties::type",
       "id": "b572cbf12a7640e193ebe00fe003027c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMetadataProperties::type",
+      "id": "87ab9aaebae046d091febd9041d3915b",
       "aliases": [],
       "retired": false
     },
@@ -416,6 +465,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigAddControlProperties",
+      "id": "6cae82392a304767a36042b409ae9349",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigAxis",
       "id": "5c18e555e2634b64912921d339c15557",
       "aliases": [],
@@ -465,6 +521,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigElementFilter",
+      "id": "fc1a8e49baf8405a8b86d08f745c2131",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigElementKind",
       "id": "e5bc8d32a2c246858f3df7a58a1a2063",
       "aliases": [],
@@ -474,6 +537,20 @@
       "kind": "type",
       "name": "rocks::RigMathConstant",
       "id": "dbb8777bb0564678b4011067e0fa4a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataProperties",
+      "id": "51c253974dc94dc29ab666e50e9aa100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataType",
+      "id": "ab6fe82eb04f4c34a21699999cb86298",
       "aliases": [],
       "retired": false
     },

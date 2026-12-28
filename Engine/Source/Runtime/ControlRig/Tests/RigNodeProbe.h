@@ -70,6 +70,30 @@ struct RigNodeProbe : RigScene {
         return element == NoElement ? RigElementRef() : RigElementRef{hierarchy.Key(element)};
     }
 
+    // Item 배열의 출력에 적힌 요소가 차례로 elements인지다. 찾은 번호도 맞아야 한다.
+    template <typename... Elements>
+    bool Gives(uint32 pin, Elements... elements) noexcept {
+        const uint32 list[] = {elements..., NoElement};
+        const Span<const RigElementRef> found = Output(pin).AsArray().Values<RigElementRef>();
+        bool isSame = found.Size() == sizeof...(elements);
+        for (uint32 index = 0; isSame && index < found.Size(); ++index) {
+            isSame = found[index].key == hierarchy.Key(list[index]) &&
+                     found[index].lastFound == list[index];
+        }
+
+        return isSame;
+    }
+
+    template <typename... Texts>
+    void NameAll(uint32 pin, Texts... texts) noexcept {
+        const StringView list[] = {texts..., StringView()};
+        const RigValueSlot slot = Input(pin);
+        CHECK(slot.Resize(sizeof...(texts)));
+        for (uint32 index = 0; index < sizeof...(texts); ++index) {
+            slot.Values<Name>()[index] = Text(list[index]);
+        }
+    }
+
     // 이름은 번호로 적는다. 0은 빈 이름이고 나머지는 서로 다르다.
     Name NameOf(double number) noexcept {
         constexpr StringView Texts[] = {"", "first", "second"};

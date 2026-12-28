@@ -14,6 +14,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/NamePool.h>
 
 namespace rocks {
 
@@ -192,6 +193,8 @@ private:
     // 노드마다 failures_에 적은 오류의 bit이다. 마지막은 노드가 없는 오류의 것이다.
     Array<uint16> recordedErrors_;
     Array<Block> scratch_;
+    // 요소의 번호마다 이름의 글자다(RigNodeContext::ElementText).
+    Array<NameLease> elementTexts_;
     RigNameBudget* nameBudget_ = nullptr;
     uint32 newNameCount_ = 0;
 };

@@ -125,6 +125,38 @@ TEST(RigTransformNodes_ReadManyKeepsThePlaces) {
     CHECK(IsSameTransform(scene.Output(0).Values<Transform3d>()[0], At(10.0, 0.0, 0.0)));
 }
 
+// 읽은 global이 넘치면 하나를 읽을 때처럼 알리고 항등을 둔다.
+TEST(RigTransformNodes_ReadManyReportsOverflow) {
+    RigNodeProbe probe("Rig.GetTransforms", RigValueType::Transform);
+    Transform3d large = At(1.0, 0.0, 0.0);
+    large.scale = Vec3d::Splat(1.0e200);
+    const uint32 parent = probe.Bone("parent", NoElement, large);
+    const uint32 child = probe.Bone("child", parent, large);
+    const uint32 other = probe.Bone("other", NoElement, At(3.0, 0.0, 0.0));
+    probe.AimAll(0, child, other);
+    CHECK(IsFailure(probe.Run(), RigNodeError::NotFinite, probe.hierarchy.Key(child)));
+    const Span<Transform3d> values = probe.Output(0).Values<Transform3d>();
+    CHECK(values.Size() == 2 && IsIdentity(values[0]) &&
+          NearTransform(values[1], At(3.0, 0.0, 0.0)));
+}
+
+// 섞은 목표가 넘치면 컨트롤의 값도 그대로다.
+TEST(RigTransformNodes_FailedPlacementKeepsTheValue) {
+    RigNodeProbe probe("Rig.SetTransform", RigValueType::Transform, {}, RigEvent::Construction);
+    Transform3d large = At(0.0, 0.0, 0.0);
+    large.scale = Vec3d::Splat(1.0e200);
+    const uint32 parent = probe.Bone("parent", NoElement, large);
+    const uint32 control = probe.Control("control", parent, RigControlType::Transform);
+    CHECK(probe.hierarchy.SetTransform(control, large, RigSpace::Local, RigPoseKind::Initial));
+    const RigControlValue before = probe.hierarchy.ControlValue(control, RigPoseKind::Initial);
+    probe.Aim(0, control);
+    probe.Input(2).Get<bool>() = true;
+    probe.Input(4).Get<double>() = 0.5;
+    const RigExecuteResult result = probe.Run();
+    CHECK(result.failureCount != 0 && result.firstFailure.error == RigNodeError::NotFinite);
+    CHECK(probe.hierarchy.ControlValue(control, RigPoseKind::Initial) == before);
+}
+
 TEST(RigTransformNodes_WriteWithWeightAndChildren) {
     TransformNodeScene scene("Rig.SetTransform");
     RigHierarchy& rig = scene.hierarchy;

@@ -324,6 +324,12 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::ControlNodes(),
         rig_nodes::ParentNodes(),
         rig_nodes::CurveNodes(),
+        rig_nodes::SearchNodes(),
+        rig_nodes::ItemNodes(),
+        rig_nodes::MetadataNodes(),
+        rig_nodes::TagNodes(),
+        rig_nodes::BuildNodes(),
+        rig_nodes::AddControlNodes(),
     };
 
     const usize first = registry.nodes_.Size();

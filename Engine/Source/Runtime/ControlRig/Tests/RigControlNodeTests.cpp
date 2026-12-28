@@ -97,8 +97,13 @@ TEST(RigControlNodes_TypesMustMatch) {
             ControlNodeScene set("Rig.SetControlValue", control, type);
             ControlNodeScene get("Rig.GetControlValue", control, type);
             const RigValueSlot value = set.Input(ValuePin);
-            // 1은 Bool과 Int에도 있는 수다.
-            double numbers[10] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+            // 크기의 기본값인 1과 달라야 쓰지 않은 것과 구별된다.
+            const double given = control == RigControlType::Bool ? 1.0 : 2.0;
+            double numbers[10];
+            for (double& number : numbers) {
+                number = given;
+            }
+
             (void)set.WriteValue(value.Type(), numbers, value.Data());
             const RigControlValue before = set.hierarchy.ControlValue(set.control);
             const RigExecuteResult written = set.Run();
@@ -113,15 +118,14 @@ TEST(RigControlNodes_TypesMustMatch) {
 
             CHECK(written.failureCount == 0);
             const RigControlValue after = set.hierarchy.ControlValue(set.control);
-            CHECK(control == RigControlType::Scale || control == RigControlType::ScaleFloat ||
-                  !(after == before));
+            CHECK(!(after == before));
             CHECK(get.hierarchy.SetControlValue(get.control, after));
             CHECK(get.Run().failureCount == 0);
             if (type != RigControlValueType::Transform) {
                 double found[10] = {};
                 const uint32 count = RigNodeProbe::ReadValue(get.Output(0), found);
                 for (uint32 number = 0; number < count; ++number) {
-                    CHECK(found[number] == 1.0);
+                    CHECK(found[number] == given);
                 }
             } else {
                 CHECK(NearTransform(get.Output(0).Get<Transform3d>(), set.Local(set.control)));

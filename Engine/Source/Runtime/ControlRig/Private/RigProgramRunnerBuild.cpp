@@ -18,7 +18,7 @@ RigProgramRunner::RigProgramRunner(Allocator& allocator) noexcept
     : allocator_(allocator), values_(allocator), arrays_(allocator), inputs_(allocator),
       outputs_(allocator), conditions_(allocator), copies_(allocator), loops_(allocator),
       slices_(allocator), states_(allocator), eventRuns_(allocator), failures_(allocator),
-      recordedErrors_(allocator), scratch_(allocator) {
+      recordedErrors_(allocator), scratch_(allocator), elementTexts_(allocator) {
 }
 
 void RigProgramRunner::Clear() noexcept {
@@ -36,6 +36,7 @@ void RigProgramRunner::Clear() noexcept {
     recordedErrors_.Clear();
     arrays_.Clear();
     values_.Clear();
+    elementTexts_.Clear();
     nameBudget_ = nullptr;
     newNameCount_ = 0;
 }

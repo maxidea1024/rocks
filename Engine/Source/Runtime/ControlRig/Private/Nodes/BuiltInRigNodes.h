@@ -40,5 +40,17 @@ Span<const RigNodeType> ControlNodes() noexcept;
 Span<const RigNodeType> ParentNodes() noexcept;
 // 커브의 값이다.
 Span<const RigNodeType> CurveNodes() noexcept;
+// 계층에서 요소를 찾기다.
+Span<const RigNodeType> SearchNodes() noexcept;
+// 요소와 그 배열을 다루기다.
+Span<const RigNodeType> ItemNodes() noexcept;
+// 요소에 이름으로 단 값이다.
+Span<const RigNodeType> MetadataNodes() noexcept;
+// 요소의 이름표다.
+Span<const RigNodeType> TagNodes() noexcept;
+// 만들기에서 요소를 더하고 빼고 부모를 정하기다.
+Span<const RigNodeType> BuildNodes() noexcept;
+// 만들기에서 컨트롤을 더하기다.
+Span<const RigNodeType> AddControlNodes() noexcept;
 
 } // namespace rocks::rig_nodes

@@ -39,6 +39,8 @@ Transform3d ReadElement(const RigHierarchy& hierarchy, uint32 element, RigSpace 
 // 요소에 쓸 변환의 회전을 길이 1로 한다. 거짓이면 유한하지 않거나 회전의 길이가 0이고, 요소의 키와
 // 함께 NotFinite를 알렸다.
 bool NormalizeTarget(RigNodeContext& context, uint32 element, Transform3d& target) noexcept;
+bool NormalizeTarget(RigNodeContext& context, const RigElementKey& key,
+                     Transform3d& target) noexcept;
 
 // from에서 to로 weight만큼 간 것이다. 자리와 크기는 직선이고 회전은 짧은 쪽이다. 같은 성분은
 // 비트까지 그대로다.

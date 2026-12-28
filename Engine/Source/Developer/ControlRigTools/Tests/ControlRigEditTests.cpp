@@ -1,5 +1,6 @@
 #include "ControlRigToolsTestEnv.h"
 
+#include <ControlRig/RigMetadataType.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigValueType.h>
 #include <ControlRigTools/ControlRigPinType.h>
@@ -240,9 +241,51 @@ TEST(ControlRigEdit_NewEngineNodesFitThePin) {
         }
     }
 
+    for (const RigValueType type : {RigValueType::Vec3, RigValueType::Rotator}) {
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.GetControlLimits", pinOf(type), false),
+                        "Minimum") == pinOf(type));
+    }
+
+    // 각도는 회전으로 받는다.
+    for (const StringView key : {"Rig.ToWorldSpace", "Rig.ToRigSpace"}) {
+        CHECK(TypeOfPin(scene, AddFitted(scene, key, pinOf(RigValueType::Rotator)), "Value") ==
+              pinOf(RigValueType::Quaternion));
+    }
+
     // 속성이 없는 노드는 그대로다.
     CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.GetTransform", turn), "Transform") ==
           pinOf(RigValueType::Transform));
+}
+
+// 메타데이터의 노드는 값의 핀에만 맞춘다. 값 하나와 배열은 노드가 따로다.
+TEST(ControlRigEdit_NewMetadataNodesFitThePin) {
+    ToolsEnv env;
+    REQUIRE(env.ready && RegisterBuiltInRigNodes(env.nodes) && env.documentNodes.Update());
+    GraphScene scene(env);
+    const auto valuePin = [&scene](StringView key, RigValueType type, bool isArray,
+                                   bool isFromOutput) noexcept {
+        const Guid node = AddFitted(scene, key, RigPinTypeOf(type, isArray), isFromOutput);
+        return TypeOfPin(scene, node, key.EndsWith("Array") ? "Values" : "Value");
+    };
+    for (uint32 number = 0; number < RigMetadataTypeCount; ++number) {
+        const RigValueType type = RigPinValueTypeOf(static_cast<RigMetadataType>(number));
+        const bool isKey = type == RigValueType::Element || type == RigValueType::Name;
+        const nodegraph::PinTypeId one = RigPinTypeOf(type, false);
+        const nodegraph::PinTypeId many = RigPinTypeOf(type, true);
+        const nodegraph::PinTypeId usual = RigPinTypeOf(RigValueType::Float, false);
+        const nodegraph::PinTypeId usualMany = RigPinTypeOf(RigValueType::Float, true);
+        // 요소와 이름의 출력은 Item과 Name에 이으려는 것일 수 있다.
+        CHECK(valuePin("Rig.GetMetadata", type, false, true) == (isKey ? usual : one));
+        CHECK(valuePin("Rig.SetMetadata", type, false, true) == (isKey ? usual : one));
+        CHECK(valuePin("Rig.GetMetadata", type, false, false) == one);
+        CHECK(valuePin("Rig.SetMetadata", type, false, false) == usual);
+        CHECK(valuePin("Rig.GetMetadata", type, true, true) == usual);
+        CHECK(valuePin("Rig.GetMetadataArray", type, true, true) == many);
+        CHECK(valuePin("Rig.GetMetadataArray", type, true, false) == many);
+        CHECK(valuePin("Rig.SetMetadataArray", type, true, true) == many);
+        CHECK(valuePin("Rig.SetMetadataArray", type, true, false) == usualMany);
+        CHECK(valuePin("Rig.SetMetadataArray", type, false, true) == usualMany);
+    }
 }
 
 TEST(ControlRigEdit_PastedEventsGetNewNames) {

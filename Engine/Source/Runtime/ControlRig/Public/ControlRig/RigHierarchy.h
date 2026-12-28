@@ -138,6 +138,12 @@ public:
     Result<void> GatherChildren(uint32 element, Array<uint32>& out,
                                 RigPoseKind pose = RigPoseKind::Current) const noexcept;
 
+    // element를 따르는 요소를 가까운 것부터 out에 담고 그 수를 돌려준다. isRecursive가 거짓이면
+    // 바로 따르는 것만 담는다. 부모 여럿을 거쳐 닿아도 처음 닿은 자리에 한 번만 든다. 할당하지
+    // 않는다. out의 크기는 ElementCount() - 1 이상이어야 한다.
+    uint32 CollectFollowers(uint32 element, bool isRecursive, Span<uint32> out,
+                            RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
     // 따르는 부모들을 섞은 global이다. 부모가 없으면 항등이다. 커브가 아닌 요소에만 쓴다.
     Transform3d ParentTransform(uint32 element,
                                 RigPoseKind pose = RigPoseKind::Current) const noexcept;
@@ -156,6 +162,12 @@ public:
     // 써야 부모를 쓰면서 이미 쓴 자식이 움직이지 않는다. 부모나 요소가 바뀐 뒤 처음 부를 때 모두
     // 다시 센다.
     uint32 ParentRank(uint32 element, RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 지금까지 훑은 요소와 부모의 수다. 늘기만 한다. 실행기가 노드를 부르기 전후의 차이로 일의 양을
+    // 센다. 예: 긴 사슬의 뿌리를 움직이면 사슬의 길이만큼 는다.
+    uint64 VisitedCount() const noexcept {
+        return visitedCount_;
+    }
 
     // 이미 있는 부모의 가중을 바꾼다. 오류: InvalidArgument(피벗이나 컨트롤이 아님, 채널, 목록에
     // 없는 부모, 유한하지 않은 가중), CycleDetected. 실패하면 바뀐 것이 없다.
@@ -224,8 +236,11 @@ public:
     bool SetCurveValue(uint32 element, double value) noexcept;
     void ClearCurveValue(uint32 element) noexcept;
 
-    // --- 태그 ---
+    // --- 태그 --- 단 차례를 지킨다.
 
+    uint32 TagCount(uint32 element) const noexcept;
+    // 단 차례로 out에 담는다. out의 크기는 TagCount(element) 이상이어야 한다.
+    void CopyTags(uint32 element, Span<Name> out) const noexcept;
     bool HasTag(uint32 element, Name tag) const noexcept;
     // 이미 있으면 그대로 성공한다. 오류: InvalidArgument(빈 이름), OutOfMemory.
     Result<void> AddTag(uint32 element, Name tag) noexcept;
@@ -244,6 +259,11 @@ public:
     //       length = value.Get<double>();
     //   }
     bool FindMetadata(uint32 element, Name name, RigValueView& value) const noexcept;
+
+    // 타입은 보지 않는다.
+    bool HasMetadata(uint32 element, Name name) const noexcept {
+        return FindMetadataIndex(element, name) != NoElement;
+    }
 
     // 이 이름의 메타데이터를 쓸 자리다. 없으면 기본값이나 빈 배열로 만든다. 있는데 타입이나
     // 배열인지가 다르면 새 타입의 기본값으로 바꾼다. 자리는 FindMetadata의 value와 같은 동안
@@ -379,6 +399,12 @@ private:
     void InvalidateGlobals(uint32 pose) noexcept;
     bool ResetParents(RigElementKind kind) noexcept;
 
+    // 계층을 한 번 훑을 때 visits_에 적을 새 표시다.
+    uint32 BeginVisit() const noexcept;
+    // 조상을 찾을 때 볼 요소를 더한다. BeginVisit와 stack_.Clear 뒤에 부른다.
+    void SearchFrom(uint32 element) const noexcept;
+    // 더한 요소들이나 그 조상에 other가 있는지다. 요소마다 한 번만 본다.
+    bool SearchReaches(uint32 other, uint32 pose) const noexcept;
     uint32 FindLink(uint32 element, uint32 parent) const noexcept;
     uint32 LinkAt(uint32 element, uint32 index) const noexcept;
     bool IsChannel(uint32 element) const noexcept;
@@ -418,6 +444,7 @@ private:
     mutable Array<uint32> stack_;
     mutable Array<uint32> visits_;
     mutable uint32 visit_ = 0;
+    mutable uint64 visitedCount_ = 0;
     // 요소마다 Initial과 Current의 차례 둘이다. 자리는 요소를 더할 때 얻고 내용은 읽을 때 채운다.
     mutable Array<uint32> ranks_;
     mutable bool areRanksValid_[PoseCount] = {};

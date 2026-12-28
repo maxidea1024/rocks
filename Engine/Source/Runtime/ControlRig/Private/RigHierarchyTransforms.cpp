@@ -316,6 +316,7 @@ void RigHierarchy::UpdateGlobal(uint32 element, uint32 pose) const noexcept {
     while (!stack_.IsEmpty()) {
         ROCKS_ASSERT(stack_.Size() <= elements_.Size());
         const uint32 current = stack_.Last();
+        visitedCount_ += 1 + elements_[current].parentCount;
         uint32 waiting = NoElement;
         for (uint32 link = elements_[current].firstParent; link != NoElement;
              link = links_[link].nextParent) {
@@ -457,6 +458,7 @@ void RigHierarchy::InvalidateFollowers(uint32 element, uint32 pose) noexcept {
              link = links_[link].nextChild) {
             const uint32 child = links_[link].child;
             ElementPose& state = elements_[child].poses[pose];
+            ++visitedCount_;
             if (!state.isGlobalValid || !links_[link].weights[pose].AffectsAny()) {
                 continue;
             }
@@ -474,6 +476,7 @@ void RigHierarchy::InvalidateFollowers(uint32 element, uint32 pose) noexcept {
 void RigHierarchy::HoldChildren(uint32 element, uint32 pose) noexcept {
     for (uint32 link = elements_[element].firstChild; link != NoElement;
          link = links_[link].nextChild) {
+        ++visitedCount_;
         if (links_[link].weights[pose].AffectsAny() && !IsChannel(links_[link].child)) {
             UpdateGlobal(links_[link].child, pose);
         }

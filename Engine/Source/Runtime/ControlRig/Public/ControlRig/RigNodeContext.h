@@ -75,6 +75,10 @@ public:
     // 않는다.
     uint32 FindElement(const RigElementRef& element) noexcept;
 
+    // FindElement와 같고 없어도 알리지 않는다. 요소가 있는지를 묻는 노드가 쓴다.
+    uint32 TryFindElement(const RigValueView& element) noexcept;
+    uint32 TryFindElement(const RigElementRef& element) const noexcept;
+
     // 배열 출력의 길이를 바꾼다. 늘어난 자리는 기본값이다. 거짓이면 길이가 한도를 넘거나 메모리가
     // 모자란 것이고, 오류를 이미 알렸다.
     bool Resize(const RigValueSlot& array, uint32 count) noexcept;
@@ -108,6 +112,10 @@ public:
     // 이름의 글자다. 받은 것을 갖고 있는 동안 유효하다. 빈 이름의 글자는 비어 있다. 이름 풀의
     // 잠금을 지나므로 매 프레임 많이 부르지 않는다. 오류: 다른 풀의 이름이면 StaleHandle.
     Result<NameLease> NameText(Name name) noexcept;
+
+    // 요소 이름의 글자다. NameText와 달리 인스턴스가 기억해 두므로 요소를 모두 훑는 노드가 쓴다.
+    // 계층의 구조가 바뀌거나 이 함수를 다시 부를 때까지 유효하다. 실패하면 오류를 알리고 비어 있다.
+    StringView ElementText(uint32 element) noexcept;
 
     // 글자로 이름을 만든다(10.7절). 비어 있으면 빈 이름이다. 실패하면 오류를 알리고 빈 이름이다:
     // MaxNameBytes보다 길거나 새로 만들 수 있는 이름의 한도에 닿으면 LimitExceeded, UTF-8이
@@ -171,6 +179,8 @@ private:
     RigProgramRunner* runner_ = nullptr;
     // 이벤트에 남은 명령의 수다.
     uint64 remaining_ = 0;
+    // 계층을 훑은 수 가운데 명령으로 센 것이다.
+    uint64 countedVisits_ = 0;
     // 명령의 한도를 넘어 이벤트를 멈춘다.
     bool isOutOfInstructions_ = false;
     // 실행기가 노드를 부르기 전에 채운다. 한 번의 호출에서 난 오류의 bit이다.

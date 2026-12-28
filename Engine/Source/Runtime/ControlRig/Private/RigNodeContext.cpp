@@ -3,17 +3,33 @@
 #include <ControlRig/RigNodeContext.h>
 #include <ControlRig/RigProgramRunner.h>
 #include <Core/Assert.h>
+#include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 
 namespace rocks {
 
-uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
+uint32 RigNodeContext::TryFindElement(const RigElementRef& element) const noexcept {
     // 번호는 계층의 구조가 바뀌거나, 노드가 key를 바꾸거나, 다른 계층에서 옮겨 온 값이면 낡는다.
     // 그 번호의 요소가 key와 같은지 보면 모두 걸러진다.
     const uint32 last = element.lastFound;
     const bool isCurrent =
         last < hierarchy_->ElementCount() && hierarchy_->Key(last) == element.key;
-    const uint32 found = isCurrent ? last : hierarchy_->Find(element.key);
+    return isCurrent ? last : hierarchy_->Find(element.key);
+}
+
+uint32 RigNodeContext::TryFindElement(const RigValueView& element) noexcept {
+    const RigElementRef& reference = element.Get<RigElementRef>();
+    const uint32 found = TryFindElement(reference);
+    if (found != reference.lastFound) {
+        // 핀 하나의 Element는 늘 이 인스턴스의 메모리에 있다. 상수도 사본이다(7.4절).
+        const_cast<RigElementRef&>(reference).lastFound = found;
+    }
+
+    return found;
+}
+
+uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
+    const uint32 found = TryFindElement(element);
     if (found == RigHierarchy::NoElement) {
         Fail(RigNodeError::MissingElement, element.key);
     }
@@ -22,11 +38,9 @@ uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
 }
 
 uint32 RigNodeContext::FindElement(const RigValueView& element) noexcept {
-    const RigElementRef& reference = element.Get<RigElementRef>();
-    const uint32 found = FindElement(reference);
-    if (found != reference.lastFound) {
-        // 핀 하나의 Element는 늘 이 인스턴스의 메모리에 있다. 상수도 사본이다(7.4절).
-        const_cast<RigElementRef&>(reference).lastFound = found;
+    const uint32 found = TryFindElement(element);
+    if (found == RigHierarchy::NoElement) {
+        Fail(RigNodeError::MissingElement, element.Get<RigElementRef>().key);
     }
 
     return found;
@@ -90,6 +104,31 @@ Result<NameLease> RigNodeContext::NameText(Name name) noexcept {
     // 풀은 빈 이름을 "None"으로 읽는다. 노드에는 빈 글이다.
     return name.IsNone() ? Result<NameLease>::Success(NameLease())
                          : runner_->program_->names_->Acquire(name);
+}
+
+StringView RigNodeContext::ElementText(uint32 element) noexcept {
+    Array<NameLease>& texts = runner_->elementTexts_;
+    const uint32 count = hierarchy_->ElementCount();
+    if (texts.Size() < count && (!texts.TryEnsureCapacity(count) || !texts.TryResize(count))) {
+        Fail(RigNodeError::OutOfMemory);
+        return StringView();
+    }
+
+    // 요소를 더하거나 빼거나 이름을 바꾸면 자리의 이름이 달라진다. 이름이 같으면 글도 같다.
+    const Name name = hierarchy_->Key(element).name;
+    NameLease& kept = texts[element];
+    const Name known = kept.Identifier();
+    if (known != name || known.displayId != name.displayId) {
+        auto text = runner_->program_->names_->Acquire(name);
+        if (!text) {
+            Fail(RigNodeError::InvalidValue, hierarchy_->Key(element));
+            return StringView();
+        }
+
+        kept = Move(text.Value());
+    }
+
+    return kept.View();
 }
 
 Result<Name> RigNodeContext::TryMakeName(StringView text) noexcept {

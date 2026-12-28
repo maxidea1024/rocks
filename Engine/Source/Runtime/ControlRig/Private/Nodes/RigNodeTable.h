@@ -1,7 +1,10 @@
 #pragma once
 
 #include <ControlRig/RigNodeContext.h>
+#include <ControlRig/RigNodePinList.h>
 #include <ControlRig/RigNodeType.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
 
 // 엔진 노드의 서술을 줄이는 도우미다.
 namespace rocks::rig_nodes {
@@ -19,6 +22,17 @@ constexpr RigNodePin AnyInputPin(StringView key) noexcept {
 constexpr RigNodePin Labeled(RigNodePin pin, StringView displayName) noexcept {
     pin.displayName = displayName;
     return pin;
+}
+
+// describePins가 핀 여럿을 차례로 더한다.
+inline Result<void> AddPins(RigNodePinList& pins, Span<const RigNodePin> added) noexcept {
+    for (const RigNodePin& pin : added) {
+        if (auto result = pins.Add(pin); !result) {
+            return result;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 constexpr RigNodeType PureNode(StringView key, StringView displayName, StringView category,

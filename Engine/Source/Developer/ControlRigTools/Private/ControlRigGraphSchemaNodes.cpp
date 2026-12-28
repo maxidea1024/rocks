@@ -1,4 +1,5 @@
 #include <ControlRig/RigControlValueProperties.generated.h>
+#include <ControlRig/RigMetadataProperties.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigSpaceValueProperties.generated.h>
 #include <ControlRig/RigValueType.generated.h>
@@ -167,16 +168,49 @@ Result<void> WriteType(const TypeSchema& schema, T type, Allocator& allocator,
                          });
 }
 
+// 메타데이터 노드의 타입을 끌어온 핀에 맞출지다.
+bool FindMetadataType(const RigNodeType& node, RigValueType type, bool isArray, bool isFromOutput,
+                      RigMetadataType& out) noexcept {
+    // 값 하나와 배열은 노드가 따로다.
+    if (type == RigValueType::Enum || node.key.EndsWith("MetadataArray") != isArray) {
+        return false;
+    }
+
+    // 요소나 이름의 출력은 값이 아니라 Item이나 Name에 이으려는 것일 수 있다. 배열은 값뿐이다.
+    const bool isUnclear =
+        !isArray && (type == RigValueType::Element || type == RigValueType::Name);
+    // 읽는 노드의 값은 Default와 Value 양쪽에 있고 쓰는 노드의 값은 입력뿐이다.
+    const bool isWriter = node.kind == RigNodeKind::Execution;
+    if (isFromOutput ? isUnclear : isWriter) {
+        return false;
+    }
+
+    out = static_cast<RigMetadataType>(type);
+    return true;
+}
+
 // 값의 타입을 속성으로 고르는 엔진 노드를 끌어온 핀에 맞춘다. 맞는 타입이 없으면 그대로 둔다.
 Result<void> FitValueType(const RegisteredRigNode& node, const nodegraph::PinDescriptor& from,
                           Allocator& allocator, Array<uint8>& properties) noexcept {
-    if (node.type.properties == nullptr || !IsRigValuePinType(from.type) ||
-        IsRigArrayPinType(from.type)) {
+    if (node.type.properties == nullptr || !IsRigValuePinType(from.type)) {
         return Result<void>::Success();
     }
 
     const TypeSchema& schema = node.type.properties();
     const RigValueType type = RigPinValueType(from.type);
+    const bool isArray = IsRigArrayPinType(from.type);
+    const bool isFromOutput = from.direction == nodegraph::PinDirection::Output;
+    if (&schema == &GeneratedType<RigMetadataProperties>::Schema()) {
+        RigMetadataType found = RigMetadataType::Float;
+        return FindMetadataType(node.type, type, isArray, isFromOutput, found)
+                   ? WriteType(schema, found, allocator, properties)
+                   : Result<void>::Success();
+    }
+
+    if (isArray) {
+        return Result<void>::Success();
+    }
+
     if (&schema == &GeneratedType<RigSpaceValueProperties>::Schema()) {
         RigSpaceValueType found = RigSpaceValueType::Position;
         return FindSpaceValueType(type, found) ? WriteType(schema, found, allocator, properties)
@@ -186,7 +220,6 @@ Result<void> FitValueType(const RegisteredRigNode& node, const nodegraph::PinDes
     // 읽는 노드의 값은 출력이고 쓰는 노드의 값은 입력이다. 반대쪽 핀에서 끌어오면 다른 핀에
     // 이으려는 것이다.
     const bool isWriter = node.type.kind == RigNodeKind::Execution;
-    const bool isFromOutput = from.direction == nodegraph::PinDirection::Output;
     RigControlValueType found = RigControlValueType::Float;
     if (&schema == &GeneratedType<RigControlValueProperties>::Schema() &&
         isWriter == isFromOutput && FindControlValueType(type, found)) {

@@ -7,8 +7,24 @@ namespace rocks {
 
 template <class Edit>
 void RigHierarchy::ChangeParents(uint32 element, uint32 pose, RigParentChange change,
-                                 Edit&& edit) noexcept {
-    MarkRanksStale();
+                                 Edit&& editWeights) noexcept {
+    // 가중만 바뀌고 따르는 부모가 그대로면 차례도 그대로다. 섞는 비율은 매 프레임 바뀐다.
+    const auto edit = [&]() noexcept {
+        bool wasFollowed[MaxParents];
+        uint32 count = 0;
+        for (uint32 link = elements_[element].firstParent; link != NoElement;
+             link = links_[link].nextParent) {
+            wasFollowed[count++] = links_[link].weights[pose].AffectsAny();
+        }
+
+        editWeights();
+        areRanksValid_[pose] = areRanksValid_[pose] && elements_[element].parentCount == count;
+        count = 0;
+        for (uint32 link = elements_[element].firstParent;
+             areRanksValid_[pose] && link != NoElement; link = links_[link].nextParent) {
+            areRanksValid_[pose] = links_[link].weights[pose].AffectsAny() == wasFollowed[count++];
+        }
+    };
     ElementPose& state = elements_[element].poses[pose];
     if (change == RigParentChange::KeepGlobal) {
         UpdateGlobal(element, pose);

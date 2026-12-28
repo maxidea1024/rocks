@@ -284,6 +284,63 @@ TEST(RigParentNodes_WeightsHandleBadItems) {
     CHECK(scene.Run().failureCount == 0 && rig.FirstParent(scene.shield) == NoElement);
 }
 
+// 같은 부모를 두 번 적으면 뒤의 가중이다. 버려지는 앞의 것은 순환으로도 보지 않는다.
+TEST(RigParentNodes_LaterDuplicatesDecideTheCycle) {
+    ParentNodeScene scene("Rig.SetParentWeights");
+    RigHierarchy& rig = scene.hierarchy;
+    CHECK(rig.SwitchParent(scene.sword, scene.shield, RigParentChange::KeepLocal));
+    scene.Aim(WeightChild, scene.shield);
+    scene.AimAll(WeightParents, scene.sword, scene.sword, scene.left);
+    SetWeights(scene, 1.0, 0.0, 1.0);
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.Weight(scene.shield, scene.sword) == 0.0 &&
+          scene.Weight(scene.shield, scene.left) == 1.0);
+
+    SetWeights(scene, 0.0, 1.0, 1.0);
+    CHECK(IsFailure(scene.Run(), RigNodeError::ParentCycle, rig.Key(scene.shield)));
+    CHECK(scene.Weight(scene.shield, scene.sword) == 0.0);
+}
+
+// 긴 사슬을 훑는 노드도 명령의 한도에 걸린다. 그러지 않으면 반복 안에서 편집기가 멈춘다.
+TEST(RigParentNodes_LongChainsSpendInstructions) {
+    constexpr uint32 Length = 6400;
+    for (const StringView key : {"Rig.SwitchParent", "Rig.SetParentWeights", "Rig.SetTransforms",
+                                 "Rig.SetTransform", "Rig.GetTransform"}) {
+        ParentNodeScene scene(key);
+        RigHierarchy& rig = scene.hierarchy;
+        uint32 last = scene.left;
+        for (uint32 index = 0; index < Length; ++index) {
+            last = scene.Bone(scene.Numbered("chain", index), last, At(1.0, 0.0, 0.0));
+        }
+
+        // 낡은 변환을 모두 구해 두고 시작한다.
+        CHECK(NearTransform(scene.Global(last), At(Length, -10.0, 0.0)));
+        if (key == "Rig.SwitchParent") {
+            scene.Aim(SwitchChild, scene.sword);
+            scene.Aim(SwitchTo, last);
+        } else if (key == "Rig.SetParentWeights") {
+            scene.Aim(WeightChild, scene.sword);
+            scene.AimAll(WeightParents, last);
+            SetWeights(scene, 1.0);
+        } else if (key == "Rig.SetTransforms") {
+            scene.AimAll(0, scene.left);
+            CHECK(scene.Input(3).Resize(1));
+        } else {
+            scene.Aim(0, key == "Rig.SetTransform" ? scene.left : last);
+            if (key == "Rig.GetTransform") {
+                CHECK(rig.SetTransform(scene.left, At(0.0, 5.0, 0.0), RigSpace::Local));
+            }
+        }
+
+        // 가운데의 값은 요소의 수보다 훨씬 작고, 훑은 만큼 세면 넘는다.
+        scene.input.maxInstructions = 100;
+        CHECK(!scene.Run().isComplete);
+        CHECK(rig.SetTransform(scene.left, At(0.0, 7.0, 0.0), RigSpace::Local));
+        scene.input.maxInstructions = 5000;
+        CHECK(scene.Run().isComplete);
+    }
+}
+
 TEST(RigCurveNodes_SetReadAndUnset) {
     ParentNodeScene get("Rig.GetCurveValue");
     ParentNodeScene set("Rig.SetCurveValue");

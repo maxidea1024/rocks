@@ -28,6 +28,12 @@ Span<const RigPoseKind> RigElementWriter::Poses() const noexcept {
 void RigElementWriter::Write(uint32 element, const Transform3d& target,
                              RigPoseKind pose) const noexcept {
     RigHierarchy& hierarchy = context_.Hierarchy();
+    // 앞의 값이 넘쳐 있으면 섞은 것도 넘친다. 컨트롤의 값을 되돌리기 전에 본다.
+    if (!target.rotation.IsFinite() || !target.translation.IsFinite() || !target.scale.IsFinite()) {
+        context_.Fail(RigNodeError::NotFinite, hierarchy.Key(element));
+        return;
+    }
+
     bool isWritten = false;
     if (pose_ == RigPoseKind::Initial && hierarchy.Kind(element) == RigElementKind::Control) {
         if (context_.Event() == RigEvent::Construction) {

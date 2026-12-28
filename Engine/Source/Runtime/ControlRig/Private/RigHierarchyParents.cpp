@@ -59,12 +59,7 @@ Result<void> RigHierarchy::GatherChildren(uint32 element, Array<uint32>& out,
     return Result<void>::Success();
 }
 
-bool RigHierarchy::DependsOn(uint32 element, uint32 other, RigPoseKind pose) const noexcept {
-    ROCKS_ASSERT(element < ElementCount() && other < ElementCount());
-    if (element == other) {
-        return true;
-    }
-
+uint32 RigHierarchy::BeginVisit() const noexcept {
     if (++visit_ == 0) {
         for (uint32& visited : visits_) {
             visited = 0;
@@ -73,31 +68,67 @@ bool RigHierarchy::DependsOn(uint32 element, uint32 other, RigPoseKind pose) con
         visit_ = 1;
     }
 
+    return visit_;
+}
+
+uint32 RigHierarchy::CollectFollowers(uint32 element, bool isRecursive, Span<uint32> out,
+                                      RigPoseKind pose) const noexcept {
+    ROCKS_ASSERT(element < ElementCount() && out.Size() + 1 >= ElementCount());
+    const uint32 visit = BeginVisit();
+    visits_[element] = visit;
+    uint32 count = 0;
+    uint32 current = element;
+    // out은 담은 결과이면서 아직 자식을 보지 않은 요소의 줄이다.
+    for (uint32 next = 0;; ++next) {
+        for (uint32 link = elements_[current].firstChild; link != NoElement;
+             link = links_[link].nextChild) {
+            const uint32 child = links_[link].child;
+            ++visitedCount_;
+            if (links_[link].weights[IndexOf(pose)].AffectsAny() && visits_[child] != visit) {
+                visits_[child] = visit;
+                out[count++] = child;
+            }
+        }
+
+        if (!isRecursive || next == count) {
+            return count;
+        }
+
+        current = out[next];
+    }
+}
+
+void RigHierarchy::SearchFrom(uint32 element) const noexcept {
     // 요소마다 한 번만 넣으므로 stack_은 요소의 수를 넘지 않는다.
-    const uint32 index = IndexOf(pose);
-    stack_.Clear();
-    (void)stack_.TryPushBack(element);
-    visits_[element] = visit_;
-    while (!stack_.IsEmpty()) {
+    if (visits_[element] != visit_) {
+        visits_[element] = visit_;
+        (void)stack_.TryPushBack(element);
+    }
+}
+
+bool RigHierarchy::SearchReaches(uint32 other, uint32 pose) const noexcept {
+    while (visits_[other] != visit_ && !stack_.IsEmpty()) {
         const uint32 current = stack_.Last();
         (void)stack_.TryPopBack();
+        ++visitedCount_;
         for (uint32 link = elements_[current].firstParent; link != NoElement;
              link = links_[link].nextParent) {
-            const uint32 parent = links_[link].parent;
-            if (!links_[link].weights[index].AffectsAny() || visits_[parent] == visit_) {
-                continue;
+            ++visitedCount_;
+            if (links_[link].weights[pose].AffectsAny()) {
+                SearchFrom(links_[link].parent);
             }
-
-            if (parent == other) {
-                return true;
-            }
-
-            visits_[parent] = visit_;
-            (void)stack_.TryPushBack(parent);
         }
     }
 
-    return false;
+    return visits_[other] == visit_;
+}
+
+bool RigHierarchy::DependsOn(uint32 element, uint32 other, RigPoseKind pose) const noexcept {
+    ROCKS_ASSERT(element < ElementCount() && other < ElementCount());
+    (void)BeginVisit();
+    stack_.Clear();
+    SearchFrom(element);
+    return SearchReaches(other, IndexOf(pose));
 }
 
 uint32 RigHierarchy::ParentRank(uint32 element, RigPoseKind pose) const noexcept {
@@ -140,8 +171,10 @@ void RigHierarchy::UpdateRanks(uint32 pose) const noexcept {
         while (!stack_.IsEmpty()) {
             const uint32 current = stack_.Last();
             uint32 waiting = NoElement;
+            ++visitedCount_;
             for (uint32 link = elements_[current].firstParent; link != NoElement;
                  link = links_[link].nextParent) {
+                ++visitedCount_;
                 if (links_[link].weights[pose].AffectsAny() &&
                     rankOf(links_[link].parent) == NoElement) {
                     waiting = links_[link].parent;
@@ -204,13 +237,14 @@ Result<void> RigHierarchy::SetParentWeight(uint32 element, uint32 parent,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (weight.AffectsAny() && DependsOn(parent, element, pose)) {
-        return Result<void>::Failure(ErrorCode::CycleDetected);
-    }
-
+    // 부모를 바꾸는 노드는 매 프레임 같은 값으로 돈다. 바뀌지 않으면 순환을 찾지 않는다.
     const uint32 index = IndexOf(pose);
     if (links_[link].weights[index] == weight) {
         return Result<void>::Success();
+    }
+
+    if (weight.AffectsAny() && DependsOn(parent, element, pose)) {
+        return Result<void>::Failure(ErrorCode::CycleDetected);
     }
 
     ChangeParents(element, index, change, [&]() noexcept { links_[link].weights[index] = weight; });
@@ -233,15 +267,25 @@ Result<void> RigHierarchy::SetParentWeights(uint32 element, Span<const RigParent
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (weight.AffectsAny() && DependsOn(links_[link].parent, element, pose)) {
-            return Result<void>::Failure(ErrorCode::CycleDetected);
-        }
-
         isSame = isSame && links_[link].weights[slot] == weight;
     }
 
     if (isSame) {
         return Result<void>::Success();
+    }
+
+    (void)BeginVisit();
+    stack_.Clear();
+    next = 0;
+    for (uint32 link = elements_[element].firstParent; link != NoElement;
+         link = links_[link].nextParent) {
+        if (weights[next++].AffectsAny()) {
+            SearchFrom(links_[link].parent);
+        }
+    }
+
+    if (SearchReaches(element, slot)) {
+        return Result<void>::Failure(ErrorCode::CycleDetected);
     }
 
     ChangeParents(element, slot, change, [&]() noexcept {
@@ -265,6 +309,16 @@ Result<void> RigHierarchy::SetParents(uint32 element, Span<const uint32> parents
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // 같은 부모가 여럿이면 뒤의 것이다. 목록에 없는 부모는 따르지 않는다.
+    const auto wanted = [&](uint32 parent) noexcept {
+        for (usize index = parents.Size(); index != 0; --index) {
+            if (parents[index - 1] == parent) {
+                return weights[index - 1];
+            }
+        }
+
+        return RigParentWeight(0.0);
+    };
     // 자리를 모두 얻고 검사를 마친 뒤에 바꾼다.
     uint32 addedCount = 0;
     for (usize index = 0; index < parents.Size(); ++index) {
@@ -274,8 +328,7 @@ Result<void> RigHierarchy::SetParents(uint32 element, Span<const uint32> parents
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (parent == element ||
-            (weights[index].AffectsAny() && DependsOn(parent, element, pose))) {
+        if (parent == element) {
             return Result<void>::Failure(ErrorCode::CycleDetected);
         }
 
@@ -285,6 +338,30 @@ Result<void> RigHierarchy::SetParents(uint32 element, Span<const uint32> parents
         }
 
         addedCount += isNew ? 1 : 0;
+    }
+
+    const uint32 slot = IndexOf(pose);
+    bool isSame = addedCount == 0;
+    for (uint32 link = elements_[element].firstParent; isSame && link != NoElement;
+         link = links_[link].nextParent) {
+        isSame = links_[link].weights[slot] == wanted(links_[link].parent);
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    // 부모마다 따로 찾으면 함께 가진 조상을 부모의 수만큼 되풀이해 본다.
+    (void)BeginVisit();
+    stack_.Clear();
+    for (const uint32 parent : parents) {
+        if (wanted(parent).AffectsAny()) {
+            SearchFrom(parent);
+        }
+    }
+
+    if (SearchReaches(element, slot)) {
+        return Result<void>::Failure(ErrorCode::CycleDetected);
     }
 
     if (addedCount > MaxParents - elements_[element].parentCount) {
@@ -299,26 +376,6 @@ Result<void> RigHierarchy::SetParents(uint32 element, Span<const uint32> parents
         if (FindLink(element, parent) == NoElement) {
             AddUnfollowedLink(element, parent);
         }
-    }
-
-    const uint32 slot = IndexOf(pose);
-    const auto wanted = [&](uint32 parent) noexcept {
-        for (usize index = parents.Size(); index != 0; --index) {
-            if (parents[index - 1] == parent) {
-                return weights[index - 1];
-            }
-        }
-
-        return RigParentWeight(0.0);
-    };
-    bool isSame = true;
-    for (uint32 link = elements_[element].firstParent; link != NoElement;
-         link = links_[link].nextParent) {
-        isSame = isSame && links_[link].weights[slot] == wanted(links_[link].parent);
-    }
-
-    if (isSame) {
-        return Result<void>::Success();
     }
 
     ChangeParents(element, slot, change, [&]() noexcept {
@@ -347,13 +404,24 @@ Result<void> RigHierarchy::SwitchParent(uint32 element, uint32 parent, RigParent
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    uint32 link = NoElement;
+    const uint32 index = IndexOf(pose);
+    uint32 link = parent != NoElement ? FindLink(element, parent) : NoElement;
+    bool isSame = parent == NoElement || link != NoElement;
+    for (uint32 current = elements_[element].firstParent; isSame && current != NoElement;
+         current = links_[current].nextParent) {
+        isSame = links_[current].weights[index] == RigParentWeight(current == link ? 1.0 : 0.0);
+    }
+
+    // 부모를 바꾸는 노드는 매 프레임 같은 부모로 돈다.
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
     if (parent != NoElement) {
         if (DependsOn(parent, element, pose)) {
             return Result<void>::Failure(ErrorCode::CycleDetected);
         }
 
-        link = FindLink(element, parent);
         if (link == NoElement) {
             if (elements_[element].parentCount == MaxParents) {
                 return Result<void>::Failure(ErrorCode::CapacityExceeded);
@@ -366,19 +434,6 @@ Result<void> RigHierarchy::SwitchParent(uint32 element, uint32 parent, RigParent
             link = static_cast<uint32>(links_.Size());
             AddUnfollowedLink(element, parent);
         }
-    }
-
-    const uint32 index = IndexOf(pose);
-    bool isSame = true;
-    for (uint32 current = elements_[element].firstParent; current != NoElement;
-         current = links_[current].nextParent) {
-        isSame = isSame &&
-                 links_[current].weights[index] == RigParentWeight(current == link ? 1.0 : 0.0);
-    }
-
-    // 부모를 바꾸는 노드는 매 프레임 같은 부모로 돈다.
-    if (isSame) {
-        return Result<void>::Success();
     }
 
     ChangeParents(element, index, change, [&]() noexcept {

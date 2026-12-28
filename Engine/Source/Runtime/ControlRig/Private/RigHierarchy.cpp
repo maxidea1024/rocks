@@ -157,9 +157,29 @@ void RigHierarchy::ClearCurveValue(uint32 element) noexcept {
     curves_[elements_[element].detail] = Curve{};
 }
 
+uint32 RigHierarchy::TagCount(uint32 element) const noexcept {
+    uint32 count = 0;
+    for (uint32 index = elements_[element].firstTag; index != NoElement;
+         index = tags_[index].next) {
+        ++count;
+    }
+
+    return count;
+}
+
+void RigHierarchy::CopyTags(uint32 element, Span<Name> out) const noexcept {
+    uint32 count = 0;
+    for (uint32 index = elements_[element].firstTag; index != NoElement;
+         index = tags_[index].next) {
+        ROCKS_ASSERT(count < out.Size());
+        out[count++] = tags_[index].name;
+    }
+}
+
 bool RigHierarchy::HasTag(uint32 element, Name tag) const noexcept {
     for (uint32 index = elements_[element].firstTag; index != NoElement;
          index = tags_[index].next) {
+        ++visitedCount_;
         if (tags_[index].name == tag) {
             return true;
         }
@@ -187,8 +207,13 @@ Result<void> RigHierarchy::AddTag(uint32 element, Name tag) noexcept {
         }
     }
 
-    tags_[index] = Tag{tag, elements_[element].firstTag};
-    elements_[element].firstTag = index;
+    tags_[index] = Tag{tag, NoElement};
+    uint32* last = &elements_[element].firstTag;
+    while (*last != NoElement) {
+        last = &tags_[*last].next;
+    }
+
+    *last = index;
     return Result<void>::Success();
 }
 

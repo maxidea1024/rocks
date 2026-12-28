@@ -111,7 +111,10 @@ void EvaluateGetAll(RigNodeContext& context, const void*, Inputs inputs, Outputs
         // 읽지 못한 자리는 항등으로 남아 번호가 밀리지 않는다.
         const uint32 element = FindPlacedElement(context, items[index]);
         if (element != RigHierarchy::NoElement) {
-            results[index] = ReadElement(context.Hierarchy(), element, space, pose);
+            Transform3d value = ReadElement(context.Hierarchy(), element, space, pose);
+            if (NormalizeTarget(context, element, value)) {
+                results[index] = value;
+            }
         }
     }
 }

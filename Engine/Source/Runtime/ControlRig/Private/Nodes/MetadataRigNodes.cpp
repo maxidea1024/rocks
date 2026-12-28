@@ -1,0 +1,257 @@
+#include "BuiltInRigNodes.h"
+#include "RigArrayOperation.h"
+#include "RigElementList.h"
+#include "RigNodeTable.h"
+#include "RigValueConversion.h"
+
+#include <ControlRig/RigElementFilter.generated.h>
+#include <ControlRig/RigExecutionContext.h>
+#include <ControlRig/RigMetadataProperties.generated.h>
+#include <ControlRig/RigMetadataType.h>
+#include <NodeGraph/NodePropertyReader.h>
+
+// 요소에 이름으로 단 값을 읽고 쓰는 노드다(Docs/Design/ControlRig 9.8절).
+namespace rocks::rig_nodes {
+
+namespace {
+
+using Type = RigValueType;
+
+constexpr uint32 NoElement = RigHierarchy::NoElement;
+
+constexpr RigNodePin ItemPin = RigInputPin("Item", Type::Element);
+constexpr RigNodePin NamePin = RigInputPin("Name", Type::Name);
+
+constexpr RigNodePin TargetPins[] = {ItemPin, NamePin};
+constexpr RigNodePin HasPins[] = {ItemPin, NamePin, RigOutputPin("Found", Type::Bool)};
+constexpr RigNodePin RemovePins[] = {RigExecuteInputPin(), ItemPin, NamePin, RigExecuteOutputPin(),
+                                     RigOutputPin("Removed", Type::Bool)};
+constexpr RigNodePin RemoveAllPins[] = {RigExecuteInputPin(), ItemPin, RigExecuteOutputPin(),
+                                        RigOutputPin("Removed", Type::Bool)};
+constexpr RigNodePin FindPins[] = {NamePin, RigEnumPin("Kind", RigElementFilter::All),
+                                   RigArrayPin(RigOutputPin("Items", Type::Element))};
+
+// 속성이 고른 핀의 타입이다.
+Result<Type> ReadPinType(nodegraph::NodePropertyReader& properties) noexcept {
+    auto type = properties.ReadInteger("type", static_cast<int64>(RigMetadataType::Float));
+    if (!type) {
+        return Result<Type>::Failure(type.Error());
+    }
+
+    return type.Value() >= 0 && type.Value() < RigMetadataTypeCount
+               ? Result<Type>::Success(
+                     RigPinValueTypeOf(static_cast<RigMetadataType>(type.Value())))
+               : Result<Type>::Failure(ErrorCode::InvalidArgument);
+}
+
+constexpr RigNodePin ValuePin(RigNodePin pin, bool isArray) noexcept {
+    return isArray ? RigArrayPin(pin) : pin;
+}
+
+template <bool IsArray>
+Result<void> DescribeGetPins(nodegraph::NodePropertyReader& properties,
+                             RigNodePinList& pins) noexcept {
+    auto type = ReadPinType(properties);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    const RigNodePin added[] = {
+        ValuePin(RigInputPin("Default", type.Value()), IsArray),
+        ValuePin(RigOutputPin(IsArray ? "Values" : "Value", type.Value()), IsArray),
+        RigOutputPin("Found", Type::Bool),
+    };
+    return AddPins(pins, added);
+}
+
+template <bool IsArray>
+Result<void> DescribeSetPins(nodegraph::NodePropertyReader& properties,
+                             RigNodePinList& pins) noexcept {
+    auto type = ReadPinType(properties);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    const RigNodePin added[] = {
+        RigExecuteInputPin(),
+        ItemPin,
+        NamePin,
+        ValuePin(RigInputPin(IsArray ? "Values" : "Value", type.Value()), IsArray),
+        RigExecuteOutputPin(),
+    };
+    return AddPins(pins, added);
+}
+
+// Item의 메타데이터를 찾는다. 이름이 없는 것은 알리지 않는다. 있는데 읽을 수 없는 타입이면
+// InvalidValue를 알린다. 거짓이면 읽을 것이 없다.
+bool FindReadable(RigNodeContext& context, Inputs inputs, Type type, bool isArray,
+                  RigValueView& found) noexcept {
+    const uint32 element = context.FindElement(inputs[0]);
+    if (element == NoElement ||
+        !context.Hierarchy().FindMetadata(element, inputs[1].Get<Name>(), found)) {
+        return false;
+    }
+
+    if (found.IsArray() == isArray && CanConvertValue(found.Type(), type)) {
+        return true;
+    }
+
+    context.Fail(RigNodeError::InvalidValue, context.Hierarchy().Key(element));
+    return false;
+}
+
+void EvaluateGet(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+    const Type type = outputs[0].Type();
+    MoveItems(type, outputs[0].Data(), inputs[2].Data(), 1);
+    RigValueView found;
+    if (FindReadable(context, inputs, type, false, found)) {
+        ConvertValues(context, found.Type(), found.Data(), type, outputs[0].Data(), 1);
+        outputs[1].Get<bool>() = true;
+    }
+}
+
+void EvaluateGetArray(RigNodeContext& context, const void*, Inputs inputs,
+                      Outputs outputs) noexcept {
+    const Type type = outputs[0].Type();
+    RigValueView found;
+    const bool isFound = FindReadable(context, inputs, type, true, found);
+    const RigArray& source = isFound ? found.AsArray() : inputs[2].AsArray();
+    const uint32 count = source.Count();
+    if (!SpendItems(context, type, count) || !context.Resize(outputs[0], count)) {
+        return;
+    }
+
+    if (count != 0) {
+        ConvertValues(context, source.Type(), source.At(0), type, outputs[0].Item(0), count);
+    }
+
+    outputs[1].Get<bool>() = isFound;
+}
+
+// 쓸 자리를 얻는다. 거짓이면 까닭을 알렸다.
+bool EnsureSlot(RigExecutionContext& context, Inputs inputs, RigValueSlot& slot) noexcept {
+    const uint32 element = context.FindElement(inputs[0]);
+    if (element == NoElement) {
+        return false;
+    }
+
+    auto ensured = context.Hierarchy().EnsureMetadata(element, inputs[1].Get<Name>(),
+                                                      inputs[2].Type(), inputs[2].IsArray());
+    if (!ensured) {
+        context.Fail(ensured.Error() == ErrorCode::OutOfMemory ? RigNodeError::OutOfMemory
+                                                               : RigNodeError::InvalidValue,
+                     context.Hierarchy().Key(element));
+        return false;
+    }
+
+    slot = ensured.Value();
+    return true;
+}
+
+void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+    RigValueSlot slot;
+    if (EnsureSlot(context, inputs, slot)) {
+        MoveItems(slot.Type(), slot.Data(), inputs[2].Data(), 1);
+    }
+}
+
+void ExecuteSetArray(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+    const RigArray& source = inputs[2].AsArray();
+    RigValueSlot slot;
+    if (SpendItems(context, source.Type(), source.Count()) && EnsureSlot(context, inputs, slot)) {
+        (void)context.Copy(source, slot);
+    }
+}
+
+void EvaluateHas(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+    const uint32 element = context.FindElement(inputs[0]);
+    outputs[0].Get<bool>() =
+        element != NoElement && context.Hierarchy().HasMetadata(element, inputs[1].Get<Name>());
+}
+
+void ExecuteRemove(RigExecutionContext& context, const void*, Inputs inputs,
+                   Outputs outputs) noexcept {
+    const uint32 element = context.FindElement(inputs[0]);
+    outputs[0].Get<bool>() =
+        element != NoElement && context.Hierarchy().RemoveMetadata(element, inputs[1].Get<Name>());
+}
+
+void ExecuteRemoveAll(RigExecutionContext& context, const void*, Inputs inputs,
+                      Outputs outputs) noexcept {
+    const uint32 element = context.FindElement(inputs[0]);
+    if (element != NoElement && context.Hierarchy().MetadataCount(element) != 0) {
+        context.Hierarchy().ClearMetadata(element);
+        outputs[0].Get<bool>() = true;
+    }
+}
+
+void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+    const RigHierarchy& hierarchy = context.Hierarchy();
+    const uint32 count = hierarchy.ElementCount();
+    if (!context.Spend(count)) {
+        return;
+    }
+
+    const Name name = inputs[0].Get<Name>();
+    const RigElementFilter filter = ReadFilter(inputs[1]);
+    RigElementList found(context);
+    for (uint32 element = 0; element < count; ++element) {
+        if (PassesFilter(hierarchy.Kind(element), filter) && hierarchy.HasMetadata(element, name)) {
+            found.Add(element);
+        }
+    }
+
+    found.WriteTo(outputs[0]);
+}
+
+constexpr StringView Category = "Hierarchy|Metadata";
+
+constexpr RigNodeType Nodes[] = {
+    WithProperties(
+        PureNode("Rig.GetMetadata", "Get Metadata", Category, TargetPins, &EvaluateGet,
+                 "Attribute Custom Data Value Load",
+                 "Returns a value stored on an item under a name. Returns Default when the item "
+                 "has no metadata with the name. Reports an error when the stored value has a type "
+                 "that cannot be converted."),
+        &GeneratedType<RigMetadataProperties>::Schema, &DescribeGetPins<false>),
+    WithProperties(
+        ExecutionNode("Rig.SetMetadata", "Set Metadata", Category, {}, &ExecuteSet,
+                      "Attribute Custom Data Value Save Store",
+                      "Stores a value on an item under a name. A value of another type with the "
+                      "same name is replaced. The value stays until it is removed, or until the "
+                      "construction event runs again."),
+        &GeneratedType<RigMetadataProperties>::Schema, &DescribeSetPins<false>),
+    WithProperties(
+        PureNode("Rig.GetMetadataArray", "Get Metadata Array", Category, TargetPins,
+                 &EvaluateGetArray, "Attribute Custom Data Values List Load",
+                 "Returns an array stored on an item under a name. Returns Default when the item "
+                 "has no metadata with the name."),
+        &GeneratedType<RigMetadataProperties>::Schema, &DescribeGetPins<true>),
+    WithProperties(
+        ExecutionNode("Rig.SetMetadataArray", "Set Metadata Array", Category, {}, &ExecuteSetArray,
+                      "Attribute Custom Data Values List Save Store",
+                      "Stores an array on an item under a name. Use it to keep lists that belong "
+                      "together, such as the chain of each finger on the first bone of the "
+                      "finger."),
+        &GeneratedType<RigMetadataProperties>::Schema, &DescribeSetPins<true>),
+    PureNode("Rig.HasMetadata", "Has Metadata", Category, HasPins, &EvaluateHas,
+             "Attribute Custom Data Contains Exists",
+             "Returns true when the item has metadata with the name. The type does not matter."),
+    ExecutionNode("Rig.RemoveMetadata", "Remove Metadata", Category, RemovePins, &ExecuteRemove,
+                  "Attribute Custom Data Delete Clear", "Removes the metadata with the name."),
+    ExecutionNode("Rig.RemoveAllMetadata", "Remove All Metadata", Category, RemoveAllPins,
+                  &ExecuteRemoveAll, "Attribute Custom Data Delete Clear",
+                  "Removes every metadata value of an item. Tags stay."),
+    PureNode("Rig.GetItemsWithMetadata", "Get Items With Metadata", Category, FindPins,
+             &EvaluateFind, "Attribute Custom Data Search Find Collection",
+             "Returns the items of a kind that have metadata with the name. The node looks at "
+             "every item, so run it in the construction event and keep the result in a variable."),
+};
+
+} // namespace
+
+Span<const RigNodeType> MetadataNodes() noexcept {
+    return Nodes;
+}
+
+} // namespace rocks::rig_nodes

@@ -18,6 +18,10 @@ constexpr uint32 SliceOutOfMemory = SliceLimit - 1;
 // 배열의 복사는 이만큼마다 명령 하나로 센다. 큰 배열을 반복에서 옮겨도 명령의 한도가 막는다.
 constexpr usize ArrayBytesPerInstruction = 64;
 
+// 계층이 훑은 요소와 부모를 이만큼마다 명령 하나로 센다. 하나씩 세면 뼈가 많은 정상적인 rig가
+// 한도에 걸리고, 세지 않으면 긴 사슬을 반복 안에서 움직이는 rig가 편집기를 멈춘다.
+constexpr uint64 VisitsPerInstruction = 32;
+
 constexpr uint32 ErrorBit(RigNodeError error) noexcept {
     return 1u << static_cast<uint32>(error);
 }
@@ -44,6 +48,7 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     context.rigToWorld_ = input.rigToWorld;
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;
+    context.countedVisits_ = context.hierarchy_->VisitedCount();
     if (context.event_ == RigEvent::Construction) {
         newNameCount_ = 0;
     }
@@ -282,6 +287,11 @@ bool RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
         Record(index, context.errors_, run.result, context.failedElements_);
     }
 
+    // 노드 하나가 계층을 얼마나 훑을지는 부르기 전에 알 수 없다. 나머지는 다음 노드로 넘긴다.
+    const uint64 instructions =
+        (context.hierarchy_->VisitedCount() - context.countedVisits_) / VisitsPerInstruction;
+    context.countedVisits_ += instructions * VisitsPerInstruction;
+    (void)context.Spend(instructions);
     return !context.isOutOfInstructions_;
 }
 

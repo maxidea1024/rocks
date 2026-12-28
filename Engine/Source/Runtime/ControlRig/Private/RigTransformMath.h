@@ -4,9 +4,10 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 
-// 계층과 노드가 함께 쓰는 변환의 곱과 그 역이다(Docs/Design/ControlRig 2.2, 10.5절). Core의
-// DiscardShear 함수와 같고, 크기가 0인 축이 있을 때만 다르다. 그 함수는 음수인 크기와 0인 크기가
-// 섞이면 회전을 항등으로 잃는다. 여기서는 회전끼리 곱한다.
+// 계층과 노드가 함께 쓰는 변환의 곱과 그 역이다(Docs/Design/ControlRig 2.2, 10.5절). 크기가 양수면
+// Core의 MultiplyDiscardShear와 같다. 음수인 크기가 있으면 Core는 행렬에서 회전을 뽑는데, 축마다
+// 크기가 다르면 곱과 역이 어긋나고 0인 크기가 섞이면 회전을 잃는다. 여기서는 성분끼리 곱하므로
+// 언제나 되구할 수 있다.
 namespace rocks {
 
 // 길이를 1로 한다. 길이가 0이거나 유한하지 않으면 항등이다.

@@ -1,6 +1,7 @@
 #include "BuiltInRigNodes.h"
 #include "RigElementAccess.h"
 #include "RigNodeTable.h"
+#include "RigParentAccess.h"
 
 #include <ControlRig/RigExecutionContext.h>
 #include <ControlRig/RigNodePinList.h>
@@ -88,54 +89,7 @@ Result<void> DescribeWeightPins(nodegraph::NodePropertyReader& properties,
         KeepGlobalPin(false),
         RigExecuteOutputPin(),
     };
-    for (const RigNodePin& pin : added) {
-        if (auto result = pins.Add(pin); !result) {
-            return result;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-// 부모를 바꿀 수 있는 요소의 번호다. 아니면 WrongElementKind를 알리고 NoElement다.
-uint32 FindChild(RigNodeContext& context, const RigValueView& child) noexcept {
-    const uint32 found = context.FindElement(child);
-    if (found == RigHierarchy::NoElement || context.Hierarchy().AllowsParentChange(found)) {
-        return found;
-    }
-
-    context.Fail(RigNodeError::WrongElementKind, context.Hierarchy().Key(found));
-    return RigHierarchy::NoElement;
-}
-
-// 다른 요소가 따를 수 있는 요소의 번호다.
-uint32 RequireParent(RigNodeContext& context, uint32 parent) noexcept {
-    if (parent == RigHierarchy::NoElement || context.Hierarchy().AllowsChildren(parent)) {
-        return parent;
-    }
-
-    context.Fail(RigNodeError::WrongElementKind, context.Hierarchy().Key(parent));
-    return RigHierarchy::NoElement;
-}
-
-RigParentChange ReadChange(const RigValueView& isKept) noexcept {
-    return isKept.Get<bool>() ? RigParentChange::KeepGlobal : RigParentChange::KeepLocal;
-}
-
-// 종류와 수는 먼저 확인했으므로 InvalidArgument는 나오지 않는다.
-void ReportChange(RigNodeContext& context, uint32 child, const Result<void>& changed) noexcept {
-    if (changed) {
-        return;
-    }
-
-    RigNodeError error = RigNodeError::OutOfMemory;
-    if (changed.Error() == ErrorCode::CycleDetected) {
-        error = RigNodeError::ParentCycle;
-    } else if (changed.Error() == ErrorCode::CapacityExceeded) {
-        error = RigNodeError::LimitExceeded;
-    }
-
-    context.Fail(error, context.Hierarchy().Key(child));
+    return AddPins(pins, added);
 }
 
 // 부모를 바꾸는 자세들이다. 만들기가 끝나면 Current가 Initial로 돌아가므로 둘 다 바꾼다.
@@ -157,18 +111,18 @@ void RestoreParents(RigExecutionContext& context, uint32 child, RigParentChange 
         weights[index] = hierarchy.ParentWeight(child, index, RigPoseKind::Initial);
     }
 
-    ReportChange(context, child, hierarchy.SetParentWeights(child, weights, change));
+    ReportParentChange(context, child, hierarchy.SetParentWeights(child, weights, change));
 }
 
 void ExecuteSwitch(RigExecutionContext& context, const void* settings, Inputs inputs,
                    Outputs) noexcept {
-    const uint32 child = FindChild(context, inputs[0]);
+    const uint32 child = FindParentedElement(context, inputs[0]);
     if (child == RigHierarchy::NoElement) {
         return;
     }
 
     const RigParentTarget target = static_cast<const SwitchSettings*>(settings)->target;
-    const RigParentChange change = ReadChange(inputs[inputs.Size() - 1]);
+    const RigParentChange change = ReadParentChange(inputs[inputs.Size() - 1]);
     if (target == RigParentTarget::Default) {
         RestoreParents(context, child, change);
         return;
@@ -183,13 +137,14 @@ void ExecuteSwitch(RigExecutionContext& context, const void* settings, Inputs in
     }
 
     for (const RigPoseKind pose : ChangedPoses(context)) {
-        ReportChange(context, child, context.Hierarchy().SwitchParent(child, parent, change, pose));
+        ReportParentChange(context, child,
+                           context.Hierarchy().SwitchParent(child, parent, change, pose));
     }
 }
 
 void EvaluateGetWeights(RigNodeContext& context, const void*, Inputs inputs,
                         Outputs outputs) noexcept {
-    const uint32 child = FindChild(context, inputs[0]);
+    const uint32 child = FindParentedElement(context, inputs[0]);
     if (child == RigHierarchy::NoElement) {
         return;
     }
@@ -222,7 +177,7 @@ RigParentWeight ReadParentWeight(const RigValueView& weights, uint32 index) noex
 
 // Child, Parents, Weights, Keep Global의 순서다.
 void ExecuteSetWeights(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
-    const uint32 child = FindChild(context, inputs[0]);
+    const uint32 child = FindParentedElement(context, inputs[0]);
     if (child == RigHierarchy::NoElement) {
         return;
     }
@@ -269,10 +224,11 @@ void ExecuteSetWeights(RigExecutionContext& context, const void*, Inputs inputs,
     }
 
     for (const RigPoseKind pose : ChangedPoses(context)) {
-        ReportChange(context, child,
-                     context.Hierarchy().SetParents(child, Span<const uint32>(parents, used),
-                                                    Span<const RigParentWeight>(weights, used),
-                                                    ReadChange(inputs[3]), pose));
+        ReportParentChange(
+            context, child,
+            context.Hierarchy().SetParents(child, Span<const uint32>(parents, used),
+                                           Span<const RigParentWeight>(weights, used),
+                                           ReadParentChange(inputs[3]), pose));
     }
 }
 
