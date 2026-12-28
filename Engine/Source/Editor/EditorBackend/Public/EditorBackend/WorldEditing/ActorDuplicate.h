@@ -22,7 +22,7 @@ class TransactionHistory;
 // Actor를 복제할 수 없는 까닭이다.
 enum class ActorDuplicateRefusal : uint8 {
     None,
-    // Actor::CanBeDuplicated가 거짓이다(World Settings, 레벨 스크립트, 지형 등).
+    // Actor::CanBeDuplicated가 거짓이다(World Settings, 레벨 스크립트, 지형의 region 등).
     ClassRefuses,
     // prefab 배치가 펼친 Actor다. 배치째 복제해야 한다.
     PrefabInstance,
@@ -52,11 +52,14 @@ struct ActorDuplicateOptions {
 // 사본은 소스와 같은 Level에 들고 값, component, 부착, 폴더가 같다. 사본끼리의 참조는 사본을
 // 가리키고 밖을 가리키는 참조는 그대로다. Entity Guid와 보이는 이름은 새로 짓는다. 자식 Actor는
 // 저절로 더하지 않으므로 함께 복제하려면 sources에 넣는다. 부모와 자식이 함께 있으면 자식의 사본은
-// 부모의 사본에 붙는다.
+// 부모의 사본에 붙는다. Actor가 자기 일부라고 알린 Actor(Actor::AppendDuplicateParts — 지형의
+// region)는 저절로 함께 복제한다. 등록하기 전에 사본마다 Actor::OnDuplicated와
+// Component::OnDuplicated를 부른다.
 //
 // 인자:
 // - sources: 이 World의 서로 다른 Actor다.
 // - copies: sources와 크기가 같다. 같은 자리에 사본의 handle을 받는다. 실패하면 모두 null이다.
+//   sources에 없던 일부의 사본은 여기 없지만 기록에는 함께 든다.
 //
 // 선택과 뷰포트는 바꾸지 않는다. Transaction은 부르는 쪽이 연다. 열린 Transaction이 없으면 기록
 // 없이 만들고 Warning을 남긴다.
@@ -70,12 +73,14 @@ struct ActorDuplicateOptions {
 //
 // 오류(어느 것이든 만든 것을 남기지 않는다):
 // - InvalidArgument: 빈 sources, 크기가 다른 copies, 같은 Actor 둘, 파괴 대기 Actor, 유한하지 않은
-//   offset, 옮긴 자리를 부모 기준으로 나타낼 수 없음(부모의 크기가 0).
-// - Unsupported: CheckActorDuplicate가 None이 아님, 편집 World가 아님, 사본끼리의 Required 참조라
-//   undo가 끊을 수 없음(기록할 때만).
+//   offset, 옮긴 자리를 부모 기준으로 나타낼 수 없음(부모의 크기가 0), 두 Actor가 같은 Actor를
+//   일부라고 함.
+// - Unsupported: CheckActorDuplicate가 None이 아님(sources에 있는 다른 Actor의 일부면
+//   ClassRefuses는 받는다), 일부가 prefab 인스턴스의 것이거나 저장하지 않는 것임, 편집 World가
+//   아님, 사본끼리의 Required 참조라 undo가 끊을 수 없음(기록할 때만).
 // - Busy: Tick이나 hook 안, 다른 편집 진행 중.
 // - CapacityExceeded: 레벨 하나의 한도를 넘는 객체 수.
-// - 그 밖: Actor의 등록 실패(World::FinishSpawning의 오류), 할당 실패.
+// - 그 밖: OnDuplicated의 오류, Actor의 등록 실패(World::FinishSpawning의 오류), 할당 실패.
 //
 // 스레드: World 게임 스레드 전용이다.
 ROCKS_EDITORBACKEND_API Result<void>

@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "DuplicateEntries.h"
+
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -34,8 +36,10 @@ inline constexpr uint32 NotCopied = NumericLimits<uint32>::Max();
 // 복제할 Actor 하나다. sources_는 Level끼리 모은 차례다.
 struct DuplicateSource {
     ObjectHandle actor{};
-    // 부른 쪽 목록에서의 자리다.
+    // 받은 목록에서의 자리다.
     uint32 place = 0;
+    // 함께 복제하는 묶음의 번호다(DuplicateEntry::root).
+    uint32 root = 0;
     // levels_ 색인이다.
     uint32 level = 0;
     // 노드 구간이다(첫 노드가 Actor다).
@@ -87,24 +91,24 @@ public:
     ActorDuplicator& operator=(const ActorDuplicator&) = delete;
 
     // 소스를 모두 읽고 노드, 부착, 옮길 자리, 이름을 정한다. World를 바꾸지 않는다.
-    Result<void> Plan(Span<const ObjectHandle> sources, const Vec3d& offset) noexcept;
+    Result<void> Plan(Span<const DuplicateEntry> sources, const Vec3d& offset) noexcept;
     // 그래프로 사본을 만들어 World에 넣는다. 등록하지 않은 상태다(World::SpawnActorDeferred와
     // 같다).
     Result<void> Create() noexcept;
     // 부착, 자리, 이름을 쓴다.
     Result<void> Place() noexcept;
-    // 이벤트를 잇고 부모부터 World::FinishSpawning을 부른다.
+    // 사본의 OnDuplicated를 부르고, 이벤트를 잇고, 부모부터 World::FinishSpawning을 부른다.
     Result<void> Finish() noexcept;
     // 다른 사본이나 사본 밖에 붙은 사본의 SceneComponent를 생성 기록에 넣을 차례로 out에 더한다.
     Result<void> CollectAttached(Array<ObjectHandle>& out) noexcept;
 
-    // 부른 쪽 목록 차례의 사본이다. 아직 World에 넣지 않은 자리는 null이다.
+    // 받은 목록 차례의 사본이다. 아직 World에 넣지 않은 자리는 null이다.
     Span<const ObjectHandle> Copies() const noexcept {
         return copies_.View();
     }
 
 private:
-    Result<void> GatherSources(Span<const ObjectHandle> sources) noexcept;
+    Result<void> GatherSources(Span<const DuplicateEntry> sources) noexcept;
     Result<void> GatherNodes() noexcept;
     Result<void> GatherScenes(const Vec3d& offset) noexcept;
     // 부모가 바뀐 component의 World 자리와, 옮길 루트의 새 상대 위치를 읽는다.
@@ -113,12 +117,16 @@ private:
 
     // 저장한 그래프에서 사본을 만들어 공개한다(held_에 쥔다). byte를 가져간다.
     Result<void> Build(ObjectGraphSaveResult& saved) noexcept;
+    // 리플렉션 밖 편집 데이터를 소스의 노드에서 사본의 노드로 옮긴다.
+    Result<void> CopyNativeData() noexcept;
     Result<void> RemapEntityIds(ConstructionContext& transaction, uint32 level) noexcept;
     Result<void> Adopt() noexcept;
 
     Result<void> Attach(const DuplicateScene& scene) noexcept;
     Result<void> KeepWorldPlaces() noexcept;
     Result<void> MoveRoot(const DuplicateScene& scene) noexcept;
+    // 사본마다 Actor, 그 component 차례로 OnDuplicated를 부른다.
+    Result<void> NotifyDuplicated() noexcept;
     // 등록에 실패한 component가 없는지 본다. World는 그 component만 없애고 Actor는 남긴다.
     Result<void> CheckRegistered() const noexcept;
 
@@ -140,11 +148,10 @@ private:
     // 소스 안에 있지만 저장하지 않아 뺀 객체다.
     HashSet<ObjectHandle> skipped_;
     Array<DuplicateScene> scenes_;
-    // 부른 쪽 목록 차례의 새 이름이다.
+    // 받은 목록 차례의 새 이름이다.
     Array<String> labels_;
 
-    // 리플렉션 밖 편집 데이터와 그래프 byte다. stage_가 빌린다.
-    Array<uint8> nativeData_;
+    // 그래프 byte다. stage_가 빌린다.
     Array<uint8> bytes_;
     UniquePtr<ObjectGraphStage> stage_;
     // Commit한 뒤 World에 넣기 전의 사본이다(sources_ 차례).

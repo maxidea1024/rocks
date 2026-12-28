@@ -7,6 +7,7 @@
 #include "ActorLabelSet.h"
 #include "ActorLabelText.h"
 #include "ImportExternals.h"
+#include "StructuralGraphLimits.h"
 
 #include <EditorBackend/EditorBackendLog.h>
 
@@ -14,13 +15,15 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
-#include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <Object/NativeEditData.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/ActorDuplicateContext.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/ScriptCreationScope.h>
@@ -35,15 +38,6 @@ namespace {
 constexpr uint32 DuplicateSkippedFlags =
     static_cast<uint32>(FieldFlags::DuplicateTransient) |
     static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
-
-// 레벨 본문은 밖을 가리키지 않지만 사본은 밖의 Actor와 에셋을 가리킨다.
-constexpr uint32 MaxDuplicateImports = 1024 * 1024;
-
-ObjectGraphLimits MakeDuplicateLimits() noexcept {
-    ObjectGraphLimits limits = MakeLevelGraphLimits();
-    limits.maxExternalReferences = MaxDuplicateImports;
-    return limits;
-}
 
 bool RemapFromLess(const EntityRemap& left, const EntityRemap& right) noexcept {
     return GuidLess(left.from, right.from);
@@ -60,11 +54,12 @@ const EntityRemap* FindEntity(Span<const EntityRemap> sorted, const Guid& id) no
 ActorDuplicator::ActorDuplicator(Allocator& allocator, World& world) noexcept
     : allocator_(allocator), world_(world), levels_(allocator), sources_(allocator),
       nodes_(allocator), nodeSources_(allocator), nodeIndex_(allocator), skipped_(allocator),
-      scenes_(allocator), labels_(allocator), nativeData_(allocator), bytes_(allocator),
-      held_(allocator), ownIds_(allocator), copies_(allocator) {
+      scenes_(allocator), labels_(allocator), bytes_(allocator), held_(allocator),
+      ownIds_(allocator), copies_(allocator) {
 }
 
-Result<void> ActorDuplicator::Plan(Span<const ObjectHandle> sources, const Vec3d& offset) noexcept {
+Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
+                                   const Vec3d& offset) noexcept {
     offset_ = offset;
     if (auto sized = copies_.TryResize(sources.Size()); !sized) {
         return sized;
@@ -85,15 +80,16 @@ Result<void> ActorDuplicator::Plan(Span<const ObjectHandle> sources, const Vec3d
     return MakeLabels();
 }
 
-Result<void> ActorDuplicator::GatherSources(Span<const ObjectHandle> sources) noexcept {
+Result<void> ActorDuplicator::GatherSources(Span<const DuplicateEntry> sources) noexcept {
     if (auto reserved = sources_.TryReserve(sources.Size()); !reserved) {
         return reserved;
     }
 
     for (usize place = 0; place < sources.Size(); ++place) {
         DuplicateSource source;
-        source.actor = sources[place];
+        source.actor = sources[place].actor;
         source.place = static_cast<uint32>(place);
+        source.root = sources[place].root;
         auto level = world_.GetActorLevel(source.actor);
         if (!level) {
             return Result<void>::Failure(level.Error());
@@ -361,7 +357,7 @@ Result<void> ActorDuplicator::Create() noexcept {
         ObjectAccessScope scope(world_.Access());
         ImportAllExternals hooks;
         ObjectGraphSaveOptions options;
-        options.limits = MakeDuplicateLimits();
+        options.limits = MakeStructuralGraphLimits();
         options.unsaveable = UnsaveablePolicy::Exclude;
         options.externals = GraphExternalPolicy::Admit;
         options.weakExternals = GraphWeakExternalPolicy::Import;
@@ -372,12 +368,6 @@ Result<void> ActorDuplicator::Create() noexcept {
                                         nodes_.View(), options);
         if (!saved) {
             return Result<void>::Failure(saved.Error());
-        }
-
-        if (auto appended = AppendNativeEditData(world_.Objects(), world_.Access(), nodes_.View(),
-                                                 nativeData_, NativeEditDataPurpose::Duplicate);
-            !appended) {
-            return appended;
         }
 
         if (auto built = Build(saved.Value()); !built) {
@@ -406,7 +396,7 @@ Result<void> ActorDuplicator::Build(ObjectGraphSaveResult& saved) noexcept {
 
     bytes_ = saved.TakeBytes();
     ObjectGraphLoadOptions options;
-    options.limits = MakeDuplicateLimits();
+    options.limits = MakeStructuralGraphLimits();
     // 함수를 찾지 못한 연결도 소스처럼 남긴다.
     options.keepUnresolvedEventBindings = true;
     auto made = UniquePtr<ObjectGraphStage>::TryMake(
@@ -479,11 +469,41 @@ Result<void> ActorDuplicator::Build(ObjectGraphSaveResult& saved) noexcept {
         return committed;
     }
 
-    if (auto applied = ApplyNativeEditData(registry, world_.Access(), stage_->Nodes(),
-                                           nativeData_.View(), NativeEditDataPurpose::Duplicate);
-        !applied) {
+    if (auto copied = CopyNativeData(); !copied) {
         world_.DiscardUnadopted(held_.View());
-        return applied;
+        return copied;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ActorDuplicator::CopyNativeData() noexcept {
+    ObjectRegistry& registry = world_.Objects();
+    const Span<const ObjectHandle> made = stage_->Nodes();
+    // 큰 지형의 편집 데이터는 수백 MB다. 노드 하나씩 옮겨 가장 큰 하나만큼만 든다.
+    Array<uint8> bytes(allocator_);
+    for (usize node = 0; node < nodes_.Size(); ++node) {
+        auto has = HasNativeEditData(registry, world_.Access(), nodes_[node]);
+        if (!has) {
+            return Result<void>::Failure(has.Error());
+        }
+
+        if (!has.Value()) {
+            continue;
+        }
+
+        bytes.Clear();
+        if (auto written = WriteNodeNativeEditData(registry, world_.Access(), nodes_[node],
+                                                   NativeEditDataPurpose::Duplicate, bytes);
+            !written) {
+            return written;
+        }
+
+        if (auto read = ReadNodeNativeEditData(registry, world_.Access(), made[node],
+                                               NativeEditDataPurpose::Duplicate, bytes.View());
+            !read) {
+            return read;
+        }
     }
 
     return Result<void>::Success();
@@ -703,7 +723,50 @@ Result<void> ActorDuplicator::MoveRoot(const DuplicateScene& scene) noexcept {
         });
 }
 
+Result<void> ActorDuplicator::NotifyDuplicated() noexcept {
+    const Span<const ObjectHandle> made = stage_->Nodes();
+    ActorDuplicateContext context(allocator_);
+    for (const DuplicateSource& source : sources_) {
+        if (auto added = context.TryAdd(made[source.firstNode], source.actor, source.root);
+            !added) {
+            return added;
+        }
+    }
+
+    for (const DuplicateSource& source : sources_) {
+        for (uint32 node = source.firstNode; node < source.firstNode + source.nodeCount; ++node) {
+            const auto notify = [&context](auto& target) noexcept {
+                return target.OnDuplicated(context);
+            };
+            auto notified = node == source.firstNode ? world_.With<Actor>(made[node], notify)
+                                                     : world_.With<Component>(made[node], notify);
+            if (notified) {
+                continue;
+            }
+
+            // component도 Actor도 아닌 하위 객체다. hook이 돌려준 같은 오류와 헷갈리지 않게 형을
+            // 본다.
+            if (node != source.firstNode && notified.Error() == ErrorCode::TypeMismatch &&
+                !world_.With<Component>(made[node], [](Component&) noexcept {})) {
+                continue;
+            }
+
+            Log::Warning(LogEditorBackend,
+                         "The copy of actor #{Slot} could not take new values ({Error}); no actor "
+                         "is duplicated",
+                         source.actor.slot, ErrorCodeName(notified.Error()));
+            return notified;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ActorDuplicator::Finish() noexcept {
+    if (auto notified = NotifyDuplicated(); !notified) {
+        return notified;
+    }
+
     // 등록 hook이 부른 이벤트가 소스에서처럼 사본에 닿게 먼저 잇는다.
     if (auto bound = stage_->BindEvents(); !bound) {
         return Result<void>::Failure(bound.Error());

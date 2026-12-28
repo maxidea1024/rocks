@@ -2066,6 +2066,38 @@ usize SnapshotBytesWithPayload(usize payloadBytes) noexcept {
     return history.SnapshotBytes();
 }
 
+// Actor 하나의 객체가 그래프의 기본 한도(4096)를 넘는다. region이 없는 큰 지형이 이렇다.
+TEST(StructuralEdit_ActorOverDefaultGraphLimit) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    constexpr usize Parts = 5000;
+    auto spawned = world.SpawnActor<EditActor>();
+    REQUIRE(spawned);
+    const ObjectHandle actor = spawned.Value();
+    ObjectHandle last{};
+    for (usize index = 0; index < Parts; ++index) {
+        auto part = world.AddComponent<SceneComponent>(actor);
+        REQUIRE(part);
+        last = part.Value();
+    }
+
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle doomed[] = {actor};
+        REQUIRE(DestroyActorsRecorded(history, world, doomed));
+    }
+
+    CHECK(!fixture.IsAlive(actor));
+    REQUIRE(history.Undo());
+    CHECK(fixture.IsAlive(actor) && fixture.IsAlive(last));
+    REQUIRE(history.Redo());
+    CHECK(!fixture.IsAlive(actor) && !fixture.IsAlive(last));
+    REQUIRE(history.Undo());
+    CHECK(fixture.IsAlive(last));
+}
+
 TEST(StructuralEdit_NativeEditDataCountsInSnapshotBytes) {
     constexpr usize LargePayloadBytes = 4096;
     const usize empty = SnapshotBytesWithPayload(0);

@@ -3,6 +3,7 @@
 #include "SubtreeRecord.h"
 
 #include "ImportExternals.h"
+#include "StructuralGraphLimits.h"
 
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -393,6 +394,7 @@ void SubtreeRecord::RestoreOrders(const SubtreeEntry& entry) noexcept {
 Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     ImportAllExternals hooks;
     ObjectGraphSaveOptions options;
+    options.limits = MakeStructuralGraphLimits();
     options.externals = GraphExternalPolicy::Admit;
     options.weakExternals = GraphWeakExternalPolicy::Import;
     options.writeNodeTable = true;
@@ -744,6 +746,8 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
     bool anyFailed = false;
     // 아직 되살리지 않은 것을 가리키는 이벤트 연결이다. 모두 되살린 뒤 잇는다.
     Array<GraphDeferredEvent> events(allocator_);
+    // 스냅샷을 쓸 때와 같은 한도다.
+    const ObjectGraphLimits limits = MakeStructuralGraphLimits();
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -763,6 +767,7 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         SubtreeNativeRestore native{world_, entry->nodes.View(), entry->nativeData.View()};
         WorldRestoreLoaded loaded;
         loaded.deferredEvents = &events;
+        loaded.limits = &limits;
         if (!entry->nativeData.IsEmpty()) {
             loaded.function = &ReadSubtreeNativeData;
             loaded.user = &native;
@@ -1061,6 +1066,7 @@ Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
     ObjectAccessScope scope(world_.Access());
     // WorldOnly 생성 키를 주지 않는다 — 장부 형 노드는 로드가 거부한다(40.13절 2).
     ObjectGraphLoadOptions options;
+    options.limits = *loaded.limits;
     options.baseOuter = entry.owner;
     options.imports = entry.imports.View();
     options.revive = &entry.hold;

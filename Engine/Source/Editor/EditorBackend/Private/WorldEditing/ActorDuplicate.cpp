@@ -5,13 +5,11 @@
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
 
 #include "ActorDuplicator.h"
+#include "DuplicateEntries.h"
 #include "ReservedRecord.h"
 #include "StructuralEntry.h"
 
-#include <EditorBackend/EditorBackendLog.h>
-
-#include <Core/Algorithms.h>
-#include <Core/Diagnostics/Log.h>
+#include <Core/Containers/Array.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -20,56 +18,6 @@
 #include <World/World.h>
 
 namespace rocks::editor {
-
-namespace {
-
-StringView DuplicateRefusalText(ActorDuplicateRefusal refusal) noexcept {
-    switch (refusal) {
-    case ActorDuplicateRefusal::ClassRefuses:
-        return "its class does not allow it";
-    case ActorDuplicateRefusal::PrefabInstance:
-        return "it belongs to a prefab instance";
-    case ActorDuplicateRefusal::Transient:
-        return "it is not saved with the level";
-    case ActorDuplicateRefusal::None:
-        break;
-    }
-
-    return "";
-}
-
-// 쓰기 전에 받은 목록을 모두 본다.
-Result<void> CheckDuplicateSources(Allocator& allocator, World& world,
-                                   Span<const ObjectHandle> sources) noexcept {
-    Array<ObjectHandle> sorted(allocator);
-    if (auto copied = sorted.TryAppend(sources); !copied) {
-        return copied;
-    }
-
-    algo::Sort(sorted.View(), &ObjectHandleLess);
-    for (usize index = 1; index < sorted.Size(); ++index) {
-        if (sorted[index - 1] == sorted[index]) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    for (const ObjectHandle source : sources) {
-        auto refusal = CheckActorDuplicate(world, source);
-        if (!refusal) {
-            return Result<void>::Failure(refusal.Error());
-        }
-
-        if (refusal.Value() != ActorDuplicateRefusal::None) {
-            Log::Warning(LogEditorBackend, "Actor #{Slot} cannot be duplicated: {Reason}",
-                         source.slot, DuplicateRefusalText(refusal.Value()));
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-} // namespace
 
 Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle actor) noexcept {
     using Out = Result<ActorDuplicateRefusal>;
@@ -129,8 +77,11 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
     }
 
     Allocator& allocator = history.GetAllocator();
-    if (auto checked = CheckDuplicateSources(allocator, world, sources); !checked) {
-        return checked;
+    // 쓰기 전에 받은 목록과 그 일부를 모두 본다.
+    Array<detail::DuplicateEntry> entries(allocator);
+    if (auto collected = detail::CollectDuplicateEntries(allocator, world, sources, entries);
+        !collected) {
+        return collected;
     }
 
     detail::ReservedRecord reservation(history);
@@ -141,7 +92,7 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
     }
 
     detail::ActorDuplicator duplicator(allocator, world);
-    Result<void> done = duplicator.Plan(sources, options.offset);
+    Result<void> done = duplicator.Plan(entries.View(), options.offset);
     if (done) {
         done = duplicator.Create();
     }
@@ -172,6 +123,7 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
     }
 
     if (done) {
+        // 일부는 뒤에 있다. 부른 쪽이 고른 것만 돌려준다.
         for (usize index = 0; index < copies.Size(); ++index) {
             copies[index] = duplicator.Copies()[index];
         }

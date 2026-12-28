@@ -6,7 +6,7 @@
 
 편집 World의 Actor 여럿을 한 번에 복제하고 기록하는 함수 `DuplicateActorsRecorded`다. Duplicate 명령(Strata)과 지형의 script brush 목록이 쓴다. [40장](40-PeerRequests.ko.md) NP3(편집 데이터 hook의 용도 `Duplicate`)을 여기서 쓴다.
 
-상태: 개정 3(2026-12-29 — AD1 구현). 바뀐 것은 59.10절에 있다.
+상태: 개정 4(2026-12-29 — 일부와 등록 전 hook, Terrain AD3b). 개정 3은 AD1 구현이다. 바뀐 것은 59.10절에 있다.
 
 ### 59.1 확인한 UE 5.8 사실
 
@@ -47,7 +47,7 @@
 // 복제할 수 없는 까닭이다.
 enum class ActorDuplicateRefusal : uint8 {
     None,
-    ClassRefuses,    // Actor::CanBeDuplicated가 거짓(World Settings, 레벨 스크립트, 지형 등)
+    ClassRefuses,    // Actor::CanBeDuplicated가 거짓(World Settings, 레벨 스크립트, 지형의 region 등)
     PrefabInstance,  // prefab 배치가 펼친 Actor
     Transient,       // 저장하지 않는 Actor(클래스, 실행 중 출처, 미리보기, SpawnParams::transient)
 };
@@ -92,6 +92,13 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
 undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 찍고, 없앤다. redo는 모두 되살리고, 강한 참조를 다시 쓰고, 다시 붙인다.
 
 되살리는 Actor의 이벤트가 아직 없는 Actor를 가리키면 지금은 연결을 버린다. 삭제의 undo에도 있던 결함이다. `World::RestoreActor`가 이은 결과를 미뤄 두고, 구조 기록이 모두 되살린 뒤에 잇는다.
+
+**일부와 등록 전 hook(개정 4).** Actor가 `AppendDuplicateParts`로 알린 일부는 저절로 함께 복제한다. 자세한 규칙은 [Terrain 19.3절](../Terrain/19-Duplicate.ko.md)이다.
+
+- `CollectDuplicateEntries`가 받은 목록 뒤에 일부를 더하고 묶음의 번호를 정한다. `copies`는 받은 목록의 사본만 돌려준다.
+- `Finish`가 이벤트를 잇기 전에 사본마다 `Actor::OnDuplicated`, `Component::OnDuplicated`를 부른다. 문맥은 `ActorDuplicateContext`다.
+- 편집 데이터는 사본을 만든 뒤 노드 하나씩 옮긴다. 모든 노드의 byte를 한꺼번에 들지 않는다.
+- 삭제와 생성의 스냅샷도 복제와 같은 그래프 한도(`MakeStructuralGraphLimits`)를 쓴다.
 
 ### 59.5 값의 규칙
 
@@ -157,6 +164,8 @@ EditorTests의 `ActorDuplicate_*`.
 | undo와 redo | 구조 단계 하나, 같은 handle, 부착과 자식 차례, 서로 가리키는 강한 참조, 값, redo 뒤 다시 undo. `SpawnActorsRecorded`로 만든 서로 가리키는 둘 |
 | 한도 | 노드가 4096개를 넘는 복제 |
 | 실패 | 등록 실패, 할당 실패를 자리마다 |
+| 일부 | 일부의 일부, 목록에도 있는 일부, 까닭마다 거부, undo와 redo |
+| 등록 전 hook | 때와 차례, 묶음마다 다른 새 Guid, hook의 실패, redo에서 부르지 않음 |
 
 ### 59.10 교차 검증에서 바뀐 것
 
