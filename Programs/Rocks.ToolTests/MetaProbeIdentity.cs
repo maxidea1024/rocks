@@ -106,8 +106,8 @@ internal static class MetaProbeIdentity
     private static readonly string[] SubobjectNames = ["probe::Owner::arm", "probe::Owner::body", "probe::Owner::plain", "probe::Sub::hand_",
         "probe::Sub::hand", "probe::Owner::other"];
 
-    // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다.
-    private static readonly string[] EditorMetaTypes = ["probe::Entry", "probe::Pack"];
+    // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다. rocks::SoftEntityId는 시험 원본 안의 최소 선언이다.
+    private static readonly string[] EditorMetaTypes = ["probe::Entry", "probe::Pack", "rocks::SoftEntityId"];
 
     private static readonly string[] EditorMetaFunctions =
         ["probe::Value::Choices", "probe::Value::Ready", "probe::Value::Impure", "probe::Value::Global", "probe::Value::Edited"];
@@ -115,7 +115,7 @@ internal static class MetaProbeIdentity
     private static readonly string[] EditorMetaFields =
         ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b", "probe::Pack::rank",
          "probe::Pack::inner", "probe::Pack::on", "probe::Pack::gate", "probe::Value::on", "probe::Value::small", "probe::Value::ratio",
-         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Root::value",
+         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Value::hint", "probe::Root::value", "rocks::SoftEntityId::entity",
          // 하위 클래스 필드 숨김·여러 줄 시험(EditorMetadata 2.12절 — Overrides 원본)이다.
          "probe::Root::count", "probe::Root::text", "probe::Root::note", "probe::Root::plain", "probe::Root::toggle", "probe::Root::gated",
          "probe::Value::own"];
