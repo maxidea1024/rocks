@@ -7,10 +7,6 @@
 #include "/Engine/Private/Radia/RadiaScreenTrace.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
 
-// 화면의 속도가 이 비율(깊이 대비)을 넘으면 움직인 것이다.
-static const float RadiaProbeMovingSpeed = 0.005;
-static const float RadiaProbeMovingMinDepth = 100.0;
-
 [numthreads(64, 1, 1)]
 void RadiaProbeScreenTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint side = RadiaProbeRoot.probeTrace.x;
@@ -55,8 +51,7 @@ void RadiaProbeScreenTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
                 const float noise = BlueNoiseScalar(radiaProbeNoise, texel, RadiaProbeRoot.probeTrace.w);
                 if (ReadRadiaPreviousScene(trace.pixel, past, noise, radiance)) {
                     hit.found = true;
-                    const float speed = abs(past.motion - own.motion) / max(probe.w, RadiaProbeMovingMinDepth);
-                    hit.moving = speed > RadiaProbeMovingSpeed;
+                    hit.moving = RadiaProbeHitMoves(past.motion, own.motion, probe.w);
                     radiance += RadiaProbeSkyLeak(direction, trace.distanceAlong);
                 }
             }

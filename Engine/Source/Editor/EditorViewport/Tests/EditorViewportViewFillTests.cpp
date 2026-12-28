@@ -74,6 +74,7 @@ TEST(EditorViewport_FillPerspective) {
     input.viewMode = render::RenderViewMode::DetailLighting;
     input.visualization =
         editor::EditorViewportVisualization::Of(render::PolyteVisualization::Mask);
+    input.pointerPixel = IntVec2(12, 34);
     REQUIRE(FillEditorViewportView(narrow, input, view));
     CHECK(view.nearPlane == 1.0);
     CHECK(Near(view.horizontalFov, 1.0471975511965976));
@@ -81,6 +82,7 @@ TEST(EditorViewport_FillPerspective) {
     CHECK(!view.cut);
     CHECK(view.viewMode == render::RenderViewMode::DetailLighting);
     CHECK(view.polyteVisualization == render::PolyteVisualization::Mask);
+    CHECK(view.layeredVisualizationPixel == IntVec2(12, 34));
 }
 
 // 노출 덮어쓰기는 편집 view에만 실린다(렌더러 51.4.6절 PP1f5).

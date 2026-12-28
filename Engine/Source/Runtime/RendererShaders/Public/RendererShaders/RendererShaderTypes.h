@@ -127,6 +127,10 @@ ROCKS_SHADER_TYPE_NAME(LightProfileAtlasFillPixelType, "LightProfileAtlasFillPix
 // /Engine/Private/Lighting/ToonProfileAtlas.rsf — 두 경로)다. VS는 엔진
 // FullscreenTriangleVertex이고 대상은 atlas slice 하나 전체다.
 ROCKS_SHADER_TYPE_NAME(ToonProfileAtlasFillPixelType, "ToonProfileAtlasFillPixel");
+// specular profile atlas 채우기 PS(Docs/Design/LayeredSurface 12.3절, 원문
+// /Engine/Private/Lighting/SpecularProfileAtlas.rsf — 두 경로)다. VS는 엔진
+// FullscreenTriangleVertex이고 대상은 atlas slice 하나 전체다.
+ROCKS_SHADER_TYPE_NAME(SpecularProfileAtlasFillPixelType, "SpecularProfileAtlasFillPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
@@ -657,10 +661,23 @@ ROCKS_SHADER_TYPE_NAME(LayeredGBufferResolvePixelType, "LayeredGBufferResolvePix
 inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
 // 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절, 원문
 // /Engine/Private/Layered/LayeredClosureLighting.rsf — 렌더 경로 DeferredLayered만). 화소
-// 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 파라미터·퍼뮤테이션은
-// DeferredLightingPixel과 같다.
+// 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 퍼뮤테이션은 DeferredLightingPixel과
+// 같고, 파라미터는 거기에 draw 상수 LayeredClosureLight(더할 빛 — 11.2절, 그릴 closure —
+// 14.3절)를 더한 것이다.
 ROCKS_SHADER_TYPE_NAME(LayeredClosureLightingPixelType, "LayeredClosureLightingPixel");
 ROCKS_SHADER_TYPE_NAME(LayeredClosureReflectionPixelType, "LayeredClosureReflectionPixel");
+// 겉층의 거친 굴절을 흐리는 PS다(LayeredSurface 11.2절, 원문
+// /Engine/Private/Layered/LayeredRoughRefraction.rsf — 렌더 경로 DeferredLayered만, 퍼뮤테이션
+// 없음). FullscreenTriangleVertex와 짝으로 가로·세로 두 번 그린다.
+ROCKS_SHADER_TYPE_NAME(LayeredRoughRefractionPixelType, "LayeredRoughRefractionPixel");
+// closure 하나를 Radia가 읽는 GBuffer 칸으로 옮기는 PS다(LayeredSurface 14.2절, 원문
+// /Engine/Private/Layered/LayeredRadiaSurface.rsf — 렌더 경로 DeferredLayered만,
+// FullscreenTriangleVertex와 짝). 색 타깃은 GBuffer A·B의 형식이고, 퍼뮤테이션
+// LAYERED_RADIA_CUSTOM_DATA(1)면 D까지다.
+ROCKS_SHADER_TYPE_NAME(LayeredRadiaSurfacePixelType, "LayeredRadiaSurfacePixel");
+// 표면 저장 시각화 PS다(LayeredSurface 13.4절, 원문 /Engine/Private/Layered/LayeredVisualize.rsf —
+// Deferred 렌더 경로 둘, 퍼뮤테이션 없음). FullscreenTriangleVertex와 짝이다.
+ROCKS_SHADER_TYPE_NAME(LayeredVisualizePixelType, "LayeredVisualizePixel");
 // LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
 // 배열).
 inline constexpr char LayeredStorageName[] = "LayeredStorage";
@@ -1400,6 +1417,21 @@ SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
 ROCKS_RENDERERSHADERS_API bool
 WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RayVertexDeformCompute: Surface 영역이고 WPO를 쓴다(Docs/Design/RayScene 4.7절). 나머지
+// 머티리얼의 섹션은 엔진 기본 머티리얼의 셰이더로 위치를 만든다.
+ROCKS_RENDERERSHADERS_API bool
+RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RayOpacityCompute: Surface 영역이고 opacity mask를 쓴다(Docs/Design/RayScene 8.2절).
+ROCKS_RENDERERSHADERS_API bool
+RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 같은 CS가 반투명 머티리얼의 투과를 구한다(10.13.4절). 가리는 것이 없는 Additive는 빼고, 히트의
+// 머티리얼을 쿠킹하는 형식(rayHitMaterials)에만 있다.
+ROCKS_RENDERERSHADERS_API bool
+RayTransmissionNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RayHitSurfaceCompute: Surface 영역이고 하늘이 아니다(Docs/Design/RayScene 8.3.3절과 10.13.1절).
+// 물은 경로 추적의 광선만 맞는다(10.14.6절).
+ROCKS_RENDERERSHADERS_API bool
+RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데
 // 하나다(Renderer 49.4절 SP-RN2a — UE TryAddMeshBatch: 모든 픽셀을 쓰고 양면이 아니고 위치를 바꾸지
 // 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.
@@ -1434,6 +1466,10 @@ ROCKS_RENDERERSHADERS_API bool
 DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 ROCKS_RENDERERSHADERS_API bool
 DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 광선이 맞은 자리에 쌓는 CS(Docs/Design/RayScene 10.15.3절)의 판정이다: DBuffer의 표면 셋이나
+// emissive 가운데 하나를 쓴다.
+ROCKS_RENDERERSHADERS_API bool
+RayDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 광원 함수 atlas PS를 컴파일하는가다(32.14.7절 RS9e4 — LightFunction 영역이고 번역 결과가 atlas
 // 호환, UE MaterialIsLightFunctionAtlasCompatible).

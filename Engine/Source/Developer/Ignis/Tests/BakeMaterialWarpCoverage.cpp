@@ -107,6 +107,7 @@ constexpr WarpCoverage RequiredCoverage[] = {
     {IrOp::CollectionValue, IrScalar::Float},
     {IrOp::SubsurfaceProfile, IrScalar::Float},
     {IrOp::ToonProfile, IrScalar::Float},
+    {IrOp::SpecularProfile, IrScalar::Float},
     {IrOp::Texture, IrScalar::Float},
     {IrOp::TextureSample, IrScalar::Float},
     {IrOp::TextureSize, IrScalar::Float},

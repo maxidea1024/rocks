@@ -394,6 +394,10 @@ PipelineBinding MapBinding(const PipelineSlotBinding& slot) noexcept {
     case PipelineSlotRole::BufferView:
         out.type =
             typed ? VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        if (slot.shape == shader::ShaderResourceShape::AccelerationStructure) {
+            out.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        }
+
         out.source = BindingSource::BufferView;
         break;
     case PipelineSlotRole::WritableBuffer:

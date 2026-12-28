@@ -55,7 +55,8 @@
 | 〃 | `DeferredDecal`·`LightFunction`·`PostProcess`·`Volume`·`UserInterface` | 각 기능 단계, 그 전에는 `Unsupported`(계획 14.7절) | 같다(`MD_RuntimeVirtualTexture`는 deprecated라 제외) |
 
 - **번호표(결정 RN5).** shading model 번호는 GBuffer 4 bit이므로 이 문서가 번호표(`ShadingModel`·`BlendMode`·`MaterialDomain`)의 정의 권한을 갖고 머티리얼 스키마가 참조한다. 코드 위치는 C++ `RenderData`, HLSL `/Engine/Shared/` 공용 헤더다(3.2절). 이름 표시·UI·검증은 머티리얼 쪽이다.
-- **`AlphaHoldout`(머티리얼 시스템 10.4절 D4).** UE 5.8의 활성 값이다. 46장(HO1 알파 전파·HO4 Holdout 투명 pass)이 들였고, 번역기가 UE처럼 `Unlit` 전용·BeforeDOF pass를 검사한다. UE의 Substrate 전용 값(`TranslucentColoredTransmittance`, dual source blend 요구)과 숨은 별칭은 넣지 않는다(`EN/Classes/Engine/EngineTypes.h:254–258`).
+- **`AlphaHoldout`(머티리얼 시스템 10.4절 D4).** UE 5.8의 활성 값이다. 46장(HO1 알파 전파·HO4 Holdout 투명 pass)이 들였고, 번역기가 UE처럼 `Unlit` 전용·BeforeDOF pass를 검사한다.
+- **`TranslucentColoredTransmittance`.** UE의 Substrate 전용 값이다. 뒤의 빛을 색으로 통과시키며 합성 식은 [LayeredSurface 10장](../LayeredSurface/10-Forward.ko.md)에 있다. 숨은 별칭은 넣지 않는다(`EN/Classes/Engine/EngineTypes.h:254–258`).
 - 모든 shading model은 Forward 평가와 Deferred 인코딩을 둘 다 가져야 한다(계획 14.4절). 한쪽만 있으면 그 모델은 지원표에 "경로 제한"으로 표시하고 그 경로 쿠킹이 오류다.
 
 ### 14.3 pass별 셰이더 퍼뮤테이션 요구

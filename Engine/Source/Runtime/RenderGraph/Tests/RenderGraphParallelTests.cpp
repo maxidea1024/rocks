@@ -33,6 +33,29 @@ bool IsCreation(RecordingDevice::Op op) noexcept {
            op == RecordingDevice::Op::CreateTextureView;
 }
 
+// 가속 구조 빌드 셋이다. 구획 목록은 이 함수의 지역 값이라, 기록 목록이 복사하지 않으면 재생 때
+// 다른 값이 된다.
+void RecordStructureBuilds(graphics::CommandContext& commands) noexcept {
+    graphics::RayTriangleGeometry geometry[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        geometry[index].triangleCount = index + 1;
+    }
+
+    graphics::BottomLevelBuild builds[2];
+    builds[0].geometry = Span<const graphics::RayTriangleGeometry>(geometry, 1);
+    builds[1].geometry = Span<const graphics::RayTriangleGeometry>(geometry + 1, 2);
+    builds[1].scratchOffset = graphics::AccelerationStructureAlignment;
+    builds[1].update = true;
+    (void)commands.BuildBottomLevels(builds);
+    for (graphics::RayTriangleGeometry& item : geometry) {
+        item.triangleCount = 0;
+    }
+
+    graphics::TopLevelBuild top;
+    top.instanceCount = 7;
+    (void)commands.BuildTopLevel(top);
+}
+
 // 사슬 그래프: Raster 0..3(앞 결과를 읽어 다음에 그림) → Compute(버퍼 UAV) → Copy(버퍼 복사) →
 // 출력. culled pass 하나와 구간 하나를 둔다.
 void BuildGraph(RenderGraph& graph) noexcept {
@@ -86,7 +109,10 @@ void BuildGraph(RenderGraph& graph) noexcept {
     GraphPassAccesses compute(graph);
     compute.Buffer(source.Value(), ResourceAccess::UavCompute);
     (void)graph.AddPass(ComputeName, GraphPassKind::Compute, GraphPassFlags::None, compute,
-                        [](GraphPassContext& pass) noexcept { pass.Commands().Dispatch(2, 1, 1); });
+                        [](GraphPassContext& pass) noexcept {
+                            pass.Commands().Dispatch(2, 1, 1);
+                            RecordStructureBuilds(pass.Commands());
+                        });
     GraphPassAccesses copy(graph);
     copy.Buffer(source.Value(), ResourceAccess::CopySource)
         .Buffer(destination.Value(), ResourceAccess::CopyDestination);
@@ -190,6 +216,17 @@ TEST(RenderGraph_ParallelRecordingMatchesSerialCalls) {
     }
 
     CHECK(clears == RasterPasses);
+    // 가속 구조 빌드도 구획 목록까지 그대로 재생했다.
+    const Span<const RecordingDevice::StructureBuild> builds = parallel.device.StructureBuilds();
+    REQUIRE(builds.Size() == 3 && serial.device.StructureBuilds().Size() == 3);
+    CHECK(builds[0].geometryCount == 1 && builds[0].triangleCount == 1 && !builds[0].update);
+    CHECK(builds[1].geometryCount == 2 && builds[1].triangleCount == 5 && builds[1].update);
+    CHECK(builds[1].scratchOffset == graphics::AccelerationStructureAlignment);
+    CHECK(builds[2].topLevel && builds[2].instanceCount == 7);
+    for (usize index = 0; index < builds.Size(); ++index) {
+        CHECK(builds[index] == serial.device.StructureBuilds()[index]);
+    }
+
     CHECK(serial.device.TransitionLog().Size() == parallel.device.TransitionLog().Size());
     bool transitionsSame =
         serial.device.TransitionLog().Size() == parallel.device.TransitionLog().Size();

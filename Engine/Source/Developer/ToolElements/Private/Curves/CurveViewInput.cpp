@@ -308,7 +308,7 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     }
 
     const CurveSpace space = SpaceOf(*track);
-    const double time = CurveSnap::Apply(space.TimeAt(static_cast<double>(local.x)), snap_.time);
+    const double time = KeyTimeAt(space.TimeAt(static_cast<double>(local.x)));
     if (const usize taken = track->FindKeyAt(time); taken != track->keys.Size()) {
         (void)Select({track->id, track->keys[taken].handle}, SelectMode::Replace);
         return;
@@ -432,6 +432,7 @@ void CurveView::StartDrag() noexcept {
 bool CurveView::BeginKeyDrag() noexcept {
     SyncAll();
     drag_->Clear();
+    drag_->SetTimeLimit(keyTimeLimit_);
     Array<CurveKeyView> keys(allocator_);
     for (const auto& track : tracks_) {
         if (track->source->IsReadOnly()) {

@@ -41,6 +41,8 @@ struct TestEntry {
     uint32 stage;
     // 시험 퍼뮤테이션 정의다(그룹 연산 probe의 그룹 크기·경로).
     Span<const ShaderDefine> defines;
+    // 이 기능들이 있는 형식에서만 컴파일한다.
+    uint32 requiredFeatures = 0;
 };
 
 // 그룹 연산 probe 퍼뮤테이션(PROBE_GROUP_SIZE 0·1·2 × PROBE_FORCE_GROUPSHARED)의 정의다.
@@ -60,6 +62,9 @@ constexpr char LayeredProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredSurfa
 constexpr char OperatorProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredOperatorProbes.rsf";
 constexpr char ConversionProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredConversionProbes.rsf";
 constexpr char ClosureProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredClosureProbes.rsf";
+constexpr char GlassProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf";
+constexpr char WalkProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingWalkProbes.rsf";
+constexpr char VolumeProbes[] = "/Plugin/EngineShaderTests/PathTracing/PathTracingVolumeProbes.rsf";
 constexpr char SpriteProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleSpriteProbes.rsf";
 constexpr char RibbonProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleRibbonProbes.rsf";
 constexpr char MeshProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleMeshProbes.rsf";
@@ -69,7 +74,9 @@ constexpr char ComputeProbes[] = "/Plugin/EngineShaderTests/Common/ComputeProbes
 constexpr char UtilityProbes[] = "/Plugin/EngineShaderTests/Utility/UtilityProbes.rsf";
 
 // 시험 엔트리다(Sandbox EngineShaderTestTypes.inl과 같은 엔트리 — 이 시험은 레이아웃 표 대조를 하지
-// 않는다. 레이아웃 대조는 Sandbox 등록 타입이 장치 형식마다 한다).
+// 않는다. 레이아웃 대조는 Sandbox 등록 타입이 장치 형식마다 한다). RendererShaders의 상수를
+// include하는 probe(PathTracingModelProbe 등)는 이 모듈이 그 레이아웃을 모르므로 Sandbox만
+// 컴파일한다.
 constexpr TestEntry TestEntries[] = {
     {"/Plugin/EngineShaderTests/Common/IncludeClosure.rsf",
      "IncludeClosureVertex",
@@ -99,6 +106,17 @@ constexpr TestEntry TestEntries[] = {
     {OperatorProbes, "LayeredOperatorProbe", ShaderStageCompute, {}},
     {ConversionProbes, "LayeredConversionProbe", ShaderStageCompute, {}},
     {ClosureProbes, "LayeredClosureProbe", ShaderStageCompute, {}},
+    {GlassProbes, "PathTracingGlassProbe", ShaderStageCompute, {}},
+    {WalkProbes,
+     "PathTracingWalkProbe",
+     ShaderStageCompute,
+     {},
+     static_cast<uint32>(ShaderFeatureCompute | ShaderFeatureRayQuery)},
+    {VolumeProbes,
+     "PathTracingVolumeProbe",
+     ShaderStageCompute,
+     {},
+     static_cast<uint32>(ShaderFeatureCompute | ShaderFeatureRayQuery)},
     {SpriteProbes, "ParticleSpriteProbe", ShaderStageCompute, {}},
     {RibbonProbes, "ParticleRibbonProbe", ShaderStageCompute, {}},
     {MeshProbes, "ParticleMeshProbe", ShaderStageCompute, {}},
@@ -209,7 +227,12 @@ TEST(EngineShaders_CompileMatrix) {
     for (const UniquePtr<ShaderFormatSnapshot>& snapshot : snapshots) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         for (const TestEntry& test : TestEntries) {
+            if ((test.requiredFeatures & ~snapshot->definition.features) != 0) {
+                continue;
+            }
+
             ShaderCompileJob job;
+            job.requiredFeatures = test.requiredFeatures;
             job.format = snapshot.Get();
             job.entryPath = StringView(test.path);
             job.entryPoint = StringView(test.entry);

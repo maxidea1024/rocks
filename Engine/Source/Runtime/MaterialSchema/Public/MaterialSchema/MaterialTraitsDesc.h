@@ -197,11 +197,12 @@ struct MaterialTraitsDesc {
 };
 
 // 굴절(distortion pass)을 쓰는가다(UE IsDistorted — Renderer 28.4절): 블렌드가
-// Translucent·Additive·AlphaComposite이고 굴절 방식이 None이 아니다. UE도 bUsesDistortion을 굴절
-// 방식에서 다시 정한다(Material.cpp:5392).
+// Translucent·TranslucentColoredTransmittance·Additive·AlphaComposite이고 굴절 방식이 None이
+// 아니다. UE도 bUsesDistortion을 굴절 방식에서 다시 정한다(Material.cpp:5392).
 constexpr bool UsesDistortion(const MaterialTraitsDesc& desc) noexcept {
-    return (desc.blendMode == BlendMode::Translucent || desc.blendMode == BlendMode::Additive ||
-            desc.blendMode == BlendMode::AlphaComposite) &&
+    return (desc.blendMode == BlendMode::Translucent ||
+            desc.blendMode == BlendMode::TranslucentColoredTransmittance ||
+            desc.blendMode == BlendMode::Additive || desc.blendMode == BlendMode::AlphaComposite) &&
            desc.refractionMethod != RefractionMethod::None;
 }
 

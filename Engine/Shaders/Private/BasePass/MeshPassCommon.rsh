@@ -30,6 +30,9 @@
 // scene 공급(28.7절 RS5f)은 pass 원문이 MATERIAL_SUPPLY_SCENE을 정의했을 때만이다(투명·굴절 누적).
 #if MATERIAL_SUPPLY_SCENE
 #include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
+#elif defined(MESH_PASS_RAY_DECALS)
+// 광선이 맞은 자리의 CS는 화면의 텍스처 대신 그 자리에 쌓인 데칼을 읽는다.
+#include "/Engine/Private/RayTracing/RayDecalSupply.rsh"
 #endif
 #include "/Engine/Private/BasePass/MaterialPassSphericalOpacity.rsh"
 #if MATERIAL_SUPPLY_PARTICLE

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -11,8 +12,8 @@
 
 // RS11a 동적 GI·반사 방식 결정과 간접광 배율 시험이다(Docs/Design/Renderer 35.2절 — UE
 // CommitIndirectLightingState·View IndirectLightingColorScale): 결정 표(요청 넷 × RayScene 유무 —
-// 낮춤 순서·사유), 배율 셋(색 × 세기, Radia 결정이면 정적 배율 0), 반사 None의 SSR 끔, view 검사·
-// View 상수, 낮춤 경고는 (축, 요청)마다 한 번.
+// 낮춤 순서·사유), 광선 추적 반사(RayScene 9.2.1절), 배율 셋(색 × 세기, Radia 결정이면 정적 배율
+// 0), 반사 None의 SSR 끔, view 검사· View 상수, 낮춤 경고는 (축, 요청)마다 한 번.
 using namespace rocks;
 
 namespace indirect_lighting_tests_file {
@@ -21,9 +22,9 @@ namespace {
 
 constexpr char GiWarning[] =
     "Dynamic global illumination method {Method} is not available ({Reason}); "
-    "views render without dynamic global illumination";
+    "views use method {Used} instead";
 constexpr char ReflectionWarning[] =
-    "Reflection method {Method} is not available ({Reason}); views use screen space reflections";
+    "Reflection method {Method} is not available ({Reason}); views use method {Used} instead";
 
 // Warning 템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
 class IndirectWarningCapture final : public RuntimeLogSink {
@@ -56,8 +57,8 @@ bool SameScale(const Vec3& value, float x, float y, float z) noexcept {
 
 } // namespace
 
-// GI: None은 그대로, VoxelConeTracing·Radia는 구현 전(None), RayTraced는 RayScene이 없으면 그 사유,
-// 있어도 구현 전이다. 반사: None·ScreenSpace는 그대로, Radia·RayTraced는 ScreenSpace로 낮춘다.
+// 렌더러가 구현을 알리기 전에는 모든 동적 GI가 None으로 낮춰지고, Radia·RayTraced 반사는
+// ScreenSpace로 낮춰진다. None과 ScreenSpace는 그대로다.
 TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
     using render::DynamicGiMethod;
     using render::IndirectLightingLowering;
@@ -74,7 +75,7 @@ TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
         {DynamicGiMethod::Radia, true, DynamicGiMethod::None,
          IndirectLightingLowering::NotImplemented},
         {DynamicGiMethod::RayTraced, false, DynamicGiMethod::None,
-         IndirectLightingLowering::NoRayScene},
+         IndirectLightingLowering::NotImplemented},
         {DynamicGiMethod::RayTraced, true, DynamicGiMethod::None,
          IndirectLightingLowering::NotImplemented}};
     for (const auto& entry : giCases) {
@@ -97,8 +98,8 @@ TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
          IndirectLightingLowering::None},
         {ReflectionMethod::Radia, false, ReflectionMethod::ScreenSpace,
          IndirectLightingLowering::NotImplemented},
-        {ReflectionMethod::RayTraced, false, ReflectionMethod::ScreenSpace,
-         IndirectLightingLowering::NoRayScene}};
+        {ReflectionMethod::RayTraced, true, ReflectionMethod::ScreenSpace,
+         IndirectLightingLowering::NotImplemented}};
     for (const auto& entry : reflectionCases) {
         const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
             PostWith(DynamicGiMethod::None, entry.reflection), render::RenderPath::Deferred,
@@ -202,6 +203,140 @@ TEST(IndirectLighting_RadiaReflectionNeedsRadiaAndDeferred) {
     CHECK(resolved.reflectionLowering == IndirectLightingLowering::NoMeshDistanceFields);
 }
 
+// 광선 추적 반사는 간접광의 방식을 보지 않는다. 못 쓰는 사유는 구현 → 광선 장면 → 히트의 머티리얼 →
+// 설정 → 렌더 경로 순서다(RayScene 9.2.1절).
+TEST(IndirectLighting_RayTracedReflectionReasonOrder) {
+    using render::DynamicGiMethod;
+    using render::IndirectLightingLowering;
+    using render::ReflectionMethod;
+    using render::RenderPath;
+    const struct {
+        bool implemented;
+        bool rayScene;
+        bool hitMaterials;
+        bool enabled;
+        RenderPath path;
+        IndirectLightingLowering reason;
+    } cases[] = {
+        {false, false, false, false, RenderPath::ForwardPlus,
+         IndirectLightingLowering::NotImplemented},
+        {true, false, false, false, RenderPath::ForwardPlus, IndirectLightingLowering::NoRayScene},
+        {true, true, false, false, RenderPath::ForwardPlus,
+         IndirectLightingLowering::NoHitMaterials},
+        {true, true, true, false, RenderPath::ForwardPlus, IndirectLightingLowering::TurnedOff},
+        {true, true, true, true, RenderPath::ForwardPlus,
+         IndirectLightingLowering::NeedsDeferredPath},
+        {true, true, true, true, RenderPath::Deferred, IndirectLightingLowering::None}};
+    const DynamicGiMethod methods[] = {DynamicGiMethod::None, DynamicGiMethod::VoxelConeTracing,
+                                       DynamicGiMethod::Radia};
+    for (const auto& entry : cases) {
+        render::IndirectLightingCaps caps;
+        caps.radiaReflectionsImplemented = entry.implemented;
+        caps.rayScene = entry.rayScene;
+        caps.hitMaterials = entry.hitMaterials;
+        caps.radiaReflectionsEnabled = entry.enabled;
+        for (const DynamicGiMethod gi : methods) {
+            const render::IndirectLightingResolution resolved =
+                render::ResolveIndirectLightingMethods(PostWith(gi, ReflectionMethod::RayTraced),
+                                                       entry.path, caps);
+            CHECK(resolved.requestedReflection == ReflectionMethod::RayTraced);
+            CHECK(resolved.reflectionLowering == entry.reason);
+            CHECK(resolved.reflection == (entry.reason == IndirectLightingLowering::None
+                                              ? ReflectionMethod::RayTraced
+                                              : ReflectionMethod::ScreenSpace));
+        }
+    }
+
+    CHECK(render::TracesReflections(ReflectionMethod::Radia) &&
+          render::TracesReflections(ReflectionMethod::RayTraced));
+    CHECK(!render::TracesReflections(ReflectionMethod::None) &&
+          !render::TracesReflections(ReflectionMethod::ScreenSpace));
+}
+
+// 광선을 쏘지 못하면 쓸 수 있는 Radia 반사로, 그것도 안 되면 화면 공간 반사로 바꾼다.
+TEST(IndirectLighting_RayTracedReflectionFallsBackToRadia) {
+    using render::DynamicGiMethod;
+    using render::IndirectLightingLowering;
+    using render::ReflectionMethod;
+    render::IndirectLightingCaps caps;
+    caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+    caps.radiaReflectionsImplemented = true;
+    const auto resolve = [&caps](DynamicGiMethod gi) noexcept {
+        return render::ResolveIndirectLightingMethods(PostWith(gi, ReflectionMethod::RayTraced),
+                                                      render::RenderPath::Deferred, caps);
+    };
+    CHECK(resolve(DynamicGiMethod::Radia).reflection == ReflectionMethod::Radia);
+    CHECK(resolve(DynamicGiMethod::Radia).reflectionLowering ==
+          IndirectLightingLowering::NoRayScene);
+    CHECK(resolve(DynamicGiMethod::None).reflection == ReflectionMethod::ScreenSpace);
+
+    caps.rayScene = true;
+    CHECK(resolve(DynamicGiMethod::Radia).reflection == ReflectionMethod::Radia);
+    CHECK(resolve(DynamicGiMethod::Radia).reflectionLowering ==
+          IndirectLightingLowering::NoHitMaterials);
+
+    // 설정이 끄면 Radia 반사도 함께 꺼진다.
+    caps.hitMaterials = true;
+    caps.radiaReflectionsEnabled = false;
+    CHECK(resolve(DynamicGiMethod::Radia).reflection == ReflectionMethod::ScreenSpace);
+}
+
+// 광선 추적 GI를 못 쓰는 사유는 구현 → 광선 장면 → 히트의 머티리얼 → 설정 순서다. 렌더 경로는 보지
+// 않는다. 쓸 수 없으면 Radia로 낮추고, 설정으로 끈 것은 바꾸지 않는다(RayScene 9.3.1절).
+TEST(IndirectLighting_RayTracedGiReasonOrder) {
+    using render::DynamicGiMethod;
+    using render::IndirectLightingLowering;
+    const struct {
+        bool implemented;
+        bool rayScene;
+        bool hitMaterials;
+        bool enabled;
+        DynamicGiMethod resolved;
+        IndirectLightingLowering reason;
+    } cases[] = {
+        {false, false, false, false, DynamicGiMethod::Radia,
+         IndirectLightingLowering::NotImplemented},
+        {true, false, false, false, DynamicGiMethod::Radia, IndirectLightingLowering::NoRayScene},
+        {true, true, false, false, DynamicGiMethod::Radia,
+         IndirectLightingLowering::NoHitMaterials},
+        {true, true, true, false, DynamicGiMethod::None, IndirectLightingLowering::TurnedOff},
+        {true, true, true, true, DynamicGiMethod::RayTraced, IndirectLightingLowering::None}};
+    for (const auto& entry : cases) {
+        render::IndirectLightingCaps caps;
+        caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+        caps.rayTracedGiImplemented = entry.implemented;
+        caps.rayScene = entry.rayScene;
+        caps.hitMaterials = entry.hitMaterials;
+        caps.rayTracedGiEnabled = entry.enabled;
+        for (const render::RenderPath path :
+             {render::RenderPath::Deferred, render::RenderPath::ForwardPlus}) {
+            const render::IndirectLightingResolution resolved =
+                render::ResolveIndirectLightingMethods(
+                    PostWith(DynamicGiMethod::RayTraced, render::ReflectionMethod::ScreenSpace),
+                    path, caps);
+            CHECK(resolved.requestedGi == DynamicGiMethod::RayTraced);
+            CHECK(resolved.gi == entry.resolved);
+            CHECK(resolved.giLowering == entry.reason);
+        }
+    }
+
+    // surface cache를 읽는 Radia 반사는 이 방식과 함께 쓰지 못한다.
+    render::IndirectLightingCaps caps;
+    caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+    caps.radiaReflectionsImplemented = caps.rayTracedGiImplemented = true;
+    caps.rayScene = caps.hitMaterials = true;
+    const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
+        PostWith(DynamicGiMethod::RayTraced, render::ReflectionMethod::Radia),
+        render::RenderPath::Deferred, caps);
+    CHECK(resolved.gi == DynamicGiMethod::RayTraced);
+    CHECK(resolved.reflection == render::ReflectionMethod::ScreenSpace &&
+          resolved.reflectionLowering == IndirectLightingLowering::NeedsRadiaGlobalIllumination);
+    CHECK(render::GathersIndirectDiffuse(DynamicGiMethod::Radia) &&
+          render::GathersIndirectDiffuse(DynamicGiMethod::RayTraced));
+    CHECK(!render::GathersIndirectDiffuse(DynamicGiMethod::None) &&
+          !render::GathersIndirectDiffuse(DynamicGiMethod::VoxelConeTracing));
+}
+
 // 설정으로 끈 Radia는 voxel cone tracing으로 바꾸지 않는다(37.5q절 RDD145). 없는 광선 추적에서 낮출
 // 때도 같다.
 TEST(IndirectLighting_TurnedOffRadiaIsNotReplaced) {
@@ -210,7 +345,7 @@ TEST(IndirectLighting_TurnedOffRadiaIsNotReplaced) {
     render::IndirectLightingCaps caps;
     caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
     caps.voxelConeTracingImplemented = caps.voxelConeTracingDevice = true;
-    caps.radiaReflectionsImplemented = true;
+    caps.radiaReflectionsImplemented = caps.rayTracedGiImplemented = true;
     caps.radiaEnabled = false;
     render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
         PostWith(DynamicGiMethod::Radia, render::ReflectionMethod::Radia),
@@ -271,6 +406,8 @@ TEST(IndirectLighting_DynamicDiffuseReplacesBakedLighting) {
     CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved));
     resolved.gi = render::DynamicGiMethod::Radia;
     CHECK(render::DynamicGiReplacesBakedDiffuse(resolved));
+    resolved.gi = render::DynamicGiMethod::RayTraced;
+    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved));
 
     render::ViewConstants constants;
     constants.indirectLightingColorScale = {1.0f, 2.0f, 3.0f, 0.0f};
@@ -329,13 +466,17 @@ TEST(IndirectLighting_ViewCarriesResolutionAndScales) {
           constants.precomputedIndirectSpecularColorScale.z == 0.5f);
     CHECK((constants.viewFlags & render::ViewFlagRadiaGather) == 0);
 
-    // 렌더러가 정한 결과가 Radia면 표지가 켜지고 라이트맵의 배율이 0이다.
-    made.Value().indirectLighting.gi = render::DynamicGiMethod::Radia;
-    render::FillViewConstants(made.Value(), made.Value(), 1, constants);
-    CHECK((constants.viewFlags & render::ViewFlagRadiaGather) != 0);
-    CHECK(constants.indirectLightingColorScale.x == 0.5f &&
-          constants.precomputedIndirectLightingColorScale.y == 0.0f &&
-          constants.precomputedIndirectSpecularColorScale.z == 0.5f);
+    // 렌더러가 정한 결과가 화면의 확산 간접광을 구하는 방식이면 표지가 켜지고 라이트맵의 배율이
+    // 0이다.
+    for (const render::DynamicGiMethod gathers :
+         {render::DynamicGiMethod::Radia, render::DynamicGiMethod::RayTraced}) {
+        made.Value().indirectLighting.gi = gathers;
+        render::FillViewConstants(made.Value(), made.Value(), 1, constants);
+        CHECK((constants.viewFlags & render::ViewFlagRadiaGather) != 0);
+        CHECK(constants.indirectLightingColorScale.x == 0.5f &&
+              constants.precomputedIndirectLightingColorScale.y == 0.0f &&
+              constants.precomputedIndirectSpecularColorScale.z == 0.5f);
+    }
 
     render::ViewDesc bad = desc;
     bad.post.reflectionMethod =

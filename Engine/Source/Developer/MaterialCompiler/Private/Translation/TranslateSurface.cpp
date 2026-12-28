@@ -470,9 +470,40 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         exported.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
     }
 
+    if (auto composed = ComposeTransmittance(context, exported); !composed) {
+        return composed;
+    }
+
     pendingSurface_ = exported;
     surfacePending_ = true;
     return Result<void>::Success();
+}
+
+Result<void> Translator::ComposeTransmittance(LoweringContext& context,
+                                              const SurfaceRecord& exported) noexcept {
+    // LayeredSurface 10.3절의 합성을 쓰는 머티리얼이다: closure를 낸 반투명, 투과 색이 있는
+    // 표면(Unlit 노드), 블렌드 모드가 색 투과인 것. 얇은 투과 모델과 holdout은 제 식이 있다.
+    const BlendMode blend = input_.traits.blendMode;
+    const uint32 thin = 1u << static_cast<uint32>(rocks::ShadingModel::ThinTranslucent);
+    if (input_.traits.domain != MaterialDomain::Surface || !IsSurfaceTranslucent(blend) ||
+        blend == BlendMode::AlphaHoldout || (shadingModels_ & thin) != 0) {
+        return Result<void>::Success();
+    }
+
+    const bool closures = layered_.closureCount != 0;
+    out_.composesTransmittance = closures || exported.transmittance != NoIrValue ||
+                                 blend == BlendMode::TranslucentColoredTransmittance;
+    // AlphaComposite는 Opacity 핀만큼 가린다(투과 0 — UE SUBSTRATE_USE_PREMULTALPHA_OVERRIDE).
+    if (closures || exported.transmittance == NoIrValue || blend == BlendMode::AlphaComposite) {
+        return Result<void>::Success();
+    }
+
+    auto clamped = context.Unary(IrOp::Saturate, exported.transmittance, NumberRule::FloatOnly);
+    if (!clamped) {
+        return Result<void>::Failure(clamped.Error());
+    }
+
+    return results_.TryPushBack(IrResult{IrEntry::Transmittance, "Transmittance", clamped.Value()});
 }
 
 Result<void> Translator::FinishSurface(LoweringContext& context) noexcept {

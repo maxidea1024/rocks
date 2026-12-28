@@ -22,6 +22,7 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
     view.editorView = input.editorView;
     view.viewMode = input.viewMode;
     ApplyEditorViewportVisualization(input.visualization, view);
+    view.layeredVisualizationPixel = input.pointerPixel;
     // 고정 노출은 편집 view만이다(UE FEditorViewportClient가 자기 ViewFamily에만 싣는다).
     view.fixedExposure = input.editorView && input.exposure.fixed;
     view.fixedExposureEv100 = input.exposure.ev100;

@@ -188,6 +188,11 @@ struct ShaderSettings {
     // base pass 셰이더를 쿠킹하지 않고, 굽기를 거부하고, 구운 조명이 있어도 읽지 않는다(모든 광원을
     // 동적으로 그린다).
     ROCKS_PROPERTY() bool allowStaticLighting = true;
+    // 광선이 맞은 자리에서 머티리얼을 평가하는 셰이더를 쿠킹하는지다(UE r.RayTracing, RayScene
+    // 8.3.4절). 켜면 Radia의 히트 조명과 표면 시각화를 쓸 수 있고, 하드웨어 광선 추적이 있는
+    // 형식에서 불투명·마스크 머티리얼마다 셰이더가 다섯까지 늘어난다. 끄면 광선은 surface cache의
+    // 조명만 읽는다.
+    ROCKS_PROPERTY() bool rayHitMaterials = false;
 };
 
 // 다층 표면 예산의 범위다(번역기 한도와 같다 — UE SUBSTRATE_MAX_CLOSURE_COUNT).

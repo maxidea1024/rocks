@@ -72,7 +72,8 @@ void VulkanDevice::FreeMemoryLocked(const MemoryAllocation& allocation) noexcept
 
 Result<void> VulkanDevice::CreateBufferWithMemory(uint64 size, VkBufferUsageFlags usage,
                                                   MemoryUsage memory, VkBuffer& buffer,
-                                                  MemoryAllocation& allocation) noexcept {
+                                                  MemoryAllocation& allocation,
+                                                  uint64 minimumAlignment) noexcept {
     VkBufferCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = size;
@@ -95,7 +96,9 @@ Result<void> VulkanDevice::CreateBufferWithMemory(uint64 size, VkBufferUsageFlag
     functions_.vkGetBufferMemoryRequirements2(device_, &query, &requirements);
     MemoryRequest request;
     request.size = requirements.memoryRequirements.size;
-    request.alignment = requirements.memoryRequirements.alignment;
+    request.alignment = requirements.memoryRequirements.alignment > minimumAlignment
+                            ? requirements.memoryRequirements.alignment
+                            : minimumAlignment;
     request.typeBits = requirements.memoryRequirements.memoryTypeBits;
     request.dedicated = dedicated.requiresDedicatedAllocation == VK_TRUE ||
                         dedicated.prefersDedicatedAllocation == VK_TRUE;
@@ -224,7 +227,14 @@ Result<VkSampler> VulkanDevice::SamplerFor(const SamplerDesc& requested) noexcep
 
 // 용도를 Vulkan buffer usage로 옮긴다. typed view는 texel buffer, 구조화·raw view는 storage
 // buffer usage가 필요하다(raw 버퍼는 typed view도 받는다). 복사 원본은 ReadBuffer용이다.
-VkBufferUsageFlags VulkanDevice::BufferUsageFor(BufferUsage use) noexcept {
+// 가속 구조를 쓰는 장치에서는 읽기 버퍼가 빌드 입력, 쓰기 버퍼가 scratch가 될 수 있으므로 device
+// address를 더한다(UE VulkanBuffer.cpp UEToVkBufferUsageFlags).
+VkBufferUsageFlags VulkanDevice::BufferUsageFor(BufferUsage use) const noexcept {
+    if (HasAnyBufferUsage(use, BufferUsage::AccelerationStructure)) {
+        return VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+               VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    }
+
     const bool storageLayout = HasAnyBufferUsage(use, BufferUsage::Structured | BufferUsage::Raw);
     const bool typedViews = !HasAnyBufferUsage(use, BufferUsage::Structured);
     VkBufferUsageFlags usage =
@@ -243,7 +253,27 @@ VkBufferUsageFlags VulkanDevice::BufferUsageFor(BufferUsage use) noexcept {
                  (typedViews ? VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT : 0u);
     }
 
+    if (rayQuery_) {
+        if (HasAnyBufferUsage(use, BufferUsage::ShaderRead)) {
+            usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        }
+
+        // scratch는 storage buffer 용도가 있어야 한다.
+        if (HasAnyBufferUsage(use, BufferUsage::ShaderWrite) && storageLayout) {
+            usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        }
+    }
+
     return usage;
+}
+
+// 저장소와 scratch는 버퍼 시작 주소에서도 AccelerationStructureAlignment를 지켜야 한다.
+uint64 VulkanDevice::BufferAlignment(BufferUsage use, uint64 required) const noexcept {
+    const bool raised = rayQuery_ && HasAnyBufferUsage(use, BufferUsage::ShaderWrite |
+                                                                BufferUsage::AccelerationStructure);
+    return raised && required < AccelerationStructureAlignment ? AccelerationStructureAlignment
+                                                               : required;
 }
 
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 초기 데이터는 업로드 ring에 쓰고
@@ -255,13 +285,21 @@ Result<BufferHandle> VulkanDevice::CreateBuffer(const BufferDesc& desc,
 
 Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
                                                   const Placement* placement) noexcept {
-    // placed 버퍼는 초기 데이터가 없다(내용은 획득 뒤 쓴다).
+    // placed 버퍼는 초기 데이터가 없다(내용은 획득 뒤 쓴다). 가속 구조 저장소의 내용은 빌드만 쓴다.
+    const bool structure = HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure);
+    const bool uploads = placement == nullptr && !structure;
     auto valid = ValidateBufferDesc(desc);
-    if (!valid || initial.Size() != (placement != nullptr ? 0u : desc.size)) {
+    if (!valid || initial.Size() != (uploads ? desc.size : 0u)) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     platform::LockGuard lock(gate_);
+    if (structure && !rayQuery_) {
+        auto failed = FailCode("CreateBuffer", ErrorCode::Unsupported,
+                               "acceleration structure storage needs the ray query feature");
+        return Result<BufferHandle>::Failure(failed.Error());
+    }
+
     if (desc.size > caps_.limits.bufferBytes) {
         auto failed = FailCode("CreateBuffer", ErrorCode::Unsupported,
                                "buffer size exceeds the device limit (bufferBytes)");
@@ -298,7 +336,7 @@ Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<c
         record.heap = placement->heap;
     } else {
         auto created = CreateBufferWithMemory(desc.size, usage, MemoryUsage::Device, record.buffer,
-                                              record.memory);
+                                              record.memory, BufferAlignment(desc.usage, 1));
         if (!created) {
             return Result<BufferHandle>::Failure(created.Error());
         }
@@ -319,7 +357,7 @@ Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<c
     }
 
     // placed 버퍼는 업로드하지 않는다(heap 구간을 다른 자원이 쓰는 중일 수 있다).
-    if (placement != nullptr) {
+    if (!uploads) {
         return Result<BufferHandle>::Success(BufferHandle{added.Value()});
     }
 

@@ -224,8 +224,9 @@ const char* SectionMaterialChoiceName(SectionMaterialChoice choice) noexcept {
 
 RenderMaterialTable::RenderMaterialTable(Allocator& allocator) noexcept
     : allocator_(&allocator), profileRows_(allocator), toonProfileRows_(allocator),
-      generations_(allocator), alive_(allocator), users_(allocator), materials_(allocator),
-      changed_(allocator), changes_(allocator), extents_(allocator), workspace_(allocator) {
+      specularProfileRows_(allocator), generations_(allocator), alive_(allocator),
+      users_(allocator), materials_(allocator), changed_(allocator), changes_(allocator),
+      extents_(allocator), workspace_(allocator) {
 }
 
 void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noexcept {
@@ -400,6 +401,7 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         update.textureExtents.Size() != update.textures.Size() ||
         update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
         update.toonProfiles.Size() != material.toonProfileCount ||
+        update.specularProfiles.Size() != material.specularProfileCount ||
         update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount ||
         !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -407,6 +409,7 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
 
     if (!ProfilesLive(profiles_, update.subsurfaceProfiles, update.subsurfaceProfileOverride) ||
         !ProfilesLive(toonProfiles_, update.toonProfiles, update.toonProfileOverride) ||
+        !ProfilesLive(specularProfiles_, update.specularProfiles, update.specularProfileOverride) ||
         !SparseVolumeTexturesLive(update.sparseVolumeTextures)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -462,6 +465,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
                     material.subsurfaceProfiles, material.subsurfaceProfileOverride);
     ReplaceProfiles(toonProfiles_, update.toonProfiles, update.toonProfileOverride,
                     material.toonProfiles, material.toonProfileOverride);
+    ReplaceProfiles(specularProfiles_, update.specularProfiles, update.specularProfileOverride,
+                    material.specularProfiles, material.specularProfileOverride);
     for (usize index = 0; index < update.sparseVolumeTextures.Size(); ++index) {
         material.sparseVolumeTextures[index] = update.sparseVolumeTextures[index];
     }
@@ -505,8 +510,12 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
                     material.subsurfaceProfiles, material.subsurfaceProfileOverride);
     ReplaceProfiles(toonProfiles_, Span<const RenderToonProfileId>(), RenderToonProfileId{},
                     material.toonProfiles, material.toonProfileOverride);
+    ReplaceProfiles(specularProfiles_, Span<const RenderSpecularProfileId>(),
+                    RenderSpecularProfileId{}, material.specularProfiles,
+                    material.specularProfileOverride);
     material.subsurfaceProfileCount = 0;
     material.toonProfileCount = 0;
+    material.specularProfileCount = 0;
     alive_[row] = false;
     material.parameters.Clear();
     material.artifacts = {};
@@ -633,6 +642,7 @@ Result<void> RenderMaterialTable::CheckDesc(const RenderMaterialDesc& desc) cons
         desc.textureExtents.Size() != desc.textures.Size() ||
         desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
         desc.toonProfiles.Size() != desc.toonProfileCount ||
+        desc.specularProfiles.Size() != desc.specularProfileCount ||
         desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount ||
         !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -640,6 +650,7 @@ Result<void> RenderMaterialTable::CheckDesc(const RenderMaterialDesc& desc) cons
 
     if (!ProfilesLive(profiles_, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride) ||
         !ProfilesLive(toonProfiles_, desc.toonProfiles, desc.toonProfileOverride) ||
+        !ProfilesLive(specularProfiles_, desc.specularProfiles, desc.specularProfileOverride) ||
         !SparseVolumeTexturesLive(desc.sparseVolumeTextures)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -657,6 +668,11 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     }
 
     if (auto reserved = material.toonProfiles.TryEnsureCapacity(desc.toonProfiles.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = material.specularProfiles.TryEnsureCapacity(desc.specularProfiles.Size());
         !reserved) {
         return reserved;
     }
@@ -696,8 +712,11 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
                     material.subsurfaceProfiles, material.subsurfaceProfileOverride);
     ReplaceProfiles(toonProfiles_, desc.toonProfiles, desc.toonProfileOverride,
                     material.toonProfiles, material.toonProfileOverride);
+    ReplaceProfiles(specularProfiles_, desc.specularProfiles, desc.specularProfileOverride,
+                    material.specularProfiles, material.specularProfileOverride);
     material.subsurfaceProfileCount = desc.subsurfaceProfileCount;
     material.toonProfileCount = desc.toonProfileCount;
+    material.specularProfileCount = desc.specularProfileCount;
     material.parameters = Move(parameters.Value());
     material.artifacts = desc.artifacts;
     material.formatArtifacts = desc.formatArtifacts;
@@ -804,7 +823,8 @@ Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& materi
     // profile 행이다(32.6.5절 — UE Material.cpp:473–505, MaterialInstance.cpp:301–337): override가
     // 있으면 모든 칸과 subsurface 기본이 override 행, 아니면 칸마다 그 profile 행이고 기본은 기본
     // 행(쿠킹이 null 기본을 첫 profile 칸으로 이미 바꿨다 — 기본 마커는 profile이 없는
-    // 머티리얼뿐이다). toon profile의 기본 마커는 override가 있어도 기본 행이다(UE와 같다).
+    // 머티리얼뿐이다). toon·specular profile의 기본 마커는 override가 있어도 기본 행이다(UE와
+    // 같다).
     if (auto filled = FillRowsOf(profiles_, material.subsurfaceProfiles.View(),
                                  material.subsurfaceProfileOverride, profileRows_);
         !filled) {
@@ -813,6 +833,12 @@ Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& materi
 
     if (auto filled = FillRowsOf(toonProfiles_, material.toonProfiles.View(),
                                  material.toonProfileOverride, toonProfileRows_);
+        !filled) {
+        return Result<uint32>::Failure(filled.Error());
+    }
+
+    if (auto filled = FillRowsOf(specularProfiles_, material.specularProfiles.View(),
+                                 material.specularProfileOverride, specularProfileRows_);
         !filled) {
         return Result<uint32>::Failure(filled.Error());
     }
@@ -874,7 +900,7 @@ Result<void> RenderMaterialTable::EvaluateConstants(
     if (auto evaluated = material::EvaluateMaterialConstants(
             artifact,
             {material->parameters.View(), extents_.View(), profileRows_.View(), defaultRow.Value(),
-             values, toonProfileRows_.View()},
+             values, toonProfileRows_.View(), specularProfileRows_.View()},
             workspace_, Span<float>(out.Data() + offset, count));
         !evaluated) {
         (void)out.TryResize(offset);
@@ -955,7 +981,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
                    material.parameters.View(), material.artifacts, material.formatArtifacts,
                    material.referencedTextureCount, material.parameterCollectionCount,
                    material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount,
-                   material.toonProfileCount)) {
+                   material.toonProfileCount, material.specularProfileCount)) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
         return;
     }
@@ -1051,11 +1077,11 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     // 상수는 렌더 lane에서 평가한다(결정적 — 결정 RB1).
     if (!material.constants.TryResize(static_cast<usize>(artifact.floatVectors) * 4) ||
         !workspace_.Prepare(artifact.program.Size()) ||
-        !material::EvaluateMaterialConstants(artifact,
-                                             {material.parameters.View(), extents_.View(),
-                                              profileRows_.View(), defaultRow.Value(),
-                                              Span<const Vec4d>(), toonProfileRows_.View()},
-                                             workspace_, material.constants.View())) {
+        !material::EvaluateMaterialConstants(
+            artifact,
+            {material.parameters.View(), extents_.View(), profileRows_.View(), defaultRow.Value(),
+             Span<const Vec4d>(), toonProfileRows_.View(), specularProfileRows_.View()},
+            workspace_, material.constants.View())) {
         material.constants.Clear();
         fail("material constants could not be evaluated");
         return;

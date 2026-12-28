@@ -10,6 +10,7 @@ D3D12Device::D3D12Device(Allocator& allocator) noexcept
     : adapterName_(allocator), lastError_(allocator), buffers_(allocator), textures_(allocator),
       pipelines_(allocator), swapChains_(allocator), heaps_(allocator), retired_(allocator),
       rtvs_(allocator), dsvs_(allocator), srvs_(allocator), samplers_(allocator),
+      geometryDescs_(allocator), preparedBuilds_(allocator), buildRanges_(allocator),
       allocators_(allocator), messageScratch_(allocator),
       timeline_(allocator, NewDeviceEpoch(), QueueKind::Graphics),
       computeTimeline_(allocator, timeline_.DeviceEpoch(), QueueKind::AsyncCompute),
@@ -214,6 +215,8 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     // 장치 능력(GX1)과 형식 능력은 장치 수명 동안 바뀌지 않으므로 한 번 질의해
     // 둔다(Docs/Design/PixelFormat PF3). MSAA 표본 수가 2 이상이면 Multisample 능력이다.
     caps_ = d3d12::QueryDeviceCaps(device_.Get(), adapter.Get(), featureLevel_);
+    // Tier 1.1을 알리는 장치가 이 인터페이스를 주지 않으면 광선 추적을 쓰지 않는다.
+    caps_.features.rayQuery = caps_.features.rayQuery && SUCCEEDED(device_.TryQueryAs(device5_));
     for (uint32 number = 0; number <= MaxPixelFormatNumber; ++number) {
         const PixelFormat format = static_cast<PixelFormat>(number);
         PixelFormatCaps formatCaps = d3d12::QueryFormatCaps(device_.Get(), format);

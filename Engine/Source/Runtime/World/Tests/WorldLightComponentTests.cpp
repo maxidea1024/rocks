@@ -429,6 +429,12 @@ TEST(Light_SettersValidateValues) {
             CHECK(ErrorOf(light.SetShadowResolutionScale(-1.0f)) == ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetContactShadowLength(-0.5f)) == ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetTemperature(nan)) == ErrorCode::InvalidArgument);
+            // 광선 추적 그림자는 프로젝트 설정을 따르고 광선은 픽셀마다 1–64개다.
+            CHECK(light.CastRayTracedShadows() == RayTracedShadowMode::UseProjectSetting);
+            CHECK(light.RayTracedShadowSamples() == 1);
+            CHECK(ErrorOf(light.SetRayTracedShadowSamples(0)) == ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetRayTracedShadowSamples(65)) == ErrorCode::InvalidArgument);
+            CHECK(light.SetRayTracedShadowSamples(64) && light.RayTracedShadowSamples() == 64);
             CHECK(ErrorOf(light.SetAttenuationRadius(infinity)) == ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetAttenuationRadius(-1.0f)) == ErrorCode::InvalidArgument);
             CHECK(light.AttenuationRadius() == 1000.0f);
@@ -480,6 +486,9 @@ TEST(Light_SettersValidateValues) {
         CHECK(light.SetAtmosphereSunLightIndex(1));
         CHECK(ErrorOf(light.SetForwardShadingPriority(-1)) == ErrorCode::InvalidArgument);
         CHECK(ErrorOf(light.SetLightSourceAngle(-0.1f)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(light.SetShadowSourceAngleFactor(-0.1f)) == ErrorCode::InvalidArgument);
+        CHECK(light.ShadowSourceAngleFactor() == 1.0f);
+        CHECK(light.SetShadowSourceAngleFactor(2.0f) && light.ShadowSourceAngleFactor() == 2.0f);
         CHECK(ErrorOf(light.SetDynamicShadowDistanceMovableLight(-1.0f)) ==
               ErrorCode::InvalidArgument);
         CHECK(ErrorOf(light.SetAtmosphereSunDiskColorScale(LinearColor(nan, 1.0f, 1.0f))) ==
@@ -1095,17 +1104,17 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(),
          28 + ComponentEditorFields, true},
         {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
-         56 + LightBakeFields + ComponentEditorFields, true},
+         58 + LightBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         59 + LightBakeFields + ComponentEditorFields, true},
+         61 + LightBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
-         64 + LightBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(),
          66 + LightBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(),
+         68 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
-         67 + LightBakeFields + ComponentEditorFields, false},
+         69 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         88 + LightBakeFields + ComponentEditorFields, false},
+         91 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
          42 + ComponentEditorFields, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields, true},

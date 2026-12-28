@@ -16,6 +16,18 @@ float3 ScreenToTranslatedWorld(float2 screenPosition, float deviceZ) {
     return h.xyz / h.w;
 }
 
+// 화면 UV와 view 깊이에서 그 프레임의 카메라에 상대적인 world 위치(cm)다.
+float3 TranslatedWorldAt(float2 uv, float depth, float4x4 projection, float4x4 worldToView) {
+    const float2 screen = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    const float w = depth * projection[2][3] + projection[3][3];
+    const float2 across = (screen * w - depth * float2(projection[2][0], projection[2][1]) -
+                           float2(projection[3][0], projection[3][1])) /
+                          float2(projection[0][0], projection[1][1]);
+    // 회전만 있는 행렬이라 view 축은 열이다.
+    const float3x3 axes = (float3x3)worldToView;
+    return mul(axes, float3(across, depth));
+}
+
 // 두 이웃 가운데 가까운 쪽과의 차이다. 깊이가 끊긴 곳에서 같은 표면의 기울기를 고른다.
 float TakeSmallerAbsDelta(float left, float mid, float right) {
     const float a = mid - left;

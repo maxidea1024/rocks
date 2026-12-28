@@ -22,7 +22,7 @@ struct ToonProfileRenderData {
     // 확산 offset, 반사 offset, 빗금 순의 패턴 텍스처 에셋이다(null이면 없음).
     AssetId patternAssets[PatternCount];
     // 같은 순서의 렌더 텍스처다. MaterialRenderCache가 텍스처가 정해진 뒤 채운다.
-    render::RenderToonProfileTexture patterns[PatternCount];
+    render::RenderProfileTexture patterns[PatternCount];
 
     // 이 값을 빌려 가리키는 기술이다.
     render::RenderToonProfileDesc Desc() const noexcept {

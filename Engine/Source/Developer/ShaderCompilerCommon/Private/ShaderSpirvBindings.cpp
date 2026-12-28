@@ -296,6 +296,9 @@ private:
             }
 
             break;
+        case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+            resource.kind = ShaderResourceKind::StorageBufferRead;
+            break;
         case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
         case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
             resource.kind = ShaderResourceKind::SampledTexture;
@@ -349,6 +352,8 @@ private:
                            original.user_type == SPV_REFLECT_USER_TYPE_RW_BYTE_ADDRESS_BUFFER
                        ? ShaderResourceShape::RawBuffer
                        : ShaderResourceShape::StructuredBuffer;
+        case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+            return ShaderResourceShape::AccelerationStructure;
         case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
         case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_IMAGE:
             break;

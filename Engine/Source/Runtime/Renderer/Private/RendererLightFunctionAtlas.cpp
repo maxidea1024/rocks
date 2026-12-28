@@ -172,8 +172,8 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
                 continue;
             }
 
-            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                             material->textures[index]);
+            auto texture = ImportMaterialTexture(device, handles, graph, importedTextures,
+                                                 *material, index, material->textures[index]);
             recorded = texture.IsOk();
             if (!recorded) {
                 break;

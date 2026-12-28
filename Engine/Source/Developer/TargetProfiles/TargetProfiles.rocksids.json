@@ -332,6 +332,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShaderSettings::rayHitMaterials",
+      "id": "d27ba58d1c744e778edc61d567b4f25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::audioCook",
       "id": "0b875976bfb241f3ae13df05a190fa30",
       "aliases": [],

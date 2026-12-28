@@ -41,6 +41,7 @@ public:
 
     // 상수다.
     IrValueId Scalar(float value) noexcept;
+    IrValueId Vector2(float x, float y) noexcept;
     // 같은 값의 float3다.
     IrValueId Vector3(float value) noexcept;
     IrValueId Vector3(float x, float y, float z) noexcept;

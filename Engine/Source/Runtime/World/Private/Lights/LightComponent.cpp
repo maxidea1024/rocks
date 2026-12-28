@@ -271,6 +271,20 @@ Result<void> LightComponent::SetCastTranslucentShadows(bool cast) noexcept {
                            "castTranslucentShadows");
 }
 
+Result<void> LightComponent::SetCastRayTracedShadows(RayTracedShadowMode mode) noexcept {
+    return ChangeLightData(&LightComponent::AssignCastRayTracedShadows, mode,
+                           "castRayTracedShadows");
+}
+
+Result<void> LightComponent::SetRayTracedShadowSamples(int32 samples) noexcept {
+    if (samples < 1 || samples > MaxRayTracedShadowSamples) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(&LightComponent::AssignRayTracedShadowSamples, samples,
+                           "rayTracedShadowSamples");
+}
+
 Result<void> LightComponent::SetLightingChannels(const rocks::LightingChannels& channels) noexcept {
     // UE SetLightingChannels는 Mobility를 보지 않는다(LightComponent.cpp:1366).
     return AssignLightingChannels(channels);
@@ -296,6 +310,11 @@ Result<void> LightComponent::SettleEditedField(Guid field) noexcept {
 
     if (field == Type::NotifyId<&LightComponent::shadowSlopeBias_>() && LimitsShadowBias()) {
         return AssignShadowSlopeBias(math::Clamp(shadowSlopeBias_, 0.0f, MaxShadowBias));
+    }
+
+    if (field == Type::NotifyId<&LightComponent::rayTracedShadowSamples_>()) {
+        return AssignRayTracedShadowSamples(
+            math::Clamp(rayTracedShadowSamples_, 1, MaxRayTracedShadowSamples));
     }
 
     if (field == Type::NotifyId<&LightComponent::lightFunctionScale_>()) {

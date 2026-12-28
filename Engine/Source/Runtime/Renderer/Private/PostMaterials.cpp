@@ -75,6 +75,8 @@ graphics::ColorTargetBlend PostMaterialBlend(BlendMode mode) noexcept {
     graphics::ColorTargetBlend blend;
     switch (mode) {
     case BlendMode::Translucent:
+    // 후처리는 색 투과를 회색으로 다룬다(UE PostProcessMaterial.cpp GetMaterialBlendState).
+    case BlendMode::TranslucentColoredTransmittance:
         blend.enable = true;
         blend.sourceColor = BlendFactor::SourceAlpha;
         blend.destinationColor = BlendFactor::InverseSourceAlpha;
