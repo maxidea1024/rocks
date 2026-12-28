@@ -39,10 +39,6 @@ ErrorCode MakeError(const PhysicalMaterialMask& mask, Allocator& allocator,
 
 } // namespace
 
-} // namespace physical_material_mask_tests_file
-
-using namespace physical_material_mask_tests_file;
-
 // 패키지 왕복: 에디터·쿠킹 저장 → 로드 → 재저장 byte 일치. 두 종류에서 마스크 값이 같다.
 TEST(PhysicalMaterialMask_PackageRoundTrip) {
     const PackageKind kinds[] = {PackageKind::Editor, PackageKind::Cooked};
@@ -179,3 +175,5 @@ TEST(PhysicalMaterialMask_AllocationFailures) {
 
     CHECK(failures == 2);
 }
+
+} // namespace physical_material_mask_tests_file

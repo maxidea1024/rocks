@@ -47,10 +47,6 @@ struct AddressCase {
 
 } // namespace
 
-} // namespace material_mask_data_tests_file
-
-using namespace material_mask_data_tests_file;
-
 // 텍셀마다 자기 색이 나온다. 짝수·홀수 폭 모두이고 행은 byte 경계에서 시작한다.
 TEST(MaterialMask_ReadsEachTexel) {
     SystemAllocator allocator;
@@ -144,3 +140,5 @@ TEST(MaterialMask_ValidatesCells) {
     const uint8 padded[] = {0x10, 0x07, 0xFF, 0xF2};
     CHECK(ValidateMaterialMaskCells(4, 2, padded) && fails(3, 2, padded));
 }
+
+} // namespace material_mask_data_tests_file

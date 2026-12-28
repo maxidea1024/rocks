@@ -35,10 +35,6 @@ uint8 CellAt(const ImportedMaterialMask& mask, uint32 x, uint32 y) noexcept {
 
 } // namespace
 
-} // namespace material_mask_import_tests_file
-
-using namespace material_mask_import_tests_file;
-
 // 여덟 색이 자기 번호가 되고 알파는 결과를 바꾸지 않는다.
 TEST(MaterialMaskImport_EightColors) {
     SystemAllocator allocator;
@@ -196,3 +192,5 @@ TEST(MaterialMaskImport_AllocationFailure) {
     CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
     CHECK(mask.width == 0 && mask.height == 0 && mask.cells.IsEmpty());
 }
+
+} // namespace material_mask_import_tests_file

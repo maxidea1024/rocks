@@ -93,6 +93,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsHeightfieldCookTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsHeightfieldSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsIndexedBodyTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsMaterialMaskTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsMaterialTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSharedShapeSceneTests.cpp",
