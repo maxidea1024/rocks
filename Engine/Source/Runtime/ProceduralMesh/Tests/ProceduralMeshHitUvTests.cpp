@@ -84,6 +84,31 @@ TEST(ProceduralMeshHitUv_FollowsTheSetting) {
     }
 }
 
+// 등록하면서 만든 body에도 UV가 있다. 저장한 레벨과 프리팹은 구간을 가진 채 등록한다.
+TEST(ProceduralMeshHitUv_SurvivesRegistration) {
+    UvSettings settings(true);
+    REQUIRE(settings.ready);
+    MeshBench bench(WorldKind::Game, {}, nullptr, &settings.config.Context());
+    REQUIRE(bench.ready);
+    auto actor = bench.world->SpawnActorDeferred<Actor>();
+    REQUIRE(actor);
+    auto added = bench.world->AddComponent<ProceduralMeshComponent>(actor.Value());
+    REQUIRE(added);
+    bench.component = added.Value();
+    CHECK(!bench.Of([](ProceduralMeshComponent& mesh) noexcept { return mesh.IsRegistered(); }));
+    REQUIRE(CreateUvQuad(bench, 0, Quad(0.0f, 10.0f), QuadUvs, true));
+    REQUIRE(bench.world->FinishSpawning(actor.Value()));
+    HitResult hit;
+    REQUIRE(bench.Trace(70.0, 20.0, hit, ComplexQuery()));
+    auto uv = FindCollisionUv(*bench.world, hit, 0);
+    REQUIRE(uv);
+    CHECK(math::Abs(uv.Value().x - 0.7f) <= UvTolerance);
+    CHECK(math::Abs(uv.Value().y - 0.2f) <= UvTolerance);
+    // 스크립트를 지나 온 hit에는 body가 없다.
+    hit.body = {};
+    CHECK(FindCollisionUv(*bench.world, hit, 0).Error() == ErrorCode::InvalidArgument);
+}
+
 TEST(ProceduralMeshHitUv_NeedsAFace) {
     UvSettings settings(true);
     REQUIRE(settings.ready);

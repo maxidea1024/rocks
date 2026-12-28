@@ -155,12 +155,12 @@ struct MaterialMaskData {
 
 1. **설정.** `PhysicsSettings::supportUvFromHitResults`(기본 거짓, Optimization 칸)를 켜면 삼각형 충돌이 있는 모든 메시가 UV를 둔다.
    - 정적 메시는 쿠킹할 때 읽는다. 값은 쿠킹 키에 들므로 바꾸면 정적 메시를 다시 쿠킹한다. 쿠킹한 충돌이 없는 메시의 삼각형을 실행 중에 읽을 때는 메시의 표지만 본다.
-   - 절차 메시는 충돌을 만들 때 읽는다. UE처럼 UV 채널 0만 둔다. 정점만 옮기면 UV는 그대로다.
+   - 절차 메시는 충돌을 만들 때 읽는다. UE처럼 UV 채널 0만 둔다. `UpdateMeshSection`은 정점만 보내므로 UV를 바꿔도 충돌의 UV는 그대로다(UE와 같다). 설정을 실행 중에 바꾸면 다음에 만드는 충돌부터 쓴다.
    - `supportPhysicalMaterialMasks`를 켠 메시는 설정이 꺼져 있어도 UV가 있으므로 찾을 수 있다. UE는 설정이 꺼져 있으면 늘 실패한다.
    - 설정으로 UV를 둔 메시에서는 메시의 표지를 켜지 않아도 마스크가 동작한다.
 2. **찾기.** `FindCollisionUv(world, hit, channel)`이다. 질의는 `traceComplex`와 `returnFaceIndex`를 켠다.
    - 질의가 `HitResult::body`와 `HitResult::triangleWeights`(맞은 삼각형 안의 자리)를 채운다. 자리는 14.8절 2와 같은 계산이다. 맞은 원소에 UV가 있을 때만 계산하므로 설정을 켜지 않은 프로젝트의 질의는 느려지지 않는다.
    - UE는 `Hit.Location`을 지금의 컴포넌트 자세로 되돌려 자리를 다시 계산한다. 그래서 컴포넌트가 움직인 뒤에는 다른 자리의 UV가 나오고, sweep은 형상 중심을 삼각형에 내린 자리의 UV이고, weld한 body와 인스턴스 메시에서는 자세가 맞지 않는다. Rocks는 질의할 때의 닿은 점을 쓴다.
    - body의 형상이 바뀐 뒤에는 원소와 삼각형 번호가 다른 것을 가리킬 수 있다. 질의한 프레임에 부른다.
-3. **오류.** 맞은 삼각형이 없으면(번호를 청하지 않은 질의, 상자 같은 형상, 접촉 hit) `InvalidArgument`, body가 없어졌으면 `StaleHandle`, 메시에 그 채널의 UV가 없으면 `NotFound`다. UE는 이유 없이 거짓이다.
+3. **오류.** 맞은 자리를 모르면(번호를 청하지 않은 질의, 상자 같은 형상, 접촉 hit, 넓이가 없는 삼각형, 질의한 때에 UV가 없던 메시, 스크립트를 지나 온 hit) `InvalidArgument`, body가 없어졌으면 `StaleHandle`, 메시에 그 채널의 UV가 없으면 `NotFound`다. UE는 이유 없이 거짓이다.
 4. Sparks의 `Raycast`는 삼각형 번호를 청하지 않는다. Sparks에서 쓰는 이름은 질의 인자를 여는 단계에서 정한다.

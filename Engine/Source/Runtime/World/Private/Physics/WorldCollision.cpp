@@ -586,7 +586,7 @@ Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
 }
 
 Result<Vec2> FindCollisionUv(const World& world, const HitResult& hit, uint32 uvChannel) noexcept {
-    if (hit.faceIndex < 0) {
+    if (hit.faceIndex < 0 || hit.body.IsNull()) {
         return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
     }
 

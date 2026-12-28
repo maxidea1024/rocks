@@ -128,8 +128,9 @@ struct PhysicsSettings {
     // 메시는 쿠킹할 때, 절차 메시는 충돌을 만들 때 읽는다.
     ROCKS_PROPERTY(Edit, Category = "Optimization", DisplayName = "Support UV From Hit Results",
                    Help = "Stores the mesh UVs with triangle collision so that a trace hit can be "
-                          "turned into a UV. Collision data of every mesh becomes larger. Meshes "
-                          "are cooked again when this changes.")
+                          "turned into a UV. Collision data of every mesh becomes larger. Static "
+                          "meshes are cooked again when this changes. Procedural meshes use it "
+                          "the next time their collision is built.")
     bool supportUvFromHitResults = false;
 };
 

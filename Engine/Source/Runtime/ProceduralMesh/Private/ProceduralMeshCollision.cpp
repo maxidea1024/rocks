@@ -338,7 +338,8 @@ ProceduralMeshComponent::MakeCollisionShape(Allocator& allocator) const noexcept
         if (auto added = AppendCollisionTriangles(*made.Value(), allocator); !added) {
             return ShapeResult::Failure(added.Error());
         }
-        if (IsRegistered() && WorldPhysicsSettings(GetWorld()).supportUvFromHitResults) {
+        // 등록하는 중에도 body를 만든다. 그때는 아직 IsRegistered()가 거짓이다.
+        if (HasWorld() && WorldPhysicsSettings(GetWorld()).supportUvFromHitResults) {
             if (auto added = AppendCollisionUvs(*made.Value(), allocator); !added) {
                 return ShapeResult::Failure(added.Error());
             }

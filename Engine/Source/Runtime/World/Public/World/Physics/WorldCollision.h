@@ -52,8 +52,9 @@ ROCKS_WORLD_API Result<bool> LineTraceAll(const World& world, const Vec3d& start
 // UV를 가진다. shape trace는 닿은 점(impactPoint)의 UV다. 질의한 프레임에 부른다: body의 형상이
 // 바뀐 뒤에는 삼각형 번호가 맞지 않는다.
 //
-// 오류: 맞은 삼각형이 없는 hit(InvalidArgument — returnFaceIndex를 켜지 않았거나, 삼각형 메시가
-// 아니다), body가 없어짐(StaleHandle), 메시에 그 채널의 UV가 없음(NotFound).
+// 오류: 맞은 자리를 모르는 hit(InvalidArgument — returnFaceIndex를 켜지 않았거나, 삼각형 메시가
+// 아니거나, 넓이가 없는 삼각형이거나, 스크립트를 지나 온 hit다), body가 없어짐(StaleHandle), 메시에
+// 그 채널의 UV가 없음(NotFound).
 //
 // 사용 예:
 //   QueryParams params;
