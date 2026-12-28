@@ -177,6 +177,11 @@ TEST(ScriptDebugObjects_ShowsEveryKindOfField) {
     REQUIRE(fixture.Read(object, "Scores"));
     CHECK(fixture.fields.Size() == 1);
     CHECK(fixture.Is(R"(["left hand"])", "int32", "12"));
+    // ASCII 밖의 글자와 이스케이프가 섞인 key도 이름에 그대로 나온다.
+    REQUIRE(fixture.Set(object, "Scores[\"\uC67C\uC190 \\\"L\\\"\"]", "3"));
+    REQUIRE(fixture.Read(object, "Scores"));
+    CHECK(fixture.fields.Size() == 2);
+    CHECK(fixture.Is("[\"\uC67C\uC190 \\\"L\\\"\"]", "int32", "3"));
     // 이름의 앞부분만 같은 자리는 아니다.
     REQUIRE(fixture.Read(object, "Inn"));
     CHECK(fixture.fields.IsEmpty());

@@ -293,10 +293,7 @@ private:
         StringBuilder<TextCheckMessageBytes> escaped(tool_.TextMemory());
         for (const TextToolInvariant& invariant : tool_.Invariants()) {
             escaped.Clear();
-            for (const char c : invariant.source.View()) {
-                AppendEscaped(escaped, c);
-            }
-
+            AppendEscaped(escaped, invariant.source.View());
             if (auto built = escaped.Status(); !built) {
                 return built;
             }
@@ -312,23 +309,34 @@ private:
         return Result<void>::Success();
     }
 
-    // 실패는 out의 Status에 남는다.
-    static void AppendEscaped(StringBuilderBase& out, char c) noexcept {
-        const unsigned char code = static_cast<unsigned char>(c);
-        const StringView self(&c, 1);
-        if (c == '"' || c == '\\') {
-            out.Append("\\").Append(self);
-        } else if (c == '\n') {
-            out.Append("\\n");
-        } else if (c == '\t') {
-            out.Append("\\t");
-        } else if (c == '\r') {
-            out.Append("\\r");
-        } else if (code < TextCheckFirstPrintable || code == TextCheckDelete) {
-            out.AppendFormat("\\x{:02X}", uint32(code));
-        } else {
-            out.Append(self);
+    // 이스케이프할 글자 사이는 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로
+    // 거절된다). 실패는 out의 Status에 남는다.
+    static void AppendEscaped(StringBuilderBase& out, StringView source) noexcept {
+        usize start = 0;
+        for (usize index = 0; index < source.ByteCount(); ++index) {
+            const char c = source.Data()[index];
+            const unsigned char code = static_cast<unsigned char>(c);
+            const bool quoted = c == '"' || c == '\\';
+            if (!quoted && code >= TextCheckFirstPrintable && code != TextCheckDelete) {
+                continue;
+            }
+
+            out.Append(source.SliceBytes(start, index - start));
+            start = index + 1;
+            if (quoted) {
+                out.Append("\\").Append(source.SliceBytes(index, 1));
+            } else if (c == '\n') {
+                out.Append("\\n");
+            } else if (c == '\t') {
+                out.Append("\\t");
+            } else if (c == '\r') {
+                out.Append("\\r");
+            } else {
+                out.AppendFormat("\\x{:02X}", uint32(code));
+            }
         }
+
+        out.Append(source.SliceBytes(start, source.ByteCount() - start));
     }
 
     // 진단 한 줄을 내고 센다.

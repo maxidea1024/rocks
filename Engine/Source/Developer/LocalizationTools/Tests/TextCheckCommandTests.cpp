@@ -119,7 +119,7 @@ TEST(TextCheckCommand_ProjectRootRules) {
 // 코드 문구 검사와 언어 검사: 대소문자만 다른 키(루트 사이 — 자리마다), 엔진 플러그인 접두,
 // CommonText와 같은 원문(키마다 한 번), 문장 조각(끝 공백 — 인자가 있어도, 문장 부호만 — 인자가
 // 있거나 따옴표 인용 안에 숫자가 있으면 아님), 항목 검사 발견, 확정 전 낡은 항목과 개수 줄,
-// --invariants 목록(원문 이스케이프).
+// --invariants 목록(원문 이스케이프, 여러 byte 글자는 그대로).
 TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
     CommandScratch scratch;
     MakeCleanRepository(scratch);
@@ -133,7 +133,9 @@ TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
                   "auto i = Invariant(\"i\\\"d\\tz\");\n"
                   "auto h = Loc(\"Alpha.Okay\", \"OK\");\n"
                   "auto j = Loc(\"Alpha.Label\", \"{Count} items: \");\n"
-                  "auto k = Loc(\"Alpha.Brace\", \"'{'1'}'\");\n");
+                  "auto k = Loc(\"Alpha.Brace\", \"'{'1'}'\");\n"
+                  "auto l = Invariant(\"\u2022\");\n"
+                  "auto m = Invariant(\"a\u2026\\n\u00B7\");\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
@@ -190,7 +192,10 @@ TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
     CHECK(captured.out.View() ==
           "text-check ko: 11 texts, current 0, stale 1, new 8, unaccepted 1, rejected 1, "
           "waived 0\n"
-          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:7:10: invariant \"i\\\"d\\tz\"\n");
+          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:7:10: invariant \"i\\\"d\\tz\"\n"
+          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:11:10: invariant \"\u2022\"\n"
+          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:12:10: invariant "
+          "\"a\u2026\\n\u00B7\"\n");
     if (!err.EndsWith("text-check: 4 errors, 6 warnings\n", StringComparison::CaseSensitive)) {
         Show(captured);
     }

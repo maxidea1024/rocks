@@ -49,6 +49,24 @@ StringView MathTypeName(TypeId type) noexcept {
     return {};
 }
 
+// 경로 문법의 따옴표 key 안에서 이스케이프로 적는 글자의 표기다(그대로 적는 글자는 빈 글자).
+StringView KeyEscape(char character) noexcept {
+    switch (character) {
+    case '"':
+        return "\\\"";
+    case '\\':
+        return "\\\\";
+    case '\n':
+        return "\\n";
+    case '\r':
+        return "\\r";
+    case '\t':
+        return "\\t";
+    default:
+        return {};
+    }
+}
+
 } // namespace
 
 FieldCollector::FieldCollector(ScriptDebugObjects& objects, ScriptRuntime& runtime,
@@ -473,29 +491,21 @@ void FieldCollector::AppendKey(const ValueType& type, const FieldValue& key) noe
         }
 
         name_.Append("\"");
-        for (const char c : text.View()) {
-            switch (c) {
-            case '"':
-                name_.Append("\\\"");
-                break;
-            case '\\':
-                name_.Append("\\\\");
-                break;
-            case '\n':
-                name_.Append("\\n");
-                break;
-            case '\r':
-                name_.Append("\\r");
-                break;
-            case '\t':
-                name_.Append("\\t");
-                break;
-            default:
-                name_.Append(StringView(&c, 1));
-                break;
+        // 이스케이프할 글자 사이는 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로
+        // 거절된다).
+        const StringView raw = text.View();
+        usize start = 0;
+        for (usize index = 0; index < raw.ByteCount(); ++index) {
+            const StringView escape = KeyEscape(raw.Data()[index]);
+            if (escape.IsEmpty()) {
+                continue;
             }
+
+            name_.Append(raw.SliceBytes(start, index - start)).Append(escape);
+            start = index + 1;
         }
 
+        name_.Append(raw.SliceBytes(start, raw.ByteCount() - start));
         name_.Append("\"");
     } else {
         AppendScalar(type, key, name_);

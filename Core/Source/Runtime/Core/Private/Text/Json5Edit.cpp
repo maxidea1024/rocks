@@ -488,19 +488,21 @@ Result<void> BuildMember(Span<const StringView> keys, bool withKey, JsonValue va
     }
 
     if (withKey) {
-        static_cast<void>(out.TryAppendFormat("{}: ", keyText));
+        out.AppendFormat("{}: ", keyText);
     }
+
+    // 줄마다 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로 거절된다).
+    usize start = 0;
     for (usize index = 0; index < body.ByteCount(); ++index) {
-        const char c = body.Data()[index];
-        if (c == '\n') {
-            static_cast<void>(out.TryAppendFormat("{}{}", newline, indent));
+        if (body.Data()[index] != '\n') {
             continue;
         }
 
-        static_cast<void>(out.TryAppend(StringView(&c, 1)));
+        out.Append(body.SliceBytes(start, index - start)).Append(newline).Append(indent);
+        start = index + 1;
     }
 
-    return out.Status();
+    return out.Append(body.SliceBytes(start, body.ByteCount() - start)).Status();
 }
 
 } // namespace json5_edit
@@ -583,9 +585,13 @@ Result<bool> Json5SetMember(StringView text, Span<const StringView> path, String
             // 빈 객체: 안쪽이 공백뿐이면 여러 줄 모양으로 채운다.
             const StringView outer = scanner.LineIndent(open);
             StringBuilder<64> indent(allocator);
-            static_cast<void>(indent.TryAppend(outer));
+            indent.Append(outer);
             for (uint32 index = 0; index < options.indentWidth; ++index) {
-                static_cast<void>(indent.TryAppend(" "));
+                indent.Append(" ");
+            }
+
+            if (auto status = indent.Status(); !status) {
+                return Result<bool>::Failure(status.Error());
             }
 
             StringBuilder<256> body(allocator);
@@ -597,8 +603,7 @@ Result<bool> Json5SetMember(StringView text, Span<const StringView> path, String
 
             const bool blank = scanner.SkipTrivia(open + 1) == close &&
                                !source.SliceBytes(open + 1, close - open - 1).Contains("/");
-            static_cast<void>(member.TryAppendFormat("{}{}{}{}{}", newline, indent.View(),
-                                                     body.View(), newline, outer));
+            member.AppendFormat("{}{}{}{}{}", newline, indent.View(), body.View(), newline, outer);
             if (auto status = member.Status(); !status) {
                 return Result<bool>::Failure(status.Error());
             }
@@ -618,8 +623,7 @@ Result<bool> Json5SetMember(StringView text, Span<const StringView> path, String
             const bool trailingComma = last.comma != NoOffset;
             if (!multiline) {
                 // 한 줄 객체: `{a: 1}` → `{a: 1, "b": 2}`.
-                static_cast<void>(
-                    member.TryAppendFormat(trailingComma ? " {}," : ", {}", body.View()));
+                member.AppendFormat(trailingComma ? " {}," : ", {}", body.View());
                 const usize at = trailingComma ? last.comma + 1 : last.valueEnd;
                 edits[editCount++] = {at, at, member.View()};
             } else {
@@ -630,9 +634,8 @@ Result<bool> Json5SetMember(StringView text, Span<const StringView> path, String
                     edits[editCount++] = {last.valueEnd, last.valueEnd, ","};
                 }
 
-                static_cast<void>(member.TryAppendFormat(
-                    "{}{}{}{}{}", !trailingComma && at == last.valueEnd ? "," : "", newline, indent,
-                    body.View(), trailingComma ? "," : ""));
+                member.AppendFormat("{}{}{}{}{}", !trailingComma && at == last.valueEnd ? "," : "",
+                                    newline, indent, body.View(), trailingComma ? "," : "");
                 edits[editCount++] = {at, at, member.View()};
             }
 
