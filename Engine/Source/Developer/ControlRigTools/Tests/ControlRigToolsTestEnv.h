@@ -283,7 +283,11 @@ struct GraphScene {
     }
 
     nodegraph::GraphNode& Node(Guid id) noexcept {
-        for (nodegraph::GraphNode& node : Main().nodes) {
+        return NodeIn(Main(), id);
+    }
+
+    static nodegraph::GraphNode& NodeIn(nodegraph::Graph& graph, Guid id) noexcept {
+        for (nodegraph::GraphNode& node : graph.nodes) {
             if (node.id == id) {
                 return node;
             }
@@ -308,11 +312,16 @@ struct GraphScene {
 
     void SetPin(Guid node, StringView pin, Span<const double> numbers,
                 Span<const StringView> texts = {}) noexcept {
+        SetPinIn(Main(), node, pin, numbers, texts);
+    }
+
+    void SetPinIn(nodegraph::Graph& graph, Guid node, StringView pin, Span<const double> numbers,
+                  Span<const StringView> texts = {}) noexcept {
         auto record = WriteControlRigValueRecord(numbers, texts, env.allocator);
         nodegraph::PinValueEntry entry(env.allocator);
         entry.pin = env.N(pin);
         CHECK(record && entry.value.bytes.TryAppend(record.Value().View()));
-        CHECK(Node(node).inputDefaults.TryPushBack(Move(entry)));
+        CHECK(NodeIn(graph, node).inputDefaults.TryPushBack(Move(entry)));
     }
 
     void Canonicalize() noexcept {

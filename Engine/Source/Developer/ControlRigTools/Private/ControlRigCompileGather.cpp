@@ -317,20 +317,20 @@ Result<void> ControlRigCompilation::LinkInput(uint32 node,
 
     nodegraph::PinRef last;
     const Optional<nodegraph::PinRef> source =
-        links_->SourceOf(nodegraph::PinRef{edge.toNode, edge.toPin}, &last);
+        GraphOf(node).Links().SourceOf(nodegraph::PinRef{edge.toNode, edge.toPin}, &last);
     if (!path.Value().HasValue()) {
         return Result<void>::Success();
     }
 
     if (!source.HasValue()) {
         // 재경유에서 끊긴 연결은 없는 것과 같다. 접은 노드의 값이 재경유로 온 것은 빼고다.
-        const nodegraph::GraphNode* const reroute = view_->FindNode(*graph_, last.node);
-        return reroute != nullptr && !reroute->inputDefaults.IsEmpty()
+        const uint32 reroute = IndexOf(node, last.node);
+        return reroute != None && !nodes_[reroute].graph->inputDefaults.IsEmpty()
                    ? ReportLostValue(node, edge.toPin)
                    : Result<void>::Success();
     }
 
-    const uint32 from = IndexOf(source->node);
+    const uint32 from = IndexOf(node, source->node);
     if (auto opened = Open(from); !opened) {
         return opened;
     }
@@ -374,7 +374,8 @@ Result<void> ControlRigCompilation::LinkInput(uint32 node,
 Result<void> ControlRigCompilation::ReportLostValue(uint32 node, Name pin) noexcept {
     return Report(Code::CollapsedInvalid, node, pin,
                   "A value written on a collapsed node cannot reach a component of a pin or pass "
-                  "through a reroute. Connect a node to the pin of the collapsed node");
+                  "through a reroute when the pin has no type. Connect a node to the pin of the "
+                  "collapsed node");
 }
 
 Result<void> ControlRigCompilation::CheckComponentValues(uint32 node) noexcept {
@@ -399,8 +400,10 @@ Result<void> ControlRigCompilation::CheckComponentValues(uint32 node) noexcept {
 }
 
 Result<void> ControlRigCompilation::LinkInputs(uint32 node) noexcept {
+    const ControlRigCompileGraph& graph = GraphOf(node);
     const uint32 first = static_cast<uint32>(connections_.Size());
-    for (const nodegraph::GraphEdge& edge : view_->EdgesInto(*graph_, nodes_[node].graph->id)) {
+    for (const nodegraph::GraphEdge& edge :
+         graph.View().EdgesInto(graph.Source(), nodes_[node].graph->id)) {
         if (auto linked = LinkInput(node, edge); !linked) {
             return linked;
         }
@@ -431,8 +434,8 @@ Result<void> ControlRigCompilation::LinkOutputs(uint32 node) noexcept {
 
         ends_.Clear();
         bool forked = false;
-        if (auto found = links_->TargetsOf(nodegraph::PinRef{nodes_[node].graph->id, name.Value()},
-                                           ends_, forked);
+        if (auto found = GraphOf(node).Links().TargetsOf(
+                nodegraph::PinRef{nodes_[node].graph->id, name.Value()}, ends_, forked);
             !found) {
             return found;
         }
@@ -453,7 +456,7 @@ Result<void> ControlRigCompilation::LinkOutputs(uint32 node) noexcept {
         }
 
         // 잇지 못하는 핀이면 그 노드의 LinkInput이 알린다.
-        const uint32 target = IndexOf(ends_[0].node);
+        const uint32 target = IndexOf(node, ends_[0].node);
         uses_[nodes_[node].firstUse + pin].target = target;
         if (auto reached = Reach(target); !reached) {
             return reached;

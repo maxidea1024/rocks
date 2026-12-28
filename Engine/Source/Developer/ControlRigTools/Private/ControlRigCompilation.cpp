@@ -20,17 +20,17 @@ ControlRigCompilation::ControlRigCompilation(const ControlRigCompileInput& input
                                              Allocator& allocator,
                                              nodegraph::GraphDiagnosticList& diagnostics) noexcept
     : input_(input), allocator_(allocator), diagnostics_(diagnostics),
-      names_(input.registry.Names()), flat_(allocator), owners_(allocator), nodes_(allocator),
-      reached_(allocator), connections_(allocator), uses_(allocator), ends_(allocator),
-      events_(allocator), calls_(allocator), namedEvents_(allocator), variableIndices_(allocator),
-      variableTypes_(allocator), reported_(allocator), instructions_(allocator),
-      instructionNodes_(allocator), operands_(allocator), constants_(allocator),
-      constantIndices_(allocator), nextConstants_(allocator), pendingNumbers_(allocator),
-      numbers_(allocator), constantNames_(allocator), nameIndices_(allocator), works_(allocator),
-      variables_(allocator), programNodes_(allocator), programNodeSources_(allocator),
-      copies_(allocator), jumps_(allocator), loops_(allocator), programEvents_(allocator),
-      code_(allocator), codeNodes_(allocator), insertions_(allocator), insertionKeys_(allocator),
-      blocks_(allocator), places_(allocator), pending_(allocator) {
+      names_(input.registry.Names()), document_(allocator), graphs_(allocator), scopes_(allocator),
+      nodes_(allocator), reached_(allocator), connections_(allocator), uses_(allocator),
+      ends_(allocator), events_(allocator), calls_(allocator), namedEvents_(allocator),
+      variableIndices_(allocator), storages_(allocator), reported_(allocator),
+      instructions_(allocator), instructionNodes_(allocator), operands_(allocator),
+      constants_(allocator), constantIndices_(allocator), nextConstants_(allocator),
+      pendingNumbers_(allocator), numbers_(allocator), constantNames_(allocator),
+      nameIndices_(allocator), works_(allocator), variables_(allocator), programNodes_(allocator),
+      programNodeSources_(allocator), copies_(allocator), jumps_(allocator), loops_(allocator),
+      programEvents_(allocator), code_(allocator), codeNodes_(allocator), insertions_(allocator),
+      insertionKeys_(allocator), blocks_(allocator), places_(allocator), pending_(allocator) {
 }
 
 Result<void> ControlRigCompilation::Run(Array<uint8>& out) noexcept {
@@ -40,21 +40,13 @@ Result<void> ControlRigCompilation::Run(Array<uint8>& out) noexcept {
 
     using Step = Result<void> (ControlRigCompilation::*)() noexcept;
     constexpr Step Steps[] = {
-        &ControlRigCompilation::CheckDocument,
-        &ControlRigCompilation::CheckVariables,
-        &ControlRigCompilation::Flatten,
-        &ControlRigCompilation::IndexGraph,
-        &ControlRigCompilation::FindEvents,
-        &ControlRigCompilation::Gather,
-        &ControlRigCompilation::SettleAnyTypes,
-        &ControlRigCompilation::CheckConnections,
-        &ControlRigCompilation::CheckVariableNodes,
-        &ControlRigCompilation::CheckCycles,
-        &ControlRigCompilation::WalkEvents,
-        &ControlRigCompilation::CheckEventCalls,
-        &ControlRigCompilation::WarnUnexecuted,
-        &ControlRigCompilation::MarkLive,
-        &ControlRigCompilation::EmitEvents,
+        &ControlRigCompilation::CheckDocument,    &ControlRigCompilation::CheckVariables,
+        &ControlRigCompilation::OpenDocument,     &ControlRigCompilation::FindEvents,
+        &ControlRigCompilation::Gather,           &ControlRigCompilation::SettleAnyTypes,
+        &ControlRigCompilation::CheckConnections, &ControlRigCompilation::CheckVariableNodes,
+        &ControlRigCompilation::CheckCycles,      &ControlRigCompilation::WalkEvents,
+        &ControlRigCompilation::CheckEventCalls,  &ControlRigCompilation::WarnUnexecuted,
+        &ControlRigCompilation::MarkLive,         &ControlRigCompilation::EmitEvents,
     };
     for (const Step step : Steps) {
         if (auto done = (this->*step)(); !done) {
@@ -93,64 +85,64 @@ Result<void> ControlRigCompilation::CheckDocument() noexcept {
     return nodegraph::AppendViolationDiagnostics(violations, input_.asset, diagnostics_);
 }
 
-Result<void> ControlRigCompilation::Flatten() noexcept {
-    view_.Emplace(input_.document, input_.registry);
-    graph_ = view_->FindGraph(input_.document.mainGraph);
-    if (graph_ == nullptr) {
-        // 불변식(GI12)이 막는다.
-        return Result<void>::Failure(ErrorCode::CorruptData);
+Result<void> ControlRigCompilation::OpenDocument() noexcept {
+    if (auto prepared = document_.Prepare(input_.document, input_.catalog, input_.registry);
+        !prepared) {
+        return prepared;
     }
 
-    nodegraph::Graph flat(allocator_);
+    auto main = OpenGraph(input_.document.mainGraph);
+    if (!main) {
+        // 주 그래프가 있는지는 불변식(GI12)이 본다.
+        return Result<void>::Failure(main.Error() == ErrorCode::NotFound ? ErrorCode::CorruptData
+                                                                         : main.Error());
+    }
+
+    return main.Value() != nullptr ? AddScope(*main.Value()) : Result<void>::Success();
+}
+
+Result<ControlRigCompileGraph*> ControlRigCompilation::OpenGraph(Guid id) noexcept {
+    using Opened = Result<ControlRigCompileGraph*>;
+    auto made = UniquePtr<ControlRigCompileGraph>::TryMake(allocator_, document_, id, allocator_);
+    if (!made) {
+        return Opened::Failure(made.Error());
+    }
+
     nodegraph::FlattenProblem problem;
-    auto flattened =
-        nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, names_, flat, owners_, problem);
-    if (!flattened) {
-        return Result<void>::Failure(flattened.Error());
+    if (auto prepared = made.Value()->Prepare(input_.registry, problem); !prepared) {
+        return Opened::Failure(prepared.Error());
     }
 
     if (problem.kind != nodegraph::FlattenProblemKind::None) {
         hasErrors_ = true;
-        return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                                static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
-                                graph_->id, problem.node, Name(),
-                                "The collapsed graph cannot be expanded");
+        auto reported = diagnostics_.Add(
+            nodegraph::GraphDiagnosticSeverity::Error, static_cast<uint32>(Code::CollapsedInvalid),
+            input_.asset, id, problem.node, Name(), "The collapsed graph cannot be expanded");
+        return reported ? Opened::Success(nullptr) : Opened::Failure(reported.Error());
     }
 
-    if (flattened.Value()) {
-        flat_.domain = input_.document.domain;
-        flat_.mainGraph = flat.id;
-        if (auto pushed = flat_.graphs.TryPushBack(Move(flat)); !pushed) {
-            return pushed;
-        }
-
-        // 찾기는 정규 순서를 쓴다.
-        if (auto sorted = nodegraph::CanonicalizeGraphDocument(flat_, nullptr, names_, allocator_);
-            !sorted) {
-            return sorted;
-        }
-
-        view_.Emplace(flat_, input_.registry);
-        graph_ = &flat_.graphs[0];
-        algo::Sort(owners_.View(), [](const nodegraph::FlattenedNodeOwner& left,
-                                      const nodegraph::FlattenedNodeOwner& right) noexcept {
-            return GuidLess(left.node, right.node);
-        });
-    }
-
-    links_.Emplace(*view_, *graph_, nothingPending_, allocator_);
-    return Result<void>::Success();
+    ControlRigCompileGraph* const graph = made.Value().Get();
+    auto added = graphs_.TryPushBack(Move(made.Value()));
+    return added ? Opened::Success(graph) : Opened::Failure(added.Error());
 }
 
-Result<void> ControlRigCompilation::IndexGraph() noexcept {
-    if (auto reserved = nodes_.TryReserve(graph_->nodes.Size()); !reserved) {
+Result<void> ControlRigCompilation::AddScope(ControlRigCompileGraph& graph) noexcept {
+    const auto scope = static_cast<uint32>(scopes_.Size());
+    if (auto added = scopes_.TryPushBack(Scope{&graph, static_cast<uint32>(nodes_.Size())});
+        !added) {
+        return added;
+    }
+
+    const Array<nodegraph::GraphNode>& sources = graph.Source().nodes;
+    if (auto reserved = nodes_.TryReserve(nodes_.Size() + sources.Size()); !reserved) {
         return reserved;
     }
 
-    for (const nodegraph::GraphNode& source : graph_->nodes) {
+    for (const nodegraph::GraphNode& source : sources) {
         Node node;
         node.graph = &source;
         node.type = input_.catalog.Find(source.type);
+        node.scope = scope;
         (void)nodes_.TryPushBack(Move(node));
     }
 
@@ -216,9 +208,10 @@ Result<void> ControlRigCompilation::FillSourceMap(Span<const uint8> program,
     return Result<void>::Success();
 }
 
-uint32 ControlRigCompilation::IndexOf(Guid id) const noexcept {
-    const nodegraph::GraphNode* const found = view_->FindNode(*graph_, id);
-    return found != nullptr ? static_cast<uint32>(found - graph_->nodes.Data()) : None;
+uint32 ControlRigCompilation::IndexOf(uint32 node, Guid id) const noexcept {
+    const Scope& scope = scopes_[nodes_[node].scope];
+    const uint32 found = scope.graph->IndexOf(id);
+    return found != ControlRigCompileGraph::NoNode ? scope.firstNode + found : None;
 }
 
 bool ControlRigCompilation::IsFlow(uint32 node, Kind kind) const noexcept {
@@ -315,15 +308,8 @@ StringView ControlRigCompilation::TypeName(nodegraph::PinTypeId type) const noex
     return type < types.Size() ? types[type].name : StringView("None");
 }
 
-ControlRigSourceNode ControlRigCompilation::SourceOf(uint32 node) const noexcept {
-    const Guid id = nodes_[node].graph->id;
-    const usize at =
-        algo::LowerBound(owners_.View(), id,
-                         [](const nodegraph::FlattenedNodeOwner& owner, const Guid& key) noexcept {
-                             return GuidLess(owner.node, key);
-                         });
-    const bool isFlattened = at < owners_.Size() && owners_[at].node == id;
-    return {isFlattened ? owners_[at].graph : input_.document.mainGraph, id};
+ControlRigSourceNode ControlRigCompilation::SourceOf(uint32 node, Name* pin) const noexcept {
+    return GraphOf(node).SourceOf(nodes_[node].graph->id, pin);
 }
 
 Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, StringView message,
@@ -346,7 +332,7 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
         return Result<void>::Success();
     }
 
-    const ControlRigSourceNode source = SourceOf(node);
+    const ControlRigSourceNode source = SourceOf(node, &pin);
     return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
                             source.node, pin, message);
 }

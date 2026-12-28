@@ -213,11 +213,11 @@ Result<void> ControlRigCompilation::PlaceCallInputs(uint32 node) noexcept {
 
         return false;
     };
-    // 제자리에서 고칠 변수를 먼저 정한다. 한 변수를 두 핀이 고칠 수는 없으므로 뒤의 핀은 복사한다.
+    // 제자리에서 고칠 자리를 먼저 정한다. 한 자리를 두 핀이 고칠 수는 없으므로 뒤의 핀은 복사한다.
     for (uint32 pin = 0; pin < pinCount; ++pin) {
-        const RigOperand variable = InPlaceVariable(node, pin);
-        if (!variable.IsNone() && !isWritten(variable, pin)) {
-            PlaceOf(node, pin) = variable;
+        const RigOperand storage = InPlaceStorage(node, pin);
+        if (!storage.IsNone() && !isWritten(storage, pin)) {
+            PlaceOf(node, pin) = storage;
         }
     }
 
@@ -257,8 +257,7 @@ Result<void> ControlRigCompilation::PlaceCallInputs(uint32 node) noexcept {
     // 모두 만든 뒤에 옮긴다.
     const auto isPatched = [&](uint32 pin) noexcept {
         return PinsOf(node)[pin].pin.direction == RigPinDirection::InOut &&
-               PlaceOf(node, pin).Table() == RigOperandTable::Variable &&
-               InputsOf(node, pin).Size() > 1;
+               IsStorage(PlaceOf(node, pin)) && InputsOf(node, pin).Size() > 1;
     };
     const auto firstWork = static_cast<uint32>(works_.Size());
     for (uint32 pin = 0; pin < pinCount; ++pin) {
@@ -293,7 +292,7 @@ Result<void> ControlRigCompilation::PlaceCallInputs(uint32 node) noexcept {
     return Result<void>::Success();
 }
 
-RigOperand ControlRigCompilation::InPlaceVariable(uint32 node, uint32 pin) const noexcept {
+RigOperand ControlRigCompilation::InPlaceStorage(uint32 node, uint32 pin) const noexcept {
     if (PinsOf(node)[pin].pin.direction != RigPinDirection::InOut) {
         return RigOperand();
     }
@@ -306,7 +305,7 @@ RigOperand ControlRigCompilation::InPlaceVariable(uint32 node, uint32 pin) const
         return RigOperand();
     }
 
-    return RigOperand::Make(RigOperandTable::Variable, nodes_[inputs[0].source].reference);
+    return StorageOf(inputs[0].source);
 }
 
 Result<void> ControlRigCompilation::EmitChoice(uint32 node, uint32 pin, uint32 start,
@@ -483,14 +482,14 @@ Result<void> ControlRigCompilation::AssignInput(uint32 node, uint32 pin,
     return Result<void>::Success();
 }
 
-Result<void> ControlRigCompilation::AssignVariable(uint32 node, uint32 pin,
-                                                   RigOperand variable) noexcept {
+Result<void> ControlRigCompilation::AssignStorage(uint32 node, uint32 pin,
+                                                  RigOperand storage) noexcept {
     // 변수의 성분을 읽어 같은 변수의 다른 성분에 넣으면 앞의 복사가 뒤의 것이 읽을 값을 바꾼다.
     bool readsItself = false;
     for (const Connection& connection : InputsOf(node, pin)) {
         const bool isWhole = connection.component == RigValueComponent::Whole;
         readsItself = readsItself || (!isWhole && IsFlow(connection.source, Kind::GetVariable) &&
-                                      nodes_[connection.source].reference == variable.Index());
+                                      StorageOf(connection.source) == storage);
     }
 
     // 다른 노드가 제자리에서 고친 변수를 그 노드의 출력으로 읽을 수도 있다.
@@ -498,11 +497,11 @@ Result<void> ControlRigCompilation::AssignVariable(uint32 node, uint32 pin,
         readsItself = readsItself || (connection.component != RigValueComponent::Whole &&
                                       IsExecuted(*nodes_[connection.source].type) &&
                                       nodes_[connection.source].firstPlace != None &&
-                                      PlaceOf(connection.source, connection.sourcePin) == variable);
+                                      PlaceOf(connection.source, connection.sourcePin) == storage);
     }
 
     if (!readsItself) {
-        return AssignInput(node, pin, variable);
+        return AssignInput(node, pin, storage);
     }
 
     auto work = NewWork(TypeOf(node, pin));
@@ -516,7 +515,7 @@ Result<void> ControlRigCompilation::AssignVariable(uint32 node, uint32 pin,
 
     RigProgramCopy copy;
     copy.source = work.Value();
-    copy.target = variable;
+    copy.target = storage;
     return EmitCopy(copy);
 }
 
@@ -545,8 +544,7 @@ Result<RigOperand> ControlRigCompilation::ReadInput(uint32 node, uint32 pin) noe
 Result<RigOperand> ControlRigCompilation::ReadSource(uint32 node,
                                                      const Connection& connection) noexcept {
     if (IsFlow(connection.source, Kind::GetVariable)) {
-        return Result<RigOperand>::Success(
-            RigOperand::Make(RigOperandTable::Variable, nodes_[connection.source].reference));
+        return Result<RigOperand>::Success(StorageOf(connection.source));
     }
 
     if (IsValueNode(connection.source)) {
@@ -574,7 +572,7 @@ Result<RigOperand> ControlRigCompilation::ReadExecuted(uint32 node,
 
     const RigOperand place = PlaceOf(connection.source, connection.sourcePin);
     // 변수를 제자리에서 고친 출력은 언제나 그 변수의 값이다.
-    if (IsVisible(connection.source) || place.Table() == RigOperandTable::Variable) {
+    if (IsVisible(connection.source) || IsStorage(place)) {
         return Result<RigOperand>::Success(RigOperand(place));
     }
 

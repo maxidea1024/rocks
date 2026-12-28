@@ -28,16 +28,17 @@ Result<void> ControlRigCompilation::SettleAnyTypes() noexcept {
 }
 
 Result<void> ControlRigCompilation::SettleAnyType(uint32 node) noexcept {
+    const ControlRigCompileGraph& graph = GraphOf(node);
     ControlRigAnyType type(allocator_);
     if (auto resolved =
-            ResolveControlRigAnyType(*view_, *graph_, input_.catalog, nodes_[node].graph->id,
-                                     nothingPending_, allocator_, type);
+            ResolveControlRigAnyType(graph.View(), graph.Source(), input_.catalog,
+                                     nodes_[node].graph->id, nothingPending_, allocator_, type);
         !resolved) {
         return resolved;
     }
 
     for (const ControlRigAnyType::Member& member : type.members) {
-        Node& target = nodes_[IndexOf(member.node)];
+        Node& target = nodes_[IndexOf(node, member.node)];
         target.isAnySettled = true;
         target.element = type.element;
         target.isAnyArray = member.isArray;
@@ -53,12 +54,14 @@ Result<void> ControlRigCompilation::SettleAnyType(uint32 node) noexcept {
         break;
     }
 
-    return ReportConflict(type);
+    return ReportConflict(node, type);
 }
 
-Result<void> ControlRigCompilation::ReportConflict(const ControlRigAnyType& type) noexcept {
+Result<void> ControlRigCompilation::ReportConflict(uint32 first,
+                                                   const ControlRigAnyType& type) noexcept {
+    const uint32 scope = nodes_[first].scope;
     const auto isAny = [&](uint32 node, uint32 pin) noexcept {
-        if (!IsRigAnyPinType(PinsOf(node)[pin].type)) {
+        if (nodes_[node].scope != scope || !IsRigAnyPinType(PinsOf(node)[pin].type)) {
             return false;
         }
 
@@ -95,7 +98,7 @@ Result<void> ControlRigCompilation::ReportConflict(const ControlRigAnyType& type
     }
 
     return isReported ? Result<void>::Success()
-                      : Report(Code::AnyTypeConflict, IndexOf(type.members[0].node), Name(),
+                      : Report(Code::AnyTypeConflict, IndexOf(first, type.members[0].node), Name(),
                                "The connections of the node have types that do not fit together");
 }
 
@@ -238,7 +241,9 @@ Result<void> ControlRigCompilation::AddVariable(const ControlRigVariable& source
                             RigValueLayoutOf(variable.type).numberCount;
     }
 
-    if (auto pushed = variableTypes_.TryPushBack(nodegraph::PinTypeId(type.Value())); !pushed) {
+    const RigOperand place =
+        RigOperand::Make(RigOperandTable::Variable, static_cast<uint32>(variables_.Size()));
+    if (auto pushed = storages_.TryPushBack(Storage{place, type.Value()}); !pushed) {
         return pushed;
     }
 
@@ -281,7 +286,7 @@ Result<void> ControlRigCompilation::CheckVariableNodes() noexcept {
 
         nodes_[node].reference = *variable;
         const nodegraph::PinTypeId written = TypeOf(node, FindPinIndex(node, "Value"));
-        const nodegraph::PinTypeId actual = variableTypes_[*variable];
+        const nodegraph::PinTypeId actual = storages_[*variable].type;
         if (written == actual) {
             continue;
         }

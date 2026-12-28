@@ -250,9 +250,7 @@ Result<void> ControlRigCompilation::EmitStep(uint32& node) noexcept {
         return emitted;
     }
     case Kind::SetVariable: {
-        auto assigned =
-            AssignVariable(node, FindPinIndex(node, "Value"),
-                           RigOperand::Make(RigOperandTable::Variable, nodes_[node].reference));
+        auto assigned = AssignStorage(node, FindPinIndex(node, "Value"), StorageOf(node));
         node = NextOf(node);
         return assigned;
     }
