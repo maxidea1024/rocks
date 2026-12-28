@@ -18,16 +18,16 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 
 `TerrainProxy`의 공유 속성(2장의 상속 규칙을 따른다):
 
-| 필드 | 기본 |
-| --- | --- |
-| `virtualTextures` | 빈 목록 |
-| `virtualTextureRenderWithQuad` | false |
-| `virtualTextureQuadHighQuality` | true |
-| `virtualTextureNumLods` | 6 |
-| `virtualTextureLodBias` | 0 |
-| `virtualTextureMainPass` | `Always` |
+| 필드 | 기본 | 범위 |
+| --- | --- | --- |
+| `virtualTextures` | 빈 목록 | 8개까지 |
+| `virtualTextureRenderWithQuad` | false | |
+| `virtualTextureQuadHighQuality` | true | `virtualTextureRenderWithQuad`일 때만 뜻이 있다 |
+| `virtualTextureNumLods` | 6 | 0–7. 사각형으로 그리면 뜻이 없다 |
+| `virtualTextureLodBias` | 0 | 0–7. 사각형으로 그리면 뜻이 없다 |
+| `virtualTextureMainPass` | `Always` | |
 
-지형 component는 자기 필드 대신 proxy의 값을 쓴다. 스플라인 메시에는 `virtualTextureMainPassMaxDrawDistance`(기본 0, 0 이상, cm)를 더한다(EngineRuntime 46장). 그 거리 밖에서는 메시를 주 pass에 그리지 않고 가상 텍스처의 그림만 남긴다. 값이 0보다 크고, 가상 텍스처가 켜졌고, 목록의 가상 텍스처 가운데 하나라도 이 장면에 있으면 최대 그리기 거리는 이 값과 원래 값 가운데 작은 쪽이다(원래 값의 0은 무한이다). 이 조건은 렌더러가 본다. UE는 장치가 가상 텍스처를 쓰고 목록이 비지 않았으면 늘 줄인다. 그러면 볼륨이 없는 장면에서 물체가 아무 그림도 남기지 않고 사라진다. 가상 텍스처에 그릴 때는 그리기 거리를 보지 않는다.
+지형 component는 자기 필드 대신 proxy의 값을 쓴다. component의 "Virtual Texture" 분류는 Inspector에서 숨긴다. 값의 검사와 자르기는 `PrimitiveComponent`의 것과 같다. `TerrainRenderDesc::virtualTexture`는 물체와 같은 `RenderPrimitiveVirtualTextureDesc`이고, 지형만의 값은 `virtualTextureNumLods`와 `virtualTextureHeight`(메시, 픽셀 bilinear, 픽셀 삼각형)다. 스플라인 메시에는 `virtualTextureMainPassMaxDrawDistance`(기본 0, 0 이상, cm)를 더한다(EngineRuntime 46장). 그 거리 밖에서는 메시를 주 pass에 그리지 않고 가상 텍스처의 그림만 남긴다. 값이 0보다 크고, 가상 텍스처가 켜졌고, 목록의 가상 텍스처 가운데 하나라도 이 장면에 있으면 최대 그리기 거리는 이 값과 원래 값 가운데 작은 쪽이다(원래 값의 0은 무한이다). 이 조건은 렌더러가 본다. UE는 장치가 가상 텍스처를 쓰고 목록이 비지 않았으면 늘 줄인다. 그러면 볼륨이 없는 장면에서 물체가 아무 그림도 남기지 않고 사라진다. 가상 텍스처에 그릴 때는 그리기 거리를 보지 않는다.
 
 모든 필드는 실행 중에 고칠 수 있다. 고치면 그 물체의 렌더 상태를 다시 만든다.
 
@@ -51,6 +51,7 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 4. 판정은 볼륨을 고른 뒤, Polyte 섹션과 GPU Scene을 갱신하기 전에 한다. 볼륨의 선택, 기능의 켜짐, show flag가 그대로고 목록이 있는 행이 더해지지 않았으면 바로 돌아온다. 판정이 바뀐 행은 모양이 바뀐 행이 된다.
 5. 편집 선택 bit가 켜진 행은 빼지 않는다. 선택은 에디터의 장면에만 있다. UE는 다르다. 고른 물체를 투명한 머티리얼로 바꾸어 윤곽선만 보이고(`E/Private/StaticMeshSceneProxy.cpp:1851`), 그림자는 선택을 보지 않는다. Rocks는 고른 물체를 머티리얼과 그림자까지 그대로 보인다. 가상 텍스처에 그려지기 전의 모양을 확인하면서 옮길 수 있어야 하기 때문이다.
 6. show flag는 `ViewDesc::showVirtualTexturePrimitives`이고 에디터 view에서만 뜻이 있다. 한 packet의 view 가운데 하나라도 켜면 3의 플래그를 지우지 않고, 켜지 않은 view는 자기 보이는 행에서 그 물체를 뺀다. 경로 추적 view는 화면에서 나간 광선에만 보이지 않게 한다. 이때 그림자와 간접 조명은 두 view에 모두 남는다. 켜는 쪽이 진단용이라 장면을 둘로 나누지 않는다.
+7. 지형도 같은 판정(`VirtualTexturePrimitives`)을 쓴다. `RenderTerrainTable`은 게임이 보낸 `visibleInMainPass`와 `castShadow`를 따로 갖고, `Desc(row)`에는 판정을 거친 값을 둔다. 그림자, voxel, 광선 추적, Polyte의 선택이 모두 이 값을 읽으므로 자리마다 분기를 두지 않는다. Polyte 지형은 묶음의 component 하나라도 주 pass에서 빠지면 묶음 전체를 heightmap으로 그리는 기존 규칙(지형 16.6절)을 따른다.
 
 ## 8.3 다시 그리기
 
@@ -81,7 +82,18 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 - 각 level에서 겹치는 이은 타일을 다시 그리기에 넣는다(3.4절).
 - 우선순위: 에디터에서 고른 물체와 `Invalidate(High)`가 먼저다. UE는 물체의 변경이 늘 보통이다.
 
-지형은 이미 heightmap과 weightmap의 고친 사각형을 렌더러에 보낸다(Renderer 45장). 그 자리에서 bounds로 바꾼다. Terrain 모듈이 따로 알릴 것은 없다.
+**지형.** 렌더 장면(`RenderSceneSubsystem`)은 지형의 heightmap과 weightmap에서 고친 사각형을 이미 받는다(`UpdateTextureRegion`, Renderer 45장). 그 사각형을 component의 칸으로 바꿔 packet의 `terrainTextureEdits`에 싣는다. Terrain 모듈이 따로 알릴 것은 없다.
+
+1. heightmap은 그 texel을 읽는 component의 것이고, weightmap은 그 텍스처를 읽는 머티리얼을 쓰는 component의 것이다. `virtualTextures`가 빈 component에는 만들지 않는다.
+2. **mip 0의 사각형만 본다.** 낮은 mip은 mip 0에서 만들므로 mip 0이 그대로면 바뀌지 않는다. 낮은 mip의 texel은 넓어서, 그것까지 칸으로 바꾸면 붓을 댈 때마다 component 전체가 된다.
+3. subsection의 경계에서는 texel이 겹치므로 texel마다 자기 subsection의 칸으로 바꾼다. bilinear 필터가 옆 칸까지 닿으므로 사방으로 한 칸 넓힌다.
+4. component마다 사각형 하나로 합쳐 다음 packet에 싣는다. packet이 거부되면 다음에 싣는다. 아직 보내지 않은 component의 것은 버린다. 추가가 전체를 다시 그린다.
+5. 렌더러는 사각형에 component의 높이 범위를 더해 세계 상자로 바꾼다. 높이 범위는 값 교체의 앞과 뒤를 합친 것이다.
+6. component의 해시에는 변환, Actor의 위치, 칸 수와 시작 칸, heightmap의 id와 배치, weightmap의 배치, 고른 머티리얼과 그 구조 번호와 텍스처 목록, LOD 범위와 높이 방식과 `lodBias`, 정렬 우선순위가 들어간다. **bounds와 heightmap의 내용 번호는 넣지 않는다.** 높이를 고치면 둘 다 바뀌는데, 넣으면 붓이 닿은 자리만 다시 그리는 뜻이 없어진다.
+7. 붓이 새 텍스처를 만드는 때(layer의 첫 칠, heightmap 교체)에는 해시가 달라져 component 전체를 다시 그린다.
+8. 지형을 고르고 편집하면 우선순위가 `High`다. 고른 물체의 규칙 그대로다.
+
+머티리얼의 파라미터만 바꾼 것(`SetMaterialParameter…`)은 물체와 같이 다시 그리지 않는다.
 
 ## 8.4 미리 부르기
 

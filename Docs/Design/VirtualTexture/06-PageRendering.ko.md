@@ -20,7 +20,7 @@
 1. 물체의 세계 bounds를 볼륨 공간으로 옮겨 페이지의 사각형(테두리 포함)과 겹치는지 본다. Z 범위 밖도 뺀다. 가장자리 페이지의 테두리에는 볼륨 바로 밖의 물체도 그린다. 그런 물체가 바뀌면 그 페이지를 다시 그려야 하므로, 다시 그릴 범위는 UV를 0과 1로 자르지 않는다(`RuntimeVirtualTextureDamageRegion`).
 2. d = 물체 bounding sphere의 지름 ÷ 페이지 세계 폭의 **절반**이다(UE의 식). 폭은 테두리를 포함한 투영의 가로다. `minCoverage`가 0이 아니면 `floor(d × 타일의 픽셀 폭) < 1 << minCoverage`인 페이지에서 그리지 않는다. 0이면 `maxLevel − level < cullMips`인 페이지에서 그리지 않는다.
 3. LOD는 `clamp(lodBias − floor(log2(d)), 물체의 LOD 범위)`다. 범위는 6.2.1절의 목록 가운데 올라온 것이다.
-4. 순서는 translucency 정렬 우선순위, 그다음은 볼륨 축으로 잰 bounds 중심의 높이(낮은 것 먼저), 그다음은 중심의 X와 Y, 그다음은 그림의 해시(6.2.1절), 마지막이 행 번호다. 순서가 곧 덮는 순서다. 위에서 내려다보는 그림이라 우선순위가 같으면 높은 것이 덮는 편이 맞다. 행 번호는 LOD가 바뀌면 달라지므로 그림이 같아 순서가 보이지 않을 때만 쓴다. UE는 우선순위가 같은 것의 순서를 정하지 않는다. 지형은 같은 우선순위에서 늘 먼저다(VT6).
+4. 순서는 translucency 정렬 우선순위, 그다음은 볼륨 축으로 잰 bounds 중심의 높이(낮은 것 먼저), 그다음은 중심의 X와 Y, 그다음은 그림의 해시(6.2.1절), 마지막이 행 번호다. 순서가 곧 덮는 순서다. 위에서 내려다보는 그림이라 우선순위가 같으면 높은 것이 덮는 편이 맞다. 행 번호는 LOD가 바뀌면 달라지므로 그림이 같아 순서가 보이지 않을 때만 쓴다. UE는 우선순위가 같은 것의 순서를 정하지 않는다. 지형은 같은 우선순위에서 늘 먼저다(6.4절).
 
 그리는 종류는 렌더 메시를 가진 물체(정적 메시, 인스턴스 메시, 스플라인 메시, 절차 메시)와 지형이다. Polyte 메시는 대체 메시로 그린다. 스킨드 메시와 입자는 그리지 않는다. 내용이 프레임마다 바뀌어 캐시와 맞지 않는다. 목록에 넣은 component는 에디터의 지도 검사가 알린다.
 
@@ -90,10 +90,30 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 
 ## 6.4 지형
 
-- 지형 component는 LOD 하나의 고정 격자로 그린다. morph와 이웃 LOD 맞추기가 없다. LOD는 `maxLod − virtualTextureNumLods … maxLod`에서 페이지의 texel 크기로 고른다.
-- `virtualTextureRenderWithQuad`를 켜면 가장 거친 격자(component마다 사각형)로 그리고, 픽셀 셰이더가 높이와 법선을 heightmap에서 읽는다. `virtualTextureQuadHighQuality`는 높이를 네 점으로 보간한다. 높이가 필요 없는 종류에는 아무 차이가 없다.
-- 구멍은 heightmap 경로와 같은 mask로 자른다.
-- grass map pass의 `BindTerrainHeightmap`과 정점 격자를 함께 쓴다.
+지형 component는 LOD 하나의 고정 격자로 그린다. 이웃 LOD에 맞춰 정점을 옮기는 일(morph)이 없다. 카메라가 움직여도 타일의 모양이 같아야 하기 때문이다. 메인 화면의 지형 셰이더를 그대로 쓰고, LOD를 읽는 자리만 상수로 바꾼다(`TERRAIN_VERTEX_FIXED_LOD`). 그 값은 루트 상수 `MeshDraw.instanceListOffset`에 싣는다. 다른 지형 pass에서는 LOD 블록의 시작이고, grass map pass와 이 pass는 LOD 블록을 읽지 않아 비어 있다. 아래 네 bit가 LOD, 그 위 두 bit가 픽셀마다의 높이를 읽는 방식이다(`Shared/TerrainRecordLayout.h`).
+
+**그릴 것.** `RenderTerrainTable`의 행 가운데 `TerrainRenderDesc::virtualTexture`에 이 가상 텍스처가 있는 것이다. 페이지의 묶음은 6.2절과 같은 자리에서 만든다.
+
+1. LOD 범위는 `max(lastLodIndex − virtualTextureNumLods, 0) … lastLodIndex`다. 강제 LOD가 있으면 그 하나다. `virtualTextureRenderWithQuad`면 `lastLodIndex` 하나다.
+2. LOD는 6.2절 3의 식으로 고른다. 지름은 bounds가 아니라 **높이를 뺀 component의 정사각형을 감싸는 원**의 것이다. bounds로 재면 높이를 고친 component만 LOD가 바뀌어, 고치지 않은 페이지와 모양이 달라지고 이웃 component와 어긋난다. UE는 bounds로 잰다. 이렇게 하면 한 지형의 모든 component가 같은 페이지에서 같은 LOD다.
+3. 순서는 정렬 우선순위 다음에 **지형이 먼저**다. 지형끼리는 component 가운데(높이 0)의 볼륨 공간 높이, X, Y, 그림의 해시, 행 번호 순이다. bounds를 쓰지 않는 까닭은 2와 같다.
+4. 머티리얼은 LOD 0의 것(`lodToMaterial[0]`)이고 강제 LOD가 있으면 그 LOD의 것이다. LOD마다 다른 머티리얼을 쓰면 페이지의 level에 따라 색이 달라진다(UE와 같다).
+5. 머티리얼에 이 가상 텍스처로 낼 값이 없으면 그리지 않고, 컴파일하는 동안은 기다린다(6.2절의 메시와 같다). 그 밖의 대체는 화면과 같은 함수(`RenderTerrainTable::ChooseMaterial`)로 정한다.
+6. heightmap이 아직 올라오지 않았으면 그리지 않고 기다린다(`Texture`, 6.6절). 화면처럼 검은 heightmap으로 그리면 푹 꺼진 땅이 타일에 굳는다. 올리지 못했으면 그리지 않는다.
+7. GPU Scene의 행이나 지형 레코드가 없으면 `Retry`다. LOD 격자의 칸을 다른 component에 내준 행은 화면에도 나오지 않으므로 그리지 않는다.
+8. 구멍은 화면의 머티리얼과 같은 mask로 자른다.
+
+**사각형으로 그리기.** `virtualTextureRenderWithQuad`를 켜면 가장 거친 격자(보통 subsection마다 사각형)를 그리고, 픽셀 셰이더가 heightmap에서 높이를 읽어 위치를 고친다. 정점이 가장 적고, 높이는 가장 자세하다.
+
+- 픽셀의 위치를 component 공간으로 옮겨 높이만 바꾸고 되돌린다. 볼륨과 지형의 위쪽이 나란하면 높이가 달라도 화면의 자리가 같으므로 이 값이 정확하다. **나란하지 않으면**(두 축의 cos이 1 − 10⁻⁶보다 작으면) 이 설정을 쓰지 않고 1의 범위로 메시를 그린다. UE는 그때 어긋난 그림을 그린다.
+- 정점의 깊이는 볼륨 안의 값으로 둔다. 그러지 않으면 가장 거친 격자의 높이로 잘린다. 대신 픽셀 셰이더가 고친 위치의 깊이로 볼륨 밖을 버린다. 메시로 그릴 때와 같은 자리가 잘린다.
+- 기본은 heightmap의 bilinear 필터다. `virtualTextureQuadHighQuality`를 켜면 가까운 페이지에서(heightmap texel 하나가 페이지 texel 약 셋보다 넓을 때. UE의 기준 0.125 그대로) texel 넷을 읽어 화면의 LOD 0 메시와 같은 두 삼각형으로 보간한다. bilinear는 사각형 하나를 휜 면으로 만들어 메시와 다르다.
+- 법선은 어느 방식이든 픽셀마다 heightmap에서 읽는다. 머티리얼이 읽는 XZ, YZ 좌표와 `CustomizedUv`와 정점 보간 값은 정점에서 보간한다. 가장 거친 격자이므로 이 값을 읽는 머티리얼은 사각형 방식에 맞지 않는다.
+- 위치가 필요 없는 종류와 머티리얼에는 아무 차이가 없다.
+
+**기록.** 페이지의 지형 묶음은 `recordMaterialDraws`가 화면의 지형과 같은 길(`RecordTerrainDraw`)로 기록한다. 셰이더는 그 머티리얼의 `Terrain` 정점 입력으로 연 `RuntimeVirtualTexture` pass다(6.3절). 기록하다 빠진 것은 그 페이지의 기다림이 된다.
+
+UE의 콘솔 변수 `landscape.RuntimeVirtualTextureRenderWithQuad`(강제로 켜고 끄기)는 두지 않는다. 지형의 속성을 실행 중에 바꿀 수 있고, 바꾸면 그 지형의 페이지가 다시 그려진다.
 
 ## 6.5 압축과 복사
 
@@ -112,9 +132,10 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 | --- | --- | --- |
 | `Material` | 머티리얼의 셰이더가 컴파일 중이거나 텍스처가 아직 올라오지 않았다. 그 물체는 그리지 않는다. 기본 머티리얼의 무늬가 지형에 찍히지 않게 하기 위해서다 | 준비됨, 실패함, 없어짐 |
 | `Mesh` | 메시의 정점과 index 버퍼가 아직 올라오지 않았다 | 준비됨, 실패함, 없어짐 |
+| `Texture` | 지형의 heightmap이 아직 올라오지 않았다 | 준비됨, 실패함, 없어짐 |
 | `Retry` | 무엇을 기다리는지 모른다. GPU Scene의 행을 받지 못한 인스턴스, 색인의 상한에 걸린 인스턴스, 만들지 못한 파이프라인, 실행하다 묶지 못한 그리기 | 정한 횟수를 다 씀 |
 
-- `Material`과 `Mesh`는 **모두** 끝나면 한 번 다시 그린다. 그 전에 다시 그리는 것은 많아야 한 번이고, 60프레임(`PatienceFrames`)을 넘게 기다릴 때다. 상태가 바뀔 때마다 그리면 예산이 바닥난다.
+- `Material`과 `Mesh`와 `Texture`는 **모두** 끝나면 한 번 다시 그린다. 그 전에 다시 그리는 것은 많아야 한 번이고, 60프레임(`PatienceFrames`)을 넘게 기다릴 때다. 상태가 바뀔 때마다 그리면 예산이 바닥난다.
 - **끝나는 경우는 성공만이 아니다.** 실패한 머티리얼은 기본 머티리얼로 그리고, 없는 메시는 그리지 않는다. 그래서 기다림은 늘 끝난다.
 - `Retry`는 1, 2, 4… 프레임 간격으로 많아야 8번(`MaxRetries`) 다시 그린다. 그래도 남으면 그 그림으로 둔다. 그 뒤에 물체가 바뀌어 다시 그리면 처음부터 다시 센다. 세는 것은 이 기록이 부탁해 다시 그린 것뿐이다. 그 사이에 물체가 움직이거나 늘 갱신해서 다시 그린 것은 세지 않고 간격만 다시 잰다. 세면 준비되기 전에 횟수가 바닥난다.
 - `Mesh`는 메시 자신의 버퍼가 올라오지 않았을 때만이다. 렌더러의 기본 정점 stream이나 묶음이 덮어쓴 텍스처를 기다리면 `Retry`다. 메시를 봐도 언제 끝나는지 알 수 없다.

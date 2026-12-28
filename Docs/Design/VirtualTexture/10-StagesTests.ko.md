@@ -109,3 +109,4 @@ VT6 뒤에 산맥 장면에서 잰다: base pass의 GPU 시간(직접 계산과 
 - 개정 28(2026-12-28): VT5d의 묶기를 구현했다(7.8절). sparse volume texture와 런타임 가상 텍스처를 `AppendMaterialPagedTextureBindings` 하나로 묶어 한쪽만 빠지는 pass가 없게 했다. 묶을 페이지는 페이지 pass 다음에 여는 `RuntimeVirtualTextureBindings`가 정한다. voxel cone tracing과 레이 트레이싱의 준비를 페이지 pass 다음으로 옮겼다.
 - 개정 29(2026-12-28): VT5d의 피드백을 구현했다(7.8절). 상수와 판은 pass의 자원 구조체가 아니라 머티리얼과 함께 그리기마다 묶는다. Radia 카드는 atlas 전체의 좌표로 적는다. 색 대상과 저장 이미지를 합해서 세는 장치의 상한을 `DeviceLimits::pixelOutputs`로 읽어 permutation을 고를 때 본다.
 - 개정 30(2026-12-28): VT5e의 장면을 정했다(7.9절). 읽는 값이 아니라 고른 level을 숫자로 적어 피드백이 빠진 pass를 찾는다. 백버퍼에서 읽는 판은 뺐다.
+- 개정 31(2026-12-28): VT6의 세부를 정했다(6.4, 6.6, 8.1–8.3절). 지형의 LOD와 순서는 높이를 고쳐도 바뀌지 않는 값으로 정하고, 볼륨과 나란하지 않은 지형은 사각형으로 그리지 않으며, 붓이 고친 mip 0의 사각형만 다시 그린다.
