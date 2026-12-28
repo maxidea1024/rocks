@@ -308,6 +308,10 @@ void MeshPreview::SetSectionMenu(SectionMenu&& menu) noexcept {
 
 void MeshPreview::SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept {
     skinnedLodShown_ = Move(shown);
+    RepeatSkinnedLod();
+}
+
+void MeshPreview::RepeatSkinnedLod() noexcept {
     shownGeneration_ = 0;
     shownLod_ = -1;
 }

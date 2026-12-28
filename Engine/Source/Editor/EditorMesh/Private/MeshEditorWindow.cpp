@@ -863,7 +863,7 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
     preview_->SetSkinnedLodShown(MeshPreview::SkinnedLodShown::CreateLambda(
         [this](const SkinnedMeshShared& mesh, uint32 lod) noexcept {
             skeleton_->ShowLod(mesh, lod);
-            if (morphs_) {
+            if (morphs_ && !holdsMorphMesh_) {
                 morphs_->ShowMesh(mesh);
             }
         }));
@@ -1295,14 +1295,20 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(sockets_ && CheckMeshSockets(*docks_, *sockets_, context),
                              "the socket manager edits the mesh", passed);
     } else if (context.scratchProject) {
-        MeshEditorSelfExpect(morphs_ && document_ != nullptr && assets_ != nullptr &&
+        // 검사가 만든 메시를 보이는 동안 새로 로드한 메시가 덮지 않게 한다. 로드가 끝나는 때는
+        // 프레임과 상관없다.
+        holdsMorphMesh_ = true;
+        const bool morphsShown = morphs_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckMorphTargets({.docks = *docks_,
                                                     .tools = *morphs_,
                                                     .history = document_->History(),
                                                     .packages = assets_->Packages(),
                                                     .mesh = mesh_},
-                                                   context),
-                             "the morph target previewer shows the morph targets", passed);
+                                                   context);
+        holdsMorphMesh_ = false;
+        preview_->RepeatSkinnedLod();
+        MeshEditorSelfExpect(morphsShown, "the morph target previewer shows the morph targets",
+                             passed);
         passed = SelfCheckSkeletalLods(context) && passed;
         MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
                                  CheckCurveInfos({.docks = *docks_,
