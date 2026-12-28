@@ -5,6 +5,7 @@
 
 namespace rocks {
 
+class CollisionQuery;
 class ControlRigBones;
 class RigDebugOutput;
 
@@ -25,6 +26,9 @@ struct RigExecuteInput {
     RigDebugOutput* debug = nullptr;
     // rig를 쓰는 메시의 뼈대다. 만들기의 Import Bones가 읽는다. ControlRigInstance가 채운다.
     const ControlRigBones* bones = nullptr;
+    // World의 충돌을 묻는 상대다(17장). nullptr이면 충돌을 묻는 노드는 닿지 않았다고 답한다. 부르는
+    // 동안만 쓴다.
+    const CollisionQuery* collision = nullptr;
 };
 
 } // namespace rocks

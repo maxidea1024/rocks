@@ -56,6 +56,7 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     context.worldSeconds_ = input.worldSeconds;
     context.debug_ = input.debug;
     context.bones_ = input.bones;
+    context.collision_ = input.collision;
     context.rigToWorld_ = input.rigToWorld;
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;

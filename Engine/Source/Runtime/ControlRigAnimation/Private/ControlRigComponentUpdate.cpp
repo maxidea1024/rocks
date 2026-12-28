@@ -13,6 +13,7 @@
 #include <ControlRigAnimation/ControlRigComponent.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <World/Physics/ActorCollisionQuery.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
@@ -126,7 +127,8 @@ Result<RigExecuteResult> ControlRigComponent::Execute(Name event, double seconds
         // 프레임과 같은 차례다. 잇기를 새로 바꿨으면 여기서 먼저 맞춘다.
         const bool isReady =
             !isIdle || (CheckMemory(RefreshLinks()) && CanContinue() && Construct(seconds));
-        ran = isReady ? Ran::Success(state_->rig.Execute(event, MakeInput(seconds)))
+        const ActorCollisionQuery collision(GetWorld(), GetOwner());
+        ran = isReady ? Ran::Success(state_->rig.Execute(event, MakeInput(seconds, collision)))
                       : Ran::Failure(ErrorCode::NotReady);
     }
 
@@ -259,7 +261,9 @@ bool ControlRigComponent::Solve(double seconds) noexcept {
 
     // beforeSolve까지 바꾼 것은 이번 풀이가 읽는다. 뒤에 바꾼 것은 다음에 푼다.
     state.needsSolve = !CanRest();
-    const RigExecuteResult result = state.rig.Execute(RigEvent::Forward, MakeInput(seconds));
+    const ActorCollisionQuery collision(GetWorld(), GetOwner());
+    const RigExecuteResult result =
+        state.rig.Execute(RigEvent::Forward, MakeInput(seconds, collision));
     state.isSolved = result.isComplete;
     state.failureCount = result.failureCount;
     if (state.isSolved) {
@@ -362,7 +366,8 @@ bool ControlRigComponent::RecordsDebug() const noexcept {
     return ROCKS_DEBUG_DRAWING != 0 && (drawsDebug || DrawsControlRigs());
 }
 
-RigExecuteInput ControlRigComponent::MakeInput(double seconds) noexcept {
+RigExecuteInput ControlRigComponent::MakeInput(double seconds,
+                                               const CollisionQuery& collision) noexcept {
     // 만들기와 풀기가 그린 것을 함께 남긴다.
     if (!state_->isRecording) {
         state_->isRecording = true;
@@ -376,6 +381,7 @@ RigExecuteInput ControlRigComponent::MakeInput(double seconds) noexcept {
     input.worldSeconds = GetWorld().Clock().GameTimeSeconds();
     input.rigToWorld = WorldTransformOrComponents().ToTransform3d();
     input.maxInstructions = MaxControlRigInstructions();
+    input.collision = &collision;
     return input;
 }
 
@@ -405,7 +411,8 @@ bool ControlRigComponent::Construct(double seconds) noexcept {
         return true;
     }
 
-    if (!rig.ConstructIfRequested(MakeInput(seconds))) {
+    const ActorCollisionQuery collision(GetWorld(), GetOwner());
+    if (!rig.ConstructIfRequested(MakeInput(seconds, collision))) {
         // 한도에 걸린 것은 인스턴스가 알린다.
         if (!rig.IsConstructionStopped()) {
             (void)CheckMemory(Result<void>::Failure(ErrorCode::OutOfMemory));

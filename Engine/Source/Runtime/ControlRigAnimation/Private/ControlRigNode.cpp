@@ -171,7 +171,8 @@ public:
                           .curves = result.Curves(),
                           .evaluatesCurves = context.Options().evaluatesCurves,
                           .weight = weight_,
-                          .work = work};
+                          .work = work,
+                          .collision = context.Options().collision};
         run.pending.isInterrupted =
             pending_.isInterrupted || IsTeleported(place, context.Options().teleportDistance);
         return isReal ? Play(context, run) : Ask(context, run);

@@ -19,6 +19,7 @@
 
 namespace rocks {
 
+class CollisionQuery;
 class ControlRigBones;
 class RigDebugOutput;
 class RigProgramRunner;
@@ -74,6 +75,12 @@ public:
     // rig를 쓰는 메시의 뼈대다. 메시 없이 도는 rig면 nullptr이다.
     const ControlRigBones* Bones() const noexcept {
         return bones_;
+    }
+
+    // World의 충돌을 묻는 상대다. 편집기의 미리 보기처럼 World가 없으면 nullptr이다. 이것을 쓰는
+    // 노드는 RigNodeType::changesOverTime을 켜고, 묻는 만큼 Spend를 부른다.
+    const CollisionQuery* Collision() const noexcept {
+        return collision_;
     }
 
     // 프로그램에서 이 노드의 번호다. RigDebugOutput::Print에 준다.
@@ -243,6 +250,7 @@ private:
     RigProgramRunner* runner_ = nullptr;
     RigDebugOutput* debug_ = nullptr;
     const ControlRigBones* bones_ = nullptr;
+    const CollisionQuery* collision_ = nullptr;
     // 이벤트에 남은 명령의 수다.
     uint64 remaining_ = 0;
     // 계층을 훑은 수 가운데 명령으로 센 것이다.

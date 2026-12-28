@@ -39,7 +39,7 @@
 
 | 모듈 | 내용 | 기대는 곳 |
 |---|---|---|
-| `ControlRig` | 계층, 값, 프로그램, 실행기, 기본 노드, 인스턴스. 애니메이션 그래프와 World를 모른다 | `AssetRuntime`, `NodeGraph`, `Curves`, `IkRig`(풀이, 13장) |
+| `ControlRig` | 계층, 값, 프로그램, 실행기, 기본 노드, 인스턴스. 애니메이션 그래프와 World를 모른다 | `AssetRuntime`, `NodeGraph`, `Curves`, `IkRig`(풀이, 13장), `Collision`(물음의 타입, 17장) |
 | `ControlRigTools` | 문서의 노드 등록, 컴파일러, 쿠킹(도구 전용) | `ControlRig`, `NodeGraph` |
 | `ControlRigAnimation` | 애니메이션 그래프 노드, `ControlRigComponent`, Sparks 접점 | `ControlRig`, `AnimationGraph`, `AnimationRuntime`, `World`, `WorldIntegration` |
 
@@ -55,7 +55,7 @@
 | CTR6 | `ControlRigComponent`, Sparks 접점(6.2절) | CTR5 |
 | CTR7 | 풀이 노드: 구속, 두 본 IK, 사슬, 전신 IK, 스프링, 시간에 따라 바뀌는 노드(5.2절) | CTR5 |
 | CTR8 | 함수와 접은 그래프, 다른 rig의 함수 쓰기 | CTR3 |
-| CTR9 | 충돌 검사 노드와 애니메이션 속성 | CTR6 |
+| CTR9 | CTR9a 충돌을 묻는 노드([17장](17-WorldNodes.ko.md)), CTR9b 애니메이션 속성 | CTR6 |
 | CTR10 | 조립 rig: 커넥터, 소켓, 모듈 | CTR8 |
 | CTR11 | 편집기: 그래프, 계층, 컨트롤 모양과 잡아 끌기 | Strata의 에셋 미리보기 |
 | CTR12 | 시퀀스의 rig 트랙, 역방향으로 굽기, 덧씌우는 rig(UE additive, FK rig) | 시퀀스 |

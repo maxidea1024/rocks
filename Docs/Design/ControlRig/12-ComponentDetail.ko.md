@@ -206,7 +206,7 @@ ObjectHandle PoseSource() const noexcept;
 - 풀지 않은 프레임에도 출력은 쓴다(9). 이 컴포넌트나 출력의 부모가 움직였으면 출력의 자리가 달라진다. 이미 그 자리면 아무것도 쓰지 않는다.
 - 풀지 않은 프레임에는 `beforeSolve`와 `solveFinished`를 내지 않는다. 매 프레임 컨트롤을 정하는 게임은 밖에서 `SetControlValue`를 부른다.
 - 입력이 하나도 없으면 UE는 늘 돈다. 여기서는 위의 규칙 그대로다. 변수로만 움직이는 rig가 쉴 수 있다.
-- 입력이 같아도 결과가 달라지는 rig에는 쓰지 않고 매 프레임 푼다. rig마다 한 번 경고한다: 시간을 읽는 노드, 상태를 갖는 노드(`Cache`는 빼고), `Forward`가 변수에 쓰는 것, `resetsToInitial`이 꺼진 것. 앞의 셋은 `RigProgram::Link`가 `Forward`와 그것이 부르는 이벤트를 보고 한 번 계산해 `ChangesWithoutInput()`으로 준다. 게임이 부르는 이벤트와 만들기는 부른 뒤에 어차피 풀므로 세지 않는다.
+- 입력이 같아도 결과가 달라지는 rig에는 쓰지 않고 매 프레임 푼다. rig마다 한 번 경고한다: 시간을 읽는 노드, World를 묻는 노드(17장), 상태를 갖는 노드(`Cache`는 빼고), `Forward`가 변수에 쓰는 것, `resetsToInitial`이 꺼진 것. 앞의 셋은 `RigProgram::Link`가 `Forward`와 그것이 부르는 이벤트를 보고 한 번 계산해 `ChangesWithoutInput()`으로 준다. 게임이 부르는 이벤트와 만들기는 부른 뒤에 어차피 풀므로 세지 않는다.
 - 컨트롤, 피벗, 커브, 메타데이터에 프레임마다 쌓는 rig(예: 피벗을 제 자리에서 조금씩 미는 것)는 알아내지 못한다. 이런 rig에는 켜지 않는다. 쌓을 것은 변수에 둔다.
 - `To World Space`와 `To Rig Space`는 이 컴포넌트의 자리만 읽는다. `RigNodeType::changesOverTime`을 끈다. 이 컴포넌트가 움직이면 다시 풀기 때문이다.
 

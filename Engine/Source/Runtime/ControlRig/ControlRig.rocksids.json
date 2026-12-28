@@ -493,6 +493,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigCollisionTraceProperties::filter",
+      "id": "e8276a6e1c0d4f69ba07bae3fdb5c21e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigCollisionTraceProperties::traceComplex",
+      "id": "f69fec9bd00d47ac8ad801904d296c5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigConstraintProperties::followsX",
       "id": "9acfb915774047458da2b1f1ab1bc379",
       "aliases": [],
@@ -1174,6 +1188,13 @@
       "kind": "type",
       "name": "rocks::RigClampShape",
       "id": "65e7f62e1f234ccfa07ea127fa63169d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigCollisionTraceProperties",
+      "id": "009d25efdc3e4029a3de6c7f7561befb",
       "aliases": [],
       "retired": false
     },

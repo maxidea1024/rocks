@@ -78,6 +78,7 @@ namespace rocks {
 
 class AnimationComposition;
 class ClothSimulationInteractor;
+class CollisionQuery;
 class NamePool;
 class PoseUpdateRate;
 class SkeletalMeshAnimationCompositions;
@@ -2544,9 +2545,11 @@ private:
     // leader가 이번 LOD에서 계산한 leaderBones를 받아 값이 있는 이 메시의 본이다(오름차순). 다음에
     // 부를 때까지 유효하다.
     Span<const uint16> FollowedBones(Span<const uint16> leaderBones) const noexcept;
-    // 그래프의 평가에 주는 이 컴포넌트의 설정과 위치다.
+    // 그래프의 평가에 주는 이 컴포넌트의 설정과 위치다. 돌려준 것이 collision을 가리키므로, 부르는
+    // 쪽이 평가가 끝날 때까지 갖고 있는다.
     AnimationGraphEvaluation MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                  const RequiredBones& required,
+                                                 const CollisionQuery& collision,
                                                  bool isQuery) const noexcept;
     // Everything일 때 그래프와 그 슬롯에 보이는 컴포지션의 움직임을 합친 것이다.
     Optional<Transform3f> CollectGraphRootMotion(bool compositionsAdvanced) noexcept;

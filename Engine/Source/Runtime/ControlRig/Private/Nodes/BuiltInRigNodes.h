@@ -98,6 +98,8 @@ Span<const RigNodeType> PoseReaderNodes() noexcept;
 Span<const RigNodeType> SplineNodes() noexcept;
 // 사슬을 스플라인의 틀에 붙이기다.
 Span<const RigNodeType> SplineChainNodes() noexcept;
+// World의 충돌을 묻기다.
+Span<const RigNodeType> CollisionNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

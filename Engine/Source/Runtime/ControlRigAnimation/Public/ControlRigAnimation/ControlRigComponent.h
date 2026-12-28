@@ -42,6 +42,7 @@
 
 namespace rocks {
 
+class CollisionQuery;
 class ControlRigDebugRecorder;
 class ControlRigDebugSubsystem;
 class ControlRigInstance;
@@ -421,7 +422,8 @@ private:
     bool CheckMemory(const Result<void>& result) noexcept;
     // 디버그 노드가 그린 것을 적을지다.
     bool RecordsDebug() const noexcept;
-    RigExecuteInput MakeInput(double seconds) noexcept;
+    // 돌려준 것이 collision을 가리키므로, 부르는 쪽이 실행이 끝날 때까지 갖고 있는다.
+    RigExecuteInput MakeInput(double seconds, const CollisionQuery& collision) noexcept;
     // 알린 뒤 남은 일을 해도 되면 참이다.
     bool Notify(Event<WeakObjectRef<ControlRigComponent>>& event, Phase phase) noexcept;
     // 예약된 만들기를 한다. 거짓이면 이번에는 더 하지 않는다.

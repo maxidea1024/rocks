@@ -14,6 +14,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <World/Component.generated.h>
+#include <World/Physics/ActorCollisionQuery.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -567,7 +568,8 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShar
                                                            const RequiredBones& required,
                                                            bool isQuery, Span<Transform3f> local,
                                                            CurveSet& curves) noexcept {
-    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, isQuery);
+    const ActorCollisionQuery collision(GetWorld(), GetOwner());
+    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, collision, isQuery);
     AnimationInputStorage storage;
     if (CollectAnimationInputs(*this, graphPlayback_->Instance(), storage, options.inputs) &&
         !isQuery) {
@@ -652,8 +654,10 @@ bool SkeletalMeshComponent::PoseReadsCurves() const noexcept {
 
 AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                                     const RequiredBones& required,
+                                                                    const CollisionQuery& collision,
                                                                     bool isQuery) const noexcept {
     AnimationGraphEvaluation options;
+    options.collision = &collision;
     options.isQuery = isQuery;
     options.evaluatesCurves = allowAnimCurveEvaluation_ && (!isQuery || PoseReadsCurves());
     const PoseInertializerFrame frame = SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);

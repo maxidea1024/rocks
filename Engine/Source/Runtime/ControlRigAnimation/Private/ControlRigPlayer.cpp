@@ -128,6 +128,7 @@ RigExecuteInput ExecuteInputOf(const ControlRigRun& run) noexcept {
     input.rigToWorld = run.rigToWorld;
     input.maxInstructions = MaxControlRigInstructions();
     input.debug = run.debug;
+    input.collision = run.collision;
     return input;
 }
 

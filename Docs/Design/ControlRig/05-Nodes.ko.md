@@ -49,5 +49,5 @@
 
 ## 5.3 나중 단계의 노드
 
-- CTR9: `Sphere Trace`, `Line Trace`(World의 채널과 물체 종류), 애니메이션 속성 읽기와 쓰기.
+- CTR9: `Sphere Trace`, `Line Trace`([17장](17-WorldNodes.ko.md)), 애니메이션 속성 읽기와 쓰기.
 - CTR10: 커넥터 정하기, 후보 찾기, 모듈의 이름 공간.

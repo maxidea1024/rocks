@@ -9,6 +9,8 @@
 
 namespace rocks {
 
+class CollisionQuery;
+
 // 평가 하나의 선택이다(AnimationGraphInstance::Evaluate — Docs/Design/AnimationGraph 15.8절).
 struct AnimationGraphEvaluation {
     // 관성 노드가 순간 이동을 알아내는 데 쓴다. root motion을 적용한 뒤의 위치다.
@@ -31,6 +33,9 @@ struct AnimationGraphEvaluation {
     // 많을 수 있다. 다른 본을 읽는 노드가 화면과 같은 입력으로 답하는 데 쓴다. 비면 물은 본과 같다.
     // 평가하는 동안만 유효하다.
     Span<const uint16> shownBones;
+    // World의 충돌을 묻는 상대다(Docs/Design/ControlRig 17.1절). 없으면 노드는 닿지 않은 것으로
+    // 본다. 평가하는 동안만 유효하다. 노드는 게임 스레드에서만 묻는다.
+    const CollisionQuery* collision = nullptr;
 };
 
 } // namespace rocks

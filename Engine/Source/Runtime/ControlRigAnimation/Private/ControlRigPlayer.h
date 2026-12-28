@@ -47,6 +47,8 @@ struct ControlRigRun {
     // weight가 1보다 작을 때 쓰는 자리다. 크기는 pose와 같다.
     Span<Transform3f> work;
     RigDebugOutput* debug = nullptr;
+    // World의 충돌을 묻는 상대다(17장).
+    const CollisionQuery* collision = nullptr;
     // 쓸 수 없는 컨트롤의 핀을 로그에 적는다.
     bool reportsProblems = false;
 };

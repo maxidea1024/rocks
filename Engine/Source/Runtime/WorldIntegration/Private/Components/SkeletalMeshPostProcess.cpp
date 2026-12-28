@@ -18,6 +18,7 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <World/Component.generated.h>
+#include <World/Physics/ActorCollisionQuery.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -551,7 +552,9 @@ void SkeletalMeshComponent::ApplyPostProcess(const SkinnedMeshShared& mesh) noex
     auto applied = post.KeepInput(clipLocal_.View(), clipCurves_);
     if (applied) {
         constexpr bool IsQuery = false;
-        AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, clipRequired_, IsQuery);
+        const ActorCollisionQuery collision(GetWorld(), GetOwner());
+        AnimationGraphEvaluation options =
+            MakeGraphEvaluation(mesh, clipRequired_, collision, IsQuery);
         options.input.local = post.inputLocal.View();
         options.input.curves = &post.inputCurves;
         AnimationInputStorage storage;
@@ -576,7 +579,8 @@ Result<void> SkeletalMeshComponent::QueryPostProcess(const SkinnedMeshShared& me
                                                      CurveSet& curves) noexcept {
     // 평가가 끝난 뒤에야 local과 curves에 쓰므로 입력과 출력이 같은 것이어도 된다.
     constexpr bool IsQuery = true;
-    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, IsQuery);
+    const ActorCollisionQuery collision(GetWorld(), GetOwner());
+    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, collision, IsQuery);
     options.input.local = local;
     options.input.curves = &curves;
     AnimationInputStorage storage;

@@ -204,10 +204,11 @@ TEST(RigTimeNodes_GiveTheTimesOfTheUpdate) {
     CHECK(world.Run().failureCount == 0 && world.Output(0).Get<double>() == 13.0);
 }
 
-// 입력이 그대로인 rig를 다시 풀지 않으려면 이 표시가 맞아야 한다. 상태가 있는 노드는 표시가 없어도
-// 다시 풀므로 보지 않는다.
+// 입력이 그대로인 rig를 다시 풀지 않으려면 이 표시가 맞아야 한다. World에 묻는 노드도 답이 스스로
+// 바뀌므로 표시한다. 상태가 있는 노드는 표시가 없어도 다시 풀므로 보지 않는다.
 TEST(RigTimeNodes_NodesThatReadTheTimeAreMarked) {
-    constexpr StringView Changing[] = {"Rig.DeltaSeconds", "Rig.WorldSeconds"};
+    constexpr StringView Changing[] = {"Rig.DeltaSeconds", "Rig.WorldSeconds", "Rig.LineTrace",
+                                       "Rig.SphereTrace"};
     uint32 count = 0;
     for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
         if (node.type.changesOverTime && node.type.stateSize == 0) {
@@ -221,7 +222,7 @@ TEST(RigTimeNodes_NodesThatReadTheTimeAreMarked) {
         }
     }
 
-    CHECK(count == 2);
+    CHECK(count == sizeof(Changing) / sizeof(Changing[0]));
 }
 
 TEST(RigTimeNodes_EaseMatchesTheReference) {

@@ -1,6 +1,7 @@
 #include "../Private/ControlRigAnimationSettings.h"
 #include "ControlRigNodeTestScene.h"
 
+#include <Collision/CollisionQuery.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Platform/PlatformMath.h>
@@ -528,6 +529,49 @@ TEST(ControlRigNode_NodeErrorsAreCounted) {
     REQUIRE((scene.StartRig() && scene.Frame()));
     CHECK(scene.IsAt(Tip, 0.0f, 10.0f, 8.0f));
     CHECK(scene.Shown().failureCount == 1 && scene.Rest().IsEmpty());
+}
+
+// 만들기와 풀이가 평가에 준 상대에게 묻는다. 묻기만 하는 평가도 같다.
+TEST(ControlRigNode_AsksWhomTheEvaluationGives) {
+    class SilentQuery final : public CollisionQuery {
+    public:
+        CollisionTraceResult Trace(const CollisionTrace&,
+                                   CollisionTraceHit&) const noexcept override {
+            return CollisionTraceResult::Clear;
+        }
+    };
+
+    struct AskScene : RigNodeScene {
+        const CollisionQuery* constructed = nullptr;
+        const CollisionQuery* solved = nullptr;
+    };
+
+    constexpr int32 Construct = 1;
+    AskScene scene;
+    REQUIRE(scene.ready);
+    scene.AddBones();
+    scene.action = [](RigNodeScene& owner, RigExecutionContext& context, int32 step,
+                      double&) noexcept {
+        auto& self = static_cast<AskScene&>(owner);
+        (step == Construct ? self.constructed : self.solved) = context.Collision();
+    };
+    scene.On(RigEvent::Construction, Construct);
+    scene.On(RigEvent::Forward);
+    REQUIRE(scene.StartRig());
+    const SilentQuery first;
+    const SilentQuery second;
+    AnimationGraphEvaluation options;
+    options.collision = &first;
+    REQUIRE((scene.Update(scene.Step()) && scene.EvaluateWith(options)));
+    CHECK((scene.constructed == &first && scene.solved == &first));
+    // 같은 입력이면 이미 구한 답을 주므로 자리를 바꿔 묻는다.
+    options.collision = &second;
+    options.componentToWorld.translation.x += 10.0;
+    REQUIRE(scene.Ask(options));
+    CHECK(scene.solved == &second);
+    options.collision = nullptr;
+    REQUIRE((scene.Update(scene.Step()) && scene.EvaluateWith(options)));
+    CHECK(scene.solved == nullptr);
 }
 
 } // namespace control_rig_node_tests
