@@ -6,6 +6,7 @@
 #include "../SelfCheckAssets.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionWindow.h"
+#include "Preview/AnimationCompositionPreview.h"
 #include "AnimationCompositionSelection.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
@@ -177,8 +178,15 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
                         docks_->IsOpen(AnimationCompositionAssetBrowserTab),
                     EditorName,
                     "the timeline, Details, Asset Details and Asset Browser tabs are open", passed);
-    ExpectSelfCheck(docks_->IsTabWellHidden(AnimationCompositionTimelineTab), EditorName,
-                    "the tab well of the timeline is hidden", passed);
+    ExpectSelfCheck(docks_->IsOpen(AnimationCompositionViewportTab) &&
+                        docks_->IsOpen(AnimationCompositionPreviewSceneTab) &&
+                        docks_->IsActiveInGroup(AnimationCompositionDetailsTab),
+                    EditorName,
+                    "the viewport and Preview Scene Settings tabs are open behind Details", passed);
+    ExpectSelfCheck(docks_->IsTabWellHidden(AnimationCompositionTimelineTab) &&
+                        docks_->IsTabWellHidden(AnimationCompositionViewportTab),
+                    EditorName, "the tab wells of the viewport and the timeline are hidden",
+                    passed);
     if (!context.scratchProject || !context.capture.IsBound() || !context.drawFrames.IsBound()) {
         return passed;
     }
@@ -201,12 +209,17 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
     ExpectSelfCheck(context.capture.Execute(FilledCapture), EditorName,
                     "the filled composition is captured", passed);
     // 둘째 줄이 첫 줄보다 짧아 알림이 있다.
-    ExpectSelfCheck(SegmentTotal() == SegmentCount && edits_.Draft().TrackCount() == 2 &&
-                        Status().state == AnimationCompositionState::Notice && shown_ == Status(),
-                    EditorName, "the tool bar shows that a slot is shorter than the composition",
-                    passed);
+    ExpectSelfCheck(
+        edits_.Draft().SegmentCount(0) + edits_.Draft().SegmentCount(1) == SegmentCount &&
+            edits_.Draft().TrackCount() == 2 &&
+            Status().state == AnimationCompositionState::Notice && shown_ == Status(),
+        EditorName, "the tool bar shows that a slot is shorter than the composition", passed);
     ExpectSelfCheck(timeline_->Length() == edits_.Stored().Length() && timeline_->Length() > 0.0,
                     EditorName, "the timeline covers the composition", passed);
+    // 이 스켈레톤을 쓰는 메시가 없다. 화면이 그 까닭을 말한다.
+    ExpectSelfCheck(!preview_->CanPlay() ||
+                        preview_->Message() == AnimationCompositionPreviewMessage::NoMesh,
+                    EditorName, "the preview asks for a mesh", passed);
     return context.drawFrames.Execute() && passed;
 }
 

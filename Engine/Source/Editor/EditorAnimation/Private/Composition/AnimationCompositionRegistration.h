@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Preview/AnimationPreviewMenus.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -31,22 +33,25 @@ class AnimationTimelinePreferences;
 class AssetKindRegistry;
 class EditorCommands;
 class EditorNotifications;
+class EditorViewportModuleApi;
 class MenuFillContext;
 class MenuRegistry;
 class ShellExtensions;
 
 // 컴포지션 편집기의 셸 등록이다(Docs/Design/AnimationComposition 13.2, 13.14절): 에셋 종류, 빈
-// 컴포지션을 만드는 방법, 클립의 문맥 메뉴에서 만드는 항목, 명령 셋, 툴바의 상태 아이콘, 편집기.
+// 컴포지션을 만드는 방법, 클립의 문맥 메뉴에서 만드는 항목, 명령 셋, 툴바의 상태 아이콘과 미리
+// 보기의 메시, 미리 보기 viewport의 LOD, 편집기.
 // 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
 //                                .commands = shell->Commands(), .menus = shell->Menus(),
 //                                .notifications = shell->Notifications(),
-//                                .preferences = timelinePreferences, .platform = clipboard},
+//                                .preferences = timelinePreferences, .platform = clipboard,
+//                                .viewports = viewports},
 //                               context.Lease());
 //   registration.Release();
-class AnimationCompositionRegistration final {
+class AnimationCompositionRegistration final : public AnimationPreviewFinder {
 public:
     // Release까지 산다.
     struct Shell {
@@ -57,6 +62,8 @@ public:
         EditorNotifications& notifications;
         AnimationTimelinePreferences& preferences;
         ui::Platform platform{};
+        // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
+        EditorViewportModuleApi* viewports = nullptr;
     };
 
     explicit AnimationCompositionRegistration(Allocator& allocator) noexcept;
@@ -73,6 +80,11 @@ public:
     // 독 영역이 docks인 살아 있는 창이다. 없으면 null이다.
     SharedPtr<AnimationCompositionWindow> FindWindow(const ui::Element* docks) const noexcept;
 
+    // --- AnimationPreviewFinder ---
+    AnimationPreviewWindow FindPreviewWindow(const ui::Element* docks) const noexcept override;
+    SharedPtr<AnimationPreviewControl>
+    FindPreview(const ui::Element* viewport) const noexcept override;
+
 private:
     Result<void> RegisterKinds(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterCommands(EditorCommands& commands, const ModuleLease& lease) noexcept;
@@ -87,6 +99,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     AnimationTimelinePreferences* preferences_ = nullptr;
     ui::Platform platform_{};
+    EditorViewportModuleApi* viewports_ = nullptr;
     // 툴바와 self-test가 독 영역으로 찾는다.
     Array<WeakPtr<AnimationCompositionWindow>> windows_;
     AssetKindToken kind_;

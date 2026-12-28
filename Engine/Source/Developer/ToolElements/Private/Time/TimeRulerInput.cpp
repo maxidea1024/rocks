@@ -413,7 +413,7 @@ KeyReply TimeRuler::OnKeyEvent(const KeyEvent& key) noexcept {
 
     // 수정 키를 함께 누른 것은 단축키다.
     const ModifierKeys keys = ModifiersOf(*this, key.user);
-    if (keys.shift || keys.control || keys.alt) {
+    if (!handlesPlayheadKeys_ || keys.shift || keys.control || keys.alt) {
         return Element::OnKeyEvent(key);
     }
 

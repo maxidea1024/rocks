@@ -18,6 +18,7 @@ class ComboButton;
 class EditListener;
 class MenuBuilder;
 class SearchBox;
+class SizeBox;
 class SpinBox;
 class Splitter;
 class TextShaper;
@@ -65,7 +66,8 @@ public:
     };
 
     using OptionsHandler = Delegate<void(const AnimationTimelineOptions&)>;
-    using TimeHandler = Delegate<void(double time)>;
+    // evaluate가 거짓이면 눈금만 옮긴 것이다(가운데 단추). 자세는 그대로 둔다.
+    using TimeHandler = Delegate<void(double time, bool evaluate)>;
 
     explicit AnimationTimelineView(Allocator& allocator) noexcept;
     ~AnimationTimelineView() noexcept override;
@@ -86,11 +88,17 @@ public:
     // 현재 시간이다(0과 길이 사이).
     double CurrentTime() const noexcept;
     void SetCurrentTime(double time) noexcept;
-    // 사용자가 현재 시간을 옮겼을 때다.
+    // 사용자가 현재 시간을 옮겼을 때다. 길이가 줄어 잘린 시간은 알리지 않는다.
     void SetOnTimeChanged(TimeHandler&& handler) noexcept;
     // 고른 표시와 붙을 곳이 바뀌었을 때다. 다른 창이나 Editor Preferences가 바꾼 것도 알린다.
     // Initialize가 처음 값으로 한 번 부르므로 그 전에 준다.
     void SetOnOptionsChanged(OptionsHandler&& handler) noexcept;
+
+    // 사용자가 눈금을 긁는 중인지다. 그동안에는 재생의 시간을 주지 않는다.
+    bool IsScrubbing() const noexcept;
+    // 아래 줄의 Options 왼쪽을 채운다(예: 재생 줄). null이면 비운다. Initialize 뒤에 부른다. 오류:
+    // Initialize 전 NotReady, 할당 실패.
+    Result<void> SetFooter(const SharedPtr<ui::Element>& footer) noexcept;
 
     // 전체 길이에 양쪽의 여유를 두고 맞춘다. 길이가 0이면 0–1초다.
     void ZoomToFit() noexcept;
@@ -179,6 +187,9 @@ private:
     SharedPtr<ui::TrackLaneView> lanes_;
     SharedPtr<AnimationTimelineTrackArea> area_;
     SharedPtr<ui::ComboButton> options_;
+    // SetFooter의 자리다.
+    SharedPtr<ui::SizeBox> footerPlace_;
+    SharedPtr<ui::Element> footer_;
     SharedPtr<ui::UiTimer> timer_;
 
     AnimationTimelineOptions shownOptions_{};
@@ -187,6 +198,8 @@ private:
     bool hasTimeline_ = false;
     // 칸에 보이는 시간이다.
     Optional<double> shownTime_{};
+    // 칸의 값이다. 칸을 거치기만 한 것과 친 것을 가린다. 재생하는 동안에는 지금 시간과 다르다.
+    Optional<double> boxValue_{};
 };
 
 } // namespace rocks::editor

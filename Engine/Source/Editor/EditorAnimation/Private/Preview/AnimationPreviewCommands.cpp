@@ -135,6 +135,25 @@ bool IsPlayingTo(const AnimationPreviewControl& control, Direction direction) no
     return timeline != nullptr && control.IsPlaying() && timeline->Direction() == direction;
 }
 
+Text WhyStill(const AnimationPreviewControl& control) noexcept {
+    const AnimationPreviewTimeline* const timeline = control.Timeline();
+    return timeline != nullptr ? timeline->WhyStill() : Text();
+}
+
+// 재생 단추를 켤지다.
+Delegate<bool()> AskPlay(const ControlRef& weak) noexcept {
+    return Ask(weak, [](const AnimationPreviewControl& control) noexcept {
+        return control.CanPlay() && WhyStill(control).IsEmpty();
+    });
+}
+
+Delegate<Text()> DescribeStill(const ControlRef& weak) noexcept {
+    return Delegate<Text()>::CreateLambda([weak]() noexcept {
+        const SharedPtr<AnimationPreviewControl> control = weak.Lock();
+        return control ? WhyStill(*control) : Text();
+    });
+}
+
 ui::VectorImageKey PlayIcon(Direction direction) noexcept {
     return direction == Direction::Forward ? ui::icons::Play : AnimationPreviewPlayReverseIcon;
 }
@@ -149,9 +168,8 @@ ui::CommandAction PlayToAction(const ControlRef& weak, Direction direction) noex
                                   timeline->Play(direction);
                               }
                           }),
-            .canExecute = Ask(
-                weak,
-                [](const AnimationPreviewControl& control) noexcept { return control.CanPlay(); }),
+            .canExecute = AskPlay(weak),
+            .describe = DescribeStill(weak),
             .label = Delegate<Text()>::CreateLambda([weak, direction]() noexcept {
                 const SharedPtr<AnimationPreviewControl> control = weak.Lock();
                 if (control && IsPlayingTo(*control, direction)) {
@@ -194,9 +212,8 @@ ui::CommandAction PlayPauseAction(const ControlRef& weak) noexcept {
                           [](AnimationPreviewControl& control) noexcept {
                               control.SetPlaying(!control.IsPlaying());
                           }),
-            .canExecute = Ask(
-                weak,
-                [](const AnimationPreviewControl& control) noexcept { return control.CanPlay(); }),
+            .canExecute = AskPlay(weak),
+            .describe = DescribeStill(weak),
             .label = Delegate<Text()>::CreateLambda([weak]() noexcept {
                 const SharedPtr<AnimationPreviewControl> control = weak.Lock();
                 return control && control->IsPlaying() ? Text(PauseText) : Text(PlayText);

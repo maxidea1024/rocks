@@ -19,6 +19,8 @@
 
 namespace rocks::ui {
 
+class CommandList;
+class CommandSet;
 class DockManager;
 class Element;
 class MenuBuilder;
@@ -34,12 +36,15 @@ class AnimationCompositionCommands;
 class AnimationCompositionDetails;
 class AnimationCompositionDropTarget;
 class AnimationCompositionItemDetails;
+class AnimationCompositionPreview;
 struct AnimationCompositionWorkspace;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
 class AssetEditorWindow;
 class AssetKindRegistry;
 class EditorAssetSession;
+class EditorViewportModuleApi;
+class PreviewSceneTab;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -53,11 +58,16 @@ struct AnimationCompositionWindowArgs {
     ui::Platform platform{};
     // 붙을 곳과 시간의 표시다. 열린 창이 나눠 쓴다.
     AnimationTimelinePreferences* preferences = nullptr;
+    // DefineAnimationCompositionCommands를 한 셋이다.
+    SharedPtr<ui::CommandSet> commandSet{};
+    // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
 };
 
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
-// FAnimationEditor). 독 영역에 Asset Details, 타임라인, 고른 것의 Details, 놓을 수 있는 클립의
-// Asset Browser를 두고 편집 클래스와 트랙을 잇는다. UI 스레드 전용이다.
+// FAnimationEditor). 독 영역에 미리 보기, 타임라인과 재생 줄, Asset Details, 고른 것의 Details,
+// Preview Scene Settings, 놓을 수 있는 클립의 Asset Browser를 두고 편집 클래스와 트랙을 잇는다. UI
+// 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -106,6 +116,15 @@ public:
         return commands_.Get();
     }
 
+    // 창 전체가 듣는 명령 목록이다(미리 보기의 재생). 놓은 뒤에는 모든 명령이 꺼져 있다.
+    const SharedPtr<ui::CommandList>& WindowCommands() const noexcept {
+        return windowCommands_;
+    }
+
+    const SharedPtr<AnimationCompositionPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
@@ -122,6 +141,22 @@ public:
 
 private:
     Result<void> BuildTimeline(const AnimationCompositionWindowArgs& args) noexcept;
+
+    // ---- 미리 보기(AnimationCompositionWindowPreview.cpp) ----
+
+    Result<void> BuildPreview(const AnimationCompositionWindowArgs& args) noexcept;
+    Result<void> BuildPreviewScene(const AnimationCompositionWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
+    void ConnectPreviewScene() noexcept;
+    // 미리 보기를 문서에 맞추고 그 시간을 눈금에 보인다.
+    void UpdatePreview() noexcept;
+    void ShowPreviewTime() noexcept;
+    // 타임라인과 미리 보기가 서로 부르지 않게 한다.
+    void DisconnectPreview() noexcept;
+    void ReleasePreview() noexcept;
+
+    // ---- 화면 ----
+
     // 타임라인의 명령, 메뉴, 끌어 놓기다.
     Result<void> BuildCommands(const AnimationCompositionWindowArgs& args) noexcept;
     AnimationCompositionWorkspace MakeWorkspace(const ui::Platform& platform) noexcept;
@@ -134,14 +169,13 @@ private:
     void ReleaseDetails() noexcept;
     // 놓을 수 있는 클립만 보이는 에셋 선택기다.
     Result<void> BuildClips() noexcept;
-    Result<void> BuildDocks() noexcept;
+    Result<void> BuildDocks(const AnimationCompositionWindowArgs& args) noexcept;
     Result<void> RegisterTabs(ui::DockManager& area) noexcept;
-    Result<void> PlaceTabs(ui::DockManager& area) noexcept;
+    Result<void> PlaceTabs(const AnimationCompositionWindowArgs& args,
+                           ui::DockManager& area) noexcept;
 
     void StartWatching() noexcept;
     Result<void> FillStatusMenu(ui::MenuBuilder& menu) noexcept;
-    bool HasNotice() const noexcept;
-    usize SegmentTotal() const noexcept;
 
     // 클립의 문제면 그 클립을 쓰는 세그먼트 모두다.
     Result<void> CollectProblemItems(const AnimationCompositionProblem& problem,
@@ -167,6 +201,11 @@ private:
     AnimationCompositionEdits edits_;
     AnimationCompositionTracks tracks_;
     SharedPtr<AnimationTimelineView> timeline_;
+    SharedPtr<AnimationCompositionPreview> preview_;
+    SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<ui::CommandList> windowCommands_;
+    // 눈금에 마지막으로 준 미리 보기의 시간이다. 같으면 다시 주지 않아 눈금만 옮길 수 있다.
+    Optional<double> followedTime_;
     SharedPtr<AnimationCompositionCommands> commands_;
     SharedPtr<AnimationCompositionDropTarget> drops_;
     // 두 속성 화면의 칸이다. 화면을 놓기 전에 비운다.

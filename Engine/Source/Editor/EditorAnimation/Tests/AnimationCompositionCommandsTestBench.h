@@ -45,7 +45,7 @@ struct CommandsBench {
         auto madeCommands = SharedPtr<AnimationCompositionCommands>::TryMake(allocator, allocator);
         auto madeDrops = SharedPtr<AnimationCompositionDropTarget>::TryMake(allocator, allocator);
         auto own =
-            DefineAnimationCompositionCommands(ownSet)
+            DefineAnimationCompositionCommands(ownSet, allocator)
                 ? shell.commands.RegisterSet(AnimationCompositionEditorCommandSetName, ownSet)
                 : Result<CommandSetToken>::Failure(ErrorCode::NotReady);
         if (!madeView || !madeModals || !madeCommands || !madeDrops || !own) {

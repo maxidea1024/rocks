@@ -4,6 +4,7 @@
 
 #include "AnimationBlendCommands.h"
 
+#include "../Preview/AnimationPreviewCommandList.h"
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationPreviewKind.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
@@ -19,17 +20,6 @@ namespace animation_blend_commands {
 
 constexpr TextLiteral CategoryText =
     Loc("AnimationBlendEditor.Commands.Category", "Animation Blend Editor");
-
-// 명령 목록은 셋을 참조로만 쥔다. 목록이 사는 동안 셋도 살게 함께 둔다.
-struct OwnedList {
-    OwnedList(Allocator& allocator, const SharedPtr<ui::CommandSet>& commandSet,
-              const ui::BindingManager& bindings) noexcept
-        : set(commandSet), list(allocator, *commandSet, bindings) {
-    }
-
-    SharedPtr<ui::CommandSet> set;
-    ui::CommandList list;
-};
 
 } // namespace animation_blend_commands
 
@@ -49,29 +39,17 @@ Result<SharedPtr<ui::CommandList>>
 MakeAnimationBlendCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
                               const ui::BindingManager& bindings,
                               const SharedPtr<AnimationBlendPreview>& preview) noexcept {
-    using namespace animation_blend_commands;
-    using Made = Result<SharedPtr<ui::CommandList>>;
-    if (!set || !preview) {
-        return Made::Failure(ErrorCode::InvalidArgument);
+    if (!preview) {
+        return Result<SharedPtr<ui::CommandList>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto owned = SharedPtr<OwnedList>::TryMake(allocator, allocator, set, bindings);
-    if (!owned) {
-        return Made::Failure(owned.Error());
-    }
-
-    ui::CommandList& list = owned.Value()->list;
-    Result<void> mapped =
-        MapAnimationPreviewMeshCommand(list, AnimationBlendEditorApplyPreviewMeshCommand,
-                                       WeakPtr<AnimationPreviewPanel>(preview->Panel()));
-    if (mapped) {
-        mapped = MapAnimationPreviewCommands(
-            list, AnimationBlendEditorCommandDomain, AnimationPreviewKind::Timeline,
-            WeakPtr<AnimationPreviewControl>(SharedPtr<AnimationPreviewControl>(preview)));
-    }
-
-    return mapped ? Made::Success(SharedPtr<ui::CommandList>(owned.Value(), &list))
-                  : Made::Failure(mapped.Error());
+    return MakeAnimationPreviewCommandList(
+        allocator, set, bindings,
+        {.domain = AnimationBlendEditorCommandDomain,
+         .kind = AnimationPreviewKind::Timeline,
+         .applyMesh = AnimationBlendEditorApplyPreviewMeshCommand,
+         .panel = WeakPtr<AnimationPreviewPanel>(preview->Panel()),
+         .control = WeakPtr<AnimationPreviewControl>(SharedPtr<AnimationPreviewControl>(preview))});
 }
 
 } // namespace rocks::editor

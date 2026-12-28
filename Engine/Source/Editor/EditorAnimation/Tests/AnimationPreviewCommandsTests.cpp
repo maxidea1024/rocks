@@ -32,6 +32,7 @@ using Kind = AnimationPreviewKind;
 constexpr uint64 Domain = 0x50524556544553ull;
 constexpr double RangeStart = 0.25;
 constexpr double RangeEnd = 0.75;
+constexpr StringView StillReason = "The time does not move";
 
 class FakePlayback final : public AnimationPreviewControl, public AnimationPreviewTimeline {
 public:
@@ -104,6 +105,10 @@ public:
         return canPlay && canSeek;
     }
 
+    Text WhyStill() const noexcept override {
+        return isStill ? Text::FromValue(StillReason) : Text();
+    }
+
     double Position() const noexcept override {
         return position;
     }
@@ -162,6 +167,7 @@ public:
     bool hasRootMotion = true;
     bool canPlay = true;
     bool canSeek = true;
+    bool isStill = false;
     bool isPlaying = false;
     bool isLooping = true;
     bool isPostProcessShown = true;
@@ -196,6 +202,10 @@ struct CommandsBench {
 
     bool IsChecked(Command command) const noexcept {
         return list.IsChecked(AnimationPreviewCommandId(Domain, command));
+    }
+
+    Text Describe(Command command) const noexcept {
+        return list.Describe(AnimationPreviewCommandId(Domain, command));
     }
 
     bool Run(Command command) const noexcept {
@@ -271,6 +281,22 @@ TEST(EditorAnimation_PreviewCommandsPlayBothWays) {
     for (const Command command :
          {Command::PlayPause, Command::PlayForward, Command::PlayReverse, Command::Loop}) {
         CHECK(bench.IsEnabled(command));
+    }
+}
+
+// 재생해도 시간이 가지 않으면 재생만 꺼지고 까닭을 툴팁에 보인다.
+TEST(EditorAnimation_PreviewCommandsTellWhyTimeIsStill) {
+    const CommandsBench bench(Kind::Timeline);
+    REQUIRE(bench.ready);
+    for (const bool isStill : {false, true}) {
+        bench.playback->isStill = isStill;
+        for (const Command command :
+             {Command::PlayPause, Command::PlayForward, Command::PlayReverse}) {
+            CHECK(bench.IsEnabled(command) == !isStill);
+            CHECK(ShowsAs(bench.Describe(command), StillReason) == isStill);
+        }
+
+        CHECK(bench.IsEnabled(Command::ToEnd) && bench.IsEnabled(Command::Loop));
     }
 }
 

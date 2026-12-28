@@ -235,6 +235,18 @@ TEST(ToolElements_TimeRulerKeysAndTicks) {
     CHECK(Near(bench.scale->CurrentTime(), 1));
     REQUIRE(bench.Tap(input::Key::End));
     CHECK(Near(bench.scale->CurrentTime(), 8.9) && bench.interactive == 0);
+
+    // 끄면 키를 위로 넘긴다. 긁기는 그대로다.
+    bench.ruler->SetHandlesPlayheadKeys(false);
+    const double time = bench.scale->CurrentTime();
+    for (const input::Key key :
+         {input::Key::Right, input::Key::Left, input::Key::Home, input::Key::End}) {
+        REQUIRE(bench.Tap(key));
+        CHECK(bench.scale->CurrentTime() == time);
+    }
+
+    REQUIRE(bench.Drag(200, 200));
+    CHECK(Near(bench.scale->CurrentTime(), 5));
 }
 
 TEST(ToolElements_PlayheadOverlayFollowsTheTime) {

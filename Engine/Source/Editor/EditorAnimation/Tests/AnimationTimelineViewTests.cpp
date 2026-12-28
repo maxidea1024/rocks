@@ -14,6 +14,7 @@
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -57,10 +58,11 @@ struct TimelineBench {
                 ++optionChanges;
                 shown = options;
             }));
-        view->SetOnTimeChanged(
-            AnimationTimelineView::TimeHandler::CreateLambda([this](double time) noexcept {
+        view->SetOnTimeChanged(AnimationTimelineView::TimeHandler::CreateLambda(
+            [this](double time, bool evaluate) noexcept {
                 ++timeChanges;
                 lastTime = time;
+                evaluates = evaluate;
             }));
         if (!view->Initialize({.source = &tracks,
                                .listener = &tracks,
@@ -119,6 +121,7 @@ struct TimelineBench {
     int32 optionChanges = 0;
     int32 timeChanges = 0;
     double lastTime = -1.0;
+    bool evaluates = false;
     bool ready = false;
 };
 
@@ -220,11 +223,19 @@ TEST(EditorAnimation_TimelineViewCurrentTime) {
     REQUIRE(bench.screen.MoveTo(bench.At(ruler, 0.999f, 0.8f)));
     CHECK(Near(view.CurrentTime(), 2.5));
     REQUIRE(bench.screen.Up(bench.At(ruler, 0.999f, 0.8f)));
+    CHECK(bench.evaluates && !view.IsScrubbing());
+    // 가운데 단추는 자세를 그대로 두라고 알린다.
+    const auto middle = [&bench, &ruler](ui::PointerEventType type, float x) noexcept {
+        return bench.screen.Send(type, bench.At(ruler, x, 0.8f), input::MouseButton::Middle);
+    };
+    REQUIRE(middle(ui::PointerEventType::Down, 0.5f) && middle(ui::PointerEventType::Move, 0.9f));
+    CHECK(view.IsScrubbing() && !bench.evaluates && Near(bench.lastTime, view.CurrentTime()));
+    REQUIRE(middle(ui::PointerEventType::Up, 0.9f));
 
-    // 컴포지션이 짧아지면 끝으로 온다.
+    // 컴포지션이 짧아지면 끝으로 온다. 사용자가 옮긴 것이 아니라 알리지 않는다.
     const int32 changes = bench.timeChanges;
     view.SetTimeline(1.0, Optional<FrameRate>(bench.assets.edits.TimelineRate()));
-    CHECK(Near(view.CurrentTime(), 1.0) && bench.timeChanges == changes + 1);
+    CHECK(Near(view.CurrentTime(), 1.0) && bench.timeChanges == changes);
     // 프레임 속도를 모르면 초로 보인다.
     REQUIRE(bench.preferences.SetDisplay(ui::TimeDisplay::Frames));
     view.SetTimeline(1.0, {});
@@ -254,6 +265,44 @@ TEST(EditorAnimation_TimelineViewKeepsTheUnitWhileTyping) {
     REQUIRE(bench.screen.app.SetFocus(0, bench.Lanes()) && bench.Refresh());
     CHECK(view.Scale().Format().display == ui::TimeDisplay::Seconds && bench.optionChanges == 2);
     CHECK(Near(view.CurrentTime(), 1.5) && Near(view.TimeBox()->Value(), 1.5));
+}
+
+// 칸에 들어갔다 나오기만 하면 옮기지 않는다. 프레임 사이의 시간이 잘리지 않는다.
+TEST(EditorAnimation_TimelineViewTimeBoxKeepsAnUntouchedTime) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    AnimationTimelineView& view = *bench.view;
+    constexpr double BetweenFrames = 1.51;
+    view.SetCurrentTime(BetweenFrames);
+    REQUIRE(bench.Refresh() && bench.screen.Click(bench.At(*view.TimeBox(), 0.5f, 0.5f)));
+    REQUIRE(view.TimeBox()->IsEditing());
+    REQUIRE(bench.screen.app.SetFocus(0, bench.Lanes()) && bench.Refresh());
+    CHECK(view.CurrentTime() == BetweenFrames && bench.timeChanges == 0);
+}
+
+// 아래 줄에 붙인 것은 Options 왼쪽에 보이고, 놓으면 떨어진다.
+TEST(EditorAnimation_TimelineViewFooter) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    const auto box = [&bench]() noexcept {
+        auto made = SharedPtr<ui::SizeBox>::TryMake(bench.screen.allocator, bench.screen.allocator);
+        CHECK(made);
+        if (made) {
+            CHECK(made.Value()->SetWidthOverride(40.0f) && made.Value()->SetHeightOverride(10.0f));
+        }
+
+        return made ? made.Value() : SharedPtr<ui::SizeBox>();
+    };
+    const SharedPtr<ui::SizeBox> first = box();
+    const SharedPtr<ui::SizeBox> second = box();
+    REQUIRE(first && second && bench.view->SetFooter(first) && bench.Refresh());
+    const Vec2 end = bench.At(*first, 1.0f, 0.5f);
+    CHECK(Near(first->GetGeometry().size.x, 40.0));
+    CHECK(end.x <= bench.At(*bench.view->OptionsButton(), 0.0f, 0.5f).x);
+    REQUIRE(bench.view->SetFooter(second) && bench.Refresh());
+    CHECK(first->Parent() == nullptr && second->Parent() != nullptr);
+    bench.view->Release();
+    CHECK(second->Parent() == nullptr);
 }
 
 TEST(EditorAnimation_TimelineViewZoomsToTheLength) {

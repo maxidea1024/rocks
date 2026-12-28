@@ -85,7 +85,8 @@ public:
              .notifications = shell->Notifications(),
              .preferences = timelinePreferences_,
              .platform = {.readClipboardText = &platform::ReadClipboardText,
-                          .writeClipboardText = &platform::WriteClipboardText}},
+                          .writeClipboardText = &platform::WriteClipboardText},
+             .viewports = viewports},
             context.Lease());
         if (!compositions) {
             graphs_.Release();

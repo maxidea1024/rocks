@@ -48,11 +48,14 @@ struct WindowBench : CompositionEditorBench {
     bool Open() noexcept {
         auto made =
             SharedPtr<AnimationCompositionWindow>::TryMake(screen.allocator, screen.allocator);
+        auto set = SharedPtr<ui::CommandSet>::TryMake(screen.allocator, screen.allocator);
         const AssetEditorArgs args = EditorArgs();
-        if (!made || !made.Value()->Build({.editor = &args,
-                                           .extensions = &extensions,
-                                           .platform = BlendWindowBench::Clipboard(),
-                                           .preferences = &preferences})) {
+        if (!made || !set || !DefineAnimationCompositionCommands(*set.Value(), screen.allocator) ||
+            !made.Value()->Build({.editor = &args,
+                                  .extensions = &extensions,
+                                  .platform = BlendWindowBench::Clipboard(),
+                                  .preferences = &preferences,
+                                  .commandSet = set.Value()})) {
             return false;
         }
 
@@ -445,9 +448,9 @@ TEST(EditorAnimation_CompositionStatusSummary) {
           summary(one, 0, true).state == State::Empty);
     // 세그먼트가 있는데 길이가 틀리면 문제다.
     CHECK((summary(one, 1, false) ==
-           AnimationCompositionStatus{.state = State::HasIssues, .issues = 1}));
+           editor::AnimationCompositionStatus{.state = State::HasIssues, .issues = 1}));
     CHECK((summary(both, 0, false) ==
-           AnimationCompositionStatus{.state = State::HasIssues, .issues = 2}));
+           editor::AnimationCompositionStatus{.state = State::HasIssues, .issues = 2}));
 }
 
 } // namespace animation_composition_window_tests_file

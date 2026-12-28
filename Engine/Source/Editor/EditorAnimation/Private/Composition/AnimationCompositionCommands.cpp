@@ -5,6 +5,9 @@
 #include "AnimationCompositionCommands.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreviewCommands.h"
+#include "../Preview/AnimationPreviewKind.h"
+#include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Timeline/AnimationTimelineTrackArea.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
@@ -47,11 +50,22 @@ constexpr TextLiteral ZoomToFitToolTip =
 
 } // namespace animation_composition_commands
 
-Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set) noexcept {
+Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set,
+                                                Allocator& allocator) noexcept {
     using namespace animation_composition_commands;
-    return set.Add(AnimationCompositionZoomToFitCommand, Text(ZoomToFitText),
-                   Text(ZoomToFitToolTip), {.primary = {.key = input::Key::F}, .secondary = {}},
-                   Text(CategoryText));
+    const Text category(CategoryText);
+    auto defined =
+        set.Add(AnimationCompositionZoomToFitCommand, Text(ZoomToFitText), Text(ZoomToFitToolTip),
+                {.primary = {.key = input::Key::F}, .secondary = {}}, category);
+    if (defined) {
+        defined = DefineAnimationPreviewMeshCommand(
+            set, AnimationCompositionApplyPreviewMeshCommand, category);
+    }
+
+    return defined
+               ? DefineAnimationPreviewCommands(set, AnimationCompositionEditorCommandDomain,
+                                                AnimationPreviewKind::Timeline, category, allocator)
+               : Move(defined);
 }
 
 AnimationCompositionCommands::AnimationCompositionCommands(Allocator& allocator) noexcept

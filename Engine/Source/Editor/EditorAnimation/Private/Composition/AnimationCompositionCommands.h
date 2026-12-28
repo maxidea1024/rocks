@@ -33,8 +33,9 @@ namespace rocks::editor {
 class EditorCommands;
 class ShellAssetBrowsing;
 
-// 이 편집기의 명령 셋에 Zoom to Fit을 정의한다. 오류: 명령 정의의 오류.
-Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set) noexcept;
+// 이 편집기의 명령 셋에 Zoom to Fit, 미리 보기의 재생, "Apply to Asset"을 정의한다. 오류: 명령
+// 정의의 오류.
+Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set, Allocator& allocator) noexcept;
 
 // 컴포지션 타임라인의 단축키, 오른쪽 메뉴, 이름 팝업, 두 번 누르기다(Docs/Design/
 // AnimationComposition 13.14.6절 — UE FAnimTimelineTrack_Montage, SMontageEditor). 단축키는 트랙이

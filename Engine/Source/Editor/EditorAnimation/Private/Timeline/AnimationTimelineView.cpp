@@ -210,6 +210,8 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     }
 
     ruler_->SetPlayRangeLocked(true);
+    // 이 키는 창의 재생 명령이다.
+    ruler_->SetHandlesPlayheadKeys(false);
     ruler_->SetOnScrub(
         ui::TimeRuler::ScrubHandler::CreateRaw(this, &AnimationTimelineView::OnScrub));
     lanes_->SetOnScrolled(Delegate<void()>::CreateLambda([this]() noexcept {
@@ -326,11 +328,13 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeOptionsButton() noexce
         ui::MakePlainLabel(allocator_, args_.shaper, Text(OptionsText), ui::NormalFontSize);
     auto combo = SharedPtr<ui::ComboButton>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    if (!label || !combo || !row) {
-        return Made::Failure(!label ? label.Error() : !combo ? combo.Error() : row.Error());
+    auto footer = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
+    if (!label || !combo || !row || !footer) {
+        return Made::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
 
     options_ = Move(combo.Value());
+    footerPlace_ = Move(footer.Value());
     auto done = options_->Construct({.content = label.Value(),
                                      .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
                                          this, &AnimationTimelineView::MakeOptionsMenu)});
@@ -345,10 +349,13 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeOptionsButton() noexce
 
     if (done) {
         ui::StackSlot slot = ui::Fill(1.0f);
-        slot.after = Gap;
-        slot.mainAlignment = ui::StackAlignment::End;
         slot.alignment = ui::StackAlignment::Center;
-        done = row.Value()->TryAddSlot(options_, slot);
+        done = row.Value()->TryAddSlot(footerPlace_, slot);
+    }
+
+    if (done) {
+        done = row.Value()->TryAddSlot(
+            options_, {.before = Gap, .after = Gap, .alignment = ui::StackAlignment::Center});
     }
 
     if (!done) {
@@ -414,6 +421,11 @@ void AnimationTimelineView::FillOptionsMenu(ui::MenuBuilder& menu) noexcept {
 
 void AnimationTimelineView::Release() noexcept {
     timer_.Reset();
+    if (footerPlace_) {
+        // 떼는 것은 실패하지 않는다.
+        (void)SetFooter({});
+    }
+
     if (options_) {
         options_->DisconnectMenu();
     }
@@ -452,7 +464,33 @@ void AnimationTimelineView::Release() noexcept {
     args_ = {};
 }
 
+Result<void> AnimationTimelineView::SetFooter(const SharedPtr<ui::Element>& footer) noexcept {
+    if (!footerPlace_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (footer_) {
+        (void)footerPlace_->RemoveChild(*footer_);
+        footer_.Reset();
+    }
+
+    if (!footer) {
+        return Result<void>::Success();
+    }
+
+    auto added = footerPlace_->TryAddChild(footer);
+    if (added) {
+        footer_ = footer;
+    }
+
+    return added;
+}
+
 // ---- 시간 ----
+
+bool AnimationTimelineView::IsScrubbing() const noexcept {
+    return ruler_ && ruler_->IsScrubbing();
+}
 
 bool AnimationTimelineView::ShowsFrames() const noexcept {
     return scale_->Format().display == ui::TimeDisplay::Frames;
@@ -498,8 +536,9 @@ void AnimationTimelineView::SetTimeline(double length, const Optional<FrameRate>
         ZoomToFit();
     }
 
+    // 사용자가 옮긴 것이 아니라 알리지 않는다. 재생은 새 판을 받을 때 스스로 자른다.
     if (scale_->CurrentTime() > seconds) {
-        MoveTime(seconds);
+        SetCurrentTime(seconds);
     }
 }
 
@@ -573,7 +612,7 @@ void AnimationTimelineView::MoveTime(double time) noexcept {
     scale_->SetCurrentTime(math::Clamp(time, 0.0, length_));
     ShowTime();
     if (scale_->CurrentTime() != before) {
-        onTimeChanged_.ExecuteIfBound(scale_->CurrentTime());
+        onTimeChanged_.ExecuteIfBound(scale_->CurrentTime(), true);
     }
 }
 
@@ -598,14 +637,18 @@ void AnimationTimelineView::OnScrub(double time, ui::EditChange change, bool eva
     const double inside = math::Clamp(time, 0.0, length_);
     scale_->SetCurrentTime(inside, evaluate);
     ShowTime();
-    onTimeChanged_.ExecuteIfBound(inside);
+    onTimeChanged_.ExecuteIfBound(inside, evaluate);
 }
 
 void AnimationTimelineView::OnTimeTyped(double value) noexcept {
-    // 프레임으로 보일 때 칸을 거치기만 하면 프레임 사이의 시간이 잘리지 않는다.
-    if (value != ToBoxValue(scale_->CurrentTime())) {
-        MoveTime(ToSeconds(value));
+    // 칸을 거치기만 했으면 옮기지 않는다. 프레임 사이의 시간이 잘리거나, 재생하는 동안 치기 시작한
+    // 때로 돌아가지 않는다.
+    if (boxValue_ && value == *boxValue_) {
+        return;
     }
+
+    boxValue_ = value;
+    MoveTime(ToSeconds(value));
 }
 
 void AnimationTimelineView::ShowTime() noexcept {
@@ -616,7 +659,8 @@ void AnimationTimelineView::ShowTime() noexcept {
     }
 
     shownTime_ = time;
-    Warn(time_->SetValue(ToBoxValue(time)), "current time");
+    boxValue_ = ToBoxValue(time);
+    Warn(time_->SetValue(*boxValue_), "current time");
     String seconds(allocator_);
     if (auto written =
             ui::FormatTime({.display = ui::TimeDisplay::Seconds}, time, SecondsResolution, seconds);
