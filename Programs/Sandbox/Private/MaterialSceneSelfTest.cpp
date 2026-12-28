@@ -17917,6 +17917,13 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
+// 장면 LM·VL의 프레임 번호다. 프레임끼리 견주므로 다층 저장의 dither(View frameIndexMod8)가 모든
+// 프레임에서 같아야 한다.
+constexpr uint64 BakedSceneFrame(uint32 step) noexcept {
+    constexpr uint64 NoisePeriod = 8;
+    return FirstFrame + 1 + step * NoisePeriod;
+}
+
 // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1, MaterialSceneLightmap.h)을 그리고 대조한다.
 constexpr render::RenderSceneId LightmapSceneId{67, 1, 0};
 
@@ -18111,7 +18118,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const LightmapSceneFrame sceneFrame = static_cast<LightmapSceneFrame>(step);
         const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(sceneFrame)};
         const render::ViewDesc view = MakeLightmapSceneView(path, sceneFrame);
-        const uint64 frame = FirstFrame + 1 + step;
+        const uint64 frame = BakedSceneFrame(step);
         if (sceneFrame == LightmapSceneFrame::LightmapDensity) {
             // 뒤에는 보기 모드 프레임만 있어 나머지 설정은 기본값이어도 된다.
             render::RendererSystemSettings settings;
@@ -18155,6 +18162,8 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.lightmapAtlasAdds = atlases;
             packet.changes.adds = baked;
@@ -18413,6 +18422,8 @@ void RunLightOverlapScene(graphics::Device& device, Allocator& allocator,
                         Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
                     packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
                     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+                    packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+                    packet.changes.specularProfileAdds = content.specularProfileAdds.View();
                     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
                 }
 
@@ -18508,6 +18519,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
     desc.volumetricFog = VolumeLightmapSceneFogSettings();
+    // 화면이 작아 spot 그림자가 해상도 fade 구간(32–64 texel)에 든다. 가림만 견주도록 fade를 끈다.
+    desc.shadows.fadeResolution = 1;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -18603,7 +18616,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         const render::RenderLightUpdate lightUpdate{lightId,
                                                     VolumeLightmapSceneLight(sceneFrame, origin)};
         const render::ViewDesc view = MakeVolumeLightmapSceneView(path, sceneFrame, origin);
-        const uint64 frame = FirstFrame + 1 + step;
+        const uint64 frame = BakedSceneFrame(step);
         render::RenderVolumeLightmapUse use;
         render::RendererFramePacket packet;
         packet.scene = VolumeLightmapSceneId;
@@ -18613,6 +18626,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.lightmapAtlasAdds =
                 Span<const render::RenderLightmapAtlasAdd>(&atlas, 1);
@@ -34370,12 +34385,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 return &leases[leases.Size() - 1];
             };
 
-            // 시험 텍스처 셋(고정 id — TestContent 임포트: 체커, 마스크, 교체 체커)을 올린다.
-            // ClearCoat 아래 법선 콘텐츠는 텍스처가 없다.
+            // 시험 텍스처 넷(고정 id — TestContent 임포트: 체커, 마스크, 교체 체커, 변위 높이)을
+            // 올린다. ClearCoat 아래 법선 콘텐츠는 텍스처가 없다.
             const AssetId textureIds[] = {
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
-                AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
+                AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value(),
+                AssetId::TryParse("9d0c4b1e-52a7-4f36-8c1b-60e2f7a3d511").Value()};
             constexpr usize CheckerTextureIndex = 0;
             constexpr usize SwapTextureIndex = 2;
             bool loaded =
@@ -34386,6 +34402,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     load(textureIds[textureIndex], GeneratedType<Texture>::Id());
                 loaded = loaded && lease != nullptr;
                 if (lease == nullptr) {
+                    printf("    test texture %zu was not loaded from the cook\n", textureIndex);
                     continue;
                 }
 
@@ -34408,6 +34425,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     auto uploaded = UploadTexture(device, handles, allocator, *textureValue.Value(),
                                                   *packageValue.Value(), mips, swizzle);
                     loaded = loaded && uploaded.IsOk();
+                    if (!uploaded) {
+                        printf("    test texture %zu was not uploaded: %s\n", textureIndex,
+                               ErrorCodeName(uploaded.Error()));
+                    }
+
                     if (uploaded) {
                         const Texture& value = *textureValue.Value();
                         (void)content.textures.TryPushBack(UploadedTexture{
@@ -34564,6 +34586,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         }
                     }
 
+                    if (ref.slot.IsNull()) {
+                        printf("    material %s uses a texture in slot %zu that is not a test "
+                               "texture\n",
+                               MaterialPaths[index], slot);
+                    }
+
                     loaded = loaded && !ref.slot.IsNull() &&
                              content.textureRefs[index].TryPushBack(ref).IsOk();
                 }
@@ -34597,9 +34625,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = false;
             }
 
-            if (testContent && content.textures.Size() != SwapTextureIndex + 1) {
+            if (testContent && content.textures.Size() != textureCount) {
                 printf("    %zu test textures were uploaded, expected %zu\n",
-                       content.textures.Size(), SwapTextureIndex + 1);
+                       content.textures.Size(), textureCount);
                 loaded = false;
             }
 
@@ -34621,6 +34649,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                           : Result<Material*>::Failure(resolved.Error());
                     content.engineDefault = value ? value.Value() : nullptr;
                 });
+            }
+
+            if (content.engineDefault == nullptr) {
+                printf("    the engine default material was not loaded\n");
             }
 
             loaded = loaded && content.engineDefault != nullptr &&

@@ -56,8 +56,9 @@ constexpr Color UnusedSkyTexel(255, 128, 255, 20);
 // cube 해상도로 적분한 SH의 오차다. 비율은 서로 나눠 없어진다.
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
-// 다층 저장이 색을 한 번 더 양자화해 생기는 오차다(장면 LS의 평균 한도와 같다).
-constexpr double LayeredColorTolerance = 0.03;
+// 다층 저장의 확산색 bit 수다(LayeredSurfaceTypes.rsh LayeredColorRedGreenBits·BlueBits).
+constexpr uint32 LayeredRedGreenBits = 7;
+constexpr uint32 LayeredBlueBits = 6;
 
 // 반사 capture다. 배율을 재기 쉽게 반사만 밝게 한다. 평균 밝기에는 이 값이 들어가지 않는다.
 constexpr double CaptureBrightness = 10.0;
@@ -228,6 +229,18 @@ bool FillLightmapSceneTexels(Array<Color>& texels) noexcept {
     return FillTexels(texels, ColorTexel, DirectionTexel, UnusedTexel);
 }
 
+double LayeredDiffuseError(const Vec3d& diffuse) noexcept {
+    const auto channel = [](double color, uint32 bits) noexcept {
+        const double code = math::Sqrt(color) * static_cast<double>((1u << bits) - 1u);
+        const double low = math::Floor(code) / code;
+        const double high = (math::Floor(code) + 1.0) / code;
+        return math::Max(1.0 - low * low, high * high - 1.0);
+    };
+    return math::Max(
+        channel(diffuse.x, LayeredRedGreenBits),
+        math::Max(channel(diffuse.y, LayeredRedGreenBits), channel(diffuse.z, LayeredBlueBits)));
+}
+
 bool FillLightmapSceneShadowTexels(Array<Color>& texels) noexcept {
     return FillTexels(texels, ShadowTexel, ShadowTexel, UnusedShadowTexel);
 }
@@ -378,7 +391,8 @@ namespace {
 // 하늘 프레임 다섯을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
 void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool readsSkyOcclusion,
                            DecalCheck check) noexcept {
-    const double colorTolerance = layered ? LayeredColorTolerance : 0.0;
+    // 프레임끼리 견줄 때는 두 프레임의 잡음이 같아 다층 저장의 오차가 나눠져 없어진다.
+    const double colorTolerance = layered ? LayeredDiffuseError(BaseColor * (1.0 - Metallic)) : 0.0;
     const Array<uint8>& base = frames[static_cast<usize>(LightmapSceneFrame::SkyBaked)];
     const double weight = SkyLobe(Vec3d(-1.0, 0.0, 0.0)) * (1.0 - Metallic);
     const Vec3d expected(SkyColor.x * SkyLowerColor.x * BaseColor.x * weight,
@@ -422,10 +436,10 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
             name, dynamicError, lightmapError, recapturedError, ratioSample, ratio, ratioError);
         check(dynamicError <= SkyTolerance + colorTolerance,
               "scene LM dynamic sky light matches the lower hemisphere irradiance");
-        check(lightmapError <= RelativeTolerance + colorTolerance,
+        check(lightmapError <= RelativeTolerance,
               "scene LM sky light added with the lightmap matches the dynamic sky light");
         check(
-            recapturedError <= RelativeTolerance + colorTolerance,
+            recapturedError <= RelativeTolerance,
             "scene LM sky light added with the lightmap is kept in a frame that captures the sky");
         check(ratioError <= SkyRatioTolerance,
               side == 0

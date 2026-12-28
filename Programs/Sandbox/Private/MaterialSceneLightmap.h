@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderLightmapTexelMark.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
@@ -148,11 +149,14 @@ rocks::Vec4 LightmapSceneDensityScaleBias() noexcept;
 // 비스듬히 보이게 돌린 오른쪽 벽이다.
 rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 
+// 다층 저장이 확산색 diffuse를 되돌릴 때의 가장 큰 상대 오차다. 색은 감마 2의 7·7·6 bit이고,
+// 프레임과 화소마다 다른 잡음이 이웃한 두 값 가운데 하나를 고른다(LayeredSurfaceTypes.rsh).
+double LayeredDiffuseError(const rocks::Vec3d& diffuse) noexcept;
+
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
-// layered는 다층 저장으로 그렸는가다. base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜
-// 정확하다.
+// layered는 다층 저장으로 그렸는가다. 되돌린 확산색이 LayeredDiffuseError만큼 다를 수 있다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
                         bool layered, bool readsMasks, bool readsSkyOcclusion,
                         LightmapSceneVoxelGi voxelGi, DecalCheck check) noexcept;

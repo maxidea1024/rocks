@@ -114,8 +114,8 @@
 | 시험용 머티리얼이 연결했는데도 검다 | 8.8 |
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 | 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
-| self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다 | 8.11 |
-| 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.12 |
+| self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다 | 8.12 |
+| 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -735,14 +735,14 @@
 - **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
 
-### 8.11 self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다
+### 8.12 self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다
 
 - **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
 - **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
 - **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
 - **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
 
-### 8.12 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
+### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
 
 - **증상:** 다른 빌드와 함께 돌린 self-test가 "only the drawn morph target has a weight"로 실패한다. 다시 돌리면 통과한다. 캡처에서 morph 줄이 꺼져 있고 정점 수가 비어 있다.
 - **원인:** 검사는 morph가 있는 메시를 만들어 목록에 넘긴다. 바로 앞의 편집 때문에 메시를 다시 준비하는데, 검사가 프레임을 그리는 동안 그 로드가 끝나면 미리보기가 실제 메시를 알려 만든 메시를 덮는다. 프레임이 느릴수록 잘 겹친다.
