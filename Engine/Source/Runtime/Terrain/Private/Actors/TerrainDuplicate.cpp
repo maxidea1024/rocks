@@ -13,12 +13,13 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
-#include <Terrain/World/TerrainInfo.h>
-#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/ActorDuplicateContext.h>
 #include <World/EntityRef.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
+
+#include "TerrainRegionPlace.h"
 
 namespace rocks {
 
@@ -79,6 +80,33 @@ Result<void> SeparateEditData(ActorDuplicateContext& context, ObjectHandle proxy
     }
 
     return Result<void>::Success();
+}
+
+// region을 새 주인에 맞는 자리에 둔다. 둘을 따로 옮기면 마지막 자리의 반올림이 달라, 등록이 다시
+// 맞추고 레벨을 바뀐 것으로 본다.
+Result<void> PlaceWithOwner(World& world, const TerrainRegion& region,
+                            ObjectHandle owner) noexcept {
+    ObjectHandle ownerRoot{};
+    IntVec2 ownerBase{};
+    if (auto read = world.With<Terrain>(owner,
+                                        [&](Terrain& terrain) noexcept {
+                                            ownerRoot = terrain.RootComponent();
+                                            ownerBase = terrain.sectionBase;
+                                        });
+        !read) {
+        return read;
+    }
+
+    auto place = world.With<SceneComponent>(
+        ownerRoot, [](SceneComponent& root) noexcept { return root.RelativeTransform(); });
+    if (!place) {
+        return Result<void>::Failure(place.Error());
+    }
+
+    return world.With<SceneComponent>(region.RootComponent(), [&](SceneComponent& root) noexcept {
+        return root.SetRelativeTransform(
+            TerrainRegionPlace(place.Value(), ownerBase, region.sectionBase));
+    });
 }
 
 // region의 이름이 도구가 지은 것이면 새 주인의 이름으로 지어 out에 쓴다. 아니면 out을 비워 둔다.
@@ -166,19 +194,18 @@ Result<void> Terrain::AppendDuplicateParts(Array<ObjectHandle>& out) const noexc
         return Result<void>::Success();
     }
 
+    // 색인은 크기가 어긋난 region을 빼고, 같은 GUID를 가진 다른 지형의 것은 더한다. World에서 이
+    // 지형을 가리키는 것을 찾는다.
     World& world = GetWorld();
-    const auto* const subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
-    const TerrainInfo* const info =
-        subsystem != nullptr ? subsystem->FindInfo(terrainGuid) : nullptr;
-    for (usize index = 0; info != nullptr && index < info->RegionCount(); ++index) {
-        const ObjectHandle region = info->RegionAt(index);
-        if (world.IsPendingDestroy(region)) {
-            continue;
+    ErrorCode error = ErrorCode::None;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (error != ErrorCode::None || world.IsPendingDestroy(actor)) {
+            return;
         }
 
         ObjectHandle owner{};
-        auto read = world.With<TerrainRegion>(region, [&](TerrainRegion& value) noexcept {
-            auto found = RegionOwner(world, value);
+        auto read = world.With<TerrainRegion>(actor, [&](TerrainRegion& region) noexcept {
+            auto found = RegionOwner(world, region);
             if (!found) {
                 return Result<void>::Failure(found.Error());
             }
@@ -187,20 +214,18 @@ Result<void> Terrain::AppendDuplicateParts(Array<ObjectHandle>& out) const noexc
             return Result<void>::Success();
         });
         if (!read) {
-            return read;
+            // 지형의 region이 아닌 Actor다.
+            error = read.Error() == ErrorCode::TypeMismatch ? ErrorCode::None : read.Error();
+            return;
         }
 
-        // 같은 GUID를 가진 다른 지형의 region은 가져오지 않는다.
-        if (owner != Handle()) {
-            continue;
+        if (owner == Handle()) {
+            if (auto pushed = out.TryPushBack(actor); !pushed) {
+                error = pushed.Error();
+            }
         }
-
-        if (auto pushed = out.TryPushBack(region); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
+    });
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 Result<void> Terrain::OnDuplicated(ActorDuplicateContext& context) noexcept {
@@ -240,6 +265,10 @@ Result<void> TerrainRegion::OnDuplicated(ActorDuplicateContext& context) noexcep
     // 주인 없이 복제되지 않지만, 주인이 region을 알리는 규칙이 바뀌어도 이름만은 그대로 둔다.
     if (context.SourceOf(owner.Value()).IsNull()) {
         return Result<void>::Success();
+    }
+
+    if (auto placed = PlaceWithOwner(GetWorld(), *this, owner.Value()); !placed) {
+        return placed;
     }
 
     String label(TerrainAllocator());

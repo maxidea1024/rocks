@@ -256,6 +256,9 @@ Result<void> ActorDuplicator::GatherScenes(const Vec3d& offset) noexcept {
                 source.parentSource =
                     scene.parentNode == NotCopied ? NotCopied : nodeSources_[scene.parentNode];
                 scene.moves = moving && (scene.parentNode == NotCopied || absolute);
+            } else if (root.Value().IsNull() && scene.parentNode == NotCopied) {
+                // 루트를 정하지 않은 Actor는 Actor 안에 부모가 없는 것이 모두 자리를 정한다.
+                scene.moves = moving;
             }
 
             if (auto planned = PlanPlace(scene, offset); !planned) {

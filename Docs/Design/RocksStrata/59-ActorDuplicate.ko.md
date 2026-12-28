@@ -75,7 +75,7 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
 쓰기 전에 모두 검사한다.
 
 1. 진입 검사(`EnterStructural`), 목록 검사, Actor마다 `CheckActorDuplicate`. 기록 자리를 확보한다.
-2. 옮길 자리: offset이 0이 아니면 옮길 루트마다 소스에서 새 상대 위치를 계산한다. 부모의 크기가 0이라 계산할 수 없으면 여기서 실패한다. 옮길 루트는 부모가 사본이 아니거나 없는 것, 또는 위치가 절대(`absoluteLocation`)인 것이다. 함께 복제하는 부모를 따라가는 루트는 계산하지 않는다.
+2. 옮길 자리: offset이 0이 아니면 옮길 루트마다 소스에서 새 상대 위치를 계산한다. 부모의 크기가 0이라 계산할 수 없으면 여기서 실패한다. 옮길 루트는 부모가 사본이 아니거나 없는 것, 또는 위치가 절대(`absoluteLocation`)인 것이다. 함께 복제하는 부모를 따라가는 루트는 계산하지 않는다. 루트를 정하지 않은 Actor는 부모가 사본이 아니거나 없는 SceneComponent를 모두 루트처럼 옮긴다.
 3. 노드 모으기: 소스마다 `World::CollectSubtree`다. 저장하지 않는 객체(`IsUnsaveableObject`)와 그 아래는 뺀다.
 4. 저장: `SaveObjectGraphSet`. `UnsaveablePolicy::Exclude`, 집합 밖은 강한 것과 weak 모두 import, 한도는 레벨 본문과 같은 크기다(기본값 4096개는 Actor 천여 개면 넘는다). `DuplicateTransient`와 `NonTryoutDuplicateTransient` 필드는 뺀다.
 5. Entity ID: 소스마다 새 Guid를 먼저 낸다.
@@ -161,7 +161,7 @@ EditorTests의 `ActorDuplicate_*`.
 | 참조 | 사본끼리의 강한(서로 가리키는 것 포함), weak, `SoftEntityId`. 밖을 가리키는 참조. 없어진 weak. 레벨 인스턴스 둘에서 같은 Actor를 하나씩, 다른 Level의 사본을 가리키는 `SoftEntityId` |
 | 이벤트 | 사본끼리의 연결, 찾지 못한 함수의 연결이 남음, redo 뒤와 여러 Actor 삭제의 undo 뒤에도 이어짐 |
 | 부착 | 부모와 자식을 함께, 자식만, socket, 자식이 목록에서 앞에 있는 경우, Level을 넘는 부모, 서로의 다른 component에 붙은 두 Actor, 등록 hook이 끝난 부모와 자리를 봄 |
-| 옮기기 | 부모가 있는 것과 없는 것, 회전하고 크기를 바꾼 부모 아래, 함께 복제한 자식이 두 번 옮겨지지 않음, 위치가 절대인 자식, 크기가 0인 부모 |
+| 옮기기 | 부모가 있는 것과 없는 것, 회전하고 크기를 바꾼 부모 아래, 함께 복제한 자식이 두 번 옮겨지지 않음, 위치가 절대인 자식, 크기가 0인 부모, 루트를 정하지 않은 Actor |
 | 이름 | 숫자, 같은 이름 여럿, 빈 label, 가장 긴 label |
 | 차례 | `copies`가 `sources`와 같은 차례, Level 둘 |
 | 거부 | 까닭마다 하나와 아무것도 남지 않음 |

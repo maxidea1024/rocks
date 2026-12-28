@@ -73,12 +73,13 @@ class ActorDuplicateContext {
 ### 19.5 지형이 하는 일
 
 - `Terrain::CanBeDuplicated()`는 참이다. `TerrainRegion`은 거짓이다.
-- `Terrain::AppendDuplicateParts`는 색인(`TerrainInfo`)의 region 가운데 `terrain`이 이 Actor를 가리키는 것을 정렬된 차례로 더한다. 색인은 GUID로만 묶으므로, 같은 GUID의 다른 지형이 있어도 남의 region을 가져오지 않는다. 색인에 없는 지형(GUID가 null이거나 크기가 어긋난 것)은 일부가 없다.
+- `Terrain::AppendDuplicateParts`는 World의 region 가운데 `terrain`이 이 Actor를 가리키는 것을 모두 더한다. 색인(`TerrainInfo`)은 쓰지 않는다. 색인은 GUID로만 묶어 같은 GUID를 가진 다른 지형의 region까지 들고, component 크기가 어긋나 등록하지 못한 region은 빠져 있다. 빠진 채 복제하면 알리지 않고 땅이 없는 사본이 된다.
 - `TerrainProxy::OnDuplicated`(주인과 region)
   1. `terrainGuid`와, 주인이면 `editLayers`의 `guid`를 `FreshGuid`로 바꾼다.
   2. component마다 편집 데이터의 layer GUID(`layers`, `merged`의 brush 단 줄)를 같은 값으로 바꾸고 줄의 차례를 다시 맞춘다. 패치의 줄은 그대로 둔다. 옛 layer를 가리키는 줄은 지운 것으로 보고 다시 병합한다. 줄까지 바꾸면 로드하지 않은 레벨의 패치가 "빠진 것"으로 남아 쿠킹을 막는다.
   3. 이웃 지형의 경계 높이(`neighborEdges`)를 비우고, 비운 component에 높이 병합을 예약한다. 옮긴 사본의 이웃은 원래 지형의 이웃이 아니다. 로드하지 않은 이웃의 줄은 저절로 지워지지 않는다.
   4. `polyteGroups`를 비운다. 저장할 때 다시 만들고, 그때까지는 높이맵으로 그린다(새 지형과 같다).
+- **region의 자리.** `TerrainRegion::OnDuplicated`가 새 주인의 자리에서 다시 계산한다(`TerrainRegionPlace`, 등록의 맞추기와 같은 식). 주인과 region을 따로 옮기면 마지막 자리의 반올림이 다를 수 있다. 등록은 값을 정확히 견주므로 region을 고치고 레벨을 바뀐 것으로 표시하는데, 그 변경은 undo 기록에 없다.
 - **region의 이름.** 이름 뒤의 `_Region_X0_Y1`은 칸이다. 겹치지 않게 숫자를 올리면 없는 칸의 이름이 된다. 소스의 이름이 도구가 지은 모양 그대로면 새 주인의 이름으로 다시 짓는다. 사용자가 바꾼 이름이면 Actor 복제가 지은 이름을 둔다. 이름을 짓는 함수를 `TerrainTools`에서 `Terrain`의 에디터 코드로 옮겨 함께 쓴다.
 - `TerrainPatchComponent::OnDuplicated`와 `TerrainBrush::OnDuplicated`: `terrain`이 이번 사본을 가리키면 `editLayer`를 `FreshGuid(그 지형, 옛 값)`으로 바꾼다. 아니면 그대로다.
 - `TerrainPatchPlacement`는 패치의 지형이 같은 만들기 묶음에 있으면 우선순위를 두고 자리만 붙인다.
@@ -144,6 +145,8 @@ class ActorDuplicateContext {
 | 목록에 있는 일부는 더하지 않는다 | 그 경우의 거부와 `copies`의 자리를 정했다 |
 | brush와 패치는 키가 새 값이라 다시 병합하고 결과가 같다 | brush의 줄에는 키가 없다. 자리가 바뀌면 다시 돌고 결과가 다를 수 있다. 패치는 우선순위를 지켜야 같다(TND72) |
 | 이웃 경계는 다루지 않았다 | 비우고 높이 병합을 예약한다 |
+| region의 자리는 Actor 복제가 옮긴 값 그대로 | 새 주인의 자리에서 다시 계산한다(구현 리뷰) |
+| 일부를 색인에서 찾는다 | World에서 찾는다. 등록하지 못한 region도 함께 복제한다(구현 리뷰) |
 | region의 이름은 다루지 않았다 | 새 주인의 이름으로 다시 짓는다 |
 | 편집 모드의 대상은 바뀌지 않는다. Ctrl+D는 저절로 켜진다 | 사본을 고르면 바뀐다. 명령은 Strata의 일이다 |
 | 큰 지형은 다루지 않았다 | 구조 기록의 한도(19.4절)와 노드마다의 편집 데이터 |

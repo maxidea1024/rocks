@@ -10,6 +10,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
@@ -227,6 +228,53 @@ TEST(TerrainEditor_SplineMeshesFollowTerrain) {
     scene.Tick();
     REQUIRE(world.Settle());
     CHECK(MeshHolder(world).IsNull());
+    CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
+}
+
+// 지형을 복제하면 다음 Tick이 사본의 메시를 따로 만든다. 만든 메시의 Actor는 복제하지 않는다.
+// undo가 없애고 redo가 같은 GUID로 다시 만든다.
+TEST(TerrainEditor_SplineMeshesFollowDuplicate) {
+    MeshEditScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    TransactionHistory& history = scene.editor.History();
+    const TerrainWorldSubsystem& subsystem = scene.editor.scene.Subsystem();
+    const ObjectHandle holder = MeshHolder(world);
+    const ObjectHandle sources[] = {scene.editor.scene.owner};
+    ObjectHandle copies[1];
+    {
+        TransactionScope scope(history, "Duplicate Terrain");
+        REQUIRE(editor::DuplicateActorsRecorded(history, world, sources,
+                                                {.offset = Vec3d(0.0, 100000.0, 0.0)}, copies));
+    }
+
+    CHECK(MeshHolder(world) == holder && scene.Count() == MeshCount);
+    scene.Tick();
+    CHECK(scene.Count() == MeshCount * 2 && subsystem.SplineMeshActors().Size() == 2);
+    // 사본을 만든 메시의 Actor다. 없으면 null GUID다.
+    const auto copyHolderGuid = [&]() noexcept {
+        Guid guid;
+        for (const ObjectHandle actor : subsystem.SplineMeshActors()) {
+            if (!(actor == holder)) {
+                CHECK(world.With<Actor>(
+                    actor, [&](Actor& value) noexcept { guid = value.GetEntityGuid(); }));
+            }
+        }
+
+        return guid;
+    };
+    const Guid guid = copyHolderGuid();
+    CHECK(!(guid == Guid{}));
+
+    REQUIRE(history.Undo());
+    REQUIRE(world.Settle());
+    scene.Tick();
+    REQUIRE(world.Settle());
+    CHECK(MeshHolder(world) == holder && scene.Count() == MeshCount);
+    REQUIRE(history.Redo());
+    scene.Tick();
+    CHECK(scene.Count() == MeshCount * 2 && copyHolderGuid() == guid);
+    CHECK(history.UndoCount() == 1);
     CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
 }
 

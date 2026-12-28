@@ -981,6 +981,44 @@ TEST(ActorDuplicate_MovesAbsoluteAndRefusesFlatParent) {
 }
 
 // 이름은 받은 차례로 비는 숫자를 받는다. 빈 이름은 타입 이름에서 짓고, 긴 이름은 줄인다.
+// 루트를 정하지 않은 Actor는 부모가 없는 component가 모두 옮겨진다. 붙은 것은 부모를 따라간다.
+TEST(ActorDuplicate_MovesActorWithoutRoot) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    ObjectHandle parts[3];
+    for (usize index = 0; index < 3; ++index) {
+        auto added = world.AddComponent<SceneComponent>(actor.Value());
+        REQUIRE(added);
+        parts[index] = added.Value();
+        REQUIRE(world.With<SceneComponent>(parts[index], [index](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(Vec3d(1.0 + static_cast<double>(index), 0.0, 0.0));
+        }));
+    }
+
+    REQUIRE(fixture.Attach(parts[2], parts[1]));
+    REQUIRE(world.With<Actor>(
+        actor.Value(), [](Actor& value) noexcept { CHECK(value.RootComponent().IsNull()); }));
+    const ObjectHandle sources[] = {actor.Value()};
+    ObjectHandle copies[1];
+    REQUIRE(fixture.Duplicate(sources, copies, Vec3d(0.0, 10.0, 0.0)));
+    bool found[3] = {};
+    REQUIRE(world.With<Actor>(copies[0], [&](Actor& copy) noexcept {
+        CHECK(copy.Components().Size() == 3);
+        for (const ObjectHandle part : copy.Components()) {
+            CHECK(world.With<SceneComponent>(part, [&](SceneComponent& scene) noexcept {
+                for (usize index = 0; index < 3; ++index) {
+                    const Vec3d place(1.0 + static_cast<double>(index), 10.0, 0.0);
+                    found[index] = found[index] || scene.WorldLocation() == place;
+                }
+            }));
+        }
+    }));
+    CHECK(found[0] && found[1] && found[2]);
+}
+
 TEST(ActorDuplicate_Labels) {
     Fixture fixture;
     REQUIRE(fixture.Start());

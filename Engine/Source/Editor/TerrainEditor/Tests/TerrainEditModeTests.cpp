@@ -9,6 +9,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -748,6 +749,47 @@ TEST(TerrainEditMode_TargetFollowsWorld) {
     CHECK(mode.TerrainGuid() == second);
     REQUIRE(mode.SetTerrain(first));
     CHECK(mode.TerrainGuid() == first);
+}
+
+// 복제한 지형을 고르면 대상이 된다. New 도구가 켜져 있으면 새로 만든 지형처럼 바로 대상이 된다.
+TEST(TerrainEditMode_TargetFollowsDuplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env) && scene.Settle());
+    TerrainEditMode& mode = *scene.Mode();
+    World& world = scene.tools.setup.GetWorld();
+    TransactionHistory& history = scene.tools.setup.History();
+    const Guid first = mode.TerrainGuid();
+    REQUIRE(PartsInfo(world, first) != nullptr);
+    const ObjectHandle sources[] = {PartsInfo(world, first)->Owner()};
+    ObjectHandle copies[1];
+    const auto duplicate = [&]() noexcept {
+        editor::TransactionScope scope(history, "Duplicate Terrain");
+        return editor::DuplicateActorsRecorded(history, world, sources,
+                                               {.offset = Vec3d(0.0, 100000.0, 0.0)}, copies)
+                   .IsOk() &&
+               scope.IsOpen();
+    };
+    const auto isCopy = [&]() noexcept {
+        const TerrainInfo* info = PartsInfo(world, mode.TerrainGuid());
+        return info != nullptr && info->Owner() == copies[0];
+    };
+
+    REQUIRE(mode.SetTool(TerrainToolKind::Select));
+    REQUIRE(duplicate());
+    REQUIRE(scene.Settle());
+    CHECK(mode.TerrainGuid() == first);
+    REQUIRE(scene.Select(copies));
+    CHECK(isCopy() && mode.Tool() == TerrainToolKind::Select);
+    REQUIRE(history.Undo());
+    REQUIRE(scene.Settle());
+    CHECK(mode.TerrainGuid() == first);
+
+    REQUIRE(mode.SetTool(TerrainToolKind::New) && scene.Settle());
+    REQUIRE(duplicate());
+    REQUIRE(scene.Settle());
+    CHECK(isCopy() && mode.Tool() == TerrainToolKind::Select);
 }
 
 TEST(TerrainEditMode_NoOwnerPrompts) {
