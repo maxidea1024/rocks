@@ -188,6 +188,16 @@ TEST(VirtualTextureInfo_SizeUnits) {
     CHECK(Reads(VirtualTexturePageTableText(ValuesOf(0, VirtualTextureTileSize::Texels64)), "1"));
     CHECK(
         Reads(VirtualTexturePageTableText(ValuesOf(12, VirtualTextureTileSize::Texels64)), "4096"));
+
+    // adaptive면 전체가 아니라 테이블 텍스처의 크기다. 타일이 적으면 나누지 않는다.
+    RuntimeVirtualTextureValues adaptive = ValuesOf(16, VirtualTextureTileSize::Texels256);
+    adaptive.isAdaptive = true;
+    CHECK(Reads(VirtualTextureSizeText(adaptive), "16 MiTexels"));
+    CHECK(Reads(VirtualTexturePageTableText(adaptive), "2048"));
+    adaptive.tileCountLog2 = 20;
+    CHECK(Reads(VirtualTexturePageTableText(adaptive), "4096"));
+    adaptive.tileCountLog2 = 10;
+    CHECK(Reads(VirtualTexturePageTableText(adaptive), "1024"));
 }
 
 TEST(VirtualTextureInfo_ByteUnits) {

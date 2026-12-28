@@ -14,7 +14,7 @@ struct VirtualTextureReadConstants {
     uint4 board;
     // 화면 왼쪽 위의 UV와 픽셀마다의 변화량이다.
     float4 view;
-    // view의 왼쪽 위 UV에서 float로 줄이며 잃은 만큼이다.
+    // view의 왼쪽 위 UV에서 float로 줄이며 잃은 만큼, Wrap인지, 0이다.
     float4 viewLow;
 };
 
@@ -70,7 +70,7 @@ struct AdaptiveVirtualTextureReadPosition {
 AdaptiveVirtualTextureReadPosition AdaptivePositionOf(VirtualTextureLookup lookup, uint2 pixel) {
     AdaptiveVirtualTextureReadPosition read;
     const float2 inside = Read.viewLow.xy + (float2(pixel) + 0.5) * Read.view.zw;
-    read.position = MakeAdaptiveVirtualTexturePosition(lookup, float4(Read.view.xy, inside), false);
+    read.position = MakeAdaptiveVirtualTexturePosition(lookup, float4(Read.view.xy, inside), Read.viewLow.z != 0.0);
     read.dx = float2(Read.view.z, 0.0);
     read.dy = float2(0.0, Read.view.w);
     const uint level = VirtualTextureLevelIndex(lookup, VirtualTextureLevel(lookup, read.dx, read.dy));

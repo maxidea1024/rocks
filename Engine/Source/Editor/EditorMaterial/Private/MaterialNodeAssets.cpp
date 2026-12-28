@@ -483,8 +483,7 @@ Result<bool> MaterialNodeAssets::WriteVirtualTexture(AssetId texture,
 
     Result<void> written = writer.WriteEnum(NodeVirtualContentField, pointer.Value()->content);
     if (written) {
-        // 에셋의 adaptive 페이지 테이블은 아직 없다(Docs/Design/VirtualTexture VT8).
-        written = writer.WriteBool(NodeVirtualAdaptiveField, false);
+        written = writer.WriteBool(NodeVirtualAdaptiveField, pointer.Value()->isAdaptive);
     }
 
     return written ? Result<bool>::Success(true) : Result<bool>::Failure(written.Error());

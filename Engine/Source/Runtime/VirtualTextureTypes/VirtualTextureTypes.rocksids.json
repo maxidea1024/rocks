@@ -45,6 +45,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::isAdaptive",
+      "id": "4fefcae5aa32427d863d62f9a90d58e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RuntimeVirtualTexture::removeLowMips",
       "id": "7433b9b7aafc4fa49c9ec3d5794ef6b8",
       "aliases": [],

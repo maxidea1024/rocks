@@ -13,6 +13,7 @@
 #include <Object/EditorDisplayText.h>
 #include <RenderData/VirtualTextureEnums.generated.h>
 #include <Renderer/RuntimeVirtualTextureLayout.h>
+#include <Renderer/VirtualTextureCells.h>
 
 namespace rocks::editor {
 
@@ -59,7 +60,11 @@ Text VirtualTextureSizeText(const RuntimeVirtualTextureValues& values) noexcept 
 }
 
 Text VirtualTexturePageTableText(const RuntimeVirtualTextureValues& values) noexcept {
-    return Text::Integer(SquareTiles(values).x);
+    const IntVec2 tiles = SquareTiles(values);
+    const render::VirtualTextureTableExtent extent = render::MakeVirtualTextureTableExtent(
+        static_cast<uint32>(tiles.x), static_cast<uint32>(tiles.y),
+        RuntimeVirtualTextureMaxLevel(values, tiles), values.isAdaptive);
+    return Text::Integer(static_cast<int64>(extent.width));
 }
 
 Result<Text> VirtualTexturePriorityText(const RuntimeVirtualTextureValues& values) noexcept {

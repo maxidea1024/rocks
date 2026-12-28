@@ -9,11 +9,11 @@
 | 필드 | 기본 | 범위와 뜻 |
 | --- | --- | --- |
 | `content` | `BaseColorNormalSpecular` | 담는 내용의 종류. 2.4절 |
-| `tileCountLog2` | 8 | 긴 축의 타일 수. 0–12. adaptive면 20까지(VT8) |
+| `tileCountLog2` | 8 | 긴 축의 타일 수. 0–12. `isAdaptive`면 20까지. 끄면 저장한 값은 남고 `Values`가 12로 읽는다(UE `GetClampedTileCount`) |
 | `tileSize` | 256 | 64, 128, 256, 512, 1024 가운데 하나(열거형) |
 | `tileBorder` | 4 | 0, 2, 4, 6, 8 가운데 하나(열거형) |
 | `removeLowMips` | 0 | 0–5. 가장 거친 level을 뺀다 |
-| `adaptive` | false | 9.2절. 필드도 VT8에서 더한다 |
+| `isAdaptive` | false | 11장. 타일 수가 2^11보다 적으면 뜻이 없다 |
 | `continuousUpdate` | false | 3.4절 |
 | `compressTextures` | true | |
 | `useLowQualityCompression` | false | `BaseColorNormalRoughness`에서만 |

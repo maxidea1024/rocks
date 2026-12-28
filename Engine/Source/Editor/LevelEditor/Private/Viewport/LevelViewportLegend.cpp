@@ -56,7 +56,7 @@ constexpr TextLiteral ResidencyRows[] = {
     Loc("LevelEditor.Viewport.ResidencyThree", "3 or more mip levels missing"),
 };
 
-// 색은 여섯마다 되풀이하고 level은 12까지다.
+// 색은 여섯마다 되풀이하고 level은 20까지다.
 constexpr TextLiteral PageRows[] = {
     Loc("LevelEditor.Viewport.PageLevelZero", "Mip level 0, 6, 12 or 18"),
     Loc("LevelEditor.Viewport.PageLevelOne", "Mip level 1, 7, 13 or 19"),

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-VT8b까지 구현했다. 아직 에셋에서 켤 수 없다. 페이지 테이블은 한 축에 타일 2^12개까지다. 그보다 큰 가상 텍스처는 테이블을 통째로 만들 수 없다. 한 축이 2^16이면 테이블만 23 GB다. 전체를 격자로 나누고, 지금 보는 칸에만 필요한 크기의 테이블을 준다. UE의 `FAdaptiveVirtualTexture`에 해당한다.
+구현했다. 아직 실제 장치에서 돌려 보지 않았다. 페이지 테이블은 한 축에 타일 2^12개까지다. 그보다 큰 가상 텍스처는 테이블을 통째로 만들 수 없다. 한 축이 2^16이면 테이블만 23 GB다. 전체를 격자로 나누고, 지금 보는 칸에만 필요한 크기의 테이블을 준다. UE의 `FAdaptiveVirtualTexture`에 해당한다.
 
 UE 경로는 `Engine/Source/Runtime/` 아래이고, `A` = `Renderer/Private/VT/AdaptiveVirtualTexture.cpp`, `S` = 같은 폴더의 `VirtualTextureSystem.cpp`, `E` = `Engine/Private/VT/RuntimeVirtualTexture.cpp`다. 이 장에서 N은 긴 축의 타일 수(log2), level은 전체 가상 텍스처의 level, mip은 테이블 텍스처의 mip이다.
 
@@ -118,7 +118,7 @@ Rocks에서는 **타일의 주인이 늘 전체 가상 텍스처의 페이지다
 
 - **키.** `VirtualTexturePage::Key`는 64 bit(level 5 | y 20 | x 20)다. 가상 텍스처의 번호를 위에 붙이는 두 곳(`VirtualTextureSystem`의 원하는 페이지, `RuntimeVirtualTextureWaits`)은 남은 19 bit를 쓴다. 미리 부르기의 남은 목록도 바뀐다. 페이지의 상한(2^20, level 20)과 테이블의 상한(2^12, mip 12)을 나눈다.
 - **영역.** `VirtualTextureRegion`과 페이지의 범위 계산은 Double이 된다. 2^20 타일에서 float의 간격은 1/16 페이지라 테두리(4/256)에만 닿은 변화를 놓친다. level마다의 배열도 21개로 늘린다.
-- **값.** `RuntimeVirtualTextureValues::isAdaptive`를 더한다. `tileCountLog2`의 상한은 켜면 20, 끄면 12다. 에디터에서 끄면 저장한 값을 12로 자른다(UE와 같다).
+- **값.** `RuntimeVirtualTextureValues::isAdaptive`를 더한다. `tileCountLog2`의 상한은 켜면 20, 끄면 12다. 끄면 저장한 값은 남고, 에셋의 `Values`가 12로 잘라 읽는다(UE `GetClampedTileCount`와 같다).
 - **머티리얼.** 묶을 때 자원의 adaptive와 slot의 것을 비교한다. 지금은 adaptive인 slot을 모두 다르다고 본다. 인스턴스가 바꾼 에셋의 비교와, 에셋을 고를 때 노드의 `adaptive`를 맞추는 일도 에셋의 값을 읽는다. 엔진 셰이더의 include와 IR의 형이 바뀌므로 번역 규칙의 번호를 올린다.
 - **통계.** 칸의 수, 테이블의 쓴 비율, 바꾼 칸, 줄인 칸, 거절한 칸.
 
@@ -128,7 +128,7 @@ Rocks에서는 **타일의 주인이 늘 전체 가상 텍스처의 페이지다
 | --- | --- |
 | VT8a | 64 bit 키, Double 영역, 테이블 좌표의 목록, `VirtualTextureTableAllocator`, `VirtualTextureCells`, 시스템과의 연결. 장치 없이 시험하고 보통의 가상 텍스처는 결과가 같다. **구현함** |
 | VT8b | `isAdaptive` 값과 크기, GPU 테이블, 항목 5 bit, 셰이더의 읽기와 피드백, 두 float의 UV, 묶기의 비교, 보기 모드와 통계. **구현함** |
-| VT8c | 에셋 필드, 쿠킹, 번역의 거절을 없애기, 에디터의 노드와 속성 행, 시험 에셋과 Sandbox 장면의 칸 |
+| VT8c | 에셋 필드, 쿠킹, 번역의 거절을 없애기, 에디터의 노드와 속성 행, 시험 에셋과 Sandbox 장면의 칸. **구현함** |
 
 장치 없이:
 
@@ -142,9 +142,9 @@ Rocks에서는 **타일의 주인이 늘 전체 가상 텍스처의 페이지다
 
 장치에서:
 
-- N = 11인 볼륨을 보통과 adaptive로 만들면 자리 잡은 화면이 같다.
-- N = 16에서 가까이 본 격자무늬의 칸 너비가 고르다. Clamp와 Wrap의 가장자리에 다른 칸의 색이 없다.
-- level마다 색이 다른 내용에서 A를 지나는 섞기에 띠가 없다. 카메라를 옮겨 칸이 바뀌는 동안 비는 픽셀이 없다.
+- Sandbox의 가상 텍스처 자체 시험(`VirtualTextureSelfTest.cpp`)이 N = 20인 것을 픽셀마다 CPU 계산과 견준다: 칸 넷이 만나는 자리, Clamp의 네 끝과 그 100배 밖, Wrap의 모서리, 칸보다 거친 level, 칸의 자세한 level. 같은 읽기로 칸이 없는 작은 것(N = 4)도 본다.
+- 머티리얼의 두 float UV와 읽기는 장면 `VT`의 칸 11이 본다(7.9절). 텍셀 밀도가 같은 N = 11의 adaptive가 보통의 것과 같은 값을 낸다.
+- 눈으로 본다: level마다 색이 다른 내용에서 A를 지나는 섞기에 띠가 없다. 카메라를 옮겨 칸이 바뀌는 동안 비는 픽셀이 없다.
 
 재서 정할 것: 테이블이 찼을 때 몇 픽셀만 덮는 깊이(피드백 한 바퀴보다 15프레임이 짧아서 쓰지 않는 것으로 보일 수 있다)가 줄었다 커지기를 되풀이하는지, 보통 화면의 칸 수, 칸 하나를 다시 채우는 목록의 크기, 간접 값을 한 번 더 읽는 비용.
 

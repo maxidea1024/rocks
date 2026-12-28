@@ -37,7 +37,9 @@ void PlaceOnAdaptiveVirtualTextureAxis(float high, float low, float count, float
         precise const float turns = floor(whole / count);
         page = uint((int(whole - turns * count) + int(carry)) & last);
     } else {
-        const int unclamped = int(clamp(whole, -2.0, count + 1.0)) + int(carry);
+        // 낮은 쪽이 여러 페이지일 수 있으므로 더한 뒤에 자른다. 2^24를 넘으면 반올림되지만 범위 밖에 남는다.
+        precise const float total = whole + carry;
+        const int unclamped = int(clamp(total, -1.0, count));
         const int inside = clamp(unclamped, 0, last);
         offset = unclamped < 0 ? 0.0 : (unclamped > last ? 1.0 : offset);
         // 가장자리에서 반 texel 안으로 자른다.

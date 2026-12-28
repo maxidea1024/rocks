@@ -66,7 +66,7 @@ struct ReadConstants {
     render::VirtualTextureLookupConstants lookup{};
     render::VirtualTextureFeedbackConstants feedback{};
     float view[4] = {};
-    // view의 왼쪽 위 UV에서 float로 줄이며 잃은 만큼이다.
+    // view의 왼쪽 위 UV에서 float로 줄이며 잃은 만큼, Wrap인지, 0이다.
     float viewLow[4] = {};
 };
 
@@ -78,6 +78,7 @@ struct TestCamera {
     double originY = 0.0;
     float stepX = 0.0f;
     float stepY = 0.0f;
+    bool wraps = false;
 };
 
 // 화면이 보는 자리다(level 0의 texel). 픽셀 하나가 texelsPerPixel texel이고, level은 그때 읽을
@@ -88,6 +89,8 @@ struct TestView {
     double texelY = 0.0;
     float texelsPerPixel = 1.0f;
     uint32 level = 0;
+    // 좌표를 되풀이한다. adaptive에만 있다.
+    bool wraps = false;
 };
 
 // 가상 텍스처의 모양과 그것을 보는 화면이다. 정사각형이 아니고, 가장 거친 level은 2 × 1 페이지다.
@@ -106,6 +109,7 @@ struct TestShape {
         camera.originY = view.texelY / (double{TileSize} * rows);
         camera.stepX = view.texelsPerPixel / static_cast<float>(columns * TileSize);
         camera.stepY = view.texelsPerPixel / static_cast<float>(rows * TileSize);
+        camera.wraps = view.wraps;
         return camera;
     }
 
@@ -113,6 +117,7 @@ struct TestShape {
     uint32 columns = 1;
     uint32 rows = 1;
     uint32 maxLevel = 0;
+    // adaptive의 셰이더로 읽는다. 작으면 칸은 없다.
     bool isAdaptive = false;
     // 마지막 화면은 edit을 비춘다. level은 2다.
     Span<const TestView> views;
@@ -127,18 +132,35 @@ constexpr TestView PlainViews[] = {
     {"beyond the edges", -11.0, -26.9, 4.4f, 2},
 };
 
-// 긴 축이 페이지 2^16개라 칸 하나가 512 × 512 페이지다. float 하나의 UV로는 이 자리의 페이지를 가를
-// 수 없다.
+// 긴 축이 페이지 2^20개라 칸 하나가 1024 × 1024 페이지다. 1 근처에서 float 하나의 간격이 texel
+// 하나라, UV의 낮은 쪽을 잃으면 무늬가 밀린다.
+constexpr uint32 LargeColumns = 1u << 20;
+constexpr uint32 LargeRows = 1u << 19;
+constexpr double LargeWidth = double{LargeColumns} * TileSize;
+constexpr double LargeHeight = double{LargeRows} * TileSize;
 constexpr TestView AdaptiveViews[] = {
     // 칸 넷이 만나는 자리다.
-    {"where four cells meet", 65024.0 * TileSize - 13.2, 32256.0 * TileSize - 9.8, 0.5f, 0},
+    {"where four cells meet", (LargeColumns - 1024.0) * TileSize - 13.2,
+     (LargeRows - 1024.0) * TileSize - 9.8, 0.5f, 0},
     {"beyond the near edges", -40.3, -60.7, 1.0f, 0},
-    {"beyond the far edges", 65536.0 * TileSize - 200.6, 32768.0 * TileSize - 150.4, 4.4f, 2},
+    // UV의 낮은 쪽이 여러 페이지인 자리다. 화면 전체가 모서리의 texel 하나다.
+    {"far beyond the edges", -100.3 * LargeWidth, 100.7 * LargeHeight, 1.0f, 0},
+    {"wrapped around the corner", -20.3, -30.7, 1.0f, 0, true},
+    // 칸보다 거친 level이다.
+    {"coarser than the cells", 0.3 * LargeWidth, 0.4 * LargeHeight, 2252.8f, 11},
+    {"beyond the far edges", LargeWidth - 200.6, LargeHeight - 150.4, 4.4f, 2},
 };
 
 constexpr TestShape PlainShape{"plain", 16, 8, 3, false, PlainViews, {2, 1, 1}};
-constexpr TestShape AdaptiveShape{
-    "adaptive", 1u << 16, 1u << 15, 15, true, AdaptiveViews, {2, (1u << 14) - 2, (1u << 13) - 2}};
+// 칸으로 나누기에는 작다. 보통의 것과 같은 화면이 나와야 한다.
+constexpr TestShape SmallAdaptiveShape{"small adaptive", 16, 8, 3, true, PlainViews, {2, 1, 1}};
+constexpr TestShape AdaptiveShape{"adaptive",
+                                  LargeColumns,
+                                  LargeRows,
+                                  19,
+                                  true,
+                                  AdaptiveViews,
+                                  {2, LargeColumns / 4 - 2, LargeRows / 4 - 2}};
 
 // 8 bit 색 다섯 채널이다: layer 0의 rgba와 layer 1이다.
 struct PatternColor {
@@ -376,7 +398,9 @@ public:
         }
 
         const render::VirtualTextureCells* const cells = textures_.System().Cells(texture_);
-        Check((cells != nullptr) == shape_.isAdaptive, "only the adaptive page table has cells");
+        const bool usesCells =
+            shape_.isAdaptive && render::UsesVirtualTextureCells(shape_.columns, shape_.rows);
+        Check((cells != nullptr) == usesCells, "only a large adaptive page table has cells");
 
         // 페이지 하나의 안쪽만 바꾼다. 그 조상도 함께 다시 그린다.
         step_ = "after a change";
@@ -525,6 +549,7 @@ private:
         constants.view[3] = camera_.stepY;
         constants.viewLow[0] = static_cast<float>(camera_.originX - constants.view[0]);
         constants.viewLow[1] = static_cast<float>(camera_.originY - constants.view[1]);
+        constants.viewLow[2] = camera_.wraps ? 1.0f : 0.0f;
         render::GraphPassAccesses accesses(graph);
         for (render::RenderHandle& image : images) {
             graphics::TextureDesc desc;
@@ -625,12 +650,20 @@ private:
         retired_.Clear();
     }
 
-    // 픽셀이 읽는 UV다. 가장자리에서 반 texel 안으로 자른다(ClampVirtualTextureUv와 같다).
+    // 픽셀이 읽는 UV다. 되풀이하지 않으면 가장자리에서 반 texel 안으로
+    // 자른다(ClampVirtualTextureUv와 같다).
     void PixelUv(uint32 x, uint32 y, double& u, double& v) const noexcept {
         const double halfU = 0.5 / (double{TileSize} * shape_.columns);
         const double halfV = 0.5 / (double{TileSize} * shape_.rows);
-        u = math::Clamp(camera_.originX + (x + 0.5) * camera_.stepX, halfU, 1.0 - halfU);
-        v = math::Clamp(camera_.originY + (y + 0.5) * camera_.stepY, halfV, 1.0 - halfV);
+        u = camera_.originX + (x + 0.5) * camera_.stepX;
+        v = camera_.originY + (y + 0.5) * camera_.stepY;
+        if (camera_.wraps) {
+            u -= platform::PlatformMath::Floor(u);
+            v -= platform::PlatformMath::Floor(v);
+        } else {
+            u = math::Clamp(u, halfU, 1.0 - halfU);
+            v = math::Clamp(v, halfV, 1.0 - halfV);
+        }
     }
 
     VirtualTexturePage PageAt(double u, double v, uint32 level) const noexcept {
@@ -672,11 +705,19 @@ private:
         double maxV = 0.0;
         PixelUv(0, 0, minU, minV);
         PixelUv(ScreenWidth - 1, ScreenHeight - 1, maxU, maxV);
-        render::VirtualTextureRegion region;
-        region.min = Vec2d(minU, minV);
-        region.max = Vec2d(maxU, maxV);
-        Check(textures_.Preload(texture_, region, WantedLevel()).IsOk(),
-              "the pages of the view are preloaded");
+        // 되풀이하는 화면이 끝을 지나면 축마다 두 조각이다.
+        const uint32 piecesX = minU > maxU ? 2 : 1;
+        const uint32 piecesY = minV > maxV ? 2 : 1;
+        for (uint32 piece = 0; piece < piecesX * piecesY; ++piece) {
+            const bool isRight = piece % piecesX != 0;
+            const bool isBelow = piece / piecesX != 0;
+            render::VirtualTextureRegion region;
+            region.min = Vec2d(isRight ? 0.0 : minU, isBelow ? 0.0 : minV);
+            region.max =
+                Vec2d(piecesX == 2 && !isRight ? 1.0 : maxU, piecesY == 2 && !isBelow ? 1.0 : maxV);
+            Check(textures_.Preload(texture_, region, WantedLevel()).IsOk(),
+                  "the pages of the view are preloaded");
+        }
     }
 
     // 셰이더의 VirtualTextureLevel·VirtualTextureLevelIndex와 같다(두 축의 배율이 같은 화면).
@@ -818,7 +859,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
 
     const uint64 validationBefore = device.ValidationErrorCount();
     uint32 failures = 0;
-    for (const TestShape* shape : {&PlainShape, &AdaptiveShape}) {
+    for (const TestShape* shape : {&PlainShape, &SmallAdaptiveShape, &AdaptiveShape}) {
         VirtualTextureBench bench(name, *shape, device, allocator, *set);
         if (bench.Open()) {
             bench.Run();

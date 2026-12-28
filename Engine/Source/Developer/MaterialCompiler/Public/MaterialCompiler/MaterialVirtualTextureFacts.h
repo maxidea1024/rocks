@@ -20,7 +20,7 @@ struct MaterialVirtualTextureFacts {
     Guid asset;
     // layer의 수와 채널 배치를 정한다.
     VirtualTextureContent content = VirtualTextureContent::BaseColor;
-    // adaptive 페이지 테이블이다(VT8까지 늘 거짓이다).
+    // adaptive 페이지 테이블이다. 셰이더가 다른 함수로 읽는다.
     bool isAdaptive = false;
 };
 

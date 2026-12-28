@@ -1757,6 +1757,18 @@ TEST(MaterialCook_VirtualTextureKeySites) {
     REQUIRE(namedHeight);
     CHECK(named.Value() == namedTwin.Value());
     CHECK(!(named.Value() == namedHeight.Value()));
+    // 페이지 테이블의 방식도 셰이더를 바꾼다.
+    const auto setTwinAdaptive = [&](bool isAdaptive) noexcept {
+        return asset_test::WithBorrow<RuntimeVirtualTexture>(
+            source, twin, [&](RuntimeVirtualTexture& value) noexcept {
+                value.isAdaptive = isAdaptive;
+                return true;
+            });
+    };
+    REQUIRE(setTwinAdaptive(true));
+    auto namedAdaptive = parameterKey(TwinIdValue, "Ground");
+    REQUIRE(namedAdaptive && setTwinAdaptive(false));
+    CHECK(!(named.Value() == namedAdaptive.Value()));
 
     auto unnamed = parameterKey(GroundIdValue, "");
     auto unnamedTwin = parameterKey(TwinIdValue, "");

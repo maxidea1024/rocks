@@ -151,8 +151,9 @@ TEST(MaterialNodeAssets_AdjustTexture) {
     change(FixedId(AbsentAssetId), SamplerType::Masks);
 }
 
-// 가상 텍스처를 고르면 노드의 내용 종류가 따라온다(UE InitVirtualTextureDependentSettings).
-// 비우거나 읽지 못하면 그대로다. 그래프에 놓으면 표본 노드가 생긴다.
+// 가상 텍스처를 고르면 노드의 내용 종류와 adaptive가 따라온다(UE
+// InitVirtualTextureDependentSettings). 비우거나 읽지 못하면 그대로다. 그래프에 놓으면 표본 노드가
+// 생긴다.
 TEST(MaterialNodeAssets_VirtualTexture) {
     NodeAssetsBench bench;
     REQUIRE(bench.ok && bench.MakeAsset<RuntimeVirtualTexture>("RVT_Ground", GroundTextureId));
@@ -160,6 +161,7 @@ TEST(MaterialNodeAssets_VirtualTexture) {
         bench.set->Registry(), RepresentativeOf(*bench.set, GroundTextureId),
         [](RuntimeVirtualTexture& value) noexcept {
             value.content = VirtualTextureContent::WorldHeight;
+            value.isAdaptive = true;
             return true;
         }));
 
@@ -171,7 +173,7 @@ TEST(MaterialNodeAssets_VirtualTexture) {
         const auto seen = bench.Look(
             type, Field,
             bench.Filled(type, {FixedId(NormalTextureId), FixedId(GroundTextureId)}).View());
-        CHECK(seen.asset == FixedId(GroundTextureId) && seen.content == Height);
+        CHECK(seen.asset == FixedId(GroundTextureId) && seen.content == Height && seen.isAdaptive);
     }
 
     // 다른 에셋은 들어가지 않는다.
@@ -192,7 +194,7 @@ TEST(MaterialNodeAssets_VirtualTexture) {
         const Guid nodes[] = {GroundNode};
         CHECK(bench.Change(nodes, Field, asset));
         const auto seen = bench.Look(Sample, Field, bench.Stored(GroundNode));
-        CHECK(seen.asset == asset && seen.content == expected);
+        CHECK(seen.asset == asset && seen.content == expected && seen.isAdaptive);
     };
     change(FixedId(GroundTextureId), Height);
     change(AssetId{}, Height);

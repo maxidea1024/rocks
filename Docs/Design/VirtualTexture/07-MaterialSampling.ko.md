@@ -20,7 +20,7 @@ IR 연산은 넷이다. 피연산자는 연산마다 많아야 넷이라 미분�
 
 | 연산 | 피연산자 → 결과 |
 | --- | --- |
-| `VirtualTextureUv` | (자원, 위치 Double3 또는 방향 Float3) → Float2 |
+| `VirtualTextureUv` | (자원, 위치 Double3 또는 방향 Float3) → Float2. adaptive 자원의 위치는 Float4다(11.4절) |
 | `VirtualTextureLoad` | (자원, UV Float2, 미분 Float4, mip 값 Float1) → Float4x4(두 level의 타일 UV, 미분, 섞는 비율, 비었음) |
 | `VirtualTextureSample` | (자원, 페이지 읽기) → Float4. 즉시값은 layer |
 | `VirtualTextureUnpack` | (자원, 페이지 읽기, layer 값, layer 값) → 속성. 즉시값은 속성 |
@@ -84,7 +84,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 ## 7.6 번역(VT5b)
 
-**사실.** 번역은 에셋마다 `MaterialVirtualTextureFacts { VirtualTextureContent content; bool adaptive; }`를 받는다. 둘 다 번역 키에 든다. adaptive는 VT8까지 늘 거짓이고, 켠 에셋은 쿠킹이 이미 거절한다(5장). 타일의 크기와 수는 상수 블록으로 오므로 키에 들지 않는다.
+**사실.** 번역은 에셋마다 `MaterialVirtualTextureFacts { VirtualTextureContent content; bool adaptive; }`를 받는다. 둘 다 번역 키에 든다. adaptive면 다른 함수로 읽는다(11.4절). 타일의 크기와 수는 상수 블록으로 오므로 키에 들지 않는다.
 
 **종류.** `IrTextureKind::RuntimeVirtualTexture` = 8. 샘플러 출처는 None이다. `TextureSample` 계열, Custom 입력, `TextureProperty`는 sparse volume texture처럼 거부한다. 이 값을 내는 노드 핀은 없다. 두 노드가 속성으로만 받는다.
 
@@ -224,7 +224,7 @@ pass의 실제 색 대상 수가 아니라 형식의 최댓값으로 견준다. 
 | 8 | 다른 종류의 가상 텍스처 | 비어 있는 것으로 읽음 |
 | 9 | 볼륨이 없는 가상 텍스처 | 비어 있는 것으로 읽음 |
 | 10 | 자르는 물체 | 잘린 자리의 뒤가 보이고, 남은 자리가 자세함 |
-| 11 | 겹친 투명 셋 | 가상 텍스처 셋의 페이지가 모두 옴 |
+| 11 | 겹친 투명 셋. 셋째는 adaptive다(한 축 2^11 타일) | 가상 텍스처 셋의 페이지가 모두 옴. adaptive의 결과가 보통의 것과 같음(11.8절) |
 | 12 | 볼륨으로 조명하는 투명 | Deferred에서 `TranslucentVolumePixel`의 피드백 |
 | 13 | 데칼 | 데칼의 피드백 |
 | 14 | 정점에서 읽은 높이 | World Position Offset으로 옮긴 판의 높이. 정점은 피드백을 적지 않으므로 늘 풀에 있는 가장 거친 페이지의 값이다. 높이가 기울기 하나인 면이라 값은 정확하다 |
@@ -250,6 +250,6 @@ pass의 실제 색 대상 수가 아니라 형식의 최댓값으로 견준다. 
 
 **허용 차이.** 압축하지 않으면 0.02, 압축하면 0.06이다(선형 값). sRGB 8 bit와 BC1의 5 bit 끝점에서 생기는 가장 큰 오차에 여유를 둔 값이고, 장치에서 처음 재어 줄인다. 판의 가장자리와 법선 z의 부호가 바뀌는 선과 얼룩의 가장자리는 뺀다.
 
-**에셋.** `/Game/VirtualTexture`에 종류 여덟의 `RuntimeVirtualTexture`와 머티리얼을 둔다. `Sources/VirtualTexture/make_virtual_texture.py`가 소스와 임포트 명령을 만든다. level을 읽는 판은 파라미터 노드를 쓰고, 장면이 판마다 다른 가상 텍스처를 준다.
+**에셋.** `/Game/VirtualTexture`에 종류 여덟과 adaptive 하나의 `RuntimeVirtualTexture`와 머티리얼을 둔다. `Sources/VirtualTexture/make_virtual_texture.py`가 소스와 임포트 명령을 만든다. level을 읽는 판은 파라미터 노드를 쓰고, 장면이 판마다 다른 가상 텍스처를 준다.
 
 **하지 않는 것.** 백버퍼에서 읽는 판은 두지 않는다. 피드백은 view의 대상이 무엇이든 같은 pass가 같은 판에 적으므로 백버퍼라서 달라지는 길이 없다. 피드백 없는 permutation은 `pixelStores`가 없는 장치에서만 쓰이고, 그런 장치는 6단계만 돈다. view 둘이 피드백 하나를 나눠 쓰는 것은 단위 시험(`VirtualTextureGpu_FeedbackRowsFollowTheViews`)이 본다.

@@ -170,18 +170,25 @@ private:
         }
     }
 
-    Result<VirtualTextureContent> ContentOf(ObjectHandle texture) noexcept {
-        using ContentResult = Result<VirtualTextureContent>;
+    // 셰이더가 가상 텍스처를 읽는 방식이다. 번역할 때 기본 에셋의 것으로 굳는다.
+    struct VirtualTextureRead {
+        VirtualTextureContent content = VirtualTextureContent::BaseColor;
+        bool isAdaptive = false;
+
+        bool operator==(const VirtualTextureRead&) const noexcept = default;
+    };
+
+    Result<VirtualTextureRead> ReadOf(ObjectHandle texture) noexcept {
+        using ReadResult = Result<VirtualTextureRead>;
         auto lease = registry_.Resolve<RuntimeVirtualTexture>(access_, texture);
         auto value =
             lease ? lease.Value().Get() : Result<RuntimeVirtualTexture*>::Failure(lease.Error());
-        return value ? ContentResult::Success(value.Value()->content)
-                     : ContentResult::Failure(value.Error());
+        return value ? ReadResult::Success({value.Value()->content, value.Value()->isAdaptive})
+                     : ReadResult::Failure(value.Error());
     }
 
-    // 내용의 종류가 지금 값과 다르거나 에셋을 읽을 수 없으면 그 override만 버린다. 번역된 식이 기본
-    // 에셋의 채널 배치로 읽는다(Docs/Design/VirtualTexture 7.5절 5). adaptive는 에셋에 그 필드가
-    // 생기는 VT8에서 함께 비교한다.
+    // 내용의 종류나 페이지 테이블의 방식이 지금 값과 다르거나 에셋을 읽을 수 없으면 그 override만
+    // 버린다. 번역된 식이 기본 에셋의 것으로 읽는다(Docs/Design/VirtualTexture 7.5절 5).
     void ApplyVirtualTextures() noexcept {
         const auto& overrides = instance_.virtualTextureOverrides;
         for (usize at = overrides.Size(); at-- > 0;) {
@@ -193,8 +200,8 @@ private:
             }
 
             const ObjectHandle current = textures_[index_];
-            auto wanted = ContentOf(item.value.Handle());
-            auto original = ContentOf(current.IsNull() ? item.value.Handle() : current);
+            auto wanted = ReadOf(item.value.Handle());
+            auto original = ReadOf(current.IsNull() ? item.value.Handle() : current);
             if (!wanted || !original) {
                 Log::Warning(LogMaterialInstance,
                              "Material instance {Asset} cannot read the virtual texture of "
@@ -205,13 +212,15 @@ private:
             }
 
             if (wanted.Value() != original.Value()) {
-                Log::Warning(LogMaterialInstance,
-                             "Material instance {Asset} overrides virtual texture parameter "
-                             "{Parameter} with content {Override} but the material reads content "
-                             "{Content}; the parent value is used",
-                             instance_.Id(), item.key.parameterId,
-                             static_cast<uint32>(wanted.Value()),
-                             static_cast<uint32>(original.Value()));
+                Log::Warning(
+                    LogMaterialInstance,
+                    "Material instance {Asset} overrides virtual texture parameter "
+                    "{Parameter} with content {Override} (adaptive {OverrideAdaptive}) but "
+                    "the material reads content {Content} (adaptive {Adaptive}); the "
+                    "parent value is used",
+                    instance_.Id(), item.key.parameterId,
+                    static_cast<uint32>(wanted.Value().content), wanted.Value().isAdaptive,
+                    static_cast<uint32>(original.Value().content), original.Value().isAdaptive);
                 continue;
             }
 
