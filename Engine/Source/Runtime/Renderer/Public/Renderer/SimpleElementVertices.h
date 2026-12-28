@@ -80,7 +80,7 @@ inline constexpr uint32 SimpleElementHitProxyTopLayer = RenderDepthGroupCount;
 inline constexpr uint32 SimpleElementLayerCount = RenderDepthGroupCount + 1;
 
 // view 하나의 정점이다([수집][깊이 그룹 또는 SimpleElementHitProxyTopLayer]).
-struct SimpleElementViewVertices {
+struct ROCKS_RENDERER_API SimpleElementViewVertices {
     explicit SimpleElementViewVertices(Allocator& allocator) noexcept
         : batches{{SimpleElementBatch(allocator), SimpleElementBatch(allocator),
                    SimpleElementBatch(allocator)},

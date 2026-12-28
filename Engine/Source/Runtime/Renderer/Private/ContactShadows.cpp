@@ -27,7 +27,6 @@ constexpr uint32 ContactLightFlagsRow = 5;
 constexpr uint32 ContactLightContactRow = 9;
 constexpr double ContactSubsurfaceDensityScale = 0.05;
 constexpr double ContactSubsurfaceMaxOpacity = 0.99;
-constexpr float ContactEligibleThreshold = 0.5f;
 
 struct ContactVec4 {
     double x = 0.0;
@@ -132,7 +131,8 @@ ContactShadowLight ContactShadowLightFromPacked(const shader::ShaderFloat4* ligh
     light.length = contact.x;
     light.castingIntensity = contact.y;
     light.nonCastingIntensity = contact.z;
-    light.eligible = contact.w > ContactEligibleThreshold;
+    // 위쪽 bit는 광선 추적 그림자의 층이다(RayShadowLights.h).
+    light.eligible = (static_cast<uint32>(contact.w + 0.5f) & 1u) != 0;
     const uint32 flags = static_cast<uint32>(lightData[ContactLightFlagsRow].z + 0.5f);
     light.castsShadows = (flags & ForwardLightFlagShadows) != 0;
     const shader::ShaderFloat4& direction = lightData[ContactLightDirectionRow];

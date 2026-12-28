@@ -49,8 +49,6 @@ constexpr TextLiteral LodPickerCustomToolTipText =
         "Custom Mode shows multiple LOD's properties at the same time for easier editing.");
 // LOD 설정 묶음이다(UE P 2791행, 축소·빌드 배치의 머리 글).
 constexpr TextLiteral LodInfoText = Loc("MeshEditor.Details.Lod.Info", "LOD Info");
-constexpr TextLiteral ReductionSettingsText =
-    Loc("MeshEditor.Details.Lod.Reduction", "Reduction Settings");
 constexpr TextLiteral BuildSettingsText = Loc("MeshEditor.Details.Lod.Build", "Build Settings");
 
 // LOD를 고르는 행과 Custom 행이다(그 뒤로 LOD마다 하나 — 고급 행).
@@ -384,8 +382,8 @@ usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
                (lod > 0 ? 1 + (state.hasSource ? 1 : 0) : 0);
     }
 
-    return (lod > 0 ? 1 : 0) + LodInfoRowCount + (state.showsReduction ? 1 : 0) +
-           (state.showsBuild ? 1 : 0);
+    return LodInfoRowCount + SettingRowCount(lod) + (state.showsBuild ? 1 : 0) +
+           (HasLodButtons(lod) ? 1 : 0);
 }
 
 Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
@@ -451,13 +449,6 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
         return layout.AddCustomRow(category, MakeRemoveLodRow(lod));
     }
 
-    // 기본 메시는 툴바의 재임포트가 맡는다(10.14절 6).
-    if (lod > 0) {
-        if (auto added = layout.AddCustomRow(category, MakeLodButtonsRow(lod)); !added) {
-            return added;
-        }
-    }
-
     // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.
     Array<String> paths(allocator_);
     if (!paths.TryReserve(LodInfoRowCount)) {
@@ -488,14 +479,19 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
 
     const LodState& state = shape_.lods[lod];
     if (state.showsReduction) {
-        if (auto added = addField("ReductionSettings", "reduction", &ReductionSettingsText, {});
-            !added) {
+        if (auto added = AddReductionGroup(layout, category, lod); !added) {
             return added;
         }
     }
 
-    return state.showsBuild ? addField("BuildSettings", "build", &BuildSettingsText, {})
-                            : Result<void>::Success();
+    if (state.showsBuild) {
+        if (auto added = addField("BuildSettings", "build", &BuildSettingsText, {}); !added) {
+            return added;
+        }
+    }
+
+    return HasLodButtons(lod) ? layout.AddCustomRow(category, MakeLodButtonsRow(lod))
+                              : Result<void>::Success();
 }
 
 } // namespace rocks::editor

@@ -67,19 +67,39 @@ TEST(TranslucencyComposition_AfterMotionBlurPlacement) {
     CHECK(!render::AfterMotionBlurComposedInPost(4, AntiAliasingMethod::TemporalAA, false));
 }
 
-// ThinTranslucent 블렌드(Renderer 32.12절 RS9d2 — UE
-// IsDualBlendingEnabled·GetTranslucentBlendState): ThinTranslucent 모델이 있을 때만 형식 사실로
-// dual·회색이 갈리고, dual 블렌드는 pass 자리마다 UE 표와 같으며, Modulate 투과 pass는 Modulate
-// 블렌드와 dual만 그린다.
-TEST(TranslucencyComposition_ThinTranslucentBlend) {
+// 투과 블렌드(Renderer 32.12절 RS9d2, LayeredSurface 10.3절 — UE
+// IsDualBlendingEnabled·GetTranslucentBlendState): ThinTranslucent 모델과 색 투과 합성만 형식
+// 사실로 dual·회색이 갈리고, Translucent 합성은 늘 회색이며, 그 밖의 모드는 블렌드 모드의 블렌드다.
+// dual 블렌드는 pass 자리마다 UE 표와 같으며, Modulate 투과 pass는 Modulate 블렌드와 dual만 그린다.
+TEST(TranslucencyComposition_TransmittanceBlend) {
     using graphics::BlendFactor;
-    using render::ThinTranslucentBlend;
     using render::TranslucentBlendPass;
+    using render::TransmittanceBlend;
     const uint32 thin = 1u << static_cast<uint32>(ShadingModel::ThinTranslucent);
     const uint32 lit = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
-    CHECK(render::ThinTranslucentBlendOf(thin, true) == ThinTranslucentBlend::DualSource);
-    CHECK(render::ThinTranslucentBlendOf(thin, false) == ThinTranslucentBlend::GreyTransmittance);
-    CHECK(render::ThinTranslucentBlendOf(lit, true) == ThinTranslucentBlend::None);
+    const struct {
+        BlendMode mode;
+        uint32 models;
+        bool composes;
+        TransmittanceBlend dual;
+        TransmittanceBlend single;
+    } rules[] = {
+        {BlendMode::Translucent, thin, false, TransmittanceBlend::DualSource,
+         TransmittanceBlend::GreyTransmittance},
+        {BlendMode::Translucent, lit, false, TransmittanceBlend::None, TransmittanceBlend::None},
+        {BlendMode::Translucent, lit, true, TransmittanceBlend::GreyTransmittance,
+         TransmittanceBlend::GreyTransmittance},
+        {BlendMode::TranslucentColoredTransmittance, lit, true, TransmittanceBlend::DualSource,
+         TransmittanceBlend::GreyTransmittance},
+        {BlendMode::Additive, lit, true, TransmittanceBlend::None, TransmittanceBlend::None},
+        {BlendMode::Modulate, lit, true, TransmittanceBlend::None, TransmittanceBlend::None},
+        {BlendMode::AlphaComposite, lit, true, TransmittanceBlend::None, TransmittanceBlend::None}};
+    for (const auto& rule : rules) {
+        CHECK(render::TransmittanceBlendOf(rule.mode, rule.models, rule.composes, true) ==
+              rule.dual);
+        CHECK(render::TransmittanceBlendOf(rule.mode, rule.models, rule.composes, false) ==
+              rule.single);
+    }
 
     const struct {
         TranslucentBlendPass pass;
@@ -93,7 +113,7 @@ TEST(TranslucencyComposition_ThinTranslucentBlend) {
         {TranslucentBlendPass::Modulate, BlendFactor::Zero, BlendFactor::Zero, BlendFactor::One}};
     for (const auto& entry : dual) {
         const graphics::ColorTargetBlend blend = render::TranslucentBlendFor(
-            BlendMode::Translucent, ThinTranslucentBlend::DualSource, entry.pass);
+            BlendMode::Translucent, TransmittanceBlend::DualSource, entry.pass);
         CHECK(blend.enable && blend.sourceColor == entry.sourceColor &&
               blend.destinationColor == BlendFactor::Source1Color &&
               blend.sourceAlpha == entry.sourceAlpha &&
@@ -103,7 +123,7 @@ TEST(TranslucencyComposition_ThinTranslucentBlend) {
 
     // 회색 투과는 premultiplied다(pass와 무관).
     const graphics::ColorTargetBlend grey =
-        render::TranslucentBlendFor(BlendMode::Translucent, ThinTranslucentBlend::GreyTransmittance,
+        render::TranslucentBlendFor(BlendMode::Translucent, TransmittanceBlend::GreyTransmittance,
                                     TranslucentBlendPass::Standard);
     CHECK(grey.sourceColor == BlendFactor::One &&
           grey.destinationColor == BlendFactor::InverseSourceAlpha &&
@@ -111,22 +131,22 @@ TEST(TranslucencyComposition_ThinTranslucentBlend) {
           grey.destinationAlpha == BlendFactor::InverseSourceAlpha);
     // 블렌드 모드 갈래(ThinTranslucent 아님)는 pass와 무관하다.
     const graphics::ColorTargetBlend modulate = render::TranslucentBlendFor(
-        BlendMode::Modulate, ThinTranslucentBlend::None, TranslucentBlendPass::Separated);
+        BlendMode::Modulate, TransmittanceBlend::None, TranslucentBlendPass::Separated);
     CHECK(modulate.sourceColor == BlendFactor::DestinationColor &&
           modulate.destinationColor == BlendFactor::Zero &&
           modulate.destinationAlpha == BlendFactor::One);
     const graphics::ColorTargetBlend translucent = render::TranslucentBlendFor(
-        BlendMode::Translucent, ThinTranslucentBlend::None, TranslucentBlendPass::Modulate);
+        BlendMode::Translucent, TransmittanceBlend::None, TranslucentBlendPass::Modulate);
     CHECK(translucent.sourceColor == BlendFactor::SourceAlpha &&
           translucent.destinationColor == BlendFactor::InverseSourceAlpha);
 
-    CHECK(render::DrawsInTranslucentModulatePass(BlendMode::Modulate, ThinTranslucentBlend::None));
+    CHECK(render::DrawsInTranslucentModulatePass(BlendMode::Modulate, TransmittanceBlend::None));
     CHECK(render::DrawsInTranslucentModulatePass(BlendMode::Translucent,
-                                                 ThinTranslucentBlend::DualSource));
+                                                 TransmittanceBlend::DualSource));
     CHECK(!render::DrawsInTranslucentModulatePass(BlendMode::Translucent,
-                                                  ThinTranslucentBlend::GreyTransmittance));
-    CHECK(!render::DrawsInTranslucentModulatePass(BlendMode::Translucent,
-                                                  ThinTranslucentBlend::None));
+                                                  TransmittanceBlend::GreyTransmittance));
+    CHECK(
+        !render::DrawsInTranslucentModulatePass(BlendMode::Translucent, TransmittanceBlend::None));
 }
 
 } // namespace translucency_composition_tests_file

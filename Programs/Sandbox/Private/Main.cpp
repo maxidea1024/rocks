@@ -1,5 +1,6 @@
 #include "AudioTone.h"
 #include "CookedSelfTestShaders.h"
+#include "MaterialSceneSelection.h"
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
@@ -217,7 +218,8 @@ int Usage() noexcept {
             "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
-            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] | "
+            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
+            "[--self-test-scenes=<SCENE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
@@ -578,6 +580,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             const StringView name(argument.Data() + PrefixBytes,
                                   argument.ByteCount() - PrefixBytes);
             if (!sandbox::SelectGraphicsSelfTestDevice(name)) {
+                return Usage();
+            }
+        } else if (argument.StartsWith("--self-test-scenes=",
+                                       rocks::StringComparison::CaseSensitive)) {
+            constexpr rocks::usize PrefixBytes = sizeof("--self-test-scenes=") - 1;
+            if (!sandbox::SelectMaterialScenes(StringView(argument.Data() + PrefixBytes,
+                                                          argument.ByteCount() - PrefixBytes))) {
                 return Usage();
             }
         } else if (argument.StartsWith("--graphics=", rocks::StringComparison::CaseSensitive)) {

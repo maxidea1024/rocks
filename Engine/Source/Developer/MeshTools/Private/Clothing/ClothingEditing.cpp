@@ -15,7 +15,7 @@
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 
 #include "../MeshCookCommon.h"
-#include "../SkeletalMeshLodChoice.h"
+#include "../SkeletalMeshLodBuild.h"
 #include "ClothingEditorCopy.h"
 
 namespace rocks {
@@ -167,6 +167,47 @@ Result<Name> MakeClothName(const SkeletalMesh& mesh, NamePool& names, StringView
     }
 }
 
+// mesh의 lod를 쿠킹과 같은 방법으로 만든다(6.8.3절 7 — 앞 LOD를 줄이는 LOD면 그 앞 LOD부터 만든다).
+// 천은 정밀도를 잃지 않게 늘 16비트 가중치를 읽는다.
+Result<void> BuildClothLod(const SkeletalMesh& mesh, uint32 lod, const MeshSource& source,
+                           Span<const StringView> slots, SkinnedMeshBuildResult& out,
+                           MeshDiagnostic* failure) noexcept {
+    Allocator& allocator = out.influences.GetAllocator();
+    mesh_cook::SkeletalLodPlan plan(allocator);
+    if (auto read = mesh_cook::ReadSkeletalLodPlan(mesh, lod, plan); !read) {
+        return Result<void>::Failure(FailWith(failure, read.Error()));
+    }
+
+    plan.choice.settings.useHighPrecisionSkinWeights = true;
+    SkinnedMeshBuildResult base(allocator);
+    if (plan.choice.reduceFrom != MeshNoIndex) {
+        // 기준은 앞 LOD라 끝난다.
+        if (auto built = BuildClothLod(mesh, plan.choice.reduceFrom, source, slots, base, failure);
+            !built) {
+            return built;
+        }
+    }
+
+    Array<MeshBuildSectionInfo> sections(allocator);
+    Array<MeshSectionInfo> pack(allocator);
+    if (auto chosen =
+            mesh_cook::ChooseSections(mesh.sectionInfo.View(), plan.choice.sectionLod,
+                                      plan.choice.data->polygonGroupCount, sections, pack);
+        !chosen) {
+        return Result<void>::Failure(FailWith(failure, chosen.Error()));
+    }
+
+    mesh_cook::SkeletalLodBuildArgs args;
+    args.plan = &plan;
+    args.bones = &mesh.bones;
+    args.source = &source;
+    args.base = &base;
+    args.slotNames = slots;
+    args.sectionInfo = sections.View();
+    args.scratch = &allocator;
+    return mesh_cook::BuildSkeletalLod(args, out, failure);
+}
+
 // lod번 원본 LOD를 쿠킹과 같은 입력 고르기·고정밀 영향으로 빌드해 section번 섹션을 out으로 뽑는다
 // (MeshEditor 5.2절·5.4절). usedBoneNames에 이어 붙인다.
 Result<void> BuildClothSection(const SkeletalMesh& mesh, const ClothEditContext& context,
@@ -196,24 +237,8 @@ Result<void> BuildClothSection(const SkeletalMesh& mesh, const ClothEditContext&
         return Result<void>::Failure(FailWith(failure, acquired.Error()));
     }
 
-    Array<MeshBuildSectionInfo> sections(allocator);
-    Array<MeshSectionInfo> pack(allocator);
-    if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), lod,
-                                                choice.data->polygonGroupCount, sections, pack);
-        !chosen) {
-        return Result<void>::Failure(FailWith(failure, chosen.Error()));
-    }
-
-    SkinnedMeshBuildInput input;
-    input.source = &source;
-    input.bones = &mesh.bones;
-    input.settings = choice.settings;
-    input.settings.useHighPrecisionSkinWeights = true;
-    input.slotNames = slots.View();
-    input.sectionInfo = sections.View();
-    input.scratch = &allocator;
     SkinnedMeshBuildResult built(allocator);
-    if (auto done = BuildSkinnedMeshLod(input, built, failure); !done) {
+    if (auto done = BuildClothLod(mesh, lod, source, slots.View(), built, failure); !done) {
         return done;
     }
 
@@ -250,15 +275,19 @@ struct SectionDisablePlan {
     bool apply = false;
 };
 
-Result<void> PrepareSectionDisable(SkeletalMesh& mesh, bool removeFromMesh,
+Result<void> PrepareSectionDisable(SkeletalMesh& mesh, uint32 lod, bool removeFromMesh,
                                    SectionDisablePlan& plan, MeshDiagnostic* failure) noexcept {
     if (!removeFromMesh) {
         return Result<void>::Success();
     }
 
     plan.apply = true;
-    // 항목을 넣을 수 있는 용량이다(CommitSectionDisable의 SetSectionInfo가 실패하지 않는다).
-    if (auto reserved = mesh.sectionInfo.TryReserve(mesh.sectionInfo.Size() + 1); !reserved) {
+    // 항목을 넣을 수 있는 용량이다(CommitSectionDisable이 실패하지 않는다). 섹션 값을 이어받던
+    // LOD는 섹션을 모두 적는다.
+    const MeshSourceData* const data = SectionSourceOf(mesh, lod);
+    const usize groups = data != nullptr ? data->polygonGroupCount : 0;
+    if (auto reserved = mesh.sectionInfo.TryReserve(mesh.sectionInfo.Size() + groups + 1);
+        !reserved) {
         return Result<void>::Failure(FailWith(failure, reserved.Error()));
     }
 
@@ -272,11 +301,11 @@ void CommitSectionDisable(SkeletalMesh& mesh, uint32 lod, uint32 section,
     }
 
     // 항목이 없으면 유효 정보(LOD 0 항목 사본 — disabled 거짓, 또는 슬롯 대응 -1)로 넣는다
-    // (MeshEditor 8.5절 SetSectionInfo).
-    MeshSectionInfo info = SectionInfoForEdit(mesh.sectionInfo.View(), lod, section);
+    // (MeshEditor 8.5절 SetSkeletalMeshSectionInfo).
+    MeshSectionInfo info = SkeletalMeshSectionInfoForEdit(mesh, lod, section);
     info.disabled = true;
     // 용량을 PrepareSectionDisable에서 잡았다.
-    (void)SetSectionInfo(mesh.sectionInfo, lod, section, info);
+    (void)SetSkeletalMeshSectionInfo(mesh, lod, section, info);
 }
 
 bool IsOverBudget(int32 budget, usize vertexCount) noexcept {
@@ -617,7 +646,7 @@ Result<uint32> CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext
     cloth.referenceBoneIndex = 0;
     const usize vertexCount = firstLod.simMesh.positions.Size();
     SectionDisablePlan plan;
-    if (auto prepared = PrepareSectionDisable(mesh, settings.removeFromMesh, plan, failure);
+    if (auto prepared = PrepareSectionDisable(mesh, lod, settings.removeFromMesh, plan, failure);
         !prepared) {
         return Result<uint32>::Failure(prepared.Error());
     }
@@ -721,7 +750,7 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
 
     const usize vertexCount = fresh.simMesh.positions.Size();
     SectionDisablePlan plan;
-    if (auto prepared = PrepareSectionDisable(mesh, settings.removeFromMesh, plan, failure);
+    if (auto prepared = PrepareSectionDisable(mesh, lod, settings.removeFromMesh, plan, failure);
         !prepared) {
         return Result<uint32>::Failure(prepared.Error());
     }

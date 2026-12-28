@@ -372,7 +372,9 @@ bool SceneImIsWhite(const rocks::Array<rocks::uint8>& image, rocks::int32 width,
 void CheckIlluminanceMeterScene(const IlluminanceMeterSceneReadback& run,
                                 ViewModeSceneCheck check) noexcept {
     char what[160];
-    const char* const variant = run.prepass ? "prepass, no GBuffer D" : "no prepass, GBuffer D";
+    const char* const variant = run.prepass           ? "prepass, no GBuffer D"
+                                : run.gbufferDPresent ? "no prepass, GBuffer D"
+                                                      : "no prepass, no GBuffer D";
     (void)snprintf(what, sizeof(what), "scene IM (%s) has its readback", variant);
     check(run.present, what);
     if (!run.present) {

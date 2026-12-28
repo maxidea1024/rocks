@@ -103,7 +103,7 @@ struct Rig {
         event.time = time;
         event.duration = duration;
         event.immediate = immediate;
-        return data->events.TryPushBack(event).IsOk();
+        return data->events.TryPushBack(Move(event)).IsOk();
     }
 
     ErrorCode ApplyError(uint64 id, const MutableComposition& data) noexcept {

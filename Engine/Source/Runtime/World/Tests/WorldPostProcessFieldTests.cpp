@@ -146,6 +146,17 @@ TEST(PostProcessSettings_NewFieldRanges) {
           !valid(&PostProcessSettings::depthOfFieldBladeCount, 17));
     CHECK(!valid(&PostProcessSettings::pathTracingSamplesPerPixel, 0) &&
           valid(&PostProcessSettings::pathTracingSamplesPerPixel, 1 << 20));
+    CHECK(!valid(&PostProcessSettings::pathTracingMaxPathIntensity, 0.5f) &&
+          valid(&PostProcessSettings::pathTracingMaxPathIntensity, 65504.0f) &&
+          !valid(&PostProcessSettings::pathTracingMaxPathIntensity, 65505.0f));
+    CHECK(!valid(&PostProcessSettings::radiaReflectionMaxBounces, 0) &&
+          valid(&PostProcessSettings::radiaReflectionMaxBounces, 8) &&
+          !valid(&PostProcessSettings::radiaReflectionMaxBounces, 9));
+    CHECK(!valid(&PostProcessSettings::rayTracedGiMaxBounces, 0) &&
+          valid(&PostProcessSettings::rayTracedGiMaxBounces, 1) &&
+          valid(&PostProcessSettings::rayTracedGiMaxBounces, 8) &&
+          !valid(&PostProcessSettings::rayTracedGiMaxBounces, 9));
+    CHECK(!valid(&PostProcessSettings::radiaRayLightingMode, static_cast<RadiaRayLightingMode>(4)));
     CHECK(!valid(&PostProcessSettings::vignetteType, static_cast<VignetteType>(3)));
     CHECK(!valid(&PostProcessSettings::reflectionMethod, static_cast<ReflectionMethod>(4)));
 

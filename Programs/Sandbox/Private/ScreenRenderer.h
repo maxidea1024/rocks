@@ -19,6 +19,7 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/PathTracingDenoiserRegistry.h>
 #include <Renderer/RendererLaneScenes.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
 #include <Task/WorkerScheduler.h>
@@ -271,7 +272,8 @@ class ScreenRenderer final : public render::RenderLaneProcessor {
 public:
     ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
                    const render::RendererStartupSettings& startup,
-                   const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
+                   const render::TemporalUpscalerRegistry* upscalers = nullptr,
+                   const render::PathTracingDenoiserRegistry* denoisers = nullptr) noexcept;
     ~ScreenRenderer() noexcept;
     ScreenRenderer(const ScreenRenderer&) = delete;
     ScreenRenderer& operator=(const ScreenRenderer&) = delete;

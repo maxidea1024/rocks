@@ -48,6 +48,19 @@ TEST(Renderer_SubsurfaceSeparableDirectionAndRange) {
     CHECK(Near(range.z, 51.5 / 55.0) && Near(range.w, 40.5 / 45.0));
 }
 
+namespace {
+
+// profile 번호가 number인 장면 texel이다.
+render::SubsurfaceSceneTexel ProfileTexel(uint32 number) noexcept {
+    render::SubsurfaceSceneTexel texel;
+    texel.profile = true;
+    texel.profileEncoded = number / 255.0;
+    texel.opacity = 0.5;
+    return texel;
+}
+
+} // namespace
+
 TEST(Renderer_SubsurfaceDepthNoiseMatchesUe) {
     // Python 기준 값(UE InterleavedGradientNoise(uv, FrameId) — uv += FrameId × (47, 17) × 0.695).
     CHECK(Near(render::SubsurfaceDepthNoise(IntVec2(0, 0), 0), 0.0, NoiseTolerance));
@@ -199,11 +212,12 @@ TEST(Renderer_SubsurfaceRecombineProfileAndFullResLerp) {
     atlas.width = AtlasWidth;
     atlas.rows = 2;
     const render::SubsurfaceRecombineProfile profile =
-        render::SubsurfaceRecombineProfileOf(atlas, 1.0 / 255.0);
+        render::SubsurfaceRecombineProfileOf(atlas, ProfileTexel(1));
     CHECK(Near(profile.tint.x, 0.2) && Near(profile.tint.y, 0.4) && Near(profile.tint.z, 0.6));
     CHECK(Near(profile.radiusScale, 1.5));
+    CHECK(profile.opacity == 0.5);
     // atlas 밖 행은 행 0이다(셰이더 SubsurfaceProfileRow).
-    CHECK(Near(render::SubsurfaceRecombineProfileOf(atlas, 5.0 / 255.0).radiusScale, 0.75));
+    CHECK(Near(render::SubsurfaceRecombineProfileOf(atlas, ProfileTexel(5)).radiusScale, 0.75));
     // 깊이 1024, 배율 1이면 finalStep = SSSScaleX이고 PixelSizeRadius = finalStep × 2 × extent다
     // (extent 100 — 0.02 → 4, 0.0225 → 4.5, 0.03 → 6).
     CHECK(Near(render::SubsurfaceFullResLerp(1.0, 1.0, 0.02, 1024.0, 100.0), 0.0));

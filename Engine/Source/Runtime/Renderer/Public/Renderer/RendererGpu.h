@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderParameters.h>
@@ -23,6 +24,8 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
 #include <Renderer/LayeredGBufferResolveGpu.h>
+#include <Renderer/LayeredRadiaSurfaceGpu.h>
+#include <Renderer/LayeredRoughRefractionGpu.h>
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/CustomDepthGpu.h>
@@ -58,6 +61,7 @@
 #include <Renderer/RadiaCardPlacementGpu.h>
 #include <Renderer/RadiaGatherHistory.h>
 #include <Renderer/RadiaLightingGpu.h>
+#include <Renderer/RadiaHitLightingGpu.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RadiaReflectionGpu.h>
 #include <Renderer/RadiaTranslucencyGpu.h>
@@ -65,6 +69,16 @@
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/RadiaVisualizeGpu.h>
+#include <Renderer/RayDecalGpu.h>
+#include <Renderer/RayHitGatherGpu.h>
+#include <Renderer/RaySceneGpu.h>
+#include <Renderer/RaySceneSettings.h>
+#include <Renderer/RaySceneVisualizeGpu.h>
+#include <Renderer/RayShadowGpu.h>
+#include <Renderer/RayShadowHistory.h>
+#include <Renderer/RayTracedGiGpu.h>
+#include <Renderer/PathTracingGpu.h>
+#include <Renderer/PathTracingHistory.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -73,10 +87,12 @@
 #include <Renderer/TerrainDrawRecord.h>
 #include <Renderer/TerrainRecordFailure.h>
 #include <Renderer/TerrainGeometryCache.h>
+#include <Renderer/TerrainRayGridCache.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
+#include <Renderer/SpecularProfileAtlasGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/ToonProfileAtlasGpu.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
@@ -133,12 +149,14 @@ class Device;
 
 namespace rocks::render {
 
+struct RayTerrainGeometry;
 struct MaterialVertexLayout;
 struct MaterialTextureBinding;
 struct MaterialSparseVolumeBinding;
 class GraphPassAccesses;
 
 class BuiltinResources;
+class PathTracingDenoiserRegistry;
 class Renderer;
 class TemporalUpscalerRegistry;
 struct RenderViewResult;
@@ -348,6 +366,13 @@ struct RendererSceneOutput {
     GraphTexture layeredTopLayer{};
     // 여러 겹 화소를 낼 수 있는 머티리얼이 view에 있는가다. 없으면 closure 조명 pass를 넣지 않는다.
     bool layeredClosures = false;
+    // 다층 저장의 화소당 단어 수와, 화소 하나가 가질 수 있는 closure 수다.
+    uint32 layeredWords = 0;
+    uint32 layeredClosureCount = 1;
+    // 거친 굴절을 켠 view(LayeredSurface 11.2절)의 최상층 빛(RendererSceneColorFormat — 거친 굴절
+    // 화소만 0이 아니다)과 흐리기 전 장면 색이다. 여러 겹 화소가 없거나 끄면 비어 있다.
+    GraphTexture layeredTopLight{};
+    GraphTexture sceneColorBeforeRoughRefraction{};
     // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
@@ -553,6 +578,9 @@ struct RendererGpuDesc {
     // toon profile atlas의 폭이다(render.toon.profile_resolution — ToonProfileResolutionSetting(),
     // 64·128·256으로 올린다). ramp 표본 수이자 패턴 타일 한 변이다.
     uint32 toonProfileResolution = DefaultToonProfileResolution;
+    // specular profile atlas의 폭이다(render.material.specular_profile_resolution —
+    // SpecularProfileResolutionSetting(), 64·128·256으로 올린다).
+    uint32 specularProfileResolution = DefaultSpecularProfileResolution;
     // Deferred view의 Toon 표면이 모든 광원을 모은 뒤 확산 ramp를 한 번만 읽는가다
     // (render.toon.unified_diffuse — ToonUnifiedDiffuseSetting(), ToonShading 6.2절).
     bool toonUnifiedDiffuse = false;
@@ -602,6 +630,9 @@ struct RendererGpuDesc {
     // 플러그인 업스케일러 공장 등록부다(50.7절 UP3c — 호스트 서비스, null이면 엔진이 싣는 FSR만).
     // RendererLaneScenes::Open이 칸마다 어댑터를 만든다. 렌더러보다 오래 산다.
     const TemporalUpscalerRegistry* temporalUpscalers = nullptr;
+    // 플러그인이 낸 경로 추적 잡음 제거기의 등록부다(Docs/Design/RayScene 11.5절). null이면 잡음이
+    // 남은 그림을 보인다. RendererLaneScenes::Open이 읽는다. 렌더러보다 오래 산다.
+    const PathTracingDenoiserRegistry* pathTracingDenoisers = nullptr;
 };
 
 // 머티리얼 판정이 렌더러 밖에 묻는 것이다(23.4절). 텍스처 크기는 머티리얼 기술에 들어 있다
@@ -959,6 +990,15 @@ public:
     };
     ToonProfileAtlasHandles LatestToonProfileAtlas(RenderSceneId scene) const noexcept;
 
+    // 장면의 specular profile atlas(SpecularProfileAtlasFormat, 시험 readback)와 폭·slice 수다.
+    // 아직 없으면 null·0이다.
+    struct SpecularProfileAtlasHandles {
+        RenderHandle texture;
+        uint32 resolution = 0;
+        uint32 slices = 0;
+    };
+    SpecularProfileAtlasHandles LatestSpecularProfileAtlas(RenderSceneId scene) const noexcept;
+
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
     // RG16Float)와 그 크기· 프레임 번호다. min/max 갈래(44.5g절 VC8c)면 minMax가 참이고 깊이는
@@ -999,6 +1039,13 @@ public:
         RenderHandle perlinNoise3D;
         // 파란 잡음(RenderBase 11.6절 — 볼륨 구름 추적 jitter)이다.
         RenderHandle blueNoise;
+        // 머티리얼 텍스처 자리의 종류별 기본값이다(21.13.1절 — 텍스처가 없거나 종류가 다를 때).
+        // cube 배열은 장치에 그 능력이 없으면 null이다.
+        RenderHandle white2D;
+        RenderHandle whiteCube;
+        RenderHandle black2DArray;
+        RenderHandle blackCubeArray;
+        RenderHandle black3D;
     };
     SystemTextureHandles SystemTextures() const noexcept {
         return systemTextures_;
@@ -1193,6 +1240,28 @@ public:
         return caps;
     }
 
+    // 이 장치에서 쓸 수 있는 광선 추적 장면의 능력이다(Docs/Design/RayScene 4장). 호스트가
+    // Renderer::SetRaySceneCaps로 넣는다.
+    RaySceneCaps RaySceneCapsFor(const graphics::Device& device) const noexcept {
+        RaySceneCaps caps;
+        caps.supported = device.Caps().features.rayQuery && rayScenes_.IsOpen();
+        caps.hitMaterials = caps.supported && rayHitGather_.IsOpen() && project_ != nullptr &&
+                            project_->Library().Facts().rayHitMaterials;
+        // 배경의 색 있는 투과를 dual-source로 합성한다(RayScene 10.13.3절).
+        caps.pathTracing =
+            caps.supported && pathTracing_.IsOpen() && device.Caps().features.dualSourceBlend;
+        return caps;
+    }
+
+    // 광선 추적 장면의 GPU 자원이다(시험·진단).
+    RaySceneGpu& RayScenes() noexcept {
+        return rayScenes_;
+    }
+
+    const RaySceneGpu& RayScenes() const noexcept {
+        return rayScenes_;
+    }
+
     // Polyte의 지금 상태다. 화면의 값은 몇 프레임 늦다(Docs/Design/Polyte 6.5.3절).
     PolyteStatistics PolyteStatisticsNow() const noexcept;
 
@@ -1259,6 +1328,11 @@ public:
         TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 경로 추적의 잡음 제거기를 넣는다(Docs/Design/RayScene 11.5절). Open 뒤, 첫 프레임 앞에
+    // 부른다(뒤에 넣으면 새로 쌓는 그림부터 쓴다). Close가 놓는다. 오류: null이면 InvalidArgument,
+    // 이미 있으면 AlreadyRegistered.
+    Result<void> SetPathTracingDenoiser(UniquePtr<PathTracingDenoiser> denoiser) noexcept;
 
     // TemporalAA 자리의 외부 업스케일러를 등록한다(Docs/Design/Renderer 50.5절 UP1 — UP2·UP3·UP4가
     // Open 뒤 부른다). 등록 때 QueryCaps(caps)로 그 방식의 쓸 수 있음(지원·비율 범위)을 적는다.
@@ -1570,7 +1644,8 @@ private:
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
-              previousGtaoHistory(allocator), radiaGather(allocator), latestSsrHistory(allocator),
+              previousGtaoHistory(allocator), radiaGather(allocator), rayShadowHistory(allocator),
+              pathTracingHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
               previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
               previousReprojectionColor(allocator), bloomKernels(allocator),
@@ -1579,10 +1654,10 @@ private:
               latestLightShaft(allocator), previousLightShaft(allocator),
               latestRoughRefraction(allocator), previousRoughRefraction(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
-              toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator),
-              terrainHeightmapReports(allocator), terrainRecordFailures(allocator),
-              radiaFeedbackBytes(allocator) {
+              toonProfileAtlasLayout(allocator), specularProfileAtlasLayout(allocator),
+              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
+              voxelViews(allocator), terrainHeightmapReports(allocator),
+              terrainRecordFailures(allocator), radiaFeedbackBytes(allocator) {
         }
 
         RenderSceneId scene;
@@ -1693,6 +1768,10 @@ private:
         Array<GtaoHistoryEntry> previousGtaoHistory;
         // Radia view마다 지난 프레임의 화면 probe와 확산 간접광이다(37.5m절 6).
         RadiaGatherHistoryList radiaGather;
+        // view마다 지난 프레임의 잡음을 없앤 광선 추적 그림자다(Docs/Design/RayScene 7.5.6절).
+        RayShadowHistoryList rayShadowHistory;
+        // 경로 추적 view마다 쌓고 있는 그림이다(Docs/Design/RayScene 10.7절).
+        PathTracingHistoryList pathTracingHistory;
         // 마지막 AddScenePasses가 export한 SSR 시간 필터 출력과 이어 쓸 직전 출력이다(34.2절
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
@@ -1762,6 +1841,8 @@ private:
         RenderHandle latestSkyCloudTraceColor;
         RenderHandle latestSkyCloudTraceDepth;
         RenderSkyLightDesc skyCaptured;
+        // 실시간이 아닌 sky light를 새로 찍을 때마다 오른다. 경로 추적의 누적이 다시 시작한다.
+        uint64 skyCaptureSerial = 0;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
         // 자기 handle을 import한다).
@@ -1772,6 +1853,9 @@ private:
         // import하고, 바뀌면 새로 만들어 export한다(옛 handle은 retired).
         RenderHandle toonProfileAtlas;
         ToonProfileAtlasLayout toonProfileAtlasLayout;
+        // specular profile atlas(LayeredSurface 12.3절)다. 규칙은 toon profile atlas와 같다.
+        RenderHandle specularProfileAtlas;
+        SpecularProfileAtlasLayout specularProfileAtlasLayout;
         // rect light source texture atlas(32.14.5절 RS9e2c — export handle과 그 배치)다. 배치가
         // 같으면 import하고, 바뀌면 새로 그려 export한다(옛 handle은 retired).
         RenderHandle rectLightAtlas;
@@ -2000,6 +2084,12 @@ private:
     Result<void> PrepareToonProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
                                          PipelineCache& cache, SceneBuffers& buffers,
                                          Array<RenderHandle>& retired, GraphTexture& out) noexcept;
+    // 장면의 specular profile atlas를 이번 프레임 셰이딩 자원으로 둔다(규칙은
+    // PrepareToonProfileAtlas와 같다).
+    Result<void> PrepareSpecularProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
+                                             PipelineCache& cache, SceneBuffers& buffers,
+                                             Array<RenderHandle>& retired,
+                                             GraphTexture& out) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -2182,6 +2272,12 @@ private:
         RenderResourceState state = RenderResourceState::Ready;
         // 머티리얼 pass 정점 배치를 만들 수 없다고 알렸는가(메시마다 한 번).
         bool materialLayoutReported = false;
+        // 움직이는 정점을 광선 추적에 쓸 수 없다고 알렸는가(메시마다 한 번 — RayScene 4.7절).
+        bool rayDeformReported = false;
+        // 정점을 읽지 못해 마스크를 광선 추적에 쓸 수 없다고 알렸는가(RayScene 8.2절)다.
+        bool rayOpacityReported = false;
+        // 정점을 읽지 못해 히트의 표면을 구할 수 없다고 알렸는가(RayScene 8.3절)다.
+        bool rayHitReported = false;
     };
 
     // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
@@ -2257,7 +2353,8 @@ private:
               gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
-              radia(allocator), frontLayer(allocator), translucent(allocator),
+              radia(allocator), frontLayer(allocator), rayDeform(allocator), rayOpacity(allocator),
+              rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
               translucentVolume(allocator), translucencyVolumeMark(allocator),
               translucentShadowDepth(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
@@ -2272,7 +2369,8 @@ private:
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
               heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
-              textures(allocator), textureParameters(allocator), sparseVolumeSlots(allocator) {
+              textures(allocator), textureKinds(allocator), textureParameters(allocator),
+              sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;
@@ -2334,6 +2432,27 @@ private:
         MaterialPassShaders frontLayer;
         bool hasFrontLayer = false;
         bool frontLayerMissingReported = false;
+        // 광선 추적 장면의 움직이는 정점 CS(Docs/Design/RayScene 4.7절 — WPO와 엔진 기본 머티리얼,
+        // 묶음 필수 pass 아님)와, 셰이더가 없음을 알렸는가다.
+        MaterialPassShaders rayDeform;
+        bool hasRayDeform = false;
+        bool rayDeformMissingReported = false;
+        // 광선 추적 장면의 마스크 CS(Docs/Design/RayScene 8.2.3절 — 정적 메시 입력의 마스크
+        // 머티리얼, 묶음 필수 pass 아님)와, 셰이더가 없음을 알렸는가다.
+        MaterialPassShaders rayOpacity;
+        bool hasRayOpacity = false;
+        bool rayOpacityMissingReported = false;
+        // 광선 추적 장면의 히트에서 표면을 구하는 CS(Docs/Design/RayScene 8.3절 — 불투명·마스크,
+        // 쿠킹 설정을 켠 프로젝트에만 있다)와, 셰이더가 없음을 알렸는가다.
+        MaterialPassShaders rayHitSurface;
+        bool hasRayHitSurface = false;
+        bool rayHitMissingReported = false;
+        // 광선이 맞은 자리에 데칼을 쌓는 CS와 그 Decal 상수 지도(Docs/Design/RayScene 10.15.3절 —
+        // DeferredDecal 영역, 위와 같은 프로젝트에만 있다)다. 없음은 decalFailuresReported로
+        // 알린다.
+        MaterialPassShaders rayDecalSurface;
+        ShaderBindingMap rayDecalConstants;
+        bool hasRayDecalSurface = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2447,14 +2566,20 @@ private:
         ShaderBindingMap heterogeneousVolumeBakeConstants[3];
         uint32 heterogeneousVolumeBakeMask = 0;
         bool heterogeneousVolumePreshadingReported = false;
-        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef). SVT
-        // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
+        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
+        // 텍스처가 없는 slot은 종류별 기본 텍스처다(21.13.1절). SVT slot은 null이고
+        // sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
+        // 텍스처 slot k를 셰이더가 읽는 종류다.
+        Array<material::MaterialTextureKind> textureKinds;
         // 텍스처 slot k의 매개변수 번호다(없으면 NoMaterialReference).
         Array<uint32> textureParameters;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
+        // 종류가 다른 텍스처를 기본 텍스처로 바꿨다고 알렸는가(값이나 구조가 바뀔 때마다 한 번).
+        // 그리기 기록은 머티리얼을 읽기만 하므로 알림 자국만 mutable이다(기록 스레드는 하나다).
+        mutable bool textureMismatchReported = false;
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 구조가 바뀔 때마다
         // 한 번, 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;
@@ -2497,6 +2622,55 @@ private:
                                     uint32 textureCount, uint32 renderPaths,
                                     MaterialGpu& target) noexcept;
 
+    // 광선 추적 장면의 움직이는 정점 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayDeformPass(const RenderMaterial& material, uint64 meshInput,
+                                     uint32 textureCount, MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면의 마스크 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayOpacityPass(const RenderMaterial& material, uint64 meshInput,
+                                      uint32 textureCount, MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면의 히트에서 표면을 구하는 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayHitSurfacePass(const RenderMaterial& material, uint64 meshInput,
+                                         uint32 textureCount, MaterialGpu& target) noexcept;
+
+    // 광선이 맞은 자리에 데칼을 쌓는 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayDecalPass(const RenderMaterial& material, uint32 textureCount,
+                                    MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면의 머티리얼 CS가 읽는 메시의 정점 입력이다.
+    enum class RayMeshInput : uint8 {
+        Static,
+        Skinned,
+        Morph,
+        Cloth,
+        Terrain
+    };
+
+    static uint64 RayMeshInputHash(RayMeshInput input) noexcept;
+    // 메시의 구획이 읽는 정점 입력이다. skinned는 행이 skinned 메시인가다.
+    static RayMeshInput RayMeshInputOf(const RenderMesh& mesh, uint32 section,
+                                       bool skinned) noexcept;
+    // 그 정점 입력의 pass들이다. owner가 null이거나 그 입력의 pass가 없으면 null이다.
+    static MaterialGpu* RayMeshPassesOf(MaterialGpu* owner, RayMeshInput input) noexcept;
+
+    // 광선 추적 장면이 쓰는 머티리얼 CS 하나를 연다. 묶음에 없거나 RayMaterialConstants에 없는
+    // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
+                                       uint64 meshInput,
+                                       const graphics::PipelineBindingNames& names,
+                                       uint32 textureCount, MaterialPassShaders& shaders,
+                                       bool& ready) noexcept;
+
+    // 광선 추적 장면의 머티리얼 CS가 묶는 공유 상수(viewIndex번째 view의 View와 Scene, SkyLight)다.
+    // 값은 그래프를 실행하기 전에 view 기록이 채운다.
+    Result<SharedConstantBindings> RayMaterialConstants(SceneBuffers& buffers,
+                                                        usize viewIndex) noexcept;
+
+    // 머티리얼 CS가 읽는 장면 자원과 시스템 텍스처의 접근을 선언한다.
+    static void DeclareRayMaterialResources(const MeshPassParameters& parameters,
+                                            GraphPassAccesses& accesses) noexcept;
+
     // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
     // 프레임 0). declared는 accesses에 이미 선언한 머티리얼 텍스처다. 오류: 할당·import 실패.
     Result<const MaterialDraw*> RecordMaterialDraw(graphics::Device& device,
@@ -2506,6 +2680,20 @@ private:
                                                    GraphPassAccesses& accesses,
                                                    Array<ImportedTexture>& importedTextures,
                                                    Array<GraphTexture>& declared) noexcept;
+
+    // 셰이더가 읽는 종류의 기본 텍스처다(21.13.1절 — UE처럼 2D·cube는 흰색, 배열·볼륨은 0). 문맥
+    // 전이거나 장치가 그 종류를 지원하지 않거나 SVT면 null이다.
+    RenderHandle DefaultMaterialTexture(material::MaterialTextureKind kind) const noexcept;
+
+    // 머티리얼 텍스처 slot에 묶을 텍스처 handle을 import한다(21.13.1절). handle이 null이거나
+    // 셰이더가 읽는 종류와 맞지 않으면 그 종류의 기본 텍스처이고, 맞지 않는 까닭은 머티리얼마다
+    // 값이나 구조가 바뀔 때 한 번 Error로 남긴다. SVT slot에는 부르지 않는다. 오류: 준비되지 않은
+    // handle, import 실패, 장치가 지원하지 않는 종류 Unsupported.
+    Result<GraphTexture> ImportMaterialTexture(graphics::Device& device,
+                                               const RenderHandleTable& handles, RenderGraph& graph,
+                                               Array<ImportedTexture>& importedTextures,
+                                               const MaterialGpu& material, usize slot,
+                                               RenderHandle handle) const noexcept;
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
     // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
@@ -2525,6 +2713,7 @@ private:
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
     static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
     static constexpr uint8 DecalDrawFailureNoIndependentBlend = 1u << 2;
+    static constexpr uint8 DecalDrawFailureNoRayShader = 1u << 3;
 
     // view 하나의 후처리 머티리얼을 그리는 구현과 그 문맥이다(51.9.6절 PP6c —
     // Private/RendererPostMaterials.h).
@@ -2783,6 +2972,19 @@ private:
     void ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row, RenderHandle heightmap,
                                      RenderResourceState state) noexcept;
     Result<GraphTexture> TerrainFallbackHeightmap(TerrainDrawFrame& frame) noexcept;
+    // 광선 추적 장면이 읽을 지형 행의 heightmap이다. 아직 올라오지 않았으면 빈 값이고, 쓸 수
+    // 없으면 래스터와 같은 검정이다(fallback이 갖는다). 오류: 그래프 실패.
+    Result<GraphTexture> RayTerrainHeightmap(const SceneGpuFrame& frame,
+                                             const RenderTerrainTable& table, uint32 row,
+                                             Array<ImportedTexture>& importedTextures,
+                                             TerrainDrawFrame& fallback) noexcept;
+    struct RayTerrainInputs;
+    struct RayTerrainDraw;
+    // 광선 추적 장면의 머티리얼 CS가 지형 행을 읽을 값을 채운다. heightmap이나 격자가 아직
+    // 준비되지 않았거나 지형 프레임 자료가 없으면 거짓이다. 오류: 할당·그래프 실패.
+    Result<bool> PlanRayTerrain(const SceneGpuFrame& frame, const RayTerrainInputs& inputs,
+                                uint32 row, const RayTerrainGeometry& terrain,
+                                RayTerrainDraw& out) noexcept;
     // 행의 기록 실패를 Error로 알린다(행·단계마다 이어지는 실패에서 한 번 —
     // TerrainRecordFailure). detail은 단계의 영어 설명, device는 장치 오류 글(없으면 빈 글)이다.
     void ReportTerrainRecordFailure(SceneBuffers& buffers, uint32 row, TerrainRecordStep step,
@@ -3328,6 +3530,9 @@ private:
     Result<ConstantBlock*> RadiaViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // surface cache 조명의 자원을 그래프에 둔다(37.5h절 3 — 표와 surface cache를 준비한 뒤).
     Result<void> PrepareRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene) noexcept;
+    // view의 광선 추적 장면을 채운다. 없는 view와 장치는 그대로 두고 거리장을 추적한다
+    // (Docs/Design/RayScene 5.1절).
+    void FillRadiaRays(RenderSceneId scene, ViewId view, RadiaRaySceneBinding& out) const noexcept;
     // 비추는 첫 view에서 이번 몫의 surface cache를 비춘다(37.5h절 4.2–4.6). 다른 view에서는
     // 아무것도 하지 않는다. inputs에는 공유 상수와 광원 텍스처를 채워 넘긴다.
     Result<void> AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene, usize viewIndex,
@@ -3338,26 +3543,123 @@ private:
     Result<void> AddRadiaVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
                                        const RenderView& view,
                                        RadiaVisualizeInputs& inputs) noexcept;
+    // 광선 추적 장면의 셰이더를 연다. 없거나 장치가 받지 않으면 닫힌 채 둔다.
+    void OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    // 광선 추적 장면을 갱신한다(Docs/Design/RayScene 4.4절). 움직이는 표면의 정점은 머티리얼
+    // 셰이더로 쓴다(4.7절). parameters의 장면 자원과 시스템 텍스처를 모두 채운 뒤, 장면을 읽는 첫
+    // pass 앞에서 부른다.
+    class RayDeformPasses;
+    class RayOpacityPasses;
+    Result<void> PrepareRayScene(const SceneGpuFrame& frame, RenderSceneId scene,
+                                 const RenderScene& renderScene, SceneBuffers& buffers,
+                                 const MeshPassParameters& parameters,
+                                 Array<ImportedBuffer>& imported,
+                                 Array<ImportedTexture>& importedTextures) noexcept;
+    // 광선이 맞은 자리에 데칼을 쌓는다(10.15절).
+    class RayDecalPasses;
+    // 히트의 표면을 구할 때 읽는 장면의 것이다(Docs/Design/RayScene 8.3절). parameters는 장면
+    // 자원과 시스템 텍스처를 모두 채운 것이고, viewIndex는 추적한 view의 번호다. decals는 경로
+    // 추적만 채운다(10.15절).
+    struct RayHitContext {
+        const RenderScene& renderScene;
+        SceneBuffers& buffers;
+        const MeshPassParameters& parameters;
+        Array<ImportedBuffer>& imported;
+        Array<ImportedTexture>& importedTextures;
+        usize viewIndex = 0;
+        RayDecalPasses* decals = nullptr;
+    };
+
+    class RayHitPasses;
+    // Radia의 pass가 쏜 광선의 히트에 위의 것을 잇는다(8.4.2절).
+    class RadiaHitSurfaces;
+    // 경로 추적 view를 그린다(Docs/Design/RayScene 10장). inputs에는 공유 상수와 히트의 조명, sky
+    // cube를, composite에는 장면 색과 깊이, 공중 원근을 채워 넘긴다. 이번 프레임의 그림을 buffers의
+    // 이력에 담는다. 광선 추적 장면이 아직 없으면 아무것도 그리지 않는다.
+    Result<void> AddPathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                RenderSceneId scene, const RenderViewResult& view,
+                                const RayHitContext& context, PathTracingInputs& inputs,
+                                PathTracingCompositeInputs& composite) noexcept;
+    // 누적을 이을지 정하는 이번 프레임의 값이다.
+    Result<PathTracingFrame> PathTracingFrameOf(const SceneGpuFrame& frame,
+                                                const SceneBuffers& buffers, RenderSceneId scene,
+                                                const RenderViewResult& view,
+                                                const RayHitContext& context,
+                                                const RaySceneBinding& rays) noexcept;
+    // 다 쌓은 그림의 잡음을 없앤 것이다. 끄거나 아직 쌓는 중이거나 실패했으면 null이다. 그림마다 한
+    // 번만 구해 이력에 담는다(RayScene 11.5절).
+    Result<GraphTexture> DenoisePathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                            const RenderView& view,
+                                            const PathTracingTargets& image) noexcept;
+    // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
+    // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
+    Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
+                                          const RenderView& view, const RayHitContext& context,
+                                          RaySceneVisualizeInputs& inputs) noexcept;
+    // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, velocity, 광원 데이터를
+    // 채워 넘긴다. 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를
+    // 돌려준다. 그때 조명은 그림자 맵을 읽는다. 누적한 신호는 buffers의 이력에 담는다.
+    Result<GraphTexture> AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                       RenderSceneId scene, const RenderViewResult& view,
+                                       RayShadowInputs& inputs) noexcept;
     // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
     // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
     // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
     // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance와
     // reflection, translucency는 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을
     // reflection에 둔다. 간접광 볼륨(37.5p절)을 만들면 translucency에 둔다. frontLayer가 null이
-    // 아니면 그 표면의 반사(37.5r절)도 추적해 볼륨과 함께 담는다.
+    // 아니면 그 표면의 반사(37.5r절)도 추적해 볼륨과 함께 담는다. surfaces.count가 2 이상이면
+    // closure마다의 빛도 구해 closures에 둔다(LayeredSurface 14.2절). 그때 첫 closure의 표면이
+    // inputs의 GBuffer를 대신한다.
     Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                 const RenderViewResult& view, RadiaProbeInputs& inputs,
                                 const RadiaReflectionSurface& frontLayer,
-                                GraphTexture& importedHistory, GraphTexture& irradiance,
-                                GraphTexture& reflection,
+                                const LayeredRadiaSurfaces& surfaces, GraphTexture& importedHistory,
+                                GraphTexture& irradiance, GraphTexture& reflection,
+                                LayeredRadiaLighting& closures,
                                 RadiaTranslucencyBinding& translucency) noexcept;
-    // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
-    // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. 아닌 view와,
-    // 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
+    // 간접광이 Radia가 아닌 view에서 광선으로 추적하는 간접광(RayScene 9.3절)과 반사(9.2절,
+    // Deferred만)다. 방식이 RayTraced인 것만 구한다. inputs와 importedHistory, surfaces는 위와
+    // 같다. 결과를 irradiance와 reflection에, closure마다의 것을 closures에 둔다. 구하지 않은 것은
+    // 그대로이거나 null이다. 셰이더가 없으면 한 번 알리고, 이 view의 광선 추적 장면이 아직 없는
+    // 프레임은 그냥 넘긴다.
+    Result<void> AddRayTracedIndirect(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                      const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                      const LayeredRadiaSurfaces& surfaces,
+                                      GraphTexture& importedHistory, GraphTexture& irradiance,
+                                      GraphTexture& reflection,
+                                      LayeredRadiaLighting& closures) noexcept;
+    // 광선 추적 GI의 셰이더와 view가 준비되었는가다. 아니면 한 번 알린다.
+    bool CanTraceRayTracedGi(const SceneGpuFrame& frame, const RenderView& view,
+                             const RadiaProbeInputs& inputs) noexcept;
+    // 설정과 지난 프레임의 표본을 채운다. trace는 부르는 쪽이 넣는다.
+    Result<RayTracedGiInputs> MakeRayTracedGiInputs(const SceneGpuFrame& frame,
+                                                    const SceneBuffers& buffers,
+                                                    const RenderView& view) const noexcept;
+    // 둘째부터의 closure의 것이다(LayeredSurface 14.2절). first는 첫 closure의 입력이고, gi는
+    // 간접광을 구하지 않는 view에서 null이다. 결과를 이력에 넘길 out과 조명이 읽을 lighting에
+    // 둔다(lighting의 0번과 count는 부르는 쪽이 채운다).
+    Result<void> AddRayTracedClosures(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                      const RenderView& view, const RadiaProbeInputs& first,
+                                      const LayeredRadiaSurfaces& surfaces,
+                                      const RayTracedGiTargets* gi, bool reflects,
+                                      RadiaClosureTargets& out,
+                                      LayeredRadiaLighting& lighting) noexcept;
+    // 추적하는 반사 방식인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
+    // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. closure는 이력을
+    // 고르는 closure 번호다(여러 겹이 아니면 0). 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈
+    // 결과다.
     Result<RadiaReflectionTargets>
     AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                         const RenderView& view, const RadiaProbeInputs& trace,
-                        const RadiaReflectionSurface& surface) noexcept;
+                        const RadiaReflectionSurface& surface, uint32 closure) noexcept;
+    // 둘째부터의 closure의 간접광과 반사를 구한다(LayeredSurface 14.2절). first는 첫 closure의
+    // 입력이고 probes는 그 결과다.
+    Result<void> AddRadiaClosures(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                  const RenderView& view, const RadiaProbeInputs& first,
+                                  const LayeredRadiaSurfaces& surfaces,
+                                  const RadiaProbeTargets& probes,
+                                  RadiaClosureTargets& out) noexcept;
     // 반투명과 볼륨 안개가 읽는 간접광 볼륨(37.5p절)을 만든다. trace는 위와 같다. 설정에서 껐거나
     // 셰이더가 없으면(한 번 알린다) 빈 결과다. frontDepth와 frontReflection은 앞층의 깊이와 그
     // 반사이고, null이면 앞층이 없다.
@@ -3568,6 +3870,8 @@ private:
     // 여러 겹 화소의 직접광과 sky·반사 PS(LayeredSurface 8.7절)다. 해독 PS와 같이 열린다.
     DeferredLightingShaders layeredClosureLighting_;
     DeferredLightingShaders layeredClosureReflection_;
+    // 겉층의 거친 굴절을 흐리는 pass(LayeredSurface 11.2절)다. 해독 PS와 같이 열린다.
+    LayeredRoughRefractionShaders layeredRoughRefraction_;
     bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
     TextureReportSet ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
@@ -3621,6 +3925,11 @@ private:
     bool toonProfileAtlasOpen_ = false;
     bool toonProfileAtlasMissingReported_ = false;
     Array<ToonProfileAtlasSource> toonSources_;
+    // specular profile atlas 채우기 셰이더와, slice마다 읽을 텍스처(프레임마다 다시 채운다)다.
+    SpecularProfileAtlasShaders specularProfileAtlas_;
+    bool specularProfileAtlasOpen_ = false;
+    bool specularProfileAtlasMissingReported_ = false;
+    Array<RenderTextureRef> specularProfileTextures_;
     bool waterCompositeMissingReported_ = false;
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
     // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.
@@ -3709,6 +4018,28 @@ private:
     // surface cache 시각화 셰이더(37.5j절 5)다. 덮는 셰이더는 distanceFieldVisualize_의 것이다.
     RadiaVisualizeShaders radiaVisualize_;
     bool radiaVisualizeReported_ = false;
+    // 광선 추적 장면의 시각화 셰이더와, 켰는데 그리지 못함을 알렸는가(한 번)다. 덮는 셰이더는 위와
+    // 같다.
+    RaySceneVisualizeShaders raySceneVisualize_;
+    RayHitGatherShaders rayHitGather_;
+    RayDecalShaders rayDecals_;
+    bool raySceneVisualizeReported_ = false;
+    // Radia의 광선이 맞은 자리를 비추는 셰이더(8.4절)와, 광선이 버퍼에 다 담기지 않음을
+    // 알렸는가(한 번)다.
+    RadiaHitLightingShaders radiaHitLighting_;
+    bool radiaHitRaysOverLimitReported_ = false;
+    // 광선 추적 GI의 셰이더(9.3절)와, 구하지 못함을 알렸는가(한 번)다.
+    RayTracedGiShaders rayTracedGi_;
+    bool rayTracedGiReported_ = false;
+    // 경로 추적의 셰이더다(Docs/Design/RayScene 10장).
+    PathTracingShaders pathTracing_;
+    // 유리가 있는 장면을 처음 경로 추적할 때 채운다. 장치에 매이지 않는다.
+    Array<uint32> pathTracingGlassEnergy_;
+    // 플러그인이 낸 잡음 제거기(없으면 null)와, 실패를 알렸는가(한 번)다(11.5절).
+    UniquePtr<PathTracingDenoiser> pathTracingDenoiser_;
+    bool pathTracingDenoiserReported_ = false;
+    // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
+    RayShadowShaders rayShadow_;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
     RadiaProbeShaders radiaProbes_;
     bool radiaGatherReported_ = false;
@@ -3940,6 +4271,8 @@ private:
     bool particleIndicesFailureReported_ = false;
     // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
     TerrainGeometryCache terrainGeometry_;
+    // 광선 추적 장면의 지형 격자다(Docs/Design/RayScene 4.8절 — 장치 수명, Close가 놓는다).
+    TerrainRayGridCache terrainRayGrids_;
     // 마지막 장면 기록의 지형 그리기(진단)다(45.2.10절 TNR1b3b2).
     Array<TerrainDrawRecord> lastFrameTerrainDraws_;
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
@@ -3947,6 +4280,11 @@ private:
     GlobalDistanceFieldGpu globalDistanceFields_;
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
+    // closure마다의 Radia 표면을 만드는 pass(LayeredSurface 14.2절)다. 해독 PS와 같이 열린다.
+    LayeredRadiaSurfaceGpu layeredRadiaSurface_;
+    // 표면 저장 시각화(LayeredSurface 13장)와, 그리지 못하는 까닭을 알렸는가다.
+    LayeredVisualizeGpu layeredVisualize_;
+    bool layeredVisualizeReported_ = false;
     PolyteViewGpu polyteViews_;
     // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster
     // 목록이다.
@@ -3958,6 +4296,8 @@ private:
     uint32 polyteListVertices_[PolyteListPassCount] = {
         NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     bool polyteVisualizeReported_ = false;
+    // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
+    RaySceneGpu rayScenes_;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.

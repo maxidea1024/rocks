@@ -8,11 +8,9 @@
 #include "/Engine/Private/Distortion/RoughRefractionCommon.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 
-// 장면 거리(m)에서 픽셀 하나의 반경(cm)이다. 직교 투영은 거리와 상관없다.
 float RoughRefractionPixelRadius(float sceneDistance) {
     const float2 halfExtent = float2(1.0 / viewToClip[0][0], 1.0 / viewToClip[1][1]) * invRenderSize;
-    const float scale = viewToClip[3][3] >= 1.0 ? 1.0 : sceneDistance / RoughRefractionCentimeterToMeter;
-    return scale * min(abs(halfExtent.x), abs(halfExtent.y));
+    return RoughRefractionPixelRadiusAt(sceneDistance, halfExtent, viewToClip[3][3] >= 1.0);
 }
 
 // pixelCenter는 픽셀 중심(SV_Position 꼴), sampleIndex는 표본 번호(1표본 판은 0 — 쓰지 않는다)다.

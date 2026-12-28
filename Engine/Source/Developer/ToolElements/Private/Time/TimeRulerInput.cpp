@@ -1,7 +1,7 @@
-#include "../Editing/LabelPool.h"
 #include "TimeNavigation.h"
 #include "TimePixels.h"
 
+#include <ToolElements/Editing/LabelPool.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Time/PlayheadOverlay.h>

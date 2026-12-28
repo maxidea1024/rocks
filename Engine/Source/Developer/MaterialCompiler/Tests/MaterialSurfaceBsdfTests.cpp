@@ -11,8 +11,8 @@
 
 // MS2d2a 시험이다(Docs/Design/MaterialSystem 6.11절 MS2d2): Slab 기본값과 내보내기 식, 값으로
 // 정하는 표지(상수면 shading model 하나, 값이면 합집합), Wrap SSS 계산 공간, 기능 충돌 경고, F90
-// 굽기, glint 굽기, SimpleClearCoat·Hair·Eye·SingleLayerWater 칸, 반투명 coverage, profile 늦은
-// 진단을 본다.
+// 굽기, glint 굽기, SimpleClearCoat·Hair·Eye·SingleLayerWater 칸, 반투명 coverage, profile
+// 둘을 본다.
 using namespace rocks;
 using namespace rocks::material;
 namespace material_surface_bsdf_tests_file {
@@ -254,7 +254,7 @@ TEST(MaterialSurfaceBsdf_F90Bake) {
     CHECK(out.shadingModels == ModelBit(rocks::ShadingModel::DefaultLit));
 }
 
-// glint는 F0에 saturate(GlintValue)로 굽는다(Rocks에 glint가 없다 — UE 미지원 경로).
+// 표면 하나로 내보내면 글린트를 F0에 saturate(GlintValue)로 굽는다(UE 미지원 경로와 같다).
 TEST(MaterialSurfaceBsdf_GlintBake) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -425,7 +425,7 @@ bool IsProfileResult(const MaterialTranslation& out, Guid profile) noexcept {
 
 // subsurface profile(Renderer 32.6.5절): 꽂힌 slab profile은 SubsurfaceProfile 모델과 그 profile
 // 값이고, 빈 slab profile은 Profile이 되지 않는다(UE bSSSProfilePlugged). Eye는 노드 profile,
-// 비었으면 머티리얼 기본(null asset id)이다. specular profile은 아직 그 노드의 늦은 진단이다.
+// 비었으면 머티리얼 기본(null asset id)이다. specular profile은 F0에 굽는다.
 TEST(MaterialSurfaceBsdf_SubsurfaceProfiles) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -457,7 +457,17 @@ TEST(MaterialSurfaceBsdf_SubsurfaceProfiles) {
     specular.Connect(second, "Result", OutputNodeId, "Surface");
     MaterialTranslation secondOut(env.allocator);
     REQUIRE(Translate(specular, Traits(), secondOut));
-    CHECK(HasOnlyErrorAt(secondOut, MaterialDiagnosticCode::PrerequisiteMissing, second));
+    REQUIRE(secondOut.succeeded);
+    // 표면 하나로 내보내면 profile 색을 읽어 F0에 굽는다(LayeredSurface 12.3절).
+    bool baked = false;
+    for (const IrValue& value : secondOut.module.Values()) {
+        baked = baked || (value.op == IrOp::Extern &&
+                          value.immediate[0] == ContextIndex("SpecularProfileReflectance"));
+    }
+
+    CHECK(baked);
+    CHECK(secondOut.shadingModels == ModelBit(rocks::ShadingModel::DefaultLit));
+    CHECK(FindEntry(secondOut, IrEntry::Surface, "SubsurfaceProfile") == nullptr);
 
     GraphFixture eye(env);
     SurfaceEyeProperties withEye;

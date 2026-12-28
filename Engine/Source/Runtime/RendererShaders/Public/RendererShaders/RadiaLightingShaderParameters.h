@@ -127,6 +127,11 @@ struct alignas(16) RadiaLightingParameters {
     GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaShadowTileList;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaShadowObjectList;
+    // 하드웨어 광선 추적의 장면이다(RayTracing/RaySceneCommon.rsh). RadiaLightRayShadowCompute만
+    // 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaLightingState;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaTileLights;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaLightTiles;
@@ -139,7 +144,8 @@ struct alignas(16) RadiaLightingParameters {
 // 그 상수다(64 byte): lightingControl = (광원 수, view 수, 프레임, 추적하는 view), lightingLimits =
 // (갱신하는 타일 수의 상한, 그림자 격자 수, view 표에서 격자 표의 시작, 0), lightingScale = (고정
 // 노출 배율, 그림자 광선의 치우침(voxel 반 개 대비), directional 광선의 최대 거리(cm), atlas 한
-// 변의 texel 수), lightingMesh = (메시 거리장 광선의 치우침(cm), 0, 0, 0)이다.
+// 변의 texel 수), lightingMesh = (메시 거리장 광선의 치우침(cm), 하드웨어 광선의
+// 치우침(cm), 지역 광원에 닿기 전에 멈추는 거리(cm), 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaLightingRoot", RootConstants)
 struct alignas(16) RadiaLightingConstants {
     shader::ShaderUint4 lightingControl;
@@ -196,6 +202,11 @@ struct alignas(16) RadiaRadiosityParameters {
     GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldCoverageAtlas;
     GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldMip;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageObjects;
+    // 하드웨어 광선 추적의 장면이다(RayTracing/RaySceneCommon.rsh). RadiaRadiosityRayTraceCompute만
+    // 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
     GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiosityRays;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiosityFiltered;
@@ -234,6 +245,50 @@ struct alignas(16) RadiaRadiosityConstants {
     shader::ShaderFloat4 radiosityTrace;
     shader::ShaderFloat4 radiosityScale;
     shader::ShaderUint4 radiosityHistory;
+};
+
+// 광선이 맞은 자리를 비추는 CS의 자원이다(엔진 타입 RadiaRayHitLightingCompute —
+// Docs/Design/RayScene 8.4절). 광원 자원의 이름은 화면의 직접광과 같고 광원 데이터는 이 view의
+// 카메라에 상대적이다. radiaSurfaceValues는 간접 조명 atlas이고, 그것과 깊이의 짝 샘플러는 point
+// clamp다. 튕긴 광선을 쏘는 CS(RadiaRayBounceTraceCompute — 8.4.7절)도 이 구조체를 쓴다.
+// rayPaths부터는 여러 번 튕기는 반사만 읽는다. radiaSurfaceFinal은 최종 조명 atlas이고 짝
+// 샘플러도 같다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLighting")
+struct alignas(16) RadiaRayHitLightingParameters {
+    ForwardLightResources forwardLight;
+    CloudShadowMapResources cloudShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitPlaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> raySurfaces;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaMeshCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint2>> radiaPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCardPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> radiaInstances;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitLightsOutput;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayPaths;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceFinal;
+    GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
+};
+
+// 그 상수다(48 byte): hitLightingControl = (광원 수, 그림자 방식(RayHitShadows*), surface cache 한
+// 변의 texel 수, RayPath*와 RayHitSkyLit), hitLightingScale = (1 ÷ 고정 노출
+// 배율, 1 ÷ 확산색을 밝게 하는 값(BoostRadiaAlbedo), 광선의 길이(cm), 장면을 담은 구의 반지름(cm)),
+// hitLightingBounce = (추적하는 거칠기의 상한, 1 ÷ 옅어지는 폭, 1 − GGX 꼬리를 자르는 비율,
+// 화면에서 떠나는 광선이 맞기 시작하는 거리(cm))이다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLightingRoot", RootConstants)
+struct alignas(16) RadiaRayHitLightingConstants {
+    shader::ShaderUint4 hitLightingControl;
+    shader::ShaderFloat4 hitLightingScale;
+    shader::ShaderFloat4 hitLightingBounce;
 };
 
 // 최종 조명을 다시 합치는 CS의 자원이다(엔진 타입 RadiaLightingCombineCompute — 4.6절). 간접광은

@@ -41,6 +41,11 @@ bool ReadToonProfileOverride(const MaterialInstance& instance, ObjectHandle& out
     return instance.overrideToonProfile;
 }
 
+bool ReadSpecularProfileOverride(const MaterialInstance& instance, ObjectHandle& out) noexcept {
+    out = instance.specularProfileOverride.Handle();
+    return instance.overrideSpecularProfile;
+}
+
 // material부터 부모 쪽으로 처음 켜진 override다(없으면 null).
 Result<ObjectHandle> ResolveProfileOverride(ObjectRegistry& registry,
                                             const ObjectAccessContext& access,
@@ -99,6 +104,7 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
     out.subsurfaceProfiles.Clear();
     out.sparseVolumeTextures.Clear();
     out.toonProfiles.Clear();
+    out.specularProfiles.Clear();
     if (owner.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -171,6 +177,11 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             !appended) {
             return appended;
         }
+
+        if (auto appended = AppendHandles(value.Value()->specularProfiles, out.specularProfiles);
+            !appended) {
+            return appended;
+        }
     }
 
     // 루트 쪽 → 주인 순이다.
@@ -207,6 +218,12 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             !appended) {
             return appended;
         }
+
+        if (auto appended =
+                AppendHandles(value.Value()->layerSpecularProfiles, out.specularProfiles);
+            !appended) {
+            return appended;
+        }
     }
 
     return Result<void>::Success();
@@ -222,6 +239,12 @@ Result<ObjectHandle> ResolveMaterialToonProfileOverride(ObjectRegistry& registry
                                                         const ObjectAccessContext& access,
                                                         ObjectHandle material) noexcept {
     return ResolveProfileOverride(registry, access, material, &ReadToonProfileOverride);
+}
+
+Result<ObjectHandle> ResolveMaterialSpecularProfileOverride(ObjectRegistry& registry,
+                                                            const ObjectAccessContext& access,
+                                                            ObjectHandle material) noexcept {
+    return ResolveProfileOverride(registry, access, material, &ReadSpecularProfileOverride);
 }
 
 } // namespace rocks

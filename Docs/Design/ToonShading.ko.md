@@ -1,6 +1,6 @@
 # Toon 셰이딩(UE Substrate Toon BSDF 대응)
 
-상태: TO1–TO5 구현(빌드·시험 전)(개정 5, 2026-12-23). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
+상태: TO1–TO5 구현(개정 6, 2026-12-26). 담당은 렌더 세션이다. [다층 표면](LayeredSurface.ko.md)의 LS-F4다.
 
 ## 1. 목적과 범위
 
@@ -193,7 +193,9 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 | 상자의 그림자, 빗금 | 그림자 안이 빗금 texture의 두 진하기만으로 나뉜다. 그림자 밖은 CPU 식과 같다 |
 | 상자의 그림자, `includeShadow` | 두 진하기가 ramp의 다른 단계(0과 0.25)로 보인다 |
 
-다층 저장과 Forward+의 색은 GBuffer와 같아야 한다. 계단 경계의 화소는 2%까지 어긋나도 된다. Forward+의 금속 프레임은 평균 8%까지 받는다. Deferred는 거친 면의 반사 방향을 법선 쪽으로 기울이고 Forward+는 거울 방향을 쓰기 때문이다(Renderer 30.3절).
+GBuffer D가 없는 형식(GLES — Renderer 결정 RN4)은 Deferred에서 Toon을 그리지 않는다. 그 형식은 Forward+만 그리고 직접광과 그림자를 CPU 식과 견준다. 확산 합치기와 반사 계단은 Deferred 조명 pass의 설정이라 보지 않는다.
+
+그 밖의 형식에서 다층 저장과 Forward+의 색은 GBuffer와 같아야 한다. 계단 경계의 화소는 2%까지 어긋나도 된다. Forward+의 금속 프레임은 평균 8%까지 받는다. Deferred는 거친 면의 반사 방향을 법선 쪽으로 기울이고 Forward+는 거울 방향을 쓰기 때문이다(Renderer 30.3절).
 
 **쇼케이스**의 Toon과 Hatching 전시물은 `Surface Toon`이다. `TP_ShowcaseToon`은 기본 ramp만 쓰고, `TP_ShowcaseHatching`은 빗금 texture를 쓴다. 패턴 texture가 `MaterialRenderCache`를 거쳐 atlas에 실리는 길을 화면으로 확인한다.
 
@@ -201,6 +203,7 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 
 ## 9. 개정
 
+- 개정 6(2026-12-26): 장면 TN은 GBuffer D가 없는 형식(GLES — Renderer 결정 RN4)에서 Forward+만 그려 CPU 식과 직접 견준다(8.1절). 전에는 Deferred 그림을 기준으로 삼아, Deferred가 Toon을 그리지 않는 형식에서 모두 실패했다. 제품 코드는 바뀌지 않는다.
 - 개정 5(2026-12-23): TO5를 구현했다. 8.1절에 시험 장면과 쇼케이스 전시물을 적었다.
 - 개정 4(2026-12-23): TO4를 구현했다. 6.2·6.3절에 식, 적용 범위, 퍼뮤테이션을 적고 결정 TOD9를 더했다.
 - 개정 3(2026-12-23): TO3을 구현했다. 6.1절의 빗금 세기와 하이라이트 자리를 UE 원문에 맞게 바로잡았다. 결정 TOD7·TOD8을 더하고, 직접광의 CPU 대조를 TO5로 옮겼다.

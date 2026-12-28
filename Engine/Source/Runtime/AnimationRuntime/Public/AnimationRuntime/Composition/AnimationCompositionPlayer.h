@@ -12,6 +12,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayStatus.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <AnimationRuntime/Composition/AnimationCompositionSyncSource.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <Core/Containers/Array.h>
@@ -160,6 +161,11 @@ public:
     // 이번 프레임에 모은 움직임을 재생을 시작한 순서로 이어 붙인다. 가중은 곱하지 않는다. 움직인
     // 재생이 없으면 비어 있다. scope가 ActiveOnly일 때 쓴다.
     Optional<Transform3f> CombinedRootMotion() const noexcept;
+
+    // 이번 프레임에 움직임을 낸 재생을 시작한 순서로 out 뒤에 더한다(8.6절). RootMotion이나
+    // CombinedRootMotion을 읽기 전에 부른다: 항목을 담을 메모리가 없는 재생은 이번 프레임의
+    // 움직임을 버리고 Warning을 남긴다. 그래서 목록에 없는 움직임이 나가지 않는다.
+    void CollectRootMotionSources(AnimationCompositionRootMotionSourceList& out) noexcept;
 
     // 모든 재생을 바로 끝낸다(컴포넌트가 사라지거나 메시가 바뀔 때). 프레임 안에서 부르면 그
     // 프레임도 끝난다. 그 뒤 NextImmediateEvent, NextEvent, NextNotice를 비우면 진행 중이던 구간

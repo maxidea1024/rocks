@@ -20,7 +20,7 @@ struct WindowOrder {
 // chosen에 든 삼각형(원래 번호, 섹션이 같은 것끼리 모여 있어야 한다)을 줄세운다. 정점은 처음 쓰는
 // 차례로 번호를 받고, 삼각형마다 (그때까지 가장 큰 번호 − 꼭짓점 번호) < 32가 된다. 섹션의 차례는
 // 그대로다. 정점은 256개를 넘을 수 있다. 부르는 쪽이 나눈다.
-void OrderForWindow(Span<const uint8> triangles, Span<const uint16> sections,
-                    Span<const uint8> chosen, WindowOrder& out) noexcept;
+ROCKS_POLYTEBUILD_API void OrderForWindow(Span<const uint8> triangles, Span<const uint16> sections,
+                                          Span<const uint8> chosen, WindowOrder& out) noexcept;
 
 } // namespace rocks::polyte_build

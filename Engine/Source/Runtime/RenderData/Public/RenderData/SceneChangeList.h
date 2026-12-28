@@ -19,6 +19,7 @@
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
@@ -249,6 +250,9 @@ struct SceneChangeList {
     // 같다).
     Span<const RenderToonProfileAdd> toonProfileAdds;
     Span<const RenderToonProfileUpdate> toonProfileUpdates;
+    // specular profile 추가·갱신이다(Docs/Design/LayeredSurface 12.3절 — 순서 규칙은 같다).
+    Span<const RenderSpecularProfileAdd> specularProfileAdds;
+    Span<const RenderSpecularProfileUpdate> specularProfileUpdates;
     // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
     // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
@@ -286,6 +290,7 @@ struct SceneChangeList {
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
     Span<const RenderToonProfileId> toonProfileRemoves;
+    Span<const RenderSpecularProfileId> specularProfileRemoves;
     // sparse volume texture 제거다(머티리얼 제거 뒤).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
     // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
@@ -371,11 +376,13 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
         !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
-        !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
-        !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
-        !changes.transforms.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
+        !changes.toonProfileRemoves.IsEmpty() || !changes.specularProfileAdds.IsEmpty() ||
+        !changes.specularProfileUpdates.IsEmpty() || !changes.specularProfileRemoves.IsEmpty() ||
+        !changes.materialAdds.IsEmpty() || !changes.materialReplaces.IsEmpty() ||
+        !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() ||
         !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
         !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
         !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
@@ -404,7 +411,7 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
 inline bool HasSharedContentChanges(const SceneChangeList& changes) noexcept {
     return !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
            !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
-           !changes.lightmapAtlasReplaces.IsEmpty();
+           !changes.specularProfileUpdates.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty();
 }
 
 } // namespace rocks::render

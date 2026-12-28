@@ -13,6 +13,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/ExposureIlluminance.h>
 #include <Renderer/MiniFont.h>
+#include <Renderer/LayeredVisualizeLabels.h>
 #include <Renderer/PolyteVisualizeLabels.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
@@ -2817,6 +2818,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
     const bool visualizeReprojection = motionView != nullptr && motionView->reprojection;
     const bool visualizePolyte = chain.polyteVisualization != nullptr && !chain.gammaOnly;
+    const bool visualizeLayers = chain.layeredVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
     const bool fxaa =
@@ -2838,6 +2840,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     stages.fxaa = fxaa;
     stages.smaa = smaa;
     stages.visualizePolyte = visualizePolyte;
+    stages.visualizeLayers = visualizeLayers;
     stages.visualizeSuperResolution = labelsSuperResolution;
     stages.visualizeMotionBlur = visualizeMotionBlur;
     stages.visualizeDepthOfField = visualizeDof;
@@ -3141,7 +3144,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
     if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
-        visualizeReprojection || visualizePolyte || overview || labelsSuperResolution) {
+        visualizeReprojection || visualizePolyte || visualizeLayers || overview ||
+        labelsSuperResolution) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -3210,6 +3214,49 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = polyteTarget.texture;
+    }
+
+    // 표면 저장 시각화(Docs/Design/LayeredSurface 13장)다.
+    if (visualizeLayers) {
+        PostStageTarget layersTarget = display;
+        if (lastStage != PostChainStage::VisualizeLayers) {
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeLayersLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            layersTarget = ldr.Value();
+            outputs.visualizeLayersLdr = layersTarget.texture;
+        }
+
+        auto pixels =
+            CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizeLayersPixels");
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        outputs.visualizeLayersPixels = pixels.Value().texture;
+        const PostLayeredVisualizationInputs& layers = *chain.layeredVisualization;
+        LayeredVisualizeInputs source = layers.source;
+        source.color = current;
+        source.target = outputs.visualizeLayersPixels;
+        source.targetSize = chain.renderSize;
+        source.targetFormat = ldrFormat;
+        source.font = miniFont;
+        if (auto pass = layers.pass->AddPass(*layers.frame, source); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        PostCanvasText labels;
+        (void)AddLayeredVisualizationLabels(labels, source.mode, source.targetSize, source.storage);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeLayers;
+        if (auto pass = addLabels(outputs.visualizeLayersPixels, layersTarget, labels, invert);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = layersTarget.texture;
     }
 
     // super resolution 가시화(54.9절 TS5d)는 업스케일러가 이미 그렸고 여기서는 이름만 쓴다.
