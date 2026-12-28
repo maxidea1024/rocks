@@ -90,6 +90,10 @@ Span<const RigNodeType> SampleNodes() noexcept;
 Span<const RigNodeType> FollowNodes() noexcept;
 // 시간을 세기다.
 Span<const RigNodeType> ClockNodes() noexcept;
+// 보기마다의 값을 가까움으로 섞기다.
+Span<const RigNodeType> RbfNodes() noexcept;
+// 방향의 가까움을 읽기다.
+Span<const RigNodeType> PoseReaderNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

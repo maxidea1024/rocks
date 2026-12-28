@@ -176,5 +176,7 @@ Span<const StringView> AccumulateNodeTests() noexcept;
 Span<const StringView> SampleNodeTests() noexcept;
 Span<const StringView> FollowNodeTests() noexcept;
 Span<const StringView> ClockNodeTests() noexcept;
+Span<const StringView> RbfNodeTests() noexcept;
+Span<const StringView> PoseReaderNodeTests() noexcept;
 
 } // namespace rocks::rig_test

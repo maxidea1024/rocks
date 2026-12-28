@@ -773,8 +773,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigPoseReaderProperties::isInSpace",
+      "id": "08c3a48a3385437587566dc4053c87f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigRandomProperties::type",
       "id": "6935382850624272ad281c796fca9246",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::inputType",
+      "id": "11f9b17dd33343a2a015a081000c35f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::kernel",
+      "id": "b390e0f5f1394e538b5c442fb2a9aa45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::rotationDistance",
+      "id": "d1f784963cab41b18fb3c4b33d1ed783",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::vectorDistance",
+      "id": "a89295b108c74a1685c0feb0a2a906a6",
       "aliases": [],
       "retired": false
     },
@@ -1256,6 +1291,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigPoseReaderProperties",
+      "id": "3480a4f88bfc443182f01e0d0241eb97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigRandomProperties",
       "id": "f4af399af4bd4436bd8848f70c069622",
       "aliases": [],
@@ -1265,6 +1307,41 @@
       "kind": "type",
       "name": "rocks::RigRandomType",
       "id": "f6a3015a52cd4883aa3b57344436b55e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfInputType",
+      "id": "d3f764b7e4d844bebf1a4a1c4b7fe8b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfInterpolateProperties",
+      "id": "1ce59cdc4ec54a20be74aed484fb2022",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfKernel",
+      "id": "ad4d4c96a18c41f6b591af40de030348",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfRotationDistance",
+      "id": "52bae056bd3e4fa686e133233b59a21a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfVectorDistance",
+      "id": "6c8be6a5eab14cebad0c240d810d9aac",
       "aliases": [],
       "retired": false
     },
