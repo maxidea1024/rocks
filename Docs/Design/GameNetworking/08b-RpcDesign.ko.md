@@ -88,7 +88,7 @@ class NetRpcSink {
 
 받는 쪽이 있을 때는 8.2절의 표다. 덧붙는 것:
 
-- **아직 보낼 곳이 정해지지 않은 객체.** 방금 `Spawn`한 Actor에 바로 `OwnerClient`·`AllClients`를 부르는 일은 흔하다. 등록은 시작 처리에서 하므로(6.22절) 이때는 번호도 받을 연결도 없다. 서버는 그 호출을 객체에 쥐고 있다가, 등록하고 첫 범위 판정을 마친 때 받을 연결을 정해 흐름에 넣는다. `OnAwake`와 `OnStart`에서 부른 것도 같다. 객체마다 32개와 16 KiB까지다. 넘치거나, 시작 처리를 지났는데 복제하지 않는 객체이거나, 등록 전에 끝나면 버리고 경고한다(`not_registered`). 연결은 닫지 않는다. 생성자는 객체가 아직 Registry에 없으므로 버리고 경고한다.
+- **아직 보낼 곳이 정해지지 않은 객체.** 방금 `Spawn`한 Actor에 바로 `OwnerClient`·`AllClients`를 부르는 일은 흔하다. 등록은 시작 처리에서 하므로(6.22절) 이때는 번호도 받을 연결도 없다. 서버는 그 호출을 쥐고 있다가(`NetRpcOutbox`의 "쥔 호출"), 등록하고 첫 범위 판정을 마친 송신 패스에서 받을 연결을 정해 흐름에 넣는다. `OnAwake`와 `OnStart`에서 부른 것도 같다. 규칙은 아래의 "쥐기"다. 생성자는 객체가 아직 Registry에 없으므로 버리고 경고한다.
 - 클라이언트의 로컬 묶음과 떼어 낸 객체는 상대에 대상이 없으므로 `Server`를 버린다. 까닭은 `no_object`다.
 - 소유 연결이 없는 객체의 `OwnerClient`는 세기만 한다(`net.rpc.dropped.no_owner`). AI가 조종하는 Pawn에서는 정상이다. 받을 연결이 없는 호출(`no_recipient`)도 세기만 한다. 아무도 접속하지 않은 서버에서는 정상이다.
 - 끝나는 객체: 서버의 `OwnerClient`·`AllClients`는 `OnDestroy`가 끝날 때까지 받는다(8.15절의 "파괴와 함께"). 마지막 말을 부르기 가장 자연스러운 자리다. 지금은 `Ending` 알림에서 등록을 푸는데 `Ending`은 `OnDisable`·`OnDestroy`보다 앞이다. World에 끝 hook이 모두 돈 뒤의 알림 `ActorNoticeKind::Ended`를 더하고 보통 파괴의 등록 해제와 소유 트리의 정리를 거기로 옮긴다. 그사이에는 송신이 없으므로 끝나는 동안 쓴 값이 새로 나가지는 않는다. `Ended`의 자리는 Actor의 `OnDestroy` 뒤, component를 놓고 기록을 지우기 앞이다. 중간에 Actor의 기록이 없어져 일찍 돌아가는 길에서도 `Ending`을 알렸으면 꼭 알린다. 빠지면 등록이 샌다.
@@ -99,6 +99,20 @@ class NetRpcSink {
 - 다른 스레드에서 부르면 Fatal이다. 복제 필드를 쓰는 것과 같은 규칙이다.
 - 버릴 때의 경고는 (RPC, 까닭)마다 처음 한 번과 그 뒤 10 s에 한 번이고 그사이의 수를 적는다. 출시 빌드도 센다. 받는 쪽이 없어 Registry가 버리는 것도 RPC마다다. 10 s 안에 알린 RPC가 16개면 나머지는 수만 센다.
 - 갈래를 정하는 동안 받는 쪽이 떨어지면(연결이 닫힘) `Remote`로 답했어도 버리고 센다. 인자를 받을 곳이 없다.
+
+**쥐기(NW7c2, NWD127).** 서버가 지금 보낼 수 없지만 곧 보낼 수 있는 호출은 루트마다의 줄에 쥔다. 까닭은 셋이고 줄은 하나다.
+
+1. 대상이 등록되지 않았지만 등록될 수 있거나, 등록했지만 첫 송신 패스(범위 판정)를 지나지 않았다.
+2. 인자가 가리키는 객체가 등록되지 않았지만 등록될 수 있다. 레벨에 저장된 이름으로 가리킬 수 있으면 기다리지 않는다.
+3. 같은 루트의 줄에 앞의 것이 있다. 부른 순서를 지킨다.
+
+- "등록될 수 있음"은 World가 답한다(`NetRpcOutboxHost::PendingRootOf`). 아직 `Starting`을 알리지 않은 Actor, 복제를 켰고 거절되지 않은 Actor, 초기화가 끝나지 않은 component와 복제를 켠 component, 등록할 Actor의 복제 목록에 든 객체다. 파괴를 요청한 것, 거절한 것, 시작했는데 복제하지 않는 것, 딸린 Actor(6.59절)는 아니다. 부른 때에 이미 아니면 바로 버린다(`not_registered`).
+- 쥔 인자는 양자화한 상태다. 부른 때의 값이고, 뒤에 바뀐 것은 반영하지 않는다. 등록되지 않은 객체만 handle로 남기고 보낼 때 번호로 바꾼다. 크기가 넘는 것과 보낼 수 없는 값은 부른 자리에서 가린다.
+- 송신 패스마다 복제의 `BeginPass` 바로 뒤에 줄을 앞에서부터 본다. 대상이 준비됐고 인자가 모두 번호를 얻었으면 그때의 받을 연결을 정해 흐름에 넣는다. 신뢰 RPC는 앞의 신뢰 RPC가 남으면 함께 남는다. 비신뢰는 서로를 기다리지 않는다. 대상이 더는 등록될 수 없으면(등록 전에 끝남, 복제하지 않음) 버리고 경고한다(`not_registered`).
+- 객체마다 32개와 16 KiB까지다. 대상이 준비되지 않은 채 넘치면 새것을 버리고 경고한다(`too_early`). 연결은 닫지 않는다. 아직 아무 연결에도 약속하지 않았다. 쥘 메모리가 없을 때도 같다(`no_memory`).
+- 대상이 준비됐는데 인자만 기다리는 줄은 절반(16개나 8 KiB)이 되거나 5 s가 지나면 풀고, 등록되지 않은 인자를 null로 보내며 경고한다. 등록된 객체의 신뢰 RPC를 버리지 않는다.
+- 비신뢰는 부른 뒤 수명(8.15절)이 지났으면 인자를 기다리지 않는다. 대상이 준비되지 않았으면 버린다(`unreliable_expired`). 처음 맞는 패스는 언제나 해 본다.
+- World가 끝나면 남은 것은 `world_ended`다. 쥔 것의 수는 `rpc.holding`이다.
 
 ## 8.12 실행 문맥(NW7a)
 
@@ -175,7 +189,7 @@ seq·live는 신뢰 RPC만 싣는다. part부터 끝까지는 비신뢰이거나
 - 실행 중에 더한 부분을 가리키면 그 부분의 구성이 확정될 때까지도 기다린다(`serial`이 있고 만든 순번이 이 연결의 확정 순번보다 큼). 객체는 있지만 새 component는 아직 닿지 않았을 수 있다.
 - 기다리는 RPC는 (연결, 가리키는 객체)로 찾을 수 있게 적어 둔다. 그 객체가 확정되거나, 범위를 나가거나, 끝나거나, 너무 커서 막히면 기다리던 객체를 다시 보낼 것에 넣는다. 이것이 없으면 필드가 바뀔 때까지 아무도 다시 보지 않는다.
 - 기다리는 흐름의 확정되지 않은 RPC가 상한의 절반(128개나 32 KiB)이 되면 기다림을 풀고 null로 보내며 경고한다. 기다림 때문에 상한에 닿아 정상 연결이 닫히는 일이 없게 한다.
-- 아직 등록되지 않았지만 등록될 객체(방금 `Spawn`한 것)를 가리키면 번호 대신 handle을 적어 두고 신뢰 RPC를 기다리게 한다. 등록되면 번호를 채우고 위의 규칙으로 간다. 등록되지 않은 채 끝나거나 복제하지 않는 객체로 드러나면 null이다. 비신뢰는 수명 안에 번호가 생기지 않으면 null로 간다.
+- 아직 등록되지 않았지만 등록될 객체(방금 `Spawn`한 것)를 가리키면 흐름에 넣기 전에 쥔다(8.11절의 "쥐기"). 번호를 얻은 뒤에 위의 규칙으로 간다. 등록되지 않은 채 끝나거나 복제하지 않는 객체로 드러나면 null이다. 흐름에 든 것은 언제나 다 쓴 bit이므로 연결마다의 코드는 handle을 모른다.
 - 범위에 없거나, 멈췄거나, 없애는 중이거나, 보낼 수 없는(너무 큰) 객체면 기다리지 않는다. 번호는 그대로 싣고 받는 쪽이 null로 푼다. 번호와 generation은 비밀이 아니다. 연결마다 거르면 인자를 한 번만 직렬화할 수 없다. 기다리는 동안 그렇게 되면 바로 풀린다. 그래서 끝없이 기다리는 일이 없다.
 - 비신뢰 RPC는 기다리지 않는다.
 - 받는 쪽에서 풀리지 않은 참조(에셋을 기다리는 객체, 만들지 못한 객체)는 null이다. 호출은 돈다. `net.rpc.unresolved_arg`로 센다. 서버가 받을 때 버리는 것(8.5절)과 다르다. 그쪽은 믿지 않는 상대의 값이고, 이쪽은 필드와 같은 규칙이다.
@@ -314,13 +328,13 @@ part := added(1) (serial(16) | base(8))
 
 | 쪽 | 언제나 맞는 식 |
 | --- | --- |
-| 부르는 쪽 | `rpc.called` = `rpc.local` + `rpc.queued` + `rpc.dropped_calls.*`. 이것만 호출 단위이고, 받을 연결이 없는 호출은 `no_recipient`로 끝난다 |
+| 부르는 쪽 | `rpc.called` = `rpc.local` + `rpc.queued` + `rpc.dropped_calls.*` + `rpc.holding`(쥔 것). 이것만 호출 단위이고, 받을 연결이 없는 호출은 `no_recipient`로 끝난다 |
 | 보내는 쪽 | `rpc.enqueued` = `rpc.confirmed` + `rpc.unreliable_sent` + `rpc.dropped.*` + 지금 흐름에 있는 것. 빈 순번으로 바뀐 것은 바뀐 때 `dropped`로 끝나고 뒤의 두 칸에는 들지 않는다. 흐름에서 빠질 때 한 번만 센다 |
 | 받는 쪽 | `rpc.received` = `rpc.executed` + `rpc.empty` + `rpc.received_dropped.*` + 지금 붙잡거나 대기열에 있는 것. 처음 온 항목만 센다. 순번을 적지 않는 항목(지난 회차, 없는 객체)은 뒤의 것 때문에 패킷이 `Retry`되면 다시 올 때 또 센다. `Retry` 뒤의 항목은 읽지 않으므로 그 패킷의 비신뢰 RPC는 잃은 패킷과 같다(보내는 쪽이 잃은 것으로 센다). 중복은 `rpc.duplicate`, `Retry`로 돌려보낸 것은 `rpc.retried`다 |
 
 - 서버가 세는 곳: `NetRpcOutbox`(보내는 쪽)와 `NetServerCalls`(부르는 쪽). 클라이언트는 `NetClientRpcs`·`NetClientCalls`와 `NetRpcInbox`(받는 쪽)다.
-- 까닭의 이름: 부르는 쪽은 `not_owner`·`no_owner`·`no_recipient`·`no_object`·`not_registered`·`not_started`·`rate`·`bad_argument`·`too_large`·`no_memory`·`disconnected`·`wrong_side`(그 쪽에서 부를 수 없는 방향)·`with_level`·`world_ended`, 보내는 쪽은 `unreliable_expired`·`out_of_scope`·`part_gone`·`not_owner`·`with_object`·`object_gone`(클라이언트에서 객체가 없어지거나 떨어짐)·`object_too_large`·`stale_epoch`·`no_memory`(그 연결의 흐름에 넣지 못함)·`disconnected`·`world_ended`, 받는 쪽은 `rate`·`not_owner`·`no_object`·`stale_epoch`·`arg_unresolved`·`caller_gone`·`not_started`·`validation_failed`·`violation`·`no_memory`(비신뢰만)·`disconnected`·`world_ended`다. 클라이언트가 받을 때는 `no_object`·`stale_epoch`·`not_started`·`no_memory`·`disconnected`·`world_ended`만 난다. 연결이 닫히거나 World가 끝날 때 남은 것도 센다.
-- 부르고 나서 객체에 쥐고 있는 것은 `rpc.queued`이고 `rpc.holding`으로 보인다. 나중에 버리면 `rpc.dropped_calls.not_registered`로 옮긴다.
+- 까닭의 이름: 부르는 쪽은 `not_owner`·`no_owner`·`no_recipient`·`no_object`·`not_registered`·`too_early`(등록 전에 너무 많이 부름)·`unreliable_expired`(쥔 동안 낡음)·`not_started`·`rate`·`bad_argument`·`too_large`·`no_memory`·`disconnected`·`wrong_side`(그 쪽에서 부를 수 없는 방향)·`with_level`·`world_ended`, 보내는 쪽은 `unreliable_expired`·`out_of_scope`·`part_gone`·`not_owner`·`with_object`·`object_gone`(클라이언트에서 객체가 없어지거나 떨어짐)·`object_too_large`·`stale_epoch`·`no_memory`(그 연결의 흐름에 넣지 못함)·`disconnected`·`world_ended`, 받는 쪽은 `rate`·`not_owner`·`no_object`·`stale_epoch`·`arg_unresolved`·`caller_gone`·`not_started`·`validation_failed`·`violation`·`no_memory`(비신뢰만)·`disconnected`·`world_ended`다. 클라이언트가 받을 때는 `no_object`·`stale_epoch`·`not_started`·`no_memory`·`disconnected`·`world_ended`만 난다. 연결이 닫히거나 World가 끝날 때 남은 것도 센다.
+- 쥔 호출은 흐름에 넣은 때 `rpc.queued`, 버린 때 `rpc.dropped_calls.*`다. 그 전에는 `rpc.holding`에만 있다. 수가 줄었다 느는 일이 없다.
 - 월드 번호가 달라 건너뛴 frame은 안을 읽지 않으므로 `rpc.received`에 들지 않는다. frame의 수를 `rpc.epoch_skipped`로 센다. 형식이 틀려 거절한 frame은 틀린 항목부터 들지 않는다. 그 앞의 것은 이미 처리했다. 모르는 객체의 파괴에 붙어 길이만큼 건너뛴 것도 들지 않는다. 앞에서 받아 돌린 것이 대부분이다.
 - 그 밖: `rpc.paused_executed`·`rpc.resent`·`rpc.large`·`rpc.unresolved_arg`·`rpc.deferred_rate`, gauge `rpc.queue_depth`·`rpc.waiting`.
 - **`net.rpcs [이름]`**: RPC마다 보낸 수, 돈 수, 다시 보낸 수, 버린 수와 가장 많은 까닭, byte, 빈도 한도에 가장 가까이 간 비율. 이름을 주면 까닭별 수와 지금 쌓인 흐름을 적는다.
@@ -343,7 +357,7 @@ part := added(1) (serial(16) | base(8))
 | 빈도 | RPC별·연결별·byte, burst, 회선이 3 s 멈췄다 풀려도 신뢰 RPC를 잃지 않고 순서대로 돎, 상한에 찬 큰 인자가 지나감, 지속된 넘침만 닫음, 긴 로딩 뒤에 밀린 것은 닫지 않음, 내용 없는 항목도 셈, 클라이언트가 먼저 버림 |
 | 실행 | 스텝 0·1·3번인 프레임, pause, 아주 작은 시간 배율, 본문이 대상을 없앰·자기를 내보냄(남은 것이 돌지 않음)·월드를 옮김, 검증 실패 뒤의 남은 것, 기다리는 사이 소유가 바뀜 |
 | 받는 쪽 대기 | 생성과 같은 패킷, 꺼진 Actor, 켜면서 부름, 첫 Tick보다 앞, 에셋 대기, BeginPlay 대기, 비신뢰는 버림, 대기열의 상한 |
-| 등록 전 | `Spawn` 직후의 자기 호출과 인자, `OnAwake`·`OnStart`에서 부름, 준비가 늦은 Actor, 등록 전에 끝남, 복제하지 않는 Actor, 상한 |
+| 등록 전 | `Spawn` 직후의 자기 호출과 인자, `OnAwake`·`OnStart`에서 부름, 더한 component의 `OnAwake`·`OnEnable`, 준비가 늦은 Actor, 레벨의 등록을 기다림, 등록 전에 끝남, 복제하지 않는 Actor, 딸린 Actor, 상한, 앞의 것이 인자를 기다리는 동안의 순서, 인자가 끝내 등록되지 않음, 5 s, 비신뢰의 수명, 담는 데 실패한 패스, 할당 실패, 쥔 채로 World가 끝남 |
 | 인자의 객체 | 방금 만든 객체(생성이 뒤 패킷에, 사라짐), 너무 커서 막힌 객체, 멈춘 객체, 방금 더한 component, 다른 변경이 없는 객체의 RPC가 기다림 뒤에 스스로 나감, 창의 절반과 byte의 절반에서 풀림, 범위 밖, 기다리는 중에 없어짐, 자기 자신, 서로를 가리키는 두 RPC |
 | 파괴 | 부르고 바로 없앰, `OnDestroy`에서 부름, 그 패킷이 사라짐, RPC가 붙은 파괴가 두 번 옴(뒤의 레코드가 그대로 읽힘), 만들기를 잃고 파괴만 옴, 다 들어가지 않음, 메시지가 앞을 차지한 패킷, 가운데 순번이 큰 인자, 떼어 내기는 흐름이 빈 뒤, 만들기와 파괴를 한 프레임에 받음, 부분을 더한 프레임의 파괴, 손대지 않은 레벨 객체의 파괴, 범위를 나갔다 돌아온 것을 한 수신에 받음(RPC가 옛 객체에서 돎), 레벨을 내림, 재생성 |
 | 큰 인자 | 앞뒤의 작은 것과 순서, 조각의 손실, 상한, 가는 중에 객체가 없어짐, 조각을 다시 보내는 사이 소유가 바뀜(위반이 아님), 손대지 않은 레벨 객체의 첫 RPC, 여러 객체가 한꺼번에 불러 제어 흐름이 참 |
