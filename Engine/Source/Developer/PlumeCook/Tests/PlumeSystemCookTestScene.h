@@ -15,6 +15,7 @@
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NodeGraph/NodeGraphModule.h>
 #include <Object/ConstructionContext.h>
@@ -167,6 +168,13 @@ struct SystemCookShape {
     // 고른다(이미터가 살아 있게). 기본 객체는 시험이 둔다. DebugDrawPort는 EnginePlume 포트라
     // EnginePlume 포트를 먼저 등록한 장면에서만 고른다.
     bool userDebugDraw = false;
+    // User.SM(StaticMeshPort) 선언을 더하고 입자 갱신이 GetVertexCount를
+    // Particles.MeshCount(int)에, RandomTriangle(비결정 RandInfo) → GetTriangleWS 위치를
+    // Particles.MeshPos(position)에 쓰는가다 (PU8g3b 끝에서 끝 —
+    // 09.20.10-Pu8g3EditorTestsDecisions.ko.md 9.20.13절 "쿠킹·끝에서 끝"). spawnCount와 함께
+    // 고른다. 기본 객체는 시험이 둔다. StaticMeshPort는 EnginePlume 포트라 EnginePlume 포트를 먼저
+    // 등록한 장면에서만 고른다.
+    bool userStaticMesh = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
     SystemCookParticleRead particleRead = SystemCookParticleRead::None;
@@ -217,6 +225,14 @@ inline constexpr StringView SystemCookDebugDrawIdentifier = "Draw";
 inline constexpr float SystemCookDebugDrawStart[] = {10.0f, 20.0f, 30.0f};
 inline constexpr float SystemCookDebugDrawEnd[] = {40.0f, -50.0f, 60.0f};
 inline constexpr float SystemCookDebugDrawColor[] = {1.0f, 0.0f, 0.0f, 1.0f};
+// PU8g3b StaticMesh 모양의 이름이다(9.20.2절 — 멤버 핀 StaticMesh). RandInfo는 Seed3 = −1(비결정 —
+// 행마다 다른 값)이다.
+inline constexpr StringView SystemCookStaticMeshUserName = "User.SM";
+inline constexpr StringView SystemCookStaticMeshTypeName = "StaticMeshPort";
+inline constexpr StringView SystemCookStaticMeshMemberPin = "StaticMesh";
+inline constexpr StringView SystemCookMeshCountName = "Particles.MeshCount";
+inline constexpr StringView SystemCookMeshPositionName = "Particles.MeshPos";
+inline constexpr int32 SystemCookStaticMeshSeed3 = -1;
 // PU8f5 ParticleRead 모양의 이름이다(9.16.1절 — 멤버 핀은 UE 첫 입력 이름).
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
 inline constexpr StringView SystemCookParticleReadMemberPin = "Particle Reader";
@@ -526,7 +542,8 @@ struct SystemCookScene {
         emitterMapNode = emitterDoc.map;
         particleUpdateNode = emitterDoc.particleUpdate;
         if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
-            shape.userExportPort || shape.particleRead == SystemCookParticleRead::OtherInA) {
+            shape.userExportPort || shape.userStaticMesh ||
+            shape.particleRead == SystemCookParticleRead::OtherInA) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
             if (shape.emitterPort) {
@@ -599,6 +616,10 @@ struct SystemCookScene {
 
             if (shape.userExportPort) {
                 ExportCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            }
+
+            if (shape.userStaticMesh) {
+                StaticMeshReads(emitterDoc.doc, emitterDoc.map, front, frontPin);
             }
 
             if (shape.particleRead == SystemCookParticleRead::OtherInA) {
@@ -704,9 +725,15 @@ struct SystemCookScene {
                           SystemCookPortType(SystemCookDebugDrawTypeName));
         }
 
+        if (shape.userStaticMesh) {
+            Need(shape.spawnCount > 0, "static mesh shape needs a spawning emitter");
+            AddObjectUser(SystemCookStaticMeshUserName,
+                          SystemCookPortType(SystemCookStaticMeshTypeName));
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
-            shape.userExportPort || shape.userDebugDraw) {
+            shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }
@@ -730,6 +757,31 @@ struct SystemCookScene {
                      FloatBytes({SystemCookExportVelocity[0], SystemCookExportVelocity[1],
                                  SystemCookExportVelocity[2]}));
         front = call;
+        frontPin = "Dest";
+    }
+
+    // User.SM(map에서 읽음)의 읽기를 front 사슬 끝에 잇는다(SystemCookShape::userStaticMesh):
+    // GetVertexCount → MeshCount, RandomTriangle → GetTriangleWS의 Position → MeshPos.
+    void StaticMeshReads(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin) noexcept {
+        const PlumeTypeId type = SystemCookPortType(SystemCookStaticMeshTypeName);
+        const Guid get = doc.MapGet({{SystemCookStaticMeshUserName, SystemCookStaticMeshTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid count = PortCall(doc, type, "GetVertexCount");
+        const Guid random = PortCall(doc, type, "RandomTriangle");
+        const Guid surface = PortCall(doc, type, "GetTriangleWS");
+        for (const Guid call : {count, random, surface}) {
+            doc.Connect(get, SystemCookStaticMeshUserName, call, SystemCookStaticMeshMemberPin);
+        }
+
+        doc.SetValue(random, "RandomInfo", IntBytes({0, 0, SystemCookStaticMeshSeed3}));
+        doc.Connect(random, "Triangle", surface, "Triangle");
+        doc.Connect(random, "BaryCoord", surface, "BaryCoord");
+        const Guid set = doc.MapSet(
+            {{SystemCookMeshCountName, "int"}, {SystemCookMeshPositionName, "position"}});
+        doc.Connect(count, "Count", set, SystemCookMeshCountName);
+        doc.Connect(surface, "Position", set, SystemCookMeshPositionName);
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
         frontPin = "Dest";
     }
 

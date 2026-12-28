@@ -49,6 +49,7 @@
 #include "../Private/StaticMeshPortInstanceData.h"
 #include "../Private/StaticMeshPortRuntime.h"
 #include "../Private/StaticMeshPortSettings.h"
+#include "EnginePlumeStaticMeshPackages.h"
 #include "EnginePlumeTestSupport.h"
 
 #include <string.h>
@@ -63,7 +64,7 @@ namespace rocks::engine_plume_static_mesh_world_test {
 
 using namespace rocks::asset_test;
 using namespace rocks::engine_plume_test;
-using namespace static_mesh_lod_test_support;
+using namespace rocks::static_mesh_package_test;
 
 inline constexpr double WorldFrameSeconds = 1.0 / 60.0;
 inline constexpr float WorldFrameSecondsFloat = 1.0f / 60.0f;
@@ -82,10 +83,6 @@ inline constexpr uint64 MeshOneQuad = 43;
 inline constexpr uint64 MeshNoVertices = 44;
 inline constexpr uint64 MeshPolyteOnly = 45;
 inline constexpr uint64 MeshMissing = 46;
-inline constexpr uint32 QuadCorners = 4;
-inline constexpr uint32 QuadIndices = 6;
-inline constexpr uint32 MaxQuads = 3;
-inline constexpr float QuadSize = 10.0f;
 inline constexpr int32 ThreeLodCount = 3;
 
 // LOD lod(사각형 MaxQuads − lod개)의 정점 수다.
@@ -95,51 +92,6 @@ inline constexpr int32 ThreeLodVertices(int32 lod) noexcept {
 
 inline AssetId MeshId(uint64 low) noexcept {
     return FixedId(low);
-}
-
-// 사각형 quads개(x = 2·크기·i에서 시작, 슬롯 0)인 LOD를 쓴다.
-inline bool AddQuadLod(StaticMesh& mesh, MemoryBulkSource& bulk, Allocator& allocator,
-                       uint32 quads) noexcept {
-    constexpr uint32 Triangles[QuadIndices] = {0, 2, 1, 0, 3, 2};
-    LodVertex vertices[MaxQuads * QuadCorners];
-    uint32 indices[MaxQuads * QuadIndices];
-    for (uint32 quad = 0; quad < quads; ++quad) {
-        const float left = static_cast<float>(quad) * 2.0f * QuadSize;
-        const Vec3 corners[QuadCorners] = {
-            Vec3(left, 0.0f, 0.0f), Vec3(left + QuadSize, 0.0f, 0.0f),
-            Vec3(left + QuadSize, QuadSize, 0.0f), Vec3(left, QuadSize, 0.0f)};
-        for (uint32 corner = 0; corner < QuadCorners; ++corner) {
-            LodVertex& vertex = vertices[quad * QuadCorners + corner];
-            vertex.position = corners[corner];
-            vertex.normal = Vec3(0.0f, 0.0f, 1.0f);
-            vertex.tangent = Vec3(1.0f, 0.0f, 0.0f);
-            vertex.binormalSign = 1.0f;
-        }
-
-        for (uint32 index = 0; index < QuadIndices; ++index) {
-            indices[quad * QuadIndices + index] = quad * QuadCorners + Triangles[index];
-        }
-    }
-
-    auto lod = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
-    Array<uint8> bytes(allocator);
-    if (!lod || !WriteLod(*lod.Value(), bytes, Span<const LodVertex>(vertices, quads * QuadCorners),
-                          Span<const uint32>(indices, quads * QuadIndices), LodLayout{})) {
-        return false;
-    }
-
-    MeshRenderSection section;
-    section.firstIndex = 0;
-    section.triangleCount = quads * 2;
-    section.minVertex = 0;
-    section.maxVertex = quads * QuadCorners - 1;
-    auto stored = bulk.Add(Move(bytes));
-    if (!stored || !lod.Value()->sections.TryPushBack(section)) {
-        return false;
-    }
-
-    lod.Value()->data = stored.Value();
-    return true;
 }
 
 // 쿠킹 메시 패키지·로더·AssetManager·World다. 파괴 순서: World → AssetManager Shutdown →
@@ -181,17 +133,9 @@ struct StaticMeshWorldRig {
     StaticMeshWorldRig& operator=(const StaticMeshWorldRig&) = delete;
 
     bool MakeSource() noexcept {
-        RegistryOptions options;
-        options.names = &names;
-        options.policy.packageNativeType = NativeTypeKey<Package>();
-        options.policy.rejectWorldOnly = true;
-        auto made = UniquePtr<ObjectRegistry>::TryMake(
-            allocator, allocator, types, ContextId{WorldSourceContextHigh, 1}, options);
-        if (made) {
-            meshSource = Move(made.Value());
-        }
-
-        return made.IsOk();
+        meshSource =
+            MakeMeshSourceRegistry(allocator, types, names, ContextId{WorldSourceContextHigh, 1});
+        return static_cast<bool>(meshSource);
     }
 
     bool Fill(uint64 low, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
@@ -236,28 +180,11 @@ struct StaticMeshWorldRig {
 
     // id 오름차순으로 부른다(매니페스트의 차례).
     bool AddMesh(uint64 low) noexcept {
-        ObjectRegistry& registry = *meshSource;
-        MemoryBulkSource bulk(allocator);
-        auto package =
-            NewPackage(registry, registry.OwnerAccess(), FixedId(low), PackageKind::Cooked);
-        if (!package) {
-            return false;
-        }
-
-        const ObjectHandle mesh = Make<StaticMesh>(registry, GeneratedType<StaticMesh>::Id(),
-                                                   package.Value().Handle(), "");
-        const bool filled =
-            !mesh.IsNull() && WithBorrow<StaticMesh>(registry, mesh, [&](StaticMesh& value) {
-                return registry.AddElement(registry.OwnerAccess(), mesh, value.materialSlots) &&
-                       Fill(low, value, bulk);
-            });
-        if (!filled) {
-            return false;
-        }
-
-        PackageWriteOptions options = CookedOptions();
-        options.bulkSource = &bulk;
-        return AddFile(low, Write(allocator, registry, package.Value().Handle(), options));
+        return AddFile(
+            low, WriteStaticMeshPackage(allocator, *meshSource, FixedId(low),
+                                        [&](StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
+                                            return Fill(low, mesh, bulk);
+                                        }));
     }
 
     bool AddFile(uint64 low, Array<uint8> file) noexcept {
