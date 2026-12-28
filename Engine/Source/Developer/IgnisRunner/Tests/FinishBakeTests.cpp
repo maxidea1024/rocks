@@ -13,6 +13,7 @@
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
+#include <IgnisCore/Lightmap/LightmapTexelMarkFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <IgnisRunner/RunBake.h>
 #include <TestSupport/Test.h>
@@ -24,6 +25,7 @@ namespace {
 constexpr uint32 Threads = 4;
 constexpr uint32 Samples = 2;
 constexpr uint32 PlateCount = 20;
+constexpr uint32 VolumeUnits = BakeFileTestScene::VolumeUnits;
 // 할당 한 묶음의 가장 작은 상한이다(14.15.2절).
 constexpr uint32 FirstBatchAllocations = 16;
 constexpr uint64 Budget = uint64{512} << 20;
@@ -51,6 +53,21 @@ bool Damage(BakeRunFolder& folder, StringView name, Allocator& allocator) noexce
 
     bytes[bytes.Size() / 2] ^= 1;
     return folder.WriteOut(name, bytes.View());
+}
+
+// 할당의 texel 상태를 그 할당 파일의 해시로 읽는다.
+bool ReadMarks(BakeRunFolder& folder, uint32 allocation, uint32 side, Array<uint8>& out,
+               Allocator& allocator) noexcept {
+    auto file = TryFormat(allocator, "final/{:08x}.rigl", allocation);
+    auto marks = TryFormat(allocator, "final/{:08x}.texels", allocation);
+    Array<uint8> bytes(allocator);
+    if (!file || !marks || !folder.Read(file.Value().View(), bytes)) {
+        return false;
+    }
+
+    auto baked = ReadBakedAllocationFile(bytes.View(), 1, allocator);
+    return baked && folder.Read(marks.Value().View(), bytes) &&
+           ReadLightmapTexelMarkFile(bytes.View(), {baked.Value().hash, side, side}, out);
 }
 
 // 부른 그림의 크기를 세고 값은 그대로 두는 denoiser다.
@@ -110,7 +127,7 @@ public:
         : folder(allocator), scene(SmallPlates, 1, allocator), units(allocator), stored(allocator) {
         scene.AddPlate(Vec3(0.0f, 40.0f, -20.0f), 25.0f, LargeResolution, false);
         scene.Scene().settings.denoise = mode;
-        auto listed = ListBakeWorkUnits(scene.Scene(), allocator);
+        auto listed = ListBakeWorkUnits(scene.Scene(), 0, allocator);
         if (!scene.IsReady() || !listed || !folder.WriteScene(scene.Scene()) ||
             RunBake(DescOf(folder), allocator) != BakeWorkerExit::Success) {
             return;
@@ -198,23 +215,90 @@ TEST(FinishBake_RemakesOnlyMissingAllocations) {
         CHECK(RunBake(desc, allocator) ==
               (limit == 3 ? BakeWorkerExit::Success : BakeWorkerExit::Cancelled));
         CHECK(folder.Has(BakeResultFileName) == (limit == 3));
-        CHECK((limit != 3 || BakeRunFolder::SameResults(once, folder, PlateCount)));
+        CHECK((limit != 3 || BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits)));
     }
 
     // 단위 하나를 지워도 같은 값으로 다시 계산되므로 할당 파일은 하나도 쓰지 않는다.
     REQUIRE(folder.Remove("units/00000005.rigu"));
     desc.hooks.cancelAfterAllocations = 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount));
+    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits));
 
     // 장면에 없는 번호와 쓰다 만 임시 파일은 지우고, 모르는 파일은 남긴다.
     const uint8 garbage[] = {1, 2, 3};
     REQUIRE(folder.WriteOut("final/00000100.rigl", Span<const uint8>(garbage)));
     REQUIRE(folder.WriteOut("final/00000004.rigl.1.tmp", Span<const uint8>(garbage)));
+    REQUIRE(folder.WriteOut("final/volume.rigv.1.tmp", Span<const uint8>(garbage)));
     REQUIRE(folder.WriteOut("final/notes.txt", Span<const uint8>(garbage)));
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(folder.AllocationFileCount() == PlateCount + 1);
+    CHECK(folder.AllocationFileCount() == PlateCount);
+    CHECK(!folder.Has("final/volume.rigv.1.tmp"));
     CHECK(folder.Has("final/notes.txt"));
+}
+
+// 값을 쓸 수 없는 texel, 표면이 없는 texel, 여백을 갈라 적는다. 라이트맵 값이나 결과 파일로는 셋을
+// 가를 수 없다.
+TEST(FinishBake_WritesTexelMarks) {
+    constexpr uint32 Side = 16;
+    constexpr uint32 Buried = 1;
+    SystemAllocator allocator;
+    BakeRunFolder folder(allocator);
+    BakeFileTestScene scene(1, Samples, allocator);
+    scene.AddHalfBuriedPlate(Vec3(0.0f, 40.0f, -20.0f), 20.0f, Side);
+    REQUIRE((scene.IsReady() && folder.WriteScene(scene.Scene())));
+    REQUIRE(RunBake(DescOf(folder), allocator) == BakeWorkerExit::Success);
+    Array<uint8> marks(allocator);
+    REQUIRE(ReadMarks(folder, Buried, Side, marks, allocator));
+    // 상자의 벽과 UV의 끝이 지나는 줄은 표본의 자리에 따라 갈린다.
+    constexpr uint32 LastValidColumn = 5;
+    constexpr uint32 FirstInvalidColumn = 8;
+    constexpr uint32 LastCoveredRow = 6;
+    constexpr uint32 FirstEmptyRow = 9;
+    for (uint32 y = 0; y < Side; ++y) {
+        for (uint32 x = 0; x < Side; ++x) {
+            const auto mark = static_cast<LightmapTexelMark>(marks[y * Side + x]);
+            if (x == 0 || y == 0 || x == Side - 1 || y == Side - 1) {
+                CHECK(mark == LightmapTexelMark::Border);
+            } else if (y >= FirstEmptyRow) {
+                CHECK(mark == LightmapTexelMark::Empty);
+            } else if (y <= LastCoveredRow && x <= LastValidColumn) {
+                CHECK(mark == LightmapTexelMark::Valid);
+            } else if (y <= LastCoveredRow && x >= FirstInvalidColumn) {
+                CHECK(mark == LightmapTexelMark::Invalid);
+            }
+        }
+    }
+}
+
+// 상태 파일은 결과에 들지 않는다. 없거나 상해도 할당을 다시 만들지 않고, 할당을 다시 만들면 상태도
+// 같은 byte로 다시 쓴다.
+TEST(FinishBake_KeepsTexelMarksOutOfResult) {
+    constexpr StringView First = "final/00000003.texels";
+    SystemAllocator allocator;
+    BakeRunFolder once(allocator);
+    BakeRunFolder folder(allocator);
+    REQUIRE((Prepare(once, allocator) && Prepare(folder, allocator)));
+    REQUIRE(RunBake(DescOf(once), allocator) == BakeWorkerExit::Success);
+    REQUIRE(RunBake(DescOf(folder), allocator) == BakeWorkerExit::Success);
+    REQUIRE(BakeRunFolder::SameFile(once, folder, First));
+
+    // 할당 파일을 하나라도 쓰면 멈춘다.
+    BakeRunDesc desc = DescOf(folder);
+    desc.hooks.cancelAfterAllocations = 1;
+    REQUIRE(folder.Remove(First));
+    REQUIRE(Damage(folder, "final/00000004.texels", allocator));
+    const uint8 garbage[] = {1, 2, 3};
+    REQUIRE(folder.WriteOut("final/00000100.texels", Span<const uint8>(garbage)));
+    REQUIRE(folder.WriteOut("final/00000004.texels.1.tmp", Span<const uint8>(garbage)));
+    CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits));
+    CHECK(!folder.Has(First));
+    CHECK((!folder.Has("final/00000100.texels") && !folder.Has("final/00000004.texels.1.tmp")));
+
+    desc.hooks.cancelAfterAllocations = 2;
+    REQUIRE(folder.Remove("final/00000003.rigl"));
+    CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameFile(once, folder, First));
 }
 
 TEST(FinishBake_ResumesAfterCancel) {
@@ -228,7 +312,7 @@ TEST(FinishBake_ResumesAfterCancel) {
     desc.threads = 1;
     desc.hooks.cancelAfterAllocations = 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Cancelled);
-    CHECK(folder.UnitFileCount() == PlateCount);
+    CHECK(folder.UnitFileCount() == PlateCount + VolumeUnits);
     CHECK(folder.AllocationFileCount() == FirstBatchAllocations);
     CHECK(!folder.Has(BakeResultFileName));
 
@@ -236,7 +320,7 @@ TEST(FinishBake_ResumesAfterCancel) {
     desc.threads = Threads;
     desc.hooks.cancelAfterAllocations = PlateCount - FirstBatchAllocations + 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount));
+    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits));
 }
 
 // 큰 할당은 안쪽을 나누고 작은 할당은 여럿을 함께 처리한다. 스레드 수와 관계없이 같은 파일이다.
@@ -274,7 +358,7 @@ TEST(FinishBake_IgnoresThreadCount) {
         desc.threads = 1;
         REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
         REQUIRE(RunBake(DescOf(many), allocator) == BakeWorkerExit::Success);
-        CHECK(BakeRunFolder::SameResults(one, many, SmallPlates + LargeUnits));
+        CHECK(BakeRunFolder::SameResults(one, many, SmallPlates + LargeUnits + VolumeUnits));
 
         Array<uint8> bytes(allocator);
         REQUIRE(one.Read(BakeResultFileName, bytes));

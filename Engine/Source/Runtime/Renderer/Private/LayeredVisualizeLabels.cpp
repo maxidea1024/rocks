@@ -29,6 +29,8 @@ constexpr const char* KindNames[LayeredVisualizeKindCount] = {
 constexpr const char* PixelRowNames[LayeredVisualizePixelRows] = {
     "Pixel",          "Storage",           "Closures",      "Bytes",
     "Shared normals", "Ambient occlusion", "Top roughness", "Top normal"};
+// 구운 조명이 있는 view의 LayeredVisualizeRowOcclusion 줄이다.
+constexpr const char* BakedOcclusionRowName = "Indirect irradiance";
 constexpr const char* ClosureRowNames[LayeredVisualizeClosureRows] = {"Closure",
                                                                       "Weight",
                                                                       "Diffuse",
@@ -101,10 +103,13 @@ int32 RowY(uint32 top, uint32 row) noexcept {
     return static_cast<int32>(top + row * LayeredVisualizeRowStep);
 }
 
-void AddTableNames(LabelWriter& writer, const LayeredVisualizeTable& table) noexcept {
+void AddTableNames(LabelWriter& writer, const LayeredVisualizeTable& table, bool baked) noexcept {
     constexpr int32 X = static_cast<int32>(LayeredVisualizeTextX);
     for (uint32 row = 0; row < LayeredVisualizePixelRows; ++row) {
-        writer.Add(X, RowY(LayeredVisualizeTableY, row), StringView(PixelRowNames[row]), TextColor);
+        const char* const name = baked && row == LayeredVisualizeRowOcclusion
+                                     ? BakedOcclusionRowName
+                                     : PixelRowNames[row];
+        writer.Add(X, RowY(LayeredVisualizeTableY, row), StringView(name), TextColor);
     }
 
     for (uint32 block = 0; block < table.blocks; ++block) {
@@ -198,7 +203,8 @@ uint32 AddLayeredVisualizationLabels(PostCanvasText& canvas, LayeredVisualizatio
     }
 
     if (mode == LayeredVisualization::Properties) {
-        AddTableNames(writer, MakeLayeredVisualizeTable(size, storage.closures));
+        AddTableNames(writer, MakeLayeredVisualizeTable(size, storage.closures),
+                      storage.irradianceExposure > 0.0f);
     } else if (mode == LayeredVisualization::Closures) {
         AddTileNames(writer, size);
     } else {

@@ -36,6 +36,7 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <World/WorldSubsystemCatalog.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 셸 조명 굽기 시험의 장면이다(Docs/Design/Ignis 14.16.7절): 디스크 임시 프로젝트, 등록부가 있는
@@ -65,10 +66,10 @@ struct LightingTryout final : ShellTryoutState {
     bool inProgress = false;
 };
 
-// 편집 World에 조명 등록부를 만드는 catalog다.
+// 편집 World에 조명 등록부와 렌더 장면(연결 없음)을 만드는 catalog다.
 struct LightingCatalog {
     explicit LightingCatalog(Allocator& allocator) noexcept
-        : types{LevelLightingRegistry::Type()}, catalog(allocator) {
+        : types{LevelLightingRegistry::Type(), RenderSceneSubsystem::Type()}, catalog(allocator) {
         auto added = catalog.Add(LightingCatalogOwner, types);
         ready = added.IsOk();
         if (ready) {
@@ -82,7 +83,7 @@ struct LightingCatalog {
         }
     }
 
-    WorldSubsystemType types[1];
+    WorldSubsystemType types[2];
     WorldSubsystemCatalog catalog;
     SubsystemCatalogToken token{};
     bool ready = false;

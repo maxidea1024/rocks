@@ -4,13 +4,13 @@
 #include <Core/Result.h>
 
 // Polyte page를 올리고 내릴 때 보는 표다(Docs/Design/Polyte 3.3–3.4절). 쿠킹이 uint32 배열 하나로
-// 이어 적는다: page, 조각, 묶음, 종속 page, 부모 cluster, 계층 노드.
+// 이어 적는다: page, 조각, 묶음, 종속 page, 부모 cluster, 계층 노드, 노드 칸의 본 목록.
 namespace rocks {
 
 inline constexpr uint32 PolytePageRecordWords = 5;
 inline constexpr uint32 PolytePartRecordWords = 5;
 inline constexpr uint32 PolyteGroupRecordWords = 4;
-inline constexpr uint32 PolyteHierarchyNodeWords = 56;
+inline constexpr uint32 PolyteHierarchyNodeWords = 64;
 inline constexpr uint32 PolyteMaxPages = 65536;
 inline constexpr uint32 PolyteMaxNodes = 65536;
 
@@ -55,11 +55,15 @@ struct PolyteTableCounts {
     uint32 dependencies = 0;
     uint32 parents = 0;
     uint32 nodes = 0;
+    // 노드 칸의 본 목록이 차지하는 word 수다(스킨 메시 — 8.3절).
+    uint32 nodeBoneWords = 0;
+    // 메시의 본 수다. 본이 움직이지 않는 메시는 0이다.
+    uint32 bones = 0;
 
     constexpr uint64 Words() const noexcept {
         return uint64{pages} * PolytePageRecordWords + uint64{parts} * PolytePartRecordWords +
                uint64{groups} * PolyteGroupRecordWords + dependencies + parents +
-               uint64{nodes} * PolyteHierarchyNodeWords;
+               uint64{nodes} * PolyteHierarchyNodeWords + nodeBoneWords;
     }
 };
 
@@ -104,6 +108,11 @@ public:
         return nodes_;
     }
 
+    // 노드 칸이 가리키는 본 목록이다(word마다 본 둘).
+    Span<const uint32> NodeBoneWords() const noexcept {
+        return nodeBones_;
+    }
+
 private:
     PolyteTablesView(Span<const uint32> words, const PolyteTableCounts& counts) noexcept;
 
@@ -111,6 +120,8 @@ private:
     bool CheckGroups() const noexcept;
     // 노드를 보면서 깊이도 센다.
     bool CheckNodes() noexcept;
+    // 노드 칸의 본 목록이 구간 안이고 오름차순인지 본다. info는 칸의 정보다.
+    bool CheckNodeBones(const uint32* info) const noexcept;
 
     PolyteTableCounts counts_;
     uint32 hierarchyDepth_ = 0;
@@ -120,6 +131,7 @@ private:
     Span<const uint32> dependencies_;
     Span<const uint32> parents_;
     Span<const uint32> nodes_;
+    Span<const uint32> nodeBones_;
 };
 
 } // namespace rocks

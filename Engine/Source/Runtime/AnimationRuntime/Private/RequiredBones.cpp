@@ -69,7 +69,8 @@ Result<void> BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBone
     const uint32 boneCount = skeleton.BoneCount();
     if (!InRange(input.lodRequiredBones, boneCount) || !InRange(input.extraBones, boneCount) ||
         !InRange(input.excludedBones, boneCount) ||
-        !InRange(input.extraAfterExclusion, boneCount)) {
+        !InRange(input.extraAfterExclusion, boneCount) ||
+        !InRange(input.componentBones, boneCount)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -105,7 +106,8 @@ Result<void> BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBone
         return collected;
     }
 
-    // 5. component 목록 = 평가 목록 ∪ 나머지 소켓 본, 부모 채움.
+    // 5. component 목록 = 평가 목록 ∪ 나머지 소켓 본 ∪ componentBones, 부모 채움.
+    Mark(input.componentBones, marks, 1);
     for (const PoseSocket& socket : skeleton.Sockets()) {
         if (socket.bone >= 0 && !socket.forceAlwaysAnimated) {
             marks[socket.bone] = 1;

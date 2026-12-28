@@ -34,7 +34,7 @@ UE `r.Lumen.HardwareRayTracing`과 같이, 켜면 Radia의 거리장 추적이 �
 
 root 상수는 거리장 추적의 것을 다시 쓴다. `probeField.x`는 `.bias`, `probeField.y`는 구의 반지름, `probeScale.w`는 `.pullback`, `probeFeedback.w`의 위 16 bit는 `.normal_bias`(half)다.
 
-skinned 메시와 지형에는 카드가 없으므로 맞으면 빛은 0이고 가리기만 한다. 지형의 카드는 Renderer 37장 RD2d가 만든다.
+skinned 메시에는 카드가 없으므로 맞으면 빛은 0이고 가리기만 한다. 지형은 component마다의 카드에서 읽는다(Renderer 37.5s절).
 
 ## 5.3 기능
 

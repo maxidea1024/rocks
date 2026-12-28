@@ -1,6 +1,7 @@
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -14,6 +15,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
 
 // 메시 정점 입력 태그 hook 시험이다(Docs/Design/MeshAnimationAssets 5.6절 MA8): 정적 메시 태그,
 // 스킨 메시(morph 없음·Morph-만·MorphNormal-만·baked에만·쓰지 않는 원본의 morph는 무시), 부모 hook
@@ -312,6 +314,51 @@ TEST(MeshTypeHooks_StaticMeshDistanceFieldDependency) {
                                                      TypeIdOf<StaticMesh>(), MeshId(2), sink));
         REQUIRE(sink.Dependencies().Size() == item.count);
         CHECK(item.count == 0 || sink.Dependencies()[0].asset == MeshId(3));
+    }
+}
+
+// 메시를 미는 높이 그림(Polyte 9.8.4절)도 Build 의존이다. 같은 텍스처는 한 번만 적고, 가상 기하를
+// 끄면 쿠킹이 읽지 않으므로 의존이 아니다.
+TEST(MeshTypeHooks_StaticMeshDisplacementDependency) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<StaticMesh>(2);
+    const ObjectHandle first = scene.Make<Texture2D>(3);
+    const ObjectHandle second = scene.Make<Texture2D>(4);
+    REQUIRE(!mesh.IsNull() && !first.IsNull() && !second.IsNull());
+    const auto edit = [&](auto&& fn) noexcept {
+        auto borrowed = scene.registry->ResolveForWrite<StaticMesh>(scene.Access(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    };
+    const ObjectHandle textures[] = {second, ObjectHandle{}, first, second};
+    REQUIRE(edit([&](StaticMesh& value) noexcept {
+        for (const ObjectHandle texture : textures) {
+            auto added = scene.registry->AddElement(scene.Access(), mesh, value.displacementMaps);
+            if (!added || !scene.registry->SetElementReference(
+                              scene.Access(), mesh, value.displacementMaps, added.Value(),
+                              value.displacementMaps[added.Value()].texture, texture)) {
+                return false;
+            }
+        }
+
+        return true;
+    }));
+    for (const bool enabled : {false, true}) {
+        REQUIRE(edit([&](StaticMesh& value) noexcept {
+            value.virtualGeometry.enabled = enabled;
+            return true;
+        }));
+        AssetDependencySink sink(scene.allocator);
+        REQUIRE(scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), mesh,
+                                                     TypeIdOf<StaticMesh>(), MeshId(2), sink));
+        REQUIRE(sink.Dependencies().Size() == (enabled ? usize{2} : usize{0}));
+        CHECK(!enabled || (sink.Dependencies()[0].asset == MeshId(3) &&
+                           sink.Dependencies()[1].asset == MeshId(4)));
     }
 }
 

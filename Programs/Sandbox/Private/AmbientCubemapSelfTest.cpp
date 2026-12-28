@@ -1,6 +1,7 @@
 #include "AmbientCubemapSelfTest.h"
 
 #include "ForwardLightingReference.h"
+#include "GBufferDTestDesc.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -399,8 +400,10 @@ bool UploadSceneInputs(render::RenderGraph& graph, Allocator& allocator,
                            "AmbientTestGBufferB", Span<const uint8>(gbufferB, sizeof(gbufferB)));
     auto c = UploadSampled(graph, SampledDesc(width, height, render::RendererGBufferCFormat),
                            "AmbientTestGBufferC", Span<const uint8>(gbufferC, sizeof(gbufferC)));
-    auto d = UploadSampled(graph, SampledDesc(width, height, render::RendererGBufferDFormat),
-                           "AmbientTestGBufferD", Span<const uint8>(gbufferD, sizeof(gbufferD)));
+    auto d = UploadSampled(
+        graph,
+        sandbox::GBufferDTestDesc(SampledDesc(width, height, render::RendererGBufferDFormat)),
+        "AmbientTestGBufferD", Span<const uint8>(gbufferD, sizeof(gbufferD)));
     auto ao = UploadSampled(graph, SampledDesc(1, 1, graphics::PixelFormat::RGBA8Unorm),
                             "AmbientTestScreenAo", Span<const uint8>(screenAo, sizeof(screenAo)));
     auto gfTexture =

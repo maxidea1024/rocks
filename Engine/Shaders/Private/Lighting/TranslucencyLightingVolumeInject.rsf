@@ -13,7 +13,8 @@
 // 선택 0 = 없음·k + 1 = 그림자 view k, bit 16 batch 항목), 광원 데이터(Deferred 조명과 같은 배치 —
 // Lighting/DirectLighting.rsh LoadForwardLight, 그림자 view·광원 함수 정보·HV 기록 포함), 그림자 atlas(52.7절 TLV3a —
 // Load만), 광원 profile atlas(광원 함수 slice)·구름 그림자 맵 둘(상수 slot CloudShadowSampling)·HV 그림자 맵·AVSM
-// 버퍼(52.8절 TLV3b — Deferred 조명과 같은 자원).
+// 버퍼(52.8절 TLV3b — Deferred 조명과 같은 자원), 볼륨 라이트맵의 행과 층 텍스처(30.7.4절 RS7e5b — directional의 정적
+// 그림자).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeConstants.rsh"
@@ -37,6 +38,10 @@
 // 대기 광원의 화소별 대기 투과율(53.6절 — UE AtmospherePerPixelTransmittanceEnabled)이다.
 #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
+#define VOLUME_LIGHTMAP_CONSTANT(index) volumeLightmapConstants[index]
+#define VOLUME_LIGHTMAP_STACK volumeLightmapStack
+#define VOLUME_LIGHTMAP_STACK_SAMPLER volumeLightmapStackSampler
+#include "/Engine/Private/StaticLighting/VolumeLightmapLookup.rsh"
 #define TRANSLUCENCY_VOLUME_SLOT 1
 #include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
 #include "/Engine/Private/Lighting/TranslucencyVolumeBorder.rsh"
@@ -121,13 +126,14 @@ float TranslucencyVolumeShadow2D(uint base, float3 P) {
 }
 
 // point·rect cube 그림자의 가시도다(UE CubemapHardwarePCF SHADOW_QUALITY 2 — 2×2 bilinear 비교, 수신 쪽 bias
-// 0.03 × 512 ÷ 해상도를 Rocks point 식 w′ = w × C ÷ (C + B)로 건다 — ShadowViewPcfVisibility point 갈래).
-float TranslucencyVolumeShadowCube(ForwardLight light, float3 P) {
+// 0.03 × 512 ÷ 해상도를 Rocks point 식 w′ = w × C ÷ (C + B)로 건다 — ShadowViewPcfVisibility point 갈래). firstView는
+// 읽을 면 여섯의 첫 데이터 위치다.
+float TranslucencyVolumeShadowCube(uint firstView, ForwardLight light, float3 P) {
     float shadow = 1.0;
     const float3 fromLight = P - light.position;
     if (length(fromLight) * light.invRadius < 1.0) {
         const uint face = PointShadowFace(fromLight);
-        const uint base = light.shadowFirst + face * ShadowViewFloat4Count;
+        const uint base = firstView + face * ShadowViewFloat4Count;
         const float4 parameters =
             face < light.shadowCount ? DIRECT_LIGHTING_LIGHT_DATA[base + 6u] : float4(0.0, 0.0, 0.0, 0.0);
         if (parameters.w > 0.0) {
@@ -183,6 +189,16 @@ float TranslucencyVolumeSeparateShadowFactors(uint lightIndex, ForwardLight ligh
     return factor;
 }
 
+// 채널 0 directional의 구운 가림이다. 켜진 볼륨이 없거나 그 밖이면 1이다.
+float TranslucencyVolumeSunVisibility(float3 P) {
+    float visibility = 1.0;
+    if (IsInsideVolumeLightmap(P)) {
+        visibility = SampleVolumeLightmapLayer(LocateVolumeLightmap(P), VolumeLightmapSkyLayer).w;
+    }
+
+    return visibility;
+}
+
 // UE AccumulateSHLighting이다: ambient += (SH₀ rgb, 방향 기여), directional += (Rec.709 휘도 가중 SH₁·SH₂·SH₃, 0).
 void TranslucencyVolumeAccumulateSH(float3 L, float3 lighting, float directionalContribution, inout float4 ambient,
                                     inout float4 directional) {
@@ -215,6 +231,9 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
         L = normalize(light.direction);
         lightingPosition = P - L * 0.5 * voxelSize;
         color = AtmosphereTransmittanceLightColor(lightIndex * ForwardLightFloat4Count, color, lightingPosition, L);
+        const float3 viewForward =
+            float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+        const float depth = dot(P, viewForward);
         if (shadowSelect != 0u) {
             // 단 k 항목이다(UE InjectMainPS 단 near·far 평면 clip·masking — 평면은 카메라 앞 방향에 수직인 단 깊이,
             // 깊이는 voxel 중심, 마지막 단은 far 평면 없음 — 52.7절).
@@ -222,9 +241,6 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
             const uint base = light.shadowFirst + cascadeIndex * ShadowViewFloat4Count;
             const float4 split = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
             const bool last = cascadeIndex + 1u >= light.shadowCount;
-            const float3 viewForward =
-                float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
-            const float depth = dot(P, viewForward);
             const float nearDistance = depth - split.x;
             const float farDistance = last ? 1.0 : split.y - depth;
             contributes = nearDistance >= 0.0 && farDistance >= 0.0;
@@ -242,6 +258,13 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
                     shadow = TranslucencyVolumeShadow2D(base, lightingPosition);
                 }
             }
+        }
+
+        // CSM 거리 밖으로 갈수록 구운 그림자다(30.7.4절 — 볼륨 안개와 같은 식). 단이 없는 광원의 항목도 받는다.
+        if (contributes && light.usesStaticShadow) {
+            const ForwardStaticShadow baked =
+                VolumeForwardStaticShadow(light, depth, TranslucencyVolumeSunVisibility(lightingPosition));
+            shadow = lerp(shadow, baked.shadow, baked.fade);
         }
     } else {
         const float3 toVoxel = light.position - P;
@@ -291,9 +314,14 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
             contributes = attenuation > 0.0;
             if (contributes && shadowSelect != 0u) {
                 // spot은 2D 경로, point·rect(근사 rect 포함 — 이름 있는 차이)는 cube 경로다(52.7절).
-                shadow = light.kind == ForwardLightKindSpot
-                             ? TranslucencyVolumeShadow2D(light.shadowFirst, lightingPosition)
-                             : TranslucencyVolumeShadowCube(light, lightingPosition);
+                // 구운 물체의 그림자는 뒤에 따로 있다(30.6.6절 RS7e2c).
+                const uint parts = light.hasStaticCasterViews ? 2u : 1u;
+                [loop] for (uint part = 0u; part < parts; ++part) {
+                    const uint firstView = light.shadowFirst + part * light.shadowCount * ShadowViewFloat4Count;
+                    shadow *= light.kind == ForwardLightKindSpot
+                                  ? TranslucencyVolumeShadow2D(firstView, lightingPosition)
+                                  : TranslucencyVolumeShadowCube(firstView, light, lightingPosition);
+                }
             }
         }
     }

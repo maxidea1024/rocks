@@ -16,9 +16,8 @@ public sealed class IgnisCommandlets : EngineModuleRules
 
     // Prefab and PrefabEditor: the prefab placements of an opened level, resolved from the editor package set. LevelAssetsEditor: opening a
     // level into an editor World. MaterialCook: the shader format facts. TargetProfiles: the host profile. StaticLightingTypes and Config:
-    // the project settings of static lighting. Localization: the text of a diagnostic. Ai and ScriptWorld: types a level can contain that
-    // no asset type module brings in; the command refuses a level with unknown types.
+    // the project settings of static lighting. Localization: the text of a diagnostic.
     protected override string[] PrivateDependencies =>
-        ["Ai", "Config", "LevelAssetsEditor", "Localization", "MaterialCook", "Prefab", "PrefabEditor", "ScriptWorld", "StaticLightingTypes", "TargetProfiles",
+        ["Config", "LevelAssetsEditor", "Localization", "MaterialCook", "Prefab", "PrefabEditor", "StaticLightingTypes", "TargetProfiles",
             "World"];
 }

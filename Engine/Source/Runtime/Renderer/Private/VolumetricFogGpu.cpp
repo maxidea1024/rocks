@@ -57,6 +57,8 @@ constexpr uint32 VolumetricFogRadiaProbeCellsSlot = 5;
 // 지역 안개 볼륨 buffer view 이름 자리다(MaterialSetup — 안개 pass와 같은 HLSL 이름).
 constexpr uint32 VolumetricFogLocalFogVolumeDataSlot = 0;
 constexpr uint32 VolumetricFogLocalFogVolumeTilesSlot = 1;
+// 볼륨 라이트맵 행 buffer view 이름 자리다(30.7.3절 RS7e5a — MaterialSetup).
+constexpr uint32 VolumetricFogVolumeLightmapSlot = 2;
 
 graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass) noexcept {
     graphics::PipelineBindingNames names;
@@ -69,6 +71,7 @@ graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass)
         names.writableTextures[1] = "vBufferBTarget";
         names.bufferViews[VolumetricFogLocalFogVolumeDataSlot] = "localFogVolumeData";
         names.bufferViews[VolumetricFogLocalFogVolumeTilesSlot] = "localFogVolumeTiles";
+        names.bufferViews[VolumetricFogVolumeLightmapSlot] = "volumeLightmapConstants";
         break;
     case VolumetricFogPass::LightScattering:
         names.writableTextures[0] = "lightScatteringTarget";
@@ -320,6 +323,15 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.volumeLightmapConstants.IsNull() || inputs.volumeLightmapStack.IsNull() ||
+        inputs.volumeLightmapAmbient.IsNull()) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric fog needs the volume lightmap row and textures "
+                   "(zeros and empty volumes when there is none); it adds no "
+                   "volumetric fog");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto vBufferA = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferA");
     auto vBufferB = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogVBufferB");
     auto scattering = CreateVolumetricFogVolume(graph, inputs.grid, "VolumetricFogLightScattering");
@@ -395,6 +407,11 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
 
     setup->voxelScattering.texture = voxelScattering;
     setup->voxelEmissive.texture = voxelEmissive;
+    setup->volumeLightmapConstants.view = inputs.volumeLightmapConstants;
+    setup->volumeLightmapStack.texture = inputs.volumeLightmapStack;
+    setup->volumeLightmapStack.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    setup->volumeLightmapAmbient.texture = inputs.volumeLightmapAmbient;
+    setup->volumeLightmapAmbient.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::MaterialSetup, *inputs.bindings,
             setup, cellGroups, VolumetricFogMaterialSetupPassName, "material setup");

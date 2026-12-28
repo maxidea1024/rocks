@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -20,13 +21,15 @@
 
 namespace rocks {
 
+class Package;
+
 // 렌더 메시 키(에셋, LOD, 종류, 판)마다 LOD 덩어리 버퍼 하나와 렌더 메시 기술을 만드는 캐시다
 // (Docs/Design/Renderer 23.7절 RS0b4a, 38.5d절 RS12d2 — TextureRenderCache와 같은 수명·통지 규칙).
 // 정적 메시는 StaticMesh LOD 0(MakeStaticMeshRenderDesc), skinned는 SkeletalMesh의 그 LOD(morph
 // CSR을 덩어리 뒤에 붙인다 — MakeSkinnedMeshRenderDesc)다. 거리장을 쿠킹한 정적 메시는 기술에
-// 거리장이 붙고(37.5b절), 고운 mip은 렌더러가 스트리밍 소스로 읽는다. LOD 0에는 쿠킹한 Polyte도
-// 같은 방식으로 붙는다(Docs/Design/Polyte 4.1절). 소스는 공유 계수라서, 렌더러에 간 추가마다
-// NoteAddSent를, 거부된 packet이면 NoteAddUnsent를 부른다.
+// 거리장이 붙고(37.5b절), 고운 mip은 렌더러가 스트리밍 소스로 읽는다. 두 종류 모두 LOD 0에는
+// 쿠킹한 Polyte도 같은 방식으로 붙는다(Docs/Design/Polyte 4.1절). 소스는 공유 계수라서, 렌더러에 간
+// 추가마다 NoteAddSent를, 거부된 packet이면 NoteAddUnsent를 부른다.
 //
 // 사용 예(게임 lane — 렌더 lane 소유자):
 //   MeshRenderCache meshes(allocator, assets.Manager(), lane);
@@ -119,12 +122,18 @@ private:
 
     void OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease) noexcept;
     void Upload(const RenderMeshKey& key, Entry& entry) noexcept;
+    // 쿠킹한 Polyte의 표와 루트 page를 entry.polyte로 옮기고 desc가 그것을 가리키게 한다. parts는
+    // 스트리밍할 page다(AssetManager::With를 나온 뒤 OpenPolyteSource가 소스를 연다). 오류: 기록이
+    // 틀린 Polyte CorruptData, bulk 읽기 오류, 할당 실패.
+    Result<void> AttachPolyte(const Package& package, const MeshPolyte& polyte, Entry& entry,
+                              render::RenderMeshDesc& desc,
+                              Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept;
     void Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept;
     void RetireHandle(const RenderMeshKey& key, Entry& entry) noexcept;
     // 고운 mip의 소스를 연다. 열지 못하면 가장 거친 mip만 쓰고 Warning이다.
     void OpenDistanceFieldSource(const RenderMeshKey& key, Entry& entry,
                                  Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept;
-    // 루트가 아닌 page의 소스를 연다. 열지 못하면 Polyte를 빼고(대체 메시로 그린다) Warning이다.
+    // 루트가 아닌 page의 소스를 연다. 열지 못하면 Polyte를 빼고(보통 메시로 그린다) Warning이다.
     void OpenPolyteSource(const RenderMeshKey& key, Entry& entry,
                           Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept;
     static void ReleaseSources(Entry& entry) noexcept;

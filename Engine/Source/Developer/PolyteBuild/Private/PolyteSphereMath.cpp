@@ -86,7 +86,9 @@ Vec3 GrownCenter(const Source& source, const Vec3& start) noexcept {
 
         const double grown = math::Max((radius + reach) * 0.5, static_cast<double>(item.radius));
         if (distance > 0.0) {
-            center = center + offset * (math::Max(grown - radius, 0.0) / distance);
+            // 새 구가 지금 구를 다 감싸면 그 가운데까지만 간다.
+            const double shift = math::Min(math::Max(grown - radius, 0.0), distance);
+            center = center + offset * (shift / distance);
         }
 
         radius = grown;

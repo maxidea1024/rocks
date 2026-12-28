@@ -26,7 +26,7 @@ RadiaReflectionSurface LoadRadiaReflectionSurface(uint2 pixel, float3 normal) {
     surface.roughness = encoded.z;
     surface.normal = normal;
     [branch] if (surface.shadingModel == ShadingModelClearCoat && RadiaProbeHas(RadiaProbeFlagCustomData)) {
-        const float4 custom = gbufferD.Load(int3(texel, 0));
+        const float4 custom = gbufferD.Load(int4(texel, GBufferCustomDataLayer, 0));
         surface.topRoughness = custom.y;
         if (RadiaProbeHas(RadiaProbeFlagClearCoatBottomNormal)) {
             surface.normal = DecodeClearCoatBottomNormal(custom.wz, normal);

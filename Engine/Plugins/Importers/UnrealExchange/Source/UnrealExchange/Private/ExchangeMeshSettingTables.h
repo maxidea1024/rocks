@@ -52,7 +52,8 @@ inline constexpr ExchangeSettingRow SlotMembers[] = {
     Row("OverlayMaterialInterface", SettingKind::Reference),
 };
 
-// UE FMeshNaniteSettings → VirtualGeometrySettings(이름은 대소문자만 다르다).
+// UE FMeshNaniteSettings → VirtualGeometrySettings(이름은 대소문자만 다르다). 정적 메시는
+// DisplacementMaps 행만 다르다(ExchangeStaticMeshSettings.cpp).
 inline constexpr ExchangeSettingRow NaniteMembers[] = {
     Row("bEnabled"),
     Row("bExplicitTangents"),

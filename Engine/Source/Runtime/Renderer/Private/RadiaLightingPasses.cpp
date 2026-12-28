@@ -63,6 +63,8 @@ struct LightingPass {
     const SharedConstantSlotMap& slotMap;
     TraceScopeName& name;
     engine_compute::IndirectGroups groups;
+    // 메시마다의 거리장과 지형 카드를 추적하는 퍼뮤테이션이다(MeshShadowNames).
+    bool tracesMeshes = false;
 };
 
 Result<void> CreateBuffers(RenderGraph& graph, const RadiaLightingInputs& inputs, uint32 maxTiles,
@@ -158,6 +160,7 @@ Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& fra
     parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
     parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     parameters->radiaCards.view = inputs.scene.cards;
+    parameters->radiaPages.view = inputs.scene.pages;
     parameters->radiaCardPages.view = inputs.scene.cardPages;
     parameters->radiaLightingViews.view = buffers.views;
     parameters->radiaTileList.view = views.Read(buffers.tiles);
@@ -187,8 +190,8 @@ Result<void> AddLightingPass(const SceneGpuFrame& frame, const LightingPass& lig
                              const SharedConstantBindings& bindings) noexcept {
     return engine_compute::AddSharedDispatch(
         frame.graph, frame.cache, frame.shaders, lighting.shader.entry, *lighting.shader.map,
-        LightingNames(), parameters, constants, bindings, lighting.slotMap, ComputeGroupCount{},
-        lighting.name, lighting.groups);
+        lighting.tracesMeshes ? MeshShadowNames() : LightingNames(), parameters, constants,
+        bindings, lighting.slotMap, ComputeGroupCount{}, lighting.name, lighting.groups);
 }
 
 RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
@@ -198,12 +201,13 @@ RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
     constants.lightingControl =
         shader::ShaderUint4{inputs.lights->count, static_cast<uint32>(inputs.views.Size()),
                             static_cast<uint32>(frame.number + 1), 0u};
-    constants.lightingLimits = shader::ShaderUint4{
-        targets.maxTiles, static_cast<uint32>(inputs.shadowGrids.Size()),
-        static_cast<uint32>(inputs.views.Size() * RadiaLightingViewFloat4Count), 0u};
-    constants.lightingMesh = shader::ShaderFloat4{inputs.settings.lighting.meshShadowBias,
-                                                  inputs.settings.rayTracing.shadowBias,
-                                                  inputs.settings.rayTracing.shadowEndBias, 0.0f};
+    constants.lightingLimits =
+        shader::ShaderUint4{targets.maxTiles, static_cast<uint32>(inputs.shadowGrids.Size()),
+                            static_cast<uint32>(inputs.views.Size() * RadiaLightingViewFloat4Count),
+                            inputs.settings.terrainTraceSteps};
+    constants.lightingMesh = shader::ShaderFloat4{
+        inputs.settings.lighting.meshShadowBias, inputs.settings.rayTracing.shadowBias,
+        inputs.settings.rayTracing.shadowEndBias, inputs.settings.lighting.terrainShadowBias};
     constants.lightingScale = shader::ShaderFloat4{
         RadiaCachedPreExposureOf(inputs.settings), inputs.settings.lighting.shadowBias,
         inputs.quality.maxTraceDistance, static_cast<float>(targets.atlasSize)};
@@ -240,7 +244,7 @@ LightingPass ShadowPassOf(const RadiaLightingShaders& shaders, const RadiaLighti
     return inputs.shadowGrids.IsEmpty()
                ? LightingPass{shaders.shadow, shaders.shadowSlots, RadiaLightShadowPassName, groups}
                : LightingPass{shaders.meshShadow, shaders.meshShadowSlots, RadiaLightShadowPassName,
-                              groups};
+                              groups, true};
 }
 
 // 고른 타일을 비춘다(4.4–4.6절).
@@ -529,6 +533,15 @@ graphics::PipelineBindingNames LightingNames() noexcept {
     return names;
 }
 
+graphics::PipelineBindingNames MeshShadowNames() noexcept {
+    graphics::PipelineBindingNames names = LightingNames();
+    // 하드웨어 광선의 장면 대신 지형 카드의 페이지 표를 읽는다.
+    names.bufferViews[13] = RadiaPagesName;
+    names.bufferViews[14] = nullptr;
+    names.bufferViews[15] = nullptr;
+    return names;
+}
+
 graphics::PipelineBindingNames CombineNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaCardPagesName;
@@ -606,6 +619,12 @@ View GraphViews::Take(const Result<View>& made) noexcept {
 
 GraphTextureView GraphViews::Read(GraphTexture texture) noexcept {
     return Take(graph_->CreateTextureView(texture, graphics::TextureViewDesc{}));
+}
+
+GraphTextureView GraphViews::ReadArray(GraphTexture texture) noexcept {
+    graphics::TextureViewDesc desc;
+    desc.dimension = graphics::TextureViewDimension::Texture2DArray;
+    return Take(graph_->CreateTextureView(texture, desc));
 }
 
 GraphTextureView GraphViews::Write(GraphTexture texture) noexcept {

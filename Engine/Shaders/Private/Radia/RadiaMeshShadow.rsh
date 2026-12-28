@@ -1,8 +1,9 @@
-// 표면에서 directional 광원 쪽으로 메시마다의 거리장을 추적한다(Docs/Design/Renderer 37.5i절 4). RadiaTileLighting.rsh의
+// 표면에서 directional 광원 쪽으로 메시마다의 거리장과 지형의 카드를 추적한다(Docs/Design/Renderer 37.5i절 4·37.5s절 5). RadiaTileLighting.rsh의
 // 자원과 거리장 객체·격자의 자원(RadiaLighting 묶음)을 쓴다.
 #pragma once
 
 #include "/Engine/Private/DistanceField/DistanceFieldShadowTrace.rsh"
+#include "/Engine/Private/Radia/RadiaHeightfieldTrace.rsh"
 #include "/Engine/Private/Radia/RadiaShadowGrid.rsh"
 
 // 광원의 격자에서 표면이 드는 타일의 목록이다. 격자가 없거나 타일을 쓸 수 없으면 거짓이다. position은 첫 view의
@@ -36,14 +37,28 @@ float TraceRadiaMeshShadow(uint2 list, float3 position, float3 toLight, float No
     const float3 cameraLow = radiaLightingViews.Load(RadiaLightingViewCameraLow).xyz;
     // 비스듬한 빛일수록 표면에서 멀리 시작한다.
     const float3 start = position + toLight * (bias + 2.0 * bias * saturate(1.0 - NoL));
+    const float reach = RadiaLightingRoot.lightingScale.z;
+    RadiaHeightfieldTracing tracing;
+    tracing.atlasSize = RadiaLightingRoot.lightingScale.w;
+    tracing.steps = RadiaLightingRoot.lightingLimits.w;
+    tracing.bias = RadiaLightingRoot.lightingMesh.w;
     float visibility = 1.0;
     [loop]
     for (uint index = 0u; index < list.y && visibility > 0.0; ++index) {
-        const DistanceFieldObject object =
-            LoadDistanceFieldObject(radiaShadowObjectList.Load((list.x + index) * 4u));
-        const float traced =
-            TraceDistanceFieldObjectShadow(object, DistanceFieldRelativePosition(object, cameraHigh, cameraLow + start),
-                                           toLight, RadiaLightingRoot.lightingScale.z);
+        const uint caster = radiaShadowObjectList.Load((list.x + index) * 4u);
+        float traced = 1.0;
+        [branch]
+        if ((caster & RadiaHeightfieldEntry) != 0u) {
+            const RadiaHeightfieldHit hit =
+                TraceRadiaHeightfield(LoadRadiaCard(caster & RadiaHeightfieldCardMask), cameraHigh, cameraLow, start,
+                                      toLight, 0.0, reach, tracing);
+            traced = hit.found ? 0.0 : 1.0;
+        } else {
+            const DistanceFieldObject object = LoadDistanceFieldObject(caster);
+            traced = TraceDistanceFieldObjectShadow(
+                object, DistanceFieldRelativePosition(object, cameraHigh, cameraLow + start), toLight, reach);
+        }
+
         visibility = min(visibility, traced);
         visibility = visibility < DistanceFieldShadowMinimum ? 0.0 : visibility;
     }

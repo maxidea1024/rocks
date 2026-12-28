@@ -193,7 +193,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
                           polyte_material_cluster::ListPassName, added);
     }
 
-    return status ? Out::Success(PolyteMaterialClusterOutput{bins.Value(), arguments.Value()})
+    return status ? Out::Success(PolyteMaterialClusterOutput{bins.Value(), arguments.Value(), {}})
                   : Out::Failure(status.Error());
 }
 

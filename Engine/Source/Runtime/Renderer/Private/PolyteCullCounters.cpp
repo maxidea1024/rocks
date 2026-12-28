@@ -38,6 +38,8 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
     counters.softwareClusters = read(layout::PolyteStateSoftware);
     counters.hardwareClusters = read(layout::PolyteStateHardware);
     counters.materialClusters = read(layout::PolyteStateMaterialClusters);
+    counters.patches = read(layout::PolyteStatePatches);
+    counters.microTriangles = read(layout::PolyteStateMicroTriangles);
     counters.softwareTriangles = read(layout::PolyteStateSoftwareTriangles);
     counters.hardwareTriangles = read(layout::PolyteStateHardwareTriangles);
     return counters;
@@ -55,6 +57,10 @@ PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
                                                settings.maxVisibleClusters, out.overflow);
     out.capacity.material = GrownPolyteCapacity(capacity.material, counters.materialClusters,
                                                 settings.maxMaterialClusters, out.overflow);
+    out.capacity.patches =
+        GrownPolyteCapacity(capacity.patches, counters.patches, settings.maxPatches, out.overflow);
+    out.capacity.microTriangles = GrownPolyteCapacity(
+        capacity.microTriangles, counters.microTriangles, settings.maxMicroTriangles, out.overflow);
     return out;
 }
 

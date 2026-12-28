@@ -2,6 +2,7 @@
 #include "MeshDistanceFieldTestData.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
+#include "TerrainFieldTestDesc.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Matrix4.h>
@@ -9,6 +10,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <RenderBase/RenderHandle.h>
 #include <Renderer/DistanceFieldScene.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
@@ -688,6 +690,62 @@ TEST(RendererDistanceFields_GlobalViewsFollowTheRequests) {
     CHECK(fields.GlobalViews().Size() == 1);
     REQUIRE(bench.renderer.RemoveScene(Scene));
     CHECK(fields.GlobalViews().IsEmpty());
+}
+
+// 지형은 메시가 없어도 전역 거리장의 바뀐 자리를 낸다. 설정을 끄면 빠진다.
+TEST(RendererDistanceFields_TerrainsFollowTheScene) {
+    RendererBench bench;
+    REQUIRE(bench.ready);
+    const auto set = [&](bool terrain) noexcept {
+        RendererSystemSettings settings;
+        settings.distanceFields.global.keep = true;
+        settings.distanceFields.global.terrain = terrain;
+        bench.renderer.SetSystemSettings(settings);
+    };
+    set(true);
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true});
+    RenderHandleTable handles(bench.allocator);
+    auto texture = handles.Reserve(RenderResourceKind::Texture);
+    REQUIRE(texture);
+    REQUIRE(handles.BindTexture(texture.Value(), graphics::TextureHandle{SlotHandle{1, 1}}));
+    const RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, bench.material.Desc()}};
+    const RenderTerrainAdd adds[] = {
+        {terrain_field_test::TerrainId(0),
+         terrain_field_test::DescAt(0, RenderTextureRef{texture.Value().slot})}};
+    SceneChangeList changes;
+    changes.materialAdds = materialAdds;
+    changes.terrainAdds = adds;
+    ViewDesc view;
+    view.id = ViewId{SlotHandle{1, 1}};
+    view.renderSize = IntVec2(64, 64);
+    view.bufferSize = view.renderSize;
+    view.outputSize = view.renderSize;
+    view.nearPlane = 10.0f;
+    const auto frame = [&](const SceneChangeList& list) noexcept {
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.views = Span<const ViewDesc>(&view, 1);
+        packet.changes = list;
+        return bench.renderer.ApplyFrame(packet, bench.renderer.FrameNumber() + 1).IsOk();
+    };
+    REQUIRE(frame(changes));
+    RendererDistanceFields& fields = bench.renderer.DistanceFields();
+    TerrainFieldScene* terrains = fields.FindTerrains(Scene);
+    REQUIRE(terrains != nullptr);
+    CHECK(fields.HasTerrains() && terrains->WaitingCount() == 1);
+    terrains->UpdateReadiness(handles);
+    GlobalDistanceFieldViewState* state = fields.FindGlobalView(Scene, view.id);
+    REQUIRE(state != nullptr);
+    state->clipmaps.MarkBuilt();
+    REQUIRE(frame({}));
+    CHECK(terrains->Entries().Size() == 1 && terrains->ModifiedBounds().Size() == 1);
+
+    set(false);
+    REQUIRE(frame({}));
+    CHECK(!fields.HasTerrains() && terrains->ModifiedBounds().Size() == 1);
+    REQUIRE(bench.renderer.RemoveScene(Scene));
+    CHECK(fields.FindTerrains(Scene) == nullptr);
 }
 
 // 시각화를 켠 view가 필요한 거리장만 만들고, 끄면 놓는다.

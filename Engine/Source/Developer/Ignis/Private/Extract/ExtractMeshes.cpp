@@ -168,6 +168,22 @@ bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& componen
                               ResolutionOf(state, component));
 }
 
+// 굽기 집합과 관계없이 컴포넌트의 LOD 하나가 받을 수 있는 라이트맵의 해상도다. 받을 수 없으면
+// 0이다.
+uint32 ReceivableResolution(const ExtractState& state, const MeshComponent& component,
+                            uint32 lod) noexcept {
+    const MeshAsset& mesh = state.meshes[component.mesh];
+    const int32 resolution = ResolutionOf(state, component);
+    if (!CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
+                            resolution) ||
+        mesh.lightmapChannel >= mesh.lods[lod].texCoordChannels) {
+        return 0;
+    }
+
+    return static_cast<uint32>(lod == 0 ? resolution
+                                        : StaticMeshLodLightmapResolution(resolution, lod));
+}
+
 // 나눠 돌릴 일 하나다: 메시의 LOD 검사(compare 거짓) 또는 LOD 0과의 대조(compare 참).
 struct MeshTask {
     uint32 mesh = 0;
@@ -428,14 +444,14 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
         record.component = componentNumber;
         record.lod = lod;
         record.flags = lod == 0 ? flags | SkyCaptureFlag(state, component, 0) : flags;
+        record.receivableResolution = ReceivableResolution(state, component, lod);
         if (receives) {
             // 5) 좌표 번호 채널이 없는 LOD는 가림·반사만이다. 7) 겹침·범위 밖은 굽고 알린다.
             const LightmapUvCheck& check = mesh.checks[lod];
             if (check.status == LightmapUvCheckStatus::Missing) {
                 missingChannel = true;
             } else {
-                record.resolution = static_cast<uint32>(
-                    lod == 0 ? resolution : StaticMeshLodLightmapResolution(resolution, lod));
+                record.resolution = record.receivableResolution;
                 // 휘어도 UV는 같으므로 곧은 메시의 자리에 적는다.
                 const uint32 checkedMesh =
                     mesh.straightMesh == MeshAsset::NotBent ? component.mesh : mesh.straightMesh;

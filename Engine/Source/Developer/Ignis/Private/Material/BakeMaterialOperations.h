@@ -13,9 +13,9 @@
 namespace rocks::bake_material {
 
 // op의 상태다. 범위 밖 번호는 Contract다.
-BakeMaterialStatus OperationStatus(material::IrOp op) noexcept;
+ROCKS_IGNIS_API BakeMaterialStatus OperationStatus(material::IrOp op) noexcept;
 
 // op의 평가 함수다(BakeMaterialEvalFunctions.h). 아직 없는 칸·Custom 셋·범위 밖 번호는 null이다.
-BakeMaterialEvalFunction OperationEvalFunction(material::IrOp op) noexcept;
+ROCKS_IGNIS_API BakeMaterialEvalFunction OperationEvalFunction(material::IrOp op) noexcept;
 
 } // namespace rocks::bake_material

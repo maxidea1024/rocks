@@ -359,4 +359,7 @@ Result<void> CompactSectionVertices(Allocator& scratch, VertexBuffers& buffers,
 MeshBuildBounds ComputeBounds(Span<const Vec3> positions, const Vec3d& positiveExtension,
                               const Vec3d& negativeExtension) noexcept;
 
+// 두 bounds를 모두 담는 bounds다. 구의 중심은 합친 상자의 중심이다.
+MeshBuildBounds MergeBounds(const MeshBuildBounds& left, const MeshBuildBounds& right) noexcept;
+
 } // namespace rocks::mesh_build
