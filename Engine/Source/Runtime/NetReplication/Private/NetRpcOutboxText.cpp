@@ -151,7 +151,7 @@ Result<void> NetRpcOutbox::DescribeWaiting(const Guid& rpc, const NetObjectTextO
 
     if (held != 0) {
         out.AppendFormat("  {} held until their object and the objects in their arguments are "
-                         "replicated\n",
+                         "replicated and the distance of their object is judged\n",
                          held);
     }
 

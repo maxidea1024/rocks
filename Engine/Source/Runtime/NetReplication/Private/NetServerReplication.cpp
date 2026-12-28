@@ -203,6 +203,10 @@ Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
         }
     }
 
+    if (auto covered = interest_.TryCover(slotCount); !covered) {
+        return covered;
+    }
+
     if (auto grown = touched_.TryEnsureCapacity(slotCount); !grown) {
         return grown;
     }
@@ -368,7 +372,7 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
     }
 
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (connections_[number - 1] && InScope(slots_[index], number)) {
+        if (connections_[number - 1] && InScope(index, number)) {
             Enter(number, index);
         }
     }
@@ -427,6 +431,8 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
     slot.knownBy = 0;
     const bool late = slot.level != 0 && (slot.entry & NetServerLevels::LateEntry) != 0;
     slot.touch = late ? NetTouch::Late : NetTouch::NotJudged;
+    interest_.Fill(index, desc.filter == NetObjectFilter::Spatial);
+    interest_.SetOwner(index, desc.owner);
     ++liveCount_;
     return done;
 }
@@ -485,6 +491,7 @@ void NetServerReplication::EndSlot(uint32 index) noexcept {
     }
 
     ClearSlot(index);
+    interest_.Drop(index);
     slot.state = SlotState::Dying;
     --liveCount_;
     ++awaitingCount_;
@@ -581,6 +588,8 @@ void NetServerReplication::StopReplication(NetObjectId id,
 
     slot->revision = slot->structure > slot->revision ? slot->structure : slot->revision;
     OpenFields(*slot, revision);
+    // 가까움은 남는다. 번호를 기다리는 연결이 마지막 값을 받을지를 그것으로 정한다.
+    interest_.Drop(index);
     slot->state = SlotState::Stopping;
     slot->nextStopped = 0;
     (lastStopped_ == 0 ? firstStopped_ : slots_[lastStopped_].nextStopped) = index;
@@ -906,49 +915,16 @@ uint32 NetServerReplication::ControllerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].controller : 0;
 }
 
-bool NetServerReplication::Reaches(const Slot& slot, uint32 connection) const noexcept {
-    return (slot.filter == NetObjectFilter::Always || slot.owner == connection) &&
-           (slot.group.IsNull() || groups_.IsMember(slot.group, connection));
-}
-
-bool NetServerReplication::InScope(const Slot& slot, uint32 connection) const noexcept {
-    return slot.state == SlotState::Live && Reaches(slot, connection);
-}
-
 bool NetServerReplication::IsInStreamedLevel(NetObjectId id) const noexcept {
     const uint32 level = IsRegistered(id) ? slots_[id.Index()].level : 0;
     return level != 0 && !levels_->IsPersistent(level);
-}
-
-bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept {
-    if (!IsRegistered(child) || !IsRegistered(parent)) {
-        return false;
-    }
-
-    const Slot& inner = slots_[child.Index()];
-    const Slot& outer = slots_[parent.Index()];
-    // 그 레벨을 올리지 않은 연결에는 부모가 없다.
-    if (outer.level != inner.level && IsInStreamedLevel(parent)) {
-        return false;
-    }
-
-    const bool everyone = outer.filter == NetObjectFilter::Always;
-    if (everyone && outer.group.IsNull()) {
-        return true;
-    }
-
-    const bool byOwner =
-        everyone || (inner.filter == NetObjectFilter::OwnerOnly && inner.owner == outer.owner);
-    const bool byGroup = outer.group.IsNull() || inner.group == outer.group;
-    // 범위에서 나간 자식이 남으면 부모도 남아야 한다.
-    return byOwner && byGroup && (outer.keepWhenOutOfScope || !inner.keepWhenOutOfScope);
 }
 
 void NetServerReplication::Rescope(uint32 connection, uint32 index, bool revealed) noexcept {
     const Slot& slot = slots_[index];
     Connection& target = *ConnectionOf(connection);
     Record& record = RecordOf(target, index);
-    const bool inScope = InScope(slot, connection);
+    const bool inScope = InScope(index, connection);
     const bool stopping = slot.state == SlotState::Stopping;
     // 옛 mask나 역할로 쓴 레코드의 확정을 받아들이지 않도록 처음부터 다시 보낸다.
     if (revealed && (inScope || stopping || slot.keepWhenOutOfScope) &&
@@ -962,6 +938,7 @@ void NetServerReplication::Rescope(uint32 connection, uint32 index, bool reveale
         return;
     }
 
+    interest_.NoteOpened(connection, index);
     if (inScope) {
         Enter(connection, index);
     } else {
@@ -982,6 +959,7 @@ Result<void> NetServerReplication::SetOwner(NetObjectId id, uint32 connection) n
     }
 
     slot->owner = connection;
+    interest_.SetOwner(id.Index(), connection);
     NoteTouch(id.Index(), NetTouch::Owner);
     for (const uint32 number : {previous, connection}) {
         if (ConnectionOf(number) != nullptr) {
@@ -1076,8 +1054,10 @@ Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter fil
         return Result<void>::Success();
     }
 
+    const NetObjectAudience before = AudienceOf(*slot);
     slot->filter = filter;
     slot->keepWhenOutOfScope = keep;
+    FollowFilter(id.Index(), before);
     NoteTouch(id.Index(), NetTouch::Group);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (connections_[number - 1]) {
@@ -1099,8 +1079,9 @@ Result<bool> NetServerReplication::SetAudience(NetObjectId id,
     }
 
     const uint32 index = id.Index();
-    const NetGroupId group = slot->group;
-    const uint32 owner = slot->owner;
+    const NetObjectAudience before = AudienceOf(*slot);
+    const NetGroupId group = before.group;
+    const uint32 owner = before.owner;
     const bool keep = audience.keepWhenOutOfScope || slot->level != 0;
     const bool regrouped = group != audience.group;
     const bool rescoped = slot->filter != audience.filter || slot->keepWhenOutOfScope != keep;
@@ -1119,6 +1100,8 @@ Result<bool> NetServerReplication::SetAudience(NetObjectId id,
     slot->keepWhenOutOfScope = keep;
     slot->owner = audience.owner;
     slot->group = audience.group;
+    interest_.SetOwner(index, audience.owner);
+    FollowFilter(index, before);
     if (regrouped || rescoped) {
         NoteTouch(index, NetTouch::Group);
     }
@@ -1147,11 +1130,7 @@ Result<bool> NetServerReplication::CopyAudience(NetObjectId id, NetObjectId lead
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Slot& from = slots_[leader.Index()];
-    return SetAudience(id, {.filter = from.filter,
-                            .keepWhenOutOfScope = from.keepWhenOutOfScope,
-                            .owner = from.owner,
-                            .group = from.group});
+    return SetAudience(id, AudienceOf(slots_[leader.Index()]));
 }
 
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {
@@ -1551,12 +1530,18 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
         return Result<uint32>::Failure(added.Error());
     }
 
+    if (auto added = interest_.TryAddConnection(number); !added) {
+        levels_->RemovePeer(number);
+        rpcs_->RemovePeer(number);
+        return Result<uint32>::Failure(added.Error());
+    }
+
     made.Value()->firstPacket = firstPacket;
     made.Value()->number = number;
     made.Value()->serial = ++lastConnectionSerial_;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
-        if (InScope(slots_[index], number)) {
+        if (InScope(index, number)) {
             Enter(number, index);
         }
     }
@@ -1596,6 +1581,7 @@ void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
 
     levels_->RemovePeer(connection);
     groups_.RemoveConnection(connection);
+    interest_.RemoveConnection(connection);
     connections_[connection - 1].Reset();
 }
 
@@ -1747,7 +1733,7 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     // 이 연결이 자리를 알므로 끝난 것이어도 아직 정리되지 않았다.
     const Slot& slot = slots_[index];
     ROCKS_ASSERT(slot.state != SlotState::Held && slot.state != SlotState::Free);
-    const bool reaches = Reaches(slot, connection.number);
+    const bool reaches = Reaches(index, connection.number);
     if (slot.state == SlotState::Dying) {
         StartStream(record); // 붙일 RPC가 있으면 받는 쪽은 회차를 처음 듣는다
         BeginDestroy(connection, index, DyingEnd(slot));
@@ -1762,6 +1748,10 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
             Pause(connection, index);
         } else if (!NeedsInitial(record, slot)) {
             EndInitial(connection, record); // 손대지 않은 객체에는 레코드가 가지 않는다
+        }
+
+        if (slot.state == SlotState::Live) {
+            interest_.NoteOpened(connection.number, index);
         }
 
         Refresh(connection, index);

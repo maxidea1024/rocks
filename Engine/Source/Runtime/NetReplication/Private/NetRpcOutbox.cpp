@@ -20,8 +20,9 @@
 namespace rocks::net {
 namespace {
 
+constexpr uint64 NsPerMs = 1'000'000;
 constexpr uint32 EpochShift = 16;
-// 없어지는 객체의 RPC를 잃었다는 경고의 간격이다.
+// 같은 까닭의 경고를 다시 내기까지의 간격이다.
 constexpr uint64 CutWarningNs = 1'000'000'000;
 static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
 // 흐름 안의 두 RPC가 같은 순번을 갖지 않는다.
@@ -233,7 +234,8 @@ NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) c
         target.type = replication_->Table().At(part->schema);
         target.root = replication_->Parts(id)[0].object;
         target.ready = IsJudged(id);
-        target.rooted = target.ready;
+        target.captured = IsCaptured(id);
+        target.rooted = target.captured;
     } else {
         target.root = host_ != nullptr ? host_->PendingRootOf(object) : ObjectHandle{};
         const auto type = target.root.IsNull() ? Result<TypeLease>::Failure(ErrorCode::NotFound)
@@ -246,7 +248,7 @@ NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) c
 
         target.type = replication_->Table().At(schema);
         const NetObjectId root = replication_->Find(target.root);
-        target.rooted = !root.IsNull() && IsJudged(root);
+        target.rooted = !root.IsNull() && IsCaptured(root);
     }
 
     if (rpc >= target.type->Rpcs().Size()) {
@@ -258,9 +260,14 @@ NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) c
     return target;
 }
 
-bool NetRpcOutbox::IsJudged(NetObjectId object) const noexcept {
+bool NetRpcOutbox::IsCaptured(NetObjectId object) const noexcept {
     const NetStateRef state = replication_->StateOf(replication_->Parts(object)[0]);
     return state.IsValid() && replication_->store_.Creation(state) != NetRevisionPending;
+}
+
+bool NetRpcOutbox::IsJudged(NetObjectId object) const noexcept {
+    // 하나만 빠져도, 받을 연결이 없다고 쥔 신뢰 RPC를 버린다.
+    return replication_->interest_.IsJudged(object.Index()) && IsCaptured(object);
 }
 
 NetRpcDrop NetRpcOutbox::MissingAudience(const Target& target, uint32 rpc) const noexcept {
@@ -300,7 +307,7 @@ NetRpcOutbox::Receiver NetRpcOutbox::ReceiverOf(uint32 connection, uint32 index,
 
     const bool binding = record->state == NetRecordState::Binding;
     if (binding ? record->end != NetServerReplication::NotEnded ||
-                      !replication_->Reaches(slot, connection)
+                      !replication_->Reaches(index, connection)
                 : record->state != NetRecordState::Creating &&
                       record->state != NetRecordState::Present) {
         return Receiver::No;
@@ -345,7 +352,7 @@ NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
             return {.drop = NetRpcDrop::BadArgument, .parameter = failed, .error = taken.Error()};
         }
 
-        if (target.ready && schema.Net().reliable) {
+        if (target.captured && schema.Net().reliable) {
             FailReceivers(target, schema);
         }
 
@@ -452,7 +459,7 @@ NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc, const NetRpc
 
 void NetRpcOutbox::FailCall(ObjectHandle object, uint32 rpc) noexcept {
     const Target target = FindTarget(object, rpc);
-    if (target.drop == NetRpcDrop::None && target.ready &&
+    if (target.drop == NetRpcDrop::None && target.captured &&
         target.type->Rpcs()[rpc].Net().reliable) {
         FailReceivers(target, target.type->Rpcs()[rpc]);
     }
@@ -549,7 +556,8 @@ NetRpcDrop NetRpcOutbox::AddReliable(Peer& peer, Stream& stream,
         return NetRpcDrop::Disconnected;
     }
 
-    const bool ready = !stream.waiting && !MustWait(peer.number, *call);
+    // 인자의 객체가 이 연결에 있을지는 이번 패스의 판정이 정한다. 그 뒤의 BeginPass가 본다.
+    const bool ready = !stream.waiting && call->targets.IsEmpty();
     if (!stream.reliable.TryPushBack(
             Entry{.call = call, .sequence = stream.next, .cleared = ready})) {
         return NetRpcDrop::NoMemory;
@@ -559,18 +567,6 @@ NetRpcDrop NetRpcOutbox::AddReliable(Peer& peer, Stream& stream,
     stream.bytes += small;
     peer.pendingBytes += bytes;
     stream.waiting = !ready;
-    if (stream.waiting &&
-        (stream.reliable.Size() >= MaxStreamCalls / 2 || stream.bytes >= MaxStreamBytes / 2 ||
-         peer.pendingBytes >= settings_.maxPendingBytes / 2)) {
-        Clear(peer, stream, true);
-        stream.warned = true; // 절반이 찬 것도 함께 알린다
-        Log::Warning(LogNetRepl,
-                     "Reliable RPCs of object {Object} waited for the objects in their arguments "
-                     "and fill half of the limit. Connection {Connection} may get null for them. "
-                     "The last one is {Rpc}",
-                     stream.index, replication_->LogNumberOf(peer.number), call->Name());
-    }
-
     WarnHalfFull(peer, stream, call->Name());
     return NetRpcDrop::None;
 }
@@ -585,26 +581,38 @@ bool NetRpcOutbox::MustWait(uint32 connection, const Call& call) const noexcept 
             continue;
         }
 
-        if (!IsJudged(target.object)) {
-            return true; // 연결마다의 기록은 첫 패스가 만든다
-        }
-
         const NetServerReplication::Record* record = NetServerReplication::FindRecord(known, index);
-        if (record == nullptr || record->paused || record->blocked) {
+        if (record != nullptr && (record->paused || record->blocked)) {
             continue;
         }
 
-        if (record->state == NetRecordState::Creating ||
-            (record->state == NetRecordState::Binding &&
-             record->end == NetServerReplication::NotEnded &&
-             replication_->Reaches(replication_->slots_[index], connection))) {
+        const NetRecordState state = record != nullptr ? record->state : NetRecordState::None;
+        switch (state) {
+        case NetRecordState::Creating:
             return true;
+        case NetRecordState::Binding:
+            if (record->end == NetServerReplication::NotEnded &&
+                replication_->Reaches(index, connection)) {
+                return true;
+            }
+
+            break;
+        case NetRecordState::None:
+        case NetRecordState::Destroying:
+            // 판정받지 못하는 것이 뒤의 RPC까지 영영 막지 않게 한다.
+            if (!IsJudged(target.object) && nowNs_ - call.calledNs < MaxArgumentWaitMs * NsPerMs) {
+                return true;
+            }
+
+            break;
+        default:
+            break;
         }
 
         // 실행 중에 더한 부분은 구성이 확정돼야 안다.
-        if (record->state == NetRecordState::Present && part->serial != 0) {
-            const NetStateRef state = replication_->StateOf(*part);
-            if (!state.IsValid() || replication_->store_.Creation(state) > record->acked) {
+        if (state == NetRecordState::Present && part->serial != 0) {
+            const NetStateRef added = replication_->StateOf(*part);
+            if (!added.IsValid() || replication_->store_.Creation(added) > record->acked) {
                 return true;
             }
         }
@@ -626,6 +634,73 @@ void NetRpcOutbox::Clear(const Peer& peer, Stream& stream, bool release) noexcep
         }
 
         entry.cleared = true;
+    }
+}
+
+void NetRpcOutbox::ReleaseHalfFull(const Peer& peer, Stream& stream) noexcept {
+    if (!stream.waiting ||
+        (stream.reliable.Size() < MaxStreamCalls / 2 && stream.bytes < MaxStreamBytes / 2 &&
+         peer.pendingBytes < settings_.maxPendingBytes / 2)) {
+        return;
+    }
+
+    Clear(peer, stream, true);
+    if (nowNs_ < nextReleaseWarningNs_) {
+        ++quietReleases_;
+        return;
+    }
+
+    StringView name;
+    for (const Entry& entry : stream.reliable) {
+        name = entry.IsLive() ? entry.call->Name() : name;
+    }
+
+    Log::Warning(LogNetRepl,
+                 "Reliable RPCs of object {Object} waited for the objects in their arguments and "
+                 "fill half of the limit. Connection {Connection} may get null for them. The last "
+                 "one is {Rpc}. {Quiet} others were released this way since the last warning",
+                 stream.index, replication_->LogNumberOf(peer.number), name, quietReleases_);
+    nextReleaseWarningNs_ = nowNs_ + CutWarningNs;
+    quietReleases_ = 0;
+}
+
+void NetRpcOutbox::WarnUnjudged(ObjectHandle root, usize count) noexcept {
+    if (count == 0) {
+        return;
+    }
+
+    if (nowNs_ < nextUnjudgedWarningNs_) {
+        quietUnjudged_ += count;
+        return;
+    }
+
+    Log::Warning(LogNetRepl,
+                 "{Count} reliable RPCs of object {Object} went only to the connections that "
+                 "already had it, because too many were called or too long passed before its "
+                 "distance was judged. {Quiet} others were sent this way since the last warning",
+                 count, replication_->Find(root).Index(), quietUnjudged_);
+    nextUnjudgedWarningNs_ = nowNs_ + CutWarningNs;
+    quietUnjudged_ = 0;
+}
+
+void NetRpcOutbox::WarnQuiet() noexcept {
+    // 뒤에 같은 일이 없으면 위의 경고들이 이 수를 말할 기회가 없다.
+    if (quietReleases_ != 0 && nowNs_ >= nextReleaseWarningNs_) {
+        Log::Warning(LogNetRepl,
+                     "The reliable RPCs of {Count} more objects waited for the objects in their "
+                     "arguments and filled half of the limit; they may have got null for them",
+                     quietReleases_);
+        nextReleaseWarningNs_ = nowNs_ + CutWarningNs;
+        quietReleases_ = 0;
+    }
+
+    if (quietUnjudged_ != 0 && nowNs_ >= nextUnjudgedWarningNs_) {
+        Log::Warning(LogNetRepl,
+                     "{Count} more reliable RPCs went only to the connections that already had "
+                     "their objects, because the distance was not judged",
+                     quietUnjudged_);
+        nextUnjudgedWarningNs_ = nowNs_ + CutWarningNs;
+        quietUnjudged_ = 0;
     }
 }
 
@@ -922,8 +997,10 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
         quietCuts_ = 0;
     }
 
+    WarnQuiet();
     for (usize line = 0; line < hold_->Lines(); ++line) {
-        DeliverHeld(hold_->At(line).root, nowNs, Release::None);
+        const ObjectHandle root = hold_->At(line).root;
+        WarnUnjudged(root, DeliverHeld(root, nowNs, Release::None));
     }
 
     hold_->Trim();
@@ -976,6 +1053,7 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
             const bool waited = stream.waiting;
             if (waited) {
                 Clear(peer, stream, false);
+                ReleaseHalfFull(peer, stream);
             }
 
             NoteStall(peer, stream);

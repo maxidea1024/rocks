@@ -234,12 +234,13 @@ void NetWorldReplication::Prepare() noexcept {
     owners_.Recheck();
 }
 
-void NetWorldReplication::Capture(uint32 serverTick) noexcept {
+void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass) noexcept {
     FollowAudiences();
     placements_.Update();
     componentStates_.Update();
     JudgePlaced();
     auto captured = replication_.BeginPass(serverTick, Context());
+    replication_.JudgePass(pass); // 담지 못한 것이 있어도 받을 연결은 정한다
     if (stats_ != nullptr) {
         stats_->Set(StatReplCompanions, static_cast<double>(placements_.CompanionCount()));
     }

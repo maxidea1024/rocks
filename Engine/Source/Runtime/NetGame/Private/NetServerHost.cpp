@@ -20,6 +20,7 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <NetBase/NetTime.h>
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
 #include <NetGame/NetPlayer.generated.h>
@@ -252,6 +253,7 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
                                                               : NetDefaultGamePort;
     desc.describeMismatch = ROCKS_BUILD_RELEASE == 0;
     desc.tickRate = tickRate.Value();
+    tickMs_ = 1'000.0 / tickRate.Value();
     const NetReplicationSettings settings = shared_.Replication();
     recordGuards_ = settings.recordGuards;
     checksumInterval_ = settings.checksumInterval;
@@ -590,7 +592,8 @@ void NetServerHost::Replicate() noexcept {
     rpcs_->SetSettings(settings.rpc);
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
     sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
-    replication_->Capture(tick_.ToWire());
+    replication_->Capture(tick_.ToWire(),
+                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_});
     for (const Entry& entry : players_) {
         if (entry.link != 0) {
             NetSessionPlayer* player =

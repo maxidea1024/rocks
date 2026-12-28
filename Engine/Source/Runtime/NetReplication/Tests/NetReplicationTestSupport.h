@@ -297,6 +297,8 @@ struct ServerSide {
 
     // mayFail이면 메모리가 없어 실패해도 된다. 다음 패스가 이어서 한다.
     void Pass(bool mayFail = false) noexcept;
+    // BeginPass를 스스로 부른 시험이 뒤에 부른다.
+    void Judge() noexcept;
     // setter가 없는 필드를 쓴 뒤에 부른다.
     void Mark(ObjectHandle object, StringView field) noexcept;
     Guid FieldId(ObjectHandle object, StringView field) noexcept;
@@ -308,6 +310,9 @@ struct ServerSide {
     ObjectAccessContext access;
     NetServerReplication replication;
     uint32 tick = 0;
+    // 패스 사이의 시간이다. 100이면 모든 패스가 전체 판정을 한다.
+    double tickMs = 100.0;
+    double nowMs = 0.0;
 };
 
 struct ClientSide {

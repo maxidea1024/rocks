@@ -113,6 +113,7 @@ private:
         }
 
         settled_[index] = false;
+        isRejudged_[index] = false;
         owner_[index] = 0;
         requires_[index] = random_.NextUInt32Below(4) == 0;
         rig_.interest.SetRequiresCell(index, requires_[index]);
@@ -280,6 +281,7 @@ private:
 
         rig_.SetSpatial(index, isSpatial);
         isFilterChanged_[index] = true;
+        isRejudged_[index] = isSpatial && settled_[index];
         isMust_[index] = true;
     }
 
@@ -587,6 +589,9 @@ private:
             settled_[index] = rig_.isLive[index] &&
                               (settled_[index] || !rig_.isSpatial[index] || group_[index] != 0);
             CHECK((!rig_.isLive[index] || rig_.interest.IsSettled(index) == settled_[index]));
+            isRejudged_[index] = isRejudged_[index] && group_[index] == 0;
+            CHECK((!rig_.isLive[index] ||
+                   rig_.interest.IsJudged(index) == (settled_[index] && !isRejudged_[index])));
             isFilterChanged_[index] = false;
             isInherited_[index] = false;
             isMust_[index] = false;
@@ -611,6 +616,7 @@ private:
     bool requires_[MaxCount] = {};
     bool settled_[MaxCount] = {};
     bool isFilterChanged_[MaxCount] = {};
+    bool isRejudged_[MaxCount] = {}; // 자리 잡은 뒤 Spatial로 바뀌어 판정을 기다린다
     bool isInherited_[MaxCount] = {};
     bool isGroupChanged_[MaxCount] = {};
     bool isMust_[MaxCount] = {};

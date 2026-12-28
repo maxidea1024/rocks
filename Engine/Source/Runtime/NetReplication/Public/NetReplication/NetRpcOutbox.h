@@ -85,7 +85,7 @@ struct NetRpcMessagesSent {
 //   const NetRpcSubmit sent = rpcs.Submit(door, rpc, arguments, nowNs);
 //   if (sent.drop != NetRpcDrop::None) { ... }
 //   ...
-//   // 송신 때마다, 복제의 BeginPass 뒤와 WriteState 앞
+//   // 송신 때마다, 복제의 BeginPass와 JudgePass 뒤와 WriteState 앞
 //   rpcs.BeginPass(nowNs);
 //   if (rpcs.FailureOf(connection) != NetRpcOutboxFailure::None) { /* 연결을 닫는다 */ }
 class NetRpcOutbox {
@@ -105,7 +105,8 @@ public:
     static constexpr usize MaxHeldLargeBytes = 64 * 1024;
     // 인자나, 등록된 객체에 더하는 부분이 등록되기를 이보다 오래 기다리지 않는다. 부분의 것은
     // 버린다(too_early). 그 뒤에 선 같은 객체의 것이 영영 막히지 않게 한다. 뒤에 선 것이 흐름의
-    // 상한의 절반이 되어도 그렇다.
+    // 상한의 절반이 되어도 그렇다. 거리를 판정받지 못하는 객체도 이만큼만 기다린다. 그런 객체의
+    // 것은 이미 받는 연결에만 보내고, 그런 인자는 null일 수 있다.
     static constexpr uint32 MaxArgumentWaitMs = 5'000;
 
     // NetServerReplication이 만든다. replication·registry·placed는 이것보다 오래 살아야 한다.
@@ -140,7 +141,7 @@ public:
     ROCKS_NETREPLICATION_API void FailCall(ObjectHandle object, uint32 rpc) noexcept;
 
     // 쥔 호출 가운데 이제 갈 수 있는 것을 보내고, 낡은 비신뢰 RPC와 없어진 부분에서 부른 것을
-    // 버린다. 복제의 BeginPass 바로 뒤에 부른다. nowNs는 줄지 않는다.
+    // 버린다. 복제의 JudgePass 바로 뒤에 부른다. nowNs는 줄지 않는다.
     ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs) noexcept;
 
     // 패킷에 들어가지 않는 신뢰 RPC를 차례가 되었으면 메시지로 보낸다(8.17절). BeginPass 뒤, 송신
@@ -271,7 +272,9 @@ private:
     Target FindTarget(ObjectHandle object, uint32 rpc) const noexcept;
     // 받을 연결이 하나도 없는 까닭이다. 있으면 None이다. target은 등록한 것이다.
     NetRpcDrop MissingAudience(const Target& target, uint32 rpc) const noexcept;
-    // 처음 상태를 담는 패스를 지나 받을 연결이 정해졌는지다.
+    // 처음 상태를 담았는지다.
+    bool IsCaptured(NetObjectId object) const noexcept;
+    // 처음 상태를 담았고 받을 연결이 정해졌는지다.
     bool IsJudged(NetObjectId object) const noexcept;
     Receiver ReceiverOf(uint32 connection, uint32 index, const FunctionNetMeta& net) const noexcept;
     // values를 받을 연결 모두의 흐름에 넣는다. target은 준비된 것이다.
@@ -285,8 +288,9 @@ private:
 
     NetRpcSubmit Hold(const Target& target, ObjectHandle object, uint32 rpc,
                       NetRpcArguments&& values, NetRpcLiterals&& literals, uint64 nowNs) noexcept;
-    // 갈 수 있는 것을 보내고 갈 수 없게 된 것을 버린다.
-    void DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept;
+    // 갈 수 있는 것을 보내고 갈 수 없게 된 것을 버린다. 판정을 더 기다리지 않고 보낸 신뢰 RPC의
+    // 수를 돌려준다.
+    usize DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept;
     Verdict Judge(const NetHeldRpc& call, const Target& target, uint64 nowNs,
                   Release release) const noexcept;
     void EndHeld(NetRpcDrop why) noexcept;
@@ -298,10 +302,17 @@ private:
     void Add(Peer& peer, uint32 index, const SharedPtr<const Call>& call) noexcept;
     Stream* OpenStream(Peer& peer, uint32 index) noexcept;
     NetRpcDrop AddReliable(Peer& peer, Stream& stream, const SharedPtr<const Call>& call) noexcept;
-    // call의 인자가 가리키는 객체가 이 연결에 곧 생긴다.
+    // call의 인자가 가리키는 객체가 이 연결에 곧 생기거나 생길지 모른다. 이번 패스의 판정 뒤에
+    // 묻는다.
     bool MustWait(uint32 connection, const Call& call) const noexcept;
     // 더 기다리지 않는 것을 앞에서부터 푼다. release면 모두 푼다.
     void Clear(const Peer& peer, Stream& stream, bool release) noexcept;
+    // 인자를 기다리는 것이 상한의 절반을 채웠으면 모두 풀고 알린다.
+    void ReleaseHalfFull(const Peer& peer, Stream& stream) noexcept;
+    // root가 판정받지 못한 채 신뢰 RPC count개를 이미 받는 연결에만 보냈다.
+    void WarnUnjudged(ObjectHandle root, usize count) noexcept;
+    // 위의 둘이 알리지 않고 센 것을 알린다.
+    void WarnQuiet() noexcept;
     void WarnHalfFull(Peer& peer, Stream& stream, StringView name) noexcept;
     // 기다리는 것 가운데 why가 까닭을 내는 것을 버린다. 바뀐 것이 있으면 참이다.
     template <class Why>
@@ -358,6 +369,12 @@ private:
     // 부분이 먼저 없어져 잃은 신뢰 RPC의 같은 것이다.
     uint64 nextPartWarningNs_ = 0;
     uint64 quietPartCalls_ = 0;
+    // 인자를 더 기다리지 않은 흐름의 같은 것이다.
+    uint64 nextReleaseWarningNs_ = 0;
+    uint64 quietReleases_ = 0;
+    // 판정을 더 기다리지 않은 신뢰 RPC의 같은 것이다.
+    uint64 nextUnjudgedWarningNs_ = 0;
+    uint64 quietUnjudged_ = 0;
 };
 
 } // namespace rocks::net

@@ -187,7 +187,7 @@ void NetInterest::Fill(uint32 index, bool isSpatial) noexcept {
     object.next = index;
     object.flags =
         static_cast<uint16>(listed | Live | CountsRange | (isSpatial ? Spatial : uint16{0}));
-    ++unsettled_;
+    ++unjudged_;
 
     for (UniquePtr<Connection>& connection : connections_) {
         if (connection == nullptr) {
@@ -226,8 +226,8 @@ void NetInterest::Drop(uint32 index) noexcept {
         RemoveDependencyAt(object.firstIn);
     }
 
-    if ((object.flags & Settled) == 0) {
-        --unsettled_;
+    if (!IsJudged(index)) {
+        --unjudged_;
     }
 
     object.flags = static_cast<uint16>(object.flags & ~Live);
@@ -242,6 +242,14 @@ void NetInterest::SetSpatial(uint32 index, bool isSpatial) noexcept {
 
     LeaveGroup(index);
     object.flags = static_cast<uint16>(object.flags ^ Spatial);
+    if (isSpatial && IsSettled(index)) {
+        object.flags = static_cast<uint16>(object.flags | Rejudged);
+        ++unjudged_;
+    } else if ((object.flags & Rejudged) != 0) {
+        object.flags = static_cast<uint16>(object.flags & ~uint32{Rejudged});
+        --unjudged_;
+    }
+
     AddTo(must_, InMust, index);
     if (!isSpatial) {
         for (UniquePtr<Connection>& connection : connections_) {
@@ -591,13 +599,14 @@ void NetInterest::ForceFull(uint32 connection) noexcept {
 }
 
 void NetInterest::EndPass() noexcept {
-    if (unsettled_ == 0) {
+    if (unjudged_ == 0) {
         return;
     }
 
+    uint32 left = 0;
     for (uint32 index = 1; index < count_; ++index) {
         Object& object = objects_[index];
-        if ((object.flags & (Live | Settled)) != Live) {
+        if ((object.flags & Live) == 0 || IsJudged(index)) {
             continue;
         }
 
@@ -605,10 +614,14 @@ void NetInterest::EndPass() noexcept {
         const uint32 root = object.root;
         if ((object.flags & Spatial) == 0 ||
             (root != 0 && ((object.flags | objects_[root].flags) & InMust) == 0)) {
-            object.flags = static_cast<uint16>(object.flags | Settled);
-            --unsettled_;
+            object.flags = static_cast<uint16>((object.flags | Settled) & ~uint32{Rejudged});
+            --unjudged_;
+        } else {
+            ++left;
         }
     }
+
+    ROCKS_ASSERT(left == unjudged_);
 }
 
 double NetInterest::ReachOf(uint32 root) const noexcept {

@@ -557,6 +557,12 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
 void ServerSide::Pass(bool mayFail) noexcept {
     const auto passed = replication.BeginPass(++tick, context);
     CHECK((passed || (mayFail && passed.Error() == ErrorCode::OutOfMemory)));
+    Judge();
+}
+
+void ServerSide::Judge() noexcept {
+    nowMs += tickMs;
+    replication.JudgePass({.nowMs = static_cast<uint64>(nowMs), .tickMs = tickMs});
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {

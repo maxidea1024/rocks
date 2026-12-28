@@ -36,7 +36,7 @@ namespace rocks::net {
 //   // 송신 때마다
 //   replication.Prepare();
 //   replication.SyncPlayer(connection.Value(), controller, pawn);
-//   replication.Capture(tick);
+//   replication.Capture(tick, {.nowMs = now, .tickMs = 16.7});
 //   replication.SendMessages(connection.Value(), sender);
 //   // 그다음 세션의 송신이 WriteState를 부른다
 class ROCKS_NETGAME_API NetWorldReplication {
@@ -73,9 +73,9 @@ public:
 
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
-    // 움직인 Actor의 배치를 쓰고 바뀐 상태를 읽는다. 소유와 조종을 적은 뒤에 부른다. 실패해도 담긴
-    // 것은 보낼 수 있다.
-    void Capture(uint32 serverTick) noexcept;
+    // 움직인 Actor의 배치를 쓰고, 바뀐 상태를 읽고, 거리로 받을 연결을 정한다. 소유와 조종을 적은
+    // 뒤에 부른다. 실패해도 담긴 것은 보낼 수 있다.
+    void Capture(uint32 serverTick, const NetInterestPass& pass) noexcept;
     // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
     // 하지 않는다. Capture 뒤에 부른다.
     void VerifyDirty(uint32 portion) noexcept;

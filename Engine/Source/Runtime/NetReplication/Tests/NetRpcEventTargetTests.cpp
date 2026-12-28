@@ -273,9 +273,12 @@ TEST(NetRpcTarget_HalfTheLimitEndsTheWait) {
         bed.Write(none, 0, FullPacket);
         CHECK((none.bytes == 0 && logs.warnings == 0));
         call();
-        CHECK(logs.warnings == 1);
-        // 생성의 결말을 모르는데도 나간다.
+        // 부른 때가 아니라 판정 뒤에 푼다. 생성의 결말을 모르는데도 나간다. 크기는 절반을
+        // 넘었으므로 그것도 알린다.
+        const uint32 told = bytes ? 1 : 0;
+        CHECK(logs.warnings == told);
         bed.Pass();
+        CHECK(logs.warnings == told + 1);
         TestPacket calls;
         bed.Write(calls, 0, FullPacket);
         CHECK(calls.bytes != 0);
@@ -287,6 +290,45 @@ TEST(NetRpcTarget_HalfTheLimitEndsTheWait) {
         CHECK(bed.HeardCount(object) == half + 2);
         CHECK(bed.Rpcs().FailureOf(bed.Connection()) == NetRpcOutboxFailure::None);
     }
+}
+
+// 막힌 연결에서 인자를 기다릴 때마다 경고하지 않는다. 알리지 않은 것은 1초 뒤에 센 수로 알린다.
+TEST(NetRpcTarget_EndedWaitsAreToldOnceASecond) {
+    ReplicationTypes types;
+    LogCounter logs(types.allocator);
+    RpcEventBed bed(types);
+    const auto object = bed.Add();
+    const auto fresh = bed.Add({.sync = false});
+    bed.Pass();
+    TestPacket creation;
+    bed.Write(creation);
+    for (usize at = 0; at < NetRpcOutbox::MaxStreamCalls / 2; ++at) {
+        Show(bed, bed.Server(object), fresh.root.Handle());
+    }
+
+    CHECK(logs.warnings == 0);
+    bed.Pass();
+    CHECK(logs.warnings == 1);
+    Show(bed, bed.Server(object), fresh.root.Handle());
+    CHECK(logs.warnings == 2); // 절반을 넘었다는 다른 경고다
+    for (uint32 pass = 0; pass < 5; ++pass) {
+        Show(bed, bed.Server(object), fresh.root.Handle());
+        bed.Pass();
+    }
+
+    CHECK(logs.warnings == 2);
+    bed.now += 1'000 * RpcEventBed::MsNs - 1;
+    bed.Pass();
+    CHECK(logs.warnings == 2);
+    ++bed.now;
+    bed.Pass();
+    CHECK(logs.warnings == 3);
+    bed.now += 1'500 * RpcEventBed::MsNs;
+    bed.Pass();
+    CHECK((logs.warnings == 3 && logs.errors == 0));
+    bed.Resolve(creation, false);
+    bed.Drain();
+    CHECK(bed.HeardCount(object) == NetRpcOutbox::MaxStreamCalls / 2 + 6);
 }
 
 // 기다리는 동안 부른 객체가 범위를 나가거나 멈추거나 끝난다. 기다림이 남지 않는다.

@@ -185,6 +185,7 @@ private:
     // 통계에 이미 더한 값이다.
     NetTickStats recordedTicks_;
     // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.
+    double tickMs_ = 0.0;
     uint32 checksumInterval_ = 0;
     bool recordGuards_ = false;
     bool listening_ = false;

@@ -281,6 +281,26 @@ TEST(NetInterest_FilterCanGoRoundInOneFrame) {
     CHECK((!rig.interest.IsLeaving(1, 2) && rig.interest.RootOf(2) == 0));
 }
 
+TEST(NetInterest_RejudgingEndsWithTheFilter) {
+    InterestRig rig(8);
+    rig.View(1, 0.0);
+    rig.SpawnAlways(1);
+    rig.SpawnAlways(2);
+    CHECK(!rig.interest.IsJudged(1));
+    rig.Pass();
+    CHECK((rig.interest.IsJudged(1) && rig.interest.IsJudged(2)));
+    rig.SetSpatial(1, true);
+    CHECK(!rig.interest.IsJudged(1));
+    rig.SetSpatial(1, false);
+    CHECK(rig.interest.IsJudged(1));
+    // 판정을 기다리다 없어진 것을 계속 세지 않는다. 판정의 끝이 수를 확인한다.
+    rig.SetSpatial(2, true);
+    rig.Kill(2);
+    rig.SpawnAlways(3);
+    rig.Pass();
+    CHECK(rig.interest.IsJudged(3));
+}
+
 TEST(NetInterest_InheritNeedsASettledObjectAndAJudgedConnection) {
     InterestRig rig(8);
     rig.View(1, 0.0);

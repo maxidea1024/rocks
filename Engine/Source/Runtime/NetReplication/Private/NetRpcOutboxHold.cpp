@@ -30,7 +30,7 @@ enum class NetRpcOutbox::Verdict : uint8 {
     Wait,
     Send,
     Unregistered, // 대상이 이제 등록될 수 없다
-    Unfinished,   // 등록된 객체에 더하는 부분이 너무 오래 끝나지 않는다
+    Unfinished,   // 등록된 객체에 더하는 부분을 더 기다리지 않는다
     Expired,      // 대상을 기다리는 동안 낡았다
 };
 
@@ -51,7 +51,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     // 보낼 수 없는 크기는 부른 자리에서 가린다. 기다리는 객체는 가장 긴 번호로 잰다.
     const auto buffer = TryTakeRpcBuffer(scratch_, settings_, reliable);
     if (!buffer) {
-        if (target.ready && reliable) {
+        if (target.captured && reliable) {
             FailReceivers(target, schema);
         }
 
@@ -80,8 +80,8 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
         return {.drop = NetRpcDrop::TooEarly};
     }
 
-    if (!target.rooted && !reliable) {
-        // 신뢰 RPC의 자리를 차지하지 않는다.
+    if (!target.ready && !reliable) {
+        // 신뢰 RPC의 자리를 차지하지 않는다. 줄을 일찍 풀게 하지도 않는다.
         usize unreliable = 0;
         for (usize at = 0; at < calls; ++at) {
             unreliable += line->calls[at]->Schema().Net().reliable ? 0 : 1;
@@ -114,7 +114,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     }
 
     if (!made || !hold_->TryAdd(target.root, Move(made.Value()))) {
-        if (target.ready && reliable) {
+        if (target.captured && reliable) {
             FailReceivers(target, schema);
         }
 
@@ -129,7 +129,8 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     // 큰 것 하나만으로는 풀지 않는다.
     const bool halfBytes = held + bytes >= most / 2 && (!large || held != 0);
     if (target.rooted && (halfStream || calls + 1 >= MaxHeldCalls / 2 || halfBytes)) {
-        DeliverHeld(target.root, nowNs, halfStream ? Release::All : Release::Arguments);
+        WarnUnjudged(target.root, DeliverHeld(target.root, nowNs,
+                                              halfStream ? Release::All : Release::Arguments));
         hold_->Trim();
     }
 
@@ -146,9 +147,10 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
     const bool reliable = call.Schema().Net().reliable;
     const uint64 lifeNs = settings_.unreliableLifeMs * NsPerMs;
     const uint64 ageNs = nowNs - call.calledNs;
-    if (!target.ready) {
-        if (reliable && target.rooted &&
-            (release == Release::All || ageNs >= MaxArgumentWaitMs * NsPerMs)) {
+    const bool isLast = release == Release::All || ageNs >= MaxArgumentWaitMs * NsPerMs;
+    // 판정을 더 기다리지 않으면 지금 받는 연결에 보낸다.
+    if (!target.ready && !(target.captured && isLast)) {
+        if (reliable && target.rooted && isLast) {
             return Verdict::Unfinished;
         }
 
@@ -163,14 +165,16 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
 
 void NetRpcOutbox::ReleaseHeld(ObjectHandle object) noexcept {
     if (hold_->Find(object) != nullptr) {
-        DeliverHeld(object, nowNs_, Release::All);
+        // 끝나는 객체는 판정받지 않는다. 받던 연결에 보내는 것이 맞다.
+        (void)DeliverHeld(object, nowNs_, Release::All);
         hold_->Trim();
         ReportHeld();
     }
 }
 
-void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept {
+usize NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept {
     bool blocked = false;
+    usize unjudged = 0;
     hold_->Sift(*hold_->Find(root), [&](NetHeldRpc& call) noexcept {
         const bool reliable = call.Schema().Net().reliable;
         const Target target = FindTarget(call.object, call.number);
@@ -186,6 +190,11 @@ void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release)
             call.waited = call.waited || release == Release::None;
             return false;
         case Verdict::Send:
+            // 소유자에게만 가는 것은 판정이 받을 연결을 바꾸지 않는다.
+            unjudged +=
+                reliable && !target.ready && call.Schema().Net().target != RpcTarget::OwnerClient
+                    ? 1
+                    : 0;
             result.drop = MissingAudience(target, call.number);
             if (result.drop == NetRpcDrop::None) {
                 result = Deliver(target, call.number, call.values, call.literals, call.calledNs);
@@ -206,6 +215,7 @@ void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release)
         host_->OnHeldCall(call.object, call.Schema(), result);
         return true;
     });
+    return unjudged;
 }
 
 void NetRpcOutbox::EndHeld(NetRpcDrop why) noexcept {

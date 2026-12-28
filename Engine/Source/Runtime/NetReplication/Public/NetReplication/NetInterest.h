@@ -247,6 +247,11 @@ public:
         return (objects_[index].flags & Settled) != 0;
     }
 
+    // 지금의 필터로 받을 연결이 정해졌는가. 자리 잡은 것도 Spatial로 바꾸면 다음 판정까지 아니다.
+    bool IsJudged(uint32 index) const noexcept {
+        return (objects_[index].flags & (Settled | Rejudged)) == Settled;
+    }
+
     // 전체 판정을 한 번이라도 했는가.
     bool HasJudged(uint32 connection) const noexcept {
         return connections_[connection - 1]->isJudged;
@@ -300,6 +305,8 @@ private:
         InUngrouped = 1 << 10,
         InInherited = 1 << 11,
         InNewRoots = 1 << 12,
+        // 자리 잡은 뒤 Spatial로 바뀌어 다시 판정받아야 한다.
+        Rejudged = 1 << 13,
         ListFlags = InStale | InChanged | InMust | InHurry | InUngrouped | InInherited | InNewRoots,
     };
 
@@ -442,7 +449,7 @@ private:
 
     uint64 pass_ = 0;
     uint64 nowMs_ = 0;
-    uint32 unsettled_ = 0;
+    uint32 unjudged_ = 0;  // 살아 있고 IsJudged가 아닌 것
     uint32 cellMoves_ = 0; // 마지막 Judge 뒤의 것
     NetInterestCounts counts_;
 };

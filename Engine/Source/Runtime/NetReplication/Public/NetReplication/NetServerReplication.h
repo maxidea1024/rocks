@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetGroupSet.h>
+#include <NetReplication/NetInterest.h>
 #include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetObjectReference.h>
@@ -27,10 +28,13 @@ class NetSumReferences;
 class NetTextNotes;
 class NetTrafficMeter;
 
-// 객체를 어느 연결에 보내는지다. 거리로 고르는 것은 NW8에서 더한다.
+// 객체를 어느 연결에 보내는지다. 그룹(NetObjectDesc::group)은 어느 것이든 따로 본다.
 enum class NetObjectFilter : uint8 {
     Always,
     OwnerOnly,
+    // 소유 연결과 가까운 연결이다. 등록하거나 이것으로 바꾼 뒤 NetServerReplication::Interest()에
+    // 묶음과 자리를 준다. 묶음을 주기 전에는 판정하지 않는다.
+    Spatial,
 };
 
 // 받는 쪽이 루트를 만들 때 함께 생기는 subobject 하나다.
@@ -171,6 +175,8 @@ struct NetInitialSync {
 //   ...
 //   // 송신 때마다
 //   replication.BeginPass(tick, context);
+//   replication.JudgePass({.nowMs = now, .tickMs = 16.7});
+//   replication.Rpcs().BeginPass(nowNs);
 //   replication.SendLarge(connection.Value(), sender, context);
 //   // NetConnectionClient::WriteFrames
 //   return replication.WriteState(connection.Value(), packet, context);
@@ -417,6 +423,10 @@ public:
     ROCKS_NETREPLICATION_API Result<void> BeginPass(uint32 serverTick,
                                                     const NetValueContext& context) noexcept;
 
+    // Spatial 객체를 받을 연결을 거리로 다시 정한다. BeginPass 뒤, Rpcs().BeginPass 앞에 송신
+    // 단계마다 부른다. Spatial 객체가 없어도 부른다. 새 객체에 부른 RPC가 이것을 기다린다.
+    ROCKS_NETREPLICATION_API void JudgePass(const NetInterestPass& pass) noexcept;
+
     // 표시 없이 바뀐 필드를 찾는다(net.debug.verify_dirty). NetStateCapture::VerifyDirty와 같고 이
     // 복제의 참조 변환을 쓴다. BeginPass가 성공한 뒤에 부른다. 아무것도 바꾸지 않는다.
     ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
@@ -455,6 +465,24 @@ public:
 
     const NetServerLevels& Levels() const noexcept {
         return *levels_;
+    }
+
+    // 거리로 거르는 일의 설정이다. 번호는 NetObjectId::Index()와 AddConnection이 준 것이다. 묶음,
+    // 자리, 반경, 의존, 시점, 고정만 바꾼다. 객체와 연결을 더하고 빼는 함수, SetSpatial, Inherit,
+    // SetOwner, NoteOpened, Judge, VisitMarked, EndPass는 이 복제가 부른다.
+    //
+    // 사용 예:
+    //   replication.SetFilter(car, NetObjectFilter::Spatial, false);
+    //   replication.Interest().SetRange(car.Index(), 15'000.0, true);
+    //   replication.Interest().SetRoot(car.Index(), car.Index());
+    //   replication.Interest().SetPlace(car.Index(), position, false);
+    //   replication.Interest().SetViews(connection, views);
+    NetInterest& Interest() noexcept {
+        return interest_;
+    }
+
+    const NetInterest& Interest() const noexcept {
+        return interest_;
     }
 
     // 클라이언트로 보내는 RPC다. TryInitialize가 성공한 뒤에 부른다.
@@ -934,9 +962,20 @@ private:
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;
     bool HasFieldGroup(const Slot& slot, NetGroupId group) const noexcept;
-    // 설정이 이 연결에 보내라고 하는지다.
-    bool Reaches(const Slot& slot, uint32 connection) const noexcept;
-    bool InScope(const Slot& slot, uint32 connection) const noexcept;
+
+    // 범위를 정하는 일이다(NetServerReplicationInterest.cpp).
+
+    class Gates;
+    static NetObjectAudience AudienceOf(const Slot& slot) noexcept;
+    // 그룹과 소유가 이 연결을 막지 않는지다. 무엇도 이것을 이기지 못한다.
+    bool LetsThrough(const NetObjectAudience& audience, uint32 connection) const noexcept;
+    // 설정과 거리가 이 연결에 보내라고 하는지다. 객체가 살아 있는지와 레벨의 번호는 보지 않는다.
+    bool Reaches(uint32 index, uint32 connection) const noexcept;
+    bool InScope(uint32 index, uint32 connection) const noexcept;
+    // 필터가 before의 것에서 바뀌었다. Spatial이 되었으면 받던 연결이 이어 받게 한다. 범위를 다시
+    // 정하기 앞에 부른다.
+    void FollowFilter(uint32 index, const NetObjectAudience& before) noexcept;
+
     // 범위나 보이는 필드가 바뀌었을 수 있다. revealed면 보이는 필드나 역할이 바뀌었다.
     void Rescope(uint32 connection, uint32 index, bool revealed) noexcept;
     void Enter(uint32 connection, uint32 index) noexcept;
@@ -1005,7 +1044,7 @@ private:
     void DescribeConnection(uint32 number, uint32 index, const NetObjectTextOptions& options,
                             StringBuilderBase& out) const noexcept;
     // 연결이 이 객체를 모르는 까닭이다.
-    void NoteWhyUnknown(const Slot& slot, uint32 connection, NetTextNotes& notes) const noexcept;
+    void NoteWhyUnknown(uint32 index, uint32 connection, NetTextNotes& notes) const noexcept;
     // 연결이 지금 상태를 모두 확인했는지다.
     bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
     // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
@@ -1020,6 +1059,7 @@ private:
     NetStateStore store_;
     NetStateCapture capture_;
     NetGroupSet groups_;
+    NetInterest interest_;
     // TryInitialize가 만든다.
     UniquePtr<NetServerReferences> references_;
     UniquePtr<NetSumReferences> sumReferences_;

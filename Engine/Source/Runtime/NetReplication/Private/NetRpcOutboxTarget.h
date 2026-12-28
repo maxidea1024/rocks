@@ -14,7 +14,10 @@ struct NetRpcOutbox::Target {
     ObjectHandle root;
     // 받을 연결이 정해졌다. 아니면 쥔다.
     bool ready = false;
-    // root의 받을 연결은 정해졌다. ready가 거짓이면 이 부분만 아직 등록되지 않았다.
+    // 등록했고 처음 상태를 담았다. ready가 아니면 판정을 기다리지만, 이미 받는 연결이 있을 수
+    // 있다.
+    bool captured = false;
+    // root가 captured다. captured가 거짓이면 이 부분만 아직 등록되지 않았다.
     bool rooted = false;
 };
 

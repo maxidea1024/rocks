@@ -171,7 +171,8 @@ void ServerWorld::Frame() noexcept {
 
 void ServerWorld::Send() noexcept {
     replication->Prepare();
-    replication->Capture(++tick);
+    ++tick;
+    replication->Capture(tick, {.nowMs = uint64{tick} * 100, .tickMs = 100.0});
 }
 
 void ServerWorld::Deliver(uint32 connection) noexcept {

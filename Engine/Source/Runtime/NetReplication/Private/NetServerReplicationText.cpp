@@ -46,6 +46,19 @@ const char* EndName(uint8 end) noexcept {
     return "destroyed";
 }
 
+const char* FilterName(NetObjectFilter filter) noexcept {
+    switch (filter) {
+    case NetObjectFilter::Always:
+        return "Always";
+    case NetObjectFilter::OwnerOnly:
+        return "OwnerOnly";
+    case NetObjectFilter::Spatial:
+        return "Spatial";
+    }
+
+    return "Always";
+}
+
 } // namespace
 
 NetObjectId NetServerReplication::IdAt(uint32 index) const noexcept {
@@ -78,8 +91,9 @@ bool NetServerReplication::HasConfirmed(const Connection& connection, uint32 ind
            (slot.untouched || (record->acked >= slot.revision && record->acked >= slot.structure));
 }
 
-void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
+void NetServerReplication::NoteWhyUnknown(uint32 index, uint32 connection,
                                           NetTextNotes& notes) const noexcept {
+    const Slot& slot = slots_[index];
     notes.AddIf(slot.state != SlotState::Live, "the object has ended");
     if (slot.level != 0 && slot.state == SlotState::Live) {
         if (levels_->IsOpen(connection, slot.level)) {
@@ -93,6 +107,13 @@ void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
 
     notes.AddIf(slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection,
                 "owner only");
+    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live) {
+        const bool isJudged = interest_.IsJudged(index);
+        notes.AddIf(!isJudged, "its distance has not been judged yet");
+        notes.AddIf(isJudged && slot.owner != connection && !interest_.IsNear(connection, index),
+                    "too far away");
+    }
+
     if (!slot.group.IsNull() && !groups_.IsMember(slot.group, connection)) {
         AppendQuoted(notes.Next().Append("not in group "), groups_.Name(slot.group));
     }
@@ -101,14 +122,13 @@ void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
 void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
                                               const NetObjectTextOptions& options,
                                               StringBuilderBase& out) const noexcept {
-    const Slot& slot = slots_[index];
     const Record* record = FindRecord(*ConnectionOf(number), index);
     out.AppendFormat("  conn {}: ", ShownConnection(options, number));
     if (record == nullptr || record->state == NetRecordState::None) {
         out.Append("None");
         {
             NetTextNotes notes(out);
-            NoteWhyUnknown(slot, number, notes);
+            NoteWhyUnknown(index, number, notes);
         }
 
         out.Append("\n");
@@ -269,9 +289,8 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
     } else {
         out.AppendFormat("  filter {}, keep out of scope {}, required {}, owner {}, controller {}, "
                          "group ",
-                         slot.filter == NetObjectFilter::OwnerOnly ? "OwnerOnly" : "Always",
-                         YesNo(slot.keepWhenOutOfScope), YesNo(slot.required),
-                         ShownConnection(options, slot.owner),
+                         FilterName(slot.filter), YesNo(slot.keepWhenOutOfScope),
+                         YesNo(slot.required), ShownConnection(options, slot.owner),
                          ShownConnection(options, slot.controller));
         if (slot.group.IsNull()) {
             out.Append("-\n");
