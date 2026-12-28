@@ -180,6 +180,7 @@ TEST(Physics_SceneRejectsInvalidSettingsAndSteps) {
     badGravity.defaultGravityZ = NAN;
     CHECK(PhysicsSettings::Validate(badGravity).Error() == ErrorCode::InvalidArgument);
     CHECK(PhysicsSettings::Validate(PhysicsSettings{}));
+    CHECK(!PhysicsSettings{}.supportUvFromHitResults);
     // 최대 물리 delta: 기본 1/30, [0.0013, 1] 끝은 받고 밖·비유한은 거절한다.
     PhysicsSettings delta = TestSettings();
     CHECK(delta.maxPhysicsDeltaTime == 1.0f / 30.0f);

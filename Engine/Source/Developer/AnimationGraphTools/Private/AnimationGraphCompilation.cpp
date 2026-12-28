@@ -72,13 +72,14 @@ AnimationGraphCompilation::AnimationGraphCompilation(
     : input_(input), allocator_(allocator), diagnostics_(diagnostics),
       names_(input.registry.Names()), scopes_(allocator), flats_(allocator), owners_(allocator),
       nodes_(allocator), byId_(allocator), incoming_(allocator), pins_(allocator),
-      inputs_(allocator), rerouteEnds_(allocator), values_(allocator), parameters_(allocator),
-      savedPoses_(allocator), inputPoses_(allocator), calls_(allocator), slots_(allocator),
-      syncGroups_(allocator), references_(allocator), assetChecks_(allocator), machines_(allocator),
-      machineStates_(allocator), machineTransitions_(allocator), machineAliases_(allocator),
-      aliasStates_(allocator), machineOutgoing_(allocator), machineNames_(allocator),
-      stateNames_(allocator), links_(allocator), reached_(allocator), poseOrder_(allocator),
-      stack_(allocator), tables_(allocator), nodeTypes_(allocator), constants_(allocator) {
+      pinTexts_(allocator), inputs_(allocator), rerouteEnds_(allocator), values_(allocator),
+      parameters_(allocator), savedPoses_(allocator), inputPoses_(allocator), calls_(allocator),
+      slots_(allocator), syncGroups_(allocator), references_(allocator), assetChecks_(allocator),
+      machines_(allocator), machineStates_(allocator), machineTransitions_(allocator),
+      machineAliases_(allocator), aliasStates_(allocator), machineOutgoing_(allocator),
+      machineNames_(allocator), stateNames_(allocator), links_(allocator), reached_(allocator),
+      poseOrder_(allocator), stack_(allocator), tables_(allocator), nodeTypes_(allocator),
+      constants_(allocator) {
 }
 
 Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {

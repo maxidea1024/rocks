@@ -77,7 +77,8 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings",
                    DisplayName = "Auto Compute LOD Distances")
     bool autoComputeLodScreenSize = true;
-    // 메시 LOD 그룹 이름이다(None = 그룹 없음, 표는 TargetProfile 메시 LOD 그룹 — 보존).
+    // 메시 LOD 그룹 이름이다(None = 그룹 없음). 표는 TargetProfile::meshLodGroups이고,
+    // 고를 때 기본값을 메시에 복사하는 것은 MeshTools SetStaticMeshLodGroup이다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Group")
     Name lodGroup;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).
@@ -128,6 +129,13 @@ public:
     int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, SliderMin = 0, SliderMax = 3)
     int32 lightMapCoordinateIndex = 0;
+    // 복잡 충돌의 삼각형마다 UV를 둔다(UE bSupportPhysicalMaterialMasks — PhysicsModule 14.6절).
+    // 켜야 이 메시에서 머티리얼의 물리 재질 마스크를 쓴다. 충돌 데이터가 커진다.
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced,
+                   DisplayName = "Support Physical Material Masks",
+                   Help = "Stores UVs with the complex collision so that physical material masks "
+                          "work on this mesh. Increases collision memory.")
+    bool supportPhysicalMaterialMasks = false;
     // bounds 확장이다(cm — 확장 bounds는 StaticMeshExtendedBounds가 계산한다).
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d positiveBoundsExtension {};
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d negativeBoundsExtension {};

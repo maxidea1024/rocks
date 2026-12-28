@@ -86,7 +86,6 @@ private:
     const uint8* data_;
     uint32 texCoordChannels_ = 0;
     bool wideTangents_ = false;
-    bool halfTexCoords_ = false;
     bool blueFirst_ = false;
 };
 

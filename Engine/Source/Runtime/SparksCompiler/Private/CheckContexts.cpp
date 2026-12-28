@@ -836,10 +836,13 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
         // 재정의는 기반의 `@rpc`를 잇는다(14.4절).
         const bool rpcOverride =
             name == "rpc" && (tree.Node(declaration).flags & SyntaxFlags::Override) != 0;
+        // `@editorButton`은 그 자리에서 끝나는 호출이다(ScriptRuntime 55장 13b-D1).
+        const bool wrongButton = name == "editorButton" && place == AttributePlace::ClassFunction &&
+                                 (!noParameters || !HasButtonShape(context.module, declaration));
         const bool allowed =
-            !rpcOverride && (rule->places & place) != 0 && (!rule->varOnly || isVar) &&
-            !(rule->context && contextSeen) &&
-            ((name != "editorButton" && name != "cheat" && name != "test") || noParameters) &&
+            !rpcOverride && !wrongButton && (rule->places & place) != 0 &&
+            (!rule->varOnly || isVar) && !(rule->context && contextSeen) &&
+            ((name != "cheat" && name != "test") || noParameters) &&
             (name != "cvar" || worldServiceVar) &&
             (name != "rpc" || (tree.Node(declaration).flags & SyntaxFlags::Async) == 0);
         if (!allowed) {
@@ -849,15 +852,20 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
                                      name);
             } else if (rpcOverride) {
                 message.Append("'@rpc' cannot be written on an override.");
+            } else if (wrongButton) {
+                message.Append("'@editorButton' cannot be used on this function.");
             } else {
                 message.AppendFormat("'@{}' cannot be used here.", name);
             }
 
             if (binder_.Succeeded(message)) {
                 Report(context, DiagnosticCode::AttributeNotAllowed, attribute, message.View(),
-                       rpcOverride
-                           ? StringView("An override keeps the '@rpc' of the function it "
-                                        "overrides, with all its arguments.")
+                       rpcOverride ? StringView("An override keeps the '@rpc' of the function it "
+                                                "overrides, with all its arguments.")
+                       : wrongButton
+                           ? StringView("The editor runs a button function in one step: it takes "
+                                        "no parameters, is not 'async', and returns nothing or "
+                                        "'Result<void>'.")
                            : StringView("Each attribute applies to particular declarations (see "
                                         "the attribute table)."),
                        rpcOverride ? StringView("Remove '@rpc'.")
@@ -875,6 +883,23 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
         CheckAttributeArguments(context, declaration, attribute, name,
                                 static_cast<uint8>(rule->arguments));
     }
+}
+
+bool TypeChecker::HasButtonShape(uint32 module, uint32 declaration) const noexcept {
+    const Compilation& c = compilation_;
+    const SyntaxTree& tree = c.trees_[module];
+    if ((tree.Node(declaration).flags & SyntaxFlags::Async) != 0) {
+        return false;
+    }
+
+    const uint32 symbol = c.NodeSymbol(module, tree.Child(declaration, 2));
+    const uint32 signature = symbol == NoSymbol ? NoSignature : c.symbols_[symbol].signature;
+    const uint32 type = signature == NoSignature ? NoType : c.signatures_[signature].returnType;
+    if (type == NoType || type == voidType_) {
+        return true;
+    }
+
+    return IsLanguage(type, "Result") && !IsOptional(type) && Argument(type, 0) == voidType_;
 }
 
 void TypeChecker::CheckAttributes(uint32 module) noexcept {

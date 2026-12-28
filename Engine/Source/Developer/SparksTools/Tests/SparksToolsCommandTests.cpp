@@ -13,8 +13,8 @@
 #include <TestSupport/Test.h>
 #include "SparksToolsTestSupport.h"
 
-// `sparks` 명령 시험이다(Docs/Design/SparksTools.ko.md 5절 — LC8a): 임시 폴더의 패키지로 check·
-// dump를 같은 프로세스에서 돌려 출력·종료 코드를 대조한다.
+// `sparks` 명령 시험이다(Docs/Design/SparksTools/02-StagesStructure.ko.md 5절 — LC8a): 임시 폴더의
+// 패키지로 check· dump를 같은 프로세스에서 돌려 출력·종료 코드를 대조한다.
 using namespace rocks;
 using namespace rocks::sparks::tools;
 namespace sparks_tools_command_tests_file {
@@ -486,10 +486,10 @@ bool ActualLines(StringView output, StringView prefix, StringView schemaPrefix, 
 } // namespace
 
 TEST(SparksTools_CheckMatchesConformanceCorpus) {
-    // CLI와 conformance의 진단 동등성(Docs/Design/SparksTools.ko.md 5절): corpus의 폴더 사례는 그
-    // 폴더를, 파일 사례는 임시 패키지(conformance 파일 사례와 같은 manifest·모듈 경로 Main.spark)를
-    // `sparks check`로 돌려 진단 열(코드·경로·위치)이 `.expect`와 같은지 본다. stage 지시가 있는
-    // 사례와 reload revision 원문은 뺀다.
+    // CLI와 conformance의 진단 동등성(Docs/Design/SparksTools/02-StagesStructure.ko.md 5절):
+    // corpus의 폴더 사례는 그 폴더를, 파일 사례는 임시 패키지(conformance 파일 사례와 같은
+    // manifest·모듈 경로 Main.spark)를 `sparks check`로 돌려 진단 열(코드·경로·위치)이 `.expect`와
+    // 같은지 본다. stage 지시가 있는 사례와 reload revision 원문은 뺀다.
     SystemAllocator allocator;
     {
         constexpr usize PathCapacity = 4096;

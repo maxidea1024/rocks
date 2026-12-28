@@ -159,8 +159,9 @@ constexpr ExchangeSettingRow DisplacementFadeRangeMembers[] = {
 constexpr ExchangeSettingRow MaterialRows[] = {
     // UX9c(19.3절): 임포터가 physicalMaterial로 옮긴다(PreviewMesh와 같은 모양).
     Row("PhysMaterial", Kind::Ignore),
-    UnsupportedRow("PhysMaterialMask", "null"),
-    UnsupportedRow("PhysicalMaterialMap", "[null, null, null, null, null, null, null, null]"),
+    // UX15b(19.6절 1번): 임포터가 physicalMaterialMask와 physicalMaterialMap으로 옮긴다.
+    Row("PhysMaterialMask", Kind::Ignore),
+    Row("PhysicalMaterialMap", Kind::Ignore),
     UnsupportedRow("RenderTracePhysicalMaterialOutputs", "[]"),
     Mapped("MaterialDomain", DomainValues, "domain"),
     Mapped("BlendMode", BlendValues, "blendMode"),

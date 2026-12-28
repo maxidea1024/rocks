@@ -515,8 +515,8 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     }
 
     detail::EditorMetaBlockLayout fieldEditorBlock = fieldEditorChecked.Value();
-    auto typeEditorChecked = detail::ValidateTypeEditorMeta(schema.editor, schema.name,
-                                                            schema.flags, false, schema.fields);
+    auto typeEditorChecked = detail::ValidateTypeEditorMeta(
+        schema.editor, schema.name, schema.flags, false, schema.fields, schema.functions);
     if (!typeEditorChecked) {
         return Result<TypeRegistrationToken>::Failure(typeEditorChecked.Error());
     }
@@ -706,7 +706,8 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     // 스크립트 재정의 dispatch(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md a-D6):
     // overrides·invoke는 함께이고 instance hook이 있어야 한다.
     if ((instance.overrides == nullptr) != (instance.invoke == nullptr) ||
-        (instance.invoke != nullptr && !instanceHooks)) {
+        (instance.invoke != nullptr && !instanceHooks) ||
+        (instance.pressButton != nullptr && !instanceHooks)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 

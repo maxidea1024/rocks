@@ -18,6 +18,7 @@
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class EditorNotifications;
 class EditorPreviewViewport;
 class EditorViewportModuleApi;
 class MaterialParameterEditor;
@@ -27,6 +28,7 @@ class ShellExtensions;
 // 메시 편집기 모듈의 셸 등록이다(Docs/Design/MeshEditor 6.4–6.6절 MX1): 명령 셋 둘
 // (Strata.StaticMeshEditor·Strata.SkeletalMeshEditor)과 툴바 묶음(10.13절 7),
 // StaticMesh·SkeletalMesh 종류(셸 테이블에서 옮겨 온 표시 이름·아이콘·색·분류 — open·create 비움),
+// SkeletalMeshLodSettings 종류(새로 만들 수 있고 일반 속성 창으로 연다),
 // 에셋 편집기 둘 (StaticMeshEditor·SkeletalMeshEditor — MeshEditorWindow)을 올리고 놓는다. 소유
 // 스레드 전용이다.
 //
@@ -51,6 +53,8 @@ public:
         MaterialParameterEditor* materialParameters = nullptr;
         // 천 칠하기 설정을 고치는 모듈이다(없으면 칠하기 설정 자리에 안내 글이 있다).
         MeshSettingsServices settingsServices{};
+        // 에셋을 만들지 못했다고 알릴 곳이다(없으면 로그만 남는다).
+        EditorNotifications* notifications = nullptr;
     };
 
     explicit MeshEditorRegistration(Allocator& allocator) noexcept;
@@ -59,7 +63,7 @@ public:
     MeshEditorRegistration(const MeshEditorRegistration&) = delete;
     MeshEditorRegistration& operator=(const MeshEditorRegistration&) = delete;
 
-    // 명령 셋 둘 → 툴바 → 종류 둘 → 편집기 둘을 올린다. 오류: 두 번 AlreadyExists, 각 등록의
+    // 명령 셋 둘 → 툴바 → 종류 셋과 편집기 둘을 올린다. 오류: 두 번 AlreadyExists, 각 등록의
     // 오류(올린 것은 모두 놓는다 — 셸 테이블에 메시 줄이 남아 있으면 종류 등록이 AlreadyExists).
     Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
 
@@ -121,6 +125,7 @@ private:
     Array<WeakPtr<MeshEditorWindow>> windows_;
     AssetKindToken staticKind_;
     AssetKindToken skeletalKind_;
+    AssetKindToken lodSettingsKind_;
     ShellExtensionToken staticEditor_;
     ShellExtensionToken skeletalEditor_;
     ShellExtensionToken staticThumbnail_;

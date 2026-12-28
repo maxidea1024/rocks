@@ -43,14 +43,14 @@ bool Pawn::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const 
 
 bool Controller::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
     // UE AController::GetActorEyesViewPoint(Controller.cpp:709): Pawn이 없으면 시점이 없다.
-    if (pawn_.IsNull() || !HasWorld()) {
+    if (PawnHandle().IsNull() || !HasWorld()) {
         return false;
     }
 
     Vec3d eye;
     Rotator<double> facing;
     auto viewed = GetWorld().With<Actor>(
-        pawn_, [&](Actor& pawn) noexcept { return pawn.ActorEyesViewPoint(eye, facing); });
+        PawnHandle(), [&](Actor& pawn) noexcept { return pawn.ActorEyesViewPoint(eye, facing); });
     if (!viewed || !viewed.Value()) {
         return false;
     }
@@ -62,7 +62,7 @@ bool Controller::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) 
 
 bool Controller::IsSightBlocked(const Vec3d& viewPoint, const Vec3d& target,
                                 ObjectHandle other) const noexcept {
-    const ObjectHandle ignored[SightIgnoredActorCount] = {pawn_, other};
+    const ObjectHandle ignored[SightIgnoredActorCount] = {PawnHandle(), other};
     QueryParams params;
     params.traceTag = "LineOfSight";
     // UE Controller.cpp:270·AIController.cpp:327 bTraceComplex = true.
@@ -84,7 +84,7 @@ Controller::SightProbe Controller::ProbeLineOfSight(ObjectHandle other,
     Vec3d targetLocation;
     ObjectHandle otherRoot;
     auto read = world.With<Actor>(other, [&](Actor& actor) noexcept {
-        targetLocation = actor.TargetLocation(pawn_);
+        targetLocation = actor.TargetLocation(PawnHandle());
         state.otherLocation = actor.ActorLocation();
         actor.SimpleCollisionCylinder(state.radius, state.halfHeight);
         otherRoot = actor.RootComponent();

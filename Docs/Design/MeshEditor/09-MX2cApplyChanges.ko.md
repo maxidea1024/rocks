@@ -48,7 +48,7 @@
 
 | 차례 | tag | 행 | 켜짐 |
 |---|---|---|---|
-| 1 | `LODGroup` | 경로 행 `lodGroup` | 문서가 읽기 전용이 아닐 때 |
+| 1 | `LODGroup` | 사용자 정의 행: None과 호스트 프로파일의 그룹을 고르는 콤보(MA10b). 필드의 되돌리기와 붙여넣기는 이름만 써서 기본값이 빠지므로 필드를 잇지 않는다 | 문서가 읽기 전용이 아닐 때 |
 | 2 | `MinLOD` | 경로 행 `minLod` | LOD가 둘 이상 |
 | 3 | `NumStreamedLODs` | 경로 행 `numStreamedLods` | LOD가 둘 이상 |
 | 4 | `NumberOfLODs` | "Number of LODs" 숫자 칸(1–`StaticMeshMaxLods`) | LOD가 있을 때(18.4절) |
@@ -57,7 +57,7 @@
 
 - **읽기 전용 문서**에서는 이 범주의 모든 행이 꺼진다. 사용자 정의 행은 Inspector가 대신 꺼 주지 않으므로 행의 `enabled`가 문서 상태를 본다.
 
-- "LOD Import"는 MX2d다. LOD Group을 고를 때 그룹 기본값으로 덮어쓰는 동작(S 4423행)은 메시 LOD 그룹 테이블이 생길 때다.
+- "LOD Import"는 MX2d다. LOD Group을 고를 때 그룹 기본값으로 덮어쓰는 동작(S 4423행)은 [MeshAnimationAssets 5.8.4절](../MeshAnimationAssets/05-StaticMesh.ko.md)이다(MA10b).
 - **Auto Compute**(S 4473행): 끄면 계산하던 화면 크기를 각 LOD 기본값에 옮겨 쓴다. LOD 0은 1.0, 나머지는 `StaticMeshAutoScreenSizes` 값이다. 켤 때는 체크만 바꾼다.
   - 줄인 LOD가 있으면 쿠킹 결과의 값을 옮긴다(18.2절 3).
   - 체크와 화면 크기는 `EditFields` 한 번이다. 필드는 `autoComputeLodScreenSize`·`sourceLods`, 제목은 "Set Auto Compute LOD Distances"다.

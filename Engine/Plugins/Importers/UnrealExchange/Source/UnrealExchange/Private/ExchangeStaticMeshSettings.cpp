@@ -159,7 +159,7 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("EditorCameraPosition", Kind::Ignore),
     Row("bCustomizedCollision", Kind::Ignore),
     Row("ExtendedBounds", Kind::Ignore),
-    // 27–47: 32·33번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
+    // 27–47: 32·33·36번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
     // 생성자).
     UnsupportedRow("LODStreaming", R"("Default")"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
@@ -171,7 +171,8 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("bGenerateMeshDistanceField"),
     UnsupportedRow("bHasNavigationData", "true"),
     UnsupportedRow("bSupportUniformlyDistributedSampling", "false"),
-    UnsupportedRow("bSupportPhysicalMaterialMasks", "false"),
+    // 36: 명세로 옮김(19.6절 2번).
+    Row("bSupportPhysicalMaterialMasks"),
     UnsupportedRow("bUseLegacyTangentScaling", "false"),
     UnsupportedRow(
         "RayTracingProxySettings",

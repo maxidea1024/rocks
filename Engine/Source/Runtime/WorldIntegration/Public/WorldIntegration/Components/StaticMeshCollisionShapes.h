@@ -5,6 +5,7 @@
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/CookedShape.h>
 #include <World/Physics/TriangleMeshData.h>
+#include <World/Physics/TriangleUvData.h>
 
 namespace rocks {
 
@@ -17,6 +18,8 @@ struct StaticMeshCollisionShapes {
     // 복잡 충돌 삼각형이다. 둘 중 하나만 있어도 되고, 둘 다 비면 복잡 형상이 없다.
     SharedPtr<TriangleMeshData> triangles;
     SharedPtr<CookedShape> cookedTriangles;
+    // 복잡 충돌 삼각형의 모서리 UV다. 메시가 물리 재질 마스크를 쓰지 않으면 비어 있다.
+    SharedPtr<const TriangleUvData> triangleUvs;
 
     bool HasTriangles() const noexcept {
         return static_cast<bool>(triangles) || static_cast<bool>(cookedTriangles);

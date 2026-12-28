@@ -56,6 +56,8 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<FloatCurveAsset> curves;
     // 이 그래프가 부르는 그래프다. 여기에서 다시 부르는 것은 그 그래프의 graphs에 있다.
     ROCKS_PROPERTY() ObjectRefArray<AnimationGraph> graphs;
+    // 다른 모듈의 노드가 쓰는 에셋이다(AnimationNodeType::assetFields).
+    ROCKS_PROPERTY() ObjectRefArray<Asset> nodeAssets;
 };
 
 // graph의 프로그램과 참조한 에셋에서 out을 만든다. 컴포넌트의 로더가 부르고, 같은 그래프를 쓰는
@@ -68,7 +70,8 @@ public:
 // 오류: 프로그램이 비어 있음 NotReady, 에셋이 프로그램과 맞지 않음(참조 배열, 스켈레톤, 가산 종류)
 // InvalidArgument, 스켈레톤이나 참조한 에셋이 없음 NotFound, LoadAnimationProgram과
 // ReadAnimationBlendData의 오류, 클립의 재생 데이터를 읽지 못하면 그 오류(에디터 패키지의 클립도
-// 여기에 걸린다), 그래프가 자기를 다시 부르거나 AnimationMaxCallDepth보다 깊이 부름 CorruptData,
+// 여기에 걸린다), 다른 모듈의 에셋을 읽지 못하면 그 모듈의 오류(그 타입을 쓰는 노드가 등록되어 있지
+// 않으면 NotFound), 그래프가 자기를 다시 부르거나 AnimationMaxCallDepth보다 깊이 부름 CorruptData,
 // 참조와 할당의 오류. 고칠 수 있는 까닭은 로그로 남긴다. 실패하면 out은 그대로다.
 // 스레드: registry의 소유 스레드.
 ROCKS_ANIMATIONGRAPH_API Result<void>

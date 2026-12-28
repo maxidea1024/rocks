@@ -30,64 +30,19 @@ constexpr ExchangeSettingRow BuildMembers[] = {
     Row("BoneInfluenceLimit"),
 };
 
-// UE ESkeletalMeshTerminationCriterion →
-// SkeletalMeshReductionTermination(SkeletalMeshReductionSettings.h).
-constexpr ExchangeSettingRow TerminationValues[] = {
-    EnumValue("SMTC_NumOfTriangles", "Triangles"),
-    EnumValue("SMTC_NumOfVerts", "Vertices"),
-    EnumValue("SMTC_TriangleOrVert", "TrianglesOrVertices"),
-    EnumValue("SMTC_AbsNumOfTriangles", "AbsoluteTriangles"),
-    EnumValue("SMTC_AbsNumOfVerts", "AbsoluteVertices"),
-    EnumValue("SMTC_AbsTriangleOrVert", "AbsoluteTrianglesOrVertices"),
-};
-
-// UE ESkeletalMeshOptimizationType → SkeletalMeshReductionMethod.
-constexpr ExchangeSettingRow MethodValues[] = {
-    EnumValue("SMOT_NumOfTriangles", "Triangles"),
-    EnumValue("SMOT_MaxDeviation", "MaxDeviation"),
-    EnumValue("SMOT_TriangleOrDeviation", "TrianglesOrDeviation"),
-};
-
-// UE FSkeletalMeshOptimizationSettings → SkeletalMeshReductionSettings(6.4절 3번).
-constexpr ExchangeSettingRow ReductionMembers[] = {
-    StructRow("TerminationCriterion", Kind::EnumMap, TerminationValues),
-    Renamed("NumOfTrianglesPercentage", "percentTriangles"),
-    Renamed("NumOfVertPercentage", "percentVertices"),
-    Renamed("MaxNumOfTriangles", "maxTriangles"),
-    Renamed("MaxNumOfVerts", "maxVertices"),
-    Renamed("MaxNumOfTrianglesPercentage", "maxTrianglesFromPercent"),
-    Renamed("MaxNumOfVertsPercentage", "maxVerticesFromPercent"),
-    Renamed("MaxDeviationPercentage", "maxDeviationPercent"),
-    StructRow("ReductionMethod", Kind::EnumMap, MethodValues),
-    Row("SilhouetteImportance", Kind::Enum),
-    Row("TextureImportance", Kind::Enum),
-    Row("ShadingImportance", Kind::Enum),
-    Row("SkinningImportance", Kind::Enum),
-    Row("bRemapMorphTargets"),
-    Renamed("bRecalcNormals", "recalculateNormals"),
-    Row("WeldingThreshold"),
-    Row("NormalsThreshold"),
-    Row("MaxBonesPerVertex"),
-    Row("bEnforceBoneBoundaries"),
-    Renamed("bMergeCoincidentVertBones", "mergeCoincidentVertexBones"),
-    Row("VolumeImportance"),
-    Row("bLockEdges"),
-    // UE 프로퍼티 이름의 철자 그대로다(Bounaries).
-    Renamed("bLockColorBounaries", "lockColorBoundaries"),
-    Row("bImproveTrianglesForCloth"),
-    Renamed("BaseLOD", "baseLod"),
-};
-
 // UE FSkeletalMeshSourceModel(5.8 — LOD 정보를 합쳤다, 6.3절 13번).
 constexpr ExchangeSettingRow SourceModelMembers[] = {
     StructRow("BuildSettings", Kind::Struct, BuildMembers),
-    StructRow("ReductionSettings", Kind::Struct, ReductionMembers),
+    StructRow("ReductionSettings", Kind::Struct, SkeletalReductionMembers),
     Row("ScreenSize", Kind::PerPlatformFloat),
     Row("LODHysteresis"),
     Row("LODMaterialMap"),
     Row("BonesToRemove"),
     Row("BonesToPrioritize"),
+    Row("SectionsToPrioritize"),
     Row("WeightOfPrioritization"),
+    Row("BakePose", Kind::Reference),
+    Row("BakePoseOverride", Kind::Reference),
     Row("TriangleCount", Kind::Ignore),
     Row("VertexCount", Kind::Ignore),
     Row("Bounds", Kind::Ignore),
@@ -100,9 +55,6 @@ constexpr ExchangeSettingRow SourceModelMembers[] = {
     Row("bImportWithBaseMesh", Kind::Ignore),
     Row("bHasBeenSimplified", Kind::Ignore),
     Row("ImportedMorphTargetSourceFilename", Kind::Ignore),
-    UnsupportedRow("SectionsToPrioritize", "[]"),
-    UnsupportedRow("BakePose", "null"),
-    UnsupportedRow("BakePoseOverride", "null"),
     UnsupportedRow("SkinCacheUsage", R"("Auto")"),
     UnsupportedRow("MorphTargetPositionErrorTolerance", "20"),
     UnsupportedRow("VertexAttributes", "[]"),
@@ -156,7 +108,8 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     Row("ForwardAxis", Kind::Ignore),
     Row("SkelMirrorAxis", Kind::Ignore),
     Row("SkelMirrorFlipAxis", Kind::Ignore),
-    // 24–53: Rocks 필드가 없다(UE 기본값 — USkeletalMesh·UStreamableRenderAsset 생성자). 천
+    // 24–53: 31(LODSettings)·34(PhysicsAsset)는 명세로 옮기고 나머지는 Rocks 필드가 없다(UE 기본값
+    // — USkeletalMesh·UStreamableRenderAsset 생성자). 천
     // MeshClothingAssets와 AssetUserData는 코드가 따로 읽는다.
     UnsupportedRow("SkelMirrorTable", "[]"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
@@ -165,7 +118,8 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     UnsupportedRow("bSupportLODStreaming", R"({"Default": false, "PerPlatform": []})"),
     UnsupportedRow("MaxNumStreamedLODs", R"({"Default": 0, "PerPlatform": []})"),
     UnsupportedRow("MaxNumOptionalLODs", R"({"Default": 0, "PerPlatform": []})"),
-    UnsupportedRow("LODSettings", "null"),
+    // LOD 설정 에셋은 명세로 옮긴다(27.3절).
+    Row("LODSettings", Kind::Reference),
     UnsupportedRow("DefaultAnimatingRig", "null"),
     UnsupportedRow("bEnablePerPolyCollision", "false"),
     // 물리 에셋은 명세로 옮긴다(22.3절).

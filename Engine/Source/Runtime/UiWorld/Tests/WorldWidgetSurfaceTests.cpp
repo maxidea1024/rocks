@@ -1,19 +1,16 @@
+#include "../../WorldIntegration/Tests/EngineContentTestSupport.h"
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "../Private/WidgetSurfaceMaterials.h"
 #include "../Private/WidgetSurfaceShape.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
-#include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
-#include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialTextureKind.h>
-#include <Platform/File.h>
 #include <Platform/Memory.h>
-#include <Projects/EngineDirectory.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiRender/LaneUiRenderer.h>
@@ -94,7 +91,7 @@ struct MeshReader {
     }
 
     const SceneMesh& mesh;
-    render::RenderVertexStreamDesc streams[SceneMesh::StreamCount];
+    render::RenderVertexStreamDesc streams[SceneMesh::MaxStreams];
     render::RenderMeshDesc desc;
 };
 
@@ -964,41 +961,9 @@ TEST(UiWorld_WidgetSurfaceFollowsEdits) {
 // 코드의 고정 id가 필수 콘텐츠 표와 같다. 어긋나면 쿠킹한 게임에서 월드 위젯이 기본 머티리얼로
 // 보인다.
 TEST(UiWorld_WidgetSurfaceMaterialAssets) {
-    constexpr usize EnginePathBytes = 1024;
-    constexpr uint64 MaxContentBytes = 1024u * 1024u;
-    // 항목 하나의 path에서 id까지의 거리 상한이다.
-    constexpr usize EntryBytes = 160;
-    SystemAllocator allocator;
-    char engine[EnginePathBytes] = {};
-    auto found = FindEngineDirectory(Span<char>(engine));
-    REQUIRE(found);
-    StringBuilder<> path(allocator);
-    REQUIRE(
-        path.TryAppendFormat("{}/Config/EngineContent.json5", StringView(engine, found.Value())));
-    Array<uint8> bytes(allocator);
-    bool existed = false;
-    REQUIRE(ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxContentBytes, bytes,
-                          existed));
-    REQUIRE(existed);
-    const StringView content(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
-    const auto listed = [&](const char* asset, AssetId id) noexcept {
-        StringBuilder<> key(allocator);
-        StringBuilder<> value(allocator);
-        if (!key.TryAppendFormat("\"{}\"", asset) || !value.TryAppendFormat("\"{}\"", id)) {
-            return false;
-        }
-
-        const usize at = content.Find(key.View());
-        if (at == StringView::NotFound) {
-            return false;
-        }
-
-        const usize rest = content.ByteCount() - at;
-        return content.SliceBytes(at, rest < EntryBytes ? rest : EntryBytes).Contains(value.View());
-    };
     for (const WidgetSurfaceMaterial& material : WidgetSurfaceMaterials) {
-        CHECK(listed(material.path, material.oneSided));
-        CHECK(listed(material.twoSidedPath, material.twoSided));
+        CHECK(engine_content_test::IsRequiredEngineAsset(material.path, material.oneSided));
+        CHECK(engine_content_test::IsRequiredEngineAsset(material.twoSidedPath, material.twoSided));
     }
 }
 

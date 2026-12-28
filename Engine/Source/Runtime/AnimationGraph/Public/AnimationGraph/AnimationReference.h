@@ -11,10 +11,12 @@ enum class AnimationReferenceKind : uint8 {
     Blend = 1,
     Curve = 2,
     // 부르는 다른 애니메이션 그래프다.
-    Graph = 3
+    Graph = 3,
+    // 노드의 모듈이 정한 에셋이다(AnimationNodeType::assetFields).
+    NodeAsset = 4
 };
 
-inline constexpr uint32 AnimationReferenceKindCount = 4;
+inline constexpr uint32 AnimationReferenceKindCount = 5;
 
 // 그래프가 가리키는 에셋 하나다(Docs/Design/AnimationGraph 13.9절). 프로그램의 참조 표는 이것의
 // 목록이고, 종류마다 에셋의 참조 배열과 순서가 같다.

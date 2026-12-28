@@ -88,5 +88,10 @@
 - 개정 88(2026-12-25): grass 종류(24.2절 5번) 리뷰 반영. UE처럼 0과 음수 배율을 받는다. 시험의 기대값을 UE 규칙에 맞게 고쳤다. 문법 검사만 했다.
 - 개정 89(2026-12-25): 지형 grass 출력 노드의 `GrassType` 참조를 `TerrainGrassInput::grassType`으로 옮긴다(8.7절 15번 — 지형 TN11a). `ULandscapeGrassType` 추출과 임포터는 지형 TN11f다. 합치기 전에는 이 브랜치의 개정 66이었다.
 - 개정 90(2026-12-27): grass 종류의 `GrassVarieties` 행이 Rocks 필드 이름 `varieties`를 밝힌다(24.2절). 이름이 없어 variety의 설정이 옮겨지지 않았다.
+- 개정 91(2026-12-28): UE IK Rig(`UIKRigDefinition`)를 `IkRig`로 옮긴다(25장). 설정 덤프를 Rocks 값에 바로 읽는 도구를 두었다(25.4절). rig가 가리키는 메시는 없어도 된다(25.2절).
+- 개정 92(2026-12-28): UE IK Retargeter(`UIKRetargeter`)를 `PoseRetarget`으로 옮긴다(26장). 프로필과 오버라이드 묶음은 바뀐 칸만 `RetargetProfile`이 된다. 프로필의 설정에 없는 사슬은 멈춘 줄로 적는다(26.5절). rig를 가리키는 의존은 리타기터에서만 순서에 쓴다(26.2절). 설정 읽기 도구에 회전과 묶음을 더했다(25.4절). golden 묶음 `GoldenRetarget`을 만들고 UE가 옮긴 자세와 비교한다(12.3절, 26.7절).
+- 개정 93(2026-12-28): 스킨 메시 LOD의 `SectionsToPrioritize`, `BakePose`, `BakePoseOverride`를 옮긴다(6.4절 2번·3번). 경고하고 버리던 것을 바꾼다. UE exporter와 묶음 형식은 그대로다(값이 `settings.SourceModels`에 이미 있다).
+- 개정 94(2026-12-28): 스킨 메시 LOD 설정 에셋(UE `USkeletalMeshLODSettings`)을 옮기고 메시의 `LODSettings` 참조를 잇는다(27장). 굽는 클립은 개정 87의 Soft 참조로 채운다(10.6절 8번).
 - 개정 95(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 199): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.
 - 개정 96(2026-12-28): 정적 메시의 `NaniteSettings.DisplacementMaps`를 `StaticMesh::displacementMaps`로 옮긴다(5.5절 4번, Polyte 9.8절). 정적 메시 임포터 버전 3.
+- 개정 97(2026-12-28): 물리 재질 마스크(UE `UPhysicalMaterialMask`)를 옮긴다(19.4–19.7절 — UX15). 머티리얼과 인스턴스의 `PhysMaterialMask`·`PhysicalMaterialMap`, 정적 메시의 `bSupportPhysicalMaterialMasks`가 경고에서 참조와 값으로 바뀐다. 교환 클래스는 27개다. 머티리얼과 인스턴스 임포터의 버전은 3, 정적 메시 임포터의 버전은 4다. 문법 검사만 했다.

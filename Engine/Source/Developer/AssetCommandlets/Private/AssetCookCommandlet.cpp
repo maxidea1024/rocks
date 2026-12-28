@@ -268,6 +268,10 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
                    : out.TryAppendFormat("invalid meshDistanceFields.voxelDensity (above 0, up to "
                                          "{})",
                                          MeshDistanceFieldMaxVoxelDensity);
+    case CookConfigField::MeshLodGroup:
+        // index는 테이블 차례다(이름과 값의 범위 — Docs/Design/MeshAnimationAssets 5.8.1절).
+        return out.TryAppendFormat("invalid meshLodGroups entry {} (name or a value out of range)",
+                                   failure.index);
     case CookConfigField::RequiredAsset: {
         // item은 EngineRequiredAssetField다(10.4절 결정 1).
         constexpr const char* RequiredAssetFieldNames[] = {"path", "id", "type"};

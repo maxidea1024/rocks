@@ -84,7 +84,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 
 정적 메시 쿠킹의 4b단계다. 거리장·카드 다음, 화면 크기 앞이다. 프로필의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참일 때만 한다. 굽는 변위가 있는 메시는 프로필과 상관없이 한다(9.8.4절).
 
-1. LOD 0 빌드 결과(정점 순서를 바꾸기 전)를 입력으로 받는다. LOD 너겟이 적중해 빌드 결과가 없고 Polyte 너겟이 미적중이면 LOD 0만 다시 빌드한다.
+1. LOD 0 빌드 결과(정점 순서를 바꾸기 전)를 입력으로 받는다. LOD 그룹의 플랫폼 보정은 이 메시의 LOD 0에 적용하지 않는다([MeshAnimationAssets](../MeshAnimationAssets/05-StaticMesh.ko.md) 5.8.3절 7). LOD 너겟이 적중해 빌드 결과가 없고 Polyte 너겟이 미적중이면 LOD 0만 다시 빌드한다.
 2. 계층을 만들고, `keepPercentTriangles`·`trimRelativeError`가 정하면 자르고, 인코딩하고, 대체 메시를 만든다.
 3. 대체 메시는 LOD 0과 같은 정점 순서·패킹 단계를 지난다.
 

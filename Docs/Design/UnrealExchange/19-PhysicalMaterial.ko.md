@@ -4,13 +4,13 @@ UE `UPhysicalMaterial`(RT/PhysicsCore/Public/PhysicalMaterials/PhysicalMaterial.
 
 ### 19.1 추출(UX9a)
 
-1. **범위.** 교환 클래스 `PhysicalMaterial`을 2장 범위에 더한다. 파생 클래스(블루프린트 등)도 상위 사슬로 `PhysicalMaterial`이 된다(11.7절 닫힘 규칙과 같다). `UPhysicalMaterialMask`는 `UObject` 직계라 범위 밖이다.
+1. **범위.** 교환 클래스 `PhysicalMaterial`을 2장 범위에 더한다. 파생 클래스(블루프린트 등)도 상위 사슬로 `PhysicalMaterial`이 된다(11.7절 닫힘 규칙과 같다). `UPhysicalMaterialMask`는 `UObject` 직계라 다른 교환 클래스다(19.4절 — 개정 97).
 2. **본문.** `settings`는 UPROPERTY 덤프(11.5절)다. 이름이 그대로 남는다: `Friction`·`StaticFriction`·`FrictionCombineMode`·`bOverrideFrictionCombineMode`·`Restitution`·`RestitutionCombineMode`·`bOverrideRestitutionCombineMode`·`Density`·`SleepLinearVelocityThreshold`·`SleepAngularVelocityThreshold`·`SleepCounterThreshold`·`RaiseMassToPower`·`SurfaceType`(`EPhysicalSurface` 이름 — `SurfaceType_Default`, `SurfaceType1`…`SurfaceType62`)·`Strength`·`DamageModifier`·`DebugColor`·`SoftCollisionMode`·`SoftCollisionThickness`·`BaseFrictionImpulse` 등. `data`는 빈 객체다(blob 없음).
 3. **combine mode.** UE 5.8 Chaos는 재질 자신의 `FrictionCombineMode`·`RestitutionCombineMode`를 그대로 쓰고 `bOverride…` 표지를 읽지 않는다(RT/PhysicsCore/Private/ChaosEngineInterface.cpp:244-246 `UpdateMaterial`, `bOverride…` 표지는 헤더 EditCondition과 생성자(`bOverrideFrictionCombineMode = false`) 외에 쓰는 곳이 없다). 그래서 추출은 덤프 값만 두고 프로젝트 기본값(`UPhysicsSettings::FrictionCombineMode`)을 따로 적지 않는다.
 4. **의존.** 머티리얼 `PhysMaterial`, 인스턴스 `PhysMaterial`(+`bOverridePhysMaterial`)은 덤프 참조로 Hard 의존이 된다(지금도 그렇다). 물리 재질이 범위 안이 되어 닫힘(`-Closure`)이 따라 내보낸다.
 5. **Rocks 리더.** `ExchangeClass::PhysicalMaterial`을 더한다. 누락 대상 규칙(9.3절)에서 물리 재질은 비워 둘 수 있는 대상(경고)이다 — UE도 물리 재질이 없으면 기본 물리 재질을 쓴다(`UMaterial::GetPhysicalMaterial` — 엔진 `DefaultPhysMaterial`). 종류별 임포터는 UX9b 전이라 없음(`no-importer` 건너뜀)이다.
 6. **golden.** 생성 스크립트 content 단계가 `/Game/RxGolden/PM_Golden`(기본값이 아닌 값 — 1:1 칸 전부와 버리는 칸 `BaseFrictionImpulse`, `SurfaceType1`)을 만들고 `M_Golden.PhysMaterial`·`MI_Golden.PhysMaterial`(+`bOverridePhysMaterial`)이 가리킨다. `Golden.rxbundle`을 다시 만든다(12.3절 — 에셋 12개). `GoldenBaked`·`GoldenSubstrate`는 다시 만들지 않는다(굽기 fixture는 고정, Substrate 단계는 따로 만든 콘텐츠).
-7. **자기 시험.** `RocksExport.PhysicalMaterialExtraction`: 엔진 `/Engine/EngineMaterials/DefaultPhysicalMaterial`을 내보내 클래스·1:1 설정 키 열 개와 `SurfaceType` 이름·빈 data를 보고, 추출 전후 덤프가 같은지, `UPhysicalMaterial`이 범위 안·`UPhysicalMaterialMask`가 범위 밖으로 분류되는지 본다. 파생 클래스 분류는 상위 사슬 규칙(다른 종류와 공용)이 맡는다 — `UPhysicalMaterial`이 MinimalAPI라 플러그인 안 C++ 파생 시험 클래스를 두지 않는다.
+7. **자기 시험.** `RocksExport.PhysicalMaterialExtraction`: 엔진 `/Engine/EngineMaterials/DefaultPhysicalMaterial`을 내보내 클래스·1:1 설정 키 열 개와 `SurfaceType` 이름·빈 data를 보고, 추출 전후 덤프가 같은지, `UPhysicalMaterial`이 범위 안으로 분류되는지 본다. 파생 클래스 분류는 상위 사슬 규칙(다른 종류와 공용)이 맡는다 — `UPhysicalMaterial`이 MinimalAPI라 플러그인 안 C++ 파생 시험 클래스를 두지 않는다.
 
 ### 19.2 임포트(UX9b — 개정 42)
 
@@ -31,6 +31,47 @@ UE `UPhysicalMaterial`(RT/PhysicsCore/Public/PhysicalMaterials/PhysicalMaterial.
 물리 PH7b1a(`Material::physicalMaterial` — `ObjectRef<PhysicalMaterial>`, `MaterialInstance::overridePhysicalMaterial`·`physicalMaterial`) 뒤다.
 
 1. **머티리얼.** 설정 표 `PhysMaterial` 행은 `Ignore`(임포터가 옮김 — `PreviewMesh`와 같은 모양)다. 머티리얼 임포터가 `settings.PhysMaterial.objectPath`를 옵션 `references`에서 찾아 `physicalMaterial`에 Hard로 건다(공용 `exchange_detail::ImportReferenceField` — 한 키 JSON을 출력에 `ImportJson`, 참조는 설정 적용과 같은 resolver). null이면 비운다(UE도 null이면 엔진 기본 물리 재질). 묶음·기존 에셋에 없는 대상은 계획이 이미 `MissingUnrealDependency` 경고를 냈으므로(물리 재질은 비워 둘 수 있는 대상 — 19.1절 5번) 임포터는 비우기만 한다. 비우기도 필드를 명시적으로 null로 쓰므로 재임포트가 옛 참조를 남기지 않는다. 대상이 물리 재질이 아니면 resolver의 `TypeMismatch`가 ImportJson 거부라 `InvalidSource` / `CorruptData`다.
-2. **남는 행.** `PhysMaterialMask`·`PhysicalMaterialMap`·`RenderTracePhysicalMaterialOutputs`는 Rocks 물리 재질 마스크 에셋이 아직 없어 `Unsupported` 행으로 남는다(Material.h `TODO(MPQ-PhysicalMaterial)`).
+2. **남는 행.** `RenderTracePhysicalMaterialOutputs`는 `Unsupported` 행으로 남는다(Material.h `TODO(MPQ-PhysicalMaterial)`). `PhysMaterialMask`와 `PhysicalMaterialMap`은 19.6절이 옮긴다(개정 97).
 3. **인스턴스.** `bOverridePhysMaterial`·`PhysMaterial` → `overridePhysicalMaterial`·`physicalMaterial`은 인스턴스 임포터 단계(UX4b2)가 같은 함수로 옮긴다(지금은 인스턴스 임포터가 없다).
 4. **시험.** golden `M_Golden` 임포트의 `physicalMaterial`이 같은 실행의 `PM_Golden`을 가리킴(경로까지 대조), 설정 번역은 `PhysMaterial` 경고 없음(UX9a의 시험 기준 null 사본을 거둔다). 대상이 없을 때의 진단은 계획 시험(`UnrealExchange_PlanMissingDependencies`)이 본다.
+
+### 19.4 마스크 추출(UX15a — 개정 97)
+
+UE `UPhysicalMaterialMask`(그림의 색으로 물리 재질을 나누는 에셋)를 Rocks `PhysicalMaterialMask`([물리 모듈 14장](../PhysicsModule/14-MaterialMasks.ko.md))로 옮긴다.
+
+1. **범위.** 교환 클래스 `PhysicalMaterialMask`를 2장 범위에 더한다. 머티리얼과 인스턴스의 `PhysMaterialMask`가 Hard 참조라 닫힘이 마스크를 따라 내보낸다. 물리 재질과 마스크를 우클릭 메뉴에 더한다.
+2. **`settings`.** UPROPERTY 덤프에서 `MaskTexture`를 뺀다. UE는 그림을 마스크와 같은 패키지 안의 텍스처로 둔다. 그 텍스처는 따로 쓰는 에셋이 아니므로 의존으로 적지 않는다.
+3. **`data.mask`.** `MaskTexture`의 원본이고 모양은 텍스처의 `data.source`(4.5절 1번)와 같다. 그림이 없는 마스크는 null이다.
+   - UE가 만든 색 번호(`GenerateMaskData`)가 아니라 픽셀을 싣는다. UE의 함수는 폭이 8의 배수가 아니거나 회색 그림이면 에디터를 멈추고, 16 bit 그림은 낮은 byte만 읽는다. 픽셀을 실으면 Rocks의 규칙(물리 모듈 14.5절) 하나로 바꾼다.
+   - 그림은 있는데 원본이 없거나 모르는 형식이면 텍스처와 같은 error 진단(`NoSourceData`, `UnsupportedSourceFormat`)이다.
+4. **자기 시험.** `RocksExport.PhysicalMaterialMaskExtraction`: 임시 마스크에 여덟 색 그림을 넣어 추출한다. 설정 값, 그림의 크기와 형식과 픽셀, `MaskTexture`가 덤프와 참조에 없음, 두 번 추출한 bytes가 같음, 추출 앞뒤의 덤프가 같음, 그림이 없는 마스크의 null, 범위 안 분류를 본다.
+
+### 19.5 마스크 임포트(UX15b)
+
+1. **임포터.** A2f 임포터 `unreal_physical_material_mask`(id `3f8e52c1-7a94-4d06-b1c7-95e0d24a6b38`, 버전 1, 출력 `PhysicalMaterialMask`, 옵션 `UnrealExchangeImportOptions`)다. 문서와 blob 검사, 그림 변환, 출력 초기화, 설정 표, 그림 쓰기, 검증, 태그 순서다. 그림이 틀리면 출력을 만들지 않는다.
+2. **설정 표.** `UVChannelIndex` → `uvChannel`, `AddressX`·`AddressY`(`TA_Wrap`, `TA_Clamp`, `TA_Mirror`) → `addressX`·`addressY`. `AssetImportData`는 버린다.
+3. **그림.** 텍스처 원본 변환(4.6절 2번 — `Texture2D`)을 거친 mip 0을 `BuildMaterialMask`가 색 번호로 바꾼다.
+   - 8·16 bit 정수가 아닌 형식은 `UnsupportedSourceFormat`, 한 변이 8192를 넘으면 `InvalidSource` / `CapacityExceeded`다.
+   - 여덟 색이 아닌 텍셀이 있으면 Warning `UnknownMaskColors`(값 = 텍셀 수)다.
+   - `data.mask`가 null이면 그림이 없는 마스크다. 재임포트도 옛 그림을 지운다.
+4. **검증.** `PhysicalMaterialMask::Validate`가 실패하면(UV 채널이 7보다 큼) `InvalidSource` / `CorruptData`다. UE는 범위를 막지 않지만 그런 채널에서는 마스크가 동작하지 않는다.
+5. **재임포트.** UV 채널과 주소 방식도 덤프의 값으로 바꾼다. 그림 파일 임포터(물리 모듈 14.12절)는 두 설정을 남긴다.
+
+### 19.6 머티리얼과 메시의 참조
+
+1. **머티리얼과 인스턴스.** `PhysMaterialMask` → `physicalMaterialMask`(Hard). `PhysicalMaterialMap`은 물리 재질 여덟 칸의 배열이고 `physicalMaterialMap`의 `red`, `green`, `blue`, `cyan`, `magenta`, `yellow`, `white`, `black`으로 간다(UE `EPhysicalMaterialMaskColor` 순서).
+   - 빈 칸과 묶음·기존 에셋에 없는 재질은 null이다. 재임포트도 여덟 칸을 모두 쓴다.
+   - 배열이 아니거나 칸이 여덟이 아니거나 참조 모양이 아니면 `InvalidSource` / `CorruptData`다. 키가 없으면 모두 비운다.
+   - `PhysMaterialMask`와 `PhysMaterial`도 null이 아니면서 참조 모양(`objectPath` 하나인 객체)이 아니면 같은 오류다.
+   - 마스크는 비워 둘 수 있는 대상이다(9.3절). 묶음과 기존 에셋에 없으면 경고 뒤 비우고, 표면의 물리 재질을 쓴다.
+   - 이번 실행에서 임포트가 실패한 마스크는 비우지 않는다. 물리 재질이나 텍스처처럼 그것을 쓰는 머티리얼, 인스턴스, 메시도 `MissingDependency`로 실패한다(10.5절 8번).
+2. **정적 메시.** `bSupportPhysicalMaterialMasks` → `supportPhysicalMaterialMasks`(설정 표 36번 행, 명세 `StaticMeshImportSpec::supportPhysicalMaterialMasks`).
+3. 값이 늘었으므로 머티리얼과 인스턴스 임포터의 버전을 3으로, 정적 메시 임포터의 버전을 4로 올린다.
+
+### 19.7 마스크의 시험
+
+- 임포터(`UnrealExchangePhysicalMaterialMask_*`): BGRA8 그림의 색과 자리, mip이 여럿인 그림, 회색과 16 bit 그림, 모르는 색의 경고와 수, 설정 값, 그림이 없는 마스크로 재임포트, 형식 위반마다 실패, 할당 실패.
+- 명령: 마스크, 물리 재질, 머티리얼, 인스턴스를 한 묶음으로 임포트한다. 두 칸의 참조, 빈 칸, 재임포트가 옛 참조를 지움, 틀린 배열과 참조 모양의 거부, 실패한 마스크를 쓰는 에셋의 실패.
+- 정적 메시: `bSupportPhysicalMaterialMasks`가 명세로 가고 경고가 없다.
+- 계획: 마스크가 머티리얼보다 먼저이고, 없는 마스크는 경고다.
+- golden: `make_golden_content.py mask`가 만드는 `/Game/RxGoldenMask`의 묶음 `GoldenMask.rxbundle`이다. UE를 실행할 수 있을 때 만들고, 그때 `UnrealExchange_GoldenPhysicalMaterialMask`를 더한다.

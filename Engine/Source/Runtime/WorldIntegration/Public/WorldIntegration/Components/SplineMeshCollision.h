@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/TriangleMeshData.h>
+#include <World/Physics/TriangleUvData.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
 #include <WorldIntegration/Physics/ClothEnvironmentGeometry.h>
 
@@ -32,6 +33,20 @@ BendCollisionElements(const SplineMeshCurve& curve, Span<const BodyShapeElement>
 ROCKS_WORLDINTEGRATION_API Result<SharedPtr<TriangleMeshData>>
 BendTriangleMesh(const SplineMeshCurve& curve, const TriangleMeshData& mesh,
                  Allocator& allocator) noexcept;
+
+// BendTriangleMesh가 모서리의 차례를 바꾸는 삼각형의 번호를 작은 것부터 out 끝에 더한다. 쿠킹
+// 형상만 남는 배포 빌드가 모서리 UV를 맞추는 데 쓴다(Docs/Design/PhysicsModule 14.6절). 오류: 할당
+// 실패(out에 일부가 남을 수 있다).
+ROCKS_WORLDINTEGRATION_API Result<void> FindMirroredTriangles(const SplineMeshCurve& curve,
+                                                              const TriangleMeshData& mesh,
+                                                              Array<uint32>& out) noexcept;
+
+// 휜 삼각형 메시의 모서리 UV다. mirrored(FindMirroredTriangles의 번호)의 두 모서리를 바꾼 사본이고,
+// mirrored가 비면 source를 나눈다. source가 비면 빈 포인터다. 오류: 번호가 삼각형 수 이상이면
+// CorruptData, 할당 실패.
+ROCKS_WORLDINTEGRATION_API Result<SharedPtr<const TriangleUvData>>
+BendTriangleUvs(const SharedPtr<const TriangleUvData>& source, Span<const uint32> mirrored,
+                Allocator& allocator) noexcept;
 
 // 천 환경 형상을 휜 사본이다. 상자는 convex가 되어 원래 convex 뒤에 붙는다. 원기둥은 천 환경 충돌이
 // 쓰지 않아 그대로 옮긴다. 휜 값이 MaxBentCollisionCoordinate를 넘는 형상은 뺀다. 오류: 할당 실패.
