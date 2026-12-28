@@ -55,6 +55,9 @@ public:
     // 뒤에 붙이고, 그것만 선택한다. 지형의 주인과 같은 레벨이다. 결과는 새 brush고, 하지 못했으면
     // null이다. 만든 brush가 아무것도 바꾸지 않으면 되돌리고 알린다.
     ObjectHandle Place(TypeId type, const Vec3d& location) noexcept;
+    // brush의 Actor를 하위 객체까지 복제해 같은 자리에 두고, 그 layer의 맨 뒤에 붙이고, 사본만
+    // 선택한다. 결과는 사본이고, 하지 못했으면 null이다. 붙지 않은 brush의 사본은 붙지 않는다.
+    ObjectHandle Duplicate(ObjectHandle brush) noexcept;
 
     // 붙지 않은 brush를 layer의 맨 뒤에 붙이고 그 layer를 고른다.
     bool Assign(ObjectHandle brush, const Guid& layer) noexcept;
@@ -91,6 +94,8 @@ private:
     // Place의 Transaction 안의 일이다. 아무것도 바꾸지 않는 brush면 changesNothing이 참이고
     // 실패다.
     Result<ObjectHandle> Spawn(TypeId type, const Vec3d& location, bool& changesNothing) noexcept;
+    // Duplicate의 Transaction 안의 일이다.
+    Result<ObjectHandle> Copy(ObjectHandle brush) noexcept;
     // "<지형>_<클래스>"에서 겹치지 않는 이름을 붙인다. 실패는 Warning이고 이름만 없다.
     void NameBrush(ObjectHandle brush, TypeId type) noexcept;
 

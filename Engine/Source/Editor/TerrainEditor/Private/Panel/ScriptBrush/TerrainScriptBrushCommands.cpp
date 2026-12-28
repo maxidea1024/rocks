@@ -73,6 +73,12 @@ bool TerrainScriptBrushCommands::IsLocked() const noexcept {
     return mode_ != nullptr && mode_->ScriptBrushList().IsLayerLocked();
 }
 
+void TerrainScriptBrushCommands::Duplicate(ObjectHandle brush) noexcept {
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().Duplicate(brush);
+    }
+}
+
 void TerrainScriptBrushCommands::Remove(ObjectHandle brush) noexcept {
     if (mode_ != nullptr) {
         (void)mode_->ScriptBrushes().Remove(brush);

@@ -52,6 +52,38 @@ TEST(TerrainScriptBrushEditing_UndoSteps) {
     CHECK(!brushes.Notice() && scene.HasNoLogs());
 }
 
+// 사본은 layer의 끝에 붙고 그것만 선택된다. undo 하나다.
+TEST(TerrainScriptBrushEditing_Duplicates) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ScriptBrushTypes types(env);
+    ScriptBrushScene scene(env);
+    REQUIRE(scene.StartBrushes(env, types));
+    const ObjectHandle first = scene.Place();
+    const ObjectHandle second = scene.Place();
+    TerrainScriptBrushEditing& brushes = scene.Brushes();
+    REQUIRE(brushes.SetAffects(first, TerrainBrushTarget::Weight, true));
+    const usize undo = scene.Undos();
+    const ObjectHandle copy = brushes.Duplicate(first);
+    REQUIRE(!copy.IsNull());
+    const ObjectHandle three[] = {first, second, copy};
+    CHECK(scene.Lists(three) && scene.SelectsOnly(copy) && scene.Undos() == undo + 1);
+    CHECK(scene.Entry(copy).affectsWeights && scene.Entry(copy).isVisible);
+    CHECK(scene.LayerOf(copy) == scene.LayerOf(first));
+    REQUIRE(scene.Level().Undo());
+    const ObjectHandle two[] = {first, second};
+    CHECK(scene.Lists(two) && !scene.IsAlive(copy));
+    REQUIRE(scene.Level().Redo());
+    CHECK(scene.Lists(three));
+
+    // 붙지 않은 brush의 사본은 붙지 않는다.
+    const ObjectHandle loose = scene.AddLoose("Crater");
+    const ObjectHandle looseCopy = brushes.Duplicate(loose);
+    REQUIRE(!looseCopy.IsNull());
+    CHECK((scene.LayerOf(looseCopy) == Guid{} && scene.Lists(three)));
+    CHECK(!brushes.Notice() && scene.HasNoLogs());
+}
+
 // 토글은 목록을 다시 읽기 전에도 지금 값을 뒤집는다. Show Only는 고른 layer가 바뀌어도 그 brush의
 // layer에 듣는다.
 TEST(TerrainScriptBrushEditing_UsesTheBrushNotTheList) {
@@ -126,6 +158,7 @@ TEST(TerrainScriptBrushEditing_LockedLayer) {
     };
     CHECK(refuses(brushes.Reorder(second, 0)));
     CHECK(refuses(brushes.Remove(first)));
+    CHECK(refuses(!brushes.Duplicate(first).IsNull()));
     CHECK(refuses(brushes.MoveToLayer(first, upper)));
     CHECK(refuses(brushes.Assign(loose, base)));
     CHECK(refuses(brushes.MoveToLayer(loose, base)));

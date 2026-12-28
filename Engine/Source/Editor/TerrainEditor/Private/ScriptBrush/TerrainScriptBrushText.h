@@ -38,6 +38,8 @@ Text TerrainScriptBrushLayerRefusedText(const Text& kind) noexcept;
 Text TerrainScriptBrushLayerLockedText() noexcept;
 // 새 brush가 아무것도 바꾸지 않아 놓지 않았다. brush는 클래스의 이름이다.
 Text TerrainScriptBrushNothingText(StringView brush) noexcept;
+// 복제할 수 없는 brush다(prefab 배치의 Actor, 저장하지 않는 Actor).
+Text TerrainScriptBrushNotCopiedText() noexcept;
 // 스크립트 brush를 바꾸지 못했다.
 Text TerrainScriptBrushFailedChangeText() noexcept;
 // 다른 편집이 끝나지 않아 스크립트 brush를 바꿀 수 없다.

@@ -77,6 +77,10 @@ constexpr TextLiteral BrushNothing =
     Loc("TerrainEditor.ScriptBrush.Nothing",
         "{Brush} changes neither the height, the paint layers nor the visibility, so it was not "
         "placed. Choose what it changes in its ReceivePlaced function.");
+constexpr TextLiteral BrushNotCopied =
+    Loc("TerrainEditor.ScriptBrush.NotCopied",
+        "This brush cannot be duplicated. It belongs to a prefab instance or is not saved with "
+        "the level.");
 constexpr TextLiteral BrushFailedChange =
     Loc("TerrainEditor.ScriptBrush.FailedChange",
         "The script brush could not be changed. The Output Log has the details.");
@@ -160,6 +164,10 @@ Text TerrainScriptBrushLayerLockedText() noexcept {
 
 Text TerrainScriptBrushNothingText(StringView brush) noexcept {
     return BrushNothing.Format({{"Brush", Text::FromValue(brush)}});
+}
+
+Text TerrainScriptBrushNotCopiedText() noexcept {
+    return Text(BrushNotCopied);
 }
 
 Text TerrainScriptBrushFailedChangeText() noexcept {

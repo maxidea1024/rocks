@@ -265,8 +265,14 @@ TEST(TerrainScriptBrushPanel_Menu) {
     const ObjectHandle both[] = {first, second};
     CHECK(scene.ShowsBrushes(both));
 
+    REQUIRE(scene.ChooseFor(first, "Duplicate") && scene.Show());
+    CHECK(scene.Undos() == undo + 4 && !scene.ShowsBrushes(both));
+    REQUIRE(scene.Level().Undo() && scene.Show());
+    CHECK(scene.ShowsBrushes(both));
+
     REQUIRE(scene.Mode()->EditLayers().SetLocked(scene.LayerOf(first), true) && scene.Show());
-    CHECK(!scene.ChooseFor(first, "Remove") && scene.ShowsBrushes(both));
+    CHECK(!scene.ChooseFor(first, "Remove") && !scene.ChooseFor(first, "Duplicate"));
+    CHECK(scene.ShowsBrushes(both));
     REQUIRE(scene.ChooseFor(first, "Hide Selected"));
     CHECK(scene.HasNoLogs());
 }

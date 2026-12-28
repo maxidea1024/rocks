@@ -78,6 +78,7 @@ public:
     void Update(ObjectHandle brush) noexcept;
     // 목록의 edit layer가 잠겨 brush를 옮기거나 뗄 수 없는지다.
     bool IsLocked() const noexcept;
+    void Duplicate(ObjectHandle brush) noexcept;
     void Remove(ObjectHandle brush) noexcept;
 
     // --- 차례

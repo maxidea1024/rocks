@@ -44,6 +44,12 @@ constexpr TextLiteral BrushMenuUpdateText = Loc("TerrainEditor.ScriptBrush.Menu.
 constexpr TextLiteral BrushMenuUpdateTip =
     Loc("TerrainEditor.ScriptBrush.Menu.Update.ToolTip",
         "Draws the brushes of this edit layer again. A brush that failed is tried once more.");
+constexpr TextLiteral BrushMenuDuplicateText =
+    Loc("TerrainEditor.ScriptBrush.Menu.Duplicate", "Duplicate");
+constexpr TextLiteral BrushMenuDuplicateTip =
+    Loc("TerrainEditor.ScriptBrush.Menu.Duplicate.ToolTip",
+        "Makes a copy of the brush with the same settings and adds it to the end of this edit "
+        "layer.");
 constexpr TextLiteral BrushMenuRemoveText = Loc("TerrainEditor.ScriptBrush.Menu.Remove", "Remove");
 constexpr TextLiteral BrushMenuRemoveTip =
     Loc("TerrainEditor.ScriptBrush.Menu.Remove.ToolTip",
@@ -97,6 +103,12 @@ MakeTerrainScriptBrushMenu(Allocator& allocator, TerrainScriptBrushListView& lis
         {.execute = BrushMenuCall(
              list, [](Commands& target, ObjectHandle brush) noexcept { target.Update(brush); }),
          .toolTip = Text(BrushMenuUpdateTip)});
+    menu.AddEntry(
+        Text(BrushMenuDuplicateText),
+        {.execute = BrushMenuCall(
+             list, [](Commands& target, ObjectHandle brush) noexcept { target.Duplicate(brush); }),
+         .canExecute = Delegate<bool()>::CreateLambda([isLocked]() noexcept { return !isLocked; }),
+         .toolTip = isLocked ? TerrainScriptBrushLayerLockedText() : Text(BrushMenuDuplicateTip)});
     menu.AddEntry(
         Text(BrushMenuRemoveText),
         {.execute = BrushMenuCall(

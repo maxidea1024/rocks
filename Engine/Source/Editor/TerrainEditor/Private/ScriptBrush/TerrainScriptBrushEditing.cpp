@@ -23,6 +23,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <Object/ObjectRegistry.h>
@@ -49,6 +50,7 @@ namespace rocks {
 namespace {
 
 constexpr StringView BrushCreateTitle("Create Script Brush");
+constexpr StringView BrushDuplicateTitle("Duplicate Script Brush");
 constexpr StringView BrushAssignTitle("Assign Script Brush");
 constexpr StringView BrushMoveTitle("Move Brush to Layer");
 constexpr StringView BrushReorderTitle("Reorder Layer Brush");
@@ -192,6 +194,52 @@ void TerrainScriptBrushEditing::NameBrush(ObjectHandle brush, TypeId type) noexc
         Log::Warning(LogTerrainEditor, "A new script brush could not be named: {Error}",
                      ErrorCodeName(named.Error()));
     }
+}
+
+ObjectHandle TerrainScriptBrushEditing::Duplicate(ObjectHandle brush) noexcept {
+    if (!Begin(LayerOf(brush))) {
+        return {};
+    }
+
+    // 읽지 못한 것(사라진 brush)은 복제가 실패로 알린다.
+    const auto refusal = editor::CheckActorDuplicate(target_.GetWorld(), brush);
+    if (refusal && refusal.Value() != editor::ActorDuplicateRefusal::None) {
+        (void)runner_.End(runner_.Refuse(TerrainScriptBrushNotCopiedText()));
+        return {};
+    }
+
+    ObjectHandle made{};
+    const auto copy = [&](TerrainChangeSink&) noexcept -> Result<void> {
+        auto copied = Copy(brush);
+        made = copied ? copied.Value() : ObjectHandle{};
+        return copied ? Result<void>::Success() : Result<void>::Failure(copied.Error());
+    };
+    const bool isDone =
+        runner_.Run(BrushDuplicateTitle, TerrainToolTransaction::Edit::CreateLambda(copy));
+    return runner_.End(isDone) ? made : ObjectHandle{};
+}
+
+Result<ObjectHandle> TerrainScriptBrushEditing::Copy(ObjectHandle brush) noexcept {
+    World& world = target_.GetWorld();
+    ObjectHandle copy{};
+    if (auto copied = editor::DuplicateActorsRecorded(target_.History(), world,
+                                                      Span<const ObjectHandle>(&brush, 1), {},
+                                                      Span<ObjectHandle>(&copy, 1));
+        !copied) {
+        return Result<ObjectHandle>::Failure(copied.Error());
+    }
+
+    // 사본은 이미 놓인 brush라 원본의 layer 끝에 붙는다. 닫을 때의 훅은 붙은 것을 그대로 둔다.
+    auto placed =
+        TerrainScriptBrushPlacement::PlaceCreated(world, Span<const ObjectHandle>(&copy, 1), {});
+    if (!placed) {
+        return Result<ObjectHandle>::Failure(placed.Error());
+    }
+
+    auto selected = selection_.Apply(
+        {.mode = editor::SelectionMode::Replace, .handles = Span<const ObjectHandle>(&copy, 1)});
+    return selected ? Result<ObjectHandle>::Success(copy)
+                    : Result<ObjectHandle>::Failure(selected.Error());
 }
 
 bool TerrainScriptBrushEditing::Assign(ObjectHandle brush, const Guid& layer) noexcept {
