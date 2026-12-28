@@ -168,4 +168,4 @@
 - 개정 107(2026-12-27): 16.5절 SSD105 — 머티리얼에 따라 더 요구하는 기능(`ShaderTypeDesc::materialFeatures`). 가상 텍스처 피드백(VirtualTexture 4.1절)이 base pass에서 쓴다.
 - 개정 108(2026-12-28): 7.2절 1항·16.2절 SH3 — storage image 형식 태그 `ShaderImageRgba16ui`(`rgba16ui`). 가상 텍스처의 압축 CS가 8 byte 블록을 적는다(VirtualTexture 6.5절).
 - 개정 109(2026-12-28): 7.2절 13항 — D3D11에서 셰이더가 적지 않는 렌더 타깃까지 묶는 pass의 PS storage image는 번호를 직접 적고, 대체 경로(SPIRV-Cross)도 그 번호를 지킨다(D3D 처리기 버전 9). 색 대상과 storage image를 합해서 세는 장치의 상한 `DeviceLimits::pixelOutputs`를 더했다(VirtualTexture 7.8절).
-- 개정 110(2026-12-28): 7.2절 13항 — 시험이 찾은 결함. SPIR-V 고쳐 쓰기가 binding을 모두 다시 매겨 원문에 적은 `u` 번호의 표시를 지웠고, D3D11 대체 경로는 그 자원을 자동 배정했다. `SpirvRewriteOptions::keptBindings`로 그 번호를 그대로 둔다.
+- 개정 111(2026-12-28): 7.2절 13항 — 시험이 찾은 결함. SPIR-V 고쳐 쓰기가 binding을 모두 다시 매겨 원문에 적은 `u` 번호의 표시를 지웠고, D3D11 대체 경로는 그 자원을 자동 배정했다. `SpirvRewriteOptions::keptBindings`로 그 번호를 그대로 둔다.
