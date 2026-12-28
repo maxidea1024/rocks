@@ -14,7 +14,7 @@ using namespace rocks::test::render_scene_test_support;
 
 constexpr AssetId PaintedAsset{Guid{0x5256544c4f440000ull, 1}};
 constexpr AssetId SecondMaterialAsset{Guid{0x5256544c4f440000ull, 2}};
-constexpr uint64 MaxFailedAttempts = 96;
+constexpr uint64 MaxTextureLodAttempts = 96;
 
 // 가상 텍스처에 그리는 정적 메시 하나가 있는 장면이다.
 struct PaintRig : LodRig {
@@ -359,7 +359,7 @@ TEST(WorldIntegration_VirtualTextureLodsResendAndRelease) {
 // 어느 할당이 실패해도 다음 프레임들이 목록을 보내고, 잡은 것을 남기지 않는다.
 TEST(WorldIntegration_VirtualTextureLodsRecoverFromAllocationFailure) {
     uint64 attempt = 1;
-    for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
+    for (bool failed = true; failed && attempt < MaxTextureLodAttempts; ++attempt) {
         PaintRig rig;
         rig.Look(StaticDistances[0]);
         REQUIRE(rig.Begin() && rig.AddStatic() && rig.Paint());
@@ -372,7 +372,7 @@ TEST(WorldIntegration_VirtualTextureLodsRecoverFromAllocationFailure) {
         CHECK(rig.Users(MeshAsset) == 0 && rig.Users(MaterialAsset) == 0);
     }
 
-    CHECK(attempt > 2 && attempt < MaxFailedAttempts);
+    CHECK(attempt > 2 && attempt < MaxTextureLodAttempts);
 }
 
 } // namespace rocks::test
