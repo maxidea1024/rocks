@@ -30,7 +30,7 @@ public:
 
     // 이름의 이벤트가 올 때까지 기다리고 그 앞의 기록까지 버린다. 제한 시간이 지나면 거짓이다.
     bool Wait(AccessibilityClientEvent event, StringView name, uint32 timeoutMs) noexcept;
-    // 기록을 비우고 더 적지 않는다.
+    // 기록의 저장소까지 돌려주고 더 적지 않는다. 돌아온 뒤에는 할당자를 쓰지 않는다.
     void Close() noexcept;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override;

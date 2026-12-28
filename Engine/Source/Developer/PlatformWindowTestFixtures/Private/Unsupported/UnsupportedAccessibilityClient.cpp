@@ -8,4 +8,8 @@ Result<void> RunAccessibilityClient(Allocator&, Window&, AccessibilityScript&&, 
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> HoldClosedAccessibilityEvents(Allocator&, Delegate<void()>&&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 } // namespace rocks::platform::testing

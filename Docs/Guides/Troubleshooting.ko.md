@@ -99,6 +99,7 @@
 | 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다 | 7.22 |
 | 물음이나 알림을 띄우다 `Text format arguments do not match the pattern`로 끝난다 | 7.23 |
 | Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다 | 7.24 |
+| 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.25 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -646,6 +647,14 @@
 - **원인:** 생성한 함수의 첫 인자 이름이 `c`였다. 코드가 지역 변수 `c`를 선언하면 겹친다.
 - **고침:** 인자 이름을 UE와 같은 `Parameters`로 바꿨다. 문맥 값은 `MaterialContextTime(Parameters)`처럼 읽는다.
 - **스펙:** [머티리얼 6장](../Design/MaterialSystem/06-IR/AdvancedNodes.ko.md) 6.13절 MS2f5.
+
+### 7.25 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
+
+- **증상:** `UiWindowHost_AccessibilityClientPressesAButton`이 한 번 끝났고, 다시 돌리면 통과했다.
+- **원인:** 시험용 이벤트 기록 객체(`Win64AccessibilityEvents`)의 `Close`가 `Array::Reset`을 불렀다. `Reset`은 원소만 지우고 저장소는 남긴다. UIA 스레드가 이 객체의 마지막 참조를 늦게 놓으면 저장소가 시험의 할당자보다 오래 남는다.
+- **확인한 방법:** 덤프의 할당자 `stats_`에 160 byte 할당 하나가 남아 있었다. 기록 하나가 40 byte이고 첫 할당이 네 칸이라 크기가 맞는다.
+- **고침:** `Close`가 `Array::Empty`로 저장소까지 돌려준다. OS가 참조를 늦게 놓는 상황은 `PlatformWindow_AccessibilityClosedEventsKeepNoStorage`가 만든다.
+- **같은 실수를 피하려면:** 할당자보다 오래 살 수 있는 객체(COM, 다른 스레드가 쥔 참조)가 배열을 비울 때는 `Reset`이나 `Clear`가 아니라 `Empty`를 쓴다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

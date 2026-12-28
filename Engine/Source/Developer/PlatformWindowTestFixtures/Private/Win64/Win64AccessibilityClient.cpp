@@ -871,4 +871,30 @@ Result<void> RunAccessibilityClient(Allocator& allocator, Window& window,
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
+Result<void> HoldClosedAccessibilityEvents(Allocator& allocator,
+                                           Delegate<void()>&& whileHeld) noexcept {
+    ComRef<Win64AccessibilityEvents> events;
+    events.Attach(Win64AccessibilityEvents::Create(allocator));
+    BSTR text = SysAllocString(L"Held");
+    if (!events || !text) {
+        SysFreeString(text);
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    (void)events->HandleNotificationEvent(nullptr, NotificationKind_Other,
+                                          NotificationProcessing_All, text, nullptr);
+    SysFreeString(text);
+    // 적히지 않았으면 볼 것이 없다(기다리지 않고 확인만 한다).
+    if (!events->Wait(AccessibilityClientEvent::Announcement, "Held", 0)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    events->Close();
+    if (whileHeld.IsBound()) {
+        whileHeld.Execute();
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::platform::testing
