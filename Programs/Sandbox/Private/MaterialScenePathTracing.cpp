@@ -40,6 +40,9 @@ using radia_test::RadiaSurfaceHit;
 // 하늘 cube와 BLAS, 셰이더가 준비되는 데 걸리는 수보다 넉넉하다.
 constexpr uint32 PathSceneWarmupFrames = 16;
 constexpr uint32 PathSceneSamples = 64;
+// 튕긴 빛만 있는 방의 표본 수다. 빛을 내는 작은 면에 우연히 닿은 경로만 밝아서 잡음이 크다.
+// 1024개면 픽셀의 4.3%, 2048개면 1.8%가 PathScenePixelTolerance를 넘는다.
+constexpr uint32 PathSceneBouncedSamples = 2048;
 // 적응 표본의 픽셀이 쉴 수 있는 가장 적은 표본 수다.
 constexpr uint32 PathSceneAdaptiveSamples = 8;
 // 목표 수에 이른 뒤에 더 그리는 수다.
@@ -54,7 +57,7 @@ constexpr double PathSceneSunSine = 0.1;
 
 // CPU 답을 구하는 픽셀의 간격이다.
 constexpr uint32 PathScenePixelStep = 4;
-// 표본 64개의 잡음이다. 평균은 픽셀이 많아 훨씬 가깝다.
+// 표본의 잡음이다. 평균은 픽셀이 많아 훨씬 가깝다.
 constexpr double PathScenePixelTolerance = 0.25;
 constexpr double PathSceneAverageTolerance = 0.03;
 constexpr uint32 PathSceneWrongShare = 20;
@@ -75,6 +78,11 @@ constexpr uint32 PathSceneEdgePixels = 40;
 
 usize PixelCount() noexcept {
     return static_cast<usize>(PathTracingSceneSize.x) * static_cast<usize>(PathTracingSceneSize.y);
+}
+
+uint32 SamplesOf(PathTracingSceneContent content) noexcept {
+    return content == PathTracingSceneContent::BouncedOnly ? PathSceneBouncedSamples
+                                                           : PathSceneSamples;
 }
 
 bool IsRoom(PathTracingSceneContent content) noexcept {
@@ -325,26 +333,27 @@ bool PathTracingSceneIsLayered(PathTracingSceneContent content) noexcept {
 }
 
 uint32 PathTracingSceneFrames(PathTracingSceneContent content) noexcept {
-    return PathSceneWarmupFrames + PathSceneSamples + PathSceneIdleFrames + 1 +
+    return PathSceneWarmupFrames + SamplesOf(content) + PathSceneIdleFrames + 1 +
            (PathSceneShowsModels(content) ? 1u : 0u);
 }
 
-PathTracingSceneStep PathTracingSceneStepOf(uint32 frame) noexcept {
-    constexpr uint32 LastSample = PathSceneWarmupFrames + PathSceneSamples - 1;
+PathTracingSceneStep PathTracingSceneStepOf(PathTracingSceneContent content,
+                                            uint32 frame) noexcept {
+    const uint32 lastSample = PathSceneWarmupFrames + SamplesOf(content) - 1;
     PathTracingSceneStep step;
     if (frame == PathSceneWarmupFrames) {
         step.image = PathTracingSceneImage::First;
         step.cut = true;
     } else if (frame == PathSceneWarmupFrames + PathSceneAdaptiveSamples - 1) {
         step.image = PathTracingSceneImage::Eighth;
-    } else if (frame == LastSample) {
+    } else if (frame == lastSample) {
         step.image = PathTracingSceneImage::Full;
-    } else if (frame == LastSample + PathSceneIdleFrames) {
+    } else if (frame == lastSample + PathSceneIdleFrames) {
         step.image = PathTracingSceneImage::Finished;
-    } else if (frame == LastSample + PathSceneIdleFrames + 1) {
+    } else if (frame == lastSample + PathSceneIdleFrames + 1) {
         step.image = PathTracingSceneImage::Restarted;
         step.cut = true;
-    } else if (frame == LastSample + PathSceneIdleFrames + 2) {
+    } else if (frame == lastSample + PathSceneIdleFrames + 2) {
         step.image = PathTracingSceneImage::Raster;
         step.cut = true;
     }
@@ -645,7 +654,7 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
     // 경로 추적은 렌더 경로를 가리지 않는다.
     view.renderPath =
         IsRoom(content) ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
-    view.post.pathTracing.samplesPerPixel = PathSceneSamples;
+    view.post.pathTracing.samplesPerPixel = SamplesOf(content);
     view.post.pathTracing.maxBounces = BouncesOf(content);
     view.post.pathTracing.parts = PathPartsOf(content);
     view.post.pathTracing.emissiveMaterials = PathPartsKeepBouncedEmission(content);

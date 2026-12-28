@@ -16121,7 +16121,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
 
     for (uint32 index = 0; ok && index < PathTracingSceneFrames(sceneContent); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
-        const PathTracingSceneStep step = PathTracingSceneStepOf(index);
+        const PathTracingSceneStep step = PathTracingSceneStepOf(sceneContent, index);
         const bool reads = step.image != PathTracingSceneImage::None;
         const render::ViewDesc view = MakePathTracingSceneView(sceneContent, step);
         gpu.CollectSceneReadbacks(device, PathTracingSceneId);
@@ -16133,6 +16133,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
             packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);

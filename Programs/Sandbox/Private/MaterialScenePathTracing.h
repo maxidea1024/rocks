@@ -125,7 +125,8 @@ struct PathTracingSceneStep {
 // 여러 겹 표면의 설정으로 쿠킹한 콘텐츠의 내용인가다.
 bool PathTracingSceneIsLayered(PathTracingSceneContent content) noexcept;
 rocks::uint32 PathTracingSceneFrames(PathTracingSceneContent content) noexcept;
-PathTracingSceneStep PathTracingSceneStepOf(rocks::uint32 frame) noexcept;
+PathTracingSceneStep PathTracingSceneStepOf(PathTracingSceneContent content,
+                                            rocks::uint32 frame) noexcept;
 
 const char* PathTracingSceneName(PathTracingSceneContent content) noexcept;
 // 이 내용이 radia_test의 물체 object를 그리는가다. 반투명 내용은 자기 상자를 그린다.

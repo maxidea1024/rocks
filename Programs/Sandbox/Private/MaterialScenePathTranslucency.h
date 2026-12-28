@@ -78,6 +78,13 @@ bool PathBoxFillsPixel(const PathTranslucencyBox& box, const radia_test::RadiaCa
                        const rocks::Vec3d& start, rocks::uint32 column, rocks::uint32 row,
                        rocks::uint32 axis) noexcept;
 
+// 상자의 모서리 하나라도 픽셀 필터를 지나는가다. 거짓이면 상자가 필터를 모두 덮거나 전혀 덮지
+// 않는다. 가려진 모서리도 센다. 얇은 판의 귀는 필터의 네 귀 사이로 들어올 수 있어 네 귀만 봐서는
+// 모른다.
+bool PathBoxEdgeCrossesPixel(const PathTranslucencyBox& box,
+                             const radia_test::RadiaCameraRays& rays, const rocks::Vec3d& start,
+                             rocks::uint32 column, rocks::uint32 row) noexcept;
+
 // 자기 상자를 그리지 않는 내용이면 비어 있다.
 rocks::Span<const PathTranslucencyBox>
 PathTranslucencyBoxes(PathTracingSceneContent content) noexcept;
