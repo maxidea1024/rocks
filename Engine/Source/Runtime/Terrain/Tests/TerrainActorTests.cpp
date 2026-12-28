@@ -269,6 +269,10 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.maxDrawDistance == 0.0f);
         CHECK(proxy.negativeZBoundsExtension == 0.0f && proxy.positiveZBoundsExtension == 0.0f);
         CHECK(!proxy.enablePolyte && proxy.polyteGroups.IsEmpty());
+        CHECK(proxy.virtualTextures.IsEmpty() && !proxy.virtualTextureRenderWithQuad &&
+              proxy.virtualTextureQuadHighQuality);
+        CHECK(proxy.virtualTextureNumLods == 6 && proxy.virtualTextureLodBias == 0);
+        CHECK(proxy.virtualTextureMainPass == VirtualTextureMainPass::Always);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(proxy.maxPaintedLayersPerComponent == 0);
         CHECK(!proxy.bakeMaterialPositionOffsetIntoCollision);

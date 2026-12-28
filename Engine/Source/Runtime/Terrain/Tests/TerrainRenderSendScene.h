@@ -44,6 +44,7 @@ public:
     // LOD 보기 모드의 바탕이 여덟이다.
     static constexpr usize MaxItemMaterials = 8;
     static constexpr usize MaxItemLods = 8;
+    static constexpr usize MaxItemWeightmaps = 4;
 
     struct Item {
         SlotHandle handle{};
@@ -64,6 +65,11 @@ public:
         usize overlayCount = 0;
         SceneTerrainOverlay overlays[MaxItemMaterials]{};
         ObjectHandle polyteMesh;
+        usize weightmapCount = 0;
+        render::RenderTextureRef weightmaps[MaxItemWeightmaps]{};
+        usize virtualTextureCount = 0;
+        render::RenderVirtualTextureId
+            virtualTextures[render::RenderMaxVirtualTexturesPerInstance]{};
     };
 
     // 텍스처 하나와 지금까지 올린 내용이다(mip 0부터 꽉 찬 행).
@@ -474,6 +480,20 @@ private:
         item.deltaCount = desc.mipToMipMaxDeltas.Size();
         item.blockCount = desc.heightBlocks.Size();
         item.firstBlock = desc.heightBlocks.IsEmpty() ? Vec2{} : desc.heightBlocks[0];
+        REQUIRE(desc.weightmaps.Size() <= MaxItemWeightmaps &&
+                desc.virtualTexture.textures.Size() <= render::RenderMaxVirtualTexturesPerInstance);
+        item.weightmapCount = desc.weightmaps.Size();
+        for (usize index = 0; index < item.weightmapCount; ++index) {
+            item.weightmaps[index] = desc.weightmaps[index];
+        }
+
+        item.virtualTextureCount = desc.virtualTexture.textures.Size();
+        for (usize index = 0; index < item.virtualTextureCount; ++index) {
+            item.virtualTextures[index] = desc.virtualTexture.textures[index];
+        }
+
+        item.desc.weightmaps = {};
+        item.desc.virtualTexture.textures = {};
         item.desc.lodToMaterial = {};
         item.desc.mipToMipMaxDeltas = {};
         item.desc.heightBlocks = {};

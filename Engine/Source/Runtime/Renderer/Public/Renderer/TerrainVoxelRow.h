@@ -24,6 +24,8 @@ struct TerrainVoxelRow {
     RenderTextureRef heightmap;
     Vec4 heightmapScaleBias;
     uint32 heightmapRevision = 0;
+    // 구멍의 내용 번호다. 구멍은 마스크 머티리얼의 점유를 바꾼다.
+    uint32 holeRevision = 0;
     int32 lodBias = 0;
     Vec4 weightmapScaleBias;
     Vec2 weightmapSubsectionOffset;

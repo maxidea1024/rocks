@@ -94,7 +94,8 @@ public:
     }
 
     // 행 값 revision이다(45.2.9절 — 추가·값 교체마다 테이블 전체 counter에서 새 값을 받는다. 제거·
-    // 재추가에도 앞 값으로 돌아가지 않는다). 그림자 캐시 서명이 읽는다.
+    // 재추가에도 앞 값으로 돌아가지 않는다). 가상 텍스처의 편집만 실은 교체는 올리지 않는다. 그림자
+    // 캐시 서명이 읽는다.
     uint64 Revision(uint32 row) const noexcept {
         return rows_[row].revision;
     }

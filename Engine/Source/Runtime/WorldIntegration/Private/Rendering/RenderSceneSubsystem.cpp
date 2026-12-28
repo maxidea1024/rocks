@@ -39,10 +39,10 @@
 #include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+#include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
 #include "RenderLightReader.h"
 #include "ShadowSettings.h"
-#include "VirtualTextureReference.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
 
@@ -75,51 +75,6 @@ static_assert(PrimitiveComponent::MaxVirtualTextures ==
 
 inline constexpr LogCategory LogRenderScene{"WorldIntegration.RenderScene"};
 
-// component의 가상 텍스처 값을 렌더 데이터로 옮긴다. 빈 참조, 에셋 안의 객체를 가리키는 참조,
-// 되풀이된 참조는 뺀다. 남은 것이 없으면 목록이 비어 있다. 손으로 고친 파일의 값은 setter를 지나지
-// 않았을 수 있어 범위로 자른다. 자르지 않으면 렌더러가 물체를 통째로 거부한다.
-Result<render::RenderPrimitiveVirtualTextureDesc>
-BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) noexcept {
-    using Built = Result<render::RenderPrimitiveVirtualTextureDesc>;
-    render::RenderPrimitiveVirtualTextureDesc desc;
-    const Span<const SoftObjectRef<Object>> references = component.VirtualTextures();
-    if (references.IsEmpty()) {
-        return Built::Success(desc);
-    }
-
-    auto textures = arena.TryNewArray<render::RenderVirtualTextureId>(references.Size());
-    if (!textures) {
-        return Built::Failure(textures.Error());
-    }
-
-    usize count = 0;
-    for (const SoftObjectRef<Object>& reference : references) {
-        const render::RenderVirtualTextureId id{reference.asset};
-        bool known = !IsVirtualTextureReference(reference);
-        for (usize index = 0; index < count; ++index) {
-            known = known || textures.Value()[index] == id;
-        }
-
-        if (!known && count < render::RenderMaxVirtualTexturesPerInstance) {
-            textures.Value()[count++] = id;
-        }
-    }
-
-    desc.textures = Span<const render::RenderVirtualTextureId>(textures.Value().Data(), count);
-    desc.lodBias = static_cast<int8>(math::Clamp(component.VirtualTextureLodBias(),
-                                                 PrimitiveComponent::MinVirtualTextureLodBias,
-                                                 PrimitiveComponent::MaxVirtualTextureLodBias));
-    desc.cullMips = static_cast<uint8>(math::Clamp(component.VirtualTextureCullMips(), 0,
-                                                   PrimitiveComponent::MaxVirtualTextureCullMips));
-    desc.minCoverage =
-        static_cast<uint8>(math::Clamp(component.VirtualTextureMinCoverage(), 0,
-                                       PrimitiveComponent::MaxVirtualTextureMinCoverage));
-    desc.mainPass =
-        static_cast<render::RenderVirtualTextureMainPass>(component.VirtualTextureMainPass());
-    desc.castHiddenShadow = component.CastsHiddenShadow();
-    return Built::Success(desc);
-}
-
 template <class T>
 Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexcept {
     if (source.IsEmpty()) {
@@ -136,6 +91,37 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
     }
 
     return Result<Span<const T>>::Success(Span<const T>(copied.Value().Data(), source.Size()));
+}
+
+// component의 가상 텍스처 값을 렌더 데이터로 옮긴다. 그릴 항목이 없으면 목록이 비어 있다. 손으로
+// 고친 파일의 값은 setter를 지나지 않았을 수 있어 범위로 자른다. 자르지 않으면 렌더러가 물체를
+// 통째로 거부한다.
+Result<render::RenderPrimitiveVirtualTextureDesc>
+BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) noexcept {
+    using Built = Result<render::RenderPrimitiveVirtualTextureDesc>;
+    render::RenderPrimitiveVirtualTextureDesc desc;
+    auto textures = CopyToArena(arena, CollectVirtualTextures(component.VirtualTextures()).View());
+    if (!textures) {
+        return Built::Failure(textures.Error());
+    }
+
+    desc.textures = textures.Value();
+    if (desc.textures.IsEmpty()) {
+        return Built::Success(desc);
+    }
+
+    desc.lodBias = static_cast<int8>(math::Clamp(component.VirtualTextureLodBias(),
+                                                 PrimitiveComponent::MinVirtualTextureLodBias,
+                                                 PrimitiveComponent::MaxVirtualTextureLodBias));
+    desc.cullMips = static_cast<uint8>(math::Clamp(component.VirtualTextureCullMips(), 0,
+                                                   PrimitiveComponent::MaxVirtualTextureCullMips));
+    desc.minCoverage =
+        static_cast<uint8>(math::Clamp(component.VirtualTextureMinCoverage(), 0,
+                                       PrimitiveComponent::MaxVirtualTextureMinCoverage));
+    desc.mainPass =
+        static_cast<render::RenderVirtualTextureMainPass>(component.VirtualTextureMainPass());
+    desc.castHiddenShadow = component.CastsHiddenShadow();
+    return Built::Success(desc);
 }
 
 bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {

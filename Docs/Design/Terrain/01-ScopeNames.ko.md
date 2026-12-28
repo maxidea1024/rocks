@@ -36,7 +36,7 @@ UE `Landscape` 런타임 모듈과 `LandscapeEditor` 에디터 모듈의 기능�
 | 런타임 edge fixup(`ULandscapeHeightmapTextureEdgeFixup`·`FLandscapeGroup`·`landscape.PatchStreamingMipEdges`) | 들이지 않는다 | 쿠킹 때 맞춘다(TND15 — 9.3절) |
 | 정적 조명 lightmap(`LandscapeLight.cpp`, `StaticLightingResolution`, `bCastStaticShadow`) | 들이지 않는다 | Rocks 정적 조명 굽기 계획이 생길 때 그 문서가 정한다(렌더러 RS7 `StaticLighting::Baked` 표본) |
 | Nanite 지형(`ULandscapeNaniteComponent`) | TN15f([16장](16-PolyteTerrain.ko.md)) | Polyte 메시(PY1–PY10) 위에 선다 |
-| runtime virtual texture 그리기 | 후속 TN15 | [가상 텍스처](../VirtualTexture/README.ko.md)의 VT6 |
+| runtime virtual texture 그리기 | 들임(TN15) | [가상 텍스처](../VirtualTexture/README.ko.md)의 VT6 |
 | ray tracing 지형 형상 | 후속 | 렌더러 RS11 `RayScene` 뒤 |
 | Blueprint brush(`ALandscapeBlueprintBrushBase`)·Blueprint 사용자 도구(`LE/Private/LandscapeEdModeBPCustomTools.cpp`) | 후속 TN15에서 Sparks 스크립트 brush·사용자 도구로 | Rocks에는 Blueprint가 없다. 같은 자리(절차 edit layer)는 5장이 먼저 마련한다 |
 | LandscapePatch 플러그인(`Engine/Plugins/Editor/LandscapePatch` — 메시에 붙는 patch edit layer) | TN15a–TN15d(15장) | 절차 edit layer 위에 선다 |

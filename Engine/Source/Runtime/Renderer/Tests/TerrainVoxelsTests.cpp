@@ -637,14 +637,18 @@ TEST(TerrainVoxels_TracksOnlyWhatChanges) {
     REQUIRE(bench.Track(BothReady));
     CHECK(bench.table.Revision(0) != revision && bench.tracker.Changes().IsEmpty());
 
-    // 행 1의 texel만 바뀌었다: 옛 상자와 새 상자(같은 자리)뿐이다.
-    second.heightmapRevision = 7;
-    REQUIRE(bench.Replace(1, second));
-    REQUIRE(bench.Track(BothReady));
-    REQUIRE(bench.tracker.Changes().Size() == 2);
-    for (const TerrainVoxelChange& change : bench.tracker.Changes()) {
-        CHECK(change.dirtyLevels == AllFourLevels && change.staleLevels == 0 &&
-              change.bounds.min.x == ComponentSize);
+    // 행 1의 높이나 구멍의 texel만 바뀌었다: 옛 상자와 새 상자(같은 자리)뿐이다.
+    uint32 TerrainRenderDesc::* const contents[] = {&TerrainRenderDesc::heightmapRevision,
+                                                    &TerrainRenderDesc::holeRevision};
+    for (uint32 TerrainRenderDesc::* const content : contents) {
+        second.*content = 7;
+        REQUIRE(bench.Replace(1, second));
+        REQUIRE(bench.Track(BothReady));
+        REQUIRE(bench.tracker.Changes().Size() == 2);
+        for (const TerrainVoxelChange& change : bench.tracker.Changes()) {
+            CHECK(change.dirtyLevels == AllFourLevels && change.staleLevels == 0 &&
+                  change.bounds.min.x == ComponentSize);
+        }
     }
 
     // 텍스처 머티리얼의 값만 바뀌었다: LOD 0을 쓰는 단계 0·1만 stale이고 점유는 그대로다.

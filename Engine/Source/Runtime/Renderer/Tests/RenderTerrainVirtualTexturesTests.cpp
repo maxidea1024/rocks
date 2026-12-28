@@ -109,8 +109,9 @@ struct VirtualTextureBench {
         return Step(changes) && scene.Terrains().Find(add.id) != nullptr;
     }
 
-    bool Change(uint32 index, const TerrainRenderDesc& desc) noexcept {
-        const RenderTerrainUpdate update{Terrain(index), desc};
+    bool Change(uint32 index, const TerrainRenderDesc& desc,
+                bool onlyVirtualTextureEdit = false) noexcept {
+        const RenderTerrainUpdate update{Terrain(index), desc, onlyVirtualTextureEdit};
         SceneChangeList changes;
         changes.terrainUpdates = Span<const RenderTerrainUpdate>(&update, 1);
         return Step(changes);
@@ -518,6 +519,15 @@ TEST(RenderTerrainVirtualTextures_LeavesTheMainPass) {
     const uint64 settled = table.Revision(0);
     REQUIRE(bench.Step());
     CHECK(!bench.mainPassChanged && table.Revision(0) == settled);
+
+    // 가상 텍스처의 편집만 실은 교체는 주 pass에서 빠진 채로 두고 revision도 올리지 않는다.
+    desc.virtualTextureEdit.min = IntVec2(3, 3);
+    desc.virtualTextureEdit.max = IntVec2(4, 4);
+    REQUIRE(bench.Change(0, desc, true));
+    CHECK(bench.DrawnFlagsOf(0) == 0 && !bench.mainPassChanged);
+    CHECK(table.Revision(0) == settled);
+    CHECK(!bench.scene.TerrainVirtualTextures().Damage().IsEmpty());
+    desc.virtualTextureEdit = render::RenderTerrainVirtualTextureEdit{};
 
     desc.virtualTexture.castHiddenShadow = true;
     REQUIRE(bench.Change(0, desc));

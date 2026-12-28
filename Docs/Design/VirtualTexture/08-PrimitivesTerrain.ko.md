@@ -27,7 +27,7 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 | `virtualTextureLodBias` | 0 | 0–7. 사각형으로 그리면 뜻이 없다 |
 | `virtualTextureMainPass` | `Always` | |
 
-지형 component는 자기 필드 대신 proxy의 값을 쓴다. component의 "Virtual Texture" 분류는 Inspector에서 숨긴다. 값의 검사와 자르기는 `PrimitiveComponent`의 것과 같다. `TerrainRenderDesc::virtualTexture`는 물체와 같은 `RenderPrimitiveVirtualTextureDesc`이고, 지형만의 값은 `virtualTextureNumLods`와 `virtualTextureHeight`(메시, 픽셀 bilinear, 픽셀 삼각형)다. 스플라인 메시에는 `virtualTextureMainPassMaxDrawDistance`(기본 0, 0 이상, cm)를 더한다(EngineRuntime 46장). 그 거리 밖에서는 메시를 주 pass에 그리지 않고 가상 텍스처의 그림만 남긴다. 값이 0보다 크고, 가상 텍스처가 켜졌고, 목록의 가상 텍스처 가운데 하나라도 이 장면에 있으면 최대 그리기 거리는 이 값과 원래 값 가운데 작은 쪽이다(원래 값의 0은 무한이다). 이 조건은 렌더러가 본다. UE는 장치가 가상 텍스처를 쓰고 목록이 비지 않았으면 늘 줄인다. 그러면 볼륨이 없는 장면에서 물체가 아무 그림도 남기지 않고 사라진다. 가상 텍스처에 그릴 때는 그리기 거리를 보지 않는다.
+지형 component는 자기 필드 대신 proxy의 값을 쓴다. component의 "Virtual Texture" 분류는 Inspector에서 숨긴다. 목록과 값을 렌더러에 보낼 때 자르는 규칙은 `PrimitiveComponent`의 것과 같다(`CollectVirtualTextures`를 같이 쓴다). `TerrainRenderDesc::virtualTexture`는 물체와 같은 `RenderPrimitiveVirtualTextureDesc`이고, 지형만의 값은 `virtualTextureNumLods`와 `virtualTextureHeight`(메시, 픽셀 bilinear, 픽셀 삼각형)다. 스플라인 메시에는 `virtualTextureMainPassMaxDrawDistance`(기본 0, 0 이상, cm)를 더한다(EngineRuntime 46장). 그 거리 밖에서는 메시를 주 pass에 그리지 않고 가상 텍스처의 그림만 남긴다. 값이 0보다 크고, 가상 텍스처가 켜졌고, 목록의 가상 텍스처 가운데 하나라도 이 장면에 있으면 최대 그리기 거리는 이 값과 원래 값 가운데 작은 쪽이다(원래 값의 0은 무한이다). 이 조건은 렌더러가 본다. UE는 장치가 가상 텍스처를 쓰고 목록이 비지 않았으면 늘 줄인다. 그러면 볼륨이 없는 장면에서 물체가 아무 그림도 남기지 않고 사라진다. 가상 텍스처에 그릴 때는 그리기 거리를 보지 않는다.
 
 모든 필드는 실행 중에 고칠 수 있다. 고치면 그 물체의 렌더 상태를 다시 만든다.
 
@@ -82,12 +82,12 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 - 각 level에서 겹치는 이은 타일을 다시 그리기에 넣는다(3.4절).
 - 우선순위: 에디터에서 고른 물체와 `Invalidate(High)`가 먼저다. UE는 물체의 변경이 늘 보통이다.
 
-**지형.** 렌더 장면(`RenderSceneSubsystem`)은 지형의 heightmap과 weightmap에서 고친 사각형을 이미 받는다(`UpdateTextureRegion`, Renderer 45장). 그 사각형을 component의 정점 범위로 바꿔 그 component의 **값 교체에 함께 싣는다**(`TerrainRenderDesc::virtualTextureEdit`). 높이를 고친 component는 원래 값 교체를 보내고, weight를 고친 것은 가상 텍스처에 그릴 때만 보낸다. 고친 범위와 새 bounds가 다른 packet으로 갈라지지 않는다. 갈라지면 옛 bounds로 정한 범위가 볼륨의 다른 자리를 가리킨다.
+**지형.** 렌더 장면(`RenderSceneSubsystem`)은 지형의 heightmap과 weightmap에서 고친 사각형을 이미 받는다(`UpdateTextureRegion`, Renderer 45장). 그 사각형을 component의 정점 범위로 바꿔 그 component의 **값 교체에 함께 싣는다**(`TerrainRenderDesc::virtualTextureEdit`). 높이를 고친 component는 원래 값 교체를 보내고, weight를 고친 것은 가상 텍스처에 그리거나 그 텍스처의 구멍을 읽을 때만 보낸다(구멍의 내용 번호 `holeRevision`은 Renderer 37.5s절). weight만 고친 교체는 `RenderTerrainUpdate::onlyVirtualTextureEdit`를 켜서 보낸다. 그러면 행의 revision이 오르지 않아 정적 그림자와 광선 추적의 삼각형을 다시 만들지 않는다. 칠한 모습을 읽는 마스크 그림자와 Radia 카드는 머티리얼의 텍스처 내용 번호로 따로 안다(Renderer 45장 개정 650). 고친 범위와 새 bounds가 다른 packet으로 갈라지지 않는다. 갈라지면 옛 bounds로 정한 범위가 볼륨의 다른 자리를 가리킨다.
 
 1. heightmap은 그 texel을 읽는 component의 것이고, weightmap은 자기 텍스처 목록(`TerrainRenderDesc::weightmaps`)에 그것이 있는 component의 것이다. `virtualTextures`가 빈 component에는 만들지 않는다.
-2. **mip 0의 사각형으로 정한다.** 낮은 mip은 mip 0에서 만든다. 낮은 mip의 texel은 넓어서, 그것까지 범위로 바꾸면 붓을 댈 때마다 component 전체가 된다. 낮은 mip의 갱신이 이미 모은 범위 밖에 닿으면 그 texel이 덮는 자리도 넣는다. mip 0만 올라가고 낮은 mip이 실패했다가 뒤늦게 올라가는 때다.
+2. **mip 0의 사각형으로 정한다.** 낮은 mip은 mip 0에서 만든다. 낮은 mip의 texel은 넓어서, 그것까지 범위로 바꾸면 붓을 댈 때마다 component 전체가 된다. 낮은 mip의 texel은 바로 아래 mip의 2×2에서만 나오므로, 이미 모은 정점의 texel에서 온 것인지를 정확히 견준다. 그 밖의 texel이 있으면 그것이 덮는 자리도 넣는다. mip 0만 올라가고 낮은 mip이 실패했다가 뒤늦게 올라가는 때다.
 3. subsection의 경계에서는 texel이 겹치므로 texel마다 자기 subsection의 정점으로 바꾼다.
-4. component마다 사각형 하나로 합친다. packet이 거부되면 다음에 싣고, 받아들여지면 비운다. 아직 보내지 않은 component의 것은 버린다. 추가가 전체를 다시 그린다.
+4. component마다 사각형 하나로 합친다. packet이 거부되면 다음에 싣고, 받아들여지면 비운다. 아직 보내지 않은 component의 것은 버린다. 추가가 전체를 다시 그린다. 그 사이에 값을 바꿔도 남기되, 읽는 heightmap의 자리나 칸 수가 바뀌었거나 목록이 비면 버린다.
 5. 렌더러는 사각형에 component의 높이 범위를 더해 세계 상자로 바꾼다. 높이 범위는 값 교체의 앞과 뒤를 합친 것이다.
 6. component의 해시에는 변환, Actor의 위치, 칸 수와 시작 칸, heightmap의 id와 배치, weightmap의 배치, 고른 머티리얼과 그 구조 번호와 고른 까닭, 그리는 LOD의 범위와 높이 방식, `virtualTexture.lodBias`와 `cullMips`와 `minCoverage`, heightmap의 mip bias(`TerrainRenderDesc::lodBias`), 정렬 우선순위가 들어간다. **bounds와 heightmap의 내용 번호는 넣지 않는다.** 높이를 고치면 둘 다 바뀌는데, 넣으면 붓이 닿은 자리만 다시 그리는 뜻이 없어진다. 머티리얼의 텍스처 파라미터도 넣지 않는다. 넣으면 다른 까닭으로 해시를 다시 볼 때만 반영되어 결과가 편집 순서에 달린다.
 7. 붓이 새 텍스처를 만드는 때(layer의 첫 칠, heightmap 교체)에는 머티리얼이나 heightmap의 id가 달라져 component 전체를 다시 그린다.
@@ -96,13 +96,14 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 고친 높이가 닿는 거리는 그리는 LOD에 달렸다. 정점은 그 LOD의 heightmap mip에서 높이를 읽는다. texel 하나를 고치면 LOD L의 정점 하나가 움직이고, 그 정점을 쓰는 삼각형이 격자 두 칸까지 바뀐다. LOD L의 격자 한 칸은 2^(L+1)칸을 넘지 않는다. 둘로 나누어 넓힌다.
 
 - 가장 자세한 LOD(강제 LOD가 있으면 그 LOD)가 0이면 사각형을 한 칸, 아니면 2^(L+2)칸 넓히고 component 안으로 자른다.
-- 더 거친 LOD는 거친 페이지에서만 고른다. 6.2절 3의 식에서 그 거리는 페이지 폭의 2^(`lodBias` + 2) × q ÷ d배를 넘지 않는다(q는 칸 하나의 세계 크기, d는 component의 지름). 다시 그릴 상자마다 이 비율(`pageMargin`)을 함께 적고, level마다 그 level의 페이지 폭을 곱해 더 넓힌다. 63칸 component에 `lodBias` 0이면 페이지 폭의 4%다. 가장 거친 LOD의 거리를 모든 level에 쓰면 붓을 댈 때마다 component 전체를 다시 그린다.
-- weight만 고쳤거나 사각형으로 그리는 지형은 정점의 높이가 바뀌지 않는다. 한 칸만 넓힌다. bilinear 필터가 옆 칸까지 닿기 때문이다.
+- 더 거친 LOD는 거친 페이지에서만 고른다. 6.2절 3의 식에서 그 거리는 페이지 폭의 2^(`lodBias` + 2) ÷ 칸 수배를 넘지 않는다. 칸의 대각선으로 잰 값이라 지형이 볼륨에서 어느 쪽으로 돌아 있어도 모자라지 않는다. 다시 그릴 상자마다 이 비율(`pageMargin`)을 함께 적고, level마다 그 level의 페이지 폭을 곱해 더 넓힌다. 63칸 component에 `lodBias` 0이면 페이지 폭의 6%다. 가장 거친 LOD의 거리를 모든 level에 쓰면 붓을 댈 때마다 component 전체를 다시 그린다.
+- weight만 고쳤거나 사각형으로 그리는 지형은 정점의 높이가 바뀌지 않는다. 한 칸만 넓힌다. bilinear 필터가 옆 칸까지 닿기 때문이다. 사각형으로 그리게 정했어도 그릴 볼륨 가운데 하나라도 지형과 나란하지 않으면 메시로 그리므로(6.4절) 메시의 거리로 넓힌다.
 
 지형은 추가하고 빼는 대신 값을 그 자리에서 바꾼다. 그래서 행마다 기억하는 것을 이렇게 다룬다.
 
 - `virtualTextures` 목록이 바뀌면 옛 목록의 옛 상자를 다시 그리고 새로 그리는 것으로 친다. 목록에서 뺀 가상 텍스처에 지형이 남지 않는다.
 - 해시는 지형 표가 바뀌었거나 머티리얼의 판이나 상태가 바뀐 적용에서 가상 텍스처에 그리는 **모든** 지형 행을 다시 본다. LOD 격자의 칸은 다른 component가 들고 날 때도 바뀌기 때문이다. 지형의 행은 많아야 수천이다.
+- 제거와 추가의 그림이 같아도 짝을 지어 버리지 않는다(앞의 3은 물체의 규칙이다). 지형은 같은 값으로 빠졌다가 들어오는 일이 드물고, 해시에 넣지 않은 높이가 그 사이에 바뀌었을 수 있다.
 - 그림이 있는 조건은 "살아 있고, 게임이 보이게 했고, LOD 격자의 칸이 있고, 직전 프레임에 지형 자료가 상한을 넘지 않았다"이다. 조건이 바뀌면 옛 상자나 새 상자를 다시 그린다.
 
 머티리얼의 파라미터만 바꾼 것(`SetMaterialParameter…`)은 물체와 같이 다시 그리지 않는다.

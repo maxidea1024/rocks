@@ -66,7 +66,10 @@ class RenderTerrainScene;
 //   붙인다
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(DisplayName = "Terrain", HiddenInPicker)
+// 가상 텍스처 값은 주인 Actor의 것을 쓰므로 자기 필드를 숨긴다(Docs/Design/VirtualTexture 8.1절).
+ROCKS_CLASS(DisplayName = "Terrain", HiddenInPicker,
+            HideFields = "virtualTextures;virtualTextureLodBias;virtualTextureCullMips;"
+                         "virtualTextureMinCoverage;virtualTextureMainPass")
 class ROCKS_TERRAIN_API TerrainComponent : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 

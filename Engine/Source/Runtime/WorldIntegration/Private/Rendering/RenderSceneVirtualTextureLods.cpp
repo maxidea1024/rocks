@@ -8,8 +8,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
-
-#include "VirtualTextureReference.h"
+#include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
 // 런타임 가상 텍스처에 그리는 메시의 LOD를 모두 올려 목록으로 보낸다(Docs/Design/VirtualTexture
 // 6.2.1절). 인스턴스의 메시는 카메라로 고른 LOD라 가상 텍스처의 페이지에는 쓸 수 없다.

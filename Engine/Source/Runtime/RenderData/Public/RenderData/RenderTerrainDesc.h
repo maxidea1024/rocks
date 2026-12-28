@@ -91,6 +91,9 @@ struct TerrainRenderDesc {
     // weightmapScaleBias·weightmapSubsectionOffset을 쓴다. null이면 구멍이 없는 것으로 본다.
     RenderTextureRef holeWeightmap;
     uint32 holeChannel = 0;
+    // 그 weightmap에서 이 component가 읽는 영역의 내용 번호다. heightmapRevision처럼
+    // WorldIntegration이 채운다. 구멍을 칠하면 거리장과 카드를 다시 만든다.
+    uint32 holeRevision = 0;
 
     // --- 머티리얼 ---
     // 머티리얼 목록과 LOD마다 그 목록 번호(UE LODIndexToMaterialIndex — 수가 lastLodIndex + 1)다.
@@ -191,6 +194,9 @@ struct RenderTerrainAdd {
 struct RenderTerrainUpdate {
     RenderTerrainId id;
     TerrainRenderDesc desc;
+    // desc가 virtualTextureEdit 말고는 렌더러가 가진 값과 같은가다. 참이면 가상 텍스처의 페이지만
+    // 다시 그리고, 정적 그림자와 광선 추적의 삼각형은 그대로 쓴다.
+    bool onlyVirtualTextureEdit = false;
 };
 
 // 편집 선택 표시 교체다(TerrainRenderDesc::editorFlags — 다른 값은 그대로다).

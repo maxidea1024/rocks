@@ -413,6 +413,9 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         Row& row = rows_[update.id.slot.index];
         const bool regrouped = row.desc.lodGroupKey != update.desc.lodGroupKey ||
                                !(row.desc.gridCoord == update.desc.gridCoord);
+        const uint32 sentFlags = row.sentFlags;
+        const bool wasVisible = row.desc.visibleInMainPass;
+        const bool castShadow = row.desc.castShadow;
         TerrainRenderDesc released;
         Array<RenderMaterialId> oldMaterials(*allocator_);
         Result<void> copied = oldMaterials.TryAppend(row.materials.View());
@@ -430,7 +433,14 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
 
         lodGroupsDirty_ = lodGroupsDirty_ || regrouped;
         changed = true;
-        row.revision = ++revisionCounter_;
+        if (!update.onlyVirtualTextureEdit) {
+            row.revision = ++revisionCounter_;
+        } else if (row.sentFlags == sentFlags) {
+            // SetMainPass가 정한 값을 잃으면 다시 정할 때 revision이 오른다.
+            row.desc.visibleInMainPass = wasVisible;
+            row.desc.castShadow = castShadow;
+        }
+
         AddUsers(row.desc, materials);
         released.materials = oldMaterials.View();
         RemoveUsers(released, materials);

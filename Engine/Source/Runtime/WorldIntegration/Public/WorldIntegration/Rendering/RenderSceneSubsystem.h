@@ -47,6 +47,7 @@
 namespace rocks {
 
 struct RenderLightRead;
+struct TerrainTextureEdit;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
@@ -1086,8 +1087,8 @@ private:
     struct TerrainEntry {
         explicit TerrainEntry(Allocator& allocator) noexcept
             : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), heightBlocks(allocator),
-              materials(allocator), materialIds(allocator), sentMaterials(allocator),
-              staleMaterials(allocator) {
+              weightmaps(allocator), virtualTextures(allocator), materials(allocator),
+              materialIds(allocator), sentMaterials(allocator), staleMaterials(allocator) {
         }
 
         bool live = false;
@@ -1105,6 +1106,11 @@ private:
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
         Array<Vec2> heightBlocks;
+        // 머티리얼이 읽는 weightmap과 그려 넣을 가상 텍스처다(Docs/Design/VirtualTexture 8.3절).
+        Array<render::RenderTextureRef> weightmaps;
+        Array<render::RenderVirtualTextureId> virtualTextures;
+        // 렌더러가 아직 받지 않은, 텍스처에서 고친 자리다. 가상 텍스처에 그릴 때만 모은다.
+        render::RenderTerrainVirtualTextureEdit virtualTextureEdit;
         // 보낼 머티리얼과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
         Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
@@ -1112,14 +1118,17 @@ private:
         // 렌더러가 가진 값의 머티리얼(사용자를 잡았다 — 교체가 받아들여지면 놓는다)이다.
         Array<SceneMaterialRef> sentMaterials;
         bool sentUsed = false;
-        // 렌더러가 가진 값의 heightmap이다(텍스처 회수가 본다).
+        // 렌더러가 가진 값의 heightmap과 구멍 weightmap이다(텍스처 회수가 본다).
         render::RenderTextureRef sentHeightmap;
+        render::RenderTextureRef sentHoles;
         // 값 교체로 밀려난, 아직 보내지 않은 머티리얼이다(새 머티리얼을 잡은 뒤 놓는다).
         Array<SceneMaterialRef> staleMaterials;
         bool staleUsed = false;
         // 추가가 렌더러에 갔다·보낼 값이 있다(추가 또는 교체)·이번 packet에 실었다.
         bool addSent = false;
         bool dirty = false;
+        // 보낼 것이 virtualTextureEdit뿐이다.
+        bool onlyVirtualTextureEdit = false;
         bool inFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
@@ -1134,6 +1143,11 @@ private:
     static const SceneMaterialRef& GrassMapMaterial(const TerrainEntry& entry) noexcept;
     uint64 GrassMapMaterialVersion(const TerrainEntry& entry) const noexcept;
 
+    // 다음 packet에 값을 싣게 한다.
+    static void MarkTerrainDirty(TerrainEntry& entry) noexcept;
+    // 가상 텍스처에 그리는 component의 고친 자리를 모은다. scaleBias는 그 텍스처의 것이다.
+    static void AddVirtualTextureEdit(TerrainEntry& entry, const Vec4& scaleBias,
+                                      const TerrainTextureEdit& edit, bool movesSurface) noexcept;
     // 지형 항목을 찾는다(모르는 handle은 null).
     TerrainEntry* FindTerrain(SlotHandle component) noexcept;
     // 이 World가 아는 머티리얼인가다. 다른 World의 런타임 머티리얼 번호는 받지 않는다(연결 하나에
@@ -1147,9 +1161,9 @@ private:
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
     void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
-    // 렌더러에 간 산 component 값이 가리키는 heightmap들이다(TerrainTextureKey 값). 오류: 할당
+    // 렌더러에 간 산 component 값이 가리키는 텍스처들이다(TerrainTextureKey 값). 오류: 할당
     // 실패.
-    Result<void> CollectSentHeightmaps(HashSet<uint64>& out) const noexcept;
+    Result<void> CollectSentTerrainTextures(HashSet<uint64>& out) const noexcept;
     // 런타임 머티리얼의 값이나 렌더러가 아직 빌린 사본이 그 텍스처를 가리키는가다.
     bool IsRuntimeMaterialTexture(render::RenderHandle texture) const noexcept;
     // 받아들여진 packet에 실은 회수 대기 텍스처 가운데 아무도 쓰지 않는 것을 회수한다.

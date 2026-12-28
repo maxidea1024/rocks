@@ -64,7 +64,9 @@ public:
 
     // 편집 붓이 바꾼 사각형만 올린다(RenderBase 6.2절 TNR2). pixels는 꽉 찬 행(width × 4 byte
     // 간격)이다. 그 texel을 heightmap으로 읽는 component와 이 텍스처를 보이는 런타임 머티리얼은
-    // 캐시된 그림자와 간접광을 다시 만든다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처
+    // 캐시된 그림자와 간접광을 다시 만든다. 그 texel을 읽고 가상 텍스처에 그리는 component는 고친
+    // 자리의 페이지만 다시 그린다. mip 0을 먼저 올린다. 낮은 mip은 앞선 mip 0의 자리에서 왔는지를
+    // 본다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처
     // 밖이거나 byte 수 불일치 InvalidArgument, 할당·lane 오류.
     virtual Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x,
                                              uint32 y, uint32 width, uint32 height,

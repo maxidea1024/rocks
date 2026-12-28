@@ -94,7 +94,7 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 
 **그릴 것.** `RenderTerrainTable`의 행 가운데 `TerrainRenderDesc::virtualTexture`에 이 가상 텍스처가 있는 것이다. 페이지의 묶음은 6.2절과 같은 자리에서 만든다.
 
-1. LOD 범위는 `max(lastLodIndex − virtualTextureNumLods, 0) … lastLodIndex`다. 강제 LOD가 있으면 그 하나다. `virtualTextureRenderWithQuad`면 `lastLodIndex` 하나다.
+1. LOD 범위는 `max(lastLodIndex − virtualTextureNumLods, 0) … lastLodIndex`다. 강제 LOD가 있으면 그 하나다. UE는 여기서 강제 LOD를 보지 않는다. Rocks는 화면에 보이는 모양과 페이지의 모양을 같게 한다. `virtualTextureRenderWithQuad`면 `lastLodIndex` 하나다.
 2. LOD는 6.2절 3의 식으로 고른다. 지름은 bounds가 아니라 **높이를 뺀 component의 정사각형을 감싸는 원**의 것이다. bounds로 재면 높이를 고친 component만 LOD가 바뀌어, 고치지 않은 페이지와 모양이 달라지고 이웃 component와 어긋난다. UE는 bounds로 잰다. 이렇게 하면 한 지형의 모든 component가 같은 페이지에서 같은 LOD다.
 3. 순서는 정렬 우선순위 다음에 **지형이 먼저**다. 지형끼리는 component 가운데(높이 0)의 볼륨 공간 높이, X, Y, 그림의 해시, 행 번호 순이다. bounds를 쓰지 않는 까닭은 2와 같다.
 4. 머티리얼은 LOD 0의 것(`lodToMaterial[0]`)이고 강제 LOD가 있으면 그 LOD의 것이다. LOD마다 다른 머티리얼을 쓰면 페이지의 level에 따라 색이 달라진다(UE와 같다).
