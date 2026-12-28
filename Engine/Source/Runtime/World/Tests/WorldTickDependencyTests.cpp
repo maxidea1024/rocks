@@ -1,5 +1,7 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -111,14 +113,17 @@ public:
 struct Fixture {
     static constexpr uint32 MaxTokens = 4;
 
-    Fixture() noexcept : types(allocator), modules(types, allocator) {
+    // worldMemory가 있으면 World만 그것을 쓴다.
+    explicit Fixture(Allocator* worldMemory = nullptr) noexcept
+        : types(allocator), modules(types, allocator) {
         registered =
             RegisterWorldTypes(modules).IsOk() && Register<OrderActor>() && Register<OrderScene>();
         WorldDesc desc;
         desc.name = "Test";
         desc.context = {0x574f524c44ull, 7};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(
+            allocator, worldMemory != nullptr ? *worldMemory : allocator, types, desc);
         if (created) {
             world = Move(created.Value());
         }
@@ -358,6 +363,181 @@ TEST(WorldTick_AutomaticAttachmentCycleIsSkipped) {
     REQUIRE(world.FinishSpawning(owner.Value()));
     // OnTick: 사용자 간선대로 c → p(부착 간선은 순환이라 생략). OnLateTick: 부착 간선대로 p → c.
     CHECK(fixture.Frame("cupuAuplclAl"));
+    REQUIRE(world.Shutdown());
+}
+
+// ERD254: 순환이라 걸지 않은 자동 간선은 막던 간선이 없어지면 걸린다.
+TEST(WorldTick_SkippedAutomaticEdgesReturnWhenTheCycleIsGone) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle second = fixture.Spawn('B');
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    REQUIRE(world.AddTickPrerequisite({first}, {second}, TickEdgeSource::Framework));
+    CHECK(fixture.Frame("BuAuAlBl"));
+
+    // 둘이 순서를 맞바꾼다. 새 간선을 먼저 걸므로 잠깐 순환한다.
+    REQUIRE(world.AddTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+    CHECK(fixture.Frame("BuAuAlBl"));
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Framework));
+    CHECK(fixture.Frame("AuBuAlBl"));
+
+    // 진짜 간선이 되었으므로 반대로 거는 사용자 간선은 거부된다.
+    CHECK(world.AddTickPrerequisite({first}, {second}).Error() == ErrorCode::CycleDetected);
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Framework).Error() ==
+          ErrorCode::NotFound);
+    CHECK(world.AddTickPrerequisite({first}, {second}));
+    REQUIRE(world.Shutdown());
+}
+
+// 걸리기 전에 뗀 출처는 남지 않고, 남은 출처만 걸린다.
+TEST(WorldTick_SkippedEdgesCanBeRemoved) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle second = fixture.Spawn('B');
+    REQUIRE(world.AddTickPrerequisite({first}, {second}));
+    for (const TickEdgeSource source : {TickEdgeSource::Framework, TickEdgeSource::Attachment}) {
+        REQUIRE(world.AddTickPrerequisite({second}, {first}, source));
+    }
+
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Framework).Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}));
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Framework).Error() ==
+          ErrorCode::NotFound);
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Attachment));
+
+    // 모두 뗐으면 순환이 풀려도 걸리지 않는다.
+    REQUIRE(world.AddTickPrerequisite({first}, {second}));
+    REQUIRE(world.AddTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+    CHECK(world.RemoveTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}));
+    CHECK(world.AddTickPrerequisite({first}, {second}));
+    REQUIRE(world.Shutdown());
+}
+
+// 막던 길의 가운데 있던 객체가 없어져도 걸린다.
+TEST(WorldTick_SkippedEdgesReturnWhenAnObjectIsDestroyed) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle middle = fixture.Spawn('M');
+    const ObjectHandle second = fixture.Spawn('B');
+    const ObjectHandle other = fixture.Spawn('C');
+    REQUIRE(world.AddTickPrerequisite({first}, {middle}));
+    REQUIRE(world.AddTickPrerequisite({middle}, {second}));
+    REQUIRE(world.AddTickPrerequisite({other}, {first}));
+    REQUIRE(world.AddTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+    // 없어질 객체를 가리키는 것과 없어질 객체가 가진 것은 함께 없어진다.
+    REQUIRE(world.AddTickPrerequisite({middle}, {other}, TickEdgeSource::Framework));
+    REQUIRE(world.AddTickPrerequisite({second}, {middle}, TickEdgeSource::Framework));
+    REQUIRE(world.DestroyActor(middle));
+    for (int frame = 0; frame < 3; ++frame) {
+        REQUIRE(world.Tick(1.0 / 60.0));
+    }
+
+    CHECK(world.AddTickPrerequisite({first}, {second}).Error() == ErrorCode::CycleDetected);
+    REQUIRE(world.Shutdown());
+}
+
+// 다시 붙이는 도중에 기억한 간선이 새 부착보다 먼저 걸리면 부착의 순서를 잃는다.
+TEST(WorldTick_ReattachingWinsOverSkippedEdges) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto owner = world.SpawnActorDeferred<OrderActor>();
+    REQUIRE(owner);
+    REQUIRE(world.With<OrderActor>(owner.Value(),
+                                   [](OrderActor& value) noexcept { value.Configure('A'); }));
+    const ObjectHandle parent = fixture.AddScene(owner.Value(), 'p', -1);
+    const ObjectHandle middle = fixture.AddScene(owner.Value(), 'q', -2);
+    const ObjectHandle child = fixture.AddScene(owner.Value(), 'c', -3);
+    REQUIRE(fixture.Attach(middle, parent));
+    REQUIRE(fixture.Attach(child, parent));
+    // 부모가 자식을 따라간다. 부착과 순환하므로 기억만 한다.
+    REQUIRE(world.AddTickPrerequisite({parent}, {child}, TickEdgeSource::Framework));
+    REQUIRE(world.FinishSpawning(owner.Value()));
+    CHECK(fixture.Frame("pucuquAuplclqlAl"));
+
+    REQUIRE(fixture.Attach(child, middle));
+    CHECK(fixture.Frame("puqucuAuplqlclAl"));
+
+    // 붙은 것이 없어지면 기억한 것이 걸린다.
+    REQUIRE(fixture.Attach(child, {}));
+    CHECK(fixture.Frame("cupuquAuclplqlAl"));
+    REQUIRE(world.Shutdown());
+}
+
+// 다시 걸 때 메모리가 모자라면 다음에 건다.
+TEST(WorldTick_SkippedEdgesSurviveAllocationFailures) {
+    uint64 attempt = 0;
+    bool hasFailed = true;
+    while (hasFailed) {
+        ++attempt;
+        SystemAllocator system;
+        rocks::test::NFailAllocator failing(system);
+        Fixture fixture(&failing);
+        REQUIRE(fixture.registered);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        const ObjectHandle first = fixture.Spawn('A');
+        const ObjectHandle second = fixture.Spawn('B');
+        REQUIRE(world.AddTickPrerequisite({first}, {second}));
+        REQUIRE(world.AddTickPrerequisite({second}, {first}, TickEdgeSource::Framework));
+        CHECK(fixture.Frame("BuAuAlBl"));
+        REQUIRE(world.RemoveTickPrerequisite({first}, {second}));
+
+        failing.FailOnAttempt(attempt);
+        (void)world.Tick(1.0 / 60.0);
+        hasFailed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        CHECK(fixture.Frame("AuBuAlBl"));
+        REQUIRE(world.Shutdown());
+    }
+
+    // 한 번도 실패하지 않으면 본 것이 없다.
+    CHECK(attempt > 1);
+}
+
+// 한 프레임 안에서 부착을 뒤집으면 부모가 먼저인 순서도 따라온다.
+TEST(WorldTick_ReversedAttachmentKeepsItsOrder) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto owner = world.SpawnActorDeferred<OrderActor>();
+    REQUIRE(owner);
+    REQUIRE(world.With<OrderActor>(owner.Value(),
+                                   [](OrderActor& value) noexcept { value.Configure('A'); }));
+    const ObjectHandle target = fixture.AddScene(owner.Value(), 't', -2);
+    const ObjectHandle body = fixture.AddScene(owner.Value(), 'b', -1);
+    REQUIRE(world.AddTickPrerequisite({target}, {body}, TickEdgeSource::Framework));
+    REQUIRE(world.AddTickPrerequisite({target, TickHook::Late}, {body, TickHook::Late},
+                                      TickEdgeSource::Framework));
+    REQUIRE(world.FinishSpawning(owner.Value()));
+    CHECK(fixture.Frame("butuAubltlAl"));
+    REQUIRE(fixture.Attach(body, target));
+    REQUIRE(world.RemoveTickPrerequisite({target}, {body}, TickEdgeSource::Framework));
+    REQUIRE(world.RemoveTickPrerequisite({target, TickHook::Late}, {body, TickHook::Late},
+                                         TickEdgeSource::Framework));
+    CHECK(world.AddTickPrerequisite({target}, {body}).Error() == ErrorCode::CycleDetected);
+    CHECK(fixture.Frame("tubuAutlblAl"));
     REQUIRE(world.Shutdown());
 }
 

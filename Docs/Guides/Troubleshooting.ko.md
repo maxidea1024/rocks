@@ -1,6 +1,6 @@
 # 트러블슈팅
 
-기준일: 2026-12-27. 실제로 겪은 문제의 증상, 원인, 고침을 모은 문서다. 같은 문제를 두 번 조사하지 않는 것이 목적이다.
+기준일: 2026-12-28. 실제로 겪은 문제의 증상, 원인, 고침을 모은 문서다. 같은 문제를 두 번 조사하지 않는 것이 목적이다.
 
 문제가 생기면 2절에서 증상을 찾는다. 없으면 1절의 순서로 원인을 찾고, 끝나면 3절의 형식으로 한 항목을 더한다. 설계의 근거와 식은 스펙에 있고 여기에는 링크만 둔다.
 
@@ -64,6 +64,7 @@
 | 빛을 받는 여러 화면이 한꺼번에 비고 `buffer 'RayBuildScratch' has size 0`이 나온다 | 5.6 |
 | 하드웨어 광선이 맞은 자리가 검다 | 5.7 |
 | D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다 | 5.8 |
+| 병합한 뒤 메시의 뒷면이나 그림자가 특정 화면에서만 사라진다 | 5.9 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -99,6 +100,10 @@
 | 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다 | 7.22 |
 | 물음이나 알림을 띄우다 `Text format arguments do not match the pattern`로 끝난다 | 7.23 |
 | Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다 | 7.24 |
+| 같은 값인데 시험의 `SameValue`가 늘 거짓이다 | 7.25 |
+| World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다 | 7.26 |
+| 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다 | 7.27 |
+| 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다 | 7.28 |
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
@@ -114,6 +119,8 @@
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 | 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
 | 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
+| self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다 | 8.12 |
+| 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
@@ -416,6 +423,12 @@
 - **원인:** 같은 기록에서 추적한 가속 구조를 다시 빌드할 때 그 사이에 UAV barrier가 없었다. 가속 구조는 상태가 하나라 상태 전이로는 순서가 생기지 않는다.
 - **고침:** 추적한 뒤의 빌드 앞에 UAV barrier를 넣었다.
 
+### 5.9 병합한 뒤 메시의 뒷면이나 그림자가 특정 화면에서만 사라진다
+
+- **원인:** 두 세션이 `RenderInstanceFlags`의 같은 비트에 다른 뜻을 넣었다. 병합은 충돌 없이 끝나고 컴파일도 된다. 뒷면 그리기와 지형의 Polyte 전용이 모두 비트 27이었다.
+- **확인한 방법:** `ObjectShadow_BackFacesAreDrawnEverywhere`가 실패했다. 두 상수를 나란히 놓고 봤다.
+- **고침:** 뒷면 그리기를 `RenderInstanceDesc::drawBackFaces` 필드로 옮겼다. 비트 32개는 이제 모두 찼다. 새 플래그는 필드로 둔다.
+
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
 - **원인:** `WindowMode::Fullscreen`이 `WindowedFullscreen`과 같아서 모니터의 지금 해상도로 창을 덮기만 했다.
@@ -653,6 +666,27 @@
 - **고침:** 인자 이름을 UE와 같은 `Parameters`로 바꿨다. 문맥 값은 `MaterialContextTime(Parameters)`처럼 읽는다.
 - **스펙:** [머티리얼 6장](../Design/MaterialSystem/06-IR/AdvancedNodes.ko.md) 6.13절 MS2f5.
 
+### 7.25 같은 값인데 시험의 `SameValue`가 늘 거짓이다
+
+- **원인:** 리플렉션 비교(`detail::SameValue`)는 `InstancedStruct`를 견주지 못해 늘 거짓을 준다. 구조체에 `InstancedStruct` 필드를 더하면 그 구조체를 통째로 견주던 시험이 모두 실패한다. `ClipEvent::settings`가 그랬다.
+- **고침:** 필드마다 견준다. 클립 이벤트는 `clip_test::SameEvents`(`Animation/Tests/ClipTestSupport.h`)를 쓴다.
+
+### 7.26 World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다
+
+- **원인:** World는 한 프레임을 `WorldSettings::maxUndilatedFrameTime`(기본 0.4초, UE와 같다)까지만 진행한다. `Tick(0.75)`도 0.4초만 간다. `WorldDesc::timeStep`의 한계와는 따로다.
+- **고침:** 긴 프레임이 필요한 시험은 `WithWorldSettings<WorldSettings>`로 이 값을 올린다.
+
+### 7.27 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다
+
+- **원인:** `ExecuteConsoleLine`은 이름을 모르거나 값을 거절해도 오류를 내지 않는다. 이름을 모르면 돌려준 값이 `Queued`가 아닐 뿐이다. bool 변수는 `true`와 `false`만 받고 `0`과 `1`은 거절한다. 까닭은 콘솔 출력에만 나온다.
+- **고침:** 시험은 실행 뒤에 변수의 값을 읽어 확인한다.
+
+### 7.28 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다
+
+- **증상:** 작은 메시나 빈 메시를 열면 화면 아래 가장자리에서 바닥이 가로로 잘려 있다. 창의 높이를 바꾸면 띠가 생기거나 없어진다.
+- **원인:** 맞춘 카메라가 바닥에서 몇 cm 위라, 앞쪽 바닥이 가까운 평면(기본 10 cm) 안에 들어왔다.
+- **고침:** `EditorPreviewViewportArgs::nearPlane`을 1로 준다(UE `OverrideNearClipPlane(1.0f)`). 정적 메시와 머티리얼 편집기는 이미 그렇다.
+
 ### 7.30 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
 
 - **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
@@ -735,6 +769,7 @@
 
 - **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
+- **다른 원인:** 조건으로 패턴을 고르면서(`Text::Format(shared ? A : B, {…})`) 한쪽 패턴에만 있는 인자를 함께 넘겨도 똑같이 멈춘다. 인자가 다른 패턴은 `Text::Format`을 따로 부른다. 고르는 패턴마다 그 문구를 띄우는 시험을 둔다.
 
 ### 8.11 새 Element의 `GetGeometry()` 크기가 늘 0이다
 
@@ -742,6 +777,19 @@
 - **원인:** `Arrange`를 재정의하면서 `SetGeometry(geometry)`를 부르지 않았다. 기본 `Element::Arrange`가 하는 일이 그것뿐이라, 재정의하면 직접 불러야 한다.
 - **확인한 방법:** `Arrange` 재정의 가운데 `SetGeometry`도 기본 `Arrange`도 부르지 않는 것을 찾았다. `InspectorGalleryPage`와 `ToolPartsGallery` 둘이었다.
 - **고침:** 두 `Arrange`의 첫 줄에서 `SetGeometry(geometry)`를 부른다. 시험은 `InspectorGallery_PageKeepsItsSize`와 `ToolPartsGallery_KeepsItsSize`다.
+
+### 8.12 self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다
+
+- **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
+- **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
+- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
+- **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
+
+### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
+
+- **증상:** 다른 빌드와 함께 돌린 self-test가 "only the drawn morph target has a weight"로 실패한다. 다시 돌리면 통과한다. 캡처에서 morph 줄이 꺼져 있고 정점 수가 비어 있다.
+- **원인:** 검사는 morph가 있는 메시를 만들어 목록에 넘긴다. 바로 앞의 편집 때문에 메시를 다시 준비하는데, 검사가 프레임을 그리는 동안 그 로드가 끝나면 미리보기가 실제 메시를 알려 만든 메시를 덮는다. 프레임이 느릴수록 잘 겹친다.
+- **고침:** 검사하는 동안 창이 미리보기의 메시를 넘기지 않고(`holdsMorphMesh_`), 끝나면 `MeshPreview::RepeatSkinnedLod`로 다시 알린다. 검사가 만든 값을 화면에 넣을 때는 비동기 로드가 덮을 수 있는지 먼저 본다.
 
 ### 8.14 self-test에서 패널을 닫고 다시 여는 검사만 실패한다
 

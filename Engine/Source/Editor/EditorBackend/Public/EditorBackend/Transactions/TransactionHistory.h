@@ -750,6 +750,9 @@ private:
     // object의 저장되는 필드와 패키지 상태를 capture에 뜬다(CaptureObject·CaptureForRecord의 몸통 —
     // 진입 검사는 부르는 쪽이 한다).
     Result<void> CaptureInto(ObjectHandle object, ObjectCapture& capture) noexcept;
+    // 기록하지 않은 변경이 package를 바꿨다. 이미 있는 기록이 그 패키지를 깨끗하다고 되돌리지
+    // 못하게 한다(되돌린 상태에도 그 변경이 없는 디스크와 다르다 — 19.3절).
+    void MarkRecordsDirty(AssetId package) noexcept;
     // transaction에 package의 기록이 있는지다.
     static bool HasPackage(const Transaction& transaction, AssetId package) noexcept;
     // 적용 전 fence 규칙이다: 기록마다 새 dirty를 두고 지금 값을 기록에 넣는다. previous에 바꾸기

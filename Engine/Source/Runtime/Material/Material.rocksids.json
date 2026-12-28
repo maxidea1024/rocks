@@ -3,6 +3,62 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::black",
+      "id": "456806bacd504b70ab973c36203aec3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::blue",
+      "id": "6d6b78c282ce4d1b8e3c41934ec5ac6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::cyan",
+      "id": "85e12de1d6234fb584989c1ef5dd7d00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::green",
+      "id": "0ecf29d49ca14014920d467eefc06d62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::magenta",
+      "id": "10b871bf0fde43069e2968c46f6b3e1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::red",
+      "id": "81407531af4847678eb6cddcb2f7db78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::white",
+      "id": "60be323c354e4184881d100d2156c4da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::yellow",
+      "id": "7e1c5a4987074441a193db531175a23d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Material::artifacts",
       "id": "c341bd654ff2487aa5e94e1ec93a542e",
       "aliases": [],
@@ -1055,6 +1111,13 @@
       "kind": "field",
       "name": "rocks::UserSceneTextureOverride::value",
       "id": "5d7a7ff0127d41c1aff1f3bdaaf71bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MaskPhysicalMaterials",
+      "id": "13ba44e305af491383c0883f258a5c86",
       "aliases": [],
       "retired": false
     },

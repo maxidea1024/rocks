@@ -16,6 +16,8 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
+class ShellAssetEditing;
+
 // 셸 기본 종류 표의 한 줄이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md STD148): 편집기 모듈이
 // 아직 없는 엔진 에셋 형식의 도구 이름 → 표시 이름·아이콘·색·범주다.
 struct ShellAssetKindRow {
@@ -24,6 +26,8 @@ struct ShellAssetKindRow {
     ui::VectorImageKey icon;
     ui::ThemeSlot tint;
     AssetCategory category;
+    // 새 에셋 메뉴에서 기본값 객체로 만들 수 있는지다(33.12절 13).
+    bool create = false;
 };
 
 // 셸 기본 종류 표다(시험이 TypeRegistry와 맞는지 본다). LevelAsset은 ShellLevels가 등록한다.
@@ -46,7 +50,11 @@ public:
     // Unknown이다). 그 밖의 조회 실패와 등록부 오류(같은 타입이 이미 있음 — 표와 편집기 모듈이
     // 겹침)는 Error 뒤 그 형식만 빠진다(나머지는 남는다). 오류: 두 번 부름 AlreadyExists, 토큰 칸
     // 할당 실패(아무것도 등록하지 않는다).
-    Result<void> Register(AssetKindRegistry& kinds, TypeRegistry& types) noexcept;
+    //
+    // editing은 create인 줄이 새 에셋을 만들 때 쓰는 에셋 편집이다. 등록보다 오래 산다. null이면 새
+    // 에셋 메뉴에 나오지 않는다.
+    Result<void> Register(AssetKindRegistry& kinds, TypeRegistry& types,
+                          ShellAssetEditing* editing) noexcept;
 
     // 등록한 종류 수다.
     usize Count() const noexcept {

@@ -572,6 +572,64 @@ TEST(SkinnedMeshReduction_HoldsPriorityBones) {
     CHECK(kept(platform::PlatformMath::QuietNaN<float>(), 0.6f, out) < all);
 }
 
+// 우선 섹션의 정점은 다른 섹션보다 늦게 없앤다. 우선 본에도 드는 정점은 그보다도 늦다(6.8.7절 1).
+// base에 없는 번호는 건너뛴다.
+TEST(SkinnedMeshReduction_HoldsPrioritySections) {
+    SystemAllocator allocator;
+    SkinGrid grid;
+    grid.sections = 2;
+    SkinnedMeshBuildResult base(allocator);
+    REQUIRE(MakeSkinGrid(grid, base) && base.mesh.sections.Size() == 2);
+    const uint32 side = grid.cells + 1;
+    const uint32 rows = grid.cells / 2 + 1;
+    struct Kept {
+        // 섹션 1에서 남은 정점과, 그 가운데 본 3이 이끄는 정점이다.
+        uint32 section = 0;
+        uint32 overlap = 0;
+    };
+    const auto reduce = [&](Span<const uint32> sections, Span<const uint16> bones, float weight,
+                            float percent, SkinnedMeshBuildResult& out) noexcept {
+        SkinnedMeshReductionInput input;
+        input.base = &base;
+        input.settings = Percent(percent);
+        input.prioritySections = sections;
+        input.priorityBones = bones;
+        input.priorityWeight = weight;
+        CHECK(ReduceSkinnedMeshLod(input, out).IsOk());
+        CHECK(IsConsistent(out) && out.mesh.sections.Size() == 2);
+        Kept kept;
+        const MeshBuildSection& own = base.mesh.sections[1];
+        for (uint32 vertex = own.minVertex; vertex <= own.maxVertex; ++vertex) {
+            const uint32 count = HasPosition(out, base.mesh.positions[vertex]) ? 1 : 0;
+            kept.section += count;
+            kept.overlap += (vertex - own.minVertex) % side >= 12 ? count : 0;
+        }
+
+        return kept;
+    };
+    const uint32 wanted[] = {1};
+    const uint16 bone[] = {3};
+    const uint32 absent[] = {2, 9};
+    const uint32 all = rows * side;
+    const uint32 allOverlap = rows * 5;
+    SkinnedMeshBuildResult out(allocator);
+    CHECK(reduce(wanted, {}, 1000.0f, 0.65f, out).section == all);
+    CHECK(Triangles(out) <= 333u);
+    CHECK(reduce(wanted, {}, 0.0f, 0.65f, out).section < all);
+    CHECK(reduce(wanted, {}, 1000.0f, 0.2f, out).section < all);
+    CHECK(Triangles(out) <= 103u);
+
+    // 우선 섹션만 남겨서는 목표에 못 미친다. 겹친 정점은 두 배까지 버틴다.
+    const Kept both = reduce(wanted, bone, 1000.0f, 0.35f, out);
+    CHECK(both.overlap == allOverlap && both.section < all);
+    CHECK(Triangles(out) <= 180u);
+
+    SkinnedMeshBuildResult plain(allocator);
+    (void)reduce({}, {}, 1000.0f, 0.5f, plain);
+    (void)reduce(absent, {}, 1000.0f, 0.5f, out);
+    CHECK(SameShape(out.mesh, plain.mesh) && SameSkins(out, plain));
+}
+
 TEST(SkinnedMeshReduction_CopiesWhenNothingIsReduced) {
     SystemAllocator allocator;
     SkinGrid grid;

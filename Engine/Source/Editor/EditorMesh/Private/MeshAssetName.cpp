@@ -34,7 +34,7 @@ StringView LeafOf(StringView path) noexcept {
 
 using namespace mesh_asset_name_file;
 
-Result<void> MeshAssetName(EditorAssetSession& assets, ObjectHandle asset, String& out) noexcept {
+Result<void> MeshAssetPath(EditorAssetSession& assets, ObjectHandle asset, String& out) noexcept {
     EditorPackageSet& set = assets.Packages();
     auto package = set.Registry().GetOutermost(set.Access(), asset);
     if (!package) {
@@ -49,14 +49,20 @@ Result<void> MeshAssetName(EditorAssetSession& assets, ObjectHandle asset, Strin
     // 색인 경로가 먼저다(이동·이름 바꾸기를 따라간다). 저장하지 않은 새 패키지는 색인에 없고
     // 패키지가 만든 경로를 쥔다(셸 창 제목과 같다).
     if (auto entry = assets.Service().Index().FindById(info->id); entry) {
-        return out.TryAssign(LeafOf(entry.Value()->path.View()));
+        return out.TryAssign(entry.Value()->path.View());
     }
 
     if (info->logicalPath.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return out.TryAssign(LeafOf(info->logicalPath.View()));
+    return out.TryAssign(info->logicalPath.View());
+}
+
+Result<void> MeshAssetName(EditorAssetSession& assets, ObjectHandle asset, String& out) noexcept {
+    String path(out.GetAllocator());
+    auto read = MeshAssetPath(assets, asset, path);
+    return read ? out.TryAssign(LeafOf(path.View())) : Move(read);
 }
 
 } // namespace rocks::editor

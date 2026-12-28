@@ -269,6 +269,52 @@ TEST(EditorAssetImport_Reimport) {
     CHECK(session.History().UndoCount() == 1 && fixture.importer.calls == 4);
 }
 
+// 임포트 기록 없는 에셋에 처음 넣기다(Docs/Design/AssetSystem 7.1절 32): CanImportInto의 조건, 없는
+// 파일이면 아무것도 닫지 않음, 넣은 뒤에는 보통 재임포트다.
+TEST(EditorAssetImport_FirstImport) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    ImportSessionScene fixture(env, "import-first", "import-first-engine", true, false, &sources);
+    REQUIRE(fixture.ready);
+    EditorAssetSession& session = fixture.scene.session;
+    EditorPackageSet& set = session.Packages();
+    // 채우는 임포터가 없으면 넣을 수 없다.
+    CHECK(!session.CanImportInto("/Game/Leaf"));
+    AssetImporterInfo info = TestImporterInfo();
+    info.id = PlainImporterId;
+    info.name = "Filler";
+    info.extensions = {};
+    info.fillsExistingAsset = true;
+    TestImporter filler(info);
+    auto token = fixture.importers.Register(filler);
+    REQUIRE(token);
+    CHECK(session.CanImportInto("/Game/Leaf"));
+    CHECK(!session.CanImportInto("/Game/Base") && !session.CanImportInto("/Game/Missing") &&
+          !session.CanImportInto("not a path"));
+
+    const AssetId leaf = FixedId(LeafId);
+    AssetOperationReport report(env.allocator);
+    REQUIRE(set.Open(leaf) && set.MarkDirty(leaf));
+    const String source = fixture.SourcePath("Leaf.trock");
+    CHECK(ErrorOf(session.Reimport("/Game/Leaf", source.View(), true, report)) ==
+          ErrorCode::NotFound);
+    CHECK(report.diagnostic.code == AssetDiagnosticCode::MissingSource &&
+          set.Find(leaf) != nullptr && filler.calls == 0);
+    REQUIRE(fixture.PutSource("Leaf.trock", "value=12\n"));
+    CHECK(ErrorOf(session.Reimport("/Game/Leaf", source.View(), false, report)) == ErrorCode::Busy);
+    CHECK(report.unsavedEdits && filler.calls == 0);
+    REQUIRE(session.Reimport("/Game/Leaf", source.View(), true, report));
+    CHECK(report.id == leaf && filler.calls == 1 && fixture.ValueOf(leaf) == 12 &&
+          !session.CanImportInto("/Game/Leaf"));
+    AssetImportStatus status(env.allocator);
+    REQUIRE(session.ImportStatus("/Game/Leaf", status, report));
+    CHECK(status.Owned() && status.importerName.View() == "Filler");
+    REQUIRE(session.Reimport("/Game/Leaf", StringView(), true, report));
+    CHECK(filler.calls == 2 && fixture.importer.calls == 0);
+}
+
 // 다른 파일을 가리키는 문서다(Docs/Design/MeshEditor 10.12절 5·7): 내용이 임포터를 고르고,
 // 재임포트는 지금 문서가 가리키는 파일을 읽는다. 기록의 옛 파일이 없는 것으로 거부하지 않는다. 주
 // 원본이 없으면 아무것도 닫지 않고 거부한다.

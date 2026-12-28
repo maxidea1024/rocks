@@ -1,5 +1,5 @@
-#include "AnimationPoseNodeTable.h"
 #include "AnimationSyncFields.h"
+#include "AnimationPlayReferences.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBlendPlayback.h>
@@ -12,6 +12,7 @@
 #include <AnimationGraph/Nodes/AnimationBlendNodeProperties.h>
 #include <AnimationGraph/Nodes/AnimationClipNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationClipNodeProperties.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseSkeleton.h>

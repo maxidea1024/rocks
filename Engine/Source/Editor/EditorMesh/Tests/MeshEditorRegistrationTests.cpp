@@ -17,6 +17,8 @@
 #include <Localization/Loc.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/ModuleRegistration.h>
@@ -95,6 +97,11 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(skeletalKind->categories == editor::AssetCategoryBit(AssetCategory::Animation));
     CHECK(!skeletalKind->open.IsBound());
     CHECK(!skeletalKind->create.IsBound());
+    // LOD 설정 에셋은 새로 만들 수 있다(MeshAnimationAssets 6.9.4절 1).
+    const TypeId lodSettings = ObjectTypeIdOf<SkeletalMeshLodSettings>();
+    const editor::AssetKindDesc* lodSettingsKind = shell.kinds.FindExact(lodSettings);
+    REQUIRE(lodSettingsKind != nullptr);
+    CHECK(lodSettingsKind->create.IsBound() && !lodSettingsKind->open.IsBound());
 
     // 편집기 이름·표시 이름은 UE 글 그대로다(6.1절).
     CHECK(shell.extensions.AssetEditorName(staticMesh) == editor::StaticMeshEditorName);
@@ -248,6 +255,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(shell.extensions.FindAssetThumbnail(staticMesh) == nullptr);
     CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) == nullptr);
     CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
+    CHECK(shell.kinds.FindExact(lodSettings) == nullptr);
     CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
     CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());
     CHECK(shell.extensions.AssetEditorName(skeletalMesh).IsEmpty());

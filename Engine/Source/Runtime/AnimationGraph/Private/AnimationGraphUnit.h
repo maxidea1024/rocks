@@ -111,6 +111,11 @@ public:
         return records_[node];
     }
 
+    // 상태가 있는 노드의 상태다.
+    const void* NodeState(uint32 node) const noexcept {
+        return State(Program().Poses()[node]);
+    }
+
     uint64 RandomSeed() const noexcept {
         return randomSeed_;
     }

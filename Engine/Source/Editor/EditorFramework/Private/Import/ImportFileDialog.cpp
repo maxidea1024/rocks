@@ -139,7 +139,12 @@ Result<void> ImportFileDialog::BuildFilters(const ui::Element& textOwner,
     const bool single = outputType != TypeId{};
     for (usize at = 0; at < importers_->Count(); ++at) {
         const AssetImporterInfo& info = importers_->ImporterAt(at).Info();
-        if (info.extensions.Size() == 0 || (single && info.outputType != outputType)) {
+        // 한 타입의 에셋에 넣을 파일이면 기본이 아니어도 읽을 수 있는 확장자를 함께 보인다
+        // (AssetImporterInfo::readableExtensions).
+        const Span<const StringView> readable =
+            single ? info.readableExtensions : Span<const StringView>();
+        if ((info.extensions.IsEmpty() && readable.IsEmpty()) ||
+            (single && info.outputType != outputType)) {
             continue;
         }
 
@@ -172,6 +177,17 @@ Result<void> ImportFileDialog::BuildFilters(const ui::Element& textOwner,
             }
 
             if (auto pushed = allExtensions_.TryPushBack(extension); !pushed) {
+                return pushed;
+            }
+        }
+
+        // 같은 타입의 다른 임포터가 이미 낸 확장자일 수 있다.
+        for (const StringView extension : readable) {
+            if (group->extensions.Contains(extension)) {
+                continue;
+            }
+
+            if (auto pushed = group->extensions.TryPushBack(extension); !pushed) {
                 return pushed;
             }
         }

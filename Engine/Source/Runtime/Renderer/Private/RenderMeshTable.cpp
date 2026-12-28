@@ -289,6 +289,13 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
         }
     }
 
+    // 미리 구운 모양은 바뀐 정점과 어긋난다(Docs/Design/DynamicMesh 4.4절).
+    if (desc.hasDynamicVertices &&
+        (desc.boneCount != 0 || !desc.clusters.IsEmpty() || desc.distanceField != nullptr ||
+         desc.cards != nullptr || desc.polyte != nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const RenderLocalBounds& bounds = desc.bounds;
     if (!bounds.center.IsFinite() || !bounds.extent.IsFinite() ||
         !IsNonNegativeVector(bounds.extent) || !math::IsFinite(bounds.sphereRadius) ||
@@ -411,6 +418,7 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.morphOffsets = desc.morphOffsets;
     mesh.morphEntries = desc.morphEntries;
     mesh.polyteRow = NoPolyteMesh;
+    mesh.hasDynamicVertices = desc.hasDynamicVertices;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
     users_[index] = 0;

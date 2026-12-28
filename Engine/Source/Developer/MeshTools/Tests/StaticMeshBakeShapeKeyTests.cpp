@@ -12,9 +12,11 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <TargetProfiles/MeshLodGroup.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -95,10 +97,11 @@ struct ShapeKeyScene {
         return value && fn(*value.Value());
     }
 
-    ContentHash Key(ObjectHandle mesh) noexcept {
+    ContentHash Key(ObjectHandle mesh, const MeshLodGroup* group = nullptr) noexcept {
         ContentHash key;
         const bool computed = Edit(mesh, [&](StaticMesh& value) noexcept {
-            auto made = ComputeStaticMeshBakeShapeKey(*editor, editor->OwnerAccess(), value);
+            auto made = ComputeStaticMeshBakeShapeKey(*editor, editor->OwnerAccess(), value,
+                                                      StaticMeshLodAdjustment{group});
             if (made) {
                 key = made.Value();
             }
@@ -176,6 +179,25 @@ TEST(StaticMeshBakeShapeKey_Values) {
         entry.info.castShadow = false;
         CHECK(mesh.sectionInfo.TryPushBack(entry));
     }));
+}
+
+// LOD 그룹의 보정이 LOD를 줄이거나 줄이는 정도를 바꾸면 키가 바뀐다. 모양을 바꾸지 않는 보정과
+// 기본값은 상관없다.
+TEST(StaticMeshBakeShapeKey_LodGroup) {
+    ShapeKeyScene scene;
+    REQUIRE(scene.ready);
+    const ContentHash plain = scene.Key(scene.first);
+    MeshLodGroup group(scene.allocator);
+    group.lodCount = 4;
+    group.basePercentTriangles = 0.5f;
+    group.pixelErrorBias = 4.0f;
+    CHECK(scene.Key(scene.first, &group) == plain);
+    group.basePercentTrianglesScale = 0.5f;
+    const ContentHash half = scene.Key(scene.first, &group);
+    CHECK(!(half == plain));
+    group.basePercentTrianglesScale = 0.25f;
+    const ContentHash quarter = scene.Key(scene.first, &group);
+    CHECK(!(quarter == plain) && !(quarter == half));
 }
 
 } // namespace static_mesh_bake_shape_key_tests_file

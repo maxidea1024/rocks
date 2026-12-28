@@ -54,6 +54,7 @@ TEST(EditorViewport_FillPerspective) {
     CHECK(view.cameraRotation.pitch == -15.0);
     CHECK(view.cameraRotation.yaw == -90.0);
     CHECK(Near(view.horizontalFov, 1.5707963267948966));
+    CHECK(view.nearPlane == 10.0);
     CHECK(view.renderSize == IntVec2(800, 600));
     CHECK(view.bufferSize == IntVec2(800, 600));
     CHECK(view.outputTargetSize == IntVec2(800, 600));
@@ -66,6 +67,7 @@ TEST(EditorViewport_FillPerspective) {
     // 화각을 바꾸면 라디안으로 옮긴다. 게임 view로도 채울 수 있다. 보기 모드를 싣는다.
     EditorViewportCamera narrow;
     narrow.fovDegrees = 60.0;
+    narrow.nearPlane = 1.0;
     EditorViewportViewInput input = SampleInput();
     input.editorView = false;
     input.cut = false;
@@ -74,6 +76,7 @@ TEST(EditorViewport_FillPerspective) {
         editor::EditorViewportVisualization::Of(render::PolyteVisualization::Mask);
     input.pointerPixel = IntVec2(12, 34);
     REQUIRE(FillEditorViewportView(narrow, input, view));
+    CHECK(view.nearPlane == 1.0);
     CHECK(Near(view.horizontalFov, 1.0471975511965976));
     CHECK(!view.editorView);
     CHECK(!view.cut);

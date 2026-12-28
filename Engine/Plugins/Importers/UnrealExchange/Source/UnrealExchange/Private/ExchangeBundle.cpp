@@ -70,6 +70,10 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::BlendSpace1D, "BlendSpace1D"},
     {ExchangeClass::AimOffsetBlendSpace, "AimOffsetBlendSpace"},
     {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
+    {ExchangeClass::IKRigDefinition, "IKRigDefinition"},
+    {ExchangeClass::IKRetargeter, "IKRetargeter"},
+    {ExchangeClass::SkeletalMeshLodSettings, "SkeletalMeshLODSettings"},
+    {ExchangeClass::PhysicalMaterialMask, "PhysicalMaterialMask"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1228,26 +1232,32 @@ bool IsExchangeMaterialFamily(ExchangeClass type) noexcept {
     }
 }
 
-bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
-    return IsExchangeTextureClass(type) || type == ExchangeClass::Material ||
-           type == ExchangeClass::MaterialInstanceConstant ||
-           type == ExchangeClass::MaterialFunction ||
-           type == ExchangeClass::MaterialFunctionInstance ||
-           type == ExchangeClass::MaterialParameterCollection ||
-           type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::PhysicsAsset ||
-           type == ExchangeClass::LandscapeGrassType || type == ExchangeClass::CurveFloat;
+bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noexcept {
+    return IsExchangeTextureClass(target) || IsExchangeMaterialFamily(target) ||
+           target == ExchangeClass::MaterialParameterCollection ||
+           target == ExchangeClass::PhysicalMaterial || target == ExchangeClass::PhysicsAsset ||
+           target == ExchangeClass::LandscapeGrassType || target == ExchangeClass::CurveFloat ||
+           target == ExchangeClass::SkeletalMeshLodSettings ||
+           target == ExchangeClass::PhysicalMaterialMask ||
+           (source == ExchangeClass::LandscapeGrassType && target == ExchangeClass::StaticMesh) ||
+           (source == ExchangeClass::IKRigDefinition && target == ExchangeClass::SkeletalMesh);
 }
 
-bool IsExchangeReplaceableDependency(ExchangeClass owner, ExchangeClass target) noexcept {
-    return IsExchangeReplaceableTarget(target) ||
-           (owner == ExchangeClass::LandscapeGrassType && target == ExchangeClass::StaticMesh);
-}
-
-bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {
-    return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage &&
-           type != ExchangeClass::BlendSpace && type != ExchangeClass::BlendSpace1D &&
-           type != ExchangeClass::AimOffsetBlendSpace &&
-           type != ExchangeClass::AimOffsetBlendSpace1D;
+bool IsExchangeReferenceTarget(ExchangeClass source, ExchangeClass target) noexcept {
+    switch (target) {
+    case ExchangeClass::IKRigDefinition:
+        return source == ExchangeClass::IKRetargeter;
+    case ExchangeClass::IKRetargeter:
+    case ExchangeClass::AnimMontage:
+    case ExchangeClass::BlendSpace:
+    case ExchangeClass::BlendSpace1D:
+    case ExchangeClass::AimOffsetBlendSpace:
+    case ExchangeClass::AimOffsetBlendSpace1D:
+    case ExchangeClass::Unsupported:
+        return false;
+    default:
+        return true;
+    }
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

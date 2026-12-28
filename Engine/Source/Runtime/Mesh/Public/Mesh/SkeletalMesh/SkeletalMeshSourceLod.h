@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/AnimationClip.h>
 #include <AssetRuntime/PerPlatformFloat.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
@@ -9,6 +10,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshMorphFile.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
 #include <MeshSource/MeshSourceData.h>
+#include <Object/SoftObjectRef.h>
 
 // 스킨 메시 원본 LOD 하나다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 4, UE
 // FSkeletalMeshLODInfo + FSkeletalMeshSourceModel — SkinnedAssetCommon.h). 에디터 데이터라
@@ -40,7 +42,8 @@ struct SkeletalMeshSourceLod {
     explicit SkeletalMeshSourceLod(Allocator& allocator) noexcept
         : source(allocator), bakedSource(allocator), importFile(allocator), morphFiles(allocator),
           screenSize(allocator), lodMaterialMap(allocator), clothBindings(allocator),
-          bonesToRemove(allocator), bonesToPrioritize(allocator) {
+          bonesToRemove(allocator), bonesToPrioritize(allocator), sectionsToPrioritize(allocator),
+          bakePose(allocator), bakePoseOverride(allocator) {
         screenSize.defaultValue = DefaultScreenSize;
     }
 
@@ -70,12 +73,22 @@ struct SkeletalMeshSourceLod {
     // 섹션별 천 바인딩이다(section 엄격 증가, 천 하나는 LOD마다 한 번 — Docs/Design/ClothSimulation
     // 7.7절, UE FSkelMeshSourceSectionUserData::ClothingData). 쿠킹이 clothSections로 굽는다.
     ROCKS_PROPERTY() Array<SkeletalMeshClothBinding> clothBindings;
-    // 이 LOD에서 뺄 본(자식도 빠진다 — 6.8.2절)과, 줄일 때 늦게 없앨 본과 그 가중치(cm — 6.8.1절
-    // 5)다(UE BonesToRemove·BonesToPrioritize·WeightOfPrioritization). 메시에 없는 이름은 건너뛴다.
+    // 이 LOD에서 뺄 본(자식도 빠진다 — 6.8.2절)과, 줄일 때 늦게 없앨 본·섹션과 그 가중치(cm —
+    // 6.8.1절 5)다(UE BonesToRemove·BonesToPrioritize·SectionsToPrioritize·WeightOfPrioritization).
+    // 메시에 없는 이름과 번호는 건너뛴다.
     ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToRemove;
     ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToPrioritize;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<int32> sectionsToPrioritize;
     ROCKS_PROPERTY(Edit, Category = "LOD Info", Min = 0)
     float weightOfPrioritization = DefaultWeightOfPrioritization;
+    // 뺀 본이 취할 pose다: 클립의 첫 프레임을 정점에 굽는다(6.8.7절, UE BakePose·BakePoseOverride).
+    // 메시와 같은 스켈레톤의 클립이어야 하고, bakePoseOverride를 먼저 쓴다. 둘 다 비면 기준
+    // pose다. 메시를 읽을 때 클립은 읽지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "LOD Info") SoftObjectRef<AnimationClip> bakePose;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info",
+                   Help = "Clip that is used instead of Bake Pose. Its first frame is baked into "
+                          "the vertices of the removed bones.")
+    SoftObjectRef<AnimationClip> bakePoseOverride;
 };
 
 // lodIndex번 원본 LOD가 생성 LOD인지다(UE USkeletalMesh::IsReductionActive — SkeletalMesh.cpp:623):

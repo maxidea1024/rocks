@@ -204,6 +204,11 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 
     animationAdvance_.isAhead = false;
     const bool evaluatesPose = animationAdvance_.evaluatesPose;
+    // 값을 읽던 그래프를 멈췄거나 바꿨다.
+    if (!waitedInputs_.Components().IsEmpty() && !ReadsAnimationInputs()) {
+        WaitForAnimationInputs({});
+    }
+
     // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
     // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 그래프나
     // 컴포지션을 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트
@@ -223,6 +228,14 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
     clipLocalShown_ = false;
     ForgetInertialPoseHistory();
+    // leader도 같은 출처로 Tick을 건다. 새 leader의 것은 남기고, 끊은 뒤에는 평가할 때 다시 건다.
+    AnimationTickPrerequisites kept;
+    if (waitedInputs_.Contains(LeaderPoseComponent())) {
+        (void)kept.Add(LeaderPoseComponent());
+    }
+
+    WaitForAnimationInputs(kept);
+    waitedInputs_ = {};
     // 끊었으면 자기 pose를 다시 고친다. 걸었으면 구간 이벤트의 끝을 내야 하므로 leader와 follower를
     // 다 바꾼 뒤에 멈춘다(OnLeaderPoseSettled).
     if (LeaderPoseComponent().IsNull()) {

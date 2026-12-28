@@ -56,6 +56,10 @@ enum class ExchangeClass : uint8 {
     BlendSpace1D,
     AimOffsetBlendSpace,
     AimOffsetBlendSpace1D,
+    IKRigDefinition,         // 25.2절
+    IKRetargeter,            // 26.2절
+    SkeletalMeshLodSettings, // 27장(UE 이름은 SkeletalMeshLODSettings)
+    PhysicalMaterialMask,    // 19.4절(개정 97)
     Unsupported
 };
 
@@ -72,22 +76,22 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeTextureClass(ExchangeClass type) noexcep
 // 참이다.
 ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexcept;
 
-// 묶음·기존 에셋에 없는 Hard 대상을 엔진 기본값으로 비워 둘 수 있는 클래스(텍스처 5종·머티리얼
+// source가 Hard로 가리키는 target이 묶음·기존 에셋에 없을 때 비워 둘 수 있으면 참이다. 대상이
+// 엔진 기본값으로 대신할 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
 // MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절, 지형 grass 종류 —
-// 24.3절)면 참이다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
-ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept;
+// 24.3절, LOD 설정 에셋 — 27.2절, 물리 재질 마스크 — 19.6절)이거나, 지형 grass 종류의 메시(메시
+// 없는 variety는 그리지 않을 뿐이다 — 24.3절)이거나, IK rig의 메시(미리 보기에만 쓴다
+// — 25.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass source,
+                                                          ExchangeClass target) noexcept;
 
-// owner의 Hard 의존 target이 없을 때 그 참조를 비우고 임포트를 계속할 수 있으면 참이다. 대상이
-// 바꿀 수 있는 클래스이거나, 지형 grass 종류의 메시다(메시 없는 variety는 그리지 않을 뿐이다 —
-// 24.3절).
-ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableDependency(ExchangeClass owner,
-                                                              ExchangeClass target) noexcept;
-
-// 임포터가 참조로 옮기는 대상 클래스면 참이다. 거짓인 대상(Unsupported와, notify 속성만 가리키고 그
-// 속성은 버리는 AnimMontage와 Blend Space 넷)을 가리키는 의존은 임포트 순서와 누락 판정에 쓰지
-// 않는다(9.3절).
-ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass type) noexcept;
+// source의 임포터가 target을 참조로 옮기면 참이다. 거짓인 의존은 임포트 순서와 누락 판정에 쓰지
+// 않는다(9.3절). 거짓인 대상은 Unsupported와, notify 속성만 가리키고 그 속성은 버리는
+// AnimMontage와 Blend Space 넷, 애니메이션 노드의 설정이 가리키는 리타기터와 IK rig다. 리타기터가
+// 가리키는 IK rig는 참이다(26.2절).
+ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass source,
+                                                        ExchangeClass target) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets
 // 3.4.1절)다.

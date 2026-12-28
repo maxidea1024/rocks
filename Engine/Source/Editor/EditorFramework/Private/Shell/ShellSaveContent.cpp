@@ -417,6 +417,21 @@ void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
     next.ExecuteIfBound();
 }
 
+Text SaveContentFailureText(StringView name, StringView first,
+                            const SaveContentFailure& failure) noexcept {
+    const Text error = Text::FromValue(ErrorCodeName(failure.error));
+    const Text diagnostic = Text::FromValue(AssetDiagnosticName(failure.diagnostic.code));
+    // 패턴이 쓰지 않는 인자를 넘기면 Text::Format이 멈춘다. Other는 그것을 쓰는 글에만 넘긴다.
+    return first.IsEmpty()
+               ? Text::Format(SaveContentFailedText, {{"Name", Text::FromValue(name)},
+                                                      {"Error", error},
+                                                      {"Diagnostic", diagnostic}})
+               : Text::Format(SaveContentFirstFailedText, {{"Name", Text::FromValue(name)},
+                                                           {"Other", Text::FromValue(first)},
+                                                           {"Error", error},
+                                                           {"Diagnostic", diagnostic}});
+}
+
 void ShellSaveContent::ShowFailure(const SaveContentFailure& failure) noexcept {
     if (!anchor_) {
         return;
@@ -430,12 +445,7 @@ void ShellSaveContent::ShowFailure(const SaveContentFailure& failure) noexcept {
     }
 
     const StringView first = editing_.FailedFirstPath(failure.id, failure.diagnostic);
-    const Text message = Text::Format(
-        first.IsEmpty() ? SaveContentFailedText : SaveContentFirstFailedText,
-        {{"Name", Text::FromValue(name)},
-         {"Other", Text::FromValue(first)},
-         {"Error", Text::FromValue(ErrorCodeName(failure.error))},
-         {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.diagnostic.code))}});
+    const Text message = SaveContentFailureText(name, first, failure);
     auto dialog = SharedPtr<ui::MessageDialog>::TryMake(
         allocator_, allocator_, shaper_,
         ui::Platform{.readClipboardText = &platform::ReadClipboardText,

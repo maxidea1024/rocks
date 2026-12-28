@@ -1,0 +1,894 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkGoal::goal",
+      "id": "83e2327969b54bffbafd79b4ba74f59d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkGoal::influence",
+      "id": "538d6eebc50241059d533229c7fb0ee0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::bodyBone",
+      "id": "6b9fc25509bd453983b90b188c7942b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::goals",
+      "id": "a0cf6ce54c1444209b37fbb09f7a31a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::positionAlpha",
+      "id": "7d03c8ac5f044756a58c5e3571b3f255",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::positionNegative",
+      "id": "9c1fc70b126744cf9d208e94fdc64b56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::positionPositive",
+      "id": "b080f371fe4041e8a061e67bd0dafd11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::rotationAlpha",
+      "id": "45803d327b44445a8013c1bd852bd871",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSettings::rotationAxisAlpha",
+      "id": "43c6fe1914f645fb8f9ec848d84d974f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyMoverIkSolverDefinition::settings",
+      "id": "09ec666d87424b9282c273d7000658fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::bone",
+      "id": "bc1ef9df242840be8d16f21b88ec525e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::limitX",
+      "id": "a774c6fb00174179925a17274dec073f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::limitY",
+      "id": "c47840d5b5de42b8aaba648d02abfd42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::limitZ",
+      "id": "cb993e73a67b44cca62c3a295ebc49d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::positionStiffness",
+      "id": "d901acb420e24dd6b3a13e1f088443a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::preferredAngles",
+      "id": "3c1f4efd05154a7baeb59feb9994e82c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::rotationStiffness",
+      "id": "c95815b6c0c642a4a9d7342bac7996fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkBone::usesPreferredAngles",
+      "id": "43baf804ae3449c393a7b1a9d8cc3bb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkGoal::chainDepth",
+      "id": "f84a1b6b4bff467a9a004445fe0b24c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkGoal::goal",
+      "id": "706f50fd50b44627b665aed956179330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkGoal::pinRotation",
+      "id": "1b66f11d54bb4716a5c96503e862008d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkGoal::pullChainAlpha",
+      "id": "63de3a5ece934333b7d44daf30f32799",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkGoal::strengthAlpha",
+      "id": "050c36296cdf45e8b3c729d44de313f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkLimit::maximum",
+      "id": "d79b79ea2449443a9100bf07b709dc16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkLimit::minimum",
+      "id": "4ae49f9cdd274fbcbde4e350132044ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkLimit::mode",
+      "id": "02bca63650b24175ba3a53142ef877e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkRootPrePull::positionAlpha",
+      "id": "06599b5ac6d344bbba561c2cde9f03ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkRootPrePull::positionAxisAlpha",
+      "id": "4e550aa0773c46588d84055ca39f4bf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkRootPrePull::rotationAlpha",
+      "id": "37eedbd4c612417bb4e32288c4c0e78c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkRootPrePull::rotationAxisAlpha",
+      "id": "503ee7857cfa40c2825fabc1ef1a6ee2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::allowsStretch",
+      "id": "f70ff8c934ca45a78772e0c9bcfde31c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::bones",
+      "id": "63df29f976c8458a9fae0ae3581a5053",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::goals",
+      "id": "80148077a50d48ffbbef647713a730fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::iterations",
+      "id": "492bc9b17ab8474499e201e1eef84d34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::massMultiplier",
+      "id": "2cb698744c43488897f85f1999b59b4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::maxAngle",
+      "id": "55ea0e0620bb49fb8dbdcfe3c17910cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::overRelaxation",
+      "id": "610f57cfe546449f8d7756569a2f4063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::pullChainAlpha",
+      "id": "9fc24fb8ce674ac293d04c8251110379",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::rootBehavior",
+      "id": "0f126d54b02d491a9c73c3392466c572",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::rootBone",
+      "id": "bb8bb9251d8e4fbfa94f9ab29f88a435",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::rootPrePull",
+      "id": "0452d759b0ed4e1190442f0323b7d0ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSettings::subIterations",
+      "id": "10da42a2ea3f450394f6597d6e0c73a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FullBodyIkSolverDefinition::settings",
+      "id": "98d9ea8b6a7e4d579300e7eb0508de43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::chains",
+      "id": "9ad3a2d3bd0c463c8b3799ab1f2644c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::excludedBones",
+      "id": "97d8a4a0fb2d49a199922af596bbe022",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::goals",
+      "id": "72e4e56baa3046efb6f6ac1a1e7540a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::pelvisBone",
+      "id": "231dbedfe80641c28b9cede5c74b7973",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::previewMesh",
+      "id": "0a4087f4a95a4f01b2f83513204f5518",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::rootBone",
+      "id": "c45a1696069e405cbc6c541284fdda38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRig::solvers",
+      "id": "0661e68c5a204d87af425b3aac0f1c05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::endBone",
+      "id": "51148f2eec2c48e78115dc38e8d9e5f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::goal",
+      "id": "5234bb451bf8465faaf55572e55c13b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::name",
+      "id": "aed76240f8f44d9abc3dd87d966ca462",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::startBone",
+      "id": "b3c87bf994754426968c5d300bba2905",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoal::bone",
+      "id": "e62d2ab4b7d543909cb9ba4768bab7db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoal::name",
+      "id": "71bd27570fe844b3ae10b9b2084c13cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkSolverDefinition::isEnabled",
+      "id": "31bd32fe66ce4059b0c331352602a1fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::averagesPull",
+      "id": "af277a41d2444f848fd83c68f766cd3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::hingeAxis",
+      "id": "26e89a92c1f94556b45574fdb4b0145f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::limitsRotation",
+      "id": "4251fc2d11464c29a22f2d6d51a14115",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::maxIterations",
+      "id": "89ca5e1685ab43499973de4bc4f2b766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::minRotationAngle",
+      "id": "81f5afc651094bef850a5fba981e5288",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::pullDistribution",
+      "id": "2579218cfd8b4a27971ae968dbf40e4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::reachPrecision",
+      "id": "a7f34290c0e14a3ba51b0088352acc50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkOptions::reachStepAlpha",
+      "id": "7058408bd92545bc88be85056dfbcc75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSettings::correctsTwist",
+      "id": "dc0f35b4b6ff493ebd846a37688267e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSettings::endBone",
+      "id": "698f773b292840e8b74519b6a0f5c28f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSettings::endForwardAxis",
+      "id": "986a32b45d5e4cc8ad8b0be313f34183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSettings::goal",
+      "id": "c59e5db858e54aff96dc3ccd8e05883d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSettings::options",
+      "id": "871edcc2c3bc45c08ebac034c500e13f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSettings::startBone",
+      "id": "bf276ae4e36d4bc29c1e5b8a7019ad60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LimbIkSolverDefinition::settings",
+      "id": "64b784acebb241ecaf6f1996a0b93321",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoleIkSettings::alpha",
+      "id": "112fa832bafa4d0e8b7c394463bce639",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoleIkSettings::endBone",
+      "id": "575c2799c0bb4cd69f53014da1320ab3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoleIkSettings::goal",
+      "id": "c6a571641db54b2aae1c196ed9db9c61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoleIkSettings::startBone",
+      "id": "75c9de94500f4702b1da6eaf70462c56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoleIkSolverDefinition::settings",
+      "id": "c784640944e3441ba38afb8f87ebf111",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSettings::alpha",
+      "id": "bb884cf25ea14ce6b362d6c2c2571649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSettings::bone",
+      "id": "bcd84692c1e1419492479bce93a7cba7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSettings::goal",
+      "id": "5007a86979b148ad8ce13d2f02a1a2ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSettings::movesChildren",
+      "id": "ba934006e225421eb7484e9618217205",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSettings::positionAlpha",
+      "id": "05af2df41e65476aabbec6d7da99feec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSettings::rotationAlpha",
+      "id": "02bd76ceb8e24d8e9ed5a797570e8caa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SetTransformIkSolverDefinition::settings",
+      "id": "0381926a545542faa0b3a26827b0cf14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkBone::bone",
+      "id": "3b06199c3eb745a9b6e546a40d9fc76f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkBone::squashDirection",
+      "id": "a86037ed881a47e394592f733ae18ca6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::allowsStretching",
+      "id": "1bddf97530b0442dbd27f11f8b7c7dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::bones",
+      "id": "46f22620e2254a4d95ba906e83407fae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::endBone",
+      "id": "f4d69ea779754461b37b31923f1c8645",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::endRotationAlpha",
+      "id": "bd551cdb76e04fc79df0ac7a1296910b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::goal",
+      "id": "b6465562c3354e06a37add7f4697ef01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::iterations",
+      "id": "2e7ea22cde1644f288a907212dc61bb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::maxStretchDistance",
+      "id": "4c83ea6e76214c1f8809034ab60eaebc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::orientsToGoal",
+      "id": "abde0b62cee24f3db356623e218c367a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::squashMode",
+      "id": "19128fe6df884f1f8fa4063017919773",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::squashStrength",
+      "id": "a98811f982724890a9ee979950104f28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::startBone",
+      "id": "c0c4fec077b44571964a40d4d9e8868f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSettings::stretchStartPercent",
+      "id": "add33e8ac6734cc6a71b9301fe7e4527",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchLimbIkSolverDefinition::settings",
+      "id": "8ff3f75462cc4237818bb98142840021",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BodyMoverIkGoal",
+      "id": "71fc9b53acf1485587716265d7f42a35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BodyMoverIkSettings",
+      "id": "4e3de2a5757544af9fe730d35d3381f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BodyMoverIkSolverDefinition",
+      "id": "386fef930c8a4defb510491e03413cf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkBone",
+      "id": "c0ecc77d64124262a64d130871014cc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkGoal",
+      "id": "e2d9faa553204b41849be49e6900b3ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkLimit",
+      "id": "7859284608a346bfbc45a13c4cfcde88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkLimitMode",
+      "id": "af0965bd36b04d62b3468089cc2058f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkRootBehavior",
+      "id": "06ccdc0c4ed9437aad698436871a5234",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkRootPrePull",
+      "id": "75d236a6850c48fa8b36325c2368def3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkSettings",
+      "id": "a377e51047a54ccaa5e16fb1b8263d1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FullBodyIkSolverDefinition",
+      "id": "da991eaee5b1463fbba8114917c73158",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkAxis",
+      "id": "38cb5e5602724077b714bac8dd30dead",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkGoalSpace",
+      "id": "363069f15e8b43e3960df650341db99e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRig",
+      "id": "93525492b33f4a339c430cb1e0a16907",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigChain",
+      "id": "6a42a40c047b428e82b8f58dd83b4d1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigGoal",
+      "id": "41f772efc32e46d59319721cd54bbe6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkSolverDefinition",
+      "id": "6247e983283242ef84790f3ddf385194",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LimbIkOptions",
+      "id": "bb6bcae9ddd44e1aa226e1bf2f4bb831",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LimbIkSettings",
+      "id": "9170faaa1fa1412ba5f165cfc8ef9690",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LimbIkSolverDefinition",
+      "id": "51f8f68d7ecd43888bc944b2804dca62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PoleIkSettings",
+      "id": "a2afdbc93d934a0d92f5eb89421af313",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PoleIkSolverDefinition",
+      "id": "7d9cdd00571440e4bb133d3eda5917ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SetTransformIkSettings",
+      "id": "9ad99cac5b75437a9564a7cabbc2754e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SetTransformIkSolverDefinition",
+      "id": "8526e048639d4d48b83280cb9729b612",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchLimbIkBone",
+      "id": "07a0e42a4d254a388d3a1959355212c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchLimbIkSettings",
+      "id": "5040d746be6f4615a22bdddbc7ade7b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchLimbIkSolverDefinition",
+      "id": "de296681900747f6bcc5f89f3302b6b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchLimbSquashMode",
+      "id": "f97fb528315b40f0b295e4ab4a3e05f8",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
