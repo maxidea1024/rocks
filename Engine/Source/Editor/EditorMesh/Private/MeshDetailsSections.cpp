@@ -169,6 +169,8 @@ constexpr float SectionLabelGap = 5.0f;
 // 값 칸이 이보다 좁으면 콤보를 이름 아래 줄에 놓는다(가장 긴 이름 뒤에 콤보 글이 남는 폭).
 constexpr float SectionLineMinWidth = 210.0f;
 constexpr float SectionLineGap = 2.0f;
+// 줄바꿈 묶음이 자리를 받기 전(첫 측정)에 쓰는 폭이다. 넓게 잡아 첫 프레임부터 한 줄로 잰다.
+constexpr float SectionFirstMeasureExtent = 2000.0f;
 constexpr float SectionNameGap = 4.0f;
 constexpr float LodNotePadding = 4.0f;
 constexpr float LodCountPadding = 5.0f;
@@ -316,7 +318,11 @@ MakeLabelledLine(Allocator& allocator, const InspectorRowUi& ui, const Text& lab
     }
 
     line.Value()->SetUseAllottedSize(true);
-    auto made = line.Value()->SetSpacing({SectionLabelGap, SectionLineGap});
+    auto made = line.Value()->SetPreferredExtent(SectionFirstMeasureExtent);
+    if (made) {
+        made = line.Value()->SetSpacing({SectionLabelGap, SectionLineGap});
+    }
+
     if (made) {
         made = nameBox.Value()->SetSizeRange(
             {SectionLabelMinWidth, 0.0f},
@@ -909,7 +915,11 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
         }
 
         flags.Value()->SetUseAllottedSize(true);
-        made = flags.Value()->SetSpacing({SectionLineGap * 2, SectionLineGap});
+        made = flags.Value()->SetPreferredExtent(SectionFirstMeasureExtent);
+        if (made) {
+            made = flags.Value()->SetSpacing({SectionLineGap * 2, SectionLineGap});
+        }
+
         if (!made) {
             return ElementResult::Failure(made.Error());
         }
