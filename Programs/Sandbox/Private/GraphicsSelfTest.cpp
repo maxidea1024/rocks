@@ -10,6 +10,7 @@
 #include "ShaderResourceSelfTest.h"
 #include "MultiTextureSelfTest.h"
 #include "NativeInteropSelfTest.h"
+#include "OpticalFlowSelfTest.h"
 #include "CullingSelfTest.h"
 #include "EngineShaderSelfTest.h"
 #include "RenderGraphSelfTest.h"
@@ -692,6 +693,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunLensDistortionChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalSuperResolutionChecks(name, device, result.triangle.GetAllocator());
+        failures += RunOpticalFlowChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunMsaaResolveChecks(name, device, result.triangle.GetAllocator());
         failures += RunSkyLightChecks(name, device, result.triangle.GetAllocator());

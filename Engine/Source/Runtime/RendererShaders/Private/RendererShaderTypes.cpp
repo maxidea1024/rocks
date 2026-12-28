@@ -19,6 +19,7 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "OpticalFlowShaderTypeDescs.h"
 #include "PathTracingShaderTypeDescs.h"
 #include "PolyteShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
@@ -4136,6 +4137,14 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &fsr::AccumulateComputeDesc,
     &fsr::RcasComputeDesc,
     &fsr::GenerateReactiveComputeDesc,
+    // 프레임 생성 optical flow(55.5절 FG1b)다.
+    &optical_flow::PrepareLumaComputeDesc,
+    &optical_flow::LumaPyramidComputeDesc,
+    &optical_flow::SceneHistogramComputeDesc,
+    &optical_flow::SceneChangeComputeDesc,
+    &optical_flow::SearchComputeDesc,
+    &optical_flow::FilterComputeDesc,
+    &optical_flow::UpscaleComputeDesc,
     // temporal super resolution(54.2절 TS2)이다.
     &super_resolution::DilateVelocityComputeDesc,
     &super_resolution::DecimateHistoryComputeDesc,

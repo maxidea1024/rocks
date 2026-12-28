@@ -97,6 +97,13 @@ public:
     // RGBA32Float 텍스처를 읽는다.
     bool AddFloat(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
 
+    // RG16Sint 텍스처를 읽는다(앞 두 값에 정수 그대로).
+    bool AddShortPair(rocks::render::GraphTexture texture, Image& image,
+                      rocks::IntVec2 size) noexcept;
+
+    // R32Uint 텍스처를 읽는다. float에 정확히 담기도록 앞 두 값에 아래 16 bit와 위 16 bit를 넣는다.
+    bool AddUint(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
 private:
     friend class GraphSession;
 
@@ -111,7 +118,11 @@ private:
         // RGB10A2Unorm이다.
         Rgb10,
         // RGBA32Float다.
-        Float
+        Float,
+        // RG16Sint다.
+        ShortPair,
+        // R32Uint다.
+        Uint
     };
 
     bool Push(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size,

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 55. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정)
+## 55. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정, 개정 810 — optical flow host)
 
 그린 프레임 두 장 사이에 프레임 한 장을 만들어 끼운다. 화면에 나가는 프레임 수가 두 배가 된다. 엔진 계획 U4(P3 선택 기능)를 사용자 결정(2026-12-26)으로 앞당긴다. 첫 목표 장치는 RTX 3070 Ti이고, 방식은 FSR 3 프레임 생성이다(DLSS 프레임 생성은 RTX 40부터라 이 장치에서 쓰지 못한다).
 
@@ -81,14 +81,27 @@
   - **파일.** 원본 폴더는 `fidelityfx-sdk-v1.1.4/`이고 SDK 경로 그대로 둔다: `LICENSE.txt`와 `sdk/include/FidelityFX/gpu/`의 헤더 28개(공용 6, `spd` 1, `opticalflow` 9, `frameinterpolation` 12). 콜백 헤더 넷과 `ffx_frameinterpolation_debug_view.h`는 들이지 않는다.
   - **manifest.** `ThirdParty.json`은 `FidelityFX`와 같은 꼴이다(`"kind": "data"`, `embeddedIn`은 `RendererShaders`, 라이선스 파일은 `LICENSE.txt`). 출처는 commit c6efa6bf7f20의 GitHub archive와 그 SHA-256이다.
   - **mount.** 가상 루트 `/ThirdParty/FidelityFXFrameGeneration`이 `sdk/include/FidelityFX/gpu`를 가리킨다. `EngineThirdPartyShaderDirectories`(`ShaderSourceTree.h`)와 `EngineThirdPartyShaderSources.Directories`(`Rocks.Tooling.Common`)에 같은 순서로 더한다. 한쪽만 고치면 정책 검사가 실패한다.
-  - **패치(`Rocks.patch`).** 넷뿐이다. 까닭은 50.6절 1과 같다.
+  - **패치(`Rocks.patch`).** 다섯뿐이다. 까닭은 50.6절 1과 같다.
     1. `ffx_core.h`: `__hlsl_dx_compiler` 조건 둘을 `ROCKS_COMPILER_DXC`로.
     2. `ffx_core_hlsl.h`: `__HLSL_VERSION >= 2021`을 `ROCKS_HLSL2021`로.
     3. `ffx_opticalflow_compute_luminance_pyramid.h`와 보간의 pyramid 헤더 둘: `"spd/ffx_spd.h"`를 `"../spd/ffx_spd.h"`로.
     4. `ffx_opticalflow_compute_optical_flow_v5.h`: 아래 "wave 연산".
+    5. `ffx_opticalflow_compute_scd_divergence.h`: 아래 host 6항의 그룹 장벽(개정 810).
   - **두 버전.** `ffx_core`는 버전마다 제 것을 쓴다. 두 `ffx_core.h`는 include guard 이름(`FFX_CORE_H`)이 같아, 한 셰이더가 둘을 include하면 뒤의 것이 조용히 빠진다. 그래서 `.rsf` 하나는 두 가상 루트 가운데 하나만 include한다. 함께 쓰는 `FsrPrepareMotion.rsf`는 어느 쪽도 include하지 않는다.
 - **콜백.** 50.6절 2와 같다. `/Engine/Private/PostProcess/FrameGeneration/`에 optical flow와 보간의 Rocks 콜백을 쓰고 자원 선언은 Rocks 규약을 따른다. optical flow의 고정 옵션은 `FFX_OPTICALFLOW_USE_MSAD4_INSTRUCTION` 0, `FFX_OPTICALFLOW_FIX_TOP_LEFT_BIAS` 1, `FFX_LOCAL_SEARCH_FALLBACK` 1이다. FFX1도 wave64를 강제하지 않을 때는 `msad4`를 쓰지 않는다. `FFX_HALF`는 0이고 `FFX_WAVE`는 정의하지 않는다.
 - **pass(FG1b optical flow).** luma 준비 → pyramid(SPD) → 장면 바뀜 히스토그램 → 판정 → 7단계에서 검색·거르기·늘리기(마지막 단계는 늘리기 없음).
+- **optical flow host(FG1b, 개정 810).** 셰이더의 계산은 FFX1과 같다. 자원과 dispatch, 동기화는 아래 여섯 가지가 다르다.
+  1. **히스토그램 두 벌.** FFX1의 판정 pass는 자리를 옮긴 세 벌(shift) 가운데 하나가 이번 히스토그램을 0으로 지우고 앞 히스토그램을 새 값으로 덮는다. 나머지 두 벌이 아직 그 값을 읽고 있을 수 있다. Rocks는 앞 히스토그램을 읽고 다음 히스토그램에 쓰며, 이번 히스토그램은 그래프 임시 텍스처로 두고 셈 앞에서 지운다.
+  2. **검색의 입력과 출력.** FFX1은 흐름 텍스처 하나를 UAV로 읽고 쓴다. Rocks는 예측(윗 단계를 늘린 것)을 읽고 결과를 다른 텍스처에 쓴다. `RG16Sint`의 UAV 읽기는 장치가 따로 답하는 능력이라 피한다.
+  3. **검색 범위.** FFX1은 그룹 수를 luma 크기로 센다. 단계의 luma는 내림, 흐름은 올림이라 끝 블록이 검색되지 않는 크기가 있다(높이 1080의 6단계). FFX1은 그 자리에 남은 옛 값을 거르기에 쓴다. Rocks는 흐름 크기로 세어 모든 블록을 쓴다.
+  4. **이력 없음.** 앞 pyramid 자리에 이번 pyramid를, 앞 히스토그램 자리에 고른 값(1/256)을 묶는다. 처음 여섯 프레임은 셰이더가 장면 바뀜으로 보아 흐름이 0이므로 앞 그림을 읽지 않는다. 앞 그림을 지우는 pass가 없다.
+  5. **값의 범위.** 콜백이 입력 색을 [바닥, 65504]로, luma를 255로 자른다. 바닥은 0이고, scRGB에서는 휘도 범위의 최소(`최소 nit / 80`)다. 바닥보다 어두운 색은 FFX1의 식에서 음수가 되고, 음수와 무한대를 부호 없는 정수로 바꾼 값은 SPIR-V가 정하지 않는다. 범위 밖 정수를 8 bit image에 쓴 값도 D3D12와 Vulkan에서 다르다. luma와 흐름 텍스처의 밖을 읽으면 0이다(D3D12의 규칙을 콜백이 직접 지킨다). 셈 pass는 너비가 12로 나누어떨어지지 않으면 화면 밖을 몇 픽셀 읽는다.
+  6. **판정의 장벽.** FFX1의 판정 pass는 히스토그램 합을 절반씩 줄이는 단계 사이에 그룹 장벽이 없다. 한 wave가 32 thread 이상일 때만 순서가 지켜지고, 16 이하(Intel GPU, WARP)에서는 합이 조용히 틀린다. 단계마다 장벽을 더한다(`Rocks.patch`). 묶음 사이의 합은 콜백이 끝난 묶음 수의 앞뒤에 `DeviceMemoryBarrier`를 두어 지킨다.
+  - 출력은 블록(8×8 픽셀)마다의 움직임(`RG16Sint`, 이번 → 앞, 창 픽셀)과 장면 바뀜(`R32Uint` 3×1)이다. 이력은 창의 것(`OpticalFlowHistory`)이고 pass 묶음(`OpticalFlow`)은 창이 함께 쓴다.
+  - 이력의 짝(luma, 앞 히스토그램)은 첫 두 프레임에 하나씩 만든다. 쓰지 않은 텍스처를 내보내지 않기 위해서다. 다시 시작한 프레임은 앞 짝을 들이지 않는다. 그래프의 실행이 실패하면 호출자가 `OpticalFlowHistory::Release`를 부른다.
+  - 지우기는 FSR host와 같은 도우미(`UpscalerClearList`)를 쓴다.
+  - 창의 두 변은 64 픽셀 이상이어야 한다(pyramid 7단). 작으면 `InvalidArgument`이고, FG4가 부르기 전에 거른다.
+  - storage image 형식 태그 `ShaderImageR8ui`·`ShaderImageRg16i`를 더한다(ShaderSystem 개정 106).
 - **pass(FG2 보간).** 준비(`reconstruct_and_dilate`) → 초기화 → 가운데 깊이 → 게임 움직임 field → field pyramid → optical flow field → 가림 마스크 → 보간 → 채움 pyramid → 채움. FFX1의 debug view와 tear line은 들이지 않고, 대신 `render.frame_generation.visualize`(0 끔 · 1 생성 프레임만 표시 · 2 움직임 · 3 가림 마스크)를 둔다.
 - **wave 연산.** 검색 pass의 `BlockSad64`·`SadMapMinReduction256`(`ffx_opticalflow_compute_optical_flow_v5.h`)은 wave가 32나 64라고 가정하고 16 이하에서는 답이 조용히 틀린다. 두 함수의 몸을 `/Engine/Private/Common/WaveOperations.rsh`의 `GroupSumUint`·`GroupMinUint`로 바꾸고, 쓰지 않게 되는 `sWaveSad`·`sWaveMin`을 지운다(`Rocks.patch`). 패치한 헤더는 `/Engine` 파일을 include하지 않는다. Rocks 진입점이 `GROUP_OPERATION_THREADS` 64를 정의하고 `WaveOperations.rsh`를 먼저 include한다. 두 함수는 그룹의 모든 스레드가 같은 순서로 부르므로 그 API의 조건에 맞는다. 이 pass는 `numthreads(64, 1, 1)`이라 1차원 조건에 맞는다. 결과가 wave 크기와 무관하므로 새 장치 능력이 필요 없고 Intel GPU와 WARP에서도 돈다. wave 형식 기능이 없는 Vulkan은 groupshared 경로를 쓴다. SPD는 50장처럼 `FFX_SPD_NO_WAVE_OPERATIONS`다.
 - **입력 규약.** 깊이는 역 깊이·무한 far다. motion은 현재 → 이전, 렌더 해상도, jitter 없음으로 바꿔 준다. velocity가 없는 픽셀과 반투명이 "쓰지 않음"으로 표시한 픽셀(54.6절)은 깊이와 `clipToPrevClip`으로 채운다(FSR UP2d의 `FsrPrepareMotion`을 함께 쓴다). 길이 단위는 cm이므로 `viewSpaceToMetersFactor`는 0.01이다.

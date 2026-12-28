@@ -49,7 +49,7 @@
     "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_common.h": "9d4b9466bf831e7d4a9c1c3e5e61af4977582c4e24439751eca8b866feadb33a",
     "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h": "a86fd7f4364ff869a49b0252a8007159200f51886b463e023a4cc658870f6c42",
     "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h": "11b2ac72ed6344b7c3f83037ada46fd1f9012e72b6d9b50298a23a8f83812505",
-    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h": "c254d8777507fccfaffdcaad304d5bd484473c0b19f38e35a3d05396537aa7b6",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h": "c674cb95f55342084ac3369c15658339470ed8d41480070c1cf9f09f783e56af",
     "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_filter_optical_flow_v5.h": "b4818d2e0ad597d2dcfee9c3d4f2b513f483cebb94098012ececc01a7c126a61",
     "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_generate_scd_histogram.h": "0c941d937d2dcb87e423016fb41fe24c39e6b4884c74445e41a276cb282f2351",
     "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_prepare_luma.h": "6f3cec87a8ad0d68c2d8bd78e8b0862eea7143e708580946eea85cfbfe5a32a4",
@@ -94,6 +94,11 @@
       "file": "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h",
       "upstreamSha256": "8360c1840cb067b47485cbef4853392eae5f8826e9de17fa50af746502acb7a0",
       "reason": "Reduce over the thread group with GroupSumUint and GroupMinUint (provided by the Rocks entry point) in BlockSad64 and SadMapMinReduction256, and remove sWaveSad, sWaveMin and MaxWaves: the wave code assumed 32 or 64 lanes and gave wrong results with 16 or fewer."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h",
+      "upstreamSha256": "c254d8777507fccfaffdcaad304d5bd484473c0b19f38e35a3d05396537aa7b6",
+      "reason": "Add a group memory barrier after each halving step of the two histogram sums: threads read elements that other threads of the group write in the previous step, and without barriers that is only ordered when one wave holds all of them (32 or more lanes), so 16 or fewer lanes gave wrong sums."
     }
   ],
   "patch": "Rocks.patch"
