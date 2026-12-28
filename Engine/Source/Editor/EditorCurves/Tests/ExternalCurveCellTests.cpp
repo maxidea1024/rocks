@@ -9,7 +9,7 @@
 #include <CurveAssets/ColorCurveAsset.h>
 #include <UiFramework/Controls/Button.h>
 
-// External Curve 행의 두 단추 시험이다(Docs/Design/RocksStrata 29.8절 ST6d18 CC3): 켜짐과 숨김,
+// External Curve 행의 두 단추 시험이다(Docs/Design/RocksStrata 29.8절 ST6d23 CC3): 켜짐과 숨김,
 // 안으로 옮기기의 되돌리기, 새 에셋 만들기와 처음 경로, 쓰는 경로의 오류, 사라진 칸의 답.
 namespace external_curve_cell_tests_file {
 

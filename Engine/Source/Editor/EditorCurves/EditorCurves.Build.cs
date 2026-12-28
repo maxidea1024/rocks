@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
-// Inspector cells of the curve sources (Docs/Design/RocksStrata section 29.8, stage ST6d18), the curve part of the UE DetailCustomizations
+// Inspector cells of the curve sources (Docs/Design/RocksStrata section 29.8, stage ST6d23), the curve part of the UE DetailCustomizations
 // module: draws and edits the curve of a FloatCurveSource, VectorCurveSource or ColorCurveSource inside its row. Loaded at run time by the
 // RocksStrata host (StrataFeatureModules, DynamicModules).
 public sealed class EditorCurves : EngineModuleRules

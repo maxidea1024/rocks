@@ -18,7 +18,7 @@ namespace rocks::editor {
 
 class NewAssetDialogs;
 
-// "External Curve" 행의 값 칸이다(Docs/Design/RocksStrata 29.8절 ST6d18 — UE
+// "External Curve" 행의 값 칸이다(Docs/Design/RocksStrata 29.8절 ST6d23 — UE
 // FCurveStructCustomization::CustomizeChildren). 기본 에셋 칸 옆에 "Convert to Internal Curve"
 // 단추를, 아래에 "Create External Curve" 단추를 둔다. 원천의 다른 멤버(인라인 곡선)는 부모 행으로
 // 읽고 쓴다.

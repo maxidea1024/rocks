@@ -8,7 +8,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 
-// struct 행의 멤버를 C++ 값으로 읽고 고치는 길이다(Docs/Design/RocksStrata 29장 ST6d18, STD415).
+// struct 행의 멤버를 C++ 값으로 읽고 고치는 길이다(Docs/Design/RocksStrata 29장 ST6d23, STD415).
 // 읽기와 쓰기 모두 멤버의 깊은 사본(PathDetach)을 지난다. 쓰기는 명령 EditFields 안에서 사본을
 // 제자리 값과 맞바꾼다. 되돌리기 기록은 최상위 필드 값이다.
 namespace rocks::editor {

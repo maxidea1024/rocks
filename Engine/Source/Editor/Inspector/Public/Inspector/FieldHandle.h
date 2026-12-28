@@ -563,7 +563,7 @@ public:
     // Unsupported, 없는 멤버 NotFound, 나머지는 Set과 같다.
     Result<CommandResult> SetMembers(Span<const InspectorMemberValue> values) const noexcept;
 
-    // struct 행의 멤버를 C++ 값으로 읽고 고친다(29장 ST6d18, STD415). 행으로 보이지 않는
+    // struct 행의 멤버를 C++ 값으로 읽고 고친다(29장 ST6d23, STD415). 행으로 보이지 않는
     // 멤버(내놓지 않은 필드)도 된다. FieldValue로 나타낼 수 없는 값을 칸 하나가 통째로 편집할 때
     // 쓴다(곡선). member는 멤버 필드의 도구 이름, type은 그 멤버의 struct 형식이다. 함수가 받는
     // 주소는 그 C++ 형식의 사본이다.

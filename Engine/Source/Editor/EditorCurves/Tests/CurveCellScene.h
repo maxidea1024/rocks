@@ -26,7 +26,7 @@
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Application/Application.h>
 
-// 곡선 칸 시험들이 함께 쓰는 장면이다(Docs/Design/RocksStrata 29.8절 ST6d18).
+// 곡선 칸 시험들이 함께 쓰는 장면이다(Docs/Design/RocksStrata 29.8절 ST6d23).
 namespace rocks::curve_cell_test {
 
 using asset_test::AssetEnv;

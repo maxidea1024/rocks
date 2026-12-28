@@ -31,7 +31,7 @@ namespace rocks::editor {
 
 struct InspectorValueArgs;
 
-// Inspector 행 안의 곡선 화면이다(Docs/Design/RocksStrata 29.8절 ST6d18 — UE
+// Inspector 행 안의 곡선 화면이다(Docs/Design/RocksStrata 29.8절 ST6d23 — UE
 // FCurveStructCustomization의 값 칸). 커브 원천 하나의 곡선들을 그리고 고친다.
 //
 // 곡선마다 작업 사본을 쥔다. 고치는 동안에는 작업 사본이 앞서고, 바뀔 때마다 대상에 쓴다. 끌기

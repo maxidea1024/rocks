@@ -16,7 +16,7 @@ namespace rocks::editor {
 
 namespace {
 
-// 곡선 값 칸 모듈이다(Docs/Design/RocksStrata 29.8절 ST6d18, STD417). Inspector에 칸을 올리고
+// 곡선 값 칸 모듈이다(Docs/Design/RocksStrata 29.8절 ST6d23, STD417). Inspector에 칸을 올리고
 // 내린다.
 class EditorCurvesModule final : public ModuleImplementation {
 public:

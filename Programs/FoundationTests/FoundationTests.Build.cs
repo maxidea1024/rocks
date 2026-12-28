@@ -273,7 +273,7 @@ public abstract class TestsModule : ModuleRules
         // editor asset session test scene of EditorBackend and build it.
         ["DynamicMeshFramework"] = ["MeshTools"],
         ["EditorProceduralMesh"] = ["AssetTestFixtures", "ContentHashing", "MeshTools", "Physics", "Task"],
-        // The curve cell tests (Docs/Design/RocksStrata section 29.8, stage ST6d18) edit the curve sources of a fixture asset in the editor asset
+        // The curve cell tests (Docs/Design/RocksStrata section 29.8, stage ST6d23) edit the curve sources of a fixture asset in the editor asset
         // session test scene of EditorBackend.
         ["EditorCurves"] = ["AssetTestFixtures", "ContentHashing", "CurveAssetsTestFixtures", "GraphView"],
         // The mesh batch job tests (Docs/Design/RocksStrata section 56.6) batch levels of the editor level session test scene of EditorBackend.

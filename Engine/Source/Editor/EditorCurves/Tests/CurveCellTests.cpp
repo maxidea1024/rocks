@@ -7,7 +7,7 @@
 #include <Base/InitializerList.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// Inspector 행 안의 곡선 화면 시험이다(Docs/Design/RocksStrata 29.8절 ST6d18 CC2): 끌기와 되돌리기,
+// Inspector 행 안의 곡선 화면 시험이다(Docs/Design/RocksStrata 29.8절 ST6d23 CC2): 끌기와 되돌리기,
 // 외부 곡선, 여러 대상, 읽기 전용, 벡터와 색, 보는 범위.
 namespace curve_cell_tests_file {
 

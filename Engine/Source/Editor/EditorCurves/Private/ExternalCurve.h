@@ -16,7 +16,7 @@ namespace rocks::editor {
 class FieldHandle;
 struct AssetOperationReport;
 
-// 커브 원천과 외부 곡선 에셋 사이의 읽기와 옮기기다(Docs/Design/RocksStrata 29.8절 ST6d18).
+// 커브 원천과 외부 곡선 에셋 사이의 읽기와 옮기기다(Docs/Design/RocksStrata 29.8절 ST6d23).
 
 // 커브 원천에서 외부 곡선 참조의 멤버 도구 이름이다.
 inline constexpr StringView ExternalCurveMember = "asset";

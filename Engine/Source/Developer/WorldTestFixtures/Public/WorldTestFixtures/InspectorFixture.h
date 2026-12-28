@@ -85,7 +85,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Child") int32 extra = 0;
 };
 
-// 내놓지 않은 struct 멤버의 편집 시험 struct다(Docs/Design/RocksStrata 29장 ST6d18): 행으로 보이는
+// 내놓지 않은 struct 멤버의 편집 시험 struct다(Docs/Design/RocksStrata 29장 ST6d23): 행으로 보이는
 // 멤버 하나, 값 칸이 직접 고치는 멤버, 형식이 다른 멤버, 강한 참조(StructRefArray 원소가 되는 참조
 // struct).
 ROCKS_STRUCT()

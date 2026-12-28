@@ -14,7 +14,7 @@ struct TangentCurve;
 namespace rocks::editor {
 
 // 커브 원천 struct 안의 곡선 하나다. 곡선 칸은 이것만 보고 원천의 종류를 가리지 않는다
-// (Docs/Design/RocksStrata 29.8절 ST6d18).
+// (Docs/Design/RocksStrata 29.8절 ST6d23).
 struct CurveCellPart {
     // 곡선을 담은 멤버의 도구 이름과 형식이다. 벡터 원천은 멤버 하나에 곡선 셋이 있다.
     StringView member;

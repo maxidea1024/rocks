@@ -6,7 +6,7 @@
 #include <Meta/GeneratedType.h>
 #include <UiFramework/Layout/Frame.h>
 
-// struct 멤버를 C++ 값으로 읽고 고치는 시험이다(Docs/Design/RocksStrata 29장 ST6d18 — 창 없이):
+// struct 멤버를 C++ 값으로 읽고 고치는 시험이다(Docs/Design/RocksStrata 29장 ST6d23 — 창 없이):
 // 행으로 보이지 않는 멤버의 읽기·쓰기·되돌리기, 대상마다 다른 값, 배열 원소 안의 멤버, 바뀌지 않은
 // 편집은 기록 없음, 묶음은 되돌리기 하나, 취소와 실패, 묶는 동안의 Busy, 다시 짓기, 오류, 초점 안의
 // 칸도 다시 보이기.

@@ -18,7 +18,7 @@ UE 경로 약어: `RE/` = `Engine/Source/Runtime/Engine/`, `UEd/` = `Engine/Sour
 
 ## 변경 이력
 
-- 개정 5(2026-12-28): 인라인 커브를 고치는 곳(3.1절 — RocksStrata ST6d18).
+- 개정 5(2026-12-28): 인라인 커브를 고치는 곳(3.1절 — RocksStrata ST6d23).
 - 개정 4(2026-11-27): 쿠킹용 결정적 색 평가(2.4.5절, CAD12, CA7 — 사용자 결정, CurveData D22). atlas 굽기를 그것으로 바꾼다(4.3절, 7.2절 22 (g)).
 - 개정 3(2026-11-27): atlas를 UE 방식으로 바꿨다(CAD5 — 렌더 rocks-2e·에셋 rocks-5f 권고). atlas가 자기 원본에 굽고 저장하며, 원본 재구성 hook이 Edit·New·Open(UE PostLoad 대응 — AssetSystem 12.14절 A5j2c)에서 굽는다. `disableAdjustments`는 UE처럼 EditorOnly, 정규화가 조정 항등값을 지킨다. 크기 상한, 7.2절 22를 새 차이로 고쳤다.
 - 개정 2(2026-11-27): CA5 방식 확정(6.1절 — 소유 에셋의 `curveAssets` + 값 struct slot 번호, `TryResolveCurveSlot`). CA1–CA4 구현·리뷰 반영 내용(UE 5.8 Max·Min 형태, CSV UE 규칙·BOM·숫자 규칙, 쿠킹 Tangent 접선 재계산·한계)을 각 장에 맞췄다.

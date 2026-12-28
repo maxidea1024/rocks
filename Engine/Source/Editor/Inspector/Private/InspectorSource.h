@@ -242,7 +242,7 @@ public:
     // ST6d2c1).
     Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,
                                        StringView title = {}) noexcept;
-    // struct 멤버를 C++ 값으로 읽고 고친다(29장 ST6d18 — 규칙은 FieldHandle::VisitMember 주석).
+    // struct 멤버를 C++ 값으로 읽고 고친다(29장 ST6d23 — 규칙은 FieldHandle::VisitMember 주석).
     Result<void> VisitMember(uint64 key, StringView member, TypeId type,
                              const InspectorMemberVisitor& visitor) const noexcept;
     Result<CommandResult> EditMember(uint64 key, StringView member, TypeId type,
@@ -701,7 +701,7 @@ private:
                                          StringView title, bool skipSame, uint32& written) noexcept;
     // 끌기를 끝낸다(종류·시작 값 상태를 지운다).
     void ClearDrag() noexcept;
-    // 행의 멤버까지의 경로다(29장 ST6d18). 키는 표의 것이라 다시 지을 때까지 유효하다.
+    // 행의 멤버까지의 경로다(29장 ST6d23). 키는 표의 것이라 다시 지을 때까지 유효하다.
     struct MemberLocation {
         PropertyPath View() const noexcept {
             return PropertyPath{Span<const PathStep>(steps, count), keys};
@@ -794,7 +794,7 @@ private:
     DragKind dragKind_ = DragKind::Value;
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
-    // 멤버 편집 묶음이 쓴 것이 있는지, 실패한 쓰기가 있는지다(29장 ST6d18 — EndMemberEdit).
+    // 멤버 편집 묶음이 쓴 것이 있는지, 실패한 쓰기가 있는지다(29장 ST6d23 — EndMemberEdit).
     bool memberWritten_ = false;
     bool memberFailed_ = false;
     InspectorPreferences* preferences_ = nullptr;

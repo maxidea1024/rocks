@@ -1172,7 +1172,7 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
-    // 회전·비율·멤버 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2·ST6d18 — 시작 값으로
+    // 회전·비율·멤버 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2·ST6d23 — 시작 값으로
     // 돌아간다).
     const bool transaction = TransactionDrag();
     const CommandHeader header = Header(AnyRevision, dragTransaction_);
