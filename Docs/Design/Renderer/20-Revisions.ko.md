@@ -4,7 +4,7 @@
 
 ## 20. 개정 이력
 
-- 개정 817(2026-12-28): 지형이 `affectDynamicIndirectLighting`을 따른다(37.5s절 RDD168). `TerrainRenderDesc`에 같은 이름의 필드를 더한다. 끄면 Radia 카드가 없고, 경로 추적의 간접 광선에 보이지 않는다. `affectDistanceFieldLighting`만 끈 지형은 이제 카드를 남긴다(전에는 카드도 없었다). 셰이더 셋(`GlobalDistanceFieldTerrain*.rsf`)이 바뀌어 엔진 셰이더를 다시 쿠킹한다.
+- 개정 819(2026-12-28): 지형이 `affectDynamicIndirectLighting`을 따른다(37.5s절 RDD168). `TerrainRenderDesc`에 같은 이름의 필드를 더한다. 끄면 Radia 카드가 없고, 경로 추적의 간접 광선에 보이지 않는다. `affectDistanceFieldLighting`만 끈 지형은 이제 카드를 남긴다(전에는 카드도 없었다). 셰이더 셋(`GlobalDistanceFieldTerrain*.rsf`)이 바뀌어 엔진 셰이더를 다시 쿠킹한다.
 - 개정 816(2026-12-28): 스킨 Polyte와 변위(개정 797·815)를 인스턴스 묶음·스플라인 메시와 합쳤다. 스플라인 메시의 Polyte 정점은 나누기와 변위에서도 휘고, 변위의 방향은 휜 법선이다(56.10.4절). 항목은 13 float4라 기본 용량의 버퍼도 그만큼 커진다(22.7절).
 - 개정 815(2026-12-28): 이름 붙은 버퍼 자리의 상한(`MaxPipelineNamedSlots`, `MaxDrawBufferViews`)을 16에서 24로 올린다(45.2.10절). skin 레코드의 자리 + 1은 GPU Scene 항목 9번의 w에서 12번의 y로 옮긴다(21.7절).
 - 개정 814(2026-12-28): 정적 조명 묶음(RS7e2b–e6, IG7g의 보기 모드)을 지형의 인스턴스 묶음·스플라인 메시와 합쳤다. 굽지 않은 물체의 채널·해상도·texel 상태는 라이트맵 행처럼 인스턴스의 다음 행에 두고 표시 `GpuSceneInstanceFlagUnbuiltLightmap`(256)으로 안다(30.6.3절). 항목 9번 w는 묶음과 스플라인의 연결만 담는다. 스플라인 메시도 라이트맵·볼륨 정책의 셰이더, Polyte의 라이트맵, 두 보기 모드를 정적 메시와 같이 쓴다(30.8절). 한 점 그림자 표시는 인스턴스 묶음도 받는다. GPU 행의 수는 장치 버퍼의 행에서 하나를 뺀 것까지다(끝 행이 볼륨 라이트맵 행이다). texel 상태 버퍼의 머티리얼 자리는 15로 옮겼다(13·14는 묶음의 버퍼다). 그 버퍼는 raw 대신 typed 버퍼이고 장치의 원소 한도를 따른다(42.5g절 — OpenGL ES의 PS는 raw 버퍼를 읽지 못한다).
