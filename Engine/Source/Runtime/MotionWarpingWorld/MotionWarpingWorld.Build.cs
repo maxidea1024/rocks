@@ -13,4 +13,7 @@ public sealed class MotionWarpingWorld : EngineModuleRules
 
     // MotionWarping: the settings of a window. World: the component. WorldIntegration: the skeletal mesh whose playbacks it reads.
     protected override string[] PublicDependencies => ["Animation", "AnimationRuntime", "MotionWarping", "World", "WorldIntegration"];
+
+    // Config: the console variables.
+    protected override string[] PrivateDependencies => ["Config"];
 }

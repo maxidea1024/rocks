@@ -1,5 +1,8 @@
+#include "MotionWarpDrawSource.h"
 #include "MotionWarpNoticeRecorder.h"
+#include "MotionWarpPlacement.h"
 #include "MotionWarpingLog.h"
+#include "MotionWarpingSettings.h"
 #include "MotionWarpingState.h"
 
 #include <AnimationRuntime/RootMotionAccumulator.h>
@@ -15,7 +18,6 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Movement/RootMotionModifierContext.h>
-#include <World/Movement/RootMotionMove.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -30,8 +32,6 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
-#include <Base/InitializerList.h>
-
 // 한 번의 진행을 고친다(Docs/Design/MotionWarping 4.2, 4.3절).
 namespace rocks {
 
@@ -44,28 +44,6 @@ Transform WorldTransformOf(const SceneComponent& scene) noexcept {
     return Transform(scene.WorldQuaternion(), scene.WorldLocation(), scene.WorldScale3D());
 }
 
-// 움직이기 직전의 자리다. 재생이 여럿이면 앞의 움직임을 반영하며 나아간다.
-struct Placement {
-    Transform component;
-    Transform actor;
-
-    void Move(const Transform3f& motion, const RootMotionModifierContext& context) noexcept {
-        RootMotionMove move = ConvertRootMotionToWorld(component, actor, motion);
-        if (!context.appliesHeight) {
-            move.translation = move.translation - context.up * Dot(move.translation, context.up);
-        }
-
-        // Actor가 움직이면 붙어 있는 메시도 함께 움직인다.
-        const Vec3d pivot = actor.ToTransform3d().translation;
-        for (Transform* placed : {&component, &actor}) {
-            const Transform3d before = placed->ToTransform3d();
-            const Vec3d arm = move.rotation.RotateVector(before.translation - pivot);
-            *placed = Transform(move.rotation * before.rotation, pivot + move.translation + arm,
-                                before.scale);
-        }
-    }
-};
-
 // 재생의 연결이 이 메시로 만든 것인지다. 메시를 바꾼 프레임에는 다를 수 있다.
 bool FitsMesh(const AnimationCompositionRootMotionSource& source,
               const SkinnedMeshShared* mesh) noexcept {
@@ -73,10 +51,11 @@ bool FitsMesh(const AnimationCompositionRootMotionSource& source,
     return mesh != nullptr && !clips.IsEmpty() && clips[0].BoneCount() == mesh->bones.BoneCount();
 }
 
-// 움직임을 바꾸는 구간인지다. 목표가 없거나 애니메이션을 따르는 구간은 바꾸지 않는다.
+// 움직임을 바꾸는 구간인지다. 목표가 없거나 애니메이션을 따르는 구간은 바꾸지 않는다. 꺼진 구간은
+// 범위가 여럿이면 벗어났다가 다시 들어와 켜질 수 있다.
 bool ChangesMotion(const MotionWarpStep& step,
                    Span<const AnimationCompositionRange> ranges) noexcept {
-    if (step.state.phase == MotionWarpWindowPhase::Disabled ||
+    if ((step.state.phase == MotionWarpWindowPhase::Disabled && ranges.Size() == 1) ||
         !PassesMotionWarpWindow(step.window, ranges)) {
         return false;
     }
@@ -164,6 +143,7 @@ bool MotionWarpingComponent::MarkPassingWindows() noexcept {
     }
 
     bool isAnyPassing = false;
+    bool isAnyStarting = false;
     for (const AnimationCompositionRootMotionSource& source : advance.sources.View()) {
         if (replacesAll && !(source.handle == advance.replacing)) {
             continue;
@@ -174,10 +154,16 @@ bool MotionWarpingComponent::MarkPassingWindows() noexcept {
             const MotionWarpStep& step = playback.steps[index];
             if (passes(step, source)) {
                 isAnyPassing = true;
-                playback.records[index].isStarting =
-                    step.state.phase == MotionWarpWindowPhase::Waiting;
+                const bool isStarting = step.state.phase == MotionWarpWindowPhase::Waiting;
+                playback.records[index].isStarting = isStarting;
+                isAnyStarting = isAnyStarting || isStarting;
             }
         }
+    }
+
+    if (isAnyStarting) {
+        // 목표를 다른 것에 옮겨 붙였을 수 있다.
+        UpdateTargetEdges();
     }
 
     return isAnyPassing;
@@ -197,6 +183,7 @@ void MotionWarpingComponent::SettleAdvance() noexcept {
             detail::MotionWarpNoticeRecorder recorder(*playback, state_->notices);
             SettleMotionWarpWindows(playback->steps.View(), source.ranges, recorder);
             playback->settledSerial = state_->advance.serial;
+            playback->isWaitingForMove = false;
         }
     }
 }
@@ -253,7 +240,7 @@ void MotionWarpingComponent::WarnMissedHeights(detail::MotionWarpPlayback& playb
 Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext& context,
                                                 const Transform3f& unchanged) noexcept {
     World& world = GetWorld();
-    motion_warping_update::Placement placement;
+    detail::MotionWarpPlacement placement;
     ObjectHandle root;
     (void)world.With<Actor>(GetOwner(),
                             [&](const Actor& actor) noexcept { root = actor.RootComponent(); });
@@ -272,8 +259,12 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
         return unchanged;
     }
 
+    const detail::MotionWarpPlacement before = placement;
+    const bool startsPath = !IsAnyWindowOpen();
     const bool replacesAll = advance.mode == RootMotionMode::Everything;
-    bool isChanged = !replacesAll;
+    // 바꾼 재생이 없으면 받은 움직임을 그대로 돌려준다. 구간의 경계에서 나눠 뽑은 것을 다시 이으면
+    // 반올림이 달라진다.
+    bool isChanged = false;
     RootMotionAccumulator total;
     for (const AnimationCompositionRootMotionSource& source : advance.sources.View()) {
         detail::MotionWarpPlayback* const playback = FindPlayback(source.handle);
@@ -282,14 +273,16 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
         if (playback != nullptr) {
             detail::MotionWarpNoticeRecorder recorder(*playback, state_->notices);
             playback->settledSerial = advance.serial;
+            playback->isWaitingForMove = false;
             const bool isUsed = !replacesAll || source.handle == advance.replacing;
             if (!isUsed || !motion_warping_update::FitsMesh(source, advance.shared.Get())) {
                 SettleMotionWarpWindows(playback->steps.View(), source.ranges, recorder);
             } else {
                 ReadTargetsForWindows(*playback);
+                bool isSourceChanged = false;
                 for (const MotionWarpStep& step : playback->steps) {
-                    isChanged =
-                        isChanged || motion_warping_update::ChangesMotion(step, source.ranges);
+                    isSourceChanged = isSourceChanged ||
+                                      motion_warping_update::ChangesMotion(step, source.ranges);
                 }
 
                 const MotionWarpCompositionAnimation animation(advance.shared->bones, *source.data,
@@ -300,7 +293,9 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
                 input.up = context.up;
                 input.appliesHeight = context.appliesHeight;
                 input.translationScale = context.translationScale;
-                motion = WarpRootMotion(input, playback->steps.View(), recorder);
+                const Transform3f warped = WarpRootMotion(input, playback->steps.View(), recorder);
+                motion = isSourceChanged ? warped : motion;
+                isChanged = isChanged || isSourceChanged;
             }
 
             if (!isUsed) {
@@ -313,11 +308,68 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
         placement.Move(motion, context);
         total.Accumulate(motion);
         if (playback != nullptr) {
-            WarnMissedHeights(*playback, placement.component.ToTransform3d().translation, context);
+            WarnMissedHeights(*playback, placement.MeshLocation(), context);
         }
     }
 
-    return isChanged && total.HasRootMotion() ? total.Transform() : unchanged;
+    const Transform3f warped = isChanged && total.HasRootMotion() ? total.Transform() : unchanged;
+    if (IsDrawingWarps()) {
+        drawing_->BeginAdvance(before, unchanged, warped, context, startsPath);
+        DrawTargets(context);
+    }
+
+    return warped;
+}
+
+bool MotionWarpingComponent::IsAnyWindowOpen() noexcept {
+    for (const AnimationCompositionRootMotionSource& source : state_->advance.sources.View()) {
+        const detail::MotionWarpPlayback* const playback = FindPlayback(source.handle);
+        if (playback == nullptr) {
+            continue;
+        }
+
+        for (const MotionWarpStep& step : playback->steps) {
+            if (step.state.phase != MotionWarpWindowPhase::Waiting &&
+                step.state.phase != MotionWarpWindowPhase::Disabled) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void MotionWarpingComponent::DrawTargets(const RootMotionModifierContext& context) noexcept {
+    for (const AnimationCompositionRootMotionSource& source : state_->advance.sources.View()) {
+        const detail::MotionWarpPlayback* const playback = FindPlayback(source.handle);
+        if (playback == nullptr) {
+            continue;
+        }
+
+        for (const MotionWarpStep& step : playback->steps) {
+            const MotionWarpEventSettings* const settings = step.window.warp;
+            if (settings == nullptr || step.state.phase == MotionWarpWindowPhase::Waiting ||
+                step.state.phase == MotionWarpWindowPhase::Disabled) {
+                continue;
+            }
+
+            detail::MotionWarpDrawnTarget target;
+            target.name = settings->target;
+            target.phase = step.state.phase;
+            target.mesh = playback->mesh;
+            target.location = step.target.location;
+            target.rotation = step.target.rotation;
+            if (settings->warpTranslation && step.goal) {
+                target.goal = step.goal->location;
+            }
+
+            if (settings->ignoreHeight || !context.appliesHeight) {
+                target.ignoredHeight = context.up;
+            }
+
+            drawing_->AddTarget(target);
+        }
+    }
 }
 
 Transform3f MotionWarpingComponent::ModifyRootMotion(const RootMotionModifierContext& context,
@@ -346,7 +398,7 @@ Transform3f MotionWarpingComponent::ModifyRootMotion(const RootMotionModifierCon
     }
 
     Transform3f warped = unchanged;
-    if (MarkPassingWindows()) {
+    if (IsMotionWarpingEnabled() && MarkPassingWindows()) {
         World& world = GetWorld();
         beforeUpdate.Broadcast(EventContext{world.Objects(), world.Access(), Handle()},
                                WeakObjectRef<MotionWarpingComponent>(Handle()));
@@ -360,6 +412,9 @@ Transform3f MotionWarpingComponent::ModifyRootMotion(const RootMotionModifierCon
         }
     } else {
         SettleAdvance();
+        if (drawing_) {
+            drawing_->EndPath();
+        }
     }
 
     SendNotices();

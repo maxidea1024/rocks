@@ -190,6 +190,40 @@ TEST(MotionWarpingCharacter_MovingOpponent) {
     CHECK(NearFlat(scene.Location(character), now - ahead, CharacterTolerance));
 }
 
+// 이동 컴포넌트의 Tick을 끄면 메시가 가진 움직임을 아무도 가져가지 않는다. 구간은 재생의 자리에
+// 맞춰 끝난다.
+TEST(MotionWarpingCharacter_MovementNotTicking) {
+    WarpCharacterScene scene(true);
+    WarpCharacter character;
+    REQUIRE(scene.isReady && !scene.fixture.Floor().IsNull() &&
+            scene.Add(character, Vec3d(), true));
+    scene.fixture.Frames(2);
+    REQUIRE(scene.Warping(
+        character, [&](MotionWarpingComponent& c) noexcept { CHECK(scene.notices.Attach(c)); }));
+    REQUIRE(scene.SetTarget(character, Vec3d(170.0, 0.0, 0.0), 0.0) &&
+            scene.Play(character, KeepSettings));
+    scene.fixture.Frames(30);
+    const auto setTicking = [&](bool isTicking) noexcept {
+        CHECK(movement::WithMovement(scene.Current(), character.movement,
+                                     [&](CharacterMovementComponent& value) noexcept {
+                                         CHECK(value.SetTickEnabled(isTicking).IsOk());
+                                     }));
+    };
+    setTicking(false);
+    scene.fixture.Frames(5);
+    CHECK(scene.notices.Count('B') == 1 && scene.notices.Count('E') == 0);
+    scene.fixture.Frames(FramesPastEnd - 35);
+    CHECK(scene.notices.Count('B') == 1 && scene.notices.Count('E') == 1 &&
+          scene.notices.EndsWith(MotionWarpWindowEnd::Left));
+
+    // 다시 켜면 다음 재생은 평소와 같다.
+    setTicking(true);
+    REQUIRE(scene.Play(character, KeepSettings));
+    scene.fixture.Frames(FramesPastEnd);
+    CHECK(scene.notices.EndsWith(MotionWarpWindowEnd::Reached) &&
+          NearFlat(scene.Location(character), Vec3d(170.0, 0.0, 0.0), CharacterTolerance));
+}
+
 // 이동이 멈춘 캐릭터는 움직임을 버린다. 구간은 지나간 시간에 맞춰 끝난다.
 TEST(MotionWarpingCharacter_StoppedMovement) {
     WarpCharacterScene scene(true);

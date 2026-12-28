@@ -122,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MotionWarpingComponent::drawsWarps",
+      "id": "78aba09116544e75a3892b3561ac0a8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MotionWarpingComponent::scriptWindowBegan",
       "id": "1e0c4213652a446f82082196f96397af",
       "aliases": [],
@@ -194,6 +201,13 @@
       "kind": "function",
       "name": "rocks::MotionWarpingComponent::ScriptSetTarget",
       "id": "2bbbbb9672ce4fe6952df49a86facd5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::SetDrawsWarps",
+      "id": "5f487c91cf4b49e6865cb5ff1ad80a51",
       "aliases": [],
       "retired": false
     },

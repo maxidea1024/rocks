@@ -49,7 +49,9 @@ const char* DescribeProblem(MotionWarpWindowProblem problem) noexcept {
 
 // 재생을 살필 때 메시에서 읽는 것이다.
 struct PlaybackView {
-    // 메시가 있고 재생이 아직 활성이다(로드를 기다리는 것도).
+    // 재생이 메시에 남아 있다. 블렌드 아웃 중이어도 그렇다.
+    bool exists = false;
+    // 재생이 아직 활성이다(로드를 기다리는 것도).
     bool isActive = false;
     bool isLoading = false;
     // 이동 쪽이 아직 가져가지 않은 움직임이 있다.
@@ -215,11 +217,11 @@ void MotionWarpingComponent::DisableActiveWindows() noexcept {
     for (detail::MotionWarpPlayback& playback : state_->playbacks) {
         detail::MotionWarpNoticeRecorder recorder(playback, state_->notices);
         for (uint32 index = 0; index < playback.steps.Size(); ++index) {
-            MotionWarpWindowState& window = playback.steps[index].state;
-            if (window.phase == MotionWarpWindowPhase::Waiting) {
+            if (playback.steps[index].state.phase == MotionWarpWindowPhase::Waiting) {
                 // 아직 시작을 알리지 않은 구간은 끝도 알리지 않는다.
-                window.phase = playback.records[index].isStarting ? MotionWarpWindowPhase::Disabled
-                                                                  : window.phase;
+                if (playback.records[index].isStarting) {
+                    DisableMotionWarpWindowAhead(playback.steps[index]);
+                }
             } else {
                 DisableMotionWarpWindow(playback.steps.View(), index, recorder);
             }
@@ -238,7 +240,8 @@ MotionWarpingComponent::FindPlayingMesh(AnimationCompositionHandle handle) const
             for (const ObjectHandle component : actor.Components()) {
                 (void)world.With<SkeletalMeshComponent>(
                     component, [&](const SkeletalMeshComponent& mesh) noexcept {
-                        if (mesh.FindAnimationComposition(handle)) {
+                        if (mesh.GetState() != ComponentState::PendingDestroy &&
+                            mesh.FindAnimationComposition(handle)) {
                             found = component;
                         }
                     });
@@ -364,9 +367,17 @@ bool MotionWarpingComponent::SettlePlayback(detail::MotionWarpPlayback& playback
     detail::MotionWarpNoticeRecorder recorder(playback, state_->notices);
     (void)GetWorld().With<SkeletalMeshComponent>(
         playback.mesh, [&](const SkeletalMeshComponent& mesh) noexcept {
-            view.isPending = mesh.HasPendingRootMotion();
+            // 없앤 메시는 프레임이 끝날 때까지 등록되어 있다.
+            if (!mesh.IsRegistered() || mesh.GetState() == ComponentState::PendingDestroy) {
+                return;
+            }
+
+            // 이동이 멈춰 있으면 메시가 프레임마다 앞의 움직임을 버리고 새것을 갖는다. 두
+            // 번째부터는 기다리지 않는다.
+            view.isPending = mesh.HasPendingRootMotion() && !playback.isWaitingForMove;
             const auto status = mesh.FindAnimationComposition(playback.handle);
-            if (status && mesh.IsRegistered()) {
+            if (status) {
+                view.exists = true;
                 view.isActive =
                     status->loading || status->phase == AnimationCompositionBlendPhase::In;
                 view.isLoading = status->loading;
@@ -386,12 +397,14 @@ bool MotionWarpingComponent::SettlePlayback(detail::MotionWarpPlayback& playback
             }
         });
     if (view.isPending) {
+        playback.isWaitingForMove = true;
         return false; // 이동이 가져가면서 구간을 지난다
     }
 
     if (!view.isActive) {
+        // 블렌드 아웃 중에도 메시가 이 재생의 움직임을 내놓을 수 있어 기록을 남긴다.
         InterruptMotionWarpWindows(playback.steps.View(), recorder);
-        return true;
+        return !view.exists;
     }
 
     if (!view.isLoading) {

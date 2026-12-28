@@ -28,6 +28,8 @@ struct MotionWarpPlayback {
     Array<MotionWarpWindowRecord> records;
     // 마지막으로 구간의 상태에 반영한 SkeletalMeshComponent::RootMotionSourcesSerial이다.
     uint64 settledSerial = 0;
+    // 지난 Tick에 이동이 가져갈 움직임을 기다렸고, 그 뒤로 이동이 가져가지 않았다.
+    bool isWaitingForMove = false;
 };
 
 } // namespace rocks::detail

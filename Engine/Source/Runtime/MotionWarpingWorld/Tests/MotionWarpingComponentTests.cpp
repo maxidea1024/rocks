@@ -50,12 +50,17 @@ TEST(MotionWarpingComponent_KeepsAnimation) {
             REQUIRE(scene.ready && scene.AddRunner(plain));
             REQUIRE(scene.Current().DestroyComponent(plain.warping));
             const Vec3 travel(Speed, 30.0f, 7.0f);
+            // 구간의 경계가 프레임의 가운데에 있고 root가 돈다.
+            const auto make = [&]() noexcept {
+                MutableComposition made = variant == Variant::NoWindow
+                                              ? scene.Travel(travel, {})
+                                              : scene.Travel(travel, {{"Ledge", 0.3f, 0.7f}});
+                return made && scene.Turn(made, 70.0f) ? Move(made) : MutableComposition{};
+            };
             for (const Runner& runner : {scene.runner, plain}) {
                 scene.Select(runner);
                 scene.SetMode(mode);
-                REQUIRE(scene.Apply(Attack, variant == Variant::NoWindow
-                                                ? scene.Travel(travel, {})
-                                                : scene.Travel(travel, {{"Ledge"}})));
+                REQUIRE(scene.Apply(Attack, make()));
                 REQUIRE(!scene.Play(Attack).IsNull());
             }
 
@@ -186,7 +191,9 @@ TEST(MotionWarpingComponent_EverythingReplacesMotion) {
     WarpScene scene;
     scene.SetMode(Mode::Everything);
     const Vec3d door(-60.0, 80.0, 0.0);
-    REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {{"Door"}})) &&
+    // 메시가 내놓을 움직임이 있어야 몫이 없는 재생도 목록에 든다.
+    REQUIRE(scene.ready && scene.PlayMovingClip() &&
+            scene.Apply(Attack, scene.Travel(Forward, {{"Door"}})) &&
             scene.Apply(Wave, scene.Travel(Forward, {{"Ledge"}}, "Face", "Mouth")) &&
             scene.SetTarget("Ledge", Ledge) && scene.SetTarget("Door", door));
     const auto first = scene.Play(Attack);

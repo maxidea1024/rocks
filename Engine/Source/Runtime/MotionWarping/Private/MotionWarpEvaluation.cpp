@@ -19,7 +19,7 @@ bool IsInside(const MotionWarpWindow& window, float time) noexcept {
 }
 
 bool IsPassing(const MotionWarpStep& step) noexcept {
-    return step.state.phase != MotionWarpWindowPhase::Waiting;
+    return step.state.phase != MotionWarpWindowPhase::Waiting && !step.state.isDisabledAhead;
 }
 
 void End(Span<MotionWarpStep> steps, uint32 index, MotionWarpWindowEnd reason,
@@ -28,6 +28,17 @@ void End(Span<MotionWarpStep> steps, uint32 index, MotionWarpWindowEnd reason,
     steps[index].state = MotionWarpWindowState();
     if (!wasDisabled) {
         observer.OnWindowEnded(index, reason);
+    }
+}
+
+// range를 재생한다. 들어서기 전에 끈 구간도 지나가면 벗어날 때 다시 켜진다.
+void EnterDisabledWindows(Span<MotionWarpStep> steps,
+                          const AnimationCompositionRange& range) noexcept {
+    for (MotionWarpStep& step : steps) {
+        if (step.state.isDisabledAhead &&
+            PassesMotionWarpWindow(step.window, Span<const AnimationCompositionRange>(&range, 1))) {
+            step.state.isDisabledAhead = false;
+        }
     }
 }
 
@@ -85,6 +96,8 @@ public:
             if (range.end < range.begin) {
                 PlayBackward(range.begin, range.end);
             } else {
+                LeaveWindows(steps_, range.begin, observer_);
+                EnterDisabledWindows(steps_, range);
                 PlayForward(range.begin, range.end);
             }
         }
@@ -110,7 +123,6 @@ private:
     }
 
     void PlayForward(float begin, float end) noexcept {
-        LeaveWindows(steps_, begin, observer_);
         for (float time = begin; time < end;) {
             const float next = PreparePiece(time, end);
             frame_.Advance(Warp(time, next));
@@ -313,6 +325,7 @@ void SettleMotionWarpWindows(Span<MotionWarpStep> steps,
                              MotionWarpObserver& observer) noexcept {
     for (const AnimationCompositionRange& range : ranges) {
         motion_warp_evaluation::LeaveWindows(steps, range.begin, observer);
+        motion_warp_evaluation::EnterDisabledWindows(steps, range);
         if (range.end < range.begin) {
             motion_warp_evaluation::LeaveWindows(steps, range.end, observer);
         } else {
@@ -326,6 +339,14 @@ void InterruptMotionWarpWindows(Span<MotionWarpStep> steps, MotionWarpObserver& 
         if (motion_warp_evaluation::IsPassing(steps[index])) {
             motion_warp_evaluation::End(steps, index, MotionWarpWindowEnd::Interrupted, observer);
         }
+    }
+}
+
+void DisableMotionWarpWindowAhead(MotionWarpStep& step) noexcept {
+    if (step.state.phase == MotionWarpWindowPhase::Waiting) {
+        step.state = MotionWarpWindowState();
+        step.state.phase = MotionWarpWindowPhase::Disabled;
+        step.state.isDisabledAhead = true;
     }
 }
 

@@ -45,7 +45,10 @@ TEST(MotionWarpingWindows_Interrupted) {
     stopped.Run(1);
     CHECK(stopped.notices.Is("UBUE") &&
           stopped.notices.EndsWith(MotionWarpWindowEnd::Interrupted) &&
-          IsNear(stopped.Location(), before) && !stopped.IsTicking());
+          IsNear(stopped.Location(), before));
+    // 블렌드 아웃이 끝나야 재생이 없어진다.
+    stopped.Run(3);
+    CHECK(stopped.notices.Is("UBUE") && !stopped.IsTicking());
 
     // 같은 슬롯 그룹의 새 재생이 앞의 것을 끊는다. 새 재생은 구간을 처음부터 지난다.
     PassingScene replaced;
@@ -62,6 +65,27 @@ TEST(MotionWarpingWindows_Interrupted) {
     REQUIRE(removed.ready && removed.Current().DestroyComponent(removed.runner.mesh));
     removed.Run(1);
     CHECK(removed.notices.EndsWith(MotionWarpWindowEnd::Interrupted) && !removed.IsTicking());
+}
+
+// 모두 섞는 방식은 블렌드 아웃 중에도 재생을 내놓는다. 끊긴 것은 한 번만 알리고, 닿지 못하는
+// 구간의 경고도 재생마다 한 번이다.
+TEST(MotionWarpingWindows_BlendingOut) {
+    WarpWarningLog log;
+    WarpScene scene;
+    scene.SetMode(Mode::Everything);
+    REQUIRE(log.ready && scene.ready && scene.PlayMovingClip() &&
+            scene.Apply(Attack, scene.Travel(Forward, {{"Ledge", WindowStart, 1.9f}})) &&
+            scene.SetTarget("Ledge", Ledge));
+    const Handle handle = scene.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    scene.Run(StepsToMiddle);
+    CHECK(scene.notices.Is("UBU"));
+    REQUIRE(scene.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.StopAnimationComposition(handle).IsOk();
+    }));
+    scene.Run(4);
+    CHECK(scene.notices.Is("UBUE") && scene.notices.EndsWith(MotionWarpWindowEnd::Interrupted));
+    CHECK(log.Count("ends after the root motion stops") == 1);
 }
 
 // 구간 밖으로 옮기거나 구간의 앞으로 되돌아가면 벗어난 것이다.
@@ -260,26 +284,46 @@ TEST(MotionWarpingWindows_HandlerChanges) {
             change == HandlerChange::DisableWindows     ? MotionWarpWindowEnd::Disabled
             : change == HandlerChange::DisableComponent ? MotionWarpWindowEnd::Interrupted
                                                         : MotionWarpWindowEnd::Reached;
-        CHECK(change == HandlerChange::RemoveComponent
-                  ? scene.notices.Count('E') == 0
-                  : scene.notices.Count('E') == 1 && scene.notices.EndsWith(reason));
+        // 없앤 컴포넌트도 시작을 알린 구간의 끝을 알린다.
+        CHECK(scene.notices.Count('E') == 1 && scene.notices.EndsWith(reason));
         scene.Run(2);
     }
 }
 
 // 들어서는 구간을 beforeUpdate에서 끄면 시작과 끝을 알리지 않는다.
 TEST(MotionWarpingWindows_DisabledBeforeStart) {
-    WarpScene scene;
-    REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {{"Ledge"}})) &&
-            scene.SetTarget("Ledge", Ledge));
-    CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
-        REQUIRE(c.beforeUpdate.TryAddLambda(
-            [&](WeakObjectRef<MotionWarpingComponent>) noexcept { c.DisableActiveWindows(); }));
-    }));
-    REQUIRE(!scene.Play(Attack).IsNull());
-    scene.Run(StepsToEnd + 1);
-    CHECK(scene.notices.Is("U"));
-    CHECK(IsNear(scene.Location(), Vec3d(Speed * (WindowEnd + StepSeconds), 0.0, 0.0)));
+    // 프레임의 경계에서 시작하는 것, 가운데에서 시작하는 것, 한 프레임에 지나는 것이다.
+    for (const WindowSpec& window :
+         {WindowSpec{"Ledge"}, WindowSpec{"Ledge", 0.3f, 0.7f}, WindowSpec{"Ledge", 0.3f, 0.35f}}) {
+        WarpScene scene;
+        REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {window})) &&
+                scene.SetTarget("Ledge", Ledge));
+        bool disables = true;
+        CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+            REQUIRE(
+                c.beforeUpdate.TryAddLambda([&](WeakObjectRef<MotionWarpingComponent>) noexcept {
+                    if (disables) {
+                        c.DisableActiveWindows();
+                        c.DisableActiveWindows();
+                        CHECK(!c.IsInWindow(scene.N("Ledge")));
+                    }
+                }));
+        }));
+        const Handle handle = scene.Play(Attack);
+        REQUIRE(!handle.IsNull());
+        scene.Run(StepsToEnd + 1);
+        CHECK(scene.notices.Is("U"));
+        CHECK(IsNear(scene.Location(), Vec3d(Speed * (WindowEnd + StepSeconds), 0.0, 0.0)));
+
+        // 벗어났다가 다시 들어오면 켜진다.
+        disables = false;
+        REQUIRE(scene.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetAnimationCompositionPosition(handle, 0.0f, false).IsOk();
+        }));
+        scene.Run(StepsToEnd);
+        CHECK(scene.notices.Count('B') == 1 &&
+              scene.notices.EndsWith(MotionWarpWindowEnd::Reached));
+    }
 }
 
 // 알림의 처리기에서 구간을 끄거나 컴포넌트를 없애도 된다. 이어진 알림은 차례대로 나온다.
@@ -308,7 +352,8 @@ TEST(MotionWarpingWindows_ChangesInNotices) {
     }));
     REQUIRE(!removed.Play(Attack).IsNull());
     removed.Run(StepsToEnd);
-    CHECK(removed.notices.Is("UB") && removed.Location().x > Speed * WindowStart);
+    CHECK(removed.notices.Is("UBE") && removed.notices.EndsWith(MotionWarpWindowEnd::Interrupted) &&
+          removed.Location().x > Speed * WindowStart);
 }
 
 // 처리기 안에서 같은 컴포넌트에 움직임을 또 맡기면 고치지 않는다.

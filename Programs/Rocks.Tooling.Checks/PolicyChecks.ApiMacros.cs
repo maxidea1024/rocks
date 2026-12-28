@@ -124,6 +124,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetAnimationSettings.h",
         // 시험이 IK Rig 노드의 CVar를 직접 등록한다(IkRig 5.2절 — EngineModular 링크).
         "Engine/Source/Runtime/IkRigAnimation/Private/IkRigAnimationSettings.h",
+        // 시험이 Motion Warping의 CVar를 직접 등록한다(MotionWarping 4.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/MotionWarpingWorld/Private/MotionWarpingSettings.h",
         // 시험이 클립 리타깃 명령의 인수와 게임 값 읽기를 직접 돌린다(PoseRetarget 6.5절 — EngineModular 링크).
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetArguments.h",
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/RetargetGameValueText.h",

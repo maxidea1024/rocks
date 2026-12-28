@@ -1,6 +1,9 @@
+#include "MotionWarpDrawSource.h"
 #include "MotionWarpingLog.h"
+#include "MotionWarpingSettings.h"
 #include "MotionWarpingState.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <MotionWarping/MotionWarpWindowEnd.generated.h>
 #include <MotionWarpingWorld/MotionWarpWindowInfo.generated.h>
@@ -67,10 +70,22 @@ Result<void> MotionWarpingComponent::OnRegister() noexcept {
     }
 
     UpdateTargetEdges();
+#if ROCKS_DEBUG_DRAWING
+    if (auto made = UniquePtr<detail::MotionWarpDrawSource>::TryMake(*allocator_, world, Handle(),
+                                                                     *allocator_)) {
+        drawing_ = Move(made.Value());
+        drawing_->Attach();
+    } else {
+        Log::Warning(LogMotionWarping,
+                     "Motion warping component #{Component} will not be drawn: {Error}",
+                     Handle().slot, ErrorCodeName(made.Error()));
+    }
+#endif
     return Result<void>::Success();
 }
 
 void MotionWarpingComponent::OnUnregister() noexcept {
+    drawing_.Reset();
     if (state_) {
         World& world = GetWorld();
         state_->edges.Clear(world);
@@ -84,6 +99,14 @@ void MotionWarpingComponent::OnUnregister() noexcept {
     }
 
     Component::OnUnregister();
+}
+
+void MotionWarpingComponent::SetDrawsWarps(bool draws) noexcept {
+    drawsWarps = draws;
+}
+
+bool MotionWarpingComponent::IsDrawingWarps() const noexcept {
+    return drawing_ && (drawsWarps || DrawsAllMotionWarps());
 }
 
 void MotionWarpingComponent::OnDisable() noexcept {

@@ -45,6 +45,10 @@ ROCKS_MOTIONWARPING_API void InterruptMotionWarpWindows(Span<MotionWarpStep> ste
 ROCKS_MOTIONWARPING_API void DisableMotionWarpWindow(Span<MotionWarpStep> steps, uint32 step,
                                                      MotionWarpObserver& observer) noexcept;
 
+// 다음 진행에서 들어설 구간을 미리 끈다. 들어섰다가 벗어날 때까지 켜지지 않고, 시작과 끝을 알리지
+// 않는다. 이미 지나는 중이거나 껐으면 아무 일도 하지 않는다.
+ROCKS_MOTIONWARPING_API void DisableMotionWarpWindowAhead(MotionWarpStep& step) noexcept;
+
 // 앞으로 지나는 범위가 window에 드는지다. WarpRootMotion에 넘길 구간을 고를 때 쓴다.
 ROCKS_MOTIONWARPING_API bool
 PassesMotionWarpWindow(const MotionWarpWindow& window,

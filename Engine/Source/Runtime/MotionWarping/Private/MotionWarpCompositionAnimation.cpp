@@ -93,21 +93,25 @@ Optional<Transform3f> MotionWarpCompositionAnimation::BoneTransform(Name bone,
 
     const motion_warp_composition_animation::ClipMoment moment =
         motion_warp_composition_animation::FindClip(composition_, time);
-    if (moment.clip == nullptr || !moment.clip->rootMotion.enable ||
-        !moment.clip->rootMotion.forceRootLock) {
+    // 자세의 root가 메시가 따라가는 변환과 다른 클립이다. root를 고정했거나, 가산이라 기준 자세의
+    // root가 움직임에 들어 있지 않다.
+    const bool hasOtherRoot =
+        moment.clip != nullptr && moment.clip->rootMotion.enable &&
+        (moment.clip->rootMotion.forceRootLock || moment.clip->additiveType != AdditiveType::None);
+    if (!hasOtherRoot) {
         return found.Value();
     }
 
-    // 자세의 root가 고정된 클립이다. root에서 본 자리를 움직인 root에 다시 놓는다.
+    // root에서 본 자리를 움직인 root에 다시 놓는다.
     constexpr uint32 Root = 0;
-    const auto locked = boneAt(Root);
-    if (!locked) {
+    const auto posed = boneAt(Root);
+    if (!posed) {
         return {};
     }
 
     const Transform3f root = Transform3f::MultiplyDiscardShear(
         binding_.clips[moment.index].RootReference(), RootTransform(time));
-    return Transform3f::MultiplyDiscardShear(found.Value().RelativeToDiscardShear(locked.Value()),
+    return Transform3f::MultiplyDiscardShear(found.Value().RelativeToDiscardShear(posed.Value()),
                                              root);
 }
 

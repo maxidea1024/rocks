@@ -51,7 +51,7 @@
 | MW2(구현) | 구간 이벤트의 설정(2.1절): MW1의 설정 struct 둘을 `ClipEventSettings`에서 상속한 리플렉션 형식으로 바꾸고, 검증과 구간 모으기를 더한다 | AnimationComposition 세션이 `ClipEvent::settings`를 더함 |
 | MW3(구현) | 접점(4.1절, 4.2절): `IRootMotionModifier`, 캐릭터 이동과 메시가 스스로 옮기는 경로, 재생의 읽기 API | AnimationComposition 세션이 읽기 API를 더함 |
 | MW4(구현) | `MotionWarpingComponent`: 목표, 구간 찾기, 시작·진행·끝 알림, Sparks | MW1–MW3 |
-| MW5 | 디버그 표시와 CVar(4.5절), 비용 재기(3.7절) | MW4 |
+| MW5(구현, 비용은 재기 전) | 디버그 표시와 CVar(4.5절), 비용 재기(3.7절) | MW4 |
 | MW6 | 네트워크(4.4절): 예측 스텝에서 계산하고 되감기 | MW4, 네트워킹 NW7·NW20 |
 | MW7 | 편집기: 구간의 설정 편집, 미리 보기에 구간의 경로와 목표 그리기 | 컴포지션 편집기(ACM10) |
 | MW8 | `AttributeBasedRootMotionComponent`(4.6절) | 애니메이션 그래프의 속성 |
@@ -75,3 +75,4 @@
 | MWD12 | `Facing`은 목표가 아니라 설 자리를 바라본다 | 기준점이 옆에 있을 때 목표를 바라보면 다가갈수록 방향이 계속 돈다. 설 자리를 보면 곧게 간다(3.4절, UE도 설 자리를 본다) |
 | MWD13 | 설정의 규칙은 이벤트의 검증이 보는 표에 등록한다. 어기면 쿠킹과 컴포지션의 로드가 실패하고, 저장은 된다 | `Animation`은 설정의 바탕만 알아 규칙을 직접 볼 수 없다. 만들다 만 에셋도 저장해야 한다(AnimationComposition ACD8) |
 | MWD14 | 컴포넌트는 `MotionWarping`이 아니라 `MotionWarpingWorld` 모듈에 둔다 | `MotionWarping`이 `World`를 모르게 지켜야 예측 이동(4.4절)과 에셋 도구가 계산과 설정만 가져다 쓴다 |
+| MWD15 | 고른 Actor만 그리는 단계를 CVar에 두지 않고 컴포넌트의 `Draw Warps`로 한다 | 게임의 World는 편집기에서 고른 Actor를 모른다. IK Rig의 `Draw Goals`와 같은 방식이다 |

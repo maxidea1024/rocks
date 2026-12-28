@@ -82,7 +82,8 @@ Result<void> CollectMotionWarpMovers(World& world, ObjectHandle scene,
             }
         }
 
-        if (hasMovement || actor.RootComponent() != scene) {
+        // 움직임을 스스로 가져가지 않는 Actor는 이동 컴포넌트가 있어도 메시가 옮긴다.
+        if (actor.RootComponent() != scene || (hasMovement && actor.ConsumesRootMotion())) {
             return;
         }
 
@@ -127,7 +128,9 @@ Result<void> MotionWarpTargetEdges::CollectWanted(World& world, ObjectHandle act
             }
         }
 
-        for (ObjectHandle scene = component; !scene.IsNull();
+        // 자기 Actor에 붙어 있는 목표는 이 Actor와 함께 움직이므로 거기서 멈춘다.
+        for (ObjectHandle scene = component;
+             !scene.IsNull() && motion_warp_target_edges::OwnerOf(world, scene) != actor;
              scene = motion_warp_target_edges::ParentOf(world, scene)) {
             if (auto collected = CollectMotionWarpMovers(world, scene, before_); !collected) {
                 return collected;

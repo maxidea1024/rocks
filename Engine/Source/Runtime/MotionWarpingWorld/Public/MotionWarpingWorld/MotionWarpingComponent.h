@@ -28,6 +28,7 @@
 namespace rocks {
 
 namespace detail {
+class MotionWarpDrawSource;
 struct MotionWarpPlayback;
 struct MotionWarpingState;
 } // namespace detail
@@ -45,7 +46,8 @@ struct MotionWarpingState;
 // - 목표는 재생하기 전이나 재생 중에 준다. 지울 때까지 남고 저장하지 않는다. 목표가 없는 구간은
 //   애니메이션 그대로 움직인다.
 // - 컴포넌트 하나가 Actor의 모든 재생을 본다. 둘을 붙이면 컴포넌트 목록의 앞 하나만 일한다.
-// - 끄면(SetEnabled(false)) 지나던 구간이 끝나고 움직임을 고치지 않는다.
+// - 끄거나(SetEnabled(false)) 없애면 지나던 구간이 끝나고 움직임을 고치지 않는다. 시작을 알린
+//   구간은 이때도 끝을 알린다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(DisplayName = "Motion Warping", Category = "Animation")
@@ -61,7 +63,8 @@ public:
 
     // 이름이 같은 목표를 바꾸거나 더한다. 다음 이동부터 쓴다. 움직이는 목표(follows)면 목표를
     // 옮기는 것이 이 Actor를 옮기는 것보다 먼저 Tick하게 한다. 이 순서는 다음 Tick 단계부터
-    // 맞으므로, 같은 프레임에 준 목표는 한 프레임 늦은 자리를 쓸 수 있다.
+    // 맞으므로, 같은 프레임에 준 목표는 한 프레임 늦은 자리를 쓸 수 있다. 목표를 다른 것에 옮겨
+    // 붙이면 다음에 목표를 주거나 구간에 들어설 때 순서를 다시 맞춘다.
     //
     // 오류(앞의 목표가 남는다): 이름이 비었거나, 자리·방향·차이가 유한하지 않거나, component가
     // World에 등록되지 않았으면 InvalidArgument. OutOfMemory.
@@ -109,6 +112,14 @@ public:
                            MotionWarpEventSettings&& settings) noexcept;
     Result<void> AddWindow(AnimationCompositionHandle handle, float start, float end,
                            const RootMotionScaleEventSettings& settings) noexcept;
+
+    // --- 디버그 표시 ---
+
+    // 구간을 지나는 동안의 경로(빨강은 애니메이션, 초록은 고친 것)와 목표, 남은 거리를 그린다. 출시
+    // 빌드에서는 아무 일도 하지 않는다.
+    ROCKS_FUNCTION(ScriptCallable) void SetDrawsWarps(bool draws) noexcept;
+    // 지금 그리는지다. 콘솔 변수 motion_warping.debug_draw를 켜도 참이다.
+    bool IsDrawingWarps() const noexcept;
 
     // 엔진이 Actor를 옮기기 전에 부른다.
     Transform3f ModifyRootMotion(const RootMotionModifierContext& context,
@@ -167,6 +178,12 @@ public:
                    Help = "Also uses the warp windows of the animation clips inside a composition.")
     bool usesClipWindows = false;
 
+    // SetDrawsWarps의 값이다.
+    ROCKS_PROPERTY(Edit, Category = "Motion Warping", DisplayName = "Draw Warps",
+                   Help = "Draws the animated and the warped path, the targets and the distance "
+                          "left to them.")
+    bool drawsWarps = false;
+
 protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
@@ -208,6 +225,11 @@ private:
     void WarnMissedHeights(detail::MotionWarpPlayback& playback, const Vec3d& mesh,
                            const RootMotionModifierContext& context) noexcept;
 
+    // 이번 진행의 재생 가운데 이미 지나고 있는 구간이 있는지다.
+    bool IsAnyWindowOpen() noexcept;
+    // 이번 진행이 지난 구간의 목표를 그리는 쪽에 준다.
+    void DrawTargets(const RootMotionModifierContext& context) noexcept;
+
     // --- 재생(MotionWarpingPlaybacks.cpp) ---
 
     detail::MotionWarpPlayback* FindPlayback(AnimationCompositionHandle handle) noexcept;
@@ -232,6 +254,7 @@ private:
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() Array<MotionWarpTarget> targets_;
     ROCKS_NATIVE() UniquePtr<detail::MotionWarpingState> state_;
+    ROCKS_NATIVE() UniquePtr<detail::MotionWarpDrawSource> drawing_;
 };
 
 } // namespace rocks

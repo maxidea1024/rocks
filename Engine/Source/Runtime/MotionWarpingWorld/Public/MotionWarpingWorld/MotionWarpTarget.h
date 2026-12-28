@@ -38,6 +38,7 @@ struct MotionWarpTarget {
     Name bone;
     // 참이면 쓸 때마다 지금 자리를 읽는다. 거짓이면 목표를 줄 때의 자리다.
     bool follows = false;
+    // TowardOwner의 방향은 목표를 줄 때마다 정한다. 지나는 중에 다시 주면 그때 주인이 있는 쪽이다.
     MotionWarpOffsetSpace offsetSpace = MotionWarpOffsetSpace::Target;
     Vec3d locationOffset;
     // 컴포넌트나 본의 축으로 더하는 회전이다.

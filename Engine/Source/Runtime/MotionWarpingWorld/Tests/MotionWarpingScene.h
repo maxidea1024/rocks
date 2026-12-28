@@ -136,6 +136,15 @@ struct WarpScene : MotionRig {
         return AddWindows(made->events, windows) ? Move(made) : MutableComposition{};
     }
 
+    // made의 root가 2초 동안 degrees만큼 고르게 돌게 한다.
+    bool Turn(const MutableComposition& made, float degrees) noexcept {
+        Array<Quat>& keys = EditClip(made->clips[0]).playback.tracks[Root].rotation;
+        keys.Clear();
+        return keys.TryPushBack(Quat::Identity()) &&
+               keys.TryPushBack(
+                   Quat::FromUnitAxisAngle(Vec3::Up(), degrees * math::Pi<float> / 180.0f));
+    }
+
     bool AddWindows(Array<ClipEvent>& events, std::initializer_list<WindowSpec> windows) noexcept {
         for (const WindowSpec& window : windows) {
             ClipEvent event;

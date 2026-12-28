@@ -4,6 +4,7 @@
 namespace rocks::detail {
 
 void MotionWarpNoticeRecorder::OnWindowBegan(uint32 step) noexcept {
+    playback_.records[step].isReached = false;
     MotionWarpNotice notice;
     notice.isBegin = true;
     Add(step, notice);

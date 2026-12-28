@@ -163,6 +163,32 @@ TEST(MotionWarpCompositionAnimation_RootAndBones) {
     }
 }
 
+// 가산 클립도 본은 메시가 따라가는 root에서 같은 자리에 있다.
+TEST(MotionWarpCompositionAnimation_AdditiveBones) {
+    for (const bool isAdditive : {false, true}) {
+        AnimationScene scene;
+        REQUIRE(scene.isReady);
+        if (isAdditive) {
+            AnimationClipData& clip = EditClip(scene.clip);
+            clip.additiveType = AdditiveType::LocalSpace;
+            clip.additiveBasePose = AdditiveBasePose::RefPose;
+        }
+
+        REQUIRE(scene.Build(1));
+        const MotionWarpCompositionAnimation animation = scene.Animation();
+        for (const float time : {0.25f, 0.5f, 1.0f}) {
+            const Transform3f motion = animation.ExtractMotion(0.0f, time);
+            CHECK(NearPoint(motion.translation, Vec3(100.0f * time, 0.0f, 0.0f)) &&
+                  SameTurn(motion.rotation, Yaw(90.0f * time)));
+            const auto arm = animation.BoneTransform(scene.N("arm"), time);
+            REQUIRE(arm);
+            const Transform3f inRoot = arm->RelativeToDiscardShear(animation.RootTransform(time));
+            CHECK(NearPoint(inRoot.translation, Yaw(ReferenceYaw).RotateVector(Reach)) &&
+                  SameTurn(inRoot.rotation, Yaw(ReferenceYaw)));
+        }
+    }
+}
+
 // 두 반복이 만나는 시간에는 앞 반복의 끝을 본다.
 TEST(MotionWarpCompositionAnimation_LoopEdge) {
     AnimationScene scene;

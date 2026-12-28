@@ -137,6 +137,7 @@ UE와 다른 점:
 // 구간 하나의 실행 상태다. 값으로 복사해 저장하고 되돌린다.
 struct MotionWarpWindowState {
     MotionWarpWindowPhase phase = MotionWarpWindowPhase::Waiting;
+    bool isDisabledAhead = false;        // 들어서기 전에 껐다. 들어서면 거짓이 된다
     bool followsMotion = false;          // 3.3절의 방법
     bool hasFacing = false;
     float startedAt = 0.0f;              // 맞추기 시작한 자리(타임라인 초)

@@ -1,6 +1,10 @@
 #include "MotionWarpingScene.h"
 #include "WarpWarningLog.h"
 
+#include <World/Movement/MovementComponent.generated.h>
+#include <World/Movement/RotatingMovementComponent.generated.h>
+#include <World/Movement/RotatingMovementComponent.h>
+
 #include <math.h>
 
 // 목표를 담고 그 자리를 읽는 시험이다(Docs/Design/MotionWarping 2.2, 4.7절).
@@ -248,6 +252,83 @@ TEST(MotionWarpingTargets_MoverTicksFirst) {
         // 끝까지 돌려 재생을 비운다.
         scene.Run(12);
     }
+}
+
+// 목표를 줄 때는 이어지지 않았던 순서다. 구간에 들어설 때 다시 맞춘다.
+TEST(MotionWarpingTargets_AttachedLater) {
+    WarpScene scene;
+    Runner other;
+    REQUIRE(scene.ready && scene.AddRunner(other));
+    REQUIRE(scene.Apply(Attack, scene.Travel(Vec3(0.0f, Speed * CompositionLength, 0.0f), {})));
+    scene.Select(scene.runner);
+    REQUIRE(scene.Apply(Attack, scene.Travel(Forward, {{"Ledge"}})));
+    const ObjectHandle marker = scene.AddMarker(Vec3d());
+    REQUIRE(!marker.IsNull() && scene.Warping([&](MotionWarpingComponent& c) noexcept {
+        REQUIRE(c.SetTarget(Following(scene.N("Ledge"), marker)));
+    }));
+    for (const Runner& runner : {scene.runner, other}) {
+        scene.Select(runner);
+        REQUIRE(!scene.Play(Attack).IsNull());
+    }
+
+    scene.Run(1);
+    bool isAttached = false;
+    REQUIRE(scene.Current().With<SceneComponent>(marker, [&](SceneComponent& value) noexcept {
+        isAttached = value.AttachTo(other.mesh).IsOk();
+    }) && isAttached);
+    scene.Run(StepsToEnd - 1);
+    CHECK(IsNear(scene.Location(marker), Vec3d(0.0, Speed * WindowEnd, 0.0)));
+    CHECK(IsNear(scene.Location(), scene.Location(marker)));
+}
+
+// 자기 Actor에 붙어 있는 목표에는 순서를 걸지 않는다. 메시가 둘이어도 서로를 기다리지 않는다.
+TEST(MotionWarpingTargets_OnItsOwnActor) {
+    WarpWarningLog log;
+    WarpScene scene;
+    const ObjectHandle marker = scene.ready ? scene.AddMarker(Vec3d()) : ObjectHandle{};
+    REQUIRE(log.ready && !marker.IsNull() &&
+            scene.Current().AddComponent<SkeletalMeshComponent>(scene.runner.actor));
+    bool isAttached = false;
+    REQUIRE(scene.Current().With<SceneComponent>(marker, [&](SceneComponent& value) noexcept {
+        isAttached = value.AttachTo(scene.runner.mesh).IsOk();
+    }) && isAttached);
+    REQUIRE(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+        CHECK(c.SetTarget(Following(scene.N("Ledge"), marker)).IsOk());
+    }));
+    scene.Run(2);
+    CHECK(log.Count("") == 0);
+}
+
+// root motion을 가져가지 않는 이동 컴포넌트가 있어도 실제로 옮기는 메시를 기다린다.
+TEST(MotionWarpingTargets_MoverWithMovementComponent) {
+    WarpScene scene;
+    Runner other;
+    REQUIRE(scene.ready && scene.AddRunner(other));
+    REQUIRE(scene.Apply(Attack, scene.Travel(Vec3(0.0f, Speed * CompositionLength, 0.0f), {})));
+    const auto rotating = scene.Current().AddComponent<RotatingMovementComponent>(other.actor);
+    bool isSet = false;
+    REQUIRE(rotating &&
+            scene.Current().With<RotatingMovementComponent>(
+                rotating.Value(),
+                [&](RotatingMovementComponent& value) noexcept {
+                    CHECK(value.SetRotationRate(Rotator<double>()).IsOk());
+                    isSet = value.SetUpdatedComponent(other.mesh).IsOk();
+                }) &&
+            isSet);
+    scene.Select(scene.runner);
+    REQUIRE(scene.Apply(Attack, scene.Travel(Forward, {{"Ledge"}})) &&
+            scene.Warping([&](MotionWarpingComponent& c) noexcept {
+                CHECK(c.SetTarget(Following(scene.N("Ledge"), other.mesh)).IsOk());
+            }));
+    scene.Run(1);
+    for (const Runner& runner : {scene.runner, other}) {
+        scene.Select(runner);
+        REQUIRE(!scene.Play(Attack).IsNull());
+    }
+
+    scene.Run(StepsToEnd);
+    CHECK(IsNear(scene.Location(other.mesh), Vec3d(0.0, Speed * WindowEnd, 0.0)));
+    CHECK(IsNear(scene.Location(), scene.Location(other.mesh)));
 }
 
 // 둘이 서로를 목표로 하면 뒤에 건 쪽은 한 프레임 늦은 자리를 쓴다. 앞의 목표를 없애면 뒤의 것이
