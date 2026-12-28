@@ -113,14 +113,14 @@ void ApplyPassKey(MeshPass pass, uint32 passKey, InstanceBatch& batch) noexcept 
     batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
 }
 
-// 인스턴스 플래그까지 본 컬 방향이다(53.3절). 뒷면을 그리는 인스턴스는 모든 pass에서, 양면으로
-// 그림자를 드리우는 인스턴스는 그림자 pass에서만 컬하지 않는다.
-graphics::CullMode DrawCullOf(uint32 instanceFlags, MeshPass pass,
+// 인스턴스까지 본 컬 방향이다(53.3절). 뒷면을 그리는 인스턴스는 모든 pass에서, 양면으로 그림자를
+// 드리우는 인스턴스는 그림자 pass에서만 컬하지 않는다.
+graphics::CullMode DrawCullOf(const RenderScene& scene, uint32 row, MeshPass pass,
                               graphics::CullMode cull) noexcept {
     const bool isShadow = pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
-    const uint32 bothSides =
-        RenderInstanceDrawBackFaces | (isShadow ? uint32{RenderInstanceCastShadowTwoSided} : 0u);
-    return (instanceFlags & bothSides) != 0 ? graphics::CullMode::None : cull;
+    const bool bothSides = scene.DrawsBackFaces(row) ||
+                           (isShadow && (scene.Flags(row) & RenderInstanceCastShadowTwoSided) != 0);
+    return bothSides ? graphics::CullMode::None : cull;
 }
 
 // 입자 항목 하나의 묶음이다(53.13절 — 정렬·컬링 색인은 표가 view마다 한 번 만든다). 그릴 입자가
@@ -374,8 +374,7 @@ Result<uint32> AppendTranslucentBatches(
 
         const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
         const RowInstances drawn(scene, gpuScene, rows.instances, entry.row, 0, false);
-        const FacingParts parts =
-            SplitFacing(drawn, DrawCullOf(scene.Flags(entry.row), pass, key.cull));
+        const FacingParts parts = SplitFacing(drawn, DrawCullOf(scene, entry.row, pass, key.cull));
         for (const FacingPart& part : parts.View()) {
             const uint32 count = math::Min(part.count, IndexRoom(indices, maxIndices));
             undrawn += part.count - count;
@@ -469,7 +468,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
             }
 
-            const graphics::CullMode cull = DrawCullOf(instanceFlags, pass, key.cull);
+            const graphics::CullMode cull = DrawCullOf(scene, row, pass, key.cull);
 
             if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
                 pass == MeshPass::SingleLayerWater) {

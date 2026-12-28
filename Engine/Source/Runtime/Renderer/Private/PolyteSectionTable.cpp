@@ -180,9 +180,8 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
     }
 
     row.drawable = true;
-    const uint32 instanceFlags = scene.Flags(sceneRow);
-    const BasePassDrawState drawState = BasePassDrawStateOf(instanceFlags);
-    const bool drawsBackFaces = (instanceFlags & RenderInstanceDrawBackFaces) != 0;
+    const BasePassDrawState drawState = BasePassDrawStateOf(scene.Flags(sceneRow));
+    const bool drawsBackFaces = scene.DrawsBackFaces(sceneRow);
     uint32 shaded = 0;
     for (const DrawItemKey& item : scene.DrawItems(sceneRow)) {
         if (item.pass == MeshPass::BasePass) {

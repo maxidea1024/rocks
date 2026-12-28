@@ -11,6 +11,7 @@
 - 개정 902(2026-12-26): 지형 묶음을 heightmap과 Polyte 메시 가운데 하나로 그린다(지형 16.6절). `TerrainRenderDesc::polyteInstance`와 `TerrainPolyteChoice`를 더했다. view의 `visibleRows`와 `visibleTerrain`은 이 판정으로 거른 결과다. `RenderInstancePolyteOnly` 행은 거리장, Radia 카드, voxel, 물체별 그림자에 들어가지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.
 - 개정 901(2026-12-26): `Polyte` 셰이더만 가진 머티리얼을 받는다(45.2.12절, 지형 16.5절). `polyteShaders`를 `meshReady`와 따로 판정하고, `RenderInstancePolyteOnly`(비트 27) 행은 그것으로 섹션 머티리얼을 고른다. 이유 `NoPolyteShaders`를 더했다.
 - 개정 900(2026-12-27): 지형 세션이 장면 IG와 SM을 장치에서 처음 돌려 찾은 것을 고쳤다. 인스턴스 묶음도 직교 view에서 그리기 거리로 자른다(55.5절 — 낱개 메시와 UE의 규칙이다. 묶음만 자르지 않아 같은 메시의 직교 화면이 달랐다). 카드 capture의 정점 셰이더는 거리 판정을 부르지 않는다. 휘어 쓰는 Polyte 메시의 `maxEdgeLengthFactor`를 적었다(56.10.6절). 그림자 캐시 대조의 허용을 텍셀의 기울기로 정했다(55.8절). 번호 900–919는 지형 세션 몫이다.
+- 개정 809(2026-12-28): 뒷면 그리기를 인스턴스 플래그에서 `RenderInstanceDesc::drawBackFaces`로 옮겼다(53.3절). 플래그의 비트 27이 지형의 `RenderInstancePolyteOnly`와 겹쳐, 뒷면을 그리는 메시가 Polyte로만 그리는 인스턴스로 읽혔다. 바꾸면 인스턴스를 다시 추가한다.
 - 개정 808(2026-12-27): 인스턴스 플래그 `RenderInstanceDrawBackFaces`를 더했다. 켜진 인스턴스는 모든 pass에서 뒷면도 그린다(53.3절).
 - 개정 787(2026-12-27): RayScene 개정 29. OpenGL ES가 만들지 못하는 형식의 빈 그림자 마스크 때문에 직접광을 그리는 모든 view가 실패하던 결함을 고친다.
 - 개정 786(2026-12-27): RayScene 개정 28(후보 삼각형의 앞뒤). 장면 LS의 기대값: 법선 decal을 광원 반대쪽으로 기울이고, Forward+ 금속은 환경 BRDF 근사식(30.2절)의 차이를 허용한다.

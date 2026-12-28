@@ -99,6 +99,9 @@ struct ShadowBench {
         view.outputSize = IntVec2(1280, 720);
     }
 
+    // Start가 더하는 첫 인스턴스가 뒷면도 그리는지다.
+    bool firstDrawsBackFaces = false;
+
     bool Start(const uint32 (&extraFlags)[3], render::SceneChangeList changes = {}) noexcept {
         const render::RenderMaterialAdd materialAdds[] = {{Surface, surface.Desc()}};
         const render::RenderMeshAdd meshAdds[] = {{Mesh, mesh}};
@@ -109,6 +112,7 @@ struct ShadowBench {
             desc.localToWorld = Mat4d::Translation(Vec3d(1000.0, index * 300.0 - 300.0, 0.0));
             desc.sectionMaterials = Span<const RenderMaterialId>(&Surface, 1);
             desc.flags |= render::RenderInstanceCastShadow | extraFlags[index];
+            desc.drawBackFaces = index == 0 && firstDrawsBackFaces;
             adds[index] = {Instance(index), desc};
         }
 
@@ -362,7 +366,8 @@ TEST(ObjectShadow_TwoSidedCasters) {
 TEST(ObjectShadow_BackFacesAreDrawnEverywhere) {
     ShadowBench bench;
     REQUIRE(bench.surface.ready);
-    REQUIRE(bench.Start({render::RenderInstanceDrawBackFaces, 0, 0}));
+    bench.firstDrawsBackFaces = true;
+    REQUIRE(bench.Start({0, 0, 0}));
     const auto check = [](Span<const render::InstanceBatch> batches) {
         uint32 bothSides = 0;
         uint32 oneSided = 0;

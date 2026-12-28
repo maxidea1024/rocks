@@ -1774,6 +1774,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.WorldPositionOffsetDisableDistance();
                 distances.worldPositionOffsetWritesVelocity =
                     component.WorldPositionOffsetWritesVelocity();
+                // 뒷면 그리기(Renderer 53.3절)다. 바꾸는 쪽이 render state를 다시 만들어 늘 추가로
+                // 실린다.
+                distances.drawBackFaces = component.DrawsBackFaces();
                 // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
                 // state를 다시 만들어 늘 추가로 실린다.
                 distances.distanceFieldSelfShadowBias =
@@ -1848,10 +1851,6 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
                 if (component.CastsShadowAsTwoSided()) {
                     flags |= render::RenderInstanceCastShadowTwoSided;
-                }
-
-                if (component.DrawsBackFaces()) {
-                    flags |= render::RenderInstanceDrawBackFaces;
                 }
 
                 if (component.CastsInsetShadow()) {
@@ -1929,6 +1928,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.worldPositionOffsetWritesVelocity =
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
+            entry.desc.drawBackFaces = distances.drawBackFaces;
             entry.desc.sectionMaterials = materials.Value();
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {

@@ -125,10 +125,7 @@ enum RenderInstanceFlagBits : uint32 {
     // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
     // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
     // 번호(RenderInstanceEditorOutlineMask)다.
-    RenderInstanceEditorUnpickable = 1u << 26,
-    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
-    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다.
-    RenderInstanceDrawBackFaces = 1u << 27
+    RenderInstanceEditorUnpickable = 1u << 26
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -153,8 +150,7 @@ inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
 static_assert((RenderInstanceEditorOutlineMask &
                (RenderInstanceEditorSelected | RenderInstanceEditorSubdued |
-                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable |
-                RenderInstanceDrawBackFaces)) == 0,
+                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable)) == 0,
               "The selection outline number must not share bits with the instance flags");
 
 // 인스턴스 섹션 하나의 상태 bit다(Renderer 49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
@@ -199,6 +195,10 @@ struct RenderInstanceDesc {
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
+    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
+    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다. 바꾸려면 인스턴스를 다시
+    // 추가한다.
+    bool drawBackFaces = false;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).

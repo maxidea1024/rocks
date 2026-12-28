@@ -335,6 +335,11 @@ public:
         return rows_[row].worldOffsetExtent;
     }
 
+    // 모든 pass에서 뒷면도 그리는가다(RenderInstanceDesc::drawBackFaces — 53.3절).
+    bool DrawsBackFaces(uint32 row) const noexcept {
+        return drawsBackFaces_[row];
+    }
+
     // 인스턴스가 WPO를 평가하는가다(RenderInstanceDesc::evaluateWorldPositionOffset).
     bool EvaluatesWorldOffset(uint32 row) const noexcept {
         return evaluateWorldOffset_[row];
@@ -733,6 +738,7 @@ private:
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
+    Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<DrawDistanceRange> drawDistance_;
