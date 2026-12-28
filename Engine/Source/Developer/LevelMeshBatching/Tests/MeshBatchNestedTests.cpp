@@ -366,6 +366,23 @@ TEST(MeshBatchNested_ReferencersAreFound) {
     CHECK(found.IsEmpty());
     REQUIRE(find(MissingLevelId, found));
     CHECK(found.IsEmpty());
+
+    // 반대 방향: 묶음이 읽는 레벨과 prefab이다. 자기 자신이 처음이다.
+    const auto inputs = [&](uint64 asset, Array<AssetId>& out) noexcept {
+        return CollectMeshBatchInputs(scene.scene.env.allocator, scene.scene.project.index,
+                                      FixedId(asset), out)
+            .IsOk();
+    };
+    REQUIRE(inputs(LevelId, found));
+    CHECK((found.Size() == 4 && found[0] == FixedId(LevelId)));
+    CHECK(Contains(found.View(), InnerBatchId) && Contains(found.View(), InnerId) &&
+          Contains(found.View(), PrefabId));
+    REQUIRE(inputs(BatchPrefabId, found));
+    CHECK((found.Size() == 5 && found[0] == FixedId(BatchPrefabId)));
+    REQUIRE(inputs(InnerId, found));
+    CHECK((found.Size() == 1 && found[0] == FixedId(InnerId)));
+    REQUIRE(inputs(MissingLevelId, found));
+    CHECK((found.Size() == 1 && found[0] == FixedId(MissingLevelId)));
 }
 
 } // namespace rocks::mesh_batch_test::mesh_batch_nested_file

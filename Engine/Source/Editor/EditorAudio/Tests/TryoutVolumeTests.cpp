@@ -88,6 +88,36 @@ TEST(EditorAudio_TryoutVolumeReachesTheSession) {
     extensions.AttachTryout(nullptr);
 }
 
+// 플레이어가 둘이면 음량은 둘 다에 걸리고, 하나만 보는 화면은 주 플레이어를 본다.
+TEST(EditorAudio_TryoutVolumeReachesEveryPlayer) {
+    SystemAllocator allocator;
+    editor::ShellExtensions extensions(allocator);
+    TryoutAudio audio;
+    REQUIRE(audio.Register(extensions, {}));
+    TestTryout session(allocator);
+    extensions.AttachTryout(&session);
+
+    REQUIRE(session.Start(extensions));
+    const uint64 serial = audio.SessionSerial();
+    REQUIRE(session.StartSecond(extensions));
+    CHECK(audio.Audio() == session.Audio() && audio.SessionSerial() == serial);
+    REQUIRE(session.SecondAudio() != nullptr);
+    CHECK(session.SecondAudio()->TransientMasterVolume() == 1.0f);
+    REQUIRE(audio.SetVolume(Half, false));
+    CHECK(session.Audio()->TransientMasterVolume() == Half);
+    CHECK(session.SecondAudio()->TransientMasterVolume() == Half);
+    REQUIRE(audio.SetVolume(Half, true));
+    CHECK(session.SecondAudio()->TransientMasterVolume() == 0.0f);
+
+    REQUIRE(session.Stop(extensions));
+    CHECK(audio.Audio() == nullptr && audio.RunningEngine() == nullptr);
+    REQUIRE(session.Start(extensions));
+    CHECK(audio.SessionSerial() == serial + 1 && audio.Volume() == 1.0f && !audio.IsMuted());
+    CHECK(audio.Audio() == session.Audio());
+    REQUIRE(session.Stop(extensions));
+    extensions.AttachTryout(nullptr);
+}
+
 TEST(EditorAudio_TryoutVolumeIconFollowsTheLevel) {
     using ui::VectorImageKey;
     CHECK(editor::TryoutVolumeIcon(1.0f, true) == VectorImageKey::FromPath("AudioInspector/Mute"));

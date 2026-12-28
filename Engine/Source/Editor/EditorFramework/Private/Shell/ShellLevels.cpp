@@ -1,6 +1,7 @@
 #include "ShellLevels.h"
 
 #include "ShellLevelConfig.h"
+#include "ShellTryout.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -243,7 +244,8 @@ Result<void> ShellLevels::RegisterKind(AssetKindRegistry& kinds) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ShellLevels::AttachCommands(ui::Application& app) noexcept {
+Result<void> ShellLevels::AttachCommands(ui::Application& app,
+                                         const SharedPtr<ui::Element>& scope) noexcept {
     if (!mainFrameCommands_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -257,11 +259,11 @@ Result<void> ShellLevels::AttachCommands(ui::Application& app) noexcept {
         return Result<void>::Failure(weak.Error());
     }
 
-    if (auto added = app.AddWindowCommands(mainFrameCommands_); !added) {
+    if (auto added = app.AddWindowCommands(mainFrameCommands_, scope); !added) {
         return added;
     }
 
-    if (auto added = app.AddWindowCommands(genericCommands_); !added) {
+    if (auto added = app.AddWindowCommands(genericCommands_, scope); !added) {
         app.RemoveWindowCommands(*mainFrameCommands_);
         return added;
     }
@@ -306,6 +308,16 @@ void ShellLevels::Tick() noexcept {
     titled_ = true;
     titleGeneration_ = session_.Generation();
     titleDirty_ = dirty;
+    if (titleHandler_.IsBound()) {
+        String level(allocator_);
+        if (auto named = LevelName(level); !named) {
+            Log::Warning(LogEditorFramework, "The level name could not be built ({Error})",
+                         ErrorCodeName(named.Error()));
+        } else {
+            titleHandler_.Execute(level.View(), dirty);
+        }
+    }
+
     if (title.View() == title_.View()) {
         return;
     }
@@ -321,6 +333,7 @@ void ShellLevels::Tick() noexcept {
 
 Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     if (session_.IsOpen() && session_.LevelId() == id) {
+        RevealLevel();
         return Result<void>::Success();
     }
 
@@ -352,6 +365,8 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
         return opened;
     }
 
+    RevealLevel();
+
     return Result<void>::Success();
 }
 
@@ -364,7 +379,12 @@ Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) n
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    return OpenSession(id, failure);
+    auto opened = OpenSession(id, failure);
+    if (opened) {
+        RevealLevel();
+    }
+
+    return opened;
 }
 
 Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noexcept {
@@ -436,7 +456,7 @@ Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noex
 
 Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
     AssetOperationReport report(allocator_);
-    if (auto created = assets_.Session().CreateLevel(args.path, report); !created) {
+    if (auto created = assets_.Session().CreateLevel(args.path, report, args.choice); !created) {
         Log::Error(LogEditorFramework,
                    "The level '{Path}' could not be created ({Error}, {Diagnostic})", args.path,
                    ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
@@ -518,14 +538,15 @@ void ShellLevels::Redo() noexcept {
 }
 
 void ShellLevels::Step(bool undo) noexcept {
-    WorldDocument* document = session_.Document();
+    EditorWorldSource& source = EditedWorld();
+    WorldDocument* document = source.Document();
     if (document == nullptr) {
         return;
     }
 
     const CommandHeader header{.requestId = ++requestId_, .document = document->Id()};
     const CommandResult result =
-        undo ? session_.Commands().Undo(header) : session_.Commands().Redo(header);
+        undo ? source.Commands().Undo(header) : source.Commands().Redo(header);
     if (result.status != CommandStatus::Success) {
         Log::Warning(LogEditorFramework, "The level {Step} failed ({Error})",
                      StringView(undo ? "undo" : "redo"), ErrorCodeName(result.error));
@@ -536,13 +557,25 @@ bool ShellLevels::CanSave() const noexcept {
     return session_.IsOpen() && session_.IsDirty() && !session_.IsReadOnly();
 }
 
+EditorWorldSource& ShellLevels::EditedWorld() noexcept {
+    if (tryout_ != nullptr) {
+        return tryout_->PanelWorld();
+    }
+
+    return session_;
+}
+
+const WorldDocument* ShellLevels::EditedDocument() const noexcept {
+    return tryout_ != nullptr ? tryout_->PanelWorld().Document() : session_.Document();
+}
+
 bool ShellLevels::CanUndo() const noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = EditedDocument();
     return document != nullptr && document->History().CanUndo().allowed;
 }
 
 bool ShellLevels::CanRedo() const noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = EditedDocument();
     return document != nullptr && document->History().CanRedo().allowed;
 }
 
@@ -551,7 +584,7 @@ void ShellLevels::AddEditEntries(ui::MenuBuilder& menu) const noexcept {
         return;
     }
 
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = EditedDocument();
     menu.AddEntry(UndoMenuText(document),
                   CommandMenuAction(*genericCommands_, GenericUndoCommand, Text()),
                   CommandShortcut(*genericCommands_, GenericUndoCommand));

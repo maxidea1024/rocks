@@ -80,4 +80,6 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)](54-TryoutWorldViews.ko.md)
 - [55. 기능 모듈의 명령(SC1 상세 설계)](55-ShellCommandlets.ko.md)
 - [56. 클래스 고르기 창(CP1 상세 설계)](56-ClassPicker.ko.md)
+- [57. Tryout의 플레이어 여럿(ST10d5 상세 설계)](57-TryoutPlayers.ko.md)
+- [58. 레벨 메시 묶기 메뉴(ST14 상세 설계)](58-MeshBatchMenus.ko.md)
 - [59. Actor 복제(AD1 상세 설계)](59-ActorDuplicate.ko.md)

@@ -24,4 +24,11 @@ Result<void> CaptureField(Allocator& allocator, ObjectRegistry& registry,
                           const ObjectAccessContext& access, ObjectHandle object, Guid field,
                           TransactionField& made) noexcept;
 
+// target에 뜬 값과 object의 값을 맞바꾼다(뜬 객체와 다른 객체여도 된다 — 같은 필드·같은 모양).
+// 실패하면 둘 다 그대로다. 필드 통지와 편집 관찰자는 부르지 않는다. 오류는 AssignDetachedValues와
+// 같다.
+Result<void> ExchangeFields(Allocator& allocator, ObjectRegistry& registry,
+                            const ObjectAccessContext& access, ObjectHandle object,
+                            TransactionTarget& target) noexcept;
+
 } // namespace rocks::editor::detail

@@ -60,6 +60,39 @@ TEST(UiCore_RoundedBoxBatchesOnlyIdenticalBoxes) {
     CHECK(!commands[2].roundedBox);
 }
 
+// 텍스처를 곱하는 둥근 상자는 텍스처를 명령에 싣고, uv는 brush의 것(뒤집기 포함)을, 모양은 정점의
+// 로컬 uv를 쓴다(UE FSlateRoundedBoxBrush의 TexCoords·MaterialTexCoords).
+TEST(UiCore_RoundedBoxKeepsTheTextureRegion) {
+    constexpr SlotHandle Picture{3, 1};
+    constexpr usize QuadVertices = 4;
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    Brush brush = Brush::RoundedBox(Fill, 4.0f);
+    brush.resource = Picture;
+    brush.uv = {{0.25f, 0.5f}, {0.75f, 1.0f}};
+    brush.mirrorX = true;
+    REQUIRE(list.TryAddBrush(Box(80, 24), brush, {1, 1, 1, 1}, 0));
+    // 텍스처 없는 같은 상자는 다른 명령이고 uv는 상자 안 0..1이다.
+    REQUIRE(list.TryAddBrush(Box(80, 24, 100), Brush::RoundedBox(Fill, 4.0f), {1, 1, 1, 1}, 0));
+    const Span<const PaintBox> boxes = list.Boxes();
+    REQUIRE(boxes.Size() == 2);
+    CHECK(boxes[0].roundedBox && boxes[0].resource == Picture);
+    CHECK(boxes[0].uvStart == Vec2(0.75f, 0.5f) && boxes[0].uvEnd == Vec2(0.25f, 1.0f));
+    CHECK(boxes[1].uvStart == Vec2(0, 0) && boxes[1].uvEnd == Vec2(1, 1));
+
+    DrawBatch batch(allocator);
+    REQUIRE(batch.Build(list));
+    const Span<const DrawCommand> commands = batch.Commands();
+    REQUIRE(commands.Size() == 2);
+    CHECK(commands[0].roundedBox && commands[0].resource == Picture);
+    CHECK(commands[1].roundedBox && commands[1].resource.IsNull());
+    const Span<const DrawVertex> vertices = batch.Vertices();
+    REQUIRE(vertices.Size() == 2 * QuadVertices);
+    CHECK(vertices[0].uv == Vec2(0.75f, 0.5f));
+    CHECK(vertices[0].material.x == 0.0f && vertices[0].material.y == 0.0f);
+    CHECK(vertices[2].material.x == 1.0f && vertices[2].material.y == 1.0f);
+}
+
 TEST(UiCore_RoundedBoxRejectsBadOutline) {
     SystemAllocator allocator;
     PaintList list(allocator);

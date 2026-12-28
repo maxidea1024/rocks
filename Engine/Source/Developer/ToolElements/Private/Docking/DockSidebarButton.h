@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Localization/Text.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Element.h>
 #include <UiCore/Style.h>
 #include <UiCore/VectorImageKey.h>
@@ -35,7 +36,7 @@ public:
         Delegate<void()> onPinClicked;
     };
 
-    DockSidebarButton(Allocator& allocator, SharedPtr<TextShaper> shaper,
+    DockSidebarButton(Allocator& allocator, SharedPtr<TextShaper> shaper, DockTabLook look,
                       const DockTabStyle& style) noexcept;
 
     // 이름·고정 단추·툴팁을 만든다. 한 번만 부른다. 오류: 두 번째 AlreadyExists, 셰이퍼 없음
@@ -70,6 +71,7 @@ private:
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
+    DockTabLook look_;
     DockTabStyle style_;
     Delegate<void()> onPressed_;
     SharedPtr<TextLabel> label_;

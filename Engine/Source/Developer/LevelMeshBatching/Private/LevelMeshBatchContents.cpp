@@ -75,6 +75,7 @@ Result<void> ReadLevelMeshBatch(Allocator& allocator, EditorPackageSet& packages
     if (batches.Value()->batches.IsEmpty()) {
         Log::Error(LogMeshBatch, "Level {Level} has no static meshes that can be batched",
                    source.sourceLevel.value);
+        report.hasNothingToBatch = true;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

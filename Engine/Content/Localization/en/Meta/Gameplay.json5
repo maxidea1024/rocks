@@ -1232,6 +1232,10 @@
       "source": "Game Framework Component",
       "context": "rocks::GameFrameworkComponent DisplayName"
     },
+    "b7239219-14a5-372f-fe05-0821a3a6e77c": {
+      "source": "Is Only Spectator",
+      "context": "rocks::PlayerState::isOnlySpectator_ DisplayName"
+    },
     "b98bf3fb-58c1-1bcf-2de1-34d1e8735b57": {
       "source": "View Roll Min",
       "context": "rocks::CameraDirector::viewRollMin_ DisplayName"

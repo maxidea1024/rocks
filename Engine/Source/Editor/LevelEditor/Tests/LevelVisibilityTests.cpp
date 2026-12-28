@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -271,6 +272,40 @@ TEST(LevelVisibility_CanApplyAndRejections) {
     CHECK(fixture.CanApply(LevelVisibilityKind::HideSelected));
     CHECK(!fixture.CanApply(LevelVisibilityKind::ShowSelected));
     CHECK(fixture.CanApply(LevelVisibilityKind::ToggleSelectedHierarchy));
+}
+
+// 문이 있는 문서(도는 게임의 World — 54장 STD373)는 보이기와 지우기를 받지 않고 고르기는 받는다.
+TEST(LevelVisibility_GameWorldKeepsItsStructure) {
+    class OpenGate final : public editor::EditDocumentGate {
+    public:
+        Result<void> Enter() noexcept override {
+            return Result<void>::Success();
+        }
+
+        void Leave() noexcept override {
+        }
+    };
+
+    OpenGate gate;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle one[] = {fixture.Spawn<Actor>()};
+    REQUIRE(fixture.Select(one));
+    CHECK(fixture.Target().AllowsStructure());
+    CHECK(LevelSelection::CanDelete(fixture.Target()));
+
+    fixture.document->SetGate(&gate);
+    CHECK(!fixture.Target().AllowsStructure());
+    CHECK(!LevelSelection::CanDelete(fixture.Target()));
+    CHECK(!fixture.CanApply(LevelVisibilityKind::HideSelected));
+    CHECK(!fixture.CanApply(LevelVisibilityKind::ShowAll));
+    CHECK(!fixture.Apply(LevelVisibilityKind::HideSelected));
+    CHECK(!fixture.Hidden(one[0]));
+    CHECK(OutlinerActions::Delete(fixture.Target(), fixture.document->Revision(), one).issue ==
+          CommandIssue::UnsupportedDocument);
+    CHECK(fixture.Select({}));
+    CHECK(fixture.document->Selection().Count() == 0);
+    fixture.document->SetGate(nullptr);
 }
 
 // 숨긴 Actor는 All·Invert·SameClass가 새로 고르지 않고, 이미 고른 것은 남긴다(UE).

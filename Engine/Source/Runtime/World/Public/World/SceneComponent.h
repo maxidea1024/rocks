@@ -848,6 +848,8 @@ private:
     void SetMovedByServer(bool& reason, bool moved) noexcept;
     // 부모와의 링크를 끊는다. 상대 변환은 그대로다. 부모가 있을 때만 부른다.
     void UnlinkParent() noexcept;
+    // 소유 Actor의 루트면 부모가 바뀌었음을 Actor 관찰자에게 알린다.
+    void NoteParentChanged() noexcept;
     // 링크를 바꾼 뒤 상대 변환을 쓰고 알린다. 앵커는 앞 부모의 것이라 버린다.
     void WritePlacement(const Transform& relative) noexcept;
     // 묶은 이동 갱신 범위 기록(11.3.2절)이다. Begin은 새 깊이(실패하면 0)를 돌려주고 serial에 범위

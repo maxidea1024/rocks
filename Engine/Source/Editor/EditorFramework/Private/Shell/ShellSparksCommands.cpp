@@ -133,7 +133,8 @@ void ShellSparksCommands::Refresh() noexcept {
     }
 }
 
-Result<void> ShellSparksCommands::AttachCommands(ui::Application& app) noexcept {
+Result<void> ShellSparksCommands::AttachCommands(ui::Application& app,
+                                                 const SharedPtr<ui::Element>& scope) noexcept {
     if (!commands_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -147,7 +148,7 @@ Result<void> ShellSparksCommands::AttachCommands(ui::Application& app) noexcept 
         return Result<void>::Failure(weak.Error());
     }
 
-    if (auto added = app.AddWindowCommands(commands_); !added) {
+    if (auto added = app.AddWindowCommands(commands_, scope); !added) {
         return added;
     }
 

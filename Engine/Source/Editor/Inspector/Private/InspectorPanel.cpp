@@ -151,7 +151,19 @@ void InspectorPanel::WatchSelection() noexcept {
     document_ = document;
 }
 
+void InspectorPanel::OnWorldAdvanced(EditorWorldSource&, bool structureChanged) noexcept {
+    if (structureChanged) {
+        SyncComponents();
+    }
+
+    view_->FollowLiveValues();
+}
+
 void InspectorPanel::OnRevisionChanged(const EditDocument&, uint64) noexcept {
+    SyncComponents();
+}
+
+void InspectorPanel::SyncComponents() noexcept {
     // 컴포넌트가 더해지거나 빠지거나 부착이 바뀌었을 수 있다. 바뀐 것이 없으면 트리는 그대로다.
     const ObjectHandle actor = components_->Actor();
     World* world = worldSource_.GetWorld();

@@ -89,6 +89,7 @@ Result<void> ShellLayout::Reset() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    areaRevealer_.ExecuteIfBound();
     return area_.RestoreLayout(ShellLayoutVersion, defaultLayout_.View());
 }
 

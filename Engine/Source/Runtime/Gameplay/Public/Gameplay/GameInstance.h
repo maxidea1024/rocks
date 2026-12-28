@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Engine/Engine.h>
 #include <Gameplay/LocalPlayer.h>
@@ -329,6 +331,17 @@ public:
     // 밖은 Login의 오류(만든 것은 파괴하고 이으려던 PlayerState는 다시 간직한다).
     Result<void> LoginPlayer(ObjectHandle player) noexcept;
 
+    // 구경만 하던 로컬 player를 게임에 들인다(GameDirector::StartSpectatorAt — Docs/Design/
+    // EngineRuntime 19.9절). location과 rotation은 지금 보던 자리다. 들였으면 참이고, 구경만 하는
+    // 플레이어가 아니면 거짓이다. World Tick 밖에서 부른다. Pawn을 만드는 동안 게임이 부른
+    // OpenWorld는 LoginPlayer처럼 다음 OnEngineTick으로 미룬다. 오류: 현재 World가 없거나 Playing이
+    // 아니거나 GameDirector가 없으면 NotReady, 없는 player는 StaleHandle.
+    //
+    // 사용 예(관전 화면의 참가 단추):
+    //   (void)game.JoinSpectator(game.LocalPlayerAt(0), view.location, view.rotation);
+    Result<bool> JoinSpectator(ObjectHandle player, const Vec3d& location,
+                               const Rotator<double>& rotation) noexcept;
+
     // LoginPlayer로 들어온 접속자가 처음 상태를 다 받았다고 GameDirector::OnPlayerStarted에 알린다.
     // NetHost가 로그인마다 한 번 부른다. LocalPlayer는 로그인이 스스로 알린다. hook 안의
     // OpenWorld는 다음 OnEngineTick으로 미룬다. 오류: 현재 World에 로그인해 있지 않으면 NotReady,
@@ -484,7 +497,7 @@ private:
     void ForgetPlayerControllers() noexcept;
     // Subsystem의 OnWorldOpening을 초기화 순서로 부른다. 실패하면 성공한 것만 닫는다.
     Result<void> AttachSubsystems(World& world, const MapDesc& map) noexcept;
-    // 붙은 World면 OnWorldEnding을 역순으로 부른다(아니면 아무것도 하지 않는다).
+    // 호스트에 알리고(Engine::AnnounceWorldEnding), 붙은 World면 OnWorldEnding을 역순으로 부른다.
     void NotifyWorldEnding(World& world) noexcept;
     // 붙은 World면 OnWorldClosing을 역순으로 부른다(아니면 아무것도 하지 않는다).
     void DetachSubsystems(World& world) noexcept;
