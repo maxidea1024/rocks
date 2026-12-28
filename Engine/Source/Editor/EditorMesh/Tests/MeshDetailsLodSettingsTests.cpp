@@ -445,7 +445,8 @@ TEST(MeshDetailsLodSettings_LostClothIsWarned) {
     REQUIRE(details.Redo());
     CHECK(!isBound() && details.Stored(1).baseLod == 0);
     REQUIRE(details.Undo());
-    CHECK(isBound() && logs.Take() == 0u);
+    // 천 알림은 다시 나오지 않는다. 읽을 수 없는 LOD 1의 원본으로 돌아온 두 번만 그것을 알린다.
+    CHECK(isBound() && logs.Take() == 2u);
 }
 
 // 축소 설정이 바뀐 LOD는 baked 원본을 버린다. 에셋 편집을 되돌리면 돌아온다. 창을 열 때 낡아 있던
@@ -459,8 +460,13 @@ TEST(MeshDetailsLodSettings_DroppedBakeUndo) {
         return scene.EditBody(SkeletalLodFields, [&made](SkeletalMesh& mesh) noexcept {
             SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
             lod.hasBakedSource = true;
-            lod.bakedSource.topology = lod.source.topology;
+            lod.bakedSource.vertexCount = lod.source.vertexCount;
+            lod.bakedSource.cornerCount = lod.source.cornerCount;
+            lod.bakedSource.edgeCount = lod.source.edgeCount;
+            lod.bakedSource.polygonCount = lod.source.polygonCount;
+            lod.bakedSource.triangleCount = lod.source.triangleCount;
             lod.bakedSource.polygonGroupCount = lod.source.polygonGroupCount;
+            lod.bakedSource.topology = lod.source.topology;
             lod.bakedSource.attributes.Clear();
             made = lod.bakedSource.attributes.TryAppend(lod.source.attributes.View()).IsOk();
         }) && made;
