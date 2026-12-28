@@ -48,6 +48,14 @@ enum class DockTabMode : uint8 {
     Fixed
 };
 
+// 도킹 영역의 탭 모양이다. Panel은 패널 탭(UE "Docking.Tab"), Major는 창 맨 위의 문서 탭(UE
+// "Docking.MajorTab" — Docs/Design/RocksStrata 43.4.4절)이다. 탭 머리·탭 줄 높이·간격·바탕이
+// 따른다.
+enum class DockTabLook : uint8 {
+    Panel,
+    Major
+};
+
 // 탭을 접어 둔 사이드바다(Docs/Design/RocksStrata 44.4.4절 — UE ESidebarLocation). None은 탭 줄에
 // 있는 탭이다.
 enum class DockSidebarSide : uint8 {
@@ -99,18 +107,25 @@ class ROCKS_TOOLELEMENTS_API DockManager final : public Element {
     ROCKS_UI_ELEMENT(DockManager, Element)
 
 public:
-    // tabMode는 만든 뒤 바뀌지 않는다. Fixed 영역으로 다른 영역의 탭을 옮기거나(Dock·탭 끌기) Fixed
-    // 영역에서 탭을 끌어내면 Unsupported다.
+    // tabMode와 look은 만든 뒤 바뀌지 않는다. Fixed 영역으로 다른 영역의 탭을 옮기거나(Dock·탭
+    // 끌기) Fixed 영역에서 탭을 끌어내면 Unsupported다.
     //
     // 사용 예:
     //   auto settings = SharedPtr<DockManager>::TryMake(allocator, allocator, DockTabMode::Fixed);
-    explicit DockManager(Allocator& allocator,
-                         DockTabMode tabMode = DockTabMode::Dockable) noexcept;
+    //   // 창 맨 위의 고정된 문서 탭 줄
+    //   auto majors = SharedPtr<DockManager>::TryMake(allocator, allocator, DockTabMode::Fixed,
+    //                                                 DockTabLook::Major);
+    explicit DockManager(Allocator& allocator, DockTabMode tabMode = DockTabMode::Dockable,
+                         DockTabLook look = DockTabLook::Panel) noexcept;
     ~DockManager() noexcept override;
 
     // 이 영역을 만든 할당자다. 탭을 주고받을 영역은 같은 할당자로 만든다(TransferTabTo).
     Allocator& GetAllocator() const noexcept {
         return allocator_;
+    }
+
+    DockTabLook GetTabLook() const noexcept {
+        return look_;
     }
 
     // 탭 머리 글자(닫기 버튼 툴팁 "Close Tab")에 쓸 셰이퍼다(Docs/Design/UiToolkit 6.1절). 탭을
@@ -136,6 +151,17 @@ public:
     //
     // 오류: 모르는 id NotFound, 그 밖은 요소 만들기의 오류다.
     Result<void> SetTabIcon(StringView id, VectorImageKey icon) noexcept;
+    // 탭 줄에서 이름을 숨기고 아이콘만 보인다(UE FTabSpawnerEntry::IsTabNameHidden). 탭 폭은 닫을
+    // 수 없으면 32, 닫을 수 있으면 53이다. 이름은 접근 이름으로 남고, 셰이퍼(SetTextShaper)가
+    // 있으면 툴팁으로 보인다. 아이콘을 정한 탭에 쓴다. 등록한 뒤 언제든 부르고, 다시 열거나 옮겨도
+    // 남는다.
+    //
+    // 사용 예:
+    //   (void)majors.SetTabIcon("Home", icons::Home);
+    //   (void)majors.SetTabNameHidden("Home", true);
+    //
+    // 오류: 모르는 id NotFound, 이름 없이 등록한 탭 InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> SetTabNameHidden(StringView id, bool hidden) noexcept;
     usize RegisteredCount() const noexcept;
     Result<DockTabInfo> TabInfo(usize index) const noexcept;
     // 등록한 탭 id의 정보다(모르는 id면 빈 값). 수명은 TabInfo와 같다.
@@ -346,8 +372,8 @@ public:
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
 
 private:
-    // 활성 앱 스타일의 "Docking.Tab"이다(측정·그리기가 같은 값을 쓰게 Prepass에서 받는다
-    // — 20.11절).
+    // 활성 앱 스타일에서 look의 값을 받는다(측정·그리기가 같은 값을 쓰게 Prepass에서 받는다 —
+    // 20.11절).
     void ApplyStyles(const UiHostServices& host) noexcept override;
     enum class Kind : uint8 {
         Stack,
@@ -378,6 +404,7 @@ private:
         String group;
         DockTabSpawner spawn;
         VectorImageKey icon{};
+        bool nameHidden = false;
         bool listed = true;
         bool lazy = false;
         SharedPtr<Element> header, content;
@@ -591,7 +618,8 @@ private:
 
     Allocator& allocator_;
     const DockTabMode tabMode_;
-    DockTabStyle tabStyle_ = DefaultDockTabStyle();
+    const DockTabLook look_;
+    DockTabStyle tabStyle_;
     Array<Tab> tabs_;
     SlotArray<Node> nodes_;
     Array<SharedPtr<Element>> visible_;

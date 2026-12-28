@@ -127,6 +127,12 @@ struct ViewportPanelScene {
             !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
                          {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
                          Invariant("Test")) ||
+            !generic.Add(GenericUndoCommand, Invariant("Undo"), Invariant("Undoes"),
+                         {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
+            !generic.Add(GenericRedoCommand, Invariant("Redo"), Invariant("Redoes"),
+                         {.primary = {.key = input::Key::Y, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
             !DefineLevelEditorCommands(level)) {
             return false;
         }

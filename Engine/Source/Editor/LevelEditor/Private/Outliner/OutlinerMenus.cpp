@@ -72,6 +72,17 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
             OutlinerViewSection(OutlinerMenuSection::ActorOptions));
     }
 
+    // Preview는 Actor Options 뒤다(54.7절 — UE LevelEditorContextMenu.cpp 605–626행).
+    if (registered) {
+        registered =
+            registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
+                                       {.name = OutlinerActorPreviewSection,
+                                        .heading = Text(OutlinerActorPreviewHeading),
+                                        .insert = {.position = MenuInsertPosition::After,
+                                                   .target = OutlinerActorOptionsSection}},
+                                       OutlinerViewSection(OutlinerMenuSection::ActorPreview));
+    }
+
     // World 줄 묶음은 메뉴 맨 앞이다(41장 41.4절 5 — UE Hierarchy 묶음).
     if (registered) {
         registered = registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,

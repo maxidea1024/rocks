@@ -214,7 +214,7 @@ void ShellLevels::CreateNewLevel() noexcept {
     }
 
     // 실패는 CreateLevel이 오류 대화상자로 알린다.
-    auto created = CreateLevel({.path = path.View()});
+    auto created = CreateLevel({.path = path.View(), .choice = AssetNameChoice::Exact});
     if (!created) {
         return;
     }

@@ -26,6 +26,9 @@ namespace {
 constexpr float InlineTestFontSize = 10.0f;
 constexpr Vec2 InlineTestWindow{300, 60};
 constexpr usize InlineTestMaximumLength = 8;
+// 이름 칸의 높이다(한 줄, 여러 줄).
+constexpr float InlineTestSlot = 24;
+constexpr float InlineTestTallSlot = 42;
 
 // 올라온 누름을 capture하는 행이다(ListView 행의 끌기·터치 누름과 같다).
 class CapturingRow final : public Frame {
@@ -58,7 +61,8 @@ struct InlineBench {
     SharedPtr<InlineEditableText> text;
 
     // 선택 질의를 묶으면(managed) 행이 선택을 관리하는 경우다.
-    bool Make(bool managed, double delay = InlineEditDoubleSelectDelaySeconds) noexcept {
+    bool Make(bool managed, double delay = InlineEditDoubleSelectDelaySeconds,
+              bool multiLine = false) noexcept {
         auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
         auto made = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
         if (!shaper || !made) {
@@ -77,6 +81,7 @@ struct InlineBench {
         InlineEditableText::Args args{
             .text = "Cube",
             .fontSize = InlineTestFontSize,
+            .multiLine = multiLine,
             .maximumLength = InlineTestMaximumLength,
             .doubleSelectDelay = delay,
             .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
@@ -109,7 +114,9 @@ struct InlineBench {
         }
 
         if (!text->Initialize(Move(args)) ||
-            !canvas->TryAddSlot(text, {.offset = {10, 10, 160, 24}, .alignment = {}})) {
+            !canvas->TryAddSlot(
+                text, {.offset = {10, 10, 160, multiLine ? InlineTestTallSlot : InlineTestSlot},
+                       .alignment = {}})) {
             return false;
         }
 
@@ -318,6 +325,27 @@ TEST(ToolElements_InlineEditableTextDelaysEnterOnSelectedClickAndCancels) {
     CHECK(!text.HasPendingEnter());
     text.EnterEditingMode();
     CHECK(!text.IsInEditMode());
+    bench.app.Shutdown();
+}
+
+// 여러 줄 이름은 자리 전체를 쓰고, 고치는 동안의 상자는 한 줄 높이로 위에 붙는다.
+TEST(ToolElements_InlineEditableTextMultiLine) {
+    SystemAllocator allocator;
+    InlineBench bench(allocator);
+    REQUIRE(bench.Make(true, InlineEditDoubleSelectDelaySeconds, true));
+    InlineEditableText& text = *bench.text;
+    const float top = text.GetGeometry().layout.Apply({}).y;
+    CHECK(text.Label()->GetGeometry().size.y == InlineTestTallSlot);
+    CHECK(text.Label()->GetGeometry().layout.Apply({}).y == top);
+
+    text.EnterEditingMode();
+    REQUIRE(text.IsInEditMode());
+    bench.Frame(0);
+    const float boxHeight = text.Box()->GetDesiredSize().y;
+    REQUIRE(boxHeight < InlineTestTallSlot);
+    CHECK(text.Box()->GetGeometry().size.y == boxHeight);
+    CHECK(text.Box()->GetGeometry().layout.Apply({}).y == top);
+    text.CancelEditMode();
     bench.app.Shutdown();
 }
 

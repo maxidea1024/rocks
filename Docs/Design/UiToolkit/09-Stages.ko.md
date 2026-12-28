@@ -69,7 +69,7 @@ UI 코드 일부가 9절 순서(UT0·CB2 선행)보다 먼저, 글꼴 시스템�
 **UW3a 둥근 상자(UE `FSlateRoundedBoxBrush`, 14장 5절).**
 - `Brush`에 `BrushMode::RoundedBox`와 외곽선 설정(모서리 반경 4개 — 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 순, 색, 두께, 반경 방식 Fixed·HalfHeight)을 더한다. 반경을 주지 않으면 HalfHeight(높이의 절반 — 알약·원)다(UE와 같다).
 - `PaintBox`에 둥근 상자 값(로컬 크기, 외곽선 두께·색, 반경)을 싣는다. `DrawBatch`는 이 값이 다르면 그리기 명령을 나눈다(UE도 ShaderParams가 배치 키라 크기·반경·두께가 다른 상자는 따로 그린다). 채움색은 정점 색, UV는 상자 안 로컬 0..1이다.
-- 셰이더는 엔진 셰이더 `/Engine/Private/Ui/UiRoundedBox.rsf`(그리기 상수: 화면 변환, (0, 두께, 크기 x, 크기 y), 반경 4, 외곽선 색)다. 식은 UE `SlateShaderCommon.ush` 84–119행과 같다: 외곽선은 상자 안쪽, 테두리 AA 반폭 1.0·채움 0.5(로컬 단위), straight 알파 출력과 SrcAlpha 블렌드. 텍스처를 곱한 둥근 상자(UE는 브러시 텍스처를 곱한다)는 쓰는 곳이 생기면 더한다.
+- 셰이더는 엔진 셰이더 `/Engine/Private/Ui/UiRoundedBox.rsf`(그리기 상수: 화면 변환, (0, 두께, 크기 x, 크기 y), 반경 4, 외곽선 색)다. 식은 UE `SlateShaderCommon.ush` 84–119행과 같다: 외곽선은 상자 안쪽, 테두리 AA 반폭 1.0·채움 0.5(로컬 단위), straight 알파 출력과 SrcAlpha 블렌드. 브러시에 텍스처가 있으면 `UiRoundedImageVertex`·`UiRoundedImagePixel`이 채움색에 텍스처를 곱한다(UE `GetColor`). 텍스처는 브러시 `uv`·`mirrorX`·`mirrorY`로 읽고, 모양은 정점의 로컬 uv로 정한다(UE `TexCoords`·`MaterialTexCoords`). 곱할 수 있는 것은 직선 알파 그림(`UiTextureSampling::Image`)뿐이고, 마스크나 보관 표면을 주면 그리지 않고 Error로 센다. 화소는 UiDemo `VerifyRoundedImagePixels`가 본다.
 
 **UW3b 스타일 기반(설계, 구현 완료).**
 - `StyleBrush`(UiCore): 그리기 방식·채움·외곽선 색을 `ColorRef`(테마 slot)로 들고, 그릴 때 테마로 `Brush`를 만든다(UE `FSlateBrush`의 `FSlateColor` tint). 둥근 상자 반경·외곽선 두께·이미지 resource를 함께 둔다.

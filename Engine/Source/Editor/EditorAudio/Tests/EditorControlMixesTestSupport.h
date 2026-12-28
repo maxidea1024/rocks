@@ -42,47 +42,45 @@ inline constexpr float MixFadeSeconds = 0.1f;
 inline constexpr uint32 FadeFrames = 16;
 inline constexpr float ValueTolerance = 1e-4f;
 
-// 시험이 돌리는 Tryout이다. 세션 알림은 등록된 확장으로 보낸다.
+// 시험이 돌리는 Tryout이다. 세션 알림은 등록된 확장으로 보낸다. 플레이어가 둘일 때는 Start를 한 번
+// 더 부르지 않고 StartSecond를 부른다.
 class TestTryout final : public editor::ShellTryoutHost {
 public:
     explicit TestTryout(Allocator& allocator) noexcept : allocator_(allocator) {
     }
 
     bool Start(const editor::ShellExtensions& extensions) noexcept {
-        auto made = UniquePtr<Engine>::TryMake(allocator_, allocator_);
-        if (!made) {
-            return false;
-        }
-
-        subsystems_[0] = AudioEngineSubsystemType();
-        EngineConfig config;
-        config.modules = &test::ProcessModules();
-        config.subsystems = Span<const EngineSubsystemType>(subsystems_, 1);
-        config.fixedFrameDeltaSeconds = 1.0 / 60.0;
-        if (!made.Value()->Initialize(config)) {
-            return false;
-        }
-
-        engine_ = Move(made.Value());
-        return Notify(extensions, true);
+        return StartGame(extensions, engine_);
     }
 
+    // 둘째 플레이어의 게임이다. Start 뒤에 부른다.
+    bool StartSecond(const editor::ShellExtensions& extensions) noexcept {
+        return StartGame(extensions, second_);
+    }
+
+    // 도는 게임을 모두 끝낸다.
     bool Stop(const editor::ShellExtensions& extensions) noexcept {
-        const bool told = !engine_ || Notify(extensions, false);
-        const bool stopped = !engine_ || engine_->Shutdown().IsOk();
-        engine_.Reset();
-        return told && stopped;
+        const bool first = StopGame(extensions, engine_);
+        return StopGame(extensions, second_) && first;
     }
 
     void Frame() noexcept {
-        if (engine_) {
-            (void)engine_->RunFrame();
-            engine_audio_test::PumpDevice(Audio(), engine_audio_test::PumpFrames);
+        Engine* const engines[] = {engine_.Get(), second_.Get()};
+        for (Engine* const engine : engines) {
+            if (engine != nullptr) {
+                (void)engine->RunFrame();
+                engine_audio_test::PumpDevice(engine->GetSubsystem<AudioEngineSubsystem>(),
+                                              engine_audio_test::PumpFrames);
+            }
         }
     }
 
     AudioEngineSubsystem* Audio() const noexcept {
         return engine_ ? engine_->GetSubsystem<AudioEngineSubsystem>() : nullptr;
+    }
+
+    AudioEngineSubsystem* SecondAudio() const noexcept {
+        return second_ ? second_->GetSubsystem<AudioEngineSubsystem>() : nullptr;
     }
 
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
@@ -98,6 +96,15 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept override {
+        Result<void> first = RunInSession(run);
+        if (first && second_) {
+            run.Execute(*second_);
+        }
+
+        return first;
+    }
+
     bool EndSessionOf(uint64) noexcept override {
         return true;
     }
@@ -106,20 +113,51 @@ public:
     bool busy = false;
 
 private:
-    bool Notify(const editor::ShellExtensions& extensions, bool started) noexcept {
+    bool StartGame(const editor::ShellExtensions& extensions, UniquePtr<Engine>& game) noexcept {
+        auto made = UniquePtr<Engine>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return false;
+        }
+
+        subsystems_[0] = AudioEngineSubsystemType();
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.subsystems = Span<const EngineSubsystemType>(subsystems_, 1);
+        config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+        if (!made.Value()->Initialize(config)) {
+            return false;
+        }
+
+        game = Move(made.Value());
+        return Notify(extensions, *game, true);
+    }
+
+    bool StopGame(const editor::ShellExtensions& extensions, UniquePtr<Engine>& game) noexcept {
+        if (!game) {
+            return true;
+        }
+
+        const bool told = Notify(extensions, *game, false);
+        const bool stopped = game->Shutdown().IsOk();
+        game.Reset();
+        return told && stopped;
+    }
+
+    bool Notify(const editor::ShellExtensions& extensions, Engine& engine, bool started) noexcept {
         if (extensions.TryoutExtensionCount() != 1) {
             return false;
         }
 
         const SharedPtr<const editor::TryoutExtension> extension =
             extensions.FindTryoutExtension(extensions.TryoutExtensionHandleAt(0));
-        (started ? extension->started : extension->ending).Execute(*engine_);
+        (started ? extension->started : extension->ending).Execute(engine);
         return true;
     }
 
     Allocator& allocator_;
     EngineSubsystemType subsystems_[1]{};
     UniquePtr<Engine> engine_;
+    UniquePtr<Engine> second_;
 };
 
 // 저장된 LFO(bypass) → 버스 → 믹스 둘(목표 MixValue)이 있는 장면이다.

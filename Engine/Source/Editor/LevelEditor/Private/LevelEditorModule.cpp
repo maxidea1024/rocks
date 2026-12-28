@@ -27,6 +27,7 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -68,15 +69,21 @@ MakeOutlinerPanel(const PanelContext& context, ShellExtensions* extensions,
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
+    // Tryout이 돌면 게임 World를 보인다(54장 STD371).
+    EditorWorldSource& worlds = context.worldView != nullptr
+                                    ? static_cast<EditorWorldSource&>(*context.worldView)
+                                    : static_cast<EditorWorldSource&>(*context.levels);
     auto panel =
         SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator, *context.levels,
-                                         *context.levels, context.shaper, context.assets);
+                                         worlds, context.shaper, context.assets);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
 
+    panel.Value()->SetWorldView(context.worldView);
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
+    panel.Value()->SetNotifications(context.notifications);
     // World 줄이 World Settings 패널을 연다(41장 41.4절 4).
     panel.Value()->SetExtensions(extensions);
     // Actor 줄 더블클릭이 레벨 viewport들을 그 Actor에 맞춘다(37.15절 3).
@@ -134,22 +141,25 @@ MakeLevelViewportPanel(const PanelContext& context,
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    const LevelViewportPanelArgs args{.scenes = context.scenes,
-                                      .commands = context.commands,
-                                      .menus = context.menus,
-                                      .tryout = context.tryout,
-                                      .tryoutViewports = context.tryoutViewports,
-                                      .lighting = context.lighting,
-                                      .lightingViews = context.lightingViews,
-                                      .tracker = services.tracker,
-                                      .preferences = services.preferences,
-                                      .keys = context.levelKeys,
-                                      .settings = context.settings,
-                                      .assets = context.assets,
-                                      .modes = services.modes,
-                                      .modeCommands = services.modeCommands,
-                                      .kinds = context.kinds,
-                                      .placement = services.placement};
+    const LevelViewportPanelArgs args{
+        .scenes = context.scenes,
+        .commands = context.commands,
+        .menus = context.menus,
+        .tryout = context.tryout,
+        .tryoutViewports = context.tryoutViewports,
+        .lighting = context.lighting,
+        .lightingViews = context.lightingViews,
+        .tracker = services.tracker,
+        .preferences = services.preferences,
+        .keys = context.levelKeys,
+        .settings = context.settings,
+        .assets = context.assets,
+        .modes = services.modes,
+        .modeCommands = services.modeCommands,
+        .kinds = context.kinds,
+        .placement = services.placement,
+        .tryoutWorld = context.worldView != nullptr ? &context.worldView->TryoutSource() : nullptr,
+        .notifications = context.notifications};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {
@@ -287,6 +297,7 @@ private:
     // RegisterParts와 모드 명령을 놓는다. 패널을 먼저 닫아 패널이 쓰는 명령·메뉴·tool bar 확장이
     // 그 뒤에 빠진다.
     void ReleaseParts() noexcept {
+        activeViewportToken_.Reset();
         thumbnailToken_.Reset();
         viewportToken_.Reset();
         token_.Reset();
@@ -422,7 +433,13 @@ private:
             added = RegisterThumbnail(shell.Extensions(), context.Lease());
         }
 
+        if (added) {
+            added = RegisterActiveViewport(shell.Extensions(), context.Lease());
+        }
+
         if (!added) {
+            activeViewportToken_.Reset();
+            thumbnailToken_.Reset();
             // 패널(창 목록 등록)을 먼저 놓아 열린 패널이 메뉴 확장보다 먼저 닫히게 한다.
             viewport.Value().Reset();
             token.Value().Reset();
@@ -495,6 +512,28 @@ private:
         return Result<void>::Success();
     }
 
+    // 지금 viewport의 렌더 타깃을 셸에 알린다(43.4.5절 6 — 끝낼 때 프로젝트 썸네일을 찍는다).
+    Result<void> RegisterActiveViewport(ShellExtensions& extensions,
+                                        const ModuleLease& lease) noexcept {
+        auto token = extensions.RegisterActiveViewport(
+            {.owner = LevelEditorModuleName,
+             .renderTarget = Delegate<ui::UiTextureId()>::CreateLambda(
+                 [viewports = &viewportTracker_]() noexcept {
+                     const LevelViewportPanel* const panel = viewports->Current();
+                     return panel != nullptr ? panel->Viewport().ShownTarget() : ui::NoUiTexture;
+                 }),
+             .lease = lease});
+        if (!token) {
+            Log::Error(LogLevelEditor,
+                       "The active level viewport could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        activeViewportToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
     // 명령 셋 "LevelEditor"를 정의해 등록한다(부모 Strata.Generic — 충돌 범위). 정의는 한 번
     // 만든다(다시 시작하면 같은 정의를 올린다).
     Result<void> RegisterCommands(EditorShell& shell, ModuleStartContext& context) noexcept {
@@ -559,6 +598,7 @@ private:
     ShellExtensionToken thumbnailToken_;
     ShellExtensionToken levelScriptsToken_;
     ShellExtensionToken levelScriptReferencesToken_;
+    ShellExtensionToken activeViewportToken_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;
 };

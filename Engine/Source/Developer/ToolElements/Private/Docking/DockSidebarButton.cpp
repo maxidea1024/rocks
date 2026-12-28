@@ -1,5 +1,7 @@
 #include "DockSidebarButton.h"
 
+#include "DockTabLooks.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
@@ -43,8 +45,8 @@ Vec4 TurnCornerRadii(Vec4 radii, bool rightSide) noexcept {
 } // namespace
 
 DockSidebarButton::DockSidebarButton(Allocator& allocator, SharedPtr<TextShaper> shaper,
-                                     const DockTabStyle& style) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), style_(style) {
+                                     DockTabLook look, const DockTabStyle& style) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), look_(look), style_(style) {
     SetClipToBounds(true);
 }
 
@@ -290,8 +292,7 @@ Result<void> DockSidebarButton::OnPaint(PaintList& list, int32 layer) const noex
 
 void DockSidebarButton::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
-    const DockTabStyle* style = host.FindStyle<DockTabStyle>(DockTabStyleName);
-    const DockTabStyle& next = style ? *style : DefaultDockTabStyle();
+    const DockTabStyle& next = FindStyleOfLook(host, look_);
     if (style_ == next) {
         return;
     }

@@ -298,6 +298,13 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
 | `ComponentReplicationChanged` | `Component::SetReplicated`나 `SceneComponent::SetReplicateTransform`이 값을 바꾼 뒤(NW6d5d). `OnAwake`가 끝난 component만이다. 그 전에 바꾼 것은 `ComponentAdded`에서 읽는다. `OnEnable`이나 스크립트의 Awake·Enable에서 바꾸면 `ComponentAdded`보다 먼저 온다 |
 
+ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
+
+| 알림 | 시점 |
+|---|---|
+| `AttachmentChanged` | Actor의 루트가 다른 부모에 붙었거나 부모에서 떨어진 뒤. 부모가 없어져 떨어진 것도 온다. 같은 부모의 다른 socket으로 옮긴 것은 오지 않는다. 새 부모는 읽을 수 있지만 위치는 아직 앞 부모 기준일 수 있다. `SetRootComponent`로 루트를 바꿔 부모가 달라진 것도 온다 |
+| `LabelChanged` | `Actor::SetLabel`이 편집 이름을 바꾼 뒤. 에디터 데이터가 있는 빌드에만 온다. 편집기의 값 명령은 필드를 바로 쓰므로 오지 않는다(문서가 알린다) |
+
 - 버린 객체를 다음 `AddReplicatedSubobject`가 치울 때도 `SubobjectRemoved`가 온다.
 - 모두 `Starting`과 `Ending` 사이에만 온다. 명단의 Actor(44.16절)는 편입할 때부터 온다. 함수의 규칙은 게임 네트워킹 6.23절에 있다.
 - 더한 순서로 부른다. 알림 도중에 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 그 뒤로 받지 않는다.

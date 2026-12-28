@@ -33,11 +33,21 @@ class CommandList;
 
 namespace rocks::editor {
 
-class ShellTryoutHost;
+class TryoutGameRunner;
+
+// 게임패드를 누가 받는지다(Docs/Design/RocksStrata 57.4절 7).
+enum class TryoutGamepads : uint8 {
+    // 키보드 초점이 있는 동안 받는다.
+    WithFocus,
+    // 초점과 상관없이 받는다(초점은 앞 게임에 있다).
+    Always,
+    // 받지 않는다(다음 게임이 받는다).
+    Never
+};
 
 struct TryoutGameInputArgs {
     // 게임 UI의 처리기를 세션 안에서 돌린다. null이면 그 자리에서 바로 돌린다(시험).
-    ShellTryoutHost* session = nullptr;
+    TryoutGameRunner* session = nullptr;
     // 게임보다 먼저 키를 보는 명령이다(Strata.PlayWorld — Stop·Pause·Mouse Control). 없어도 된다.
     SharedPtr<const ui::CommandList> commands{};
     // 게임패드를 읽을지다. 시험은 이 컴퓨터의 패드를 읽지 않는다.
@@ -108,6 +118,20 @@ public:
     // 다음 게임 프레임에 줄 이벤트다(시험).
     Span<const input::InputEvent> EventsForGame() const noexcept {
         return toGame_.View();
+    }
+
+    // 게임패드를 받는 때를 정한다. 받지 않게 되면 진동을 바로 끄고, 누르던 단추는 다음 게임
+    // 프레임에 놓는다. 게임패드를 다른 게임으로 옮길 때는 받지 않을 게임에 먼저 부른다(진동을
+    // 끄는 일이 새 게임의 진동을 지우지 않게).
+    void SetGamepads(TryoutGamepads gamepads) noexcept;
+
+    // 이 컴퓨터의 패드 대신 읽을 것을 넣는다(시험). 화면을 닫으면 놓는다. 오류: 할당 실패.
+    Result<void> SetGamepadSource(UniquePtr<platform::GamepadBackend> source) noexcept;
+
+    // 지금 게임패드를 받는지다.
+    bool TakesGamepads() const noexcept {
+        return takesPads_ == TryoutGamepads::Always ||
+               (takesPads_ == TryoutGamepads::WithFocus && focused_);
     }
 
     // 게임 화면이 키보드 초점을 가졌는지다.
@@ -240,7 +264,9 @@ private:
     UniquePtr<platform::GamepadBackend> gamepads_;
     input::InputQueue padQueue_;
     input::GamepadSnapshot pads_[input::MaxGamepads]{};
-    bool padsFocused_ = false;
+    TryoutGamepads takesPads_ = TryoutGamepads::WithFocus;
+    // 앞 게임 프레임에 게임패드를 받았는지다.
+    bool tookPads_ = false;
 };
 
 } // namespace rocks::editor

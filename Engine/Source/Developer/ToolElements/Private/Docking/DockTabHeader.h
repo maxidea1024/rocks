@@ -1,14 +1,15 @@
 #pragma once
 
+#include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Element.h>
 #include <UiCore/Style.h>
 #include <UiCore/VectorImageKey.h>
 
 // 도킹 탭 머리다(UE SDockTab의 탭 부분, Docs/Design/UiToolkit 9.1절 UW4). 사용자가 준 머리 내용을
 // 탭 여백 안에 두고, 선택·올림 상태에 따라 탭 brush를 그리며 자식 전경색을 정한다. 내용이 탭 밖에
-// 그리지 않게 자른다. DockManager만 만든다. 탭 스타일은 값으로 들고 ApplyStyles가 활성
-// "Docking.Tab"을 따른다(머리는 다른 관리자로 옮겨질 수 있어 관리자를 가리키지 않는다 — 42.7절
-// UWS3c2).
+// 그리지 않게 자른다. DockManager만 만든다. 탭 스타일은 값으로 들고 ApplyStyles가 활성 앱
+// 스타일에서 DockTabLook의 값을 따른다(머리는 다른 관리자로 옮겨질 수 있어 관리자를 가리키지
+// 않는다 — 42.7절 UWS3c2).
 namespace rocks::ui {
 
 class Button;
@@ -20,7 +21,10 @@ class DockTabHeader final : public Element {
     ROCKS_UI_ELEMENT(DockTabHeader, Element)
 
 public:
-    DockTabHeader(Allocator& allocator, const DockTabStyle& style) noexcept;
+    DockTabHeader(Allocator& allocator, DockTabLook look, const DockTabStyle& style) noexcept;
+
+    // 다른 영역으로 옮겨질 때 그 영역의 모양과 스타일을 받는다.
+    void SetLook(DockTabLook look, const DockTabStyle& style) noexcept;
 
     // 탭 묶음에서 앞에 보이는 탭인지다(UE SDockTab::IsForeground).
     void SetForeground(bool foreground) noexcept;
@@ -34,6 +38,14 @@ public:
     // 이름 앞에 그리는 아이콘(16×16, 전경색)을 정한다(UE SDockTab::SetTabIcon). 빈 키면 아이콘과
     // 그 자리를 없앤다. 오류는 요소 만들기의 것이다.
     Result<void> SetIcon(VectorImageKey icon) noexcept;
+    // 이름을 숨기고 아이콘만 가운데에 보인다(DockManager::SetTabNameHidden). name은 접근 이름과
+    // 툴팁(shaper가 있을 때)이 된다. 실패하면 이름이 보이는 채로 남는다.
+    Result<void> SetNameHidden(bool hidden, const Text& name,
+                               const SharedPtr<TextShaper>& shaper) noexcept;
+    bool IsNameHidden() const noexcept {
+        return nameHidden_;
+    }
+
     // 탭을 깜빡인다(UE SDockTab::FlashTab — DockTabFlashSeconds 동안 두 번, 점점 흐려진다). 이미
     // 깜빡이면 처음부터 다시다. 트리에 붙지 않았으면 아무것도 하지 않는다.
     void Flash() noexcept;
@@ -58,10 +70,13 @@ private:
 
     // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding). 위에는 탭 위 틈을 더한다.
     Vec4 Padding() const noexcept;
+    // 탭 이름이다(숨겼으면 null).
+    Element* ShownName() const noexcept;
     // 탭 모양이 그려지는 자리다(위 틈을 뺀 나머지).
     Geometry ShapeGeometry() const noexcept;
 
     Allocator& allocator_;
+    DockTabLook look_;
     DockTabStyle style_;
     SharedPtr<Button> closeButton_;
     SharedPtr<Frame> icon_;
@@ -70,6 +85,7 @@ private:
     double flashSeconds_ = 0.0;
     uint32 hoverCount_ = 0;
     bool foreground_ = false;
+    bool nameHidden_ = false;
 };
 
 } // namespace rocks::ui

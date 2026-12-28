@@ -9,6 +9,7 @@
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Localization/Loc.h>
+#include <Platform/Clock.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -29,6 +30,8 @@ constexpr TextLiteral MultipleObjectsText = Loc("Inspector.MultipleObjects", "{C
 
 // 키보드 초점을 보는 사용자다(편집기는 사용자 하나).
 constexpr uint32 InspectorFocusUser = 0;
+// 도는 게임의 값은 읽는 데 든 시간의 이 배만큼 쉰 뒤에 다시 읽는다.
+constexpr uint64 LiveRereadRest = 10;
 
 } // namespace
 
@@ -388,7 +391,10 @@ Result<void> InspectorView::StartFrameWork() noexcept {
 
 void InspectorView::RunFrameWork() noexcept {
     if (rereadPending_) {
+        const uint64 started = platform::MonotonicTicks();
         Reread();
+        const uint64 now = platform::MonotonicTicks();
+        nextLiveReread_ = now + (now - started) * LiveRereadRest;
     }
 
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
@@ -401,6 +407,12 @@ void InspectorView::SetAssetContext(InspectorAssetContext context) noexcept {
     assets_ = context;
     if (source_) {
         source_->SetAssetContext(context);
+    }
+}
+
+void InspectorView::FollowLiveValues() noexcept {
+    if (platform::MonotonicTicks() >= nextLiveReread_) {
+        ScheduleReread(false);
     }
 }
 

@@ -18,9 +18,17 @@
 | Show 메뉴의 Navigation | viewport마다 따로 켜는 show flag다 | 셸 설정의 CVar `navigation.draw` 하나라 모든 레벨 viewport가 함께 바뀐다(37.19절 STD378) |
 | 홈 화면 웹 구획 | News·Getting Started·Sample Projects·Resources & Community·소셜 링크와 구획 체크 행 | 없다. 오른쪽 아래는 빈 바탕, 오른쪽은 늘 Recent Projects(43장 STD260) | Epic 웹 콘텐츠이고 Rocks에는 웹 보기·사이트가 없다 |
 | 홈 타일 그림자·기본 그림 | `ProjectTile.DropShadow` 그림, 기본 그림 `UnrealDefaultThumbnailRounded` 래스터 | 그림자 자리만 비운다. 기본 그림은 `#474747` 칸 가운데 Rocks 로고 SVG 64×64(43.4.1절 6) | 그림자 그림이 없다. 벡터 로고라 크기를 정한다 |
+| 홈 타일 정사각형이 아닌 그림 | 칸에 맞춰 늘린다(가로세로 비율이 깨진다) | 가운데 정사각형을 잘라 보인다(43.4.5절 5) | 찌그러진 그림을 보이지 않는다 |
 | 홈 타일 없는 경로 | 없는 프로젝트는 나열하지 않는다 | 흐리게 나열하고 열지 않는다(Remove from List로 정리 — STD261) | 최근 목록 규칙(STD125) |
 | 홈 타일 툴팁 | 검정 바탕·GroupBorder 두 칸(이름 / Description·Path·Engine·플랫폼 아이콘) | 공용 툴팁 모양(제목 이름, 설명 Description·Path·Engine 줄), 플랫폼 줄 없음(43.4.1절 6) | 모든 툴팁은 한 모양(UI 통일), 기술자에 대상 플랫폼이 없다 |
+| Home 탭에서 이미 연 프로젝트 열기 | 에디터를 다시 띄운다 | 다시 띄우지 않고 레벨 탭으로 간다(43.4.4절 3) | 열려 있는 프로젝트로 돌아가려는 조작이다 |
 | 새 판 프로젝트 열기 | 메시지 대화상자 | Warning과 실패 알림(43.4.1절 5) | 홈 창 흐름을 막지 않는다 |
-| 홈 New Project | 만들기 Project Browser를 연다 | ST7f3까지 꺼짐(엔진 꺼짐 효과 알파 0.45, 툴팁 "Creating a project is not available yet") | 만들기 단계 전 — ST7f3에서 지운다 |
+| 새 프로젝트 창의 모드 | 열린 창을 앞으로 가져오기만 한다. New Project를 눌러도 Open Project 창이 남는다 | 다른 모드로 열면 창을 닫고 새 모드로 연다(STD388) | 누른 메뉴와 다른 창이 남지 않게 한다 |
+| 새 프로젝트의 고를 것 | BLUEPRINT/C++, Target Platform, Quality Preset, Variant | 없음 | 템플릿이 모두 C++ 모듈과 Sparks를 함께 쓰고, 나머지 설정은 Rocks에 없다 |
+| 새 프로젝트 만들기 | UI를 막는 진행 창 | 창 안에서 진행 줄을 보이고 취소할 수 있다(STD390) | 처음 빌드는 몇 분이 걸린다 |
+| 새 프로젝트를 만든 뒤 IDE | C++ 프로젝트면 Visual Studio를 연다(`OpenCodeIDE`) | 열지 않는다. 솔루션은 프로젝트 폴더에 만들어 둔다 | 에디터가 새 프로젝트로 바뀐 뒤 필요할 때 연다 |
+| 새 프로젝트의 기본 위치 | 창을 열 때 `Unreal Projects` 폴더를 만든다 | 프로젝트를 만들 때 생긴다 | 열어 보기만 한 사용자의 문서 폴더를 건드리지 않는다 |
+| 새 프로젝트 창이 좁을 때 | 위치 칸이 595로 고정이라 이름 칸이 잘린다 | 위치 칸이 줄어든다 | 잘린 칸은 쓸 수 없다 |
+| 만들기 실패 창의 크기 | 글에 맞춘다 | 출력 칸 800×400 고정 | 긴 도구 출력도 스크롤로 읽는다 |
 
 같은 점: `Runtime`·`Developer`·`Editor` 그룹과 폴더가 곧 규칙이라는 점, 타깃 규칙 위치(`Engine/Source/<이름>.Target.cs`), Editor 타깃의 Modular 링크와 공유 빌드 환경, 플러그인·게임의 `<이름>Editor` 모듈, 에디터 전용 콘텐츠·설정 폴더, 에디터 전용 엔진 루프를 두지 않는 점.

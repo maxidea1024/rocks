@@ -823,3 +823,101 @@ TEST(ToolElements_DockSpawnerKeepsTheDisplayNameText) {
     REQUIRE(moved != nullptr);
     CHECK(moved->IsIdentical(name));
 }
+
+// 메이저 모양의 영역(Docs/Design/RocksStrata 43.4.4절)은 "Docking.MajorTab"을 따른다. 이름을 숨긴
+// 탭은 아이콘 폭이고, 이름은 접근 이름과 툴팁으로 남는다. 다시 보이면 이름 폭으로 돌아온다.
+TEST(ToolElements_MajorDockTabsHideANameBehindItsIcon) {
+    constexpr float NamelessWidth = 32.0f;
+    constexpr float NamelessClosableWidth = 53.0f;
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator,
+                                                DockTabMode::Fixed, DockTabLook::Major);
+    REQUIRE(bench.shaper && area);
+    DockManager& docks = *area.Value();
+    CHECK(docks.GetTabLook() == DockTabLook::Major);
+    docks.SetTextShaper(bench.shaper);
+    const auto spawner = []() noexcept {
+        return DockTabSpawner::CreateLambda(
+            [](Allocator& allocator) noexcept -> Result<DockTabViews> {
+                auto header = SharedPtr<Frame>::TryMake(allocator, allocator);
+                auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+                if (!header || !body) {
+                    return Result<DockTabViews>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                header.Value()->SetDesiredSize({60, 16});
+                return Result<DockTabViews>::Success({header.Value(), body.Value()});
+            });
+    };
+    REQUIRE(docks.RegisterSpawner("Home", Loc("Test.Dock.Home", "Home"), {}, DockRole::Major, true,
+                                  false, spawner()));
+    REQUIRE(docks.RegisterSpawner("Level", Loc("Test.Dock.Level", "Level"), {}, DockRole::Major,
+                                  true, true, spawner()));
+    REQUIRE(docks.RegisterSpawner("Plain", Text(), {}, DockRole::Major, true, true, spawner()));
+    CHECK(docks.SetTabNameHidden("Missing", true).Error() == ErrorCode::NotFound);
+    CHECK(docks.SetTabNameHidden("Plain", true).Error() == ErrorCode::InvalidArgument);
+    CHECK(docks.SetTabNameHidden("Plain", false));
+    // 열기 전에 정한 숨김은 머리를 만들 때 입힌다.
+    REQUIRE(docks.SetTabNameHidden("Home", true));
+    REQUIRE(docks.OpenTab("Home") && docks.OpenTab("Level"));
+    REQUIRE(bench.Make(area.Value()));
+    const Element* home = docks.TabHeader("Home");
+    const Element* level = docks.TabHeader("Level");
+    REQUIRE(home && level);
+    const auto arrange = [&area]() noexcept {
+        return static_cast<bool>(
+            area.Value()->ArrangeIfNeeded(Geometry::Root({MajorTabMaxSize.x * 3, 200}, {})));
+    };
+    REQUIRE(arrange());
+    CHECK(home->GetGeometry().size.x == NamelessWidth);
+    CHECK(level->GetGeometry().size.x == MajorTabMaxSize.x);
+    CHECK(home->HasToolTip() && !level->HasToolTip());
+    String name(bench.allocator);
+    REQUIRE(home->GetAccessibleText(name));
+    CHECK(name.View() == "Home");
+
+    // 앞 탭의 이름을 숨기면 닫기 단추 자리까지 센 폭이다.
+    REQUIRE(docks.SetTabNameHidden("Level", true));
+    REQUIRE(bench.Frame());
+    REQUIRE(arrange());
+    CHECK(level->GetGeometry().size.x == NamelessClosableWidth);
+    REQUIRE(docks.SetTabNameHidden("Level", false));
+    REQUIRE(docks.SetTabNameHidden("Home", false));
+    REQUIRE(bench.Frame());
+    REQUIRE(arrange());
+    CHECK(level->GetGeometry().size.x == MajorTabMaxSize.x);
+    CHECK(home->GetGeometry().size.x == MajorTabMaxSize.x);
+    CHECK(!home->HasToolTip() && !level->HasToolTip());
+    bench.app.SetRoot({});
+}
+
+// 옮긴 탭의 머리는 받은 영역의 모양을 따른다.
+TEST(ToolElements_DockTabTakesTheLookOfItsNewArea) {
+    BasicsBench bench;
+    auto major = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator,
+                                                 DockTabMode::Dockable, DockTabLook::Major);
+    auto panels = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto body = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(major && panels && title && body);
+    CHECK(panels.Value()->GetTabLook() == DockTabLook::Panel);
+    title.Value()->SetDesiredSize({40, 16});
+    REQUIRE(major.Value()->RegisterTab({"Log", title.Value(), body.Value()}));
+    REQUIRE(major.Value()->OpenTab("Log"));
+    REQUIRE(bench.Make(major.Value()));
+    const Element* header = major.Value()->TabHeader("Log");
+    REQUIRE(header);
+    const DockTabStyle& tall = DefaultMajorDockTabStyle();
+    const DockTabStyle& low = DefaultDockTabStyle();
+    const float before = header->GetDesiredSize().y;
+    REQUIRE(major.Value()->TransferTabTo("Log", *panels.Value()));
+    bench.app.SetRoot({});
+    REQUIRE(bench.Make(panels.Value()));
+    CHECK(panels.Value()->TabHeader("Log") == header);
+    const float change = low.topGap - tall.topGap +
+                         (low.tabPadding.y - tall.tabPadding.y) * low.verticalPaddingScale;
+    CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + change,
+                              math::KindaSmallNumber<float>));
+    bench.app.SetRoot({});
+}

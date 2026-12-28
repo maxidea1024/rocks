@@ -54,8 +54,11 @@ public:
 
     // level에 든 파괴 대기 아닌 Actor로 다시 만든다(거르기·정렬은 유지한다). levelName은 World
     // 줄 이름이다(레벨 경로의 마지막 이름). level이 있고 성공하면 World 마커가 선다(null이면
-    // 없다). 실패(할당)하면 빈 모델이 되고 그 오류다.
-    Result<void> Rebuild(World& world, ObjectHandle level, StringView levelName) noexcept;
+    // 없다). 도는 게임의 World면 모든 Level의 Actor를 담고(OutlinerActions::ShowsAllLevels), 그때
+    // editWorld를 주면 그 World에 짝(같은 Entity Guid)이 없는 Actor에 gameOnly를 세운다. 실패
+    // (할당)하면 빈 모델이 되고 그 오류다.
+    Result<void> Rebuild(World& world, ObjectHandle level, StringView levelName,
+                         const World* editWorld = nullptr) noexcept;
     void Clear() noexcept;
 
     // World 줄이 있는지(레벨이 있는 Rebuild 성공 뒤 — Clear·실패·레벨 없음이면 거짓)와 그 레벨
@@ -126,8 +129,9 @@ private:
     // seed에서 시작해 0·World 줄 키·이미 쓴 키를 비킨 키다.
     uint64 UniqueKey(uint64 seed) const noexcept;
     Result<void> AddFolder(const LevelFolder& folder) noexcept;
-    // actor를 kind(Actor·LevelScript) 항목으로 더한다.
-    Result<void> AddActor(World& world, ObjectHandle actor, OutlinerItemKind kind) noexcept;
+    // actor를 kind(Actor·LevelScript) 항목으로 더한다. editWorld는 게임 World를 보일 때만 준다.
+    Result<void> AddActor(World& world, ObjectHandle actor, OutlinerItemKind kind,
+                          const World* editWorld) noexcept;
     // 부착 부모·폴더로 parent를, Actor가 든 폴더로 empty를 채운다.
     void LinkParents(World& world) noexcept;
     // 폴더의 hidden·containsActors를 거르기에 든 Actor로 다시 정한다.

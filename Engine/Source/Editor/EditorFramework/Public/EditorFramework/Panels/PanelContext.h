@@ -33,6 +33,7 @@ class EditorAssetSession;
 class EditorCommands;
 class EditorNotifications;
 class EditorLevelSession;
+class EditorWorldView;
 class AssetThumbnailService;
 class LevelViewportKeys;
 class MenuRegistry;
@@ -70,6 +71,9 @@ struct PanelContext {
     AssetKindRegistry* kinds = nullptr;
     // 셸 편집 레벨 세션이다(Outliner 등 — 24.5절 세부 9, assets가 있으면 있다). 패널보다 오래 산다.
     EditorLevelSession* levels = nullptr;
+    // Outliner와 Inspector가 보는 World다(54장 STD371 — Tryout이 돌면 게임 World). 패널보다 오래
+    // 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 levels를 본다).
+    EditorWorldView* worldView = nullptr;
     // 셸 메뉴 등록부다(문맥 메뉴 채우기 — 25장 STD82, 셸 모듈 수명). 패널보다 오래 산다. 없을 수
     // 있다.
     MenuRegistry* menus = nullptr;
@@ -107,8 +111,8 @@ struct PanelContext {
     // STD138). 로더 스레드(셸 스레드)에서만 쓰고 Load 중이 아닐 때만 등록기를 붙인다. 패널보다 오래
     // 산다. 없을 수 있다.
     ModuleLoader* modules = nullptr;
-    // 셸 원천 열기 서비스다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 d1-D2 — Message Log
-    // 행이 원천을 연다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    // 셸 소스 열기 서비스다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 d1-D2 — Message Log
+    // 행이 소스를 연다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
     SourceCodeAccess* sourceCode = nullptr;
     // 연 프로젝트의 Sparks 원문과 저장 컴파일이다(Docs/Design/LevelScript 11.10절 LS4c5 — 셸 수명).
     // 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).

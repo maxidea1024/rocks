@@ -103,7 +103,7 @@ TEST(RecentProjects_MissingFileStartsEmptyAndRoundTrips) {
         RecentProjects recent(allocator);
         auto loaded = recent.Load(folder.Root());
         REQUIRE(loaded);
-        CHECK(loaded.Value() == RecentProjectsLoadState::Missing);
+        CHECK(loaded.Value() == UserListState::Missing);
         CHECK(recent.Count() == 0);
         REQUIRE(recent.Add(scene.View(), Time(FirstTime)));
         REQUIRE(recent.Add(water.View(), Time(SecondTime)));
@@ -113,7 +113,7 @@ TEST(RecentProjects_MissingFileStartsEmptyAndRoundTrips) {
     RecentProjects again(allocator);
     auto loaded = again.Load(folder.Root());
     REQUIRE(loaded);
-    CHECK(loaded.Value() == RecentProjectsLoadState::Loaded);
+    CHECK(loaded.Value() == UserListState::Loaded);
     REQUIRE(again.Count() == 2);
     // 최근 순이다(나중에 넣은 Water가 앞).
     CHECK(again.At(0).path.View() == water.View());
@@ -210,7 +210,7 @@ TEST(RecentProjects_InvalidJsonIsRejectedAndKeptOnSave) {
     RecentProjects recent(allocator);
     auto loaded = recent.Load(folder.Root());
     REQUIRE(loaded);
-    CHECK(loaded.Value() == RecentProjectsLoadState::Rejected);
+    CHECK(loaded.Value() == UserListState::Rejected);
     CHECK(recent.Count() == 0);
 
     // 거부 원본은 Save 전까지 남기지 않는다.
@@ -229,7 +229,7 @@ TEST(RecentProjects_InvalidJsonIsRejectedAndKeptOnSave) {
     RecentProjects again(allocator);
     auto reloaded = again.Load(folder.Root());
     REQUIRE(reloaded);
-    CHECK(reloaded.Value() == RecentProjectsLoadState::Loaded);
+    CHECK(reloaded.Value() == UserListState::Loaded);
     REQUIRE(again.Count() == 1);
     CHECK(again.At(0).path.View() == scene.View());
 }
@@ -251,7 +251,7 @@ TEST(RecentProjects_WrongShapeOrVersionIsRejected) {
         RecentProjects recent(allocator);
         auto loaded = recent.Load(folder.Root());
         REQUIRE(loaded);
-        CHECK(loaded.Value() == RecentProjectsLoadState::Rejected);
+        CHECK(loaded.Value() == UserListState::Rejected);
     }
 }
 
@@ -278,7 +278,7 @@ TEST(RecentProjects_SkipsBadEntriesAndUnknownKeys) {
     RecentProjects recent(allocator);
     auto loaded = recent.Load(folder.Root());
     REQUIRE(loaded);
-    CHECK(loaded.Value() == RecentProjectsLoadState::Loaded);
+    CHECK(loaded.Value() == UserListState::Loaded);
     // 첫 Scene(모르는 키는 버림)과 마지막 Water만 남는다. 뒤의 Scene은 중복이다.
     REQUIRE(recent.Count() == 2);
     CHECK(recent.At(0).path.View() == scene.View());
@@ -303,7 +303,7 @@ TEST(RecentProjects_TruncatesEntriesBeyondTheCap) {
     RecentProjects recent(allocator);
     auto loaded = recent.Load(folder.Root());
     REQUIRE(loaded);
-    CHECK(loaded.Value() == RecentProjectsLoadState::Loaded);
+    CHECK(loaded.Value() == UserListState::Loaded);
     CHECK(recent.Count() == MaxRecentProjects);
     CHECK(recent.At(0).path.View().EndsWith("P0/P.rocksproject"));
 }
@@ -323,7 +323,7 @@ TEST(RecentProjects_UnreadableFileIsNotSavedOver) {
     RecentProjects recent(allocator);
     auto loaded = recent.Load(folder.Root());
     REQUIRE(loaded);
-    CHECK(loaded.Value() == RecentProjectsLoadState::Unreadable);
+    CHECK(loaded.Value() == UserListState::Unreadable);
     REQUIRE(recent.Add(ProjectPath(allocator, "Scene").View(), Time(FirstTime)));
     CHECK(recent.Save().Error() == ErrorCode::Unsupported);
     CHECK(recent.Save().Error() == ErrorCode::Unsupported);

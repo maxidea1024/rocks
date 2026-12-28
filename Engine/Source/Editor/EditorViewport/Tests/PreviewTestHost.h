@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
@@ -40,6 +41,7 @@ struct PreviewHost final : editor::PreviewWorldHost {
         desc.name = name;
         desc.kind = WorldKind::Preview;
         desc.context = {0x5052455654455354ull, ++made};
+        desc.subsystems = subsystems;
         auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (world) {
             if (auto initialized = world.Value()->Initialize(); !initialized) {
@@ -69,6 +71,8 @@ struct PreviewHost final : editor::PreviewWorldHost {
     ModuleRegistration modules;
     // 지금 갱신을 받는 장면들이다(더한 차례).
     Array<editor::PreviewWorldFrameClient*> clients;
+    // 만드는 World가 가질 subsystem이다(기본은 없음).
+    Span<const WorldSubsystemType> subsystems;
     uint64 made = 0;
     bool registered = false;
     bool ready = true;

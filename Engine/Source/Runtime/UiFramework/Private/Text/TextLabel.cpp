@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/CultureRules.h>
 #include <Platform/Fatal.h>
+#include <TextLayout/IdentifierBreaks.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -56,6 +57,13 @@ bool IsValidDecoration(const LabelDecoration& decor) noexcept {
            decor.lineThickness >= 0 &&
            (decor.underline == LabelUnderline::None || decor.underline == LabelUnderline::Solid ||
             decor.underline == LabelUnderline::Dotted);
+}
+
+// 식별자의 단어 경계에서 끝나는 클러스터에 줄바꿈 기회를 더한다.
+void AddIdentifierBreaks(StringView source, Array<text::TextCluster>& clusters) noexcept {
+    for (text::TextCluster& cluster : clusters) {
+        cluster.breakAfter = cluster.breakAfter || text::IsIdentifierBreak(source, cluster.byteEnd);
+    }
 }
 
 } // namespace
@@ -138,9 +146,14 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
         return stored;
     }
 
-    auto arranged = Reflow(clusters, glyphs, WrapLimit(wrapWidth_, autoWrap_, allottedWidth_),
-                           lineHeight, alignment_, rightToLeft, allottedWidth_, policy_, metrics_,
-                           InkMargin(shadowOffset_, shadowColor_, outline_), baseline);
+    if (identifierBreaks_) {
+        AddIdentifierBreaks(source, newClusters);
+    }
+
+    auto arranged =
+        Reflow(newClusters.View(), glyphs, WrapLimit(wrapWidth_, autoWrap_, allottedWidth_),
+               lineHeight, alignment_, rightToLeft, allottedWidth_, policy_, metrics_,
+               InkMargin(shadowOffset_, shadowColor_, outline_), baseline);
     if (!arranged) {
         return arranged;
     }
@@ -425,6 +438,33 @@ text::TextWrapPolicy TextLabel::GetWrapPolicy() const noexcept {
     return policy_;
 }
 
+Result<void> TextLabel::EnableIdentifierBreaks() noexcept {
+    if (identifierBreaks_) {
+        return Result<void>::Success();
+    }
+
+    Array<text::TextCluster> clusters(allocator_);
+    if (auto copied = clusters.TryAppend(clusters_.View()); !copied) {
+        return copied;
+    }
+
+    AddIdentifierBreaks(source_.View(), clusters);
+    if (lineHeight_ > 0) {
+        auto arranged = Reflow(clusters.View(), glyphs_.View(),
+                               WrapLimit(wrapWidth_, autoWrap_, allottedWidth_), lineHeight_,
+                               alignment_, rightToLeft_, allottedWidth_, policy_, metrics_,
+                               InkMargin(shadowOffset_, shadowColor_, outline_), baseline_);
+        if (!arranged) {
+            return arranged;
+        }
+    }
+
+    clusters_ = Move(clusters);
+    identifierBreaks_ = true;
+    InvalidateLayout();
+    return Result<void>::Success();
+}
+
 Result<void> TextLabel::ArrangeForWidth(float width) noexcept {
     if (!math::IsFinite(width) || width < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -574,6 +614,10 @@ Result<void> TextLabel::CopyParagraphTo(TextLabel& target) const noexcept {
 
     if (copied) {
         copied = target.SetOutline(outline_);
+    }
+
+    if (copied && identifierBreaks_) {
+        copied = target.EnableIdentifierBreaks();
     }
 
     return copied;

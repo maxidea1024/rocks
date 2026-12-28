@@ -256,7 +256,7 @@ CommandResult EditCommands::SetText(const CommandHeader& header, Span<const Obje
                                     PropertyPath path, Span<const TextEditRequest> requests,
                                     StringView title) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result)) {
         return result;
     }

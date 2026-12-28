@@ -76,9 +76,17 @@ public:
     Result<void> DockInLayout(StringView drawer) noexcept;
 
     // 주 창 명령 목록을 만들어 app에 단다(Content Drawer·Output Log 서랍 토글). 소멸자가 뗀다.
-    // bindings는 이 객체보다 오래 산다. 오류: 할당·매핑 오류, 두 번이면 AlreadyExists.
+    // bindings는 이 객체보다 오래 산다. scope가 있으면 그 요소가 보일 때만 듣는다(주 창 — 레벨 탭
+    // 내용). 오류: 할당·매핑 오류, 두 번이면 AlreadyExists.
     Result<void> AttachCommands(ui::Application& app, const ui::CommandSet& mainFrame,
-                                ui::BindingManager& bindings) noexcept;
+                                ui::BindingManager& bindings,
+                                const SharedPtr<ui::Element>& scope = {}) noexcept;
+
+    // 서랍을 여는 동작(Reveal)이 먼저 부르는 함수다: 서랍이 든 탭을 앞으로 낸다(주 창 —
+    // 43.4.4절 5). 비우면 뗀다.
+    void SetAreaRevealer(Delegate<void()>&& revealer) noexcept {
+        areaRevealer_ = Move(revealer);
+    }
 
     // 모든 서랍의 내용을 놓는다(열린 서랍은 바로 닫는다 — 모듈 내리기 전).
     void ReleaseContents() noexcept;
@@ -152,6 +160,7 @@ private:
     // 단축키 바뀜 구독이다(툴팁의 키 이름).
     ui::BindingManager* bindings_ = nullptr;
     DelegateHandle bindingsChanged_{};
+    Delegate<void()> areaRevealer_;
 };
 
 } // namespace rocks::editor

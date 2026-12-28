@@ -374,6 +374,16 @@ void EditorViewportNavigation::ReleaseAll() noexcept {
     orbiting_ = false;
 }
 
+void EditorViewportNavigation::StopFlight() noexcept {
+    ReleaseAll();
+    if (recoilFov_ >= 0.0 && camera_.fovDegrees != recoilFov_) {
+        camera_.fovDegrees = recoilFov_;
+        Changed();
+    }
+
+    StopMotion();
+}
+
 bool EditorViewportNavigation::IsFlightActive(EditorViewportModifiers modifiers) const noexcept {
     if (!camera_.IsPerspective() || modifiers.Any()) {
         return false;

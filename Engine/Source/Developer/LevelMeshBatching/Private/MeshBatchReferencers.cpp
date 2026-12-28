@@ -1,4 +1,5 @@
-// 바뀐 에셋에서 다시 묶을 prefab을 찾는다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md 16.43.4절).
+// 바뀐 에셋에서 다시 묶을 prefab을 찾고, 묶음이 읽는 에셋을
+// 찾는다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md 16.43.4절).
 #include <LevelMeshBatching/LevelMeshBatch.h>
 
 #include <Core/Algorithms.h>
@@ -13,6 +14,15 @@ namespace rocks {
 namespace {
 
 constexpr usize SourceTagTextBytes = 64;
+// 레벨과 prefab이 다른 레벨과 prefab을 놓을 때 적는 의존이다.
+constexpr uint32 PlacedKinds =
+    DependencyKindBit(PackageDependencyKind::Hard) | DependencyKindBit(PackageDependencyKind::Soft);
+
+// 내용이 묶음에 들어가는 에셋(레벨과 prefab)인지다.
+bool HoldsMeshes(const AssetIndexEntry& entry) noexcept {
+    return entry.type == GeneratedType<LevelAsset>::Id() ||
+           entry.type == GeneratedType<PrefabAsset>::Id();
+}
 
 bool ContainsAsset(Span<const AssetId> assets, AssetId id) noexcept {
     for (const AssetId& asset : assets) {
@@ -33,8 +43,6 @@ Result<void> AddOnce(Array<AssetId>& assets, AssetId id) noexcept {
 Result<void> CollectMeshBatchesOf(Allocator& allocator, const AssetIndex& index, AssetId asset,
                                   Array<AssetId>& out) noexcept {
     out.Clear();
-    constexpr uint32 RuntimeKinds = DependencyKindBit(PackageDependencyKind::Hard) |
-                                    DependencyKindBit(PackageDependencyKind::Soft);
     Array<AssetId> reached(allocator);
     if (auto started = reached.TryPushBack(asset); !started) {
         return started;
@@ -68,14 +76,12 @@ Result<void> CollectMeshBatchesOf(Allocator& allocator, const AssetIndex& index,
 
         // 이 에셋을 담은 레벨과 prefab도 모양이 바뀐다.
         found.Clear();
-        if (auto referencers = index.Referencers(reached[next], RuntimeKinds, found);
-            !referencers) {
+        if (auto referencers = index.Referencers(reached[next], PlacedKinds, found); !referencers) {
             return referencers;
         }
 
         for (const AssetIndexEntry* entry : found) {
-            if (entry->type != GeneratedType<LevelAsset>::Id() &&
-                entry->type != GeneratedType<PrefabAsset>::Id()) {
+            if (!HoldsMeshes(*entry)) {
                 continue;
             }
 
@@ -88,6 +94,47 @@ Result<void> CollectMeshBatchesOf(Allocator& allocator, const AssetIndex& index,
     algo::Sort(out.View(), [](const AssetId& left, const AssetId& right) noexcept {
         return GuidLess(left.value, right.value);
     });
+    return Result<void>::Success();
+}
+
+Result<void> CollectMeshBatchInputs(Allocator& allocator, const AssetIndex& index, AssetId asset,
+                                    Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto started = out.TryPushBack(asset); !started) {
+        return started;
+    }
+
+    Array<const PackageDependencyEntry*> dependencies(allocator);
+    for (usize next = 0; next < out.Size(); ++next) {
+        const AssetId current = out[next];
+        if (!index.FindById(current)) {
+            continue;
+        }
+
+        // 묶음 prefab의 원본은 의존이 아니라 태그로 적혀 있다(MB1).
+        if (const AssetId source = FindMeshBatchSource(index, current); !source.IsNull()) {
+            if (auto added = AddOnce(out, source); !added) {
+                return added;
+            }
+        }
+
+        dependencies.Clear();
+        if (auto read = index.Dependencies(current, PlacedKinds, dependencies); !read) {
+            return read;
+        }
+
+        for (const PackageDependencyEntry* dependency : dependencies) {
+            auto entry = index.FindById(dependency->asset);
+            if (!entry || !HoldsMeshes(*entry.Value())) {
+                continue;
+            }
+
+            if (auto added = AddOnce(out, dependency->asset); !added) {
+                return added;
+            }
+        }
+    }
+
     return Result<void>::Success();
 }
 

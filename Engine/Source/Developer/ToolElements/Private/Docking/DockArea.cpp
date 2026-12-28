@@ -3,6 +3,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 
 #include "DockTabHeader.h"
+#include "DockTabLooks.h"
 
 namespace rocks::ui {
 
@@ -171,7 +172,12 @@ Result<void> PaintGuide(PaintList& list, const Geometry& geometry, Box2<float> t
 
 // 자리가 넉넉할 때의 탭 너비다. 보통은 standard로 같고, 이름이 들어가지 않는 탭만 이름만큼
 // 넓어진다(UE는 모든 탭이 같은 너비라 옆이 비어 있어도 이름을 줄인다).
+// 이름을 숨긴 탭은 늘 제 폭이다.
 float RoomyTabWidth(const Element& header, float standard) noexcept {
+    if (StaticElementCast<DockTabHeader>(header).IsNameHidden()) {
+        return header.GetDesiredSize().x;
+    }
+
     return math::Clamp(math::Ceil(header.GetDesiredSize().x), standard,
                        standard * LongTitleWidthScale);
 }
@@ -231,8 +237,7 @@ float DockManager::TabHeight() const noexcept {
 
 void DockManager::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
-    const DockTabStyle* style = host.FindStyle<DockTabStyle>(DockTabStyleName);
-    const DockTabStyle& next = style ? *style : DefaultDockTabStyle();
+    const DockTabStyle& next = FindStyleOfLook(host, look_);
     if (tabStyle_ == next) {
         return;
     }
@@ -399,7 +404,7 @@ Result<void> DockManager::ArrangeNode(SlotHandle handle, Vec2 origin, Vec2 size)
 
 Result<void> DockManager::OnPaint(PaintList& list, int32 layer) const noexcept {
     // 탭 줄은 TabWellBrush, 내용은 ContentAreaBrush, 패널 사이 틈은 탭 줄과 같은 바탕이다(UE
-    // "Docking.Tab"). 탭 자체는 DockTabHeader가 그린다.
+    // "Docking.Tab"·"Docking.MajorTab"). 탭 자체는 DockTabHeader가 그린다.
     const DockTabStyle& style = tabStyle_;
     const ThemeColors& theme = list.Theme();
     const StyleColorContext context = list.ColorContext();
@@ -769,7 +774,8 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
         const usize tab = !textShaper_  ? MaxSize
                           : overSidebar ? SidebarTabAt(event.position)
                                         : TabAtHeader(local);
-        if (tab == MaxSize) {
+        // 메이저 탭은 숨길 탭 줄이 없어 메뉴에 쓸 항목이 없다(33.26절).
+        if (tab == MaxSize || (look_ == DockTabLook::Major && !overSidebar)) {
             return {};
         }
 

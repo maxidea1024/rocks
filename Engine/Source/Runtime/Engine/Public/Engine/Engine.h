@@ -169,6 +169,32 @@ public:
     virtual void EndFrame(Engine&) noexcept {
     }
 
+    // world를 만든 직후다(Docs/Design/EngineRuntime 16.12절 ERD255 — UE
+    // FWorldDelegates::OnPostWorldInitialization의 자리). World Subsystem이 모두 초기화되었고
+    // BeginPlay를 부르기 전이며 Actor와 플레이어는 아직 없다. 맵을 옮겨 만드는 World에도 온다.
+    // 호스트가 World마다 등록할 것을 여기서 등록한다. 초기화에 실패한 World에는 오지 않는다. 온 뒤
+    // BeginPlay가 실패하면 OnWorldEnding 없이 사라진다. world는 아직 엔진의 목록에 없으므로 이
+    // 안에서 DestroyWorld를 부르지 않는다.
+    //
+    // 사용 예(편집기 카메라 둘레의 셀을 읽는다):
+    //   void OnWorldCreated(Engine&, World& world) noexcept override {
+    //       (void)world.AddStreamingSourceProvider(cameraSource_);
+    //   }
+    virtual void OnWorldCreated(Engine&, World&) noexcept {
+    }
+
+    // world를 끝내기 직전이다(Docs/Design/EngineRuntime 16.11절 ERD252 — UE
+    // FWorldDelegates::OnWorldBeginTearDown의 자리). World와 Actor가 모두 살아 있고 EndPlay를
+    // 부르기 전이다. World 객체를 쥔 호스트 쪽 재료(편집 문서, 화면)를 여기서 놓는다. 쥔 채 두면
+    // World가 끝나지 못하고 파괴를 프레임마다 다시 시도한다. 다시 시도할 때는 부르지 않아 World마다
+    // 한 번이다. 맵을 옮길 때와 엔진을 끝낼 때도 온다(GameInstance가 플레이어를 내보내기 앞).
+    // 만들다 실패한 World에는 오지 않는다. 이 안에서 부른 DestroyWorld는 미뤄진다.
+    //
+    // 사용 예(편집기가 게임 World의 문서를 닫는다):
+    //   void OnWorldEnding(Engine&, World& world) noexcept override { source.Release(world); }
+    virtual void OnWorldEnding(Engine&, World&) noexcept {
+    }
+
     // 게임 스레드가 프레임 가운데에서 멈춰 있다가(스크립트 디버거) 이어 간다
     // (Engine::ResumeAfterStop). 멈춘 동안 쌓인 입력은 여기서 버리게 한다.
     virtual void OnExecutionResumed(Engine&) noexcept {
@@ -290,10 +316,10 @@ struct EngineConfig {
     // Registry·CreateWorld 기본으로 쓴다. 그때 names(한도)가 기본값이 아니면 Initialize가
     // InvalidArgument다(한도는 pool 소유자가 정했다).
     NamePool* sharedNames = nullptr;
-    // 엔진 태그 사전의 원천 폴더다(Docs/Design/TagDictionary.ko.md 7절 — 보통
+    // 엔진 태그 사전의 소스 폴더다(Docs/Design/TagDictionary.ko.md 7절 — 보통
     // 엔진·프로젝트·플러그인 `Config/Tags`). Initialize가 엔진 Registry 전에 폴더마다 `*.json5`를
     // 이름 순으로 읽어 등록된 C++ 선언(ROCKS_DEFINE_TAG)과 함께 사전을 빌드하고 C++ 선언 번호를
-    // 채운다(Engine::Tags). 없는 폴더는 건너뛴다. 원천 오류가 있으면 오류 목록을 로그에 남기고
+    // 채운다(Engine::Tags). 없는 폴더는 건너뛴다. 소스 오류가 있으면 오류 목록을 로그에 남기고
     // Initialize가 InvalidArgument로 실패한다 (깨진 사전으로 게임을 돌리지 않는다). 배열과 글자는
     // Initialize가 끝날 때까지 살아야 한다.
     Span<const StringView> tagDirectories;
@@ -304,7 +330,7 @@ struct EngineConfig {
     // Engine보다 오래 살며 이미 C++ 선언 결합(tags::BindNativeTags)을 마친 사전이어야 한다. 있으면
     // Engine은 사전을 빌드·결합하지 않고 Tags()·CreateWorld 기본으로 쓰며 Shutdown이 결합을 풀지
     // 않는다. tagDirectories·tagFiles와 함께 주거나 결합하지 않은 사전이면 Initialize가 Error
-    // 뒤 InvalidArgument다(원천이 둘·번호가 비었다).
+    // 뒤 InvalidArgument다(소스가 둘·번호가 비었다).
     const tags::TagDictionary* sharedTags = nullptr;
     Span<const EngineSubsystemType> subsystems;
     // 참이면 적재된 모듈이 EngineSubsystemCatalog에 올린 Subsystem을 subsystems 뒤에 붙인다
@@ -597,13 +623,28 @@ public:
     // reason은 World EndPlay의 정리 이유다(17.6절 — 기본 Quit).
     Result<void> DestroyWorld(World* world, EndPlayReason reason = EndPlayReason::Quit) noexcept;
 
+    // World를 스스로 끝내는 쪽(GameInstance)이 EndPlay를 부르기 앞에 부른다. 호스트에
+    // EngineLoopHooks::OnWorldEnding을 알린다. 이미 알린 World면 아무것도 하지 않는다.
+    // DestroyWorld만 부르는 쪽은 부르지 않아도 된다(DestroyWorld가 부른다). 모르는 World도
+    // 무시한다.
+    //
+    // 사용 예:
+    //   engine.AnnounceWorldEnding(world);
+    //   (void)world.EndPlay(EndPlayReason::LevelTransition);
+    //   (void)engine.DestroyWorld(&world, EndPlayReason::LevelTransition);
+    void AnnounceWorldEnding(World& world) noexcept;
+
+    // world가 끝나는 중인지다: OnWorldEnding을 알렸거나 파괴가 미뤄져 있다. 모르는 World면
+    // 거짓이다.
+    bool IsWorldEnding(const World& world) const noexcept;
+
     usize WorldCount() const noexcept {
         return worlds_.Size();
     }
 
     // 모든 World에 STW 병렬 전체 수집을 요청한다(World::RequestFullCollection — 레벨 전환·로딩
     // 화면·메모리 압박을 아는 쪽이 부른다). 어느 스레드에서나 부를 수 있다: 엔진의 atomic 요청
-    // 표지만 세우고, 게임 스레드의 다음 프레임이 World Tick 전에 살아 있는 World마다 요청을 건다.
+    // 마커만 세우고, 게임 스레드의 다음 프레임이 World Tick 전에 살아 있는 World마다 요청을 건다.
     void RequestFullCollection() noexcept;
 
     // 엔진이 World에 빌려주는 GC 표식 scheduler다(없으면 nullptr — 직렬). Running 동안 유효하다.
@@ -733,6 +774,8 @@ private:
         EndPlayReason endReason = EndPlayReason::Quit;
         // 파괴 시도가 실패해 미뤄진 상태다. 첫 실패 프레임부터 센다(WorldDestroyWarnFrames).
         bool destroyDeferred = false;
+        // OnWorldEnding을 이미 불렀다(다시 시도할 때 부르지 않는다).
+        bool endingNoted = false;
         bool destroyWarned = false;
         ErrorCode destroyError = ErrorCode::None;
         uint64 destroyDeferredFrame = 0;
@@ -839,7 +882,7 @@ private:
     uint32 initializedSteps_ = 0;
     // 종료 hook 단계의 진행 정도다(재시도 때 같은 hook을 다시 부르지 않는다).
     uint32 shutdownProgress_ = 0;
-    // 전체 수집 요청 표지다(0·1, platform atomic — 다른 스레드가 세우고 프레임이 소비한다).
+    // 전체 수집 요청 마커다(0·1, platform atomic — 다른 스레드가 세우고 프레임이 소비한다).
     uint32 fullCollectionRequested_ = 0;
     bool inFrame_ = false;
     // 4단계(World Tick) 동안과 World 파괴(DestroyWorldNow) 동안 참이다. 이때 DestroyWorld는 5단계로

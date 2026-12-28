@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -297,6 +297,9 @@ public abstract class TestsModule : ModuleRules
         // The input asset duplicate tests (Docs/Design/InputActions/09-Editor.ko.md section 9.10) create and copy assets in the editor asset
         // session test scene of EditorBackend. The mapping row and cell tests measure text with the GraphView test shaper (GraphViewTestShaper.h).
         ["EditorInputActions"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend", "GraphView"],
+        // The mesh batch job tests (Docs/Design/RocksStrata section 56.6) batch levels of the editor level session test scene of EditorBackend.
+        ["LevelMeshBatchingEditor"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Mesh", "PrefabEditor", "Tags", "WorldIntegration",
+            "WorldTestFixtures"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
         // The shell Sparks reload test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.98) starts a Tryout session with the EditorBackend
         // session test support and the script game service.
@@ -363,8 +366,9 @@ public abstract class TestsModule : ModuleRules
         // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
         // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
         // The asset drop test fills the viewport scene view, which reads the render CVars of a Config test fixture context (section 42.10).
-        // The level script reference test holds a value deeper than the path limit (Docs/Design/LevelScript section 11.10).
-        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ReflectionTestFixtures", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
+        // The level script reference test holds a value deeper than the path limit (Docs/Design/LevelScript section 11.10). The shared view
+        // test reads the editor view of the effects World subsystem (EnginePlume — Docs/Design/RocksStrata section 37.21).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ReflectionTestFixtures", "EnginePlume", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
             "UiRender", "SparksTools"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
@@ -770,6 +774,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorProceduralMesh"] = ["AssetRuntime"],
         // InspectorAssetMenu.h: the curve and action cell tests pick assets from the open asset menu of the Inspector.
         ["EditorInputActions"] = ["AssetRuntime", "Inspector"],
+        ["LevelMeshBatchingEditor"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],

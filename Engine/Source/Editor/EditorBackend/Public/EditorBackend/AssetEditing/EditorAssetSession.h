@@ -11,6 +11,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
+#include <EditorBackend/AssetEditing/AssetNameChoice.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -158,6 +159,16 @@ public:
         return service_->Packages();
     }
 
+    // 패키지 집합이 쓰는 타입 표와 이름 표다(설정의 것 — Open 성공 뒤에만 부른다). 집합의 패키지를
+    // 임시 World에 여는 도구가 같은 표를 써야 한다.
+    TypeRegistry& Types() noexcept {
+        return *types_;
+    }
+
+    NamePool& Names() noexcept {
+        return *names_;
+    }
+
     // mount의 이 실행 휴지통 폴더(절대 경로)다(마운트가 없거나 열리지 않았으면 빈 view). 소유자가
     // 같은 마운트는 폴더 하나를 같이 쓴다(파일 이름이 에셋 id라 겹치지 않는다).
     StringView TrashDirectory(AssetMount mount) const noexcept {
@@ -299,6 +310,8 @@ public:
     // 같다). init이나 저장이 실패하면 새 패키지를 집합에서 닫는다(저장 전이라 파일·색인에 남지
     // 않는다).
     //
+    // choice가 Exact면 path 그대로 만든다. 차 있으면 AlreadyExists(진단 DuplicatePath)다.
+    //
     // 오류: 열리지 않음·type 0·대상 마운트가 `/Game`이 아님 InvalidArgument(진단 None), 경로 규칙
     // InvalidPath, MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·EditorPackageSet::
     // Create·init·저장의 오류(진단은 report.diagnostic — init은 args.failure에 남긴다).
@@ -311,7 +324,8 @@ public:
     //       open(report.id);
     //   }
     Result<void> CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init,
-                             AssetOperationReport& report) noexcept;
+                             AssetOperationReport& report,
+                             AssetNameChoice choice = AssetNameChoice::FirstFree) noexcept;
 
     // CreateAssetFrom: CreateAsset과 같지만 새 에셋이 source 에셋의 사본에서 시작한다(UE
     // DuplicateObject로 만든 새 에셋 — 지형 layer info, Docs/Design/Terrain 8.10.4절). 사본은
@@ -341,7 +355,8 @@ public:
     // 사용 예:
     //   AssetOperationReport report(allocator);
     //   if (session.CreateLevel("/Game/Maps/NewLevel", report)) { open(report.id); }
-    Result<void> CreateLevel(StringView path, AssetOperationReport& report) noexcept;
+    Result<void> CreateLevel(StringView path, AssetOperationReport& report,
+                             AssetNameChoice choice = AssetNameChoice::FirstFree) noexcept;
 
     // AddFolder: 논리 경로 폴더 path("/Game/Props/NewFolder")를 디스크에 만들고(없는 부모 포함)
     // 색인 폴더 목록에 기록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 3 — UE AddPath,
@@ -689,6 +704,7 @@ private:
     AssetPackageCloser* closer_ = nullptr;
     // 설정의 타입 Registry다(새 레벨 본문 인코딩 — CreateLevel).
     TypeRegistry* types_ = nullptr;
+    NamePool* names_ = nullptr;
     // 새 레벨의 WorldSettings 클래스다(EditorAssetSessionConfig::worldSettingsType).
     TypeId worldSettingsType_{};
     AssetImporterTable* importers_ = nullptr;

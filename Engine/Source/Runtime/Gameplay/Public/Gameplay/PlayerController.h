@@ -84,6 +84,10 @@ public:
         return Handle();
     }
 
+    bool IsPlayerView() const noexcept override {
+        return true;
+    }
+
     // 볼 것도 조종할 Pawn도 없는 동안 셀을 읽을 World 자리(cm)를 정한다(권한 쪽 — 클라이언트는
     // 받는다). RestartPlayer가 시작 자리로, 조종을 잡고 놓는 것이 그때 Pawn의 자리로 정하므로, Pawn
     // 없이 시작하는 게임(관전자)만 부르면 된다. 정하지 않으면 그동안 둘레의 셀을 읽지 않는다. 오류:

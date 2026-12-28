@@ -1,7 +1,10 @@
 {
   "fileVersion": 1,
   "templateName": "FoundationTemplate",
+  "displayName": "Foundation",
+  "category": "Games",
+  "sortKey": "1",
   "description": "Minimal C++ game that uses Object and Reflection",
-  "ignore": ["Template.json", "README.ko.md"],
+  "ignore": ["Template.json", "README.ko.md", "Media/"],
   "replaceInExtensions": [".cpp", ".h", ".cs", ".json", ".rocksproject"]
 }

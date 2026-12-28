@@ -63,6 +63,16 @@ TEST(EditorAudio_ControlMixesReachBothEngines) {
     CHECK(!mixes.IsActive(mix) && !tryout->IsControlMixActive(AudioObjectKey(mix)));
     CHECK(scene.list->Count() == 0);
 
+    // 플레이어가 둘이면 두 게임에 모두 닿는다.
+    REQUIRE(scene.tryout.StartSecond(scene.preview.extensions));
+    AudioEngineSubsystem* const second = scene.tryout.SecondAudio();
+    REQUIRE(second != nullptr);
+    REQUIRE(mixes.Activate(mix));
+    CHECK(tryout->IsControlMixActive(AudioObjectKey(mix)));
+    CHECK(second->IsControlMixActive(AudioObjectKey(mix)));
+    mixes.DeactivateAll();
+    CHECK(!second->IsControlMixActive(AudioObjectKey(mix)));
+
     // 끝난 Tryout에는 닿지 않는다.
     REQUIRE(mixes.Activate(mix));
     REQUIRE(scene.tryout.Stop(scene.preview.extensions));

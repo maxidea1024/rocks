@@ -602,6 +602,8 @@ private:
     // 꺼짐, 미리듣기 있는 에셋이 있으면 Space 재생·정지, 타일 단추 부품과 메뉴 문맥이다. 시험
     // 에셋이 있는 검사(sampleAssets)면 재생 단추와 메뉴를 캡처하고, 그런 에셋이 없으면 실패다.
     bool CheckPreview(const PanelSelfCheckContext& context) noexcept;
+    // context.menuAsset의 문맥 메뉴를 열어 캡처하고 닫는다(Docs/Design/RocksStrata 58.6절).
+    bool CaptureAssetMenu(const PanelSelfCheckContext& context) noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
     // 타일 썸네일 검사다(52.6절 — 텍스처 폴더의 그림이 모두 나타남, 캡처).

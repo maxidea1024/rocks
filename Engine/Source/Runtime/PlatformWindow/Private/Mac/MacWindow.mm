@@ -1760,6 +1760,10 @@ private:
         [window_ setReleasedWhenClosed:NO];
         [window_ setAcceptsMouseMovedEvents:YES];
         [window_ setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+        if (desc.minimumWidth != 0 || desc.minimumHeight != 0) {
+            [window_ setContentMinSize:NSMakeSize(desc.minimumWidth, desc.minimumHeight)];
+        }
+
         if (title != nil) {
             [window_ setTitle:title];
         }
@@ -1990,7 +1994,7 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return Result<UniquePtr<Window>>::Failure(error);
     };
 
-    if (desc.width == 0 || desc.height == 0 || !desc.title.ValidateUtf8() ||
+    if (!AreWindowSizesValid(desc) || !desc.title.IsValidUtf8() ||
         !AreWindowIconsValid(desc.icons)) {
         return fail(ErrorCode::InvalidArgument, nullptr);
     }

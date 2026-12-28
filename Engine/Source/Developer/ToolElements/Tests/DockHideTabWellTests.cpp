@@ -23,9 +23,10 @@ constexpr Vec2 HideTabWellWindow{500, 300};
 // Viewport(위)와 Log(아래 0.3) 두 묶음 영역이다. 탭 머리 글자 자리는 100×16이다.
 struct HideTabWellBench {
     explicit HideTabWellBench(Allocator& allocator, bool shaper = true,
-                              DockTabMode mode = DockTabMode::Dockable) noexcept
+                              DockTabMode mode = DockTabMode::Dockable,
+                              DockTabLook look = DockTabLook::Panel) noexcept
         : app(allocator) {
-        auto made = SharedPtr<DockManager>::TryMake(allocator, allocator, mode);
+        auto made = SharedPtr<DockManager>::TryMake(allocator, allocator, mode, look);
         auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
         REQUIRE(made && overlay);
         area = made.Value();
@@ -306,6 +307,16 @@ TEST(ToolElements_DockHideTabWellContextMenu) {
     REQUIRE(row && row->IsEnabled());
     fixed.Click(HideTabWellBench::Center(*row));
     CHECK(fixed.area->IsTabWellHidden("Viewport"));
+}
+
+// 메이저 탭에는 오른쪽 누름 메뉴가 없다(UiToolkit 33.26절).
+TEST(ToolElements_DockMajorTabsHaveNoContextMenu) {
+    SystemAllocator allocator;
+    HideTabWellBench bench(allocator, true, DockTabMode::Fixed, DockTabLook::Major);
+    const Element* header = bench.area->TabHeader("Viewport");
+    REQUIRE(header);
+    bench.Click(HideTabWellBench::Center(*header), input::MouseButton::Right);
+    CHECK(!bench.area->IsTabContextMenuOpen());
 }
 
 // 셰이퍼가 없는 영역은 오른쪽 누름에 메뉴를 열지 않는다.

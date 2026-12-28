@@ -1,6 +1,7 @@
 #include "ShellBoot.h"
 
 #include "../Console/ShellConsole.h"
+#include "../Projects/CreatedProjectPaths.h"
 #include "../Projects/RecentProjects.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -139,6 +140,26 @@ bool LoadRecentProjects(Allocator& allocator, RecentProjects& recent) noexcept {
     }
 
     return true;
+}
+
+void LoadCreatedProjectPaths(Allocator& allocator, CreatedProjectPaths& created) noexcept {
+    String directory(allocator);
+    auto found = UserDataDirectory(directory);
+    if (found) {
+        found = directory.TryAppend(RecentProjectsDirectory);
+    }
+
+    if (found) {
+        auto loaded = created.Load(directory.View());
+        found = loaded ? Result<void>::Success() : Result<void>::Failure(loaded.Error());
+    }
+
+    if (!found) {
+        Log::Warning(LogEditorFramework,
+                     "The created project locations could not be loaded ({Error}); they are not "
+                     "kept this run",
+                     ErrorCodeName(found.Error()));
+    }
 }
 
 void LoadConsoleHistory(Allocator& allocator, ShellConsole& console) noexcept {

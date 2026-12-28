@@ -866,6 +866,8 @@ public:
 
         width_ = desc.width;
         height_ = desc.height;
+        minimumWidth_ = desc.minimumWidth;
+        minimumHeight_ = desc.minimumHeight;
         accessibility_.Attach(window_);
         // TSF 연결(Docs/Design/UiToolkit 22.13절). 실패하면 IME는 IMM만 쓴다. 입력기 바뀜은 OS 콜백
         // 안에서 오므로 표시만 하고 TakeEvents에서 문맥을 다시 붙인다.
@@ -2857,6 +2859,31 @@ private:
                           static_cast<WORD>(static_cast<short>(point.y)));
     }
 
+    // 논리 픽셀로 받은 가장 작은 client 크기를 지금 DPI의 창 크기로 넣는다. 정하지 않은 축은
+    // 그대로다.
+    void ApplyMinimumSize(MINMAXINFO& info) const noexcept {
+        if (window_ == nullptr || fullscreenStyle_ || (minimumWidth_ == 0 && minimumHeight_ == 0)) {
+            return;
+        }
+
+        const UINT windowDpi = GetDpiForWindow(window_);
+        const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
+        RECT frame = {0, 0, MulDiv(static_cast<int>(minimumWidth_), dpi, USER_DEFAULT_SCREEN_DPI),
+                      MulDiv(static_cast<int>(minimumHeight_), dpi, USER_DEFAULT_SCREEN_DPI)};
+        if (!customFrame_) {
+            AdjustWindowRectExForDpi(
+                &frame, static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE)), FALSE, 0, dpi);
+        }
+
+        if (minimumWidth_ != 0) {
+            info.ptMinTrackSize.x = frame.right - frame.left;
+        }
+
+        if (minimumHeight_ != 0) {
+            info.ptMinTrackSize.y = frame.bottom - frame.top;
+        }
+    }
+
     LRESULT Handle(UINT message, WPARAM wParam, LPARAM lParam) noexcept {
         switch (message) {
         case WM_DROPFILES:
@@ -2868,6 +2895,11 @@ private:
                        ? answer
                        : DefWindowProcW(window_, message, wParam, lParam);
         }
+        case WM_GETMINMAXINFO:
+            // OS가 정한 최대화 크기는 그대로 두고 가장 작은 크기만 바꾼다(UE
+            // WindowsApplication.cpp WM_GETMINMAXINFO).
+            ApplyMinimumSize(*reinterpret_cast<MINMAXINFO*>(lParam));
+            break;
         case WM_NCCALCSIZE:
             // 직접 그린 창은 창 전체가 client다. 최대화 중에는 OS가 화면 밖으로 내미는 테두리
             // 두께만큼 안으로 들인다(UE WindowsApplication.cpp 2490–2520행).
@@ -3590,6 +3622,9 @@ private:
     // 터치·펜 포인터의 손가락 번호 배정이다(창 스레드만 만진다).
     input::TouchIndexAllocator touches_;
     uint32 width_ = 0;
+    // 줄일 수 있는 가장 작은 client 크기다(논리 픽셀, 0이면 없음 — WindowDesc).
+    uint32 minimumWidth_ = 0;
+    uint32 minimumHeight_ = 0;
     uint32 height_ = 0;
     uint32 highSurrogate_ = 0;
     uint32 capturedButtons_ = 0;
@@ -3815,7 +3850,7 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return Result<UniquePtr<Window>>::Failure(error);
     };
 
-    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8() ||
+    if (!AreWindowSizesValid(desc) || !desc.title.IsValidUtf8() ||
         !AreWindowIconsValid(desc.icons)) {
         return fail(ErrorCode::InvalidArgument, nullptr, 0);
     }

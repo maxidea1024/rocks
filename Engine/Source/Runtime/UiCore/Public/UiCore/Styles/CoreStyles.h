@@ -64,6 +64,7 @@ inline constexpr StringView SimpleComboButtonStyleName = "SimpleComboButton";
 inline constexpr StringView ComboBoxStyleName = "ComboBox";
 inline constexpr StringView SimpleComboBoxStyleName = "SimpleComboBox";
 inline constexpr StringView DockTabStyleName = "Docking.Tab";
+inline constexpr StringView MajorDockTabStyleName = "Docking.MajorTab";
 inline constexpr StringView WindowStyleName = "Window";
 inline constexpr StringView SearchBoxStyleName = "SearchBox";
 inline constexpr StringView SegmentedControlStyleName = "SegmentedControl";
@@ -89,6 +90,8 @@ inline constexpr float DockTabVerticalPaddingScale = 0.85f;
 inline constexpr float DockTabCornerRadius = 4.0f;
 // Panel 탭의 최대 크기다(UE FDockingConstants::MaxMinorTabSize — SDockingTabWell.cpp 9행).
 inline constexpr Vec2 PanelTabMaxSize{160.0f, 25.0f};
+// 메이저 탭의 최대 크기다(UE FDockingConstants::MaxMajorTabSize).
+inline constexpr Vec2 MajorTabMaxSize{210.0f, 50.0f};
 inline constexpr float CheckBoxOutlineThickness = 1.0f;
 inline constexpr Vec4 ButtonPadding{12.0f, 1.5f, 12.0f, 1.5f};
 inline constexpr Vec4 PressedButtonPadding{12.0f, 2.5f, 12.0f, 0.5f};
@@ -159,6 +162,10 @@ ROCKS_UICORE_API const CheckBoxStyle& DefaultRadioButtonStyle() noexcept;
 // Panel 80%, 내용 Panel, 탭 줄 Background, 여백 (4, 3, 10, 4), 간격 2, 전경 Foreground·올림
 // ForegroundHover).
 ROCKS_UICORE_API const DockTabStyle& DefaultDockTabStyle() noexcept;
+// 메이저 탭 스타일이다(UE "Docking.MajorTab" — StarshipCoreStyle.cpp 1902–1923행: 선택 탭 Panel,
+// 올림 Panel 80%, 내용·탭 줄 Background, 여백 (4, 4, 10, 4), 전경 Foreground·올림·선택 White). 창
+// 맨 위의 문서 탭 줄(DockTabLook::Major)이 쓴다.
+ROCKS_UICORE_API const DockTabStyle& DefaultMajorDockTabStyle() noexcept;
 
 // 보이지 않는 버튼 스타일이다(UE "NoBorder" — 232–240행, 252행: brush 없음, 전경 ForegroundHover,
 // 여백 0). 펼침 영역 머리처럼 내용만 보이는 클릭 영역에 쓴다.

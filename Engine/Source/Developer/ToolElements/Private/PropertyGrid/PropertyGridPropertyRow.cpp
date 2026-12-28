@@ -306,10 +306,14 @@ PropertyGridPropertyRow::MakeNameWarning(PropertyGrid& grid,
                                                            : line.Error());
     }
 
-    label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    // 이름 칸보다 길면 줄을 바꾼다(행이 그만큼 높아진다 — MeasureForWidth).
     icon.Value()->SetDesiredSize(RowIconSize);
-    auto built = icon.Value()->SetStyleBrush(StyleBrush::Svg(
-        item.nameWarningIsError ? icons::Error : icons::Warning, RowIconSize, color));
+    auto built = label.Value()->SetLayoutOptions(0, text::TextAlignment::Left, true);
+    if (built) {
+        built = icon.Value()->SetStyleBrush(StyleBrush::Svg(
+            item.nameWarningIsError ? icons::Error : icons::Warning, RowIconSize, color));
+    }
+
     if (built) {
         built = line.Value()->TryAddSlot(icon.Value(), {.alignment = StackAlignment::Center});
     }
@@ -924,7 +928,9 @@ Vec2 PropertyGridPropertyRow::ComputeDesiredSize(float) const noexcept {
 }
 
 Vec2 PropertyGridPropertyRow::MeasureForWidth(float width) noexcept {
-    const Vec2 content = stack_ ? stack_->MeasureForWidth(width) : Vec2{};
+    // 열이 있는 행은 열마다 제 폭으로 잰다. 행 전체에는 들어가도 이름 칸보다 긴 경고는 줄을 바꾼다.
+    Element* measured = columns_ ? static_cast<Element*>(columns_.Get()) : stack_.Get();
+    const Vec2 content = measured ? measured->MeasureForWidth(width) : Vec2{};
     return {width, math::Max(PropertyGridRowMinHeight, content.y + PropertyGridRowSeparator)};
 }
 

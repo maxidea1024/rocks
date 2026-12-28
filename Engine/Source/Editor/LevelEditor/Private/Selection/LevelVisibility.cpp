@@ -113,7 +113,7 @@ Result<void> CollectOthers(const OutlinerEditTarget& target, Span<const ObjectHa
 
 bool LevelVisibility::CanApply(const OutlinerEditTarget& target,
                                LevelVisibilityKind kind) noexcept {
-    if (!target.IsValid()) {
+    if (!target.AllowsStructure()) {
         return false;
     }
 

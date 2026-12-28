@@ -96,6 +96,15 @@ public:
                      text::TextWrapPolicy policy = text::TextWrapPolicy::WordOrCluster) noexcept;
     // SetLayoutOptions로 정한 줄바꿈 방식이다(사본을 같은 방식으로 지을 때 — 27.9절).
     text::TextWrapPolicy GetWrapPolicy() const noexcept;
+    // 줄을 나눌 때 식별자의 단어 경계도 쓴다(text::IsIdentifierBreak — UE LineBreakPolicy의
+    // CreateCamelCaseBreakIterator). 뒤에 바꾸는 글자에도 듣는다. 끌 수 없다.
+    //
+    // 사용 예(좁은 칸의 에셋 이름 — "SM_MountainRock"을 "SM_Mountain"과 "Rock"으로 나눈다):
+    //   auto ready = label.EnableIdentifierBreaks();
+    //   if (ready) { ready = label.SetLayoutOptions(0, text::TextAlignment::Left, true); }
+    //
+    // 오류: 할당 실패. 그때 레이블은 그대로다.
+    Result<void> EnableIdentifierBreaks() noexcept;
     // 편집 컨트롤은 자식의 최종 위치를 정하기 전 이 폭으로 줄을 배치해 커서 좌표를 얻는다.
     Result<void> ArrangeForWidth(float width) noexcept;
     // ArrangeForWidth처럼 그 폭으로 줄을 다시 나누고(배치 폭 기록도 바뀐다) 크기를 돌려준다. 실제로
@@ -383,6 +392,7 @@ private:
     float wrapWidth_ = 0;
     float allottedWidth_ = 0;
     bool autoWrap_ = false;
+    bool identifierBreaks_ = false;
     float lineHeight_ = 0;
     float baseline_ = 0;
     text::TextAlignment alignment_ = text::TextAlignment::Left;

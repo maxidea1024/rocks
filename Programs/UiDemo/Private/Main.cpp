@@ -25,6 +25,7 @@
 #include "AssetBrushSelfTest.h"
 #include "UiMaterialSelfTest.h"
 #include "RemoteImageSelfTest.h"
+#include "RoundedImageSelfTest.h"
 #include "SurfaceSelfTest.h"
 #include "WebImagesGalleryTest.h"
 
@@ -640,6 +641,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 상자 그림자 픽셀(Docs/Design/UiToolkit 45.3절 9항)이다.
         if (const int shadows = VerifyBoxShadowPixels(allocator, renderer); shadows != 0) {
             return shadows;
+        }
+
+        // 텍스처를 곱한 둥근 상자 픽셀(Docs/Design/UiToolkit 9장 UW3a)이다.
+        if (const int pictures = VerifyRoundedImagePixels(allocator, renderer); pictures != 0) {
+            return SelfTestExitCode(pictures);
         }
 
         // 모양 그림자 픽셀(45.6절 11항)이다.

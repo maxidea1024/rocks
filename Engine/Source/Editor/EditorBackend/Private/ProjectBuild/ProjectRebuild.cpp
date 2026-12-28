@@ -13,10 +13,18 @@ namespace {
 // `sparks` — ScriptRuntime 33장 e2-D9).
 constexpr StringView GameCommand = "game";
 constexpr StringView SparksCommand = "sparks";
+constexpr StringView NewProjectCommand = "new-project";
+constexpr StringView ProjectFilesCommand = "projectfiles";
 constexpr StringView SdkOption = "--sdk";
 constexpr StringView ProjectOption = "--project";
 constexpr StringView TargetOption = "--target";
 constexpr StringView ConfigurationOption = "--configuration";
+// `new-project`의 선택지다(ProjectFiles 11절).
+constexpr StringView TemplateOption = "--template";
+constexpr StringView NameOption = "--name";
+constexpr StringView DestinationOption = "--destination";
+constexpr StringView ProjectFilesOption = "--projectfiles";
+constexpr StringView ProjectFilesOff = "off";
 // 러너의 정상 취소 신호다(입력 끝 — Rocks.Build.Cli CancelSignal, 32.122절 M1).
 constexpr StringView CancelSignalOption = "--cancel-signal";
 constexpr StringView CancelSignalStandardInput = "stdin";
@@ -29,7 +37,7 @@ constexpr char RetireIdSeparator = ',';
 constexpr StringView EditorTargetSuffix = "Editor";
 // 한 번 읽는 byte 수다.
 constexpr usize ReadChunkBytes = 4096;
-// Editor 타깃 이름 인자의 자리다(로그용).
+// `game`·`sparks`의 Editor 타깃 이름 인자의 자리다(로그용).
 constexpr usize TargetArgumentIndex = 6;
 
 // text 안의 잘못된 UTF-8 byte를 '?'로 바꾼다(빌드 도구 자손이 OS 코드 페이지로 쓴 출력).
@@ -48,13 +56,47 @@ void ReplaceInvalidUtf8(char* text, usize bytes) noexcept {
 
 // 명령의 하위 명령 이름이다.
 StringView ProjectToolCommandName(ProjectToolCommand command) noexcept {
-    return command == ProjectToolCommand::Sparks ? SparksCommand : GameCommand;
+    switch (command) {
+    case ProjectToolCommand::Sparks:
+        return SparksCommand;
+    case ProjectToolCommand::NewProject:
+        return NewProjectCommand;
+    case ProjectToolCommand::ProjectFiles:
+        return ProjectFilesCommand;
+    default:
+        return GameCommand;
+    }
 }
 
 // 로그 문장의 일 이름이다("The {Work} succeeded").
 StringView ProjectToolWorkName(ProjectToolCommand command) noexcept {
-    return command == ProjectToolCommand::Sparks ? StringView("Sparks compile")
-                                                 : StringView("project rebuild");
+    switch (command) {
+    case ProjectToolCommand::Sparks:
+        return "Sparks compile";
+    case ProjectToolCommand::NewProject:
+        return "project creation";
+    case ProjectToolCommand::ProjectFiles:
+        return "project file generation";
+    default:
+        return "project rebuild";
+    }
+}
+
+// 명령이 쓰는 칸이 모두 찼는지다. 구조 출력은 Editor 타깃을 만드는 명령만 한다.
+bool HasRequiredFields(const ProjectRebuildRequest& request) noexcept {
+    if (request.tool.IsEmpty() || request.sdkRoot.IsEmpty() || request.projectName.IsEmpty()) {
+        return false;
+    }
+
+    switch (request.command) {
+    case ProjectToolCommand::NewProject:
+        return !request.templateDirectory.IsEmpty() && !request.destination.IsEmpty() &&
+               !request.structuredOutput;
+    case ProjectToolCommand::ProjectFiles:
+        return !request.projectDirectory.IsEmpty() && !request.structuredOutput;
+    default:
+        return !request.projectDirectory.IsEmpty() && !request.configuration.IsEmpty();
+    }
 }
 
 // 은퇴 항목 모양을 본다(32.119절 c1-D1·32.120절 N3): `<kind>:<키>`이고 kind가 넷 중 하나이며
@@ -107,8 +149,7 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (request.tool.IsEmpty() || request.sdkRoot.IsEmpty() || request.projectDirectory.IsEmpty() ||
-        request.projectName.IsEmpty() || request.configuration.IsEmpty()) {
+    if (!HasRequiredFields(request)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -136,28 +177,44 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         StringView second;
     };
 
-    Piece pieces[ArgumentCapacity] = {
-        {.first = ProjectToolCommandName(request.command), .second = {}},
-        {.first = SdkOption, .second = {}},
-        {.first = request.sdkRoot, .second = {}},
-        {.first = ProjectOption, .second = {}},
-        {.first = request.projectDirectory, .second = {}},
-        {.first = TargetOption, .second = {}},
-        {.first = request.projectName, .second = EditorTargetSuffix},
-        {.first = ConfigurationOption, .second = {}},
-        {.first = request.configuration, .second = {}},
-        {.first = CancelSignalOption, .second = {}},
-        {.first = CancelSignalStandardInput, .second = {}},
+    Piece pieces[ArgumentCapacity]{};
+    usize count = 0;
+    const auto add = [&pieces, &count](StringView first, StringView second = {}) noexcept {
+        pieces[count++] = {.first = first, .second = second};
     };
-    usize count = CommandArgumentCount;
+    add(ProjectToolCommandName(request.command));
+    add(SdkOption);
+    add(request.sdkRoot);
+    if (request.command == ProjectToolCommand::NewProject) {
+        add(TemplateOption);
+        add(request.templateDirectory);
+        add(NameOption);
+        add(request.projectName);
+        add(DestinationOption);
+        add(request.destination);
+        add(ProjectFilesOption);
+        add(ProjectFilesOff);
+    } else {
+        add(ProjectOption);
+        add(request.projectDirectory);
+        if (request.command != ProjectToolCommand::ProjectFiles) {
+            add(TargetOption);
+            add(request.projectName, EditorTargetSuffix);
+            add(ConfigurationOption);
+            add(request.configuration);
+        }
+    }
+
+    add(CancelSignalOption);
+    add(CancelSignalStandardInput);
     if (request.structuredOutput) {
-        pieces[count++] = {.first = FormatOption, .second = {}};
-        pieces[count++] = {.first = JsonFormat, .second = {}};
+        add(FormatOption);
+        add(JsonFormat);
     }
 
     const bool retires = !request.retireIds.IsEmpty();
     if (retires) {
-        pieces[count++] = {.first = RetireIdsOption, .second = {}};
+        add(RetireIdsOption);
     }
 
     usize used = retireBytes;
@@ -222,7 +279,13 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         arguments[index] = Argument(index);
     }
 
-    if (command_ == ProjectToolCommand::Sparks) {
+    if (command_ == ProjectToolCommand::NewProject) {
+        Log::Info(*log_, "Creating the project {Name} in {Directory} with {Tool}",
+                  request.projectName, request.destination, request.tool);
+    } else if (command_ == ProjectToolCommand::ProjectFiles) {
+        Log::Info(*log_, "Generating the project files of {Name} in {Directory} with {Tool}",
+                  request.projectName, request.projectDirectory, request.tool);
+    } else if (command_ == ProjectToolCommand::Sparks) {
         Log::Info(*log_, "Compiling the Sparks scripts of {Target} ({Configuration}) with {Tool}",
                   Argument(TargetArgumentIndex), request.configuration, request.tool);
     } else {

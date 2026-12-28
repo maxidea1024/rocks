@@ -10,6 +10,8 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Popups/TextToolTip.h>
 
+#include "DockTabLooks.h"
+
 namespace rocks::ui {
 
 namespace {
@@ -27,6 +29,10 @@ constexpr float CloseSlotHeight = 18.0f;
 // 탭 아이콘 크기와 이름까지의 간격이다(UE Icon16x16, IconBorderPadding 4).
 constexpr Vec2 TabIconSize{16.0f, 16.0f};
 constexpr float TabIconGap = 4.0f;
+// 이름을 숨긴 탭의 폭이다(UE FDockingConstants::MaxTabSizeNoNameCantCloseWidth·
+// MaxTabSizeNoNameWidth).
+constexpr float NamelessTabWidth = 32.0f;
+constexpr float NamelessClosableTabWidth = 53.0f;
 constexpr TextLiteral CloseTabText = Loc("ToolElements.DockTab.Close", "Close Tab");
 
 void SetCloseAccessibility(Button& button, bool foreground) noexcept {
@@ -43,9 +49,21 @@ void SetCloseAccessibility(Button& button, bool foreground) noexcept {
 
 } // namespace
 
-DockTabHeader::DockTabHeader(Allocator& allocator, const DockTabStyle& style) noexcept
-    : Element(allocator), allocator_(allocator), style_(style) {
+DockTabHeader::DockTabHeader(Allocator& allocator, DockTabLook look,
+                             const DockTabStyle& style) noexcept
+    : Element(allocator), allocator_(allocator), look_(look), style_(style) {
     SetClipToBounds(true);
+}
+
+void DockTabHeader::SetLook(DockTabLook look, const DockTabStyle& style) noexcept {
+    look_ = look;
+    if (style_ == style) {
+        return;
+    }
+
+    style_ = style;
+    InvalidateLayout();
+    InvalidatePaint();
 }
 
 void DockTabHeader::SetForeground(bool foreground) noexcept {
@@ -161,6 +179,39 @@ Result<void> DockTabHeader::SetIcon(VectorImageKey icon) noexcept {
     return result;
 }
 
+Result<void> DockTabHeader::SetNameHidden(bool hidden, const Text& name,
+                                          const SharedPtr<TextShaper>& shaper) noexcept {
+    if (nameHidden_ == hidden) {
+        return Result<void>::Success();
+    }
+
+    // 숨기면 글자가 없으므로 머리가 스스로 이름을 준다. 보이면 이름 레이블이 준다.
+    const Text shown = hidden ? name.Clone() : Text();
+    auto set =
+        SetAccessibility(shown, {}, hidden ? AccessibleBehavior::Custom : AccessibleBehavior::Auto,
+                         AccessibleBehavior::Auto, true);
+    if (set && shaper) {
+        set = SetTextToolTip(*this, allocator_, shaper, shown);
+    }
+
+    if (!set) {
+        return set;
+    }
+
+    nameHidden_ = hidden;
+    if (Element* title = ChildAt(0); title != nullptr) {
+        title->SetVisibility(hidden ? Visibility::Collapsed : Visibility::Visible);
+    }
+
+    InvalidateLayout();
+    return Result<void>::Success();
+}
+
+Element* DockTabHeader::ShownName() const noexcept {
+    Element* child = ChildAt(0);
+    return child != nullptr && child->GetVisibility() != Visibility::Collapsed ? child : nullptr;
+}
+
 bool DockTabHeader::IsCloseButtonAt(Vec2 windowPoint) const noexcept {
     return closeButton_ && (foreground_ || IsHovered()) &&
            closeButton_->GetGeometry().Contains(windowPoint);
@@ -207,30 +258,37 @@ Geometry DockTabHeader::ShapeGeometry() const noexcept {
 }
 
 Vec2 DockTabHeader::ComputeDesiredSize(float) const noexcept {
-    const Element* child = ChildAt(0);
-    const Vec2 content =
-        child && child->GetVisibility() != Visibility::Collapsed ? child->GetDesiredSize() : Vec2{};
+    const Element* name = ShownName();
+    const Vec2 content = name ? name->GetDesiredSize() : Vec2{};
     const Vec4 padding = Padding();
     const float closeWidth = closeButton_ ? CloseSlotWidth : 0.0f;
     const float iconWidth = icon_ ? TabIconSize.x + TabIconGap : 0.0f;
     const float height = math::Max(
         content.y, math::Max(closeButton_ ? CloseSlotHeight : 0.0f, icon_ ? TabIconSize.y : 0.0f));
-    return {iconWidth + content.x + closeWidth + padding.x + padding.z,
-            height + padding.y + padding.w};
+    const float width = nameHidden_ ? (closeButton_ ? NamelessClosableTabWidth : NamelessTabWidth)
+                                    : iconWidth + content.x + closeWidth + padding.x + padding.z;
+    return {width, height + padding.y + padding.w};
 }
 
 Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     // 내용은 여백 안에서 세로 가운데다(UE SDockTab 내용 슬롯 VAlign_Center). 내용이 접혀도 닫기
     // 버튼은 놓는다(원하는 크기가 닫기 칸을 포함한다).
-    const Vec4 padding = Padding();
+    Vec4 padding = Padding();
+    if (nameHidden_) {
+        // 아이콘(과 닫기 단추)을 탭 가운데에 둔다.
+        const float used = TabIconSize.x + (closeButton_ ? CloseSlotWidth : 0.0f);
+        padding.x = math::Max(0.0f, (geometry.size.x - used) * 0.5f);
+        padding.z = padding.x;
+    }
+
     const Vec2 inner{math::Max(0.0f, geometry.size.x - padding.x - padding.z),
                      math::Max(0.0f, geometry.size.y - padding.y - padding.w)};
     const float closeWidth = closeButton_ ? math::Min(CloseSlotWidth, inner.x) : 0.0f;
     // 아이콘은 이름보다 먼저 자리를 받는다. 좁아지면 이름이 줄고, 더 좁아지면 아이콘이 잘린다.
     const float iconWidth =
         icon_ ? math::Min(TabIconSize.x + TabIconGap, math::Max(0.0f, inner.x - closeWidth)) : 0.0f;
-    Element* child = ChildAt(0);
+    Element* child = ShownName();
     auto result = Result<void>::Success();
     if (icon_) {
         result = icon_->ArrangeIfNeeded(GetGeometry().MakeChild(
@@ -238,7 +296,7 @@ Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
             {}));
     }
 
-    if (result && child && child->GetVisibility() != Visibility::Collapsed) {
+    if (result && child) {
         const float height = math::Min(inner.y, child->GetDesiredSize().y);
         const float top = padding.y + (inner.y - height) * 0.5f;
         result = child->ArrangeIfNeeded(
@@ -325,8 +383,7 @@ Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept
 
 void DockTabHeader::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
-    const DockTabStyle* style = host.FindStyle<DockTabStyle>(DockTabStyleName);
-    const DockTabStyle& next = style ? *style : DefaultDockTabStyle();
+    const DockTabStyle& next = FindStyleOfLook(host, look_);
     if (style_ == next) {
         return;
     }

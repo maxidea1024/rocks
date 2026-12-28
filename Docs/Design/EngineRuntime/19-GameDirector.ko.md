@@ -95,3 +95,19 @@ S11은 Controller·Pawn 없이 되는 범위다. Login·RestartPlayer·Logout·`
 - StartPlay → HandleBeginPlay → DispatchBeginPlay 순서, dispatcher 계약 위반(미호출·중복) 진단.
 - PlayerState를 직접 spawn했을 때 GameState 등록·제거와 playerId 순번(S11). Controller가 만드는 경로·Pawn 파괴에도 유지·Controller 파괴 때 제거는 S12 시험이다.
 - PlayerStart 선택 규칙(이름 일치 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관.
+
+### 19.9 구경만 하는 플레이어(RocksStrata ST10d2b, 2026-12-27)
+
+편집기의 Simulate는 플레이어를 폰 없이 구경시키며 게임을 돌리고, 나중에 게임에 들인다(RocksStrata 54.6절). UE는 URL의 `SpectatorOnly=1`과 `AGameModeBase::SpawnPlayerFromSimulate`로 한다.
+
+- `PlayerState::IsOnlySpectator`가 참이면 `GameDirector::MustSpectate`가 참이고, `HandleStartingNewPlayer`와 `RestartPlayer`는 Pawn을 주지 않는다. Controller는 `Spectating`에 머물고 카메라는 Controller의 자리를 본다. 재생성이 이 값을 옮긴다.
+- 맵 options에 `SpectatorOnly=1`이 있으면 `SpawnPlayerController`가 맵을 여는 동안 들어온 로컬 플레이어에 켠다. 접속한 사람과 게임 중에 더한 로컬 플레이어에게는 듣지 않는다(UE와 같다). UE는 `InitNewPlayer`에서 켜지만 여기서는 파생이 그 함수의 기본을 부르지 않아도 되므로 앞으로 옮겼다. 맵을 옮기면 새 맵의 options를 따른다.
+- `GameDirector::StartSpectatorAt(controller, location, rotation)`이 표시를 지우고 `RestartPlayer`를 부른다. 그 전에 `FindPlayerStart`로 물어서 자리가 없으면 새 Pawn을 보던 자리로 옮기고(`Actor::TeleportTo` — 막혔으면 가까운 빈자리) control rotation을 Roll 없이 맞춘다. 루트가 없는 Pawn은 옮기지 않는다.
+- 밖에서는 `GameInstance::JoinSpectator(player, location, rotation)`로 부른다. Pawn을 만드는 동안 게임이 부른 `OpenWorld`를 로그인 때와 같이 다음 `OnEngineTick`으로 미룬다. 바로 열면 쓰고 있는 World를 닫게 된다.
+- UE는 World에 놓인 Pawn 가운데 `AutoPossessPlayer`가 첫 플레이어인 것을 먼저 잡는다. Rocks의 Pawn에는 이 설정이 없다. 생기면 `RestartPlayer` 앞에 둔다.
+
+| 결정 | 내용 | 이유 |
+|---|---|---|
+| ERD253 | 구경만 시작하는 것은 맵 options로 청하고 `GameDirector`가 들인다 | 편집기가 게임 코드를 모른 채 청할 수 있고, 게임이 `StartSpectatorAt`을 고쳐 자기 규칙으로 들일 수 있다. UE와 같은 자리다 |
+
+시험: `ControllerPawn_SpectatorOnlyPlayerJoinsLater`(폰 없는 시작, PlayerStart가 있을 때와 없을 때, 게임 중에 더한 플레이어), `ControllerPawn_JoiningSpectatorDefersMapTravel`, `PlayerSession_SpectatorOnlyMapLeavesRemotePlayersAlone`, `PlayerSession_RegenerationKeepsPlayersConnected`.
