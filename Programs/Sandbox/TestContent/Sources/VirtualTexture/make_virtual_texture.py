@@ -200,11 +200,14 @@ def read_level_additive(channel, adaptive=False):
 
 
 def read_level_volume(g):
-    """빛을 받지 않는 검은 표면의 emissive다. 조명은 볼륨에서 읽는 방식이다."""
+    """빛을 받지 않는 검은 표면의 emissive다. 조명은 볼륨에서 읽는 방식이다.
+
+    방식이 Surface면 반사와 방향 볼륨까지 읽어, GLES의 한 단계 텍스처 16개를 넘는다.
+    """
     g.surface("DefaultLit", BaseColor=(0.0, 0.0, 0.0), Specular=0.0, Roughness=1.0,
               EmissiveColor=level_color(g, g.read("Mask4", parameter=True)), Opacity=1.0)
     return "translucent, lit by the translucency volume.", {
-        **TRANSLUCENT, "traits.translucency.lightingMode": "Surface"}
+        **TRANSLUCENT, "traits.translucency.lightingMode": "VolumetricNonDirectional"}
 
 
 def read_level_decal(g):
