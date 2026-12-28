@@ -6,6 +6,7 @@
 #include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextMemory.h>
+#include <Platform/Memory.h>
 #include "TextContextTestSupport.h"
 
 // 코드 문구 Loc·Invariant와 intern 표(Docs/Design/Localization 4.2–4.4절, LZ1b). 컴파일 때 거부는
@@ -57,8 +58,7 @@ constexpr LiteralSet<sizeof...(Indices)> MakeLiterals(IndexSequence<Indices...>)
 constexpr usize ManyLiterals = 600;
 constexpr LiteralSet<ManyLiterals> GrowthLiterals =
     MakeLiterals<'G'>(MakeIndexSequence<ManyLiterals>{});
-// 경합 시험의 개수다. 앞선 시험이 표를 얼마나 키웠든(Growth 600개 뒤 칸 4096, 문턱 2048) 경합
-// 중에 적어도 한 번 더 자라도록 문턱보다 크게 잡는다 — 잠그지 않는 읽기 중 새 표 게시를 거친다.
+// 경합 시험의 개수다.
 constexpr usize RaceLiteralCount = 2000;
 constexpr LiteralSet<RaceLiteralCount> RaceLiterals =
     MakeLiterals<'R'>(MakeIndexSequence<RaceLiteralCount>{});
@@ -288,9 +288,45 @@ void ConvertRace(void* raw) noexcept {
     }
 }
 
+// 주소 표가 자라기까지 남은 칸을 RaceLiteralCount보다 적게 채운다. 앞서 변환한 문구가 몇 개든
+// 경합 중에 표가 자라게 한다. 표는 키와 원문의 주소 쌍으로 세므로, 내용이 같은 배열들의 쌍으로
+// 노드 하나에 주소를 많이 더한다. 소멸할 때 그 주소를 잊는다.
+struct AddressFill {
+    static constexpr usize Copies = 256;
+    static constexpr char Key[] = "LocTest.RaceFill";
+    static constexpr char Source[] = "Fill";
+
+    AddressFill() noexcept {
+        for (usize copy = 0; copy < Copies; ++copy) {
+            platform::MemoryCopy(keys[copy], Key, sizeof(Key));
+            platform::MemoryCopy(sources[copy], Source, sizeof(Source));
+        }
+
+        for (usize pair = 0; pair < Copies * Copies && !IsNearlyFull(); ++pair) {
+            (void)detail::InternTextLiteral(StringView(keys[pair / Copies], sizeof(Key) - 1),
+                                            StringView(sources[pair % Copies], sizeof(Source) - 1));
+        }
+    }
+
+    ~AddressFill() noexcept {
+        ForgetTextLiteralAddresses(keys, keys + Copies);
+    }
+
+    static bool IsNearlyFull() noexcept {
+        // 표는 쓴 칸이 절반을 넘으면 자란다.
+        const TextMemoryStats stats = GetTextMemoryStats();
+        return (stats.literalAddresses + RaceLiteralCount) * 2 > stats.literalAddressCapacity;
+    }
+
+    char keys[Copies][sizeof(Key)];
+    char sources[Copies][sizeof(Source)];
+};
+
 } // namespace
 
 TEST(Loc_ConcurrentConversionsMakeOneNodePerLiteral) {
+    const AddressFill fill;
+    REQUIRE(AddressFill::IsNearlyFull());
     const TextMemoryStats before = GetTextMemoryStats();
     RaceShared shared;
     RaceContext contexts[NativeWorkers::Capacity];
