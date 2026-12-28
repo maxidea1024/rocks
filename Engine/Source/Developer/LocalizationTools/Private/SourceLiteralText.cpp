@@ -133,18 +133,13 @@ bool LiteralIsWordPart(char32_t point) noexcept {
 
 } // namespace
 
-Result<StringView> FindQuotedArgument(StringView source, RichTextMarkup& markup) noexcept {
+Result<StringView> FindQuotedArgument(StringView source) noexcept {
     if (!source.ValidateUtf8()) {
         return Result<StringView>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto parsed = markup.Parse(source); !parsed) {
-        return Result<StringView>::Failure(parsed.Error());
-    }
-
     LiteralQuotedArgumentFinder finder;
-    detail::TextPatternParser<LiteralQuotedArgumentFinder> parser(markup.Plain(), finder, false,
-                                                                  false);
+    detail::TextPatternParser<LiteralQuotedArgumentFinder> parser(source, finder, false, false);
     usize chars = 0;
     if (parser.Run(chars).Failed()) {
         return Result<StringView>::Failure(ErrorCode::InvalidArgument);

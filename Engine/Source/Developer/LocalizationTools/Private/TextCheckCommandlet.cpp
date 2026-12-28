@@ -791,10 +791,10 @@ private:
                       text.key.View(), TextOf(uses_[commons[position]]).key.View());
     }
 
-    // 원문이 인자 자리를 따옴표로 인용했으면(`'{Name}'`) 오류로 낸다. 그 자리는 값으로 바뀌지 않고,
-    // 그 인자를 주는 Text::Format은 실패한다.
+    // 원문이 인자 자리를 따옴표로 인용했으면(`'{Name}'`) 오류로 낸다. 그 자리는 값으로 바뀌지
+    // 않는다. 인용 밖에서 쓰지 않는 인자면 그 인자를 주는 Text::Format도 실패한다.
     Result<void> CheckQuotedArgument(const TextSyncText& text) noexcept {
-        auto found = FindQuotedArgument(text.source.View(), markup_);
+        auto found = FindQuotedArgument(text.source.View());
         if (!found) {
             // 잘못된 UTF-8·서식 오류는 lexer·동기화가 알린다.
             return found.Error() == ErrorCode::InvalidArgument
@@ -808,9 +808,9 @@ private:
         }
 
         return Report(true, text.file.View(), text.line, text.column,
-                      "text '{}' quotes the argument '{}', so its value is never shown; write "
-                      "''{{{}}}'' to put it in quotation marks, or '{{'{}'}}' to show the braces",
-                      text.key.View(), name, name, name);
+                      "text '{}' quotes the argument '{}', so its value is not shown there; "
+                      "remove the single quotes, or double them ('') to show quotation marks",
+                      text.key.View(), name);
     }
 
     // 원문이 문장 조각으로 보이면(끝이 공백, 인자 없이 문자·숫자가 없음) 경고한다.

@@ -220,7 +220,9 @@ TEST(TextCheckCommand_ReportsQuotedArguments) {
                   "auto i = Loc(\"Alpha.Brace\", \"Type '{' first\");\n"
                   "auto j = Loc(\"Alpha.Lower\", \"Type '{name}' first\");\n"
                   "auto k = Loc(\"Alpha.Half\", \"Type '{Name' first\");\n"
-                  "auto l = Loc(\"Alpha.Under\", \"Type '{A_B}' first\");\n");
+                  "auto l = Loc(\"Alpha.Under\", \"Type '{A_B}' first\");\n"
+                  "auto m = Loc(\"Alpha.TagInside\", \"Delete '<b>{Name}</b>'?\");\n"
+                  "auto n = Loc(\"Alpha.Link\", \"<a href=\\\"'{Url}'\\\">Open</a>\");\n");
     const String root = RootArgument(scratch);
     Sync(root);
 
@@ -229,9 +231,9 @@ TEST(TextCheckCommand_ReportsQuotedArguments) {
     CHECK(RunCheck(Span<const StringView>(args), captured) == TextCheckCommandFailed);
     const StringView err = captured.err.View();
     CHECK(err.Contains("Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:10: error: text "
-                       "'Alpha.Quoted' quotes the argument 'Name', so its value is never shown; "
-                       "write ''{Name}'' to put it in quotation marks, or '{'Name'}' to show "
-                       "the braces\n",
+                       "'Alpha.Quoted' quotes the argument 'Name', so its value is not shown "
+                       "there; remove the single quotes, or double them ('') to show quotation "
+                       "marks\n",
                        StringComparison::CaseSensitive));
     CHECK(err.Contains("Alpha.cpp:2:10: error: text 'Alpha.Open' quotes the argument 'Name'",
                        StringComparison::CaseSensitive));
@@ -241,8 +243,10 @@ TEST(TextCheckCommand_ReportsQuotedArguments) {
                        StringComparison::CaseSensitive));
     CHECK(err.Contains("Alpha.cpp:5:10: error: text 'Alpha.Tag' quotes the argument 'Path'",
                        StringComparison::CaseSensitive));
-    CHECK(err.EndsWith("text-check: 5 errors, 0 warnings\n", StringComparison::CaseSensitive));
-    if (!err.EndsWith("text-check: 5 errors, 0 warnings\n", StringComparison::CaseSensitive)) {
+    CHECK(err.Contains("Alpha.cpp:14:10: error: text 'Alpha.Link' quotes the argument 'Url'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.EndsWith("text-check: 6 errors, 0 warnings\n", StringComparison::CaseSensitive));
+    if (!err.EndsWith("text-check: 6 errors, 0 warnings\n", StringComparison::CaseSensitive)) {
         Show(captured);
     }
 }
