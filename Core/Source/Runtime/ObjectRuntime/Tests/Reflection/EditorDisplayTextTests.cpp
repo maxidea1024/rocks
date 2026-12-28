@@ -179,6 +179,33 @@ TEST(EditorDisplayText_TypeTexts) {
                   "Probe help");
 }
 
+// 세부 패널 버튼: 글이 없으면 함수 이름에서 만들고, 선언하지 않은 타입으로는 찾지 못한다.
+TEST(EditorDisplayText_EditorButtonTexts) {
+    constexpr Guid Function{0x46554e43, 7};
+    EditorButtonMeta button{};
+    button.function = Function;
+    button.name = Chars("RebuildAll");
+    TypeEditorMeta meta{};
+    meta.buttons = Span<const EditorButtonMeta>(&button, 1);
+    TypeSchema type{};
+    type.id = OwnerId;
+    CHECK(EditorButtonDisplayName(type, button).Error() == ErrorCode::InvalidArgument);
+    CHECK(EditorButtonHelp(type, button).Error() == ErrorCode::InvalidArgument);
+    type.editor = &meta;
+    const TextId label = MetadataTextId(OwnerId, Function, MetadataTextKind::FunctionDisplayName);
+    CheckMetadata(EditorButtonDisplayName(type, button), label, "Rebuild All");
+    CheckEmpty(EditorButtonHelp(type, button));
+    button.displayName = Chars("Rebuild");
+    button.help = Chars("Rebuild help");
+    CheckMetadata(EditorButtonDisplayName(type, button), label, "Rebuild");
+    CheckMetadata(EditorButtonHelp(type, button),
+                  MetadataTextId(OwnerId, Function, MetadataTextKind::FunctionHelp),
+                  "Rebuild help");
+    EditorButtonMeta other = button;
+    other.function = Guid{0x46554e43, 8};
+    CHECK(EditorButtonDisplayName(type, other).Error() == ErrorCode::InvalidArgument);
+}
+
 TEST(EditorDisplayText_EnumAndEnumeratorTexts) {
     EnumeratorSchema values[3] = {};
     values[0].name = Chars("None");

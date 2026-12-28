@@ -423,14 +423,13 @@ TEST(MeshClothCreate_BakePoseLod) {
                packages.Save(FixedId(id), writing.Value().Lock(), EditorSaveOptions{});
     };
     REQUIRE(save(SkeletonId) && save(ClipId) && packages.Close(FixedId(ClipId)));
-    constexpr StringView Fields[] = {"sourceLods", "bones", "skeleton"};
+    REQUIRE(scene.SetBodySkeleton(skeleton));
+    constexpr StringView Fields[] = {"sourceLods", "bones"};
     const auto useClip = [&](uint64 id) noexcept {
         return scene.EditBody(Fields, [&](SkeletalMesh& mesh) noexcept {
             mesh.bones.bones.Clear();
             mesh.bones.referencePose.Clear();
             CHECK(FillBones(scene, mesh.bones));
-            CHECK(
-                scene.Registry().SetReference(scene.Access(), scene.body, mesh.skeleton, skeleton));
             SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
             lod.bonesToRemove.Clear();
             CHECK(lod.bonesToRemove.TryPushBack(mesh.bones.bones[1].name) &&

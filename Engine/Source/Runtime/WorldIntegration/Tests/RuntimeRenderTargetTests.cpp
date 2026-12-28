@@ -755,7 +755,7 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialFollowsShape) {
 
     show(32, graphics::PixelFormat::R32Float);
     publish();
-    CHECK(isShown() && info().renderTargets.Size() == 1);
+    CHECK(isShown() && cellsReading() == 1);
     CHECK(cache.CheckLatest(material.Value()));
 
     // 머티리얼이 지워져도 그리는 쪽이 놓을 때까지 GPU 텍스처의 사용자다.

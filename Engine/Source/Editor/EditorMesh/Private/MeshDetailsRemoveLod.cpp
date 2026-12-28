@@ -175,12 +175,13 @@ void MeshDetailsLayout::AskRemoval(LodRemoval what, uint32 lod) noexcept {
         }
     }
 
-    Text message = Text::Format(shared  ? RemoveSharedLodQuestionText
-                                : whole ? RemoveLodQuestionText
-                                        : RemoveGeometryQuestionText,
-                                {{"Lod", lod},
-                                 {"Name", Text::FromValue(name.View())},
-                                 {"Asset", Text::FromValue(asset.View())}});
+    // 패턴이 쓰지 않는 인자를 넘기면 Text::Format이 멈춘다. Asset은 공유 물음에만 넘긴다.
+    Text message = shared ? Text::Format(RemoveSharedLodQuestionText,
+                                         {{"Lod", lod},
+                                          {"Name", Text::FromValue(name.View())},
+                                          {"Asset", Text::FromValue(asset.View())}})
+                          : Text::Format(whole ? RemoveLodQuestionText : RemoveGeometryQuestionText,
+                                         {{"Lod", lod}, {"Name", Text::FromValue(name.View())}});
     ConfirmReply reply =
         ConfirmReply::CreateLambda([weak = WeakFromThis(), what, lod,
                                     revision = document_->Revision()](bool accepted) noexcept {

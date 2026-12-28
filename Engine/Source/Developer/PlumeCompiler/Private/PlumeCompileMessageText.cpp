@@ -512,6 +512,11 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "Port parameter {Name} has a port type that cannot be in the System namespace",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::PortCompileTagPrefixMissing:
+        return Loc("Plume.Compile.PortCompileTagPrefixMissing",
+                   "Port function {Name} needs a non-empty Identifier to name its compile tags",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();

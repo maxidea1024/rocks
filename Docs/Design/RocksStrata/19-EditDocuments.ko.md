@@ -55,6 +55,7 @@ struct PackageDirtyState {
     bool dirty = false;
     bool unsaved = false;   // 파일이 아직 없는 새 패키지 — 늘 dirty
     uint64 saves = 0;       // fence — 자동 저장이 아닌 저장이 성공할 때마다 오른다
+    bool readOnly = false;  // 고치거나 저장할 수 없다 — 떠 두기(15.15절)가 본다
 };
 
 class PackageDirtyTracker {

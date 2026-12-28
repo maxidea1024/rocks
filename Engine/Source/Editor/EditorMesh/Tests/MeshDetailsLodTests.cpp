@@ -353,11 +353,7 @@ TEST(MeshDetailsLods_BakePoseTakesOwnClips) {
         CHECK(!takes(row, OwnClipId) && !takes(row, LooseClipId));
     }
 
-    constexpr StringView SkeletonField[] = {"skeleton"};
-    REQUIRE(scene.EditBody(SkeletonField, [&](SkeletalMesh& mesh) noexcept {
-        CHECK(scene.Registry().SetReference(scene.Access(), scene.body, mesh.skeleton,
-                                            RepresentativeOf(packages, SkeletonId)));
-    }));
+    REQUIRE(scene.SetBodySkeleton(RepresentativeOf(packages, SkeletonId)));
     for (const StringView row : Rows) {
         CHECK(takes(row, OwnClipId) && !takes(row, OtherClipId) && !takes(row, LooseClipId) &&
               !takes(row, 7399));

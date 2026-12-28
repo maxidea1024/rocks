@@ -126,6 +126,7 @@ Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> la
                                                    .source = source,
                                                    .tag = custom.tag.View(),
                                                    .field = custom.field.View(),
+                                                   .groupPath = custom.groupPath.View(),
                                                    .parent = custom.parent,
                                                    .group = custom.group,
                                                    .initiallyCollapsed = custom.initiallyCollapsed,

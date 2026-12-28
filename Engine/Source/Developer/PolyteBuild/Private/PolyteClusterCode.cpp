@@ -30,8 +30,7 @@ uint32 ColorByte(float value) noexcept {
     return static_cast<uint32>(clamped * 255.0f + 0.5f);
 }
 
-uint32 TangentAngle(const Vec3& tangent, const Vec3& normal, uint32 bits) noexcept {
-    const PolyteTangentFrame frame = PolyteTangentFrameOf(normal);
+uint32 TangentAngle(const Vec3& tangent, const PolyteTangentFrame& frame, uint32 bits) noexcept {
     const double x = Dot(tangent, frame.x);
     const double y = Dot(tangent, frame.y);
     if (!(x * x + y * y > 0.0)) {
@@ -363,7 +362,7 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
         if (set.format.tangents) {
             const float* tangent = values + PolyteVertexFormat::TangentAt;
             attributeBits.Put(TangentAngle(Vec3(tangent[0], tangent[1], tangent[2]),
-                                           DecodePolyteNormal(normalCode, format.normalBits),
+                                           PolyteTangentFrameOf(normalCode, format.normalBits),
                                            format.tangentBits),
                               format.tangentBits);
             attributeBits.Put(tangent[3] < 0.0f ? 1u : 0u, 1);

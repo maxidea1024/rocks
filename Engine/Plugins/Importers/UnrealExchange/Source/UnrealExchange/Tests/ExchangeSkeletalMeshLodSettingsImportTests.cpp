@@ -103,7 +103,7 @@ TEST(UnrealExchangeSkeletalMeshLodSettings_Values) {
         for (const StringView shown :
              {"defaultValue=0.375", "lodHysteresis=0.0625", "boneFilter=Keep", "bone=Hand",
               "excludeSelf=true", "Head", "weightOfPrioritization=2.5", "minLod.defaultValue=1",
-              "lods[1].sectionsToPrioritize[0]=3", "lods[0].bakePose=none",
+              "lods[1].sectionsToPrioritize=3", "lods[0].bakePose=none",
               "lods[1].bakePose=/Game/Unreal/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim",
               "terminationCriterion=AbsoluteVertices", "percentTriangles=0.125", "maxVertices=77",
               "lockColorBoundaries=true", "baseLod=1"}) {

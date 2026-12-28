@@ -321,7 +321,8 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
     }
 
     if (info.state == MaterialRenderState::WaitingTextures &&
-        TexturesSettled(material, version, &version == entry.next.Get())) {
+        TexturesSettled(material, version,
+                        &version == entry.next.Get() ? &entry.current : nullptr)) {
         const Storage& storage = *version.storage;
         const MaterialProfileTable& profiles = storage.profiles;
         info.state = MaterialRenderState::Ready;
@@ -365,10 +366,11 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
     uint32 count = 0;
     entries_.ForEach([&](const AssetId& material, Entry& entry) noexcept {
         const bool redrawn = RefillDrafts(material, entry.current, count);
-        const bool filled = RefillTextures(material, entry.current, changedTextures) || redrawn;
+        const bool filled =
+            RefillTextures(material, entry.current, nullptr, changedTextures) || redrawn;
         if (entry.next) {
             (void)RefillDrafts(material, *entry.next, count);
-            (void)RefillTextures(material, *entry.next, changedTextures);
+            (void)RefillTextures(material, *entry.next, &entry.current, changedTextures);
         }
 
         if (entry.next && entry.next->info.state == MaterialRenderState::Ready) {
@@ -1047,7 +1049,8 @@ bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& stor
     return true;
 }
 
-bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bool next) noexcept {
+bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version,
+                                          const Version* shown) noexcept {
     Storage& storage = *version.storage;
     if (!storage.textures.TryResize(storage.textureAssets.Size()) ||
         !storage.textureExtents.TryResize(storage.textureAssets.Size()) ||
@@ -1077,7 +1080,7 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
             // 이 판은 텍스처의 새 판에 맞춰 만들었을 수 있다(차원이 바뀌면 옛 텍스처를 읽지
             // 못한다). 새 판은 텍스처가 바뀔 때까지 기다리고, 처음 보이는 판은 빈 칸으로 시작해
             // RefillTextures가 채운다(연결이 첫 머티리얼을 기다리므로 여기서 막지 않는다).
-            if (next) {
+            if (shown != nullptr) {
                 return false;
             }
 
@@ -1113,7 +1116,9 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
         if (!shape.waiting && !texture.IsNull() && textures_.Find(texture, info) &&
             !ReadsAsFloat(info)) {
             shape.reportedInteger = true;
-            ReportIntegerTexture(material, texture);
+            if (!HasReportedInteger(shown, texture)) {
+                ReportIntegerTexture(material, texture);
+            }
         }
     }
 
@@ -1127,7 +1132,24 @@ void MaterialRenderCache::ReportIntegerTexture(AssetId material, AssetId texture
                material, texture);
 }
 
-bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
+bool MaterialRenderCache::HasReportedInteger(const Version* shown, AssetId texture) noexcept {
+    if (shown == nullptr || !shown->storage) {
+        return false;
+    }
+
+    // 아직 Ready가 아닌 판은 칸의 상태를 채우지 않았다.
+    const Storage& storage = *shown->storage;
+    for (usize index = 0; index < storage.textureShapes.Size(); ++index) {
+        if (storage.textureShapes[index].reportedInteger &&
+            storage.textureAssets[index] == texture) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool MaterialRenderCache::RefillTextures(AssetId material, Version& version, const Version* shown,
                                          Span<const AssetId> changedTextures) noexcept {
     // Ready 전이면 표를 아직 채우지 않았다(TexturesSettled가 새 handle로 채운다).
     if (version.info.state != MaterialRenderState::Ready) {
@@ -1181,7 +1203,7 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
         }
 
         if (!ReadsAsFloat(info)) {
-            if (!shape.reportedInteger) {
+            if (!shape.reportedInteger && !HasReportedInteger(shown, texture)) {
                 ReportIntegerTexture(material, texture);
             }
 

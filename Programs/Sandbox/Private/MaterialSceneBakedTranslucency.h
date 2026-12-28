@@ -63,6 +63,8 @@ struct BakedTranslucencySceneTraits {
     bool readsMasks = false;
     // 이 형식의 TranslucentPass가 정적 조명 정책을 갖는가다(StaticLightingPassFitsFormat).
     bool fitsTranslucentPolicy = false;
+    // 하늘 프레임이 읽은 조도다.
+    VolumeLightmapSceneSkySh sky;
 };
 
 // images는 표면마다 BakedTranslucencyFrameCount개씩의 장면 색(RGBA16F,

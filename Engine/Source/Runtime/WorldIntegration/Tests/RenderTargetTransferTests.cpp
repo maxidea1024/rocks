@@ -639,6 +639,7 @@ TEST(WorldIntegration_RenderTargetReadsCheckResult) {
     rig.reads.PostAll();
     REQUIRE(rig.Drain());
     rig.device.SetReadbackWaitError(ErrorCode::Destroyed);
+    rig.device.CompleteAll();
     REQUIRE(rig.Drain());
     notices.Clear();
     REQUIRE(rig.lane.Notices().TakeAll(notices));

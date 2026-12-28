@@ -130,6 +130,10 @@ TEST(SplineMeshCook_RowKeepsMirroredTriangles) {
     REQUIRE(scene.Start(meshes));
     const ObjectHandle node = scene.AddSpline(RoadId);
     REQUIRE(!node.IsNull());
+    // 그래픽 장치가 없는 프로파일은 소스 삼각형을 읽을 LOD 스트림을 비운다.
+    String backend(scene.env.allocator);
+    REQUIRE(backend.TryAssign("D3D12") &&
+            scene.profile.graphicsBackends.TryPushBack(Move(backend)));
     StaticMeshLoadInfo info(scene.env.allocator);
     REQUIRE(scene.LoadCookedMesh(RoadId, info));
     if constexpr (ROCKS_BUILD_RELEASE != 0) {
