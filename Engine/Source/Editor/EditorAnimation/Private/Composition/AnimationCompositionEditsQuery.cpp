@@ -182,7 +182,10 @@ AssetId AnimationCompositionEdits::SegmentClip(uint32 track, uint32 segment) con
 }
 
 Text AnimationCompositionEdits::SegmentName(uint32 track, uint32 segment) const noexcept {
-    const AssetId clip = SegmentClip(track, segment);
+    return ClipName(SegmentClip(track, segment));
+}
+
+Text AnimationCompositionEdits::ClipName(AssetId clip) const noexcept {
     String name(allocator_);
     return args_.packages != nullptr && !clip.IsNull() &&
                    ReadAssetName(*args_.packages, clip, name, allocator_)

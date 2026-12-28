@@ -5,6 +5,7 @@
 #include "TrackSnap.h"
 
 #include <ToolElements/Editing/ElementInput.h>
+#include <ToolElements/Editing/ReplaceHandler.h>
 #include <ToolElements/Editing/LabelPool.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
@@ -77,19 +78,19 @@ bool TrackLaneView::IsSelected(TrackItemId id) const noexcept {
 }
 
 void TrackLaneView::SetOnSelectionChanged(ChangedHandler&& handler) noexcept {
-    onSelectionChanged_ = Move(handler);
+    ReplaceHandler(onSelectionChanged_, Move(handler));
 }
 
 void TrackLaneView::SetOnRightClick(ClickHandler&& handler) noexcept {
-    onRightClick_ = Move(handler);
+    ReplaceHandler(onRightClick_, Move(handler));
 }
 
 void TrackLaneView::SetOnDoubleClick(ClickHandler&& handler) noexcept {
-    onDoubleClick_ = Move(handler);
+    ReplaceHandler(onDoubleClick_, Move(handler));
 }
 
 void TrackLaneView::SetOnDragged(DragHandler&& handler) noexcept {
-    onDragged_ = Move(handler);
+    ReplaceHandler(onDragged_, Move(handler));
 }
 
 void TrackLaneView::SetInsertMark(usize lane, double time) noexcept {

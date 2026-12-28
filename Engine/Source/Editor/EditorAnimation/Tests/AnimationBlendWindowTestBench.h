@@ -71,6 +71,8 @@ struct TestShellCommands {
                 Add(GenericCopyCommand, ui::CommonText::Copy, control(input::Key::C)) &&
                 Add(GenericPasteCommand, ui::CommonText::Paste, control(input::Key::V)) &&
                 Add(GenericDeleteCommand, ui::CommonText::Delete, {.key = input::Key::Delete}) &&
+                Add(GenericDuplicateCommand, ui::CommonText::Duplicate, control(input::Key::D)) &&
+                Add(GenericRenameCommand, ui::CommonText::Rename, {.key = input::Key::F2}) &&
                 registered;
         if (registered) {
             token = Move(registered.Value());

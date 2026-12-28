@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../EditorQuestion.h"
+
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -37,28 +39,25 @@ enum class AnimationGraphQuestionKind : uint8 {
 //   question.Cancel();   // 창을 놓을 때. 답을 부르지 않는다
 class AnimationGraphQuestion final {
 public:
-    using Answer = Delegate<void(ui::AppReturnType)>;
+    using Answer = EditorQuestion::Answer;
 
     explicit AnimationGraphQuestion(Allocator& allocator) noexcept;
-    ~AnimationGraphQuestion() noexcept;
-
-    AnimationGraphQuestion(const AnimationGraphQuestion&) = delete;
-    AnimationGraphQuestion& operator=(const AnimationGraphQuestion&) = delete;
 
     // from이 붙은 창 위에 연다. 오류: 이미 열려 있으면 Busy, 빈 shaper InvalidArgument, 대화상자의
     // 오류. 실패하면 answer를 부르지 않는다. answer 안에서 다음 물음을 열 수 있다.
     Result<void> Open(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                       AnimationGraphQuestionKind kind, Text&& message, Answer&& answer) noexcept;
-    bool IsOpen() const noexcept;
+    bool IsOpen() const noexcept {
+        return question_.IsOpen();
+    }
+
     // 답을 부르지 않고 닫는다.
-    void Cancel() noexcept;
+    void Cancel() noexcept {
+        question_.Cancel();
+    }
 
 private:
-    // 열린 물음이다. 대화상자는 이것을 약하게 잡는다. 이 객체보다 늦게 닫혀도 답이 가지 않는다.
-    struct Pending;
-
-    Allocator& allocator_;
-    SharedPtr<Pending> pending_;
+    EditorQuestion question_;
 };
 
 } // namespace rocks::editor

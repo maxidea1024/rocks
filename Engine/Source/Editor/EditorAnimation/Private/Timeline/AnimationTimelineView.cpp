@@ -4,6 +4,7 @@
 #include "AnimationTimelinePreferences.h"
 #include "AnimationTimelineRowList.h"
 #include "AnimationTimelineRowSource.h"
+#include "AnimationTimelineTrackArea.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -23,7 +24,6 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
-#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -165,15 +165,16 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     auto ruler = SharedPtr<ui::TimeRuler>::TryMake(allocator_, allocator_, args_.shaper);
     auto lanes = SharedPtr<ui::TrackLaneView>::TryMake(allocator_, allocator_, args_.shaper);
     auto playhead = SharedPtr<ui::PlayheadOverlay>::TryMake(allocator_, allocator_);
-    auto layers = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto area = SharedPtr<AnimationTimelineTrackArea>::TryMake(allocator_, allocator_);
     auto stack =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
-    if (!ruler || !lanes || !playhead || !layers || !stack) {
+    if (!ruler || !lanes || !playhead || !area || !stack) {
         return Made::Failure(ErrorCode::OutOfMemory);
     }
 
     ruler_ = Move(ruler.Value());
     lanes_ = Move(lanes.Value());
+    area_ = Move(area.Value());
     auto done = ruler_->Initialize({.scale = scale_});
     if (done) {
         done = lanes_->Initialize(
@@ -185,11 +186,15 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     }
 
     if (done) {
-        done = layers.Value()->TryAddChild(lanes_);
+        done = area_->TryAddChild(lanes_);
     }
 
     if (done) {
-        done = layers.Value()->TryAddChild(playhead.Value());
+        done = area_->TryAddChild(playhead.Value());
+    }
+
+    if (done) {
+        done = area_->Initialize();
     }
 
     if (done) {
@@ -197,7 +202,7 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     }
 
     if (done) {
-        done = stack.Value()->TryAddSlot(layers.Value(), ui::Fill(1.0f));
+        done = stack.Value()->TryAddSlot(area_, ui::Fill(1.0f));
     }
 
     if (!done) {
@@ -426,6 +431,12 @@ void AnimationTimelineView::Release() noexcept {
         ruler_->SetOnScrub({});
     }
 
+    if (area_) {
+        area_->SetOnKey({});
+        area_->SetDropHandler({});
+        area_->SetMenuFactory({});
+    }
+
     if (rows_) {
         rows_->Release();
     }
@@ -492,11 +503,26 @@ void AnimationTimelineView::SetTimeline(double length, const Optional<FrameRate>
     }
 }
 
+AnimationTimelineTrackArea& AnimationTimelineView::TrackArea() const noexcept {
+    return *area_;
+}
+
 void AnimationTimelineView::ZoomToFit() noexcept {
     using namespace animation_timeline_view;
-    const double span = length_ > 0.0 ? length_ : EmptySeconds;
-    const double margin = length_ > 0.0 ? span * FitMargin : 0.0;
-    Warn(scale_->SetRange({-margin, span + margin}), "visible range");
+    if (length_ > 0.0) {
+        ZoomTo({0.0, length_});
+    } else {
+        Warn(scale_->SetRange({0.0, EmptySeconds}), "visible range");
+    }
+}
+
+void AnimationTimelineView::ZoomTo(const Interval<double>& range) noexcept {
+    using namespace animation_timeline_view;
+    const double span = range.max - range.min;
+    if (math::IsFinite(range.min) && math::IsFinite(range.max) && span > 0.0) {
+        const double margin = span * FitMargin;
+        Warn(scale_->SetRange({range.min - margin, range.max + margin}), "visible range");
+    }
 }
 
 void AnimationTimelineView::RevealTime(double time) noexcept {

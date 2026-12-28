@@ -133,6 +133,8 @@ public:
 
     // 이름의 글이다. None이거나 Release 뒤면 빈 Text다.
     Text NameText(Name name) const noexcept;
+    // 클립의 이름이다. 없는 클립이면 빈 Text다.
+    Text ClipName(AssetId clip) const noexcept;
     // 세그먼트의 클립 이름이다. 없는 클립이면 빈 Text다.
     Text SegmentName(uint32 track, uint32 segment) const noexcept;
     AssetId SegmentClip(uint32 track, uint32 segment) const noexcept;

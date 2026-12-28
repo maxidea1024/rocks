@@ -7,7 +7,11 @@
 #include "../EditorAnimationLog.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "../Timeline/AnimationTimelineView.h"
+#include "AnimationCompositionCommands.h"
+#include "AnimationCompositionDropTarget.h"
 #include "AnimationCompositionIssueTexts.h"
+#include "AnimationCompositionSelection.h"
+#include "AnimationCompositionWorkspace.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -77,6 +81,8 @@ constexpr TextLiteral NotPlayableText =
 
 constexpr TextLiteral OpenClipFailedText =
     Loc("AnimationCompositionEditor.Clip.OpenFailed", "The animation clip could not be opened");
+constexpr TextLiteral BrowseClipFailedText =
+    Loc("AnimationCompositionEditor.Clip.BrowseFailed", "The animation clip could not be shown");
 constexpr TextLiteral EditFailedText =
     Loc("AnimationCompositionEditor.Edit.NotChanged", "The animation composition was not changed");
 
@@ -162,6 +168,10 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
     }
 
     if (built) {
+        built = BuildCommands(args);
+    }
+
+    if (built) {
         built = BuildDetails(args);
     }
 
@@ -201,6 +211,43 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
                                   .shaper = shaper_,
                                   .platform = args.platform,
                                   .preferences = args.preferences});
+}
+
+AnimationCompositionWorkspace
+AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept {
+    return {.edits = &edits_,
+            .tracks = &tracks_,
+            .packages = &session_->Packages(),
+            .timeline = timeline_,
+            .shaper = shaper_,
+            .platform = platform,
+            .onNotice =
+                Delegate<void(const Text&)>::CreateLambda([this](const Text& reason) noexcept {
+                    Notify(Text(animation_composition_window::EditFailedText), reason, true);
+                })};
+}
+
+Result<void>
+AnimationCompositionWindow::BuildCommands(const AnimationCompositionWindowArgs& args) noexcept {
+    auto commands = SharedPtr<AnimationCompositionCommands>::TryMake(allocator_, allocator_);
+    auto drops = SharedPtr<AnimationCompositionDropTarget>::TryMake(allocator_, allocator_);
+    if (!commands || !drops) {
+        return Result<void>::Failure(!commands ? commands.Error() : drops.Error());
+    }
+
+    // 클립을 열다가 이 창이 닫힐 수 있다.
+    const SharedPtr<AnimationCompositionWindow> self = SharedFromThis();
+    commands_ = Move(commands.Value());
+    drops_ = Move(drops.Value());
+    auto started =
+        commands_->Start({.workspace = MakeWorkspace(args.platform),
+                          .shell = args.editor->preview.commands,
+                          .browsing = browsing_,
+                          .openAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
+                              self, &AnimationCompositionWindow::OpenClip),
+                          .browseAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
+                              self, &AnimationCompositionWindow::BrowseClip)});
+    return started ? drops_->Start(MakeWorkspace(args.platform)) : Move(started);
 }
 
 Result<void>
@@ -334,12 +381,22 @@ void AnimationCompositionWindow::Release() noexcept {
     watch_.Reset();
     refreshClips_.Unbind();
     clips_.Reset();
+    // 열린 메뉴와 물음을 먼저 닫는다. 메뉴의 칸이 닫히며 확정할 수 있어 edits_가 있어야 한다.
+    if (commands_) {
+        commands_->Release();
+    }
+
+    if (drops_) {
+        drops_->Stop();
+    }
+
+    commands_.Reset();
+    drops_.Reset();
     // 끌던 것은 여기서 취소된다. edits_가 아직 문서를 쥐고 있어야 한다.
     if (timeline_) {
         timeline_->Release();
     }
 
-    tracks_.SetRowMenu({});
     edits_.Release();
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
@@ -486,41 +543,6 @@ AnimationCompositionWindow::CollectProblemItems(const AnimationCompositionProble
     return Result<void>::Success();
 }
 
-void AnimationCompositionWindow::ShowAllRows() noexcept {
-    timeline_->ClearFilter();
-    tracks_.ShowAllRows();
-    timeline_->Lanes().Refresh();
-}
-
-void AnimationCompositionWindow::SelectItems(Span<const ui::TrackItemId> items) noexcept {
-    ShowTab(AnimationCompositionTimelineTab);
-    ui::TrackLaneView& lanes = timeline_->Lanes();
-    lanes.Refresh();
-    ui::TrackItem item;
-    for (const ui::TrackItemId id : items) {
-        if (!tracks_.FindItem(id, item)) {
-            ShowAllRows();
-            break;
-        }
-    }
-
-    ui::SelectMode mode = ui::SelectMode::Replace;
-    for (const ui::TrackItemId id : items) {
-        if (auto selected = lanes.Select(id, mode); !selected) {
-            Log::Warning(LogEditorAnimation, "The timeline item could not be selected: {Error}",
-                         ErrorCodeName(selected.Error()));
-            return;
-        }
-
-        mode = ui::SelectMode::Add;
-    }
-
-    if (const auto lane = tracks_.FindItem(items[0], item)) {
-        timeline_->RevealLane(lane.Value());
-        timeline_->RevealTime(item.start);
-    }
-}
-
 void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& problem) noexcept {
     using namespace animation_composition_window;
     if (isReleased_ || !docks_ || IsFixedByEditing(problem.diagnostic.issue)) {
@@ -530,14 +552,8 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
     (void)edits_.Revision();
     if (problem.kind == AnimationCompositionItemKind::Track) {
         ShowTab(AnimationCompositionTimelineTab);
-        timeline_->Lanes().Refresh();
-        const Optional<uint32> track = edits_.FindTrack(problem.number);
-        if (track && !tracks_.LaneOfTrack(*track)) {
-            ShowAllRows();
-        }
-
-        if (const auto lane = track ? tracks_.LaneOfTrack(*track) : Optional<usize>()) {
-            timeline_->RevealLane(*lane);
+        if (const Optional<uint32> track = edits_.FindTrack(problem.number)) {
+            ShowAnimationCompositionTrack(*timeline_, tracks_, *track);
         }
 
         return;
@@ -551,7 +567,8 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
     }
 
     if (!items.IsEmpty()) {
-        SelectItems(items.View());
+        ShowTab(AnimationCompositionTimelineTab);
+        SelectAnimationCompositionItems(*timeline_, tracks_, items.View());
     } else if (problem.kind == AnimationCompositionItemKind::None) {
         ShowTab(AnimationCompositionAssetDetailsTab);
     }
@@ -637,6 +654,17 @@ void AnimationCompositionWindow::OpenClip(AssetId clip) noexcept {
         Log::Warning(LogEditorAnimation, "The animation clip {Clip} could not be opened ({Error})",
                      clip, ErrorCodeName(opened.Error()));
         Notify(Text(OpenClipFailedText), Text::FromValue(ErrorCodeName(opened.Error())), true);
+    }
+}
+
+void AnimationCompositionWindow::BrowseClip(AssetId clip) noexcept {
+    using namespace animation_composition_window;
+    const auto shown = browsing_ != nullptr ? browsing_->ShowAsset(clip)
+                                            : Result<void>::Failure(ErrorCode::NotReady);
+    if (!shown) {
+        Log::Warning(LogEditorAnimation, "The animation clip {Clip} could not be shown ({Error})",
+                     clip, ErrorCodeName(shown.Error()));
+        Notify(Text(BrowseClipFailedText), Text::FromValue(ErrorCodeName(shown.Error())), true);
     }
 }
 

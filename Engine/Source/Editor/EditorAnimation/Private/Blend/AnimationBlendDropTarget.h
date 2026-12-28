@@ -95,8 +95,6 @@ private:
     void ReadDragged(const AssetDragOperation& drag) noexcept;
     // 열지 않고 아는 까닭이다. 없으면 빈 Text다.
     Text FindTypeRefusal(const AssetDragOperation& drag) const noexcept;
-    // 여럿을 끌면 까닭 앞에 클립의 이름을 붙인다.
-    static Text NamedReason(usize count, Text&& name, Text&& reason) noexcept;
     Result<void> ReadClip(const AssetDragOperation& drag, usize item) noexcept;
     // 클립마다 분석이 있는 축을 잰다. 재지 못한 것은 unmeasured_에 센다.
     Result<void> MeasureClips() noexcept;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 
@@ -20,6 +21,9 @@ inline constexpr StringView AnimationCompositionEditorCommandSetName =
     "Strata.AnimationCompositionEditor";
 // 명령 id 영역이다("ANIMCOMP").
 inline constexpr uint64 AnimationCompositionEditorCommandDomain = 0x414e494d434f4d50ull;
+// 고른 항목이나 전체가 보이게 맞춘다.
+inline constexpr Guid AnimationCompositionZoomToFitCommand{AnimationCompositionEditorCommandDomain,
+                                                           1};
 
 // 툴바와 그 묶음이다.
 inline constexpr StringView AnimationCompositionEditorToolBarName =

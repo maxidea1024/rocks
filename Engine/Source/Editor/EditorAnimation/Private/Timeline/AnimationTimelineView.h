@@ -34,6 +34,7 @@ namespace rocks::editor {
 class AnimationTimelinePreferences;
 class AnimationTimelineRowList;
 class AnimationTimelineRowSource;
+class AnimationTimelineTrackArea;
 
 // 줄 이름과 트랙을 나란히 보이는 화면이다(Docs/Design/AnimationComposition 13.14.5절 — UE
 // SAnimTimeline). 왼쪽에 찾기 칸, 현재 시간, 줄 이름이 있고 오른쪽에 눈금과 트랙이 있다. 아래의
@@ -93,6 +94,8 @@ public:
 
     // 전체 길이에 양쪽의 여유를 두고 맞춘다. 길이가 0이면 0–1초다.
     void ZoomToFit() noexcept;
+    // range(초)에 같은 여유를 두고 맞춘다. 길이가 없거나 비유한이면 아무 일도 하지 않는다.
+    void ZoomTo(const Interval<double>& range) noexcept;
     // time이 보이는 범위 밖이면 가운데로 옮긴다. 확대는 그대로다.
     void RevealTime(double time) noexcept;
     // 가려진 줄이면 다 보이게 넘긴다. 줄이 화면보다 높으면 위를 맞춘다.
@@ -109,6 +112,8 @@ public:
     // Initialize가 성공한 뒤에만 부른다.
     ui::TrackLaneView& Lanes() const noexcept;
     ui::TimeScale& Scale() const noexcept;
+    // 트랙을 감싼 요소다. 편집기의 키, 메뉴, 끌어 놓기를 단다. Release가 뗀다.
+    AnimationTimelineTrackArea& TrackArea() const noexcept;
 
     // ---- 시험 ----
 
@@ -172,6 +177,7 @@ private:
     SharedPtr<AnimationTimelineRowList> rows_;
     SharedPtr<ui::TimeRuler> ruler_;
     SharedPtr<ui::TrackLaneView> lanes_;
+    SharedPtr<AnimationTimelineTrackArea> area_;
     SharedPtr<ui::ComboButton> options_;
     SharedPtr<ui::UiTimer> timer_;
 

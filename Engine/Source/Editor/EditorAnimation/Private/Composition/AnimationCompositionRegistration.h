@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <EditorFramework/Commands/CommandSetToken.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
@@ -17,6 +18,7 @@ class ModuleLease;
 
 namespace rocks::ui {
 
+class CommandSet;
 class Element;
 class ToolBarBuilder;
 
@@ -27,18 +29,19 @@ namespace rocks::editor {
 class AnimationCompositionWindow;
 class AnimationTimelinePreferences;
 class AssetKindRegistry;
+class EditorCommands;
 class EditorNotifications;
 class MenuFillContext;
 class MenuRegistry;
 class ShellExtensions;
 
 // 컴포지션 편집기의 셸 등록이다(Docs/Design/AnimationComposition 13.2, 13.14절): 에셋 종류, 빈
-// 컴포지션을 만드는 방법, 클립의 문맥 메뉴에서 만드는 항목, 툴바의 상태 아이콘, 편집기. 소유
-// 스레드 전용이다.
+// 컴포지션을 만드는 방법, 클립의 문맥 메뉴에서 만드는 항목, 명령 셋, 툴바의 상태 아이콘, 편집기.
+// 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
-//                                .menus = shell->Menus(),
+//                                .commands = shell->Commands(), .menus = shell->Menus(),
 //                                .notifications = shell->Notifications(),
 //                                .preferences = timelinePreferences, .platform = clipboard},
 //                               context.Lease());
@@ -49,6 +52,7 @@ public:
     struct Shell {
         ShellExtensions& extensions;
         AssetKindRegistry& kinds;
+        EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
         AnimationTimelinePreferences& preferences;
@@ -71,6 +75,7 @@ public:
 
 private:
     Result<void> RegisterKinds(const Shell& shell, const ModuleLease& lease) noexcept;
+    Result<void> RegisterCommands(EditorCommands& commands, const ModuleLease& lease) noexcept;
     Result<void> RegisterMenus(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterEditor(const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
@@ -86,6 +91,9 @@ private:
     Array<WeakPtr<AnimationCompositionWindow>> windows_;
     AssetKindToken kind_;
     AssetKindToken creation_;
+    // 등록부가 빌린다. 열린 창의 명령 목록도 읽으므로 모듈이 내려갈 때까지 산다.
+    SharedPtr<ui::CommandSet> commandSet_;
+    CommandSetToken commandsToken_;
     MenuOwnerToken menuOwner_;
     ShellExtensionToken editor_;
 };

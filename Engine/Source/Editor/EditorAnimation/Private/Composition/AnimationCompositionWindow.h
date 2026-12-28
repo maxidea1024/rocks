@@ -29,6 +29,9 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class AnimationCompositionCommands;
+class AnimationCompositionDropTarget;
+struct AnimationCompositionWorkspace;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
 class AssetEditorWindow;
@@ -95,6 +98,11 @@ public:
         return *timeline_;
     }
 
+    // Release 뒤에는 null이다.
+    AnimationCompositionCommands* Commands() const noexcept {
+        return commands_.Get();
+    }
+
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
@@ -111,6 +119,9 @@ public:
 
 private:
     Result<void> BuildTimeline(const AnimationCompositionWindowArgs& args) noexcept;
+    // 타임라인의 명령, 메뉴, 끌어 놓기다.
+    Result<void> BuildCommands(const AnimationCompositionWindowArgs& args) noexcept;
+    AnimationCompositionWorkspace MakeWorkspace(const ui::Platform& platform) noexcept;
     Result<void> BuildDetails(const AnimationCompositionWindowArgs& args) noexcept;
     // 놓을 수 있는 클립만 보이는 에셋 선택기다.
     Result<void> BuildClips() noexcept;
@@ -126,13 +137,12 @@ private:
     // 클립의 문제면 그 클립을 쓰는 세그먼트 모두다.
     Result<void> CollectProblemItems(const AnimationCompositionProblem& problem,
                                      Array<ui::TrackItemId>& out) const noexcept;
-    void SelectItems(Span<const ui::TrackItemId> items) noexcept;
     void ShowTab(StringView tab) noexcept;
-    // 접거나 걸러 보이지 않는 줄을 모두 보인다.
-    void ShowAllRows() noexcept;
 
     bool CanUseClip(AssetId clip) noexcept;
     void OpenClip(AssetId clip) noexcept;
+    // Asset Browser에서 보인다.
+    void BrowseClip(AssetId clip) noexcept;
     void Notify(const Text& title, const Text& detail, bool isFailure) noexcept;
     Result<void> FillForSelfCheck() noexcept;
 
@@ -148,6 +158,8 @@ private:
     AnimationCompositionEdits edits_;
     AnimationCompositionTracks tracks_;
     SharedPtr<AnimationTimelineView> timeline_;
+    SharedPtr<AnimationCompositionCommands> commands_;
+    SharedPtr<AnimationCompositionDropTarget> drops_;
     AssetDetailsContent details_{};
     SharedPtr<ui::Element> clips_;
     AssetPickerRefresh refreshClips_{};

@@ -6,6 +6,7 @@
 
 #include "../EditorAnimationLog.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
+#include "AnimationCompositionCommands.h"
 #include "AnimationCompositionCreate.h"
 #include "AnimationCompositionWindow.h"
 
@@ -15,6 +16,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetCategory.h>
@@ -28,6 +31,7 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::editor {
@@ -111,6 +115,10 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
     platform_ = shell.platform;
     auto ready = RegisterKinds(shell, lease);
     if (ready) {
+        ready = RegisterCommands(shell.commands, lease);
+    }
+
+    if (ready) {
         ready = RegisterMenus(shell, lease);
     }
 
@@ -130,6 +138,7 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
 void AnimationCompositionRegistration::Release() noexcept {
     editor_.Reset();
     menuOwner_.Reset();
+    commandsToken_.Reset();
     creation_.Reset();
     kind_.Reset();
     windows_.Clear();
@@ -171,6 +180,43 @@ Result<void> AnimationCompositionRegistration::RegisterKinds(const Shell& shell,
     }
 
     creation_ = Move(creation.Value());
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionRegistration::RegisterCommands(EditorCommands& commands,
+                                                                const ModuleLease& lease) noexcept {
+    if (!commandSet_) {
+        auto made = SharedPtr<ui::CommandSet>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto defined = DefineAnimationCompositionCommands(*made.Value()); !defined) {
+            return defined;
+        }
+
+        commandSet_ = Move(made.Value());
+    }
+
+    // 부모는 단축키가 겹치는지 보는 범위다.
+    const ui::CommandSet* const parent = commands.FindSet(GenericCommandSetName);
+    if (parent == nullptr) {
+        Log::Warning(LogEditorAnimation,
+                     "The composition editor commands have no generic command set to check "
+                     "shortcut clashes against");
+    }
+
+    if (auto parented = commandSet_->SetParent(parent); !parented) {
+        return parented;
+    }
+
+    auto token =
+        commands.RegisterSet(AnimationCompositionEditorCommandSetName, *commandSet_, lease);
+    if (!token) {
+        return Result<void>::Failure(token.Error());
+    }
+
+    commandsToken_ = Move(token.Value());
     return Result<void>::Success();
 }
 

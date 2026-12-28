@@ -6,6 +6,7 @@
 #include "TrackLaneMetrics.h"
 
 #include <ToolElements/Editing/LabelPool.h>
+#include <ToolElements/Editing/ReplaceHandler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveIcons.h>
@@ -243,7 +244,7 @@ double TrackLaneView::MaxScrollOffset() const noexcept {
 }
 
 void TrackLaneView::SetOnScrolled(ChangedHandler&& handler) noexcept {
-    onScrolled_ = Move(handler);
+    ReplaceHandler(onScrolled_, Move(handler));
 }
 
 usize TrackLaneView::VisibleLaneCount() const noexcept {

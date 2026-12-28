@@ -2,9 +2,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionIssueTexts.h"
 #include "../Private/Composition/AnimationCompositionWindow.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
+#include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEditorTestBench.h"
 
@@ -17,6 +19,7 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 
@@ -356,6 +359,55 @@ TEST(EditorAnimation_CompositionWindowClipsFollowTheSkeleton) {
 
     bench.editor->Release();
     CHECK(!bench.picked.filter.Execute(FixedId(ExtraId)));
+}
+
+// 창은 타임라인의 메뉴와 끌어 놓기를 잇고, 놓을 때 열린 메뉴를 닫는다.
+TEST(EditorAnimation_CompositionWindowRunsTimelineCommands) {
+    WindowBench bench;
+    REQUIRE(bench.ready);
+    bench.screen.size = {1200, 800};
+    REQUIRE(bench.screen.Paint());
+    AnimationTimelineTrackArea& area = bench.editor->Timeline().TrackArea();
+    const auto openMenu = [&]() noexcept {
+        const auto box = bench.Lanes().NameBox(bench.Segment(0, 0));
+        return box &&
+               bench.screen.Click(
+                   bench.Lanes().GetGeometry().render.Apply((box->min + box->max) * 0.5f),
+                   input::MouseButton::Right) &&
+               area.Menu()->IsOpen() && bench.screen.Paint();
+    };
+    const auto invoke = [&](StringView text) noexcept {
+        ui::MenuRow* const row = BlendWindowBench::FindRow(area.Menu()->MenuContent(), text);
+        if (row == nullptr || !row->IsEnabled()) {
+            return false;
+        }
+
+        row->Invoke();
+        return bench.screen.Paint();
+    };
+    REQUIRE(openMenu() && invoke("Browse to Asset"));
+    CHECK(bench.browser.shown == FixedId(WalkId) && bench.window.notices == 0);
+    // 클립의 편집기가 없는 셸이다.
+    REQUIRE(openMenu() && invoke("Open Asset"));
+    CHECK(bench.window.notices == 1 &&
+          ShowsAs(bench.window.notice, "The animation clip could not be opened"));
+
+    const auto drag = SharedPtr<AssetDragOperation>::TryMake(
+        bench.screen.allocator, bench.screen.allocator, SharedPtr<ui::TextShaper>());
+    const AssetDragItem run = BlendWindowBench::Item("/Game/Run", RunId);
+    REQUIRE(drag && drag.Value()->Initialize(Span<const AssetDragItem>(&run, 1),
+                                             Text::FromValue("Dragged")));
+    const auto box = bench.Lanes().NameBox(bench.Segment(1, 0));
+    REQUIRE(box);
+    const ui::DragEvent event = BlendWindowBench::EventAt(
+        drag.Value(), bench.Lanes().GetGeometry().render.Apply((box->min + box->max) * 0.5f));
+    REQUIRE(area.OnDragOver(event) == ui::DragOverReply::Accept && area.OnDrop(event));
+    CHECK(bench.assets.Order(1, "Jog,Run"));
+
+    REQUIRE(openMenu());
+    bench.editor->Release();
+    CHECK(!area.Menu()->IsOpen() && bench.editor->Commands() == nullptr);
+    CHECK(area.OnDragOver(event) == ui::DragOverReply::Unhandled && bench.screen.Paint());
 }
 
 TEST(EditorAnimation_CompositionStatusSummary) {

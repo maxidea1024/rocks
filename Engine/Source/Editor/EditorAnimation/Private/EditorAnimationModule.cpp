@@ -80,6 +80,7 @@ public:
         auto compositions = compositions_.Register(
             {.extensions = shell->Extensions(),
              .kinds = shell->AssetKinds(),
+             .commands = shell->Commands(),
              .menus = shell->Menus(),
              .notifications = shell->Notifications(),
              .preferences = timelinePreferences_,

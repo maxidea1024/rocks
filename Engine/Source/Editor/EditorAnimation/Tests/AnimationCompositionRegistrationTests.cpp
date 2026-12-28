@@ -35,6 +35,7 @@ constexpr StringView ClipMenu = "AssetBrowser.AssetContextMenu.AnimationClip";
 AnimationCompositionRegistration::Shell ShellOf(CompositionEditorBench& bench) noexcept {
     return {.extensions = bench.extensions,
             .kinds = bench.kinds,
+            .commands = bench.shell.commands,
             .menus = bench.menus,
             .notifications = bench.notifications,
             .preferences = bench.preferences,
@@ -44,7 +45,8 @@ AnimationCompositionRegistration::Shell ShellOf(CompositionEditorBench& bench) n
 bool HasNothing(const CompositionEditorBench& bench) noexcept {
     const TypeId type = ObjectTypeIdOf<AnimationComposition>();
     return bench.kinds.FindExact(type) == nullptr && bench.kinds.Creations().IsEmpty() &&
-           bench.extensions.AssetEditorName(type).IsEmpty();
+           bench.extensions.AssetEditorName(type).IsEmpty() &&
+           bench.shell.commands.FindSet(AnimationCompositionEditorCommandSetName) == nullptr;
 }
 
 } // namespace
@@ -64,6 +66,11 @@ TEST(EditorAnimation_CompositionRegistrationRegistersTheKindAndEditor) {
     CHECK(bench.kinds.Creations()[0].desc.begin.IsBound());
     CHECK(bench.kinds.Creations()[0].desc.defaultName == "NewAnimationComposition");
     CHECK(bench.extensions.AssetEditorName(type) == AnimationCompositionEditorName);
+    const ui::CommandSet* const commands =
+        bench.shell.commands.FindSet(AnimationCompositionEditorCommandSetName);
+    REQUIRE(commands != nullptr);
+    const auto fit = bench.shell.commands.Bindings().FindByChord({.key = input::Key::F}, *commands);
+    CHECK(fit && fit->command == AnimationCompositionZoomToFitCommand);
 
     CHECK(registration.Register(ShellOf(bench), {}).Error() == ErrorCode::AlreadyExists);
     AnimationCompositionRegistration other(bench.screen.allocator);
