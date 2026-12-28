@@ -83,7 +83,8 @@ public:
     Result<StreamedTextureId> Add(const StreamedTextureDesc& desc) noexcept;
 
     // 등록을 지운다. 진행 중인 전송은 취소하고 결과는 버린다. 부른 뒤 바로 handle을 Retire해도
-    // 된다. 사용 기록은 남는다. 죽은 id는 무시한다.
+    // 된다. 사용 기록은 남는다. 죽은 id는 무시한다. 같은 handle을 다시 등록하려면 렌더 lane을 비운
+    // 뒤 장치 텍스처의 mip 수를 새로 읽어야 한다: 이미 lane에서 돌던 전송은 끝까지 간다.
     void Remove(StreamedTextureId texture) noexcept;
 
     // asset의 사용 기록을 이 등록으로 옮긴다. 전의 primary 등록은 기록이 없는 등록이 된다. 죽은
@@ -118,7 +119,8 @@ public:
     void RemoveUser(TextureUserId user) noexcept;
 
     // 크기를 재지 않는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
-    // 텍스처는 관찰 지점이 없어도 모든 mip을 요구한다. 오류: null InvalidArgument, 할당 실패.
+    // 텍스처는 관찰 지점이 없어도 모든 mip을 요구한다. 오류: null InvalidArgument, Shutdown 뒤
+    // ShuttingDown, 할당 실패 OutOfMemory.
     // 없는 것을 빼면 무시한다.
     Result<void> AddUnmeasuredUser(AssetId texture) noexcept;
     void RemoveUnmeasuredUser(AssetId texture) noexcept;
@@ -248,6 +250,7 @@ private:
     // ---- 전송 ----
     void CollectTransfers() noexcept;
     TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed) noexcept;
+    void ReportChange(uint32 index, ErrorCode error) noexcept;
     TransferStart FailTransfer(uint32 index, uint32 targetMips, ErrorCode error) noexcept;
     // 거짓이면 staging이나 메모리가 모자라 멈췄다.
     bool StartFixedTransfers() noexcept;
@@ -260,6 +263,8 @@ private:
     // 관찰 지점을 옮겨 적는다. 전과 다르면 변경으로 센다. 할당에 실패하면 거짓이다.
     bool StoreInput(const TextureStreamerInput& input) noexcept;
     void RunCycle() noexcept;
+    // 계산 작업을 도로 가져오거나 끝나기를 기다린다.
+    void StopCycleTask() noexcept;
     void WaitForCycle() noexcept;
     // 거둘 Tick이면 끝나기를 기다려 거두고 참을 돌려준다.
     bool CollectCycle() noexcept;
@@ -270,6 +275,7 @@ private:
     bool SyncUse(uint32 index) noexcept;
     // 계획이나 전송을 준비하지 못한 까닭을 적는다. 다시 성공할 때까지 한 번만 적는다.
     void LogPlanFailure(ErrorCode error) noexcept;
+    void LogTransferFailure(ErrorCode error) noexcept;
 
     Allocator& allocator_;
     WorkerScheduler* scheduler_ = nullptr;
@@ -319,11 +325,14 @@ private:
     // 새 요청을 내지 않은 마지막 계산이 본 변경이다.
     uint64 settledSerial_ = 0;
     streaming::ResidencyStats planStats_;
+    // 계획에 등록된 텍스처의 수다.
+    usize plannedTextures_ = 0;
     // 진행 중인 고정 전송이 만드는 텍스처의 바이트다(지운 등록의 것도 끝날 때까지 센다).
     uint64 fixedTransferBytes_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;
     bool planFailureLogged_ = false;
+    bool transferFailureLogged_ = false;
 };
 
 } // namespace rocks

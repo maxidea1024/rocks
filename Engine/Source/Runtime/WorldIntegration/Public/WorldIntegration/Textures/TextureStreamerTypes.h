@@ -96,6 +96,9 @@ struct TextureStreamerInput {
 // Tick 하나에서 끝난 전송의 결과다.
 struct StreamedTextureChange {
     StreamedTextureId texture;
+    // 등록할 때 준 값이다.
+    AssetId asset;
+    render::RenderHandle handle;
     // 지금 상주하는 mip 수다.
     uint32 residentMips = 0;
     // None이면 바뀌었다. 아니면 그 전송이 실패했고 mip 수는 그대로다.

@@ -40,9 +40,9 @@ void TextureStreamer::CollectTransfers() noexcept {
         row->residentMips = result.residentMips;
         row->requestedMips = result.residentMips;
         if (result.error == ErrorCode::None) {
-            (void)changes_.TryPushBack({.texture = StreamedTextureId{textures_.HandleAt(index)},
-                                        .residentMips = result.residentMips,
-                                        .error = ErrorCode::None});
+            // 전에 실패한 올림은 지금의 상주 mip 수에서는 뜻이 없다.
+            row->failedMips = 0;
+            ReportChange(index, ErrorCode::None);
         } else if (result.error != ErrorCode::Cancelled) {
             (void)FailTransfer(index, result.targetMips, result.error);
         }
@@ -51,17 +51,26 @@ void TextureStreamer::CollectTransfers() noexcept {
     }
 }
 
+void TextureStreamer::ReportChange(uint32 index, ErrorCode error) noexcept {
+    // 자리는 등록할 때 잡아 두었다.
+    const TextureRow& row = textures_.ElementAt(index);
+    (void)changes_.TryPushBack({.texture = StreamedTextureId{textures_.HandleAt(index)},
+                                .asset = row.desc.asset,
+                                .handle = row.desc.handle,
+                                .residentMips = row.residentMips,
+                                .error = error});
+}
+
 TextureStreamer::TransferStart TextureStreamer::FailTransfer(uint32 index, uint32 targetMips,
                                                              ErrorCode error) noexcept {
     TextureRow& row = textures_.ElementAt(index);
     row.failedMips = targetMips;
-    if (targetMips > row.residentMips && FixedTarget(row) != 0) {
+    // 고정 목표보다 큰 mip을 읽던 전송이면 고정 목표까지는 아직 해 보지 않았다.
+    if (targetMips > row.residentMips && targetMips <= FixedTarget(row)) {
         row.fixedFailed = true;
     }
 
-    (void)changes_.TryPushBack({.texture = StreamedTextureId{textures_.HandleAt(index)},
-                                .residentMips = row.residentMips,
-                                .error = error});
+    ReportChange(index, error);
     MarkTexture(index);
     Log::Warning(LogTextureStreamer,
                  "Texture {Asset} could not change from {Resident} to {Target} mips: {Error}",
@@ -75,8 +84,8 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
                                                               bool fixed) noexcept {
     TextureRow& row = textures_.ElementAt(index);
     // 결과를 받는 일이 실패하지 않도록 자리를 먼저 잡는다.
-    if (!results_.TryEnsureCapacity(transfers_.Stats().active + 1)) {
-        LogPlanFailure(ErrorCode::OutOfMemory);
+    if (!results_.TryEnsureCapacity(transfers_.ActiveCount() + 1)) {
+        LogTransferFailure(ErrorCode::OutOfMemory);
         return TransferStart::Later;
     }
 
@@ -114,7 +123,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
 
         const ErrorCode error = begun.Error();
         if (error == ErrorCode::OutOfMemory) {
-            LogPlanFailure(ErrorCode::OutOfMemory);
+            LogTransferFailure(error);
         }
 
         // 줄여 본 것까지 모두 안 되므로 가장 작은 mip 수를 실패로 적는다.
@@ -127,7 +136,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     if (slot >= activeTransfers_.Size() && !activeTransfers_.TryResize(slot + 1)) {
         // 결과를 등록에 이을 수 없으므로 되돌린다. 자리가 없는 결과는 CollectTransfers가 버린다.
         transfers_.Cancel(transfer);
-        LogPlanFailure(ErrorCode::OutOfMemory);
+        LogTransferFailure(ErrorCode::OutOfMemory);
         return TransferStart::Later;
     }
 
@@ -138,9 +147,19 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     row.transfer = transfer;
     row.requestedMips = desc.targetMips;
     row.transferring = true;
+    transferFailureLogged_ = false;
     // 진행 중인 전송의 목표를 다음 계산이 알게 한다.
     MarkTexture(index);
     return TransferStart::Started;
+}
+
+void TextureStreamer::LogTransferFailure(ErrorCode error) noexcept {
+    if (!transferFailureLogged_) {
+        transferFailureLogged_ = true;
+        Log::Error(LogTextureStreamer,
+                   "A texture mip transfer could not start: {Error}; it is tried again",
+                   ErrorCodeName(error));
+    }
 }
 
 bool TextureStreamer::StartFixedTransfers() noexcept {

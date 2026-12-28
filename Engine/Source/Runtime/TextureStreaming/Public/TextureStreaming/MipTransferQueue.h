@@ -158,6 +158,10 @@ public:
     void WaitForReads() noexcept;
 
     MipTransferStats Stats() const noexcept;
+    // 결과를 아직 넘기지 않은 전송의 수다(Stats().active와 같다). 전송을 훑지 않는다.
+    usize ActiveCount() const noexcept {
+        return transfers_.Size();
+    }
 
 private:
     static void OnReadComplete(render::RenderStreamRead& read, ErrorCode error) noexcept;

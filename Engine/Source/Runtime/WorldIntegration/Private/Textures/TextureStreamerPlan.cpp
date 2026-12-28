@@ -96,20 +96,26 @@ void TextureStreamer::RunCycle() noexcept {
     cycleDone_ = true;
 }
 
+void TextureStreamer::StopCycleTask() noexcept {
+    if (!cycleTask_.IsValid()) {
+        return;
+    }
+
+    // worker가 아직 꺼내지 않았으면 도로 가져온다. 바쁜 worker를 기다리지 않는다.
+    auto revoked = cycleTask_.TryRevoke();
+    if (!revoked || !revoked.Value()) {
+        (void)cycleTask_.Wait();
+    }
+
+    cycleTask_.Reset();
+}
+
 void TextureStreamer::WaitForCycle() noexcept {
     if (!cycleRunning_) {
         return;
     }
 
-    if (cycleTask_.IsValid()) {
-        // worker가 아직 꺼내지 않았으면 도로 가져와 여기서 한다. 바쁜 worker를 기다리지 않는다.
-        auto revoked = cycleTask_.TryRevoke();
-        if (!revoked || !revoked.Value()) {
-            (void)cycleTask_.Wait();
-        }
-
-        cycleTask_.Reset();
-    }
+    StopCycleTask();
 
     // 작업이 없었거나, 회수했거나, scheduler가 작업을 취소했다.
     if (!cycleDone_) {
@@ -146,27 +152,25 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
         return;
     }
 
+    cycleSerial_ = changeSerial_;
+    if (plannedTextures_ == 0) {
+        // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않고, 등록을 훑지도 않는다.
+        planStats_ = {};
+        settledSerial_ = cycleSerial_;
+        return;
+    }
+
     streaming::ResidencyInput plan;
     plan.viewpoints = viewpoints_.View();
     plan.confirmedFrame = input.confirmedFrame;
     plan.drawnFramesKnown = input.drawnFramesKnown;
     plan.nonStreamingBytes = input.nonStreamingBytes;
-    bool anyPlanned = false;
     for (const TextureRow& row : textures_) {
-        anyPlanned = anyPlanned || row.planned;
         if (FixedTarget(row) != 0) {
             const uint32 mips = row.transferring ? math::Max(row.residentMips, row.requestedMips)
                                                  : row.residentMips;
             plan.nonStreamingBytes += row.desc.plan.BytesFor(mips);
         }
-    }
-
-    cycleSerial_ = changeSerial_;
-    if (!anyPlanned) {
-        // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않는다.
-        planStats_ = {};
-        settledSerial_ = cycleSerial_;
-        return;
     }
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
@@ -240,6 +244,7 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
         if (row->planned) {
             (void)planner_.RemoveTexture(row->planHandle);
             row->planned = false;
+            --plannedTextures_;
             if (primary) {
                 MarkUsesOfAsset(row->asset);
             }
@@ -267,6 +272,7 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
         texturesByPlan_[slot] = index;
         row->planHandle = added.Value();
         row->planned = true;
+        ++plannedTextures_;
         if (primary) {
             MarkUsesOfAsset(row->asset);
         }
@@ -277,7 +283,7 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
     (void)planner_.SetResidency(row->planHandle, row->residentMips,
                                 row->transferring ? row->requestedMips : row->residentMips);
     if (row->failedMips != 0) {
-        // 그 사이 상주 mip 수가 같은 값이 되었으면 계획이 거절하고, 그때는 알릴 것도 없다.
+        // 실패한 목표가 지금의 상주 mip 수와 같으면 계획이 거절하고, 그때는 알릴 것도 없다.
         (void)planner_.ReportFailure(row->planHandle, row->failedMips);
         row->failedMips = 0;
     }
@@ -326,7 +332,7 @@ bool TextureStreamer::SyncUse(uint32 index) noexcept {
 
 bool TextureStreamer::IsSettled() const noexcept {
     return shutDown_ || (settledSerial_ == changeSerial_ && waitingFixed_.IsEmpty() &&
-                         transfers_.Stats().active == 0);
+                         transfers_.ActiveCount() == 0);
 }
 
 void TextureStreamer::LogPlanFailure(ErrorCode error) noexcept {
@@ -345,15 +351,23 @@ void TextureStreamer::Shutdown() noexcept {
     }
 
     shutDown_ = true;
-    WaitForCycle();
+    // 결과를 쓰지 않으므로 worker가 꺼내지 않은 계산은 하지 않는다.
+    StopCycleTask();
     cycleRunning_ = false;
+    plannedTextures_ = 0;
 
     // 전송 큐가 정한 순서다(MipTransferQueue.h). 결과의 자리는 전송을 시작할 때 잡아 두었다.
     transfers_.CancelAll();
     transfers_.WaitForReads();
     results_.Clear();
     (void)transfers_.Update(results_);
-    (void)lane_.Drain(render::RenderDrainReason::Shutdown);
+    if (auto drained = lane_.Drain(render::RenderDrainReason::Shutdown); !drained) {
+        // lane에 남은 전송은 끝낼 수 없다. 이어지는 큐의 파괴가 Fatal로 멈춘다.
+        Log::Error(LogTextureStreamer,
+                   "The render lane could not finish the running mip transfers: {Error}",
+                   ErrorCodeName(drained.Error()));
+    }
+
     (void)transfers_.Update(results_);
 
     results_.Clear();

@@ -136,6 +136,7 @@ void TextureStreamer::Remove(StreamedTextureId texture) noexcept {
 
     if (row.planned) {
         (void)removedTextures_.TryPushBack(row.planHandle);
+        --plannedTextures_;
     }
 
     const uint32 asset = row.asset;

@@ -414,6 +414,163 @@ TEST(TextureStreamer_FailedTransfersAreNotRepeated) {
     CHECK(!rig.streamer.HasFixedFailed(fixed));
 }
 
+// 다시 시도해 성공한 뒤에는 전의 실패가 계획의 내림을 막지 않는다.
+TEST(TextureStreamer_SuccessForgetsTheEarlierFailure) {
+    StreamerRig rig;
+    rig.settings.poolBytes = 1 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    rig.Configure();
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    rig.streamer.SetFixedMips(texture, 9);
+    rig.mips.source.failPart = 2;
+    rig.Settle();
+    CHECK(rig.streamer.HasFixedFailed(texture) && rig.streamer.ResidentMips(texture) == 4);
+
+    rig.mips.source.failPart = ~0u;
+    rig.streamer.SetFixedMips(texture, 11);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+    // 예산(1 MiB)에는 mip 9개까지 들어간다. 9개로 내리는 전송은 실패한 적이 없다.
+    rig.streamer.SetFixedMips(texture, 0);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+}
+
+// 고정 목표보다 큰 mip을 읽던 전송이 실패해도 고정 목표까지는 올린다.
+TEST(TextureStreamer_LargerFailedTransferDoesNotStopASmallerTarget) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.streamer.SetFixedMips(texture, 11);
+    rig.Tick();
+    REQUIRE(rig.mips.source.pending.Size() == 7);
+    rig.streamer.SetFixedMips(texture, 8);
+    rig.mips.source.Complete(ErrorCode::CorruptData);
+    rig.mips.source.CompleteAll();
+    rig.Tick();
+    CHECK(!rig.streamer.HasFixedFailed(texture) && !rig.streamer.IsSettled());
+    REQUIRE(rig.streamer.Changes().Size() == 1);
+    const StreamedTextureChange& change = rig.streamer.Changes()[0];
+    CHECK(change.error == ErrorCode::CorruptData && change.residentMips == 4);
+    CHECK(change.texture == texture && change.asset == AssetOf(1) && !change.handle.IsNull());
+    rig.mips.source.immediate = true;
+    rig.mips.source.CompleteAll();
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 8 && rig.streamer.HasReachedFixedMips(texture));
+}
+
+// 올리거나 내리는 전송이 lane에 있을 때 고정 목표를 준다. 내림은 취소되거나 끝난 뒤 다시 오른다.
+TEST(TextureStreamer_FixedTargetDuringATransfer) {
+    for (const render::RenderLaneMode mode : streaming::transfer_test::BothModes) {
+        StreamerRig rig(nullptr, mode);
+        const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+        const TextureUserId user = rig.Use(AssetOf(1), 1.0, 1024.0f);
+        rig.Settle();
+        REQUIRE(rig.streamer.ResidentMips(texture) == 11);
+        rig.settings.poolBytes = 1 * Mebibyte;
+        rig.settings.marginBytes = 0;
+        rig.Configure();
+        REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(64.0)));
+        // 내림이 시작될 때까지 돈다.
+        for (uint32 tick = 0; tick < 20 && rig.streamer.Stats().transfers.active == 0; ++tick) {
+            rig.streamer.Tick(rig.input);
+        }
+
+        REQUIRE(rig.streamer.Stats().transfers.active == 1);
+        rig.streamer.SetFixedMips(texture, 11);
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(texture) == 11);
+
+        // 읽는 중의 올림이 새 고정 목표를 넘어도 끝까지 간다.
+        rig.mips.source.immediate = false;
+        const StreamedTextureId growing = rig.Add(AssetOf(2), 9, 3);
+        rig.streamer.SetFixedMips(growing, 9);
+        rig.Tick();
+        rig.streamer.SetFixedMips(growing, 5);
+        CHECK(!rig.streamer.HasReachedFixedMips(growing));
+        rig.mips.source.CompleteAll();
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(growing) == 9);
+    }
+}
+
+// lane 스레드가 전송을 쥐고 있는 동안 등록을 지우고 handle을 회수한다. 끝내기도 그것을 기다린다.
+TEST(TextureStreamer_LaneThreadHoldsTheTransfer) {
+    for (const bool shutdown : {false, true}) {
+        StreamerRig rig(nullptr, render::RenderLaneMode::Thread);
+        platform::ManualResetEvent entered;
+        platform::ManualResetEvent open;
+        StreamedTextureDesc desc = rig.Describe(AssetOf(1), 9, 3);
+        desc.fixedMips = 9;
+        const StreamedTextureId texture = rig.Add(desc);
+        streaming::transfer_test::LaneGate gate{&entered, &open};
+        REQUIRE(rig.transfer.lane.PostResource(Move(gate),
+                                               &streaming::transfer_test::TransferRig::WaitOnLane));
+        REQUIRE(entered.Wait() == platform::WaitResult::Signaled);
+        // 읽기는 바로 끝나므로 둘째 Tick이 lane에 넘긴다. lane은 아직 막혀 있다.
+        rig.streamer.Tick(rig.input);
+        rig.streamer.Tick(rig.input);
+        CHECK(rig.streamer.Stats().transfers.active == 1);
+        CHECK(rig.streamer.ResidentMips(texture) == 3);
+        if (shutdown) {
+            open.Signal();
+            rig.streamer.Shutdown();
+            CHECK(rig.mips.source.releases == 1);
+        } else {
+            rig.streamer.Remove(texture);
+            REQUIRE(rig.transfer.lane.Retire(desc.handle));
+            open.Signal();
+            rig.Settle();
+            CHECK(rig.streamer.Changes().IsEmpty() && rig.streamer.Stats().textures == 0);
+            CHECK(rig.mips.source.releases == 1);
+        }
+    }
+}
+
+// 비스트리밍 바이트는 풀에서 빠진다.
+TEST(TextureStreamer_NonStreamingBytesShrinkThePool) {
+    StreamerRig rig;
+    rig.settings.poolBytes = 8 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    // 늘어난 예산은 임시 상한보다 많이 늘었을 때만 쓴다(4.10절). 여기서는 바로 쓰게 한다.
+    rig.settings.temporaryBytes = 1;
+    rig.Configure();
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+    rig.input.nonStreamingBytes = 7 * Mebibyte;
+    rig.Tick();
+    CHECK(!rig.streamer.IsSettled());
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+    // 고정 목표인 등록의 바이트도 빠진다.
+    rig.input.nonStreamingBytes = 0;
+    StreamedTextureDesc desc = rig.Describe(AssetOf(2), 11, 4);
+    desc.fixedMips = 11;
+    rig.Add(desc);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 10);
+}
+
+// 렌더러가 그리지 않았다고 알린 텍스처는 요구가 줄고, 그린 텍스처는 그대로다.
+TEST(TextureStreamer_DrawnFramesReachThePlan) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+    rig.input.drawnFramesKnown = true;
+    rig.input.confirmedFrame = 1000;
+    rig.Tick();
+    CHECK(!rig.streamer.IsSettled());
+    rig.Settle();
+    auto hidden = rig.streamer.FindResidency(texture);
+    REQUIRE(hidden);
+    CHECK(hidden.Value().idealMips < 11);
+}
+
 TEST(TextureStreamer_SourcesThatCannotOpenFail) {
     StreamerRig rig;
     rig.mips.openError = ErrorCode::NotFound;

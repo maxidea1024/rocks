@@ -1,8 +1,10 @@
 #include "TextureStreamerTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Function.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <TestSupport/NFailAllocator.h>
 
 using namespace rocks;
@@ -28,7 +30,7 @@ public:
     void Step() noexcept {
         const uint32 user = random_.NextUInt32Below(UserCount);
         const uint32 texture = random_.NextUInt32Below(TextureCount);
-        switch (random_.NextUInt32Below(8)) {
+        switch (random_.NextUInt32Below(10)) {
         case 0:
             if (textures_[texture].IsNull()) {
                 StreamedTextureDesc& desc = descs_[texture];
@@ -56,10 +58,27 @@ public:
                 CHECK(rig_.streamer.MoveUser(users_[user], bounds_[user]));
             }
             break;
+        case 5:
+            // 가끔 끄고, 끈 것은 곧 다시 켠다.
+            rig_.streamer.SetEnabled(!rig_.streamer.IsEnabled() || random_.NextUInt32Below(4) != 0);
+            break;
+        case 6:
+            // mip 하나를 한동안 읽지 못한다.
+            rig_.mips.source.failPart = random_.NextBool() ? random_.NextUInt32Below(4) : ~0u;
+            break;
         default:
             SetUses(user);
             break;
         }
+    }
+
+    // 켜고, 실패를 잊는다. 이 뒤의 계획은 지금의 장면만으로 정해진다.
+    void Recover() noexcept {
+        rig_.mips.source.failPart = ~0u;
+        rig_.streamer.SetEnabled(true);
+        // 이미 실패한 전송의 결과를 받은 뒤에 잊는다.
+        rig_.Tick(2);
+        rig_.streamer.ClearFailures();
     }
 
     // 계획이 본 요구가, 지금의 장면을 처음부터 넣은 계획의 것과 같은지다.
@@ -208,6 +227,7 @@ TEST(TextureStreamer_RandomChangesReachTheSamePlan) {
                 }
             }
 
+            scene.Recover();
             rig.Settle();
             scene.CheckAgainstFreshPlan();
         }
@@ -258,6 +278,52 @@ TEST(TextureStreamer_StoppedSchedulerStillPlans) {
     REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(1.0)));
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(texture) == 8);
+}
+
+// worker가 다른 일로 바빠 계산을 꺼내지 못하면 거두는 Tick이 도로 가져와 한다. 끝내기도 worker를
+// 기다리지 않는다.
+TEST(TextureStreamer_BusyWorkerDoesNotDelayThePlan) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 1;
+    REQUIRE(scheduler.Start(config));
+    platform::ManualResetEvent entered;
+    platform::ManualResetEvent open;
+    auto body =
+        Function<void(WorkerTaskContext&)>::TryCreate(allocator, [&](WorkerTaskContext&) noexcept {
+            entered.Signal();
+            CHECK(open.Wait() == platform::WaitResult::Signaled);
+        });
+    REQUIRE(body);
+    auto busy = scheduler.Submit(Move(body.Value()));
+    REQUIRE(busy);
+    REQUIRE(entered.Wait() == platform::WaitResult::Signaled);
+    {
+        StreamerRig rig(&scheduler);
+        const StreamedTextureId texture = rig.Add(AssetOf(1));
+        const TextureUserId user = rig.Use(AssetOf(1), 4.0, 128.0f);
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(texture) == 6);
+
+        // 도는 계산을 기다리는 함수들도 같다.
+        REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(1.0)));
+        rig.Tick();
+        REQUIRE(rig.streamer.FindResidency(texture));
+        rig.streamer.ClearFailures();
+        rig.settings.framesPerUpdate = 4;
+        rig.Configure();
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(texture) == 8);
+
+        REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(2.0)));
+        rig.Tick();
+        rig.streamer.Shutdown();
+    }
+
+    open.Signal();
+    (void)busy.Value().Wait();
+    CHECK(scheduler.Shutdown());
 }
 
 // 예산이 모자라 깎이는 텍스처는 등록한 순서와 상관이 없다.

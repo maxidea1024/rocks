@@ -8,6 +8,15 @@
 // TextureStreamer 시험이 함께 쓰는 도구다(Docs/Design/TextureStreaming 5.7.8절).
 namespace rocks::texture_streamer_test {
 
+// 장치의 프레임 하나를 끝내는 렌더 lane 작업이다.
+struct FrameEnd {};
+
+} // namespace rocks::texture_streamer_test
+
+ROCKS_LANE_TRANSFERABLE(rocks::texture_streamer_test::FrameEnd);
+
+namespace rocks::texture_streamer_test {
+
 using streaming::residency_test::Mebibyte;
 
 inline AssetId AssetOf(uint64 number) noexcept {
@@ -49,12 +58,14 @@ public:
 // 장치, lane, streamer를 한데 묶는다. 원점에 관찰 지점(화면 크기 1)이 하나 있어서, 점 하나에 놓은
 // 기록의 요구 크기는 texelFactor ÷ 거리다. 스트리밍을 켠 채로 시작하고 계산은 다음 Tick에서 거둔다.
 struct StreamerRig {
-    explicit StreamerRig(WorkerScheduler* scheduler = nullptr) noexcept
-        : StreamerRig(scheduler, transfer.allocator) {
+    explicit StreamerRig(WorkerScheduler* scheduler = nullptr,
+                         render::RenderLaneMode mode = render::RenderLaneMode::Inline) noexcept
+        : StreamerRig(scheduler, transfer.allocator, mode) {
     }
 
-    StreamerRig(WorkerScheduler* scheduler, Allocator& streamerAllocator) noexcept
-        : transfer(render::RenderLaneMode::Inline), mips(transfer.allocator),
+    StreamerRig(WorkerScheduler* scheduler, Allocator& streamerAllocator,
+                render::RenderLaneMode mode = render::RenderLaneMode::Inline) noexcept
+        : transfer(mode), mips(transfer.allocator),
           streamer(streamerAllocator, scheduler, transfer.lane, transfer.device, mips),
           view(streaming::residency_test::ViewAt(0.0)) {
         input.viewpoints = Span<const streaming::StreamingViewpoint>(&view, 1);
@@ -108,13 +119,18 @@ struct StreamerRig {
         return added ? added.Value() : TextureUserId{};
     }
 
+    static void EndFrameOnLane(render::RenderLaneContext& context, FrameEnd&) noexcept {
+        CHECK(context.Device().SubmitUploads());
+        CHECK(context.Device().WaitIdle());
+    }
+
     void Tick(uint32 count = 1) noexcept {
         for (uint32 index = 0; index < count; ++index) {
             streamer.Tick(input);
             transfer.Drain();
             // 실제 장치처럼 프레임이 지나면 업로드를 내고 다 쓴 staging을 되찾는다.
-            CHECK(transfer.device.SubmitUploads());
-            CHECK(transfer.device.WaitIdle());
+            CHECK(transfer.lane.PostResource(FrameEnd{}, &EndFrameOnLane));
+            transfer.Drain();
         }
     }
 
