@@ -375,14 +375,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (scratchProject && !args.selfTestScripts.IsEmpty()) {
         const auto directory = Path::Directory(args.selfTestScripts);
         const auto name = Path::BaseFileName(args.selfTestScripts);
-        if (!directory || !name || directory.Value().IsEmpty() || name.Value().IsEmpty()) {
+        if (!directory || !name || name.Value().IsEmpty()) {
             Log::Error(LogEditorFramework,
                        "--self-test-scripts needs the path of a .rocksproject file: {Path}",
                        args.selfTestScripts);
             return ExitCode(ShellExit::InvalidArguments);
         }
 
-        tryoutScripts = {.projectDirectory = directory.Value(),
+        // 폴더 없이 파일 이름만 주면 지금 폴더의 프로젝트다.
+        tryoutScripts = {.projectDirectory =
+                             directory.Value().IsEmpty() ? StringView(".") : directory.Value(),
                          .projectName = name.Value(),
                          .configuration = args.buildConfiguration};
     } else if (!scratchProject && !projectDirectory.IsEmpty()) {

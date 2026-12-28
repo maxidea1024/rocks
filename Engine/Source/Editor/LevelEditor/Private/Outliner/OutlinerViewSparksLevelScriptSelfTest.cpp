@@ -114,7 +114,19 @@ bool OutlinerView::CheckSparksLevelScript(ObjectHandle child,
     }
 
     const usize undoBefore = document->History().UndoCount();
-    const ObjectHandle level = world->PersistentLevel();
+    const ObjectHandle level = session_.Level();
+    // 이 검사가 넣은 스크립트를 되돌린다. 실패해도 불러 뒤의 검사가 바뀐 레벨을 보지 않게 한다.
+    const auto undoAll = [&]() noexcept {
+        while (document->History().UndoCount() > undoBefore) {
+            const usize count = document->History().UndoCount();
+            Step(true);
+            if (document->History().UndoCount() == count) {
+                break;
+            }
+        }
+
+        FlushRebuild();
+    };
     // Actor를 받는 필드가 있는 첫 클래스를 쓴다.
     Guid field;
     for (usize index = 0; index < choices.Size() && field == Guid{}; ++index) {
@@ -135,6 +147,7 @@ bool OutlinerView::CheckSparksLevelScript(ObjectHandle child,
     };
     if (!expect(field != Guid{} && pointsAt(child),
                 "a Sparks level script class has a field that takes the self-test actor")) {
+        undoAll();
         return false;
     }
 
@@ -203,15 +216,7 @@ bool OutlinerView::CheckSparksLevelScript(ObjectHandle child,
     }
 
     deletion_.Close();
-    while (document->History().UndoCount() > undoBefore) {
-        const usize count = document->History().UndoCount();
-        Step(true);
-        if (document->History().UndoCount() == count) {
-            break;
-        }
-    }
-
-    FlushRebuild();
+    undoAll();
     expect(world->GetLevelScript(level).IsNull() && document->History().UndoCount() == undoBefore,
            "undo removes the Sparks level script of the check");
     WarnOutlinerCommand(OutlinerActions::Select(Target(), one), "select the self-test child");

@@ -79,7 +79,8 @@ bool OutlinerView::CheckLevelScriptRow(ObjectHandle parent, ObjectHandle child,
     }
 
     const usize undoBefore = document->History().UndoCount();
-    const ObjectHandle level = world->PersistentLevel();
+    // Outliner가 보이는 것은 연 레벨이다. World의 persistent Level은 따로 있다.
+    const ObjectHandle level = session_.Level();
     CommandHeader header;
     header.document = document->Id();
     const CommandResult made =
