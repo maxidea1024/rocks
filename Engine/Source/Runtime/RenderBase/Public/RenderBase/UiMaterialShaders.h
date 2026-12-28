@@ -4,8 +4,9 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Text/StringView.h>
-#include <Graphics/PipelineState.h>
+#include <Graphics/DeviceTypes.h>
 #include <GraphicsTypes/Sampler.h>
+#include <GraphicsTypes/VertexFormat.h>
 #include <ShaderCore/ShaderType.h>
 
 // UserInterface 영역 머티리얼을 그리는 셰이더의 이름과 상수다(Docs/Design/RenderTargetTexture
