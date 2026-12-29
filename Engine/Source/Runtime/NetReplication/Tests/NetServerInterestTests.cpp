@@ -197,6 +197,35 @@ TEST(NetServerInterest_FilterChangesKeepTheNear) {
     CHECK((scene.bed.Client(0).host.spawned == 1 && scene.bed.Client(1).host.spawned == 2));
 }
 
+// 필터를 바꾼 표시가 남은 채 끝난 것을 다음 판정이 되살리지 않는다.
+TEST(NetServerInterest_EndedObjectsAreNotRevived) {
+    ReplicationTypes types;
+    InterestBed scene(types);
+    const uint32 awaiting = scene.Server().AwaitingReuse();
+    for (const bool stops : {false, true}) {
+        const auto object = scene.bed.Add();
+        scene.Sync(2);
+        scene.SetFilter(object.id, NetObjectFilter::Spatial);
+        scene.Place(object.id, 0.0);
+        if (stops) {
+            scene.Server().StopReplication(object.id, scene.bed.server.context);
+        } else {
+            scene.Server().Unregister(object.id);
+            CHECK(scene.State(object.id) == NetRecordState::Destroying);
+        }
+
+        scene.Sync(4);
+        CHECK((scene.State(object.id, 0) == NetRecordState::None &&
+               scene.State(object.id, 1) == NetRecordState::None));
+        CHECK(scene.Server().AwaitingReuse() == awaiting);
+        for (const uint32 at : {0u, 1u}) {
+            const auto& host = scene.bed.Client(at).host;
+            CHECK((host.destroyed == 1 && host.detached == (stops ? 1u : 0u)));
+            CHECK(host.spawned == (stops ? 2u : 1u));
+        }
+    }
+}
+
 // 소유는 거리를 이긴다. 얻으면 바로 오고 잃으면 지연 뒤에 간다.
 TEST(NetServerInterest_OwnersReceiveFromAfar) {
     ReplicationTypes types;
