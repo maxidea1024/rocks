@@ -37,7 +37,7 @@ constexpr Vec4 ModesPanelMessagePadding{8, 8, 8, 8};
 } // namespace
 
 EditorModesPanel::EditorModesPanel(const PanelContext& context, const Args& args) noexcept
-    : ui::Element(context.allocator), context_(context), args_(args) {
+    : ui::Element(context.allocator), context_(context), args_(args), deletion_(context.allocator) {
 }
 
 EditorModesPanel::~EditorModesPanel() noexcept {
@@ -83,20 +83,20 @@ Result<void> EditorModesPanel::BuildCommands() noexcept {
         return Result<void>::Failure(list.Error());
     }
 
-    edits_.Initialize({.owner = this,
-                       .modes = args_.modes,
-                       .tryout = context_.tryout,
-                       .isDraggingGizmo = Delegate<bool()>::CreateLambda([this]() noexcept {
-                           return args_.tracker != nullptr && args_.tracker->IsDraggingGizmo();
-                       }),
-                       .canDelete = Delegate<bool()>::CreateLambda([this]() noexcept {
-                           return context_.levels != nullptr &&
-                                  CanDeleteLevelSelection(context_.allocator, *context_.levels,
-                                                          context_.tryout);
-                       }),
-                       .deleteSelection = Delegate<void()>::CreateLambda([this]() noexcept {
-                           DeleteLevelSelection(context_.allocator, *context_.levels);
-                       })});
+    edits_.Initialize(
+        {.owner = this,
+         .modes = args_.modes,
+         .tryout = context_.tryout,
+         .isDraggingGizmo = Delegate<bool()>::CreateLambda([this]() noexcept {
+             return args_.tracker != nullptr && args_.tracker->IsDraggingGizmo();
+         }),
+         .canDelete = Delegate<bool()>::CreateLambda([this]() noexcept {
+             return context_.levels != nullptr &&
+                    CanDeleteLevelSelection(context_.allocator, *context_.levels, context_.tryout);
+         }),
+         .deleteSelection = Delegate<void()>::CreateLambda([this]() noexcept {
+             deletion_.Run({.source = *context_.levels, .from = *this, .shaper = context_.shaper});
+         })});
     Result<void> mapped = edits_.Map(*list.Value(), *generic);
     if (mapped) {
         editCommands_ = Move(list.Value());

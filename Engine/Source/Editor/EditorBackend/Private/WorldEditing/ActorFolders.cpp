@@ -16,6 +16,7 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorFolderSources.h>
+#include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <World/Actor.generated.h>
@@ -292,6 +293,18 @@ CommandResult GatherSources(const ActorFolderTarget& target, const ActorFolderTr
                                        [](Actor& value) noexcept { return value.GetLevel(); });
         if (!level || level.Value() != FolderLevel(target) ||
             world.IsPendingDestroy(actors[index])) {
+            CommandResult rejected = FolderRejected(target, CommandIssue::InvalidTarget);
+            rejected.targetIndex = static_cast<uint32>(index);
+            return rejected;
+        }
+
+        // 레벨 스크립트는 Outliner에 제 자리가 있다(LevelScript 11.10절).
+        auto script = IsLevelScriptActor(world, actors[index]);
+        if (!script) {
+            return FolderFailed(target, script.Error());
+        }
+
+        if (script.Value()) {
             CommandResult rejected = FolderRejected(target, CommandIssue::InvalidTarget);
             rejected.targetIndex = static_cast<uint32>(index);
             return rejected;

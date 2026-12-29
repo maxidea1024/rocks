@@ -127,6 +127,10 @@ public:
     void OnWorldEndPlay(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
     void OnTickFunction(World& world, uint8 function, const TickContext& context) noexcept override;
+    // 포트 프레임 끝 호출을 돌린다(PlumeSimulationHost::RunPortFrameEnd — Docs/Design/Plume/
+    // 09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절: 그 프레임의 모든 Plume step·다른
+    // tick·파괴 정리 뒤). pause 중에도 돈다(쌓인 일이 없으면 아무것도 하지 않는다).
+    void OnFrameEnd(World& world, const TickContext& context) noexcept override;
 
     // 효과 하나를 더한다: (data, 놓을 phase) 묶음을 찾거나 만들고 인스턴스를 더해 활성한 뒤
     // (PlumeSystemBatch::AddInstance — 다음 무리 tick에 생성) 완료 처리기를 건다. phase는 원하는
@@ -417,6 +421,7 @@ private:
     bool delivering_ = false;
     bool cleanedUp_ = false;
     bool beginWarned_ = false;
+    bool frameEndWarned_ = false;
     bool tickWarned_ = false;
 #if ROCKS_WITH_EDITOR_DATA
     PlumeEditorView editorView_;

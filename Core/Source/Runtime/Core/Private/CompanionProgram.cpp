@@ -58,6 +58,12 @@ bool TrySibling(StringView before, const char* target, StringView after, StringV
            TryProgram(StringView(sibling, static_cast<usize>(written)), name, out, capacity);
 }
 
+// 파일을 마지막으로 쓴 시각이다. 읽지 못하면 0이다.
+int64 ModifiedTicks(const char* path) noexcept {
+    platform::FileInfo info;
+    return platform::PhysicalFileSystem().Stat(path, strlen(path), info) ? info.modifiedTicks : 0;
+}
+
 StringView Slice(StringView text, usize begin, usize end) noexcept {
     return StringView(text.Data() + begin, end - begin);
 }
@@ -116,14 +122,29 @@ bool FindCompanionProgramFrom(StringView name, StringView executableDirectory, c
         }
     }
 
-    if (dashes >= OutputFolderDashes &&
+    char shared[PathBytes] = {};
+    char own[PathBytes] = {};
+    const bool hasShared =
+        dashes >= OutputFolderDashes &&
         TrySibling(Slice(executableDirectory, 0, second), target,
-                   Slice(executableDirectory, last, bytes), name, out, capacity)) {
-        return true;
+                   Slice(executableDirectory, last, bytes), name, shared, sizeof(shared));
+    const bool hasOwn =
+        TrySibling(Slice(executableDirectory, 0, folderEnd), target,
+                   Slice(executableDirectory, folderEnd, bytes), name, own, sizeof(own));
+    if (!hasShared && !hasOwn) {
+        return false;
     }
 
-    return TrySibling(Slice(executableDirectory, 0, folderEnd), target,
-                      Slice(executableDirectory, folderEnd, bytes), name, out, capacity);
+    // 출력 폴더를 직접 정한 빌드와 그러지 않은 빌드를 섞어 쓰면 한쪽에 옛 프로그램이 남는다.
+    const bool isOwn = hasOwn && (!hasShared || ModifiedTicks(own) >= ModifiedTicks(shared));
+    const char* const found = isOwn ? own : shared;
+    const usize foundBytes = strlen(found);
+    if (foundBytes >= capacity) {
+        return false;
+    }
+
+    memcpy(out, found, foundBytes + 1);
+    return true;
 }
 
 } // namespace rocks

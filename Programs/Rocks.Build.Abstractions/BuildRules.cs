@@ -18,10 +18,18 @@ public sealed record BuildContext(string RootDirectory, string OutputDirectory,
     /// 폴더 아래 C++ 원본(<c>.cpp</c>)과 Objective-C++ 원본(<c>.mm</c> — Apple backend 폴더에만 둔다, Docs/Design/MacPlatform.ko.md 6절)을
     /// 이름 순으로 모은다. <c>.mm</c>을 Apple 밖 대상에 넘기면 입력 검증이 거부한다.
     /// </summary>
-    public IReadOnlyList<string> Sources(params string[] directories) => directories
-        .SelectMany(directory => Directory.GetFiles(PathInRoot(directory), "*.cpp", SearchOption.AllDirectories)
-            .Concat(Directory.GetFiles(PathInRoot(directory), "*.mm", SearchOption.AllDirectories)))
-        .Order(StringComparer.Ordinal).ToArray();
+    public IReadOnlyList<string> Sources(params string[] directories)
+    {
+        SourceTreeSnapshot tree = Snapshot ?? new();
+        return directories.Select(PathInRoot).SelectMany(directory => tree.FilesUnder(directory, ".cpp").Concat(tree.FilesUnder(directory, ".mm")))
+            .Order(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>
+    /// 여러 계획이 함께 쓰는 소스 트리 기억이다. null이면 물을 때마다 새로 읽는다. 계획들이 도는 동안 트리가 그대로라고 볼 수 있는 명령만
+    /// 준다(IDE 계획 — Docs/Design/ProjectFiles.ko.md 8.1절).
+    /// </summary>
+    public SourceTreeSnapshot? Snapshot { get; init; }
 
     /// <summary>
     /// 플러그인을 찾는 폴더다(Docs/Design/BuildTargets 3.9절 BD32). 엔진 저장소 빌드는 <c>Engine/Plugins</c>, 설치 SDK 게임

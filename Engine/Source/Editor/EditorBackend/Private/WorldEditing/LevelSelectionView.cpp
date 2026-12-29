@@ -1,3 +1,4 @@
+#include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -84,7 +85,11 @@ bool LevelSelectionView::HasSelectedAncestor(World& world, ObjectHandle componen
         // 골라져 있어 Actor로 보면 모두 빠진다.
         const ObjectHandle parentOwner = world.GetOwningActor(at);
         if (isRoot && parentOwner != owner && index_.Contains(parentOwner)) {
-            return true;
+            // 레벨 스크립트는 옮기지 않으므로 붙은 Actor를 대신하지 못한다.
+            const auto script = IsLevelScriptActor(world, parentOwner);
+            if (!script || !script.Value()) {
+                return true;
+            }
         }
     }
 
@@ -96,6 +101,15 @@ Result<void> LevelSelectionView::ManipulationRoots(World& world,
     out.Clear();
     const bool components = !components_.IsEmpty();
     for (const ObjectHandle handle : components ? components_.View() : actors_.View()) {
+        if (!components) {
+            // 레벨 스크립트의 자리는 뜻이 없다 — Component를 더해 루트가 생겨도 옮기지 않는다
+            // (LevelScript 4.1절). 형을 읽지 못하는 것은 아래에서 루트가 없어 빠진다.
+            const auto script = IsLevelScriptActor(world, handle);
+            if (script && script.Value()) {
+                continue;
+            }
+        }
+
         const ObjectHandle root = components ? handle : LevelSelectionRootOf(world, handle);
         // SceneComponent가 아닌 컴포넌트는 자리가 없다.
         if (root.IsNull() ||

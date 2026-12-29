@@ -107,6 +107,9 @@ Result<void> GraphPinValueEditor::Initialize(Name pin, const GraphNodePinValue& 
         return made;
     }
 
+    // sink가 초점을 돌려받지 않는 화면(Details)에서는 Esc를 칸이 받아 친 글을 되돌린다.
+    ForEachTextBox(Delegate<void(ui::EditableTextBox&)>::CreateLambda(
+        [](ui::EditableTextBox& box) noexcept { box.Editor().SetRevertTextOnEscape(true); }));
     initialized_ = true;
     SyncEnabled();
     return ShowValue();
@@ -729,6 +732,10 @@ bool GraphPinValueEditor::OnPreviewKeyChord(uint32 user, const input::InputEvent
 
 void GraphPinValueEditor::ApplyStyles(const ui::UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
+    if (themeLook_) {
+        return;
+    }
+
     // 핀 칸은 테마 편집 상자 모양에 여백을 좁히고(GD-V53 — 노드 안 좁은 칸) 보통·올림·읽기 전용
     // 바탕을 그래프 값 칸 brush로, 모든 상태의 반경을 값 칸 반경으로 바꾼다(MEG5 — 초점 외곽선 색은
     // 테마 그대로).
@@ -767,6 +774,10 @@ Vec2 GraphPinValueEditor::ComputeDesiredSize(float) const noexcept {
     }
 
     const Vec2 desired = control_->GetDesiredSize();
+    if (themeLook_) {
+        return desired;
+    }
+
     switch (value_.info.kind) {
     case nodegraph::GraphPinValueKind::Float:
     case nodegraph::GraphPinValueKind::Integer:

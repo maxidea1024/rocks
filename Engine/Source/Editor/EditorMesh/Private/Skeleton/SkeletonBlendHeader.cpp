@@ -73,6 +73,16 @@ Result<void> SkeletonBlendHeader::Initialize(Args&& args) noexcept {
                  Delegate<void()>::CreateLambda([this]() noexcept { SyncParts(false); })});
     }
 
+    // 열이 좁으면 긴 이름을 줄여 보인다. 전체 이름은 열 메뉴에 있다.
+    if (ready) {
+        ready = ui::EnableEllipsis(*empty.Value(), allocator_, args_.shaper, ui::NormalFontSize);
+    }
+
+    if (ready) {
+        ready = ui::EnableEllipsis(*editor.Value()->Label(), allocator_, args_.shaper,
+                                   ui::NormalFontSize);
+    }
+
     if (ready) {
         ready = TryAddChild(empty.Value());
     }
@@ -86,7 +96,6 @@ Result<void> SkeletonBlendHeader::Initialize(Args&& args) noexcept {
     }
 
     empty_ = Move(empty.Value());
-    empty_->SetClipping(ui::ElementClipping::OnDemand);
     editor_ = Move(editor.Value());
     editor_->SetClipping(ui::ElementClipping::OnDemand);
     SyncParts(false);

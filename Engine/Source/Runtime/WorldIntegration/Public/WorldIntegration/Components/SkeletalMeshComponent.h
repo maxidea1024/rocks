@@ -1165,6 +1165,32 @@ public:
     // Unsupported.
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double position) noexcept;
+
+    // role의 그래프를 처음부터 다시 시작한다(편집기의 Restart). 새 판을 로드했을 때와 같은 길을
+    // 간다. 준 파라미터 값과 고른 레이어, 도는 컴포지션은 남는다. 기다리던 전이 요청은 버리고,
+    // 주 그래프면 관성 블렌드도 버려 앞 자세에서 섞지 않는다. 진행 중이던 구간 이벤트는 끝을 낸다.
+    //
+    // 오류: 그 그래프가 돌지 않음 NotReady(LOD 때문에 쉬는 후처리와 애니메이션을 끈 컴포넌트도
+    // 같다), 진행하는 중이거나 애니메이션 이벤트의 처리기 안, AdvanceInEditor가 낸 pose 확정 알림의
+    // 처리기 안 Busy, 다시 시작하지 못함(할당 실패). 마지막 경우에는 새 판을 시작하지 못했을 때처럼
+    // 재생이 멈춘다.
+    Result<void> DebugRestartAnimation(SkeletalMeshGraphRole role) noexcept;
+
+    // 준 파라미터 값을 values로 통째로 바꾼다. SetAnimationParameter로 준 것도 사라지고, 빠진
+    // 파라미터는 시작 값이나 그래프의 기본값으로 돌아간다. 다음 갱신부터 쓴다. 이름은 경로이고
+    // "PostProcess/"로 시작하면 후처리의 것이다. 둘을 함께 바꾼다.
+    //
+    // 지금 그래프에 없거나 타입이 다른 값은 알리지 않고 기억한다. 새 판이 시작할 때 맞으면 첫
+    // 갱신 전에 넣는다. 다른 그래프를 넣으면 버린다. 뒤에 SetAnimationParameter로 준 값이 이것을
+    // 덮는다.
+    //
+    // 사용 예(편집기가 값을 고칠 때마다):
+    //   (void)mesh.DebugReplaceAnimationParameters(values.View());
+    //
+    // 오류: 빈 이름이나 유한하지 않은 수, 이름과 타입이 함께 같은 값이 둘 InvalidArgument, World에
+    // 없고 메시도 없어 경로를 읽을 수 없음 NotReady, 할당 실패. 실패하면 앞의 것이 그대로다.
+    Result<void>
+    DebugReplaceAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
 #endif
 
     // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
@@ -3072,7 +3098,7 @@ private:
     ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
     // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
     ROCKS_NATIVE() bool isAnimationBusy_ = false;
-    // AdvanceInEditor가 도는 중이다.
+    // AdvanceInEditor나 DebugRestartAnimation이 도는 중이다.
     ROCKS_NATIVE() bool isAdvancingInEditor_ = false;
     // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
     ROCKS_NATIVE() bool rootMotionBlockedReported_ = false;

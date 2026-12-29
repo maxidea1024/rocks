@@ -1,4 +1,5 @@
 #include "PlumeLog.h"
+#include "PlumeParticleReadChecks.h"
 #include "PlumeParticleReadInstance.h"
 #include "PlumeParticleReadPortNames.h"
 #include "PlumeParticleReadPortRuntime.h"
@@ -753,5 +754,44 @@ Result<PlumeVmBoundExternal> PlumeParticleReadPortRuntime::Bind(const PlumePortB
     return BindResult::Success(
         PlumeVmBoundExternal{shape.function, const_cast<PlumeParticleReadEntry*>(entry)});
 }
+
+namespace detail {
+
+bool ParticleReadNeedsPersistentIds(StringView function) noexcept {
+    const int32 index = particle_read::FunctionIndex(function);
+    return index >= 0 && particle_read::Functions[index].needsIds;
+}
+
+Result<ParticleReadAttributeState>
+ParticleReadCheckAttribute(Allocator& allocator, StringView function, StringView attribute,
+                           const PlumeDataSetLayout& layout) noexcept {
+    using State = ParticleReadAttributeState;
+    const int32 index = particle_read::FunctionIndex(function);
+    if (index < 0 || particle_read::Functions[index].value == particle_read::ReadValue::None) {
+        return Result<State>::Success(State::NotChecked);
+    }
+
+    String name(allocator);
+    if (auto appended = name.TryAppend(particle_read::names::ParticlesNamespace); !appended) {
+        return Result<State>::Failure(appended.Error());
+    }
+
+    if (auto appended = name.TryAppend(attribute); !appended) {
+        return Result<State>::Failure(appended.Error());
+    }
+
+    const Result<int32> found = layout.FindVariable(name.View());
+    if (!found) {
+        return Result<State>::Success(State::Missing);
+    }
+
+    bool alternate = false;
+    const PlumeParticleReadColumn column = particle_read::ColumnFor(
+        particle_read::Functions[index].value, layout.Variable(found.Value()), alternate);
+    return Result<State>::Success(
+        column.kind == PlumeParticleReadColumnKind::None ? State::TypeMismatch : State::Readable);
+}
+
+} // namespace detail
 
 } // namespace rocks

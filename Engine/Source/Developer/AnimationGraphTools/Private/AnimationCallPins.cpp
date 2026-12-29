@@ -1,3 +1,5 @@
+#include "AnimationCallPins.h"
+
 #include <AnimationGraph/AnimationGraphValue.generated.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraph/Nodes/AnimationCallParameter.generated.h>
@@ -10,17 +12,15 @@
 
 // 부르는 노드의 속성을 불린 그래프의 서명에 맞춘다(Docs/Design/AnimationGraph 19.2절).
 namespace rocks {
-namespace animation_call_pins {
 
-constexpr StringView CallInputsField = "inputs";
-constexpr StringView CallParametersField = "parameters";
+namespace animation_call_pins {
 
 // 서명에 있는 옛 입력을 앞에 두고 빠진 입력을 뒤에 붙인다.
 Result<void> SyncInputs(nodegraph::NodePropertyReader& reader,
                         const AnimationGraphSignature& target, NamePool& names, Array<Name>& out,
                         bool& changed) noexcept {
     Array<StringView> texts(out.GetAllocator());
-    if (auto read = reader.ReadTextArray(CallInputsField, texts); !read) {
+    if (auto read = reader.ReadTextArray(AnimationCallInputsField, texts); !read) {
         return read;
     }
 
@@ -54,52 +54,24 @@ Result<void> SyncInputs(nodegraph::NodePropertyReader& reader,
     return Result<void>::Success();
 }
 
-const AnimationCallValue* FindParameter(Span<const AnimationCallValue> parameters,
-                                        Name name) noexcept {
-    for (const AnimationCallValue& parameter : parameters) {
-        if (parameter.name == name) {
-            return &parameter;
-        }
-    }
-
-    return nullptr;
-}
-
 Result<void> SyncParameters(nodegraph::NodePropertyReader& reader,
                             const AnimationGraphSignature& target, NamePool& names,
                             Array<AnimationCallValue>& out, bool& changed) noexcept {
-    auto entries = reader.OpenStructArray(CallParametersField,
-                                          GeneratedType<AnimationCallParameter>::Schema());
-    if (!entries) {
-        return Result<void>::Failure(entries.Error());
+    Array<AnimationCallValue> current(out.GetAllocator());
+    if (auto read = ReadAnimationCallParameters(reader, names, current); !read) {
+        return read;
     }
 
-    for (usize index = 0; index < entries.Value().Count(); ++index) {
-        auto entry = entries.Value().Element(index);
-        if (!entry) {
-            return Result<void>::Failure(entry.Error());
-        }
-
-        auto text = entry.Value().ReadText("name");
-        auto type =
-            entry.Value().ReadInteger("type", static_cast<int64>(AnimationValueType::Float));
-        if (!text || !type) {
-            return Result<void>::Failure(!text ? text.Error() : type.Error());
-        }
-
-        auto name = names.TryIntern(text.Value());
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        const AnimationCallValue* found = FindParameter(target.parameters.View(), name.Value());
-        if (found == nullptr || target.inputs.Contains(name.Value()) ||
-            FindParameter(out.View(), name.Value()) != nullptr) {
+    for (const AnimationCallValue& parameter : current) {
+        const AnimationCallValue* found =
+            FindAnimationCallParameter(target.parameters.View(), parameter.name);
+        if (found == nullptr || target.inputs.Contains(parameter.name) ||
+            FindAnimationCallParameter(out.View(), parameter.name) != nullptr) {
             changed = true;
             continue;
         }
 
-        changed = changed || type.Value() != static_cast<int64>(found->type);
+        changed = changed || parameter.type != found->type;
         if (auto pushed = out.TryPushBack(*found); !pushed) {
             return pushed;
         }
@@ -131,12 +103,53 @@ Result<void> WriteInputs(nodegraph::NodePropertyWriter& writer, const Array<Name
         }
     }
 
-    return writer.WriteTextArray(CallInputsField, texts.View());
+    return writer.WriteTextArray(AnimationCallInputsField, texts.View());
 }
 
-Result<void> WriteParameters(nodegraph::NodePropertyWriter& writer,
-                             const Array<AnimationCallValue>& parameters,
-                             NamePool& names) noexcept {
+} // namespace animation_call_pins
+
+Result<void> ReadAnimationCallParameters(nodegraph::NodePropertyReader& reader, NamePool& names,
+                                         Array<AnimationCallValue>& out) noexcept {
+    auto entries = reader.OpenStructArray(AnimationCallParametersField,
+                                          GeneratedType<AnimationCallParameter>::Schema());
+    if (!entries) {
+        return Result<void>::Failure(entries.Error());
+    }
+
+    for (usize index = 0; index < entries.Value().Count(); ++index) {
+        auto entry = entries.Value().Element(index);
+        if (!entry) {
+            return Result<void>::Failure(entry.Error());
+        }
+
+        auto text = entry.Value().ReadText("name");
+        auto type =
+            entry.Value().ReadInteger("type", static_cast<int64>(AnimationValueType::Float));
+        if (!text || !type) {
+            return Result<void>::Failure(!text ? text.Error() : type.Error());
+        }
+
+        auto name = names.TryIntern(text.Value());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        const bool isKnown =
+            type.Value() >= 0 && type.Value() < static_cast<int64>(AnimationValueTypeCount);
+        const AnimationCallValue parameter{
+            name.Value(),
+            static_cast<AnimationValueType>(isKnown ? type.Value() : AnimationValueTypeCount)};
+        if (auto pushed = out.TryPushBack(parameter); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WriteAnimationCallParameters(nodegraph::NodePropertyWriter& writer,
+                                          const Array<AnimationCallValue>& parameters,
+                                          NamePool& names) noexcept {
     const TypeSchema& schema = GeneratedType<AnimationCallParameter>::Schema();
     Allocator& allocator = parameters.GetAllocator();
     Array<Array<uint8>> records(allocator);
@@ -165,10 +178,19 @@ Result<void> WriteParameters(nodegraph::NodePropertyWriter& writer,
         }
     }
 
-    return writer.WriteRecordArray(CallParametersField, schema, records.View());
+    return writer.WriteRecordArray(AnimationCallParametersField, schema, records.View());
 }
 
-} // namespace animation_call_pins
+const AnimationCallValue* FindAnimationCallParameter(Span<const AnimationCallValue> parameters,
+                                                     Name name) noexcept {
+    for (const AnimationCallValue& parameter : parameters) {
+        if (parameter.name == name) {
+            return &parameter;
+        }
+    }
+
+    return nullptr;
+}
 
 Result<bool> SyncAnimationCallPins(const nodegraph::GraphNode& node,
                                    const AnimationGraphCatalog& catalog,
@@ -199,7 +221,7 @@ Result<bool> SyncAnimationCallPins(const nodegraph::GraphNode& node,
         return Synced::Failure(synced.Error());
     }
 
-    const StringView replaced[] = {CallInputsField, CallParametersField};
+    const StringView replaced[] = {AnimationCallInputsField, AnimationCallParametersField};
     nodegraph::NodePropertyWriter writer(allocator, type->properties());
     if (auto copied = writer.CopyFieldsExcept(reader.Value(), replaced); !copied) {
         return Synced::Failure(copied.Error());
@@ -209,7 +231,7 @@ Result<bool> SyncAnimationCallPins(const nodegraph::GraphNode& node,
         return Synced::Failure(written.Error());
     }
 
-    if (auto written = WriteParameters(writer, parameters, names); !written) {
+    if (auto written = WriteAnimationCallParameters(writer, parameters, names); !written) {
         return Synced::Failure(written.Error());
     }
 

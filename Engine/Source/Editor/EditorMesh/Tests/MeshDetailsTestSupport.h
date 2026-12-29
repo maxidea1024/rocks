@@ -749,6 +749,10 @@ struct Details {
 };
 
 constexpr Vec2 SectionTestView{800, 600};
+// 행 상한에 하나는 들어가고 둘은 들어가지 않는 섹션 수다.
+constexpr uint32 LimitedSections = 1536;
+static_assert(LimitedSections < editor::InspectorMaxCustomRows &&
+              LimitedSections * 2 > editor::InspectorMaxCustomRows);
 constexpr float SectionTestDpi = 1.0f;
 constexpr uint32 SectionTestUser = 0;
 

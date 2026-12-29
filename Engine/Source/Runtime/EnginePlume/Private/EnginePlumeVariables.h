@@ -27,6 +27,12 @@ extern ROCKS_ENGINEPLUME_API CVar<int32> StaticMeshUseInlineLodsOnlyVar;
 // 시험용).
 extern ROCKS_ENGINEPLUME_API CVar<bool> StaticMeshFailPortVar;
 
+// CollisionQuery 포트의 CPU 질의를 켜고 끈다(UE fx.Niagara.Collision.CPUEnabled —
+// Docs/Design/Plume/ 09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.6절). 0이면 동기 함수는
+// hit 없음이고 비동기 함수는 쌓지 않는다(번호 0). 이미 쌓은 질의와 지난 결과 읽기는 그대로다.
+// 호출할 때 읽는다.
+extern ROCKS_ENGINEPLUME_API CVar<int32> CollisionCpuEnabledVar;
+
 // 콘솔 영역 `plume`과 위의 CVar들을 등록한다. 모듈의 RegisterSettings가 부른다. 오류: 등록 오류
 // 그대로.
 ROCKS_ENGINEPLUME_API Result<void> Register(config::ConfigContext& context) noexcept;

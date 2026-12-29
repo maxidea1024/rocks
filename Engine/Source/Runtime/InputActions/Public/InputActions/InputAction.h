@@ -28,14 +28,15 @@ public:
         : settings(allocator), curveAssets(allocator) {
     }
 
-    // 실효 id다(Docs/Design/InputActions 2.8절): id가 0이 아니면 id, 0이면 대표 에셋의 AssetId
-    // 값(패키지 없는 객체는 0 그대로). 모으기·사본이 이 값을 쓴다.
+    // 실효 id다(Docs/Design/InputActions 2.8절): 대표 에셋은 언제나 AssetId 값이고, 대표가 아닌
+    // 객체(코드로 만든 것, 하위 객체)는 id다. 모으기·사본이 이 값을 쓴다.
     Guid EffectiveId() const noexcept {
-        return id != Guid{} ? id : Id().value;
+        return Id().IsNull() ? id : Id().value;
     }
 
-    // 저장·리바인딩·바인딩 참조 키다. 에셋은 0으로 두면 AssetId를 쓴다(EffectiveId). 실효 id가
-    // 0이면 잘못된 액션이다(검증이 거부한다).
+    // 대표가 아닌 액션의 저장·리바인딩·바인딩 참조 키다. 대표 에셋은 쓰지 않으므로 0으로
+    // 둔다(EffectiveId — 값이 있으면 모으기가 Warning을 낸다). 실효 id가 0이면 잘못된
+    // 액션이다(검증이 거부한다).
     ROCKS_PROPERTY() Guid id;
     ROCKS_PROPERTY(Edit, Category = "Action", FlattenStruct) InputActionSettings settings;
     // settings.modifiers의 응답 커브 slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9).

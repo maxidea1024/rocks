@@ -52,7 +52,19 @@ int VmCompareStrings(const VmBuffer* left, const VmBuffer* right) noexcept {
 
 } // namespace
 
+// 실행 중에는 디버거를 붙이거나 떼지 못하므로 loop를 한 번만 고른다.
 Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
+#if !ROCKS_BUILD_RELEASE
+    if (debugger_ != nullptr) {
+        return RunLoop<true>(limits);
+    }
+#endif
+
+    return RunLoop<false>(limits);
+}
+
+template <bool Debugged>
+Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
     uint64 steps = 0;
     // 중첩 진입(CallNested)이 이 Run의 남은 예산을 읽는다(29.18절 b-D4). host 호출에서 돌아오면 그
     // 안 중첩 진입이 쓴 명령 수를 더한다(settle).
@@ -150,14 +162,12 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             return MakeFault(VmFaultKind::BudgetExceeded, at, steps);
         }
 
-#if !ROCKS_BUILD_RELEASE
         // 정지 지점이다(SparksDebugger 4.1절): 지금 명령을 frame에 적어 두면 host 호출 안에서 멈춘
         // 때도 바깥 frame의 자리가 맞다.
-        if (debugger_ != nullptr) {
+        if constexpr (Debugged) {
             frames_[frames_.Size() - 1].pc = at;
             debugger_->Before(*this, at);
         }
-#endif
 
         ++steps;
         const BytecodeModule& module = *module_;

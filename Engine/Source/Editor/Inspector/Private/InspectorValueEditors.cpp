@@ -2,6 +2,7 @@
 
 #include "Editors/DefaultValueEditors.h"
 #include "InspectorLog.h"
+#include "InspectorSource.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
@@ -98,14 +99,16 @@ InspectorValueEditors::RegisterStruct(TypeId type, StringView owner, InspectorVa
     return Add(ValueKind::Struct, type, Guid{}, owner, factory, options);
 }
 
-Result<void> InspectorValueEditors::RegisterField(const Guid& field, StringView owner,
-                                                  InspectorValueFactory factory) noexcept {
+Result<void>
+InspectorValueEditors::RegisterField(const Guid& field, StringView owner,
+                                     InspectorValueFactory factory,
+                                     Optional<ui::PropertyGridValueWidth> valueWidth) noexcept {
     if (field == Guid{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 필드 공장의 종류 칸은 Opaque다(Find는 필드 ID가 있는 항목을 건너뛴다).
-    return Add(ValueKind::Opaque, TypeId{}, field, owner, factory);
+    return Add(ValueKind::Opaque, TypeId{}, field, owner, factory, {.valueWidth = valueWidth});
 }
 
 Result<void> InspectorValueEditors::Add(ValueKind kind, TypeId type, const Guid& field,
@@ -244,6 +247,29 @@ InspectorValueFactory InspectorValueEditors::FindField(const Guid& field) const 
     }
 
     return nullptr;
+}
+
+Optional<ui::PropertyGridValueWidth>
+InspectorValueEditors::FieldValueWidth(const Guid& field) const noexcept {
+    if (fieldEntries_ == 0 || field == Guid{}) {
+        return {};
+    }
+
+    for (const Entry& entry : entries_) {
+        if (entry.field == field) {
+            return entry.structOptions.valueWidth;
+        }
+    }
+
+    return {};
+}
+
+Result<InspectorValueCell> MakeTypeCell(const InspectorValueArgs& args) noexcept {
+    const FieldHandle& handle = args.handle;
+    const InspectorValueFactory factory =
+        handle.source_ != nullptr ? handle.source_->TypeFactory(handle.key_) : nullptr;
+    return factory != nullptr ? factory(args)
+                              : Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
 }
 
 Result<InspectorValueCell> MakeMemberCell(const InspectorValueArgs& args,

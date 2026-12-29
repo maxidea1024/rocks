@@ -14,7 +14,7 @@
 
 ```cpp
 struct AnimationNodeAssetField {
-    // 속성 struct에서 에셋의 id를 담은 Guid 필드다.
+    // 속성 struct에서 에셋의 id를 담은 AssetId 필드다. 편집기가 고르게 하려면 Edit과 AllowedTypes를 적는다.
     StringView field;
     // 고를 수 있는 에셋의 타입이다. 파생 타입은 받지 않는다.
     TypeId (*assetType)() noexcept = nullptr;

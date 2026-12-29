@@ -31,6 +31,7 @@ using material::MaterialLoweringEntry;
 using material::MaterialLoweringTable;
 using material::MaterialNode;
 using material::MaterialNodeDefinition;
+using material::MaterialNodeFlags;
 using material::MaterialOutput;
 using material::MaterialOutputCheck;
 using material::MaterialPinDefinition;
@@ -97,6 +98,8 @@ constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {
               "Selects an input by whether the terrain component has the layer."),
     MaterialNode(TerrainVisibilityMaskNodeType)
         .Pins(TerrainScalarResultPins)
+        .Flags(MaterialNodeFlags::MasksOpaqueVariant)
+        .LoweringVersion(2)
         .Menu("Terrain Visibility Mask", TerrainMenuCategory, "Landscape Hole Opacity",
               "Outputs 0 where the terrain has a painted hole and 1 elsewhere."),
     MaterialNode(TerrainLayerCoordsNodeType)

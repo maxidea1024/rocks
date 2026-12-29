@@ -32,10 +32,6 @@
       "source": "Instance & Particle Space",
       "context": "rocks::material::PositionTransformSpace::Instance DisplayName"
     },
-    "01a51135-f6fc-caba-d140-70c4c453f1ef": {
-      "source": "Runtime Virtual Texture Material Type",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType DisplayName"
-    },
     "01d22940-cb1d-f50d-469e-b8ff32ada526": {
       "source": "Cellnoise",
       "context": "rocks::material::VectorNoiseFunction::CellnoiseALU DisplayName"
@@ -592,10 +588,6 @@
       "source": "Z",
       "context": "rocks::material::MaterialPinValue::z DisplayName"
     },
-    "1befa1ed-9cb1-44b0-c7d7-ec5e2a60877b": {
-      "source": "Enable packed page table",
-      "context": "rocks::material::RuntimeVirtualTextureSampleProperties::singlePhysicalSpace DisplayName"
-    },
     "1bffa0d9-6818-f862-36eb-441be8835f1a": {
       "source": "Font Texture Page",
       "context": "rocks::material::FontSampleProperties::fontTexturePage DisplayName"
@@ -811,10 +803,6 @@
     "255222a7-201a-2b79-796d-01eadfd17985": {
       "source": "Wind Type",
       "context": "rocks::material::SpeedTreeProperties::windType DisplayName"
-    },
-    "25a1b13f-9a68-8963-8b5a-2a1ae506dccd": {
-      "source": "Base Color, Normal, Roughness",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::BaseColorNormalRoughness DisplayName"
     },
     "25b3246c-1417-4183-09bb-7db3077c4043": {
       "source": "Local to World",
@@ -1260,10 +1248,6 @@
       "source": "Gather Mode",
       "context": "rocks::material::TextureSampleParameter2DProperties::gatherMode DisplayName"
     },
-    "380a1107-4658-d512-57b0-5910e645aac3": {
-      "source": "YCoCg Base Color, Normal, Roughness, Specular",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::BaseColorNormalSpecularYCoCg DisplayName"
-    },
     "3830487c-581d-37b5-bc16-4b781e6f78d5": {
       "source": "Clamp Mode",
       "context": "rocks::material::ClampMode DisplayName"
@@ -1299,10 +1283,6 @@
     "39749b17-ed3b-84f3-2ad1-f7bc433248c9": {
       "source": "Switch",
       "context": "Category Switch"
-    },
-    "3977cc44-e4f5-206f-48cc-0f4de14a739a": {
-      "source": "YCoCg Base Color, Normal, Roughness, Specular, Mask",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::BaseColorNormalSpecularMaskYCoCg DisplayName"
     },
     "398b6fa9-32c2-f1dc-5261-98953eba7f1e": {
       "source": "Subsurface Profile Settings",
@@ -3000,6 +2980,10 @@
       "source": "Id",
       "context": "rocks::material::ScalarCollectionParameter::id DisplayName"
     },
+    "7b997450-6b2d-0eaf-42de-1e522fc04514": {
+      "source": "Is Adaptive",
+      "context": "rocks::material::MaterialTextureSlot::isAdaptive DisplayName"
+    },
     "7b9c9d17-7a1f-6028-ca85-507e4cb90705": {
       "source": "Surface Slab Properties",
       "context": "rocks::material::SurfaceSlabProperties DisplayName"
@@ -3207,10 +3191,6 @@
     "828c8675-65c3-576b-890d-142ae4131fad": {
       "source": "PostProcessInput2",
       "context": "rocks::material::SceneTextureId::PostProcessInput2 DisplayName"
-    },
-    "82a4f0e1-d01d-482f-f420-29c58e61aa1b": {
-      "source": "Base Color, Normal, Roughness, Specular",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::BaseColorNormalSpecular DisplayName"
     },
     "83b5b26c-a10f-78eb-cf14-d5ca6a068d9f": {
       "source": "None",
@@ -3428,10 +3408,6 @@
       "source": "Decal Mask",
       "context": "rocks::material::SceneTextureId::DecalMask DisplayName"
     },
-    "8a0a0508-fd8b-938f-f16e-eedde0ad0e2b": {
-      "source": "World Height",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::WorldHeight DisplayName"
-    },
     "8a17d50b-bfe6-0a31-aefa-1364156903e0": {
       "source": "Mean Free Path Color",
       "context": "rocks::material::SubsurfaceProfileSettings::meanFreePathColor DisplayName"
@@ -3595,10 +3571,6 @@
     "8f7752e8-63e6-3ef3-b138-032dcf42e159": {
       "source": "Hair",
       "context": "rocks::material::ShadingModelPreset::Hair DisplayName"
-    },
-    "8f8b9fa3-e77f-5741-5152-de21eee2ffa9": {
-      "source": "Mask4",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::Mask4 DisplayName"
     },
     "8f932c0b-54da-095d-503f-c45be9a60bb6": {
       "source": "DBufferC (Roughness)",
@@ -3823,10 +3795,6 @@
     "9768dd3e-520e-c8a1-c9aa-9b05c75924f2": {
       "source": "Define Name",
       "context": "rocks::material::CustomDefine::defineName DisplayName"
-    },
-    "979221d1-b970-108f-6fb5-6041fafdc844": {
-      "source": "Enable packed page table",
-      "context": "rocks::material::RuntimeVirtualTextureSampleParameterProperties::singlePhysicalSpace DisplayName"
     },
     "97b22991-b589-a41f-7cb8-fb198cff64ec": {
       "source": "Key",
@@ -5412,10 +5380,6 @@
       "source": "Shares one value across all call sites of the containing function.",
       "context": "rocks::material::TextureSampleParameterCubeProperties::shared Help"
     },
-    "d723cd32-c388-514c-cb00-2d8f9a3f44b5": {
-      "source": "Base Color",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::BaseColor DisplayName"
-    },
     "d723feeb-1df7-2981-8824-41c1b497a425": {
       "source": "Virtual Normal",
       "context": "rocks::material::SamplerType::VirtualNormal DisplayName"
@@ -6160,6 +6124,10 @@
       "source": "Reciprocal",
       "context": "rocks::material::MaterialConstantOp::Reciprocal DisplayName"
     },
+    "f1cad1d4-fe3b-712e-4fd2-50eca0b98d52": {
+      "source": "Runtime Virtual Texture",
+      "context": "rocks::material::MaterialTextureKind::RuntimeVirtualTexture DisplayName"
+    },
     "f1fc8899-63c9-6451-958c-7d9d3a25459b": {
       "source": "Parameter Id",
       "context": "rocks::material::TextureSampleParameterCubeProperties::parameterId DisplayName"
@@ -6283,6 +6251,10 @@
     "f5c67635-e651-80f8-d835-15a83d735c9e": {
       "source": "Angular Torque",
       "context": "rocks::material::PhysicsFieldVectorType::AngularTorque DisplayName"
+    },
+    "f5da918e-f9d7-6ea9-a00b-40c230771877": {
+      "source": "Virtual Texture Content",
+      "context": "rocks::material::MaterialTextureSlot::virtualTextureContent DisplayName"
     },
     "f6199285-cd25-ac60-e8af-d042a50a3f3a": {
       "source": "Contact Shadows",
@@ -6547,10 +6519,6 @@
     "ffe53478-8277-f2da-1651-520282a7b65b": {
       "source": "World Position Offset",
       "context": "Category World Position Offset"
-    },
-    "ffe93a36-5629-ccb3-cf78-04001b093b5d": {
-      "source": "Displacement",
-      "context": "rocks::material::RuntimeVirtualTextureMaterialType::Displacement DisplayName"
     }
   }
 }

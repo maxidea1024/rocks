@@ -7,16 +7,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView LayoutCategorySeparator = "|";
-
-// 빈 조각이 없는 묶음 경로인지다(빈 조각은 범주 Text를 만들지 못해 짓기 전체가 실패한다).
-bool IsGroupPath(StringView path) noexcept {
-    return !path.IsEmpty() &&
-           !path.StartsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
-           !path.EndsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
-           !path.Contains("||", StringComparison::CaseSensitive);
-}
-
 // path가 tools를 점으로 이은 글인지다.
 bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
     usize at = 0;
@@ -33,6 +23,16 @@ bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
     }
 
     return at == path.ByteCount();
+}
+
+constexpr StringView LayoutCategorySeparator = "|";
+
+// 빈 조각이 없는 묶음 경로인지다(빈 조각은 범주 Text를 만들지 못해 짓기 전체가 실패한다).
+bool IsGroupPath(StringView path) noexcept {
+    return !path.IsEmpty() &&
+           !path.StartsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.EndsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.Contains("||", StringComparison::CaseSensitive);
 }
 
 } // namespace
@@ -588,14 +588,19 @@ bool InspectorLayoutBuilder::HasChildTag(uint32 parent, StringView tag) const no
 usize InspectorLayoutBuilder::CustomRowCount() const noexcept {
     usize count = 0;
     for (const Custom& custom : customs_) {
-        count += custom.group ? 0 : 1;
+        count += custom.group || custom.inPlace ? 0 : 1;
     }
 
     return count;
 }
 
 usize InspectorLayoutBuilder::CustomGroupCount() const noexcept {
-    return customs_.Size() - CustomRowCount();
+    usize count = 0;
+    for (const Custom& custom : customs_) {
+        count += custom.group ? 1 : 0;
+    }
+
+    return count;
 }
 
 void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noexcept {
@@ -677,7 +682,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
         return reserved;
     }
 
-    if (auto reserved = customs_.TryReserve(customs_.Size() + 1); !reserved) {
+    if (auto reserved = customs_.TryEnsureCapacity(customs_.Size() + 1); !reserved) {
         return reserved;
     }
 
@@ -793,7 +798,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         }
     }
 
-    if (auto reserved = customs_.TryReserve(customs_.Size() + made.Size()); !reserved) {
+    if (auto reserved = customs_.TryEnsureCapacity(customs_.Size() + made.Size()); !reserved) {
         return reserved;
     }
 
@@ -801,6 +806,8 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     made[0].group = true;
     made[0].parent = outer;
     made[0].initiallyCollapsed = group.initiallyCollapsed;
+    made[0].expandOnBuild = group.expandOnBuild;
+    made[0].currentName = Move(group.currentName);
     made[0].row.name = Move(group.name);
     made[0].row.filterText = Move(group.filterText);
     made[0].row.advanced = group.advanced;
@@ -827,6 +834,60 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::EditField(StringView path,
+                                               InspectorFieldEdit&& edit) noexcept {
+    // 원소만 숨기면 나머지 원소의 번호가 어긋나 보인다.
+    if (path.IsEmpty() || (edit.hidden && path.EndsWith("]"))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize edits = 0;
+    for (const Custom& custom : customs_) {
+        if (!custom.inPlace) {
+            continue;
+        }
+
+        if (custom.field.View() == path) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        ++edits;
+    }
+
+    if (edits >= InspectorMaxFieldEdits) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    Custom custom{.category = String(allocator_),
+                  .tag = String(allocator_),
+                  .field = String(allocator_),
+                  .groupPath = String(allocator_),
+                  .inPlace = true,
+                  .hidden = edit.hidden,
+                  .menuItems = Array<InspectorRowMenuItem>(allocator_),
+                  .objects = Array<ObjectHandle>(allocator_),
+                  .childNames = Array<Text>(allocator_)};
+    if (auto kept = custom.field.TryAssign(path); !kept) {
+        return kept;
+    }
+
+    if (auto reserved = customs_.TryEnsureCapacity(customs_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    // 실패할 일이 남지 않은 뒤 옮긴다.
+    custom.row.name = Move(edit.name);
+    custom.row.toolTip = Move(edit.toolTip);
+    custom.row.nameNote = Move(edit.nameNote);
+    custom.row.nameWarning = Move(edit.nameWarning);
+    custom.row.nameWarningIsError = edit.nameWarningIsError;
+    custom.row.subdued = edit.subdued;
+    custom.row.slider = edit.slider;
+    custom.row.enabled = Move(edit.enabled);
+    custom.row.acceptsAsset = Move(edit.acceptsAsset);
+    return customs_.TryPushBack(Move(custom));
 }
 
 void InspectorLayoutBuilder::Rollback(Marker mark) noexcept {

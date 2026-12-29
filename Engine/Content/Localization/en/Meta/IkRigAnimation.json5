@@ -73,7 +73,7 @@
       "context": "rocks::IkGoalScriptValue DisplayName"
     },
     "7e34b354-667c-2daf-e8eb-1345b332d691": {
-      "source": "Rig",
+      "source": "IK Rig",
       "context": "rocks::AnimationIkRigProperties::rig DisplayName"
     },
     "81bd3cf2-eb32-b7c4-d694-07c97a959d9a": {

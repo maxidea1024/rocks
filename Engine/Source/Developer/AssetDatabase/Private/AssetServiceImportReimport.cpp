@@ -210,13 +210,13 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
 
     const EditorPackageInfo* mainInfo = set_.Find(mainId);
     // 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
-    if (!mainInfo->unresolved.IsEmpty()) {
+    if (const PackageUnresolvedImport* lost = set_.FirstUnresolved(*mainInfo); lost != nullptr) {
         if (failure != nullptr) {
             *failure = AssetDiagnostic{};
             failure->code = AssetDiagnosticCode::MissingDependency;
             failure->error = ErrorCode::InvalidArgument;
             failure->asset = mainId;
-            failure->related = mainInfo->unresolved[0].target;
+            failure->related = lost->target;
         }
 
         return Result<void>::Failure(ErrorCode::InvalidArgument);

@@ -54,6 +54,12 @@ public:
     // 모델 값을 바꾼다(Reusable이 아니면 InvalidArgument — 부른 쪽이 새로 만든다). 켜짐은 늘
     // 따르고, 값은 Busy가 아닐 때만 보인다.
     Result<void> Refresh(const GraphNodePinValue& value) noexcept;
+    // 노드 안의 좁은 모양 대신 테마의 보통 칸으로 보인다(Details — 11.4.22절). Initialize 전에
+    // 부른다.
+    void UseThemeLook() noexcept {
+        themeLook_ = true;
+    }
+
     // 이 편집기를 pin의 새 서술 info에 다시 쓸 수 있는지다(핀·kind·범위·성분 이름·Enum 항목·
     // alpha가 같음 — 다르면 부품을 새로 만든다).
     bool Reusable(Name pin, const nodegraph::GraphPinValueInfo& info) const noexcept;
@@ -183,6 +189,7 @@ private:
     // 색 bracket이 열려 있다.
     bool bracket_ = false;
     bool initialized_ = false;
+    bool themeLook_ = false;
 };
 
 } // namespace rocks::editor
