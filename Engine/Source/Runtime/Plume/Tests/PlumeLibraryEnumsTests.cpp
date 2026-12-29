@@ -92,10 +92,28 @@ constexpr StringView LibrarySkeletalMeshPositionSamplingMode[] = {"ApplyRigid", 
                                                                   "Output"};
 constexpr StringView LibrarySkeletalMeshTransforms[] = {"Simulation", "World", "Local",
                                                         "SampledMesh", "MeshParticle"};
+constexpr StringView LibraryBoneSamplingMode[] = {"RandomFilteredBones",   "RandomUnfilteredBones",
+                                                  "RandomAllBones",        "DirectFilteredBones",
+                                                  "DirectUnfilteredBones", "DirectAllBones"};
+constexpr StringView LibraryBoneSocketSamplingMode[] = {"RandomFilteredBoneOrSockets",
+                                                        "DirectFilteredBoneOrSockets"};
+constexpr StringView LibraryMeshTransforms[] = {"Simulation", "World", "Local", "Mesh"};
+constexpr StringView LibrarySkeletalMeshSamplingModeFull[] = {
+    "SkeletonBones", "SkeletonSockets", "SkeletonBonesAndSockets", "SurfaceTriangles",
+    "SurfaceVertices"};
+constexpr StringView LibrarySocketSamplingMode[] = {"RandomFilteredSockets",
+                                                    "DirectFilteredSockets"};
+constexpr StringView LibraryTriangleSamplingMode[] = {
+    "RandomAllTriangles", "RandomSamplingRegions", "DirectAllTriangles", "DirectSamplingRegions"};
+constexpr StringView LibraryVertexSamplingMode[] = {"RandomAllVertices", "RandomSamplingRegions",
+                                                    "DirectAllVertices", "DirectSamplingRegions"};
+constexpr StringView LibrarySkeletalSpawning[] = {"Bones", "Sockets", "BonesAndSockets"};
+constexpr StringView LibraryMeshSamplingMode[] = {"Random", "Direct"};
+constexpr StringView LibraryMeshSurfaceSamplingMode[] = {"Triangles", "Vertices"};
 
 // 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1 + 06.12.22절 5 + 06.12.24절
-// 5 + 06.12.25절 1 + 09.19.9절 1 + 09.20.12절 6).
-constexpr usize LibraryEnumCount = 50;
+// 5 + 06.12.25절 1 + 09.19.9절 1 + 09.20.12절 6 + 09.21.11절 10).
+constexpr usize LibraryEnumCount = 60;
 
 const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeCoordinateSpace", Span<const StringView>(LibraryCoordinateSpace)},
@@ -150,6 +168,17 @@ const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeSkeletalMeshPositionSamplingMode",
      Span<const StringView>(LibrarySkeletalMeshPositionSamplingMode)},
     {"PlumeSkeletalMeshTransforms", Span<const StringView>(LibrarySkeletalMeshTransforms)},
+    {"PlumeBoneSamplingMode", Span<const StringView>(LibraryBoneSamplingMode)},
+    {"PlumeBoneSocketSamplingMode", Span<const StringView>(LibraryBoneSocketSamplingMode)},
+    {"PlumeMeshTransforms", Span<const StringView>(LibraryMeshTransforms)},
+    {"PlumeSkeletalMeshSamplingModeFull",
+     Span<const StringView>(LibrarySkeletalMeshSamplingModeFull)},
+    {"PlumeSocketSamplingMode", Span<const StringView>(LibrarySocketSamplingMode)},
+    {"PlumeTriangleSamplingMode", Span<const StringView>(LibraryTriangleSamplingMode)},
+    {"PlumeVertexSamplingMode", Span<const StringView>(LibraryVertexSamplingMode)},
+    {"PlumeSkeletalSpawning", Span<const StringView>(LibrarySkeletalSpawning)},
+    {"PlumeMeshSamplingMode", Span<const StringView>(LibraryMeshSamplingMode)},
+    {"PlumeMeshSurfaceSamplingMode", Span<const StringView>(LibraryMeshSurfaceSamplingMode)},
 };
 
 // 공개 이름 상수다(문서 표와 같은 차례).
@@ -204,6 +233,16 @@ const StringView LibraryNameConstants[] = {
     PlumeStaticMeshVertexModeTypeName,
     PlumeSkeletalMeshPositionSamplingModeTypeName,
     PlumeSkeletalMeshTransformsTypeName,
+    PlumeBoneSamplingModeTypeName,
+    PlumeBoneSocketSamplingModeTypeName,
+    PlumeMeshTransformsTypeName,
+    PlumeSkeletalMeshSamplingModeFullTypeName,
+    PlumeSocketSamplingModeTypeName,
+    PlumeTriangleSamplingModeTypeName,
+    PlumeVertexSamplingModeTypeName,
+    PlumeSkeletalSpawningTypeName,
+    PlumeMeshSamplingModeTypeName,
+    PlumeMeshSurfaceSamplingModeTypeName,
 };
 
 } // namespace

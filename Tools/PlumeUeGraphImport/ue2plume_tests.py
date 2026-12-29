@@ -1396,6 +1396,202 @@ def test_static_mesh_call_notes():
             and "RandomTriCoordUsingVertexColorFilter" in color[0])
 
 
+SKELETAL_MESH_DI_CLASS = "NiagaraDataInterfaceSkeletalMesh"
+SKELETAL_MESH_DI = f"/Script/Niagara.{SKELETAL_MESH_DI_CLASS}"
+SKELETAL_MESH_PATH = "/Game/Characters/Hero.Hero"
+UOBJECT = "/Script/CoreUObject.Object"
+
+
+def user_binding(name, type_ref):
+    parameter = {"name": name}
+    if type_ref is not None:
+        parameter["type"] = {"ClassStructOrEnum": {"ref": type_ref}}
+    return {"_struct": "NiagaraUserParameterBinding", "Parameter": parameter}
+
+
+def test_skeletal_mesh_port_mapping():
+    # SkeletalMesh DI(9.21.11 PU8g4e): 칸을 선언 차례로 옮기고 생략된 태그는 UE 기본값(Default, SkinOnTheFly, 빈
+    # 목록·binding, LOD −1, 제외 뼈 "root"·꺼짐, UV 셋 0, 참·참)이다. 메시 경로는 ConvertError(PUD360), 빈 참조와 빈
+    # 컴포넌트 class는 칸을 내지 않는다. 레벨 Actor 참조는 Warning 뒤 비우고 Transient 칸은 무시한다. SkinningMode
+    # Invalid(PUD369)·모르는 class·칸·enum·타입이 다른 값은 ConvertError다.
+    cls, ref = SKELETAL_MESH_DI_CLASS, SKELETAL_MESH_DI
+
+    def read(props):
+        document, warnings, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return (None if luts or entry["class"] != "SkeletalMeshPort" else entry["properties"]), warnings
+
+    def fails(props, text):
+        return curve_fails(props, text, cls, ref)
+
+    defaults = {"sourceMode": "Default", "componentTags": [], "meshUserParameter": {"name": ""},
+                "skinningMode": "SkinOnTheFly", "samplingRegions": [], "wholeMeshLod": -1, "filteredBones": [],
+                "filteredSockets": [], "excludeBoneName": "root", "excludeBone": False, "uvSetIndex": 0,
+                "requireCurrentFrameData": True, "readDeformedGeometry": True}
+    written = {"SourceMode": "ENDISkeletalMesh_SourceMode::ChildrenOnly", "ComponentTags": ["Hero", "None"],
+               "OptionalComponentClass": {"ref": "/Script/Engine.PoseableMeshComponent"},
+               "MeshUserParameter": user_binding("User.Hero", UOBJECT),
+               "SkinningMode": "ENDISkeletalMesh_SkinningMode::PreSkin", "SamplingRegions": ["Body", "None"],
+               "WholeMeshLOD": 2, "FilteredBones": ["spine", "None"], "FilteredSockets": ["Muzzle"],
+               "ExcludeBoneName": "pelvis", "bExcludeBone": True, "UvSetIndex": 1, "bRequireCurrentFrameData": False,
+               "bReadDeformedGeometry": False}
+    default_values, default_warnings = read({})
+    written_values, written_warnings = read(written)
+    empty_values, empty_warnings = read({"PreviewMesh": "", "DefaultMesh": {"ref": ""}, "SoftSourceActor": "None.None",
+                                         "Source_DEPRECATED": {"ref": ""}, "SourceComponent": {"ref": ""},
+                                         "OptionalComponentClass": {"ref": ""}, "ChangeId": 3})
+    actor_values, actor_warnings = read({"SoftSourceActor": "/Game/Maps/Level.Level:PersistentLevel.Hero_1"})
+    legacy_values, legacy_warnings = read({"Source_DEPRECATED": {"ref": "Level.PersistentLevel.Hero_1"}})
+    expected = {"sourceMode": "ChildrenOnly", "componentTags": ["Hero", ""],
+                "optionalComponentClass": "PoseableMeshComponent", "meshUserParameter": {"name": "User.Hero"},
+                "skinningMode": "PreSkin", "samplingRegions": ["Body", ""], "wholeMeshLod": 2,
+                "filteredBones": ["spine", ""], "filteredSockets": ["Muzzle"], "excludeBoneName": "pelvis",
+                "excludeBone": True, "uvSetIndex": 1, "requireCurrentFrameData": False, "readDeformedGeometry": False}
+    modes = ("Default", "Source", "AttachParent", "DefaultMeshOnly", "ChildrenOnly")
+    classes = {"/Script/Engine.SkeletalMeshComponent": "SkeletalMeshComponent",
+               "/Script/Engine.PoseableMeshComponent": "PoseableMeshComponent",
+               "/Script/Engine.SkinnedMeshComponent": "SkinnedMeshComponent"}
+    checks = [
+        default_values == defaults and list(default_values) == list(defaults) and not default_warnings,
+        written_values == expected and list(written_values) == list(expected) and not written_warnings,
+        empty_values == defaults and not empty_warnings,
+        actor_values == defaults and len(actor_warnings) == 1
+        and "SoftSourceActor" in actor_warnings[0] and "is a level reference" in actor_warnings[0],
+        legacy_values == defaults and len(legacy_warnings) == 1 and "Source_DEPRECATED" in legacy_warnings[0],
+        # 저장된 "None"은 빈 이름이다(UE NAME_None — 기본 "root"와 다른 값이라 저장된다).
+        read({"ExcludeBoneName": "None"})[0]["excludeBoneName"] == "",
+        # binding 타입 칸이 없으면 UE 생성자 타입(UObject)이다.
+        read({"MeshUserParameter": user_binding("User.Hero", None)})[0]["meshUserParameter"] == {"name": "User.Hero"},
+        read({"MeshUserParameter": user_binding("None", UOBJECT)})[0]["meshUserParameter"] == {"name": ""},
+        fails({"MeshUserParameter": user_binding("User.Hero", "/Script/Engine.SkeletalMeshComponent")},
+              "is not UObject"),
+        fails({"MeshUserParameter": {"_struct": "NiagaraVariable"}}, "not a NiagaraUserParameterBinding"),
+        fails({"PreviewMesh": SKELETAL_MESH_PATH}, "mesh references are converted with systems, PU20"),
+        fails({"PreviewMesh": {"softIndex": 0}}, "mesh references are converted with systems, PU20"),
+        fails({"DefaultMesh": {"ref": SKELETAL_MESH_PATH}}, "mesh references are converted with systems, PU20"),
+        fails({"DefaultMesh": 3}, "is not an object reference"),
+        fails({"SourceMode": "ENDISkeletalMesh_SourceMode::MeshParameterBinding"}, "has no Rocks value"),
+        fails({"SkinningMode": "ENDISkeletalMesh_SkinningMode::Invalid"}, "SkinningMode"),
+        fails({"OptionalComponentClass": {"ref": "/Script/Engine.StaticMeshComponent"}}, "has no Rocks class"),
+        fails({"OptionalComponentClass": "/Script/Engine.SkeletalMeshComponent"}, "has no Rocks class"),
+        fails({"OptionalComponentClass": 3}, "is not an object reference"),
+        fails({"ComponentTags": "Hero"}, "ComponentTags: not an array of names"),
+        fails({"SamplingRegions": [3]}, "SamplingRegions: not an array of names"),
+        fails({"FilteredBones": [None]}, "FilteredBones: not an array of names"),
+        fails({"FilteredSockets": [1]}, "FilteredSockets: not an array of names"),
+        fails({"ExcludeBoneName": 3}, "is not a name"),
+        fails({"bExcludeBone": 1}, "is not a bool"),
+        fails({"bRequireCurrentFrameData": "true"}, "is not a bool"),
+        fails({"bReadDeformedGeometry": 0}, "is not a bool"),
+        fails({"WholeMeshLOD": 1 << 31}, "WholeMeshLOD"),
+        fails({"UvSetIndex": True}, "UvSetIndex"),
+        fails({"Other": 1}, "unknown NiagaraDataInterfaceSkeletalMesh fields"),
+    ]
+    checks.extend(read({"SourceMode": f"ENDISkeletalMesh_SourceMode::{mode}"})[0]["sourceMode"] == mode
+                  for mode in modes)
+    checks.extend(read({"SkinningMode": f"ENDISkeletalMesh_SkinningMode::{mode}"})[0]["skinningMode"] == mode
+                  for mode in ("None", "SkinOnTheFly", "PreSkin"))
+    checks.extend(read({"OptionalComponentClass": {"ref": path}})[0]["optionalComponentClass"] == name
+                  for path, name in classes.items())
+    return all(checks)
+
+
+def test_skeletal_mesh_library_enums():
+    # SkeletalMesh 원본이 쓰는 enum 열(9.21.11 PU8g4e): UE 타입 → Plume 라이브러리 enum, 값은 UE 표 차례 번호다.
+    rocks = load_rocks_enums(ENGINE)
+    expected = {
+        "ENiagaraBoneSamplingMode": ("PlumeBoneSamplingMode", [
+            "RandomFilteredBones", "RandomUnfilteredBones", "RandomAllBones", "DirectFilteredBones",
+            "DirectUnfilteredBones", "DirectAllBones"]),
+        "ENiagaraBoneSocketSamplingMode": ("PlumeBoneSocketSamplingMode", [
+            "RandomFilteredBoneOrSockets", "DirectFilteredBoneOrSockets"]),
+        "ENiagaraMeshTransforms": ("PlumeMeshTransforms", ["Simulation", "World", "Local", "Mesh"]),
+        "ENiagaraSkelSamplingModeFull": ("PlumeSkeletalMeshSamplingModeFull", [
+            "SkeletonBones", "SkeletonSockets", "SkeletonBonesAndSockets", "SurfaceTriangles", "SurfaceVertices"]),
+        "ENiagaraSocketSamplingMode": ("PlumeSocketSamplingMode", ["RandomFilteredSockets", "DirectFilteredSockets"]),
+        "ENiagaraTriangleSamplingMode": ("PlumeTriangleSamplingMode", [
+            "RandomAllTriangles", "RandomSamplingRegions", "DirectAllTriangles", "DirectSamplingRegions"]),
+        "ENiagaraVertexSamplingMode": ("PlumeVertexSamplingMode", [
+            "RandomAllVertices", "RandomSamplingRegions", "DirectAllVertices", "DirectSamplingRegions"]),
+        "ENiagaraSkeletalSpawning": ("PlumeSkeletalSpawning", ["Bones", "Sockets", "BonesAndSockets"]),
+        "ENiagaraMeshSamplingMode": ("PlumeMeshSamplingMode", ["Random", "Direct"]),
+        "ENiagaraMeshSurfaceSamplingMode": ("PlumeMeshSurfaceSamplingMode", ["Triangles", "Vertices"]),
+    }
+    checks = []
+    for ue, (plume, names) in expected.items():
+        checks.append(ue2plume.rocks_type(f"/Niagara/Enums/{ue}.{ue}") == plume)
+        checks.append(rocks[plume] == dict(enumerate(names)))
+    return all(checks) and len(checks) == 2 * len(expected)
+
+
+def test_skeletal_mesh_tables_match_engine():
+    # 변환기 표가 엔진 표와 맞는다: 판 < 1 이름 표는 SkeletalMeshPortDesc.cpp VersionZeroRenames와 같고, 판 < 2·< 3
+    # 이름과 PUD368 이름은 모두 서술 함수 이름이며, 옛 이름 여섯은 서술에 없다(PUD370).
+    names_source = (STATIC_MESH_PORT_PRIVATE / "SkeletalMeshPortNames.h").read_text(encoding="utf-8")
+    constants = dict(re.findall(r'inline constexpr StringView (\w+) =\s*"(\w+)";', names_source))
+    desc = (STATIC_MESH_PORT_PRIVATE / "SkeletalMeshPortDesc.cpp").read_text(encoding="utf-8")
+    table = desc.split("VersionZeroRenames[] = {", 1)[1].split("};", 1)[0]
+    renames = {old: constants[new] for old, new in re.findall(r'\{"(\w+)", skeletal_names::(\w+)\}', table)}
+    functions = set(constants.values()) - {constants["Type"], constants["MemberPin"]}
+    later = {**ue2plume.SKELETAL_MESH_V1_RENAMES, **ue2plume.SKELETAL_MESH_V2_RENAMES}
+    return (renames == ue2plume.SKELETAL_MESH_V0_RENAMES and len(renames) == 8
+            and ue2plume.SKELETAL_MESH_PUD368_FUNCTIONS <= functions
+            and len(ue2plume.SKELETAL_MESH_PUD368_FUNCTIONS) == 35
+            and set(ue2plume.SKELETAL_MESH_V0_RENAMES.values()) | set(later.values()) <= functions
+            and not set(ue2plume.SKELETAL_MESH_DEPRECATED_FUNCTIONS) & functions
+            and "RandomVertex" in functions and "GetFilteredSocketBone" not in functions)
+
+
+def test_skeletal_mesh_call_notes():
+    # SkeletalMesh 호출 알림(9.21.11 PU8g4e): PUD368 함수를 부르는 스크립트마다 warnings 한 줄(판 올리기 뒤 이름,
+    # 정렬), 옛 이름 여섯은 호출마다 한 줄이다. 판 올리기 1–3은 차례로 닿는다(판 0 RandomVertex → RandomFilteredVertex,
+    # 지금 판 RandomVertex는 PUD368 함수가 아니다). GPU 전용 함수는 경고 없이 그대로 옮긴다.
+    cls, ref = SKELETAL_MESH_DI_CLASS, SKELETAL_MESH_DI
+
+    def convert_calls(signatures):
+        calls = [node("NiagaraNodeFunctionCall", f"Call{index}",
+                      [pin("SkeletalMesh", "in", ref, links=[f"{INPUT}.Mesh"]), pin("Out", "out", INT)],
+                      {"Signature": signature, "FunctionScript": {}, "FunctionDisplayName": f"Call{index}"})
+                 for index, signature in enumerate(signatures)]
+        nodes = [curve_input(INPUT, "Di", ref, "Mesh"), *calls]
+        graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+                 "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+        warnings = []
+        text, _, _ = convert({"engine": ENGINE, "content": None,
+                              "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", {}, cls)], "source": SOURCE,
+                              "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+                              "properties": {}, "header": [], "warnings": warnings})
+        convert_calls.document = json.loads("".join(line for line in text.splitlines(True)
+                                                    if not line.startswith("//")))
+        return warnings
+
+    latest = 11
+    plain = convert_calls([{"Name": "GetBoneCount", "FunctionVersion": latest},
+                           {"Name": "RandomVertex", "FunctionVersion": latest},
+                           {"Name": "GetTriangleCoordAtUV", "FunctionVersion": latest}])
+    fixed = convert_calls([{"Name": "RandomBone", "FunctionVersion": latest},
+                           {"Name": "GetVertexUV", "FunctionVersion": latest},
+                           {"Name": "RandomBone", "FunctionVersion": latest}])
+    old = convert_calls([{"Name": "RandomVertex"}, {"Name": "GetSpecificSocketBone"},
+                         {"Name": "GetFilteredSocketBone", "FunctionVersion": 2},
+                         {"Name": "GetFilteredSocketBone", "FunctionVersion": 3}])
+    deprecated = convert_calls([{"Name": "GetTriPosition", "FunctionVersion": latest},
+                                {"Name": "GetTriPositionVelocityAndNormalBinormalTangentWS"}])
+    gpu = convert_calls([{"Name": "GetAdjacentTriangleIndex", "FunctionVersion": latest},
+                         {"Name": "GetTriangleNeighbor", "FunctionVersion": latest}])
+    gpu_call = find(convert_calls.document, "Call1")["properties"]["value"]
+    pud368 = "calls functions whose results differ from Unreal by design (Plume PUD368)"
+    stale = "which is deprecated in Unreal (use GetSkinnedTriangleData or GetSkinnedTriangleDataWS); " \
+            "the call is an unknown function"
+    return (not plain and not gpu and gpu_call["function"] == "GetTriangleNeighbor"
+            and gpu_call["portType"] == "SkeletalMeshPort" and gpu_call["functionVersion"] == latest
+            and fixed == [f"{PATH}: {pud368}: GetVertexUV, RandomBone"]
+            and old == [f"{PATH}: {pud368}: GetFilteredSocket"]
+            and len(deprecated) == 2 and all(stale in line for line in deprecated)
+            and "Call0: calls GetTriPosition," in deprecated[0]
+            and "GetTriPositionVelocityAndNormalBinormalTangentWS" in deprecated[1])
+
+
 def test_port_call_function_specifiers():
     # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
     # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
@@ -1453,7 +1649,8 @@ def test_debug_draw_golden_header():
             and rows.findall(re.sub(r"\s+", " ", written)) == rows.findall(re.sub(r"\s+", " ", model)))
 
 
-TESTS = [test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums,
+TESTS = [test_skeletal_mesh_port_mapping, test_skeletal_mesh_library_enums, test_skeletal_mesh_tables_match_engine,
+         test_skeletal_mesh_call_notes, test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums,
          test_static_mesh_tables_match_engine, test_static_mesh_call_notes,
          test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,

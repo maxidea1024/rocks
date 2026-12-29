@@ -106,6 +106,17 @@ UE_ENUMS = {
     "ENiagara_StaticVertexMode": "PlumeStaticMeshVertexMode",
     "ENiagaraSkelMeshPositionSamplingMode": "PlumeSkeletalMeshPositionSamplingMode",
     "ENiagaraSkelMeshTransforms": "PlumeSkeletalMeshTransforms",
+    # SkeletalMesh 원본 열여섯·템플릿 하나가 쓰는 enum(9.21.11 PU8g4e — 값은 UE 표 차례).
+    "ENiagaraBoneSamplingMode": "PlumeBoneSamplingMode",
+    "ENiagaraBoneSocketSamplingMode": "PlumeBoneSocketSamplingMode",
+    "ENiagaraMeshTransforms": "PlumeMeshTransforms",
+    "ENiagaraSkelSamplingModeFull": "PlumeSkeletalMeshSamplingModeFull",
+    "ENiagaraSocketSamplingMode": "PlumeSocketSamplingMode",
+    "ENiagaraTriangleSamplingMode": "PlumeTriangleSamplingMode",
+    "ENiagaraVertexSamplingMode": "PlumeVertexSamplingMode",
+    "ENiagaraSkeletalSpawning": "PlumeSkeletalSpawning",
+    "ENiagaraMeshSamplingMode": "PlumeMeshSamplingMode",
+    "ENiagaraMeshSurfaceSamplingMode": "PlumeMeshSurfaceSamplingMode",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -184,7 +195,8 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceParticleRead": "ParticleReadPort",
               "NiagaraDataInterfaceCamera": "CameraPort",
               "NiagaraDataInterfaceDebugDraw": "DebugDrawPort",
-              "NiagaraDataInterfaceStaticMesh": "StaticMeshPort"}
+              "NiagaraDataInterfaceStaticMesh": "StaticMeshPort",
+              "NiagaraDataInterfaceSkeletalMesh": "SkeletalMeshPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -262,6 +274,54 @@ STATIC_MESH_PUD349_FUNCTIONS = frozenset((
 # UE에 서명·CPU 결합·GPU HLSL이 모두 없는 VC 필터 함수(판 올리기 전·뒤 이름 — PUD353).
 STATIC_MESH_VC_FILTER_FUNCTIONS = ("RandomTriCoordUsingVertexColorFilter",
                                    "DeprecatedRandomTriCoordUsingVertexColorFilter")
+# UE ENDISkeletalMesh_SourceMode 글 → Rocks PlumeSkeletalMeshSourceMode 열거자(같은 이름 — 9.21.11 PU8g4e).
+UE_SKELETAL_MESH_SOURCE_MODES = {f"ENDISkeletalMesh_SourceMode::{mode}": mode
+                                 for mode in ("Default", "Source", "AttachParent", "DefaultMeshOnly", "ChildrenOnly")}
+# UE ENDISkeletalMesh_SkinningMode 글 → Rocks PlumeSkeletalMeshSkinningMode 열거자(같은 이름). Invalid는 UE 편집기가
+# 고를 수 없는 숨은 값이라 대응이 없다(ConvertError — PUD369).
+UE_SKELETAL_MESH_SKINNING_MODES = {f"ENDISkeletalMesh_SkinningMode::{mode}": mode
+                                   for mode in ("None", "SkinOnTheFly", "PreSkin")}
+# UE OptionalComponentClass(TSubclassOf<USkinnedMeshComponent>) class 경로 → Rocks class 도구 이름(ClassRef 글).
+UE_SKINNED_COMPONENT_CLASSES = {"/Script/Engine.SkeletalMeshComponent": "SkeletalMeshComponent",
+                                "/Script/Engine.PoseableMeshComponent": "PoseableMeshComponent",
+                                "/Script/Engine.SkinnedMeshComponent": "SkinnedMeshComponent"}
+# SkeletalMesh DI 값 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceSkeletalMesh 생성자·칸 초기값).
+SKELETAL_MESH_PORT_FLAGS = {"bExcludeBone": ("excludeBone", False),
+                            "bRequireCurrentFrameData": ("requireCurrentFrameData", True),
+                            "bReadDeformedGeometry": ("readDeformedGeometry", True)}
+SKELETAL_MESH_PORT_INTS = {"WholeMeshLOD": ("wholeMeshLod", -1), "UvSetIndex": ("uvSetIndex", 0)}
+# 이름 목록 칸 → Rocks 칸(UE NAME_None은 빈 이름).
+SKELETAL_MESH_PORT_NAME_LISTS = {"ComponentTags": "componentTags", "SamplingRegions": "samplingRegions",
+                                 "FilteredBones": "filteredBones", "FilteredSockets": "filteredSockets"}
+# UE 생성자 ExcludeBoneName "root" — 기본값과 같으면 저장하지 않는 칸이라 태그가 없으면 이 이름이다(PUD381).
+SKELETAL_MESH_EXCLUDE_BONE_DEFAULT = "root"
+# 판 올리기 이름 표(UE UpgradeFunctionCall 3377–3591 — SkeletalMeshPortDesc.cpp 미러): 판 < 1 표, 판 < 2·< 3 한 이름.
+SKELETAL_MESH_V0_RENAMES = {
+    "RandomSpecificBone": "RandomFilteredBone", "GetSpecificBoneCount": "GetFilteredBoneCount",
+    "GetSpecificBone": "GetFilteredBone", "RandomSpecificSocketBone": "RandomFilteredSocket",
+    "GetSpecificSocketCount": "GetFilteredSocketCount", "GetSpecificSocketTransform": "GetFilteredSocketTransform",
+    "GetSpecificSocketBone": "GetFilteredSocket", "RandomFilteredSocketBone": "RandomFilteredSocket",
+}
+SKELETAL_MESH_V1_RENAMES = {"RandomVertex": "RandomFilteredVertex"}
+SKELETAL_MESH_V2_RENAMES = {"GetFilteredSocketBone": "GetFilteredSocket"}
+# UE ValidateFunction이 검증 오류를 내는 옛 이름 여섯(cpp 3073–3078 — 결합도 서술도 없다, PUD370).
+SKELETAL_MESH_DEPRECATED_FUNCTIONS = (
+    "GetTriPosition", "GetTriPositionWS", "GetTriPositionVelocityAndNormal", "GetTriPositionVelocityAndNormalWS",
+    "GetTriPositionVelocityAndNormalBinormalTangent", "GetTriPositionVelocityAndNormalBinormalTangentWS")
+# 판 올리기 뒤 이름으로 본 PUD368 함수(결과가 UE와 일부러 다를 수 있는 함수 — 9.21.11절 목록). 포트 단위 차이(가상 뼈
+# 기준 pose·무게 0 영향·None 모드 소켓 소스 등)와 방어 값만 바꾼 함수는 함수 목록으로 알리지 않는다.
+SKELETAL_MESH_PUD368_FUNCTIONS = frozenset((
+    "GetSkinnedBoneData", "GetSkinnedBoneDataWS", "GetSkinnedBoneDataInterpolated",
+    "GetSkinnedBoneDataWSInterpolated", "RandomBone", "GetUnfilteredBoneCount", "GetUnfilteredBone",
+    "RandomUnfilteredBone", "GetFilteredSocket", "RandomFilteredSocket", "RandomFilteredSocketOrBone",
+    "GetFilteredSocketOrBoneCount", "GetFilteredSocketOrBone", "GetFilteredSocketTransform", "RandomTriCoord",
+    "RandomFilteredTriangle", "IsValidTriCoord", "GetFilteredTriangle", "GetTriangleData", "GetSkinnedTriangleData",
+    "GetSkinnedTriangleDataWS", "GetSkinnedTriangleDataInterpolated", "GetSkinnedTriangleDataWSInterpolated",
+    "GetSkinnedTriangleVertexData", "GetSkinnedTriangleVertexDataWS", "GetSkinnedTriangleVertexDataInterpolated",
+    "GetSkinnedTriangleVertexDataWSInterpolated", "GetSkinnedVertexData", "GetSkinnedVertexDataWS",
+    "GetSkinnedVertexDataInterpolated", "GetSkinnedVertexDataInterpolatedWS", "IsValidVertex",
+    "IsValidFilteredVertex", "GetVertexColor", "GetVertexUV",
+))
 # 벡터 원소 꼴 → 리플렉션 JSON 성분 이름(CoreTypeBindings Vec2·Vec3·Vec4·Quat·LinearColor 미러).
 ARRAY_COMPONENTS = {"vec2": ("x", "y"), "vec3": ("x", "y", "z"), "position": ("x", "y", "z"),
                     "vec4": ("x", "y", "z", "w"), "quat": ("x", "y", "z", "w"), "color": ("r", "g", "b", "a")}
@@ -566,6 +626,8 @@ def convert_data_port(di_class, props, where, warnings):
         return port, convert_debug_draw_port(props, where)
     if di_class == "NiagaraDataInterfaceStaticMesh":
         return port, convert_static_mesh_port(props, where, warnings)
+    if di_class == "NiagaraDataInterfaceSkeletalMesh":
+        return port, convert_skeletal_mesh_port(props, where, warnings)
     if di_class == "NiagaraDataInterfaceParticleRead":
         # 옛 칸 EmitterName(FString)이 비지 않으면 UE PostLoad처럼 Other 결합으로 이긴다(09.16.9 PU8f5).
         unknown = set(props) - {"EmitterBinding", "EmitterName"}
@@ -663,6 +725,72 @@ def convert_static_mesh_port(props, where, warnings):
         raise ConvertError(f"{where}.FilteredSockets: not an array of names")
     # UE NAME_None은 빈 이름이다(convert_emitter_binding과 같다).
     properties["filteredSockets"] = ["" if socket == "None" else socket for socket in sockets]
+    return properties
+
+
+def convert_skeletal_mesh_port(props, where, warnings):
+    """SkeletalMesh DI 칸 → SkeletalMeshPort 속성(9.21.11 PU8g4e). 생략된 태그는 UE 기본값(Default, SkinOnTheFly,
+    빈 목록·binding, LOD −1, 제외 뼈 "root"·꺼짐, UV 셋 0, 참·참)이다. 메시 참조 경로는 ConvertError(PUD360), 레벨
+    Actor 참조는 Warning 뒤 비운다. 빈 OptionalComponentClass는 칸을 내지 않는다(빈 ClassRef — UE처럼
+    SkeletalMeshComponent를 찾는다). 모르는 칸·값은 ConvertError다."""
+    known = {"SourceMode", "SkinningMode", "OptionalComponentClass", "MeshUserParameter", "ExcludeBoneName"}
+    known |= set(SKELETAL_MESH_PORT_FLAGS) | set(SKELETAL_MESH_PORT_INTS) | set(SKELETAL_MESH_PORT_NAME_LISTS)
+    known |= set(STATIC_MESH_PORT_MESHES) | set(STATIC_MESH_PORT_ACTORS) | set(STATIC_MESH_PORT_IGNORED)
+    unknown = set(props) - known
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceSkeletalMesh fields {sorted(unknown)}")
+    for field in STATIC_MESH_PORT_MESHES:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            raise ConvertError(f"{where}.{field}: mesh {props[field]!r} cannot be carried "
+                               "(mesh references are converted with systems, PU20)")
+    for field in STATIC_MESH_PORT_ACTORS:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            warnings.append(f"{where}.{field}: {props[field]!r} is a level reference and is not converted")
+    mode = props.get("SourceMode", "ENDISkeletalMesh_SourceMode::Default")
+    if mode not in UE_SKELETAL_MESH_SOURCE_MODES:
+        raise ConvertError(f"{where}.SourceMode: {mode!r} has no Rocks value")
+    skinning = props.get("SkinningMode", "ENDISkeletalMesh_SkinningMode::SkinOnTheFly")
+    if skinning not in UE_SKELETAL_MESH_SKINNING_MODES:
+        raise ConvertError(f"{where}.SkinningMode: {skinning!r} has no Rocks value")
+    exclude = props.get("ExcludeBoneName", SKELETAL_MESH_EXCLUDE_BONE_DEFAULT)
+    if not isinstance(exclude, str):
+        raise ConvertError(f"{where}.ExcludeBoneName: {exclude!r} is not a name")
+    names = {}
+    for ue_field, field in SKELETAL_MESH_PORT_NAME_LISTS.items():
+        values = props.get(ue_field, [])
+        if not isinstance(values, list) or not all(isinstance(name, str) for name in values):
+            raise ConvertError(f"{where}.{ue_field}: not an array of names")
+        names[field] = ["" if name == "None" else name for name in values]
+    flags = {}
+    for ue_field, (field, default) in SKELETAL_MESH_PORT_FLAGS.items():
+        value = props.get(ue_field, default)
+        if not isinstance(value, bool):
+            raise ConvertError(f"{where}.{ue_field}: {value!r} is not a bool")
+        flags[field] = value
+    ints = {field: int32_value(props.get(ue_field, default), f"{where}.{ue_field}")
+            for ue_field, (field, default) in SKELETAL_MESH_PORT_INTS.items()}
+    # 칸 차례는 SkeletalMeshPort 선언 차례다(9.21.2절).
+    properties = {"sourceMode": UE_SKELETAL_MESH_SOURCE_MODES[mode], "componentTags": names["componentTags"]}
+    component_class = props.get("OptionalComponentClass")
+    if object_reference_set(component_class, f"{where}.OptionalComponentClass"):
+        path = component_class.get("ref") if isinstance(component_class, dict) else None
+        if path not in UE_SKINNED_COMPONENT_CLASSES:
+            raise ConvertError(f"{where}.OptionalComponentClass: {component_class!r} has no Rocks class")
+        properties["optionalComponentClass"] = UE_SKINNED_COMPONENT_CLASSES[path]
+    # UE 생성자가 binding 타입을 UObject로 정하고 편집기는 이름만 바꾼다(FNiagaraUserParameterBindingCustomization
+    # OnActionSelected — 타입을 덮지 않는다). 고를 수 있는 매개변수도 같은 타입뿐이다.
+    properties["meshUserParameter"] = {
+        "name": user_parameter_name(props.get("MeshUserParameter"), f"{where}.MeshUserParameter", UE_OBJECT_TYPE)}
+    properties["skinningMode"] = UE_SKELETAL_MESH_SKINNING_MODES[skinning]
+    properties["samplingRegions"] = names["samplingRegions"]
+    properties["wholeMeshLod"] = ints["wholeMeshLod"]
+    properties["filteredBones"] = names["filteredBones"]
+    properties["filteredSockets"] = names["filteredSockets"]
+    properties["excludeBoneName"] = "" if exclude == "None" else exclude
+    properties["excludeBone"] = flags["excludeBone"]
+    properties["uvSetIndex"] = ints["uvSetIndex"]
+    properties["requireCurrentFrameData"] = flags["requireCurrentFrameData"]
+    properties["readDeformedGeometry"] = flags["readDeformedGeometry"]
     return properties
 
 
@@ -1172,6 +1300,21 @@ def convert(spec):
             function = STATIC_MESH_V0_RENAMES.get(function, function)
         if function in STATIC_MESH_PUD349_FUNCTIONS:
             static_mesh_pud349.add(function)
+
+    # SkeletalMesh 포트 호출 가운데 결과가 UE와 일부러 다를 수 있는 함수(판 올리기 뒤 이름 — 9.21.11 PU8g4e).
+    skeletal_mesh_pud368 = set()
+
+    def note_skeletal_mesh_call(name, function, version):
+        if function in SKELETAL_MESH_DEPRECATED_FUNCTIONS:
+            warnings.append(f"{name}: calls {function}, which is deprecated in Unreal (use GetSkinnedTriangleData "
+                            "or GetSkinnedTriangleDataWS); the call is an unknown function")
+        # 판 올리기 1–3은 차례로 닿는다(판 0의 RandomVertex는 판 < 2에서 RandomFilteredVertex가 된다).
+        for limit, renames in ((1, SKELETAL_MESH_V0_RENAMES), (2, SKELETAL_MESH_V1_RENAMES),
+                               (3, SKELETAL_MESH_V2_RENAMES)):
+            if version < limit:
+                function = renames.get(function, function)
+        if function in SKELETAL_MESH_PUD368_FUNCTIONS:
+            skeletal_mesh_pud368.add(function)
 
     def node_id(name):
         return str(uuid.uuid5(NAMESPACE, prefix + name))
@@ -1854,6 +1997,8 @@ def convert(spec):
                 call["functionVersion"] = version
             if port_class == "NiagaraDataInterfaceStaticMesh":
                 note_static_mesh_call(name, props["Signature"]["Name"], version)
+            elif port_class == "NiagaraDataInterfaceSkeletalMesh":
+                note_skeletal_mesh_call(name, props["Signature"]["Name"], version)
             specifiers = convert_function_specifiers(props, name, warnings)
             if specifiers:
                 call["specifiers"] = specifiers
@@ -1951,6 +2096,10 @@ def convert(spec):
         # 차이의 내용은 PUD349 한 곳에 둔다. 스크립트마다 한 줄이다(9.20.12).
         warnings.append(f"{spec['path']}: calls functions whose results differ from Unreal by design "
                         f"(Plume PUD349): {', '.join(sorted(static_mesh_pud349))}")
+    if skeletal_mesh_pud368:
+        # 차이의 내용은 PUD368 한 곳에 둔다. 스크립트마다 한 줄이다(9.21.11).
+        warnings.append(f"{spec['path']}: calls functions whose results differ from Unreal by design "
+                        f"(Plume PUD368): {', '.join(sorted(skeletal_mesh_pud368))}")
     graph_id = str(uuid.uuid5(NAMESPACE, prefix + "graph"))
     version = {"id": spec["version_id"], "properties": spec["properties"]}
     if variables:

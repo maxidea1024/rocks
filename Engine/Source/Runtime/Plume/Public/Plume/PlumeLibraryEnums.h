@@ -130,5 +130,32 @@ inline constexpr StringView PlumeSkeletalMeshPositionSamplingModeTypeName =
     "PlumeSkeletalMeshPositionSamplingMode";
 // UE ENiagaraSkelMeshTransforms: Simulation, World, Local, Sampled Mesh, Mesh Particle.
 inline constexpr StringView PlumeSkeletalMeshTransformsTypeName = "PlumeSkeletalMeshTransforms";
+// 9.21.11절 PU8g4e가 더한 SkeletalMesh 모듈 enum이다(값은 UE 표 차례).
+// UE ENiagaraBoneSamplingMode: Random (Filtered Bones), Random (Unfiltered Bones), Random (All
+// Bones), Direct (Filtered Bones), Direct (Unfiltered Bones), Direct (All Bones).
+inline constexpr StringView PlumeBoneSamplingModeTypeName = "PlumeBoneSamplingMode";
+// UE ENiagaraBoneSocketSamplingMode: Random (Filtered Bone or Sockets), Direct (Filtered Bone or
+// Sockets).
+inline constexpr StringView PlumeBoneSocketSamplingModeTypeName = "PlumeBoneSocketSamplingMode";
+// UE ENiagaraMeshTransforms: Simulation, World, Local, Mesh.
+inline constexpr StringView PlumeMeshTransformsTypeName = "PlumeMeshTransforms";
+// UE ENiagaraSkelSamplingModeFull: Skeleton (Bones), Skeleton (Sockets), Skeleton (Bones and
+// Sockets), Surface (Triangles), Surface (Vertices).
+inline constexpr StringView PlumeSkeletalMeshSamplingModeFullTypeName =
+    "PlumeSkeletalMeshSamplingModeFull";
+// UE ENiagaraSocketSamplingMode: Random (Filtered Sockets), Direct (Filtered Sockets).
+inline constexpr StringView PlumeSocketSamplingModeTypeName = "PlumeSocketSamplingMode";
+// UE ENiagaraTriangleSamplingMode: Random (All Triangles), Random (Sampling Regions), Direct (All
+// Triangles), Direct (Sampling Regions).
+inline constexpr StringView PlumeTriangleSamplingModeTypeName = "PlumeTriangleSamplingMode";
+// UE ENiagaraVertexSamplingMode: Random (All Vertices), Random (Sampling Regions), Direct (All
+// Vertices), Direct (Sampling Regions).
+inline constexpr StringView PlumeVertexSamplingModeTypeName = "PlumeVertexSamplingMode";
+// UE ENiagaraSkeletalSpawning: Bones, Sockets, Bones and Sockets.
+inline constexpr StringView PlumeSkeletalSpawningTypeName = "PlumeSkeletalSpawning";
+// UE ENiagaraMeshSamplingMode: Random, Direct.
+inline constexpr StringView PlumeMeshSamplingModeTypeName = "PlumeMeshSamplingMode";
+// UE ENiagaraMeshSurfaceSamplingMode: Triangles, Vertices.
+inline constexpr StringView PlumeMeshSurfaceSamplingModeTypeName = "PlumeMeshSurfaceSamplingMode";
 
 } // namespace rocks
