@@ -18372,7 +18372,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const bool readsSkyOcclusion =
             path == render::RenderPath::Deferred || backend != graphics::Backend::OpenGL;
         CheckLightmapScene(images, path == render::RenderPath::Deferred, layeredStorage, readsMasks,
-                           readsSkyOcclusion,
+                           readsSkyOcclusion, backend != graphics::Backend::OpenGL,
                            replaced ? LightmapSceneVoxelGi::ReplacesLightmap
                                     : LightmapSceneVoxelGi::KeepsLightmap,
                            &Check);
