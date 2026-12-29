@@ -55,14 +55,32 @@ bool ContactShadowHitCasts(int2 texel) {
     return (((uint)(perObject * ContactShadowPerObjectScale)) & 1u) != 0u && shadingModel != ShadingModelEye;
 }
 
+// 시작 면의 한 축 기울기다. 두 이웃보다 모두 앞에 있는 texel(풀잎이나 철사처럼 한 픽셀 폭인 물체)은 이웃으로 면을
+// 알 수 없으므로 화면과 나란한 면(0)으로 본다.
+float ContactShadowStartSlope(int2 texel, int2 axis, float startDepth) {
+    const float2 deltas = DeviceDepthDeltas(CONTACT_SHADOW_DEPTH, texel, axis, startDepth);
+    if (deltas.x > 0.0 && deltas.y < 0.0) {
+        return 0.0;
+    }
+
+    return abs(deltas.y) < abs(deltas.x) ? deltas.y : deltas.x;
+}
+
+// 빛이 표면을 뚫고 지나는 모델인가다(조명이 뒤에서 온 빛을 쓴다).
+bool ContactShadowTransmits(uint shadingModel) {
+    return ShadingModelUsesSubsurfaceShadow(shadingModel) || shadingModel == ShadingModelSubsurfaceProfile;
+}
+
 // 화면 ray 하나의 맞은 거리다(UE CastScreenSpaceShadowRay 고전 갈래 — 못 맞으면·화면 밖이면 음수). P는 translated
 // world, L은 광원 쪽 단위 벡터, rayLength는 cm, dither는 [0, 1) 잡음이다. 맞은 texel을 hitTexel에 쓴다.
 //
 // UE와 다른 점(34.2절): 시작 표면의 평면보다 앞에 있는 깊이만 가림으로 친다. 깊이는 texel 중심의 값인데 광선은 그
 // texel의 아무 데나 지나므로, 비스듬히 본 평면에서는 최대 반 texel만큼의 깊이 차이가 광선이 면에서 뜬 높이보다 크다.
-// UE의 식은 그때 평평한 면 전체를 자기 그림자로 검게 칠한다. Hair의 묵시 추적은 자기 자신에 맞아야 하므로 이
-// 검사를 하지 않는다. 반투명 머티리얼의 표면은 깊이 버퍼에 없어 자기에게 맞을 일이 없으므로 역시 하지 않는다.
-float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bool hairNoShadowLight, out int2 hitTexel) {
+// UE의 식은 그때 평평한 면 전체를 자기 그림자로 검게 칠한다. 검사하지 않는 곳은 둘이다. 빛이 뚫고 지나는
+// 모델(transmits)은 광선이 면 뒤로 들어갈 때 자기 몸에 맞은 거리로 투과를 줄이므로 UE의 식을 그대로 쓴다.
+// 반투명 머티리얼의 표면은 깊이 버퍼에 없어 자기에게 맞을 일이 없다.
+float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bool hairNoShadowLight, bool transmits,
+                           out int2 hitTexel) {
     hitTexel = int2(0, 0);
     const float4 rayStartClip = mul(float4(P, 1.0), translatedWorldToClip);
     const float4 rayDirClip = mul(float4(L * rayLength, 0.0), translatedWorldToClip);
@@ -78,8 +96,11 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
     const int2 startTexel = ContactShadowTexel(rayStart.xy);
     const float startDepth = CONTACT_SHADOW_DEPTH.Load(int3(startTexel, 0));
 #if !DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
-    const float2 startSlope = float2(DeviceDepthSlope(CONTACT_SHADOW_DEPTH, startTexel, int2(1, 0), startDepth),
-                                     DeviceDepthSlope(CONTACT_SHADOW_DEPTH, startTexel, int2(0, 1), startDepth));
+    const float2 startSlope = float2(ContactShadowStartSlope(startTexel, int2(1, 0), startDepth),
+                                     ContactShadowStartSlope(startTexel, int2(0, 1), startDepth));
+    // 광선이 시작 면 위로 뜨는가다(ndc y는 위가 +, texel y는 아래가 +).
+    const float2 rayTexels = rayStep.xy * float2(0.5, -0.5) * renderSize;
+    const bool testsStartPlane = !transmits || rayStep.z > dot(rayTexels, startSlope);
 #endif
     float sampleTime = stepOffset * stepSize + stepSize;
     float hitDistance = -1.0;
@@ -97,7 +118,7 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
 #else
             const float startPlane = startDepth + dot(float2(texel - startTexel), startSlope);
             const bool inFrontOfStart =
-                hairNoShadowLight || sampleDepth - startPlane > compareTolerance * ContactShadowSelfPlaneScale;
+                !testsStartPlane || sampleDepth - startPlane > compareTolerance * ContactShadowSelfPlaneScale;
 #endif
             if (inFrontOfStart && abs(depthDiff + compareTolerance) < compareTolerance) {
                 ended = true;
@@ -159,7 +180,8 @@ float ContactShadowOcclusion(float lengthField, float castingIntensity, float no
         const bool hairNoShadowLight = shadingModel == ShadingModelHair && !castsShadows;
         const float dither = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8);
         int2 hitTexel;
-        const float hitDistance = ContactShadowRayCast(P, L, rayLength, dither, hairNoShadowLight, hitTexel);
+        const float hitDistance = ContactShadowRayCast(P, L, rayLength, dither, hairNoShadowLight,
+                                                       ContactShadowTransmits(shadingModel), hitTexel);
         if (hitDistance > 0.0) {
             occlusion = ContactShadowHitCasts(hitTexel) ? castingIntensity : nonCastingIntensity;
             // Subsurface 근사 감쇠다(UE SubsurfaceDensityFromOpacity — 상수는 DirectLighting.rsh. Hair·Eye·

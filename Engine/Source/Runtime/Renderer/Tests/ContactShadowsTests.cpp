@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderData/MaterialEnums.h>
@@ -185,27 +186,41 @@ TEST(ContactShadows_ReferenceOccludesBeforeTheOccluder) {
     CHECK(Near(data.occlusion[5], 0.3));
 }
 
-// 비스듬히 본 평면(픽셀마다 device Z 0.06씩 앞으로 온다)을 낮은 빛이 스친다. 광선은 픽셀마다
-// 0.065씩 떠올라 늘 면보다 앞이지만, 반 texel 넘게 가면 읽는 깊이는 다음 texel의 것이라 광선보다
-// 앞이다. 평면은 자기를 가리지 않고, 그 위로 솟은 두 픽셀은 앞 픽셀을 가린다. 어느 프레임의
-// 잡음에서도 같다.
+// 비스듬히 본 평면의 깊이다(픽셀마다 device Z 0.06씩 앞으로 온다).
+constexpr float SlantedPlaneSlope = 0.06f;
+
+float SlantedPlaneZ(int32 x) noexcept {
+    return 0.02f + SlantedPlaneSlope * static_cast<float>(x);
+}
+
+void FillSlantedPlane(ContactTestInputs& data) noexcept {
+    for (int32 x = 0; x < ContactTestWidth; ++x) {
+        data.deviceZ[x] = SlantedPlaneZ(x);
+    }
+}
+
+// 픽셀 하나(ndc pixelWidth)를 갈 때 device Z가 rise만큼 앞으로 오는 단위 벡터다.
+Vec3d SlantedLight(double rise, double pixelWidth) noexcept {
+    return Vec3d(pixelWidth, 0.0, rise).TryNormalize().Value();
+}
+
+constexpr double ContactTestPixel = 2.0 / ContactTestWidth;
+// 평면 위로 살짝 뜨는 빛과 평면 뒤로 들어가는 빛이다.
+constexpr double GrazingRise = 0.065;
+constexpr double EnteringRise = 0.03;
+
+// 평면 위로 살짝 뜨는 광선은 늘 면보다 앞이지만, 반 texel 넘게 가면 읽는 깊이는 다음 texel의 것이라
+// 광선보다 앞이다. 평면은 어느 프레임의 잡음에서도 자기를 가리지 않고, 그 위로 솟은 두 픽셀은 앞
+// 픽셀을 가린다.
 TEST(ContactShadows_ReferenceKeepsASlantedPlaneLit) {
-    constexpr float FirstZ = 0.02f;
-    constexpr float SlopeZ = 0.06f;
     constexpr float RiseZ = 0.1f;
-    // ndc 한 픽셀(0.125)에 0.065를 오르는 단위 벡터다.
-    constexpr double LightX = 0.88723;
-    constexpr double LightZ = 0.46136;
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
     render::ContactShadowLight light = ShadowedLight();
-    light.direction = Vec3d(LightX, 0.0, LightZ);
+    light.direction = SlantedLight(GrazingRise, ContactTestPixel);
     bool blocked[ContactTestWidth] = {};
     for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
-        for (int32 x = 0; x < ContactTestWidth; ++x) {
-            data.deviceZ[x] = FirstZ + SlopeZ * static_cast<float>(x);
-        }
-
+        FillSlantedPlane(data);
         render::ContactShadowReferenceInputs inputs = data.Inputs();
         inputs.frameIndexMod8 = frame;
         CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
@@ -223,38 +238,138 @@ TEST(ContactShadows_ReferenceKeepsASlantedPlaneLit) {
         for (int32 x = 0; x < ContactTestWidth; ++x) {
             blocked[x] = blocked[x] || data.occlusion[x] > 0.0f;
         }
-
-        // 광선은 잡음에 따라 최대 5.7픽셀을 간다. 솟은 곳이 그보다 먼 픽셀은 밝다.
-        CHECK(data.occlusion[0] == 0.0f && data.occlusion[2] == 0.0f);
     }
 
     CHECK(blocked[ContactTestOccluderFirst - 1]);
     CHECK(blocked[ContactTestOccluderFirst - 2]);
+    // 광선은 최대 5.7픽셀을 가므로 솟은 곳이 그보다 먼 픽셀은 밝다. 솟은 곳을 지난 픽셀도 밝다.
+    // 바로 뒤 픽셀(ContactTestOccluderLast + 1)은 이웃한 솟은 곳에서 기울기를 얻어 여전히 자기를
+    // 가릴 수 있어 단언하지 않는다(34.2절).
+    CHECK(!blocked[0] && !blocked[2]);
+    for (int32 x = ContactTestOccluderLast + 2; x < ContactTestWidth; ++x) {
+        CHECK(!blocked[x]);
+    }
 }
 
-// 기울기는 view 사각형 안의 이웃으로만 구한다. 옆 view의 깊이가 어떤 값이어도 가장자리 픽셀의
-// 결과가 같다.
+// 기울기는 view 사각형 안의 이웃으로만 구한다. 가로와 세로, 앞과 뒤의 네 가장자리에서 옆 view의
+// 깊이가 가장자리 픽셀과 같으면(차이 0) 그 이웃을 쓴 구현은 기울기를 0으로 얻어 면을 검게 칠한다.
 TEST(ContactShadows_ReferenceIgnoresTheNeighborView) {
-    constexpr int32 ViewWidth = 8;
+    constexpr int32 ViewWidth = ContactTestWidth / 2;
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
-    render::ContactShadowLight light = ShadowedLight();
-    light.direction = Vec3d(0.88723, 0.0, 0.46136);
-    const float neighbors[] = {0.0f, 0.5f, 1.0f};
-    for (const float neighbor : neighbors) {
-        for (int32 x = 0; x < ContactTestWidth; ++x) {
-            data.deviceZ[x] = x < ViewWidth ? neighbor : 0.02f + 0.06f * static_cast<float>(x);
-        }
+    const Vec3d along = SlantedLight(GrazingRise, 2.0 / ViewWidth);
+    for (const bool vertical : {false, true}) {
+        for (const bool second : {false, true}) {
+            // 광선은 view의 바깥 가장자리에서 안쪽으로 가고, 평면은 그쪽으로 갈수록 앞으로 온다.
+            const int32 first = second ? ViewWidth : 0;
+            const int32 border = second ? ViewWidth : ViewWidth - 1;
+            for (int32 x = 0; x < ContactTestWidth; ++x) {
+                const bool inside = x >= first && x < first + ViewWidth;
+                const int32 at = inside ? x : border;
+                data.deviceZ[x] = SlantedPlaneZ(second ? at - ViewWidth : ViewWidth - 1 - at);
+            }
 
-        render::ContactShadowReferenceInputs inputs = data.Inputs();
-        inputs.viewRectMin = IntVec2(ViewWidth, 0);
-        inputs.viewRectSize = IntVec2(ViewWidth, 1);
-        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
-                                                    data.ambiguous.View()));
-        for (int32 x = ViewWidth; x < ContactTestWidth; ++x) {
-            CHECK(data.occlusion[x] == 0.0f);
+            render::ContactShadowLight light = ShadowedLight();
+            // 세로 버퍼의 다음 행은 ndc y가 작은 쪽이다.
+            const double forward = second ? along.x : -along.x;
+            light.direction =
+                vertical ? Vec3d(0.0, -forward, along.z) : Vec3d(forward, 0.0, along.z);
+            render::ContactShadowReferenceInputs inputs = data.Inputs();
+            if (vertical) {
+                inputs.bufferSize = IntVec2(1, ContactTestWidth);
+                inputs.viewRectMin = IntVec2(0, first);
+                inputs.viewRectSize = IntVec2(1, ViewWidth);
+            } else {
+                inputs.viewRectMin = IntVec2(first, 0);
+                inputs.viewRectSize = IntVec2(ViewWidth, 1);
+            }
+
+            for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+                inputs.frameIndexMod8 = frame;
+                CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                            data.ambiguous.View()));
+                for (int32 x = 0; x < ContactTestWidth; ++x) {
+                    CHECK(data.occlusion[x] == 0.0f);
+                }
+            }
         }
     }
+}
+
+// 한 픽셀 폭인 물체(양옆이 모두 먼 배경)도 옆의 가림을 받는다. 배경의 깊이가 왼쪽과 오른쪽 가운데
+// 어느 쪽이 가까워도 같다.
+TEST(ContactShadows_ReferenceShadowsAOnePixelReceiver) {
+    constexpr int32 Receiver = 5;
+    constexpr int32 Occluder = 8;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    const render::ContactShadowLight light = ShadowedLight();
+    for (const float left : {0.11f, 0.1f, 0.09f}) {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = x < Receiver ? left : 0.1f;
+        }
+
+        data.deviceZ[Receiver] = 0.5f;
+        data.deviceZ[Occluder] = 0.55f;
+        CHECK(data.Run(light));
+        CHECK(Near(data.occlusion[Receiver], 0.8));
+    }
+}
+
+// 빛이 뚫고 지나는 모델은 광선이 면 뒤로 들어갈 때 자기 몸에 맞는다(투과가 줄어든다). 구운 그림자만
+// 있는 광원의 Hair 묵시 추적도 같다. 뚫지 않는 모델은 자기를 가리지 않고, 뚫는 모델도 광선이 면
+// 위로 뜨면 밝다.
+TEST(ContactShadows_ReferenceTransmissionHitsItsOwnBody) {
+    constexpr int32 Middle = 8;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    FillSlantedPlane(data);
+    const auto occlusionOf = [&](ShadingModel model, double rise, bool dynamicShadows) noexcept {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.surfaces[x].shadingModel = static_cast<uint32>(model);
+            data.surfaces[x].opacity = 0.5;
+        }
+
+        render::ContactShadowLight light = ShadowedLight();
+        light.direction = SlantedLight(rise, ContactTestPixel);
+        light.castsDynamicShadows = dynamicShadows;
+        CHECK(data.Run(light));
+        return data.occlusion[Middle];
+    };
+    const ShadingModel models[] = {ShadingModel::Hair, ShadingModel::Subsurface,
+                                   ShadingModel::SubsurfaceProfile, ShadingModel::TwoSidedFoliage,
+                                   ShadingModel::Eye};
+    for (const ShadingModel model : models) {
+        CHECK(occlusionOf(model, EnteringRise, true) > 0.0f);
+        CHECK(occlusionOf(model, GrazingRise, true) == 0.0f);
+    }
+
+    CHECK(occlusionOf(ShadingModel::Hair, EnteringRise, false) > 0.0f);
+    CHECK(occlusionOf(ShadingModel::DefaultLit, EnteringRise, true) == 0.0f);
+}
+
+// 반투명 표면은 깊이 버퍼에 없으므로 바로 뒤의 불투명 면에도 가려진다. 불투명 면의 평면으로 거르면
+// 가림이 사라진다.
+TEST(ContactShadows_ReferenceMaterialRuleHitsTheSurfaceBehind) {
+    constexpr int32 Middle = 8;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    FillSlantedPlane(data);
+    Array<Vec3d> positions(allocator);
+    REQUIRE(positions.TryResize(ContactTestWidth));
+    for (int32 x = 0; x < ContactTestWidth; ++x) {
+        positions[x] = Vec3d((x + 0.5) / ContactTestWidth * 2.0 - 1.0, 0.0,
+                             static_cast<double>(SlantedPlaneZ(x)) + 0.01);
+    }
+
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = SlantedLight(EnteringRise, ContactTestPixel);
+    render::ContactShadowReferenceInputs inputs = data.Inputs();
+    inputs.positions = positions.View();
+    inputs.materialRule = true;
+    CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                data.ambiguous.View()));
+    CHECK(Near(data.occlusion[Middle], 0.8));
 }
 
 // 길이 규칙: 평가 대상이 아니면 0, 동적 그림자가 없으면 원본 길이를 버린다(DefaultLit 0), 그래도
