@@ -60,10 +60,12 @@ bool Near(const Vec3& value, const Vec3& expected) noexcept {
 }
 
 // 정점 셋(삼각형 하나)의 LOD다. 정점 0: 뼈 0(w0)·뼈 1(w1)·뼈 2(무게 0). 정점 1: 뼈 1만. 정점 2:
-// 뼈 0만.
+// 뼈 0만. bone map은 뼈 셋(0, 1, 2)이다 — 무게 0 칸의 뼈 2도 bone map 안이어야 열린다
+// (ValidateInfluenceValues), 행렬 수도 bone map 크기와 같다.
 struct CpuScene {
-    CpuScene(const SkinnedLodLayout& layout, uint16 heavy, uint16 light) noexcept
+    CpuScene(SkinnedLodLayout layout, uint16 heavy, uint16 light) noexcept
         : data(allocator), bytes(allocator) {
+        layout.boneMapSize = BoneCount;
         const uint16 full = static_cast<uint16>(heavy + light);
         SkinnedLodVertex vertices[3];
         vertices[0].base.position = Vec3(1.0f, 2.0f, 3.0f);

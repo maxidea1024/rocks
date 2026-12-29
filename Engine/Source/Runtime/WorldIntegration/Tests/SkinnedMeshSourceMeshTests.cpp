@@ -19,13 +19,13 @@ struct SharedView {
 
 SharedView ViewOf(LoadRig& rig, ObjectHandle component) noexcept {
     SharedView view;
-    (void)rig.With(component, [&](SkeletalMeshComponent& c) noexcept {
+    CHECK(rig.With(component, [&](SkeletalMeshComponent& c) noexcept {
         const SharedPtr<const SkinnedMeshShared>& shared = c.LoadedSkinnedMeshShared();
         view.shared = shared.Get();
         view.source = shared ? shared->sourceMesh : ObjectHandle{};
         // 공개 사본과 raw 포인터는 같은 사본이다.
         return view.shared == c.LoadedSkinnedMesh();
-    });
+    }));
     return view;
 }
 

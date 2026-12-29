@@ -151,4 +151,33 @@ TEST(SkeletalMeshCookSampling_SkippedSourceLod) {
     CHECK(CountWarnings(out, AssetDiagnosticCode::InvalidSetting) == 0);
 }
 
+// 천 + 빠진 원본 LOD: 원본 LOD 셋(Cape lodMap 0, −1, 1)에서 LOD 0을 빼면 쿠킹 lodMap은 −1, 1이고
+// 원본과 다르다. 표본 빌드의 창 열기 검증은 렌더 LOD 번호로 센 쿠킹 천 값을 봐야 한다(천 값을
+// 맞바꾼 뒤 편집 원본을 넘기면 쿠킹 LOD 1의 천 섹션이 원본 lodMap[1] = −1과 어긋나 CorruptData).
+TEST(SkeletalMeshCookSampling_ClothWithSkippedSourceLod) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Make(44, 3));
+    REQUIRE(AddCape(scene));
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.sourceLods[0].hasSource = false;
+        value.sourceLods[2].supportUniformlyDistributedSampling = true;
+        return value.samplingRegions.TryEmplaceBack(value.samplingRegions.GetAllocator()).IsOk();
+    }));
+    SkeletalMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr);
+    REQUIRE(mesh->renderData.lods.Size() == 2 && mesh->clothing.Size() == 1);
+    CHECK(mesh->clothing[0].lodMap.Size() == 2 && mesh->clothing[0].lodMap[1] == 1);
+    REQUIRE(mesh->renderData.lods[1].clothSections.Size() == 1);
+    CHECK(mesh->renderData.lods[1].areaWeightedSampling.probabilities.Size() == QuadTriangles);
+    REQUIRE(mesh->renderData.samplingRegions.Size() == 1);
+    // 기본 영역은 마지막 LOD(천 섹션이 있는 쿠킹 LOD 1)다.
+    CHECK(mesh->renderData.samplingRegions[0].lod == 1 &&
+          mesh->renderData.samplingRegions[0].triangles.Size() == QuadTriangles);
+    CHECK(CapeUntouched(scene));
+}
+
 } // namespace skeletal_mesh_cook_sampling_tests_file

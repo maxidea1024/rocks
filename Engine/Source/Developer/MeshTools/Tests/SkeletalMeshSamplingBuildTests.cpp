@@ -381,6 +381,40 @@ TEST(SkeletalMeshSamplingBuild_DatalessLod) {
     CHECK(scene.warned.IsEmpty() && scene.Validates());
 }
 
+// 경고는 LOD 창과 상관없다(영역마다 한 번): byte 없는 LOD를 고른 영역의 없는 뼈 필터, 범위 밖 LOD
+// 번호와 없는 뼈 필터가 함께 있는 영역, 렌더 LOD가 하나도 없는 메시의 범위 밖 LOD 번호.
+TEST(SkeletalMeshSamplingBuild_WarningsWithoutLodWindow) {
+    SystemAllocator allocator;
+    SamplingScene scene(allocator);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.data.lods.TryEmplaceBack(allocator));
+    REQUIRE(scene.mesh.sourceLods.TryEmplaceBack(allocator));
+    SkeletalMeshSamplingRegion* dataless = scene.AddRegion(-1);
+    REQUIRE(dataless != nullptr && scene.AddFilter(*dataless, "tail", true, false));
+    SkeletalMeshSamplingRegion* both = scene.AddRegion(9);
+    REQUIRE(both != nullptr && scene.AddFilter(*both, "tail", true, false));
+    REQUIRE(scene.AddRegion(9) != nullptr);
+    const uint32 sources[] = {0, 2, 3};
+    const Span<const uint8> views[] = {scene.bytes[0].View(), scene.bytes[1].View(), {}};
+    REQUIRE(BuildSkeletalMeshSampling(scene.mesh, Span<const uint32>(sources),
+                                      Span<const Span<const uint8>>(views), {}, allocator,
+                                      scene.data, scene.warned));
+    const auto& regions = scene.data.samplingRegions;
+    REQUIRE(regions.Size() == 3);
+    CHECK(regions[0].lod == -1 && IsEmptyRegion(regions[0]));
+    CHECK(regions[1].lod == -1 && regions[2].lod == -1);
+    REQUIRE(scene.warned.Size() == 3);
+    CHECK(scene.warned[0] == 0 && scene.warned[1] == 1 && scene.warned[2] == 2);
+    CHECK(scene.Validates());
+
+    scene.data.lods.Clear();
+    scene.warned.Clear();
+    REQUIRE(BuildSkeletalMeshSampling(scene.mesh, {}, {}, {}, allocator, scene.data, scene.warned));
+    REQUIRE(scene.data.samplingRegions.Size() == 3);
+    REQUIRE(scene.warned.Size() == 3);
+    CHECK(scene.warned[2] == 2 && scene.data.samplingRegions[2].lod == -1);
+}
+
 // 원본 번호·byte 목록 수가 렌더 LOD 수와 다르면 InvalidArgument이고 앞 결과도 비운다. 깨진 byte는
 // 그 오류(CorruptData)다.
 TEST(SkeletalMeshSamplingBuild_RejectsMismatch) {

@@ -20,11 +20,14 @@ struct ClothingData;
 //   renderData.lods와 같은 길이 — 장치 있는 프로파일).
 // - clothing은 renderData의 천 섹션이 가리키는 쿠킹 천 값이다(창 열기 검증 — null 없음).
 // - 영역 LOD를 찾지 못하면(원본 LOD 수 이상·−1이 아닌 음수) 그 영역은 lod −1·빈 값이고, 메시 뼈가
-//   아닌 뼈 필터는 무시한다. 둘 다 warnedRegions에 그 영역 번호를 더한다(쿠킹 경고 InvalidSetting —
-//   UE는 조용히 건너뛴다).
+//   아닌 뼈 필터는 무시한다. 어느 쪽이든 warnedRegions에 그 영역 번호를 한 번 더한다(쿠킹 경고
+//   InvalidSetting — UE는 조용히 건너뛴다). 경고는 LOD 창과 상관없다(렌더 LOD가 없거나 고른 LOD에
+//   byte·정점이 없어도 낸다).
 // - 넓이는 bind 위치 |(p1 − p0) × (p2 − p0)| / 2(float)다. 영역 정점 유효는 무게가 0보다 큰 영향
-// 칸의
-//   뼈가 포함·제외 아님인 것이다(UE는 무게 0 칸도 본다 — Plume PUD368 (a)).
+//   칸의 뼈가 포함·제외 아님인 것이다(UE는 무게 0 칸도 본다 — Plume PUD368 (a)).
+// - mesh의 뼈 계층은 검증한 것(부모가 앞 — ValidateBoneHierarchy)이어야 자식 필터가 맞다. 범위 밖
+//   부모는 밖을 읽지 않고 거기서 조상 찾기를 멈춘다.
+// - 쓸 LOD 창은 LOD마다 한 번 연다(Open의 렌더 데이터 검증도 LOD마다 한 번).
 // - scratch는 임시 배열의 할당기다. renderData 배열은 자기 할당기를 쓴다.
 //
 // 사용 예(쿠킹 처리기가 LOD byte를 채운 뒤):

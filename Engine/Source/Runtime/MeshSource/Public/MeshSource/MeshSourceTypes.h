@@ -232,7 +232,7 @@ enum class MeshIssue : uint8 {
     // 삼각형 수).
     RenderAreaSampling,
     // 스킨 메시 쿠킹 표본 영역(Mesh ValidateSkeletalMeshRenderData·ValidateSkeletalMesh —
-    // Docs/Design/ Plume 9.21.7절). CorruptPackage, index = 영역(영역 수 불일치는 쿠킹 영역 수).
+    // Docs/Design/Plume 9.21.7절). CorruptPackage, index = 영역(영역 수 불일치는 쿠킹 영역 수).
     // LOD 번호 범위 밖, 그 LOD 삼각형 수와 다른 lodTriangleCount, 삼각형·정점이 엄격 오름차순이
     // 아니거나 범위 밖, 표 원소 수가 영역 삼각형 수와 다름, LOD를 못 찾은 영역(−1)에 값이 있음,
     // 메시 영역 수와 다름.

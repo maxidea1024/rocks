@@ -1165,17 +1165,27 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
 
         // 표본 표·영역은 쿠킹 LOD byte로 만든다(Docs/Design/Plume 9.21.7절 — 캐시 적중도 같은
         // byte라 너겟 형식은 그대로다. 장치 없는 프로파일은 byte가 없어 표·영역도 없다).
+        // 천 값은 위에서 맞바꿨다 — cloth.views는 이제 편집 원본(원본 LOD 번호 lodMap)을 가리키므로
+        // 렌더 LOD 번호로 옮긴 쿠킹 값(mesh.clothing)을 넘긴다.
         if (filled && device) {
             Array<Span<const uint8>> lodBytes(allocator);
+            Array<const ClothingData*> clothing(allocator);
             filled = lodBytes.TryReserve(cooked.lods.Size());
+            if (filled) {
+                filled = clothing.TryReserve(mesh.clothing.Size());
+            }
+
             for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
                 (void)lodBytes.TryPushBack(cooked.lods[index].bytes.View());
             }
 
+            for (usize index = 0; filled && index < mesh.clothing.Size(); ++index) {
+                (void)clothing.TryPushBack(&mesh.clothing[index]);
+            }
+
             if (filled) {
-                filled =
-                    BuildSkeletalMeshSampling(mesh, sourceLods.View(), lodBytes.View(),
-                                              cloth.views.View(), allocator, data, warnedRegions);
+                filled = BuildSkeletalMeshSampling(mesh, sourceLods.View(), lodBytes.View(),
+                                                   clothing.View(), allocator, data, warnedRegions);
                 // 넓이가 float 범위를 넘는 위치는 메시 내용 탓이다.
                 if (!filled && filled.Error() == ErrorCode::InvalidArgument) {
                     fillCode = AssetDiagnosticCode::InvalidMeshData;
