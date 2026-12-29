@@ -1333,9 +1333,12 @@ def test_static_mesh_call_notes():
         graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
                  "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
         warnings = []
-        convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", {}, cls)],
-                 "source": SOURCE, "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
-                 "properties": {}, "header": [], "warnings": warnings})
+        text, _, _ = convert({"engine": ENGINE, "content": None,
+                              "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", {}, cls)], "source": SOURCE,
+                              "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+                              "properties": {}, "header": [], "warnings": warnings})
+        convert_calls.document = json.loads("".join(line for line in text.splitlines(True)
+                                                    if not line.startswith("//")))
         return warnings
 
     latest = 4
@@ -1347,9 +1350,13 @@ def test_static_mesh_call_notes():
     old = convert_calls([{"Name": "RandomSection"}, {"Name": "GetTriPositionWS"}, {"Name": "GetTriPosition"}])
     color = convert_calls([{"Name": "RandomTriCoordUsingVertexColorFilter"},
                            {"Name": "DeprecatedRandomTriCoordUsingVertexColorFilter", "FunctionVersion": latest}])
+    # GetInstanceIndex(UE 서명 없음 — 옛 그래프에만 있음)는 경고 없이 그대로 옮긴다(컴파일이 "모르는 함수" — PUD353).
+    instance = convert_calls([{"Name": "GetInstanceIndex", "FunctionVersion": latest}])
+    instance_call = find(convert_calls.document, "Call0")["properties"]["value"]
     pud349 = "calls functions whose results differ from Unreal by design (Plume PUD349)"
     vc = "has no implementation in Unreal (neither CPU nor GPU); the call is an unknown function"
-    return (not plain
+    return (not plain and not instance and instance_call["function"] == "GetInstanceIndex"
+            and instance_call["portType"] == "StaticMeshPort" and instance_call["functionVersion"] == latest
             and fixed == [f"{PATH}: {pud349}: GetSectionTriangleAt, GetVertexWS"]
             and old == [f"{PATH}: {pud349}: DeprecatedGetTriPositionWS, DeprecatedRandomSection"]
             and len(color) == 2 and all(vc in line for line in color)
