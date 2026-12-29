@@ -42,9 +42,9 @@ ROCKS_RENDERER_API graphics::TextureDesc
 LightProfileAtlasTextureDesc(const LightProfileAtlasLayout& layout) noexcept;
 
 // atlas를 채우는 pass들을 넣는다. ltcTable은 LTC 표 그래프 텍스처(LtcTableSize ×
-// LtcTableTextureHeight LtcTableFormat)이고 IES 원천은 source handle을 import한다(GPU mip 수 =
-// source.mips). 실패: 열지 않은 셰이더·한 변 0·null 텍스처 InvalidArgument, 그래프 arena·파이프라인
-// 오류.
+// LtcTableTextureHeight LtcTableFormat)이고 IES 원천은 source handle을 import한다. mip 수는
+// 장치의 값을 쓴다. 실패: 열지 않은 셰이더·한 변 0·null 텍스처 InvalidArgument, 그래프
+// arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<void> AddLightProfileAtlasPasses(RenderGraph& graph, PipelineCache& cache,
                                                            ShaderSet& shaders,
                                                            const LightProfileAtlasShaders& opened,

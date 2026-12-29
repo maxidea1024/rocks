@@ -1,6 +1,6 @@
 # Vulkan 그래픽 backend(VulkanGraphics) 설계
 
-기준일: 2026-12-27, 개정 14(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
+기준일: 2026-12-29, 개정 15(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론) 원본이다. 경로는 `Engine/Source/Runtime/VulkanRHI/` 기준이며 `Private/`는 `P/`, `Public/`은 `Pub/`로 줄인다. Vulkan 사양 근거는 Vulkan 1.4 사양(Vulkan-Docs)의 절 이름으로 적는다.
 
@@ -216,7 +216,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 주파수: `1e9 / timestampPeriod`를 가장 가까운 정수 Hz로 공개한다(`DeviceInfo::timestampFrequency`는 정수다). period가 정수 ns가 아닌 장치는 반올림만큼 변환 오차가 생긴다. disjoint 감지는 Vulkan에 없으므로 `timestampDisjointDetection` false다.
 - calibration: `VK_KHR_calibrated_timestamps`(없으면 EXT)의 `[DEVICE, 호스트]`. 호스트 domain은 Windows `QUERY_PERFORMANCE_COUNTER`(PlatformBase `MonotonicTicks`와 같은 QPC), Android `CLOCK_MONOTONIC`(같은 원천, ns)이다. 두 domain을 장치가 주지 않으면 `clockCalibration` false다. `uncertaintyNanoseconds`는 드라이버가 준 `maxDeviation`(ns)이다(UE는 버린다. Rocks는 오차를 공개한다).
 - debug marker: label 함수는 instance 확장 명령이라 `vkGetInstanceProcAddr`로 얻는다. `VK_EXT_debug_utils`가 켜져 있으면 `vkCmdBegin/EndDebugUtilsLabelEXT`(UTF-8 그대로, `MaxDebugMarkerNameBytes`로 자름)이고 `debugMarkers` 참이다. 없으면 거짓이고 두 호출은 아무것도 하지 않는다.
-- 검증 messenger: ERROR 심각도의 validation 종류(`VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT`) 메시지만 원자 계수로 센다(`ValidationErrorCount`). 로더·드라이버의 GENERAL 메시지(예: 레지스트리에 남은 implicit layer JSON을 열지 못함)는 API 사용 오류가 아니므로 로그로만 남긴다(2026-11-18, Epic overlay layer 항목이 남은 기계에서 확인). GENERAL 메시지는 ID 표에 넣지 않고 늘 남긴다(드물다. 그 ID — 보통 0 — 가 같은 번호의 validation 오류 로그를 가리지 않게 한다, 개정 11). 메시지는 `Graphics.Vulkan.Validation` 범주(`LogGraphicsVulkanValidation`, 장치 생성·손실은 `LogGraphicsVulkan`, 둘 다 `Graphics/GraphicsLog.h`)에 Warning으로 메시지 ID마다 한 번 남긴다(LoggingSystem 13절). 콜백은 드라이버 스레드에서도 불리므로 직렬화를 전제하는 `ValidationMessageFilter` 대신 같은 규칙(표 `MaxLoggedValidationIds`가 차면 새 ID는 남기지 않고 개수만 센다)을 잠금 없이 원자 연산과 고정 크기 ID 표로 지킨다.
+- 검증 messenger: ERROR 심각도의 validation 종류(`VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT`) 메시지만 원자 계수로 센다(`ValidationErrorCount`). 로더·드라이버의 GENERAL 메시지(예: 레지스트리에 남은 implicit layer JSON을 열지 못함)는 API 사용 오류가 아니므로 로그로만 남긴다(2026-11-18, Epic overlay layer 항목이 남은 기계에서 확인). GENERAL 메시지는 ID 표에 넣지 않고 늘 남긴다(드물다. 그 ID — 보통 0 — 가 같은 번호의 validation 오류 로그를 가리지 않게 한다, 개정 11). validation 메시지는 `Graphics.Vulkan.Validation` 범주(`LogGraphicsVulkanValidation`. 장치 생성·손실과 GENERAL 메시지는 `LogGraphicsVulkan`, 둘 다 `Graphics/GraphicsLog.h`)에 Warning으로 메시지 ID마다 한 번 남긴다(LoggingSystem 13절). 콜백은 드라이버 스레드에서도 불리므로 직렬화를 전제하는 `ValidationMessageFilter` 대신 같은 규칙(표 `MaxLoggedValidationIds`가 차면 새 ID는 남기지 않고 개수만 센다)을 잠금 없이 원자 연산과 고정 크기 ID 표로 지킨다.
 - 실패 보존: 장치 안 실패는 `LastError`에 "단계: VkResult 이름(값)"을 적는다. 생성 실패는 `DeviceCreateReport`(code·nativeCode = `VkResult`·stage·detail)로 돌려준다.
 
 ## 13. 스레드 모델(GX10·GX11)·셰이더 경로
@@ -315,4 +315,5 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 개정 11(2026-12-08): `SetTexture` 암묵 전이가 깊이·스텐실 이미지의 DepthRead+SRV 상태를 읽기 상태로 본다(그래프 읽기 합치기와 어긋나지 않게, 8절). 엔진 자체 추적 오류(before 불일치·acquire·split)는 원인을 장치마다 처음 16개까지 Warning으로 남긴다(8절). 로더 GENERAL 메시지는 ID 표 밖에서 늘 남긴다(12절). RS7c2에서 발견.
 - 개정 13(2026-12-26): 닫은 render pass를 닫은 자리가 아니라 다음 그리기에서만 다시 연다(8절). 회수 목록은 넣은 순서대로 파괴해 framebuffer·view가 원본 이미지와 메모리보다 먼저 사라진다(4절).
 - 개정 14(2026-12-26): 장치를 잃은 뒤 가득 찬 업로드 ring에서 `StageUpload`가 끝나지 않던 것을 고침(D3D11·D3D12·Vulkan 모두).
+- 개정 15(2026-12-29): 로더·드라이버의 GENERAL 메시지를 검증 범주가 아니라 `Graphics.Vulkan`에 남긴다(12절). 검증 범주의 경고를 실패로 세는 화면 시험이, 남은 implicit layer 항목 때문에 실패하지 않게 한다.
 - 개정 10(2026-11-26): 장치 생성이 쿠킹 보장 샘플링 표(PixelFormat 7.1절)와 형식 능력을 대조한다(3절). 데스크톱은 BC·16비트 unorm·32F 필터, Android는 ASTC LDR·ETC2를 엔진 요구로 두고 없으면 `Unsupported`다.

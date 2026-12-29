@@ -609,7 +609,8 @@ VulkanDevice::TextureDescCheck VulkanDevice::CheckTextureDesc(const TextureDesc&
     }
 
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const PixelFormatInfo& pixelInfo = GetPixelFormatInfo(desc.format);
     const bool depth =
         pixelInfo.kind == PixelFormatKind::Depth || pixelInfo.kind == PixelFormatKind::DepthStencil;
@@ -693,7 +694,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
     const TextureFormatInfo format = TextureFormat(desc.format);
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    const bool empty = TextureStartsEmpty(desc);
     platform::LockGuard lock(gate_);
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {

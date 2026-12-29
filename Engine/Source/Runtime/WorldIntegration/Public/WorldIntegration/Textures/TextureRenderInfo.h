@@ -12,16 +12,29 @@
 // 텍스처 렌더 캐시(TextureRenderCache)가 쓰는 쪽에 주는 값이다(Docs/Design/RenderBase 18.5절 8항).
 namespace rocks {
 
+// 텍스처를 쓰는 쪽의 종류다(Docs/Design/TextureStreaming 5.7.3절). 텍스처의 사용자를 더하고 빼고
+// 찾는 함수가 받는다.
+enum class TextureUserKind : uint8 {
+    // 모든 mip이 있어야 쓴다. 크기나 mip 수를 값으로 적어 두는 쪽(광원, 후처리, UI, 도구)이다. 모든
+    // mip이 상주할 때까지 Uploading이고, 이 사용자가 있는 동안 내리지 않는다.
+    Full,
+    // 지금 있는 mip으로 표본하면 된다. 머티리얼의 텍스처 테이블이다. 상주 mip이 프레임 사이에 바뀔
+    // 수 있다. 스트리밍이 꺼져 있으면 필수 mip을 모두 기다린다. 선택 mip은 기다리지 않는다.
+    Streamed
+};
+
 // 텍스처 렌더 캐시 항목의 상태다(Docs/Design/RenderBase 18.5절 8항).
 enum class TextureRenderState : uint8 {
     // 에셋을 요청했고 lease를 기다린다(handle 없음).
     Loading,
-    // handle을 예약해 업로드를 게시했다(그리면 typed 대체 — RenderBase 6.2절).
+    // handle은 있지만 아직 쓸 만큼 올라오지 않았다. 장치 텍스처를 만들기 전에 그리면 typed 대체이고
+    // (RenderBase 6.2절), 스트리밍하는 텍스처는 그 뒤로 지금 있는 작은 mip이 보인다.
     Uploading,
-    // ResourceReady 통지를 받았다.
+    // 쓸 수 있다. 스트리밍하는 텍스처에서는 사용자의 종류(TextureUserKind)마다 때가 다르다.
     Ready,
-    // 실패했다. 로드·변환·검사·게시 실패면 handle이 없고, ResourceFailed면 handle이 있다(그리면
-    // typed 대체, Release가 Retire한다).
+    // 실패했다. 로드·변환·검사·게시 실패면 handle이 없다. 장치 텍스처를 만들지 못했거나(그리면
+    // typed 대체) 남은 mip을 읽지 못했으면(지금 있는 mip이 보인다) handle이 있고 Release가
+    // Retire한다.
     Failed,
     // CPU Availability 텍스처다(올리지 않는다 — handle 없음, 그리는 쪽이 Black2D로 대체).
     CpuPlaceholder
@@ -52,8 +65,12 @@ struct TextureRenderInfo {
     uint32 depth = 1;
     uint32 slices = 1;
     uint32 mips = 0;
-    // GPU 텍스처의 맨 위 mip(건너뛴 선택 mip 수)이다. GPU mip i는 논리 mip baseMip + i다.
+    // 지금 GPU 텍스처의 맨 위 mip이다. GPU mip i는 논리 mip baseMip + i다. 스트리밍하는
+    // 텍스처에서는 Streamed 사용자에게 프레임마다 다를 수 있으므로 값으로 적어 두지 않는다.
     uint32 baseMip = 0;
+    // 큰 mip이 마지막으로 다 올라온 때의 번호다(TextureStreamer::SettledRevisionOf). 스트리밍하지
+    // 않는 텍스처는 0이다.
+    uint64 settledRevision = 0;
     // 거리장 메타다(AssetSystem 12.18 TP8 — 거리장이 아니면 모두 0). 거리장이면 width·height는
     // 여백을 더한 크기(contentSize + 2·spread)다. UI 유리 모양이 안쪽 uv를 잇는다(UiToolkit 43.8절
     // 16).

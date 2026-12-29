@@ -276,6 +276,57 @@ TEST(VirtualTextureSceneDamage_FollowsMaterialsAndSections) {
     CHECK(bench.Boxes().IsEmpty());
 }
 
+// 값을 바꾼 쪽이 다시 그리게 한 뒤에 텍스처의 그림이 바뀌면(늦게 올라왔거나 다시 저장했다) 렌더러가
+// 스스로 다시 그린다. 가상 텍스처에 내는 출력이 없는 머티리얼은 그릴 것이 없다. 화면에 그리지 않는
+// LOD의 머티리얼도 같다.
+TEST(VirtualTextureSceneDamage_RedrawsWhenATextureArrivesLate) {
+    constexpr RenderMaterialId PaintId{SlotHandle{1, 1}};
+    for (const uint8 outputs : {uint8{0}, uint8{1}}) {
+        for (const bool isListedLod : {false, true}) {
+            DamageBench bench;
+            REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(1), bench.mesh.desc));
+            TestMaterialOptions options;
+            options.usesTexture = true;
+            options.virtualTextureOutputs = outputs;
+            TestMaterial paint(bench.allocator, options);
+            REQUIRE(paint.ready && bench.materials.table.Add(PaintId, paint.Desc()));
+            REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+            if (isListedLod) {
+                const RenderVirtualTextureLod lods[] = {
+                    {0, BoxMeshId(0), DrawSectionMaterials},
+                    {1, BoxMeshId(1), Span<const RenderMaterialId>(&PaintId, 1)}};
+                REQUIRE(bench.SendLods(InstanceId(0), lods));
+            } else {
+                const RenderMaterialAssignment assignment{InstanceId(0), 0, PaintId};
+                SceneChangeList assigned;
+                assigned.materialAssignments = Span<const RenderMaterialAssignment>(&assignment, 1);
+                REQUIRE(bench.Step(assigned));
+            }
+
+            RenderMaterialUpdate update;
+            update.id = PaintId;
+            update.parameters = paint.parameters.View();
+            update.textures = paint.textures.View();
+            update.textureExtents = paint.textureExtents.View();
+            // 텍스처를 바꾼 값 갱신이다. 다시 그리게 하는 것은 값을 바꾼 쪽의 몫이다.
+            paint.textures[0] = RenderTextureRef{SlotHandle{8, 1}};
+            REQUIRE(bench.materials.table.Update(update));
+            REQUIRE(bench.Step());
+            CHECK(bench.Boxes().IsEmpty());
+
+            paint.textures[0] = RenderTextureRef{SlotHandle{9, 1}};
+            update.lateTextureRevision = 1;
+            REQUIRE(bench.materials.table.Update(update));
+            REQUIRE(bench.Step());
+            CHECK(outputs != 0 ? bench.IsOne(-50.0, 50.0) : bench.Boxes().IsEmpty());
+            // 번호가 그대로면 다시 그리지 않는다.
+            REQUIRE(bench.materials.table.Update(update));
+            REQUIRE(bench.Step());
+            CHECK(bench.Boxes().IsEmpty());
+        }
+    }
+}
+
 // 섹션의 선택 표시는 윤곽선만 바꾼다.
 TEST(VirtualTextureSceneDamage_IgnoresSectionOutlines) {
     DamageBench bench;

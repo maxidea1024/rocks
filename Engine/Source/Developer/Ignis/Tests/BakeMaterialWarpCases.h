@@ -79,6 +79,8 @@ struct WarpCase {
     // 텍스처 경우의 텍스처와 표본 방식이다. 모듈의 모든 텍스처 slot이 이 텍스처를 읽는다.
     const WarpTexture* texture = nullptr;
     material::IrTextureSampleDesc sample = {};
+    // 참이면 bias를 mip으로 읽는 셰이더로 컴파일한다(MATERIAL_FORCE_TEXTURE_MIP).
+    bool forcesTextureMip = false;
     // 참이면 구름 용도다: 픽셀 칸이 볼륨 표본점이고(BakeMaterialWarpInputs.h), CPU는
     // BakeCloudSupply, GPU는 IgnisCloudEvalPass.rsf다.
     bool cloud = false;

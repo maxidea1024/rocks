@@ -3,6 +3,7 @@
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <World/Camera/NearClipPlane.h>
 
 // 편집 viewport view 채우기 시험이다(Docs/Design/RocksStrata 37.11절 4·5·7): 원근·직교 ViewDesc 값,
 // 크기 0·빈 target 거절, 물리 화소 반올림, Frame Selected(원근 거리·종횡비, 직교 30r·확대 유지·
@@ -104,6 +105,16 @@ TEST(EditorViewport_FillExposure) {
     view.fixedExposure = true;
     REQUIRE(FillEditorViewportView(camera, input, view));
     CHECK(!view.fixedExposure);
+}
+
+// 원근 view의 near clip은 전역 값이다(UE FEditorViewportClient::GetNearClipPlane). 앞 값은 남지
+// 않는다.
+TEST(EditorViewport_FillNearClipPlane) {
+    const EditorViewportCamera camera;
+    render::ViewDesc view;
+    view.nearPlane = 3.0;
+    REQUIRE(FillEditorViewportView(camera, SampleInput(), view));
+    CHECK(view.nearPlane == GlobalPerspectiveNearClipPlane());
 }
 
 TEST(EditorViewport_FillOrtho) {

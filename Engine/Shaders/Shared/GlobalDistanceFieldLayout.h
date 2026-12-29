@@ -1,5 +1,6 @@
-// 전역 거리장의 배치다(Docs/Design/Renderer 37.5c절). 만드는 쪽은 DistanceField/GlobalDistanceField*.rsf와
-// GlobalDistanceFieldGpu, 읽는 쪽은 DistanceField/GlobalDistanceFieldCommon.rsh다.
+// 전역 거리장의 배치다(Docs/Design/Renderer 37.5c절). 만드는 쪽은
+// DistanceField/GlobalDistanceField*.rsf와 GlobalDistanceFieldGpu, 읽는 쪽은
+// DistanceField/GlobalDistanceFieldCommon.rsh다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -16,7 +17,8 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldMaxClipmaps = 6u;
 // 거리를 담는 폭(표면의 안팎으로 voxel 수)이다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldInfluenceVoxels = 4u;
 
-// ---- page: 8³ voxel이고 이웃과 겹치지 않는 것은 축마다 7개다(양 끝 voxel이 page의 두 면에 있다) ----
+// ---- page: 8³ voxel이고 이웃과 겹치지 않는 것은 축마다 7개다(양 끝 voxel이 page의 두 면에 있다)
+// ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageSize = 8u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldUniquePageSize = 7u;
 // coverage page의 texel 수와, texel 하나가 덮는 voxel 수다.
@@ -33,12 +35,14 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageIndexMask = 0xFFFFFF
 // coverage가 1보다 작은 곳이 있는 page다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageCoverageBit = 0x80000000u;
 
-// ---- 갱신하는 층: 움직이지 않는 객체만, 움직일 수 있는 객체만(움직이지 않는 층 위에 놓는다), 모든 객체 ----
+// ---- 갱신하는 층: 움직이지 않는 객체만, 움직일 수 있는 객체만(움직이지 않는 층 위에 놓는다), 모든
+// 객체 ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldLayerStatic = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldLayerMoving = 1u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldLayerAll = 2u;
 
-// ---- 간접 인자 버퍼 둘: dispatch마다 word 셋이다. 고르기 pass가 앞의 둘을, page pass가 뒤의 셋을 쓴다 ----
+// ---- 간접 인자 버퍼 둘: dispatch마다 word 셋이다. 고르기 pass가 앞의 둘을, page pass가 뒤의 셋을
+// 쓴다 ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldCellArguments = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageArguments = 12u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldCompositeArguments = 0u;
@@ -46,7 +50,8 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldReturnArguments = 12u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageObjectArguments = 24u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldArgumentBytes = 36u;
 
-// ---- 객체 격자(37.5j절 3): page마다 칸, 칸마다 가까운 객체 넷(거리 << 24 | GPU Scene 행, 작은 것부터) ----
+// ---- 객체 격자(37.5j절 3): page마다 칸, 칸마다 가까운 객체 넷(거리 << 24 | GPU Scene 행, 작은
+// 것부터) ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectCellsPerAxis = 4u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectCells = 64u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectsPerCell = 4u;
@@ -57,7 +62,8 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectDistanceShift = 24
 // 칸의 밖으로 이만큼(반 voxel 단위) 떨어진 표면까지 적는다. 표본이 카드를 고르는 폭과 같다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectRangeHalfVoxels = 3u;
 
-// ---- 지형(37.5s절 3): 묶음마다의 목록에서 지형 하나의 float4들이다. 위치는 clipmap 중심에 상대적이다 ----
+// ---- 지형(37.5s절 3): 묶음의 목록에서 지형 하나의 float4들(위치는 clipmap 중심에 상대적) ----
+
 // heightmap에서 subsection (0, 0)의 첫 texel(xy)과, 다음 subsection까지의 texel 수(zw)다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainTexels = 0u;
 // local 한 칸의 texel 수, subsection의 칸 수, 한 변의 subsection 수, 구멍 channel(없으면 -1)이다.
@@ -72,9 +78,13 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainCenter = 9u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainExtent = 10u;
 // 구멍 UV의 subsection 이동(xy), 껍질의 두께(cm, z)다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainHoleOffset = 11u;
-// GPU Scene 행의 아래 16 bit와 위 bit다(정수값 float).
+// GPU Scene 행의 아래 16 bit와 위 bit(xy), 쓰임새 bit(z)다. 모두 정수값 float다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainRow = 12u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainFloat4Count = 13u;
+// 쓰임새다. 거리장에 거리를 쓰는 지형과, Radia 카드가 있어 객체 격자에 드는 지형이다(37.5s절
+// RDD168).
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainInField = 1u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainHasCard = 2u;
 
 // ---- 그룹 크기 ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectGroupSize = 64u;
@@ -109,7 +119,8 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldClipmapCenter = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldClipmapScroll = 1u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldClipmapFloat4Count = 2u;
 
-ROCKS_SHADER_STATIC_ASSERT((GlobalDistanceFieldCoveragePageSize - 1u) * GlobalDistanceFieldCoverageStep <
+ROCKS_SHADER_STATIC_ASSERT((GlobalDistanceFieldCoveragePageSize - 1u) *
+                                   GlobalDistanceFieldCoverageStep <
                                GlobalDistanceFieldPageSize,
                            "a coverage page fits its distance page");
 

@@ -180,7 +180,11 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
                                 uint32 hiding) noexcept {
         const RenderMaterial* const material = materials.Find(id);
         stamp = HashCombine(stamp, HashCombine(id.slot.index, id.slot.generation));
-        stamp = HashCombine(stamp, material != nullptr ? material->structureRevision : 0);
+        if (material != nullptr) {
+            stamp = HashCombine(stamp, material->structureRevision);
+            stamp = HashCombine(stamp, material->lateTextureRevision);
+        }
+
         stamp = HashCombine(stamp, (uint64{hiding} << 8) | static_cast<uint64>(choice));
         usesDefault = usesDefault || choice == SectionMaterialChoice::EngineDefault;
     };

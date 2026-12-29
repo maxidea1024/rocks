@@ -77,15 +77,17 @@ public:
 // 쿠킹 한 번의 출력이다.
 struct CookOut {
     explicit CookOut(Allocator& allocator) noexcept
-        : sink(allocator), optional(allocator), warnings(allocator) {
+        : sink(allocator), streamed(allocator), optional(allocator), warnings(allocator) {
     }
 
     // 경고 모음만 다른 Allocator로 둔다(경고 기록 실패 시험).
     CookOut(Allocator& allocator, Allocator& warningAllocator) noexcept
-        : sink(allocator), optional(allocator), warnings(warningAllocator) {
+        : sink(allocator), streamed(allocator), optional(allocator), warnings(warningAllocator) {
     }
 
     MemoryPackageSink sink;
+    // sidecar 출력이다(CookScene::streamedOutput일 때만 준다 — AssetSystem 20.5 2).
+    MemoryPackageSink streamed;
     // 선택 sidecar 출력이다(CookScene::optionalOutput일 때만 준다 — AssetSystem 21.1 6).
     MemoryPackageSink optional;
     AssetDiagnostic failure;
@@ -222,12 +224,15 @@ struct CookScene {
         context.scheduler = scheduler;
         context.scratch = scheduler != nullptr ? &allocator : nullptr;
         context.sink = sink != nullptr ? sink : &out.sink;
+        context.sidecar = streamedOutput ? &out.streamed : nullptr;
         context.optionalSidecar = optionalOutput ? &out.optional : nullptr;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
         return processor.Cook(context);
     }
 
+    // 참이면 쿠킹에 sidecar 출력을 준다(기본은 서버처럼 없음 — 스트리밍 mip이 패키지 안에 남는다).
+    bool streamedOutput = false;
     // 참이면 쿠킹에 선택 sidecar 출력을 준다(AssetSystem 21.1 7 — 기본은 서버처럼 없음).
     bool optionalOutput = false;
 
@@ -1007,6 +1012,102 @@ TEST(TextureCook_StreamingRules) {
         CHECK(data->sizeX == 32);
         scene.profile.textureLodGroups.Clear();
     }
+
+    {
+        // 일부 등급만 있으면 나머지를 채워 적는다: Low는 optionalMaxLodSize, Medium은 그 두 배,
+        // Epic은 maxLodSize다. High는 두 배(1024)가 아니라 정한 값이다.
+        TextureLodGroup world;
+        world.maxLodSize = 2048;
+        world.optionalMaxLodSize = 256;
+        world.maxLodSizeHigh = 800;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 64, 64));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        const TextureStreamingMeta& meta = data->streaming;
+        CHECK(meta.maxLodSizeLow == 256 && meta.maxLodSizeMedium == 512 &&
+              meta.maxLodSizeHigh == 800 && meta.maxLodSizeEpic == 2048);
+        scene.profile.textureLodGroups.Clear();
+    }
+}
+
+// 스트리밍 mip의 자리(TextureStreaming 5.7.3절): sidecar 출력이 있으면 꼬리를 뺀 mip이 모두
+// sidecar에 있고, 선택 mip은 선택 sidecar에 있다. 출력이 없으면 패키지 안이다. byte는 어느 쪽이든
+// 같다. 스트리밍하지 않는 텍스처는 sidecar를 만들지 않는다.
+TEST(TextureCook_StreamingMipsGoToTheSidecar) {
+    enum class Place : uint8 {
+        Package,
+        Sidecar,
+        SidecarAndOptional
+    };
+    constexpr uint32 GraySide = 256;
+    // 256은 mip이 아홉이고 꼬리가 일곱이다.
+    constexpr uint32 GrayStreamed = 2;
+    CookScene scene;
+    REQUIRE(scene.ready);
+    TextureCookProcessor processor;
+    TextureLodGroup world;
+    world.optionalMaxLodSize = GraySide / 2;
+    REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+    const Array<uint8> pixels = Pattern(scene.allocator, usize{GraySide} * GraySide, 1);
+    ContentHash hashes[GrayStreamed] = {};
+    uint64 id = 1;
+    for (const Place place : {Place::Package, Place::Sidecar, Place::SidecarAndOptional}) {
+        scene.streamedOutput = place != Place::Package;
+        scene.optionalOutput = place == Place::SidecarAndOptional;
+        REQUIRE(scene.Make(id++, TypeIdOf<Texture2D>(), TextureSourceFormat::G8, GraySide, GraySide,
+                           1, pixels.View()));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        REQUIRE(data->numMips - data->residentTailMips == GrayStreamed);
+        const uint32 optional = place == Place::SidecarAndOptional ? 1 : 0;
+        CHECK(data->streaming.numOptionalMips == optional);
+        CHECK(out.streamed.Bytes().IsEmpty() == (place == Place::Package));
+        CHECK(out.optional.Bytes().IsEmpty() == (optional == 0));
+        auto package = scene.cooked->Resolve<Package>(scene.cooked->OwnerAccess(), loaded.package);
+        REQUIRE(package);
+        auto value = package.Value().Get();
+        REQUIRE(value);
+        const Package& cooked = *value.Value();
+        CHECK(cooked.BulkBytes(data->tailBulk).IsOk());
+        for (uint32 level = 0; level < GrayStreamed; ++level) {
+            const BulkDataRef& ref = data->mips[level].bulk;
+            auto slot = cooked.BulkSlot(ref);
+            REQUIRE(slot);
+            CHECK(slot.Value().streamed == (place != Place::Package));
+            CHECK(!slot.Value().streamed ||
+                  (slot.Value().file == SidecarKind::Optional) == (level < optional));
+            CHECK(ref.rawBytes == data->mips[level].byteSize);
+            auto bytes = cooked.BulkBytes(ref);
+            if (place != Place::Package) {
+                CHECK(bytes.Error() == ErrorCode::Unsupported);
+                CHECK(ref.hash == hashes[level]);
+                continue;
+            }
+
+            REQUIRE(bytes);
+            CHECK(ContentHasher::Hash(bytes.Value()) == ref.hash);
+            hashes[level] = ref.hash;
+        }
+    }
+
+    scene.streamedOutput = true;
+    scene.optionalOutput = true;
+    REQUIRE(scene.MakeGray(id++, GraySide, GraySide));
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        texture.neverStream = 1;
+        return true;
+    }));
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(data != nullptr);
+    CHECK(data->residentTailMips == data->numMips);
+    CHECK(out.streamed.Bytes().IsEmpty() && out.optional.Bytes().IsEmpty());
 }
 
 // 선택 mip(AssetSystem 21.1 7 OP3): 품질 등급 상한 표(UE ComputeMaxSizesForQualityLevels), 선택 mip

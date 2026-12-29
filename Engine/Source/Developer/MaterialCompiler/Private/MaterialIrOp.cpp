@@ -121,9 +121,10 @@ constexpr IrOpInfo IrOpInfos[IrOpCount] = {
     {"VirtualTextureLoad", 0},
     {"VirtualTextureSample", 0},
     {"VirtualTextureUnpack", 0},
+    {"ResidentTextureMip", 0},
 };
 
-static_assert(static_cast<uint32>(IrOp::VirtualTextureUnpack) + 1 == IrOpCount,
+static_assert(static_cast<uint32>(IrOp::ResidentTextureMip) + 1 == IrOpCount,
               "IrOpCount must follow the last IrOp value");
 
 } // namespace

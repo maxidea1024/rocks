@@ -204,6 +204,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.castContactShadow = component.CastsContactShadow();
     desc.receivesDecals = component.ReceivesDecals();
     desc.affectDistanceFieldLighting = component.AffectsDistanceFieldLighting();
+    desc.affectDynamicIndirectLighting = component.AffectsDynamicIndirectLighting();
     desc.holdout = component.IsHoldout();
     desc.castVolumetricTranslucentShadow =
         desc.castShadow && component.CastsVolumetricTranslucentShadow();

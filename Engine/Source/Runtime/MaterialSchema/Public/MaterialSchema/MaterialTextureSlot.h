@@ -27,8 +27,9 @@ struct MaterialTextureSlot {
     ROCKS_PROPERTY() uint32 texture = NoMaterialReference;
     // 상수 프로그램이 이 slot의 논리 크기(TextureSize)를 읽는가.
     ROCKS_PROPERTY() bool logicalSize = false;
-    // 전체 상주 전용인가(7.4절 — 상주 mip helper를 쓸 수 없는 샘플). 상주 mip helper(MS4
-    // TextureStreaming 연결)가 생기면 번역이 채우고, 그 전에는 늘 거짓이다.
+    // 모든 mip이 올라와 있어야 옳게 읽히는가다. gather나 Custom HLSL이 원본의 mip이나 texel을 직접
+    // 다루면 번역이 참으로 둔다. 런타임은 이런 slot의 텍스처를 스트리밍하지 않고 모든 mip을
+    // 올린다(Docs/Design/TextureStreaming 5.8.1절).
     ROCKS_PROPERTY() bool wholeResident = false;
     // RuntimeVirtualTexture slot의 생성 원문이 푸는 배치다(Docs/Design/VirtualTexture 7.6절). 묶을
     // 때 에셋의 것과 다르면 비어 있는 것으로 묶는다. 다른 종류는 기본값이다.

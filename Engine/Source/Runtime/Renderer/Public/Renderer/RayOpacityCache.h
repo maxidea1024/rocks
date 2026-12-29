@@ -71,6 +71,12 @@ struct RayOpacitySlot {
     uint64 stamp = 0;
     uint64 passStamp = 0;
     uint64 readyStamp = 0;
+    // 머티리얼이 읽는 텍스처들의 지문(TextureContents)이다. 차례는 위의 셋과 같다.
+    uint64 textures = 0;
+    uint64 passTextures = 0;
+    uint64 readyTextures = 0;
+    // 다른 텍스처로 다 구할 때마다 새로 받는, 캐시에서 늘기만 하는 번호다.
+    uint64 texturesSerial = 0;
     // 0이면 자리를 잡지 못했다. 구멍 없는 면이거나, 투과 테이블이면 빛을 막지 않는 면이다.
     uint32 level = 0;
     // 테이블의 첫 word(짝수)와 잡은 구간이다.
@@ -84,9 +90,9 @@ struct RayOpacitySlot {
     // 모든 삼각형을 한 번 이상 평가했다.
     bool ready = false;
 
-    // 다 구했지만 그 뒤에 모양이 바뀌었다.
+    // 다 구했지만 그 뒤에 모양이나 텍스처의 mip이 바뀌었다.
     bool IsStale() const noexcept {
-        return ready && readyStamp != stamp;
+        return ready && (readyStamp != stamp || readyTextures != textures);
     }
 };
 
@@ -111,6 +117,7 @@ struct RayOpacityJob {
 // 사용 예(장면 적용 하나):
 //   cache.BeginRequests(frame);
 //   (void)cache.Request(ref, key, {triangleCount, gpuRow});   // 마스크 구획마다
+//   cache.RefreshTextures([&](RenderMaterialId material) noexcept { return ...; });
 //   RayOpacityJob job;
 //   while (cache.NextJob(wordCapacity, job)) {                // GPU 쪽
 //       if (... 평가할 수 있다 ...) { cache.Accept(job); }
@@ -138,6 +145,18 @@ public:
     Result<void> Request(RayOpacityRef& ref, const RayOpacityKey& key,
                          const RayOpacityRequest& request) noexcept;
 
+    // 이번 BeginRequests 뒤에 요청받은 테이블마다 머티리얼이 읽는 텍스처의 지문을 새로 적는다.
+    // contentsOf는 `uint64(RenderMaterialId)`다. 지문이 바뀐 테이블은 낡은 것이 되어, 텍스처
+    // 스트리밍이 올린 mip이 순환의 차례를 기다리지 않고 반영된다. NextJob 전에 부른다.
+    template <typename ContentsOf>
+    void RefreshTextures(ContentsOf&& contentsOf) noexcept {
+        for (RayOpacitySlot& slot : slots_) {
+            if (slot.serial != 0 && slot.request == request_ && slot.level != 0) {
+                SetTextures(slot, contentsOf(slot.key.material));
+            }
+        }
+    }
+
     // 이번 BeginRequests 뒤에 요청받은 것 가운데 다음에 평가할 구간이다. 다 구하지 않은 것이
     // 먼저이고, 그다음은 낡은 것, 구한 것을 저마다 차례로 다시 구한다. 프레임의 상한을 다 썼으면
     // 거짓이다. 버퍼의 wordCapacity를 넘는 테이블은 건너뛴다. 프레임의 첫 평가는 상한보다 커도
@@ -155,6 +174,9 @@ public:
 
     // 구획 기록의 넷째 값이다. 다 구한 테이블이 없으면 0이다.
     uint32 PlaceOf(const RayOpacityRef& ref) const noexcept;
+
+    // ref의 다 구한 테이블이다. 없거나 아직 다 구하지 않았으면 null이다.
+    const RayOpacitySlot* FindReady(const RayOpacityRef& ref) const noexcept;
 
     // 칸 수(빈 칸을 포함한 번호 상한)와 칸이다.
     uint32 SlotCount() const noexcept {
@@ -190,6 +212,8 @@ private:
     Result<uint32> Acquire(const RayOpacityKey& key, uint32 triangleCount) noexcept;
     Result<void> TakeWords(RayOpacitySlot& slot) noexcept;
     void FreeWords(RayOpacitySlot& slot) noexcept;
+    static void SetTextures(RayOpacitySlot& slot, uint64 contents) noexcept;
+    static void RestartRefresh(RayOpacitySlot& slot) noexcept;
     SweepStep Advance(Sweep& sweep, bool staleOnly, uint32 wordCapacity,
                       RayOpacityJob& out) noexcept;
     bool Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out) const noexcept;
@@ -205,6 +229,7 @@ private:
     Sweep staleSweep_;
     Sweep readySweep_;
     uint64 nextSerial_ = 1;
+    uint64 texturesSerial_ = 0;
     uint64 request_ = 0;
     uint64 releases_ = 1;
     uint64 frame_ = NumericLimits<uint64>::Max();

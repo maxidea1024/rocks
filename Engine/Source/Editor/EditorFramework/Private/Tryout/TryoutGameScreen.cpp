@@ -15,6 +15,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <World/Camera/NearClipPlane.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 
@@ -393,10 +394,7 @@ bool TryoutGameScreen::FillSceneView(render::ViewDesc& view, render::ViewId id) 
     view.cameraLocation = camera_.view.location;
     view.cameraRotation = camera_.view.rotation;
     view.horizontalFov = math::DegreesToRadians(camera_.view.fov);
-    if (camera_.view.perspectiveNearClipPlane > 0.0) {
-        view.nearPlane = camera_.view.perspectiveNearClipPlane;
-    }
-
+    view.nearPlane = ResolvePerspectiveNearClipPlane(camera_.view.perspectiveNearClipPlane);
     view.lodDistanceFactor = camera_.lodDistanceFactor;
     view.fade.overlayColor[0] = camera_.fade.r;
     view.fade.overlayColor[1] = camera_.fade.g;

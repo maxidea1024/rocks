@@ -1,4 +1,5 @@
 #include "SceneMeshTestSupport.h"
+#include "TextureUseTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
@@ -412,6 +413,37 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     CHECK(!(changes->adds[0].desc.sectionMaterials[0] == runtimeId));
     CHECK(changes->adds[0].desc.sectionMaterials[1] == changes->adds[0].desc.sectionMaterials[0]);
     REQUIRE(Accept(scene.rig));
+}
+
+// 실행 중 만든 메시는 밀도를 재지 않으므로 텍스처의 모든 mip을 요구한다. 없애면 기록도 빠진다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshTextureUses) {
+    SystemAllocator allocator;
+    // 기록자는 장면보다 오래 산다.
+    rocks::test::texture_use_test_support::RecordedTextureUses recorded(allocator);
+    RuntimeMeshScene scene;
+    scene.rig.resources.textureUses = &recorded;
+    REQUIRE(scene.Begin());
+    const AssetId textures[] = {FlatAsset};
+    FakeResources::Entry& entry = scene.rig.resources.Ensure(MaterialAsset);
+    entry.state = MaterialRenderState::Ready;
+    entry.textures = textures;
+    REQUIRE(scene.SetMesh(MakeQuad(10.0f, 10.0f)));
+    REQUIRE(scene.rig.world->With<RuntimeMeshComponent>(
+        scene.component, [&scene](RuntimeMeshComponent& value) noexcept {
+            SoftObjectRef<MaterialBase> material(scene.rig.allocator);
+            material.asset = MaterialAsset;
+            CHECK(value.SetMaterial(0, material).IsOk());
+        }));
+    REQUIRE(scene.Build() != nullptr && Accept(scene.rig));
+    REQUIRE(recorded.LiveCount() == 1);
+    const TextureUse* use = recorded.UseOf(FlatAsset);
+    REQUIRE(use != nullptr);
+    CHECK(use->kind == TextureUseKind::FullMips);
+
+    REQUIRE(scene.SetMesh(nullptr));
+    REQUIRE(scene.Build() != nullptr && Accept(scene.rig));
+    REQUIRE(scene.Build() != nullptr && Accept(scene.rig));
+    CHECK(recorded.LiveCount() == 0);
 }
 
 } // namespace scene_mesh_tests_file

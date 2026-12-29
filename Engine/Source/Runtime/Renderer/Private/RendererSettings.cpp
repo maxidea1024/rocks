@@ -11,6 +11,7 @@
 #include "ReflectionMixingCVars.h"
 #include "RendererSystemCVars.h"
 #include "PostMaterialCVars.h"
+#include "TextureStreamingCVars.h"
 
 #include <Base/NumericLimits.h>
 #include <Config/CVar.h>
@@ -139,6 +140,13 @@ constinit CVar<int32> PropagateAlphaVar =
               "covers the pixel, 1 where it is empty) through temporal AA, tone mapping, FXAA "
               "and upscaling into the output alpha (1); the output alpha is 1 otherwise (0).")
         .Range(0, 1);
+
+constinit CVar<int32> QuantizationDitherBitsVar =
+    cvar::Var("render.post_processing.quantization_dither_bits", 0)
+        .Help("Bits per channel that the display quantization dither assumes: 0 uses the display "
+              "format, larger values weaken the dither (UE "
+              "r.BackbufferQuantizationDitheringOverride).")
+        .Range(0, MaxPostQuantizationDitherBits);
 
 constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
     cvar::Var("render.subsurface.transmittance_distance", DefaultSubsurfaceTransmittanceDistance)
@@ -524,15 +532,29 @@ constinit CVar<int32> SvtStreamingRequestSizeGranularityVar =
               "r.SparseVolumeTexture.Streaming.RequestSizeGranularity).")
         .Range(1, 1 << 30);
 
-// 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy).
+namespace texture_streaming = texture_streaming_cvars_detail;
+
+// 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy와
+// r.Streaming.PoolSize·Boost). UE의 r.Streaming.MipBias는 예산이 모자랄 때 깎아도 되는 mip의
+// 수다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞추므로 등급이 정하지 않는다.
 constinit cvar::CVarGroup TextureQualityGroup =
     cvar::Group("quality.texture", DefaultTextureQualityLevel)
         .Help("Texture scalability (UE TextureQuality)")
-        .Level(0, {{MaxAnisotropyVar, 1}})
-        .Level(1, {{MaxAnisotropyVar, 2}})
-        .Level(2, {{MaxAnisotropyVar, 4}})
-        .Level(3, {{MaxAnisotropyVar, 8}})
-        .Level(4, {{MaxAnisotropyVar, 8}});
+        .Level(0, {{MaxAnisotropyVar, 1},
+                   {texture_streaming::PoolSizeVar, 400},
+                   {texture_streaming::BoostVar, 0.3f}})
+        .Level(1, {{MaxAnisotropyVar, 2},
+                   {texture_streaming::PoolSizeVar, 600},
+                   {texture_streaming::BoostVar, 1.0f}})
+        .Level(2, {{MaxAnisotropyVar, 4},
+                   {texture_streaming::PoolSizeVar, 800},
+                   {texture_streaming::BoostVar, 1.0f}})
+        .Level(3, {{MaxAnisotropyVar, 8},
+                   {texture_streaming::PoolSizeVar, 1000},
+                   {texture_streaming::BoostVar, 1.0f}})
+        .Level(4, {{MaxAnisotropyVar, 8},
+                   {texture_streaming::PoolSizeVar, 3000},
+                   {texture_streaming::BoostVar, 1.0f}});
 
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
@@ -1993,6 +2015,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
+    if (auto registered = RegisterTextureStreamingCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterReflectionMixingCVars(context); !registered) {
         return registered;
     }
@@ -2038,6 +2064,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::TemporalUpscalerVar, renderer_settings_detail::UpscalerQualityVar,
         renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
+        renderer_settings_detail::QuantizationDitherBitsVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::PreExposureOverrideVar,
@@ -2710,6 +2737,10 @@ float FsrSharpnessSetting() noexcept {
 
 bool PropagateAlphaSetting() noexcept {
     return renderer_settings_detail::PropagateAlphaVar.Get() != 0;
+}
+
+int32 QuantizationDitherBitsSetting() noexcept {
+    return renderer_settings_detail::QuantizationDitherBitsVar.Get();
 }
 
 float ScreenPercentageSetting() noexcept {

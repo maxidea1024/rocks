@@ -9,14 +9,6 @@ constexpr float SmallestFadePixels = 1.0e-4f;
 
 } // namespace
 
-PolyteDisplacementRange
-PolyteDisplacementRangeOf(const RenderMaterialDisplacement& displacement) noexcept {
-    const float bottom = -displacement.center * displacement.magnitude;
-    const float top = (1.0f - displacement.center) * displacement.magnitude;
-    return PolyteDisplacementRange{math::Min(math::Min(bottom, top), 0.0f),
-                                   math::Max(math::Max(bottom, top), 0.0f)};
-}
-
 PolyteDisplacementRow MakePolyteDisplacementRow(const RenderMaterialDisplacement& displacement,
                                                 float pixelsPerCentimeter) noexcept {
     PolyteDisplacementRow row;

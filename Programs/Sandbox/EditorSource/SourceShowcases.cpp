@@ -43,6 +43,8 @@ Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
     case SandboxShowcase::Materials:
     case SandboxShowcase::SkyCarrier:
     case SandboxShowcase::LightingRoom:
+    case SandboxShowcase::TextureStreaming:
+    case SandboxShowcase::TextureStreamingWhole:
         break;
     }
 

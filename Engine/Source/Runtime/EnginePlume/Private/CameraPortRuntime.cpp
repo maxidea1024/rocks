@@ -21,6 +21,7 @@
 #include <Plume/PlumeSystemInstance.h>
 #include <PlumeVm/PlumeVmExternal.h>
 #include <World/Camera/CameraComponent.h>
+#include <World/Camera/NearClipPlane.h>
 #include <World/World.h>
 
 // CameraPort 실행 객체와 VM 함수다(Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md —
@@ -403,7 +404,7 @@ bool CameraPortRuntime::ReadPlayerCamera(CameraPortInstanceData& state,
         state.cameraLocation = SimulationPosition(view.Value().location, tileOrigin);
         state.cameraRotation = view.Value().rotation;
         state.cameraFov = static_cast<float>(view.Value().fov);
-        state.nearClipPlane = static_cast<float>(CameraViewInfo::GlobalPerspectiveNearClipPlane);
+        state.nearClipPlane = static_cast<float>(GlobalPerspectiveNearClipPlane());
         state.viewportSize = read.Value().viewportSize;
         state.splitScreen = PlumeSplitScreenType::None;
         return true;
@@ -450,8 +451,7 @@ bool CameraPortRuntime::TickInstance(void* data, const PlumePortInstanceContext&
             state.cameraLocation = SimulationPosition(editor->location, tileOrigin);
             state.cameraRotation = editor->rotation;
             state.cameraFov = static_cast<float>(editor->fov);
-            state.nearClipPlane =
-                static_cast<float>(CameraViewInfo::GlobalPerspectiveNearClipPlane);
+            state.nearClipPlane = static_cast<float>(GlobalPerspectiveNearClipPlane());
             state.viewportSize = editor->viewportSize;
             return false;
         }

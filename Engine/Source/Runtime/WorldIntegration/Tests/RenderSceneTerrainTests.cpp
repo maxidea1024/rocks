@@ -189,7 +189,8 @@ TEST(WorldIntegration_RenderSceneTerrainRecoversFailedMaterial) {
     CHECK(add.desc.materials[0].IsNull());
     const render::RenderTerrainId id = add.id;
     rig.connection->Commit(true);
-    CHECK(entry.users == 1);
+    // 텍스처의 크기를 재지 않는 사용자로 세면 둘이다.
+    CHECK(entry.users == entry.unmeasuredUsers + 1);
 
     entry.state = MaterialRenderState::Ready;
     rig.resources.listedMaterials[0] = MaterialAsset;
@@ -486,7 +487,7 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     rig.connection->Commit(true);
     const FakeResources::Entry* waiting = rig.resources.Find(SecondTerrainMaterial);
     REQUIRE(waiting != nullptr);
-    CHECK(waiting->users == 1 && waiting->releases == 0);
+    CHECK((waiting->users == waiting->unmeasuredUsers + 1 && waiting->releases == 0));
     CHECK(LaneRetires(rig) == retires);
 
     // 새 머티리얼이 준비되면 교체가 가고, 그 packet이 받아들여진 뒤 옛 텍스처를 회수한다.

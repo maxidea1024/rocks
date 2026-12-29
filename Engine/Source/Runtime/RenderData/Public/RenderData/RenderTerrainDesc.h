@@ -143,8 +143,11 @@ struct TerrainRenderDesc {
     // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).
     bool receivesDecals = true;
     bool castContactShadow = true;
-    // 전역 거리장과 Radia 장면에 넣는가다(UE bAffectDistanceFieldLighting — 37.5s절 3.1).
+    // 전역 거리장에 넣는가다(UE bAffectDistanceFieldLighting — 37.5s절 3.1).
     bool affectDistanceFieldLighting = true;
+    // 동적 간접 조명에 기여하는가다(UE bAffectDynamicIndirectLighting — 37.5s절 RDD168). 거짓이면
+    // Radia 카드가 없고 경로 추적의 간접 광선에 보이지 않는다.
+    bool affectDynamicIndirectLighting = true;
     // 장면에서 뚫린 자리로 그린다(UE ALandscapeProxy::bHoldout — Renderer 46.5절 HO2). view가
     // primitive alpha holdout을 켰을 때만 뜻이 있다.
     bool holdout = false;

@@ -28,6 +28,8 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.objectCastDistanceMin == right.objectCastDistanceMin &&
            left.objectMaxStationaryDistance == right.objectMaxStationaryDistance &&
            left.objectPreshadowResolutionFactor == right.objectPreshadowResolutionFactor &&
+           left.objectPreshadowFadeResolution == right.objectPreshadowFadeResolution &&
+           left.objectPreshadowMinResolution == right.objectPreshadowMinResolution &&
            left.unbuilt.distance == right.unbuilt.distance &&
            left.unbuilt.cascades == right.unbuilt.cascades &&
            left.unbuilt.previewInGame == right.unbuilt.previewInGame &&
@@ -173,6 +175,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.object.max_count", "9"));
     REQUIRE(Assign(context, "render.shadow.object.max_stationary_distance", "1234"));
     REQUIRE(Assign(context, "render.shadow.object.preshadow_resolution_factor", "0.25"));
+    REQUIRE(Assign(context, "render.shadow.object.preshadow_fade_resolution", "24"));
+    REQUIRE(Assign(context, "render.shadow.object.preshadow_min_resolution", "12"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_distance", "5000"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_cascades", "2"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_preview_in_game", "0"));
@@ -447,6 +451,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
     CHECK(system.shadows.objectMaxStationaryDistance == 1234.0f);
     CHECK(system.shadows.objectPreshadowResolutionFactor == 0.25f);
+    CHECK(system.shadows.objectPreshadowFadeResolution == 24);
+    CHECK(system.shadows.objectPreshadowMinResolution == 12);
     CHECK(system.shadows.unbuilt.distance == 5000.0f && system.shadows.unbuilt.cascades == 2 &&
           !system.shadows.unbuilt.previewInGame);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
