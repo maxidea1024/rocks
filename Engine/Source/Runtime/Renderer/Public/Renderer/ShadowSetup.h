@@ -123,9 +123,12 @@ struct ShadowSettings {
     uint32 maxObjects = 64;
     // 구운 그림자를 쓰는 directional의 물체별 그림자(30.6.6절 RS7e2c)다: CSM 거리(cm)가 이 값
     // 이상이면 만들지 않고(UE r.MaxCSMRadiusToAllowPerObjectShadows), 물체가 받는 정적 그림자의
-    // 해상도 배율이다(UE r.Shadow.PreShadowResolutionFactor).
+    // 해상도 배율이다(UE r.Shadow.PreShadowResolutionFactor). 배율을 곱한 해상도가 fade 값부터
+    // 옅어지고 하한에서 없어진다(UE r.Shadow.PreShadowFadeResolution·MinPreShadowResolution).
     float objectMaxStationaryDistance = 8000.0f;
     float objectPreshadowResolutionFactor = 0.5f;
+    uint32 objectPreshadowFadeResolution = 16;
+    uint32 objectPreshadowMinResolution = 8;
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
@@ -384,10 +387,14 @@ ROCKS_RENDERER_API LocalShadowResolution ComputeLocalShadowResolution(
 // directional 물체별 그림자의 해상도와 fade alpha다(53.3절 — UE CreatePerObjectProjectedShadow).
 // screenRadius는 view들 가운데 가장 큰 화면 반지름(픽셀)이다. 원하는 해상도 d(배율·상한·하한)에서
 // 안쪽 = min(2^(⌈log2 d⌉ − 1), 상한)이다. fade alpha가 ShadowMinFadeAlpha보다 작으면 안쪽 0이다.
-// factor는 배율·상한·하한을 적용한 d에 곱한다(preshadow — UE PreShadowResolutionFactor).
-ROCKS_RENDERER_API LocalShadowResolution
-ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
-                              const ShadowSettings& settings, float factor = 1.0f) noexcept;
+ROCKS_RENDERER_API LocalShadowResolution ComputeObjectShadowResolution(
+    double screenRadius, float resolutionScale, const ShadowSettings& settings) noexcept;
+
+// 물체가 받는 정적 그림자(preshadow — 30.6.6절 RS7e2c)의 해상도와 fade alpha다. d에
+// objectPreshadowResolutionFactor를 곱하고, 사라지는 기준은 objectPreshadowFadeResolution과
+// objectPreshadowMinResolution이다. 그래서 자기 그림자가 사라진 작은 물체도 정적 그림자를 받는다.
+ROCKS_RENDERER_API LocalShadowResolution ComputePreshadowResolution(
+    double screenRadius, float resolutionScale, const ShadowSettings& settings) noexcept;
 
 // 물체가 view에서 CSM이 다 그리는 거리 밖에 있어 정적 그림자를 따로 받아야 하는가다(30.6.6절
 // RS7e2c — UE ShadowSetup.cpp의 preshadow 조건). fade는 그 view의 ComputeShadowDistanceFade이고,
