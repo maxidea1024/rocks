@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/Allocator.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshRegionSampling.h>
 #include <Mesh/SkeletalMesh/SkinnedRenderLod.h>
 
 // 스킨 메시 쿠킹 렌더 데이터다(Docs/Design/MeshAnimationAssets 6.7.1절 6, UE
@@ -21,7 +22,8 @@ ROCKS_STRUCT()
 struct SkeletalMeshRenderData {
     ROCKS_GENERATED_BODY()
 
-    explicit SkeletalMeshRenderData(Allocator& allocator) noexcept : lods(allocator) {
+    explicit SkeletalMeshRenderData(Allocator& allocator) noexcept
+        : lods(allocator), samplingRegions(allocator) {
     }
 
     ROCKS_PROPERTY() Array<SkinnedRenderLod> lods;
@@ -30,6 +32,9 @@ struct SkeletalMeshRenderData {
     // 메시 본 수 × SkinnedInverseBindMatrixBytes byte다(쿠킹 패키지 bulk). 에디터 패키지에서는
     // 빈다.
     ROCKS_PROPERTY() BulkDataRef inverseBindMatrices;
+    // 메시 samplingRegions와 같은 차례의 쿠킹 영역이다(장치 없는 프로파일은 빈다 — Docs/Design/
+    // Plume/09-DataPorts/09.21.7-Pu8g4Foundation.ko.md).
+    ROCKS_PROPERTY() Array<SkeletalMeshRegionSampling> samplingRegions;
 };
 
 } // namespace rocks

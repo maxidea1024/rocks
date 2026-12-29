@@ -95,6 +95,14 @@ private:
         usize bindingCount = 0;
     };
 
+    // 표본 영역 하나의 필터 목록 범위다(regionMaterials_·regionBones_ 안).
+    struct RegionParts {
+        usize materialStart = 0;
+        usize materialCount = 0;
+        usize boneStart = 0;
+        usize boneCount = 0;
+    };
+
     friend struct ExchangeSkeletalMeshBuilder;
     friend struct ExchangeSkeletalMeshClothReader;
 
@@ -112,6 +120,10 @@ private:
     Array<StaticMeshImportSlot> slots_;
     Array<SkeletonImportSocket> sockets_;
     Array<SkeletalMeshImportProfile> profiles_;
+    Array<SkeletalMeshImportRegion> regions_;
+    Array<RegionParts> regionParts_;
+    Array<StringView> regionMaterials_;
+    Array<SkeletalMeshImportBoneFilter> regionBones_;
     ExchangeCurveInfos curves_;
     // 천 값(ObjectRef가 이동하지 않아 원소마다 따로 둔다)·명세 항목·LOD 바인딩(lodParts_ 범위)이다.
     Array<UniquePtr<ClothingData>> cloths_;
