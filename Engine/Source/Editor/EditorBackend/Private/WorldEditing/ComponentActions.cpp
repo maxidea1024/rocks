@@ -1,4 +1,5 @@
 #include <EditorBackend/WorldEditing/ComponentActions.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
