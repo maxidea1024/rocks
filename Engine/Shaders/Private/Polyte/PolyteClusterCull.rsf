@@ -13,14 +13,21 @@ void EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
         polyteState.InterlockedAdd((hardware ? PolyteStateHardware : PolyteStateSoftware) * 4u, 1u, at);
         polyteVisible.Store3(PolyteItemOffset(at, capacity, hardware),
                              uint3(item.row, item.target, item.view | (hardware ? PolyteItemHardware : 0u)));
+        // voxel cluster면 brick의 수다.
+        const uint primitives = ((counts.y >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u;
         if ((counts.x & PolyteVoxels) == 0u) {
             polyteState.InterlockedAdd((hardware ? PolyteStateHardwareTriangles : PolyteStateSoftwareTriangles) * 4u,
-                                       ((counts.y >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u);
-        } else if (hardware) {
-            // 하드웨어 목록에 든 것만 적으므로 용량을 넘지 않는다.
-            uint draw = 0u;
-            polyteState.InterlockedAdd(PolyteStateHardwareVoxels * 4u, 1u, draw);
-            polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u, capacity - 1u - at);
+                                       primitives);
+        } else {
+            polyteState.InterlockedAdd(PolyteStateVoxelClusters * 4u, 1u);
+            polyteState.InterlockedAdd(PolyteStateBricks * 4u, primitives);
+            if (hardware) {
+                // 하드웨어 목록에 든 것만 적으므로 용량을 넘지 않는다.
+                uint draw = 0u;
+                polyteState.InterlockedAdd(PolyteStateHardwareVoxels * 4u, 1u, draw);
+                polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u,
+                                    capacity - 1u - at);
+            }
         }
     }
 }

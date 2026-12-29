@@ -20,4 +20,7 @@ void PolyteRasterArgsCompute() {
     const uint2 voxels = polyteStateRead.Load2(PolyteStateHardwareVoxels * 4u);
     polyteRasterArguments.Store4(PolyteRasterVoxelDrawOffset,
                                  uint4(PolyteVoxelDrawVertices, voxels.x - voxels.y, 0u, 0u));
+    const bool hasVoxels = polyteStateRead.Load(PolyteStateVoxelClusters * 4u) != 0u;
+    polyteRasterArguments.Store4(PolyteRasterEveryVoxelDrawOffset,
+                                 uint4(PolyteVoxelDrawVertices, hasVoxels ? counts.x + counts.y : 0u, 0u, 0u));
 }

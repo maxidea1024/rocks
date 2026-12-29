@@ -66,6 +66,8 @@ ROCKS_SHADER_TYPE_NAME(PolyteTileListComputeType, "PolyteTileListCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteVisualizePixelType, "PolyteVisualizePixel");
 ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVertexType, "PolyteOverdrawVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteOverdrawPixelType, "PolyteOverdrawPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVoxelVertexType, "PolyteOverdrawVoxelVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVoxelPixelType, "PolyteOverdrawVoxelPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteFallbackVertexType, "PolyteFallbackVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteFallbackPixelType, "PolyteFallbackPixel");
 

@@ -288,8 +288,8 @@ WPO 때문에 넓힌 상자(5.7.3절)는 voxel에도 그대로 쓴다. 느슨할
 ## 10.8 에디터와 시각화
 
 - 메시 편집기: `Voxelize`를 고르면 voxel 설정 여섯이 보이고, 다른 값이면 숨긴다. 통계 줄에 voxel cluster 수, brick 수, voxel 수를 더한다. 도움말에 둘을 적는다: 이어진 면이 많은 메시에는 맞지 않는다. WPO로 만든 바람은 voxel에서 멈추므로, 바람은 스킨으로 넣는다.
-- 시각화(6.5절): Triangles는 brick마다, Clusters는 그대로, Raster Mode는 소프트웨어와 하드웨어에 voxel 색 둘을 더한다. 겹쳐 그리기(`PolyteOverdraw`)는 voxel cluster를 10.6.3절의 하드웨어 길로 그리고 맞은 픽셀을 한 번으로 센다. 글자에 보이는 voxel cluster와 brick 수를 더한다.
-- 통계의 삼각형 수에는 brick을 넣지 않는다. 카운터를 따로 둔다.
+- 시각화(6.5절): Triangles는 brick마다 다른 색이고, Raster Mode는 voxel을 따로 칠한다(소프트웨어 청록, 하드웨어 노랑). Raster Bins에서는 머티리얼이 깊이를 정하는 섹션이어도 voxel은 고정 기능 색이다. 겹쳐 그리기는 voxel을 가진 메시가 있을 때 그리기 하나(`PolyteOverdrawVoxelVertex`·`Pixel`)를 더해, 고른 voxel cluster를 10.6.3절의 하드웨어 길로 그리고 맞은 brick마다 1을 센다. 그 간접 인자(`PolyteRasterEveryVoxelDrawOffset`)는 보이는 voxel cluster가 없으면 인스턴스가 0이다.
+- 통계의 삼각형 수에는 brick을 넣지 않는다. 보이는 voxel cluster와 brick의 카운터(`PolyteStateVoxelClusters`, `PolyteStateBricks`)를 따로 두고 시각화의 글자에 한 줄로 쓴다.
 
 ## 10.9 시험
 
@@ -307,6 +307,7 @@ WPO 때문에 넓힌 상자(5.7.3절)는 voxel에도 그대로 쓴다. 느슨할
 - 셰이더 컴파일: 모든 머티리얼 사용에서 D3D12와 Vulkan이 컴파일되고, voxel이 없는 메시의 그림이 바뀌지 않는다.
 - 보이는 법선: GPU 표본을 double 기준과 견주고, 분포를 pdf의 적분과 χ²로 대조하고, 뒤를 보는 표본이 없는지 본다(엔진 셰이더 시험의 `SampleSggxVisibleNormal`, 잎, 고른 분포, 줄기).
 - velocity: Polyte 내보내기 시험이 voxel로 줄인 잎 다발을 움직이고, 휘고, 앞뒤 두 pass로 그려 픽셀마다 깊이에서 되돌린 자리의 velocity와 견준다.
+- 시각화: Polyte 내보내기 시험이 잎 다발에도 모든 종류를 칠해 색과 겹친 수를 CPU 기준과 견준다. 래스터 시험은 voxel 카운터 둘을 보이는 목록과 견준다.
 - 목록: Polyte 목록 시험이 잎 다발과 구를 함께 골라, 줄마다의 cluster, 정점 수, 카운터를 CPU 기준과 견준다. 메인 view의 한 단계와 두 단계(voxel은 들지 않음), 깊이 view(마지막 칸), 색 view(bin의 칸)이고, 미는 섹션의 voxel도 넣는다.
 - 장면 PY에 그림을 더한다: 잎 다발의 원본과 voxel을 같은 거리에서 그려 평균 밝기와 덮은 넓이를 견준다. 그림자, custom depth, 집기, 카드, 움직이는 카메라의 velocity, 스킨 다발.
 - 쿠킹: 설정 여섯이 바뀌면 다시 만들고 다른 메시의 너겟은 그대로 쓴다. 범위를 벗어난 값은 실패한다.

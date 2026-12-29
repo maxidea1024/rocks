@@ -41,6 +41,8 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
     counters.patches = read(layout::PolyteStatePatches);
     counters.microTriangles = read(layout::PolyteStateMicroTriangles);
     counters.hardwareVoxels = read(layout::PolyteStateHardwareVoxels);
+    counters.voxelClusters = read(layout::PolyteStateVoxelClusters);
+    counters.bricks = read(layout::PolyteStateBricks);
     counters.softwareTriangles = read(layout::PolyteStateSoftwareTriangles);
     counters.hardwareTriangles = read(layout::PolyteStateHardwareTriangles);
     return counters;

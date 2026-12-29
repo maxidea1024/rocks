@@ -425,7 +425,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
                     .IsOk(),
             "the velocity export is recorded") &&
         renderer_.AddVisibilityRead(graph, main.Value().visibility, out.words) &&
-        (drawn.voxels || AddVisualizations(frame, inputs, main.Value(), depth.Value(), out));
+        AddVisualizations(frame, inputs, main.Value(), depth.Value(), out);
     const auto handleOf = [](const Result<render::RenderHandle>& exported) noexcept {
         return exported ? exported.Value() : render::RenderHandle{};
     };
@@ -619,6 +619,7 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
     painted.visibility = image.pixels.View();
     painted.visible = image.visible.View();
     painted.wall = drawn.second ? static_cast<float>(PolyteTestNear / ExportWallDistance) : 0.0f;
+    painted.hasSphere = !drawn.voxels;
     painted.sphereCenter =
         Vec3d(Dot(center, PolyteTestForward), Dot(center, PolyteTestRight), center.z);
     const uint32 bins[] = {0, 0, ExportAnimatedBin, 0, 0};
@@ -664,8 +665,7 @@ void PolyteExportRun::Run(const ExportCase& drawn) noexcept {
     });
     ExportImage image(allocator_);
     ok = ok && Read(exported, image);
-    // voxel의 시각화는 10.8절의 것이다.
-    if (ok && !drawn.voxels) {
+    if (ok) {
         CompareVisualizations(drawn, exported, image);
     }
 

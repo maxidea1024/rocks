@@ -113,6 +113,8 @@ private:
     bool AddPasses(const render::SceneGpuFrame& frame, const RasterCase& drawn,
                    Exported& out) noexcept;
     bool Read(const Exported& from, RasterImage& out) noexcept;
+    // 보이는 voxel cluster와 brick의 카운터가 목록과 같은가다.
+    void CompareVoxelCounters(const RasterImage& image) noexcept;
     void Compare(const RasterCase& drawn, const RasterImage& image) noexcept;
     uint32 CountHoles(const RasterCase& drawn, Span<const uint64> pixels) const noexcept;
 
@@ -354,6 +356,34 @@ uint32 PolyteRasterRun::CountHoles(const RasterCase& drawn,
     return holes;
 }
 
+void PolyteRasterRun::CompareVoxelCounters(const RasterImage& image) noexcept {
+    const Span<const uint32> pages = renderer_.Pages();
+    const uint32 front = image.state[layout::PolyteStateSoftware];
+    const uint32 back = image.state[layout::PolyteStateHardware];
+    const usize capacity = image.visible.Size() / layout::PolyteItemWords;
+    uint32 clusters = 0;
+    uint32 bricks = 0;
+    for (uint32 index = 0; index < front + back; ++index) {
+        const usize item = index < front ? usize{index} : capacity - 1 - (index - front);
+        const uint32 place = image.visible[item * layout::PolyteItemWords + 1];
+        const usize header =
+            usize{place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
+            layout::PolytePageHeaderWords +
+            usize{place & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
+        if ((pages[header + layout::PolyteClusterVertexWord] & layout::PolyteVoxels) != 0) {
+            ++clusters;
+            bricks += (pages[header + layout::PolyteClusterTriangleWord] >>
+                           layout::PolyteTriangleCountShift &
+                       layout::PolyteTriangleCountMask) +
+                      1;
+        }
+    }
+
+    (void)test_.Check(image.state[layout::PolyteStateVoxelClusters] == clusters &&
+                          image.state[layout::PolyteStateBricks] == bricks,
+                      "the voxel counters match the visible clusters");
+}
+
 void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image) noexcept {
     const uint32 software = image.state[layout::PolyteStateSoftware];
     const uint32 hardware = image.state[layout::PolyteStateHardware];
@@ -376,6 +406,7 @@ void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image)
         return;
     }
 
+    CompareVoxelCounters(image);
     const render::PolyteRasterMismatch& mismatch = compared.Value();
     if (drawn.voxels) {
         const uint32 hardwareVoxels = image.state[layout::PolyteStateHardwareVoxels];

@@ -155,6 +155,8 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.patches == 0x01000000u + polyte_layout::PolyteStatePatches);
     CHECK(counters.microTriangles == 0x01000000u + polyte_layout::PolyteStateMicroTriangles);
     CHECK(counters.hardwareVoxels == 0x01000000u + polyte_layout::PolyteStateHardwareVoxels);
+    CHECK(counters.voxelClusters == 0x01000000u + polyte_layout::PolyteStateVoxelClusters);
+    CHECK(counters.bricks == 0x01000000u + polyte_layout::PolyteStateBricks);
     CHECK(counters.softwareTriangles == 0x01000000u + polyte_layout::PolyteStateSoftwareTriangles);
     CHECK(counters.hardwareTriangles == 0x01000000u + polyte_layout::PolyteStateHardwareTriangles);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);

@@ -43,7 +43,7 @@ static_assert(layout::PolyteRasterEveryDrawOffset >=
               layout::PolyteRasterAddedDispatchOffset +
                   sizeof(graphics::DispatchIndirectArguments));
 static_assert(layout::PolyteRasterArgumentWords * sizeof(uint32) >=
-              layout::PolyteRasterVoxelDrawOffset + sizeof(graphics::DrawIndirectArguments));
+              layout::PolyteRasterEveryVoxelDrawOffset + sizeof(graphics::DrawIndirectArguments));
 
 graphics::PipelineBindingNames BindingNames() noexcept {
     graphics::PipelineBindingNames names;

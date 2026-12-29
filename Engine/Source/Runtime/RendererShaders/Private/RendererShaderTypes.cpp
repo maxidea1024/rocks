@@ -4285,6 +4285,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::VisualizePixelDesc,
     &polyte::OverdrawVertexDesc,
     &polyte::OverdrawPixelDesc,
+    &polyte::OverdrawVoxelVertexDesc,
+    &polyte::OverdrawVoxelPixelDesc,
     &polyte::FallbackVertexDesc,
     &polyte::FallbackPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,

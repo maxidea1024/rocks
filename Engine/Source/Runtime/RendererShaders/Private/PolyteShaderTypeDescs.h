@@ -226,6 +226,12 @@ inline constexpr shader::ShaderTypeDesc OverdrawVertexDesc =
 inline constexpr shader::ShaderTypeDesc OverdrawPixelDesc =
     MakeRasterType(PolyteOverdrawPixelType, "/Engine/Private/Polyte/PolyteOverdraw.rsf",
                    shader::ShaderStagePixel, 0);
+inline constexpr shader::ShaderTypeDesc OverdrawVoxelVertexDesc =
+    MakeRasterType(PolyteOverdrawVoxelVertexType, "/Engine/Private/Polyte/PolyteOverdraw.rsf",
+                   shader::ShaderStageVertex, 0);
+inline constexpr shader::ShaderTypeDesc OverdrawVoxelPixelDesc =
+    MakeRasterType(PolyteOverdrawVoxelPixelType, "/Engine/Private/Polyte/PolyteOverdraw.rsf",
+                   shader::ShaderStagePixel, 0);
 inline constexpr shader::ShaderTypeDesc FallbackVertexDesc =
     MakeSurfaceType(PolyteFallbackVertexType, "/Engine/Private/Polyte/PolyteFallback.rsf",
                     FallbackLayouts, shader::ShaderStageVertex);

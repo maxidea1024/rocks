@@ -112,7 +112,10 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateMicroTriangles = 19u;
 // 하드웨어로 그릴 voxel cluster의 목록에 넣은 수와 Post가 시작할 때의 값이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareVoxels = 20u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainHardwareVoxels = 21u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 22u;
+// 보이는 목록에 든 voxel cluster와 그 brick의 수다(소프트웨어와 하드웨어, 통계).
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateVoxelClusters = 22u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateBricks = 23u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 24u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -125,7 +128,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count ==
                                PolyteViewCullCameras + PolyteViewCullCameraLimit,
                            "the distance cameras are the last rows of a view");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateMainHardwareVoxels < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateBricks < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT
