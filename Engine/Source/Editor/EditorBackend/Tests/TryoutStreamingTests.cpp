@@ -146,14 +146,13 @@ struct StreamedTryout {
                                              editor.base.session.Packages(), body);
     }
 
+    // 조명 등록부는 늘 있다(에디터에서는 모듈이 넣는다). withSubsystem은 스트리밍할 Subsystem이다.
     bool Play(bool withSubsystem, EngineLoopHooks* hooks = nullptr) noexcept {
         static const WorldSubsystemType types[] = {
-            LevelLoader::Type(), WorldStreamingSubsystem::Type(), LevelLightingRegistry::Type()};
+            LevelLightingRegistry::Type(), LevelLoader::Type(), WorldStreamingSubsystem::Type()};
         TryoutStartArgs args = SessionArgs(1);
         args.hooks = hooks;
-        if (withSubsystem) {
-            args.game.worldSubsystems = Span<const WorldSubsystemType>(types);
-        }
+        args.game.worldSubsystems = Span<const WorldSubsystemType>(types, withSubsystem ? 3 : 1);
 
         if (!session.Start(Move(args), Move(body))) {
             return false;
