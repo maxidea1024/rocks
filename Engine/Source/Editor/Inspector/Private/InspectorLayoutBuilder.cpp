@@ -7,16 +7,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView LayoutCategorySeparator = "|";
-
-// 빈 조각이 없는 묶음 경로인지다(빈 조각은 범주 Text를 만들지 못해 짓기 전체가 실패한다).
-bool IsGroupPath(StringView path) noexcept {
-    return !path.IsEmpty() &&
-           !path.StartsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
-           !path.EndsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
-           !path.Contains("||", StringComparison::CaseSensitive);
-}
-
 // path가 tools를 점으로 이은 글인지다.
 bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
     usize at = 0;
@@ -33,6 +23,16 @@ bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
     }
 
     return at == path.ByteCount();
+}
+
+constexpr StringView LayoutCategorySeparator = "|";
+
+// 빈 조각이 없는 묶음 경로인지다(빈 조각은 범주 Text를 만들지 못해 짓기 전체가 실패한다).
+bool IsGroupPath(StringView path) noexcept {
+    return !path.IsEmpty() &&
+           !path.StartsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.EndsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.Contains("||", StringComparison::CaseSensitive);
 }
 
 } // namespace
@@ -155,6 +155,14 @@ Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, Typ
     }
 
     return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
+}
+
+Result<void> InspectorLayoutBuilder::RestrictFieldAsset(StringView toolName, TypeId base) noexcept {
+    if (base == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Record(EditKind::FieldAsset, toolName, InspectorCategoryPriority::Default, Text(), base);
 }
 
 Result<void> InspectorLayoutBuilder::SetFieldToggle(StringView toolName,
@@ -314,6 +322,11 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
 
 TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
     const Edit* const edit = LastEdit(EditKind::FieldClass, toolName);
+    return edit != nullptr ? edit->type : TypeId{};
+}
+
+TypeId InspectorLayoutBuilder::FieldAssetOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldAsset, toolName);
     return edit != nullptr ? edit->type : TypeId{};
 }
 
@@ -793,6 +806,8 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     made[0].group = true;
     made[0].parent = outer;
     made[0].initiallyCollapsed = group.initiallyCollapsed;
+    made[0].expandOnBuild = group.expandOnBuild;
+    made[0].currentName = Move(group.currentName);
     made[0].row.name = Move(group.name);
     made[0].row.filterText = Move(group.filterText);
     made[0].row.advanced = group.advanced;

@@ -161,7 +161,8 @@ public:
     // 배치가 이 행에 준 끌기 범위다(InspectorCustomRow::slider — 없으면 빈 값, 필드 메타의 것은
     // PathMetas로 본다).
     Optional<InspectorSliderRange> RowSliderRange() const noexcept;
-    // 배치가 이 행에 준 조건이 asset을 받는지다(InspectorCustomRow::acceptsAsset — 없으면 참).
+    // 배치가 이 행에 준 조건이 asset을 받는지다(InspectorCustomRow::acceptsAsset과
+    // RestrictFieldAsset — 없으면 참).
     // 형식은 보지 않는다.
     bool RowAcceptsAsset(AssetId asset) const noexcept;
     // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
@@ -445,6 +446,28 @@ public:
     //   auto read = args.handle.ReadTarget("nodeType", type);
     //   if (read && read.Value() == InspectorValueState::Single) { ... type.name ... }
     Result<InspectorValueState> ReadTarget(StringView path, FieldValue& out) const noexcept;
+    // 이 행 값의 경로다(대상 기준, 첫 단계가 맨 위 필드). 값 칸이 이웃 필드를 찾을 때 쓴다. 원본이
+    // 다시 지을 때까지 유효하므로 명령을 부르기 전에 복사한다. 없는 행과 필드가 아닌 행은 빈
+    // 경로다.
+    PropertyPath Path() const noexcept;
+    // 이 행의 대상이다. 원본이 다시 지을 때까지 유효하다. 없는 행이면 비어 있다.
+    Span<const ObjectHandle> Targets() const noexcept;
+    // EditTargets를 부를 수 있는지다(문서를 고칠 수 있는 행).
+    bool CanEditTargets() const noexcept;
+    // 대상마다 apply로 여러 필드를 함께 고친다(EditCommands::EditFields — undo 하나). 값 칸 하나가
+    // 필드 둘 이상을 맞춰 써야 할 때 쓴다. fields는 apply가 고칠 맨 위 필드의 ID다. title이 비면 행
+    // 제목("Edit {Name}")이다. 이 행이 읽기 전용이어도 부를 수 있다: 고치는 것은 fields이고, 그
+    // 필드를 쓸 수 있는지는 명령이 본다.
+    //
+    // 오류(명령을 부르지 않음): 없는 행 NotFound, 문서를 고칠 수 없음 PermissionDenied, 끌기 중
+    // Busy, 할당 실패. 명령 거부와 실패는 성공 결과 안의 CommandResult다(Warning은 Set과 같다).
+    //
+    // 사용 예(커브 칸이 에셋 목록과 번호를 함께 쓰기):
+    //   const Guid fields[] = {settingsField, curveAssetsField};
+    //   auto result = handle.EditTargets(fields, change, {});
+    Result<CommandResult> EditTargets(Span<const Guid> fields,
+                                      const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                                      StringView title) const noexcept;
 
     // Text 행을 편집 명령 SetText로 쓴다(Docs/Design/Localization 6.4절 "LZ5c1 구현 규칙" — 원문
     // 확정·Localize·코드 문구 고르기·Unlink가 모두 이것이다). requests는 하나(모든 대상)거나 대상

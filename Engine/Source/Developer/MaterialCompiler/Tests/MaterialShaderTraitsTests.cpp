@@ -1,5 +1,6 @@
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/MaterialVirtualTextureOutput.h>
 
 #include "MaterialGraphFixture.h"
 #include "MaterialMathGraph.h"
@@ -139,6 +140,14 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
     REQUIRE(MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
     CHECK(glassTraits.usesTerrainGrass && !glassTraits.usesWpo);
 
+    // 가상 텍스처에 내는 값은 번역이 모은 그대로다.
+    CHECK(glassTraits.virtualTextureOutputs == 0);
+    glassOut.virtualTextureOutputMask =
+        VirtualTextureOutputBit(MaterialVirtualTextureOutput::Normal) |
+        VirtualTextureOutputBit(MaterialVirtualTextureOutput::Displacement);
+    REQUIRE(MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
+    CHECK(glassTraits.virtualTextureOutputs == 0x82);
+
     // 실패한 번역은 거부한다.
     MaterialTranslation failed(env.allocator);
     CHECK(MakeMaterialShaderTraits(failed, desc, MaterialQualityLevel::None, traits).Error() ==
@@ -223,6 +232,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.usesTerrainGrass = true;
     traits.usesDisplacement = true;
     traits.castsRayTracedShadow = false;
+    traits.virtualTextureOutputs = 0xA5;
+    traits.usesVirtualTexture = true;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -289,6 +300,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(fixed.usesTerrainGrass && read.usesTerrainGrass);
     CHECK(fixed.usesDisplacement && read.usesDisplacement);
     CHECK(!fixed.castsRayTracedShadow && !read.castsRayTracedShadow);
+    CHECK(fixed.virtualTextureOutputs == 0xA5 && read.virtualTextureOutputs == 0xA5);
+    CHECK(fixed.usesVirtualTexture && read.usesVirtualTexture);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·closure 표면의 모델
     // 집합(37–40번 — 버전 14)·decal 쓰기(41번)·decal 응답(42번 — 버전 4)·ClearCoat
@@ -302,7 +315,9 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     // 버전 18, 54.1절)·깊이로만 구하는 velocity·temporal 반응성·motion vector offset(60–62번 — 버전
     // 19, 54.6절)·앞층 반사(63번 — 버전 20, 37.5r절)·투과 합성(64번 — 버전 21, LayeredSurface
     // 10.3절)·grass weight(65번 — 버전 22, 55.7절)·변위(66번 — 버전 23, Polyte 9장)·광선의
-    // 그림자(67번 — 버전 24, RayScene 1.4절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // 그림자(67번 — 버전 24, RayScene 1.4절)·가상 텍스처
+    // 읽기(69번 — 버전 26, VirtualTexture 7.6절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // 가상 텍스처의 출력(68번 — 버전 25, VirtualTexture 6.3절)은 여덟 bit가 모두 뜻이 있다.
     REQUIRE(bytes[41] == traits.decalWrites);
     REQUIRE(bytes[42] == static_cast<uint8>(traits.decalResponse));
     REQUIRE(bytes[43] == 1);
@@ -328,8 +343,10 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(bytes[65] == 1);
     REQUIRE(bytes[66] == 1);
     REQUIRE(bytes[67] == 0);
+    REQUIRE(bytes[68] == 0xA5);
+    REQUIRE(bytes[69] == 1);
     const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52, 53, 54,
-                               55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67};
+                               55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));

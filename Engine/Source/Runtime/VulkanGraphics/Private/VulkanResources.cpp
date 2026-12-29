@@ -608,11 +608,8 @@ VulkanDevice::TextureDescCheck VulkanDevice::CheckTextureDesc(const TextureDesc&
         return check;
     }
 
-    const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    // 렌더 타깃·깊이·Storage는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool attachment = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     const PixelFormatInfo& pixelInfo = GetPixelFormatInfo(desc.format);
     const bool depth =
         pixelInfo.kind == PixelFormatKind::Depth || pixelInfo.kind == PixelFormatKind::DepthStencil;
@@ -623,7 +620,7 @@ VulkanDevice::TextureDescCheck VulkanDevice::CheckTextureDesc(const TextureDesc&
         !pixelInfo.topLevelBlockAligned ||
         (desc.width % pixelInfo.blockWidth == 0 && desc.height % pixelInfo.blockHeight == 0);
     if (desc.width > MaxTextureExtent || desc.height > MaxTextureExtent || size == 0 || !aligned ||
-        desc.mipLevels > MaxMipLevels || (attachment ? pixelBytes != 0 : pixelBytes != size) ||
+        desc.mipLevels > MaxMipLevels || (empty ? pixelBytes != 0 : pixelBytes != size) ||
         (depthTarget && !depth)) {
         check.code = ErrorCode::InvalidArgument;
         check.detail = "texture extent, block alignment, mip count, initial data size or depth "
@@ -696,8 +693,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
     const TextureFormatInfo format = TextureFormat(desc.format);
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    const bool attachment = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     platform::LockGuard lock(gate_);
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
@@ -832,7 +828,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
     }
 
     Result<void> uploaded = Result<void>::Success();
-    if (attachment) {
+    if (empty) {
         // 셰이더 읽기 상태(SHADER_READ_ONLY)로 바꿔 둔다. 다음 제출보다 먼저 실행된다.
         uploaded = OpenUploadList();
         if (uploaded) {

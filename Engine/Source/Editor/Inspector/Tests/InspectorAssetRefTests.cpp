@@ -24,6 +24,9 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 
 // Inspector 에셋 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5): 디스크 임시 프로젝트
@@ -732,6 +735,115 @@ TEST(InspectorAssetRef_RowNarrowsAssets) {
     menu.UseSelected();
     CHECK(menu.Label().SourcePattern() == StringView("Bolt"));
     CHECK(setup.editors.UnregisterOwner("Tests") == 1);
+}
+
+// 배치 RestrictFieldAsset(29장 ST6d — 필드 형을 적은 모듈이 에셋 형을 모르는 칸): 후보, 받는지,
+// Use Selected, 끌어 놓기, 붙여 넣기에 걸린다. 다른 필드와 클래스 후보는 그대로고, 뒤 기록이
+// 이긴다. 빈 형과 빈 이름은 InvalidArgument다.
+TEST(InspectorAssetRef_RestrictFieldAsset) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.fixture.allocator;
+    TypeId narrowed = GeneratedType<asset_fixture::EditableLinkAsset>::Id();
+    bool rejectsEmpty = false;
+    const editor::InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<CommandShapeProbeComponent>::Id(),
+         .customize = Delegate<Result<void>(editor::InspectorLayoutBuilder&)>::CreateLambda(
+             [&narrowed, &rejectsEmpty](editor::InspectorLayoutBuilder& layout) noexcept {
+                 rejectsEmpty =
+                     layout.RestrictFieldAsset("anyAsset", TypeId{}).Error() ==
+                         ErrorCode::InvalidArgument &&
+                     layout.RestrictFieldAsset({}, narrowed).Error() == ErrorCode::InvalidArgument;
+                 // 앞의 기록은 진다. 클래스 필드에 걸어도 클래스 후보는 바뀌지 않는다.
+                 const TypeId probe = GeneratedType<CommandShapeProbeComponent>::Id();
+                 auto made = layout.RestrictFieldAsset("anyAsset", probe);
+                 made = made ? layout.RestrictFieldAsset("kind", probe) : Move(made);
+                 return made ? layout.RestrictFieldAsset("anyAsset", narrowed) : Move(made);
+             })}};
+    InspectorSource source(allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {scene.first};
+    REQUIRE(scene.Target(source, targets));
+    CHECK(rejectsEmpty);
+
+    CellSetup setup(scene.fixture, source);
+    REQUIRE(setup.ready);
+    REQUIRE(scene.browser.Pick({AnchorId}));
+    Array<InspectorAssetChoice> choices(allocator);
+    const auto row = [&]() noexcept { return source.Handle(source.FindKey(AnyAssetRow)); };
+    // 세 에셋은 모두 EditableAsset이다.
+    REQUIRE(row().AssetChoices(choices).IsOk());
+    CHECK(choices.IsEmpty());
+    REQUIRE(row().AcceptsAsset(FixedId(AnchorId)).IsOk());
+    CHECK(!row().AcceptsAsset(FixedId(AnchorId)).Value());
+    CHECK(row().SelectedAsset().Error() == ErrorCode::NotFound);
+    REQUIRE(source.Handle(source.FindKey(IconRow)).AssetChoices(choices).IsOk());
+    CHECK(choices.Size() == 3);
+    Array<editor::InspectorTypeChoice> kinds(allocator);
+    REQUIRE(source.Handle(source.FindKey(KindRow)).ClassChoices(kinds).IsOk());
+    CHECK(kinds.Size() == 1);
+
+    SharedPtr<ui::Element> cell;
+    REQUIRE(MakeLine(scene.fixture, source, AnyAssetRow, cell) != nullptr);
+    auto* line = ui::ElementCast<editor::InspectorAssetLine>(cell.Get());
+    REQUIRE(line != nullptr);
+    const ui::DragEvent anchor = DragOf(
+        scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor", .asset = FixedId(AnchorId)}});
+    CHECK(line->OnDragOver(anchor) == ui::DragOverReply::Reject && !line->OnDrop(anchor));
+    REQUIRE(WriteTestClipboard("/Game/Alpha/Anchor").IsOk());
+    CHECK(row().ParseAsset("/Game/Alpha/Anchor").Error() == ErrorCode::TypeMismatch);
+    CHECK(scene.fixture.History().UndoCount() == 0);
+
+    narrowed = GeneratedType<asset_fixture::EditableAsset>::Id();
+    REQUIRE(scene.Target(source, targets));
+    REQUIRE(row().AssetChoices(choices).IsOk());
+    CHECK(choices.Size() == 3);
+    REQUIRE(row().SelectedAsset().IsOk());
+    CHECK(row().SelectedAsset().Value() == FixedId(AnchorId));
+    auto parsed = row().ParseAsset("/Game/Alpha/Anchor");
+    REQUIRE(parsed.IsOk());
+    CHECK(parsed.Value() == FixedId(AnchorId));
+}
+
+// 배열에 걸면 원소 행이 물려받는다. 부모 클래스의 배치로 걸어도 된다(물체의 virtualTextures —
+// Docs/Design/VirtualTexture 9.1.2절).
+TEST(InspectorAssetRef_RestrictFieldAssetElements) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.fixture.allocator;
+    const ObjectHandle box = scene.fixture.MakeProbe<BoxComponent>();
+    REQUIRE(!box.IsNull());
+    REQUIRE(scene.fixture.world->With<BoxComponent>(box, [&](BoxComponent& component) noexcept {
+        SoftObjectRef<Object> anchor(allocator);
+        auto assigned = anchor.TryAssign(FixedId(AnchorId), StringView());
+        return assigned
+                   ? component.SetVirtualTextures(Span<const SoftObjectRef<Object>>(&anchor, 1))
+                   : Move(assigned);
+    }));
+
+    TypeId narrowed = GeneratedType<asset_fixture::EditableLinkAsset>::Id();
+    const editor::InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<PrimitiveComponent>::Id(),
+         .customize = Delegate<Result<void>(editor::InspectorLayoutBuilder&)>::CreateLambda(
+             [&narrowed](editor::InspectorLayoutBuilder& layout) noexcept {
+                 return layout.RestrictFieldAsset("virtualTextures", narrowed);
+             })}};
+    InspectorSource source(allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {box};
+    REQUIRE(scene.Target(source, targets));
+    const auto accepts = [&source]() noexcept {
+        auto accepted =
+            source.Handle(source.FindKey("BoxComponent/Virtual Texture/virtualTextures/0"))
+                .AcceptsAsset(FixedId(AnchorId));
+        CHECK(accepted.IsOk());
+        return accepted.IsOk() && accepted.Value();
+    };
+    CHECK(!accepts());
+
+    narrowed = GeneratedType<asset_fixture::EditableAsset>::Id();
+    REQUIRE(scene.Target(source, targets));
+    CHECK(accepts());
 }
 
 // Use Selected는 브라우저 선택 순서에서 처음 맞는 에셋을 쓰고(색인에 없는 것은 건너뛴다, 맞는 것이

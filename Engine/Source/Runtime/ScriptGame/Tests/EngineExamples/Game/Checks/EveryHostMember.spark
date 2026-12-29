@@ -7,7 +7,13 @@ class EveryHostMember : Actor {
     @edit var Effect: SoundSource?;
     @edit var MenuContext: InputContext?;
     @edit var Layer: WorldLayerAsset?;
+    @edit var Paint: MaterialBase?;
+    @edit var Mark: Texture?;
+    @edit var Board: RenderTargetTexture2D?;
     var Music: LoopHandle?;
+    var Drawn: RenderTarget?;
+    var Copy: RenderTarget?;
+    var Brush: DynamicMaterial?;
     var Menu: InputContextHold?;
     var Seen: int = 0;
 
@@ -52,6 +58,23 @@ class EveryHostMember : Actor {
         if (Music?.IsPlaying() ?? false) { Music?.Pause(); }
         if (Music?.IsPaused() ?? false) { Music?.Resume(); }
         Music?.Stop();
+    }
+
+    fn Draws() {
+        let parent = Paint ?? return;
+        let stamp = Mark ?? return;
+        let shown = Board ?? return;
+        Drawn = World.Rendering.OpenRenderTarget(shown);
+        Copy = World.Rendering.CreateRenderTarget(64, 32, RenderTargetTextureFormat.RGBA8);
+        Brush = World.Rendering.CreateMaterial(parent);
+        Brush?.SetScalar("Strength", 0.5);
+        Brush?.SetVector("Tint", Color(R: 1.0, G: 0.5, B: 0.0, A: 1.0));
+        Brush?.SetTexture("Mark", stamp);
+        Brush?.SetRenderTarget("Source", Drawn);
+        if (Drawn?.IsReady() ?? false) { Drawn?.Resize(64, 32); }
+        Copy?.Resize(Drawn?.Width() ?? 1, Drawn?.Height() ?? 1);
+        Copy?.Clear(Color(R: 0.0, G: 0.0, B: 0.0, A: 0.0));
+        Copy?.Draw(Brush);
     }
 
     async fn Travel() {

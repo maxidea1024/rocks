@@ -26,7 +26,7 @@
 | TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
 | TN15 | runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응(15장 — TN15a–TN15d로 나눈다. 아래 선행 없이 한다), render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |
-| TN15r1–r3 | render target으로 지형 높이와 weight를 내보내고 가져오기(r1), 실행 중 그리기(r2), 패치의 render target 소스(r3) — [Render target 텍스처](../RenderTargetTexture.ko.md) 9장 | 그 문서의 RT1–RT3(r1), RT5(r2·r3) | 그 문서 10장의 시험 |
+| TN15r1–r3 | render target으로 지형 높이와 weight를 내보내고 가져오기(r1), 실행 중 그리기(r2), 패치의 render target 소스(r3) — [17장](17-RenderTargets.ko.md), [Render target 텍스처](../RenderTargetTexture/README.ko.md) 9장 | 그 문서의 RT1–RT3(r1), RT5a(r2·r3) | 그 문서 10장의 시험 |
 | TN15f | Polyte 지형([16장](16-PolyteTerrain.ko.md)): 묶음과 해시, 파생 메시, 조합의 Polyte 판, 렌더러의 전환, 에디터와 쿠킹, 측정 | PY10, TN12b | 16.10절의 시험 |
 | TN15e | 머티리얼로 만드는 충돌([4.7절](04-MaterialCollision.ko.md)): GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기 | TN11d, TNR10 | 4.7.7절의 시험 |
 
@@ -100,7 +100,10 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | 편집 동반 필드(TNR17) | — | 끝, 지형은 쓰지 않음(개정 36 — UE 5.8은 명시 토글이라 동반 필드가 없다) — Strata EF1(09d7d4f55, engine-runtime 병합 918730652): 형의 `CollectEditCompanions(EditCompanions& out) const`(`Object/EditChange.h`)가 `out.Add(fieldId)`로 알리고 Transaction이 같은 첫 기록 규칙으로 기록한다(Strata 40.9절, ChangeNotification CN-D31). origin으로만 거르고 kind로는 거르지 않는다 |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 지형 쪽에 필요한 것 끝 — Strata NP1(6b718f544): 형의 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>`, 에디터 데이터 빌드, 판 번호는 형 byte 안, 읽기 실패는 빈 상태와 `CorruptData`), 삭제 undo 스냅샷이 싣고 되읽음. NP2(95f9bf947): 용도 `NativeEditDataPurpose`(Undo·Tryout·Duplicate), Tryout World 복제가 본문에 실리는 노드의 byte를 싣고 편입 전에 읽음. 복제·복사·붙이기(NP3)는 Strata 복제 명령 단계가 같은 hook을 부른다(아직 그 명령이 없다) |
 | 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
-| RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |
+| runtime virtual texture | TN15 | 없음. 렌더 세션에 계획이 없어 지형 세션이 설계부터 맡는다 |
+| render target | TN15r1–r3, 스크립트 brush | RT1–RT6 구현([Render target 텍스처](../RenderTargetTexture/README.ko.md), 미빌드) |
+| ScriptRuntime EI13a(편집 World에서 C++이 부르는 재정의 함수) | TN15 스크립트 brush | 설계 초안(ScriptRuntime 55장), Sparks 세션이 구현한다. UE `GAllowActorScriptExecutionInEditor`처럼 부르는 쪽이 구간을 연다. brush의 그리기 함수는 동기 `ScriptOverridable`이고, 스크립트가 실패하면 도는 C++ 구현이 앞 결과를 그대로 넘긴다 |
+| render target에 그리는 함수의 스크립트 공개(`ScriptCallable`) | TN15 스크립트 brush | 설계만([RT7](../RenderTargetTexture/07-Sparks.ko.md)), 지형 세션이 구현한다 |
 
 ### 10.3 요청
 

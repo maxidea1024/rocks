@@ -1029,6 +1029,9 @@ TEST(EditorPreviewViewport_HasNoLightingViews) {
     CHECK(!commands->IsMapped(editor::EditorViewportStationaryLightOverlapModeCommand));
     CHECK(!commands->IsMapped(editor::EditorViewportLightmapTexelsModeCommand));
     CHECK(!commands->IsMapped(editor::EditorViewportToggleVolumeLightmapSamplesCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportVirtualTextureResidencyModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportVirtualTexturePagesModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportToggleVirtualTexturePrimitivesCommand));
     CHECK(!commands->Process({.key = input::Key::Digit0, .alt = true}, false));
     CHECK(bench.viewport->View().ViewMode() == render::RenderViewMode::Lit);
 }

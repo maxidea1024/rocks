@@ -42,6 +42,16 @@
 #include "/Engine/Private/Scene/InstanceGroupRead.rsh"
 #endif
 
+#ifndef MATERIAL_SUPPLY_RUNTIME_VIRTUAL_TEXTURE
+#define MATERIAL_SUPPLY_RUNTIME_VIRTUAL_TEXTURE 0
+#endif
+
+#if MATERIAL_SUPPLY_RUNTIME_VIRTUAL_TEXTURE
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureSupply.rsh"
+#else
+#define MATERIAL_PASS_FILL_RUNTIME_VIRTUAL_TEXTURE_FIELDS(inputs)
+#endif
+
 // 현재 그리는 항목과 단계별 UV다(pass가 Evaluate* 전에 채운다).
 static GpuSceneInstance MaterialPassInstance;
 // 물체(primitive) 전체다: 물체 bounds·방향·actor 위치가 이 값이다. 인스턴스 묶음만 항목과 다르다.
@@ -577,7 +587,8 @@ float3 MaterialPassInstanceCustomData3(uint index, float3 defaultValue) {
     (inputs).firstPersonScale = firstPersonScale;                                                            \
     (inputs).nearPlane = nearPlane;                                                                          \
     (inputs).materialTextureMipBias = materialTextureMipBias;                                                \
-    (inputs).materialTextureDerivativeMultiply = materialTextureDerivativeMultiply
+    (inputs).materialTextureDerivativeMultiply = materialTextureDerivativeMultiply;                          \
+    MATERIAL_PASS_FILL_RUNTIME_VIRTUAL_TEXTURE_FIELDS(inputs)
 
 // 이전 프레임 view 칸(MaterialVertexInputs만)이다. 이전 world view 원점은 이전 카메라 위치다(UE
 // SceneView.cpp:2787).

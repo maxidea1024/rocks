@@ -13,8 +13,11 @@
 #include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialParameterReference.h>
 #include <MaterialSchema/ParameterKey.h>
 #include <Object/ObjectRegistry.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 인스턴스 파라미터의 부모 사슬 해석이다(Docs/Design/MaterialSystem 12.9절 MS6a, 6.14절 3항).
 namespace rocks {
@@ -93,13 +96,16 @@ void ReplaceDefaults(Span<const MaterialDraftDefault> drafts,
 // 인스턴스 안의 같은 키는 처음 것이 이기도록 뒤에서부터 적용한다).
 class OverrideApplier {
 public:
-    OverrideApplier(const MaterialInstance& instance,
+    OverrideApplier(ObjectRegistry& registry, const ObjectAccessContext& access,
+                    const MaterialInstance& instance,
                     Array<material::MaterialParameterInfo>& parameters,
                     Array<ObjectHandle>& textures) noexcept
-        : instance_(instance), parameters_(parameters), textures_(textures) {
+        : registry_(registry), access_(access), instance_(instance), parameters_(parameters),
+          textures_(textures) {
     }
 
-    void Apply() noexcept {
+    // 오류: 가상 텍스처를 열지 못함(Resolve의 오류).
+    Result<void> Apply() noexcept {
         const auto numeric = [&](const material::ParameterKey& key,
                                  material::MaterialParameterType type, const double* values,
                                  usize count) noexcept {
@@ -137,42 +143,82 @@ public:
             numeric(item.key, material::MaterialParameterType::DynamicBool, values, 1);
         }
 
-        for (usize at = instance_.textureOverrides.Size(); at-- > 0;) {
-            const auto& item = instance_.textureOverrides[at];
-            // 값이 없는 override는 건너뛴다(UE IsValidParameterValue — 부모 값으로 내려간다).
-            if (item.value.Handle().IsNull()) {
-                continue;
-            }
-
-            if (Matching(item.key, material::MaterialParameterType::Texture) != nullptr) {
-                textures_[index_] = item.value.Handle();
-            }
-        }
-
-        // SVT도 같은 규칙이다(6.14절 3항).
-        for (usize at = instance_.sparseVolumeTextureOverrides.Size(); at-- > 0;) {
-            const auto& item = instance_.sparseVolumeTextureOverrides[at];
-            if (item.value.Handle().IsNull()) {
-                continue;
-            }
-
-            if (Matching(item.key, material::MaterialParameterType::SparseVolumeTexture) !=
-                nullptr) {
-                textures_[index_] = item.value.Handle();
-            }
-        }
+        Assets(instance_.textureOverrides, material::MaterialParameterType::Texture);
+        Assets(instance_.sparseVolumeTextureOverrides,
+               material::MaterialParameterType::SparseVolumeTexture);
+        ApplyVirtualTextures();
 
         // 아직 적용하지 않는 종류(MS6 후속)는 맞는 파라미터가 있으면 Warning이다.
         Pending(instance_.textureCollectionOverrides,
                 material::MaterialParameterType::TextureCollection);
-        Pending(instance_.virtualTextureOverrides,
-                material::MaterialParameterType::RuntimeVirtualTexture);
         Pending(instance_.collectionOverrides,
                 material::MaterialParameterType::ParameterCollection);
         Pending(instance_.fontOverrides, material::MaterialParameterType::Font);
+        return Result<void>::Success();
     }
 
 private:
+    // 값이 에셋인 override다. 값이 없는 것은 건너뛴다(UE IsValidParameterValue — 부모 값으로
+    // 내려간다).
+    template <typename List>
+    void Assets(const List& overrides, material::MaterialParameterType type) noexcept {
+        for (usize at = overrides.Size(); at-- > 0;) {
+            const auto& item = overrides[at];
+            if (!item.value.Handle().IsNull() && Matching(item.key, type) != nullptr) {
+                textures_[index_] = item.value.Handle();
+            }
+        }
+    }
+
+    Result<VirtualTextureContent> ContentOf(ObjectHandle texture) noexcept {
+        using ContentResult = Result<VirtualTextureContent>;
+        auto lease = registry_.Resolve<RuntimeVirtualTexture>(access_, texture);
+        auto value =
+            lease ? lease.Value().Get() : Result<RuntimeVirtualTexture*>::Failure(lease.Error());
+        return value ? ContentResult::Success(value.Value()->content)
+                     : ContentResult::Failure(value.Error());
+    }
+
+    // 내용의 종류가 지금 값과 다르거나 에셋을 읽을 수 없으면 그 override만 버린다. 번역된 식이 기본
+    // 에셋의 채널 배치로 읽는다(Docs/Design/VirtualTexture 7.5절 5). adaptive는 에셋에 그 필드가
+    // 생기는 VT8에서 함께 비교한다.
+    void ApplyVirtualTextures() noexcept {
+        const auto& overrides = instance_.virtualTextureOverrides;
+        for (usize at = overrides.Size(); at-- > 0;) {
+            const auto& item = overrides[at];
+            if (item.value.Handle().IsNull() ||
+                Matching(item.key, material::MaterialParameterType::RuntimeVirtualTexture) ==
+                    nullptr) {
+                continue;
+            }
+
+            const ObjectHandle current = textures_[index_];
+            auto wanted = ContentOf(item.value.Handle());
+            auto original = ContentOf(current.IsNull() ? item.value.Handle() : current);
+            if (!wanted || !original) {
+                Log::Warning(LogMaterialInstance,
+                             "Material instance {Asset} cannot read the virtual texture of "
+                             "parameter {Parameter} (error {Error}); the parent value is used",
+                             instance_.Id(), item.key.parameterId,
+                             static_cast<uint32>(wanted ? original.Error() : wanted.Error()));
+                continue;
+            }
+
+            if (wanted.Value() != original.Value()) {
+                Log::Warning(LogMaterialInstance,
+                             "Material instance {Asset} overrides virtual texture parameter "
+                             "{Parameter} with content {Override} but the material reads content "
+                             "{Content}; the parent value is used",
+                             instance_.Id(), item.key.parameterId,
+                             static_cast<uint32>(wanted.Value()),
+                             static_cast<uint32>(original.Value()));
+                continue;
+            }
+
+            textures_[index_] = item.value.Handle();
+        }
+    }
+
     // key의 루트 파라미터가 type이면 그 항목이다. 표에 없으면 null(UE처럼 무시), 종류가 다르면
     // Warning 뒤 null이다.
     material::MaterialParameterInfo* Matching(const material::ParameterKey& key,
@@ -210,31 +256,52 @@ private:
         }
     }
 
+    ObjectRegistry& registry_;
+    const ObjectAccessContext& access_;
     const MaterialInstance& instance_;
     Array<material::MaterialParameterInfo>& parameters_;
     Array<ObjectHandle>& textures_;
     uint32 index_ = 0;
 };
 
-// 파라미터 기본 에셋의 handle이다(Texture는 텍스처 표, SparseVolumeTexture는 SVT 표 번호 —
-// NoMaterialReference면 null, 다른 종류는 null). 번호가 표 밖이면 CorruptData(Error Log)다.
+// 종류의 참조 테이블이다(HasReferenceValue인 종류만 부른다).
+const Array<ObjectHandle>& ReferenceTableOf(const MaterialReferenceTables& referenced,
+                                            material::MaterialParameterType type) noexcept {
+    if (type == material::MaterialParameterType::SparseVolumeTexture) {
+        return referenced.sparseVolumeTextures;
+    }
+
+    return type == material::MaterialParameterType::RuntimeVirtualTexture
+               ? referenced.virtualTextures
+               : referenced.textures;
+}
+
+StringView ReferenceKindName(material::MaterialParameterType type) noexcept {
+    if (type == material::MaterialParameterType::SparseVolumeTexture) {
+        return "sparse volume texture";
+    }
+
+    return type == material::MaterialParameterType::RuntimeVirtualTexture
+               ? StringView("virtual texture")
+               : StringView("texture");
+}
+
+// 파라미터 기본 에셋의 handle이다. 번호 공간은 종류마다 따로다. NoMaterialReference거나 다른 종류면
+// null이고, 번호가 테이블 밖이면 CorruptData(Error Log)다.
 Result<ObjectHandle> DefaultParameterAsset(const MaterialReferenceTables& referenced,
                                            const material::MaterialParameterInfo& parameter,
                                            AssetId owner) noexcept {
-    const bool texture = parameter.type == material::MaterialParameterType::Texture;
-    const bool volume = parameter.type == material::MaterialParameterType::SparseVolumeTexture;
-    if ((!texture && !volume) || parameter.texture == material::NoMaterialReference) {
+    if (!material::HasReferenceValue(parameter.type) ||
+        parameter.texture == material::NoMaterialReference) {
         return Result<ObjectHandle>::Success(ObjectHandle{});
     }
 
-    const Array<ObjectHandle>& table =
-        volume ? referenced.sparseVolumeTextures : referenced.textures;
+    const Array<ObjectHandle>& table = ReferenceTableOf(referenced, parameter.type);
     if (parameter.texture >= table.Size()) {
         Log::Error(LogMaterialInstance,
                    "Material or instance {Asset} parameter {Parameter} names referenced {Kind} "
                    "{Index} of {Count}",
-                   owner, parameter.key.parameterId,
-                   volume ? StringView("sparse volume texture") : StringView("texture"),
+                   owner, parameter.key.parameterId, ReferenceKindName(parameter.type),
                    parameter.texture, static_cast<uint64>(table.Size()));
         return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
     }
@@ -260,8 +327,7 @@ bool InCookedPackage(ObjectRegistry& registry, const ObjectAccessContext& access
 }
 
 // 주인 표(table)를 사본으로 옮기고 텍스처 표를 주인 번호 공간(referenced — 루트 표 ++ 사슬 레이어
-// 표, 12.10절 MS7a 5항)으로 채운다. Texture 파라미터는 텍스처 표, SparseVolumeTexture 파라미터는
-// SVT 표 번호다(6.14절 2항). owner는 Log용이다.
+// 표, 12.10절 MS7a 5항)으로 채운다(DefaultParameterAsset). owner는 Log용이다.
 Result<void> CopyTable(const MaterialReferenceTables& referenced,
                        Span<const material::MaterialParameterInfo> table, AssetId owner,
                        Array<material::MaterialParameterInfo>& parameters,
@@ -407,7 +473,11 @@ Result<void> ApplyChain(ObjectRegistry& registry, const ObjectAccessContext& acc
             return Result<void>::Failure(value.Error());
         }
 
-        OverrideApplier(*value.Value(), parameters, textures).Apply();
+        if (auto applied =
+                OverrideApplier(registry, access, *value.Value(), parameters, textures).Apply();
+            !applied) {
+            return applied;
+        }
     }
 
     return Result<void>::Success();

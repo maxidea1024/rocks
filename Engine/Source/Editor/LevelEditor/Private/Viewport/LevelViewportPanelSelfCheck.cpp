@@ -140,6 +140,13 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
             expect(commands_->Execute(EditorViewportToggleVolumeLightmapSamplesCommand) &&
                        viewport_->IsVolumeLightmapSamplesVisible() == samples,
                    "the Volumetric Lightmap command toggles the samples back");
+            const bool primitives = viewport_->IsVirtualTexturePrimitivesVisible();
+            expect(commands_->Execute(EditorViewportToggleVirtualTexturePrimitivesCommand) &&
+                       viewport_->IsVirtualTexturePrimitivesVisible() != primitives,
+                   "the Virtual Texture Primitives command toggles the primitives");
+            expect(commands_->Execute(EditorViewportToggleVirtualTexturePrimitivesCommand) &&
+                       viewport_->IsVirtualTexturePrimitivesVisible() == primitives,
+                   "the Virtual Texture Primitives command toggles the primitives back");
             const bool realtime = viewport_->IsRealtime();
             expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
                        viewport_->IsRealtime() != realtime,

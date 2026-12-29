@@ -750,6 +750,28 @@ TEST(LevelViewportPanel_LightingViews) {
         lighting.SetMissing(false);
         CHECK(!legend->IsNoteShown());
 
+        // 가상 텍스처의 두 모드는 색마다 한 줄이고 마지막은 읽지 않는 면이다.
+        CHECK(commands->Execute(EditorViewportVirtualTextureResidencyModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::VirtualTextureResidency);
+        REQUIRE(legend->RowCount() == 5);
+        CHECK(legend->RowText(0) == "All detail loaded");
+        CHECK(legend->RowText(3) == "3 or more mip levels missing");
+        CHECK(legend->RowText(4) == "No virtual texture");
+        CHECK(legend->RowColor(0) != legend->RowColor(1));
+        CHECK(!legend->IsNoteShown());
+        CHECK(commands->Execute(EditorViewportVirtualTexturePagesModeCommand));
+        REQUIRE(legend->RowCount() == 7);
+        CHECK(legend->RowText(0) == "Mip level 0, 6 or 12");
+        CHECK(legend->RowText(5) == "Mip level 5 or 11");
+        CHECK(legend->RowText(6) == "No virtual texture");
+        CHECK(commands->Execute(EditorViewportLightmapTexelsModeCommand));
+
+        // 가상 텍스처에만 그리는 물체의 표시는 기본이 꺼져 있다.
+        CHECK(!commands->IsChecked(EditorViewportToggleVirtualTexturePrimitivesCommand));
+        CHECK(commands->Execute(EditorViewportToggleVirtualTexturePrimitivesCommand));
+        CHECK(panel.Viewport().IsVirtualTexturePrimitivesVisible());
+        CHECK(commands->IsChecked(EditorViewportToggleVirtualTexturePrimitivesCommand));
+
         // 표본 표시는 보기 모드와 따로 켜고 끈다.
         CHECK(!commands->IsChecked(EditorViewportToggleVolumeLightmapSamplesCommand));
         CHECK(commands->Execute(EditorViewportToggleVolumeLightmapSamplesCommand));

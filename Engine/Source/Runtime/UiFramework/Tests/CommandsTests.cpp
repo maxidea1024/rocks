@@ -443,6 +443,31 @@ TEST(UiFramework_CommandListDescribesState) {
     CHECK(delegates.describe.Execute().SourcePattern() == "It has errors");
 }
 
+// 숨김은 메뉴와 툴바의 자리만 정한다. 숨긴 명령도 단축키와 Execute로 돌고, 막는 것은 canExecute다.
+TEST(UiFramework_HiddenCommandStillRuns) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid playId{8, 31};
+    constexpr KeyChord chord{.key = input::Key::P, .alt = true};
+    REQUIRE(set.Add(playId, Invariant("Play"), Invariant("Plays"),
+                    {.primary = chord, .secondary = {}}));
+    CommandList list(allocator, set, bindings);
+    uint32 calls = 0;
+    bool enabled = true;
+    REQUIRE(list.Map(
+        playId,
+        {.execute = Delegate<void()>::CreateLambda([&calls]() noexcept { ++calls; }),
+         .canExecute = Delegate<bool()>::CreateLambda([&enabled]() noexcept { return enabled; }),
+         .isVisible = Delegate<bool()>::CreateLambda([]() noexcept { return false; })}));
+    CHECK(!list.IsVisible(playId));
+    CHECK(list.IsEnabled(playId));
+    CHECK(list.Process(chord, false) && calls == 1);
+    CHECK(list.Execute(playId) && calls == 2);
+    enabled = false;
+    CHECK(!list.Process(chord, false) && !list.Execute(playId) && calls == 2);
+}
+
 // 글이 상태에 따라 바뀌는 명령이다. 묶지 않았거나 빈 글이면 명령 이름이다.
 TEST(UiFramework_CommandListLabelOf) {
     SystemAllocator allocator;

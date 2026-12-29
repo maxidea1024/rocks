@@ -15,7 +15,8 @@ struct UiMaterialConstants {
     float4 screen;
     float4 target;
     float4 time;
-    // RoundedBox: (0, 외곽선 두께, 상자 로컬 크기 x, y), 모서리 반경, 외곽선 색(linear).
+    // x는 색의 상한이다(0 = 자르지 않음 — render target에 그릴 때만 준다). 나머지는 RoundedBox의 외곽선
+    // 두께와 상자 로컬 크기 x, y, 모서리 반경, 외곽선 색(linear)이다.
     float4 params;
     float4 radii;
     float4 outline;
@@ -218,5 +219,9 @@ float4 UiMaterialPixel(UiMaterialVaryings varyings) : SV_Target0 {
 #if UI_MATERIAL_SHAPE == 1
     color = UiMaterialRoundedBox(color, varyings.shapeUv);
 #endif
+    if (UiMaterial.params.x > 0.0) {
+        color.rgb = min(color.rgb, UiMaterial.params.xxx);
+    }
+
     return UiOutputColor(color);
 }

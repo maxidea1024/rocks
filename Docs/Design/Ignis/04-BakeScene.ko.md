@@ -131,7 +131,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN018` 결과 checksum 불일치 | Error | 3.6·12.4절. 게시하지 않음 |
 | `IGN019` CPU 메모리 예산 초과 | Error | 3.7절 |
 | `IGN020` 버린 표본 | Info·Warning | 7.4절 6단계. 할당과 볼륨마다 따로 센다. 그 표본의 1%를 넘으면 Warning |
-| `IGN021` 머티리얼 근사 연산 | Info | 6.5절. 머티리얼마다 한 번(연산·노드 위치) |
+| `IGN021` 머티리얼 근사 연산 | Info·Warning | 6.5절. 머티리얼마다 한 번(연산·노드 위치). 런타임 가상 텍스처를 상수로 구우면 Warning이다([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.7절) |
 | `IGN022` 투과 층 초과 | Info | 8.1.1절. 8층을 넘어 막힘으로 친 광선 수 |
 | `IGN023` 텍스처 원본 없음 | Warning | 6.4절. 쿠킹 데이터(손실 압축)를 풀어 평가함(텍스처 경로) |
 | `IGN024` 볼륨 벽돌 거둠 | Warning | 10.5절. 메모리 상한으로 거둔 벽돌 수 |
@@ -144,7 +144,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN031` 라이트맵 설정 제약 적용 | Warning | 추출이 메시 라이트맵 좌표 번호·해상도를 제약으로 바꿈(14.7.3절 (3)항 `LightmapSettingAdjusted`). 메시 에셋마다 |
 | `IGN032` 메시 원본 없음 | Error | 컴포넌트가 쓰는 메시 패키지를 에디터 집합에서 열 수 없거나 원본 LOD 빌드가 실패함(14.8.4절 "원본 열기"). 메시 에셋마다 |
 | `IGN033` 머티리얼 번역 실패 | Error | detail 1 번역 대상 형식 사실 없음, 2 의존 누락, 3 평가기 계약 위반, 4 머티리얼을 열 수 없음·머티리얼 아님, 100 + 번역 오류 코드(14.9.1·14.9.8절). 조합마다 |
-| `IGN034` 머티리얼 텍스처 없음 | Error | detail 아래 32 bit: 1 빈 slot, 2 형 다름, 3 열기·빌드 실패, 4 원본·쿠킹 데이터 없음. 위 32 bit: 원인 코드(14.9.4절). (텍스처, 조합)마다 |
+| `IGN034` 머티리얼 텍스처 없음 | Error | detail 아래 32 bit: 1 빈 slot, 2 형 다름, 3 열기·빌드 실패, 4 원본·쿠킹 데이터 없음, 5 render target(내용이 실행 중에만 있음). 위 32 bit: 원인 코드(14.9.4절). (텍스처, 조합)마다 |
 | `IGN035` 하늘 capture가 비어 있음 | Warning | CapturedScene인데 대기·안개·먼 기하가 모두 없음. 하늘은 검다(하반구 색 제외 — 14.12.4절) |
 | `IGN036` 하늘 capture에서 뺀 대상 | Warning | detail 1 문턱 밖에 보이는 다른 종류(스키닝 메시 등), 2 하늘 전용 메시를 열거나 빌드할 수 없음(14.12.5절). 컴포넌트마다 |
 | `IGN037` 하늘 환경 여럿 | Warning | detail 1 대기, 2 안개, 3 구름. 굽기 키가 가장 작은 것만 씀. 쓰지 않은 쪽마다(14.12.4절) |

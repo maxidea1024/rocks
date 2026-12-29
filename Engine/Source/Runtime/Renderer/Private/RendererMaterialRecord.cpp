@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
+#include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLog.h>
@@ -28,10 +29,61 @@ RendererGpu::DefaultMaterialTexture(material::MaterialTextureKind kind) const no
         return systemTextures_.black3D;
     case material::MaterialTextureKind::None:
     case material::MaterialTextureKind::SparseVolumeTexture:
+    case material::MaterialTextureKind::RuntimeVirtualTexture:
         break;
     }
 
     return RenderHandle{};
+}
+
+bool RendererGpu::MaterialPassShaders::ResetTextureSlots(uint32 textureCount) noexcept {
+    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
+    const auto reset = [](Array<uint32>& slots, usize count) noexcept {
+        if (!slots.TryResize(count)) {
+            return false;
+        }
+
+        for (uint32& slot : slots) {
+            slot = NoMaterialBindingSlot;
+        }
+
+        return true;
+    };
+    return reset(textureSlots, places) &&
+           reset(sparseVolumeSlots, places * MaterialSparseVolumeSlotsPerStage) &&
+           reset(virtualTextureSlots, places * MaterialVirtualTextureSlotsPerStage);
+}
+
+void RendererGpu::MaterialPassShaders::FindTextureSlots(const shader::ShaderBindingLayout& layout,
+                                                        uint32 stage) noexcept {
+    for (usize place = stage; place < textureSlots.Size(); place += MaterialStageCount) {
+        const uint32 slot = static_cast<uint32>(place / MaterialStageCount);
+        char name[material::MaterialTextureNameBytes];
+        textureSlots[place] = SlotOrNone(
+            graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
+        FindMaterialSparseVolumeSlots(
+            layout, slot, &sparseVolumeSlots[place * MaterialSparseVolumeSlotsPerStage]);
+        FindMaterialVirtualTextureSlots(
+            layout, slot, &virtualTextureSlots[place * MaterialVirtualTextureSlotsPerStage]);
+    }
+}
+
+Result<void> RendererGpu::AppendMaterialPagedTextureBindings(
+    RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
+    const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
+    MaterialTextureBinding* textures, uint32& textureCount,
+    MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
+    Array<GraphTexture>* declared) noexcept {
+    if (auto appended = AppendMaterialSparseVolumeBindings(
+            graph, accesses, access, material, shaders, frame, textures, textureCount,
+            pagedTextures, pagedTextureCount, declared);
+        !appended) {
+        return appended;
+    }
+
+    return AppendMaterialVirtualTextureBindings(graph, accesses, access, material, shaders,
+                                                textures, textureCount, pagedTextures,
+                                                pagedTextureCount, declared);
 }
 
 Result<GraphTexture> RendererGpu::ImportMaterialTexture(graphics::Device& device,
@@ -91,11 +143,10 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     const char*& failedStep, const MaterialDrawOverrides& overrides) noexcept {
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1 +
-        StaticLightingTextureCount);
-    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-        material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
-    if (!drawMaterial || !bindings || !sparseBindings) {
+        MaterialTextureBindingCapacity(material.textures.Size()) + StaticLightingTextureCount);
+    auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+        MaterialPagedTextureBindingCapacity(material.textures.Size()));
+    if (!drawMaterial || !bindings || !pagedBindings) {
         failedStep = "frame arena";
         return Result<MaterialDraw*>::Failure(ErrorCode::OutOfMemory);
     }
@@ -127,8 +178,9 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
 
     uint32 textureBindings = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
-        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-        if (material.textureKinds[slot] == material::MaterialTextureKind::SparseVolumeTexture) {
+        // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가 묶는다(48.10절
+        // 4).
+        if (material.IsPagedTexture(slot)) {
             continue;
         }
 
@@ -157,12 +209,12 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     }
 
     // 메시 pass는 SVT 프레임 0이다(48.10절 4).
-    uint32 sparseVolumeBindings = 0;
-    if (auto appended = AppendMaterialSparseVolumeBindings(
+    uint32 pagedTextureBindings = 0;
+    if (auto appended = AppendMaterialPagedTextureBindings(
             graph, accesses, access, material, shaders, 0, bindings.Value().Data(), textureBindings,
-            sparseBindings.Value().Data(), sparseVolumeBindings, &declared);
+            pagedBindings.Value().Data(), pagedTextureBindings, &declared);
         !appended) {
-        failedStep = "sparse volume texture bindings";
+        failedStep = "paged texture bindings";
         return Result<MaterialDraw*>::Failure(appended.Error());
     }
 
@@ -205,9 +257,15 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
 
     bound.textures = bindings.Value().Data();
     bound.textureCount = textureBindings;
-    bound.sparseVolumes = sparseBindings.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeBindings;
+    bound.pagedTextures = pagedBindings.Value().Data();
+    bound.pagedTextureCount = pagedTextureBindings;
     bound.staticLightingSlots = shaders.staticLightingSlots;
+    if (auto attached = AttachVirtualTextureFeedback(graph, accesses, shaders, declared, bound);
+        !attached) {
+        failedStep = "virtual texture feedback";
+        return Result<MaterialDraw*>::Failure(attached.Error());
+    }
+
     return Result<MaterialDraw*>::Success(drawMaterial.Value());
 }
 

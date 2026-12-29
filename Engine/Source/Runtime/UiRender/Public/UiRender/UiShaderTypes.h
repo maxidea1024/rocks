@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Graphics/Device.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UiMaterialShaders.h>
 #include <ShaderCore/ShaderType.h>
 
 // UiRender가 등록하는 엔진 셰이더 타입이다(Docs/Design/UiToolkit 9.1절 UW1a, 엔진 셰이더 A19).
@@ -57,22 +58,14 @@ ROCKS_SHADER_TYPE_NAME(UiDistanceFieldTextVertexType, "UiDistanceFieldTextVertex
 ROCKS_SHADER_TYPE_NAME(UiSdfTextPixelType, "UiSdfTextPixel");
 ROCKS_SHADER_TYPE_NAME(UiMsdfTextPixelType, "UiMsdfTextPixel");
 
-// UiMaterial.rsf: UI 머티리얼 pass(Docs/Design/UiToolkit 41.4절 b1, UE FSlateMaterialShaderVS·PS).
-// 머티리얼 셰이더 타입(ShaderTypeMaterialShader — 정점 입력 축 없음)이라 머티리얼 쿠킹이
-// UserInterface 영역 머티리얼과 엔진 기본 머티리얼마다 컴파일하고, Project 셰이더 집합에서
-// FindMaterialEntry(묶음, 타입, NoVertexInputType, 순열)로 찾는다.
-ROCKS_SHADER_TYPE_NAME(UiMaterialVertexType, "UiMaterialVertex");
-ROCKS_SHADER_TYPE_NAME(UiMaterialPixelType, "UiMaterialPixel");
-
-// UiMaterialPixel 순열 UI_MATERIAL_SHAPE다(UE ST_Default·ST_RoundedBox 머티리얼 순열).
-enum class UiMaterialShape : uint32 {
-    // 사각형(Image·Box·Border).
-    Default = 0,
-    // 둥근 상자 덮임률 × 머티리얼 색, 외곽선은 상수 색.
-    RoundedBox = 1
-};
-
-inline constexpr uint32 UiMaterialShapeCount = 2;
+// UiMaterial.rsf: UI 머티리얼 pass의 이름과 순열이다. 렌더러도 이 셰이더로 그려서 RenderBase에 있다
+// (머티리얼을 render target에 그리기 — Docs/Design/RenderTargetTexture 7.3절).
+using render::UiMaterialPixelPermutation;
+using render::UiMaterialPixelPermutationCount;
+using render::UiMaterialPixelType;
+using render::UiMaterialShape;
+using render::UiMaterialShapeCount;
+using render::UiMaterialVertexType;
 
 // 그림을 만드는 UI 픽셀 셰이더의 순열 id다(Docs/Design/UiToolkit 53.8절 4항). outputGamma
 // (UI_OUTPUT_GAMMA)는 대상이 감마 공간이라 셰이더가 끝에서 rgb를 sRGB로 부호화하는 것이고,
@@ -80,15 +73,6 @@ inline constexpr uint32 UiMaterialShapeCount = 2;
 // 부호화된 값을 담은 감마 렌더 타깃인 것이다. 나머지 셰이더에는 sourceGamma를 주지 않는다.
 inline constexpr uint32 UiPixelPermutation(bool outputGamma, bool sourceGamma = false) noexcept {
     return (outputGamma ? 1u : 0u) + (sourceGamma ? 2u : 0u);
-}
-
-// UiMaterialPixel 순열 수다(모양 × 대상 공간).
-inline constexpr uint32 UiMaterialPixelPermutationCount = UiMaterialShapeCount * 2;
-
-// UiMaterialPixel 순열 id다(UI_MATERIAL_SHAPE, UI_OUTPUT_GAMMA).
-inline constexpr uint32 UiMaterialPixelPermutation(UiMaterialShape shape,
-                                                   bool outputGamma) noexcept {
-    return static_cast<uint32>(shape) + (outputGamma ? UiMaterialShapeCount : 0u);
 }
 
 // UI 머티리얼 pass 거르기다(41.4절 결정 2): UserInterface 영역 머티리얼 또는 엔진 기본 머티리얼이고

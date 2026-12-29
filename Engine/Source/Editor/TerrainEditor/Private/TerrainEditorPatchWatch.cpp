@@ -36,6 +36,7 @@ void TerrainEditorPatchWatch::Clear() noexcept {
     members_.Clear();
     levels_.Clear();
     unknownPatches_.Clear();
+    waitingPatches_.Clear();
     patchSerial_ = 0;
     imageSerial_ = 0;
     hasChecked_ = false;
@@ -127,16 +128,28 @@ Result<void> TerrainEditorPatchWatch::Remember(TerrainWorldSubsystem& subsystem)
 
 Result<void> TerrainEditorPatchWatch::NoteUnknown(const Guid& terrainGuid,
                                                   const TerrainPatchSet& patches, bool reports,
-                                                  Array<ObjectHandle>& unknown) const noexcept {
+                                                  Unanswered& unanswered) const noexcept {
     for (usize index = 0; index < patches.PatchCount(); ++index) {
         const TerrainPatch& patch = patches.PatchAt(index);
         const ErrorCode failure =
             patch.heightFailure != ErrorCode::None ? patch.heightFailure : patch.weightFailure;
-        if (failure == ErrorCode::None || unknown.Contains(patch.component)) {
+        if (failure == ErrorCode::None) {
             continue;
         }
 
-        if (auto added = unknown.TryPushBack(patch.component); !added) {
+        if (!unanswered.waiting.Contains(patch.component)) {
+            if (auto added = unanswered.waiting.TryPushBack(patch.component); !added) {
+                return added;
+            }
+        }
+
+        // 읽는 중인 render target은 오면 다시 견준다. 여기서 적으면 그린 적이 없다고 알릴 때를
+        // 놓친다.
+        if (failure == ErrorCode::NotReady || unanswered.unknown.Contains(patch.component)) {
+            continue;
+        }
+
+        if (auto added = unanswered.unknown.TryPushBack(patch.component); !added) {
             return added;
         }
 
@@ -147,7 +160,8 @@ Result<void> TerrainEditorPatchWatch::NoteUnknown(const Guid& terrainGuid,
 
         Log::Warning(LogTerrainEditor,
                      "Terrain {Terrain} keeps the last result of terrain patch {Patch}: one of its "
-                     "textures or its internal data could not be opened: {Error}",
+                     "textures or its internal data could not be opened, or nothing has been drawn "
+                     "to its render target yet: {Error}",
                      terrainGuid, patch.key, ErrorCodeName(failure));
     }
 
@@ -230,8 +244,7 @@ Result<void> TerrainEditorPatchWatch::LoadChanged(TerrainPatchSet& patches,
 }
 
 Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsystem,
-                                                   const Guid& terrainGuid,
-                                                   Array<ObjectHandle>& unknown,
+                                                   const Guid& terrainGuid, Unanswered& unanswered,
                                                    bool& requested) noexcept {
     const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
     auto collected = TerrainPatchSet::Collect(world_, *info);
@@ -240,7 +253,7 @@ Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsys
     }
 
     TerrainPatchSet& patches = collected.Value();
-    if (auto noted = NoteUnknown(terrainGuid, patches, true, unknown); !noted) {
+    if (auto noted = NoteUnknown(terrainGuid, patches, true, unanswered); !noted) {
         return noted;
     }
 
@@ -258,12 +271,12 @@ Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsys
     }
 
     // 풀지 못한 패치가 나오면 그 상태를 모르므로 다시 견준다. 까닭은 푸는 쪽이 알렸다.
-    const usize known = unknown.Size();
-    if (auto noted = NoteUnknown(terrainGuid, patches, false, unknown); !noted) {
+    const usize known = unanswered.unknown.Size();
+    if (auto noted = NoteUnknown(terrainGuid, patches, false, unanswered); !noted) {
         return noted;
     }
 
-    if (unknown.Size() != known) {
+    if (unanswered.unknown.Size() != known) {
         if (auto compared = CollectChanged(*info, patches, changed); !compared) {
             return compared;
         }
@@ -284,6 +297,26 @@ Result<void> TerrainEditorPatchWatch::CheckTerrain(TerrainWorldSubsystem& subsys
     return Result<void>::Success();
 }
 
+bool TerrainEditorPatchWatch::HasAnswered(const Unanswered& now) const noexcept {
+    for (const ObjectHandle patch : waitingPatches_) {
+        if (!now.waiting.Contains(patch)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool TerrainEditorPatchWatch::HasRequests(const TerrainWorldSubsystem& subsystem) noexcept {
+    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
+        if (subsystem.HasMergeRequests(subsystem.InfoAt(index).TerrainGuid())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
     auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
@@ -298,14 +331,19 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
     hasFailed_ = false;
     hasChecked_ = Remember(*subsystem).IsOk();
     bool requested = false;
-    Array<ObjectHandle> unknown(TerrainAllocator());
+    Unanswered unanswered;
+    TerrainPatchImageSource* const images = subsystem->PatchImages();
+    if (images != nullptr) {
+        images->BeginReview();
+    }
+
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const TerrainInfo& info = subsystem->InfoAt(index);
         if (info.Owner().IsNull()) {
             continue;
         }
 
-        if (auto checked = CheckTerrain(*subsystem, info.TerrainGuid(), unknown, requested);
+        if (auto checked = CheckTerrain(*subsystem, info.TerrainGuid(), unanswered, requested);
             !checked) {
             hasFailed_ = true;
             Log::Warning(LogTerrainEditor,
@@ -316,19 +354,16 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
         }
     }
 
-    // 읽지 못한 패치가 막은 병합은 예약만 남는다. 다시 읽히면 바뀐 것이 없어도 마저 하게 한다.
-    bool isAnyReadable = false;
-    for (const ObjectHandle patch : unknownPatches_) {
-        isAnyReadable = isAnyReadable || !unknown.Contains(patch);
-    }
-
-    for (usize index = 0; isAnyReadable && !requested && index < subsystem->InfoCount(); ++index) {
-        requested = subsystem->HasMergeRequests(subsystem->InfoAt(index).TerrainGuid());
+    if (images != nullptr && !hasFailed_) {
+        images->EndReview();
     }
 
     // 다시 읽힌 텍스처가 또 없어지면 다시 알린다.
-    hasFailed_ = hasFailed_ || !unknown.IsEmpty();
-    unknownPatches_ = Move(unknown);
+    hasFailed_ = hasFailed_ || !unanswered.unknown.IsEmpty();
+    // 읽지 못해 막혔던 병합은 다시 읽히면 할 수 있다. 내용이 저장된 것과 같으면 새 예약은 없다.
+    requested = requested || (HasAnswered(unanswered) && HasRequests(*subsystem));
+    unknownPatches_ = Move(unanswered.unknown);
+    waitingPatches_ = Move(unanswered.waiting);
     return requested;
 }
 

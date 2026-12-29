@@ -22,14 +22,10 @@ inline constexpr graphics::ShaderStage UiMaterialStages[UiMaterialStageCount] = 
 // 셰이더에 없는 slot 표지다.
 inline constexpr uint32 NoUiMaterialSlot = NumericLimits<uint32>::Max();
 
-// noise 시스템 텍스처 수와 순서다(41.17절 — 0 gradient 2D, 1 3D). 이름은 UiMaterialSupply.rsh
-// 선언과 같다.
-inline constexpr uint32 UiMaterialNoiseCount = 2;
-inline constexpr StringView UiMaterialNoiseTextureNames[UiMaterialNoiseCount] = {
-    StringView("uiMaterialPerlinNoiseGradient"), StringView("uiMaterialPerlinNoise3D")};
-inline constexpr StringView UiMaterialNoiseSamplerNames[UiMaterialNoiseCount] = {
-    StringView("uiMaterialPerlinNoiseGradientSampler"),
-    StringView("uiMaterialPerlinNoise3DSampler")};
+// noise 시스템 텍스처의 수, 순서, 이름이다(RenderBase/UiMaterialShaders.h).
+using render::UiMaterialNoiseCount;
+using render::UiMaterialNoiseSamplerNames;
+using render::UiMaterialNoiseTextureNames;
 
 // 머티리얼 id 하나의 GPU 자원이다(revision마다 다시 만든다).
 struct UiMaterialGpuState {

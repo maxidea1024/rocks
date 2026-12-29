@@ -29,8 +29,10 @@
 // 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.
 //
 // 판정(머티리얼 단위 — section 판정의 재료):
-//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결(StaticMesh나 Terrain 정점 입력
-//     가운데 하나 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready.
+//   - Draw: 지원(RendererSupportsMaterial이나 RenderTargetDrawSupported)·컬렉션 미사용·묶음 완결
+//     (StaticMesh, Terrain, Polyte, RenderTargetQuad 정점 입력 가운데 하나, UserInterface는 UI
+//     셰이더 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready. 어디에 그릴 수 있는지는 meshReady,
+//     terrainReady, quadReady 등이 따로 말한다.
 //   - Skip: 미지원·컬렉션 사용·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
 //   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
 //
@@ -142,7 +144,8 @@ struct RendererMaterialContext {
     void* user = nullptr;
     // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
     // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 meshReady, Terrain은
-    // terrainReady). 둘 가운데 하나라도 완결이거나 polyteShaders가 참이면 머티리얼은 그릴 수 있다.
+    // terrainReady). 둘 가운데 하나라도 완결이거나, polyteShaders나 targetDrawShaders가 참이면
+    // 머티리얼은 그릴 수 있다.
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
                                        shader::VertexInputTypeId vertexInput,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
@@ -154,6 +157,11 @@ struct RendererMaterialContext {
     // 있다고 본다.
     bool (*polyteShaders)(void* user, uint64 bundleId,
                           const material::MaterialShaderTraitsFixed& traits) = nullptr;
+    // 묶음에 render target에 그릴 셰이더가 있는가다(Project 집합의
+    // MaterialHasRenderTargetDrawPasses, Docs/Design/RenderTargetTexture 7.3절). null이면 없다고
+    // 본다.
+    bool (*targetDrawShaders)(void* user, uint64 bundleId,
+                              const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
 };
@@ -165,8 +173,8 @@ struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
         : parameters(allocator), textures(allocator), textureExtents(allocator),
           subsurfaceProfiles(allocator), toonProfiles(allocator), specularProfiles(allocator),
-          sparseVolumeTextures(allocator), userSceneTextureOverrides(allocator),
-          textureReferences(allocator), constants(allocator) {
+          sparseVolumeTextures(allocator), virtualTextures(allocator),
+          userSceneTextureOverrides(allocator), textureReferences(allocator), constants(allocator) {
     }
 
     Array<material::MaterialParameterInfo> parameters;
@@ -196,6 +204,8 @@ struct RenderMaterial {
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // RenderMaterialDesc::virtualTextures의 복사본이다. 수가 검증 테이블 크기다.
+    Array<RenderVirtualTextureId> virtualTextures;
     // 마지막으로 받은 삽입 텍스처 내용의 번호다(RenderMaterialDesc::textureContentRevision).
     uint64 textureContentRevision = 0;
     // 후처리 속성(복사본 — 51.9.6절 PP6c, hasPostProcess가 거짓이면 기본값)과 사용자 장면 텍스처
@@ -222,7 +232,10 @@ struct RenderMaterial {
     // 묶음이 Terrain 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다). 표면이
     // 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
     bool terrainReady = false;
-    // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures 번호다
+    // render target에 그릴 셰이더가 있는가다(판정이 Draw·Wait일 때만 참일 수 있다,
+    // Docs/Design/RenderTargetTexture 7.3절). UserInterface 머티리얼은 이것만 참이다.
+    bool quadReady = false;
+    // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures·virtualTextures 번호다
     // (MaterialTextureReference). 목록은 그대로 두고 파라미터가 가리키는 번호만 바꾼 갱신을
     // 알아본다.
     Array<uint32> textureReferences;
@@ -242,11 +255,11 @@ struct RenderMaterial {
     // 않는다). 구조가 바뀌거나, ShadowDepthMaterialNeeded인 머티리얼의 값이 바뀌면 새 번호를
     // 받는다.
     uint64 shadowRevision = 0;
-    // DropContent가 내용을 놓았고 아직 Replace가 없다.
-    bool contentDropped = false;
     // 쿠킹 데이터 전체를 검증했는가다. 값 갱신은 파라미터 테이블만 다시 본다(artifacts·
     // formatArtifacts와 수는 추가 때 값 그대로다).
     bool cookedDataValid = false;
+    // DropContent가 내용을 놓았다. 다음 Replace까지 값 갱신을 받지 않고 지나간다.
+    bool contentDropped = false;
 };
 
 // 텍스처 매개변수 하나를 다른 텍스처로 바꾸는 값이다(EvaluateConstants — 크기는 쿠킹 mip 0).
@@ -300,10 +313,11 @@ public:
 
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
     // textures 수가 referencedTextureCount와 다름, profile 표들의 수가 desc의 수와
-    // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
-    // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
-    // index의 지난 generation 이하), 할당 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라
-    // 자원 Failed(판정 Skip, Log Error 한 번)다.
+    // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름, 갱신의
+    // virtualTextures 수가 추가 때와 다름), NotFound(살아 있지 않은 profile·override·SVT),
+    // AlreadyExists(같은 index가 살아 있음), StaleHandle(그 index의 지난 generation 이하), 할당
+    // 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라 자원 Failed(판정 Skip, Log Error 한
+    // 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
     // 살아 있는 머티리얼의 기술 전체를 바꾸고 다시 판정한다(다시 쿠킹한 머티리얼 — artifact·칸 수가
@@ -320,7 +334,8 @@ public:
     // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
     // InvalidArgument(textures 수가 referencedTextureCount와,
     // profile·sparseVolumeTextures 수가 추가 때의 수와 다름), NotFound(살아 있지 않은
-    // profile·override·SVT), 할당 실패(머티리얼은 그대로).
+    // profile·override·SVT), 할당 실패(머티리얼은 그대로). DropContent가 내용을 놓은 머티리얼은
+    // 비교할 값이 없으므로 아무것도 바꾸지 않고 성공한다(실패는 그때 한 번 알렸다).
     Result<void> Update(const RenderMaterialUpdate& update) noexcept;
 
     // 머티리얼을 지우고 잡은 profile 사용자를 놓는다. 오류: StaleHandle(살아 있지 않은 id),
@@ -470,5 +485,20 @@ private:
     RenderMaterialId engineDefault_;
     bool contextChanged_ = false;
 };
+
+// 메시 섹션 하나를 무엇으로 그리는지와 그 까닭이다.
+struct MeshSectionMaterial {
+    SectionMaterialChoice choice = SectionMaterialChoice::Wait;
+    RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
+    RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
+    // choice가 Own이나 EngineDefault일 때 그리는 머티리얼이다. 아니면 null이다.
+    RenderMaterialId id;
+    const RenderMaterial* material = nullptr;
+};
+
+// 섹션 머티리얼 own(null일 수 있다)으로 메시를 그릴 때의 선택이다. isPolyteOnly면 메시 셰이더 대신
+// Polyte 셰이더가 있는지 본다. Volume 영역도 Own일 수 있다(볼륨 안개).
+ROCKS_RENDERER_API MeshSectionMaterial ChooseMeshSectionMaterial(
+    const RenderMaterialTable& materials, RenderMaterialId own, bool isPolyteOnly) noexcept;
 
 } // namespace rocks::render

@@ -218,8 +218,9 @@ public:
         // InstancedStruct 안인지다(경로 단계에는 표시가 없다). 배치의 후보는 그 안에 닿지 않는다.
         bool insideInstanced = false;
         // 배치가 이 최상위 필드의 ClassReference 후보를 좁힌 클래스다(RestrictFieldClass — 없으면
-        // 빈 TypeId, 아래 마디가 물려받는다).
+        // 빈 TypeId, 아래 마디가 물려받는다). fieldAsset은 에셋 참조의 것이다(RestrictFieldAsset).
         TypeId fieldClass{};
+        TypeId fieldAsset{};
         // 필드 경로 행(29장 ST6d7)과 그 아래다: 그 행 필드까지의 단계 수(0이면 보통 필드 행), 마디
         // 키 씨앗, 그 행의 persistId(짓는 동안 산다).
         uint32 rowDepth = 0;

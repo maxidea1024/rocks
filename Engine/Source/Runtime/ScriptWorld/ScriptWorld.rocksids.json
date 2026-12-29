@@ -24,6 +24,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ScriptWorldContext::rendering",
+      "id": "7c3a66a3f3bd42d9a5a48bdd9a5b4805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ScriptWorldContext::services",
       "id": "32f59b39ba6e46898151651426594b92",
       "aliases": [],
@@ -80,6 +87,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ScriptWorldContext::Rendering",
+      "id": "1c6eb0158cb04a58a555c161a8a96e2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ScriptWorldContext::Service",
       "id": "0052ac9659cf45b4a94585f4f82c0f46",
       "aliases": [],
@@ -110,6 +124,13 @@
       "kind": "type",
       "name": "rocks::ScriptPhysicsSystem",
       "id": "f6a98643de8648bdb7fccc51f84b888d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptRenderingSystem",
+      "id": "0f29a61c20cd4f969d6c04fc5d30dd5e",
       "aliases": [],
       "retired": false
     },

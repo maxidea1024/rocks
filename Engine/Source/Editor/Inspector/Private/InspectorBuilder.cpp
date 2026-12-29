@@ -543,6 +543,7 @@ Result<void> InspectorBuilder::CollectFields(Array<Entry>& entries) noexcept {
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
         if (source.layout != nullptr) {
             frame.fieldClass = source.layout->FieldClassOf(tool);
+            frame.fieldAsset = source.layout->FieldAssetOf(tool);
         }
 
         if (auto collected = CollectEntry(field, schema, type.FieldStruct(index), frame,
@@ -1645,9 +1646,9 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
         if (step == 0) {
             const RuntimeFieldOps* ops = base.FieldOps(index);
             frame.topSetter = ops != nullptr && ops->setter != nullptr;
-            frame.fieldClass = !ownTargets && source.layout != nullptr
-                                   ? source.layout->FieldClassOf(tool)
-                                   : TypeId{};
+            const InspectorLayoutBuilder* const narrowing = ownTargets ? nullptr : source.layout;
+            frame.fieldClass = narrowing != nullptr ? narrowing->FieldClassOf(tool) : TypeId{};
+            frame.fieldAsset = narrowing != nullptr ? narrowing->FieldAssetOf(tool) : TypeId{};
         }
 
         StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);
@@ -2198,6 +2199,7 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
     node.keyStart = keyStart;
     node.keyCount = frame.keyCount;
     node.fieldClass = frame.fieldClass;
+    node.fieldAsset = frame.fieldAsset;
     return Result<void>::Success();
 }
 

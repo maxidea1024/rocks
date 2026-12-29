@@ -14,6 +14,18 @@ void RenderLaneSceneFrame(RenderFrameContext& context, SceneFramePacket& packet)
     }
 }
 
+bool HasPausedViews(Span<const RendererFramePacket> scenes) noexcept {
+    for (const RendererFramePacket& scene : scenes) {
+        for (const ViewDesc& view : scene.views) {
+            if (!view.realtimeUpdate) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 LaneSceneRenderer::LaneSceneRenderer(RenderLane& lane, SceneLaneRenderer& laneRenderer) noexcept
@@ -44,6 +56,8 @@ Result<void> LaneSceneRenderer::Submit(Frame&& frame, Span<const RendererFramePa
     packet.scenes = scenes;
     packet.removedScenes = removedScenes;
     packet.settings = settings;
+    packet.hasPausedViews = HasPausedViews(scenes);
+    const bool hasPausedViews = packet.hasPausedViews;
     auto submitted = lane_.SubmitFrame(Move(frame.ticket_), Move(packet), &RenderLaneSceneFrame);
     if (!submitted) {
         if (frame.ticket_.IsValid()) {
@@ -56,7 +70,16 @@ Result<void> LaneSceneRenderer::Submit(Frame&& frame, Span<const RendererFramePa
 
     frame.arena_ = nullptr;
     ++framesSubmitted_;
+    pausedFramesSubmitted_ += hasPausedViews ? 1 : 0;
     return Result<void>::Success();
+}
+
+Result<void> LaneSceneRenderer::TakeViewsToRedraw(Array<ViewId>& out) noexcept {
+    return laneRenderer_.TakeViewsToRedraw(out);
+}
+
+bool LaneSceneRenderer::IsWaitingForViews() const noexcept {
+    return laneRenderer_.PausedFramesFinished() != pausedFramesSubmitted_ && !lane_.IsDeviceLost();
 }
 
 void LaneSceneRenderer::Abandon(Frame&& frame) noexcept {

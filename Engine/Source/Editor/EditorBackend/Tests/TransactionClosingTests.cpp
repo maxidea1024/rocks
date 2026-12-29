@@ -177,6 +177,8 @@ public:
         }
 
         openInside = history.IsOpen() && history.OpenId() == id;
+        probeEdited = history.HasOpenEdit(fixture.probe);
+        targetEdited = history.HasOpenEdit(fixture.target);
         if (edit) {
             edited = fixture.EditPoint(fixture.target);
         }
@@ -222,6 +224,9 @@ public:
     uint32 calls = 0;
     uint64 lastId = 0;
     bool openInside = false;
+    // 통지 때 HasOpenEdit이 말한 것이다.
+    bool probeEdited = false;
+    bool targetEdited = false;
     bool edit = false;
     bool edited = false;
     bool addComponent = false;
@@ -254,6 +259,35 @@ public:
 };
 
 } // namespace
+
+// HasOpenEdit은 열린 Transaction이 실제로 바꾼 객체만 참이다. 구조 단계와 빈 Transaction은 세지
+// 않고, 닫힌 뒤에는 거짓이다.
+TEST(TransactionClosing_TellsEditedObjects) {
+    ClosingFixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    ClosingProbe probe(fixture);
+    REQUIRE(history.AddClosingListener(probe));
+    CHECK(!history.HasOpenEdit(fixture.probe));
+    {
+        TransactionScope scope(history, "Empty");
+    }
+    CHECK(probe.calls == 1 && !probe.probeEdited);
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(fixture.EditPoint(fixture.target));
+        CHECK(history.HasOpenEdit(fixture.probe));
+    }
+    CHECK(probe.calls == 2 && probe.probeEdited && !probe.targetEdited);
+    CHECK(!history.HasOpenEdit(fixture.probe));
+    {
+        TransactionScope scope(history, "Structural");
+        REQUIRE(
+            AddComponentRecorded<ReferenceProbeComponent>(history, *fixture.world, fixture.target));
+    }
+    CHECK(probe.calls == 3 && !probe.probeEdited && !probe.targetEdited);
+    history.RemoveClosingListener(probe);
+}
 
 // 통지 안의 값 편집과 구조 기록이 닫히는 Transaction에 들고, undo가 함께 되돌리고 redo가 다시 한다.
 TEST(TransactionClosing_RecordsIntoClosingTransaction) {

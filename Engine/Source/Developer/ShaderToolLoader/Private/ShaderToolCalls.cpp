@@ -13,7 +13,7 @@ namespace rocks::shader {
 namespace tool_calls_detail {
 
 // 고정 DXC 인자 수의 상한이다.
-constexpr usize MaxSpirvDxcArguments = 16;
+constexpr usize MaxSpirvDxcArguments = 20;
 // SPIR-V 단어 크기다.
 constexpr usize SpirvWordBytes = sizeof(uint32);
 // SPIRV-Cross HLSL 셰이더 모델 값(5.0)이다.
@@ -106,6 +106,13 @@ ShaderToolOutcome CompileHlslToSpirv(const ShaderToolSet& tools, const SpirvComp
 
     if (request.debugInfo) {
         arguments[count++] = "-Zi";
+    }
+
+    if (request.markExplicitUavs) {
+        static_assert(ExplicitUavBindingShift == 4096);
+        arguments[count++] = "-fvk-u-shift";
+        arguments[count++] = "4096";
+        arguments[count++] = "0";
     }
 
     DxcCompileRequest dxc;
@@ -379,9 +386,38 @@ bool AssignHlslRegisters(const SpirvCrossFunctions& cross, spvc_compiler compile
         }
     }
 
+    // 원문이 직접 적은 u 번호다. 자동 배정은 이 번호를 건너뛴다. set은 RewriteSpirv가 단계로
+    // 바꾸었으므로 binding만 본다.
+    const auto isExplicit = [&](const Item& item) noexcept {
+        return item.space == UnorderedSpace && item.binding >= ExplicitUavBindingShift;
+    };
+    const auto isTaken = [&](unsigned reg) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (isExplicit(items[index]) && items[index].binding - ExplicitUavBindingShift == reg) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const auto assign = [&](const Item& item) noexcept -> unsigned {
+        if (item.root) {
+            return RootConstantsRegister;
+        }
+
+        if (isExplicit(item)) {
+            return item.binding - ExplicitUavBindingShift;
+        }
+
+        while (item.space == UnorderedSpace && isTaken(next[item.space])) {
+            ++next[item.space];
+        }
+
+        return next[item.space]++;
+    };
     for (usize index = 0; index < count; ++index) {
         const Item& item = items[index];
-        const unsigned reg = item.root ? RootConstantsRegister : next[item.space]++;
+        const unsigned reg = assign(item);
         spvc_hlsl_resource_binding binding;
         bindingInit(&binding);
         binding.stage = model;

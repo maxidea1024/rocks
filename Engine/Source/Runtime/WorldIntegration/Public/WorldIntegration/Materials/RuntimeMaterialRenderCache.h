@@ -36,7 +36,8 @@ struct RenderResourceSwap;
 //   놓는다(렌더러에 간 텍스처도 그때까지 잡는다).
 // - 부모의 텍스처 파라미터마다 런타임 텍스처 칸 하나를 부모 텍스처 테이블 뒤에 붙인다(부모
 //   테이블의 한 칸을 여러 파라미터가 함께 쓸 수 있어 그 칸을 바꾸지 않는다). 값이 없는 칸은
-//   null이고 아무도 가리키지 않는다.
+//   null이고 아무도 가리키지 않는다. 가상 텍스처 파라미터도 같은 식으로 칸을 붙인다. 에셋의 id라
+//   읽기를 기다리지 않는다.
 // - 처음에는 정한 텍스처가 모두 읽힐 때까지 WaitingTextures다. 그 뒤에 바꾼 텍스처는 읽힐 때까지
 //   그 칸만 앞 텍스처를 쓰고 다른 값은 기다리지 않는다. 읽기 실패(Warning)·셰이더와 다른
 //   차원(Error)이면 앞 텍스처를 그대로 쓴다. 앞 텍스처가 삽입 텍스처면 부모 텍스처를 쓴다(주인이
@@ -102,6 +103,10 @@ public:
     // 같다.
     Result<AssetId> ParentTextureAsset(RuntimeMaterialId id,
                                        const RuntimeMaterialParameter& parameter) const noexcept;
+    // 부모의 그 가상 텍스처 파라미터가 가리키는 에셋이다(없으면 null). 오류: ParentParameter와
+    // 같다.
+    Result<AssetId> ParentVirtualTexture(RuntimeMaterialId id,
+                                         const RuntimeMaterialParameter& parameter) const noexcept;
     // 그 파라미터에 그려지는 저장소 값이다(바꾼 값이 없으면 null). 이름으로 적은 값과 키로 적은 값
     // 가운데 마지막에 적은 쪽이고, 종류가 달라 그리지 않는 값은 뺀다. 수명은
     // RuntimeMaterialStore::Find와 같다. 오류: ParentParameter와 같다.
@@ -223,6 +228,8 @@ private:
     Result<void> BuildCurrent(Entry& entry, const RuntimeMaterialStore::Record& record) noexcept;
     // 렌더러가 새 사본을 받았다 — 앞 사본을 놓을 목록에 넣는다.
     void RetireAccepted(Entry& entry) noexcept;
+    // 쓸 수 없는 cell.wanted를 로그로 알려야 하는가다(같은 문제를 이미 알렸으면 거짓).
+    bool ReportsTexture(const Entry& entry, const Layout& layout, const Cell& cell) const noexcept;
     void ReportIgnored(Entry& entry, const RuntimeMaterialValue& value, ErrorCode error) noexcept;
     Result<void> Hold(const RuntimeMaterialTexture& texture) noexcept;
     void Drop(const RuntimeMaterialTexture& texture) noexcept;

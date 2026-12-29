@@ -15,8 +15,8 @@ namespace {
 
 // 객체가 아닌 host 값(ScriptHostValueKind 순)의 표기다.
 constexpr StringView HostValueNames[] = {
-    "",           "InputAction", "CVarRef",     "Asset",        "LoadRequest", "InputContext",
-    "LoopHandle", "SaveRequest", "LoadRequest", "StreamingHold"};
+    "",           "InputAction", "CVarRef",     "Asset",         "LoadRequest",  "InputContext",
+    "LoopHandle", "SaveRequest", "LoadRequest", "StreamingHold", "RenderTarget", "DynamicMaterial"};
 static_assert(sizeof(HostValueNames) / sizeof(HostValueNames[0]) ==
               static_cast<usize>(ScriptHostValueKind::Count));
 

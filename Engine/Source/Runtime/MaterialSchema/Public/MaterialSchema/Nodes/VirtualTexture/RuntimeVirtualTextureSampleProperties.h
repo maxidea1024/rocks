@@ -4,6 +4,7 @@
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.h>
 #include <MaterialSchema/Nodes/VirtualTexture/VirtualTextureNodeEnums.h>
 #include <Meta/Annotations.h>
+#include <RenderData/VirtualTextureEnums.h>
 
 // Runtime Virtual Texture Sample 노드의 속성이다(Docs/Design/MaterialSystem 19.6·19.13절, UE
 // UMaterialExpressionRuntimeVirtualTextureSample —
@@ -15,13 +16,10 @@ ROCKS_STRUCT()
 struct RuntimeVirtualTextureSampleProperties {
     ROCKS_GENERATED_BODY()
 
-    // TODO(MPQ-VirtualTexture): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
     // 기대 클래스는 RuntimeVirtualTexture다(19.4.3절).
     ROCKS_PROPERTY(Edit, Category = "Virtual Texture") MaterialAssetReference virtualTexture;
     ROCKS_PROPERTY(Edit, Category = "Virtual Texture", DisplayName = "Virtual texture content")
-    RuntimeVirtualTextureMaterialType materialType = RuntimeVirtualTextureMaterialType::BaseColor;
-    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", DisplayName = "Enable packed page table")
-    bool singlePhysicalSpace = true;
+    VirtualTextureContent materialType = VirtualTextureContent::BaseColor;
     ROCKS_PROPERTY(Edit, Category = "Virtual Texture", DisplayName = "Enable adaptive page table")
     bool adaptive = false;
     ROCKS_PROPERTY(Edit, Category = "UV Coordinates")

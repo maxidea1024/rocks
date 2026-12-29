@@ -164,6 +164,12 @@ void OutlinerView::OnItemDoubleClicked(uint64 key) noexcept {
         return;
     }
 
+    // 레벨 스크립트는 뷰포트에 볼 자리가 없다. 그 파일을 연다(LevelScript 11.10절).
+    if (model_.IsLevelScript(index)) {
+        EditLevelScript();
+        return;
+    }
+
     // Actor 줄 → 모든 레벨 viewport가 선택에 맞춘다(37.15절 3 — UE FActorBrowsingMode::
     // OnItemDoubleClick의 MoveViewportCamerasToActor, 첫 누름이 이미 그 줄을 골랐다).
     if (index != OutlinerNoItem) {

@@ -102,7 +102,8 @@ public:
 
     // 배치가 정한 고급 행 펼침(InspectorLayoutBuilder::SetShowAdvanced)을 grid에 놓는다(29장 ST6d7
     // — 표를 다시 지은 뒤 한 번, 그 밖에는 아무 일도 없다). grid는 새 표를 읽은(Refresh) 뒤여야
-    // 한다. 펼침 기억은 바꾸지 않는다.
+    // 한다. 펼침 기억은 바꾸지 않는다. 배치가 펼치라고 한 묶음(InspectorCustomGroup::expandOnBuild)
+    // 도 이때 펼치고, 이것은 기억한다.
     void ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept;
 
     // 마지막 ReadValues가 지을 때와 다른 컨테이너 원소 수(또는 같음·다름)를 보았는지다(29장 ST6b3b
@@ -157,6 +158,8 @@ public:
     ValueType TypeOf(uint64 key) const noexcept;
     Optional<InspectorSliderRange> RowSliderRange(uint64 key) const noexcept;
     bool RowAcceptsAsset(uint64 key, AssetId asset) const noexcept;
+    // 색인에 있는 asset의 대표 형이 base를 만족하는지다(RestrictFieldAsset).
+    bool IsAssetOfType(AssetId asset, TypeId base) const noexcept;
     // RowAcceptsAsset을 부르는 조건이다(InspectorAssetTarget::accepts).
     Delegate<bool(AssetId)> RowAssetGate(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
@@ -227,6 +230,12 @@ public:
     // key 행의 대상 객체마다 path를 풀어 읽는다(규칙은 FieldHandle::ReadTarget 주석).
     Result<InspectorValueState> ReadTarget(uint64 key, StringView path,
                                            FieldValue& out) const noexcept;
+    // 규칙은 FieldHandle::Path·Targets·EditTargets 주석이다.
+    PropertyPath PathOf(uint64 key) const noexcept;
+    Span<const ObjectHandle> TargetsOfRow(uint64 key) const noexcept;
+    Result<CommandResult> EditTargets(uint64 key, Span<const Guid> fields,
+                                      const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                                      StringView title) noexcept;
     Result<CommandResult> WriteText(uint64 key, Span<const TextEditRequest> requests) noexcept;
     Result<CommandResult> BeginDrag(uint64 key) noexcept;
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
@@ -527,6 +536,9 @@ private:
     static bool QueryShown(void* user, uint32 group, const FieldSchema& field,
                            PropertyPath ownerPath) noexcept;
     bool FieldShown(uint32 group, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // 묶음 대상 가운데 하나라도 그 구체 클래스가 field를 숨기는지다(HideFields — EditorMetadata
+    // 2.12절 규칙 8·9). 객체 바로 아래 필드에만 쓴다.
+    bool HiddenByTargetClass(uint32 group, const FieldSchema& field) const noexcept;
     // program을 묶음 group 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가
     // EnableIf면 켜짐, ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
     Result<EditConditionResult> EvaluateCondition(uint32 group, const FieldSchema& field,
