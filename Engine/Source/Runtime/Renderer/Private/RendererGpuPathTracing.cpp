@@ -181,6 +181,24 @@ RendererGpu::PathTracingVoxelGridContents(const SceneGpuFrame& frame,
     return contents;
 }
 
+uint64 RendererGpu::PathTracingLightFunctionContents(const SceneGpuFrame& frame) noexcept {
+    // 칸의 차례는 광원과 모든 view의 거리로 정해진다. 다른 view가 움직여 차례만 바뀐 것은 그림을
+    // 바꾸지 않으므로 더해서 섞는다.
+    uint64 contents = 0;
+    for (const RenderMaterialId id : renderer_->LightFunctionSlots()) {
+        const MaterialGpu* const material = PrepareMaterial(frame.device, id);
+        uint64 state = 0;
+        if (material != nullptr && material->hasLightFunction) {
+            state = HashCombine(
+                1u, TextureContents(frame.device, frame.handles, material->textures.View()));
+        }
+
+        contents += HashCombine(uint64{id.slot.index} << 32 | id.slot.generation, state);
+    }
+
+    return contents;
+}
+
 Result<void> RendererGpu::AddPathTracingVoxelGrid(const SceneGpuFrame& frame,
                                                   const RenderViewResult& view,
                                                   const RayHitContext& context,
@@ -243,7 +261,9 @@ RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& 
     const uint64 volumeContents = HashCombine(
         HashCombine(PathTracingVoxelGridContents(frame, view.pathTracingGrid), cloudContents),
         buffers.skyCaptureSerial);
-    state.contents = HashCombine(HashCombine(rays.contents, surfaceContents), volumeContents);
+    const uint64 lightContents = PathTracingLightFunctionContents(frame);
+    state.contents = HashCombine(HashCombine(rays.contents, surfaceContents),
+                                 HashCombine(volumeContents, lightContents));
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
 }

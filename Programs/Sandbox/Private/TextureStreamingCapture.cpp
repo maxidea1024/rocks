@@ -1,5 +1,7 @@
 #include "TextureStreamingCapture.h"
 
+#include "TextureStreamingTotal.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -86,26 +88,25 @@ Result<void> TextureStreamingCapture::WriteReport(TextureRenderCache& textures) 
     }
 
     const TextureStreamerStats stats = streamer.Stats();
-    struct Total {
-        const char* name;
-        uint64 value;
+    uint64 totals[TextureStreamingTotalCount] = {};
+    const auto set = [&totals](TextureStreamingTotal total, uint64 value) noexcept {
+        totals[static_cast<usize>(total)] = value;
     };
-    const Total totals[] = {{"settled", streamer.IsSettled() ? 1u : 0u},
-                            {"non_streaming_bytes", textures.NonStreamingBytes()},
-                            {"fixed_bytes", stats.fixedBytes},
-                            {"required_bytes", stats.plan.requiredBytes},
-                            {"budgeted_bytes", stats.plan.budgetedBytes},
-                            {"resident_bytes", stats.plan.residentBytes},
-                            {"effective_budget_bytes", stats.plan.effectiveBudgetBytes},
-                            {"dropped_mips", stats.plan.droppedMips},
-                            {"kept_mips", stats.plan.keptMips},
-                            {"grown", stats.transfers.grown},
-                            {"shrunk", stats.transfers.completed - stats.transfers.grown},
-                            {"failed", stats.transfers.failed}};
-    for (const Total& total : totals) {
-        if (written) {
-            written = text.TryAppendFormat("{} {}\n", StringView(total.name), total.value);
-        }
+    set(TextureStreamingTotal::Settled, streamer.IsSettled() ? 1u : 0u);
+    set(TextureStreamingTotal::NonStreamingBytes, textures.NonStreamingBytes());
+    set(TextureStreamingTotal::FixedBytes, stats.fixedBytes);
+    set(TextureStreamingTotal::RequiredBytes, stats.plan.requiredBytes);
+    set(TextureStreamingTotal::BudgetedBytes, stats.plan.budgetedBytes);
+    set(TextureStreamingTotal::ResidentBytes, stats.plan.residentBytes);
+    set(TextureStreamingTotal::EffectiveBudgetBytes, stats.plan.effectiveBudgetBytes);
+    set(TextureStreamingTotal::DroppedMips, stats.plan.droppedMips);
+    set(TextureStreamingTotal::KeptMips, stats.plan.keptMips);
+    set(TextureStreamingTotal::Grown, stats.transfers.grown);
+    set(TextureStreamingTotal::Shrunk, stats.transfers.completed - stats.transfers.grown);
+    set(TextureStreamingTotal::Failed, stats.transfers.failed);
+    for (usize index = 0; written && index < TextureStreamingTotalCount; ++index) {
+        const char* name = TextureStreamingTotalName(static_cast<TextureStreamingTotal>(index));
+        written = text.TryAppendFormat("{} {}\n", StringView(name), totals[index]);
     }
 
     if (written) {

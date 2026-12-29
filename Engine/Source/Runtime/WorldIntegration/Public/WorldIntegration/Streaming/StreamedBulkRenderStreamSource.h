@@ -16,7 +16,8 @@ namespace rocks {
 // 에셋 bulk(sidecar)를 렌더러 스트리밍에 읽어 주는 소스다(Docs/Design/Renderer 48.9절 10, 37.5b절
 // RDD12). 조각(SVT 프레임이나 거리장 mip)마다 AssetManager::OpenStreamedBulk로 연
 // StreamedBulk를 쥐고, Read를 StreamedBulk::Read로 옮긴다(읽은 byte는 덮는 sidecar 블록 해시로
-// 검증된다 — 손상은 CorruptData). blocking 요청은 IO 우선순위 Critical, 나머지는 Low다.
+// 검증된다 — 손상은 CorruptData). 요청의 우선순위(Low·Normal·Critical)는 IO 우선순위로 그대로
+// 옮긴다.
 //
 // 공유 수명(계수): 만든 쪽(렌더 캐시)이 참조 하나를 쥐고, 렌더러에 간 추가
 // packet마다 하나가 더해진다(Retain — 렌더러는 받은 추가마다 OnRendererReleased를 한 번 부르고 그게

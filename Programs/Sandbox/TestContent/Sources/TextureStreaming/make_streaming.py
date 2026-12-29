@@ -254,7 +254,12 @@ class Panel:
 
     def expected_mips(self, boost):
         """계획이 정해야 하는 mip 수다. 0이면 계획에 들지 않거나 식으로 정해지지 않는 것이다."""
-        if self.kind != "sample" or self.name == "Uneven" or self.place in ("Hidden", "Masked"):
+        if self.name == "Uneven" or self.place in ("Hidden", "Masked"):
+            return 0
+        if self.kind.startswith("mip"):
+            # 크기를 재지 않는 쓰임이라 모든 mip을 요구한다.
+            return self.mips()
+        if self.kind != "sample":
             return 0
         # 계획은 화면에서 UV 한 번이 덮는 픽셀 수에 0.71을 곱해 2의 거듭제곱으로 올린다(4.2절).
         nearest = min(p.distance / p.span for p in PANELS if p.texture == self.texture)
@@ -290,6 +295,9 @@ PANELS = [
     Panel("Load", "MipColors", 800.0, kind="load"),
     # 배열과 3D도 정한 mip을 상주 mip으로 바꾸는지 본다. 기본 설정의 두 판이 보여야 하는 색이기도 하다.
     Panel("ArrayMip1", "MipColorsArray", 800.0, texture_class="Texture2DArray", kind="mip1"),
+    # 배열의 mip을 둘 내렸을 때 앞 판이 보여야 하는 색이다.
+    Panel("ArrayMip2", "MipColorsArray", 800.0, texture_class="Texture2DArray", kind="mip2",
+          texture="ArrayMip1"),
     Panel("VolumeMip1", "MipColorsVolume", 1600.0, texture_class="VolumeTexture", kind="mip1"),
     Panel("Masked", "MipMask", 200.0, place="Masked"),
     Panel("Hidden", "MipColors", 200.0, place="Hidden"),
@@ -394,7 +402,8 @@ def write_panels_header():
             x = panel.distance
             y = (column - (COLUMNS - 1) / 2) * CELL * x / HALF_SCREEN
             z = ((ROWS - 1) / 2 - row) * CELL * x / HALF_SCREEN
-        lines.append(f'    {{"{panel.name}", "{guid("asset", panel.texture)}", TextureStreamingPlace::{panel.place}, '
+        lines.append(f'    {{"{panel.name}", "{guid("asset", panel.texture)}", '
+                     f'"{guid("asset", panel.texture + "_Whole")}", TextureStreamingPlace::{panel.place}, '
                      f'{x!r}, {y!r}, {z!r}, {panel.size!r}, {panel.tilt!r}, {panel.mips()}, {panel.sampled_mip()}, '
                      f'{panel.expected_mips(1.0)}, {panel.expected_mips(2.0)}}},')
     lines += ["};", "// clang-format on", "", "} // namespace sandbox"]

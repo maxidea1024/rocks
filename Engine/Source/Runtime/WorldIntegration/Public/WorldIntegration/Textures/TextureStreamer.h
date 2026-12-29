@@ -117,7 +117,12 @@ public:
     void Remove(StreamedTextureId texture) noexcept;
 
     // asset의 사용 기록을 이 등록으로 옮긴다. 전의 primary 등록은 기록이 없는 등록이 된다. 죽은
-    // id는 무시한다.
+    // id는 무시한다. 전의 등록을 지우려면 이것을 먼저 부른다: 새 등록은 자기 계산이 끝날 때까지 전
+    // 등록의 결정으로 "다 올라왔다"를 판단한다(전체 mip 수가 같을 때). 먼저 지우면 이어받을 결정이
+    // 없다.
+    //
+    //   streamer.MakePrimary(next);
+    //   streamer.Remove(previous);
     void MakePrimary(StreamedTextureId texture) noexcept;
 
     // 고정 목표를 정한다. 0이면 계획으로 돌아간다. 읽을 수 있는 mip 수보다 크면 그 수로 본다. 이미

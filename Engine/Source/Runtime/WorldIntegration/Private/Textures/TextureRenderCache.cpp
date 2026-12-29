@@ -432,6 +432,8 @@ uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
         // 옛 판은 놓을 때까지 지금의 mip 그대로 보인다. 등록을 지워도 handle은 산다. 그동안의
         // 바이트는 세지 않는다. 세면 저장할 때마다 풀이 잠깐 줄어 다른 텍스처가 내려간다.
         const bool shown = IsStreamedReady(entry.current);
+        // 옛 등록이 있을 때 옮겨야 새 판이 자기 계산을 거둘 때까지 옛 판의 결정을 따른다.
+        streamer_.MakePrimary(entry.next->streamed);
         RemoveStreaming(entry.current);
         CountBytes(entry.current, 0);
         Retired retired;
@@ -441,7 +443,6 @@ uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
         entry.current = Move(*entry.next);
         entry.next.Reset();
         entry.current.shownStreamed = entry.current.shownStreamed || shown;
-        streamer_.MakePrimary(entry.current.streamed);
         UpdateFixedMips(entry);
         ++published;
     });

@@ -208,8 +208,9 @@ uint32 CountDifferent(const raster::RasterImage& left, PixelRect leftRect,
 const char* LookOf(const TextureStreamingPanel& panel, uint32 mip) noexcept {
     constexpr const char* Looks[] = {"Mip0", "Mip1", "Mip2", "Mip3", "Mip4", "Mip5"};
     const StringView name(panel.name);
-    if (name == StringView("Array") || name == StringView("ArrayMip1")) {
-        return mip == 1 ? "ArrayMip1" : nullptr;
+    if (name == StringView("Array") || name == StringView("ArrayMip1") ||
+        name == StringView("ArrayMip2")) {
+        return mip == 1 ? "ArrayMip1" : mip == 2 ? "ArrayMip2" : nullptr;
     }
 
     if (name == StringView("Volume") || name == StringView("VolumeMip1")) {
@@ -402,12 +403,13 @@ private:
     // 충분함이 쓴 양의 절반만 주는 예산이다. 앞 실행이 실패했으면 0이다.
     uint64 ShortPoolBytes() const noexcept {
         const TextureStreamingReport& ample = reports_[IndexOf("ample")];
-        const uint64 required = ample.Total("required_bytes");
+        const uint64 required = ample.Total(TextureStreamingTotal::RequiredBytes);
         // 계획이 예산에서 빼는 여유다(4.4절).
         constexpr uint64 Margin = 5 * Mebibyte;
-        return required == 0 ? 0
-                             : ample.Total("non_streaming_bytes") + ample.Total("fixed_bytes") +
-                                   Margin + required / 2;
+        return required == 0
+                   ? 0
+                   : ample.Total(TextureStreamingTotal::NonStreamingBytes) +
+                         ample.Total(TextureStreamingTotal::FixedBytes) + Margin + required / 2;
     }
 
     // 표에 값이 있는 판이 계획으로 가져야 하는 mip 수다.
@@ -424,13 +426,23 @@ private:
     }
 
     bool CheckMips(const Shot& shot, const TextureStreamingReport& report) const noexcept {
-        bool passed = report.Total("settled") == 1 && report.Total("failed") == 0;
+        bool passed = report.Total(TextureStreamingTotal::Settled) == 1 &&
+                      report.Total(TextureStreamingTotal::Failed) == 0;
         uint32 partial = 0;
         for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
             const TextureStreamingReport::Row* row = report.Find(StringView(panel.texture));
             const StringView name(panel.name);
-            // 2의 거듭제곱이 아닌 텍스처와 짝 텍스처는 스트리밍하지 않는다.
-            if (shot.expect == Expect::Whole || name == StringView("Uneven")) {
+            // 기준 장면의 짝 텍스처가 스트리밍하면 전송의 흠이 두 그림에 똑같이 나타난다.
+            if (shot.expect == Expect::Whole) {
+                const TextureStreamingReport::Row* whole =
+                    report.Find(StringView(panel.wholeTexture));
+                passed =
+                    ReportMips(shot, panel, whole, whole == nullptr && row == nullptr, 0) && passed;
+                continue;
+            }
+
+            // 2의 거듭제곱이 아닌 텍스처는 스트리밍하지 않는다.
+            if (name == StringView("Uneven")) {
                 passed = ReportMips(shot, panel, row, row == nullptr, 0) && passed;
                 continue;
             }
@@ -467,13 +479,15 @@ private:
 
         if (shot.expect == Expect::Short) {
             passed = passed && partial != 0 &&
-                     report.Total("resident_bytes") <= report.Total("effective_budget_bytes");
+                     report.Total(TextureStreamingTotal::ResidentBytes) <=
+                         report.Total(TextureStreamingTotal::EffectiveBudgetBytes);
         } else {
-            passed = passed && report.Total("kept_mips") == 0;
+            passed = passed && report.Total(TextureStreamingTotal::KeptMips) == 0;
         }
 
         if (shot.expect == Expect::Restored) {
-            passed = passed && report.Total("grown") != 0 && report.Total("shrunk") != 0;
+            passed = passed && report.Total(TextureStreamingTotal::Grown) != 0 &&
+                     report.Total(TextureStreamingTotal::Shrunk) != 0;
         }
 
         return Report(passed, shot.name, "each texture holds the mips it should");
@@ -624,6 +638,11 @@ private:
             bool same = IsPanelSame("Mip2", "Mip2", image, reference);
             same = IsPanelSame("Mip5", "Mip5", image, reference) && same;
             same = IsPanelSame("Mip0", "Mip2", image, reference) && same;
+            // 배열은 mip이 9개에서 7개로, 3D는 8개에서 7개로 준다. 정한 mip을 바꾸지 않으면 더 작은
+            // mip의 색이 나온다.
+            same = IsPanelSame("ArrayMip1", "ArrayMip2", image, reference) && same;
+            same = IsPanelSame("ArrayMip2", "ArrayMip2", image, reference) && same;
+            same = IsPanelSame("VolumeMip1", "VolumeMip1", image, reference) && same;
             same = IsPanelSame("Gather", "Gather", image, reference) && same;
             same = IsPanelSame("Load", "Load", image, reference) && same;
             same = IsPanelSame("Uneven", "Uneven", image, reference) && same;
@@ -643,7 +662,6 @@ private:
         return different == 0;
     }
 
-    // 기준 그림에 판이 모두 보이는가다. 검은 화면끼리 같은 것을 통과로 세지 않는다.
     // 네 칸의 색이 모두 다른가다. 한 칸만 보이는 판은 뒤집히거나 밀린 것을 드러내지 못한다.
     static bool HasFourColors(PixelRect rect, const raster::RasterImage& image) noexcept {
         const int32 centerX = rect.x + rect.width / 2;
@@ -663,6 +681,7 @@ private:
         return distinct;
     }
 
+    // 기준 그림에 판이 모두 보이는가다. 검은 화면끼리 같은 것을 통과로 세지 않는다.
     bool CheckReference(const Shot& shot, const raster::RasterImage& image) const noexcept {
         bool passed = true;
         for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
@@ -694,7 +713,8 @@ private:
 
         // mip마다 색이 달라야 어느 mip을 읽었는지 안다.
         passed = passed && !IsPanelSame("Mip0", "Mip2", image, image) &&
-                 !IsPanelSame("Mip2", "Mip5", image, image);
+                 !IsPanelSame("Mip2", "Mip5", image, image) &&
+                 !IsPanelSame("ArrayMip1", "ArrayMip2", image, image);
         return Report(passed, shot.name, "every panel is drawn");
     }
 

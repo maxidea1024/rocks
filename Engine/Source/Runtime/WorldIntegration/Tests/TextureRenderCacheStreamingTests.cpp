@@ -540,6 +540,41 @@ TEST(WorldIntegration_TextureCacheRefreshWaitsForTheSameMips) {
     }
 }
 
+// 계산이 도는 중에 새 판으로 바꾸면 그 계산을 거둘 때 기다림이 끝난다. 새 판은 아직 계획에 없으므로
+// 옛 판의 결정으로 판단한다. 자기 계산을 기다리면, 새 판이 계속 올 때 끝나지 않는다.
+TEST(WorldIntegration_TextureCacheRefreshKeepsThePlanOfTheOldVersion) {
+    TextureRenderCacheRig version;
+    REQUIRE(version.ready && version.AddTexture(LargeNode(32)));
+    TextureRenderCacheRig rig;
+    REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
+    TextureRenderCache& cache = *rig.cache;
+    TextureStreamer& streamer = cache.Streamer();
+    constexpr uint32 FramesPerUpdate = 8;
+    streaming::ResidencySettings settings = TinyPool();
+    settings.framesPerUpdate = FramesPerUpdate;
+    REQUIRE(streamer.SetSettings(settings));
+    REQUIRE(rig.SettleStreaming());
+    REQUIRE(rig.Save(version, {TextureA}));
+    REQUIRE(rig.SettleStreaming());
+    REQUIRE(cache.HasReadyNext() && IsReadyWith(rig, Streamed, LargeStreamed));
+
+    // 쓰임이 새로 생겨 계산이 시작한다.
+    const TextureUse use{.texture = FixedId(TextureA), .kind = TextureUseKind::FullMips};
+    auto user = streamer.AddUser(0, TextureUserPlace{}, Span<const TextureUse>(&use, 1));
+    REQUIRE(user && !streamer.IsUserSettled(user.Value(), {}));
+    rig.Stream();
+    Array<AssetId> changed(rig.allocator);
+    REQUIRE(cache.PublishNext(changed) == 1);
+    rig.Stream(FramesPerUpdate - 1);
+    CHECK(!streamer.IsUserSettled(user.Value(), {}));
+    rig.Stream();
+    CHECK(streamer.IsUserSettled(user.Value(), {}));
+
+    streamer.RemoveUser(user.Value());
+    cache.ReleaseRetired(cache.RetiredCount());
+    REQUIRE(cache.Release(FixedId(TextureA), Streamed));
+}
+
 // 새 판을 채운 뒤에 옛 판이 더 올라가면 새 판의 목표도 오른다. 그대로 바꾸면 바꾸는 순간 흐려진다.
 TEST(WorldIntegration_TextureCacheRefreshFollowsTheRisingVersion) {
     TextureRenderCacheRig version;

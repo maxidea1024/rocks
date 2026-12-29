@@ -42,10 +42,17 @@ bool TakeNumber(StringView& line, uint64& value) noexcept {
 
 } // namespace TextureStreamingReport_cpp
 
+void TextureStreamingReport::Clear() noexcept {
+    rows_.Clear();
+    foundTotals_ = 0;
+    for (uint64& total : totals_) {
+        total = 0;
+    }
+}
+
 Result<void> TextureStreamingReport::Read(const char* path) noexcept {
     using namespace TextureStreamingReport_cpp;
-    rows_.Clear();
-    totals_.Clear();
+    Clear();
     text_.Clear();
     platform::File file;
     uint64 bytes = 0;
@@ -67,9 +74,14 @@ Result<void> TextureStreamingReport::Read(const char* path) noexcept {
         read = ReadLine(TakeUntil(rest, '\n'));
     }
 
+    // 빠진 합계를 0으로 읽으면 "0이어야 한다"는 검사가 헛되이 통과한다.
+    constexpr uint32 AllTotals = (1u << TextureStreamingTotalCount) - 1;
+    if (read && foundTotals_ != AllTotals) {
+        read = Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
     if (!read) {
-        rows_.Clear();
-        totals_.Clear();
+        Clear();
     }
 
     return read;
@@ -79,10 +91,21 @@ Result<void> TextureStreamingReport::ReadLine(StringView line) noexcept {
     using namespace TextureStreamingReport_cpp;
     const StringView name = TakeUntil(line, ' ');
     if (name != StringView("texture")) {
-        TotalRow total{.name = name};
-        return TakeNumber(line, total.value) && line.ByteCount() == 0
-                   ? totals_.TryPushBack(total)
-                   : Result<void>::Failure(ErrorCode::CorruptData);
+        usize index = 0;
+        while (index < TextureStreamingTotalCount &&
+               name != StringView(
+                           TextureStreamingTotalName(static_cast<TextureStreamingTotal>(index)))) {
+            ++index;
+        }
+
+        const uint32 bit = 1u << index;
+        if (index == TextureStreamingTotalCount || (foundTotals_ & bit) != 0 ||
+            !TakeNumber(line, totals_[index]) || line.ByteCount() != 0) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        foundTotals_ |= bit;
+        return Result<void>::Success();
     }
 
     Row row;
@@ -102,16 +125,6 @@ const TextureStreamingReport::Row* TextureStreamingReport::Find(StringView asset
     }
 
     return nullptr;
-}
-
-uint64 TextureStreamingReport::Total(StringView name) const noexcept {
-    for (const TotalRow& total : totals_) {
-        if (total.name == name) {
-            return total.value;
-        }
-    }
-
-    return 0;
 }
 
 } // namespace sandbox
