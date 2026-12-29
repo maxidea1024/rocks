@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
@@ -178,6 +179,26 @@ public:
     // 닿아 있는 손가락의 자리다. 닿아 있지 않으면 거짓이다.
     bool HitResultUnderFinger(uint32 finger, const QueryFilter& filter, bool traceComplex,
                               HitResult& hit) const noexcept;
+
+    // 지금 마우스 커서의 자리다(UE GetMousePosition). 게임 화면 왼쪽 위가 (0, 0)인 pixel이고,
+    // 화면을 나눠도 화면 전체 기준이다. PlayerInput()의 스냅숏이 아니라 입력 원천의 지금 값이라, 한
+    // 프레임의 어디에서 불러도 같다. 커서 자리를 모르면(입력 원천이 없음, 커서가 화면을 벗어남)
+    // 거짓이고 x·y를 바꾸지 않는다. 게임 스레드 전용이다.
+    //
+    // 사용 예(화면에서 커서가 있는 비율):
+    //   float x = 0.0f;
+    //   float y = 0.0f;
+    //   int32 width = 0;
+    //   int32 height = 0;
+    //   controller.GetViewportSize(width, height);
+    //   if (controller.GetMousePosition(x, y) && width > 0 && height > 0) {
+    //       Aim(x / static_cast<float>(width), y / static_cast<float>(height));
+    //   }
+    bool GetMousePosition(float& x, float& y) const noexcept;
+    // 게임 화면 전체의 pixel 크기다(UE GetViewportSize). 화면을 나눠도 이 플레이어의 자리가 아니라
+    // 전체다(자리는 SceneView()의 rectSize다). 화면이 없으면(헤드리스·서버, 배치 전, 이 기기의
+    // 플레이어가 아님) 둘 다 0이다.
+    void GetViewportSize(int32& x, int32& y) const noexcept;
 
     // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김). 클라이언트에서는 OnStart 때
     // 아직 없을 수 있다. OnStart에서 찾지 말고 ControllerComponent::OnReceivedPlayer를 쓴다.
@@ -389,6 +410,11 @@ public:
         gestures_.Reset();
     }
 
+    // 게임 화면의 크기를 넣는다(GameInstance::SetGameViewportSize가 부른다).
+    void SetGameViewportSize(IntVec2 size) noexcept {
+        gameViewportSize_ = size;
+    }
+
     // 터치 제스처 인식(Pinch·Rotate·Flick — Docs/Design/TouchInput.ko.md 5.1절)을 켜고 끈다. 명시로
     // 정하면 설정 input.enable_gesture_recognizer(기본 꺼짐 — UE bEnableGestureRecognizer)보다
     // 우선한다. 켜면 TickPlayerInput 단계에서 입력 스냅숏 다음에 돈다. 끄면 진행 중인 제스처를
@@ -458,6 +484,7 @@ public:
     void ClearPlayer() noexcept {
         player_ = {};
         hasSceneView_ = false;
+        gameViewportSize_ = {};
         inputSource_ = nullptr;
         gamepad_ = 0;
         actionInput_.SetUserSettings(nullptr);
@@ -642,6 +669,7 @@ private:
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
     ROCKS_NATIVE() PlayerSceneView sceneView_;
     ROCKS_NATIVE() bool hasSceneView_ = false;
+    ROCKS_NATIVE() IntVec2 gameViewportSize_;
     // 모르는 clickKeys 이름을 한 번 알렸다.
     ROCKS_NATIVE() bool warnedClickKey_ = false;
     // 마우스와 손가락마다 지금 가리키는 것이다(들어옴을 보낸 대상).

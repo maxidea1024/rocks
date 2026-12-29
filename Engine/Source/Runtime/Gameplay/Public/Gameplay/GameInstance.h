@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
@@ -293,6 +294,18 @@ public:
     Result<void> SetLocalPlayerView(ObjectHandle player, const PlayerSceneView& view) noexcept;
     Result<void> ClearLocalPlayerView(ObjectHandle player) noexcept;
 
+    // 게임 화면 전체의 pixel 크기를 넣는다(PlayerController::GetViewportSize가 주는 값). 호스트가
+    // 화면을 만들거나 크기를 바꿀 때 부르고, 장면을 그리지 않아도 부른다. 같은 값이면 하는 일이
+    // 없으므로 프레임마다 불러도 된다. 지금 PlayerController와 뒤에 로그인하는 PlayerController가
+    // 모두 받는다. (0, 0)은 화면이 없다는 뜻이다. 음수는 InvalidArgument다(앞 값이 남는다).
+    //
+    // 사용 예(창 크기가 바뀐 뒤):
+    //   (void)instance.SetGameViewportSize(IntVec2(1920, 1080));
+    Result<void> SetGameViewportSize(IntVec2 size) noexcept;
+    IntVec2 GameViewportSize() const noexcept {
+        return gameViewportSize_;
+    }
+
     // LocalPlayer를 목록에서 빼고 LocalPlayer Subsystem을 역순으로 정리한다(UE RemoveLocalPlayer →
     // PlayerRemoved). 뒤 LocalPlayer의 Index가 앞당겨진다. 없는 handle은 NotFound다.
     Result<void> RemoveLocalPlayer(ObjectHandle player) noexcept;
@@ -523,6 +536,7 @@ private:
     ROCKS_NATIVE() String pendingOptions_;
     ROCKS_NATIVE() MapDesc pendingMap_;
     ROCKS_NATIVE() NetMode netMode_ = NetMode::Standalone;
+    ROCKS_NATIVE() IntVec2 gameViewportSize_;
     ROCKS_NATIVE() bool hasPendingOpen_ = false;
     ROCKS_NATIVE() bool inEngineTick_ = false;
     ROCKS_NATIVE() bool opening_ = false;

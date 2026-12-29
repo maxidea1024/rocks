@@ -1,3 +1,4 @@
+#include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -966,6 +967,131 @@ TEST(PlayerPointer_WorksWhilePaused) {
     fixture.Current().SetPaused(false);
     fixture.Step(TouchOff(LeftPixel));
     CHECK(pointerLog.Take("Ahr Aar Acr "));
+}
+
+// 커서 자리: 스냅숏 전에도 입력 원천의 지금 값이고, 모르면 거짓이며 받을 값을 바꾸지 않는다.
+TEST(PlayerPointer_ReadsTheMousePosition) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    const auto readsAt = [&](Vec2 expected) noexcept {
+        float x = -7.0f;
+        float y = -9.0f;
+        bool found = false;
+        fixture.Configure(
+            [&](PlayerController& value) noexcept { found = value.GetMousePosition(x, y); });
+        return found && x == expected.x && y == expected.y;
+    };
+    const auto knowsNothing = [&]() noexcept {
+        float x = -7.0f;
+        float y = -9.0f;
+        bool found = true;
+        fixture.Configure(
+            [&](PlayerController& value) noexcept { found = value.GetMousePosition(x, y); });
+        return !found && x == -7.0f && y == -9.0f;
+    };
+    CHECK(knowsNothing());
+
+    // 엔진 프레임을 돌지 않아도 새 자리를 준다(스냅숏은 아직 모른다).
+    const input::InputEvent moved = MouseTo(RightPixel);
+    fixture.state.BeginFrame(Span<const input::InputEvent>(&moved, 1));
+    CHECK(readsAt(RightPixel));
+    fixture.Configure(
+        [](PlayerController& value) noexcept { CHECK(!value.PlayerInput().HasMousePosition()); });
+    fixture.Step(MouseTo(LeftPixel));
+    CHECK(readsAt(LeftPixel));
+
+    // 시점이 없어도 자리는 안다.
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.ClearLocalPlayerView(fixture.player);
+    }));
+    fixture.Step();
+    CHECK(readsAt(LeftPixel));
+
+    input::InputEvent leave;
+    leave.type = input::InputEventType::MouseLeave;
+    fixture.Step(leave);
+    CHECK(knowsNothing());
+
+    fixture.Step(MouseTo(LeftPixel));
+    CHECK(readsAt(LeftPixel));
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.SetLocalPlayerInput(fixture.player, nullptr);
+    }));
+    CHECK(knowsNothing());
+}
+
+// 화면 크기: 시점과 상관없이 화면 전체이고, 뒤에 생긴 플레이어와 다시 연 World도 받으며, 연결이
+// 끊기면 0이다.
+TEST(PlayerPointer_KnowsTheViewportSize) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    const auto setSize = [&](IntVec2 size) noexcept {
+        return fixture.client->WithInstance(
+            [size](GameInstance& instance) noexcept { return instance.SetGameViewportSize(size); });
+    };
+    const auto controllerOf = [&](uint32 index) noexcept {
+        auto found = fixture.client->WithInstance([index](GameInstance& instance) noexcept {
+            return instance.WithLocalPlayer(
+                instance.LocalPlayerAt(index),
+                [](LocalPlayer& local) noexcept { return local.PlayerControllerHandle(); });
+        });
+        return found ? found.Value() : ObjectHandle();
+    };
+    const auto sizeOf = [&](ObjectHandle controller) noexcept {
+        IntVec2 size(-1, -1);
+        CHECK(fixture.Current().With<PlayerController>(
+            controller,
+            [&size](PlayerController& value) noexcept { value.GetViewportSize(size.x, size.y); }));
+        return size;
+    };
+    // 시점(100x100)은 있지만 호스트가 크기를 넣지 않았다.
+    CHECK(sizeOf(fixture.controller) == IntVec2(0, 0));
+
+    REQUIRE(setSize(IntVec2(1920, 1080)));
+    CHECK(sizeOf(fixture.controller) == IntVec2(1920, 1080));
+    fixture.Step();
+    CHECK(sizeOf(fixture.controller) == IntVec2(1920, 1080));
+
+    // 틀린 값은 앞 값을 남긴다.
+    CHECK(setSize(IntVec2(-1, 1080)).Error() == ErrorCode::InvalidArgument);
+    CHECK(setSize(IntVec2(1920, -1)).Error() == ErrorCode::InvalidArgument);
+    CHECK(sizeOf(fixture.controller) == IntVec2(1920, 1080));
+
+    // 장면을 그리지 않아도 안다.
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.ClearLocalPlayerView(fixture.player);
+    }));
+    fixture.Step();
+    CHECK(sizeOf(fixture.controller) == IntVec2(1920, 1080));
+
+    // 뒤에 더한 플레이어도 화면 전체를 받고, 크기가 바뀌면 모두 바뀐다.
+    REQUIRE(fixture.client->WithInstance(
+        [](GameInstance& instance) noexcept { return instance.CreateLocalPlayer(1); }));
+    const ObjectHandle second = controllerOf(1);
+    REQUIRE(!second.IsNull());
+    CHECK(sizeOf(second) == IntVec2(1920, 1080));
+    REQUIRE(setSize(IntVec2(800, 600)));
+    CHECK(sizeOf(fixture.controller) == IntVec2(800, 600));
+    CHECK(sizeOf(second) == IntVec2(800, 600));
+
+    // 다시 연 World의 새 PlayerController도 받는다.
+    MapDesc next;
+    next.name = "AnotherField";
+    REQUIRE(fixture.client->WithInstance(
+        [&next](GameInstance& instance) noexcept { return instance.OpenWorld(next); }));
+    fixture.Step();
+    const ObjectHandle reopened = controllerOf(0);
+    REQUIRE(!reopened.IsNull());
+    CHECK(sizeOf(reopened) == IntVec2(800, 600));
+
+    // 화면이 없어졌다.
+    REQUIRE(setSize(IntVec2(0, 0)));
+    CHECK(sizeOf(reopened) == IntVec2(0, 0));
+
+    REQUIRE(setSize(IntVec2(640, 480)));
+    CHECK(fixture.Current().With<PlayerController>(
+        reopened, [](PlayerController& value) noexcept { value.ClearPlayer(); }));
+    CHECK(sizeOf(reopened) == IntVec2(0, 0));
 }
 
 } // namespace rocks::gameplay_player_pointer_tests_file

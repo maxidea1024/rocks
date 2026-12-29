@@ -284,6 +284,35 @@ Result<void> GameInstance::ClearLocalPlayerView(ObjectHandle player) noexcept {
                            [](LocalPlayer& local) noexcept { local.hasSceneView_ = false; });
 }
 
+Result<void> GameInstance::SetGameViewportSize(IntVec2 size) noexcept {
+    if (size.x < 0 || size.y < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (size == gameViewportSize_) {
+        return Result<void>::Success();
+    }
+
+    gameViewportSize_ = size;
+    if (currentWorld_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (ObjectHandle player : localPlayers_.View()) {
+        ObjectHandle controller;
+        (void)WithLocalPlayer(player, [&controller](LocalPlayer& local) noexcept {
+            controller = local.playerController_;
+        });
+        if (!controller.IsNull() && currentWorld_->HasActor(controller)) {
+            (void)currentWorld_->With<PlayerController>(
+                controller,
+                [size](PlayerController& value) noexcept { value.SetGameViewportSize(size); });
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> GameInstance::SetNetMode(NetMode mode) noexcept {
     const auto switchable = [](NetMode value) noexcept {
         return value == NetMode::Standalone || value == NetMode::Client;
@@ -674,6 +703,7 @@ Result<void> GameInstance::AttachPlayer(World& world, ObjectHandle player,
     return world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
         if (local) {
             value.SetPlayer(player, input, gamepad, settings);
+            value.SetGameViewportSize(gameViewportSize_);
         } else {
             value.SetRemotePlayer(player);
         }
