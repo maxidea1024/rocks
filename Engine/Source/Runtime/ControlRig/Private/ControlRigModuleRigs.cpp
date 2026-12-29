@@ -67,7 +67,7 @@ Result<void> ControlRigModuleRigs::Add(ObjectRegistry& registry, const ObjectAcc
     }
 
     if (target == owner.Handle()) {
-        // 쓰려고 빌린 rig를 다시 빌릴 수 없다.
+        // owner는 이것보다 오래 살아서 빌리지 않아도 된다.
         added.rig = &owner;
         return views_.TryPushBack(added);
     }
@@ -86,7 +86,7 @@ Result<void> ControlRigModuleRigs::Add(ObjectRegistry& registry, const ObjectAcc
 
     auto pushed = views_.TryPushBack(added);
     if (!pushed) {
-        borrows_.TryPopBack();
+        (void)borrows_.TryPopBack();
     }
 
     return pushed;

@@ -5,7 +5,6 @@
 #include <ControlRig/ControlRigModuleOrder.h>
 #include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRig/ControlRigModules.h>
-#include <Core/Algorithms.h>
 #include <Core/Move.h>
 
 #if ROCKS_WITH_EDITOR_DATA

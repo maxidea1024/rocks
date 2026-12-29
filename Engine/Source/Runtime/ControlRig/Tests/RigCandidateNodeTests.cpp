@@ -240,7 +240,7 @@ TEST(RigModuleRuns_ConnectSeesTheOtherConnections) {
         const RigElementRef base{RigElementKey{RigElementKind::Connector, owner.Text("base")}};
         const uint32 found = context.TryFindElement(base);
         REQUIRE(found != NoElement);
-        CHECK(context.Hierarchy().Key(found) == RigElementKey{Bone, owner.Text("root")});
+        CHECK((context.Hierarchy().Key(found) == RigElementKey{Bone, owner.Text("root")}));
         owner.Note(static_cast<int32>(owner.SpeedOf(1)));
         CHECK(context.Connections()->IsWaiting(owner.Text("late")) == (owner.mode == late));
     };
