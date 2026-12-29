@@ -121,8 +121,9 @@ class Rig:
         for s, sx in (('L', 1), ('R', -1)):
             x, y, z, yaw, heel = g('o' + s); Rf = rot(yaw, heel); ball = V((x, y, self.h['Toe_' + s].z + z)); ank = ball + Rf @ (self.h['Foot_' + s] - self.h['Toe_' + s]); info['reach']['leg' + s] = self.two('Thigh_' + s, 'Calf_' + s, ank, rz(yaw) @ V(g('q' + s))); self.set('Foot_' + s, Rf); self.set('Toe_' + s, rot(yaw, heel * .35 if z > .002 else 0))
         for s, sx in (('L', 1), ('R', -1)):
-            up, fw = g('c' + s); up += br * .9; self.set('Clavicle_' + s, self.R['Chest'] @ Matrix.Rotation(math.radians(-up * sx), 3, 'Y') @ Matrix.Rotation(math.radians(-fw * sx), 3, 'Z'))
-            c = self.head('UpperArm_' + s); w = V(g('w' + s)); i = 0 if s == 'L' else 3; w += V((N[i](t + 7), N[i + 1](t + 7), N[i + 2](t + 7))) * .006 + V((js[i], js[i + 1], js[i + 2])) * .012
+            up, fw = g('c' + s); up += br * .9; shrug = lambda up: self.set('Clavicle_' + s, self.R['Chest'] @ Matrix.Rotation(math.radians(-up * sx), 3, 'Y') @ Matrix.Rotation(math.radians(-fw * sx), 3, 'Z')); shrug(up)
+            c = self.head('UpperArm_' + s); w = V(g('w' + s)); over = max(0., math.degrees(math.acos(max(-1., min(1., -w.normalized().z)))) - 70.) / 100.; shrug(up + 15. * over * over * (3. - 2. * min(over, 1.)))   # an arm above the shoulder takes the collar bone along; the hand stays where it was
+            i = 0 if s == 'L' else 3; w += V((N[i](t + 7), N[i + 1](t + 7), N[i + 2](t + 7))) * .006 + V((js[i], js[i + 1], js[i + 2])) * .012
             info['reach']['arm' + s] = self.two('UpperArm_' + s, 'Forearm_' + s, self.rest_on(c + F @ w, g('n' + s), F), F @ V(g('p' + s)), 'UpperArmTwist_' + s); 
             if hands: info['tw' + s] = self.hand(s, [c.at(t - LAG['f']) for c in tr.aims[s]], g('k' + s), g('t' + s))
         return info

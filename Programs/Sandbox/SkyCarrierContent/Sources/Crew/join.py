@@ -1,4 +1,4 @@
-# -b crew7b.blend -P join.py -- : one skinned mesh with two material slots, actions kept -> crew8.blend
+# -b crew7c.blend -P join.py -- : one skinned mesh with two material slots, actions kept -> crew8.blend
 import bpy,sys,os,numpy as np
 H=os.environ['CREW_WORK']; O=bpy.data.objects; rig=O['Rig']
 CL=('Jersey','Trousers','Vest','Pockets','Piping','Gaiter','Gloves','GloveStraps','Webbing','Belt','Tape','TrouserSeams','GoggleStrap')
@@ -8,7 +8,7 @@ for o in ob:
     for m in [m for m in o.modifiers if m.type!='ARMATURE']: raise SystemExit('Error modifier '+o.name+m.type)
 bpy.ops.object.select_all(action='DESELECT'); [o.select_set(True) for o in ob]; bpy.context.view_layer.objects.active=O['Jersey']; bpy.ops.object.join(); c=bpy.context.object; c.name=c.data.name='CarrierCrew'
 bm=__import__('bmesh').new(); bm.from_mesh(c.data); __import__('bmesh').ops.triangulate(bm,faces=bm.faces[:]); dead=[f for f in bm.faces if f.calc_area()<1e-10]; print('slivers',len(dead)); __import__('bmesh').ops.delete(bm,geom=dead,context='FACES'); bm.to_mesh(c.data); bm.free()
-for a in ('org','rest'):
+for a in ('org','rest','cut'):
     if a in c.data.attributes: c.data.attributes.remove(c.data.attributes[a])
 for m in mats:
     m.use_nodes=True; t=m.node_tree; N,L=t.nodes,t.links; b=N['Principled BSDF']; s=m.name[4:]

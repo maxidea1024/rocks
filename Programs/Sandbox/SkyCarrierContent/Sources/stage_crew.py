@@ -15,6 +15,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 
 # Engine carrier space: metres, +X the bow, +Y starboard; yaw in degrees; height scale. The clips face +Y at yaw 0.
 # The order is the order of the roles: shooter (looks at the bow), director (looks at the cockpit), final checker (looks at the fighter).
@@ -27,8 +28,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROLES = ("shooter", "director", "checker")
 SHEETS = {"Cloth": 4096, "Gear": 2048}
 PASSES = ("orm", "normal", *ROLES)
-# A close knit that stays within 18 mm of the skin, with 85 mm more under the arms (SkyCarrierDemo, "shirt").
-KNIT = ("warm=30", "tag=_knit", "it=30", "girth=-.06", "gleash=.085", "leash=.018")
+# A close knit that stays within 12 mm of the skin, with 50 mm more under the arms (SkyCarrierDemo, "shirt").
+KNIT = ("warm=30", "tag=_knit", "it=30", "girth=-.02", "gleash=.05", "leash=.012")
 HELPERS = 300
 
 
@@ -39,7 +40,7 @@ def stages(work):
     # The folds of a half bent pose are carried back to the pose the clothes are cut in, so body and rig run twice.
     yield "body", [("", "body", [])]
     yield "rig", [("", "rig", [])]
-    yield "settle", [("crew6r.blend", "settle", [])]
+    yield "settle", [("crew6r.blend", "settle", [garment]) for garment in ("Trousers", "Jersey")]
     yield "folds", [("", "body", [])]
     yield "rig-folds", [("", "rig", [])]
     yield "perform", [("crew6r.blend", "perform", [])]
@@ -47,10 +48,11 @@ def stages(work):
     yield "cloth", [("crew6a.blend", "cloth", [role, *span, *KNIT]) for role in ROLES for span in (("0", "31"), ("31", "62.0333"))]
     yield "helpers", [(None, "helpers", ["ssdr_knit.npz", str(HELPERS), "5", *(f for role in sorted(ROLES) for f in knit(role))])]
     yield "follow", [(None, "follow", ["ssdr_knit.npz", role, *knit(role)]) for role in ROLES]
-    yield "paint", [("crew7.blend", "paint", [sheet, str(size), *part]) for sheet, size in SHEETS.items() for part in (PASSES[:2], PASSES[2:])]
-    yield "sheets", [(None, "sheets", [sheet, part]) for sheet in SHEETS for part in PASSES]
     yield "recut", [("crew7.blend", "recut", ["ssdr_knit.npz"])]
-    yield "join", [("crew7b.blend", "join", [])]
+    yield "vest", [("crew7b.blend", "vest", [])]
+    yield "paint", [("crew7c.blend", "paint", [sheet, str(size), *part]) for sheet, size in SHEETS.items() for part in (PASSES[:2], PASSES[2:])]
+    yield "sheets", [(None, "sheets", [sheet, part]) for sheet in SHEETS for part in PASSES]
+    yield "join", [("crew7c.blend", "join", [])]
     yield "export", [("crew8.blend", "export", [str(HERE / "Export/SK_CarrierCrew.glb")])]
 
 
@@ -60,6 +62,7 @@ def main():
         options.add_argument(f"--{name}", required=True, type=pathlib.Path)
     options.add_argument("--from", dest="first", default="marks")
     options.add_argument("--until", dest="last", default="export")
+    options.add_argument("--jobs", type=int, default=6, help="programs side by side; a Blender takes up to 2.5 GB")
     options = options.parse_args()
     work = options.work.resolve()
     (work / "tex").mkdir(parents=True, exist_ok=True)
@@ -75,6 +78,7 @@ def main():
             for old in work.glob("sim6*.npz"):              # the folds of an earlier run
                 old.unlink()
         runs = []
+        failed = None
         for i, (blend, script, arguments) in enumerate(steps):
             path = str(HERE / f"Crew/{script}.py")
             if blend is None:
@@ -83,13 +87,15 @@ def main():
                 threads = "1" if name == "cloth" else "4"
                 command = [str(options.blender), "-b", "--factory-startup", "--disable-autoexec", "-t", threads, *([blend] if blend else []),
                            "--python-exit-code", "1", "-P", path, "--", *arguments]
+            while len([run for _, run in runs if run.poll() is None]) >= max(options.jobs, 1):
+                time.sleep(0.5)
             log = work / f"log_{name}_{i}.txt"
             runs.append((log, subprocess.Popen(command, cwd=work, env=environment, stdout=log.open("wb"), stderr=subprocess.STDOUT)))
         for log, run in runs:
-            if run.wait():
-                sys.exit(f"stage_crew.py: {name} failed ({run.returncode}); see {log}")
-        if name == "settle":
-            (work / "sim6_new.npz").replace(work / "sim6.npz")
+            if run.wait() and failed is None:
+                failed = f"stage_crew.py: {name} failed ({run.returncode}); see {log}"
+        if failed:
+            sys.exit(failed)
         print(name, "done", flush=True)
 
 

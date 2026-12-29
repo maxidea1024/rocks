@@ -215,7 +215,7 @@ g={}
 for o,k in ((tr,'tr'),(je,'je')): a=np.empty(len(o.data.vertices)*3,np.float32); o.data.vertices.foreach_get('co',a); g[k]=a; g[k+'pin']=np.array([(v.groups[0].weight if len(v.groups) else 0) for v in o.data.vertices],np.float32)
 np.savez(OUT+'/pre6.npz',**g)
 cloth(tr,-.045,.9); cloth(je,-.085,.16); sc.frame_end=F; t=time.time()
-CA=OUT+('/sim6.npz' if os.path.exists(OUT+'/sim6.npz') else '/sim5.npz'); Cc=np.load(CA) if os.path.exists(CA) else None
+CA=OUT+'/sim5.npz'; S6=[OUT+f'/sim6_{k}.npz' for k in ('tr','je')]; Cc={k:np.load(f)[k] for k,f in zip(('tr','je'),S6)} if all(map(os.path.exists,S6)) else np.load(CA) if os.path.exists(CA) else None
 if Cc is not None and len(Cc['tr'])==len(tr.data.vertices)*3 and len(Cc['je'])==len(je.data.vertices)*3:
     for o,k in ((tr,'tr'),(je,'je')): o.modifiers.clear(); o.data.vertices.foreach_set('co',Cc[k]); o.data.update()
 else:

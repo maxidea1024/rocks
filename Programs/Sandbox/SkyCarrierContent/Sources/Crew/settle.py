@@ -1,20 +1,23 @@
-# drapes the jersey and the trousers in a half bent pose and carries the folds back to the rest pose
+# drapes the jersey and the trousers in an easy stance and carries the folds back to the rest pose
 import os,bpy,sys,time,runpy,math
 import numpy as np
 from mathutils import Vector as V,Matrix
-OUT=os.environ['CREW_WORK']; O=bpy.data.objects; sc=bpy.context.scene; G=np.load(OUT+'/pre6.npz'); F=62; rig=O['Rig']; PB=rig.pose.bones; key={'Trousers':'tr','Jersey':'je'}
+OUT=os.environ['CREW_WORK']; O=bpy.data.objects; sc=bpy.context.scene; G=np.load(OUT+'/pre6.npz'); F=62; rig=O['Rig']; PB=rig.pose.bones; ONE=sys.argv[sys.argv.index('--')+1]; key={ONE:{'Trousers':'tr','Jersey':'je'}[ONE]}   # one garment a run: they never touch
 ns=runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'pose.py')); ns_=ns
 def keys(f):
     for b in PB: b.rotation_mode='QUATERNION'; b.keyframe_insert('rotation_quaternion',frame=f); b.keyframe_insert('location',frame=f)
 keys(1)
-ns['trunk']((0,18,0),(0,0,.80),(2,20,0),(0,22,0),(0,22,0),(0,14,0),(0,6,0)); ns['leg']('L',(.15,-.30,.085),(.25,-1,.2)); ns['foot']('L',10); ns['leg']('R',(-.16,.32,.10),(-.15,-1,-.2)); ns['foot']('R',-10,12,0)
-ns['clav']('R',6,12); ns['clav']('L',2,2); c=ns['head']('UpperArm_R'); ns['arm']('R',c+V((-.25,-.38,.0)),(-.6,.3,-.8)); c=ns['head']('UpperArm_L'); ns['arm']('L',c+V((.24,-.14,-.36)),(.6,.8,0)); keys(18)
+# the stance they stand in most, level and facing ahead: a stride or a turned hip would leave its folds winding round the seat for good
+ns['trunk']((0,2,0),(0,-.012,.905),(0,2,0),(0,3,0),(0,3,0),(0,2,0),(0,0,0)); ns['leg']('L',(.180,-.035,.085),(.25,-1,0)); ns['foot']('L',12); ns['leg']('R',(-.180,.065,.085),(-.25,-1,0)); ns['foot']('R',-14)
+for s,x in (('L',1),('R',-1)): ns['clav'](s,4,2); c=ns['head']('UpperArm_'+s); ns['arm'](s,c+V((.27*x,-.20,-.36)),(.6*x,.8,0))
+keys(18)
 sc.frame_start=1; sc.frame_end=F; sc.frame_set(1)
 def col(o,th): o.modifiers.new('c','COLLISION'); o.collision.thickness_outer=th; o.collision.cloth_friction=8
 lt=O['BodyCollide']; print('BODY',[m.type for m in lt.modifiers],len(lt.data.vertices)); col(lt,.003); col(O['Boots'],.003)
 for n in list(O.keys()):
-    if n not in ('Rig','BodyCollide','Boots','Trousers','Jersey'): bpy.data.objects.remove(O[n])
-for n,(sh,bend) in {'Trousers':(-.05,.6),'Jersey':(-.085,.14)}.items():
+    if n not in ('Rig','BodyCollide','Boots',ONE): bpy.data.objects.remove(O[n])
+for n,(sh,bend) in {'Trousers':(-.012,1.2),'Jersey':(-.085,.14)}.items():
+    if n!=ONE: continue
     o=O[n]; o.modifiers.clear(); a=G[key[n]]; assert len(a)==len(o.data.vertices)*3; o.data.vertices.foreach_set('co',a); o.data.update(); g=o.vertex_groups.new(name='pin')
     for i,w in enumerate(G[key[n]+'pin']):
         if w>0: g.add([i],float(w),'REPLACE')
@@ -30,4 +33,4 @@ for n,k in key.items():
         w=[(names[g.group],g.weight) for g in v.groups if names[g.group]!='pin']; q=sum(x[1] for x in w)
         for b,x in w: M[v.index]+=S[b]*(x/q)
     H=np.concatenate([P,np.ones((len(P),1))],1); R=np.linalg.solve(M,H[:,:,None])[:,:3,0]; d=np.linalg.norm(R-G[k].reshape(-1,3),axis=1); print('BACK',n,'moved mean %.4f p99 %.4f max %.4f'%(d.mean(),np.percentile(d,99),d.max()),'bad',int(np.isnan(R).sum())); r[k]=R.astype(np.float32).ravel()
-np.savez(OUT+'/sim6_new.npz',**r); bpy.ops.wm.save_as_mainfile(filepath=OUT+'/simpose.blend')
+np.savez(OUT+f'/sim6_{key[ONE]}.npz',**r)
