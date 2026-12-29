@@ -203,7 +203,9 @@ Result<void> GraphArrowLayer::OnPaint(ui::PaintList& list, int32 layer) const no
             continue;
         }
 
-        LinearColor color = arrow.lit ? style_.selectionColor : style_.titleTextColor;
+        LinearColor color = arrow.lit ? style_.selectionColor
+                                      : LinearColor::Lerp(style_.titleTextColor,
+                                                          style_.activityColor, arrow.activity);
         if (emphasis_ && !arrow.emphasized) {
             color = ApplyWireEmphasis(GraphWireLook{color, GraphArrowThickness}, false,
                                       darkFraction_, fraction)

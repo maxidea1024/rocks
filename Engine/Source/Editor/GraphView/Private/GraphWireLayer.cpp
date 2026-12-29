@@ -392,11 +392,14 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
             wire.painted.color.a *= GraphSlicedWireAlpha;
         }
 
-        const GraphWireActivity activity =
-            activity_.IsBound() ? activity_.Execute(wire.edge) : GraphWireActivity{};
+        const GraphWireActivity activity = activity_.IsBound() && !wire.isDisabled
+                                               ? activity_.Execute(wire.edge)
+                                               : GraphWireActivity{};
         wire.painted = ApplyWireActivity(wire.painted, activity);
-        // 값을 보이는 동안 두께는 세기의 뜻이다. 강조는 색만 바꾼다(UE와 같다).
-        if (activity.kind != GraphWireActivityKind::None) {
+        // 값을 보이는 동안 두께는 세기의 뜻이다. 강조는 색만 바꾼다(UE와 같다). Idle과 Weight의
+        // 두께는 위에서 정했다.
+        if (activity.kind == GraphWireActivityKind::Signal ||
+            activity.kind == GraphWireActivityKind::Value) {
             wire.painted.thickness = wire.look.thickness;
         }
 

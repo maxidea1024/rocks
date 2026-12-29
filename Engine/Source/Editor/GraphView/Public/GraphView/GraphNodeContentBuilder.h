@@ -5,6 +5,7 @@
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphNodeInnerPins.h>
+#include <GraphView/GraphNodeLiveContentSource.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphVisualRegistry.h>
@@ -45,7 +46,15 @@ struct GraphNodeContentInput {
     uint32 nestedIssueCount = 0;
     nodegraph::GraphDiagnosticSeverity nestedIssueSeverity =
         nodegraph::GraphDiagnosticSeverity::Info;
+    // 실행 칸을 주는 편집기 처리기다(없으면 실행 칸도 없다).
+    const GraphNodeLiveContentSource* liveContents = nullptr;
 };
+
+// node의 실행 칸의 크기다. 쓸 수 없는 크기(비유한 값, 0 이하)나 실행 칸을 둘 수 없는 내용(재경유
+// 점, 테두리 노드, 연결 노드, 핀 목록을 모르는 노드)이면 0이다. content는 꼴만 본다.
+ROCKS_GRAPHVIEW_API Vec2 ReadGraphNodeLiveSize(const GraphNodeLiveContentSource& source,
+                                               const nodegraph::GraphNode& node,
+                                               const GraphNodeContent& content) noexcept;
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀
 // 목록 순서이고, 고급 핀은 펼침이 꺼져 있으면 연결 없는 것만 숨기며, 핀 표시 방식(흐름 핀은 늘
@@ -59,6 +68,9 @@ struct GraphNodeContentInput {
 //
 // 본문(11.4.17절)은 bodies가 있다고 답한 노드만 갖는다. 접힘은 배치를 따르고, 배치가 없으면 접혀
 // 있다.
+//
+// 실행 칸(11.4.24절)은 liveContents가 유한하고 0보다 큰 크기를 준 상자 노드만 갖는다. 재경유 점과
+// 핀 목록을 모르는 노드는 묻지 않는다.
 //
 // 안쪽 핀(11.4.19절)은 innerPins가 답한 핀 가운데 보이는 것에만 붙는다. 읽지 못하면 Warning을
 // 남기고 안쪽 핀 없이 만든다.

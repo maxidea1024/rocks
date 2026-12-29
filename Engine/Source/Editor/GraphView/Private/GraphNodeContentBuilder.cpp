@@ -297,6 +297,18 @@ void FillInnerPins(const GraphNodeContentInput& input, Allocator& allocator,
 
 } // namespace
 
+Vec2 ReadGraphNodeLiveSize(const GraphNodeLiveContentSource& source,
+                           const nodegraph::GraphNode& node,
+                           const GraphNodeContent& content) noexcept {
+    if (content.form != GraphNodeForm::Box || content.reroute ||
+        content.issue != GraphNodeIssue::None) {
+        return {};
+    }
+
+    const Optional<Vec2> size = source.LiveContentSize(node);
+    return size && size->IsFinite() && size->x > 0.0f && size->y > 0.0f ? *size : Vec2{};
+}
+
 Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentInput& input,
                                    GraphNodeContent& out) noexcept {
     const nodegraph::GraphDocument& document = input.view.Document();
@@ -327,6 +339,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.bodyShown = false;
     out.bodyLive = false;
     out.bodySize = Vec2{};
+    out.liveSize = Vec2{};
     out.controls = {};
     out.innerLinks.Clear();
     out.innerEditable = false;
@@ -512,6 +525,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         }
 
         if (rows) {
+            if (input.liveContents != nullptr) {
+                out.liveSize = ReadGraphNodeLiveSize(*input.liveContents, node, out);
+            }
+
             FillInnerPins(input, allocator, out);
         }
     }

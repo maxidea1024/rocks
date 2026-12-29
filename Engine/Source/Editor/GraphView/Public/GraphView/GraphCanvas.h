@@ -21,9 +21,12 @@
 #include <GraphView/GraphInnerPinHost.h>
 #include <GraphView/GraphPinValueSink.h>
 #include <GraphView/GraphPinValueWriter.h>
+#include <GraphView/GraphNodeActivity.h>
+#include <GraphView/GraphNodeActivitySource.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeControls.h>
+#include <GraphView/GraphNodeLiveContentSource.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
@@ -75,6 +78,7 @@ class GraphActionMenu;
 struct GraphArrangeGroups;
 struct GraphArrowEntry;
 class GraphArrowLayer;
+class GraphCaptionLayer;
 class GraphCommentLayer;
 struct GraphBoxItem;
 struct GraphConnectLine;
@@ -574,6 +578,29 @@ public:
     // 쥔다. 세기가 바뀌면 RefreshWireActivity를 부른다.
     void SetWireActivitySource(GraphWireActivitySource&& source) noexcept;
     void RefreshWireActivity() noexcept;
+    // 도는 그래프의 상태를 노드에 보이는 처리기다(11.4.24절 GD-V178). null이면 모든 노드가 평소
+    // 모양이다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다. 문서는 바뀌지 않는다.
+    void SetNodeActivitySource(const SharedPtr<GraphNodeActivitySource>& source) noexcept;
+    // 지금 그래프의 모든 노드에 상태를 다시 묻는다. 값이 바뀐 프레임마다 부른다. 노드의 크기는 다시
+    // 재지 않는다. 처리기가 없으면 할 일이 없다.
+    //
+    // 사용 예:
+    //   running->Read(trace);
+    //   canvas->RefreshNodeActivity();
+    //   canvas->RefreshWireActivity();
+    void RefreshNodeActivity() noexcept;
+    // node의 지금 상태다(값은 0에서 1로 잘랐다). 없는 노드면 None이다.
+    GraphNodeActivity NodeActivity(Guid node) const noexcept;
+    // 활동의 글의 층이다(시험·진단).
+    const GraphCaptionLayer* CaptionLayer() const noexcept;
+
+    // 노드 안의 실행 칸을 주는 처리기다(11.4.24절 GD-V182). null이면 모든 노드가 처음 크기로
+    // 돌아간다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다.
+    void SetNodeLiveContentSource(const SharedPtr<GraphNodeLiveContentSource>& source) noexcept;
+    // 지금 그래프의 모든 노드에 실행 칸의 크기를 다시 묻고, 달라진 노드만 다시 채운다. 대상을
+    // 고르거나 없앨 때 부른다.
+    void RefreshNodeLiveContent() noexcept;
+
     // 마지막 배치에서 화면 안에 있는 연결선을 edges 끝에 더한다. 오류: 할당 실패.
     Result<void> CollectVisibleWires(Array<nodegraph::GraphEdge>& edges) const noexcept;
 
@@ -1213,6 +1240,8 @@ private:
         bool looksStale = false;
         // 핀 흐림을 정한 연결 drag 판정의 번호다(connectDimEpoch_와 다르면 다시 정한다).
         uint32 dimEpoch = 0;
+        // 처리기가 마지막으로 답한 상태다(범위 안으로 자른 값). 노드를 다시 채워도 남는다.
+        GraphNodeActivity activity;
     };
 
     // 노드 하나의 진단 표지다(가장 높은 심각도와 줄로 나눈 글 전부).
@@ -1630,6 +1659,8 @@ private:
 
     // 펼친 노드의 본문을 채우거나 뗀다(FillNode — 실패는 Warning, 자리는 빈 채다).
     void FillNodeBody(Guid node, bool shown, GraphNodeElement& element) noexcept;
+    // 실행 칸의 내용을 채우거나 뗀다(규칙은 FillNodeBody와 같다).
+    void FillNodeLiveContent(Guid node, bool shown, GraphNodeElement& element) noexcept;
     // 노드 Element를 다시 채우거나 만든 뒤 화살표 줄 바탕을 맞춘다. 다시 채우지 않은 Element의
     // 바탕은 둔다. 다시 채운 Element는 줄이 옮겨졌을 수 있어 hover를 지우고(다음 포인터 이동이 다시
     // 건다), 누르는 중의 Pressed만 되건다.
@@ -1884,8 +1915,19 @@ private:
     bool RefusesConnect(const GraphHit& hit) const noexcept;
     // 연결 drag에서 이을 수 없는 테두리 노드를 흐리게 한다.
     void ApplyBorderDim(const nodegraph::GraphReadView& view, GraphNodeElement& element) noexcept;
-    // 관련 없는 노드의 흐림과 이을 수 없는 노드의 흐림을 합친 투명도다.
-    float NodeOpacity(const GraphNodeElement& element) const noexcept;
+    // 관련 없는 노드, 이을 수 없는 노드, 돌지 않는 노드의 흐림 가운데 가장 낮은 투명도다. 노드의
+    // 투명도는 여기서만 정한다.
+    float NodeOpacity(Guid node, const NodeEntry& entry) const noexcept;
+    // NodeOpacity를 노드와 그 글에 준다.
+    void ApplyNodeOpacity(Guid node, NodeEntry& entry) noexcept;
+    // 상태를 노드에 준다. 글의 번호가 바뀌었으면 참이다.
+    bool ApplyNodeActivity(Guid node, const GraphNodeActivity& activity, NodeEntry& entry) noexcept;
+    // 화살표 하나의 세기다(연결 노드들의 상태에서).
+    float ArrowActivity(const GraphArrowEntry& arrow) const noexcept;
+    // 화살표마다의 세기를 다시 정하고 바뀌었으면 다시 그린다.
+    void RefreshArrowActivity() noexcept;
+    // 화면 둘레의 노드 위에 글을 놓는다(배치에서, 노드를 놓은 뒤).
+    Result<void> PlaceCaptions(const ui::Geometry& geometry) noexcept;
     // 시작 핀 가운데 하나라도 pin에 이을 수 있는가다. 판정하지 못하면 참이다(놓을 때 다시 본다).
     bool AcceptsConnect(const nodegraph::GraphReadView& view, const GraphPinRef& pin) noexcept;
     // 재경유 점의 direction 쪽 핀이다(점이 아니면 비었다).
@@ -1967,6 +2009,7 @@ private:
     SharedPtr<GraphWireLayer> wireLayer_;
     SharedPtr<GraphArrowLayer> arrowLayer_;
     SharedPtr<GraphNodeLayer> nodeLayer_;
+    SharedPtr<GraphCaptionLayer> captionLayer_;
     SharedPtr<GraphOverlayLayer> overlayLayer_;
     SharedPtr<const GraphVisualRegistry> visuals_;
     // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
@@ -2013,6 +2056,12 @@ private:
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
     SharedPtr<GraphNodeBodySource> bodySource_;
+    SharedPtr<GraphNodeActivitySource> activitySource_;
+    SharedPtr<GraphNodeLiveContentSource> liveContentSource_;
+    // 글이 있는 노드가 있었다(없으면 배치에서 찾지 않는다).
+    bool hasCaptions_ = false;
+    // 배치에서 다시 쓰는 목록이다.
+    Array<Guid> captionNodes_;
     SharedPtr<GraphNodeControls> controls_;
     SharedPtr<GraphNodeInnerPins> innerPins_;
     PreviewNodeHandler onPreviewNode_;

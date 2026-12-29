@@ -305,6 +305,7 @@ void GraphCanvas::UpdateArrowLooks() noexcept {
         arrow.emphasized = leaves || over;
         arrow.lit = arrow.emphasized || selected;
         arrow.faded = IsFaded(arrow.from) || IsFaded(arrow.to);
+        arrow.activity = ArrowActivity(arrow);
         any = any || arrow.emphasized;
         overLink = overLink || over;
     }

@@ -478,6 +478,11 @@ void GraphNodeElement::SetSelected(bool selected) noexcept {
     }
 
     selected_ = selected;
+    // 고른 노드는 층이 뒤에 그린다(그리는 차례가 바뀐다).
+    if (Element* parent = Parent(); parent != nullptr) {
+        parent->InvalidateArrangement();
+    }
+
     InvalidatePaint();
 }
 
@@ -600,6 +605,29 @@ Result<void> GraphNodeElement::SetBody(const SharedPtr<ui::Element>& body) noexc
     }
 
     body_ = body;
+    return Result<void>::Success();
+}
+
+Result<void> GraphNodeElement::SetLiveContent(const SharedPtr<ui::Element>& content) noexcept {
+    if (content.Get() == liveContent_.Get()) {
+        return Result<void>::Success();
+    }
+
+    if (liveContent_) {
+        (void)RemoveChild(*liveContent_);
+        liveContent_ = {};
+    }
+
+    if (!content) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(content); !added) {
+        return added;
+    }
+
+    liveContent_ = content;
+    ApplyDetail();
     return Result<void>::Success();
 }
 
@@ -743,6 +771,13 @@ void GraphNodeElement::ApplyDetail() noexcept {
         bubbleLabel_->SetVisibility(BubbleShown() ? shown : hidden);
     }
 
+    // 자리가 없는 동안에는 놓이지 않으므로 숨긴다.
+    if (liveContent_) {
+        const bool hasRoom = content_.liveSize.y > 0.0f;
+        liveContent_->SetVisibility(
+            hasRoom && detail_ >= GraphDetail::Medium ? ui::Visibility::Visible : hidden);
+    }
+
     // 제목의 다른 그림처럼 Lowest에서는 숨긴다.
     if (nestedIssue_) {
         nestedIssue_->SetVisibility(detail_ == GraphDetail::Lowest ? hidden
@@ -857,6 +892,7 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     input.addInputSize = LabelSize(addInputLabel_);
     input.addOutputSize = LabelSize(addOutputLabel_);
     input.bodySize = content_.bodyShown ? content_.bodySize : Vec2{};
+    input.liveSize = content_.liveSize;
     input.reroute = content_.reroute;
     input.form = content_.form;
     input.cornerRadius = content_.cornerRadius;
@@ -936,6 +972,12 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
 
     if (body_ && layout_.hasBody) {
         if (auto placed = body_->Arrange(BoxGeometry(geometry, layout_.body)); !placed) {
+            return placed;
+        }
+    }
+
+    if (liveContent_ && layout_.hasLive) {
+        if (auto placed = liveContent_->Arrange(BoxGeometry(geometry, layout_.live)); !placed) {
             return placed;
         }
     }

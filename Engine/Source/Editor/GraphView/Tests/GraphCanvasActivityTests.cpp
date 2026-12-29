@@ -277,6 +277,53 @@ TEST(GraphView_WireActivityLook) {
                dim));
     CHECK(Near(colorAt(GraphWireActivityKind::Signal, 0.0f), look.color));
     CHECK(Near(colorAt(GraphWireActivityKind::None, 0.0f), look.color));
+
+    // 가중은 굵기도 바꾼다. 돌지 않는 선은 가중 0보다 가늘다.
+    const auto thicknessAt = [&](GraphWireActivityKind kind, float level) noexcept {
+        return editor::ApplyWireActivity(look, {.kind = kind, .level = level, .history = {}})
+            .thickness;
+    };
+    CHECK(Near(colorAt(GraphWireActivityKind::Idle, 1.0f), dim));
+    CHECK(Near(thicknessAt(GraphWireActivityKind::Idle, 1.0f), editor::GraphIdleWireThickness));
+    CHECK(Near(colorAt(GraphWireActivityKind::Weight, 0.0f), dim));
+    CHECK(Near(colorAt(GraphWireActivityKind::Weight, 1.0f), look.color));
+    CHECK(Near(thicknessAt(GraphWireActivityKind::Weight, 0.0f),
+               editor::GraphWeightWireMinThickness));
+    CHECK(Near(thicknessAt(GraphWireActivityKind::Weight, 0.5f),
+               (editor::GraphWeightWireMinThickness + editor::GraphWeightWireMaxThickness) * 0.5f));
+    CHECK(Near(thicknessAt(GraphWireActivityKind::Weight, 9.0f),
+               editor::GraphWeightWireMaxThickness));
+    CHECK(
+        Near(thicknessAt(GraphWireActivityKind::Weight, platform::PlatformMath::QuietNaN<float>()),
+             editor::GraphWeightWireMinThickness));
+    CHECK(Near(thicknessAt(GraphWireActivityKind::Value, 0.0f), Thickness));
+    CHECK(Near(thicknessAt(GraphWireActivityKind::None, 0.0f), Thickness));
+}
+
+// 끈 노드에 닿은 선에는 묻지 않고 끈 모양을 지킨다.
+TEST(GraphView_DisabledWireHasNoActivity) {
+    CanvasBench bench;
+    TestEnv& env = bench.env;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = *bench.canvas;
+    const GraphEdge disabled = MakeEdge(SampleAdd, env.pinResult, SampleToggle, env.pinIn);
+    const GraphEdge enabled = MakeEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA);
+    REQUIRE(canvas.JumpToNode(SampleAdd) && bench.Paint());
+    const Optional<GraphWireLook> plain = canvas.PaintedWireLook(disabled);
+    REQUIRE(plain);
+    uint32 askedDisabled = 0;
+    canvas.SetWireActivitySource(
+        GraphWireActivitySource::CreateLambda([&askedDisabled](const GraphEdge& edge) noexcept {
+            askedDisabled += edge.toNode == SampleToggle || edge.fromNode == SampleToggle ? 1 : 0;
+            return GraphWireActivity{
+                .kind = GraphWireActivityKind::Weight, .level = 1.0f, .history = {}};
+        }));
+    REQUIRE(bench.Paint());
+    CHECK(askedDisabled == 0);
+    REQUIRE(canvas.PaintedWireLook(disabled) && canvas.PaintedWireLook(enabled));
+    CHECK(Near(canvas.PaintedWireLook(disabled)->color, plain->color));
+    CHECK(Near(canvas.PaintedWireLook(disabled)->thickness, plain->thickness));
+    CHECK(Near(canvas.PaintedWireLook(enabled)->thickness, editor::GraphWeightWireMaxThickness));
 }
 
 // 화면 안 연결선에만 세기를 묻고 띠나 색으로 보인다. 떼면 평소 모양이다.
@@ -295,6 +342,12 @@ TEST(GraphView_CanvasWireActivity) {
     Array<GraphEdge> visible(env.allocator);
     REQUIRE(canvas.CollectVisibleWires(visible));
     CHECK(!visible.IsEmpty() && visible.Size() <= canvas.WireCount());
+    // 끈 노드에 닿은 선은 묻지 않는다.
+    usize enabledCount = 0;
+    for (const GraphEdge& edge : visible) {
+        const bool disabled = edge.fromNode == SampleToggle || edge.toNode == SampleToggle;
+        enabledCount += disabled ? 0 : 1;
+    }
 
     canvas.SetWireActivitySource(
         GraphWireActivitySource::CreateLambda([&probe](const GraphEdge& edge) noexcept {
@@ -305,7 +358,7 @@ TEST(GraphView_CanvasWireActivity) {
             return same ? probe.activity : GraphWireActivity{};
         }));
     REQUIRE(bench.Paint());
-    CHECK(probe.asked == visible.Size());
+    CHECK(probe.asked == enabledCount);
     CHECK(canvas.PaintedWireSignal(probe.edge) == 0.75f);
     CHECK(canvas.PaintedWireSignal(other) == 0.0f);
 

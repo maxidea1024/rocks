@@ -1,7 +1,6 @@
 #include "GraphGestureRules.h"
 #include "GraphPinDirection.h"
 
-#include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 
@@ -121,11 +120,6 @@ void GraphCanvas::ApplyBorderDim(const nodegraph::GraphReadView& view,
     const Optional<GraphPinRef> target =
         BorderPin(node, OppositePinDirection(connectPins_[0].direction));
     element.SetNodeDimmed(!target || !AcceptsConnect(view, *target));
-}
-
-float GraphCanvas::NodeOpacity(const GraphNodeElement& element) const noexcept {
-    const float faded = IsFaded(element.Content().node) ? GraphFadedOpacity : 1.0f;
-    return element.NodeDimmed() ? math::Min(faded, nodeStyle_.dimmedNodeAlpha) : faded;
 }
 
 } // namespace rocks::editor

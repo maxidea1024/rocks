@@ -800,7 +800,7 @@ void GraphCanvas::ApplyVisibleConnectDims() noexcept {
 
         entry.dimEpoch = connectDimEpoch_;
         ApplyConnectDims(view, *entry.element);
-        (void)entry.element->SetRenderOpacity(NodeOpacity(*entry.element));
+        ApplyNodeOpacity(id, entry);
     }
 }
 
@@ -838,7 +838,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     for (const Guid& id : connectDimmed_) {
         if (NodeEntry* entry = nodes_.Find(id)) {
             entry->element->ClearPinDimming();
-            (void)entry->element->SetRenderOpacity(NodeOpacity(*entry->element));
+            ApplyNodeOpacity(id, *entry);
             entry->dimEpoch = 0;
         }
     }

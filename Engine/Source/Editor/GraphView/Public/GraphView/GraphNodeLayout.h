@@ -46,6 +46,8 @@ struct GraphNodeLayoutInput {
     Vec2 addOutputSize{};
     // 펼친 본문의 크기다(0이면 본문 없음).
     Vec2 bodySize{};
+    // 실행 칸의 크기다(11.4.24절 — 0이면 없음). 상자 노드만 본다.
+    Vec2 liveSize{};
     // 재경유 점인지다(11.4.15절 GD-V121). 크기는 rerouteSize이고 모든 핀이 가운데 한 점에 모인다.
     // 제목·이름·편집기·띠·화살표는 보지 않는다.
     bool reroute = false;
@@ -128,6 +130,8 @@ struct GraphNodeLayout {
     GraphAddPinLayout addOutput;
     bool hasBody = false;
     Box2<float> body;
+    bool hasLive = false;
+    Box2<float> live;
 };
 
 // 노드 기본 시각의 배치를 계산한다(Docs/Design/NodeGraph 11.4절 NG5b — UE SGraphNode·SGraphPin
@@ -143,6 +147,9 @@ struct GraphNodeLayout {
 // (ChooseGraphNodeBodySide). 본문이 있는 열은 본문 폭보다 좁지 않다. 제목 화살표는 제목 줄의
 // 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에, 메뉴 단추는 다시 그 왼쪽에 붙는다. 하위 그래프
 // 안의 진단 그림은 그 단추들의 왼쪽 자리 가운데에 있다.
+//
+// 실행 칸(liveSize)은 핀과 본문의 아래, 띠의 위에 온다. 폭은 노드의 폭이고 노드는 그 폭보다 좁지
+// 않다.
 //
 // 안쪽 핀(innerSize)은 핀 위젯과 같은 줄에서 노드 가운데 쪽에 있고, 줄마다 같은 자리에서 끝난다.
 // 줄은 안쪽 핀보다 낮지 않다. 안쪽 핀은 핀 적중 상자(widget)에 들지 않는다.

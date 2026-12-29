@@ -1,5 +1,7 @@
+#include "GraphCommentRules.h"
 #include "GraphNodePaintTools.h"
 
+#include <Core/Math/MathUtility.h>
 #include <GraphView/GraphNodeElement.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/StyleBrush.h>
@@ -7,6 +9,26 @@
 // 테두리 노드와 연결 노드의 그림이다(Docs/Design/NodeGraph 11.4.23절 GD-V168·GD-V169). 제목·띠·오류
 // 글자는 자식 레이블이다.
 namespace rocks::editor {
+
+namespace {
+
+// 온 바퀴의 호를 나누는 수다.
+constexpr usize LinkProgressSteps = 32;
+
+} // namespace
+
+void GraphNodeElement::SetActivity(float level, const Optional<float>& progress) noexcept {
+    if (level == activityLevel_ && progress == activityProgress_) {
+        return;
+    }
+
+    activityLevel_ = level;
+    activityProgress_ = progress;
+    // 상자와 재경유 점의 그림에는 쓰지 않는다.
+    if (content_.form != GraphNodeForm::Box) {
+        InvalidatePaint();
+    }
+}
 
 void GraphNodeElement::SetLinkDirection(Vec2 direction) noexcept {
     if (direction == linkDirection_) {
@@ -64,7 +86,12 @@ Result<void> GraphNodeElement::PaintBorderNode(ui::PaintList& list, int32 layer,
     const float radius = BodyCornerRadius();
     const ui::Geometry whole = BoxGeometry(geometry, Box2<float>({0, 0}, layout_.size));
     const ui::Geometry inside = BoxGeometry(geometry, layout_.inside);
-    const LinearColor border = BorderLit() ? style_.borderNodeHoverColor : style_.borderNodeColor;
+    const LinearColor border =
+        BorderLit()
+            ? style_.borderNodeHoverColor
+            : LinearColor::Lerp(style_.borderNodeColor, style_.activityColor, activityLevel_);
+    const LinearColor fill =
+        LinearColor::Lerp(style_.titleBackgroundColor, style_.activityBodyColor, activityLevel_);
     if (auto painted = list.TryAddBrush(whole, FillBrush(AllCorners(layout_.cornerRadius)),
                                         WithAlpha(border, alpha), layer);
         !painted) {
@@ -72,9 +99,7 @@ Result<void> GraphNodeElement::PaintBorderNode(ui::PaintList& list, int32 layer,
     }
 
     const ui::Brush body = FillBrush(AllCorners(radius));
-    if (auto painted =
-            list.TryAddBrush(inside, body, WithAlpha(style_.titleBackgroundColor, alpha), layer);
-        !painted) {
+    if (auto painted = list.TryAddBrush(inside, body, WithAlpha(fill, alpha), layer); !painted) {
         return painted;
     }
 
@@ -168,10 +193,40 @@ Result<void> GraphNodeElement::PaintLinkBadge(ui::PaintList& list, int32 layer,
                          color);
 }
 
+Result<void> GraphNodeElement::PaintLinkProgress(ui::PaintList& list, int32 layer,
+                                                 const ui::Geometry& geometry) const noexcept {
+    if (!activityProgress_ || *activityProgress_ <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    const float progress = math::Min(*activityProgress_, 1.0f);
+    const usize steps = math::Clamp(
+        static_cast<usize>(math::Ceil(progress * static_cast<float>(LinkProgressSteps))), usize{1},
+        LinkProgressSteps);
+    const Vec2 center = layout_.size * 0.5f;
+    const float radius =
+        layout_.cornerRadius + style_.linkProgressGap + style_.linkProgressWidth * 0.5f;
+    Vec2 points[LinkProgressSteps + 1];
+    for (usize step = 0; step <= steps; ++step) {
+        const float turn = progress * static_cast<float>(step) / static_cast<float>(steps);
+        const float angle = turn * math::TwoPi<float>;
+        points[step] = center + Vec2{math::Sin(angle), -math::Cos(angle)} * radius;
+    }
+
+    ui::LineStyle line;
+    line.color = WithAlpha(style_.activityColor, FormAlpha());
+    line.thickness = style_.linkProgressWidth;
+    line.antialias = true;
+    return list.TryAddLines(geometry, Span<const Vec2>(points, steps + 1), line, layer);
+}
+
 Result<void> GraphNodeElement::PaintLinkNode(ui::PaintList& list, int32 layer,
                                              const ui::Geometry& geometry) const noexcept {
     const float alpha = FormAlpha();
-    const LinearColor fill = linkLit_ ? style_.selectionColor : style_.linkNodeColor;
+    const bool showsActivity = !linkLit_ && activityLevel_ > 0.0f;
+    const LinearColor fill =
+        linkLit_ ? style_.selectionColor
+                 : LinearColor::Lerp(style_.linkNodeColor, style_.activityColor, activityLevel_);
     const ui::Geometry whole = BoxGeometry(geometry, Box2<float>({0, 0}, layout_.size));
     if (auto painted = list.TryAddBrush(whole, FillBrush(AllCorners(layout_.cornerRadius)),
                                         WithAlpha(fill, alpha), layer);
@@ -187,7 +242,13 @@ Result<void> GraphNodeElement::PaintLinkNode(ui::PaintList& list, int32 layer,
         }
     }
 
-    const LinearColor color = WithAlpha(style_.titleTextColor, alpha);
+    if (auto painted = PaintLinkProgress(list, layer, geometry); !painted) {
+        return painted;
+    }
+
+    // 활동의 색 위에서도 그림이 읽히게 한다.
+    const LinearColor color =
+        WithAlpha(showsActivity ? GraphCommentTextColor(fill) : style_.titleTextColor, alpha);
     if (layout_.hasIcon) {
         // 그림만 원의 가운데에서 돌린다.
         const ui::Geometry turned = geometry.MakeChild(

@@ -336,7 +336,8 @@ void GraphNodeLayer::SetView(const GraphViewTransform& view) noexcept {
 
 void GraphNodeLayer::SetNodeStyle(const GraphNodeStyle& style) noexcept {
     style_ = style;
-    InvalidatePaint();
+    // 화면 밖으로 번지는 폭도 바뀐다.
+    InvalidateArrangement();
 }
 
 Vec2 GraphNodeLayer::ComputeDesiredSize(float) const noexcept {

@@ -29,6 +29,8 @@ struct GraphWireEntry {
     uint64 sequence = 0;
     // 강조 전 모양이다(끝 노드를 다시 채우면 다시 정한다). SetLook으로 바꾼다.
     GraphWireLook look;
+    // 끈 노드에 닿아 있다. 활동을 묻지 않는다.
+    bool isDisabled = false;
     // 두 끝점(그래프 좌표)이다. placed는 두 끝 핀을 모두 찾았는지다.
     Vec2 graphStart{};
     Vec2 graphEnd{};

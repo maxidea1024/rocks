@@ -78,6 +78,7 @@ void GraphCanvas::UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept {
     const GraphVisualRegistry& visuals = Visuals();
     const PinSlot from = FindPinSlot(SourcePin(edge));
     const PinSlot to = FindPinSlot(TargetPin(edge));
+    wire->isDisabled = false;
     if (from.node == nullptr || to.node == nullptr) {
         // 끝 핀이 없는 선은 그리지 않는다(배치가 경고를 남긴다).
         wireLayer_->SetLook(*wire, ComputeWireLook(visuals.DefaultPinColor(nodesDomain_),
@@ -107,6 +108,7 @@ void GraphCanvas::UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept {
     // BlueprintConnectionDrawingPolicy).
     const bool disabledEnd = (source.disabledBanner && !output.passThrough) ||
                              (target.disabledBanner && !input.passThrough);
+    wire->isDisabled = disabledEnd;
     // 관련 없거나 쓰이지 않는 노드에 닿은 선이다(UE MaterialGraphConnectionDrawingPolicy).
     const bool unused = IsFaded(edge.fromNode) || IsFaded(edge.toNode) || IsUnused(edge.fromNode) ||
                         IsUnused(edge.toNode);

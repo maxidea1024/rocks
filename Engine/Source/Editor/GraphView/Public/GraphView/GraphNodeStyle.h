@@ -177,6 +177,12 @@ struct GraphNodeStyle {
     // 작은 그림이 원의 상자 밖으로 나가는 만큼과, 그 뒤에 까는 바탕 원의 여백이다.
     float linkBadgeOverhang = 3.0f;
     float linkBadgePadding = 1.0f;
+    // 도는 노드의 색(11.4.24절 GD-V178 — sRGB #E08A2E)이다. 고르기의 하늘색과 다르다. 본문은 글자가
+    // 읽히게 어두운 값(#5A3C1E)을 쓴다. 연결 노드의 진행은 원 밖의 호다: 원과의 간격과 두께.
+    LinearColor activityColor{0.7454f, 0.2542f, 0.0273f, 1.0f};
+    LinearColor activityBodyColor{0.1022f, 0.0452f, 0.0130f, 1.0f};
+    float linkProgressGap = 1.0f;
+    float linkProgressWidth = 2.0f;
     // 연결할 수 없는 노드 전체를 흐리게 하는 알파 배율이다(테두리 노드 — 핀의 그림이 없다).
     float dimmedNodeAlpha = 0.35f;
     // 재경유 점 노드의 크기다(11.4.15절 GD-V121 — UE SGraphNodeKnot NodeSpacerSize). 점은 가운데다.

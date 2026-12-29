@@ -118,6 +118,31 @@ public:
         return body_.Get();
     }
 
+    // 실행 칸의 내용을 넣는다(11.4.24절 GD-V182 — null이면 뗀다). 내용의 liveSize가 0이 아닐 때
+    // Layout().live 자리에 놓는다. 상세 등급이 Medium보다 낮으면 숨기고 자리는 남긴다. 내용을 다시
+    // 채워도 남는다. 오류: 자식으로 넣지 못함(내용 없이 남는다).
+    //
+    // 사용 예:
+    //   (void)element->SetLiveContent(source->MakeLiveContent(node).Value());
+    Result<void> SetLiveContent(const SharedPtr<ui::Element>& content) noexcept;
+
+    ui::Element* LiveContent() const noexcept {
+        return liveContent_.Get();
+    }
+
+    // 도는 세기(0에서 1)와 연결 노드의 진행(없으면 비었다)이다(11.4.24절 GD-V178). 테두리 노드의
+    // 테두리와 본문, 연결 노드의 원과 호가 바뀐다. 크기와 투명도는 그대로다. 내용을 다시 채워도
+    // 남는다. 같으면 아무것도 하지 않는다.
+    void SetActivity(float level, const Optional<float>& progress) noexcept;
+
+    float ActivityLevel() const noexcept {
+        return activityLevel_;
+    }
+
+    const Optional<float>& ActivityProgress() const noexcept {
+        return activityProgress_;
+    }
+
     // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
     // GraphIncompatiblePinTint를 곱한다). index는 그 방향 핀 줄 번호다(범위 밖은 무시). 내용을 다시
     // 채우면(SetContent) 모두 지워진다 — 캔버스가 다시 넣는다. 할당 실패는 Warning 로그와 함께
@@ -296,6 +321,9 @@ private:
                                const ui::Geometry& geometry) const noexcept;
     Result<void> PaintLinkBadge(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                                 LinearColor fill, LinearColor color) const noexcept;
+    // 연결 노드의 원 밖에 진행의 호를 그린다. 위에서 시작해 시계 방향이다.
+    Result<void> PaintLinkProgress(ui::PaintList& list, int32 layer,
+                                   const ui::Geometry& geometry) const noexcept;
     // 흰 그림 하나를 color로 칠한다. 키가 없으면 아무것도 하지 않는다.
     Result<void> PaintNodeIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                                const ui::VectorImageKey& icon, LinearColor color) const noexcept;
@@ -363,6 +391,10 @@ private:
     GraphInnerPinHost* innerPinHost_ = nullptr;
     // 도메인 본문이다(펼치지 않았거나 만들지 못했으면 비었다).
     SharedPtr<ui::Element> body_;
+    // 실행 칸의 내용이다.
+    SharedPtr<ui::Element> liveContent_;
+    float activityLevel_ = 0.0f;
+    Optional<float> activityProgress_;
     GraphPinValueSink* pinValueSink_ = nullptr;
     ui::Platform platform_{};
     GraphNodeBoundsSink* boundsSink_ = nullptr;

@@ -1,4 +1,5 @@
 #include "GraphArrowLayer.h"
+#include "GraphCaptionLayer.h"
 #include "GraphCommentLayer.h"
 #include "GraphLayoutLookup.h"
 #include "GraphNodeDirty.h"
@@ -112,14 +113,14 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       diagnostics_(allocator), nestedIssues_(allocator), nodes_(allocator), dirtyNodes_(allocator),
       edgeOps_(allocator), loggedPinFailures_(allocator), loggedFormMismatches_(allocator),
       staleWireNodes_(allocator), staleLookNodes_(allocator), relatedNodes_(allocator),
-      fadedItems_(allocator), unusedNodes_(allocator), states_(allocator), gridLines_(allocator),
-      selection_(allocator), preview_(allocator), commentSelection_(allocator),
-      commentPreview_(allocator), shownSelection_(allocator), dragNodes_(allocator),
-      dragComments_(allocator), renameText_(allocator), connectPins_(allocator),
-      connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      connectDimmed_(allocator), connectMoveNodes_(allocator), menuPins_(allocator),
-      menuEntries_(allocator), contextLinks_(allocator), contextLinkNodes_(allocator),
-      contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      captionNodes_(allocator), fadedItems_(allocator), unusedNodes_(allocator), states_(allocator),
+      gridLines_(allocator), selection_(allocator), preview_(allocator),
+      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
+      dragNodes_(allocator), dragComments_(allocator), renameText_(allocator),
+      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
+      connectTexts_(allocator), connectDimmed_(allocator), connectMoveNodes_(allocator),
+      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
+      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
       contextStraightenLabels_(allocator), selectionScratch_(allocator),
       platform_(GraphViewClipboard()), loggedPinValues_(allocator), pinValues_(allocator, this) {
     SetClipToBounds(true);
@@ -184,6 +185,22 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
     nodeLayer_ = layer.Value();
     nodeLayer_->SetNodeStyle(nodeStyle_);
+    // 활동의 글은 노드들의 위, 덧층의 아래다(11.4.24절 GD-V179).
+    auto captions = SharedPtr<GraphCaptionLayer>::TryMake(allocator, allocator, shaper_);
+    if (!captions) {
+        Log::Error(LogGraphView, "A graph canvas could not create its caption layer ({Error})",
+                   ErrorCodeName(captions.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(captions.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its caption layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    captionLayer_ = captions.Value();
+    captionLayer_->SetNodeStyle(nodeStyle_);
     // 덧층이 맨 위다(marquee — GD-V23).
     auto overlay = SharedPtr<GraphOverlayLayer>::TryMake(allocator, allocator);
     if (!overlay) {
@@ -586,8 +603,9 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
+    // 보기와 노드가 그대로면 건너뛴다. 활동의 글이 바뀌는 것만으로 노드를 다시 놓지 않는다.
     nodeLayer_->SetView(view_);
-    if (auto arranged = nodeLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+    if (auto arranged = nodeLayer_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
         !arranged) {
         return arranged;
     }
@@ -618,6 +636,10 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
             !arranged) {
             return arranged;
         }
+    }
+
+    if (auto placed = PlaceCaptions(geometry); !placed) {
+        return placed;
     }
 
     if (overlayLayer_.Get() == nullptr) {
@@ -1104,6 +1126,10 @@ void GraphCanvas::SetNodeStyle(const GraphNodeStyle& style) noexcept {
 
     if (arrowLayer_.Get() != nullptr) {
         arrowLayer_->SetNodeStyle(style);
+    }
+
+    if (captionLayer_.Get() != nullptr) {
+        captionLayer_->SetNodeStyle(style);
     }
 
     RequestNodeRebuild();
@@ -1696,6 +1722,11 @@ void GraphCanvas::ClearNodes() noexcept {
         arrowLayer_->SetEmphasis({}, false, 0.0f);
     }
 
+    if (captionLayer_.Get() != nullptr) {
+        captionLayer_->ClearCaptions();
+    }
+
+    hasCaptions_ = false;
     arrowsStale_ = false;
     arrowLooksStale_ = false;
     relatedNodes_.Clear();
@@ -2112,7 +2143,6 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                    const nodegraph::NodeLayout* layout, NodeEntry& entry) noexcept {
     entry.element->SetSelected(ShownSelected(node.id));
     entry.element->SetPreviewed(node.id == previewedNode_);
-    (void)entry.element->SetRenderOpacity(IsFaded(node.id) ? GraphFadedOpacity : 1.0f);
     entry.showAdvanced = layout != nullptr && layout->showAdvanced;
     entry.collapsed = layout == nullptr || layout->collapsed;
     entry.bubbleVisible = layout != nullptr && layout->bubbleVisible;
@@ -2143,7 +2173,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
         controls_.Get(),
         innerPins_.Get(),
         nested != nullptr ? nested->count : 0u,
-        nested != nullptr ? nested->severity : nodegraph::GraphDiagnosticSeverity::Info};
+        nested != nullptr ? nested->severity : nodegraph::GraphDiagnosticSeverity::Info,
+        liveContentSource_.Get()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.
@@ -2169,6 +2200,9 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
     }
 
     FillNodeBody(node.id, content.bodyShown, *entry.element);
+    FillNodeLiveContent(node.id, content.liveSize.y > 0.0f, *entry.element);
+    // 다시 채운 노드의 상태는 그대로다. 새 노드에만 묻는다.
+    const bool isNew = entry.element->FillRevision() == 0;
 
     // 화살표의 묶음은 꼴과 차례에서 나온다.
     const GraphNodeContent& before = entry.element->Content();
@@ -2193,6 +2227,11 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
 
     // 다시 채우면 흐림이 지워진다. 연결 drag 중이면 배치가 이 노드를 다시 정한다(GD-V29).
     entry.dimEpoch = 0;
+    if (isNew && activitySource_) {
+        (void)ApplyNodeActivity(node.id, activitySource_->Activity(node), entry);
+    }
+
+    ApplyNodeOpacity(node.id, entry);
     return Result<void>::Success();
 }
 

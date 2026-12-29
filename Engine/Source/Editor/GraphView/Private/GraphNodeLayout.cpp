@@ -397,14 +397,15 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.addInput = {};
     out.addOutput = {};
     out.hasBody = false;
+    out.hasLive = false;
     out.cornerRadius = style.bodyCornerRadius;
     out.inside = {};
     out.hasIcon = false;
     if (!ValidSize(input.titleSize) || !ValidSize(input.titleDetailsSize) ||
         !ValidSize(input.bannerSize) || !ValidSize(input.errorSize) || !ValidSize(input.bodySize) ||
-        !ValidSize(input.addInputSize) || !ValidSize(input.addOutputSize) ||
-        !ValidSize({input.cornerRadius, 0.0f}) || !ValidRows(input.inputs) ||
-        !ValidRows(input.outputs)) {
+        !ValidSize(input.liveSize) || !ValidSize(input.addInputSize) ||
+        !ValidSize(input.addOutputSize) || !ValidSize({input.cornerRadius, 0.0f}) ||
+        !ValidRows(input.inputs) || !ValidRows(input.outputs)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -490,8 +491,13 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     }
 
     width = math::Max(width, math::Max(style.minNodeWidth, inputWidth + outputWidth));
+    const bool live = HasSize(input.liveSize);
     const bool banner = HasSize(input.bannerSize);
     const bool error = HasSize(input.errorSize);
+    if (live) {
+        width = math::Max(width, input.liveSize.x);
+    }
+
     if (banner) {
         width = math::Max(width, input.bannerSize.x + style.bannerHorizontalPadding * 2.0f);
     }
@@ -572,6 +578,12 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
             out.body = BoxAt({(width - input.bodySize.x) * 0.5f, y}, input.bodySize);
             y += input.bodySize.y;
         }
+    }
+
+    if (live) {
+        out.hasLive = true;
+        out.live = BoxAt({0.0f, y}, {width, input.liveSize.y});
+        y += input.liveSize.y;
     }
 
     if (banner) {

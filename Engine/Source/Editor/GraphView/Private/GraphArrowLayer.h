@@ -39,6 +39,8 @@ struct GraphArrowEntry {
     bool lit = false;
     // 올린 것의 화살표다. 어둡게 하지 않는다.
     bool emphasized = false;
+    // 도는 연결 노드 가운데 가장 큰 세기다(11.4.24절 GD-V181). 도는 것이 없으면 0이다.
+    float activity = 0.0f;
     // 마지막 그리기의 색이다(시험). 그리지 않았으면 비었다.
     mutable Optional<LinearColor> painted;
 };
