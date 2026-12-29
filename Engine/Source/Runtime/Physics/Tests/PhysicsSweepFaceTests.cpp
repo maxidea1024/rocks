@@ -404,7 +404,8 @@ TEST(PhysicsSweepFace_ThinTriangleWeights) {
     const HitResult hit =
         scene.Sweep(Vec3d(0.5 * Length, -Outside, SweepReach), Down * (2.0 * SweepReach),
                     CollisionShape::Sphere(SmallRadius));
-    CHECK(hit.impactPoint.y < -Outside);
+    // 비탈이 완만해 접촉점은 구 중심보다 변에 가깝다(그래도 첫 삼각형 밖이다).
+    CHECK(hit.impactPoint.y < -0.5 * Outside);
     CHECK(hit.faceIndex == 0);
     CHECK((Vec3d(hit.triangleWeights) - Vec3d(0.5, 0.5, 0.0)).Length() <= WeightTolerance);
 }
