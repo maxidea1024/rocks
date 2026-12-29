@@ -108,7 +108,8 @@ TEST(UiWindowHost_AsyncFontFilesRetryOrFallBack) {
     bench.gate.CompleteAll(ErrorCode::Cancelled);
     REQUIRE(bench.font.BeginFrame());
     CHECK(bench.shaper->ShapeStyled(label, "H", AsyncStyle).Error() == ErrorCode::Cancelled);
-    CHECK(label.IsTextPending());
+    // 읽는 글꼴은 없지만 다시 셰이핑할 글자가 있으므로 캡처는 더 기다린다.
+    CHECK(label.IsTextPending() && bench.font.IsLoadingFaces());
     // 기다리던 글자가 빈 칸으로 굳지 않게 다음 프레임에 다시 한다.
     REQUIRE(bench.font.BeginFrame());
     REQUIRE(bench.shaper->ShapeStyled(label, "H", AsyncStyle));
@@ -143,6 +144,15 @@ TEST(UiWindowHost_AsyncFontFilesCanBeFinished) {
     TextLabel waiting(dropped.allocator);
     REQUIRE(dropped.shaper->ShapeStyled(waiting, "H", AsyncStyle));
     CHECK(waiting.IsTextPending() && dropped.gate.count == 1);
+}
+
+// 처음부터 여는 호스트는 비동기를 켰어도 그 자리에서 오류를 안다.
+TEST(UiWindowHost_OpenAllFacesReadsWhileAsyncIsOn) {
+    AsyncBench bench;
+    REQUIRE(bench.Build(true));
+    // 이 소스는 기다리는 읽기를 하지 못한다.
+    CHECK(bench.font.OpenAllFaces().Error() == ErrorCode::Unsupported);
+    CHECK(bench.gate.begun == 0 && !bench.font.IsLoadingFaces());
 }
 
 // 기본은 기다린다. 읽는 도중에 켜고 꺼도 된다.

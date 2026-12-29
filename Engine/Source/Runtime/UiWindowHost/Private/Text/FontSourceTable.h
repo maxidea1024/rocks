@@ -61,6 +61,9 @@ public:
     // 다음 Update가 그 소스의 세대를 올리게 한다.
     void RequestReshape(UiFontSourceId id) noexcept;
 
+    // 다음 Update가 다시 할 일이 남았는지다(RequestReshape를 받았거나 반영하지 못한 기록이 있다).
+    bool HasPendingRetry() const noexcept;
+
     uint64 Generation(UiFontSourceId id) const noexcept;
 
     // 사용권을 쥔 레이블이 없는 기록을 놓는다. 놓은 조합 글꼴이 있으면 참이다.

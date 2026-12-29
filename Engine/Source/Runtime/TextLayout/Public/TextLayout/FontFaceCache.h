@@ -67,6 +67,10 @@ public:
     // NotReady를 준다 — 로그를 남기지 않는다.
     Result<BackendFace*> Open(FontFaceId id) noexcept;
 
+    // Open과 같지만 비동기 읽기를 켰어도 다 읽을 때까지 기다린다(NotReady를 주지 않는다 — 오류를
+    // 그 자리에서 알아야 하는 ResolvedCompositeFont::OpenAll이 쓴다).
+    Result<BackendFace*> OpenBlocking(FontFaceId id) noexcept;
+
     // 지연 자료(FontFaceDataKind::Deferred)를 기다리지 않고 읽을지다(ui.font.async_lazy_load,
     // 처음은 거짓). wake는 자료 하나를 다 읽을 때마다 부른다(FontFaceData::BeginLoad). 끄면 다음
     // Open이 진행 중인 읽기가 끝나기를 기다린다.
@@ -158,6 +162,7 @@ private:
     bool IsOwnerThread() const noexcept;
     // 다시 시도할 수 없는 실패를 칸에 기억하고 로그를 남긴다.
     void RememberFailure(Entry& entry, ErrorCode error) noexcept;
+    Result<BackendFace*> OpenEntry(FontFaceId id, bool wait) noexcept;
     // 연 face를 잃었으면 기억하고 참이다.
     bool CollectLost(Entry& entry) noexcept;
 

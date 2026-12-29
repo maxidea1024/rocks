@@ -41,7 +41,8 @@
 //
 // 게임이 고른 글꼴 에셋(FontStyle::font)은 AddFontSource로 붙인 소스가 푼다(Docs/Design/UiToolkit
 // 53.21.5절). 글꼴을 읽는 동안 그 글자는 준비 중이고(TextLabel::IsTextPending), 준비되면
-// BeginFrame이 그 소스의 셰이퍼 세대만 올린다. 읽지 못하면 호스트 기본 글꼴로 보인다.
+// BeginFrame이 그 소스의 셰이퍼 세대만 올린다. 읽지 못하거나 face를 하나도 열지 못하면 호스트
+// 기본 글꼴로 보인다.
 namespace rocks::ui {
 
 class FontSourceTable;
@@ -81,7 +82,8 @@ public:
     // 전에도 기억한다. 에디터처럼 처음부터 맞게 재야 하는 호스트는 부르지 않는다.
     void SetAsyncFaceLoading(bool enabled) noexcept;
 
-    // 읽는 중이거나 읽고 나서 아직 BeginFrame이 반영하지 않은 글꼴이 있는지다(캡처가 기다린다).
+    // 글자가 아직 바뀔지다(캡처가 기다린다): 읽는 중이거나 읽고 나서 아직 BeginFrame이 반영하지
+    // 않은 글꼴이 있거나, 잠깐의 실패로 다음 BeginFrame 뒤에 다시 셰이핑할 글자가 있다.
     bool IsLoadingFaces() const noexcept;
 
     // 읽는 중인 글꼴을 모두 기다린다(캡처·시험). 반영은 다음 BeginFrame이 하고, 다시 셰이핑하면서
@@ -281,6 +283,9 @@ private:
     // BeginFrame이 다시 셰이핑하게 한다.
     Result<void> FinishAssetText(TextLabel& label, StringView text, UiFontSourceId source,
                                  AssetFonts& assets, Result<void> shaped) noexcept;
+
+    // 에셋 글꼴을 쓴 셰이핑이 다시 해도 같은 오류로 실패했는지다. 그러면 호스트 기본 글꼴로 한다.
+    static bool NeedsHostFont(const AssetFonts& assets, const Result<void>& shaped) noexcept;
 
     // skew는 자른 값이다.
     Result<void> Shape(TextLabel& label, text::ResolvedCompositeFont& font, StringView value,

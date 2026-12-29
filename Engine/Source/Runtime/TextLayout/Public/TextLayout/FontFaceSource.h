@@ -42,7 +42,8 @@ public:
     // [offset, offset + destination.Size())를 채우고 돌아온다(동기). 범위는 늘 원본 안이다.
     // 실패하면 destination의 내용은 정해지지 않는다. OutOfMemory·Cancelled·ShuttingDown은 다음에
     // 다시 읽고, 그 밖의 오류는 이 원본을 더 읽지 않는다(IsRetryableFontError). 닫은 뒤는
-    // ShuttingDown이다.
+    // ShuttingDown이다. NotReady는 주지 않는다(FontFaceCache가 비동기로 읽는 중이라는 뜻으로 쓴다)
+    // — 주면 InvalidArgument로 바꿔 더 읽지 않는다.
     virtual Result<void> Read(uint64 offset, Span<uint8> destination) noexcept = 0;
 
     // Read와 같은 범위를 기다리지 않고 읽는다. 성공하면 done(context, 결과)을 정확히 한 번 부른다

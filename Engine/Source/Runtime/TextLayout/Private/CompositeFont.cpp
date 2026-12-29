@@ -159,7 +159,7 @@ Result<void> ResolvedCompositeFont::AddTypeface(Span<const CompositeTypefaceEntr
 Result<void> ResolvedCompositeFont::OpenAll() noexcept {
     Result<void> first = Result<void>::Success();
     for (const FontFaceId face : held_) {
-        if (auto opened = faces_.Open(face); !opened && first) {
+        if (auto opened = faces_.OpenBlocking(face); !opened && first) {
             first = Result<void>::Failure(opened.Error());
         }
     }

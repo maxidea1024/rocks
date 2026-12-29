@@ -247,7 +247,7 @@ void FontText::SetAsyncFaceLoading(bool enabled) noexcept {
 }
 
 bool FontText::IsLoadingFaces() const noexcept {
-    return faces_.Get() != nullptr && faces_->IsLoading();
+    return faces_.Get() != nullptr && (faces_->IsLoading() || sources_->HasPendingRetry());
 }
 
 void FontText::FinishPendingFaces() noexcept {
@@ -484,11 +484,17 @@ Result<void> FontText::SetText(TextLabel& label, StringView value, const FontSty
 
     AssetFonts assets(allocator_);
     auto composite = FindFont(source, font, assets);
+    const auto shape = [&](text::ResolvedCompositeFont& face) noexcept {
+        return Shape(label, face, value, font.size, TypefaceName(font.typeface), font.letterSpacing,
+                     ClampFontTextSkew(font.skew));
+    };
     auto shaped = !composite       ? Result<void>::Failure(composite.Error())
                   : assets.pending ? label.SetPendingText(value)
-                                   : Shape(label, *composite.Value(), value, font.size,
-                                           TypefaceName(font.typeface), font.letterSpacing,
-                                           ClampFontTextSkew(font.skew));
+                                   : shape(*composite.Value());
+    if (composite && NeedsHostFont(assets, shaped)) {
+        shaped = shape(*font_);
+    }
+
     return FinishAssetText(label, value, source, assets, Move(shaped));
 }
 
@@ -519,6 +525,10 @@ FontText::FindFont(UiFontSourceId source, const FontStyle& font, AssetFonts& ass
 
     text::ResolvedCompositeFont* const composite = used.Value().composite;
     return Found::Success(composite != nullptr ? composite : font_.Get());
+}
+
+bool FontText::NeedsHostFont(const AssetFonts& assets, const Result<void>& shaped) noexcept {
+    return !shaped && assets.requested && !text::FontFaceCache::IsRetryable(shaped.Error());
 }
 
 Result<void> FontText::FinishAssetText(TextLabel& label, StringView text, UiFontSourceId source,
@@ -1074,11 +1084,21 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
         return FinishAssetText(label, plain, source, assets, label.SetPendingText(plain));
     }
 
-    return FinishAssetText(label, plain, source, assets,
-                           text::RetryLostFaces(*faces_, [&]() noexcept {
-                               return ShapeRunsOnce(label, *paragraphFont.Value(), plain, runs,
-                                                    paragraphRuns.View(), options);
-                           }));
+    const auto shape = [&](text::ResolvedCompositeFont& font) noexcept {
+        return text::RetryLostFaces(*faces_, [&]() noexcept {
+            return ShapeRunsOnce(label, font, plain, runs, paragraphRuns.View(), options);
+        });
+    };
+    auto shaped = shape(*paragraphFont.Value());
+    if (NeedsHostFont(assets, shaped)) {
+        for (text::ParagraphRun& run : paragraphRuns) {
+            run.font = font_.Get();
+        }
+
+        shaped = shape(*font_);
+    }
+
+    return FinishAssetText(label, plain, source, assets, Move(shaped));
 }
 
 Result<void> FontText::ShapeRunsOnce(TextLabel& label, text::ResolvedCompositeFont& font,

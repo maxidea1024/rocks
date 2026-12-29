@@ -7,6 +7,16 @@
 
 namespace rocks::text {
 
+namespace {
+
+// 소스가 준 오류를 기억하거나 돌려줄 오류로 바꾼다. NotReady는 소스의 계약 위반이다 — 그대로 두면
+// face cache가 비동기로 읽는 중인 것으로 안다.
+ErrorCode SourceReadError(ErrorCode error) noexcept {
+    return error == ErrorCode::NotReady ? ErrorCode::InvalidArgument : error;
+}
+
+} // namespace
+
 Result<void> FontFaceSource::BeginRead(uint64 offset, Span<uint8> destination, FontReadDone done,
                                        void* context) noexcept {
     const Result<void> read = Read(offset, destination);
@@ -176,8 +186,8 @@ Result<uint64> FontFaceData::ChunkEnd(uint64 offset) const noexcept {
 }
 
 Result<void> FontFaceData::LoadAll(Array<uint8>& bytes) const noexcept {
-    if (auto sized = bytes.TryResize(static_cast<usize>(byteCount_)); !sized) {
-        return sized;
+    if (auto sized = bytes.TryAppendUninitialized(static_cast<usize>(byteCount_)); !sized) {
+        return Result<void>::Failure(sized.Error());
     }
 
     uint64 offset = 0;
@@ -207,8 +217,8 @@ Result<void> FontFaceData::StartLoad(FontLoadWake wake) const noexcept {
     }
 
     PendingLoad& load = *made.Value();
-    if (auto sized = load.bytes.TryResize(static_cast<usize>(byteCount_)); !sized) {
-        return sized;
+    if (auto sized = load.bytes.TryAppendUninitialized(static_cast<usize>(byteCount_)); !sized) {
+        return Result<void>::Failure(sized.Error());
     }
 
     load.wake = wake;
@@ -249,19 +259,20 @@ Result<void> FontFaceData::CollectLoad() const noexcept {
 }
 
 Result<void> FontFaceData::SettleLoad(Result<void> loaded, Array<uint8>&& bytes) const noexcept {
-    if (!loaded && IsRetryableFontError(loaded.Error())) {
+    const ErrorCode error = loaded ? ErrorCode::None : SourceReadError(loaded.Error());
+    if (IsRetryableFontError(error)) {
         return loaded;
     }
 
     // 다 읽었거나 더 읽지 않을 소스다.
     CloseSource();
-    if (loaded) {
-        bytes_ = Move(bytes);
-    } else {
-        loadError_ = loaded.Error();
+    if (error != ErrorCode::None) {
+        loadError_ = error;
+        return Result<void>::Failure(error);
     }
 
-    return loaded;
+    bytes_ = Move(bytes);
+    return Result<void>::Success();
 }
 
 Result<bool> FontFaceData::BeginLoad(FontLoadWake wake) const noexcept {
@@ -377,12 +388,12 @@ Result<void> FontFaceData::Read(uint64 offset, Span<uint8> destination) const no
         return Result<void>::Failure(readError_);
     }
 
-    Result<void> read = ReadBlocks(offset, destination);
-    if (!read) {
-        readError_ = read.Error();
+    if (auto read = ReadBlocks(offset, destination); !read) {
+        readError_ = SourceReadError(read.Error());
+        return Result<void>::Failure(readError_);
     }
 
-    return read;
+    return Result<void>::Success();
 }
 
 FontFaceData::CachedBlock* FontFaceData::FindCached(uint64 blockOffset) const noexcept {
@@ -418,10 +429,9 @@ FontFaceData::FillCache(const FontByteRange& block) const noexcept {
     // 읽다 실패한 칸이 옛 블록으로 보이지 않게 먼저 비운다.
     slot->bytes.Clear();
     slot->lastUse = 0;
-    Result<void> read = slot->bytes.TryResize(static_cast<usize>(block.size));
-    if (read) {
-        read = source_->Read(block.offset, slot->bytes.View());
-    }
+    auto sized = slot->bytes.TryAppendUninitialized(static_cast<usize>(block.size));
+    const Result<void> read =
+        sized ? source_->Read(block.offset, sized.Value()) : Result<void>::Failure(sized.Error());
 
     if (!read) {
         slot->bytes.Clear();

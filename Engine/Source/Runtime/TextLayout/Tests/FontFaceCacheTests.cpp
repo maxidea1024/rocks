@@ -685,4 +685,21 @@ TEST(TextLayout_AsyncFacesWaitWithoutFallingBack) {
     scene.faces->Release(late.Value());
 }
 
+// OpenAll은 비동기 읽기를 켰어도 읽기를 부탁하고 돌아오지 않는다.
+TEST(TextLayout_OpenAllIgnoresAsyncLoading) {
+    const uint8 bytes[] = {1, 2, 3};
+    textlayouttest::FontReadGate gate(bytes);
+    Scene scene;
+    REQUIRE(scene.faces);
+    const auto data = textlayouttest::GatedFontSource::MakeDeferred(scene.allocator, gate);
+    REQUIRE(data);
+    const text::CompositeTypefaceEntry base[] = {{.name = "Regular", .face = {.data = data}}};
+    auto font = scene.Resolve({.defaultTypeface = base});
+    REQUIRE(font);
+    scene.faces->SetAsyncLoading(true, nullptr);
+    // 가짜 backend는 자료를 읽지 않으므로 바로 연다.
+    REQUIRE(font->OpenAll());
+    CHECK(gate.begun == 0 && !scene.faces->IsLoading() && scene.faces->OpenFaceCount() == 1);
+}
+
 } // namespace font_face_cache_tests_file

@@ -520,6 +520,34 @@ TEST(TextLayout_ClosingCancelsTheBackgroundRead) {
     CHECK(dropped.count == 0 && dropped.destroyed);
 }
 
+// 소스가 NotReady를 주면 비동기로 읽는 중인 것으로 보이지 않게 바꿔 기억한다.
+TEST(TextLayout_FontSourcesCannotReportNotReady) {
+    Scene direct(100);
+    direct.log.failFrom = 1;
+    direct.log.error = ErrorCode::NotReady;
+    auto deferred = FontFaceData::TryCreateDeferred(direct.allocator, direct.Source());
+    REQUIRE(deferred);
+    CHECK(LoadError(*deferred.Value()) == ErrorCode::InvalidArgument);
+    CHECK(LoadError(*deferred.Value()) == ErrorCode::InvalidArgument && direct.log.reads == 1);
+
+    Scene scene(100);
+    FontReadGate gate(scene.bytes.View());
+    const auto data = GatedFontSource::MakeDeferred(scene.allocator, gate);
+    REQUIRE(data && IsStarted(data->BeginLoad(nullptr)));
+    gate.CompleteAll(ErrorCode::NotReady);
+    CHECK(IsReady(data->BeginLoad(nullptr)) && gate.begun == 1);
+    CHECK(LoadError(*data) == ErrorCode::InvalidArgument);
+
+    Scene streamed(100);
+    streamed.log.failFrom = 1;
+    streamed.log.error = ErrorCode::NotReady;
+    auto stream = streamed.Stream(2);
+    uint8 one[1] = {};
+    REQUIRE(stream && stream->BeginReads());
+    CHECK(stream->Read(0, one).Error() == ErrorCode::InvalidArgument);
+    CHECK(stream->ReadError() == ErrorCode::InvalidArgument);
+}
+
 // 버퍼를 잡지 못하면 읽기를 시작하지 않고, 다음 호출이 다시 한다.
 TEST(TextLayout_BackgroundFontLoadsRetryAfterAllocationFailures) {
     Scene scene(100);

@@ -1,3 +1,4 @@
+#include "../../TextLayout/Tests/FontSourceTestSupport.h"
 #include "FontTextTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -313,6 +314,45 @@ TEST(UiWindowHost_UnusableAssetFontFallsBackToTheHostFont) {
     }
 
     CHECK(logs.Count() == before + 4);
+}
+
+// 준비된 글꼴의 파일을 끝내 읽지 못하면 그 글자를 호스트 기본 글꼴로 보인다. 준비 중이던 편집
+// 글자도 풀려 입력을 받는다.
+TEST(UiWindowHost_UnreadableAssetFontFilesUseTheHostFont) {
+    const uint8 bytes[] = {1, 2, 3};
+    textlayouttest::FontReadGate gate(bytes);
+    SourceBench bench;
+    REQUIRE(bench.Build());
+    const text::FontFaceId host = bench.HostFace();
+    const auto data = textlayouttest::GatedFontSource::MakeDeferred(bench.allocator, gate);
+    REQUIRE(data);
+    const text::CompositeTypefaceEntry entries[] = {{.name = "Regular", .face = {.data = data}}};
+    const text::CompositeFontSpec spec{.defaultTypeface = entries};
+    bench.font.SetAsyncFaceLoading(true);
+    bench.source.SetState(TitleFont, UiAssetStatus::Ready, &spec);
+    const auto label = bench.Bind("H", TitleFont);
+    REQUIRE(label);
+    TextLabel mixed(bench.allocator);
+    const FontStyle title{.size = SourceFontSize, .font = TitleFont};
+    const FontStyle plain{.size = SourceFontSize};
+    const TextShapeRun runs[] = {{.byteEnd = 1, .font = plain}, {.byteEnd = 2, .font = title}};
+    const auto shapeMixed = [&]() noexcept {
+        return bench.shaper->ShapeRuns(bench.allocator, mixed, "HH", runs, {.defaultFont = plain});
+    };
+    REQUIRE(shapeMixed());
+    CHECK(label->IsTextPending() && mixed.IsTextPending() && gate.begun == 1);
+
+    gate.CompleteAll(ErrorCode::IoError);
+    REQUIRE(bench.font.BeginFrame());
+    REQUIRE(Refresh(*label) && shapeMixed());
+    CHECK(!label->IsTextPending() && SourceBench::FaceOf(*label) == host);
+    CHECK(!mixed.IsTextPending() && SourceBench::FaceOf(mixed) == host);
+    CHECK(SourceBench::FaceOf(mixed, 1) == host && !bench.font.IsLoadingFaces());
+    // 비동기가 꺼져 있어도 같다.
+    bench.font.SetAsyncFaceLoading(false);
+    TextLabel direct(bench.allocator);
+    REQUIRE(bench.font.SetText(direct, "H", title, bench.id));
+    CHECK(SourceBench::FaceOf(direct) == host && gate.begun == 1);
 }
 
 // 새 판이 준비되면 글리프를 비우고 옛 face를 닫는다. 읽는 동안에는 앞 판이 보인다.

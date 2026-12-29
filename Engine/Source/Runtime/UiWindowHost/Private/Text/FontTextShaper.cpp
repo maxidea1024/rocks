@@ -16,7 +16,7 @@ Result<void> FontTextShaper::Shape(TextLabel& label, const Text& text, float fon
     }
 
     return text_.SetText(label, resolved.Value().value.View(),
-                         FontStyle{Typeface::Regular, fontSize});
+                         FontStyle{Typeface::Regular, fontSize}, source_);
 }
 
 Result<void> FontTextShaper::ShapeStyled(TextLabel& label, StringView resolved,

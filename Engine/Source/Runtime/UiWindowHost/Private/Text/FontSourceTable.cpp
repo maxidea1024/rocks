@@ -228,6 +228,16 @@ void FontSourceTable::RequestReshape(UiFontSourceId id) noexcept {
     }
 }
 
+bool FontSourceTable::HasPendingRetry() const noexcept {
+    for (const Slot& slot : slots_) {
+        if (slot.reshape || slot.stale) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint64 FontSourceTable::Generation(UiFontSourceId id) const noexcept {
     const Slot* const slot = Find(id);
     return slot != nullptr ? slot->generation : 0;

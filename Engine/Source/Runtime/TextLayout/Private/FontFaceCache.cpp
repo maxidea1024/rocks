@@ -102,6 +102,14 @@ void FontFaceCache::Release(FontFaceId id) noexcept {
 }
 
 Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
+    return OpenEntry(id, !asyncLoading_);
+}
+
+Result<BackendFace*> FontFaceCache::OpenBlocking(FontFaceId id) noexcept {
+    return OpenEntry(id, true);
+}
+
+Result<BackendFace*> FontFaceCache::OpenEntry(FontFaceId id, bool wait) noexcept {
     using Opened = Result<BackendFace*>;
     if (!IsOwnerThread()) {
         return Opened::Failure(ErrorCode::WrongThread);
@@ -123,7 +131,7 @@ Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
         return Opened::Success(entry->face.Get());
     }
 
-    if (asyncLoading_) {
+    if (!wait) {
         auto ready = entry->desc.data->BeginLoad(loadWake_);
         if (!ready) {
             return Opened::Failure(ready.Error());
