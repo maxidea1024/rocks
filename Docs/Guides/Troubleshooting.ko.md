@@ -131,6 +131,7 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
+| 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.16 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -881,6 +882,14 @@
 - **원인:** 원문을 byte 하나씩 `StringView(&c, 1)`로 `StringBuilder`에 붙였다. `StringBuilder`와 `String`은 붙이는 조각마다 UTF-8을 검사하므로 여러 byte 글자의 조각을 `InvalidArgument`로 거절한다. `Append`는 그 실패를 기억해 뒤의 출력도 멈추고, `TryAppend`의 결과를 버리면 그 글자만 조용히 빠진다.
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
+
+### 8.16 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다
+
+- **증상:** 호출 스택의 맨 위가 `ft_hash_num_lookup`, 그 아래가 `af_latin_hints_apply`다.
+- **조건:** 자동 힌팅(`Auto`·`AutoLight`)이나 자체 힌팅이 없는 글꼴에서, 글꼴 라이브러리의 할당이 실패했거나 글꼴에 유니코드 문자 맵이 없을 때다.
+- **원인:** FreeType 2.15.0의 결함이다. 자동 힌팅은 글리프에서 문자를 찾는 해시를 만들다 실패해도 그 오류를 버리고, 만들지 못한 해시를 그대로 읽는다. 같은 파일에서 초기화에 실패한 해시의 해제와 크기를 늘리지 못한 해시도 깨진다.
+- **확인한 방법:** 할당을 하나씩 실패시키는 시험 `TextLayoutBackend_FontsSurviveEveryAllocationFailure`가 고치기 전에는 접근 위반으로 끝난다. 화면에서 본 증상은 아니다.
+- **고침:** `src/base/fthash.c`가 없는 해시와 테이블을 빈 것으로 다루고, 늘리지 못하면 옛 테이블을 남긴다. `Engine/Source/ThirdParty/FreeType/ThirdParty.json`의 `modifications`에 적었다. FreeType 판을 올릴 때 이 고침이 아직 필요한지 본다.
 
 ## 3. 항목을 더하는 방법
 

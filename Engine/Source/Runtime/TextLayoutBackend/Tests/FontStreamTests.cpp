@@ -49,6 +49,9 @@ constexpr FontCase FontCases[] = {
      "AV office", false, 'g'},
 };
 
+// 앞의 네 파일은 압축하지 않은 글꼴이다. 압축한 글꼴은 열 때마다 전체를 풀어 느리다.
+constexpr usize PlainFontCaseCount = 4;
+
 // face 호출 하나의 결과다.
 struct Outcome {
     ErrorCode error = ErrorCode::None;
@@ -392,6 +395,61 @@ TEST(TextLayoutBackend_FontMemoryShortageIsRetryable) {
         CHECK(face.Value()->Failure() == ErrorCode::None);
         failing.DisableFailure();
         CHECK((scene.Rasterize(*face.Value(), scene.glyph, 0.0f) == scene.baseline[6]));
+    }
+}
+
+// 할당 하나만 실패하는 모든 경우다. 라이브러리가 실패를 삼키고 성공이라고 해도 기능이 빠진 결과는
+// 나오지 않고, 다음 호출은 온전하다.
+TEST(TextLayoutBackend_FontsSurviveEveryAllocationFailure) {
+    for (const FontCase& font : Span<const FontCase>(FontCases, PlainFontCaseCount)) {
+        Scene scene(font);
+        REQUIRE(scene.MakeBaseline());
+        test::NFailAllocator failing(scene.allocator);
+        auto backend = text::CreateTextBackend({.allocator = &failing});
+        auto data = text::FontFaceData::TryCreate(scene.allocator, scene.bytes.View());
+        REQUIRE(backend && data);
+        const text::FontFaceDesc desc{.data = data.Value(), .subFaceIndex = font.subFace};
+        failing.FailOnAttempt(0);
+        REQUIRE(backend.Value()->OpenFace(desc));
+        const uint64 openAttempts = failing.Attempts();
+        bool sound = openAttempts > 0;
+        for (uint64 attempt = 1; attempt <= openAttempts; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            auto opened = backend.Value()->OpenFace(desc);
+            failing.DisableFailure();
+            if (!opened) {
+                sound = sound && opened.Error() == ErrorCode::OutOfMemory;
+                continue;
+            }
+
+            for (usize step = 0; step < StepCount; ++step) {
+                sound =
+                    sound && scene.Step(*opened.Value(), step, scene.glyph) == scene.baseline[step];
+            }
+        }
+
+        CHECK(sound);
+        uint64 failures = 0;
+        for (usize step = 0; step < StepCount; ++step) {
+            uint64 attempts = 1;
+            for (uint64 attempt = 0; attempt <= attempts; ++attempt) {
+                auto face = backend.Value()->OpenFace(desc);
+                REQUIRE(face);
+                failing.FailOnAttempt(attempt);
+                const Outcome outcome = scene.Step(*face.Value(), step, scene.glyph);
+                // 0번은 실패 없이 할당의 수를 센다.
+                attempts = attempt == 0 ? failing.Attempts() : attempts;
+                failing.DisableFailure();
+                const bool starved = outcome == Outcome{ErrorCode::OutOfMemory};
+                failures += starved ? 1 : 0;
+                sound = sound && (starved ? attempt != 0 : outcome == scene.baseline[step]);
+                sound =
+                    sound && scene.Step(*face.Value(), step, scene.glyph) == scene.baseline[step];
+                sound = sound && face.Value()->Failure() == ErrorCode::None;
+            }
+        }
+
+        CHECK(sound && failures > 0);
     }
 }
 

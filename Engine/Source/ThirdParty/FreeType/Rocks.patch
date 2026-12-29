@@ -133,3 +133,48 @@ index 1c63e8d..d9f384d 100644
  #define ft_strlen   strlen
  #define ft_strncmp  strncmp
  #define ft_strncpy  strncpy
+diff --git a/src/base/fthash.c b/src/base/fthash.c
+index ab248ace8b..7058a4c6a0 100644
+--- a/src/base/fthash.c
++++ b/src/base/fthash.c
+@@ -144,7 +144,13 @@
+     hash->limit  = hash->size / 3;
+ 
+     if ( FT_NEW_ARRAY( hash->table, hash->size ) )
++    {
++      /* Rocks: keep the old table usable. */
++      hash->table = obp;
++      hash->size  = sz;
++      hash->limit = sz / 3;
+       goto Exit;
++    }
+ 
+     for ( i = 0, bp = obp; i < sz; i++, bp++ )
+     {
+@@ -212,7 +218,8 @@
+   ft_hash_str_free( FT_Hash    hash,
+                     FT_Memory  memory )
+   {
+-    if ( hash )
++    /* Rocks: the table is missing if the initialization failed. */
++    if ( hash && hash->table )
+     {
+       FT_UInt       sz = hash->size;
+       FT_Hashnode*  bp = hash->table;
+@@ -333,8 +340,15 @@
+   hash_lookup( FT_Hashkey  key,
+                FT_Hash     hash )
+   {
+-    FT_Hashnode*  np = hash_bucket( key, hash );
++    FT_Hashnode*  np;
++
++
++    /* Rocks: the auto-hinter has no reverse character map if the font */
++    /* has no Unicode charmap or if memory ran out.                    */
++    if ( !hash || !hash->table )
++      return NULL;
+ 
++    np = hash_bucket( key, hash );
+ 
+     return (*np) ? &(*np)->data
+                  : NULL;
