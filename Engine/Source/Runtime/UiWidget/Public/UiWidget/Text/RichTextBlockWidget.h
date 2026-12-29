@@ -8,6 +8,7 @@
 #include <UiWidget/Text/RichTextStyle.h>
 #include <UiWidget/Text/RichTextStyleSheet.h>
 #include <UiWidget/Text/TextLayoutWidget.h>
+#include <UiWidget/Text/WidgetFont.h>
 
 namespace rocks::ui {
 
@@ -93,6 +94,11 @@ public:
     Result<void> SetSelectable(bool selectable) noexcept;
     bool IsSelectable() const noexcept;
     Result<void> SetFontSize(float size) noexcept;
+    // 위젯의 글꼴(에셋·typeface·자간·기울임)을 바꾼다. 스타일이 덮지 않는 글자에 쓴다. 시트의
+    // Default 행이 글꼴이나 typeface를 덮지 않으면 태그 없는 글자도 이 글꼴이다. 오류:
+    // ToFontStyle의 오류, 셰이핑 오류, 복사 실패 OutOfMemory(실패하면 앞 글꼴과 화면을 둔다).
+    Result<void> SetFont(const WidgetFont& font) noexcept;
+    const WidgetFont& GetFont() const noexcept;
     // 보이는 마지막 줄의 끝에 같은 글꼴의 말줄임표를 표시한다(여러 줄 끝 — TextOverflow
     // MultiLineEnd). 접근성에는 원문을 제공한다.
     Result<void> SetEllipsis(bool enabled) noexcept;
@@ -116,13 +122,13 @@ private:
         Span<const SharedPtr<RichTextDecorator>> classDecorators;
         const RichTextStyleSheetData* sheet = nullptr;
         bool overrideDefaultStyle = false;
-        float fontSize = 0;
+        FontStyle font;
         LinearColor tint;
     };
     Look CurrentLook() const noexcept;
     // 태그 없는 글자에 쓸 시트 스타일이다(없거나 위젯 값을 쓰면 null).
     static const RichTextStyle* DefaultRow(const Look& look) noexcept;
-    static TextStyle BaseStyle(const Look& look) noexcept;
+    static Result<TextStyle> BaseStyle(const Look& look) noexcept;
     // look을 RichText 스타일 집합(기본 집합 → 시트 → 위젯 스타일)과 데코레이터로 옮긴다. 글자는
     // 다시 만들지 않는다.
     static Result<void> Apply(RichText& rich, const Look& look) noexcept;
@@ -134,6 +140,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
                    ExclusiveMin)
     float fontSize_ = 16;
+    ROCKS_PROPERTY(ReadOnly, Name = "font", Edit, Category = "Appearance") WidgetFont font_;
     ROCKS_PROPERTY(Name = "tint", Edit, Category = "Appearance", DisplayName = "Color And Opacity")
     LinearColor tint_{1, 1, 1, 1};
     ROCKS_PROPERTY(ReadOnly, Name = "styles", Edit, Category = "Appearance",
@@ -174,6 +181,8 @@ private:
     // 보이는 클러스터 수다(비면 모두).
     ROCKS_NATIVE() Optional<usize> revealed_ {};
     ROCKS_NATIVE() SharedPtr<TextShaper> shaper_;
+    // font_와 fontSize_로 만든 지정이다(Element가 있는 동안).
+    ROCKS_NATIVE() FontStyle fontStyle_ {};
 };
 
 } // namespace rocks::ui

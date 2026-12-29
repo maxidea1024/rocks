@@ -18,6 +18,7 @@ RichTextRunStyle RichTextRunStyle::Overlaid(const RichTextRunStyle& inner) const
     overlay(result.underline, inner.underline);
     overlay(result.strikeThrough, inner.strikeThrough);
     overlay(result.highlight, inner.highlight);
+    overlay(result.font, inner.font);
     return result;
 }
 

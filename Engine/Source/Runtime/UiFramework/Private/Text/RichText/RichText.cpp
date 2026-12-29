@@ -297,6 +297,10 @@ void RichText::WarnOnce(StringView name, StringView message) noexcept {
 RichText::ResolvedStyle RichText::Resolve(const RichTextRunStyle& style) const noexcept {
     ResolvedStyle resolved;
     resolved.font = style_.font;
+    if (style.font) {
+        resolved.font.font = *style.font;
+    }
+
     if (style.typeface) {
         resolved.font.typeface = *style.typeface;
     }
