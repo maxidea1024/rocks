@@ -316,10 +316,11 @@ API와 구현은 [7c장](07c-InterestExtensions.ko.md)이다.
 
 ## 7.21 진단
 
-- `net.why <객체> <연결>`은 7.13절의 차례대로 적는다: 문 넷과 막은 것, 필터, 소유, 고정과 까닭, 묶음의 뿌리와 반경, 시점마다의 거리와 경계, 셀(갖고 있지 않은 것과 기다리는 중인지), 의존한 원본, 자리 잡았는지, 떠나는 중이면 남은 시간. 이어서 단계, 간격과 다음 차례, 기다린 패스, 마지막 점수와 순위, 미룬 것인지, 마지막 송신에서 예산이 끝난 자리, 확정되지 않은 레코드. 판정에 쓴 함수를 그대로 부른다. 따로 계산하면 진단이 틀릴 수 있다. 부르는 것만으로 상태가 바뀌지 않는다.
-- `net.grid [연결]`은 층마다의 객체 수, 몰린 칸 열 개, 어디서나 가까운 묶음과 까닭, 묶음이 없음인 객체, 연결을 주면 시점과 마지막 전체 판정 뒤 지난 시간을 적는다. 10.11절의 그리기(`net.debug.draw_grid`)와 `net.debug.draw_scope`는 디버그 표시가 있는 빌드에서 같은 자료를 그린다.
-- 통계(10.4절을 고친다). 호스트: `interest.cell_moves`, `interest.instant`(바로 판정한 묶음), `interest.instant_deferred`(256개를 넘어 미룬 것), `interest.full`(전체 판정), `interest.full_forced`(꼭 해야 하는 것이 넘쳐 한 것), `interest.everywhere`(gauge). 연결: `interest.scope_size`, `entered`, `left`, `leave_pending`, `candidates`(거리를 잰 수), `priority.*`, `priority.deferred`(미룬 차례의 패킷), `priority.whole_packets`(메시지보다 먼저 쓴 패킷), `lod.skipped`. 필터: `filter.<이름>.checks`·`ns`.
-- 연결의 이벤트 이력(10.13절)에 한 패스에 100개 넘게 들거나 난 것을 적는다. 시점이 뛴 때를 뒤에 찾을 수 있다.
+구현은 7.31절([7c장](07c-InterestExtensions.ko.md))이 정한다. 답해야 하는 물음은 셋이다.
+
+- 이 객체가 왜 이 연결에 가지 않나, 왜 아직도 가나, 왜 늦게 가나: `net.why <객체> [연결]`. 판정이 쓰는 함수로 다시 셈하고, 부르는 것만으로 상태가 바뀌지 않는다.
+- 이 연결이 무엇을 왜 받나, 최근에 무엇이 들고 났나: `net.scope <연결>`과 연결의 이벤트 이력.
+- 격자와 필터가 왜 느린가: `net.grid`, `net.filters`, `interest.*` 통계.
 
 ## 7.22 단계와 시험
 

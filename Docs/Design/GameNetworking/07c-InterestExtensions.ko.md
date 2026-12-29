@@ -50,7 +50,7 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 
 **쓰는 이의 계약.** 헤더의 주석에 적는다.
 
-- `Allows`는 송신 패스와 진단에서만 불린다. 그 밖의 게임 스레드 코드에서는 필터가 보는 자기 표를 고쳐도 된다.
+- `Allows`는 송신 패스에서만 불린다. 진단은 저장한 답을 적는다(7.31절). 그 밖의 게임 스레드 코드에서는 필터가 보는 자기 표를 고쳐도 된다.
 - `Allows`는 상태를 바꾸지 않는다. NW9부터 여러 worker가 함께 부른다. 물리 질의처럼 게임 스레드만 되는 일도 하지 않는다. 시야는 World의 Tick에서 나눠 구해 표에 적고, `Allows`는 표를 읽는다. 표를 읽는 필터는 `SlicePasses`를 1로 둔다. 조각은 `Allows`의 계산이 비쌀 때만 쓴다.
 - 부르는 동안 복제나 관심의 바꾸는 함수, `NetHost`에서 그룹·의존·시점·필터·우선순위를 바꾸는 함수나 `TryKick`을 부르면 `platform::Fatal`이다. `NetHost`의 함수도 같은 표시를 본다. World에 들지 않은 접속의 `SetFilterData`나 `AddView`는 복제를 지나지 않기 때문이다. `Weigh`도 같다.
 
@@ -220,3 +220,146 @@ NW8e1의 시험은 7.22절의 필터·우선순위 장면에 다음을 더한다
 - 의존: 떠나는 중인 `Custom` 원본, 소유한 원본의 답이 "아니오", 조각 64와 지연, 떠나던 `Spatial` 원본이 대상의 지연이 끝나는 패스에 돌아옴.
 - 보고 있던 대상이 필터로 숨으면 경고가 한 번 옴.
 - World를 바꾼 뒤에도 필터가 남음. 연결 쪽 값은 접속마다 0부터임. 첫 판정 전에 정한 연결 쪽 값이 첫 패스부터 쓰임. `Allows`와 `Weigh` 안에서 바꾸면 끝냄.
+
+## 7.31 진단과 통계(NW8f)
+
+7.21절이 정한 것을 어디에 두고 어떻게 구하는지다. 규칙은 넷이다.
+
+- **진단은 판정이 쓰는 함수를 부른다.** 판정 함수가 수를 세면 그 줄을 부르는 쪽으로 옮겨 `const`로 만든다. 전체 판정(`WantAll`)과 바로 하는 판정(`WantOne`)은 원래 다른 길이므로, 둘과 진단이 같은 답을 낸다는 것은 7.32절의 시험이 지킨다.
+- **부르는 것만으로 상태가 바뀌지 않는다.** 부르기 전과 뒤에 같은 패킷이 나간다.
+- **게임의 코드를 부르지 않는다**(6.42절). 필터는 저장한 답을 적는다. 저장하지 않는 `NetPrioritizer`의 값은 적지 않는다. `Allows`와 `Weigh`는 송신 패스에서만 불린다. 그 안에서 진단을 부르면 "판정하는 중"이라고만 적는다. 반쯤 고친 상태를 읽지 않게 한다.
+- **평소에는 객체마다의 일을 더하지 않는다.** 필터에 물은 수만 예외다. 나머지는 패스나 연결마다 몇 번이고, 까닭·순위·칸의 분포는 부를 때 구한다.
+
+### 까닭
+
+`NetInterest`가 답한다. 자리와 시점은 마지막 송신 패스가 읽은 것이다.
+
+```cpp
+struct NetInterestWhy {
+    // 마지막 판정의 결과다. 묶음이 없는 것도 앞의 것이 남아 뜻이 있다.
+    bool isNear = false;
+    bool isLeaving = false;
+    uint32 leavingMs = 0;
+    // 다음 판정이 정한다. 묶음이나 반경이 바뀌었고 아직 격자에 없을 수 있다. 아래는 비어 있다.
+    bool isPending = false;
+    uint32 root = 0;        // 0이면 묶음이 없다. 아래는 비어 있다
+    bool isEverywhere = false; // 자리를 모른다
+    double reach = 0.0;     // cm
+    uint32 widest = 0;      // 반경을 정한 구성원
+    bool isKept = false;    // 이미 가까워 1.1배까지 남는다
+    double distances[NetMaxInterestViews] = {}; // 시점마다(cm)
+    bool isInRange = false;
+    uint32 owned = 0;       // 이 연결이 소유한 구성원
+    uint32 pinned = 0;      // 고정한 객체
+    uint32 source = 0;      // 끌어온 원본과
+    uint32 target = 0;      // 끌려온 구성원
+    bool isBlocked = false; // 셀이 막는다
+    bool isWanted = false;  // 지금 판정하면 원한다
+};
+NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& gates) const noexcept;
+```
+
+- `IsHeld`를 고정과 소유로 나눠 찾은 번호를 답하게 하고, `IsBrought`는 원본과 구성원을 답하게 한다. `IsInRange`에서 `candidates`를 세는 줄을 뺀다. `Explain`은 중간에 끊지 않고 칸을 모두 채운다. `isWanted`는 (고정 또는 소유) 또는 ((거리 또는 의존) 그리고 막지 않음)이다.
+- `isPending`은 뿌리가 `InStale`이나 `InChanged`이거나 격자에 없는 것이다. 격자의 빈 자리에는 앞에 그 번호를 쓰던 것의 값이 남아 있어 읽으면 안 된다.
+- `isWanted`와 `isNear`가 다를 수 있다. 들어오는 것은 늦어도 다음 전체 판정에서, 나가는 것은 떠남 지연이 지난 뒤의 전체 판정에서 바뀐다. 의존은 원본의 마지막 판정을 보므로, 이번에 범위가 바뀔 `Spatial` 원본의 대상은 어느 쪽으로든 다를 수 있다.
+
+**범위와 레코드가 맞는가**는 `NetServerReplication::MatchesScope(index, connection)`이 참·거짓으로 답한다. `net.why`와 시험이 함께 쓴다. `Live`인 객체만 본다. 끝내는 중인 것은 받던 연결이 마지막 값을 받으므로 언제나 맞다.
+
+| | 맞는 레코드 |
+| --- | --- |
+| 범위 안 | `Creating`이나 `Present`이고 멈추지 않음. 레벨에 놓인 것이면 `None`과 `Binding`도(번호가 아직 열리지 않았다) |
+| 범위 밖 | `None`, `Destroying`, `Binding`, 멈춘 것 |
+
+**최근에 들고 난 것.** 연결마다 256개의 고리에 적는다: 패스, 객체 번호, 들었는지 났는지, 까닭(판정, 셀, 문, 끝남). "언제 왜 나갔나"는 지금의 상태로 답할 수 없다. 적는 자리는 둘이다. 판정의 결과를 반영하는 곳과 `Rescope`다. `Enter`나 `Leave`의 앞뒤로 받는 중(`Creating`이나 `Present`이고 멈추지 않음)인지가 바뀐 때만 적는다. 등록이나 접속 때문에 처음 드는 것(객체가 자리 잡지 않았거나 연결이 첫 판정 앞이다)과 레벨의 번호가 열리고 닫혀 들고 나는 것은 적지 않는다. 자리는 접속을 더할 때 잡는다. 4 KB다.
+
+### 명령
+
+객체를 찾는 규칙은 `net.object`와 같고 함수 하나로 묶는다. 연결 번호가 있어도 World를 아직 받지 않는 연결이면 그렇게 적는다.
+
+**`net.why <객체> [연결]`.** 연결을 주지 않으면 연결마다 결론만 한 줄씩 적는다. 주면 다음을 모두 적는다.
+
+```text
+#4821.0 Door "Door_12" -> connection 3 (server pass 91822)
+  level        ok (persistent)
+  group        ok (none)
+  filter       Spatial
+  owned        no (owner 1)
+  pinned       no
+  group root   #4821.0, radius 15000 cm (set by #4821.0)
+  distance     too far: 18240 cm from view 0, limit 15000
+  depends      nothing in scope brings it
+  cells        not required
+  recent       left 12 passes ago: judged out of range
+  => out of scope: too far
+  view 0       (120, 40, 90) from the pawn
+```
+
+- 마지막 줄 `=>`가 결론 하나다. 막은 것이 여럿이면 모두 적는다(`too far; cell "Town_3_4" is not loaded there`). 하나만 고치고 되는 줄 알지 않게 한다. 범위 안이면 까닭이다(`in scope: kept by the leave delay, 120 ms left`, `in scope: brought by #12.0`). `MatchesScope`가 거짓이면 `BUG: the record does not match`를 붙인다.
+- 지금의 `NoteWhyUnknown`(6.42절)이 문을 셈하는 부분을 이 함수로 합친다. `net.object`의 까닭도 여기서 나온다.
+- `Spatial`이 아니면 묶음과 거리의 줄을 적지 않는다.
+- 끝내는 중이면 "받던 연결에만 마지막 값과 파괴를 보낸다"고 적는다.
+- `Custom`은 이름, 지금 받는지, 그것이 어디서 왔는지를 적는다: 필터의 답, 떠남 지연 중(남은 시간), 필터를 바꾸기 전에 받고 있던 것, 자리를 기다림, 아직 묻지 않음, 등록되지 않은 이름, 빌려 온 답(`judgeAs`). 다음에 물을 때까지의 패스는 `AskFilter`의 식을 함수로 떼어 함께 쓴다.
+- 셀은 목록의 레벨마다 이름과 상태를 적는다: 갖고 있음, 닫는 중, 보고하지 않음. 뒤의 둘에 기다리는 중이면 남은 시간을 붙이고 "이미 가까운 것만 남긴다"고 적는다. 서버가 내보내지 않은 레벨은 "세지 않음"이다. 목록이 아직 없으면 그것을 적는다.
+- 범위 안이면 송신을 이어 적는다. 레코드의 상태와 회차, 갈래(Destroy·Required·Rest·Large), 간격과 차례까지 남은 패스, 기다린 패스, 엔진의 점수(`NetPrioritizer`가 있으면 있다고만), 미룬 것이면 그 종류다. 보낼 것이 있는데 갈래에 없으면 까닭을 적는다. `CanSend`를 까닭을 답하는 함수로 바꾸고 `CanSend`는 그 답이 없음인지만 본다: 확정한 것뿐임, 메시지의 확인을 기다림, 생성이나 파괴의 결말을 기다림, 부모나 셀을 기다림(`held`), 막힘(`blocked`), RPC만 남아 구성의 확정을 기다림, 첫 상태를 담지 못함, 큰 레코드가 대기열의 자리를 기다림.
+- 연결의 줄 하나: 마지막으로 줄을 세운 것이 몇 패스 앞인지, 그때 차례가 온 것과 남은 것의 수. 0이 아닌 패스가 이어지면 회선이 막힌 것이므로 `net.conn`을 보라고 적는다. 대역을 쓰는 것은 `net.top objects <연결>`이 답한다.
+- 시점마다 그것이 어디서 왔는지(시점 대상, 떠나는 시점 대상, Pawn, 게임이 정한 자리, 마지막 자리, `AddView`)와 고정한 까닭은 `NetServerViews`만 안다. `NetHost`가 이어 적는다. 시점을 만들 때 까닭을 함께 적어 둔다.
+- 서버는 확정했는데 화면에 없으면 받는 쪽의 일이다. 확정한 것이면 끝에 `net.object`를 그 클라이언트에서 보라고 적는다.
+
+**`net.scope <연결>`.** 그 연결이 받는 것의 목록이다. 객체를 아직 모를 때 여기서 시작한다. 타입마다 받는 수와 까닭(거리, 소유, 고정, 의존, `Always`, 필터, 떠나는 중)의 수, 막힌 것의 까닭마다의 수, 보낼 것 가운데 가장 오래 기다린 스물(번호, 이름, 기다린 패스, 간격), 최근에 들고 난 것 스물이다.
+
+**`net.grid`.** 층마다 칸의 크기, 묶음의 수, 쓰는 칸의 수, 가장 몰린 칸의 수. 층을 통틀어 몰린 칸 열 개(가운데 좌표, 수, 하나의 이름). 반경이 큰 타입 열 개와 그 수. 자리를 모르는 묶음과 묶음이 없는 `Spatial`의 수와 앞의 열 개. 반경이 가장 큰 칸에 맞게 줄어든 묶음의 수. 연결마다 시점의 둘레 아홉 칸에 든 묶음의 수. `NetInterest`는 이름을 모르므로 방문 함수로 주고 글은 `NetServerReplication`이 쓴다. 칸을 세려면 (층, 칸)으로 정렬할 임시 자리가 필요하다. 객체 65,536개면 1 MiB쯤이다. 없으면 `OutOfMemory`이고 상태는 그대로다.
+
+**`net.filters`.** 이름, 등록되었는지, 쓰는 객체의 수, 조각, 지금까지 물은 수와 마지막 패스에 물은 수, 한 번에 걸린 시간. 시간은 `AskFilter`의 loop 하나(객체 하나와 모든 연결)를 재되 필터마다 61번에 한 번만 잰다. 2의 거듭제곱이면 조각과 맞물려 늘 같은 객체를 잰다.
+
+**`net.object`**에는 뿌리·층·반경의 한 줄과 연결마다 `near`·`leaving`만 더한다. 나머지는 `net.why`에 있다.
+
+새 명령 넷은 `net.server.exec`의 허용 목록(보기만 하는 것)에 넣는다.
+
+### 통계
+
+| 이름(`net.` 생략) | 종류·범위 | 뜻 |
+| --- | --- | --- |
+| `interest.cell_moves`·`candidates`·`instant`·`instant_deferred`·`full`·`full_forced` | counter, H | `NetInterestCounts`. `Judge` 바로 뒤에 한 번 더한다. `NetInterestCounts`는 `Judge`마다 0부터다 |
+| `interest.everywhere` | gauge, H | 자리를 모르는 묶음. 격자가 센다 |
+| `interest.scope_size` | gauge, C | 받는 중인 `Live` 객체 |
+| `interest.leave_pending` | gauge, C | 떠나는 중인 `Live` 객체 |
+| `interest.entered`·`left` | counter, C | 최근 고리에 적은 수. 접속·등록·끝남·레벨의 내림은 들지 않으므로 둘의 차가 `scope_size`의 변화와 같지는 않다 |
+| `priority.unsent_passes` | gauge, C | 마지막으로 줄을 세운 뒤의 패스. 예산이 없으면 `WriteFrames`가 불리지 않아 아래의 셋이 옛 값이다. 그것을 알아보는 값이다 |
+| `priority.pending`·`starved`·`max_wait_ticks` | gauge, C | 마지막으로 줄을 세운 때의, 차례가 온 `Rest`의 수와 오래 기다린 수와 가장 오래 기다린 패스 |
+| `priority.deferred` | counter, C | 미룬 것으로 시작해 나간 패킷 |
+| `lod.skipped` | counter, C | 차례가 아니라 넘긴 (객체, 패스). 한 패스에 줄을 다시 세워도 한 번만 센다 |
+
+- 관심의 것은 `Replicate`가 판정 뒤에 연결마다 넣는다. 송신에 달리지 않는다. 우선순위의 것은 `WriteFrames` 뒤에 넣는다. `NetServerReplication`은 counter를 연결을 더한 때부터의 누적으로 답하고, `NetServerHost`가 앞에 넣은 값과의 차를 더한다. 읽어도 바뀌지 않으므로 진단이 함께 쓴다.
+- `scope_size`와 `leave_pending`은 한 패스에 연결 하나씩 돌아가며 레코드를 훑어 센다. 상태를 바꾸는 자리가 아홉이라 하나만 빠뜨려도 끝내 틀린 수가 된다. 접속이 100이면 100패스에 한 번 새 값이다.
+- World를 바꾸면 gauge는 0으로 되돌리고 counter는 이어진다.
+- 사용자 필터는 이름이 실행 중에 정해지므로 통계에 넣지 않는다(`rpc.<이름>`과 같다). `priority.whole_packets`도 두지 않는다. 송신 규칙 안쪽의 수이고 연결이 정한다. 단계마다의 시간은 NW9의 `tick.stage.*`가 잰다.
+- 연결의 이벤트 이력에 `ScopeChanged`(들어온 수, 나간 수)를 더한다. 앞에 본 뒤로 둘의 합이 100을 넘으면 적고, 1초에 하나까지다. 붐비는 곳을 지날 때 다른 사건을 밀어내지 않게 한다. `NetConnection`에 공개 함수 `NoteScopeChange`를 둔다. 모르는 종류를 만난 옛 도구가 손상된 파일이라고 하지 않게 `CaptureFormatVersion`을 올린다.
+
+**그리기는 NW13으로 미룬다.** 게임 서버는 전용 서버뿐이라 화면이 없다. `net.debug.draw_grid`와 `net.debug.draw_scope`는 서버의 디버그 도형을 `Developer` 연결에 보내는 길(10.12절)과 함께 만든다. 그때까지 `net.scope`와 `net.grid`의 글로 본다.
+
+## 7.32 NW8f의 단계
+
+| 단계 | 내용 | 시험 |
+| --- | --- | --- |
+| NW8f1 | 최근에 들고 난 것, `MatchesScope`, 통계, 이벤트 | 표의 줄마다 정한 배치의 값: 들고 남, 멈췄다 돌아옴, 이미 멈춘 것에 다시 온 `Leave`, 등록·접속·끝남이 들지 않음, 떠나는 중에 끝난 것, 256개를 넘김, 차례가 아닌 것, 한 패스에 줄을 두 번 세움, 예산이 없는 패스가 이어짐, World 전환. `scope_size`를 훑어 센 수와 견줌 |
+| NW8f2 | `Explain`, 명령 넷, `net.object`의 줄 | 막는 까닭과 가깝게 하는 까닭마다 하나씩, 막은 것이 둘인 것, 셀의 상태마다, 보내지 않는 까닭마다, 끝내는 중, 묶음이 바뀐 직후(앞에 그 번호를 쓰던 것의 자리를 읽지 않음), `Allows` 안에서 부름, 받지 않는 연결. 부르기와 부르지 않기로 같은 seed를 돌린 패킷이 byte까지 같음. 할당 실패. `NetInterest`의 무작위 시험에서 전체 판정을 한 연결은 `Judge` 직후 묶음이 있는 모든 객체에서 `isWanted == (isNear && !isLeaving)`. 바로 하는 판정만 한 패스에는 `isWanted`가 거짓인데 가까운 것만 있을 수 있음 |
+| NW8f3 | 전체 무작위 시험 | 아래 |
+
+**전체 무작위 시험.** 이동, 순간이동, 붙임, 소유, 그룹, 필터, 의존, 셀, 시점과 고정, 등록과 끝남, 접속과 끊김, 신뢰 RPC, 손실과 순서 바뀜, 느린 회선, 할당 실패를 섞고 10·20·60 Hz로 돌린다. 기대값은 엔진의 판정을 쓰지 않는다. 자리·소유·그룹·필터의 답·셀·의존만으로 따로 셈한다. 같은 bit를 읽어 견주면 판정이 틀려도 함께 틀려 통과한다.
+
+패스마다 본다.
+
+- **문이 닫힌 것은 그 패스에 범위에서 빠진다.** 감춘 것이 새지 않는다는 약속이다. `Custom`은 필터가 아니라고 답하고 떠남 지연이 지난 때부터다.
+- 가까워야 할 까닭(반경 안, 소유, 고정, 의존)과 열린 문과 셀이 `refine_ms`와 한 패스보다 오래 이어졌으면 범위 안이다.
+- 1.1배 밖이고 다른 까닭이 없는 채로 `refine_ms` + `leave_delay_ms` + 한 패스보다 오래 있었으면 범위 밖이다. 의존은 사슬의 길이만큼 더 준다.
+- `MatchesScope`가 모든 짝에서 참이다. `net.why`의 결론이 그것과 어긋나지 않는다.
+- `IsSeenWith`가 참인 짝은 자식을 받는 중인 연결이 부모도 받는 중이다. 부모의 번호가 아직 가는 중인 것과 끝내는 중인 자식은 뺀다(7.15절).
+- 계속 범위 안이던 짝은 다시 만들지 않는다.
+- 신뢰 RPC는 부른 때부터 받을 때까지 범위 안이던 짝에서 객체마다 부른 순서대로 한 번씩이다. 나머지는 많아야 한 번이고 버린 까닭이 세어진다.
+
+변경과 손실을 멈춘 뒤 본다.
+
+- 셈한 패스 안에 모든 연결이 `IsSettled`다. 셈은 밀린 byte와 회선의 속도와 가장 긴 간격으로 한다.
+- 두 쪽의 `DescribeState`가 같다.
+
+같은 seed를 두 번 돌리면 패킷이 byte까지 같다.

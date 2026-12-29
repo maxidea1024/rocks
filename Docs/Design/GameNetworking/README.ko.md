@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-29 · 개정 130 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8d·NW8e 구현 끝(push 전), NW8 구현 중)**
+기준일: 2026-12-29 · 개정 131 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8d·NW8e 구현 끝(push 전), NW8 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -20,12 +20,12 @@
 | [6. 복제 — 플레이어와 게임 상태](06g-ReplicationFramework.ko.md) | 6.61–6.71절(NW6f: GameState·PlayerState·PlayerController·Pawn의 필드, 받은 연결 잇기와 알리기, 클라이언트의 시작, 초기 동기화, 접속 해시) |
 | [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
 | [7b. 관심·우선순위의 구현 규칙](07b-InterestDesign.ko.md) | 문과 가까움, 층이 있는 격자, 함께 다니는 묶음, 시점과 고정, 판정, 보내는 순서, 송신 주기, 사용자 필터·의존·셀, 단계 NW8a–NW8f |
-| [7c. 사용자 필터·우선순위·의존·셀](07c-InterestExtensions.ko.md) | NW8e의 API와 구현: `NetFilter`, `NetPrioritizer`, 연결 쪽 값, `AddDependency`, 자리에서 셀을 찾는 질의 |
+| [7c. 사용자 필터·우선순위·의존·셀·진단](07c-InterestExtensions.ko.md) | NW8e·NW8f의 API와 구현: `NetFilter`, `NetPrioritizer`, 연결 쪽 값, `AddDependency`, 자리에서 셀을 찾는 질의, `net.why`·`net.scope`·`net.grid`와 통계 |
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
 | [8. RPC — 구현 규칙](08b-RpcDesign.ko.md) | 8.9–8.21절(NW7: 생성되는 보내는 함수, 갈래, 문맥, 객체 흐름의 순번과 회차, 두 방향의 형식과 받는 순서, 큰 인자, 엔진이 쓰는 RPC, 진단, 시험) |
 | [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성, 애니메이션 동기화 |
 | [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
-| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD156, UE와 다른 점, 단계 NW1–NW21, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD160, UE와 다른 점, 단계 NW1–NW21, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
 | [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정, 승인 토큰 발급, 플레이어가 여는 방, 보충과 재참가, 평점과 저장소, 세션 목록 |
 | [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
 
@@ -216,3 +216,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 128 | 2026-12-29 | NW8e1 구현과 리뷰 반영(6.23·7.25·7.26절, 엔진 런타임 44장): 필터와 우선순위와 연결 쪽 값, 알림 `ReplicationFilterRepeated`, `SetAudience`가 필터의 이름과 값까지 한꺼번에 바꿈, 설정을 다시 적어도 바로 정한 그룹은 그대로, 이끄는 것이 이름을 적지 못했으면 딸린 것도 감추고 다시 함, 부르는 동안 막는 `NetHost`의 함수에 `TryKick` |
 | 129 | 2026-12-29 | NW8e2 구현(7.25·7.28절): `NetActorDependencies`, 시작하기 전에 없어진 Actor의 쌍은 자리가 찼거나 수가 두 배가 될 때 훑어 지움, 부르는 동안 막는 함수에 의존의 둘 |
 | 130 | 2026-12-29 | NW8e3 구현(7.29절): `requireLoadedCell`, `World::AppendStreamingCellLevels`, `StreamingCellIndex::FindCellsUnder`, CVar `net.interest.cell_wait_ms`. 찾는 쪽은 World에 달릴 때 달고, `Publish`에는 전체 판정을 하지 않음. 리뷰 반영: 셀 때문에 처음부터 판정해도 필터의 조각은 그대로, 의존의 찬 원본은 그 원본의 것만 훑음, 문에 막혀 있던 가까운 것은 기다리는 동안 문이 열리면 옴 |
+| 131 | 2026-12-29 | NW8f의 스펙과 교차 검증 둘의 반영(7.31·7.32절, NWD157–NWD160): 판정과 함께 쓰는 까닭의 함수, 최근에 들고 난 것, `net.scope`·`net.filters`를 더함, 예산이 없는 패스에도 맞는 통계, 엔진의 판정과 무관하게 셈하는 무작위 시험, 그리기는 NW13으로 |

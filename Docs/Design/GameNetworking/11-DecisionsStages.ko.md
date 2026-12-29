@@ -164,6 +164,10 @@
 | NWD154 | `NetPrioritizer`에 엔진의 답도 준다 | 배율만 바꾸려는 게임이 엔진의 식을 베끼지 않는다(7.27절) |
 | NWD155 | 필터를 빼는 일은 실패하지 않는다. 쓰던 객체는 소유자에게만 간다 | `Busy`로 거절하면 필터의 주인이 먼저 끝날 때 포인터가 매달린다(7.25절) |
 | NWD156 | 필터가 없거나 정하지 못했으면 닫는 쪽으로 한다. 떠남 지연은 지금 필터가 "예"라고 답했던 연결에만 준다 | 필터는 감추려고 쓴다. 잠깐 빠지는 것은 돌아오지만 한 번 샌 것은 되돌릴 수 없다(7.26절) |
+| NWD157 | 진단은 게임의 코드를 부르지 않는다. 필터는 저장한 답을 적고 `NetPrioritizer`의 값은 적지 않는다 | 다시 물으면 실제와 다른 답을 적을 수 있고, 보는 것이 게임의 상태를 바꿀 수 있다(7.31절) |
+| NWD158 | 연결마다 최근에 들고 난 256개를 까닭과 함께 언제나 적어 둔다 | "언제 왜 나갔나"는 지금의 상태로 답할 수 없고, 다시 일으키기 어렵다. 연결마다 4 KB다 |
+| NWD159 | 격자와 범위의 그리기는 NW13의 디버그 도형 전달과 함께 만든다 | 전용 서버에는 화면이 없다 |
+| NWD160 | 전체 무작위 시험의 기대값은 엔진의 판정을 쓰지 않고 자리·소유·그룹·필터·셀·의존만으로 셈한다 | 같은 bit를 읽어 견주면 판정이 틀려도 함께 틀려 통과한다 |
 
 ## 11.2 UE와 다른 점
 
@@ -208,12 +212,12 @@
 | NW5 | schema(메타 컴파일러 지정자), 직렬화기, 양자화, 변경 통지, 상태 저장소 | `net.schema`, `verify_dirty`, `quantize.clamped` |
 | NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
-| NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.grid`, `draw_scope`, `interest.*`·`priority.*` |
+| NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.scope`, `net.grid`, `net.filters`, `interest.*`·`priority.*` |
 | NW9 | 병렬과 규모: 수신 lane, 양자화·선직렬화·연결 작업 병렬, 공통 레코드, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 측정에 따라 Registered I/O·GSO | `tick.stage.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
 | NW10 | delta 압축(`NetDelta`) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
-| NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달 |
+| NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달, `draw_grid`, `draw_scope` |
 | NW14 | (뺐다 — NWD146) NAT 통과·relay·플레이어 호스팅. 여기에 들어 있던 한 엔진의 GameInstance 여럿은 NW17로 옮긴다 | |
 | NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`). 재생성한 `LevelInstanceActor`가 받은 `source`를 잃어 클라이언트에서 레벨이 내려가는 것 | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |

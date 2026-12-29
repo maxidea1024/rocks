@@ -73,8 +73,8 @@ public:
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.levels_ms`·`sync_ms`·`bytes`·`objects`·`blocked`·`timeouts`(6.68절), `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
 | 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.client_writes`(클라이언트의 코드가 받은 필드를 쓴 횟수 — 6.45절, 켰을 때만), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`·`destroy_ignored`(떼어 내기를 기다리는 자리에 온 파괴), `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_blocks`·`repl.level_block_pending`·`repl.untouched_objects`(gauge)·`repl.level_reports`·`repl.level_late_binds`·`repl.level_reloads`(6.57절), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.large_records`(메시지로 보낸 레코드), `repl.large_waiting`(대기열에 자리가 없어 기다린 횟수), `repl.deferred`(메모리가 없어 뒤로 미룬 필드와 큰 레코드), `repl.oversize`(메시지에도 들어가지 않아 보내지 않은 것), `repl.initial_overwritten`(`OnAwake`가 덮은 받은 값)·`repl.suppressed_notifications`(값을 쓰는 동안 나온 다른 필드의 통지)·`repl.finish_failed`(만들기를 끝내지 못함)·`repl.previous_lost`(이전 값을 복사하지 못함) — 6.19절, `repl.detached`, `repl.detached_unfinished`(마지막 값을 다 쓰기 전에 번호가 다시 쓰이거나 받는 쪽을 비워 놓은 것), `repl.checksum_mismatch`, `repl.apply_retry`·`apply_rejected`·`apply_dropped`·`entries_skipped`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`, `repl.local_replicated_class`, `repl.unresolved_refs`, `repl.waiting_parent`(gauge. 붙을 부모를 기다리느라 끝내거나 옮기지 못한 객체 — 6.32절), `quantize.clamped`·`rejected` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
-| 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`(거리를 잰 수), `interest.cell_moves`, `interest.full`·`full_forced`, `interest.instant`·`instant_deferred`, `interest.everywhere`(gauge), `filter.<이름>.checks`·`ns` | C·0, F·1 |
-| 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.deferred`, `priority.whole_packets`, `lod.skipped` | C·0 |
+| 관심(7.31절) | 호스트: `interest.cell_moves`·`candidates`(거리를 잰 수)·`instant`·`instant_deferred`·`full`·`full_forced`, `interest.everywhere`(gauge). 연결: `interest.scope_size`(gauge)·`leave_pending`(gauge)·`entered`·`left`. 사용자 필터의 수와 시간은 통계가 아니라 `net.filters`가 보여 준다 | H·0, C·0 |
+| 우선순위(7.31절) | `priority.unsent_passes`(gauge)·`pending`(gauge)·`starved`(gauge)·`max_wait_ticks`(gauge), `priority.deferred`, `lod.skipped` | C·0 |
 | delta | `delta.baseline_used`·`baseline_miss`, `delta.saved_bits`, `delta.history_bytes` | H·1 |
 | RPC | 8.19절의 표와 까닭(`rpc.called`·`local`·`queued`, `enqueued`·`confirmed`·`unreliable_sent`, `received`·`executed`·`empty`·`duplicate`, 쪽마다의 버린 까닭), `rpc.queue_depth`·`waiting`(gauge), `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
 | 시계 | `clock.margin_ticks`(최소·평균·히스토그램), `clock.scale`, `clock.resets`, `clock.server_lag_ms`, `interp.delay_ms`, `interp.extrapolated`·`starved` | C·0 |
@@ -137,10 +137,12 @@ public:
 | `net.top objects\|schemas\|fields [연결]` | byte 상위 목록(10.8절) |
 | `net.object <번호\|이름> [연결]` | 객체 복제 상태(6.42절) |
 | `net.dump_state [연결]` | 저장소 전체를 글로 쓴 파일(6.44절) |
-| `net.why <객체> <연결>` | 범위·전송 판정의 이유(10.11절) |
+| `net.why <객체> [연결]` | 범위·전송 판정의 까닭(7.31절) |
+| `net.scope <연결>` | 그 연결이 받는 것과 까닭, 오래 기다린 것, 최근에 들고 난 것(7.31절) |
 | `net.schema <타입>`·`net.schemas` | schema 내용·목록 |
 | `net.rpcs [이름]` | RPC별 호출·byte·버림과 남아 있는 객체(8.19절) |
-| `net.grid [연결]` | 관심 격자의 층마다의 수, 몰린 칸, 연결의 시점과 마지막 판정(7.21절) |
+| `net.grid` | 관심 격자의 층마다의 수, 몰린 칸, 반경이 큰 타입(7.31절) |
+| `net.filters` | 사용자 필터마다 객체 수, 물은 수, 걸린 시간(7.31절) |
 | `net.sim …` | 조건 시뮬레이터(10.9절) |
 | `net.capture start\|stop\|dump [연결]` | 패킷 캡처(10.10절) |
 | `net.kick <연결> [문구]`·`net.server.exec <명령>` | 운영(Admin) |
@@ -237,21 +239,9 @@ public:
 
 **`net.object <번호 | 이름> [연결]`** — 등록 여부와 까닭, 부분과 타입, 연결마다의 상태, 필드마다 양자화 값과 변경 순번. 출력은 6.42절이 정한다. 격자 칸·우선순위·송신 주기 단계는 그것이 생기는 NW8f에서 더한다.
 
-**`net.why <객체> <연결>`** — 7.13절의 차례를 그 한 쌍에 대해 다시 돌려 단계마다 판정과 근거를 적는다. 적는 것의 목록은 7.21절이다. 출력 예:
+**`net.why <객체> [연결]`** — 7.13절의 차례를 그 한 쌍에 대해 다시 돌려 단계마다 판정과 근거를 적고 마지막 줄에 결론을 적는다. 연결을 주지 않으면 연결마다 결론만 적는다. **`net.scope <연결>`**은 그 연결이 받는 것의 목록, **`net.grid`**는 격자의 분포, **`net.filters`**는 사용자 필터의 표다. 적는 것과 출력의 예는 7.31절([7c장](07c-InterestExtensions.ko.md))에 있다. 저장해 둔 값이 아니라 질의 때 계산한다. 평소에 두는 것은 연결마다 최근에 들고 난 256개뿐이다.
 
-```text
-Door_12 (id 4821) -> conn 3
-  registered: yes (schema Door, filter Spatial, cull 15000)
-  gates: alive yes, level yes, group none
-  owner: no   pinned: no   depends: none
-  group root: Door_12 (radius 15000)
-  distance: FAIL  18240 > 15000 (view 0: pawn at X=… Y=… Z=…)
-  => out of scope since tick 91822 (left by distance)
-```
-
-범위 안이면 이어서: 보낼 것 여부와 대기 시간, 우선순위 값과 그 연결의 순위, 지난 tick에 예산이 몇 번째 객체에서 끝났는지, 송신 주기 단계로 건너뛴 횟수, 미확정 레코드·RPC. 저장해 둔 값이 아니라 질의 때 계산한다(평소 비용 0).
-
-**그리기** — 디버그 표시가 있는 빌드에서 `net.debug.draw_grid`: 격자 칸, 시점이 있는 칸, 객체의 반경. `net.debug.draw_scope <연결>`: 객체를 범위 안·떠나는 중·밖으로 색칠.
+**그리기**(NW13) — 디버그 표시가 있는 빌드에서 `net.debug.draw_grid`: 격자 칸, 시점이 있는 칸, 객체의 반경. `net.debug.draw_scope <연결>`: 객체를 범위 안·떠나는 중·밖으로 색칠. 서버에는 화면이 없으므로 10.12절의 디버그 도형 전달과 함께 만든다.
 
 검증 도구(단계 2)는 아래 CVar로 켠다.
 
@@ -285,7 +275,7 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 ## 10.13 연결 이벤트 이력
 
 - 연결마다 최근 256건의 사건 ring을 항상 둔다(단계 0): `{tick, 시각, 종류, 값 둘}`.
-- 종류(위반은 값에 어느 위반인지 남긴다): 상태 변화, handshake 단계, 주소 이동, RTT 급증(평활값의 2배 초과), 연속 손실(3개 이상), rate 조절, 신뢰 대기열 고수위, 위반, RPC 버림·거절, 시계 재설정, 보정 snap, 초기 동기화 시작·끝, timeout 경고.
+- 종류(위반은 값에 어느 위반인지 남긴다): 상태 변화, handshake 단계, 주소 이동, RTT 급증(평활값의 2배 초과), 연속 손실(3개 이상), rate 조절, 신뢰 대기열 고수위, 위반, RPC 버림·거절, 시계 재설정, 보정 snap, 초기 동기화 시작·끝, timeout 경고, 범위의 큰 변화(1초에 하나, 7.31절).
 - 연결이 닫히면 이력을 `LogNetConn`에 쓴다(비정상 사유는 `Info`로 전부, 정상 종료는 `Debug`). 닫힌 연결 최근 32개의 이력과 마지막 통계는 메모리에 남겨 `net.conn`으로 나중에 볼 수 있다.
 - 캡처 dump와 크래시 보고에 포함된다.
 
