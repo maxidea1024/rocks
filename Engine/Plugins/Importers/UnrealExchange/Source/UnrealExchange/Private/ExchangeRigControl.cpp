@@ -336,7 +336,7 @@ void ConvertAngles(JsonValue element, ValueType type, RigRotationOrder order,
     // 에셋에서는 각도가 0으로 남아 있기도 하다. 둘이 다르면 변환이 맞다.
     const JsonValue transform = Member(element, "transform");
     Transform3d pose;
-    if (transform.IsValid() && ExchangeRigContext::ReadTransform(transform, pose) &&
+    if (transform.IsObject() && ExchangeRigContext::ReadTransform(transform, pose) &&
         math::Abs(Dot(RigRotationFromAngles(angles, order), pose.rotation)) < SameRotation) {
         value.Set(RigAnglesFromRotation(pose.rotation, order, Rotator<double>()), first);
     }
