@@ -24,6 +24,14 @@ inline constexpr StringView AnimationNodeNameField = "name";
 inline constexpr StringView AnimationNodeMachineField = "machine";
 inline constexpr StringView AnimationNodeStateField = "state";
 
+// 별칭이 가리키는 상태의 id와, 전이가 자기 자신으로 갈 수 있는지를 적는 속성이다.
+inline constexpr StringView AnimationAliasStatesField = "states";
+inline constexpr StringView AnimationTransitionAllowSelfField = "allowSelf";
+
+// 전이 노드의 핀이다.
+inline constexpr StringView AnimationTransitionFromPin = "From";
+inline constexpr StringView AnimationTransitionToPin = "To";
+
 // 새 입력 pose의 이름이다. 겹치면 뒤에 번호가 붙는다.
 inline constexpr StringView NewAnimationInputPoseName = "Input";
 

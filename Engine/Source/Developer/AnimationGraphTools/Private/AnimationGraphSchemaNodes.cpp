@@ -23,8 +23,6 @@ namespace rocks {
 namespace {
 
 constexpr StringView SlotNameField = "slot";
-constexpr StringView AllowSelfField = "allowSelf";
-constexpr StringView AliasStatesField = "states";
 
 constexpr bool IsAnimationState(AnimationNodeKind kind) noexcept {
     return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
@@ -136,7 +134,7 @@ Result<void> AnimationGraphSchema::WriteNewNodeProperties(const nodegraph::Graph
     }
 
     if (created->kind == AnimationNodeKind::StateTransition) {
-        if (auto written = writer.WriteBool(AllowSelfField, true); !written) {
+        if (auto written = writer.WriteBool(AnimationTransitionAllowSelfField, true); !written) {
             return written;
         }
     }
@@ -168,7 +166,7 @@ AnimationGraphSchema::RemapNodeReferences(const nodegraph::GraphReadView& view,
     }
 
     Array<Guid> states(scratch_);
-    if (auto read = reader.Value().ReadGuidArray(AliasStatesField, states); !read) {
+    if (auto read = reader.Value().ReadGuidArray(AnimationAliasStatesField, states); !read) {
         return read;
     }
 
@@ -184,13 +182,13 @@ AnimationGraphSchema::RemapNodeReferences(const nodegraph::GraphReadView& view,
         }
     }
 
-    const StringView remapped[] = {AliasStatesField};
+    const StringView remapped[] = {AnimationAliasStatesField};
     nodegraph::NodePropertyWriter writer(scratch_, schema);
     if (auto copied = writer.CopyFieldsExcept(reader.Value(), remapped); !copied) {
         return copied;
     }
 
-    if (auto written = writer.WriteGuidArray(AliasStatesField, states.View().Left(kept));
+    if (auto written = writer.WriteGuidArray(AnimationAliasStatesField, states.View().Left(kept));
         !written) {
         return written;
     }

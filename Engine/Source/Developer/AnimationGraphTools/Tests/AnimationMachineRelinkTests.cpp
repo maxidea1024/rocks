@@ -134,7 +134,8 @@ TEST(AnimationMachineRelink_FollowsTheConnectionRules) {
     const auto self = scene.Check(scene.Move(link, idle, true));
     CHECK(self.issue == GraphRelinkIssue::Denied && self.connection.sameNode);
     CHECK(Denies(self.connection, Code::StateToItself));
-    CHECK(scene.Check(scene.Move(link, scene.alias, true)).issue == GraphRelinkIssue::Denied);
+    // 별칭도 도착이 될 수 있다. 상태 하나를 가리키는지는 컴파일이 본다.
+    CHECK(scene.Check(scene.Move(link, scene.alias, true)).Allowed());
     // 다른 전이의 핀에는 이을 수 없다.
     nodegraph::GraphRelink chained = scene.Move(link, scene.onward, true);
     chained.newEnd.pin = env.N("From");

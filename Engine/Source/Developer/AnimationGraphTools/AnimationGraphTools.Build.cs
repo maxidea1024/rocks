@@ -19,5 +19,6 @@ public sealed class AnimationGraphTools : EngineModuleRules
     protected override string[] PublicDependencies => ["AnimationGraph", "NodeGraph", "AssetCooker"];
 
     // ContentHashing: the program hash of the source map the editor matches with a running graph. AnimationTools: the key of the slot tags.
-    protected override string[] PrivateDependencies => ["AnimationTools", "ContentHashing"];
+    // NodeGraphTools: the ends of a transition arrow and node positions. Localization: conditions written as text for tool tips.
+    protected override string[] PrivateDependencies => ["AnimationTools", "ContentHashing", "Localization", "NodeGraphTools"];
 }
