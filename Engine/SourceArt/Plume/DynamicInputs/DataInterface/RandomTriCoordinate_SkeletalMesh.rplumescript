@@ -1,0 +1,179 @@
+// RandomTriCoordinate_SkeletalMesh: mesh sampling dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 19e60669-f5e4-4089-9741-54b54924ce3a.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "b5d4dc17-2493-489f-b3f3-c923bcffec29",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Mesh",
+      "keywords": "Mesh Skeletal Tri Coord Coordinate Random",
+      "description": "Creates a random tri coord for a skeletal mesh asset.",
+      "moduleUsageMask": 4,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "c061d357-1c5e-5c84-9f27-a59a49ec2fb5",
+    "graphs": [
+      {
+        "id": "c061d357-1c5e-5c84-9f27-a59a49ec2fb5",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "509eb939-81d7-58b6-b842-9daaf85accf8",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Mesh Tri Coordinate",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -64.0,
+              "y": -160.0
+            }
+          },
+          {
+            "id": "c6f8bd2b-46e6-5f3b-a6ac-2a9a152a5486",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -688.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "caf488a7-bd4c-540f-bbea-2110357ac598",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Skeletal Mesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -512.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "9b86d9d7-2740-53c7-b0d0-adc38e2e84bf",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "RandomTriCoord",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "RandomTriCoord",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "RandomInfo",
+                    "type": "PlumeRandInfo",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": -288.0,
+              "y": -160.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "9b86d9d7-2740-53c7-b0d0-adc38e2e84bf",
+              "Coord"
+            ],
+            "to": [
+              "509eb939-81d7-58b6-b842-9daaf85accf8",
+              "Mesh Tri Coordinate"
+            ]
+          },
+          {
+            "from": [
+              "c6f8bd2b-46e6-5f3b-a6ac-2a9a152a5486",
+              "Output"
+            ],
+            "to": [
+              "caf488a7-bd4c-540f-bbea-2110357ac598",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "caf488a7-bd4c-540f-bbea-2110357ac598",
+              "Module.Skeletal Mesh"
+            ],
+            "to": [
+              "9b86d9d7-2740-53c7-b0d0-adc38e2e84bf",
+              "SkeletalMesh"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

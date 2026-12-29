@@ -423,6 +423,7 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
         return ReadResult::Failure(made.Error());
     }
 
+    made.Value()->sourceMesh = ready.object;
     ErrorCode error = ErrorCode::None;
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = ready.manager->Registry();

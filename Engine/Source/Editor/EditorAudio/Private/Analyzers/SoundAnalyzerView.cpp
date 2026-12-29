@@ -8,6 +8,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
@@ -20,6 +21,8 @@ namespace {
 
 constexpr Vec2 DefaultViewSize{180.0f, 120.0f};
 constexpr float GridThickness = 1.0f;
+// 눈금선이 이보다 촘촘하면 한 덩어리로 보인다.
+constexpr float MinGridSpacing = 4.0f;
 
 ui::Brush Solid() noexcept {
     ui::Brush brush;
@@ -33,7 +36,7 @@ SoundAnalyzerView::SoundAnalyzerView(Allocator& allocator, const SharedPtr<ui::T
                                      const SharedPtr<const SoundAnalyzers>& analyzers,
                                      TextLiteral name) noexcept
     : Element(allocator), allocator_(allocator), shaper_(shaper), analyzers_(analyzers),
-      name_(name), marks_(allocator) {
+      name_(name), marks_(allocator), shownLabels_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -52,7 +55,13 @@ Result<SharedPtr<ui::TextLabel>> SoundAnalyzerView::AddLabel(const Text& text) n
         return label;
     }
 
-    if (auto added = TryAddChild(label.Value()); !added) {
+    // 배치가 실패하지 않게 그릴 목록의 자리를 미리 둔다.
+    auto added = shownLabels_.TryReserve(ChildCount() + 1);
+    if (added) {
+        added = TryAddChild(label.Value());
+    }
+
+    if (!added) {
         return Result<SharedPtr<ui::TextLabel>>::Failure(added.Error());
     }
 
@@ -115,24 +124,130 @@ Vec2 SoundAnalyzerView::ComputeDesiredSize(float) const noexcept {
     return DefaultViewSize;
 }
 
+usize SoundAnalyzerView::MarkCount() const noexcept {
+    return marks_.Size();
+}
+
+bool SoundAnalyzerView::IsMarkShown(usize index) const noexcept {
+    for (const SharedPtr<ui::Element>& label : shownLabels_) {
+        if (label.Get() == marks_[index].label.Get()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Box2<float> SoundAnalyzerView::MarkBounds(usize index) const noexcept {
+    const Mark& mark = marks_[index];
+    const Vec2 at = MarkPosition(mark, PlotBounds());
+    return {at, at + mark.label->GetDesiredSize()};
+}
+
+Vec2 SoundAnalyzerView::MarkPosition(const Mark& mark, const Box2<float>& plot) const noexcept {
+    const Vec2 size = mark.label->GetDesiredSize();
+    return mark.side == MarkSide::Left
+               ? Vec2{plot.min.x - labelGap_ - size.x,
+                      math::Lerp(plot.min.y, plot.max.y, mark.position) - size.y * 0.5f}
+               : Vec2{math::Lerp(plot.min.x, plot.max.x, mark.position) - size.x * 0.5f,
+                      plot.max.y};
+}
+
+bool SoundAnalyzerView::MarksFit(bool left, bool text, usize step,
+                                 const Box2<float>& plot) const noexcept {
+    // 앞 눈금의 가운데와 반 길이다. 눈금은 오름과 내림 어느 차례로도 더할 수 있다.
+    Optional<Vec2> previous;
+    usize index = 0;
+    for (const Mark& mark : marks_) {
+        if ((mark.side == MarkSide::Left) != left || index++ % step != 0) {
+            continue;
+        }
+
+        const Vec2 at = MarkPosition(mark, plot);
+        const Vec2 size = mark.label->GetDesiredSize();
+        const float length = left ? size.y : size.x;
+        const float middle = (left ? at.y : at.x) + length * 0.5f;
+        const float half = (text ? length : MinGridSpacing) * 0.5f;
+        if (previous && math::Abs(middle - previous->x) < half + previous->y) {
+            return false;
+        }
+
+        previous = Vec2{middle, half};
+    }
+
+    return true;
+}
+
+void SoundAnalyzerView::ThinMarks(bool left, const Box2<float>& plot) noexcept {
+    // 눈금이 하나만 남으면 늘 맞으므로 둘 다 끝난다.
+    usize lineStep = 1;
+    while (!MarksFit(left, false, lineStep, plot)) {
+        ++lineStep;
+    }
+
+    usize textStep = lineStep;
+    while (!MarksFit(left, true, textStep, plot)) {
+        textStep += lineStep;
+    }
+
+    usize index = 0;
+    for (Mark& mark : marks_) {
+        if ((mark.side == MarkSide::Left) == left) {
+            mark.lineShown = index % lineStep == 0;
+            mark.textShown = index % textStep == 0;
+            ++index;
+        }
+    }
+}
+
+Span<const SharedPtr<ui::Element>> SoundAnalyzerView::PaintChildren() const noexcept {
+    return shownLabels_.View();
+}
+
 Result<void> SoundAnalyzerView::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     const Box2<float> plot = PlotBounds();
+    ThinMarks(true, plot);
+    ThinMarks(false, plot);
+    usize shown = 0;
+    bool changed = false;
+    const auto show = [&](const SharedPtr<ui::TextLabel>& label) noexcept {
+        if (shown == shownLabels_.Size()) {
+            // 자리는 글자를 더할 때 두었다.
+            (void)shownLabels_.TryPushBack(label);
+            changed = true;
+        } else if (shownLabels_[shown].Get() != label.Get()) {
+            shownLabels_[shown] = label;
+            changed = true;
+        }
+
+        ++shown;
+    };
+    for (const Mark& mark : marks_) {
+        if (mark.textShown) {
+            show(mark.label);
+        }
+    }
+
+    if (corner_) {
+        show(corner_);
+    }
+
+    while (shownLabels_.Size() > shown) {
+        (void)shownLabels_.TryRemoveAt(shownLabels_.Size() - 1);
+        changed = true;
+    }
+
+    if (changed) {
+        InvalidatePaintPlan();
+    }
+
     const auto place = [&geometry](ui::TextLabel& label, Vec2 at) noexcept {
         return label.ArrangeIfNeeded(
             geometry.MakeChild(label.GetDesiredSize(), {1, 0, 0, 1, at.x, at.y}, {}, {}));
     };
     for (const Mark& mark : marks_) {
-        const Vec2 size = mark.label->GetDesiredSize();
-        Vec2 at{};
-        if (mark.side == MarkSide::Left) {
-            at = {plot.min.x - labelGap_ - size.x,
-                  math::Lerp(plot.min.y, plot.max.y, mark.position) - size.y * 0.5f};
-        } else {
-            at = {math::Lerp(plot.min.x, plot.max.x, mark.position) - size.x * 0.5f, plot.max.y};
-        }
-
-        if (auto placed = place(*mark.label, at); !placed) {
+        if (auto placed = place(*mark.label, MarkPosition(mark, plot)); !placed) {
             return placed;
         }
     }
@@ -159,7 +274,7 @@ Result<void> SoundAnalyzerView::OnPaint(ui::PaintList& list, int32 layer) const 
     const ui::LineStyle grid{
         .color = theme.Get(ui::ThemeSlot::White25), .thickness = GridThickness, .antialias = false};
     for (const Mark& mark : marks_) {
-        if (mark.side == MarkSide::BottomText) {
+        if (!mark.lineShown || mark.side == MarkSide::BottomText) {
             continue;
         }
 

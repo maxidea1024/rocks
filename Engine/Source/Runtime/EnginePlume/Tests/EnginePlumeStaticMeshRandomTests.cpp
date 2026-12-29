@@ -9,6 +9,7 @@
 
 #include "../Private/PlumePortRandInfo.h"
 #include "../Private/PlumePortRandom.h"
+#include "EnginePlumePortRandomReference.h"
 #include "EnginePlumeStaticMeshScene.h"
 
 // PU8g3b StaticMesh 난수 함수 시험이다(Docs/Design/Plume/09-DataPorts/
@@ -21,15 +22,12 @@
 namespace engine_plume_static_mesh_random_tests_file {
 
 using namespace rocks;
+using namespace rocks::engine_plume_port_vm_test;
 using namespace rocks::engine_plume_static_mesh_test;
 namespace names = rocks::static_mesh_port;
 
 constexpr int32 Rows = 64;
 constexpr int32 DistributionRows = 10000;
-constexpr int32 DeterministicSeed3 = 3;
-constexpr int32 NondeterministicSeed3 = -1;
-// 외부 함수 Random01의 stream이 site 위 bit를 차지한다(PlumeVmExternalContext::Random01).
-constexpr uint32 StreamShift = 20;
 // χ² 문턱값(p = 0.001)이다 — 자유도 1·2·5·17.
 constexpr double ChiSquare1 = 10.828;
 constexpr double ChiSquare2 = 13.816;
@@ -47,77 +45,9 @@ constexpr int32 DeprecatedSectionInputs[] = {0, 3, 2, 8, -4};
 // 소켓 필터 "grip"의 나머지 무리다.
 constexpr int32 UnfilteredSockets[] = {0, 2};
 
-// 행마다 다른 RandomInfo다(결정 난수가 행마다 다른 값을 내게).
-PlumePortRandInfo RowInfo(int32 row, int32 seed3) noexcept {
-    return PlumePortRandInfo{row * 31 + 5, 7 - row * 3, seed3};
-}
-
 int32 ClampTo(int32 value, int32 count) noexcept {
     return value < 0 ? 0 : value >= count ? count - 1 : value;
 }
-
-// 한 행의 난수 차례 기준이다(PlumePortRandom과 같은 차례 — 9.20.6절).
-struct RefRandom {
-    RefRandom(const PlumePortRandInfo& value, int32 rowIndex, uint32 callSite) noexcept
-        : info(value), row(static_cast<uint32>(rowIndex)), site(callSite) {
-    }
-
-    bool Deterministic() const noexcept {
-        return info.seed3 != NondeterministicSeed3;
-    }
-
-    float Next() noexcept {
-        // 시험 장면의 실행 seed는 0이다.
-        const float value = PlumeVmRandom01(0, row, site + (stream << StreamShift));
-        ++stream;
-        return value;
-    }
-
-    Vec3 Rand3() noexcept {
-        if (Deterministic()) {
-            return PlumePortDeterministicRand3(info, counter++);
-        }
-
-        const float x = Next();
-        const float y = Next();
-        return Vec3(x, y, Next());
-    }
-
-    Vec2 Rand2() noexcept {
-        if (Deterministic()) {
-            const Vec3 value = Rand3();
-            return Vec2(value.x, value.y);
-        }
-
-        const float x = Next();
-        return Vec2(x, Next());
-    }
-
-    float Rand() noexcept {
-        return Deterministic() ? Rand3().x : Next();
-    }
-
-    int32 RandRange(int32 min, int32 max) noexcept {
-        return PlumePortRandRange(Rand(), min, max);
-    }
-
-    Vec3 Bary() noexcept {
-        return PlumePortBarycentric(Rand2());
-    }
-
-    // 비교 난수 r1을 먼저, 칸 난수 r0를 다음에 뽑는다(PUD356).
-    int32 PickTable(const MeshAliasTableData& table) noexcept {
-        const float r1 = Rand();
-        const float r0 = Rand();
-        return math::PickWeightedAlias(table.probabilities.View(), table.aliases.View(), r0, r1);
-    }
-
-    PlumePortRandInfo info;
-    uint32 row = 0;
-    uint32 site = 0;
-    int32 counter = 0;
-    uint32 stream = 0;
-};
 
 struct RefSample {
     int32 triangle = 0;
@@ -147,46 +77,9 @@ struct RandomScene {
     StaticMeshSceneState state;
 };
 
-// rows 행의 RandomInfo 입력이다. extra가 있으면 행마다 int 하나(extra[row % 수])를 뒤에 붙인다.
-Array<uint32> InfoInputs(int32 rows, int32 seed3, Span<const int32> extra = {}) noexcept {
-    Array<uint32> inputs(SceneAllocator());
-    for (int32 row = 0; row < rows; ++row) {
-        const PlumePortRandInfo info = RowInfo(row, seed3);
-        bool pushed = inputs.TryPushBack(static_cast<uint32>(info.seed1)) &&
-                      inputs.TryPushBack(static_cast<uint32>(info.seed2)) &&
-                      inputs.TryPushBack(static_cast<uint32>(info.seed3));
-        if (!extra.IsEmpty()) {
-            pushed = pushed && inputs.TryPushBack(static_cast<uint32>(
-                                   extra[static_cast<usize>(row) % extra.Size()]));
-        }
-
-        plume_hand_test::Need(pushed, "random test inputs ran out of memory");
-    }
-
-    return inputs;
-}
-
 // 입력 없는 rows 행이다(옛 함수).
 Array<uint32> NoInputs() noexcept {
     return Array<uint32>(SceneAllocator());
-}
-
-// 행마다 출력 0이 expected(row, random)인지다.
-template <typename Expected>
-bool IntRowsMatch(const SceneVmResult& result, int32 rows, int32 seed3,
-                  Expected expected) noexcept {
-    if (!result.ran) {
-        return false;
-    }
-
-    for (int32 row = 0; row < rows; ++row) {
-        RefRandom random(RowInfo(row, seed3), row, result.site);
-        if (result.Int(row, 0) != expected(row, random)) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // 행마다 삼각형(int 칸 triangleSlot)·무게중심(float 칸 baryFirst부터)이 기대와 bit까지 같은지다.
@@ -330,26 +223,6 @@ int32 RefSectionTriangle(RefRandom& random, const StaticMeshRenderLod& lod, bool
     return FirstTriangle(lod, section) +
            static_cast<int32>(random.Rand() * static_cast<float>(SectionTriangles(lod, section)));
 }
-
-// χ² 값이다(counts: 칸마다 센 수, weights: 칸마다 기대 비율 — 합으로 나눈다).
-double ChiSquare(const uint32* counts, const double* weights, uint32 categories,
-                 int32 total) noexcept {
-    double weightSum = 0.0;
-    for (uint32 index = 0; index < categories; ++index) {
-        weightSum += weights[index];
-    }
-
-    double value = 0.0;
-    for (uint32 index = 0; index < categories; ++index) {
-        const double expected = static_cast<double>(total) * weights[index] / weightSum;
-        const double difference = static_cast<double>(counts[index]) - expected;
-        value += difference * difference / expected;
-    }
-
-    return value;
-}
-
-constexpr int32 Seed3s[] = {DeterministicSeed3, NondeterministicSeed3};
 
 // 정점: RandRange(0, 정점 수 − 1). 정점이 없으면 0(난수 하나는 쓴다).
 TEST(EnginePlumeStaticMeshRandom_Vertex) {

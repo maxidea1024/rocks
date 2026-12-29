@@ -1691,6 +1691,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::samplingRegions",
+      "id": "c167bf8a8ee048df9c4d3d29d473b596",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::sectionInfo",
       "id": "7654de5370de4c01a03b824d6ff161fb",
       "aliases": [],
@@ -2055,6 +2062,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::areaWeighted",
+      "id": "6ad1cf010993437cbd218ed1b4979d13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::lod",
+      "id": "3921f5af89b84d558e63e70ca2a496aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::lodTriangleCount",
+      "id": "c9b4b38974f04f66a4fbaa83e0ad91cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::triangles",
+      "id": "020b891049154844ac0f977a37851fce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::vertices",
+      "id": "8902e77f975448a3b683e98e0c89bdf1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshRenderData::box",
       "id": "0fbe2d95a0904e0eae5cc81732d003ac",
       "aliases": [],
@@ -2076,8 +2118,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshRenderData::samplingRegions",
+      "id": "2e99aa4287bc4ad081cf75516a18ba0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshRenderData::sphereRadius",
       "id": "ade0f1ce754a41b9b12f8f258423592f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter::applyToChildren",
+      "id": "cb24c7184bb740b698c48a9f0e4092b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter::boneName",
+      "id": "22d03a64063b4d01873decdabff562a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter::includeOrExclude",
+      "id": "7f3108ce4b8f416cb74939ea9221d560",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingMaterialFilter::materialName",
+      "id": "0f2601e07ee74d8daf8595bd5b53bf2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::boneFilters",
+      "id": "24481fa1d54d45a58b2d3ebb0b72dfc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::lodIndex",
+      "id": "3a62adae84e64b05a449b11ef0c512b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::materialFilters",
+      "id": "a0b4fe8c74a642eab782c75944e22e21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::name",
+      "id": "bc4ba652ad9d4968b3f14e3a40ae8159",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::supportUniformlyDistributedSampling",
+      "id": "4a1a275d7ef14b4ca2a3bb59057a4991",
       "aliases": [],
       "retired": false
     },
@@ -2204,6 +2316,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::source",
       "id": "79a67620e91c457299ecc7cd910ee1af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::supportUniformlyDistributedSampling",
+      "id": "5f3ef362bb9d46d19ea722cef13f84b9",
       "aliases": [],
       "retired": false
     },
@@ -2351,6 +2470,13 @@
       "kind": "field",
       "name": "rocks::SkinnedMorphTarget::name",
       "id": "ef3ab77cb4744081b15fc5cab1b04d8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::areaWeightedSampling",
+      "id": "97a48ebe710940ee94998f8797c91382",
       "aliases": [],
       "retired": false
     },
@@ -3506,8 +3632,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SkeletalMeshRegionSampling",
+      "id": "7c93cf98e9864dd4aa86ef3bdae4145c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SkeletalMeshRenderData",
       "id": "cd86e814c4a74bd98704d2f805873274",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter",
+      "id": "268cd81b903342cab6e316c4c597e531",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSamplingMaterialFilter",
+      "id": "cd39a9615d314fe0b6659f17a050ec3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSamplingRegion",
+      "id": "3a383c2d93d04498a709c4f1a79a5e05",
       "aliases": [],
       "retired": false
     },

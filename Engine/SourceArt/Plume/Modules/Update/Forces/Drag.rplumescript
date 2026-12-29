@@ -14,16 +14,16 @@
       "libraryVisibility": "Library",
       "category": "Forces",
       "keywords": "Forces drag slow dampen reduce",
-      "description": "Applies Drag directly to particle velocity and/or rotational velocity, irrespective of Mass.\r\n\r\nAccumulates into Transient.PhysicsDrag and Transient.PhysicsRotationalDrag which are applied in Solve Forces and Velocity and Solve Rotational Forces And Velocity, respectively.",
+      "description": "Applies Drag directly to particle velocity and/or rotational velocity, irrespective of Mass.\n\nAccumulates into Transient.PhysicsDrag and Transient.PhysicsRotationalDrag which are applied in Solve Forces and Velocity and Solve Rotational Forces And Velocity, respectively.",
       "moduleUsageMask": 160,
       "numericOutputTypeSelection": "Largest",
-      "changeNote": "Rotational Drag is now enabled by default\r\n\r\nRotational Drag amount is scaled to match the parameterization of Linear Drag",
+      "changeNote": "Rotational Drag is now enabled by default\n\nRotational Drag amount is scaled to match the parameterization of Linear Drag",
       "providedDependencies": "Drag",
       "moduleDependencies[0]": "{}",
       "moduleDependencies[0].id": "SolveForcesAndVelocity",
       "moduleDependencies[0].type": "PostDependency",
       "moduleDependencies[0].scriptConstraint": "SameScript",
-      "moduleDependencies[0].description": "When used in particle update, add a \"Solve Forces and Velocity\" module to the bottom of the stack. \r\n\r\nWhen used within particle spawn, add an \"Apply Initial Forces\" module to the end of the stack. "
+      "moduleDependencies[0].description": "When used in particle update, add a \"Solve Forces and Velocity\" module to the bottom of the stack. \n\nWhen used within particle spawn, add an \"Apply Initial Forces\" module to the end of the stack. "
     }
   },
   "graph": {

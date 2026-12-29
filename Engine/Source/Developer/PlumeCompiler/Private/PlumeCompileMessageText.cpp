@@ -430,6 +430,10 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "Static variable {Name} is not set to a consistent value; make all values equal",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::ScriptDeprecated:
+        return Loc("Plume.Compile.ScriptDeprecated",
+                   "Function call \"{Name}\" is deprecated. No recommendation was provided.",
+                   {.note = "Plume compile message. Name is the function call name."});
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return Loc("Plume.Compile.StaticVariableScriptsDiffer",
                    "Static variable {Name} has different values in system spawn and system update; "
@@ -529,10 +533,85 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
     return literal.HasValue() ? literal->Source() : StringView();
 }
 
+namespace {
+
+// 폐기 호출 문구 틀이다(UE GetFormattedDeprecationMessage의 넷 — 이유·추천 유무, 09.21.14절
+// PUD393). 이유·추천이 모두 없으면 code 문구다.
+TextLiteral ScriptDeprecatedLiteral(const PlumeCompileMessage& message) noexcept {
+    if (!message.detail.IsEmpty() && !message.suggestion.IsEmpty()) {
+        return Loc("Plume.Compile.ScriptDeprecatedReasonAndRecommendation",
+                   "Function call \"{Name}\" is deprecated. Reason:\n{Detail}.\nPlease use "
+                   "{Suggestion} instead.",
+                   {.note = "Plume compile message. Name is the function call name, Detail the "
+                            "deprecation reason and Suggestion the recommended script path."});
+    }
+
+    if (!message.suggestion.IsEmpty()) {
+        return Loc("Plume.Compile.ScriptDeprecatedRecommendation",
+                   "Function call \"{Name}\" is deprecated. Please use {Suggestion} instead.",
+                   {.note = "Plume compile message. Name is the function call name and Suggestion "
+                            "the recommended script path."});
+    }
+
+    if (!message.detail.IsEmpty()) {
+        return Loc("Plume.Compile.ScriptDeprecatedReason",
+                   "Function call \"{Name}\" is deprecated. Reason:\n{Detail} ",
+                   {.note = "Plume compile message. Name is the function call name and Detail the "
+                            "deprecation reason."});
+    }
+
+    return *CompileMessageLiteral(message.code);
+}
+
+// 폐기 호출 문구를 채운다. 고른 틀에 있는 인자만 넘긴다(Localization은 쓰이지 않는 인자를
+// 오류로 본다).
+Text FormatScriptDeprecated(const TextLiteral& literal,
+                            const PlumeCompileMessage& message) noexcept {
+    const Text name = Text::FromValue(message.subject.View());
+    const bool hasDetail = !message.detail.IsEmpty();
+    const bool hasSuggestion = !message.suggestion.IsEmpty();
+    if (hasDetail && hasSuggestion) {
+        return literal.Format({{"Name", name},
+                               {"Detail", Text::FromValue(message.detail.View())},
+                               {"Suggestion", Text::FromValue(message.suggestion.View())}});
+    }
+
+    if (hasSuggestion) {
+        return literal.Format(
+            {{"Name", name}, {"Suggestion", Text::FromValue(message.suggestion.View())}});
+    }
+
+    if (hasDetail) {
+        return literal.Format({{"Name", name}, {"Detail", Text::FromValue(message.detail.View())}});
+    }
+
+    return literal.Format({{"Name", name}});
+}
+
+// message의 문구 틀이다(ScriptDeprecated는 이유·추천 유무로 고른다).
+Optional<TextLiteral> MessageLiteral(const PlumeCompileMessage& message) noexcept {
+    if (message.code == PlumeCompileMessageCode::ScriptDeprecated) {
+        return ScriptDeprecatedLiteral(message);
+    }
+
+    return CompileMessageLiteral(message.code);
+}
+
+} // namespace
+
+StringView PlumeCompileMessageSourceText(const PlumeCompileMessage& message) noexcept {
+    const Optional<TextLiteral> literal = MessageLiteral(message);
+    return literal.HasValue() ? literal->Source() : StringView();
+}
+
 Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept {
-    const Optional<TextLiteral> literal = CompileMessageLiteral(message.code);
+    const Optional<TextLiteral> literal = MessageLiteral(message);
     if (!literal.HasValue()) {
         return Text();
+    }
+
+    if (message.code == PlumeCompileMessageCode::ScriptDeprecated) {
+        return FormatScriptDeprecated(*literal, message);
     }
 
     if (literal->Source().Contains(CompileMessageNameArgument, StringComparison::CaseSensitive)) {
@@ -565,6 +644,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::EventSourceDisabled:
     case PlumeCompileMessageCode::EmitterOrderCycle:
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
+    case PlumeCompileMessageCode::ScriptDeprecated:
         return PlumeCompileSeverity::Warning;
     case PlumeCompileMessageCode::OutputTagNotConstant:
         return PlumeCompileSeverity::Display;

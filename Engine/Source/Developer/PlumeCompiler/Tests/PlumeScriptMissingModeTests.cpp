@@ -9,7 +9,8 @@
 // PUD116): 미룬 속성의 즉시·미룸 묶음과 핀마다 그래프 모드로 정하는 기본값(UE
 // InitializeParameterMapDefaults·HandleReadUnknownMissingDefault), 입자 생성 커밋의 binding 풀기
 // (즉시 묶음 속성의 생성 커밋 값·외부 상수·다음 이름), 핀 없는 첫 접촉의 UE 타입 기본값, 갱신
-// 단계 FailIfPreviouslyNotSet 속성 읽기와 합성의 생성 사슬 쓰기 이름.
+// 단계 FailIfPreviouslyNotSet 속성 읽기와 합성의 생성 사슬 쓰기 이름. PUD409(24.168절): 수식
+// 속성은 원본 이름으로 찾고, 생성 단계 속성도 앞선 사슬 쓰기가 있으면 보통 읽기다.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -641,6 +642,146 @@ TEST(PlumeCompiler_SystemUpdateFailIfPreviouslyNotSet) {
         MissingModeRunEmitter(slot, particleSpawn, particleUpdate);
         for (usize row = 0; row < MissingModeRows; ++row) {
             CHECK(particleUpdate.OutFloat("Particles.Age", 0, row) == MissingModeSpawnMass);
+        }
+    }
+}
+
+TEST(PlumeCompiler_SystemUpdateFailIfPreviousSource) {
+    // 갱신 단계 FailIfPreviouslyNotSet 수식 속성 읽기(Particles.Previous.Lifetime)는 원본
+    // Particles.Lifetime의 앞선 설정을 찾는다(UE ValidateFailIfPreviouslyNotSet —
+    // GetSourceForPreviousValue, PUD409): 입자 생성이 원본을 썼으면 데이터셋 입력이고, 아니면
+    // UnsupportedFeature다.
+    for (const bool spawnWrites : {true, false}) {
+        ScriptEnv env;
+        ScriptDoc module(env);
+        MissingModeReadModule(module, "Particles.Previous.Lifetime", "float", "Particles.Age");
+        const PlumeCompileVariable fail[] = {MissingModeVariable(
+            env, "Particles.Previous.Lifetime", PlumeDefaultMode::FailIfPreviouslyNotSet)};
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(MissingModeModule), module, fail);
+        SystemEmitterDoc emitter(env);
+        emitter.Pass(emitter.emitterSpawn);
+        emitter.Pass(emitter.emitterUpdate);
+        if (spawnWrites) {
+            emitter.WriteFloat(emitter.particleSpawn, "Particles.Lifetime", MissingModeSpawnMass);
+        } else {
+            emitter.Pass(emitter.particleSpawn);
+        }
+
+        const Guid call = ModuleCall(emitter.doc, "Read", CallScriptId(MissingModeModule));
+        emitter.doc.Connect(emitter.map, "Output", call, "Source");
+        emitter.doc.Connect(call, "Dest", emitter.particleUpdate, "Source");
+        SystemDoc system(env);
+        system.scripts = &scripts;
+        PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        const PlumeCompiledEmitter& slot = compiled.emitters[0];
+        if (!spawnWrites) {
+            CHECK(!compiled.succeeded);
+            CHECK(CountMessages(slot.particleUpdate, PlumeCompileMessageCode::UnsupportedFeature) ==
+                  1);
+            continue;
+        }
+
+        CHECK(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+    }
+}
+
+TEST(PlumeCompiler_SpawnFailIfPreviouslyNotSetAttribute) {
+    // 입자 생성 단계 FailIfPreviouslyNotSet 속성 읽기(Particles.Lifetime — PUD409): 앞선 사슬
+    // 쓰기가 있으면 보통 속성 읽기라 그 값이고(UE는 모드를 읽기에 쓰지 않고 진단만 한다), 없으면
+    // UnsupportedFeature다(UE UsedBeforeSet 진단 — PU17).
+    for (const bool chainWrites : {true, false}) {
+        ScriptEnv env;
+        ScriptDoc module(env);
+        MissingModeReadModule(module, "Particles.Lifetime", "float", "Particles.Age");
+        const PlumeCompileVariable fail[] = {MissingModeVariable(
+            env, "Particles.Lifetime", PlumeDefaultMode::FailIfPreviouslyNotSet)};
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(MissingModeModule), module, fail);
+        SystemEmitterDoc emitter(env);
+        emitter.Pass(emitter.emitterSpawn);
+        emitter.Pass(emitter.emitterUpdate);
+        emitter.Pass(emitter.particleUpdate);
+        const Guid call = ModuleCall(emitter.doc, "Read", CallScriptId(MissingModeModule));
+        if (chainWrites) {
+            const Guid set = emitter.doc.MapSet({{"Particles.Lifetime", "float"}});
+            emitter.doc.SetValue(set, "Particles.Lifetime", FloatBytes({MissingModeSpawnMass}));
+            emitter.doc.Connect(emitter.map, "Output", set, "Source");
+            emitter.doc.Connect(set, "Dest", call, "Source");
+        } else {
+            emitter.doc.Connect(emitter.map, "Output", call, "Source");
+        }
+
+        emitter.doc.Connect(call, "Dest", emitter.particleSpawn, "Source");
+        SystemDoc system(env);
+        system.scripts = &scripts;
+        PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        const PlumeCompiledEmitter& slot = compiled.emitters[0];
+        if (!chainWrites) {
+            CHECK(!compiled.succeeded);
+            CHECK(CountMessages(slot.particleSpawn, PlumeCompileMessageCode::UnsupportedFeature) ==
+                  1);
+            continue;
+        }
+
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        ScriptRun particleSpawn(slot.particleSpawn, MissingModeRows);
+        particleSpawn.Execute();
+        for (usize row = 0; row < MissingModeRows; ++row) {
+            CHECK(particleSpawn.OutFloat("Particles.Age", 0, row) == MissingModeSpawnMass);
+        }
+    }
+}
+
+TEST(PlumeCompiler_FailIfPreviouslyNotSetModifierChain) {
+    // 수식 속성 Particles.Previous.Lifetime(FailIfPreviouslyNotSet)은 같은 단계 앞선 사슬 쓰기의
+    // 원본 Particles.Lifetime도 찾는다(PUD409): 입자 생성 단계와, 생성이 쓰지 않은 갱신 단계 둘
+    // 다 받는다. 사슬 쓰기가 없는 쪽은 UnsupportedFeature다.
+    for (const bool spawnStage : {true, false}) {
+        for (const bool chainWrites : {true, false}) {
+            ScriptEnv env;
+            ScriptDoc module(env);
+            MissingModeReadModule(module, "Particles.Previous.Lifetime", "float", "Particles.Age");
+            const PlumeCompileVariable fail[] = {MissingModeVariable(
+                env, "Particles.Previous.Lifetime", PlumeDefaultMode::FailIfPreviouslyNotSet)};
+            ScriptLibrary scripts;
+            scripts.Add(CallScriptId(MissingModeModule), module, fail);
+            SystemEmitterDoc emitter(env);
+            emitter.Pass(emitter.emitterSpawn);
+            emitter.Pass(emitter.emitterUpdate);
+            emitter.Pass(spawnStage ? emitter.particleUpdate : emitter.particleSpawn);
+            const Guid call = ModuleCall(emitter.doc, "Read", CallScriptId(MissingModeModule));
+            if (chainWrites) {
+                const Guid set = emitter.doc.MapSet({{"Particles.Lifetime", "float"}});
+                emitter.doc.SetValue(set, "Particles.Lifetime", FloatBytes({MissingModeSpawnMass}));
+                emitter.doc.Connect(emitter.map, "Output", set, "Source");
+                emitter.doc.Connect(set, "Dest", call, "Source");
+            } else {
+                emitter.doc.Connect(emitter.map, "Output", call, "Source");
+            }
+
+            emitter.doc.Connect(call, "Dest",
+                                spawnStage ? emitter.particleSpawn : emitter.particleUpdate,
+                                "Source");
+            SystemDoc system(env);
+            system.scripts = &scripts;
+            PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+            const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+            const PlumeCompiledEmitter& slot = compiled.emitters[0];
+            const PlumeCompiledScript& stage =
+                spawnStage ? slot.particleSpawn : slot.particleUpdate;
+            if (!chainWrites) {
+                CHECK(!compiled.succeeded);
+                CHECK(CountMessages(stage, PlumeCompileMessageCode::UnsupportedFeature) == 1);
+                continue;
+            }
+
+            CHECK(compiled.succeeded);
+            CHECK(compiled.messages.IsEmpty());
         }
     }
 }

@@ -2,6 +2,7 @@
 
 #include "DebugDrawPortInstanceData.h"
 #include "EnginePlumeLog.h"
+#include "PlumePortVmShared.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -115,19 +116,7 @@ Quat FindBetweenVectors(const Vec3& a, const Vec3& b) noexcept {
     return FindBetween(a, b, math::Sqrt(a.LengthSquared() * b.LengthSquared()));
 }
 
-Vec3 SafeNormal(const Vec3& vector) noexcept {
-    const float squareSum = vector.x * vector.x + vector.y * vector.y + vector.z * vector.z;
-    if (squareSum == 1.0f) {
-        return vector;
-    }
-
-    if (squareSum < DebugDrawSmallNumber) {
-        return Vec3::Zero();
-    }
-
-    const float scale = 1.0f / math::Sqrt(squareSum);
-    return Vec3(vector.x * scale, vector.y * scale, vector.z * scale);
-}
+using plume_port_vm::SafeNormal;
 
 void AddLine(DebugDrawPortInstanceData& state, const Vec3& start, const Vec3& end,
              const LinearColor& color) noexcept {

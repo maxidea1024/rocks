@@ -1,0 +1,52 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-12-28T14:31:52Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxGoldenMask/MI_Masked.MI_Masked",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxGoldenMask/MI_Masked.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/MI_MaskedOwn.MI_MaskedOwn",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxGoldenMask/MI_MaskedOwn.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/M_Masked.M_Masked",
+      "class": "Material",
+      "file": "assets/Game/RxGoldenMask/M_Masked.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/PMM_Golden.PMM_Golden",
+      "class": "PhysicalMaterialMask",
+      "file": "assets/Game/RxGoldenMask/PMM_Golden.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/PM_Blue.PM_Blue",
+      "class": "PhysicalMaterial",
+      "file": "assets/Game/RxGoldenMask/PM_Blue.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/PM_Red.PM_Red",
+      "class": "PhysicalMaterial",
+      "file": "assets/Game/RxGoldenMask/PM_Red.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/SM_Masked.SM_Masked",
+      "class": "StaticMesh",
+      "file": "assets/Game/RxGoldenMask/SM_Masked.json"
+    }
+  ],
+  "redirects": []
+}

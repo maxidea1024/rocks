@@ -2,14 +2,15 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
 #include <EnginePlume/StaticMeshPort.h>
-#include <Object/ObjectRegistry.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
+#include "EffectComponentPortEdit.h"
 #include "EnginePlumeLog.h"
 
 // 효과 컴포넌트의 StaticMesh User 포트 setter다(Docs/Design/Plume/09-DataPorts/
@@ -30,46 +31,12 @@ bool IsStaticMeshComponentHandle(World& world, ObjectHandle component) noexcept 
 }
 
 void ClearSourceActor(StaticMeshPort& port) noexcept {
-    port.sourceActor.entity = Guid{};
-    port.sourceActor.subPath.Clear();
+    effect_port_edit::ClearSourceActor(port.sourceActor);
 }
 
-// name의 StaticMeshPort 사본을 edit로 고치고 다시 만든다. edit가 false면 바꾼 것이 없어 다시 만들지
-// 않는다.
 template <class Edit>
 Result<void> EditStaticMeshPort(EffectComponent& effect, StringView name, Edit&& edit) noexcept {
-    auto port = effect.UserPortOverride(name);
-    if (!port) {
-        return Result<void>::Failure(port.Error());
-    }
-
-    World& world = effect.GetWorld();
-    bool changed = false;
-    {
-        auto writable =
-            world.Objects().ResolveForWrite<StaticMeshPort>(world.Access(), port.Value());
-        if (!writable) {
-            return Result<void>::Failure(writable.Error());
-        }
-
-        auto pointer = writable.Value().Get();
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        auto edited = edit(*pointer.Value());
-        if (!edited) {
-            return Result<void>::Failure(edited.Error());
-        }
-
-        changed = edited.Value();
-    }
-
-    if (!changed) {
-        return Result<void>::Success();
-    }
-
-    return effect.RefreshUserPort(name);
+    return effect_port_edit::EditUserPort<StaticMeshPort>(effect, name, Forward<Edit>(edit));
 }
 
 } // namespace

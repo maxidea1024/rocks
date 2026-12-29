@@ -6,6 +6,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -33,7 +34,7 @@
 // 수명: 옮길 수 있고 복사할 수 없다(옮겨도 요청의 가리킴은 그대로다). 자산 Registry보다 먼저
 // 없앤다. Registry의 소유 스레드 전용이다. 요청은 자산 필드(시스템·이미터 버전 그래프, 보존 속성
 // 목록·emitterDependencies)를 직접 가리키고 Borrow는 GC만 막으므로, 입력이 살아 있는 동안 그 자산을
-// 고치지 않는다.
+// 고치지 않는다. 포트 함수 호출 판이 낮은 그래프는 올린 사본(upgradedGraphs)을 가리킨다.
 namespace rocks {
 
 struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
@@ -77,6 +78,10 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     Array<Borrow<PlumeEmitter>> emitterObjects;
     Array<Borrow<PlumeEmitterVersion>> versionObjects;
     Array<Borrow<PlumeScript>> scriptObjects;
+    // 포트 함수 호출을 서술 판으로 올린 그래프 사본이다(09-DataPorts/09.7-Pu8aPortFoundation.ko.md
+    // 9.7.4절 PUD405 — UE 로드 갱신, 자산은 그대로). systemGraph·emitters[i].document가 사본을
+    // 가리킬 수 있다(사본 주소는 배열이 자라거나 입력을 옮겨도 그대로다).
+    Array<UniquePtr<nodegraph::GraphDocument>> upgradedGraphs;
 };
 
 } // namespace rocks

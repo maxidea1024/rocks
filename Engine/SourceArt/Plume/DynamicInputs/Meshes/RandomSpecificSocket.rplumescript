@@ -1,0 +1,179 @@
+// RandomSpecificSocket: mesh sampling dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 3e8f4f33-0c69-48df-92b2-29cca8d34250.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "bba5f2f4-fb04-403d-a701-b66b90c00f87",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Dynamic Inputs",
+      "keywords": "Sockets, Bones, Skeletal Mesh, Mesh",
+      "description": "Gets the socket for a random SpecificSocket.",
+      "moduleUsageMask": 252,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "2c23af92-eb27-5d1a-97d5-7c5219847ccc",
+    "graphs": [
+      {
+        "id": "2c23af92-eb27-5d1a-97d5-7c5219847ccc",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "2d67f823-9c6c-5f5e-81c2-1d4e25c8446d",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "BoneIndex",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 240.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "625f081b-2a69-58b6-8132-508941086ead",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -544.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "56c98834-8807-5e03-a79b-a55f6a86e477",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Mesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -304.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "37e34669-4833-5c38-8665-c873566845e1",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "RandomFilteredSocket",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "RandomFilteredSocket",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "RandomInfo",
+                    "type": "PlumeRandInfo",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Socket Bone",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": -64.0,
+              "y": -32.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "37e34669-4833-5c38-8665-c873566845e1",
+              "Socket Bone"
+            ],
+            "to": [
+              "2d67f823-9c6c-5f5e-81c2-1d4e25c8446d",
+              "BoneIndex"
+            ]
+          },
+          {
+            "from": [
+              "625f081b-2a69-58b6-8132-508941086ead",
+              "Output"
+            ],
+            "to": [
+              "56c98834-8807-5e03-a79b-a55f6a86e477",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "56c98834-8807-5e03-a79b-a55f6a86e477",
+              "Module.Mesh"
+            ],
+            "to": [
+              "37e34669-4833-5c38-8665-c873566845e1",
+              "SkeletalMesh"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

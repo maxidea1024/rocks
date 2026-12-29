@@ -383,6 +383,10 @@ private:
         // 키는 해석기가 푼 판을 쓴다(09.8.9절 — 노출 판을 바꾸면 키가 바뀐다). 풀지 못하면 노드가
         // 요청한 판이다.
         Guid keyVersion = version.Value();
+        // 폐기 표지·이유·추천은 ScriptDeprecated 문구를 바꾸므로 키에 든다(09.21.14절 PUD393).
+        bool deprecated = false;
+        StringView deprecationNote;
+        StringView deprecationRecommendation;
         if (request_.scripts != nullptr) {
             auto resolved =
                 request_.scripts->ResolveScript(AssetId{script.Value()}, version.Value());
@@ -401,6 +405,9 @@ private:
                 hash = called.Value();
                 variables = resolved.Value().variables;
                 keyVersion = resolved.Value().version;
+                deprecated = resolved.Value().deprecated;
+                deprecationNote = resolved.Value().deprecationNote;
+                deprecationRecommendation = resolved.Value().deprecationRecommendation;
             }
         }
 
@@ -411,7 +418,8 @@ private:
 
         CompileKeyWriter writer(*record);
         if (!writer.Id(script.Value()) || !writer.Id(keyVersion) || !writer.Hash(hash) ||
-            !WriteVariables(writer, variables)) {
+            !WriteVariables(writer, variables) || !writer.Bool(deprecated) ||
+            !writer.Text(deprecationNote) || !writer.Text(deprecationRecommendation)) {
             // 쓰기 실패는 할당 실패, 이름·타입 글을 얻지 못하면 NameText·TypeText가 정한 오류다.
             return Result<void>::Failure(failure_);
         }
