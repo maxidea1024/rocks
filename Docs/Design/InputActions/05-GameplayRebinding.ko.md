@@ -102,17 +102,17 @@ Rocks:
 
 ### 5.4 에셋 컨텍스트(IA6b — IAD14)
 
-`PlayerController`(Gameplay — 공개 의존에 `AssetRuntime`을 더한다)가 적용한 에셋 컨텍스트의 lease를 쥔다. UE `AppliedInputContextData`가 컨텍스트 객체를 강하게 쥐는 것과 같은 역할이다(`EI/Public/EnhancedPlayerInput.h`). 추가 API는 `EI/Public/EnhancedInputSubsystemInterface.h:265`다. 표는 (AssetId, 컨텍스트 id, lease)이고 NATIVE다. 모두 게임 스레드 전용이다(AssetManager와 같다).
+`PlayerController`(Gameplay — 공개 의존에 `AssetRuntime`을 더한다)가 적용한 에셋 컨텍스트의 lease를 쥔다. UE `AppliedInputContextData`가 컨텍스트 객체를 강하게 쥐는 것과 같은 역할이다(`EI/Public/EnhancedPlayerInput.h`). 추가 API는 `EI/Public/EnhancedInputSubsystemInterface.h:265`다. 표는 (AssetId, 세대, lease)이고 NATIVE다(컨텍스트 id는 AssetId라 따로 적지 않는다). 모두 게임 스레드 전용이다(AssetManager와 같다).
 
 - `AddInputContext(AssetManager& assets, AssetLease&& context, int32 priority, const ContextOptions& options = {})`(UE `AddMappingContext(const UInputMappingContext*, int32, const FModifyContextOptions&)`):
   - lease의 InputContext를 2.8절 도우미로 모아 `ActionInput().AddContext(bundle, priority, options)`에 넣는다. 성공하면 언제나 lease를 가져간다(호출자의 lease는 비게 된다).
-  - 같은 에셋을 다시 넣으면 `AddContext`의 같은 id 규칙을 따른다(Untracked면 우선순위를 바꾸고, CountRegistrations면 등록 횟수만 는다 — 4.1절). 쥔 lease는 받은 새 lease로 바꾼다(옛 lease를 놓는다 — 같은 에셋이라 상주는 그대로다. 옛 lease가 scope 회수로 비었어도 다시 넣으면 살아난다). 모은 id가 쥘 때와 다르면 `InvalidArgument`다.
-  - 다른 원천이 이미 그 컨텍스트 id를 넣었으면 `InvalidArgument`이고 아무것도 바꾸지 않는다. 다른 원천은 다른 에셋이거나 `ActionInput().AddContext`로 넣은 코드 bundle이다. 한 id는 한 원천이다(UE는 객체 포인터가 키라 겹치지 않는다).
+  - 같은 에셋을 다시 넣으면 `AddContext`의 같은 id 규칙을 따른다(Untracked면 우선순위를 바꾸고, CountRegistrations면 등록 횟수만 는다 — 4.1절). 쥔 lease는 받은 새 lease로 바꾼다(옛 lease를 놓는다 — 같은 에셋이라 상주는 그대로다. 옛 lease가 scope 회수로 비었어도 다시 넣으면 살아난다).
+  - 컨텍스트 id는 AssetId다(2.8절). 그래서 다른 에셋과는 겹치지 않는다. `ActionInput().AddContext`로 넣은 코드 bundle이 이미 그 id를 쓰면 `InvalidArgument`이고 아무것도 바꾸지 않는다. 한 id는 한 소스다(UE는 객체 포인터가 키라 이 경우가 없다).
   - 실패하면 상태와 lease는 그대로다(lease는 옮기지 않는다). 오류는 2.8절 모으기, `AddContext`(검증 `InvalidArgument`), 표 확보 실패 `OutOfMemory`다. 표 칸은 `AddContext` 전에 확보한다.
 - **원천 확인(세대).** 표의 칸은 넣을 때 평가기 컨텍스트 칸의 세대(`PlayerActionInput::ContextSerial(id)` — 새 칸을 만들 때마다 바뀌고, 없으면 0)를 함께 적는다. 세대가 지금 값과 다르면 그 칸은 끝난 것이다. 평가기에서 직접 뺐거나(`ActionInput().RemoveContext`·`ClearContexts`), 뺀 뒤 같은 id를 다시 넣은 경우다. 끝난 칸은 `Add`·`Remove`·`Refresh`를 시작할 때와 `OnTick` 평가 전에 lease를 놓는다. `HasInputContext`는 세대를 비교해 판정만 한다(const). 그래서 끝난 칸에서 `HasInputContext`는 거짓, `Remove`·`Refresh`는 `NotFound`이고, `Add`는 새로 넣는 것으로 본다.
 - 에셋이 쥔 컨텍스트 id에 `ActionInput()`을 직접 쓰는 것(`UpdateContext`, 같은 id `AddContext`로 우선순위·등록 횟수 바꾸기)은 계약 위반이다. 결과는 정하지 않는다(다음 `RefreshInputContext`가 에셋 데이터로 덮어쓴다). 세대가 같아 감지하지 못한다.
 - `RemoveInputContext(AssetId asset, const ContextOptions& options = {})`(UE `RemoveMappingContext`): `ActionInput().RemoveContext(id, options)`를 부른다. 컨텍스트가 평가기에서 빠지면(CountRegistrations면 등록 횟수 0) lease를 놓는다. 쥐지 않은 에셋(끝난 칸 포함)은 `NotFound`다.
-- `RefreshInputContext(AssetManager& assets, AssetId asset, bool forceImmediately = false)`: 쥔 lease로 다시 모아 `ActionInput().UpdateContext(bundle, forceImmediately)`에 넣는다(2.7절 — 우선순위·등록 횟수는 그대로). 에셋 데이터를 바꾼 뒤 부른다. 쥐지 않은 에셋은 `NotFound`다. 모은 컨텍스트 id가 쥘 때와 다르면 `InvalidArgument`다(키가 바뀐 데이터는 Remove 뒤 Add). 회수된 lease는 `StaleHandle`이다. 실패하면 평가기는 이전 사본 그대로다.
+- `RefreshInputContext(AssetManager& assets, AssetId asset, bool forceImmediately = false)`: 쥔 lease로 다시 모아 `ActionInput().UpdateContext(bundle, forceImmediately)`에 넣는다(2.7절 — 우선순위·등록 횟수는 그대로). 에셋 데이터를 바꾼 뒤 부른다. 쥐지 않은 에셋은 `NotFound`다. 회수된 lease는 `StaleHandle`이다. 실패하면 평가기는 이전 사본 그대로다.
 - `HasInputContext(AssetId asset)`: 쥐고 있고 그 칸이 끝나지 않았으면(세대가 같으면) 참이다.
 - 수명: `OnFrameworkEndPlay`가 쥔 컨텍스트를 평가기에서 모두 빼고(등록 횟수를 세는 컨텍스트는 0이 될 때까지 기본 옵션으로 `RemoveContext`를 되풀이한다 — 사용자 설정 등록은 건드리지 않는다, 뒤의 `ClearPlayer`가 설정을 뗀다) lease를 놓는다. EngineAssets 종료 계약에서 World가 쥔 lease는 World 파괴가 놓는다(AssetSystem 11.8절 6). 그 뒤 `AddInputContext`는 `InvalidArgument`다(Actor 정리 뒤 — 쥘 수 없다).
 - 컨텍스트를 모든 플레이어에 다시 모으기: `GameplayWorldSubsystem::RefreshInputContext(World&, AssetManager&, AssetId, bool forceImmediately = false)`. UE `UEnhancedInputLibrary::RequestRebuildControlMappingsUsingContext`(`EI/Private/EnhancedInputLibrary.cpp:55-67`) 대응이다.

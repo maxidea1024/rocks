@@ -27,8 +27,8 @@ void AppendLower(StringBuilderBase& out, StringView text) noexcept {
 
 } // namespace
 
-Result<void> SparksProgramFile(StringView projectDirectory, StringView projectName,
-                               StringView configuration, StringBuilderBase& out) noexcept {
+Result<void> EditorTargetOutputFolder(StringView projectDirectory, StringView projectName,
+                                      StringView configuration, StringBuilderBase& out) noexcept {
     out.Clear();
     if (projectDirectory.IsEmpty() || projectName.IsEmpty() || configuration.IsEmpty() ||
         !IsAscii(projectName) || !IsAscii(configuration)) {
@@ -49,6 +49,21 @@ Result<void> SparksProgramFile(StringView projectDirectory, StringView projectNa
     AppendLower(out, EditorTargetSuffix);
     out.Append("-");
     AppendLower(out, configuration);
+    if (out.HasFailed()) {
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SparksProgramFile(StringView projectDirectory, StringView projectName,
+                               StringView configuration, StringBuilderBase& out) noexcept {
+    if (auto made = EditorTargetOutputFolder(projectDirectory, projectName, configuration, out);
+        !made) {
+        return made;
+    }
+
     out.Append("/");
     out.Append(SparksProgramListPath);
     if (out.HasFailed()) {

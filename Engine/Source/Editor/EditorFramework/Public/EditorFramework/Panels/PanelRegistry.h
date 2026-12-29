@@ -82,6 +82,7 @@ struct PanelServices {
     config::ConfigContext* settings = nullptr;
     ModuleLoader* modules = nullptr;
     SourceCodeAccess* sourceCode = nullptr;
+    SparksProject* sparks = nullptr;
     MessageLogRegistry* messageLogs = nullptr;
     ShellSceneRendering* scenes = nullptr;
     StartupProject* startupProject = nullptr;
