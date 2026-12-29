@@ -232,7 +232,12 @@ bool GraphCanvas::RenameComment(Guid comment, uint32 user) noexcept {
         SetRenameSwallowText(false);
         renameBox_->SetVisibility(ui::Visibility::Visible);
         InvalidateLayout();
+        // 다른 주석을 고치던 칸이면 초점이 옮겨 오지 않아 글을 저절로 고르지 않는다.
+        const bool wasFocused = renameBox_->Editor().IsFocused();
         opened = app->SetFocus(user, renameBox_->Editor(), ui::FocusCause::Direct);
+        if (opened && wasFocused) {
+            renameBox_->Editor().SelectAllText();
+        }
     }
 
     if (!opened) {

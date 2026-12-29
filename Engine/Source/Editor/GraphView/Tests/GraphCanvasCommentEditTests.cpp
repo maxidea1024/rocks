@@ -212,6 +212,9 @@ TEST(GraphView_CommentRenameComposedAndUntouched) {
     REQUIRE(comment.Compose(canvas.CommentRenameBox()));
     REQUIRE(canvas.RenameComment(OuterComment) && comment.bench.Paint());
     CHECK(comment.TextIs(InnerComment, "xyz"));
+    // 칸이 이미 초점을 갖고 있어도 새 글 전체를 고른다.
+    REQUIRE(canvas.CommentRenameBox() != nullptr);
+    CHECK(canvas.CommentRenameBox()->Editor().SelectedText() == "Outer");
 
     // 칸이 열린 동안 되돌리면 글이 바뀐다. 손대지 않은 칸은 그 글을 되돌리지 않는다.
     REQUIRE(canvas.RenameComment(InnerComment) && comment.bench.Paint());

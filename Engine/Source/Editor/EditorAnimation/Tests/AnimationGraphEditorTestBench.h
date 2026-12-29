@@ -19,6 +19,7 @@
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
 #include <Core/Optional.h>
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
@@ -33,6 +34,7 @@
 #include <GraphView/GraphTitleBar.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/NodePropertyWriter.h>
+#include <Object/ModuleRegistration.h>
 #include <Platform/File.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/ManualClock.h>
@@ -45,11 +47,15 @@ namespace rocks::editor::animation_graph_editor_test_support {
 using namespace animation_blend_editor_test_support;
 
 inline constexpr StringView GraphPath = "/Game/Moves";
+inline constexpr uint64 UnsavedGraphId = 0x9220;
 // 노드 왼쪽 위에서 제목을 누를 자리까지다.
 inline constexpr Vec2 NodeGrabInset{12, 6};
 inline constexpr double FrameSeconds = 1.0 / 60.0;
 // 왼쪽에 위아래로 놓인 미리 보기와 Members가 모두 보이는 크기다.
 inline constexpr Vec2 GraphScreenSize{800, 600};
+
+// EditorBackend 모듈의 타입을 등록한다. 노드 Details의 대리 객체가 쓴다.
+Result<void> RegisterEditorBackendTypes(ModuleRegistration& modules) noexcept;
 
 // app이 시계 delegate를 쥐므로 장면보다 먼저 만들고 늦게 부순다.
 struct GraphBenchClock {
@@ -110,6 +116,22 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
 
         graphAsset = made.Value();
         return Open();
+    }
+
+    // 새 그래프를 저장하지 않은 채 창으로 연다. 만들기 명령은 파일까지 쓴다.
+    bool OpenUnsaved(StringView path = GraphPath) noexcept {
+        if (!assets.Create<AnimationGraph>(path, UnsavedGraphId)) {
+            return false;
+        }
+
+        const AssetCreateInitArgs args{.asset = FixedId(UnsavedGraphId),
+                                       .object = assets.Asset(UnsavedGraphId),
+                                       .packages = assets.Packages()};
+        graphAsset = args.asset;
+        return AnimationGraphAssetKind(extensions, registration.Nodes())
+                   .fill.Execute(args, assets.Asset(SkeletonId))
+                   .IsOk() &&
+               Open();
     }
 
     // 창의 재료다. 문서를 열지 못하면 비었다.
@@ -380,6 +402,7 @@ private:
         assets.document = nullptr;
         const bool started =
             RegisterAnimationGraphTypes(assets.env.modules).IsOk() &&
+            RegisterEditorBackendTypes(assets.env.modules).IsOk() &&
             RegisterAnimationGraphTypeHooks(nullptr, assets.assets.hooks, assets.hooks).IsOk() &&
             editing.Start().IsOk() && graphs.Start().IsOk();
         extensions.AttachGraphEditing(&graphs);

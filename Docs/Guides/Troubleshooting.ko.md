@@ -111,6 +111,7 @@
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
 | 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다 | 7.34 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
+| 화면 시험에서 누른 자리에 아무 일도 없거나, 단추를 누르는 시험이 프로그램을 끝내거나, Details가 "The selected nodes could not be shown in Details (NotFound)"를 남긴다 | 7.38 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -128,6 +129,7 @@
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
 | 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.16 |
 | "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 그 값이 버려진다 | 8.17 |
+| 격자나 타임라인을 누른 뒤에는 `Left`·`Right` 단축키가 듣지 않고 초점만 옮겨진다 | 8.18 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -748,6 +750,16 @@
 - **고침:** 링크의 제한을 20분으로 늘리고, 시간 초과 오류에 action 종류와 출력 파일, 제한 시간을 넣었다. 그래도 넘기면 같은 디스크를 쓰는 쿠킹이나 다른 빌드가 끝난 뒤 다시 빌드한다. 이미 컴파일한 것은 다시 쓴다. 오류가 `Compile action`이면 링크가 아니라 그 소스나 묶음이 오래 걸린 것이다.
 - **스펙:** [유니티 빌드·PCH 설계](../Design/UnityBuildPch.ko.md) 13.1절.
 
+### 7.38 화면 시험의 누름이 엉뚱한 곳으로 가거나 시험 프로그램이 끝난다
+
+- **증상:** 제품은 맞는데 화면 시험만 실패한다. 오른쪽 클릭이 메뉴를 열지 않거나, 단추를 누르는 시험이 Fatal로 끝나거나, 노드를 골라도 Details가 비고 `NotFound`가 남는다.
+- **원인:** 시험 장면의 준비가 셋 가운데 하나를 빠뜨렸다.
+  - 앞에서 연 메뉴나 겹쳐 놓은 툴바가 누를 자리를 덮는다.
+  - 도우미가 단추를 쥐지 않고 `PerformAccessibleAction`을 부른다. 단추가 메뉴를 닫으면 자기도 사라져, 실행 중인 `Delegate`가 부서진다. 실제 화면에서는 `Application`이 요소를 쥔다.
+  - 대리 객체의 타입을 가진 모듈을 등록하지 않았다. 노드의 Details는 `EditorBackend`의 `GraphNodeObject`를 쓴다.
+- **확인한 방법:** 디버거에서 `rocks::*::OnPointerEvent`에 멈춤을 걸어 누름을 받은 요소를 봤다. EditorTests의 실패 37개 가운데 16개가 이 셋이었다.
+- **고침:** 누르기 전에 메뉴를 닫거나 덮는 요소를 뗀다. 요소를 누르는 도우미는 부르는 동안 `SharedPtr`로 쥔다(`InspectorRowsTestSupport.h`의 `Perform`). 다른 모듈의 타입은 `.cpp` 도우미에서 등록한다(`AnimationGraphEditorTestSupport.cpp`). 손으로 쓴 헤더는 `*.module.generated.h`를 include할 수 없다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -856,6 +868,13 @@
 - **고침:** 확정을 받은 쪽이 비운 값은 뒤의 알림이 되살리지 않는다.
 - **확인한 방법:** `UiFramework_NumericEntryBoxStaysUndeterminedWhenTheCommitClearsIt` 시험을 더했다.
 - **스펙:** [UiToolkit 24장](../Design/UiToolkit/24-NumericInput.ko.md)
+
+### 8.18 격자나 타임라인을 누른 뒤에는 화살표 단축키가 듣지 않는다
+
+- **증상:** 블렌드 편집기의 격자를 누른 뒤 `Left`나 `Right`를 눌러도 재생이 한 프레임 움직이지 않는다. 초점만 다른 요소로 간다. viewport를 누른 뒤에는 듣는다.
+- **원인:** `Element::OnKeyEvent`는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꾼다. 그 답은 처리한 것이라 창의 단축키까지 가지 않는다. 격자는 쓰지 않는 키를 이 기본 처리에 맡겼다.
+- **고침:** 자기 키를 가진 편집 요소는 쓰지 않는 `KeyDown`에 `KeyReply::Unhandled()`를 준다. `AnimationBlendGridView`, `TimeRuler`, `TrackLaneView`, `CurveView`를 고쳤다. 단축키도 쓰지 않은 키는 전처럼 초점을 옮긴다.
+- **스펙:** [UiToolkit 53장](../Design/UiToolkit/53-Ut6Completion/README.ko.md) 개정 86.
 
 ## 3. 항목을 더하는 방법
 

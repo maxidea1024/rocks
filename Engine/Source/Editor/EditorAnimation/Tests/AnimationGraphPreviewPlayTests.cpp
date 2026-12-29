@@ -137,10 +137,10 @@ TEST(EditorAnimation_GraphPreviewValuesReachTheCharacter) {
 // 새 판을 로드해도, 메시를 다시 로드해도, 재생하는 에셋이 바뀌어도 준 값이 남는다.
 TEST(EditorAnimation_GraphPreviewKeepsValuesAcrossReloads) {
     GraphPreviewBench bench;
+    // 미리 보기 에셋을 쓰지 못하면 원래 에셋을 재생한다. 창을 열 때부터 쓴다.
+    bench.previews.previewError = ErrorCode::IoError;
     REQUIRE(bench.OpenPreview() && bench.LoadMesh());
     bench.clip = bench.AddClip(WalkId);
-    // 미리 보기 에셋을 쓰지 못하면 원래 에셋을 재생한다.
-    bench.previews.previewError = ErrorCode::IoError;
     REQUIRE(bench.clip != Guid{} && bench.Save() && bench.Settle() && bench.Step());
     REQUIRE(!bench.Applying().HasPreview() && bench.Preview().PlayedAsset() == bench.graphAsset);
     REQUIRE(bench.LoadGraph() && bench.Give("Speed", 2.0f) && bench.Step());
@@ -240,6 +240,8 @@ TEST(EditorAnimation_GraphPreviewShowsClipEvents) {
 // Space는 어디를 누른 뒤에도 재생을 바꾸고, 글을 쓰는 칸에서는 빈칸이다.
 TEST(EditorAnimation_GraphPreviewSpacePlaysAndPauses) {
     KeyBench bench;
+    // 좁으면 재생 단추의 끝이 넘침 메뉴로 들어간다.
+    bench.screen.size = {1200, 800};
     REQUIRE(bench.OpenWithKeys());
     REQUIRE(bench.ClickOn(bench.Viewport()));
     CHECK(bench.SpaceToggles() && bench.SpaceToggles());

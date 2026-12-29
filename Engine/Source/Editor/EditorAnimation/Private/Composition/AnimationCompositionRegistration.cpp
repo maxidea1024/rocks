@@ -332,7 +332,7 @@ SharedPtr<AnimationCompositionWindow>
 AnimationCompositionRegistration::FindWindow(const ui::Element* docks) const noexcept {
     for (const WeakPtr<AnimationCompositionWindow>& weak : windows_) {
         SharedPtr<AnimationCompositionWindow> window = weak.Lock();
-        if (window && docks != nullptr &&
+        if (window && !window->IsReleased() && docks != nullptr &&
             static_cast<const ui::Element*>(window->Docks().Get()) == docks) {
             return window;
         }

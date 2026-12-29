@@ -104,7 +104,7 @@ TEST(EditorAnimation_GraphPreviewFollowsCheckedContent) {
 // 처음 저장한 그래프의 미리 보기는 한 번만 쓴다. 저장하기 전에는 쓸 수 없다.
 TEST(EditorAnimation_GraphFirstPreviewIsWrittenOnce) {
     GraphEditorBench bench;
-    REQUIRE(bench.ready && bench.Register() && bench.OpenNew());
+    REQUIRE(bench.ready && bench.Register() && bench.OpenUnsaved());
     REQUIRE(bench.AddClip(WalkId) != Guid{});
     CHECK(bench.PreviewWrites() == 0 && !bench.Applying().HasPreview());
     CHECK(!bench.registration.NeedsFrames());
@@ -116,7 +116,7 @@ TEST(EditorAnimation_GraphFirstPreviewIsWrittenOnce) {
 // 오류가 있는 채 처음 저장하면 고칠 때까지 미리 보기가 없다.
 TEST(EditorAnimation_GraphFirstPreviewWaitsForAValidGraph) {
     GraphEditorBench bench;
-    REQUIRE(bench.ready && bench.Register() && bench.OpenNew() && bench.Frame());
+    REQUIRE(bench.ready && bench.Register() && bench.OpenUnsaved() && bench.Frame());
     REQUIRE(bench.Checker().State() == AnimationGraphCheckState::Errors);
     REQUIRE(bench.Save() && bench.Frame() && bench.Frame());
     CHECK(bench.PreviewWrites() == 0 && !bench.Applying().HasPreview());

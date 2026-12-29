@@ -49,6 +49,8 @@ TEST(EditorAnimation_GraphMembersAddParameters) {
     REQUIRE(added != nullptr);
     CHECK(added->index == 1 && added->type == AnimationValueType::Float);
 
+    // 이름 칸이 열린 동안에는 목록을 바꾸지 않는다.
+    members.RowFor(members.SelectedKey())->Label()->CancelEditMode();
     REQUIRE(bench.Undo());
     CHECK(bench.HasParameters("NewParameter", "NewParameter_1"));
     REQUIRE(bench.Undo() && bench.Undo());
@@ -205,7 +207,7 @@ TEST(EditorAnimation_GraphMembersKeys) {
     REQUIRE(bench.SendKey(input::Key::X, true));
     CHECK(bench.HasParameters("A") && members.SelectedKey() == a);
     REQUIRE(bench.SendKey(input::Key::V, true) && bench.SendKey(input::Key::V, true));
-    CHECK(bench.HasParameters("A", "A_1", "A_2"));
+    CHECK(bench.HasParameters("A", "A_1", "A_1_1"));
     CHECK(bench.questions == 0 && bench.window.notices == 0);
 
     // 붙여넣기 둘, 잘라내기, 복제, 지우기 둘을 차례로 되돌리고 다시 한다.
@@ -226,7 +228,7 @@ TEST(EditorAnimation_GraphMembersKeys) {
     REQUIRE(bench.Redo());
     CHECK(bench.HasParameters("A"));
     REQUIRE(bench.Redo() && bench.Redo());
-    CHECK(bench.HasParameters("A", "A_1", "A_2"));
+    CHECK(bench.HasParameters("A", "A_1", "A_1_1"));
 }
 
 // 다른 그래프에 붙여도 타입, 기본값, 설명이 같다.

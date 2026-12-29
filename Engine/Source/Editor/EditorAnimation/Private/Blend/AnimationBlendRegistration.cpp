@@ -291,7 +291,7 @@ SharedPtr<AnimationBlendWindow>
 AnimationBlendRegistration::FindWindow(const ui::Element* docks) const noexcept {
     for (const WeakPtr<AnimationBlendWindow>& weak : windows_) {
         SharedPtr<AnimationBlendWindow> window = weak.Lock();
-        if (window && docks != nullptr &&
+        if (window && !window->IsReleased() && docks != nullptr &&
             static_cast<const ui::Element*>(window->Docks().Get()) == docks) {
             return window;
         }
@@ -314,8 +314,9 @@ SharedPtr<AnimationPreviewControl>
 AnimationBlendRegistration::FindPreview(const ui::Element* viewport) const noexcept {
     for (const WeakPtr<AnimationBlendWindow>& weak : windows_) {
         const SharedPtr<AnimationBlendWindow> window = weak.Lock();
-        const AnimationPreview* const shown =
-            window && window->Preview() ? window->Preview()->Preview() : nullptr;
+        const AnimationPreview* const shown = window && !window->IsReleased() && window->Preview()
+                                                  ? window->Preview()->Preview()
+                                                  : nullptr;
         if (shown != nullptr && viewport != nullptr &&
             static_cast<const ui::Element*>(shown->Viewport().Get()) == viewport) {
             return SharedPtr<AnimationPreviewControl>(window->Preview());

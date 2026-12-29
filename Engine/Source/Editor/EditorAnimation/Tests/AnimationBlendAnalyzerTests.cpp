@@ -86,6 +86,11 @@ TEST(EditorAnimation_BlendAnalyzerReportsUnmeasured) {
     BlendCellsBench bench;
     REQUIRE(bench.ready && bench.AnalyzeSpeed() && bench.SetSpeed(RunId, 400.0f));
     // Walk에는 소스가 없다.
+    REQUIRE(bench.assets.Change<AnimationClip>(bench.assets.Asset(WalkId),
+                                               [](AnimationClip& clip) noexcept {
+                                                   clip.source.frameCount = 0;
+                                                   return true;
+                                               }));
     REQUIRE(bench.assets.edits.Revision() != 0 && !bench.analyzer.Measure(0, 0));
     CHECK(!bench.analyzer.WouldMove(0, {}));
     REQUIRE(bench.analyzer.AnalyzeSamples());

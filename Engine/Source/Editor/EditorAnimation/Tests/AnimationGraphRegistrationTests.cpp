@@ -85,8 +85,13 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
     CHECK(set->Parent() == &bench.sets.graphEditor);
     constexpr usize OwnCommands = 6;
     constexpr usize NodeCommands = static_cast<usize>(AnimationGraphNodeAction::Count);
-    constexpr usize PreviewCommands = static_cast<usize>(AnimationPreviewCommand::Count);
-    CHECK(set->Commands().Size() == OwnCommands + NodeCommands + PreviewCommands);
+    usize previewCommands = 0;
+    for (usize index = 0; index < static_cast<usize>(AnimationPreviewCommand::Count); ++index) {
+        const auto command = static_cast<AnimationPreviewCommand>(index);
+        previewCommands += HasAnimationPreviewCommand(AnimationPreviewKind::Live, command) ? 1 : 0;
+    }
+
+    CHECK(set->Commands().Size() == OwnCommands + NodeCommands + previewCommands);
     const ui::CommandInfo* const find = set->Find(AnimationGraphEditorFindCommand);
     REQUIRE(find != nullptr);
     CHECK((find->defaults.primary == ui::KeyChord{.key = input::Key::F, .control = true}));

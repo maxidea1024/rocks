@@ -175,7 +175,12 @@ bool GraphCanvas::RenameNode(Guid node, uint32 user) noexcept {
         SetRenameSwallowText(false);
         nodeRenameBox_->SetVisibility(ui::Visibility::Visible);
         InvalidateLayout();
+        // 다른 노드를 고치던 칸이면 초점이 옮겨 오지 않아 글을 저절로 고르지 않는다.
+        const bool wasFocused = nodeRenameBox_->Editor().IsFocused();
         opened = app->SetFocus(user, nodeRenameBox_->Editor(), ui::FocusCause::Direct);
+        if (opened && wasFocused) {
+            nodeRenameBox_->Editor().SelectAllText();
+        }
     }
 
     if (!opened) {

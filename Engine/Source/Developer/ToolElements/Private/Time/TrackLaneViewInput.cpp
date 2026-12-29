@@ -863,8 +863,9 @@ KeyReply TrackLaneView::OnKeyEvent(const KeyEvent& key) noexcept {
                (pressed == input::Key::Left || pressed == input::Key::Right)) {
         done = NudgeSelected(pressed == input::Key::Left ? -1 : 1);
     } else {
-        // 할 일이 없는 키는 밖으로 보낸다.
-        return Element::OnKeyEvent(key);
+        // 할 일이 없는 키는 밖으로 보낸다. 기본 처리에 맡기면 화살표가 창의 단축키보다 먼저 초점을
+        // 옮긴다.
+        return KeyReply::Unhandled();
     }
 
     if (!done) {

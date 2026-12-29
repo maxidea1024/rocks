@@ -152,6 +152,8 @@ TEST(EditorAnimation_GraphNodeActionsChangeInputs) {
     CHECK(bench.HasInput(blend, "Pose2") && !bench.HasInput(blend, "Pose3"));
     CHECK(!bench.Commands().IsEnabled(AnimationGraphEditorAddCurvePinCommand));
 
+    // 이어지지 않은 출력 핀에는 메뉴가 없다.
+    REQUIRE(bench.Connect(blend, "Pose", bench.FindNode(AnimationOutputNodeKey), "Result"));
     REQUIRE(bench.OpenPin(blend, "Pose", PinDirection::Output));
     CHECK(bench.Row("Remove Pose Pin") == nullptr);
     REQUIRE(bench.OpenPin(blend, "Weight0") && bench.Choose("Remove Pose Pin"));
