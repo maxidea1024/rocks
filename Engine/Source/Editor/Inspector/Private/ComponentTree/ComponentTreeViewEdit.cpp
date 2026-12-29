@@ -402,10 +402,29 @@ Result<SharedPtr<ui::Element>> ComponentTreeView::MakeContextMenu() noexcept {
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
 }
 
+bool ComponentTreeView::KeepsKey(const ui::KeyChord& chord) const noexcept {
+    if (!commands_ || picked_.IsEmpty()) {
+        return false;
+    }
+
+    const Guid treeCommands[] = {GenericDuplicateCommand, GenericDeleteCommand,
+                                 GenericRenameCommand};
+    for (const Guid& id : treeCommands) {
+        if (const ui::CommandInfo* info = commands_->Definitions().Find(id)) {
+            const ui::CommandChords chords = commands_->Bindings().Chords(*info);
+            if (chord == chords.primary || chord == chords.secondary) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 ui::KeyReply ComponentTreeView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 트리 명령이 먼저이고, 받지 않은 키는 레벨 viewport로 간다(37장 STD276 — W·E·R·F 등).
     if (host_ != nullptr && key.input.type == input::InputEventType::KeyDown &&
-        ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
+        ((commands_ && commands_->Process(key.chord, key.input.repeat)) || KeepsKey(key.chord) ||
          host_->ProcessLevelKey(key.chord, key.input.repeat))) {
         return ui::KeyReply::Handled();
     }

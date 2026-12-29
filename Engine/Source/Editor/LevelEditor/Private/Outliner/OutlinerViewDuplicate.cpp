@@ -3,7 +3,6 @@
 #include "../Selection/LevelDuplicateOffset.h"
 #include "../Selection/LevelDuplication.h"
 #include "../Selection/LevelDuplicationNotice.h"
-#include "../Selection/LevelSelection.h"
 #include "../Selection/LevelSelectionDuplicate.h"
 #include "OutlinerFolderActions.h"
 #include "OutlinerViewWarnings.h"
@@ -23,13 +22,8 @@ bool OutlinerView::CanDuplicateSelection() const noexcept {
         return false;
     }
 
-    const OutlinerEditTarget target = Target();
-    if (!HasSelectedFolder()) {
-        return LevelDuplication::CanRun(target);
-    }
-
-    // 폴더와 함께 고른 레벨 스크립트나 컴포넌트가 있으면 나머지만 복제하지 않는다.
-    return !LevelDuplication::HasComponents(target) && !LevelSelection::HasLevelScript(target);
+    return HasSelectedFolder() ? LevelDuplication::CanRunWithFolders(Target())
+                               : LevelDuplication::CanRun(Target());
 }
 
 void OutlinerView::DuplicateSelection() noexcept {

@@ -349,7 +349,7 @@ TEST(InspectorPanelEdit_KeyDuplicates) {
     editor::TransactionHistory& history = scene.setup.Document().History();
     const ObjectHandle added = scene.AddSceneQuiet();
     REQUIRE(!added.IsNull());
-    CHECK(scene.LabelIs(added, "Scene2"));
+    CHECK(scene.LabelIs(added, "Scene1"));
 
     scene.Click(scene.setup.first);
     CHECK(!scene.Tree().CanDuplicate());
@@ -375,9 +375,9 @@ TEST(InspectorPanelEdit_KeyDuplicates) {
     CHECK(history.NextUndoTitle() == StringView("Duplicate Component"));
     ui::InlineEditableText* editor = scene.WaitEditor(copy);
     REQUIRE(editor != nullptr);
-    CHECK(editor->GetText() == StringView("Scene3"));
+    CHECK(editor->GetText() == StringView("Scene2"));
     scene.TypeAndCommit("Twin");
-    CHECK(scene.LabelIs(copy, "Twin") && scene.LabelIs(added, "Scene2"));
+    CHECK(scene.LabelIs(copy, "Twin") && scene.LabelIs(added, "Scene1"));
 
     // 여럿이면 사본을 모두 고르고 이름 편집은 열지 않는다.
     const ObjectHandle both[] = {scene.setup.first, added, copy};
@@ -387,7 +387,7 @@ TEST(InspectorPanelEdit_KeyDuplicates) {
     scene.Tree().DuplicatePicked();
     REQUIRE(scene.Tree().Picked().Size() == 2u);
     const ObjectHandle firstCopy = scene.Tree().Picked()[0];
-    CHECK(firstCopy != added && scene.LabelIs(firstCopy, "Scene3"));
+    CHECK(firstCopy != added && scene.LabelIs(firstCopy, "Scene2"));
     CHECK(scene.LabelIs(scene.Tree().Picked()[1], "Twin1"));
     CHECK(scene.WaitEditor(firstCopy) == nullptr);
     CHECK(scene.Tree().Model().ItemCount() == items + 3);
@@ -408,6 +408,14 @@ TEST(InspectorPanelEdit_LockedDuplicateKeepsEditorSelection) {
     scene.Click(scene.setup.child);
     scene.tryout.inProgress = true;
     CHECK(!scene.Tree().CanDuplicate());
+    // 꺼져 있어도 키가 viewport로 가지 않는다. 가면 편집기 선택(second)을 복제하거나 지운다.
+    scene.lastKey = input::Key::None;
+    scene.PressDuplicate();
+    CHECK(scene.lastKey != input::Key::D);
+    scene.Press(input::Key::Delete);
+    CHECK(scene.lastKey != input::Key::Delete);
+    scene.Press(input::Key::W);
+    CHECK(scene.lastKey == input::Key::W);
     scene.tryout.inProgress = false;
     REQUIRE(scene.Tree().CanDuplicate());
     scene.PressDuplicate();

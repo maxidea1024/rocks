@@ -160,7 +160,7 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 
 여럿이면 받는 글은 "the selected components"를 쓴다. Actor 행에 놓으면 루트에 놓은 것과 같다. 고른 것 가운데 조상이 함께 있으면 자식은 빼고 옮긴다. 월드 변환은 지킨다(UE `KeepWorldTransform`). 놓는 순간 다시 판정한다.
 11. **두 번 누르기.** 알림 `EditorWorldSource::RequestFrame(objects)`를 새로 둔다. 레벨 viewport 패널마다 이 알림을 받아 자기 화면을 그 대상에 맞춘다. 트리는 누른 행의 객체를 보낸다(UE도 누른 컴포넌트를 넘긴다). 편집기 선택을 쓰지 않으므로 잠긴 탭에서도 누른 것에 맞춘다. Actor 행은 Actor에 맞춘다. Outliner는 지금 선택을 보내는 `RequestFrameSelection`을 부른다.
-12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Rename·Delete)을 먼저 받고, 받지 않은 키는 viewport로 넘긴다(37장 STD276). Inspector는 LevelEditor 모듈을 모르므로 셸 객체 `LevelViewportKeys`(EditorFramework, `PanelContext::levelKeys`)로 보내고 LevelEditor가 받는 쪽을 건다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. Undo·Redo의 글은 File 메뉴·Outliner와 같은 `UndoMenuText`·`RedoMenuText`다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있다. 그때 `ComponentEditTarget::selects`가 거짓이라 편집기 선택은 그대로이고 그 탭의 고름만 바뀐다. 잠긴 탭에서 고른 것을 지우면 남은 고름을 보이고, 남은 것이 없으면 Actor를 보인다.
+12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Duplicate·Rename·Delete)을 먼저 받고, 받지 않은 키는 viewport로 넘긴다(37장 STD276). 고른 컴포넌트가 있으면 이 세 명령의 키는 꺼져 있어도 넘기지 않는다. 넘기면 잠긴 탭에서 편집기 선택(다른 Actor)을 복제하거나 지운다. Inspector는 LevelEditor 모듈을 모르므로 셸 객체 `LevelViewportKeys`(EditorFramework, `PanelContext::levelKeys`)로 보내고 LevelEditor가 받는 쪽을 건다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. Undo·Redo의 글은 File 메뉴·Outliner와 같은 `UndoMenuText`·`RedoMenuText`다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있다. 그때 `ComponentEditTarget::selects`가 거짓이라 편집기 선택은 그대로이고 그 탭의 고름만 바뀐다. 잠긴 탭에서 고른 것을 지우면 남은 고름을 보이고, 남은 것이 없으면 Actor를 보인다.
 13. **Tryout 중**에는 단추를 숨기고 이름·삭제·끌기를 끈다.
 
 ### 47.7 시험

@@ -27,6 +27,14 @@ bool LevelDuplication::CanRun(const OutlinerEditTarget& target) noexcept {
 
     // 레벨 스크립트에도 컴포넌트를 더할 수 있다. 주인이 무엇인지는 컴포넌트 검사가 본다.
     if (!selected.Components().IsEmpty()) {
+        // 주인이 아닌 Actor를 함께 골랐으면 그 Actor만 말없이 빠지므로 하지 않는다(STD444).
+        const ObjectHandle owner = target.world->GetOwningActor(selected.Components()[0]);
+        for (const ObjectHandle actor : selected.Actors()) {
+            if (actor != owner) {
+                return false;
+            }
+        }
+
         return ComponentActions::CanDuplicate(*target.world, selected.Components());
     }
 
@@ -136,6 +144,11 @@ CommandResult LevelDuplication::RunSelected(const OutlinerEditTarget& target, co
     }
 
     return made;
+}
+
+bool LevelDuplication::CanRunWithFolders(const OutlinerEditTarget& target) noexcept {
+    return target.AllowsStructure() && !HasComponents(target) &&
+           !LevelSelection::HasLevelScript(target);
 }
 
 bool LevelDuplication::CopiesStayPut(World& world, Span<const ObjectHandle> components) noexcept {

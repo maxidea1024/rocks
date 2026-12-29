@@ -198,6 +198,7 @@ TEST(LevelDuplication_CanRun) {
     const ObjectHandle one[] = {actor};
     REQUIRE(fixture.Select(one));
     CHECK(LevelDuplication::CanRun(fixture.Target()));
+    CHECK(LevelDuplication::CanRunWithFolders(fixture.Target()));
     const ObjectHandle refused[] = {part};
     REQUIRE(fixture.Select(refused));
     CHECK(LevelDuplication::CanRun(fixture.Target()));
@@ -205,6 +206,11 @@ TEST(LevelDuplication_CanRun) {
     REQUIRE(fixture.Select(component));
     CHECK(LevelDuplication::CanRun(fixture.Target()));
     CHECK(LevelDuplication::HasComponents(fixture.Target()));
+    CHECK(!LevelDuplication::CanRunWithFolders(fixture.Target()));
+    // 주인이 아닌 Actor를 함께 고르면 컴포넌트만 복제하지 않는다.
+    const ObjectHandle withOther[] = {actor, root.Value(), fixture.Spawn("Other")};
+    REQUIRE(!withOther[2].IsNull() && fixture.Select(withOther));
+    CHECK(!LevelDuplication::CanRun(fixture.Target()));
     auto hidden = fixture.world->AddComponent<LightBakePortalComponent>(actor);
     REQUIRE(hidden);
     const ObjectHandle withHidden[] = {actor, root.Value(), hidden.Value()};
@@ -213,6 +219,7 @@ TEST(LevelDuplication_CanRun) {
     const ObjectHandle scripted[] = {actor, script.Value()};
     REQUIRE(fixture.Select(scripted));
     CHECK(!LevelDuplication::CanRun(fixture.Target()));
+    CHECK(!LevelDuplication::CanRunWithFolders(fixture.Target()));
     CHECK(!LevelDuplication::HasComponents(fixture.Target()));
     CHECK(!LevelDuplication::HasComponents({}));
 }

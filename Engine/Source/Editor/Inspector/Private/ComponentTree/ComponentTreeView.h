@@ -159,6 +159,9 @@ private:
     bool CanStep(bool undo) const noexcept;
     void Step(bool undo) noexcept;
     uint32 CommandUser() const noexcept;
+    // 고른 컴포넌트가 있을 때 chord가 트리의 복제·삭제·이름 바꾸기 키인지다. 지금 꺼져 있어도 레벨
+    // viewport로 넘기지 않는다(잠긴 탭에서는 편집기 선택이 다른 것이다).
+    bool KeepsKey(const ui::KeyChord& chord) const noexcept;
     // 행을 찾는다(없으면 0).
     uint64 RowKeyAt(Vec2 window) const noexcept;
     // component 행이 생기기를 기다리기 시작한다. rename이면 이름 편집을 연다.
