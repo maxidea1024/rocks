@@ -224,6 +224,8 @@ Asset Browser에서 메시를 viewport에 끌어 놓아도 바뀐다. 스켈레�
 
 장면을 만들 수 없으면(셸 밖, 렌더러 없음) viewport에 까닭을 보이고 창은 그대로 열린다. 재생 줄은 꺼지고 Preview Parameters는 값을 기억하기만 한다.
 
+Debug Target이 이 창의 미리 보기가 아니면 `AnimationPreview`가 다른 캐릭터를 따라 한다(`SetFollowing`, 26.6절). 자기 캐릭터는 감춘 채 남아 있고, 돌아오면 멈춘 데서 이어진다.
+
 ## 23.10 시험
 
 **EngineTests(AG9c1).** `DebugRestartAnimation`: 파라미터와 레이어가 남음, 요청을 버림, 상태 기계가 입구로 돌아감, 후처리만 다시 시작, 돌지 않는 그래프, 처리기 안에서 부름, 구간 이벤트의 끝. `DebugReplaceAnimationParameters`: 뺀 값이 기본값으로, 새 기본값을 따라감, 없는 이름을 기억했다가 새 판의 첫 갱신에 씀, 타입이 다른 값, 후처리 경로, 할당 실패. `previewMesh`를 바꿔도 프로그램의 바이트가 같고 쿠킹한 에셋에 없음.

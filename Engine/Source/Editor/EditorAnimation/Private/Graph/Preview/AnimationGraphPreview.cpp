@@ -47,6 +47,10 @@ namespace animation_graph_preview {
 constexpr StringView PreviewName = "AnimationGraphPreview";
 constexpr TextLiteral RestartFailedText =
     Loc("AnimationGraphEditor.Preview.RestartFailed", "The preview could not be started again");
+constexpr TextLiteral FollowingText =
+    Loc("AnimationGraphEditor.Preview.Following",
+        "The viewport shows the debug target. Choose Preview as the debug target to play the "
+        "preview.");
 
 } // namespace animation_graph_preview
 
@@ -309,6 +313,48 @@ void AnimationGraphPreview::See(const SkeletalMeshComponent& mesh) noexcept {
     }
 }
 
+// --- 따라 하기 ---
+
+void AnimationGraphPreview::SetFollowing(bool isFollowing) noexcept {
+    if (!panel_ || !panel_->HasScene() || isFollowing == IsFollowing()) {
+        return;
+    }
+
+    if (auto changed = Preview()->SetFollowing(isFollowing); !changed) {
+        Log::Error(LogEditorAnimation,
+                   "The preview of the animation graph {Asset} could not change the character it "
+                   "shows ({Error})",
+                   args_.asset, ErrorCodeName(changed.Error()));
+    }
+
+    panel_->ClearEvents();
+    // 안내 글과 재생 줄이 달라진다.
+    isStale_ = true;
+    RequestRedraw();
+}
+
+bool AnimationGraphPreview::IsFollowing() const noexcept {
+    return Preview() != nullptr && Preview()->IsFollowing();
+}
+
+void AnimationGraphPreview::Follow(const SkeletalMeshComponent& from) noexcept {
+    if (!IsFollowing()) {
+        return;
+    }
+
+    ++advances_;
+    const auto taken = Preview()->Follow(from);
+    const ErrorCode error = taken ? ErrorCode::None : taken.Error();
+    if (error != followError_ && error != ErrorCode::None) {
+        Log::Warning(LogEditorAnimation,
+                     "The preview of the animation graph {Asset} could not follow the debug target "
+                     "({Error})",
+                     args_.asset, ErrorCodeName(error));
+    }
+
+    followError_ = error;
+}
+
 // --- 화면 ---
 
 void AnimationGraphPreview::Update() noexcept {
@@ -335,14 +381,17 @@ void AnimationGraphPreview::ShowMessage() noexcept {
         return;
     }
 
-    const AnimationGraphPreviewMessage message = ChooseAnimationGraphPreviewMessage(
-        {.mesh = panel_->Meshes().State(),
-         .isMeshFailed = panel_->IsMeshFailed(),
-         .hasErrors = checker_->State() == AnimationGraphCheckState::Errors,
-         .isPlaying = played_.isPlaying,
-         .isPlayFailed = played_.isPlayFailed,
-         .hasWrongInputs = played_.hasWrongInputs,
-         .unshown = applying_->WhyNoPreview()});
+    // 따라 하는 동안에는 이 창의 재생이 보이지 않으므로 그 안내도 없다.
+    const AnimationGraphPreviewMessage message =
+        IsFollowing() ? AnimationGraphPreviewMessage::None
+                      : ChooseAnimationGraphPreviewMessage(
+                            {.mesh = panel_->Meshes().State(),
+                             .isMeshFailed = panel_->IsMeshFailed(),
+                             .hasErrors = checker_->State() == AnimationGraphCheckState::Errors,
+                             .isPlaying = played_.isPlaying,
+                             .isPlayFailed = played_.isPlayFailed,
+                             .hasWrongInputs = played_.hasWrongInputs,
+                             .unshown = applying_->WhyNoPreview()});
     if (message == message_) {
         return;
     }
@@ -364,7 +413,11 @@ void AnimationGraphPreview::RequestRedraw() noexcept {
 // --- 재생 ---
 
 bool AnimationGraphPreview::CanPlay() const noexcept {
-    return panel_ && panel_->HasScene();
+    return panel_ && panel_->HasScene() && !IsFollowing();
+}
+
+Text AnimationGraphPreview::WhyStill() const noexcept {
+    return IsFollowing() ? Text(animation_graph_preview::FollowingText) : Text();
 }
 
 void AnimationGraphPreview::SetPlaying(bool isPlaying) noexcept {

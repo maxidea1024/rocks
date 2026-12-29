@@ -3,6 +3,7 @@
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphPinPressRules.h"
+#include "GraphTipBox.h"
 #include "GraphViewIcons.h"
 #include "GraphViewLog.h"
 #include "GraphWireLayer.h"
@@ -13,12 +14,8 @@
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphBreakLinks.h>
 #include <UiCore/Styles/CoreIcons.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
-#include <UiFramework/Popups/ToolTip.h>
-#include <UiFramework/Text/PlainLabel.h>
-#include <UiFramework/Text/TextLabel.h>
 
 // 캔버스의 연결 drag다(Docs/Design/NodeGraph 11.4절 NG5d1·NG5d2 — UE SGraphPin::OnPinMouseDown·
 // FDragConnection·SGraphPanel 미리보기 선·연결선 누름). GraphCanvas.cpp·GraphCanvasGestures.cpp에서
@@ -28,8 +25,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 피드백 줄의 아이콘과 문구 사이 간격이다(패널 px).
-constexpr float GraphConnectFeedbackIconGap = 6.0f;
 // 피드백 줄 사이 간격이다(패널 px).
 constexpr float GraphConnectFeedbackRowGap = 4.0f;
 
@@ -602,55 +597,19 @@ void GraphCanvas::RebuildConnectFeedback() noexcept {
         const float textSize = ui::ToolTipTextSize(*this);
         for (usize index = 0; index < connectMessages_.Size(); ++index) {
             const auto message = static_cast<GraphConnectMessage>(connectMessages_[index]);
-            auto row = SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_,
-                                                          ui::StackDirection::Horizontal);
-            auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-            if (!row || !icon) {
-                return Result<SharedPtr<ui::Element>>::Failure(!row ? row.Error() : icon.Error());
+            auto line =
+                MakeGraphTipLine(allocator_, shaper_, ConnectIconBrush(ConnectMessageIcon(message)),
+                                 connectTexts_[index], textSize);
+            if (!line) {
+                return line;
             }
 
-            if (auto brushed =
-                    icon.Value()->SetStyleBrush(ConnectIconBrush(ConnectMessageIcon(message)));
-                !brushed) {
-                return Result<SharedPtr<ui::Element>>::Failure(brushed.Error());
-            }
-
-            icon.Value()->SetDesiredSize(ui::icons::Icon16);
-            auto label = ui::MakePlainLabel(allocator_, shaper_, connectTexts_[index], textSize);
-            if (!label) {
-                return Result<SharedPtr<ui::Element>>::Failure(label.Error());
-            }
-
-            ui::StackSlot iconSlot;
-            iconSlot.alignment = ui::StackAlignment::Center;
-            ui::StackSlot labelSlot;
-            labelSlot.alignment = ui::StackAlignment::Center;
-            labelSlot.before = GraphConnectFeedbackIconGap;
-            Result<void> added = row.Value()->TryAddSlot(icon.Value(), iconSlot);
-            if (added) {
-                added = row.Value()->TryAddSlot(label.Value(), labelSlot);
-            }
-
-            if (added) {
-                added = column.Value()->TryAddChild(row.Value());
-            }
-
-            if (!added) {
+            if (auto added = column.Value()->TryAddChild(line.Value()); !added) {
                 return Result<SharedPtr<ui::Element>>::Failure(added.Error());
             }
         }
 
-        auto tip = SharedPtr<ui::ToolTip>::TryMake(allocator_, allocator_);
-        if (!tip) {
-            return Result<SharedPtr<ui::Element>>::Failure(tip.Error());
-        }
-
-        if (auto constructed = tip.Value()->Construct({.content = column.Value()}); !constructed) {
-            return Result<SharedPtr<ui::Element>>::Failure(constructed.Error());
-        }
-
-        tip.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-        return Result<SharedPtr<ui::Element>>::Success(tip.Value());
+        return MakeGraphTipBox(allocator_, column.Value());
     };
 
     auto box = build();

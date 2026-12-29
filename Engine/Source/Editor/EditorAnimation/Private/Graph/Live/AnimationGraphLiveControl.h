@@ -53,6 +53,9 @@ public:
         Delegate<void()> redraw{};
         // 고른 대상이 바뀌었다.
         Delegate<void()> targetChanged{};
+        // Tryout이나 Window의 대상을 모을 때마다 부른다. 미리 보기가 그 모습을 따라 한다. 없어도
+        // 된다.
+        Delegate<void(const SkeletalMeshComponent&)> follow{};
     };
 
     explicit AnimationGraphLiveControl(Allocator& allocator) noexcept
@@ -99,6 +102,19 @@ public:
                target_.kind == AnimationGraphLiveTargetKind::Window;
     }
 
+    // 대상의 컴포넌트를 visitor에 준다. 오류: 대상이 없거나 사라짐 NotReady, 지금은 볼 수 없음
+    // Busy.
+    Result<void> VisitTarget(const Visitor& visitor) noexcept;
+
+    // 마지막 Update에 대상의 게임이 멈춰 있었는지다. 옮긴 재생 위치와 상태는 다시 돌 때 바뀐다.
+    bool IsTargetPaused() const noexcept {
+        return isPaused_;
+    }
+
+    // Tryout이나 Window의 대상이 이 창에서 검사한 적이 없는 판의 그래프를 재생하는지다. 노드와 이을
+    // 수 없어 표시가 없다. 창을 열고 첫 검사가 성공하기 전에는 거짓이다.
+    bool IsTargetOlder() const noexcept;
+
     // node가 재생하는 클립을 길이의 ratio(0–1)로 옮긴다. 다음 갱신에 옮겨진다. 옮길 수 없으면
     // 거짓이다. 그 사이에 노드가 멈춘 것은 흔하므로 조용하고, 나머지 까닭은 로그에 남긴다.
     bool MovePlayback(Guid node, float ratio) noexcept;
@@ -118,9 +134,6 @@ private:
     // trace_를 읽는다. 오류: 대상이 없거나 다른 프로그램이 돎 NotReady, 모으기의 오류.
     // graph_는 그 그래프의 번호다.
     Result<void> VisitShown(const Visitor& visitor) noexcept;
-    // 대상의 컴포넌트를 visitor에 준다. 오류: 대상이 없거나 사라짐 NotReady, 지금은 볼 수 없음
-    // Busy.
-    Result<void> VisitTarget(const Visitor& visitor) noexcept;
     // 대상이 창의 그래프를 재생하는 자리다.
     AnimationGraphTracedPlace Place() const noexcept;
     void RequestRedraw() noexcept;
@@ -141,6 +154,7 @@ private:
     uint32 searchedSession_ = 0;
     uint32 searchWait_ = 0;
     uint32 searchInterval_ = 0;
+    bool isPaused_ = false;
     AnimationGraphTrace trace_;
     uint32 graph_ = 0;
 };

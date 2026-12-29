@@ -26,6 +26,10 @@ namespace rocks::editor {
 namespace animation_graph_live_canvas {
 
 constexpr TextLiteral PinLinesText = Invariant("{First}\n{Second}");
+constexpr TextLiteral OldVersionText =
+    Loc("AnimationGraphEditor.Live.OldVersion", "The target runs an older version of this graph",
+        {.note = "A warning over an animation graph whose debug target was started before the last "
+                 "changes were applied."});
 
 } // namespace animation_graph_live_canvas
 
@@ -72,6 +76,10 @@ void AnimationGraphLiveCanvas::Detach() noexcept {
     canvas.SetPinToolTipSource({});
     canvas.SetWireActivitySource({});
     canvas.SetNodeActivitySource({});
+    if (hasNotice_) {
+        hasNotice_ = false;
+        canvas.SetNotice(Text());
+    }
 }
 
 bool AnimationGraphLiveCanvas::NeedsRefresh(const GraphTabs& tabs) const noexcept {
@@ -101,6 +109,10 @@ void AnimationGraphLiveCanvas::Refresh(const GraphTabs& tabs) noexcept {
     shownFrame_ = live_->FrameRevision();
     content_->Refresh();
     canvas.RefreshPinToolTip();
+    if (const bool isOld = control_->IsTargetOlder(); isOld != hasNotice_) {
+        hasNotice_ = isOld;
+        canvas.SetNotice(isOld ? Text(animation_graph_live_canvas::OldVersionText) : Text());
+    }
 }
 
 GraphNodeActivity

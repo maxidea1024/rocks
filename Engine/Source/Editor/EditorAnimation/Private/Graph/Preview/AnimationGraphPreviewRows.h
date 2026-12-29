@@ -6,6 +6,7 @@
 #include <AnimationGraph/AnimationValueType.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -183,6 +184,9 @@ private:
     static Result<uint32> AddRow(Table& table, Row&& row) noexcept;
     static Result<void> AddChild(Table& table, Row&& row) noexcept;
 
+    // 값을 고칠 수 있는지다. 핀이 정하는 값과, 다른 캐릭터를 따라 하는 동안의 값은 보이기만 한다.
+    bool CanWrite(const Target& target) const noexcept;
+    Delegate<bool()> AskCanWrite(const SharedPtr<Cell>& cell) noexcept;
     // 칸에 보일 값이다. 알 수 없으면 비어 있다.
     Optional<AnimationGraphValue> Read(const Target& target) const noexcept;
     bool IsGiven(const Target& target) const noexcept;
@@ -218,6 +222,8 @@ private:
     WeakPtr<Cell> dragged_;
     // 핀이 정하는 줄의 툴팁 끝에 붙는다. 격자가 가리킨다.
     Text pinNote_;
+    // 다른 캐릭터를 따라 하는 동안의 것이다.
+    Text followNote_;
     String requestName_;
     double requestLifetime_;
     uint64 requestRevision_ = 0;

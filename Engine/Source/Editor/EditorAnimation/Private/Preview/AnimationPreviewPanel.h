@@ -122,7 +122,8 @@ public:
     // 캐릭터를 진행한다. Preview의 Drive 안에서 부른다. 오류: AdvanceInEditor의 오류.
     Result<void> Advance(SkeletalMeshComponent& mesh, const AnimationPreviewStep& step) noexcept;
 
-    // mesh가 쓰는 이름의 pool이다. 메시가 로드되지 않았으면 null이다.
+    // mesh가 쓰는 이름의 pool이다. 다른 World의 캐릭터여도 된다. 메시가 로드되지 않았거나 그
+    // World에 pool이 없으면 null이다.
     NamePool* NamesOf(const SkeletalMeshComponent& mesh) const noexcept;
 
     // 화면의 안내 글을 바꾼다. isCenter가 참이면 가운데, 거짓이면 위의 경고 띠다. 빈 글이면 둘 다
@@ -150,7 +151,13 @@ public:
         return meshName_.View();
     }
 
-    // 이 창에서만 mesh를 보인다. 보일 수 없으면 알린다.
+    // 메시를 고르고 에셋에 적을 수 있는지다. 다른 캐릭터를 따라 하는 동안에는 그 메시를 보이므로
+    // 거짓이다.
+    bool CanChangeMesh() const noexcept {
+        return preview_ && !preview_->IsFollowing();
+    }
+
+    // 이 창에서만 mesh를 보인다. 보일 수 없으면 알린다. CanChangeMesh가 거짓이면 무동작이다.
     void ChooseMesh(AssetId mesh) noexcept;
 
     // 지금 메시를 에셋의 previewMesh에 적는다. 실행 취소 한 단계다. CanApplyMesh가 거짓이면

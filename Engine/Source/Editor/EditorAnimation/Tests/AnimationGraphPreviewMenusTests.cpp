@@ -3,16 +3,12 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Preview/AnimationPreviewMenus.h"
+#include "AnimationGraphMenusTestBench.h"
 #include "AnimationGraphPreviewTestBench.h"
 #include "InspectorRowsTestSupport.h"
 
-#include <EditorFramework/Menus/MenuFillContext.h>
-#include <EditorFramework/Menus/MenuRegistry.h>
-#include <EditorFramework/Shell/AssetEditorMenuContext.h>
-#include <Localization/Loc.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
-#include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/ComboButton.h>
@@ -20,7 +16,6 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
-#include <UiFramework/Text/PlainLabel.h>
 
 // 그래프 창의 미리 보기 메뉴다(Docs/Design/AnimationGraph 23.6절): 툴바의 메시 콤보, viewport의
 // LOD 콤보, 재생 줄의 빠르기 콤보, Show 메뉴의 Animation.
@@ -35,105 +30,7 @@ namespace {
 using namespace rocks::editor::inspector_rows_test_support;
 using Command = AnimationPreviewCommand;
 
-// 메뉴의 host와 메뉴를 채우는 화면이 있는 창이다.
-struct MenusBench : GraphPreviewBench {
-    // 셸처럼 두 툴바의 메뉴를 등록한다. 편집기의 항목은 먼저 더해져 있다.
-    bool RegisterHost() noexcept {
-        auto made = menus.CreateOwner("Test.Host", {});
-        if (!made) {
-            return false;
-        }
-
-        host_ = Move(made.Value());
-        return menus.RegisterMenu(host_, AnimationGraphEditorToolBarName,
-                                  {.kind = MenuKind::ToolBar}) &&
-               menus.RegisterMenu(host_, EditorPreviewToolbarMenuName,
-                                  {.kind = MenuKind::ToolBar}) &&
-               menus.AddEntry(
-                   host_, EditorPreviewToolbarMenuName, EditorPreviewToolbarViewSection,
-                   {.kind = MenuEntryKind::Action,
-                    .name = "Show",
-                    .label = Text(Invariant("Show")),
-                    .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}});
-    }
-
-    template <class Context>
-    SharedPtr<ui::ToolBar> MakeBar(StringView menu, Context& context) noexcept {
-        MenuFillContext fill;
-        ui::ToolBarBuilder builder(screen.allocator, screen.MakeShaper(), {},
-                                   ui::ToolBarKind::Slim);
-        if (!fill.Add(context) || !menus.FillToolBar(menu, builder, fill)) {
-            return {};
-        }
-
-        auto made = builder.MakeToolBar();
-        return made ? made.Value() : SharedPtr<ui::ToolBar>();
-    }
-
-    SharedPtr<ui::ToolBar> WindowBar() noexcept {
-        AssetEditorMenuContext context{.docks = content.docks.Get()};
-        return MakeBar(AnimationGraphEditorToolBarName, context);
-    }
-
-    SharedPtr<ui::ToolBar> ViewportBar(EditorPreviewViewport* viewport) noexcept {
-        EditorPreviewViewportContext context{.viewport = viewport};
-        return MakeBar(EditorPreviewToolbarMenuName, context);
-    }
-
-    // fill이 채운 메뉴다. 만들지 못하면 비었다.
-    SharedPtr<ui::Element> MakeMenu(const ui::MenuFill& fill) noexcept {
-        auto context = SharedPtr<ui::MenuContext>::TryMake(
-            screen.allocator, screen.allocator, screen.app,
-            ui::MenuLabelFactory::CreateLambda(
-                [memory = &screen.allocator, shaper = screen.MakeShaper()](
-                    const Text& text, const ui::FontStyle& style) noexcept {
-                    return ui::MakeStyledLabel(*memory, shaper, text, style);
-                }));
-        if (!context || !fill.IsBound()) {
-            return {};
-        }
-
-        ui::MenuBuilder builder(context.Value(), nullptr);
-        if (!fill.Execute(builder)) {
-            return {};
-        }
-
-        auto panel = builder.MakePanel();
-        return panel ? SharedPtr<ui::Element>(panel.Value()) : SharedPtr<ui::Element>();
-    }
-
-private:
-    MenuOwnerToken host_;
-};
-
-// index번째 콤보 블록이다. 없으면 null이다.
-const ui::ToolBarBlock* ComboOf(const ui::ToolBar& bar, usize index) noexcept {
-    for (usize at = 0; at < bar.BlockCount(); ++at) {
-        const ui::ToolBarBlock* const block = bar.BlockAt(at);
-        if (block != nullptr && block->kind == ui::ToolBarBlockKind::ComboButton && block->fill &&
-            index-- == 0) {
-            return block;
-        }
-    }
-
-    return nullptr;
-}
-
-// 글이 label인 콤보 블록이다. 없으면 null이다.
-const ui::ToolBarBlock* ComboNamed(const ui::ToolBar& bar, StringView label) noexcept {
-    const ui::ToolBarBlock* block = nullptr;
-    for (usize index = 0; (block = ComboOf(bar, index)) != nullptr; ++index) {
-        if (ShowsAs(block->label, label)) {
-            return block;
-        }
-    }
-
-    return nullptr;
-}
-
-ui::MenuRow* RowOf(const SharedPtr<ui::Element>& menu, StringView label) noexcept {
-    return BlendWindowBench::FindRow(menu.Get(), label);
-}
+using MenusBench = GraphMenusBench<GraphPreviewBench>;
 
 } // namespace
 

@@ -135,8 +135,7 @@ AnimationGraphPreviewRows::MakeScalar(const SharedPtr<Cell>& cell, Allocator& al
                  self->WriteAxis(cell->target, 0, value);
              }
          }),
-         .enabled =
-             Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; }),
+         .enabled = AskCanWrite(cell),
          .isInteger = cell->target.type == AnimationValueType::Int,
          .isLive = true,
          .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
@@ -170,8 +169,7 @@ AnimationGraphPreviewRows::MakeAxes(const SharedPtr<Cell>& cell, Allocator& allo
                      self->WriteAxis(cell->target, axis, value);
                  }
              }),
-         .enabled =
-             Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; }),
+         .enabled = AskCanWrite(cell),
          .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
              [weak, cell](AnimationCellDrag step) noexcept {
                  if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
@@ -197,8 +195,7 @@ AnimationGraphPreviewRows::MakeBool(const SharedPtr<Cell>& cell, Allocator& allo
                  self->WriteBool(cell->target, value);
              }
          }),
-         .enabled =
-             Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; })});
+         .enabled = AskCanWrite(cell)});
 }
 
 AnimationGraphPreviewRows::ElementResult
@@ -221,7 +218,8 @@ AnimationGraphPreviewRows::MakeName(const SharedPtr<Cell>& cell, Allocator& allo
              if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
                  self->WriteName(cell->target, text);
              }
-         })});
+         }),
+         .enabled = AskCanWrite(cell)});
 }
 
 AnimationGraphPreviewRows::ElementResult

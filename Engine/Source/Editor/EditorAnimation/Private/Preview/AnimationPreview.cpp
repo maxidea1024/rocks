@@ -61,7 +61,7 @@ bool Copy(Span<const T> from, Array<T>& to) noexcept {
 } // namespace animation_preview
 
 AnimationPreview::AnimationPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), mesh_(allocator), drawn_(allocator) {
+    : allocator_(allocator), mesh_(allocator), follower_(allocator), drawn_(allocator) {
 }
 
 AnimationPreview::~AnimationPreview() noexcept {
@@ -177,6 +177,8 @@ void AnimationPreview::ReleaseScene() noexcept {
     }
 
     mesh_.Forget();
+    follower_.Forget();
+    isFollowing_ = false;
     scene_.Reset();
 }
 
@@ -189,13 +191,38 @@ int32 AnimationPreview::LodCount() const noexcept {
     int32 count = 0;
     if (scene_) {
         (void)scene_->GetWorld().With<SkeletalMeshComponent>(
-            mesh_.Component(), [&count](SkeletalMeshComponent& mesh) noexcept {
+            ShownMesh().Component(), [&count](SkeletalMeshComponent& mesh) noexcept {
                 const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh();
                 count = shared != nullptr ? static_cast<int32>(shared->lods.Size()) : 0;
             });
     }
 
     return count;
+}
+
+Result<void> AnimationPreview::SetFollowing(bool isFollowing) noexcept {
+    if (isFollowing_ == isFollowing || !scene_) {
+        return Result<void>::Success();
+    }
+
+    isFollowing_ = isFollowing;
+    // 앞의 캐릭터를 그린 것과 견주지 않는다.
+    drawn_.isKnown = false;
+    World& world = scene_->GetWorld();
+    Result<void> shown = world.With<SkeletalMeshComponent>(
+        mesh_.Component(),
+        [isFollowing](SkeletalMeshComponent& mesh) noexcept { mesh.SetVisibility(!isFollowing); });
+    if (!isFollowing) {
+        follower_.Stop();
+        return shown;
+    }
+
+    auto started = follower_.Start(world);
+    return started ? Move(shown) : Move(started);
+}
+
+Result<void> AnimationPreview::Follow(const SkeletalMeshComponent& from) noexcept {
+    return isFollowing_ && viewport_->IsOnScreen() ? follower_.Take(from) : Result<void>::Success();
 }
 
 void AnimationPreview::SetDrive(Drive&& drive) noexcept {
@@ -264,26 +291,41 @@ void AnimationPreview::UpdateFrame(double seconds) noexcept {
         return;
     }
 
-    ErrorCode error = ErrorCode::None;
-    const auto entered = scene_->GetWorld().With<SkeletalMeshComponent>(
+    const Result<void> updated = isFollowing_ ? UpdateFollower() : UpdatePlayed(seconds);
+    ReportFailure(updated ? ErrorCode::None : updated.Error());
+}
+
+Result<void> AnimationPreview::UpdatePlayed(double seconds) noexcept {
+    return scene_->GetWorld().With<SkeletalMeshComponent>(
         mesh_.Component(), [&](SkeletalMeshComponent& mesh) noexcept {
             FollowMesh(mesh);
-            const Result<void> advanced = Advance(mesh, seconds);
-            if (!advanced) {
-                error = advanced.Error();
-            }
-
+            Result<void> advanced = Advance(mesh, seconds);
             if (after_.IsBound()) {
                 after_.Execute(mesh);
             }
 
-            if (viewport_->View().IsRealtime()) {
-                drawn_.isKnown = false;
-            } else if (TakeChange(mesh)) {
-                viewport_->View().RequestRedraw();
-            }
+            DrawChange(mesh);
+            return advanced;
         });
-    ReportFailure(entered ? error : entered.Error());
+}
+
+Result<void> AnimationPreview::UpdateFollower() noexcept {
+    Result<void> shown =
+        follower_.Show(lod_ == AutoLod ? Optional<int32>() : Optional<int32>(lod_));
+    const Result<void> drawn = scene_->GetWorld().With<SkeletalMeshComponent>(
+        follower_.Mesh().Component(), [this](SkeletalMeshComponent& mesh) noexcept {
+            FollowMesh(mesh);
+            DrawChange(mesh);
+        });
+    return shown && !drawn ? Result<void>::Failure(drawn.Error()) : Move(shown);
+}
+
+void AnimationPreview::DrawChange(const SkeletalMeshComponent& mesh) noexcept {
+    if (viewport_->View().IsRealtime()) {
+        drawn_.isKnown = false;
+    } else if (TakeChange(mesh)) {
+        viewport_->View().RequestRedraw();
+    }
 }
 
 Result<void> AnimationPreview::Advance(SkeletalMeshComponent& mesh, double seconds) noexcept {
@@ -348,13 +390,14 @@ bool AnimationPreview::TakeChange(const SkeletalMeshComponent& mesh) noexcept {
     const Vec3d location = mesh.WorldLocation();
     const Quatd rotation = mesh.WorldQuaternion();
     if (drawn_.isKnown && drawn_.generation == generation && drawn_.lod == mesh.RenderLod() &&
-        drawn_.location == location && drawn_.rotation == rotation && IsSame(drawn_.pose, pose) &&
-        IsSame(drawn_.morphs, morphs)) {
+        drawn_.isVisible == mesh.IsVisible() && drawn_.location == location &&
+        drawn_.rotation == rotation && IsSame(drawn_.pose, pose) && IsSame(drawn_.morphs, morphs)) {
         return false;
     }
 
     drawn_.generation = generation;
     drawn_.lod = mesh.RenderLod();
+    drawn_.isVisible = mesh.IsVisible();
     drawn_.location = location;
     drawn_.rotation = rotation;
     drawn_.isKnown = Copy(pose, drawn_.pose) && Copy(morphs, drawn_.morphs);
@@ -371,7 +414,7 @@ void AnimationPreview::ReportFailure(ErrorCode error) noexcept {
 }
 
 Optional<Box<double>> AnimationPreview::TargetBounds() const noexcept {
-    const EditorPreviewMeshState mesh = mesh_.Read();
+    const EditorPreviewMeshState mesh = Mesh();
     return mesh.isLoaded ? Optional<Box<double>>(animation_preview::BoxOf(mesh.bounds))
                          : Optional<Box<double>>();
 }
@@ -380,7 +423,7 @@ Optional<Box<double>> AnimationPreview::RestBounds() const noexcept {
     // 메시는 원점에서 시작하고 배율이 없으므로 메시 공간이 곧 World다.
     Optional<Box<double>> rest;
     const auto read = scene_->GetWorld().With<SkeletalMeshComponent>(
-        mesh_.Component(), [&rest](SkeletalMeshComponent& mesh) noexcept {
+        ShownMesh().Component(), [&rest](SkeletalMeshComponent& mesh) noexcept {
             if (const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh()) {
                 rest = animation_preview::BoxOf(shared->bounds);
             }

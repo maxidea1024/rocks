@@ -206,6 +206,31 @@ TEST(EditorAnimation_PlaybackSliderHolds) {
     REQUIRE(bench.Up(bench.At(0.5f)));
 }
 
+// 멈춘 게임이면 자료가 와도 끄는 동안 포인터의 자리에 있고, 놓으면 지금 자리로 돌아간다.
+TEST(EditorAnimation_PlaybackSliderPaused) {
+    SliderBench bench;
+    REQUIRE(bench.Make());
+    const Optional<Playback> paused(
+        Playback{.position = 0.25, .length = 1.0, .frameRate = FramesPerSecond, .isPaused = true});
+    bench.slider->Show(paused, 1);
+    REQUIRE(bench.Down(bench.At(0.5f)));
+    CHECK(bench.moves == 1 && bench.Is(0.5f));
+    bench.slider->Show(paused, 2);
+    CHECK(bench.Is(0.5f));
+    REQUIRE(bench.MoveTo(bench.At(1.0f)));
+    bench.slider->Show(paused, 3);
+    CHECK(bench.moves == 2 && bench.Is(1.0f));
+    REQUIRE(bench.Up(bench.At(1.0f)));
+    CHECK(bench.moves == 2 && bench.Is(0.25f));
+
+    // 게임이 다시 돌면 자료를 따른다.
+    REQUIRE(bench.Down(bench.At(0.5f)));
+    bench.Show(0.75, 4);
+    CHECK(bench.Is(0.75f));
+    REQUIRE(bench.Up(bench.At(0.5f)));
+    CHECK(bench.Is(0.75f));
+}
+
 // 옮기지 못하면 자료의 자리로 돌아간다. 앞에 옮긴 것이 아직 자료에 없으면 그대로 있는다.
 TEST(EditorAnimation_PlaybackSliderFails) {
     SliderBench bench;
@@ -256,7 +281,13 @@ TEST(EditorAnimation_PlaybackSliderToolTip) {
                        3);
     REQUIRE(bench.MoveTo(bench.At(0.0f)) && bench.OpenToolTip());
     CHECK(bench.shaper->last.View() == "A composition leads this sync group");
-    bench.slider->Show({}, 4);
+    bench.slider->Show(
+        Playback{.position = 0.5, .length = 1.0, .frameRate = FramesPerSecond, .isPaused = true},
+        4);
+    REQUIRE(bench.MoveTo(bench.At(0.0f)) && bench.OpenToolTip());
+    CHECK(bench.shaper->last.View() ==
+          "Frame 15 (0.50s)\nThe game is paused. The change applies when it resumes.");
+    bench.slider->Show({}, 5);
     CHECK(!bench.slider->HasToolTip());
 }
 

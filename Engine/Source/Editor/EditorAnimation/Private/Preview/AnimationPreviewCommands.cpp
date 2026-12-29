@@ -140,7 +140,7 @@ bool IsPlayingTo(const AnimationPreviewControl& control, Direction direction) no
 
 Text WhyStill(const AnimationPreviewControl& control) noexcept {
     const AnimationPreviewTimeline* const timeline = control.Timeline();
-    return timeline != nullptr ? timeline->WhyStill() : Text();
+    return timeline != nullptr ? timeline->WhyStill() : control.WhyStill();
 }
 
 // 재생 단추를 켤지다.

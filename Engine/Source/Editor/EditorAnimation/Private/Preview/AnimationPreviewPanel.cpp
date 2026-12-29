@@ -126,7 +126,8 @@ void AnimationPreviewPanel::ConnectDrop() noexcept {
     preview_->Viewport()->SetAssetDrop(
         {.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
              [this](const AssetDragItem& item) noexcept {
-                 return item.type == ObjectTypeIdOf<SkeletalMesh>() && picker_.CanShow(item.asset);
+                 return item.type == ObjectTypeIdOf<SkeletalMesh>() && CanChangeMesh() &&
+                        picker_.CanShow(item.asset);
              }),
          .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
              [this](const AssetDragItem& item) noexcept { ChooseMesh(item.asset); })});
@@ -183,12 +184,11 @@ Result<void> AnimationPreviewPanel::Advance(SkeletalMeshComponent& mesh,
 
 NamePool* AnimationPreviewPanel::NamesOf(const SkeletalMeshComponent& mesh) const noexcept {
     const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh();
-    if (shared == nullptr || !HasScene()) {
+    if (shared == nullptr) {
         return nullptr;
     }
 
-    return shared->names != nullptr ? shared->names
-                                    : preview_->Scene()->GetWorld().Objects().Names();
+    return shared->names != nullptr ? shared->names : mesh.GetWorld().Objects().Names();
 }
 
 void AnimationPreviewPanel::OnEvent(const SkeletalMeshClipEvent& event) noexcept {
@@ -346,7 +346,7 @@ void AnimationPreviewPanel::RequestRedraw() noexcept {
 // --- 메시 ---
 
 void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
-    if (!preview_) {
+    if (!CanChangeMesh()) {
         return;
     }
 
@@ -362,7 +362,7 @@ void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
 }
 
 bool AnimationPreviewPanel::CanApplyMesh() const noexcept {
-    return preview_ && picker_.State() == AnimationPreviewMeshChoice::Chosen &&
+    return CanChangeMesh() && picker_.State() == AnimationPreviewMeshChoice::Chosen &&
            !(picker_.Shown() == read_.mesh) && !document_->IsReadOnly();
 }
 

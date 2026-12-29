@@ -106,6 +106,13 @@ Result<SharedPtr<ui::SpinBox>> MakeCustomSpeed(const ControlRef& weak,
         ready = ui::SetTextToolTip(spin, allocator, shaper, CustomSpeedToolTipText);
     }
 
+    if (ready) {
+        ready = spin.BindEnabled(Delegate<bool()>::CreateLambda([weak]() noexcept {
+            const SharedPtr<AnimationPreviewControl> target = weak.Lock();
+            return target && target->CanPlay();
+        }));
+    }
+
     if (!ready) {
         return Made::Failure(ready.Error());
     }

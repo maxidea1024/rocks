@@ -175,7 +175,8 @@ void AnimationGraphLiveContent::ShowPlayback(Guid node,
         playback = Playback{.position = found->position,
                             .length = found->length,
                             .frameRate = found->frameRate,
-                            .followsComposition = found->followsComposition};
+                            .followsComposition = found->followsComposition,
+                            .isPaused = control_ != nullptr && control_->IsTargetPaused()};
     }
 
     slider.Show(playback, live_->ShownTake());

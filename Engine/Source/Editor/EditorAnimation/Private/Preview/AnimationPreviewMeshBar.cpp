@@ -121,7 +121,7 @@ Result<void> FillMeshMenu(ui::MenuBuilder& menu, const PanelRef& weak,
 bool CanChooseMesh(const PanelRef& weak) noexcept {
     const SharedPtr<AnimationPreviewPanel> panel = weak.Lock();
     const ShellAssetBrowsing* const browsing = panel ? panel->Browsing() : nullptr;
-    return browsing != nullptr && browsing->CanMakeAssetPicker() &&
+    return browsing != nullptr && browsing->CanMakeAssetPicker() && panel->CanChangeMesh() &&
            panel->Meshes().State() == AnimationPreviewMeshChoice::Chosen;
 }
 

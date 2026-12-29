@@ -13,6 +13,7 @@
 #include <Core/Delegate.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <GraphView/GraphTabs.h>
@@ -279,6 +280,10 @@ private:
     void ReleasePreview() noexcept;
     // 미리 보기의 캐릭터가 진행할 때마다 실행 상태를 옮겨 적는다.
     void TakeLive(SkeletalMeshComponent& mesh) noexcept;
+    // 따라 하는 캐릭터와 그 안의 이 그래프의 경로를 visitor에 준다. 오류: LiveControl의
+    // VisitTarget.
+    Result<void> VisitFollowed(const Delegate<void(const SkeletalMeshComponent&, StringView path)>&
+                                   visitor) const noexcept;
     // 볼 대상을 고르는 것을 만든다. 첫 탭보다 먼저다.
     Result<void> BuildLive(const AnimationGraphWindowArgs& args) noexcept;
     // 적용한 프로그램을 적고, 실행 상태를 보이는 캔버스들에 보인다.

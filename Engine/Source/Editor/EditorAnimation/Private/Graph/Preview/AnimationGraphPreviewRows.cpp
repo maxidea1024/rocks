@@ -27,6 +27,10 @@ constexpr TextLiteral UnreadableText = Loc("AnimationGraphEditor.PreviewParamete
 constexpr TextLiteral PinNoteText =
     Loc("AnimationGraphEditor.PreviewParameters.PinNote",
         "A pin of the calling node sets this value. This is the value the graph last received.");
+constexpr TextLiteral FollowNoteText =
+    Loc("AnimationGraphEditor.PreviewParameters.FollowNote",
+        "This is the current value of the debug target. Choose Preview as the debug target to "
+        "change the preview values.");
 constexpr TextLiteral RequestGroupText =
     Loc("AnimationGraphEditor.PreviewParameters.RequestTransition", "Request Transition");
 constexpr TextLiteral RequestNameText =
@@ -90,7 +94,8 @@ ui::PropertyGridValueWidth WidthOf(AnimationValueType type) noexcept {
 
 AnimationGraphPreviewRows::AnimationGraphPreviewRows(Allocator& allocator, Args&& args) noexcept
     : allocator_(allocator), args_(Move(args)), cells_(allocator), table_(allocator),
-      pinNote_(animation_graph_preview_rows::PinNoteText), requestName_(allocator),
+      pinNote_(animation_graph_preview_rows::PinNoteText),
+      followNote_(animation_graph_preview_rows::FollowNoteText), requestName_(allocator),
       requestLifetime_(animation_graph_preview_rows::DefaultLifetime()) {
 }
 
@@ -379,10 +384,15 @@ bool AnimationGraphPreviewRows::Describe(uint64 key, ui::PropertyGridItem& out) 
         out.internalName = row->label.View();
         out.displayName = Text::FromValue(row->label.View());
         out.toolTip = row->toolTip.Clone();
-        out.toolTipNote = row->target.isPin ? &pinNote_ : nullptr;
+        if (row->target.isPin) {
+            out.toolTipNote = &pinNote_;
+        } else if (args_.preview && args_.preview->IsFollowing()) {
+            out.toolTipNote = &followNote_;
+        }
+
         out.valueWidth = WidthOf(row->target.type);
-        out.readOnly = row->target.isPin;
-        out.differsFromDefault = !row->target.isPin && IsGiven(row->target);
+        out.readOnly = !CanWrite(row->target);
+        out.differsFromDefault = CanWrite(row->target) && IsGiven(row->target);
         break;
     case RowKind::Unreadable:
         out.persistId = UnreadableId;
@@ -418,7 +428,7 @@ void AnimationGraphPreviewRows::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (row->kind == RowKind::Parameter) {
+    if (row->kind == RowKind::Parameter && CanWrite(row->target)) {
         args_.preview->ResetValue(row->target.scope, row->target.name, row->target.type);
     } else if (row->kind == RowKind::RequestLifetime) {
         requestLifetime_ = animation_graph_preview_rows::DefaultLifetime();
@@ -438,6 +448,17 @@ bool AnimationGraphPreviewRows::InitialExpansion(const ui::PropertyGridItem& ite
 
 // --- 값 ---
 
+bool AnimationGraphPreviewRows::CanWrite(const Target& target) const noexcept {
+    return !target.isPin && args_.preview && !args_.preview->IsFollowing();
+}
+
+Delegate<bool()> AnimationGraphPreviewRows::AskCanWrite(const SharedPtr<Cell>& cell) noexcept {
+    return Delegate<bool()>::CreateLambda([weak = WeakFromThis(), cell]() noexcept {
+        const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+        return self && self->CanWrite(cell->target);
+    });
+}
+
 bool AnimationGraphPreviewRows::IsGiven(const Target& target) const noexcept {
     return args_.preview &&
            args_.preview->Values().Find(target.name, target.type, target.scope) != nullptr;
@@ -448,7 +469,7 @@ Optional<AnimationGraphValue> AnimationGraphPreviewRows::Read(const Target& targ
         return {};
     }
 
-    if (target.isPin) {
+    if (target.isPin || args_.preview->IsFollowing()) {
         return args_.preview->PlayedValue(target.path, target.name, target.type);
     }
 
@@ -471,7 +492,7 @@ bool AnimationGraphPreviewRows::IsDeclared(const Target& target) const noexcept 
 void AnimationGraphPreviewRows::WriteAxis(const Target& target, uint32 axis,
                                           double value) noexcept {
     const Optional<AnimationGraphValue> now = Read(target);
-    if (!now || !IsDeclared(target)) {
+    if (!now || !IsDeclared(target) || !CanWrite(target)) {
         return;
     }
 
@@ -487,7 +508,7 @@ void AnimationGraphPreviewRows::WriteAxis(const Target& target, uint32 axis,
 }
 
 void AnimationGraphPreviewRows::WriteBool(const Target& target, bool value) noexcept {
-    if (IsDeclared(target)) {
+    if (IsDeclared(target) && CanWrite(target)) {
         AnimationGraphValue next;
         next.boolValue = value;
         args_.preview->GiveValue(target.scope, target.name, target.type, next);
@@ -495,13 +516,17 @@ void AnimationGraphPreviewRows::WriteBool(const Target& target, bool value) noex
 }
 
 void AnimationGraphPreviewRows::WriteName(const Target& target, StringView text) noexcept {
-    if (IsDeclared(target)) {
+    if (IsDeclared(target) && CanWrite(target)) {
         args_.preview->GiveNameValue(target.scope, target.name, text.TrimAscii());
     }
 }
 
 Result<void> AnimationGraphPreviewRows::ReadNameText(const Target& target,
                                                      String& out) const noexcept {
+    if (args_.preview->IsFollowing()) {
+        return args_.preview->PlayedNameText(target.path, target.name, out);
+    }
+
     const Optional<AnimationGraphValue> value = Read(target);
     if (!value) {
         return Result<void>::Success();
@@ -520,7 +545,7 @@ void AnimationGraphPreviewRows::Drag(const SharedPtr<Cell>& cell, AnimationCellD
 
     dragged_ = {};
     // 준 적이 없던 값이면 취소한 뒤에도 기본값을 따라간다.
-    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && args_.preview) {
+    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && CanWrite(cell->target)) {
         args_.preview->ResetValue(cell->target.scope, cell->target.name, cell->target.type);
     }
 }

@@ -41,16 +41,6 @@ struct ControlBench : LivePlayBench {
 
     using GraphPreviewBench::Execute;
 
-    // node를 화면에 둔다. 끄는 자리에 떠 있는 것이 없게 고르기도 푼다.
-    bool ShowNode(Guid node) noexcept {
-        if (!Canvas().JumpToNode(node)) {
-            return false;
-        }
-
-        Canvas().ClearSelection();
-        return Frame() && Frame();
-    }
-
     // 막대에서 ratio의 자리(창 좌표)다.
     Vec2 At(Guid node, float ratio) noexcept {
         const ui::Geometry& area = Slider(node)->Bar()->GetGeometry();

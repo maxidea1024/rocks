@@ -14,12 +14,14 @@
 #include <AnimationGraph/AnimationValueType.h>
 #include <Base/Types.h>
 #include <Core/Delegate.h>
+#include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
@@ -52,6 +54,10 @@ class EditorViewportModuleApi;
 class GraphSessionModel;
 struct AssetEditorArgs;
 
+// 따라 하는 캐릭터와, 그 캐릭터가 이 그래프를 재생하는 경로를 받는다. 가장 바깥의 그래프면 경로가
+// 비어 있다.
+using AnimationGraphFollowedVisitor = Delegate<void(const SkeletalMeshComponent&, StringView path)>;
+
 // 화면을 지을 재료다. 포인터가 가리키는 것은 Release까지 산다. editor는 Build 동안만 쓴다.
 struct AnimationGraphPreviewArgs {
     const AssetEditorArgs* editor = nullptr;
@@ -63,6 +69,9 @@ struct AnimationGraphPreviewArgs {
     ObjectHandle object{};
     // 하지 못한 일을 창 알림으로 보인다. 둘째 글은 비어 있을 수 있다.
     Delegate<void(Text&&, Text&&)> notify{};
+    // 따라 하는 캐릭터를 처리기에 준다. 파라미터의 값을 읽을 때 부른다. 닿을 수 없으면 오류다.
+    // 없으면 따라 하는 동안 값이 보이지 않는다.
+    Delegate<Result<void>(const AnimationGraphFollowedVisitor&)> visitFollowed{};
 };
 
 // 그래프 창의 미리 보기다(Docs/Design/AnimationGraph 23.6절): 재생할 에셋, 메시의 후처리로 볼지,
@@ -132,12 +141,23 @@ public:
         return tree_;
     }
 
-    // path의 그래프가 마지막으로 받은 값이다. 부르는 노드의 핀이 정하는 값을 볼 때 쓴다. 재생하지
-    // 않거나 그런 파라미터가 없으면 비어 있다. 값 안의 이름은 채우지 않는다.
+    // 다른 캐릭터를 따라 할지다(Docs/Design/AnimationGraph 26.6절). 따라 하는 동안 이 창의 재생은
+    // 멈추고 조작이 꺼진다. 그만두면 멈춘 데서 이어진다. Build 전이나 장면이 없으면 무동작이다.
+    void SetFollowing(bool isFollowing) noexcept;
+    bool IsFollowing() const noexcept;
+    // 따라 하는 캐릭터의 지금 모습을 다음 프레임에 보인다. 프레임마다 부른다.
+    void Follow(const SkeletalMeshComponent& from) noexcept;
+
+    // path의 그래프가 쓰는 값이다. 부르는 노드의 핀이 정하는 값이면 마지막으로 받은 것이다. 따라
+    // 하는 동안에는 그 캐릭터의 것이다. 재생하지 않거나 그런 파라미터가 없으면 비어 있다. 값 안의
+    // 이름은 채우지 않는다. 이름은 PlayedNameText로 읽는다.
     Optional<AnimationGraphValue> PlayedValue(Name path, Name name,
                                               AnimationValueType type) const noexcept;
+    // 위의 Name 값을 out에 쓴다. 이름의 pool이 캐릭터마다 다를 수 있어 글로 준다. 값이 없으면
+    // out을 비운다. 오류: 할당 실패.
+    Result<void> PlayedNameText(Name path, Name name, String& out) const noexcept;
 
-    // 캐릭터가 진행할 때마다 커진다. PlayedValue를 다시 읽을 때를 안다.
+    // 캐릭터가 진행하거나 따라 할 때마다 커진다. PlayedValue를 다시 읽을 때를 안다.
     uint64 AdvanceCount() const noexcept {
         return advances_;
     }
@@ -174,6 +194,7 @@ public:
     }
 
     bool CanPlay() const noexcept override;
+    Text WhyStill() const noexcept override;
     bool IsPlaying() const noexcept override {
         return clock_.IsPlaying();
     }
@@ -198,6 +219,9 @@ public:
     void ShowPostProcess(bool isShown) noexcept override;
 
 private:
+    // 값을 읽을 캐릭터와, 그 안에서 path의 name을 부르는 이름을 받는다.
+    using PlayedVisitor = Delegate<void(const SkeletalMeshComponent&, NamePool&, Name full)>;
+
     // 마지막 진행이 본 캐릭터의 상태다.
     struct Played {
         bool isMeshPending = false;
@@ -224,6 +248,8 @@ private:
     void ReadTree() noexcept;
     bool NeedsTree() const noexcept;
     void ShowMessage() noexcept;
+    // 재생하는 캐릭터나 따라 하는 캐릭터를 visitor에 준다. 읽을 수 없으면 부르지 않는다.
+    void VisitPlayed(Name path, Name name, const PlayedVisitor& visitor) const noexcept;
     void Notify(Text&& text, ErrorCode error) noexcept;
 
     Allocator& allocator_;
@@ -250,6 +276,8 @@ private:
     // 후처리로 볼지 정한 메시의 세대다(0이면 아직 없다).
     uint64 judgedMesh_ = 0;
     Played played_{};
+    // 같은 오류를 프레임마다 남기지 않으려고 마지막 것을 둔다.
+    ErrorCode followError_ = ErrorCode::None;
 
     // 화면에 보이는 것이다.
     AnimationGraphPreviewMessage message_ = AnimationGraphPreviewMessage::None;

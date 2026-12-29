@@ -5,6 +5,7 @@
 #include "GraphNodeDirty.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
+#include "GraphTipBox.h"
 #include "GraphViewClipboard.h"
 #include "GraphViewLog.h"
 #include "GraphWireLayer.h"
@@ -13,6 +14,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphFit.h>
 #include <GraphView/GraphNodeContentBuilder.h>
@@ -22,8 +24,11 @@
 #include <UiCore/InputMetrics.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
@@ -681,6 +686,39 @@ void GraphCanvas::SetCornerText(const Text& text) noexcept {
 
 const ui::TextLabel* GraphCanvas::CornerLabel() const noexcept {
     return overlayLayer_.Get() != nullptr ? overlayLayer_->Corner().Get() : nullptr;
+}
+
+void GraphCanvas::SetNotice(const Text& text) noexcept {
+    if (overlayLayer_.Get() == nullptr) {
+        return;
+    }
+
+    SharedPtr<ui::Element> box;
+    Result<void> made = Result<void>::Success();
+    if (!text.IsEmpty()) {
+        auto line = MakeGraphTipLine(
+            allocator_, shaper_,
+            ui::StyleBrush::Svg(ui::icons::Warning, ui::icons::Icon16, ui::ThemeSlot::AccentYellow),
+            text, ui::ToolTipTextSize(*this));
+        auto tip = line ? MakeGraphTipBox(allocator_, line.Value()) : Move(line);
+        if (tip) {
+            box = Move(tip.Value());
+        } else {
+            made = Result<void>::Failure(tip.Error());
+        }
+    }
+
+    // 만들지 못했어도 앞의 알림은 지운다.
+    const auto placed = overlayLayer_->SetNotice(box);
+    made = made && !placed ? Result<void>::Failure(placed.Error()) : Move(made);
+    if (!made) {
+        Log::Warning(LogGraphView, "A graph canvas could not show its notice ({Error})",
+                     ErrorCodeName(made.Error()));
+    }
+}
+
+const ui::Element* GraphCanvas::NoticeBox() const noexcept {
+    return overlayLayer_.Get() != nullptr ? overlayLayer_->Notice().Get() : nullptr;
 }
 
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {

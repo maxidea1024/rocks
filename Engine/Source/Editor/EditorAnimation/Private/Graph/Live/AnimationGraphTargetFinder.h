@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectHandle.h>
@@ -75,6 +76,10 @@ public:
 
     // target의 캐릭터를 visitor에 준다. Reached일 때만 한 번 부른다. target은 Tryout이나 Window다.
     Reach Visit(const AnimationGraphLiveTarget& target, const Visitor& visitor) const noexcept;
+
+    // target의 게임이 멈춰 있는지다. 지금 볼 수 없으면 비어 있다. 다른 창의 미리 보기는 거짓이다.
+    // 멈춘 미리 보기는 조작하면 한 번 진행한다.
+    Optional<bool> IsPaused(const AnimationGraphLiveTarget& target) const noexcept;
 
     // 멈춰 있는 캐릭터도 한 번 진행하고 그리게 한다. 게임의 캐릭터에는 할 일이 없다. 멈춘 게임은
     // 다시 돌 때 바뀐다.

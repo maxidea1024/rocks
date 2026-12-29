@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AnimationPreviewFloor.h"
+#include "AnimationPreviewFollower.h"
 
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <EditorViewport/EditorPreviewMesh.h>
@@ -98,9 +99,15 @@ public:
         return scene_.Get();
     }
 
-    // 캐릭터의 SkeletalMeshComponent다(장면이 없으면 null handle). ShowMesh가 메시를 바꿔도 같다.
+    // 재생하는 캐릭터의 SkeletalMeshComponent다(장면이 없으면 null handle). ShowMesh가 메시를
+    // 바꾸거나 다른 캐릭터를 따라 해도 같다.
     ObjectHandle Character() const noexcept {
         return mesh_.Component();
+    }
+
+    // 화면에 보이는 캐릭터다. 따라 하는 동안에는 따라 하는 캐릭터고, 그 밖에는 Character와 같다.
+    ObjectHandle ShownCharacter() const noexcept {
+        return ShownMesh().Component();
     }
 
     // 캐릭터의 메시를 바꾼다. 빈 id면 아무것도 보이지 않는다. 재생하던 것과 자리는 남는다. 카메라는
@@ -108,13 +115,32 @@ public:
     // 메시를 로드하지 못한 것은 오류가 아니다(Mesh로 본다).
     Result<void> ShowMesh(AssetId mesh) noexcept;
 
-    // 메시의 LOD 수다. 아직 로드하지 않았으면 0이다.
+    // 화면에 보이는 메시의 LOD 수다. 아직 로드하지 않았으면 0이다.
     int32 LodCount() const noexcept;
 
-    // 메시의 지금 상태다(장면이 없으면 기본값).
+    // 화면에 보이는 메시의 지금 상태다(장면이 없으면 기본값).
     EditorPreviewMeshState Mesh() const noexcept {
-        return mesh_.Read();
+        return ShownMesh().Read();
     }
+
+    // 다른 World의 캐릭터를 따라 할지다(Docs/Design/AnimationGraph 26.6절). 따라 하는 동안 재생하는
+    // 캐릭터는 감추고 멈춰 Drive와 AfterDrive를 부르지 않는다. 그만두면 멈춘 데서 이어진다. 화면,
+    // 바닥, LOD는 따라 하는 캐릭터의 것이다. 오류: 따라 할 캐릭터를 만들지 못함. 그때도 따라 하는
+    // 중이고 아무것도 보이지 않는다.
+    //
+    // 사용 예:
+    //   (void)preview.SetFollowing(true);
+    //   ... 프레임마다 hero의 World 안에서: (void)preview.Follow(hero);
+    //   (void)preview.SetFollowing(false);
+    Result<void> SetFollowing(bool isFollowing) noexcept;
+
+    bool IsFollowing() const noexcept {
+        return isFollowing_;
+    }
+
+    // from의 지금 모습을 복사해 다음 프레임에 보인다. 따라 하는 중이 아니거나 화면에 없으면 할 일이
+    // 없다. 오류: 할당 실패. 그때는 앞의 모습이 남는다.
+    Result<void> Follow(const SkeletalMeshComponent& from) noexcept;
 
     // 프레임마다 캐릭터를 진행하는 함수다. 캐릭터를 움직이는 일은 모두 여기서 한다. 받는 시간은
     // 지난 실제 시간(초)이다. 비우면 기준 자세나 재생하던 자세로 멈춰 있다. 부르는 대상이 부서지기
@@ -192,6 +218,7 @@ private:
         Quatd rotation = Quatd::Identity();
         uint64 generation = 0;
         int32 lod = 0;
+        bool isVisible = false;
         bool isKnown = false;
     };
 
@@ -200,6 +227,16 @@ private:
     Result<void> Advance(SkeletalMeshComponent& mesh, double seconds) noexcept;
     Result<void> KeepOnFloor(SkeletalMeshComponent& mesh) noexcept;
     void ApplyRootMotion(SkeletalMeshComponent& mesh) const noexcept;
+    // 화면에 보이는 캐릭터다.
+    const EditorPreviewMesh& ShownMesh() const noexcept {
+        return isFollowing_ ? follower_.Mesh() : mesh_;
+    }
+
+    // 재생하는 캐릭터와 따라 하는 캐릭터의 한 프레임이다.
+    Result<void> UpdatePlayed(double seconds) noexcept;
+    Result<void> UpdateFollower() noexcept;
+    // 그린 것과 달라졌으면 다시 그리게 한다.
+    void DrawChange(const SkeletalMeshComponent& mesh) noexcept;
     // 새 메시가 로드되면 바닥을 맞춘다.
     void FollowMesh(const SkeletalMeshComponent& mesh) noexcept;
     // 그린 것과 달라졌으면 적어 두고 참이다. 적어 둘 메모리가 없으면 늘 참이다.
@@ -214,6 +251,7 @@ private:
     SharedPtr<EditorPreviewViewport> viewport_;
     UniquePtr<EditorPreviewScene> scene_;
     EditorPreviewMesh mesh_;
+    AnimationPreviewFollower follower_;
     Drive drive_;
     AfterDrive after_;
     Drawn drawn_;
@@ -228,6 +266,7 @@ private:
     // 경계가 빈 메시를 맞췄다. 경계가 생기면 한 번 다시 맞춘다.
     bool isFramedEmpty_ = false;
     bool areEventsShown_ = true;
+    bool isFollowing_ = false;
 };
 
 } // namespace rocks::editor

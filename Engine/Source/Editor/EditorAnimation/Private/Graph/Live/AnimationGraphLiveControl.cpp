@@ -67,6 +67,7 @@ void AnimationGraphLiveControl::Stop() noexcept {
     finder_.Reset();
     target_ = AnimationGraphLiveTarget(allocator_);
     remembered_.Reset();
+    isPaused_ = false;
     trace_.Clear();
 }
 
@@ -87,6 +88,7 @@ void AnimationGraphLiveControl::ChooseTarget(AnimationGraphLiveTargetKind kind) 
 
 void AnimationGraphLiveControl::SetTarget(AnimationGraphLiveTarget&& target) noexcept {
     target_ = Move(target);
+    isPaused_ = false;
     args_.live->ChangeTarget(target_.kind != AnimationGraphLiveTargetKind::None);
     // 멈춘 캐릭터도 다시 모은다.
     RequestRedraw();
@@ -107,11 +109,19 @@ void AnimationGraphLiveControl::Update() noexcept {
         return;
     }
 
+    if (const Optional<bool> isPaused = finder_->IsPaused(target_);
+        isPaused && *isPaused != isPaused_) {
+        isPaused_ = *isPaused;
+        // 자료가 같아도 슬라이더의 툴팁이 달라진다.
+        args_.live->ExpectChange();
+    }
+
     const AnimationGraphTracedPlace place = Place();
     const AnimationGraphTargetFinder::Reach reach = finder_->Visit(
         target_, Visitor::CreateLambda([this, &place](SkeletalMeshComponent& mesh,
                                                       SkeletalMeshGraphRole role) noexcept {
             args_.live->Take(mesh, role, place);
+            args_.follow.ExecuteIfBound(mesh);
         }));
     // 지금 볼 수 없는 것은 사라진 것이 아니다. 표시를 그대로 둔다.
     if (reach != AnimationGraphTargetFinder::Reach::Gone) {
@@ -240,6 +250,16 @@ Result<void> AnimationGraphLiveControl::VisitShown(const Visitor& visitor) noexc
     // 연결의 포인터를 두지 않는다.
     trace_.Clear();
     return visited ? Move(read) : Result<void>::Failure(visited.Error());
+}
+
+bool AnimationGraphLiveControl::IsTargetOlder() const noexcept {
+    if (args_.live == nullptr || !NeedsUpdate()) {
+        return false;
+    }
+
+    const AnimationGraphLive& live = *args_.live;
+    return live.Shown().isValid && live.Maps().LastVersion() != 0 &&
+           live.Maps().Find(live.Shown().program) == nullptr;
 }
 
 bool AnimationGraphLiveControl::Finish(const Result<void>& changed, StringView action) noexcept {

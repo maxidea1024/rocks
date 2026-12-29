@@ -66,6 +66,16 @@ struct LivePlayBench : GraphPreviewBench {
 
     using GraphPreviewBench::Run;
 
+    // node를 화면에 둔다. 끄는 자리에 떠 있는 것이 없게 고르기도 푼다.
+    bool ShowNode(Guid node) noexcept {
+        if (!Canvas().JumpToNode(node)) {
+            return false;
+        }
+
+        Canvas().ClearSelection();
+        return Frame() && Frame();
+    }
+
     AnimationGraphLiveCanvas& LiveCanvas() noexcept {
         return *graphWindow->LiveCanvas(graphWindow->Tabs().ActiveTab());
     }

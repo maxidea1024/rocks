@@ -33,6 +33,10 @@ constexpr TextLiteral NameText =
 constexpr TextLiteral PositionText =
     Loc("AnimationGraphEditor.Live.PlaybackToolTip", "Frame {Frame} ({Seconds}s)",
         {.note = "The current frame and the current time in seconds of a playing clip."});
+constexpr TextLiteral PausedPositionText =
+    Loc("AnimationGraphEditor.Live.PlaybackPausedToolTip",
+        "Frame {Frame} ({Seconds}s)\nThe game is paused. The change applies when it resumes.",
+        {.note = "The current frame and the current time in seconds of a clip in a paused game."});
 constexpr TextLiteral CompositionText = Loc(
     "AnimationGraphEditor.Live.PlaybackFollowsComposition", "A composition leads this sync group",
     {.note = "Says why the playback position of a clip cannot be changed."});
@@ -107,15 +111,28 @@ Result<void> AnimationGraphPlaybackSlider::Initialize(MoveHandler&& move) noexce
         isDragging_ = true;
         dragged_.Reset();
     }));
-    bar_->SetOnCaptureEnd(Delegate<void()>::CreateLambda([this]() noexcept {
-        isDragging_ = false;
-        dragged_.Reset();
-    }));
+    bar_->SetOnCaptureEnd(
+        Delegate<void()>::CreateRaw(this, &AnimationGraphPlaybackSlider::OnDragEnded));
     return Result<void>::Success();
 }
 
 bool AnimationGraphPlaybackSlider::CanMove() const noexcept {
     return playback_ && playback_->length > 0.0 && !playback_->followsComposition;
+}
+
+bool AnimationGraphPlaybackSlider::IsHeld() const noexcept {
+    return isDragging_ && dragged_ && CanMove() && playback_->isPaused;
+}
+
+void AnimationGraphPlaybackSlider::OnDragEnded() noexcept {
+    const bool wasHeld = IsHeld();
+    isDragging_ = false;
+    dragged_.Reset();
+    if (wasHeld) {
+        movedAfter_.Reset();
+        (void)bar_->SetValue(shownRatio_);
+        ShowToolTip();
+    }
 }
 
 void AnimationGraphPlaybackSlider::Show(const Optional<Playback>& playback, uint64 take) noexcept {
@@ -131,7 +148,7 @@ void AnimationGraphPlaybackSlider::Show(const Optional<Playback>& playback, uint
     }
 
     shownRatio_ = playback_ ? Ratio(*playback_) : 0.0f;
-    if (!movedAfter_) {
+    if (!movedAfter_ && !IsHeld()) {
         (void)bar_->SetValue(shownRatio_);
     }
 
@@ -149,7 +166,10 @@ void AnimationGraphPlaybackSlider::OnMoved(float ratio) noexcept {
     // 막대는 놓을 때도 포인터의 자리를 낸다. 누른 채 두었다 놓는 동안 나아간 재생을 되돌리지
     // 않는다.
     if (isDragging_ && dragged_ == Optional<float>(ratio)) {
-        (void)bar_->SetValue(shownRatio_);
+        if (!IsHeld()) {
+            (void)bar_->SetValue(shownRatio_);
+        }
+
         return;
     }
 
@@ -173,17 +193,23 @@ AnimationGraphPlaybackSlider::WantedToolTip() const noexcept {
         return ToolTipKind::None;
     }
 
-    return playback_->followsComposition ? ToolTipKind::FollowsComposition : ToolTipKind::Position;
+    if (playback_->followsComposition) {
+        return ToolTipKind::FollowsComposition;
+    }
+
+    return playback_->isPaused ? ToolTipKind::PausedPosition : ToolTipKind::Position;
 }
 
 Text AnimationGraphPlaybackSlider::ToolTipText() const noexcept {
     using namespace animation_graph_playback_slider;
-    switch (WantedToolTip()) {
+    const ToolTipKind kind = WantedToolTip();
+    switch (kind) {
     case ToolTipKind::None:
         return {};
     case ToolTipKind::FollowsComposition:
         return Text(CompositionText);
     case ToolTipKind::Position:
+    case ToolTipKind::PausedPosition:
         break;
     }
 
@@ -193,7 +219,7 @@ Text AnimationGraphPlaybackSlider::ToolTipText() const noexcept {
     number.maxFractionDigits = SecondDigits;
     String shown(allocator_);
     CultureRules::Root().FormatNumber(number, true, shown);
-    return Text::Format(PositionText,
+    return Text::Format(kind == ToolTipKind::PausedPosition ? PausedPositionText : PositionText,
                         {{"Frame", math::RoundToInt64(seconds * playback_->frameRate)},
                          {"Seconds", Text::FromValue(shown.View())}});
 }

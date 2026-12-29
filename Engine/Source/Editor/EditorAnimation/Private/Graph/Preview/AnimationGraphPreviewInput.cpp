@@ -8,11 +8,14 @@
 #include "../AnimationGraphApplying.h"
 #include "../AnimationGraphChecker.h"
 
+#include <AnimationGraph/AnimationPathName.h>
+#include <AnimationGraph/AnimationPathTarget.h>
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <Localization/Loc.h>
@@ -150,30 +153,77 @@ void AnimationGraphPreview::ResetValue(uint32 scope, Name name, AnimationValueTy
     RequestRedraw();
 }
 
-Optional<AnimationGraphValue>
-AnimationGraphPreview::PlayedValue(Name path, Name name, AnimationValueType type) const noexcept {
-    if (!CanPlay() || !played_.isPlaying) {
-        return {};
+void AnimationGraphPreview::VisitPlayed(Name path, Name name,
+                                        const PlayedVisitor& visitor) const noexcept {
+    NamePool* const documentNames =
+        assets_ != nullptr ? assets_->Packages().Registry().Names() : nullptr;
+    if (documentNames == nullptr) {
+        return;
     }
 
-    NamePool* const documentNames = assets_->Packages().Registry().Names();
-    Optional<AnimationGraphValue> value;
-    // 읽지 못하면 비어 있다.
-    (void)Preview()->Scene()->GetWorld().With<SkeletalMeshComponent>(
-        Preview()->Character(), [&](SkeletalMeshComponent& mesh) noexcept {
-            NamePool* const meshNames = panel_->NamesOf(mesh);
-            if (documentNames == nullptr || meshNames == nullptr) {
-                return;
-            }
+    // outer는 캐릭터의 그래프들 가운데 이 그래프의 경로다.
+    const auto visit = [&](const SkeletalMeshComponent& mesh, StringView outer) noexcept {
+        NamePool* const meshNames = panel_->NamesOf(mesh);
+        if (meshNames == nullptr) {
+            return;
+        }
 
-            const auto full = AnimationGraphPreviewValues::NameIn(
-                {.from = *documentNames, .to = *meshNames, .isPostProcess = isPostProcess_}, path,
-                name, allocator_);
-            if (full) {
-                value = animation_graph_preview_input::ReadValue(mesh, full.Value(), type);
-            }
-        });
+        const auto root = meshNames->TryIntern(outer);
+        const auto inner = AnimationGraphPreviewValues::NameIn(
+            {.from = *documentNames, .to = *meshNames, .isPostProcess = false}, path, name,
+            allocator_);
+        const auto full =
+            root && inner ? JoinAnimationPath(*meshNames, allocator_, root.Value(), inner.Value())
+                          : Result<Name>::Failure(root ? inner.Error() : root.Error());
+        if (full) {
+            visitor.Execute(mesh, *meshNames, full.Value());
+        }
+    };
+
+    // 닿지 못하면 값이 없다. 프레임마다 불리므로 알리지 않는다.
+    if (IsFollowing()) {
+        if (args_.visitFollowed.IsBound()) {
+            (void)args_.visitFollowed.Execute(AnimationGraphFollowedVisitor::CreateLambda(
+                [&visit](const SkeletalMeshComponent& mesh, StringView outer) noexcept {
+                    visit(mesh, outer);
+                }));
+        }
+    } else if (CanPlay() && played_.isPlaying) {
+        (void)Preview()->Scene()->GetWorld().With<SkeletalMeshComponent>(
+            Preview()->Character(), [&](SkeletalMeshComponent& mesh) noexcept {
+                visit(mesh, isPostProcess_ ? AnimationPostProcessPathName : StringView());
+            });
+    }
+}
+
+Optional<AnimationGraphValue>
+AnimationGraphPreview::PlayedValue(Name path, Name name, AnimationValueType type) const noexcept {
+    Optional<AnimationGraphValue> value;
+    VisitPlayed(path, name,
+                PlayedVisitor::CreateLambda([&value, type](const SkeletalMeshComponent& mesh,
+                                                           NamePool&, Name full) noexcept {
+                    value = animation_graph_preview_input::ReadValue(mesh, full, type);
+                }));
     return value;
+}
+
+Result<void> AnimationGraphPreview::PlayedNameText(Name path, Name name,
+                                                   String& out) const noexcept {
+    out.Clear();
+    Result<void> written = Result<void>::Success();
+    VisitPlayed(path, name,
+                PlayedVisitor::CreateLambda([&written, &out](const SkeletalMeshComponent& mesh,
+                                                             NamePool& names, Name full) noexcept {
+                    const Optional<Name> value = mesh.AnimationParameterName(full);
+                    if (!value) {
+                        return;
+                    }
+
+                    const auto text = names.Acquire(*value);
+                    written = text ? out.TryAssign(text.Value().View())
+                                   : Result<void>::Failure(text.Error());
+                }));
+    return written;
 }
 
 // --- 전이 요청 ---

@@ -44,14 +44,17 @@ Result<void> AnimationGraphWindow::BuildPreview(const AnimationGraphWindowArgs& 
     }
 
     preview_ = Move(made.Value());
-    Result<void> built = preview_->Build({.editor = args.editor,
-                                          .viewports = args.viewports,
-                                          .nodes = documents_,
-                                          .model = model_,
-                                          .asset = asset_,
-                                          .object = object_,
-                                          .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
-                                              this, &AnimationGraphWindow::NotifyProblem)});
+    Result<void> built = preview_->Build(
+        {.editor = args.editor,
+         .viewports = args.viewports,
+         .nodes = documents_,
+         .model = model_,
+         .asset = asset_,
+         .object = object_,
+         .notify =
+             Delegate<void(Text&&, Text&&)>::CreateRaw(this, &AnimationGraphWindow::NotifyProblem),
+         .visitFollowed = Delegate<Result<void>(const AnimationGraphFollowedVisitor&)>::CreateRaw(
+             this, &AnimationGraphWindow::VisitFollowed)});
     if (!built) {
         return built;
     }
@@ -141,10 +144,28 @@ Result<void> AnimationGraphWindow::BuildLive(const AnimationGraphWindowArgs& arg
              }
          }),
          .targetChanged = Delegate<void()>::CreateLambda([this]() noexcept {
+             if (preview_) {
+                 preview_->SetFollowing(liveControl_->NeedsUpdate());
+             }
+
              if (window_ != nullptr) {
                  window_->RequestToolBarRebuild();
              }
-         })});
+         }),
+         .follow = Delegate<void(const SkeletalMeshComponent&)>::CreateLambda(
+             [this](const SkeletalMeshComponent& mesh) noexcept {
+                 if (preview_) {
+                     preview_->Follow(mesh);
+                 }
+             })});
+}
+
+Result<void>
+AnimationGraphWindow::VisitFollowed(const AnimationGraphFollowedVisitor& visitor) const noexcept {
+    return liveControl_->VisitTarget(AnimationGraphLiveControl::Visitor::CreateLambda(
+        [this, &visitor](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole) noexcept {
+            visitor.Execute(mesh, liveControl_->Target().path.View());
+        }));
 }
 
 Result<void> AnimationGraphWindow::VisitPreview(

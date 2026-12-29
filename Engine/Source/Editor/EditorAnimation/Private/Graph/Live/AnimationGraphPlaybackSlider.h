@@ -39,6 +39,9 @@ public:
         double frameRate = 0.0;
         // 컴포지션이 이끄는 동기 그룹이라 옮길 수 없다.
         bool followsComposition = false;
+        // 캐릭터의 게임이 멈춰 있어, 옮긴 것이 다시 돌 때 바뀐다. 끄는 동안 막대는 포인터의 자리에
+        // 있고 놓으면 지금 위치로 돌아간다.
+        bool isPaused = false;
 
         friend bool operator==(const Playback&, const Playback&) noexcept = default;
     };
@@ -69,9 +72,14 @@ private:
         Position,
         // 꺼진 까닭이다.
         FollowsComposition,
+        // 위치와, 옮긴 것이 아직 바뀌지 않는다는 말이다.
+        PausedPosition,
     };
 
     void OnMoved(float ratio) noexcept;
+    void OnDragEnded() noexcept;
+    // 멈춘 게임의 클립을 끄는 중이라 막대를 포인터의 자리에 두는지다.
+    bool IsHeld() const noexcept;
     bool CanMove() const noexcept;
     ToolTipKind WantedToolTip() const noexcept;
     void ShowToolTip() noexcept;

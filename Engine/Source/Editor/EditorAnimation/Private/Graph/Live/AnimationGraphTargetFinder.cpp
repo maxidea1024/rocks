@@ -298,6 +298,28 @@ AnimationGraphTargetFinder::Visit(const AnimationGraphLiveTarget& target,
     return !ran && ran.Error() != ErrorCode::NotReady ? Reach::Busy : Reach::Gone;
 }
 
+Optional<bool>
+AnimationGraphTargetFinder::IsPaused(const AnimationGraphLiveTarget& target) const noexcept {
+    if (target.kind != AnimationGraphLiveTargetKind::Tryout) {
+        return Optional<bool>(false);
+    }
+
+    ShellTryoutHost* const host = TryoutOf(args_);
+    Optional<bool> isPaused;
+    if (host != nullptr) {
+        // 닿지 못하면 비어 있다.
+        (void)host->RunInEverySession(
+            Delegate<void(Engine&, const ShellTryoutSession&)>::CreateLambda(
+                [&isPaused, &target](Engine&, const ShellTryoutSession& session) noexcept {
+                    if (session.id == target.session) {
+                        isPaused = session.isPaused;
+                    }
+                }));
+    }
+
+    return isPaused;
+}
+
 void AnimationGraphTargetFinder::RequestRedraw(
     const AnimationGraphLiveTarget& target) const noexcept {
     const SharedPtr<AnimationGraphWindow> window = target.window.Lock();

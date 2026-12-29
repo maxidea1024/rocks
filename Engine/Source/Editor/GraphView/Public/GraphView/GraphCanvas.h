@@ -937,6 +937,15 @@ public:
     void SetCornerText(const Text& text) noexcept;
     // 지금 글의 레이블이다(없으면 null — 시험·진단).
     const ui::TextLabel* CornerLabel() const noexcept;
+    // 그래프 왼쪽 위에 뜨는 경고다. 보이는 것이 문서와 다를 때처럼, 그래프를 보는 동안 알아야 하는
+    // 것을 적는다. 노드 위에 그리고 누름은 받지 않는다. 빈 글이면 없앤다. 만들지 못하면 Warning이고
+    // 알림이 없는 채다.
+    //
+    // 사용 예:
+    //   canvas->SetNotice(isOld ? Text(OldVersionText) : Text());
+    void SetNotice(const Text& text) noexcept;
+    // 지금 알림의 상자다(없으면 null — 시험·진단).
+    const ui::Element* NoticeBox() const noexcept;
     bool CanCutSelection() const noexcept;
     bool CanPasteClipboard() const noexcept;
     bool CanDuplicateSelection() const noexcept;

@@ -33,6 +33,7 @@ public:
         World* world = nullptr;
         uint32 session = 0;
         bool isBusy = false;
+        bool isPaused = false;
     };
 
     TryoutGames(Allocator& allocator, NamePool& names) noexcept
@@ -121,7 +122,7 @@ public:
             run.Execute(*games_[index].engine, {.id = games_[index].session,
                                                 .player = static_cast<int32>(index),
                                                 .playerCount = static_cast<int32>(games_.Size()),
-                                                .isPaused = false});
+                                                .isPaused = games_[index].isPaused});
         }
 
         return games_.IsEmpty() ? Result<void>::Failure(ErrorCode::NotReady)
@@ -163,7 +164,24 @@ struct TargetBench : LivePlayBench {
 
     // OpenClip의 창에서 미리 보기를 멈춘다. 그래프가 도는 것은 게임뿐이다.
     bool OpenPaused() noexcept {
-        if (!OpenClip() || !Run(AnimationPreviewCommand::PlayPause) || !Step()) {
+        return OpenClip() && Pause();
+    }
+
+    // 위와 같고 파라미터 Speed가 클립의 빠르기다.
+    bool OpenPausedWithSpeed() noexcept {
+        if (!OpenScene()) {
+            return false;
+        }
+
+        clip = AddClip(WalkId);
+        const Guid speed = AddParameterNode("Speed", {-700, 0});
+        return !(clip == Guid{}) && !(speed == Guid{}) && Connect(speed, "Value", clip, "Rate") &&
+               Play() && Pause();
+    }
+
+    // 재생하는 창을 멈추고 그 그래프를 inner에 둔다.
+    bool Pause() noexcept {
+        if (!Run(AnimationPreviewCommand::PlayPause) || !Step()) {
             return false;
         }
 
@@ -251,6 +269,34 @@ struct TargetBench : LivePlayBench {
         }
 
         return true;
+    }
+
+    // game의 hero를 body(컴포넌트)로 읽거나 바꾼다. body는 bool을 준다.
+    template <class Body>
+    bool WithHero(ObjectHandle hero, Body&& body, usize game = 0) noexcept {
+        bool passed = false;
+        const auto entered = games.At(game).world->With<SkeletalMeshComponent>(
+            hero, [&](SkeletalMeshComponent& mesh) noexcept { passed = body(mesh); });
+        return entered && passed;
+    }
+
+    // Viewport에 보이는 캐릭터를 읽거나 바꾼다.
+    template <class Body>
+    bool WithShown(Body&& body) noexcept {
+        bool passed = false;
+        const auto entered = Shown().Scene()->GetWorld().With<SkeletalMeshComponent>(
+            Shown().ShownCharacter(),
+            [&](SkeletalMeshComponent& mesh) noexcept { passed = body(mesh); });
+        return entered && passed;
+    }
+
+    // 따라 하는 캐릭터의 메시의 로드가 끝났다. 미리 보기의 World에는 로더가 없다.
+    bool LoadFollowed() noexcept {
+        const auto shared = MakeLoadedMesh();
+        return shared && Step() && WithShown([&](SkeletalMeshComponent& mesh) noexcept {
+                   return mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, shared).IsOk();
+               }) &&
+               Step();
     }
 
     using Targets = Array<AnimationGraphLiveTarget>;

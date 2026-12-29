@@ -30,7 +30,7 @@ class GraphTab;
 class GraphTabs;
 
 // 캔버스 하나에 창의 실행 상태를 잇는다(Docs/Design/AnimationGraph 26.2절): 노드와 선의 활동, 노드
-// 안의 막대와 그림, 값 핀의 툴팁. 탭마다 하나다. UI 스레드 전용이다.
+// 안의 막대와 그림, 값 핀의 툴팁, 대상이 옛 판이라는 알림. 탭마다 하나다. UI 스레드 전용이다.
 //
 // 사용 예(창):
 //   (void)canvas->Attach(tab, live, control, shaper);   // 탭을 갖출 때. Detach까지 산다
@@ -87,6 +87,8 @@ private:
     uint64 shown_ = 0;
     uint64 shownFrame_ = 0;
     bool hadTarget_ = false;
+    // 대상이 옛 판을 재생한다는 알림이 떠 있다.
+    bool hasNotice_ = false;
     // 툴팁이 떠 있는 동안 프레임마다 문서를 거슬러 올라가지 않으려고 둔다.
     Optional<GraphPinRef> valuePin_;
     uint64 valuePlan_ = 0;
