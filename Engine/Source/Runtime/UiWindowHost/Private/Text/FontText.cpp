@@ -1,3 +1,5 @@
+#include "FontCacheCommands.h"
+
 #include <UiWindowHost/Text/FontText.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -26,6 +28,9 @@ constexpr char LineFeed = '\n';
 
 // 기준 글자(줄 metric을 읽을 face를 고른다)다.
 constexpr uint32 MetricsCodePoint = 'A';
+
+// 백분율의 분모다.
+constexpr usize PercentScale = 100;
 
 // 생성 Task 하나가 만드는 거리장 수다(한 Task가 오래 걸리지 않게 나눠 다음 Pump가 이어 띄운다).
 constexpr uint32 DistanceFieldJobBudget = 16;
@@ -161,6 +166,9 @@ struct FontText::DistanceFieldWorker {
 
 FontText::FontText(Allocator& allocator, UiRenderer& renderer) noexcept
     : allocator_(allocator), textures_(allocator, renderer), culture_(allocator) {
+    const FontCacheRequests commands = ReadFontCacheRequests();
+    flushCommandsSeen_ = commands.flushes;
+    statCommandsSeen_ = commands.statDumps;
 }
 
 FontText::~FontText() noexcept {
@@ -230,8 +238,55 @@ void FontText::RequestFlush() noexcept {
     }
 }
 
+void FontText::LogCacheStats() const noexcept {
+    const text::GlyphCacheStats stats = cache_->Stats();
+    const usize percent = stats.texturePixels != 0
+                              ? stats.glyphPixels * PercentScale / stats.texturePixels
+                              : usize{0};
+    Log::Info(LogUiWindowHost,
+              "Glyph cache: {Glyphs} glyphs use {Used} of {Total} texture pixels ({Percent}%, "
+              "{Bytes} bytes); pages: {Alpha} alpha, {Color} color, {Field} distance field; "
+              "{Separate} separate textures; {Open} of {Faces} faces open",
+              stats.glyphs, stats.glyphPixels, stats.texturePixels, percent, stats.textureBytes,
+              stats.alphaPages, stats.colorPages, stats.distanceFieldPages, stats.nonAtlasTextures,
+              faces_->OpenFaceCount(), faces_->FaceCount());
+    Array<text::GlyphCacheUsage> usage(allocator_);
+    if (auto collected = cache_->CollectUsage(usage); !collected) {
+        Log::Warning(LogUiWindowHost, "The glyph cache contents could not be listed: {Error}",
+                     ErrorCodeName(collected.Error()));
+        return;
+    }
+
+    for (const text::GlyphCacheUsage& row : usage) {
+        const text::FontFaceName name = faces_->Name(row.face);
+        Log::Info(LogUiWindowHost,
+                  "Glyph cache face {Family} {Style}: {Glyphs} {Mode} glyphs, size {Size}, scale "
+                  "{Scale}, outline {Outline} (mitered {Mitered}, separate fill alpha "
+                  "{SeparateFill}), skew {Skew}",
+                  name.family, name.style, row.glyphs,
+                  row.distanceField ? StringView("distance field") : StringView("bitmap"), row.size,
+                  row.scale, row.outline.size, row.outline.mitered, row.outline.separateFillAlpha,
+                  row.skew);
+    }
+}
+
 bool FontText::BeginFrame() noexcept {
-    if (cache_.Get() == nullptr || !cache_->AdvanceFrame()) {
+    if (cache_.Get() == nullptr) {
+        return false;
+    }
+
+    const FontCacheRequests commands = ReadFontCacheRequests();
+    if (commands.statDumps != statCommandsSeen_) {
+        statCommandsSeen_ = commands.statDumps;
+        LogCacheStats();
+    }
+
+    if (commands.flushes != flushCommandsSeen_) {
+        flushCommandsSeen_ = commands.flushes;
+        cache_->RequestFlush();
+    }
+
+    if (!cache_->AdvanceFrame()) {
         return false;
     }
 

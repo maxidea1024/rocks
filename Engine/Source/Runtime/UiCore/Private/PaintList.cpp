@@ -200,6 +200,19 @@ void ReportGlyphOutlineFailure(ErrorCode error) noexcept {
     }
 }
 
+// 비운 글리프 텍스처를 다시 찾지 못한 누계다(외곽선과 같은 규칙).
+platform::Atomic<uint64> glyphResolveFailures{0};
+
+void ReportGlyphResolveFailure(ErrorCode error) noexcept {
+    if (glyphResolveFailures.FetchAdd<platform::MemoryOrder::Relaxed>(1) == 0) {
+        Log::Warning(LogUiPaintList,
+                     "A text glyph could not be rasterized again after the glyph cache was "
+                     "flushed and is skipped: {Error} (further failures are counted but not "
+                     "logged)",
+                     ErrorCodeName(error));
+    }
+}
+
 } // namespace
 
 PaintList::PaintList(Allocator& allocator) noexcept
@@ -556,6 +569,7 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
             const float resolveScale = rasterScale > 0 ? rasterScale : 1.0f;
             auto resolved = glyph.source.resolver->Resolve(glyph.source, resolveScale, {});
             if (!resolved && stale) {
+                ReportGlyphResolveFailure(resolved.Error());
                 continue;
             }
 
@@ -793,6 +807,10 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
     }
 
     return Result<void>::Success();
+}
+
+uint64 PaintList::GlyphResolveFailures() noexcept {
+    return glyphResolveFailures.Load<platform::MemoryOrder::Relaxed>();
 }
 
 uint64 PaintList::GlyphOutlineFailures() noexcept {

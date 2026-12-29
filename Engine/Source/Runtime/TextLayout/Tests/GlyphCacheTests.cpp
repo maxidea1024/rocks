@@ -394,6 +394,45 @@ TEST(TextLayout_GlyphCacheFindsAndRemembers) {
     CHECK(cache->Texture(cache->TextureCount()).Error() == ErrorCode::InvalidArgument);
 }
 
+// 쓴 화소와 설정별 글리프 수다(ui.font.dump_cache_stats). 실패한 글리프는 세지 않고, 크기가 다르면
+// 줄이 다르며, 외곽선이 다른 거리장은 한 줄이다.
+TEST(TextLayout_GlyphCacheCountsItsContents) {
+    constexpr float LargeSize = 48.0f;
+    SystemAllocator allocator;
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    faces.backend->geometry = true;
+    auto cache = MakeCache(allocator, faces);
+    REQUIRE(cache);
+    Array<text::GlyphCacheUsage> usage(allocator);
+    REQUIRE(cache->CollectUsage(usage));
+    CHECK(usage.IsEmpty() && cache->Stats().texturePixels == 0 && cache->Stats().glyphPixels == 0);
+
+    text::GlyphKey large = Key(faces.id, 10);
+    large.size = LargeSize;
+    REQUIRE(cache->FindOrAdd(large));
+    REQUIRE(cache->FindOrAdd(Key(faces.id, 10)));
+    REQUIRE(cache->FindOrAdd(Key(faces.id, 6)));
+    REQUIRE(cache->FindOrAdd(Key(faces.id, FailingGlyph)));
+    // 여백을 더한 칸 12x12 둘과 8x8 하나다.
+    text::GlyphCacheStats stats = cache->Stats();
+    CHECK(stats.glyphPixels == 2 * 12 * 12 + 8 * 8);
+    CHECK(stats.texturePixels == SmallAtlas * SmallAtlas);
+
+    auto field = cache->FindOrAdd(FieldKey(faces.id, 0));
+    REQUIRE(field && field.Value().distanceField);
+    REQUIRE(cache->FindOrAdd(FieldKey(faces.id, WideOutline * WideOutline * WideOutline)));
+    stats = cache->Stats();
+    CHECK(stats.texturePixels > SmallAtlas * SmallAtlas);
+
+    REQUIRE(cache->CollectUsage(usage));
+    REQUIRE(usage.Size() == 3);
+    CHECK(!usage[0].distanceField && usage[0].size == 24.0f && usage[0].glyphs == 2);
+    CHECK(!usage[1].distanceField && usage[1].size == LargeSize && usage[1].glyphs == 1);
+    CHECK(usage[2].distanceField && usage[2].size == static_cast<float>(FieldPpem));
+    CHECK(usage[2].glyphs == 2 && usage[2].face == faces.id);
+}
+
 TEST(TextLayout_GlyphCacheTexturesAndDirtyRegions) {
     SystemAllocator allocator;
     FakeFaces faces;

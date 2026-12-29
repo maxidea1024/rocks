@@ -3,6 +3,7 @@
 // 같다.
 #include "TextLayoutLog.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
@@ -44,6 +45,66 @@ Result<BackendFace*> OpenGlyphFace(FontFaceCache& faces, FontFaceId id) noexcept
     }
 
     return Result<BackendFace*>::Success(nullptr);
+}
+
+usize PixelCount(const AtlasRect& rect) noexcept {
+    return static_cast<usize>(rect.width) * rect.height;
+}
+
+// 글리프 수를 뺀 나머지가 같은지다.
+bool IsSameUsage(const GlyphCacheUsage& a, const GlyphCacheUsage& b) noexcept {
+    return a.face == b.face && a.distanceField == b.distanceField && a.size == b.size &&
+           a.scale == b.scale && a.skew == b.skew && a.outline == b.outline;
+}
+
+// CollectUsage의 순서다(칸을 다시 쓴 face는 세대로 나눈다).
+bool IsUsageBefore(const GlyphCacheUsage& a, const GlyphCacheUsage& b) noexcept {
+    if (a.face.index != b.face.index) {
+        return a.face.index < b.face.index;
+    }
+
+    if (a.face.generation != b.face.generation) {
+        return a.face.generation < b.face.generation;
+    }
+
+    if (a.distanceField != b.distanceField) {
+        return !a.distanceField;
+    }
+
+    if (a.size != b.size) {
+        return a.size < b.size;
+    }
+
+    if (a.scale != b.scale) {
+        return a.scale < b.scale;
+    }
+
+    if (a.outline.size != b.outline.size) {
+        return a.outline.size < b.outline.size;
+    }
+
+    if (a.outline.mitered != b.outline.mitered) {
+        return !a.outline.mitered;
+    }
+
+    if (a.outline.separateFillAlpha != b.outline.separateFillAlpha) {
+        return !a.outline.separateFillAlpha;
+    }
+
+    return a.skew < b.skew;
+}
+
+// row와 같은 설정의 줄에 글리프 하나를 더한다(없으면 새 줄).
+Result<void> CountUsage(Array<GlyphCacheUsage>& rows, GlyphCacheUsage row) noexcept {
+    for (GlyphCacheUsage& existing : rows) {
+        if (IsSameUsage(existing, row)) {
+            ++existing.glyphs;
+            return Result<void>::Success();
+        }
+    }
+
+    row.glyphs = 1;
+    return rows.TryPushBack(row);
 }
 
 } // namespace
@@ -805,9 +866,49 @@ GlyphCacheStats GlyphCache::Stats() const noexcept {
     for (const FontTexture& texture : textures_) {
         stats.textureBytes += static_cast<usize>(texture.width) * texture.height *
                               FontAtlasBytesPerPixel(texture.content);
+        stats.texturePixels += static_cast<usize>(texture.width) * texture.height;
+    }
+
+    for (const auto entry : glyphs_) {
+        stats.glyphPixels += entry.value.valid ? PixelCount(entry.value.rect) : 0;
+    }
+
+    for (const auto entry : distanceFields_) {
+        stats.glyphPixels += entry.value.glyph.valid ? PixelCount(entry.value.glyph.rect) : 0;
     }
 
     return stats;
+}
+
+Result<void> GlyphCache::CollectUsage(Array<GlyphCacheUsage>& out) const noexcept {
+    platform::LockGuard guard(mutex_);
+    out.Clear();
+    Result<void> counted = Result<void>::Success();
+    for (const auto entry : glyphs_) {
+        if (counted && entry.value.valid) {
+            counted = CountUsage(out, {.face = entry.key.face,
+                                       .size = entry.key.size,
+                                       .scale = entry.key.scale,
+                                       .skew = entry.key.skew,
+                                       .outline = entry.key.outline});
+        }
+    }
+
+    for (const auto entry : distanceFields_) {
+        if (counted && entry.value.glyph.valid) {
+            counted = CountUsage(out, {.face = entry.key.face,
+                                       .distanceField = true,
+                                       .size = static_cast<float>(entry.key.ppem)});
+        }
+    }
+
+    if (!counted) {
+        out.Clear();
+        return counted;
+    }
+
+    algo::Sort(Span<GlyphCacheUsage>(out.Data(), out.Size()), IsUsageBefore);
+    return Result<void>::Success();
 }
 
 } // namespace rocks::text

@@ -62,8 +62,8 @@ public:
     // Initialize 전이면 NotReady다.
     Result<void> OpenAllFaces() noexcept;
 
-    // 다음 BeginFrame이 글리프 cache를 비우게 한다(UE Slate.FlushFontCache). Initialize 전이면
-    // 아무것도 하지 않는다.
+    // 다음 BeginFrame이 글리프 cache를 비우게 한다(콘솔 명령 ui.font.flush_cache는 모든 FontText를
+    // 비운다). Initialize 전이면 아무것도 하지 않는다.
     void RequestFlush() noexcept;
 
     // 비울 때 앞 비움 뒤로 쓰지 않은 face를 닫을지다(ui.font.unload_face_data_on_flush — 기본 참,
@@ -72,11 +72,17 @@ public:
         unloadFacesOnFlush_ = unload;
     }
 
+    // 연 face 수다(진단·시험). Initialize 전이면 0이다.
+    usize OpenFaceCount() const noexcept {
+        return faces_.Get() != nullptr ? faces_->OpenFaceCount() : 0;
+    }
+
     // 프레임 경계다. 요청된 비움이 있으면 글리프 cache와 GPU 텍스처를 비우고 쓰지 않는 face를 닫은
     // 뒤 참을 돌려준다 — ShapingGeneration과 ResourceRevision이 오르므로 부른 쪽이 이 글꼴을 쓰는
     // 모든 화면에 Application::InvalidateTextShaping을 부른다. 앞에서 기록하고 아직 제출하지 않은
     // 그리기 목록이 없는 자리에서, 이 글꼴을 쓰는 화면을 배치하기 전에 프레임마다 한 번 부른다
-    // (UiWindowSet은 Step이 부른다). Initialize 전이면 거짓이다.
+    // (UiWindowSet은 Step이 부른다). 콘솔 명령 ui.font.dump_cache_stats의 로그도 여기서 남긴다.
+    // Initialize 전이면 거짓이다.
     //
     // 사용 예(창 묶음 없이 화면을 그리는 호스트):
     //   if (font.BeginFrame()) { app.InvalidateTextShaping(); }
@@ -214,6 +220,9 @@ private:
     // 거리장 생성 worker다(Task 모듈 형을 공개 헤더에 드러내지 않게 감춘다).
     struct DistanceFieldWorker;
 
+    // cache 내용을 Info 로그로 남긴다(ui.font.dump_cache_stats).
+    void LogCacheStats() const noexcept;
+
     // worker를 멈춘다(실행 중 Task는 끝날 때까지 기다린다 — cache보다 먼저).
     void StopDistanceFieldWorker() noexcept;
 
@@ -227,6 +236,9 @@ private:
     String culture_;
     uint64 generation_ = 0;
     uint64 resourceRevision_ = 0;
+    // 마지막으로 본 콘솔 명령 횟수다(만들기 전의 명령은 이 cache와 상관없다).
+    uint64 flushCommandsSeen_ = 0;
+    uint64 statCommandsSeen_ = 0;
     bool unloadFacesOnFlush_ = true;
     text::FontRasterPolicy policy_{};
     text::HangulWrapping hangulWrapping_ = text::HangulWrapping::Word;

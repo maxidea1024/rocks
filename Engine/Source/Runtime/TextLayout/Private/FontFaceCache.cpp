@@ -99,6 +99,7 @@ Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
     if (opened) {
         FontFaceInfo info(allocator_);
         if (auto described = opened.Value()->Info(info); described) {
+            entry->family = Move(info.family);
             entry->style = Move(info.style);
             entry->face = Move(opened.Value());
             entry->used = true;
@@ -128,6 +129,12 @@ Result<StringView> FontFaceCache::StyleName(FontFaceId id) noexcept {
     }
 
     return Result<StringView>::Success(entries_[id].style.View());
+}
+
+FontFaceName FontFaceCache::Name(FontFaceId id) const noexcept {
+    const Entry* const entry = entries_.Find(id);
+    return entry != nullptr ? FontFaceName{entry->family.View(), entry->style.View()}
+                            : FontFaceName{};
 }
 
 FontDistanceFieldSettings FontFaceCache::DistanceFieldSettings(FontFaceId id) const noexcept {

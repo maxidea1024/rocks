@@ -9,6 +9,7 @@
 | `CompositeFontDesc`·`TypefaceDesc`·`TypefaceEntryDesc`·`FallbackFontDesc`·`SubFontDesc` | `FCompositeFont`·`FTypeface`·`FTypefaceEntry`·`FCompositeFallbackFont`·`FCompositeSubFont`(+`FFontData`) | Font |
 | `ResolvedCompositeFont` | `FCompositeFont`의 실행 탐색 쪽(`FCompositeFontCache`) | TextLayout |
 | `FontFaceData` | `FFontFaceData` | TextLayout |
+| `FontFaceCache` · `FontFaceId` | `FCompositeFontCache::FontFaceMap` · `TWeakPtr<FFreeTypeFace>` | TextLayout |
 | `FontInfo` · `FontOutline` | `FSlateFontInfo` · `FFontOutlineSettings` | TextLayout |
 | `TextBackend`(표) · `TextLayoutBackend`(모듈) | `WITH_FREETYPE`·`WITH_HARFBUZZ` 분기의 SlateCore Private 구현 | TextLayout · ClientOnly 모듈 |
 | `UnicodeBlockRanges` | `FUnicodeBlockRange` | TextLayout |

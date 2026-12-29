@@ -1,6 +1,6 @@
 ## 13. FT3 세부 설계
 
-상태: 확정(2026-12-29, 개정 4 — 사실 확인·반례·독립 설계 교차 검증을 반영했다. 13.10절). 구현 전이다. 4장의 에셋 필드는 그대로 두고, 지금 코드(TextLayout FT2, 에셋 시스템 20.6·22절)에 맞춰 로딩과 연결을 정한다.
+상태: 확정(2026-12-29, 개정 4 — 사실 확인·반례·독립 설계 교차 검증을 반영했다. 13.10절). FT3a는 구현했고(13.3절 끝), FT3b부터는 구현 전이다. 4장의 에셋 필드는 그대로 두고, 지금 코드(TextLayout FT2, 에셋 시스템 20.6·22절)에 맞춰 로딩과 연결을 정한다.
 
 ### 13.1 지금 상태
 
@@ -18,14 +18,16 @@
 
 | 단계 | 내용 | 끝나는 조건 |
 |---|---|---|
-| FT3a | TextLayout·UiWindowHost: face 번호와 face cache, 처음 쓸 때 열기, UE와 다른 속성 비교 고침, cache 비움을 호스트에 잇기 | 13.8절 A. 도구 글꼴의 선택·측정·스냅샷이 그대로다 |
+| FT3a | TextLayout·UiWindowHost: face 번호와 face cache, 처음 쓸 때 열기, UE와 다른 속성 비교 고침, cache 비움을 호스트에 잇기 | 13.8절 A. 도구 글꼴의 측정과 스냅샷은 고르는 규칙이 바뀐 글자 말고는 그대로다(아래) |
 | FT3b | TextLayout: `FontFaceSource`, 상태, FreeType 스트림 열기와 오류 검사 | 13.8절 B |
 | FT3c | `Font` 모듈: 열거형 미러, `FontFace`·`Font`, 저장 기술, 저장 검증 | FV8 |
 | FT3d | 에셋 → TextLayout: face 공급자, Resolve, 로딩 방식 셋, 종료 순서 | FV9(동기)·FV10 |
 | FT3e | UI가 글꼴 에셋을 가리킨다(`FontStyle`·run마다 다른 조합 글꼴·Widget 필드) | 13.7절. 세부는 UiToolkit 문서에 먼저 쓴다 |
 | FT3f | 비동기 LazyLoad | FV9(비동기) |
 
-FT3a를 먼저 하는 까닭: 에셋이 들어오면 글꼴이 실행 중에 바뀌는데, 지금은 바꾸는 길이 안전하지 않다. 쿠킹 처리기는 FT4다. FT3d의 쿠킹 경로 시험은 `PackageWriter`로 만든 패키지와 sidecar를 쓴다.
+FT3a를 먼저 하는 까닭: 에셋이 들어오면 글꼴이 실행 중에 바뀌는데, 지금은 바꾸는 길이 안전하지 않다. 쿠킹 처리기는 FT4다.
+
+FT3a에서 바뀌는 글자: 이름이 맞는 face에 없는 글자는 UE처럼 기본 typeface의 첫 face를 먼저 본다. 도구 글꼴에서는 Mono에 없는 247자(₩·● 등)가 DroidSansFallback이 아니라 Roboto Regular로 나온다. FT3d의 쿠킹 경로 시험은 `PackageWriter`로 만든 패키지와 sidecar를 쓴다.
 
 ### 13.3 face 번호와 face cache(FT3a)
 
@@ -42,7 +44,21 @@ FT3a를 먼저 하는 까닭: 에셋이 들어오면 글꼴이 실행 중에 바
 - 파일·형식 오류는 칸이 기억하고 Error 로그를 한 번 남긴다. UE는 동기 LazyLoad에서 파일을 읽지 못하면 결과를 남기지 않아 찾을 때마다 다시 읽는다(694–795행). 분명한 결함이라 따르지 않는다. `OutOfMemory`·`Cancelled`·`ShuttingDown`은 기억하지 않는다(그 셰이핑만 실패하고 다음 셰이핑이 다시 시도한다).
 - `OpenAll(font)`은 조합의 모든 face를 열고 첫 오류를 준다. 도구 글꼴을 쓰는 호스트(에디터·UiDemo·Sandbox)가 시작할 때 불러, 지금처럼 글꼴 파일 오류를 시작할 때 안다.
 - **비움을 잇는다.** `UiWindowSet`이 프레임 앞(모든 창의 배치 전)에서 한 번 `FontText::BeginFrame`을 부른다. 비움이 요청돼 있으면 순서는 이렇다: 글리프 cache를 비운다 → GPU 텍스처 표를 비운다 → `ui.font.unload_face_data_on_flush`(기본 참)면 쓰지 않는 face를 닫는다 → `ShapingGeneration`을 올린다 → 모든 창의 글자를 다시 셰이핑하고 다시 그린다. Sandbox의 글꼴 서비스도 같은 함수를 쓴다.
-- `BindText`가 아니라 `SetText`로만 글자를 넣은 레이블은 세대를 보지 않는다. FT3a를 시작할 때 그런 곳을 찾아 목록으로 적고, 비운 뒤에도 그려지게 고친다.
+- `BindText`가 아니라 `SetText`로만 글자를 넣은 레이블은 세대를 보지 않아 다시 셰이핑하지 않는다. 그런 곳을 하나씩 고치는 대신 글리프가 자기를 만든 때의 비움 횟수(`PaintGlyphSource::resourceRevision`)를 든다. 그릴 때 `GlyphResolver::ResourceRevision()`과 다르면 배율 1이어도 cache에서 다시 찾는다. 찾지 못한 글리프는 그리지 않고, `PaintList::GlyphResolveFailures()`에 세고, 프로세스의 첫 실패만 Warning으로 남긴다.
+
+**구현하며 정한 것(FT3a).**
+
+- `FontFaceId`는 `SlotHandle`의 다른 이름이다. UiCore가 TextLayout을 모르고도 `PaintGlyphSource::face`로 든다.
+- 칸은 조합 글꼴이 참조로 붙잡는다. 참조가 없어진 칸은 다음 비움에서 없앤다. 이미 셰이핑한 글리프가 그 번호를 들 수 있기 때문이다.
+- 비울 때 닫는 "쓰지 않는 face"는 앞 비움 뒤로 한 번도 열어 쓰지 않은 face다. 첫 비움에서는 시작 때 `OpenAll`로 연 face도 쓴 것으로 친다.
+- 다시 시도할 수 있는 오류(`OutOfMemory`·`Cancelled`·`ShuttingDown`)를 받은 셰이핑은 다른 face로 넘어가지 않고 실패한다. 잠깐 다른 글꼴로 보이지 않게 하려는 것이다.
+- 속성 비교는 style 이름의 낱말로 한다(UE와 같다).
+- 비움은 `UiWindowSet::Step`에서만 한다. 창 크기를 끄는 동안의 그리기(OS 루프 안의 기록)는 비우지 않는다. 그 바깥 Step이 쌓은 그리기 목록이 텍스처를 쥐고 있어서다. 비운 뒤 아직 그리지 않은 창은 `CaptureWindow`가 `NotReady`다.
+- 월드 위젯은 화면마다 Application이 따로다. 비운 프레임에 World를 얻지 못한 호스트(Sandbox·Tryout)는 알림을 기억했다가 World를 얻은 프레임에 전한다.
+- 거리장 일정(`PumpDistanceFields`)이 실패한 프레임도 비움과 설정 변화는 알린다.
+- 에디터의 atlas는 UE 편집기와 같이 Alpha 2048, 거리장 1024다. 다른 호스트는 1024·512다.
+- 콘솔 명령 `ui.font.flush_cache`·`ui.font.dump_cache_stats`는 프로세스의 모든 `FontText`에 닿는다. 명령은 요청 횟수만 올리고, `FontText`가 다음 `BeginFrame`에서 자기가 본 횟수와 견준다. UE는 전역 bool을 처음 본 cache가 꺼서 cache가 둘이면 하나만 비운다. 분명한 결함이라 따르지 않는다.
+- `ui.font.dump_cache_stats`는 UE와 같이 전체 줄 하나(글리프 수, 쓴 화소와 전체 화소, 페이지 수, 연 face 수)와 (face, 방식, 크기, 배율, 외곽선, 기울임)마다 글리프 수 한 줄을 Info 로그로 남긴다.
 
 ### 13.4 원본의 소스와 스트림(FT3b)
 
@@ -113,7 +129,7 @@ public:
 
 | 묶음 | 시험 |
 |---|---|
-| A(FT3a) | 만든 직후 연 face 0개, 이름이 맞는 글자는 그 face만 열림, UE 고르기 규칙 셋과 entry 하나인 typeface, 조합 둘이 face 하나를 공유, 옛 번호는 새 face로 읽히지 않음, 실패는 한 번만 읽음과 기억하지 않는 코드 셋, 실패한 face 뒤의 공백, `OpenAll`의 오류, 비운 뒤 모든 레이블이 다시 그려짐(`SetText`만 쓴 것 포함) |
+| A(FT3a) | 만든 직후 연 face 0개, 이름이 맞는 글자는 그 face만 열림, UE 고르기 규칙 셋과 entry 하나인 typeface, 조합 둘이 face 하나를 공유, 옛 번호는 새 face로 읽히지 않음, 실패는 한 번만 읽음과 기억하지 않는 코드 셋, 실패한 face 뒤의 공백, `OpenAll`의 오류, 비운 뒤 모든 레이블이 다시 그려짐(`SetText`만 쓴 것 포함), 비울 때 face를 닫는 설정, 창 크기를 끄는 동안 비우지 않음, 콘솔 명령 둘 |
 | B(FT3b) | 스트림과 메모리의 metric·글리프 번호·shaping·래스터·윤곽이 같음(TTF·CFF·TTC·컬러), N번째 읽기 실패를 모든 N에 대해 넣고 성공으로 끝난 호출의 결과가 정상과 같은지, 원래 오류 코드, 실패 뒤 cache에 남은 것 없음, 읽기 횟수, 다른 스레드 거절, 닫은 뒤 읽기 |
 | C(FT3d) | 위 표의 네 경우, FontFace가 다른 패키지에 있음, 첫 사용 전 읽기 0회, lease 반납 뒤 읽기, `Shutdown` 뒤 AssetManager를 부숴도 됨(글꼴 서비스는 살아 있음), 새 판·언어 변경·바로 고침, 서버 쿠킹 |
 | D(FT3f) | 준비 중 셰이핑은 오류·로그가 없음, 준비 중 fallback을 읽지 않음, 끝나면 세대가 한 번 오르고 모든 창이 다시 셰이핑함, 읽는 중에 버리기·종료, 실패 |

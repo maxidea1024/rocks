@@ -1,15 +1,16 @@
-#include "../../TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
+#include "FontTextTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Window.h>
 #include <TestSupport/Test.h>
-#include <TextLayoutBackend/TextLayoutBackend.h>
 #include <UiCore/CacheRoot.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Effects/CachePanel.h>
+#include <UiFramework/Effects/OffscreenLayer.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiRender/VectorImageAtlas.h>
@@ -27,8 +28,8 @@ namespace font_text_flush_tests_file {
 
 namespace {
 
-constexpr const char* RobotoPath = "Engine/Source/ThirdParty/TestFontRoboto/"
-                                   "roboto-3-classic-v3.016/hinted/static/Roboto-Regular.ttf";
+using fonttexttest::InitializeRoboto;
+
 constexpr float LabelSize = 12.0f;
 constexpr uint32 WindowWidth = 640;
 constexpr uint32 WindowHeight = 400;
@@ -89,30 +90,30 @@ public:
     bool ConsumeRepaint() noexcept override {
         return false;
     }
+
+    // 창 테두리를 끄는 동안 OS가 부르는 그리기다. 시험이 liveResize.Execute()로 부른다.
+    void SetLiveResizeHandler(LiveResizeHandler&& handler) noexcept override {
+        liveResize = Move(handler);
+    }
+
+    LiveResizeHandler liveResize;
 };
 
-// Roboto 하나를 Regular로 둔 글꼴을 준비한다.
-bool InitializeRoboto(Allocator& allocator, FontText& font,
-                      const text::GlyphCacheSettings& settings = {}) noexcept {
-    if (!textlayouttest::EnsureTextLibraries()) {
-        return false;
+// 그린 횟수만 세는 요소다. 보관 레이어가 자식을 다시 기록했는지 본다.
+class FlushPaintProbe final : public Element {
+    ROCKS_UI_ELEMENT(FlushPaintProbe, Element)
+
+public:
+    explicit FlushPaintProbe(Allocator& allocator) noexcept : Element(allocator) {
     }
 
-    auto backend = text::CreateTextBackend({.allocator = &allocator});
-    Array<uint8> bytes(allocator);
-    if (!backend || !textlayouttest::ReadTestFile(RobotoPath, bytes)) {
-        return false;
+    Result<void> OnPaint(PaintList&, int32) const noexcept override {
+        ++paints;
+        return Result<void>::Success();
     }
 
-    auto data = text::FontFaceData::TryCreate(allocator, bytes.View());
-    if (!data) {
-        return false;
-    }
-
-    const text::CompositeTypefaceEntry regular[] = {
-        {.name = "Regular", .face = {.data = Move(data.Value())}}};
-    return font.Initialize(Move(backend.Value()), {.defaultTypeface = regular}, settings).IsOk();
-}
+    mutable uint32 paints = 0;
+};
 
 // 창의 그리기 목록에서 텍스처를 쓰는 상자 수다. 없어진 텍스처를 가리키는 상자가 있으면 0이다.
 usize CountLiveTextures(UiRenderer& renderer, UiWindow& window) noexcept {
@@ -185,9 +186,40 @@ TEST(UiWindowHost_FontTextFlushesAtTheFrameBoundary) {
     CHECK(font.Resolve(unknown, 1.0f, {}).Error() == ErrorCode::InvalidArgument);
 }
 
-// 창 묶음은 다음 Step에서 비우고 모든 창을 다시 그린다. 글자를 묶은 레이블, SetText로만 넣은
-// 레이블, 지역 캐시 안의 레이블이 모두 새 텍스처를 쓴다. 비운 뒤 아직 그리지 않은 창은 캡처할 수
-// 없다.
+// 비울 때 앞 비움 뒤로 쓰지 않은 face를 닫는다(끄면 열어 둔다). 닫은 face는 다음에 쓸 때 다시
+// 연다.
+TEST(UiWindowHost_FlushClosesIdleFaces) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    CHECK(font.OpenFaceCount() == 0);
+    REQUIRE(InitializeRoboto(allocator, font));
+    CHECK(font.OpenFaceCount() == 0);
+    REQUIRE(font.OpenAllFaces());
+    CHECK(font.OpenFaceCount() == 2);
+
+    // 첫 비움 앞에서는 둘 다 썼고, 둘째 비움은 닫지 않는 설정이다.
+    font.RequestFlush();
+    CHECK(font.BeginFrame());
+    font.SetUnloadFacesOnFlush(false);
+    font.RequestFlush();
+    CHECK(font.BeginFrame());
+    CHECK(font.OpenFaceCount() == 2);
+
+    font.SetUnloadFacesOnFlush(true);
+    TextLabel label(allocator);
+    REQUIRE(font.SetText(label, "H", FontStyle{.size = LabelSize}));
+    font.RequestFlush();
+    CHECK(font.BeginFrame());
+    CHECK(font.OpenFaceCount() == 1);
+    REQUIRE(font.SetText(label, "H", FontStyle{.typeface = Typeface::Bold, .size = LabelSize}));
+    CHECK(font.OpenFaceCount() == 2);
+}
+
+// 창 묶음은 다음 Step에서 비우고 모든 창을 다시 그린다. 글자를 묶은 레이블은 다시 셰이핑하고,
+// SetText로만 넣은 레이블과 지역 캐시 안의 레이블은 그릴 때 새 텍스처를 찾는다. 편집 글자도 새
+// 텍스처를 쓰고, 스스로 다시 그리지 않는 보관 레이어도 다시 기록한다. 비운 뒤 아직 그리지 않은
+// 창은 캡처할 수 없다.
 TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     SystemAllocator allocator;
     NullUiRenderer renderer(allocator);
@@ -204,9 +236,19 @@ TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     auto cached = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     auto panel = SharedPtr<CachePanel>::TryMake(allocator, allocator);
     auto other = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto retained = SharedPtr<OffscreenLayer>::TryMake(allocator, allocator);
+    auto probe = SharedPtr<FlushPaintProbe>::TryMake(allocator, allocator);
     auto native = UniquePtr<QuietWindow>::TryMake(allocator);
     auto otherNative = UniquePtr<QuietWindow>::TryMake(allocator);
     REQUIRE(shaper && stack && bound && fixed && cached && panel && other && native && otherNative);
+    REQUIRE(retained && probe);
+    auto edited =
+        SharedPtr<EditableText>::TryMake(allocator, allocator, shaper.Value(), Platform{}, false);
+    REQUIRE(edited && edited.Value()->Initialize("Edit", LabelSize));
+    retained.Value()->SetRenderRules(false, false);
+    REQUIRE(retained.Value()->SetWidthOverride(LabelSize));
+    REQUIRE(retained.Value()->SetHeightOverride(LabelSize));
+    REQUIRE(retained.Value()->TryAddChild(probe.Value()));
     const FontStyle style{.size = LabelSize};
     REQUIRE(bound.Value()->BindText(Invariant("Bound"), shaper.Value(), style));
     REQUIRE(font.SetText(*fixed.Value(), "Fixed", style));
@@ -216,14 +258,17 @@ TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     REQUIRE(stack.Value()->TryAddChild(bound.Value()));
     REQUIRE(stack.Value()->TryAddChild(fixed.Value()));
     REQUIRE(stack.Value()->TryAddChild(panel.Value()));
+    REQUIRE(stack.Value()->TryAddChild(edited.Value()));
+    REQUIRE(stack.Value()->TryAddChild(retained.Value()));
     auto main = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), stack.Value(),
                             Invariant("Main"));
     auto second = windows.Add(UniquePtr<platform::Window>(Move(otherNative.Value())), other.Value(),
                               Invariant("Second"));
     REQUIRE(main && second);
     REQUIRE(windows.Step());
-    // "Bound"·"Fixed"·"Cached"의 글자 수와 "Other"의 글자 수다.
-    constexpr usize MainGlyphs = 16;
+    // "Bound"·"Fixed"·"Cached"·"Edit"의 글자 수와 "Other"의 글자 수다. 보관 레이어의 텍스처도 하나
+    // 센다.
+    constexpr usize MainGlyphs = 21;
     constexpr usize OtherGlyphs = 5;
     CHECK(CountLiveTextures(renderer, *main.Value()) == MainGlyphs);
     CHECK(CountLiveTextures(renderer, *second.Value()) == OtherGlyphs);
@@ -231,6 +276,8 @@ TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     REQUIRE(quiet);
     CHECK(!quiet.Value());
 
+    const uint32 probePaints = probe.Value()->paints;
+    CHECK(probePaints > 0);
     const uint64 revision = font.ResourceRevision();
     font.RequestFlush();
     auto flushed = windows.Step();
@@ -239,6 +286,10 @@ TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     CHECK(font.ResourceRevision() == revision + 1);
     CHECK(CountLiveTextures(renderer, *main.Value()) == MainGlyphs);
     CHECK(CountLiveTextures(renderer, *second.Value()) == OtherGlyphs);
+    CHECK(probe.Value()->paints > probePaints);
+    REQUIRE(!bound.Value()->ShapedGlyphs().IsEmpty() && !fixed.Value()->ShapedGlyphs().IsEmpty());
+    CHECK(bound.Value()->ShapedGlyphs()[0].glyph.source.resourceRevision == revision + 1);
+    CHECK(fixed.Value()->ShapedGlyphs()[0].glyph.source.resourceRevision == revision);
     quiet = windows.Step();
     REQUIRE(quiet);
     CHECK(!quiet.Value());
@@ -256,6 +307,40 @@ TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     second.Value()->App().InvalidateTextShaping();
     REQUIRE(windows.Step());
     CHECK(windows.CaptureWindow(*main.Value(), pixels, width, height));
+}
+
+// 창 크기를 끄는 동안의 그리기는 비우지 않는다(바깥 Step이 쌓은 그리기 목록이 텍스처를 쓴다).
+// 요청은 다음 Step이 처리한다.
+TEST(UiWindowHost_LiveResizeDoesNotFlushTheGlyphs) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    REQUIRE(InitializeRoboto(allocator, font));
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetFontText(&font);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto native = UniquePtr<QuietWindow>::TryMake(allocator);
+    REQUIRE(label && native);
+    REQUIRE(font.SetText(*label.Value(), "Label", FontStyle{.size = LabelSize}));
+    // 창 묶음이 소유한다.
+    QuietWindow& quiet = *native.Value();
+    auto window = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), label.Value(),
+                              Invariant("Main"));
+    REQUIRE(window);
+    REQUIRE(windows.Step());
+    const usize glyphs = CountLiveTextures(renderer, *window.Value());
+    CHECK(glyphs > 0);
+
+    const uint64 revision = font.ResourceRevision();
+    font.RequestFlush();
+    REQUIRE(quiet.liveResize.IsBound());
+    quiet.liveResize.Execute();
+    CHECK(font.ResourceRevision() == revision);
+    CHECK(CountLiveTextures(renderer, *window.Value()) == glyphs);
+    REQUIRE(windows.Step());
+    CHECK(font.ResourceRevision() == revision + 1);
+    CHECK(CountLiveTextures(renderer, *window.Value()) == glyphs);
 }
 
 // atlas가 넘치면 cache가 스스로 비움을 요청하고 창 묶음의 다음 Step이 비운다. 비울 때 쓰지 않는

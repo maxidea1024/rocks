@@ -43,6 +43,9 @@ public:
         // 거리장 글리프가 자리표시에서 바뀌었다(그리기 목록은 그대로다). 부르는 쪽이 보관 표면을
         // 다시 그리게 한다(GameViewportUi·WorldWidgetSubsystem의 InvalidateSurfaces).
         bool glyphs = false;
+        // 이 프레임에 하지 못한 일의 첫 오류다(다음 프레임이 다시 시도한다). 위 두 값은 오류가
+        // 있어도 맞으므로 늘 전한다 — 글리프 cache를 비운 프레임을 놓치면 화면이 옛 글자를 든다.
+        ErrorCode error = ErrorCode::None;
     };
 
     explicit SandboxFonts(Allocator& allocator) noexcept;
@@ -65,9 +68,8 @@ public:
 
     // 글꼴 언어를 지금 텍스트 문맥(--culture)에, 글자 설정을 ui.font.*·ui.text.* 값에 맞추고 밀린
     // 글리프 생성과 요청된 글리프 cache 비움을 한다. 이 글꼴을 쓰는 화면을 기록하기 앞에서, 설정
-    // 문맥이 묶인 스레드에서 프레임마다 한 번 부른다. 준비 전이면 아무것도 하지 않는다. 오류:
-    // FontText의 오류.
-    Result<Changes> BeginFrame() noexcept;
+    // 문맥이 묶인 스레드에서 프레임마다 한 번 부른다. 준비 전이면 아무것도 하지 않는다.
+    Changes BeginFrame() noexcept;
 
     // 기록하며 새로 래스터한 글리프를 GPU에 올린다. 기록 뒤, 프레임을 제출하기 앞에서 부른다.
     // 준비 전이면 아무것도 하지 않는다. 오류: 텍스처 만들기·업로드의 오류.

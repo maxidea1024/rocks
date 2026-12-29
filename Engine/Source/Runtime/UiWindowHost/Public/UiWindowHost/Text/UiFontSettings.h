@@ -20,10 +20,13 @@ class ConfigContext;
 // - ui.font.distance_field_level(기본 2, UE UI.SlateSDFText.ResolutionLevel): 1 low·2 medium·3 high
 //   해상도다.
 // - ui.font.unload_face_data_on_flush(기본 true, UE Slate.UnloadFreeTypeDataOnFlush): 글리프
-// cache를
-//   비울 때 쓰지 않는 글꼴 face를 닫는다.
+//   cache를 비울 때 앞 비움 뒤로 쓰지 않은 글꼴 face를 닫는다.
 // - ui.text.hangul_wrapping(기본 1, UE Localization.HangulTextWrappingMethod): 0이면 한글 음절
 //   사이마다, 1이면 단어 단위로 줄을 나눈다. 다른 값은 UE처럼 1이다.
+//
+// 콘솔 명령 ui.font.flush_cache(UE Slate.FlushFontCache)와 ui.font.dump_cache_stats(UE
+// Slate.DumpFontCacheStats)도 함께 등록한다. 프로세스의 모든 FontText가 다음 BeginFrame에서 글리프
+// cache를 비우거나 내용을 로그로 남긴다.
 //
 // 사용 예(창 묶음이 창마다 그리기 앞에서 읽어 FontText에 넘긴다 — 값이 같으면 아무것도 하지
 // 않는다):
@@ -33,8 +36,8 @@ class ConfigContext;
 //       Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
 namespace rocks::ui {
 
-// 위 변수를 모두 등록한다(모듈 RegisterSettings가 부르고, 설정 문맥을 직접 만드는 시험도 부른다).
-// 같은 문맥에 다시 부르면 멱등이다.
+// 위 변수와 명령을 모두 등록한다(모듈 RegisterSettings가 부르고, 설정 문맥을 직접 만드는 시험도
+// 부른다). 같은 문맥에 다시 부르면 멱등이다.
 ROCKS_UIWINDOWHOST_API Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept;
 
 // 거리장 세 변수를 정책으로 읽는다. 범위 밖 level은 그대로 담기고 ResolveFontFaceRaster가 UE처럼 1

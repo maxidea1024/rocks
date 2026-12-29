@@ -90,9 +90,10 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return state_ ? state_->shaper : SharedPtr<ui::TextShaper>{};
 }
 
-Result<SandboxFonts::Changes> SandboxFonts::BeginFrame() noexcept {
+SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
+    Changes changes;
     if (!state_) {
-        return Result<Changes>::Success(Changes{});
+        return changes;
     }
 
     ui::FontText& text = state_->text;
@@ -102,23 +103,24 @@ Result<SandboxFonts::Changes> SandboxFonts::BeginFrame() noexcept {
     text.SetHangulWrapping(ui::ReadUiHangulWrapping());
     if (TextContextProvider* provider = DefaultTextContextProvider(); provider != nullptr) {
         if (auto set = text.SetCulture(provider->Acquire().Culture()); !set) {
-            return Result<Changes>::Failure(set.Error());
+            changes.error = set.Error();
         }
     }
 
     // 글리프가 atlas를 넘쳐 요청된 비움이다. 비우면 셰이핑 세대가 올라 아래에서 알린다.
     text.SetUnloadFacesOnFlush(ui::ReadUiFontUnloadFacesOnFlush());
     (void)text.BeginFrame();
-    auto pumped = text.PumpDistanceFields();
-    if (!pumped) {
-        return Result<Changes>::Failure(pumped.Error());
+    // 실패한 프레임이 반영한 거리장은 다음에 성공한 프레임이 알린다(FontText).
+    if (auto pumped = text.PumpDistanceFields(); pumped) {
+        changes.glyphs = pumped.Value();
+    } else if (changes.error == ErrorCode::None) {
+        changes.error = pumped.Error();
     }
 
-    // 앞에서 실패한 프레임이 바꾼 것도 다음에 성공한 프레임이 알린다.
     const uint64 generation = text.ShapingGeneration();
-    const Changes changes{.shaping = generation != state_->shapingSeen, .glyphs = pumped.Value()};
+    changes.shaping = generation != state_->shapingSeen;
     state_->shapingSeen = generation;
-    return Result<Changes>::Success(changes);
+    return changes;
 }
 
 Result<void> SandboxFonts::Upload() noexcept {
@@ -138,8 +140,8 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return {};
 }
 
-Result<SandboxFonts::Changes> SandboxFonts::BeginFrame() noexcept {
-    return Result<Changes>::Success(Changes{});
+SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
+    return {};
 }
 
 Result<void> SandboxFonts::Upload() noexcept {

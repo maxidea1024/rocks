@@ -76,21 +76,24 @@ void TryoutGameUi::Detach() noexcept {
     height_ = 0;
     world_ = nullptr;
     worldContext_ = {};
+    worldTextStale_ = false;
     drawn_ = false;
 }
 
 void TryoutGameUi::SyncFont(World* world) noexcept {
-    if (args_.font == nullptr || args_.font->ShapingGeneration() == fontGeneration_) {
-        return;
+    if (args_.font != nullptr && args_.font->ShapingGeneration() != fontGeneration_) {
+        fontGeneration_ = args_.font->ShapingGeneration();
+        viewport_->App().InvalidateTextShaping();
+        worldTextStale_ = true;
     }
 
-    fontGeneration_ = args_.font->ShapingGeneration();
-    viewport_->App().InvalidateTextShaping();
-    // 월드 위젯은 화면마다 Application이 따로다.
-    if (auto* widgets =
-            world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
-        widgets != nullptr) {
+    // 월드 위젯은 화면마다 Application이 따로다. World를 얻지 못한 프레임이면 다음에 전한다.
+    auto* widgets = worldTextStale_ && world != nullptr
+                        ? world->GetSubsystem<ui::WorldWidgetSubsystem>()
+                        : nullptr;
+    if (widgets != nullptr) {
         widgets->InvalidateTextShaping();
+        worldTextStale_ = false;
     }
 }
 

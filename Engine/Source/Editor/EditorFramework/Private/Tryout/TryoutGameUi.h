@@ -102,6 +102,8 @@ private:
     uint32 width_ = 0;
     uint32 height_ = 0;
     uint64 fontGeneration_ = 0;
+    // 글자를 다시 셰이핑하라고 월드 위젯에 아직 전하지 못했다.
+    bool worldTextStale_ = false;
     // 월드 위젯을 단 World다. 앞 World는 이미 부서졌을 수 있어 주소와 문맥만 견준다.
     World* world_ = nullptr;
     ContextId worldContext_{};

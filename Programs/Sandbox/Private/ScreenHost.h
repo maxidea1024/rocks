@@ -637,6 +637,9 @@ private:
     bool debugTextsWarned_ = false;
     // 월드 위젯의 실패가 이어지는 동안 한 번만 알린다.
     bool worldWidgetsWarned_ = false;
+    // 월드 위젯에 아직 전하지 못한 글꼴 변화다(World를 얻지 못한 프레임에 바뀌었다).
+    bool worldTextStale_ = false;
+    bool worldGlyphsStale_ = false;
     // 이번 프레임의 글꼴 갱신 결과다.
     ErrorCode fontError_ = ErrorCode::None;
     bool hdrOutputWarned_ = false;

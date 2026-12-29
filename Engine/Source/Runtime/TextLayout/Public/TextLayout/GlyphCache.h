@@ -130,6 +130,24 @@ struct GlyphCacheStats {
     uint32 distanceFieldPages = 0;
     uint32 nonAtlasTextures = 0;
     usize textureBytes = 0;
+    // 모든 텍스처의 화소 수와 그 가운데 글리프가 쓰는 화소 수다. 넓혀서 버린 거리장 칸과 거리장
+    // 칸의 여백은 쓰는 것으로 치지 않는다.
+    usize texturePixels = 0;
+    usize glyphPixels = 0;
+};
+
+// cache에 든 글리프를 face와 래스터 설정이 같은 것끼리 센 것이다(ui.font.dump_cache_stats).
+struct GlyphCacheUsage {
+    FontFaceId face = {};
+    // 거리장 글리프면 참이다. 거리장은 크기·배율·기울임·외곽선이 달라도 하나를 함께 쓰므로 size만
+    // 채운다.
+    bool distanceField = false;
+    // 비트맵이면 GlyphKey::size, 거리장이면 만든 해상도(ppem)다.
+    float size = 0.0f;
+    float scale = 1.0f;
+    float skew = 0.0f;
+    GlyphOutline outline = {};
+    usize glyphs = 0;
 };
 
 class ROCKS_TEXTLAYOUT_API GlyphCache {
@@ -189,6 +207,15 @@ public:
     bool AdvanceFrame() noexcept;
 
     GlyphCacheStats Stats() const noexcept;
+
+    // 든 글리프를 face와 래스터 설정마다 세어 out에 쓴다(앞 내용은 지운다). 순서는 face 번호 →
+    // 비트맵·거리장 → 크기 → 배율 → 외곽선 → 기울임이다. 래스터하지 못해 invalid로 기억한 글리프는
+    // 뺀다. 오류: 할당 실패 OutOfMemory(out은 비어 있다).
+    //
+    // 사용 예:
+    //   Array<text::GlyphCacheUsage> usage(allocator);
+    //   if (cache.CollectUsage(usage)) { for (const auto& row : usage) { ... } }
+    Result<void> CollectUsage(Array<GlyphCacheUsage>& out) const noexcept;
 
     GlyphCache(Allocator& allocator, FontFaceCache& faces,
                const GlyphCacheSettings& settings) noexcept;

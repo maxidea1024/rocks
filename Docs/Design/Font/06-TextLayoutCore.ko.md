@@ -85,8 +85,8 @@ UE `FSlateFontInfo`(`SFI`)의 material을 뺀 부분이다. material 두 개(`Fo
 - 키: (`FontFaceHandle`, 글리프 번호, 크기 × 배율(거리장이면 ppem·spread), 기울임, 외곽선 크기·모서리, 모드). 값: atlas 종류·페이지·사각형·bearing·advance.
 - atlas 페이지 할당과 페이지 수 상한은 TextLayout이 한다. 할당은 UE `FSlateTextureAtlas::FindSlotForTexture`(`TextureAtlas.cpp` 321–410행)와 같은 guillotine 분할이다: 빈 칸을 너비의 `CeilLogTwo` 구간 목록에 두고, 요청 너비 구간부터 각 목록을 최근에 넣은 칸부터 찾는다. 남는 높이 ≤ 남는 너비면 세로로, 아니면 가로로 나누며, 2 px보다 좁은 조각은 버린다. 여백은 0으로 채운 1 px(UE `PadWithZero`)이고, 크기 0 글리프(공백)도 여백만 있는 칸을 받는다. 크기: Alpha 1024(편집기 2048), Color 512, 거리장 512(편집기 1024), 설정 범위 128–2048(UE `SRM` 37–43행 — Config `ui.font.alpha_atlas_size`·`color_atlas_size`·`distance_field_atlas_size`).
 - **atlas 밖 글리프**: 한 변이 atlas 크기를 넘는 글리프는 atlas 밖 개별 텍스처로 둔다(UE `FontCache.cpp` 1100–1122행). 개수 상한 `ui.font.max_non_atlas_textures_before_flush`, 성장 창 `ui.font.grow_non_atlas_frame_window`.
-- 페이지가 `ui.font.max_atlas_pages_before_flush`를 넘으면 다음 프레임 경계에서 cache 전체를 비운다. `ui.font.grow_atlas_frame_window` 프레임 수 안에 다시 넘으면 비우지 않고 늘린다. 네 값의 기본은 UE와 같이 모두 1이다(`TextureAtlas.h` 281–287행). `ui.font.unload_face_data_on_flush`(기본 true — UE `Slate.UnloadFreeTypeDataOnFlush` = 1)면 비울 때 face도 닫는다.
-- 진단 명령: `ui.font.flush_cache`(UE `Slate.FlushFontCache`), `ui.font.dump_cache_stats`(UE `Slate.DumpFontCacheStats`).
+- 페이지가 `ui.font.max_atlas_pages_before_flush`를 넘으면 다음 프레임 경계에서 cache 전체를 비운다. `ui.font.grow_atlas_frame_window` 프레임 수 안에 다시 넘으면 비우지 않고 늘린다. 네 값의 기본은 UE와 같이 모두 1이다(`TextureAtlas.h` 281–287행). `ui.font.unload_face_data_on_flush`(기본 true — UE `Slate.UnloadFreeTypeDataOnFlush` = 1)면 비울 때, 앞 비움 뒤로 쓰지 않은 face도 닫는다(13.3절).
+- 진단 명령: `ui.font.flush_cache`(UE `Slate.FlushFontCache`), `ui.font.dump_cache_stats`(UE `Slate.DumpFontCacheStats`). 등록과 동작은 13.3절(FT3a)이다.
 - 수치 상한·기본값은 이름 있는 상수로 둔다(전체 규칙).
 
 ### 6.7 스레드와 lane
@@ -136,11 +136,11 @@ UiToolkit 3.4절 lane 모델을 따른다: 측정·shaping·cache 조회는 UI l
   - `GlyphCacheSettings`: atlas 크기 셋(기본 Alpha 1024·Color 512·거리장 512, 편집기 기본 2048·512·1024 — 이름 있는 상수, 128–2048로 자른다), flush 네 값(모두 1), 안티앨리어싱, span 래스터 강제.
   - `GlyphKey`: face·글리프 번호·크기·배율·기울임·외곽선. 거리장 키(ppem·spread)는 FT2e에서 더한다.
   - `CachedGlyph`: valid·내용 종류·텍스처 번호·사각형(여백 포함 칸 — UE와 같이 bearing x −여백, y +여백)·bearing·`bitmapRenderScale`·외곽선 지원.
-  - `GlyphCache::TryCreate(allocator, settings)`, `FindOrAdd(key)`: 없으면 래스터해 넣는다. 래스터 실패는 valid = false로 기억한다(UE와 같다). 같은 내용 종류의 페이지를 앞에서부터 시도하고, 다 차면 새 페이지를 만든다. 한 변이 atlas보다 크면 atlas 밖 텍스처를 만든다(텍스처 수 상한 255 — UE `uint8` 번호). 새 페이지·atlas 밖 텍스처마다 flush 계수를 갱신한다(아래).
-  - 그 밖의 API: `TextureCount`·`Texture(index)`(내용 종류·atlas 여부·크기·화소), `TakeDirtyRegion(index)`(마지막 가져간 뒤 바뀐 사각형 — Render lane 업로드용), `RequestFlush`(`ui.font.flush_cache`), `AdvanceFrame()`(프레임 경계 — 요청된 flush를 하고 했으면 true), `Stats()`(`ui.font.dump_cache_stats` 내용 — 글리프 수·종류별 페이지 수·atlas 밖 수·화소 byte).
+  - `GlyphCache::TryCreate(allocator, faces, settings)`(faces는 FT3a의 `FontFaceCache`), `FindOrAdd(key)`: 없으면 래스터해 넣는다. 래스터 실패는 valid = false로 기억한다(UE와 같다). 같은 내용 종류의 페이지를 앞에서부터 시도하고, 다 차면 새 페이지를 만든다. 한 변이 atlas보다 크면 atlas 밖 텍스처를 만든다(텍스처 수 상한 255 — UE `uint8` 번호). 새 페이지·atlas 밖 텍스처마다 flush 계수를 갱신한다(아래).
+  - 그 밖의 API: `TextureCount`·`Texture(index)`(내용 종류·atlas 여부·크기·화소), `TakeDirtyRegion(index)`(마지막 가져간 뒤 바뀐 사각형 — Render lane 업로드용), `RequestFlush`(`ui.font.flush_cache`), `AdvanceFrame()`(프레임 경계 — 요청된 flush를 하고 했으면 true), `Stats()`·`CollectUsage(out)`(`ui.font.dump_cache_stats` 내용 — 글리프 수·종류별 페이지 수·atlas 밖 수·쓴 화소와 전체 화소·byte, face와 크기마다 글리프 수).
   - flush 계수는 UE `FSlateFlushableAtlasCache::UpdateInternal`(`TextureAtlas.cpp` 432–476행)과 같다. 종류별 페이지 수(또는 atlas 밖 수)가 현재 한도를 넘으면: 초기 한도 이하로 돌아왔으면 한도를 초기값으로 되돌린다. 마지막 flush 요청 뒤 성장 창 프레임 안이면 한도를 지금 수로 올린다(경고 로그). 아니면 flush를 요청하고 계수를 되돌린다. flush는 요청 즉시가 아니라 `AdvanceFrame`에서 한다(그 프레임에 내준 글리프 사각형이 유효하도록 — UE `ConditionalFlushCache`).
 - 잠금: cache는 잠금 하나(`platform::Mutex`)로 모든 호출을 직렬화하고, 래스터는 그 잠금 안에서 face를 부른다. face 잠금(6.2절)은 face cache(FT3)가 생기면 shaping과 래스터가 함께 거치며, 그 전에는 6.7절 lane 규칙(측정·shaping·cache 조회가 모두 UI lane)이 직렬화를 맡는다.
-- CVar(`ui.font.*`) 등록과 `GlyphCacheSettings` 연결은 UiToolkit UT2가 한다. `ui.font.unload_face_data_on_flush`는 face cache 소유자(FT3)가 `AdvanceFrame` 결과를 보고 한다. FT2d는 설정 구조와 동작만 둔다.
+- CVar(`ui.font.*`) 등록과 `GlyphCacheSettings` 연결은 UiToolkit UT2가 한다. `ui.font.unload_face_data_on_flush`는 face cache를 가진 `FontText`가 `AdvanceFrame` 결과를 보고 한다(FT3a, 13.3절). FT2d는 설정 구조와 동작만 둔다.
 
 **FT2e API(전처리 geometry·거리장, 6.5절).**
 - `TextLayout/GlyphGeometry.h`(라이브러리 중립): `FontRasterMode`(Bitmap·Msdf·Sdf·SdfApproximation — UE `EFontRasterizationMode`), `GlyphGeometry`(unitsPerEm, 윤곽 끝, edge 종류(Line·Quadratic·Cubic), 글꼴 단위 정수 제어점 — FreeType `FT_Outline_Decompose`가 생략된 on-curve 중점도 정수로 계산하므로 정수로 충분하다), `WriteGlyphGeometry`·`ReadGlyphGeometry`(형식 버전 1, little-endian, 다른 버전은 `Unsupported`로 다시 만들게 하고 손상은 `InvalidArgument`), `DistanceFieldRequest`(채널(MTSDF 4·단일 1)·근사 여부·ppem·em 바깥·안쪽 spread). 한 face 전체를 묶는 쿠킹 산출물 형식(4.4절)은 FT3에서 이 글리프 형식 위에 둔다.

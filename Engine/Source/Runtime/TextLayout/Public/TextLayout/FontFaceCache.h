@@ -25,6 +25,13 @@
 // Fatal이다).
 namespace rocks::text {
 
+// face의 글꼴 이름과 style 이름이다(예: "Roboto"·"Bold Italic"). 다음
+// Acquire·Open·ReleaseUnused까지 유효하다.
+struct FontFaceName {
+    StringView family;
+    StringView style;
+};
+
 class ROCKS_TEXTLAYOUT_API FontFaceCache {
 public:
     // backend의 소유를 넘겨받는다. backend가 비면 InvalidArgument, 할당 실패는 OutOfMemory다.
@@ -66,6 +73,9 @@ public:
     // Open과 같다. 돌려준 글자는 다음 Acquire·ReleaseUnused까지 유효하다.
     Result<StringView> StyleName(FontFaceId id) noexcept;
 
+    // face의 이름이다(진단). face를 열지 않는다 — 연 적이 없거나 빈·옛 번호면 두 이름이 비어 있다.
+    FontFaceName Name(FontFaceId id) const noexcept;
+
     // 칸의 거리장 설정이다(글자 경로가 글리프마다 래스터 방식을 고른다). 빈·옛 번호면 꺼진
     // 기본값이다.
     FontDistanceFieldSettings DistanceFieldSettings(FontFaceId id) const noexcept;
@@ -90,11 +100,13 @@ public:
 private:
     struct Entry {
         Entry(Allocator& allocator, const FontFaceDesc& faceDesc) noexcept
-            : desc(faceDesc), style(allocator) {
+            : desc(faceDesc), family(allocator), style(allocator) {
         }
 
         FontFaceDesc desc;
         UniquePtr<BackendFace> face;
+        // 처음 열 때 읽은 이름이다(닫아도 남는다).
+        String family;
         String style;
         // 기억한 열기 실패다(None이면 아직 열지 않았거나 열려 있다).
         ErrorCode error = ErrorCode::None;

@@ -1,3 +1,5 @@
+#include "FontCacheCommands.h"
+
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
@@ -38,8 +40,14 @@ constinit CVar<int32> HangulWrappingVar =
 } // namespace
 
 Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept {
-    return context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
-                            UnloadFaceDataOnFlushVar, HangulWrappingVar);
+    if (auto registered =
+            context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
+                             UnloadFaceDataOnFlushVar, HangulWrappingVar);
+        !registered) {
+        return registered;
+    }
+
+    return RegisterFontCacheCommands(context);
 }
 
 text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {

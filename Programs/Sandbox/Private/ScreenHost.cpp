@@ -1553,20 +1553,29 @@ Result<void> ScreenHost::PrepareGameViewport(GameInstanceClient* client,
     // 그린다.
     if (fonts_ != nullptr) {
         ui::WorldWidgetSubsystem* const widgets = FindWorldWidgets(client);
-        auto begun = fonts_->BeginFrame();
-        fontError_ = begun ? ErrorCode::None : begun.Error();
-        if (begun && begun.Value().shaping) {
+        const SandboxFonts::Changes changes = fonts_->BeginFrame();
+        fontError_ = changes.error;
+        worldTextStale_ |= changes.shaping;
+        worldGlyphsStale_ |= changes.glyphs;
+        if (changes.shaping) {
             gameViewport_->App().InvalidateTextShaping();
-            if (widgets != nullptr) {
-                widgets->InvalidateTextShaping();
-            }
         }
 
-        if (begun && begun.Value().glyphs) {
+        if (changes.glyphs) {
             gameViewport_->InvalidateSurfaces();
-            if (widgets != nullptr) {
+        }
+
+        if (widgets != nullptr) {
+            if (worldTextStale_) {
+                widgets->InvalidateTextShaping();
+            }
+
+            if (worldGlyphsStale_) {
                 widgets->InvalidateSurfaces();
             }
+
+            worldTextStale_ = false;
+            worldGlyphsStale_ = false;
         }
     }
 

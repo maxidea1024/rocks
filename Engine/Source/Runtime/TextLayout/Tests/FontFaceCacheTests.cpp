@@ -314,7 +314,10 @@ TEST(TextLayout_ReleaseUnusedClosesIdleFaces) {
     auto used = scene.faces->Acquire(scene.Desc(0));
     auto idle = scene.faces->Acquire(scene.Desc(1));
     REQUIRE(used && idle);
+    // 이름은 연 뒤에 알고, 닫아도 남는다.
+    CHECK(scene.faces->Name(idle.Value()).style.IsEmpty());
     REQUIRE(scene.faces->Open(used.Value()) && scene.faces->Open(idle.Value()));
+    CHECK(!scene.faces->Name(idle.Value()).style.IsEmpty());
     // 첫 정리 앞에서는 둘 다 썼다.
     scene.faces->ReleaseUnused(true);
     CHECK(scene.faces->OpenFaceCount() == 2);
@@ -325,6 +328,8 @@ TEST(TextLayout_ReleaseUnusedClosesIdleFaces) {
     REQUIRE(scene.faces->Open(used.Value()));
     scene.faces->ReleaseUnused(true);
     CHECK(scene.faces->OpenFaceCount() == 1 && scene.faces->Contains(idle.Value()));
+    CHECK(!scene.faces->Name(idle.Value()).style.IsEmpty());
+    CHECK(scene.faces->OpenFaceCount() == 1 && scene.faces->Name({}).style.IsEmpty());
     REQUIRE(scene.faces->Open(idle.Value()));
     CHECK(scene.backend->opens[0] == 1 && scene.backend->opens[1] == 2);
     scene.faces->Release(used.Value());

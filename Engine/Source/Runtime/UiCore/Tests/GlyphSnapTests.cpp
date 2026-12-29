@@ -347,8 +347,10 @@ TEST(UiCore_GlyphRunResolvesAgainAfterTheTexturesAreReleased) {
 
     resolver.failing = true;
     list.Clear();
+    const uint64 failures = PaintList::GlyphResolveFailures();
     REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
     CHECK(list.Boxes().IsEmpty());
+    CHECK(PaintList::GlyphResolveFailures() == failures + 1);
 
     // 비운 뒤 만든 글리프는 배율 1에서 다시 찾지 않는다.
     resolver.calls = 0;
