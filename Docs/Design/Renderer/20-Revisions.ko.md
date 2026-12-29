@@ -4,11 +4,11 @@
 
 ## 20. 개정 이력
 
+- 개정 834(2026-12-29): 라이트맵 텍스처를 읽지 못한 Level도 텍스처가 회복하면 구운 결과를 쓴다(30.6절). 전에는 Level을 다시 열 때까지 "굽지 않음"으로 남았다.
+- 개정 833(2026-12-29): 양자화 dither의 비트 수를 CVar `render.post_processing.quantization_dither_bits`로 정한다(29장 RS6c). UE `r.BackbufferQuantizationDitheringOverride`와 같다. 기본값에서는 화면이 그대로다.
+- 개정 832(2026-12-29): 투영의 검사와 절두체를 만드는 코드를 RenderData의 `ViewFrustum.h`로 옮겼다(22.4절). 변위의 범위(`PolyteDisplacementRange`)도 RenderData에 둔다. 텍스처 스트리밍이 렌더러와 같은 영역으로 보이는지를 판단한다. 결과는 바뀌지 않는다.
+- 개정 831(2026-12-29): 처음 찍는 반사 capture와 sky 장면 capture는 텍스처의 큰 mip이 처음 올라올 때까지 기다린다(30.3절). 게임 lane이 `SceneChangeList::texturesSettling`으로 알리고 상한도 게임 lane이 센다. 이미 찍은 capture는 기다리지 않는다. 자세한 규칙은 TextureStreaming 5.7.7절이다.
 - 개정 830(2026-12-29): 머티리얼을 묶을 때 머티리얼 텍스처마다의 샘플러 자리를 비운다(30.6.4절). 앞 그리기가 같은 자리에 준 라이트맵의 clamp 샘플러가 남아, 반복하는 텍스처가 가장자리 색으로 늘어났다.
-- 개정 829(2026-12-29): 라이트맵 텍스처를 읽지 못한 Level도 텍스처가 회복하면 구운 결과를 쓴다(30.6절). 전에는 Level을 다시 열 때까지 "굽지 않음"으로 남았다.
-- 개정 828(2026-12-29): 양자화 dither의 비트 수를 CVar `render.post_processing.quantization_dither_bits`로 정한다(29장 RS6c). UE `r.BackbufferQuantizationDitheringOverride`와 같다. 기본값에서는 화면이 그대로다.
-- 개정 827(2026-12-29): 투영의 검사와 절두체를 만드는 코드를 RenderData의 `ViewFrustum.h`로 옮겼다(22.4절). 변위의 범위(`PolyteDisplacementRange`)도 RenderData에 둔다. 텍스처 스트리밍이 렌더러와 같은 영역으로 보이는지를 판단한다. 결과는 바뀌지 않는다.
-- 개정 826(2026-12-29): 처음 찍는 반사 capture와 sky 장면 capture는 텍스처의 큰 mip이 처음 올라올 때까지 기다린다(30.3절). 게임 lane이 `SceneChangeList::texturesSettling`으로 알리고 상한도 게임 lane이 센다. 이미 찍은 capture는 기다리지 않는다. 자세한 규칙은 TextureStreaming 5.7.7절이다.
 - 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
