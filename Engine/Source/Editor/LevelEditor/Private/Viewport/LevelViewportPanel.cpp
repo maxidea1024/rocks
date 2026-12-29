@@ -301,6 +301,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     gizmo_ = Move(gizmo.Value());
     gizmo_->SetGuideView(guide_.Get());
     gizmo_->SetModes(args_.modes);
+    gizmo_->SetNotifications(args_.notifications);
     auto interaction =
         UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *viewport_, *gizmo_, args_.modes);
     if (!interaction) {

@@ -254,6 +254,10 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
     expect(commands_ && commands_->IsEnabled(GenericRenameCommand),
            "Rename is enabled with one selected actor");
 
+    expect(CheckDuplicateCommand(parent, child, context),
+           "the Outliner duplicates the selected actor and explains what it cannot duplicate");
+    FlushRebuild();
+
     // 지우기(고른 자식 — Delete 바인딩 chord를 범위 목록에 Process) → 행 하나, 문맥 메뉴 Undo → 둘.
     expect(commands_ &&
                commands_->Process(CommandShortcut(*commands_, GenericDeleteCommand), false),

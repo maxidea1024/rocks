@@ -880,11 +880,15 @@ TEST(OutlinerModel_HidesEmptyFolders) {
     CHECK(model.RootCount() == 2u);
     CHECK(shown(Attic) && shown(Box));
 
-    // 여럿을 정할 수 있고 앞에 정한 것은 잊는다.
-    const Guid other[] = {Attic, House};
-    REQUIRE(model.KeepFolders(other).IsOk());
+    // 앞에 정한 것은 잊고, 여럿을 정할 수 있다.
+    const Guid outer[] = {Attic};
+    REQUIRE(model.KeepFolders(outer).IsOk());
     REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(shown(Attic) && !shown(Box));
+    const Guid several[] = {House, Box};
+    REQUIRE(model.KeepFolders(several).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    CHECK(shown(House) && shown(Attic) && shown(Box));
 
     REQUIRE(model.SetHideEmptyFolders(true).IsOk());
     CHECK(!shown(Attic) && !shown(Box));

@@ -29,6 +29,8 @@ namespace {
 constexpr StringView MoveActorsTitle = "Move Actors";
 constexpr StringView RotateActorsTitle = "Rotate Actors";
 constexpr StringView ScaleActorsTitle = "Scale Actors";
+// 복제 끌기의 제목이다(UE "Duplicate and Transform").
+constexpr StringView DuplicateActorsDragTitle = "Duplicate and Transform";
 // 크기 성분의 최소 절댓값이다(42.8절 4 — UE는 MinimumScale 속성만 있고 자르지 않는다. Rocks는 0
 // 크기가 자식 틀 역행렬을 깨므로 자른다. 0을 지나 음수로 가는 거울은 UE처럼 둔다).
 constexpr double GizmoMinimumScale = 0.0001;
@@ -160,6 +162,7 @@ void LevelViewportGizmo::Release() noexcept {
     targets_.Clear();
     rootsRead_ = false;
     transaction_ = 0;
+    duplicatePending_ = false;
     written_ = false;
     failed_ = false;
     hovered_ = EditorViewportGizmoPart::None;
@@ -372,10 +375,15 @@ bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept 
         return false;
     }
 
-    // 선택의 Alt 누름은 카메라 궤도다(Alt 복제 끌기는 ST9c3 — 42.8절 5). 모드의 대상은 스스로
-    // 정한다.
+    // 선택의 Alt 누름은 복제 끌기다(61장 STD440). 받지 않으면 카메라 궤도이고, Ctrl+Alt는 사각형
+    // 선택이다. 모드의 대상은 스스로 정한다.
     EditorViewportGizmoTarget* target = ModeTarget();
-    if (target == nullptr && (pointer.modifiers.alt || listened_ == nullptr)) {
+    const bool duplicates = target == nullptr && pointer.modifiers.alt;
+    if (target == nullptr && listened_ == nullptr) {
+        return false;
+    }
+
+    if (duplicates && pointer.modifiers.control) {
         return false;
     }
 
@@ -396,14 +404,22 @@ bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept 
         return BeginTarget(*target, *projection, state, part, pointer);
     }
 
+    const EditorViewportGizmoMode partMode = EditorViewportGizmoModeOf(part);
+    if (duplicates) {
+        Array<ObjectHandle> actors(allocator_);
+        if (partMode != EditorViewportGizmoMode::Translate || !ReadDuplicateActors(actors)) {
+            return false;
+        }
+    }
+
     if (!CollectTargets()) {
         return false;
     }
 
     CommandHeader header;
     header.document = listened_->Id();
-    const CommandResult begun =
-        worldSource_.Commands().BeginTransaction(header, TitleOf(EditorViewportGizmoModeOf(part)));
+    const CommandResult begun = worldSource_.Commands().BeginTransaction(
+        header, duplicates ? DuplicateActorsDragTitle : TitleOf(partMode));
     if (!begun.IsSuccess()) {
         Log::Warning(LogLevelEditor, "The gizmo could not start an edit ({Status}, {Issue})",
                      CommandStatusName(begun.status), CommandIssueName(begun.issue));
@@ -422,6 +438,9 @@ bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept 
     }
 
     pivot_ = frame->origin;
+    pressPixel_ = pointer.pixel;
+    duplicatePending_ = duplicates;
+    altHeld_ = pointer.modifiers.alt;
     written_ = false;
     failed_ = false;
     UpdateGuide();
@@ -459,6 +478,19 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         return;
     }
 
+    if (duplicatePending_) {
+        // 문턱 안에서는 원래 것도 움직이지 않는다(61장 STD441).
+        if ((pixel - pressPixel_).Length() <= EditorViewportDragThreshold) {
+            return;
+        }
+
+        duplicatePending_ = false;
+        if (!DuplicateForDrag()) {
+            failed_ = true;
+            return;
+        }
+    }
+
     if (World* const world = worldSource_.GetWorld(); world != nullptr) {
         DropLostTargets(*world);
     }
@@ -474,6 +506,12 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
 void LevelViewportGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
+    }
+
+    const bool pressedAlt = pointer.modifiers.alt && !altHeld_;
+    altHeld_ = pointer.modifiers.alt;
+    if (pressedAlt && !pointer.modifiers.control) {
+        DropDuplicate();
     }
 
     StepDrag(pointer.pixel);
@@ -881,6 +919,7 @@ void LevelViewportGizmo::FinishDrag() noexcept {
     }
 
     transaction_ = 0;
+    duplicatePending_ = false;
     written_ = false;
     failed_ = false;
     UpdateGuide();

@@ -136,7 +136,12 @@ void OutlinerView::RunPendingDuplicates() noexcept {
     // 접힌 조상을 펼치면 숨어 있던 사본의 줄이 보이므로 먼저 모두 펼치고 선택을 맞춘다.
     for (const Guid& folder : folders) {
         const uint32 index = model_.FindByFolder(folder);
-        if (index != OutlinerNoItem && model_.Item(index).included) {
+        if (index == OutlinerNoItem) {
+            continue;
+        }
+
+        ExpandAfterFilter(index);
+        if (model_.Item(index).included) {
             (void)ExpandAncestors(index);
             WarnOutlinerFailure(tree_->SetExpanded(model_.Item(index).key, true),
                                 "expand the duplicated folder");
@@ -149,18 +154,37 @@ void OutlinerView::RunPendingDuplicates() noexcept {
         WarnOutlinerFailure(tree_->SetItemSelection(key, false), "deselect the source folder");
     }
 
+    Optional<uint64> first;
     for (const Guid& folder : folders) {
         const uint32 index = model_.FindByFolder(folder);
         // 검색에 빠진 폴더는 보일 행이 없다(UE와 같이 고르지 않는다).
         if (index != OutlinerNoItem && model_.Item(index).included) {
-            WarnOutlinerFailure(tree_->SetItemSelection(model_.Item(index).key, true),
-                                "select the duplicated folder");
+            const uint64 key = model_.Item(index).key;
+            WarnOutlinerFailure(tree_->SetItemSelection(key, true), "select the duplicated folder");
+            first = first ? first : Optional<uint64>(key);
         }
     }
 
     syncingSelection_ = false;
     RememberOwnSelection();
     UpdateFooter();
+    // 사본이 있으면 바뀐 문서 선택이 그 줄을 보인다.
+    if (first && document_ != nullptr && document_->Selection().Count() == 0) {
+        RevealKey(*first);
+    }
+}
+
+void OutlinerView::ExpandAfterFilter(uint32 index) noexcept {
+    if (!model_.IsFiltering()) {
+        return;
+    }
+
+    for (uint32 at = index; at != OutlinerNoItem; at = model_.Item(at).parent) {
+        if (auto added = expandedBeforeFilter_.TryPushBack(model_.Item(at).key); !added) {
+            WarnOutlinerFailure(added, "remember the expanded folder");
+            return;
+        }
+    }
 }
 
 } // namespace rocks::editor

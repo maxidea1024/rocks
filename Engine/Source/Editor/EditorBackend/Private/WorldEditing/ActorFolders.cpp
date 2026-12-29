@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "ActorFolderWrite.h"
+#include "ActorLabelText.h"
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -116,8 +117,8 @@ Result<void> FormatFolderName(StringView prefix, uint64 number, usize digits,
 }
 
 // parent에서 겹치지 않는 이름이다. label이 비어 있지 않고 겹치지 않으면 그대로, 겹치면 끝 번호를
-// 올린다. 비면 `NewFolder1`부터다. taken은 이번 조작이 이미 정한 이름이고, leaving은 이번에 지울
-// 폴더다(그 이름은 비는 것으로 본다).
+// 올린다. 길이 상한을 넘으면 앞부분을 줄인다. 비면 `NewFolder1`부터다. taken은 이번 조작이 이미
+// 정한 이름이고, leaving은 이번에 지울 폴더다(그 이름은 비는 것으로 본다).
 Result<void> UniqueFolderName(const ActorFolderTree& tree, const Guid& parent, StringView label,
                               const Guid& ignore, Span<const String> taken,
                               const HashSet<Guid>& leaving, FolderText& out) noexcept {
@@ -156,10 +157,19 @@ Result<void> UniqueFolderName(const ActorFolderTree& tree, const Guid& parent, S
             return made;
         }
 
+        if (out.View().ByteCount() > Actor::MaxLabelBytes) {
+            // 숫자 자리만큼 앞부분을 줄인다(Actor 이름과 같다 — ActorLabelSet::MakeUnique).
+            const usize digits = out.View().ByteCount() - parts.prefix.ByteCount();
+            parts.prefix = detail::CutActorLabel(parts.prefix, Actor::MaxLabelBytes - digits);
+            if (auto made =
+                    FormatFolderName(parts.prefix, parts.number + 1 + attempt, parts.digits, out);
+                !made) {
+                return made;
+            }
+        }
+
         if (isFree(out.View())) {
-            return out.View().ByteCount() <= Actor::MaxLabelBytes
-                       ? Result<void>::Success()
-                       : Result<void>::Failure(ErrorCode::InvalidArgument);
+            return Result<void>::Success();
         }
     }
 

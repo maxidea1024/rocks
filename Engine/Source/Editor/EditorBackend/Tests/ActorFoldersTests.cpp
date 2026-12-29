@@ -504,8 +504,7 @@ TEST(ActorFolderTree_RepairsBrokenData) {
     CHECK(ActorFolders::WarnBrokenFolders(fixture.allocator, *fixture.world, {}));
 }
 
-// 현재 폴더(46.6절): 되돌릴 수 있지만 내용이 아니라 revision이 그대로이고, 구독자가 바뀔 때마다
-// 한 번씩 듣는다. 지운 폴더는 현재 폴더가 아니고 지우기를 되돌리면 다시 현재 폴더다.
+// 폴더 복제(61.6절): 거부는 기록이 없고, 새 이름은 형제와도 사본끼리도 겹치지 않는다.
 TEST(ActorFolders_DuplicateEmptyFolders) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -547,6 +546,29 @@ TEST(ActorFolders_DuplicateEmptyFolders) {
     CHECK(fixture.Is(created[0], "NewFolder3", {}) && fixture.Is(created[1], "NewFolder4", {}));
 }
 
+// 이름이 길이 상한에 닿은 폴더는 앞부분을 줄여 번호를 붙인다.
+TEST(ActorFolders_DuplicateCutsLongNames) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    String longest(fixture.allocator);
+    for (usize count = 0; count < Actor::MaxLabelBytes; ++count) {
+        REQUIRE(longest.TryAppend("a").IsOk());
+    }
+
+    const Guid folder = fixture.Create();
+    REQUIRE(fixture.Rename(folder, longest.View()));
+    Array<Guid> created(fixture.allocator);
+    const Guid folders[] = {folder};
+    String expected(fixture.allocator);
+    REQUIRE(expected.TryAssign(longest.View().SliceBytes(0, Actor::MaxLabelBytes - 1)).IsOk());
+    REQUIRE(expected.TryAppend("1").IsOk());
+    REQUIRE(fixture.Duplicate(folders, {}, created).IsSuccess());
+    REQUIRE(created.Size() == 1);
+    CHECK(fixture.Is(created[0], expected.View(), {}));
+    CHECK(fixture.Is(folder, longest.View(), {}));
+}
+
+// 고른 폴더끼리의 부모 관계를 지킨다. 이름은 부모마다 따로 번호를 올린다.
 TEST(ActorFolders_DuplicateKeepsChosenTree) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -590,6 +612,7 @@ TEST(ActorFolders_DuplicateKeepsChosenTree) {
     CHECK(fixture.Is(middle, "NewFolder1", outer) && fixture.Is(inner, "Props", middle));
 }
 
+// 고른 폴더에 든 사본만 새 폴더로 옮긴다. 붙은 사본은 부모를 따른다.
 TEST(ActorFolders_DuplicateMovesCopies) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -669,6 +692,8 @@ TEST(ActorFolders_DuplicateSkipsOtherLevels) {
     CHECK(fixture.FolderOf(copies[0]) == folder);
 }
 
+// 현재 폴더(46.6절): 되돌릴 수 있지만 내용이 아니라 revision이 그대로이고, 구독자가 바뀔 때마다
+// 한 번씩 듣는다. 지운 폴더는 현재 폴더가 아니고 지우기를 되돌리면 다시 현재 폴더다.
 TEST(ActorFolders_CurrentFolder) {
     struct Listener final : editor::DocumentListener {
         void OnRevisionChanged(const editor::EditDocument&, uint64) noexcept override {

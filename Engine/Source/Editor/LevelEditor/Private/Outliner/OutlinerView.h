@@ -574,6 +574,9 @@ private:
     // 복제한 폴더 고르기가 걸려 있으면 한다(다시 만든 뒤 — 프레임 일·FlushRebuild). 사본의 줄은
     // 고른 채로 둔다. 이름 편집은 열지 않는다. 검색에 빠진 폴더는 고르지 않는다.
     void RunPendingDuplicates() noexcept;
+    // 검색을 지운 뒤에도 index 항목과 그 조상이 펼쳐져 있게 기억한다(검색 중이 아니면 아무것도 하지
+    // 않는다).
+    void ExpandAfterFilter(uint32 index) noexcept;
     // 도구 줄의 Create Folder 단추를 만든다.
     Result<SharedPtr<ui::Button>> MakeCreateFolderButton() noexcept;
     // 도구 줄의 설정 단추와 그 메뉴다(46.6절 — OutlinerViewSettings.cpp).
@@ -648,6 +651,10 @@ private:
     // 레벨에서 부르고, 끝나면 폴더가 없고 같은 부착에 child 하나를 고른 상태로 둔다.
     bool CheckFolders(ObjectHandle parent, ObjectHandle child,
                       const PanelSelfCheckContext& context) noexcept;
+    // Duplicate 단축키와 거부 알림 검사다(61.8절 — OutlinerViewDuplicateSelfTest.cpp). parent에
+    // child가 붙어 있고 child 하나를 고른 레벨에서 부르고, 같은 상태로 둔다.
+    bool CheckDuplicateCommand(ObjectHandle parent, ObjectHandle child,
+                               const PanelSelfCheckContext& context) noexcept;
     // 폴더 복제 검사다(61.8절 — OutlinerViewDuplicateSelfTest.cpp). outer 안에 parent와 폴더
     // inner가 있고 inner 안에 child가 있는 레벨에서 부른다. 끝나면 폴더와 Actor는 그대로이고
     // child 하나를 고른 상태다.

@@ -10,25 +10,6 @@
 
 namespace rocks::editor::detail {
 
-namespace {
-
-// text를 limit byte 이하의 UTF-8 글자 경계에서 자른다.
-StringView CutActorLabel(StringView text, usize limit) noexcept {
-    if (text.ByteCount() <= limit) {
-        return text;
-    }
-
-    // 이어지는 byte(10xxxxxx)에서 자르면 그 글자를 통째로 뺀다.
-    usize end = limit;
-    while (end > 0 && (static_cast<uint8>(text.Data()[end]) & 0xC0u) == 0x80u) {
-        --end;
-    }
-
-    return StringView(text.Data(), end);
-}
-
-} // namespace
-
 Result<void> ActorLabelSet::Add(StringView name) noexcept {
     String copy(allocator_);
     if (auto assigned = copy.TryAssign(name); !assigned) {
