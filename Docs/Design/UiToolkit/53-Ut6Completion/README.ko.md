@@ -87,6 +87,7 @@
   - 개정 84(53.12.8절): `TrackLaneView::SetOnClick`을 더한다. 수정 키 없이 왼쪽을 누르고 끌지 않고 떼면 알린다. 선택이 바뀐 것과 사용자가 누른 것을 가려야 하는 화면(컴포지션 편집기의 섹션 미리 보기)이 쓴다.
   - 개정 83(53.12.8절): `TimeRuler::SetHandlesPlayheadKeys`를 더한다. 창의 명령이 화살표와 `Home`, `End`로 재생을 옮기는 화면(컴포지션 편집기)은 눈금 줄의 키를 끈다. 눈금을 긁은 뒤 초점이 눈금 줄에 남아도 같은 키가 같은 일을 한다. 가운데 긁기를 취소할 때 화면을 다시 평가하게 하던 것을 고쳤다.
   - 개정 82(53.12.4절): `TrackLaneView`의 처리기는 실행되는 동안에도 빈 것으로 뗄 수 있다. 메뉴나 두 번 누르기가 창을 닫으면 창이 처리기를 떼는데, 실행 중인 `Delegate`에 대입하면 치명적 오류였다. 같은 일을 하는 요소는 `ToolElements/Editing/ReplaceHandler.h`를 쓴다.
+  - 개정 86(53.12.4절): `TimeRuler`, `TrackLaneView`, `CurveView`는 쓰지 않는 키에 `KeyReply::Unhandled`를 준다. 기본 처리(`Element::OnKeyEvent`)는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꿔, 창의 `Left`·`Right` 단축키가 듣지 않았다. UE의 `SCurveEditorPanel::OnKeyDown`도 `FReply::Unhandled`다. 아무도 쓰지 않은 키는 그대로 초점을 옮긴다.
 
 | 절 | 내용 |
 |---|---|

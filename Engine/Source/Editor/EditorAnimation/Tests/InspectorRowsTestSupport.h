@@ -72,22 +72,40 @@ inline bool TipShows(ui::Element* element, StringView text) noexcept {
     return tip && HasText(tip.Value().Get(), text);
 }
 
+// 화면처럼 부모가 꺼졌으면 자식도 꺼진 것이다.
+inline bool IsUsable(const ui::Element& element) noexcept {
+    for (const ui::Element* at = &element; at != nullptr; at = at->Parent()) {
+        if (!at->IsEnabled()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 화면처럼 부르는 동안 element를 쥔다. 누른 단추가 메뉴를 닫으면 그 단추도 사라진다.
+inline bool Perform(ui::Element& element, ui::AccessibleAction action,
+                    const ui::AccessibleArgument& argument) noexcept {
+    const SharedPtr<ui::Element> held = element.Parent() != nullptr
+                                            ? element.Parent()->FindChild(&element)
+                                            : SharedPtr<ui::Element>();
+    return IsUsable(element) && element.PerformAccessibleAction(action, argument);
+}
+
 // 꺼진 단추는 눌리지 않는다. 눌렀으면 참이다.
 inline bool Press(ui::Button* button) noexcept {
-    return button != nullptr && button->IsEnabled() &&
-           button->PerformAccessibleAction(ui::AccessibleAction::Invoke, {});
+    return button != nullptr && Perform(*button, ui::AccessibleAction::Invoke, {});
 }
 
 inline bool Press(ui::CheckBox* box) noexcept {
-    return box != nullptr && box->IsEnabled() &&
-           box->PerformAccessibleAction(ui::AccessibleAction::Toggle, {});
+    return box != nullptr && Perform(*box, ui::AccessibleAction::Toggle, {});
 }
 
 // Enter로 확정한 것과 같다.
 inline bool Enter(ui::Element* root, double value, uint32 number = 0) noexcept {
     ui::NumericEntryBox* const box = Part<ui::NumericEntryBox>(root, number);
-    return box != nullptr && box->IsEnabled() && box->Spin() != nullptr &&
-           box->Spin()->PerformAccessibleAction(ui::AccessibleAction::SetNumber, {.number = value});
+    return box != nullptr && box->Spin() != nullptr &&
+           Perform(*box->Spin(), ui::AccessibleAction::SetNumber, {.number = value});
 }
 
 // 숫자 칸이 보이는 값이다. 빈 칸이면 비어 있다.

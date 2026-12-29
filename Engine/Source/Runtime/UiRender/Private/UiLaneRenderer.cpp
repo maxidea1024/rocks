@@ -1343,6 +1343,62 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
     return Result<graphics::TextureHandle>::Success(created.Value());
 }
 
+namespace {
+
+// batch가 읽는 텍스처 가운데 이 그래프에 이미 들어온 것이다(겹치지 않는다). 자기가 그리는 대상은
+// 뺀다 — 한 pass가 같은 텍스처를 읽으면서 쓴다고 선언하면 그래프가 프레임 전체를 거절한다.
+Result<Span<const render::GraphTexture>>
+FindImportedReads(render::RenderGraph& graph, const UiFrameBatch& batch,
+                  Span<const detail::UiMaterialBinding*> materials,
+                  render::GraphTexture target) noexcept {
+    using ResultType = Result<Span<const render::GraphTexture>>;
+    usize capacity = 0;
+    for (const UiFrameTexture& texture : batch.textures) {
+        capacity += texture.external ? 1 : 0;
+    }
+
+    for (const detail::UiMaterialBinding* material : materials) {
+        capacity += material != nullptr ? material->textureCount : 0;
+    }
+
+    if (capacity == 0) {
+        return ResultType::Success({});
+    }
+
+    auto reads = graph.Arena().TryNewArray<render::GraphTexture>(capacity);
+    if (!reads) {
+        return ResultType::Failure(reads.Error());
+    }
+
+    usize count = 0;
+    const auto add = [&](render::RenderHandle handle) noexcept {
+        const render::GraphTexture texture = graph.FindImportedTexture(handle);
+        bool isKnown = texture.IsNull() || texture == target;
+        for (usize index = 0; !isKnown && index < count; ++index) {
+            isKnown = reads.Value()[index] == texture;
+        }
+
+        if (!isKnown) {
+            reads.Value()[count++] = texture;
+        }
+    };
+    for (const UiFrameTexture& texture : batch.textures) {
+        if (texture.external) {
+            add(texture.handle);
+        }
+    }
+
+    for (const detail::UiMaterialBinding* material : materials) {
+        for (uint32 index = 0; material != nullptr && index < material->textureCount; ++index) {
+            add(material->textures[index].handle);
+        }
+    }
+
+    return ResultType::Success(Span<const render::GraphTexture>(reads.Value().Data(), count));
+}
+
+} // namespace
+
 Result<void> UiLaneRenderer::AddBatchPass(
     render::RenderGraph& graph, render::RenderLaneContext& context, const UiFrameBatch& batch,
     uint32 width, uint32 height, UiMaterialTargetKind targetKind, graphics::PixelFormat format,
@@ -1435,13 +1491,24 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
     const Span<const detail::UiMaterialBinding*> materials = resolvedMaterials.Value();
 
-    // 같은 그래프의 표면 pass가 그린 타깃을 읽으면 읽기 접근을 선언한다(전이). 그 밖의 텍스처
-    // (정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙). 머티리얼 텍스처도
-    // 같다. 흐림 지점에서 나눈 구간 pass(18.9절 1)는 모두 같은 버퍼·읽기를 선언한다.
+    auto importedReads = FindImportedReads(graph, batch, materials, target.texture);
+    if (!importedReads) {
+        return Result<void>::Failure(importedReads.Error());
+    }
+
+    // 같은 그래프의 표면 pass가 그린 타깃을 읽으면 읽기 접근을 선언한다(전이). 이 그래프에 이미
+    // 들어온 바깥 텍스처(같은 프레임에 장면이 그린 render target — RenderTargetTexture 6.1절)도
+    // 같다. 그 밖의 텍스처(정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙).
+    // 머티리얼 텍스처도 같다. 흐림 지점에서 나눈 구간 pass(18.9절 1)는 모두 같은 버퍼·읽기를
+    // 선언한다.
     const auto declareReads = [&](render::GraphPassAccesses& accesses) noexcept {
         if (draws) {
             accesses.Buffer(vertices, graphics::ResourceAccess::VertexOrIndex)
                 .Buffer(indices, graphics::ResourceAccess::VertexOrIndex);
+        }
+
+        for (const render::GraphTexture texture : importedReads.Value()) {
+            accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
         }
 
         const auto declareRead = [&](render::RenderHandle handle) noexcept {

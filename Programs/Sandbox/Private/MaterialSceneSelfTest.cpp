@@ -61,6 +61,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneTargetDraw.h"
 #include "MaterialSceneTerrain.h"
 #include "MaterialSceneTerrainBlend.h"
 #include "MaterialSceneTerrainContent.h"
@@ -73,6 +74,7 @@
 #include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneBakedTranslucency.h"
+#include "MaterialSceneVirtualTexture.h"
 #include "MaterialSceneVolumeLightmap.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -10041,14 +10043,15 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 Z(view 출력 대상 — 41.6a절 RS14a)다: 장면 X의 상자(엔진 기본 머티리얼)를 view 일곱으로
-// 그린다. 기준 view 셋은 렌더러의 표시 텍스처를 export하고, 대상 셋(RGBA8 sRGB 렌더 타깃 — UI 렌더
-// 타깃과 같은 형식)은 그래프 밖 handle로 바로 읽는다.
+// 장면 Z(view 출력 대상 — 41.6a절 RS14a)다: 장면 X의 상자(엔진 기본 머티리얼)를 view 아홉으로
+// 그린다. 기준 view 셋은 렌더러의 표시 텍스처를 export하고, 대상 다섯(RGBA8 sRGB 렌더 타깃 — UI
+// 렌더 타깃과 같은 형식)은 그래프 밖 handle로 바로 읽는다.
 constexpr render::RenderSceneId ViewportTargetSceneId{15, 1, 0};
 constexpr uint64 ViewportTargetExportFrame = FirstFrame + 1;
-constexpr uint32 ViewportTargetViewCount = 7;
-constexpr uint32 ViewportTargetCount = 3;
-// view 순서다: 기준 전체·왼쪽·오른쪽, 대상 A 전체, 대상 B 왼쪽·오른쪽, 대상 C 가운데.
+constexpr uint32 ViewportTargetViewCount = 9;
+constexpr uint32 ViewportTargetCount = 5;
+// view 순서다: 기준 전체·왼쪽·오른쪽, 대상 A 전체, 대상 B 왼쪽·오른쪽, 대상 C 가운데, 대상 D에
+// sprite가 D 자신을 읽는 전체, 대상 E에 sprite가 A를 읽는 전체.
 constexpr uint32 ViewportReferenceFull = 0;
 constexpr uint32 ViewportReferenceLeft = 1;
 constexpr uint32 ViewportReferenceRight = 2;
@@ -10056,6 +10059,11 @@ constexpr uint32 ViewportTargetFull = 3;
 constexpr uint32 ViewportTargetLeft = 4;
 constexpr uint32 ViewportTargetRight = 5;
 constexpr uint32 ViewportTargetCenter = 6;
+constexpr uint32 ViewportTargetSelfRead = 7;
+constexpr uint32 ViewportTargetOtherRead = 8;
+// 두 sprite의 카메라 앞 거리와 반 크기(cm)다.
+constexpr double ViewportTargetSpriteDistance = 100.0;
+constexpr float ViewportTargetSpriteHalf = 30.0f;
 
 void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -10064,7 +10072,7 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
                             const MaterialMesh& cube, Array<render::RenderHandle>& removals,
                             ViewportTargetReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
-    // 대상 셋을 만든다(렌더 타깃 — 초기 픽셀 없음).
+    // 대상을 만든다(렌더 타깃 — 초기 픽셀 없음).
     render::RenderHandle targets[ViewportTargetCount] = {};
     bool targetsReady = true;
     for (render::RenderHandle& target : targets) {
@@ -10186,8 +10194,30 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
     views[ViewportTargetCenter].outputTarget = render::RenderTextureRef{targets[2].slot};
     views[ViewportTargetCenter].outputTargetSize = out.size;
     views[ViewportTargetCenter].outputClear = LinearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    views[ViewportTargetSelfRead] = views[ViewportReferenceFull];
+    views[ViewportTargetSelfRead].outputTarget = render::RenderTextureRef{targets[3].slot};
+    views[ViewportTargetSelfRead].outputTargetSize = out.size;
+    views[ViewportTargetOtherRead] = views[ViewportReferenceFull];
+    views[ViewportTargetOtherRead].outputTarget = render::RenderTextureRef{targets[4].slot};
+    views[ViewportTargetOtherRead].outputTargetSize = out.size;
     for (uint32 index = 0; index < ViewportTargetViewCount; ++index) {
         views[index].id = render::ViewId{SlotHandle{index, 1}};
+    }
+
+    // 출력 대상에 바로 합성하는 디버그 sprite 둘이다(RenderTargetTexture 5.3절). 앞의 것은 자기가
+    // 그리는 대상을 읽으므로 그리지 않는다. 뒤의 것은 같은 그래프의 앞 view가 쓴 대상을 읽는다.
+    render::RenderSimpleSprite sprites[2];
+    render::RenderSimpleElementSet sets[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        sprites[index].position = Vec3d(CameraX + ViewportTargetSpriteDistance, 0.0, 0.0);
+        sprites[index].texture = render::RenderTextureRef{targets[index == 0 ? 3 : 0].slot};
+        sprites[index].sizeX = ViewportTargetSpriteHalf;
+        sprites[index].sizeY = ViewportTargetSpriteHalf;
+        sprites[index].maskReference = 0.0f;
+        sets[index].collection = render::RenderSimpleElementCollection::Debug;
+        sets[index].group = render::RenderDepthGroup::Foreground;
+        sets[index].view = views[index == 0 ? ViewportTargetSelfRead : ViewportTargetOtherRead].id;
+        sets[index].sprites = Span<const render::RenderSimpleSprite>(&sprites[index], 1);
     }
 
     const uint32 referenceViews[] = {ViewportReferenceFull, ViewportReferenceLeft,
@@ -10196,6 +10226,7 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = ViewportTargetSceneId;
         packet.views = Span<const render::ViewDesc>(views, ViewportTargetViewCount);
+        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 2);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
@@ -10223,7 +10254,7 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
                                     frameRetired)
                      .IsOk() &&
                  outputs.Size() == ViewportTargetViewCount;
-            Check(ok, "scene Z applies, uploads and adds the scene passes of seven views");
+            Check(ok, "scene Z applies, uploads and adds the scene passes of nine views");
             if (ok && frame == ViewportTargetExportFrame) {
                 for (uint32 index = 0; ok && index < 3; ++index) {
                     const render::GraphTexture texture =
@@ -10260,7 +10291,9 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
                 ReadExported(device, handles, exported[2], fullBytes, out.referenceRight) &&
                 ReadExported(device, handles, targets[0], fullBytes, out.targetA) &&
                 ReadExported(device, handles, targets[1], fullBytes, out.targetB) &&
-                ReadExported(device, handles, targets[2], fullBytes, out.targetC);
+                ReadExported(device, handles, targets[2], fullBytes, out.targetC) &&
+                ReadExported(device, handles, targets[3], fullBytes, out.targetD) &&
+                ReadExported(device, handles, targets[4], fullBytes, out.targetE);
             Check(out.present, "scene Z outputs read back");
         }
 
@@ -25513,6 +25546,72 @@ void RunTerrainGrassContent(const char* name, graphics::Device& device, Allocato
     RunTerrainGrassScene(input, &Check);
 }
 
+// 장면 TD(MaterialSceneTargetDraw.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다. 머티리얼은
+// 장면이 manager에서 스스로 읽는다.
+void RunTargetDrawContent(const char* name, graphics::Device& device, Allocator& allocator,
+                          render::RenderLane& lane, render::EngineRenderResources& resources,
+                          const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                          const MaterialMesh& plane, AssetManager& manager,
+                          const CookedManifest& manifest,
+                          Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    TargetDrawSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.assets = &manager;
+    input.manifest = &manifest;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.plane = MeshDescOf(plane, true);
+    input.removals = &removals;
+    RunTargetDrawScene(input, &Check);
+}
+
+// 장면 VT(MaterialSceneVirtualTexture.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
+// 머티리얼은 장면이 manager에서 스스로 읽는다.
+void RunVirtualTextureContent(const char* name, graphics::Device& device, Allocator& allocator,
+                              render::RenderLane& lane, render::EngineRenderResources& resources,
+                              const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                              const MaterialMesh& plane, AssetManager& manager,
+                              const CookedManifest& manifest,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    VirtualTextureSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.assets = &manager;
+    input.manifest = &manifest;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.plane = MeshDescOf(plane, true);
+    input.removals = &removals;
+    RunVirtualTextureScene(input, &Check);
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 장면 TW와 PM(MaterialSceneTerrainWorld.h, MaterialSceneProceduralMesh.h,
 // MaterialSceneDynamicMesh.h)에 이 self-test의
@@ -35772,6 +35871,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (testContent && MaterialSceneSelected("TG")) {
                 RunTerrainGrassContent(name, device, allocator, lane, resources, cooked.Host(),
                                        content, removals);
+            }
+
+            // 장면 TD(render target에 머티리얼 그리기 — RenderTargetTexture 7.6절 RT6c): 대상의
+            // 픽셀이 CPU 식과 같고, 같은 프레임의 view가 그린 대상을 읽는다.
+            if (meshes && testContent) {
+                RunTargetDrawContent(name, device, allocator, lane, resources, cooked.Host(),
+                                     content, plane, manager, manifest, removals);
+            }
+
+            // 장면 VT(런타임 가상 텍스처 — Docs/Design/VirtualTexture 7.9절 VT5e): 판마다 가상
+            // 텍스처에서 읽은 값과 고른 mip level이 CPU 식과 같다.
+            if (meshes && testContent && MaterialSceneSelected("VT")) {
+                RunVirtualTextureContent(name, device, allocator, lane, resources, cooked.Host(),
+                                         content, plane, manager, manifest, removals);
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가

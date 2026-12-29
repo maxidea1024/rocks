@@ -8,10 +8,12 @@
 #include "AnimationGraphPreviewTestBench.h"
 #include "InspectorRowsTestSupport.h"
 
+#include <AnimationGraph/AnimationGraphRole.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
 #include <Base/InitializerList.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -172,7 +174,43 @@ struct ParametersBench : GraphPreviewBench {
 
     // 이름이 name인 요청을 기다리는 노드를 그래프에 넣는다. 메뉴는 조건 그래프에만 내지만 이름은
     // 어느 그래프에서든 모은다.
-    bool AddRequestNode(uint64 id, StringView name) noexcept {
+    // 상태 둘을 이어 전이를 만들고 그 조건 그래프를 준다. 보이는 그래프는 그대로다. 실패하면 빈
+    // id다.
+    Guid MakeCondition() noexcept {
+        constexpr Vec2 MachineSpot{-300, 300};
+        if (!AddFromMenu("State Machine", MachineSpot) ||
+            !DoubleClick(FindNode(AnimationStateMachineNodeKey)) ||
+            !AddFromMenu("State", {200, 0})) {
+            return {};
+        }
+
+        const Guid from = FindNode(AnimationStateNodeKey);
+        // 메뉴로 만든 노드는 골라진 채다.
+        if (!AddFromMenu("State", {600, 0}) || Canvas().Selection().Count() != 1) {
+            return {};
+        }
+
+        const Guid to = *Canvas().Selection().begin();
+        if (from == to || !Connect(from, "Out", to, "In")) {
+            return {};
+        }
+
+        Guid condition{};
+        const Guid transition = FindNode(AnimationStateTransitionNodeKey);
+        {
+            auto read = Canvas().Model()->Read();
+            const nodegraph::Graph* const owned =
+                read ? nodegraph::FindOwnedGraph(read.Value().Document(), transition,
+                                                 static_cast<uint32>(AnimationGraphRole::Condition))
+                     : nullptr;
+            condition = owned != nullptr ? owned->id : Guid{};
+        }
+
+        return graphWindow->Navigator().GoToParent() && Settle() ? condition : Guid{};
+    }
+
+    // 조건 그래프 graph에 전이 요청 name을 기다리는 노드를 더한다.
+    bool AddRequestNode(Guid graph, uint64 id, StringView name) noexcept {
         nodegraph::NodePropertyWriter writer(
             screen.allocator, GeneratedType<AnimationTransitionRequestedProperties>::Schema());
         if (!writer.WriteText("name", name)) {
@@ -195,7 +233,7 @@ struct ParametersBench : GraphPreviewBench {
         nodegraph::NodeLayout layout(screen.allocator);
         layout.node = node.id;
         nodegraph::GraphCommandList list(screen.allocator);
-        return list.AddNode(Canvas().Graph(), node, layout) && Execute(list) && Settle();
+        return list.AddNode(graph, node, layout) && Execute(list) && Settle();
     }
 
     // 부르는 그래프의 안쪽에 파라미터 Depth가 있는 그래프를 부르는 노드를 더하고, 바깥 창을 다시
@@ -630,7 +668,8 @@ TEST(EditorAnimation_PreviewParametersRequestTransitions) {
     ParametersBench bench;
     REQUIRE(bench.OpenPlayable());
     const SharedPtr<ui::Element> cell = bench.Cell(Rows::RequestNameKey());
-    ui::Button* const button = Part<ui::Button>(cell);
+    // 첫 Button은 이름 칸의 목록을 여는 MenuAnchor다.
+    ui::Button* const button = Part<ui::Button>(cell, 1);
     REQUIRE(button != nullptr);
     // 이름이 있어도 재생하지 않으면 부탁할 수 없다.
     REQUIRE(bench.TypeRequest("Jump"));
@@ -654,7 +693,9 @@ TEST(EditorAnimation_PreviewParametersRequestTransitions) {
 TEST(EditorAnimation_PreviewParametersSuggestTransitions) {
     ParametersBench bench;
     REQUIRE(bench.OpenPlaying());
-    REQUIRE(bench.AddRequestNode(0xa1, "Land") && bench.AddRequestNode(0xa2, "Jump"));
+    const Guid condition = bench.MakeCondition();
+    REQUIRE(condition != Guid{} && bench.AddRequestNode(condition, 0xa1, "Land") &&
+            bench.AddRequestNode(condition, 0xa2, "Jump"));
     REQUIRE(!bench.Lines().CanRequest());
     ui::SuggestionTextBox* box = bench.OpenRequestNames();
     REQUIRE(box != nullptr && box->Suggestions().Size() == 2);

@@ -86,7 +86,13 @@ namespace {
     X(fillCollisionUnderTerrainForNavmesh, Overridable)                                            \
     X(stripPhysicsWhenCookedServer, Overridable)                                                   \
     X(grassTypeOverrides, Overridable)                                                             \
-    X(enablePolyte, Inherited)
+    X(enablePolyte, Inherited)                                                                     \
+    X(virtualTextures, Overridable)                                                                \
+    X(virtualTextureRenderWithQuad, Overridable)                                                   \
+    X(virtualTextureQuadHighQuality, Overridable)                                                  \
+    X(virtualTextureNumLods, Overridable)                                                          \
+    X(virtualTextureLodBias, Overridable)                                                          \
+    X(virtualTextureMainPass, Overridable)
 
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
 #define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X)                                                  \

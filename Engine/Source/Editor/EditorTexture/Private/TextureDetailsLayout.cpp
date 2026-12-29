@@ -5,6 +5,7 @@
 #include "TextureDetailsLayout.h"
 
 #include "EditorTextureLog.h"
+#include "TextureBytesText.h"
 #include "TexturePreviewPanel.h"
 
 #include <Core/Delegate.h>
@@ -16,6 +17,7 @@
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -34,13 +36,6 @@ constexpr TextLiteral TextureUnknownText = Loc("TextureEditor.Details.Unknown", 
 constexpr TextLiteral TextureSizeText = Loc("TextureEditor.Details.Size", "{Width} × {Height}");
 constexpr TextLiteral TextureSlicedSizeText =
     Loc("TextureEditor.Details.SlicedSize", "{Width} × {Height} × {Slices}");
-constexpr TextLiteral TextureKilobytesText = Loc("TextureEditor.Details.Kilobytes", "{Size} KB");
-constexpr TextLiteral TextureMegabytesText =
-    Loc("TextureEditor.Details.Megabytes", "{Whole}.{Tenth} MB");
-
-constexpr uint64 BytesPerKilobyte = 1024;
-constexpr uint64 BytesPerMegabyte = BytesPerKilobyte * 1024;
-constexpr uint64 TenthsPerUnit = 10;
 
 struct TextureInfoRow {
     TextureDetailsLayout::Row row;
@@ -102,19 +97,6 @@ Text SizeText(uint32 width, uint32 height, uint32 slices) noexcept {
                         {{"Width", Text::Integer(width)}, {"Height", Text::Integer(height)}});
 }
 
-Text BytesText(uint64 bytes) noexcept {
-    if (bytes < BytesPerMegabyte) {
-        const uint64 kilobytes = (bytes + BytesPerKilobyte - 1) / BytesPerKilobyte;
-        return Text::Format(Text(TextureKilobytesText),
-                            {{"Size", Text::Integer(static_cast<int64>(kilobytes))}});
-    }
-
-    const uint64 tenths = (bytes * TenthsPerUnit + BytesPerMegabyte / 2) / BytesPerMegabyte;
-    return Text::Format(Text(TextureMegabytesText),
-                        {{"Whole", Text::Integer(static_cast<int64>(tenths / TenthsPerUnit))},
-                         {"Tenth", Text::Integer(static_cast<int64>(tenths % TenthsPerUnit))}});
-}
-
 // 올라간 mip의 GPU 바이트다.
 uint64 ResidentBytes(const TextureRenderInfo& info) noexcept {
     const uint32 base = info.baseMip;
@@ -160,14 +142,24 @@ Text TextureDetailsLayout::ValueOf(Row row) const noexcept {
     case Row::Mips:
         return Text::Integer(info->mips);
     default:
-        return BytesText(ResidentBytes(*info));
+        return TextureBytesText(ResidentBytes(*info));
     }
+}
+
+bool TextureDetailsLayout::ShowsRow(Row row) const noexcept {
+    return !isRenderTarget_ || (row != Row::ImportedSize && row != Row::SourceFormat);
 }
 
 void TextureDetailsLayout::ReadSource(InspectorLayoutBuilder& layout) noexcept {
     sourceFormat_ = TextureSourceFormat::Invalid;
+    isRenderTarget_ = false;
     if (layout.Targets().IsEmpty()) {
         return;
+    }
+
+    if (auto type = layout.Registry().AcquireType(layout.Access(), layout.Targets()[0])) {
+        TextureDimension dimension = TextureDimension::Texture2D;
+        isRenderTarget_ = RenderTargetDimensionOf(type.Value(), dimension);
     }
 
     auto borrowed = layout.Registry().Resolve<Texture>(layout.Access(), layout.Targets()[0]);
@@ -195,8 +187,18 @@ Result<void> TextureDetailsLayout::Customize(InspectorLayoutBuilder& layout) noe
         return edited;
     }
 
+    if (isRenderTarget_) {
+        if (auto added = memoryRow_.Add(layout, TextureInfoCategory); !added) {
+            return added;
+        }
+    }
+
     const TextureDetailsLayout* self = this;
     for (const TextureInfoRow& info : TextureInfoRows) {
+        if (!ShowsRow(info.row)) {
+            continue;
+        }
+
         InspectorCustomRow row;
         row.tag = info.tag;
         row.name = Text(info.name);

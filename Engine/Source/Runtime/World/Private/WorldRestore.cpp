@@ -31,6 +31,15 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
                                          Span<const ObjectHandle> imports,
                                          const ObjectSlotHold& hold, uint32 position,
                                          WorldRestoreLoaded onLoaded) noexcept {
+    return RestoreActorOrLevelScript(level, snapshot, imports, hold, position, onLoaded, false);
+}
+
+Result<ObjectHandle> World::RestoreActorOrLevelScript(ObjectHandle level,
+                                                      Span<const uint8> snapshot,
+                                                      Span<const ObjectHandle> imports,
+                                                      const ObjectSlotHold& hold, uint32 position,
+                                                      WorldRestoreLoaded onLoaded,
+                                                      bool levelScript) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -48,6 +57,10 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
     const LevelRecord* levelRecord = FindLevelRecord(level);
     if (levelRecord == nullptr || levelRecord->pendingDestroy) {
         return Result<ObjectHandle>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (levelScript && !levelRecord->levelScript.IsNull()) {
+        return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
     }
 
     const bool clustered = levelRecord->clustered;
@@ -154,9 +167,10 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
         return undoInsert(collected.Error());
     }
 
-    // 레벨 스크립트는 삭제가 막혀 있어 되살릴 일이 없다(LS4 undo가 따로 정한다 — LevelScript
-    // 11.4절).
-    if (auto allowed = RejectLevelScriptBatch(batch); !allowed) {
+    // 레벨 스크립트는 RestoreLevelScript만 되살린다(LevelScript 11.10절).
+    if (auto allowed =
+            levelScript ? CheckRestoredLevelScript(batch) : RejectLevelScriptBatch(batch);
+        !allowed) {
         return undoInsert(allowed.Error());
     }
 

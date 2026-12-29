@@ -11,13 +11,17 @@
 #define RENDER_PATH_FORWARD_PLUS 0
 // 생성 원문의 closure 함수를 컴파일한다(closure를 낸 머티리얼만).
 #define MATERIAL_PASS_LAYERED_SURFACE 1
+// 가상 텍스처의 피드백을 카드의 자리에 적는다(Docs/Design/VirtualTexture 7.8절). 버리는 픽셀이 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_FEEDBACK_WHOLE_TARGET 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Radia/RadiaCardSurface.rsh"
 
 VertexInputVaryings RadiaCardCaptureVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    return RadiaCardVertex(input, instanceId);
+    return MeshPassMaterialVertexWithoutOffset(input, instanceId);
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void RadiaCardCapturePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                            out float4 albedo : SV_Target0, out float4 normal : SV_Target1,
                            out float4 emissive : SV_Target2) {
@@ -29,4 +33,5 @@ void RadiaCardCapturePixel(VertexInputVaryings varyings, bool isFrontFace : SV_I
     albedo = texel.albedo;
     normal = texel.normal;
     emissive = texel.emissive;
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }

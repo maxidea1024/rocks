@@ -144,8 +144,10 @@ private:
                           Draft& draft) noexcept;
     // 줄을 형제끼리 이어지게 놓는다.
     static Result<void> Arrange(const AnimationGraphMemberList& list, Draft& draft) noexcept;
-    // 이름과 번째가 같은 앞 줄의 키다. 없으면 새 키다. hint는 먼저 볼 번호다.
-    uint64 TakeParameterKey(Name name, uint32 occurrence, usize hint) noexcept;
+    // parameters의 index번째 줄이 쓸 키다. 이름과 번째가 같은 앞 줄의 것이고, 없으면 같은 자리에서
+    // 이름만 바뀐 줄의 것이다(수가 그대로이고 옛 이름이 사라졌다). 그것도 없으면 새 키다.
+    uint64 TakeParameterKey(Span<const AnimationGraphParameter> parameters, usize index,
+                            uint32 occurrence) noexcept;
     bool IsSame(const Draft& draft) const noexcept;
     // 검색어에 맞는 줄로 children과 ranges를 채운다.
     static Result<void> Choose(Span<const AnimationGraphMember> members, Span<const uint32> order,

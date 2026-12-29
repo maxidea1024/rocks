@@ -798,6 +798,79 @@ Result<void> GlesDevice::CopyTexture(TextureHandle destination, TextureHandle so
     return Result<void>::Success();
 }
 
+bool GlesDevice::CanCopyBetweenFormats(const TextureRecord& destination,
+                                       const TextureRecord& source) const noexcept {
+    if (destination.format == source.format) {
+        return true;
+    }
+
+    // BGRA8Unorm은 확장의 BGRA 저장소이거나 채널을 바꿔 읽는 RGBA 저장소이고, 그 sRGB 짝은 늘 뒤의
+    // 것이다. 두 저장소 사이의 복사는 명세의 호환 표에 없다.
+    const PixelFormat pair[] = {destination.format, source.format};
+    for (const PixelFormat format : pair) {
+        if (format == PixelFormat::BGRA8Unorm && features_.textureBgra8) {
+            return false;
+        }
+    }
+
+    // 데스크톱 GL의 복사 호환 표에는 ETC2·EAC·ASTC가 없다(ARB_copy_image 이슈 10은 같은 형식끼리만
+    // 정한다). ES 3.2 표 16.3에는 있다.
+    const PixelCompression compression = GetPixelFormatInfo(destination.format).compression;
+    const bool mobileBlocks =
+        compression == PixelCompression::ETC2 || compression == PixelCompression::ASTC;
+    return !mobileBlocks || !platform_->Info().desktopContext;
+}
+
+Result<void> GlesDevice::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                           const TextureCopyRegion& region) noexcept {
+    if (!recording_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    FlushPixelWrites();
+
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto attached = [this](TextureHandle handle) noexcept {
+        for (uint32 index = 0; index < pass_.colorCount; ++index) {
+            if (pass_.colors[index] == handle) {
+                return true;
+            }
+        }
+
+        return handle == pass_.depth;
+    };
+    const bool usable = destination != source && !to->isView && !from->isView &&
+                        !attached(destination) && !attached(source);
+    auto layout =
+        usable ? CheckTextureCopyRegion(Caps(), DescribeRecord(*to), DescribeRecord(*from), region)
+               : Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    if (!layout) {
+        Diagnostic message;
+        message.Text(
+            "texture region copy needs two distinct non-view 2D textures outside the current "
+            "pass, copyable formats and a region inside both mips");
+        return Reject(message, layout.Error());
+    }
+
+    if (!CanCopyBetweenFormats(*to, *from)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 크기는 원본 texel이다. 대상이 블록 형식이면 texel 하나가 블록 하나가 된다. cube는 z가 면이다.
+    gl_.CopyImageSubData(from->texture, from->target, static_cast<GLint>(region.sourceMip),
+                         region.sourceOffset.x, region.sourceOffset.y,
+                         static_cast<GLint>(region.sourceSlice), to->texture, to->target,
+                         static_cast<GLint>(region.destinationMip), region.destinationOffset.x,
+                         region.destinationOffset.y, static_cast<GLint>(region.destinationSlice),
+                         region.size.x, region.size.y, 1);
+    return Result<void>::Success();
+}
+
 Result<void> GlesDevice::ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept {
     if (!recording_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

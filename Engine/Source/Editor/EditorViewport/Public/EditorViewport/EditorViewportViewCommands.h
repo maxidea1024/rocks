@@ -31,10 +31,11 @@ MapEditorViewportViewCommands(ui::CommandList& list, EditorViewportView& view) n
 ROCKS_EDITORVIEWPORT_API Result<void>
 MapEditorViewportDisplayCommands(ui::CommandList& list, EditorViewportDisplay& display) noexcept;
 
-// 구운 조명을 보는 명령(Optimization 묶음의 보기 모드, 볼륨 라이트맵 표본 토글)의 동작을 list에
-// 넣는다(Docs/Design/Ignis 14.19.7절). 레벨 viewport만 부른다. 에셋 미리보기에는 구운 조명이 없고,
-// 넣지 않은 명령은 메뉴와 단축키에서 빠진다. 수명과 오류는 MapEditorViewportViewCommands와 같다.
+// 레벨에서만 뜻이 있는 명령(Optimization 묶음의 보기 모드, 볼륨 라이트맵 표본 토글, 가상 텍스처에만
+// 그리는 물체의 토글)의 동작을 list에 넣는다(Docs/Design/Ignis 14.19.7절, VirtualTexture 9.1.5절).
+// 레벨 viewport만 부른다. 에셋 미리보기에는 구운 조명과 가상 텍스처 볼륨이 없고, 넣지 않은 명령은
+// 메뉴와 단축키에서 빠진다. 수명과 오류는 MapEditorViewportViewCommands와 같다.
 ROCKS_EDITORVIEWPORT_API Result<void>
-MapEditorViewportLightingCommands(ui::CommandList& list, EditorViewportView& view) noexcept;
+MapEditorViewportLevelCommands(ui::CommandList& list, EditorViewportView& view) noexcept;
 
 } // namespace rocks::editor

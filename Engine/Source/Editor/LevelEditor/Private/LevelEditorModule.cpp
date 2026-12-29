@@ -1,4 +1,7 @@
 #include "LevelEditorLog.h"
+#include "LevelScript/LevelScriptMenu.h"
+#include "LevelScript/LevelScriptOpener.h"
+#include "LevelScript/LevelScriptReferences.h"
 #include "Modes/EditorModesTab.h"
 #include "Modes/LevelEditorModes.h"
 #include "Modes/LevelModeCommands.h"
@@ -56,10 +59,10 @@ constexpr TextLiteral OutlinerName = Loc("LevelEditor.Panel.Outliner", "Outliner
 // LevelEditor_Layout_v1.8의 오른쪽 기둥, 몫 1 : 0.25).
 constexpr float OutlinerShare = 0.2f;
 
-Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
-                                                 ShellExtensions* extensions,
-                                                 LevelViewportTracker* viewports,
-                                                 EditorModeManager* modes) noexcept {
+Result<SharedPtr<ui::Element>>
+MakeOutlinerPanel(const PanelContext& context, ShellExtensions* extensions,
+                  LevelViewportTracker* viewports, EditorModeManager* modes,
+                  LevelScriptOpener* levelScripts, LevelScriptReferences* references) noexcept {
     if (context.levels == nullptr || !context.shaper) {
         Log::Error(LogLevelEditor,
                    "The Outliner panel needs the shell level session and text shaper");
@@ -87,6 +90,7 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
     panel.Value()->SetViewports(viewports);
     // 편집 명령(Delete 등)은 활성 편집 모드가 먼저 답한다(51장 STD336).
     panel.Value()->SetModes(modes);
+    panel.Value()->SetLevelScripts(levelScripts, references);
     // 셸 안(Outliner는 레벨 세션이 있어야 선다)인데 창 명령 목록이 없으면 빈 화면 단추가 빠진다.
     if (!context.mainFrameCommands) {
         Log::Warning(LogLevelEditor,
@@ -101,7 +105,12 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
                                    .tryout = context.tryout,
                                    .assets = context.assets,
                                    .browsing = context.assetBrowsing,
-                                   .kinds = context.kinds});
+                                   .kinds = context.kinds,
+                                   .sparks = context.sparks,
+                                   .sourceCode = context.sourceCode,
+                                   .notifications = context.notifications,
+                                   .window = panel.Value().Get(),
+                                   .shaper = context.shaper});
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));
@@ -294,6 +303,8 @@ private:
         token_.Reset();
         modeCommands_.Stop();
         menus_.Reset();
+        levelScriptsToken_.Reset();
+        levelScriptReferencesToken_.Reset();
         placement_.SetViewports(nullptr);
         commandsToken_.Reset();
     }
@@ -331,14 +342,17 @@ private:
         ShellExtensions* extensions = &shell.Extensions();
         LevelViewportTracker* viewports = &viewportTracker_;
         EditorModeManager* modes = &modes_.Manager();
+        LevelScriptOpener* levelScripts = &levelScripts_;
+        LevelScriptReferences* references = &levelScriptReferences_;
         auto token = shell.Extensions().RegisterPanel(
             {.panel = {.id = OutlinerPanelId,
                        .displayName = OutlinerName,
                        .owner = LevelEditorModuleName,
                        .makeContent = PanelContentFactory::CreateLambda(
-                           [extensions, viewports,
-                            modes](const PanelContext& panelContext) noexcept {
-                               return MakeOutlinerPanel(panelContext, extensions, viewports, modes);
+                           [extensions, viewports, modes, levelScripts,
+                            references](const PanelContext& panelContext) noexcept {
+                               return MakeOutlinerPanel(panelContext, extensions, viewports, modes,
+                                                        levelScripts, references);
                            }),
                        .icon = panel_icons::Outliner},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
@@ -391,6 +405,20 @@ private:
             }
         }
 
+        // 그 메뉴의 Level Scripts 묶음과 기다리기의 프레임 확장이다(LevelScript 11.10절).
+        if (added) {
+            added = levelScriptMenu_.Register(shell.Menus(), menus.Value());
+            if (added) {
+                added = RegisterLevelScripts(shell.Extensions(), context.Lease());
+            }
+
+            if (!added) {
+                Log::Error(LogLevelEditor,
+                           "The level script commands could not be registered ({Error})",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
         // 레벨 viewport 툴바(37.12절 6)도 같은 소유자다.
         if (added) {
             added = viewportToolbar_.Register(shell.Menus(), menus.Value());
@@ -416,6 +444,8 @@ private:
             viewport.Value().Reset();
             token.Value().Reset();
             menus.Value().Reset();
+            levelScriptsToken_.Reset();
+            levelScriptReferencesToken_.Reset();
             commandsToken_.Reset();
             return added;
         }
@@ -425,6 +455,39 @@ private:
         token_ = Move(token.Value());
         viewportToken_ = Move(viewport.Value());
         menus_ = Move(menus.Value());
+        return Result<void>::Success();
+    }
+
+    // 레벨 스크립트 열기와 참조 추가가 컴파일을 기다리는 동안 셸 프레임을 받는다. 셸에서 떨어지기
+    // 전에 기다리기를 끝낸다.
+    Result<void> RegisterLevelScripts(ShellExtensions& extensions,
+                                      const ModuleLease& lease) noexcept {
+        auto token = extensions.RegisterFrameExtension(
+            {.owner = LevelEditorModuleName,
+             .update = Delegate<void()>::CreateRaw(&levelScripts_, &LevelScriptOpener::Update),
+             .needsFrames =
+                 Delegate<bool()>::CreateRaw(&levelScripts_, &LevelScriptOpener::NeedsFrames),
+             .detach = Delegate<void()>::CreateRaw(&levelScripts_, &LevelScriptOpener::Detach),
+             .lease = lease});
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        auto references = extensions.RegisterFrameExtension(
+            {.owner = LevelEditorModuleName,
+             .update = Delegate<void()>::CreateRaw(&levelScriptReferences_,
+                                                   &LevelScriptReferences::Update),
+             .needsFrames = Delegate<bool()>::CreateRaw(&levelScriptReferences_,
+                                                        &LevelScriptReferences::NeedsFrames),
+             .detach = Delegate<void()>::CreateRaw(&levelScriptReferences_,
+                                                   &LevelScriptReferences::Detach),
+             .lease = lease});
+        if (!references) {
+            return Result<void>::Failure(references.Error());
+        }
+
+        levelScriptsToken_ = Move(token.Value());
+        levelScriptReferencesToken_ = Move(references.Value());
         return Result<void>::Success();
     }
 
@@ -516,6 +579,9 @@ private:
     PlacementMenus placement_{allocator_};
     LevelSelectMenu selectMenu_{allocator_};
     WorldOverrideMenu worldOverride_{allocator_};
+    LevelScriptOpener levelScripts_{allocator_};
+    LevelScriptReferences levelScriptReferences_{allocator_};
+    LevelScriptMenu levelScriptMenu_{allocator_, levelScripts_};
     LevelViewportToolbar viewportToolbar_{allocator_};
     // 레벨 viewport 패널이 쓰는 모듈 객체다(패널 확장 토큰보다 먼저 선언 — 패널이 모두 부서진 뒤
     // 부서진다, 37.12절 5·7).
@@ -530,6 +596,8 @@ private:
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
     ShellExtensionToken thumbnailToken_;
+    ShellExtensionToken levelScriptsToken_;
+    ShellExtensionToken levelScriptReferencesToken_;
     ShellExtensionToken activeViewportToken_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;

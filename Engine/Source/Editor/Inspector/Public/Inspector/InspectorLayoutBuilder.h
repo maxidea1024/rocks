@@ -242,6 +242,10 @@ struct InspectorRowUi {
 // 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은 InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자
 // 정의 빌더 머리 행 CopyAction·PasteAction). menuItems는 머리 행 메뉴에 더할 항목이다(행의 것과
 // 같다). afterFields가 참이면 범주의 필드 행 뒤에 온다(맨 위 묶음만 — 29장 ST6d13).
+// expandOnBuild가 참이면 이번에 지은 뒤 사용자가 펼친 것처럼 펼친다(접힘 기억보다 앞선다). 배치가
+// 접힌 묶음에 행을 더한 다음 한 번만 준다(29장 ST6d19). currentName이 있으면 값을 다시 읽을
+// 때마다 물어 name 대신 쓴다(29장 ST6d20). 값에서 온 이름이 바뀌어도 다시 짓지 않는다. 이름 칸은
+// makeWholeRow를 준 배치가 스스로 고치고, 이 이름은 검색과 접근성에 쓰인다.
 //
 // 사용 예(Surface 묶음 안의 Detail 묶음):
 //   InspectorCustomGroup inner;
@@ -265,6 +269,8 @@ struct InspectorCustomGroup {
     Span<InspectorRowMenuItem> menuItems{};
     Span<InspectorCustomRow> rows{};
     bool afterFields = false;
+    bool expandOnBuild = false;
+    Delegate<Text()> currentName{};
 };
 
 // 보기 원본이 쥐는 다시 짓기 신호다(공개 API 아님 — InspectorRefreshRequest가 약하게 가리킨다,
@@ -405,6 +411,15 @@ public:
     // 사용 예(WorldSettings의 ClassRef<Actor> 필드를 GameDirector로):
     //   layout.RestrictFieldClass("directorOverride", GeneratedType<GameDirector>::Id());
     Result<void> RestrictFieldClass(StringView toolName, TypeId base) noexcept;
+    // 기준 타입의 최상위 필드 하나와 그 아래 행의 에셋 참조(AssetId·SoftObjectRef·에셋 문서의 객체
+    // 참조)가 받는 에셋을 base나 그 파생(interface면 구현도)으로 더 좁힌다(필드 형을 적은 모듈이 그
+    // 에셋 형을 몰라 SoftObjectRef<Object>로 둔 칸). 고르는 창의 후보, Use Selected, 끌어 놓기,
+    // 붙여 넣기에 걸리고 지금 값의 표시는 바꾸지 않는다. 그 밖의 규칙과 오류는 RestrictFieldClass와
+    // 같다.
+    //
+    // 사용 예(물체가 그려 넣을 가상 텍스처 목록):
+    //   layout.RestrictFieldAsset("virtualTextures", GeneratedType<RuntimeVirtualTexture>::Id());
+    Result<void> RestrictFieldAsset(StringView toolName, TypeId base) noexcept;
     // 기준 타입의 최상위 필드 하나의 행에 배치가 여닫는 체크 상자를 둔다(29장 ST6d14 — 규칙은
     // InspectorFieldToggle). 필드 자신의 인라인 토글 상자를 대신한다. 상자와 되돌리기는 타입의
     // CanEdit가 거부한 행에서도 눌린다(그 잠금을 여닫는 상자다). 같은 필드에 여러 번이면 마지막
@@ -547,6 +562,8 @@ public:
     bool IsInitiallyCollapsed(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
+    // RestrictFieldAsset의 마지막 기록 base다(없으면 빈 TypeId).
+    TypeId FieldAssetOf(StringView toolName) const noexcept;
     // SetFieldToggle의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
     SharedPtr<InspectorFieldToggle> FieldToggleOf(StringView toolName) const noexcept;
     // 도구 이름 tools를 이은 경로의 SetFieldOptions 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
@@ -602,6 +619,8 @@ public:
         bool inPlace = false;
         // 그 행을 만들지 않는다(inPlace만 — InspectorFieldEdit::hidden).
         bool hidden = false;
+        bool expandOnBuild = false;
+        Delegate<Text()> currentName{};
         InspectorCustomRow row{};
         // 행 메뉴 항목이다(row.menuItems에서 옮겼다 — 기록의 row.menuItems는 빈 Span).
         Array<InspectorRowMenuItem> menuItems;
@@ -658,6 +677,7 @@ private:
         HiddenCategory,
         HiddenField,
         FieldClass,
+        FieldAsset,
         FieldToggle,
         FieldNote,
         FieldOptions,
@@ -676,7 +696,7 @@ private:
         // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text). SetFieldNote에서는
         // 안내다.
         Text displayName{};
-        // 좁힐 클래스다(RestrictFieldClass만).
+        // 좁힐 형이다(RestrictFieldClass와 RestrictFieldAsset만).
         TypeId type{};
         // 범주 머리 내용 공장이다(SetCategoryHeader만).
         InspectorRowFactory header{};

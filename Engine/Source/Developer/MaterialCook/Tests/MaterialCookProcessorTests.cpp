@@ -342,6 +342,7 @@ TEST(MaterialCook_ProcessorClassifiesBuildDependencies) {
                  {GeneratedType<MaterialInstance>::Id(), CookDependencyRule::Through},
                  {GeneratedType<Texture2D>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<StaticSparseVolumeTexture>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<RuntimeVirtualTexture>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<ParameterCollection>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<SubsurfaceProfile>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<ToonProfile>::Id(), CookDependencyRule::Follow},
@@ -2824,6 +2825,121 @@ TEST(MaterialCook_ProcessorSparseVolumeTextures) {
     }
 }
 
+// 런타임 가상 텍스처 slot의 쿠킹(Docs/Design/VirtualTexture 7.6절): 픽셀 셰이더가 저장소에 적을 수
+// 있는 형식은 읽는 번역이고, 없는 형식은 상수라 slot이 없다. slot의 번호는
+// Material::referencedVirtualTextures의 것이다.
+TEST(MaterialCook_ProcessorVirtualTextures) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    constexpr uint64 AssetGroundIdValue = 0xa34;
+    constexpr uint64 ParameterGroundIdValue = 0xa35;
+    constexpr uint32 AssetGround = 0;
+    constexpr uint32 ParameterGround = 1;
+    constexpr Guid ParameterSampleId{0x13, 11};
+    constexpr Guid AssetSampleId{0x13, 12};
+    constexpr Guid SumId{0x13, 13};
+    constexpr Guid GroundParameterId{0x67, 32};
+    REQUIRE(!scene.MakeAsset<RuntimeVirtualTexture>(AssetGroundIdValue, 2).IsNull());
+    REQUIRE(!scene.MakeAsset<RuntimeVirtualTexture>(ParameterGroundIdValue, 3).IsNull());
+    // 에셋의 기본 종류다.
+    constexpr VirtualTextureContent Content = VirtualTextureContent::BaseColorNormalSpecular;
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            material::RuntimeVirtualTextureSampleParameterProperties parameter;
+            parameter.virtualTexture.assetId = asset_test::FixedId(ParameterGroundIdValue);
+            parameter.materialType = Content;
+            parameter.parameterName = names.TryIntern("Ground").Value();
+            parameter.parameterId = GroundParameterId;
+            material::RuntimeVirtualTextureSampleProperties sample;
+            sample.virtualTexture.assetId = asset_test::FixedId(AssetGroundIdValue);
+            sample.materialType = Content;
+            if (!scene.AddNode(value.graph, ParameterSampleId,
+                               "Material.RuntimeVirtualTextureSampleParameter", &parameter) ||
+                !scene.AddNode(value.graph, AssetSampleId, "Material.RuntimeVirtualTextureSample",
+                               &sample) ||
+                !scene.AddNode<material::ConstantProperties>(value.graph, SumId, "Material.Add",
+                                                             nullptr) ||
+                !scene.Connect(value.graph, ParameterSampleId, "BaseColor", SumId, "A") ||
+                !scene.Connect(value.graph, AssetSampleId, "BaseColor", SumId, "B")) {
+                return false;
+            }
+
+            // Emissive 간선(벽돌 → Unlit)을 합으로 돌린다.
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.toNode == UnlitNodeId) {
+                    edge.fromNode = SumId;
+                    edge.fromPin = names.TryIntern("Result").Value();
+                    return true;
+                }
+            }
+
+            return false;
+        }));
+    REQUIRE(scene.Sync());
+
+    for (const bool isStoring : {true, false}) {
+        for (shader::ShaderFormatFacts& format : scene.formats) {
+            format.features = isStoring ? shader::ShaderFeaturePixelStorage : 0u;
+        }
+
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out));
+        DefaultCookProcessor others;
+        CookOut dependencies[3] = {CookOut(scene.env.allocator), CookOut(scene.env.allocator),
+                                   CookOut(scene.env.allocator)};
+        const uint64 ids[3] = {BrickIdValue, AssetGroundIdValue, ParameterGroundIdValue};
+        for (usize index = 0; index < 3; ++index) {
+            CookContext context =
+                scene.Context(scene.packages[index + 1].Handle(), ids[index], dependencies[index]);
+            REQUIRE(others.Cook(context));
+        }
+
+        Array<uint8> files[4] = {
+            asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+            asset_test::Copy(scene.env.allocator, dependencies[0].sink.Bytes()),
+            asset_test::Copy(scene.env.allocator, dependencies[1].sink.Bytes()),
+            asset_test::Copy(scene.env.allocator, dependencies[2].sink.Bytes())};
+        asset_test::AssetEnv target;
+        REQUIRE(target.Ready() && RegisterMaterialTypes(target.modules));
+        RootRef<Object> loaded[4];
+        ObjectHandle handles[4];
+        REQUIRE(asset_test::LoadAll(target, *target.target, files, PackageKind::Cooked, nullptr,
+                                    loaded, handles));
+        auto found =
+            target.target->FindObject(target.target->OwnerAccess(), handles[0], StringView());
+        REQUIRE(found);
+        const Material* cooked = asset_test::Pointer<Material>(*target.target, found.Value());
+        REQUIRE(cooked != nullptr);
+        REQUIRE(cooked->referencedVirtualTextures.Size() == 2);
+        REQUIRE(material::ValidateCookedMaterial(
+            cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+            cooked->referencedTextures.Size(), cooked->parameterCollections.Size(),
+            cooked->subsurfaceProfiles.Size(), cooked->referencedSparseVolumeTextures.Size(),
+            cooked->toonProfiles.Size(), cooked->specularProfiles.Size(),
+            cooked->referencedVirtualTextures.Size()));
+        REQUIRE(!cooked->artifacts.IsEmpty());
+        for (const material::MaterialArtifact& artifact : cooked->artifacts) {
+            material::MaterialShaderTraits traits(scene.env.allocator);
+            usize consumed = 0;
+            REQUIRE(material::ReadMaterialShaderTraits(artifact.traits.View(), traits, consumed));
+            CHECK(traits.usesVirtualTexture == isStoring);
+            CHECK(artifact.textures.Size() == (isStoring ? 2u : 0u));
+            for (const material::MaterialTextureSlot& slot : artifact.textures) {
+                const bool isParameter = slot.source == material::MaterialTextureSource::Parameter;
+                CHECK(slot.kind == material::MaterialTextureKind::RuntimeVirtualTexture);
+                CHECK(slot.virtualTextureContent == Content);
+                CHECK(!slot.isAdaptive);
+                CHECK(slot.texture == (isParameter ? ParameterGround : AssetGround));
+                REQUIRE(!isParameter || slot.parameter < cooked->parameters.Size());
+                CHECK(!isParameter ||
+                      cooked->parameters[slot.parameter].key.parameterId == GroundParameterId);
+            }
+        }
+    }
+}
+
 // 다시 만들기 통합(12.8절 MS3d5): 디스크 임시 프로젝트의 에디터 패키지 집합에 머티리얼을 만들어
 // 저장하고 닫은 뒤, 테이블·너겟 없이 hook 구현을 묶은 소스가 묶음을 넘긴다(축출 → 다시 만들기).
 // 끝나면 패키지는 닫혀 있고, 다시 만든 Record는 같은 집합에서 쿠킹한 실행 안 테이블 Record와 byte로
@@ -4425,8 +4541,16 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         CHECK(sink.reports == 0);
         REQUIRE(sink.bundles.Size() == 1);
         // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 머티리얼 정점 입력 전부로 센다.
+        // render target에 그리는 사각형은 빠진다: 그 입력의 pass는 기본 머티리얼이 켜지 않는
+        // 용도라 job이 없다(Docs/Design/RenderTargetTexture 7.3절).
+        usize compiledInputs = 0;
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            compiledInputs += input.id != render::RenderTargetQuadVertexInputName.hash ? 1u : 0u;
+        }
+
+        CHECK(compiledInputs + 1 == render::RendererVertexInputTypes().Size());
         REQUIRE(jobs.Size() == 1);
-        CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
+        CHECK(jobs[0].vertexInputs == compiledInputs);
         // 기본 머티리얼은 렌더러 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a,
         // SkinnedMeshMorph — 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)다. 입력이 늘어도
         // 시험이 깨지지 않게 위치 대신 포함 여부로 본다.

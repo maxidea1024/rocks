@@ -2431,6 +2431,12 @@ public:
     //   ObjectHandle script = world.GetLevelScript(level);
     ObjectHandle GetLevelScript(ObjectHandle level) const noexcept;
 
+    // SetLevelScript(level, scriptClass)를 할 수 있는지 아무것도 바꾸지 않고 본다. 오류는
+    // SetLevelScript와 같되 만들어 봐야 아는 것(충돌체·생성·hook)은 빠진다. 옛것을 먼저 지우는
+    // 기록 경로(SetLevelScriptRecorded)가 지우기 전에 부른다.
+    Result<void> CheckSetLevelScript(ObjectHandle level,
+                                     const ClassRef<LevelScript>& scriptClass) noexcept;
+
     // 편집 World에서 level의 레벨 스크립트를 scriptClass로 새로 만든다(UE
     // ULevel::RegenerateLevelScriptActor — LevelScript 11.3절). 새 것을 Level actors 끝에 만들어
     // 등록까지 진행한 뒤 Level의 levelScript가 가리키게 하고, 있던 것은 파괴 대기로 둔다(다음
@@ -2761,6 +2767,8 @@ public:
     // SceneComponent면 다시 붙인다. onLoaded가 있으면 로드·검사 뒤 Level 배열에 넣기 전(편입·등록
     // 전)에 한 번 부른다(17.5절 개정 22 — native 편집 데이터).
     //
+    // 레벨 스크립트는 RestoreLevelScript로 되살린다(여기서는 InvalidArgument).
+    //
     // 오류: 편집 World가 아니면 Unsupported, Created World InvalidArgument·종료 중 ShuttingDown·
     // hook 안 Busy, 모르거나 파괴 대기인 Level StaleHandle, 로드 오류(이름 점유 AlreadyExists,
     // 붙잡히지 않은 슬롯 InvalidArgument 등 — LoadObjectGraph), 되살린 Actor가 hold에 없으면(빈
@@ -2775,6 +2783,38 @@ public:
     Result<ObjectHandle> RestoreActor(ObjectHandle level, Span<const uint8> snapshot,
                                       Span<const ObjectHandle> imports, const ObjectSlotHold& hold,
                                       uint32 position, WorldRestoreLoaded onLoaded = {}) noexcept;
+
+    // Level의 레벨 스크립트 actor를 되살릴 수 있게 지운다(LevelScript 11.10절 —
+    // SetLevelScriptRecorded의 undo·redo). DestroyActor(actor, hold)와 같고 Level의 levelScript를
+    // 비운다. 실패하면 아무것도 바꾸지 않는다.
+    //
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, 편집 World가 아니면 Unsupported,
+    // hook·스크립트 진입 안 Busy, 이 World의 Actor가 아니면 StaleHandle, hold가 비어 있지 않거나
+    // Level의 레벨 스크립트가 아니면(이미 지운 것 포함) InvalidArgument, 등록 오류
+    // (ObjectRegistry::HoldSlots).
+    //
+    // 사용 예:
+    //   if (auto gone = world.DestroyLevelScript(world.GetLevelScript(level), hold); !gone) {
+    //       return gone;
+    //   }
+    Result<void> DestroyLevelScript(ObjectHandle actor, ObjectSlotHold& hold) noexcept;
+
+    // DestroyLevelScript로 지운 레벨 스크립트를 같은 handle로 되살려 level의 levelScript가
+    // 가리키게 한다. 인자와 규칙은 RestoreActor와 같다.
+    //
+    // 오류: RestoreActor의 오류, level에 레벨 스크립트가 이미 있음 AlreadyExists(아무것도 바꾸지
+    // 않는다), 되살린 것이 LevelScript가 아님 TypeMismatch, PrimitiveComponent가 있음
+    // InvalidArgument(LevelScriptCollider), 등록 hook이 파괴를 요청함 Destroyed. 실패하면 level에
+    // 레벨 스크립트가 없는 채이고 회수 뒤 다시 시도할 수 있다.
+    //
+    // 사용 예:
+    //   auto script = world.RestoreLevelScript(level, record.snapshot.View(),
+    //                                          record.externals.View(), record.hold,
+    //                                          record.position);
+    Result<ObjectHandle> RestoreLevelScript(ObjectHandle level, Span<const uint8> snapshot,
+                                            Span<const ObjectHandle> imports,
+                                            const ObjectSlotHold& hold, uint32 position,
+                                            WorldRestoreLoaded onLoaded = {}) noexcept;
 
     // 편입할 레벨 본문을 만드는 트랜잭션에서(Commit 전 — 레벨 로더의 prepare 콜백) nodes를 Spawn과
     // 같은 규칙으로 GC 클러스터에 넣는다(Docs/Design/LevelPackage/06-World.ko.md 6.9절 LP-W14):
@@ -4506,6 +4546,22 @@ private:
     // Actor 묶음 편입(AdoptActors·RestoreActor)에 레벨 스크립트가 있으면 Error
     // (LevelScriptSpawnRejected) 뒤 InvalidArgument다(11.4절 — 레벨 편입·SetLevelScript만 만든다).
     Result<void> RejectLevelScriptBatch(const detail::ActorBatch& batch) noexcept;
+    // 묶음의 레벨 스크립트 script에 PrimitiveComponent가 있으면 Error(LevelScriptCollider) 뒤
+    // InvalidArgument다.
+    Result<void> CheckLevelScriptBatchComponents(const detail::ActorBatch& batch,
+                                                 const detail::BatchActor& script) noexcept;
+    // RestoreLevelScript의 묶음이 레벨 스크립트 하나인지다(아니면 TypeMismatch, 충돌체면 위 오류).
+    Result<void> CheckRestoredLevelScript(const detail::ActorBatch& batch) noexcept;
+    // DestroyActor(actor, hold)·DestroyLevelScript의 공통 몸이다: 부분 트리를 hold에 등록하고 파괴
+    // 대기에 넣는다. 레벨 스크립트면 간선을 끊는다(실패하면 다시 잇는다).
+    Result<void> DestroyActorIntoHold(ObjectHandle actor, ObjectSlotHold& hold) noexcept;
+    // RestoreActor·RestoreLevelScript의 공통 몸이다(levelScript면 레벨 스크립트만 받는다. 간선은
+    // 호출자가 잇는다).
+    Result<ObjectHandle> RestoreActorOrLevelScript(ObjectHandle level, Span<const uint8> snapshot,
+                                                   Span<const ObjectHandle> imports,
+                                                   const ObjectSlotHold& hold, uint32 position,
+                                                   WorldRestoreLoaded onLoaded,
+                                                   bool levelScript) noexcept;
     // level 레코드의 levelScript를 actor로 잇는다(Level::levelScript_ 대입 — 옛 간선은 대입이
     // 끊는다).
     Result<void> LinkLevelScript(ObjectHandle level, ObjectHandle actor) noexcept;

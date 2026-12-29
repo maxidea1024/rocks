@@ -543,7 +543,8 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
     PanelSelfCheckContext checkContext{.scratchProject = context.scratchProject,
                                        .panels =
                                            context.panels != nullptr ? context.panels : panels_,
-                                       .selfTestType = context.selfTestType};
+                                       .selfTestType = context.selfTestType,
+                                       .hasScripts = context.hasScripts};
     const PanelSelfCheckContext* source = &context;
     if (context.capture.IsBound()) {
         checkContext.capture = PanelSelfCheckCapture::CreateLambda(

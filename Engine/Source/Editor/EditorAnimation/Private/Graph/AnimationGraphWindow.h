@@ -109,6 +109,11 @@ public:
     // 문서와 셸을 쓰는 것을 모두 놓는다. 여러 번 불러도 된다.
     void Release() noexcept;
 
+    // Release가 끝났는지다. 화면 나무가 쥔 창은 놓은 뒤에도 남는다.
+    bool IsReleased() const noexcept {
+        return released_;
+    }
+
     // 셸 프레임마다 부른다. 바뀐 그래프를 검사하고 미리 보기, 이동 줄, 에셋의 이름, 읽기 전용을
     // 맞춘다.
     void Update() noexcept;

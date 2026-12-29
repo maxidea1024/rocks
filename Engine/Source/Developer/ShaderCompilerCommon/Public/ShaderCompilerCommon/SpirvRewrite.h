@@ -35,6 +35,11 @@ struct SpirvRewriteOptions {
     // 그대로다(D3D·Vulkan·Metal은 cube 쓰기 view를 면 단위 2D 배열로 묶는다). 켜면 배열로 선언한
     // 표지 이미지와 그 이미지의 GetDimensions(OpImageQuerySize)는 InvalidArgument다.
     bool cubeStorageImages = false;
+    // 0이 아니면 이 값 이상인 UAV(storage image·쓰는 버퍼) binding은 번호를 그대로 둔다(set은 다른
+    // 자원처럼 단계로 바꾼다). D3D11 대체 경로가 원문에 직접 적은 u 번호를 표시한 값이다
+    // (ExplicitUavBindingShift — ShaderSystem 7.2절 13항). 그 밖의 자원 수가 이 값에 이르면
+    // InvalidArgument다.
+    uint32 keptBindings = 0;
 };
 
 // DXC SPIR-V(-fspv-reflect)를 Rocks 규약으로 고쳐 쓴다(ShaderSystem 7.2절 2·4·7항): 정점 입력

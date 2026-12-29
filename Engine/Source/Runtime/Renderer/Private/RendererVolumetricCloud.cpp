@@ -436,13 +436,12 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }();
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-        material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+        MaterialTextureBindingCapacity(material->textures.Size()));
+    auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+        MaterialPagedTextureBindingCapacity(material->textures.Size()));
     auto* parameters = graph.AllocateParameters<MeshPassParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
-        !failures) {
+    if (!drawMaterial || !textureBindings || !pagedBindings || parameters == nullptr || !failures) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -450,7 +449,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     bool recorded = pipeline.IsOk();
     uint32 textureCount = 0;
     for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
-        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+        // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가 묶는다(48.10절
+        // 4).
         if (material->textures[index].IsNull()) {
             continue;
         }
@@ -473,11 +473,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     // SVT는 프레임 0이다(48.10절 4).
-    uint32 sparseVolumeCount = 0;
+    uint32 pagedTextureCount = 0;
     recorded =
-        recorded && AppendMaterialSparseVolumeBindings(
+        recorded && AppendMaterialPagedTextureBindings(
                         graph, accesses, srv, *material, shaders, 0, textureBindings.Value().Data(),
-                        textureCount, sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                        textureCount, pagedBindings.Value().Data(), pagedTextureCount, nullptr)
                         .IsOk();
     if (!recorded) {
         if (!material->recordFailureReported) {
@@ -745,8 +745,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
-    bound.sparseVolumes = sparseBindings.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeCount;
+    bound.pagedTextures = pagedBindings.Value().Data();
+    bound.pagedTextureCount = pagedTextureCount;
     VolumetricCloudTraceRecord record(bindings);
     record.pipeline = pipeline.Value();
     record.material = drawMaterial.Value();
@@ -806,13 +806,12 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     auto pipeline = cache.FindOrCreate(request);
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-        material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
+        MaterialTextureBindingCapacity(material.textures.Size()));
+    auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+        MaterialPagedTextureBindingCapacity(material.textures.Size()));
     auto* parameters = graph.AllocateParameters<MeshPassParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
-        !failures) {
+    if (!drawMaterial || !textureBindings || !pagedBindings || parameters == nullptr || !failures) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -821,7 +820,8 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     bool recorded = pipeline.IsOk();
     uint32 textureCount = 0;
     for (usize index = 0; recorded && index < material.textures.Size(); ++index) {
-        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+        // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가 묶는다(48.10절
+        // 4).
         if (material.textures[index].IsNull()) {
             continue;
         }
@@ -844,11 +844,11 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     }
 
     // SVT는 프레임 0이다(48.10절 4).
-    uint32 sparseVolumeCount = 0;
+    uint32 pagedTextureCount = 0;
     recorded =
-        recorded && AppendMaterialSparseVolumeBindings(
+        recorded && AppendMaterialPagedTextureBindings(
                         graph, accesses, srv, material, shaders, 0, textureBindings.Value().Data(),
-                        textureCount, sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                        textureCount, pagedBindings.Value().Data(), pagedTextureCount, nullptr)
                         .IsOk();
     if (!recorded) {
         if (!material.recordFailureReported) {
@@ -915,8 +915,8 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
-    bound.sparseVolumes = sparseBindings.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeCount;
+    bound.pagedTextures = pagedBindings.Value().Data();
+    bound.pagedTextureCount = pagedTextureCount;
     VolumetricCloudTraceRecord record(bindings);
     record.pipeline = pipeline.Value();
     record.material = drawMaterial.Value();
@@ -1018,12 +1018,12 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         auto shadowBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+            MaterialTextureBindingCapacity(material->textures.Size()));
+        auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+            MaterialPagedTextureBindingCapacity(material->textures.Size()));
         auto* parameters = graph.AllocateParameters<MeshPassParameters>();
         auto failures = graph.Arena().TryNew<uint32>(0u);
-        if (!shadowBindings || !drawMaterial || !textureBindings || !sparseBindings ||
+        if (!shadowBindings || !drawMaterial || !textureBindings || !pagedBindings ||
             parameters == nullptr || !failures) {
             return ResultType::Failure(ErrorCode::OutOfMemory);
         }
@@ -1035,7 +1035,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         GraphPassAccesses accesses(graph);
         uint32 textureCount = 0;
         for (usize index = 0; index < material->textures.Size(); ++index) {
-            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가
+            // 묶는다(48.10절 4).
             if (material->textures[index].IsNull()) {
                 continue;
             }
@@ -1057,11 +1058,11 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         }
 
         // SVT는 프레임 0이다(48.10절 4).
-        uint32 sparseVolumeCount = 0;
-        if (auto appended = AppendMaterialSparseVolumeBindings(
+        uint32 pagedTextureCount = 0;
+        if (auto appended = AppendMaterialPagedTextureBindings(
                 graph, accesses, graphics::ResourceAccess::SrvGraphics, *material, shaders, 0,
-                textureBindings.Value().Data(), textureCount, sparseBindings.Value().Data(),
-                sparseVolumeCount, nullptr);
+                textureBindings.Value().Data(), textureCount, pagedBindings.Value().Data(),
+                pagedTextureCount, nullptr);
             !appended) {
             return ResultType::Failure(appended.Error());
         }
@@ -1121,8 +1122,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
-        bound.sparseVolumes = sparseBindings.Value().Data();
-        bound.sparseVolumeCount = sparseVolumeCount;
+        bound.pagedTextures = pagedBindings.Value().Data();
+        bound.pagedTextureCount = pagedTextureCount;
         VolumetricCloudTraceRecord record(*shadowBindings.Value());
         record.pipeline = pipeline.Value();
         record.material = drawMaterial.Value();

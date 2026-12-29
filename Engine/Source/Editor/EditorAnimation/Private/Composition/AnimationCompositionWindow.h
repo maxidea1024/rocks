@@ -104,6 +104,11 @@ public:
     // 문서와 셸을 놓는다. 두 번째는 아무것도 하지 않는다.
     void Release() noexcept;
 
+    // Release가 끝났는지다. 화면 나무가 쥔 창은 놓은 뒤에도 남는다.
+    bool IsReleased() const noexcept {
+        return isReleased_;
+    }
+
     // 상태 아이콘을 더한다. 놓였으면 아무것도 더하지 않는다.
     Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
     // 재생할 수 없는 컴포지션이면 알리고, 쓰는 슬롯이 스켈레톤의 파일에 아직 없으면 그것을 먼저

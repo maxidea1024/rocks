@@ -414,10 +414,11 @@ KeyReply TimeRuler::OnKeyEvent(const KeyEvent& key) noexcept {
         return KeyReply::Handled();
     }
 
-    // 수정 키를 함께 누른 것은 단축키다.
+    // 수정 키를 함께 누른 것은 단축키다. 기본 처리에 맡기면 화살표가 창의 단축키보다 먼저 초점을
+    // 옮긴다.
     const ModifierKeys keys = ModifiersOf(*this, key.user);
     if (!handlesPlayheadKeys_ || keys.shift || keys.control || keys.alt) {
-        return Element::OnKeyEvent(key);
+        return KeyReply::Unhandled();
     }
 
     const Interval<double> ends = scale_->PlayRange() ? *scale_->PlayRange() : scale_->Range();
@@ -440,7 +441,7 @@ KeyReply TimeRuler::OnKeyEvent(const KeyEvent& key) noexcept {
         time = scale_->PlayRange() && format.rate ? ends.max - step : ends.max;
         break;
     default:
-        return Element::OnKeyEvent(key);
+        return KeyReply::Unhandled();
     }
 
     button_ = input::MouseButton::Left;

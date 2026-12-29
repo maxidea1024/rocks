@@ -317,8 +317,8 @@ TEST(TextureImport_NormalizeHook) {
     Array<AssetTypeHookRegistration> tokens(env.allocator);
     REQUIRE(RegisterTextureTypeHooks(nullptr, table, tokens));
     // 정규화 hook(Texture) 하나 + 원본 묶음 재구성 hook 셋(Texture2DArray·TextureCubeArray·
-    // VolumeTexture — 12.14절 A5j2).
-    CHECK(table.Count() == 4 && tokens.Size() == 4);
+    // VolumeTexture — 12.14절 A5j2) + render target 정규화 hook 하나.
+    CHECK(table.Count() == 5 && tokens.Size() == 5);
     auto created = env.objects.NewObject<Texture>(env.objects.OwnerAccess(), TypeIdOf<Texture2D>());
     REQUIRE(created);
     const ObjectHandle handle = created.Value().Handle();

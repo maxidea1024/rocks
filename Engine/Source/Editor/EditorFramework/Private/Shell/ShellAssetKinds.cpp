@@ -27,8 +27,8 @@ constexpr ui::VectorImageKey KindIcon(const char* name) noexcept {
 // 도구 이름 → 종류다(표시 이름은 UE 클래스 표시 이름을 따르고 Rocks 고유 형식은 Rocks 이름 — 색은
 // 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다. Material·
 // MaterialFunction·MaterialInstance·MaterialFunctionInstance는 EditorMaterial 모듈이,
-// StaticMesh·SkeletalMesh는 EditorMesh 모듈이, 텍스처 다섯은 EditorTexture 모듈이 같은 표시
-// 이름·아이콘·색·분류로
+// StaticMesh·SkeletalMesh는 EditorMesh 모듈이, 텍스처 다섯은 EditorTexture 모듈이,
+// 입력 액션·컨텍스트·진동은 EditorInputActions 모듈이
 // 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절 — 테이블에 두면 그
 // 등록이 AlreadyExists다, STD148).
 constexpr ShellAssetKindRow ShellAssetKindTable[] = {
@@ -42,6 +42,9 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"ToonProfile", Loc("AssetKind.ToonProfile", "Toon Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
+    // 값만 있는 에셋이라 텍스처 편집기 대신 일반 에셋 창으로 연다.
+    {"RuntimeVirtualTexture", Loc("AssetKind.RuntimeVirtualTexture", "Runtime Virtual Texture"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
     {"Skeleton", Loc("AssetKind.Skeleton", "Skeleton"), KindIcon("AssetBrowser/Skeleton"),
      ui::ThemeSlot::AccentPink, AssetCategory::Animation},
     {"AnimationClip", Loc("AssetKind.AnimationClip", "Animation Clip"),
@@ -56,10 +59,6 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/Curve"), ui::ThemeSlot::AccentYellow, AssetCategory::Misc},
     {"CurveTableAsset", Loc("AssetKind.CurveTableAsset", "Curve Table"),
      KindIcon("AssetBrowser/DataTable"), ui::ThemeSlot::AccentYellow, AssetCategory::Misc},
-    {"InputAction", Loc("AssetKind.InputAction", "Input Action"),
-     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
-    {"InputContext", Loc("AssetKind.InputContext", "Input Context"),
-     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     // 화면 터치 조작이다(UE "Touch Interface Setup" — 편집기 없이 일반 에셋 창으로 연다).
     {"TouchControlsAsset", Loc("AssetKind.TouchControlsAsset", "Touch Controls"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},

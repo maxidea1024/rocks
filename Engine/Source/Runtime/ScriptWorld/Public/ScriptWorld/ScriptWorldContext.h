@@ -9,6 +9,7 @@
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/ScriptAudioSystem.h>
 #include <ScriptWorld/ScriptPhysicsSystem.h>
+#include <ScriptWorld/ScriptRenderingSystem.h>
 #include <ScriptWorld/ScriptWorldSystem.h>
 #include <ScriptWorld/WorldService.h>
 
@@ -60,6 +61,20 @@ public:
     ROCKS_FUNCTION(Pure, ScriptGetter = "Audio", ScriptNonNull)
     WeakObjectRef<ScriptAudioSystem> Audio() const noexcept {
         return WeakObjectRef<ScriptAudioSystem>(audio.Handle());
+    }
+
+    // `World.Rendering` 객체다(Docs/Design/RenderTargetTexture 13장). 수명·만들기는 audio와 같다.
+    // 게임 코드는 바꾸지 않는다.
+    ROCKS_PROPERTY(Transient, ReadOnly) ObjectRef<ScriptRenderingSystem> rendering;
+
+    // Sparks `World.Rendering`이다(null 아님 계산 속성). 함수는 렌더링 bridge(ScriptRendering)가
+    // 준다.
+    //
+    // 사용 예(Sparks):
+    //   Target = World.Rendering.CreateRenderTarget(256, 256, RenderTargetTextureFormat.RGBA8);
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Rendering", ScriptNonNull)
+    WeakObjectRef<ScriptRenderingSystem> Rendering() const noexcept {
+        return WeakObjectRef<ScriptRenderingSystem>(rendering.Handle());
     }
 
     // `World.Physics` 객체다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.1절 i-D1). 수명·만들기는

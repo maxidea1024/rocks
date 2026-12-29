@@ -76,5 +76,13 @@ inline constexpr Guid EditorViewportLightmapTexelsModeCommand{EditorViewportComm
 // Volumetric Lightmap).
 inline constexpr Guid EditorViewportToggleVolumeLightmapSamplesCommand{EditorViewportCommandDomain,
                                                                        43};
+// 가상 텍스처의 보기 모드 둘과, 가상 텍스처에만 그리는 물체의 표시
+// 토글이다(Docs/Design/VirtualTexture 9.1.5절 — 토글은 UE Show > Developer > Virtual Texture
+// Primitives).
+inline constexpr Guid EditorViewportVirtualTextureResidencyModeCommand{EditorViewportCommandDomain,
+                                                                       44};
+inline constexpr Guid EditorViewportVirtualTexturePagesModeCommand{EditorViewportCommandDomain, 45};
+inline constexpr Guid EditorViewportToggleVirtualTexturePrimitivesCommand{
+    EditorViewportCommandDomain, 46};
 
 } // namespace rocks::editor

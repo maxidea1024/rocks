@@ -19,6 +19,7 @@ class ScriptAssetLookup;
 class ScriptAudioBridge;
 class ScriptInputBridge;
 class ScriptPrefabBridge;
+class ScriptRenderingBridge;
 class ScriptSaveBridge;
 class ScriptStreamingBridge;
 class SaveGameSubsystem;
@@ -241,6 +242,7 @@ private:
     UniquePtr<ScriptAssetBridge> assets_;
     UniquePtr<ScriptInputBridge> input_;
     UniquePtr<ScriptAudioBridge> audio_;
+    UniquePtr<ScriptRenderingBridge> rendering_;
     UniquePtr<ScriptPrefabBridge> prefab_;
     UniquePtr<ScriptSaveBridge> saves_;
     UniquePtr<ScriptStreamingBridge> streaming_;

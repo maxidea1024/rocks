@@ -50,6 +50,11 @@ constexpr Guid RenameObjectContext = Id(0xC0118);
 constexpr double RenameWait = ui::InlineEditDoubleSelectDelaySeconds;
 constexpr double PartOfWait = RenameWait * 0.5;
 
+// 복제는 고른 것을 클립보드에도 쓴다. 이 시험은 쓴 글을 읽지 않는다.
+Result<void> AcceptClipboardText(StringView) noexcept {
+    return Result<void>::Success();
+}
+
 struct NameBench {
     NameBench() noexcept : names(bench.env) {
         ok = Setup();
@@ -482,6 +487,8 @@ TEST(GraphView_NodeRenameInterrupted) {
     REQUIRE(canvas.RenameNode(NamedAlpha) && name.bench.Paint() && name.Type("One"));
     REQUIRE(canvas.RenameNode(NamedBeta) && name.bench.Paint());
     CHECK(canvas.RenamingNode() == NamedBeta && name.NameIs(NamedAlpha, "One"));
+    REQUIRE(canvas.NodeRenameBox() != nullptr);
+    CHECK(canvas.NodeRenameBox()->Editor().SelectedText() == "Beta");
     REQUIRE(name.Type("Two"));
     REQUIRE(canvas.RenameComment(SampleComment) && name.bench.Paint());
     CHECK(name.IsClosed() && name.NameIs(NamedBeta, "Two"));
@@ -578,7 +585,9 @@ TEST(GraphView_NodeRenameAfterPlacing) {
     TypeRegistry types(allocator);
     ObjectRegistry objects(allocator, types, RenameObjectContext, registryNames);
     GraphTextContext text(allocator, name.bench.env.names, objects, objects.OwnerAccess());
-    canvas.SetClipboard({.text = &text, .sourceAsset = {}, .platform = {}});
+    canvas.SetClipboard({.text = &text,
+                         .sourceAsset = {},
+                         .platform = ui::Platform{.writeClipboardText = &AcceptClipboardText}});
     REQUIRE(canvas.CanDuplicateSelection());
     CHECK(canvas.DuplicateSelection() && name.IsClosed());
     canvas.SetClipboard({});
@@ -609,8 +618,12 @@ TEST(GraphView_NodeRenameKeepsTheComposedText) {
     CHECK(name.IsClosed() && name.NameIs(NamedAlpha, "xyz"));
     REQUIRE(canvas.SetGraph(SampleMain) && name.model->Undo().IsSuccess() && name.bench.Paint());
 
-    // Esc는 조합하던 글자까지 버린다.
+    // 조합하는 동안의 Esc는 IME의 것이다. 조합이 끝난 뒤의 Esc가 친 글을 모두 버린다.
     REQUIRE(compose(NamedBeta) && name.Press(input::Key::Escape));
+    REQUIRE(canvas.RenamingNode() == NamedBeta && canvas.NodeRenameBox() != nullptr);
+    canvas.NodeRenameBox()->Editor().EndComposition();
+    CHECK(canvas.NodeRenameBox()->Editor().GetText() == "xyz");
+    REQUIRE(name.Press(input::Key::Escape));
     CHECK(name.IsClosed() && name.NameIs(NamedBeta, "Beta"));
 
     // 모델 바꾸기다.

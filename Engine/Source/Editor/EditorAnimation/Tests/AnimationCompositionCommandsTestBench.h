@@ -235,7 +235,15 @@ struct CommandsBench {
         return *view->TrackArea().Menu();
     }
 
+    // 앞에서 연 메뉴가 at을 덮고 있을 수 있어 먼저 닫는다.
     bool OpenMenu(Vec2 at) noexcept {
+        if (Menu().IsOpen()) {
+            Menu().Close();
+            if (!screen.Paint()) {
+                return false;
+            }
+        }
+
         return screen.Click(at, input::MouseButton::Right) && Menu().IsOpen() && screen.Paint();
     }
 

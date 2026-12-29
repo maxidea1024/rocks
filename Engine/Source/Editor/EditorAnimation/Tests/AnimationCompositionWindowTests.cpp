@@ -449,6 +449,9 @@ TEST(EditorAnimation_CompositionWindowRunsTimelineCommands) {
     WindowBench bench;
     REQUIRE(bench.ready);
     bench.screen.size = {1200, 800};
+    // 이 장면에서는 툴바가 창 위에 겹쳐 있어 누름을 가로챈다.
+    REQUIRE(bench.root->RemoveChild(*bench.bar));
+    bench.bar.Reset();
     REQUIRE(bench.screen.Paint());
     AnimationTimelineTrackArea& area = bench.editor->Timeline().TrackArea();
     const auto openMenu = [&]() noexcept {

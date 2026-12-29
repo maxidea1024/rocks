@@ -20,6 +20,8 @@
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 인스턴스 파라미터 해석 시험이다(Docs/Design/MaterialSystem 12.9절 MS6a·MS6b3): 루트 사본, 잎에
 // 가까운 override가 이김(Scalar·Vector·DoubleVector·DynamicBool·Texture), 종류가 다른 같은 키·아직
@@ -784,6 +786,152 @@ TEST(MaterialInstance_ResolvesSparseVolumeTextureParameters) {
     CHECK(warnings.Take() >= 2);
     CHECK(FindFirstSparseVolumeTextureParameter(source, access, ObjectHandle{}).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// VT5a(VirtualTexture 7.5절 4·5번): 가상 텍스처 파라미터도 잎에 가까운 null 아닌 override가 이기고,
+// 없으면 주인 번호 공간(루트 referencedVirtualTextures ++ 사슬 layerVirtualTextures)의 기본값이다.
+// 내용의 종류가 지금 값과 다른 override는 Warning을 남기고 부모의 값을 쓴다. 기본값이 null이면 견줄
+// 것이 없으므로 그대로 쓴다. 가상 텍스처 override는 "적용하지 않음" Warning·선행 검사 대상이
+// 아니다.
+TEST(MaterialInstance_ResolvesVirtualTextureParameters) {
+    constexpr Guid GroundId{0x6f, 1};
+    constexpr Guid DetailId{0x6f, 2};
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    InstanceWarnings warnings;
+    REQUIRE(warnings.started);
+    RootRef<Package> packages[8];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6f0, packages[0]);
+    const ObjectHandle mid = MakeAsset<MaterialInstance>(env, 0x6f1, packages[1]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6f2, packages[2]);
+    const ObjectHandle variant = MakeAsset<MaterialInstance>(env, 0x6f3, packages[3]);
+    const ObjectHandle rootGround = MakeAsset<RuntimeVirtualTexture>(env, 0x6f4, packages[4]);
+    const ObjectHandle otherGround = MakeAsset<RuntimeVirtualTexture>(env, 0x6f5, packages[5]);
+    const ObjectHandle height = MakeAsset<RuntimeVirtualTexture>(env, 0x6f6, packages[6]);
+    const ObjectHandle layerGround = MakeAsset<RuntimeVirtualTexture>(env, 0x6f7, packages[7]);
+    REQUIRE(!root.IsNull() && !mid.IsNull() && !leaf.IsNull() && !variant.IsNull() &&
+            !rootGround.IsNull() && !otherGround.IsNull() && !height.IsNull() &&
+            !layerGround.IsNull());
+    REQUIRE(asset_test::WithBorrow<RuntimeVirtualTexture>(
+        source, height, [](RuntimeVirtualTexture& value) noexcept {
+            value.content = VirtualTextureContent::WorldHeight;
+            return true;
+        }));
+
+    // 루트 테이블(키 순): Scalar, ground(기본 0번), detail(기본 null).
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        using material::MaterialParameterType;
+        return source.AddReference(access, root, value.referencedVirtualTextures, rootGround)
+                   .IsOk() &&
+               AddParameter(value, ScalarId, MaterialParameterType::Scalar, RootScalar) &&
+               AddParameter(value, GroundId, MaterialParameterType::RuntimeVirtualTexture, 0.0,
+                            0) &&
+               AddParameter(value, DetailId, MaterialParameterType::RuntimeVirtualTexture, 0.0);
+    }));
+
+    Array<material::MaterialParameterInfo> parameters(env.allocator);
+    Array<ObjectHandle> textures(env.allocator);
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialInstanceParameters(source, access, material, parameters, textures);
+    };
+    REQUIRE(resolve(root));
+    REQUIRE(textures.Size() == 3);
+    CHECK(textures[0].IsNull());
+    CHECK(textures[1] == rootGround);
+    CHECK(textures[2].IsNull());
+
+    const auto addOverride = [&](MaterialInstance& value, ObjectHandle owner, Guid id,
+                                 ObjectHandle texture) noexcept {
+        auto index = source.AddElement(access, owner, value.virtualTextureOverrides);
+        if (!index) {
+            return false;
+        }
+
+        SetKey(value.virtualTextureOverrides[index.Value()].key, id);
+        return texture.IsNull() ||
+               source
+                   .SetElementReference(access, owner, value.virtualTextureOverrides, index.Value(),
+                                        value.virtualTextureOverrides[index.Value()].value, texture)
+                   .IsOk();
+    };
+    // mid: ground에 null(건너뜀)과 같은 내용의 override, detail에 높이(기본값이 없어 견줄 것이
+    // 없다).
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, mid, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, mid, value.parent, root).IsOk() &&
+                   addOverride(value, mid, GroundId, ObjectHandle{}) &&
+                   addOverride(value, mid, GroundId, otherGround) &&
+                   addOverride(value, mid, DetailId, height);
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, leaf, value.parent, mid).IsOk();
+        }));
+    REQUIRE(resolve(leaf));
+    REQUIRE(textures.Size() == 3);
+    CHECK(textures[1] == otherGround);
+    CHECK(textures[2] == height);
+    // 번호는 그대로다(override는 textures에만 든다).
+    CHECK(parameters[1].texture == 0);
+    CHECK(parameters[2].texture == material::NoMaterialReference);
+    CHECK(warnings.Take() == 0);
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, mid, [&](MaterialInstance& value) noexcept {
+            Array<MaterialPrerequisiteUse> uses(env.allocator);
+            return CollectUsedPrerequisites(value, uses).IsOk() && uses.IsEmpty();
+        }));
+
+    // 내용이 다른 override는 하나마다 Warning이고 mid의 값이 남는다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            return addOverride(value, leaf, GroundId, height) &&
+                   addOverride(value, leaf, DetailId, rootGround);
+        }));
+    REQUIRE(resolve(leaf));
+    CHECK(textures[1] == otherGround);
+    CHECK(textures[2] == height);
+    CHECK(warnings.Take() == 2);
+
+    // 레이어 번호 공간: 변형 주인의 번호 1은 루트 테이블(1개) 뒤 layerVirtualTextures[0]이다.
+    const auto fillVariant = [&](uint32 number) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, variant, [&](MaterialInstance& value) noexcept {
+                MaterialStaticPermutation& permutation = value.staticPermutation;
+                permutation.parameters.Clear();
+                permutation.artifacts.Clear();
+                material::MaterialParameterInfo info(permutation.parameters.GetAllocator());
+                SetKey(info.key, GroundId);
+                info.type = material::MaterialParameterType::RuntimeVirtualTexture;
+                info.texture = number;
+                material::MaterialArtifact made(permutation.artifacts.GetAllocator());
+                return permutation.parameters.TryPushBack(Move(info)).IsOk() &&
+                       permutation.artifacts.TryPushBack(Move(made)).IsOk();
+            });
+    };
+    REQUIRE(fillVariant(1));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, variant, value.parent, root).IsOk() &&
+                   source.AddReference(access, variant, value.layerVirtualTextures, layerGround)
+                       .IsOk();
+        }));
+    MaterialReferenceTables tables(env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(source, access, variant, tables));
+    REQUIRE(tables.virtualTextures.Size() == 2);
+    CHECK(tables.virtualTextures[0] == rootGround);
+    CHECK(tables.virtualTextures[1] == layerGround);
+    auto layered = resolve(variant);
+    REQUIRE(layered && layered.Value().artifactOwner == variant);
+    REQUIRE(textures.Size() == 1);
+    CHECK(textures[0] == layerGround);
+
+    // 번호가 번호 공간 밖이면 손상이다.
+    REQUIRE(fillVariant(2));
+    CHECK(resolve(variant).Error() == ErrorCode::CorruptData);
+    CHECK(warnings.Take() >= 1);
 }
 
 } // namespace material_instance_parameters_tests_file

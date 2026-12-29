@@ -10,6 +10,7 @@
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainExportRequest.h"
 #include "TerrainFileWriter.h"
+#include "TerrainMergeFinish.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -18,8 +19,6 @@
 #include <Core/Text/String.h>
 #include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
-#include <Terrain/World/TerrainWorldSubsystem.h>
-#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/Files/TerrainFileTiles.h>
@@ -29,18 +28,6 @@
 namespace rocks {
 
 namespace {
-
-// 병합한 값은 마지막 병합의 결과다. 병합하지 못한 것이 남았으면 낡은 값을 쓰지 않는다.
-Result<void> ExportFinishMerge(TerrainToolTarget& target) noexcept {
-    if (TerrainEditorMerge* merge = target.Merge()) {
-        merge->Tick();
-    }
-
-    const TerrainWorldSubsystem* subsystem = target.Subsystem();
-    return subsystem != nullptr && subsystem->HasMergeRequests(target.TerrainGuid())
-               ? Result<void>::Failure(ErrorCode::NotReady)
-               : Result<void>::Success();
-}
 
 // 타일 이름을 정하고 필요하면 세로 번호를 뒤집는다. 파일을 쓰기 전에 크기를 모두 본다.
 Result<void> ExportNumberTiles(const TerrainExportRequest& request,
@@ -178,7 +165,7 @@ Result<IntVec2> StartTerrainExport(TerrainToolTarget& target, const TerrainExpor
     }
 
     if (!request.usesLayer) {
-        if (auto merged = ExportFinishMerge(target); !merged) {
+        if (auto merged = FinishTerrainMerge(target); !merged) {
             return Started::Failure(merged.Error());
         }
     }

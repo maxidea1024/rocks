@@ -61,6 +61,18 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         }
 
         break;
+    case MeshPass::RuntimeVirtualTexture:
+        choice.shaders =
+            passes.virtualTexture[static_cast<uint32>(selection.virtualTextureOutput)].Get();
+        if (choice.shaders == nullptr && !passes.virtualTextureMissingReported) {
+            passes.virtualTextureMissingReported = true;
+            Log::Warning(LogRenderer,
+                         "Render material {Index}:{Generation} has no runtime virtual texture "
+                         "shaders (recook it); it is not drawn into virtual textures",
+                         owner.id.slot.index, owner.id.slot.generation);
+        }
+
+        break;
     case MeshPass::CustomDepth:
         choice.shaders = passes.hasDepth ? &passes.depth : nullptr;
         break;

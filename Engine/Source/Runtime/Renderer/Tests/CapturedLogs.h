@@ -47,6 +47,15 @@ public:
         return matches;
     }
 
+    uint32 CountAll(LogLevel level) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            matches += levels[index] == level ? 1 : 0;
+        }
+
+        return matches;
+    }
+
     LogLevel levels[MaxRecords]{};
     char templates[MaxRecords][TextBytes]{};
     uint32 count = 0;
@@ -77,6 +86,12 @@ struct CapturedLogs {
     uint32 Count(LogLevel level, const char* text) noexcept {
         (void)logs.Pump();
         return capture.Count(level, text);
+    }
+
+    // 템플릿과 무관하게 이 수준으로 남긴 줄의 수다.
+    uint32 CountAll(LogLevel level) noexcept {
+        (void)logs.Pump();
+        return capture.CountAll(level);
     }
 
     SystemAllocator allocator;

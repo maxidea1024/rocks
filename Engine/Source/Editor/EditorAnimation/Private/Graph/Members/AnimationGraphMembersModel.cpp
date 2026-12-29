@@ -144,19 +144,33 @@ Result<void> AnimationGraphMembersModel::AddGraphs(const AnimationGraphMembersSo
     return Result<void>::Success();
 }
 
-uint64 AnimationGraphMembersModel::TakeParameterKey(Name name, uint32 occurrence,
-                                                    usize hint) noexcept {
+uint64 AnimationGraphMembersModel::TakeParameterKey(Span<const AnimationGraphParameter> parameters,
+                                                    usize index, uint32 occurrence) noexcept {
+    const Name name = parameters[index].name;
     const auto matches = [&](const ParameterIdentity& known) noexcept {
         return known.name == name && known.occurrence == occurrence;
     };
     // 차례가 그대로인 때가 많다.
-    if (hint < parameters_.Size() && matches(parameters_[hint])) {
-        return parameters_[hint].key;
+    if (index < parameters_.Size() && matches(parameters_[index])) {
+        return parameters_[index].key;
     }
 
     for (const ParameterIdentity& known : parameters_) {
         if (matches(known)) {
             return known.key;
+        }
+    }
+
+    // 실행 취소처럼 밖에서 이름만 바뀌었다. 옛 이름이 남아 있으면 그 줄이 제 키를 갖는다.
+    if (parameters.Size() == parameters_.Size()) {
+        const Name before = parameters_[index].name;
+        bool isGone = true;
+        for (const AnimationGraphParameter& parameter : parameters) {
+            isGone = isGone && !(parameter.name == before);
+        }
+
+        if (isGone) {
+            return parameters_[index].key;
         }
     }
 
@@ -180,7 +194,7 @@ Result<void> AnimationGraphMembersModel::AddParameters(const AnimationGraphMembe
             return Result<void>::Failure(counted.Error());
         }
 
-        member.key = TakeParameterKey(parameter.name, occurrence, index);
+        member.key = TakeParameterKey(context.parameters, index, occurrence);
         if (!parameter.name.IsNone()) {
             auto text = context.names.Acquire(parameter.name);
             if (!text) {

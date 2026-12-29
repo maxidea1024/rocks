@@ -89,7 +89,8 @@ TEST(EditorAnimation_GraphPreviewFollowsLoadsAndErrors) {
 // 저장한 적 없는 그래프는 재생할 파일이 없다.
 TEST(EditorAnimation_GraphPreviewAsksToSaveANewGraph) {
     GraphPreviewBench bench;
-    REQUIRE(bench.OpenPreview() && bench.LoadMesh());
+    REQUIRE(bench.ready && MakePreviewMeshes(bench.assets) && bench.Register());
+    REQUIRE(bench.OpenUnsaved() && bench.Attach() && bench.Watch() && bench.LoadMesh());
     CHECK(Shows(bench, Message::GraphErrors) && bench.Preview().PlayedAsset().IsNull());
     REQUIRE(bench.AddClip(WalkId) != Guid{} && bench.Settle() && bench.Step());
     CHECK(Shows(bench, Message::NotSaved) && bench.Preview().PlayedAsset().IsNull());

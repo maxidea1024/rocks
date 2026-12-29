@@ -1,7 +1,10 @@
 #include "TexturePreviewLaneRenderer.h"
 
+#include "TexturePreviewShading.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/ShaderBindings.h>
@@ -25,6 +28,30 @@ constexpr graphics::PixelFormat TexturePreviewTargetFormat = graphics::PixelForm
 template <class T>
 Span<const uint8> ConstantBytes(const T& constants) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(T));
+}
+
+// 셰이더에 묶을 handle이다. cube의 면을 층으로 읽는 엔트리면 view를 만들어 views에 넣는다(그린 뒤
+// 놓는다).
+Result<graphics::TextureHandle> SourceViewOf(graphics::Device& device,
+                                             const TexturePreviewKind& kind,
+                                             graphics::TextureHandle texture,
+                                             Array<graphics::TextureHandle>& views) noexcept {
+    if (!ReadsCubeAsArray(kind)) {
+        return Result<graphics::TextureHandle>::Success(texture);
+    }
+
+    if (auto reserved = views.TryEnsureCapacity(views.Size() + 1); !reserved) {
+        return Result<graphics::TextureHandle>::Failure(reserved.Error());
+    }
+
+    graphics::TextureViewDesc faces;
+    faces.dimension = graphics::TextureViewDimension::Texture2DArray;
+    auto view = device.CreateTextureView(texture, faces);
+    if (view) {
+        (void)views.TryPushBack(view.Value());
+    }
+
+    return view;
 }
 
 } // namespace
@@ -183,6 +210,7 @@ void TexturePreviewLaneRenderer::Render(render::RenderFrameContext& context,
     }
 
     FollowShaders();
+    Array<graphics::TextureHandle> views(allocator_);
     render::RenderGraph graph(render::MakeRenderGraphDesc(context, *pool_));
     for (const TexturePreviewDraw& draw : packet.draws) {
         if (draw.kind >= TexturePreviewKindCount) {
@@ -200,6 +228,16 @@ void TexturePreviewLaneRenderer::Render(render::RenderFrameContext& context,
                          "A previewed texture is not on the device ({Error}); its view is not "
                          "redrawn",
                          ErrorCodeName(texture.Error()));
+            continue;
+        }
+
+        auto source =
+            SourceViewOf(context.Device(), TexturePreviewKindAt(draw.kind), texture.Value(), views);
+        if (!source) {
+            Log::Error(LogEditorFramework,
+                       "A previewed cube texture could not be read as an array ({Error}); its view "
+                       "is not redrawn",
+                       ErrorCodeName(source.Error()));
             continue;
         }
 
@@ -230,7 +268,7 @@ void TexturePreviewLaneRenderer::Render(render::RenderFrameContext& context,
         (void)graph.AddFullscreenPass(
             TexturePreviewName, render::GraphPassFlags::None, accesses, *cache_,
             requests_.kinds[draw.kind],
-            [current, slot, handle = texture.Value()](render::GraphPassContext& pass) noexcept {
+            [current, slot, handle = source.Value()](render::GraphPassContext& pass) noexcept {
                 pass.Commands().SetTexture(graphics::ShaderStage::Pixel, slot, handle);
                 (void)pass.Commands().SetDrawConstants(ConstantBytes(current->constants));
             });
@@ -240,6 +278,11 @@ void TexturePreviewLaneRenderer::Render(render::RenderFrameContext& context,
         Log::Error(LogEditorFramework, "The texture preview graph failed: {Error} ({Detail})",
                    ErrorCodeName(executed.Error()), graph.LastError());
         context.ReportFailure(executed.Error());
+    }
+
+    // 장치는 방금 낸 명령이 끝난 뒤에 view를 없앤다.
+    for (const graphics::TextureHandle view : views) {
+        context.Device().Retire(view);
     }
 }
 

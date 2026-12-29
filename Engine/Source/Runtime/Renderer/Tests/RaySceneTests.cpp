@@ -186,6 +186,30 @@ TEST(RaySceneInstances_WaterIsSeenByPathRaysOnly) {
     CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 1].y == RayGeometryHidden);
 }
 
+// 가상 텍스처에만 그리는 물체를 다른 view가 보이라고 하면, 켜지 않은 경로 추적 view는 화면에서 나간
+// 광선에서만 뺀다(Docs/Design/VirtualTexture 8.2절).
+TEST(RaySceneInstances_VirtualTextureOnlyRowsHideFromCameraRays) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderVirtualTextureId texture{AssetId{Guid{0x5654, 1}}};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
+    add.desc.virtualTexture.textures = Span<const RenderVirtualTextureId>(&texture, 1);
+    add.desc.virtualTexture.mainPass = RenderVirtualTextureMainPass::Never;
+    bench.pathTraced = true;
+    REQUIRE(bench.Add(add) && bench.Add(InstanceAddOf(1, TranslationOf(200.0))));
+    // 보이라는 view가 있으면 게임의 플래그 그대로다.
+    CHECK(!bench.scene.UpdateVirtualTexturePrimitives(false, true));
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK((bench.MaskOf(1) & RayMaskCamera) != 0);
+    CHECK(bench.MaskOf(0) == (bench.MaskOf(1) & ~uint32{RayMaskCamera}));
+
+    // 아무 view도 켜지 않으면 장면에서 빠진다.
+    CHECK(bench.scene.UpdateVirtualTexturePrimitives(false, false));
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().Size() == 1);
+}
+
 // 표면 아래로 빛이 드나드는 구획은 경로 추적 view의 기록에만 적힌다(12.5절).
 TEST(RaySceneInstances_SubsurfaceIsMarkedForPathRaysOnly) {
     Bench bench;

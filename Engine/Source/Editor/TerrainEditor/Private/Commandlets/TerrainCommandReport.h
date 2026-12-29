@@ -7,6 +7,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Commandlet/Commandlet.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
@@ -31,7 +33,14 @@ public:
 
     // context와 command는 이 객체보다 오래 산다.
     TerrainCommandReport(editor::ShellCommandletContext& context, StringView command) noexcept
-        : context_(context), command_(command) {
+        : TerrainCommandReport(context.allocator, context.output, command) {
+    }
+
+    // 명령줄이 아닌 곳(콘솔 명령 — 17.7절)의 출력이다. allocator, output의 context, command는 이
+    // 객체보다 오래 산다.
+    TerrainCommandReport(Allocator& allocator, const CommandletOutput& output,
+                         StringView command) noexcept
+        : allocator_(allocator), output_(output), command_(command) {
     }
 
     StringView Command() const noexcept {
@@ -43,12 +52,17 @@ public:
     Result<void> Line(CommandletStream stream, StringView format,
                       const Args&... args) const noexcept {
         constexpr usize LineBytes = 256;
-        StringBuilder<LineBytes> line(context_.allocator);
-        if (auto made = line.TryAppendFormat(format, args...); !made) {
-            return made;
+        StringBuilder<LineBytes> line(allocator_);
+        auto made = line.TryAppendFormat("{}: ", command_);
+        if (made) {
+            made = line.TryAppendFormat(format, args...);
         }
 
-        return context_.Print(stream, "{}: {}\n", command_, line.View());
+        if (made) {
+            made = line.TryAppend("\n");
+        }
+
+        return made ? output_.write(output_.context, stream, line.View()) : Move(made);
     }
 
     // 결과를 표준 출력에 쓰고 성공으로 끝낸다.
@@ -76,7 +90,8 @@ private:
         return printed ? Result<int32>::Success(code) : Result<int32>::Failure(printed.Error());
     }
 
-    editor::ShellCommandletContext& context_;
+    Allocator& allocator_;
+    CommandletOutput output_;
     StringView command_;
 };
 

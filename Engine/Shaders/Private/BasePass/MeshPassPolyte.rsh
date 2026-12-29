@@ -144,6 +144,7 @@ struct MeshPassPolytePixel {
 
 // pixel은 SV_Position의 xy다.
 MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
+    BeginMaterialVirtualTexture(pixel);
     const float2 place = pixel - viewRectMin;
     const PolyteSurface visible = DecodePolyteSurface(polyteVisibilityRead.Load(int3(int2(place), 0)));
     MeshPassPolytePixel result;
@@ -180,4 +181,9 @@ MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
 // SV_IsFrontFace는 타일 사각형의 것이라 쓰지 않는다.
 MaterialInputs MeshPassStagePixelInputs(MeshPassPixelInput stage, bool isTileFrontFace) {
     return MeshPassPolyteStagePixel(stage.position.xy).inputs;
+}
+
+// 타일에는 물체 하나의 행이 없다. 이 값을 쓰는 덧그리는 피드백(VirtualTextureFeedbackPass.rsh)을 적지 않는다.
+uint MeshPassStageInstanceIndex(MeshPassPixelInput stage) {
+    return 0u;
 }

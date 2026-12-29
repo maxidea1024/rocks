@@ -127,6 +127,10 @@ public:
     // NotifyDrawn보다 먼저 부른다). 모르는 장면은 아무 일도 없다.
     void NotifySceneChanged(render::RenderSceneId scene) noexcept;
 
+    // view를 채웠던 공급자에 OnSceneChanged를 부른다. 렌더러가 그 view를 더 그려야 한다고 알렸을
+    // 때다(Docs/Design/VirtualTexture 4.6절). 그 사이 등록이 풀렸으면 아무 일도 없다.
+    void NotifyViewUnsettled(render::ViewId view) noexcept;
+
     // 모든 공급자에 OnSceneChanged를 부른다. packet에 실리지 않는 까닭으로 같은 장면의 그림이
     // 달라질 때다(머티리얼 셰이더 컴파일 — 37.16절 STD321). 프레임을 채우기 전에 부른다.
     void NotifyContentChanged() noexcept;

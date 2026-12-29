@@ -16,6 +16,7 @@
 #include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 #include <UiRender/LaneUiRenderer.h>
+#include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
 
@@ -177,6 +178,9 @@ private:
     UniquePtr<MaterialRenderCache> materialCache_;
     UniquePtr<UiAssetBrushes> assetBrushes_;
     Array<render::RenderNotice> notices_;
+    // Tick이 바꾼 새 판의 목록이다(할당을 다시 쓴다).
+    Array<AssetId> changedTextures_;
+    Array<RuntimeRenderTargetId> changedTargets_;
     AssetId assets_[static_cast<uint32>(GalleryAsset::Count)] = {};
     Array<SettledWait> settledWaits_;
     uint64 nextSettledToken_ = 1;

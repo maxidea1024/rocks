@@ -252,12 +252,18 @@ TEST(ToolElements_TimeRulerKeysAndTicks) {
     REQUIRE(bench.Tap(input::Key::End));
     CHECK(Near(bench.scale->CurrentTime(), 8.9) && bench.interactive == 0);
 
+    // 쓰지 않는 화살표는 초점을 옮기지 않고 밖의 단축키로 보낸다.
+    const input::InputEvent up = input::InputEvent::KeyDown(input::Key::Up);
+    CHECK(!bench.ruler->OnKeyEvent(KeyEvent{.input = up, .navigation = FocusDirection::Up})
+               .IsHandled());
+
     // 끄면 키를 위로 넘긴다. 긁기는 그대로다.
     bench.ruler->SetHandlesPlayheadKeys(false);
     const double time = bench.scale->CurrentTime();
     for (const input::Key key :
          {input::Key::Right, input::Key::Left, input::Key::Home, input::Key::End}) {
-        REQUIRE(bench.Tap(key));
+        const input::InputEvent down = input::InputEvent::KeyDown(key);
+        CHECK(!bench.ruler->OnKeyEvent(KeyEvent{.input = down}).IsHandled());
         CHECK(bench.scale->CurrentTime() == time);
     }
 

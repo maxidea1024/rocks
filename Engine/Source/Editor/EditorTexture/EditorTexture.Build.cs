@@ -22,11 +22,13 @@ public sealed class EditorTexture : EngineModuleRules
     // the texture preview service. Config: the user settings. Inspector: the Texture Info rows of the details. EditorBackend and AssetDatabase:
     // the asset document and the saved state of its package. Texture, WorldIntegration, RenderBase and GraphicsTypes: the texture type, its
     // render information, the inspector channels and the pixel formats. ToolElements, UiFramework, UiCore, TextLayout and Input: the window
-    // content. PlatformWindow: the number box clipboard. PlatformBase: the self-test wait limit. Localization: the text.
+    // content. PlatformWindow: the number box clipboard. PlatformBase: the self-test wait limit and the
+    // exported files. RasterCodec, ImageCodec and DesktopDialogs: the image files of render targets and the dialog that names them. TextureTools: the size
+    // limit of the texture build. Localization: the text.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "Config", "Inspector", "EditorBackend", "AssetDatabase", "Texture", "WorldIntegration",
         "RenderBase", "GraphicsTypes", "ToolElements", "UiFramework", "UiCore", "TextLayout", "Input", "PlatformWindow", "PlatformBase",
-        "Localization"
+        "RasterCodec", "ImageCodec", "DesktopDialogs", "TextureTools", "Localization"
     ];
 }

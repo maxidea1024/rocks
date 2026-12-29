@@ -82,4 +82,15 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Child") int32 extra = 0;
 };
 
+// 부모 필드를 숨기는 클래스다(EditorMetadata 2.12절 — 값 하나, struct 통째, FlattenStruct).
+ROCKS_CLASS(HideFields = "speed;range;tint")
+class InspectorProbeHidingComponent final : public InspectorProbeComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit InspectorProbeHidingComponent(Allocator& allocator) noexcept
+        : InspectorProbeComponent(allocator) {
+    }
+};
+
 } // namespace rocks::world_fixture

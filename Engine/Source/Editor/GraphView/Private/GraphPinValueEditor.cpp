@@ -107,6 +107,9 @@ Result<void> GraphPinValueEditor::Initialize(Name pin, const GraphNodePinValue& 
         return made;
     }
 
+    // sink가 초점을 돌려받지 않는 화면(Details)에서는 Esc를 칸이 받아 친 글을 되돌린다.
+    ForEachTextBox(Delegate<void(ui::EditableTextBox&)>::CreateLambda(
+        [](ui::EditableTextBox& box) noexcept { box.Editor().SetRevertTextOnEscape(true); }));
     initialized_ = true;
     SyncEnabled();
     return ShowValue();

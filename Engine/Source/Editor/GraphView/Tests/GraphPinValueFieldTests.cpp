@@ -178,7 +178,7 @@ TEST(GraphView_PinValueFieldKeepsTyping) {
     CHECK(bench.app.GetFocus(0).Get() != bench.canvas.Get());
 }
 
-// 색을 끄는 중에 칸이 사라지면 처음 색으로 돌아간다.
+// 색을 끄는 중에 칸을 떼고 없애면 처음 색으로 돌아간다.
 TEST(GraphView_PinValueFieldColorDestroyed) {
     FieldBench bench;
     REQUIRE(bench.Make(false, GraphPinValueKind::Color));
@@ -196,6 +196,7 @@ TEST(GraphView_PinValueFieldColorDestroyed) {
     CHECK(bench.inner->InteractionOwner() != nullptr);
     CHECK(bench.Stored(ValuesNode, bench.pinV, 0).ValueOr(0.0) > 0.99);
 
+    bench.field->Detach();
     CHECK(bench.root->RemoveChild(*bench.field));
     bench.field = {};
     REQUIRE(bench.Paint());
