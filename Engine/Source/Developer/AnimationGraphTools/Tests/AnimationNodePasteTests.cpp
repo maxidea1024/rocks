@@ -12,6 +12,7 @@ namespace animation_node_paste_tests {
 using namespace animation_graph_tools_test;
 
 constexpr Guid OtherAssetId{0x414e494d47524150ull, 8};
+constexpr TextField BrokenField{"name", "Broken"};
 
 struct PasteScene : NamedNodeScene {
     explicit PasteScene(ToolsEnv& environment) noexcept
@@ -78,6 +79,10 @@ TEST(AnimationNodePaste_StatesGetNewNames) {
     // Idle과 Run을 읽는 값이 전이의 조건에 있다.
     const Guid empty = scene.Reads(document.go.graph, AnimationStateWeightNodeKey, "", "Idle");
     const Guid named = scene.Reads(document.go.graph, AnimationStateWeightNodeKey, "main", "run");
+    const Guid seconds =
+        scene.Reads(document.go.graph, AnimationStateRemainingSecondsNodeKey, "", "Idle");
+    const Guid fraction =
+        scene.Reads(document.go.graph, AnimationStateRemainingFractionNodeKey, "Main", "Run");
     const Guid outside = scene.Reads(MainGraphId, AnimationStateWeightNodeKey, "Main", "Idle");
     REQUIRE(scene.Open());
 
@@ -91,6 +96,8 @@ TEST(AnimationNodePaste_StatesGetNewNames) {
           scene.TextIs(scene.New(empty), "machine", ""));
     CHECK(scene.TextIs(scene.New(named), "state", "Run_1") &&
           scene.TextIs(scene.New(named), "machine", "main"));
+    CHECK(scene.TextIs(scene.New(seconds), "state", "Idle_1") &&
+          scene.TextIs(scene.New(fraction), "state", "Run_1"));
     // 원래 것은 그대로다.
     CHECK(scene.TextIs(document.idle.node, "name", "Idle") &&
           scene.TextIs(empty, "state", "Idle") && scene.TextIs(outside, "state", "Idle"));
@@ -100,6 +107,24 @@ TEST(AnimationNodePaste_StatesGetNewNames) {
     REQUIRE(scene.Paste(machine, some, machine));
     CHECK(scene.TextIs(scene.New(document.idle.node), "name", "Idle_2"));
     CHECK(scene.TextIs(scene.New(empty), "state", "Idle_2"));
+}
+
+// 별칭과 상태는 이름을 함께 쓴다.
+TEST(AnimationNodePaste_AliasesShareNamesWithStates) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    PasteScene scene(env);
+    TwoStateDocument& document = scene.document;
+    const MachineDocument::Owner other = document.AddMachine("Other");
+    const Guid alias = scene.Named(other.graph, AnimationStateAliasNodeKey, "idle");
+    const Guid taken = scene.Named(document.machine.graph, AnimationStateAliasNodeKey, "Jump");
+    const MachineDocument::Owner state = document.AddState(other.graph, "Jump");
+    REQUIRE(scene.Open());
+    const Guid nodes[] = {alias, state.node};
+    REQUIRE(scene.Paste(other.graph, nodes, document.machine.graph));
+    CHECK(scene.TextIs(scene.New(alias), "name", "idle_1"));
+    CHECK(scene.TextIs(scene.New(state.node), "name", "Jump_1"));
+    CHECK(scene.TextIs(taken, "name", "Jump"));
 }
 
 // 겹치지 않는 이름은 그대로 두고, 새 이름은 함께 붙인 이름까지 피한다. 고친 이름이 다시 바뀌지
@@ -253,6 +278,21 @@ TEST(AnimationNodePaste_KeepsWhatItCannotDecide) {
     const Guid second = scene.Named(MainGraphId, AnimationSavePoseNodeKey, "BASE");
     const Guid use = scene.Named(MainGraphId, AnimationUsePoseNodeKey, "Base");
     const Guid unnamed = scene.Named(document.machine.graph, AnimationStateAliasNodeKey, "");
+    // 이름의 바이트가 글이 아니다.
+    constexpr StringView Broken = "Broken";
+    constexpr uint8 NotText = 0xff;
+    Array<uint8> bytes =
+        WithText(env, AnimationSavePoseNodeKey, Span<const TextField>(&BrokenField, 1));
+    usize start = 0;
+    while (start + Broken.ByteCount() <= bytes.Size() &&
+           !(StringView(reinterpret_cast<const char*>(bytes.Data() + start), Broken.ByteCount()) ==
+             Broken)) {
+        ++start;
+    }
+
+    REQUIRE(start + Broken.ByteCount() <= bytes.Size());
+    bytes[start] = NotText;
+    const Guid unreadable = document.AddTo(MainGraphId, AnimationSavePoseNodeKey, bytes);
     REQUIRE(scene.Open());
     const Guid poses[] = {first, second, use};
     REQUIRE(scene.Paste(MainGraphId, poses, MainGraphId));
@@ -261,6 +301,10 @@ TEST(AnimationNodePaste_KeepsWhatItCannotDecide) {
           !scene.TextIs(scene.New(second), "name", "BASE"));
     REQUIRE(scene.Paste(document.machine.graph, {&unnamed, 1}, document.machine.graph));
     CHECK(scene.TextIs(scene.New(unnamed), "name", ""));
+    REQUIRE(scene.Paste(MainGraphId, {&unreadable, 1}, MainGraphId));
+    const Array<uint8>& kept = document.Node(scene.New(unreadable)).properties.bytes;
+    REQUIRE(kept.Size() == bytes.Size());
+    CHECK(kept[start] == NotText);
 }
 
 // 붙인 수까지 상한을 넘으면 앞 이름을 글자의 경계에서 자른다.

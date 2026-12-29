@@ -236,6 +236,8 @@ struct GraphActionProbeHost {
     Guid hostItem;
     // 끈 핀의 서술이다.
     Optional<PinDescriptor> dragged;
+    // 연결선에서 연 메뉴다. 선에 끼울 때는 변환 노드가 드는 핀을 쓰지 않는다(FindWireEndCheck).
+    bool isOnWire = false;
 };
 
 // 시험 노드(문서에 없음)의 핀 가운데 끈 핀과 자동 잇기로 이을 수 있는 것이 있는지다. 할당 밖 판정
@@ -295,7 +297,7 @@ Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
         }
 
         if (GraphAutowireAccepts(from.direction, check.Value()) ||
-            GraphAutowireAcceptsConversion(check.Value())) {
+            (!host.isOnWire && GraphAutowireAcceptsConversion(check.Value()))) {
             return Result<bool>::Success(true);
         }
     }
@@ -766,6 +768,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
 
     const GraphSchema* schema = registry.FindSchema(document.domain);
     const Graph* context = FindContextGraph(document, *graph);
+    const bool isOnWire = FindJoiningEdge(view, *graph, query.fromPins).HasValue();
     GraphActionProbeFailures failures;
     for (const RegisteredNodeType* type : types) {
         if (!IsMenuNodeType(registry, *type)) {
@@ -785,10 +788,12 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
         }
 
         if (!query.fromPins.IsEmpty()) {
-            auto connects =
-                ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
-                                  {.prepare = nullptr, .hostItem = {}, .dragged = dragged.Value()},
-                                  scratch, failures);
+            auto connects = ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                                              {.prepare = nullptr,
+                                               .hostItem = {},
+                                               .dragged = dragged.Value(),
+                                               .isOnWire = isOnWire},
+                                              scratch, failures);
             if (!connects) {
                 return fail(connects.Error());
             }
@@ -905,10 +910,13 @@ Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
     }
 
     GraphActionProbeFailures failures;
-    auto connects = ProbeNodeConnects(
-        view, *graph, query.fromPins[0], *type,
-        {.prepare = query.prepareNode, .hostItem = entry.hostItem, .dragged = dragged.Value()},
-        scratch, failures);
+    auto connects =
+        ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                          {.prepare = query.prepareNode,
+                           .hostItem = entry.hostItem,
+                           .dragged = dragged.Value(),
+                           .isOnWire = FindJoiningEdge(view, *graph, query.fromPins).HasValue()},
+                          scratch, failures);
     if (!connects) {
         return Result<GraphActionBlock>::Failure(connects.Error());
     }

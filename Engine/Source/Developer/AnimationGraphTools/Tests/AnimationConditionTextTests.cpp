@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/TextContext.h>
+#include <NodeGraph/GraphFlatten.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -12,6 +13,8 @@
 namespace animation_condition_text_tests {
 
 using namespace animation_graph_tools_test;
+
+constexpr Guid DeepGraphId{0x414e494d47524150ull, 77};
 
 // Idle에서 Run으로 가는 전이의 조건을 꾸민다.
 struct ConditionScene : NamedNodeScene {
@@ -93,6 +96,62 @@ struct ConditionScene : NamedNodeScene {
 
         auto shown = ResolveText(condition.text, TextContextSnapshot::Source());
         return shown && shown.Value().value.View() == expected;
+    }
+
+    // 컴파일러처럼 접힌 그래프를 펴고 재경유를 지났을 때 node의 입력 pin에 남는 값이
+    // expected인지다.
+    bool Compiles(Guid node, StringView pin, float expected) noexcept {
+        nodegraph::Graph flat(env.Memory());
+        Array<nodegraph::FlattenedNodeOwner> owners(env.Memory());
+        nodegraph::FlattenProblem problem;
+        auto flattened = nodegraph::FlattenCollapsedGraphs(document.document, document.Find(graph),
+                                                           env.assets.names, flat, owners, problem);
+        if (!flattened || !flattened.Value()) {
+            return false;
+        }
+
+        Guid at = node;
+        for (usize step = 0; step <= flat.edges.Size(); ++step) {
+            const nodegraph::GraphEdge* into = nullptr;
+            for (const nodegraph::GraphEdge& edge : flat.edges) {
+                const bool isPin = !(at == node) || edge.toPin == env.N(pin);
+                into = edge.toNode == at && isPin ? &edge : into;
+            }
+
+            if (into == nullptr) {
+                break;
+            }
+
+            at = into->fromNode;
+        }
+
+        const Array<uint8> bytes = env.FloatValue(expected);
+        const Span<const uint8> passed = FlatValue(flat, at, at == node ? env.N(pin) : Name());
+        const Span<const uint8> own = FlatValue(flat, node, env.N(pin));
+        const Span<const uint8> found = passed.IsEmpty() ? own : passed;
+        if (found.Size() != bytes.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < bytes.Size(); ++index) {
+            if (found[index] != bytes[index]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static Span<const uint8> FlatValue(const nodegraph::Graph& flat, Guid node, Name pin) noexcept {
+        for (const nodegraph::GraphNode& each : flat.nodes) {
+            for (const nodegraph::PinValueEntry& entry : each.inputDefaults) {
+                if (each.id == node && (pin.IsNone() || entry.pin == pin)) {
+                    return entry.value.bytes.View();
+                }
+            }
+        }
+
+        return {};
     }
 
     MachineDocument::Owner transition;
@@ -224,6 +283,12 @@ TEST(AnimationConditionText_Values) {
     scene.Link(length, isLong, "A");
     scene.ShowOnly(isLong);
     CHECK(scene.Reads("Length((3, 4.5)) > 0"));
+    const Guid deep = scene.Make("Animation.Length.Vec3");
+    scene.document.SetPin(deep, "Vector", env.FloatValue(1.0f, -2.0f, 0.5f));
+    const Guid isDeep = scene.Make("Animation.Greater.Float");
+    scene.Link(deep, isDeep, "A");
+    scene.ShowOnly(isDeep);
+    CHECK(scene.Reads("Length((1, -2, 0.5)) > 0"));
 }
 
 TEST(AnimationConditionText_Functions) {
@@ -264,6 +329,20 @@ TEST(AnimationConditionText_Functions) {
 
     scene.ShowOnly(scene.Named(scene.graph, AnimationTransitionRequestedNodeKey, "Dodge"));
     CHECK(scene.Reads("Transition Requested(Dodge)"));
+    const Guid curve = scene.Named(scene.graph, AnimationPoseCurveNodeKey, "Lean");
+    const Guid leans = scene.Make("Animation.Greater.Float");
+    scene.Link(curve, leans, "A");
+    scene.ShowOnly(leans);
+    CHECK(scene.Reads("Animation Curve(Lean) > 0"));
+    const TextField between[] = {{"syncGroup", "Walk"}, {"previous", "Left"}, {"next", "Right"}};
+    scene.ShowOnly(
+        scene.document.AddTo(scene.graph, AnimationSyncBetweenMarkersNodeKey,
+                             WithText(env, AnimationSyncBetweenMarkersNodeKey, between)));
+    CHECK(scene.Reads("Between Sync Markers(Walk, Left, Right)"));
+    const TextField passed[] = {{"syncGroup", "Walk"}, {"marker", "Left"}};
+    scene.ShowOnly(scene.document.AddTo(scene.graph, AnimationSyncMarkerPassedNodeKey,
+                                        WithText(env, AnimationSyncMarkerPassedNodeKey, passed)));
+    CHECK(scene.Reads("Sync Marker Passed(Walk, Left)"));
 
     // 결과가 여럿이면 핀을 적는다.
     const TextField marker[] = {{"syncGroup", "Walk"}, {"marker", "Left"}};
@@ -289,6 +368,167 @@ TEST(AnimationConditionText_GameNodes) {
     // 핀을 알 수 없는 속성이면 이름만 보인다.
     scene.document.Node(sum).properties.bytes = SumInputCount(env, 99);
     CHECK(scene.Reads("Sum > 0"));
+}
+
+// 입력이 여덟을 넘는 노드와, 연산자와 같은 말로 시작하지만 핀이 다른 노드다.
+constexpr AnimationNodePin ManyPins[] = {
+    AnimationInputPin("In0", AnimationPinType::Float),
+    AnimationInputPin("In1", AnimationPinType::Float),
+    AnimationInputPin("In2", AnimationPinType::Float),
+    AnimationInputPin("In3", AnimationPinType::Float),
+    AnimationInputPin("In4", AnimationPinType::Float),
+    AnimationInputPin("In5", AnimationPinType::Float),
+    AnimationInputPin("In6", AnimationPinType::Float),
+    AnimationInputPin("In7", AnimationPinType::Float),
+    AnimationInputPin("In8", AnimationPinType::Float),
+    AnimationInputPin("In9", AnimationPinType::Float),
+    AnimationOutputPin("Result", AnimationPinType::Bool),
+};
+constexpr AnimationNodePin LonePins[] = {AnimationOutputPin("Result", AnimationPinType::Bool)};
+constexpr AnimationNodePin SwappedPins[] = {
+    AnimationOutputPin("Result", AnimationPinType::Bool),
+    AnimationInputPin("A", AnimationPinType::Float),
+    AnimationInputPin("B", AnimationPinType::Float),
+};
+
+void EvaluateFalse(AnimationValueContext&, const void*, Span<const AnimationValueSlot>,
+                   Span<AnimationValueSlot> out) noexcept {
+    out[0] = AnimationValueSlot::FromBool(false);
+}
+
+AnimationNodeType GameNode(StringView key, StringView name,
+                           Span<const AnimationNodePin> pins) noexcept {
+    AnimationNodeType type;
+    type.key = key;
+    type.pins = pins;
+    type.evaluate = &EvaluateFalse;
+    type.displayName = name;
+    type.category = "Test";
+    return type;
+}
+
+TEST(AnimationConditionText_UnusualGameNodes) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    REQUIRE(env.nodes.Register(GameNode("Test.Many", "Many", ManyPins), ModuleLease()));
+    REQUIRE(
+        env.nodes.Register(GameNode("Animation.Not.Custom", "Blocked", LonePins), ModuleLease()));
+    REQUIRE(env.nodes.Register(GameNode("Animation.Less.Custom", "Nearer", SwappedPins),
+                               ModuleLease()));
+    REQUIRE(env.documentNodes.Update());
+    ConditionScene scene(env);
+    scene.ShowOnly(scene.Make("Test.Many"));
+    CHECK(scene.Reads("Many(0, 0, 0, 0, 0, 0, 0, 0, …)"));
+    scene.ShowOnly(scene.Make("Animation.Not.Custom"));
+    CHECK(scene.Reads("Blocked"));
+    const Guid nearer = scene.Make("Animation.Less.Custom");
+    scene.Link(scene.Float("Speed"), nearer, "A");
+    scene.ShowOnly(nearer);
+    CHECK(scene.Reads("Nearer(Speed, 0)"));
+}
+
+// 노드 없이 끝나는 길에 적힌 값이 여럿이면 컴파일러가 남기는 값을 보인다.
+TEST(AnimationConditionText_ValuesAlongThePath) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    const Array<uint8> none(env.Memory());
+    // 접힌 그래프 하나를 지나 비교에 닿는다. 비교의 핀에 적은 값은 1이다.
+    struct PathScene : ConditionScene {
+        PathScene(ToolsEnv& environment, const Array<uint8>& none) noexcept
+            : ConditionScene(environment),
+              fold(document.AddTo(graph, nodegraph::CollapsedNodeTypeName, none)),
+              inner(document.AddCollapsed(fold, InnerGraphId, "Amount", "Total")),
+              compare(Make("Animation.Greater.Float")) {
+            document.SetPin(compare, "A", env.FloatValue(1.0f));
+            Show(compare);
+        }
+
+        void Pass() noexcept {
+            document.ConnectIn(InnerGraphId, inner.entry, "Amount", inner.exit, "Total");
+        }
+
+        void Feed() noexcept {
+            document.ConnectIn(graph, fold, "Total", compare, "A");
+        }
+
+        Guid fold;
+        GraphScene::Collapsed inner;
+        Guid compare;
+    };
+    {
+        // 안쪽 재경유의 값은 비어 있는 접힌 노드의 핀보다 뒤에 남는다.
+        PathScene scene(env, none);
+        const Guid reroute =
+            scene.document.AddTo(InnerGraphId, nodegraph::RerouteNodeTypeName, none);
+        scene.document.ConnectIn(InnerGraphId, scene.inner.entry, "Amount", reroute,
+                                 nodegraph::ReroutePinIn);
+        scene.document.ConnectIn(InnerGraphId, reroute, nodegraph::ReroutePinOut, scene.inner.exit,
+                                 "Total");
+        scene.Feed();
+        scene.document.SetPin(reroute, nodegraph::ReroutePinIn, env.FloatValue(7.0f));
+        CHECK(scene.Reads("7 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 7.0f));
+        scene.document.SetPin(scene.fold, "Amount", env.FloatValue(5.0f));
+        CHECK(scene.Reads("5 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 5.0f));
+    }
+
+    {
+        // 접힌 노드의 결과가 비었고, 그것을 받는 재경유에 값이 있다.
+        PathScene scene(env, none);
+        const Guid reroute =
+            scene.document.AddTo(scene.graph, nodegraph::RerouteNodeTypeName, none);
+        scene.document.ConnectIn(scene.graph, scene.fold, "Total", reroute,
+                                 nodegraph::ReroutePinIn);
+        scene.document.ConnectIn(scene.graph, reroute, nodegraph::ReroutePinOut, scene.compare,
+                                 "A");
+        scene.document.SetPin(reroute, nodegraph::ReroutePinIn, env.FloatValue(7.0f));
+        CHECK(scene.Reads("7 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 7.0f));
+        scene.document.SetPin(scene.inner.exit, "Total", env.FloatValue(9.0f));
+        CHECK(scene.Reads("9 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 9.0f));
+    }
+
+    {
+        // 접힌 그래프가 겹쳤고 안쪽 접힌 노드에만 값이 있다.
+        PathScene scene(env, none);
+        const Guid deep =
+            scene.document.AddTo(InnerGraphId, nodegraph::CollapsedNodeTypeName, none);
+        const GraphScene::Collapsed bottom =
+            scene.document.AddCollapsed(deep, DeepGraphId, "Amount", "Total");
+        scene.document.ConnectIn(DeepGraphId, bottom.entry, "Amount", bottom.exit, "Total");
+        scene.document.ConnectIn(InnerGraphId, scene.inner.entry, "Amount", deep, "Amount");
+        scene.document.ConnectIn(InnerGraphId, deep, "Total", scene.inner.exit, "Total");
+        scene.Feed();
+        scene.document.SetPin(deep, "Amount", env.FloatValue(6.0f));
+        CHECK(scene.Reads("6 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 6.0f));
+    }
+
+    {
+        // 이어진 안쪽 결과 핀에 적힌 값은 쓰지 않는다.
+        PathScene scene(env, none);
+        scene.Pass();
+        scene.Feed();
+        scene.document.SetPin(scene.inner.exit, "Total", env.FloatValue(9.0f));
+        CHECK(scene.Reads("1 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 1.0f));
+    }
+
+    {
+        // 재경유에서 끝나고 비었으면 이어진 접힌 노드의 핀에 적힌 값도 쓰지 않는다.
+        PathScene scene(env, none);
+        const Guid reroute =
+            scene.document.AddTo(scene.graph, nodegraph::RerouteNodeTypeName, none);
+        scene.document.ConnectIn(scene.graph, reroute, nodegraph::ReroutePinOut, scene.fold,
+                                 "Amount");
+        scene.Pass();
+        scene.Feed();
+        scene.document.SetPin(scene.fold, "Amount", env.FloatValue(5.0f));
+        CHECK(scene.Reads("1 > 0"));
+        CHECK(scene.Compiles(scene.compare, "A", 1.0f));
+    }
 }
 
 TEST(AnimationConditionText_PassesReroutesFoldsAndConversions) {
@@ -350,6 +590,22 @@ TEST(AnimationConditionText_Loops) {
     scene.Link(scene.Bool("Grounded"), both, "B");
     scene.ShowOnly(both);
     CHECK(scene.Reads("(… and Grounded) and Grounded"));
+
+    // 변환이 자기 결과를 읽는다. 재경유를 사이에 두어도 같다.
+    const Guid convert = scene.Make("Animation.Convert.IntToFloat");
+    const Guid compare = scene.Make("Animation.Greater.Float");
+    scene.Link(convert, compare, "A");
+    scene.Link(convert, convert, "Value");
+    scene.ShowOnly(compare);
+    CHECK(scene.Reads("… > 0"));
+    const Guid around = scene.Make("Animation.Convert.IntToFloat");
+    const Guid between = scene.document.AddTo(scene.graph, nodegraph::RerouteNodeTypeName, none);
+    scene.document.ConnectIn(scene.graph, around, "Result", between, nodegraph::ReroutePinIn);
+    scene.document.ConnectIn(scene.graph, between, nodegraph::ReroutePinOut, around, "Value");
+    const Guid other = scene.Make("Animation.Greater.Float");
+    scene.Link(around, other, "A");
+    scene.ShowOnly(other);
+    CHECK(scene.Reads("… > 0"));
 }
 
 TEST(AnimationConditionText_UnreadableNodes) {

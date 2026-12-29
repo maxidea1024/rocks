@@ -23,6 +23,9 @@ namespace animation_condition_text {
 
 // 결과에서 푸는 연산과 함수의 단계다.
 constexpr uint32 MaxOperations = 2;
+// 이 글에서 지나가는 타입 변환의 수다. 그린 문서에서는 간선마다 하나라 닿지 않고, 고친 파일에서
+// 변환이 자기에게 돌 때 멈춘다.
+constexpr uint32 MaxConversions = 8;
 // 함수 하나에 보이는 입력의 수다. 게임의 노드는 핀이 많을 수 있다.
 constexpr usize MaxShownArguments = 8;
 
@@ -79,12 +82,29 @@ constexpr ConditionNameFields NameFields[] = {
 constexpr StringView TypeSuffixes[] = {" (Boolean)", " (Integer)", " (Float)",
                                        " (Vector2)", " (Vector3)", " (Name)"};
 
-const ConditionOperator* FindOperator(StringView key) noexcept {
+// 입력이 앞에 놓인 count개뿐인가.
+bool HasOnlyLeadingInputs(Span<const AnimationNodePin> pins, usize count) noexcept {
+    usize inputs = 0;
+    for (usize index = 0; index < pins.Size(); ++index) {
+        if (pins[index].input) {
+            if (index >= count) {
+                return false;
+            }
+
+            ++inputs;
+        }
+    }
+
+    return inputs == count;
+}
+
+// 게임의 노드도 같은 말로 시작하는 키를 쓸 수 있으므로 핀까지 맞아야 한다.
+const ConditionOperator* FindOperator(StringView key, Span<const AnimationNodePin> pins) noexcept {
     for (const ConditionOperator& each : Operators) {
         const usize length = each.key.ByteCount();
         if (key == each.key ||
             (key.ByteCount() > length && key.StartsWith(each.key) && key.Data()[length] == '.')) {
-            return &each;
+            return HasOnlyLeadingInputs(pins, each.isUnary ? 1 : 2) ? &each : nullptr;
         }
     }
 
@@ -100,6 +120,14 @@ StringView WithoutTypeSuffix(StringView name) noexcept {
 
     return name;
 }
+
+// 결과에서 이 입력까지 지나온 것의 수다.
+struct ConditionDepth {
+    // 연산과 함수다.
+    uint32 operations = 0;
+    // 저절로 들어간 타입 변환이다.
+    uint32 conversions = 0;
+};
 
 // 글 하나와, 다른 연산의 안에 들어갈 때 괄호가 있어야 하는지다.
 struct ConditionPhrase {
@@ -124,7 +152,7 @@ struct ConditionSource {
     const nodegraph::Graph* graph = nullptr;
     const nodegraph::GraphNode* node = nullptr;
     Name pin;
-    // 노드 없이 끝난 길의 끝에 적힌 값이다. 받는 핀의 값보다 먼저 쓴다.
+    // 노드 없이 끝난 길에 적힌 값이다. 받는 핀의 값보다 먼저 쓴다.
     Span<const uint8> value;
     // 돌고 도는 길이다.
     bool isLoop = false;
@@ -152,7 +180,7 @@ public:
         const ConditionSource source = Follow(place);
         out.isConnected = source.node != nullptr || source.isLoop;
         if (out.isConnected) {
-            auto phrase = WriteSource(place, pin, source, 0);
+            auto phrase = WriteSource(place, pin, source, ConditionDepth{});
             if (!phrase) {
                 return Result<void>::Failure(phrase.Error());
             }
@@ -242,8 +270,12 @@ private:
         return false;
     }
 
+    // 길이 노드 없이 끝나면 값은 컴파일러가 접힌 그래프를 펼 때와 같다: 끝에 적은 값, 없으면
+    // 지나온 자리 가운데 끝에 가까운 접힌 노드의 핀에 적은 값이다. 재경유를 만나면 그 값에서
+    // 그치고, 안쪽 결과 핀의 값은 끝일 때만 쓴다.
     ConditionSource Follow(ConditionPlace place) const noexcept {
         ConditionSource out;
+        Span<const uint8> passed;
         // 고친 파일에는 도는 길이 있을 수 있다. 지난 자리 하나를 점점 드물게 바꿔 적어 두고 다시
         // 만나는지 본다.
         ConditionPlace mark = place;
@@ -253,7 +285,8 @@ private:
             const nodegraph::GraphNode* from =
                 edge != nullptr ? view_.FindNode(*place.graph, edge->fromNode) : nullptr;
             if (from == nullptr) {
-                out.value = step != 0 ? ValueAt(place) : Span<const uint8>();
+                const Span<const uint8> last = step != 0 ? ValueAt(place) : Span<const uint8>();
+                out.value = last.IsEmpty() ? passed : last;
                 return out;
             }
 
@@ -271,6 +304,13 @@ private:
             }
 
             place = next;
+            if (view_.Registry().IsReroute(place.node->type)) {
+                passed = ValueAt(place);
+            } else if (view_.Registry().IsCollapsed(place.node->type)) {
+                const Span<const uint8> value = ValueAt(place);
+                passed = value.IsEmpty() ? passed : value;
+            }
+
             if (step + 1 == untilMark) {
                 mark = place;
                 untilMark *= 2;
@@ -287,26 +327,25 @@ private:
         return error == ErrorCode::OutOfMemory ? Written::Failure(error) : Phrase(Move(fallback));
     }
 
-    // operations는 이 입력을 둘러싼 연산과 함수의 수다.
     Written WriteInput(const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
-                       const AnimationNodePin& pin, uint32 operations) noexcept {
+                       const AnimationNodePin& pin, ConditionDepth depth) noexcept {
         auto key = view_.Registry().Names().TryIntern(pin.key);
         if (!key) {
             return Written::Failure(key.Error());
         }
 
         const ConditionPlace place{&graph, &node, key.Value()};
-        return WriteSource(place, pin, Follow(place), operations);
+        return WriteSource(place, pin, Follow(place), depth);
     }
 
     Written WriteSource(const ConditionPlace& place, const AnimationNodePin& pin,
-                        const ConditionSource& source, uint32 operations) noexcept {
+                        const ConditionSource& source, ConditionDepth depth) noexcept {
         if (source.isLoop) {
             return Phrase(Shortened);
         }
 
         if (source.node != nullptr) {
-            return WriteNode(source, operations);
+            return WriteNode(source, depth);
         }
 
         const Span<const uint8> record = source.value.IsEmpty() ? ValueAt(place) : source.value;
@@ -365,7 +404,7 @@ private:
         return written ? Phrase(Text::FromValue(text.View())) : Written::Failure(written.Error());
     }
 
-    Written WriteNode(const ConditionSource& source, uint32 operations) noexcept {
+    Written WriteNode(const ConditionSource& source, ConditionDepth depth) noexcept {
         const nodegraph::GraphNode& node = *source.node;
         const AnimationNodeType* type = catalog_.Find(node.type);
         if (type == nullptr) {
@@ -398,18 +437,24 @@ private:
 
         // 저절로 바꾸는 노드는 화면에서도 간선의 일부로 본다.
         if (const AnimationNodePin* converted = FindConverted(node.type, pins.View())) {
-            return WriteInput(*source.graph, node, *converted, operations);
+            if (depth.conversions == MaxConversions) {
+                return Phrase(Shortened);
+            }
+
+            ++depth.conversions;
+            return WriteInput(*source.graph, node, *converted, depth);
         }
 
-        if (operations == MaxOperations) {
+        if (depth.operations == MaxOperations) {
             return Phrase(Shortened);
         }
 
-        if (const ConditionOperator* found = FindOperator(type->key)) {
-            return WriteOperator(source, *found, pins.View(), operations + 1);
+        ++depth.operations;
+        if (const ConditionOperator* found = FindOperator(type->key, pins.View())) {
+            return WriteOperator(source, *found, pins.View(), depth);
         }
 
-        return WriteFunction(source, *type, displayName, pins.View(), operations + 1);
+        return WriteFunction(source, *type, displayName, pins.View(), depth);
     }
 
     // 간선을 이을 때 저절로 들어가는 변환 노드면 그 입력이다.
@@ -425,8 +470,8 @@ private:
 
     // 연산의 안에 있는 것이다. 연산이면 괄호를 친다.
     Written WriteOperand(const ConditionSource& source, const AnimationNodePin& pin,
-                         uint32 operations) noexcept {
-        auto phrase = WriteInput(*source.graph, *source.node, pin, operations);
+                         ConditionDepth depth) noexcept {
+        auto phrase = WriteInput(*source.graph, *source.node, pin, depth);
         if (!phrase || !phrase.Value().isOperation) {
             return phrase;
         }
@@ -435,8 +480,8 @@ private:
     }
 
     Written WriteOperator(const ConditionSource& source, const ConditionOperator& found,
-                          Span<const AnimationNodePin> pins, uint32 operations) noexcept {
-        auto left = WriteOperand(source, pins[0], operations);
+                          Span<const AnimationNodePin> pins, ConditionDepth depth) noexcept {
+        auto left = WriteOperand(source, pins[0], depth);
         if (!left) {
             return left;
         }
@@ -445,7 +490,7 @@ private:
             return Phrase(found.pattern.Format({{"Value", left.Value().text}}), true);
         }
 
-        auto right = WriteOperand(source, pins[1], operations);
+        auto right = WriteOperand(source, pins[1], depth);
         if (!right) {
             return right;
         }
@@ -457,7 +502,7 @@ private:
 
     Written WriteFunction(const ConditionSource& source, const AnimationNodeType& type,
                           StringView displayName, Span<const AnimationNodePin> pins,
-                          uint32 operations) noexcept {
+                          ConditionDepth depth) noexcept {
         Text arguments;
         usize count = 0;
         const auto add = [&](const Text& argument) noexcept {
@@ -482,7 +527,7 @@ private:
                 continue;
             }
 
-            auto argument = WriteInput(*source.graph, *source.node, pin, operations);
+            auto argument = WriteInput(*source.graph, *source.node, pin, depth);
             if (!argument) {
                 return argument;
             }

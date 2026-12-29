@@ -32,6 +32,7 @@ constexpr Guid SequenceNode = Id(13);
 constexpr Guid OutputNode = Id(14);
 constexpr Guid SecondSequence = Id(15);
 constexpr Guid PackNode = Id(16);
+constexpr Guid LengthNode = Id(17);
 
 // NodeGraphTools 로그 문구다(GraphActions.cpp).
 constexpr StringView ProbeWarningTemplate =
@@ -1164,6 +1165,35 @@ TEST(GraphActions_BuildInsertOnWire) {
     REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, ends), entry, ids, menu.env.allocator,
                                      converted));
     CHECK(converted.Size() == 2u);
+}
+
+// 선에 끼울 때는 변환 노드를 넣지 않으므로, 변환으로만 이어지는 종류는 선의 메뉴에 없다. 같은
+// 핀에서 끌면 있다(11.4.23절 GD-V175).
+TEST(GraphActions_WireMenuLeavesOutConversions) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    menu.schema.convertVectors = true;
+    MenuDocument doc(menu);
+    REQUIRE(AddWireNode(menu, doc, PackNode, types.pack, {}));
+    REQUIRE(AddWireNode(menu, doc, LengthNode, menu.length,
+                        {MakeEdge(PackNode, menu.pinV, LengthNode, menu.pinV)}));
+    const GraphMenuPin ends[] = {Pin(PackNode, menu.pinV, PinDirection::Output),
+                                 Pin(LengthNode, menu.pinV, PinDirection::Input)};
+    const auto isOffered = [&](Span<const GraphMenuPin> pins, StringView name, Name type) noexcept {
+        Array<GraphActionEntry> actions(menu.env.allocator);
+        CHECK(CollectGraphActions(doc.Query({0.0f, 0.0f}, pins), menu.env.allocator, actions));
+        const bool isListed = EntryNamed(actions, name).nodeType == type;
+        GraphActionEntry entry = Entry(name, "", "");
+        entry.nodeType = type;
+        auto block = CheckGraphAction(doc.Query({0.0f, 0.0f}, pins), entry, menu.env.allocator);
+        CHECK(block && (block.Value() == GraphActionBlock::None) == isListed);
+        return isListed;
+    };
+    CHECK(!isOffered(ends, "Add", menu.add));
+    CHECK(isOffered(ends, "Vector Length", menu.length));
+    CHECK(isOffered({ends, 1}, "Add", menu.add));
 }
 
 // 여러 간선을 받는 입력 핀은 원래 간선을 먼저 끊고 잇는다. 찬 핀에 바꾸기 없는 잇기를 내는
