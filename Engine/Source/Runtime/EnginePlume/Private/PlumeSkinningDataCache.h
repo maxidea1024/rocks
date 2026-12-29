@@ -74,7 +74,7 @@ public:
     // phase tick 맨 앞이다(9.21.5절 tick 차례): 끝난 약한 참조를 지우고, 이 프레임 아직 tick하지
     // 않았고 항목 tick phase ≤ phase인 항목을 tick한다. 마지막 phase(PreRender)는 남은 항목을 모두
     // tick한다.
-    void TickPhase(World& world, uint32 phase, uint64 frame) noexcept;
+    void TickEntriesInPhase(World& world, uint32 phase, uint64 frame) noexcept;
 
     // 컴포넌트 선행 다음 Plume phase다(9.21.5절 tick 차례 — tick 설정 phase, lateTick이면
     // LateUpdate와 max, physics 섞기면 Physics와 max). 컴포넌트를 읽지 못하면 PreRender다.

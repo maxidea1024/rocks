@@ -1055,7 +1055,7 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
     // 공유 skinning 항목을 묶음 일보다 먼저 tick한다(9.21.5절 tick 차례 — phase 0에는 항목 tick이
     // 없다).
     if (phase != 0) {
-        skinningData_->TickPhase(*world_, phase, frameIndex_);
+        skinningData_->TickEntriesInPhase(*world_, phase, frameIndex_);
     }
 
     SupplyTransforms(phase);

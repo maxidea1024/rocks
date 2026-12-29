@@ -14,6 +14,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -634,12 +635,13 @@ struct SkeletalMeshWorldRig {
     }
 
     // 컴포넌트의 지금 로드 사본이다(없으면 null — 비교에만 쓴다).
-    const SkinnedMeshShared* LoadedCopy(ObjectHandle component) noexcept {
-        auto copy =
-            world->With<SkinnedMeshComponent>(component, [](SkinnedMeshComponent& mesh) noexcept {
-                return mesh.LoadedSkinnedMeshShared().Get();
-            });
-        return copy ? copy.Value() : nullptr;
+    SharedPtr<const SkinnedMeshShared> LoadedCopy(ObjectHandle component) noexcept {
+        SharedPtr<const SkinnedMeshShared> copy;
+        (void)world->With<SkinnedMeshComponent>(component,
+                                                [&copy](SkinnedMeshComponent& mesh) noexcept {
+                                                    copy = mesh.LoadedSkinnedMeshShared();
+                                                });
+        return copy;
     }
 
     // Poseable 컴포넌트의 bone을 component 공간 위치 location으로 둔다(다음 Tick에 보인다).

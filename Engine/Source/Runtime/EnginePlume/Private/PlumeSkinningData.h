@@ -46,7 +46,8 @@ struct PlumeSkinningLod {
     uint32 preSkinUsers = 0;
     // LOD boneMap 차례의 skinning 행렬(지금·이전 — 사용자가 있을 때만, 길이 = boneMap)이다.
     Array<SkinningMatrix> matrices[2];
-    // PreSkin 정점 소스(첫 PreSkin 등록 때 연다)와 그것을 살리는 메시 lease 복제다.
+    // PreSkin 정점 소스(창이 없을 때 PreSkin 등록이 연다 — lease 회수 뒤 비움)와 그것을 살리는 메시
+    // lease 복제다.
     Optional<SkinnedMeshLodVertices> vertices;
     AssetLease lease;
     PlumeSkinnedLod preSkinned;

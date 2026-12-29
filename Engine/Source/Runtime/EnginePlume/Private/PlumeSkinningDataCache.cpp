@@ -151,7 +151,7 @@ void ClearPreSkin(PlumeSkinningLod& lod) noexcept {
     }
 }
 
-// PreSkin 정점 소스를 열고 배열을 잡는다(9.21.5절 등록 2).
+// PreSkin 정점 소스를 열고, 첫 PreSkin 사용자면 배열도 잡는다(9.21.5절 등록 2).
 Result<void> OpenPreSkin(PlumeSkinningLod& lod, const PlumeSkinningRequest& request) noexcept {
     auto lease = request.manager->DuplicateLease(*request.lease);
     if (!lease) {
@@ -160,6 +160,15 @@ Result<void> OpenPreSkin(PlumeSkinningLod& lod, const PlumeSkinningRequest& requ
 
     const usize count = request.vertices->VertexCount();
     PlumeSkinnedLod& out = lod.preSkinned;
+    if (lod.preSkinUsers != 0) {
+        // 회수 뒤 다시 열기: 남은 사용자가 배열을 읽으므로 크기를 다시 잡지 않는다(같은 LOD라
+        // 같다).
+        ROCKS_ASSERT(out.positions[0].Size() == count);
+        lod.lease = Move(lease.Value());
+        lod.vertices.Emplace(*request.vertices);
+        return Result<void>::Success();
+    }
+
     Result<void> sized = SizeSides(out.positions, count);
     if (sized) {
         sized = SizeSides(out.tangentX, count);
@@ -263,7 +272,9 @@ Result<bool> PlumeSkinningDataCache::Register(World& world, PlumeSkinningData& d
         CopySide(lod.matrices, data.current);
     }
 
-    if (request.preSkin && lod.preSkinUsers == 0) {
+    // 정점 창이 없으면 연다: 첫 PreSkin 사용자이거나, lease 회수로 창을 놓은 뒤 새 사용자가 올 때다
+    // (배열은 남은 사용자가 읽으므로 그대로 두고 창만 다시 연다).
+    if (request.preSkin && !lod.vertices.HasValue()) {
         ROCKS_ASSERT(request.vertices != nullptr && request.lease != nullptr &&
                      request.manager != nullptr);
         ROCKS_ASSERT(request.vertices->BoneMap().Size() == data.mesh->lods[l].boneMap.Size());
@@ -350,7 +361,7 @@ void PlumeSkinningDataCache::TickEntry(World& world, PlumeSkinningData& data,
     Advance(data, continued);
 }
 
-void PlumeSkinningDataCache::TickPhase(World& world, uint32 phase, uint64 frame) noexcept {
+void PlumeSkinningDataCache::TickEntriesInPhase(World& world, uint32 phase, uint64 frame) noexcept {
     usize kept = 0;
     for (usize index = 0; index < entries_.Size(); ++index) {
         if (!entries_[index].IsExpired()) {

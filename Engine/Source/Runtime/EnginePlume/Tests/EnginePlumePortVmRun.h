@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/EnginePlumePorts.h>

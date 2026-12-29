@@ -213,8 +213,9 @@ TEST(EnginePlumeSkeletalMeshSkinning_MeshSwap) {
     const uint64 generation = before->meshGeneration;
     REQUIRE(scene.rig.SetMesh(scene.body, MeshSmall));
     REQUIRE(scene.rig.SettleAndTick());
-    REQUIRE(scene.rig.LoadedCopy(scene.body) != nullptr);
-    REQUIRE(scene.rig.LoadedCopy(scene.body) != before->mesh.Get());
+    const SharedPtr<const SkinnedMeshShared> swapped = scene.rig.LoadedCopy(scene.body);
+    REQUIRE(swapped);
+    REQUIRE(swapped.Get() != before->mesh.Get());
     // 사본이 바뀐 뒤의 프레임: 항목 tick은 건너뛰고(tickedFrame은 이 프레임) valid가 거짓이다.
     REQUIRE(scene.rig.Tick());
     CHECK(before->tickedFrame == scene.rig.plume->FrameIndex());

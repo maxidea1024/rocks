@@ -160,6 +160,71 @@ TEST(EnginePlumeSkeletalMeshFind_SourceActor) {
     CHECK(port.MeshValid());
 }
 
+// 원천 Actor가 풀리면 사슬이 거기서 끝난다(UE else-if — cpp 1715): 그 Actor에서 아무것도 찾지
+// 못해도 붙은 부모를 보지 않고 기본 메시다. 원천 Actor가 없으면 붙은 부모다.
+TEST(EnginePlumeSkeletalMeshFind_SourceActorEndsChain) {
+    SkeletalMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle empty = rig.SpawnActor();
+    const ObjectHandle emptyRoot = rig.AddSceneComponent(empty);
+    const ObjectHandle meshless = rig.AddSkeletal(empty, 0, emptyRoot);
+    const ObjectHandle holder = rig.SpawnActor();
+    const ObjectHandle parent = rig.AddSkeletal(holder, MeshBody);
+    const ObjectHandle anchor = rig.AddSceneComponent(holder, parent);
+    REQUIRE((!meshless.IsNull() && !anchor.IsNull()));
+    REQUIRE(RootOf(rig, empty) == emptyRoot);
+    REQUIRE(rig.SettleAndTick());
+    PlumeSystemInstance* instance = rig.AddEffect(anchor);
+    REQUIRE(instance != nullptr);
+    {
+        SkeletalMeshPortSettings settings = SkinnedSettings(rig, Mode::Default, MeshSmall);
+        PointAt(rig, settings, empty, anchor);
+        SkinnedPortInstance port(rig.allocator, Move(settings), instance);
+        CHECK(port.Found(ObjectHandle{}, MeshSmall));
+    }
+
+    SkinnedPortInstance port(rig.allocator, SkinnedSettings(rig, Mode::Default, MeshSmall),
+                             instance);
+    CHECK(port.Found(parent, MeshBody));
+}
+
+// SkeletalMeshActor의 컴포넌트가 태그에 맞지 않으면 root와 그 자손으로 이어 간다(UE
+// FindActorSkelMeshComponent — 거기서 끝내지 않는다, cpp 1633–1641).
+TEST(EnginePlumeSkeletalMeshFind_SkeletalMeshActorFallback) {
+    SkeletalMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    auto meshActor = rig.world->SpawnActor<SkeletalMeshActor>();
+    REQUIRE(meshActor);
+    auto owned = rig.world->With<SkeletalMeshActor>(
+        meshActor.Value(),
+        [](SkeletalMeshActor& value) noexcept { return value.SkeletalMeshComponentHandle(); });
+    REQUIRE((owned && !owned.Value().IsNull()));
+    REQUIRE(RootOf(rig, meshActor.Value()) == owned.Value());
+    REQUIRE(rig.SetMesh(owned.Value(), MeshBody));
+    const ObjectHandle tagged = rig.AddSkeletal(meshActor.Value(), MeshSmall, owned.Value());
+    REQUIRE(!tagged.IsNull());
+    REQUIRE(rig.SetTags(tagged, {"Hero"}));
+    const ObjectHandle holder = rig.SpawnActor();
+    const ObjectHandle anchor = rig.AddSceneComponent(holder);
+    REQUIRE(!anchor.IsNull());
+    REQUIRE(rig.SettleAndTick());
+    PlumeSystemInstance* instance = rig.AddEffect(anchor);
+    REQUIRE(instance != nullptr);
+    {
+        SkeletalMeshPortSettings settings = SkinnedSettings(rig, Mode::Source);
+        PointAt(rig, settings, meshActor.Value(), anchor);
+        SkinnedPortInstance port(rig.allocator, Move(settings), instance);
+        CHECK(port.Found(owned.Value(), MeshBody));
+    }
+
+    SkeletalMeshPortSettings settings = SkinnedSettings(rig, Mode::Source);
+    settings.anyTag = false;
+    SetTexts(settings.componentTags, {"Hero"});
+    PointAt(rig, settings, meshActor.Value(), anchor);
+    SkinnedPortInstance port(rig.allocator, Move(settings), instance);
+    CHECK(port.Found(tagged, MeshSmall));
+}
+
 // User 값(차례 1): SkeletalMeshComponent면 그것(클래스·태그 검사 없음), Actor면 Actor에서 찾기,
 // 다른 SkinnedMeshComponent 파생(Poseable)과 그 밖 객체는 Warning 한 번(인스턴스 데이터마다)과
 // 메시 없음이다. 묶였으면 모드와 상관없이 다른 차례를 보지 않는다.

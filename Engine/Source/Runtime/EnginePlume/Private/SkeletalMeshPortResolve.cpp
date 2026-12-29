@@ -93,43 +93,53 @@ bool IsValidComponent(World& world, const SkeletalMeshPortSettings& settings, Ob
            (!requireMesh || HasLoadedMesh(world, handle)) && HasAllowedTag(world, settings, handle);
 }
 
-Span<const ObjectHandle> ChildrenOf(World& world, ObjectHandle component) noexcept {
-    auto children = world.With<SceneComponent>(
-        component, [](SceneComponent& scene) noexcept { return scene.Children(); });
-    return children ? children.Value() : Span<const ObjectHandle>();
+// component의 직접 자식을 차례로 visit에 건넨다(visit이 거짓을 돌려주면 멈춘다). 자식 목록은
+// 빌린 동안만 유효하므로 걷기 전체가 빌림 안에서 돈다.
+template <class Visit>
+void ForEachChild(World& world, ObjectHandle component, Visit&& visit) noexcept {
+    (void)world.With<SceneComponent>(component, [&visit](SceneComponent& scene) noexcept {
+        for (const ObjectHandle child : scene.Children()) {
+            if (!visit(child)) {
+                return;
+            }
+        }
+    });
 }
 
 // UE AppendDescendants 차례(EN SceneComponent.cpp 2202–2220): 직접 자식을 모두 본 뒤 자식마다
 // 차례로 내려간다(A, B, A1, A2, A11, B1). 고를 수 있는 첫 컴포넌트(메시 요구)다.
 ObjectHandle FirstValidDescendant(World& world, const SkeletalMeshPortSettings& settings,
                                   ObjectHandle component) noexcept {
-    const Span<const ObjectHandle> children = ChildrenOf(world, component);
-    for (const ObjectHandle child : children) {
+    ObjectHandle found;
+    ForEachChild(world, component, [&](ObjectHandle child) noexcept {
         if (IsValidComponent(world, settings, child, true)) {
-            return child;
+            found = child;
+            return false;
         }
+
+        return true;
+    });
+    if (!found.IsNull()) {
+        return found;
     }
 
-    for (const ObjectHandle child : children) {
-        const ObjectHandle found = FirstValidDescendant(world, settings, child);
-        if (!found.IsNull()) {
-            return found;
-        }
-    }
-
-    return ObjectHandle{};
+    ForEachChild(world, component, [&](ObjectHandle child) noexcept {
+        found = FirstValidDescendant(world, settings, child);
+        return found.IsNull();
+    });
+    return found;
 }
 
-// UE FindActorSkelMeshComponent: SkeletalMeshActor면 그 컴포넌트(메시 허락), 아니면 root와 그
-// 자손 가운데 고를 수 있는 첫 컴포넌트(메시 요구)다. ChildActor 재귀는 Rocks에 해당이 없다(PUO38).
+// UE FindActorSkelMeshComponent: SkeletalMeshActor의 컴포넌트가 고를 수 있으면 그것(메시 허락),
+// 아니면(SkeletalMeshActor가 아니거나 클래스·태그가 맞지 않으면) root와 그 자손 가운데 고를 수
+// 있는 첫 컴포넌트(메시 요구)다. ChildActor 재귀는 Rocks에 해당이 없다(PUO38).
 ObjectHandle FindInActor(World& world, const SkeletalMeshPortSettings& settings,
                          ObjectHandle actor) noexcept {
     auto owned = world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& meshActor) noexcept {
         return meshActor.SkeletalMeshComponentHandle();
     });
-    if (owned) {
-        return IsValidComponent(world, settings, owned.Value(), false) ? owned.Value()
-                                                                       : ObjectHandle{};
+    if (owned && IsValidComponent(world, settings, owned.Value(), false)) {
+        return owned.Value();
     }
 
     auto root =
@@ -237,13 +247,16 @@ ObjectHandle FromAttachParent(World& world, const SkeletalMeshPortSettings& sett
 // 찾기 5: 효과 컴포넌트의 직접 자식 가운데 고를 수 있는 첫 컴포넌트(메시 요구)다.
 ObjectHandle FromChildren(World& world, const SkeletalMeshPortSettings& settings,
                           ObjectHandle effectComponent) noexcept {
-    for (const ObjectHandle child : ChildrenOf(world, effectComponent)) {
+    ObjectHandle found;
+    ForEachChild(world, effectComponent, [&](ObjectHandle child) noexcept {
         if (IsValidComponent(world, settings, child, true)) {
-            return child;
+            found = child;
+            return false;
         }
-    }
 
-    return ObjectHandle{};
+        return true;
+    });
+    return found;
 }
 
 // 효과 컴포넌트 Actor의 Level이다(원천 Actor 풀기의 referrer — 없으면 빈 handle).
@@ -266,11 +279,15 @@ Result<void> FromWorld(const SkeletalMeshPortResolveInput& input,
     World& world = *input.world;
     const PlumeSkeletalMeshSourceMode mode = settings.sourceMode;
     ObjectHandle component;
+    // UE else-if 사슬: 원천 컴포넌트가 살아 있거나 원천 Actor가 풀리면 거기서 끝난다(그 Actor에서
+    // 아무것도 찾지 못해도 4·5를 보지 않는다).
+    bool sourceStep = false;
     if (UsesStep(mode, PlumeSkeletalMeshSourceMode::Source)) {
         // 2: 원천 컴포넌트(살아 있으면 — 클래스·태그 검사 없음, UE SourceComponent.IsValid()).
         if (!settings.sourceComponent.IsNull() &&
             world.With<SkinnedMeshComponent>(settings.sourceComponent,
                                              [](SkinnedMeshComponent&) noexcept {})) {
+            sourceStep = true;
             component = settings.sourceComponent;
         } else if (!settings.sourceActor.IsNull()) {
             // 3: 원천 Actor.
@@ -282,12 +299,17 @@ Result<void> FromWorld(const SkeletalMeshPortResolveInput& input,
             const ObjectHandle actor =
                 world.Resolve(ref.Value(), OwnerLevel(world, input.effectComponent));
             if (!actor.IsNull()) {
+                sourceStep = true;
                 component = FindInActor(world, settings, actor);
             }
         }
     }
 
-    if (component.IsNull() && UsesStep(mode, PlumeSkeletalMeshSourceMode::AttachParent) &&
+    if (sourceStep) {
+        return component.IsNull() ? Result<void>::Success() : ComponentMesh(world, component, out);
+    }
+
+    if (UsesStep(mode, PlumeSkeletalMeshSourceMode::AttachParent) &&
         !input.effectComponent.IsNull()) {
         component = FromAttachParent(world, settings, input.effectComponent);
     }
