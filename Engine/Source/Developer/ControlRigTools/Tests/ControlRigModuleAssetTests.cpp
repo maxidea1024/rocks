@@ -341,8 +341,8 @@ TEST(ControlRigModuleAsset_GivesProblemsToTheCaller) {
     };
     // 경고는 남고 읽힌다.
     REQUIRE(read() == ErrorCode::None && problems.Size() == 1);
-    CHECK(problems[0] ==
-          ControlRigModuleProblem{Kind::UnknownValue, leg, 0, scene.env.N("height")});
+    const ControlRigModuleProblem expected{Kind::UnknownValue, leg, 0, scene.env.N("height")};
+    CHECK(problems[0] == expected);
     CHECK(data.modules.Size() == 1 && data.modules[0].values.IsEmpty());
 
     // 앞의 것은 지운다. 오류여도 받고, 읽은 자료는 그대로다.
