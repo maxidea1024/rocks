@@ -41,7 +41,7 @@ Optional<GraphDropSpot> GraphCanvas::DropSpotAt(const ui::DragEvent& event,
         return {};
     }
 
-    const GraphHit hit = HitTestGraph(*local);
+    const GraphHit hit = BorderAsNode(HitTestGraph(*local));
     const bool isNode = hit.kind == GraphHitKind::Node || ButtonOfHit(hit.kind);
     if (isNode && !takesNodes) {
         return {};

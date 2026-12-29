@@ -230,6 +230,136 @@ Result<void> PlaceReroutePins(const GraphNodeStyle& style, Span<const GraphPinRo
     return Result<void>::Success();
 }
 
+// 줄이 없는 핀이다. 상자는 노드 전체이고 끝점은 정한 한 점이다.
+Result<void> PlaceWholePins(usize count, Vec2 size, Vec2 endpoint,
+                            Array<GraphPinRowLayout>& out) noexcept {
+    if (auto reserved = out.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        GraphPinRowLayout placed;
+        placed.widget = BoxAt({}, size);
+        placed.slot = placed.widget;
+        placed.icon = BoxAt(endpoint, {});
+        placed.label = BoxAt(endpoint, {});
+        placed.editor = BoxAt(endpoint, {});
+        placed.inner = BoxAt(endpoint, {});
+        placed.endpoint = endpoint;
+        (void)out.TryPushBack(placed);
+    }
+
+    return Result<void>::Success();
+}
+
+// 본문이 없는 노드의 오류 줄이다. 상자 아래 가운데에 붙고 노드 크기에 들지 않는다.
+void PlaceHangingError(Vec2 errorSize, GraphNodeLayout& out) noexcept {
+    if (HasSize(errorSize)) {
+        out.hasError = true;
+        out.error = BoxAt({(out.size.x - errorSize.x) * 0.5f, out.size.y}, errorSize);
+    }
+}
+
+Result<void> ComputeLinkLayout(const GraphNodeStyle& style, const GraphNodeLayoutInput& input,
+                               GraphNodeLayout& out) noexcept {
+    const Vec2 size = style.linkNodeSize;
+    if (auto placed = PlaceWholePins(input.inputs.Size(), size, size * 0.5f, out.inputs); !placed) {
+        return placed;
+    }
+
+    if (auto placed = PlaceWholePins(input.outputs.Size(), size, size * 0.5f, out.outputs);
+        !placed) {
+        return placed;
+    }
+
+    out.size = size;
+    out.cornerRadius = math::Min(size.x, size.y) * 0.5f;
+    out.title = BoxAt({}, {});
+    out.titleText = BoxAt({}, {});
+    out.titleDetails = BoxAt({}, {});
+    out.pinArea = BoxAt({}, size);
+    out.columnSplit = size.x;
+    out.hasIcon = input.icon;
+    out.icon = BoxAt({}, size);
+    if (input.nestedIssue) {
+        // 오른쪽 위다. 오른쪽 아래는 도메인의 작은 그림이 쓴다.
+        out.hasNestedIssue = true;
+        out.nestedIssue =
+            BoxAt({size.x - style.linkBadgeSize, 0.0f}, {style.linkBadgeSize, style.linkBadgeSize});
+    }
+
+    PlaceHangingError(input.errorSize, out);
+    return Result<void>::Success();
+}
+
+Result<void> ComputeBorderLayout(const GraphNodeStyle& style, const GraphNodeLayoutInput& input,
+                                 GraphNodeLayout& out) noexcept {
+    const float edge = style.borderNodeWidth;
+    const GraphMargin& pad = style.borderNodePadding;
+    const float iconRoom = input.icon ? style.nodeIconSize + style.pinLabelGap : 0.0f;
+    const float issueRoom =
+        input.nestedIssue ? style.titleButtonGap + style.nestedIssueIconSize : 0.0f;
+    const Vec2 text{math::Max(input.titleSize.x, input.titleDetailsSize.x),
+                    input.titleSize.y + input.titleDetailsSize.y};
+    const float lineHeight = math::Max(text.y, input.icon ? style.nodeIconSize : 0.0f);
+    const float titleHeight = pad.top + lineHeight + pad.bottom;
+    const bool banner = HasSize(input.bannerSize);
+    const bool error = HasSize(input.errorSize);
+    float width =
+        math::Max(style.borderNodeMinWidth, pad.left + iconRoom + text.x + issueRoom + pad.right);
+    if (banner) {
+        width = math::Max(width, input.bannerSize.x + style.bannerHorizontalPadding * 2.0f);
+    }
+
+    if (error) {
+        width = math::Max(width, input.errorSize.x);
+    }
+
+    const float middle = edge + titleHeight * 0.5f;
+    const float textLeft = edge + pad.left + iconRoom;
+    const float textTop = middle - text.y * 0.5f;
+    out.title = BoxAt({edge, edge}, {width, titleHeight});
+    out.titleText = BoxAt({textLeft, textTop}, input.titleSize);
+    out.titleDetails = BoxAt({textLeft, textTop + input.titleSize.y}, input.titleDetailsSize);
+    out.hasIcon = input.icon;
+    out.icon = BoxAt({edge + pad.left, middle - style.nodeIconSize * 0.5f},
+                     {style.nodeIconSize, style.nodeIconSize});
+    if (input.nestedIssue) {
+        const float icon = style.nestedIssueIconSize;
+        out.hasNestedIssue = true;
+        out.nestedIssue =
+            BoxAt({edge + width - pad.right - icon, middle - icon * 0.5f}, {icon, icon});
+    }
+
+    float y = edge + titleHeight;
+    if (banner) {
+        out.hasBanner = true;
+        out.banner = BoxAt({edge + style.bannerHorizontalPadding, y},
+                           {width - style.bannerHorizontalPadding * 2.0f, input.bannerSize.y});
+        y += input.bannerSize.y;
+    }
+
+    if (error) {
+        out.hasError = true;
+        out.error = BoxAt({edge, y}, {width, input.errorSize.y});
+        y += input.errorSize.y;
+    }
+
+    out.inside = Box2<float>({edge, edge}, {edge + width, y});
+    out.size = {width + edge * 2.0f, y + edge};
+    // 띠와 오류 줄이 붙어도 모서리는 그대로다.
+    out.cornerRadius = math::Min(input.cornerRadius, titleHeight * 0.5f + edge);
+    out.pinArea = out.inside;
+    out.columnSplit = out.size.x;
+    const float center = out.size.y * 0.5f;
+    if (auto placed = PlaceWholePins(input.inputs.Size(), out.size, {0.0f, center}, out.inputs);
+        !placed) {
+        return placed;
+    }
+
+    return PlaceWholePins(input.outputs.Size(), out.size, {out.size.x, center}, out.outputs);
+}
+
 Result<void> ComputeRerouteLayout(const GraphNodeStyle& style, const GraphNodeLayoutInput& input,
                                   GraphNodeLayout& out) noexcept {
     if (auto placed = PlaceReroutePins(style, input.inputs, out.inputs); !placed) {
@@ -247,11 +377,7 @@ Result<void> ComputeRerouteLayout(const GraphNodeStyle& style, const GraphNodeLa
     out.titleDetails = BoxAt({}, {});
     out.pinArea = BoxAt({}, size);
     out.columnSplit = size.x;
-    if (HasSize(input.errorSize)) {
-        out.hasError = true;
-        out.error = BoxAt({(size.x - input.errorSize.x) * 0.5f, size.y}, input.errorSize);
-    }
-
+    PlaceHangingError(input.errorSize, out);
     return Result<void>::Success();
 }
 
@@ -271,10 +397,14 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.addInput = {};
     out.addOutput = {};
     out.hasBody = false;
+    out.cornerRadius = style.bodyCornerRadius;
+    out.inside = {};
+    out.hasIcon = false;
     if (!ValidSize(input.titleSize) || !ValidSize(input.titleDetailsSize) ||
         !ValidSize(input.bannerSize) || !ValidSize(input.errorSize) || !ValidSize(input.bodySize) ||
         !ValidSize(input.addInputSize) || !ValidSize(input.addOutputSize) ||
-        !ValidRows(input.inputs) || !ValidRows(input.outputs)) {
+        !ValidSize({input.cornerRadius, 0.0f}) || !ValidRows(input.inputs) ||
+        !ValidRows(input.outputs)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -285,6 +415,14 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
 
     if (input.reroute) {
         return ComputeRerouteLayout(style, input, out);
+    }
+
+    if (input.form == GraphNodeForm::Border) {
+        return ComputeBorderLayout(style, input, out);
+    }
+
+    if (input.form == GraphNodeForm::Link) {
+        return ComputeLinkLayout(style, input, out);
     }
 
     const GraphMargin& title = style.titlePadding;

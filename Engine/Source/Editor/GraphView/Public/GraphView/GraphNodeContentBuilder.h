@@ -66,6 +66,11 @@ struct GraphNodeContentInput {
 // 재경유(Graph.Reroute)는 reroute가 참이고 핀 이름이 없다(11.4.15절 GD-V121). 고아 핀이 남았으면
 // 여느 노드로 만든다 — 점 하나로는 그 핀을 보일 수 없다.
 //
+// 꼴(11.4.23절)은 visuals에 등록한 것이다. 테두리 노드와 연결 노드는 핀을 모두 갖되 이름과 값
+// 편집기, 고급 핀의 화살표, 본문, 단추, 안쪽 핀이 없다. 핀의 수가 꼴과 맞지 않거나 고아 핀이
+// 남았으면 상자로 만들고 formMismatch를 세운다. 연결 노드는 두 끝에 간선이 하나씩 있고 그 끝이
+// 연결 노드가 아닐 때만이다. 어긋난 것은 상자로 만들어 손으로 고칠 수 있게 한다.
+//
 // 핀 값(11.4.7절 NG5e2 GD-V51·GD-V52): 연결 없는 입력 Data 핀(정책 Hidden 아님)은 도메인 schema의
 // DescribePinValue로 편집기 kind를 정하고, 저장 값이 있으면 DecodePinValue로 읽는다(실패면
 // corrupt와 기본값, error CorruptData). 고아 입력 핀은 저장 값이 있을 때만 lastType으로 서술해 읽기

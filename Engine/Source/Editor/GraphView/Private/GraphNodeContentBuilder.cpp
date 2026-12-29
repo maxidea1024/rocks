@@ -198,6 +198,69 @@ Result<void> AppendLoose(const GraphNodeContentInput& input, const nodegraph::Pi
     return Result<void>::Success();
 }
 
+// 서술에 없는 핀이 남았는가다(AppendLoose가 붙일 것 — 간선의 끝과 retainedPins).
+bool HasLoosePins(const GraphNodeContentInput& input, const nodegraph::PinList& pins) noexcept {
+    for (const nodegraph::GraphEdge& edge : input.edgesIn) {
+        if (!Described(&pins, edge.toPin, nodegraph::PinDirection::Input)) {
+            return true;
+        }
+    }
+
+    for (const nodegraph::GraphEdge& edge : input.edgesOut) {
+        if (!Described(&pins, edge.fromPin, nodegraph::PinDirection::Output)) {
+            return true;
+        }
+    }
+
+    for (const nodegraph::RetainedPin& retained : input.node.retainedPins) {
+        if (!Described(&pins, retained.key, retained.direction)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 핀의 수가 꼴과 맞는가다(GD-V167).
+bool PinsFitForm(const GraphNodeContentInput& input, const nodegraph::PinList& pins,
+                 GraphNodeForm form) noexcept {
+    usize inputs = 0;
+    usize outputs = 0;
+    for (const nodegraph::PinDescriptor& pin : pins.View()) {
+        ++(pin.direction == nodegraph::PinDirection::Input ? inputs : outputs);
+    }
+
+    const bool counts =
+        form == GraphNodeForm::Link ? inputs == 1 && outputs == 1 : inputs <= 1 && outputs == 1;
+    return counts && !HasLoosePins(input, pins);
+}
+
+// 화살표의 끝이 될 수 있는 노드인가다. 다른 연결 노드는 될 수 없다.
+bool EndsLink(const GraphNodeContentInput& input, Name domain, Guid node) noexcept {
+    const nodegraph::GraphNode* found = input.view.FindNode(input.graph, node);
+    return found != nullptr &&
+           input.visuals.NodeShape(domain, found->type).form != GraphNodeForm::Link;
+}
+
+// 보일 꼴을 정한다. 등록한 꼴을 쓸 수 없으면 상자다.
+GraphNodeForm ChooseForm(const GraphNodeContentInput& input, const nodegraph::PinList& pins,
+                         Name domain, GraphNodeForm form, bool& mismatch) noexcept {
+    if (form == GraphNodeForm::Box) {
+        return form;
+    }
+
+    if (!PinsFitForm(input, pins, form)) {
+        mismatch = true;
+        return GraphNodeForm::Box;
+    }
+
+    const bool placed =
+        form != GraphNodeForm::Link || (input.edgesIn.Size() == 1 && input.edgesOut.Size() == 1 &&
+                                        EndsLink(input, domain, input.edgesIn[0].fromNode) &&
+                                        EndsLink(input, domain, input.edgesOut[0].toNode));
+    return placed ? form : GraphNodeForm::Box;
+}
+
 // 처리기가 답한 안쪽 핀을 보이는 핀에 붙인다.
 void FillInnerPins(const GraphNodeContentInput& input, Allocator& allocator,
                    GraphNodeContent& out) noexcept {
@@ -251,6 +314,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.disabledBanner = node.enableState == nodegraph::NodeEnableState::Disabled;
     out.disabled = out.disabledBanner || input.unused;
     out.reroute = false;
+    out.form = GraphNodeForm::Box;
+    out.formMismatch = false;
+    out.cornerRadius = 0.0f;
+    out.presentation = {};
     out.issue = GraphNodeIssue::None;
     out.pinsError = ErrorCode::None;
     out.advancedArrow = false;
@@ -319,6 +386,17 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
                                                    ? input.presenter->TitleColor(node)
                                                    : Optional<LinearColor>();
         out.titleColor = ownColor ? *ownColor : input.visuals.NodeTitleColor(domain, node.type);
+        const GraphNodeShape shape = input.visuals.NodeShape(domain, node.type);
+        out.form = ChooseForm(input, pins, domain, shape.form, out.formMismatch);
+        const bool box = out.form == GraphNodeForm::Box;
+        if (!box) {
+            out.cornerRadius = shape.cornerRadius;
+            out.presentation.icon = shape.icon;
+            if (input.presenter != nullptr) {
+                input.presenter->PresentNode(input.view, node, out.presentation);
+            }
+        }
+
         const nodegraph::GraphSchema* schema = registry.FindSchema(domain);
         bool hasAdvanced = false;
         for (const nodegraph::PinDescriptor& pin : pins.View()) {
@@ -326,7 +404,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             const bool connected =
                 HasEdgeAt(inputSide ? input.edgesIn : input.edgesOut, pin.key, inputSide);
             GraphPinPresentation presentation;
-            if (input.presenter != nullptr) {
+            if (!box) {
+                // 핀이 줄이 아니라 노드의 모양이라 숨기거나 이름을 붙일 수 없다.
+                presentation.unnamed = true;
+            } else if (input.presenter != nullptr) {
                 input.presenter->Present({node, pin}, presentation);
             }
 
@@ -358,8 +439,8 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
                 continue;
             }
 
-            hasAdvanced = hasAdvanced || pin.advanced;
-            if (!PinShown(pin, connected, out.showAdvanced, input.visibility)) {
+            hasAdvanced = hasAdvanced || (box && pin.advanced);
+            if (box && !PinShown(pin, connected, out.showAdvanced, input.visibility)) {
                 continue;
             }
 
@@ -379,7 +460,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             // 값 편집기는 연결 없는 입력 Data 핀이고 정책이 Hidden이 아닐 때만이다(GD-V52 — UE
             // GetDefaultValueVisibility). 비활성 노드도 편집한다(UE). 쓰이지 않는 핀에는 두지
             // 않는다(UE FMaterialEditorGraphPanelPinFactory).
-            if (schema != nullptr && inputSide && !connected && !row.inactive &&
+            if (box && schema != nullptr && inputSide && !connected && !row.inactive &&
                 pin.kind == nodegraph::PinKind::Data &&
                 pin.valuePolicy != nodegraph::PinValuePolicy::Hidden) {
                 const bool editable =
@@ -410,13 +491,15 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         }
 
         // 입력 하나와 출력 하나만 있을 때 점이다(GD-V121).
-        if (registry.IsReroute(node.type) && out.inputs.Size() == 1 && out.outputs.Size() == 1) {
+        if (box && registry.IsReroute(node.type) && out.inputs.Size() == 1 &&
+            out.outputs.Size() == 1) {
             out.reroute = true;
             out.inputs[0].name = Text();
             out.outputs[0].name = Text();
         }
 
-        if (input.bodies != nullptr && !out.reroute && input.bodies->HasBody(node)) {
+        const bool rows = box && !out.reroute;
+        if (input.bodies != nullptr && rows && input.bodies->HasBody(node)) {
             out.bodyArrow = true;
             out.previewButton = input.previewsNodes;
             out.bodyShown = input.layout != nullptr && !input.layout->collapsed;
@@ -424,11 +507,11 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             out.bodySize = out.bodyShown ? input.bodies->BodySize() : Vec2{};
         }
 
-        if (input.controls != nullptr && !out.reroute && !input.readOnly) {
+        if (input.controls != nullptr && rows && !input.readOnly) {
             out.controls = input.controls->ControlsOf(input.view, node);
         }
 
-        if (!out.reroute) {
+        if (rows) {
             FillInnerPins(input, allocator, out);
         }
     }

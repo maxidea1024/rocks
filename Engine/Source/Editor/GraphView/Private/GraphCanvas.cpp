@@ -109,17 +109,18 @@ Guid GraphOwningNode(const nodegraph::GraphDocument& document, Guid node) noexce
 GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nestedIssues_(allocator), nodes_(allocator), dirtyNodes_(allocator),
-      edgeOps_(allocator), loggedPinFailures_(allocator), staleWireNodes_(allocator),
-      staleLookNodes_(allocator), fadedItems_(allocator), unusedNodes_(allocator),
-      states_(allocator), gridLines_(allocator), selection_(allocator), preview_(allocator),
-      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
-      dragNodes_(allocator), dragComments_(allocator), renameText_(allocator),
-      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
-      connectTexts_(allocator), connectDimmed_(allocator), connectMoveNodes_(allocator),
-      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
-      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
-      contextStraightenLabels_(allocator), selectionScratch_(allocator),
-      platform_(GraphViewClipboard()), loggedPinValues_(allocator), pinValues_(allocator, this) {
+      edgeOps_(allocator), loggedPinFailures_(allocator), loggedFormMismatches_(allocator),
+      staleWireNodes_(allocator), staleLookNodes_(allocator), fadedItems_(allocator),
+      unusedNodes_(allocator), states_(allocator), gridLines_(allocator), selection_(allocator),
+      preview_(allocator), commentSelection_(allocator), commentPreview_(allocator),
+      shownSelection_(allocator), dragNodes_(allocator), dragComments_(allocator),
+      renameText_(allocator), connectPins_(allocator), connectChecks_(allocator),
+      connectMessages_(allocator), connectTexts_(allocator), connectDimmed_(allocator),
+      connectMoveNodes_(allocator), menuPins_(allocator), menuEntries_(allocator),
+      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
+      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
+      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator),
+      pinValues_(allocator, this) {
     SetClipToBounds(true);
     // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
     auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
@@ -279,6 +280,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     graphCheckPending_ = false;
     panning_ = false;
     loggedPinFailures_.Clear();
+    loggedFormMismatches_.Clear();
     loggedPinValues_.Clear();
     diagnostics_.Clear();
     nestedIssues_.Clear();
@@ -711,7 +713,12 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
     case ui::PointerEventType::Move: {
         if (!panning_) {
             // capture 없는 이동은 hover 핀·연결선을 기억한다(강조 — NG5b2).
-            const GraphHit hit = HitTestGraph(*local);
+            GraphHit hit = HitTestGraph(*local);
+            if (!WiresEditable()) {
+                // 이을 수 없으면 테두리를 밝히지 않는다.
+                hit = BorderAsNode(hit);
+            }
+
             Optional<GraphPinRef> pin;
             Optional<nodegraph::GraphEdge> wire;
             Optional<Guid> node;
@@ -727,7 +734,9 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             SetHover(pin, wire);
             SetHoverNode(node);
             // 표시한 핀이 있으면 그 핀과 이을 수 있는지 보인다(11.4.15절 GD-V129).
-            ShowMarkFeedback(pin, false);
+            // 테두리에는 핀 표시가 없다.
+            ShowMarkFeedback(
+                BorderAsNode(hit).kind == GraphHitKind::Pin ? pin : Optional<GraphPinRef>(), false);
             AnchorMarkFeedback(*local);
             // 화살표 줄 단추 바탕이다(11.4.11절 ME0c — 바꿀 수 있을 때만). 누르는 중의 바탕은
             // 누른 포인터의 이동만 바꾼다(다른 포인터 hover가 지우지 않게).
@@ -1236,7 +1245,13 @@ bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
     const GraphNodeContent& content = node->Content();
     hit.kind = GraphHitKind::Node;
     hit.node = content.node;
-    if (view_.Detail() < GraphDetail::Medium) {
+    // 테두리는 글자가 아니라 상자의 가장자리라 낮은 상세 등급에서도 핀이다(GD-V168).
+    if (content.form == GraphNodeForm::Border) {
+        HitTestBorder(*node, graphPoint - node->GraphPosition(), hit);
+        return true;
+    }
+
+    if (content.form == GraphNodeForm::Link || view_.Detail() < GraphDetail::Medium) {
         return true;
     }
 
@@ -2044,6 +2059,14 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
         (void)loggedPinFailures_.Insert(Guid(node.id), true);
         Log::Error(LogGraphView, "Graph node {Node} pins could not be computed ({Error})", node.id,
                    ErrorCodeName(content.pinsError));
+    }
+
+    if (content.formMismatch && !loggedFormMismatches_.Contains(node.id)) {
+        (void)loggedFormMismatches_.Insert(Guid(node.id), true);
+        Log::Warning(LogGraphView,
+                     "Graph node {Node} has pins that its registered shape cannot show; it is "
+                     "shown as a box",
+                     node.id);
     }
 
     FillNodeBody(node.id, content.bodyShown, *entry.element);

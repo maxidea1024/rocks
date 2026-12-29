@@ -411,16 +411,17 @@ Result<void> GraphNodeLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         return Result<void>::Success();
     }
 
-    const float radius = style_.bodyCornerRadius;
     ui::PaintBoxShadow shadow;
     shadow.blur = style_.shadowSize;
     shadow.color = style_.shadowColor;
     for (const SharedPtr<ui::Element>& node : visible_) {
-        // 재경유 점은 본문이 없어 그림자도 없다(GD-V121).
+        // 재경유 점과 연결 노드는 본문이 없어 그림자도 없다(GD-V121).
         const auto& element = static_cast<const GraphNodeElement&>(*node);
-        if (element.Selected() || element.Content().reroute) {
+        if (element.Selected() || !element.Content().ShowsTitle()) {
             continue;
         }
+
+        const float radius = element.Layout().cornerRadius;
 
         const ui::Geometry& geometry = node->GetGeometry();
         if (geometry.size.x <= 0.0f || geometry.size.y <= 0.0f) {

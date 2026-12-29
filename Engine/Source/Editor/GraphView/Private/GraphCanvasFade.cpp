@@ -30,7 +30,7 @@ Result<void> GraphCanvas::SetFadedItems(Span<const Guid> nodes,
             return;
         }
 
-        const float opacity = IsFaded(id) ? GraphFadedOpacity : 1.0f;
+        const float opacity = NodeOpacity(*entry.element);
         if (entry.element->GetRenderOpacity() == opacity) {
             return;
         }

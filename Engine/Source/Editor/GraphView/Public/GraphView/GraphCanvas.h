@@ -1111,6 +1111,8 @@ private:
         NodePress,
         // 노드·주석 drag bracket이 열렸다.
         NodeDrag,
+        // 테두리 노드의 테두리를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 연결 drag — 11.4.23절).
+        BorderPress,
         // 주석 가장자리를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 크기 조절).
         CommentEdgePress,
         // 주석 크기 조절 bracket이 열렸다.
@@ -1774,6 +1776,31 @@ private:
     // 재경유 점이다(11.4.15절 NG6c1 — GraphCanvasReroute.cpp).
     // 점으로 그리는 재경유면 그 Element, 아니면 null이다.
     const GraphNodeElement* RerouteDot(Guid node) const noexcept;
+
+    // 테두리 노드다(GraphCanvasBorder.cpp — 11.4.23절 GD-V168).
+    // node가 테두리 노드면 그 Element다(아니면 nullptr).
+    const GraphNodeElement* BorderNode(Guid node) const noexcept;
+    // 테두리 노드의 direction 쪽 핀이다(테두리 노드가 아니거나 그쪽 핀이 없으면 비었다).
+    Optional<GraphPinRef> BorderPin(Guid node, nodegraph::PinDirection direction) const noexcept;
+    // 노드 로컬 점이 테두리면 hit을 출력 핀으로 바꾼다. hit은 노드로 들어온다.
+    void HitTestBorder(const GraphNodeElement& node, Vec2 local, GraphHit& hit) const noexcept;
+    // 테두리의 적중을 본문의 것으로 바꾼다. 다른 적중은 그대로다.
+    GraphHit BorderAsNode(GraphHit hit) const noexcept;
+    // 테두리의 누름이다. 끌면 이을 누름을 시작했으면 참이다. 본문처럼 다룰 누름이면 hit을 노드로
+    // 바꾸고 거짓이다.
+    bool PressBorder(const ui::PointerEvent& event, GraphHit& hit) noexcept;
+    // 문턱을 넘은 끌기다. 누른 테두리에서 연결 drag를 시작한다(시작하지 못하면 Ended).
+    void StartBorderConnect(Vec2 local) noexcept;
+    // 연결 drag가 node의 핀에서 시작했는가다.
+    bool StartsConnect(Guid node) const noexcept;
+    // 연결 drag의 상대가 될 핀이 없는 테두리 노드 위인가다. 놓아도 빈 곳이 아니라 아무 일이 없다.
+    bool RefusesConnect(const GraphHit& hit) const noexcept;
+    // 연결 drag에서 이을 수 없는 테두리 노드를 흐리게 한다.
+    void ApplyBorderDim(const nodegraph::GraphReadView& view, GraphNodeElement& element) noexcept;
+    // 관련 없는 노드의 흐림과 이을 수 없는 노드의 흐림을 합친 투명도다.
+    float NodeOpacity(const GraphNodeElement& element) const noexcept;
+    // 시작 핀 가운데 하나라도 pin에 이을 수 있는가다. 판정하지 못하면 참이다(놓을 때 다시 본다).
+    bool AcceptsConnect(const nodegraph::GraphReadView& view, const GraphPinRef& pin) noexcept;
     // 재경유 점의 direction 쪽 핀이다(점이 아니면 비었다).
     Optional<GraphPinRef> ReroutePin(Guid node, nodegraph::PinDirection direction) const noexcept;
     // 재경유 사슬을 거슬러 처음 나온 재경유 아닌 출력 핀이다(들어오는 연결이 없으면 비었다).
@@ -1844,6 +1871,8 @@ private:
     Array<PendingEdge> edgeOps_;
     // 핀 목록 실패 Error 로그를 이미 남긴 노드다(노드마다 한 번).
     HashMap<Guid, bool> loggedPinFailures_;
+    // 핀이 등록한 꼴과 맞지 않아 Warning을 남긴 노드다.
+    HashMap<Guid, bool> loggedFormMismatches_;
     bool nodeRebuildPending_ = false;
     // 닿은 연결선의 끝점, 색과 두께를 다시 정할 노드다. All은 목록을 담지 못했거나 모두 바뀌었다.
     Array<Guid> staleWireNodes_;
@@ -2004,6 +2033,8 @@ private:
     // connectMessages_와 같은 차례의 표시 문구다(도메인 사유는 schema 문구 원문 — GD-V50).
     Array<Text> connectTexts_;
     bool connectStale_ = false;
+    // 이을 핀이 없는 테두리 노드 위다(RefusesConnect — 새 노드 안내를 보이지 않는다).
+    bool connectRefused_ = false;
     // 연결 drag가 옮기기 bracket을 쥐었다(놓으면 commit, 그 밖의 끝은 되돌림 — GD-V41·GD-V42).
     bool connectMove_ = false;
     // 옮기기를 시작한 누른 핀이다(연결선 옮기기는 비었다 — 그대로 놓으면 되돌림, GD-V41).

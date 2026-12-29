@@ -1,0 +1,179 @@
+#include "GraphNodePaintTools.h"
+
+#include <GraphView/GraphNodeElement.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Styles/StyleBrush.h>
+
+// 테두리 노드와 연결 노드의 그림이다(Docs/Design/NodeGraph 11.4.23절 GD-V168·GD-V169). 제목·띠·오류
+// 글자는 자식 레이블이다.
+namespace rocks::editor {
+
+namespace {
+
+// (1, 0)을 direction으로 돌리는 변환이다. direction은 길이가 1이다.
+ui::AffineTransform2D RotationTo(Vec2 direction) noexcept {
+    return {direction.x, -direction.y, direction.y, direction.x, 0.0f, 0.0f};
+}
+
+} // namespace
+
+void GraphNodeElement::SetLinkDirection(Vec2 direction) noexcept {
+    if (direction == linkDirection_) {
+        return;
+    }
+
+    linkDirection_ = direction;
+    InvalidatePaint();
+}
+
+float GraphNodeElement::FormAlpha() const noexcept {
+    return content_.disabled || content_.presentation.translucent ? style_.disabledBodyAlpha : 1.0f;
+}
+
+float GraphNodeElement::BodyCornerRadius() const noexcept {
+    return content_.form == GraphNodeForm::Border
+               ? math::Max(layout_.cornerRadius - style_.borderNodeWidth,
+                           style_.borderNodeInnerRadius)
+               : style_.bodyCornerRadius;
+}
+
+bool GraphNodeElement::BorderLit() const noexcept {
+    const auto own = [this](const Optional<GraphPinRef>& cue) noexcept {
+        return cue && cue->node == content_.node;
+    };
+    return content_.form == GraphNodeForm::Border && (own(hoveredPinCue_) || own(markedPinCue_));
+}
+
+Result<void> GraphNodeElement::PaintNodeIcon(ui::PaintList& list, int32 layer,
+                                             const ui::Geometry& geometry,
+                                             const ui::VectorImageKey& icon,
+                                             LinearColor color) const noexcept {
+    if (icon.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    ui::StyleBrush brush = ui::StyleBrush::SvgForeground(icon, geometry.size);
+    brush.fill = ui::ColorRef::Specified(color);
+    return list.TryAddBrush(geometry, brush.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
+}
+
+Result<void> GraphNodeElement::PaintBorderNode(ui::PaintList& list, int32 layer,
+                                               const ui::Geometry& geometry) const noexcept {
+    const float alpha = FormAlpha();
+    const float radius = BodyCornerRadius();
+    const ui::Geometry whole = BoxGeometry(geometry, Box2<float>({0, 0}, layout_.size));
+    const ui::Geometry inside = BoxGeometry(geometry, layout_.inside);
+    const LinearColor border = BorderLit() ? style_.borderNodeHoverColor : style_.borderNodeColor;
+    if (auto painted = list.TryAddBrush(whole, FillBrush(AllCorners(layout_.cornerRadius)),
+                                        WithAlpha(border, alpha), layer);
+        !painted) {
+        return painted;
+    }
+
+    const ui::Brush body = FillBrush(AllCorners(radius));
+    if (auto painted =
+            list.TryAddBrush(inside, body, WithAlpha(style_.titleBackgroundColor, alpha), layer);
+        !painted) {
+        return painted;
+    }
+
+    if (layout_.hasBanner) {
+        const float corner = math::Max(radius - style_.bannerHorizontalPadding, 0.0f);
+        const Vec4 corners = layout_.hasError ? Vec4{} : Vec4{0.0f, 0.0f, corner, corner};
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, layout_.banner),
+                                            FillBrush(corners), style_.disabledBannerColor, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    if (auto painted = PaintIssueRow(list, layer, geometry); !painted) {
+        return painted;
+    }
+
+    // 안팎의 외곽선이다.
+    if (style_.bodyBorderWidth > 0.0f) {
+        const LinearColor line = WithAlpha(style_.bodyBorderColor, alpha);
+        if (auto painted = list.TryAddBrush(
+                inside, OutlineBrush(radius, line, style_.bodyBorderWidth), {1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+
+        if (auto painted = list.TryAddBrush(
+                whole, OutlineBrush(layout_.cornerRadius, line, style_.bodyBorderWidth),
+                {1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 상자의 제목 띠처럼 본문의 위 가장자리에 종류의 색을 둔다. 외곽선보다 나중에 그려야 축소한
+    // 화면에서 가려지지 않는다.
+    if (style_.titleStripeHeight > 0.0f) {
+        const float height = math::Min(GraphNodeWholePixels(geometry, style_.titleStripeHeight),
+                                       layout_.title.Size().y);
+        const Box2<float> band({0.0f, 0.0f}, {layout_.inside.Size().x, height});
+        if (auto painted = list.TryAddBrushRegion(
+                inside, body,
+                alpha < 1.0f ? WithAlpha(content_.titleColor, style_.disabledTitleTextAlpha)
+                             : content_.titleColor,
+                layer, band);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 제목 글자처럼 Lowest에서는 그리지 않는다.
+    if (!layout_.hasIcon || detail_ == GraphDetail::Lowest) {
+        return Result<void>::Success();
+    }
+
+    return PaintNodeIcon(list, layer, BoxGeometry(geometry, layout_.icon),
+                         content_.presentation.icon, TitleTextColor());
+}
+
+Result<void> GraphNodeElement::PaintLinkNode(ui::PaintList& list, int32 layer,
+                                             const ui::Geometry& geometry) const noexcept {
+    const float alpha = FormAlpha();
+    const ui::Geometry whole = BoxGeometry(geometry, Box2<float>({0, 0}, layout_.size));
+    if (auto painted = list.TryAddBrush(whole, FillBrush(AllCorners(layout_.cornerRadius)),
+                                        WithAlpha(style_.linkNodeColor, alpha), layer);
+        !painted) {
+        return painted;
+    }
+
+    if (style_.bodyBorderWidth > 0.0f) {
+        const ui::Brush outline = OutlineBrush(
+            layout_.cornerRadius, WithAlpha(style_.bodyBorderColor, alpha), style_.bodyBorderWidth);
+        if (auto painted = list.TryAddBrush(whole, outline, {1, 1, 1, 1}, layer); !painted) {
+            return painted;
+        }
+    }
+
+    const LinearColor color = WithAlpha(style_.titleTextColor, alpha);
+    if (layout_.hasIcon) {
+        // 그림만 원의 가운데에서 돌린다.
+        const ui::Geometry turned = geometry.MakeChild(
+            layout_.icon.Size(),
+            ui::AffineTransform2D{1, 0, 0, 1, layout_.icon.min.x, layout_.icon.min.y},
+            RotationTo(linkDirection_), {0.5f, 0.5f});
+        if (auto painted = PaintNodeIcon(list, layer, turned, content_.presentation.icon, color);
+            !painted) {
+            return painted;
+        }
+    }
+
+    const float badge = style_.linkBadgeSize;
+    const Box2<float> corner(layout_.size - Vec2{badge, badge}, layout_.size);
+    if (auto painted = PaintNodeIcon(list, layer, BoxGeometry(geometry, corner),
+                                     content_.presentation.badge, color);
+        !painted) {
+        return painted;
+    }
+
+    return PaintIssueRow(list, layer, geometry);
+}
+
+} // namespace rocks::editor

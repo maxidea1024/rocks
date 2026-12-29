@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Rect.h>
 #include <Core/Result.h>
+#include <GraphView/GraphNodeForm.h>
 #include <GraphView/GraphNodeStyle.h>
 #include <NodeGraph/GraphDocument.h>
 
@@ -48,6 +49,12 @@ struct GraphNodeLayoutInput {
     // 재경유 점인지다(11.4.15절 GD-V121). 크기는 rerouteSize이고 모든 핀이 가운데 한 점에 모인다.
     // 제목·이름·편집기·띠·화살표는 보지 않는다.
     bool reroute = false;
+    // 꼴이다(11.4.23절). 테두리 노드는 제목·아이콘·띠·오류 줄·진단 그림만, 연결 노드는 오류
+    // 줄·진단 그림만 본다.
+    GraphNodeForm form = GraphNodeForm::Box;
+    // 테두리 노드의 모서리와 제목 앞 아이콘이 있는지다.
+    float cornerRadius = 0.0f;
+    bool icon = false;
 };
 
 // 핀 줄 하나의 배치 결과다(노드 로컬 = 그래프 단위).
@@ -83,6 +90,13 @@ struct GraphNodeLayout {
     }
 
     Vec2 size{};
+    // 노드 바깥 모서리의 반지름이다.
+    float cornerRadius = 0.0f;
+    // 테두리 노드의 본문이다. 이 밖은 끌어 잇는 테두리다. 다른 꼴이면 비었다.
+    Box2<float> inside;
+    // 테두리 노드의 제목 앞 아이콘이나 연결 노드의 그림이다.
+    bool hasIcon = false;
+    Box2<float> icon;
     // 제목 색 칸과 제목 글자 자리다.
     Box2<float> title;
     Box2<float> titleText;
@@ -136,6 +150,11 @@ struct GraphNodeLayout {
 // 핀을 더하는 단추는 그 열의 마지막 핀 줄 아래, 본문 위에 한 줄을 차지한다. 그림은 핀 그림과 세로로
 // 맞는다.
 //
+// 테두리 노드(11.4.23절 GD-V168)는 테두리 안에 아이콘·제목 한 줄과 띠·오류 줄이 있다. 핀의 상자는
+// 노드 전체이고 끝점은 입력이 왼쪽, 출력이 오른쪽 가운데다. 모서리는 줄이 하나일 때 높이의 절반을
+// 넘지 않는다. 연결 노드는 크기가 linkNodeSize로 고정이고 끝점이 가운데다. 오류 줄은 재경유처럼
+// 아래에 붙는다.
+//
 // 재경유 점이면 노드 크기가 rerouteSize로 고정이고 핀 그림·끝점이 그 가운데다. 오류 줄은 노드 상자
 // 아래에 가운데로 붙는다(노드 크기에 들지 않는다).
 //
@@ -144,8 +163,8 @@ struct GraphNodeLayout {
 //   if (auto laid = ComputeGraphNodeLayout(style, input, layout); !laid) { return laid; }
 //   const Vec2 wireStart = nodePosition + layout.outputs[0].endpoint;
 //
-// 오류: 음수·비유한 크기 InvalidArgument, 한쪽 핀 줄이 MaxPinsPerNode를 넘으면 CapacityExceeded,
-// 할당 실패(out은 비워진 채일 수 있다).
+// 오류: 음수·비유한 크기와 모서리 InvalidArgument, 한쪽 핀 줄이 MaxPinsPerNode를 넘으면
+// CapacityExceeded, 할당 실패(out은 비워진 채일 수 있다).
 ROCKS_GRAPHVIEW_API Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style,
                                                         const GraphNodeLayoutInput& input,
                                                         GraphNodeLayout& out) noexcept;

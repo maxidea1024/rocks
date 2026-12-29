@@ -130,9 +130,27 @@ public:
     void ClearPinDimming() noexcept;
     bool PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept;
 
+    // 노드 전체가 이을 수 없는가다(테두리 노드 — 핀의 그림이 없어 캔버스가 노드를 통째로 흐리게
+    // 한다). 핀의 흐림과 함께 지워진다. 그리는 것은 캔버스가 정하는 투명도다.
+    void SetNodeDimmed(bool dimmed) noexcept {
+        nodeDimmed_ = dimmed;
+    }
+
+    bool NodeDimmed() const noexcept {
+        return nodeDimmed_;
+    }
+
+    // 연결 노드의 그림이 볼 방향이다(길이 1, 화살표의 진행 방향). 다른 꼴에는 쓰지 않는다. 내용을
+    // 다시 채워도 남는다. 같으면 아무것도 하지 않는다.
+    void SetLinkDirection(Vec2 direction) noexcept;
+
+    Vec2 LinkDirection() const noexcept {
+        return linkDirection_;
+    }
+
     // 포인터가 올라간 핀과 표시한 핀이다(11.4.15절 GD-V129 — 바탕을 칠한다). 이 노드의 핀이 아니면
     // 그리지 않는다. 내용을 다시 채워도 남고, 핀이 사라지면 그리지 않는다. 재경유 점은 두 핀 가운데
-    // 어느 쪽이든 점에 칠한다.
+    // 어느 쪽이든 점에 칠한다. 테두리 노드는 테두리가 밝아진다.
     //
     // 사용 예:
     //   element->SetPinCues(hovered, {});
@@ -263,6 +281,20 @@ private:
     // 재경유 점이다. 한쪽 핀이라도 연결이 있으면 채운 그림이고, 두 핀이 다 흐릴 때만 흐리다.
     Result<void> PaintReroute(ui::PaintList& list, int32 layer,
                               const ui::Geometry& geometry) const noexcept;
+    // 테두리 노드와 연결 노드의 그림이다(GraphNodeFormPaint.cpp — 11.4.23절).
+    Result<void> PaintBorderNode(ui::PaintList& list, int32 layer,
+                                 const ui::Geometry& geometry) const noexcept;
+    Result<void> PaintLinkNode(ui::PaintList& list, int32 layer,
+                               const ui::Geometry& geometry) const noexcept;
+    // 흰 그림 하나를 color로 칠한다. 키가 없으면 아무것도 하지 않는다.
+    Result<void> PaintNodeIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                               const ui::VectorImageKey& icon, LinearColor color) const noexcept;
+    // 끄거나 반투명한 노드의 알파 배율이다.
+    float FormAlpha() const noexcept;
+    // 본문의 모서리다. 테두리 노드면 테두리 안쪽의 것이다.
+    float BodyCornerRadius() const noexcept;
+    // 테두리에 포인터가 올라갔거나 이을 대상인가다.
+    bool BorderLit() const noexcept;
     // 오류 줄 바탕과 앞 아이콘이다(글자는 자식 레이블이다).
     Result<void> PaintIssueRow(ui::PaintList& list, int32 layer,
                                const ui::Geometry& geometry) const noexcept;
@@ -291,6 +323,8 @@ private:
     bool previewed_ = false;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
+    bool nodeDimmed_ = false;
+    Vec2 linkDirection_{1.0f, 0.0f};
     Optional<GraphPinRef> hoveredPinCue_;
     Optional<GraphPinRef> markedPinCue_;
     LinearColor rerouteColor_;

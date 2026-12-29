@@ -49,7 +49,8 @@ void GraphCanvas::SetPinToolTipSource(PinToolTipSource&& source) noexcept {
 
 Text GraphCanvas::HoveredPinToolTip() const noexcept {
     // 표시한 핀과의 판정을 보이는 동안은 그 상자만 보인다(11.4.15절 GD-V129).
-    if (!hoveredPin_ || markTarget_) {
+    // 테두리의 툴팁은 노드의 것이다(11.4.23절 GD-V168).
+    if (!hoveredPin_ || markTarget_ || BorderNode(hoveredPin_->node) != nullptr) {
         return Text();
     }
 

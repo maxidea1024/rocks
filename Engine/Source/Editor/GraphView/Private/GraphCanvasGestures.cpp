@@ -25,9 +25,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 두 번 누르기 횟수다(PointerEvent::clickCount). 세 번째 누름은 다시 부르지 않는다.
-constexpr uint8 DoubleClickCount = 2;
-
 GraphEditResult GestureFailure(ErrorCode error) noexcept {
     GraphEditResult result;
     result.status = CommandStatus::Failed;
@@ -737,7 +734,11 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         }
     }
 
-    if (hit.kind == GraphHitKind::Node && event.clickCount == DoubleClickCount &&
+    if (PressBorder(event, hit)) {
+        return {.handled = true, .capture = true};
+    }
+
+    if (hit.kind == GraphHitKind::Node && event.clickCount == GraphDoubleClickCount &&
         onNodeDoubleClicked_.IsBound()) {
         onNodeDoubleClicked_.Execute(hit.node);
         return {.handled = true};
@@ -745,7 +746,7 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
 
     // 주석 제목을 두 번 누르면 이름을 고친다(GD-V95). 고칠 수 없으면 여느 누름이다.
     if (hit.kind == GraphHitKind::Comment && hit.zone == GraphCommentZone::Title &&
-        event.clickCount == DoubleClickCount && EditIdle()) {
+        event.clickCount == GraphDoubleClickCount && EditIdle()) {
         (void)RenameComment(hit.comment, event.userId);
         return {.handled = true};
     }
@@ -755,7 +756,7 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         return PressPin(event, GraphPinRef{hit.node, hit.pin, hit.direction}, local);
     }
 
-    if (hit.kind == GraphHitKind::Wire && event.clickCount == DoubleClickCount &&
+    if (hit.kind == GraphHitKind::Wire && event.clickCount == GraphDoubleClickCount &&
         !ControlDown(event.userId) && !ShiftDown(event.userId) && !AltDown(event.userId) &&
         EditIdle()) {
         // 연결선을 두 번 누르면 재경유를 넣는다(11.4.15절 GD-V127).
@@ -765,7 +766,7 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
 
     // 빈 곳을 두 번 누르면 부모 그래프로 간다(11.4.20절 GD-V157 — UE
     // NavigateToParentGraphByDoubleClick).
-    if (hit.kind == GraphHitKind::None && event.clickCount == DoubleClickCount &&
+    if (hit.kind == GraphHitKind::None && event.clickCount == GraphDoubleClickCount &&
         !ControlDown(event.userId) && !ShiftDown(event.userId) && !AltDown(event.userId) &&
         Navigate(GraphNavigation::Parent)) {
         return {.handled = true};
@@ -903,6 +904,11 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
     }
 
     if (leftTravel_ <= ui::PointerDragThreshold) {
+        return {.handled = true};
+    }
+
+    if (leftGesture_ == LeftGesture::BorderPress) {
+        StartBorderConnect(local);
         return {.handled = true};
     }
 
@@ -1173,6 +1179,7 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         return reply;
     }
     case LeftGesture::NodePress:
+    case LeftGesture::BorderPress:
     case LeftGesture::CommentEdgePress: {
         // 움직이지 않은 클릭이다(UE ClickedOnNode — 놓을 때 정한다).
         if (auto clicked = SelectPressed(false, modifiers); !clicked) {
@@ -1257,6 +1264,7 @@ bool GraphCanvas::YieldLeftGesture() noexcept {
         FinishNodeDrag(true);
         break;
     case LeftGesture::NodePress:
+    case LeftGesture::BorderPress:
     case LeftGesture::CommentEdgePress:
     case LeftGesture::Ended:
         // 아직 아무 일도 하지 않았거나 이미 끝났다.
