@@ -41,6 +41,27 @@ TEST(EditorAnimation_BlendGridSelects) {
     CHECK(!view.Selected() && changed == 6);
 }
 
+// 겹치는 이름은 빼고, 고른 표본의 이름은 늘 있다.
+TEST(EditorAnimation_BlendGridNamesDoNotOverlap) {
+    GridViewBench bench;
+    REQUIRE(bench.blend.TwoAxes() && bench.blend.Add({300, 0}) && bench.blend.Add({312, 0}) &&
+            bench.blend.Add({0, 180}) && bench.MakeView());
+    AnimationBlendGridView& view = *bench.view;
+    CHECK(!view.IsNameShown(0));
+    view.SetOptions({.showsTriangles = true, .showsNames = true, .stretches = true});
+    REQUIRE(bench.Refresh());
+    CHECK(view.IsNameShown(0) && !view.IsNameShown(1) && view.IsNameShown(2));
+    view.Select(Optional<uint32>(1));
+    REQUIRE(bench.Refresh());
+    CHECK(!view.IsNameShown(0) && view.IsNameShown(1) && view.IsNameShown(2));
+    view.Select({});
+    REQUIRE(bench.Refresh());
+    CHECK(view.IsNameShown(0) && !view.IsNameShown(1));
+    view.SetOptions({.showsTriangles = true, .showsNames = false, .stretches = true});
+    REQUIRE(bench.Refresh());
+    CHECK(!view.IsNameShown(0) && !view.IsNameShown(1) && !view.IsNameShown(2));
+}
+
 TEST(EditorAnimation_BlendGridPicksNearestSample) {
     GridViewBench bench;
     REQUIRE(bench.blend.TwoAxes() && bench.blend.Add({300, 0}) && bench.blend.Add({312, 0}) &&

@@ -89,6 +89,8 @@ public:
 
     void SetOptions(const AnimationBlendGridOptions& options) noexcept;
     const AnimationBlendGridOptions& Options() const noexcept;
+    // 마지막 배치에서 sample의 이름을 보였는지다. 자리가 없으면 이름을 켰어도 빠진다(시험·진단).
+    bool IsNameShown(uint32 sample) const noexcept;
 
     // 미리 보기의 입력과 완화한 입력(축 값)이다. 가중은 완화한 것으로 구한다. input이 비면 점이
     // 없고 옮길 수도 없다. smoothed가 비면 input과 같다. 비유한 값은 없는 것으로 본다. 끌고 있는
@@ -200,6 +202,8 @@ private:
         float weight = 0.0f;
         float selfWeight = 1.0f;
         bool isInvalid = false;
+        // 이름이 화면에 있는지다.
+        bool isNamed = false;
     };
 
     // 포인터가 가리키는 것이다. 표본이 미리 보기 점보다 먼저다.
@@ -230,6 +234,9 @@ private:
     Result<void> AddAxisLabels(AnimationBlendGridMargin& margin) noexcept;
     void PlaceAxisLabels() noexcept;
     Result<void> AddTags() noexcept;
+    // 표본들의 이름이다. 앞에 놓은 이름과 겹치는 것은 뺀다. 고른 표본의 것을 먼저 놓는다.
+    Result<void> AddNames() noexcept;
+    Result<void> AddName(uint32 sample) noexcept;
     // text를 anchor(글자 상자의 pivot 자리)에 놓고 바탕 상자를 더한다.
     Result<void> AddTag(const Text& text, Vec2 anchor, Vec2 pivot) noexcept;
     Result<void> AddLabel(const Text& text, ui::ColorRef color) noexcept;

@@ -606,6 +606,10 @@ Result<void> AnimationBlendGridView::Rebuild() noexcept {
     AnimationBlendGridMargin margin{TextMargin, TextMargin, TextMargin, TextMargin};
     labels_.Begin();
     tags_.Clear();
+    for (ShownSample& sample : samples_) {
+        sample.isNamed = false;
+    }
+
     axisLabels_ = 0;
     auto built = AddAxisLabels(margin);
     margin_ = margin;
@@ -750,15 +754,15 @@ Result<void> AnimationBlendGridView::AddTags() noexcept {
         return readOnly_ ? Result<void>::Success() : AddTag(EmptyText, center, {0.5f, 0.5f});
     }
 
+    if (options_.showsNames) {
+        if (auto added = AddNames(); !added) {
+            return added;
+        }
+    }
+
     const bool movesSample = gesture_ == Gesture::MoveSample && IsSampleShown(selected_);
     for (uint32 i = 0; i < samples_.Size(); ++i) {
         const ShownSample& sample = samples_[i];
-        if (options_.showsNames) {
-            if (auto added = AddTag(SampleTitle(i), sample.center + gap, {0.5f, 0}); !added) {
-                return added;
-            }
-        }
-
         // 끄는 표본의 위에는 값이 있다.
         if (showsDetail_ && sample.weight > 0 && !(movesSample && *selected_ == i)) {
             if (auto added = AddTag(WeightText.Format({{"Weight", sample.weight}}),
@@ -780,6 +784,53 @@ Result<void> AnimationBlendGridView::AddTags() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AnimationBlendGridView::AddNames() noexcept {
+    const bool isSelectedShown = IsSampleShown(selected_);
+    if (isSelectedShown) {
+        if (auto added = AddName(*selected_); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 i = 0; i < samples_.Size(); ++i) {
+        if (isSelectedShown && *selected_ == i) {
+            continue;
+        }
+
+        if (auto added = AddName(i); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationBlendGridView::AddName(uint32 sample) noexcept {
+    ShownSample& shown = samples_[sample];
+    if (auto added =
+            AddTag(SampleTitle(sample), shown.center + Vec2{0, blend_grid::TagGap}, {0.5f, 0});
+        !added) {
+        return added;
+    }
+
+    // 이름은 가장 먼저 놓으므로 앞의 상자는 모두 이름이다.
+    const Box2<float> box = tags_.Last().box;
+    for (usize i = 0; i + 1 < tags_.Size(); ++i) {
+        if (tags_[i].box.Overlaps(box)) {
+            // 만든 글자는 상자가 없으면 그리지 않는다.
+            (void)tags_.TryPopBack();
+            return Result<void>::Success();
+        }
+    }
+
+    shown.isNamed = true;
+    return Result<void>::Success();
+}
+
+bool AnimationBlendGridView::IsNameShown(uint32 sample) const noexcept {
+    return sample < samples_.Size() && samples_[sample].isNamed;
 }
 
 Text AnimationBlendGridView::ValueText(Vec2d value) const noexcept {
