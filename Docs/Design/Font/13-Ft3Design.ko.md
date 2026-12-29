@@ -1,0 +1,147 @@
+## 13. FT3 세부 설계
+
+상태: 확정(2026-12-29, 개정 4 — 사실 확인·반례·독립 설계 교차 검증을 반영했다. 13.10절). 구현 전이다. 4장의 에셋 필드는 그대로 두고, 지금 코드(TextLayout FT2, 에셋 시스템 20.6·22절)에 맞춰 로딩과 연결을 정한다.
+
+### 13.1 지금 상태
+
+| 항목 | 지금 | FT3에 주는 뜻 |
+|---|---|---|
+| 지연 bulk(FP1) | sidecar로 있다. `AssetManager::OpenStreamedBulk`가 lease **자기 패키지**의 sidecar bulk를 열고 `StreamedBulk::Read`가 범위를 읽는다. sidecar는 압축하지 않는다(codec None만) | LazyLoad·Stream을 막던 조건이 풀렸다. face마다 자기 패키지의 lease가 필요하다(13.6절) |
+| 읽기 | 비동기뿐이다. 읽은 byte는 sidecar 파일 시작부터 센 해시 블록(쓰는 쪽 기본 64 KiB, 읽는 쪽은 4 KiB–1 MiB) 단위로 넓혀 검증한다 | 동기인 FreeType 콜백과 이을 다리가 필요하고, cache는 해시 블록 경계에 맞춰야 한다(13.4절) |
+| 손잡이 수명 | lease를 반납해도 산다. 그러나 AssetManager를 부술 때 하나라도 남으면 `platform::Fatal`이다 | 먼저 닫는 절차가 필요하다(13.6절) |
+| Tryout | 쿠킹된 패키지를 읽는다(에셋 시스템 22.3절). 게임 UI는 에디터 셸의 `FontText`를 함께 쓴다 | 읽는 방법은 실행 종류가 아니라 패키지로 정한다. 셸의 글꼴 서비스가 Tryout의 AssetManager보다 오래 산다 |
+| face 열기 | 조합 글꼴을 만들 때 모든 face를 연다. 하나라도 실패하면 조합 전체가 실패한다. face는 조합 글꼴마다 따로 연다 | LazyLoad의 뜻이 없다. face cache를 따로 둔다(13.3절) |
+| face 참조 | 글리프 cache 키, 거리장 작업, 레이블의 `PaintGlyphSource::face`가 모두 날 포인터다. cache 전체 비움(`RequestFlush`·`AdvanceFrame`)을 부르는 호스트가 없다 | 글꼴을 바꾸면 해제된 face를 가리킨다. 번호로 바꾸고 비움을 잇는다(13.3절) |
+| UI의 글꼴 | `FontText` 하나가 조합 글꼴 하나를 쓰고 `FontStyle`은 `Typeface` 열거형으로만 고른다 | 조합 글꼴이 여럿이어야 한다(13.7절) |
+
+### 13.2 나누기
+
+| 단계 | 내용 | 끝나는 조건 |
+|---|---|---|
+| FT3a | TextLayout·UiWindowHost: face 번호와 face cache, 처음 쓸 때 열기, UE와 다른 속성 비교 고침, cache 비움을 호스트에 잇기 | 13.8절 A. 도구 글꼴의 선택·측정·스냅샷이 그대로다 |
+| FT3b | TextLayout: `FontFaceSource`, 상태, FreeType 스트림 열기와 오류 검사 | 13.8절 B |
+| FT3c | `Font` 모듈: 열거형 미러, `FontFace`·`Font`, 저장 기술, 저장 검증 | FV8 |
+| FT3d | 에셋 → TextLayout: face 공급자, Resolve, 로딩 방식 셋, 종료 순서 | FV9(동기)·FV10 |
+| FT3e | UI가 글꼴 에셋을 가리킨다(`FontStyle`·run마다 다른 조합 글꼴·Widget 필드) | 13.7절. 세부는 UiToolkit 문서에 먼저 쓴다 |
+| FT3f | 비동기 LazyLoad | FV9(비동기) |
+
+FT3a를 먼저 하는 까닭: 에셋이 들어오면 글꼴이 실행 중에 바뀌는데, 지금은 바꾸는 길이 안전하지 않다. 쿠킹 처리기는 FT4다. FT3d의 쿠킹 경로 시험은 `PackageWriter`로 만든 패키지와 sidecar를 쓴다.
+
+### 13.3 face 번호와 face cache(FT3a)
+
+- **`FontFaceId`** 는 칸 번호와 세대다(0 = 없음). 글리프 cache 키, 거리장 작업, `PaintGlyphSource`, 셰이핑 결과가 포인터 대신 이것을 든다. 칸을 다시 쓰면 세대가 오르므로 옛 번호는 찾지 못할 뿐 다른 face로 읽히지 않는다. 못 찾은 글리프는 그리지 않는다(다시 셰이핑하면 바뀐다).
+- **`FontFaceCache`**(TextLayout)는 `FontFaceDesc` → face다. backend와 연 face를 소유하고, `FontText` 하나가 cache 하나를 둔다. 조합 글꼴이 여럿이어도 기술이 같으면 face와 글리프를 함께 쓴다(6.2절이 FT3에 맡긴 face cache다).
+- 조합 글꼴은 이름·구간·culture와 face 칸만 안다. 만들 때 검사하는 것은 이름·구간·배율·거리장 설정이고 face는 열지 않는다. `Select`가 face를 필요로 하는 자리에서 cache가 연다.
+- 거리장 설정은 칸에 두고 값으로 돌려준다(지금의 포인터 반환은 표가 늘면 무효가 된다).
+- **고르는 규칙을 UE에 맞춘다.** 지금 구현은 이름이 없으면 요청한 굵기·기울임과 비교한다. UE(`FontCacheCompositeFont.cpp` 614–650행)는 다르다:
+  1. 이름이 맞는 entry에 글리프가 있으면 그것이다.
+  2. 기본 typeface가 아니고 기본 typeface에 같은 이름의 entry가 있으면, 그 face의 속성과 가장 많이 맞는 entry를 본다.
+  3. 첫 entry를 본다.
+  - 지금은 고른 entry 하나에 글리프가 없으면 바로 다음 typeface로 간다. UE처럼 2·3도 본다. `FontStyleRequest`를 넘기는 코드는 셰이핑 옵션뿐이고 값을 채우는 곳이 없으므로 없앤다. entry가 하나면 비교하지 않는다(face를 더 열지 않는다).
+- **실패.** 열지 못한 face는 글리프가 없는 것으로 보고 다음으로 간다. 모두 실패하면 `Select`가 "없음"과 마지막 오류 코드를 주고, 셰이핑은 그 코드로 실패한다. 공백류가 앞 run의 face를 물려받는 규칙은 물려받을 face가 있을 때만 쓴다.
+- 파일·형식 오류는 칸이 기억하고 Error 로그를 한 번 남긴다. UE는 동기 LazyLoad에서 파일을 읽지 못하면 결과를 남기지 않아 찾을 때마다 다시 읽는다(694–795행). 분명한 결함이라 따르지 않는다. `OutOfMemory`·`Cancelled`·`ShuttingDown`은 기억하지 않는다(그 셰이핑만 실패하고 다음 셰이핑이 다시 시도한다).
+- `OpenAll(font)`은 조합의 모든 face를 열고 첫 오류를 준다. 도구 글꼴을 쓰는 호스트(에디터·UiDemo·Sandbox)가 시작할 때 불러, 지금처럼 글꼴 파일 오류를 시작할 때 안다.
+- **비움을 잇는다.** `UiWindowSet`이 프레임 앞(모든 창의 배치 전)에서 한 번 `FontText::BeginFrame`을 부른다. 비움이 요청돼 있으면 순서는 이렇다: 글리프 cache를 비운다 → GPU 텍스처 표를 비운다 → `ui.font.unload_face_data_on_flush`(기본 참)면 쓰지 않는 face를 닫는다 → `ShapingGeneration`을 올린다 → 모든 창의 글자를 다시 셰이핑하고 다시 그린다. Sandbox의 글꼴 서비스도 같은 함수를 쓴다.
+- `BindText`가 아니라 `SetText`로만 글자를 넣은 레이블은 세대를 보지 않는다. FT3a를 시작할 때 그런 곳을 찾아 목록으로 적고, 비운 뒤에도 그려지게 고친다.
+
+### 13.4 원본의 소스와 스트림(FT3b)
+
+```cpp
+// 글꼴 원본을 읽는 쪽이다. 구현은 Font 모듈(에셋)과 시험이 한다.
+class FontFaceSource {
+public:
+    virtual ~FontFaceSource() = default;
+    // 원본 byte 수다.
+    virtual uint64 Bytes() const noexcept = 0;
+    // offset을 담은, 한 번에 읽기 좋은 범위다(sidecar면 해시 블록을 bulk 안으로 자른 것).
+    virtual FontByteRange Block(uint64 offset) const noexcept = 0;
+    // [offset, offset + destination.Size())를 채우고 돌아온다(동기).
+    virtual Result<void> Read(uint64 offset, Span<uint8> destination) noexcept = 0;
+    // 진행 중인 읽기를 끝내고 손잡이를 놓는다. 뒤의 Read는 ShuttingDown이다.
+    virtual void Close() noexcept = 0;
+};
+```
+
+- `FontFaceData`의 종류는 넷이다: 메모리(지금 것), 지연(처음 쓸 때 전체를 읽고 곧바로 소스를 닫는다), 스트림(범위만 읽는다), **없음**(서버 쿠킹 — 만들기는 성공하고 열면 `Unsupported`다).
+- `StreamedBulk`에 해시 블록 범위를 주는 함수를 더한다(에셋 시스템 20.6절 개정). bulk는 sidecar 머리 뒤에서 시작하므로 bulk 시작부터 64 KiB씩 읽으면 매번 블록 둘을 읽고 검증한다.
+- 지연 읽기는 해시 블록에 맞춘 약 1 MiB 조각으로 나눈다. 한 번에 읽으면 `StreamedBulk`가 같은 크기의 임시 버퍼를 하나 더 잡는다.
+- 스트림 자료는 블록 cache(처음 값 16블록, 오래 안 쓴 것부터)를 둔다. `hmtx`는 글자마다 몇 byte씩 읽힌다. 값은 Roboto와 DroidSansFallback으로 읽기 횟수를 재어 확정한다.
+- **동기 다리.** 기다릴 자리를 먼저 준비하고, 잠금을 쥐지 않은 채 `Read(BulkReadPriority::Critical)`을 부른 뒤 기다린다. callback은 `Read` 안에서, 로더 worker에서, IO 완료 스레드에서 올 수 있다. `Read`가 오류를 돌려주면 callback이 없으므로 기다리지 않는다. 손잡이는 callback 뒤에 놓는다.
+- **스레드.** 소스와 face cache는 만든 스레드(게임 lane)를 적어 두고 다른 스레드의 호출을 `WrongThread`로 거절한다. 거리장 Task는 뽑아 둔 윤곽만 쓰므로 걸리지 않는다. 종료도 게임 lane에서 하므로 기다리는 중에 종료가 겹치지 않는다.
+- 게임 스레드 동기 IO는 에셋 시스템 11.7절의 규칙에서 벗어난다. UE의 기본 동작이라 이름 있는 예외로 적고, 기다린 시간과 글꼴 이름을 11장의 동기 대기 기록에 남긴다.
+- **스트림 오류 검사.** FreeType과 HarfBuzz는 읽기 오류를 다 알리지 않는다: `hmtx`를 못 읽으면 폭 0으로 성공하고, HarfBuzz는 못 읽은 표를 빈 표로 기억한다. 그래서 backend는 face를 쓰는 모든 호출(열기·하위 face 수·metric·글리프 번호·shaping·래스터·윤곽) 앞에서 자료의 오류를 지우고 뒤에서 다시 본다. 오류가 있으면 그 호출을 원래 코드로 실패시키고, HarfBuzz 글꼴을 버리고, face를 실패로 둔다. `GlyphIndex`는 오류를 돌려줄 수 있게 `Result`로 바꾼다. 글리프 cache는 IO 오류로 실패한 글리프를 기억하지 않는다.
+- FreeType 스트림은 `FT_Open_Face`로 연다. 읽기 길이 0은 자리 옮기기이고 0이 아닌 값이 오류다. 스트림 구조체는 face가 소유하고 `FT_Done_Face` 뒤에 없앤다.
+- HarfBuzz는 메모리 face면 원본을 그대로 가리키고, 스트림 face면 건드린 표를 통째로 복사해 쥔다. 스트림 글꼴의 메모리에는 이 표가 들어간다.
+
+### 13.5 비동기 LazyLoad(FT3f)
+
+- `ui.font.async_lazy_load`(기본 거짓)와 호스트가 넘기는 `allowAsyncLoad`가 모두 참일 때만이다. 에디터 셸은 거짓을 넘기므로 셸의 글꼴 서비스를 쓰는 Tryout도 동기다.
+- 글자 하나라도 읽는 중인 face가 필요하면 그 글의 셰이핑 결과는 **준비 중**이다. 오류가 아니고 로그를 남기지 않는다. 레이블은 크기 0으로 배치하고 아무것도 그리지 않는다. 편집 글자는 내용을 그대로 두고 누른 자리로 caret을 옮기지 않는다.
+- 준비 중에는 fallback을 찾지 않는다. 찾으면 필요 없는 큰 CJK 글꼴까지 읽기 시작한다. UE는 읽는 중인 face를 빼고 U+FFFD나 공백의 글꼴을 다시 골라, 이미 읽은 글꼴이 있으면 그것으로 대신 그린다(`SlateTextShaper.cpp` 390–395·599–604행). 잠깐 다른 글자가 보이는 것이라 따르지 않는다.
+- callback은 결과를 두고 게임 lane을 깨우기만 한다(`platform::WakeMessageWait`). 다음 `BeginFrame`이 끝난 face를 한꺼번에 반영하고 `ShapingGeneration`을 한 번 올린다. 실패도 올린다. `UiWindowSet`은 `BeginFrame` 앞뒤의 세대를 비교해 모든 글자를 다시 셰이핑한다.
+- 캡처·시험용으로 읽기를 모두 끝내는 `FinishPendingFaces`를 둔다.
+
+### 13.6 에셋과 Resolve(FT3c·FT3d)
+
+- `Font` 모듈은 `AssetRuntime`·`Texture`·`TextLayout`에 의존한다. 등록과 `Font.rocksids.json`은 `AudioAssets`와 같은 모양이다.
+- **`FontAssetProvider`** 가 AssetManager 하나에 하나다. FontFace 에셋마다 `FontFaceData`를 하나 두고, 연 소스를 모두 안다. 자료를 에셋 객체에 두지 않는 까닭은 소스를 닫을 주인이 AssetManager보다 먼저 끝나야 하기 때문이다.
+- `Resolve(lease)`는 Font의 lease에서 `AppendLoadedHardDependencies`로 FontFace마다 lease를 얻는다. 언어별 판이 실제로 이어진 그대로 나온다. 조합 기술을 검사하고 이름·구간·culture와 자료를 소유한 `ResolvedFontSpec`을 준다. backend를 모르므로 서버에서도 성공한다.
+- **읽는 방법은 패키지가 정한다**(위에서부터):
+
+| FontFace 패키지 | 읽기 |
+|---|---|
+| `sourceData`가 비었다(서버 쿠킹) | 없음 자료 |
+| bulk 저장소가 있다(에디터 패키지) | 저장소에서 읽어 복사한 메모리 자료 |
+| sidecar bulk | `loadingPolicy`가 Stream이면 스트림, 아니면 지연 |
+| 패키지 안 bulk(Inline, 또는 sidecar 출력이 없는 쿠킹) | 복사한 메모리 자료 |
+
+- 복사하는 까닭은 패키지가 내려가도 글꼴이 살아야 해서다. Inline 글꼴은 패키지의 byte와 복사본이 함께 산다. 그래서 Inline은 작은 글꼴에만 맞는다.
+- **종료.** `Shutdown()`은 모든 소스를 닫는다. 호스트가 AssetManager를 끝내기 전에 부른다(`UiAssetBrushes::Shutdown`과 같은 자리). 닫힌 뒤에도 이미 메모리에 있는 자료는 그대로 쓴다. 스트림 자료는 `ShuttingDown`으로 실패한다. 4.5절의 "객체가 사라져도 source가 산다"는 AssetManager가 사는 동안만 맞다.
+- **바뀜.** 자료는 고치지 않고 새로 만든다. 실행 쪽은 Font의 `AssetVersionWatch`로 새 판을 알고, 새 판이 준비될 때까지 옛것을 쓴다. 에디터에서 객체를 바로 고치면 Font와 그 FontFace의 개정 번호를 합쳐 본다. 언어를 바꾸면 다시 요청한다. 바꾸기는 `BeginFrame`에서 비움과 같은 순서로 한다. 스트림의 옛 자료를 먼저 닫아야 같은 파일의 실패 기록이 이어지지 않는다.
+- `runtimeSource`가 `DefaultStyle`이면 호스트가 준 기본 조합을 쓴다. 없으면 `NotReady`다. 엔진 기본 글꼴 콘텐츠는 FT7이 채운다.
+- 저장 검증은 4.3.1절과 같다. 하위 face 수를 모르면(backend 없음) `subFaceIndex`의 위쪽 범위는 "검사하지 못함"으로 알린다. 통과로 치지 않는다.
+
+### 13.7 UI에서 고르기(FT3e — 방향)
+
+- `FontStyle`에 `UiAssetKey font`를 더한다(0 = 호스트 기본 글꼴). brush가 텍스처·머티리얼 에셋을 가리키는 방법과 같고, 값 형식이라 `constexpr` 스타일이 그대로다. `SameShaping`에 넣는다.
+- 에셋의 typeface 이름은 자유롭다. `Typeface` 열거형 밖의 이름을 고르는 값을 더한다.
+- UiWorld의 `UiAssetBrushes` 옆에서 키 → lease → `ResolvedFontSpec` → 조합 글꼴을 잇는다. 실패는 키마다 Warning 한 번이다.
+- 에디터와 Tryout은 같은 에셋 번호를 서로 다른 판으로 읽을 수 있으므로 기록은 (공급자, 키)로 나눈다.
+- 문단 셰이핑(`ShapeParagraphRuns`)은 지금 호출마다 조합 글꼴 하나를 받는다. run마다 받게 바꾼다.
+
+### 13.8 시험
+
+| 묶음 | 시험 |
+|---|---|
+| A(FT3a) | 만든 직후 연 face 0개, 이름이 맞는 글자는 그 face만 열림, UE 고르기 규칙 셋과 entry 하나인 typeface, 조합 둘이 face 하나를 공유, 옛 번호는 새 face로 읽히지 않음, 실패는 한 번만 읽음과 기억하지 않는 코드 셋, 실패한 face 뒤의 공백, `OpenAll`의 오류, 비운 뒤 모든 레이블이 다시 그려짐(`SetText`만 쓴 것 포함) |
+| B(FT3b) | 스트림과 메모리의 metric·글리프 번호·shaping·래스터·윤곽이 같음(TTF·CFF·TTC·컬러), N번째 읽기 실패를 모든 N에 대해 넣고 성공으로 끝난 호출의 결과가 정상과 같은지, 원래 오류 코드, 실패 뒤 cache에 남은 것 없음, 읽기 횟수, 다른 스레드 거절, 닫은 뒤 읽기 |
+| C(FT3d) | 위 표의 네 경우, FontFace가 다른 패키지에 있음, 첫 사용 전 읽기 0회, lease 반납 뒤 읽기, `Shutdown` 뒤 AssetManager를 부숴도 됨(글꼴 서비스는 살아 있음), 새 판·언어 변경·바로 고침, 서버 쿠킹 |
+| D(FT3f) | 준비 중 셰이핑은 오류·로그가 없음, 준비 중 fallback을 읽지 않음, 끝나면 세대가 한 번 오르고 모든 창이 다시 셰이핑함, 읽는 중에 버리기·종료, 실패 |
+
+동기 읽기 시험은 스스로 완료하는 IO를 쓴다(손으로 여는 gate를 쓰면 기다리는 스레드가 gate를 열 수 없다). 비동기 시험은 gate를 쓴다. 시간을 기다리지 않는다.
+
+### 13.9 결정
+
+| ID | 사안 | 결정 | 버린 대안 |
+|---|---|---|---|
+| FD20 | face를 여는 때 | 처음 쓸 때(UE). 시작 때 오류를 알아야 하면 `OpenAll` | 만들 때 모두 열기 |
+| FD21 | 읽기 실패 | 파일·형식 오류는 기억하고 한 번만 알린다(UE 결함을 고침) | UE처럼 다시 읽기 |
+| FD22 | Stream의 동기 읽기 | 비동기 읽기를 기다리는 다리 + 해시 블록 cache | sidecar를 따로 동기로 열기(검증과 수명을 다시 만들어야 한다) |
+| FD23 | 준비 중인 글자 | 글 전체를 크기 0으로 두고 끝나면 다시 셰이핑 | UE처럼 다른 글꼴로 먼저 그리기 / 임시 metric |
+| FD24 | UI가 글꼴을 가리키는 방법 | `UiAssetKey` | 등록 번호 / 공유 포인터 |
+| FD25 | face 참조 | 칸 번호와 세대(`FontFaceId`) | 포인터를 두고 옛 face를 늦게 해제(레이블이 모두 갱신됐는지 알 방법이 없다) |
+| FD26 | 소스의 주인 | AssetManager마다 `FontAssetProvider` | 에셋 객체 / 글꼴 서비스(AssetManager보다 오래 산다) |
+| FD27 | 고르는 규칙 | UE대로 고침(`FontStyleRequest` 제거) | 지금 규칙 유지 |
+
+### 13.10 교차 검증에서 바뀐 것
+
+첫 초안에서 틀렸거나 빠졌던 것이다.
+
+- Font의 lease로 FontFace의 bulk를 열 수 있다고 보았다 → face마다 lease를 얻는다.
+- Tryout이 에디터 bulk 저장소를 읽는다고 보았다 → 패키지로 정한다.
+- 종료 순서가 없었다 → 공급자가 먼저 닫는다.
+- 글꼴을 바꿀 때 face의 글리프만 비운다고 했으나 그런 기능이 없다 → 번호로 바꾸고 전체 비움을 잇는다.
+- 읽기 오류를 열기·래스터 실패에서만 보았다 → 모든 호출 뒤에 본다.
+- 준비 중인 글자를 폭 0으로 셰이핑한다고 했으나 줄 metric이 없어 실패한다 → 준비 중 결과를 따로 둔다.
+- 여러 Font가 face를 함께 쓴다고 했으나 조합 글꼴 안에서만 그랬다 → face cache를 둔다.
+- 속성 비교와 준비 중 동작이 UE와 같다고 적었으나 다르다 → 비교는 UE대로 고치고, 준비 중은 다르게 정한 까닭을 적었다.

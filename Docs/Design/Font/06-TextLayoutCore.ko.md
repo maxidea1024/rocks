@@ -46,7 +46,7 @@ UE `FSlateFontInfo`(`SFI`)의 material을 뺀 부분이다. material 두 개(`Fo
 
 1. **선택 단위**는 grapheme cluster의 첫 code point다(이모지 ZWJ 열이 한 face로 간다). 공백류는 탐색하지 않고 공백으로 처리한다.
 2. **typeface 고르기**: culture 우선 구간 표(현재 culture 또는 그 부모가 `cultures`에 있는 보조 typeface들의 구간) → 일반 구간 표(culture 지정이 없는 보조 typeface들의 구간) 순으로 code point를 포함하는 구간을 찾아 **보조 typeface 하나**를 고른다. 구간이 겹치면 **작은 구간**이 이기고, 크기가 같으면 선언 순서다. 없으면 기본 typeface다.
-3. **typeface 안 face 고르기**: `FontInfo::typeface` 이름이 맞는 entry → 이름이 없으면 속성(굵기·기울임 — face의 style 속성) best match → 첫 entry.
+3. **typeface 안 face 고르기**: `FontInfo::typeface` 이름이 맞는 entry → 속성(굵기·기울임 — face의 style 속성) best match → 첫 entry. 비교하는 속성과 넘어가는 조건은 FT3a가 UE에 맞게 고친다(13.3절).
 4. 고른 face의 `cmap`에 글리프가 없으면 기본 typeface → fallback typeface(`scalingFactor` 적용, cmap 검사 없이 받음) 순으로 넘어간다. culture 없는 다른 보조 typeface로는 넘어가지 않는다.
 5. `FontInfo::fallback`이 LastResort 이상이면 마지막 fallback 글꼴(7.5절, 쿠킹되지 않은 실행에서만 있다). fallback typeface를 받았어도 그 face에 글리프가 없으면 여기로 온다(UE `SlateFontRenderer.cpp` 390–403행 — 고른 face에 글리프가 없을 때 마지막 fallback을 본다). 마지막 fallback에도 없으면 fallback typeface 선택(글리프 0)을 그대로 6으로 넘긴다(개정 2).
 6. 그래도 없으면 **U+FFFD로 1–5를 다시** 한다.
