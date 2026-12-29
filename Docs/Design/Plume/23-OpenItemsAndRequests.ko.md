@@ -10,6 +10,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR2 | **닫힘** — MaterialSystem 개정 127(d7c8dfc7b): 10.8절 값 모두 6.9절에 있음, 사용 대상 셋(8.4절). 받은 수정 요청 둘(쿠킹 태그 `VertexInputType`, 편집기 자동 켜기 대신 진단·명령 — MD6)은 10.8절에 반영 |
 | PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
 | PUR17 | PU8g3d push 때 렌더링 세션에 알림(TS5 착수 전) |
+| PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
@@ -35,6 +36,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR15 | BuildTargets | `PlumeRender` ClientOnly 배치와 Server 타깃 링크 검사에 Plume 모듈을 넣는 확인(3.3절) | PU6 |
 | PUR16 | Renderer(광원) | 입자 광원 입력(UE `FSimpleLightArray` — 광원마다 색·반경·지수·노출 역보정 혼합·산란·diffuse·specular, view마다 위치·이전 위치): light grid 단순 광원 목록(그림자 없음)·반투명 볼륨 주입(52장 TLV2 범위 정리가 이름 붙인 의존)·상한과 버린 수 통계(10.6절). Light 렌더러(10.14절 PU7e)가 쓴다 | PU7e 직전 |
 | PUR17 | TextureStreaming 4.9절(TS5) | 상주 LOD의 정점·index byte를 상주하는 동안 패키지에 남기는 계약(4.9절 "상주 LOD의 CPU 사본" 줄 — Plume이 더함)을 TS5 구현이 지키고 시험해 달라는 요청. StaticMesh 포트의 편집기 문제 판정이 없는 근거다(PUD359) | TS5 |
+| PUR18 | PhysicsModule 4.1절·7.1.32절(PH7b3) | `HitResult` native 칸 `friction`·`restitution`(질의·접촉 hit, 기본 재질 값, `TurnAround`가 지움, 리플렉션 복사·복제에 실리지 않음)과 실패를 알리는 `TryLineTraceFirst`. Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD399) | PU8g5a |
+| PUR19 | EngineRuntime 15.4절(프레임 차례) | `WorldSubsystem::OnFrameEnd` — PreRender 뒤·파괴 정리 뒤·`ScriptFrameEnd` 앞, pause 중에도, 초기화 차례(UE `OnWorldPostActorTick`). Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD403) | PU8g5a |
 
 ## 23.2 열린 항목
 
@@ -88,6 +91,9 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO47 | 스크립트 판의 매개변수 정의 구독(UE `ParameterDefinitionsSubscriptions` — 엔진 원본은 CoreParameters)과 스크립트 검증 규칙(UE `ValidationRules` — 엔진 원본은 NoFixedDeltaTime)을 옮기기 | 4.8절 `PlumeParameterLibrary`·18장 검증 규칙 구현 | 생성 도구가 알려진 값만 알림 줄과 함께 받는다(9.21.14절 PUD395) — 그때 엔진 원본을 다시 만든다 |
 | PUO48 | 스크립트 입력 묶음(UE `InputSections` — UE는 매개변수 계층으로 옮긴다, `UNiagaraGraph::MigrateParameterScriptDataToHierarchyRoot`) 옮기기 | PU16·PU17 매개변수 계층 칸 | 생성 도구가 아는 항목 칸만 알림 줄과 함께 받는다(9.21.14절 PUD395, 개정 192) — 그때 엔진 원본(Shape Location)을 다시 만든다 |
 | PUO49 | SkeletalMesh 포트 공유 skinning 방어 길 시험 둘: 판이 다른 사본(인스턴스 메시는 새 객체·컴포넌트는 옛 사본 — 로더 통지 전)과 pose 길이 어긋남(등록·tick — pose 상태 다시 만들기 실패) | 메시 다시 가져오기(Strata 에셋 다시 가져오기 — PU16)·컴포넌트 pose 상태 실패를 흉내 낼 시험 길 | 코드는 검사하고 Warning 한 번·옛 값 유지(9.21.5절 PUD378). 지금은 두 상태를 만드는 길이 없어 시험이 없다(9.21.12절, 개정 193) |
+| PUO50 | World 호스트 worker 실행(UE `Tick_Concurrent` — 시스템·이미터·입자 VM을 worker에서, 게임 스레드 일과 나눔). 지금은 scheduler 없이 게임 스레드에서 돈다(호스트·VM은 행 병렬 지원). 붙일 때 동기 CollisionQuery 질의(worker에서 World 질의 — 물리 동시 읽기 계약)와 나눔 경계를 정한다 | PU12(규모) 성능 측정과 함께 | 9.22절 PUD398(지금은 다른 스레드면 VM `WrongContext`), 사용자 질문(2026-12-29)으로 단계표에 빠진 일임을 확인 |
+| PUO51 | `PlumeCollisionChannel` 핀에 프로젝트 충돌 채널 이름 보이기·숨김 풀기(UE `UCollisionProfile`) | PU16 편집기 enum 핀 표시 | 지금은 enum 이름, 8–63 숨김(9.22.3절) |
+| PUO52 | 에셋 태그 `CPUCollision`(UE `GetAssetTagsForContext`) | Plume 에셋 태그 길(18장 자산 고르기) | 9.22.7절 |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록
