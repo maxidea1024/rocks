@@ -1,6 +1,7 @@
 #include "TextLibrariesTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <TextLayout/CompositeFont.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -249,6 +250,68 @@ TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
         CHECK(IsFamily(fixture, both->Select(HangulHan, {}, text::FontFallback::LastResort).face,
                        "NanumGothic"));
     }
+}
+
+// 언어 바꾸기는 표를 만드는 걸음(실패할 수 있음)과 바꾸는 걸음(실패하지 않음)으로 나뉜다. 글꼴
+// 여럿의 언어를 함께 바꾸는 호스트가 쓴다(Docs/Design/UiToolkit 53.21.5절 11항).
+TEST(TextLayout_CompositeCultureBuildsBeforeItApplies) {
+    Fixture fixture;
+    REQUIRE(fixture.Create());
+    const text::CompositeTypefaceEntry latin[] = {
+        {.name = "Regular", .face = {.data = fixture.roboto}}};
+    const text::CompositeTypefaceEntry korean[] = {
+        {.name = "Regular", .face = {.data = fixture.nanum}}};
+    const text::CodePointRange hangul[] = {HangulSyllables};
+    const StringView koreanCultures[] = {"ko"};
+    const text::CompositeSubTypeface subs[] = {
+        {.typeface = korean, .ranges = hangul, .cultures = koreanCultures}};
+    test::NFailAllocator allocator(fixture.allocator);
+    auto made = text::ResolvedCompositeFont::TryCreate(
+        allocator, *fixture.faces, {.defaultTypeface = latin, .subTypefaces = subs});
+    REQUIRE(made);
+    text::ResolvedCompositeFont& font = *made.Value();
+
+    // 할당이 어디에서 실패해도 지금 언어는 그대로다.
+    uint64 attempt = 1;
+    for (;; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        if (font.SetCulture("ko-Kore-KR-x-a-culture-name-longer-than-a-small-string")) {
+            break;
+        }
+
+        CHECK(font.Culture().ByteCount() == 0);
+        CHECK(
+            IsFamily(fixture, font.Select(HangulHan, {}, text::FontFallback::None).face, "Roboto"));
+    }
+
+    allocator.DisableFailure();
+    CHECK(attempt > 1);
+    CHECK(static_cast<bool>(font.SetCulture({})));
+
+    auto built = font.BuildCulture("ko");
+    REQUIRE(built);
+    CHECK(font.Culture().ByteCount() == 0);
+    CHECK(IsFamily(fixture, font.Select(HangulHan, {}, text::FontFallback::None).face, "Roboto"));
+    font.ApplyCulture(Move(built.Value()));
+    CHECK(font.Culture() == "ko");
+    CHECK(IsFamily(fixture, font.Select(HangulHan, {}, text::FontFallback::None).face,
+                   "NanumGothic"));
+}
+
+// 이름을 정하지 않으면(None) 첫 entry를 쓴다. 이름이 빈 entry가 뒤에 있어도 그것을 고르지 않는다.
+TEST(TextLayout_CompositeNoneTypefaceUsesTheFirstEntry) {
+    Fixture fixture;
+    REQUIRE(fixture.Create());
+    const text::CompositeTypefaceEntry entries[] = {
+        {.name = "Latin", .face = {.data = fixture.roboto}},
+        {.name = "", .face = {.data = fixture.nanum}}};
+    auto font = fixture.Resolve({.defaultTypeface = entries});
+    REQUIRE(font.Get() != nullptr);
+    CHECK(IsFamily(fixture, font->Select(LetterA, "", text::FontFallback::None).face, "Roboto"));
+    CHECK(
+        IsFamily(fixture, font->Select(LetterA, "None", text::FontFallback::None).face, "Roboto"));
+    // 첫 entry에 글리프가 없으면 다른 이름과 똑같이 대체 문자로 간다.
+    CHECK(font->Select(HangulHan, "", text::FontFallback::None).codePoint == Replacement);
 }
 
 TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {

@@ -103,6 +103,22 @@ struct CompositeFontRange {
     uint32 order = 0;
 };
 
+class ResolvedCompositeFont;
+
+// 한 조합 글꼴의 언어별 구간 표다. ResolvedCompositeFont::BuildCulture가 만들고 ApplyCulture가
+// 쓴다.
+struct CompositeFontCulture {
+    explicit CompositeFontCulture(Allocator& allocator) noexcept
+        : culture(allocator), priorityRanges(allocator), generalRanges(allocator) {
+    }
+
+    String culture;
+    Array<CompositeFontRange> priorityRanges;
+    Array<CompositeFontRange> generalRanges;
+    // 표를 만든 글꼴이다(다른 글꼴의 표를 쓰는 것을 막는다).
+    const ResolvedCompositeFont* owner = nullptr;
+};
+
 class ROCKS_TEXTLAYOUT_API ResolvedCompositeFont {
 public:
     // spec의 face마다 faces의 칸을 얻는다. face는 열지 않고 글자가 필요로 할 때 연다(UE — 글꼴 파일
@@ -132,17 +148,33 @@ public:
     // 없다. 할당 실패는 OutOfMemory다(이전 culture가 남는다).
     Result<void> SetCulture(StringView culture) noexcept;
 
+    // SetCulture를 두 걸음으로 나눈 것이다. 조합 글꼴 여럿의 언어를 함께 바꿀 때, 표를 모두 만든 뒤
+    // 한꺼번에 바꾸면 중간에 실패해 일부만 바뀌는 일이 없다. BuildCulture는 지금 언어를 바꾸지
+    // 않으며 할당 실패는 OutOfMemory다. ApplyCulture는 실패하지 않는다. 이 글꼴이 만든 표만 받는다
+    // (아니면 Fatal).
+    //
+    // 사용 예:
+    //   auto first = body->BuildCulture("ja");
+    //   auto second = title->BuildCulture("ja");
+    //   if (first && second) {
+    //       body->ApplyCulture(Move(first.Value()));
+    //       title->ApplyCulture(Move(second.Value()));
+    //   }
+    Result<CompositeFontCulture> BuildCulture(StringView culture) const noexcept;
+    void ApplyCulture(CompositeFontCulture&& prepared) noexcept;
+
     // 지금 culture다(SetCulture의 값, 처음은 빈 문자열).
     StringView Culture() const noexcept {
-        return culture_.View();
+        return culture_.culture.View();
     }
 
     // code point에 쓸 face를 고른다(6.3절 — UE FCompositeFontCache::GetFontDataForCodepoint).
     // typeface 하나에서는 이름이 맞는 entry → 기본 typeface의 같은 이름 face와 style이 가장 많이
-    // 맞는 entry → 첫 entry 차례로 글리프를 찾는다. 필요한 face만 연다. 열지 못한 face는 글리프가
-    // 없는 것으로 보고 다음으로 가되, 다시 시도할 수 있는 오류(FontFaceCache::IsRetryable)면 바로
-    // 그 오류로 끝난다 — 잠깐의 실패가 다른 글꼴로 굳지 않게. 쓸 face가 하나도 없으면 face가
-    // 비고 error가 있다.
+    // 맞는 entry → 첫 entry 차례로 글리프를 찾는다. 이름이 None(빈 문자열도)이면 이름으로 찾지 않고
+    // 첫 entry를 본다(이름이 빈 entry가 뒤에 있어도 고르지 않는다). 필요한 face만 연다. 열지 못한
+    // face는 글리프가 없는 것으로 보고 다음으로 가되, 다시 시도할 수 있는
+    // 오류(FontFaceCache::IsRetryable)면 바로 그 오류로 끝난다 — 잠깐의 실패가 다른 글꼴로 굳지
+    // 않게. 쓸 face가 하나도 없으면 face가 비고 error가 있다.
     FontSelection Select(uint32 codePoint, StringView typefaceName, FontFallback fallback) noexcept;
 
     // typeface의 줄 metric이다('A'를 그리는 face — 글자가 없는 줄의 높이도 이것이다). 읽기 오류로
@@ -187,10 +219,8 @@ private:
     CompositeFontTypeface defaultTypeface_;
     CompositeFontTypeface fallbackTypeface_;
     Array<CompositeFontSubTypeface> subTypefaces_;
-    Array<CompositeFontRange> priorityRanges_;
-    Array<CompositeFontRange> generalRanges_;
     FontFaceId lastResort_ = {};
-    String culture_;
+    CompositeFontCulture culture_;
 };
 
 } // namespace rocks::text

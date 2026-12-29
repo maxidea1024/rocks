@@ -18,6 +18,9 @@ namespace {
 constexpr const char* ParagraphRobotoPath =
     "Engine/Source/ThirdParty/TestFontRoboto/"
     "roboto-3-classic-v3.016/hinted/static/Roboto-Regular.ttf";
+constexpr const char* ParagraphNanumPath =
+    "Engine/Source/ThirdParty/TestFontNanumGothic/google-fonts-06bfe0d62a98/ofl/nanumgothic/"
+    "NanumGothic-Regular.ttf";
 constexpr const char* ParagraphNaskhPath =
     "Engine/Source/ThirdParty/TestFontNotoNaskhArabic/google-fonts-06bfe0d62a98/ofl/"
     "notonaskharabic/NotoNaskhArabic-wght.ttf";
@@ -48,6 +51,11 @@ struct ParagraphFixture {
 
         faces = Move(cache.Value());
         backend = &faces->Backend();
+        return AddFont(path, font);
+    }
+
+    // 같은 cache에 조합 글꼴을 하나 더 만든다.
+    bool AddFont(const char* path, UniquePtr<text::ResolvedCompositeFont>& out) noexcept {
         Array<uint8> bytes(allocator);
         if (!textlayouttest::ReadTestFile(path, bytes)) {
             return false;
@@ -67,7 +75,7 @@ struct ParagraphFixture {
             return false;
         }
 
-        font = Move(made.Value());
+        out = Move(made.Value());
         return true;
     }
 
@@ -178,6 +186,48 @@ TEST(TextLayoutBackend_ParagraphRunsShapeWithParagraphContext) {
 
     CHECK(math::Abs(ParagraphAdvance(one) - ParagraphAdvance(two)) < 0.01f);
     CHECK(one.clusters[0].bidiLevel == 1);
+}
+
+// run마다 다른 조합 글꼴을 쓴다(Docs/Design/UiToolkit 53.21.5절 18항). 글리프와 줄 metric이 그
+// 글꼴의 것이고, 글꼴을 정하지 않은 run은 문단의 글꼴이다.
+TEST(TextLayoutBackend_ParagraphRunsUseTheirOwnCompositeFont) {
+    ParagraphFixture fixture;
+    REQUIRE(fixture.Create(ParagraphRobotoPath));
+    UniquePtr<text::ResolvedCompositeFont> nanum;
+    REQUIRE(fixture.AddFont(ParagraphNanumPath, nanum));
+    const text::ParagraphRun runs[] = {
+        {.byteEnd = 1, .typeface = "Regular", .size = 200},
+        {.byteEnd = 2, .typeface = "Regular", .size = 200, .font = nanum.Get()}};
+    text::ShapedParagraph shaped(fixture.allocator);
+    REQUIRE(fixture.Shape("AA", runs, shaped));
+    REQUIRE(shaped.glyphs.Size() == 2 && shaped.runMetrics.Size() == 2);
+    const auto roboto = fixture.font->Select('A', "Regular", text::FontFallback::None);
+    const auto korean = nanum->Select('A', "Regular", text::FontFallback::None);
+    CHECK(roboto.face != korean.face);
+    CHECK(shaped.glyphs[0].glyph.face == roboto.face);
+    CHECK(shaped.glyphs[0].glyph.glyphIndex == roboto.glyphIndex);
+    CHECK(shaped.glyphs[1].glyph.face == korean.face);
+    CHECK(shaped.glyphs[1].glyph.glyphIndex == korean.glyphIndex);
+    auto metrics = nanum->LineMetrics("Regular", 200, 1);
+    REQUIRE(metrics);
+    CHECK(shaped.runMetrics[1].ascender == metrics.Value().ascender);
+    CHECK(shaped.clusters[1].ascent == metrics.Value().ascender);
+    CHECK(shaped.runMetrics[0].ascender != shaped.runMetrics[1].ascender);
+}
+
+// 다른 cache의 글꼴은 받지 않는다. 객체 run은 글꼴을 보지 않는다.
+TEST(TextLayoutBackend_ParagraphRunsRejectFontsOfAnotherCache) {
+    ParagraphFixture fixture;
+    ParagraphFixture other;
+    REQUIRE(fixture.Create(ParagraphRobotoPath));
+    REQUIRE(other.Create(ParagraphRobotoPath));
+    text::ShapedParagraph shaped(fixture.allocator);
+    const text::ParagraphRun foreign[] = {
+        {.byteEnd = 1, .typeface = "Regular", .size = 20, .font = other.font.Get()}};
+    CHECK(fixture.Shape("A", foreign, shaped).Error() == ErrorCode::InvalidArgument);
+    const text::ParagraphRun object[] = {
+        {.byteEnd = 3, .object = true, .objectAdvance = 4, .font = other.font.Get()}};
+    CHECK(static_cast<bool>(fixture.Shape("\xEF\xBF\xBC", object, shaped)));
 }
 
 // 잘못된 run: 원문을 덮지 않음, 크기 0, U+FFFC가 아닌 객체.

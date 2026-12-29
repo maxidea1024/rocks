@@ -39,9 +39,11 @@ Optional<Typeface> ItalicTypeface(Typeface typeface) noexcept {
     case Typeface::Light:
     case Typeface::VeryLight:
     case Typeface::Mono:
+    case Typeface::First:
         return {};
     }
 
+    // FindOrAddTypeface가 번호를 준 이름은 짝을 모른다.
     return {};
 }
 

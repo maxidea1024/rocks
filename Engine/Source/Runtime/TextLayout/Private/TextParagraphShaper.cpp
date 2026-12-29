@@ -58,7 +58,8 @@ bool IsObjectText(StringView utf8, usize start, usize end) noexcept {
            codePoint == ParagraphObjectCodePoint;
 }
 
-Result<void> ValidateRuns(StringView utf8, Span<const ParagraphRun> runs) noexcept {
+Result<void> ValidateRuns(const FontFaceCache& faces, StringView utf8,
+                          Span<const ParagraphRun> runs) noexcept {
     usize previous = 0;
     for (const ParagraphRun& run : runs) {
         if (run.byteEnd <= previous || run.byteEnd > utf8.ByteCount()) {
@@ -73,6 +74,9 @@ Result<void> ValidateRuns(StringView utf8, Span<const ParagraphRun> runs) noexce
             }
         } else if (!(run.size > 0.0f) || !math::IsFinite(run.size)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        } else if (run.font != nullptr && &run.font->Faces() != &faces) {
+            // face 번호와 "잃은 face 다시 하기"가 cache 단위라 섞을 수 없다.
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         previous = run.byteEnd;
@@ -80,6 +84,11 @@ Result<void> ValidateRuns(StringView utf8, Span<const ParagraphRun> runs) noexce
 
     return previous == utf8.ByteCount() ? Result<void>::Success()
                                         : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 글자 run을 셰이핑할 조합 글꼴이다.
+ResolvedCompositeFont& RunFont(ResolvedCompositeFont& paragraph, const ParagraphRun& run) noexcept {
+    return run.font != nullptr ? *run.font : paragraph;
 }
 
 // 문단을 한 번 셰이핑한다. 실패하면 out에 일부만 있을 수 있다.
@@ -95,7 +104,7 @@ Result<void> ShapeParagraphOnce(TextBackend& backend, ResolvedCompositeFont& fon
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto valid = ValidateRuns(utf8, runs); !valid) {
+    if (auto valid = ValidateRuns(font.Faces(), utf8, runs); !valid) {
         return valid;
     }
 
@@ -108,7 +117,7 @@ Result<void> ShapeParagraphOnce(TextBackend& backend, ResolvedCompositeFont& fon
     for (const ParagraphRun& run : runs) {
         FontMetrics metrics{};
         if (!run.object) {
-            auto made = font.LineMetrics(run.typeface, run.size, options.scale);
+            auto made = RunFont(font, run).LineMetrics(run.typeface, run.size, options.scale);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -312,9 +321,9 @@ Result<void> ShapeParagraphOnce(TextBackend& backend, ResolvedCompositeFont& fon
             shape.method = options.method;
             shape.letterSpacing = run.letterSpacing;
             shaped.Clear();
-            if (auto made = detail::ShapeDirectionalRun(backend, font, utf8, segmentStart,
-                                                        segmentEnd, rightToLeft, graphemes.View(),
-                                                        shape, culture, true, shaped);
+            if (auto made = detail::ShapeDirectionalRun(
+                    backend, RunFont(font, run), utf8, segmentStart, segmentEnd, rightToLeft,
+                    graphemes.View(), shape, culture, true, shaped);
                 !made) {
                 return made;
             }

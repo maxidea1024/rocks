@@ -1,5 +1,6 @@
 // 조합 글꼴 탐색이다(Docs/Design/Font 6.3·6.8절). 규칙은 UE
 // FCompositeFontCache(FontCacheCompositeFont.cpp 198–208·394–406·610–679·917–944행)와 같다.
+#include <Core/Assert.h>
 #include <Core/Text/Name.h>
 #include <TextLayout/CompositeFont.h>
 #include <TextLayout/LostFaceRetry.h>
@@ -44,9 +45,14 @@ bool MatchesCulture(const Array<String>& cultures, StringView culture) noexcept 
     return false;
 }
 
-// 이름은 에셋의 Name과 같은 규칙으로 견준다("bold"와 "Bold"는 같다).
+// 이름은 에셋의 Name과 같은 규칙으로 견준다("bold"와 "Bold"는 같다). None은 "정하지 않음"이라 찾지
+// 않는다.
 const CompositeFontEntry* FindTypefaceEntry(const CompositeFontTypeface& typeface,
                                             StringView name) noexcept {
+    if (NameTextEquals(name, StringView())) {
+        return nullptr;
+    }
+
     for (const CompositeFontEntry& entry : typeface.entries) {
         if (NameTextEquals(entry.name.View(), name)) {
             return &entry;
@@ -94,8 +100,7 @@ uint32 CountSharedStyleWords(StringView reference, StringView style) noexcept {
 
 ResolvedCompositeFont::ResolvedCompositeFont(Allocator& allocator, FontFaceCache& faces) noexcept
     : allocator_(allocator), faces_(faces), held_(allocator), defaultTypeface_(allocator),
-      fallbackTypeface_(allocator), subTypefaces_(allocator), priorityRanges_(allocator),
-      generalRanges_(allocator), culture_(allocator) {
+      fallbackTypeface_(allocator), subTypefaces_(allocator), culture_(allocator) {
 }
 
 ResolvedCompositeFont::~ResolvedCompositeFont() noexcept {
@@ -248,16 +253,28 @@ ResolvedCompositeFont::TryCreate(Allocator& allocator, FontFaceCache& faces,
 }
 
 Result<void> ResolvedCompositeFont::SetCulture(StringView culture) noexcept {
-    Array<CompositeFontRange> priority(allocator_);
-    Array<CompositeFontRange> general(allocator_);
+    auto built = BuildCulture(culture);
+    if (!built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    ApplyCulture(Move(built.Value()));
+    return Result<void>::Success();
+}
+
+Result<CompositeFontCulture>
+ResolvedCompositeFont::BuildCulture(StringView culture) const noexcept {
+    using Built = Result<CompositeFontCulture>;
+    CompositeFontCulture made(allocator_);
+    made.owner = this;
     uint32 order = 0;
     for (usize sub = 0; sub < subTypefaces_.Size(); ++sub) {
         const CompositeFontSubTypeface& value = subTypefaces_[sub];
         Array<CompositeFontRange>* target = nullptr;
         if (value.cultures.Size() == 0) {
-            target = &general;
+            target = &made.generalRanges;
         } else if (culture.ByteCount() != 0 && MatchesCulture(value.cultures, culture)) {
-            target = &priority;
+            target = &made.priorityRanges;
         }
 
         for (usize range = 0; range < value.ranges.Size(); ++range, ++order) {
@@ -268,18 +285,21 @@ Result<void> ResolvedCompositeFont::SetCulture(StringView culture) noexcept {
             const CompositeFontRange entry{value.ranges[range].first, value.ranges[range].last,
                                            static_cast<int32>(sub), order};
             if (auto added = target->TryPushBack(entry); !added) {
-                return added;
+                return Built::Failure(added.Error());
             }
         }
     }
 
-    if (auto copied = culture_.TryAssign(culture); !copied) {
-        return copied;
+    if (auto copied = made.culture.TryAssign(culture); !copied) {
+        return Built::Failure(copied.Error());
     }
 
-    priorityRanges_ = Move(priority);
-    generalRanges_ = Move(general);
-    return Result<void>::Success();
+    return Built::Success(Move(made));
+}
+
+void ResolvedCompositeFont::ApplyCulture(CompositeFontCulture&& prepared) noexcept {
+    ROCKS_ASSERT(prepared.owner == this);
+    culture_ = Move(prepared);
 }
 
 int32 ResolvedCompositeFont::FindRange(const Array<CompositeFontRange>& ranges,
@@ -404,9 +424,9 @@ bool ResolvedCompositeFont::FindInTypeface(Search& search, const CompositeFontTy
 FontSelection ResolvedCompositeFont::SelectOnce(uint32 codePoint, StringView typefaceName,
                                                 FontFallback fallback) noexcept {
     const CompositeFontTypeface* chosen = &defaultTypeface_;
-    int32 sub = FindRange(priorityRanges_, codePoint);
+    int32 sub = FindRange(culture_.priorityRanges, codePoint);
     if (sub < 0) {
-        sub = FindRange(generalRanges_, codePoint);
+        sub = FindRange(culture_.generalRanges, codePoint);
     }
 
     if (sub >= 0) {
