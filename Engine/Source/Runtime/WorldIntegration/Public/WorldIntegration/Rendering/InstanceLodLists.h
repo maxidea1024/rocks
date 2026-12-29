@@ -9,7 +9,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
-#include <RenderData/RenderVirtualTextureLods.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
@@ -21,14 +21,14 @@ class MeshComponent;
 class RenderSceneConnection;
 
 // LOD 목록 하나를 만들 메시다. LOD는 firstLod부터 lodCount개다.
-struct VirtualTextureLodSource {
+struct InstanceLodSource {
     AssetId mesh;
     // 컴포넌트가 쥔 메시의 판이다(RenderMeshKey::version).
     ObjectHandle version;
     uint32 firstLod = 0;
     uint32 lodCount = 0;
 
-    bool operator==(const VirtualTextureLodSource&) const noexcept = default;
+    bool operator==(const InstanceLodSource&) const noexcept = default;
 };
 
 // 런타임 가상 텍스처에 그리는 물체의 LOD를 모두 올리고 렌더러로 보낼 목록을 만든다(Docs/Design/
@@ -44,18 +44,18 @@ struct VirtualTextureLodSource {
 //   lists_.Flush(connection);                                // 놓은 목록의 자원을 놓는다
 //
 // 스레드: World의 게임 스레드 전용이다. BuildFrame과 Commit 사이에는 Build만 부른다.
-class ROCKS_WORLDINTEGRATION_API VirtualTextureLodLists {
+class ROCKS_WORLDINTEGRATION_API InstanceLodLists {
 public:
     static constexpr uint32 None = NumericLimits<uint32>::Max();
 
-    explicit VirtualTextureLodLists(Allocator& allocator) noexcept;
+    explicit InstanceLodLists(Allocator& allocator) noexcept;
 
-    VirtualTextureLodLists(const VirtualTextureLodLists&) = delete;
-    VirtualTextureLodLists& operator=(const VirtualTextureLodLists&) = delete;
+    InstanceLodLists(const InstanceLodLists&) = delete;
+    InstanceLodLists& operator=(const InstanceLodLists&) = delete;
 
-    // 새 목록이다. 사용자는 하나다. 오류: LOD가 없거나 RenderMaxVirtualTextureLods보다 많으면
+    // 새 목록이다. 사용자는 하나다. 오류: LOD가 없거나 RenderMaxInstanceLods보다 많으면
     // InvalidArgument, 할당 실패.
-    Result<uint32> Create(const VirtualTextureLodSource& source) noexcept;
+    Result<uint32> Create(const InstanceLodSource& source) noexcept;
 
     // 사용자를 하나 더한다. None이면 무동작이다. 받은 번호를 돌려준다.
     uint32 AddUser(uint32 list) noexcept;
@@ -63,7 +63,7 @@ public:
     // 사용자 하나를 빼고 list를 None으로 만든다. 마지막이면 다음 Flush가 자원을 놓는다.
     void Release(uint32& list) noexcept;
 
-    const VirtualTextureLodSource& SourceOf(uint32 list) const noexcept;
+    const InstanceLodSource& SourceOf(uint32 list) const noexcept;
 
     // LOD를 올리고 섹션 머티리얼을 잡는다. 모두 준비되거나 실패하면 목록이 끝난다. 실패한 LOD는
     // 빼고 Warning을 한 번 낸다. 없는 머티리얼의 섹션은 Warning과 함께 null로 둔다. held는
@@ -100,8 +100,8 @@ public:
     bool IsSendable(uint32 list, const RenderSceneConnection& connection) const noexcept;
 
     // 끝난 목록을 arena에 옮긴다. 오류: arena 부족.
-    Result<Span<const render::RenderVirtualTextureLod>> Build(FrameArena& arena,
-                                                              uint32 list) const noexcept;
+    Result<Span<const render::RenderInstanceLod>> Build(FrameArena& arena,
+                                                        uint32 list) const noexcept;
 
     // 사용자가 없는 목록의 자원을 놓는다.
     void Flush(RenderSceneConnection& connection) noexcept;
@@ -135,7 +135,7 @@ private:
             : lods(allocator), materials(allocator), materialIds(allocator) {
         }
 
-        VirtualTextureLodSource source;
+        InstanceLodSource source;
         uint32 users = 0;
         bool complete = false;
         Array<Lod> lods;

@@ -822,7 +822,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         shapeFrame_[row] = frame;
     }
 
-    ApplyVirtualTextureLods(changes, meshes, materials);
+    ApplyInstanceLods(changes, meshes, materials);
 
     // 머티리얼 배정이다(23.4절 순서 8 — 인스턴스 제거·추가 뒤, 머티리얼 제거 앞).
     for (const RenderMaterialAssignment& assignment : changes.materialAssignments) {
@@ -929,7 +929,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     terrainVirtualTextures_.MarkMaterialsChanged();
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
-    TouchVirtualTextureLods(materials, all || defaultChange == RenderMaterialChange::Structure);
+    TouchInstanceLods(materials, all || defaultChange == RenderMaterialChange::Structure);
     const usize dirtyCount = dirtyRows_.Size();
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {
@@ -2014,7 +2014,7 @@ void RenderScene::TakeSkinSlot(uint32 row) noexcept {
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
-    ReleaseVirtualTextureLods(row, meshes, materials);
+    ReleaseInstanceLods(row, meshes, materials);
     virtualTextureRows_.Remove(row);
     MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {

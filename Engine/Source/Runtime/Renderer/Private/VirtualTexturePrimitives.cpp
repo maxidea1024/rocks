@@ -145,14 +145,14 @@ Result<void> VirtualTexturePrimitives::Reserve(const SceneChangeList& changes,
         }
     }
 
-    for (const RenderVirtualTextureLods& update : changes.virtualTextureLods) {
+    for (const RenderInstanceLods& update : changes.instanceLods) {
         const uint32 row = update.id.slot.index;
         if (update.id.IsNull() || row >= entries_.Size() || !entries_[row]) {
             continue;
         }
 
         usize materials = 0;
-        for (const RenderVirtualTextureLod& lod : update.lods) {
+        for (const RenderInstanceLod& lod : update.lods) {
             materials += lod.sectionMaterials.Size();
         }
 
@@ -309,28 +309,27 @@ void VirtualTexturePrimitives::Remove(uint32 row) noexcept {
     (void)rows_.TryPopBack();
 }
 
-void VirtualTexturePrimitives::SetLods(uint32 row,
-                                       Span<const RenderVirtualTextureLod> lods) noexcept {
+void VirtualTexturePrimitives::SetLods(uint32 row, Span<const RenderInstanceLod> lods) noexcept {
     Entry& entry = *entries_[row];
     entry.lods.Clear();
     entry.lodMaterials.Clear();
     // 자리는 Reserve가 잡았다.
-    for (const RenderVirtualTextureLod& lod : lods) {
+    for (const RenderInstanceLod& lod : lods) {
         (void)entry.lods.TryPushBack(
-            VirtualTextureLod{lod.lod, lod.mesh, static_cast<uint32>(entry.lodMaterials.Size()),
-                              static_cast<uint32>(lod.sectionMaterials.Size())});
+            SceneInstanceLod{lod.lod, lod.mesh, static_cast<uint32>(entry.lodMaterials.Size()),
+                             static_cast<uint32>(lod.sectionMaterials.Size())});
         (void)entry.lodMaterials.TryAppend(lod.sectionMaterials);
     }
 
     Touch(row);
 }
 
-Span<const VirtualTextureLod> VirtualTexturePrimitives::Lods(uint32 row) const noexcept {
-    return Find(row) != nullptr ? entries_[row]->lods.View() : Span<const VirtualTextureLod>();
+Span<const SceneInstanceLod> VirtualTexturePrimitives::Lods(uint32 row) const noexcept {
+    return Find(row) != nullptr ? entries_[row]->lods.View() : Span<const SceneInstanceLod>();
 }
 
 Span<const RenderMaterialId>
-VirtualTexturePrimitives::LodMaterials(uint32 row, const VirtualTextureLod& lod) const noexcept {
+VirtualTexturePrimitives::LodMaterials(uint32 row, const SceneInstanceLod& lod) const noexcept {
     return entries_[row]->lodMaterials.View().Slice(lod.firstMaterial, lod.materialCount);
 }
 

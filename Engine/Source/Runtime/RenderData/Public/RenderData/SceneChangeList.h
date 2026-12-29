@@ -15,6 +15,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <RenderData/RenderPrimitiveVirtualTexture.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
@@ -28,7 +29,6 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
-#include <RenderData/RenderVirtualTextureLods.h>
 #include <RenderData/RenderVirtualTextureRequests.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
@@ -345,7 +345,7 @@ struct SceneChangeList {
     Span<const RenderInstanceSectionStates> sectionStateUpdates;
     // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절 — 섹션 상태 다음, 머티리얼 배정 앞에
     // 적용)이다. 추가한 packet에 없으면 인스턴스의 메시로 그린다.
-    Span<const RenderVirtualTextureLods> virtualTextureLods;
+    Span<const RenderInstanceLods> instanceLods;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
@@ -471,7 +471,7 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
         !changes.instanceGroupUpdates.IsEmpty() || !changes.splineMeshUpdates.IsEmpty() ||
         !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.sectionStateUpdates.IsEmpty() || !changes.virtualTextureLods.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.instanceLods.IsEmpty() ||
         !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
         !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
         !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||

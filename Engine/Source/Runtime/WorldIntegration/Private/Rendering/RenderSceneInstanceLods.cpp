@@ -18,9 +18,8 @@ namespace {
 
 // 페이지에 그릴 LOD다. 목록이 필요 없으면 lodCount가 0이다. 고정한 LOD, Polyte 메시, LOD가 하나인
 // 메시, 실행 중 만든 메시는 인스턴스의 메시로 그린다. LOD를 고정하는 CVar는 화면만 바꾼다.
-VirtualTextureLodSource LodSourceOf(const StaticMeshComponent& component,
-                                    ObjectHandle version) noexcept {
-    VirtualTextureLodSource source;
+InstanceLodSource LodSourceOf(const StaticMeshComponent& component, ObjectHandle version) noexcept {
+    InstanceLodSource source;
     bool draws = false;
     for (const SoftObjectRef<Object>& reference : component.VirtualTextures()) {
         draws = draws || IsVirtualTextureReference(reference);
@@ -37,7 +36,7 @@ VirtualTextureLodSource LodSourceOf(const StaticMeshComponent& component,
         source.version = version;
         source.firstLod = first;
         source.lodCount = math::Min(static_cast<uint32>(info.renderLodCount) - first,
-                                    static_cast<uint32>(render::RenderMaxVirtualTextureLods));
+                                    static_cast<uint32>(render::RenderMaxInstanceLods));
     }
 
     return source;
@@ -45,11 +44,11 @@ VirtualTextureLodSource LodSourceOf(const StaticMeshComponent& component,
 
 } // namespace
 
-void RenderSceneSubsystem::PrepareVirtualTextureLods(uint32 index, bool changed) noexcept {
+void RenderSceneSubsystem::PrepareInstanceLods(uint32 index, bool changed) noexcept {
     Primitive& primitive = primitives_[index];
-    if (!changed && !primitive.virtualTextureLodsStale &&
-        (primitive.virtualTextureLods == VirtualTextureLodLists::None ||
-         virtualTextureLods_.IsComplete(primitive.virtualTextureLods))) {
+    if (!changed && !primitive.instanceLodsStale &&
+        (primitive.instanceLods == InstanceLodLists::None ||
+         instanceLods_.IsComplete(primitive.instanceLods))) {
         return;
     }
 
@@ -58,8 +57,8 @@ void RenderSceneSubsystem::PrepareVirtualTextureLods(uint32 index, bool changed)
         primitive.component, [&](StaticMeshComponent& component) noexcept {
             // 대부분의 메시는 가상 텍스처에 그리지 않는다.
             if (component.VirtualTextures().IsEmpty() &&
-                primitive.virtualTextureLods == VirtualTextureLodLists::None) {
-                primitive.virtualTextureLodsStale = false;
+                primitive.instanceLods == InstanceLodLists::None) {
+                primitive.instanceLodsStale = false;
                 return;
             }
 
@@ -70,70 +69,68 @@ void RenderSceneSubsystem::PrepareVirtualTextureLods(uint32 index, bool changed)
 
             const AssetLease* held = MeshLeaseOf(primitive.component);
             const ObjectHandle version = held != nullptr ? held->Object() : ObjectHandle{};
-            const VirtualTextureLodSource source = LodSourceOf(component, version);
-            if (auto chosen = ChooseVirtualTextureLods(primitive, source, component); !chosen) {
+            const InstanceLodSource source = LodSourceOf(component, version);
+            if (auto chosen = ChooseInstanceLods(primitive, source, component); !chosen) {
                 prepared = Move(chosen);
                 return;
             }
 
-            if (primitive.virtualTextureLods != VirtualTextureLodLists::None) {
-                prepared = virtualTextureLods_.Prepare(primitive.virtualTextureLods, *connection_,
-                                                       held, component);
+            if (primitive.instanceLods != InstanceLodLists::None) {
+                prepared =
+                    instanceLods_.Prepare(primitive.instanceLods, *connection_, held, component);
             }
         });
     if (!prepared) {
         // 목록을 만들지 못했으면 다음 프레임에 다시 만든다. 만든 목록은 끝날 때까지 이어서 한다.
-        primitive.virtualTextureLodsStale =
-            primitive.virtualTextureLodsStale ||
-            primitive.virtualTextureLods == VirtualTextureLodLists::None;
+        primitive.instanceLodsStale =
+            primitive.instanceLodsStale || primitive.instanceLods == InstanceLodLists::None;
         ReportLodFailure(primitive.component, prepared.Error());
     }
 }
 
 Result<void>
-RenderSceneSubsystem::ChooseVirtualTextureLods(Primitive& primitive,
-                                               const VirtualTextureLodSource& source,
-                                               const StaticMeshComponent& component) noexcept {
-    uint32& current = primitive.virtualTextureLods;
+RenderSceneSubsystem::ChooseInstanceLods(Primitive& primitive, const InstanceLodSource& source,
+                                         const StaticMeshComponent& component) noexcept {
+    uint32& current = primitive.instanceLods;
     if (source.lodCount == 0) {
-        virtualTextureLods_.Release(current);
-        primitive.virtualTextureLodsStale = false;
+        instanceLods_.Release(current);
+        primitive.instanceLodsStale = false;
         return Result<void>::Success();
     }
 
-    if (!primitive.virtualTextureLodsStale && current != VirtualTextureLodLists::None &&
-        virtualTextureLods_.SourceOf(current) == source) {
+    if (!primitive.instanceLodsStale && current != InstanceLodLists::None &&
+        instanceLods_.SourceOf(current) == source) {
         return Result<void>::Success();
     }
 
-    virtualTextureLods_.Release(current);
+    instanceLods_.Release(current);
     // 컴포넌트가 렌더 상태를 다시 만들었을 뿐이면 앞 인스턴스의 목록을 쓴다. 그러면 그림이 같다.
     // 실패했던 머티리얼은 살아났을 수 있으므로 새로 잡는다.
     const uint32 former = primitive.predecessor != NoPrimitive
-                              ? primitives_[primitive.predecessor].virtualTextureLods
-                              : VirtualTextureLodLists::None;
+                              ? primitives_[primitive.predecessor].instanceLods
+                              : InstanceLodLists::None;
     const auto isAny = [](const SceneMaterialRef&) noexcept { return true; };
-    if (former != VirtualTextureLodLists::None && virtualTextureLods_.SourceOf(former) == source &&
-        !virtualTextureLods_.HasRecovered(former, isAny) &&
-        virtualTextureLods_.HasMaterialsOf(former, *connection_, component)) {
-        current = virtualTextureLods_.AddUser(former);
-        primitive.virtualTextureLodsStale = false;
+    if (former != InstanceLodLists::None && instanceLods_.SourceOf(former) == source &&
+        !instanceLods_.HasRecovered(former, isAny) &&
+        instanceLods_.HasMaterialsOf(former, *connection_, component)) {
+        current = instanceLods_.AddUser(former);
+        primitive.instanceLodsStale = false;
         return Result<void>::Success();
     }
 
-    auto created = virtualTextureLods_.Create(source);
+    auto created = instanceLods_.Create(source);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
 
     current = created.Value();
-    primitive.virtualTextureLodsStale = false;
+    primitive.instanceLodsStale = false;
     return Result<void>::Success();
 }
 
-void RenderSceneSubsystem::NoteVirtualTextureLodsRefreshed(
-    Primitive& primitive, const RenderResourceSwap& swap) noexcept {
-    if (primitive.virtualTextureLods == VirtualTextureLodLists::None) {
+void RenderSceneSubsystem::NoteInstanceLodsRefreshed(Primitive& primitive,
+                                                     const RenderResourceSwap& swap) noexcept {
+    if (primitive.instanceLods == InstanceLodLists::None) {
         return;
     }
 
@@ -147,65 +144,63 @@ void RenderSceneSubsystem::NoteVirtualTextureLodsRefreshed(
 
         return false;
     };
-    primitive.virtualTextureLodsStale =
-        primitive.virtualTextureLodsStale ||
-        virtualTextureLods_.HasRecovered(primitive.virtualTextureLods, isRecovered);
+    primitive.instanceLodsStale = primitive.instanceLodsStale ||
+                                  instanceLods_.HasRecovered(primitive.instanceLods, isRecovered);
 }
 
-bool RenderSceneSubsystem::SendsVirtualTextureLods(const Primitive& primitive) const noexcept {
+bool RenderSceneSubsystem::SendsInstanceLods(const Primitive& primitive) const noexcept {
     if (primitive.state != PrimitiveState::Live || primitive.removeInFlight ||
         (!primitive.addSent && !primitive.addInFlight)) {
         return false;
     }
 
     // 새 목록이 끝날 때까지는 보낸 목록으로 그린다.
-    const uint32 list = primitive.virtualTextureLods;
-    if (list != VirtualTextureLodLists::None && !virtualTextureLods_.IsComplete(list)) {
+    const uint32 list = primitive.instanceLods;
+    if (list != InstanceLodLists::None && !instanceLods_.IsComplete(list)) {
         return false;
     }
 
     // 이번에 더하는 인스턴스에는 아직 목록이 없다.
-    const uint32 sent =
-        primitive.addSent ? primitive.virtualTextureLodsSent : VirtualTextureLodLists::None;
-    if (list == VirtualTextureLodLists::None || !virtualTextureLods_.HasLods(list)) {
-        return sent != VirtualTextureLodLists::None && sent != list;
+    const uint32 sent = primitive.addSent ? primitive.instanceLodsSent : InstanceLodLists::None;
+    if (list == InstanceLodLists::None || !instanceLods_.HasLods(list)) {
+        return sent != InstanceLodLists::None && sent != list;
     }
 
-    return list != sent && virtualTextureLods_.IsSendable(list, *connection_);
+    return list != sent && instanceLods_.IsSendable(list, *connection_);
 }
 
-Result<void> RenderSceneSubsystem::BuildVirtualTextureLods(FrameArena& arena,
-                                                           render::SceneChangeList& out) noexcept {
+Result<void> RenderSceneSubsystem::BuildInstanceLods(FrameArena& arena,
+                                                     render::SceneChangeList& out) noexcept {
     // 보낼 것이 있는 프리미티브는 지금 목록이나 앞서 보낸 목록을 쥐고 있다.
-    if (connection_ == nullptr || virtualTextureLods_.Count() == 0) {
+    if (connection_ == nullptr || instanceLods_.Count() == 0) {
         return Result<void>::Success();
     }
 
     usize capacity = 0;
     for (const Primitive& primitive : primitives_) {
-        capacity += SendsVirtualTextureLods(primitive) ? 1u : 0u;
+        capacity += SendsInstanceLods(primitive) ? 1u : 0u;
     }
 
     if (capacity == 0) {
         return Result<void>::Success();
     }
 
-    auto updates = arena.TryNewArray<render::RenderVirtualTextureLods>(capacity);
+    auto updates = arena.TryNewArray<render::RenderInstanceLods>(capacity);
     if (!updates) {
         return Result<void>::Failure(updates.Error());
     }
 
     usize count = 0;
     for (Primitive& primitive : primitives_) {
-        if (!SendsVirtualTextureLods(primitive)) {
+        if (!SendsInstanceLods(primitive)) {
             continue;
         }
 
-        render::RenderVirtualTextureLods& update = updates.Value()[count++];
+        render::RenderInstanceLods& update = updates.Value()[count++];
         update.id = primitive.instance;
         // LOD가 모두 실패한 목록은 빈 목록이 되어 앞에 보낸 것을 지운다.
-        if (primitive.virtualTextureLods != VirtualTextureLodLists::None) {
-            auto built = virtualTextureLods_.Build(arena, primitive.virtualTextureLods);
+        if (primitive.instanceLods != InstanceLodLists::None) {
+            auto built = instanceLods_.Build(arena, primitive.instanceLods);
             if (!built) {
                 return Result<void>::Failure(built.Error());
             }
@@ -213,31 +208,29 @@ Result<void> RenderSceneSubsystem::BuildVirtualTextureLods(FrameArena& arena,
             update.lods = built.Value();
         }
 
-        primitive.virtualTextureLodsInFlight = true;
+        primitive.instanceLodsInFlight = true;
     }
 
-    out.virtualTextureLods =
-        Span<const render::RenderVirtualTextureLods>(updates.Value().Data(), count);
+    out.instanceLods = Span<const render::RenderInstanceLods>(updates.Value().Data(), count);
     return Result<void>::Success();
 }
 
-void RenderSceneSubsystem::CommitVirtualTextureLods(Primitive& primitive, bool accepted) noexcept {
+void RenderSceneSubsystem::CommitInstanceLods(Primitive& primitive, bool accepted) noexcept {
     // 렌더러가 놓은 목록이다. 자원은 다음 Prepare가 뺀다.
-    if (accepted && (primitive.virtualTextureLodsInFlight || primitive.addInFlight)) {
-        virtualTextureLods_.Release(primitive.virtualTextureLodsSent);
+    if (accepted && (primitive.instanceLodsInFlight || primitive.addInFlight)) {
+        instanceLods_.Release(primitive.instanceLodsSent);
     }
 
-    if (accepted && primitive.virtualTextureLodsInFlight) {
-        primitive.virtualTextureLodsSent =
-            virtualTextureLods_.AddUser(primitive.virtualTextureLods);
+    if (accepted && primitive.instanceLodsInFlight) {
+        primitive.instanceLodsSent = instanceLods_.AddUser(primitive.instanceLods);
     }
 
-    primitive.virtualTextureLodsInFlight = false;
+    primitive.instanceLodsInFlight = false;
 }
 
-void RenderSceneSubsystem::ReleaseVirtualTextureLods(Primitive& primitive) noexcept {
-    virtualTextureLods_.Release(primitive.virtualTextureLods);
-    virtualTextureLods_.Release(primitive.virtualTextureLodsSent);
+void RenderSceneSubsystem::ReleaseInstanceLods(Primitive& primitive) noexcept {
+    instanceLods_.Release(primitive.instanceLods);
+    instanceLods_.Release(primitive.instanceLodsSent);
 }
 
 } // namespace rocks

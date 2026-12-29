@@ -55,9 +55,9 @@ struct VirtualTexturePrimitiveDesc {
     bool comparable = true;
 };
 
-// 행을 페이지에 그릴 때 고를 LOD 하나다(RenderVirtualTextureLod의 사본). 섹션 머티리얼은
+// 행을 페이지에 그릴 때 고를 LOD 하나다(RenderInstanceLod의 사본). 섹션 머티리얼은
 // VirtualTexturePrimitives::LodMaterials로 읽는다.
-struct VirtualTextureLod {
+struct SceneInstanceLod {
     uint32 lod = 0;
     RenderMeshId mesh;
     uint32 firstMaterial = 0;
@@ -105,14 +105,14 @@ public:
 
     // 페이지에 그릴 LOD의 목록을 바꾼다. 비면 행의 메시로 그린다. 부른 쪽이 메시와 머티리얼의
     // 사용자를 센다. row에 자료가 있고 Reserve에 있던 목록이어야 한다.
-    void SetLods(uint32 row, Span<const RenderVirtualTextureLod> lods) noexcept;
+    void SetLods(uint32 row, Span<const RenderInstanceLod> lods) noexcept;
 
     // LOD 번호가 작은 것부터다. 목록이 없거나 자료가 없는 행이면 비어 있다.
-    Span<const VirtualTextureLod> Lods(uint32 row) const noexcept;
+    Span<const SceneInstanceLod> Lods(uint32 row) const noexcept;
 
     // lod는 Lods(row)의 것이어야 한다.
     Span<const RenderMaterialId> LodMaterials(uint32 row,
-                                              const VirtualTextureLod& lod) const noexcept;
+                                              const SceneInstanceLod& lod) const noexcept;
 
     // 게임이 플래그를 바꿨다. 장면이 쓸 플래그를 돌려준다. 자료가 없는 행이면 flags 그대로다.
     uint32 SetFlags(uint32 row, uint32 flags) noexcept;
@@ -191,7 +191,7 @@ private:
         }
 
         VirtualTexturePrimitive primitive;
-        Array<VirtualTextureLod> lods;
+        Array<SceneInstanceLod> lods;
         // lods의 섹션 머티리얼을 이은 것이다.
         Array<RenderMaterialId> lodMaterials;
         // stamp가 그림을 모두 말하는가다. 인스턴스 묶음과 지형은 아니다.

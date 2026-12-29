@@ -7,10 +7,10 @@
 namespace rocks::render {
 
 // 인스턴스 하나의 LOD 수 상한이다(StaticMeshMaxLods와 같다).
-inline constexpr usize RenderMaxVirtualTextureLods = 8;
+inline constexpr usize RenderMaxInstanceLods = 8;
 
 // 가상 텍스처의 페이지에 그릴 LOD 하나다.
-struct RenderVirtualTextureLod {
+struct RenderInstanceLod {
     // 원본 메시의 LOD 번호다.
     uint32 lod = 0;
     RenderMeshId mesh;
@@ -24,16 +24,16 @@ struct RenderVirtualTextureLod {
 // 바뀐다. lods가 비면 목록을 지운다.
 //
 // 사용 예:
-//   const render::RenderVirtualTextureLod lods[] = {{0, fine, fineMaterials}, {1, coarse,
-//   coarse1}}; const render::RenderVirtualTextureLods list{instance, Span<const
-//   RenderVirtualTextureLod>(lods, 2)}; changes.virtualTextureLods = Span<const
-//   render::RenderVirtualTextureLods>(&list, 1);
-struct RenderVirtualTextureLods {
+//   const render::RenderInstanceLod lods[] = {{0, fine, fineMaterials}, {1, coarse,
+//   coarse1}}; const render::RenderInstanceLods list{instance, Span<const
+//   RenderInstanceLod>(lods, 2)}; changes.instanceLods = Span<const
+//   render::RenderInstanceLods>(&list, 1);
+struct RenderInstanceLods {
     // 가상 텍스처 목록(RenderInstanceDesc::virtualTexture)이 있는 정적 메시, 인스턴스 메시,
     // 스플라인 메시여야 한다.
     RenderInstanceId id;
     // LOD 번호가 작은 것부터다. 같은 번호가 둘이면 안 된다.
-    Span<const RenderVirtualTextureLod> lods;
+    Span<const RenderInstanceLod> lods;
 };
 
 } // namespace rocks::render

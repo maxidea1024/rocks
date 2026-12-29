@@ -58,18 +58,18 @@ uint64 HashSpline(uint64 hash, const RenderSplineMeshDesc& spline) noexcept {
 
 // lods를 받을 수 있으면 nullptr, 아니면 까닭(영어 상수)이다.
 const char* LodsViolation(const VirtualTexturePrimitive* primitive,
-                          Span<const RenderVirtualTextureLod> lods, const RenderMeshTable& meshes,
+                          Span<const RenderInstanceLod> lods, const RenderMeshTable& meshes,
                           const RenderMaterialTable& materials) noexcept {
     if (primitive == nullptr || !primitive->canDraw) {
         return "the instance does not draw into virtual textures";
     }
 
-    if (lods.Size() > RenderMaxVirtualTextureLods) {
+    if (lods.Size() > RenderMaxInstanceLods) {
         return "there are too many virtual texture LODs";
     }
 
     for (usize index = 0; index < lods.Size(); ++index) {
-        const RenderVirtualTextureLod& lod = lods[index];
+        const RenderInstanceLod& lod = lods[index];
         if (index != 0 && lod.lod <= lods[index - 1].lod) {
             return "virtual texture LODs are not in ascending order";
         }
@@ -99,9 +99,9 @@ const char* LodsViolation(const VirtualTexturePrimitive* primitive,
 
 } // namespace
 
-void RenderScene::ApplyVirtualTextureLods(const SceneChangeList& changes, RenderMeshTable& meshes,
-                                          RenderMaterialTable& materials) noexcept {
-    for (const RenderVirtualTextureLods& update : changes.virtualTextureLods) {
+void RenderScene::ApplyInstanceLods(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                    RenderMaterialTable& materials) noexcept {
+    for (const RenderInstanceLods& update : changes.instanceLods) {
         if (!CheckLive(update.id, "virtual texture LODs")) {
             continue;
         }
@@ -114,7 +114,7 @@ void RenderScene::ApplyVirtualTextureLods(const SceneChangeList& changes, Render
             continue;
         }
 
-        for (const RenderVirtualTextureLod& lod : update.lods) {
+        for (const RenderInstanceLod& lod : update.lods) {
             meshes.AddUser(lod.mesh);
             for (const RenderMaterialId material : lod.sectionMaterials) {
                 if (!material.IsNull()) {
@@ -123,14 +123,14 @@ void RenderScene::ApplyVirtualTextureLods(const SceneChangeList& changes, Render
             }
         }
 
-        ReleaseVirtualTextureLods(row, meshes, materials);
+        ReleaseInstanceLods(row, meshes, materials);
         virtualTextureRows_.SetLods(row, update.lods);
     }
 }
 
-void RenderScene::ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
-                                            RenderMaterialTable& materials) noexcept {
-    for (const VirtualTextureLod& lod : virtualTextureRows_.Lods(row)) {
+void RenderScene::ReleaseInstanceLods(uint32 row, RenderMeshTable& meshes,
+                                      RenderMaterialTable& materials) noexcept {
+    for (const SceneInstanceLod& lod : virtualTextureRows_.Lods(row)) {
         meshes.RemoveUser(lod.mesh);
         for (const RenderMaterialId material : virtualTextureRows_.LodMaterials(row, lod)) {
             if (!material.IsNull()) {
@@ -140,10 +140,10 @@ void RenderScene::ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
     }
 }
 
-void RenderScene::TouchVirtualTextureLods(const RenderMaterialTable& materials, bool all) noexcept {
+void RenderScene::TouchInstanceLods(const RenderMaterialTable& materials, bool all) noexcept {
     for (const uint32 row : virtualTextureRows_.Rows()) {
         bool changed = all;
-        for (const VirtualTextureLod& lod : virtualTextureRows_.Lods(row)) {
+        for (const SceneInstanceLod& lod : virtualTextureRows_.Lods(row)) {
             for (const RenderMaterialId material : virtualTextureRows_.LodMaterials(row, lod)) {
                 changed =
                     changed || materials.ChangeOf(material) == RenderMaterialChange::Structure;
@@ -187,7 +187,7 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
     const auto addMesh = [&stamp](RenderMeshId mesh) noexcept {
         stamp = HashCombine(stamp, HashCombine(mesh.slot.index, mesh.slot.generation));
     };
-    const Span<const VirtualTextureLod> lods = virtualTextureRows_.Lods(row);
+    const Span<const SceneInstanceLod> lods = virtualTextureRows_.Lods(row);
     if (lods.IsEmpty()) {
         addMesh(mesh_[row]);
         const RowSections& sections = rows_[row];
@@ -200,7 +200,7 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
     }
 
     // 목록이 있으면 인스턴스의 메시는 그리지 않는다. 그래서 그 LOD가 바뀌어도 그림이 같다.
-    for (const VirtualTextureLod& lod : lods) {
+    for (const SceneInstanceLod& lod : lods) {
         stamp = HashCombine(stamp, lod.lod);
         addMesh(lod.mesh);
         for (const RenderMaterialId material : virtualTextureRows_.LodMaterials(row, lod)) {

@@ -99,10 +99,10 @@ int64 WantedLod(int32 lodBias, double ratio) noexcept {
 
 // 원하는 LOD나 그보다 거친 것 가운데 가장 자세한 것이다. 없으면 가장 거친 것이다. 목록은 비어 있지
 // 않다.
-const VirtualTextureLod& ChooseLod(Span<const VirtualTextureLod> lods, int32 lodBias,
-                                   double ratio) noexcept {
+const SceneInstanceLod& ChooseLod(Span<const SceneInstanceLod> lods, int32 lodBias,
+                                  double ratio) noexcept {
     const int64 wanted = WantedLod(lodBias, ratio);
-    for (const VirtualTextureLod& lod : lods) {
+    for (const SceneInstanceLod& lod : lods) {
         if (static_cast<int64>(lod.lod) >= wanted) {
             return lod;
         }
@@ -284,7 +284,7 @@ private:
         }
 
         const VirtualTexturePrimitives& painted = scene.VirtualTextureRows();
-        const Span<const VirtualTextureLod> lods = painted.Lods(row);
+        const Span<const SceneInstanceLod> lods = painted.Lods(row);
         if (lods.IsEmpty()) {
             const Span<const RenderMaterialId> materials = scene.SectionMaterials(row);
             const auto states = scene.SectionStates(row);
@@ -303,7 +303,7 @@ private:
             return Result<void>::Success();
         }
 
-        const VirtualTextureLod& lod = ChooseLod(lods, lodBias, ratio);
+        const SceneInstanceLod& lod = ChooseLod(lods, lodBias, ratio);
         const RenderMesh* const mesh = source_.meshes.Find(lod.mesh);
         const Span<const RenderMaterialId> materials = painted.LodMaterials(row, lod);
         for (usize section = 0; mesh != nullptr && section < materials.Size(); ++section) {
