@@ -22,7 +22,7 @@
 | `URigHierarchyController` | `RigHierarchyBuilder`(요소를 더하고 빼는 쪽) |
 | `FRigElementKey`, `ERigElementType` | `RigElementKey`, `RigElementKind` |
 | `FRigBoneElement`, `FRigNullElement`, `FRigControlElement`, `FRigCurveElement` | `RigElementKind::Bone`, `Pivot`, `Control`, `Curve` |
-| `FRigSocketElement`, `FRigConnectorElement` | `Socket`, `Connector`(CTR10) |
+| `FRigSocketElement`, `FRigConnectorElement` | `Socket`(요소), `Connector`(키의 종류, 18.3절) |
 | `ERigTransformType` | `RigSpace`(`Local`, `Global`)와 `RigPoseKind`(`Initial`, `Current`) |
 | `FRigElementWeight`, parent constraint | `RigParentWeight` |
 | `FRigControlSettings`, `FRigControlValue` | `RigControlSettings`, `RigControlValue` |
@@ -33,7 +33,7 @@
 | `FAnimNode_ControlRig` | 애니메이션 그래프 노드 `ControlRig` |
 | `UControlRigComponent` | `ControlRigComponent` |
 | `UControlRigShapeLibrary` | `ControlShapeLibrary`(CTR11) |
-| `UModularRig` | 조립 rig(CTR10) |
+| `UModularRig` | 조립 rig([18장](18-Modules.ko.md)) |
 
 ## 1.3 모듈
 
@@ -56,7 +56,7 @@
 | CTR7 | 풀이 노드: 구속, 두 본 IK, 사슬, 전신 IK, 스프링, 시간에 따라 바뀌는 노드(5.2절) | CTR5 |
 | CTR8 | 함수와 접은 그래프, 다른 rig의 함수 쓰기 | CTR3 |
 | CTR9 | CTR9a 충돌을 묻는 노드([17장](17-WorldNodes.ko.md)), CTR9b 애니메이션 속성 | CTR6 |
-| CTR10 | 조립 rig: 커넥터, 소켓, 모듈 | CTR8 |
+| CTR10 | 조립 rig: 커넥터, 소켓, 모듈([18장](18-Modules.ko.md)) | CTR8 |
 | CTR11 | 편집기: 그래프, 계층, 컨트롤 모양과 잡아 끌기 | Strata의 에셋 미리보기 |
 | CTR12 | 시퀀스의 rig 트랙, 역방향으로 굽기, 덧씌우는 rig(UE additive, FK rig) | 시퀀스 |
 | CTR13 | UE Control Rig 가져오기 | CTR10 |
