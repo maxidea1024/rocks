@@ -3,6 +3,7 @@
 #include "ReservedRecord.h"
 #include "SubtreeRecord.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
@@ -34,5 +35,25 @@ Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
                                  ReservedRecord& reservation, bool record,
                                  Span<const ObjectHandle> actors, SubtreeRecord::Roots roots,
                                  Span<const ObjectHandle> attached = {}) noexcept;
+
+// children(만든 SceneComponent) 가운데 지금 붙어 있는 것을 생성 기록에 넣을
+// 차례(AttachRecord::AddCurrent)로 out에 더한다. 되살리기는 뒤에서부터 붙이므로 한 부모 안에서는
+// 색인이 큰 것이 먼저다. 없어진 것은 건너뛴다. 오류: 할당 실패.
+Result<void> AppendAttached(World& world, Span<const ObjectHandle> children,
+                            Array<ObjectHandle>& out) noexcept;
+
+// 기록하지 않을 더한 Component를 파괴 요청한다(이미 요청됐으면 성공). 패키지와 알림은
+// DeleteUnrecordedActor와 같다.
+void DeleteUnrecordedComponent(TransactionHistory& history, World& world,
+                               ObjectHandle component) noexcept;
+
+// 더한(FinishAddingComponent까지 끝난) Component들의 추가를 기록 하나로
+// 남긴다(AddComponentsRecorded와 DuplicateComponentsRecorded). 부모 Actor는 모두 루트가 있거나
+// 루트가 될 것이 없다. record가 거짓이면 기록 없이 알린다. 기록하지 못하면 Component를 모두 파괴
+// 요청하고 그 오류다. attached는 RecordSpawnedActors와 같다.
+Result<void> RecordAddedComponents(TransactionHistory& history, World& world,
+                                   ReservedRecord& reservation, bool record,
+                                   Span<const ObjectHandle> components,
+                                   Span<const ObjectHandle> attached = {}) noexcept;
 
 } // namespace rocks::editor::detail

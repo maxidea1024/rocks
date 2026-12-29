@@ -216,8 +216,9 @@ public:
     //   (void)lamp.SetLabel("Ceiling Lamp");
     Result<void> SetLabel(StringView label) noexcept;
 
-    // 이 Component가 방금 복제한 Actor의 것일 때 등록하기 앞에 한 번 부른다. 그 Actor의
-    // Actor::OnDuplicated 다음이고 규칙이 같다.
+    // 이 Component가 방금 복제한 것일 때 등록하기 앞에 한 번 부른다. 규칙은 Actor::OnDuplicated와
+    // 같다. Actor를 복제했으면 그 Actor의 Actor::OnDuplicated 다음이다. 한 Actor 안에서 Component만
+    // 복제했으면 주인은 사본이 아니므로 context.SourceOf(GetOwner())가 null이다.
     virtual Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept {
         (void)context;
         return Result<void>::Success();

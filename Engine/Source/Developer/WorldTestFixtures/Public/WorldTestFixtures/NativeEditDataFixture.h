@@ -147,6 +147,18 @@ public:
 #endif
 };
 
+// 선언 subobject로 NativePayloadObject를 가진 Component다(컴포넌트 복제가 선언 이름을 지키는지 —
+// Docs/Design/RocksStrata/62-ComponentDuplicate.ko.md 62.8절). part의 이름은 "part"다.
+ROCKS_CLASS()
+class ROCKS_WORLDTESTFIXTURES_API NativeHostComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Component::Component;
+
+    ROCKS_PROPERTY(Subobject) ObjectRef<NativePayloadObject> part;
+};
+
 // native 편집 데이터 hook 짝을 가진 Actor다(Actor 자신이 노드 — 빈 이름 경로).
 ROCKS_CLASS()
 class ROCKS_WORLDTESTFIXTURES_API NativePayloadActor final : public Actor {
