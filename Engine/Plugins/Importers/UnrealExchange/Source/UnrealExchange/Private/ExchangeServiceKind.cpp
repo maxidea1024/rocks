@@ -9,6 +9,7 @@
 #include <UnrealExchange/UnrealAnimMontageImporter.h>
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
 #include <UnrealExchange/UnrealBlendSpaceImporter.h>
+#include <UnrealExchange/UnrealControlRigImporter.h>
 #include <UnrealExchange/UnrealCurveFloatImporter.h>
 #include <UnrealExchange/UnrealIkRetargeterImporter.h>
 #include <UnrealExchange/UnrealIkRigImporter.h>
@@ -220,6 +221,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealIkRigImporterName;
     case ExchangeClass::IKRetargeter:
         return UnrealIkRetargeterImporterName;
+    case ExchangeClass::ControlRig:
+        return UnrealControlRigImporterName;
     default:
         break;
     }

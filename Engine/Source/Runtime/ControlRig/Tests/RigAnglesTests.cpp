@@ -1,7 +1,6 @@
 #include "RigTestHierarchy.h"
 
-#include "../Private/RigAngles.h"
-
+#include <ControlRig/RigAngles.h>
 #include <Core/Math/MathUtility.h>
 
 using namespace rocks;

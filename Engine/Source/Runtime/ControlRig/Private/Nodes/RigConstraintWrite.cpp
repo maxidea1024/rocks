@@ -1,9 +1,9 @@
 #include "RigConstraintWrite.h"
 
-#include "../RigAngles.h"
 #include "RigElementAccess.h"
 #include "RigElementWriter.h"
 
+#include <ControlRig/RigAngles.h>
 #include <ControlRig/RigTransformMath.h>
 
 namespace rocks::rig_nodes {

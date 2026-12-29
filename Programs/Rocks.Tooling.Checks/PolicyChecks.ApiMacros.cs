@@ -137,7 +137,6 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
         // 시험이 컨트롤의 각도와 회전 사이의 변환을 계층 없이 돌린다(ControlRig 6.5절 — EngineModular 링크).
-        "Engine/Source/Runtime/ControlRig/Private/RigAngles.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnimationSettings.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugRecorder.h",

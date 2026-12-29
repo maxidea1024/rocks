@@ -1,0 +1,131 @@
+#pragma once
+
+#include <ControlRig/ControlRigConnector.h>
+#include <ControlRig/ControlRigControl.h>
+#include <ControlRig/ControlRigElement.h>
+#include <ControlRig/ControlRigVariable.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Text/String.h>
+#include <Object/ObjectRegistry.h>
+#include <UnrealExchange/ExchangeMeshSource.h>
+#include <UnrealExchange/ExchangeSettings.h>
+
+// 교환 Control Rig(UE UControlRigBlueprint, UControlRigRuntimeAsset) → ControlRig
+// 변환이다(Docs/Design/UnrealExchange 27.4절). 임포터 unreal_control_rig가 문서를 검사한 뒤 값을
+// 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수를 옮긴다. 그래프는
+// 비운다.
+//
+//   ExchangeControlRigInput input{&asset, &options->references, &context.Registry(),
+//                                 context.Access()};
+//   ExchangeControlRig rig(allocator);
+//   ExchangeMeshFailure failure;
+//   if (auto built = rig.Build(input, failure); !built) { ... }
+//   return rig.Write(context.Registry(), context.Access(), output);
+namespace rocks {
+
+// 경고와 오류의 detail이다. 모르는 settings 키는 ExchangeUnknownSettingDetail을 쓴다.
+enum class ExchangeControlRigRow : uint32 {
+    // 미리 보기 메시와 본을 가져온 에셋이다.
+    Sources = 0,
+    // data의 뿌리와 rigType이다.
+    Rig = 1,
+    Elements = 2,
+    Controls = 3,
+    Connectors = 4,
+    Variables = 5,
+    Types = 6
+};
+
+// UE EControlRigType이다.
+enum class ExchangeControlRigType : uint8 {
+    IndependentRig,
+    RigModule,
+    ModularRig
+};
+
+struct ExchangeControlRigInput {
+    // ControlRig 교환 에셋(Ready)이다.
+    const ExchangeAsset* asset = nullptr;
+    // 참조로 걸 대상이다. null이면 비운다.
+    const OrderedMap<String, AssetId>* references = nullptr;
+    // Name pool이 있어야 한다.
+    ObjectRegistry* registry = nullptr;
+    ObjectAccessContext access{};
+};
+
+// 스레드: Registry의 소유 스레드 전용이다. 복사하지 않는다.
+class ROCKS_UNREALEXCHANGE_API ExchangeControlRig {
+public:
+    explicit ExchangeControlRig(Allocator& allocator) noexcept;
+    ExchangeControlRig(const ExchangeControlRig&) = delete;
+    ExchangeControlRig& operator=(const ExchangeControlRig&) = delete;
+
+    // 덤프를 읽는다. 한 객체에 한 번만 부른다.
+    //
+    // 경고(detail은 ExchangeControlRigRow, 무엇인지는 로그에 남는다): Rocks에 없는 요소,
+    // 메타데이터, 커넥터 규칙, 변수 타입을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
+    // UnsupportedSetting. references에 없는 미리 보기 메시와 본의 에셋을 비움 —
+    // MissingUnrealDependency. UE 편집기에서만 쓰는 컨트롤 설정과 모듈 rig의 미리 보기 요소는
+    // 로그에만 남긴다.
+    //
+    // 오류(failure의 코드 / 오류): 호출 계약(asset이나 registry가 없음, Control Rig가 아님, 두 번
+    // 부름) InvalidSource / InvalidArgument, 덤프의 형식 CorruptBundle / CorruptData. 할당 실패는
+    // 코드 없이 OutOfMemory다.
+    Result<void> Build(const ExchangeControlRigInput& input, ExchangeMeshFailure& failure) noexcept;
+
+    // output(ControlRig)의 모든 값을 바꾼다. 그래프와 프로그램은 비운다. 읽은 값을 옮기므로 Build
+    // 뒤 한 번만 부른다. 오류: output이 ControlRig가 아니거나 쓸 수 없음, Registry 오류,
+    // OutOfMemory. 실패하면 일부만 쓴 상태로 남을 수 있다.
+    Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle output) noexcept;
+
+    ExchangeControlRigType Type() const noexcept {
+        return type_;
+    }
+
+    Span<const ControlRigElement> Elements() const noexcept {
+        return elements_.View();
+    }
+
+    Span<const ControlRigControl> Controls() const noexcept {
+        return controls_.View();
+    }
+
+    Span<const ControlRigConnector> Connectors() const noexcept {
+        return connectors_.View();
+    }
+
+    Span<const ControlRigVariable> Variables() const noexcept {
+        return variables_.View();
+    }
+
+    AssetId PreviewMesh() const noexcept {
+        return previewMesh_;
+    }
+
+    AssetId SkeletonSource() const noexcept {
+        return skeletonSource_;
+    }
+
+    // key는 input.asset의 문서를 가리킨다.
+    Span<const ExchangeSettingWarning> Warnings() const noexcept {
+        return warnings_.View();
+    }
+
+private:
+    friend struct ExchangeControlRigBuilder;
+
+    Allocator* allocator_;
+    bool started_ = false;
+    ExchangeControlRigType type_ = ExchangeControlRigType::IndependentRig;
+    Array<ControlRigElement> elements_;
+    Array<ControlRigControl> controls_;
+    Array<ControlRigConnector> connectors_;
+    Array<ControlRigVariable> variables_;
+    AssetId previewMesh_;
+    AssetId skeletonSource_;
+    Array<ExchangeSettingWarning> warnings_;
+};
+
+} // namespace rocks

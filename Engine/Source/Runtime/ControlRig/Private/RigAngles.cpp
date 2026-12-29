@@ -1,4 +1,4 @@
-#include "RigAngles.h"
+#include <ControlRig/RigAngles.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>

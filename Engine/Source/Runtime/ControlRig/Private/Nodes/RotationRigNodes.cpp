@@ -1,9 +1,9 @@
-#include "../RigAngles.h"
 #include "BuiltInRigNodes.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
 #include "RigSpatialMath.h"
 
+#include <ControlRig/RigAngles.h>
 #include <ControlRig/RigAxis.generated.h>
 #include <ControlRig/RigRotationOrder.generated.h>
 #include <Core/Math/MathUtility.h>

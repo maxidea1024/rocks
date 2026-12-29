@@ -1,0 +1,138 @@
+#include "ExchangeImporterCommon.h"
+
+#include <ControlRig/ControlRig.generated.h>
+#include <ControlRig/ControlRigHierarchy.h>
+#include <ControlRig/ControlRigProblem.h>
+#include <Core/Diagnostics/Log.h>
+#include <UnrealExchange/ExchangeControlRig.h>
+#include <UnrealExchange/UnrealControlRigImporter.h>
+#include <UnrealExchange/UnrealExchangeFormat.h>
+#include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
+
+// 교환 Control Rig A2f 임포터다(Docs/Design/UnrealExchange 27.4절, 10.6절 5–7번).
+
+namespace rocks {
+
+namespace unreal_control_rig_import {
+
+inline constexpr LogCategory LogUnrealControlRigImport{"UnrealControlRigImport"};
+
+constexpr Guid ImporterId{0xaff42914eb96479full, 0xbe7b313bf49fc0d3ull};
+constexpr uint32 ImporterVersion = 1;
+constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
+constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
+
+// 문제가 있는 요소나 커넥터의 이름이다. 둘 다 아니면 None이다.
+Name FindProblemName(const ControlRig& rig, const ControlRigProblem& problem) noexcept {
+    if (problem.element < rig.elements.Size()) {
+        return rig.elements[problem.element].name;
+    }
+
+    if (problem.control < rig.controls.Size()) {
+        return rig.controls[problem.control].name;
+    }
+
+    return problem.connector < rig.connectors.Size() ? rig.connectors[problem.connector].name
+                                                     : Name{};
+}
+
+// 계층의 잘못을 알린다. 편집기에서 고칠 수 있으므로 실패로 보지 않는다.
+Result<void> LogProblems(AssetImportContext& context, ObjectHandle output,
+                         StringView path) noexcept {
+    ObjectRegistry& registry = context.Registry();
+    auto rig = registry.Resolve<ControlRig>(context.Access(), output);
+    if (!rig) {
+        return Result<void>::Failure(rig.Error());
+    }
+
+    RigHierarchy hierarchy(registry.ObjectAllocator());
+    Array<ControlRigProblem> problems(registry.ObjectAllocator());
+    const auto built = BuildRigHierarchy(*rig.Value(), hierarchy, &problems);
+    if (!built && built.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    for (const ControlRigProblem& problem : problems) {
+        Log::Warning(LogUnrealControlRigImport, "Unreal Control Rig {Asset}: {Item}: {Problem}",
+                     path, registry.Names()->ToString(FindProblemName(*rig.Value(), problem)),
+                     DescribeControlRigProblem(problem.kind));
+    }
+
+    if (!built && problems.IsEmpty()) {
+        Log::Warning(LogUnrealControlRigImport,
+                     "Unreal Control Rig {Asset}: its hierarchy cannot be built ({Error})", path,
+                     ErrorCodeName(built.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace unreal_control_rig_import
+
+UnrealControlRigImporter::UnrealControlRigImporter() noexcept {
+    using namespace unreal_control_rig_import;
+    info_.id = ImporterId;
+    info_.name = UnrealControlRigImporterName;
+    info_.version = ImporterVersion;
+    info_.outputType = TypeIdOf<ControlRig>();
+    info_.roles = Span<const StringView>(AssetRoles);
+    info_.rolePrefixes = Span<const StringView>(BlobRolePrefixes);
+    info_.tagPrefix = UnrealExchangeTagPrefix;
+    info_.optionsType = TypeIdOf<UnrealExchangeImportOptions>();
+}
+
+Result<void> UnrealControlRigImporter::Import(AssetImportContext& context) noexcept {
+    ObjectRegistry& registry = context.Registry();
+    Allocator& allocator = registry.ObjectAllocator();
+
+    // 1–3. 문서·클래스·옵션 objectPath.
+    ExchangeAsset asset(allocator);
+    const UnrealExchangeImportOptions* options = nullptr;
+    if (auto read =
+            exchange_detail::ReadImportDocument(context, ExchangeClass::ControlRig, asset, options);
+        !read) {
+        return read;
+    }
+
+    // 4·5. Control Rig 문서는 blob이 없다. 쓰지 않는 blob 원본을 거부하려고 모은다.
+    Array<Span<const uint8>> blobs(allocator);
+    if (auto collected = exchange_detail::CollectImportBlobs(context, asset, blobs); !collected) {
+        return collected;
+    }
+
+    // 값을 모두 읽은 뒤에 출력에 쓴다.
+    ExchangeControlRigInput input;
+    input.asset = &asset;
+    input.references = &options->references;
+    input.registry = &registry;
+    input.access = context.Access();
+    ExchangeControlRig rig(allocator);
+    ExchangeMeshFailure failure;
+    if (auto built = rig.Build(input, failure); !built) {
+        return exchange_detail::FailTranslation(context, failure.code, built.Error(),
+                                                failure.detail);
+    }
+
+    if (auto warned = exchange_detail::ForwardSettingWarnings(context, rig.Warnings()); !warned) {
+        return warned;
+    }
+
+    auto output = context.Output({}, info_.outputType);
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    if (auto written = rig.Write(registry, context.Access(), output.Value()); !written) {
+        return written;
+    }
+
+    if (auto logged =
+            unreal_control_rig_import::LogProblems(context, output.Value(), asset.objectPath);
+        !logged) {
+        return logged;
+    }
+
+    return exchange_detail::AddExchangeTags(context, *options);
+}
+
+} // namespace rocks

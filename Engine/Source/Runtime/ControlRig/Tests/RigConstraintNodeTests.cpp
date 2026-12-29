@@ -1,8 +1,8 @@
-#include "../Private/RigAngles.h"
 #include "RigNodeCase.h"
 #include "RigSpatialRandom.h"
 
 #include <Base/InitializerList.h>
+#include <ControlRig/RigAngles.h>
 #include <ControlRig/RigConstraintProperties.generated.h>
 #include <ControlRig/RigParentConstraintProperties.generated.h>
 #include <ControlRig/RigRotationConstraintProperties.generated.h>

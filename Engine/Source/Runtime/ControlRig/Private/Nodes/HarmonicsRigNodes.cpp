@@ -1,4 +1,3 @@
-#include "../RigAngles.h"
 #include "BuiltInRigNodes.h"
 #include "RigCurveSettings.h"
 #include "RigEase.h"
@@ -13,6 +12,7 @@
 #include "RigTransformWrite.h"
 
 #include <Base/InitializerList.h>
+#include <ControlRig/RigAngles.h>
 #include <ControlRig/RigChainReachProperties.generated.h>
 #include <ControlRig/RigChainWaveProperties.generated.h>
 #include <ControlRig/RigEaseType.generated.h>

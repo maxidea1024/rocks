@@ -438,6 +438,46 @@ TEST(UnrealExchange_PlanIkRigReferences) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// Control Rig는 다른 Control Rig의 함수와 모듈을 쓴다(27.2절). 묶음의 rig와 메시 뒤에 오고, 없는
+// 것은 경고뿐이다. 옮기지 않는 참조와 rig를 가리키는 다른 클래스의 의존은 순서와 누락 판정에 들지
+// 않는다.
+TEST(UnrealExchange_PlanControlRigReferences) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onLibrary[] = {{"/Game/B/Library.Library", "ControlRig"},
+                                                 {"/Game/B/Mesh.Mesh", "SkeletalMesh"}};
+        const SyntheticDependency onGone[] = {{"/Game/Ext/Lost.Lost", "ControlRig"},
+                                              {"/Game/Ext/Lost2.Lost2", "Skeleton"},
+                                              {"/Game/Ext/Shape.Shape", "StaticMesh"}};
+        const SyntheticDependency onMesh[] = {{"/Game/B/Mesh.Mesh", "SkeletalMesh"}};
+        const SyntheticDependency fromClip[] = {{"/Game/Ext/Lost.Lost", "ControlRig"},
+                                                {"/Game/B/Library.Library", "ControlRig"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Alone.Alone", "ControlRig", Span<const SyntheticDependency>(onGone)},
+            {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(fromClip)},
+            {"/Game/A/Rig.Rig", "ControlRig", Span<const SyntheticDependency>(onLibrary)},
+            {"/Game/B/Library.Library", "ControlRig", Span<const SyntheticDependency>(onMesh)},
+            {"/Game/B/Mesh.Mesh", "SkeletalMesh", {}},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 0).depth == 0);
+        CHECK(UnitOfAsset(plan, 1).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 1).depth == 0);
+        CHECK(UnitOfAsset(plan, 2).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 2).depth == 2);
+        CHECK(UnitOfAsset(plan, 3).depth == 1);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 2 &&
+              diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 리타기터는 rig를 참조로 옮기는 유일한 클래스다(26.2절). 묶음의 rig 뒤에 오고, 없는 rig는 실패다.
 // 리타기터를 가리키는 의존은 순서와 누락 판정에 들지 않는다.
 TEST(UnrealExchange_PlanIkRetargeterReferences) {
