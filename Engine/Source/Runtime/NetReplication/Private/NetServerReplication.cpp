@@ -1637,6 +1637,29 @@ void NetServerReplication::ConfirmUntouched() noexcept {
     untouchedCandidates_.Clear();
 }
 
+NetReplicationMemory NetServerReplication::Memory() const noexcept {
+    NetReplicationMemory used;
+    used.storeBytes = store_.MemoryBytes();
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (!connection) {
+            continue;
+        }
+
+        usize words = connection->knownTokens.Capacity() + connection->allowed.Capacity();
+        for (const PendingObjects& pending : connection->pending) {
+            words += pending.bits.Capacity();
+        }
+
+        used.connectionBytes += sizeof(Connection) + words * sizeof(uint64) +
+                                connection->pages.Capacity() * sizeof(UniquePtr<Page>) +
+                                connection->pages.Size() * sizeof(Page) +
+                                connection->waitingSince.Capacity() * sizeof(uint16) +
+                                interest_.ConnectionBytes(connection->number);
+    }
+
+    return used;
+}
+
 Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept {
     RequireNotSending();
     if (maxObjects_ == 0) {

@@ -20,6 +20,15 @@ extern ROCKS_NETGAME_API constinit NetStat StatTickNetworkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickStageMs[NetStageCount];
 // 패킷을 만드는 데 가장 오래 걸린 연결 하나다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickWriteLongestMs;
+// 그 tick에 네트워크 할당기에 청한 수다. 들고 나는 것이 없으면 0이어야 한다. 다른 스레드가 그사이
+// 청한 것도 든다.
+extern ROCKS_NETGAME_API constinit NetStat StatMemTickAllocs;
+// 네트워크 할당기가 내준 모두다. 프로세스에 하나이므로 서버가 여럿이거나 클라이언트가 함께 있으면
+// 그것도 든다.
+extern ROCKS_NETGAME_API constinit NetStat StatMemTotalBytes;
+// 이 서버의 것 가운데 객체의 상태와, 연결마다 객체 수에 비례해 잡는 표다(NetReplicationMemory).
+extern ROCKS_NETGAME_API constinit NetStat StatMemStoreBytes;
+extern ROCKS_NETGAME_API constinit NetStat StatMemConnectionBytes;
 
 // 접속자가 시작하기까지다(6.68절). 시작할 때 한 번씩 더하고, 시한을 넘긴 것은 Timeouts만 더한다.
 // 월드에 들어온 때부터 그가 올린 레벨을 모두 알릴 때까지다.

@@ -362,12 +362,7 @@ void NetServerHost::UpdateTick() noexcept {
     tick_ = NetTick(steps != 0 ? steps : 1);
 }
 
-void NetServerHost::Receive(GameInstance& game) noexcept {
-    if (!listening_) {
-        return;
-    }
-
-    const NetStageSpan span(session_.Endpoint().Stages(), NetStage::ReceiveProcess);
+void NetServerHost::ReceiveOnce(GameInstance& game) noexcept {
     UpdateTick();
     RecordTickStats();
     RemoveLeftPlayers(game);
@@ -594,19 +589,54 @@ void NetServerHost::RecordTickStats() noexcept {
     recordedTicks_ = stats;
 }
 
-void NetServerHost::RecordStages() noexcept {
+AllocationStats NetServerHost::CountAllocations() noexcept {
+    const bool counts = session_.Endpoint().Stats().Host().Detail() >= NetStatDetailed;
+    return counts ? NetAllocationStats() : AllocationStats{};
+}
+
+void NetServerHost::AddAllocations(const AllocationStats& before,
+                                   const AllocationStats& after) noexcept {
+    // 접속을 듣는 서버는 이미 할당한 것이 있다. 0이면 세지 않은 것이다.
+    if (before.totalAllocations != 0 && after.totalAllocations != 0) {
+        session_.Endpoint().Stages().NoteAllocations(after.totalAllocations -
+                                                     before.totalAllocations);
+    }
+}
+
+void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
     constexpr double MsPerNs = 1e-6;
     NetStageClock& stages = session_.Endpoint().Stages();
+    stages.FinishTick();
+    const NetStageTimes& times = stages.Last();
     NetStatBlock& host = session_.Endpoint().Stats().Host();
-    host.Record(StatTickNetworkMs, static_cast<double>(stages.TotalNs()) * MsPerNs);
+    host.Record(StatTickNetworkMs, static_cast<double>(times.TotalNs()) * MsPerNs);
     for (usize index = 0; index < NetStageCount; ++index) {
-        const uint64 elapsed = stages.ElapsedNs(static_cast<NetStage>(index));
+        const uint64 elapsed = times.ElapsedNs(static_cast<NetStage>(index));
         host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
     }
 
-    host.Record(StatTickWriteLongestMs,
-                static_cast<double>(stages.LongestConnectionNs()) * MsPerNs);
-    stages.Clear();
+    host.Record(StatTickWriteLongestMs, static_cast<double>(times.longestConnectionNs) * MsPerNs);
+    host.Record(StatMemTickAllocs, static_cast<double>(times.allocations));
+    host.Set(StatMemTotalBytes, static_cast<double>(memory.liveBytes));
+    const NetReplicationMemory used =
+        replication_ ? replication_->Replication().Memory() : NetReplicationMemory{};
+    host.Set(StatMemStoreBytes, static_cast<double>(used.storeBytes));
+    host.Set(StatMemConnectionBytes, static_cast<double>(used.connectionBytes));
+}
+
+void NetServerHost::Receive(GameInstance& game) noexcept {
+    if (!listening_) {
+        return;
+    }
+
+    // 할당의 수를 모으는 시간은 재는 구간에 넣지 않는다.
+    const AllocationStats before = CountAllocations();
+    {
+        const NetStageSpan span(session_.Endpoint().Stages(), NetStage::ReceiveProcess);
+        ReceiveOnce(game);
+    }
+
+    AddAllocations(before, CountAllocations());
 }
 
 void NetServerHost::Send() noexcept {
@@ -614,17 +644,22 @@ void NetServerHost::Send() noexcept {
         return;
     }
 
-    bool isOuter = false;
+    // 받는 도중에 보낸 것이면 바깥의 구간이 세고, 그 tick의 송신이 함께 적는다.
+    if (session_.Endpoint().Stages().IsRunning()) {
+        const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendPrepare);
+        SendOnce();
+        return;
+    }
+
+    const AllocationStats before = CountAllocations();
     {
         const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendPrepare);
-        isOuter = span.IsOuter();
         SendOnce();
     }
 
-    // 받는 도중에 보낸 것이면 그 tick의 송신이 함께 적는다.
-    if (isOuter) {
-        RecordStages();
-    }
+    const AllocationStats after = CountAllocations();
+    AddAllocations(before, after);
+    RecordStages(after);
 }
 
 void NetServerHost::SendOnce() noexcept {

@@ -140,6 +140,9 @@ public:
 
     ROCKS_NETREPLICATION_API usize DirtyCount() const noexcept;
 
+    // 상태를 담은 chunk가 쓰는 byte 수다.
+    ROCKS_NETREPLICATION_API usize MemoryBytes() const noexcept;
+
     // dirty 객체마다 visit(NetStateRef)를 부른다. 참을 돌려주면 이어 가고 거짓이면 멈춘다. 순서는
     // 자리 순서라 같은 등록 순서면 언제나 같다. 안에서 그 객체의 dirty를 바꿔도 되지만 추가·제거는
     // 하지 않는다.

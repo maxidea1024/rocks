@@ -54,6 +54,21 @@ constinit NetStat StatTickWriteLongestMs{"net.tick.stage.send.write.longest_ms",
                                          NetStatDetailed,
                                          NetStatUnit::Milliseconds,
                                          "Time the slowest connection of a tick took to write"};
+constinit NetStat StatMemTickAllocs{
+    "net.mem.tick_allocs", NetStatKind::Histogram,
+    NetStatScope::Host,    NetStatDetailed,
+    NetStatUnit::Count,    "Network allocations made while a server tick received and sent"};
+constinit NetStat StatMemTotalBytes{
+    "net.mem.total_bytes", NetStatKind::Gauge, NetStatScope::Host,
+    NetStatDetailed,       NetStatUnit::Bytes, "Memory held by all networking of the process"};
+constinit NetStat StatMemStoreBytes{
+    "net.mem.store_bytes", NetStatKind::Gauge,
+    NetStatScope::Host,    NetStatDetailed,
+    NetStatUnit::Bytes,    "Memory of the quantized states of replicated objects"};
+constinit NetStat StatMemConnectionBytes{
+    "net.mem.connection_bytes", NetStatKind::Gauge,
+    NetStatScope::Host,         NetStatDetailed,
+    NetStatUnit::Bytes,         "Memory of the tables every connection keeps about the objects"};
 constinit NetStat StatInitialSyncLevelsMs{
     "net.session.initial_sync.levels_ms",
     NetStatKind::Histogram,
@@ -197,7 +212,8 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatInterestScopeSize,   &StatInterestLeavePending, &StatInterestEntered,
         &StatInterestLeft,        &StatPriorityUnsentPasses, &StatPriorityPending,
         &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped,
-        &StatTickNetworkMs,       &StatTickWriteLongestMs};
+        &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
+        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

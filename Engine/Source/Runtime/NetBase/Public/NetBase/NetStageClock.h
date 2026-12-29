@@ -24,6 +24,28 @@ enum class NetStage : uint8 {
 
 inline constexpr usize NetStageCount = static_cast<usize>(NetStage::Count);
 
+// tick 하나의 값이다.
+struct NetStageTimes {
+    uint64 elapsedNs[NetStageCount] = {};
+    // 패킷을 만드는 데 가장 오래 걸린 연결 하나다. 진단 단계가 NetStatDetailed보다 낮으면 0이다.
+    uint64 longestConnectionNs = 0;
+    // 네트워크 할당기에 청한 수다. 위와 같을 때만 있다.
+    uint64 allocations = 0;
+
+    uint64 ElapsedNs(NetStage stage) const noexcept {
+        return elapsedNs[static_cast<usize>(stage)];
+    }
+
+    uint64 TotalNs() const noexcept {
+        uint64 total = 0;
+        for (const uint64 elapsed : elapsedNs) {
+            total += elapsed;
+        }
+
+        return total;
+    }
+};
+
 // 언제나 한 단계 안에 있고, 단계를 옮길 때 시각을 한 번만 읽는다. 그래서 단계의 합은 전체와 정확히
 // 같다. 한 스레드가 쓴다. 도는 구간은 NetStageSpan이 연다.
 class NetStageClock {
@@ -63,44 +85,39 @@ public:
 
     // 연결 하나의 패킷을 만드는 데 걸린 시간이다. 가장 긴 것만 남긴다.
     void NoteConnection(uint64 elapsedNs) noexcept {
-        longestNs_ = elapsedNs > longestNs_ ? elapsedNs : longestNs_;
+        current_.longestConnectionNs =
+            elapsedNs > current_.longestConnectionNs ? elapsedNs : current_.longestConnectionNs;
     }
 
-    uint64 ElapsedNs(NetStage stage) const noexcept {
-        return elapsedNs_[static_cast<usize>(stage)];
+    void NoteAllocations(uint64 count) noexcept {
+        current_.allocations += count;
     }
 
-    uint64 LongestConnectionNs() const noexcept {
-        return longestNs_;
+    // 이번 tick에 모으는 중인 것이다.
+    const NetStageTimes& Current() const noexcept {
+        return current_;
     }
 
-    uint64 TotalNs() const noexcept {
-        uint64 total = 0;
-        for (const uint64 elapsed : elapsedNs_) {
-            total += elapsed;
-        }
-
-        return total;
+    // 마지막으로 끝낸 tick의 것이다.
+    const NetStageTimes& Last() const noexcept {
+        return last_;
     }
 
-    // 모은 것을 0으로 돌린다. 도는 구간은 그대로 이어진다.
-    void Clear() noexcept {
-        for (uint64& elapsed : elapsedNs_) {
-            elapsed = 0;
-        }
-
-        longestNs_ = 0;
+    // tick을 끝낸다. 모은 것이 Last가 되고 새로 모은다. 도는 구간은 그대로 이어진다.
+    void FinishTick() noexcept {
+        last_ = current_;
+        current_ = {};
     }
 
 private:
     void Add(uint64 nowNs) noexcept {
-        elapsedNs_[static_cast<usize>(stage_)] += nowNs > sinceNs_ ? nowNs - sinceNs_ : 0;
+        current_.elapsedNs[static_cast<usize>(stage_)] += nowNs > sinceNs_ ? nowNs - sinceNs_ : 0;
         sinceNs_ = nowNs;
     }
 
-    uint64 elapsedNs_[NetStageCount] = {};
+    NetStageTimes current_{};
+    NetStageTimes last_{};
     uint64 sinceNs_ = 0;
-    uint64 longestNs_ = 0;
     NetStage stage_ = NetStage::ReceiveSocket;
     bool isRunning_ = false;
 };

@@ -139,6 +139,8 @@ public:
 
     // 이 번호의 연결이 없어야 한다. 실패하면 그대로다. 오류: OutOfMemory.
     ROCKS_NETREPLICATION_API Result<void> TryAddConnection(uint32 number) noexcept;
+    // 연결이 객체마다 갖는 표의 byte 수다. 없는 연결이면 0이다.
+    ROCKS_NETREPLICATION_API usize ConnectionBytes(uint32 number) const noexcept;
     ROCKS_NETREPLICATION_API void RemoveConnection(uint32 number) noexcept;
 
     // 이 번호를 새 객체가 쓴다. 앞의 객체가 남긴 것을 모두 지운다. 묶음은 아직 없다.
@@ -534,6 +536,7 @@ private:
     void PutRequiresCell(uint32 index, bool isRequired) noexcept;
     static Result<void> TryCoverConnection(Connection& connection, uint32 count) noexcept;
     Connection* ConnectionOf(uint32 number) noexcept;
+    const Connection* ConnectionOf(uint32 number) const noexcept;
 
     bool IsLive(uint32 index) const noexcept {
         return (objects_[index].flags & Live) != 0;

@@ -42,6 +42,10 @@ NetInterest::Connection* NetInterest::ConnectionOf(uint32 number) noexcept {
     return number != 0 && number <= connections_.Size() ? connections_[number - 1].Get() : nullptr;
 }
 
+const NetInterest::Connection* NetInterest::ConnectionOf(uint32 number) const noexcept {
+    return number != 0 && number <= connections_.Size() ? connections_[number - 1].Get() : nullptr;
+}
+
 void NetInterest::SetSettings(const NetInterestSettings& settings) noexcept {
     const bool isResized = settings.cellSize != settings_.cellSize;
     settings_ = settings;
@@ -133,6 +137,18 @@ Result<void> NetInterest::TryAddConnection(uint32 number) noexcept {
 
     connections_[number - 1] = Move(made.Value());
     return Result<void>::Success();
+}
+
+usize NetInterest::ConnectionBytes(uint32 number) const noexcept {
+    const Connection* connection = ConnectionOf(number);
+    if (connection == nullptr) {
+        return 0;
+    }
+
+    const usize words = connection->close.Capacity() + connection->leaving.Capacity() +
+                        connection->marked.Capacity() + connection->owned.Capacity();
+    return sizeof(Connection) + words * sizeof(uint64) +
+           connection->leftAt.Capacity() * sizeof(uint16) + connection->distance.Capacity();
 }
 
 void NetInterest::RemoveConnection(uint32 number) noexcept {

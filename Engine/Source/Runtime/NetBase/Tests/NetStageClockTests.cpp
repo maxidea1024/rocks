@@ -18,16 +18,16 @@ TEST(NetStageClock_StagesAddUpToTheWhole) {
     (void)clock.Enter(previous, 1'028);
     clock.End(1'040);
 
-    CHECK(clock.ElapsedNs(NetStage::ReceiveSocket) == 30);
-    CHECK(clock.ElapsedNs(NetStage::ReceiveProcess) == 20);
-    CHECK(clock.ElapsedNs(NetStage::SendPrepare) == 5);
-    CHECK(clock.ElapsedNs(NetStage::SendWrite) == 32);
-    CHECK(clock.ElapsedNs(NetStage::SendFlush) == 3);
-    CHECK(clock.ElapsedNs(NetStage::SendFinish) == 0);
-    CHECK(clock.TotalNs() == 90);
+    CHECK(clock.Current().ElapsedNs(NetStage::ReceiveSocket) == 30);
+    CHECK(clock.Current().ElapsedNs(NetStage::ReceiveProcess) == 20);
+    CHECK(clock.Current().ElapsedNs(NetStage::SendPrepare) == 5);
+    CHECK(clock.Current().ElapsedNs(NetStage::SendWrite) == 32);
+    CHECK(clock.Current().ElapsedNs(NetStage::SendFlush) == 3);
+    CHECK(clock.Current().ElapsedNs(NetStage::SendFinish) == 0);
+    CHECK(clock.Current().TotalNs() == 90);
 
-    clock.Clear();
-    CHECK(clock.TotalNs() == 0 && !clock.IsRunning());
+    clock.FinishTick();
+    CHECK(clock.Current().TotalNs() == 0 && !clock.IsRunning());
 }
 
 // 구간 밖에서는 재지 않는다. 끝점만 쓰는 도구와 시험이 그렇다.
@@ -36,7 +36,7 @@ TEST(NetStageClock_IgnoresStagesOutsideASpan) {
     (void)clock.Enter(NetStage::SendWrite, 100);
     (void)clock.Enter(NetStage::SendFlush, 900);
     clock.End(1'000);
-    CHECK(clock.TotalNs() == 0 && !clock.IsRunning());
+    CHECK(clock.Current().TotalNs() == 0 && !clock.IsRunning());
 }
 
 TEST(NetStageClock_KeepsTheSlowestConnection) {
@@ -44,9 +44,9 @@ TEST(NetStageClock_KeepsTheSlowestConnection) {
     clock.NoteConnection(5);
     clock.NoteConnection(9);
     clock.NoteConnection(7);
-    CHECK(clock.LongestConnectionNs() == 9);
-    clock.Clear();
-    CHECK(clock.LongestConnectionNs() == 0);
+    CHECK(clock.Current().longestConnectionNs == 9);
+    clock.FinishTick();
+    CHECK(clock.Current().longestConnectionNs == 0);
 }
 
 // 받는 도중에 보내면 바깥 구간의 한 부분이 되고, 돌아오면 앞의 단계가 이어진다.

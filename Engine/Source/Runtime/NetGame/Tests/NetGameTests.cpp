@@ -1,6 +1,7 @@
 #include "NetGameTestSupport.h"
 
 #include <Core/Math/MathUtility.h>
+#include <NetReplication/NetServerReplication.h>
 
 // GameInstance와 세션을 잇는 NetHost의 시험이다(Docs/Design/GameNetworking 5.11절).
 using namespace rocks;
@@ -669,12 +670,44 @@ TEST(NetGame_PublishesStageTimes) {
 
     // 실수로 더한 것이라 끝자리만 다를 수 있다.
     CHECK(whole.sum > 0.0 && math::Abs(sum - whole.sum) <= whole.sum * 1e-9);
-    CHECK(!endpoint.Stages().IsRunning() && endpoint.Stages().TotalNs() == 0);
+    CHECK(!endpoint.Stages().IsRunning() && endpoint.Stages().Current().TotalNs() == 0);
+    CHECK(endpoint.Stages().Last().TotalNs() > 0);
 
     endpoint.Stats().SetDetail(NetStatAlways);
     table.Run(1);
     CHECK(host.Distribution(StatTickNetworkMs).Count() == whole.Count() + 1);
     CHECK(host.Distribution(StatTickStageMs[0]).Count() == whole.Count());
+}
+
+// 접속자가 들어오는 tick에는 할당이 있고, 연결의 표는 접속자마다 같은 크기만큼 늘어난다. 진단
+// 단계를 낮추면 세지 않는다.
+TEST(NetGame_PublishesMemoryAndAllocations) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
+    const NetStatBlock& host = endpoint.Stats().Host();
+    table.Run(2);
+    CHECK(host.Value(StatMemConnectionBytes) == 0.0);
+    CHECK(host.Value(StatMemTotalBytes) > 0.0);
+    double afterJoin[2] = {};
+    for (uint32 index = 0; index < 2; ++index) {
+        const double before = host.Distribution(StatMemTickAllocs).sum;
+        PeerClient& peer = table.Join(index);
+        REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+        CHECK(host.Distribution(StatMemTickAllocs).sum > before);
+        afterJoin[index] = host.Value(StatMemConnectionBytes);
+    }
+
+    CHECK(afterJoin[0] > 0.0 && afterJoin[1] >= 2.0 * afterJoin[0]);
+    CHECK(host.Value(StatMemStoreBytes) > 0.0);
+    const NetReplicationMemory memory = table.Host().ServerReplication()->Memory();
+    CHECK(static_cast<double>(memory.connectionBytes) == afterJoin[1]);
+
+    endpoint.Stats().SetDetail(NetStatAlways);
+    const uint64 ticks = host.Distribution(StatMemTickAllocs).Count();
+    table.Run(1);
+    CHECK(host.Distribution(StatMemTickAllocs).Count() == ticks);
+    CHECK(endpoint.Stages().Last().allocations == 0);
 }
 
 // OS 소켓에서 이름과 비밀번호로 접속한다. localhost가 여러 주소로 풀려도 서버가 듣는 곳을 찾는다.

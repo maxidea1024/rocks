@@ -235,6 +235,15 @@ usize NetStateStore::CountOf(const NetTypeSchema& type) const noexcept {
     return pool != nullptr ? pools_[*pool]->live : 0;
 }
 
+usize NetStateStore::MemoryBytes() const noexcept {
+    usize bytes = 0;
+    for (const UniquePtr<Pool>& pool : pools_) {
+        bytes += pool ? pool->chunks.Size() * pool->chunkBytes : 0;
+    }
+
+    return bytes;
+}
+
 usize NetStateStore::DirtyCount() const noexcept {
     usize dirty = 0;
     for (const UniquePtr<Pool>& pool : pools_) {

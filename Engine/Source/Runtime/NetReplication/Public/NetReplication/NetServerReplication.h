@@ -183,6 +183,14 @@ struct NetRpcPeer {
     bool roleConfirmed = false;
 };
 
+// 서버의 복제가 객체 수에 비례해 쓰는 메모리다. 전체는 NetAllocationStats로 본다.
+struct NetReplicationMemory {
+    // 객체의 양자화한 상태다. 연결이 함께 쓴다.
+    usize storeBytes = 0;
+    // 모든 연결의 레코드, 보낼 것, 관심의 표를 더한 것이다.
+    usize connectionBytes = 0;
+};
+
 // schema 하나의 누적 수다.
 struct NetSchemaTraffic {
     uint64 records = 0;
@@ -439,6 +447,9 @@ public:
     ROCKS_NETREPLICATION_API Result<NetGroupId> AddGroup(StringView name) noexcept;
     // 오류는 NetGroupSet::Remove와 같다. 쓰는 객체가 남았으면 Busy다.
     ROCKS_NETREPLICATION_API Result<void> RemoveGroup(NetGroupId group) noexcept;
+
+    // 연결마다 표의 크기만 읽는다. 객체 수와 무관하게 빠르다.
+    ROCKS_NETREPLICATION_API NetReplicationMemory Memory() const noexcept;
 
     const NetGroupSet& Groups() const noexcept {
         return groups_;
