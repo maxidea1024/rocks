@@ -14,7 +14,7 @@ internal static partial class SelfTests
     {
         suite.Add("Policy.CommandKeepsOrderAcrossJobs", () =>
         {
-            // 앞 검사가 뒤 검사를 기다리게 해서 끝나는 순서를 뒤집는다. 출력은 그래도 목록 순서다.
+            // 앞 검사는 뒤 검사가 시작해야 끝난다. 그래서 함께 돌지 않으면 실패한다. 제한 시간은 실패할 때 멈춰 있지 않게 할 뿐이다.
             foreach (int jobs in new[] { 1, 2, 8 })
             {
                 using ManualResetEventSlim second = new(jobs == 1);
@@ -24,7 +24,7 @@ internal static partial class SelfTests
                 [
                     () =>
                     {
-                        second.Wait();
+                        Verify.That(second.Wait(TimeSpan.FromSeconds(60)), "the second check runs while the first one waits");
                         return new([new CheckFailure("a", 1, "first", "x"), new CheckFailure("b", 2, "first", "y")], ["note: 1"]);
                     },
                     () =>
@@ -47,18 +47,29 @@ internal static partial class SelfTests
         suite.Add("Policy.CommandReportsFirstException", () =>
         {
             // 검사가 던진 예외는 통과로 새지 않는다. 지연 열거 중에 던진 것도 같다.
-            static IEnumerable<CheckFailure> Lazy()
+            static IEnumerable<CheckFailure> Lazy(ManualResetEventSlim later)
             {
                 yield return new CheckFailure("a", 1, "lazy", "x");
+                Verify.That(later.Wait(TimeSpan.FromSeconds(60)), "the later check runs while the lazy one waits");
                 throw new InvalidDataException("lazy failure");
             }
 
             foreach (int jobs in new[] { 1, 4 })
             {
+                // 함께 돌 때는 목록 뒤쪽 검사가 먼저 던지게 한다.
+                using ManualResetEventSlim later = new(jobs == 1);
                 try
                 {
-                    PolicyCommand.Run([() => new([]), () => new(Lazy()), () => throw new InvalidOperationException("later")], jobs,
-                        TextWriter.Null, TextWriter.Null);
+                    PolicyCommand.Run(
+                    [
+                        () => new([]),
+                        () => new(Lazy(later)),
+                        () =>
+                        {
+                            later.Set();
+                            throw new InvalidOperationException("later");
+                        },
+                    ], jobs, TextWriter.Null, TextWriter.Null);
                 }
                 catch (InvalidDataException exception)
                 {

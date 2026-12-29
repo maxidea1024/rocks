@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Rocks.Tooling.Checks;
 using Rocks.Tooling.Common;
 
@@ -10,7 +11,7 @@ internal static class PolicyCommand
     // 검사 하나의 결과. Failures는 종료 코드를 정하고, Messages는 출력만 한다.
     internal sealed record Outcome(IEnumerable<CheckFailure> Failures, IReadOnlyList<string>? Messages = null);
 
-    // --jobs가 없을 때 함께 돌릴 검사 수. 가장 긴 검사 하나가 전체 시간을 정하므로 더 늘려도 거의 빨라지지 않는다.
+    // --jobs가 없을 때 함께 돌릴 검사 수. 같은 기계에서 도는 빌드에 CPU를 남기려고 코어 수만큼 쓰지 않는다.
     private const int DefaultJobs = 4;
 
     // 위반이 없으면 0, 있으면 1을 돌려준다.
@@ -26,7 +27,8 @@ internal static class PolicyCommand
         return Run(checks, options.Jobs(Math.Min(DefaultJobs, Environment.ProcessorCount)), Console.Out, Console.Error);
     }
 
-    // checks를 jobs개까지 함께 돌리고 결과를 checks 순서로 쓴다. 검사가 예외를 던지면 목록에서 가장 앞선 예외를 던진다.
+    // checks를 jobs개까지 함께 돌리고 결과를 checks 순서로 쓴다. 검사가 예외를 던져도 나머지를
+    // 끝까지 돌린 뒤, 목록에서 가장 앞선 예외 하나를 던진다.
     internal static int Run(IReadOnlyList<Func<Outcome>> checks, int jobs, TextWriter output, TextWriter error)
     {
         var failures = new List<CheckFailure>[checks.Count];
@@ -53,7 +55,7 @@ internal static class PolicyCommand
 
         if (exceptions.FirstOrDefault(exception => exception is not null) is Exception first)
         {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
+            ExceptionDispatchInfo.Throw(first);
         }
 
         foreach (string message in messages.SelectMany(list => list))
