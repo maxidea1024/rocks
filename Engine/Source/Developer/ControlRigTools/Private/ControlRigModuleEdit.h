@@ -2,6 +2,7 @@
 
 #include "ControlRigModuleDraft.h"
 
+#include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>

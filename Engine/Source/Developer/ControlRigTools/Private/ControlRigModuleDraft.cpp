@@ -402,7 +402,9 @@ Result<void> ControlRigModuleDraft::DropBroken(Changes& changes) noexcept {
 
         // 알리는 차례는 목록의 차례다.
         for (usize left = first, right = changes.Size(); left + 1 < right; ++left) {
-            Swap(changes[left], changes[--right]);
+            const ControlRigModuleChange change = changes[left];
+            changes[left] = changes[--right];
+            changes[right] = change;
         }
 
         if (!isDropped) {

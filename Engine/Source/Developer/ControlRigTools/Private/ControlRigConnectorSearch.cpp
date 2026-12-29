@@ -2,6 +2,7 @@
 
 #include "ControlRigConnectorRules.h"
 
+#include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRig/RigConnectorCandidates.h>
