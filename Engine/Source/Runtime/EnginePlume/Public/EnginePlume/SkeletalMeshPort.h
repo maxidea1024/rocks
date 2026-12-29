@@ -77,11 +77,17 @@ public:
                           "cooked builds.")
     SoftObjectRef<SkeletalMesh> previewMesh;
 #endif
+    // 모드가 쓰지 않는 칸은 편집만 막고 값은 지우지 않는다(9.21.9절 — UE CanEditChange 2590–2606,
+    // PUD347과 같다).
     ROCKS_PROPERTY(Edit, Category = "Mesh",
+                   EnableIf = "sourceMode == PlumeSkeletalMeshSourceMode::Default || "
+                              "sourceMode == PlumeSkeletalMeshSourceMode::DefaultMeshOnly",
                    Help = "Mesh used to sample from when not overridden by a source actor from the "
                           "scene. This mesh is NOT removed from cooked builds.")
     SoftObjectRef<SkeletalMesh> defaultMesh;
     ROCKS_PROPERTY(Edit, Category = "Mesh", DisplayName = "Source Actor",
+                   EnableIf = "sourceMode == PlumeSkeletalMeshSourceMode::Default || "
+                              "sourceMode == PlumeSkeletalMeshSourceMode::Source",
                    Help = "The source actor from which to sample. Takes precedence over the direct "
                           "mesh. Note that this can only be set when used as a user variable on a "
                           "component in the world.")
