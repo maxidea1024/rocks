@@ -27054,7 +27054,8 @@ constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
 // 반투명 조명 볼륨 pass 이름 앞부분이다(주입 52.6절 TLV2·blur 52.9절 TLV4a).
 constexpr const char* TranslucencyVolumePassPrefix = "Renderer.TranslucencyLightingVolume";
-// 볼륨 라이트맵이 없는 장면에서 조명 볼륨 주입이 처음 쓸 때 만드는 빈 볼륨의 clear pass다(30.7.3절).
+// 볼륨 라이트맵이 없는 장면에서 조명 볼륨 주입이 처음 쓸 때 만드는 빈 볼륨의 clear
+// pass다(30.7.3절).
 constexpr const char* EmptyVolumePassLabel = "Renderer.SkyEmptyVolume";
 // 반사 합성 pass(34.2절 RS10a — 조명 pass 바로 뒤)다.
 constexpr const char* ReflectionEnvironmentPassLabel = "Renderer.ReflectionEnvironment";
@@ -35875,7 +35876,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TD(render target에 머티리얼 그리기 — RenderTargetTexture 7.6절 RT6c): 대상의
             // 픽셀이 CPU 식과 같고, 같은 프레임의 view가 그린 대상을 읽는다.
-            if (meshes && testContent) {
+            if (meshes && testContent && MaterialSceneSelected("TD")) {
                 RunTargetDrawContent(name, device, allocator, lane, resources, cooked.Host(),
                                      content, plane, manager, manifest, removals);
             }

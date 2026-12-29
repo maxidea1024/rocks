@@ -1,5 +1,6 @@
 #include "MaterialSceneVirtualTexture.h"
 
+#include "DistanceFieldTestMesh.h"
 #include "MaterialSceneVirtualTextureValues.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -200,7 +201,8 @@ public:
                               const char* pathName) noexcept
         : input_(input), path_(path), pathName_(pathName), pool_(*input.allocator, *input.device),
           arena_(*input.allocator), cache_(*input.allocator, *input.device),
-          scheduler_(*input.allocator), renderer_(*input.allocator, MakeDesc(scheduler_)),
+          scheduler_(*input.allocator), cardField_(*input.allocator),
+          renderer_(*input.allocator, MakeDesc(scheduler_)),
           gpu_(*input.allocator, renderer_, input.gpuDesc), leases_(*input.allocator) {
         settings_.virtualTexture.textures.feedbackTileSize = FeedbackTileSize;
         settings_.virtualTexture.textures.budget.pages = 64;
@@ -218,7 +220,7 @@ public:
         isSupported_ = gpu_.SupportsVirtualTextures(*input_.device);
         renderer_.SetVirtualTextureSupport(isSupported_);
         renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(*input_.device));
-        if (!LoadMaterials()) {
+        if (!LoadMaterials() || !cardField_.Build(FieldShape::Plate)) {
             return false;
         }
 
@@ -526,6 +528,8 @@ private:
         cards_.boundsMax = Vec3(50.0f, 50.0f, 5.0f);
         cards_.cards = Span<const render::RenderMeshCard>(&card_, 1);
         meshes_[CardMesh].desc.cards = &cards_;
+        // 카드는 거리장이 있는 메시만 가질 수 있다.
+        meshes_[CardMesh].desc.distanceField = &cardField_.storage.desc;
     }
 
     void BuildVolumes() noexcept {
@@ -664,7 +668,7 @@ private:
                        static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
             }
 
-            ok = executed.IsOk();
+            ok = executed.IsOk() && IsSceneAccepted();
         }
 
         // 렌더 lane 처리기(RendererLaneScenes)가 프레임 끝에 하는 일이다.
@@ -675,6 +679,20 @@ private:
         }
 
         return ok;
+    }
+
+    // 렌더러가 넘긴 메시·머티리얼·인스턴스를 하나도 거절하지 않았는가다.
+    bool IsSceneAccepted() const noexcept {
+        const render::RenderScene* const scene = renderer_.FindScene(VirtualTextureSceneId);
+        const uint64 rejected = renderer_.MeshContractViolations() +
+                                renderer_.MaterialContractViolations() +
+                                (scene == nullptr ? 0 : scene->ContractViolations());
+        if (rejected != 0) {
+            printf("    scene VT %s: the renderer ignored %llu changes\n", pathName_,
+                   static_cast<unsigned long long>(rejected));
+        }
+
+        return rejected == 0;
     }
 
     // 볼륨마다 셰이더에 보이는 가상 텍스처가 있는가다. 기능을 껐으면 볼 것이 없다.
@@ -855,6 +873,8 @@ private:
     FrameArena arena_;
     render::PipelineCache cache_;
     WorkerScheduler scheduler_;
+    // 렌더러가 놓을 때까지 스트리밍 소스가 산다.
+    FieldMesh cardField_;
     render::Renderer renderer_;
     render::RendererGpu gpu_;
     render::RendererSystemSettings settings_;

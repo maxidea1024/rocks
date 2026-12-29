@@ -1230,6 +1230,7 @@ void RunFrames(TargetDrawSceneRunner& runner, void (*check)(bool, const char*) n
 
 void RunTargetDrawScene(const TargetDrawSceneInput& input,
                         void (*check)(bool, const char*) noexcept) noexcept {
+    printf("  scene TD\n");
     TargetDrawSceneRunner runner(input);
     const bool opened = runner.Open();
     check(opened, "scene TD opens its renderer, targets and materials");
