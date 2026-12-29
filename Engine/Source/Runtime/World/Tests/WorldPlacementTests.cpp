@@ -580,6 +580,117 @@ TEST(WorldPlacement_OwnMovesAreToldApart) {
     CHECK(is(false, false, false));
 }
 
+// 부모 없는 루트가 스스로 적은 것만으로 이루어진 이동을 가른다. 속도만 바뀐 것도 그렇다. 하나라도
+// 붙은 채였거나 handle로 적혔으면 아니다.
+TEST(WorldPlacement_LooseMovesAreToldApart) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle parent = fixture.Spawn();
+    const ObjectHandle rider = fixture.Spawn();
+    REQUIRE((!parent.IsNull() && !rider.IsNull()));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::WithParent));
+    (void)fixture.LocationOf(rider);
+    double x = 0.0;
+    const auto move = [&](ObjectHandle actor) noexcept {
+        x += 1.0;
+        CHECK(fixture.On(fixture.Root(actor), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.SetRelativeLocation(Vec3d(x, 0.0, 0.0)));
+        }));
+    };
+    const auto accelerate = [&]() noexcept {
+        x += 1.0;
+        CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+            scene.SetComponentVelocity(Vec3d(x, 0.0, 0.0));
+        }));
+    };
+    const auto attach = [&]() noexcept {
+        CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.AttachTo(fixture.Root(parent)));
+        }));
+    };
+    const auto detach = [&]() noexcept {
+        CHECK(fixture.On(fixture.Root(rider),
+                         [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); }));
+    };
+    const auto is = [&](bool loose) noexcept {
+        return moves.Only(rider) && moves.list[0].isLoose == loose;
+    };
+    move(rider);
+    CHECK(is(true));
+    accelerate();
+    CHECK(is(true));
+    move(rider);
+    accelerate();
+    move(rider);
+    CHECK(is(true));
+
+    // handle로 적은 것이 앞이든 뒤이든 섞이면 아니다. 다음 것은 다시 처음부터 본다.
+    world.MarkActorMoved(rider);
+    CHECK(is(false));
+    move(rider);
+    world.MarkActorMoved(rider);
+    CHECK(is(false));
+    world.MarkActorMoved(rider);
+    move(rider);
+    CHECK(is(false));
+    move(rider);
+    REQUIRE(is(true));
+
+    // 꺼낸 것을 되돌려 적으면 그대로다.
+    world.MarkActorMoved(moves.list[0]);
+    CHECK(is(true));
+    world.MarkActorMoved(moves.list[0]);
+    accelerate();
+    CHECK(is(true));
+
+    move(rider);
+    attach();
+    CHECK(is(false));
+    move(rider);
+    CHECK(is(false));
+    accelerate();
+    CHECK(is(false));
+    move(parent);
+    CHECK(is(false));
+
+    // 떼면 부모가 없다. 뗀 것만으로는 참이고, 붙은 동안의 것과 섞이면 아니다.
+    detach();
+    CHECK(is(true));
+    attach();
+    CHECK(is(false));
+    move(parent);
+    detach();
+    CHECK(is(false));
+
+    // 붙였다 뗀 것이 한 번에 나오면 아니다.
+    attach();
+    detach();
+    CHECK(is(false));
+
+    // 부모가 없어져 떨어진 것도 뗀 것이다. 루트를 바꾸면 handle로 적힌다.
+    attach();
+    CHECK(is(false));
+    REQUIRE(world.DestroyActor(parent) && fixture.Frames(1));
+    CHECK(fixture.ParentOf(fixture.Root(rider)).IsNull());
+    CHECK(moves.Only(rider));
+    const ObjectHandle second = fixture.Add(rider, At(7.0, 0.0, 0.0));
+    move(rider);
+    REQUIRE(world.With<Actor>(
+        rider, [&](Actor& value) noexcept { return value.SetRootComponent(second); }));
+    CHECK(is(false));
+    move(rider);
+    CHECK(is(true));
+
+    // 끄면 지운다.
+    world.MarkActorMoved(rider);
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::None));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::Own));
+    move(rider);
+    CHECK(is(true));
+}
+
 // 목록에 넣을 메모리가 없어도 순간이동까지 남는다. 꺼낼 메모리가 없으면 그대로 있다.
 TEST(WorldPlacement_MarksSurviveMemoryFailure) {
     Fixture fixture;

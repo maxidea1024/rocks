@@ -281,7 +281,8 @@ NetRpcOutbox::Receiver NetRpcOutbox::ReceiverOf(uint32 connection, uint32 index,
                                                 const FunctionNetMeta& net) const noexcept {
     const Peer* peer = FindPeer(connection);
     const NetServerReplication::Connection* known = replication_->ConnectionOf(connection);
-    if (peer == nullptr || known == nullptr || peer->failure != NetRpcOutboxFailure::None) {
+    if (peer == nullptr || known == nullptr || peer->failure != NetRpcOutboxFailure::None ||
+        replication_->HasFailed(connection)) {
         return Receiver::No;
     }
 
@@ -723,8 +724,14 @@ void NetRpcOutbox::ReleaseBytes(Peer& peer, Stream& stream, const Entry& entry) 
 }
 
 void NetRpcOutbox::MarkReady(const Peer& peer, const Stream& stream) noexcept {
-    NetServerReplication::RecordOf(*replication_->ConnectionOf(peer.number), stream.index).rpcs =
-        stream.IsReady();
+    // 객체가 끝난 뒤에도 빈 흐름은 다음 BeginPass까지 남는다. 그사이 레코드의 자리가 먼저 놓일 수
+    // 있다. 자리가 없으면 처음 값이고, 그것이 "실을 것이 없다"이다.
+    NetServerReplication::Connection& connection = *replication_->ConnectionOf(peer.number);
+    if (connection.pages.Has(stream.index)) {
+        NetServerReplication::RecordOf(connection, stream.index).rpcs = stream.IsReady();
+    } else {
+        ROCKS_ASSERT(!stream.IsReady());
+    }
 }
 
 template <class Why>
@@ -1115,7 +1122,7 @@ bool NetRpcOutbox::IsHeadDue(const Peer& peer, const Stream& stream) const noexc
     // 메시지는 레코드와 순서가 없다. 받는 쪽이 회차와 그 부분을 이미 알아야 한다.
     const uint32 index = stream.index;
     const NetServerReplication::Record& record =
-        NetServerReplication::RecordOf(*replication_->ConnectionOf(peer.number), index);
+        *NetServerReplication::FindRecord(*replication_->ConnectionOf(peer.number), index);
     if (record.state != NetRecordState::Present || record.paused || record.blocked ||
         NetServerReplication::CarriesRole(record)) {
         return false;
@@ -1141,7 +1148,8 @@ NetRpcMessagesSent NetRpcOutbox::SendMessages(uint32 connection,
     replication_->RequireNotSending();
     Peer* peer = FindPeer(connection);
     NetRpcMessagesSent result;
-    if (peer == nullptr || peer->failure != NetRpcOutboxFailure::None) {
+    if (peer == nullptr || peer->failure != NetRpcOutboxFailure::None ||
+        replication_->HasFailed(connection)) {
         return result;
     }
 
@@ -1184,7 +1192,7 @@ bool NetRpcOutbox::SendHead(Peer& peer, Stream& stream, NetMessageSender& sender
     }
 
     NetServerReplication::Connection& connection = *replication_->ConnectionOf(peer.number);
-    const uint8 epoch = NetServerReplication::RecordOf(connection, stream.index).stream;
+    const uint8 epoch = connection.streams[stream.index];
     NetRpcItem item = ItemFor(head, true);
     item.object = NetObjectId(stream.index, replication_->slots_[stream.index].generation);
     item.stream = epoch;
@@ -1307,7 +1315,7 @@ void NetRpcOutbox::Track(uint32 connection, NetPacketWriter& packet, usize first
             const uint32 index = entry.stream->index;
             const NetObjectId id(index, replication_->slots_[index].generation);
             packet.Track(NetRpcItemOf(id, entry.stream->reliable[entry.entry].sequence,
-                                      NetServerReplication::RecordOf(target, index).stream));
+                                      target.streams[index]));
         }
     }
 }
@@ -1322,9 +1330,8 @@ Result<void> NetRpcOutbox::TryListWritten(uint32 connection,
 
         const uint32 index = entry.stream->index;
         const NetObjectId id(index, replication_->slots_[index].generation);
-        if (auto added =
-                out.TryPushBack(NetRpcItemOf(id, entry.stream->reliable[entry.entry].sequence,
-                                             NetServerReplication::RecordOf(target, index).stream));
+        if (auto added = out.TryPushBack(NetRpcItemOf(
+                id, entry.stream->reliable[entry.entry].sequence, target.streams[index]));
             !added) {
             return added;
         }
@@ -1382,13 +1389,13 @@ void NetRpcOutbox::OnItem(uint32 connection, const NetPacketItem& item, bool del
         return;
     }
 
-    const NetServerReplication::Record& record =
-        NetServerReplication::RecordOf(*replication_->ConnectionOf(connection), index);
+    const NetServerReplication::Connection& known = *replication_->ConnectionOf(connection);
+    const NetServerReplication::Record& record = *NetServerReplication::FindRecord(known, index);
     const NetObjectId id(index, replication_->slots_[index].generation);
     Peer& peer = *FindPeer(connection);
     for (usize at = 0; at < stream->reliable.Size(); ++at) {
         Entry& entry = stream->reliable[at];
-        const NetPacketItem mine = NetRpcItemOf(id, entry.sequence, record.stream);
+        const NetPacketItem mine = NetRpcItemOf(id, entry.sequence, known.streams[index]);
         if (!entry.inFlight || mine.first != item.first || mine.second != item.second) {
             continue;
         }

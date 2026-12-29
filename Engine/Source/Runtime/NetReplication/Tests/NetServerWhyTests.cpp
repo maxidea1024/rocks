@@ -241,6 +241,26 @@ TEST(NetServerWhy_WaitingForTheJudgementIsTold) {
     CHECK(why.Says(open.id, there, "  => out of scope: too far: "));
 }
 
+// 시점이 막 옮겨 가까워졌다. 그룹이 막는 것은 다음 판정에도 들지 않으므로 곧 든다고 하지 않는다.
+TEST(NetServerWhy_ShutObjectsAreNotAboutToComeIn) {
+    ReplicationTypes types;
+    InterestBed scene(types, 1);
+    WhyReader why(types, scene.Server());
+    const uint32 here = scene.bed.Connection();
+    const auto red = scene.Server().AddGroup("Red");
+    REQUIRE(red);
+    const Object open = scene.Spawn(Away);
+    const Object shut = scene.Spawn(Away);
+    REQUIRE(scene.Server().SetObjectGroup(shut.id, red.Value()));
+    scene.Sync(2);
+    scene.View(0, Away);
+    CHECK(why.Says(open.id, here, "  => out of scope: it comes in at the next full judgement\n"));
+    CHECK(why.Says(shut.id, here, "  => out of scope: not in group \"Red\"\n"));
+    scene.Sync();
+    CHECK(why.Says(open.id, here, "  => in scope: in range\n"));
+    CHECK(why.Says(shut.id, here, "  => out of scope: not in group \"Red\"\n"));
+}
+
 // 첫 판정 앞의 연결은 옆에 있는 것도 아직 받지 않는다.
 TEST(NetServerWhy_NewConnectionsAreNotJudged) {
     ReplicationTypes types;

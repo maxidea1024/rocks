@@ -629,19 +629,8 @@ Vec3d Actor::Velocity() const noexcept {
         return Vec3d();
     }
 
-    // 합친 body의 속도는 weld 루트가 안다. 그 루트를 서버나 게임이 옮기면 시뮬레이션하지 않는다.
-    ObjectHandle source = root;
-    auto simulated = world_->With<PrimitiveComponent>(root, [&](PrimitiveComponent& body) noexcept {
-        source = body.IsWelded() ? body.WeldRoot() : root;
-        return body.IsSimulatingPhysics() ? Optional<Vec3d>(body.GetPhysicsLinearVelocity())
-                                          : Optional<Vec3d>();
-    });
-    if (simulated && simulated.Value()) {
-        return *simulated.Value();
-    }
-
     auto velocity = world_->With<SceneComponent>(
-        source, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
+        root, [](SceneComponent& scene) noexcept { return scene.CurrentVelocity(); });
     return velocity ? velocity.Value() : Vec3d();
 }
 

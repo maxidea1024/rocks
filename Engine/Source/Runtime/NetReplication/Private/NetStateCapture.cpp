@@ -278,6 +278,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
 
     // 자리를 먼저 잡는다. 순번을 적은 객체가 목록에서 빠지면 변경이 나가지 않는다.
     changed_.Clear();
+    changedTrim_.EndPass(store_->DirtyCount(), changed_);
     if (auto reserved = changed_.TryReserve(store_->DirtyCount()); !reserved) {
         return Result<NetCaptureResult>::Failure(reserved.Error());
     }
@@ -287,34 +288,22 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
     stamped.revision = revision;
     NetCaptureResult result;
     ErrorCode failed = ErrorCode::None;
+    // 자리 순서로 모아 함께 빌린다.
+    NetStateRef batch[BorrowBatch<Object>::MaxCount];
+    usize count = 0;
+    const auto flush = [&]() noexcept {
+        const auto done = CaptureBatch(Span<const NetStateRef>(batch, count), stamped, result);
+        count = 0;
+        failed = done ? ErrorCode::None : done.Error();
+        return done.IsOk();
+    };
     store_->VisitDirty([&](NetStateRef ref) noexcept {
-        auto borrowed = registry_->Resolve<Object>(access_, store_->Object(ref));
-        if (!borrowed) {
-            if (!IsGone(borrowed.Error())) {
-                failed = borrowed.Error();
-                return false;
-            }
-
-            if (!DropIfLost(store_->Object(ref))) {
-                store_->KeepDirty(ref, NetFieldMask{});
-            }
-
-            return true;
-        }
-
-        auto object = borrowed.Value().Get();
-        if (!object) {
-            failed = object.Error();
-            return false;
-        }
-
-        ++result.objects;
-        if (CaptureObject(ref, *object.Value(), stamped, result) && !changed_.TryPushBack(ref)) {
-            platform::Fatal("Reserved net capture push failed");
-        }
-
-        return true;
+        batch[count++] = ref;
+        return count < BorrowBatch<Object>::MaxCount || flush();
     });
+    if (failed == ErrorCode::None && count != 0) {
+        (void)flush();
+    }
 
     if (context.stats != nullptr) {
         context.stats->Set(StatReplObjects, static_cast<double>(store_->Count()));
@@ -326,6 +315,41 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
 
     return failed == ErrorCode::None ? Result<NetCaptureResult>::Success(result)
                                      : Result<NetCaptureResult>::Failure(failed);
+}
+
+Result<void> NetStateCapture::CaptureBatch(Span<const NetStateRef> refs,
+                                           const NetValueContext& context,
+                                           NetCaptureResult& result) noexcept {
+    ObjectHandle handles[BorrowBatch<Object>::MaxCount];
+    for (usize index = 0; index < refs.Size(); ++index) {
+        handles[index] = store_->Object(refs[index]);
+    }
+
+    BorrowBatch<Object> objects;
+    auto borrowed =
+        registry_->ResolveMany(access_, Span<const ObjectHandle>(handles, refs.Size()), objects);
+    if (!borrowed) {
+        return borrowed;
+    }
+
+    for (uint32 index = 0; index < objects.Size(); ++index) {
+        const NetStateRef ref = refs[index];
+        const Object* const object = objects.At(index);
+        if (object == nullptr) {
+            if (!DropIfLost(handles[index])) {
+                store_->KeepDirty(ref, NetFieldMask{});
+            }
+
+            continue;
+        }
+
+        ++result.objects;
+        if (CaptureObject(ref, *object, context, result) && !changed_.TryPushBack(ref)) {
+            platform::Fatal("Reserved net capture push failed");
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,

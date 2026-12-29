@@ -87,6 +87,12 @@ public:
     ROCKS_WORLDTESTFIXTURES_API static void SetHook(Hook hook, void* user) noexcept;
     ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
 
+    // 속도를 물을 때마다 부르고 그 뒤에 읽는다. 게임이 재정의한 Velocity가 다른 것을 바꾸는 일을
+    // 만든다. 끝나면 null로 돌려놓는다.
+    using VelocityHook = void (*)(const PlacedActor& actor, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetVelocityHook(VelocityHook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Vec3d Velocity() const noexcept override;
+
     // arm을 앞으로 100 cm, mount를 옆으로 100 cm에 둔다.
     ROCKS_WORLDTESTFIXTURES_API static Result<void>
     InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;

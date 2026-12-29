@@ -757,6 +757,37 @@ TEST(NetServerFilter_LeavingSourcesBringNothing) {
     }
 }
 
+// 떠나는 중에 필터를 바꾸면 떠나던 것이 남지 않는다. 남으면 모두에게 가는 원본이 아무것도 끌어오지
+// 못하고, 다시 Custom이 됐을 때 지연 없이 사라진다.
+TEST(NetServerFilter_ChangesForgetTheLeaving) {
+    ReplicationTypes types;
+    FilterBed scene(types);
+    TestFilter shown(Rule::Shown, 1, true);
+    scene.Add("Shown", shown);
+    scene.Show(shown, 0, 2);
+    const Object source = scene.SpawnCustom("Shown", 1);
+    const Object target = scene.Spawn(Away / 2.0); // 두 연결 모두에서 멀다
+    CHECK(scene.Interest().TryAddDependency(source.id.Index(), target.id.Index()));
+    scene.Sync(2);
+    const uint32 connection = scene.bed.Connection(0);
+    CHECK((scene.Has(source.id) && scene.Has(target.id)));
+
+    scene.Show(shown, 0, 0);
+    scene.SetData(source.id, 1);
+    scene.Sync();
+    CHECK((scene.Has(source.id) && scene.Interest().IsLeaving(connection, source.id.Index())));
+    scene.SetFilter(source.id, NetObjectFilter::Always);
+    CHECK(!scene.Interest().IsLeaving(connection, source.id.Index()));
+    scene.Sync(6);
+    for (const uint32 at : {0u, 1u}) {
+        CHECK((scene.Has(source.id, at) && scene.Has(target.id, at)));
+        CHECK(scene.Server().LinkCounts(scene.bed.Connection(at)).leaving == 0);
+    }
+
+    scene.Remove("Shown");
+    scene.Sync();
+}
+
 // 보고 있던 대상이 숨으면 한 번 알린다. 이번 패스에 열리는 것은 알리지 않는다.
 TEST(NetServerFilter_HiddenTargetsAreReported) {
     ReplicationTypes types;

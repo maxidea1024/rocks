@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::net {
 
@@ -54,21 +55,17 @@ double ScoreOf(const NetSendSettings& settings, const NetSendScore& of, double w
 NetSendQueue::NetSendQueue() noexcept : entries_(NetAllocator()), setAside_(NetAllocator()) {
 }
 
-Result<void> NetSendQueue::TryCover(uint32 count) noexcept {
-    if (auto grown = entries_.TryEnsureCapacity(count); !grown) {
-        return grown;
-    }
-
-    if (auto grown = setAside_.TryEnsureCapacity(count); !grown) {
-        return grown;
-    }
-
-    count_ = count > count_ ? count : count_;
-    return Result<void>::Success();
+Result<void> NetSendQueue::TryReserve(usize count) noexcept {
+    auto reserved = entries_.TryReserve(count);
+    return reserved ? setAside_.TryReserve(count) : Move(reserved);
 }
 
 void NetSendQueue::Add(uint32 index, double score, uint32 revision) noexcept {
     ROCKS_ASSERT(index < count_);
+    if (entries_.Size() == entries_.Capacity()) {
+        platform::Fatal("NetSendQueue was given more objects than were reserved");
+    }
+
     // 순번마다 시작하는 번호가 하나씩 밀린다.
     const uint32 turn = (index + (count_ - revision % count_)) % count_;
     (void)entries_.TryPushBack(Entry{.score = score, .turn = turn, .index = index});

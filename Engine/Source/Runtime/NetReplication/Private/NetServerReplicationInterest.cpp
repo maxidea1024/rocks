@@ -7,6 +7,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
+#include <Platform/PlatformMath.h>
 
 // 어느 연결이 객체를 받는지다(Docs/Design/GameNetworking 7.13절). 그룹, 소유, 레벨의 번호는 무엇도
 // 이기지 못하는 문이고, 그 안에서 사용자 필터(NetServerReplicationFilters.cpp)와 NetInterest의
@@ -221,10 +222,11 @@ Result<void> NetServerReplication::SetCells(uint32 root,
 
 void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     RequireNotSending();
+    EnterStage(NetStage::SendJudge);
     // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
     JudgeFilters(pass.nowMs);
     for (const UniquePtr<Connection>& connection : connections_) {
-        if (connection && connection->checksRequired) {
+        if (connection && connection->checksRequired && !HasFailed(connection->number)) {
             CheckRequired(*connection);
         }
     }
@@ -235,9 +237,10 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     });
     levels_->AdvanceWaits(pass.nowMs);
     interest_.Judge(pass, Gates(*this));
+    EnterStage(NetStage::SendApply);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (!connections_[number - 1]) {
-            continue;
+        if (!connections_[number - 1] || HasFailed(number)) {
+            continue; // 곧 닫힌다. 반쯤 판정한 것을 따르지 않는다
         }
 
         // 앞뒤의 차이가 아니라 범위와 레코드를 맞춘다. 물려받은 것은 bit가 바뀌지 않았어도 레코드가
@@ -290,14 +293,14 @@ NetScopeCause NetServerReplication::JudgedCause(uint32 connection, uint32 index,
 void NetServerReplication::FollowScope(uint32 connection, uint32 index, bool isInScope,
                                        NetScopeCause cause) noexcept {
     Connection& target = *ConnectionOf(connection);
-    const bool wasReceiving = IsReceiving(RecordOf(target, index));
+    const bool wasReceiving = IsReceiving(*FindRecord(target, index));
     if (isInScope) {
         Enter(connection, index);
     } else {
         Leave(connection, index);
     }
 
-    const bool isReceiving = IsReceiving(RecordOf(target, index));
+    const bool isReceiving = IsReceiving(*FindRecord(target, index));
     if (isReceiving == wasReceiving || !target.isJudged || !interest_.IsSettled(index)) {
         return;
     }
@@ -315,11 +318,14 @@ void NetServerReplication::CountScope(uint32 connection) noexcept {
     Connection& target = *ConnectionOf(connection);
     target.counts.scope = 0;
     target.counts.leaving = 0;
-    for (uint32 index = 1; index < slots_.Size(); ++index) {
-        const Record* record = FindRecord(target, index);
-        if (slots_[index].state == SlotState::Live && record != nullptr && IsReceiving(*record)) {
-            ++target.counts.scope;
-            target.counts.leaving += IsLeaving(connection, index) ? 1 : 0;
+    for (usize word = 0; word < target.known.Size(); ++word) {
+        for (uint64 bits = target.known[word]; bits != 0; bits &= bits - 1) {
+            const uint32 index = static_cast<uint32>(word * WordBits) +
+                                 platform::PlatformMath::CountTrailingZeros64(bits);
+            if (slots_[index].state == SlotState::Live && IsReceiving(RecordOf(target, index))) {
+                ++target.counts.scope;
+                target.counts.leaving += IsLeaving(connection, index) ? 1 : 0;
+            }
         }
     }
 }
@@ -347,7 +353,7 @@ const NetScopeHistory* NetServerReplication::ScopeHistoryOf(uint32 connection) c
 bool NetServerReplication::MatchesScope(uint32 connection, NetObjectId id) const noexcept {
     const Connection* target = ConnectionOf(connection);
     const uint32 index = id.Index();
-    if (target == nullptr || id.IsNull() || !(IdAt(index) == id) ||
+    if (target == nullptr || HasFailed(connection) || id.IsNull() || !(IdAt(index) == id) ||
         slots_[index].state != SlotState::Live) {
         return true;
     }

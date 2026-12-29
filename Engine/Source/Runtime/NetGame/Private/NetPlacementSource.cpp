@@ -27,13 +27,6 @@ bool SharesFrame(const NetPlacement& left, const NetPlacement& right) noexcept {
            left.socket == right.socket;
 }
 
-uint8 AbsoluteFlags(const SceneComponent& component) noexcept {
-    return static_cast<uint8>(
-        (component.IsAbsoluteLocation() ? NetPlacement::AbsoluteLocation : 0) |
-        (component.IsAbsoluteRotation() ? NetPlacement::AbsoluteRotation : 0) |
-        (component.IsAbsoluteScale() ? NetPlacement::AbsoluteScale : 0));
-}
-
 } // namespace
 
 NetAttachment NetPlacementSource::Find(NetObjectId object, ObjectHandle component) const noexcept {
@@ -174,6 +167,13 @@ void NetPlacementSource::SetTransform(NetPlacement& next, const Transform& trans
     next.location = transform.translation;
     next.rotation = transform.rotation;
     next.scale = transform.scale;
+}
+
+uint8 NetPlacementSource::AbsoluteFlags(const SceneComponent& component) noexcept {
+    return static_cast<uint8>(
+        (component.IsAbsoluteLocation() ? NetPlacement::AbsoluteLocation : 0) |
+        (component.IsAbsoluteRotation() ? NetPlacement::AbsoluteRotation : 0) |
+        (component.IsAbsoluteScale() ? NetPlacement::AbsoluteScale : 0));
 }
 
 } // namespace rocks::net

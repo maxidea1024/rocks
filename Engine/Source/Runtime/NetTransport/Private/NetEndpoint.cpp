@@ -306,6 +306,7 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
 
     welcomeCount_ = 0;
     uint32 total = 0;
+    (void)stages_.Enter(NetStage::ReceiveSocket);
     for (uint32 batch = 0; batch < EndpointMaxReceiveBatches; ++batch) {
         auto received = socket_->TryReceive(Span<NetReceiveSlot>(buffers_->slots), lane_);
         if (!received) {
@@ -323,6 +324,7 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
         }
     }
 
+    (void)stages_.Enter(NetStage::ReceiveProcess);
     for (usize index = 0; index < connections_.Size(); ++index) {
         ProcessQueue(*connections_[index], tick);
     }
@@ -629,11 +631,26 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
         server_->Update(nowNs);
     }
 
+    (void)stages_.Enter(NetStage::SendWrite);
+    const bool isTimed = lane_.Detail() >= NetStatDetailed && stages_.IsRunning();
     for (usize index = 0; index < connections_.Size(); ++index) {
+        if (!isTimed) {
+            SendConnection(*connections_[index], nowNs, tick);
+            continue;
+        }
+
+        // 묶음이 차면 쓰는 도중에 다른 연결의 것까지 소켓으로 나간다. 그 시간은 이 연결의 것이
+        // 아니다.
+        const uint64 flushed = stages_.Current().ElapsedNs(NetStage::SendFlush);
+        const uint64 begin = platform::MonotonicNanoseconds();
         SendConnection(*connections_[index], nowNs, tick);
+        const uint64 elapsed = platform::MonotonicNanoseconds() - begin;
+        const uint64 inSocket = stages_.Current().ElapsedNs(NetStage::SendFlush) - flushed;
+        stages_.NoteConnection(elapsed > inSocket ? elapsed - inSocket : 0);
     }
 
     Flush();
+    (void)stages_.Enter(NetStage::SendFinish);
     RemoveClosed(nowNs);
     (void)publisher_.Update(nowNs);
     if (socketError_ != ErrorCode::None) {
@@ -761,6 +778,7 @@ bool NetEndpoint::FlushBacklog() noexcept {
 }
 
 void NetEndpoint::Flush() noexcept {
+    const NetStage previous = stages_.Enter(NetStage::SendFlush);
     uint32 sent = 0;
     if (FlushBacklog()) {
         sent = SendDatagrams(Span<const NetSendDatagram>(buffers_->sends, sendCount_));
@@ -775,6 +793,7 @@ void NetEndpoint::Flush() noexcept {
     }
 
     sendCount_ = 0;
+    (void)stages_.Enter(previous);
 }
 
 Result<void> NetEndpoint::TryRebind() noexcept {

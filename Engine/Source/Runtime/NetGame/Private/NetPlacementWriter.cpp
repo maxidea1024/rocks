@@ -167,7 +167,17 @@ Result<Span<const MovedActor>> NetPlacementWriter::Take() noexcept {
         return Taken::Failure(taken.Error()); // 적힌 것은 World에 남아 있다
     }
 
+    // 거의 모든 것이 패스의 첫 Take에서 나온다. 옮겨 적으면 큰 목록이 둘 필요하다.
+    if (moved_.IsEmpty()) {
+        Array<MovedActor> spare = Move(moved_);
+        moved_ = Move(taken_);
+        taken_ = Move(spare);
+        return Taken::Success(moved_.View());
+    }
+
     if (auto kept = moved_.TryAppend(taken_.View()); !kept) {
+        // 그대로 되돌린다. 그사이 붙은 것은 이미 isLoose를 거짓으로 적었고, 하나라도 거짓이면
+        // 거짓이다.
         for (const MovedActor& moved : taken_) {
             world_.MarkActorMoved(moved);
         }
@@ -179,27 +189,82 @@ Result<Span<const MovedActor>> NetPlacementWriter::Take() noexcept {
 }
 
 void NetPlacementWriter::Update() noexcept {
-    for (const MovedActor& moved : moved_) {
-        const NetObjectId object = replication_.Find(moved.actor);
+    constexpr usize BatchSize = BorrowBatch<Actor>::MaxCount;
+    for (usize from = 0; from < moved_.Size(); from += BatchSize) {
+        UpdateBatch(moved_.View().Mid(from, BatchSize));
+    }
+
+    const usize used = moved_.Size();
+    moved_.Clear();
+    taken_.Clear();
+    movedTrim_.EndPass(used, moved_, taken_);
+}
+
+void NetPlacementWriter::UpdateBatch(Span<const MovedActor> moved) noexcept {
+    constexpr uint32 BatchSize = BorrowBatch<Actor>::MaxCount;
+    const auto count = static_cast<uint32>(moved.Size());
+    ObjectHandle handles[BatchSize];
+    ObjectHandle roots[BatchSize];
+    ObjectHandle transforms[BatchSize];
+    BorrowBatch<Actor> actors;
+    BorrowBatch<SceneComponent> scenes;
+    BorrowBatch<NetTransform> written;
+    const ObjectAccessContext access = world_.Access();
+    // 빌린 주소는 이 문맥에서만 쓴다.
+    const ObjectAccessScope scope(access);
+    bool isBorrowed = readsAtOnce_;
+    if (isBorrowed) {
+        for (uint32 index = 0; index < count; ++index) {
+            const NetObjectId object = replication_.Find(moved[index].actor);
+            handles[index] = object.IsNull() ? ObjectHandle{} : moved[index].actor;
+            transforms[index] = object.IsNull() ? ObjectHandle{} : TransformOf(object);
+        }
+
+        ObjectRegistry& objects = world_.Objects();
+        isBorrowed =
+            objects.ResolveMany(access, Span<const ObjectHandle>(handles, count), actors).IsOk() &&
+            objects.ResolveMany(access, Span<const ObjectHandle>(transforms, count), written)
+                .IsOk();
+        for (uint32 index = 0; isBorrowed && index < count; ++index) {
+            const Actor* const actor = actors.At(index);
+            roots[index] = actor != nullptr ? actor->RootComponent() : ObjectHandle{};
+        }
+
+        isBorrowed =
+            isBorrowed &&
+            objects.ResolveMany(access, Span<const ObjectHandle>(roots, count), scenes).IsOk();
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        const MovedActor& entry = moved[index];
+        const NetObjectId object = replication_.Find(entry.actor);
         if (object.IsNull()) {
             continue;
         }
 
-        const WriteRequest request{.actor = moved.actor,
+        const WriteRequest request{.actor = entry.actor,
                                    .object = object,
                                    .transform = TransformOf(object),
                                    .companion = replication_.IsCompanion(object),
-                                   .teleported = moved.teleported,
-                                   .ownMoved = moved.ownMoved,
-                                   .ownTeleported = moved.ownTeleported};
-        if (!Write(request)) {
-            world_.MarkActorMoved(moved);
+                                   .teleported = entry.teleported,
+                                   .ownMoved = entry.ownMoved,
+                                   .ownTeleported = entry.ownTeleported};
+        Vec3d location;
+        // 한 묶음이라도 빌리지 못했으면 하나씩 읽어 하나씩 실패한다.
+        const bool atOnce = isBorrowed && WriteAtOnce(request,
+                                                      Located{.actor = actors.At(index),
+                                                              .rootHandle = roots[index],
+                                                              .root = scenes.At(index),
+                                                              .transformHandle = transforms[index],
+                                                              .transform = written.At(index)},
+                                                      location);
+        if (!atOnce && !Write(request)) {
+            world_.MarkActorMoved(entry);
         }
 
-        interest_.NoteMoved(moved, object);
+        writtenAtOnce_ += atOnce ? 1 : 0;
+        interest_.NoteMoved(entry, object, atOnce ? &location : nullptr);
     }
-
-    moved_.Clear();
 }
 
 void NetPlacementWriter::WriteLast(ObjectHandle actor) noexcept {
@@ -239,21 +304,72 @@ Result<void> NetPlacementWriter::Track(ObjectHandle actor, NetObjectId object,
                                                   : ActorTransformTracking::Own);
 }
 
+Result<NetPlacementWriter::ActorState>
+NetPlacementWriter::ReadActor(ObjectHandle actor) const noexcept {
+    return world_.With<Actor>(actor, [](Actor& value) noexcept {
+        return ActorState{.root = value.RootComponent(),
+                          .follows = value.Replication().replicateTransform,
+                          .velocity = value.Velocity()};
+    });
+}
+
+bool NetPlacementWriter::WriteAtOnce(const WriteRequest& request, const Located& at,
+                                     Vec3d& location) noexcept {
+    // 딸린 것은 붙은 곳을 기억해야 하고, 순간이동은 횟수를 올려야 한다.
+    if (request.companion || request.teleported || request.ownTeleported) {
+        return false;
+    }
+
+    if (at.actor == nullptr || at.root == nullptr || at.transform == nullptr ||
+        at.transformHandle != request.transform) {
+        return false;
+    }
+
+    // 게임이 재정의할 수 있다. 그 안에서 루트를 바꿀 수도 있으므로 먼저 부른다.
+    const Vec3d velocity = at.actor->Velocity();
+    if (!velocity.IsFinite() || at.actor->RootComponent() != at.rootHandle) {
+        return false;
+    }
+
+    // 부모가 없으면 적을 이동은 자기 것뿐이다. 이미 그렇게 적고 있어야 Track이 할 일이 없다.
+    SceneComponent& root = *at.root;
+    if (!root.Parent().IsNull() || root.PlacementTracking() != ActorTransformTracking::Own) {
+        return false;
+    }
+
+    const NetPlacement current = at.transform->Placement();
+    if (current.mode != NetPlacementMode::World ||
+        current.Follows() != at.actor->Replication().replicateTransform) {
+        return false;
+    }
+
+    NetPlacement next = current;
+    NetPlacementSource::Clear(next);
+    next.mode = NetPlacementMode::World;
+    next.absolute = NetPlacementSource::AbsoluteFlags(root);
+    NetPlacementSource::SetTransform(next, root.WorldTransformOrComponents());
+    if (NetPlacementSource::Repair(next, current)) {
+        return false; // 오류를 알리는 것은 Write다
+    }
+
+    location = root.WorldLocation();
+    at.transform->SetPlacement(next);
+    at.transform->SetVelocity(velocity);
+    // Write의 끝과 같다. 멈춘 뒤의 0이 한 번 더 나가야 한다. 루트에 부모가 없는 것을 방금 보았다.
+    if (velocity != Vec3d()) {
+        world_.MarkActorMoved(
+            MovedActor{.actor = request.actor, .ownMoved = true, .isLoose = true});
+    }
+
+    return true;
+}
+
 Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
     const ObjectHandle actor = request.actor;
     const NetObjectId object = request.object;
     const ObjectHandle transform = request.transform;
     const bool last = request.last;
-    struct ActorState {
-        ObjectHandle root{};
-        bool follows = false;
-        Vec3d velocity{};
-    };
-    auto state = world_.With<Actor>(actor, [](Actor& value) noexcept {
-        return ActorState{.root = value.RootComponent(),
-                          .follows = value.Replication().replicateTransform,
-                          .velocity = value.Velocity()};
-    });
+    const auto state = ReadActor(actor);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }

@@ -404,10 +404,16 @@ void NetWorldReplication::FollowAudiences() noexcept {
                 continue;
             }
 
-            auto changed = replication_.IsCompanion(object)
-                               ? FollowAudience(entry.actor, object)
-                               : Result<bool>::Success(
-                                     NoteFollowed(interestSource_.FollowRoot(entry.actor, object)));
+            const bool isCompanion = replication_.IsCompanion(object);
+            if (entry.isLoose && !isCompanion && placements_.ReadsAtOnce() &&
+                interestSource_.StandsAlone(entry.actor, object)) {
+                ++followsSkipped_;
+                continue; // 거의 모든 이동이다
+            }
+
+            auto changed = isCompanion ? FollowAudience(entry.actor, object)
+                                       : Result<bool>::Success(NoteFollowed(
+                                             interestSource_.FollowRoot(entry.actor, object)));
             if (!changed) {
                 world_.MarkActorMoved(entry.actor);
                 complete = false;

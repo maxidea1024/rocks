@@ -44,6 +44,7 @@ public:
         : random_(seed), seen_(seen), count_(count), rig_(count, Connections),
           isFullEveryPass_(tickMs > 50.0) {
         rig_.tickMs = tickMs;
+        rig_.keepsPages = seed % 4 == 0;
         for (uint32 number = 1; number <= Connections; ++number) {
             rig_.View(number, Place());
         }
@@ -534,6 +535,8 @@ private:
         const auto isAt = [distance](double wanted) noexcept {
             return math::Abs(distance - wanted) <= 0.51;
         };
+        // 가깝지 않은 것은 전에 어땠든 가장 멀다.
+        CHECK((isNear || !rig_.isLive[index] || !rig_.isSpatial[index] || isAt(255.0)));
         if (isFull) {
             CHECK((isNear == next.isNear && isLeaving == next.isLeaving));
             CHECK((!isNear || isAt(next.distance)));

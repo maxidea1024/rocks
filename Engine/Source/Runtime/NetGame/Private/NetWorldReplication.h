@@ -146,6 +146,15 @@ public:
         return owners_;
     }
 
+    // 움직였지만 붙은 곳을 다시 찾지 않은 횟수다(NetInterestSource::StandsAlone).
+    uint64 FollowsSkipped() const noexcept {
+        return followsSkipped_;
+    }
+
+    NetPlacementWriter& Placements() noexcept {
+        return placements_;
+    }
+
     const NetComponentWriter& Components() const noexcept {
         return componentStates_;
     }
@@ -372,6 +381,7 @@ private:
     NetServerReplication replication_;
     NetPlacementSource placementSource_;
     NetInterestSource interestSource_;
+    uint64 followsSkipped_ = 0;
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;
     NetOwnerTree owners_;

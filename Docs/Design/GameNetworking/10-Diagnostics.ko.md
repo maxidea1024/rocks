@@ -61,7 +61,7 @@ public:
 
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
-| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index` | L·0 |
+| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(수신 lane의 줄이 차서 버림, 7.40절) | L·0 |
 | handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한), `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
@@ -81,8 +81,8 @@ public:
 | 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`unknown_slot`·`neutral_new`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
 | 예측 | `predict.matched`·`corrections`·`snaps`·`skipped`, `predict.resim_ticks`(히스토그램), `predict.error_cm`(히스토그램), `predict.resim_ms` | C·0 |
 | 되감기 | `rewind.queries`, `rewind.clamped`·`clamped_ms`, `rewind.candidates`, `rewind.ns`, `rewind.history_bytes` | H·0 |
-| tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.stage.<단계>.ms`(2.6·7.9절의 단계마다) | H·0, 단계별은 1 |
-| 메모리 | `mem.store_bytes`, `mem.connection_bytes`, `mem.record_pool_bytes`, `mem.history_bytes`, `mem.capture_bytes`, `mem.tick_allocs` | H·0 |
+| tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.network_ms`, `tick.stage.<단계>.ms`(2.6·7.33절의 단계마다)·`work_ms`, `tick.stage.workers` | H·0, 단계별은 1 |
+| 메모리 | `mem.total_bytes`, `mem.store_bytes`, `mem.connection_bytes`, `mem.record_pool_bytes`, `mem.history_bytes`, `mem.capture_bytes`, `mem.tick_allocs` | H·1 |
 
 - 표의 이름은 각 장에서 언급한 것과 같다. 새 계측 지점을 더할 때는 이 표에 먼저 올린다.
 - 클라이언트도 같은 통계를 가진다(연결이 하나다).
@@ -295,7 +295,7 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 - 인자: `--connect <주소>`, `--count N`, `--mode store|full`, `--behavior idle|wander|script:<파일>|replay:<캡처>`, `--sim <preset>`, `--duration`, `--report <파일>`.
 - `store` 방식: 전송·세션·복제 수신까지 돌고 받은 상태는 저장소에만 쓴다(게임 객체를 만들지 않는다). 입력은 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
 - `full` 방식: 게임 클라이언트를 화면 없이 돌린다(예측 포함). 게임 프로젝트의 봇 타깃으로 빌드한다. 수는 적다. 클라이언트 타깃이 있는 플랫폼에서만 된다(Linux는 Server·Program 타깃뿐이라 `store` 방식만 쓴다 — BuildTargets 3.7절).
-- 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 메모리 소켓으로 붙인다. 가상 시각으로 돌릴 수 있어 CI의 결정적 규모 시험에 쓴다(11.4절).
+- 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 메모리 소켓으로 붙인다. `Programs/NetBench`(7.34절)가 같은 코드를 쓴다. 가상 시각으로 돌릴 수 있어 CI의 결정적 규모 시험에 쓴다(11.4절).
 - 용량 측정: `--sweep <파일>`은 파일에 적은 축(연결 수·송신 상한·접속 속도 등)을 차례로 돌리고, 서버의 운영 지표(10.14절)와 합쳐 JSON과 표를 만든다(11.7절). 봇이 서버와 같은 기계에 있으면 서버의 비용은 프로세스 CPU 시간으로만 세고 결과에 `setup: local`을 적는다(11.7절). `--plan <결과 파일> --inputs <입력 파일>`은 잰 결과로 인프라 산출서를 만든다.
 - 매치 방식: `--match <주소> --queue <이름> --party-size <분포>`는 매치메이킹을 거쳐 게임 서버에 붙는다(13.5절).
 - 보고: 봇 쪽 수신 byte·RTT·갱신 간격 분포. 서버 쪽 판단은 10.14절 지표로 한다.

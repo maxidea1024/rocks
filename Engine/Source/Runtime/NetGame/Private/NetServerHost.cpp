@@ -177,6 +177,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     }
 
     replication.SetPrioritizer(shared_.prioritizer);
+    replication.SetStageClock(&session_.Endpoint().Stages());
 
     // World를 바꾸는 사이 모듈이 타입을 더했을 수 있으므로 이 World가 쓰는 표로 구한다.
     NetSchemaDigest schema;
@@ -346,6 +347,8 @@ void NetServerHost::CloseWorld(GameInstance& game, World& world) noexcept {
     const Engine& engine = game.GetEngine();
     const bool ending = engine.State() != EngineState::Running || engine.IsExitRequested();
     session_.CloseAll(ending ? NetCloseReason::ServerShutdown : NetCloseReason::Travel);
+    // 되풀이해 보내는 것은 새 tick이 아니다. 지금이나 다음 tick의 것에 함께 든다.
+    const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendFinish);
     for (uint32 index = 0; index < CloseSendCount && listening_; ++index) {
         Send();
     }
@@ -361,11 +364,7 @@ void NetServerHost::UpdateTick() noexcept {
     tick_ = NetTick(steps != 0 ? steps : 1);
 }
 
-void NetServerHost::Receive(GameInstance& game) noexcept {
-    if (!listening_) {
-        return;
-    }
-
+void NetServerHost::ReceiveOnce(GameInstance& game) noexcept {
     UpdateTick();
     RecordTickStats();
     RemoveLeftPlayers(game);
@@ -420,7 +419,9 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
         return true;
     }
 
-    if (!entry.start.IsSynced(*replication_, entry.link)) {
+    // 받을 객체를 다 적지 못한 연결은 남은 것이 없어 보인다. 다음 Replicate가 닫는다.
+    if (replication_->Replication().HasFailed(entry.link) ||
+        !entry.start.IsSynced(*replication_, entry.link)) {
         return false;
     }
 
@@ -592,11 +593,80 @@ void NetServerHost::RecordTickStats() noexcept {
     recordedTicks_ = stats;
 }
 
+AllocationStats NetServerHost::CountAllocations() noexcept {
+    const bool counts = session_.Endpoint().Stats().Host().Detail() >= NetStatDetailed;
+    return counts ? NetAllocationStats() : AllocationStats{};
+}
+
+void NetServerHost::AddAllocations(const AllocationStats& before,
+                                   const AllocationStats& after) noexcept {
+    // 접속을 듣는 서버는 이미 할당한 것이 있다. 0이면 세지 않은 것이다.
+    if (before.totalAllocations != 0 && after.totalAllocations != 0) {
+        session_.Endpoint().Stages().NoteAllocations(after.totalAllocations -
+                                                     before.totalAllocations);
+    }
+}
+
+void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
+    constexpr double MsPerNs = 1e-6;
+    NetStageClock& stages = session_.Endpoint().Stages();
+    stages.FinishTick();
+    const NetStageTimes& times = stages.Last();
+    NetStatBlock& host = session_.Endpoint().Stats().Host();
+    host.Record(StatTickNetworkMs, static_cast<double>(times.TotalNs()) * MsPerNs);
+    for (usize index = 0; index < NetStageCount; ++index) {
+        const uint64 elapsed = times.ElapsedNs(static_cast<NetStage>(index));
+        host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
+    }
+
+    host.Record(StatTickWriteLongestMs, static_cast<double>(times.longestConnectionNs) * MsPerNs);
+    host.Record(StatMemTickAllocs, static_cast<double>(times.allocations));
+    host.Set(StatMemTotalBytes, static_cast<double>(memory.liveBytes));
+    const NetReplicationMemory used =
+        replication_ ? replication_->Replication().Memory() : NetReplicationMemory{};
+    host.Set(StatMemStoreBytes, static_cast<double>(used.storeBytes));
+    host.Set(StatMemConnectionBytes, static_cast<double>(used.connectionBytes));
+}
+
+void NetServerHost::Receive(GameInstance& game) noexcept {
+    if (!listening_) {
+        return;
+    }
+
+    // 할당의 수를 모으는 시간은 재는 구간에 넣지 않는다.
+    const AllocationStats before = CountAllocations();
+    {
+        const NetStageSpan span(session_.Endpoint().Stages(), NetStage::ReceiveProcess);
+        ReceiveOnce(game);
+    }
+
+    AddAllocations(before, CountAllocations());
+}
+
 void NetServerHost::Send() noexcept {
     if (!listening_) {
         return;
     }
 
+    // 받는 도중에 보낸 것이면 바깥의 구간이 세고, 그 tick의 송신이 함께 적는다.
+    if (session_.Endpoint().Stages().IsRunning()) {
+        const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendPrepare);
+        SendOnce();
+        return;
+    }
+
+    const AllocationStats before = CountAllocations();
+    {
+        const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendPrepare);
+        SendOnce();
+    }
+
+    const AllocationStats after = CountAllocations();
+    AddAllocations(before, after);
+    RecordStages(after);
+}
+
+void NetServerHost::SendOnce() noexcept {
     if (replication_) {
         commands_.SendReplies();
         Replicate();
@@ -651,7 +721,24 @@ void NetServerHost::Replicate() noexcept {
     for (Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
-        if (player != nullptr) {
+        if (player != nullptr && replication_->Replication().HasFailed(entry.link)) {
+            if (player->Connection().State() == NetConnectionState::Open) {
+                if (replication_->Replication().IsTableFull(entry.link)) {
+                    Log::Error(LogNetGame,
+                               "Player {Player} is removed: it receives more objects than one "
+                               "connection can track. Lower net.repl.max_objects or how far "
+                               "objects are visible",
+                               player->Id());
+                } else {
+                    Log::Error(LogNetGame,
+                               "Player {Player} is removed: there was no memory to track an "
+                               "object it receives",
+                               player->Id());
+                }
+
+                player->Connection().Close(NetCloseReason::InternalError);
+            }
+        } else if (player != nullptr) {
             PublishScope(entry, player->Connection());
             NetConnectionSender sender(player->Connection());
             replication_->SendMessages(entry.link, sender);

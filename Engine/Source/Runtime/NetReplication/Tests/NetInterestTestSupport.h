@@ -54,6 +54,8 @@ public:
     uint32 objects = 0;
     uint32 connections = 0;
     double tickMs = 100.0;
+    // 참이면 쓰지 않는 자리를 놓지 않는다. 결과는 같아야 한다.
+    bool keepsPages = false;
     uint64 nowMs = 65'000; // 때의 16 bit가 곧 한 바퀴를 돈다
     // 거짓이면 시험이 SetViews를 직접 부른다.
     bool hasView[MaxConnections + 1] = {};

@@ -405,6 +405,12 @@ public:
         return velocity_;
     }
 
+    // 지금 실제로 움직이는 속도(cm/s)다. 기본은 ComponentVelocity다. 물리로 움직이는 component는
+    // body의 것, 다른 것에 용접된 것은 용접 루트의 것으로 재정의한다(Actor::Velocity가 쓴다).
+    virtual Vec3d CurrentVelocity() const noexcept {
+        return velocity_;
+    }
+
     void SetComponentVelocity(const Vec3d& velocity) noexcept {
         const bool changed =
             placementTracking_ != ActorTransformTracking::None && velocity_ != velocity;
@@ -441,6 +447,11 @@ public:
     //   }
     bool IsMovedByServer() const noexcept {
         return rootMovedByServer_ || partMovedByServer_;
+    }
+
+    // World::TrackActorTransform이 추적하는 Actor의 루트이면 그 범위다. 아니면 None이다.
+    ActorTransformTracking PlacementTracking() const noexcept {
+        return placementTracking_;
     }
 
     // 그 가운데 Actor의 루트라서인지다. 뼈마다의 body(ragdoll)처럼 component의 자리를 정하지 않는

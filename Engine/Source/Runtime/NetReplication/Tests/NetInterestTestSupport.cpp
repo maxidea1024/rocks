@@ -139,6 +139,10 @@ void InterestRig::SyncRoots(bool backward) noexcept {
 
 void InterestRig::Pass(uint32 count) noexcept {
     for (; count != 0; --count) {
+        if (!keepsPages) {
+            interest.ReleasePages();
+        }
+
         SyncRoots();
         interest.VisitNewRoots([this](uint32 root) noexcept { isPlaceDue[root] = true; });
         for (uint32 index = 1; index < objects; ++index) {
@@ -167,7 +171,7 @@ void InterestRig::Pass(uint32 count) noexcept {
                 if (isLive[index] && isSpatial[index]) {
                     CHECK(applied[number][index] == interest.IsNear(number, index));
                     const uint32 root = interest.RootOf(index);
-                    if (root == 0) {
+                    if (root == 0 || interest.HasFailed(number)) {
                         continue;
                     }
 
@@ -178,6 +182,10 @@ void InterestRig::Pass(uint32 count) noexcept {
         }
 
         interest.EndPass();
+        for (uint32 number = 1; number <= connections; ++number) {
+            CHECK(interest.ArePagesRight(number));
+        }
+
         nowMs += static_cast<uint64>(tickMs);
     }
 }

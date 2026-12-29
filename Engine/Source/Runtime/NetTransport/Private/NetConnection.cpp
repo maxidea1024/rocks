@@ -2,11 +2,13 @@
 
 #include <Base/Compiler.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetTime.h>
 #include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetTransportStats.h>
 #include <Platform/Clock.h>
 
@@ -98,7 +100,12 @@ NetConnection::NetConnection(ConstructionKey, uint32 id, const NetConnectionSett
 NetConnection::~NetConnection() noexcept = default;
 
 Result<void> NetConnection::TryInitialize() noexcept {
-    if (auto ready = ledger_.TryInitialize(settings_.ledger); !ready) {
+    // 한 tick에 보내는 것이, 4분의 1을 쓴 채로도 들어가야 한다(UpdateTime이 그 위에서 늘린다).
+    // 끝에서 끊지 않으려고 건너뛰는 자리도 센다.
+    NetSendLedgerDesc ledger = settings_.ledger;
+    const usize perTick = (usize{settings_.maxPacketsPerSend} + 1) * NetMaxPacketItems;
+    ledger.firstItems = math::Max(ledger.firstItems, static_cast<uint32>(perTick * 2));
+    if (auto ready = ledger_.TryInitialize(ledger); !ready) {
         return ready;
     }
 
@@ -701,6 +708,8 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
         }
     }
 
+    // 메모리가 없으면 다음에 다시 한다. 그동안 차면 결말을 알아야 하는 것을 싣지 않는다.
+    (void)ledger_.TryGrowItems();
     const uint64 silence = nowNs > lastReceiveNs_ ? nowNs - lastReceiveNs_ : 0;
     if (settings_.timeoutMs != 0 && silence >= NetMsToNs(settings_.timeoutMs)) {
         Close(NetCloseReason::Timeout);

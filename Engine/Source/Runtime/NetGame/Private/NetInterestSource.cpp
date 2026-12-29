@@ -4,6 +4,7 @@
 #include "NetTold.h"
 #include "NetWorldScene.h"
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerLevels.h>
@@ -179,6 +180,22 @@ NetInterestSource::Followed NetInterestSource::FollowRoot(ObjectHandle actor,
     return Follow(object.Index(), FindRoot(actor, object));
 }
 
+bool NetInterestSource::StandsAlone([[maybe_unused]] ObjectHandle actor,
+                                    NetObjectId object) const noexcept {
+    const NetObjectFilter filter = replication_.FilterOf(object);
+    const bool standsAlone = filter == NetObjectFilter::Custom ? IsJudge(object)
+                             : filter == NetObjectFilter::Spatial
+                                 ? replication_.Interest().RootOf(object.Index()) == object.Index()
+                                 : true;
+#if ROCKS_BUILD_DEBUG
+    ObjectHandle component = RootOf(world_, actor);
+    ROCKS_ASSERT(ParentOf(world_, component).IsNull());
+    ROCKS_ASSERT(!standsAlone || filter != NetObjectFilter::Spatial ||
+                 FindRoot(actor, object) == object.Index());
+#endif
+    return standsAlone;
+}
+
 NetInterestSource::Followed NetInterestSource::FollowLeader(NetObjectId object,
                                                             NetObjectId leader) noexcept {
     if (!IsSpatial(object)) {
@@ -212,10 +229,16 @@ bool NetInterestSource::NeedsParentMoves(ObjectHandle actor, NetObjectId object)
            anchor.parent != RootOf(world_, world_.GetOwningActor(anchor.parent));
 }
 
-void NetInterestSource::Place(ObjectHandle actor, uint32 index, bool isTeleport) noexcept {
+Result<Vec3d> NetInterestSource::PlaceOf(ObjectHandle actor, const Vec3d* known) const noexcept {
+    return known != nullptr ? Result<Vec3d>::Success(*known)
+                            : net_interest_source_detail::PlaceOf(world_, actor);
+}
+
+void NetInterestSource::Place(ObjectHandle actor, uint32 index, bool isTeleport,
+                              const Vec3d* known) noexcept {
     NetInterest& interest = replication_.Interest();
     const bool isPlaced = interest.HasPlace(index);
-    const auto place = net_interest_source_detail::PlaceOf(world_, actor);
+    const auto place = PlaceOf(actor, known);
     if (place && interest.SetPlace(index, place.Value(), isTeleport)) {
         return;
     }
@@ -240,9 +263,9 @@ void NetInterestSource::Place(ObjectHandle actor, uint32 index, bool isTeleport)
     }
 }
 
-void NetInterestSource::PlaceCustom(ObjectHandle actor, NetObjectId object,
-                                    bool isTeleport) noexcept {
-    const auto place = net_interest_source_detail::PlaceOf(world_, actor);
+void NetInterestSource::PlaceCustom(ObjectHandle actor, NetObjectId object, bool isTeleport,
+                                    const Vec3d* known) noexcept {
+    const auto place = PlaceOf(actor, known);
     if (place && !place.Value().IsFinite() && IsFirst(toldLost_, actor)) {
         auto type = world_.Objects().AcquireType(world_.Access(), actor);
         Log::Error(LogNetGame,
@@ -254,9 +277,10 @@ void NetInterestSource::PlaceCustom(ObjectHandle actor, NetObjectId object,
     replication_.NotePlace(object, place ? &place.Value() : nullptr, isTeleport);
 }
 
-void NetInterestSource::NoteMoved(const MovedActor& moved, NetObjectId object) noexcept {
+void NetInterestSource::NoteMoved(const MovedActor& moved, NetObjectId object,
+                                  const Vec3d* known) noexcept {
     if (IsJudge(object)) {
-        PlaceCustom(moved.actor, object, moved.teleported);
+        PlaceCustom(moved.actor, object, moved.teleported, known);
         return;
     }
 
@@ -265,7 +289,7 @@ void NetInterestSource::NoteMoved(const MovedActor& moved, NetObjectId object) n
     }
 
     NetInterest& interest = replication_.Interest();
-    Place(moved.actor, object.Index(), moved.teleported);
+    Place(moved.actor, object.Index(), moved.teleported, known);
     if (interest.HasMembers(object.Index())) {
         // 뿌리가 커지면 붙은 것이 모두 멀어진다. 그것들에는 이동이 적히지 않는다.
         interest.NoteScale(object.Index(),
@@ -280,7 +304,8 @@ void NetInterestSource::Finish() noexcept {
     NetInterest& interest = replication_.Interest();
     // 뿌리가 되는 길은 대개 그 Actor를 움직인 것으로도 적는다. 적지 않는 길이 생겨도 옛 자리로
     // 판정하지 않게 다시 적는다.
-    interest.VisitNewRoots([this](uint32 root) noexcept { Place(ActorAt(root), root, false); });
+    interest.VisitNewRoots(
+        [this](uint32 root) noexcept { Place(ActorAt(root), root, false, nullptr); });
 
     uint32 from = 0;
     auto center = Result<Vec3d>::Failure(ErrorCode::NotFound);

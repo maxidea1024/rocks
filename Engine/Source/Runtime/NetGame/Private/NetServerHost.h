@@ -176,6 +176,14 @@ private:
     void HandleSocketFailure(ErrorCode error) noexcept;
     void UpdateTick() noexcept;
     void RecordTickStats() noexcept;
+    // 끝점의 시계가 모은 단계의 시간을 통계에 넣고 비운다.
+    void RecordStages(const AllocationStats& memory) noexcept;
+    // 진단 단계가 NetStatDetailed보다 낮으면 세지 않고 0이다.
+    AllocationStats CountAllocations() noexcept;
+    // 이 tick의 할당 수에 before 뒤의 것을 더한다. 그사이 진단 단계가 바뀌었으면 더하지 않는다.
+    void AddAllocations(const AllocationStats& before, const AllocationStats& after) noexcept;
+    void ReceiveOnce(GameInstance& game) noexcept;
+    void SendOnce() noexcept;
 
     NetHostShared& shared_;
     NetAuthNone unverified_;
