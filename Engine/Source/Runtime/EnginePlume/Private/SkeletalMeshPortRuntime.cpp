@@ -1,11 +1,14 @@
 #include "SkeletalMeshPortRuntime.h"
 
 #include "EnginePlumeLog.h"
+#include "PlumePortCompiledCalls.h"
 #include "PlumePortWorld.h"
 #include "PlumeSkinningDataCache.h"
+#include "PlumeUvMappingCache.h"
 #include "SkeletalMeshPortFunctions.h"
 #include "SkeletalMeshPortInstanceData.h"
 #include "SkeletalMeshPortMeshData.h"
+#include "SkeletalMeshPortNames.h"
 #include "SkeletalMeshPortResolve.h"
 #include "SkeletalMeshPortTransforms.h"
 
@@ -92,6 +95,55 @@ void WarnUserType(SkeletalMeshPortInstanceData& state, const SkeletalMeshPortSet
                  "{Type}, which is neither an actor nor a skeletal mesh component",
                  state.instance->SystemName(), settings.meshParameter.View(),
                  type ? type.Value().Name() : StringView("an unknown object"));
+}
+
+// 초기화 9(Docs/Design/Plume/09-DataPorts/09.21.8-Pu8g4UvMapping.ko.md — UE Init 1968–1995): UV
+// 찾기 함수를 부르고 메시가 있으면 World 캐시에서 UV 셋 uvSet 매핑을 연다. 정점 창이 없으면 메시
+// 검사가 이미 알렸으므로 조용히 매핑 없음이다. UV 셋이 음수이거나 채널 수 이상이면(UE는 음수를
+// 통과시켜 범위 밖을 읽는다 — PUD350) 또는 만들기가 실패하면 Warning 뒤 매핑 없음이다(초기화마다
+// 한 번 — UV 셋이 바뀌면 인스턴스를 다시 만든다).
+void OpenUvMapping(SkeletalMeshPortInstanceData& state, const PlumePortInstanceContext& context,
+                   int32 uvSet) noexcept {
+    namespace names = skeletal_mesh_port;
+    state.uvMappingUsed =
+        state.meshValid &&
+        PlumePortCallsAny(context.compiled, context.source, [](StringView function) noexcept {
+            return function == names::GetTriangleCoordAtUV ||
+                   function == names::GetTriangleCoordInAabb;
+        });
+    if (!state.uvMappingUsed || !state.lod.HasValue() || state.manager == nullptr) {
+        return;
+    }
+
+    const uint32 channels = state.lod->TexCoordChannels();
+    if (uvSet < 0 || static_cast<uint32>(uvSet) >= channels) {
+        Log::Warning(LogEnginePlume,
+                     "Plume port SkeletalMeshPort of system {System} cannot build a UV mapping for "
+                     "UV set {UvSet} - mesh {Mesh} has {Count} UV channels",
+                     context.instance->SystemName(), uvSet, state.meshAsset, channels);
+        return;
+    }
+
+    const PlumeWorldSubsystem* plume = PlumeWorldSubsystem::FromInstance(*context.instance);
+    PlumeUvMappingCache* cache = plume != nullptr ? plume->UvMappings() : nullptr;
+    if (cache == nullptr) {
+        // 오지 않는다: manager가 있으면 subsystem이 있고(PlumePortWorldOf) 캐시는 subsystem
+        // 초기화가 만든다(AcquireSkinning과 같은 방어).
+        return;
+    }
+
+    auto mapping = cache->Acquire(*state.manager, state.lease, state.meshObject, state.lodIndex,
+                                  static_cast<uint32>(uvSet), *state.lod);
+    if (!mapping) {
+        Log::Warning(LogEnginePlume,
+                     "Plume port SkeletalMeshPort of system {System} could not build the UV "
+                     "mapping of mesh {Mesh} ({Error})",
+                     context.instance->SystemName(), state.meshAsset,
+                     ErrorCodeName(mapping.Error()));
+        return;
+    }
+
+    state.uvMapping = Move(mapping.Value());
 }
 
 } // namespace
@@ -300,6 +352,7 @@ SkeletalMeshPortRuntime::InitInstance(void* data,
         return opened;
     }
 
+    OpenUvMapping(*state, context, settings_.uvSetIndex);
     return Result<void>::Success();
 }
 

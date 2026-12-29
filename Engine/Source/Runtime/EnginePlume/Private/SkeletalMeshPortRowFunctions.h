@@ -75,4 +75,8 @@ ErrorCode RandomFilteredVertexRows(const PlumeVmExternalContext& context) noexce
 ErrorCode GetFilteredVertexCountRows(const PlumeVmExternalContext& context) noexcept;
 ErrorCode GetFilteredVertexRows(const PlumeVmExternalContext& context) noexcept;
 
+// UV 찾기(SkeletalMeshPortUvFunctions.cpp)
+ErrorCode GetTriangleCoordAtUVRows(const PlumeVmExternalContext& context) noexcept;
+ErrorCode GetTriangleCoordInAabbRows(const PlumeVmExternalContext& context) noexcept;
+
 } // namespace rocks::skeletal_mesh_port_vm

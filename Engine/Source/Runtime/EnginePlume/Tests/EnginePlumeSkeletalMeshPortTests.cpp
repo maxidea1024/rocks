@@ -28,8 +28,9 @@
 // SkeletalMeshPort 등록·판 올리기·결합·포트 객체 시험이다(Docs/Design/Plume/09-DataPorts/
 // 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.12절 "등록·결합·판"): 서술 함수 58개의 UE 차례·판·
 // flag·설명 key, 결합하는 함수 성분 수(UE 서명에서 옮긴 값 — 결합 테이블과 따로 적어 대조), 판 1–3
-// 이름 표, 결합(UV 찾기 둘만 PU8g4d까지 NotFound), Equals·복사의 모든 칸, 실행 사본(태그·제외 뼈),
-// 로드 의존. 함수 값은 EnginePlumeSkeletalMeshBoneTests.cpp·SurfaceTests.cpp가 본다.
+// 이름 표, 결합(서술 함수 모두 — PU8g4d로 UV 찾기 둘까지), Equals·복사의 모든 칸, 실행
+// 사본(태그·제외 뼈), 로드 의존. 함수 값은 EnginePlumeSkeletalMeshBoneTests.cpp·SurfaceTests.cpp가
+// 본다.
 namespace engine_plume_skeletal_mesh_port_tests_file {
 
 using namespace rocks;
@@ -104,7 +105,7 @@ constexpr StringView ExpectedNames[FunctionCount] = {
 };
 
 // 결합하는 함수의 UE 서명 성분 수다(int·bool 1, RandInfo 3, position·vec3 3, quat·color 4,
-// vec2 2, MeshTriCoordinate 4). UV 찾기 둘(PU8g4d)만 빠진다.
+// vec2 2, MeshTriCoordinate 4). 서술 함수 모두다(PU8g4d — UV 찾기 둘까지).
 struct BoundShape {
     StringView name;
     uint32 inputs;
@@ -168,6 +169,8 @@ constexpr BoundShape BoundShapes[] = {
     {"RandomFilteredVertex", 3, 1},
     {"GetFilteredVertexCount", 0, 1},
     {"GetFilteredVertex", 1, 1},
+    {"GetTriangleCoordAtUV", 4, 5},
+    {"GetTriangleCoordInAabb", 5, 5},
 };
 
 const BoundShape* FindBoundShape(StringView name) noexcept {
@@ -333,7 +336,7 @@ TEST(EnginePlumeSkeletalMeshPort_Upgrade) {
 }
 
 // 결합: 뼈·소켓·bounds·삼각형·정점 함수는 서술 성분 수로 되고 성분·판·specifier가 어긋나면
-// NotFound다. UV 찾기 둘은 PU8g4d까지 NotFound다.
+// NotFound다. 서술 함수가 모두 결합한다(PU8g4d — UV 찾기 둘까지). 서술에 없는 이름은 NotFound다.
 TEST(EnginePlumeSkeletalMeshPort_Bind) {
     PlumeTypeId type;
     const PlumePortClassDesc* desc = SkeletalMeshDesc(type);
@@ -381,6 +384,7 @@ TEST(EnginePlumeSkeletalMeshPort_Bind) {
     }
 
     CHECK(bound == sizeof(BoundShapes) / sizeof(BoundShapes[0]));
+    CHECK(bound == desc->functions.Size());
     CHECK(notFound(bind("GetTriPosition", 4, 3)));
 }
 

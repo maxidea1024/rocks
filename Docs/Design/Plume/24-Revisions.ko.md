@@ -271,3 +271,4 @@
 - [24.159 PU8g4a 기반 구현](24-Revisions/24.159-Pu8g4aImplementation.ko.md)
 - [24.160 PU8g4b 런타임 1 구현](24-Revisions/24.160-Pu8g4bImplementation.ko.md)
 - [24.161 PU8g4c 런타임 2 구현](24-Revisions/24.161-Pu8g4cImplementation.ko.md)
+- [24.162 PU8g4d UV 찾기 구현](24-Revisions/24.162-Pu8g4dImplementation.ko.md)

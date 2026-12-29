@@ -7,8 +7,7 @@
 
 // SkeletalMesh 포트 결합 테이블이다(Docs/Design/Plume/09-DataPorts/
 // 09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.3절 — UE GetVMExternalFunction의 뼈·소켓·bounds·삼각형·
-// 정점 갈래). 성분 수는 VM slot 수다(9.8절). UV 찾기 둘(GetTriangleCoordAtUV·InAabb)은 PU8g4d가
-// 더한다.
+// 정점·UV 찾기 갈래). 성분 수는 VM slot 수다(9.8절).
 namespace rocks {
 
 namespace {
@@ -97,6 +96,12 @@ constexpr SkeletalMeshFunctionShape SkeletalMeshBindShapes[] = {
     {names::RandomFilteredVertex, names::RandInfoSlots, 1, &vm::RandomFilteredVertexRows},
     {names::GetFilteredVertexCount, 0, 1, &vm::GetFilteredVertexCountRows},
     {names::GetFilteredVertex, 1, 1, &vm::GetFilteredVertexRows},
+    // UV 찾기: 입력 Enabled·UV·Tolerance(AtUV) 또는 Enabled·UvMin·UvMax(InAabb), 출력
+    // Coord·IsValid.
+    {names::GetTriangleCoordAtUV, 1 + names::Vec2Slots + 1, names::TriCoordSlots + 1,
+     &vm::GetTriangleCoordAtUVRows},
+    {names::GetTriangleCoordInAabb, 1 + 2 * names::Vec2Slots, names::TriCoordSlots + 1,
+     &vm::GetTriangleCoordInAabbRows},
 };
 
 } // namespace

@@ -14,6 +14,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -42,6 +43,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -101,8 +103,9 @@ inline constexpr uint64 SkinnedSourceContextHigh = 0x504c534b53524300ull;
 // LOD 1 사각형 하나 — 정점 4·삼각형 2)과 영역 다섯. Small: 사각형 하나 LOD 하나(영역 없음).
 // NoLods: 렌더 LOD 없음. Server: 정점 byte가 빠진 LOD 하나(전용 서버 쿠킹). NoSkeleton: 스켈레톤
 // 참조가 없는 Small(기본 메시 길에서만 쓴다 — 컴포넌트는 읽지 못한다). BadRegion: 영역 Arms의 쿠킹
-// lodTriangleCount를 3으로 고친 Body(로드 검증 위반 — 기본 메시 길에서만 쓴다). Missing은
-// 매니페스트에 없다.
+// lodTriangleCount를 3으로 고친 Body(로드 검증 위반 — 기본 메시 길에서만 쓴다). UvQuad: leg에
+// 붙은 사각형 하나 LOD 하나(UV 한 채널 = 꼭짓점 / 크기 — (0, 0)·(1, 0)·(1, 1)·(0, 1), PU8g4d UV
+// 찾기). Missing은 매니페스트에 없다.
 inline constexpr uint64 SkeletonBody = 61;
 inline constexpr uint64 MeshBody = 62;
 inline constexpr uint64 MeshSmall = 63;
@@ -110,9 +113,10 @@ inline constexpr uint64 MeshNoLods = 64;
 inline constexpr uint64 MeshServer = 65;
 inline constexpr uint64 MeshNoSkeleton = 66;
 inline constexpr uint64 MeshBadRegion = 67;
-inline constexpr uint64 MeshMissing = 68;
+inline constexpr uint64 MeshUvQuad = 68;
+inline constexpr uint64 MeshMissing = 69;
 inline constexpr uint64 FirstPackage = SkeletonBody;
-inline constexpr usize PackageCount = MeshBadRegion - SkeletonBody + 1;
+inline constexpr usize PackageCount = MeshUvQuad - SkeletonBody + 1;
 
 // Body 영역(메시 samplingRegions 차례)이다. Arms: LOD 0 사각형 0(면적 가중 — 넓이 100). Hands:
 // LOD 0 사각형 1(면적 가중 — 넓이 400). Legs: LOD 1 사각형(가중 없음). Empty: LOD 0, 삼각형 없음.
@@ -364,6 +368,23 @@ struct SkeletalMeshWorldRig {
                AddRenderLod(mesh, bulk, vertices.View(), indices.View(), false, 0.0f);
     }
 
+    // UV가 꼭짓점 / 크기인 사각형 하나(leg)의 LOD 하나다.
+    bool FillUvQuad(SkeletalMesh& mesh, MemoryBulkSource& bulk) noexcept {
+        Array<SkinnedLodVertex> vertices(allocator);
+        Array<uint32> indices(allocator);
+        if (!AppendSkinnedQuad(vertices, indices, 0.0f, BodyQuadSizes[0],
+                               static_cast<uint16>(BoneLeg))) {
+            return false;
+        }
+
+        for (SkinnedLodVertex& vertex : vertices) {
+            vertex.base.uvs[0] = Vec2(vertex.base.position.x / BodyQuadSizes[0],
+                                      vertex.base.position.y / BodyQuadSizes[0]);
+        }
+
+        return AddRenderLod(mesh, bulk, vertices.View(), indices.View(), false, 0.0f);
+    }
+
     // 정점 byte가 빠진 LOD다(섹션·정점 수·boneMap은 남는다 — 전용 서버 쿠킹).
     bool FillServer(SkeletalMesh& mesh) noexcept {
         auto lod = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
@@ -401,6 +422,8 @@ struct SkeletalMeshWorldRig {
             return FillServer(mesh);
         case MeshNoLods:
             return true;
+        case MeshUvQuad:
+            return FillUvQuad(mesh, bulk);
         default:
             return false;
         }
@@ -432,7 +455,8 @@ struct SkeletalMeshWorldRig {
 
     bool WriteAssets() noexcept {
         return AddSkeleton() && AddMesh(MeshBody) && AddMesh(MeshSmall) && AddMesh(MeshNoLods) &&
-               AddMesh(MeshServer) && AddMesh(MeshNoSkeleton) && AddMesh(MeshBadRegion);
+               AddMesh(MeshServer) && AddMesh(MeshNoSkeleton) && AddMesh(MeshBadRegion) &&
+               AddMesh(MeshUvQuad);
     }
 
     // --- 실행 ---
@@ -677,13 +701,16 @@ struct SkeletalMeshWorldRig {
 };
 
 // 효과 인스턴스에 붙인 SkeletalMesh 포트 실행 객체 하나다(묶음처럼 0으로 채운 16 byte 정렬 블록).
-// Rebuild는 묶음의 다시 만들기(지우고 다시 초기화)와 같다.
+// Rebuild는 묶음의 다시 만들기(지우고 다시 초기화)와 같다. compiled가 있으면 초기화가 그 컴파일
+// 결과의 근원 0 호출을 본다(UV 찾기 함수가 있으면 UV 매핑을 연다 — PU8g4d).
 struct SkinnedPortInstance {
     SkinnedPortInstance(Allocator& allocator, SkeletalMeshPortSettings settings,
-                        const PlumeSystemInstance* instance) noexcept
+                        const PlumeSystemInstance* instance,
+                        const PlumeCompiledSystemData* compiled = nullptr) noexcept
         : runtime(allocator, Move(settings)) {
         plume_hand_test::Need(instance != nullptr, "skeletal mesh port test needs an instance");
         context.instance = instance;
+        context.compiled = compiled;
         Init();
     }
 
