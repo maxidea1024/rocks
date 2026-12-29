@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphCache.h>
 #include <TextLayout/GlyphGeometry.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -31,8 +32,17 @@ constexpr usize TrueDistanceChannel = 3;
 
 struct Fixture {
     SystemAllocator allocator;
-    UniquePtr<text::TextBackend> backend;
-    UniquePtr<text::BackendFace> face;
+    UniquePtr<text::FontFaceCache> faces;
+    // faces가 소유한다.
+    text::TextBackend* backend = nullptr;
+    text::BackendFace* face = nullptr;
+    text::FontFaceId id{};
+
+    ~Fixture() noexcept {
+        if (!id.IsNull()) {
+            faces->Release(id);
+        }
+    }
 
     bool Open(const char* path) noexcept {
         if (!textlayouttest::EnsureTextLibraries()) {
@@ -44,7 +54,13 @@ struct Fixture {
             return false;
         }
 
-        backend = Move(created.Value());
+        auto made = text::FontFaceCache::TryCreate(allocator, Move(created.Value()));
+        if (!made) {
+            return false;
+        }
+
+        faces = Move(made.Value());
+        backend = &faces->Backend();
         Array<uint8> bytes(allocator);
         if (!textlayouttest::ReadTestFile(path, bytes)) {
             return false;
@@ -56,12 +72,18 @@ struct Fixture {
             return false;
         }
 
-        auto opened = backend->OpenFace({.data = Move(data.Value())});
+        auto acquired = faces->Acquire({.data = Move(data.Value())});
+        if (!acquired) {
+            return false;
+        }
+
+        id = acquired.Value();
+        auto opened = faces->Open(id);
         if (!opened) {
             return false;
         }
 
-        face = Move(opened.Value());
+        face = opened.Value();
         return true;
     }
 
@@ -87,7 +109,7 @@ uint8 DistanceAt(const text::GlyphBitmap& bitmap, int32 x, int32 y) noexcept {
 TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
@@ -129,7 +151,7 @@ TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
     CHECK(fixture.face->ExtractGeometry(1u << 20, geometry).Error() == ErrorCode::InvalidArgument);
     Fixture emoji;
     CHECK(emoji.Open(EmojiPath));
-    if (emoji.face.Get() != nullptr) {
+    if (emoji.face != nullptr) {
         CHECK(emoji.face->ExtractGeometry(emoji.face->GlyphIndex(0x1F600), geometry).Error() ==
               ErrorCode::Unsupported);
     }
@@ -138,7 +160,7 @@ TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
 TEST(TextLayoutBackend_GeneratesDistanceFields) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
@@ -198,11 +220,11 @@ TEST(TextLayoutBackend_GeneratesDistanceFields) {
 TEST(TextLayoutBackend_GlyphCacheDistanceFieldPlaceholders) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
-    auto created = text::GlyphCache::TryCreate(fixture.allocator, {}, fixture.backend.Get());
+    auto created = text::GlyphCache::TryCreate(fixture.allocator, *fixture.faces, {});
     if (!created) {
         CHECK(false);
         return;
@@ -211,7 +233,7 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldPlaceholders) {
     text::GlyphCache& cache = *created.Value();
     const auto key = [&](uint32 codePoint, text::FontRasterMode mode,
                          float size = TestSize) noexcept {
-        return text::GlyphKey{.face = fixture.face.Get(),
+        return text::GlyphKey{.face = fixture.id,
                               .glyphIndex = fixture.face->GlyphIndex(codePoint),
                               .size = size,
                               .scale = 1.0f,
@@ -282,11 +304,11 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldSpreadCategories) {
 
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
-    auto created = text::GlyphCache::TryCreate(fixture.allocator, {}, fixture.backend.Get());
+    auto created = text::GlyphCache::TryCreate(fixture.allocator, *fixture.faces, {});
     if (!created) {
         CHECK(false);
         return;
@@ -294,7 +316,7 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldSpreadCategories) {
 
     text::GlyphCache& cache = *created.Value();
     const auto key = [&](float outline) noexcept {
-        return text::GlyphKey{.face = fixture.face.Get(),
+        return text::GlyphKey{.face = fixture.id,
                               .glyphIndex = fixture.face->GlyphIndex('I'),
                               .size = TestSize,
                               .scale = 1.0f,

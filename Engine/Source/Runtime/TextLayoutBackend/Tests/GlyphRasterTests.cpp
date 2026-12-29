@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphCache.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 
@@ -31,8 +32,17 @@ constexpr uint64 CoverageToleranceDivisor = 50;
 
 struct Fixture {
     SystemAllocator allocator;
-    UniquePtr<text::TextBackend> backend;
-    UniquePtr<text::BackendFace> face;
+    UniquePtr<text::FontFaceCache> faces;
+    // faces가 소유한다.
+    text::TextBackend* backend = nullptr;
+    text::BackendFace* face = nullptr;
+    text::FontFaceId id{};
+
+    ~Fixture() noexcept {
+        if (!id.IsNull()) {
+            faces->Release(id);
+        }
+    }
 
     bool Open(const char* path) noexcept {
         if (!textlayouttest::EnsureTextLibraries()) {
@@ -44,7 +54,13 @@ struct Fixture {
             return false;
         }
 
-        backend = Move(created.Value());
+        auto made = text::FontFaceCache::TryCreate(allocator, Move(created.Value()));
+        if (!made) {
+            return false;
+        }
+
+        faces = Move(made.Value());
+        backend = &faces->Backend();
         Array<uint8> bytes(allocator);
         if (!textlayouttest::ReadTestFile(path, bytes)) {
             return false;
@@ -56,12 +72,18 @@ struct Fixture {
             return false;
         }
 
-        auto opened = backend->OpenFace({.data = Move(data.Value())});
+        auto acquired = faces->Acquire({.data = Move(data.Value())});
+        if (!acquired) {
+            return false;
+        }
+
+        id = acquired.Value();
+        auto opened = faces->Open(id);
         if (!opened) {
             return false;
         }
 
-        face = Move(opened.Value());
+        face = opened.Value();
         return true;
     }
 
@@ -95,7 +117,7 @@ bool HasFullCoverage(const text::GlyphBitmap& bitmap) noexcept {
 TEST(TextLayoutBackend_RasterizesAlphaGlyph) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
@@ -137,7 +159,7 @@ TEST(TextLayoutBackend_SpanRasterMatchesStandardPath) {
     // 외곽선 없이 span 경로(UE OutlineFontRenderMethod 1)로 그려도 같은 coverage다.
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
@@ -171,7 +193,7 @@ TEST(TextLayoutBackend_SpanRasterMatchesStandardPath) {
 TEST(TextLayoutBackend_OutlineAndSkew) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
@@ -236,7 +258,7 @@ TEST(TextLayoutBackend_ColorBitmapStrikeScaling) {
     // 줄이고(UE GetBitmapAtlasScale), 크면 그대로 두고 bitmapRenderScale로 GPU가 키운다.
     Fixture fixture;
     CHECK(fixture.Open(EmojiPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
@@ -265,17 +287,17 @@ TEST(TextLayoutBackend_ColorBitmapStrikeScaling) {
 TEST(TextLayoutBackend_GlyphCacheWithRealFaces) {
     Fixture fixture;
     CHECK(fixture.Open(NanumPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
-    auto cache = text::GlyphCache::TryCreate(fixture.allocator, {});
+    auto cache = text::GlyphCache::TryCreate(fixture.allocator, *fixture.faces, {});
     if (!cache) {
         CHECK(false);
         return;
     }
 
-    const text::GlyphKey key{.face = fixture.face.Get(),
+    const text::GlyphKey key{.face = fixture.id,
                              .glyphIndex = fixture.face->GlyphIndex(HangulHan),
                              .size = TestSize,
                              .scale = 1.0f};

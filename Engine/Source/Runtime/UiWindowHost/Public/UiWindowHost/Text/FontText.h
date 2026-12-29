@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <TextLayout/CompositeFont.h>
+#include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphCache.h>
 #include <TextLayout/LineBreaks.h>
 #include <TextLayout/TextShaping.h>
@@ -30,6 +31,10 @@
 // 그리기 목록 기록 때 그 배율로 다시 래스터한다(GlyphResolver — UE FontScale, Docs/Design/UiToolkit
 // 19.2절). 그렇게 넣은 글리프 화소는 그 프레임의 그리기 전에 Upload가 올린다(UiWindowSet::
 // SetFontText를 주면 창 묶음이 부른다).
+//
+// 글꼴 face는 글자가 처음 필요로 할 때 연다(Docs/Design/Font 13.3절). 글꼴 파일이 늘 있어야 하는
+// 호스트는 Initialize 뒤 OpenAllFaces로 오류를 미리 안다. 글리프가 atlas를 넘치면 cache가 비움을
+// 요청하고, 호스트가 프레임 앞에서 부르는 BeginFrame이 비운다.
 namespace rocks::ui {
 
 class ROCKS_UIWINDOWHOST_API FontText final : public GlyphResolver {
@@ -46,9 +51,36 @@ public:
     // backend(소유를 넘겨받는다)와 조합 글꼴 설정(spec — 호출 동안만 유효, face 데이터는 공유
     // 포인터로 붙잡는다)으로 조합 글꼴과 글리프 cache를 준비한다. 두 번 부르면 Busy, backend가 비면
     // InvalidArgument, 글꼴 오류는 그 오류다. 먼저 SetCulture로 정한 글꼴 언어가 있으면 조합 글꼴에
-    // 넣는다(그 할당 실패는 OutOfMemory — 아무것도 준비하지 않은 상태로 남는다).
+    // 넣는다(그 할당 실패는 OutOfMemory — 아무것도 준비하지 않은 상태로 남는다). cacheSettings는
+    // atlas 크기 등이다(에디터는 더 큰 atlas를 쓴다). 글꼴 파일은 아직 읽지 않으므로 파일·형식
+    // 오류는 여기서 나지 않는다(OpenAllFaces).
     Result<void> Initialize(UniquePtr<text::TextBackend> backend,
-                            const text::CompositeFontSpec& spec) noexcept;
+                            const text::CompositeFontSpec& spec,
+                            const text::GlyphCacheSettings& cacheSettings = {}) noexcept;
+
+    // 조합 글꼴의 모든 face를 지금 연다. 하나가 실패해도 나머지를 열고 첫 오류를 돌려준다.
+    // Initialize 전이면 NotReady다.
+    Result<void> OpenAllFaces() noexcept;
+
+    // 다음 BeginFrame이 글리프 cache를 비우게 한다(UE Slate.FlushFontCache). Initialize 전이면
+    // 아무것도 하지 않는다.
+    void RequestFlush() noexcept;
+
+    // 비울 때 앞 비움 뒤로 쓰지 않은 face를 닫을지다(ui.font.unload_face_data_on_flush — 기본 참,
+    // UE Slate.UnloadFreeTypeDataOnFlush).
+    void SetUnloadFacesOnFlush(bool unload) noexcept {
+        unloadFacesOnFlush_ = unload;
+    }
+
+    // 프레임 경계다. 요청된 비움이 있으면 글리프 cache와 GPU 텍스처를 비우고 쓰지 않는 face를 닫은
+    // 뒤 참을 돌려준다 — ShapingGeneration과 ResourceRevision이 오르므로 부른 쪽이 이 글꼴을 쓰는
+    // 모든 화면에 Application::InvalidateTextShaping을 부른다. 앞에서 기록하고 아직 제출하지 않은
+    // 그리기 목록이 없는 자리에서, 이 글꼴을 쓰는 화면을 배치하기 전에 프레임마다 한 번 부른다
+    // (UiWindowSet은 Step이 부른다). Initialize 전이면 거짓이다.
+    //
+    // 사용 예(창 묶음 없이 화면을 그리는 호스트):
+    //   if (font.BeginFrame()) { app.InvalidateTextShaping(); }
+    bool BeginFrame() noexcept;
 
     // 글꼴 언어(조합 글꼴의 culture 우선 구간 — 예: "ja"면 한자를 일본어 글꼴로)를 정한다
     // (Docs/Design/Localization 9.3절 LZ3f1 — UiWindowSet이 공급자 문맥의 Culture()로 부른다).
@@ -61,8 +93,8 @@ public:
         return culture_.View();
     }
 
-    // 글꼴 언어·래스터 정책·한글 줄바꿈 방식이 바뀐 횟수다(TextShaper::ShapingGeneration — 묶인
-    // 레이블이 다시 셰이핑할지 본다).
+    // 글꼴 언어·래스터 정책·한글 줄바꿈 방식이 바뀌거나 글리프 cache를 비운
+    // 횟수다(TextShaper::ShapingGeneration — 묶인 레이블이 다시 셰이핑할지 본다).
     uint64 ShapingGeneration() const noexcept {
         return generation_;
     }
@@ -153,6 +185,11 @@ public:
     Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,
                                   const PaintGlyphOutline& outline) noexcept override;
 
+    // GlyphResolver: 글리프 텍스처를 비운 횟수다(BeginFrame).
+    uint64 ResourceRevision() const noexcept override {
+        return resourceRevision_;
+    }
+
 private:
     // skew는 자른 값이다.
     Result<void> Shape(TextLabel& label, StringView value, float size, StringView typeface,
@@ -171,7 +208,7 @@ private:
     // cache 텍스처를 GPU에 맞추고 브러시 handle을 채워 클러스터 순(안정)으로 out에 둔다.
     Result<void> PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyph>& out) noexcept;
     // face의 cache 키다(face 거리장 설정과 정책으로 래스터 방식을 고른다).
-    text::GlyphKey MakeKey(text::BackendFace* face, uint32 glyphIndex, float size, float skew,
+    text::GlyphKey MakeKey(text::FontFaceId face, uint32 glyphIndex, float size, float skew,
                            float scale, const text::GlyphOutline& outline) const noexcept;
 
     // 거리장 생성 worker다(Task 모듈 형을 공개 헤더에 드러내지 않게 감춘다).
@@ -182,12 +219,15 @@ private:
 
     Allocator& allocator_;
     GlyphCacheTextures textures_;
-    UniquePtr<text::TextBackend> backend_;
+    // backend와 연 face를 쥔다. font_와 cache_가 가리키므로 먼저 두고 나중에 부순다.
+    UniquePtr<text::FontFaceCache> faces_;
     UniquePtr<text::ResolvedCompositeFont> font_;
     UniquePtr<text::GlyphCache> cache_;
     UniquePtr<DistanceFieldWorker> worker_;
     String culture_;
     uint64 generation_ = 0;
+    uint64 resourceRevision_ = 0;
+    bool unloadFacesOnFlush_ = true;
     text::FontRasterPolicy policy_{};
     text::HangulWrapping hangulWrapping_ = text::HangulWrapping::Word;
     // 반영한 거리장이 있는데 아직 PumpDistanceFields가 참으로 알리지 못했다.

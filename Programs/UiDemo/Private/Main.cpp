@@ -722,6 +722,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     auto backend = text::CreateTextBackend({.allocator = &allocator});
     Result<void> initialized = backend ? font.Initialize(Move(backend.Value()), fonts.Spec())
                                        : Result<void>::Failure(backend.Error());
+    if (initialized) {
+        // 도구 글꼴 파일의 오류를 시작할 때 안다.
+        initialized = font.OpenAllFaces();
+    }
+
     if (!initialized) {
         Log::Error(LogUiDemo, "The gallery font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
@@ -1144,6 +1149,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+        windows.SetFontUnloadFacesSource(
+            Delegate<bool()>::CreateStatic(&ReadUiFontUnloadFacesOnFlush));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
         // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.

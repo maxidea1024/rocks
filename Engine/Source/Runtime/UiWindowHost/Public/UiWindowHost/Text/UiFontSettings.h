@@ -19,6 +19,9 @@ class ConfigContext;
 //   — 20.12절).
 // - ui.font.distance_field_level(기본 2, UE UI.SlateSDFText.ResolutionLevel): 1 low·2 medium·3 high
 //   해상도다.
+// - ui.font.unload_face_data_on_flush(기본 true, UE Slate.UnloadFreeTypeDataOnFlush): 글리프
+// cache를
+//   비울 때 쓰지 않는 글꼴 face를 닫는다.
 // - ui.text.hangul_wrapping(기본 1, UE Localization.HangulTextWrappingMethod): 0이면 한글 음절
 //   사이마다, 1이면 단어 단위로 줄을 나눈다. 다른 값은 UE처럼 1이다.
 //
@@ -38,6 +41,9 @@ ROCKS_UIWINDOWHOST_API Result<void> RegisterUiFontSettings(config::ConfigContext
 // 이하는 low, 3 이상은 high로 고른다. 설정 문맥이 묶인 스레드에서만 부른다(아니면 Fatal — CVar::Get
 // 계약).
 ROCKS_UIWINDOWHOST_API text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept;
+
+// ui.font.unload_face_data_on_flush를 읽는다. 스레드 조건은 위와 같다.
+ROCKS_UIWINDOWHOST_API bool ReadUiFontUnloadFacesOnFlush() noexcept;
 
 // ui.text.hangul_wrapping을 읽는다. 스레드 조건은 위와 같다.
 ROCKS_UIWINDOWHOST_API text::HangulWrapping ReadUiHangulWrapping() noexcept;

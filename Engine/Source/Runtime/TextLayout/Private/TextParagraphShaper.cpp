@@ -23,12 +23,13 @@ constexpr char ParagraphLineFeed = '\n';
 Result<FontMetrics> MetricsOf(ResolvedCompositeFont& font, StringView typeface, float size,
                               float scale) noexcept {
     const FontSelection selection =
-        font.Select(ParagraphMetricsCodePoint, typeface, {}, FontFallback::None);
-    if (selection.face == nullptr) {
-        return Result<FontMetrics>::Failure(ErrorCode::NotFound);
+        font.Select(ParagraphMetricsCodePoint, typeface, FontFallback::None);
+    if (selection.face.IsNull()) {
+        return Result<FontMetrics>::Failure(selection.error);
     }
 
-    return selection.face->Metrics(size, scale);
+    auto face = font.Faces().Open(selection.face);
+    return face ? face.Value()->Metrics(size, scale) : Result<FontMetrics>::Failure(face.Error());
 }
 
 // 오름차순 경계 목록에 offset이 있는지다.

@@ -34,8 +34,8 @@ float StrikeScale(FT_Face face) noexcept {
     return static_cast<float>(face->size->metrics.x_scale) / Fixed16Dot16Scale;
 }
 
-Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
-                              const ShapeRunRequest& request, Array<ShapedGlyph>& out) noexcept {
+Result<void> ShapeKerningOnly(FT_Face face, FT_Int32 flags, const ShapeRunRequest& request,
+                              Array<ShapedGlyph>& out) noexcept {
     const usize first = out.Size();
     const float strikeScale = StrikeScale(face);
     usize offset = 0;
@@ -59,7 +59,6 @@ Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
         }
 
         ShapedGlyph shaped;
-        shaped.face = owner;
         shaped.glyphIndex = glyph;
         shaped.cluster = request.clusterBase + static_cast<uint32>(offset);
         shaped.advance = static_cast<float>(advance) / Fixed16Dot16Scale * strikeScale;
@@ -115,11 +114,11 @@ FT_Int32 LoadFlags(FontHinting hinting, bool antialiasing, bool scalable) noexce
     }
 }
 
-Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, FontHinting hinting,
+Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, FontHinting hinting,
                       const ShapeRunRequest& request, Array<ShapedGlyph>& out) noexcept {
     const FT_Int32 flags = LoadFlags(hinting, true, FT_IS_SCALABLE(face) != 0);
     if (!request.fullShaping) {
-        return ShapeKerningOnly(face, owner, flags, request, out);
+        return ShapeKerningOnly(face, flags, request, out);
     }
 
     // 문맥은 text를 그 위치에 품어야 한다.
@@ -178,7 +177,6 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
     const float strikeScale = StrikeScale(face);
     for (unsigned int index = 0; result && index < count; ++index) {
         ShapedGlyph shaped;
-        shaped.face = owner;
         shaped.glyphIndex = infos[index].codepoint;
         shaped.cluster = request.clusterBase + (infos[index].cluster - itemOffset);
         shaped.advance =

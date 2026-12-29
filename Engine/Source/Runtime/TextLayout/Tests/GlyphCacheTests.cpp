@@ -27,74 +27,15 @@ constexpr int32 FakeBearingX = 3;
 constexpr int32 FakeBearingY = 7;
 constexpr uint8 FakeCoverage = 200;
 
-// 결과가 모두 뻔한 가짜 face다. 래스터 호출 수를 센다.
-class FakeFace final : public text::BackendFace {
-public:
-    Result<void> Info(text::FontFaceInfo&) const noexcept override {
-        return Result<void>::Success();
-    }
-
-    Result<text::FontMetrics> Metrics(float, float) noexcept override {
-        return Result<text::FontMetrics>::Success({});
-    }
-
-    uint32 GlyphIndex(uint32 codePoint) noexcept override {
-        return codePoint;
-    }
-
-    Result<void> Shape(const text::ShapeRunRequest&, Array<text::ShapedGlyph>&) noexcept override {
-        return Result<void>::Success();
-    }
-
-    Result<void> Rasterize(const text::GlyphRasterRequest& request,
-                           text::GlyphBitmap& out) noexcept override {
-        ++rasterCount;
-        if (request.glyphIndex == FailingGlyph) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        if (request.glyphIndex == OutOfMemoryGlyph) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        const bool color = request.glyphIndex >= ColorGlyphBase;
-        const uint32 side = color ? request.glyphIndex - ColorGlyphBase : request.glyphIndex;
-        out.content = color ? text::FontAtlasContent::Color : text::FontAtlasContent::Alpha;
-        out.width = static_cast<int32>(side);
-        out.height = static_cast<int32>(side);
-        out.bearingX = FakeBearingX;
-        out.bearingY = FakeBearingY;
-        out.supportsOutline = true;
-        const usize bytes =
-            static_cast<usize>(side) * side * text::FontAtlasBytesPerPixel(out.content);
-        if (!out.pixels.TryResize(bytes)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        memset(out.pixels.Data(), FakeCoverage, bytes);
-        return Result<void>::Success();
-    }
-
-    Result<void> ExtractGeometry(uint32, text::GlyphGeometry&) noexcept override {
-        return geometry ? Result<void>::Success() : Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    int32 rasterCount = 0;
-    // 참이면 geometry를 준다(가짜 backend가 거리장을 만든다).
-    bool geometry = false;
-};
-
-// 거리장만 만드는 가짜 backend다. side 화소 정사각 거리장을 내고, failWiderThan보다 넓은 바깥
-// spread는 만들지 못한다(0이면 늘 만든다).
+// 가짜 face를 열고 거리장을 만드는 backend다. side 화소 정사각 거리장을 내고, failWiderThan보다
+// 넓은 바깥 spread는 만들지 못한다(0이면 늘 만든다).
 class FakeFieldBackend final : public text::TextBackend {
 public:
     Result<int32> CountSubFaces(const text::FontFaceData&) noexcept override {
         return Result<int32>::Failure(ErrorCode::Unsupported);
     }
 
-    Result<UniquePtr<text::BackendFace>> OpenFace(const text::FontFaceDesc&) noexcept override {
-        return Result<UniquePtr<text::BackendFace>>::Failure(ErrorCode::Unsupported);
-    }
+    Result<UniquePtr<text::BackendFace>> OpenFace(const text::FontFaceDesc&) noexcept override;
 
     Result<void> FindBoundaries(text::TextBoundaryKind, StringView, StringView,
                                 Array<usize>&) noexcept override {
@@ -146,14 +87,124 @@ public:
     // 다음 생성에서 한 번 부를 hook과 그 문맥이다.
     mutable void (*generating)(void*) noexcept = nullptr;
     void* context = nullptr;
+    // 연 face가 센 래스터 호출 수다.
+    int32 rasterCount = 0;
+    // 참이면 연 face가 geometry를 준다(거리장을 만든다).
+    bool geometry = false;
+    SystemAllocator faceAllocator;
+};
+
+// 결과가 모두 뻔한 가짜 face다. 래스터 호출 수를 연 backend에 센다.
+class FakeFace final : public text::BackendFace {
+public:
+    explicit FakeFace(FakeFieldBackend& owner) noexcept : owner_(owner) {
+    }
+
+    Result<void> Info(text::FontFaceInfo&) const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<text::FontMetrics> Metrics(float, float) noexcept override {
+        return Result<text::FontMetrics>::Success({});
+    }
+
+    uint32 GlyphIndex(uint32 codePoint) noexcept override {
+        return codePoint;
+    }
+
+    Result<void> Shape(const text::ShapeRunRequest&, Array<text::ShapedGlyph>&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> Rasterize(const text::GlyphRasterRequest& request,
+                           text::GlyphBitmap& out) noexcept override {
+        ++owner_.rasterCount;
+        if (request.glyphIndex == FailingGlyph) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (request.glyphIndex == OutOfMemoryGlyph) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        const bool color = request.glyphIndex >= ColorGlyphBase;
+        const uint32 side = color ? request.glyphIndex - ColorGlyphBase : request.glyphIndex;
+        out.content = color ? text::FontAtlasContent::Color : text::FontAtlasContent::Alpha;
+        out.width = static_cast<int32>(side);
+        out.height = static_cast<int32>(side);
+        out.bearingX = FakeBearingX;
+        out.bearingY = FakeBearingY;
+        out.supportsOutline = true;
+        const usize bytes =
+            static_cast<usize>(side) * side * text::FontAtlasBytesPerPixel(out.content);
+        if (!out.pixels.TryResize(bytes)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        memset(out.pixels.Data(), FakeCoverage, bytes);
+        return Result<void>::Success();
+    }
+
+    Result<void> ExtractGeometry(uint32, text::GlyphGeometry&) noexcept override {
+        return owner_.geometry ? Result<void>::Success()
+                               : Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+private:
+    FakeFieldBackend& owner_;
+};
+
+Result<UniquePtr<text::BackendFace>>
+FakeFieldBackend::OpenFace(const text::FontFaceDesc&) noexcept {
+    auto made = UniquePtr<FakeFace>::TryMake(faceAllocator, *this);
+    return made ? Result<UniquePtr<text::BackendFace>>::Success(Move(made.Value()))
+                : Result<UniquePtr<text::BackendFace>>::Failure(made.Error());
+}
+
+// 가짜 face 하나를 둔 face cache다. GlyphCache보다 먼저 선언한다.
+struct FakeFaces {
+    ~FakeFaces() noexcept {
+        if (!id.IsNull()) {
+            cache->Release(id);
+        }
+    }
+
+    bool Create(Allocator& allocator) noexcept {
+        const uint8 bytes[] = {1};
+        auto data = text::FontFaceData::TryCreate(allocator, bytes);
+        auto made = UniquePtr<FakeFieldBackend>::TryMake(allocator);
+        if (!data || !made) {
+            return false;
+        }
+
+        backend = made.Value().Get();
+        auto faces = text::FontFaceCache::TryCreate(allocator, Move(made.Value()));
+        if (!faces) {
+            return false;
+        }
+
+        cache = Move(faces.Value());
+        auto acquired = cache->Acquire({.data = Move(data.Value())});
+        if (!acquired) {
+            return false;
+        }
+
+        id = acquired.Value();
+        return true;
+    }
+
+    UniquePtr<text::FontFaceCache> cache;
+    // cache가 소유한다.
+    FakeFieldBackend* backend = nullptr;
+    text::FontFaceId id{};
 };
 
 constexpr text::AtlasRect Rect(uint32 x, uint32 y, uint32 width, uint32 height) noexcept {
     return {x, y, width, height};
 }
 
-text::GlyphKey Key(FakeFace& face, uint32 glyph) noexcept {
-    return {.face = &face, .glyphIndex = glyph, .size = 24.0f, .scale = 1.0f};
+text::GlyphKey Key(text::FontFaceId face, uint32 glyph) noexcept {
+    return {.face = face, .glyphIndex = glyph, .size = 24.0f, .scale = 1.0f};
 }
 
 // 24 pt(32 px)·거리장 ppem 32 MSDF 키다. 외곽선 2는 바깥 spread를 2/32에서 4/32 em으로 넓히고
@@ -161,8 +212,8 @@ text::GlyphKey Key(FakeFace& face, uint32 glyph) noexcept {
 constexpr uint32 FieldPpem = 32;
 constexpr float WideOutline = 2.0f;
 
-text::GlyphKey FieldKey(FakeFace& face, float outline) noexcept {
-    return {.face = &face,
+text::GlyphKey FieldKey(text::FontFaceId face, float outline) noexcept {
+    return {.face = face,
             .glyphIndex = 7,
             .size = 24.0f,
             .scale = 1.0f,
@@ -171,9 +222,9 @@ text::GlyphKey FieldKey(FakeFace& face, float outline) noexcept {
             .distanceFieldPpem = FieldPpem};
 }
 
-UniquePtr<text::GlyphCache> MakeCache(SystemAllocator& allocator) noexcept {
+UniquePtr<text::GlyphCache> MakeCache(SystemAllocator& allocator, FakeFaces& faces) noexcept {
     auto cache = text::GlyphCache::TryCreate(
-        allocator, {.alphaAtlasSize = SmallAtlas, .colorAtlasSize = SmallAtlas});
+        allocator, *faces.cache, {.alphaAtlasSize = SmallAtlas, .colorAtlasSize = SmallAtlas});
     return cache ? Move(cache.Value()) : UniquePtr<text::GlyphCache>();
 }
 
@@ -293,14 +344,15 @@ TEST(TextLayout_AtlasPageExplicitBytesPerPixel) {
 
 TEST(TextLayout_GlyphCacheFindsAndRemembers) {
     SystemAllocator allocator;
-    FakeFace face;
-    auto cache = MakeCache(allocator);
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    auto cache = MakeCache(allocator, faces);
     if (cache.Get() == nullptr) {
         CHECK(false);
         return;
     }
 
-    auto glyph = cache->FindOrAdd(Key(face, 10));
+    auto glyph = cache->FindOrAdd(Key(faces.id, 10));
     CHECK(glyph && glyph.Value().valid);
     if (glyph) {
         // bearing은 여백만큼 보정한다(UE: x − 여백, y + 여백).
@@ -311,24 +363,25 @@ TEST(TextLayout_GlyphCacheFindsAndRemembers) {
     }
 
     // 같은 키는 다시 래스터하지 않는다. 기울임·외곽선이 다르면 다른 키다.
-    auto again = cache->FindOrAdd(Key(face, 10));
-    CHECK(again && again.Value().rect == Rect(0, 0, 12, 12) && face.rasterCount == 1);
-    text::GlyphKey skewed = Key(face, 10);
+    auto again = cache->FindOrAdd(Key(faces.id, 10));
+    CHECK(again && again.Value().rect == Rect(0, 0, 12, 12) && faces.backend->rasterCount == 1);
+    text::GlyphKey skewed = Key(faces.id, 10);
     skewed.skew = 0.2f;
-    text::GlyphKey outlined = Key(face, 10);
+    text::GlyphKey outlined = Key(faces.id, 10);
     outlined.outline.size = 1.0f;
-    CHECK(cache->FindOrAdd(skewed) && cache->FindOrAdd(outlined) && face.rasterCount == 3);
+    CHECK(cache->FindOrAdd(skewed) && cache->FindOrAdd(outlined) &&
+          faces.backend->rasterCount == 3);
 
     // 래스터 실패는 invalid로 기억한다. 할당 실패는 기억하지 않고 오류다.
-    auto failed = cache->FindOrAdd(Key(face, FailingGlyph));
+    auto failed = cache->FindOrAdd(Key(faces.id, FailingGlyph));
     CHECK(failed && !failed.Value().valid);
-    CHECK(cache->FindOrAdd(Key(face, FailingGlyph)) && face.rasterCount == 4);
-    CHECK(cache->FindOrAdd(Key(face, OutOfMemoryGlyph)).Error() == ErrorCode::OutOfMemory);
-    CHECK(cache->FindOrAdd(Key(face, OutOfMemoryGlyph)).Error() == ErrorCode::OutOfMemory);
-    CHECK(face.rasterCount == 6);
+    CHECK(cache->FindOrAdd(Key(faces.id, FailingGlyph)) && faces.backend->rasterCount == 4);
+    CHECK(cache->FindOrAdd(Key(faces.id, OutOfMemoryGlyph)).Error() == ErrorCode::OutOfMemory);
+    CHECK(cache->FindOrAdd(Key(faces.id, OutOfMemoryGlyph)).Error() == ErrorCode::OutOfMemory);
+    CHECK(faces.backend->rasterCount == 6);
 
     // 컬러는 따로 페이지를 쓴다.
-    auto color = cache->FindOrAdd(Key(face, ColorGlyphBase + 4));
+    auto color = cache->FindOrAdd(Key(faces.id, ColorGlyphBase + 4));
     CHECK(color && color.Value().valid && color.Value().content == text::FontAtlasContent::Color);
     CHECK(color && color.Value().texture == 1);
     const text::GlyphCacheStats stats = cache->Stats();
@@ -336,22 +389,23 @@ TEST(TextLayout_GlyphCacheFindsAndRemembers) {
     CHECK(stats.textureBytes == SmallAtlas * SmallAtlas * 5);
 
     // 잘못된 키다.
-    CHECK(cache->FindOrAdd({.face = nullptr, .size = 24.0f}).Error() == ErrorCode::InvalidArgument);
-    CHECK(cache->FindOrAdd({.face = &face, .size = 0.0f}).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache->FindOrAdd({.size = 24.0f}).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache->FindOrAdd({.face = faces.id, .size = 0.0f}).Error() == ErrorCode::InvalidArgument);
     CHECK(cache->Texture(cache->TextureCount()).Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(TextLayout_GlyphCacheTexturesAndDirtyRegions) {
     SystemAllocator allocator;
-    FakeFace face;
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
     // atlas 크기는 128–2048로 잘린다.
-    auto cache = text::GlyphCache::TryCreate(allocator, {.alphaAtlasSize = 16});
+    auto cache = text::GlyphCache::TryCreate(allocator, *faces.cache, {.alphaAtlasSize = 16});
     if (!cache) {
         CHECK(false);
         return;
     }
 
-    CHECK(static_cast<bool>(cache.Value()->FindOrAdd(Key(face, 10))));
+    CHECK(static_cast<bool>(cache.Value()->FindOrAdd(Key(faces.id, 10))));
     auto info = cache.Value()->Texture(0);
     CHECK(info && info.Value().atlas && info.Value().width == SmallAtlas);
     CHECK(info && info.Value().pixels.Size() == SmallAtlas * SmallAtlas);
@@ -359,13 +413,13 @@ TEST(TextLayout_GlyphCacheTexturesAndDirtyRegions) {
     text::AtlasRect dirty;
     CHECK(cache.Value()->TakeDirtyRegion(0, dirty) && dirty == Rect(0, 0, SmallAtlas, SmallAtlas));
     CHECK(!cache.Value()->TakeDirtyRegion(0, dirty));
-    CHECK(static_cast<bool>(cache.Value()->FindOrAdd(Key(face, 11))));
+    CHECK(static_cast<bool>(cache.Value()->FindOrAdd(Key(faces.id, 11))));
     // 13 너비는 아래 조각(너비 12)에 맞지 않아 오른쪽 조각에 간다.
     CHECK(cache.Value()->TakeDirtyRegion(0, dirty) && dirty == Rect(12, 0, 13, 13));
     CHECK(!cache.Value()->TakeDirtyRegion(7, dirty));
 
     // 한 변이 atlas보다 크면 atlas 밖 텍스처다(여백·bearing 보정 없음).
-    auto big = cache.Value()->FindOrAdd(Key(face, SmallAtlas + 1));
+    auto big = cache.Value()->FindOrAdd(Key(faces.id, SmallAtlas + 1));
     CHECK(big && big.Value().valid && big.Value().texture == 1);
     CHECK(big && big.Value().rect == Rect(0, 0, SmallAtlas + 1, SmallAtlas + 1));
     CHECK(big && big.Value().bearingX == FakeBearingX && big.Value().bearingY == FakeBearingY);
@@ -373,14 +427,15 @@ TEST(TextLayout_GlyphCacheTexturesAndDirtyRegions) {
     CHECK(bigInfo && !bigInfo.Value().atlas && bigInfo.Value().width == SmallAtlas + 1);
     CHECK(cache.Value()->Stats().nonAtlasTextures == 1);
     // 한 변이 atlas와 같으면 여백 때문에 새 페이지에도 들어가지 않는다(UE와 같이 invalid).
-    auto edge = cache.Value()->FindOrAdd(Key(face, SmallAtlas));
+    auto edge = cache.Value()->FindOrAdd(Key(faces.id, SmallAtlas));
     CHECK(edge && !edge.Value().valid && cache.Value()->Stats().alphaPages == 2);
 }
 
 TEST(TextLayout_GlyphCacheFlushCountersMatchUnreal) {
     SystemAllocator allocator;
-    FakeFace face;
-    auto cache = MakeCache(allocator);
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    auto cache = MakeCache(allocator, faces);
     if (cache.Get() == nullptr) {
         CHECK(false);
         return;
@@ -388,19 +443,19 @@ TEST(TextLayout_GlyphCacheFlushCountersMatchUnreal) {
 
     // 100×100은 128 페이지에 하나씩만 들어간다. 프레임 0에 두 번째 페이지가 생기면 마지막 요청
     // (생성 때 = 프레임 0)에서 성장 창(1) 안이라 한도를 2로 올리고 비우지 않는다.
-    CHECK(static_cast<bool>(cache->FindOrAdd(Key(face, 100))));
-    CHECK(static_cast<bool>(cache->FindOrAdd(Key(face, 101))));
+    CHECK(static_cast<bool>(cache->FindOrAdd(Key(faces.id, 100))));
+    CHECK(static_cast<bool>(cache->FindOrAdd(Key(faces.id, 101))));
     CHECK(cache->Stats().alphaPages == 2 && !cache->AdvanceFrame());
     CHECK(!cache->AdvanceFrame() && !cache->AdvanceFrame());
     // 프레임 3에 세 번째 페이지는 창 밖이라 flush를 요청한다. 그 프레임 안에서는 글리프가 남는다.
-    auto third = cache->FindOrAdd(Key(face, 102));
+    auto third = cache->FindOrAdd(Key(faces.id, 102));
     CHECK(third && third.Value().valid && cache->Stats().alphaPages == 3);
     CHECK(cache->AdvanceFrame());
     CHECK(cache->Stats().glyphs == 0 && cache->TextureCount() == 0);
 
     // 요청(프레임 3) 직후 창 안(프레임 4)에서 다시 늘면 한도를 올리고 비우지 않는다.
-    CHECK(static_cast<bool>(cache->FindOrAdd(Key(face, 100))));
-    CHECK(static_cast<bool>(cache->FindOrAdd(Key(face, 101))));
+    CHECK(static_cast<bool>(cache->FindOrAdd(Key(faces.id, 100))));
+    CHECK(static_cast<bool>(cache->FindOrAdd(Key(faces.id, 101))));
     CHECK(!cache->AdvanceFrame());
 
     // 명시 요청은 다음 프레임 경계에서 비운다.
@@ -411,8 +466,9 @@ TEST(TextLayout_GlyphCacheFlushCountersMatchUnreal) {
 
 TEST(TextLayout_GlyphCacheTextureLimit) {
     SystemAllocator allocator;
-    FakeFace face;
-    auto cache = MakeCache(allocator);
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    auto cache = MakeCache(allocator, faces);
     if (cache.Get() == nullptr) {
         CHECK(false);
         return;
@@ -420,12 +476,12 @@ TEST(TextLayout_GlyphCacheTextureLimit) {
 
     // atlas 밖 텍스처 255개(UE uint8 번호)까지 받고 그다음은 invalid다.
     for (uint32 index = 0; index < text::MaxFontTextures; ++index) {
-        auto glyph = cache->FindOrAdd(Key(face, SmallAtlas + 1 + index % 2 + 2 * (index / 2)));
+        auto glyph = cache->FindOrAdd(Key(faces.id, SmallAtlas + 1 + index % 2 + 2 * (index / 2)));
         CHECK(glyph && glyph.Value().valid);
     }
 
     CHECK(cache->TextureCount() == text::MaxFontTextures);
-    auto over = cache->FindOrAdd(Key(face, SmallAtlas + 1000));
+    auto over = cache->FindOrAdd(Key(faces.id, SmallAtlas + 1000));
     CHECK(over && !over.Value().valid && cache->TextureCount() == text::MaxFontTextures);
 }
 
@@ -434,39 +490,39 @@ TEST(TextLayout_GlyphCacheTextureLimit) {
 // 전에는 다시 만들지 않고(UO1b3 리뷰 L1), flush 뒤에는 다시 만든다.
 TEST(TextLayout_GlyphCacheWideningAtTheTextureLimitKeepsTheField) {
     SystemAllocator allocator;
-    FakeFace face;
-    face.geometry = true;
-    FakeFieldBackend backend;
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    FakeFieldBackend& backend = *faces.backend;
+    backend.geometry = true;
     // atlas보다 큰 거리장이라 만들 때마다 텍스처 하나를 쓴다.
     backend.side = SmallAtlas + 1;
-    auto created = text::GlyphCache::TryCreate(allocator,
+    auto created = text::GlyphCache::TryCreate(allocator, *faces.cache,
                                                {.alphaAtlasSize = SmallAtlas,
                                                 .colorAtlasSize = SmallAtlas,
-                                                .distanceFieldAtlasSize = SmallAtlas},
-                                               &backend);
+                                                .distanceFieldAtlasSize = SmallAtlas});
     REQUIRE(created);
     text::GlyphCache& cache = *created.Value();
 
-    auto narrow = cache.FindOrAdd(FieldKey(face, 0));
+    auto narrow = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(narrow);
     REQUIRE(narrow.Value().valid && narrow.Value().distanceField);
     for (uint32 index = 0; cache.TextureCount() < text::MaxFontTextures; ++index) {
-        auto filler = cache.FindOrAdd(Key(face, SmallAtlas + 1 + index));
+        auto filler = cache.FindOrAdd(Key(faces.id, SmallAtlas + 1 + index));
         REQUIRE(filler && filler.Value().valid);
     }
 
-    auto wide = cache.FindOrAdd(FieldKey(face, WideOutline));
+    auto wide = cache.FindOrAdd(FieldKey(faces.id, WideOutline));
     REQUIRE(wide);
     CHECK(!wide.Value().valid);
     const uint32 callsAfterFailure = backend.calls;
-    auto again = cache.FindOrAdd(FieldKey(face, 0));
+    auto again = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(again);
     CHECK(again.Value().valid && again.Value().distanceField);
     CHECK(again.Value().texture == narrow.Value().texture);
     CHECK((again.Value().rect == narrow.Value().rect));
     CHECK(again.Value().emOuterSpread == narrow.Value().emOuterSpread);
 
-    auto retried = cache.FindOrAdd(FieldKey(face, WideOutline));
+    auto retried = cache.FindOrAdd(FieldKey(faces.id, WideOutline));
     REQUIRE(retried);
     CHECK(!retried.Value().valid);
     CHECK(backend.calls == callsAfterFailure);
@@ -474,7 +530,7 @@ TEST(TextLayout_GlyphCacheWideningAtTheTextureLimitKeepsTheField) {
 
     cache.RequestFlush();
     CHECK(cache.AdvanceFrame());
-    auto fresh = cache.FindOrAdd(FieldKey(face, WideOutline));
+    auto fresh = cache.FindOrAdd(FieldKey(faces.id, WideOutline));
     REQUIRE(fresh);
     CHECK(fresh.Value().valid && fresh.Value().distanceField);
     CHECK(backend.calls > callsAfterFailure);
@@ -484,28 +540,29 @@ TEST(TextLayout_GlyphCacheWideningAtTheTextureLimitKeepsTheField) {
 TEST(TextLayout_GlyphCacheWideningFailureKeepsTheField) {
     constexpr float NarrowOuterLimit = 0.1f;
     SystemAllocator allocator;
-    FakeFace face;
-    face.geometry = true;
-    FakeFieldBackend backend;
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    FakeFieldBackend& backend = *faces.backend;
+    backend.geometry = true;
     backend.failWiderThan = NarrowOuterLimit;
-    auto created = text::GlyphCache::TryCreate(allocator, {}, &backend);
+    auto created = text::GlyphCache::TryCreate(allocator, *faces.cache, {});
     REQUIRE(created);
     text::GlyphCache& cache = *created.Value();
 
-    auto narrow = cache.FindOrAdd(FieldKey(face, 0));
+    auto narrow = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(narrow);
     REQUIRE(narrow.Value().valid && narrow.Value().distanceField);
-    auto wide = cache.FindOrAdd(FieldKey(face, WideOutline));
+    auto wide = cache.FindOrAdd(FieldKey(faces.id, WideOutline));
     REQUIRE(wide);
     CHECK(wide.Value().valid && !wide.Value().distanceField);
     const uint32 callsAfterFailure = backend.calls;
-    auto again = cache.FindOrAdd(FieldKey(face, 0));
+    auto again = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(again);
     CHECK(again.Value().valid && again.Value().distanceField);
     CHECK((again.Value().rect == narrow.Value().rect));
 
     // 실패를 적었으므로 다시 넓히지 않고 비트맵을 준다.
-    auto retried = cache.FindOrAdd(FieldKey(face, WideOutline));
+    auto retried = cache.FindOrAdd(FieldKey(faces.id, WideOutline));
     REQUIRE(retried);
     CHECK(retried.Value().valid && !retried.Value().distanceField);
     CHECK((retried.Value().rect == wide.Value().rect));
@@ -518,14 +575,15 @@ TEST(TextLayout_GlyphCacheWideningFailureKeepsTheField) {
 TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
     constexpr uint32 Budget = 8;
     SystemAllocator allocator;
-    FakeFace face;
-    face.geometry = true;
-    FakeFieldBackend backend;
-    auto created = text::GlyphCache::TryCreate(allocator, {}, &backend);
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    FakeFieldBackend& backend = *faces.backend;
+    backend.geometry = true;
+    auto created = text::GlyphCache::TryCreate(allocator, *faces.cache, {});
     REQUIRE(created);
     text::GlyphCache& cache = *created.Value();
 
-    auto placeholder = cache.FindOrAdd(FieldKey(face, 0));
+    auto placeholder = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(placeholder);
     REQUIRE(placeholder.Value().valid && placeholder.Value().pending);
     CHECK(cache.PendingDistanceFieldCount() == 1);
@@ -537,21 +595,21 @@ TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
     CHECK(made.Value() == 1);
     CHECK(cache.PendingDistanceFieldCount() == 1);
     CHECK(!cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
-    auto stillPending = cache.FindOrAdd(FieldKey(face, 0));
+    auto stillPending = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(stillPending);
     CHECK(stillPending.Value().pending);
 
     CHECK(cache.CommitDistanceFields() == 1);
     CHECK(cache.PendingDistanceFieldCount() == 0);
     CHECK(cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
-    auto replaced = cache.FindOrAdd(FieldKey(face, 0));
+    auto replaced = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(replaced);
     CHECK(!replaced.Value().pending);
     CHECK((replaced.Value().rect == placeholder.Value().rect));
     CHECK(cache.CommitDistanceFields() == 0);
 
     // flush 전에 만든 결과는 버린다.
-    auto other = cache.FindOrAdd(FieldKey(face, WideOutline * WideOutline * WideOutline));
+    auto other = cache.FindOrAdd(FieldKey(faces.id, WideOutline * WideOutline * WideOutline));
     REQUIRE(other && other.Value().pending);
     auto otherMade = cache.GenerateDistanceFields(Budget);
     REQUIRE(otherMade);
@@ -564,11 +622,11 @@ TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
 
 namespace {
 
-// 생성 hook 장면의 cache·allocator·face다.
+// 생성 hook 장면의 cache·allocator·face 번호다.
 struct AbandonScene {
     text::GlyphCache* cache = nullptr;
     test::NFailAllocator* allocator = nullptr;
-    FakeFace* face = nullptr;
+    text::FontFaceId face{};
 };
 
 // 대기 목록 첫 용량(Array 첫 할당 — ContainerDetail.h GrowthCapacityWithin)이다.
@@ -581,7 +639,7 @@ static_assert(rocks::detail::GrowthCapacityWithin(0, 1, FirstJobCapacityProbeLim
 // 장면 글리프 번호의 시작이다(거리장 키마다 다른 글리프).
 constexpr uint32 AbandonGlyphBase = 20;
 
-text::GlyphKey FieldKeyFor(FakeFace& face, uint32 glyph) noexcept {
+text::GlyphKey FieldKeyFor(text::FontFaceId face, uint32 glyph) noexcept {
     text::GlyphKey key = FieldKey(face, 0);
     key.glyphIndex = glyph;
     return key;
@@ -595,27 +653,28 @@ text::GlyphKey FieldKeyFor(FakeFace& face, uint32 glyph) noexcept {
 TEST(TextLayout_GlyphCacheAbandonsAJobItCannotRequeue) {
     SystemAllocator system;
     test::NFailAllocator allocator(system);
-    FakeFace face;
-    face.geometry = true;
-    FakeFieldBackend backend;
-    auto created = text::GlyphCache::TryCreate(allocator, {}, &backend);
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    FakeFieldBackend& backend = *faces.backend;
+    backend.geometry = true;
+    auto created = text::GlyphCache::TryCreate(allocator, *faces.cache, {});
     REQUIRE(created);
     text::GlyphCache& cache = *created.Value();
 
     // 작업 넷으로 대기 목록을 첫 용량까지 채운다.
     for (uint32 index = 0; index < FirstJobCapacity; ++index) {
-        auto queued = cache.FindOrAdd(FieldKeyFor(face, AbandonGlyphBase + index));
+        auto queued = cache.FindOrAdd(FieldKeyFor(faces.id, AbandonGlyphBase + index));
         REQUIRE(queued && queued.Value().pending);
     }
 
     REQUIRE(cache.PendingDistanceFieldCount() == FirstJobCapacity);
-    AbandonScene scene{&cache, &allocator, &face};
+    AbandonScene scene{&cache, &allocator, faces.id};
     backend.context = &scene;
     // 첫 작업을 꺼낸 뒤(남은 용량 1) 새 작업이 그 자리를 채우고, 이후 할당은 모두 실패한다.
     backend.generating = [](void* context) noexcept {
         auto& active = *static_cast<AbandonScene*>(context);
         auto added =
-            active.cache->FindOrAdd(FieldKeyFor(*active.face, AbandonGlyphBase + FirstJobCapacity));
+            active.cache->FindOrAdd(FieldKeyFor(active.face, AbandonGlyphBase + FirstJobCapacity));
         CHECK(added && added.Value().pending);
         // 셈을 0으로 되돌리고 다음 할당부터 실패시킨다.
         active.allocator->FailFromAttempt(1);
@@ -627,10 +686,10 @@ TEST(TextLayout_GlyphCacheAbandonsAJobItCannotRequeue) {
     CHECK(cache.GeneratedDistanceFieldCount() == 0);
     // 버린 작업은 세지 않고, 넣은 작업과 남은 작업은 그대로다.
     CHECK(cache.PendingDistanceFieldCount() == FirstJobCapacity);
-    auto abandoned = cache.FindOrAdd(FieldKeyFor(face, AbandonGlyphBase));
+    auto abandoned = cache.FindOrAdd(FieldKeyFor(faces.id, AbandonGlyphBase));
     REQUIRE(abandoned);
     CHECK(abandoned.Value().valid && !abandoned.Value().pending);
-    auto waiting = cache.FindOrAdd(FieldKeyFor(face, AbandonGlyphBase + 1));
+    auto waiting = cache.FindOrAdd(FieldKeyFor(faces.id, AbandonGlyphBase + 1));
     REQUIRE(waiting);
     CHECK(waiting.Value().pending);
 

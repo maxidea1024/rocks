@@ -165,7 +165,7 @@ public:
             return applied;
         }
 
-        return detail::ShapeRun(face_, hbFont_, this, desc_.hinting, request, out);
+        return detail::ShapeRun(face_, hbFont_, desc_.hinting, request, out);
     }
 
     Result<void> Rasterize(const GlyphRasterRequest& request, GlyphBitmap& out) noexcept override {

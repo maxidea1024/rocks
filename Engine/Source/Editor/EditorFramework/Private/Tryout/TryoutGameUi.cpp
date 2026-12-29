@@ -79,13 +79,19 @@ void TryoutGameUi::Detach() noexcept {
     drawn_ = false;
 }
 
-void TryoutGameUi::SyncFont() noexcept {
+void TryoutGameUi::SyncFont(World* world) noexcept {
     if (args_.font == nullptr || args_.font->ShapingGeneration() == fontGeneration_) {
         return;
     }
 
     fontGeneration_ = args_.font->ShapingGeneration();
     viewport_->App().InvalidateTextShaping();
+    // 월드 위젯은 화면마다 Application이 따로다.
+    if (auto* widgets =
+            world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+        widgets != nullptr) {
+        widgets->InvalidateTextShaping();
+    }
 }
 
 void TryoutGameUi::InvalidateGlyphs() noexcept {
@@ -192,10 +198,10 @@ Result<void> TryoutGameUi::Record(GameInstanceClient& client, const PlayerCamera
         return resized;
     }
 
-    SyncFont();
     World* world = nullptr;
     (void)client.WithInstance(
         [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+    SyncFont(world);
     // 글자 하나를 놓지 못해도 나머지 UI는 그린다.
     const Result<void> content = PlaceWorldContent(world, camera, size);
     if (auto recorded = viewport_->RecordToTexture(texture_, buffer); !recorded) {

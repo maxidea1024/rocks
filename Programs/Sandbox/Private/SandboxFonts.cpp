@@ -71,6 +71,10 @@ Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
         return fail("composing the font", ready.Error());
     }
 
+    if (auto opened = state.text.OpenAllFaces(); !opened) {
+        return fail("opening the font files", opened.Error());
+    }
+
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, state.text);
     if (!shaper) {
         return fail("allocating the shaper", shaper.Error());
@@ -102,6 +106,9 @@ Result<SandboxFonts::Changes> SandboxFonts::BeginFrame() noexcept {
         }
     }
 
+    // 글리프가 atlas를 넘쳐 요청된 비움이다. 비우면 셰이핑 세대가 올라 아래에서 알린다.
+    text.SetUnloadFacesOnFlush(ui::ReadUiFontUnloadFacesOnFlush());
+    (void)text.BeginFrame();
     auto pumped = text.PumpDistanceFields();
     if (!pumped) {
         return Result<Changes>::Failure(pumped.Error());

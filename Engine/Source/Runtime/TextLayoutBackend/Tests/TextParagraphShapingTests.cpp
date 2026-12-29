@@ -26,7 +26,9 @@ constexpr const char* ParagraphSalam = "\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85";
 
 struct ParagraphFixture {
     SystemAllocator allocator;
-    UniquePtr<text::TextBackend> backend;
+    UniquePtr<text::FontFaceCache> faces;
+    // faces가 소유한다.
+    text::TextBackend* backend = nullptr;
     UniquePtr<text::ResolvedCompositeFont> font;
 
     bool Create(const char* path) noexcept {
@@ -39,7 +41,13 @@ struct ParagraphFixture {
             return false;
         }
 
-        backend = Move(created.Value());
+        auto cache = text::FontFaceCache::TryCreate(allocator, Move(created.Value()));
+        if (!cache) {
+            return false;
+        }
+
+        faces = Move(cache.Value());
+        backend = &faces->Backend();
         Array<uint8> bytes(allocator);
         if (!textlayouttest::ReadTestFile(path, bytes)) {
             return false;
@@ -54,7 +62,7 @@ struct ParagraphFixture {
         const text::CompositeTypefaceEntry entry[] = {
             {.name = "Regular", .face = {.data = Move(data.Value())}}};
         auto made =
-            text::ResolvedCompositeFont::TryCreate(allocator, *backend, {.defaultTypeface = entry});
+            text::ResolvedCompositeFont::TryCreate(allocator, *faces, {.defaultTypeface = entry});
         if (!made) {
             return false;
         }

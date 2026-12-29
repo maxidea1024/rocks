@@ -89,8 +89,8 @@ public:
     }
 
 private:
-    // 글꼴 설정이 바뀌었으면 글자를 다시 셰이핑한다.
-    void SyncFont() noexcept;
+    // 글꼴 설정이 바뀌었거나 글리프 cache를 비웠으면 화면과 월드 위젯의 글자를 다시 셰이핑한다.
+    void SyncFont(World* world) noexcept;
     Result<void> FitTexture(uint32 width, uint32 height) noexcept;
     // 월드에 묶인 위젯과 디버그 글자를 이 프레임의 시점에 놓는다.
     Result<void> PlaceWorldContent(World* world, const PlayerCamera* camera, IntVec2 size) noexcept;

@@ -37,7 +37,9 @@ constexpr const char* EmojiPath =
 
 struct Fixture {
     SystemAllocator allocator;
-    UniquePtr<text::TextBackend> backend;
+    UniquePtr<text::FontFaceCache> faces;
+    // faces가 소유한다.
+    text::TextBackend* backend = nullptr;
     SharedPtr<const text::FontFaceData> roboto;
     SharedPtr<const text::FontFaceData> nanum;
     SharedPtr<const text::FontFaceData> naskh;
@@ -53,7 +55,13 @@ struct Fixture {
             return false;
         }
 
-        backend = Move(created.Value());
+        auto made = text::FontFaceCache::TryCreate(allocator, Move(created.Value()));
+        if (!made) {
+            return false;
+        }
+
+        faces = Move(made.Value());
+        backend = &faces->Backend();
         roboto = Load(RobotoPath);
         nanum = Load(NanumPath);
         naskh = Load(NaskhPath);
@@ -74,19 +82,16 @@ struct Fixture {
     }
 
     UniquePtr<text::ResolvedCompositeFont> Resolve(const text::CompositeFontSpec& spec) noexcept {
-        auto font = text::ResolvedCompositeFont::TryCreate(allocator, *backend, spec);
+        auto font = text::ResolvedCompositeFont::TryCreate(allocator, *faces, spec);
         return font ? Move(font.Value()) : UniquePtr<text::ResolvedCompositeFont>();
     }
 };
 
 // face의 family 이름이 name이면 true다.
-bool IsFamily(Allocator& allocator, text::BackendFace* face, StringView name) noexcept {
-    if (face == nullptr) {
-        return false;
-    }
-
-    text::FontFaceInfo info(allocator);
-    return static_cast<bool>(face->Info(info)) && info.family.View() == name;
+bool IsFamily(Fixture& fixture, text::FontFaceId face, StringView name) noexcept {
+    auto opened = fixture.faces->Open(face);
+    text::FontFaceInfo info(fixture.allocator);
+    return opened && opened.Value()->Info(info) && info.family.View() == name;
 }
 
 } // namespace
@@ -94,7 +99,7 @@ bool IsFamily(Allocator& allocator, text::BackendFace* face, StringView name) no
 TEST(TextLayout_CompositeDefaultTypefaceAndReplacement) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -106,20 +111,19 @@ TEST(TextLayout_CompositeDefaultTypefaceAndReplacement) {
         return;
     }
 
-    const text::FontSelection latin =
-        font->Select(LetterA, "Regular", {}, text::FontFallback::None);
-    CHECK(IsFamily(fixture.allocator, latin.face, "Roboto") && latin.glyphIndex != 0 &&
+    const text::FontSelection latin = font->Select(LetterA, "Regular", text::FontFallback::None);
+    CHECK(IsFamily(fixture, latin.face, "Roboto") && latin.glyphIndex != 0 &&
           latin.codePoint == LetterA);
     // 어디에도 없는 글자는 U+FFFD로 다시 고른다(Roboto에 U+FFFD가 있다).
     const text::FontSelection missing =
-        font->Select(HangulHan, "Regular", {}, text::FontFallback::None);
+        font->Select(HangulHan, "Regular", text::FontFallback::None);
     CHECK(missing.codePoint == Replacement && missing.glyphIndex != 0);
 }
 
 TEST(TextLayout_CompositeSubTypefaceRangesSmallerWins) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -141,23 +145,23 @@ TEST(TextLayout_CompositeSubTypefaceRangesSmallerWins) {
         return;
     }
 
-    const text::FontSelection han = font->Select(HangulHan, {}, {}, text::FontFallback::None);
-    CHECK(IsFamily(fixture.allocator, han.face, "NanumGothic") && han.scalingFactor == 1.25f &&
+    const text::FontSelection han = font->Select(HangulHan, {}, text::FontFallback::None);
+    CHECK(IsFamily(fixture, han.face, "NanumGothic") && han.scalingFactor == 1.25f &&
           han.glyphIndex != 0);
-    const text::FontSelection seen = font->Select(ArabicSeen, {}, {}, text::FontFallback::None);
-    CHECK(IsFamily(fixture.allocator, seen.face, "Noto Naskh Arabic") && seen.glyphIndex != 0);
-    const text::FontSelection a = font->Select(LetterA, {}, {}, text::FontFallback::None);
-    CHECK(IsFamily(fixture.allocator, a.face, "Noto Naskh Arabic"));
+    const text::FontSelection seen = font->Select(ArabicSeen, {}, text::FontFallback::None);
+    CHECK(IsFamily(fixture, seen.face, "Noto Naskh Arabic") && seen.glyphIndex != 0);
+    const text::FontSelection a = font->Select(LetterA, {}, text::FontFallback::None);
+    CHECK(IsFamily(fixture, a.face, "Noto Naskh Arabic"));
     // 고른 보조 typeface에 글리프가 없으면 기본 typeface로 간다(이모지는 BMP 밖이라 구간 밖 → 기본
     // → U+FFFD).
-    const text::FontSelection face = font->Select(GrinningFace, {}, {}, text::FontFallback::None);
-    CHECK(IsFamily(fixture.allocator, face.face, "Roboto") && face.codePoint == Replacement);
+    const text::FontSelection face = font->Select(GrinningFace, {}, text::FontFallback::None);
+    CHECK(IsFamily(fixture, face.face, "Roboto") && face.codePoint == Replacement);
 }
 
 TEST(TextLayout_CompositeCulturePriority) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -176,27 +180,24 @@ TEST(TextLayout_CompositeCulturePriority) {
     }
 
     // culture 지정 보조 typeface는 그 culture가 아니면 무시한다.
-    CHECK(IsFamily(fixture.allocator,
-                   font->Select(HangulHan, {}, {}, text::FontFallback::None).face, "Roboto"));
+    CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face, "Roboto"));
     CHECK(static_cast<bool>(font->SetCulture("ko-KR")));
-    CHECK(IsFamily(fixture.allocator,
-                   font->Select(HangulHan, {}, {}, text::FontFallback::None).face, "NanumGothic"));
+    CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face,
+                   "NanumGothic"));
     CHECK(static_cast<bool>(font->SetCulture("ko")));
-    CHECK(IsFamily(fixture.allocator,
-                   font->Select(HangulHan, {}, {}, text::FontFallback::None).face, "NanumGothic"));
+    CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face,
+                   "NanumGothic"));
     // "kor"는 "ko"의 자식이 아니다(구분자 뒤만 부모로 본다).
     CHECK(static_cast<bool>(font->SetCulture("kor")));
-    CHECK(IsFamily(fixture.allocator,
-                   font->Select(HangulHan, {}, {}, text::FontFallback::None).face, "Roboto"));
+    CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face, "Roboto"));
     CHECK(static_cast<bool>(font->SetCulture("ja")));
-    CHECK(IsFamily(fixture.allocator,
-                   font->Select(HangulHan, {}, {}, text::FontFallback::None).face, "Roboto"));
+    CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face, "Roboto"));
 }
 
 TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -210,8 +211,8 @@ TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
     CHECK(withFallback.Get() != nullptr);
     if (withFallback.Get() != nullptr) {
         const text::FontSelection han =
-            withFallback->Select(HangulHan, {}, {}, text::FontFallback::None);
-        CHECK(IsFamily(fixture.allocator, han.face, "NanumGothic") && han.scalingFactor == 0.9f);
+            withFallback->Select(HangulHan, {}, text::FontFallback::None);
+        CHECK(IsFamily(fixture, han.face, "NanumGothic") && han.scalingFactor == 0.9f);
     }
 
     // 마지막 fallback: FontFallback이 LastResort 이상일 때만 쓴다.
@@ -220,13 +221,12 @@ TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
     CHECK(withLastResort.Get() != nullptr);
     if (withLastResort.Get() != nullptr) {
         const text::FontSelection none =
-            withLastResort->Select(GrinningFace, {}, {}, text::FontFallback::None);
+            withLastResort->Select(GrinningFace, {}, text::FontFallback::None);
         CHECK(none.codePoint == Replacement);
         const text::FontSelection last =
-            withLastResort->Select(GrinningFace, {}, {}, text::FontFallback::LastResort);
+            withLastResort->Select(GrinningFace, {}, text::FontFallback::LastResort);
         CHECK(last.codePoint == GrinningFace && last.glyphIndex != 0);
-        CHECK(withLastResort->Select(GrinningFace, {}, {}, text::FontFallback::All).glyphIndex !=
-              0);
+        CHECK(withLastResort->Select(GrinningFace, {}, text::FontFallback::All).glyphIndex != 0);
     }
 
     // fallback typeface에도 없는 글자는 마지막 fallback으로 간다(6.3절 5항 — UE SlateFontRenderer
@@ -237,14 +237,12 @@ TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
     CHECK(both.Get() != nullptr);
     if (both.Get() != nullptr) {
         const text::FontSelection emoji =
-            both->Select(GrinningFace, {}, {}, text::FontFallback::LastResort);
+            both->Select(GrinningFace, {}, text::FontFallback::LastResort);
         CHECK(emoji.codePoint == GrinningFace && emoji.glyphIndex != 0 &&
-              !IsFamily(fixture.allocator, emoji.face, "NanumGothic"));
-        CHECK(both->Select(GrinningFace, {}, {}, text::FontFallback::None).codePoint ==
-              Replacement);
+              !IsFamily(fixture, emoji.face, "NanumGothic"));
+        CHECK(both->Select(GrinningFace, {}, text::FontFallback::None).codePoint == Replacement);
         // fallback typeface에 있는 글자는 그대로 fallback typeface다.
-        CHECK(IsFamily(fixture.allocator,
-                       both->Select(HangulHan, {}, {}, text::FontFallback::LastResort).face,
+        CHECK(IsFamily(fixture, both->Select(HangulHan, {}, text::FontFallback::LastResort).face,
                        "NanumGothic"));
     }
 }
@@ -252,7 +250,7 @@ TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
 TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -262,34 +260,30 @@ TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {
     auto font = fixture.Resolve({.defaultTypeface = entries});
     CHECK(font.Get() != nullptr);
     if (font.Get() != nullptr) {
-        CHECK(IsFamily(fixture.allocator,
-                       font->Select(LetterA, "Korean", {}, text::FontFallback::None).face,
+        CHECK(IsFamily(fixture, font->Select(LetterA, "Korean", text::FontFallback::None).face,
                        "NanumGothic"));
-        // 없는 이름은 속성 일치(둘 다 Regular라 같다) → 먼저 선언한 entry다.
-        CHECK(IsFamily(fixture.allocator,
-                       font->Select(LetterA, "Missing", {}, text::FontFallback::None).face,
+        // 기본 typeface에 없는 이름은 먼저 선언한 entry다.
+        CHECK(IsFamily(fixture, font->Select(LetterA, "Missing", text::FontFallback::None).face,
                        "Roboto"));
     }
 
     // 빈 기본 typeface, 역전·범위 밖 구간, 0 배율은 InvalidArgument다.
-    auto empty = text::ResolvedCompositeFont::TryCreate(fixture.allocator, *fixture.backend, {});
+    auto empty = text::ResolvedCompositeFont::TryCreate(fixture.allocator, *fixture.faces, {});
     CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
     const text::CodePointRange reversed[] = {{0x200, 0x100}};
     const text::CompositeSubTypeface badRange[] = {{.typeface = entries, .ranges = reversed}};
     auto badRangeFont = text::ResolvedCompositeFont::TryCreate(
-        fixture.allocator, *fixture.backend,
-        {.defaultTypeface = entries, .subTypefaces = badRange});
+        fixture.allocator, *fixture.faces, {.defaultTypeface = entries, .subTypefaces = badRange});
     CHECK(!badRangeFont && badRangeFont.Error() == ErrorCode::InvalidArgument);
     const text::CodePointRange beyond[] = {{0x10FFF0, 0x110000}};
     const text::CompositeSubTypeface beyondRange[] = {{.typeface = entries, .ranges = beyond}};
     auto beyondFont = text::ResolvedCompositeFont::TryCreate(
-        fixture.allocator, *fixture.backend,
+        fixture.allocator, *fixture.faces,
         {.defaultTypeface = entries, .subTypefaces = beyondRange});
     CHECK(!beyondFont && beyondFont.Error() == ErrorCode::InvalidArgument);
     const text::CompositeSubTypeface zeroScale[] = {{.typeface = entries, .scalingFactor = 0.0f}};
     auto zeroFont = text::ResolvedCompositeFont::TryCreate(
-        fixture.allocator, *fixture.backend,
-        {.defaultTypeface = entries, .subTypefaces = zeroScale});
+        fixture.allocator, *fixture.faces, {.defaultTypeface = entries, .subTypefaces = zeroScale});
     CHECK(!zeroFont && zeroFont.Error() == ErrorCode::InvalidArgument);
 }
 
@@ -302,7 +296,7 @@ TEST(TextLayout_CompositeDistanceFieldSettingsPerFace) {
 
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -323,18 +317,20 @@ TEST(TextLayout_CompositeDistanceFieldSettingsPerFace) {
                          .lastResort = {.data = fixture.emoji, .distanceField = emojiField}});
     CHECK(font.Get() != nullptr);
     if (font.Get() != nullptr) {
-        const text::FontSelection a = font->Select(LetterA, {}, {}, text::FontFallback::None);
-        const text::FontDistanceFieldSettings* aField = font->DistanceFieldSettings(a.face);
-        CHECK(aField != nullptr && *aField == latinField);
-        const text::FontSelection han = font->Select(HangulHan, {}, {}, text::FontFallback::None);
-        const text::FontDistanceFieldSettings* hanField = font->DistanceFieldSettings(han.face);
-        CHECK(hanField != nullptr && !hanField->enabled);
+        const text::FontSelection a = font->Select(LetterA, {}, text::FontFallback::None);
+        const text::FontDistanceFieldSettings aField = fixture.faces->DistanceFieldSettings(a.face);
+        CHECK(aField == latinField);
+        const text::FontSelection han = font->Select(HangulHan, {}, text::FontFallback::None);
+        const text::FontDistanceFieldSettings hanField =
+            fixture.faces->DistanceFieldSettings(han.face);
+        CHECK(!hanField.enabled);
         const text::FontSelection emoji =
-            font->Select(GrinningFace, {}, {}, text::FontFallback::LastResort);
-        const text::FontDistanceFieldSettings* emojiFound = font->DistanceFieldSettings(emoji.face);
-        CHECK(emojiFound != nullptr && *emojiFound == emojiField);
-        // 이 글꼴이 연 face가 아니면 null이다.
-        CHECK(font->DistanceFieldSettings(nullptr) == nullptr);
+            font->Select(GrinningFace, {}, text::FontFallback::LastResort);
+        const text::FontDistanceFieldSettings emojiFound =
+            fixture.faces->DistanceFieldSettings(emoji.face);
+        CHECK(emojiFound == emojiField);
+        // 모르는 번호면 꺼진 기본값이다.
+        CHECK(!fixture.faces->DistanceFieldSettings({}).enabled);
     }
 
     // ppem이 8–256 밖이거나 재정의 표에 모르는 모드가 있으면 꺼진 설정도 거절한다.
@@ -342,13 +338,13 @@ TEST(TextLayout_CompositeDistanceFieldSettingsPerFace) {
     smallPpem.sdfPpem.low = TooSmallPpem;
     const text::CompositeTypefaceEntry badPpem[] = {
         {.name = "Regular", .face = {.data = fixture.roboto, .distanceField = smallPpem}}};
-    auto badPpemFont = text::ResolvedCompositeFont::TryCreate(fixture.allocator, *fixture.backend,
+    auto badPpemFont = text::ResolvedCompositeFont::TryCreate(fixture.allocator, *fixture.faces,
                                                               {.defaultTypeface = badPpem});
     CHECK(!badPpemFont && badPpemFont.Error() == ErrorCode::InvalidArgument);
     text::FontDistanceFieldSettings unknownMode;
     unknownMode.modeOverride.sdf = static_cast<text::FontRasterMode>(UnknownRasterMode);
     auto badLastResort = text::ResolvedCompositeFont::TryCreate(
-        fixture.allocator, *fixture.backend,
+        fixture.allocator, *fixture.faces,
         {.defaultTypeface = latin,
          .lastResort = {.data = fixture.emoji, .distanceField = unknownMode}});
     CHECK(!badLastResort && badLastResort.Error() == ErrorCode::InvalidArgument);
@@ -363,7 +359,7 @@ TEST(TextLayout_CompositeEqualDescsShareOneFace) {
 
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -384,24 +380,25 @@ TEST(TextLayout_CompositeEqualDescsShareOneFace) {
         return;
     }
 
-    const text::BackendFace* regular =
-        font->Select(LetterSmallA, "Regular", {}, text::FontFallback::None).face;
-    const text::BackendFace* bold =
-        font->Select(LetterSmallA, "Bold", {}, text::FontFallback::None).face;
-    const text::BackendFace* light =
-        font->Select(LetterSmallA, "Light", {}, text::FontFallback::None).face;
-    const text::BackendFace* withField =
-        font->Select(LetterSmallA, "Field", {}, text::FontFallback::None).face;
+    const text::FontFaceId regular =
+        font->Select(LetterSmallA, "Regular", text::FontFallback::None).face;
+    const text::FontFaceId bold = font->Select(LetterSmallA, "Bold", text::FontFallback::None).face;
+    const text::FontFaceId light =
+        font->Select(LetterSmallA, "Light", text::FontFallback::None).face;
+    const text::FontFaceId withField =
+        font->Select(LetterSmallA, "Field", text::FontFallback::None).face;
     // 대문자는 보조 typeface가 고른다 — 같은 기술이라 기본 typeface의 face와 같다.
-    const text::BackendFace* fromSub =
-        font->Select(LetterA, "Regular", {}, text::FontFallback::None).face;
-    CHECK(regular != nullptr && regular == bold && regular == fromSub);
-    CHECK(light != nullptr && light != regular);
-    CHECK(withField != nullptr && withField != regular && withField != light);
-    const text::FontDistanceFieldSettings* fieldFound = font->DistanceFieldSettings(withField);
-    CHECK(fieldFound != nullptr && *fieldFound == field);
-    const text::FontDistanceFieldSettings* regularField = font->DistanceFieldSettings(regular);
-    CHECK(regularField != nullptr && !regularField->enabled);
+    const text::FontFaceId fromSub =
+        font->Select(LetterA, "Regular", text::FontFallback::None).face;
+    CHECK(!regular.IsNull() && regular == bold && regular == fromSub);
+    CHECK(!light.IsNull() && light != regular);
+    CHECK(!withField.IsNull() && withField != regular && withField != light);
+    const text::FontDistanceFieldSettings fieldFound =
+        fixture.faces->DistanceFieldSettings(withField);
+    CHECK(fieldFound == field);
+    const text::FontDistanceFieldSettings regularField =
+        fixture.faces->DistanceFieldSettings(regular);
+    CHECK(!regularField.enabled);
 }
 
 } // namespace composite_font_tests_file

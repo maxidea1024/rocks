@@ -487,6 +487,10 @@ void Application::InvalidateTextShaping() noexcept {
     if (host_) {
         host_->InvalidateTextShaping();
     }
+
+    // 그리기 기록도 모두 다시 한다. SetText로만 글자를 넣은 레이블은 다시 셰이핑하지 않으므로,
+    // 지역 캐시(CachePanel·보관 표면)가 비운 글리프 텍스처를 가리키는 옛 기록을 쥘 수 있다.
+    ThemeChanged();
 }
 
 void Application::SetClock(ClockFunction&& clock) noexcept {

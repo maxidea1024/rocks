@@ -21,6 +21,11 @@ constinit CVar<int32> DistanceFieldLevelVar =
         .Help("Distance field resolution level of font faces: 1 low, 2 medium, 3 high (UE "
               "UI.SlateSDFText.ResolutionLevel).");
 
+constinit CVar<bool> UnloadFaceDataOnFlushVar =
+    cvar::Var("ui.font.unload_face_data_on_flush", true)
+        .Help("Closes font faces that were not used since the previous flush when the glyph cache "
+              "is flushed (UE Slate.UnloadFreeTypeDataOnFlush).");
+
 // UE Localization.HangulTextWrappingMethod의 PerSyllable 값이다(나머지 값은 모두 단어 단위다).
 constexpr int32 HangulWrappingPerSyllable = 0;
 constexpr int32 HangulWrappingPerWord = 1;
@@ -34,7 +39,7 @@ constinit CVar<int32> HangulWrappingVar =
 
 Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept {
     return context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
-                            HangulWrappingVar);
+                            UnloadFaceDataOnFlushVar, HangulWrappingVar);
 }
 
 text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
@@ -43,6 +48,10 @@ text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
     policy.mode = DistanceFieldModeVar.Get();
     policy.level = DistanceFieldLevelVar.Get();
     return policy;
+}
+
+bool ReadUiFontUnloadFacesOnFlush() noexcept {
+    return UnloadFaceDataOnFlushVar.Get();
 }
 
 text::HangulWrapping ReadUiHangulWrapping() noexcept {

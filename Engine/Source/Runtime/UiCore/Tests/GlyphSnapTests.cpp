@@ -38,6 +38,11 @@ public:
         return Result<ResolvedGlyph>::Success(resolved);
     }
 
+    uint64 ResourceRevision() const noexcept override {
+        return revision;
+    }
+
+    uint64 revision = 0;
     float lastScale = 0;
     PaintGlyphOutline lastOutline{};
     int32 calls = 0;
@@ -311,6 +316,47 @@ TEST(UiCore_GlyphOutlineRunMatchesFillNearUnitScale) {
         CHECK((ring.Boxes()[0].geometry.render.tx == fill.Boxes()[0].geometry.render.tx));
         CHECK((ring.Boxes()[0].geometry.render.ty == fill.Boxes()[0].geometry.render.ty));
     }
+}
+
+// 글리프 텍스처를 비운 뒤(ResourceRevision이 오른 뒤) 기록하면 배율 1이어도 resolver에게 다시 받아
+// 셰이핑이 놓은 자리에 그대로 그린다. 받지 못하면 놓은 텍스처를 쓰지 않고 그 글리프를 건너뛴다
+// (Docs/Design/Font 13.3절).
+TEST(UiCore_GlyphRunResolvesAgainAfterTheTexturesAreReleased) {
+    constexpr SlotHandle UnitScaleResource{16, 1};
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    const Geometry label = Geometry::Root({100, 20}, {1, 0, 0, 1, 10.5f, 20.25f});
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3.25f, 12});
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    REQUIRE(list.Boxes().Size() == 1);
+    const PaintBox before = list.Boxes()[0];
+    CHECK(resolver.calls == 0 && before.resource == glyph.resource);
+
+    resolver.revision = 1;
+    list.Clear();
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    REQUIRE(list.Boxes().Size() == 1);
+    const PaintBox& after = list.Boxes()[0];
+    CHECK(resolver.calls == 1 && resolver.lastScale == 1);
+    CHECK((after.resource == UnitScaleResource));
+    CHECK((after.uvStart == Vec2{0.25f, 0.25f}));
+    CHECK((after.geometry.size == before.geometry.size));
+    CHECK(after.geometry.render.tx == before.geometry.render.tx);
+    CHECK(after.geometry.render.ty == before.geometry.render.ty);
+
+    resolver.failing = true;
+    list.Clear();
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    CHECK(list.Boxes().IsEmpty());
+
+    // 비운 뒤 만든 글리프는 배율 1에서 다시 찾지 않는다.
+    resolver.calls = 0;
+    PaintGlyph fresh = glyph;
+    fresh.source.resourceRevision = 1;
+    list.Clear();
+    REQUIRE(list.TryAddGlyphRun(label, {&fresh, 1}, {1, 1, 1, 1}, 0));
+    CHECK(resolver.calls == 0 && list.Boxes().Size() == 1);
 }
 
 } // namespace rocks::ui

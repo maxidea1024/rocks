@@ -8,9 +8,9 @@
 #include <Core/Result.h>
 #include <Platform/Sync.h>
 #include <TextLayout/FontAtlas.h>
+#include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphGeometry.h>
 #include <TextLayout/GlyphRaster.h>
-#include <TextLayout/TextBackend.h>
 
 // 글리프 cache의 CPU 부분이다(Docs/Design/Font 6.6·6.8절 FT2d — UE FSlateFontCache의 atlas·flush
 // 부분). 글리프를 래스터해 내용 종류별 atlas 페이지(또는 atlas 밖 텍스처)에 넣고, 페이지가 늘면
@@ -18,7 +18,7 @@
 // Render lane)가 Texture·TakeDirtyRegion으로 한다.
 //
 // 사용 예:
-//   auto cache = text::GlyphCache::TryCreate(allocator, {});
+//   auto cache = text::GlyphCache::TryCreate(allocator, faces, {});
 //   auto glyph = cache.Value()->FindOrAdd({.face = shaped.face, .glyphIndex = shaped.glyphIndex,
 //                                          .size = 24.0f, .scale = 1.0f});
 //   // Task: cache.Value()->GenerateDistanceFields(budget);
@@ -73,7 +73,7 @@ struct GlyphCacheSettings {
 // 기울임은 쓰지 않는다). 같은 범주에 저장된 spread가 요청 이상이면 그대로 쓰고, 모자라면 둘의 큰
 // spread로 새로 만들어 바꾼다(옛 칸은 flush까지 남는다 — UE GetSdfGlyphFontAtlasData).
 struct GlyphKey {
-    BackendFace* face = nullptr;
+    FontFaceId face = {};
     uint32 glyphIndex = 0;
     float size = 0.0f;
     float scale = 1.0f;
@@ -134,16 +134,16 @@ struct GlyphCacheStats {
 
 class ROCKS_TEXTLAYOUT_API GlyphCache {
 public:
-    // backend는 거리장 생성에 쓴다(없으면 거리장 모드도 비트맵으로 그린다). backend는 cache보다
+    // faces에서 글리프의 face를 찾아 래스터하고, 그 backend로 거리장을 만든다. faces는 cache보다
     // 오래 살아야 한다.
-    static Result<UniquePtr<GlyphCache>> TryCreate(Allocator& allocator,
-                                                   const GlyphCacheSettings& settings,
-                                                   const TextBackend* backend = nullptr) noexcept;
+    static Result<UniquePtr<GlyphCache>> TryCreate(Allocator& allocator, FontFaceCache& faces,
+                                                   const GlyphCacheSettings& settings) noexcept;
 
-    // 키의 글리프를 찾고, 없으면 래스터해 넣는다. 래스터·배치 실패(글리프 범위 밖, FreeType 실패,
-    // 너무 큰 글리프, 텍스처 수 상한)는 valid = false로 기억해 낸다. face가 없거나 크기·배율이 0
-    // 이하면 InvalidArgument, 할당 실패는 OutOfMemory(cache는 그대로)다. face는 cache를 비울
-    // 때까지 살아야 한다.
+    // 키의 글리프를 찾고, 없으면 face를 열어 래스터해 넣는다. 래스터·배치 실패(글리프 범위 밖,
+    // FreeType 실패, 너무 큰 글리프, 텍스처 수 상한)와 face가 기억한 열기 실패는 valid = false로
+    // 기억해 낸다. face가 비었거나 크기·배율이 0 이하면 InvalidArgument, 없어진 face(옛 번호)는
+    // NotFound, 할당 실패와 다시 시도할 수 있는 열기 실패(FontFaceCache::IsRetryable)는 그
+    // 오류(cache는 그대로)다.
     Result<CachedGlyph> FindOrAdd(const GlyphKey& key) noexcept;
 
     // 남은 거리장 생성 작업을 최대 maxJobs개 만들어 반영 대기 목록에 두고 만든 수를 낸다
@@ -184,13 +184,14 @@ public:
     // 다음 AdvanceFrame에서 비우게 한다(ui.font.flush_cache — UE Slate.FlushFontCache).
     void RequestFlush() noexcept;
 
-    // 프레임 경계다. 요청된 flush를 하고 했으면 true다(face를 닫는 것은 face cache 소유자 몫).
+    // 프레임 경계다. 요청된 flush를 하고 했으면 true다. 소유자가 이어서 FontFaceCache::
+    // ReleaseUnused를 부른다(쓰지 않는 face 정리).
     bool AdvanceFrame() noexcept;
 
     GlyphCacheStats Stats() const noexcept;
 
-    GlyphCache(Allocator& allocator, const GlyphCacheSettings& settings,
-               const TextBackend* backend) noexcept;
+    GlyphCache(Allocator& allocator, FontFaceCache& faces,
+               const GlyphCacheSettings& settings) noexcept;
 
 private:
     struct KeyHash {
@@ -198,7 +199,7 @@ private:
     };
 
     struct DistanceFieldKey {
-        BackendFace* face = nullptr;
+        FontFaceId face = {};
         uint32 glyphIndex = 0;
         bool multichannel = true;
         uint32 ppem = 0;
@@ -214,7 +215,7 @@ private:
     };
 
     struct GeometryKey {
-        BackendFace* face = nullptr;
+        FontFaceId face = {};
         uint32 glyphIndex = 0;
 
         friend constexpr bool operator==(const GeometryKey&, const GeometryKey&) noexcept = default;
@@ -269,8 +270,7 @@ private:
 
     Result<CachedGlyph> FindOrAddBitmap(const GlyphKey& key) noexcept;
     Result<CachedGlyph> FindOrAddDistanceField(const GlyphKey& key) noexcept;
-    Result<SharedPtr<const GlyphGeometry>> GeometryOf(BackendFace& face,
-                                                      uint32 glyphIndex) noexcept;
+    Result<SharedPtr<const GlyphGeometry>> GeometryOf(FontFaceId face, uint32 glyphIndex) noexcept;
     Result<CachedGlyph> Place(const GlyphBitmap& bitmap) noexcept;
     // 텍스처를 하나 더 둘 수 없으면 참이다(새 페이지를 만들기 전에 본다). 경고는 flush마다 처음
     // 한 번만 남긴다.
@@ -288,8 +288,8 @@ private:
     void Flush() noexcept;
 
     Allocator& allocator_;
+    FontFaceCache& faces_;
     GlyphCacheSettings settings_;
-    const TextBackend* backend_;
     mutable platform::Mutex mutex_;
     HashMap<GlyphKey, CachedGlyph, KeyHash> glyphs_;
     HashMap<DistanceFieldKey, DistanceFieldEntry, DistanceFieldKeyHash> distanceFields_;

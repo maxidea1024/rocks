@@ -114,6 +114,9 @@ private:
     uint32 presentedWidth_ = 0;
     uint32 presentedHeight_ = 0;
     uint64 presentedIconsRevision_ = 0;
+    // 그 batch를 만들 때의 글리프 텍스처 revision이다(FontText::ResourceRevision — 비운 뒤면
+    // NotReady).
+    uint64 presentedFontRevision_ = 0;
     bool presented_ = false;
     bool primary_ = false;
     // 창 제목과 그것을 마지막으로 푼 호스트 문맥 revision이다(다르면 Step이 다시 풀어 OS에 넘긴다 —

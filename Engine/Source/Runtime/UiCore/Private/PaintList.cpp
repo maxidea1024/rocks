@@ -547,8 +547,18 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
         // ElementBatcher 3793–3806행, 49.2절 UO1a). 그리는 배율이 1이 아니면 resolver가 그 배율의
         // 거리장을 준다(UE는 FontScale로 spread를 정한다 — 49.2절 UO1b2).
         bool placed = field.mode != PaintDistanceFieldMode::None;
-        if (rasterScale > 0 && glyph.source.resolver != nullptr) {
-            auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale, {});
+        // 글리프를 받은 뒤 글꼴 cache를 비웠으면 resource는 놓은 텍스처다. 배율과 상관없이 다시
+        // 찾고, 찾지 못하면 그리지 않는다(Docs/Design/Font 13.3절).
+        const bool stale =
+            glyph.source.resolver != nullptr &&
+            glyph.source.resolver->ResourceRevision() != glyph.source.resourceRevision;
+        if (glyph.source.resolver != nullptr && (rasterScale > 0 || stale)) {
+            const float resolveScale = rasterScale > 0 ? rasterScale : 1.0f;
+            auto resolved = glyph.source.resolver->Resolve(glyph.source, resolveScale, {});
+            if (!resolved && stale) {
+                continue;
+            }
+
             if (resolved) {
                 const ResolvedGlyph& raster = resolved.Value();
                 if (raster.size.x <= 0 || raster.size.y <= 0) {
@@ -561,17 +571,23 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
                         return RejectResolvedDistanceField(0);
                     }
 
-                    position = pen + raster.offset / rasterScale;
-                    size = raster.size / rasterScale;
-                } else {
+                    position = pen + raster.offset / resolveScale;
+                    size = raster.size / resolveScale;
+                    placed = true;
+                } else if (rasterScale > 0) {
                     position = PlaceRasterGlyph(pen, raster.offset, render, snap);
                     size = raster.size / GlyphAxisScales(render);
+                    placed = true;
+                } else {
+                    // 배율 1 글리프다. 셰이핑이 놓은 글리프와 같은 자리에 같은 맞춤으로 둔다.
+                    position = pen + raster.offset;
+                    size = raster.size;
+                    placed = false;
                 }
 
                 resource = raster.resource;
                 uv = raster.uv;
                 field = raster.distanceField;
-                placed = true;
             }
         }
 

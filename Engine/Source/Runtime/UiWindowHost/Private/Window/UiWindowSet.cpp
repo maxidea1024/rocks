@@ -318,6 +318,24 @@ void UiWindowSet::PumpFontDistanceFields() noexcept {
     }
 }
 
+void UiWindowSet::SetFontUnloadFacesSource(Delegate<bool()>&& source) noexcept {
+    fontUnloadFaces_ = Move(source);
+}
+
+void UiWindowSet::BeginFontFrame() noexcept {
+    if (font_ == nullptr) {
+        return;
+    }
+
+    if (fontUnloadFaces_.IsBound()) {
+        font_->SetUnloadFacesOnFlush(fontUnloadFaces_.Execute());
+    }
+
+    if (font_->BeginFrame()) {
+        InvalidateAllTextShaping();
+    }
+}
+
 void UiWindowSet::InvalidateAllTextShaping() noexcept {
     for (usize index = 0; index < windows_.SlotCount(); ++index) {
         const SlotHandle handle = windows_.HandleAt(index);
@@ -1151,6 +1169,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedWidth_ = host.window_->Width();
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
+    host.presentedFontRevision_ = font_ != nullptr ? font_->ResourceRevision() : 0;
     host.fontSerialPainted_ = fontCommitSerial_;
     host.textureContentSeen_ = textureContent;
     host.outputRevisionSeen_ = outputRevision;
@@ -1495,6 +1514,8 @@ Result<bool> UiWindowSet::Step() noexcept {
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
     closed_.Clear();
+    // 쌓은 목록이 없고 아직 어느 창도 배치하지 않은 자리다. 비움을 여기서만 한다.
+    BeginFontFrame();
     // 이 스레드의 OS 메시지를 한 번에 처리해 창마다 나눈다(Docs/Design/UiToolkit 19.2절).
     platform::PumpMessages();
     // 미룬 Remove(모달 닫기·OS 파일 끌기 콜백)를 갱신 전에 먼저 치운다 — 닫힌 모달이 이번 차례의
@@ -1626,11 +1647,13 @@ Result<void> UiWindowSet::CaptureWindow(UiWindow& window, Array<uint8>& rgba, ui
                                         uint32& height) noexcept {
     const uint32 targetWidth = window.window_->Width();
     const uint32 targetHeight = window.window_->Height();
-    // batch가 지금 창 크기·아이콘 atlas와 맞아야 한다(크기 조절이 아직 반영되지 않았거나 atlas가
-    // 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을 한 번 더 돈다).
+    // batch가 지금 창 크기·아이콘 atlas·글리프 텍스처와 맞아야 한다(크기 조절이 아직 반영되지
+    // 않았거나 atlas나 글리프 텍스처가 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을
+    // 한 번 더 돈다).
     if (!window.presented_ || targetWidth == 0 || targetHeight == 0 ||
         window.presentedWidth_ != targetWidth || window.presentedHeight_ != targetHeight ||
-        window.presentedIconsRevision_ != icons_.Revision()) {
+        window.presentedIconsRevision_ != icons_.Revision() ||
+        window.presentedFontRevision_ != (font_ != nullptr ? font_->ResourceRevision() : 0)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

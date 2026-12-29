@@ -1057,6 +1057,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.settings != nullptr) {
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+        windows.SetFontUnloadFacesSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiFontUnloadFacesOnFlush));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
         windows.SetAccessibilityEnabledSource(
@@ -2118,7 +2120,17 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    if (auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec()); !initialized) {
+    // 에디터는 화면에 글자가 많아 더 큰 atlas를 쓴다(UE SlateRenderingManager와 같은 크기).
+    const text::GlyphCacheSettings glyphs{.alphaAtlasSize = text::EditorAlphaAtlasSize,
+                                          .distanceFieldAtlasSize =
+                                              text::EditorDistanceFieldAtlasSize};
+    auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec(), glyphs);
+    if (initialized) {
+        // 도구 글꼴 파일의 오류를 시작할 때 안다.
+        initialized = font.OpenAllFaces();
+    }
+
+    if (!initialized) {
         Log::Error(LogEditorFramework, "The shell font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
         return ExitCode(ShellExit::FontsFailed);
