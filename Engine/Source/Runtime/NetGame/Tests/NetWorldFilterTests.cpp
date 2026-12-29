@@ -191,6 +191,7 @@ TEST(NetWorldFilter_SettingsKeepTheGroup) {
     NetServerReplication& server = bed.server.Server();
     const ObjectHandle flag = bed.Spawn(0.0);
     REQUIRE(bed.server.SetFilter(flag, NetFilterKind::Always));
+    bed.Pass();
     const auto red = server.AddGroup("Red");
     const auto blue = server.AddGroup("Blue");
     REQUIRE((red && blue && server.SetGroupMember(red.Value(), bed.here, true) &&
@@ -512,7 +513,7 @@ TEST(NetWorldFilter_CallsAfterHidingDoNotGo) {
     REQUIRE(link.server.Configure(ghost, NetFilterKind::Always, true));
     link.Settle(6);
     const ObjectHandle here = link.RemoteOf(bell.Value());
-    REQUIRE(link.client.IsLive(here));
+    REQUIRE(link.client.IsLiveComponent(here));
     const auto ring = [&]() noexcept {
         NetServerReplication& replication = link.server.Server();
         const NetObjectPart* part = replication.PartOf(replication.FindReference(bell.Value()));

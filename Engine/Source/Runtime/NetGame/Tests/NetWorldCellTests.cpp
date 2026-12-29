@@ -228,6 +228,7 @@ TEST(NetWorldCell_FailedSearchesAreRetried) {
     while (failed && ++attempt < 200) {
         const ObjectHandle fresh = cells.Spawn(100.0, true);
         cells.link.server.failing.FailOnAttempt(attempt);
+        cells.link.server.Frame(); // 시작하며 등록한다
         cells.link.server.Send();
         failed = cells.link.server.failing.Attempts() >= attempt;
         cells.link.server.failing.DisableFailure();

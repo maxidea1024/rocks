@@ -322,7 +322,7 @@ TEST(StreamingCellIndex_FloorsUnderAPlace) {
 TEST(StreamingCellIndex_FailedPlacesAddNothing) {
     CellTable f;
     REQUIRE(f.ready);
-    constexpr uint32 Stacked = 20;
+    constexpr uint32 Stacked = 200;
     for (uint32 count = 0; count < Stacked; ++count) {
         (void)f.AddAt(0.0);
     }

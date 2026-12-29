@@ -517,7 +517,7 @@ TEST(WorldActorReplication_FiltersOfUnstartedActorsAreQuiet) {
     CHECK(fixture.notices.Are({}));
     REQUIRE(world.FinishSpawning(actor.Value()));
     REQUIRE(world.Tick(ReplicationStep));
-    CHECK(fixture.notices.Are({}));
+    CHECK(fixture.notices.Are({ActorNoticeKind::Starting}));
     CHECK(fixture.Settings(actor.Value()).filterData == 3);
 }
 

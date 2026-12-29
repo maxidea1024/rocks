@@ -132,6 +132,7 @@ TEST(NetWorldDependency_ArgumentsAreChecked) {
     }
 
     CHECK(bed.Count() == 2 * NetMaxInterestTargets);
+    bed.Pass();
     // 파괴를 요청한 것은 끝났다는 알림이 오기 전에도 자리를 내준다.
     REQUIRE(bed.world.DestroyActor(many[0]));
     REQUIRE(bed.Link(source, target));
@@ -195,8 +196,9 @@ TEST(NetWorldDependency_EndsWithTheActors) {
         bed.Pass();
     }
 
+    // 자리를 내려고 지우는 것은 source의 것뿐이다. 없어진 것이 원본인 것은 두 바퀴의 것이 남는다.
     REQUIRE(bed.Link(source, bed.Target()));
-    CHECK(bed.Count() == 2);
+    CHECK(bed.Count() == 2 + 2 * (NetMaxInterestTargets - 1));
 
     // 자리가 넉넉해도 없어진 것이 끝없이 쌓이지 않는다.
     for (uint32 round = 0; round < 500; ++round) {
