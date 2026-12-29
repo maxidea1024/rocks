@@ -81,7 +81,7 @@ enum class ComponentDuplicateRefusal : uint8 {
     None,
     TypeRefuses,  // 더하기 목록에 나오지 않는 타입
     OnlyOne,      // 같은 타입 둘을 둘 수 없는 것(ComponentTypeRules::unique, 자기를 막는 excluded)
-    Transient,    // 저장하지 않는 것
+    Transient,    // 저장하지 않는 것(저장하지 않는 Actor의 것 포함)
 };
 
 Result<ComponentDuplicateRefusal> CheckComponentDuplicate(World& world,
@@ -106,7 +106,7 @@ prefab 인스턴스의 Actor에서는 컴포넌트를 더할 수 있으므로 �
 3. 보이는 이름을 짓는다(62.5절).
 4. 노드는 컴포넌트마다 `World::CollectSubtree`다. 저장하지 않는 객체와 그 아래는 뺀다.
 5. `SaveObjectGraphSet`으로 저장한다. 옵션은 59.4절 4와 같다. Actor 없이 저장하므로 선언 컴포넌트도 보통 객체로 적힌다. 사본은 더한 컴포넌트다.
-6. 컴포넌트마다 `MakeComponentName`으로 이름을 짓는다. 앞에서 지은 이름을 `used`로 준다. 그래프를 읽을 때 `baseNames`로 준다. 하위 객체는 원래 이름이고, 컴포넌트의 클래스가 선언한 하위 객체는 만들어진 것에 묶인다.
+6. 컴포넌트마다 `MakeComponentName`으로 이름을 짓는다. 앞에서 지은 이름을 `used`로 준다. 그래프를 읽을 때 `baseNames`로 준다. 하위 객체는 원래 이름이다. 그래프는 노드 표를 쓰므로 선언 하위 객체도 묶을 수 있지만, 지금 하위 객체를 선언하는 컴포넌트 클래스는 없다. `SubobjectList`가 있는 바탕 클래스가 Actor뿐이다.
 7. `ScriptCreationScope`를 먼저 연다. 바깥 생성 허가의 문맥에서 `ObjectGraphStage`로 만들고 값을 채운다. Actor가 Level 클러스터에 들었으면 사본의 컴포넌트 노드도 가입한다(62.3절). Commit한 뒤 편집 데이터를 노드 하나씩 옮긴다(용도 `Duplicate`).
 8. `AdoptComponents`, 부착, 이름.
 9. `Component::OnDuplicated`, `BindEvents`.
@@ -164,11 +164,11 @@ SceneComponent의 자식은 복제하지 않는다. 값의 규칙은 59.5절과 
 | 시험 | 보는 것 |
 |---|---|
 | `WorldAdoptComponents_*`(EngineTests) | 목록의 끝과 차례, hook을 부르지 않음, `FinishAddingComponent`, 오류마다 아무것도 남지 않음, 게임 World 거부, 서로 필요한 둘, 읽은 Tick 값이 남음, 생성 초기화를 부르지 않음(`RestoreComponent`도), 클러스터, 이름과 번호, 끝 조각이 같은 두 타입 |
-| `ComponentDuplicate_*` | 필드, 하위 객체와 그 이름, 클래스가 선언한 하위 객체, 선언 컴포넌트의 사본이 더한 컴포넌트임, 이벤트 연결, 사본끼리의 강한 참조와 weak, 밖의 참조, 편집 데이터의 용도, 새 객체 이름, `OnDuplicated`의 새 Guid |
+| `ComponentDuplicate_*` | 필드, 하위 객체와 그 이름, 선언 컴포넌트의 사본이 더한 컴포넌트임, 이벤트 연결, 사본끼리의 강한 참조와 weak, 밖의 참조, 편집 데이터의 용도, 새 객체 이름, `OnDuplicated`의 새 Guid |
 | 부착 | 위 표의 줄마다, 부모와 자식을 거꾸로 고름, socket, 절대 자리의 루트 |
 | 이름 | 숫자 없음, 숫자, 앞의 0, 선언 컴포넌트, 여럿, 가장 긴 이름, 아주 큰 수 |
 | 거부 | 까닭마다, 자기를 막는 excluded, 여러 Actor의 것, 같은 것 둘, 파괴 대기, WorldSettings |
-| prefab 인스턴스 | 더한 컴포넌트와 원형의 컴포넌트를 복제하고 레벨을 저장했다가 읽음 |
+| prefab 인스턴스 | 원형의 컴포넌트를 복제하면 사본의 출처가 `Default`(더한 것)임. 더한 컴포넌트의 저장과 읽기는 prefab의 시험이 본다 |
 | undo와 redo | 구조 단계 하나, 같은 handle, 부착, 부모와 자식 여럿을 함께 복제했을 때 자식의 차례(Warning 없음), 서로 가리키는 강한 참조, redo 뒤 다시 undo |
 | 실패 | 등록 실패, `OnDuplicated`의 실패, 편집 데이터의 실패, 할당 실패를 자리마다 |
 | `ComponentActions_Duplicate*` | 기록 하나, 선택, 잠긴 탭, revision 다름 |

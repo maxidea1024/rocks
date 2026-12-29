@@ -25,7 +25,7 @@ enum class ComponentDuplicateRefusal : uint8 {
     TypeRefuses,
     // 한 Actor에 같은 타입 둘을 둘 수 없다(ComponentTypeRules::unique, 자기를 막는 excluded).
     OnlyOne,
-    // 저장하지 않는 컴포넌트다(저장하지 않는 클래스, 게임이 만든 것).
+    // 저장하지 않는 컴포넌트다(저장하지 않는 클래스, 게임이 만든 것, 저장하지 않는 Actor의 것).
     Transient
 };
 

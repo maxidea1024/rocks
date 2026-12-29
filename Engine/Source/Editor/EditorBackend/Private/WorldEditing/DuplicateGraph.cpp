@@ -23,6 +23,16 @@ constexpr uint32 DuplicateSkippedFlags =
 
 } // namespace
 
+Result<bool> IsUnsavedActor(World& world, ObjectHandle actor) noexcept {
+    if (world.IsTransientActor(actor) || world.IsEditorPreviewActor(actor)) {
+        return Result<bool>::Success(true);
+    }
+
+    auto lease = world.Objects().AcquireType(world.Access(), actor);
+    return lease ? IsUnsaveableObject(world.Objects(), world.Access(), actor, lease.Value())
+                 : Result<bool>::Failure(lease.Error());
+}
+
 Result<void> AppendDuplicateNodes(World& world, ObjectHandle root, Array<ObjectHandle>& nodes,
                                   HashSet<ObjectHandle>& skipped) noexcept {
     ObjectRegistry& registry = world.Objects();

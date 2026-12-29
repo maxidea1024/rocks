@@ -1,6 +1,8 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/RegistryEditing.h>
@@ -43,7 +45,6 @@ using editor::DuplicateComponentsRecorded;
 using editor::RegistryEditing;
 using editor::TransactionHistory;
 using editor::TransactionScope;
-using world_fixture::NativeHostComponent;
 using world_fixture::NativeInnerComponent;
 using world_fixture::NativePayloadComponent;
 using world_fixture::NativePayloadObject;
@@ -413,6 +414,47 @@ int32 FireInto(Fixture& fixture, ObjectHandle publisher, ObjectHandle target) no
     return total ? total.Value() : -1;
 }
 
+// 편집 기반이 남긴 Warning과 Error를 센다.
+class EditorWarningSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == "EditorBackend" &&
+            (event.level == LogLevel::Warning || event.level == LogLevel::Error)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+// 로그를 부른 자리에서 바로 세는 LogSystem이다(시험 하나 동안 설치).
+struct WarningCounter {
+    WarningCounter() noexcept : logs(allocator, MakeConfig()) {
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    bool Start() noexcept {
+        return logs.AddSink(sink).IsOk() && logs.Start().IsOk();
+    }
+
+    uint32 Count() noexcept {
+        CHECK(logs.Flush());
+        return sink.count;
+    }
+
+    SystemAllocator allocator;
+    EditorWarningSink sink;
+    LogSystem logs;
+};
+
 bool SameList(Span<const ObjectHandle> left, Span<const ObjectHandle> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -491,30 +533,6 @@ TEST(ComponentDuplicate_CopiesSubobjects) {
         }));
 }
 
-// 클래스가 선언한 하위 객체는 선언 이름과 필드에 그대로 묶인다.
-TEST(ComponentDuplicate_CopiesDeclaredSubobjects) {
-    Fixture fixture;
-    REQUIRE(fixture.Start());
-    World& world = *fixture.world;
-    const auto partOf = [&](ObjectHandle component) noexcept {
-        auto part = world.With<NativeHostComponent>(
-            component, [](NativeHostComponent& value) noexcept { return value.part.Handle(); });
-        return part ? part.Value() : ObjectHandle{};
-    };
-    const ObjectHandle source = fixture.Add<NativeHostComponent>();
-    REQUIRE(fixture.IsAlive(partOf(source)));
-    REQUIRE(world.With<NativePayloadObject>(
-        partOf(source), [](NativePayloadObject& value) noexcept { value.level = 4; }));
-    const ObjectHandle copy = fixture.DuplicateOne(source);
-    REQUIRE(fixture.IsAlive(partOf(copy)));
-    CHECK(!(partOf(copy) == partOf(source)));
-    CHECK(fixture.ObjectName(partOf(copy)).View() == "part");
-    auto origin = world.Objects().GetOrigin(world.Access(), partOf(copy));
-    CHECK(origin && origin.Value() == ObjectOrigin::ClassSubobject);
-    REQUIRE(world.With<NativePayloadObject>(
-        partOf(copy), [](NativePayloadObject& value) noexcept { CHECK(value.level == 4); }));
-}
-
 // 선언 컴포넌트의 사본은 더한 컴포넌트다. 원래 것과 달리 지우고 이름을 바꿀 수 있다.
 TEST(ComponentDuplicate_DeclaredComponentBecomesAdded) {
     Fixture fixture;
@@ -541,6 +559,29 @@ TEST(ComponentDuplicate_DeclaredComponentBecomesAdded) {
     CHECK(world.With<SubobjectActor>(actor.Value(), [&](SubobjectActor& value) noexcept {
         CHECK(value.Part() == part.Value());
     }));
+}
+
+// prefab 인스턴스에서도 복제한다. 원형에서 온 컴포넌트의 사본은 원형의 것이 아니라 인스턴스에 더한
+// 컴포넌트다(출처가 Default라 저장이 더한 것으로 적는다).
+TEST(ComponentDuplicate_PrefabComponentBecomesAdded) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle source = fixture.AddScene(fixture.root, Vec3d(1.0, 2.0, 3.0));
+    for (const ObjectHandle object : {fixture.host, fixture.root, source}) {
+        REQUIRE(world.Objects().SetOrigin(world.Access(), object, ObjectOrigin::PrefabNode));
+    }
+
+    CHECK(fixture.RefusalOf(source) == ComponentDuplicateRefusal::None);
+    const ObjectHandle copy = fixture.DuplicateOne(source);
+    auto origin = world.Objects().GetOrigin(world.Access(), copy);
+    CHECK(origin && origin.Value() == ObjectOrigin::Default);
+    CHECK(fixture.ParentOf(copy) == fixture.root);
+    CHECK(fixture.IsPlaced(copy, Vec3d(1.0, 2.0, 3.0)));
+    REQUIRE(fixture.History().Undo());
+    REQUIRE(fixture.History().Redo());
+    origin = world.Objects().GetOrigin(world.Access(), copy);
+    CHECK(origin && origin.Value() == ObjectOrigin::Default);
 }
 
 // 사본끼리의 참조는 사본을, 밖의 참조는 밖을 가리킨다. 서로 가리키는 강한 참조도 undo와 redo를
@@ -657,6 +698,9 @@ TEST(ComponentDuplicate_AttachesToCopies) {
                fixture.ChildrenAre(parent, {first, second});
     };
     CHECK(placed());
+    // 자식의 차례를 맞추지 못하면 Warning이 난다.
+    WarningCounter warnings;
+    REQUIRE(warnings.Start());
     for (uint32 round = 0; round < 2; ++round) {
         auto undone = fixture.History().Undo();
         REQUIRE(undone && undone.Value().structuralFailed == 0);
@@ -667,6 +711,8 @@ TEST(ComponentDuplicate_AttachesToCopies) {
         CHECK(SameList(fixture.Components().View(), after.View()));
         CHECK(placed());
     }
+
+    CHECK(warnings.Count() == 0);
 }
 
 // 루트의 사본은 루트에 겹쳐 붙는다. 절대인 값은 원래 값을 지킨다. 루트는 그대로 루트다.
@@ -817,6 +863,15 @@ TEST(ComponentDuplicate_Refusals) {
     ObjectHandle two[2];
     CHECK(ErrorOf(DuplicateComponentsRecorded(history, world, one, two)) ==
           ErrorCode::InvalidArgument);
+
+    // 저장하지 않는 Actor의 컴포넌트다. 저장하면 밖의 참조가 빈다.
+    SpawnParams unsaved;
+    unsaved.transient = true;
+    auto temporary = world.SpawnActor<HostActor>(unsaved);
+    REQUIRE(temporary);
+    auto inTemporary = world.AddComponent<SceneComponent>(temporary.Value());
+    REQUIRE(inTemporary);
+    CHECK(fixture.RefusalOf(inTemporary.Value()) == ComponentDuplicateRefusal::Transient);
 
     // World Settings에는 컴포넌트를 더할 수 없다. 이미 든 것이 있어도 복제하지 않는다.
     auto inSettings = world.AddComponent<SceneComponent>(world.WorldSettingsActor());

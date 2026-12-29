@@ -5,6 +5,7 @@
 #include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 
 #include "ComponentDuplicator.h"
+#include "DuplicateGraph.h"
 #include "ReservedRecord.h"
 #include "StructuralEntry.h"
 
@@ -115,12 +116,14 @@ Result<ComponentDuplicateRefusal> CheckComponentDuplicate(World& world,
     }
 
     auto unsaveable = IsUnsaveableObject(world.Objects(), world.Access(), component, lease.Value());
-    if (!unsaveable) {
-        return Out::Failure(unsaveable.Error());
+    // 저장하지 않는 Actor의 것이면 그래프가 형제를 가리키는 참조를 비운다.
+    auto unsaved = detail::IsUnsavedActor(world, owner);
+    if (!unsaveable || !unsaved) {
+        return Out::Failure(unsaveable ? unsaved.Error() : unsaveable.Error());
     }
 
-    return Out::Success(unsaveable.Value() ? ComponentDuplicateRefusal::Transient
-                                           : ComponentDuplicateRefusal::None);
+    return Out::Success(unsaveable.Value() || unsaved.Value() ? ComponentDuplicateRefusal::Transient
+                                                              : ComponentDuplicateRefusal::None);
 }
 
 Result<void> DuplicateComponentsRecorded(TransactionHistory& history, World& world,

@@ -3001,13 +3001,6 @@
     },
     {
       "kind": "subobject",
-      "name": "rocks::world_fixture::NativeHostComponent::part",
-      "id": "7272c03f48ed4f1787b6f1875b7418f4",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "subobject",
       "name": "rocks::world_fixture::NativeSubobjectActor::part",
       "id": "c835e482e2a44721a314afadd74260d5",
       "aliases": [],
@@ -3745,13 +3738,6 @@
       "kind": "type",
       "name": "rocks::world_fixture::LinkedLevelScript",
       "id": "476ebb0f00a74c25b4985da6ef320f30",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::world_fixture::NativeHostComponent",
-      "id": "891dcbc6ca7240bb82e9ab3d4fb7df93",
       "aliases": [],
       "retired": false
     },

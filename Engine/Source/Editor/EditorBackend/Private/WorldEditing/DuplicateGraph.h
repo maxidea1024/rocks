@@ -34,6 +34,10 @@ struct DuplicateGraph {
     Array<ObjectHandle> imports;
 };
 
+// actor가 레벨에 저장되지 않는지다(저장하지 않는 클래스, transient로 만든 것, 편집기 미리보기).
+// 그래프는 이런 Actor와 그 안의 객체를 가리키는 참조를 비운다. 오류: 형을 읽지 못함.
+Result<bool> IsUnsavedActor(World& world, ObjectHandle actor) noexcept;
+
 // root와 그 아래 객체를 Outer가 앞서는 차례로 nodes 끝에 더한다. 저장하지 않는 객체와 그 아래는
 // 빼고 skipped에 넣는다. 오류: 목록과 형을 읽지 못함, 할당 실패.
 Result<void> AppendDuplicateNodes(World& world, ObjectHandle root, Array<ObjectHandle>& nodes,
