@@ -37,7 +37,7 @@
   - **재풀이는 즉시.** `SetDefaultMaxAnisotropy`가 장치 잠금 아래에서 요청 desc가 0인 이방성 텍스처·view 기록을 모두 다시 푼다(UE `RefreshSamplerStates` 대응, 텍스처를 다시 만들지 않는다). 기록이 열린 동안 부르면 `Busy`다(계약: 프레임 기록 사이에서 부른다). D3D11·D3D12·Vulkan은 옛 샘플러 객체를 캐시에서 지우지 않으므로 실행 중인 명령 목록은 그대로 유효하다. GL은 텍스처·view마다 샘플러 객체가 있어 그 객체에 `GL_TEXTURE_MAX_ANISOTROPY`를 다시 준다(장치 한도로 자름). Rocks는 텍스처 종류를 가리지 않고 모두 다시 푼다(UE는 `UTexture2D`만 — 더 넓다).
 - **설정(Renderer).**
   - CVar `render.max_anisotropy`: int, 1–16, 기본 4(UE)다. 도움말은 "Maximum anisotropy for samplers that use the global value (0 in the cooked sampler)"다.
-  - 품질 묶음 `quality.texture`(UE TextureQuality): 등급 0–4가 각각 `render.max_anisotropy` 1·2·4·8·8이다. 기본 등급은 3이다. 그래서 시작 실제 값은 8이다(CVar 기본 4는 묶음 펼침이 덮는다 — UE와 같다). 텍스처 스트리밍 항목(UE `r.Streaming.*`)은 스트리밍 설정이 생길 때 이 묶음에 더한다.
+  - 품질 묶음 `quality.texture`(UE TextureQuality): 등급 0–4가 각각 `render.max_anisotropy` 1·2·4·8·8이다. 기본 등급은 3이다. 그래서 시작 실제 값은 8이다(CVar 기본 4는 묶음 펼침이 덮는다 — UE와 같다). 이 묶음은 텍스처 스트리밍의 풀 크기와 `boost`도 정한다(UE `r.Streaming.*` — TextureStreaming 5.7.5절).
   - host가 game lane에서 값을 읽어 렌더 packet으로 넘기고(`MaxAnisotropySetting()`), 렌더 lane이 `RendererLaneScenes::SetMaxAnisotropy`로 렌더러에 준다. 렌더 lane은 CVar snapshot이 없어 직접 읽지 못한다(개정 235 — 33.7절). 렌더러는 `AddScenePasses`(그래프 기록 전)를 시작할 때 장치 값과 다르면 `SetDefaultMaxAnisotropy`를 부른다. 바뀐 값은 그 뒤 기록부터 쓴다.
 - **쿠킹 텍스처(RenderBase).** `PrepareCookedTexture`는 `maxAnisotropy` 0을 그대로 장치에 넘긴다. 상수 `CookedTextureDefaultMaxAnisotropy`와 0을 거부하는 `MinAnisotropy` 검사는 지운다. 0이 아닌 값은 지금처럼 16으로 자른다.
 - **공유 샘플러(Renderer `MaterialSharedSamplerDesc`).**
@@ -99,7 +99,7 @@
 ### 33.7 AN2 구현 기록(개정 235)
 
 - **설정.**
-  - `render.max_anisotropy`(int, 1–16, 기본 4)와 `quality.texture`(등급 0–4 → 1·2·4·8·8, 기본 등급 3)를 `RendererSettings.cpp`에 둔다. 상수는 `TextureQualityLevels`·`DefaultTextureQualityLevel`이다.
+  - `render.max_anisotropy`(int, 1–16, 기본 4)와 `quality.texture`(등급 0–4 → 1·2·4·8·8, 기본 등급 3, 스트리밍 항목은 TextureStreaming 5.7.5절)를 `RendererSettings.cpp`에 둔다. 상수는 `TextureQualityLevels`·`DefaultTextureQualityLevel`이다.
   - **lane 경로.** 렌더 lane에서 CVar를 읽으면 Fatal이다("read on a thread without a snapshot binding"). 처음 구현은 렌더러가 직접 읽어 engine host 장면이 이것으로 멈췄다. 그래서 subsurface 표본 채널과 같은 길로 바꿨다. host(`ScreenHost`)가 game lane에서 `MaxAnisotropySetting()`을 읽어 packet `maxAnisotropy`에 담는다. 렌더 lane(`ScreenRenderer`)이 `RendererLaneScenes::SetMaxAnisotropy`를 부르고, 이것이 `Renderer::SetMaxAnisotropy`에 넘긴다.
   - `RendererGpu::ApplyMaxAnisotropy`는 `AddScenePasses` 처음(깊이 준비 전)에 장치 값을 맞춘다. 렌더러 시작 값은 0(주지 않음)이고, 0이면 장치를 건드리지 않는다(개정 236). 한도로 자른 값이 장치 값과 같으면 아무것도 하지 않는다. `Busy`(다른 lane이 기록 중)면 다음 프레임에 다시 부르고, 경고는 내지 않는다. 다른 오류는 그 값을 거부된 값으로 적고 Warning을 한 번 남긴다("render.max_anisotropy {Value} was not applied to the device: {Error}; ..."). 값이 바뀌기 전에는 다시 부르지 않는다.
 - **쿠킹 텍스처.** `PrepareCookedTexture`가 0을 그대로 넘기고 16보다 큰 값은 `MaxMaxAnisotropy`로 자른다. `CookedTextureDefaultMaxAnisotropy`와 0 거부를 지웠다. 비교 샘플러와 잘못된 desc는 `IsValidSamplerDesc`로 거부한다(`InvalidSampler`).

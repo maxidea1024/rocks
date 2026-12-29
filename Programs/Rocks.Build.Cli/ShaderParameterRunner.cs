@@ -72,15 +72,15 @@ public static class ShaderParameterRunner
                 arguments.AddRange(["--include-dir", directory]);
             }
 
-            // 계측·의존 기록은 <out>/Metadata 아래에 받는다(Docs/Design/BuildReuse 2.4·2.8절).
+            // 응답 파일과 계측·의존 기록은 <out>/Metadata 아래에 둔다(Docs/Design/BuildReuse 2.4·2.8절).
             string actionId = "shader-parameters:" + run.Name;
-            string phaseReport = Path.Combine(context.OutputDirectory, "Metadata", run.Name + ".shader-parameters.phase.json");
-            string dependencyRecord = Path.Combine(context.OutputDirectory, "Metadata", run.Name + ".shader-parameters.deps.json");
+            string metadata = Directory.CreateDirectory(Path.Combine(context.OutputDirectory, "Metadata")).FullName;
+            string phaseReport = Path.Combine(metadata, run.Name + ".shader-parameters.phase.json");
+            string dependencyRecord = Path.Combine(metadata, run.Name + ".shader-parameters.deps.json");
             StepJudgement? judgement = null;
             IReadOnlyList<StepKeyPart> keyParts = [];
             if (session is not null)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(phaseReport)!);
                 arguments.AddRange(["--phase-report", phaseReport]);
                 if (session.Store is StepRecordStore store)
                 {
@@ -116,8 +116,10 @@ public static class ShaderParameterRunner
 
             // shadow 대조용으로 지난 출력 기록을 생성 전에 잡아 둔다(MetaCompiler가 출력 루트에 직접 쓴다).
             StepRecord? previous = judgement is { Hit: true } ? session!.Store!.Get(actionId) : null;
+            // include 디렉터리가 많은 모듈은 인자가 Windows 명령줄 한도를 넘는다. key는 위에서 펼친 인자로 만들었다.
+            string response = MetadataActions.WriteResponseFile(Path.Combine(metadata, run.Name + ".shader-parameters.rsp"), arguments.Skip(1));
             long moduleStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            ProcessResult generated = await ProcessRunner.RunAsync(new("dotnet", arguments, context.RootDirectory, toolchain.Environment,
+            ProcessResult generated = await ProcessRunner.RunAsync(new("dotnet", [compilerTool, response], context.RootDirectory, toolchain.Environment,
                 Timeout: TimeSpan.FromMinutes(3), MeasureUsage: session is not null), cancellationToken);
             TimeSpan elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(moduleStart);
             Console.Write(generated.StdOut);

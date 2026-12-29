@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::snapToFrames",
+      "id": "4f6dfad6098040da92f2e184fe9732a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::snapToSections",
+      "id": "5123489e859d4f5096fd2cd076bdecb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::snapToSegments",
+      "id": "8a062d0b55c1448ba94e4cf72882b11b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::timeFormat",
+      "id": "e6805aaa154740a2a0937ebe3f480c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AnimationTimelineTimeFormat",
+      "id": "19f14092ad2b4184af1ea27b5c0d63d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AnimationTimelineUserSettings",
+      "id": "2896870e442b4a82bf43114c1ddab8fd",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

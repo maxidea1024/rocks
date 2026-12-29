@@ -1,3 +1,4 @@
+#include "AnimationNodeNames.h"
 #include "AnimationValueRecord.h"
 
 #include <Animation/Skeleton.h>
@@ -21,17 +22,12 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView AnimationNameField = "name";
 constexpr StringView SlotNameField = "slot";
 constexpr StringView AllowSelfField = "allowSelf";
 constexpr StringView AliasStatesField = "states";
 
-// 상태와 분기점은 이름을 함께 쓴다.
-constexpr bool SharesAnimationName(AnimationNodeKind left, AnimationNodeKind right) noexcept {
-    const auto isState = [](AnimationNodeKind kind) noexcept {
-        return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
-    };
-    return left == right || (isState(left) && isState(right));
+constexpr bool IsAnimationState(AnimationNodeKind kind) noexcept {
+    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
 }
 
 // 새 노드의 이름이다. 겹치면 뒤에 번호가 붙는다. 비어 있으면 이름을 주지 않는다.
@@ -46,46 +42,12 @@ StringView NewAnimationNodeName(const AnimationNodeType& type) noexcept {
     case AnimationNodeKind::StateJunction:
         return "Junction";
     case AnimationNodeKind::InputPose:
-        return "Input";
+        return NewAnimationInputPoseName;
     case AnimationNodeKind::CallGraph:
         return type.key == AnimationLayerNodeKey ? StringView("Layer") : StringView("Graph");
     default:
         return StringView();
     }
-}
-
-// 문서에서 kind와 겹치면 안 되는 이름을 모은다. 읽을 수 없는 노드는 건너뛴다. 컴파일이 진단한다.
-Result<void> CollectAnimationNames(const nodegraph::GraphDocument& document, AnimationNodeKind kind,
-                                   const AnimationGraphCatalog& catalog, Allocator& allocator,
-                                   Array<String>& out) noexcept {
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            const AnimationNodeType* type = catalog.Find(node.type);
-            if (type == nullptr || !SharesAnimationName(type->kind, kind)) {
-                continue;
-            }
-
-            auto read = ReadAnimationNodeName(node, *type, allocator);
-            if (!read && read.Error() == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(read.Error());
-            }
-
-            if (!read || read.Value().IsEmpty()) {
-                continue;
-            }
-
-            String name(allocator);
-            if (auto assigned = name.TryAppend(read.Value()); !assigned) {
-                return assigned;
-            }
-
-            if (auto pushed = out.TryPushBack(Move(name)); !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 // 종류의 이름 대신 노드의 이름만 보이는 종류다.
@@ -101,7 +63,7 @@ bool HasAnimationState(const nodegraph::GraphReadView& view, const AnimationGrap
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         if (const nodegraph::GraphNode* node = view.FindNode(graph, id)) {
             const AnimationNodeType* type = catalog.Find(node->type);
-            return type != nullptr && SharesAnimationName(type->kind, AnimationNodeKind::State);
+            return type != nullptr && IsAnimationState(type->kind);
         }
     }
 
@@ -133,7 +95,7 @@ Result<void> AnimationGraphSchema::WriteNewNodeProperties(const nodegraph::Graph
         Array<String> names(allocator);
         const AnimationNodeKind named = uses ? AnimationNodeKind::SavePose : created->kind;
         if (auto collected =
-                CollectAnimationNames(view.Document(), named, catalog_, allocator, names);
+                CollectAnimationNodeNames(view.Document(), named, catalog_, allocator, names);
             !collected) {
             return collected;
         }
@@ -161,7 +123,7 @@ Result<void> AnimationGraphSchema::WriteNewNodeProperties(const nodegraph::Graph
         }
 
         if (!name.View().IsEmpty()) {
-            if (auto written = writer.WriteText(AnimationNameField, name.View()); !written) {
+            if (auto written = writer.WriteText(AnimationNodeNameField, name.View()); !written) {
                 return written;
             }
         }

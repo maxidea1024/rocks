@@ -14,6 +14,9 @@ class TextureRenderCache;
 // 노출과 시간 이력을 새로 시작할 때 쓴다(Docs/Design/Renderer 51.4.1절 — Sandbox,
 // Docs/Design/RocksStrata 37.16절 STD236 — 에디터 viewport).
 //
+// 텍스처의 큰 mip이 올라오는 중인지는 보지 않는다. 색의 선명함만 다르기 때문이다. 선명한 그림을
+// 한 장 남기려면 RenderSceneConnection의 SettlingTextures도 본다.
+//
 // 사용 예(RenderSceneViewSource 함수 안 — 이번 프레임에 준비된 것이 이미 실린 뒤다):
 //   const bool loading = SceneLoadsInFlight(*connection, *caches, *textures);
 //

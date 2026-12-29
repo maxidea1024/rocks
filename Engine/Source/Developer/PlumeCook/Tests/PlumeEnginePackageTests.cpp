@@ -437,14 +437,15 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
 } // namespace
 
 // Content/Plume 아래(하위 폴더 포함) 모든 패키지가 표의 패키지이고 표의 모든 패키지가 그 목록에
-// 있다(표에 없는 엔진 Plume 패키지·지우지 않은 옛 패키지가 없다). 표는 97줄이다(PU8g4f까지 — 앞
-// 단계 60·새 메시 라이브러리 37, 09.21.14절). 줄을 더하거나 빼면 이 수도 함께 고친다.
+// 있다(표에 없는 엔진 Plume 패키지·지우지 않은 옛 패키지가 없다). 표는 100줄이다(PU8h3까지 — 앞
+// 단계 60·메시 라이브러리 37(09.21.14절)·카메라 거리 3(09.23.5절)). 줄을 더하거나 빼면 이 수도 함께
+// 고친다.
 TEST(PlumeCook_EnginePackageList) {
     SystemAllocator allocator;
     Array<String> packages(allocator);
     REQUIRE(BenchListEngineFiles(EnginePackagePlumeFolder, EnginePackageExtension, allocator,
                                  packages));
-    constexpr usize EnginePackageRows = 97;
+    constexpr usize EnginePackageRows = 100;
     CHECK(sizeof(PlumeEngineScripts) / sizeof(PlumeEngineScripts[0]) == EnginePackageRows);
     CHECK(packages.Size() == EnginePackageRows);
     for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
@@ -491,10 +492,10 @@ TEST(PlumeCook_EngineScriptsSuggested) {
 }
 
 // 라이브러리 목록에 보이는 범위는 UE 노출 판 값이다: Drag Velocity·Transform Stack Rotation·Find
-// Skeletal Mesh Triangle Normal은 Unexposed, Random Range Float·Integer와 메시 표본 모듈
-// 일곱(Sample Static Mesh 둘, Static Mesh Velocity, Sample Skeletal Mesh Skeleton, Surface 둘)은
-// Hidden이고 나머지는 Library다(06.12.20 PU4f3b, 06.12.23절 PU4f5b, 09.21.14절 — UE 메타데이터에서
-// 읽는다).
+// Skeletal Mesh Triangle Normal·Scale Attributes By Camera Distance는 Unexposed, Random Range
+// Float·Integer와 메시 표본 모듈 일곱(Sample Static Mesh 둘, Static Mesh Velocity, Sample Skeletal
+// Mesh Skeleton, Surface 둘)은 Hidden이고 나머지는 Library다(06.12.20 PU4f3b, 06.12.23절 PU4f5b,
+// 09.21.14절·09.23.5절 — UE 메타데이터에서 읽는다).
 TEST(PlumeCook_EngineScriptsVisibility) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -504,7 +505,8 @@ TEST(PlumeCook_EngineScriptsVisibility) {
         PlumeLibraryVisibility expected = PlumeLibraryVisibility::Library;
         if (id == PlumeEngineScriptDragVelocityId ||
             id == PlumeEngineScriptTransformStack_RotationId ||
-            id == PlumeEngineScriptFindSkeletalMeshTriangleNormalId) {
+            id == PlumeEngineScriptFindSkeletalMeshTriangleNormalId ||
+            id == PlumeEngineScriptScaleAttributesByCameraDistanceId) {
             expected = PlumeLibraryVisibility::Unexposed;
         } else if (id == PlumeEngineScriptRandomRangeFloatId ||
                    id == PlumeEngineScriptRandomRangeIntegerId ||
@@ -548,7 +550,8 @@ TEST(PlumeCook_EngineScriptsDeprecated) {
 }
 
 // 쓰임 안내 글(UE NoteMessage)은 Export Particle Data To Blueprint·SubUV Animation과 Skeletal Mesh
-// 따라가기 모듈 셋(Initialize·Prepare·Traverse)에만 있다(09.21.14절 PUD392).
+// 따라가기 모듈 셋(Initialize·Prepare·Traverse)·Distance To Camera에만 있다(09.21.14절 PUD392·
+// 09.23.5절).
 TEST(PlumeCook_EngineScriptsUsageNote) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -559,7 +562,8 @@ TEST(PlumeCook_EngineScriptsUsageNote) {
                               id == PlumeEngineScriptSubUVAnimationId ||
                               id == PlumeEngineScriptInitializeTraverseSkeletalMeshId ||
                               id == PlumeEngineScriptPrepareTraverseSkeletalMeshId ||
-                              id == PlumeEngineScriptTraverseSkeletalMeshId;
+                              id == PlumeEngineScriptTraverseSkeletalMeshId ||
+                              id == PlumeEngineScriptDistanceToCameraId;
         CHECK(bench.Version(index).usageNote.IsEmpty() == !expected);
     }
 }

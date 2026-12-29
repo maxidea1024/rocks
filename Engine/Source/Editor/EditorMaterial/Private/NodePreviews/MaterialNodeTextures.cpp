@@ -2,6 +2,7 @@
 
 #include "../EditorMaterialLog.h"
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 
@@ -30,7 +31,12 @@ Result<void> MaterialNodeTextures::Hold(AssetId texture) noexcept {
         return acquired;
     }
 
-    auto added = entries_.TryPushBack(Entry{.asset = texture, .users = 1});
+    // 새 판을 이을 때 앞 id를 적지 못하는 일이 없게 놓을 자리를 먼저 잡는다.
+    auto added = retired_.TryReserve(entries_.Size() + 1);
+    if (added) {
+        added = entries_.TryPushBack(Entry{.asset = texture, .users = 1});
+    }
+
     if (!added) {
         access_->Release(texture);
     }
@@ -52,8 +58,16 @@ bool MaterialNodeTextures::IsStale(const Entry& entry,
         return false;
     }
 
-    return entry.state == MaterialNodeTextureState::Waiting ||
-           (reading.state == MaterialNodeTextureState::Ready && !(entry.handle == reading.handle));
+    if (entry.state == MaterialNodeTextureState::Waiting) {
+        return true;
+    }
+
+    if (reading.state == MaterialNodeTextureState::Failed) {
+        // 보이던 텍스처가 없어졌다(CPU 전용으로 다시 저장했다). 이은 handle은 이미 놓였다.
+        return entry.texture != ui::NoUiTexture;
+    }
+
+    return !(entry.handle == reading.handle && entry.baseMip == reading.baseMip);
 }
 
 bool MaterialNodeTextures::NeedsUpdate() const noexcept {
@@ -76,22 +90,18 @@ bool MaterialNodeTextures::Update() noexcept {
 
         // 실패해도 같은 판을 프레임마다 다시 잇지 않는다.
         entry.handle = reading.handle;
+        entry.baseMip = reading.baseMip;
+        if (entry.texture != ui::NoUiTexture) {
+            // 자리는 Hold가 잡았다. 텍스처마다 하나이고 ReleaseRetired가 비운다.
+            const auto kept = retired_.TryPushBack(entry.texture);
+            ROCKS_ASSERT(kept.IsOk());
+            changed = true;
+            entry.texture = ui::NoUiTexture;
+        }
+
         if (reading.state == MaterialNodeTextureState::Failed) {
             entry.state = MaterialNodeTextureState::Failed;
             continue;
-        }
-
-        if (entry.texture != ui::NoUiTexture) {
-            if (auto kept = retired_.TryPushBack(entry.texture); !kept) {
-                // 놓을 자리를 기억하지 못하면 앞 판을 계속 보인다.
-                Log::Warning(LogEditorMaterial,
-                             "The new version of the texture {Asset} could not be shown on the "
-                             "nodes ({Error})",
-                             entry.asset, ErrorCodeName(kept.Error()));
-                continue;
-            }
-
-            changed = true;
         }
 
         auto shared = access_->Share(entry.asset);

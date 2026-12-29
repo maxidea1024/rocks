@@ -29,9 +29,12 @@ namespace rocks {
 // 10: 위 둘(0d와 0f)을 합친 생성 원문.
 // 11: Displacement 진입점(Docs/Design/Polyte 9장).
 // 12: 런타임 가상 텍스처를 읽는 노드와 텍스처 slot의 내용 종류(VirtualTexture 7.6절).
+// 13: 아래 14에서 위 12가 빠진 것(합치기 전 스트리밍 쪽의 번호).
+// 14: 텍스처를 읽는 배율(part 6 — Docs/Design/TextureStreaming 5.7.6절), 상주 mip에 맞춘 절대 mip
+// 표본과 전체 상주 표시(5.8.1절).
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
     Guid{0x524f434b4d415452ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d41544eull, 0x0000000000000012ull}};
+    Guid{0x524f434b4d41544eull, 0x0000000000000014ull}};
 
 // 번역 너겟 bucket이다(소문자 규칙 — UE "MaterialTranslation" 버킷 대응, 12.1절).
 inline constexpr char MaterialTranslationBucket[] = "material_translation";
@@ -40,7 +43,7 @@ inline constexpr char MaterialTranslationBucket[] = "material_translation";
 inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 13;
 
 // 생성 원문이 기대는 MaterialCommon.rsh 계약 버전이다(그 계약이 바뀌면 올린다 — 7.2절).
-inline constexpr uint32 MaterialCommonContractVersion = 1;
+inline constexpr uint32 MaterialCommonContractVersion = 2;
 
 // 번역 대상의 키 byte다(번역 너겟 키와 처리기 설정 키의 형식 사실이 함께 쓴다 — 12.8절 MS3d3 리뷰
 // 반영: 대상 유도가 다른 칸을 읽게 되면 두 키가 함께 따른다).

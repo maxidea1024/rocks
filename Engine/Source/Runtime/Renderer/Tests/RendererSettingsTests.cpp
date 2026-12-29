@@ -5,6 +5,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <Renderer/DisplayOutput.h>
 #include <Platform/Thread.h>
+#include <RenderData/TextureStreamingSettings.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/Renderer.h>
@@ -1442,6 +1443,38 @@ TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {
     CHECK(!render::PropagateAlphaSetting());
 }
 
+// 양자화 dither의 비트 수는 기본 0(표시 형식)이고 0–16을 받는다.
+TEST(RendererSettings_QuantizationDitherBits) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    constexpr const char* Name = "render.post_processing.quantization_dither_bits";
+    CHECK(render::QuantizationDitherBitsSetting() == 0);
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", Name, "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", Name, "17"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", Name, "16"));
+    REQUIRE(context.Sync());
+    CHECK(render::QuantizationDitherBitsSetting() == 16);
+}
+
+// dither의 폭은 1/(2^비트 수 − 1)이다. 0이면 8 bit 화면의 1/255이고, 끄면 0이다.
+TEST(PostChain_QuantizationDitherWidth) {
+    render::PostSettings settings;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 255.0f);
+    settings.quantizationDitherBits = 10;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 1023.0f);
+    settings.quantizationDitherBits = 16;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 65535.0f);
+    settings.quantizationDitherBits = 40;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 65535.0f);
+    settings.quantizationDitherBits = -1;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 255.0f);
+    settings.quantizationDither = false;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 0.0f);
+}
+
 // primitive alpha holdout 지원(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout)은 기본 끔인
 // boot 값이고 1로 켠다. RendererDesc 기본도 끔이다.
 TEST(RendererSettings_SupportPrimitiveAlphaHoldoutDefaultsOffAndCanBeTurnedOn) {
@@ -1562,6 +1595,86 @@ TEST(RendererSettings_TextureQualityGroupSetsMaxAnisotropy) {
                                  "17"));
     CHECK(
         !context.AddAssignment(config::ConfigLayer::Session, "test", "render.max_anisotropy", "0"));
+}
+
+// 텍스처 스트리밍 설정(TextureStreaming 5.7.5절): 등록한 기본값은 구조체의 기본값과
+// 같고, 준 값이 그대로 나온다. 범위 밖 값은 받지 않는다.
+TEST(RendererSettings_TextureStreamingValues) {
+    constexpr render::TextureStreamingSettings defaults;
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::TextureStreamingSettingsFromCVars() == defaults);
+    }
+
+    struct Assignment {
+        const char* name;
+        const char* value;
+        // 하나씩은 범위 밖이다. null이면 범위가 없다.
+        const char* tooSmall;
+        const char* tooLarge;
+    };
+    const Assignment assignments[] = {
+        {"render.texture_streaming.enable", "false", nullptr, nullptr},
+        {"render.texture_streaming.pool_size_mb", "700", "-1", "1048577"},
+        {"render.texture_streaming.temporary_mb", "60", "0", "1048577"},
+        {"render.texture_streaming.frames_per_update", "7", "0", "1001"},
+        {"render.texture_streaming.mip_bias", "2", "-1", "17"},
+        {"render.texture_streaming.boost", "1.5", "0", "101"},
+        {"render.texture_streaming.hidden_scale", "0.25", "0", "1.5"},
+        {"render.texture_streaming.max_hidden_boost", "2", "0.5", "101"},
+        {"render.texture_streaming.max_screen_size", "1920", "-1", "100001"},
+    };
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    for (const Assignment& each : assignments) {
+        CHECK(context.AddAssignment(config::ConfigLayer::Session, "test", each.name, each.value));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::TextureStreamingSettings expected{.enabled = false,
+                                                    .poolMebibytes = 700,
+                                                    .temporaryMebibytes = 60,
+                                                    .framesPerUpdate = 7,
+                                                    .mipBias = 2,
+                                                    .boost = 1.5f,
+                                                    .hiddenScale = 0.25f,
+                                                    .maxHiddenBoost = 2.0f,
+                                                    .maxScreenSize = 1920.0f};
+    CHECK(render::TextureStreamingSettingsFromCVars() == expected);
+
+    for (const Assignment& each : assignments) {
+        for (const char* value : {each.tooSmall, each.tooLarge}) {
+            CHECK(value == nullptr ||
+                  !context.AddAssignment(config::ConfigLayer::Session, "test", each.name, value));
+        }
+    }
+}
+
+// 텍스처 품질 묶음은 등급마다 스트리밍의 풀과 배율도 정한다(UE TextureQuality의 PoolSize·Boost).
+// 나머지 스트리밍 설정은 건드리지 않는다.
+TEST(RendererSettings_TextureQualityGroupSetsStreamingPool) {
+    const uint32 pools[render::TextureQualityLevels] = {400, 600, 800, 1000, 3000};
+    for (int32 level = 0; level < render::TextureQualityLevels; ++level) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        char value[8];
+        snprintf(value, sizeof(value), "%d", static_cast<int>(level));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "quality.texture", value));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::TextureStreamingSettings expected;
+        expected.poolMebibytes = pools[level];
+        expected.boost = level == 0 ? 0.3f : 1.0f;
+        CHECK(render::TextureStreamingSettingsFromCVars() == expected);
+    }
 }
 
 // 머티리얼 공유 샘플러(33.2절): World 그룹 필터 AnisotropicPoint, 장치 기본 이방성(0), 주소는 준

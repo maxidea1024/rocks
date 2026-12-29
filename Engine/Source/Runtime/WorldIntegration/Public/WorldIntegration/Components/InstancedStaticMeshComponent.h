@@ -82,6 +82,11 @@ public:
         return perInstanceSmData_;
     }
 
+    // 인스턴스 scale의 절댓값 가운데 가장 큰 축이다(컴포넌트 scale은 들지 않는다). 인스턴스가
+    // 없으면 0이다. 인스턴스가 바뀐 뒤 처음 부를 때만 모두 훑는다. 텍스처 스트리밍이 쓴다
+    // (Docs/Design/TextureStreaming 5.7.4절).
+    float LargestInstanceScale() const noexcept;
+
     // 끝에 하나 더하고 번호를 돌려준다(UE AddInstance — ISM.cpp:3627). custom data는 0으로 붙인다.
     // 통지 Added 하나. 오류: 무효 변환(비유한·정규화 안 된 회전), 알림 중, 할당 실패.
     Result<int32> AddInstance(const Transform& transform, bool worldSpace = false) noexcept;
@@ -536,6 +541,8 @@ private:
     ROCKS_NATIVE() bool hasPreparedBounds_ = false;
     ROCKS_NATIVE() ComponentBounds preparedMeshBounds_;
     ROCKS_NATIVE() ComponentBounds preparedLocalBounds_;
+    // LargestInstanceScale의 결과다. 음수면 다시 구한다.
+    ROCKS_NATIVE() mutable float largestInstanceScale_ = -1.0f;
     ROCKS_NATIVE() Array<ListenerEntry> listeners_;
     ROCKS_NATIVE() uint32 nextListenerId_ = 1;
     // 알림 깊이다(0이 아니면 인스턴스 변경은 Fatal).

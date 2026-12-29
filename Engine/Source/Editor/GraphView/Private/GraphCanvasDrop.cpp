@@ -135,9 +135,9 @@ bool GraphCanvas::OnActionDrop(const GraphActionDragOperation& drag,
         return false;
     }
 
-    // 놓은 노드에 바로 키(Delete 등)를 쓸 수 있게 한다. 주석은 이름 칸이 초점을 갖는다.
+    // 놓은 노드에 바로 키(Delete 등)를 쓸 수 있게 한다. 이름 칸이 열렸으면 그것이 초점을 갖는다.
     ui::Application* app = ui::Application::Find(*this);
-    if (app == nullptr || entry.kind == nodegraph::GraphActionKind::Comment) {
+    if (app == nullptr || CommentRenameBox() != nullptr || NodeRenameBox() != nullptr) {
         return true;
     }
 

@@ -92,7 +92,7 @@ Mapping Profile Overrides
 - 키와 프로필 이름은 구성이 아니다. 줄을 둔 채 키 칸과 이름만 고치고, 검색에 쓰는 이름은 Inspector가 다시 묻는다(`InspectorCustomGroup::currentName`). 다시 지으면 입력을 잃기 때문이다. 이름을 치고 바로 단추를 누르면 글상자가 초점을 잃으며 이름을 확정하는데, 그때 줄이 바뀌면 누르던 단추가 사라진다. 키를 고른 직후에 칸이 없어지면 눌린 키의 되풀이와 뗌이 다른 요소로 간다.
 - 접힌 묶음에 매핑을 더하거나 묶음의 액션을 바꾸면 그 묶음을 한 번 펼친다(`InspectorCustomGroup::expandOnBuild`). 매핑의 펼침은 묶음 안의 차례를 따른다. 앞의 매핑을 지우거나 순서를 바꾸면 펼침은 그 자리에 남는다.
 
-**상한**: Inspector의 묶음 256개, 행 1024개를 넘는 것은 보이지 않고 그 수를 경고 줄로 알린다("{Count} more entries are not shown because the list is too long."). 액션이 몇 개면 매핑 약 250개까지 보인다. 짓기에 실패하면 까닭을 줄로 보인다. 배치 함수가 실패를 돌려주면 Inspector가 필드 숨김까지 되돌리므로, 숨긴 뒤의 실패는 성공으로 끝낸다. 원래의 필드 행은 어느 때도 나오지 않는다(`actions`와 어긋나게 고칠 수 있다).
+**상한**: Inspector의 묶음 320개(`InspectorMaxCustomGroups`), 행 2560개(`InspectorMaxCustomRows`)를 넘는 것은 보이지 않고 그 수를 경고 줄로 알린다("{Count} more entries are not shown because the list is too long."). 액션이 몇 개면 매핑 약 310개까지 보인다. 짓기에 실패하면 까닭을 줄로 보인다. 배치 함수가 실패를 돌려주면 Inspector가 필드 숨김까지 되돌리므로, 숨긴 뒤의 실패는 성공으로 끝낸다. 원래의 필드 행은 어느 때도 나오지 않는다(`actions`와 어긋나게 고칠 수 있다).
 
 **프로필**: "Mapping Profile Overrides" 묶음에 프로필마다 묶음 하나가 있다. 안에는 프로필 이름 행과, 기본 목록과 같은 모양의 매핑 목록이 있다. 더하기, 지우기, 모두 지우기가 있고 순서는 바꾸지 않는다.
 

@@ -34,10 +34,11 @@ namespace rocks {
 
 // 처리기 정체다(artifact 배치·처리 규칙이 바뀌면 버전 Guid를 올린다 — 2: 스킨 입력의 기본
 // StaticMesh 입력, MaterialSystem 8.4절 개정 126, 3: 참조 표를 늘 다시 만든다, 12.8절 개정 184, 4:
-// 스플라인 메시 입력도 기본 StaticMesh 입력을 더한다, 8.4절 개정 179).
+// 스플라인 메시 입력도 기본 StaticMesh 입력을 더한다, 8.4절 개정 179, 5: artifact의 텍스처 배율,
+// TextureStreaming 5.7.6절).
 inline constexpr NuggetProcessorId MaterialCookProcessorId{
     Guid{0x524f434b4d415443ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d415456ull, 0x0000000000000004ull}};
+    Guid{0x524f434b4d415456ull, 0x0000000000000005ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialCookProcessor final : public CookProcessor {
 public:

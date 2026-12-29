@@ -3,6 +3,7 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -13,6 +14,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
 #include <Plume/MeshRendererInfoPort.generated.h>
+#include <Plume/PlumeCollectPortIssues.h>
 #include <Plume/PlumeCompiledSpecifierData.h>
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitterSlot.h>
@@ -31,6 +33,9 @@
 #include <Plume/PlumePortCopyTarget.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortFunctionFlags.h>
+#include <Plume/PlumePortIssue.h>
+#include <Plume/PlumePortIssueContext.h>
+#include <Plume/PlumePortIssueKindDesc.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumePortRuntimeFlags.h>
@@ -1239,12 +1244,30 @@ TEST(PlumeRendererInfoPort_Issues) {
         return port;
     };
     // port 문제(system이 null이면 시스템 판정 없음)가 kind 하나인지, 없는지(wanted null) 본다.
+    // 포트 문제 모으기(PU8h — 09.23-Pu8hExternalPortAndIssues.ko.md 9.23.3절)도 같은 kind를 낸다.
     const auto issueIs = [&](ObjectHandle port, ObjectHandle owner,
                              const PlumeRendererInfoIssueKind* wanted) noexcept {
         Array<PlumeRendererInfoIssue> issues(TestAllocator());
         if (!PlumeRendererInfoIssues(registry, access, port, owner, issues)) {
             return false;
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        Array<PlumePortIssue> collected(TestAllocator());
+        const PlumePortIssueContext context{.registry = registry,
+                                            .access = access,
+                                            .port = port,
+                                            .system = owner,
+                                            .compiled = nullptr,
+                                            .source = PlumePortIssueNoSource};
+        if (!PlumeCollectPortIssues(context, collected) || collected.Size() != issues.Size() ||
+            (wanted != nullptr &&
+             (collected[0].kind != static_cast<uint32>(*wanted) || !collected[0].detail.IsEmpty() ||
+              PlumePortRegistry::FindIssueKind(collected[0].portType, collected[0].kind) ==
+                  nullptr))) {
+            return false;
+        }
+#endif
 
         return wanted == nullptr ? issues.IsEmpty()
                                  : (issues.Size() == 1 && issues[0].kind == *wanted);
@@ -1291,6 +1314,67 @@ TEST(PlumeRendererInfoPort_Issues) {
           ErrorCode::TypeMismatch);
     CHECK(issues.IsEmpty());
     CHECK(portsMade);
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 고침(UE 둘): 꺼짐은 렌더러를 켜고, 고아는 포트 참조를 비운다(Sprite·Mesh 포트 각자 칸).
+    const auto fixOf = [&](ObjectHandle port, PlumeRendererInfoIssueKind kind) noexcept {
+        auto type =
+            PlumePortRegistry::FindByObjectType(registry.AcquireType(access, port).Value().Id());
+        const PlumePortIssueKindDesc* desc =
+            type ? PlumePortRegistry::FindIssueKind(type.Value(), static_cast<uint32>(kind))
+                 : nullptr;
+        return desc != nullptr ? desc->fix : nullptr;
+    };
+    const PlumePortIssue unused(TestAllocator());
+    const ObjectHandle offPort = spritePort(disabled);
+    const PlumePortIssueFixFunction enable = fixOf(offPort, off);
+    REQUIRE(enable != nullptr);
+    const PlumePortIssueContext offContext{.registry = registry,
+                                           .access = access,
+                                           .port = offPort,
+                                           .system = system,
+                                           .compiled = nullptr,
+                                           .source = PlumePortIssueNoSource};
+    REQUIRE(enable(offContext, unused));
+    CHECK(scene.At<PlumeSpriteRendererProperties>(disabled)->enabled);
+    CHECK(issueIs(offPort, system, nullptr));
+    const ObjectHandle orphanPort = spritePort(orphan);
+    const PlumePortIssueFixFunction clear = fixOf(orphanPort, orphaned);
+    REQUIRE(clear != nullptr);
+    REQUIRE(clear(PlumePortIssueContext{.registry = registry,
+                                        .access = access,
+                                        .port = orphanPort,
+                                        .system = system,
+                                        .compiled = nullptr,
+                                        .source = PlumePortIssueNoSource},
+                  unused));
+    CHECK(issueIs(orphanPort, system, &noRenderer));
+    const ObjectHandle meshOrphan = scene.New<MeshRendererInfoPort>(emitter, "MeshOrphan");
+    const ObjectHandle orphanMesh =
+        scene.NewRenderer<PlumeMeshRendererProperties>(v0, "OrphanMesh", false);
+    REQUIRE(scene.SetRef(meshOrphan, &MeshRendererInfoPort::meshRenderer, orphanMesh));
+    CHECK(issueIs(meshOrphan, system, &orphaned));
+    const PlumePortIssueFixFunction clearMesh = fixOf(meshOrphan, orphaned);
+    REQUIRE((clearMesh != nullptr && clearMesh != clear));
+    REQUIRE(clearMesh(PlumePortIssueContext{.registry = registry,
+                                            .access = access,
+                                            .port = meshOrphan,
+                                            .system = system,
+                                            .compiled = nullptr,
+                                            .source = PlumePortIssueNoSource},
+                      unused));
+    CHECK(issueIs(meshOrphan, system, &noRenderer));
+    // 다른 종류는 고침이 없다. 비운 포트의 꺼짐 고침은 NotFound다.
+    CHECK(fixOf(offPort, noRenderer) == nullptr);
+    CHECK(enable(PlumePortIssueContext{.registry = registry,
+                                       .access = access,
+                                       .port = orphanPort,
+                                       .system = system,
+                                       .compiled = nullptr,
+                                       .source = PlumePortIssueNoSource},
+                 unused)
+              .Error() == ErrorCode::NotFound);
+#endif
 }
 
 } // namespace plume_renderer_info_port_tests_file

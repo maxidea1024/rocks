@@ -18,5 +18,9 @@ inline constexpr uint32 AnimationMaxCallDepth = 8;
 inline constexpr uint32 AnimationMaxGraphUnits = 256;
 // 프로그램에 적는 이름과 노드 키의 길이(byte)다.
 inline constexpr uint32 AnimationMaxNameBytes = 1024;
+// 노드 하나가 번호로 늘릴 수 있는 입력의 수다(pose와 그 시간이나 가중이 하나다).
+inline constexpr uint32 AnimationMaxIndexedInputs = 64;
+// 커브 고치기 노드 하나가 고치는 커브의 수다.
+inline constexpr uint32 AnimationMaxModifiedCurves = 32;
 
 } // namespace rocks

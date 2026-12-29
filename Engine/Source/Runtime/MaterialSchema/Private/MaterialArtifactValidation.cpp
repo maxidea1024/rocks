@@ -1,6 +1,7 @@
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
+#include <MaterialSchema/MaterialTextureSampleScale.h>
 
 // 쿠킹 artifact 구조 검증이다(Docs/Design/MaterialSystem 12.8절 MS3d2).
 namespace rocks::material {
@@ -143,6 +144,21 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
             slot.texture >= references ||
             parameterSlot != (slot.parameter != NoMaterialReference) ||
             (parameterSlot && slot.parameter >= tables.parameters)) {
+            return corrupt();
+        }
+    }
+
+    if (auto valid = ValidateMaterialTextureSamples(
+            artifact.textureSamples.View(), artifact.textureSampleFactors.View(),
+            artifact.textures.Size(), artifact.parameters.Size());
+        !valid) {
+        return valid;
+    }
+
+    // sparse volume texture와 가상 텍스처는 상주를 따로 관리한다.
+    for (const MaterialTextureSample& sample : artifact.textureSamples) {
+        if (!ReadsReferencedTextures(artifact.textures[sample.texture].kind) &&
+            sample.kind != MaterialTextureSampleKind::NotSampled) {
             return corrupt();
         }
     }

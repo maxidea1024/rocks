@@ -145,8 +145,8 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
 
     if (mapped) {
         mapped = map(
-            GenericRenameCommand, [self]() noexcept { (void)self->RenameSelectedComment(); },
-            [self]() noexcept { return self->CanRenameComment(); });
+            GenericRenameCommand, [self]() noexcept { (void)self->RenameSelection(); },
+            [self]() noexcept { return self->CanRenameSelection(); });
     }
 
     if (mapped) {
@@ -212,6 +212,12 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
     if (auto jumps = MapQuickJumpCommands(*graphEditor, *graphList.Value()); !jumps) {
         commands_ = SharedPtr<ui::CommandList>();
         return jumps;
+    }
+
+    // 그래프 이동(11.4.20절 GD-V157)이다.
+    if (auto navigation = MapNavigationCommands(*graphEditor, *graphList.Value()); !navigation) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return navigation;
     }
 
     graphEditorCommands_ = Move(graphList.Value());

@@ -82,7 +82,12 @@ uint64 StampOf(const RenderTerrainTable& table, uint32 row,
     stamp = HashCombine(stamp, (static_cast<uint64>(pick.outcome) << 8) |
                                    static_cast<uint64>(pick.reason));
     stamp = HashCombine(stamp, HashCombine(pick.id.slot.index, pick.id.slot.generation));
-    return HashCombine(stamp, pick.material != nullptr ? pick.material->structureRevision : 0);
+    if (pick.material != nullptr) {
+        stamp = HashCombine(stamp, pick.material->structureRevision);
+        stamp = HashCombine(stamp, pick.material->lateTextureRevision);
+    }
+
+    return stamp;
 }
 
 // 그리는 볼륨 모두에서 높이를 픽셀에서 읽는가다. 볼륨이 바뀌면 그 가상 텍스처를 모두 다시 그리므로

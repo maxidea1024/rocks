@@ -148,6 +148,7 @@ TEST(TerrainFieldScene_LeavesOutWhatHasNoSurface) {
     hidden.visibleInMainPass = false;
     TerrainRenderDesc unaffecting = desc;
     unaffecting.affectDistanceFieldLighting = false;
+    unaffecting.affectDynamicIndirectLighting = false;
     TerrainRenderDesc flat = desc;
     flat.localToWorld.m[10] = 0.0;
     const TerrainRenderDesc left[] = {hidden, unaffecting, flat};
@@ -183,6 +184,34 @@ TEST(TerrainFieldScene_LeavesOutWhatHasNoSurface) {
     CHECK(bench.field.ModifiedBounds().Size() == 2 && bench.field.Entries().Size() == 1);
     REQUIRE(bench.Frame(thick));
     CHECK(bench.IsQuiet());
+}
+
+// 거리장과 카드는 설정을 따로 본다(RDD168). 하나만 바뀌어도 준비를 기다리지 않고 그 자리를 다시
+// 만든다.
+TEST(TerrainFieldScene_FieldAndCardAreSeparate) {
+    FieldBench bench;
+    REQUIRE(bench.ready);
+    TerrainRenderDesc desc = DescAt(0, bench.ReadyTexture());
+    REQUIRE(bench.Add(0, desc));
+    REQUIRE(bench.Frame() && bench.Frame());
+    REQUIRE(bench.field.Entries().Size() == 1);
+    CHECK(bench.field.Entries()[0].inDistanceField && bench.field.Entries()[0].hasCard);
+    const struct {
+        bool field;
+        bool card;
+    } cases[] = {{false, true}, {true, false}, {true, true}};
+    for (const auto& use : cases) {
+        desc.affectDistanceFieldLighting = use.field;
+        desc.affectDynamicIndirectLighting = use.card;
+        REQUIRE(bench.Replace(0, desc));
+        REQUIRE(bench.Frame());
+        REQUIRE(bench.field.Entries().Size() == 1);
+        CHECK(bench.field.Entries()[0].inDistanceField == use.field);
+        CHECK(bench.field.Entries()[0].hasCard == use.card);
+        CHECK(bench.field.ModifiedBounds().Size() == 2 && bench.field.WaitingCount() == 0);
+        REQUIRE(bench.Frame());
+        CHECK(bench.IsQuiet());
+    }
 }
 
 // 새 heightmap을 기다리는 동안의 이동은 준비된 뒤에 한 번에 낸다.

@@ -1738,6 +1738,28 @@ Result<IrValueId> IrBuilder::VirtualTextureUnpack(IrValueId texture, IrValueId l
     return Intern(value);
 }
 
+Result<IrValueId> IrBuilder::ResidentTextureMip(IrValueId texture, IrValueId mip,
+                                                IrResidentMip meaning) noexcept {
+    if (!IsValid(mip) || values_[mip].type != IrFloat(1) || meaning > IrResidentMip::Bias) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto size = TextureSize(texture, false);
+    if (!size) {
+        return size;
+    }
+
+    IrValue value;
+    value.type = IrFloat(1);
+    value.op = IrOp::ResidentTextureMip;
+    value.operandCount = 3;
+    value.operands[0] = texture;
+    value.operands[1] = size.Value();
+    value.operands[2] = mip;
+    value.immediate[0] = static_cast<uint64>(meaning);
+    return Intern(value);
+}
+
 Result<IrValueId> IrBuilder::AddressDemote(IrValueId operand, uint32 modes) noexcept {
     if (!IsNumeric(operand) || values_[operand].type.scalar != IrScalar::Double ||
         values_[operand].type.IsMatrix()) {
