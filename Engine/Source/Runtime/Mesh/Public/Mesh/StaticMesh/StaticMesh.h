@@ -143,6 +143,13 @@ public:
     // 정점을 움직이는 머티리얼의 표면이 움직이지 않는 거리장에 가려질 때 올린다.
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, Min = 0, Units = "Centimeters")
     float distanceFieldSelfShadowBias = 0.0f;
+    // 쿠킹이 렌더 LOD마다 면적 가중 표본 표를 만든다(UE bSupportUniformlyDistributedSampling —
+    // Docs/Design/Plume 9.20.8절). 입자를 표면에 고르게 뿌리는 Plume 메시 포트가 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced,
+                   Help = "Mesh supports uniformly distributed sampling in constant time. Memory "
+                          "cost is 8 bytes per triangle. Example usage is uniform spawning of "
+                          "particles.")
+    bool supportUniformlyDistributedSampling = false;
     // 최소 LOD·스트리밍 LOD 수다(쿠킹은 대상 프로파일 값 — 5.5.2절 9).
     ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
     PerPlatformInt32 minLod;
