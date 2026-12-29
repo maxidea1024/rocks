@@ -2,6 +2,7 @@
 
 #include "../../../../../../Source/Runtime/ControlRig/Tests/RigTestHierarchy.h"
 #include "ExchangeMeshTestSupport.h"
+#include "ExchangeRigLibraries.h"
 
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 
@@ -17,6 +18,8 @@ namespace rocks::exchange_test {
 
 inline constexpr AssetId ControlRigMeshId{Guid{0x4b, 0x11}};
 inline constexpr AssetId ControlRigSkeletonId{Guid{0x4b, 0x12}};
+// 시험하는 rig의 UE 경로다.
+inline constexpr StringView RigObjectPath = "/Game/A/Rig.Rig";
 inline constexpr StringView ControlRigMeshPath = "/Game/A/Mesh.Mesh";
 inline constexpr StringView ControlRigSkeletonPath = "/Game/A/Skeleton.Skeleton";
 
@@ -74,6 +77,7 @@ struct ControlRigText {
     StringView graphs = "[]";
     StringView modules = "[]";
     StringView connections = "[]";
+    StringView objectPath = RigObjectPath;
 };
 
 // 문서 하나를 변환한 결과다.
@@ -83,7 +87,8 @@ struct ControlRigText {
 struct ControlRigAttempt {
     ControlRigAttempt(ControlRigImportScene& scene, const ControlRigText& text,
                       Span<const JsonEdit> edits = {},
-                      const ControlRigDocumentNodeRegistry* documentNodes = nullptr) noexcept
+                      const ControlRigDocumentNodeRegistry* documentNodes = nullptr,
+                      const RigLibraries* libraries = nullptr) noexcept
         : source(scene.allocator), document(scene.allocator), asset(scene.allocator),
           references(scene.allocator), rig(scene.allocator) {
         StringBuilder<> made(scene.allocator);
@@ -105,11 +110,17 @@ struct ControlRigAttempt {
             return;
         }
 
+        for (usize index = 0; libraries != nullptr && index < libraries->Items().Size(); ++index) {
+            const RigLibraries::Item& item = libraries->Items()[index];
+            ready = ready && AddReference(scene, item.path.View(), AssetId{item.id});
+        }
+
+        asset.objectPath = text.objectPath;
         asset.exchangeClass = ExchangeClass::ControlRig;
         asset.state = ExchangeAssetState::Ready;
         asset.settings = document.Root().Find("settings");
         asset.data = document.Root().Find("data");
-        input = {&asset, &references, &scene.Registry(), scene.Access(), documentNodes};
+        input = {&asset, &references, &scene.Registry(), scene.Access(), documentNodes, libraries};
         error = rig.Build(input, failure).Error();
     }
 

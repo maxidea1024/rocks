@@ -1,5 +1,5 @@
-#include "ControlRigFunctionPinRecord.h"
 
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <ControlRig/ControlRigValue.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigFunctionPin.generated.h>

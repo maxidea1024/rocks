@@ -1,6 +1,6 @@
 #include "ControlRigCallUpdate.h"
-#include "ControlRigFunctionPinRecord.h"
 
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <ControlRigTools/ControlRigFunctionPinKey.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/NamePool.h>

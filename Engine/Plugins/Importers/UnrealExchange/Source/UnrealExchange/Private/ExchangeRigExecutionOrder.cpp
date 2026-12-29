@@ -15,6 +15,12 @@ Result<void> ExchangeRigExecutionOrder::Build() noexcept {
             place.isExecuted = place.isExecuted || pin.isExecute;
         }
 
+        if (node.kind == ExchangeRigNodeKind::FunctionReturn && !place.isExecuted) {
+            // 값 함수의 끝은 언제나 돈다.
+            place.isExecuted = true;
+            place.isReached = true;
+        }
+
         if (auto added = places_.TryPushBack(place); !added) {
             return added;
         }
@@ -66,8 +72,11 @@ Result<void> ExchangeRigExecutionOrder::FindDepths() noexcept {
             Place& place = places_[path[left - 1]];
             const bool isRoot = place.parent == ExchangeRigNone;
             place.depth = isRoot ? 1 : places_[place.parent].depth + 1;
-            place.isReached = isRoot ? IsExchangeRigEvent(source_.Nodes()[path[left - 1]])
-                                     : places_[place.parent].isReached;
+            const ExchangeRigSourceNode& source = source_.Nodes()[path[left - 1]];
+            place.isReached =
+                place.isReached || (isRoot ? source.kind == ExchangeRigNodeKind::FunctionEntry ||
+                                                 IsExchangeRigEvent(source)
+                                           : places_[place.parent].isReached);
             place.where = path[left - 1];
             if (!isRoot) {
                 const bool isBody = IsExchangeRigLoop(source_.Nodes()[place.parent]) &&

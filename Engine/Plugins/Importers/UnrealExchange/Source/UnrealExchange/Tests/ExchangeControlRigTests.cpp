@@ -396,9 +396,6 @@ TEST(UnrealExchangeControlRig_HandlesManyElements) {
 TEST(UnrealExchangeControlRig_WarnsAboutMissingParts) {
     ControlRigImportScene scene;
     REQUIRE(scene.ready);
-    ControlRigAttempt functions(
-        scene, {.graphs = R"([{"path": "RigVMFunctionLibrary|Shift", "role": "Function"}])"});
-    CHECK(functions.Warned("RigVMFunctionLibrary|Shift", Row::Graphs));
     ControlRigAttempt modular(
         scene, {.rigType = "ModularRig", .graphs = R"([{"path": "RigVMModel", "role": "Event"}])"});
     CHECK(modular.Warned("data.graphs", Row::Graphs));

@@ -1,0 +1,72 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <ControlRigTools/ControlRigDocumentNodeRegistry.h>
+#include <ControlRigTools/ControlRigFunctionSource.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <NodeGraph/GraphDocument.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <UnrealExchange/ExchangeBundle.h>
+
+namespace rocks {
+
+class AssetImportContext;
+
+namespace exchange_detail {
+
+// 임포트하는 rig가 부르는 함수가 든 rig들의 문서다(Docs/Design/UnrealExchange 27.11절). 그 rig들은
+// 먼저 임포트되어 있다. 열 수 없는 rig는 알리고 없는 것으로 본다.
+//
+//   UnrealRigFunctions functions(allocator);
+//   if (auto read = functions.Gather(context, asset, options->references); !read) { return read; }
+//   input.functions = &functions;
+//   input.documentNodes = functions.Nodes();
+class UnrealRigFunctions final : public ControlRigFunctionSource {
+public:
+    explicit UnrealRigFunctions(Allocator& allocator) noexcept
+        : allocator_(allocator), rigs_(allocator) {
+    }
+
+    // asset의 노드가 부르는 rig와, 그 rig들이 부르는 rig의 문서를 모두 베낀다. 한 번만 부른다.
+    // 오류: 이름과 할당의 오류.
+    Result<void> Gather(AssetImportContext& context, const ExchangeAsset& asset,
+                        const OrderedMap<String, AssetId>& references) noexcept;
+
+    const nodegraph::GraphDocument* Find(Guid rig) const noexcept override;
+
+    // 문서를 옮길 때 쓴 노드의 등록표다. 부르는 rig가 없으면 null이다.
+    const ControlRigDocumentNodeRegistry* Nodes() const noexcept {
+        return nodes_.Get();
+    }
+
+private:
+    struct Rig {
+        explicit Rig(Allocator& allocator) noexcept : document(allocator) {
+        }
+
+        Guid id;
+        bool isFound = false;
+        nodegraph::GraphDocument document;
+    };
+
+    // id가 처음 보는 것이면 여는 목록에 더한다.
+    Result<void> Add(Guid id) noexcept;
+    Result<void> Open(AssetImportContext& context, Rig& rig) noexcept;
+    Result<void> Copy(AssetImportContext& context, ObjectHandle object, Rig& rig) noexcept;
+
+    Allocator& allocator_;
+    UniquePtr<ControlRigDocumentNodeRegistry> nodes_;
+    // 여는 동안 는다. 문서의 주소는 그대로다.
+    Array<UniquePtr<Rig>> rigs_;
+};
+
+} // namespace exchange_detail
+
+} // namespace rocks

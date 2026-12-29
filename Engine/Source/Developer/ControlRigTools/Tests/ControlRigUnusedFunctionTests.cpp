@@ -330,4 +330,26 @@ TEST(ControlRigUnusedFunction_AllocationFailuresAreReported) {
     CHECK(failed > attempts / 2);
 }
 
+// 원래 수준으로 적게 해도 컴파일은 성공한다. 경고는 경고로 남는다.
+TEST(ControlRigUnusedFunction_CanReportErrors) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    FunctionGraph broken(scene, 1);
+    const Guid missing = broken.Join(broken.Add("Test.Missing"));
+    broken.Store();
+    FunctionGraph loose(scene, 2);
+    (void)loose.Step(ControlRigBreakNodeKey);
+    loose.Store();
+    for (const bool isReported : {false, true}) {
+        scene.reportsUnusedErrors = isReported;
+        REQUIRE(scene.Compile() == ErrorCode::None);
+        CHECK(!scene.bytes.IsEmpty() && scene.diagnostics.items.Size() == 2);
+        CHECK(scene.Has(Code::UnknownNodeType, missing));
+        for (const nodegraph::GraphDiagnostic& item : scene.diagnostics.items) {
+            CHECK((item.severity == nodegraph::GraphDiagnosticSeverity::Error) == isReported);
+        }
+    }
+}
+
 } // namespace rocks::rig_tools_test

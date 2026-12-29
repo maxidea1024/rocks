@@ -43,13 +43,22 @@ Result<void> ExchangeRigComments::Add(uint32 node, StringView role, StringView t
                                       Vec2 size, LinearColor color) noexcept {
     const ExchangeRigSourceNode& source = source_.Nodes()[node];
     const StringView parts[] = {asset_, role, source_.Graphs()[source.graph].path, source.name};
-    nodegraph::CommentBox comment(layout_.comments.GetAllocator());
+    nodegraph::GraphLayout* layout = nullptr;
+    for (nodegraph::GraphLayout& candidate : layout_.graphs) {
+        layout = candidate.graph == places_[source.graph] ? &candidate : layout;
+    }
+
+    if (layout == nullptr) {
+        return Result<void>::Success();
+    }
+
+    nodegraph::CommentBox comment(layout->comments.GetAllocator());
     comment.id = HashGuid<ContentHasher>(parts);
     comment.position = position + offsets_[source.graph];
     comment.size = size;
     comment.color = color;
     auto written = comment.text.TryAssign(text);
-    return written ? layout_.comments.TryPushBack(Move(comment)) : Move(written);
+    return written ? layout->comments.TryPushBack(Move(comment)) : Move(written);
 }
 
 Result<void> ExchangeRigComments::AddSource(uint32 node) noexcept {

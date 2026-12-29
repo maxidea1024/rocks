@@ -43,6 +43,9 @@ struct ControlRigCompileInput {
     Span<const ControlRigConnector> connectors = {};
     // 조립 rig인지다. 그러면 이벤트가 아무것도 하지 않아야 하고, 이벤트 없는 프로그램을 낸다.
     bool isModular = false;
+    // 어느 이벤트도 부르지 않는 함수의 잘못을 경고로 낮추지 않고 원래 수준으로 적는다. 그래도
+    // 컴파일은 성공한다. 함수를 만드는 임포터가 함수마다 성한지 볼 때 쓴다.
+    bool reportsUnusedErrors = false;
 };
 
 // rig의 그래프를 프로그램의 바이트(RigProgramFile)로 컴파일한다(Docs/Design/ControlRig 8.7절).
@@ -56,8 +59,9 @@ struct ControlRigCompileInput {
 // 있는 부르는 노드에 적는다. 그 안의 경고는 그 rig를 컴파일할 때 나오므로 여기서는 적지 않는다.
 //
 // 컴파일에 성공하면 어느 이벤트에서도 부르지 않는 함수를 하나씩 검사한다. 거기서 찾은 것은 모두
-// 경고다. 고치는 중인 함수가 rig를 멈추지 않는다. 계층이 없는 rig의 함수가 가리키는 요소와, 이
-// rig에 없는 이벤트의 이름은 알리지 않는다. 부르는 rig의 것일 수 있다.
+// 경고다(reportsUnusedErrors면 원래 수준이다). 고치는 중인 함수가 rig를 멈추지 않는다. 계층이 없는
+// rig의 함수가 가리키는 요소와, 이 rig에 없는 이벤트의 이름은 알리지 않는다. 부르는 rig의 것일 수
+// 있다.
 //
 // 같은 입력에서는 같은 바이트가 나온다. 노드의 id와 문서 안의 순서가 달라도 이어진 모양과 속성이
 // 같으면 같다.

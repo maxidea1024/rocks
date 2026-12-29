@@ -20,6 +20,11 @@ inline constexpr StringView ExchangeRigOldNameReason =
 // Physics, 여러 종류를 합친 값).
 bool FindExchangeRigKind(StringView name, RigElementKind& out) noexcept;
 
+// value를 노드의 속성에 적는 ControlRigValue Record로 쓴다. 이름은 pool의 것이다. 오류: 이름과
+// 할당의 오류.
+Result<Array<uint8>> WriteExchangeRigValue(const ControlRigValue& value, NamePool& pool,
+                                           Allocator& allocator) noexcept;
+
 // UE의 사원수를 단위 길이로 만든다. 거짓이면 회전이 아니라 out은 그대로다.
 bool ReadExchangeRigRotation(JsonValue value, Quatd& out) noexcept;
 

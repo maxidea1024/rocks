@@ -1,6 +1,6 @@
 # Control Rig
 
-기준일: 2026-12-29, 개정 60. 상태: CTR1(rig 계층), CTR2(값, 노드 등록, 프로그램, 실행기), CTR3(에셋, 컴파일러, 쿠킹), CTR4a(값 노드와 상수), CTR4b(회전, 변환, 도형 노드), CTR4c(배열과 이름 노드), CTR4d(변환, 컨트롤, 부모, 커브 노드), CTR4e(요소 찾기, 메타데이터와 태그, 만들기 노드), CTR4f(pose 노드), CTR4g(시간, 곡선, 난수, 디버그 노드), CTR5(인스턴스, 애니메이션 그래프 노드), CTR6(컴포넌트) 구현. CTR7a(요소 수만큼의 기억, 구속, Aim), CTR7b(두 마디와 긴 사슬 IK), CTR7c(전신 IK), CTR7d(사슬의 모양), CTR7e(사슬의 움직임), CTR7f(시간에 따라 바뀌는 값), CTR7g(가까움으로 섞기), CTR7h(스플라인) 구현. CTR8a(접은 그래프의 값), CTR8b(그래프 여럿의 컴파일), CTR8c(함수와 지역 변수), CTR8d(다른 rig의 함수, 쿠킹), CTR8e(편집 명령), CTR9(World를 묻는 노드, 애니메이션 속성의 노드) 구현. CTR1–CTR5, CTR7, CTR8과 CTR9a의 노드와 물리 장면은 작은 묶음으로 시험했다. CTR6과, CTR9a가 그래프와 컴포넌트로 이어지는 길의 시험은 컴파일만 했고 아직 돌리지 않았다. 엔진 전체 빌드도 아직이다.
+기준일: 2026-12-29, 개정 61. 상태: CTR1(rig 계층), CTR2(값, 노드 등록, 프로그램, 실행기), CTR3(에셋, 컴파일러, 쿠킹), CTR4a(값 노드와 상수), CTR4b(회전, 변환, 도형 노드), CTR4c(배열과 이름 노드), CTR4d(변환, 컨트롤, 부모, 커브 노드), CTR4e(요소 찾기, 메타데이터와 태그, 만들기 노드), CTR4f(pose 노드), CTR4g(시간, 곡선, 난수, 디버그 노드), CTR5(인스턴스, 애니메이션 그래프 노드), CTR6(컴포넌트) 구현. CTR7a(요소 수만큼의 기억, 구속, Aim), CTR7b(두 마디와 긴 사슬 IK), CTR7c(전신 IK), CTR7d(사슬의 모양), CTR7e(사슬의 움직임), CTR7f(시간에 따라 바뀌는 값), CTR7g(가까움으로 섞기), CTR7h(스플라인) 구현. CTR8a(접은 그래프의 값), CTR8b(그래프 여럿의 컴파일), CTR8c(함수와 지역 변수), CTR8d(다른 rig의 함수, 쿠킹), CTR8e(편집 명령), CTR9(World를 묻는 노드, 애니메이션 속성의 노드) 구현. CTR1–CTR5, CTR7, CTR8과 CTR9a의 노드와 물리 장면은 작은 묶음으로 시험했다. CTR6과, CTR9a가 그래프와 컴포넌트로 이어지는 길의 시험은 컴파일만 했고 아직 돌리지 않았다. 엔진 전체 빌드도 아직이다.
 
 캐릭터의 뼈대 위에 조종할 손잡이(컨트롤)를 두고, 손잡이의 값으로 본의 자세를 계산하는 rig다. 계산은 노드 그래프로 적는다. 게임에서는 애니메이션이 만든 pose를 고치는 데 쓰고, 편집기에서는 애니메이션을 만드는 데 쓴다. UE `ControlRig`와 `RigVM` 플러그인에 해당한다. [컴포넌트 카탈로그](../ComponentCatalog/09-Plugins.ko.md)의 선행 CR40과 `ControlRigComponent`를 정한다.
 
@@ -29,6 +29,7 @@
 
 ## 변경 이력
 
+- 개정 61(2026-12-29): 부르지 않는 함수의 잘못을 경고로 낮추지 않고 받는 컴파일 입력 `reportsUnusedErrors`를 더했다(16.7절). UE의 함수를 옮기는 임포터(UnrealExchange 27.11절)가 쓴다. 함수의 핀을 속성에 적고 읽는 함수를 공개했다. `Any` 핀이 경계를 건너는 노드를 접으면 연결이 거절되던 것을 고쳤다(16.6절).
 - 개정 60(2026-12-29): UE의 노드를 옮기는 데 모자란 것을 더했다. `Find Channel`(9.4절), `Get First Child Chain`(9.7절), `Remove Tags`의 `Removed`(9.8절), `Make Pose`와 `Break Pose`(9.10절), `Break Transforms`, `Make Vectors`, `Break Vectors`(10.6절), `CCDIK`의 `Limit Items`(13.7절)다. sweep의 `impactNormal`이 바뀐 것을 반영했다(17.2절). 되풀이하는 `Timer`가 다시 시작할 때마다 `Just Started`를 알리고(14.3절), 둘째 축이 0이면 노드가 멈추지 않고 굴리기만 건너뛴다(13.5절).
 - 개정 59(2026-12-29): `Nearly Equal`이 `Rotator`와 `Color`도 받는다. 각도는 한 바퀴를 돌아도 같다(10.4절).
 - 개정 58(2026-12-29): UE Control Rig를 가져오는 설계(CTR13)를 [UnrealExchange 27장](../UnrealExchange/27-ControlRig.ko.md)에 적었다. 결정은 CTRD64–CTRD68이고 그 장에 있다. 두 pose를 견주는 `Compare Poses`를 더했다(9.10절).

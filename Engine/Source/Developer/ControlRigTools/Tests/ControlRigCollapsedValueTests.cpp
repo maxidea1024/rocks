@@ -1,6 +1,8 @@
 #include "ControlRigCollapsedGraph.h"
+#include "ControlRigEditScene.h"
 
 #include <Base/InitializerList.h>
+#include <NodeGraph/GraphFold.h>
 
 // 접은 노드와 접힌 그래프의 출력에 적은 값을 시험한다(Docs/Design/ControlRig 16.6절).
 namespace rocks::rig_tools_test {
@@ -119,6 +121,36 @@ TEST(ControlRigCollapsed_ValuesDecideTheTypeOfAnyPins) {
     CHECK(scene.diagnostics.items.Size() == 2);
     CHECK(scene.Has(Code::AnyTypeConflict, pass, "Value"));
     CHECK(scene.Has(Code::AnyTypeConflict, log, "Value"));
+}
+
+// 경계를 건너는 Any 핀도 접힌다. 타입은 접은 그래프의 건너편이 정하고 결과는 그대로다.
+TEST(ControlRigCollapsed_FoldsNodesWithAnyPins) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    // 더하기, 첫째, 둘째 가운데 first부터 count개를 접는다.
+    const struct {
+        usize first;
+        usize count;
+    } cases[] = {{0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 1}, {0, 3}};
+    for (const auto& item : cases) {
+        CompileScene scene(env);
+        const Guid nodes[] = {scene.Add("Test.Add"), scene.Add("Test.Pass"),
+                              scene.Add("Test.Pass")};
+        scene.SetNumber(nodes[0], "A", 3.0);
+        scene.SetNumber(nodes[0], "B", 4.0);
+        scene.Connect(nodes[0], "Result", nodes[1], "Value");
+        scene.Connect(nodes[1], "Result", nodes[2], "Value");
+        scene.Log(nodes[2], "Result");
+        EditScene edit(scene);
+        REQUIRE(edit.ready);
+        nodegraph::GraphCommandList list(env.allocator);
+        REQUIRE(nodegraph::BuildCollapseCommands(edit.mutator.View(), &edit.layout, scene.Main().id,
+                                                 Span<const Guid>(nodes + item.first, item.count),
+                                                 edit.ids, list));
+        CHECK(edit.Execute(list) && scene.document.graphs.Size() == 2);
+        REQUIRE(scene.Start());
+        CHECK(scene.Logs(7.0));
+    }
 }
 
 // 배열도 되고, 받는 핀의 타입이 다르면 이은 것과 같은 규칙으로 바꾼다.

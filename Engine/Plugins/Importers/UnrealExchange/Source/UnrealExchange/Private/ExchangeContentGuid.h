@@ -47,8 +47,8 @@ Guid HashGuid(Span<const StringView> parts) noexcept {
     return id;
 }
 
-// owner(에셋의 UE 경로) 안에서 role과 name으로 정해지는 식별자다. 해시 함수가 바뀌면 값도 바뀌지만
-// 문서 밖에서 이 값을 가리키지 않으므로 괜찮다.
+// owner(에셋의 UE 경로) 안에서 role과 name으로 정해지는 식별자다. Control Rig 함수의 id만 다른
+// 에셋이 가리키므로, 해시 함수나 이름의 규칙을 바꾸면 함수를 부르는 rig도 다시 임포트해야 한다.
 inline Guid ContentGuid(StringView owner, StringView role, StringView name) noexcept {
     const StringView parts[] = {owner, role, name};
     return HashGuid<ContentHasher>(Span<const StringView>(parts));

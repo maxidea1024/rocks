@@ -1,5 +1,5 @@
 #include "ControlRigCompilation.h"
-#include "ControlRigFunctionPinRecord.h"
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <ControlRig/ControlRigVariable.generated.h>

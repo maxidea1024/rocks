@@ -8,7 +8,7 @@
 #include <Core/Text/NamePool.h>
 #include <NodeGraph/GraphValidation.h>
 
-#include "ExchangeContentGuid.h"
+#include "ExchangeRigFolding.h"
 #include "ExchangeRigNodeTraits.h"
 #include "ExchangeRigRules.h"
 
@@ -51,22 +51,21 @@ Result<void> ExchangeRigGraphConversion::Run() noexcept {
         return read;
     }
 
-    if (auto warned = WarnAboutFunctions(); !warned) {
-        return warned;
-    }
-
     bool hasNodes = false;
     for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
-        hasNodes = hasNodes || (graph.role == ExchangeRigGraphRole::Event && graph.nodeCount != 0);
+        hasNodes =
+            hasNodes || (graph.role != ExchangeRigGraphRole::Collapse && graph.nodeCount != 0);
     }
 
     if (!hasNodes) {
         return Result<void>::Success();
     }
 
-    auto ready = order_.Build();
+    auto ready = input_.variableReader.ReadFunctions(source_);
+    ready = ready ? order_.Build() : Move(ready);
     ready = ready ? FindOffsets() : Move(ready);
     ready = ready && input_.documentNodes == nullptr ? ownNodes_.Update() : Move(ready);
+    ready = ready ? functions_.Read(context_) : Move(ready);
     ready = ready ? AddExchangeRigTables(table_) : Move(ready);
     if (!ready) {
         return ready;
@@ -96,44 +95,68 @@ Result<void> ExchangeRigGraphConversion::Run() noexcept {
     return WarnAboutFailures(disabledCount != 0 ? disabledCount : 1);
 }
 
-Result<void> ExchangeRigGraphConversion::WarnAboutFunctions() noexcept {
-    for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
-        if (graph.role != ExchangeRigGraphRole::Function) {
-            continue;
-        }
-
-        if (auto warned = context_.WarnItem(exchange_rig_graph_conversion::Row::Graphs, graph.path,
-                                            "the function is not imported");
-            !warned) {
-            return warned;
-        }
+Vec2 ExchangeRigGraphConversion::TopLeftOf(const ExchangeRigSourceGraph& graph) const noexcept {
+    const Span<const ExchangeRigSourceNode> nodes = source_.NodesOf(graph);
+    Vec2 corner = nodes.IsEmpty() ? Vec2(0.0f, 0.0f) : nodes[0].position;
+    for (const ExchangeRigSourceNode& node : nodes) {
+        corner.x = node.position.x < corner.x ? node.position.x : corner.x;
+        corner.y = node.position.y < corner.y ? node.position.y : corner.y;
     }
 
-    return Result<void>::Success();
+    return corner;
 }
 
 Result<void> ExchangeRigGraphConversion::FindOffsets() noexcept {
+    const Span<const ExchangeRigSourceGraph> graphs = source_.Graphs();
+    if (auto sized = offsets_.TryResize(graphs.Size()); !sized) {
+        return sized;
+    }
+
     float next = 0.0f;
     bool isFirst = true;
-    for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
-        Vec2 offset(0.0f, 0.0f);
-        const Span<const ExchangeRigSourceNode> nodes = source_.NodesOf(graph);
-        if (graph.role == ExchangeRigGraphRole::Event && !nodes.IsEmpty()) {
-            float top = nodes[0].position.y;
-            float bottom = top;
-            for (const ExchangeRigSourceNode& node : nodes) {
-                top = node.position.y < top ? node.position.y : top;
-                bottom = node.position.y > bottom ? node.position.y : bottom;
-            }
-
-            // 첫 그래프는 UE의 자리 그대로다.
-            offset.y = isFirst ? 0.0f : next - top;
-            next = bottom + offset.y + exchange_rig_graph_conversion::GraphGap;
-            isFirst = false;
+    for (uint32 index = 0; index < graphs.Size(); ++index) {
+        const Span<const ExchangeRigSourceNode> nodes = source_.NodesOf(graphs[index]);
+        if (graphs[index].role != ExchangeRigGraphRole::Event || nodes.IsEmpty()) {
+            continue;
         }
 
-        if (auto added = offsets_.TryPushBack(offset); !added) {
+        const float top = TopLeftOf(graphs[index]).y;
+        float bottom = top;
+        for (const ExchangeRigSourceNode& node : nodes) {
+            bottom = node.position.y > bottom ? node.position.y : bottom;
+        }
+
+        // 첫 그래프는 UE의 자리 그대로다.
+        offsets_[index].y = isFirst ? 0.0f : next - top;
+        next = bottom + offsets_[index].y + exchange_rig_graph_conversion::GraphGap;
+        isFirst = false;
+    }
+
+    // 바깥 그래프의 자리를 정한 뒤 안쪽을 정한다.
+    Array<bool> isPlaced(allocator_);
+    for (const ExchangeRigSourceGraph& graph : graphs) {
+        const bool isOuter =
+            graph.role != ExchangeRigGraphRole::Collapse || graph.root == ExchangeRigNone;
+        if (auto added = isPlaced.TryPushBack(isOuter); !added) {
             return added;
+        }
+    }
+
+    Array<uint32> waiting(allocator_);
+    for (uint32 index = 0; index < graphs.Size(); ++index) {
+        for (uint32 graph = index; !isPlaced[graph];
+             graph = source_.Nodes()[graphs[graph].owner].graph) {
+            if (auto added = waiting.TryPushBack(graph); !added) {
+                return added;
+            }
+
+            isPlaced[graph] = true;
+        }
+
+        for (; !waiting.IsEmpty(); (void)waiting.TryPopBack()) {
+            const uint32 graph = waiting[waiting.Size() - 1];
+            const ExchangeRigSourceNode& owner = source_.Nodes()[graphs[graph].owner];
+            offsets_[graph] = owner.position + offsets_[owner.graph] - TopLeftOf(graphs[graph]);
         }
     }
 
@@ -142,7 +165,11 @@ Result<void> ExchangeRigGraphConversion::FindOffsets() noexcept {
 
 Result<void> ExchangeRigGraphConversion::WriteNodes(ExchangeRigAssembly& assembly) noexcept {
     for (uint32 node = 0; node < source_.Nodes().Size(); ++node) {
-        if (!IsEventNode(node) || failures_.Contains(node)) {
+        // 함수는 시작과 끝이 없으면 문서가 깨지므로 언제나 쓴다.
+        const ExchangeRigNodeKind kind = source_.Nodes()[node].kind;
+        const bool isBoundary = kind == ExchangeRigNodeKind::FunctionEntry ||
+                                kind == ExchangeRigNodeKind::FunctionReturn;
+        if (source_.RootOf(node) == ExchangeRigNone || (failures_.Contains(node) && !isBoundary)) {
             continue;
         }
 
@@ -158,8 +185,9 @@ Result<void> ExchangeRigGraphConversion::WriteNodes(ExchangeRigAssembly& assembl
 Result<bool> ExchangeRigGraphConversion::TryBuild() noexcept {
     const usize failureCount = failures_.Items().Size();
     ExchangeRigDraft draft(nodes_.Catalog(), context_.asset, allocator_);
-    const ExchangeRigAssemblyInput input{source_,   order_, input_.types, input_.variables, values_,
-                                         failures_, table_, controls_,    offsets_.View()};
+    const ExchangeRigAssemblyInput input{source_,    order_,         input_.types, input_.variables,
+                                         values_,    failures_,      table_,       controls_,
+                                         functions_, offsets_.View()};
     ExchangeRigAssembly assembly(input, draft, allocator_);
     const auto hasChanged = [&]() noexcept { return failures_.Items().Size() != failureCount; };
 
@@ -184,29 +212,68 @@ Result<bool> ExchangeRigGraphConversion::TryBuild() noexcept {
 // --- 컴파일로 확인하기 ---
 
 Result<void>
-ExchangeRigGraphConversion::Compile(const ExchangeRigDraft& draft,
-                                    nodegraph::GraphDiagnosticList& diagnostics) noexcept {
-    nodegraph::GraphDocument document(allocator_);
+ExchangeRigGraphConversion::WriteDocument(ExchangeRigDraft& draft,
+                                          nodegraph::GraphDocument& document,
+                                          nodegraph::GraphDocumentLayout& layout) noexcept {
+    // 숨은 변수가 함수의 지역 변수로 늘었을 수 있다.
+    if (auto updated = functions_.UpdateInputs(draft); !updated) {
+        return updated;
+    }
+
     document.domain = input_.document.domain;
     document.documentFormatVersion = input_.document.documentFormatVersion;
     document.mainGraph = input_.document.mainGraph;
-    nodegraph::Graph graph(allocator_);
-    graph.id = document.mainGraph;
-    nodegraph::GraphLayout unused(allocator_);
-    auto done = draft.Write(graph, unused);
-    done = done ? document.graphs.TryPushBack(Move(graph)) : Move(done);
-    done = done
-               ? nodegraph::CanonicalizeGraphDocument(document, nullptr, context_.names, allocator_)
-               : Move(done);
-    if (!done) {
-        return done;
+    document.graphs.Clear();
+    layout.graphs.Clear();
+    const auto add = [&](uint32 function) noexcept -> Result<void> {
+        nodegraph::Graph graph(document.graphs.GetAllocator());
+        nodegraph::GraphLayout placed(layout.graphs.GetAllocator());
+        graph.id = document.mainGraph;
+        auto done = Result<void>::Success();
+        if (function != ExchangeRigNone) {
+            graph.id = functions_.IdOf(function);
+            graph.role = nodegraph::GraphRole::DomainDefined;
+            graph.domainRole = ControlRigFunctionGraphRole;
+            done = placed.title.TryAssign(functions_.NameOf(function));
+        }
+
+        placed.graph = graph.id;
+        done = done ? draft.Write(function, graph, placed) : Move(done);
+        done = done ? document.graphs.TryPushBack(Move(graph)) : Move(done);
+        return done ? layout.graphs.TryPushBack(Move(placed)) : Move(done);
+    };
+
+    auto done = add(ExchangeRigNone);
+    for (uint32 graph = 0; graph < source_.Graphs().Size(); ++graph) {
+        if (source_.Graphs()[graph].role == ExchangeRigGraphRole::Function) {
+            done = done ? add(graph) : Move(done);
+        }
     }
 
+    return done
+               ? nodegraph::CanonicalizeGraphDocument(document, &layout, context_.names, allocator_)
+               : Move(done);
+}
+
+Result<void>
+ExchangeRigGraphConversion::Compile(ExchangeRigDraft& draft,
+                                    nodegraph::GraphDiagnosticList& diagnostics) noexcept {
+    nodegraph::GraphDocument document(allocator_);
+    nodegraph::GraphDocumentLayout unused(allocator_);
+    auto written = WriteDocument(draft, document, unused);
+    return written ? Compile(document, diagnostics) : Move(written);
+}
+
+Result<void>
+ExchangeRigGraphConversion::Compile(const nodegraph::GraphDocument& document,
+                                    nodegraph::GraphDiagnosticList& diagnostics) noexcept {
     const ControlRigCompileInput input{.document = document,
-                                       .variables = input_.rigVariables.View(),
+                                       .variables = input_.variables.List(ExchangeRigNone).View(),
                                        .registry = nodes_.Registry(),
                                        .catalog = nodes_.Catalog(),
-                                       .asset = document.mainGraph};
+                                       .asset = document.mainGraph,
+                                       .functions = input_.functions,
+                                       .reportsUnusedErrors = true};
     Array<uint8> program(allocator_);
     const auto compiled = CompileControlRigGraph(input, allocator_, diagnostics, program);
     return compiled || compiled.Error() == ErrorCode::InvalidArgument
@@ -379,8 +446,8 @@ Result<bool> ExchangeRigGraphConversion::ReadFromVariable(uint32 edge,
         const auto name = pin ? input_.variables.AddHidden(draft, draft.Owner().name,
                                                            pin.Value().View(), made.type)
                               : Result<Name>::Failure(pin.Error());
-        const auto setter = name ? ExchangeRigVariables::AddNode(
-                                       draft, ControlRigSetVariableNodeKey, name.Value(), made.type)
+        const auto setter = name ? input_.variables.AddNode(draft, ControlRigSetVariableNodeKey,
+                                                            name.Value(), made.type)
                                  : Result<uint32>::Failure(name.Error());
         const auto target = setter ? draft.Port(setter.Value(), "Value")
                                    : Result<ExchangeRigPort>::Failure(setter.Error());
@@ -399,7 +466,7 @@ Result<bool> ExchangeRigGraphConversion::ReadFromVariable(uint32 edge,
 
     draft.SetOwnerOf(reader);
     const auto getter =
-        ExchangeRigVariables::AddNode(draft, ControlRigGetVariableNodeKey, made.name, made.type);
+        input_.variables.AddNode(draft, ControlRigGetVariableNodeKey, made.name, made.type);
     const auto source = getter ? draft.Port(getter.Value(), "Value")
                                : Result<ExchangeRigPort>::Failure(getter.Error());
     if (!source) {
@@ -412,10 +479,11 @@ Result<bool> ExchangeRigGraphConversion::ReadFromVariable(uint32 edge,
 
 // --- 마무리 ---
 
-uint32 ExchangeRigGraphConversion::CountReachedFailures() const noexcept {
+uint32 ExchangeRigGraphConversion::CountReachedFailures() noexcept {
+    functions_.FindBroken(failures_);
     uint32 count = 0;
     for (const ExchangeRigFailures::Item& item : failures_.Items()) {
-        count += order_.IsReached(item.node) ? 1 : 0;
+        count += functions_.IsNeeded(item.node) ? 1 : 0;
     }
 
     return count;
@@ -423,21 +491,20 @@ uint32 ExchangeRigGraphConversion::CountReachedFailures() const noexcept {
 
 Result<void> ExchangeRigGraphConversion::DisableEvents(ExchangeRigAssembly& assembly,
                                                        ExchangeRigDraft& draft,
-                                                       ExchangeRigComments& comments) noexcept {
+                                                       Array<Cut>& cuts) noexcept {
     for (uint32 node = 0; node < source_.Nodes().Size(); ++node) {
-        if (!IsEventNode(node) || !IsExchangeRigEvent(source_.Nodes()[node])) {
-            continue;
-        }
-
-        const uint32 edge = assembly.FindEventEdge(node);
+        const uint32 edge =
+            source_.RootOf(node) != ExchangeRigNone && IsExchangeRigEvent(source_.Nodes()[node])
+                ? assembly.FindEventEdge(node)
+                : static_cast<uint32>(ExchangeRigNone);
         if (edge == ExchangeRigNone) {
             continue;
         }
 
         const uint32 target = draft.OwnerOf(draft.Edges()[edge].to.node);
         draft.RemoveEdge(edge);
-        if (auto added = comments.AddDisabledEvent(node, source_.Nodes()[target].name); !added) {
-            return added;
+        if (auto kept = cuts.TryPushBack(Cut{node, source_.Nodes()[target].name}); !kept) {
+            return kept;
         }
     }
 
@@ -527,13 +594,72 @@ void ExchangeRigGraphConversion::LogSkipped(Span<const uint32> nodes) const noex
     }
 }
 
-Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
-                                                ExchangeRigDraft& draft) noexcept {
-    nodegraph::GraphLayout& layout = input_.layout.graphs[0];
-    ExchangeRigComments comments(source_, context_.asset, offsets_.View(), layout, allocator_);
+Result<void> ExchangeRigGraphConversion::FindPlaces(Array<Guid>& places) noexcept {
+    places.Clear();
+    for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
+        const bool isFunction = graph.root != ExchangeRigNone &&
+                                source_.Graphs()[graph.root].role == ExchangeRigGraphRole::Function;
+        if (auto added = places.TryPushBack(isFunction ? functions_.IdOf(graph.root)
+                                                       : input_.document.mainGraph);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ExchangeRigGraphConversion::Fold(ExchangeRigDraft& draft,
+                                              Array<Guid>& places) noexcept {
+    if (auto found = FindPlaces(places); !found) {
+        return found;
+    }
+
+    ExchangeRigFolding folding({source_, draft, nodes_.Registry(), context_.asset, offsets_.View()},
+                               allocator_);
+    const auto folded = folding.Run(input_.document, input_.layout, places.View());
+    if (!folded) {
+        return Result<void>::Failure(folded.Error());
+    }
+
+    if (!folded.Value()) {
+        return Result<void>::Success();
+    }
+
+    // 접은 것이 펼친 것과 달리 컴파일되지 않는 것은 결함이지만, 펼친 것은 돈다.
+    nodegraph::GraphDiagnosticList before(allocator_);
+    nodegraph::GraphDiagnosticList after(allocator_);
+    auto done = Compile(draft, before);
+    done = done ? nodegraph::CanonicalizeGraphDocument(input_.document, &input_.layout,
+                                                       context_.names, allocator_)
+                : Move(done);
+    done = done ? Compile(input_.document, after) : Move(done);
+    const auto countErrors = [](const nodegraph::GraphDiagnosticList& list) noexcept {
+        usize count = 0;
+        for (const nodegraph::GraphDiagnostic& item : list.items) {
+            count += item.severity == nodegraph::GraphDiagnosticSeverity::Error ? 1 : 0;
+        }
+
+        return count;
+    };
+    if (!done || countErrors(after) <= countErrors(before)) {
+        return done;
+    }
+
+    Log::Warning(LogUnrealExchangeControlRig,
+                 "Unreal Control Rig {Asset}: its collapsed graphs stay expanded", context_.asset);
+    done = FindPlaces(places);
+    return done ? WriteDocument(draft, input_.document, input_.layout) : Move(done);
+}
+
+Result<void> ExchangeRigGraphConversion::AddComments(Span<const Guid> places,
+                                                     Span<const Cut> cuts) noexcept {
+    ExchangeRigComments comments(source_, context_.asset, offsets_.View(), input_.layout, places,
+                                 allocator_);
     auto done = Result<void>::Success();
     for (uint32 node = 0; node < source_.Nodes().Size() && done; ++node) {
-        if (IsEventNode(node) && source_.Nodes()[node].kind == ExchangeRigNodeKind::Comment) {
+        if (source_.RootOf(node) != ExchangeRigNone &&
+            source_.Nodes()[node].kind == ExchangeRigNodeKind::Comment) {
             done = comments.AddSource(node);
         }
     }
@@ -542,12 +668,23 @@ Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
         done = done ? comments.AddFailure(item) : Move(done);
     }
 
-    const uint32 disabledCount = CountReachedFailures();
-    if (disabledCount != 0) {
-        done = done ? DisableEvents(assembly, draft, comments) : Move(done);
+    for (const Cut& cut : cuts) {
+        done = done ? comments.AddDisabledEvent(cut.event, cut.target) : Move(done);
     }
 
-    done = done ? draft.Write(input_.document.graphs[0], layout) : Move(done);
+    return done;
+}
+
+Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
+                                                ExchangeRigDraft& draft) noexcept {
+    Array<Cut> cuts(allocator_);
+    Array<Guid> places(allocator_);
+    const uint32 disabledCount = CountReachedFailures();
+    auto done = disabledCount != 0 ? DisableEvents(assembly, draft, cuts) : Result<void>::Success();
+    functions_.FindPrivate(assembly.PrivateUses());
+    done = done ? WriteDocument(draft, input_.document, input_.layout) : Move(done);
+    done = done ? Fold(draft, places) : Move(done);
+    done = done ? AddComments(places.View(), cuts.View()) : Move(done);
     done = done ? nodegraph::CanonicalizeGraphDocument(input_.document, &input_.layout,
                                                        context_.names, allocator_)
                 : Move(done);
@@ -561,6 +698,7 @@ Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
                                   "it changes a part of a value in place; Rocks changes a copy")
                 : Move(done);
     done = done ? WarnAboutDifferences(assembly.Differences()) : Move(done);
+    done = done ? functions_.WarnAboutPrivate(context_) : Move(done);
     LogSkipped(assembly.SkippedNodes());
     return done;
 }

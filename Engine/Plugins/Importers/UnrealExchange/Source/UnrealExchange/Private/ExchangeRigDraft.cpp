@@ -3,12 +3,12 @@
 #include <ContentHashing/ContentHasher.h>
 #include <ControlRigTools/ControlRigNodeFactory.h>
 #include <ControlRigTools/ControlRigPinPath.h>
-#include <ControlRigTools/ControlRigValueRecord.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 
 #include "ExchangeContentGuid.h"
+#include "ExchangeRigValue.h"
 
 namespace rocks::exchange_detail {
 
@@ -104,33 +104,7 @@ Result<void> ExchangeRigDraft::SetValue(const ExchangeRigPort& port,
         return Result<void>::Success();
     }
 
-    Array<NameLease> leases(allocator_);
-    Array<StringView> names(allocator_);
-    for (const Name name : value.names) {
-        // 빈 이름은 글이 없다.
-        if (name.IsNone()) {
-            if (auto added = names.TryPushBack(StringView()); !added) {
-                return added;
-            }
-
-            continue;
-        }
-
-        auto lease = exchange_rig_draft::Text(catalog_, name);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        if (auto added = names.TryPushBack(lease.Value().View()); !added) {
-            return added;
-        }
-
-        if (auto kept = leases.TryPushBack(Move(lease.Value())); !kept) {
-            return kept;
-        }
-    }
-
-    const auto record = WriteControlRigValueRecord(value.numbers.View(), names.View(), allocator_);
+    const auto record = WriteExchangeRigValue(value, catalog_.Names(), allocator_);
     return record ? AddControlRigPinValue(nodes_[port.node], port.pin, record.Value().View())
                   : Result<void>::Failure(record.Error());
 }
@@ -183,9 +157,19 @@ uint32 ExchangeRigDraft::FindEdge(const ExchangeRigPort& port, bool isOutput) co
     return ExchangeRigNone;
 }
 
-Result<void> ExchangeRigDraft::Write(nodegraph::Graph& graph,
+Result<void> ExchangeRigDraft::SetProperties(uint32 node, Span<const uint8> properties) noexcept {
+    Array<uint8>& bytes = nodes_[node].properties.bytes;
+    bytes.Clear();
+    return bytes.TryAppend(properties);
+}
+
+Result<void> ExchangeRigDraft::Write(uint32 function, nodegraph::Graph& graph,
                                      nodegraph::GraphLayout& layout) const noexcept {
     for (uint32 index = 0; index < nodes_.Size(); ++index) {
+        if (FunctionOf(index) != function) {
+            continue;
+        }
+
         const nodegraph::GraphNode& source = nodes_[index];
         nodegraph::GraphNode node(graph.nodes.GetAllocator());
         node.id = source.id;
@@ -222,6 +206,10 @@ Result<void> ExchangeRigDraft::Write(nodegraph::Graph& graph,
     }
 
     for (const ExchangeRigDraftEdge& edge : edges_) {
+        if (FunctionOf(edge.from.node) != function) {
+            continue;
+        }
+
         nodegraph::GraphEdge made;
         made.fromNode = nodes_[edge.from.node].id;
         made.fromPin = edge.from.pin;

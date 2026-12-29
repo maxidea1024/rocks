@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ExchangeRigIndex.h"
+
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <ControlRig/ControlRigValue.h>
@@ -16,8 +18,6 @@
 
 namespace rocks::exchange_detail {
 
-inline constexpr uint32 ExchangeRigNone = 0xFFFFFFFF;
-
 // 만드는 Rocks 노드의 핀 하나다. 핀의 이름은 문서의 것이다. 예: "Value.Translation", "Values.Out"
 struct ExchangeRigPort {
     uint32 node = ExchangeRigNone;
@@ -33,15 +33,18 @@ struct ExchangeRigDraftEdge {
 struct ExchangeRigOwner {
     // UE 노드의 번호다.
     uint32 node = ExchangeRigNone;
+    // 만든 노드가 들어갈 함수의 UE 그래프다. ExchangeRigNone이면 주 그래프다.
+    uint32 function = ExchangeRigNone;
     StringView graph;
     StringView name;
     Vec2 position;
 };
 
-// 만드는 중인 Rocks의 주 그래프다. 노드를 번호로 다루고, 다 만들면 문서로 쓴다.
+// 만드는 중인 Rocks의 주 그래프와 함수의 그래프들이다. 노드를 번호로 다루고, 다 만들면 그래프마다
+// 문서로 쓴다. 연결의 두 끝은 같은 그래프에 있어야 한다.
 //
 //   ExchangeRigDraft draft(catalog, assetPath, allocator);
-//   draft.SetOwner({node, graph.path, source.name, source.position});
+//   draft.SetOwner({node, ExchangeRigNone, graph.path, source.name, source.position});
 //   auto branch = draft.Add(ControlRigBranchNodeKey);
 //   if (!branch) { return Result<void>::Failure(branch.Error()); }
 //   return draft.Connect(event, "Then", branch.Value(), "Execute");
@@ -86,6 +89,9 @@ public:
     // 적힌 값이 없는 입력 핀에 값을 적는다. 비어 있는 값이면 적지 않는다.
     Result<void> SetValue(const ExchangeRigPort& port, const ControlRigValue& value) noexcept;
 
+    // 핀이 바뀌지 않는 속성을 바꾼다. 오류: 할당 실패.
+    Result<void> SetProperties(uint32 node, Span<const uint8> properties) noexcept;
+
     // 핀의 타입이다. 그런 핀이 없으면 UnresolvedPinType이다. 오류: 할당 실패.
     Result<nodegraph::PinTypeId> PinType(const ExchangeRigPort& port) const noexcept;
     // node의 핀들이다. 다음에 PinType이나 PinsOf를 부를 때까지 유효하다.
@@ -97,6 +103,15 @@ public:
 
     uint32 OwnerOf(uint32 node) const noexcept {
         return infos_[node].owner.node;
+    }
+
+    // node가 들어갈 함수의 UE 그래프다. 주 그래프면 ExchangeRigNone이다.
+    uint32 FunctionOf(uint32 node) const noexcept {
+        return infos_[node].owner.function;
+    }
+
+    Guid IdOf(uint32 node) const noexcept {
+        return nodes_[node].id;
     }
 
     // 새 노드의 주인을 node의 주인으로 바꾼다.
@@ -130,9 +145,11 @@ public:
         (void)edges_.TryRemoveAt(edge);
     }
 
-    // graph와 layout의 노드와 연결을 채운다. 둘 다 비어 있어야 한다. 이 객체는 그대로라 고쳐서 다시
-    // 쓸 수 있다. 차례는 정해지지 않았으므로 CanonicalizeGraphDocument로 맞춘다. 오류: 할당 실패.
-    Result<void> Write(nodegraph::Graph& graph, nodegraph::GraphLayout& layout) const noexcept;
+    // 함수 function(주 그래프면 ExchangeRigNone)의 노드와 연결로 graph와 layout을 채운다. 둘 다
+    // 비어 있어야 한다. 이 객체는 그대로라 고쳐서 다시 쓸 수 있다. 차례는 정해지지 않았으므로
+    // CanonicalizeGraphDocument로 맞춘다. 오류: 할당 실패.
+    Result<void> Write(uint32 function, nodegraph::Graph& graph,
+                       nodegraph::GraphLayout& layout) const noexcept;
 
     const ControlRigCatalog& Catalog() const noexcept {
         return catalog_;
@@ -161,7 +178,7 @@ private:
     // 주인마다 만든 노드의 수다.
     HashMap<uint32, uint32> orders_;
     HashMap<Guid, uint32> byId_;
-    // pinsNode_의 핀이다. 값은 노드가 만들어진 뒤에 바뀌지 않는다.
+    // pinsNode_의 핀이다. 노드가 만들어진 뒤에 바뀌지 않는다.
     mutable ControlRigNodePinList pins_;
     mutable uint32 pinsNode_ = ExchangeRigNone;
 };

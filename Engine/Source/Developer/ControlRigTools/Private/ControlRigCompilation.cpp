@@ -435,7 +435,8 @@ Result<void> ControlRigCompilation::AddDiagnostic(Code code,
                                                   nodegraph::GraphDiagnosticSeverity severity,
                                                   Guid graph, Guid node, Name pin,
                                                   StringView message) noexcept {
-    return diagnostics_.Add(IsChecking() ? nodegraph::GraphDiagnosticSeverity::Warning : severity,
+    const bool isLowered = IsChecking() && !input_.reportsUnusedErrors;
+    return diagnostics_.Add(isLowered ? nodegraph::GraphDiagnosticSeverity::Warning : severity,
                             static_cast<uint32>(code), input_.asset, graph, node, pin, message);
 }
 

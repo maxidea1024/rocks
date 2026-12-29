@@ -16,12 +16,12 @@ namespace exchange_rig_rules {
 using Problem = ExchangeRigNodeProblem;
 
 Result<void> WriteGetter(ExchangeRigAssembly& assembly, Span<const Name> names,
-                         Span<const ExchangeRigTypeRef> cells) noexcept {
+                         Span<const ExchangeRigTypeRef> cells, bool isRig) noexcept {
     Array<uint32> values(assembly.GetAllocator());
     for (uint32 cell = 0; cell < cells.Size(); ++cell) {
-        const auto node = ExchangeRigVariables::AddNode(
+        const auto node = assembly.Variables().AddNode(
             assembly.Draft(), ControlRigGetVariableNodeKey, names[cell],
-            assembly.Expressions().PinTypeOf(cells[cell]));
+            assembly.Expressions().PinTypeOf(cells[cell]), isRig);
         const auto value = node ? assembly.Value(node.Value(), "Value", cells[cell], true)
                                 : Result<uint32>::Failure(node.Error());
         if (!value) {
@@ -36,38 +36,41 @@ Result<void> WriteGetter(ExchangeRigAssembly& assembly, Span<const Name> names,
     return assembly.Output("Value", values.View());
 }
 
-// UE의 변수 variable은 칸마다 Rocks의 변수 names다. UE는 구조를 통째로 만든 뒤에 적으므로, 그 값이
+// UE의 변수 하나는 칸마다 Rocks의 변수 names다. UE는 구조를 통째로 만든 뒤에 적으므로, 그 값이
 // 변수 자신을 읽으면 모든 칸을 먼저 셈한다.
-Result<void> WriteSetter(ExchangeRigAssembly& assembly, Name variable, Span<const Name> names,
-                         Span<const ExchangeRigTypeRef> cells) noexcept {
+Result<void> WriteSetter(ExchangeRigAssembly& assembly, Span<const Name> names,
+                         Span<const ExchangeRigTypeRef> cells, bool isRig) noexcept {
     const uint32 pin = assembly.FindPin("Value");
     const auto readsItself =
-        cells.Size() > 1 ? assembly.ReadsVariable(pin, variable) : Result<bool>::Success(false);
+        cells.Size() > 1 ? assembly.ReadsItsVariable(pin) : Result<bool>::Success(false);
     if (!readsItself) {
         return Result<void>::Failure(readsItself.Error());
     }
 
     Array<uint32> made(assembly.GetAllocator());
-    auto done = assembly.SetVariables(pin, names, cells, readsItself.Value(), made);
+    auto done = assembly.SetVariables(pin, names, cells, readsItself.Value(), made, isRig);
     return done ? assembly.Chain(made.View()) : Move(done);
 }
 
 Result<void> WriteVariable(ExchangeRigAssembly& assembly) noexcept {
-    const JsonValue json = assembly.Node().json;
-    StringView text;
-    StringView scope;
-    bool isGetter = false;
-    (void)ReadString(Member(json, "variable"), text);
-    (void)ReadString(Member(json, "scope"), scope);
-    (void)ReadBool(Member(json, "isGetter"), isGetter);
-    const auto name = assembly.Draft().Catalog().Names().TryIntern(text);
+    const ExchangeRigSourceNode& node = assembly.Node();
+    const uint32 value = assembly.FindPin("Value");
+    if (!node.json.IsValid() && (value == ExchangeRigNone || !assembly.IsRead(value))) {
+        // 펴면서 더한 바깥 변수를 아무도 읽지 않는다.
+        return Result<void>::Success();
+    }
+
+    const auto name = assembly.Draft().Catalog().Names().TryIntern(node.variable);
     if (!name && name.Error() != ErrorCode::InvalidArgument) {
         return Result<void>::Failure(name.Error());
     }
 
-    const Span<const ControlRigVariable> variables = name && scope == "Rig"
-                                                         ? assembly.Variables().Find(name.Value())
-                                                         : Span<const ControlRigVariable>();
+    const uint32 function = assembly.Source().VariableFunctionOf(assembly.NodeIndex());
+    const Span<const ControlRigVariable> variables =
+        name && (node.scope == ExchangeRigVariableScope::Rig || function != ExchangeRigNone) &&
+                node.scope != ExchangeRigVariableScope::Argument
+            ? assembly.Variables().Find(function, name.Value()).cells
+            : Span<const ControlRigVariable>();
     if (variables.IsEmpty()) {
         return assembly.Fail(Problem::Type, "its variable is not imported");
     }
@@ -96,8 +99,9 @@ Result<void> WriteVariable(ExchangeRigAssembly& assembly) noexcept {
         }
     }
 
-    return isGetter ? WriteGetter(assembly, names.View(), cells.View())
-                    : WriteSetter(assembly, name.Value(), names.View(), cells.View());
+    const bool isRig = function == ExchangeRigNone;
+    return node.isGetter ? WriteGetter(assembly, names.View(), cells.View(), isRig)
+                         : WriteSetter(assembly, names.View(), cells.View(), isRig);
 }
 
 const ExchangeRigRule* FindRule(StringView type) noexcept {
@@ -135,19 +139,22 @@ Result<void> WriteExchangeRigNode(ExchangeRigAssembly& assembly) noexcept {
     case ExchangeRigNodeKind::Reroute:
     case ExchangeRigNodeKind::Comment:
     case ExchangeRigNodeKind::Enum:
+    case ExchangeRigNodeKind::Boundary:
         return Result<void>::Success();
     case ExchangeRigNodeKind::Variable:
         return WriteVariable(assembly);
     case ExchangeRigNodeKind::FunctionReference:
-        return assembly.Fail(Problem::MissingFunction, "functions are not imported");
+        return WriteExchangeRigFunctionCall(assembly);
+    case ExchangeRigNodeKind::FunctionEntry:
+        return WriteExchangeRigFunctionEntry(assembly);
+    case ExchangeRigNodeKind::FunctionReturn:
+        return WriteExchangeRigFunctionReturn(assembly);
     case ExchangeRigNodeKind::Collapse:
-        return assembly.Fail(Problem::NoMatch, "collapsed graphs are not imported");
+        return assembly.Fail(Problem::NoMatch, "its collapsed graph is missing");
     case ExchangeRigNodeKind::Unit:
     case ExchangeRigNodeKind::Dispatch:
     case ExchangeRigNodeKind::Aggregate:
     case ExchangeRigNodeKind::InvokeEntry:
-    case ExchangeRigNodeKind::FunctionEntry:
-    case ExchangeRigNodeKind::FunctionReturn:
     case ExchangeRigNodeKind::Unknown:
         break;
     }

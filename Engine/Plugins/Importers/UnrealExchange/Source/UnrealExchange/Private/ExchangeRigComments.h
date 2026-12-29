@@ -3,6 +3,7 @@
 #include "ExchangeRigFailures.h"
 #include "ExchangeRigGraphSource.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Result.h>
@@ -18,11 +19,12 @@ namespace rocks::exchange_detail {
 // 오류는 모두 할당 실패다.
 class ExchangeRigComments {
 public:
-    // 인자는 모두 이 객체보다 오래 산다. offsets는 UE 그래프마다 자리에 더하는 값이다.
+    // 인자는 모두 이 객체보다 오래 산다. offsets는 UE 그래프마다 자리에 더하는 값이고, places는 UE
+    // 그래프마다 상자를 둘 Rocks의 그래프다.
     ExchangeRigComments(const ExchangeRigGraphSource& source, StringView asset,
-                        Span<const Vec2> offsets, nodegraph::GraphLayout& layout,
-                        Allocator& allocator) noexcept
-        : source_(source), asset_(asset), offsets_(offsets), layout_(layout),
+                        Span<const Vec2> offsets, nodegraph::GraphDocumentLayout& layout,
+                        Span<const Guid> places, Allocator& allocator) noexcept
+        : source_(source), asset_(asset), offsets_(offsets), layout_(layout), places_(places),
           allocator_(allocator) {
     }
 
@@ -41,7 +43,8 @@ private:
     const ExchangeRigGraphSource& source_;
     StringView asset_;
     Span<const Vec2> offsets_;
-    nodegraph::GraphLayout& layout_;
+    nodegraph::GraphDocumentLayout& layout_;
+    Span<const Guid> places_;
     Allocator& allocator_;
 };
 

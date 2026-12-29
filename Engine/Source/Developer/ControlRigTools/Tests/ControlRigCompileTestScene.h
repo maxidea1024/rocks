@@ -132,9 +132,15 @@ struct CompileScene : GraphScene {
     }
 
     ControlRigCompileInput Input() const noexcept {
-        return ControlRigCompileInput{
-            document,      variables.View(), &hierarchy, env.documentNodes.Registry(),
-            env.Catalog(), RigAssetId,       debugNodes, functions};
+        return ControlRigCompileInput{.document = document,
+                                      .variables = variables.View(),
+                                      .hierarchy = &hierarchy,
+                                      .registry = env.documentNodes.Registry(),
+                                      .catalog = env.Catalog(),
+                                      .asset = RigAssetId,
+                                      .debugNodes = debugNodes,
+                                      .functions = functions,
+                                      .reportsUnusedErrors = reportsUnusedErrors};
     }
 
     Result<void> Compile(Allocator& allocator) noexcept {
@@ -263,6 +269,7 @@ struct CompileScene : GraphScene {
 
     ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
     const ControlRigFunctionSource* functions = nullptr;
+    bool reportsUnusedErrors = false;
     const CollisionQuery* collision = nullptr;
     Array<ControlRigVariable> variables;
     RigHierarchy hierarchy;

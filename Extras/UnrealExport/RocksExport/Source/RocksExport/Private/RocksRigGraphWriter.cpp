@@ -308,7 +308,7 @@ void FRocksRigGraphWriter::WriteGraph(const FEntry& Entry, FRocksJsonWriter& Wri
 	Writer.String(Entry.Role);
 	if (Entry.Function != nullptr)
 	{
-		WriteFunction(*Entry.Graph, *Entry.Function, Writer);
+		WriteFunction(Entry, Writer);
 	}
 
 	TArray<const URigVMNode*> Nodes;
@@ -331,8 +331,9 @@ void FRocksRigGraphWriter::WriteGraph(const FEntry& Entry, FRocksJsonWriter& Wri
 	Writer.EndObject();
 }
 
-void FRocksRigGraphWriter::WriteFunction(const URigVMGraph& Graph, const URigVMLibraryNode& Function, FRocksJsonWriter& Writer)
+void FRocksRigGraphWriter::WriteFunction(const FEntry& Entry, FRocksJsonWriter& Writer)
 {
+	const URigVMLibraryNode& Function = *Entry.Function;
 	const URigVMFunctionLibrary* Library = Function.GetLibrary();
 	Writer.Key(TEXT("function"));
 	Writer.BeginObject();
@@ -350,7 +351,7 @@ void FRocksRigGraphWriter::WriteFunction(const URigVMGraph& Graph, const URigVML
 	Writer.Bool(Function.IsPure());
 	Writer.Key(TEXT("variables"));
 	Writer.BeginArray();
-	for (const FRigVMGraphVariableDescription& Variable : Graph.GetLocalVariables(false))
+	for (const FRigVMGraphVariableDescription& Variable : Entry.Graph->GetLocalVariables(false))
 	{
 		if (!Values.WriteVariable(Variable, Writer))
 		{
@@ -359,6 +360,9 @@ void FRocksRigGraphWriter::WriteFunction(const URigVMGraph& Graph, const URigVML
 	}
 
 	Writer.EndArray();
+
+	// 부르는 노드에 적지 않은 입력의 기본값은 라이브러리 노드의 핀에만 있다.
+	WritePins(Entry, Function, false, Writer);
 	Writer.EndObject();
 }
 
@@ -389,17 +393,7 @@ void FRocksRigGraphWriter::WriteNode(const FEntry& Entry, const URigVMNode& Node
 
 	const URigVMFunctionReferenceNode* Reference = Cast<URigVMFunctionReferenceNode>(&Node);
 	const bool bSameAssetFunction = Reference != nullptr && FRocksControlRigExtractor::AssetPathOf(Reference->GetReferencedFunctionHeader().LibraryPointer.HostObject) == AssetPath;
-	Writer.Key(TEXT("pins"));
-	Writer.BeginArray();
-	for (const URigVMPin* Pin : Node.GetPins())
-	{
-		if (Pin->GetDirection() != ERigVMPinDirection::Hidden && Pin->GetDirection() != ERigVMPinDirection::Invalid)
-		{
-			WritePin(Entry, *Pin, bSameAssetFunction, Writer);
-		}
-	}
-
-	Writer.EndArray();
+	WritePins(Entry, Node, bSameAssetFunction, Writer);
 	Writer.EndObject();
 }
 
@@ -466,6 +460,21 @@ void FRocksRigGraphWriter::WriteNodeDetails(const FEntry& Entry, const URigVMNod
 
 		Writer.EndArray();
 	}
+}
+
+void FRocksRigGraphWriter::WritePins(const FEntry& Entry, const URigVMNode& Node, bool bSameAssetFunction, FRocksJsonWriter& Writer)
+{
+	Writer.Key(TEXT("pins"));
+	Writer.BeginArray();
+	for (const URigVMPin* Pin : Node.GetPins())
+	{
+		if (Pin->GetDirection() != ERigVMPinDirection::Hidden && Pin->GetDirection() != ERigVMPinDirection::Invalid)
+		{
+			WritePin(Entry, *Pin, bSameAssetFunction, Writer);
+		}
+	}
+
+	Writer.EndArray();
 }
 
 void FRocksRigGraphWriter::WritePin(const FEntry& Entry, const URigVMPin& Pin, bool bSameAssetFunction, FRocksJsonWriter& Writer)

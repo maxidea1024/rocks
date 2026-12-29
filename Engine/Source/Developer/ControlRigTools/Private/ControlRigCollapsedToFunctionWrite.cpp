@@ -1,8 +1,8 @@
 #include "ControlRigCollapsedToFunction.h"
 #include "ControlRigFunctionNames.h"
-#include "ControlRigFunctionPinRecord.h"
 #include "ControlRigNodeBuilder.h"
 
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <Base/InitializerList.h>
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigFunctionInputProperties.generated.h>

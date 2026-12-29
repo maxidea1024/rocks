@@ -44,9 +44,10 @@ private:
 	bool Upgrade(URigVMGraph& Graph);
 	void Collect(const URigVMGraph& Graph, const FString& Path, const TCHAR* Role, const URigVMLibraryNode* Function, TArray<FEntry>& OutEntries) const;
 	void WriteGraph(const FEntry& Entry, FRocksJsonWriter& Writer);
-	void WriteFunction(const URigVMGraph& Graph, const URigVMLibraryNode& Function, FRocksJsonWriter& Writer);
+	void WriteFunction(const FEntry& Entry, FRocksJsonWriter& Writer);
 	void WriteNode(const FEntry& Entry, const URigVMNode& Node, FRocksJsonWriter& Writer);
 	void WriteNodeDetails(const FEntry& Entry, const URigVMNode& Node, FRocksJsonWriter& Writer);
+	void WritePins(const FEntry& Entry, const URigVMNode& Node, bool bSameAssetFunction, FRocksJsonWriter& Writer);
 	void WritePin(const FEntry& Entry, const URigVMPin& Pin, bool bSameAssetFunction, FRocksJsonWriter& Writer);
 	void WriteLinks(const FEntry& Entry, FRocksJsonWriter& Writer);
 	void Warn(const TCHAR* Code, const FString& Message);

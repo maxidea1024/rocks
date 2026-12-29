@@ -27,6 +27,11 @@ Span<const ExchangeRigRule> ExchangeRigValueRules() noexcept;
 // 노드와 주석은 만들 것이 없다. 오류: 이름과 할당의 오류.
 Result<void> WriteExchangeRigNode(ExchangeRigAssembly& assembly) noexcept;
 
+// 함수의 시작, 끝, 함수를 부르는 노드다(ExchangeRigFunctionRules.cpp).
+Result<void> WriteExchangeRigFunctionEntry(ExchangeRigAssembly& assembly) noexcept;
+Result<void> WriteExchangeRigFunctionReturn(ExchangeRigAssembly& assembly) noexcept;
+Result<void> WriteExchangeRigFunctionCall(ExchangeRigAssembly& assembly) noexcept;
+
 // 이름 붙은 이벤트의 이름을 Rocks의 것으로 바꾼다. '/'는 모듈의 경계라 '_'로 바꾼다. 오류: 할당
 // 실패.
 Result<void> AppendExchangeRigEventName(StringView name, StringBuilderBase& out) noexcept;

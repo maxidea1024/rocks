@@ -1,6 +1,7 @@
 #include "ExchangeImportTestSupport.h"
 #include "ExchangeMeshTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <UnrealExchange/UnrealControlRigImporter.h>
 
@@ -139,6 +140,76 @@ TEST(UnrealExchangeControlRig_ImportCommand) {
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
+// 라이브러리의 함수 Reach를 부르는 rig와 그 라이브러리다. isPublic이 거짓이면 부를 수 없다.
+bool WriteCaller(Scene& scene, bool isPublic, StringBuilderBase& path) noexcept {
+    constexpr StringView Head =
+        R"({{"objectPath": "/Game/A/{}.{}", "class": "ControlRig", "ueClass": )"
+        R"("/Script/ControlRigDeveloper.ControlRigBlueprint", "dependencies": [{}], )"
+        R"("diagnostics": [], "settings": {{}}, "data": {{"rigType": "IndependentRig", )"
+        R"("elements": [], "variables": [], "modules": [], "connections": [], "types": [], )"
+        R"("graphs": [)";
+    constexpr StringView Execute =
+        R"({"name": "ExecuteContext", "type": "FRigVMExecutePin", "isExecute": true, "direction": )";
+    StringBuilder<4096> library(scene.allocator);
+    StringBuilder<4096> caller(scene.allocator);
+    StringBuilder<256> manifest(scene.allocator);
+    const bool isMade =
+        library.TryAppendFormat(Head, "Library", "Library", "") &&
+        library.TryAppendFormat(
+            R"({{"path": "Reach", "role": "Function", "function": {{"name": "Reach", "isPublic": )"
+            R"({}, "pins": [], "variables": []}}, "nodes": [{{"name": "Entry", "kind": )"
+            R"("FunctionEntry", "type": "", "pins": [{}"Output"}}]}}], "links": []}}]}}}})",
+            isPublic ? StringView("true") : StringView("false"), Execute) &&
+        caller.TryAppendFormat(Head, "Rig", "Rig",
+                               R"({"objectPath": "/Game/A/Library.Library", "class": )"
+                               R"("ControlRig", "kind": "hard"})") &&
+        caller.TryAppendFormat(
+            R"({{"path": "RigVMModel", "role": "Event", "nodes": [{{"name": "Begin", "kind": )"
+            R"("Unit", "type": "/Script/ControlRig.RigUnit_BeginExecution", "pins": [{}"Output"}}]}}, )"
+            R"({{"name": "Call", "kind": "FunctionReference", "type": "", "function": {{"owner": )"
+            R"({{"objectPath": "/Game/A/Library.Library"}}, "name": "Reach"}}, "pins": [{}"IO"}}]}}], )"
+            R"("links": [["Begin.ExecuteContext", "Call.ExecuteContext"]]}}]}}}})",
+            Execute, Execute);
+    return isMade &&
+           scene.WriteText("Caller.rxbundle/assets/Game/A/Library.json", library.View()) &&
+           scene.WriteText("Caller.rxbundle/assets/Game/A/Rig.json", caller.View()) &&
+           scene.WriteText(
+               "Caller.rxbundle/bundle.json",
+               "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", "
+               "\"pluginVersion\": \"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": "
+               "\"0\"}, \"projectSettings\": {\"substrate\": false, \"retainJpegFormat\": true}, "
+               "\"assets\": [{\"objectPath\": \"/Game/A/Library.Library\", \"class\": "
+               "\"ControlRig\", \"file\": \"assets/Game/A/Library.json\"}, {\"objectPath\": "
+               "\"/Game/A/Rig.Rig\", \"class\": \"ControlRig\", \"file\": "
+               "\"assets/Game/A/Rig.json\"}], \"redirects\": []}\n") &&
+           path.TryAppendFormat("{}/Caller.rxbundle", scene.root.Root());
+}
+
+} // namespace
+
+// 부르는 rig는 먼저 임포트한 라이브러리의 문서를 연다. 묶음에 있던 것이 아니라 프로젝트의 에셋이다.
+TEST(UnrealExchangeControlRig_ImportsCallsToOtherRigs) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    for (const bool isPublic : {true, false}) {
+        Scene scene(allocator, "ctr13e-library");
+        REQUIRE(scene.ready);
+        Tool tool(allocator);
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(WriteCaller(scene, isPublic, bundle));
+        const StringView run[] = {bundle.View(), scene.project.View()};
+        CHECK(Ran(tool, tool.Unreal(run),
+                  "asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Error("UntranslatedRigNode") == !isPublic &&
+              tool.Error("RigDisabled") == !isPublic);
+        const StringView info[] = {RigAsset, "--json", scene.project.View()};
+        CHECK(Ran(tool, tool.Info(info), "Rig.Forward"));
+        CHECK(tool.Out("Rig.CallFunction") == isPublic);
+    }
 }
 
 } // namespace exchange_control_rig_import_tests_file

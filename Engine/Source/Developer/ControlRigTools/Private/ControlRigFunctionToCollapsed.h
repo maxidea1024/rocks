@@ -1,10 +1,10 @@
 #pragma once
 
-#include "ControlRigFunctionPinRecord.h"
 #include "ControlRigFunctionRebase.h"
 #include "ControlRigGraphCopy.h"
 #include "ControlRigGraphTrace.h"
 
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <ControlRigTools/ControlRigFunctionConversion.h>

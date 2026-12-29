@@ -6,6 +6,7 @@
 #include "ExchangeRigExpression.h"
 #include "ExchangeRigFailures.h"
 #include "ExchangeRigFormula.h"
+#include "ExchangeRigFunctions.h"
 #include "ExchangeRigGraphSource.h"
 #include "ExchangeRigNodeTable.h"
 #include "ExchangeRigTypes.h"
@@ -36,6 +37,7 @@ struct ExchangeRigAssemblyInput {
     // UE 노드의 대응을 적은 표다.
     const ExchangeRigNodeTable& table;
     const ExchangeRigControls& controls;
+    const ExchangeRigFunctions& functions;
     // UE 그래프마다 노드의 자리에 더하는 값이다.
     Span<const Vec2> offsets;
 };
@@ -88,14 +90,14 @@ public:
                         Allocator& allocator) noexcept
         : source_(input.source), order_(input.order), variables_(input.variables),
           types_(input.types), failures_(input.failures), table_(input.table),
-          controls_(input.controls), offsets_(input.offsets), draft_(draft),
-          expressions_(draft, input.types, input.values, allocator), allocator_(allocator),
-          pinNodes_(allocator), readerCounts_(allocator), inputs_(allocator), outputs_(allocator),
+          controls_(input.controls), functions_(input.functions), offsets_(input.offsets),
+          draft_(draft), expressions_(draft, input.types, input.values, allocator),
+          allocator_(allocator), readerCounts_(allocator), inputs_(allocator), outputs_(allocator),
           sharesInput_(allocator), isFollowing_(allocator), loopResults_(allocator),
           entries_(allocator), exits_(allocator), executeLinks_(allocator), placements_(allocator),
           computed_(allocator), inserts_(allocator), insertedAfter_(allocator), copied_(allocator),
-          inexact_(allocator), oldNames_(allocator), formulas_(allocator), gives_(allocator),
-          givenPins_(allocator), literals_(allocator), differences_(allocator),
+          privateUses_(allocator), inexact_(allocator), oldNames_(allocator), formulas_(allocator),
+          gives_(allocator), givenPins_(allocator), literals_(allocator), differences_(allocator),
           skipped_(allocator) {
     }
 
@@ -125,6 +127,10 @@ public:
 
     const ExchangeRigTypes& Types() const noexcept {
         return types_;
+    }
+
+    const ExchangeRigFunctions& Functions() const noexcept {
+        return functions_;
     }
 
     ExchangeRigVariables& Variables() noexcept {
@@ -162,9 +168,14 @@ public:
         return order_.ChangesValues(node_);
     }
 
-    // 핀 pin에 이은 값을 셈할 때 변수 name을 읽는지다. 칸이 둘 이상인 값을 통째로 이은 연결만
-    // 본다. 오류: 할당과 이름의 오류.
-    Result<bool> ReadsVariable(uint32 pin, Name name) const noexcept;
+    // 핀 pin에 이은 값을 셈할 때 지금 노드(변수)의 변수를 읽는지다. 칸이 둘 이상인 값을 통째로
+    // 이은 연결만 본다. 오류: 할당 실패.
+    Result<bool> ReadsItsVariable(uint32 pin) const noexcept;
+
+    // node가 자기 그래프의 이벤트나 함수의 시작에서 닿는지다.
+    bool IsReached(uint32 node) const noexcept {
+        return order_.IsReached(node);
+    }
 
     // 지금 노드가 노드가 되지 않고 식으로 풀리는지다.
     bool IsExpression() const noexcept;
@@ -207,13 +218,14 @@ public:
 
     // 타입이 cells인 칸들의 값을 변수 names에 적는 노드들을 만들어 out에 더한다. 값은 UE의 입력
     // pin이다. isStaged면 모든 칸을 임시 변수에 담은 뒤에 옮긴다: 값이 적는 변수 자신을 읽을 때다.
+    // names가 UE의 rig 변수면 isRig다.
     Result<void> SetVariables(uint32 pin, Span<const Name> names,
                               Span<const ExchangeRigTypeRef> cells, bool isStaged,
-                              Array<uint32>& out) noexcept {
+                              Array<uint32>& out, bool isRig = false) noexcept {
         Placement value;
         value.node = node_;
         value.pin = pin;
-        return SetVariables(value, names, cells, isStaged, out);
+        return SetVariables(value, names, cells, isStaged, out, isRig);
     }
 
     // 값 하나인 식 value를 실행 줄의 place에서 숨은 변수에 담고, 그 변수를 읽는 식을 준다. 이름은
@@ -305,6 +317,17 @@ public:
     Result<Name> AddHidden(StringView pin, const ExchangeRigTypeRef& type) noexcept;
     Result<uint32> ReadHidden(Name name, const ExchangeRigTypeRef& type) noexcept;
 
+    // 지금 노드가 UE의 함수라면 쓰지 않을 rig 변수를 쓰게 했다. 다른 rig는 그 변수를 주지 못하므로
+    // 이 노드가 든 함수는 공개하지 않는다.
+    Result<void> AddPrivateUse() noexcept {
+        return privateUses_.TryPushBack(node_);
+    }
+
+    // 지금 노드는 UE와 달리 값의 사본을 고친다.
+    Result<void> AddCopied() noexcept {
+        return copied_.TryPushBack(node_);
+    }
+
     // 지금 노드의 결과가 UE와 다를 수 있다. reason은 정적인 영어 문장이다.
     Result<void> AddDifference(StringView reason) noexcept {
         return differences_.TryPushBack(ExchangeRigNote{node_, reason});
@@ -346,7 +369,12 @@ public:
         return skipped_.View();
     }
 
-    // 입출력 핀이 변수나 출력의 일부에 이어져 사본을 고치는 UE 노드다.
+    // AddPrivateUse를 부른 UE 노드다.
+    Span<const uint32> PrivateUses() const noexcept {
+        return privateUses_.View();
+    }
+
+    // 변수나 출력의 일부에 이어져 사본을 고치는 UE 노드다.
     Span<const uint32> CopiedNodes() const noexcept {
         return copied_.View();
     }
@@ -496,7 +524,7 @@ private:
 
     Result<void> SetVariables(Placement value, Span<const Name> names,
                               Span<const ExchangeRigTypeRef> cells, bool isStaged,
-                              Array<uint32>& out) noexcept;
+                              Array<uint32>& out, bool isRig = false) noexcept;
     // 식 value를 숨은 변수 name에 담는 노드를 place에 넣는다. value가 ExchangeRigNone이면 타입의
     // 기본값이다.
     Result<void> WriteHidden(Name name, const ExchangeRigTypeRef& type, uint32 value,
@@ -521,12 +549,12 @@ private:
     ExchangeRigFailures& failures_;
     const ExchangeRigNodeTable& table_;
     const ExchangeRigControls& controls_;
+    const ExchangeRigFunctions& functions_;
     Span<const Vec2> offsets_;
     ExchangeRigDraft& draft_;
     ExchangeRigExpressions expressions_;
     Allocator& allocator_;
-    // UE 핀마다 그 핀이 있는 노드와 나가는 연결의 수다.
-    Array<uint32> pinNodes_;
+    // UE 핀마다 나가는 연결의 수다.
     Array<uint32> readerCounts_;
     // 읽은 입력 핀마다의 핀 전체의 식이다.
     Array<uint32> inputs_;
@@ -551,6 +579,7 @@ private:
     // InsertAfter가 넣은 Rocks 노드다.
     HashSet<uint32> insertedAfter_;
     Array<uint32> copied_;
+    Array<uint32> privateUses_;
     Array<uint32> inexact_;
     Array<uint32> oldNames_;
     Array<ExchangeRigFormula> formulas_;

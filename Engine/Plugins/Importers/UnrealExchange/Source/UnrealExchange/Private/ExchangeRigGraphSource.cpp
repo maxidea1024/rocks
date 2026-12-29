@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 
+#include "ExchangeRigGraphFlattening.h"
 #include "ExchangeRigNodeTraits.h"
 
 namespace rocks::exchange_detail {
@@ -26,6 +27,10 @@ static_assert(sizeof(KindNames) / sizeof(KindNames[0]) ==
 constexpr StringView DirectionNames[] = {"Input", "Output", "IO", "Visible"};
 static_assert(static_cast<usize>(ExchangeRigPinDirection::Visible) == 3,
               "the pin directions must follow ExchangeRigPinDirection");
+
+constexpr StringView ScopeNames[] = {"Rig", "Local", "Argument"};
+static_assert(static_cast<usize>(ExchangeRigVariableScope::Argument) == 2,
+              "the variable scopes must follow ExchangeRigVariableScope");
 
 constexpr StringView GraphsPlace = "data.graphs";
 
@@ -63,6 +68,11 @@ Result<void> ExchangeRigGraphSource::Read(JsonValue graphs, ExchangeRigContext& 
         return read;
     }
 
+    ExchangeRigGraphFlattening flattening(data_, context, *allocator_);
+    if (auto done = flattening.Run(); !done) {
+        return done;
+    }
+
     return IndexLinks();
 }
 
@@ -84,8 +94,8 @@ Result<void> ExchangeRigGraphSource::ReadGraph(JsonValue item,
     }
 
     graph.role = static_cast<ExchangeRigGraphRole>(found);
-    graph.firstNode = static_cast<uint32>(nodes_.Size());
-    graph.firstLink = static_cast<uint32>(links_.Size());
+    graph.firstNode = static_cast<uint32>(data_.nodes.Size());
+    graph.firstLink = static_cast<uint32>(data_.links.Size());
     NodeMap byName(*allocator_);
     if (auto read = context.ForEach(Member(item, "nodes"), Row::Graphs, graph.path,
                                     [&](JsonValue node, usize) noexcept -> Result<void> {
@@ -103,9 +113,9 @@ Result<void> ExchangeRigGraphSource::ReadGraph(JsonValue item,
         return read;
     }
 
-    graph.nodeCount = static_cast<uint32>(nodes_.Size()) - graph.firstNode;
-    graph.linkCount = static_cast<uint32>(links_.Size()) - graph.firstLink;
-    return graphs_.TryPushBack(graph);
+    graph.nodeCount = static_cast<uint32>(data_.nodes.Size()) - graph.firstNode;
+    graph.linkCount = static_cast<uint32>(data_.links.Size()) - graph.firstLink;
+    return data_.graphs.TryPushBack(graph);
 }
 
 Result<void> ExchangeRigGraphSource::ReadNode(JsonValue item, NodeMap& byName,
@@ -114,17 +124,30 @@ Result<void> ExchangeRigGraphSource::ReadNode(JsonValue item, NodeMap& byName,
 
     ExchangeRigSourceNode node;
     node.json = item;
-    node.graph = static_cast<uint32>(graphs_.Size());
+    node.graph = static_cast<uint32>(data_.graphs.Size());
     StringView kind;
     if (!ReadString(Member(item, "name"), node.name) || node.name.IsEmpty() ||
         !ReadString(Member(item, "kind"), kind) || !OptString(Member(item, "type"), node.type) ||
-        !ReadPosition(Member(item, "position"), node.position) || nodes_.Size() >= MaxNodes) {
+        !ReadPosition(Member(item, "position"), node.position) || data_.nodes.Size() >= MaxNodes) {
         return context.CorruptRow(Row::Graphs, node.name.IsEmpty() ? GraphsPlace : node.name);
     }
 
     // 모르는 종류는 나중 판의 UE가 더한 것이다. 옮기지 못한 노드가 된다.
     node.kind = static_cast<ExchangeRigNodeKind>(FindName(KindNames, kind));
-    auto added = byName.Insert(node.name, static_cast<uint32>(nodes_.Size()));
+    if (node.kind == ExchangeRigNodeKind::Variable) {
+        StringView scope;
+        const bool isRead = ReadString(Member(item, "variable"), node.variable) &&
+                            ReadString(Member(item, "scope"), scope) &&
+                            OptBool(Member(item, "isGetter"), node.isGetter);
+        const usize found = FindName(ScopeNames, scope);
+        if (!isRead || found >= sizeof(ScopeNames) / sizeof(ScopeNames[0])) {
+            return context.CorruptRow(Row::Graphs, node.name);
+        }
+
+        node.scope = static_cast<ExchangeRigVariableScope>(found);
+    }
+
+    auto added = byName.Insert(node.name, static_cast<uint32>(data_.nodes.Size()));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
@@ -133,7 +156,7 @@ Result<void> ExchangeRigGraphSource::ReadNode(JsonValue item, NodeMap& byName,
         return context.CorruptRow(Row::Graphs, node.name);
     }
 
-    node.firstPin = static_cast<uint32>(pins_.Size());
+    node.firstPin = static_cast<uint32>(data_.pins.Size());
     if (auto read = context.ForEach(Member(item, "pins"), Row::Graphs, node.name,
                                     [&](JsonValue pin, usize) noexcept -> Result<void> {
                                         return ReadPin(pin, node, context);
@@ -142,8 +165,8 @@ Result<void> ExchangeRigGraphSource::ReadNode(JsonValue item, NodeMap& byName,
         return read;
     }
 
-    node.pinCount = static_cast<uint32>(pins_.Size()) - node.firstPin;
-    return nodes_.TryPushBack(node);
+    node.pinCount = static_cast<uint32>(data_.pins.Size()) - node.firstPin;
+    return data_.nodes.TryPushBack(node);
 }
 
 Result<void> ExchangeRigGraphSource::ReadPin(JsonValue item, const ExchangeRigSourceNode& node,
@@ -156,7 +179,9 @@ Result<void> ExchangeRigGraphSource::ReadPin(JsonValue item, const ExchangeRigSo
     if (!ReadString(Member(item, "name"), pin.name) || pin.name.IsEmpty() ||
         !ReadString(Member(item, "direction"), direction) ||
         !OptBool(Member(item, "isExecute"), pin.isExecute) ||
-        !OptBool(Member(item, "isWildcard"), pin.isWildcard) || pins_.Size() >= MaxPins) {
+        !OptBool(Member(item, "isWildcard"), pin.isWildcard) ||
+        !OptBool(Member(item, "isInputVariable"), pin.isOuterVariable) ||
+        data_.pins.Size() >= MaxPins) {
         return context.CorruptRow(Row::Graphs, node.name);
     }
 
@@ -166,7 +191,7 @@ Result<void> ExchangeRigGraphSource::ReadPin(JsonValue item, const ExchangeRigSo
     }
 
     pin.direction = static_cast<ExchangeRigPinDirection>(found);
-    return pins_.TryPushBack(pin);
+    return data_.pins.TryPushBack(pin);
 }
 
 bool ExchangeRigGraphSource::FindPlace(StringView text, const NodeMap& byName,
@@ -190,12 +215,12 @@ bool ExchangeRigGraphSource::FindPlace(StringView text, const NodeMap& byName,
         path = StringView();
     }
 
-    const ExchangeRigSourcePin* const pin = FindPin(nodes_[out.node], pinName);
+    const ExchangeRigSourcePin* const pin = FindPin(data_.nodes[out.node], pinName);
     if (pin == nullptr) {
         return false;
     }
 
-    out.pin = static_cast<uint32>(pin - pins_.Data());
+    out.pin = static_cast<uint32>(pin - data_.pins.Data());
     out.path = path;
     return true;
 }
@@ -209,29 +234,29 @@ Result<void> ExchangeRigGraphSource::ReadLink(JsonValue item, const NodeMap& byN
     ExchangeRigSourceLink link;
     if (!item.IsValid() || !OptArray(item) || item.Size() != 2 || !ReadString(item.At(0), from) ||
         !ReadString(item.At(1), to) || !FindPlace(from, byName, link.from) ||
-        !FindPlace(to, byName, link.to) || links_.Size() >= MaxLinks) {
+        !FindPlace(to, byName, link.to) || data_.links.Size() >= MaxLinks) {
         return context.CorruptRow(Row::Graphs, to.IsEmpty() ? GraphsPlace : to);
     }
 
-    return links_.TryPushBack(link);
+    return data_.links.TryPushBack(link);
 }
 
 Result<void> ExchangeRigGraphSource::IndexLinks() noexcept {
     using namespace exchange_rig_graph_source;
 
-    if (auto reserved = linksByTarget_.TryEnsureCapacity(links_.Size()); !reserved) {
+    if (auto reserved = linksByTarget_.TryEnsureCapacity(data_.links.Size()); !reserved) {
         return reserved;
     }
 
-    for (uint32 index = 0; index < links_.Size(); ++index) {
+    for (uint32 index = 0; index < data_.links.Size(); ++index) {
         if (auto added = linksByTarget_.TryPushBack(index); !added) {
             return added;
         }
     }
 
     algo::Sort(linksByTarget_.View(), [&](uint32 left, uint32 right) noexcept {
-        const ExchangeRigPinPlace& a = links_[left].to;
-        const ExchangeRigPinPlace& b = links_[right].to;
+        const ExchangeRigPinPlace& a = data_.links[left].to;
+        const ExchangeRigPinPlace& b = data_.links[right].to;
         return ComesBefore(a, b) || (!ComesBefore(b, a) && left < right);
     });
     return Result<void>::Success();
@@ -244,7 +269,7 @@ Span<const uint32> ExchangeRigGraphSource::LinksInto(uint32 pin) const noexcept 
         usize high = linksByTarget_.Size();
         while (low < high) {
             const usize middle = low + (high - low) / 2;
-            if (links_[linksByTarget_[middle]].to.pin < before) {
+            if (data_.links[linksByTarget_[middle]].to.pin < before) {
                 low = middle + 1;
             } else {
                 high = middle;
@@ -263,7 +288,7 @@ Span<const uint32> ExchangeRigGraphSource::LinksFrom(uint32 pin, StringView path
     usize high = links.Size();
     while (low < high) {
         const usize middle = low + (high - low) / 2;
-        if (StringView::CompareBytes(links_[links[middle]].to.path, path) < 0) {
+        if (StringView::CompareBytes(data_.links[links[middle]].to.path, path) < 0) {
             low = middle + 1;
         } else {
             high = middle;
@@ -286,7 +311,7 @@ const ExchangeRigSourcePin* ExchangeRigGraphSource::FindPin(const ExchangeRigSou
 }
 
 bool ExchangeRigGraphSource::HasNode(Span<const StringView> types) const noexcept {
-    for (const ExchangeRigSourceNode& node : nodes_) {
+    for (const ExchangeRigSourceNode& node : data_.nodes) {
         const StringView name = ExchangeRigTypeName(node);
         for (const StringView type : types) {
             if (name == type) {

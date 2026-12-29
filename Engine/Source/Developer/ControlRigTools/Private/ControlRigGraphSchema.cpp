@@ -176,11 +176,18 @@ private:
         }
 
         // 문서에 없는 노드는 끌어오는 핀에서 만드는 노드다. 받을 수 있는 타입인지만 본다.
-        const Guid start = IsRigAnyPinType(to) ? toNode : fromNode;
         if (view_.FindNode(*query_.graph, fromNode) == nullptr ||
             view_.FindNode(*query_.graph, toNode) == nullptr) {
             return Result<bool>::Success(MayConnect(from, to));
         }
+
+        // 접은 노드와 그래프의 경계에 있는 Any 핀은 건너편이 타입을 정한다. 컴파일러가 이어서 본다.
+        const bool startsAtTo = IsRigAnyPinType(to) && IsCatalogNode(toNode);
+        if (!startsAtTo && !(IsRigAnyPinType(from) && IsCatalogNode(fromNode))) {
+            return Result<bool>::Success(MayConnect(from, to));
+        }
+
+        const Guid start = startsAtTo ? toNode : fromNode;
 
         ControlRigAnyType type(scratch_);
         if (auto resolved = ResolveControlRigAnyType(view_, *query_.graph, catalog_, start,
@@ -190,6 +197,11 @@ private:
         }
 
         return Result<bool>::Success(type.status != ControlRigAnyStatus::Conflict);
+    }
+
+    bool IsCatalogNode(Guid node) const noexcept {
+        const nodegraph::GraphNode* const found = view_.FindNode(*query_.graph, node);
+        return found != nullptr && catalog_.Find(found->type) != nullptr;
     }
 
     // 배열인지만 견준다. Any 핀은 배열을 받는 노드일 수 있어 넘어간다.

@@ -1172,7 +1172,7 @@ Result<void> ExchangeRigAssembly::WriteBackGives(uint32 pin,
 }
 
 Result<uint32> ExchangeRigAssembly::ReadGiven(uint32 pin) noexcept {
-    const uint32 node = pinNodes_[pin];
+    const uint32 node = source_.NodeOf(pin);
     const ExchangeRigOwner owner = draft_.Owner();
     const uint32 reader = reader_;
     reader_ = node;

@@ -1,4 +1,4 @@
-#include "ControlRigFunctionPinRecord.h"
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <Base/NumericLimits.h>

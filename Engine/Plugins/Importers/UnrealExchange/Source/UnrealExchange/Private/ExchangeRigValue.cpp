@@ -3,6 +3,7 @@
 #include "ExchangeMeshCommon.h"
 
 #include <ControlRig/RigArray.h>
+#include <ControlRigTools/ControlRigValueRecord.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 
@@ -22,6 +23,37 @@ constexpr StringView RotatorKeys[] = {"Pitch", "Yaw", "Roll"};
 constexpr StringView ColorKeys[] = {"R", "G", "B", "A"};
 
 } // namespace exchange_rig_value
+
+Result<Array<uint8>> WriteExchangeRigValue(const ControlRigValue& value, NamePool& pool,
+                                           Allocator& allocator) noexcept {
+    Array<NameLease> leases(allocator);
+    Array<StringView> names(allocator);
+    for (const Name name : value.names) {
+        // 빈 이름은 글이 없다.
+        if (name.IsNone()) {
+            if (auto added = names.TryPushBack(StringView()); !added) {
+                return Result<Array<uint8>>::Failure(added.Error());
+            }
+
+            continue;
+        }
+
+        auto lease = pool.Acquire(name);
+        if (!lease) {
+            return Result<Array<uint8>>::Failure(lease.Error());
+        }
+
+        if (auto added = names.TryPushBack(lease.Value().View()); !added) {
+            return Result<Array<uint8>>::Failure(added.Error());
+        }
+
+        if (auto kept = leases.TryPushBack(Move(lease.Value())); !kept) {
+            return Result<Array<uint8>>::Failure(kept.Error());
+        }
+    }
+
+    return WriteControlRigValueRecord(value.numbers.View(), names.View(), allocator);
+}
 
 bool FindExchangeRigKind(StringView name, RigElementKind& out) noexcept {
     const usize found = FindName(exchange_rig_value::KindNames, name);

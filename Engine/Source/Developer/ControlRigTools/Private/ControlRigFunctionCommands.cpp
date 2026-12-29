@@ -1,9 +1,9 @@
 #include "ControlRigCallTarget.h"
 #include "ControlRigCallUpdate.h"
 #include "ControlRigFunctionNames.h"
-#include "ControlRigFunctionPinRecord.h"
 #include "ControlRigNodeBuilder.h"
 
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <ControlRig/ControlRigVariable.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigCatalog.h>

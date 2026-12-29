@@ -15,8 +15,8 @@
 // 교환 Control Rig(UE UControlRigBlueprint, UControlRigRuntimeAsset) → ControlRig
 // 변환이다(Docs/Design/UnrealExchange 27.4절). 임포터 unreal_control_rig가 문서를 검사한 뒤 값을
 // 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수, 이벤트
-// 그래프를 옮긴다. 옮기지 못한 노드가 있으면 이벤트의 실행 줄을 끊는다(27.9절). 그래프가 없어도 빈
-// 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
+// 그래프, 함수를 옮긴다. 옮기지 못한 노드가 있으면 이벤트의 실행 줄을 끊는다(27.9절). 그래프가
+// 없어도 빈 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
 //
 //   ExchangeControlRigInput input{&asset, &options->references, &context.Registry(),
 //                                 context.Access()};
@@ -27,6 +27,7 @@
 namespace rocks {
 
 class ControlRigDocumentNodeRegistry;
+class ControlRigFunctionSource;
 
 // 경고와 오류의 detail이다. 모르는 settings 키는 ExchangeUnknownSettingDetail을 쓴다.
 enum class ExchangeControlRigRow : uint32 {
@@ -63,6 +64,9 @@ struct ExchangeControlRigInput {
     // 것과 같아야 한다. null이면 등록표를 새로 만든다. 노드가 많아 비싸므로 rig를 여럿 읽을 때는
     // 하나를 함께 쓴다.
     const ControlRigDocumentNodeRegistry* documentNodes = nullptr;
+    // references에 있는 다른 rig의 문서를 찾는 곳이다. 그 rig들이 부르는 rig의 것도 있어야 한다.
+    // null이면 다른 rig의 함수를 부르는 노드를 옮기지 못한다.
+    const ControlRigFunctionSource* functions = nullptr;
 };
 
 // 스레드: Registry의 소유 스레드 전용이다. 복사하지 않는다.
@@ -75,7 +79,7 @@ public:
     // 덤프를 읽는다. 한 객체에 한 번만 부른다.
     //
     // 경고(detail은 ExchangeControlRigRow, 무엇인지는 로그에 남는다): Rocks에 없는 요소,
-    // 메타데이터, 커넥터 규칙, 변수 타입, 함수, 모듈을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
+    // 메타데이터, 커넥터 규칙, 변수와 함수 핀의 타입, 모듈을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
     // UnsupportedSetting. 옮기지 못한 노드 — UntranslatedRigNode(detail은 ExchangeRigNodeProblem).
     // 그 때문에 이벤트의 실행 줄을 끊음 — RigDisabled(detail은 그런 노드의 수). references에 없는
     // 미리 보기 메시와 본의 에셋을 비움 — MissingUnrealDependency. UE 편집기에서만 쓰는 컨트롤

@@ -2,7 +2,7 @@
 
 #include "ControlRigCallTarget.h"
 #include "ControlRigCompileLibrary.h"
-#include "ControlRigFunctionPinRecord.h"
+#include <ControlRigTools/ControlRigFunctionPinRecord.h>
 #include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <ControlRig/RigNodeRegistry.h>

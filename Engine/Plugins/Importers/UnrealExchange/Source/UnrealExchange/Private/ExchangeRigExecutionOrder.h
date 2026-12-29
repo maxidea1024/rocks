@@ -10,7 +10,8 @@
 namespace rocks::exchange_detail {
 
 // UE 그래프의 실행 차례다(Docs/Design/UnrealExchange 27.7절). UE의 실행 핀은 연결을 하나만 가지므로
-// 실행 줄은 이벤트를 뿌리로 하는 나무다. 값 노드의 자리는 그것을 쓰는 노드들에서 나온다.
+// 실행 줄은 이벤트나 함수의 시작을 뿌리로 하는 나무다. 값 함수의 끝은 혼자 도는 노드로 본다. 값
+// 노드의 자리는 그것을 쓰는 노드들에서 나온다.
 //
 // 노드는 ExchangeRigGraphSource::Nodes()의 번호이고, 없는 것은 ExchangeRigNone이다.
 class ExchangeRigExecutionOrder {
@@ -43,7 +44,8 @@ public:
     // 노드를 본다. 오류: 할당 실패.
     Result<bool> IsUsedInLoop(uint32 node, uint32 loop) const noexcept;
 
-    // 이벤트에서 닿는 노드인지다. 닿는 실행 노드가 쓰는 값 노드도 그렇다.
+    // 자기 그래프의 이벤트나 함수의 시작에서 닿는 노드인지다. 닿는 실행 노드가 쓰는 값 노드도
+    // 그렇다. 함수를 이벤트가 부르는지는 보지 않는다(ExchangeRigFunctions::IsReached).
     bool IsReached(uint32 node) const noexcept {
         return places_[node].isReached;
     }

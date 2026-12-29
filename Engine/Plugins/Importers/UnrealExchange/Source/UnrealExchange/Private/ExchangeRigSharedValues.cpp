@@ -228,7 +228,7 @@ Result<void> ExchangeRigSharedValues::FindGroups() noexcept {
 Result<void> ExchangeRigSharedValues::MakeVariable(Group& group) noexcept {
     const uint32 root = group.root.pin;
     const ExchangeRigSourcePin& pin = assembly_.source_.Pins()[root];
-    assembly_.Begin(assembly_.pinNodes_[root]);
+    assembly_.Begin(assembly_.source_.NodeOf(root));
     ExchangeRigTypeRef type;
     Array<ExchangeRigTypeRef> cells(assembly_.allocator_);
     const auto isKnown = ExchangeRigTypeRef::Read(pin.json, type)
@@ -272,7 +272,7 @@ Result<void> ExchangeRigSharedValues::MakeVariable(Group& group) noexcept {
 
 Result<void> ExchangeRigSharedValues::FillVariable(Group& group) noexcept {
     const uint32 root = group.root.pin;
-    const uint32 owner = assembly_.pinNodes_[root];
+    const uint32 owner = assembly_.source_.NodeOf(root);
     assembly_.Begin(owner);
     ExchangeRigTypeRef type;
     Array<ExchangeRigTypeRef> cells(assembly_.allocator_);
@@ -363,14 +363,16 @@ Result<void> ExchangeRigSharedValues::WritePin(const ExchangeRigAssembly::Comput
     }
 
     Array<Name> names(assembly_.allocator_);
+    bool isRig = false;
     if (group.root.kind == RootKind::Variable) {
-        const ExchangeRigSourceNode& getter =
-            assembly_.source_.Nodes()[assembly_.pinNodes_[group.root.pin]];
-        StringView text;
-        (void)ReadString(Member(getter.json, "variable"), text);
-        const auto name = assembly_.draft_.Catalog().Names().TryIntern(text);
+        const uint32 getter = assembly_.source_.NodeOf(group.root.pin);
+        const auto name = assembly_.draft_.Catalog().Names().TryIntern(
+            assembly_.source_.Nodes()[getter].variable);
         if (name) {
-            for (const ControlRigVariable& variable : assembly_.variables_.Find(name.Value())) {
+            const uint32 function = assembly_.source_.VariableFunctionOf(getter);
+            isRig = function == ExchangeRigNone;
+            for (const ControlRigVariable& variable :
+                 assembly_.variables_.Find(function, name.Value()).cells) {
                 if (auto kept = names.TryPushBack(variable.name); !kept) {
                     return kept;
                 }
@@ -390,7 +392,7 @@ Result<void> ExchangeRigSharedValues::WritePin(const ExchangeRigAssembly::Comput
     ExchangeRigAssembly::Placement value;
     value.node = computed.node;
     value.expression = computed.expression;
-    auto done = assembly_.SetVariables(value, names.View(), cells.View(), isStaged, setters);
+    auto done = assembly_.SetVariables(value, names.View(), cells.View(), isStaged, setters, isRig);
     const usize stageCount = isStaged ? cells.Size() : 0;
     done = done ? stages.TryAppend(setters.View().Slice(0, stageCount)) : Move(done);
     return done ? moves.TryAppend(setters.View().Slice(stageCount, cells.Size())) : Move(done);

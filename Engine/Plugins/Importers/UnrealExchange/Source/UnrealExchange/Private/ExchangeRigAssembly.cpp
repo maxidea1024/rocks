@@ -78,16 +78,17 @@ uint32 ReadIndex(StringView text) noexcept {
 // --- 규칙이 쓰는 것 ---
 
 Result<void> ExchangeRigAssembly::Prepare() noexcept {
-    for (uint32 node = 0; node < source_.Nodes().Size(); ++node) {
-        auto added = entries_.TryPushBack(ExchangeRigPort{});
-        for (uint32 pin = 0; pin < source_.Nodes()[node].pinCount && added; ++pin) {
-            added = pinNodes_.TryPushBack(node);
-            added = added ? readerCounts_.TryPushBack(0) : Move(added);
-            added = added ? inputs_.TryPushBack(ExchangeRigNone) : Move(added);
-            added = added ? outputs_.TryPushBack(ExchangeRigNone) : Move(added);
-            added = added ? sharesInput_.TryPushBack(false) : Move(added);
+    for (usize node = 0; node < source_.Nodes().Size(); ++node) {
+        if (auto added = entries_.TryPushBack(ExchangeRigPort{}); !added) {
+            return added;
         }
+    }
 
+    for (usize pin = 0; pin < source_.Pins().Size(); ++pin) {
+        auto added = readerCounts_.TryPushBack(0);
+        added = added ? inputs_.TryPushBack(ExchangeRigNone) : Move(added);
+        added = added ? outputs_.TryPushBack(ExchangeRigNone) : Move(added);
+        added = added ? sharesInput_.TryPushBack(false) : Move(added);
         if (!added) {
             return added;
         }
@@ -124,8 +125,8 @@ void ExchangeRigAssembly::Begin(uint32 node) noexcept {
 
 void ExchangeRigAssembly::SetOwner(uint32 node) noexcept {
     const ExchangeRigSourceNode& source = source_.Nodes()[node];
-    draft_.SetOwner({node, source_.Graphs()[source.graph].path, source.name,
-                     source.position + offsets_[source.graph]});
+    draft_.SetOwner({node, source_.FunctionOf(node), source_.Graphs()[source.graph].path,
+                     source.name, source.position + offsets_[source.graph]});
 }
 
 uint32 ExchangeRigAssembly::FindPin(StringView name) const noexcept {
@@ -369,7 +370,7 @@ bool ExchangeRigAssembly::IsPassThrough(uint32 node) const noexcept {
 }
 
 Result<uint32> ExchangeRigAssembly::ReadInput(uint32 pin, StringView path, uint32 depth) noexcept {
-    if (IsPassThrough(pinNodes_[pin])) {
+    if (IsPassThrough(source_.NodeOf(pin))) {
         return ReadPlace(pin, path, depth);
     }
 
@@ -597,18 +598,17 @@ Result<uint32> ExchangeRigAssembly::ReadOutput(const ExchangeRigPinPlace& place,
 
 // --- 숨은 변수 ---
 
-Result<bool> ExchangeRigAssembly::ReadsVariable(uint32 pin, Name name) const noexcept {
+Result<bool> ExchangeRigAssembly::ReadsItsVariable(uint32 pin) const noexcept {
+    const StringView name = Node().variable;
     Array<uint32> pins(allocator_);
     HashSet<uint32> seen(allocator_);
     const auto visit = [&](const ExchangeRigPinPlace& from) noexcept -> Result<bool> {
         const ExchangeRigSourceNode& node = source_.Nodes()[from.node];
         if (node.kind == ExchangeRigNodeKind::Variable) {
-            StringView text;
-            (void)ReadString(Member(node.json, "variable"), text);
-            const auto read = draft_.Catalog().Names().TryIntern(text);
-            return read || read.Error() == ErrorCode::InvalidArgument
-                       ? Result<bool>::Success(read && read.Value() == name)
-                       : Result<bool>::Failure(read.Error());
+            return Result<bool>::Success(
+                source_.VariableFunctionOf(from.node) == source_.VariableFunctionOf(node_) &&
+                node.variable.ByteCount() == name.ByteCount() &&
+                node.variable.StartsWith(name, StringComparison::IgnoreAsciiCase));
         }
 
         // 실행 노드는 이미 돌았다. 입출력 핀만 이어진 변수를 지금 읽는다.
@@ -669,8 +669,8 @@ Result<Name> ExchangeRigAssembly::AddHidden(StringView pin,
 }
 
 Result<uint32> ExchangeRigAssembly::ReadHidden(Name name, const ExchangeRigTypeRef& type) noexcept {
-    const auto made = ExchangeRigVariables::AddNode(draft_, ControlRigGetVariableNodeKey, name,
-                                                    expressions_.PinTypeOf(type));
+    const auto made = variables_.AddNode(draft_, ControlRigGetVariableNodeKey, name,
+                                         expressions_.PinTypeOf(type));
     return made ? Value(made.Value(), "Value", type, true) : Result<uint32>::Failure(made.Error());
 }
 
@@ -683,8 +683,8 @@ Result<void> ExchangeRigAssembly::WriteHidden(Name name, const ExchangeRigTypeRe
     placement.expression = value;
     auto done = Result<void>::Success();
     if (value == ExchangeRigNone) {
-        const auto setter = ExchangeRigVariables::AddNode(draft_, ControlRigSetVariableNodeKey,
-                                                          name, expressions_.PinTypeOf(type));
+        const auto setter = variables_.AddNode(draft_, ControlRigSetVariableNodeKey, name,
+                                               expressions_.PinTypeOf(type));
         done = setter ? made.TryPushBack(setter.Value()) : Result<void>::Failure(setter.Error());
     } else {
         done = SetVariables(placement, Span<const Name>(&name, 1),
@@ -708,24 +708,23 @@ Result<uint32> ExchangeRigAssembly::Keep(uint32 value, StringView pin,
 
 Result<void> ExchangeRigAssembly::SetVariables(Placement value, Span<const Name> names,
                                                Span<const ExchangeRigTypeRef> cells, bool isStaged,
-                                               Array<uint32>& out) noexcept {
+                                               Array<uint32>& out, bool isRig) noexcept {
     Array<uint32> moves(allocator_);
     for (uint32 cell = 0; cell < cells.Size(); ++cell) {
         const nodegraph::PinTypeId type = expressions_.PinTypeOf(cells[cell]);
         const auto setter =
-            ExchangeRigVariables::AddNode(draft_, ControlRigSetVariableNodeKey, names[cell], type);
+            variables_.AddNode(draft_, ControlRigSetVariableNodeKey, names[cell], type, isRig);
         uint32 first = setter ? setter.Value() : 0;
         auto done = setter ? Result<void>::Success() : Result<void>::Failure(setter.Error());
         if (done && isStaged) {
             // 임시 변수에 담고 그것을 옮긴다.
             const auto name = AddHidden("Staged", cells[cell]);
-            const auto getter = name ? ExchangeRigVariables::AddNode(
-                                           draft_, ControlRigGetVariableNodeKey, name.Value(), type)
-                                     : Result<uint32>::Failure(name.Error());
-            const auto stage =
-                getter ? ExchangeRigVariables::AddNode(draft_, ControlRigSetVariableNodeKey,
-                                                       name.Value(), type)
-                       : Result<uint32>::Failure(getter.Error());
+            const auto getter =
+                name ? variables_.AddNode(draft_, ControlRigGetVariableNodeKey, name.Value(), type)
+                     : Result<uint32>::Failure(name.Error());
+            const auto stage = getter ? variables_.AddNode(draft_, ControlRigSetVariableNodeKey,
+                                                           name.Value(), type)
+                                      : Result<uint32>::Failure(getter.Error());
             if (!stage) {
                 return Result<void>::Failure(stage.Error());
             }

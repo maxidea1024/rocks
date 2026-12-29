@@ -9,6 +9,8 @@
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 
+#include "UnrealRigFunctions.h"
+
 // 교환 Control Rig A2f 임포터다(Docs/Design/UnrealExchange 27.4절, 10.6절 5–7번).
 
 namespace rocks {
@@ -106,12 +108,20 @@ Result<void> UnrealControlRigImporter::Import(AssetImportContext& context) noexc
         return collected;
     }
 
+    // 부르는 함수가 든 rig는 먼저 임포트되었다.
+    exchange_detail::UnrealRigFunctions functions(allocator);
+    if (auto read = functions.Gather(context, asset, options->references); !read) {
+        return read;
+    }
+
     // 값을 모두 읽은 뒤에 출력에 쓴다.
     ExchangeControlRigInput input;
     input.asset = &asset;
     input.references = &options->references;
     input.registry = &registry;
     input.access = context.Access();
+    input.functions = &functions;
+    input.documentNodes = functions.Nodes();
     ExchangeControlRig rig(allocator);
     ExchangeMeshFailure failure;
     if (auto built = rig.Build(input, failure); !built) {
