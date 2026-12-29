@@ -221,7 +221,7 @@ TEST(ControlRigModuleAsset_RunsWhatTheAssetSays) {
     bone.name = scene.env.N("thigh");
     bone.isFromSkeleton = true;
     bone.transform.translation = Vec3d(0.0, 0.0, 9.0);
-    REQUIRE(limb.elements.TryInsert(0, Move(bone)));
+    REQUIRE(limb.elements.TryInsert(Move(bone), 0));
     ControlRigTarget preview;
     preview.kind = RigElementKind::Bone;
     preview.name = scene.env.N("thigh");

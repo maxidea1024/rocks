@@ -32,7 +32,7 @@ constexpr uint64 MissingNumber = RigNumber + 9;
 // 본 "arm"이 height에 있고 컨트롤 "dial"과 변수 "speed"가 있는 rig 둘과 컴파일하지 않은 rig다.
 struct RigContent {
     explicit RigContent(double height) noexcept : env(&names) {
-        ready = env.Ready() && RegisterControlRigTypes(env.modules).IsOk();
+        ready = names.Initialize() && env.Ready() && RegisterControlRigTypes(env.modules).IsOk();
         for (usize index = 0; ready && index < PackageCount; ++index) {
             ready = Make(index, height);
         }
