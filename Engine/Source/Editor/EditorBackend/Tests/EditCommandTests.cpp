@@ -2,6 +2,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
@@ -859,6 +860,17 @@ TEST(EditCommand_TransactionGrouping) {
                            CommandIssue::TransactionMismatch));
         REQUIRE(fixture.commands.EndTransaction(nested).IsSuccess());
         CHECK(history.IsOpen());
+
+        // 여러 명령의 범위도 실패하면 자기 것만 닫고 실패를 돌려준다. 취소는 바깥의 몫이다.
+        inner = fixture.commands.BeginTransaction(nested, "Inner");
+        REQUIRE(inner.IsSuccess());
+        CommandResult failed;
+        failed.status = CommandStatus::Failed;
+        failed.error = ErrorCode::OutOfMemory;
+        const CommandResult finished = FinishCommandScope(
+            fixture.commands, nested.document, inner.transactionId, failed, "test a nested scope");
+        CHECK(finished.status == CommandStatus::Failed && finished.error == ErrorCode::OutOfMemory);
+        CHECK(history.IsOpen() && history.Depth() == 1);
     }
 }
 

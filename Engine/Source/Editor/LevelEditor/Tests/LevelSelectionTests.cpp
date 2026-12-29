@@ -15,11 +15,13 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Localization/TextContext.h>
+#include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -206,6 +208,53 @@ TEST(LevelSelection_AllNoneInvertStayInLevel) {
     REQUIRE(LevelSelection::Collect(*fixture.world, sub.Value(), LevelSelectionKind::All, {}, out));
     const ObjectHandle onlyElsewhere[] = {elsewhere};
     CHECK(SameList(out.View(), onlyElsewhere));
+}
+
+// 레벨 스크립트는 전체 선택·뒤집기에 들지 않고, 골라져 있으면(다른 것과 섞여도) Delete가 꺼진다. 그
+// Component만 지우는 것은 된다.
+TEST(LevelSelection_LevelScriptIsLeftOut) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle plain = fixture.Spawn<Actor>();
+    auto made = fixture.world->SetLevelScript(fixture.world->PersistentLevel(),
+                                              ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(!plain.IsNull() && made);
+    const ObjectHandle script = made.Value();
+    const ObjectHandle onlyPlain[] = {plain};
+    const ObjectHandle onlyScript[] = {script};
+    Array<ObjectHandle> out(fixture.allocator);
+    REQUIRE(fixture.Collect(LevelSelectionKind::All, onlyScript, out));
+    CHECK(SameList(out.View(), onlyPlain));
+    REQUIRE(fixture.Collect(LevelSelectionKind::Invert, {}, out));
+    CHECK(SameList(out.View(), onlyPlain));
+
+    REQUIRE(fixture.Select(onlyPlain));
+    CHECK(LevelSelection::CanDelete(fixture.Target()));
+    CHECK(LevelSelection::CanApply(fixture.document.Get(), LevelSelectionKind::SameClass));
+    CHECK(!LevelSelection::HasLevelScript(fixture.Target()));
+    REQUIRE(fixture.Select(onlyScript));
+    CHECK(!LevelSelection::CanDelete(fixture.Target()) &&
+          LevelSelection::HasLevelScript(fixture.Target()));
+    CHECK(
+        !LevelSelection::CanApply(fixture.document.Get(), LevelSelectionKind::SameClass) &&
+        !LevelSelection::CanApply(fixture.document.Get(), LevelSelectionKind::ImmediateChildren) &&
+        LevelSelection::CanApply(fixture.document.Get(), LevelSelectionKind::All));
+    const ObjectHandle mixed[] = {plain, script};
+    REQUIRE(fixture.Select(mixed));
+    CHECK(!LevelSelection::CanDelete(fixture.Target()));
+
+    // 둘째 것은 루트가 아니라 지울 수 있다.
+    auto root = fixture.world->AddComponent<SceneComponent>(script);
+    auto part = fixture.world->AddComponent<SceneComponent>(script);
+    REQUIRE(root && part);
+    REQUIRE(fixture.world->With<Actor>(
+        script, [&](Actor& value) noexcept { return value.SetRootComponent(root.Value()); }));
+    const ObjectHandle withPart[] = {script, part.Value()};
+    REQUIRE(fixture.Select(withPart));
+    CHECK(LevelSelection::CanDelete(fixture.Target()) &&
+          !LevelSelection::HasLevelScript(fixture.Target()));
+    REQUIRE(LevelSelection::Delete(fixture.Target()).IsSuccess());
+    CHECK(!fixture.IsAlive(part.Value()) && fixture.IsAlive(script));
 }
 
 TEST(LevelSelection_ChildrenAndDescendants) {

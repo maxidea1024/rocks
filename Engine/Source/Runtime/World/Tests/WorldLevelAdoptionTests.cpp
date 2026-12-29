@@ -1127,6 +1127,13 @@ TEST(EntityRef_MakeAndResolveFollowLevelScope) {
     REQUIRE(back);
     CHECK(world.Resolve(back.Value()) == placedScenes[1]);
 
+    // 파괴를 요청한 Component는 정리한 뒤에도(GC가 거두기 전) 풀리지 않고, Actor는 풀린다.
+    REQUIRE(world.DestroyComponent(scene.Value()));
+    CHECK(world.Resolve(sceneRef.Value()).IsNull());
+    REQUIRE(world.Settle());
+    CHECK(world.Resolve(sceneRef.Value()).IsNull());
+    CHECK(world.Resolve(actorRef.Value()) == holder.Value());
+
     // 파괴 요청 뒤에는 풀리지 않는다.
     REQUIRE(world.DestroyActor(holder.Value()));
     CHECK(world.Resolve(actorRef.Value()).IsNull());

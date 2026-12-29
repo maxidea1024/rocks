@@ -74,6 +74,8 @@ class ShellSceneRendering;
 // 바꿔 같은 Step 뒤 렌더 타깃 캡처를 본다(RunSceneRenderingSelfTest). 조명 굽기 검사(Docs/Design/
 // Ignis 14.16.10절)는 self-test 프로젝트의 작은 레벨을 굽는다(RunLightingSelfTest). Home 탭
 // 검사(43.4.4절 8)는 home의 탭과 두 메뉴 막대를 본다(RunHomeTabSelfTest·RunLevelTabTitleSelfTest).
+// hasScripts는 self-test 프로젝트에 다른 프로젝트의 Sparks 프로그램을 실었는지다(확장 검사에
+// 넘긴다).
 int32 RunShellSelfTest(
     Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
     const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
@@ -83,9 +85,9 @@ int32 RunShellSelfTest(
     ShellFileNotices& fileNotices, ShellProgress& progress, const ShellElementTree& elementTree,
     RecentProjects& recent, ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
-    bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-    ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
-    const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
+    bool scratchProject, bool hasScripts, const SharedPtr<ui::TextShaper>& shaper,
+    AssetKindRegistry& kinds, ShellAssetEditors* assetEditors, ShellDrawers& drawers,
+    ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
     const ShellLightingParts& lighting, const ShellHomeParts& home) noexcept;

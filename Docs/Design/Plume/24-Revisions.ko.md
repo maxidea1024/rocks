@@ -278,3 +278,5 @@
 - [24.166 PU8g4 빌드 반영과 g4c 남은 시험](24-Revisions/24.166-Pu8g4BuildAndTests.ko.md)
 - [24.167 PU8g5 CollisionQuery 포트 설계](24-Revisions/24.167-Pu8g5CollisionQueryDesign.ko.md)
 - [24.168 PU8g4 첫 전체 시험 반영](24-Revisions/24.168-Pu8g4FirstRun.ko.md)
+- [24.169 PU8g5a·g5b CollisionQuery 포트 구현](24-Revisions/24.169-Pu8g5abImplementation.ko.md)
+- [24.170 PU8g5c·g5d CollisionQuery 변환기·쿠킹 흐름 시험·엔진 라이브러리 마른 실행](24-Revisions/24.170-Pu8g5cImplementation.ko.md)

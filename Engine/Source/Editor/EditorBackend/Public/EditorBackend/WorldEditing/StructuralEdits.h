@@ -134,6 +134,25 @@ ROCKS_EDITORBACKEND_API Result<void>
 DestroyActorsRecorded(TransactionHistory& history, World& world,
                       Span<const ObjectHandle> actors) noexcept;
 
+// level의 레벨 스크립트를 scriptClass로 바꾸고 기록한다(Docs/Design/LevelScript 11.10절 —
+// World::SetLevelScript의 기록하는 짝). 있던 것은 DestroyActorsRecorded의 순서로 지우고, 새것은
+// SpawnActorRecorded처럼 기록한다. undo는 옛것을 같은 handle·이름·값으로 되살린다. scriptClass가
+// 비면 지우기만 하고 null을 돌려준다(없었으면 아무것도 하지 않는다). 같은 클래스를 다시 줘도 새로
+// 만든다(값이 기본값으로 돌아간다).
+//
+// 오류: 공통 규칙의 오류, World::CheckSetLevelScript의 오류(여기까지는 아무것도 바꾸지 않는다),
+// 옛것을 지우는 DestroyActorsRecorded의 오류, 새것을 만드는 World::SetLevelScript의 오류(옛것을
+// 지운 기록은 남는다 — 호출자가 Transaction을 취소해 되돌린다), 기록 오류.
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Remove Level Script");
+//   if (auto removed = SetLevelScriptRecorded(editing.History(), world, level, {}); !removed) {
+//       ...   // 명령 계층은 scope를 Cancel한다
+//   }
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+SetLevelScriptRecorded(TransactionHistory& history, World& world, ObjectHandle level,
+                       const ClassRef<LevelScript>& scriptClass) noexcept;
+
 // actor에 type Component를 더하고 생성을 기록한다(World::AddComponent — undo는 없애고 redo는 같은
 // handle·이름·Components 위치로 되살린다). 오류: 공통 규칙의 오류, 기록 자리 확보 실패(추가 전),
 // AddComponent의 오류, 기록 할당 실패·추가 사이 hook이 Transaction을 닫음(그때 Component는 파괴

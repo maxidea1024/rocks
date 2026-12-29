@@ -203,6 +203,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .settings = services_.settings,
                                .modules = services_.modules,
                                .sourceCode = services_.sourceCode,
+                               .sparks = services_.sparks,
                                .messageLogs = services_.messageLogs,
                                .scenes = services_.scenes,
                                .startupProject = services_.startupProject,

@@ -11,6 +11,7 @@
 #include <InputActions/InputActionsModule.h>
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputContext.h>
+#include <Object/ConstructionContext.h>
 
 // 입력 에셋 쿠킹 장면이다(Docs/Design/InputActions 2.8절 IA6a·5.4절 IA6b 시험). AssetEnv의 source
 // Registry에 패키지를 만들어 쿠킹 byte로 쓰고, 메모리 io·매니페스트로 AssetManager를 띄운다.
@@ -24,6 +25,11 @@ constexpr usize PathCapacity = 128;
 
 inline Guid Id(uint64 low) noexcept {
     return Guid{IdHigh, low};
+}
+
+// 패키지 id의 대표 에셋이 쓰는 실효 id다(2.8절 — AssetId 값).
+inline Guid AssetGuid(uint64 id) noexcept {
+    return asset_test::FixedId(id).value;
 }
 
 class InputAssetScene {
@@ -50,20 +56,30 @@ public:
     template <class T>
     ObjectHandle AddAsset(uint64 id) noexcept {
         ObjectRegistry& source = Source();
-        auto made =
-            NewPackage(source, source.OwnerAccess(), asset_test::FixedId(id), PackageKind::Cooked);
+        ConstructionContext transaction(source, source.OwnerAccess());
+        auto made = NewPackage(transaction, asset_test::FixedId(id), PackageKind::Cooked);
         if (!made) {
             return ObjectHandle{};
         }
 
-        const ObjectHandle asset =
-            asset_test::Make<T>(source, TypeIdOf<T>(), made.Value().Handle(), "");
-        if (asset.IsNull() || !packages_.TryPushBack(Move(made.Value())) || !ids_.TryPushBack(id) ||
-            !assets_.TryPushBack(asset)) {
+        const ObjectHandle package = made.Value();
+        auto asset = NewRepresentativeAsset(transaction, package, TypeIdOf<T>());
+        if (!asset) {
             return ObjectHandle{};
         }
 
-        return asset;
+        auto committed = transaction.Commit();
+        if (!committed) {
+            return ObjectHandle{};
+        }
+
+        auto root = source.TryPin<Package>(source.OwnerAccess(), package);
+        if (!root || !packages_.TryPushBack(Move(root.Value())) || !ids_.TryPushBack(id) ||
+            !assets_.TryPushBack(asset.Value())) {
+            return ObjectHandle{};
+        }
+
+        return asset.Value();
     }
 
     // source Registry에서 만든 id 패키지의 대표 에셋이다(없으면 null).
@@ -77,9 +93,9 @@ public:
         return ObjectHandle{};
     }
 
-    // 액션 에셋 하나를 만든다. actionId가 0이면 실효 id는 패키지 AssetId다(2.8절).
-    ObjectHandle AddAction(uint64 id, const Guid& actionId, input::InputValueType type) noexcept {
-        return FillAction(AddAsset<input::InputAction>(id), actionId, type);
+    // 액션 에셋 하나를 만든다. 실효 id는 AssetGuid(id)다.
+    ObjectHandle AddAction(uint64 id, input::InputValueType type) noexcept {
+        return FillAction(AddAsset<input::InputAction>(id), Guid{}, type);
     }
 
     // 이미 만든 package의 대표 에셋 아래에 하위 객체 액션(대표가 아님 — assetId null)을
@@ -98,16 +114,10 @@ public:
         return ObjectHandle{};
     }
 
-    // 컨텍스트 에셋 하나를 만든다(actions·bindings는 아래 함수로 채운다).
-    ObjectHandle AddContext(uint64 id, const Guid& contextId) noexcept {
-        const ObjectHandle asset = AddAsset<input::InputContext>(id);
-        input::InputContext* context = asset_test::Pointer<input::InputContext>(Source(), asset);
-        if (context == nullptr) {
-            return ObjectHandle{};
-        }
-
-        context->id = contextId;
-        return asset;
+    // 컨텍스트 에셋 하나를 만든다(actions·bindings는 아래 함수로 채운다). 실효 id는
+    // AssetGuid(id)다.
+    ObjectHandle AddContext(uint64 id) noexcept {
+        return AddAsset<input::InputContext>(id);
     }
 
     // 컨텍스트의 actions에 액션을 더한다(다른 패키지면 Hard 의존이 된다).
@@ -133,9 +143,8 @@ public:
                owner->data.bindings.TryPushBack(Move(binding)).IsOk();
     }
 
-    // 진동 효과 에셋 하나를 만든다(채널 하나 — 0초 1, duration초 0). effectId가 0이면 실효 id는
-    // 패키지 AssetId다.
-    ObjectHandle AddHaptic(uint64 id, const Guid& effectId, float duration) noexcept {
+    // 진동 효과 에셋 하나를 만든다(채널 하나 — 0초 1, duration초 0). 실효 id는 AssetGuid(id)다.
+    ObjectHandle AddHaptic(uint64 id, float duration) noexcept {
         const ObjectHandle asset = AddAsset<input::HapticEffectAsset>(id);
         input::HapticEffectAsset* haptic =
             asset_test::Pointer<input::HapticEffectAsset>(Source(), asset);
@@ -143,7 +152,6 @@ public:
             return ObjectHandle{};
         }
 
-        haptic->effect.id = effectId;
         input::HapticChannel channel(env_.allocator);
         if (!channel.curve.TryAddKey(0.0f, 1.0f) || !channel.curve.TryAddKey(duration, 0.0f)) {
             return ObjectHandle{};

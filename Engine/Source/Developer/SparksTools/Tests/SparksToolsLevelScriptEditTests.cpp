@@ -30,6 +30,15 @@ constexpr StringView LevelEditBadModules[] = {
     "Game/\xC3\xA9", "Game/\xC3",    "Game//Door", "Game/",
     "/Door",         "Game/../Door", "Game.Door",  "Game/[x](command:y)"};
 
+// 게임의 C++ 레벨 스크립트다. Goal은 Actor를 가리키는 C++ 필드다.
+constexpr StringView LevelEditNativeSchema =
+    "{\n  \"format\": 1,\n  \"package\": \"Rocks\",\n  \"module\": \"Stage\",\n"
+    "  \"types\": [\n    {\n      \"name\": \"StageScript\",\n"
+    "      \"id\": \"5a7e00000000000000000000000a0001\",\n      \"kind\": \"object\",\n"
+    "      \"base\": \"LevelScript\",\n      \"scriptExtensible\": true,\n"
+    "      \"fields\": [\n        {\n          \"name\": \"Goal\",\n"
+    "          \"id\": \"5a7e00000000000000000000000a0002\",\n"
+    "          \"type\": \"Actor\"\n        }\n      ]\n    }\n  ]\n}\n";
 constexpr StringView LevelEditEmpty = "class Lv : LevelScript {\n}\n";
 constexpr StringView LevelEditOneField =
     "class Lv : LevelScript {\n    @edit var Target: Actor?;\n}\n";
@@ -58,7 +67,9 @@ class LevelEditWorkspace final {
 public:
     explicit LevelEditWorkspace(Allocator& allocator) noexcept
         : folder(allocator), root(folder.PathOf("")), schema(LspSchemaFolder(allocator)),
-          script(folder.PathOf(LevelEditScript)), allocator_(allocator) {
+          nativeSchema(folder.PathOf("Schema")), script(folder.PathOf(LevelEditScript)),
+          allocator_(allocator) {
+        CHECK(folder.Write("Schema/Stage.sparkbind.json", LevelEditNativeSchema));
         CHECK(folder.Write("Game/SparksPackage.json5", LevelEditGameManifest));
         CHECK(folder.Write("Game/Characters/Door.spark", LevelEditDoor));
         CHECK(folder.Write("Game/Signals.spark", LevelEditSignals));
@@ -74,7 +85,7 @@ public:
                       LevelScriptEdit& out) const noexcept {
         CHECK(folder.Write(LevelEditScript, text));
         const StringView paths[] = {root.View()};
-        const StringView schemas[] = {schema.View()};
+        const StringView schemas[] = {schema.View(), nativeSchema.View()};
         return EditLevelScript(allocator, platform::PhysicalFileSystem(), paths, schemas,
                                script.View(), request, out);
     }
@@ -132,11 +143,13 @@ public:
         CHECK(edit.text.TryAssign("stale"));
         CHECK(edit.problem.TryAssign("stale"));
         edit.cursor = 3;
+        edit.nameTaken = true;
     }
 
     LspFolder folder;
     String root;
     String schema;
+    String nativeSchema;
     String script;
 
 private:
@@ -244,6 +257,13 @@ TEST(SparksLevelScriptEdit_ReferenceAlreadyThere) {
             "open class Base : LevelScript {\n    @edit var Target: Actor?;\n}\n"));
         constexpr StringView Derived = "import Levels.Base;\n\nclass Lv : Base {\n}\n";
         workspace.Expect(Derived, {"Target", "Actor", "", "", ""}, Derived, "class Lv", 0);
+
+        // C++ 기반 클래스의 필드도 같다. handler는 그 필드에 넣는다.
+        constexpr StringView Native = "class Lv : StageScript {\n}\n";
+        workspace.Expect(Native, {"Goal", "Actor", "", "", ""}, Native, "class Lv", 0);
+        workspace.Expect(Native, {"Goal", "Actor", "", "Goal", "Destroyed"},
+                         "class Lv : StageScript {\n    on Goal.Destroyed() {\n    }\n}\n",
+                         "on Goal.Destroyed() {", 1);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -390,6 +410,53 @@ TEST(SparksLevelScriptEdit_Refusals) {
                "is not the reference 'Gate'");
         CHECK(workspace.folder.Write("Game/TwiceB.spark", LevelEditTwice));
         refuse(LevelEditOneField, {"", "", "", "Target", "Twice"}, "Several modules declare");
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(SparksLevelScriptEdit_NameTaken) {
+    // 다른 이름이면 되는 거부와 이름과 상관없는 거부를 가른다.
+    SystemAllocator allocator;
+    {
+        const LevelEditWorkspace workspace(allocator);
+        const auto expect = [&](StringView text, const LevelEditAsk& ask, bool taken) noexcept {
+            LevelScriptEdit edit(allocator);
+            workspace.Soil(edit);
+            auto done = workspace.Edit(allocator, text, RequestOf(ask), edit);
+            CHECK(done && !done.Value());
+            CHECK(edit.nameTaken == taken);
+            if (edit.nameTaken != taken) {
+                LspExpectText(edit.problem.View(), "", "level script edit name");
+            }
+        };
+        const LevelEditAsk target{"Target", "Actor", "", "", ""};
+        // 다른 멤버, `@edit`가 없는 필드, 대소문자만 다른 필드와 지역 값.
+        expect("class Lv : LevelScript {\n    @edit var Target: Pawn?;\n}\n", target, true);
+        expect("class Lv : LevelScript {\n    var Target: Actor?;\n}\n", target, true);
+        expect(LevelEditOneField, {"TARGET", "Actor", "", "", ""}, true);
+        expect("class Lv : LevelScript {\n    fn Show() {\n        let target = 1;\n"
+               "        Log.Info(\"${target}\");\n    }\n}\n",
+               target, true);
+        // 타입과 같은 이름, 물려받은 멤버와 같은 이름, 예약된 이름.
+        expect(LevelEditEmpty, {"Actor", "Actor", "", "", ""}, true);
+        expect(LevelEditEmpty, {"Door", "Door", "Game/Characters/Door", "", ""}, true);
+        expect(LevelEditEmpty, {"Location", "Actor", "", "", ""}, true);
+        // 수명 hook과 같은 이름, 타입이 다른 C++ 필드.
+        expect(LevelEditEmpty, {"Start", "Actor", "", "", ""}, true);
+        expect("class Lv : StageScript {\n}\n", {"Goal", "Pawn", "", "", ""}, true);
+
+        expect("class Lv : LevelScript {\n    var\n}\n", target, false);
+        expect(LevelEditEmpty, {"Target", "Missing", "", "", ""}, false);
+        // 이름도 겹치지만 import할 수 없는 타입이라 다른 이름으로도 되지 않는다.
+        expect(LevelEditEmpty, {"Drum", "Drum", "Other/Drum", "", ""}, false);
+        expect(LevelEditOneField, {"", "", "", "Target", "Missing"}, false);
+
+        LevelScriptEdit edit(allocator);
+        workspace.Soil(edit);
+        auto done = workspace.Edit(allocator, LevelEditEmpty, RequestOf(target), edit);
+        CHECK(done && done.Value());
+        CHECK(!edit.nameTaken);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

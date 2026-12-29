@@ -137,6 +137,7 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
+| 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다 | 8.16 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -702,6 +703,7 @@
 - **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -829,6 +831,13 @@
 - **고침:** `asset-reimport`로 다시 임포트하고 `.rasset`을 소스와 함께 커밋한 뒤 다시 쿠킹한다.
 - **스펙:** [경로 추적](../Design/RayScene/10-PathTracing.ko.md) 10.16절.
 
+### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+
+- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
+- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
+- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
+- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -921,12 +930,15 @@
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
 
-### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+### 8.16 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다
 
-- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
-- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
-- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
-- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
+- **증상:** self-test가 `Delete removes the actor and clears the reference in one step`에서 실패한다. 화면에서는 참조 칸이 None 대신 빈 콤보로 보인다.
+- **조건:** 약한 참조 필드. Sparks의 액터·컴포넌트 참조 필드는 모두 약한 참조다. 강한 참조는 지울 때 엔진이 끊으므로 해당하지 않는다.
+- **원인:** 약한 참조에는 대상을 지운 뒤에도 handle이 남는다. 실행 취소로 객체가 돌아오면 다시 이어지게 하려는 것이라 결함이 아니다. 필드를 읽는 쪽이 그 handle을 살아 있는 객체처럼 다룬 것이 결함이었다.
+- **고침:** 읽은 handle을 `IsObjectGone`(`EditorBackend/ObjectGone.h`)으로 보고, 없어진 객체면 빈 값으로 다룬다. `InspectorSource::ReadReference`와 `ReadLevelScriptField`가 그렇게 한다. 저장된 handle은 지우지 않는다. 지우면 실행 취소 뒤에 참조가 돌아오지 않는다.
+- **아니었던 것:** 처음에는 self-test의 검사만 틀렸다고 보았다. 인스펙터도 같은 handle을 그대로 받아 빈 콤보를 보였다.
+- **비슷한 경우:** 파괴한 컴포넌트는 GC가 거둘 때까지 이름으로도 찾아진다. 이름으로 찾은 뒤에도 `InspectLifecycle`이 `Alive`인지, 파괴를 기다리는 중(`IsPendingDestroy`)은 아닌지 본다.
+- **시험:** `InspectorObjectRef_ShowsNoneForADeletedObject`.
 
 ## 3. 항목을 더하는 방법
 

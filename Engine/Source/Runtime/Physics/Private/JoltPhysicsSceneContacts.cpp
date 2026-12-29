@@ -420,6 +420,8 @@ void JoltPhysicsScene::FillContactHit(const BodySlot& meSlot, const BodySlot& ot
                                receiverIsFirst ? notice.subShape2 : notice.subShape1);
             hit.hit.physicalMaterial = theirs.source;
             hit.hit.surfaceType = theirs.surfaceType;
+            hit.hit.friction = theirs.friction;
+            hit.hit.restitution = theirs.restitution;
             hit.selfPhysicalMaterial = mine.source;
             hit.selfSurfaceType = mine.surfaceType;
         }
