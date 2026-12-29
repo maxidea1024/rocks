@@ -74,8 +74,13 @@ auto FreeTypeFace::Use(Call&& call) noexcept -> decltype(call()) {
         return Outcome::Failure(ready.Error());
     }
 
+    const uint64 failedAllocations = library_.FailedAllocations();
     Outcome outcome = call();
-    const ErrorCode error = desc_.data->ReadError();
+    ErrorCode error = desc_.data->ReadError();
+    if (error == ErrorCode::None && library_.FailedAllocations() != failedAllocations) {
+        error = ErrorCode::OutOfMemory;
+    }
+
     if (error == ErrorCode::None) {
         return outcome;
     }
@@ -179,7 +184,7 @@ Result<void> FreeTypeFace::Rasterize(const GlyphRasterRequest& request, GlyphBit
             return applied;
         }
 
-        return RasterizeGlyph(library_, face_, *desc_.data, desc_.hinting, request, out);
+        return RasterizeGlyph(library_.Get(), face_, *desc_.data, desc_.hinting, request, out);
     });
     if (!made) {
         out.pixels.Clear();

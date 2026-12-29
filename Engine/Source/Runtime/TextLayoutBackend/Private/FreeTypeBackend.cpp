@@ -26,7 +26,7 @@ public:
     Result<int32> CountSubFaces(const FontFaceData& data) noexcept override {
         FT_StreamRec stream{};
         // face 번호 −1은 face를 만들지 않고 하위 face 수만 알아낸다(FreeType 규약).
-        auto opened = detail::OpenFreeTypeFace(library_.Get(), data, -1, stream);
+        auto opened = detail::OpenFreeTypeFace(library_, data, -1, stream);
         if (!opened) {
             return Result<int32>::Failure(opened.Error());
         }
@@ -42,7 +42,7 @@ public:
             return Opened::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto made = UniquePtr<detail::FreeTypeFace>::TryMake(allocator_, library_.Get(), desc);
+        auto made = UniquePtr<detail::FreeTypeFace>::TryMake(allocator_, library_, desc);
         if (!made) {
             return Opened::Failure(made.Error());
         }

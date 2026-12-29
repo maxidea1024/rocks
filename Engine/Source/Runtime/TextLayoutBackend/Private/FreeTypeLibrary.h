@@ -25,10 +25,10 @@ public:
         return library_;
     }
 
-    // 지금까지 할당이 실패한 적이 있는지다. FreeType은 선택 사항의 할당 실패를 알리지 않고 그
-    // 기능만 뺀 채 성공하기도 한다.
-    bool AllocationFailed() const noexcept {
-        return allocationFailed_;
+    // 지금까지 실패한 할당 수다. FreeType은 할당 실패를 다른 오류로 알리거나, 그 기능만 뺀 채
+    // 성공하기도 한다. 부르기 앞뒤의 수를 견줘 그 호출의 메모리 부족을 안다.
+    uint64 FailedAllocations() const noexcept {
+        return failedAllocations_;
     }
 
 private:
@@ -39,7 +39,7 @@ private:
     Allocator& allocator_;
     FT_MemoryRec_ memory_{};
     FT_Library library_ = nullptr;
-    bool allocationFailed_ = false;
+    uint64 failedAllocations_ = 0;
 };
 
 } // namespace rocks::text::detail

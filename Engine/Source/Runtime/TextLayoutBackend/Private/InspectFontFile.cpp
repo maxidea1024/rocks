@@ -80,7 +80,7 @@ Result<void> InspectFontFile(Allocator& allocator, Span<const uint8> bytes,
     for (FT_Long index = 0; index < faceCount; ++index) {
         FT_Face face = nullptr;
         const FT_Error error = FT_Open_Face(library.Get(), &arguments, index, &face);
-        if (library.AllocationFailed()) {
+        if (library.FailedAllocations() != 0) {
             if (error == FT_Err_Ok) {
                 FT_Done_Face(face);
             }

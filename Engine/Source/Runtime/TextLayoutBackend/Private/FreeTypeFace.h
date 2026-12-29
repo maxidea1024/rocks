@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FreeTypeLibrary.h"
+
 #include <TextLayout/TextBackend.h>
 #include <freetype/freetype.h>
 #include <freetype/ftsystem.h>
@@ -16,7 +18,7 @@ namespace rocks::text::detail {
 class FreeTypeFace final : public BackendFace {
 public:
     // library는 이 객체보다 오래 산다. 만든 뒤 Open을 한 번 부른다.
-    FreeTypeFace(FT_Library library, const FontFaceDesc& desc) noexcept
+    FreeTypeFace(FreeTypeLibrary& library, const FontFaceDesc& desc) noexcept
         : library_(library), desc_(desc) {
     }
 
@@ -46,8 +48,9 @@ private:
     Result<void> Prepare() noexcept;
     void CloseFace() noexcept;
 
-    // face_를 쓰는 call을 부른다. 부르는 동안 읽기 오류가 있었으면 call의 결과와 무관하게 그 오류로
-    // 실패하고 face를 버린다.
+    // face_를 쓰는 call을 부른다. 부르는 동안 읽기 오류나 FreeType의 메모리 부족이 있었으면 call의
+    // 결과와 무관하게 그 오류로 실패하고 face를 버린다. FreeType은 할당 실패를 다른 오류로 바꾸거나
+    // 일부를 뺀 채 성공하기도 한다.
     template <typename Call>
     auto Use(Call&& call) noexcept -> decltype(call());
 
@@ -56,7 +59,7 @@ private:
     // strike를 골라 그 strike에서 요청 크기로의 배율을 x_scale·y_scale에 둔다.
     Result<void> ApplySize(uint32 pixelSize) noexcept;
 
-    FT_Library library_;
+    FreeTypeLibrary& library_;
     FontFaceDesc desc_;
     // Stream 자료를 읽는 자리다. face_가 가리키므로 face_보다 오래 살아야 한다.
     FT_StreamRec stream_{};

@@ -35,15 +35,15 @@ Result<void> FreeTypeLibrary::Create() noexcept {
     FT_Add_Default_Modules(library_);
     FT_Set_Default_Properties(library_);
     // 모듈 추가는 실패를 알리지 않는다. 그대로 쓰면 그 모듈의 글꼴이 모르는 형식이 된다.
-    return allocationFailed_ ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                             : Result<void>::Success();
+    return failedAllocations_ != 0 ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                   : Result<void>::Success();
 }
 
 void* FreeTypeLibrary::Allocate(FT_Memory memory, long size) noexcept {
     auto* self = static_cast<FreeTypeLibrary*>(memory->user);
     auto block = self->allocator_.Allocate(static_cast<usize>(size), FreeTypeBlockAlignment);
     if (!block) {
-        self->allocationFailed_ = true;
+        ++self->failedAllocations_;
         return nullptr;
     }
 

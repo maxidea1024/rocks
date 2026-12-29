@@ -31,7 +31,7 @@ unsigned long ReadFontStream(FT_Stream stream, unsigned long offset, unsigned ch
 
 } // namespace
 
-Result<FT_Face> OpenFreeTypeFace(FT_Library library, const FontFaceData& data, FT_Long index,
+Result<FT_Face> OpenFreeTypeFace(FreeTypeLibrary& library, const FontFaceData& data, FT_Long index,
                                  FT_StreamRec& stream) noexcept {
     if (auto began = data.BeginReads(); !began) {
         return Result<FT_Face>::Failure(began.Error());
@@ -58,13 +58,19 @@ Result<FT_Face> OpenFreeTypeFace(FT_Library library, const FontFaceData& data, F
     }
 
     FT_Face face = nullptr;
-    const FT_Error error = FT_Open_Face(library, &arguments, index, &face);
-    if (const ErrorCode readError = data.ReadError(); readError != ErrorCode::None) {
+    const uint64 failedAllocations = library.FailedAllocations();
+    const FT_Error error = FT_Open_Face(library.Get(), &arguments, index, &face);
+    ErrorCode failure = data.ReadError();
+    if (failure == ErrorCode::None && library.FailedAllocations() != failedAllocations) {
+        failure = ErrorCode::OutOfMemory;
+    }
+
+    if (failure != ErrorCode::None) {
         if (error == FT_Err_Ok) {
             FT_Done_Face(face);
         }
 
-        return Result<FT_Face>::Failure(readError);
+        return Result<FT_Face>::Failure(failure);
     }
 
     if (error != FT_Err_Ok) {

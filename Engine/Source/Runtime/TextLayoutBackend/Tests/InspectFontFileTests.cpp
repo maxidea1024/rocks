@@ -90,8 +90,9 @@ struct FontFile {
     bool ready = false;
 };
 
+// 결과의 글자는 out의 allocator에 둔다(out이 file보다 오래 살 수 있다).
 ErrorCode Inspect(FontFile& file, Array<text::FontFaceInfo>& out) noexcept {
-    auto inspected = text::InspectFontFile(file.allocator, file.bytes.View(), out);
+    auto inspected = text::InspectFontFile(out.GetAllocator(), file.bytes.View(), out);
     return inspected ? ErrorCode::None : inspected.Error();
 }
 

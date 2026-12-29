@@ -101,7 +101,7 @@ public:
 - **face를 잃음.** 읽기 오류가 난 호출은 `FT_Face`와 HarfBuzz 글꼴을 버린다. 다시 시도할 수 있는 오류면 다음 호출이 다시 열고, 아니면 face가 그 오류를 기억한다(`BackendFace::Failure`). `FontFaceCache`는 그것을 열기 실패와 같이 칸에 기억하고 Error 로그를 한 번 남긴다. face 객체는 다음 비움이 닫는다. 이미 돌려준 포인터가 그 프레임에 무효가 되지 않게 하려는 것이다.
 - **잃은 뒤 다시 고르기.** 셰이핑·줄 metric·레이블 만들기(셰이핑과 래스터)는 도중에 face를 새로 잃었으면 성공했어도 처음부터 다시 고른다(`RetryLostFaces` — 앞에서 고른 글리프가 잃은 face의 것일 수 있다). 한 번에 face가 하나 이상 빠지므로 face 수만큼만 되풀이한다. 이미 셰이핑한 글자는 잃은 face를 가리키므로 `FontText::BeginFrame`이 `FontFaceCache::LostFaceCount`를 보고 `ShapingGeneration`을 올린다. 글리프 cache는 비우지 않는다(그 전에 만든 글리프는 맞다). `SetText`로만 글자를 넣은 레이블은 세대를 보지 않으므로 이미 만든 글리프를 그대로 그리고, 배율이 바뀌거나 cache를 비우면 다시 `SetText`할 때까지 그 글자를 그리지 않는다.
 - 글리프 cache는 다시 시도할 수 있는 오류나 face를 잃은 오류를 받은 글리프를 기억하지 않는다. face를 잃은 것을 칸이 기억한 뒤에는 열지 못한 face와 같이 그리지 않는 글리프로 기억한다.
-- FreeType의 메모리 부족은 `OutOfMemory`로 옮긴다. 전에는 열기에서 `InvalidArgument`, 래스터·윤곽에서 `Unsupported`가 되어 잠깐의 실패를 영구 실패로 기억했다.
+- FreeType의 메모리 부족은 `OutOfMemory`로 옮긴다. 전에는 열기에서 `InvalidArgument`, 래스터·윤곽에서 `Unsupported`가 되어 잠깐의 실패를 영구 실패로 기억했다. FreeType은 할당 실패를 다른 오류로 바꾸거나 일부를 뺀 채 성공하기도 하므로, 오류 번호가 아니라 library 할당기가 센 실패 수로 판정한다. 그런 호출의 face는 버리고 다음에 다시 연다.
 - HarfBuzz의 메모리 부족은 글꼴 만들기(빈 글꼴을 준다)와 버퍼에서만 안다. 표 하나를 준비하다가 부족해서 빈 표로 기억하는 경우는 알 방법이 없다. 메모리 face도 같다.
 
 ### 13.5 비동기 LazyLoad(FT3f)
