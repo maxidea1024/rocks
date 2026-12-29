@@ -371,6 +371,35 @@ TEST(NetRpcLevel_ClosingEndsTheLastWords) {
     }
 }
 
+// 레벨을 내렸다 다시 올린다. 새 번호가 가는 동안에도 옛 흐름의 RPC는 맞는 것이 아니다.
+TEST(NetRpcLevel_ReopeningStartsAnotherStream) {
+    ReplicationTypes types;
+    WaitingLevel level(types);
+    level.Start();
+    LevelRig& rig = level.rig;
+    const NetRpcPeer before = rig.server.replication.RpcPeerOf(rig.connection, level.id);
+    CHECK(before.state == NetRecordState::Present);
+    rig.Unload(level.serial);
+    rig.Exchange();
+    CHECK(rig.server.replication.RpcPeerOf(rig.connection, level.id).state == NetRecordState::None);
+    CHECK(rig.server.replication.SentRevision(rig.connection, level.id) == 0);
+
+    level.serial = rig.Load(1);
+    rig.Report();
+    CHECK(rig.HearReport());
+    rig.Speak();
+    const NetRpcPeer binding = rig.server.replication.RpcPeerOf(rig.connection, level.id);
+    CHECK((binding.state == NetRecordState::Binding && binding.stream != before.stream));
+    rig.Exchange();
+    const NetRpcPeer after = rig.server.replication.RpcPeerOf(rig.connection, level.id);
+    CHECK((after.state == NetRecordState::Present && after.stream == binding.stream));
+    level.Listen();
+    level.last = 6;
+    level.Tell(7);
+    rig.Exchange();
+    CHECK((level.heard == 2 && level.last == 7));
+}
+
 // 큰 인자가 가는 사이 이쪽이 레벨을 내렸다 올린다. 옛 메시지는 새 회차의 것이 아니다.
 TEST(NetRpcLevel_LargeCallsMayMissTheLevel) {
     ReplicationTypes types;

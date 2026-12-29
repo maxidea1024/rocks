@@ -385,11 +385,14 @@ public:
     }
 
     // 가장 가까운 시점까지의 거리 ÷ 반경을 0–255로 줄인 것이다. Spatial이 아니면 0이고, 거리로
-    // 원하지 않는 것은 255다. 마지막에 판정한 때의 값이다.
+    // 원하지 않는 것과 가깝지 않은 것은 255다. 마지막에 판정한 때의 값이다.
     uint8 DistanceOf(uint32 connection, uint32 index) const noexcept {
-        return (objects_[index].flags & Spatial) != 0
-                   ? connections_[connection - 1]->distance[index]
-                   : uint8{0};
+        if ((objects_[index].flags & Spatial) == 0) {
+            return 0;
+        }
+
+        const Connection& receiver = *connections_[connection - 1];
+        return Has(receiver.close, index) ? receiver.distance[index] : FarDistance;
     }
 
     // 없으면 0이다. Spatial이 아닌 것은 언제나 없다.
@@ -453,6 +456,7 @@ public:
 
 private:
     static constexpr usize WordBits = 64;
+    static constexpr uint8 FarDistance = 255;
     static constexpr uint32 MaxOwnInstant = 32;
 
     enum Flags : uint16 {

@@ -952,6 +952,7 @@ void NetServerReplication::ResolveItem(Connection& connection, const NetPacketIt
         }
     }
 
+    ResetIfIdle(record);
     Refresh(connection, index);
     isLosing_ = wasLosing;
 }

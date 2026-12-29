@@ -952,7 +952,8 @@ private:
         bool untouched = false;
     };
 
-    // 연결 하나의 객체 하나다. 객체가 없어져도 남아 회차를 이어 센다.
+    // 연결 하나의 객체 하나다. 상대가 모르고 기다리는 결말도 없으면 흐름의 회차 말고는 처음
+    // 값이다.
     struct Record {
         uint32 sent = 0;
         uint32 acked = 0;
@@ -1372,6 +1373,8 @@ private:
     static void NextEpoch(Record& record) noexcept;
     // 상대가 객체를 새로 만들거나 새로 잇는다. RPC의 흐름도 새것이다.
     static void StartStream(Record& record) noexcept;
+    // 상대가 모르고 기다리는 결말도 없으면 처음 값으로 되돌린다. 흐름의 회차만 남긴다.
+    static void ResetIfIdle(Record& record) noexcept;
     // 다음 레코드가 역할과 흐름의 회차를 싣는지다. 생성은 언제나 싣는다.
     static bool CarriesRole(const Record& record) noexcept {
         return record.acked == 0;

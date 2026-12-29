@@ -5,12 +5,6 @@
 
 namespace rocks::net {
 
-namespace {
-
-constexpr uint8 FarDistance = 255;
-
-} // namespace
-
 void NetInterest::Judge(const NetInterestPass& pass, const NetInterestGates& gates) noexcept {
     ++pass_;
     nowMs_ = pass.nowMs;

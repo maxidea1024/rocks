@@ -1817,6 +1817,17 @@ void NetServerReplication::ClearRecord(Connection& connection, uint32 index) noe
     record.large = false;
     SetBlocked(connection, index, false);
     EndInitial(connection, record);
+    // 다시 알 때까지 미루면, 레벨을 다시 여는 동안 옛 흐름의 늦은 RPC가 맞는 것으로 보인다.
+    StartStream(record);
+    ResetIfIdle(record);
+}
+
+void NetServerReplication::ResetIfIdle(Record& record) noexcept {
+    if (record.state == NetRecordState::None && record.outstanding == 0) {
+        const uint8 stream = record.stream;
+        record = Record{};
+        record.stream = stream;
+    }
 }
 
 void NetServerReplication::ReleaseKnown(uint32 index) noexcept {

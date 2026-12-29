@@ -534,6 +534,8 @@ private:
         const auto isAt = [distance](double wanted) noexcept {
             return math::Abs(distance - wanted) <= 0.51;
         };
+        // 가깝지 않은 것은 전에 어땠든 가장 멀다.
+        CHECK((isNear || !rig_.isLive[index] || !rig_.isSpatial[index] || isAt(255.0)));
         if (isFull) {
             CHECK((isNear == next.isNear && isLeaving == next.isLeaving));
             CHECK((!isNear || isAt(next.distance)));

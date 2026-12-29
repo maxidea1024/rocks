@@ -306,7 +306,7 @@ void NetInterest::Inherit(uint32 connection, uint32 index) noexcept {
     Put(receiver->close, index, true);
     Put(receiver->leaving, index, true);
     Put(receiver->marked, index, true);
-    receiver->distance[index] = 255;
+    receiver->distance[index] = FarDistance;
     AddTo(inherited_, InInherited, index); // 때는 다음 Judge가 적는다
     if (const uint32 root = objects_[index].root; root != 0) {
         NoteGroup(root); // 한 묶음의 bit가 갈렸다

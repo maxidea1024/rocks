@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Rotator.h>
+#include <NetBase/NetMemory.h>
 #include <NetGame/NetTransform.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -34,7 +35,8 @@ Values ValuesOf(ServerWorld& server, ObjectHandle actor) noexcept {
     return read ? read.Value() : Values{};
 }
 
-// 같은 일을 겪는 World 둘 가운데 하나다.
+// 같은 일을 겪는 World 둘 가운데 하나다. 네트워킹의 할당기는 스레드에 하나이므로, 일할 때마다 이쪽
+// 것으로 바꾼다. 아니면 나중에 만든 쪽의 메모리를 쓴다.
 struct Side {
     explicit Side(bool atOnce) noexcept : actors(bed.server.allocator) {
         bed.server.replication->Placements().SetReadsAtOnce(atOnce);
@@ -59,8 +61,14 @@ struct Side {
         return bed.server.replication->Placements().WrittenAtOnce();
     }
 
+    void Pass() noexcept {
+        const ScopedNetAllocatorOverride memory(bed.server.failing);
+        bed.Pass();
+    }
+
     // 패킷 하나를 쓰고, arrives면 도착하고 아니면 잃은 것으로 한다. 쓴 byte 수다.
     usize Deliver(uint32 connection, bool arrives, Span<uint8> body) noexcept {
+        const ScopedNetAllocatorOverride memory(bed.server.failing);
         NetPacketWriter packet(body, 64);
         CHECK(!bed.server.replication->WriteState(connection, packet));
         NetPacketFate fate;
@@ -108,6 +116,7 @@ void Change(World& world, ObjectHandle component, Fn&& fn) noexcept {
 }
 
 void Apply(Side& side, const Step& step) noexcept {
+    const ScopedNetAllocatorOverride memory(side.bed.server.failing);
     World& world = side.Of();
     const ObjectHandle actor = side.actors[step.actor];
     const ObjectHandle other = side.actors[step.other];
@@ -183,10 +192,14 @@ void Apply(Side& side, const Step& step) noexcept {
     }
 }
 
-// 자리에 적힌 부모와 부분이 이쪽의 무엇인지다. handle은 World마다 다르므로 그대로 견주지 못한다.
+// 자리에 적힌 부모와 부분과 socket이 이쪽의 무엇인지다. handle과 이름은 World마다 다르므로 그대로
+// 견주지 못한다.
 struct Owner {
     uint32 actor = 0; // 자리에 1을 더한 값이다. 0이면 없다
     uint32 part = 0;
+    bool hasSocket = false; // 이름은 "Grip" 하나다
+
+    bool operator==(const Owner&) const noexcept = default;
 };
 
 Owner TakeOwner(Side& side, NetPlacement& placement) noexcept {
@@ -207,8 +220,10 @@ Owner TakeOwner(Side& side, NetPlacement& placement) noexcept {
 
     // 모르는 것을 가리키면 같다고 하지 않는다.
     CHECK((owner.actor != 0) == !placement.parent.Handle().IsNull() && owner.part != 3);
+    owner.hasSocket = placement.socket != Name{};
     placement.parent = {};
     placement.part = {};
+    placement.socket = {};
     return owner;
 }
 
@@ -221,11 +236,32 @@ bool IsSame(Side& left, Side& right, uint32 number) noexcept {
     NetInterest& stepped = left.bed.Interest();
     NetInterest& atOnce = right.bed.Interest();
     const bool isPlaced = stepped.HasPlace(index);
-    return right.bed.server.Find(right.actors[number]).Index() == index &&
-           first.actor == second.actor && first.part == second.part &&
+    return right.bed.server.Find(right.actors[number]).Index() == index && first == second &&
            one.placement == two.placement && one.velocity == two.velocity &&
            isPlaced == atOnce.HasPlace(index) && stepped.RootOf(index) == atOnce.RootOf(index) &&
            (!isPlaced || stepped.PlaceOf(index) == atOnce.PlaceOf(index));
+}
+
+void Print(Side& side, uint32 number) noexcept {
+    Values values = ValuesOf(side.bed.server, side.actors[number]);
+    const Owner owner = TakeOwner(side, values.placement);
+    const NetPlacement& at = values.placement;
+    NetInterest& interest = side.bed.Interest();
+    const uint32 index = side.bed.server.Find(side.actors[number]).Index();
+    const Vec3d place = interest.HasPlace(index) ? interest.PlaceOf(index) : Vec3d();
+    printf("    mode %u absolute %u follows %u teleports %u owner %u/%u\n",
+           static_cast<uint32>(at.mode), static_cast<uint32>(at.absolute),
+           static_cast<uint32>(at.follows), static_cast<uint32>(at.teleports), owner.actor,
+           owner.part);
+    printf("    target %u declared %u welded %u socket %u\n", static_cast<uint32>(at.target),
+           static_cast<uint32>(at.declared), at.welded ? 1U : 0U, owner.hasSocket ? 1U : 0U);
+    printf("    location %.17g %.17g %.17g rotation %.17g %.17g %.17g %.17g\n", at.location.x,
+           at.location.y, at.location.z, at.rotation.x, at.rotation.y, at.rotation.z,
+           at.rotation.w);
+    printf("    scale %.17g %.17g %.17g velocity %.17g %.17g %.17g\n", at.scale.x, at.scale.y,
+           at.scale.z, values.velocity.x, values.velocity.y, values.velocity.z);
+    printf("    index %u root %u placed %u at %.17g %.17g %.17g\n", index, interest.RootOf(index),
+           interest.HasPlace(index) ? 1U : 0U, place.x, place.y, place.z);
 }
 
 } // namespace
@@ -245,11 +281,13 @@ TEST(NetPlacementAtOnce_WritesWhatTheStepsWrite) {
                 Apply(slow, step);
             }
 
-            fast.bed.Pass();
-            slow.bed.Pass();
+            fast.Pass();
+            slow.Pass();
             for (uint32 number = 0; number < ActorCount; ++number) {
                 if (!IsSame(fast, slow, number)) {
                     printf("  seed %u pass %u: actor %u differs\n", seed, pass, number);
+                    Print(fast, number);
+                    Print(slow, number);
                     same = false;
                 }
             }

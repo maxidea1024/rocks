@@ -249,6 +249,32 @@ TEST(NetInterest_NewMemberDoesNotChangeTheDelay) {
     CHECK((!rig.Receives(1, 3) && !rig.Receives(1, 4)));
 }
 
+// 가깝지 않은 것의 거리는 가까운 적이 있었는지와 무관하다. 소유해서 멀리서도 받는 것의 점수가
+// 이 값을 읽는다.
+TEST(NetInterest_WhatIsNotNearIsFar) {
+    InterestRig rig(8);
+    rig.View(1, 0.0);
+    rig.Spawn(1, Away);
+    CHECK(rig.interest.DistanceOf(1, 1) == 255);
+    rig.Pass();
+    CHECK((!rig.interest.IsNear(1, 1) && rig.interest.DistanceOf(1, 1) == 255));
+    rig.Move(1, 500.0);
+    rig.Pass();
+    CHECK(rig.interest.DistanceOf(1, 1) == 128);
+    rig.Move(1, Away);
+    rig.Pass(4);
+    CHECK((!rig.interest.IsNear(1, 1) && rig.interest.DistanceOf(1, 1) == 255));
+
+    // 모두에게 가다가 거리로 돌아온 것도 같다.
+    rig.Spawn(2, 0.0);
+    rig.Pass();
+    CHECK(rig.interest.DistanceOf(1, 2) == 0);
+    rig.SetSpatial(2, false);
+    CHECK(rig.interest.DistanceOf(1, 2) == 0);
+    rig.interest.SetSpatial(2, true);
+    CHECK((!rig.interest.IsNear(1, 2) && rig.interest.DistanceOf(1, 2) == 255));
+}
+
 TEST(NetInterest_FilterCanGoRoundInOneFrame) {
     InterestRig rig(8);
     rig.View(1, 0.0);
