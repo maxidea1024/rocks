@@ -759,7 +759,7 @@ TEST(ToolElements_DockWindowLayoutKeepsFloatingWindows) {
 }
 
 // 저장하지 않는 탭만 있는 떠 있는 창은 배치에 없고, 집에서 그 탭의 등록을 없애면 창이
-// 닫힌다(33.27절).
+// 닫힌다(33.28절).
 TEST(ToolElements_DockWindowTransientTabs) {
     WindowBench bench;
     DockHome& home = bench.second;

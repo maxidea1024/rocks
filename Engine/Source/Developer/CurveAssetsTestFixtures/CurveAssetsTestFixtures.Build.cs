@@ -3,7 +3,7 @@ using Rocks.Build.Rules;
 
 // Curve assets reflection test fixture module (Docs/Design/CurveAssets section 3.1, CA1). Owns the header of a reflected asset class that
 // holds the three curve sources as direct fields (reference structs live only in owner objects), and the identity spec
-// (CurveAssetsTestFixtures.rocksids.json). Only the EngineTests executable depends on it. Header only.
+// (CurveAssetsTestFixtures.rocksids.json). Only the EngineTests and EditorTests executables depend on it. Header only.
 public sealed class CurveAssetsTestFixtures : EngineModuleRules
 {
     protected override string Group => "Developer";

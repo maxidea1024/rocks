@@ -1126,6 +1126,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
     Array<ObjectHandle> handles(allocator);
     Array<RootRef<Object>> roots(allocator);
     Array<PackageUnresolvedImport> unresolved(allocator);
+    Array<PackageUnresolvedSite> unresolvedSites(allocator);
     Array<EditorPackageInfo> infos(allocator);
     if (auto sized = handles.TryResize(count); !sized) {
         return oom(sized.Error());
@@ -1144,6 +1145,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
     options.resolver = this;
     options.imports = PackageImportPolicy::NullMissing;
     options.unresolved = &unresolved;
+    options.unresolvedSites = &unresolvedSites;
     AssetDiagnostic diagnostic;
     if (auto made =
             InstantiatePackages(transaction, states.View(), options, handles.View(), &diagnostic);
@@ -1191,7 +1193,17 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
         for (const PackageUnresolvedImport& one : unresolved) {
             if (one.package == source.id) {
-                if (auto pushed = info.unresolved.TryPushBack(one); !pushed) {
+                if (auto pushed = info.openUnresolved.TryPushBack(one); !pushed) {
+                    return oom(pushed.Error());
+                }
+            }
+        }
+
+        for (PackageUnresolvedSite& one : unresolvedSites) {
+            if (one.package == source.id) {
+                if (auto pushed = info.openUnresolvedSites.TryPushBack(
+                        EditorUnresolvedSite{.site = Move(one), .droppedNulls = 0});
+                    !pushed) {
                     return oom(pushed.Error());
                 }
             }
@@ -1403,7 +1415,7 @@ Result<void> EditorPackageSet::RebuildOpened(Span<const AssetId> before,
 
         // 저장할 수 없는 패키지(더 새 버전)·입력이 빠진 패키지(미해결 import)와 원본이 없는 파생
         // 에셋은 굽지 않는다.
-        if (open_[at].readOnly || open_[at].derived || !open_[at].unresolved.IsEmpty()) {
+        if (open_[at].readOnly || open_[at].derived || !open_[at].openUnresolved.IsEmpty()) {
             continue;
         }
 
@@ -1964,9 +1976,9 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
 
-    if (!info.unresolved.IsEmpty()) {
+    if (const PackageUnresolvedImport* lost = FirstUnresolved(info); lost != nullptr) {
         return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                    info.unresolved[0].target);
+                    lost->target);
     }
 
     // 원본의 읽지 않은 bulk는 원본 파일에서 읽는다(사라졌거나 바뀌었으면 LostBulk — 19.6절).
@@ -2184,9 +2196,9 @@ Result<void> EditorPackageSet::FixDuplicateId(AssetMount mount, StringView fileN
         return fail(code, error, related);
     };
     EditorPackageInfo& info = open_[LowerBound(oldId)];
-    if (!info.unresolved.IsEmpty()) {
+    if (const PackageUnresolvedImport* lost = FirstUnresolved(info); lost != nullptr) {
         return abandon(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                       info.unresolved[0].target);
+                       lost->target);
     }
 
     SavePlan plan(allocator);
@@ -2456,11 +2468,9 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
-    if (!info.unresolved.IsEmpty() && !options.dropUnresolved) {
-        diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::MissingDependency,
-                                                             ErrorCode::InvalidArgument, id);
-        diagnostic.related = info.unresolved[0].target;
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (auto planned = PlanUnresolved(info, options, plan.droppedReferences, diagnostic);
+        !planned) {
+        return planned;
     }
 
     // 먼저 저장해야 하는 패키지가 남아 있으면 거부한다(주 출력만 저장되면 다음 최신 판정이 틀린다 —
@@ -3366,7 +3376,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 경고 자리(미해결 null 저장 + NotDurable + 고아 정리 하나)를 먼저 잡는다(교체 뒤에 실패하지
     // 않게 — 고아 정리는 실패를 경고 하나로 모은다).
     if (warnings != nullptr) {
-        if (auto reserved = warnings->TryReserve(warnings->Size() + info.unresolved.Size() + 2);
+        if (auto reserved =
+                warnings->TryReserve(warnings->Size() + plan.droppedReferences.Size() + 2);
             !reserved) {
             return fail(AssetDiagnosticCode::None, reserved.Error());
         }
@@ -3409,7 +3420,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 복제 hook(LevelPackage 4.2절 — ID 수정이 아닌 복제만)과 제자리 재발급 hook의 sink다: 쓸
     // 파일에만 다른 bulk byte를 받는다(경고 종류는 둘 다 DuplicateWarning — hook 경고).
     DuplicateBulk duplicateBulk(allocator, info.store, hookAsset, warnings,
-                                info.unresolved.Size() + 2);
+                                plan.droppedReferences.Size() + 2);
     // hook이 준 사본 칸 값은 writer 전에 쓰고 모든 출구에서 되돌린다(Prefab 16.34.2절 D7).
     DuplicateFieldsRestore restoreFields(*registry_, Access());
     // hook이 준 bulk·칸 값을 쓰기에 건다(복제·제자리 재발급 공용). 칸 값은 writer 전에 쓰고 모든
@@ -3693,7 +3704,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
             (void)warnings->TryPushBack(warning);
         }
 
-        for (const PackageUnresolvedImport& one : info.unresolved) {
+        for (const PackageUnresolvedImport& one : plan.droppedReferences) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::DroppedUnresolvedImport;
             warning.diagnostic = editor_package_detail::EditorDiagnostic(
@@ -3704,7 +3715,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
     }
 
-    info.unresolved.Clear();
+    // 고친 참조의 기록은 남긴다: 저장한 뒤 undo로 다시 비면 다음 저장이 다시 막아야 한다.
+    SettleUnresolved(info, plan.droppedReferences.View());
     // 파일이 메모리와 같아졌으므로 dirty를 지운다(시작한 세대 그대로일 때 — 저장 중 편집은 남긴다).
     if (info.generation == plan.startGeneration) {
         info.dirty = false;

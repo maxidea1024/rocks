@@ -28,7 +28,8 @@ constexpr StringView StrataFeatureModules[] = {"AssetBrowser",       "LevelEdito
                                                "EditorTexture",      "EditorAudio",
                                                "EditorThumbnails",   "EditorProceduralMesh",
                                                "EditorAnimation",    "TranslationEditor",
-                                               "EditorInputActions", "LevelMeshBatchingEditor"};
+                                               "EditorInputActions", "LevelMeshBatchingEditor",
+                                               "EditorCurves"};
 
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이

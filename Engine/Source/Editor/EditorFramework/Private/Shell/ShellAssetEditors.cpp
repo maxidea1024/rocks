@@ -3,6 +3,7 @@
 #include "EditorWindowSize.h"
 #include "ShellAssetEditing.h"
 #include "ShellAssetReimport.h"
+#include "ShellMissingReferences.h"
 #include "ShellProgress.h"
 #include "ShellReadOnlyBadge.h"
 
@@ -1441,19 +1442,49 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
     }
 }
 
-void ShellAssetEditors::SaveNow(AssetId id) noexcept {
-    if (Text problem; !TrySave(id, problem)) {
+bool ShellAssetEditors::AskMissing(const ui::Element* from, AssetId id,
+                                   const AssetDiagnostic& failure) noexcept {
+    if (from == nullptr || missing_ == nullptr || !missing_->IsRefusal(failure)) {
+        return false;
+    }
+
+    ShellAssetEditors* self = this;
+    auto asked = missing_->Ask(*from, Span<const AssetId>(&id, 1),
+                               ShellMissingReferences::SaveCallback::CreateLambda(
+                                   [self](const MissingReferencesAnswer& answer) noexcept {
+                                       for (const AssetId asset : answer.assets) {
+                                           self->SaveNow(asset, answer.drops);
+                                       }
+                                   }),
+                               {});
+    // 이미 이 에셋을 묻는 중이면 그 물음이 답을 받는다. 다른 에셋을 묻는 중이면 오류로 보인다.
+    return asked ||
+           (asked.Error() == ErrorCode::AlreadyExists && missing_->FindAsset(id) != nullptr);
+}
+
+void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops) noexcept {
+    const Entry* entry = FindEntry(id);
+    const SharedPtr<ui::Element>& from =
+        entry != nullptr && entry->content.element ? entry->content.element : anchor_;
+    Text problem;
+    if (TrySave(id, approvedDrops, from.Get(), problem) == SaveResult::Failed) {
         ShowError(problem);
     }
 }
 
-bool ShellAssetEditors::TrySave(AssetId id, Text& problem) noexcept {
+ShellAssetEditors::SaveResult
+ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                           const ui::Element* from, Text& problem) noexcept {
     AssetDiagnostic failure;
     Array<AssetId> also(allocator_);
-    auto saved = editing_.Save(id, &failure, &also);
+    auto saved = editing_.Save(id, &failure, &also, approvedDrops);
     editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
     if (saved) {
-        return true;
+        return SaveResult::Saved;
+    }
+
+    if (AskMissing(from, id, failure)) {
+        return SaveResult::Asked;
     }
 
     if (const StringView other = editing_.FailedFirstPath(id, failure); !other.IsEmpty()) {
@@ -1467,13 +1498,13 @@ bool ShellAssetEditors::TrySave(AssetId id, Text& problem) noexcept {
                          {{"Other", Text::FromValue(other)},
                           {"Error", Text::FromValue(ErrorCodeName(saved.Error()))},
                           {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.code))}});
-        return false;
+        return SaveResult::Failed;
     }
 
     Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})", id,
                ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
     problem = AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure);
-    return false;
+    return SaveResult::Failed;
 }
 
 bool ShellAssetEditors::CanSave(AssetId id) const noexcept {
@@ -1539,12 +1570,12 @@ void ShellAssetEditors::Entry::SetStatusMessage(const Text& message) noexcept {
 
 bool ShellAssetEditors::Entry::SaveAsset(AssetId asset) noexcept {
     Text problem;
-    if (owner.TrySave(asset, problem)) {
-        return true;
+    const SaveResult result = owner.TrySave(asset, {}, content.element.Get(), problem);
+    if (result == SaveResult::Failed) {
+        ShowError(Text(AssetEditorErrorTitleText), problem);
     }
 
-    ShowError(Text(AssetEditorErrorTitleText), problem);
-    return false;
+    return result == SaveResult::Saved;
 }
 
 bool ShellAssetEditors::Entry::CanSaveAsset(AssetId asset) const noexcept {

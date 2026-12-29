@@ -48,6 +48,10 @@ class UiWindowSet;
 
 } // namespace rocks::ui
 
+namespace rocks {
+struct EditorApprovedDrop;
+} // namespace rocks
+
 namespace rocks::editor {
 
 class AssetThumbnailService;
@@ -60,6 +64,7 @@ class ShellAssetEditing;
 class ShellAssetEvents;
 class ShellAppliedEdits;
 class ShellHostProfile;
+class ShellMissingReferences;
 class ShellConsole;
 class ShellExtensions;
 class ShellProgress;
@@ -144,6 +149,12 @@ public:
     // 준다.
     void SetHostProfile(ShellHostProfile* profile) noexcept {
         hostProfile_ = profile;
+    }
+
+    // 끊긴 참조 때문에 저장이 거부된 에셋을 물을 창이다(60장 — 이 객체보다 오래 산다). 없으면 그
+    // 거부도 저장 오류로 알린다.
+    void SetMissingReferences(ShellMissingReferences* missing) noexcept {
+        missing_ = missing;
     }
 
     // 적용해야 레벨에 보이는 편집기가 쓰는 서비스다(이 객체보다 오래 산다). 창을 열기 전에 준다.
@@ -270,6 +281,13 @@ public:
     void OnWindowRemoved(ui::UiWindow& window) noexcept override;
 
 private:
+    // 저장 한 번의 결과다. Asked는 저장하지 못했지만 끊긴 참조를 묻고 있어 오류를 보이지 않는다.
+    enum class SaveResult : uint8 {
+        Saved,
+        Asked,
+        Failed
+    };
+
     // 창 하나다(창 서비스 — 공장 인자·메뉴 문맥이 가리킨다, 그래서 UniquePtr로 쥔다).
     struct Entry final : AssetEditorWindow {
         Entry(Allocator& allocator, ShellAssetEditors& editors) noexcept
@@ -453,9 +471,15 @@ private:
     // id 창의 Save다. 내용이 저장을 물으면 참을 답한 뒤 저장한다.
     void Save(AssetId id) noexcept;
     void AnswerSave(uint64 ticket, bool save) noexcept;
-    void SaveNow(AssetId id) noexcept;
-    // 저장하고 함께 저장된 것을 알린다. 실패하면 로그를 남기고 보일 글을 problem에 쓴다.
-    bool TrySave(AssetId id, Text& problem) noexcept;
+    // 묻지 않고 저장한다. 끊긴 참조 때문에 거부되면 그것을 묻고, 답이 버려도 된다고 한
+    // approvedDrops로 다시 저장한다.
+    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {}) noexcept;
+    // 저장하고 함께 저장된 것을 알린다. 끊긴 참조 때문에 거부되면 from이 붙은 창 위에서 묻고
+    // Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
+    SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                       const ui::Element* from, Text& problem) noexcept;
+    // from이 붙은 창 위에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
+    bool AskMissing(const ui::Element* from, AssetId id, const AssetDiagnostic& failure) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;
@@ -477,6 +501,7 @@ private:
     ShellAssetEvents* assetEvents_ = nullptr;
     ShellHostProfile* hostProfile_ = nullptr;
     ShellAppliedEdits* appliedEdits_ = nullptr;
+    ShellMissingReferences* missing_ = nullptr;
     AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).

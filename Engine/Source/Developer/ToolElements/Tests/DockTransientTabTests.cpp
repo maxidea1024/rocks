@@ -9,7 +9,7 @@
 
 #include "ToolElementsTestShaper.h"
 
-// 등록을 없애는 일과 배치에 저장하지 않는 탭의 시험이다(Docs/Design/UiToolkit 33.27절).
+// 등록을 없애는 일과 배치에 저장하지 않는 탭의 시험이다(Docs/Design/UiToolkit 33.28절).
 namespace rocks::ui {
 
 namespace dock_transient_tab_tests_file {

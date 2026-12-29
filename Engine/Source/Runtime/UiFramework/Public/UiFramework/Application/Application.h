@@ -10,6 +10,7 @@
 #include <UiCore/HitGrid.h>
 #include <UiCore/AnnouncementService.h>
 #include <UiCore/LinkService.h>
+#include <UiCore/ChildWindowService.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/SystemModalService.h>
 #include <UiCore/ScreenColorService.h>
@@ -158,6 +159,8 @@ public:
     // 모달 창 서비스를 단다(Docs/Design/UiToolkit 41.3절 — 빈 포인터면 뗀다). OpenModalWindow·
     // CloseModalWindow가 쓴다.
     Result<void> SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
+    // 자식 창 서비스를 단다(Docs/Design/UiToolkit 33.27절 — 빈 포인터면 뗀다). ChildWindow가 쓴다.
+    Result<void> SetChildWindowService(SharedPtr<ChildWindowService> service) noexcept;
     // 시스템 모달 서비스를 단다(Docs/Design/RocksStrata 23장 STD59 — 빈 포인터면 뗀다). 요소가
     // FindUiHostServices()->SystemModal()로 OS 모달 대화상자를 맡긴다.
     Result<void> SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
@@ -255,6 +258,10 @@ public:
     Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands,
                                    const SharedPtr<Element>& scope = {}) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
+    // 명령 id를 매핑한 창 명령 목록 가운데 element에 듣는 첫 번째다(범위가 없거나 element를 담은
+    // 범위). 그 탭이 지금 앞에 있는지는 보지 않는다. 없으면 null이다. element에서 연 다른 창이
+    // 같은 명령을 부를 때 쓴다(Docs/Design/UiToolkit 33.27절 8).
+    SharedPtr<CommandList> FindWindowCommands(const Element& element, Guid id) const noexcept;
     // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
     // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
     // 않으므로, 초점·편집 상자를 열 사용자가 필요한 동작이 이것을 읽는다(키 명령이면 그 키의

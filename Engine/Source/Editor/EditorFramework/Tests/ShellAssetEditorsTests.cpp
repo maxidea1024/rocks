@@ -7,6 +7,7 @@
 #include "../Private/Shell/ShellExitPrompts.h"
 #include "../Private/Shell/ShellFolderSaving.h"
 #include "../Private/Shell/ShellLevels.h"
+#include "../Private/Shell/ShellMissingReferences.h"
 #include "../Private/Shell/ShellProgress.h"
 #include "../Private/Shell/ShellReadOnlyBadge.h"
 #include "../Private/Shell/ShellSaveContent.h"
@@ -809,8 +810,16 @@ struct HostBench {
             });
     }
 
+    // 두 참조의 대상이 없는 에셋 파일을 프로젝트에 둔다.
+    bool WriteBrokenAsset() noexcept {
+        Sources sources(env.allocator);
+        return MakeSources(env, sources) &&
+               WriteContentFile(env.allocator, scene.project, "Hero.rasset", sources.hero.View());
+    }
+
     bool Start(bool registerEditor = true) noexcept {
-        if (!env.Ready() || !scene.Prepare(env, nullptr) || !scene.Open(env) ||
+        if (!env.Ready() || !scene.Prepare(env, nullptr) ||
+            (withBrokenAsset && !WriteBrokenAsset()) || !scene.Open(env) ||
             !CreateAsset(PlainHostPath, GeneratedType<asset_fixture::EditableAsset>::Id(),
                          PlainHostId) ||
             !CreateAsset(GraphHostPath, GeneratedType<EditableGraphAsset>::Id(), GraphHostId) ||
@@ -1116,6 +1125,8 @@ struct HostBench {
         return false;
     }
 
+    // Start 전에 켜면 Hero가 프로젝트에 있다.
+    bool withBrokenAsset = false;
     AssetEnv env;
     SessionScene scene;
     UniquePtr<EditorLevelSession> levels;
@@ -3190,6 +3201,42 @@ TEST(ShellExitPrompts_AppQuitAsksThroughTheChain) {
     CHECK(scene.log.asks == 1);
     REQUIRE(HostAnswer(scene.log, true));
     CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
+}
+
+// 창이 다른 에셋을 저장하다가 끊긴 참조에 막히면 오류 대신 물음을 연다. 아직 저장하지 않았으므로
+// 거짓이고, 지우고 저장한다고 답하면 저장된다.
+TEST(AssetEditorHost_SaveAnotherAssetAsksAboutMissing) {
+    HostExitBench scene;
+    scene.bench.withBrokenAsset = true;
+    REQUIRE(scene.Start());
+    editor::ShellMissingReferences missing(scene.bench.env.allocator, *scene.bench.editing,
+                                           scene.bench.shaper);
+    scene.bench.host->SetMissingReferences(&missing);
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    const AssetId hero = FixedId(HeroId);
+    REQUIRE(set.Open(hero));
+    REQUIRE(set.MarkDirty(hero));
+
+    using Button = editor::MissingReferencesButton;
+    const auto press = [&](Button button) noexcept {
+        ui::CustomDialog* dialog = missing.Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               scene.bench.windows.Step();
+    };
+    CHECK(!scene.log.window->SaveAsset(hero));
+    CHECK(missing.IsPrompting() && missing.FindAsset(hero) != nullptr);
+    // 묻는 동안 다시 불러도 물음은 하나다.
+    CHECK(!scene.log.window->SaveAsset(hero));
+    CHECK(set.Find(hero)->dirty);
+    REQUIRE(press(Button::Cancel));
+    CHECK(!missing.IsPrompting() && set.Find(hero)->dirty);
+
+    CHECK(!scene.log.window->SaveAsset(hero));
+    REQUIRE(press(Button::Remove));
+    CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty);
+    CHECK(scene.log.window->SaveAsset(hero));
+    missing.CloseQuestion();
+    scene.bench.host->SetMissingReferences(nullptr);
 }
 
 } // namespace shell_asset_editors_tests_file

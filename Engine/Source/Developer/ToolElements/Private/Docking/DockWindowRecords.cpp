@@ -134,7 +134,7 @@ DockWindowController::MakeRecord(const Entry& entry) const noexcept {
         for (usize index = 0; index < area.RegisteredCount(); ++index) {
             const auto info = area.TabInfo(index);
             // 자리를 잃은 닫힌 탭은 이 창의 탭이 아니다(배치 문서에도 없다). 저장하지 않는 탭도
-            // 문서에 없다(33.27절).
+            // 문서에 없다(33.28절).
             if (!info || info.Value().open != open || !info.Value().persistent ||
                 (!open && !area.KeepsPlace(info.Value().id))) {
                 continue;

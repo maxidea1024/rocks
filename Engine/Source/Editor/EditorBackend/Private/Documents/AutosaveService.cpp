@@ -363,10 +363,12 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
             skipped = "read-only";
         } else if (info.writeProtected) {
             skipped = "write-protected content";
-        } else if (!info.unresolved.IsEmpty()) {
-            skipped = "missing an import target";
         } else if (owner != nullptr) {
+            // 레벨 본문은 대상이 없어도 id를 지킨다. 사본 쓰기가 의존 목록을 새로 만든 뒤
+            // 판정한다(Docs/Design/AssetSystem 7.1절 33).
             quiet = !settings_.levels;
+        } else if (set_.FirstUnresolved(info) != nullptr) {
+            skipped = "missing an import target";
         } else {
             auto level = AutosaveIsLevel(set_, info);
             if (!level) {
@@ -944,7 +946,7 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
             return false;
         }
 
-        for (const PackageUnresolvedImport& missing : info->unresolved) {
+        for (const PackageUnresolvedImport& missing : info->openUnresolved) {
             const usize target = indexOf(missing.target);
             if (target < count && live(target)) {
                 return true;
@@ -985,7 +987,7 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
             }
 
             const AssetId asset = outcomes[opened[at]].asset;
-            for (const PackageUnresolvedImport& missing : set_.Find(asset)->unresolved) {
+            for (const PackageUnresolvedImport& missing : set_.Find(asset)->openUnresolved) {
                 const usize target = indexOf(missing.target);
                 if (target < count && target != at) {
                     depends[at * count + target] = true;

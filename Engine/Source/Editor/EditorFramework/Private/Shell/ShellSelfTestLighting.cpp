@@ -13,18 +13,21 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Platform/Clock.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.h>
-#include <World/Lights/LightComponent.generated.h>
-#include <World/Lights/LightComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/SceneComponent.generated.h>
@@ -54,6 +57,7 @@ constexpr int32 FloorLightmapResolution = 8;
 constexpr int32 GiSamples = 1;
 // 다시 굽기 전에 바꾸는 광원의 세기다(놓을 때는 기본값이다).
 constexpr float RebakeIntensity = 1234.0f;
+constexpr StringView LightIntensityField = "intensity";
 // 바닥과 광원이다.
 constexpr usize UnbuiltObjects = 2;
 // 다시 구워야 한다는 viewport 안내 캡처다.
@@ -125,25 +129,52 @@ bool PlaceScene(Allocator& allocator, World& world, AssetId floorMesh) noexcept 
     return meshed && meshed.Value() && fixed && world.Settle();
 }
 
-// 놓은 점광원의 세기를 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다.
-bool ChangeLight(World& world) noexcept {
-    bool isChanged = false;
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
-        if (!world.Resolve<PointLight>(actor)) {
-            return;
-        }
+// 놓은 점광원의 세기를 편집 명령으로 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다. 다시
+// 구울 수는 문서의 판이 바뀔 때 다시 세므로(Docs/Design/Ignis 14.16.7절) World의 값을 바로 바꾸면
+// 표시가 따라오지 않는다.
+bool ChangeLight(Allocator& allocator, EditorLevelSession& session) noexcept {
+    World* world = session.GetWorld();
+    const WorldDocument* document = session.Document();
+    if (world == nullptr || document == nullptr) {
+        return false;
+    }
 
-        ObjectHandle light{};
-        (void)world.With<Actor>(actor,
-                                [&](Actor& value) noexcept { light = value.RootComponent(); });
-        isChanged = world
-                        .With<LightComponent>(light,
-                                              [](LightComponent& component) noexcept {
-                                                  return component.SetIntensity(RebakeIntensity);
-                                              })
-                        .IsOk();
+    ObjectHandle light{};
+    world->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (world->Resolve<PointLight>(actor)) {
+            (void)world->With<Actor>(actor,
+                                     [&](Actor& value) noexcept { light = value.RootComponent(); });
+        }
     });
-    return isChanged && world.Settle();
+
+    PropertyPathBuffer path;
+    if (light.IsNull() ||
+        !ParsePropertyPath(world->Objects(), world->Access(), light, LightIntensityField, path)) {
+        return false;
+    }
+
+    FieldValue value(allocator);
+    value.kind = ValueKind::Float32;
+    value.float32 = RebakeIntensity;
+    const ObjectHandle targets[] = {light};
+    return session.Commands()
+               .SetProperty({.document = document->Id(), .expectedRevision = document->Revision()},
+                            targets, path.View(), value)
+               .IsSuccess() &&
+           world->Settle();
+}
+
+// 마지막 편집을 되돌리거나 다시 한다.
+bool StepHistory(EditorLevelSession& session, bool isUndo) noexcept {
+    const WorldDocument* document = session.Document();
+    if (document == nullptr) {
+        return false;
+    }
+
+    const CommandHeader header{.document = document->Id(),
+                               .expectedRevision = document->Revision()};
+    EditCommands& commands = session.Commands();
+    return (isUndo ? commands.Undo(header) : commands.Redo(header)).IsSuccess();
 }
 
 // 화면이 쓰는 구운 조명이다: 올린 자료의 게시와, 기다리는 자료가 없는지다.
@@ -253,12 +284,16 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
 
     // 다시 구우면 같은 id의 새 판이 올라온다(Docs/Design/Ignis 14.16.3절). 렌더 캐시와 등록부가 옛
     // 판을 쥔 채다.
-    if (expect(world != nullptr && ChangeLight(*world) &&
-                   StepUntil(windows,
-                             [&]() noexcept {
-                                 return lighting.unbuilt->UnbuiltCount() == UnbuiltObjects;
-                             }),
+    const auto showsUnbuilt = [&](usize count) noexcept {
+        return StepUntil(windows,
+                         [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == count; });
+    };
+    if (expect(ChangeLight(allocator, session) && showsUnbuilt(UnbuiltObjects),
                "changing the light needs lighting to be rebuilt")) {
+        expect(StepHistory(session, true) && showsUnbuilt(0),
+               "undoing the change of the light needs no lighting to be rebuilt");
+        expect(StepHistory(session, false) && showsUnbuilt(UnbuiltObjects),
+               "redoing the change of the light needs lighting to be rebuilt");
         bake.Build();
         expect(bake.IsBuilding(), "the second lighting build starts");
         expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),

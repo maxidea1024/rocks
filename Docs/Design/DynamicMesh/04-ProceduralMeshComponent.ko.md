@@ -223,7 +223,7 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 - 이어서 경로 대화 상자(`ShellAssetBrowsing::OpenPathDialog`, 이름 방식)를 연다. 제목은 "Choose New Static Mesh Location", 처음 폴더는 `/Game/Meshes`(없으면 `/Game`), 처음 이름은 `ProcMesh`에서 시작하는 빈 이름이다.
 - OK면 그 경로가 비었는지 다시 보고 `EditorAssetSession::CreateAsset`으로 만든다. 이미 있는 경로면 만들지 않고 알린다. 말없이 다른 이름을 붙이지 않는다. 숫자로만 된 이름(`2024`)은 `CreateAsset`이 `2024_2`로 바꾸므로 받지 않고 까닭을 알린다. 머티리얼을 찾느라 연 패키지는 만든 뒤에 닫는다.
 - 만들기는 에셋 작업이라 레벨의 되돌리기 기록에 들어가지 않는다. 실패는 대화 상자로 알린다.
-- 저장 흐름(`StartStaticMeshConversion`)은 묻고 알리는 창을 `StaticMeshConversionDialogs`로 받는다. 시험은 답을 정해 둔 것으로 바꾼다.
+- 저장 흐름(`StartStaticMeshConversion`)은 묻고 알리는 창을 `NewAssetDialogs`(`EditorFramework` — Docs/Design/RocksStrata 29.8절 ST6d23과 함께 쓴다)로 받는다. 시험은 답을 정해 둔 것으로 바꾼다.
 
 ## 4.8 시험
 

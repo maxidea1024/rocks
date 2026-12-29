@@ -107,7 +107,8 @@ namespace rocks {
 // 저장 판정의 결과다(교체 전 — 경로·쓰기 입력).
 struct EditorPackageSet::SavePlan {
     explicit SavePlan(Allocator& allocator) noexcept
-        : target(allocator), fileName(allocator), tags(allocator), extra(allocator) {
+        : target(allocator), fileName(allocator), tags(allocator), extra(allocator),
+          droppedReferences(allocator) {
     }
 
     // fileName의 마운트다(4.7절).
@@ -118,6 +119,8 @@ struct EditorPackageSet::SavePlan {
     String fileName;
     Array<uint8> tags;
     Array<PackageDependencyEntry> extra;
+    // null로 저장할 끊긴 참조의 기록이다(7.1절 33).
+    Array<PackageUnresolvedImport> droppedReferences;
     uint64 startGeneration = 0;
     // 제자리 문구 재발급 목록이다(ReissueTextIds — 비면 평범한 저장, 쓰는 동안 산다).
     Span<const Guid> reissueTextIds{};

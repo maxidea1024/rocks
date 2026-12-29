@@ -2,6 +2,7 @@
 
 #include "Editors/DefaultValueEditors.h"
 #include "InspectorLog.h"
+#include "InspectorSource.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
@@ -261,6 +262,14 @@ InspectorValueEditors::FieldValueWidth(const Guid& field) const noexcept {
     }
 
     return {};
+}
+
+Result<InspectorValueCell> MakeTypeCell(const InspectorValueArgs& args) noexcept {
+    const FieldHandle& handle = args.handle;
+    const InspectorValueFactory factory =
+        handle.source_ != nullptr ? handle.source_->TypeFactory(handle.key_) : nullptr;
+    return factory != nullptr ? factory(args)
+                              : Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
 }
 
 Result<InspectorValueCell> MakeMemberCell(const InspectorValueArgs& args,

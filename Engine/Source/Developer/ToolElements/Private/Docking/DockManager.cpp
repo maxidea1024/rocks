@@ -1025,7 +1025,7 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
         Tab staged(destination.allocator_);
         staged.header = header;
         staged.content = content;
-        // 자리를 만들며 탭 줄을 숨길지 정하므로 먼저 옮긴다(33.27절).
+        // 자리를 만들며 탭 줄을 숨길지 정하므로 먼저 옮긴다(33.28절).
         staged.persistent = tabs_[index].persistent;
         const usize next = destination.tabs_.Size();
         (void)destination.tabs_.TryPushBack(Move(staged));

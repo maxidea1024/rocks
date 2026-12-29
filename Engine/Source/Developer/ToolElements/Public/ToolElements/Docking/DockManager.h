@@ -420,7 +420,7 @@ private:
         Box2<float> handle{};
         // 묶음의 탭 줄을 숨겼는지다(33.20절 — 탭이 하나인 묶음만 참일 수 있다).
         bool hideTabWell = false;
-        // 저장하지 않는 탭이 더해져 숨김을 멈췄다(33.27절). 다시 하나가 되면 숨긴다.
+        // 저장하지 않는 탭이 더해져 숨김을 멈췄다(33.28절). 다시 하나가 되면 숨긴다.
         bool hidesWhenAlone = false;
     };
     // 숨긴 묶음의 "Show Tabs" 단추다.

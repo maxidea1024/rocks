@@ -217,9 +217,10 @@ Result<void> EditorPackageSet::CheckPackageFile(AssetId id, bool writesReference
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
-    if (writesReferences && !info->unresolved.IsEmpty()) {
+    const PackageUnresolvedImport* lost = writesReferences ? FirstUnresolved(*info) : nullptr;
+    if (lost != nullptr) {
         return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                    info->unresolved[0].target);
+                    lost->target);
     }
 
     if (info->unsaved) {

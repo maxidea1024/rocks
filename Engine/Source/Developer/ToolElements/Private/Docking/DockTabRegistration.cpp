@@ -7,7 +7,7 @@
 #include "DockSidebarButton.h"
 #include "DockTabHeader.h"
 
-// 실행 중에 등록을 바꾸고 없애는 일과, 배치에 저장하지 않는 탭이다(Docs/Design/UiToolkit 33.27절).
+// 실행 중에 등록을 바꾸고 없애는 일과, 배치에 저장하지 않는 탭이다(Docs/Design/UiToolkit 33.28절).
 namespace rocks::ui {
 
 Result<void> DockManager::SetTabPersistent(StringView id, bool persistent) noexcept {
