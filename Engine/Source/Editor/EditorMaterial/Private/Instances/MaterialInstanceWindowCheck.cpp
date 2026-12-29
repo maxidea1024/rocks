@@ -462,6 +462,8 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
                                   names.hierarchy, context),
                   "the hierarchy menu shows the parent") &&
            expect(CheckGroupMenu(context), "a group turns its parameters on and off") &&
+           expect(isFunction_ || CheckSettings(context),
+                  "the overridden profile and the usages are drawn") &&
            expect(isFunction_ || CheckLayers(context), "the layers of the parent are drawn") &&
            (isFunction_ ? expect(CheckApply(context), "Apply accepts the changes")
                         : expect(CheckPlatformStats(context),
