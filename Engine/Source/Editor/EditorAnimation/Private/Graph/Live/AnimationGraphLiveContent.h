@@ -77,7 +77,7 @@ private:
     Result<SharedPtr<ui::Element>> MakePicture(Guid node) noexcept;
     void ShowPlayback(Guid node, AnimationGraphPlaybackSlider& slider) const noexcept;
     void ShowBlend(Guid node, AnimationGraphBlendPicture& picture) const noexcept;
-    // 손잡이를 옮겼다. 옮긴 때까지 자료를 모은 수다.
+    // 손잡이를 옮겼다. 이 수보다 뒤에 모은 자료가 옮긴 뒤의 것이다.
     Optional<uint64> MovePlayback(Guid node, float ratio) noexcept;
 
     Allocator& allocator_;

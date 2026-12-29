@@ -188,9 +188,11 @@ Result<void> AnimationGraphPreview::Advance(SkeletalMeshComponent& mesh, double 
     }
 
     // 넣지 못했어도 앞의 그래프는 이어진다.
+    // 다른 캐릭터를 보이는 동안 진행하면(다른 창이 이 캐릭터를 본다) 이벤트의 글은 없다.
     Result<void> advanced =
         panel_->Advance(mesh, {.seconds = advance,
-                               .shownSeconds = clock_.IsPlaying() && isRealtime ? seconds : 0.0});
+                               .shownSeconds = clock_.IsPlaying() && isRealtime ? seconds : 0.0,
+                               .showsEvents = !IsFollowing()});
     ++advances_;
     See(mesh);
     return played ? Move(advanced) : Move(played);
@@ -407,6 +409,12 @@ void AnimationGraphPreview::Notify(Text&& text, ErrorCode error) noexcept {
 void AnimationGraphPreview::RequestRedraw() noexcept {
     if (panel_) {
         panel_->RequestRedraw();
+    }
+}
+
+void AnimationGraphPreview::KeepPlaying() noexcept {
+    if (Preview() != nullptr) {
+        Preview()->KeepPlaying();
     }
 }
 

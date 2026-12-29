@@ -224,6 +224,40 @@ TEST(EditorAnimation_GraphTargetFollowsWindow) {
     CHECK(bench.Kind() == Kind::Preview && bench.List().IsEmpty());
 }
 
+// 다른 창은 이 창의 갱신 뒤에 진행한다. 옮긴 뒤의 첫 자료는 아직 앞의 자리다.
+TEST(EditorAnimation_GraphTargetWindowMovesLate) {
+    TargetBench bench;
+    REQUIRE(bench.OpenPaused() && bench.OpenOuter() && bench.Choose("Outer / Upper") &&
+            bench.Step() && bench.Step());
+    const AnimationGraphLive& live = bench.graphWindow->Live();
+    const uint64 before = bench.Control().TakesBeforeChange();
+    CHECK(before == live.TakeCount() + 1);
+    REQUIRE(bench.Control().MovePlayback(bench.clip, 0.75f) && bench.Frame());
+    CHECK(live.ShownTake() <= before && bench.PositionOf(bench.clip) < 0.5);
+    REQUIRE(bench.Step());
+    CHECK(live.ShownTake() > before && (IsNear(bench.PositionOf(bench.clip), 0.75) ||
+                                        IsNear(bench.PositionOf(bench.clip), 0.75 + PlayFrame)));
+
+    // 이 창의 미리 보기는 진행한 뒤에 모은다.
+    bench.Control().ChooseTarget(Kind::Preview);
+    CHECK(bench.Control().TakesBeforeChange() == live.TakeCount());
+}
+
+// 대상인 창이 스스로 게임의 캐릭터를 따라 하는 중이어도 그 창의 미리 보기는 이어진다.
+TEST(EditorAnimation_GraphTargetWindowFollows) {
+    TargetBench bench;
+    REQUIRE(bench.OpenPaused() && bench.OpenOuter() && bench.games.Start());
+    REQUIRE(!bench.AddHero(0, "Hero", bench.MakeCaller(bench.other.asset)).IsNull() &&
+            bench.RunGames(1) && bench.Choose("Outer / Upper"));
+    bench.SwapWindow();
+    REQUIRE(bench.Choose("Hero / Body") && bench.Preview().IsFollowing());
+    bench.SwapWindow();
+    REQUIRE(bench.Kind() == Kind::Window && bench.Step() && bench.Step());
+    const double before = bench.PositionOf(bench.clip);
+    REQUIRE(bench.IsRunning(bench.clip) && bench.Step());
+    CHECK(IsNear(bench.PositionOf(bench.clip) - before, PlayFrame));
+}
+
 } // namespace animation_graph_target_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

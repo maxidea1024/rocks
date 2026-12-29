@@ -166,7 +166,7 @@ void AnimationGraphPlaybackSlider::OnMoved(float ratio) noexcept {
     // 막대는 놓을 때도 포인터의 자리를 낸다. 누른 채 두었다 놓는 동안 나아간 재생을 되돌리지
     // 않는다.
     if (isDragging_ && dragged_ == Optional<float>(ratio)) {
-        if (!IsHeld()) {
+        if (!movedAfter_ && !IsHeld()) {
             (void)bar_->SetValue(shownRatio_);
         }
 

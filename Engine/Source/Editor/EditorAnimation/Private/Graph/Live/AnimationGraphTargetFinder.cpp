@@ -320,6 +320,14 @@ AnimationGraphTargetFinder::IsPaused(const AnimationGraphLiveTarget& target) con
     return isPaused;
 }
 
+void AnimationGraphTargetFinder::KeepPlaying(
+    const AnimationGraphLiveTarget& target) const noexcept {
+    const SharedPtr<AnimationGraphWindow> window = target.window.Lock();
+    if (window && !window->IsReleased() && window->Preview()) {
+        window->Preview()->KeepPlaying();
+    }
+}
+
 void AnimationGraphTargetFinder::RequestRedraw(
     const AnimationGraphLiveTarget& target) const noexcept {
     const SharedPtr<AnimationGraphWindow> window = target.window.Lock();

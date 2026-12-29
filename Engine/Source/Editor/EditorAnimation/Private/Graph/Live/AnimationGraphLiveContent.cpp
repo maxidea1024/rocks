@@ -217,7 +217,7 @@ void AnimationGraphLiveContent::Refresh() noexcept {
 
 Optional<uint64> AnimationGraphLiveContent::MovePlayback(Guid node, float ratio) noexcept {
     return control_ != nullptr && control_->MovePlayback(node, ratio)
-               ? Optional<uint64>(live_->TakeCount())
+               ? Optional<uint64>(control_->TakesBeforeChange())
                : Optional<uint64>();
 }
 

@@ -286,25 +286,48 @@ Result<void> AnimationPreview::PlaceCharacter(SkeletalMeshComponent& mesh, const
 }
 
 void AnimationPreview::UpdateFrame(double seconds) noexcept {
+    const bool isWatched = isWatched_;
+    isWatched_ = false;
     // 화면에 없던 시간은 버린다.
-    if (!scene_ || !viewport_->IsOnScreen()) {
+    const bool isOnScreen = viewport_ && viewport_->IsOnScreen();
+    if (!scene_ || (!isOnScreen && !isWatched)) {
         return;
     }
 
-    const Result<void> updated = isFollowing_ ? UpdateFollower() : UpdatePlayed(seconds);
+    if (!isOnScreen) {
+        // 돌아오면 다시 그린다.
+        drawn_.isKnown = false;
+    }
+
+    Result<void> updated = Result<void>::Success();
+    if (!isFollowing_ || isWatched) {
+        updated = UpdatePlayed(seconds, isOnScreen && !isFollowing_);
+    }
+
+    if (isFollowing_ && isOnScreen) {
+        Result<void> followed = UpdateFollower();
+        updated = updated ? Move(followed) : Move(updated);
+    }
+
     ReportFailure(updated ? ErrorCode::None : updated.Error());
 }
 
-Result<void> AnimationPreview::UpdatePlayed(double seconds) noexcept {
+Result<void> AnimationPreview::UpdatePlayed(double seconds, bool isShown) noexcept {
     return scene_->GetWorld().With<SkeletalMeshComponent>(
         mesh_.Component(), [&](SkeletalMeshComponent& mesh) noexcept {
-            FollowMesh(mesh);
+            if (isShown) {
+                FollowMesh(mesh);
+            }
+
             Result<void> advanced = Advance(mesh, seconds);
             if (after_.IsBound()) {
                 after_.Execute(mesh);
             }
 
-            DrawChange(mesh);
+            if (isShown) {
+                DrawChange(mesh);
+            }
+
             return advanced;
         });
 }

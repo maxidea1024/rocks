@@ -108,6 +108,52 @@ TEST(EditorAnimation_GraphFollowShowsThePose) {
     CHECK(IsNear(bench.Played(), PlayFrame));
 }
 
+// 받은 자세에는 대상이 그리는 LOD의 본만 있으므로 더 자세한 LOD는 그리지 않는다. 고른 LOD는 남는다.
+TEST(EditorAnimation_GraphFollowLod) {
+    FollowBench bench;
+    REQUIRE(bench.OpenPaused() && bench.games.Start());
+    const ObjectHandle hero = bench.AddHero(0, "Hero", bench.inner);
+    const auto forceHero = [&](int32 model) noexcept {
+        return bench.WithHero(hero, [model](SkeletalMeshComponent& mesh) noexcept {
+            return mesh.SetForcedLodModel(model).IsOk();
+        });
+    };
+    const auto drawn = [&]() noexcept {
+        int32 model = 0;
+        CHECK(bench.WithShown([&model](SkeletalMeshComponent& mesh) noexcept {
+            model = mesh.ForcedLodModel();
+            return true;
+        }));
+        return model;
+    };
+
+    // 0은 자동, n + 1은 LOD n이다.
+    REQUIRE(!hero.IsNull() && forceHero(2) && bench.Shown().SetLod(0) && bench.RunGames(1) &&
+            bench.Choose("Hero / Body") && bench.RunGames(1) && bench.LoadFollowed());
+    CHECK(drawn() == 2 && bench.Shown().Lod() == 0);
+    REQUIRE(forceHero(1) && bench.RunGames(1) && bench.Step());
+    CHECK(drawn() == 1);
+    REQUIRE(bench.Shown().SetLod(1) && bench.Step());
+    CHECK(drawn() == 2);
+
+    // 대상의 메시에 그 LOD가 없어도 잊지 않는다.
+    const auto single = bench.MakeLoadedMesh({}, 1);
+    SoftObjectRef<SkinnedAsset> mesh(bench.host.allocator);
+    REQUIRE(single && mesh.TryAssign(FixedId(OtherHeroMeshId), {}));
+    REQUIRE(bench.WithHero(hero, [&](SkeletalMeshComponent& changed) noexcept {
+        return changed.SetSkinnedAsset(mesh) && changed.ApplyLoadedSkinnedMesh(mesh.asset, single);
+    }));
+    REQUIRE(bench.RunGames(1) && bench.Step() &&
+            bench.WithShown([&](SkeletalMeshComponent& shown) noexcept {
+                return shown.ApplyLoadedSkinnedMesh(mesh.asset, single).IsOk();
+            }) &&
+            bench.Step() && bench.Step());
+    CHECK(bench.Shown().LodCount() == 1 && bench.Shown().Lod() == 1);
+    bench.Control().ChooseTarget(Kind::Preview);
+    REQUIRE(bench.Step());
+    CHECK(bench.Shown().LodCount() == 2 && bench.Shown().Lod() == 1);
+}
+
 // 게임이 끝나면 보던 미리 보기로 돌아온다.
 TEST(EditorAnimation_GraphFollowEndsWithTheGame) {
     FollowBench bench;

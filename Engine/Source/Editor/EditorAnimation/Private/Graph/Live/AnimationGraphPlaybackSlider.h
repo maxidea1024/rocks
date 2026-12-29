@@ -46,8 +46,8 @@ public:
         friend bool operator==(const Playback&, const Playback&) noexcept = default;
     };
 
-    // 길이의 ratio(0–1)로 옮긴다. 옮겼으면 그때까지 자료를 모은 수를 돌려준다. 그 뒤에 모은
-    // 자료부터 옮긴 자리다. 비면 옮기지 못한 것이다. 처리기 안에서 Show를 부르지 않는다.
+    // 길이의 ratio(0–1)로 옮긴다. 옮겼으면 옮기기 전의 것일 수 있는 자료의 수를 돌려준다. 그 뒤에
+    // 모은 자료부터 옮긴 자리다. 비면 옮기지 못한 것이다. 처리기 안에서 Show를 부르지 않는다.
     using MoveHandler = Delegate<Optional<uint64>(float ratio)>;
 
     // allocator는 이 요소보다 오래 산다.

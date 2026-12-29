@@ -81,6 +81,10 @@ public:
     // 멈춘 미리 보기는 조작하면 한 번 진행한다.
     Optional<bool> IsPaused(const AnimationGraphLiveTarget& target) const noexcept;
 
+    // 다른 창의 미리 보기가 가려지거나 다른 캐릭터를 따라 하는 동안에도 진행하게 한다. 대상을 보는
+    // 동안 프레임마다 부른다. 게임의 캐릭터에는 할 일이 없다.
+    void KeepPlaying(const AnimationGraphLiveTarget& target) const noexcept;
+
     // 멈춰 있는 캐릭터도 한 번 진행하고 그리게 한다. 게임의 캐릭터에는 할 일이 없다. 멈춘 게임은
     // 다시 돌 때 바뀐다.
     void RequestRedraw(const AnimationGraphLiveTarget& target) const noexcept;

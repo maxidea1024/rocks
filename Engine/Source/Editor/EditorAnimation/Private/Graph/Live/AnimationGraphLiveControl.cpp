@@ -116,6 +116,7 @@ void AnimationGraphLiveControl::Update() noexcept {
         args_.live->ExpectChange();
     }
 
+    finder_->KeepPlaying(target_);
     const AnimationGraphTracedPlace place = Place();
     const AnimationGraphTargetFinder::Reach reach = finder_->Visit(
         target_, Visitor::CreateLambda([this, &place](SkeletalMeshComponent& mesh,
@@ -161,11 +162,13 @@ void AnimationGraphLiveControl::FindRemembered() noexcept {
     }
 
     Array<AnimationGraphLiveTarget> targets(allocator_);
-    if (auto listed = finder_->List(targets); !listed) {
-        // 게임을 볼 수 없는 프레임이면 다음에 다시 본다. 그 밖의 오류도 화면에는 영향이 없다.
+    const Result<void> listed = finder_->List(targets);
+    if (!listed && listed.Error() == ErrorCode::Busy) {
+        // 다음 프레임에 다시 본다.
         return;
     }
 
+    // 그 밖의 오류면 목록이 비어 있다. 못 찾은 것처럼 간격을 두고 다시 찾는다.
     AnimationGraphLiveTarget* found = nullptr;
     for (AnimationGraphLiveTarget& target : targets) {
         if (target.session <= remembered_->session || !target.IsNamedLike(*remembered_)) {
@@ -300,6 +303,11 @@ bool AnimationGraphLiveControl::MovePlayback(Guid node, float ratio) noexcept {
                                                   position);
         }));
     return Finish(visited ? moved : visited, "move the playback position");
+}
+
+uint64 AnimationGraphLiveControl::TakesBeforeChange() const noexcept {
+    const uint64 taken = args_.live != nullptr ? args_.live->TakeCount() : 0;
+    return target_.kind == AnimationGraphLiveTargetKind::Window ? taken + 1 : taken;
 }
 
 bool AnimationGraphLiveControl::CanSetState(Guid node) const noexcept {

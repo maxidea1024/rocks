@@ -266,6 +266,11 @@ void AnimationPreviewPanel::KeepLod() noexcept {
 }
 
 bool AnimationPreviewPanel::IsLodMissing() const noexcept {
+    // 따라 하는 메시의 LOD가 적어도 고른 것은 남긴다. 그동안은 마지막 LOD를 그린다.
+    if (preview_->IsFollowing()) {
+        return false;
+    }
+
     // 메시를 로드하는 동안에는 LOD의 수를 모른다. 로드가 끝난 프레임에 알게 된다.
     const int32 count = preview_->LodCount();
     return count > 0 && preview_->Lod() >= count;

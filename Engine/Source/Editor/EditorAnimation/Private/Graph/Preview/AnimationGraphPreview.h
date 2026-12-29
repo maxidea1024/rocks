@@ -170,6 +170,9 @@ public:
     // Realtime이 꺼져 있어도 다음 프레임을 그린다.
     void RequestRedraw() noexcept;
 
+    // 다른 창이 이 캐릭터를 보는 동안 프레임마다 부른다(AnimationPreview::KeepPlaying).
+    void KeepPlaying() noexcept;
+
     // 그래프를 메시의 후처리로 재생하는지다.
     bool IsPostProcess() const noexcept {
         return isPostProcess_;

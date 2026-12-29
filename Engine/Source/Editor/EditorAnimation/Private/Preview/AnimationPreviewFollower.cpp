@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Object/SoftObjectRef.h>
 #include <World/World.h>
@@ -106,8 +107,11 @@ Result<void> AnimationPreviewFollower::Show(const Optional<int32>& lod) noexcept
 
 Result<void> AnimationPreviewFollower::ShowPose(SkeletalMeshComponent& mesh,
                                                 const Optional<int32>& lod) noexcept {
+    // 받은 자세에는 lod_가 쓰는 본만 맞게 들어 있다. 더 자세한 LOD를 그리면 나머지 본에 붙은 곳이
+    // 늘어난다.
+    const int32 shown = lod ? math::Max(*lod, lod_) : lod_;
     // 0은 자동, n + 1은 LOD n이다.
-    if (auto forced = mesh.SetForcedLodModel((lod ? *lod : lod_) + 1); !forced) {
+    if (auto forced = mesh.SetForcedLodModel(shown + 1); !forced) {
         return forced;
     }
 

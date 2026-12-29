@@ -119,6 +119,11 @@ public:
     // 거짓이다. 그 사이에 노드가 멈춘 것은 흔하므로 조용하고, 나머지 까닭은 로그에 남긴다.
     bool MovePlayback(Guid node, float ratio) noexcept;
 
+    // 지금 조작한 것이 자료에 나타나기 전의 Take의 수다. 이보다 뒤의 Take가 조작한 뒤의 것이다.
+    // 다른 창의 미리 보기는 이 창의 Take 뒤에 진행하므로, 다음 Take는 아직 앞의 자리다. 게임과 이
+    // 창의 미리 보기는 진행한 뒤에 모은다.
+    uint64 TakesBeforeChange() const noexcept;
+
     // node가 마지막 갱신에 돈 상태 기계의 상태인지다.
     bool CanSetState(Guid node) const noexcept;
     // 다음 갱신에 node의 상태로 바로 들어간다(UE Set Active State). 도는 프로그램의 이름을 쓰므로

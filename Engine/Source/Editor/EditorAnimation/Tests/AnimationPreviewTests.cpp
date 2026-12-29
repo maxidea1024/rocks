@@ -500,6 +500,35 @@ TEST(EditorAnimation_PreviewMovesTheWayItWasBuilt) {
     CHECK(mode(only) == RootMotionMode::AnimationCompositionsOnly);
 }
 
+// 다른 창이 보는 동안에는 가려지거나 다른 캐릭터를 따라 해도 진행한다. 부른 다음 프레임만이다.
+TEST(EditorAnimation_PreviewKeepsPlayingForOthers) {
+    PreviewBench bench;
+    REQUIRE(bench.ready && bench.ShowHero() && bench.PlayWalk());
+    bench.DriveByClock();
+    bench.clock.SetPlaying(true);
+    bench.Run();
+    REQUIRE(bench.IsWalkAt(Frame) && bench.Show(false));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame));
+    bench.preview.KeepPlaying();
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 2.0));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 2.0));
+
+    REQUIRE(bench.Show(true) && bench.preview.SetFollowing(true));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 2.0));
+    bench.preview.KeepPlaying();
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 3.0));
+    // 보이는 것은 따라 하는 캐릭터다.
+    CHECK(bench.With([](SkeletalMeshComponent& mesh) noexcept { return !mesh.IsVisible(); }));
+    REQUIRE(bench.preview.SetFollowing(false));
+    bench.Run();
+    CHECK(bench.IsWalkAt(Frame * 4.0) && bench.preview.Failure() == ErrorCode::None);
+}
+
 // Realtime을 끄면 모습이 바뀐 프레임만 다시 그린다.
 TEST(EditorAnimation_PreviewRedrawsOnlyChanges) {
     PreviewBench bench;

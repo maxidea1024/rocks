@@ -49,7 +49,7 @@ enum class AnimationPreviewRootMotion : uint8 {
 // 모른다. 그것은 쓰는 쪽이 SetDrive로 정한다.
 //
 // 한 프레임은 이 순서다: 장면의 갱신 → LOD → Drive → 바닥 안으로 → AfterDrive. viewport가 화면에
-// 없으면 뒤의 넷을 하지 않는다.
+// 없으면 뒤의 넷을 하지 않는다. 다른 창이 보고 있으면(KeepPlaying) 한다.
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = UniquePtr<AnimationPreview>::TryMake(allocator, allocator);
@@ -124,9 +124,9 @@ public:
     }
 
     // 다른 World의 캐릭터를 따라 할지다(Docs/Design/AnimationGraph 26.6절). 따라 하는 동안 재생하는
-    // 캐릭터는 감추고 멈춰 Drive와 AfterDrive를 부르지 않는다. 그만두면 멈춘 데서 이어진다. 화면,
-    // 바닥, LOD는 따라 하는 캐릭터의 것이다. 오류: 따라 할 캐릭터를 만들지 못함. 그때도 따라 하는
-    // 중이고 아무것도 보이지 않는다.
+    // 캐릭터는 감추고 멈춰 Drive와 AfterDrive를 부르지 않는다(KeepPlaying이면 부른다). 그만두면
+    // 멈춘 데서 이어진다. 화면, 바닥, LOD는 따라 하는 캐릭터의 것이다. 오류: 따라 할 캐릭터를
+    // 만들지 못함. 그때도 따라 하는 중이고 아무것도 보이지 않는다.
     //
     // 사용 예:
     //   (void)preview.SetFollowing(true);
@@ -136,6 +136,12 @@ public:
 
     bool IsFollowing() const noexcept {
         return isFollowing_;
+    }
+
+    // 다른 창이 이 캐릭터를 보고 있다. viewport가 화면에 없거나 다른 캐릭터를 따라 하는 중이어도
+    // 다음 프레임에 재생하는 캐릭터를 진행한다. 한 프레임만이므로 보는 쪽이 프레임마다 부른다.
+    void KeepPlaying() noexcept {
+        isWatched_ = true;
     }
 
     // from의 지금 모습을 복사해 다음 프레임에 보인다. 따라 하는 중이 아니거나 화면에 없으면 할 일이
@@ -232,8 +238,9 @@ private:
         return isFollowing_ ? follower_.Mesh() : mesh_;
     }
 
-    // 재생하는 캐릭터와 따라 하는 캐릭터의 한 프레임이다.
-    Result<void> UpdatePlayed(double seconds) noexcept;
+    // 재생하는 캐릭터와 따라 하는 캐릭터의 한 프레임이다. isShown은 재생하는 캐릭터가 화면에
+    // 보이는지다.
+    Result<void> UpdatePlayed(double seconds, bool isShown) noexcept;
     Result<void> UpdateFollower() noexcept;
     // 그린 것과 달라졌으면 다시 그리게 한다.
     void DrawChange(const SkeletalMeshComponent& mesh) noexcept;
@@ -267,6 +274,8 @@ private:
     bool isFramedEmpty_ = false;
     bool areEventsShown_ = true;
     bool isFollowing_ = false;
+    // 다음 프레임까지다.
+    bool isWatched_ = false;
 };
 
 } // namespace rocks::editor

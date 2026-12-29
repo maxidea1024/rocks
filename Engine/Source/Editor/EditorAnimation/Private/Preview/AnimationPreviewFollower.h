@@ -50,8 +50,9 @@ public:
     Result<void> Take(const SkeletalMeshComponent& from) noexcept;
 
     // 받은 모습을 보인다. 미리 보기의 프레임마다 부른다. lod가 비면 따라 하는 캐릭터가 그리는
-    // LOD다. 메시를 로드할 때까지 보이지 않는다. 로드한 메시의 본이나 morph의 수가 다르면(다른 판)
-    // 앞의 자세가 남는다. 오류: Start 전 NotReady, 메시를 바꾸거나 자세를 보내는 오류.
+    // LOD다. 그보다 자세한 LOD를 주어도 그 LOD다. 자세에 나머지 본이 없다. 메시를 로드할 때까지
+    // 보이지 않는다. 로드한 메시의 본이나 morph의 수가 다르면(다른 판) 앞의 자세가 남는다. 오류:
+    // Start 전 NotReady, 메시를 바꾸거나 자세를 보내는 오류.
     Result<void> Show(const Optional<int32>& lod) noexcept;
 
     // 보이는 캐릭터다. Start 전에는 비어 있다.

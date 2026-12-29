@@ -544,8 +544,10 @@ void AnimationGraphPreviewRows::Drag(const SharedPtr<Cell>& cell, AnimationCellD
     }
 
     dragged_ = {};
-    // 준 적이 없던 값이면 취소한 뒤에도 기본값을 따라간다.
-    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && CanWrite(cell->target)) {
+    // 준 적이 없던 값이면 취소한 뒤에도 기본값을 따라간다. 끄는 동안 다른 캐릭터를 따라 하기
+    // 시작했어도 이 창의 값은 되돌린다.
+    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && !cell->target.isPin &&
+        args_.preview) {
         args_.preview->ResetValue(cell->target.scope, cell->target.name, cell->target.type);
     }
 }
