@@ -66,6 +66,22 @@ public:
     uint32 droppedEventBindings = 0;
     // 에디터 패키지가 미해결 레코드로 보존한 이벤트 바인딩 수다(EventBindingUnresolved — ED24).
     uint32 unresolvedEventBindings = 0;
+    // null import를 가리켜 비운 참조다(collectDropped일 때 — AS 7.1절 33). 경로는
+    // droppedSteps[start .. + length)다.
+    struct DroppedUse {
+        uint32 objectIndex = 0;
+        // 0부터의 import 위치다.
+        uint32 import = 0;
+        uint32 start = 0;
+        uint32 length = 0;
+    };
+
+    // ObjectGraphLoadOptions::droppedReference다. user는 이 hook이다.
+    static Result<void> NoteDropped(const GraphDroppedReference& dropped, void* user) noexcept;
+
+    bool collectDropped = false;
+    Array<DroppedUse> droppedUses;
+    Array<PathStep> droppedSteps;
     // 모은 present 경로다: i번째는 노드 위치 presentObjects[i]와 필드 ID
     // presentIds[presentStarts[i] .. + presentLengths[i]).
     Array<uint32> presentObjects;
@@ -320,6 +336,20 @@ struct PackageUnresolvedImport {
     ErrorCode error = ErrorCode::None;
 };
 
+// null import를 가리켜 비운 참조 하나다(NullMissing — AS 7.1절 33).
+struct PackageUnresolvedSite {
+    explicit PackageUnresolvedSite(Allocator& allocator) noexcept : path(allocator) {
+    }
+
+    AssetId package{};
+    // 그 import가 가리키던 에셋이다(PackageUnresolvedImport::target과 같은 값).
+    AssetId target{};
+    // 참조를 담은 객체와 그 안의 경로다. Map 항목은 삽입 순번 Index다(GraphDroppedReference와
+    // 같다).
+    ObjectHandle object{};
+    Array<PathStep> path;
+};
+
 // 이미 공개된 패키지를 AssetId로 찾는다(로더·AssetManager가 구현한다). InstantiatePackages가 같은
 // 묶음에 없는 import 대상 패키지를 이것으로 찾는다.
 class PackageImportResolver {
@@ -376,6 +406,9 @@ struct PackageInstantiateOptions {
     PackageImportPolicy imports = PackageImportPolicy::Strict;
     // NullMissing이면 미해결 import를 붙인다(null이면 InvalidArgument).
     Array<PackageUnresolvedImport>* unresolved = nullptr;
+    // null이 아니면 NullMissing에서 비운 참조의 자리를 붙인다. weak 참조와 이벤트 바인딩의 대상도
+    // 든다. 저장된 값이 처음부터 null인 칸과 객체의 Outer로만 쓰인 import는 들지 않는다.
+    Array<PackageUnresolvedSite>* unresolvedSites = nullptr;
 };
 
 // 위와 같되 import 정책을 고른다. NullMissing에서는 Strict가 MissingDependency·TypeMismatch로

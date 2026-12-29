@@ -193,11 +193,11 @@ private:
     // 붙잡혀 있고 적용하지 않은 변경이 있어 레벨에 보이지 않는 패키지인가다.
     bool IsFrozen(const EditorPackageInfo& package) const noexcept;
     // package의 사본을 쓰지 못하게 하는 상태다. None이어도 레벨이면 쓰지 못한다.
-    static UnshownEditsReason CopyProblemOf(const EditorPackageInfo& package) noexcept;
+    UnshownEditsReason CopyProblemOf(const EditorPackageInfo& package) const noexcept;
     // held의 미리보기를 쓰지 못하게 하는 상태다. 쓰기 보호한 에셋도 writer가 만드는 미리보기는
     // 볼 수 있다(파일 그대로의 모습을 보일 다른 길이 없다).
-    static UnshownEditsReason PreviewProblemOf(const Held& held,
-                                               const EditorPackageInfo& package) noexcept;
+    UnshownEditsReason PreviewProblemOf(const Held& held,
+                                        const EditorPackageInfo& package) const noexcept;
     bool CanPreview(const Held& held, const EditorPackageInfo& package) const noexcept;
     // 사본을 쓸 수 있는 패키지인가다.
     bool CanCopy(const EditorPackageInfo& package) const noexcept;

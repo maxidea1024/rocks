@@ -1,5 +1,8 @@
+#include "ForeignModuleOps.h"
+
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/DetachedPath.h>
 #include <Object/EditObjects.h>
@@ -12,7 +15,8 @@
 // reload 뒤 기록부가 옛 revision에서 잡은 기록을 새 객체·새 revision에 잇는다): 배치가 같은 클래스
 // revision의 값·참조 기록 다시 묶기(옛 lease를 놓음, 묶은 기록을 새 객체에 쓸 수 있음), 같은
 // TypeId의 새 revision struct·enum 필드 거부(TypeMismatch — 기록은 그대로), 빈 기록·없는 필드 거부,
-// 값 상자 안 weak 교체(ReplaceUndoValueHandles).
+// 값 상자 안 weak 교체(ReplaceUndoValueHandles), 다른 모듈의 연산 표를 쓰는 revision에 값 상자를
+// 다시 묶기·쓰기(형식 이름으로 견준다 — 참조 기록은 UndoRebindModuleTests.cpp).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -37,7 +41,8 @@ ErrorCode ErrorOf(const Result<T>& result) noexcept {
 // Registry → 등록).
 struct Fixture {
     explicit Fixture(SystemAllocator& allocator_) noexcept
-        : types(allocator_), registry(allocator_, types, {0x52424E44, 1}),
+        : moduleFields{Array<RuntimeFieldOps>(allocator_), Array<RuntimeFieldOps>(allocator_)},
+          types(allocator_), registry(allocator_, types, {0x52424E44, 1}),
           access(registry.OwnerAccess()), roots(allocator_) {
     }
 
@@ -148,6 +153,61 @@ struct Fixture {
         return true;
     }
 
+    // DefaultsHolder의 새 revision을 등록한다. 값 필드의 분리·붙이기는 Module이 만든 연산 표를 쓴다
+    // (Modular 타깃에서 다른 모듈의 파생 클래스가 상속한 필드를 다루는 모양). Module마다 한 번만
+    // 부른다.
+    template <int Module, bool Named>
+    bool ReviseHolderFrom() noexcept {
+        RuntimeTypeOps ops = GeneratedType<DefaultsHolder>::Ops();
+        Array<RuntimeFieldOps>& fields = moduleFields[Module];
+        if (!fields.TryAppend(ops.fields)) {
+            return false;
+        }
+
+        using foreign_module_test::ValuePath;
+        const struct {
+            Guid field;
+            FieldPathFunction path;
+        } paths[] = {
+            {Id("count"),
+             &ValuePath<DefaultsHolder, ValueKind::Int32, &DefaultsHolder::count, Module, Named>},
+            {Id("label"), &ValuePath<DefaultsHolder, ValueKind::Utf8String, &DefaultsHolder::label,
+                                     Module, Named>},
+            {Id("values"),
+             &ValuePath<DefaultsHolder, ValueKind::Int32, &DefaultsHolder::values, Module, Named>},
+            {Id("mode"),
+             &ValuePath<DefaultsHolder, ValueKind::Enum, &DefaultsHolder::mode, Module, Named>},
+            {Id("point"),
+             &ValuePath<DefaultsHolder, ValueKind::Struct, &DefaultsHolder::point, Module, Named>},
+        };
+        for (const auto& path : paths) {
+            bool found = false;
+            for (RuntimeFieldOps& field : fields) {
+                if (field.fieldId == path.field) {
+                    field.path = path.path;
+                    found = true;
+                }
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        ops.fields = fields.View();
+        auto next =
+            types.RegisterRevision(holder, GeneratedType<DefaultsHolder>::Schema(), Move(ops));
+        if (!next) {
+            return false;
+        }
+
+        holder = next.Value();
+        return true;
+    }
+
+    // Module별 revision의 필드 함수표다(등록부보다 오래 산다 — 먼저 선언).
+    static constexpr usize ModuleCount = 2;
+    Array<RuntimeFieldOps> moduleFields[ModuleCount];
     TypeRegistry types;
     ObjectRegistry registry;
     ObjectAccessContext access;
@@ -442,6 +502,175 @@ TEST(UndoRebind_ReferenceTypeChangeIsMismatch) {
     UndoReferenceValue* const references[] = {&link};
     const UndoTarget back{old, {}, {}, referenceFields, references};
     CHECK(AssignDetachedValues(fixture.registry, fixture.access, back));
+}
+
+// 형식 이름: 형식이 다르면 다르고, 이름 없는 namespace의 형식을 담으면 비어 있다. 연산 표에는
+// Modular 타깃에서만 담는다(Monolithic은 형식마다 표가 하나다).
+TEST(UndoRebind_NativeTypeNames) {
+    CHECK(!detail::NativeTypeText<int32>().IsEmpty());
+    CHECK(detail::NativeTypeText<Array<String>>() == detail::NativeTypeText<Array<String>>());
+    CHECK(!(detail::NativeTypeText<Array<String>>() == detail::NativeTypeText<Array<Name>>()));
+    CHECK(!(detail::NativeTypeText<int32>() == detail::NativeTypeText<uint32>()));
+    CHECK(detail::NativeTypeText<HandleSwap>().IsEmpty());
+    CHECK(detail::NativeTypeText<Array<HandleSwap>>().IsEmpty());
+    CHECK(detail::ValueOpsOf<String>().typeName.IsEmpty() == (ROCKS_MONOLITHIC != 0));
+}
+
+// 모듈마다 다른 연산 표(키·함수·진입 함수의 주소가 다르다)를 쓰는 revision 사이에서도 C++ 형식이
+// 같으면 값 상자를 다시 묶고 쓴다. 게시는 지금 모듈의 교환 함수를 쓴다.
+TEST(UndoRebind_OtherModuleTablesRebind) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE((fixture.ReviseHolderFrom<0, true>()));
+    const ObjectHandle old = fixture.Make<DefaultsHolder>();
+    REQUIRE(!old.IsNull());
+    {
+        DefaultsHolder* object = fixture.Read(old);
+        REQUIRE(object);
+        object->count = 5;
+        REQUIRE(object->label.TryAssign("kept"));
+        REQUIRE(object->values.TryPushBack(3));
+        REQUIRE(object->values.TryPushBack(4));
+        object->mode = DefaultsMode::First;
+        object->point.x = 9;
+    }
+
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid fields[] = {Fixture::Id("count"), Fixture::Id("label"), Fixture::Id("values"),
+                           Fixture::Id("mode"), Fixture::Id("point")};
+    DetachedValue rebound[] = {DetachedValue(objects), DetachedValue(objects),
+                               DetachedValue(objects), DetachedValue(objects),
+                               DetachedValue(objects)};
+    DetachedValue direct[] = {DetachedValue(objects), DetachedValue(objects),
+                              DetachedValue(objects), DetachedValue(objects),
+                              DetachedValue(objects)};
+    for (usize index = 0; index < 5; ++index) {
+        REQUIRE(
+            CaptureUndoValue(fixture.registry, fixture.access, old, fields[index], rebound[index]));
+        REQUIRE(
+            CaptureUndoValue(fixture.registry, fixture.access, old, fields[index], direct[index]));
+    }
+
+    REQUIRE((fixture.ReviseHolderFrom<1, true>()));
+    const ObjectHandle first = fixture.Make<DefaultsHolder>();
+    const ObjectHandle second = fixture.Make<DefaultsHolder>();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+
+    TypeLease current;
+    for (usize index = 0; index < 5; ++index) {
+        const FieldSchema* field = fixture.CurrentField(first, fields[index], current);
+        REQUIRE(field);
+        CHECK(rebound[index].Field() != field);
+        const uint32 retiredBefore = fixture.types.Stats().retiredLeases;
+        REQUIRE(RebindUndoValue(fixture.registry, fixture.access, first, rebound[index]));
+        CHECK(rebound[index].Field() == field);
+        CHECK(fixture.types.Stats().retiredLeases + 1 == retiredBefore);
+    }
+
+    // 다시 묶은 상자와 묶지 않은 상자(재생성이 쓰는 길) 둘 다 새 객체에 쓴다.
+    const auto write = [&](ObjectHandle object, DetachedValue(&boxes)[5]) noexcept {
+        DetachedValue* const values[] = {&boxes[0], &boxes[1], &boxes[2], &boxes[3], &boxes[4]};
+        return AssignDetachedValues(fixture.registry, fixture.access,
+                                    UndoTarget{object, fields, values, {}, {}});
+    };
+    const int32 oldSwaps = foreign_module_test::swapCount<0>;
+    const int32 newSwaps = foreign_module_test::swapCount<1>;
+    REQUIRE(write(first, rebound));
+    REQUIRE(write(second, direct));
+    CHECK(foreign_module_test::swapCount<0> == oldSwaps);
+    CHECK(foreign_module_test::swapCount<1> == newSwaps + 10);
+    for (const ObjectHandle object : {first, second}) {
+        const DefaultsHolder* written = fixture.Read(object);
+        REQUIRE(written);
+        CHECK(written->count == 5);
+        CHECK(written->label.View() == StringView("kept"));
+        REQUIRE(written->values.Size() == 2);
+        CHECK(written->values[0] == 3);
+        CHECK(written->values[1] == 4);
+        CHECK(written->mode == DefaultsMode::First);
+        CHECK(written->point.x == 9);
+    }
+
+    // 상자에는 쓰기 전 값이 담겼다 — 옛 revision 객체에도 되쓸 수 있다.
+    REQUIRE(write(old, direct));
+    const DefaultsHolder* back = fixture.Read(old);
+    REQUIRE(back);
+    CHECK(back->count == 42);
+    CHECK(back->label.IsEmpty());
+    CHECK(back->values.IsEmpty());
+    CHECK(back->mode == DefaultsMode::Second);
+    CHECK(back->point.x == 3);
+}
+
+// 이름이 없는 표는 키가 다르면 다른 형식이다: 다시 묶기와 쓰기 모두 TypeMismatch이고 상자와 객체는
+// 그대로다.
+TEST(UndoRebind_UnnamedModuleTablesMismatch) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE((fixture.ReviseHolderFrom<0, true>()));
+    const ObjectHandle old = fixture.Make<DefaultsHolder>();
+    REQUIRE(!old.IsNull());
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    REQUIRE((fixture.ReviseHolderFrom<1, false>()));
+    const ObjectHandle fresh = fixture.Make<DefaultsHolder>();
+    REQUIRE(!fresh.IsNull());
+    {
+        DefaultsHolder* object = fixture.Read(old);
+        REQUIRE(object);
+        object->count = 5;
+        REQUIRE(object->label.TryAssign("kept"));
+    }
+
+    for (const Guid field : {Fixture::Id("count"), Fixture::Id("label")}) {
+        DetachedValue box(objects);
+        REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, old, field, box));
+        const FieldSchema* before = box.Field();
+        CHECK(ErrorOf(RebindUndoValue(fixture.registry, fixture.access, fresh, box)) ==
+              ErrorCode::TypeMismatch);
+        const Guid fields[] = {field};
+        DetachedValue* const values[] = {&box};
+        CHECK(ErrorOf(AssignDetachedValues(fixture.registry, fixture.access,
+                                           UndoTarget{fresh, fields, values, {}, {}})) ==
+              ErrorCode::TypeMismatch);
+        CHECK(box.Field() == before);
+        CHECK(!box.IsEmpty());
+    }
+
+    const DefaultsHolder* untouched = fixture.Read(fresh);
+    REQUIRE(untouched);
+    CHECK(untouched->count == 42);
+    CHECK(untouched->label.IsEmpty());
+}
+
+// 이름이 같아도 enum·struct 레코드가 새 revision이면 묶지 않는다(배치가 다를 수 있다).
+TEST(UndoRebind_OtherModuleRevisedValueTypeIsMismatch) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE((fixture.ReviseHolderFrom<0, true>()));
+    const ObjectHandle old = fixture.Make<DefaultsHolder>();
+    REQUIRE(!old.IsNull());
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    DetachedValue count(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, old, Fixture::Id("count"), count));
+    DetachedValue mode(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, old, Fixture::Id("mode"), mode));
+    DetachedValue point(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, old, Fixture::Id("point"), point));
+
+    REQUIRE(fixture.ReviseValueTypes());
+    REQUIRE((fixture.ReviseHolderFrom<1, true>()));
+    const ObjectHandle fresh = fixture.Make<DefaultsHolder>();
+    REQUIRE(!fresh.IsNull());
+    CHECK(RebindUndoValue(fixture.registry, fixture.access, fresh, count));
+    for (DetachedValue* box : {&mode, &point}) {
+        const FieldSchema* before = box->Field();
+        CHECK(ErrorOf(RebindUndoValue(fixture.registry, fixture.access, fresh, *box)) ==
+              ErrorCode::TypeMismatch);
+        CHECK(box->Field() == before);
+    }
 }
 
 } // namespace undo_rebind_tests_file

@@ -20,9 +20,9 @@ enum class WorldBodyReferenceKind : uint8 {
     Hard,
     // editorAssetReferences — EditorOnly 쓰임만(EditorOnly 의존).
     EditorOnly,
-    // softReferences — Soft로 둘 대표 타입(다른 레벨)·LazyLoad(Soft 의존).
+    // softReferences — Soft로 둘 대표 타입(다른 레벨)·LazyLoad, 색인에 없는 대상(Soft 의존).
     Soft,
-    // 어느 목록에도 넣지 않는다(대상 없음, 자기 에셋, EditorOnly 쓰임만 있는 Soft 대표 타입 값).
+    // 어느 목록에도 넣지 않는다(자기 에셋, EditorOnly 쓰임만 있는 Soft 대표 타입 값과 없는 대상).
     None
 };
 
@@ -60,8 +60,9 @@ struct WorldBodyReferenceRules {
 // uses(EncodeWorldBody의 softUses)를 분류한다: 대상이 rules.self면 None, 대상 대표 타입이
 // softRepresentatives에 있으면 EditorOnly가 아닌 쓰임이 있을 때만 Soft(아니면 None), 그 밖에는
 // plain 쓰임이 있으면 Hard, lazy 쓰임만 있으면 Soft, EditorOnly 쓰임만 있으면 EditorOnly다(대표
-// 타입이 editorOnlyIgnored에 있으면 None). 색인에 없는 대상은 None·Missing이다(경고 — 다만 Required
-// 쓰임이면 오류).
+// 타입이 editorOnlyIgnored에 있으면 None). 색인에 없는 대상은 Missing이고 EditorOnly가
+// 아닌 쓰임이 있으면 Soft, 아니면 None이다(경고 — 다만 Required 쓰임이면 오류). 쿠커는 Missing을
+// 먼저 거른다.
 //
 // 사용 예(쿠커 — 색인만 본다):
 //   Array<WorldBodyReferenceRow> rows(allocator);
@@ -87,7 +88,7 @@ struct WorldBodyDependencies {
     Array<ObjectHandle> editorOnly;
     // Soft 값이다(쓰임 순서).
     Array<SoftObjectRef<>> soft;
-    // 색인에 없어 뺀 대상 수다(대상마다 Warning 로그).
+    // 함께 읽지 못하는 대상 수다: 색인에 없거나 에셋 안의 객체가 없다(대상마다 Warning 로그).
     uint32 missing = 0;
 };
 
@@ -103,7 +104,8 @@ struct WorldBodyDependencies {
 //
 // 오류(failure 진단 — 분류 오류는 ClassifyWorldBodyReferences처럼 덮어쓰고, 이 함수 자신의 오류는
 // 진단 코드가 비어 있을 때만 쓴다): set에 색인 없음 InvalidArgument, 분류 오류, 대상 패키지 열기
-// 오류(set.Open 진단), 대상 경로의 객체 없음 MissingDependency(related = 대상), 할당 실패.
+// 오류(set.Open 진단), Required 쓰임의 대상 경로에 객체 없음 MissingDependency(related = 대상),
+// 할당 실패.
 ROCKS_WORLDBODYEDITOR_API Result<void>
 ClassifyWorldBodyDependencies(Allocator& allocator, EditorPackageSet& set, AssetId asset,
                               Span<const WorldBodySoftUse> uses,

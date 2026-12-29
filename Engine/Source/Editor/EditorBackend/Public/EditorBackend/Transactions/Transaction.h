@@ -47,6 +47,9 @@ struct TransactionTarget {
     ObjectHandle object{};
     Array<TransactionField> fields;
     bool redoSide = false;
+    // reload 때 이 객체가 없어서(구조 단계가 붙잡은 슬롯) 필드 기록을 지금 형에 묶지 못했다. 구조
+    // 단계가 되살린 뒤 적용이 쓰기 직전에 묶는다(15.13절 3).
+    bool needsRebind = false;
 };
 
 // 기록된 필드 하나의 자리다(TransactionHistory::CollectOpenFields).
