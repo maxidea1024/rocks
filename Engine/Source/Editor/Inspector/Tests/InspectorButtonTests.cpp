@@ -23,6 +23,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <WorldTestFixtures/InspectorButtonFixture.generated.h>
@@ -444,17 +445,20 @@ TEST(InspectorButtons_LabelsOrderAndSearch) {
 
     const SharedPtr<ui::Element> row = bench.Row(PreviewRow);
     REQUIRE(row);
-    REQUIRE(row->ChildCount() == 2u);
-    CHECK(FindLabel(row->ChildAt(0), "Count Up") != nullptr);
-    CHECK(FindLabel(row->ChildAt(1), "Count Down") != nullptr);
+    // 행은 위아래 여백을 주는 Frame이고 버튼은 그 안의 WrapStack에 있다.
+    const ui::WrapStack* wrap = FindElement<ui::WrapStack>(row.Get());
+    REQUIRE(wrap != nullptr);
+    REQUIRE(wrap->ChildCount() == 2u);
+    CHECK(FindLabel(wrap->ChildAt(0), "Count Up") != nullptr);
+    CHECK(FindLabel(wrap->ChildAt(1), "Count Down") != nullptr);
     CHECK(Describe(bench.source, bench.source.FindKey(PreviewRow)).filterText ==
           StringView("Count Up CountUp Count Down Lower Lowers the count by one."));
 
     // 도움말이 없으면 툴팁은 버튼 글이다.
     String toolTip(bench.fixture.allocator);
-    REQUIRE(row->ChildAt(0)->GetToolTipText(toolTip).IsOk());
+    REQUIRE(wrap->ChildAt(0)->GetToolTipText(toolTip).IsOk());
     CHECK(toolTip.View() == StringView("Count Up"));
-    REQUIRE(row->ChildAt(1)->GetToolTipText(toolTip).IsOk());
+    REQUIRE(wrap->ChildAt(1)->GetToolTipText(toolTip).IsOk());
     CHECK(toolTip.View() == StringView("Lowers the count by one."));
 }
 
