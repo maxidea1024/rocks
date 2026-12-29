@@ -410,6 +410,9 @@ public:
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,
@@ -534,6 +537,9 @@ private:
 
     // message를 LastError에 두고 error로 실패한다.
     Result<void> Reject(const Diagnostic& message, ErrorCode error) noexcept;
+    // 텍스처의 내용을 채운 GL 호출이 오류를 남겼으면 message로 실패한다. 채우기 전에
+    // DiscardGlErrors를 부른다.
+    Result<void> CheckTextureContents(const char* message) noexcept;
     // 패스 끝 MSAA resolve다(EndFrame).
     void ResolveAttachments() noexcept;
     // 묶인 framebuffer(target)의 attachment에 텍스처의 (mip, slice)를 붙인다. 2D·MSAA는

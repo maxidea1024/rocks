@@ -1,5 +1,7 @@
 #include "GlesDevice.h"
 
+#include "GlesTextureMemory.h"
+
 #include <stdio.h>
 
 #include <GraphicsTypes/CookSampling.h>
@@ -519,7 +521,8 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     // 대신하지 않고 Unsupported다(Docs/Design/PixelFormat 8.3절). 다른 인자 검사보다 먼저 한다.
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const GlesTextureFormat* format = FindTextureFormat(desc.format, features_);
     if (IsValidPixelFormat(desc.format) && IsValidTextureDimension(desc.dimension) &&
         !HasPixelFormatCaps(GetPixelFormatCaps(desc.format), RequiredPixelFormatCaps(desc))) {
@@ -605,28 +608,23 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     record.samplerDesc = desc.sampler;
     gl_.GenTextures(1, &record.texture);
     BindUnitTexture(UploadTextureUnit, record.target, record.texture);
-    // 2D·cube는 TexStorage2D(cube는 6면을 한 번에), 2D 배열·cube 배열·3D는 TexStorage3D다(cube
-    // 배열의 깊이는 layer 수 = cube × 6, ES 3.2 8.18절).
-    const auto levels = static_cast<GLsizei>(desc.mipLevels);
-    if (record.target == GL_TEXTURE_2D_MULTISAMPLE) {
-        // 표본 위치는 고정이다(fixedsamplelocations, D3D 표준 배치와 같은 결정성).
-        gl_.TexStorage2DMultisample(record.target, static_cast<GLsizei>(desc.sampleCount),
-                                    format->internalFormat, static_cast<GLsizei>(desc.width),
-                                    static_cast<GLsizei>(desc.height), GL_TRUE);
-    } else if (record.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
-        gl_.TexStorage3DMultisample(record.target, static_cast<GLsizei>(desc.sampleCount),
-                                    format->internalFormat, static_cast<GLsizei>(desc.width),
-                                    static_cast<GLsizei>(desc.height),
-                                    static_cast<GLsizei>(record.slices), GL_TRUE);
-    } else if (record.target == GL_TEXTURE_2D || record.target == GL_TEXTURE_CUBE_MAP) {
-        gl_.TexStorage2D(record.target, levels, format->internalFormat,
-                         static_cast<GLsizei>(desc.width), static_cast<GLsizei>(desc.height));
-    } else {
-        const uint32 layers =
-            desc.dimension == TextureDimension::Texture3D ? desc.depth : record.slices;
-        gl_.TexStorage3D(record.target, levels, format->internalFormat,
-                         static_cast<GLsizei>(desc.width), static_cast<GLsizei>(desc.height),
-                         static_cast<GLsizei>(layers));
+    // 2D·cube는 TexStorage2D, 2D 배열·cube 배열·3D는 TexStorage3D다(cube 배열의 깊이는 layer 수 =
+    // cube × 6, ES 3.2 8.18절).
+    GlesTextureStorage storage;
+    storage.target = record.target;
+    storage.levels = static_cast<GLsizei>(desc.mipLevels);
+    storage.samples = static_cast<GLsizei>(desc.sampleCount);
+    storage.internalFormat = format->internalFormat;
+    storage.width = static_cast<GLsizei>(desc.width);
+    storage.height = static_cast<GLsizei>(desc.height);
+    storage.layers = static_cast<GLsizei>(
+        desc.dimension == TextureDimension::Texture3D ? desc.depth : record.slices);
+    if (const GLenum error = AllocateTextureStorage(gl_, storage); error != GL_NO_ERROR) {
+        ReleaseTexture(record);
+        Diagnostic message;
+        message.Text("texture storage allocation failed (").Text(GlErrorName(error)).Text(")");
+        auto rejected = Reject(message, TextureStorageError(error));
+        return Result<TextureHandle>::Failure(rejected.Error());
     }
 
     if (format->Is(GlesAlphaSwizzle)) {

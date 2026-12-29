@@ -1,6 +1,7 @@
 #include <EditorViewport/EditorViewportViewFill.h>
 
 #include <Core/Math/MathUtility.h>
+#include <World/Camera/NearClipPlane.h>
 
 // view 채우기·물리 크기·Frame Selected 틀이다(Docs/Design/RocksStrata 37.11절 4·5).
 namespace rocks::editor {
@@ -31,7 +32,7 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
         view.projection = render::ViewProjection::Perspective;
         view.cameraLocation = camera.perspective.location;
         view.horizontalFov = math::DegreesToRadians(camera.fovDegrees);
-        view.nearPlane = camera.nearPlane;
+        view.nearPlane = ResolvePerspectiveNearClipPlane(camera.nearPlane);
     } else {
         // 렌더러는 음수 near를 받지 않는다 — 카메라를 뒤로 물려 앞뒤가 다 보이게 한다.
         view.projection = render::ViewProjection::Orthographic;

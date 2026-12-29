@@ -186,7 +186,8 @@ struct WidgetMaterialTable {
         slot.kind = material::MaterialTextureKind::Texture2D;
         slot.parameter = 0;
         slot.texture = 0;
-        ready = artifacts[0].textures.TryPushBack(slot).IsOk();
+        ready = artifacts[0].textures.TryPushBack(slot).IsOk() &&
+                artifacts[0].textureSamples.TryPushBack(material::MaterialTextureSample{}).IsOk();
         desc.parameters = table.View();
         desc.artifacts = artifacts.View();
         desc.referencedTextureCount = 1;

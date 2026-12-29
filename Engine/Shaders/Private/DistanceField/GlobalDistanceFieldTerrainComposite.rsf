@@ -3,7 +3,7 @@
 // voxel 묶음 여덟이다.
 //
 // 메시를 합친 값과 최솟값을 낸다(atlas를 쓰기 view로 읽는다). 지형은 꽉 찬 표면이므로 가까운 coverage texel을 1로
-// 바꾼다. page 표의 coverage bit는 남긴다(1보다 작은 곳이 있을 수 있다는 뜻이다).
+// 바꾼다. 카드만 쓰는 지형은 거리를 쓰지 않는다. page 표의 coverage bit는 남긴다(1보다 작은 곳이 있을 수 있다는 뜻이다).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldTerrainCompositeParameters.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
@@ -17,7 +17,8 @@ void GlobalDistanceFieldTerrainCompositeCompute(uint3 groupId : SV_GroupID, uint
     const uint3 voxel = block * GlobalDistanceFieldVoxelGroupSize + threadId;
     const float influence = GlobalFieldInfluenceRadius();
     const float3 position = GlobalFieldPageCorner(page) + float3(voxel) * GlobalFieldVoxelLength();
-    const GlobalFieldTerrainHit hit = GlobalFieldDistanceToTerrains(position, influence);
+    const GlobalFieldTerrainHit hit =
+        GlobalFieldDistanceToTerrains(position, influence, GlobalDistanceFieldTerrainInField);
     if (hit.found && hit.distance < influence) {
         const uint slot = GlobalFieldPageSlot(page);
         const uint entry = globalDistanceFieldPageTable.Load((GlobalDistanceFieldUpdateRoot.pageTables.x + slot) * 4u);

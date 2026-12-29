@@ -372,9 +372,27 @@ TEST(ObjectShadow_Resolution) {
         render::ComputeObjectShadowResolution(1.0, 1.0f, settings);
     CHECK(tiny.innerResolution == 0 && tiny.fadeAlpha == 0.0f);
     CHECK(render::ComputeObjectShadowResolution(400.0, 1.0f, settings).fadeAlpha == 1.0f);
-    // 물체가 받는 정적 그림자는 배율을 상한 뒤에 곱한다(30.6.6절 RS7e2c).
-    CHECK(render::ComputeObjectShadowResolution(1.0e6, 1.0f, settings, 0.5f).innerResolution ==
-          512);
+}
+
+// 물체가 받는 정적 그림자(30.6.6절 RS7e2c)는 배율 0.5를 상한 뒤에 곱하고, 곱한 해상도가 16부터
+// 옅어져 8에서 없어진다. 자기 그림자는 64와 32다.
+TEST(ObjectShadow_PreshadowResolution) {
+    const ShadowSettings settings;
+    const auto resolve = [&](double texels, float scale = 1.0f) noexcept {
+        return render::ComputePreshadowResolution(texels / settings.texelsPerPixel, scale,
+                                                  settings);
+    };
+    CHECK(resolve(1.0e6).innerResolution == 512 && resolve(1.0e6).fadeAlpha == 1.0f);
+    // 자기 그림자가 없어진 물체다.
+    CHECK(render::ComputeObjectShadowResolution(31.0 / settings.texelsPerPixel, 1.0f, settings)
+              .innerResolution == 0);
+    CHECK(resolve(31.0).innerResolution == 8);
+    CHECK(resolve(31.0).fadeAlpha > 0.9f && resolve(31.0).fadeAlpha < 1.0f);
+    CHECK(resolve(33.0).fadeAlpha == 1.0f);
+    CHECK(resolve(20.0).fadeAlpha > 0.0f && resolve(20.0).fadeAlpha < resolve(31.0).fadeAlpha);
+    CHECK(resolve(15.9).innerResolution == 0 && resolve(15.9).fadeAlpha == 0.0f);
+    // 광원의 해상도 배율도 기준에 든다.
+    CHECK(resolve(31.0, 0.5f).innerResolution == 0 && resolve(15.9, 2.0f).innerResolution == 8);
 }
 
 // 물체 구를 덮는 정사각 직교 투영이다: 구의 양 끝이 테두리를 뺀 tile의 끝, 깊이 0..1. bias와 셰이더
@@ -430,6 +448,36 @@ TEST(ObjectShadow_SetupAndShaderData) {
     spot.placed = true;
     render::PackShadowViewData(spot, Spot(), settings, Vec3d(0.0, 0.0, 0.0), 1024, data);
     CHECK(data[6].x == -3.0f);
+}
+
+// 받는 물체를 그리지 않는 preshadow는 깊이 bias와 전이 폭이 없다. 있으면 물체의 광원 쪽 끝이 그늘
+// 속에서도 해를 받는다. 해상도를 낮춘 뒤 bias를 다시 구해도 0이다.
+TEST(ObjectShadow_PreshadowHasNoBias) {
+    const ShadowSettings settings;
+    const RenderLightDesc sun = Sun();
+    render::LocalShadowResolution resolution;
+    resolution.innerResolution = 64;
+    resolution.fadeAlpha = 0.5f;
+    const Vec3d center(400.0, -20.0, 60.0);
+    ShadowViewSetup own =
+        render::MakeObjectShadow(sun, 3, 2, 17, center, 100.0, resolution, false, settings);
+    ShadowViewSetup setup =
+        render::MakePreshadow(sun, 3, 2, 17, center, 100.0, resolution, settings);
+    CHECK(setup.kind == ShadowViewKind::Object && setup.casterRow == 17 && setup.lightRow == 3);
+    CHECK(setup.casters == render::ShadowCasterSet::Baked && setup.forMaskedViews);
+    CHECK(!setup.selfShadowOnly && setup.fadeAlpha == 0.5f && setup.innerResolution == 64);
+    CHECK(own.depthBias > 0.0f && own.slopeBias > 0.0f);
+    CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+
+    own.innerResolution = 8;
+    setup.innerResolution = 8;
+    render::ApplyShadowResolution(sun, settings, own);
+    render::ApplyShadowResolution(sun, settings, setup);
+    CHECK(own.depthBias > 0.0f);
+    CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+
+    CHECK(Near(render::ShadowTransitionScale(setup, sun, settings), 1.0e5));
+    CHECK(render::ShadowTransitionScale(own, sun, settings) < 1.0e3);
 }
 
 // 받는 거리는 max(반지름 × 배율, 하한)이다. 거리가 물체 길이보다 짧으면 물체 뒤끝에서 자른다.
@@ -601,6 +649,43 @@ TEST(ObjectShadow_PreshadowBeyondCascades) {
     bench.renderer.SetSystemSettings(settings);
     REQUIRE(bench.Frame(render::SceneChangeList{}));
     CHECK(bench.SunCell(0, 8).x == 2.0f && shadows.droppedObjects == 1);
+}
+
+// 자기 그림자가 사라질 만큼 작은 물체도 구운 물체들의 그림자는 받는다. 상한도 그대로 쓴다.
+TEST(ObjectShadow_PreshadowOutlivesOwnShadow) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    MakeStationary(bench.sun);
+    bench.sun.dynamicShadowDistance = 0.0;
+    bench.positions[1] = Vec3d(1000.0, -300.0, 300.0);
+    // 자기 그림자의 기준만 올려 모든 물체의 자기 그림자를 없앤다.
+    constexpr uint32 AboveEveryObject = 16384;
+    render::RendererSystemSettings settings;
+    settings.shadows.minResolution = AboveEveryObject;
+    settings.shadows.fadeResolution = AboveEveryObject;
+    bench.renderer.SetSystemSettings(settings);
+    REQUIRE(bench.Start({0, BakedStatic, 0}));
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+    CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 2);
+    CHECK(bench.SunCell(0, 8).x == 2.0f);
+    const render::ShadowFrame& shadows = bench.renderer.Shadows();
+    for (usize index = 0; index < shadows.views.Size(); ++index) {
+        CHECK(bench.CasterCount(index) == (shadows.views[index].casterRow == 0 ? 1u : 0u));
+    }
+
+    settings.shadows.maxObjects = 1;
+    bench.renderer.SetSystemSettings(settings);
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    CHECK(bench.SunCell(0, 8).x == 1.0f && shadows.droppedObjects == 1);
+
+    // 정적 그림자의 기준도 넘지 못하면 아무것도 없고 상한도 쓰지 않는다.
+    settings.shadows.objectPreshadowMinResolution = AboveEveryObject;
+    settings.shadows.objectPreshadowFadeResolution = AboveEveryObject;
+    bench.renderer.SetSystemSettings(settings);
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 0);
+    CHECK(bench.SunCell(0, 8).x == 0.0f && shadows.droppedObjects == 0);
 }
 
 // 볼륨 라이트맵에서 한 점 그림자를 읽는 물체에는 정적 그림자를 따로 그리지 않는다(30.6.10절

@@ -80,13 +80,17 @@ public:
     MaterialRenderCache& operator=(const MaterialRenderCache&) = delete;
 
     // material 사용자를 하나 더한다. 첫 사용자면 에셋을 요청한다(기대 타입 MaterialBase — 항목
-    // Loading). 오류: null id InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록
-    // 오류, 할당 실패.
-    Result<void> Acquire(AssetId material) noexcept;
+    // Loading). kind는 쓰는 쪽이 텍스처의 크기를 따로 알리는지다. Unmeasured인 사용자가 있는 동안
+    // 텍스처 표의 텍스처는 모든 mip을 요구한다(TextureStreamer::AddUnmeasuredUser). 오류: null id
+    // InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록 오류, 할당 실패.
+    Result<void> Acquire(AssetId material,
+                         MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // material 사용자를 하나 뺀다. 0이면 텍스처 사용자를 놓고 lease·티켓을 놓은 뒤 항목을 지운다.
-    // 렌더러에서 그 머티리얼을 지운 packet이 처리된 뒤에 부른다(desc가 빌린 artifact). 오류: 모르는
-    // id NotFound.
-    Result<void> Release(AssetId material) noexcept;
+    // 렌더러에서 그 머티리얼을 지운 packet이 처리된 뒤에 부른다(desc가 빌린 artifact). 다른
+    // 사용자가 남아 있으면 바로 불러도 된다. kind는 Acquire에 준 것이다. 오류: 모르는 id
+    // NotFound, 그 종류의 사용자가 없음 InvalidArgument(Error 로그).
+    Result<void> Release(AssetId material,
+                         MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // lease가 온 Loading 항목을 풀어 WaitingTextures로, 텍스처가 모두 정해진 항목을 Ready로 바꾼다.
     // 해석 실패는 Failed(Warning)다. 판 번호가 바뀐 항목은 새 판을 요청해 같은 단계로 준비한다
     // (실패는 Error — 옛 판이 남는다). 바뀐 항목 수를 돌려준다.
@@ -143,6 +147,8 @@ public:
 
     uint32 CountIn(MaterialRenderState state) const noexcept;
     uint32 UsersOf(AssetId material) const noexcept;
+    // UsersOf 가운데 크기를 재지 않는 사용자의 수다.
+    uint32 UnmeasuredUsersOf(AssetId material) const noexcept;
 
 private:
     struct AssetIdHash {
@@ -164,9 +170,10 @@ private:
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
-            : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
-              textures(allocator), textureExtents(allocator), textureShapes(allocator),
-              profiles(allocator), userSceneTextures(allocator), baseValues(allocator),
+            : parameters(allocator), textureAssets(allocator), textureUsers(allocator),
+              textureErrors(allocator), textures(allocator), textureExtents(allocator),
+              textureShapes(allocator), textureScales(allocator), profiles(allocator),
+              userSceneTextures(allocator), baseValues(allocator),
               sparseVolumeTextureAssets(allocator), virtualTextures(allocator) {
         }
 
@@ -174,12 +181,16 @@ private:
         // 텍스처 표 칸마다 텍스처 에셋이다(null이면 텍스처 없음 — TextureRenderCache 사용자는
         // null이 아닌 칸마다 하나).
         Array<AssetId> textureAssets;
+        // 칸마다 텍스처를 잡은 사용자 종류다. 같은 종류로 찾고 놓는다.
+        Array<TextureUserKind> textureUsers;
         // 칸마다 텍스처 요청 오류다(MaterialRenderInfo::textureErrors).
         Array<ErrorCode> textureErrors;
         Array<render::RenderTextureRef> textures;
         // textures와 같은 순서의 쿠킹 mip 0 크기다(Renderer 53.4절).
         Array<render::RenderTextureExtent> textureExtents;
         Array<TextureShape> textureShapes;
+        // 지금 파라미터 값의 배율이다(MaterialRenderInfo::textureScales).
+        Array<MaterialTextureScale> textureScales;
         // subsurface·toon profile 칸과 override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
         // PostProcess 영역의 속성, 이름 바꾸기, 기반 값이다(그 밖의 영역은 hasPostProcess가 거짓).
@@ -196,6 +207,11 @@ private:
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+        // MaterialRenderInfo::hasTexturedShape다.
+        bool hasTexturedShape = false;
+        // MaterialRenderInfo의 같은 이름이다.
+        float worldOffsetReach = 0.0f;
+        float displacementReach = 0.0f;
         render::RenderMaterialDesc desc;
     };
 
@@ -210,10 +226,14 @@ private:
         AssetLease lease;
         MaterialRenderInfo info;
         UniquePtr<Storage> storage;
+        // 텍스처 표의 텍스처마다 재지 않는 사용자를 하나 더해 두었다.
+        bool unmeasuredCounted = false;
     };
 
     struct Entry {
         uint32 users = 0;
+        // users 가운데 텍스처의 크기를 재지 않는 사용자다.
+        uint32 unmeasuredUsers = 0;
         // 마지막으로 요청한 판이다.
         AssetVersionWatch watch;
         // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
@@ -242,8 +262,8 @@ private:
     // 저장하지 않은 기본값이 바뀐 판이면 desc의 수 값을 다시 푼다. 바뀐 값이 있으면 참이다. 놓기
     // 대기 줄에 넣은 수를 retired에 더한다.
     bool RefillDrafts(AssetId material, Version& version, uint32& retired) noexcept;
-    // storage의 파라미터를 parameters로 바꾸고 옛 배열을 놓기 대기 줄에 넣는다. 오류: 할당
-    // 실패(그대로다).
+    // storage의 파라미터를 parameters로 바꾸고 텍스처 배율을 다시 계산한다. 옛 배열은 놓기 대기
+    // 줄에 넣는다. 오류: 할당 실패(그대로다).
     Result<void> ReplaceParameters(Storage& storage,
                                    Array<material::MaterialParameterInfo>&& parameters) noexcept;
     void EraseDrafts(AssetId owner) noexcept;
@@ -257,6 +277,9 @@ private:
     bool IsRefreshPending(AssetId material, const Entry& entry) const noexcept;
     // 텍스처의 새 판을 기다리며 비워 둔 칸이 지금 판에 있는지다.
     static bool HasBlankTexture(const Entry& entry) noexcept;
+    // 칸 index의 텍스처를 그 칸의 사용자 종류로 찾는다. 모든 mip이 필요한 텍스처의 큰 mip을 읽지
+    // 못했으면 지금 있는 mip이다.
+    bool FindTexture(const Storage& storage, usize index, TextureRenderInfo& out) const noexcept;
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. version이 새 판이면 shown은 지금
     // 판이고 텍스처의 새 판까지 기다린다. 아니면 shown은 null이다.
     bool TexturesSettled(AssetId material, Version& version, const Version* shown) noexcept;
@@ -281,6 +304,11 @@ private:
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId material, const Entry& entry, Version& version, ErrorCode error) noexcept;
     void ReleaseTextures(Version& version) noexcept;
+    // 재지 않는 사용자가 있는지에 맞춰 두 판의 텍스처마다 streamer의 재지 않는 사용자를 더하거나
+    // 뺀다. 메모리가 모자라 더하지 못하면 다음 Update에서 다시 한다.
+    void SyncUnmeasured(AssetId material, Entry& entry) noexcept;
+    void SyncUnmeasured(AssetId material, bool wanted, Version& version) noexcept;
+    void RemoveUnmeasured(Version& version) noexcept;
 
     Allocator& allocator_;
     AssetManager& manager_;
@@ -295,6 +323,8 @@ private:
     Array<AssetId> draftChanges_;
     Array<AssetId> releasedDrafts_;
     uint64 nextSerial_ = 1;
+    // 재지 않는 사용자를 더하지 못했다고 알렸다(성공하면 지운다).
+    bool unmeasuredFailureLogged_ = false;
     bool shutDown_ = false;
 };
 

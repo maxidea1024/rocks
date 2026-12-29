@@ -1173,8 +1173,11 @@ TEST(RenderMaterial_VirtualTextureReferences) {
     material::MaterialTextureSlot slot;
     slot.kind = material::MaterialTextureKind::RuntimeVirtualTexture;
     slot.texture = 0;
+    material::MaterialTextureSample sample;
+    sample.kind = material::MaterialTextureSampleKind::NotSampled;
     REQUIRE(test.ready);
     REQUIRE(test.artifacts[0].textures.TryPushBack(slot));
+    REQUIRE(test.artifacts[0].textureSamples.TryPushBack(sample));
     const RenderVirtualTextureId ground{AssetId{Guid{0x5254, 1}}};
     const RenderVirtualTextureId other{AssetId{Guid{0x5254, 2}}};
     const RenderMaterialId first{SlotHandle{0, 1}};
@@ -1523,6 +1526,45 @@ TEST(RenderMaterial_TextureContentRevision) {
         shadow = row.shadowRevision;
         REQUIRE(bench.materials.Update(update));
         CHECK(row.revision == revision && row.shadowRevision == shadow);
+    }
+}
+
+// 늦게 바뀐 텍스처의 번호는 받은 값 그대로 남고, 셰이더를 다시 열게 하지 않는다. 가상 텍스처에
+// 그리는 머티리얼이라야 바뀐 목록에 든다.
+TEST(RenderMaterial_LateTextureRevision) {
+    for (const uint8 outputs : {uint8{0}, uint8{1}}) {
+        Bench bench;
+        REQUIRE(bench.ready);
+        renderer_test::TestMaterialOptions options;
+        options.usesTexture = true;
+        options.virtualTextureOutputs = outputs;
+        renderer_test::TestMaterial material(bench.allocator, options);
+        REQUIRE(bench.AddMaterial(Material(0), material));
+        const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+        CHECK(row.lateTextureRevision == 0);
+        bench.materials.ClearChanged();
+
+        render::RenderMaterialUpdate update;
+        update.id = Material(0);
+        update.textures = material.textures.View();
+        update.textureExtents = material.textureExtents.View();
+        update.lateTextureRevision = 5;
+        const uint64 revision = row.revision;
+        const uint64 structure = row.structureRevision;
+        REQUIRE(bench.materials.Update(update));
+        CHECK(row.lateTextureRevision == 5);
+        CHECK(row.revision == revision && row.structureRevision == structure);
+        CHECK(bench.materials.Changed().IsEmpty() == (outputs == 0));
+
+        bench.materials.ClearChanged();
+        REQUIRE(bench.materials.Update(update));
+        CHECK(bench.materials.Changed().IsEmpty());
+
+        // 새 판은 그 판의 번호로 시작한다.
+        render::RenderMaterialDesc desc = material.Desc();
+        desc.lateTextureRevision = 6;
+        REQUIRE(bench.materials.Replace(Material(0), desc));
+        CHECK(bench.materials.Find(Material(0))->lateTextureRevision == 6);
     }
 }
 

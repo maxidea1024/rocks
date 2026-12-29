@@ -8,7 +8,6 @@
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialAssetReference.h>
-#include <MaterialSchema/MaterialTextureSamplingScale.h>
 #include <Object/ObjectRefs.h>
 
 // 그리기에 쓸 수 있는 머티리얼 에셋의 공통 기반이다(Docs/Design/MaterialSystem 4.2·4.6·19.11절, UE
@@ -27,8 +26,7 @@ class ROCKS_MATERIAL_API MaterialBase : public Asset {
 
 public:
     explicit MaterialBase(Allocator& allocator) noexcept
-        : subsurfaceProfiles(allocator), specularProfiles(allocator), toonProfiles(allocator),
-          textureSamplingScales(allocator) {
+        : subsurfaceProfiles(allocator), specularProfiles(allocator), toonProfiles(allocator) {
     }
 
     // 번역이 노드 속성에서 모은 profile 목록이다(UE
@@ -50,8 +48,6 @@ public:
     material::MaterialAssetReference neuralProfile;
     // 조명 굽기 설정이다(19.12절, UE LightmassSettings).
     ROCKS_PROPERTY(Edit, Category = "Light Bake") MaterialLightBakeSettings lightBakeSettings;
-    // 텍스처 slot별 sampling scale이다(12.5절, UE TextureStreamingData). 번역이 채운다.
-    ROCKS_PROPERTY() Array<material::MaterialTextureSamplingScale> textureSamplingScales;
 };
 
 } // namespace rocks

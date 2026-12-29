@@ -26,7 +26,7 @@ public:
     Result<bool> Prepare(const SceneGpuFrame& frame) noexcept;
 
     // 준비한 머티리얼과 셰이더, 텍스처의 지문이다. 늦게 준비된 것이 들어오면 바뀐다.
-    uint64 Contents() const noexcept;
+    uint64 Contents(const SceneGpuFrame& frame) const noexcept;
 
     Result<void> AddPass(const SceneGpuFrame& frame,
                          const PathTracingCloudRequest& request) noexcept override;

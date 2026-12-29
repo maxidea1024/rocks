@@ -95,6 +95,10 @@ constexpr char OmitNoiseTexturesDefine[] = "MATERIAL_TEST_OMIT_NOISE_TEXTURES";
 constexpr StringView NoiseHandMaterial = "Noise";
 // 기울기를 직접 계산하는 판의 pass 정의다(7.9절).
 constexpr char AnalyticDerivativesDefine[] = "MATERIAL_ANALYTIC_DERIVATIVES";
+// mip을 강제하는 판의 pass 정의(MaterialTexture.rsh)와, 그 판을 컴파일할 원문이 부르는 함수 이름의
+// 앞부분이다(TextureStreaming 5.8.1절).
+constexpr char ForcedMipDefine[] = "MATERIAL_FORCE_TEXTURE_MIP";
+constexpr StringView ResidentMipFunctions = "MaterialResidentTexture";
 // dynamic parameter 노드 번호의 개수다(UE ParameterIndex 0–3).
 constexpr uint32 DynamicParameterNodeCount = 4;
 constexpr StringView NoiseTexturesErrorText = "supplies the view without them";
@@ -130,6 +134,8 @@ constexpr Guid CorpusSkyId{0x434f5250ull, 2};
 constexpr Guid CorpusCurveId{0x434f5250ull, 3};
 constexpr Guid CorpusAtlasId{0x434f5250ull, 4};
 constexpr Guid CorpusVolumeId{0x434f5250ull, 5};
+constexpr Guid CorpusArrayId{0x434f5250ull, 6};
+constexpr Guid CorpusSolidId{0x434f5250ull, 7};
 constexpr uint64 CorpusGroundIdHigh = 0x434f5247ull;
 // 가상 텍스처 내용 종류의 수다.
 constexpr uint8 CorpusGroundContents = static_cast<uint8>(VirtualTextureContent::Displacement) + 1;
@@ -148,7 +154,9 @@ MaterialTextureFacts CorpusFacts(Guid asset, IrTextureKind kind) noexcept {
 const MaterialTextureFacts CorpusTextures[] = {
     CorpusFacts(CorpusBrickId, IrTextureKind::Texture2D),
     CorpusFacts(CorpusSkyId, IrTextureKind::TextureCube),
-    CorpusFacts(CorpusAtlasId, IrTextureKind::Texture2D)};
+    CorpusFacts(CorpusAtlasId, IrTextureKind::Texture2D),
+    CorpusFacts(CorpusArrayId, IrTextureKind::Texture2DArray),
+    CorpusFacts(CorpusSolidId, IrTextureKind::Texture3D)};
 
 // 축마다 주소 모드가 다른 sparse volume texture다.
 const MaterialSparseVolumeTextureFacts CorpusVolumes[] = {
@@ -892,6 +900,45 @@ bool BuildRampAndTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
     return true;
 }
 
+// 노드가 mip을 정한 표본이다. 종류마다 하나고, 2D는 공유 샘플러로도 읽는다.
+bool BuildResidentMips(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                       const void*) noexcept {
+    TranslatorEnv& env = fixture.env;
+    ProbeSource probes(fixture, true);
+    SinkList outputs;
+    const auto add = [&](Guid texture, uint8 components, SamplerSourceMode sampler) noexcept {
+        TextureSampleProperties properties(env.allocator);
+        properties.texture.assetId = AssetId{texture};
+        properties.mipValueMode = TextureMipValueMode::MipLevel;
+        properties.samplerSource = sampler;
+        const Guid sample = fixture.Add("Material.TextureSample", env.Save(properties));
+        fixture.Connect(probes.Add(components), "Result", sample, "Coordinates");
+        fixture.Connect(probes.Add(1), "Result", sample, "MipValue");
+        (void)outputs.Add(fixture, sample, "RGBA", MaterialPinType::Float4);
+    };
+    add(CorpusBrickId, 2, SamplerSourceMode::FromTextureAsset);
+    add(CorpusBrickId, 2, SamplerSourceMode::WrapWorldGroupSettings);
+    add(CorpusArrayId, 3, SamplerSourceMode::FromTextureAsset);
+    add(CorpusSolidId, 3, SamplerSourceMode::FromTextureAsset);
+    sink = outputs.Connect(fixture, code, false);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
+// 볼륨 머티리얼의 2D 표본에 mip bias를 준다(bias를 mip으로 읽는 셰이더가 있다).
+bool BuildVolumeMipBias(GraphFixture& fixture, StringView, Guid&, bool&, const void*) noexcept {
+    TranslatorEnv& env = fixture.env;
+    ProbeSource probes(fixture, true);
+    TextureSampleProperties properties(env.allocator);
+    properties.texture.assetId = AssetId{CorpusBrickId};
+    properties.mipValueMode = TextureMipValueMode::MipBias;
+    const Guid sample = fixture.Add("Material.TextureSample", env.Save(properties));
+    fixture.Connect(probes.Add(2), "Result", sample, "Coordinates");
+    fixture.Connect(probes.Add(1), "Result", sample, "MipValue");
+    fixture.Connect(sample, "RGB", OutputNodeId, "SubsurfaceColor");
+    return true;
+}
+
 // sparse volume texture 표본의 mip 방식 넷과 보통 텍스처를 함께 쓴다(6.14절 7항 — slot 선언이 섞인
 // 원문). None은 연결 없는 기본 좌표를 쓴다.
 bool BuildSparseVolume(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
@@ -1401,13 +1448,17 @@ enum class SupplyPermutation : uint8 {
     // 6.13절 MS2f3, view만 공급하는 pass).
     AllWithoutNoiseTextures = 2,
     // 공급 표지 전부에 기울기를 직접 계산하는 판이다(7.9절 — 두 판을 내는 원문의 픽셀 엔트리만).
-    AllWithDerivatives = 3
+    AllWithDerivatives = 3,
+    // 공급 표지 전부에 mip을 강제하는 판이다(상주 mip으로 바꾸는 원문의 픽셀 엔트리만).
+    AllWithForcedMip = 4
 };
 
 StringView PermutationName(SupplyPermutation permutation) noexcept {
     return permutation == SupplyPermutation::All ? StringView("supply-all")
            : permutation == SupplyPermutation::AllWithDerivatives
                ? StringView("supply-all-with-derivatives")
+           : permutation == SupplyPermutation::AllWithForcedMip
+               ? StringView("supply-all-with-forced-mip")
            : permutation == SupplyPermutation::AllWithoutNoiseTextures
                ? StringView("supply-all-without-noise-textures")
                : StringView("supply-none");
@@ -1687,6 +1738,9 @@ TEST(MaterialShaders_CompileCorpus) {
         {"Noise", HandRecipe(&BuildNoise), Traits()},
         {"RampAndTextures", HandRecipe(&BuildRampAndTextures), Traits()},
         {"SparseVolume", HandRecipe(&BuildSparseVolume), Traits()},
+        {"ResidentMips", HandRecipe(&BuildResidentMips), Traits()},
+        {"VolumeMipBias", HandRecipe(&BuildVolumeMipBias),
+         Traits(BlendMode::Additive, MaterialDomain::Volume)},
         {"VirtualTextures", HandRecipe(&BuildVirtualTextures, &firstGrounds), Traits(), false,
          true},
         {"VirtualTexturesRest", HandRecipe(&BuildVirtualTextures, &otherGrounds), Traits(), false,
@@ -1759,6 +1813,12 @@ TEST(MaterialShaders_CompileCorpus) {
     REQUIRE(supplyWithDerivatives.TryPushBack(
         shader::ShaderDefine{StringView(AnalyticDerivativesDefine), "1"}));
 
+    // mip을 강제하는 pass다(볼륨 구름 추적).
+    Array<shader::ShaderDefine> supplyWithForcedMip(env.allocator);
+    REQUIRE(
+        (supplyWithForcedMip.TryAppend(supplyAll.View()) &&
+         supplyWithForcedMip.TryPushBack(shader::ShaderDefine{StringView(ForcedMipDefine), "1"})));
+
     // 컴파일이다(워커·도구 저장소가 없으면 SKIP).
     CompileBench bench;
     const char* skip = nullptr;
@@ -1785,9 +1845,10 @@ TEST(MaterialShaders_CompileCorpus) {
                 continue;
             }
 
-            for (SupplyPermutation permutation : {SupplyPermutation::None, SupplyPermutation::All,
-                                                  SupplyPermutation::AllWithoutNoiseTextures,
-                                                  SupplyPermutation::AllWithDerivatives}) {
+            for (SupplyPermutation permutation :
+                 {SupplyPermutation::None, SupplyPermutation::All,
+                  SupplyPermutation::AllWithoutNoiseTextures, SupplyPermutation::AllWithDerivatives,
+                  SupplyPermutation::AllWithForcedMip}) {
                 const bool omitted = permutation == SupplyPermutation::AllWithoutNoiseTextures;
                 // 텍스처를 뺀 판은 LUT 손 모음의 픽셀 엔트리만이다.
                 if (omitted && material.name.View() != NoiseHandMaterial) {
@@ -1801,9 +1862,15 @@ TEST(MaterialShaders_CompileCorpus) {
                     continue;
                 }
 
+                const bool forced = permutation == SupplyPermutation::AllWithForcedMip;
+                if (forced && !material.source.text.View().Contains(
+                                  ResidentMipFunctions, StringComparison::CaseSensitive)) {
+                    continue;
+                }
+
                 const bool all = permutation != SupplyPermutation::None;
                 for (bool vertex : {false, true}) {
-                    if (vertex && (!material.vertex || omitted || derivatives)) {
+                    if (vertex && (!material.vertex || omitted || derivatives || forced)) {
                         continue;
                     }
 
@@ -1814,6 +1881,7 @@ TEST(MaterialShaders_CompileCorpus) {
                     job.stage = vertex ? shader::ShaderStageVertex : shader::ShaderStagePixel;
                     job.defines = omitted       ? supplyWithoutNoise.View()
                                   : derivatives ? supplyWithDerivatives.View()
+                                  : forced      ? supplyWithForcedMip.View()
                                   : all         ? supplyAll.View()
                                                 : Span<const shader::ShaderDefine>();
                     job.options = shader::DefaultShaderCompileOptions(snapshot->definition);

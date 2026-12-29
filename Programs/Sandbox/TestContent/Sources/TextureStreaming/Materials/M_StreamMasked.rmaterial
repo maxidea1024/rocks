@@ -1,0 +1,157 @@
+// Texture streaming test: panel Masked (Docs/Design/TextureStreaming 5.9.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.blendMode": "Masked",
+    "traits.twoSided": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "57932a99-4678-5f9a-8e04-46d52cf8583a",
+    "graphs": [
+      {
+        "id": "57932a99-4678-5f9a-8e04-46d52cf8583a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "cfaf1928-1a26-565b-ae3e-544ff1d543b8",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "5e4409a9-8d1d-5e6e-9cab-384bac158652",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 0.25,
+                "vTiling": 0.25
+              }
+            }
+          },
+          {
+            "id": "2710e971-6276-553a-b9e7-0a42d9e4b741",
+            "type": "Material.TextureSampleParameter2D",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameter2DProperties",
+              "value": {
+                "texture": {
+                  "assetId": "8af71a90-ab7f-54cc-9d1c-54e5529d24e1",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "parameterName": "Map",
+                "parameterId": "9ee2e4c1-7db8-5af4-b197-ac6e679b49e0",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "d81035ca-d91f-59ef-a580-6b2deca079bc",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "4e11b2b5-c8f3-58f2-8dd6-11a0edea7262",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "88149020-07db-5298-996b-00b43739c859",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "5e4409a9-8d1d-5e6e-9cab-384bac158652",
+              "Result"
+            ],
+            "to": [
+              "2710e971-6276-553a-b9e7-0a42d9e4b741",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "2710e971-6276-553a-b9e7-0a42d9e4b741",
+              "RGB"
+            ],
+            "to": [
+              "d81035ca-d91f-59ef-a580-6b2deca079bc",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "4e11b2b5-c8f3-58f2-8dd6-11a0edea7262",
+              "Result"
+            ],
+            "to": [
+              "d81035ca-d91f-59ef-a580-6b2deca079bc",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "88149020-07db-5298-996b-00b43739c859",
+              "Result"
+            ],
+            "to": [
+              "d81035ca-d91f-59ef-a580-6b2deca079bc",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "d81035ca-d91f-59ef-a580-6b2deca079bc",
+              "Result"
+            ],
+            "to": [
+              "cfaf1928-1a26-565b-ae3e-544ff1d543b8",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "2710e971-6276-553a-b9e7-0a42d9e4b741",
+              "A"
+            ],
+            "to": [
+              "cfaf1928-1a26-565b-ae3e-544ff1d543b8",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

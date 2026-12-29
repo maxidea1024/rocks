@@ -16,6 +16,10 @@ constexpr float ColorWeight = 0.0625f;
 constexpr float UvWeightDivisor = 128.0f;
 constexpr float MinTriangleUvSize = 1.0f / 1024.0f;
 
+// 이음매를 지킨 축소의 오차는 넘은 축소의 이 배수까지, 또는 묶음 크기의 이 비율까지 받는다.
+constexpr float UvSeamErrorScale = 2.0f;
+constexpr float UvSeamErrorFloor = 1.0e-4f;
+
 static_assert(PolyteVertexFormat{true, true, PolyteMaxTexCoords}.AttributeCount() <=
               MeshSimplifyMaxAttributes);
 
@@ -117,6 +121,26 @@ ReductionWeights ChooseReductionWeights(const WorkMesh& work, bool lerpUvs) noex
     }
 
     return weights;
+}
+
+bool AcceptsUvSeams(const WorkMesh& work, float keptError, float crossedError) noexcept {
+    using namespace polyte_merged_reduction;
+    if (work.positions.IsEmpty()) {
+        return false;
+    }
+
+    Vec3 low = work.positions[0];
+    Vec3 high = low;
+    for (const Vec3& position : work.positions) {
+        low = Vec3(math::Min(low.x, position.x), math::Min(low.y, position.y),
+                   math::Min(low.z, position.z));
+        high = Vec3(math::Max(high.x, position.x), math::Max(high.y, position.y),
+                    math::Max(high.z, position.z));
+    }
+
+    const Vec3 size = high - low;
+    const float extent = math::Max(size.x, math::Max(size.y, size.z));
+    return keptError <= math::Max(crossedError * UvSeamErrorScale, extent * UvSeamErrorFloor);
 }
 
 void CorrectReducedAttributes(const WorkMesh& work, Span<float> attributes) noexcept {

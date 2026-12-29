@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Mesh/Common/MeshBounds.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/SkeletalMesh/SkinnedRenderLod.h>
 #include <RenderData/RenderMeshDesc.h>
 
@@ -59,7 +60,8 @@ ROCKS_WORLDINTEGRATION_API Result<void> BuildSkinnedMorphCsr(const SkinnedRender
 // 옮기거나 복사하지 않는다.
 struct SkinnedMeshRenderStreams {
     explicit SkinnedMeshRenderStreams(Allocator& allocator) noexcept
-        : sections(allocator), sectionMaterialIndices(allocator), clothSections(allocator) {
+        : sections(allocator), sectionMaterialIndices(allocator), sectionUvDensities(allocator),
+          clothSections(allocator) {
     }
 
     SkinnedMeshRenderStreams(const SkinnedMeshRenderStreams&) = delete;
@@ -68,6 +70,8 @@ struct SkinnedMeshRenderStreams {
     render::RenderVertexStreamDesc streams[SkinnedMeshRenderStreamSlots];
     Array<render::RenderMeshSection> sections;
     Array<uint32> sectionMaterialIndices;
+    // section마다 그 slot의 UV 밀도다(StaticMeshRenderStreams와 같다).
+    Array<MeshUvDensity> sectionUvDensities;
     Array<render::RenderMeshClothSection> clothSections;
     render::RenderMeshDesc desc;
 };

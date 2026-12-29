@@ -1,3 +1,4 @@
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "RenderSceneLitTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -230,8 +231,11 @@ TEST(WorldIntegration_StaticLightingCanBeDisallowed) {
     lighting.Clear(*rig.connection);
 }
 
-// 텍스처 하나가 실패하면 그 Level은 굽지 않은 것으로 남고 더 기다리지 않는다.
-TEST(WorldIntegration_StaticLightingFailedTextureStaysUnbuilt) {
+// 텍스처 하나가 실패하면 그 Level은 굽지 않은 것으로 그리고 더 기다리지 않는다. Warning은 한
+// 번이다. 텍스처가 회복하면 구운 조명을 쓴다.
+TEST(WorldIntegration_StaticLightingFollowsAFailedTexture) {
+    texture_cache_test::LogErrorCapture logs("WorldIntegration.RenderScene");
+    REQUIRE(logs.started);
     AssetEnv env;
     REQUIRE(RegisterRegistryTypes(env));
     LitRenderRig rig(env);
@@ -247,10 +251,25 @@ TEST(WorldIntegration_StaticLightingFailedTextureStaysUnbuilt) {
     REQUIRE(!rig.scene.Adopt(source, LitAId, {}, true).IsNull());
     REQUIRE(rig.scene.rig.Settle());
     RenderSceneStaticLighting lighting(rig.allocator);
-    CHECK(!lighting.Prepare(*rig.scene.world, *rig.connection).usedLevels);
-    CHECK((lighting.PendingAtlases() == 0u && !lighting.HasUsedLevels()));
     const ObjectHandle component = rig.scene.FindComponent(spec.instanceKey);
-    CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial == 0u);
+    // 다시 올리는 동안(Uploading)에도 기다리는 것으로 세지 않는다.
+    for (const TextureRenderState state :
+         {TextureRenderState::Failed, TextureRenderState::Failed, TextureRenderState::Uploading}) {
+        SetTextureState(rig.resources, LitTextureIds[2], state);
+        const RenderSceneLightingChange change =
+            lighting.Prepare(*rig.scene.world, *rig.connection);
+        CHECK((!change.usedLevels && !change.sky));
+        CHECK((lighting.PendingAtlases() == 0u && !lighting.HasUsedLevels()));
+        CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial == 0u);
+        CHECK(logs.Warnings() == 1);
+    }
+
+    SetTextureState(rig.resources, LitTextureIds[2], TextureRenderState::Ready);
+    RenderSceneLightingChange change = lighting.Prepare(*rig.scene.world, *rig.connection);
+    CHECK((change.answers && change.usedLevels && change.sky && lighting.HasUsedLevels()));
+    CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial != 0u);
+    change = lighting.Prepare(*rig.scene.world, *rig.connection);
+    CHECK((!change.answers && !change.usedLevels && !change.sky));
     lighting.Clear(*rig.connection);
     CHECK(rig.connection->LiveLightmapAtlases() == 0u);
 }

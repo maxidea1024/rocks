@@ -262,6 +262,32 @@ Vec3d SplineMeshCurve::PositionAtRatio(double ratio) const noexcept {
            SplineTangentTerms(params_).At(inside) * (ratio - inside);
 }
 
+double SplineMeshCurve::LargestStretch() const noexcept {
+    // 배율은 곡선 자리에 따라 한 방향으로만 바뀌므로 절댓값이 가장 큰 곳은 메시의 끝이다.
+    const Vec2d low = ScaleAt(minRatio_);
+    const Vec2d high = ScaleAt(maxRatio_);
+    double largest = math::Max(1.0, math::Max(math::Max(math::Abs(low.x), math::Abs(low.y)),
+                                              math::Max(math::Abs(high.x), math::Abs(high.y))));
+    const double range = math::Abs(MeshRange());
+    if (range <= 0.0) {
+        return largest;
+    }
+
+    // 접선의 길이가 그 자리에서 늘어난 정도다. 전체 길이의 비로 재면 한쪽만 늘어난 곡선의 늘어난
+    // 쪽을 놓친다. 길이의 제곱은 4차식이므로 이 간격이면 가장 큰 값을 거의 놓치지 않는다.
+    constexpr uint32 SegmentCount = 32;
+    const SplineTangentTerms terms(params_);
+    double steepest = 0.0;
+    for (uint32 segment = 0; segment <= SegmentCount; ++segment) {
+        const double along = static_cast<double>(segment) / static_cast<double>(SegmentCount);
+        const Vec3d tangent = terms.At(minRatio_ + (maxRatio_ - minRatio_) * along);
+        steepest = math::Max(steepest, tangent.Length());
+    }
+
+    largest = math::Max(largest, steepest / range);
+    return largest;
+}
+
 SplineMeshSlice SplineMeshCurve::SliceAtRatio(double ratio) const noexcept {
     const SplineTangentTerms terms(params_);
     const double inside = math::Clamp(ratio, minRatio_, maxRatio_);

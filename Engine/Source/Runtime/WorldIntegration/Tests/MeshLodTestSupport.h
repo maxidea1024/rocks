@@ -63,6 +63,7 @@ struct LodRig : SceneRig {
     void Fill(render::ViewDesc& view, uint32 camera) const noexcept {
         view.id = render::ViewId{SlotHandle{camera, 1}};
         view.cameraLocation = cameras[camera];
+        view.cameraRotation.yaw = cameraYaws[camera];
         view.horizontalFov = math::Pi<double> * 0.5;
         view.renderSize = IntVec2(1000, 1000);
         view.bufferSize = IntVec2(1000, 1000);
@@ -207,6 +208,8 @@ struct LodRig : SceneRig {
 
     static constexpr uint32 MaxCameras = 2;
     Vec3d cameras[MaxCameras];
+    // 0도이면 카메라가 원점을 본다(Look). 180도이면 등진다.
+    double cameraYaws[MaxCameras] = {};
     render::RenderPath renderPaths[MaxCameras] = {render::RenderPath::ForwardPlus,
                                                   render::RenderPath::ForwardPlus};
     render::RenderMode renderMode = render::RenderMode::Raster;

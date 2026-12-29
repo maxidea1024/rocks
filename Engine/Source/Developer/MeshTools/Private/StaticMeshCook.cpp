@@ -30,6 +30,7 @@
 #include "MeshBuildInternal.h"
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
+#include "MeshUvDensityCook.h"
 #include "StaticMeshCookCards.h"
 #include "StaticMeshCookDistanceField.h"
 #include "StaticMeshCookPolyte.h"
@@ -492,8 +493,10 @@ struct SavedFields {
 
 // 에디터 객체의 renderData·플랫폼 값을 되돌린다(할당하지 않는다). 에디터 패키지의 renderData는 늘
 // 비어 있으므로(쿠킹 데이터 — 임포트가 비운다) 빈 값으로 되돌린다(텍스처 platformData와 같다).
+// densities는 쓰는 동안 슬롯과 맞바꾼 원래 UV 밀도다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, SavedFields& saved) noexcept {
+                     ObjectHandle handle, SavedFields& saved,
+                     Span<MeshUvDensity> densities) noexcept {
     auto borrowed = registry.ResolveForWrite<StaticMesh>(access, handle);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -516,6 +519,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.lodForCollision = saved.lodForCollision;
     mesh.lightMapResolution = saved.lightMapResolution;
     mesh.lightMapCoordinateIndex = saved.lightMapCoordinateIndex;
+    mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities);
     return Result<void>::Success();
 }
 
@@ -1295,6 +1299,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 
     // 6. renderData·플랫폼 값을 채우고 쓰고, 성공·실패 모두 되돌린다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
+    Array<MeshUvDensity> densities(allocator);
     Result<void> filled = Result<void>::Success();
     // 채우기 실패의 진단 이름이다(메시 내용 탓이면 InvalidMeshData, 그 밖은 None).
     AssetDiagnosticCode fillCode = AssetDiagnosticCode::None;
@@ -1338,6 +1343,22 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 
             mesh.lightMapResolution = lightmap.lightMapResolution;
             mesh.lightMapCoordinateIndex = lightmap.lightMapCoordinateIndex;
+        }
+
+        // 슬롯의 UV 밀도다(텍스처 스트리밍 — Docs/Design/TextureStreaming 5.7.1절). 장치 없는
+        // 프로파일은 정점이 없고 텍스처도 올리지 않으므로 저장한 값을 둔다. Polyte 메시도 원래 LOD
+        // 0에서 구한다.
+        if (filled && device) {
+            mesh_cook::UvDensityLod uvLods[StaticMeshMaxLods];
+            for (usize index = 0; index < cooked.lods.Size(); ++index) {
+                uvLods[index] = mesh_cook::UvDensityLod::Of(cooked.lods[index].lod,
+                                                            cooked.lods[index].bytes.View());
+            }
+
+            filled = mesh_cook::MeasureSlotUvDensities(
+                Span<const mesh_cook::UvDensityLod>(uvLods, cooked.lods.Size()), mesh.materialSlots,
+                densities);
+            mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities.View());
         }
 
         saved.minLod = Move(mesh.minLod);
@@ -1462,7 +1483,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         written = CookFail(context, fillCode, filled.Error());
     }
 
-    Result<void> restored = Restore(registry, access, asset.Value(), saved);
+    Result<void> restored = Restore(registry, access, asset.Value(), saved, densities.View());
     if (!written) {
         return written;
     }

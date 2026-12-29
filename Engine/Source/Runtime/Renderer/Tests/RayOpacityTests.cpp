@@ -405,6 +405,68 @@ TEST(RayOpacityCache_FinishesWhileTheShapeKeepsChanging) {
     }
 }
 
+// 텍스처 스트리밍이 큰 mip을 올리면 그 테이블을 순환보다 먼저 다시 구하고 번호를 올린다. 같은
+// 텍스처로 다시 구한 것은 번호가 그대로다.
+TEST(RayOpacityCache_RefreshesTablesWhoseTexturesChanged) {
+    CacheBench bench(1u << 24, 2 * FineTriangle);
+    RayOpacityRef refs[4];
+    uint64 textures[4] = {7, 7, 7, 7};
+    const auto step = [&]() noexcept {
+        bench.Begin();
+        bool ok = true;
+        for (uint32 index = 0; index < 4; ++index) {
+            ok = ok && bench.Request(refs[index], CacheBench::KeyOf(index, 0, index), 2);
+        }
+
+        bench.cache.RefreshTextures([&](RenderMaterialId material) noexcept {
+            return textures[material.slot.index - MaterialId(0).slot.index];
+        });
+        return ok && bench.AcceptAll() == 1 ? bench.last.key.mesh.slot.index : 99u;
+    };
+    const auto serialOf = [&](uint32 index) noexcept {
+        const RayOpacitySlot* table = bench.cache.FindReady(refs[index]);
+        return table != nullptr ? table->texturesSerial : 0;
+    };
+    constexpr uint32 First[] = {0, 1, 2, 3, 0};
+    for (const uint32 mesh : First) {
+        CHECK(step() == mesh);
+    }
+
+    // 다 구한 차례대로 받았고, 넷째 뒤에 첫째를 같은 텍스처로 다시 구한 것은 세지 않았다.
+    CHECK(serialOf(0) == 1 && serialOf(3) == 4);
+    textures[3] = 8;
+    CHECK(step() == 3 && serialOf(3) == 5);
+    CHECK(!bench.cache.Slot(refs[3].slot).IsStale());
+    // 순환은 멈춘 자리에서 잇는다.
+    CHECK(step() == 1 && serialOf(1) == 2);
+}
+
+// 구하는 도중에 텍스처가 바뀌면 옛 mip과 새 mip이 섞인다. 낡은 것으로 남아 한 번 더 구한다.
+TEST(RayOpacityCache_TexturesChangeInTheMiddleOfATable) {
+    CacheBench bench(1u << 24, FineTriangle);
+    RayOpacityRef ref;
+    uint64 textures = 1;
+    const auto step = [&]() noexcept {
+        bench.Begin();
+        const bool ok = bench.Request(ref, CacheBench::KeyOf(0), 2);
+        bench.cache.RefreshTextures([&](RenderMaterialId) noexcept { return textures; });
+        return ok && bench.AcceptAll() == 1 ? bench.last.firstTriangle : 99u;
+    };
+    CHECK(step() == 0);
+    textures = 2;
+    CHECK(step() == 1);
+    const RayOpacitySlot& table = bench.cache.Slot(ref.slot);
+    CHECK(table.ready && table.IsStale() && table.texturesSerial == 1);
+    CHECK(step() == 0 && step() == 1);
+    CHECK(!table.IsStale() && table.texturesSerial == 2);
+
+    // 순환하며 다시 구하던 중이면 처음부터 구한다.
+    CHECK(step() == 0);
+    textures = 3;
+    CHECK(step() == 0 && step() == 1);
+    CHECK(!table.IsStale() && table.texturesSerial == 3);
+}
+
 // 버퍼를 잃으면 같은 적용 안에서 모두 다시 구한다.
 TEST(RayOpacityCache_EvaluatesLostTablesAgain) {
     CacheBench bench;
@@ -477,6 +539,75 @@ TEST(RaySceneInstances_RecordsPointToTheOpacityTable) {
     REQUIRE(bench.Apply());
     REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
     CHECK(placeOf(1) == 0 && bench.opacity.TableCount() == 0);
+}
+
+// 테이블을 다른 mip으로 다시 구하면 자리는 그대로여도 view의 지문이 바뀐다. 경로 추적이 흐린
+// 구멍으로 찍은 표본을 버린다.
+TEST(RaySceneInstances_OpacityContentsFollowTheTextures) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId masked = MaterialId(MaskedMaterial);
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&masked, 1);
+    REQUIRE(bench.Add(add));
+    uint64 textures = 1;
+    const auto evaluate = [&]() noexcept {
+        bench.opacity.RefreshTextures([&](RenderMaterialId) noexcept { return textures; });
+        RayOpacityJob job;
+        while (bench.opacity.NextJob(AnyWords, job)) {
+            bench.opacity.Accept(job);
+        }
+
+        return bench.instances.ApplyOpacity(bench.opacity)
+                   ? bench.instances.Views()[0].opacityContents
+                   : 0;
+    };
+    const uint64 first = evaluate();
+    bench.instances.MarkUploaded();
+    REQUIRE(bench.Apply());
+    CHECK(evaluate() == first);
+    textures = 2;
+    REQUIRE(bench.Apply());
+    CHECK(evaluate() != first);
+    // 구획 기록만으로는 알 수 없다.
+    CHECK(bench.instances.DirtyRecords().IsEmpty());
+}
+
+// 테이블이 여럿이면 어느 것을 다시 구해도 지문이 바뀐다. 뒤의 테이블만 보면 앞의 것을 놓친다.
+TEST(RaySceneInstances_OpacityContentsSeeEveryTable) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId masked = MaterialId(MaskedMaterial);
+    const RenderMaterialId sections[] = {masked, masked, masked};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
+    // 가운데 구획은 비어 있어 테이블이 둘이다.
+    add.desc.mesh = BoxMeshId(1);
+    add.desc.sectionMaterials = sections;
+    REQUIRE(bench.Add(add));
+    REQUIRE(bench.opacity.TableCount() == 2);
+    uint64 textures = 1;
+    const auto evaluateOne = [&]() noexcept {
+        bench.opacity.RefreshTextures([&](RenderMaterialId) noexcept { return textures; });
+        RayOpacityJob job;
+        const bool found = bench.opacity.NextJob(AnyWords, job);
+        CHECK(found);
+        if (found) {
+            bench.opacity.Accept(job);
+        }
+
+        return bench.instances.ApplyOpacity(bench.opacity)
+                   ? bench.instances.Views()[0].opacityContents
+                   : 0;
+    };
+    (void)evaluateOne();
+    uint64 contents = evaluateOne();
+    textures = 2;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(bench.Apply());
+        const uint64 next = evaluateOne();
+        CHECK(next != contents);
+        contents = next;
+    }
 }
 
 // 반투명 구획의 투과 테이블은 경로 추적 view가 있을 때만 요청한다. 빛을 가리지 않는 Additive와

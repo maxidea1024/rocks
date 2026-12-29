@@ -2447,7 +2447,7 @@ private:
     // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
     struct MaterialPassShaders {
         explicit MaterialPassShaders(Allocator& allocator) noexcept
-            : textureSlots(allocator), sparseVolumeSlots(allocator),
+            : textureSlots(allocator), textureSamplerSlots(allocator), sparseVolumeSlots(allocator),
               virtualTextureSlots(allocator) {
         }
 
@@ -2459,6 +2459,7 @@ private:
 
         void ClearTextureSlots() noexcept {
             textureSlots.Clear();
+            textureSamplerSlots.Clear();
             sparseVolumeSlots.Clear();
             virtualTextureSlots.Clear();
         }
@@ -2486,6 +2487,8 @@ private:
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
         Array<uint32> textureSlots;
+        // 텍스처 slot k의 자기 샘플러(MaterialTexture<k>Sampler)의 단계 s 자리는 [k × 2 + s]다.
+        Array<uint32> textureSamplerSlots;
         // SVT slot k의 단계 s 자리 j(MaterialSparseVolume*Slot — tile A·B·샘플러·상수 블록)는
         // [(k × 2 + s) × 4 + j]다(48.10절 4 — SVT slot이 아니면 모두 없음).
         Array<uint32> sparseVolumeSlots;
@@ -4087,9 +4090,13 @@ private:
     Result<void> AddPathTracingVoxelGrid(const SceneGpuFrame& frame, const RenderViewResult& view,
                                          const RayHitContext& context,
                                          PathTracingInputs& inputs) noexcept;
-    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
-    uint64 PathTracingVoxelGridContents(graphics::Device& device,
+    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되거나 그
+    // 텍스처의 mip 수가 달라지면 바뀐다.
+    uint64 PathTracingVoxelGridContents(const SceneGpuFrame& frame,
                                         const HeterogeneousVolumeVoxelGrid& grid) noexcept;
+    // 광원 함수 atlas에 그리는 머티리얼들의 지문이다. 셰이더가 준비되거나 그 텍스처의 mip 수가
+    // 달라지면 바뀐다.
+    uint64 PathTracingLightFunctionContents(const SceneGpuFrame& frame) noexcept;
     // 경로가 걷는 구름의 머티리얼을 부른다(13.9절).
     class PathTracingClouds;
     // 누적을 이을지 정하는 이번 프레임의 값이다. clouds는 구름을 걸을 수 있을 때만 있다.

@@ -16,6 +16,7 @@ using namespace rocks::asset_test;
 using namespace rocks::texture_cache_test;
 using namespace rocks::test::runtime_material_test_support;
 using namespace rocks::test::render_target_draw_test_support;
+using rocks::test::render_scene_test_support::FlatAsset;
 
 namespace render_target_drawing_tests_file {
 
@@ -463,6 +464,64 @@ TEST(WorldIntegration_RenderTargetDrawCapturesTextures) {
     CHECK(done.calls == 2 && done.error == ErrorCode::DependencyFailed);
 }
 
+// 그림이 남으므로 텍스처의 모든 mip을 요구하고 기다린다. 요구하지 않으면 끝없이 기다린다. 차례를
+// 기다리는 요청의 텍스처도 함께 올린다. 큰 mip을 읽지 못하면 있는 mip으로 그린다.
+TEST(WorldIntegration_RenderTargetDrawNeedsAllMips) {
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources& resources = rig.rig.resources;
+    const AssetId assets[] = {FlatAsset, FirstTexture};
+    const AssetId materials[] = {MaterialAsset, ParentAsset};
+    render::RenderTextureRef slots[2];
+    render::RenderMaterialDesc descs[2] = {resources.materialDesc, resources.materialDesc};
+    for (usize index = 0; index < 2; ++index) {
+        // 화면에 작게 보이는 물체처럼 꼬리만 올라와 있다.
+        REQUIRE(resources.AcquireTexture(assets[index], TextureUserKind::Streamed));
+        FakeResources::Entry& texture = resources.Ensure(assets[index]);
+        texture.textureState = TextureRenderState::Ready;
+        texture.dimension = graphics::TextureDimension::Texture2D;
+        texture.textureTailOnly = true;
+        slots[index] = {resources.TextureSlot(assets[index])};
+        descs[index].textures = Span<const render::RenderTextureRef>(&slots[index], 1);
+        FakeResources::Entry& material = resources.Ensure(materials[index]);
+        material.desc = &descs[index];
+        material.textures = Span<const AssetId>(&assets[index], 1);
+    }
+
+    const auto fullUsers = [&](usize index) noexcept {
+        const FakeResources::Entry& texture = resources.Ensure(assets[index]);
+        return texture.users - texture.streamedUsers;
+    };
+    REQUIRE(rig.Send() == 0);
+    CHECK(fullUsers(0) == 0 && fullUsers(1) == 0);
+    DoneLog done;
+    const uint64 first = rig.Draw(MaterialAsset, &done);
+    const uint64 second = rig.Draw(ParentAsset, &done);
+    REQUIRE((first != 0 && second != 0));
+    REQUIRE(rig.Targets().Clear(rig.target, LinearColor()));
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        CHECK(rig.Send() == 0);
+        CHECK(fullUsers(0) == 1 && fullUsers(1) == 1);
+    }
+
+    // 뒤의 것이 먼저 올라와도 차례를 지킨다.
+    resources.Ensure(FirstTexture).textureTailOnly = false;
+    CHECK(rig.Send() == 0);
+    resources.Ensure(FirstTexture).textureTailOnly = true;
+    resources.Ensure(FlatAsset).textureTailOnly = false;
+    REQUIRE(rig.Send() == 1);
+    CHECK(rig.sent[0].number == first);
+    REQUIRE(rig.Answer(first));
+
+    resources.Ensure(FirstTexture).textureTailFailed = true;
+    REQUIRE(rig.Send() == 2);
+    CHECK(rig.sent[0].number == second);
+    CHECK(rig.sent[1].kind == render::RenderTargetDrawKind::Clear);
+    REQUIRE((rig.Answer(second) && rig.Answer(rig.sent[1].number)));
+    CHECK(done.calls == 2 && done.error == ErrorCode::None);
+    CHECK(!rig.Targets().Drawing().IsBusy());
+}
+
 // 머티리얼에 없는 값의 Warning은 그릴 때마다 되풀이하지 않는다.
 TEST(WorldIntegration_RenderTargetDrawReportsMissingValuesOnce) {
     LogErrorCapture logs("WorldIntegration.Materials");
@@ -535,6 +594,35 @@ TEST(WorldIntegration_RenderTargetDrawRefusesToReadItself) {
     CHECK(rig.Users() == 1);
     REQUIRE(rig.Draw(made.Value(), &done) != 0);
     CHECK(rig.Send() == 1);
+}
+
+// 런타임 가상 텍스처와 sparse volume texture slot의 번호는 다른 표의 것이라, 같은 번호의 칸에
+// 대상이 있어도 대상을 읽는 것이 아니다.
+TEST(WorldIntegration_RenderTargetDrawIgnoresOtherTables) {
+    using material::MaterialTextureKind;
+    for (const MaterialTextureKind kind :
+         {MaterialTextureKind::Texture2D, MaterialTextureKind::SparseVolumeTexture,
+          MaterialTextureKind::RuntimeVirtualTexture}) {
+        DrawRig rig;
+        // Weights를 읽는 slot은 없애고, 대상이 들어갈 칸의 번호를 바로 적은 slot을 둔다.
+        REQUIRE(rig.parent.ready);
+        rig.parent.artifacts[0].textures[0].source = material::MaterialTextureSource::Asset;
+        rig.parent.artifacts[0].textures[0].kind = kind;
+        rig.parent.artifacts[0].textures[0].parameter = material::NoMaterialReference;
+        rig.parent.artifacts[0].textures[0].texture = ParentTextureCount;
+        REQUIRE(rig.Begin());
+        RenderMaterialScene* materials = rig.rig.world->GetRenderMaterialScene();
+        auto made = materials->CreateRuntimeMaterial(ParentAsset);
+        REQUIRE(made);
+        FakeResources::Entry& entry = rig.rig.resources.Ensure(rig.target);
+        entry.textureState = TextureRenderState::Ready;
+        entry.dimension = graphics::TextureDimension::Texture2D;
+        entry.isRenderTarget = true;
+        REQUIRE(
+            materials->SetRenderTarget(made.Value(), rig.parent.Named("Weights").name, rig.target));
+        REQUIRE(rig.Draw(made.Value()) != 0);
+        CHECK(rig.Send() == (kind == MaterialTextureKind::Texture2D ? 0u : 1u));
+    }
 }
 
 // 에셋 대상도, 모양을 막 바꿔 handle이 달라진 대상도 자기를 읽는 것으로 본다.

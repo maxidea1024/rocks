@@ -99,11 +99,7 @@ Result<void> RayOpacityCache::Request(RayOpacityRef& ref, const RayOpacityKey& k
     }
 
     if (slot.stamp != request.stamp) {
-        // 순환하며 다시 구하던 것은 옛 모양이다. 낡은 것을 구하는 중이면 끝까지 구한다.
-        if (slot.ready && !slot.IsStale()) {
-            slot.nextTriangle = 0;
-        }
-
+        RestartRefresh(slot);
         slot.stamp = request.stamp;
     }
 
@@ -125,6 +121,21 @@ Result<void> RayOpacityCache::Request(RayOpacityRef& ref, const RayOpacityKey& k
     }
 
     return Result<void>::Success();
+}
+
+// 내용이 바뀌기 전에 부른다. 순환하며 다시 구하던 것은 옛 내용이므로 처음부터 구한다. 낡은 것을
+// 구하는 중이면 끝까지 구한다.
+void RayOpacityCache::RestartRefresh(RayOpacitySlot& slot) noexcept {
+    if (slot.ready && !slot.IsStale()) {
+        slot.nextTriangle = 0;
+    }
+}
+
+void RayOpacityCache::SetTextures(RayOpacitySlot& slot, uint64 contents) noexcept {
+    if (slot.textures != contents) {
+        RestartRefresh(slot);
+        slot.textures = contents;
+    }
 }
 
 bool RayOpacityCache::Holds(const RayOpacityRef& ref) const noexcept {
@@ -289,6 +300,7 @@ void RayOpacityCache::Accept(const RayOpacityJob& job) noexcept {
     table.evaluatedFrame = frame_;
     if (job.firstTriangle == 0) {
         table.passStamp = table.stamp;
+        table.passTextures = table.textures;
     }
 
     // 남은 구간이 있으면 다음 프레임에 여기서 잇는다.
@@ -297,6 +309,11 @@ void RayOpacityCache::Accept(const RayOpacityJob& job) noexcept {
     if (table.nextTriangle == table.triangleCount) {
         table.nextTriangle = 0;
         table.readyStamp = table.passStamp;
+        if (table.readyTextures != table.passTextures) {
+            table.readyTextures = table.passTextures;
+            table.texturesSerial = ++texturesSerial_;
+        }
+
         table.ready = true;
     } else if (table.ready) {
         sweep.cursor = job.slot;
@@ -336,11 +353,12 @@ void RayOpacityCache::Clear() noexcept {
 }
 
 uint32 RayOpacityCache::PlaceOf(const RayOpacityRef& ref) const noexcept {
-    if (!Holds(ref) || !slots_[ref.slot].ready) {
-        return 0;
-    }
+    const RayOpacitySlot* const table = FindReady(ref);
+    return table != nullptr ? EncodeRayOpacityPlace(table->firstWord, table->level) : 0;
+}
 
-    return EncodeRayOpacityPlace(slots_[ref.slot].firstWord, slots_[ref.slot].level);
+const RayOpacitySlot* RayOpacityCache::FindReady(const RayOpacityRef& ref) const noexcept {
+    return Holds(ref) && slots_[ref.slot].ready ? &slots_[ref.slot] : nullptr;
 }
 
 uint32 RayOpacityCache::TableCount() const noexcept {

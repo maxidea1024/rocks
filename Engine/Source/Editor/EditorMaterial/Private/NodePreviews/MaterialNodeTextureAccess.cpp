@@ -29,7 +29,9 @@ public:
 
         switch (info.state) {
         case TextureRenderState::Ready:
-            return {.state = MaterialNodeTextureState::Ready, .handle = info.handle};
+            return {.state = MaterialNodeTextureState::Ready,
+                    .handle = info.handle,
+                    .baseMip = info.baseMip};
         case TextureRenderState::Failed:
         case TextureRenderState::CpuPlaceholder:
             // CPU 전용 텍스처는 올라오지 않는다.

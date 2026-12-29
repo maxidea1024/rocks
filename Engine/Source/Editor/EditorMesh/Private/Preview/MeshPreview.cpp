@@ -739,7 +739,8 @@ Optional<Box<double>> MeshPreview::RestBounds() const noexcept {
 
 bool MeshPreview::IsSettled() const noexcept {
     return viewport_ && scenes_ != nullptr && viewport_->Hint() == EditorPreviewHint::None &&
-           viewport_->View().HasSceneImage() && !scenes_->IsContentLoading();
+           viewport_->View().HasSceneImage() && !scenes_->IsContentLoading() &&
+           scenes_->SettlingTextures() == 0;
 }
 
 bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept {

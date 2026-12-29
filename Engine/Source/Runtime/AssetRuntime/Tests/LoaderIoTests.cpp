@@ -381,6 +381,39 @@ TEST(AssetLoader_SchedulerWorkerReportsSubmitFailures) {
     CHECK(ran == 0);
 }
 
+// 작업 자리가 모자람(11.6절 5): scheduler가 가득 차 있으면 Run은 실패하지 않고 받는다. 자리가
+// 나면 모두 한 번씩 돈다.
+TEST(AssetLoader_SchedulerWorkerWaitsForCapacity) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    WorkerSchedulerLoaderWorker worker(scheduler, allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 1;
+    config.maxInFlight = 1;
+    REQUIRE(scheduler.Start(config));
+    struct Blocker {
+        platform::ManualResetEvent entered;
+        platform::ManualResetEvent release;
+    } blocker;
+    REQUIRE(worker.Run(
+        [](void* context) noexcept {
+            auto& state = *static_cast<Blocker*>(context);
+            state.entered.Signal();
+            (void)state.release.Wait();
+        },
+        &blocker));
+    (void)blocker.entered.Wait();
+    uint32 ran = 0;
+    for (uint32 index = 0; index < 20; ++index) {
+        CHECK(worker.Run([](void* context) noexcept { ++*static_cast<uint32*>(context); }, &ran));
+    }
+
+    CHECK(scheduler.Stats().beyondLimit == 20);
+    blocker.release.Signal();
+    REQUIRE(scheduler.Shutdown());
+    CHECK(ran == 20);
+}
+
 // CancelToken(11.6절 7): 기본 token은 취소될 수 없고, source의 token 복사·이동·대입이 같은 표시를
 // 보며, source가 사라져도 token은 표시를 읽는다. 다른 스레드의 Cancel도 보인다(Join 뒤). 공유 상태
 // 할당 실패는 그 오류다.
