@@ -161,7 +161,8 @@ SharedPtr<TriangleMeshData> MakeGentleRidge(double bend, bool farFirst) noexcept
 }
 
 // y축과 나란한 줄로 이은 띠다(줄마다 x·z). 줄 사이마다 삼각형 둘이다.
-SharedPtr<TriangleMeshData> MakeStrip(Span<const Vec2d> lines) noexcept {
+SharedPtr<TriangleMeshData> MakeStrip(Span<const Vec2d> lines,
+                                      double halfWidth = LedgeHalfWidth) noexcept {
     auto made = SharedPtr<TriangleMeshData>::TryMake(LedgeAllocator(), LedgeAllocator());
     if (!made) {
         return {};
@@ -170,8 +171,8 @@ SharedPtr<TriangleMeshData> MakeStrip(Span<const Vec2d> lines) noexcept {
     TriangleMeshData& data = *made.Value();
     bool filled = true;
     for (usize line = 0; line < lines.Size(); ++line) {
-        const Vec3d corners[] = {{lines[line].x, -LedgeHalfWidth, lines[line].y},
-                                 {lines[line].x, LedgeHalfWidth, lines[line].y}};
+        const Vec3d corners[] = {{lines[line].x, -halfWidth, lines[line].y},
+                                 {lines[line].x, halfWidth, lines[line].y}};
         filled = filled && data.vertices.TryAppend(Span<const Vec3d>(corners)).IsOk();
         if (line == 0) {
             continue;
@@ -180,6 +181,43 @@ SharedPtr<TriangleMeshData> MakeStrip(Span<const Vec2d> lines) noexcept {
         const uint32 left = static_cast<uint32>(line - 1) * 2;
         const uint32 faces[] = {left, left + 2, left + 3, left, left + 3, left + 1};
         filled = filled && data.indices.TryAppend(Span<const uint32>(faces)).IsOk();
+    }
+
+    return filled ? Move(made.Value()) : SharedPtr<TriangleMeshData>{};
+}
+
+// 바닥 옆의 먼 꼭짓점 하나에 모이는 긴 삼각형들이다. y = −LedgeHalfWidth 줄을 따라 x가 늘수록 4도씩
+// 가팔라진다.
+SharedPtr<TriangleMeshData> MakeSteepeningFan() noexcept {
+    constexpr uint32 Blades = 12;
+    constexpr double Segment = 10.0;
+    constexpr double FirstSlope = 2.0;
+    constexpr double SlopeStep = 4.0;
+    constexpr uint32 Apex = 1;
+    auto made = SharedPtr<TriangleMeshData>::TryMake(LedgeAllocator(), LedgeAllocator());
+    if (!made) {
+        return {};
+    }
+
+    TriangleMeshData& data = *made.Value();
+    const Vec3d corners[] = {{0.0, -LedgeHalfWidth, 0.0},
+                             {0.0, 1000.0, 60.0},
+                             {-1000.0, 1000.0, 0.0},
+                             {-1000.0, -LedgeHalfWidth, 0.0}};
+    const uint32 faces[] = {0u, 2u, 3u, 0u, Apex, 2u};
+    bool filled = data.vertices.TryAppend(Span<const Vec3d>(corners)).IsOk() &&
+                  data.indices.TryAppend(Span<const uint32>(faces)).IsOk();
+    Vec3d corner = corners[0];
+    uint32 previous = 0;
+    for (uint32 blade = 0; blade < Blades; ++blade) {
+        const double slope =
+            math::DegreesToRadians(FirstSlope + SlopeStep * static_cast<double>(blade));
+        corner = corner + Vec3d(math::Cos(slope), 0.0, math::Sin(slope)) * Segment;
+        const auto next = static_cast<uint32>(data.vertices.Size());
+        const uint32 face[] = {previous, next, Apex};
+        filled = filled && data.vertices.TryPushBack(corner).IsOk() &&
+                 data.indices.TryAppend(Span<const uint32>(face)).IsOk();
+        previous = next;
     }
 
     return filled ? Move(made.Value()) : SharedPtr<TriangleMeshData>{};
@@ -1074,27 +1112,57 @@ TEST(PhysicsSweepFace_AllLowCurbAndDip) {
         CHECK(math::Abs(last.location.x + ProbeRadius) <= PointTolerance);
     }
 
-    // 바닥에서 파인 홈과, 4도로 완만하게 올랐다가 20도로 내려가는 언덕이다. 언덕의 내리막을 가르는
-    // 대각선도 지난다.
+    // 바닥에서 파인 홈과, 4도로 완만하게 올랐다가 20도로 내려가는 언덕이다. 좁은 띠에서는 언덕의
+    // 내리막을 가르는 대각선이, 닿은 자리에서 꼭대기 쪽으로 5도 이상 솟는다. 꼭대기는 이미
+    // 지나왔다.
+    constexpr double NarrowHalfWidth = 12.0;
+    constexpr double NarrowReach = 8.0;
     const double bottom = -DipRun * math::Tan(math::DegreesToRadians(DipSlope));
     const Vec2d dip[] = {Vec2d(-LedgeLength, 0.0), Vec2d(0.0, 0.0), Vec2d(DipRun, bottom),
                          Vec2d(2.0 * DipRun, 0.0), Vec2d(LedgeLength, 0.0)};
     const Vec2d hump[] = {Vec2d(-LedgeLength, 0.0), Vec2d(0.0, 0.0), Vec2d(20.0, 1.4),
                           Vec2d(30.0, -2.24), Vec2d(LedgeLength, -2.24)};
     for (const Span<const Vec2d> lines : {Span<const Vec2d>(dip), Span<const Vec2d>(hump)}) {
-        LedgeScene scene;
-        REQUIRE(scene.scene);
-        BodyShapeElement ground[] = {BodyShapeElement::DeformableTriangleMesh(MakeStrip(lines))};
-        ground[0].doubleSided = true;
-        REQUIRE(scene.Add(ground));
-        const Array<HitResult> hits =
-            scene.TraceAll(start + Forward * (0.5 * SweepReach), delta, box);
-        REQUIRE(!hits.IsEmpty());
-        for (const HitResult& hit : hits) {
-            CHECK(hit.startPenetrating);
-            CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
+        for (const bool narrow : {false, true}) {
+            LedgeScene scene;
+            REQUIRE(scene.scene);
+            BodyShapeElement ground[] = {BodyShapeElement::DeformableTriangleMesh(
+                MakeStrip(lines, narrow ? NarrowHalfWidth : LedgeHalfWidth))};
+            ground[0].doubleSided = true;
+            REQUIRE(scene.Add(ground));
+            const Vec3d from(-0.25 * LedgeLength, narrow ? 0.0 : start.y, start.z);
+            const Array<HitResult> hits =
+                scene.TraceAll(from, delta,
+                               CollisionShape::Box(Vec3d(
+                                   ProbeRadius, narrow ? NarrowReach : ProbeRadius, ProbeRadius)));
+            REQUIRE(!hits.IsEmpty());
+            for (const HitResult& hit : hits) {
+                CHECK(hit.startPenetrating);
+                CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
+            }
         }
     }
+}
+
+// 긴 삼각형들이 한 꼭짓점에 모이며 4도씩 가팔라져도, 바닥에서 5도 넘게 꺾인 첫 삼각형에 멈춘다.
+// 모두 같은 높은 꼭짓점을 가지므로, 이웃의 꼭대기를 넘지 않는다고 버리면 46도 비탈까지 지나간다.
+TEST(PhysicsSweepFace_AllSteepeningFan) {
+    constexpr double FloorDepth = 3.0;
+    constexpr double FirstSteepReach = 20.0;
+    LedgeScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement ground[] = {BodyShapeElement::DeformableTriangleMesh(MakeSteepeningFan())};
+    ground[0].doubleSided = true;
+    REQUIRE(scene.Add(ground));
+    const Array<HitResult> hits =
+        scene.TraceAll(Vec3d(-160.0, -40.0, ProbeRadius - FloorDepth), Vec3d(250.0, 0.0, 2.5),
+                       CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius)));
+    REQUIRE(!hits.IsEmpty());
+    const HitResult& last = hits[hits.Size() - 1];
+    CHECK(!last.startPenetrating);
+    CHECK(last.normal.x < 0.0);
+    const double front = last.location.x + ProbeRadius;
+    CHECK(front > 0.0 && front < FirstSteepReach);
 }
 
 // 촘촘한 바닥에 놓인 상자는 닿은 삼각형이 많다. 모든 hit의 법선이 바닥의 것이다.

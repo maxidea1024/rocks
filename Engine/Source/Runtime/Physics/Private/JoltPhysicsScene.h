@@ -573,10 +573,12 @@ private:
         // 축을 지형의 앞면 법선으로 바꿨지만 삼각형의 변으로 닿은 시작 겹침이다(RefineStartHits).
         bool edgeStart = false;
         // 모서리 접촉을 거를 때만 채운다(MarkSeamContacts): 맞은 원소의 번호, 이 hit를 대신해
-        // 남는 hit의 번호(자기가 남으면 자기 — 그 body의 hit 가운데 차례), 삼각형이 자기 면으로
-        // 닿았는지, 버릴 hit인지다.
+        // 남는 hit의 번호(자기가 남으면 자기 — 그 body의 hit 가운데 차례), 버린 hit까지 이어 오며
+        // 지나온 가장 높은 접촉(남는 면의 평면에서 잰 m), 삼각형이 자기 면으로 닿았는지, 버릴
+        // hit인지다.
         uint32 element = 0;
         uint32 keptBy = 0;
+        float passedHeight = 0.0f;
         bool faceContact = false;
         bool dropped = false;
     };

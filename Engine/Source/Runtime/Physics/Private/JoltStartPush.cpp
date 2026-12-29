@@ -135,22 +135,19 @@ bool IsFaceContact(const JPH::TransformedShape& target, const JPH::SubShapeID& s
 }
 
 bool ContinuesFace(const JPH::TransformedShape& target, const JPH::SubShapeID& face,
-                   JPH::Vec3Arg faceNormal, const JPH::SubShapeID& next,
-                   JPH::RVec3Arg contact) noexcept {
+                   JPH::Vec3Arg faceNormal, const JPH::SubShapeID& next, JPH::RVec3Arg contact,
+                   float& passedHeight) noexcept {
     JPH::Vec3 faceFront;
     JPH::Vec3 nextFront;
     if (!FrontNormal(target, face, faceFront) || !FrontNormal(target, next, nextFront)) {
         return false;
     }
 
-    if (math::Abs(faceFront.Dot(nextFront)) >= GentleBendCosine) {
-        return true;
-    }
-
+    const bool gentle = math::Abs(faceFront.Dot(nextFront)) >= GentleBendCosine;
     // 면으로 닿지 않았으면 형상이 면의 어느 쪽에 있는지 알 수 없다.
     const float side = faceFront.Dot(faceNormal);
     if (math::Abs(side) < ParallelCosine) {
-        return false;
+        return gentle;
     }
 
     const JPH::Vec3 up = side > 0.0f ? faceFront : -faceFront;
@@ -162,28 +159,15 @@ bool ContinuesFace(const JPH::TransformedShape& target, const JPH::SubShapeID& f
         return false;
     }
 
-    return StaysBelow(corners, up, base[0].Dot(up)) || !RisesFromOrigin(corners, nextFront, up);
-}
-
-bool ExtendsFace(const JPH::TransformedShape& target, const JPH::SubShapeID& face, JPH::Vec3Arg up,
-                 const JPH::SubShapeID& next, JPH::RVec3Arg contact) noexcept {
-    JPH::Vec3 faceFront;
-    JPH::Vec3 nextFront;
-    if (!FrontNormal(target, face, faceFront) || !FrontNormal(target, next, nextFront) ||
-        math::Abs(faceFront.Dot(nextFront)) < GentleBendCosine) {
+    // 꼭짓점은 contact 기준이라 평면의 높이도 contact에서 잰다.
+    const float plane = base[0].Dot(up);
+    if (!gentle && !StaysBelow(corners, up, plane + passedHeight) &&
+        RisesFromOrigin(corners, nextFront, up)) {
         return false;
     }
 
-    JPH::Shape::SupportingFace base;
-    JPH::Shape::SupportingFace corners;
-    target.GetSupportingFace(face, faceFront, contact, base);
-    target.GetSupportingFace(next, nextFront, contact, corners);
-    if (base.size() != TriangleCorners || corners.size() != TriangleCorners) {
-        return false;
-    }
-
-    const float top = math::Max(base[0].Dot(up), math::Max(base[1].Dot(up), base[2].Dot(up)));
-    return StaysBelow(corners, up, top);
+    passedHeight = math::Max(passedHeight, -plane);
+    return true;
 }
 
 } // namespace rocks::physics

@@ -114,26 +114,25 @@ public:
         }
 
         // 버린 이웃 대신 그 이웃을 대신한 면과 견준다. 이웃끼리만 견주면 조금씩 꺾이는 오르막이
-        // 통째로 버려진다. 버린 이웃보다 높이 솟지 않고 이어지는 것(내리막의 대각선 너머)은 이웃과
-        // 함께 버린다.
+        // 통째로 버려진다.
         const uint32 kept = hits_[index].keptBy;
         const QueryHitRecord& face = hits_[kept];
         const float length = face.axis.Length();
         // 변으로 닿은 면은 형상이 어느 쪽에 있는지 말해 주지 않는다.
         const JPH::Vec3 push =
             face.faceContact && length > 0.0f ? -face.axis / length : JPH::Vec3::sZero();
-        const bool extends =
-            kept != index && push.LengthSq() > 0.0f &&
-            ExtendsFace(target_, hits_[index].subShape, push, edge_.subShape, edge_.contact);
-        if (extends || ContinuesFace(target_, face.subShape, push, edge_.subShape, edge_.contact)) {
+        float height = hits_[index].passedHeight;
+        if (ContinuesFace(target_, face.subShape, push, edge_.subShape, edge_.contact, height)) {
             found = true;
             keptBy = kept;
+            passedHeight = height;
             ForceEarlyOut();
         }
     }
 
     bool found = false;
     uint32 keptBy = 0;
+    float passedHeight = 0.0f;
 
 private:
     static float StartDepth(const QueryHitRecord& record) noexcept {
@@ -253,6 +252,7 @@ Result<void> JoltPhysicsScene::MarkSeamContacts(const JPH::TransformedShape& tar
         if (collector.found) {
             record.dropped = true;
             record.keptBy = collector.keptBy;
+            record.passedHeight = collector.passedHeight;
         }
     }
 
