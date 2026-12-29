@@ -49,7 +49,7 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
               RbfNodeTests(),           PoseReaderNodeTests(),
               SplineNodeTests(),        SplineChainNodeTests(),
               CollisionNodeTests(),     AttributeNodeTests(),
-              ModuleNodeTests()}) {
+              ModuleNodeTests(),        CandidateNodeTests()}) {
             for (const StringView each : tested) {
                 if (each == key) {
                     return true;

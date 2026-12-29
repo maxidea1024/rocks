@@ -129,6 +129,30 @@ public:
     // 옮기거나 이을 때까지 쓰지 않는다.
     Result<void> CopyFrom(const ControlRigInstance& source) noexcept;
 
+    // --- 편집기가 커넥터를 이을 곳을 찾을 때(18.8절) ---
+    //
+    // 사용 예(module의 커넥터 하나의 후보를 고른다):
+    //   const RigExecuteResult built = rig.ConstructUntil(module, RigEvent::Construction, input);
+    //   if (!built.isComplete) { return Failed(built); }
+    //   candidates.Begin(connector);
+    //   ... rig.Hierarchy()의 요소를 걸러 candidates에 넣는다 ...
+    //   const RigExecuteResult ran = rig.Connect(candidates, input);
+
+    // 조립 rig를 module의 event 바로 앞까지만 만든다. module은 ControlRigData::modules의 번호이고
+    // event는 만들기 이벤트다: isAfterConstruction인 커넥터면 PostConstruction, 아니면
+    // Construction이다. 그때의 계층에는 그 커넥터에 이을 수 있는 요소와 module 자신의 요소만 있다.
+    //
+    // isComplete가 거짓이면 쓸 수 없다: 메모리가 모자랐거나(isOutOfMemory) 명령의 한도에 걸렸다. 이
+    // 뒤에 이벤트를 돌면 처음부터 다시 만든다.
+    RigExecuteResult ConstructUntil(uint32 module, RigEvent event,
+                                    const RigExecuteInput& input) noexcept;
+
+    // ConstructUntil이 멈춘 자리에서 그 모듈의 Connect 이벤트를 돈다. 그래프가 candidates에서
+    // 후보를 빼고 기본 대상을 고른다. 그 이벤트가 없으면 아무 일도 하지 않는다. 노드의 오류는
+    // 로그에 적는다. ConstructUntil이 끝난 바로 뒤에만 부른다(ROCKS_ASSERT).
+    RigExecuteResult Connect(RigConnectorCandidates& candidates,
+                             const RigExecuteInput& input) noexcept;
+
     RigHierarchy& Hierarchy() noexcept;
     const RigHierarchy& Hierarchy() const noexcept;
 
@@ -139,9 +163,18 @@ public:
 private:
     struct Body;
 
+    // 만들기가 멈추는 곳이다: module의 event 바로 앞.
+    struct ConstructionEnd {
+        RigEvent event = RigEvent::Construction;
+        uint32 module = 0;
+    };
+
     RigExecuteResult ExecuteEvent(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
-    // 만들었는지를 보지 않고 event가 뜻하는 이벤트들을 돈다.
-    RigExecuteResult RunSteps(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
+    // 만들기를 처음부터 시작할 수 있게 비우고 바탕의 계층을 넣는다. 거짓이면 메모리가 모자라다.
+    bool BeginConstruction() noexcept;
+    // 만들었는지를 보지 않고 event가 뜻하는 이벤트들을 돈다. end가 있으면 거기서 멈춘다.
+    RigExecuteResult RunSteps(RigEvent event, Name name, const RigExecuteInput& input,
+                              const ConstructionEnd* end = nullptr) noexcept;
 
     // 로그에 적을 이름이다. 얻지 못하면 비어 있다.
     NameLease NameText(Name name) const noexcept;

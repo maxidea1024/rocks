@@ -23,6 +23,7 @@ class CollisionQuery;
 class ControlRigBones;
 class RigAttributeAccess;
 class RigConnections;
+class RigConnectorCandidates;
 class RigDebugOutput;
 class RigProgramRunner;
 
@@ -105,6 +106,11 @@ public:
     // 이 모듈의 커넥터가 이은 것이다. 커넥터가 없는 rig면 nullptr이다.
     const RigConnections* Connections() const noexcept {
         return connections_;
+    }
+
+    // Connect 이벤트에서 고를 후보다. 다른 이벤트에서는 nullptr이고 노드는 NotAllowed를 알린다.
+    const RigConnectorCandidates* Candidates() const noexcept {
+        return candidates_;
     }
 
     // 프로그램에서 이 노드의 번호다. RigDebugOutput::Print에 준다.
@@ -277,6 +283,7 @@ protected:
 
     RigHierarchy* hierarchy_ = nullptr;
     RigAttributeAccess* attributes_ = nullptr;
+    RigConnectorCandidates* candidates_ = nullptr;
 
 private:
     friend class RigProgramRunner;

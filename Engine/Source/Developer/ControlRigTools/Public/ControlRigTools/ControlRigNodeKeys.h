@@ -12,6 +12,7 @@ inline constexpr StringView ControlRigInteractionNodeKey = "Rig.Interaction";
 inline constexpr StringView ControlRigPostConstructionNodeKey = "Rig.PostConstruction";
 inline constexpr StringView ControlRigPreForwardNodeKey = "Rig.PreForward";
 inline constexpr StringView ControlRigPostForwardNodeKey = "Rig.PostForward";
+inline constexpr StringView ControlRigConnectNodeKey = "Rig.Connect";
 inline constexpr StringView ControlRigNamedEventNodeKey = "Rig.NamedEvent";
 inline constexpr StringView ControlRigCallEventNodeKey = "Rig.CallEvent";
 inline constexpr StringView ControlRigSequenceNodeKey = "Rig.Sequence";

@@ -100,8 +100,9 @@ void RigModuleRuns::BeginConstruction() noexcept {
     }
 }
 
-uint32 RigModuleRuns::Execute(RigEvent event, Name name, const RigExecuteInput& input,
+uint32 RigModuleRuns::Execute(RigEvent event, Name name, const RigExecuteInput& input, uint32 count,
                               RigExecuteResult& result) noexcept {
+    ROCKS_ASSERT(count <= runs_.Size());
     const bool isConstructing = IsConstructionEvent(event);
     // 만들기는 이벤트가 없어도 요소를 넣고 커넥터를 잇는다.
     if (!isConstructing && !HasEvent(event, name)) {
@@ -109,7 +110,7 @@ uint32 RigModuleRuns::Execute(RigEvent event, Name name, const RigExecuteInput& 
     }
 
     RigExecuteInput run = input;
-    for (uint32 module = 0; module < runs_.Size(); ++module) {
+    for (uint32 module = 0; module < count; ++module) {
         Run& entry = *runs_[module];
         bool canRun = entry.state == State::Ready;
         if (isConstructing) {
@@ -148,6 +149,28 @@ uint32 RigModuleRuns::Execute(RigEvent event, Name name, const RigExecuteInput& 
     }
 
     return NoModule;
+}
+
+uint32 RigModuleRuns::Connect(uint32 module, RigEvent constructing, const RigExecuteInput& input,
+                              RigExecuteResult& result) noexcept {
+    Run& entry = *runs_[module];
+    entry.connections.SetConstructed(constructing == RigEvent::PostConstruction);
+    entry.connections.Refresh(*hierarchy_);
+    if (!ReceiveVariables(module, input.maxInstructions, result)) {
+        return module;
+    }
+
+    const uint32 found = rig_->modules[module].rig->program->FindEvent(RigEvent::Connect, Name());
+    if (found == RigProgram::NoIndex) {
+        return NoModule;
+    }
+
+    RigExecuteInput run = input;
+    run.module = module;
+    run.connections = &entry.connections;
+    run.maxInstructions = input.maxInstructions - result.instructionCount;
+    result.Add(entry.runner.Execute(found, run));
+    return result.isComplete ? uint32(NoModule) : module;
 }
 
 Result<bool> RigModuleRuns::Prepare(uint32 module, RigEvent event) noexcept {

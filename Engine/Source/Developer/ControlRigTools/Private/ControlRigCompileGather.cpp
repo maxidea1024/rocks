@@ -31,6 +31,8 @@ RigEvent EventOf(ControlRigFlowKind kind) noexcept {
         return RigEvent::PreForward;
     case ControlRigFlowKind::PostForward:
         return RigEvent::PostForward;
+    case ControlRigFlowKind::Connect:
+        return RigEvent::Connect;
     case ControlRigFlowKind::NamedEvent:
         return RigEvent::Named;
     default:

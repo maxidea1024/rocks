@@ -18,6 +18,11 @@ public:
         return attributes_;
     }
 
+    // Connect 이벤트에서 고를 후보다. 다른 이벤트에서는 nullptr이다.
+    RigConnectorCandidates* Candidates() const noexcept {
+        return candidates_;
+    }
+
     // 요소를 더하고 빼는 쪽이다. Construction이 아니면 NotAllowed를 알리고 nullptr이다. 구조를
     // 바꾸면 전에 찾은 요소의 번호는 낡는다.
     RigHierarchyBuilder* Builder() noexcept;

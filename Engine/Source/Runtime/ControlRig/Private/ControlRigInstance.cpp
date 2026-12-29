@@ -11,6 +11,7 @@
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Atomics.h>
@@ -47,6 +48,8 @@ StringView EventText(RigEvent event) noexcept {
         return "PreForward";
     case RigEvent::PostForward:
         return "PostForward";
+    case RigEvent::Connect:
+        return "Connect";
     case RigEvent::Named:
         break;
     }
@@ -165,6 +168,8 @@ struct ControlRigInstance::Body {
     usize loggedFailures = 0;
     usize loggedDropped = 0;
     usize loggedStops = 0;
+    // ConstructUntil이 멈춘 곳이다. 다시 만들기 시작하면 비운다.
+    Optional<ConstructionEnd> end;
     usize loggedNotices = 0;
     uint64 serial = 0;
     // 마지막으로 만든 결과다.
@@ -281,29 +286,10 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
         return body.state == Body::State::Ready;
     }
 
-    body.construction = RigExecuteResult();
-    body.construction.isComplete = false;
-    // 만들기와 다른 이벤트가 함께 부르는 노드가 앞의 프레임을 이어받지 않게 한다.
-    body.runner.ClearFailures();
-    body.runner.ResetState();
-    body.modules.BeginConstruction();
-    body.loggedFailures = 0;
-    if (!body.kept.Collect(body.hierarchy)) {
+    if (!BeginConstruction()) {
         return false;
     }
 
-    // 여기부터 끝까지 만들 때까지는 계층이 온전하지 않다. 앞의 요소의 번호를 쓰지 못하게 한다.
-    body.serial = 0;
-    if (!body.hierarchy.CopyFrom(rig_->hierarchy)) {
-        return false;
-    }
-
-    if (options_.usesMeshReferencePose && bones_ &&
-        !control_rig_instance::PlaceMeshPose(body.hierarchy, *bones_, allocator_)) {
-        return false;
-    }
-
-    body.hierarchy.ResetToInitial();
     RigExecuteInput construction = input;
     construction.deltaSeconds = 0.0;
     const RigExecuteResult result = RunSteps(RigEvent::Construction, Name(), construction);
@@ -332,6 +318,35 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     body.construction = result;
     body.serial = platform::AtomicFetchAdd(&control_rig_instance::constructionCount, uint64{1}) + 1;
     body.state = Body::State::Ready;
+    return true;
+}
+
+bool ControlRigInstance::BeginConstruction() noexcept {
+    Body& body = *body_;
+    body.end.Reset();
+    body.construction = RigExecuteResult();
+    body.construction.isComplete = false;
+    // 만들기와 다른 이벤트가 함께 부르는 노드가 앞의 프레임을 이어받지 않게 한다.
+    body.runner.ClearFailures();
+    body.runner.ResetState();
+    body.modules.BeginConstruction();
+    body.loggedFailures = 0;
+    if (!body.kept.Collect(body.hierarchy)) {
+        return false;
+    }
+
+    // 여기부터 끝까지 만들 때까지는 계층이 온전하지 않다. 앞의 요소의 번호를 쓰지 못하게 한다.
+    body.serial = 0;
+    if (!body.hierarchy.CopyFrom(rig_->hierarchy)) {
+        return false;
+    }
+
+    if (options_.usesMeshReferencePose && bones_ &&
+        !control_rig_instance::PlaceMeshPose(body.hierarchy, *bones_, allocator_)) {
+        return false;
+    }
+
+    body.hierarchy.ResetToInitial();
     return true;
 }
 
@@ -396,12 +411,64 @@ RigExecuteResult ControlRigInstance::ExecuteEvent(RigEvent event, Name name,
     return RunSteps(event, name, input);
 }
 
+RigExecuteResult ControlRigInstance::ConstructUntil(uint32 module, RigEvent event,
+                                                    const RigExecuteInput& input) noexcept {
+    ROCKS_ASSERT(IsBound() && module < body_->modules.Count() && IsConstructionEvent(event));
+    Body& body = *body_;
+    RigExecuteResult result;
+    result.isComplete = false;
+    if (body.state == Body::State::Broken) {
+        return result;
+    }
+
+    // 끝까지 만들지 않으므로 다음 실행은 다시 만든다.
+    body.state = Body::State::Requested;
+    if (!BeginConstruction()) {
+        result.isOutOfMemory = true;
+        return result;
+    }
+
+    RigExecuteInput construction = input;
+    construction.deltaSeconds = 0.0;
+    const ConstructionEnd end{event, module};
+    result = RunSteps(RigEvent::Construction, Name(), construction, &end);
+    result.isComplete = result.isComplete && !result.isOutOfMemory;
+    if (result.isComplete) {
+        body.end = end;
+    }
+
+    return result;
+}
+
+RigExecuteResult ControlRigInstance::Connect(RigConnectorCandidates& candidates,
+                                             const RigExecuteInput& input) noexcept {
+    ROCKS_ASSERT(IsBound() && body_->state == Body::State::Requested && body_->end.HasValue());
+    Body& body = *body_;
+    const ConstructionEnd end = *body.end;
+    RigExecuteInput run = input;
+    run.deltaSeconds = 0.0;
+    run.bones = bones_.Get();
+    run.candidates = &candidates;
+    // 앞의 모듈을 만들다 난 것은 이 이벤트의 오류가 아니다.
+    (void)body.modules.TakeFailures(end.module);
+    RigExecuteResult result;
+    const uint32 stopped = body.modules.Connect(end.module, end.event, run, result);
+    if (!result.isComplete) {
+        body.NoteStop(RigEvent::Connect, Name(), stopped);
+    }
+
+    LogFailures(body.modules.TakeFailures(end.module));
+    return result;
+}
+
 RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
-                                              const RigExecuteInput& input) noexcept {
+                                              const RigExecuteInput& input,
+                                              const ConstructionEnd* end) noexcept {
     Body& body = *body_;
     RigExecuteInput run = input;
     run.bones = bones_.Get();
     run.connections = body.connections.IsEmpty() ? nullptr : &body.connections;
+    run.candidates = nullptr;
     RigExecuteResult result;
     for (const RigEvent step : control_rig_instance::StepsOf(event)) {
         if (IsConstructionEvent(step)) {
@@ -419,7 +486,9 @@ RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
         uint32 stopped = RigHierarchy::NoModule;
         if (result.isComplete && !body.modules.IsEmpty()) {
             run.maxInstructions = input.maxInstructions;
-            stopped = body.modules.Execute(step, name, run, result);
+            const uint32 count =
+                end != nullptr && end->event == step ? end->module : body.modules.Count();
+            stopped = body.modules.Execute(step, name, run, count, result);
         }
 
         if (!result.isComplete) {
@@ -428,7 +497,8 @@ RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
         }
 
         // 만들기는 메모리가 모자라면 처음부터 다시 한다.
-        if (result.isOutOfMemory && IsConstructionEvent(step)) {
+        if ((result.isOutOfMemory && IsConstructionEvent(step)) ||
+            (end != nullptr && end->event == step)) {
             break;
         }
     }
@@ -518,6 +588,7 @@ Result<void> ControlRigInstance::CopyFrom(const ControlRigInstance& source) noex
     body.loggedFailures = from.loggedFailures;
     body.loggedDropped = from.loggedDropped;
     body.loggedStops = from.loggedStops;
+    body.end = from.end;
     body.loggedNotices = from.loggedNotices;
     body.serial = from.serial;
     body.construction = from.construction;

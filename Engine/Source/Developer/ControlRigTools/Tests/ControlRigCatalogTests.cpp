@@ -87,6 +87,7 @@ TEST(ControlRigCatalog_DescribesFlowPins) {
     CHECK(are(ControlRigPostConstructionNodeKey, {">Then"}));
     CHECK(are(ControlRigPreForwardNodeKey, {">Then"}));
     CHECK(are(ControlRigPostForwardNodeKey, {">Then"}));
+    CHECK(are(ControlRigConnectNodeKey, {">Then"}));
     CHECK(are(ControlRigNamedEventNodeKey, {">Then"}));
     CHECK(are(ControlRigCallEventNodeKey, {"Execute", ">Then"}));
     CHECK(are(ControlRigSequenceNodeKey, {"Execute", ">Then0", ">Then1"}));

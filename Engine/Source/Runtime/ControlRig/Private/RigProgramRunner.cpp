@@ -61,6 +61,7 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     context.attributes_ = input.attributes;
     context.module_ = input.module;
     context.connections_ = input.connections;
+    context.candidates_ = input.candidates;
     context.rigToWorld_ = input.rigToWorld;
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;

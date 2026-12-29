@@ -13,6 +13,7 @@ enum class ControlRigFlowKind : uint8 {
     PostConstruction,
     PreForward,
     PostForward,
+    Connect,
     NamedEvent,
     CallEvent,
     Sequence,

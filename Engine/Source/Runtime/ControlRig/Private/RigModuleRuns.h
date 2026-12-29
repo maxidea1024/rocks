@@ -62,8 +62,13 @@ public:
     //
     // input.maxInstructions는 밖에서 부른 실행 하나의 한도이고, result.instructionCount가 이미 쓴
     // 수다. 돈 것을 result에 더한다. 한도에 걸려 멈추면 그 모듈의 번호이고, 아니면 NoModule이다.
-    // 만들기는 메모리가 모자라도 멈춘다(result.isOutOfMemory).
-    uint32 Execute(RigEvent event, Name name, const RigExecuteInput& input,
+    // 만들기는 메모리가 모자라도 멈춘다(result.isOutOfMemory). 앞의 count개 모듈만 돈다.
+    uint32 Execute(RigEvent event, Name name, const RigExecuteInput& input, uint32 count,
+                   RigExecuteResult& result) noexcept;
+
+    // module의 Connect를 돈다. 이 모듈의 constructing(만들기 이벤트) 바로 앞까지 만든 채여야 한다.
+    // 값은 Execute와 같다.
+    uint32 Connect(uint32 module, RigEvent constructing, const RigExecuteInput& input,
                    RigExecuteResult& result) noexcept;
 
     // 만들기가 끝난 뒤에 부른다. bones는 메시의 뼈대이고 없으면 nullptr이다.

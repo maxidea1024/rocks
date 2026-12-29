@@ -445,6 +445,20 @@ constexpr ControlRigFlowNodeType FlowNodes[] = {
      .keywords = "End Update Tick Forwards After",
      .tooltip = "Runs every update after the forward solve. In a modular rig, it runs after the "
                 "forward solve of all modules."},
+    {.kind = Kind::Connect,
+     .key = ControlRigConnectNodeKey,
+     .pins = EventPins,
+     .describePins = nullptr,
+     .properties = nullptr,
+     .anyTypes = {},
+     .anyAcceptsArrays = false,
+     .isSinglePerDocument = true,
+     .displayName = "Connect Event",
+     .category = "Events",
+     .keywords = "Connector Resolve Candidates Matches Module",
+     .tooltip = "Runs in the editor when it looks for items that a connector of this module can "
+                "use. It can discard candidates and choose the default targets. It does not run "
+                "in the game."},
     {.kind = Kind::NamedEvent,
      .key = ControlRigNamedEventNodeKey,
      .pins = EventPins,

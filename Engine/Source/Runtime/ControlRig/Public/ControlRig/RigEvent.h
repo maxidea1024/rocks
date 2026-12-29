@@ -22,10 +22,12 @@ enum class RigEvent : uint8 {
     // Forward의 앞이다. 조립 rig에서는 모든 모듈의 Forward보다 앞선다.
     PreForward = 6,
     // Forward의 뒤다. 조립 rig에서는 모든 모듈의 Forward보다 뒤다.
-    PostForward = 7
+    PostForward = 7,
+    // 편집기가 모듈의 커넥터를 이을 곳을 고를 때 돈다. 게임에서는 돌지 않는다(18.8절).
+    Connect = 8
 };
 
-inline constexpr uint32 RigEventCount = 8;
+inline constexpr uint32 RigEventCount = 9;
 
 // 계층의 구조를 바꿀 수 있는 이벤트인지다.
 constexpr bool IsConstructionEvent(RigEvent event) noexcept {

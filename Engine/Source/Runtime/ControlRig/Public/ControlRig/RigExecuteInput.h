@@ -12,6 +12,7 @@ class CollisionQuery;
 class ControlRigBones;
 class RigAttributeAccess;
 class RigConnections;
+class RigConnectorCandidates;
 class RigDebugOutput;
 
 // 이벤트를 한 번 실행할 때 밖에서 주는 것이다(Docs/Design/ControlRig 4.1절).
@@ -43,6 +44,9 @@ struct RigExecuteInput {
     uint32 module = RigHierarchy::NoModule;
     // module의 커넥터가 이은 것이다. 커넥터가 없는 rig면 nullptr이다. 부르는 동안만 쓴다.
     const RigConnections* connections = nullptr;
+    // Connect에서 고를 후보다(18.8절). 다른 이벤트에서는 nullptr이다. ControlRigInstance::Connect가
+    // 채운다.
+    RigConnectorCandidates* candidates = nullptr;
     // 편집기에서 끌고 있는 컨트롤들의 전체 이름이다. 조립 rig에서 Interaction은 이 컨트롤을 가진
     // 모듈만 돈다. 다른 이벤트와 보통 rig는 보지 않는다. 부르는 동안만 쓴다.
     Span<const Name> draggedControls;
