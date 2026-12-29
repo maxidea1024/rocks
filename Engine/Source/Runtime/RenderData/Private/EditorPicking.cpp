@@ -2,6 +2,7 @@
 
 #include <Platform/Memory.h>
 #include <RenderData/RenderIdAllocator.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <Shared/EditorPickLayout.h>
 
 namespace rocks::render {
@@ -10,6 +11,8 @@ static_assert(RenderIdAllocator::DefaultMaxGeneration < EditorPickElementGenerat
               "render instance generations never reach the editor pick element marker");
 static_assert(RenderIdIndexLimit <= EditorPickTerrainMarker,
               "render id indexes never reach the editor pick terrain marker");
+static_assert(RenderMaxInstanceLods == EditorPickMaxLodValue,
+              "every instance LOD number fits the editor pick entry");
 
 namespace {
 
@@ -152,6 +155,17 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
         }
     }
 
+    if (!result.lods.IsEmpty() && (!point || result.lods.Size() != instanceCount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < result.lods.Size(); ++index) {
+        if (result.lods[index] != EditorPickNoLod &&
+            (result.instances[index].IsNull() || result.lods[index] >= EditorPickMaxLodValue)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     for (const uint32 element : result.elements) {
         if (element > EditorPickMaxElementProxies || (!point && element == 0)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -220,7 +234,10 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
 
         const uint32 section =
             result.sections.IsEmpty() ? EditorPickNoSection : result.sections[entry];
-        WriteTexel(texels, texel + 4, section == EditorPickNoSection ? 0u : section + 1u);
+        const uint8 lod = result.lods.IsEmpty() ? EditorPickNoLod : result.lods[entry];
+        WriteTexel(texels, texel + 4,
+                   (section == EditorPickNoSection ? 0u : section + 1u) |
+                       ((lod == EditorPickNoLod ? 0u : lod + 1u) << EditorPickEntryLodShift));
     }
 
     return Result<void>::Success();
@@ -275,6 +292,7 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
     out.instanceSlots.Clear();
     out.elements.Clear();
     out.sections.Clear();
+    out.lods.Clear();
     out.terrains.Clear();
     const bool point = kind == EditorPickKindPointValue;
     if (auto reserved = out.instances.TryReserve(count); !reserved) {
@@ -297,6 +315,10 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
         if (auto reserved = out.sections.TryReserve(count); !reserved) {
             return reserved;
         }
+
+        if (auto reserved = out.lods.TryReserve(count); !reserved) {
+            return reserved;
+        }
     }
 
     for (uint32 entry = 0; entry < count; ++entry) {
@@ -305,17 +327,20 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
         const uint32 index = ReadTexel(bytes, texel);
         const uint32 generation = ReadTexel(bytes, texel + 1);
         const EditorPickInstanceSlot slot{ReadTexel(bytes, texel + 2), ReadTexel(bytes, texel + 3)};
-        // 섹션 + 1이다(0 = 없음 — 점의 인스턴스 칸에만 있다, 49.10절 SP-RN2d).
-        const uint32 section = ReadTexel(bytes, texel + 4);
+        // 섹션 + 1과 LOD + 1이다(0 = 없음 — 점의 인스턴스 칸에만 있다, 49.10절 SP-RN2d).
+        const uint32 drawn = ReadTexel(bytes, texel + 4);
+        const uint32 section = drawn & EditorPickMaxSectionValue;
+        const uint32 lod = drawn >> EditorPickEntryLodShift;
         const bool element = generation == EditorPickElementGenerationValue;
         const bool instance = !element && generation != 0 && (index & EditorPickTerrainMarker) == 0;
         if ((slot.IsNull() && slot.slot != 0) || (!slot.IsNull() && !instance) ||
-            section > EditorPickMaxSectionValue || (section != 0 && (!point || !instance))) {
+            lod > EditorPickMaxLodValue || (drawn != 0 && (!point || !instance))) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
         if (point) {
             (void)out.sections.TryPushBack(section == 0 ? EditorPickNoSection : section - 1u);
+            (void)out.lods.TryPushBack(lod == 0 ? EditorPickNoLod : static_cast<uint8>(lod - 1u));
         }
 
         if (element) {

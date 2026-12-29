@@ -55,21 +55,20 @@ struct DamageBench {
 
     // row를 빼고 같은 packet에서 add를 더하며 lods를 준다.
     bool Replace(uint32 row, uint32 generation, const RenderInstanceAdd& add,
-                 Span<const RenderVirtualTextureLod> lods) noexcept {
+                 Span<const RenderInstanceLod> lods) noexcept {
         const RenderInstanceId old = InstanceId(row, generation);
-        const RenderVirtualTextureLods list{add.id, lods};
+        const RenderInstanceLods list{add.id, lods};
         SceneChangeList changes;
         changes.removes = Span<const RenderInstanceId>(&old, 1);
         changes.adds = Span<const RenderInstanceAdd>(&add, 1);
-        changes.virtualTextureLods =
-            Span<const RenderVirtualTextureLods>(&list, lods.IsEmpty() ? 0 : 1);
+        changes.instanceLods = Span<const RenderInstanceLods>(&list, lods.IsEmpty() ? 0 : 1);
         return Step(changes) && scene.IsAlive(add.id);
     }
 
-    bool SendLods(RenderInstanceId id, Span<const RenderVirtualTextureLod> lods) noexcept {
-        const RenderVirtualTextureLods list{id, lods};
+    bool SendLods(RenderInstanceId id, Span<const RenderInstanceLod> lods) noexcept {
+        const RenderInstanceLods list{id, lods};
         SceneChangeList changes;
-        changes.virtualTextureLods = Span<const RenderVirtualTextureLods>(&list, 1);
+        changes.instanceLods = Span<const RenderInstanceLods>(&list, 1);
         return Step(changes);
     }
 
@@ -456,16 +455,16 @@ TEST(VirtualTextureSceneDamage_FollowsSlotDataAndLargeUpdates) {
 TEST(VirtualTextureSceneDamage_LodListsHideTheCameraLod) {
     DamageBench bench;
     REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(1), bench.mesh.desc));
-    const RenderVirtualTextureLod lods[] = {{0, BoxMeshId(0), DrawSectionMaterials},
-                                            {1, BoxMeshId(1), DrawSectionMaterials}};
+    const RenderInstanceLod lods[] = {{0, BoxMeshId(0), DrawSectionMaterials},
+                                      {1, BoxMeshId(1), DrawSectionMaterials}};
     REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
     REQUIRE(bench.SendLods(InstanceId(0), lods));
     CHECK(bench.Boxes().Size() == 1);
     CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 2 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
     REQUIRE(bench.SendLods(InstanceId(0), lods));
     CHECK(bench.Boxes().IsEmpty() && bench.meshes.UserCount(BoxMeshId(1)) == 1);
-    REQUIRE(bench.scene.VirtualTextureRows().Lods(0).Size() == 2);
-    CHECK(bench.scene.VirtualTextureRows().Lods(0)[1].mesh == BoxMeshId(1));
+    REQUIRE(bench.scene.InstanceLods().Lods(0).Size() == 2);
+    CHECK(bench.scene.InstanceLods().Lods(0)[1].mesh == BoxMeshId(1));
 
     // 새 행의 번호는 달라도 된다.
     RenderInstanceAdd coarse = DamageBench::Painted(
@@ -487,7 +486,7 @@ TEST(VirtualTextureSceneDamage_LodListsHideTheCameraLod) {
     coarse.desc.virtualTexture.lodBias = 1;
     REQUIRE(bench.Replace(3, 3, coarse, {}));
     CHECK(!bench.Boxes().IsEmpty());
-    CHECK(bench.scene.VirtualTextureRows().Lods(3).IsEmpty());
+    CHECK(bench.scene.InstanceLods().Lods(3).IsEmpty());
     CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 0 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
 }
 
@@ -529,7 +528,7 @@ TEST(VirtualTextureSceneDamage_FollowsMaterialsOfListedLods) {
     TestMaterial distant(bench.allocator, TestMaterialOptions{});
     constexpr RenderMaterialId DistantId{SlotHandle{1, 1}};
     REQUIRE(distant.ready && bench.materials.table.Add(DistantId, distant.Desc()));
-    const RenderVirtualTextureLod lods[] = {
+    const RenderInstanceLod lods[] = {
         {0, BoxMeshId(0), DrawSectionMaterials},
         {1, BoxMeshId(1), Span<const RenderMaterialId>(&DistantId, 1)}};
     REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
@@ -553,33 +552,33 @@ TEST(VirtualTextureSceneDamage_RefusesBrokenLodLists) {
     REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(1), bench.mesh.desc));
     REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
     REQUIRE(bench.Add(InstanceAddOf(1, TranslationOf(0.0))));
-    const RenderVirtualTextureLod good[] = {{0, BoxMeshId(0), DrawSectionMaterials},
-                                            {2, BoxMeshId(1), DrawSectionMaterials}};
+    const RenderInstanceLod good[] = {{0, BoxMeshId(0), DrawSectionMaterials},
+                                      {2, BoxMeshId(1), DrawSectionMaterials}};
     REQUIRE(bench.SendLods(InstanceId(0), good));
     REQUIRE(bench.scene.ContractViolations() == 0);
 
     constexpr RenderMaterialId Missing{SlotHandle{40, 1}};
-    const RenderVirtualTextureLod sameLod[] = {good[0], {0, BoxMeshId(1), DrawSectionMaterials}};
-    const RenderVirtualTextureLod noMesh[] = {{0, BoxMeshId(9), DrawSectionMaterials}};
-    const RenderVirtualTextureLod noSections[] = {{0, BoxMeshId(0), {}}};
-    const RenderVirtualTextureLod noMaterial[] = {
+    const RenderInstanceLod sameLod[] = {good[0], {0, BoxMeshId(1), DrawSectionMaterials}};
+    const RenderInstanceLod noMesh[] = {{0, BoxMeshId(9), DrawSectionMaterials}};
+    const RenderInstanceLod noSections[] = {{0, BoxMeshId(0), {}}};
+    const RenderInstanceLod noMaterial[] = {
         {0, BoxMeshId(0), Span<const RenderMaterialId>(&Missing, 1)}};
-    RenderVirtualTextureLod tooMany[RenderMaxVirtualTextureLods + 1];
-    for (usize lod = 0; lod < RenderMaxVirtualTextureLods + 1; ++lod) {
+    RenderInstanceLod tooMany[RenderMaxInstanceLods + 1];
+    for (usize lod = 0; lod < RenderMaxInstanceLods + 1; ++lod) {
         tooMany[lod] = {static_cast<uint32>(lod), BoxMeshId(0), DrawSectionMaterials};
     }
 
-    const RenderVirtualTextureLods broken[] = {
-        {InstanceId(0), sameLod},    {InstanceId(0), noMesh},  {InstanceId(0), noSections},
-        {InstanceId(0), noMaterial}, {InstanceId(0), tooMany}, {InstanceId(1), good},
-        {InstanceId(0, 7), good}};
+    const RenderInstanceLods broken[] = {{InstanceId(0), sameLod},    {InstanceId(0), noMesh},
+                                         {InstanceId(0), noSections}, {InstanceId(0), noMaterial},
+                                         {InstanceId(0), tooMany},    {InstanceId(1), good},
+                                         {InstanceId(0, 7), good}};
     SceneChangeList changes;
-    changes.virtualTextureLods = broken;
+    changes.instanceLods = broken;
     REQUIRE(bench.Step(changes));
     CHECK(bench.scene.ContractViolations() == 7);
     CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
-    REQUIRE(bench.scene.VirtualTextureRows().Lods(0).Size() == 2);
-    CHECK(bench.scene.VirtualTextureRows().Lods(0)[1].lod == 2);
+    REQUIRE(bench.scene.InstanceLods().Lods(0).Size() == 2);
+    CHECK(bench.scene.InstanceLods().Lods(0)[1].lod == 2);
     CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 3 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
 }
 

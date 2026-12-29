@@ -512,4 +512,22 @@ TEST(RenderInstanceGroup_ReserveFailureKeepsTheGroup) {
     CHECK(CurrentX(group, 499) == 49900.0f);
 }
 
+// 장면은 새 인스턴스의 용량을 잡은 뒤 묶음을 비우고 갱신을 적용한다. 비워도 잡은 용량이 남는다.
+TEST(RenderInstanceGroup_ResetKeepsTheReservedSpace) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    RenderInstanceGroup group(failing);
+    RenderInstanceGroupValues values = GroupValues(10, 2);
+    values.lodSelection = render::RenderInstanceLodSelection::Instance;
+    const RenderInstanceGroupUpdate update =
+        AllSlots(LineScene::Id, values, MakeLinePayload(system, 10, 100.0, 2));
+    REQUIRE(group.Reserve(update));
+    group.Reset();
+    failing.FailOnAttempt(1);
+    REQUIRE(group.Violation(update, 1) == nullptr);
+    (void)group.Apply(update, 1);
+    CHECK(failing.Attempts() == 0);
+    CHECK(group.SlotCount() == 10 && group.LiveCount() == 10);
+}
+
 } // namespace render_instance_group_tests_file

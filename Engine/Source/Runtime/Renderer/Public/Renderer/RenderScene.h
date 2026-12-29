@@ -28,6 +28,7 @@
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/VirtualTexturePreloadRequest.h>
+#include <Renderer/SceneInstanceLods.h>
 #include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -377,6 +378,16 @@ public:
         return rows_[row].worldOffsetExtent;
     }
 
+    // 행의 메시만 본 켜진 WPO와 그 최대 변위(cm)다. LOD 목록이 있는 묶음의 위 두 값은 모든 LOD를
+    // 합친 것이다. 첫 LOD만 그리는 쪽(광선 장면, voxel, 거리장, Radia)이 쓴다(55.6절).
+    bool FirstLodWorldOffsetActive(uint32 row) const noexcept {
+        return rows_[row].firstLodWorldOffsetActive;
+    }
+
+    float FirstLodWorldOffsetExtent(uint32 row) const noexcept {
+        return rows_[row].firstLodWorldOffsetExtent;
+    }
+
     // 모든 pass에서 뒷면도 그리는가다(RenderInstanceDesc::drawBackFaces — 53.3절).
     bool DrawsBackFaces(uint32 row) const noexcept {
         return drawsBackFaces_[row];
@@ -475,9 +486,35 @@ public:
     }
 
     // 행의 그리기 항목이다(Draw section마다 pass별 — section 순, 같은 section 안은 PositionDepth·
-    // MaterialDepth·Velocity·MaterialVelocity·BasePass 순).
+    // MaterialDepth·Velocity·MaterialVelocity·BasePass 순). LOD 목록이 있는 묶음도 행의 메시
+    // 것만이다.
     Span<const DrawItemKey> DrawItems(uint32 row) const noexcept {
         return rows_[row].items.View();
+    }
+
+    // 행의 LOD 목록이다(55.6절, VirtualTexture 6.2.1절).
+    const SceneInstanceLods& InstanceLods() const noexcept {
+        return instanceLods_;
+    }
+
+    // 카메라마다 LOD를 고르는 묶음인가다(55.6절): 목록에 LOD가 둘 이상이고 첫 LOD가 행의 메시이며,
+    // 묶음 값이 고르라고 하고, 편집 화면이 섹션을 숨기거나 외곽선에서 빼지 않았다. 거짓이면 모든
+    // 인스턴스를 DrawItems로 그린다.
+    bool SelectsInstanceLods(uint32 row) const noexcept;
+
+    // 행이 그리기 항목을 가진 LOD의 수다. 목록이 없으면 1이다.
+    uint32 DrawLodCount(uint32 row) const noexcept {
+        return 1u + static_cast<uint32>(CoarserLods(row).Size());
+    }
+
+    // LOD 하나의 그리기 항목과 섹션 상태다. order는 목록의 순번(< DrawLodCount)이고, 0은
+    // DrawItems와 SectionStates다. 카메라가 고른 LOD(InstanceLodSelection)만 이것으로 그린다.
+    Span<const DrawItemKey> LodDrawItems(uint32 row, uint32 order) const noexcept {
+        return order == 0 ? DrawItems(row) : CoarserLods(row)[order - 1].items.View();
+    }
+
+    Span<const SectionState> LodSectionStates(uint32 row, uint32 order) const noexcept {
+        return order == 0 ? SectionStates(row) : CoarserLods(row)[order - 1].states.View();
     }
 
     // 변위 한도가 없는 WPO가 켜져 있는가다. bounds 밖으로 움직일 수 있어 bounds로 버리지 못한다.
@@ -762,15 +799,16 @@ private:
     // 가상 텍스처에 그리는 row의 그림을 정하는 값들의 해시다(VirtualTexture 8.3절). 인스턴스 묶음의
     // 자리마다의 값은 넣지 않는다. 그쪽은 바뀐 자리만 따로 본다.
     uint64 VirtualTextureStamp(uint32 row, const RenderMaterialTable& materials) const noexcept;
-    // 가상 텍스처에 그릴 LOD의 목록을 받는다(VirtualTexture 6.2.1절). 계약에 맞지 않는 목록은
-    // 버리고 앞의 것을 남긴다.
-    void ApplyVirtualTextureLods(const SceneChangeList& changes, RenderMeshTable& meshes,
-                                 RenderMaterialTable& materials) noexcept;
+    // LOD의 목록을 받는다(55.6절, VirtualTexture 6.2.1절). 계약에 맞지 않는 목록은 버리고 앞의
+    // 것을 남긴다.
+    void ApplyInstanceLods(const SceneChangeList& changes, RenderMeshTable& meshes,
+                           RenderMaterialTable& materials, uint64 frame) noexcept;
     // 목록이 잡은 메시와 머티리얼의 사용자를 놓는다. 목록은 부른 쪽이 비우거나 바꾼다.
-    void ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
-                                   RenderMaterialTable& materials) noexcept;
-    // 구조가 바뀐 머티리얼을 목록에 가진 행의 그림을 다시 본다. all이면 목록이 있는 모든 행이다.
-    void TouchVirtualTextureLods(const RenderMaterialTable& materials, bool all) noexcept;
+    void ReleaseInstanceLods(uint32 row, RenderMeshTable& meshes,
+                             RenderMaterialTable& materials) noexcept;
+    // 구조가 바뀐 머티리얼을 목록에 가진, 가상 텍스처에 그리는 행의 그림을 다시 본다. all이면
+    // 그런 모든 행이다.
+    void TouchInstanceLods(const RenderMaterialTable& materials, bool all) noexcept;
     // update가 바꾸는 자리들의 지금 세계 상자다. 자리가 너무 많으면 묶음 전체다.
     Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
                                        bool whole) const noexcept;
@@ -806,6 +844,9 @@ private:
         // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
         float displacementReach = 0.0f;
         float boundsPad = 0.0f;
+        // 위 둘 가운데 행의 메시만 본 것이다(LOD 목록이 없으면 같다).
+        bool firstLodWorldOffsetActive = false;
+        float firstLodWorldOffsetExtent = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
@@ -814,6 +855,64 @@ private:
         // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
         uint64 materialStamp = 0;
     };
+
+    // 묶음 행의 둘째 LOD부터의 섹션이다(55.6절). 첫 LOD는 rows_가 갖는다.
+    struct RowLods {
+        explicit RowLods(Allocator& allocator) noexcept : lods(allocator) {
+        }
+
+        // 쓰는 것은 앞의 count개다. 나머지는 용량만 남긴 것이다.
+        Array<RowSections> lods;
+        uint32 count = 0;
+    };
+
+    // 섹션을 훑으며 모으는 행의 값이다.
+    struct SectionTotals {
+        // 그리는 모든 section의 켜진 WPO와 최대 변위다(UE bAnyMaterialHasWorldPositionOffset·
+        // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
+        bool worldOffsetActive = false;
+        float worldOffsetExtent = 0.0f;
+        float displacementReach = 0.0f;
+        bool pixelAnimation = false;
+        // 거리장 구성이다(37.5b절 1).
+        bool opaqueSection = false;
+        bool excludedSection = false;
+        // 모든 section을 불투명이나 마스크로 그릴 수 있어야 Polyte로 그린다(UE
+        // Nanite::IsSupportedMaterial — 한 section이라도 아니면 인스턴스 전체가 대체 메시다).
+        bool polyteSupported = true;
+        bool maskedSection = false;
+    };
+
+    Span<const RowSections> CoarserLods(uint32 row) const noexcept {
+        return row < rowLods_.Size() && rowLods_[row]
+                   ? rowLods_[row]->lods.View().Slice(0, rowLods_[row]->count)
+                   : Span<const RowSections>();
+    }
+
+    Span<RowSections> CoarserLods(uint32 row) noexcept {
+        return row < rowLods_.Size() && rowLods_[row]
+                   ? rowLods_[row]->lods.View().Slice(0, rowLods_[row]->count)
+                   : Span<RowSections>();
+    }
+
+    // LOD 목록의 둘째 LOD부터 그리기 항목을 담을 자리를 잡는다.
+    Result<void> ReserveRowLods(const SceneChangeList& changes, usize rowCount) noexcept;
+    // 목록에서 둘째 LOD부터의 섹션을 다시 만든다. 묶음이 아니거나 고를 수 없으면 비운다. 그리기
+    // 항목은 RebuildDrawItems가 만든다.
+    void ResetRowLods(uint32 row, const RenderMeshTable& meshes) noexcept;
+    // section 판정과 그리기 항목을 만들고 totals에 더한다. order는 LOD 목록의 순번이고 0은 행의
+    // 메시다.
+    void BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh, RowSections& sections,
+                           const RenderMaterialTable& materials, SectionTotals& totals) noexcept;
+    // 섹션이 고른 머티리얼이 바뀐 까닭을 로그에 남긴다.
+    void ReportSectionChoice(uint32 row, uint32 order, uint32 section, const SectionState& state,
+                             RenderMaterialId own) const noexcept;
+    // 섹션 수를 센 값에서 sections의 몫을 뺀다.
+    void DropSectionCounts(RowSections& sections) noexcept;
+    // 머티리얼의 변화 가운데 sections가 쓰는 가장 큰 것이다.
+    static RenderMaterialChange ChangeOf(const RowSections& sections,
+                                         const RenderMaterialTable& materials,
+                                         RenderMaterialChange defaultChange) noexcept;
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
     struct RowSkin {
@@ -934,6 +1033,9 @@ private:
     // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).
     Array<uint64> teleportFrame_;
     Array<RowSections> rows_;
+    // LOD 목록을 받은 적이 있는 묶음 행만 있다.
+    Array<UniquePtr<RowLods>> rowLods_;
+    SceneInstanceLods instanceLods_;
     Array<RenderInstanceKind> kind_;
     Array<RowSkin> skins_;
     Array<uint32> skinSlot_;

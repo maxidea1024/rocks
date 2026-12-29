@@ -470,12 +470,11 @@ TEST(RuntimeVirtualTextureDraws_OrdersSectionsAndFacings) {
     // 메시가 끈 섹션은 LOD의 목록이 있어도 없어도 그리지 않는다.
     for (const bool hasLods : {false, true}) {
         if (hasLods) {
-            const RenderVirtualTextureLod lod{0, FirstDisabled,
-                                              Span<const RenderMaterialId>(materials, 2)};
-            const RenderVirtualTextureLods list{GroupId(2),
-                                                Span<const RenderVirtualTextureLod>(&lod, 1)};
+            const RenderInstanceLod lod{0, FirstDisabled,
+                                        Span<const RenderMaterialId>(materials, 2)};
+            const RenderInstanceLods list{GroupId(2), Span<const RenderInstanceLod>(&lod, 1)};
             SceneChangeList lodChanges;
-            lodChanges.virtualTextureLods = Span<const RenderVirtualTextureLods>(&list, 1);
+            lodChanges.instanceLods = Span<const RenderInstanceLods>(&list, 1);
             REQUIRE(bench.Apply(lodChanges));
         }
 

@@ -9,7 +9,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
-#include <RenderData/RenderVirtualTextureLods.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
@@ -21,41 +21,43 @@ class MeshComponent;
 class RenderSceneConnection;
 
 // LOD 목록 하나를 만들 메시다. LOD는 firstLod부터 lodCount개다.
-struct VirtualTextureLodSource {
+struct InstanceLodSource {
     AssetId mesh;
     // 컴포넌트가 쥔 메시의 판이다(RenderMeshKey::version).
     ObjectHandle version;
     uint32 firstLod = 0;
     uint32 lodCount = 0;
 
-    bool operator==(const VirtualTextureLodSource&) const noexcept = default;
+    bool operator==(const InstanceLodSource&) const noexcept = default;
 };
 
-// 런타임 가상 텍스처에 그리는 물체의 LOD를 모두 올리고 렌더러로 보낼 목록을 만든다(Docs/Design/
-// VirtualTexture 6.2.1절). RenderSceneSubsystem이 하나를 가진다. 목록은 사용자를 세어 나눠 쓴다:
+// 렌더러가 LOD를 고르는 물체의 LOD를 모두 올리고 보낼 목록을 만든다. 인스턴스 묶음(Docs/Design/
+// Renderer 55.6절)과 런타임 가상 텍스처에 그리는 물체(Docs/Design/VirtualTexture 6.2.1절)다.
+// RenderSceneSubsystem이 하나를 가진다. 목록은 사용자를 세어 나눠 쓴다:
 // LOD만 바뀐 인스턴스는 앞 인스턴스의 목록을 그대로 쓰고, 렌더러가 옛 목록을 놓을 때까지 그 메시와
 // 머티리얼을 남긴다.
 //
 // 사용 예(RenderSceneSubsystem 안):
-//   auto list = lists_.Create(source);                       // 사용자 하나
+//   auto list = lists_.Create(source, screenSizes);          // 사용자 하나
 //   lists_.Prepare(list.Value(), connection, lease, mesh);   // 끝날 때까지 프레임마다
 //   if (lists_.IsComplete(id) && lists_.IsSendable(id, connection)) { lists_.Build(arena, id); }
 //   lists_.Release(id);                                      // id는 None이 된다
 //   lists_.Flush(connection);                                // 놓은 목록의 자원을 놓는다
 //
 // 스레드: World의 게임 스레드 전용이다. BuildFrame과 Commit 사이에는 Build만 부른다.
-class ROCKS_WORLDINTEGRATION_API VirtualTextureLodLists {
+class ROCKS_WORLDINTEGRATION_API InstanceLodLists {
 public:
     static constexpr uint32 None = NumericLimits<uint32>::Max();
 
-    explicit VirtualTextureLodLists(Allocator& allocator) noexcept;
+    explicit InstanceLodLists(Allocator& allocator) noexcept;
 
-    VirtualTextureLodLists(const VirtualTextureLodLists&) = delete;
-    VirtualTextureLodLists& operator=(const VirtualTextureLodLists&) = delete;
+    InstanceLodLists(const InstanceLodLists&) = delete;
+    InstanceLodLists& operator=(const InstanceLodLists&) = delete;
 
-    // 새 목록이다. 사용자는 하나다. 오류: LOD가 없거나 RenderMaxVirtualTextureLods보다 많으면
+    // 새 목록이다. 사용자는 하나다. screenSizes는 메시의 LOD 0부터의 화면 크기다. 없는 LOD는 0이라
+    // 카메라로는 고르지 않는다. 오류: LOD가 없거나 RenderMaxInstanceLods보다 많으면
     // InvalidArgument, 할당 실패.
-    Result<uint32> Create(const VirtualTextureLodSource& source) noexcept;
+    Result<uint32> Create(const InstanceLodSource& source, Span<const float> screenSizes) noexcept;
 
     // 사용자를 하나 더한다. None이면 무동작이다. 받은 번호를 돌려준다.
     uint32 AddUser(uint32 list) noexcept;
@@ -63,7 +65,7 @@ public:
     // 사용자 하나를 빼고 list를 None으로 만든다. 마지막이면 다음 Flush가 자원을 놓는다.
     void Release(uint32& list) noexcept;
 
-    const VirtualTextureLodSource& SourceOf(uint32 list) const noexcept;
+    const InstanceLodSource& SourceOf(uint32 list) const noexcept;
 
     // LOD를 올리고 섹션 머티리얼을 잡는다. 모두 준비되거나 실패하면 목록이 끝난다. 실패한 LOD는
     // 빼고 Warning을 한 번 낸다. 없는 머티리얼의 섹션은 Warning과 함께 null로 둔다. held는
@@ -74,8 +76,14 @@ public:
 
     bool IsComplete(uint32 list) const noexcept;
 
-    // 끝난 목록에 LOD가 있는가다. 모두 실패했으면 거짓이다.
+    // 준비된 LOD가 있는가다. 끝난 목록이 거짓이면 모두 실패했다.
     bool HasLods(uint32 list) const noexcept;
+
+    // 첫 LOD가 준비됐는가다. 인스턴스 묶음은 이때부터 준비된 LOD만으로 그린다.
+    bool HasFirstLod(uint32 list) const noexcept;
+
+    // LOD가 하나 준비될 때마다 커진다. 보낸 뒤에 늘어난 LOD가 있는지를 안다.
+    uint32 RevisionOf(uint32 list) const noexcept;
 
     // 목록의 섹션 머티리얼이 component가 지금 쓰는 것과 같은가다. 끝나지 않은 목록은 거짓이다.
     bool HasMaterialsOf(uint32 list, const RenderSceneConnection& connection,
@@ -96,12 +104,12 @@ public:
         return false;
     }
 
-    // 끝난 목록의 메시와 머티리얼이 모두 렌더러에 갔거나 이번 packet에 실렸는가다.
+    // 준비된 LOD의 메시와 머티리얼이 모두 렌더러에 갔거나 이번 packet에 실렸는가다.
     bool IsSendable(uint32 list, const RenderSceneConnection& connection) const noexcept;
 
-    // 끝난 목록을 arena에 옮긴다. 오류: arena 부족.
-    Result<Span<const render::RenderVirtualTextureLod>> Build(FrameArena& arena,
-                                                              uint32 list) const noexcept;
+    // 준비된 LOD를 arena에 옮긴다. 오류: arena 부족.
+    Result<Span<const render::RenderInstanceLod>> Build(FrameArena& arena,
+                                                        uint32 list) const noexcept;
 
     // 사용자가 없는 목록의 자원을 놓는다.
     void Flush(RenderSceneConnection& connection) noexcept;
@@ -121,6 +129,7 @@ private:
 
     struct Lod {
         LodState state = LodState::Loading;
+        float screenSize = 0.0f;
         RenderMeshKey mesh{};
         render::RenderMeshId id;
         bool meshUsed = false;
@@ -135,8 +144,9 @@ private:
             : lods(allocator), materials(allocator), materialIds(allocator) {
         }
 
-        VirtualTextureLodSource source;
+        InstanceLodSource source;
         uint32 users = 0;
+        uint32 revision = 0;
         bool complete = false;
         Array<Lod> lods;
         // 잡은 것만 있다. 머티리얼이 없거나 잡을 수 없는 섹션은 null이고, 실패한 머티리얼은 id만

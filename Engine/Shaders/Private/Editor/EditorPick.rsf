@@ -52,7 +52,7 @@ void EditorPickWriteHeader(uint count, uint depthValid, float sceneDepth) {
     EditorPickWrite(EditorPickHeaderFrameHigh, EditorPick.frameElements.y);
 }
 
-// 항목 entry(인스턴스 id index, generation, 묶음의 자리, 자리 세대, 섹션 + 1 — 없으면 0)를 쓴다.
+// 항목 entry(인스턴스 id index, generation, 묶음의 자리, 자리 세대, 섹션과 LOD — 없으면 0)를 쓴다.
 void EditorPickWriteEntry(uint entry, uint4 id, uint section) {
     const uint texel = EditorPickHeaderTexels + entry * EditorPickEntryTexels;
     EditorPickWrite(texel, id.x);
@@ -86,10 +86,10 @@ uint EditorPickElementId(uint value) {
 #endif
 
 #if EDITOR_PICK_STEP == 0
-// 픽셀의 섹션 + 1이다(0 = 없음 — 49.10절 SP-RN2d).
+// 픽셀의 섹션 + 1과 LOD + 1을 항목의 다섯째 texel 배치로 준다(0 = 없음 — 49.10절 SP-RN2d).
 uint EditorPickSectionValue(uint2 pixel) {
-    const uint2 bytes = uint2(round(hitProxySections.Load(int3(pixel, 0)).xy * 255.0));
-    return bytes.x | (bytes.y << 8);
+    const uint3 bytes = uint3(round(hitProxySections.Load(int3(pixel, 0)).xyz * 255.0));
+    return bytes.x | (bytes.y << 8) | (bytes.z << EditorPickEntryLodShift);
 }
 #endif
 

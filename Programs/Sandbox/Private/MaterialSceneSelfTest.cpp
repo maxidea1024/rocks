@@ -157,6 +157,9 @@
 #include <RenderBase/RenderBufferUpload.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderInstanceLods.h>
+#include <RenderData/RenderInstanceSlotFlag.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
@@ -6504,8 +6507,18 @@ enum class EditorPickSceneMode : uint8 {
     LinearDisplay,
     // 상자 0의 섹션을 숨기고(추가와 함께) 벽만 선택해 섹션 1에만 외곽선을 그린다(갱신으로 —
     // 49.10절 SP-RN2d).
-    Sections
+    Sections,
+    // 벽을 인스턴스 묶음의 자리 하나로 놓는다. 첫 LOD는 섹션이 하나이고, 렌더러가 고르는 LOD가
+    // 섹션 둘인 벽 메시다(55.6절).
+    InstanceLods
 };
+
+// InstanceLods의 벽 자리다. 앞의 자리는 비어 있다. LOD 번호는 목록의 순번과 다르다.
+constexpr uint32 EditorPickWallSlot = 2;
+constexpr uint32 EditorPickWallSlotGeneration = 5;
+constexpr uint32 EditorPickWallLod = 3;
+// 벽이 늘 거친 LOD를 쓰는 문턱이다.
+constexpr float EditorPickWallLodScreenSize = 100.0f;
 
 struct EditorPickSceneReadback {
     explicit EditorPickSceneReadback(Allocator& allocator) noexcept
@@ -6534,6 +6547,9 @@ struct EditorPickSceneReadback {
     IntVec2 translucent;
     // 벽 섹션 0·1이 보이는 점이다(다른 물체·요소에서 떨어진 자리).
     IntVec2 wallSections[EditorPickWallSections];
+    // 벽 칸에 있어야 할 묶음 자리와 LOD다. 묶음이 아니면 없음이다.
+    render::EditorPickInstanceSlot wallSlot;
+    uint8 wallLod = render::EditorPickNoLod;
     // 요청마다 결과(차례 = EditorPickProbe)와 받았는가다.
     render::EditorPickResult results[EditorPickProbeCount];
     bool received[EditorPickProbeCount] = {};
@@ -6927,6 +6943,33 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
 
     instances[EditorPickSceneWall].desc.mesh = meshAdds[2].id;
     instances[EditorPickSceneWall].desc.sectionMaterials = wallMaterials;
+    // 벽 묶음의 LOD 목록과 자리다(InstanceLods).
+    const Span<const render::RenderMaterialId> wallMaterialList(wallMaterials);
+    const render::RenderInstanceLod wallLods[] = {
+        {0, meshAdds[1].id, wallMaterialList.Slice(0, 1), 1.0f},
+        {EditorPickWallLod, meshAdds[2].id, wallMaterialList, EditorPickWallLodScreenSize}};
+    const render::RenderInstanceLods wallLodList{instances[EditorPickSceneWall].id, wallLods};
+    const render::RenderInstanceMatrix wallTransform;
+    const uint8 wallSlotFlags = static_cast<uint8>(render::RenderInstanceSlotReset);
+    render::RenderInstanceGroupUpdate wallGroup;
+    wallGroup.id = instances[EditorPickSceneWall].id;
+    wallGroup.values.slotCount = EditorPickWallSlot + 1;
+    wallGroup.values.lodSelection = render::RenderInstanceLodSelection::Instance;
+    wallGroup.transformSlots = Span<const uint32>(&EditorPickWallSlot, 1);
+    wallGroup.transforms = Span<const render::RenderInstanceMatrix>(&wallTransform, 1);
+    wallGroup.transformFlags = Span<const uint8>(&wallSlotFlags, 1);
+    wallGroup.generations = Span<const uint32>(&EditorPickWallSlotGeneration, 1);
+    const bool isWallGroup = mode == EditorPickSceneMode::InstanceLods;
+    if (isWallGroup) {
+        render::RenderInstanceDesc& wall = instances[EditorPickSceneWall].desc;
+        wall.kind = render::RenderInstanceKind::InstancedStaticMesh;
+        wall.mesh = wallLods[0].mesh;
+        wall.sectionMaterials = wallLods[0].sectionMaterials;
+        out.wallSlot =
+            render::EditorPickInstanceSlot{EditorPickWallSlot, EditorPickWallSlotGeneration};
+        out.wallLod = static_cast<uint8>(EditorPickWallLod);
+    }
+
     if (mode == EditorPickSceneMode::Sections) {
         instances[EditorPickSceneFront].desc.sectionStates = Span<const uint8>(&hiddenSection, 1);
         instances[EditorPickSceneWall].desc.flags |= render::RenderInstanceEditorSelected;
@@ -7004,6 +7047,12 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instances, EditorPickSceneInstanceCount);
+            if (isWallGroup) {
+                packet.changes.instanceGroupUpdates =
+                    Span<const render::RenderInstanceGroupUpdate>(&wallGroup, 1);
+                packet.changes.instanceLods =
+                    Span<const render::RenderInstanceLods>(&wallLodList, 1);
+            }
         }
 
         if (frame == EditorPickSceneExportFrame && mode == EditorPickSceneMode::Sections) {
@@ -7170,6 +7219,16 @@ uint32 EditorPickSectionAt(const render::EditorPickResult& result, usize cell) n
     return cell < result.sections.Size() ? result.sections[cell] : render::EditorPickNoSection;
 }
 
+render::EditorPickInstanceSlot EditorPickSlotAt(const render::EditorPickResult& result,
+                                                usize cell) noexcept {
+    return cell < result.instanceSlots.Size() ? result.instanceSlots[cell]
+                                              : render::EditorPickInstanceSlot{};
+}
+
+uint8 EditorPickLodAt(const render::EditorPickResult& result, usize cell) noexcept {
+    return cell < result.lods.Size() ? result.lods[cell] : render::EditorPickNoLod;
+}
+
 // 점 결과의 요청 픽셀 칸(지도 가운데 — 시험 점은 출력 가장자리에서 반지름보다 멀다)이다. 지도가
 // 그보다 작으면 칸 수다.
 usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
@@ -7183,7 +7242,7 @@ usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
 }
 
 // 점 지도를 대조한다: 요소 영역 밖·CPU 참조 3 × 3이 고른 칸은 참조 인스턴스(없으면 null)와 그
-// 섹션이고 요소 0이다.
+// 섹션이고 요소 0이다. 묶음의 자리와 LOD는 벽 칸에만 있다.
 void CheckEditorPickPointMaps(const char* label, const EditorPickSceneReadback& run,
                               const Array<PixelReference>& reference,
                               const Array<uint8>& zones) noexcept {
@@ -7221,9 +7280,14 @@ void CheckEditorPickPointMaps(const char* label, const EditorPickSceneReadback& 
                 uint32 section = 0;
                 const bool sectionKnown =
                     EditorPickExpectedSection(run.view, expected, x, y, section);
+                const bool isWall = expected == EditorPickSceneWall;
                 const bool match = result.instances[cell] == EditorPickInstanceId(expected) &&
                                    EditorPickElementAt(result, cell) == 0 &&
-                                   (!sectionKnown || result.sections[cell] == section);
+                                   (!sectionKnown || result.sections[cell] == section) &&
+                                   EditorPickSlotAt(result, cell) ==
+                                       (isWall ? run.wallSlot : render::EditorPickInstanceSlot{}) &&
+                                   EditorPickLodAt(result, cell) ==
+                                       (isWall ? run.wallLod : render::EditorPickNoLod);
                 ++compared;
                 if (sectionKnown && expected == EditorPickSceneWall) {
                     ++wallSections[section];
@@ -7232,10 +7296,11 @@ void CheckEditorPickPointMaps(const char* label, const EditorPickSceneReadback& 
                 if (!match) {
                     if (mismatches < 4) {
                         printf("    scene PK %s probe %u pixel (%d, %d): instance slot %u, element "
-                               "%u, section %d, CPU instance %d section %d\n",
+                               "%u, section %d, slot %u, LOD %u, CPU instance %d section %d\n",
                                label, index, x, y, result.instances[cell].slot.index,
                                EditorPickElementAt(result, cell),
                                static_cast<int32>(result.sections[cell]),
+                               EditorPickSlotAt(result, cell).slot, EditorPickLodAt(result, cell),
                                expected == NoHit ? -1 : static_cast<int32>(expected),
                                sectionKnown ? static_cast<int32>(section) : -2);
                     }
@@ -7869,8 +7934,11 @@ void CheckEditorPickScene(const EditorPickSceneReadback& selected,
                           const EditorPickSceneReadback& noTranslucent,
                           const EditorPickSceneReadback& noSelection,
                           const EditorPickSceneReadback& linear,
-                          const EditorPickSceneReadback& sections, Allocator& allocator) noexcept {
+                          const EditorPickSceneReadback& sections,
+                          const EditorPickSceneReadback& instanceLods,
+                          Allocator& allocator) noexcept {
     CheckEditorPickRun("selected", selected, EditorPickSceneMode::Selected, allocator);
+    CheckEditorPickRun("instance LODs", instanceLods, EditorPickSceneMode::InstanceLods, allocator);
     CheckEditorPickRun("no translucent", noTranslucent, EditorPickSceneMode::NoTranslucent,
                        allocator);
     bool same = true;
@@ -14867,6 +14935,8 @@ struct InstanceSceneRun {
     bool isVoxel = false;
     // 원근 view만 그리고 장면 색만 읽는다.
     bool isValues = false;
+    // 원근 view만 그린다(isValues와 달리 모든 그림을 읽는다).
+    bool isSingleView = false;
     // isValues인 run이 광선 추적 장면의 법선을 그린다. 장치가 지원해야 한다.
     bool isRays = false;
     render::RayWorldOffsetMode rayWorldOffset = render::RayWorldOffsetMode::Evaluate;
@@ -14957,6 +15027,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
     render::RenderLightAdd lightAdds[InstanceGroupSceneLightCount];
     MakeInstanceGroupSceneLights(lightAdds);
     const bool isValues = run.isValues;
+    const uint32 viewCount = isValues || run.isSingleView ? 1 : InstanceGroupSceneViewCount;
     const uint32 frameCount = run.frameCount;
     bool complete = true;
     for (uint32 step = 0; complete && step < frameCount; ++step) {
@@ -14982,7 +15053,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
 
         render::RendererFramePacket packet;
         packet.scene = run.scene;
-        packet.views = Span<const render::ViewDesc>(views, isValues ? 1 : 2);
+        packet.views = Span<const render::ViewDesc>(views, viewCount);
         changes.AppendTo(packet.changes);
         if (step == 0) {
             packet.changes.materialAdds =
@@ -15017,9 +15088,9 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
                 const render::GraphTexture textures[ExportCount] = {
                     isValues ? outputs[0].sceneColor : outputs[0].displayColor, outputs[0].depth,
                     outputs[0].velocity, outputs[0].shadowAtlas,
-                    outputs[isValues ? 0 : 1].displayColor};
+                    viewCount == 1 ? render::GraphTexture{} : outputs[1].displayColor};
                 for (uint32 index = 0; ok && index < (isValues ? 1u : ExportCount); ++index) {
-                    // 첫 프레임에는 velocity가 없다.
+                    // 첫 프레임에는 velocity가 없고, view가 하나면 옆 view가 없다.
                     if (textures[index].IsNull()) {
                         continue;
                     }
@@ -15066,7 +15137,9 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
                      (exported[2].IsNull() ||
                       ReadSceneVelocity(device, handles, exported[2], pixels, record.velocity)) &&
                      ReadExported(device, handles, exported[3], atlasBytes, record.atlas) &&
-                     ReadExported(device, handles, exported[4], pixels * 4, record.side);
+                     (exported[4].IsNull()
+                          ? viewCount == 1
+                          : ReadExported(device, handles, exported[4], pixels * 4, record.side));
             }
 
             const render::GpuScene* const gpuScene = renderer.FindGpuScene(run.scene);
@@ -15136,13 +15209,28 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, bool isRays, render::Ren
     run.frameCount = InstanceGroupSceneFramesOf(mode);
     run.isVoxel = IsInstanceGroupSceneVoxelMode(mode);
     run.isValues = isRays || mode == InstanceGroupSceneMode::Values;
+    run.isSingleView = IsInstanceGroupSceneLodMode(mode);
     run.isRays = isRays;
     // 묶음은 정점 변위를 평가하지 않는다(RayScene RYD201). 낱개 메시도 변위 없는 모양을 쓴다.
     run.rayWorldOffset = render::RayWorldOffsetMode::Undeformed;
-    const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
-    const render::RenderMeshId planeMesh{SlotHandle{1, 1}};
-    const render::RenderMeshAdd meshAdds[] = {{cubeMesh, MeshDescOf(cube, false)},
-                                              {planeMesh, MeshDescOf(plane, true)}};
+    const InstanceGroupSceneMeshes meshes = {{render::RenderMeshId{SlotHandle{0, 1}},
+                                              render::RenderMeshId{SlotHandle{2, 1}},
+                                              render::RenderMeshId{SlotHandle{3, 1}}},
+                                             render::RenderMeshId{SlotHandle{1, 1}}};
+    // 거친 LOD는 cube의 면 둘씩을 섹션으로 나눠 일부만 그린다. 면이 없는 자리가 화면, 깊이,
+    // 그림자에 모두 드러난다.
+    const uint32 part = cube.section.indexCount / 3;
+    const render::RenderMeshSection openSections[] = {{cube.section.firstIndex, part * 2}};
+    const render::RenderMeshSection splitSections[] = {{cube.section.firstIndex, part},
+                                                       {cube.section.firstIndex + part * 2, part}};
+    render::RenderMeshDesc open = MeshDescOf(cube, false);
+    open.sections = openSections;
+    render::RenderMeshDesc split = MeshDescOf(cube, false);
+    split.sections = splitSections;
+    const render::RenderMeshAdd meshAdds[] = {{meshes.cubes[0], MeshDescOf(cube, false)},
+                                              {meshes.plane, MeshDescOf(plane, true)},
+                                              {meshes.cubes[1], open},
+                                              {meshes.cubes[2], split}};
     const InstanceGroupSceneMaterials materials = {{MaterialIdOf(TestMaterial::LitConstant),
                                                     MaterialIdOf(TestMaterial::Masked),
                                                     MaterialIdOf(TestMaterial::InstanceSpace)},
@@ -15151,7 +15239,7 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, bool isRays, render::Ren
         run, path, device, allocator, handles, engineShaders, projectShaders, slots, content,
         meshAdds, removals,
         [&](InstanceGroupSceneChanges& changes, uint32 step) noexcept {
-            return changes.Build(mode, step, materials, cubeMesh, planeMesh);
+            return changes.Build(mode, step, materials, meshes);
         },
         out);
 }
@@ -15211,6 +15299,10 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
     CheckInstanceGroupScenePair("distance limits", run(InstanceGroupSceneMode::LimitedMeshes),
                                 run(InstanceGroupSceneMode::LimitedGroups),
                                 InstanceGroupSceneMatch::Edges, &Check);
+    CheckInstanceGroupScenePair("LODs", run(InstanceGroupSceneMode::LodMeshes),
+                                run(InstanceGroupSceneMode::LodGroups),
+                                InstanceGroupSceneMatch::Edges, &Check);
+    CheckInstanceGroupSceneLods(runs.View(), &Check);
     if (isVoxelSupported) {
         CheckInstanceGroupScenePair("voxel cone tracing", run(InstanceGroupSceneMode::VoxelMeshes),
                                     run(InstanceGroupSceneMode::VoxelGroups),
@@ -35045,16 +35137,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 PK(편집 picking·선택 외곽선 — 49.6·49.8절 SP-RN2a·b·c): 선택·반투명 허용 끔·
-            // 선택 없음·선형 출력·섹션(49.10절 SP-RN2d) run.
+            // 선택 없음·선형 출력·섹션(49.10절 SP-RN2d)·묶음 LOD(55.6절) run.
             if (meshes && testContent && MaterialSceneSelected("PK")) {
                 EditorPickSceneReadback pickRuns[] = {
                     EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
                     EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
-                    EditorPickSceneReadback(allocator)};
+                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator)};
                 const EditorPickSceneMode pickModes[] = {
-                    EditorPickSceneMode::Selected, EditorPickSceneMode::NoTranslucent,
+                    EditorPickSceneMode::Selected,    EditorPickSceneMode::NoTranslucent,
                     EditorPickSceneMode::NoSelection, EditorPickSceneMode::LinearDisplay,
-                    EditorPickSceneMode::Sections};
+                    EditorPickSceneMode::Sections,    EditorPickSceneMode::InstanceLods};
                 static_assert(sizeof(pickRuns) / sizeof(pickRuns[0]) ==
                               sizeof(pickModes) / sizeof(pickModes[0]));
                 for (usize index = 0; index < sizeof(pickModes) / sizeof(pickModes[0]); ++index) {
@@ -35065,7 +35157,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], pickRuns[3],
-                                     pickRuns[4], allocator);
+                                     pickRuns[4], pickRuns[5], allocator);
             }
 
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름

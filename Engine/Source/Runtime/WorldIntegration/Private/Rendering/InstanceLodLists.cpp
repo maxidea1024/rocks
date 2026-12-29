@@ -1,4 +1,4 @@
-#include <WorldIntegration/Rendering/VirtualTextureLodLists.h>
+#include <WorldIntegration/Rendering/InstanceLodLists.h>
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -12,19 +12,20 @@ namespace rocks {
 
 namespace {
 
-inline constexpr LogCategory LogVirtualTextureLods{"WorldIntegration.VirtualTextureLods"};
+inline constexpr LogCategory LogInstanceLods{"WorldIntegration.InstanceLods"};
 
-static_assert(render::RenderMaxVirtualTextureLods == StaticMeshMaxLods);
+static_assert(render::RenderMaxInstanceLods == StaticMeshMaxLods);
 
 } // namespace
 
-VirtualTextureLodLists::VirtualTextureLodLists(Allocator& allocator) noexcept
+InstanceLodLists::InstanceLodLists(Allocator& allocator) noexcept
     : allocator_(allocator), lists_(allocator), freeLists_(allocator) {
 }
 
-Result<uint32> VirtualTextureLodLists::Create(const VirtualTextureLodSource& source) noexcept {
+Result<uint32> InstanceLodLists::Create(const InstanceLodSource& source,
+                                        Span<const float> screenSizes) noexcept {
     using Created = Result<uint32>;
-    if (source.lodCount == 0 || source.lodCount > render::RenderMaxVirtualTextureLods) {
+    if (source.lodCount == 0 || source.lodCount > render::RenderMaxInstanceLods) {
         return Created::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -41,8 +42,10 @@ Result<uint32> VirtualTextureLodLists::Create(const VirtualTextureLodSource& sou
     list.source = source;
     list.users = 1;
     for (uint32 index = 0; index < source.lodCount; ++index) {
-        list.lods[index].mesh = RenderMeshKey{source.mesh, source.firstLod + index,
-                                              RenderMeshKind::Static, source.version};
+        const uint32 lod = source.firstLod + index;
+        list.lods[index].mesh =
+            RenderMeshKey{source.mesh, lod, RenderMeshKind::Static, source.version};
+        list.lods[index].screenSize = lod < screenSizes.Size() ? screenSizes[lod] : 0.0f;
     }
 
     if (freeLists_.IsEmpty()) {
@@ -66,7 +69,7 @@ Result<uint32> VirtualTextureLodLists::Create(const VirtualTextureLodSource& sou
     return Created::Success(index);
 }
 
-uint32 VirtualTextureLodLists::AddUser(uint32 list) noexcept {
+uint32 InstanceLodLists::AddUser(uint32 list) noexcept {
     if (list != None) {
         ROCKS_ASSERT(lists_[list]->users != 0);
         ++lists_[list]->users;
@@ -75,7 +78,7 @@ uint32 VirtualTextureLodLists::AddUser(uint32 list) noexcept {
     return list;
 }
 
-void VirtualTextureLodLists::Release(uint32& list) noexcept {
+void InstanceLodLists::Release(uint32& list) noexcept {
     if (list == None) {
         return;
     }
@@ -87,13 +90,13 @@ void VirtualTextureLodLists::Release(uint32& list) noexcept {
     list = None;
 }
 
-const VirtualTextureLodSource& VirtualTextureLodLists::SourceOf(uint32 list) const noexcept {
+const InstanceLodSource& InstanceLodLists::SourceOf(uint32 list) const noexcept {
     return lists_[list]->source;
 }
 
-Result<void> VirtualTextureLodLists::Prepare(uint32 list, RenderSceneConnection& connection,
-                                             const AssetLease* held,
-                                             const MeshComponent& component) noexcept {
+Result<void> InstanceLodLists::Prepare(uint32 list, RenderSceneConnection& connection,
+                                       const AssetLease* held,
+                                       const MeshComponent& component) noexcept {
     List& entry = *lists_[list];
     if (entry.complete) {
         return Result<void>::Success();
@@ -103,13 +106,15 @@ Result<void> VirtualTextureLodLists::Prepare(uint32 list, RenderSceneConnection&
     Result<void> first = Result<void>::Success();
     bool complete = true;
     for (Lod& lod : entry.lods) {
-        if (lod.state == LodState::Loading) {
+        const bool wasLoading = lod.state == LodState::Loading;
+        if (wasLoading) {
             if (auto prepared = PrepareLod(entry, lod, connection, held, component);
                 !prepared && first) {
                 first = Move(prepared);
             }
         }
 
+        entry.revision += wasLoading && lod.state == LodState::Ready ? 1u : 0u;
         complete = complete && lod.state != LodState::Loading;
     }
 
@@ -117,10 +122,9 @@ Result<void> VirtualTextureLodLists::Prepare(uint32 list, RenderSceneConnection&
     return first;
 }
 
-Result<void> VirtualTextureLodLists::PrepareLod(List& list, Lod& lod,
-                                                RenderSceneConnection& connection,
-                                                const AssetLease* held,
-                                                const MeshComponent& component) noexcept {
+Result<void> InstanceLodLists::PrepareLod(List& list, Lod& lod, RenderSceneConnection& connection,
+                                          const AssetLease* held,
+                                          const MeshComponent& component) noexcept {
     if (!lod.meshUsed) {
         auto used = connection.UseMesh(lod.mesh, held);
         if (!used) {
@@ -139,10 +143,11 @@ Result<void> VirtualTextureLodLists::PrepareLod(List& list, Lod& lod,
     if (info.state == MeshRenderState::Failed || info.state == MeshRenderState::Empty) {
         const ErrorCode error =
             info.state == MeshRenderState::Failed ? info.error : ErrorCode::NotFound;
-        Log::Warning(LogVirtualTextureLods,
-                     "LOD {Lod} of mesh {Asset} is left out of runtime virtual textures: it could "
-                     "not be prepared ({Error})",
-                     lod.mesh.lod, lod.mesh.asset, ErrorCodeName(error));
+        Log::Warning(
+            LogInstanceLods,
+            "LOD {Lod} of mesh {Asset} could not be prepared ({Error}); the other LODs are "
+            "drawn instead",
+            lod.mesh.lod, lod.mesh.asset, ErrorCodeName(error));
         lod.state = LodState::Dropped;
         return Result<void>::Success();
     }
@@ -165,10 +170,9 @@ Result<void> VirtualTextureLodLists::PrepareLod(List& list, Lod& lod,
     return Result<void>::Success();
 }
 
-Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
-                                                  RenderSceneConnection& connection,
-                                                  Span<const uint32> slots,
-                                                  const MeshComponent& component) noexcept {
+Result<void> InstanceLodLists::UseMaterials(List& list, Lod& lod, RenderSceneConnection& connection,
+                                            Span<const uint32> slots,
+                                            const MeshComponent& component) noexcept {
     const usize first = list.materials.Size();
     if (auto reserved = list.materials.TryEnsureCapacity(first + slots.Size()); !reserved) {
         return reserved;
@@ -183,10 +187,9 @@ Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
         auto used = connection.UseMaterial(material);
         if (!used && used.Error() != ErrorCode::OutOfMemory) {
             // 없는 머티리얼은 다시 물어도 같다. 화면과 같이 엔진 기본 머티리얼로 그린다.
-            Log::Warning(LogVirtualTextureLods,
+            Log::Warning(LogInstanceLods,
                          "LOD {Lod} of mesh {Asset} has a section whose material could not be "
-                         "requested ({Error}); runtime virtual textures draw it with the engine "
-                         "default material",
+                         "requested ({Error}); it is drawn with the engine default material",
                          lod.mesh.lod, lod.mesh.asset, ErrorCodeName(used.Error()));
             material = SceneMaterialRef{};
             used = Result<render::RenderMaterialId>::Success(render::RenderMaterialId{});
@@ -212,8 +215,8 @@ Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
     return Result<void>::Success();
 }
 
-bool VirtualTextureLodLists::AreMaterialsReady(List& list, const Lod& lod,
-                                               const RenderSceneConnection& connection) noexcept {
+bool InstanceLodLists::AreMaterialsReady(List& list, const Lod& lod,
+                                         const RenderSceneConnection& connection) noexcept {
     for (uint32 index = 0; index < lod.materialCount; ++index) {
         const SceneMaterialRef& material = list.materials[lod.firstMaterial + index];
         if (material.IsNull()) {
@@ -243,11 +246,11 @@ bool VirtualTextureLodLists::AreMaterialsReady(List& list, const Lod& lod,
     return true;
 }
 
-bool VirtualTextureLodLists::IsComplete(uint32 list) const noexcept {
+bool InstanceLodLists::IsComplete(uint32 list) const noexcept {
     return lists_[list]->complete;
 }
 
-bool VirtualTextureLodLists::HasLods(uint32 list) const noexcept {
+bool InstanceLodLists::HasLods(uint32 list) const noexcept {
     for (const Lod& lod : lists_[list]->lods) {
         if (lod.state == LodState::Ready) {
             return true;
@@ -257,8 +260,16 @@ bool VirtualTextureLodLists::HasLods(uint32 list) const noexcept {
     return false;
 }
 
-bool VirtualTextureLodLists::HasMaterialsOf(uint32 list, const RenderSceneConnection& connection,
-                                            const MeshComponent& component) const noexcept {
+bool InstanceLodLists::HasFirstLod(uint32 list) const noexcept {
+    return lists_[list]->lods[0].state == LodState::Ready;
+}
+
+uint32 InstanceLodLists::RevisionOf(uint32 list) const noexcept {
+    return lists_[list]->revision;
+}
+
+bool InstanceLodLists::HasMaterialsOf(uint32 list, const RenderSceneConnection& connection,
+                                      const MeshComponent& component) const noexcept {
     const List& entry = *lists_[list];
     if (!entry.complete) {
         return false;
@@ -286,8 +297,8 @@ bool VirtualTextureLodLists::HasMaterialsOf(uint32 list, const RenderSceneConnec
     return true;
 }
 
-bool VirtualTextureLodLists::IsSendable(uint32 list,
-                                        const RenderSceneConnection& connection) const noexcept {
+bool InstanceLodLists::IsSendable(uint32 list,
+                                  const RenderSceneConnection& connection) const noexcept {
     const List& entry = *lists_[list];
     for (const Lod& lod : entry.lods) {
         if (lod.state != LodState::Ready) {
@@ -310,11 +321,11 @@ bool VirtualTextureLodLists::IsSendable(uint32 list,
     return true;
 }
 
-Result<Span<const render::RenderVirtualTextureLod>>
-VirtualTextureLodLists::Build(FrameArena& arena, uint32 list) const noexcept {
-    using Built = Result<Span<const render::RenderVirtualTextureLod>>;
+Result<Span<const render::RenderInstanceLod>> InstanceLodLists::Build(FrameArena& arena,
+                                                                      uint32 list) const noexcept {
+    using Built = Result<Span<const render::RenderInstanceLod>>;
     const List& entry = *lists_[list];
-    auto lods = arena.TryNewArray<render::RenderVirtualTextureLod>(entry.lods.Size());
+    auto lods = arena.TryNewArray<render::RenderInstanceLod>(entry.lods.Size());
     auto materials = arena.TryNewArray<render::RenderMaterialId>(entry.materialIds.Size());
     if (!lods || !materials) {
         return Built::Failure(!lods ? lods.Error() : materials.Error());
@@ -327,17 +338,18 @@ VirtualTextureLodLists::Build(FrameArena& arena, uint32 list) const noexcept {
     usize count = 0;
     for (const Lod& lod : entry.lods) {
         if (lod.state == LodState::Ready) {
-            lods.Value()[count++] = render::RenderVirtualTextureLod{
+            lods.Value()[count++] = render::RenderInstanceLod{
                 lod.mesh.lod, lod.id,
                 Span<const render::RenderMaterialId>(materials.Value().Data() + lod.firstMaterial,
-                                                     lod.materialCount)};
+                                                     lod.materialCount),
+                lod.screenSize};
         }
     }
 
-    return Built::Success(Span<const render::RenderVirtualTextureLod>(lods.Value().Data(), count));
+    return Built::Success(Span<const render::RenderInstanceLod>(lods.Value().Data(), count));
 }
 
-void VirtualTextureLodLists::Flush(RenderSceneConnection& connection) noexcept {
+void InstanceLodLists::Flush(RenderSceneConnection& connection) noexcept {
     for (uint32 index = 0; releasedCount_ != 0 && index < lists_.Size(); ++index) {
         if (!lists_[index] || lists_[index]->users != 0) {
             continue;

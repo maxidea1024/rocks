@@ -194,7 +194,7 @@ void VoxelGroupTracker::ReadValues(const RenderScene& scene, uint32 row,
     out.localToWorld = scene.LocalToWorld(row);
     out.local = scene.LocalBounds(row);
     out.mesh = scene.Mesh(row);
-    out.worldOffsetExtent = scene.WorldOffsetExtent(row);
+    out.worldOffsetExtent = scene.FirstLodWorldOffsetExtent(row);
     out.generation = scene.Generation(row);
     out.movable = (scene.Flags(row) & RenderInstanceMovable) != 0;
     const VoxelRowKeys keys = MakeVoxelRowKeys(scene, row, materials);

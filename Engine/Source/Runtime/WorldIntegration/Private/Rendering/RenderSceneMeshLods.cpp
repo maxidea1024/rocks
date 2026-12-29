@@ -125,6 +125,9 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     const int32 forcedLod = render_lod_settings::ForcedLod();
     const bool forcedChanged = forcedLod != forcedLod_;
     forcedLod_ = forcedLod;
+    const float distanceScale = render_lod_settings::StaticMeshDistanceScale();
+    const bool scaleChanged = distanceScale != lodDistanceScale_;
+    lodDistanceScale_ = distanceScale;
     ++lodSerial_;
     lodFailed_ = false;
     const uint32 count = static_cast<uint32>(primitives_.Size());
@@ -143,11 +146,15 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
             continue;
         }
 
-        PrepareVirtualTextureLods(index, waiting || primitive.lodDirty);
+        PrepareInstanceLods(index, waiting || primitive.lodDirty);
         primitive.lodDirty = primitive.lodDirty || forcedChanged;
-        // 인스턴스 묶음은 묶음의 경계로 고르지 않는다: 가까운 인스턴스까지 거친 LOD가 된다
-        // (43.12절). 컴포넌트가 정한 LOD 하나를 쓴다.
+        // 인스턴스 묶음은 렌더러가 인스턴스마다 고른다(Renderer 55.6절). 장면 인스턴스의 메시는
+        // 컴포넌트가 정한 LOD다.
         if (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+            if (forcedChanged || scaleChanged) {
+                NoteGroupLodSettings(primitive);
+            }
+
             meshLods_.Remove(index);
             continue;
         }
@@ -159,15 +166,13 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
         }
     }
 
-    meshLods_.Select(lodViews_.View(), render_lod_settings::StaticMeshDistanceScale(),
-                     [this](uint32 index, int32 lod) noexcept {
-                         (void)world_->With<StaticMeshComponent>(
-                             primitives_[index].component,
-                             [lod](StaticMeshComponent& component) noexcept {
-                                 component.SetDesiredLodFromRender(lod);
-                             });
-                         primitives_[index].lodDirty = true;
-                     });
+    meshLods_.Select(lodViews_.View(), distanceScale, [this](uint32 index, int32 lod) noexcept {
+        (void)world_->With<StaticMeshComponent>(primitives_[index].component,
+                                                [lod](StaticMeshComponent& component) noexcept {
+                                                    component.SetDesiredLodFromRender(lod);
+                                                });
+        primitives_[index].lodDirty = true;
+    });
 
     // 이번에 쓰지 않은 것은 바뀐 뒤 남은 것이거나 원하는 LOD가 달라진 것이다.
     if (!lodPreloads_.IsEmpty()) {
