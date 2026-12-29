@@ -7,6 +7,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorMaterial/MaterialEditorSettings.h>
 #include <UiCore/Element.h>
