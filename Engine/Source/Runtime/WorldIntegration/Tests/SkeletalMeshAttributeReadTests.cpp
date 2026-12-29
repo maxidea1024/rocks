@@ -19,6 +19,8 @@ using Lookup = AnimationAttributeLookup;
 using Type = AnimationAttributeType;
 
 constexpr int32 ComboStep = 7;
+// 문자열 안에 담기지 않아 복사할 때 할당한다.
+constexpr StringView NoteText = "The left hand holds the rail until the second step of the combo.";
 constexpr StringView Stranger = "NobodyEverNamedAnAttributeLikeThis";
 
 // Follow 말고도 root에 타입마다 하나씩 속성이 있는 클립을 재생한다.
@@ -38,7 +40,8 @@ struct ReadRig : AttributeRig {
                 Add(playback, "Turn", Type::Quaternion, {0.0f, 0.0f, 1.0f, 0.0f}) &&
                 Add(playback, "Grip", Type::Transform,
                     {4.0f, 5.0f, 6.0f, 0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 2.0f, 2.0f}) &&
-                Add(playback, "Note", Type::Text, {}) && PlayFollowing(clip) && Tick(Step);
+                Add(playback, "Note", Type::Text, {}) && AddEmptyText(playback) &&
+                PlayFollowing(clip) && Tick(Step);
     }
 
     ~ReadRig() noexcept {
@@ -80,6 +83,17 @@ struct ReadRig : AttributeRig {
     }
 
 private:
+    // 빈 글은 공유 문자열이 없다.
+    bool AddEmptyText(ClipPlayback& playback) noexcept {
+        ClipPlaybackAttribute attribute(fixture.allocator);
+        attribute.bone = N("root");
+        attribute.name = N("Blank");
+        attribute.type = Type::Text;
+        return attribute.texts.TryPushBack(SharedPtr<const String>()) &&
+               attribute.times.TryPushBack(0.0f) &&
+               playback.attributes.TryPushBack(Move(attribute));
+    }
+
     bool Add(ClipPlayback& playback, StringView name, Type type,
              std::initializer_list<float> numbers) noexcept {
         ClipPlaybackAttribute attribute(fixture.allocator);
@@ -92,7 +106,7 @@ private:
 
         if (type == Type::Text) {
             String text(fixture.allocator);
-            if (!text.TryAssign("left hand")) {
+            if (!text.TryAssign(NoteText)) {
                 return false;
             }
 
@@ -139,18 +153,20 @@ TEST(SkeletalMeshAttributeRead_FindsWhatIsShown) {
     CHECK(rig.Find("root", "Step", Type::Int) == nullptr);
 }
 
-// 다른 메시의 자세를 따르는 메시에는 속성이 없다.
+// 다른 메시의 자세를 따르는 메시에는 속성이 없다. 따르기 전에 재생한 것도 보이지 않는다.
 TEST(SkeletalMeshAttributeRead_FollowersHaveNone) {
     ReadRig rig(false);
     REQUIRE(rig.ready);
     const ObjectHandle leader = rig.component;
     rig.component = rig.fixture.AddMesh();
     REQUIRE(!rig.component.IsNull() && rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset));
+    REQUIRE(rig.PlayFollowing() && rig.Tick(Step));
+    CHECK(rig.Find("root", "Follow", Type::Float) != nullptr);
     REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
         return c.SetLeaderPoseComponent(leader).IsOk();
     }));
     REQUIRE(rig.Tick(Step));
-    CHECK(rig.Find("root", "Step", Type::Int) == nullptr);
+    CHECK(rig.Find("root", "Follow", Type::Float) == nullptr);
     rig.component = leader;
     CHECK(rig.Find("root", "Step", Type::Int) != nullptr);
 }
@@ -184,10 +200,32 @@ TEST(SkeletalMeshAttributeRead_FromScripts) {
                                     return value && value->translation == Vec3(4.0f, 5.0f, 6.0f) &&
                                            value->scale == Vec3(2.0f, 2.0f, 2.0f);
                                 }));
-    CHECK(rig.Script<String>("ScriptAnimationAttributeText", "root", "Note", Lookup::BoneOnly,
-                             [](const Optional<String>& value) noexcept {
-                                 return value && value->View() == "left hand";
-                             }));
+    CHECK(rig.Script<String>(
+        "ScriptAnimationAttributeText", "root", "Note", Lookup::BoneOnly,
+        [](const Optional<String>& value) noexcept { return value && value->View() == NoteText; }));
+}
+
+// 빈 글은 없는 것이 아니다.
+TEST(SkeletalMeshAttributeRead_ScriptsReadEmptyText) {
+    ReadRig rig;
+    REQUIRE(rig.ready);
+    CHECK(rig.Script<String>(
+        "ScriptAnimationAttributeText", "root", "Blank", Lookup::BoneOnly,
+        [](const Optional<String>& value) noexcept { return value && value->View().IsEmpty(); }));
+}
+
+// 글을 복사하지 못하면 값이 없다. 다음에는 다시 읽힌다.
+TEST(SkeletalMeshAttributeRead_TextAllocationFailure) {
+    ReadRig rig;
+    REQUIRE(rig.ready);
+    NFailAllocator& allocator = rig.fixture.worldAllocator;
+    allocator.FailFromAttempt(1);
+    const bool isMissing = rig.ScriptFindsNothing<String>("ScriptAnimationAttributeText", "root",
+                                                          "Note", Lookup::BoneOnly);
+    allocator.DisableFailure();
+    CHECK(isMissing);
+    CHECK(!rig.ScriptFindsNothing<String>("ScriptAnimationAttributeText", "root", "Note",
+                                          Lookup::BoneOnly));
 }
 
 // 타입이 다르거나 없는 것은 비어 있고, 모르는 이름을 만들지 않는다.

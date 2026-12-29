@@ -2028,7 +2028,8 @@ public:
     //       PlayCombo(step->Get<int32>());
     //   }
     //
-    // 수명: 자세를 다시 계산하거나 메시가 바뀌면 무효다. 스레드: World의 게임 스레드 전용이다.
+    // 수명: Tick, 재생의 시작과 정지, 등록 해제, 메시의 변경 뒤에는 무효다. 나중에 쓸 값은 바로
+    // 복사한다. 스레드: World의 게임 스레드 전용이다.
     const AnimationAttributeValue* FindAnimationAttribute(
         Name bone, Name attribute, AnimationAttributeType type,
         AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
@@ -2498,7 +2499,9 @@ private:
 
     // --- Sparks가 부르는 애니메이션 속성 함수(Docs/Design/AnimationRuntime 10.5절) ---
     // FindAnimationAttribute와 같고, 이름은 문자열로 받는다. 없거나 모르는 이름이면 비어 있다. 글을
-    // 할당하지 못하면 Warning을 내고 비어 있다.
+    // 할당하지 못하면 Warning을 내고 비어 있다. 스크립트에서는 lookup을 늘 적는다.
+    //
+    //   let step = mesh.AnimationAttributeInt("hand_r", "Step", AnimationAttributeLookup.BoneOnly);
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeFloat")
     Optional<float> ScriptAnimationAttributeFloat(StringView bone, StringView attribute,
                                                   AnimationAttributeLookup lookup) const noexcept;

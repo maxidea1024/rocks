@@ -621,6 +621,52 @@ TEST(SparksBinding_AnimationCompositionCompiles) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 애니메이션 속성을 읽는 함수도 스크립트에 보인다(Docs/Design/AnimationRuntime 10.5절).
+TEST(SparksBinding_AnimationAttributesCompile) {
+    SystemAllocator allocator;
+    {
+        const EventCheck accepted = CheckWithAnimation(
+            allocator,
+            "class Runner : Actor {\n"
+            "    @edit var Body: SkeletalMeshComponent?;\n"
+            "    var Combo: int32 = 0;\n"
+            "\n"
+            "    fn Reach(mesh: SkeletalMeshComponent): float32 {\n"
+            "        let heat = mesh.AnimationAttributeFloat(\"hand\", \"Heat\", "
+            "AnimationAttributeLookup.BoneOnly) ?? 0.0;\n"
+            "        let aim = mesh.AnimationAttributeVector(\"hand\", \"Aim\", "
+            "AnimationAttributeLookup.ImmediateParent) ?? vec3(0.0, 0.0, 0.0);\n"
+            "        if (let turn = mesh.AnimationAttributeQuaternion(\"hand\", \"Turn\", "
+            "AnimationAttributeLookup.BoneOnly)) {\n"
+            "            let kept: quat = turn;\n"
+            "            _ = kept;\n"
+            "        }\n"
+            "        if (let grip = mesh.AnimationAttributeTransform(\"hand\", \"Grip\", "
+            "AnimationAttributeLookup.BoneOnly)) {\n"
+            "            let place: Transform = grip;\n"
+            "            return heat + float32(place.Scale.X);\n"
+            "        }\n"
+            "        return heat + float32(aim.X);\n"
+            "    }\n"
+            "\n"
+            "    on Tick() {\n"
+            "        if (let mesh = Body) {\n"
+            "            if (let note = mesh.AnimationAttributeText(\"root\", \"Note\", "
+            "AnimationAttributeLookup.ParentHierarchy)) {\n"
+            "                if (note == \"Swing\" && Reach(mesh) > 0.5) {\n"
+            "                    Combo = mesh.AnimationAttributeInt(\"root\", \"Step\", "
+            "AnimationAttributeLookup.ParentHierarchy) ?? 0;\n"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+        CHECK(accepted.exit == ExitSuccess);
+        CHECK(accepted.output.View() == "0 errors in 1 modules\n");
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 애니메이션 그래프의 함수와 이벤트도 스크립트에 보인다(Docs/Design/AnimationGraph 20.2절). 모든
 // 함수와 이벤트를 쓰는 원본이 진단 없이 컴파일되고, 인자 타입이 다른 handler는 S0810이다.
 TEST(SparksBinding_AnimationGraphCompiles) {
