@@ -71,7 +71,11 @@ struct EditScene {
              .isDraggingGizmo =
                  Delegate<bool()>::CreateLambda([this]() noexcept { return isDragging; }),
              .canDelete = Delegate<bool()>::CreateLambda([this]() noexcept { return canDelete; }),
-             .deleteSelection = Delegate<void()>::CreateLambda([this]() noexcept { ++deletes; })});
+             .deleteSelection = Delegate<void()>::CreateLambda([this]() noexcept { ++deletes; }),
+             .canDuplicate =
+                 Delegate<bool()>::CreateLambda([this]() noexcept { return canDuplicate; }),
+             .duplicateSelection =
+                 Delegate<void()>::CreateLambda([this]() noexcept { ++duplicates; })});
         return modes.Activate("A").IsOk() && script.Take("E");
     }
 
@@ -85,7 +89,9 @@ struct EditScene {
     EditorModeToken token;
     bool isDragging = false;
     bool canDelete = true;
+    bool canDuplicate = true;
     int32 deletes = 0;
+    int32 duplicates = 0;
 };
 
 constexpr EditorModeEdit AllEdits[] = {EditorModeEdit::Delete, EditorModeEdit::Cut,
@@ -99,17 +105,25 @@ TEST(LevelEditorModes_EditCommandAnswers) {
     EditScene scene(allocator);
     REQUIRE(scene.Start());
 
-    // Skip: Delete만 원래 동작이 있다.
+    // Skip: Delete와 Duplicate만 원래 동작이 있고 서로 섞이지 않는다.
     for (const EditorModeEdit edit : AllEdits) {
-        CHECK(scene.edits.CanRun(edit) == (edit == EditorModeEdit::Delete));
+        CHECK(scene.edits.CanRun(edit) ==
+              (edit == EditorModeEdit::Delete || edit == EditorModeEdit::Duplicate));
         scene.edits.Run(edit);
     }
 
-    CHECK(scene.deletes == 1);
+    CHECK(scene.deletes == 1 && scene.duplicates == 1);
     scene.canDelete = false;
     CHECK(!scene.edits.CanRun(EditorModeEdit::Delete));
+    CHECK(scene.edits.CanRun(EditorModeEdit::Duplicate));
     scene.edits.Run(EditorModeEdit::Delete);
-    CHECK(scene.deletes == 1);
+    scene.edits.Run(EditorModeEdit::Duplicate);
+    CHECK(scene.deletes == 1 && scene.duplicates == 2);
+    scene.canDuplicate = false;
+    CHECK(!scene.edits.CanRun(EditorModeEdit::Duplicate));
+    scene.edits.Run(EditorModeEdit::Duplicate);
+    CHECK(scene.duplicates == 2);
+    scene.canDuplicate = true;
     CHECK(scene.script.Take(""));
 
     // Process: 다섯 모두 모드가 하고, 모드의 표시를 다시 본다.
@@ -128,20 +142,26 @@ TEST(LevelEditorModes_EditCommandAnswers) {
     // Tryout 중과 gizmo를 끄는 중에는 모드도 편집하지 않는다.
     scene.tryout.inProgress = true;
     CHECK(!scene.edits.CanRun(EditorModeEdit::Delete));
+    CHECK(!scene.edits.CanRun(EditorModeEdit::Duplicate));
     scene.edits.Run(EditorModeEdit::Delete);
+    scene.edits.Run(EditorModeEdit::Duplicate);
     scene.tryout.inProgress = false;
     scene.isDragging = true;
     CHECK(!scene.edits.CanRun(EditorModeEdit::Copy));
+    CHECK(!scene.edits.CanRun(EditorModeEdit::Duplicate));
     scene.edits.Run(EditorModeEdit::Copy);
+    scene.edits.Run(EditorModeEdit::Duplicate);
     scene.isDragging = false;
     CHECK(scene.script.Take(""));
 
-    // Halt: 고른 것이 있어도 지우지 않는다.
+    // Halt: 고른 것이 있어도 지우거나 복제하지 않는다.
     scene.script.editState = EditorModeEditState::Halt;
     scene.canDelete = true;
     CHECK(!scene.edits.CanRun(EditorModeEdit::Delete));
+    CHECK(!scene.edits.CanRun(EditorModeEdit::Duplicate));
     scene.edits.Run(EditorModeEdit::Delete);
-    CHECK(scene.deletes == 1);
+    scene.edits.Run(EditorModeEdit::Duplicate);
+    CHECK(scene.deletes == 1 && scene.duplicates == 2);
 
     // Selection에서는 원래 동작이다. gizmo를 끄는 동안은 역시 꺼진다.
     REQUIRE(scene.modes.Activate(SelectionModeId));
@@ -227,6 +247,69 @@ TEST(LevelEditorModes_ViewportDeleteKey) {
     CHECK(pressDelete());
     CHECK(world->GetOwningActor(placed.created).IsNull() ||
           world->IsPendingDestroy(placed.created));
+
+    panel.Value().Reset();
+    token.Value().Reset();
+    REQUIRE(scene.levels->Close(true));
+}
+
+// viewport 패널의 Ctrl+D는 고른 Actor를 복제하고, 모드가 막으면 아무것도 하지 않는다. 원래 것은
+// 남는다.
+TEST(LevelEditorModes_ViewportDuplicateKey) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ModeScript script(env.allocator);
+    EditorModeManager modes(env.allocator);
+    ProvideModeServices(modes);
+    auto token = RegisterScriptedMode(modes, script, "A", 1);
+    REQUIRE(token);
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tracker = &scene.tracker,
+                                      .modes = &modes};
+    auto panel = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->Initialize());
+    const auto pressDuplicate = [&panel]() noexcept {
+        return panel.Value()
+            ->OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::D),
+                                      .chord = {.key = input::Key::D, .control = true}})
+            .IsHandled();
+    };
+    // 고른 것이 없으면 받지 않는다.
+    CHECK(!pressDuplicate());
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    const CommandResult placed =
+        OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                    ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    REQUIRE(placed.IsSuccess());
+    REQUIRE(modes.Activate("A"));
+    CHECK(script.Take("E"));
+
+    TransactionHistory& history = scene.levels->Document()->History();
+    const usize before = history.UndoCount();
+    script.editState = EditorModeEditState::Halt;
+    CHECK(!pressDuplicate());
+    script.editState = EditorModeEditState::Process;
+    CHECK(pressDuplicate());
+    CHECK(script.Take("Z"));
+    CHECK(history.UndoCount() == before);
+    script.editState = EditorModeEditState::Skip;
+    CHECK(pressDuplicate());
+    CHECK(history.UndoCount() == before + 1);
+    World* world = scene.levels->GetWorld();
+    CHECK(!world->IsPendingDestroy(placed.created) &&
+          !world->GetOwningActor(placed.created).IsNull());
+    const Span<const ObjectHandle> selected = scene.levels->Document()->Selection().Elements();
+    REQUIRE(selected.Size() == 1);
+    CHECK(selected[0] != placed.created && world->HasActor(selected[0]));
 
     panel.Value().Reset();
     token.Value().Reset();

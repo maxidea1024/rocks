@@ -124,6 +124,9 @@ struct ViewportPanelScene {
         if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
                          {.primary = {.key = input::Key::Delete}, .secondary = {}},
                          Invariant("Test")) ||
+            !generic.Add(GenericDuplicateCommand, Invariant("Duplicate"), Invariant("Duplicates"),
+                         {.primary = {.key = input::Key::D, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
             !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
                          {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
                          Invariant("Test")) ||

@@ -38,6 +38,7 @@ constexpr StringView RemoveLevelScriptTitle = "Remove Level Script";
 constexpr StringView AttachTitle = "Attach";
 constexpr StringView DetachTitle = "Detach";
 #if ROCKS_WITH_EDITOR_DATA
+constexpr StringView DuplicateActorsTitle = "Duplicate Actors";
 constexpr StringView SetVisibilityTitle = "Set Item Visibility";
 constexpr StringView MakeCurrentFolderTitle = "Make Current Folder";
 constexpr StringView ClearCurrentFolderTitle = "Clear Current Folder";
@@ -268,8 +269,8 @@ bool RevertRemoval(WorldDocument& document, uint64 scope, bool topLevel, bool de
         }
 
         Log::Error(LogEditorBackend,
-                   "A failed command could not cancel its transaction ({Error}); what was "
-                   "deleted stays recorded for undo",
+                   "A failed command could not cancel its transaction ({Error}); what it "
+                   "changed stays recorded for undo",
                    ErrorCodeName(canceled.Error()));
     }
 
@@ -757,6 +758,73 @@ CommandResult WorldCommands::Detach(const CommandHeader& header, ObjectHandle ch
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+CommandResult WorldCommands::DuplicateActors(const CommandHeader& header,
+                                             Span<const ObjectHandle> actors,
+                                             const ActorDuplicateOptions& options, bool select,
+                                             Array<ObjectHandle>& copies) noexcept {
+    copies.Clear();
+    CommandResult result = StartResult(header);
+    WorldDocument* document = nullptr;
+    if (!CheckWorldDocument(documents_, header, document, result)) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    World& world = document->GetWorld();
+    if (!CheckTargets(*document, history.Registry(), history.Access(), actors, result)) {
+        return result;
+    }
+
+    for (uint32 index = 0; index < actors.Size(); ++index) {
+        if (!world.HasActor(actors[index])) {
+            Reject(result, CommandIssue::InvalidTarget, index);
+            return result;
+        }
+    }
+
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    result.revision = document->Revision();
+    if (auto sized = copies.TryResize(actors.Size()); !sized) {
+        Fail(result, sized.Error());
+        return result;
+    }
+
+    const bool topLevel = history.Depth() == 0;
+    auto begun = history.Begin(DuplicateActorsTitle);
+    if (!begun) {
+        copies.Clear();
+        Fail(result, begun.Error());
+        return result;
+    }
+
+    Result<void> done = DuplicateActorsRecorded(history, world, actors, options, copies.View());
+    if (done && select) {
+        auto applied = document->Selection().Apply({SelectionMode::Replace, copies.View()});
+        if (applied) {
+            result.selection = applied.Value();
+        } else {
+            done = Result<void>::Failure(applied.Error());
+        }
+    }
+
+    if (!done) {
+        copies.Clear();
+        Fail(result, done.Error());
+        // 선택은 바뀌지 않았다. 취소하면 범위가 닫힌다.
+        if (RevertRemoval(*document, begun.Value(), topLevel, false, {}, result)) {
+            result.revision = document->Revision();
+            return result;
+        }
+    }
+
+    CloseScope(history, begun.Value());
+    result.revision = document->Revision();
+    return result;
+}
+
 CommandResult WorldCommands::SetActorsHidden(const CommandHeader& header,
                                              Span<const ObjectHandle> actors,
                                              bool hidden) noexcept {

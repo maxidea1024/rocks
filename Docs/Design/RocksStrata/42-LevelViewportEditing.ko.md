@@ -50,7 +50,7 @@
 - **선택**은 문서 선택 `SelectionSet`과 편집 명령 `EditCommands::Select(header, SelectionEdit)`(Replace·Add·Toggle — 기록 "Select")이 있다. Outliner가 이것을 쓴다(29장 ST9a).
 - **편집 단순 요소**: view 공급자가 view마다 선을 낸다(`SceneViewProvider::DrawSceneViewElements` → `SceneViewElements` — 37.14절 STD222). 렌더러 단순 요소에는 삼각형(`RenderSimpleTriangle` — RS13d1)도 있지만 `SceneViewElements`는 선만 받는다.
 - **렌더러**: 장면 인스턴스(`RenderInstanceDesc` — flags·mesh·머티리얼)에 선택 표시도 hit proxy id도 없다. 편집 합성(PC9a)은 단순 요소만 그린다(Renderer 39장 RS13).
-- **명령**: Generic 명령 셋에 Delete·Duplicate·Cut·Copy·Paste 정의와 단축키가 있다(셸). 레벨 편집기에는 Outliner의 삭제·이름 바꾸기·부모 바꾸기만 있다. actor Duplicate·Copy·Paste는 어디에도 없다.
+- **명령**: Generic 명령 셋에 Delete·Duplicate·Cut·Copy·Paste 정의와 단축키가 있다(셸). 레벨 편집기에는 Outliner의 삭제·이름 바꾸기·부모 바꾸기만 있다. actor Copy·Paste는 어디에도 없다. Duplicate는 [61장](61-DuplicateCommand.ko.md)이 넣는다.
 
 ### 42.3 결정
 
@@ -62,7 +62,7 @@
 | STD243 | **선택 외곽선은 렌더러 편집 pass다**(SP-RN2b — UE PostProcessSelectionOutline). 호스트가 선택된 actor의 장면 인스턴스에 편집 표시 flag를 단다. 색은 UE 기본 선택색 선형 (0.828, 0.364, 0.003), 가려진 테두리는 흐린 점무늬, 안쪽 강조 0(UE 기본) | 외곽선을 단순 요소 선으로 그리기(실루엣을 CPU에서 구할 수 없다), 강조 색으로 물체 칠하기(UE와 다르다) | 확정(권장안) |
 | STD244 | **gizmo는 UE 5.8 TRS gizmo 모양을 편집 단순 요소(Foreground)로 그리고 CPU로 잡는다.** `SceneViewElements`에 삼각형을 더한다(렌더 경계 변경 없음 — RS13d1 삼각형). 잡기는 UE처럼 요소별 화면 거리 판정이다(UE TRS gizmo도 hit proxy를 쓰지 않는다). 우선순위는 gizmo가 actor보다 먼저다(클릭 자리가 gizmo에 닿으면 picking을 기다리지 않는다). 치수·색은 42.8절 | 옛 `FWidget` 모양(UE 5.8 기본이 아니다), gizmo도 hit proxy로 | 확정(권장안, 개정 2) |
 | STD245 | **gizmo 끌기는 Transaction 하나다**(`BeginTransaction` → 걸음마다 actor마다 `SetProperty` → 놓을 때 `EndTransaction` — undo 하나, 제목 UE "Move Actors"·"Rotate Actors"·"Scale Actors"). 값이 actor마다 달라 한 값 끌기(`BeginInteractive`)는 맞지 않는다 — Inspector 회전 끌기와 같은 길이다. 움직이지 않고 놓으면 기록 없이 취소한다. Alt+끌기 복제는 ST9c3 Duplicate 뒤 | 한 값 끌기(actor마다 값이 달라 못 쓴다), 걸음마다 따로 기록(undo가 프레임마다 쌓인다) | 확정(권장안, 개정 2) |
-| STD246 | **Copy·Paste 형식은 레벨 텍스트 조각이다**(UE T3D 대응 — 레벨 패키지 직렬화의 actor 단위 글, 클립보드 글). Duplicate는 Copy·Paste와 같은 길이되 클립보드를 건드리지 않는다(UE는 클립보드를 쓴다 — 사용자 클립보드를 지우지 않는 쪽으로 다르게). Paste 자리는 UE처럼 원래 자리다 | 메모리 안 복사(다른 창·다른 레벨로 못 옮긴다), 이진 형식(클립보드 글이 아니다) | 확정(권장안) |
+| STD246 | **Copy·Paste 형식은 레벨 텍스트 조각이다**(UE T3D 대응 — 레벨 패키지 직렬화의 actor 단위 글, 클립보드 글). Duplicate는 메모리 그래프로 복제하며([59장](59-ActorDuplicate.ko.md), [61장](61-DuplicateCommand.ko.md)) 클립보드를 건드리지 않는다(UE는 클립보드를 쓴다 — 사용자 클립보드를 지우지 않는 쪽으로 다르게). Paste 자리는 UE처럼 원래 자리다 | 메모리 안 복사(다른 창·다른 레벨로 못 옮긴다), 이진 형식(클립보드 글이 아니다) | 확정(권장안) |
 | STD247 | **문맥 메뉴는 UE 레벨 viewport 메뉴 순서의 첫 판이다**: actor 위 — Edit(Cut·Copy·Paste·Duplicate·Delete·Rename)·Select(Select All·Unselect All·Invert)·Transform(Snap to Floor는 뒤)·Browse to Asset·Edit Asset. 빈 곳 — Paste·Select All, Add(36장 배치 메뉴 그대로 — 자리는 클릭 광선이 닿은 곳, picking 깊이로) | 자체 순서 | 확정(권장안) |
 | STD248 | **Asset Browser 끌어 놓기**: 메시 에셋 → StaticMeshActor, 배치 목록 항목(36장) → 그 actor 타입. 자리는 커서 광선이 장면에 닿은 곳(SP-RN2a 깊이), 안 닿으면 37.7절 10 배치 거리 규칙. 끄는 동안 미리보기 actor는 뒤(UE는 미리보기를 띄운다 — 첫 판은 놓을 때 만든다) | 화면 가운데에 놓기 | 확정(권장안) |
 | STD254 | **사각형 선택은 UE 기본 그대로 hit proxy 사각형이다**(42.1절 6, 개정 6). 시작 조건·흰 점선 테두리(UE 기본 Crossing — viewport UI 칠하기, 개정 7 STD255)·Shift 더하기·직교 Ctrl 빼기·기록 "Marquee Select"는 UE 그대로다. 판정은 SP-RN2a 사각형 결과(그려진 인스턴스 id 집합 → actor)다. 직교도 같은 사각형 결과로 판정한다(42.7절 9). 결과는 클릭처럼 비동기 — 뗄 때 요청하고 결과 도착 때 적용한다 | 원근도 CPU 절두체·bounds(UE 기본이 아니고 겹친 물체를 잘못 고른다), 사각형 선택을 미룸(사용자 보고 — 기본 기능) | 확정(권장안, 개정 6) |
@@ -93,7 +93,7 @@
 | ST9c2 | gizmo(STD244·STD245·42.8절 — 이동·회전·크기, W·E·R·Space·Ctrl+\`, World·Local, 끌기 Transaction, 툴바 Transform 묶음) | — (편집 단순 요소 삼각형) |
 | ST9c2b | gizmo 끌기 가이드(42.8절 8 — 이동 점선·시작 표시·거리, 회전 부채꼴·각도, 크기 점선·배율, arcball 채움) | ST9c2 |
 | ST9c2c | gizmo 좌표계 Parent와 좌표계 고르기 메뉴(42.8절 9) | ST9c2 |
-| ST9c3 | 편집 명령(Delete·Duplicate·Copy·Cut·Paste·Select All·Esc 해제 — STD246), 문맥 메뉴(STD247 — 빈 곳 Add 자리는 SP-RN2a 깊이, 없으면 배치 거리) | ST9c2(Alt 복제 끌기) |
+| ST9c3 | 편집 명령(Delete·Duplicate(61장 DC1)·Copy·Cut·Paste·Select All·Esc 해제 — STD246), 문맥 메뉴(STD247 — 빈 곳 Add 자리는 SP-RN2a 깊이, 없으면 배치 거리) | ST9c2(Alt 복제 끌기 — 61장 DC3) |
 | ST9c4 | Asset Browser 끌어 놓기(STD248 — 42.10절) | SP-RN2a 깊이 |
 | ST9c5 | Snapping 툴바·격자 맞춤(STD249) | ST9c2 |
 

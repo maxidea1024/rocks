@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <Object/ClassRef.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -86,6 +87,27 @@ public:
                          AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // actors를 복제한다(Docs/Design/RocksStrata 61.3절 — DuplicateActorsRecorded, 범위 "Duplicate
+    // Actors"). 사본을 copies에 actors와 같은 차례로 쓴다. select면 같은 범위에서 선택을 사본으로
+    // 바꾼다. 이미 값을 쓴 Transaction 안에서도 부를 수 있다(gizmo의 복제 끌기).
+    //
+    // 거부(아무것도 바꾸지 않는다): 빈 actors는 NoTargets, Actor가 아닌 대상은 InvalidTarget(그
+    // 색인)이다. 복제할 수 없는 Actor가 섞였거나 같은 Actor가 둘이면 Failed이고 아무것도 만들지
+    // 않는다. PlanActorDuplicate로 먼저 거른다. 만들지 못하거나 고르지 못하면 Failed이고 copies는
+    // 비어 있다. 깊이 0에서 연 범위는 취소한다. 중첩된 범위에서 고르지 못하면 사본이 남으므로
+    // 바깥이 취소한다.
+    //
+    // 사용 예(Ctrl+D):
+    //   ActorDuplicatePlan plan(allocator);
+    //   Array<ObjectHandle> copies(allocator);
+    //   if (PlanActorDuplicate(world, selected, plan)) {
+    //       auto made = commands.DuplicateActors(header, plan.actors.View(),
+    //                                            {.offset = {10.0, 10.0, 0.0}}, true, copies);
+    //   }
+    CommandResult DuplicateActors(const CommandHeader& header, Span<const ObjectHandle> actors,
+                                  const ActorDuplicateOptions& options, bool select,
+                                  Array<ObjectHandle>& copies) noexcept;
+
     // actors를 편집기에서 숨기거나 보인다(Docs/Design/RocksStrata 44.4.2절 3 — 범위 "Set Item
     // Visibility"). 부착 자손은 부르는 쪽이 목록에 넣는다. 중복은 한 번만 쓰고, Actor가 아닌 대상은
     // InvalidTarget(그 색인)이다. 하나도 바뀌지 않으면 기록 없이 성공이다. 숨김은 내용이 아니라

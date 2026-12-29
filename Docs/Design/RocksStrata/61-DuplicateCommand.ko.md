@@ -6,7 +6,7 @@
 
 레벨에서 고른 Actor를 복제하는 화면 쪽 설계다. 복제하고 기록하는 일은 [59장](59-ActorDuplicate.ko.md) `DuplicateActorsRecorded`가 한다. 편집 명령을 편집 모드에 먼저 묻는 규칙은 [51장](51-EditorModes.ko.md) STD336, gizmo 끌기는 [42장](42-LevelViewportEditing.ko.md) 42.8절이다.
 
-상태: 개정 1(2026-12-29 — 교차 검증 반영, 구현 전). 검증에서 바뀐 것은 61.9절에 있다.
+상태: 개정 2(2026-12-29 — DC1 구현, 빌드 전). 검증에서 바뀐 것은 61.9절에 있다.
 
 ### 61.1 확인한 UE 5.8 사실
 
@@ -114,12 +114,13 @@ public:
 
 - 복제 자체가 실패하면(`Failed`) `The selection could not be duplicated.`와 Show Log다.
 - 옮기는 양 `LevelDuplicateOffset(tracker)`는 지금 viewport의 `EditorViewportType`으로 정한다. Outliner에서 불러도 같다. Perspective, Top, Bottom은 (10, 10, 0), Left와 Right는 (10, 0, 10), Front와 Back은 (0, 10, 10), viewport가 없으면 (10, 10, 10)이다.
+- viewport, Modes 패널, 주 메뉴는 `LevelSelectionDuplicate.h`의 `CanDuplicateLevelSelection`과 `DuplicateLevelSelection`을 함께 쓴다. 지우기의 `LevelSelectionDelete.h`와 짝이다.
 - `LevelEditCommands`: 모드의 답이 `Skip`이면 Delete는 삭제, Duplicate는 복제이고 나머지는 꺼진다. 지금 `Run`은 `Skip`을 모두 삭제로 보내므로 명령마다 나눈다. viewport, Outliner, Modes 패널이 같은 것을 건다.
 - 사본이 생긴 뒤 Outliner는 마지막으로 고른 사본까지 스크롤한다. 선택이 바뀔 때의 동작이 이미 한다.
 
 ### 61.5 메뉴
 
-- 주 메뉴 Edit(`Shell.MainMenu.Edit`)의 History 다음에 "Edit" 묶음을 LevelEditor가 더한다: Duplicate, Delete. Cut, Copy, Paste는 클립보드가 생길 때 더한다(59.8절 AD4). `LevelEditMenu`가 동적 묶음을 채우며 `LevelEditorMenuContext`의 레벨, Tryout, 창으로 자기 `LevelEditCommands`를 초기화한다. 등록할 때는 창이 없다. 창이 없으면 묶음을 비운다.
+- 주 메뉴 Edit(`Shell.MainMenu.Edit`)의 History 다음에 "Edit" 묶음을 LevelEditor가 더한다: Duplicate, Delete. Cut, Copy, Paste는 클립보드가 생길 때 더한다(59.8절 AD4). `LevelEditMenu`가 동적 묶음을 채우며 `LevelEditorMenuContext`의 레벨, Tryout, 창으로 자기 `LevelEditCommands`를 초기화한다. 등록할 때는 창이 없다. 창이 없으면 묶음을 비운다. 묶음 이름은 UE와 같은 `EditMain`이다.
 - 셸의 창 명령 목록에는 넣지 않는다. 넣으면 다른 패널의 Ctrl+D가 레벨을 고친다.
 - Outliner 문맥 메뉴의 편집 묶음은 UE의 차례로 Duplicate, Delete, Rename이다.
 

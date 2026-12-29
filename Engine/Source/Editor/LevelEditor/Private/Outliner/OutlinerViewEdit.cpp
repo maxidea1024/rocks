@@ -6,7 +6,9 @@
 #include "OutlinerViewWarnings.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelCommandMapping.h"
+#include "../Selection/LevelDuplication.h"
 #include "../Selection/LevelSelection.h"
+#include "../Selection/LevelSelectionDuplicate.h"
 #include "../Selection/SimulationKeeping.h"
 #include "../Viewport/LevelViewportTracker.h"
 
@@ -536,7 +538,14 @@ Result<void> OutlinerView::BuildCommands() noexcept {
                           !LevelSelection::HasLevelScript(self->Target())));
              }),
              .deleteSelection =
-                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); })});
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
+             .canDuplicate = Delegate<bool()>::CreateLambda([self]() noexcept {
+                 return self->AllowsStructure() && LevelDuplication::CanRun(self->Target());
+             }),
+             .duplicateSelection = Delegate<void()>::CreateLambda([self]() noexcept {
+                 DuplicateLevelSelection(self->allocator_, self->worldSource_, self->viewports_,
+                                         self->notifications_);
+             })});
         mapped = edits_.Map(*list.Value(), *generic);
     }
 
