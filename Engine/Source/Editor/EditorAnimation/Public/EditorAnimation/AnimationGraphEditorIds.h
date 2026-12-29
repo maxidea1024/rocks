@@ -50,6 +50,18 @@ inline constexpr Guid AnimationGraphEditorRefreshPinsCommand{AnimationGraphEdito
 // 미리 보기의 메시를 에셋에 적는다.
 inline constexpr Guid AnimationGraphEditorApplyPreviewMeshCommand{AnimationGraphEditorCommandDomain,
                                                                   14};
+// 아래는 상태 기계의 노드 메뉴의 명령이다. 고른 상태나 전이 모두에 한다. 기본 단축키는 없다.
+inline constexpr Guid AnimationGraphEditorCreateSelfTransitionCommand{
+    AnimationGraphEditorCommandDomain, 15};
+inline constexpr Guid AnimationGraphEditorReverseTransitionCommand{
+    AnimationGraphEditorCommandDomain, 16};
+inline constexpr Guid AnimationGraphEditorEnableTransitionCommand{AnimationGraphEditorCommandDomain,
+                                                                  17};
+inline constexpr Guid AnimationGraphEditorDisableTransitionCommand{
+    AnimationGraphEditorCommandDomain, 18};
+// Custom으로 섞는 전이의 전이 그래프로 들어간다. 없으면 만든다.
+inline constexpr Guid AnimationGraphEditorEditBlendGraphCommand{AnimationGraphEditorCommandDomain,
+                                                                19};
 // 100부터는 미리 보기의 재생 명령이다(Private/Preview/AnimationPreviewCommands.h).
 
 inline constexpr StringView AnimationGraphEditorToolBarName =

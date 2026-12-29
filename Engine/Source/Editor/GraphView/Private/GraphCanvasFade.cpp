@@ -45,6 +45,7 @@ Result<void> GraphCanvas::SetFadedItems(Span<const Guid> nodes,
         wireLayer_->InvalidatePaint();
     }
 
+    MarkArrowLooksStale();
     ApplyCommentFade();
     return Result<void>::Success();
 }

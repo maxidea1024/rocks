@@ -20,6 +20,11 @@ inline LinearColor WithAlpha(LinearColor color, float scale) noexcept {
     return color;
 }
 
+// (1, 0)을 direction으로 돌리는 변환이다. direction은 길이가 1이다.
+inline ui::AffineTransform2D RotationTo(Vec2 direction) noexcept {
+    return {direction.x, -direction.y, direction.y, direction.x, 0.0f, 0.0f};
+}
+
 inline Vec4 AllCorners(float radius) noexcept {
     return {radius, radius, radius, radius};
 }

@@ -103,7 +103,7 @@ void GraphCanvas::OpenMenuUnderPress(uint32 user) noexcept {
     // 선택에 없을 때 그 노드 하나로 바꾼다. 처리기가 있으면 그것, 없으면 핀 메뉴·노드 메뉴·노드
     // 생성 메뉴다(11.4.7절 GD-V58–GD-V60).
     // 테두리도 노드 메뉴다(11.4.23절 GD-V168).
-    GraphHit hit = BorderAsNode(HitTestGraph(view_.GraphToPanel(panGraphPoint_)));
+    GraphHit hit = BorderAsNode(HitTestItems(view_.GraphToPanel(panGraphPoint_)));
     // 화살표는 노드 메뉴다(11.4.11절 ME0c).
     if (ButtonOfHit(hit.kind)) {
         hit.kind = GraphHitKind::Node;

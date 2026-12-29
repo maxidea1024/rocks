@@ -16,6 +16,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphFreeSpot.h>
 #include <GraphView/GraphNavigator.h>
@@ -24,6 +25,7 @@
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphNodeName.h>
 #include <NodeGraphTools/GraphActions.h>
+#include <UiFramework/Application/Application.h>
 
 // Members 탭의 편집 부분이다: 만들기, 이름, 지우기, 복사와 붙여넣기, 찾아가기.
 namespace rocks::editor {
@@ -200,7 +202,8 @@ void AnimationGraphMembersView::AddInputPose(uint32 user) noexcept {
 
     // 입력 pose는 주 그래프에만 둘 수 있다. 주 그래프는 늘 첫 멤버다.
     const Guid graph = model_.Members()[0].graph;
-    if (args_.canvas->Graph() != graph && !args_.navigator->Open(graph)) {
+    const SharedPtr<GraphCanvas> canvas = args_.reveal.Execute(graph);
+    if (!canvas || (canvas->Graph() != graph && !args_.active->navigator->Open(graph))) {
         return;
     }
 
@@ -218,7 +221,7 @@ void AnimationGraphMembersView::AddInputPose(uint32 user) noexcept {
                      .view = &members.view,
                      .layout = &members.layout,
                      .graph = graph,
-                     .position = FindFreeNodeSpot(*args_.canvas, members.layout),
+                     .position = FindFreeNodeSpot(*canvas, members.layout),
                      .fromPins = {}};
                  auto built = nodegraph::BuildPlaceNodeCommands(
                      query, node.type, node.properties.View(), *ids, allocator_, change.commands);
@@ -472,7 +475,7 @@ bool AnimationGraphMembersView::Copy(uint64 key) noexcept {
     }
 
     if (member->kind != Kind::Parameter) {
-        return args_.canvas->CopyNode(member->place.graph, member->place.node);
+        return Canvas()->CopyNode(member->place.graph, member->place.node);
     }
 
     StringBuilder<> text(allocator_);
@@ -506,7 +509,7 @@ bool AnimationGraphMembersView::ReadClip(String& out) const noexcept {
 
 bool AnimationGraphMembersView::CanPaste() const noexcept {
     String text(allocator_);
-    return CanEdit() && (ReadClip(text) || args_.canvas->CanPasteClipboard());
+    return CanEdit() && (ReadClip(text) || Canvas()->CanPasteClipboard());
 }
 
 void AnimationGraphMembersView::Paste() noexcept {
@@ -518,7 +521,8 @@ void AnimationGraphMembersView::Paste() noexcept {
     String text(allocator_);
     if (!ReadClip(text)) {
         // 노드는 캔버스가 붙인다.
-        (void)args_.canvas->PasteClipboardAt(GraphViewCenter(*args_.canvas));
+        const SharedPtr<GraphCanvas> canvas = Canvas();
+        (void)canvas->PasteClipboardAt(GraphViewCenter(*canvas));
         return;
     }
 
@@ -548,7 +552,10 @@ void AnimationGraphMembersView::Paste() noexcept {
 void AnimationGraphMembersView::ShowNode(const AnimationGraphMemberNode& place) noexcept {
     // 고른 멤버는 그대로 둔다.
     syncing_ = true;
-    (void)args_.canvas->ShowNodes(place.graph, Span<const Guid>(&place.node, 1));
+    if (const SharedPtr<GraphCanvas> canvas = args_.reveal.Execute(place.graph)) {
+        (void)canvas->ShowNodes(place.graph, Span<const Guid>(&place.node, 1));
+    }
+
     syncing_ = false;
 }
 
@@ -559,9 +566,12 @@ void AnimationGraphMembersView::Activate(uint64 key, uint32 user) noexcept {
     }
 
     switch (member->kind) {
-    case AnimationGraphMemberKind::Graph:
-        (void)args_.navigator->Open(member->graph);
+    case AnimationGraphMemberKind::Graph: {
+        const ui::Application* const application = ui::Application::Find(*this);
+        (void)args_.openGraph.Execute(member->graph,
+                                      application != nullptr && application->IsShiftDown(user));
         break;
+    }
     case AnimationGraphMemberKind::Parameter:
         BeginRename(key, user);
         break;

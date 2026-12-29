@@ -302,6 +302,7 @@ TEST(GraphView_LinkedNodePaint) {
     editor::GraphNodeContent content(allocator);
     content.form = GraphNodeForm::Link;
     content.presentation.icon = ui::VectorImageKey::FromPath("GraphView/PinFlow");
+    content.presentation.badge = ui::VectorImageKey::FromPath("GraphView/PinData");
     REQUIRE(arrow.SetContent(Move(content), style));
     REQUIRE(arrow.Prepass(1.0f));
     REQUIRE(arrow.Arrange(ui::Geometry::Root(arrow.GetDesiredSize(), {})));
@@ -314,6 +315,11 @@ TEST(GraphView_LinkedNodePaint) {
     const Optional<Vec2> down = IconAxis(arrow, icon, allocator);
     REQUIRE(down);
     CHECK(Near(*down, {0, 1}));
+
+    // 구석의 작은 표시는 돌지 않는다.
+    const Optional<Vec2> badge = IconAxis(arrow, arrow.Content().presentation.badge, allocator);
+    REQUIRE(badge);
+    CHECK(Near(*badge, {1, 0}));
 }
 
 } // namespace graph_linked_node_look_tests_file

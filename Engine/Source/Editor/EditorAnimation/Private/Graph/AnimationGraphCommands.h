@@ -19,17 +19,18 @@ namespace rocks::editor {
 class AnimationGraphApplying;
 class AnimationGraphNodeActions;
 class AnimationGraphPreview;
-class GraphCanvas;
 class GraphFindResults;
 class MenuOwnerToken;
 class MenuRegistry;
+struct GraphActiveCanvas;
 
 // 애니메이션 그래프 창의 명령 목록을 만들 재료다.
 struct AnimationGraphCommandArgs {
     // Strata.AnimationGraphEditor 셋이다. 목록이 함께 쥔다.
     SharedPtr<ui::CommandSet> set{};
     const ui::BindingManager* bindings = nullptr;
-    WeakPtr<GraphCanvas> canvas{};
+    // Home과 연결선 모양은 부를 때의 활성 캔버스에 한다.
+    SharedPtr<GraphActiveCanvas> active{};
     WeakPtr<ui::DockManager> docks{};
     WeakPtr<GraphFindResults> find{};
     WeakPtr<AnimationGraphApplying> applying{};
@@ -53,12 +54,13 @@ Result<void> AddAnimationGraphToolBar(MenuRegistry& menus, const MenuOwnerToken&
 //
 // 사용 예:
 //   auto list = MakeAnimationGraphCommandList(allocator, {.set = set, .bindings = editor.bindings,
-//                                                         .canvas = canvas, .docks = docks,
+//                                                         .active = active, .docks = docks,
 //                                                         .find = find, .applying = applying,
 //                                                         .actions = actions, .preview = preview,
 //                                                         .homeTypes = homeTypes});
 //
-// 오류: set, bindings, homeTypes가 없음 InvalidArgument, 셋에 없는 명령 NotFound, 할당 실패.
+// 오류: set, bindings, active, homeTypes가 없음 InvalidArgument, 셋에 없는 명령 NotFound, 할당
+// 실패.
 Result<SharedPtr<ui::CommandList>>
 MakeAnimationGraphCommandList(Allocator& allocator, const AnimationGraphCommandArgs& args) noexcept;
 

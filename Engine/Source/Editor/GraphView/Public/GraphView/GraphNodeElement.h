@@ -148,6 +148,14 @@ public:
         return linkDirection_;
     }
 
+    // 연결 노드의 바탕을 강조색으로 바꾼다(GD-V171 — 올렸거나 출발 노드를 올렸다). 다른 꼴에는 쓰지
+    // 않는다. 내용을 다시 채워도 남는다. 같으면 아무것도 하지 않는다.
+    void SetLinkLit(bool lit) noexcept;
+
+    bool LinkLit() const noexcept {
+        return linkLit_;
+    }
+
     // 포인터가 올라간 핀과 표시한 핀이다(11.4.15절 GD-V129 — 바탕을 칠한다). 이 노드의 핀이 아니면
     // 그리지 않는다. 내용을 다시 채워도 남고, 핀이 사라지면 그리지 않는다. 재경유 점은 두 핀 가운데
     // 어느 쪽이든 점에 칠한다. 테두리 노드는 테두리가 밝아진다.
@@ -286,6 +294,8 @@ private:
                                  const ui::Geometry& geometry) const noexcept;
     Result<void> PaintLinkNode(ui::PaintList& list, int32 layer,
                                const ui::Geometry& geometry) const noexcept;
+    Result<void> PaintLinkBadge(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                LinearColor fill, LinearColor color) const noexcept;
     // 흰 그림 하나를 color로 칠한다. 키가 없으면 아무것도 하지 않는다.
     Result<void> PaintNodeIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                                const ui::VectorImageKey& icon, LinearColor color) const noexcept;
@@ -325,6 +335,7 @@ private:
     Array<bool> pinDims_;
     bool nodeDimmed_ = false;
     Vec2 linkDirection_{1.0f, 0.0f};
+    bool linkLit_ = false;
     Optional<GraphPinRef> hoveredPinCue_;
     Optional<GraphPinRef> markedPinCue_;
     LinearColor rerouteColor_;

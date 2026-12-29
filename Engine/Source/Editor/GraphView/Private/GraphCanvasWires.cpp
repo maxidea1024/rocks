@@ -181,6 +181,12 @@ void GraphCanvas::UpdateWirePlace(const nodegraph::GraphEdge& edge) noexcept {
     }
 
     ++wirePlaceCount_;
+    if (IsArrowEdge(edge)) {
+        // 화살표가 대신 보인다(11.4.23절 GD-V170). 표에는 남아 핀이 이어진 것으로 보인다.
+        wireLayer_->UnplaceWire(*wire);
+        return;
+    }
+
     const Optional<Vec2> start = PinGraphEndpoint(SourcePin(edge));
     const Optional<Vec2> end = PinGraphEndpoint(TargetPin(edge));
     if (start && end) {

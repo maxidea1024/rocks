@@ -35,6 +35,14 @@ Optional<Box2<float>> NodeMeasuredBounds(const GraphNodeElement& node) noexcept 
     return Box2<float>(node.GraphPosition(), node.GraphPosition() + size);
 }
 
+// 그리기 순서의 앞자리다: 노드, 고른 노드, 연결 노드, 고른 연결 노드.
+constexpr uint8 NodePaintRankCount = 4;
+
+uint8 NodePaintRank(const GraphNodeElement& node) noexcept {
+    const uint8 selected = node.Selected() ? 1 : 0;
+    return node.Content().form == GraphNodeForm::Link ? static_cast<uint8>(selected + 2) : selected;
+}
+
 } // namespace
 
 GraphNodeLayer::GraphNodeLayer(Allocator& allocator) noexcept
@@ -156,11 +164,10 @@ GraphNodeElement* GraphNodeLayer::NodeAt(usize index) const noexcept {
 
 GraphNodeElement* GraphNodeLayer::NodeInPaintOrder(usize index) const noexcept {
     usize seen = 0;
-    for (int32 pass = 0; pass < 2; ++pass) {
-        const bool selected = pass == 1;
+    for (uint8 rank = 0; rank < NodePaintRankCount; ++rank) {
         for (usize child = 0; child < ChildCount(); ++child) {
             GraphNodeElement* node = NodeAt(child);
-            if (node == nullptr || node->Selected() != selected) {
+            if (node == nullptr || NodePaintRank(*node) != rank) {
                 continue;
             }
 
@@ -242,15 +249,20 @@ Result<void> GraphNodeLayer::RepairBounds() noexcept {
     return Result<void>::Success();
 }
 
-GraphNodeElement* GraphNodeLayer::TopNodeAt(Vec2 point) const noexcept {
+GraphNodeElement* GraphNodeLayer::TopNodeAt(Vec2 point, bool skipLinks) const noexcept {
     if (!point.IsFinite()) {
         return nullptr;
     }
 
     const NodeSlot* top = nullptr;
+    uint8 topRank = 0;
     const Box2<double> area = GraphItemBounds(Box2<float>(point, point));
     (void)grid_.Query(area, [&](const spatial::BoundsGridHit& hit) noexcept {
         const NodeSlot& slot = slots_.ElementAt(static_cast<usize>(hit.userValue));
+        if (skipLinks && slot.node->Content().form == GraphNodeForm::Link) {
+            return spatial::QueryControl::Continue;
+        }
+
         // 오른쪽과 아래 변은 노드 밖이다(크기 0이면 담는 점이 없다).
         const Vec2 local = point - slot.node->GraphPosition();
         const Vec2 size = slot.node->Layout().size;
@@ -258,11 +270,11 @@ GraphNodeElement* GraphNodeLayer::TopNodeAt(Vec2 point) const noexcept {
             return spatial::QueryControl::Continue;
         }
 
-        const bool above = top == nullptr || slot.node->Selected() != top->node->Selected()
-                               ? top == nullptr || slot.node->Selected()
-                               : nodegraph::CompareGuid(slot.id, top->id) > 0;
-        if (above) {
+        const uint8 rank = NodePaintRank(*slot.node);
+        if (top == nullptr || rank > topRank ||
+            (rank == topRank && nodegraph::CompareGuid(slot.id, top->id) > 0)) {
             top = &slot;
+            topRank = rank;
         }
 
         return spatial::QueryControl::Continue;
@@ -349,7 +361,7 @@ Result<void> GraphNodeLayer::CollectShown(Vec2 panelSize) noexcept {
                 return spatial::QueryControl::Continue;
             }
 
-            collected = shown_.TryPushBack(ShownNode{slot.id, key, slot.node->Selected()});
+            collected = shown_.TryPushBack(ShownNode{slot.id, key, NodePaintRank(*slot.node)});
             return collected ? spatial::QueryControl::Continue : spatial::QueryControl::Stop;
         });
     if (!queried) {
@@ -360,10 +372,10 @@ Result<void> GraphNodeLayer::CollectShown(Vec2 panelSize) noexcept {
         return collected;
     }
 
-    // 선택되지 않은 노드가 먼저, 선택 노드가 나중이다(그리기·적중 순서 — GD-V134).
+    // 뒤에 있는 것이 위에 그려지고 먼저 적중한다(GD-V134).
     algo::Sort(shown_.View(), [](const ShownNode& left, const ShownNode& right) noexcept {
-        return left.selected != right.selected ? right.selected
-                                               : nodegraph::CompareGuid(left.id, right.id) < 0;
+        return left.rank != right.rank ? left.rank < right.rank
+                                       : nodegraph::CompareGuid(left.id, right.id) < 0;
     });
     return Result<void>::Success();
 }

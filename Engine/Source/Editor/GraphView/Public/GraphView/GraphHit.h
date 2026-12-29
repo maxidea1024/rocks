@@ -26,7 +26,9 @@ enum class GraphHitKind : uint8 {
     AddOutputButton,
     MenuButton,
     // 주석 상자의 제목이나 가장자리다(11.4.12절 GD-V91 — 몸통은 적중이 없다).
-    Comment
+    Comment,
+    // 화살표의 끝이다(11.4.23절 GD-V173). 노드 밖이고, 겹친 주석과 연결선보다 앞선다.
+    ArrowEnd
 };
 
 // 주석 상자의 자리다(UE SGraphNodeResizable EResizableWindowZone). 제목은 고르고 옮기고, 여덟
@@ -51,6 +53,18 @@ struct GraphPinRef {
     nodegraph::PinDirection direction = nodegraph::PinDirection::Input;
 
     bool operator==(const GraphPinRef&) const noexcept = default;
+};
+
+// 두 노드를 잇는 화살표의 한쪽 끝이다(11.4.23절 GD-V170 — 화살표는 두 노드 사이에 하나다).
+struct GraphArrowEnd {
+    Guid from;
+    Guid to;
+    // 위에 연결 노드가 있는 화살표다.
+    bool linked = false;
+    // 도착 쪽(화살촉)이다. 거짓이면 출발 쪽이다.
+    bool head = true;
+
+    bool operator==(const GraphArrowEnd&) const noexcept = default;
 };
 
 // 적중이 노드의 단추면 그 단추다.
@@ -92,7 +106,8 @@ inline bool SameGraphEdgeEnds(const nodegraph::GraphEdge& left,
 
 // 캔버스 적중 결과다(GraphCanvas::HitTestGraph). Node·Pin·단추면 node, Pin이면
 // pin·direction, Wire면 edge와 direction(커서에 가장 가까운 선 위 점이 더 가까운 끝 — 출력 끝이면
-// Output, 같으면 Output, NG5d2 GD-V40), Comment면 comment·zone이 뜻이 있다.
+// Output, 같으면 Output, NG5d2 GD-V40), Comment면 comment·zone, ArrowEnd면 arrow가
+// 뜻이 있다.
 struct GraphHit {
     GraphHitKind kind = GraphHitKind::None;
     Guid node;
@@ -101,6 +116,7 @@ struct GraphHit {
     nodegraph::GraphEdge edge;
     Guid comment;
     GraphCommentZone zone = GraphCommentZone::None;
+    GraphArrowEnd arrow;
 };
 
 } // namespace rocks::editor

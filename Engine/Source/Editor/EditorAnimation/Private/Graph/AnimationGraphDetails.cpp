@@ -15,10 +15,12 @@
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
+#include <AnimationGraph/Nodes/AnimationTransitionMode.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphNodeEdits.h>
 #include <AnimationGraphTools/AnimationGraphSignature.h>
+#include <AnimationGraphTools/AnimationTransitionGraph.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -49,12 +51,16 @@ namespace animation_graph_details {
 
 constexpr StringView NameField = "name";
 constexpr StringView GraphField = "graph";
+constexpr StringView ModeField = "mode";
 
 constexpr TextLiteral RecursiveCallText =
     Loc("AnimationGraphEditor.Details.RecursiveCall", "An animation graph cannot call itself");
 constexpr TextLiteral UnreadableGraphText =
     Loc("AnimationGraphEditor.Details.UnreadableGraph",
         "The animation graph could not be read; see the log");
+constexpr TextLiteral NoBlendGraphText =
+    Loc("AnimationGraphEditor.Details.NoBlendGraph",
+        "The graph that blends the two states could not be created; see the log");
 
 // 속성 Record의 name만 바꾼다.
 Result<void> WriteName(const AnimationNodeType& type, StringView name, Allocator& allocator,
@@ -91,6 +97,21 @@ Result<AssetId> ReadCalledGraph(const AnimationNodeType& type, Span<const uint8>
     const auto graph = reader.Value().ReadGuid(GraphField, Guid{});
     return graph ? Result<AssetId>::Success(AssetId{graph.Value()})
                  : Result<AssetId>::Failure(graph.Error());
+}
+
+// 전이의 섞는 방식이 Custom인지다.
+Result<bool> IsCustomBlend(const AnimationNodeType& type, Span<const uint8> properties,
+                           Allocator& allocator) noexcept {
+    auto reader = OpenAnimationNodeProperties(type, properties, allocator);
+    if (!reader) {
+        return Result<bool>::Failure(reader.Error());
+    }
+
+    const auto mode = reader.Value().ReadInteger(
+        ModeField, static_cast<int64>(AnimationTransitionMode::Standard));
+    return mode ? Result<bool>::Success(mode.Value() ==
+                                        static_cast<int64>(AnimationTransitionMode::Custom))
+                : Result<bool>::Failure(mode.Error());
 }
 
 // 바꾸기 전 문서의 노드다. 없으면 null이다.
@@ -195,7 +216,9 @@ Result<void> AnimationGraphDetails::Start(AnimationGraphDetailsArgs&& args) noex
                         .members = args_.members,
                         .asset = args_.asset,
                         .notify = Move(args_.notify),
-                        .openSlotManager = Move(args_.openSlotManager)});
+                        .openSlotManager = Move(args_.openSlotManager),
+                        .openGraph = Move(args_.openGraph),
+                        .editBlendGraph = Move(args_.editBlendGraph)});
     assetLayout_->Start({.packages = args_.packages,
                          .names = &args_.nodes->Names(),
                          .cells = &cells_,
@@ -241,6 +264,13 @@ void AnimationGraphDetails::Release() noexcept {
 void AnimationGraphDetails::OnGraphSelectionChanged() noexcept {
     if (details_) {
         details_->OnSelectionChanged();
+    }
+}
+
+void AnimationGraphDetails::SetCanvas(const SharedPtr<GraphCanvas>& canvas) noexcept {
+    if (details_) {
+        args_.canvas = canvas;
+        details_->SetCanvas(canvas);
     }
 }
 
@@ -290,6 +320,7 @@ Result<void> AnimationGraphDetails::OnPropertyChange(GraphNodePropertyChange& ch
     for (GraphNodePropertyEdit& edit : change.nodes) {
         auto adjusted = AdjustName(change, edit);
         adjusted = adjusted ? AdjustCall(change, edit) : Move(adjusted);
+        adjusted = adjusted ? AdjustBlend(change, edit) : Move(adjusted);
         if (!adjusted) {
             return adjusted;
         }
@@ -382,6 +413,43 @@ Result<void> AnimationGraphDetails::AdjustCall(GraphNodePropertyChange& change,
     }
 
     return fitted;
+}
+
+Result<void> AnimationGraphDetails::AdjustBlend(GraphNodePropertyChange& change,
+                                                const GraphNodePropertyEdit& edit) noexcept {
+    using namespace animation_graph_details;
+    const nodegraph::GraphNode* const node = FindNode(change, edit.place);
+    const AnimationNodeType* const type =
+        node != nullptr ? args_.nodes->Catalog().Find(node->type) : nullptr;
+    if (type == nullptr || type->kind != AnimationNodeKind::StateTransition) {
+        return Result<void>::Success();
+    }
+
+    const auto before = IsCustomBlend(*type, node->properties.bytes.View(), allocator_);
+    const auto after = IsCustomBlend(*type, edit.properties.View(), allocator_);
+    if (!before || !after) {
+        return Result<void>::Failure(before ? after.Error() : before.Error());
+    }
+
+    if (before.Value() || !after.Value()) {
+        return Result<void>::Success();
+    }
+
+    nodegraph::GraphIdSource* const ids = args_.model->Ids();
+    auto added = ids != nullptr
+                     ? AppendTransitionGraph(change.view, edit.place.node, *ids, change.after)
+                     : Result<void>::Failure(ErrorCode::NotReady);
+    if (added || added.Error() == ErrorCode::AlreadyExists) {
+        // 앞서 만든 그래프가 남아 있으면 그것을 쓴다.
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogEditorAnimation,
+               "The blend graph of a transition in the animation graph {Asset} could not be "
+               "created ({Error})",
+               args_.asset, ErrorCodeName(added.Error()));
+    rejectReason_ = Text(NoBlendGraphText);
+    return added;
 }
 
 Result<void> AnimationGraphDetails::FitCall(AssetId called, GraphNodePropertyChange& change,

@@ -3,9 +3,12 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <GraphView/GraphNodePresentation.h>
+#include <GraphView/GraphNodeToolTip.h>
 #include <GraphView/GraphPinPresentation.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
@@ -86,6 +89,29 @@ public:
         (void)node;
         (void)out;
         return Result<void>::Success();
+    }
+
+    // 노드의 툴팁을 주는지다(GD-V174). 참이면 노드에 머물 때 DescribeNodeToolTip을 묻는다.
+    virtual bool HasNodeToolTips() const noexcept {
+        return false;
+    }
+
+    // node의 툴팁을 out에 쓴다. 뜰 때마다 한 번 묻는다. 거짓이면 out을 버리고 띄우지 않는다. 노드의
+    // 진단은 캔버스가 맨 위에 더하므로 쓰지 않는다. 오류: 할당 실패.
+    virtual Result<bool> DescribeNodeToolTip(const nodegraph::GraphReadView& view,
+                                             const nodegraph::GraphNode& node,
+                                             GraphNodeToolTip& out) const noexcept {
+        (void)view;
+        (void)node;
+        (void)out;
+        return Result<bool>::Success(false);
+    }
+
+    // 다른 캔버스에 달 같은 처리기를 새로 만든다. 툴팁의 작은 그림이 쓴다. null이면 그 캔버스는
+    // 처리기 없이 보인다. allocator는 만든 것보다 오래 산다. 오류: 할당 실패.
+    virtual Result<SharedPtr<GraphPinPresenter>> MakeSibling(Allocator& allocator) const noexcept {
+        (void)allocator;
+        return Result<SharedPtr<GraphPinPresenter>>::Success({});
     }
 };
 

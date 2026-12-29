@@ -257,7 +257,7 @@ bool GraphCanvas::EditBusy() const noexcept {
 }
 
 bool GraphCanvas::EditIdle() const noexcept {
-    return model_.Get() != nullptr && !model_->IsReadOnly() && !EditBusy();
+    return !IsReadOnly() && !EditBusy();
 }
 
 void GraphCanvas::ScanSelection(bool& copyable, bool& cuttable, bool& deletable) const noexcept {
@@ -309,7 +309,7 @@ bool GraphCanvas::EditReady(StringView action, bool needsEdit, bool clipboard) c
         return false;
     }
 
-    if (needsEdit && model_->IsReadOnly()) {
+    if (needsEdit && IsReadOnly()) {
         Log::Info(LogGraphView, "A graph canvas cannot {Action} in a read-only graph", action);
         return false;
     }
@@ -668,8 +668,8 @@ void GraphCanvas::SetOnConfirmDelete(ConfirmDeleteHandler&& handler) noexcept {
 bool GraphCanvas::AsksBeforeDelete(DeleteKind kind, Span<const Guid> doomed,
                                    Guid pressed) noexcept {
     // 고칠 수 없으면 묻지 않는다. 지우는 길이 까닭을 알린다.
-    if (deleteConfirmed_ || !onConfirmDelete_.IsBound() || doomed.IsEmpty() ||
-        model_->IsReadOnly() || EditBusy()) {
+    if (deleteConfirmed_ || !onConfirmDelete_.IsBound() || doomed.IsEmpty() || IsReadOnly() ||
+        EditBusy()) {
         return false;
     }
 

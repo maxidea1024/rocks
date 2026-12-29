@@ -2,9 +2,11 @@
 
 #include "AnimationBlendEditsTestBench.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorView.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -13,6 +15,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -101,11 +104,21 @@ inline bool Press(ui::CheckBox* box) noexcept {
     return box != nullptr && Perform(*box, ui::AccessibleAction::Toggle, {});
 }
 
-// Enter로 확정한 것과 같다.
+// Enter로 확정한 것과 같다. 끌 수 없는 칸(노드의 핀 값)에는 글자로 넣는다.
 inline bool Enter(ui::Element* root, double value, uint32 number = 0) noexcept {
     ui::NumericEntryBox* const box = Part<ui::NumericEntryBox>(root, number);
-    return box != nullptr && box->Spin() != nullptr &&
-           Perform(*box->Spin(), ui::AccessibleAction::SetNumber, {.number = value});
+    if (box == nullptr) {
+        return false;
+    }
+
+    if (box->Spin() != nullptr) {
+        return Perform(*box->Spin(), ui::AccessibleAction::SetNumber, {.number = value});
+    }
+
+    char storage[64];
+    FixedStringBuilder text{Span<char>(storage)};
+    return box->TextBox() != nullptr && text.TryAppendFormat("{}", value) &&
+           Perform(box->TextBox()->Editor(), ui::AccessibleAction::SetText, {.text = text.View()});
 }
 
 // 숫자 칸이 보이는 값이다. 빈 칸이면 비어 있다.

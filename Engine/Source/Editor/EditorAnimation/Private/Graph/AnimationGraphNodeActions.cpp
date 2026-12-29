@@ -15,15 +15,20 @@
 #include <AnimationGraphTools/AnimationGraphNodeEdits.h>
 #include <AnimationGraphTools/AnimationGraphReferences.h>
 #include <AnimationGraphTools/AnimationGraphSignature.h>
+#include <AnimationGraphTools/AnimationMachineSelection.h>
+#include <AnimationGraphTools/AnimationStateMachineEdits.h>
+#include <AnimationGraphTools/AnimationTransitionGraph.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <EditorAnimation/AnimationGraphEditorIds.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphContextMenuContext.h>
 #include <GraphView/GraphViewModel.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphReadView.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -105,6 +110,27 @@ constexpr ActionRow ActionRows[] = {
               Loc("AnimationGraphEditor.Commands.RefreshPins", "Refresh Pins"),
               Loc("AnimationGraphEditor.Commands.RefreshPinsToolTip",
                   "Updates the pins to match the called animation graph.")}},
+    {.info = {AnimationGraphEditorCreateSelfTransitionCommand,
+              Loc("AnimationGraphEditor.Commands.CreateSelfTransition", "Create Self Transition"),
+              Loc("AnimationGraphEditor.Commands.CreateSelfTransitionToolTip",
+                  "Adds a state alias and a transition that enters this state again.")}},
+    {.info = {AnimationGraphEditorReverseTransitionCommand,
+              Loc("AnimationGraphEditor.Commands.ReverseTransition", "Reverse Transition"),
+              Loc("AnimationGraphEditor.Commands.ReverseTransitionToolTip",
+                  "Swaps the start and the end of the selected transitions. Conditions and "
+                  "settings stay the same.")}},
+    {.info = {AnimationGraphEditorEnableTransitionCommand,
+              Loc("AnimationGraphEditor.Commands.EnableTransition", "Enable Transition"),
+              Loc("AnimationGraphEditor.Commands.EnableTransitionToolTip",
+                  "Lets the state machine use the selected transitions again.")}},
+    {.info = {AnimationGraphEditorDisableTransitionCommand,
+              Loc("AnimationGraphEditor.Commands.DisableTransition", "Disable Transition"),
+              Loc("AnimationGraphEditor.Commands.DisableTransitionToolTip",
+                  "Makes the state machine ignore the selected transitions.")}},
+    {.info = {AnimationGraphEditorEditBlendGraphCommand,
+              Loc("AnimationGraphEditor.Commands.EditBlendGraph", "Edit Blend Graph"),
+              Loc("AnimationGraphEditor.Commands.EditBlendGraphToolTip",
+                  "Opens the graph that blends the two states. Creates it if there is none.")}},
 };
 
 static_assert(sizeof(ActionRows) / sizeof(ActionRows[0]) ==
@@ -112,6 +138,12 @@ static_assert(sizeof(ActionRows) / sizeof(ActionRows[0]) ==
 
 const ActionRow& RowOf(AnimationGraphNodeAction action) noexcept {
     return ActionRows[static_cast<usize>(action)];
+}
+
+// 상태 기계의 명령인지다.
+constexpr bool IsMachineAction(AnimationGraphNodeAction action) noexcept {
+    return action >= AnimationGraphNodeAction::CreateSelfTransition &&
+           action <= AnimationGraphNodeAction::EditBlendGraph;
 }
 
 } // namespace animation_graph_node_actions
@@ -178,9 +210,9 @@ Result<void> AnimationGraphNodeActions::Start(AnimationGraphNodeActionsArgs&& ar
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.canvas.Lock() || args.packages == nullptr || args.nodes == nullptr ||
+    if (!args.active || args.packages == nullptr || args.nodes == nullptr ||
         args.signatures == nullptr || args.asset.IsNull() || !args.shaper ||
-        !args.openAsset.IsBound() || !args.notify.IsBound()) {
+        !args.openAsset.IsBound() || !args.openGraph.IsBound() || !args.notify.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -196,9 +228,13 @@ void AnimationGraphNodeActions::Stop() noexcept {
     args_ = {};
 }
 
+SharedPtr<GraphCanvas> AnimationGraphNodeActions::Canvas() const noexcept {
+    return args_.active ? args_.active->canvas.Lock() : SharedPtr<GraphCanvas>();
+}
+
 template <class Read>
 Result<void> AnimationGraphNodeActions::ReadNodes(Guid graph, Read&& read) const noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     if (!started_ || !canvas || !canvas->Model()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -259,25 +295,25 @@ bool AnimationGraphNodeActions::Edit(Guid graph, const TextLiteral& title, Build
 }
 
 SharedPtr<GraphViewModel> AnimationGraphNodeActions::EditableModel() const noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
-    const bool isEditable = started_ && canvas && canvas->Model() &&
-                            !canvas->Model()->IsReadOnly() && !canvas->EditBusy();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
+    const bool isEditable =
+        started_ && canvas && canvas->Model() && !canvas->IsReadOnly() && !canvas->EditBusy();
     return isEditable ? canvas->Model() : SharedPtr<GraphViewModel>();
 }
 
 Guid AnimationGraphNodeActions::ShownGraph() const noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     return canvas ? canvas->Graph() : Guid{};
 }
 
 Guid AnimationGraphNodeActions::SingleSelection() const noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     return canvas && canvas->Selection().Count() == 1 ? *canvas->Selection().begin() : Guid{};
 }
 
 Result<void> AnimationGraphNodeActions::CollectSelection(Array<Guid>& out) const noexcept {
     out.Clear();
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     if (!canvas) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -295,6 +331,14 @@ bool AnimationGraphNodeActions::IsOffered(AnimationGraphNodeAction action,
                                           Guid node) const noexcept {
     if (action >= AnimationGraphNodeAction::Count) {
         return false;
+    }
+
+    if (animation_graph_node_actions::IsMachineAction(action)) {
+        const SharedPtr<GraphCanvas> canvas = Canvas();
+        Array<Guid> selected(allocator_);
+        const bool isSelected = canvas && canvas->IsSelected(node) && CollectSelection(selected);
+        return SuitsMachineAction(action,
+                                  isSelected ? selected.View() : Span<const Guid>(&node, 1));
     }
 
     const animation_graph_node_actions::ActionRow& row =
@@ -337,8 +381,18 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
         return asset && !asset.Value().IsNull();
     }
 
+    // 이미 있는 전이 그래프는 읽기 전용이어도 볼 수 있다.
+    if (action == AnimationGraphNodeAction::EditBlendGraph && !(SelectedBlendGraph() == Guid{})) {
+        return true;
+    }
+
     if (!EditableModel()) {
         return false;
+    }
+
+    if (animation_graph_node_actions::IsMachineAction(action)) {
+        Array<Guid> selected(allocator_);
+        return CollectSelection(selected) && SuitsMachineAction(action, selected.View());
     }
 
     if (action == AnimationGraphNodeAction::RefreshPins) {
@@ -357,7 +411,7 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
         return canAdd && IsOffered(action, single);
     }
 
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     for (const Guid& node : canvas->Selection()) {
         if (IsOffered(action, node)) {
             return true;
@@ -368,7 +422,7 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
 }
 
 bool AnimationGraphNodeActions::CanRefresh() const noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     bool canRefresh = false;
     (void)ReadNodes(ShownGraph(), [&](const NodeRead& nodes) noexcept {
         for (const Guid& node : canvas->Selection()) {
@@ -381,6 +435,44 @@ bool AnimationGraphNodeActions::CanRefresh() const noexcept {
         return Result<void>::Success();
     });
     return canRefresh;
+}
+
+bool AnimationGraphNodeActions::SuitsMachineAction(AnimationGraphNodeAction action,
+                                                   Span<const Guid> nodes) const noexcept {
+    AnimationMachineSelection selection;
+    (void)ReadNodes(ShownGraph(), [&](const NodeRead& read) noexcept {
+        return ReadAnimationMachineSelection(read.view, read.context.catalog, read.graph.id, nodes,
+                                             allocator_, selection);
+    });
+    switch (action) {
+    case AnimationGraphNodeAction::CreateSelfTransition:
+        return selection.isStates;
+
+    case AnimationGraphNodeAction::ReverseTransition:
+        return selection.isReversible;
+
+    case AnimationGraphNodeAction::EnableTransition:
+        return selection.isTransitions && selection.hasDisabled;
+
+    case AnimationGraphNodeAction::DisableTransition:
+        return selection.isTransitions && selection.hasEnabled;
+
+    case AnimationGraphNodeAction::EditBlendGraph:
+        return !(selection.blendTransition == Guid{});
+
+    default:
+        return false;
+    }
+}
+
+Guid AnimationGraphNodeActions::SelectedBlendGraph() const noexcept {
+    const Guid single = SingleSelection();
+    AnimationMachineSelection selection;
+    (void)ReadNodes(ShownGraph(), [&](const NodeRead& read) noexcept {
+        return ReadAnimationMachineSelection(read.view, read.context.catalog, read.graph.id,
+                                             {&single, 1}, allocator_, selection);
+    });
+    return selection.blendGraph;
 }
 
 void AnimationGraphNodeActions::Run(AnimationGraphNodeAction action) noexcept {
@@ -421,8 +513,79 @@ void AnimationGraphNodeActions::Run(AnimationGraphNodeAction action) noexcept {
         break;
     }
 
+    case AnimationGraphNodeAction::CreateSelfTransition:
+    case AnimationGraphNodeAction::ReverseTransition:
+    case AnimationGraphNodeAction::EnableTransition:
+    case AnimationGraphNodeAction::DisableTransition:
+        EditMachine(action);
+        break;
+
+    case AnimationGraphNodeAction::EditBlendGraph:
+        EditBlendGraph();
+        break;
+
     case AnimationGraphNodeAction::Count:
         break;
+    }
+}
+
+void AnimationGraphNodeActions::EditMachine(AnimationGraphNodeAction action) noexcept {
+    const TextLiteral& title = AnimationGraphNodeActionInfoOf(action).label;
+    const SharedPtr<GraphViewModel> model = EditableModel();
+    nodegraph::GraphIdSource* const ids = model ? model->Ids() : nullptr;
+    Array<Guid> selected(allocator_);
+    const Result<void> collected =
+        ids != nullptr ? CollectSelection(selected) : Result<void>::Failure(ErrorCode::NotReady);
+    if (!collected) {
+        NotifyFailed(title, collected.Error());
+        return;
+    }
+
+    (void)Edit(ShownGraph(), title,
+               [&](const NodeRead& read, nodegraph::GraphCommandList& commands) noexcept {
+                   const AnimationGraphNodeContext& context = read.context;
+                   const Guid graph = read.graph.id;
+                   if (action == AnimationGraphNodeAction::CreateSelfTransition) {
+                       return BuildAnimationSelfTransitions(read.view, context.layout,
+                                                            context.catalog, graph, selected.View(),
+                                                            *ids, allocator_, commands);
+                   }
+
+                   if (action == AnimationGraphNodeAction::ReverseTransition) {
+                       return BuildAnimationTransitionReverse(read.view, context.catalog, graph,
+                                                              selected.View(), allocator_,
+                                                              commands);
+                   }
+
+                   return BuildAnimationTransitionDisabled(
+                       read.view, context.catalog, graph, selected.View(),
+                       action == AnimationGraphNodeAction::DisableTransition, allocator_, commands);
+               });
+}
+
+void AnimationGraphNodeActions::EditBlendGraph() noexcept {
+    Guid graph = SelectedBlendGraph();
+    if (graph == Guid{}) {
+        const TextLiteral& title =
+            AnimationGraphNodeActionInfoOf(AnimationGraphNodeAction::EditBlendGraph).label;
+        const SharedPtr<GraphViewModel> model = EditableModel();
+        nodegraph::GraphIdSource* const ids = model ? model->Ids() : nullptr;
+        if (ids == nullptr) {
+            NotifyFailed(title, ErrorCode::NotReady);
+            return;
+        }
+
+        const Guid transition = SingleSelection();
+        const bool isMade =
+            Edit(ShownGraph(), title,
+                 [&](const NodeRead& read, nodegraph::GraphCommandList& commands) noexcept {
+                     return AppendTransitionGraph(read.view, transition, *ids, commands);
+                 });
+        graph = isMade ? SelectedBlendGraph() : Guid{};
+    }
+
+    if (!(graph == Guid{})) {
+        args_.openGraph.Execute(graph);
     }
 }
 
@@ -476,7 +639,7 @@ void AnimationGraphNodeActions::ConvertSelection(AnimationGraphNodeAction action
                  return Result<void>::Success();
              });
     // 같은 id로 다시 만든 노드가 선택에 남게 한다.
-    if (const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock(); canvas && isDone) {
+    if (const SharedPtr<GraphCanvas> canvas = Canvas(); canvas && isDone) {
         canvas->SelectNodesKeepingComments(selected.View());
     }
 }
@@ -573,7 +736,7 @@ void AnimationGraphNodeActions::Update() noexcept {
         question_.Cancel();
     }
 
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    const SharedPtr<GraphCanvas> canvas = Canvas();
     if (!asks_ || !canvas) {
         return;
     }

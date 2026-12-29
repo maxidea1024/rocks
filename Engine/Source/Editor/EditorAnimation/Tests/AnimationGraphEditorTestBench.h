@@ -327,18 +327,22 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
                                                                                        : Guid{};
     }
 
-    // 노드를 화면 가운데로 옮겨 제목을 두 번 누른다.
+    // 노드를 화면 가운데로 옮겨 제목을 두 번 누른다. 상자가 아닌 노드는 가운데를 누른다. 테두리
+    // 노드의 가장자리는 잇는 자리다.
     bool DoubleClick(Guid node) noexcept {
         if (!Canvas().JumpToNode(node) || !Frame()) {
             return false;
         }
 
         const GraphNodeElement* const element = Canvas().FindNodeElement(node);
-        if (element == nullptr) {
+        const Optional<Box2<float>> bounds = Canvas().NodeBounds(node);
+        if (element == nullptr || !bounds) {
             return false;
         }
 
-        const Vec2 panel = Canvas().View().GraphToPanel(element->GraphPosition() + NodeGrabInset);
+        const bool box = element->Content().form == GraphNodeForm::Box;
+        const Vec2 panel =
+            Canvas().View().GraphToPanel(box ? bounds->min + NodeGrabInset : bounds->Center());
         const Vec2 at = Canvas().GetGeometry().render.Apply(panel);
         return screen.Click(at) &&
                screen.Send(ui::PointerEventType::Down, at, input::MouseButton::Left, 2) &&

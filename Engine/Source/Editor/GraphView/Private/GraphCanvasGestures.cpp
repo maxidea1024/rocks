@@ -273,6 +273,7 @@ void GraphCanvas::ApplySelectionLook() noexcept {
     }
 
     ApplyCommentSelectionLook();
+    MarkArrowLooksStale();
 
     // 노드 층이 그리기 순서(선택 노드 나중)를 다시 정한다.
     InvalidateArrangement();
@@ -324,6 +325,12 @@ Result<void> GraphCanvas::CollectNodePlaces(const GraphViewRead& read,
     }
 
     for (const Guid& node : nodes) {
+        // 연결 노드의 자리는 캔버스가 계산한다. 적힌 자리를 옮기면 아무것도 안 보이는 편집이
+        // 남는다.
+        if (IsLinkNode(node)) {
+            continue;
+        }
+
         Vec2 start;
         if (const nodegraph::NodeLayout* const* layout = layouts.Find(node)) {
             start = (*layout)->position;
@@ -428,7 +435,7 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
     }
 
     // 읽기 전용이면 묻지 않는다. 아래의 실행을 모델이 거부한다.
-    if (!model_->IsReadOnly() && AsksBeforeDelete(DeleteKind::Selection, doomed.View())) {
+    if (!IsReadOnly() && AsksBeforeDelete(DeleteKind::Selection, doomed.View())) {
         return {};
     }
 
@@ -449,7 +456,7 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
 }
 
 void GraphCanvas::DeletePressedNode(Guid node) noexcept {
-    if (model_.Get() == nullptr || model_->IsReadOnly()) {
+    if (IsReadOnly()) {
         return;
     }
 
@@ -544,6 +551,11 @@ GraphEditResult GraphCanvas::NudgeSelection(Vec2 graphDelta) noexcept {
         return GestureFailure(collected.Error());
     }
 
+    // 연결 노드만 골랐다.
+    if (places.IsEmpty() && comments.IsEmpty()) {
+        return {};
+    }
+
     nodegraph::GraphCommandList list(allocator_);
     {
         auto read = model_->Read();
@@ -561,7 +573,7 @@ GraphEditResult GraphCanvas::NudgeSelection(Vec2 graphDelta) noexcept {
         }
     }
 
-    return model_->Execute(list, selection_.IsEmpty()
+    return model_->Execute(list, PlacedSelectionCount() == 0
                                      ? Text(Loc("GraphView.NudgeComment", "Nudge Comment"))
                                      : Text(Loc("GraphView.NudgeNode", "Nudge Node")));
 }
@@ -629,6 +641,9 @@ void GraphCanvas::ResetLeftGesture() noexcept {
     // 연결 drag의 미리보기·흐림·피드백을 지운다(옮기기 bracket이 아직 열려 있으면 되돌린다 —
     // NG5d2 GD-V42).
     DiscardConnect();
+    DiscardRelink();
+    // 끄는 동안 띄우지 않은 노드 툴팁을 다시 기다린다.
+    RestartNodeToolTip();
     if (previewActive_) {
         previewActive_ = false;
         preview_.Clear();
@@ -734,6 +749,14 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         }
     }
 
+    if (hit.kind == GraphHitKind::ArrowEnd) {
+        if (PressArrowEnd(event, hit.arrow, local)) {
+            return {.handled = true, .capture = true};
+        }
+
+        hit = HitTestItems(local);
+    }
+
     if (PressBorder(event, hit)) {
         return {.handled = true, .capture = true};
     }
@@ -822,7 +845,7 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         pressIsComment_ = true;
         grabOffset_ = graphPoint - comment->min;
     } else if (comment && hit.kind == GraphHitKind::Comment && IsGraphCommentEdge(hit.zone) &&
-               model_.Get() != nullptr && !model_->IsReadOnly()) {
+               !IsReadOnly()) {
         // 가장자리는 크기를 바꾼다(GD-V94). 움직이지 않고 떼면 제목처럼 고른다. 고칠 수 없으면
         // 몸통처럼 marquee다.
         leftGesture_ = LeftGesture::CommentEdgePress;
@@ -907,6 +930,11 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
         return {.handled = true};
     }
 
+    if (leftGesture_ == LeftGesture::Relink) {
+        MoveRelink(local);
+        return {.handled = true};
+    }
+
     if (leftGesture_ == LeftGesture::BorderPress) {
         StartBorderConnect(local);
         return {.handled = true};
@@ -977,7 +1005,8 @@ void GraphCanvas::StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept
         return;
     }
 
-    if (model_.Get() == nullptr || model_->IsReadOnly()) {
+    // 연결 노드는 화살표에 붙어 있어 끌어도 고르기만 한다(11.4.23절 GD-V169).
+    if (IsReadOnly() || (!pressIsComment_ && IsLinkNode(pressNode_))) {
         leftGesture_ = LeftGesture::Ended;
         return;
     }
@@ -1001,8 +1030,9 @@ void GraphCanvas::StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept
         }
     }
 
-    const Text title = selection_.IsEmpty() ? MoveCommentsTitle(commentSelection_.Count())
-                                            : MoveNodesTitle(selection_.Count());
+    const usize movedNodes = PlacedSelectionCount();
+    const Text title =
+        movedNodes == 0 ? MoveCommentsTitle(commentSelection_.Count()) : MoveNodesTitle(movedNodes);
     const GraphEditResult begun =
         anchored ? model_->BeginInteraction(title, this) : GraphEditResult{};
     if (!anchored || !begun.IsSuccess()) {
@@ -1165,6 +1195,13 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         }
 
         break;
+    case LeftGesture::Relink:
+        // 움직이지 않은 누름은 아무 일도 하지 않는다.
+        if (const Optional<Vec2> local = Local(event.position); local && !deadZone) {
+            EndRelink(*local);
+        }
+
+        break;
     case LeftGesture::Slice:
         EndSlice(event);
         return reply;
@@ -1324,8 +1361,7 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 
     const ui::KeyChord& chord = key.chord;
     const bool plain = !chord.control && !chord.shift && !chord.alt && !chord.super;
-    const bool editable = model_.Get() != nullptr && !model_->IsReadOnly() &&
-                          leftGesture_ == LeftGesture::None &&
+    const bool editable = !IsReadOnly() && leftGesture_ == LeftGesture::None &&
                           (!selection_.IsEmpty() || !commentSelection_.IsEmpty());
     switch (key.input.key) {
     case input::Key::Escape:

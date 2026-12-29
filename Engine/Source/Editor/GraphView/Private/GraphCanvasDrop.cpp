@@ -37,11 +37,11 @@ void GraphCanvas::SetDropHandler(GraphDropHandler&& handler) noexcept {
 Optional<GraphDropSpot> GraphCanvas::DropSpotAt(const ui::DragEvent& event,
                                                 bool takesNodes) const noexcept {
     const Optional<Vec2> local = Local(event.pointer.position);
-    if (!local || model_.Get() == nullptr || model_->IsReadOnly()) {
+    if (!local || IsReadOnly()) {
         return {};
     }
 
-    const GraphHit hit = BorderAsNode(HitTestGraph(*local));
+    const GraphHit hit = BorderAsNode(HitTestItems(*local));
     const bool isNode = hit.kind == GraphHitKind::Node || ButtonOfHit(hit.kind);
     if (isNode && !takesNodes) {
         return {};
@@ -70,7 +70,7 @@ ui::DragOverReply GraphCanvas::OnActionDragOver(GraphActionDragOperation& drag,
         drag.SetVerdict(ui::DragOverReply::Reject, Move(hint));
         return ui::DragOverReply::Reject;
     };
-    if (model_->IsReadOnly()) {
+    if (IsReadOnly()) {
         return reject(Text(DropReadOnlyHint));
     }
 

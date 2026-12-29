@@ -43,4 +43,15 @@ ROCKS_ANIMATIONGRAPHTOOLS_API Result<void> BuildAnimationTransitionReverse(
     const nodegraph::GraphReadView& view, const AnimationGraphCatalog& catalog, Guid graph,
     Span<const Guid> transitions, Allocator& allocator, nodegraph::GraphCommandList& out) noexcept;
 
+// 전이 transitions를 끄거나(isDisabled) 켜는 명령을 out 끝에 더한다. 끈 전이는 실행할 때 없는
+// 것으로 본다. 이미 그런 전이에는 명령을 더하지 않는다. 나머지 속성은 그대로다.
+//
+// 오류: 그 그래프의 전이가 아닌 것이 있으면 InvalidArgument, 속성을 읽을 수 없음, 할당 실패.
+// 실패하면 out에 쓰다 만 명령이 남는다(부르는 쪽이 버린다).
+ROCKS_ANIMATIONGRAPHTOOLS_API Result<void>
+BuildAnimationTransitionDisabled(const nodegraph::GraphReadView& view,
+                                 const AnimationGraphCatalog& catalog, Guid graph,
+                                 Span<const Guid> transitions, bool isDisabled,
+                                 Allocator& allocator, nodegraph::GraphCommandList& out) noexcept;
+
 } // namespace rocks

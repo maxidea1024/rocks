@@ -44,7 +44,7 @@ Text MakeWireEndText(const Text& node, const Text& pin) noexcept {
 
 void GraphCanvas::SetPinToolTipSource(PinToolTipSource&& source) noexcept {
     pinToolTipSource_ = Move(source);
-    UpdatePinToolTip();
+    UpdateToolTip();
 }
 
 Text GraphCanvas::HoveredPinToolTip() const noexcept {
@@ -71,7 +71,14 @@ Text GraphCanvas::HoveredPinToolTip() const noexcept {
     return (input ? content.inputs : content.outputs)[slot.index].toolTip.Clone();
 }
 
-void GraphCanvas::UpdatePinToolTip() noexcept {
+void GraphCanvas::UpdateToolTip() noexcept {
+    const bool offersNode = OffersNodeToolTip();
+    if (offersNode && toolTipNode_ == hoveredNode_) {
+        // 본문과 테두리 사이를 오가는 동안 떠 있는 툴팁을 그대로 둔다.
+        return;
+    }
+
+    toolTipNode_.Reset();
     pinToolTipLabel_ = {};
     const bool wire = !hoveredPin_ && hoveredWire_;
     Text text = !shaper_ ? Text() : wire ? HoveredWireToolTip() : HoveredPinToolTip();
@@ -83,12 +90,20 @@ void GraphCanvas::UpdatePinToolTip() noexcept {
                                     return hoveredPin_ ? MakePinToolTip() : MakeWireToolTip();
                                 }),
                                 text);
+    } else if (offersNode) {
+        const GraphNodeElement* node = FindNodeElement(*hoveredNode_);
+        set = SetToolTipFactory(
+            ToolTipFactory::CreateLambda([this]() noexcept { return MakeNodeToolTip(); }),
+            node != nullptr ? node->Content().title.Clone() : Text());
+        if (set) {
+            toolTipNode_ = hoveredNode_;
+        }
     } else if (HasToolTip()) {
         set = SetToolTipFactory({});
     }
 
     if (!set) {
-        Log::Warning(LogGraphView, "A graph pin tooltip could not be set ({Error})",
+        Log::Warning(LogGraphView, "A graph tooltip could not be set ({Error})",
                      ErrorCodeName(set.Error()));
     }
 }

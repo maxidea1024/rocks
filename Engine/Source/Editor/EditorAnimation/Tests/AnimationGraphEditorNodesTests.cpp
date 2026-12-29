@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Graph/AnimationGraphEditorNodes.h"
+#include "../Private/Graph/AnimationGraphNodeIcons.h"
 #include "../Private/Graph/AnimationGraphVisuals.h"
 
 #include <AnimationGraph/AnimationNodeKeys.h>
@@ -117,7 +118,7 @@ TEST(EditorAnimation_GraphColors) {
     CHECK(AnimationGraphPinColor(AnimationPinType::Pose) == LinearColor(1.0f, 1.0f, 1.0f, 1.0f));
     CHECK(AnimationGraphPinColor(AnimationPinType::Bool) == LinearColor(0.3f, 0.0f, 0.0f, 1.0f));
 
-    // 클립은 sRGB로 적은 색이고, 따로 정하지 않은 자세 노드는 검정, 상태는 기본색이다.
+    // 클립은 sRGB로 적은 색이고, 따로 정하지 않은 자세 노드는 검정이다.
     CHECK(TitleOf(nodes, AnimationClipNodeKey) == LinearColor::FromSRGB(Color{200, 100, 100, 255}));
     CHECK(TitleOf(nodes, AnimationReferencePoseNodeKey) == TitleOf(nodes, AnimationClipNodeKey));
     CHECK(TitleOf(nodes, AnimationSavePoseNodeKey) == LinearColor(0.0f, 0.0f, 0.0f, 1.0f));
@@ -125,9 +126,42 @@ TEST(EditorAnimation_GraphColors) {
     CHECK(TitleOf(nodes, AnimationMultiBlendNodeKey) == LinearColor(0.75f, 0.75f, 0.75f, 1.0f));
     CHECK(TitleOf(nodes, AnimationLayerNodeKey) == LinearColor(0.2f, 0.07f, 0.6f, 1.0f));
     CHECK(TitleOf(nodes, AnimationCallGraphNodeKey) == LinearColor(0.2f, 0.2f, 0.8f, 1.0f));
-    CHECK(TitleOf(nodes, AnimationStateNodeKey) == GraphDefaultNodeTitleColor);
+    // 상태와 입구는 회색이고 분기점과 별칭은 UE의 색이다.
+    CHECK(TitleOf(nodes, AnimationStateNodeKey) == LinearColor(0.6f, 0.6f, 0.6f, 1.0f));
+    CHECK(TitleOf(nodes, AnimationStateEntryNodeKey) == TitleOf(nodes, AnimationStateNodeKey));
+    CHECK(TitleOf(nodes, AnimationStateJunctionNodeKey) == LinearColor(0.38f, 0.45f, 0.21f, 1.0f));
+    CHECK(TitleOf(nodes, AnimationStateAliasNodeKey) == LinearColor(0.45f, 0.33f, 0.37f, 1.0f));
     CHECK(TitleOf(nodes, AnimationOutputNodeKey) == LinearColor(1.0f, 0.65f, 0.4f, 1.0f));
     CHECK(TitleOf(nodes, AnimationBlendNodeKey) == LinearColor(0.2f, 0.8f, 0.2f, 1.0f));
+}
+
+// 상태 기계의 노드는 테두리 노드와 연결 노드다. 그 밖의 노드는 보통 상자다.
+TEST(EditorAnimation_GraphNodeShapes) {
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    AnimationGraphEditorNodes nodes(allocator);
+    REQUIRE(nodes.Prepare(&names, nullptr));
+    const auto shapeOf = [&nodes](StringView key) noexcept {
+        const AnimationGraphCatalog& catalog = nodes.Documents().Catalog();
+        return nodes.Visuals()->NodeShape(catalog.Domain(), catalog.FindName(key));
+    };
+    const GraphNodeShape state = shapeOf(AnimationStateNodeKey);
+    CHECK(state.form == GraphNodeForm::Border && state.cornerRadius == 7.0f);
+    CHECK(state.icon == icons::AnimationState);
+    const GraphNodeShape junction = shapeOf(AnimationStateJunctionNodeKey);
+    CHECK(junction.form == GraphNodeForm::Border && junction.cornerRadius == 2.0f);
+    CHECK(junction.icon == icons::AnimationStateJunction);
+    const GraphNodeShape alias = shapeOf(AnimationStateAliasNodeKey);
+    CHECK(alias.form == GraphNodeForm::Border && alias.cornerRadius == GraphPillCornerRadius);
+    CHECK(alias.icon == icons::AnimationStateAlias);
+    const GraphNodeShape entry = shapeOf(AnimationStateEntryNodeKey);
+    CHECK(entry.form == GraphNodeForm::Border && entry.cornerRadius == 2.0f);
+    CHECK(entry.icon == icons::AnimationStateEntry);
+    const GraphNodeShape transition = shapeOf(AnimationStateTransitionNodeKey);
+    CHECK(transition.form == GraphNodeForm::Link && transition.icon == icons::AnimationTransition);
+    CHECK(shapeOf(AnimationStateMachineNodeKey).form == GraphNodeForm::Box);
+    CHECK(shapeOf(AnimationClipNodeKey).form == GraphNodeForm::Box);
 }
 
 } // namespace animation_graph_editor_nodes_tests_file

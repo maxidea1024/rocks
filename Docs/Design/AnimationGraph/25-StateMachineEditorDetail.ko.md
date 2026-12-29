@@ -27,7 +27,7 @@ AG9d4까지 하면 상태 기계를 화면에서 온전히 만들 수 있다. �
 | 입구 | 테두리 노드(입력 없음) | 2 | 들어가는 화살표 | 상태와 같다. 제목은 "Entry" |
 | 전이 | 연결 노드 | 원 | 아래 표 | 없다 |
 
-전이의 아이콘은 하나이고 앞의 것이 이긴다. 모두 SVG이고 25×25다. 화살표가 든 그림은 진행 방향으로 돌린다. 돌리면 읽을 수 없는 그림(자동, `Custom`)은 화살표의 모서리에 작은 표시로 붙이고 돌리지 않는다.
+전이의 아이콘은 하나이고 앞의 것이 이긴다. 모두 SVG이고 25×25다. 작은 표시는 10×10이다. 화살표가 든 그림은 진행 방향으로 돌린다. 돌리면 읽을 수 없는 그림(자동, `Custom`)은 화살표의 모서리에 작은 표시로 붙이고 돌리지 않는다.
 
 | 전이 | 그림 |
 |---|---|
@@ -37,10 +37,10 @@ AG9d4까지 하면 상태 기계를 화면에서 온전히 만들 수 있다. �
 | 그 밖 | 화살표 |
 
 - 끈 전이는 반쯤 투명하다. 나란히 놓는 차례는 `priority`, 같으면 id다. 컴파일러가 보는 차례와 같다. UE는 이은 순서다.
-- presenter는 `AnimationGraphPresenter` 하나다. 속성을 읽어 아이콘, 끈 상태, 차례를 `Update`에서 모아 두고, 별칭이 가리키는 상태를 `CollectRelatedNodes`로 준다. `allStates`면 그 그래프의 상태와 분기점 모두다. 실행할 때 가리키는 것과 같다. 속성을 읽을 수 없는 전이는 보통 화살표로 보인다. 진단의 띠가 따로 있다.
+- presenter는 `AnimationGraphPresenter` 하나다. 전이의 속성을 읽어 아이콘, 끈 상태, 차례를 `Update`에서 모아 둔다. 별칭이 가리키는 상태는 올렸을 때 `CollectRelatedNodes`가 문서에서 읽어 준다(`AnimationGraphTools`의 `CollectAliasedAnimationStates` — 두 번 누르기와 툴팁도 쓴다). `allStates`면 그 그래프의 상태와 분기점 모두다. 실행할 때 가리키는 것과 같다. 속성을 읽을 수 없는 전이는 보통 화살표로 보인다. 진단의 띠가 따로 있다.
 - 전이를 두 번 누르면 조건 그래프로 들어간다. 자동 전이도 그렇다. 상태는 상태 그래프다. 별칭은 상태 하나만 가리킬 때 그 상태를 고르고 보이게 한다(UE와 같다). 입구는 아무 일이 없다.
 
-**툴팁.** 전이의 것은 21.8절이 정한 세 줄이고 작은 그림은 조건 그래프다. 자동 전이와 끈 전이에는 그림이 없다. 상태는 이름과 상태 그래프의 그림("{Name} state"), 분기점은 조건 그래프의 그림("{Name} junction"), 상태 기계는 그 그래프의 그림이다. 별칭은 이름과 가리키는 상태의 이름이다. 열을 넘으면 나머지는 수로 쓴다. 컴파일 진단이 있으면 그 글이 맨 위다.
+**툴팁.** 전이의 것은 21.8절이 정한 세 줄이고 작은 그림은 조건 그래프다. 자동 전이와 끈 전이에는 그림이 없다. 상태는 이름과 상태 그래프의 그림("{Name} state"), 분기점은 조건 그래프의 그림("{Name} junction"), 상태 기계는 그 그래프의 그림이다. 별칭은 이름과 가리키는 상태의 이름이다. 한 줄에 하나씩 쓰고, 열을 넘으면 나머지는 수로 쓴다("and 2 more states"). 이름이 없는 노드는 종류의 이름으로 보인다. 두 끝을 모르는 깨진 전이도 그렇다. 입구와 그 밖의 노드에는 툴팁이 없다. 컴파일 진단이 있으면 그 글이 맨 위다. 진단은 캔버스가 더한다(NodeGraph GD-V174).
 
 ## 25.3 만들기와 붙여넣기
 
@@ -81,9 +81,11 @@ AG9d4까지 하면 상태 기계를 화면에서 온전히 만들 수 있다. �
 | Enable, Disable | 전이만 골랐다 | `disabled`를 쓴다. 섞여 있으면 둘 다 나온다. 하나로 정해지면 그것만 나온다 |
 | Edit Blend Graph | `Custom` 전이 하나 | 전이 그래프로 들어간다. 없으면 만들고 들어간다. 다른 문서에서 붙인 전이처럼 `Custom`인데 그래프가 없는 것을 고치는 길이다 |
 
+- 할 수 없는 명령은 메뉴에 두지 않는다. 고른 것 전체를 보므로 상태와 전이를 함께 고르면 하나도 나오지 않는다. 읽기 전용이면 나오되 꺼진다. 이미 있는 전이 그래프로 들어가는 것만 읽기 전용에서도 된다. 판정은 도구의 `ReadAnimationMachineSelection`이 한다.
+- 속성을 읽을 수 없는 전이는 켜진 것도 끈 것도 아니다.
 - 입구의 화살표는 전이가 아니라 고를 수 없고 뒤집을 것도 없다.
 - 전이 그래프의 두 상태 자세 노드는 출발과 도착을 뜻으로 가리키므로 뒤집은 뒤에도 맞다.
-- 도구는 `AnimationGraphTools`의 `BuildAnimationSelfTransitions`와 `BuildAnimationTransitionReverse`다. 창은 `AnimationGraphNodeActions`에 명령을 더한다.
+- 도구는 `AnimationGraphTools`의 `BuildAnimationSelfTransitions`, `BuildAnimationTransitionReverse`, `BuildAnimationTransitionDisabled`다. 창은 `AnimationGraphNodeActions`에 명령을 더한다.
 - 단축키는 두지 않는다. UE에도 없다.
 - 별칭으로 가는 전이가 상태 하나를 가리키지 않게 되면 컴파일러가 알린다(16.5절). 화면에서 막지 않는다. 별칭을 먼저 잇고 나중에 고르는 순서도 있기 때문이다.
 
@@ -118,10 +120,12 @@ AG9d4까지 하면 상태 기계를 화면에서 온전히 만들 수 있다. �
 
 | 묶음 | 줄 |
 |---|---|
-| Transition | Priority Order, Enabled(`disabled`의 반대), Min Time Before Reentry, Allow Self Transition, Only When Active, Required Sync Group, Blend Logic(`mode`), "Edit Blend Graph" 단추(`Custom`일 때), Automatic Rule, Trigger Time(자동일 때만), 조건 |
+| Transition | Enabled(`disabled`의 반대), Priority Order, Min Time Before Reentry, Allow Self Transition, Only When Active, Required Sync Group, Automatic Rule, Trigger Time(자동일 때만), Blend Logic(`mode`), Blend Graph("Edit Blend Graph" 단추, `Custom`일 때), Condition |
 | Blend Settings | Duration, Easing, Custom Blend Curve(Easing이 `Custom`일 때), Blend Profile |
 | Notifications | Started Event, Ended Event, Interrupted Event |
 
+- **차례**는 필드가 적힌 차례다. 필드가 아닌 줄은 그 앞이나 뒤에만 놓을 수 있어, Enabled는 맨 앞에, 두 단추의 줄은 Blend Logic 뒤에 온다.
+- **쓰지 않는 값**은 속성의 `ShowIf`로 감춘다. 다른 화면에서 이 속성을 보여도 같다.
 - **조건의 줄**은 25.5절의 글과 "Edit Condition" 단추다. 자동 전이면 글은 "Automatic"이고, 이어진 조건이 있으면 "The condition graph is ignored"라는 노란 줄이 붙는다.
 - **분기점으로 가는 전이**면 Blend Logic과 단추, Blend Settings, Notifications를 감추고 한 줄을 보인다: "The transition out of the junction sets the blend and the notifications." 섞기와 알림은 마지막 전이의 것이다(6장). 값은 문서에 남는다. UE와 같다.
 - `Inertial`이면 Easing과 커브, `Custom`이면 Blend Profile을 감춘다. 그 방식에서 쓰지 않는 값이다.
@@ -130,12 +134,13 @@ AG9d4까지 하면 상태 기계를 화면에서 온전히 만들 수 있다. �
 
 **별칭.** 묶음은 "State Alias"다(속성의 분류 "Alias"를 바꾼다). 아래의 확인란은 별칭 하나를 골랐을 때만 있다.
 
-- 맨 위는 "All States" 확인란이다. 켜면 아래의 확인란은 꺼지고 값은 남는다.
-- 다음은 "Name"과 "Select All" 확인란의 줄이다. 섞여 있으면 가운데 상태로 보이고, 누르면 모두 켠다.
+- 별칭의 이름 다음은 "All States" 확인란이다. 켜면 아래의 확인란은 꺼지고 값은 남는다.
+- 다음은 "Select All" 확인란의 줄이다. 섞여 있으면 가운데 상태로 보이고, 누르면 모두 켠다. 상태의 이름이 줄의 이름이라 UE의 "Name" 머리글은 두지 않는다. 별칭 자신의 이름과 헷갈린다.
 - 그 아래로 같은 그래프의 상태마다 한 줄이다. 이름순이다. 분기점은 목록에 없다. UE와 같다. 문서에 이미 적힌 분기점은 줄을 보이고 끌 수 있다.
 - 확인란 하나가 실행 취소 하나다. 쓸 때 `states`에서 없어진 상태의 id를 함께 지운다. 그래프에 상태가 생기거나 없어지거나 이름이 바뀌면 줄을 다시 짓는다.
 - 상태가 없으면 "This state machine has no states"를 보인다.
-- 여러 별칭을 고르면 "All States"만 보인다.
+- 여러 별칭을 고르면 "All States"만 함께 고친다. 이름은 다른 노드처럼 꺼진다.
+- 목록과 쓰기는 `AnimationStateAlias.h`의 `CollectAnimationAliasChoices`와 `BuildAnimationAliasStates`가 한다.
 
 **시험의 바탕**은 AG9b4c의 `DetailsBench`다. 지금은 시험 파일 안에 있으므로 헤더로 옮긴다.
 

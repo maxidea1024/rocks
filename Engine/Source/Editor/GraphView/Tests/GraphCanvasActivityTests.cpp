@@ -6,6 +6,7 @@
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphWireActivity.h>
 #include <Localization/Text.h>
+#include <NodeGraph/GraphDiagnostic.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
@@ -166,6 +167,25 @@ TEST(GraphView_CanvasPinToolTips) {
     canvas.SetPinToolTipSource({});
     REQUIRE(bench.Frame(0.0));
     CHECK(!canvas.HasToolTip() && !bench.IsOpen());
+}
+
+// 다른 노드의 진단이 바뀌어 노드를 다시 채워도 읽던 핀 툴팁은 그대로다.
+TEST(GraphView_CanvasPinToolTipSurvivesUpdates) {
+    TipBench bench;
+    REQUIRE(bench.Start());
+    GraphCanvas& canvas = *bench.canvas;
+    REQUIRE(canvas.JumpToNode(SampleAdd) && bench.Frame(0.0));
+    REQUIRE(bench.MoveTo(PinPoint(canvas, SampleAdd, PinDirection::Output, bench.env.pinResult)));
+    REQUIRE(bench.Wait() && canvas.HoveredPin() && bench.IsOpen());
+
+    GraphDiagnostic diagnostic(bench.env.allocator);
+    diagnostic.graph = SampleMain;
+    diagnostic.node = SampleParamA;
+    diagnostic.severity = GraphDiagnosticSeverity::Warning;
+    REQUIRE(diagnostic.message.TryAppend("Unused"));
+    REQUIRE(canvas.SetDiagnostics(Span<const GraphDiagnostic>(&diagnostic, 1)));
+    REQUIRE(bench.Frame(0.0));
+    CHECK(canvas.HoveredPin() && bench.IsOpen());
 }
 
 // 곧은 선의 띠: 가장자리는 굵기에서 가장자리 선의 두께를 뺀 자리다. 크기는 출력 쪽 첫 칸에서 입력

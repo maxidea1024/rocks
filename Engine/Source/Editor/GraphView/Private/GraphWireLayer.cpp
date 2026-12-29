@@ -10,8 +10,6 @@
 #include <GraphView/GraphWireCurve.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
-#include <UiFramework/Application/Application.h>
-#include <UiFramework/Application/UiTimer.h>
 
 namespace rocks::editor {
 
@@ -31,9 +29,6 @@ bool SameEmphasis(const GraphWireEmphasis& left, const GraphWireEmphasis& right)
 
     return !left.wire || SameGraphEdgeEnds(*left.wire, *right.wire);
 }
-
-// 강조 fade가 끝나는 지난 시간(초)이다.
-constexpr double WireFadeEndSeconds = GraphWireHoverFadeDelay + GraphWireHoverFadePeriod;
 
 } // namespace
 
@@ -298,52 +293,15 @@ void GraphWireLayer::SetEmphasis(const GraphWireEmphasis& emphasis, float darkFr
         // 연결선 hover와 표시한 핀은 지연 없이 바로 fade를 시작한다(UE SGraphPanel::
         // OnSplineHoverStateChanged가 시작 시각을 지연만큼 당긴다).
         if (!running) {
-            hoverStart_ = FindFrameTime().current;
-            if (emphasisWire_ || emphasisImmediate_) {
-                hoverStart_ -= GraphWireHoverFadeDelay;
-            }
-
-            fadeTimer_.Reset();
-            if (!Emphasis().Empty()) {
-                StartFade();
+            if (Emphasis().Empty()) {
+                fade_.Stop();
+            } else {
+                fade_.Restart(*this, emphasisWire_ || emphasisImmediate_);
             }
         }
     }
 
     InvalidatePaint();
-}
-
-void GraphWireLayer::StartFade() noexcept {
-    // 트리 밖(헤드리스)이면 타이머 주인이 될 수 없다 — 다음 그리기가 그 시각의 비율을 쓴다.
-    ui::Application* app = ui::Application::Find(*this);
-    const SharedPtr<ui::Element> self =
-        Parent() != nullptr ? Parent()->FindChild(this) : SharedPtr<ui::Element>();
-    if (app == nullptr || self.Get() == nullptr) {
-        return;
-    }
-
-    auto timer = app->StartFrameTimer(
-        self, Delegate<void(double)>::CreateLambda([this](double delta) noexcept {
-            (void)delta;
-            StepFade();
-        }));
-    if (!timer) {
-        Log::Warning(LogGraphView,
-                     "A graph wire layer could not start its hover fade timer ({Error}); the "
-                     "emphasis updates on the next repaint",
-                     ErrorCodeName(timer.Error()));
-        return;
-    }
-
-    fadeTimer_ = timer.Value();
-}
-
-void GraphWireLayer::StepFade() noexcept {
-    InvalidatePaint();
-    if (FindFrameTime().current - hoverStart_ >= WireFadeEndSeconds) {
-        // 콜백 안에서 자기 타이머를 놓는다 — Application은 약한 참조로 든다.
-        fadeTimer_.Reset();
-    }
 }
 
 bool GraphWireLayer::Emphasized(const GraphWireEntry& wire) const noexcept {
@@ -423,8 +381,7 @@ Result<void> GraphWireLayer::PaintSignal(ui::PaintList& list, GraphWireEntry& wi
 Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& geometry = GetGeometry();
     const bool emphasis = !Emphasis().Empty();
-    const float fraction =
-        emphasis ? ComputeWireHoverFraction(list.GetFrameTime().current - hoverStart_) : 0.0f;
+    const float fraction = emphasis ? fade_.FractionAt(list.GetFrameTime().current) : 0.0f;
     for (const uint32 key : visible_) {
         GraphWireEntry& wire = wires_.ElementAt(key);
         wire.paintedOnce = true;

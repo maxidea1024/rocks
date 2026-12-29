@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GraphHoverFade.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
@@ -14,12 +16,6 @@
 #include <GraphView/WirePainter.h>
 #include <SpatialIndex/BoundsGrid2.h>
 #include <UiCore/Element.h>
-
-namespace rocks::ui {
-
-class UiTimer;
-
-} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -206,8 +202,6 @@ private:
     bool Emphasized(const GraphWireEntry& wire) const noexcept;
     Result<void> PaintSignal(ui::PaintList& list, GraphWireEntry& wire, Span<const float> history,
                              int32 layer) const noexcept;
-    void StartFade() noexcept;
-    void StepFade() noexcept;
 
     // 그리기가 모양·선분 캐시를 고친다(const OnPaint).
     mutable SlotArray<GraphWireEntry> wires_;
@@ -232,9 +226,7 @@ private:
     bool emphasisImmediate_ = false;
     GraphWireForm form_;
     float darkFraction_ = 0.0f;
-    // 강조 대상이 바뀐 프레임 시각(초)이다.
-    double hoverStart_ = 0.0;
-    SharedPtr<ui::UiTimer> fadeTimer_;
+    GraphHoverFade fade_;
 };
 
 } // namespace rocks::editor

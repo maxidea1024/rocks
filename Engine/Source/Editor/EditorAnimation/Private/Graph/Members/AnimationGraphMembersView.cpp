@@ -13,6 +13,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/ActionButton.h>
@@ -64,9 +65,10 @@ Result<void> AnimationGraphMembersView::Start(AnimationGraphMembersArgs&& args) 
     }
 
     if (!shaper_ || args.packages == nullptr || args.nodes == nullptr || args.edits == nullptr ||
-        args.graphs == nullptr || args.signatures == nullptr || !args.model || !args.canvas ||
-        args.navigator == nullptr || args.asset.IsNull() || args.object.IsNull() ||
-        args.generic == nullptr || args.bindings == nullptr) {
+        args.graphs == nullptr || args.signatures == nullptr || !args.model || !args.active ||
+        !args.active->canvas.Lock() || !args.reveal.IsBound() || !args.openGraph.IsBound() ||
+        args.asset.IsNull() || args.object.IsNull() || args.generic == nullptr ||
+        args.bindings == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -249,6 +251,10 @@ bool AnimationGraphMembersView::NeedsUpdate() const noexcept {
                         request_.waits || CanEdit() != shownEditable_);
 }
 
+SharedPtr<GraphCanvas> AnimationGraphMembersView::Canvas() const noexcept {
+    return args_.active ? args_.active->canvas.Lock() : SharedPtr<GraphCanvas>();
+}
+
 bool AnimationGraphMembersView::CanEdit() const noexcept {
     return started_ && !args_.model->IsClosed() && !args_.model->IsReadOnly();
 }
@@ -262,7 +268,8 @@ const AnimationGraphCatalog& AnimationGraphMembersView::Catalog() const noexcept
 }
 
 ui::Platform AnimationGraphMembersView::ClipboardPlatform() const noexcept {
-    ui::Platform used = args_.canvas ? args_.canvas->Clipboard().platform : ui::Platform{};
+    const SharedPtr<GraphCanvas> canvas = Canvas();
+    ui::Platform used = canvas ? canvas->Clipboard().platform : ui::Platform{};
     if (used.readClipboardText == nullptr) {
         used.readClipboardText = &platform::ReadClipboardText;
     }
@@ -341,7 +348,7 @@ void AnimationGraphMembersView::Rebuild() noexcept {
             auto rebuilt = model_.Rebuild({.view = members.view,
                                            .layout = members.layout,
                                            .context = members.context,
-                                           .presenter = args_.canvas->PinPresenter().Get(),
+                                           .presenter = Canvas()->PinPresenter().Get(),
                                            .assetName = assetName_.View()});
             changed = rebuilt && rebuilt.Value();
             return rebuilt ? Result<void>::Success() : Result<void>::Failure(rebuilt.Error());
@@ -429,12 +436,12 @@ void AnimationGraphMembersView::OnTreeSelectionChanged(ui::SelectionCause cause)
     }
 
     syncing_ = true;
-    args_.canvas->ClearSelection();
+    Canvas()->ClearSelection();
     syncing_ = false;
 }
 
 void AnimationGraphMembersView::OnGraphSelectionChanged() noexcept {
-    if (!syncing_ && started_ && !args_.canvas->Selection().IsEmpty()) {
+    if (!syncing_ && started_ && !Canvas()->Selection().IsEmpty()) {
         SelectSilently(NoAnimationGraphMemberKey);
     }
 }
@@ -459,7 +466,7 @@ void AnimationGraphMembersView::SelectMember(uint64 key) noexcept {
 
     SelectSilently(key);
     syncing_ = true;
-    args_.canvas->ClearSelection();
+    Canvas()->ClearSelection();
     syncing_ = false;
 }
 

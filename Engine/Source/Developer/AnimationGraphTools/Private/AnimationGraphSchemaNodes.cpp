@@ -24,10 +24,6 @@ namespace {
 
 constexpr StringView SlotNameField = "slot";
 
-constexpr bool IsAnimationState(AnimationNodeKind kind) noexcept {
-    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
-}
-
 // 새 노드의 이름이다. 겹치면 뒤에 번호가 붙는다. 비어 있으면 이름을 주지 않는다.
 StringView NewAnimationNodeName(const AnimationNodeType& type) noexcept {
     switch (type.kind) {

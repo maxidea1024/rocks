@@ -1,3 +1,4 @@
+#include "GraphArrowLayer.h"
 #include "GraphConnectFeedback.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
@@ -119,7 +120,7 @@ bool GraphCanvas::IsConnectStart(const GraphPinRef& pin) const noexcept {
 
 ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const GraphPinRef& pin,
                                        Vec2 local) noexcept {
-    const bool readOnly = model_.Get() == nullptr || model_->IsReadOnly();
+    const bool readOnly = IsReadOnly();
     const GraphPointerModifiers modifiers{ControlDown(event.userId), ShiftDown(event.userId),
                                           AltDown(event.userId)};
     Array<nodegraph::GraphEdge> edges(allocator_);
@@ -199,7 +200,7 @@ Result<void> GraphCanvas::CollectOppositePins(Span<const nodegraph::GraphEdge> e
 
 Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
                                                   const GraphHit& hit, Vec2 local) noexcept {
-    const bool readOnly = model_.Get() == nullptr || model_->IsReadOnly();
+    const bool readOnly = IsReadOnly();
     const GraphPointerModifiers modifiers{ControlDown(event.userId), ShiftDown(event.userId),
                                           AltDown(event.userId)};
     const GraphWirePress press = WirePressFor(modifiers, readOnly);
@@ -553,6 +554,10 @@ void GraphCanvas::BuildFeedback(Span<const GraphPinRef> starts,
                      ErrorCodeName(built.Error()));
     }
 
+    ShowConnectLines(lines);
+}
+
+void GraphCanvas::ShowConnectLines(Array<GraphConnectLine>& lines) noexcept {
     connectMessages_.Clear();
     connectTexts_.Clear();
     const bool reserved =
@@ -822,7 +827,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     if (markTarget_) {
         // 핀 표시의 판정 상자도 함께 사라지므로 핀 툴팁을 되돌린다.
         markTarget_.Reset();
-        UpdatePinToolTip();
+        UpdateToolTip();
     }
 
     if (!had) {
@@ -841,6 +846,10 @@ void GraphCanvas::DiscardConnect() noexcept {
     connectDimmed_.Clear();
     if (wireLayer_.Get() != nullptr) {
         (void)wireLayer_->SetPreviewWires({});
+    }
+
+    if (arrowLayer_.Get() != nullptr) {
+        (void)arrowLayer_->SetPreviews({});
     }
 
     if (overlayLayer_.Get() != nullptr) {
@@ -1131,11 +1140,7 @@ GraphWireLook GraphCanvas::ConnectStartLook(const GraphPinRef& pin) const noexce
         false, false, row.inactive);
 }
 
-void GraphCanvas::PlaceConnectPreview() noexcept {
-    if (leftGesture_ != LeftGesture::Connect || wireLayer_.Get() == nullptr) {
-        return;
-    }
-
+void GraphCanvas::PlaceWirePreview() noexcept {
     Array<GraphPreviewWire> previews(allocator_);
     if (auto reserved = previews.TryReserve(connectPins_.Size()); !reserved) {
         Log::Warning(LogGraphView,
@@ -1161,6 +1166,16 @@ void GraphCanvas::PlaceConnectPreview() noexcept {
         Log::Warning(LogGraphView,
                      "A graph canvas could not place its connection preview ({Error})",
                      ErrorCodeName(set.Error()));
+    }
+}
+
+void GraphCanvas::PlaceConnectPreview() noexcept {
+    if (leftGesture_ != LeftGesture::Connect || wireLayer_.Get() == nullptr) {
+        return;
+    }
+
+    if (!PlaceArrowPreview()) {
+        PlaceWirePreview();
     }
 
     if (overlayLayer_.Get() != nullptr && !connectPins_.IsEmpty()) {

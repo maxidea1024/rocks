@@ -11,7 +11,7 @@
 #include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
-#include <GraphView/GraphNavigator.h>
+#include <GraphView/GraphTabs.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <UiFramework/Notifications/NotificationCompletionState.h>
@@ -31,6 +31,7 @@ struct GraphTextContext;
 
 namespace rocks::ui {
 
+class BindingManager;
 class CommandList;
 class CommandSet;
 class DockManager;
@@ -59,6 +60,7 @@ class GraphDetails;
 class GraphFindResults;
 class GraphSessionModel;
 class GraphTitleBar;
+class GraphVisualRegistry;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
@@ -82,7 +84,7 @@ struct AnimationGraphWindowArgs {
 };
 
 // 애니메이션 그래프 편집기의 창 내용이다(Docs/Design/AnimationGraph 24.4–24.7, 23.6, 23.7절):
-// 왼쪽의 미리 보기와 Members, 가운데 이동 줄과 그래프, 오른쪽 Details와 Preview Parameters, 닫아 둔
+// 왼쪽의 미리 보기와 Members, 가운데 그래프 탭들, 오른쪽 Details와 Preview Parameters, 닫아 둔
 // Messages와 Find Results와 Slot Manager.
 // 고친 그래프를 스스로 검사하고, Compile하거나 저장해야 레벨에 보인다.
 //
@@ -129,19 +131,28 @@ public:
         return commands_;
     }
 
-    // 캔버스의 GraphEditor 명령 목록이다(툴바의 Auto Arrange).
-    SharedPtr<ui::CommandList> ElementCommands() const noexcept;
-
-    GraphCanvas* Canvas() const noexcept {
-        return canvas_.Get();
+    // 활성 캔버스의 GraphEditor 명령으로 넘기는 목록이다(툴바의 Auto Arrange).
+    const SharedPtr<ui::CommandList>& ElementCommands() const noexcept {
+        return tabs_.ElementCommands();
     }
 
+    // 그래프 탭들이다. Release 뒤의 캔버스에는 모델이 없다.
+    GraphTabs& Tabs() noexcept {
+        return tabs_;
+    }
+
+    // 활성 캔버스다. Build가 실패한 창이면 null이다.
+    GraphCanvas* Canvas() const noexcept {
+        return tabs_.HasTabs() ? &tabs_.ActiveCanvas() : nullptr;
+    }
+
+    // 활성 캔버스의 이동과 이동 줄이다. Canvas가 있을 때만 부른다.
     GraphNavigator& Navigator() noexcept {
-        return navigator_;
+        return tabs_.ActiveTab().Navigator();
     }
 
     GraphTitleBar* TitleBar() const noexcept {
-        return titleBar_.Get();
+        return tabs_.ActiveTab().TitleBar().Get();
     }
 
     GraphFindResults* FindResults() const noexcept {
@@ -204,16 +215,21 @@ public:
 
 private:
     Result<void> BuildDetails(const AnimationGraphWindowArgs& args) noexcept;
+    // 그래프 세션을 열고 첫 탭을 만든다.
     Result<void> BuildGraph(const AnimationGraphWindowArgs& args) noexcept;
+    // 탭 하나의 캔버스에 이 창의 것을 단다.
+    Result<void> EquipTab(GraphTab& tab) noexcept;
+    void StripTab(GraphTab& tab) noexcept;
+    // Details와 Members와 찾기를 활성 캔버스에 맞춘다.
+    void FollowActiveCanvas() noexcept;
+    void OnGraphSelectionChanged() noexcept;
     // 검사기를 켜고 첫 검사를 한다.
     Result<void> BuildChecker(const AnimationGraphWindowArgs& args) noexcept;
-    // 이동 줄과 찾기를 캔버스에 잇는다.
-    Result<void> BuildNavigation(const AnimationGraphWindowArgs& args) noexcept;
-    // Members 탭을 짓고 그 끌어 놓기를 캔버스가 받게 한다.
+    // 찾기를 활성 캔버스에 잇는다.
+    Result<void> BuildFind(const AnimationGraphWindowArgs& args) noexcept;
+    // Members 탭을 짓는다. 그 끌어 놓기는 EquipTab이 단 처리기가 받는다.
     Result<void> BuildMembers(const AnimationGraphWindowArgs& args) noexcept;
     Result<void> BuildMessages(const AnimationGraphWindowArgs& args) noexcept;
-    // 이동 줄을 캔버스 위에 쌓은 그래프 탭의 내용이다.
-    Result<SharedPtr<ui::Element>> MakeGraphTab() noexcept;
     Result<void> BuildPreview(const AnimationGraphWindowArgs& args) noexcept;
     Result<void> BuildSlotManager(const AnimationGraphWindowArgs& args) noexcept;
     // 그래프가 지금 고른 스켈레톤이다. 읽을 수 없으면 앞의 것을 둔다.
@@ -232,7 +248,7 @@ private:
     // 에셋을 적용한 상태로 붙잡는다.
     Result<void> BuildApplying(const AnimationGraphWindowArgs& args) noexcept;
     Result<void> BuildNodeActions(const AnimationGraphWindowArgs& args) noexcept;
-    // 명령 목록을 만들고 캔버스의 메뉴에 노드 명령을 더한다.
+    // 명령 목록을 만든다. 캔버스의 메뉴에 더하는 것은 EquipTab이 단 처리기가 한다.
     Result<void> BuildCommands(const AnimationGraphWindowArgs& args) noexcept;
     // 새로 검사했으면 진단을 노드와 Messages에 보인다.
     void ShowCheck() noexcept;
@@ -242,8 +258,12 @@ private:
     void ShowReferences(Span<const Guid> nodes) noexcept;
     // 색인이 바뀌었으면 이동 줄의 첫 조각을 에셋의 지금 이름으로 바꾼다.
     void ShowAssetName() noexcept;
-    // 두 번 누른 노드다. 하위 그래프로 들어가거나 가리키는 에셋을 연다.
-    void OpenNode(Guid node) noexcept;
+    // tab에서 두 번 누른 노드다. 하위 그래프로 들어가거나 가리키는 에셋을 연다. 상태 하나를
+    // 가리키는 별칭은 그 상태를 고르고 보인다.
+    void OpenNode(GraphTab& tab, Guid node) noexcept;
+    // canvas에 보이는 별칭 node가 가리키는 하나뿐인 상태다. 아니면 빈 id다. 오류: 문서를 읽을 수
+    // 없음, 할당 실패.
+    Result<Guid> ReadAliasedState(const GraphCanvas& canvas, Guid node) const noexcept;
     void OpenAsset(AssetId asset) noexcept;
     void NotifyOpenFailed(StringView name, ErrorCode error) noexcept;
     void Notify(Text&& text, Text&& detail, ui::NotificationCompletionState state) noexcept;
@@ -262,11 +282,14 @@ private:
     // details_를 놓은 뒤 놓는다.
     AnimationGraphDetails nodeDetails_;
     SharedPtr<GraphSessionModel> model_;
-    // 캔버스의 클립보드가 쓴다. 캔버스에서 뗀 뒤 놓는다.
+    // 캔버스들의 클립보드가 쓴다. 캔버스에서 뗀 뒤 놓는다.
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
-    SharedPtr<GraphCanvas> canvas_;
-    GraphNavigator navigator_;
-    SharedPtr<GraphTitleBar> titleBar_;
+    // EquipTab의 재료다.
+    SharedPtr<const GraphVisualRegistry> visuals_;
+    const ui::CommandSet* generic_ = nullptr;
+    const ui::CommandSet* graphEditor_ = nullptr;
+    const ui::BindingManager* bindings_ = nullptr;
+    GraphTabs tabs_;
     SharedPtr<GraphFindResults> find_;
     SharedPtr<AnimationGraphMembersView> members_;
     AnimationGraphChecker checker_;

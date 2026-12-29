@@ -8,21 +8,21 @@
 // 글자는 자식 레이블이다.
 namespace rocks::editor {
 
-namespace {
-
-// (1, 0)을 direction으로 돌리는 변환이다. direction은 길이가 1이다.
-ui::AffineTransform2D RotationTo(Vec2 direction) noexcept {
-    return {direction.x, -direction.y, direction.y, direction.x, 0.0f, 0.0f};
-}
-
-} // namespace
-
 void GraphNodeElement::SetLinkDirection(Vec2 direction) noexcept {
     if (direction == linkDirection_) {
         return;
     }
 
     linkDirection_ = direction;
+    InvalidatePaint();
+}
+
+void GraphNodeElement::SetLinkLit(bool lit) noexcept {
+    if (lit == linkLit_) {
+        return;
+    }
+
+    linkLit_ = lit;
     InvalidatePaint();
 }
 
@@ -134,12 +134,47 @@ Result<void> GraphNodeElement::PaintBorderNode(ui::PaintList& list, int32 layer,
                          content_.presentation.icon, TitleTextColor());
 }
 
+Result<void> GraphNodeElement::PaintLinkBadge(ui::PaintList& list, int32 layer,
+                                              const ui::Geometry& geometry, LinearColor fill,
+                                              LinearColor color) const noexcept {
+    if (content_.presentation.badge.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 돌아간 화살표와 겹치지 않게 원 밖으로 조금 나가고, 노드와 같은 바탕을 깐다.
+    const float alpha = FormAlpha();
+    const float size = style_.linkBadgeSize;
+    const Vec2 corner = layout_.size + Vec2{style_.linkBadgeOverhang, style_.linkBadgeOverhang};
+    const Box2<float> box(corner - Vec2{size, size}, corner);
+    const Box2<float> back = box.ExpandedBy({style_.linkBadgePadding, style_.linkBadgePadding});
+    const float radius = back.Size().x * 0.5f;
+    if (auto painted = list.TryAddBrush(BoxGeometry(geometry, back), FillBrush(AllCorners(radius)),
+                                        WithAlpha(fill, alpha), layer);
+        !painted) {
+        return painted;
+    }
+
+    if (style_.bodyBorderWidth > 0.0f) {
+        const ui::Brush outline =
+            OutlineBrush(radius, WithAlpha(style_.bodyBorderColor, alpha), style_.bodyBorderWidth);
+        if (auto painted =
+                list.TryAddBrush(BoxGeometry(geometry, back), outline, {1, 1, 1, 1}, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    return PaintNodeIcon(list, layer, BoxGeometry(geometry, box), content_.presentation.badge,
+                         color);
+}
+
 Result<void> GraphNodeElement::PaintLinkNode(ui::PaintList& list, int32 layer,
                                              const ui::Geometry& geometry) const noexcept {
     const float alpha = FormAlpha();
+    const LinearColor fill = linkLit_ ? style_.selectionColor : style_.linkNodeColor;
     const ui::Geometry whole = BoxGeometry(geometry, Box2<float>({0, 0}, layout_.size));
     if (auto painted = list.TryAddBrush(whole, FillBrush(AllCorners(layout_.cornerRadius)),
-                                        WithAlpha(style_.linkNodeColor, alpha), layer);
+                                        WithAlpha(fill, alpha), layer);
         !painted) {
         return painted;
     }
@@ -165,11 +200,7 @@ Result<void> GraphNodeElement::PaintLinkNode(ui::PaintList& list, int32 layer,
         }
     }
 
-    const float badge = style_.linkBadgeSize;
-    const Box2<float> corner(layout_.size - Vec2{badge, badge}, layout_.size);
-    if (auto painted = PaintNodeIcon(list, layer, BoxGeometry(geometry, corner),
-                                     content_.presentation.badge, color);
-        !painted) {
+    if (auto painted = PaintLinkBadge(list, layer, geometry, fill, color); !painted) {
         return painted;
     }
 

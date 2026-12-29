@@ -1,6 +1,7 @@
 #include "AnimationNodeNames.h"
 
 #include <AnimationGraph/AnimationNodeKeys.h>
+#include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationStateMachineEdits.h>
 #include <Core/Math/Vector2.h>
@@ -8,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphOwnership.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/UniqueNodeName.h>
 #include <NodeGraphTools/GraphActions.h>
@@ -287,6 +289,61 @@ Result<void> BuildAnimationTransitionReverse(const nodegraph::GraphReadView& vie
         target.order = 0;
         if (auto connected = out.Connect(graph, target); !connected) {
             return connected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BuildAnimationTransitionDisabled(const nodegraph::GraphReadView& view,
+                                              const AnimationGraphCatalog& catalog, Guid graph,
+                                              Span<const Guid> transitions, bool isDisabled,
+                                              Allocator& allocator,
+                                              nodegraph::GraphCommandList& out) noexcept {
+    const nodegraph::Graph* found = view.FindGraph(graph);
+    if (found == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const Guid& transition : transitions) {
+        const nodegraph::GraphNode* node = view.FindNode(*found, transition);
+        const AnimationNodeType* type = node != nullptr ? catalog.Find(node->type) : nullptr;
+        if (type == nullptr || type->kind != AnimationNodeKind::StateTransition) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto reader = OpenAnimationNodeProperties(*type, node->properties.bytes.View(), allocator);
+        if (!reader) {
+            return Result<void>::Failure(reader.Error());
+        }
+
+        auto disabled = reader.Value().ReadBool(AnimationTransitionDisabledField, false);
+        if (!disabled) {
+            return Result<void>::Failure(disabled.Error());
+        }
+
+        if (disabled.Value() == isDisabled) {
+            continue;
+        }
+
+        nodegraph::NodePropertyWriter writer(allocator, type->properties());
+        const StringView changed[] = {AnimationTransitionDisabledField};
+        if (auto copied = writer.CopyFieldsExcept(reader.Value(), changed); !copied) {
+            return copied;
+        }
+
+        if (auto written = writer.WriteBool(AnimationTransitionDisabledField, isDisabled);
+            !written) {
+            return written;
+        }
+
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            return Result<void>::Failure(bytes.Error());
+        }
+
+        if (auto set = out.SetNodeProperties(graph, transition, bytes.Value().View()); !set) {
+            return set;
         }
     }
 

@@ -128,6 +128,8 @@ TEST(GraphView_BodyMovesAndBorderConnects) {
     REQUIRE(linked.Down(linked.Border(StateA)));
     REQUIRE(linked.Move(linked.Body(Lone)));
     REQUIRE(canvas.ConnectDragOpen());
+    // 끄는 동안 출발 노드를 강조하지 않는다.
+    CHECK(!canvas.HoveredNode() && !canvas.FindNodeElement(StateA)->Hovered());
     REQUIRE(canvas.ConnectTarget());
     CHECK(canvas.ConnectTarget()->node == Lone);
     CHECK(canvas.ConnectTarget()->direction == PinDirection::Input);

@@ -91,6 +91,8 @@ void GraphCanvas::StartBorderConnect(Vec2 local) noexcept {
         return;
     }
 
+    // 끄는 동안은 출발 노드와 그 화살표도 강조하지 않는다.
+    SetHoverNode({});
     MoveConnect(local);
 }
 

@@ -174,6 +174,9 @@ struct GraphNodeStyle {
     Vec2 linkNodeSize{25.0f, 25.0f};
     LinearColor linkNodeColor{0.0648f, 0.0648f, 0.0648f, 1.0f};
     float linkBadgeSize = 10.0f;
+    // 작은 그림이 원의 상자 밖으로 나가는 만큼과, 그 뒤에 까는 바탕 원의 여백이다.
+    float linkBadgeOverhang = 3.0f;
+    float linkBadgePadding = 1.0f;
     // 연결할 수 없는 노드 전체를 흐리게 하는 알파 배율이다(테두리 노드 — 핀의 그림이 없다).
     float dimmedNodeAlpha = 0.35f;
     // 재경유 점 노드의 크기다(11.4.15절 GD-V121 — UE SGraphNodeKnot NodeSpacerSize). 점은 가운데다.

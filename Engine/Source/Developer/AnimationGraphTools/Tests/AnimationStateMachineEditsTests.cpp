@@ -1,12 +1,14 @@
 #include "AnimationDocumentPrint.h"
 #include "AnimationNamedNodeScene.h"
 
+#include <AnimationGraphTools/AnimationMachineSelection.h>
 #include <AnimationGraphTools/AnimationStateMachineEdits.h>
 #include <Base/InitializerList.h>
 #include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/NodePropertyReader.h>
 
-// 자기 전이를 만들고 전이를 뒤집는 명령의 시험이다(Docs/Design/AnimationGraph 25.4절).
+// 자기 전이를 만들고 전이를 뒤집고 끄는 명령과, 고른 노드로 할 수 있는 것의
+// 시험이다(Docs/Design/AnimationGraph 25.4절).
 namespace animation_state_machine_edits_tests {
 
 using namespace animation_graph_tools_test;
@@ -29,6 +31,19 @@ struct MachineEditScene : NamedNodeScene {
     Result<void> Reverse(Span<const Guid> transitions, nodegraph::GraphCommandList& out) noexcept {
         return BuildAnimationTransitionReverse(View(), env.documentNodes.Catalog(), machine,
                                                transitions, env.Memory(), out);
+    }
+
+    Result<void> Disable(Span<const Guid> transitions, bool isDisabled,
+                         nodegraph::GraphCommandList& out) noexcept {
+        return BuildAnimationTransitionDisabled(View(), env.documentNodes.Catalog(), machine,
+                                                transitions, isDisabled, env.Memory(), out);
+    }
+
+    AnimationMachineSelection Select(Span<const Guid> nodes) noexcept {
+        AnimationMachineSelection selection;
+        CHECK(ReadAnimationMachineSelection(View(), env.documentNodes.Catalog(), machine, nodes,
+                                            env.Memory(), selection));
+        return selection;
     }
 
     bool ReverseBothWays(Span<const Guid> transitions) noexcept {
@@ -258,6 +273,132 @@ TEST(AnimationStateMachineEdits_ReverseNeedsArrows) {
         auto built = scene.Reverse(both, list);
         CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
     }
+}
+
+// 다른 속성은 그대로이고, 이미 그런 전이는 건드리지 않는다.
+TEST(AnimationStateMachineEdits_DisableKeepsOtherProperties) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    MachineEditScene scene(env);
+    AnimationStateTransitionProperties properties;
+    properties.priority = 5;
+    properties.duration = 0.75f;
+    properties.disabled = true;
+    const Guid idle = scene.document.idle.node;
+    const Guid go = scene.document.go.node;
+    const Guid off =
+        scene.document.Go(scene.machine, scene.document.run.node, idle, properties).node;
+    REQUIRE(scene.Open());
+    StringBuilder<> before(env.Memory());
+    REQUIRE(PrintDocument(*scene.edit, before));
+
+    const Guid both[] = {go, off};
+    nodegraph::GraphCommandList enable(env.Memory());
+    REQUIRE(scene.Disable(both, false, enable));
+    CHECK(enable.Size() == 1);
+    REQUIRE(RunsBothWays(*scene.edit, enable));
+    const nodegraph::GraphNode& node = scene.document.Node(off);
+    auto reader = OpenAnimationNodeProperties(*env.documentNodes.Catalog().Find(node.type),
+                                              node.properties.bytes.View(), env.Memory());
+    REQUIRE(reader);
+    const auto disabled = reader.Value().ReadBool("disabled", true);
+    const auto priority = reader.Value().ReadInteger("priority", 0);
+    const auto duration = reader.Value().ReadFloat("duration", 0.0f);
+    CHECK(disabled && !disabled.Value());
+    CHECK(priority && priority.Value() == 5);
+    CHECK(duration && duration.Value() == 0.75f);
+
+    nodegraph::GraphCommandList disable(env.Memory());
+    REQUIRE(scene.Disable({&off, 1}, true, disable));
+    REQUIRE(RunsBothWays(*scene.edit, disable));
+    StringBuilder<> after(env.Memory());
+    REQUIRE(PrintDocument(*scene.edit, after));
+    CHECK(after.View() == before.View());
+
+    for (const Guid& wrong : {idle, scene.document.machine.result, Guid{}}) {
+        nodegraph::GraphCommandList list(env.Memory());
+        auto built = scene.Disable({&wrong, 1}, true, list);
+        CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
+    }
+}
+
+TEST(AnimationMachineSelection_Kinds) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    MachineEditScene scene(env);
+    const Guid idle = scene.document.idle.node;
+    const Guid run = scene.document.run.node;
+    const Guid go = scene.document.go.node;
+    const Guid alias = scene.document.AddAlias(scene.machine, {&idle, 1});
+    const Guid loose =
+        scene.document.AddTransition(scene.machine, {}, TestCondition::AlwaysTrue).node;
+    REQUIRE(scene.Open());
+
+    const Guid states[] = {idle, run};
+    AnimationMachineSelection selection = scene.Select(states);
+    CHECK(selection.isStates && !selection.isTransitions && !selection.isReversible);
+    CHECK(!selection.hasEnabled && !selection.hasDisabled);
+
+    // 이어지지 않은 전이는 켜고 끌 수는 있고 뒤집을 수는 없다.
+    selection = scene.Select({&go, 1});
+    CHECK(!selection.isStates && selection.isTransitions && selection.isReversible);
+    const Guid transitions[] = {go, loose};
+    selection = scene.Select(transitions);
+    CHECK(selection.isTransitions && !selection.isReversible && selection.hasEnabled);
+
+    const Guid transitionFirst[] = {go, idle};
+    const Guid stateFirst[] = {idle, go};
+    const Guid withAlias[] = {idle, alias};
+    const Guid withMissing[] = {go, Guid{9, 9}};
+    for (const Span<const Guid> mixed :
+         {Span<const Guid>(transitionFirst), Span<const Guid>(stateFirst),
+          Span<const Guid>(withAlias), Span<const Guid>(withMissing), Span<const Guid>()}) {
+        selection = scene.Select(mixed);
+        CHECK(!selection.isStates && !selection.isTransitions && !selection.isReversible);
+        CHECK(!selection.hasEnabled && !selection.hasDisabled);
+        CHECK(selection.blendTransition == Guid{});
+    }
+}
+
+TEST(AnimationMachineSelection_Transitions) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    MachineEditScene scene(env);
+    const Guid idle = scene.document.idle.node;
+    const Guid run = scene.document.run.node;
+    const Guid go = scene.document.go.node;
+    const Guid blends = scene.document.Go(scene.machine, idle, run, BlendsWithGraph()).node;
+    const Guid empty = scene.document.Go(scene.machine, idle, run, BlendsWithGraph()).node;
+    const Guid blendGraph = scene.document.AddCrossfade(blends).graph;
+    AnimationStateTransitionProperties properties;
+    properties.disabled = true;
+    const Guid off = scene.document.Go(scene.machine, run, idle, properties).node;
+    REQUIRE(scene.Open());
+
+    AnimationMachineSelection selection = scene.Select({&off, 1});
+    CHECK(!selection.hasEnabled && selection.hasDisabled);
+    const Guid both[] = {go, off};
+    selection = scene.Select(both);
+    CHECK(selection.hasEnabled && selection.hasDisabled);
+
+    selection = scene.Select({&blends, 1});
+    CHECK(selection.blendTransition == blends && selection.blendGraph == blendGraph);
+    selection = scene.Select({&empty, 1});
+    CHECK(selection.blendTransition == empty && selection.blendGraph == Guid{});
+    CHECK(scene.Select({&go, 1}).blendTransition == Guid{});
+    const Guid two[] = {blends, empty};
+    CHECK(scene.Select(two).blendTransition == Guid{});
+
+    // 읽을 수 없는 전이는 켜진 것도 끈 것도 아니다.
+    for (nodegraph::GraphNode& node : scene.document.Find(scene.machine).nodes) {
+        if (node.id == off) {
+            REQUIRE(node.properties.bytes.TryResize(3));
+        }
+    }
+
+    selection = scene.Select({&off, 1});
+    CHECK(selection.isTransitions && selection.isReversible);
+    CHECK(!selection.hasEnabled && !selection.hasDisabled);
 }
 
 } // namespace animation_state_machine_edits_tests

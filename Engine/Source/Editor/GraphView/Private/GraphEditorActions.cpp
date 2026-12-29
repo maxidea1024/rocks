@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphViewModel.h>
 #include <NodeGraph/GraphDocument.h>
@@ -24,6 +25,22 @@ bool IsHomeType(Name type, Span<const Name> homeTypes) noexcept {
     return false;
 }
 
+// find는 부를 때마다 캔버스를 약하게 준다.
+template <class Find>
+ui::CommandAction MakeWireShapeAction(const Find& find, GraphWireShape shape) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([find, shape]() noexcept {
+                if (const SharedPtr<GraphCanvas> canvas = LockOpenGraphCanvas(find())) {
+                    canvas->SetWireShape(shape);
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [find]() noexcept { return static_cast<bool>(LockOpenGraphCanvas(find())); }),
+            .isChecked = Delegate<bool()>::CreateLambda([find, shape]() noexcept {
+                const SharedPtr<GraphCanvas> canvas = find().Lock();
+                return canvas && canvas->WireShape() == shape;
+            })};
+}
+
 } // namespace
 
 SharedPtr<GraphCanvas> LockOpenGraphCanvas(const WeakPtr<GraphCanvas>& canvas) noexcept {
@@ -36,17 +53,12 @@ SharedPtr<GraphCanvas> LockOpenGraphCanvas(const WeakPtr<GraphCanvas>& canvas) n
 }
 
 ui::CommandAction GraphWireShapeAction(WeakPtr<GraphCanvas> canvas, GraphWireShape shape) noexcept {
-    return {.execute = Delegate<void()>::CreateLambda([canvas, shape]() noexcept {
-                if (SharedPtr<GraphCanvas> locked = LockOpenGraphCanvas(canvas)) {
-                    locked->SetWireShape(shape);
-                }
-            }),
-            .canExecute = Delegate<bool()>::CreateLambda(
-                [canvas]() noexcept { return static_cast<bool>(LockOpenGraphCanvas(canvas)); }),
-            .isChecked = Delegate<bool()>::CreateLambda([canvas, shape]() noexcept {
-                SharedPtr<GraphCanvas> locked = canvas.Lock();
-                return locked && locked->WireShape() == shape;
-            })};
+    return MakeWireShapeAction([canvas]() noexcept { return canvas; }, shape);
+}
+
+ui::CommandAction GraphWireShapeAction(SharedPtr<GraphActiveCanvas> active,
+                                       GraphWireShape shape) noexcept {
+    return MakeWireShapeAction([active]() noexcept { return active->canvas; }, shape);
 }
 
 bool GoToGraphHome(GraphCanvas& canvas, Span<const Name> homeTypes) noexcept {

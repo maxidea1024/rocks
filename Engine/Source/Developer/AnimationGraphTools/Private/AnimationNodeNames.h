@@ -24,9 +24,14 @@ inline constexpr StringView AnimationNodeNameField = "name";
 inline constexpr StringView AnimationNodeMachineField = "machine";
 inline constexpr StringView AnimationNodeStateField = "state";
 
-// 별칭이 가리키는 상태의 id와, 전이가 자기 자신으로 갈 수 있는지를 적는 속성이다.
+// 별칭이 가리키는 상태의 id와 모두 가리키는지를 적는 속성이다.
 inline constexpr StringView AnimationAliasStatesField = "states";
+inline constexpr StringView AnimationAliasAllStatesField = "allStates";
+
+// 전이가 자기 자신으로 갈 수 있는지, 껐는지, 섞는 방식을 적는 속성이다.
 inline constexpr StringView AnimationTransitionAllowSelfField = "allowSelf";
+inline constexpr StringView AnimationTransitionDisabledField = "disabled";
+inline constexpr StringView AnimationTransitionModeField = "mode";
 
 // 전이 노드의 핀이다.
 inline constexpr StringView AnimationTransitionFromPin = "From";
@@ -35,10 +40,14 @@ inline constexpr StringView AnimationTransitionToPin = "To";
 // 새 입력 pose의 이름이다. 겹치면 뒤에 번호가 붙는다.
 inline constexpr StringView NewAnimationInputPoseName = "Input";
 
+// 별칭이 가리킬 수 있는 종류다.
+constexpr bool IsAnimationState(AnimationNodeKind kind) noexcept {
+    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
+}
+
 // 상태 기계 그래프에서 이름을 함께 쓰는 종류다.
 constexpr bool IsAnimationMachinePart(AnimationNodeKind kind) noexcept {
-    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction ||
-           kind == AnimationNodeKind::StateAlias;
+    return IsAnimationState(kind) || kind == AnimationNodeKind::StateAlias;
 }
 
 // 두 종류의 이름이 겹치면 안 되는지다.

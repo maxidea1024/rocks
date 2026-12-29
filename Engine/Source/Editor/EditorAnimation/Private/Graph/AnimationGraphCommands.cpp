@@ -20,6 +20,7 @@
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -123,19 +124,19 @@ ui::CommandAction CompileAction(const WeakPtr<AnimationGraphApplying>& weak) noe
 // Home 명령이 쥐는 것이다. 목록은 셋을 참조로만 쥐므로 여기서 셋을 살려 둔다.
 struct Home {
     Home(Allocator& allocator, SharedPtr<ui::CommandSet> commandSet,
-         WeakPtr<GraphCanvas> graphCanvas) noexcept
-        : set(Move(commandSet)), canvas(Move(graphCanvas)), types(allocator) {
+         SharedPtr<GraphActiveCanvas> activeCanvas) noexcept
+        : set(Move(commandSet)), active(Move(activeCanvas)), types(allocator) {
     }
 
     SharedPtr<ui::CommandSet> set;
-    WeakPtr<GraphCanvas> canvas;
+    SharedPtr<GraphActiveCanvas> active;
     Array<Name> types;
 };
 
 Result<ui::CommandAction> HomeAction(Allocator& allocator,
                                      const AnimationGraphCommandArgs& args) noexcept {
     using Made = Result<ui::CommandAction>;
-    auto home = SharedPtr<Home>::TryMake(allocator, allocator, args.set, args.canvas);
+    auto home = SharedPtr<Home>::TryMake(allocator, allocator, args.set, args.active);
     if (!home) {
         return Made::Failure(home.Error());
     }
@@ -147,12 +148,12 @@ Result<ui::CommandAction> HomeAction(Allocator& allocator,
 
     return Made::Success({.execute = Delegate<void()>::CreateLambda([target]() noexcept {
                               if (const SharedPtr<GraphCanvas> canvas =
-                                      LockOpenGraphCanvas(target->canvas)) {
+                                      LockOpenGraphCanvas(target->active->canvas)) {
                                   (void)GoToGraphHome(*canvas, target->types.View());
                               }
                           }),
                           .canExecute = Delegate<bool()>::CreateLambda([target]() noexcept {
-                              return static_cast<bool>(LockOpenGraphCanvas(target->canvas));
+                              return static_cast<bool>(LockOpenGraphCanvas(target->active->canvas));
                           })});
 }
 
@@ -174,8 +175,8 @@ ui::CommandAction FindAction(const AnimationGraphCommandArgs& args) noexcept {
 
                 find->FocusSearch();
             }),
-            .canExecute = Delegate<bool()>::CreateLambda([canvas = args.canvas]() noexcept {
-                return static_cast<bool>(LockOpenGraphCanvas(canvas));
+            .canExecute = Delegate<bool()>::CreateLambda([active = args.active]() noexcept {
+                return static_cast<bool>(LockOpenGraphCanvas(active->canvas));
             })};
 }
 
@@ -293,7 +294,7 @@ MakeAnimationGraphCommandList(Allocator& allocator,
                               const AnimationGraphCommandArgs& args) noexcept {
     using Made = Result<SharedPtr<ui::CommandList>>;
     using namespace animation_graph_commands;
-    if (!args.set || args.bindings == nullptr || args.homeTypes.IsEmpty()) {
+    if (!args.set || !args.active || args.bindings == nullptr || args.homeTypes.IsEmpty()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -318,12 +319,12 @@ MakeAnimationGraphCommandList(Allocator& allocator,
 
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorCurveWiresCommand,
-                                   GraphWireShapeAction(args.canvas, GraphWireShape::Curve));
+                                   GraphWireShapeAction(args.active, GraphWireShape::Curve));
     }
 
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorLineWiresCommand,
-                                   GraphWireShapeAction(args.canvas, GraphWireShape::Line));
+                                   GraphWireShapeAction(args.active, GraphWireShape::Line));
     }
 
     for (usize index = 0; mapped && index < static_cast<usize>(AnimationGraphNodeAction::Count);

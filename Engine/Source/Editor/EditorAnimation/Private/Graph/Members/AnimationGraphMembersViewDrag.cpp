@@ -194,7 +194,7 @@ ui::DragOverReply AnimationGraphMembersView::JudgeDrop(const GraphDropSpot& spot
     return ui::DragOverReply::Accept;
 }
 
-bool AnimationGraphMembersView::DropMember(const GraphDropSpot& spot,
+bool AnimationGraphMembersView::DropMember(GraphCanvas& canvas, const GraphDropSpot& spot,
                                            const ui::DragEvent& event) noexcept {
     const auto* drag =
         ui::DragOperationCast<AnimationGraphMemberDragOperation>(event.operation.Get());
@@ -246,7 +246,7 @@ bool AnimationGraphMembersView::DropMember(const GraphDropSpot& spot,
              }));
     if (added) {
         // 놓은 노드를 고른다. 캔버스의 알림이 멤버 선택을 푼다.
-        args_.canvas->SetSelection(Span<const Guid>(&placed, 1));
+        canvas.SetSelection(Span<const Guid>(&placed, 1));
     }
 
     return added;
