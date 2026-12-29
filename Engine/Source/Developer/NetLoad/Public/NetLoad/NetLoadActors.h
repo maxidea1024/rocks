@@ -22,19 +22,8 @@ public:
     }
 
     // 처음 값이다. 만든 프레임에 정하면 처음 상태로 간다.
-    void SetStart(float newEnergy, int32 newMode, Name newTitle) noexcept {
-        energy = newEnergy;
-        ROCKS_NET_DIRTY(energy);
-        mode = newMode;
-        ROCKS_NET_DIRTY(mode);
-        title = newTitle;
-        ROCKS_NET_DIRTY(title);
-    }
-
-    void SetHealth(float value) noexcept {
-        health = value;
-        ROCKS_NET_DIRTY(health);
-    }
+    void SetStart(float newEnergy, int32 newMode, Name newTitle) noexcept;
+    void SetHealth(float value) noexcept;
 
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
     ROCKS_PROPERTY(Replicated) float health = 100.0F;

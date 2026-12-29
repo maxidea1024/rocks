@@ -9,6 +9,7 @@
 
 namespace rocks {
 class World;
+struct SpawnParams;
 } // namespace rocks
 
 namespace rocks::net {
@@ -27,6 +28,8 @@ public:
 
     Result<void> TrySpawnBurst(NetLoadServer& server) noexcept;
     Result<void> DestroyBurst(NetLoadServer& server) noexcept;
+    // author의 level에 Burst의 레벨이 가질 Actor를 놓는다. ID도 번호로 정한다. TryFill 뒤에 부른다.
+    Result<void> TryPlaceLevel(World& author, ObjectHandle level) noexcept;
 
     // Pawn의 소유자에게 RPC 하나를 보낸다. 아직 없는 Pawn이면 아무것도 하지 않는다.
     void CallPawn(World& world, ObjectHandle pawn, uint32 number, bool reliable) noexcept;
@@ -52,6 +55,7 @@ private:
     // 맵의 끝에서 되돌아온다.
     Vec3d PlaceAt(const Walker& walker, uint32 tick) const noexcept;
     Result<ObjectHandle> TrySpawn(World& world, const Vec3d& place, uint32 number) noexcept;
+    Result<ObjectHandle> TrySpawn(World& world, const SpawnParams& params, uint32 number) noexcept;
     Result<void> MoveActor(World& world, ObjectHandle actor, const Vec3d& place, uint32 tick,
                            uint32 number) noexcept;
 

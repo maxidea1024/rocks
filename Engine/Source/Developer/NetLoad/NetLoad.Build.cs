@@ -16,6 +16,6 @@ public sealed class NetLoad : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Gameplay", "NetGame", "NetSession"];
 
-    // Config, Input, NetDiagnostics: the settings context of the server.
-    protected override string[] PrivateDependencies => ["Config", "Engine", "Input", "NetDiagnostics", "NetReplication"];
+    // Config, Input, NetDiagnostics: the settings context of the server. ObjectSerialization: the level of the burst scene.
+    protected override string[] PrivateDependencies => ["Config", "Engine", "Input", "NetDiagnostics", "NetReplication", "ObjectSerialization"];
 }

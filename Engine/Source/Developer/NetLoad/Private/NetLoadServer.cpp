@@ -163,8 +163,8 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
         {"net.tick.rate", desc.tickRate},
         {"net.rate.max", desc.sendRate},
         // 접속자마다의 Pawn, PlayerController, PlayerState와 GameState의 자리를 더한다.
-        {"net.repl.max_objects", uint64{desc.actors} + desc.burstActors + desc.crowdActors +
-                                     uint64{desc.connections} * 4 + 64},
+        {"net.repl.max_objects", uint64{desc.actors} + desc.burstActors + desc.burstLevelActors +
+                                     desc.crowdActors + uint64{desc.connections} * 4 + 64},
     };
     for (const auto& number : numbers) {
         if (auto set = SetNumber(number.name, number.value); !set) {

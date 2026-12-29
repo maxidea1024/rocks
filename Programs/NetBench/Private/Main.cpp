@@ -9,8 +9,9 @@
 // 낸다. 같은 seed의 실행끼리 봇이 받은 평문이 다르면 결과를 내지 않고 실패한다.
 //
 // 사용: NetBench [--scene steady|burst|busy|crowd]... [--runs N] [--json] [--connections N]
-//   [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N] [--crowd N]
-//   [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N] [--send-rate N] [--seed N]
+//   [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N]
+//   [--burst-level N] [--crowd N] [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N]
+//   [--send-rate N] [--seed N]
 //   [--set <CVar>=<값>]...
 // --scene이 없으면 넷을 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
 namespace {
@@ -115,12 +116,14 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
     printf("{\"scene\":");
     PrintText(NetLoadSceneName(load.scene));
     printf(",\"build\":\"%s\",\"connections\":%u,\"actors\":%u,\"movers\":%u,\"neighbors\":%u,"
-           "\"mapSideCm\":%.0f,\"burstActors\":%u,\"crowdActors\":%u,\"crowdMovers\":%u,"
+           "\"mapSideCm\":%.0f,\"burstActors\":%u,\"burstLevelActors\":%u,\"crowdActors\":%u,"
+           "\"crowdMovers\":%u,"
            "\"tickRate\":%u,\"warmTicks\":%u,\"ticks\":%u,\"sendRate\":%u,\"seed\":%llu,"
            "\"runs\":%u,\"settings\":{",
            BuildName, load.connections, load.actors, load.movers, load.neighbors, totals.mapSide,
-           load.burstActors, load.crowdActors, load.crowdMovers, load.tickRate, load.warmTicks,
-           load.ticks, load.sendRate, static_cast<unsigned long long>(load.seed), options.runs);
+           load.burstActors, load.burstLevelActors, load.crowdActors, load.crowdMovers,
+           load.tickRate, load.warmTicks, load.ticks, load.sendRate,
+           static_cast<unsigned long long>(load.seed), options.runs);
     for (usize index = 0; index < options.settingCount; ++index) {
         printf(index == 0 ? "" : ",");
         PrintText(options.settings[index].name);
@@ -214,12 +217,19 @@ bool Parse(Span<const StringView> arguments, BenchOptions& options) noexcept {
         StringView name;
         uint32* value;
     } numbers[] = {
-        {"--runs", &options.runs},        {"--connections", &load.connections},
-        {"--actors", &load.actors},       {"--movers", &load.movers},
-        {"--neighbors", &load.neighbors}, {"--burst", &load.burstActors},
-        {"--crowd", &load.crowdActors},   {"--crowd-movers", &load.crowdMovers},
-        {"--tick-rate", &load.tickRate},  {"--warm", &load.warmTicks},
-        {"--ticks", &load.ticks},         {"--send-rate", &load.sendRate},
+        {"--runs", &options.runs},
+        {"--connections", &load.connections},
+        {"--actors", &load.actors},
+        {"--movers", &load.movers},
+        {"--neighbors", &load.neighbors},
+        {"--burst", &load.burstActors},
+        {"--burst-level", &load.burstLevelActors},
+        {"--crowd", &load.crowdActors},
+        {"--crowd-movers", &load.crowdMovers},
+        {"--tick-rate", &load.tickRate},
+        {"--warm", &load.warmTicks},
+        {"--ticks", &load.ticks},
+        {"--send-rate", &load.sendRate},
     };
     for (usize index = 0; index < arguments.Size(); ++index) {
         const StringView name = arguments[index];

@@ -17,6 +17,10 @@ constexpr uint32 LoadActorStream = 1;
 constexpr uint32 LoadCrowdStream = 2;
 constexpr uint32 LoadBurstStream = 3;
 constexpr uint32 LoadPawnStream = 4;
+constexpr uint32 LoadLevelStream = 5;
+
+// 저장하는 레벨에 놓인 것의 ID다. 아래 절반은 번호다.
+constexpr uint64 LoadLevelEntities = 0x4e4c'4f41'4445'4e54;
 
 constexpr double LoadWalkSpeed = 600.0;     // cm/s
 constexpr double LoadCrowdRadius = 2'500.0; // cm
@@ -84,8 +88,13 @@ Vec3d NetLoadField::PlayerPlace(uint32 player) const noexcept {
 
 Result<ObjectHandle> NetLoadField::TrySpawn(World& world, const Vec3d& place,
                                             uint32 number) noexcept {
-    auto made = world.SpawnActor<NetLoadActor>(
-        SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One())));
+    return TrySpawn(world, SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One())),
+                    number);
+}
+
+Result<ObjectHandle> NetLoadField::TrySpawn(World& world, const SpawnParams& params,
+                                            uint32 number) noexcept {
+    auto made = world.SpawnActor<NetLoadActor>(params);
     if (!made) {
         return made;
     }
@@ -239,6 +248,20 @@ Result<void> NetLoadField::DestroyBurst(NetLoadServer& server) noexcept {
     }
 
     burst_.Clear();
+    return Result<void>::Success();
+}
+
+Result<void> NetLoadField::TryPlaceLevel(World& author, ObjectHandle level) noexcept {
+    for (uint32 number = 0; number < desc_.burstLevelActors; ++number) {
+        const Vec3d place = WalkerOf(LoadLevelStream, number, false).start;
+        SpawnParams params =
+            SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One()), level);
+        params.entityGuid = Guid{LoadLevelEntities, uint64{number} + 1};
+        if (auto made = TrySpawn(author, params, number); !made) {
+            return Result<void>::Failure(made.Error());
+        }
+    }
+
     return Result<void>::Success();
 }
 

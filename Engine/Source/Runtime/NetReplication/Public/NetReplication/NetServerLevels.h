@@ -143,6 +143,15 @@ public:
                                                         Span<const uint8> message,
                                                         NetStatBlock* stats) noexcept;
 
+    // key의 레벨을 이쪽과 같은 내용으로 serial번째로 올렸다는 LevelReport를 적는다. 콘텐츠 없이
+    // 접속하는 봇이 낸다(7.34절). 내보낸 레벨이 아니거나 자리가 모자라면 거짓이다.
+    ROCKS_NETREPLICATION_API bool WriteMatchingReport(const Guid& key, uint32 serial,
+                                                      NetBitWriter& writer) const noexcept;
+
+    // serial번째로 올린 레벨을 내렸다는 LevelReport를 적는다. 자리가 모자라면 거짓이다.
+    ROCKS_NETREPLICATION_API bool WriteUnloadReport(uint32 serial,
+                                                    NetBitWriter& writer) const noexcept;
+
     // 보낼 메시지를 자리가 있는 만큼 넣는다. 남은 것은 다음에 부를 때 잇는다. BeginPass 뒤에
     // 부른다.
     ROCKS_NETREPLICATION_API void SendMessages(uint32 connection, NetMessageSender& sender,
@@ -358,6 +367,8 @@ private:
     // 상대의 것과 견준다. 다르면 mismatch를 적는다.
     static void Compare(Peer& peer, const Entry& entry, const Level& level) noexcept;
     static bool IsSamePlace(const Entry& entry, const Level& level) noexcept;
+    // 항목 하나짜리 보고다.
+    bool WriteReport(const NetLevelReportItem& item, NetBitWriter& writer) const noexcept;
 
     // 메시지다(NetServerLevelMessages.cpp).
 
