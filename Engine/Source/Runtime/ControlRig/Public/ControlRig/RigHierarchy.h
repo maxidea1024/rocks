@@ -356,6 +356,17 @@ public:
     // index번째 메타데이터의 이름이다. 마지막에 만든 것이 0이다.
     Name MetadataName(uint32 element, uint32 index) const noexcept;
 
+    // --- 모듈의 메타데이터 --- 요소가 아니라 모듈에 단다(18.9절). 어느 모듈이 적었는지는 나누지
+    // 않는다. module이 NoModule이면 rig 자신의 것이다. 규칙과 오류는 요소의 것과 같다.
+
+    // 사용 예(팔 모듈이 몸통 모듈이 적어 둔 길이를 읽는다):
+    //   RigValueView value;
+    //   if (rig.FindModuleMetadata(rig.ParentModule(arm), lengthName, value)) { ... }
+    bool FindModuleMetadata(uint32 module, Name name, RigValueView& value) const noexcept;
+    Result<RigValueSlot> EnsureModuleMetadata(uint32 module, Name name, RigValueType type,
+                                              bool isArray) noexcept;
+    Result<void> SetModuleMetadataArray(uint32 module, Name name, const RigArray& source) noexcept;
+
 private:
     friend class RigHierarchyBuilder;
 
@@ -373,6 +384,7 @@ private:
     struct Module {
         Name name;
         uint32 parent = NoModule;
+        uint32 firstMetadata = NoElement;
     };
 
     struct Element {
@@ -516,14 +528,33 @@ private:
     // 가중이 0인 부모를 목록에 더한다. links_의 자리는 이미 얻었어야 한다.
     void AddUnfollowedLink(uint32 element, uint32 parent) noexcept;
 
-    uint32 FindMetadataIndex(uint32 element, Name name, uint32 module) const noexcept;
+    // 메타데이터의 목록은 요소마다, 모듈마다, 그리고 rig 자신에 하나씩이다. first는 목록의 첫
+    // 항목이다. 고치는 함수가 받는 first는 목록이 든 자리의 것이다.
+    const uint32& FirstModuleMetadata(uint32 module) const noexcept {
+        return module == NoModule ? ownMetadata_ : modules_[module].firstMetadata;
+    }
+
+    uint32& FirstModuleMetadata(uint32 module) noexcept {
+        return module == NoModule ? ownMetadata_ : modules_[module].firstMetadata;
+    }
+
+    uint32 FindMetadataIndex(uint32 element, Name name, uint32 module) const noexcept {
+        return FindListed(elements_[element].firstMetadata, name, module);
+    }
+
+    uint32 FindListed(uint32 first, Name name, uint32 module) const noexcept;
+    bool ReadListed(uint32 first, Name name, RigValueView& value, uint32 module) const noexcept;
+    Result<RigValueSlot> EnsureListed(uint32& first, Name name, RigValueType type, bool isArray,
+                                      uint32 module) noexcept;
+    Result<void> SetListedArray(uint32& first, Name name, const RigArray& source,
+                                uint32 module) noexcept;
     // CopyFrom이 실패하지 않고 옮길 자리를 얻는다. 지금 내용은 그대로다.
     Result<void> ReserveMetadata(const RigHierarchy& source) noexcept;
     void CopyMetadata(const RigHierarchy& source) noexcept;
     // name의 항목의 번호다. 없으면 쓰지 않는 항목(freeMetadata_)을 준다. LinkMetadata를 부르기
     // 전에는 목록에 없다.
-    Result<uint32> TakeMetadata(uint32 element, Name name, uint32 module) noexcept;
-    void LinkMetadata(uint32 element, Name name, uint32 module) noexcept;
+    Result<uint32> TakeMetadata(uint32 first, Name name, uint32 module) noexcept;
+    void LinkMetadata(uint32& first, Name name, uint32 module) noexcept;
     // 목록에서 뺀 항목을 다시 쓸 수 있게 한다.
     void FreeMetadata(uint32 index) noexcept;
 
@@ -536,6 +567,7 @@ private:
     uint32 freeTag_ = NoElement;
     Array<Metadata> metadata_;
     uint32 freeMetadata_ = NoElement;
+    uint32 ownMetadata_ = NoElement;
     HashMap<RigElementKey, uint32> indices_;
     Array<Module> modules_;
     HashMap<RigModuleElementKey, uint32> shortIndices_;

@@ -14,13 +14,15 @@ RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
     : elements_(Move(other.elements_)), links_(Move(other.links_)),
       controls_(Move(other.controls_)), curves_(Move(other.curves_)), tags_(Move(other.tags_)),
       freeTag_(other.freeTag_), metadata_(Move(other.metadata_)),
-      freeMetadata_(other.freeMetadata_), indices_(Move(other.indices_)),
-      modules_(Move(other.modules_)), shortIndices_(Move(other.shortIndices_)),
-      topologyVersion_(other.topologyVersion_), stack_(Move(other.stack_)),
-      visits_(Move(other.visits_)), visit_(other.visit_), ranks_(Move(other.ranks_)) {
+      freeMetadata_(other.freeMetadata_), ownMetadata_(other.ownMetadata_),
+      indices_(Move(other.indices_)), modules_(Move(other.modules_)),
+      shortIndices_(Move(other.shortIndices_)), topologyVersion_(other.topologyVersion_),
+      stack_(Move(other.stack_)), visits_(Move(other.visits_)), visit_(other.visit_),
+      ranks_(Move(other.ranks_)) {
     other.MarkRanksStale();
     other.freeTag_ = NoElement;
     other.freeMetadata_ = NoElement;
+    other.ownMetadata_ = NoElement;
     other.visit_ = 0;
     ++other.topologyVersion_;
 }
@@ -38,6 +40,7 @@ RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
     freeTag_ = other.freeTag_;
     metadata_ = Move(other.metadata_);
     freeMetadata_ = other.freeMetadata_;
+    ownMetadata_ = other.ownMetadata_;
     indices_ = Move(other.indices_);
     modules_ = Move(other.modules_);
     shortIndices_ = Move(other.shortIndices_);
@@ -51,6 +54,7 @@ RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
     topologyVersion_ = math::Max(topologyVersion_, other.topologyVersion_) + 1;
     other.freeTag_ = NoElement;
     other.freeMetadata_ = NoElement;
+    other.ownMetadata_ = NoElement;
     other.visit_ = 0;
     ++other.topologyVersion_;
     return *this;

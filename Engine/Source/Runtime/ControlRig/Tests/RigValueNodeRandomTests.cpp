@@ -139,8 +139,8 @@ bool MovesValues(StringView key) noexcept {
     // Blend Poses는 짝이 없거나 섞지 못한 항목을 A의 것 그대로 낸다. 메타데이터와 애니메이션 속성은
     // 없으면 Default를 그대로 낸다.
     return key.StartsWith("Rig.Array.") || key.StartsWith("Rig.GetMetadata") ||
-           key == "Rig.GetAnimationAttribute" || key == "Rig.BreakPoseItem" ||
-           key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
+           key.StartsWith("Rig.GetModuleMetadata") || key == "Rig.GetAnimationAttribute" ||
+           key == "Rig.BreakPoseItem" || key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
 }
 
 } // namespace

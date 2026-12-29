@@ -6,6 +6,7 @@
 #include <ControlRig/RigHierarchy.h>
 #include <ControlRig/RigItemScopeProperties.generated.h>
 #include <ControlRig/RigMetadataScopeProperties.generated.h>
+#include <ControlRig/RigModuleLevelProperties.generated.h>
 #include <ControlRig/RigNodeContext.h>
 #include <ControlRig/RigNodePinList.h>
 #include <ControlRig/RigSettingsReader.h>
@@ -46,6 +47,13 @@ constexpr RigNodeType WithMetadataScope(RigNodeType type) noexcept {
 // 없고 InvalidValue를 알렸다.
 bool ReadMetadataModule(RigNodeContext& context, const RigMetadataScopeProperties& scope,
                         Inputs inputs, uint32& out) noexcept;
+
+// 속성 Module을 읽는다. RigModuleMetadataProperties에도 쓴다.
+Result<void> ReadModuleLevel(RigSettingsReader& reader, RigModuleLevelProperties& out) noexcept;
+
+// 속성 Module이 고른 모듈이다. 거짓이면 그런 모듈이 없다: 뿌리 모듈의 부모다. 모듈이 아닌 rig는
+// 뿌리 모듈과 같고 out은 NoModule이다.
+bool FindModuleAt(const RigNodeContext& context, RigModuleLevel level, uint32& out) noexcept;
 
 // 값에 든 요소의 키를 어느 모듈에서나 같은 것으로 바꾼다(18.3절). 모듈 밖에서도 읽는 자리에 값을 둔
 // 뒤에 부른다. 요소가 들지 않는 타입이면 아무 일도 하지 않는다. values는 type의 값 count개다.

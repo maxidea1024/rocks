@@ -249,6 +249,14 @@ TEST(ControlRigEdit_NewMetadataNodesFitThePin) {
         CHECK(valuePin("Rig.SetMetadataArray", type, true, true) == many);
         CHECK(valuePin("Rig.SetMetadataArray", type, true, false) == usualMany);
         CHECK(valuePin("Rig.SetMetadataArray", type, false, true) == usualMany);
+        // 모듈의 것에는 Item이 없으므로 요소의 출력은 값이다.
+        const bool isName = type == RigValueType::Name;
+        CHECK(valuePin("Rig.GetModuleMetadata", type, false, true) == (isName ? usual : one));
+        CHECK(valuePin("Rig.SetModuleMetadata", type, false, true) == (isName ? usual : one));
+        CHECK(valuePin("Rig.GetModuleMetadata", type, false, false) == one);
+        CHECK(valuePin("Rig.GetModuleMetadataArray", type, true, true) == many);
+        CHECK(valuePin("Rig.SetModuleMetadataArray", type, true, true) == many);
+        CHECK(valuePin("Rig.SetModuleMetadata", type, true, true) == usual);
     }
 }
 

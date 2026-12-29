@@ -752,6 +752,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigConnectionProperties::skipsSocket",
+      "id": "2571d41bb8794549b25d089d89f22b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigConstraintProperties::followsX",
       "id": "9acfb915774047458da2b1f1ab1bc379",
       "aliases": [],
@@ -971,6 +978,27 @@
       "kind": "field",
       "name": "rocks::RigModifyTransformsProperties::mode",
       "id": "815ecedc64d04955945618769f711818",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModuleLevelProperties::module",
+      "id": "c198aebc63c74112b6cbe6ff4549051d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModuleMetadataProperties::module",
+      "id": "6433f3ba169c41528a446666b2cb8d66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModuleMetadataProperties::type",
+      "id": "e29675b0574145b480d6acb29b7a42a7",
       "aliases": [],
       "retired": false
     },
@@ -1536,6 +1564,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigConnectionProperties",
+      "id": "831cd5fbf5f9460097e9c403fef05a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigConstraintProperties",
       "id": "33369c5877484ecfb9dcb34270b97cf0",
       "aliases": [],
@@ -1685,6 +1720,27 @@
       "kind": "type",
       "name": "rocks::RigModifyTransformsProperties",
       "id": "2c59a490ac86420dbba49ec4eb79009a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModuleLevel",
+      "id": "dbc54b7075fe47de87504f35d82c936a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModuleLevelProperties",
+      "id": "b933cce05eeb40609bce93fcaa32e91b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModuleMetadataProperties",
+      "id": "13cf533752af4d20ac0cd24076a06610",
       "aliases": [],
       "retired": false
     },

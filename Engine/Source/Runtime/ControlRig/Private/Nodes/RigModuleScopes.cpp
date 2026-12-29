@@ -15,6 +15,14 @@ Result<void> ReadFields(nodegraph::NodePropertyReader& properties,
     return RigPropertyFields(properties).Enum("scope", RigMetadataScope::Rig, out.scope).Finish();
 }
 
+uint32 RootOf(const RigHierarchy& hierarchy, uint32 module) noexcept {
+    while (hierarchy.ParentModule(module) != RigHierarchy::NoModule) {
+        module = hierarchy.ParentModule(module);
+    }
+
+    return module;
+}
+
 } // namespace
 
 Result<void> ReadItemScope(RigSettingsReader& reader, RigItemScopeProperties& out) noexcept {
@@ -53,10 +61,7 @@ bool ReadMetadataModule(RigNodeContext& context, const RigMetadataScopePropertie
         out = hierarchy.ParentModule(out) != None ? hierarchy.ParentModule(out) : out;
         break;
     case RigMetadataScope::Root:
-        while (hierarchy.ParentModule(out) != None) {
-            out = hierarchy.ParentModule(out);
-        }
-
+        out = RootOf(hierarchy, out);
         break;
     case RigMetadataScope::Named:
         out = hierarchy.FindModule(inputs.Last().Get<Name>());
@@ -69,6 +74,27 @@ bool ReadMetadataModule(RigNodeContext& context, const RigMetadataScopePropertie
     case RigMetadataScope::Rig:
         out = None;
         break;
+    }
+
+    return true;
+}
+
+Result<void> ReadModuleLevel(RigSettingsReader& reader, RigModuleLevelProperties& out) noexcept {
+    return RigPropertyFields(reader.Properties())
+        .Enum("module", RigModuleLevel::Root, out.module)
+        .Finish();
+}
+
+bool FindModuleAt(const RigNodeContext& context, RigModuleLevel level, uint32& out) noexcept {
+    const RigHierarchy& hierarchy = context.Hierarchy();
+    out = context.Module();
+    if (level == RigModuleLevel::Parent) {
+        out = out != RigHierarchy::NoModule ? hierarchy.ParentModule(out) : out;
+        return out != RigHierarchy::NoModule;
+    }
+
+    if (level == RigModuleLevel::Root && out != RigHierarchy::NoModule) {
+        out = RootOf(hierarchy, out);
     }
 
     return true;

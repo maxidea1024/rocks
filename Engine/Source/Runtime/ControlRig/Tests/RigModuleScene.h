@@ -67,6 +67,11 @@ struct RigModuleScene : RigNodeProbe {
         return Output(pin).Get<RigElementRef>().key == hierarchy.Key(element);
     }
 
+    // 배열 출력이 비었는지다.
+    bool GivesNothing(uint32 pin) noexcept {
+        return Output(pin).AsArray().Count() == 0;
+    }
+
     uint32 Module(StringView name, uint32 parent) noexcept {
         const auto added = builder.AddModule(Text(name), parent);
         CHECK(added);

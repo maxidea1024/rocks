@@ -48,6 +48,8 @@ Span<const RigNodeType> SearchNodes() noexcept;
 Span<const RigNodeType> ItemNodes() noexcept;
 // 요소에 이름으로 단 값이다.
 Span<const RigNodeType> MetadataNodes() noexcept;
+// 조립 rig의 모듈과 커넥터를 묻기다.
+Span<const RigNodeType> ModuleNodes() noexcept;
 // 요소의 이름표다.
 Span<const RigNodeType> TagNodes() noexcept;
 // 만들기에서 요소를 더하고 빼고 부모를 정하기다.

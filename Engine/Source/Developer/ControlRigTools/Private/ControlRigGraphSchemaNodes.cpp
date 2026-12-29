@@ -3,6 +3,7 @@
 #include <ControlRig/RigControlValueProperties.generated.h>
 #include <ControlRig/RigAttributeProperties.generated.h>
 #include <ControlRig/RigMetadataProperties.generated.h>
+#include <ControlRig/RigModuleMetadataProperties.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigSpaceValueProperties.generated.h>
 #include <ControlRig/RigValueType.generated.h>
@@ -198,9 +199,9 @@ Result<void> WriteType(const TypeSchema& schema, T type, Allocator& allocator,
                          });
 }
 
-// 메타데이터 노드의 타입을 끌어온 핀에 맞출지다.
-bool FindMetadataType(const RigNodeType& node, RigValueType type, bool isArray, bool isFromOutput,
-                      RigMetadataType& out) noexcept {
+// 메타데이터 노드의 타입을 끌어온 핀에 맞출지다. hasItem은 노드에 핀 Item이 있는지다.
+bool FindMetadataType(const RigNodeType& node, bool hasItem, RigValueType type, bool isArray,
+                      bool isFromOutput, RigMetadataType& out) noexcept {
     // 값 하나와 배열은 노드가 따로다.
     if (static_cast<uint32>(type) >= RigMetadataTypeCount ||
         node.key.EndsWith("MetadataArray") != isArray) {
@@ -209,7 +210,7 @@ bool FindMetadataType(const RigNodeType& node, RigValueType type, bool isArray, 
 
     // 요소나 이름의 출력은 값이 아니라 Item이나 Name에 이으려는 것일 수 있다. 배열은 값뿐이다.
     const bool isUnclear =
-        !isArray && (type == RigValueType::Element || type == RigValueType::Name);
+        !isArray && (type == RigValueType::Name || (hasItem && type == RigValueType::Element));
     // 읽는 노드의 값은 Default와 Value 양쪽에 있고 쓰는 노드의 값은 입력뿐이다.
     const bool isWriter = node.kind == RigNodeKind::Execution;
     if (isFromOutput ? isUnclear : isWriter) {
@@ -254,9 +255,10 @@ Result<void> FitValueType(const RegisteredRigNode& node, const nodegraph::PinDes
     const RigValueType type = RigPinValueType(from.type);
     const bool isArray = IsRigArrayPinType(from.type);
     const bool isFromOutput = from.direction == nodegraph::PinDirection::Output;
-    if (&schema == &GeneratedType<RigMetadataProperties>::Schema()) {
+    const bool hasItem = &schema == &GeneratedType<RigMetadataProperties>::Schema();
+    if (hasItem || &schema == &GeneratedType<RigModuleMetadataProperties>::Schema()) {
         RigMetadataType found = RigMetadataType::Float;
-        return FindMetadataType(node.type, type, isArray, isFromOutput, found)
+        return FindMetadataType(node.type, hasItem, type, isArray, isFromOutput, found)
                    ? WriteType(schema, found, allocator, properties)
                    : Result<void>::Success();
     }

@@ -37,6 +37,17 @@ constexpr RigNodePin AddPlacedPins[] = {
     RigExecuteOutputPin(),
     ItemOutputPin,
 };
+constexpr RigNodePin AddSocketPins[] = {
+    RigExecuteInputPin(),
+    ParentPin,
+    NamePin,
+    RigInputPin("Transform", Type::Transform),
+    RigEnumPin("Space", RigSpace::Local),
+    RigInputPin("Color", Type::Color, LinearColor::White()),
+    RigInputPin("Description", Type::Name),
+    RigExecuteOutputPin(),
+    ItemOutputPin,
+};
 constexpr RigNodePin AddCurvePins[] = {RigExecuteInputPin(), NamePin, RigExecuteOutputPin(),
                                        ItemOutputPin};
 constexpr RigNodePin AddParentPins[] = {RigExecuteInputPin(), ChildPin, ParentPin,
@@ -47,36 +58,45 @@ constexpr RigNodePin RemovePins[] = {RigExecuteInputPin(), RigInputPin("Item", T
                                      RigExecuteOutputPin(), RigOutputPin("Removed", Type::Bool)};
 constexpr RigNodePin RemoveAllPins[] = {RigExecuteInputPin(), RigExecuteOutputPin()};
 
-// Parent, Name, Transform, Space의 순서다.
+Result<uint32> AddPlaced(RigHierarchyBuilder& builder, const RigElementKey& key, uint32 parent,
+                         const Transform3d& local) noexcept {
+    switch (key.kind) {
+    case RigElementKind::Bone:
+        return builder.AddBone(key.name, parent, local);
+    case RigElementKind::Socket:
+        return builder.AddSocket(key.name, parent, local);
+    default:
+        return builder.AddPivot(key.name, parent, local);
+    }
+}
+
+// Parent, Name, Transform, Space의 순서다. 만들지 못했으면 NoElement이고 까닭을 알렸다.
 template <RigElementKind Kind>
-void ExecuteAddPlaced(RigExecutionContext& context, const void*, Inputs inputs,
-                      Outputs outputs) noexcept {
+uint32 BuildPlaced(RigExecutionContext& context, Inputs inputs) noexcept {
     RigHierarchyBuilder* const builder = context.Builder();
     RigElementKey key{Kind, inputs[1].Get<Name>()};
     Transform3d transform = inputs[2].Get<Transform3d>();
     uint32 parent = NoElement;
     if (builder == nullptr || !ReadBuildParent(context, inputs[0], parent) ||
         !NormalizeTarget(context, key, transform)) {
-        return;
+        return NoElement;
     }
 
     RigNewName name;
     if (!FindFreeName(context, key, name)) {
-        return;
+        return NoElement;
     }
 
     key.name = name.full;
     const bool isGlobal = ReadSpace(inputs[3]) == RigSpace::Global;
-    const Transform3d local = isGlobal ? Transform3d() : transform;
-    const auto added = Kind == RigElementKind::Bone ? builder->AddBone(key.name, parent, local)
-                                                    : builder->AddPivot(key.name, parent, local);
+    const auto added = AddPlaced(*builder, key, parent, isGlobal ? Transform3d() : transform);
     if (!added) {
         ReportBuild(context, key, added.Error());
-        return;
+        return NoElement;
     }
 
     if (!FinishBuild(context, *builder, added.Value(), name)) {
-        return;
+        return NoElement;
     }
 
     if (isGlobal) {
@@ -86,7 +106,63 @@ void ExecuteAddPlaced(RigExecutionContext& context, const void*, Inputs inputs,
         }
     }
 
-    outputs[0].Get<RigElementRef>() = RigElementRef{key, added.Value()};
+    return added.Value();
+}
+
+template <RigElementKind Kind>
+void ExecuteAddPlaced(RigExecutionContext& context, const void*, Inputs inputs,
+                      Outputs outputs) noexcept {
+    if (const uint32 added = BuildPlaced<Kind>(context, inputs); added != NoElement) {
+        outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(added), added};
+    }
+}
+
+// text의 이름으로 value를 단다(18.4절). 어느 모듈에서나 읽게 모듈에 딸리지 않은 것으로 단다.
+// 거짓이면 까닭을 알렸다.
+template <typename T>
+bool AddSocketNote(RigExecutionContext& context, uint32 socket, StringView text, Type type,
+                   const T& value) noexcept {
+    const RigElementKey key = context.Hierarchy().Key(socket);
+    const Name name = context.MakeName(text, key);
+    if (name.IsNone()) {
+        return false;
+    }
+
+    const auto slot = context.Hierarchy().EnsureMetadata(socket, name, type, false);
+    if (!slot) {
+        ReportBuild(context, key, slot.Error());
+        return false;
+    }
+
+    slot.Value().Get<T>() = value;
+    return true;
+}
+
+// AddPlaced의 핀 뒤에 Color, Description이 온다.
+void ExecuteAddSocket(RigExecutionContext& context, const void*, Inputs inputs,
+                      Outputs outputs) noexcept {
+    const LinearColor& color = inputs[4].Get<LinearColor>();
+    if (!math::IsFinite(color.r) || !math::IsFinite(color.g) || !math::IsFinite(color.b) ||
+        !math::IsFinite(color.a)) {
+        context.Fail(RigNodeError::NotFinite,
+                     RigElementKey{RigElementKind::Socket, inputs[1].Get<Name>()});
+        return;
+    }
+
+    const uint32 socket = BuildPlaced<RigElementKind::Socket>(context, inputs);
+    if (socket == NoElement) {
+        return;
+    }
+
+    const Name description = inputs[5].Get<Name>();
+    if (!AddSocketNote(context, socket, "Color", Type::Color, color) ||
+        (!description.IsNone() &&
+         !AddSocketNote(context, socket, "Description", Type::Name, description))) {
+        context.Builder()->Remove(socket);
+        return;
+    }
+
+    outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(socket), socket};
 }
 
 void ExecuteAddCurve(RigExecutionContext& context, const void*, Inputs inputs,
@@ -258,6 +334,13 @@ constexpr RigNodeType Nodes[] = {
                   "Adds a pivot. Leave Parent empty to add a pivot without a parent. When the rig "
                   "already has a pivot with the name, a number is added to the name and Item "
                   "returns the new name. Works only in the construction event."),
+    ExecutionNode("Rig.AddSocket", "Add Socket", Category, AddSocketPins, &ExecuteAddSocket,
+                  "Create Spawn New Attach Module Connector Construction",
+                  "Adds a socket, a place where other modules can attach. The color and the "
+                  "description help people choose a socket in the editor. Leave Parent empty to "
+                  "add a socket without a parent. When the rig already has a socket with the "
+                  "name, a number is added to the name and Item returns the new name. Works only "
+                  "in the construction event."),
     ExecutionNode("Rig.AddCurve", "Add Curve", Category, AddCurvePins, &ExecuteAddCurve,
                   "Create Spawn New Morph Construction",
                   "Adds a curve without a value. Set its value in the forward event. Works only in "

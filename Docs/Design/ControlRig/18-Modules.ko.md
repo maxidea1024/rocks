@@ -269,19 +269,27 @@ struct ControlRigModuleData {
 | 노드 | 핀 |
 |---|---|
 | `Get Connection` | `Connector` → `Item`, `Is Connected`. 속성 `Skip Socket`이면 소켓의 부모를 준다 |
-| `Get Connections` | `Connector` → `Items[]`. 하나를 이은 커넥터도 된다 |
+| `Get Connections` | `Connector` → `Items[]`. 하나를 이은 커넥터도 된다. 속성 `Skip Socket`도 같다 |
 | `Get Module Name` | 속성 `Module`(`This`, `Parent`, `Root`) → `Name`, `Is In Module` |
 | `Get Item Module` | `Item` → `Module`, `Is In Module` |
 | `Get Module Items` | `Module`(비면 자기), `Kind` → `Items[]` |
 | `Is In This Module` | `Item` → `Result` |
 | `Add Socket` | `Parent`, `Name`, `Transform`, `Space`, `Color`, `Description` → `Item`. 만들기에서만 |
-| `Get Module Metadata`, `Set Module Metadata` | 속성 `Module`(`This`, `Parent`, `Root`), 타입. 요소가 아니라 모듈에 단다. 만들 때 비운다 |
+| `Get Module Metadata`, `Set Module Metadata`와 배열판 둘 | 속성 `Module`(`This`, `Parent`, `Root`), 타입. 요소가 아니라 모듈에 단다. 만들 때 비운다 |
 | `Get Candidates` | → `Connector`, `Items[]`. `Connect`에서만 |
 | `Discard Candidates` | `Items[]`, `Message`. `Connect`에서만 |
 | `Set Default Targets` | `Items[]`. `Connect`에서만 |
 
 - 모듈이 아닌 rig에서는 `Is In Module`이 거짓이고 이름이 비며 `Get Module Items`는 비었다(UE와 같다). `Get Connection`은 이은 것이 없다고 답한다. 조립하지 않은 모듈 rig는 `previewTargets`를 준다.
 - 뿌리 모듈의 `Parent`는 없다: 이름이 비고, 메타데이터는 없다고 답하고, 쓰면 `NotAllowed`다. `Root`는 자기 위의 가장 위 모듈이고 뿌리 모듈이면 자기다.
+- `Get Connection`과 `Get Connections`가 알리는 것은 셋이다: 커넥터가 아닌 종류를 적으면 `WrongElementKind`, 만들기가 끝나야 읽을 수 있는 커넥터를 만들기에서 읽으면 `NotAllowed`, `Get Connection`으로 여럿을 이은 커넥터를 읽으면 `InvalidValue`. 이은 것이 없거나 이은 요소가 계층에 없으면 알리지 않는다. 있을 수도 없을 수도 있는 커넥터를 묻는 노드이기 때문이다. UE `Resolve Connector`는 이은 것이 없으면 커넥터의 키를 그대로 주지만, 여기서는 빈 요소다.
+- `Skip Socket`은 부모가 없는 소켓은 그대로 준다. 두 소켓의 부모가 같으면 `Get Connections`에 두 번 나온다(UE와 같다).
+- `Get Module Items`에 없는 모듈의 이름을 적으면 `InvalidValue`다. `Item`을 받는 노드는 없는 요소에 `MissingElement`를 알린다.
+
+**모듈의 메타데이터.** 모듈마다 이름 하나에 값 하나다. 누가 적었는지는 나누지 않는다: 두 팔이 몸통 모듈에 같은 이름으로 적으면 뒤의 것이 남는다. 읽는 규칙(저절로 바꾸기, `Default`, 알림)은 요소의 메타데이터와 같다. UE는 모듈의 기본 커넥터에 단다. 여기서는 `RigHierarchy`가 모듈마다 목록을 갖는다. 커넥터를 실행 중의 계층에 두지 않기 때문이다.
+- 모듈 rig를 혼자 돌릴 때는 자기가 뿌리 모듈인 것과 같다. `This`와 `Root`는 rig 자신의 목록을 읽고 쓰고 `Parent`는 없다. 그래서 편집기에서 모듈 rig만 열어도 자기가 적은 값을 읽는다. `Remove All Items`는 이 목록도 비운다.
+
+**`Add Socket`**의 색과 설명은 18.4절의 메타데이터다. 설명을 비우면 달지 않는다. 색이 유한하지 않으면 `NotFinite`이고, 메타데이터를 달 메모리가 없으면 소켓도 만들지 않는다.
 
 **메타데이터와 태그의 범위.** 메타데이터와 태그의 노드에 속성 `Scope`를 더한다.
 

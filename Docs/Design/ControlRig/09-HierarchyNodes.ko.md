@@ -208,6 +208,7 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 |---|---|
 | `Add Bone`, `Add Pivot` | `Parent`, `Name`, `Transform`, `Space` → `Item` |
 | `Add Control` | `Parent`, `Name`, `Offset`, `Offset Space`, `Value`, 켠 제한마다 `Minimum`과 `Maximum`, `Shape`, `Color`, `Shape Transform`, `Visible` → `Item` |
+| `Add Socket` | `Parent`, `Name`, `Transform`, `Space`, `Color`, `Description` → `Item`(18.9절) |
 | `Add Curve` | `Name` → `Item` |
 | `Add Parent` | `Child`, `Parent`, `Weight`(기본 0) |
 | `Set Parent` | `Child`, `Parent`, `Keep Global`(기본 참) |
@@ -339,8 +340,6 @@ public:
 | `Setup Shape Library`, `Shape Exists` | 모양의 라이브러리는 편집기의 것이다(CTR11) |
 | `Get User Data`, `Component` 노드 | 게임의 자료는 변수로 넣는다. 요소에 붙는 부품(`FRigBaseComponent`)이 Rocks에 없다 |
 | `Send Event`(자동 키 요청), `Is Interacting` | 편집기와 시퀀스의 것이다(CTR11, CTR12) |
-| `Get/Set Module Metadata`, `Item`을 모듈에서 찾기 | CTR10 |
-| `Add Socket` | CTR10의 소켓 |
 | `Set Channel Hosts`, `Add Available Spaces` | 채널이 부모를 여럿 갖는 것과 편집기의 부모 메뉴다(CTR11) |
 | `Get Control Preferred Euler Angles`, `Item Type Equals` | `Rotator`로 읽는 `Get Control Value`, `Break Item`과 `Equal` |
 | `Profiling Bracket`, `Visual Log`, `Visual Debug` | 재는 것은 엔진의 trace가 노드마다 한다. 보이는 것은 9.11절로 된다 |

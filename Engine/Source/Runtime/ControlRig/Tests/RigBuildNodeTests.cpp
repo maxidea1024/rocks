@@ -14,8 +14,9 @@ namespace {
 using Type = RigValueType;
 
 constexpr StringView BuildNodes[] = {
-    "Rig.AddBone",   "Rig.AddPivot",     "Rig.AddControl", "Rig.AddCurve",       "Rig.AddParent",
-    "Rig.SetParent", "Rig.RemoveParent", "Rig.RemoveItem", "Rig.RemoveAllItems", "Rig.ImportBones",
+    "Rig.AddBone",        "Rig.AddPivot",    "Rig.AddControl",   "Rig.AddCurve",
+    "Rig.AddParent",      "Rig.SetParent",   "Rig.RemoveParent", "Rig.RemoveItem",
+    "Rig.RemoveAllItems", "Rig.ImportBones", "Rig.AddSocket",
 };
 
 constexpr RigPoseKind Poses[] = {RigPoseKind::Initial, RigPoseKind::Current};
@@ -82,9 +83,10 @@ TEST(RigBuildNodes_OnlyConstructionBuilds) {
 }
 
 TEST(RigBuildNodes_AddPlacedElements) {
-    for (const StringView key : {"Rig.AddBone", "Rig.AddPivot"}) {
-        const RigElementKind kind =
-            key == "Rig.AddBone" ? RigElementKind::Bone : RigElementKind::Pivot;
+    for (const StringView key : {"Rig.AddBone", "Rig.AddPivot", "Rig.AddSocket"}) {
+        const RigElementKind kind = key == "Rig.AddBone"    ? RigElementKind::Bone
+                                    : key == "Rig.AddPivot" ? RigElementKind::Pivot
+                                                            : RigElementKind::Socket;
         BuildScene scene(key);
         scene.Input(1).Get<Name>() = scene.Text("tip");
         scene.Input(2).Get<Transform3d>() = At(1.0, 2.0, 3.0);
@@ -126,6 +128,41 @@ TEST(RigBuildNodes_AddPlacedElements) {
         CHECK(scene.hierarchy.ElementCount() == count &&
               scene.Output(0).Get<RigElementRef>().key.name.IsNone());
     }
+}
+
+// 색과 설명은 메타데이터이고, 만들지 못하면 소켓도 없다.
+TEST(RigBuildNodes_SocketsKeepColorAndDescription) {
+    BuildScene scene("Rig.AddSocket");
+    scene.Aim(0, scene.hand);
+    scene.Input(1).Get<Name>() = scene.Text("grip");
+    CHECK(scene.Run().failureCount == 0);
+    const uint32 plain = scene.Added();
+    REQUIRE(plain != NoElement);
+    RigValueView found;
+    CHECK(scene.hierarchy.FindMetadata(plain, scene.Text("Color"), found) &&
+          found.Type() == Type::Color && found.Get<LinearColor>() == LinearColor::White());
+    // 적지 않은 설명은 달지 않는다.
+    CHECK(!scene.hierarchy.HasMetadata(plain, scene.Text("Description")));
+
+    scene.Input(4).Get<LinearColor>() = LinearColor(0.25f, 0.5f, 2.0f, 1.0f);
+    scene.Input(5).Get<Name>() = scene.Text("weapon in the right hand");
+    CHECK(scene.Run().failureCount == 0);
+    const uint32 noted = scene.Added();
+    REQUIRE(noted != NoElement);
+    CHECK(scene.hierarchy.Key(noted).name == scene.Text("grip_2") &&
+          scene.hierarchy.FirstParent(noted) == scene.hand);
+    CHECK(scene.hierarchy.FindMetadata(noted, scene.Text("Color"), found) &&
+          found.Get<LinearColor>() == LinearColor(0.25f, 0.5f, 2.0f, 1.0f));
+    CHECK(scene.hierarchy.FindMetadata(noted, scene.Text("Description"), found) &&
+          found.Type() == Type::Name &&
+          found.Get<Name>() == scene.Text("weapon in the right hand"));
+
+    const uint32 count = scene.hierarchy.ElementCount();
+    scene.Input(4).Get<LinearColor>().g = static_cast<float>(NotNumber);
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite,
+                    {RigElementKind::Socket, scene.Text("grip")}));
+    CHECK(scene.hierarchy.ElementCount() == count &&
+          scene.Output(0).Get<RigElementRef>().key.name.IsNone());
 }
 
 // 이미 붙은 번호는 떼고 2부터 빈 번호를 찾는다. 종류가 다르면 겹치지 않는다.
@@ -377,7 +414,8 @@ TEST(RigBuildNodes_ControlOffsetShapeAndFailures) {
 
 // 만들다가 메모리가 모자라면 요소가 반만 생기지 않는다.
 TEST(RigBuildNodes_FailedAllocationsAddNothing) {
-    for (const StringView key : {"Rig.AddBone", "Rig.AddControl", "Rig.AddCurve"}) {
+    for (const StringView key :
+         {"Rig.AddBone", "Rig.AddSocket", "Rig.AddControl", "Rig.AddCurve"}) {
         SystemAllocator system;
         test::NFailAllocator failing(system);
         BuildScene scene(key);
@@ -389,6 +427,10 @@ TEST(RigBuildNodes_FailedAllocationsAddNothing) {
         REQUIRE(runner.Create(scene.program, rig));
         runner.Variable(scene.inputs[key == "Rig.AddCurve" ? 0 : 1]).Get<Name>() =
             scene.Text("root");
+        if (key == "Rig.AddSocket") {
+            runner.Variable(scene.inputs[5]).Get<Name>() = scene.Text("hold here");
+        }
+
         const uint32 event = scene.program.FindEvent(RigEvent::Construction);
         bool isComplete = false;
         for (uint64 attempt = 1; attempt < 40 && !isComplete; ++attempt) {

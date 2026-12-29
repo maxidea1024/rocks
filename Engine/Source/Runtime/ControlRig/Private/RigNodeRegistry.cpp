@@ -332,6 +332,7 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::SearchNodes(),
         rig_nodes::ItemNodes(),
         rig_nodes::MetadataNodes(),
+        rig_nodes::ModuleNodes(),
         rig_nodes::TagNodes(),
         rig_nodes::BuildNodes(),
         rig_nodes::ImportNodes(),

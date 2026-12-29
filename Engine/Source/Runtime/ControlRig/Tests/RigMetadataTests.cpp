@@ -177,6 +177,69 @@ TEST(RigMetadata_IsCopiedWithTheHierarchy) {
     CHECK(NumberOf(target, 0, scene.Text("n3")) == 3.0);
 }
 
+// 모듈과 rig 자신의 목록은 요소의 것과 섞이지 않고, 사본과 옮긴 것에도 있다.
+TEST(RigMetadata_ModulesHaveTheirOwn) {
+    RigScene scene;
+    RigHierarchy& rig = scene.hierarchy;
+    const uint32 bone = scene.Bone("bone", NoElement, At(0.0, 0.0, 0.0));
+    const auto spine = scene.builder.AddModule(scene.Text("spine"), RigHierarchy::NoModule);
+    REQUIRE(spine);
+    const auto arm = scene.builder.AddModule(scene.Text("arm"), spine.Value());
+    REQUIRE(arm);
+    const uint32 modules[] = {RigHierarchy::NoModule, spine.Value(), arm.Value()};
+    const Name length = scene.Text("length");
+    const Name list = scene.Text("list");
+    RigArray numbers(RigValueType::Float, scene.allocator);
+    REQUIRE(numbers.Resize(3));
+    SetNumber(rig, bone, length, 9.0);
+    RigValueView value;
+    for (const uint32 module : modules) {
+        CHECK(!rig.FindModuleMetadata(module, length, value));
+    }
+
+    for (uint32 index = 0; index < 3; ++index) {
+        auto slot = rig.EnsureModuleMetadata(modules[index], length, RigValueType::Float, false);
+        REQUIRE(slot);
+        slot.Value().Get<double>() = 1.0 + index;
+        numbers.Values<double>()[2] = 10.0 + index;
+        CHECK(rig.SetModuleMetadataArray(modules[index], list, numbers));
+    }
+
+    const auto holds = [&](const RigHierarchy& checked) noexcept {
+        for (uint32 index = 0; index < 3; ++index) {
+            RigValueView found;
+            CHECK(checked.FindModuleMetadata(modules[index], length, found) && !found.IsArray() &&
+                  found.Get<double>() == 1.0 + index);
+            CHECK(checked.FindModuleMetadata(modules[index], list, found) && found.IsArray() &&
+                  found.Values<double>()[2] == 10.0 + index);
+        }
+
+        CHECK(checked.MetadataCount(0) == 1 && NumberOf(checked, 0, length) == 9.0);
+    };
+    holds(rig);
+    CHECK(rig.EnsureModuleMetadata(arm.Value(), Name(), RigValueType::Float, false).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(rig.SetModuleMetadataArray(arm.Value(), Name(), numbers).Error() ==
+          ErrorCode::InvalidArgument);
+
+    RigHierarchy copy(scene.allocator);
+    REQUIRE(copy.CopyFrom(rig));
+    // 다른 타입으로 바꿔도 원본과 다른 모듈은 그대로다.
+    auto changed = copy.EnsureModuleMetadata(arm.Value(), length, RigValueType::Vec3, false);
+    REQUIRE(changed);
+    CHECK(changed.Value().Get<Vec3d>() == Vec3d(0.0, 0.0, 0.0));
+    CHECK(copy.FindModuleMetadata(spine.Value(), length, value) && value.Get<double>() == 2.0);
+    holds(rig);
+    RigHierarchy moved(Move(rig));
+    holds(moved);
+    CHECK(rig.ModuleCount() == 0 && !rig.FindModuleMetadata(RigHierarchy::NoModule, length, value));
+    copy = Move(moved);
+    holds(copy);
+    CHECK(!moved.FindModuleMetadata(RigHierarchy::NoModule, length, value));
+    RigHierarchyBuilder(copy).Clear();
+    CHECK(!copy.FindModuleMetadata(RigHierarchy::NoModule, length, value));
+}
+
 TEST(RigMetadata_KeepsContentWhenMemoryRunsOut) {
     RigScene scene;
     const Name a = scene.Text("a");

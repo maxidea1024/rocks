@@ -4,6 +4,7 @@
 #include <ControlRig/RigAttributeProperties.generated.h>
 #include <ControlRig/RigControlValueProperties.generated.h>
 #include <ControlRig/RigMetadataProperties.generated.h>
+#include <ControlRig/RigModuleMetadataProperties.generated.h>
 #include <ControlRig/RigNoiseProperties.generated.h>
 #include <ControlRig/RigParentTargetProperties.generated.h>
 #include <ControlRig/RigParentWeightProperties.generated.h>
@@ -60,6 +61,14 @@ struct RigNodeSettings {
 
     RigNodeSettings(RigNoiseType type) noexcept {
         WriteEnum(GeneratedType<RigNoiseProperties>::Schema(), "type", type);
+    }
+
+    RigNodeSettings(RigMetadataType type, RigModuleLevel module) noexcept {
+        Write(GeneratedType<RigModuleMetadataProperties>::Schema(),
+              [&](nodegraph::NodePropertyWriter& writer) noexcept {
+                  CHECK(writer.WriteEnum("type", type));
+                  return writer.WriteEnum("module", module);
+              });
     }
 
     // 이미 만든 속성이다.

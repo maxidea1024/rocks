@@ -446,6 +446,7 @@ void RigHierarchyBuilder::Clear() noexcept {
     rig.freeTag_ = RigHierarchy::NoElement;
     rig.metadata_.Clear();
     rig.freeMetadata_ = RigHierarchy::NoElement;
+    rig.ownMetadata_ = RigHierarchy::NoElement;
     rig.indices_.Clear();
     rig.modules_.Clear();
     rig.shortIndices_.Clear();
