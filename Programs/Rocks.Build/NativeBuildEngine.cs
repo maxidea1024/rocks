@@ -8,6 +8,9 @@ namespace Rocks.Build;
 /// </summary>
 public sealed class NativeBuildEngine
 {
+    // 빌드 도중 바로 알리는 include 소유 위반의 최대 줄 수다(전체는 빌드 끝에 나온다).
+    private const int MaxAnnouncedViolations = 10;
+
     public async Task<NativeBuildResult> BuildAsync(NativeBuildRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -103,7 +106,11 @@ public sealed class NativeBuildEngine
         Phase("plan-files");
         if (request.PlanOnly)
         {
-            // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다.
+            // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다. include 소유 위반은 알림으로만
+            // 낸다(Docs/Design/BuildTargets 3.5절 BS1c — 작업 중인 트리의 compile DB도 얻을 수 있어야 한다).
+            IReadOnlyList<IncludeOwnership.Violation> planned = new IncludePreflight(request, plan.Actions, new IncludeOwnership(request, plan.Actions),
+                new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan)).Run(cancellationToken: cancellationToken);
+            Phase("include-preflight");
             return new NativeBuildResult
             {
                 IdeCompiles = IdePlanner.Select(plan, request.OutputDirectory),
@@ -117,8 +124,9 @@ public sealed class NativeBuildEngine
                 UnityBatches = plan.UnityBatches.Count,
                 PchActions = plan.Actions.Count(action => action.Kind == "Pch"),
                 AdaptiveSeparated = plan.AdaptiveSeparated,
-                Notices = plan.Notices,
+                Notices = [.. plan.Notices, .. planned.Select(violation => "Include ownership: " + violation.Text)],
                 PlanOnly = true,
+                Phases = phases,
                 ToolchainFingerprint = prepared.ToolchainFingerprint
             };
         }
@@ -133,6 +141,14 @@ public sealed class NativeBuildEngine
         Phase("input-snapshot");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo);
+        // 다시 컴파일할 소스의 include 소유 위반을 컴파일 전에 찾는다(Docs/Design/BuildTargets 3.5절 BS1c). 있으면 컴파일을 시작하지 않는다.
+        CompileFreshness freshness = CompileFreshness.Of(plan.Actions, toolchainKey, store, inputs, request.MaxParallelism, cancellationToken);
+        Phase("compile-freshness");
+        var ownership = new IncludeOwnership(request, plan.Actions);
+        IReadOnlyList<IncludeOwnership.Violation> early = new IncludePreflight(request, plan.Actions, ownership, inputs)
+            .Run(action => !freshness.IsCurrent(action), cancellationToken);
+        Phase("include-preflight");
+        int announced = 0;
         var tasks = new Dictionary<string, Task<NativeActionResult>>(StringComparer.Ordinal);
         using var slots = new SemaphoreSlim(request.MaxParallelism);
         foreach (var action in plan.Actions)
@@ -179,19 +195,22 @@ public sealed class NativeBuildEngine
         string? moduleManifest = null;
         IReadOnlyList<string> notices = plan.Notices;
         string? ownershipFailure = null;
-        if (succeeded)
+        if (stable)
         {
-            // include 소유 모듈 검사(Docs/Design/BuildTargets 3.5절 BD11·BS1b): 모든 컴파일 액션의 의존 기록이 이번 실행에서 게시됐거나
-            // 증분 검증됐다. 위반은 빌드 실패이고, 공개 헤더 검사 기록으로 쓰지 않는 공개 의존을 알린다.
-            IncludeOwnership.Result ownership = IncludeOwnership.Check(request, plan.Actions);
+            // include 소유 모듈 검사(Docs/Design/BuildTargets 3.5절 BD11·BS1b): 끝난 컴파일 액션의 의존 기록은 이번 실행에서 게시됐거나 증분
+            // 검증됐다. 위반은 빌드 실패이고, 다른 액션이 실패한 빌드도 끝난 액션의 위반을 함께 알린다. 공개 헤더 검사 기록으로 쓰지 않는 공개
+            // 의존을 알리는 것은 모든 액션이 성공한 빌드만 한다.
+            IncludeOwnership.Result checkedIncludes = ownership.Collect(early,
+                results.Where(value => value.Succeeded).Select(value => value.Id).ToHashSet(StringComparer.Ordinal), succeeded);
             Phase("include-ownership");
-            notices = [.. notices, .. ownership.Notices];
-            if (ownership.ViolationCount != 0)
+            notices = [.. notices, .. checkedIncludes.Notices];
+            if (checkedIncludes.ViolationCount != 0)
             {
-                ownershipFailure = $"Include ownership check failed ({ownership.ViolationCount} includes of headers the source cannot see; " +
-                    "Docs/Design/BuildTargets section 3.5 BS1b):\n" + string.Join("\n", ownership.Violations) +
-                    (ownership.ViolationCount > ownership.Violations.Count ? $"\n... and {ownership.ViolationCount - ownership.Violations.Count} more" : "") +
-                    "\nAll violations: " + ownership.ReportPath;
+                ownershipFailure = $"Include ownership check failed ({checkedIncludes.ViolationCount} includes of headers the source cannot see; " +
+                    "Docs/Design/BuildTargets section 3.5 BS1b):\n" + string.Join("\n", checkedIncludes.Violations) +
+                    (checkedIncludes.ViolationCount > checkedIncludes.Violations.Count
+                        ? $"\n... and {checkedIncludes.ViolationCount - checkedIncludes.Violations.Count} more" : "") +
+                    "\nAll violations: " + checkedIncludes.ReportPath;
                 succeeded = false;
             }
         }
@@ -237,13 +256,37 @@ public sealed class NativeBuildEngine
             PchActions = plan.Actions.Count(action => action.Kind == "Pch"),
             AdaptiveSeparated = plan.AdaptiveSeparated,
             Notices = notices,
-            Failure = !stable ? "Source/toolchain inputs changed during the build." :
-                ownershipFailure ?? results.FirstOrDefault(value => !value.Succeeded)?.StdErr,
+            Failure = FailureText(),
             ToolchainFingerprint = prepared.ToolchainFingerprint,
             ToolBuildIds = toolBuildIds,
             ModuleManifestPath = moduleManifest,
             Phases = phases
         };
+
+        // 실패 문구다. 사전 검사가 막은 빌드의 액션 실패는 그 결과일 뿐이라 위반만 적고, 그 밖에는 처음 실패한 액션 뒤에 위반을 붙인다.
+        string? FailureText()
+        {
+            if (!stable)
+            {
+                return string.Join("\n", ["Source/toolchain inputs changed during the build.",
+                    .. early.Take(IncludeOwnership.MaxReportedViolations).Select(violation => "Include ownership: " + violation.Text)]);
+            }
+
+            string? action = early.Count != 0 ? null : results.FirstOrDefault(value => !value.Succeeded)?.StdErr;
+            return action is null ? ownershipFailure : ownershipFailure is null ? action : action.TrimEnd('\n') + "\n" + ownershipFailure;
+        }
+
+        // 끝난 컴파일의 위반을 바로 알린다(컴파일은 계속한다). 처음 몇 줄만 알리고 전체는 빌드 끝의 실패 문구와 보고 파일에 있다.
+        void Announce(NativeAction action)
+        {
+            foreach (IncludeOwnership.Violation violation in ownership.Check(action))
+            {
+                if (Interlocked.Increment(ref announced) <= MaxAnnouncedViolations)
+                {
+                    Console.Error.WriteLine("Include ownership (the build will fail): " + violation.Text);
+                }
+            }
+        }
 
         async Task<NativeActionResult> RunAsync(NativeAction action, Task<NativeActionResult>[] dependencies)
         {
@@ -254,11 +297,21 @@ public sealed class NativeBuildEngine
                 return new(action.Id, action.Module, action.Kind, false, false, -1, "",
                     "A prerequisite action failed.", action.Outputs[0]);
             }
+
             // 의존 작업을 기다리는 동안 실행 슬롯을 보유하지 않아 작은 예산에서도 진척한다.
             await slots.WaitAsync(cancellationToken);
             try
             {
-                return await Executor.RunAsync(request, action, request.OutputDirectory, toolchainKey, store, cancellationToken, inputs: inputs);
+                // 사전 검사가 위반을 찾은 빌드는 이미 실패다. 컴파일뿐 아니라 ISPC·archive·link도 실행하지 않는다.
+                NativeActionResult result = freshness.IsCurrent(action) ? Executor.Current(action)
+                    : early.Count != 0 ? Executor.NotRun(action, "Not run: the include ownership check failed first.")
+                    : await Executor.RunAsync(request, action, request.OutputDirectory, toolchainKey, store, cancellationToken, inputs: inputs);
+                if (result.Succeeded)
+                {
+                    Announce(action);
+                }
+
+                return result;
             }
             finally
             {

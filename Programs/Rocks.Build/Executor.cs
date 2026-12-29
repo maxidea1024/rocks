@@ -23,7 +23,7 @@ internal static class Executor
         string key = action.Key(toolchainKey, inputs);
         if (store.IsCurrent(action, key, inputs))
         {
-            return Result(action, false, true, 0, "", "");
+            return Current(action);
         }
 
         // 실행 전 검사(공유 PCH 사용 검사): 위반이면 도구를 실행하지 않고 실패한다.
@@ -374,6 +374,12 @@ internal static class Executor
 
         return "";
     }
+
+    /// <summary>증분 검사에서 최신이라 실행하지 않은 액션의 결과다.</summary>
+    internal static NativeActionResult Current(NativeAction action) => Result(action, false, true, 0, "", "");
+
+    /// <summary>도구를 실행하지 않고 실패한 액션의 결과다(실행하지 않은 이유가 <paramref name="reason"/>이다).</summary>
+    internal static NativeActionResult NotRun(NativeAction action, string reason) => Result(action, false, false, -1, "", reason);
 
     private static NativeActionResult Result(NativeAction action, bool executed, bool succeeded,
         int exitCode, string stdout, string stderr) =>
