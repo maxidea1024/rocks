@@ -1,6 +1,7 @@
 #include "ResidencyTestSupport.h"
 
 #include <TextureStreaming/DeviceMemoryBudget.h>
+#include <TextureStreaming/SaturatedMath.h>
 
 using namespace rocks;
 // 장치 메모리에서 쓸 몫을 구하는 시험이다(Docs/Design/TextureStreaming 5.10.1절).
@@ -24,6 +25,19 @@ uint64 Once(const DeviceBudgetSettings& settings, uint64 budget, uint64 other = 
 }
 
 } // namespace
+
+// 넘치면 형식의 가장 큰 값에서 멈춘다. 작은 형식도 int로 올라가 넘치지 않는다.
+TEST(SaturatedMath_StopsAtTheLargestValue) {
+    constexpr uint32 Largest = NumericLimits<uint32>::Max();
+    constexpr uint64 Unlimited = NumericLimits<uint64>::Max();
+    CHECK(AddSaturated(2u, 3u) == 5u);
+    CHECK(AddSaturated(Largest - 1u, 1u) == Largest);
+    CHECK(AddSaturated(Largest, 1u) == Largest);
+    CHECK(AddSaturated(1u, Largest) == Largest);
+    CHECK(AddSaturated(Unlimited, Unlimited) == Unlimited);
+    CHECK(AddSaturated(uint64{Largest}, uint64{1}) == uint64{Largest} + 1);
+    CHECK(AddSaturated(uint8{250}, uint8{10}) == uint8{255});
+}
 
 // 비율이 남기는 양과 상한 가운데 적게 남기는 쪽이다.
 TEST(DeviceMemoryBudget_LeavesTheSmallerReserve) {

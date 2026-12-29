@@ -1,11 +1,13 @@
 #include "TextureStreamerLog.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <RenderBase/RenderLane.h>
+#include <TextureStreaming/SaturatedMath.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
 // 프레임의 순서와 상주 계산이다(Docs/Design/TextureStreaming 5.7.2절).
@@ -69,10 +71,6 @@ streaming::StreamingUseKind PlanKindOf(TextureUseKind kind) noexcept {
     return streaming::StreamingUseKind::Distance;
 }
 
-uint32 AddSaturated(uint32 left, uint32 right) noexcept {
-    return left + math::Min(right, NumericLimits<uint32>::Max() - left);
-}
-
 } // namespace
 
 void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
@@ -83,7 +81,7 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
 
     retryTicks_ -= retryTicks_ != 0 ? 1u : 0u;
     shortTicks_ -= shortTicks_ != 0 ? 1u : 0u;
-    elapsedFrames_ = AddSaturated(elapsedFrames_, 1);
+    elapsedFrames_ = streaming::AddSaturated(elapsedFrames_, 1u);
     UpdateDeviceBytes();
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
@@ -230,7 +228,7 @@ bool TextureStreamer::CollectCycle() noexcept {
     cycleRunning_ = false;
     if (cycleError_ != ErrorCode::None) {
         // 물체가 화면을 벗어난 지 지난 프레임을 잃지 않게 다음 계산에 준다.
-        elapsedFrames_ = AddSaturated(elapsedFrames_, cycleElapsedFrames_);
+        elapsedFrames_ = streaming::AddSaturated(elapsedFrames_, cycleElapsedFrames_);
         LogPlanFailure(cycleError_);
         return false;
     }
@@ -313,8 +311,8 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     cycleRunning_ = true;
     cycleDone_ = false;
     cycleError_ = ErrorCode::None;
-    cycleTicks_ = AddSaturated(settings_.framesPerUpdate,
-                               static_cast<uint32>(uses_.Size() / UsesPerExtraTick));
+    cycleTicks_ = streaming::AddSaturated(settings_.framesPerUpdate,
+                                          static_cast<uint32>(uses_.Size() / UsesPerExtraTick));
     if (scheduler_ != nullptr) {
         // 내지 못하면 거두는 Tick이 바로 계산한다. 결과와 거두는 때는 같다.
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
