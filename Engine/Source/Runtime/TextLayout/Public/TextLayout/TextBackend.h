@@ -41,23 +41,33 @@ struct FontFaceDesc {
 };
 
 // 열린 face 하나다. 스레드 안전하지 않다 — 한 번에 한 호출자가 쓴다(6.2절 face 잠금은 호출자 몫).
+//
+// 원본을 필요할 때 읽는 face(FontFaceDataKind::Stream)는 모든 호출이 읽기 오류로 실패할 수 있다.
+// 그때 호출은 소스의 오류 코드를 주고 결과를 남기지 않는다. 다시 시도할 수 있는 오류
+// (IsRetryableFontError)면 다음 호출이 원본을 다시 열고, 아니면 face를 잃는다 — 그 뒤의 모든 호출이
+// 같은 오류로 실패하고 Failure가 그 오류다.
 class ROCKS_TEXTLAYOUT_API BackendFace {
 public:
     virtual ~BackendFace() = default;
 
+    // face를 잃은 오류다(멀쩡하면 None). FontFaceCache가 보고 다른 face로 넘어가게 한다.
+    virtual ErrorCode Failure() const noexcept {
+        return ErrorCode::None;
+    }
+
     // face 정보를 out에 쓴다. 할당 실패는 OutOfMemory다.
-    virtual Result<void> Info(FontFaceInfo& out) const noexcept = 0;
+    virtual Result<void> Info(FontFaceInfo& out) noexcept = 0;
 
     // 크기(96 DPI 포인트)·배율의 줄 metric이다(UE FFreeTypeFace와 같은 계산). 크기·배율이 0 이하면
     // InvalidArgument다.
     virtual Result<FontMetrics> Metrics(float size, float scale) noexcept = 0;
 
     // code point의 글리프 번호다(없으면 0 = .notdef).
-    virtual uint32 GlyphIndex(uint32 codePoint) noexcept = 0;
+    virtual Result<uint32> GlyphIndex(uint32 codePoint) noexcept = 0;
 
     // run을 shaping해 글리프를 out 뒤에 붙인다(FullShaping은 HarfBuzz, KerningOnly는 advance +
-    // kerning). RTL이면 글리프를 시각 순서로 낸다. 크기·배율이 0 이하면 InvalidArgument, 할당
-    // 실패는 OutOfMemory다.
+    // kerning). RTL이면 글리프를 시각 순서로 낸다. 실패하면 out은 부르기 전 그대로다. 크기·배율이 0
+    // 이하면 InvalidArgument, 할당 실패는 OutOfMemory다.
     virtual Result<void> Shape(const ShapeRunRequest& request,
                                Array<ShapedGlyph>& out) noexcept = 0;
 
@@ -78,11 +88,12 @@ public:
     virtual ~TextBackend() = default;
 
     // 글꼴 파일의 하위 face 수다(TTC·OTC면 여럿, 아니면 1). 글꼴이 아니거나 손상이면
-    // InvalidArgument다.
+    // InvalidArgument, 할당 실패는 OutOfMemory, 원본을 읽지 못하면 그 오류다(원본이 없는 자료는
+    // Unsupported).
     virtual Result<int32> CountSubFaces(const FontFaceData& data) noexcept = 0;
 
     // face를 연다. data가 없거나 글꼴이 아니거나 하위 face 번호가 범위 밖이면 InvalidArgument,
-    // 할당 실패는 OutOfMemory다. face는 desc.data를 붙잡는다.
+    // 할당 실패는 OutOfMemory, 원본을 읽지 못하면 그 오류다. face는 desc.data를 붙잡는다.
     virtual Result<UniquePtr<BackendFace>> OpenFace(const FontFaceDesc& desc) noexcept = 0;
 
     // utf8의 경계 byte 위치를 out에 쓴다(0은 빼고 끝은 넣는다, 오름차순). culture는 경계 규칙

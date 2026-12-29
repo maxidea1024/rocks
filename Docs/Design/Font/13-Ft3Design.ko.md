@@ -89,6 +89,20 @@ public:
 - FreeType 스트림은 `FT_Open_Face`로 연다. 읽기 길이 0은 자리 옮기기이고 0이 아닌 값이 오류다. 스트림 구조체는 face가 소유하고 `FT_Done_Face` 뒤에 없앤다.
 - HarfBuzz는 메모리 face면 원본을 그대로 가리키고, 스트림 face면 건드린 표를 통째로 복사해 쥔다. 스트림 글꼴의 메모리에는 이 표가 들어간다.
 
+**구현하며 정한 것(FT3b).**
+
+- `FontFaceData`는 `Load()`(메모리·지연 — 전체 byte)와 `Read(offset, …)`(스트림 — 범위)로 읽는다. 전체를 늘 준다고 약속하던 `Bytes()`는 없애고 크기만 `ByteCount()`로 준다. 종류에 맞지 않는 호출은 `Unsupported`다.
+- 원본은 2^31 − 1 byte까지다(FreeType의 `FT_Long`이 Windows에서 32 bit다). 넘으면 만들 때 `CapacityExceeded`다.
+- 다시 시도할 수 있는 오류의 판정(`OutOfMemory`·`Cancelled`·`ShuttingDown`)은 `IsRetryableFontError` 하나다. 자료·face·face cache·글리프 cache가 같이 쓴다.
+- 지연 자료는 다시 시도할 수 없는 실패를 기억하고 소스를 닫는다. 다시 시도할 수 있는 실패는 읽던 것을 버리고 다음 `Load`가 처음부터 읽는다.
+- 스트림 cache는 블록 하나를 다 덮지 않는 부분에만 쓴다. 다 덮는 이웃 블록은 약 1 MiB까지 묶어 받는 쪽에 바로 읽는다. 큰 표(HarfBuzz가 복사하는 `GSUB`·`GPOS`·`glyf`)가 cache를 밀어내지 않고 읽기 횟수도 준다.
+- 자료의 오류는 한 호출 안에서 처음 것을 기억하고, 그 뒤의 읽기는 소스를 부르지 않고 같은 오류로 실패한다. 파일 끝을 넘는 읽기는 손상된 글꼴이 부른 것이라 자료 오류로 치지 않고 짧게 돌려준다(메모리 face와 같은 결과가 나온다).
+- **face를 잃음.** 읽기 오류가 난 호출은 `FT_Face`와 HarfBuzz 글꼴을 버린다. 다시 시도할 수 있는 오류면 다음 호출이 다시 열고, 아니면 face가 그 오류를 기억한다(`BackendFace::Failure`). `FontFaceCache`는 그것을 열기 실패와 같이 칸에 기억하고 Error 로그를 한 번 남긴다. face 객체는 다음 비움이 닫는다. 이미 돌려준 포인터가 그 프레임에 무효가 되지 않게 하려는 것이다.
+- **잃은 뒤 다시 고르기.** 셰이핑·줄 metric·레이블 만들기(셰이핑과 래스터)는 face를 새로 잃어서 실패했으면 처음부터 다시 고른다(`RetryLostFaces`). 한 번에 face가 하나 이상 빠지므로 face 수만큼만 되풀이한다. 이미 셰이핑한 글자는 잃은 face를 가리키므로 `FontText::BeginFrame`이 `FontFaceCache::LostFaceCount`를 보고 `ShapingGeneration`을 올린다. 글리프 cache는 비우지 않는다(그 전에 만든 글리프는 맞다).
+- 글리프 cache는 다시 시도할 수 있는 오류나 face를 잃은 오류를 받은 글리프를 기억하지 않는다. face를 잃은 것을 칸이 기억한 뒤에는 열지 못한 face와 같이 그리지 않는 글리프로 기억한다.
+- FreeType의 메모리 부족은 `OutOfMemory`로 옮긴다. 전에는 열기에서 `InvalidArgument`, 래스터·윤곽에서 `Unsupported`가 되어 잠깐의 실패를 영구 실패로 기억했다.
+- HarfBuzz가 자기 메모리 부족으로 빈 표를 기억하는 경우는 다루지 않는다. 읽기 오류가 아니라서 알 방법이 없고, 메모리 face도 같다.
+
 ### 13.5 비동기 LazyLoad(FT3f)
 
 - `ui.font.async_lazy_load`(기본 거짓)와 호스트가 넘기는 `allowAsyncLoad`가 모두 참일 때만이다. 에디터 셸은 거짓을 넘기므로 셸의 글꼴 서비스를 쓰는 Tryout도 동기다.
@@ -130,7 +144,7 @@ public:
 | 묶음 | 시험 |
 |---|---|
 | A(FT3a) | 만든 직후 연 face 0개, 이름이 맞는 글자는 그 face만 열림, UE 고르기 규칙 셋과 entry 하나인 typeface, 조합 둘이 face 하나를 공유, 옛 번호는 새 face로 읽히지 않음, 실패는 한 번만 읽음과 기억하지 않는 코드 셋, 실패한 face 뒤의 공백, `OpenAll`의 오류, 비운 뒤 모든 레이블이 다시 그려짐(`SetText`만 쓴 것 포함), 비울 때 face를 닫는 설정, 창 크기를 끄는 동안 비우지 않음, 콘솔 명령 둘 |
-| B(FT3b) | 스트림과 메모리의 metric·글리프 번호·shaping·래스터·윤곽이 같음(TTF·CFF·TTC·컬러), N번째 읽기 실패를 모든 N에 대해 넣고 성공으로 끝난 호출의 결과가 정상과 같은지, 원래 오류 코드, 실패 뒤 cache에 남은 것 없음, 읽기 횟수, 다른 스레드 거절, 닫은 뒤 읽기 |
+| B(FT3b) | 스트림과 메모리의 metric·글리프 번호·shaping·래스터·윤곽이 같음(TTF·CFF·TTC·컬러), N번째 읽기 실패를 모든 N에 대해 넣고 성공으로 끝난 호출의 결과가 정상과 같은지, 원래 오류 코드, 실패 뒤 cache에 남은 것 없음, 읽기 횟수, 다른 스레드 거절, 닫은 뒤 읽기, 다시 시도할 수 있는 실패 뒤의 다시 열기, 잃은 face 뒤의 셰이핑·줄 metric·`ShapingGeneration`, 글리프 cache가 기억하지 않음 |
 | C(FT3d) | 위 표의 네 경우, FontFace가 다른 패키지에 있음, 첫 사용 전 읽기 0회, lease 반납 뒤 읽기, `Shutdown` 뒤 AssetManager를 부숴도 됨(글꼴 서비스는 살아 있음), 새 판·언어 변경·바로 고침, 서버 쿠킹 |
 | D(FT3f) | 준비 중 셰이핑은 오류·로그가 없음, 준비 중 fallback을 읽지 않음, 끝나면 세대가 한 번 오르고 모든 창이 다시 셰이핑함, 읽는 중에 버리기·종료, 실패 |
 

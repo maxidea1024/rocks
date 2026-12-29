@@ -7,6 +7,7 @@
 #include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphCache.h>
 #include <TextLayout/LineBreaks.h>
+#include <TextLayout/ParagraphRun.h>
 #include <TextLayout/TextShaping.h>
 #include <UiCore/GlyphResolver.h>
 #include <UiCore/Style.h>
@@ -82,7 +83,8 @@ public:
     // 모든 화면에 Application::InvalidateTextShaping을 부른다. 앞에서 기록하고 아직 제출하지 않은
     // 그리기 목록이 없는 자리에서, 이 글꼴을 쓰는 화면을 배치하기 전에 프레임마다 한 번 부른다
     // (UiWindowSet은 Step이 부른다). 콘솔 명령 ui.font.dump_cache_stats의 로그도 여기서 남긴다.
-    // Initialize 전이면 거짓이다.
+    // 앞 프레임에 원본을 읽지 못해 잃은 face가 있으면 비우지 않고 ShapingGeneration만 올린 뒤 참을
+    // 돌려준다 — 다시 셰이핑한 글자가 다른 face를 고른다. Initialize 전이면 거짓이다.
     //
     // 사용 예(창 묶음 없이 화면을 그리는 호스트):
     //   if (font.BeginFrame()) { app.InvalidateTextShaping(); }
@@ -99,7 +101,7 @@ public:
         return culture_.View();
     }
 
-    // 글꼴 언어·래스터 정책·한글 줄바꿈 방식이 바뀌거나 글리프 cache를 비운
+    // 글꼴 언어·래스터 정책·한글 줄바꿈 방식이 바뀌거나, 글리프 cache를 비우거나, face를 잃은
     // 횟수다(TextShaper::ShapingGeneration — 묶인 레이블이 다시 셰이핑할지 본다).
     uint64 ShapingGeneration() const noexcept {
         return generation_;
@@ -200,6 +202,12 @@ private:
     // skew는 자른 값이다.
     Result<void> Shape(TextLabel& label, StringView value, float size, StringView typeface,
                        int32 letterSpacing, float skew) noexcept;
+    // Shape·ShapeRuns의 한 번이다. 도중에 face를 잃어 실패하면 부른 쪽이 다시 부른다.
+    Result<void> ShapeOnce(TextLabel& label, StringView value, float size, StringView typeface,
+                           int32 letterSpacing, float skew) noexcept;
+    Result<void> ShapeRunsOnce(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
+                               Span<const text::ParagraphRun> paragraphRuns,
+                               const ParagraphShapeOptions& options) noexcept;
 
     // 텍스처를 올리기 전 글리프다.
     struct PendingGlyph {
@@ -236,6 +244,8 @@ private:
     String culture_;
     uint64 generation_ = 0;
     uint64 resourceRevision_ = 0;
+    // BeginFrame이 마지막으로 본 FontFaceCache::LostFaceCount다.
+    uint64 lostFacesSeen_ = 0;
     // 마지막으로 본 콘솔 명령 횟수다(만들기 전의 명령은 이 cache와 상관없다).
     uint64 flushCommandsSeen_ = 0;
     uint64 statCommandsSeen_ = 0;

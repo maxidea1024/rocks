@@ -100,7 +100,7 @@ public:
     explicit FakeFace(FakeFieldBackend& owner) noexcept : owner_(owner) {
     }
 
-    Result<void> Info(text::FontFaceInfo&) const noexcept override {
+    Result<void> Info(text::FontFaceInfo&) noexcept override {
         return Result<void>::Success();
     }
 
@@ -108,8 +108,8 @@ public:
         return Result<text::FontMetrics>::Success({});
     }
 
-    uint32 GlyphIndex(uint32 codePoint) noexcept override {
-        return codePoint;
+    Result<uint32> GlyphIndex(uint32 codePoint) noexcept override {
+        return Result<uint32>::Success(codePoint);
     }
 
     Result<void> Shape(const text::ShapeRunRequest&, Array<text::ShapedGlyph>&) noexcept override {

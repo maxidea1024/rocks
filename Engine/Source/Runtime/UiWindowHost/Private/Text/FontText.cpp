@@ -9,6 +9,7 @@
 #include <PlatformWindow/Window.h>
 #include <Task/WorkerScheduler.h>
 #include <TextLayout/LineBreaks.h>
+#include <TextLayout/LostFaceRetry.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
 #include <TextLayout/Whitespace.h>
@@ -25,9 +26,6 @@ constexpr uint8 LeftToRightInRightToLeftLevel = 2;
 
 // 줄바꿈 code point다(강제 줄바꿈 클러스터).
 constexpr char LineFeed = '\n';
-
-// 기준 글자(줄 metric을 읽을 face를 고른다)다.
-constexpr uint32 MetricsCodePoint = 'A';
 
 // 백분율의 분모다.
 constexpr usize PercentScale = 100;
@@ -286,8 +284,17 @@ bool FontText::BeginFrame() noexcept {
         cache_->RequestFlush();
     }
 
+    // 읽기 오류로 잃은 face를 쓰는 글자를 다른 face로 다시 셰이핑한다. 이미 만든 글리프는 맞으므로
+    // cache는 그대로다.
+    (void)faces_->CollectLostFaces();
+    const bool lostFace = faces_->LostFaceCount() != lostFacesSeen_;
+    if (lostFace) {
+        lostFacesSeen_ = faces_->LostFaceCount();
+        ++generation_;
+    }
+
     if (!cache_->AdvanceFrame()) {
-        return false;
+        return lostFace;
     }
 
     // cache를 비운 뒤라 face 번호를 쥔 것은 이미 셰이핑한 글리프뿐이다. 없어진 칸의 번호는 찾지
@@ -409,6 +416,14 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 셰이핑은 되었는데 글리프를 만들다가 face를 잃을 수 있다. 다른 face로 처음부터 다시 한다.
+    return text::RetryLostFaces(*faces_, [&]() noexcept {
+        return ShapeOnce(label, value, size, typeface, letterSpacing, skew);
+    });
+}
+
+Result<void> FontText::ShapeOnce(TextLabel& label, StringView value, float size,
+                                 StringView typeface, int32 letterSpacing, float skew) noexcept {
     text::TextBackend& backend = faces_->Backend();
     Array<text::ShapedGlyph> shaped(allocator_);
     if (auto made = text::ShapeText(
@@ -442,18 +457,7 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
         return resolved;
     }
 
-    const text::FontSelection metricsFace =
-        font_->Select(MetricsCodePoint, typeface, text::FontFallback::None);
-    if (metricsFace.face.IsNull()) {
-        return Result<void>::Failure(metricsFace.error);
-    }
-
-    auto metricsBackend = faces_->Open(metricsFace.face);
-    if (!metricsBackend) {
-        return Result<void>::Failure(metricsBackend.Error());
-    }
-
-    auto metrics = metricsBackend.Value()->Metrics(size, 1.0f);
+    auto metrics = font_->LineMetrics(typeface, size, 1.0f);
     if (!metrics) {
         return Result<void>::Failure(metrics.Error());
     }
@@ -900,9 +904,18 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
         }
     }
 
+    return text::RetryLostFaces(*faces_, [&]() noexcept {
+        return ShapeRunsOnce(label, plain, runs, paragraphRuns.View(), options);
+    });
+}
+
+Result<void> FontText::ShapeRunsOnce(TextLabel& label, StringView plain,
+                                     Span<const TextShapeRun> runs,
+                                     Span<const text::ParagraphRun> paragraphRuns,
+                                     const ParagraphShapeOptions& options) noexcept {
     text::ShapedParagraph shaped(allocator_);
     if (auto made =
-            text::ShapeParagraphRuns(faces_->Backend(), *font_, plain, paragraphRuns.View(),
+            text::ShapeParagraphRuns(faces_->Backend(), *font_, plain, paragraphRuns,
                                      {.culture = options.culture,
                                       .direction = options.direction,
                                       .defaultTypeface = TypefaceName(options.defaultFont.typeface),

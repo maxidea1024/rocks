@@ -1,3 +1,4 @@
+#include "../../TextLayout/Tests/FontSourceTestSupport.h"
 #include "FontTextTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
@@ -184,6 +185,59 @@ TEST(UiWindowHost_FontTextFlushesAtTheFrameBoundary) {
     CHECK((missing.Value().size == Vec2{}));
     unknown.face = {};
     CHECK(font.Resolve(unknown, 1.0f, {}).Error() == ErrorCode::InvalidArgument);
+}
+
+// 원본을 읽지 못해 face를 잃으면 그 글은 바로 다른 face로 셰이핑되고, 다음 프레임 경계가 앞서 만든
+// 글자까지 다시 셰이핑하게 한다. 글리프 cache와 텍스처는 그대로다(Docs/Design/Font 13.4절 FT3b).
+TEST(UiWindowHost_FontTextReshapesAfterLosingAFace) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    FontText font(allocator, renderer);
+    Array<uint8> bytes(allocator);
+    textlayouttest::FontSourceLog log;
+    REQUIRE(textlayouttest::EnsureTextLibraries());
+    REQUIRE(textlayouttest::ReadTestFile(fonttexttest::RobotoPath, bytes));
+    auto backend = text::CreateTextBackend({.allocator = &allocator});
+    auto stream = text::FontFaceData::TryCreateStream(
+        allocator, textlayouttest::LoggedFontSource::Make(allocator, bytes.View(), log));
+    auto memory = text::FontFaceData::TryCreate(allocator, bytes.View());
+    REQUIRE(backend && stream && memory);
+    const text::CompositeTypefaceEntry streamed[] = {
+        {.name = "Regular", .face = {.data = stream.Value()}}};
+    const text::CompositeTypefaceEntry backup[] = {
+        {.name = "Regular", .face = {.data = memory.Value()}}};
+    REQUIRE(font.Initialize(Move(backend.Value()),
+                            {.defaultTypeface = streamed, .fallbackTypeface = backup}, {}));
+
+    TextLabel first(allocator);
+    TextLabel second(allocator);
+    REQUIRE(font.SetText(first, "H", FontStyle{.size = LabelSize}));
+    REQUIRE(first.ShapedGlyphs().Size() == 1);
+    const PaintGlyph before = first.ShapedGlyphs()[0].glyph;
+    CHECK(!font.BeginFrame());
+    const uint64 generation = font.ShapingGeneration();
+    const uint64 revision = font.ResourceRevision();
+
+    // 이제 모든 읽기가 실패한다.
+    log.failFrom = log.reads + 1;
+    log.failCount = ~uint64{0};
+    REQUIRE(font.SetText(second, "W", FontStyle{.size = LabelSize}));
+    // 셰이핑이 이미 읽은 표로 끝나면 글리프를 만들다가 잃는다. 어느 쪽이든 글은 다 나온다.
+    CHECK(second.ShapedGlyphs().Size() == 1);
+    CHECK(font.BeginFrame());
+    CHECK(font.ShapingGeneration() == generation + 1 && font.ResourceRevision() == revision);
+    CHECK(renderer.DescribeTexture(before.resource));
+    CHECK(!font.BeginFrame());
+
+    REQUIRE(font.SetText(first, "H", FontStyle{.size = LabelSize}));
+    REQUIRE(font.SetText(second, "W", FontStyle{.size = LabelSize}));
+    REQUIRE(first.ShapedGlyphs().Size() == 1 && second.ShapedGlyphs().Size() == 1);
+    const PaintGlyph after = first.ShapedGlyphs()[0].glyph;
+    CHECK(after.source.face != before.source.face);
+    CHECK(second.ShapedGlyphs()[0].glyph.source.face == after.source.face);
+    // 자료가 같은 글꼴이라 크기도 같다.
+    CHECK((after.size == before.size) && renderer.DescribeTexture(after.resource));
+    CHECK(!font.BeginFrame());
 }
 
 // 비울 때 앞 비움 뒤로 쓰지 않은 face를 닫는다(끄면 열어 둔다). 닫은 face는 다음에 쓸 때 다시

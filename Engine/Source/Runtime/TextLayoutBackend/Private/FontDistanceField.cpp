@@ -5,6 +5,8 @@
 // 행을 위로 둔다(근사 경로는 UE와 같은 inverseYAxis를 쓴다).
 #include "FontDistanceField.h"
 
+#include "FreeTypeErrors.h"
+
 #include <Core/Math/MathUtility.h>
 #include <freetype/ftoutln.h>
 #include <core/ShapeDistanceFinder.h>
@@ -110,8 +112,8 @@ Result<void> ExtractGlyphGeometry(FT_Face face, uint32 glyphIndex, GlyphGeometry
 
     const FT_Int32 flags = FT_LOAD_NO_SCALE | FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_HINTING |
                            FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_BITMAP;
-    if (FT_Load_Glyph(face, glyphIndex, flags) != FT_Err_Ok) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    if (const FT_Error error = FT_Load_Glyph(face, glyphIndex, flags); error != FT_Err_Ok) {
+        return Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
     }
 
     const FT_GlyphSlot slot = face->glyph;

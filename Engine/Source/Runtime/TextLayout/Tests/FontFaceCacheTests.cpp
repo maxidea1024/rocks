@@ -22,6 +22,9 @@ struct FakeFaceDef {
     StringView characters = {};
     // None이 아니면 여는 데 실패한다.
     ErrorCode error = ErrorCode::None;
+    // None이 아니면 연 face가 다음에 원본을 읽을 때(metric·셰이핑·래스터·윤곽) 이 오류로 실패한다.
+    // 다시 시도할 수 없는 오류면 face를 잃는다.
+    ErrorCode readError = ErrorCode::None;
 };
 
 constexpr usize MaxFakeFaces = 8;
@@ -29,29 +32,46 @@ constexpr uint32 Replacement = 0xFFFD;
 
 class FakeStyledFace final : public text::BackendFace {
 public:
-    explicit FakeStyledFace(const FakeFaceDef& def) noexcept : def_(def) {
+    // def는 이 face보다 오래 산다(backend의 배열). 연 뒤에 바꾼 readError도 본다.
+    explicit FakeStyledFace(const FakeFaceDef& def) noexcept : def_(def), live_(def) {
     }
 
-    Result<void> Info(text::FontFaceInfo& out) const noexcept override {
+    ErrorCode Failure() const noexcept override {
+        return failure_;
+    }
+
+    Result<void> Info(text::FontFaceInfo& out) noexcept override {
         return out.style.TryAssign(def_.style);
     }
 
     Result<text::FontMetrics> Metrics(float, float) noexcept override {
-        return Result<text::FontMetrics>::Success({});
+        // 어느 face의 metric인지 알게 줄 높이가 글자 수다.
+        const float height = static_cast<float>(def_.characters.ByteCount());
+        const Result<void> read = ReadSource();
+        return read ? Result<text::FontMetrics>::Success({.lineHeight = height})
+                    : Result<text::FontMetrics>::Failure(read.Error());
     }
 
-    uint32 GlyphIndex(uint32 codePoint) noexcept override {
+    Result<uint32> GlyphIndex(uint32 codePoint) noexcept override {
+        if (failure_ != ErrorCode::None) {
+            return Result<uint32>::Failure(failure_);
+        }
+
         for (usize index = 0; index < def_.characters.ByteCount(); ++index) {
             if (static_cast<uint8>(def_.characters.Data()[index]) == codePoint) {
-                return codePoint;
+                return Result<uint32>::Success(codePoint);
             }
         }
 
-        return 0;
+        return Result<uint32>::Success(0);
     }
 
     Result<void> Shape(const text::ShapeRunRequest& request,
                        Array<text::ShapedGlyph>& out) noexcept override {
+        if (auto read = ReadSource(); !read) {
+            return read;
+        }
+
         for (usize index = 0; index < request.text.ByteCount(); ++index) {
             text::ShapedGlyph glyph;
             glyph.glyphIndex = static_cast<uint8>(request.text.Data()[index]);
@@ -65,15 +85,28 @@ public:
     }
 
     Result<void> Rasterize(const text::GlyphRasterRequest&, text::GlyphBitmap&) noexcept override {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        const Result<void> read = ReadSource();
+        return Result<void>::Failure(read ? ErrorCode::Unsupported : read.Error());
     }
 
     Result<void> ExtractGeometry(uint32, text::GlyphGeometry&) noexcept override {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        const Result<void> read = ReadSource();
+        return Result<void>::Failure(read ? ErrorCode::Unsupported : read.Error());
     }
 
 private:
+    Result<void> ReadSource() noexcept {
+        if (failure_ == ErrorCode::None && !text::IsRetryableFontError(live_.readError)) {
+            failure_ = live_.readError;
+        }
+
+        const ErrorCode error = failure_ != ErrorCode::None ? failure_ : live_.readError;
+        return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+    }
+
     FakeFaceDef def_;
+    const FakeFaceDef& live_;
+    ErrorCode failure_ = ErrorCode::None;
 };
 
 // 하위 face 번호로 defs의 face를 연다. 경계는 글자마다, 방향은 왼쪽부터다(ASCII 글만 받는다).
@@ -412,6 +445,96 @@ TEST(TextLayout_FailedFacesFallThroughOrFailTheShaping) {
     CHECK(stopped.face.IsNull() && stopped.error == ErrorCode::OutOfMemory);
     scene.backend->defs[2].error = ErrorCode::None;
     CHECK(scene.IsFace(retried->Select('A', "Regular", text::FontFallback::All).face, 2));
+}
+
+// 연 뒤에 읽기 오류로 face를 잃으면 셰이핑·줄 metric이 그 자리에서 다른 face로 다시 하고, 칸은 열기
+// 실패처럼 기억한다(FT3b). 이미 돌려준 face 객체는 다음 정리까지 남는다.
+TEST(TextLayout_LostFacesAreReplacedWhileShaping) {
+    Scene scene;
+    REQUIRE(scene.faces);
+    scene.backend->defs[0] = {"Regular", "A"};
+    scene.backend->defs[1] = {"Regular", "ABC"};
+    const text::CompositeTypefaceEntry base[] = {scene.Entry("Regular", 0)};
+    const text::CompositeTypefaceEntry fallback[] = {scene.Entry("Regular", 1)};
+    auto font = scene.Resolve({.defaultTypeface = base, .fallbackTypeface = fallback});
+    REQUIRE(font);
+    Array<text::ShapedGlyph> glyphs(scene.allocator);
+    REQUIRE(text::ShapeText(scene.faces->Backend(), *font, "AB", {}, glyphs));
+    REQUIRE(glyphs.Size() == 2);
+    const text::FontFaceId lost = glyphs[0].face;
+    CHECK(scene.IsFace(lost, 0) && scene.IsFace(glyphs[1].face, 1));
+    CHECK(scene.faces->CollectLostFaces() == 0 && scene.faces->LostFaceCount() == 0);
+    auto before = font->LineMetrics("Regular", 12.0f, 1.0f);
+    CHECK(before && before.Value().lineHeight == 1.0f);
+
+    // 다시 시도할 수 있는 읽기 오류는 그 셰이핑만 실패한다. face는 그대로다.
+    scene.backend->defs[0].readError = ErrorCode::Cancelled;
+    CHECK(text::ShapeText(scene.faces->Backend(), *font, "AB", {}, glyphs).Error() ==
+          ErrorCode::Cancelled);
+    CHECK(font->LineMetrics("Regular", 12.0f, 1.0f).Error() == ErrorCode::Cancelled);
+    CHECK(scene.faces->LostFaceCount() == 0);
+
+    // 첫 글자의 face를 셰이핑 도중에 잃는다. 결과는 처음부터 다시 한 것이라 글리프가 겹치지 않는다.
+    scene.backend->defs[0].readError = ErrorCode::IoError;
+    REQUIRE(text::ShapeText(scene.faces->Backend(), *font, "AB", {}, glyphs));
+    REQUIRE(glyphs.Size() == 2);
+    CHECK(scene.IsFace(glyphs[0].face, 1) && scene.IsFace(glyphs[1].face, 1));
+    CHECK(scene.faces->LostFaceCount() == 1 && scene.faces->CollectLostFaces() == 0);
+    CHECK(scene.faces->Open(lost).Error() == ErrorCode::IoError);
+    CHECK(scene.faces->OpenFaceCount() == 1 && scene.backend->opens[0] == 1);
+    auto after = font->LineMetrics("Regular", 12.0f, 1.0f);
+    CHECK(after && after.Value().lineHeight == 3.0f);
+
+    // 정리해도 실패는 남고 다시 열지 않는다.
+    scene.faces->ReleaseUnused(false);
+    CHECK(scene.faces->Contains(lost) && scene.faces->Open(lost).Error() == ErrorCode::IoError);
+    CHECK(scene.backend->opens[0] == 1 && scene.faces->LostFaceCount() == 1);
+
+    // 남은 face까지 잃으면 그 오류로 실패한다(되풀이가 끝난다).
+    scene.backend->defs[1].readError = ErrorCode::CorruptData;
+    CHECK(text::ShapeText(scene.faces->Backend(), *font, "AB", {}, glyphs).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(scene.faces->LostFaceCount() == 2);
+}
+
+// 줄 metric을 읽다가 face를 잃어도 다음 face의 값을 준다.
+TEST(TextLayout_LineMetricsSkipLostFaces) {
+    Scene scene;
+    REQUIRE(scene.faces);
+    scene.backend->defs[0] = {"Regular", "A", ErrorCode::None, ErrorCode::IoError};
+    scene.backend->defs[1] = {"Regular", "ABC"};
+    const text::CompositeTypefaceEntry base[] = {scene.Entry("Regular", 0)};
+    const text::CompositeTypefaceEntry fallback[] = {scene.Entry("Regular", 1)};
+    auto font = scene.Resolve({.defaultTypeface = base, .fallbackTypeface = fallback});
+    REQUIRE(font);
+    auto metrics = font->LineMetrics("Regular", 12.0f, 1.0f);
+    CHECK(metrics && metrics.Value().lineHeight == 3.0f);
+    CHECK(scene.faces->LostFaceCount() == 1);
+}
+
+// 글리프 cache는 원본을 읽지 못해 만들지 못한 글리프를 기억하지 않는다(비트맵·거리장 윤곽 모두).
+TEST(TextLayout_GlyphCacheForgetsReadFailures) {
+    Scene scene;
+    REQUIRE(scene.faces);
+    auto face = scene.faces->Acquire(scene.Desc(0));
+    auto glyphs = text::GlyphCache::TryCreate(scene.allocator, *scene.faces, {});
+    REQUIRE(face && glyphs);
+    const text::GlyphKey bitmap{.face = face.Value(), .glyphIndex = 7, .size = 12.0f};
+    text::GlyphKey field = bitmap;
+    field.mode = text::FontRasterMode::Msdf;
+    field.distanceFieldPpem = 32;
+    scene.backend->defs[0].readError = ErrorCode::Cancelled;
+    CHECK(glyphs.Value()->FindOrAdd(bitmap).Error() == ErrorCode::Cancelled);
+    CHECK(glyphs.Value()->FindOrAdd(field).Error() == ErrorCode::Cancelled);
+    CHECK(glyphs.Value()->Stats().glyphs == 0);
+
+    // face를 잃은 호출도 기억하지 않는다. 칸이 기억한 뒤에는 열지 못한 face와 같다(그리지 않는다).
+    scene.backend->defs[0].readError = ErrorCode::IoError;
+    CHECK(glyphs.Value()->FindOrAdd(field).Error() == ErrorCode::IoError);
+    CHECK(glyphs.Value()->Stats().glyphs == 0);
+    auto drawn = glyphs.Value()->FindOrAdd(bitmap);
+    CHECK(drawn && !drawn.Value().valid && scene.faces->LostFaceCount() == 1);
+    scene.faces->Release(face.Value());
 }
 
 // 만든 스레드 밖에서는 칸을 얻거나 열 수 없다. 잘못된 기술은 거절한다.

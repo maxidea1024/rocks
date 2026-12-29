@@ -34,9 +34,36 @@ bool FontFaceCache::IsOwnerThread() const noexcept {
     return platform::CurrentThreadId() == ownerThread_;
 }
 
-bool FontFaceCache::IsRetryable(ErrorCode error) noexcept {
-    return error == ErrorCode::OutOfMemory || error == ErrorCode::Cancelled ||
-           error == ErrorCode::ShuttingDown;
+void FontFaceCache::RememberFailure(Entry& entry, ErrorCode error) noexcept {
+    entry.error = error;
+    Log::Error(LogTextLayout,
+               "A font face could not be read ({Error}, sub-face {SubFace}, {Bytes} bytes); "
+               "its characters use another face of the font",
+               ErrorCodeName(error), entry.desc.subFaceIndex, entry.desc.data->ByteCount());
+}
+
+bool FontFaceCache::CollectLost(Entry& entry) noexcept {
+    if (entry.face.Get() == nullptr || entry.error != ErrorCode::None ||
+        entry.face->Failure() == ErrorCode::None) {
+        return false;
+    }
+
+    RememberFailure(entry, entry.face->Failure());
+    ++lostFaces_;
+    return true;
+}
+
+uint32 FontFaceCache::CollectLostFaces() noexcept {
+    if (!IsOwnerThread()) {
+        return 0;
+    }
+
+    uint32 found = 0;
+    for (Entry& entry : entries_) {
+        found += CollectLost(entry) ? 1 : 0;
+    }
+
+    return found;
 }
 
 Result<FontFaceId> FontFaceCache::Acquire(const FontFaceDesc& desc) noexcept {
@@ -85,13 +112,15 @@ Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
         return Opened::Failure(ErrorCode::NotFound);
     }
 
+    // 잃은 face는 객체가 남아 있어도 실패다.
+    (void)CollectLost(*entry);
+    if (entry->error != ErrorCode::None) {
+        return Opened::Failure(entry->error);
+    }
+
     if (entry->face.Get() != nullptr) {
         entry->used = true;
         return Opened::Success(entry->face.Get());
-    }
-
-    if (entry->error != ErrorCode::None) {
-        return Opened::Failure(entry->error);
     }
 
     auto opened = backend_->OpenFace(entry->desc);
@@ -112,12 +141,7 @@ Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
     // UE는 읽지 못한 파일을 글자마다 다시 읽는다(FontCacheCompositeFont.cpp 694–826행). 결과가
     // 바뀌지 않는 실패는 한 번만 읽고 한 번만 알린다(13.9절 FD21).
     if (!IsRetryable(error)) {
-        entry->error = error;
-        Log::Error(LogTextLayout,
-                   "A font face could not be opened ({Error}, sub-face {SubFace}, {Bytes} bytes); "
-                   "its characters use another face of the font",
-                   ErrorCodeName(error), entry->desc.subFaceIndex,
-                   entry->desc.data->Bytes().Size());
+        RememberFailure(*entry, error);
     }
 
     return Opened::Failure(error);
@@ -154,7 +178,7 @@ void FontFaceCache::ReleaseUnused(bool closeFaces) noexcept {
             continue;
         }
 
-        if (closeFaces && !entry->used) {
+        if ((closeFaces && !entry->used) || entry->error != ErrorCode::None) {
             entry->face.Reset();
         }
 
@@ -165,7 +189,7 @@ void FontFaceCache::ReleaseUnused(bool closeFaces) noexcept {
 usize FontFaceCache::OpenFaceCount() const noexcept {
     usize count = 0;
     for (const Entry& entry : entries_) {
-        count += entry.face.Get() != nullptr ? 1 : 0;
+        count += entry.face.Get() != nullptr && entry.error == ErrorCode::None ? 1 : 0;
     }
 
     return count;

@@ -145,6 +145,11 @@ public:
     // 비고 error가 있다.
     FontSelection Select(uint32 codePoint, StringView typefaceName, FontFallback fallback) noexcept;
 
+    // typeface의 줄 metric이다('A'를 그리는 face — 글자가 없는 줄의 높이도 이것이다). 읽기 오류로
+    // face를 잃으면 다른 face를 고른다. 오류: 크기·배율이 0 이하 InvalidArgument, 쓸 face가 없으면
+    // 마지막 오류다.
+    Result<FontMetrics> LineMetrics(StringView typefaceName, float size, float scale) noexcept;
+
 private:
     // 글자 하나를 찾는 동안의 상태다.
     struct Search {

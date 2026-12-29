@@ -88,7 +88,8 @@ struct Fixture {
     }
 
     text::GlyphRasterRequest Request(uint32 codePoint, float scale = 1.0f) noexcept {
-        return {.glyphIndex = face->GlyphIndex(codePoint), .size = TestSize, .scale = scale};
+        return {
+            .glyphIndex = face->GlyphIndex(codePoint).Value(), .size = TestSize, .scale = scale};
     }
 };
 
@@ -298,7 +299,7 @@ TEST(TextLayoutBackend_GlyphCacheWithRealFaces) {
     }
 
     const text::GlyphKey key{.face = fixture.id,
-                             .glyphIndex = fixture.face->GlyphIndex(HangulHan),
+                             .glyphIndex = fixture.face->GlyphIndex(HangulHan).Value(),
                              .size = TestSize,
                              .scale = 1.0f};
     auto glyph = cache.Value()->FindOrAdd(key);

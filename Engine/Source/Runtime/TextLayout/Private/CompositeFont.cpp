@@ -1,6 +1,7 @@
 // 조합 글꼴 탐색이다(Docs/Design/Font 6.3·6.8절). 규칙은 UE
 // FCompositeFontCache(FontCacheCompositeFont.cpp 198–208·394–406·610–679·917–944행)와 같다.
 #include <TextLayout/CompositeFont.h>
+#include <TextLayout/LostFaceRetry.h>
 
 namespace rocks::text {
 
@@ -11,6 +12,9 @@ constexpr uint32 MaxCodePoint = 0x10FFFF;
 
 // 글리프가 없을 때 다시 고르는 대체 문자(U+FFFD)다.
 constexpr uint32 ReplacementCharacter = 0xFFFD;
+
+// 줄 metric을 고를 때 쓰는 글자다(라틴 대문자).
+constexpr uint32 LineMetricsCodePoint = 'A';
 
 // culture 부모를 나누는 구분자다(ko-KR → ko, zh_Hant → zh).
 bool IsCultureSeparator(char value) noexcept {
@@ -319,13 +323,15 @@ int32 ResolvedCompositeFont::FindRange(const Array<CompositeFontRange>& ranges,
 
 bool ResolvedCompositeFont::FindGlyph(Search& search, FontFaceId face, uint32& glyph) noexcept {
     auto opened = faces_.Open(face);
-    if (!opened) {
-        search.error = opened.Error();
-        search.stopped = FontFaceCache::IsRetryable(opened.Error());
+    auto found = opened ? opened.Value()->GlyphIndex(search.codePoint)
+                        : Result<uint32>::Failure(opened.Error());
+    if (!found) {
+        search.error = found.Error();
+        search.stopped = FontFaceCache::IsRetryable(found.Error());
         return false;
     }
 
-    glyph = opened.Value()->GlyphIndex(search.codePoint);
+    glyph = found.Value();
     return true;
 }
 
@@ -474,6 +480,21 @@ FontSelection ResolvedCompositeFont::Select(uint32 codePoint, StringView typefac
     // 어디에도 글리프가 없으면 U+FFFD로 다시 고른다(UE SlateTextShaper 599–604행).
     const FontSelection replacement = SelectOnce(ReplacementCharacter, typefaceName, fallback);
     return replacement.glyphIndex != 0 || isRetryable(replacement) ? replacement : first;
+}
+
+Result<FontMetrics> ResolvedCompositeFont::LineMetrics(StringView typefaceName, float size,
+                                                       float scale) noexcept {
+    return RetryLostFaces(faces_, [&]() noexcept -> Result<FontMetrics> {
+        const FontSelection selection =
+            Select(LineMetricsCodePoint, typefaceName, FontFallback::None);
+        if (selection.face.IsNull()) {
+            return Result<FontMetrics>::Failure(selection.error);
+        }
+
+        auto face = faces_.Open(selection.face);
+        return face ? face.Value()->Metrics(size, scale)
+                    : Result<FontMetrics>::Failure(face.Error());
+    });
 }
 
 } // namespace rocks::text

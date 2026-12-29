@@ -61,13 +61,27 @@ public:
 
     // 칸의 face다(닫혀 있으면 연다). 돌려준 포인터는 다음 ReleaseUnused나 이 cache를 부술 때까지
     // 유효하다. 오류: 빈·옛 번호 NotFound, 다른 스레드 WrongThread, 열기 실패는 backend 오류다.
-    // 열기 실패는 칸이 기억하고 Error 로그를 한 번 남긴다 — 다시 부르면 읽지 않고 같은 오류를
-    // 준다. IsRetryable 오류는 기억하지 않고 다음 호출이 다시 연다.
+    // 열기 실패와 연 뒤에 잃은 face(BackendFace::Failure)는 칸이 기억하고 Error 로그를 한 번
+    // 남긴다 — 다시 부르면 읽지 않고 같은 오류를 준다. IsRetryable 오류는 기억하지 않고 다음 호출이
+    // 다시 연다.
     Result<BackendFace*> Open(FontFaceId id) noexcept;
 
     // 다시 시도하면 성공할 수 있어 칸이 기억하지 않는 오류인지다(OutOfMemory·Cancelled·
     // ShuttingDown). 이 오류를 받은 셰이핑은 다른 face로 넘어가지 않고 실패한다.
-    static bool IsRetryable(ErrorCode error) noexcept;
+    static bool IsRetryable(ErrorCode error) noexcept {
+        return IsRetryableFontError(error);
+    }
+
+    // 연 뒤에 읽기 오류로 잃은 face를 찾아 실패로 기억하고(Open과 같다) 이번에 새로 찾은 수를
+    // 준다. 셰이핑이 실패했을 때 0보다 크면 다시 셰이핑한다 — 다른 face를 고른다. 다른 스레드에서
+    // 부르면 0이다.
+    uint32 CollectLostFaces() noexcept;
+
+    // 지금까지 잃은 face 수다(줄지 않는다). 오르면 이미 셰이핑한 글자가 잃은 face를 가리킬 수
+    // 있으므로 다시 셰이핑한다(FontText::BeginFrame).
+    uint64 LostFaceCount() const noexcept {
+        return lostFaces_;
+    }
 
     // face의 style 이름이다(예: "Bold Italic" — 속성 best match가 쓴다). 닫혀 있으면 연다. 오류는
     // Open과 같다. 돌려준 글자는 다음 Acquire·ReleaseUnused까지 유효하다.
@@ -86,11 +100,12 @@ public:
     }
 
     // 참조가 없는 칸을 없앤다(번호는 옛 번호가 된다). closeFaces면 참조가 있어도 앞 ReleaseUnused
-    // 뒤로 쓰지 않은 face를 닫는다(번호는 그대로고 다음 Open이 다시 연다). 글리프 cache를 비운
+    // 뒤로 쓰지 않은 face를 닫는다(번호는 그대로고 다음 Open이 다시 연다). 잃은 face는 늘 닫는다
+    // (실패는 기억한다). 글리프 cache를 비운
     // 바로 뒤에 부른다(UE Slate.UnloadFreeTypeDataOnFlush — Docs/Design/Font 13.3절).
     void ReleaseUnused(bool closeFaces) noexcept;
 
-    // 칸 수와 연 face 수다(진단·시험).
+    // 칸 수와 연 face 수다(진단·시험). 잃은 face는 세지 않는다.
     usize FaceCount() const noexcept {
         return entries_.Size();
     }
@@ -108,7 +123,8 @@ private:
         // 처음 열 때 읽은 이름이다(닫아도 남는다).
         String family;
         String style;
-        // 기억한 열기 실패다(None이면 아직 열지 않았거나 열려 있다).
+        // 기억한 열기 실패나 face를 잃은 오류다(None이면 아직 열지 않았거나 열려 있다). 잃은 face의
+        // 객체는 이미 돌려준 포인터가 있을 수 있어 다음 ReleaseUnused까지 둔다.
         ErrorCode error = ErrorCode::None;
         uint32 references = 0;
         // 마지막 ReleaseUnused 뒤에 Open이 이 face를 돌려주었다.
@@ -116,11 +132,16 @@ private:
     };
 
     bool IsOwnerThread() const noexcept;
+    // 다시 시도할 수 없는 실패를 칸에 기억하고 로그를 남긴다.
+    void RememberFailure(Entry& entry, ErrorCode error) noexcept;
+    // 연 face를 잃었으면 기억하고 참이다.
+    bool CollectLost(Entry& entry) noexcept;
 
     Allocator& allocator_;
     UniquePtr<TextBackend> backend_;
     SlotArray<Entry> entries_;
     uint64 ownerThread_;
+    uint64 lostFaces_ = 0;
 };
 
 } // namespace rocks::text

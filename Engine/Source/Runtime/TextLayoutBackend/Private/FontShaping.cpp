@@ -3,6 +3,8 @@
 // advance + kerning이다.
 #include "FontShaping.h"
 
+#include "FreeTypeErrors.h"
+
 #include <freetype/ftadvanc.h>
 
 #include <TextLayout/Utf8.h>
@@ -49,7 +51,12 @@ Result<void> ShapeKerningOnly(FT_Face face, FT_Int32 flags, const ShapeRunReques
 
         const FT_UInt glyph = FT_Get_Char_Index(face, codePoint);
         FT_Fixed advance = 0;
-        FT_Get_Advance(face, glyph, flags, &advance);
+        // 읽지 못한 글리프는 폭 0이다(UE). 메모리 부족만 실패다.
+        if (FreeTypeErrorCode(FT_Get_Advance(face, glyph, flags, &advance), ErrorCode::None) ==
+            ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (previous != 0 && glyph != 0 && FT_HAS_KERNING(face)) {
             FT_Vector kerning{};
             if (FT_Get_Kerning(face, previous, glyph, FT_KERNING_DEFAULT, &kerning) == FT_Err_Ok) {

@@ -114,8 +114,8 @@ TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
     }
 
     text::GlyphGeometry geometry(fixture.allocator);
-    CHECK(
-        static_cast<bool>(fixture.face->ExtractGeometry(fixture.face->GlyphIndex('O'), geometry)));
+    CHECK(static_cast<bool>(
+        fixture.face->ExtractGeometry(fixture.face->GlyphIndex('O').Value(), geometry)));
     // 'O'는 바깥·안쪽 윤곽 둘이고 TrueType이라 2차 곡선이 있다.
     CHECK(geometry.unitsPerEm == RobotoUnitsPerEm && geometry.contourEdgeEnds.Size() == 2);
     bool quadratic = false;
@@ -146,14 +146,14 @@ TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
     CHECK(same);
 
     // 공백(윤곽 없음)·비트맵 글꼴은 Unsupported, 범위 밖 글리프는 InvalidArgument다.
-    CHECK(fixture.face->ExtractGeometry(fixture.face->GlyphIndex(' '), geometry).Error() ==
+    CHECK(fixture.face->ExtractGeometry(fixture.face->GlyphIndex(' ').Value(), geometry).Error() ==
           ErrorCode::Unsupported);
     CHECK(fixture.face->ExtractGeometry(1u << 20, geometry).Error() == ErrorCode::InvalidArgument);
     Fixture emoji;
     CHECK(emoji.Open(EmojiPath));
     if (emoji.face != nullptr) {
-        CHECK(emoji.face->ExtractGeometry(emoji.face->GlyphIndex(0x1F600), geometry).Error() ==
-              ErrorCode::Unsupported);
+        CHECK(emoji.face->ExtractGeometry(emoji.face->GlyphIndex(0x1F600).Value(), geometry)
+                  .Error() == ErrorCode::Unsupported);
     }
 }
 
@@ -165,8 +165,8 @@ TEST(TextLayoutBackend_GeneratesDistanceFields) {
     }
 
     text::GlyphGeometry geometry(fixture.allocator);
-    CHECK(
-        static_cast<bool>(fixture.face->ExtractGeometry(fixture.face->GlyphIndex('I'), geometry)));
+    CHECK(static_cast<bool>(
+        fixture.face->ExtractGeometry(fixture.face->GlyphIndex('I').Value(), geometry)));
 
     text::GlyphBitmap mtsdf(fixture.allocator);
     text::GlyphBitmap sdf(fixture.allocator);
@@ -234,7 +234,7 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldPlaceholders) {
     const auto key = [&](uint32 codePoint, text::FontRasterMode mode,
                          float size = TestSize) noexcept {
         return text::GlyphKey{.face = fixture.id,
-                              .glyphIndex = fixture.face->GlyphIndex(codePoint),
+                              .glyphIndex = fixture.face->GlyphIndex(codePoint).Value(),
                               .size = size,
                               .scale = 1.0f,
                               .mode = mode,
@@ -317,7 +317,7 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldSpreadCategories) {
     text::GlyphCache& cache = *created.Value();
     const auto key = [&](float outline) noexcept {
         return text::GlyphKey{.face = fixture.id,
-                              .glyphIndex = fixture.face->GlyphIndex('I'),
+                              .glyphIndex = fixture.face->GlyphIndex('I').Value(),
                               .size = TestSize,
                               .scale = 1.0f,
                               .outline = {.size = outline},

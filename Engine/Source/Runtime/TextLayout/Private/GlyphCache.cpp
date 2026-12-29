@@ -47,6 +47,13 @@ Result<BackendFace*> OpenGlyphFace(FontFaceCache& faces, FontFaceId id) noexcept
     return Result<BackendFace*>::Success(nullptr);
 }
 
+// face 호출의 실패를 기억하지 않아야 하는지다: 다시 시도할 수 있거나, 글리프가 아니라 face를
+// 읽지 못한 것이다. 다음 요청의 Open이 잃은 face를 칸에 기억한다.
+bool IsTransientGlyphFailure(const BackendFace* face, ErrorCode error) noexcept {
+    return FontFaceCache::IsRetryable(error) ||
+           (face != nullptr && face->Failure() != ErrorCode::None);
+}
+
 usize PixelCount(const AtlasRect& rect) noexcept {
     return static_cast<usize>(rect.width) * rect.height;
 }
@@ -201,8 +208,8 @@ Result<CachedGlyph> GlyphCache::FindOrAddBitmap(const GlyphKey& key) noexcept {
         }
 
         entry = placed.Value();
-    } else if (rasterized.Error() == ErrorCode::OutOfMemory) {
-        return Result<CachedGlyph>::Failure(ErrorCode::OutOfMemory);
+    } else if (IsTransientGlyphFailure(face.Value(), rasterized.Error())) {
+        return Result<CachedGlyph>::Failure(rasterized.Error());
     }
 
     if (auto inserted = glyphs_.Insert(GlyphKey(bitmapKey), CachedGlyph(entry)); !inserted) {
@@ -235,8 +242,8 @@ Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(FontFaceId faceId,
                                        : Result<void>::Failure(ErrorCode::Unsupported);
     if (extracted) {
         geometry = SharedPtr<const GlyphGeometry>(Move(made.Value()));
-    } else if (extracted.Error() == ErrorCode::OutOfMemory) {
-        return Result<SharedPtr<const GlyphGeometry>>::Failure(ErrorCode::OutOfMemory);
+    } else if (IsTransientGlyphFailure(face.Value(), extracted.Error())) {
+        return Result<SharedPtr<const GlyphGeometry>>::Failure(extracted.Error());
     }
 
     if (auto inserted =
