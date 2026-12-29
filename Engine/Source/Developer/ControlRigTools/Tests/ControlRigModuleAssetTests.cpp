@@ -320,6 +320,39 @@ TEST(ControlRigModuleAsset_ReportsItsModules) {
     CHECK(scene.CookFails(Code::InvalidModule));
 }
 
+// 편집기는 모듈 목록의 잘못을 로그 대신 받는다.
+TEST(ControlRigModuleAsset_GivesProblemsToTheCaller) {
+    using Kind = ControlRigModuleProblem::Kind;
+    ModularScene scene;
+    REQUIRE(scene.ready);
+    const uint32 leg = scene.AddModule("leg", scene.limb.object);
+    scene.Give(leg, "height", 1.0);
+    REQUIRE(scene.UpdateLimb());
+    REQUIRE(scene.Update());
+
+    Array<ControlRigModuleProblem> problems(scene.env.allocator);
+    ControlRigData data(scene.env.allocator);
+    const auto read = [&]() noexcept {
+        ControlRigModuleRigs modules(scene.env.allocator);
+        CHECK(modules.Open(scene.Registry(), scene.Registry().OwnerAccess(), scene.Rig()));
+        return ReadControlRigData(scene.Rig(), scene.env.names, data, scene.env.nodes, &modules,
+                                  &problems)
+            .Error();
+    };
+    // 경고는 남고 읽힌다.
+    REQUIRE(read() == ErrorCode::None && problems.Size() == 1);
+    CHECK(problems[0] ==
+          ControlRigModuleProblem{Kind::UnknownValue, leg, 0, scene.env.N("height")});
+    CHECK(data.modules.Size() == 1 && data.modules[0].values.IsEmpty());
+
+    // 앞의 것은 지운다. 오류여도 받고, 읽은 자료는 그대로다.
+    scene.Module(leg).values.Clear();
+    scene.Module(leg).name = scene.env.N("a/b");
+    REQUIRE(read() == ErrorCode::InvalidArgument && problems.Size() == 1);
+    CHECK(problems[0].kind == Kind::InvalidName && problems[0].module == leg);
+    CHECK(data.modules.Size() == 1 && data.modules[0].name == scene.env.N("leg"));
+}
+
 TEST(ControlRigModuleAsset_RunsNoEventsOfItsOwn) {
     ModularScene scene;
     REQUIRE(scene.ready);
@@ -376,7 +409,7 @@ TEST(ControlRigModuleAsset_PinsCanNameConnectors) {
     REQUIRE(scene.ready);
     for (const StringView name : {"base", "wing"}) {
         CompileScene content(scene.env);
-        const Guid node = content.MoveBone("base", 1.0);
+        const Guid node = content.Step("Test.Place");
         content.SetElement(node, "Item", RigElementKind::Connector, name);
         scene.PutInto(scene.limb, content);
         CHECK(scene.UpdateLimb());

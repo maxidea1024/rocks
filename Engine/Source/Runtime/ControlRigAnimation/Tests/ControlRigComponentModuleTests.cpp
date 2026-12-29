@@ -1,6 +1,8 @@
 #include "ControlRigComponentScene.h"
 #include "ControlRigModularRig.h"
 
+#include <Base/InitializerList.h>
+
 // 컴포넌트가 조립 rig를 쓰는 시험이다(Docs/Design/ControlRig 18.7절).
 namespace rocks::test {
 namespace control_rig_component_module_tests_file {

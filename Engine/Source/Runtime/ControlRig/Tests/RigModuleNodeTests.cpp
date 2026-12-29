@@ -1,6 +1,7 @@
 #include "RigModuleScene.h"
 
 #include <Base/InitializerList.h>
+#include <ControlRig/RigDebugOutput.h>
 #include <ControlRig/RigElementFilter.h>
 #include <ControlRig/RigItemScopeProperties.generated.h>
 #include <ControlRig/RigMetadataScopeProperties.generated.h>
@@ -302,6 +303,34 @@ TEST(RigModuleNodes_SiblingsWithoutParents) {
     };
     check(false);
     check(true);
+}
+
+TEST(RigModuleNodes_DrawsItsOwnHierarchy) {
+    struct LineCounter final : RigDebugOutput {
+        void DrawLines(Span<const Vec3d> points, const LinearColor&, double) noexcept override {
+            count += points.Size() / 2;
+        }
+
+        void DrawPoints(Span<const Vec3d>, const LinearColor&, double) noexcept override {
+            CHECK(false);
+        }
+
+        void Print(uint32, uint32, uint32, StringView) noexcept override {
+            CHECK(false);
+        }
+
+        usize count = 0;
+    };
+    const auto draws = [](bool isWhole, usize expected) noexcept {
+        RigModuleScene scene("Rig.Debug.DrawHierarchy", Type::Float,
+                             isWhole ? WholeRig() : RigNodeSettings());
+        LineCounter lines;
+        scene.input.debug = &lines;
+        return scene.RunIn(scene.left).failureCount == 0 && lines.count == expected;
+    };
+    // 요소마다 축 셋이고, 부모가 있으면 하나가 더 있다. 바탕의 것은 자기 것과 함께 그린다.
+    CHECK(draws(false, 5 * 3 + 4));
+    CHECK(draws(true, 7 * 3 + 6));
 }
 
 TEST(RigModuleNodes_PosesOfAllItemsStayInTheModule) {

@@ -167,8 +167,9 @@ TEST(ControlRigModuleCommands_AutoConnectKeepsWhatIsConnected) {
 TEST(ControlRigModuleCommands_DisconnectingTheBaseCutsTheModule) {
     Scene scene;
     REQUIRE(scene.ready);
-    REQUIRE(scene.Add(scene.leg, "thigh", scene.Bone("thigh_l")) == ErrorCode::None);
-    REQUIRE(scene.Add(scene.leg, "leg", scene.Socket("thigh/knee")) == ErrorCode::None);
+    REQUIRE(scene.Add(scene.leg, "thigh", scene.Bone("calf_l")) == ErrorCode::None);
+    REQUIRE(scene.Add(scene.leg, "leg", scene.Bone("calf_r")) == ErrorCode::None);
+    REQUIRE(scene.MoveTo("leg", "thigh") == ErrorCode::None);
     REQUIRE(scene.Connect("leg", "pole", {scene.Bone("root")}) == ErrorCode::None);
     REQUIRE(scene.Add(scene.toe, "toe", scene.Socket("leg/ankle")) == ErrorCode::None);
 
@@ -183,7 +184,8 @@ TEST(ControlRigModuleCommands_DisconnectingTheBaseCutsTheModule) {
     REQUIRE(scene.Connect("leg", "pole", {scene.Bone("root")}) == ErrorCode::None);
     REQUIRE(scene.Disconnect("leg", "base") == ErrorCode::None);
     CHECK(scene.ChangesAre(
-        {scene.Change(ChangeKind::Disconnected, "leg", "base", scene.Socket("thigh/knee")),
+        {scene.Change(ChangeKind::Disconnected, "leg", "base", scene.Bone("calf_r")),
+         scene.Change(ChangeKind::Disconnected, "leg", "end", scene.Bone("foot_r")),
          scene.Change(ChangeKind::Disconnected, "leg", "pole", scene.Bone("root"))}));
     CHECK(scene.HasParent("leg", "") && scene.Module("leg").connections.IsEmpty());
     // 자식은 그대로다.

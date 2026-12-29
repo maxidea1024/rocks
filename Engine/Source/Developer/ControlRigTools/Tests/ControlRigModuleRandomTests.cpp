@@ -49,7 +49,8 @@ struct RandomScene final : ModuleEditScene {
 
     ListContent Content() noexcept {
         ListContent content(env.allocator);
-        for (const ControlRigModuleEntry& module : Rig().modules) {
+        for (usize index = 0; index < Rig().modules.Size(); ++index) {
+            const ControlRigModuleEntry& module = Rig().modules[index];
             content.AddName(module.name);
             content.AddName(module.parent);
             content.AddNumber(module.rig.Handle() == leg.object ? 1.0 : 0.0);
@@ -163,7 +164,8 @@ struct RandomScene final : ModuleEditScene {
     // 꼭 이어야 하는데 비어 있는 커넥터의 수다.
     usize EmptyConnectors() noexcept {
         usize count = 0;
-        for (const ControlRigModuleEntry& module : Rig().modules) {
+        for (usize index = 0; index < Rig().modules.Size(); ++index) {
+            const ControlRigModuleEntry& module = Rig().modules[index];
             const bool isLeg = module.rig.Handle() == leg.object;
             usize connected = 0;
             for (const ControlRigModuleConnection& connection : module.connections) {

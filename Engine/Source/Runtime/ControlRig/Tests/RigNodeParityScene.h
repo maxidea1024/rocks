@@ -2,6 +2,7 @@
 
 #include "RigModuleScene.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigConnections.h>
 
 namespace rocks::rig_test {

@@ -2,6 +2,7 @@
 
 #include "../../ControlRig/Tests/RigTestProgram.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/ControlRigControl.h>
 #include <ControlRig/ControlRigData.h>
 #include <ControlRig/ControlRigElement.h>

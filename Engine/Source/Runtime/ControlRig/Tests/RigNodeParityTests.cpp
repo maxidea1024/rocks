@@ -1,5 +1,6 @@
 #include "RigNodeParityScene.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/ControlRigModuleOrder.h>
 #include <ControlRig/RigPoseItem.h>
 #include <Core/Math/RandomStream.h>
