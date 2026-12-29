@@ -120,6 +120,8 @@
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
+| 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
+| `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다 | 7.44 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -918,6 +920,13 @@
 - **원인:** 원문을 byte 하나씩 `StringView(&c, 1)`로 `StringBuilder`에 붙였다. `StringBuilder`와 `String`은 붙이는 조각마다 UTF-8을 검사하므로 여러 byte 글자의 조각을 `InvalidArgument`로 거절한다. `Append`는 그 실패를 기억해 뒤의 출력도 멈추고, `TryAppend`의 결과를 버리면 그 글자만 조용히 빠진다.
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
+
+### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+
+- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
+- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
+- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
+- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
 
 ## 3. 항목을 더하는 방법
 
