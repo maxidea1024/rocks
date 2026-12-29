@@ -138,13 +138,8 @@ TEST(ControlRigConnectorTargets_CombinesRules) {
 TEST(ControlRigConnectorTargets_AsksTheGraph) {
     TargetScene scene;
     REQUIRE(scene.ready);
-    // 이 시험 환경에는 시험 노드만 있다.
-    for (const StringView key : {"Rig.DiscardCandidates", "Rig.SetDefaultTargets"}) {
-        const RegisteredRigNode* const node = EngineRigNodes().Find(key);
-        REQUIRE(node != nullptr && scene.env.nodes.Register(node->type, ModuleLease()));
-    }
-
-    REQUIRE(scene.env.documentNodes.Update());
+    REQUIRE(scene.UseEngineNode("Rig.DiscardCandidates") &&
+            scene.UseEngineNode("Rig.SetDefaultTargets"));
     CompileScene content(scene.env);
     content.From(content.Add(ControlRigConnectNodeKey), "Then");
     const Guid discard = content.Step("Rig.DiscardCandidates");
@@ -172,6 +167,45 @@ TEST(ControlRigConnectorTargets_AsksTheGraph) {
     CHECK(root.message == scene.env.N("too high"));
     CHECK(scene.targets.candidates[2].isDefault && !scene.targets.Allows(scene.Bone("thigh_l")));
     CHECK(scene.Connect("leg", "pole", {scene.Bone("root")}) == ErrorCode::InvalidArgument);
+}
+
+// 여럿을 잇는 커넥터는 그래프가 고른 기본 대상을 모두 잇는다.
+TEST(ControlRigConnectorTargets_DefaultsFillAnArray) {
+    TargetScene scene;
+    scene.AddConnector(scene.leg, "extras").isArray = true;
+    REQUIRE(scene.ready && scene.UseEngineNode("Rig.SetDefaultTargets"));
+    CompileScene content(scene.env);
+    content.From(content.Add(ControlRigConnectNodeKey), "Then");
+    const double bone = static_cast<double>(Kind::Bone);
+    const double bones[] = {bone, bone};
+    const StringView chosen[] = {"foot_r", "calf_r"};
+    content.SetPin(content.Step("Rig.SetDefaultTargets"), "Items", bones, chosen);
+    scene.PutInto(scene.leg, content);
+    REQUIRE(scene.Compile(scene.leg));
+    REQUIRE(scene.Add(scene.leg, "leg", scene.Bone("thigh_r")) == ErrorCode::None);
+    CHECK(scene.IsConnected("leg", "extras", {scene.Bone("foot_r"), scene.Bone("calf_r")}));
+    CHECK(scene.IsConnected("leg", "end", {scene.Bone("foot_r")}));
+}
+
+// 만들기 뒤에 잇는 커넥터는 뒤에 도는 모듈의 것에도 잇는다. 자기 것은 아니다.
+TEST(ControlRigConnectorTargets_LateConnectorsSeeEveryModule) {
+    TargetScene scene;
+    REQUIRE(scene.ready);
+    scene.AddConnector(scene.leg, "late").isAfterConstruction = true;
+    scene.LastConnector(scene.leg).isOptional = true;
+    REQUIRE(scene.Compile(scene.leg));
+    REQUIRE(scene.Add(scene.leg, "a", scene.Bone("calf_l")) == ErrorCode::None);
+    REQUIRE(scene.Add(scene.leg, "b", scene.Bone("calf_r")) == ErrorCode::None);
+    REQUIRE(scene.Find("a", "late") == ErrorCode::None);
+    CHECK(scene.targets.Allows(scene.Socket("b/knee")) &&
+          !scene.targets.Allows(scene.Socket("a/knee")));
+    REQUIRE(scene.Find("a", "pole") == ErrorCode::None);
+    CHECK(!scene.targets.Allows(scene.Socket("b/knee")));
+    REQUIRE(scene.Connect("a", "late", {scene.Socket("b/knee")}) == ErrorCode::None);
+    REQUIRE(scene.MoveTo("a", "") == ErrorCode::None && scene.MoveTo("b", "") == ErrorCode::None);
+    CHECK(scene.result.changes.IsEmpty());
+    CHECK(scene.IsConnected("a", "late", {scene.Socket("b/knee")}));
+    CHECK(scene.Compile(scene.rig) && scene.diagnostics.items.IsEmpty());
 }
 
 TEST(ControlRigConnectorTargets_ReportsWhatIsMissing) {

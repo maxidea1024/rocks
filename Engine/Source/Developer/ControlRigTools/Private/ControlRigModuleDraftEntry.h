@@ -31,8 +31,12 @@ struct ControlRigModuleDraftEntry {
     // rig는 비어 있다.
     ControlRigModuleView View() const noexcept;
 
-    // 커넥터가 이은 것의 번호다. 없으면 connections의 크기다.
+    // 커넥터가 이은 것의 번호다. 없으면 connections의 크기다. 대상이 없는 항목은 끊은 자리이므로
+    // 건너뛴다.
     usize FindConnection(Name connector) const noexcept;
+
+    // 대상이 없는 항목까지 보아 connector의 항목이 있는지다.
+    bool Mentions(Name connector) const noexcept;
 
     Name name;
     Name parent;

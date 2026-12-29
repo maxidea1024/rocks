@@ -1,5 +1,6 @@
 #include "ControlRigModuleEditScene.h"
 
+#include <ControlRigTools/ControlRigModuleMirror.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 모듈을 고치는 명령의 시험이다(Docs/Design/ControlRig 18.10절).
@@ -357,48 +358,141 @@ TEST(ControlRigModuleCommands_OnlyConnectingNeedsPrograms) {
     CHECK(scene.Remove("leg") == ErrorCode::None && scene.ModulesAre({}));
 }
 
-// 어느 할당이 실패해도 목록은 그대로다.
-TEST(ControlRigModuleCommands_FailuresChangeNothing) {
-    SystemAllocator system;
-    test::NFailAllocator failing(system);
+// 바탕의 요소에 단 메타데이터의 요소도 고친다.
+TEST(ControlRigModuleCommands_RenameFixesMetadata) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Add(scene.leg, "leg", scene.Bone("calf_l")) == ErrorCode::None);
+    ControlRigMetadata metadata(scene.env.allocator);
+    metadata.name = scene.env.N("joints");
+    metadata.type = RigValueType::Element;
+    metadata.isArray = true;
+    const double kinds[] = {static_cast<double>(RigElementKind::Socket),
+                            static_cast<double>(RigElementKind::Bone)};
+    CHECK(metadata.value.numbers.TryAppend(kinds));
+    CHECK(metadata.value.names.TryPushBack(scene.env.N("leg/knee")));
+    CHECK(metadata.value.names.TryPushBack(scene.env.N("root")));
+    CHECK(scene.Rig().elements[0].metadata.TryPushBack(Move(metadata)));
+    REQUIRE(scene.Rename("leg", "limb") == ErrorCode::None);
+    const Array<Name>& names = scene.Rig().elements[0].metadata[0].value.names;
+    CHECK(names[0] == scene.env.N("limb/knee") && names[1] == scene.env.N("root"));
+}
+
+// Name은 대소문자가 달라도 같지만 보이는 글자는 바뀐다.
+TEST(ControlRigModuleCommands_RenameChangesTheCase) {
     Scene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Add(scene.leg, "leg", scene.Bone("calf_l")) == ErrorCode::None);
     REQUIRE(scene.Add(scene.toe, "toe", scene.Socket("leg/ankle")) == ErrorCode::None);
-    REQUIRE(scene.Add(scene.leg, "other", scene.Bone("calf_r")) == ErrorCode::None);
-    REQUIRE(scene.Connect("other", "pole", {scene.Socket("leg/knee")}) == ErrorCode::None);
-    // 초안은 요소의 배열의 할당자를 쓴다.
-    Array<ControlRigElement> elements(failing);
-    for (ControlRigElement& element : scene.Rig().elements) {
-        CHECK(elements.TryPushBack(Move(element)));
-    }
+    REQUIRE(scene.Rename("leg", "Leg") == ErrorCode::None);
+    const auto hasText = [&](Name name, StringView text) noexcept {
+        auto lease = scene.env.names.Acquire(name);
+        return lease && lease.Value().View() == text;
+    };
+    CHECK(hasText(scene.Rig().modules[0].name, "Leg") && hasText(scene.result.module, "Leg"));
+    CHECK(hasText(scene.Module("toe").parent, "Leg"));
+    CHECK(hasText(scene.Module("toe").connections[0].targets[0].name, "Leg/ankle"));
+    CHECK(scene.result.changes.IsEmpty() && scene.Compile(scene.rig));
+}
 
-    scene.Rig().elements = Move(elements);
-    REQUIRE(&scene.Rig().elements.GetAllocator() == &failing);
-    bool isDone = false;
-    for (usize attempt = 1; !isDone && attempt < 100000; ++attempt) {
-        failing.FailFromAttempt(attempt);
-        const ErrorCode replaced = scene.Replace("leg", scene.toe.object);
-        failing.DisableFailure();
-        isDone = replaced == ErrorCode::None;
-        if (isDone) {
-            break;
+// 모듈 넷이 서로를 가리키는 목록이다. 명령의 메모리는 failing에서 온다.
+struct FailingScene final : Scene {
+    FailingScene() noexcept : failing(system) {
+        ready = ready && Add(leg, "leg_l", Bone("calf_l")) == ErrorCode::None &&
+                Add(toe, "toe_l", Socket("leg_l/ankle")) == ErrorCode::None &&
+                Add(leg, "other", Bone("calf_r")) == ErrorCode::None &&
+                Connect("other", "pole", {Socket("leg_l/knee")}) == ErrorCode::None &&
+                Add(toe, "last", Socket("hip_r")) == ErrorCode::None;
+        if (!ready) {
+            return;
         }
 
-        REQUIRE(replaced == ErrorCode::OutOfMemory);
-        REQUIRE(scene.ModulesAre({"leg", "toe", "other"}));
-        REQUIRE(scene.Module("leg").rig.Handle() == scene.leg.object);
-        REQUIRE(scene.IsConnected("leg", "base", {scene.Bone("calf_l")}));
-        REQUIRE(scene.IsConnected("leg", "end", {scene.Bone("foot_l")}));
-        REQUIRE(scene.IsConnected("other", "pole", {scene.Socket("leg/knee")}));
-        REQUIRE(scene.result.changes.IsEmpty() && scene.result.module.IsNone());
+        Bind("other", "speed", "leg_l", "speed");
+        // 초안은 요소의 배열의 할당자를 쓴다.
+        Array<ControlRigElement> elements(failing);
+        for (ControlRigElement& element : Rig().elements) {
+            CHECK(elements.TryPushBack(Move(element)));
+        }
+
+        Rig().elements = Move(elements);
+        ready = &Rig().elements.GetAllocator() == &failing;
     }
 
-    CHECK(isDone);
-    CHECK(scene.Module("leg").rig.Handle() == scene.toe.object);
-    CHECK(scene.Module("leg").connections.IsEmpty());
     // failing보다 오래 사는 것에 그 메모리가 남지 않게 한다.
-    REQUIRE(scene.Remove("leg") == ErrorCode::None && scene.Remove("other") == ErrorCode::None);
+    ~FailingScene() noexcept {
+        while (Rig().modules.Size() != 0) {
+            const Name name = Rig().modules[0].name;
+            if (!RemoveControlRigModule(Context(), rig.object, name, result)) {
+                platform::Fatal("Control rig test module cannot be removed");
+            }
+        }
+
+        Rig().elements = Array<ControlRigElement>(env.allocator);
+    }
+
+    // 어느 할당이 실패해도 목록이 그대로이고, 모자라지 않으면 된다.
+    template <typename Command>
+    bool KeepsTheList(Command&& command) noexcept {
+        const ModuleListContent before = Content();
+        for (usize attempt = 1; attempt < 100000; ++attempt) {
+            failing.FailFromAttempt(attempt);
+            const ErrorCode error = command();
+            failing.DisableFailure();
+            if (error == ErrorCode::None) {
+                return attempt > 1 && !(Content() == before);
+            }
+
+            if (error != ErrorCode::OutOfMemory || !(Content() == before) ||
+                !result.changes.IsEmpty() || !result.module.IsNone()) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    SystemAllocator system;
+    test::NFailAllocator failing;
+};
+
+TEST(ControlRigModuleCommands_ReplaceFailuresChangeNothing) {
+    FailingScene scene;
+    REQUIRE(scene.ready);
+    CHECK(scene.KeepsTheList([&]() noexcept { return scene.Replace("leg_l", scene.toe.object); }));
+    CHECK(scene.Module("leg_l").rig.Handle() == scene.toe.object);
+    CHECK(scene.Module("leg_l").connections.IsEmpty());
+}
+
+TEST(ControlRigModuleCommands_AddFailuresChangeNothing) {
+    FailingScene scene;
+    REQUIRE(scene.ready);
+    CHECK(scene.KeepsTheList(
+        [&]() noexcept { return scene.Add(scene.leg, "leg_l", scene.Bone("calf_r")); }));
+    CHECK(scene.IsConnected("leg_l_1", "end", {scene.Bone("foot_r")}));
+}
+
+TEST(ControlRigModuleCommands_ListFailuresChangeNothing) {
+    FailingScene scene;
+    REQUIRE(scene.ready);
+    CHECK(scene.KeepsTheList([&]() noexcept { return scene.Rename("leg_l", "limb_l"); }));
+    CHECK(scene.KeepsTheList([&]() noexcept { return scene.MoveTo("limb_l", ""); }));
+    CHECK(scene.KeepsTheList([&]() noexcept { return scene.Disconnect("limb_l", "base"); }));
+    CHECK(scene.KeepsTheList([&]() noexcept { return scene.Remove("limb_l"); }));
+    CHECK(scene.ModulesAre({"other", "last"}));
+}
+
+TEST(ControlRigModuleCommands_MirrorFailuresChangeNothing) {
+    FailingScene scene;
+    REQUIRE(scene.ready);
+    ControlRigModuleMirrorOptions options;
+    options.search = "_l";
+    options.replacement = "_r";
+    CHECK(scene.KeepsTheList([&]() noexcept {
+        return MirrorControlRigModule(scene.Context(), scene.rig.object, scene.env.N("leg_l"),
+                                      options, scene.result)
+            .Error();
+    }));
+    CHECK(scene.HasParent("toe_r", "leg_r"));
 }
 
 } // namespace control_rig_module_command_tests

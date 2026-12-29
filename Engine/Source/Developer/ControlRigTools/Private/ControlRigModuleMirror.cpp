@@ -88,6 +88,8 @@ private:
     Mirrored Replace(StringView text, StringBuilder<>& out) const noexcept;
     // 글자를 바꾼 이름이다. 아무도 쓴 적이 없는 이름이면 빈 이름이다.
     Result<Name> OtherSide(Name name) const noexcept;
+    // 모듈이 내놓은 변수나 바탕(None)의 변수다. 받을 수 없으면 nullptr다.
+    const ControlRigVariable* FindSource(uint32 module, Name variable) const noexcept;
     // 베낀 모듈이 key 대신 가리킬 요소다.
     Result<RigElementKey> TargetOf(const RigElementKey& key) noexcept;
 
@@ -260,17 +262,45 @@ Result<RigElementKey> ModuleMirror::TargetOf(const RigElementKey& key) noexcept 
 
 Mirrored ModuleMirror::FixConnections(uint32 source) noexcept {
     for (ControlRigModuleConnection& connection : Copy(source).connections) {
+        const auto mentions = [&](const RigElementKey& key) noexcept {
+            for (const ControlRigTarget& target : connection.targets) {
+                if (target.Key() == key) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
         for (ControlRigTarget& target : connection.targets) {
             auto found = TargetOf(target.Key());
             if (!found) {
                 return Mirrored::Failure(found.Error());
             }
 
-            target.name = found.Value().name;
+            // 두 쪽을 함께 이은 커넥터면 바꿀 때 같은 요소를 두 번 잇게 된다.
+            if (!mentions(found.Value())) {
+                target.name = found.Value().name;
+            }
         }
     }
 
     return Mirrored::Success();
+}
+
+const ControlRigVariable* ModuleMirror::FindSource(uint32 module, Name variable) const noexcept {
+    const bool isOwn = module == Draft::None;
+    const ControlRig* const rig = isOwn ? &draft_.Rig() : rigs_.Views()[module].rig;
+    if (rig == nullptr) {
+        return nullptr;
+    }
+
+    for (const ControlRigVariable& each : rig->variables) {
+        if (each.name == variable) {
+            return isOwn || each.isPublic ? &each : nullptr;
+        }
+    }
+
+    return nullptr;
 }
 
 // 기본 커넥터가 이은 요소의 모듈이 부모다. 잇지 않았거나 바탕의 요소면 원래 부모의 다른 쪽이다.
@@ -324,27 +354,43 @@ Mirrored ModuleMirror::FixBindings(uint32 source) noexcept {
             continue;
         }
 
-        // 바탕의 변수면 변수의 이름을, 모듈의 변수면 모듈의 이름을 바꾼다.
-        const bool isOwn = module == Draft::None;
-        auto name = OtherSide(isOwn ? binding.sourceVariable : binding.sourceModule);
-        if (!name) {
-            return Mirrored::Failure(name.Error());
-        }
-
-        const uint32 other = isOwn ? Draft::None : draft_.Find(name.Value());
-        const ControlRig* const rig = isOwn                  ? &draft_.Rig()
-                                      : other != Draft::None ? rigs_.Views()[other].rig
-                                                             : nullptr;
-        if (rig == nullptr) {
+        const bool isOwn = binding.sourceModule.IsNone();
+        const ControlRigVariable* const original =
+            isOwn || module != Draft::None ? FindSource(module, binding.sourceVariable) : nullptr;
+        if (original == nullptr) {
             continue;
         }
 
-        const Name wanted = isOwn ? name.Value() : binding.sourceVariable;
-        for (const ControlRigVariable& variable : rig->variables) {
-            if (variable.name == wanted) {
-                (isOwn ? binding.sourceVariable : binding.sourceModule) = name.Value();
-                break;
+        auto otherModule = OtherSide(binding.sourceModule);
+        auto otherVariable = OtherSide(binding.sourceVariable);
+        if (!otherModule || !otherVariable) {
+            return Mirrored::Failure(!otherModule ? otherModule.Error() : otherVariable.Error());
+        }
+
+        // 모듈과 변수의 이름을 함께 바꾼 것, 모듈만 바꾼 것, 변수만 바꾼 것의 차례로 본다. 바탕의
+        // 변수면 모듈은 없다.
+        struct Source {
+            uint32 module;
+            Name variable;
+        };
+        const uint32 other = isOwn ? Draft::None : draft_.Find(otherModule.Value());
+        const Source sources[] = {{other, otherVariable.Value()},
+                                  {other, binding.sourceVariable},
+                                  {module, otherVariable.Value()}};
+        for (const Source& each : sources) {
+            if (!isOwn && each.module == Draft::None) {
+                continue;
             }
+
+            const ControlRigVariable* const found = FindSource(each.module, each.variable);
+            if (found == nullptr || found->type != original->type ||
+                found->isArray != original->isArray || found->enumType != original->enumType) {
+                continue;
+            }
+
+            binding.sourceVariable = found->name;
+            binding.sourceModule = isOwn ? Name() : draft_.Entries()[each.module].name;
+            break;
         }
     }
 

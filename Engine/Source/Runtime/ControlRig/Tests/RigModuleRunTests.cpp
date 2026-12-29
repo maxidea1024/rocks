@@ -143,10 +143,7 @@ TEST(RigModuleRuns_MissingElementsKeepTheirModule) {
     scene.action = [](RigModuleRunScene& owner, RigExecutionContext& context, int32) noexcept {
         const auto target = owner.VariableOf(1, Scene::Target).Get<RigElementRef>();
         if (context.Module() == 1) {
-            const uint32 found = context.TryFindElement(target);
-            owner.Note(found == NoElement ? 1 : 2);
-            CHECK(found == owner.Find(target.key.kind, "a/eye") ||
-                  target.key.kind == RigElementKind::Connector);
+            owner.Note(context.TryFindElement(target) == NoElement ? 1 : 2);
         }
     };
     scene.On(RigEvent::Forward, Moving);
@@ -164,6 +161,43 @@ TEST(RigModuleRuns_MissingElementsKeepTheirModule) {
     given = RigElementRef{{RigElementKind::Connector, scene.Text("aim")}};
     CHECK(scene.Run().isComplete && scene.TakeCalls() == 1);
     given = RigElementRef{{RigElementKind::Connector, scene.Text("base")}};
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
+}
+
+// 바탕에서 받은 요소는 같은 이름의 자기 요소가 되지 않는다. 계층을 다시 만든 뒤에도 그렇다.
+TEST(RigModuleRuns_BaseElementsStayInTheBase) {
+    using Scene = RigModuleRunScene;
+    RigModuleRunScene scene;
+    scene.action = [](RigModuleRunScene& owner, RigExecutionContext& context, int32) noexcept {
+        if (context.Module() != NoModule) {
+            const uint32 module = context.Module();
+            const auto target = owner.VariableOf(module, Scene::Target).Get<RigElementRef>();
+            const uint32 found = context.TryFindElement(target);
+            CHECK(found != NoElement && found == owner.Find(Pivot, "hip"));
+            CHECK(FindIn(owner, context, Pivot, "hip") != found);
+            ++owner.calls;
+        }
+    };
+    scene.On(RigEvent::Forward, Moving);
+    (void)scene.Pivot("hip", 0, At(5.0, 0.0, 0.0));
+    const uint32 goal =
+        scene.own.Variable(scene.Text("goal"), scene.own.Element(Pivot, scene.Text("hip")), true)
+            .Index();
+    for (const StringView name : {"a", "b"}) {
+        scene.Receive(scene.AddModule(name, "root"), Scene::Target, NoModule, goal);
+    }
+
+    scene.Start();
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    // 그래프에 적은 이름으로도, 찾은 요소로도 같다.
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
+    scene.VariableOf(NoModule, goal).Get<RigElementRef>() =
+        scene.rig.Hierarchy().Reference(scene.Find(Pivot, "hip"));
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
+    // 번호가 다른 요소의 것이 되어도 이름으로 다시 찾는다.
+    scene.VariableOf(NoModule, goal).Get<RigElementRef>().lastFound = scene.Find(Pivot, "a/hip");
     CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
 }
 
@@ -536,8 +570,8 @@ TEST(RigModuleRuns_TooManyElementsStopTheModule) {
     RigLogCapture logs;
     logs.Find(0, "module \"b\": the module does not run: the rig has too many items");
     RigModuleRunScene scene;
-    // a의 셋까지 들어가고 b의 셋은 들어가지 않는다.
-    while (scene.hierarchy.ElementCount() < RigHierarchy::MaxElements - 5) {
+    // aim을 잇지 않아 모듈마다 둘이다. a의 것까지 들어가고 b의 것은 들어가지 않는다.
+    while (scene.hierarchy.ElementCount() < RigHierarchy::MaxElements - 3) {
         // 이름 풀의 한도에 닿지 않게 종류 둘이 이름을 함께 쓴다.
         const uint32 count = scene.hierarchy.ElementCount();
         const Name name = scene.Numbered("c", count / 2);

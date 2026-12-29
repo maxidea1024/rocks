@@ -42,59 +42,88 @@ Result<void> WithRig(const Draft& draft, uint32 module, Use&& use) noexcept {
     return rig != nullptr ? use(*rig) : Result<void>::Failure(ErrorCode::NotFound);
 }
 
-// 기본 커넥터를 이으면 모듈이 옮겨 가므로, 지금 뒤에 도는 모듈의 요소도 만들어지게 자리를 옮긴다.
-Result<void> MoveToEnd(Draft& draft, uint32 module) noexcept {
-    ControlRigModuleDraftEntry moved(draft.GetAllocator());
-    moved = Move(draft.Entries()[module]);
-    moved.parent = Name();
-    (void)draft.Entries().TryRemoveAt(module);
-    if (auto pushed = draft.Entries().TryPushBack(Move(moved)); !pushed) {
-        return pushed;
-    }
-
-    Draft::Changes ignored(draft.GetAllocator());
-    return draft.DropBroken(ignored);
-}
-
-// 기본 커넥터가 이은 요소다. 잇지 않았거나 계층에 없으면 NoElement다.
-uint32 PrimaryElement(const ControlRigModuleDraftEntry& entry, const ControlRig& rig,
-                      const RigHierarchy& hierarchy) noexcept {
+const ControlRigConnector* FindPrimary(const ControlRig& rig) noexcept {
     for (const ControlRigConnector& connector : rig.connectors) {
-        if (!connector.isPrimary) {
-            continue;
+        if (connector.isPrimary) {
+            return &connector;
         }
-
-        const usize found = entry.FindConnection(connector.name);
-        return found < entry.connections.Size() && !entry.connections[found].targets.IsEmpty()
-                   ? hierarchy.Find(entry.connections[found].targets[0].Key())
-                   : RigHierarchy::NoElement;
     }
 
-    return RigHierarchy::NoElement;
+    return nullptr;
 }
 
-Result<void> Search(const Draft& draft, uint32 module, const ControlRig& rig,
-                    const ControlRigConnector& connector,
-                    ControlRigConnectorTargets& out) noexcept {
-    Allocator& allocator = draft.GetAllocator();
-    ControlRigInstance instance(allocator);
-    uint32 dataModule = 0;
+// 커넥터 하나를 찾은 것이다.
+struct SearchResult {
+    explicit SearchResult(Allocator& allocator) noexcept : targets(allocator), unbuilt(allocator) {
+    }
+
+    // key에 이은 것을 두는지다. 만들어지지 않은 요소는 이을 수 있는지 알 수 없다. 본을 만들 메시가
+    // 없거나 앞의 모듈을 아직 잇지 않았을 뿐일 수 있다.
+    bool Keeps(const RigElementKey& key) const noexcept {
+        return !isPrimaryBuilt || unbuilt.Contains(key) || targets.Allows(key);
+    }
+
+    ControlRigConnectorTargets targets;
+    // 이 커넥터가 이은 것 가운데 만들어지지 않은 것이다.
+    Array<RigElementKey> unbuilt;
+    // 거짓이면 기본 커넥터가 이은 요소가 만들어지지 않아 ChildOfPrimary의 답을 믿을 수 없다.
+    bool isPrimaryBuilt = true;
+};
+
+// 연결의 대상이다. 잇지 않았으면 비어 있다.
+Span<const ControlRigTarget> TargetsOf(const ControlRigModuleDraftEntry& entry,
+                                       Name connector) noexcept {
+    const usize found = entry.FindConnection(connector);
+    return found < entry.connections.Size() ? entry.connections[found].targets.View()
+                                            : Span<const ControlRigTarget>();
+}
+
+// 커넥터가 이어지는 자리까지 만든다. dataModule은 module의 도는 차례의 번호다.
+Result<void> Build(const Draft& draft, uint32 module, const ControlRigConnector& connector,
+                   ControlRigInstance& instance, uint32& dataModule) noexcept {
     if (auto bound = BindDraft(draft, module, instance, dataModule); !bound) {
         return bound;
     }
 
     const RigEvent event =
         connector.isAfterConstruction ? RigEvent::PostConstruction : RigEvent::Construction;
-    if (auto built = ErrorOf(instance.ConstructUntil(dataModule, event, RigExecuteInput{}));
-        !built) {
+    return ErrorOf(instance.ConstructUntil(dataModule, event, RigExecuteInput{}));
+}
+
+Result<void> Search(const Draft& draft, uint32 module, const ControlRig& rig,
+                    const ControlRigConnector& connector, SearchResult& result) noexcept {
+    Allocator& allocator = draft.GetAllocator();
+    ControlRigInstance instance(allocator);
+    uint32 dataModule = 0;
+    if (auto built = Build(draft, module, connector, instance, dataModule); !built) {
         return built;
     }
 
     const RigHierarchy& hierarchy = instance.Hierarchy();
+    const ControlRigModuleDraftEntry& entry = draft.Entries()[module];
+    for (const ControlRigTarget& target : TargetsOf(entry, connector.name)) {
+        if (hierarchy.Find(target.Key()) != RigHierarchy::NoElement) {
+            continue;
+        }
+
+        if (auto pushed = result.unbuilt.TryPushBack(target.Key()); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 기본 커넥터가 이은 요소다. 잇지 않았거나 계층에 없으면 NoElement다.
+    uint32 primaryElement = RigHierarchy::NoElement;
+    if (const ControlRigConnector* const primary = FindPrimary(rig); primary != nullptr) {
+        const Span<const ControlRigTarget> connected = TargetsOf(entry, primary->name);
+        primaryElement =
+            connected.IsEmpty() ? RigHierarchy::NoElement : hierarchy.Find(connected[0].Key());
+        result.isPrimaryBuilt =
+            connector.isPrimary || connected.IsEmpty() || primaryElement != RigHierarchy::NoElement;
+    }
+
+    ControlRigConnectorTargets& out = result.targets;
     ControlRigConnectorRules rules(allocator);
-    if (auto begun = rules.Begin(connector.rules.View(), hierarchy,
-                                 PrimaryElement(draft.Entries()[module], rig, hierarchy));
-        !begun) {
+    if (auto begun = rules.Begin(connector.rules.View(), hierarchy, primaryElement); !begun) {
         return begun;
     }
 
@@ -133,9 +162,8 @@ Result<void> Search(const Draft& draft, uint32 module, const ControlRig& rig,
     return Result<void>::Success();
 }
 
-// 연결에서 후보가 아닌 것을 끊는다. 참이면 남은 것이 있다.
-Result<bool> KeepCandidates(Draft& draft, uint32 module, Name connector,
-                            const ControlRigConnectorTargets& found,
+// 연결에서 둘 수 없는 것을 끊는다. 참이면 남은 것이 있다.
+Result<bool> KeepCandidates(Draft& draft, uint32 module, Name connector, const SearchResult& found,
                             Draft::Changes& changes) noexcept {
     using Kept = Result<bool>;
     ControlRigModuleDraftEntry& entry = draft.Entries()[module];
@@ -147,7 +175,7 @@ Result<bool> KeepCandidates(Draft& draft, uint32 module, Name connector,
     Array<ControlRigTarget>& targets = entry.connections[connection].targets;
     for (usize index = 0; index < targets.Size();) {
         const RigElementKey key = targets[index].Key();
-        if (found.Allows(key)) {
+        if (found.Keeps(key)) {
             ++index;
             continue;
         }
@@ -203,7 +231,7 @@ Result<void> Choose(const ControlRigConnector& connector, const ControlRigConnec
 
 Result<void> ConnectOne(Draft& draft, uint32 module, const ControlRig& rig,
                         const ControlRigConnector& connector, Draft::Changes& changes) noexcept {
-    ControlRigConnectorTargets found(draft.GetAllocator());
+    SearchResult found(draft.GetAllocator());
     if (auto searched = Search(draft, module, rig, connector, found); !searched) {
         return searched;
     }
@@ -214,7 +242,7 @@ Result<void> ConnectOne(Draft& draft, uint32 module, const ControlRig& rig,
     }
 
     Array<RigElementKey> chosen(draft.GetAllocator());
-    if (auto picked = Choose(connector, found, chosen); !picked) {
+    if (auto picked = Choose(connector, found.targets, chosen); !picked) {
         return picked;
     }
 
@@ -250,20 +278,10 @@ Result<void> VisitOthers(const ControlRig& rig, Visit&& visit) noexcept {
     return Result<void>::Success();
 }
 
-const ControlRigConnector* FindPrimary(const ControlRig& rig) noexcept {
-    for (const ControlRigConnector& connector : rig.connectors) {
-        if (connector.isPrimary) {
-            return &connector;
-        }
-    }
-
-    return nullptr;
-}
-
-// 기본 커넥터는 자리를 옮긴 사본에서 찾는다.
+// 기본 커넥터는 자리를 옮긴 사본에서 찾는다. 이으면 모듈이 옮겨 가므로, 지금 뒤에 도는 모듈의
+// 요소에도 이을 수 있다.
 Result<void> SearchAnywhere(const Draft& draft, uint32 module, const ControlRig& rig,
-                            const ControlRigConnector& connector,
-                            ControlRigConnectorTargets& out) noexcept {
+                            const ControlRigConnector& connector, SearchResult& out) noexcept {
     if (!connector.isPrimary) {
         return Search(draft, module, rig, connector, out);
     }
@@ -273,8 +291,13 @@ Result<void> SearchAnywhere(const Draft& draft, uint32 module, const ControlRig&
         return copied;
     }
 
-    if (auto placed = MoveToEnd(moved, module); !placed) {
+    if (auto placed = moved.MoveToEnd(module); !placed) {
         return placed;
+    }
+
+    Draft::Changes ignored(draft.GetAllocator());
+    if (auto dropped = moved.DropBroken(ignored); !dropped) {
+        return dropped;
     }
 
     const auto last = static_cast<uint32>(moved.Entries().Size() - 1);
@@ -349,14 +372,46 @@ Result<void> SearchConnectorTargets(const ControlRigModuleDraft& draft, uint32 m
                                     uint32 connector, ControlRigConnectorTargets& out) noexcept {
     using namespace control_rig_connector_search;
     out.Clear();
+    SearchResult result(draft.GetAllocator());
     auto found = WithRig(draft, module, [&](const ControlRig& rig) noexcept {
-        return SearchAnywhere(draft, module, rig, rig.connectors[connector], out);
+        return SearchAnywhere(draft, module, rig, rig.connectors[connector], result);
     });
     if (!found) {
+        return found;
+    }
+
+    // out은 다른 할당자를 쓸 수 있다.
+    auto copied = out.candidates.TryAppend(result.targets.candidates.View());
+    if (copied) {
+        copied = out.defaults.TryAppend(result.targets.defaults.View());
+    }
+
+    if (!copied) {
         out.Clear();
     }
 
-    return found;
+    return copied;
+}
+
+Result<bool> AreTargetsBuilt(const ControlRigModuleDraft& draft, uint32 module,
+                             uint32 connector) noexcept {
+    using namespace control_rig_connector_search;
+    bool isBuilt = true;
+    auto found = WithRig(draft, module, [&](const ControlRig& rig) noexcept {
+        ControlRigInstance instance(draft.GetAllocator());
+        uint32 dataModule = 0;
+        const ControlRigConnector& each = rig.connectors[connector];
+        if (auto built = Build(draft, module, each, instance, dataModule); !built) {
+            return built;
+        }
+
+        for (const ControlRigTarget& target : TargetsOf(draft.Entries()[module], each.name)) {
+            isBuilt = isBuilt && instance.Hierarchy().Find(target.Key()) != RigHierarchy::NoElement;
+        }
+
+        return Result<void>::Success();
+    });
+    return found ? Result<bool>::Success(isBuilt) : Result<bool>::Failure(found.Error());
 }
 
 Result<void> ConnectAutomatically(ControlRigModuleDraft& draft, uint32 module,
@@ -386,14 +441,14 @@ Result<void> DropInvalidTargets(ControlRigModuleDraft& draft, uint32 module,
                 return Result<void>::Success();
             }
 
-            ControlRigConnectorTargets found(draft.GetAllocator());
+            SearchResult found(draft.GetAllocator());
             if (auto searched = SearchAnywhere(draft, module, rig, connector, found); !searched) {
                 return searched;
             }
 
             if (connector.isPrimary) {
                 for (const ControlRigTarget& target : entry.connections[connection].targets) {
-                    if (!found.Allows(target.Key())) {
+                    if (!found.Keeps(target.Key())) {
                         return draft.Detach(module, changes);
                     }
                 }

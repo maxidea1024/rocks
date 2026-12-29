@@ -110,6 +110,8 @@ TEST(RigCandidateNodes_GiveWhatIsLeft) {
     CHECK(scene.RunIn(scene.left).failureCount == 0);
     CHECK(scene.Output(0).Get<Name>() == scene.Text("pole"));
     CHECK(scene.Gives(1, scene.root, scene.hand, scene.rightHand, scene.rightFinger));
+    // 다른 노드에 이어도 자기 모듈의 hand가 되지 않는다.
+    CHECK(scene.Output(1).Values<RigElementRef>()[1].scope == RigHierarchy::NoModule);
     CHECK(scene.candidates.Discard(scene.hand, Name()));
     CHECK(scene.RunIn(scene.left).failureCount == 0 &&
           scene.Gives(1, scene.root, scene.rightHand, scene.rightFinger));

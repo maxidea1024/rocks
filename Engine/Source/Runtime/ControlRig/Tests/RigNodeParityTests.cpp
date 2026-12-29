@@ -86,6 +86,12 @@ struct ParityPair {
             Put(left, right, static_cast<int32>(Below(6)) - 1);
             break;
         case RigValueType::Enum: {
+            // Any 핀은 어느 열거형인지 모른다.
+            if (pin.enumType == nullptr) {
+                Put(left, right, static_cast<int32>(Below(4)));
+                break;
+            }
+
             const auto& values = pin.enumType().values;
             Put(left, right,
                 static_cast<int32>(values[Below(static_cast<uint32>(values.Size()))].value));

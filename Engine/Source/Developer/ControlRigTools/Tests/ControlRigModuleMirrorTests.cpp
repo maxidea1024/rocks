@@ -1,5 +1,6 @@
 #include "ControlRigModuleEditScene.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRigTools/ControlRigModuleMirror.h>
 
 // 모듈을 거울에 비춰 베끼는 시험이다(Docs/Design/ControlRig 18.10절).
@@ -152,6 +153,103 @@ TEST(ControlRigModuleMirror_FlipsPublicValues) {
     REQUIRE(scene.Mirror("leg_l") == ErrorCode::None);
     CHECK(scene.ChangesAre({scene.Change(ChangeKind::ValueMirrored, "leg_r", "frame")}));
     CHECK(scene.HasNumbers("leg_r", "offset", {0.0, 5.0, 6.0}));
+}
+
+// 밖의 모듈에서 받는 변수는 모듈과 변수의 이름을 함께 바꾼 것부터 찾는다.
+TEST(ControlRigModuleMirror_FindsTheOtherSourceVariable) {
+    MirrorScene scene;
+    TestPackage hub;
+    REQUIRE(scene.ready && scene.Create<ControlRig>(0x9243, hub));
+    scene.AddConnector(hub, "base").isPrimary = true;
+    CompileScene content(scene.env);
+    for (const StringView name : {"gain", "gain_l", "gain_r", "tint_l", "mute_l", "mute_r"}) {
+        scene.AddPublic(content, name, RigValueType::Float);
+    }
+
+    scene.AddPublic(content, "tint_r", RigValueType::Vec3);
+    for (ControlRigVariable& variable : content.variables) {
+        variable.isPublic = variable.name != scene.env.N("mute_r");
+    }
+
+    scene.PutInto(hub, content);
+    REQUIRE(scene.Compile(hub));
+    for (const StringView name : {"hub", "hub_l", "hub_r"}) {
+        REQUIRE(scene.Add(hub, name, scene.Bone("root")) == ErrorCode::None);
+    }
+
+    REQUIRE(scene.Add(scene.toe, "toe_l", scene.Socket("hip_l")) == ErrorCode::None);
+    struct Case {
+        StringView module;
+        StringView variable;
+        StringView otherModule;
+        StringView otherVariable;
+    };
+    const Case cases[] = {
+        {"hub_l", "gain_l", "hub_r", "gain_r"},
+        {"hub_l", "gain", "hub_r", "gain"},
+        {"hub", "gain_l", "hub", "gain_r"},
+        {"hub", "gain", "hub", "gain"},
+        // 타입이 다르거나 공개가 아니면 변수의 이름은 그대로다.
+        {"hub_l", "tint_l", "hub_r", "tint_l"},
+        {"hub", "tint_l", "hub", "tint_l"},
+        {"hub_l", "mute_l", "hub_r", "mute_l"},
+        {"hub", "mute_l", "hub", "mute_l"},
+    };
+    for (const Case& each : cases) {
+        scene.Module("toe_l").bindings.Clear();
+        scene.Bind("toe_l", "speed", each.module, each.variable);
+        REQUIRE(scene.Mirror("toe_l") == ErrorCode::None);
+        CHECK(scene.result.changes.IsEmpty());
+        REQUIRE(scene.Module("toe_r").bindings.Size() == 1);
+        const ControlRigModuleBinding& binding = scene.Module("toe_r").bindings[0];
+        CHECK(binding.sourceModule == scene.env.N(each.otherModule) &&
+              binding.sourceVariable == scene.env.N(each.otherVariable));
+        REQUIRE(scene.Remove("toe_r") == ErrorCode::None);
+    }
+}
+
+// 여럿을 잇는 커넥터가 두 쪽을 함께 이었으면 그대로다.
+TEST(ControlRigModuleMirror_KeepsPairsOfTargets) {
+    MirrorScene scene;
+    REQUIRE(scene.ready);
+    scene.AddConnector(scene.leg, "extras").isArray = true;
+    REQUIRE(scene.Compile(scene.leg));
+    REQUIRE(scene.Add(scene.leg, "leg_l", scene.Bone("calf_l")) == ErrorCode::None);
+    const RigElementKey left = scene.Socket("hip_l");
+    const RigElementKey right = scene.Socket("hip_r");
+    const RigElementKey root = scene.Bone("root");
+    REQUIRE(scene.Connect("leg_l", "extras", {left, right, root}) == ErrorCode::None);
+    REQUIRE(scene.Mirror("leg_l") == ErrorCode::None);
+    CHECK(scene.IsConnected("leg_r", "extras", {left, right, root}));
+    REQUIRE(scene.Remove("leg_r") == ErrorCode::None);
+    REQUIRE(scene.Connect("leg_l", "extras", {left, root}) == ErrorCode::None);
+    REQUIRE(scene.Mirror("leg_l") == ErrorCode::None);
+    CHECK(scene.IsConnected("leg_r", "extras", {right, root}));
+}
+
+// 배열이면 원소마다 뒤집는다.
+TEST(ControlRigModuleMirror_FlipsArrays) {
+    MirrorScene scene;
+    TestPackage path;
+    REQUIRE(scene.ready && scene.Create<ControlRig>(0x9243, path));
+    scene.AddConnector(path, "base").isPrimary = true;
+    CompileScene content(scene.env);
+    const double points[] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+    const double frames[] = {0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0, 1.0, 1.0, 1.0,
+                             0.0, 0.0, 0.0, 1.0, 4.0, 5.0, 6.0, 1.0, 1.0, 1.0};
+    scene.AddPublic(content, "points", RigValueType::Vec3, points);
+    content.variables[content.variables.Size() - 1].isArray = true;
+    scene.AddPublic(content, "frames", RigValueType::Transform, frames);
+    content.variables[content.variables.Size() - 1].isArray = true;
+    scene.PutInto(path, content);
+    REQUIRE(scene.Compile(path));
+    REQUIRE(scene.Add(path, "path_l", scene.Bone("root")) == ErrorCode::None);
+    REQUIRE(scene.Mirror("path_l") == ErrorCode::None);
+    CHECK(scene.HasNumbers("path_r", "points", {-1.0, 2.0, 3.0, -4.0, 5.0, 6.0}));
+    CHECK(
+        scene.HasNumbers("path_r", "frames", {0.0, 1.0, 0.0, 0.0, -1.0, 2.0, 3.0, 1.0, 1.0, 1.0,
+                                              0.0, 1.0, 0.0, 0.0, -4.0, 5.0, 6.0, 1.0, 1.0, 1.0}));
+    CHECK(scene.Compile(scene.rig) && scene.diagnostics.items.IsEmpty());
 }
 
 TEST(ControlRigModuleMirror_ReportsWhatIsMissing) {

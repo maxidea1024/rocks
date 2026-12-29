@@ -262,6 +262,12 @@ TEST(RigModuleNodes_ArraysCompareResolvedItems) {
     CHECK(find.RunIn(find.left).failureCount == 0 && find.Output(0).Get<int32>() == 2);
     CHECK(find.RunIn(find.right).failureCount == 0 && find.Output(0).Get<int32>() == 1);
     CHECK(find.RunIn(NoModule).failureCount == 0 && find.Output(0).Get<int32>() == -1);
+    // 이미 찾은 바탕의 것과 자기 것은 이름이 같아도 다르다.
+    find.WriteAll(0, find.Found(find.hand), find.Found(find.leftHand));
+    CHECK(find.RunIn(find.left).failureCount == 0 && find.Output(0).Get<int32>() == 1);
+    CHECK(find.RunIn(NoModule).failureCount == 0 && find.Output(0).Get<int32>() == 0);
+    find.Input(1).Get<RigElementRef>() = find.Found(find.hand);
+    CHECK(find.RunIn(find.left).failureCount == 0 && find.Output(0).Get<int32>() == 0);
 
     RigModuleScene both("Rig.Array.Intersection", Type::Element);
     both.WriteAll(0, both.Written("hand"), both.Written("finger_l"));
@@ -623,6 +629,20 @@ TEST(RigModuleNodes_BuildNamesItemsAfterTheModule) {
           add.hierarchy.ShortName(count - 1) == add.Text("nail_3"));
     CHECK(add.hierarchy.Find({bone, add.Text("arm_l/nail_3")}) == count - 1);
     CHECK(add.hierarchy.FindFrom(add.left, {bone, add.Text("nail_2")}) == count - 2);
+}
+
+// 모듈이 만든 커브는 바탕의 같은 커브와 따로 있다.
+TEST(RigModuleNodes_CurvesBelongToTheModule) {
+    RigModuleScene scene("Rig.AddCurve", Type::Float, {}, RigEvent::Construction);
+    const RigElementKey smile{RigElementKind::Curve, scene.Text("smile")};
+    scene.Input(0).Get<Name>() = smile.name;
+    CHECK(scene.RunIn(NoModule).failureCount == 0 && scene.RunIn(scene.left).failureCount == 0);
+    const uint32 base = scene.hierarchy.Find(smile);
+    const uint32 own = scene.hierarchy.Find({smile.kind, scene.Text("arm_l/smile")});
+    REQUIRE(base != NoElement && own != NoElement);
+    CHECK(scene.hierarchy.ModuleOf(base) == NoModule &&
+          scene.hierarchy.ModuleOf(own) == scene.left);
+    CHECK(scene.Output(0).Get<RigElementRef>().key.name == scene.Text("arm_l/smile"));
 }
 
 TEST(RigModuleNodes_RemovesOnlyItsOwn) {

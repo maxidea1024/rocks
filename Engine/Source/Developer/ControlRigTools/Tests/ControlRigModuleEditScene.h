@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ControlRigTools/Tests/ControlRigAssetTestScene.h>
+#include <ControlRigTools/Tests/ControlRigModuleListContent.h>
 
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRigModuleRigs.h>
@@ -8,6 +9,7 @@
 #include <ControlRigTools/ControlRigModuleChange.h>
 #include <ControlRigTools/ControlRigModuleCommands.h>
 #include <ControlRigTools/ControlRigModuleEditContext.h>
+#include <ControlRigTools/ControlRigNodeKeys.h>
 #include <Core/Text/StringBuilder.h>
 
 // 모듈을 고치는 명령의 시험이 함께 쓰는 장면이다(Docs/Design/ControlRig 18.13절).
@@ -132,7 +134,7 @@ struct ModuleEditScene : AssetScene {
     }
 
     ControlRigModuleEditContext Context() noexcept {
-        return {Registry(), access, env.names, env.nodes, {}};
+        return {Registry(), access, env.names, env.nodes, bones};
     }
 
     RigElementKey Key(Kind kind, StringView name) noexcept {
@@ -145,6 +147,38 @@ struct ModuleEditScene : AssetScene {
 
     RigElementKey Socket(StringView name) noexcept {
         return Key(Kind::Socket, name);
+    }
+
+    // 이 시험 환경에는 시험 노드만 있으므로 엔진의 노드를 쓸 때 더한다.
+    bool UseEngineNode(StringView key) noexcept {
+        const RegisteredRigNode* const node = EngineRigNodes().Find(key);
+        return node != nullptr && env.nodes.Register(node->type, ModuleLease()).IsOk() &&
+               env.documentNodes.Update().IsOk();
+    }
+
+    // target이 Construction에서 메시의 본을 들이는 모듈 rig가 되고, 명령은 본 tail과 그 자식 tip이
+    // 있는 메시로 rig를 만든다.
+    bool MakeImporter(const TestPackage& target) noexcept {
+        if (!UseEngineNode("Rig.ImportBones")) {
+            return false;
+        }
+
+        AddConnector(target, "base").isPrimary = true;
+        CompileScene content(env);
+        content.From(content.Add(ControlRigConstructionNodeKey), "Then");
+        (void)content.Step("Rig.ImportBones");
+        PutInto(target, content);
+        const ControlRigBone list[] = {
+            {env.N("tail"), -1, Transform3d::Identity(), false},
+            {env.N("tip"), 0, Transform3d::Identity(), false},
+        };
+        auto made = ControlRigBones::Create(list, {}, env.allocator);
+        if (!made) {
+            return false;
+        }
+
+        bones = Move(made.Value());
+        return Compile(target);
     }
 
     // --- 명령 --- 오류를 돌려준다.
@@ -266,6 +300,41 @@ struct ModuleEditScene : AssetScene {
         CHECK(Module(module).bindings.TryPushBack(binding));
     }
 
+    ModuleListContent Content() noexcept {
+        ModuleListContent content(env.allocator);
+        for (usize index = 0; index < Rig().modules.Size(); ++index) {
+            const ControlRigModuleEntry& module = Rig().modules[index];
+            content.AddName(module.name);
+            content.AddName(module.parent);
+            content.AddNumber(module.rig.Handle() == leg.object ? 1.0 : 0.0);
+            content.AddNumber(static_cast<double>(module.values.Size()));
+            content.AddNumber(static_cast<double>(module.connections.Size()));
+            content.AddNumber(static_cast<double>(module.bindings.Size()));
+            for (const ControlRigModuleValue& value : module.values) {
+                content.AddName(value.variable);
+                for (const double number : value.value.numbers) {
+                    content.AddNumber(number);
+                }
+            }
+
+            for (const ControlRigModuleConnection& connection : module.connections) {
+                content.AddName(connection.connector);
+                for (const ControlRigTarget& target : connection.targets) {
+                    content.AddNumber(static_cast<double>(target.kind));
+                    content.AddName(target.name);
+                }
+            }
+
+            for (const ControlRigModuleBinding& binding : module.bindings) {
+                content.AddName(binding.variable);
+                content.AddName(binding.sourceModule);
+                content.AddName(binding.sourceVariable);
+            }
+        }
+
+        return content;
+    }
+
     // --- 바뀐 것 ---
 
     ControlRigModuleChange Change(ControlRigModuleChange::Kind kind, StringView module,
@@ -287,6 +356,7 @@ struct ModuleEditScene : AssetScene {
     TestPackage leg;
     TestPackage toe;
     ControlRigModuleEditResult result;
+    SharedPtr<const ControlRigBones> bones;
     const ObjectAccessContext access = Registry().OwnerAccess();
 
 private:

@@ -33,6 +33,24 @@ ErrorCode ErrorOf(Problem::Kind kind) noexcept {
     }
 }
 
+// 어느 모듈에서 알리는지가 목록의 차례에 달린 잘못이다.
+bool DependsOnOrder(Problem::Kind kind) noexcept {
+    return kind == Problem::Kind::RepeatedName || kind == Problem::Kind::ParentCycle;
+}
+
+// problem과 같은 잘못의 수다. 서로를 부모로 삼은 것은 이름을 보지 않는다.
+usize CountLike(const Problem& problem, Span<const Problem> problems) noexcept {
+    usize count = 0;
+    for (const Problem& each : problems) {
+        const bool isSame =
+            each.kind == problem.kind &&
+            (problem.kind == Problem::Kind::ParentCycle || each.name == problem.name);
+        count += isSame ? 1 : 0;
+    }
+
+    return count;
+}
+
 } // namespace control_rig_module_draft
 
 ControlRigModuleDraft::ControlRigModuleDraft(const ControlRigModuleEditContext& context,
@@ -186,7 +204,13 @@ ControlRigModuleDraft::ReadProblems(Array<ControlRigModuleProblem>& out) const n
                                                               : Move(read);
 }
 
-bool ControlRigModuleDraft::IsKnown(const ControlRigModuleProblem& problem) const noexcept {
+bool ControlRigModuleDraft::IsKnown(const ControlRigModuleProblem& problem,
+                                    Span<const ControlRigModuleProblem> problems) const noexcept {
+    using namespace control_rig_module_draft;
+    if (DependsOnOrder(problem.kind)) {
+        return CountLike(problem, problems) <= CountLike(problem, known_.View());
+    }
+
     const uint32 original =
         problem.module != None ? entries_[problem.module].original : problem.module;
     if (problem.module != None && original == Entry::NotInAsset) {
@@ -233,7 +257,21 @@ Result<void> ControlRigModuleDraft::FindPlaces(Array<uint32>& places) const noex
 
 Result<void> ControlRigModuleDraft::SetConnection(uint32 module, Name connector,
                                                   Span<const RigElementKey> targets) noexcept {
-    Entry& entry = entries_[module];
+    // 같은 커넥터를 두 번 적었거나 끊은 자리를 남긴 목록이었을 수 있다. 처음 것의 자리에 하나만
+    // 남긴다.
+    Array<ControlRigModuleConnection>& connections = entries_[module].connections;
+    usize place = connections.Size();
+    for (usize index = connections.Size(); index-- > 0;) {
+        if (connections[index].connector == connector) {
+            (void)connections.TryRemoveAt(index);
+            place = index;
+        }
+    }
+
+    if (targets.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     ControlRigModuleConnection connection(GetAllocator());
     connection.connector = connector;
     for (const RigElementKey& key : targets) {
@@ -245,24 +283,7 @@ Result<void> ControlRigModuleDraft::SetConnection(uint32 module, Name connector,
         }
     }
 
-    const usize first = entry.FindConnection(connector);
-    if (!targets.IsEmpty() && first == entry.connections.Size()) {
-        return entry.connections.TryPushBack(Move(connection));
-    }
-
-    // 같은 커넥터를 두 번 적은 목록이었을 수 있다.
-    for (usize index = entry.connections.Size(); index-- > 0;) {
-        if (entry.connections[index].connector == connector &&
-            (targets.IsEmpty() || index != first)) {
-            (void)entry.connections.TryRemoveAt(index);
-        }
-    }
-
-    if (!targets.IsEmpty()) {
-        entry.connections[first] = Move(connection);
-    }
-
-    return Result<void>::Success();
+    return connections.TryInsert(Move(connection), place);
 }
 
 Result<void> ControlRigModuleDraft::Disconnect(uint32 module, usize connection,
@@ -280,6 +301,47 @@ Result<void> ControlRigModuleDraft::Disconnect(uint32 module, usize connection,
     return entry.connections.TryRemoveAt(connection);
 }
 
+Result<void> ControlRigModuleDraft::DisconnectAll(uint32 module, Name connector,
+                                                  Changes& changes) noexcept {
+    const Array<ControlRigModuleConnection>& connections = entries_[module].connections;
+    for (usize index = 0; index < connections.Size();) {
+        if (connections[index].connector != connector) {
+            ++index;
+            continue;
+        }
+
+        if (auto disconnected = Disconnect(module, index, changes); !disconnected) {
+            return disconnected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigModuleDraft::MoveToEnd(uint32 module) noexcept {
+    Entry moved(GetAllocator());
+    moved = Move(entries_[module]);
+    moved.parent = Name();
+    (void)entries_.TryRemoveAt(module);
+    return entries_.TryPushBack(Move(moved));
+}
+
+void ControlRigModuleDraft::ForgetProblems(
+    uint32 module, Span<const ControlRigModuleProblem::Kind> kinds) noexcept {
+    for (usize index = known_.Size(); index-- > 0;) {
+        if (known_[index].module != entries_[module].original) {
+            continue;
+        }
+
+        for (const ControlRigModuleProblem::Kind kind : kinds) {
+            if (known_[index].kind == kind) {
+                (void)known_.TryRemoveAt(index);
+                break;
+            }
+        }
+    }
+}
+
 Result<void> ControlRigModuleDraft::Detach(uint32 module, Changes& changes) noexcept {
     entries_[module].parent = Name();
     while (!entries_[module].connections.IsEmpty()) {
@@ -289,6 +351,31 @@ Result<void> ControlRigModuleDraft::Detach(uint32 module, Changes& changes) noex
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ControlRigModuleDraft::DropInvalidTargets(uint32 module, usize connection,
+                                                       Changes& changes) noexcept {
+    Entry& entry = entries_[module];
+    Array<ControlRigTarget>& targets = entry.connections[connection].targets;
+    for (usize index = 0; index < targets.Size();) {
+        const RigElementKey key = targets[index].Key();
+        if (static_cast<uint32>(key.kind) < RigElementKindCount && key.name.IsValid() &&
+            !key.name.IsNone()) {
+            ++index;
+            continue;
+        }
+
+        if (auto pushed =
+                changes.TryPushBack({ControlRigModuleChange::Kind::Disconnected, entry.name,
+                                     entry.connections[connection].connector, key});
+            !pushed) {
+            return pushed;
+        }
+
+        (void)targets.TryRemoveAt(index);
+    }
+
+    return targets.IsEmpty() ? entry.connections.TryRemoveAt(connection) : Result<void>::Success();
 }
 
 Result<void> ControlRigModuleDraft::DropLateTargets(uint32 module, usize connection,
@@ -342,6 +429,8 @@ Result<bool> ControlRigModuleDraft::Drop(const ControlRigModuleProblem& problem,
         return changes.TryPushBack({kind, entries_[problem.module].name, item, RigElementKey{}});
     };
     switch (problem.kind) {
+    case Kind::InvalidTarget:
+        return finish(DropInvalidTargets(problem.module, problem.item, changes));
     case Kind::LaterTarget:
         return finish(DropLateTargets(problem.module, problem.item, changes));
     case Kind::UnknownConnector:
@@ -359,7 +448,8 @@ Result<bool> ControlRigModuleDraft::Drop(const ControlRigModuleProblem& problem,
     case Kind::UnknownBinding:
     case Kind::RepeatedBinding:
     case Kind::UnknownSource:
-    case Kind::WrongBinding: {
+    case Kind::WrongBinding:
+    case Kind::BindingCycle: {
         Array<ControlRigModuleBinding>& bindings = entries_[problem.module].bindings;
         auto noted = note(ChangeKind::BindingRemoved, bindings[problem.item].variable);
         return finish(noted ? bindings.TryRemoveAt(problem.item) : Move(noted));
@@ -381,10 +471,17 @@ Result<void> ControlRigModuleDraft::DropBroken(Changes& changes) noexcept {
         const usize first = changes.Size();
         bool isDropped = false;
         ErrorCode rejection = ErrorCode::None;
+        // 돌고 도는 변수 잇기는 하나만 끊으면 풀린다. 나머지를 다 뺀 뒤에 다시 보고 뺀다.
+        const ControlRigModuleProblem* cycle = nullptr;
         // 한 목록의 잘못은 번호가 커지는 차례이므로, 뒤에서부터 빼면 앞의 번호가 맞다.
         for (usize index = problems.Size(); index-- > 0;) {
             const ControlRigModuleProblem& problem = problems[index];
-            if (IsKnown(problem)) {
+            if (IsKnown(problem, problems.View())) {
+                continue;
+            }
+
+            if (problem.kind == ControlRigModuleProblem::Kind::BindingCycle) {
+                cycle = cycle != nullptr ? cycle : &problem;
                 continue;
             }
 
@@ -397,6 +494,15 @@ Result<void> ControlRigModuleDraft::DropBroken(Changes& changes) noexcept {
             if (!dropped.Value() && problem.IsError()) {
                 rejection = control_rig_module_draft::ErrorOf(problem.kind);
             }
+        }
+
+        if (!isDropped && cycle != nullptr) {
+            auto dropped = Drop(*cycle, changes);
+            if (!dropped) {
+                return Result<void>::Failure(dropped.Error());
+            }
+
+            isDropped = true;
         }
 
         // 알리는 차례는 목록의 차례다.

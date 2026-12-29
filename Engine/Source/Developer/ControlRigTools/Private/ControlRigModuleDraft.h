@@ -92,6 +92,18 @@ public:
     // 연결 하나를 끊고 대상마다 알린다. 오류: OutOfMemory.
     Result<void> Disconnect(uint32 module, usize connection, Changes& changes) noexcept;
 
+    // connector의 항목을 모두 끊는다. 하나만 끊으면 겹쳐 적은 다음 항목이 대신 이어진다. 오류:
+    // OutOfMemory.
+    Result<void> DisconnectAll(uint32 module, Name connector, Changes& changes) noexcept;
+
+    // 모듈을 뿌리로, 목록의 끝으로 옮긴다. 자손은 함께 옮겨 돈다. 번호는 마지막 것이 된다. 뒤에
+    // 돌게 되어 쓸 수 없는 연결은 DropBroken이 끊는다. 오류: OutOfMemory.
+    Result<void> MoveToEnd(uint32 module) noexcept;
+
+    // 전부터 있던 module의 잘못 가운데 kinds인 것을 새 것으로 본다. 명령이 그 자리를 새로 정했을 때
+    // 부른다.
+    void ForgetProblems(uint32 module, Span<const ControlRigModuleProblem::Kind> kinds) noexcept;
+
     // 모듈의 연결을 모두 끊고 뿌리로 옮긴다. 기본 커넥터를 끊은 것이다. 오류: OutOfMemory.
     Result<void> Detach(uint32 module, Changes& changes) noexcept;
 
@@ -110,10 +122,13 @@ public:
 private:
     // 초안을 읽어 잘못을 모두 담는다. 오류: OutOfMemory, 이름 풀의 오류.
     Result<void> ReadProblems(Array<ControlRigModuleProblem>& out) const noexcept;
-    // 고치기 전부터 있던 것인지다.
-    bool IsKnown(const ControlRigModuleProblem& problem) const noexcept;
+    // 고치기 전부터 있던 것인지다. problems는 지금 있는 것 모두다.
+    bool IsKnown(const ControlRigModuleProblem& problem,
+                 Span<const ControlRigModuleProblem> problems) const noexcept;
     // 거짓이면 뺄 수 있는 것이 아니다.
     Result<bool> Drop(const ControlRigModuleProblem& problem, Changes& changes) noexcept;
+    // 쓸 수 없는 대상만 끊는다.
+    Result<void> DropInvalidTargets(uint32 module, usize connection, Changes& changes) noexcept;
     // 자기나 뒤에 도는 모듈의 대상만 끊는다.
     Result<void> DropLateTargets(uint32 module, usize connection, Changes& changes) noexcept;
     // 모듈마다 도는 차례의 번호다. 오류: OutOfMemory.

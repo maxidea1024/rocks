@@ -19,7 +19,8 @@ namespace rocks {
 //   잘못은 그대로 둔다.
 // - 실패하면 에셋은 그대로이고 result는 비어 있다. 고친 뒤에는 다시 컴파일해야 한다.
 // - 커넥터를 잇는 명령은 rig를 만들어 보므로, rig와 모듈 rig들이 컴파일되어 있고 목록에 오류가
-//   없어야 한다. 아니면 NotReady다. FindControlRigConnectorTargets와 같다.
+//   없어야 한다. 아니면 NotReady다. FindControlRigConnectorTargets와 같다. 고치고 다시 컴파일하지
+//   않은 rig는 알아내지 못하고 앞에 컴파일한 그래프로 본다. 부르기 전에 고친 rig를 컴파일한다.
 // - 모든 명령의 오류: 모듈이 없음 NotFound, rig의 요소에 잘못이 있음 InvalidArgument, OutOfMemory,
 //   이름 풀의 오류. 스레드: rig의 소유 스레드.
 //
@@ -46,7 +47,8 @@ AddControlRigModule(const ControlRigModuleEditContext& context, ObjectHandle rig
                     ControlRigModuleEditResult& result) noexcept;
 
 // 커넥터 하나를 targets에 잇는다. 앞에 이은 것은 바뀐다. 기본 커넥터면 이은 요소의 모듈을 부모로
-// 삼고(바탕의 요소면 부모는 그대로다) 나머지 커넥터를 저절로 잇는다.
+// 삼고(바탕의 요소면 부모는 그대로다) 나머지 커넥터를 저절로 잇는다. 뒤에 도는 모듈이 Import
+// Bones로 만드는 본이면, 이어지도록 모듈을 뿌리의 끝으로 옮기고 알린다.
 //
 // 오류: 커넥터가 없음 NotFound, targets가 비었거나 겹치거나 이을 수 없는 것이 있거나 하나만 잇는
 // 커넥터에 여럿임 InvalidArgument, NotReady, CapacityExceeded(만들기가 명령의 한도에 걸렸다).
@@ -56,8 +58,8 @@ ConnectControlRigModule(const ControlRigModuleEditContext& context, ObjectHandle
                         ControlRigModuleEditResult& result) noexcept;
 
 // 기본 커넥터를 이은 모듈의 나머지 커넥터를 저절로 잇는다(18.8절). 이미 이은 것은 아직 이을 수
-// 있으면 그대로다. 기본 커넥터를 잇지 않았으면 아무 일도 하지 않는다. 오류: NotReady,
-// CapacityExceeded.
+// 있거나 지금 만들어지지 않는 요소면 그대로다. 기본 커넥터를 잇지 않았으면 아무 일도 하지 않는다.
+// 오류: NotReady, CapacityExceeded.
 ROCKS_CONTROLRIGTOOLS_API Result<void>
 AutoConnectControlRigModule(const ControlRigModuleEditContext& context, ObjectHandle rig,
                             Name module, ControlRigModuleEditResult& result) noexcept;
@@ -85,7 +87,8 @@ MoveControlRigModule(const ControlRigModuleEditContext& context, ObjectHandle ri
                      Name parent, Name before, ControlRigModuleEditResult& result) noexcept;
 
 // 모듈의 이름을 바꾸고, 이 에셋에서 옛 이름을 적은 곳을 모두 고친다: 자식의 부모, 연결, 변수
-// 잇기, 모듈에 준 값과 바탕의 변수에 든 요소. 게임과 다른 에셋이 적은 이름은 고치지 못한다.
+// 잇기, 모듈에 준 값, 바탕의 변수와 요소의 메타데이터에 든 요소. 대소문자만 바꿔도 된다. 게임과
+// 다른 에셋이 적은 이름은 고치지 못한다.
 //
 // 오류: 이름이 이미 있거나 바탕의 요소와 이름이 같아짐 AlreadyExists, 이름이 비었거나 '/'가 있음
 // InvalidArgument, 이름이 너무 길어짐 CapacityExceeded.
@@ -94,7 +97,8 @@ RenameControlRigModule(const ControlRigModuleEditContext& context, ObjectHandle 
                        Name name, ControlRigModuleEditResult& result) noexcept;
 
 // 모듈의 rig를 바꾼다. 새 rig에 맞는 값, 변수 잇기, 연결만 지킨다. 연결은 이을 수 있는지도 다시
-// 본다. 다만 컴파일되지 않은 rig가 있으면 커넥터가 있는지만 본다.
+// 본다. 지금 만들어지지 않는 요소에 이은 것은 둔다. 컴파일되지 않은 rig가 있거나 목록에 전부터 있던
+// 오류가 남아 있으면 커넥터가 있는지만 본다.
 //
 // 오류: 모듈 rig가 없음 NotFound, 커넥터가 없는 rig이거나 조립 rig이거나 rig 자신임
 // InvalidArgument, 바탕의 요소와 이름이 같아짐 AlreadyExists, 이름이 너무 길어짐

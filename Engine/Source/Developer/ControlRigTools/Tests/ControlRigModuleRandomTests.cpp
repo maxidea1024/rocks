@@ -9,77 +9,15 @@ namespace control_rig_module_random_tests {
 using namespace rocks;
 using namespace rocks::rig_tools_test;
 
-// 모듈 목록의 내용이다.
-struct ListContent {
-    explicit ListContent(Allocator& allocator) noexcept : names(allocator), numbers(allocator) {
-    }
-
-    void AddName(Name name) noexcept {
-        CHECK(names.TryPushBack(name));
-    }
-
-    void AddNumber(double number) noexcept {
-        CHECK(numbers.TryPushBack(number));
-    }
-
-    bool operator==(const ListContent& other) const noexcept {
-        bool isSame = names.Size() == other.names.Size() && numbers.Size() == other.numbers.Size();
-        for (usize index = 0; isSame && index < names.Size(); ++index) {
-            isSame = names[index] == other.names[index];
-        }
-
-        for (usize index = 0; isSame && index < numbers.Size(); ++index) {
-            isSame = numbers[index] == other.numbers[index];
-        }
-
-        return isSame;
-    }
-
-    Array<Name> names;
-    Array<double> numbers;
-};
-
 struct RandomScene final : ModuleEditScene {
     explicit RandomScene(uint64 seed) noexcept : random(seed), previous(env.allocator) {
+        AddConnector(leg, "extras").isArray = true;
+        LastConnector(leg).isOptional = true;
+        ready = ready && Compile(leg);
     }
 
     uint32 Below(usize count) noexcept {
         return random.NextUInt32Below(static_cast<uint32>(count));
-    }
-
-    ListContent Content() noexcept {
-        ListContent content(env.allocator);
-        for (usize index = 0; index < Rig().modules.Size(); ++index) {
-            const ControlRigModuleEntry& module = Rig().modules[index];
-            content.AddName(module.name);
-            content.AddName(module.parent);
-            content.AddNumber(module.rig.Handle() == leg.object ? 1.0 : 0.0);
-            content.AddNumber(static_cast<double>(module.values.Size()));
-            content.AddNumber(static_cast<double>(module.connections.Size()));
-            content.AddNumber(static_cast<double>(module.bindings.Size()));
-            for (const ControlRigModuleValue& value : module.values) {
-                content.AddName(value.variable);
-                for (const double number : value.value.numbers) {
-                    content.AddNumber(number);
-                }
-            }
-
-            for (const ControlRigModuleConnection& connection : module.connections) {
-                content.AddName(connection.connector);
-                for (const ControlRigTarget& target : connection.targets) {
-                    content.AddNumber(static_cast<double>(target.kind));
-                    content.AddName(target.name);
-                }
-            }
-
-            for (const ControlRigModuleBinding& binding : module.bindings) {
-                content.AddName(binding.variable);
-                content.AddName(binding.sourceModule);
-                content.AddName(binding.sourceVariable);
-            }
-        }
-
-        return content;
     }
 
     // 목록에 있는 이름이다. 드물게 없는 이름과 빈 이름을 준다.
@@ -118,11 +56,64 @@ struct RandomScene final : ModuleEditScene {
         return Socket(text.View());
     }
 
+    bool HasBinding(const ControlRigModuleEntry& module) noexcept {
+        return !module.bindings.IsEmpty();
+    }
+
+    // 명령 사이에 사람이 값과 변수 잇기를 더한 것처럼 한다. 이미 받는 변수에서는 받지 않으므로 돌고
+    // 돌지 않는다.
+    void EditVariables() noexcept {
+        const usize count = Rig().modules.Size();
+        if (count == 0) {
+            return;
+        }
+
+        ControlRigModuleEntry& module = Rig().modules[Below(count)];
+        const ControlRigModuleEntry& source = Rig().modules[Below(count)];
+        const bool isLeg = module.rig.Handle() == leg.object;
+        if (isLeg && module.values.IsEmpty()) {
+            ControlRigModuleValue value(env.allocator);
+            value.variable = env.N("offset");
+            value.type = RigValueType::Vec3;
+            const double numbers[] = {static_cast<double>(1 + Below(9)), 2.0, 3.0};
+            CHECK(value.value.numbers.TryAppend(numbers));
+            CHECK(module.values.TryPushBack(Move(value)));
+        }
+
+        if (HasBinding(module) || HasBinding(source) || &module == &source) {
+            return;
+        }
+
+        const bool isOwn = Below(2) == 0;
+        ControlRigModuleBinding binding;
+        binding.variable = env.N("speed");
+        binding.sourceModule = isOwn ? Name() : source.name;
+        binding.sourceVariable = isOwn ? env.N("pace_l") : env.N("speed");
+        CHECK(module.bindings.TryPushBack(binding));
+    }
+
+    // 잇지 않은 커넥터와 뒤의 모듈에서 받는 변수만 경고한다.
+    bool HasExpectedWarnings() noexcept {
+        usize unconnected = 0;
+        for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
+            const bool isLate = item.message.View().Contains("runs later, so it is");
+            const bool isEmpty = item.message.View().Contains("is not connected");
+            if (item.severity != nodegraph::GraphDiagnosticSeverity::Warning || isLate == isEmpty) {
+                return false;
+            }
+
+            unconnected += isEmpty ? 1 : 0;
+        }
+
+        return unconnected == EmptyConnectors();
+    }
+
     ErrorCode Step() noexcept {
         const ControlRigModuleEditContext context = Context();
         const ObjectHandle owner = rig.object;
-        const StringView connectors[] = {"base", "end", "pole"};
-        const Name connector = env.N(connectors[Below(3)]);
+        const StringView connectors[] = {"base", "end", "pole", "extras"};
+        const uint32 chosen = Below(4);
+        const Name connector = env.N(connectors[chosen]);
         const Name module = SomeModule();
         // 목록이 길어지면 뺀다.
         const uint32 kind = Rig().modules.Size() > 9 ? 0 : Below(10);
@@ -148,9 +139,10 @@ struct RandomScene final : ModuleEditScene {
             return MirrorControlRigModule(context, owner, module, options, result).Error();
         }
         case 7: {
-            const RigElementKey target = SomeTarget();
+            const RigElementKey targets[] = {SomeTarget(), SomeTarget()};
+            const usize count = chosen == 3 ? 1 + Below(2) : 1;
             return ConnectControlRigModule(context, owner, module, connector,
-                                           Span<const RigElementKey>(&target, 1), result)
+                                           Span<const RigElementKey>(targets, count), result)
                 .Error();
         }
         default:
@@ -169,7 +161,9 @@ struct RandomScene final : ModuleEditScene {
             const bool isLeg = module.rig.Handle() == leg.object;
             usize connected = 0;
             for (const ControlRigModuleConnection& connection : module.connections) {
-                connected += connection.connector == env.N("pole") ? 0 : 1;
+                const bool isOptional = connection.connector == env.N("pole") ||
+                                        connection.connector == env.N("extras");
+                connected += isOptional ? 0 : 1;
             }
 
             count += (isLeg ? 2 : 1) - connected;
@@ -179,7 +173,7 @@ struct RandomScene final : ModuleEditScene {
     }
 
     RandomStream random;
-    ListContent previous;
+    ModuleListContent previous;
 };
 
 // 명령은 잘못을 남기지 않고, 실패하면 아무것도 바꾸지 않는다.
@@ -190,6 +184,10 @@ TEST(ControlRigModuleRandom_CommandsLeaveNoErrors) {
         RandomScene scene(seed);
         REQUIRE(scene.ready);
         for (uint32 round = 0; round < 120; ++round) {
+            if (round % 5 == 0) {
+                scene.EditVariables();
+            }
+
             scene.previous = scene.Content();
             const ErrorCode error = scene.Step();
             if (error != ErrorCode::None) {
@@ -203,7 +201,7 @@ TEST(ControlRigModuleRandom_CommandsLeaveNoErrors) {
 
             ++done;
             REQUIRE(scene.Compile(scene.rig));
-            REQUIRE(scene.diagnostics.items.Size() == scene.EmptyConnectors());
+            REQUIRE(scene.HasExpectedWarnings());
         }
     }
 

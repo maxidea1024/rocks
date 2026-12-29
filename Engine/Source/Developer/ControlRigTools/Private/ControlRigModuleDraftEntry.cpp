@@ -61,11 +61,22 @@ ControlRigModuleView ControlRigModuleDraftEntry::View() const noexcept {
 
 usize ControlRigModuleDraftEntry::FindConnection(Name connector) const noexcept {
     usize index = 0;
-    while (index < connections.Size() && connections[index].connector != connector) {
+    while (index < connections.Size() &&
+           (connections[index].connector != connector || connections[index].targets.IsEmpty())) {
         ++index;
     }
 
     return index;
+}
+
+bool ControlRigModuleDraftEntry::Mentions(Name connector) const noexcept {
+    for (const ControlRigModuleConnection& connection : connections) {
+        if (connection.connector == connector) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks

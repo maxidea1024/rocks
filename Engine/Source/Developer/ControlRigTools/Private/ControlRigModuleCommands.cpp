@@ -38,6 +38,32 @@ Result<ControlRigConnectorInfo> FindNamedConnector(const Draft& draft, uint32 mo
                                   : FindRigConnector(draft, module, connector);
 }
 
+// 바탕의 요소에 이은 모듈을 그 요소가 있는 자리로 옮긴다. 뒤에 도는 모듈이 Import Bones로 만드는
+// 본이면 지금 자리에서는 이어지지 않는다. module은 옮긴 뒤의 번호가 된다.
+Edited RunAfterTargets(Draft& draft, uint32& module, uint32 connector,
+                       Draft::Changes& changes) noexcept {
+    const auto last = static_cast<uint32>(draft.Entries().Size() - 1);
+    if (module == last && IsEmptyName(draft.Entries()[module].parent)) {
+        return Edited::Success();
+    }
+
+    auto built = AreTargetsBuilt(draft, module, connector);
+    if (!built || built.Value()) {
+        return built ? Edited::Success() : Edited::Failure(built.Error());
+    }
+
+    if (auto pushed = changes.TryPushBack(
+            {Change::Kind::ModuleMoved, draft.Entries()[module].name, Name(), {}});
+        !pushed) {
+        return pushed;
+    }
+
+    // 이을 곳을 찾은 자리와 같다(SearchConnectorTargets).
+    auto moved = draft.MoveToEnd(module);
+    module = last;
+    return moved;
+}
+
 Edited Connect(Draft& draft, uint32 module, const ControlRigConnectorInfo& connector,
                Span<const RigElementKey> targets, Draft::Changes& changes) noexcept {
     if (targets.IsEmpty() || (targets.Size() != 1 && !connector.isArray) || HasRepeats(targets)) {
@@ -67,6 +93,8 @@ Edited Connect(Draft& draft, uint32 module, const ControlRigConnectorInfo& conne
 
     if (owner.Value() != Draft::None) {
         draft.Entries()[module].parent = draft.Entries()[owner.Value()].name;
+    } else if (auto placed = RunAfterTargets(draft, module, connector.index, changes); !placed) {
+        return placed;
     }
 
     // 옮겨 가면서 뒤에 돌게 된 모듈의 것을 먼저 끊어야 다시 만들 수 있다.
@@ -196,22 +224,17 @@ Result<void> DisconnectControlRigModule(const ControlRigModuleEditContext& conte
     using namespace control_rig_module_commands;
     return EditControlRigModule(
         context, rig, module, result, [&](Draft& draft, uint32 entry) noexcept {
-            ControlRigModuleDraftEntry& target = draft.Entries()[entry];
-            const usize connection = target.FindConnection(connector);
-            const bool isConnected = connection != target.connections.Size();
+            const ControlRigModuleDraftEntry& target = draft.Entries()[entry];
             auto found = FindNamedConnector(draft, entry, connector);
             // 모듈 rig에서 없어진 커넥터의 연결도 지울 수 있게 한다.
-            if (!found && (found.Error() != ErrorCode::NotFound || !isConnected)) {
+            if (!found && (found.Error() != ErrorCode::NotFound || !target.Mentions(connector))) {
                 return Edited::Failure(found.Error());
             }
 
-            if (!isConnected) {
-                return Edited::Success();
-            }
-
-            auto cut = found && found.Value().isPrimary
+            const bool isConnected = target.FindConnection(connector) != target.connections.Size();
+            auto cut = isConnected && found && found.Value().isPrimary
                            ? draft.Detach(entry, result.changes)
-                           : draft.Disconnect(entry, connection, result.changes);
+                           : draft.DisconnectAll(entry, connector, result.changes);
             return cut ? draft.DropBroken(result.changes) : Move(cut);
         });
 }
@@ -289,20 +312,25 @@ Result<void> ReplaceControlRigModule(const ControlRigModuleEditContext& context,
                                      Name module, ObjectHandle moduleRig,
                                      ControlRigModuleEditResult& result) noexcept {
     using namespace control_rig_module_commands;
-    return EditControlRigModule(context, rig, module, result,
-                                [&](Draft& draft, uint32 entry) noexcept {
-                                    draft.Entries()[entry].rig = moduleRig;
-                                    if (auto dropped = draft.DropBroken(result.changes); !dropped) {
-                                        return dropped;
-                                    }
+    return EditControlRigModule(
+        context, rig, module, result, [&](Draft& draft, uint32 entry) noexcept {
+            draft.Entries()[entry].rig = moduleRig;
+            // 앞의 rig도 쓸 수 없었다고 새 rig의 잘못까지 받지 않는다.
+            using Kind = ControlRigModuleProblem::Kind;
+            constexpr Kind Kinds[] = {Kind::MissingRig, Kind::SelfRig,     Kind::NotModuleRig,
+                                      Kind::BrokenRig,  Kind::NameTooLong, Kind::TakenName};
+            draft.ForgetProblems(entry, Kinds);
+            if (auto dropped = draft.DropBroken(result.changes); !dropped) {
+                return dropped;
+            }
 
-                                    auto checked = DropInvalidTargets(draft, entry, result.changes);
-                                    if (!checked && checked.Error() != ErrorCode::NotReady) {
-                                        return checked;
-                                    }
+            auto checked = DropInvalidTargets(draft, entry, result.changes);
+            if (!checked && checked.Error() != ErrorCode::NotReady) {
+                return checked;
+            }
 
-                                    return draft.DropBroken(result.changes);
-                                });
+            return draft.DropBroken(result.changes);
+        });
 }
 
 } // namespace rocks
