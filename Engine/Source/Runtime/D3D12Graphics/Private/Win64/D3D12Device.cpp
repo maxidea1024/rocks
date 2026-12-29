@@ -670,6 +670,7 @@ Result<uint32> D3D12Device::PickCommandAllocator() noexcept {
     }
     // 소유 스레드만 GPU를 기다린다. 다른 스레드(생성·갱신)는 자리가 없으면 Busy다.
     if (oldest == NumericLimits<uint32>::Max() || !ownership_.IsOwner()) {
+        ReportAllocatorBusy();
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
     const uint64 start = platform::MonotonicNanoseconds();
@@ -691,6 +692,18 @@ void D3D12Device::ReportAllocatorWait(uint64 elapsed) noexcept {
                  "Recording waited {Elapsed} us for the GPU ({Count} so far): all {Limit} command "
                  "allocators are in use",
                  elapsed / 1'000u, allocatorWaits_, MaxCommandAllocators);
+}
+
+void D3D12Device::ReportAllocatorBusy() noexcept {
+    ++allocatorBusy_;
+    if (allocatorBusy_ > AllocatorWaitReports && allocatorBusy_ % AllocatorWaitEvery != 0) {
+        return;
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Recording failed as Busy ({Count} so far): all {Limit} command allocators are in "
+                 "use and this thread does not wait for the GPU",
+                 allocatorBusy_, MaxCommandAllocators);
 }
 
 // 소유 스레드가 value 완료를 직접 기다린다(업로드·readback·WaitIdle·저장소 재사용).

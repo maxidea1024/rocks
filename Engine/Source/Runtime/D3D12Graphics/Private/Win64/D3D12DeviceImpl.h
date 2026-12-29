@@ -1160,6 +1160,8 @@ private:
     void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
     // 기록 저장소가 모자라 GPU를 기다린 시간을 로그에 남긴다.
     void ReportAllocatorWait(uint64 elapsed) noexcept;
+    // 상한에 닿았고 기다릴 수 없는 스레드라 Busy로 실패한 것을 세고 드문드문 로그로 남긴다.
+    void ReportAllocatorBusy() noexcept;
     // Direct present 하나를 기록한다. shown은 Present가 돌아온 시각이다.
     void RecordDirectPresent(SwapChainRecord& record, uint64 shown) noexcept;
 
@@ -1541,6 +1543,7 @@ private:
     // 오래 막힌 present 수다(ReportSlowPresent).
     uint64 slowPresents_ = 0;
     uint64 allocatorWaits_ = 0;
+    uint64 allocatorBusy_ = 0;
     TextureHandle white_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
