@@ -25,6 +25,7 @@
 | 모듈 | 내용 |
 | --- | --- |
 | `NetTestFixtures` | `NetTestBed`(프로세스 안 서버 + 클라이언트 N, 메모리 소켓, tick 수동 진행 — 11.4절) |
+| `NetLoad` | 부하 장면: 전용 서버 엔진과 엔진 없는 봇을 메모리 소켓으로 잇고 단계마다 잰다(7.34절). `Programs/NetBench`가 쓴다 |
 | `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `net-query`(서버 상태 질의와 LAN 찾기, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
 | `NetMatchService` | 매치메이킹 서버 로직(12·13장). `NetMatchClient`(메시지)까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
 

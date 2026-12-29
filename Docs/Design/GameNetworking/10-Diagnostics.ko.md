@@ -82,7 +82,7 @@ public:
 | 예측 | `predict.matched`·`corrections`·`snaps`·`skipped`, `predict.resim_ticks`(히스토그램), `predict.error_cm`(히스토그램), `predict.resim_ms` | C·0 |
 | 되감기 | `rewind.queries`, `rewind.clamped`·`clamped_ms`, `rewind.candidates`, `rewind.ns`, `rewind.history_bytes` | H·0 |
 | tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.network_ms`, `tick.stage.<단계>.ms`(2.6·7.33절의 단계마다)·`work_ms`, `tick.stage.workers` | H·0, 단계별은 1 |
-| 메모리 | `mem.store_bytes`, `mem.connection_bytes`, `mem.record_pool_bytes`, `mem.history_bytes`, `mem.capture_bytes`, `mem.tick_allocs` | H·0 |
+| 메모리 | `mem.total_bytes`, `mem.store_bytes`, `mem.connection_bytes`, `mem.record_pool_bytes`, `mem.history_bytes`, `mem.capture_bytes`, `mem.tick_allocs` | H·1 |
 
 - 표의 이름은 각 장에서 언급한 것과 같다. 새 계측 지점을 더할 때는 이 표에 먼저 올린다.
 - 클라이언트도 같은 통계를 가진다(연결이 하나다).

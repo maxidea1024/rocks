@@ -179,6 +179,11 @@ public:
         return publisher_;
     }
 
+    // 소켓의 통계(Lane 범위)다.
+    const NetStatBlock& LaneStats() const noexcept {
+        return lane_;
+    }
+
     // 단계마다의 시간이다. 구간을 여닫고 게시하는 것은 끝점을 가진 쪽이다. 열지 않으면 재지 않는다.
     NetStageClock& Stages() noexcept {
         return stages_;
