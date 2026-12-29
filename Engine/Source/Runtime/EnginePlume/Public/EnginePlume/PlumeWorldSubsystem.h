@@ -26,6 +26,7 @@
 namespace rocks {
 
 class PlumeDebugLineSource;
+class PlumeUvMappingCache;
 
 // Plume phase 수다(PrePhysics·PostPhysics·LateUpdate·PreRender — Docs/Design/Plume/08-Simulation/
 // 08.22-Pu5hWorldAndComponent.ko.md 8.22.3절).
@@ -213,6 +214,11 @@ public:
     // subsystem이 없어질 때까지 산다(초기화 전 null). 정리는 LineBatchSubsystem에서 뗀다.
     PlumeDebugLineSource* DebugLines() const noexcept;
 
+    // 이 World의 UV 매핑 캐시다(EnginePlume 내부 — StaticMesh 포트 tick이 매핑을 연다,
+    // Docs/Design/Plume/09-DataPorts/09.20.9-Pu8g3UvMapping.ko.md "World 캐시"). Initialize가
+    // 만들고 phase 0 시작마다 캐시만 쥔 항목을 지운다. 정리는 모두 놓는다(초기화 전 null).
+    PlumeUvMappingCache* UvMappings() const noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // ---- 편집기 시점(Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.7절) ----
     // 이 World를 보는 편집기 viewport의 시점을 둔다(Strata가 프레임마다 넣는다). player 카메라가
@@ -351,6 +357,10 @@ private:
     // 디버그 선 공급자다(9.19.8절). 호스트보다 먼저 선언한다: 호스트가 없어질 때 인스턴스가 이
     // 공급자에서 자기 선을 뺀다.
     UniquePtr<PlumeDebugLineSource> debugLines_;
+    // UV 매핑 캐시다(9.20.9절). 매핑은 메시 lease를 쥐므로 AssetManager보다 먼저 놓여야 한다:
+    // 캐시는 정리(Cleanup)가 비우고, 인스턴스가 쥔 매핑은 호스트가 인스턴스를 없앨 때 놓인다(둘 다
+    // World가 AssetManager보다 먼저 끝나는 동안). 인스턴스는 매핑을 놓을 때 캐시에 닿지 않는다.
+    UniquePtr<PlumeUvMappingCache> uvMappings_;
     // 호스트는 표 뒤에 선언한다: 먼저 없어져야 이미터가 놓는 추정 기록·공유 값이 살아 있다.
     UniquePtr<PlumeSimulationHost> host_;
     usize liveEffects_ = 0;

@@ -581,4 +581,18 @@ TEST(PlatformWindow_AccessibilityStopsWhenDisabled) {
     CHECK(!window->IsAccessibilityActive());
 }
 
+// OS가 이벤트 객체를 늦게 놓아도 시험의 할당자에는 남은 것이 없다(할당자가 먼저 사라져도 된다).
+TEST(PlatformWindow_AccessibilityClosedEventsKeepNoStorage) {
+    SystemAllocator allocator;
+    bool held = false;
+    auto ran = testing::HoldClosedAccessibilityEvents(
+        allocator, Delegate<void()>::CreateLambda([&]() noexcept {
+            held = true;
+            CHECK(allocator.Stats().totalAllocations != 0);
+            CHECK(allocator.Stats().liveAllocations == 0);
+        }));
+    CHECK(held == static_cast<bool>(ran));
+    CHECK(ran || ran.Error() == ErrorCode::Unsupported);
+}
+
 } // namespace rocks::platform::accessibilitywindowtests

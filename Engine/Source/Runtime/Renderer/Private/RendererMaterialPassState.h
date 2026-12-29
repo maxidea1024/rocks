@@ -15,6 +15,7 @@
 namespace rocks::render {
 
 struct RenderMaterial;
+struct RuntimeVirtualTexturePageTargets;
 
 // pass 하나에서 머티리얼 그리기의 상태를 정하는 값이다.
 struct MaterialPassStateDesc {
@@ -46,6 +47,9 @@ struct MaterialPassStateDesc {
     bool dualSourceBlending = false;
     // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 읽지 않는다).
     CustomDepthStencil customDepthStencil;
+    // 가상 텍스처 페이지의 target이다. 그 pass(RuntimeVirtualTexture)만 읽고, 그때는 material과
+    // 함께 반드시 준다.
+    const RuntimeVirtualTexturePageTargets* pageTargets = nullptr;
     // view 표본 수와 장면 깊이·velocity 형식이다.
     uint32 viewSamples = 1;
     graphics::PixelFormat sceneDepthFormat = graphics::PixelFormat::Unknown;

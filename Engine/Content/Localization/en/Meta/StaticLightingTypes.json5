@@ -157,7 +157,7 @@
       "context": "rocks::LightBakeWorldSettings::maxBounces Help"
     },
     "b3289d20-6f02-1e04-9f30-864165944d11": {
-      "source": "Bricks far from geometry are culled above this memory.",
+      "source": "Bricks far from geometry are culled above this memory. The limit covers the whole map, so raise it for large streamed levels.",
       "context": "rocks::LightBakeWorldSettings::volumeLightmapMaximumBrickMemoryMiB Help"
     },
     "b52f10aa-5a03-57fe-3b9e-48b782ee866c": {

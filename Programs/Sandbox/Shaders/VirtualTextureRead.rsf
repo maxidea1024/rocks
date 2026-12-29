@@ -1,0 +1,77 @@
+// 가상 텍스처 self-test가 화면을 그리는 PS다(VirtualTextureSelfTest.cpp). 화면 축에 나란한 사각형으로 가상 텍스처를 읽고,
+// FeedbackPS는 원한 페이지를 피드백 판에 적는다.
+#include "/Engine/Private/VirtualTexture/VirtualTextureCommon.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh"
+
+struct VirtualTextureReadConstants {
+    // VirtualTextureLookupConstants다.
+    float4 pages;
+    float4 tile;
+    float4 pool;
+    // VirtualTextureFeedbackConstants다.
+    uint4 selection;
+    uint4 board;
+    // 화면 왼쪽 위의 UV와 픽셀마다의 변화량이다.
+    float4 view;
+};
+
+ROCKS_ROOT_CONSTANTS(VirtualTextureReadConstants, Read);
+
+Texture2D<uint> PageTable;
+Texture2D<float4> Pages;
+SamplerState PagesSampler;
+Texture2D<float> Levels;
+SamplerState LevelsSampler;
+
+struct VirtualTextureReadOutput {
+    float4 page : SV_Target0;
+    // 두 번째 layer, 찾았는지, 0, 1이다.
+    float4 level : SV_Target1;
+};
+
+struct VirtualTextureReadPosition {
+    float2 uv;
+    float2 dx;
+    float2 dy;
+    uint level;
+};
+
+VirtualTextureReadPosition PositionOf(VirtualTextureLookup lookup, uint2 pixel) {
+    VirtualTextureReadPosition position;
+    position.uv = ClampVirtualTextureUv(lookup, Read.view.xy + (float2(pixel) + 0.5) * Read.view.zw);
+    position.dx = float2(Read.view.z, 0.0);
+    position.dy = float2(0.0, Read.view.w);
+    position.level = VirtualTextureLevelIndex(lookup, VirtualTextureLevel(lookup, position.dx, position.dy));
+    return position;
+}
+
+VirtualTextureReadOutput ReadPages(VirtualTextureLookup lookup, VirtualTextureReadPosition position) {
+    const VirtualTexturePageSample found =
+        LoadVirtualTexturePage(PageTable, lookup, position.uv, position.dx, position.dy, position.level);
+    VirtualTextureReadOutput output;
+    output.page = Pages.SampleGrad(PagesSampler, found.uv, found.dx, found.dy);
+    output.level = float4(Levels.SampleGrad(LevelsSampler, found.uv, found.dx, found.dy), found.valid ? 1.0 : 0.0, 0.0, 1.0);
+    return output;
+}
+
+VirtualTextureReadOutput ReadPS(float4 position : SV_Position) {
+    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(Read.pages, Read.tile, Read.pool);
+    return ReadPages(lookup, PositionOf(lookup, uint2(position.xy)));
+}
+
+#if ROCKS_FEATURE_PIXEL_STORAGE
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture2D<uint> Board;
+
+VirtualTextureReadOutput FeedbackPS(float4 position : SV_Position) {
+    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(Read.pages, Read.tile, Read.pool);
+    const VirtualTextureFeedback feedback = MakeVirtualTextureFeedback(Read.selection, Read.board);
+    const uint2 pixel = uint2(position.xy);
+    const VirtualTextureReadPosition read = PositionOf(lookup, pixel);
+    if (VirtualTextureFeedbackSelects(feedback, pixel)) {
+        Board[VirtualTextureFeedbackCell(feedback, pixel, VirtualTextureFeedbackOpaqueColumn)] =
+            VirtualTextureRequestAt(lookup, read.uv, read.level);
+    }
+
+    return ReadPages(lookup, read);
+}
+#endif

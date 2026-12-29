@@ -10,6 +10,7 @@
 #include <RenderBase/DefaultTextureCache.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/GenerateMips.h>
+#include <RenderBase/MipGenerationRecord.h>
 #include <RenderBase/UtilityShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
@@ -138,11 +139,12 @@ TEST(RenderBase_UtilityShaderTypesRegistered) {
     REQUIRE(registry.Register(EngineShaderTypes()));
     REQUIRE(registry.Freeze());
     const uint64 hashes[] = {
-        GenerateMipsComputeType.hash,   GenerateMipsPixelType.hash,
-        ClearWritableComputeType.hash,  ClearRegionVertexType.hash,
-        ClearRegionPixelType.hash,      InitializeDispatchArgumentsComputeType.hash,
-        CopyDepthToColorPixelType.hash, CopyDepthPixelType.hash,
-        SolidColorPixelType.hash,       DepthOnlyPixelType.hash,
+        GenerateMipsComputeType.hash,      GenerateMipsPixelType.hash,
+        ClearWritableComputeType.hash,     ClearRegionVertexType.hash,
+        ClearRegionPixelType.hash,         InitializeDispatchArgumentsComputeType.hash,
+        CopyDepthToColorPixelType.hash,    CopyDepthPixelType.hash,
+        SolidColorPixelType.hash,          DepthOnlyPixelType.hash,
+        TerrainTargetHeightPixelType.hash, TerrainTargetWeightPixelType.hash,
         MissingShaderPixelType.hash};
     for (const uint64 hash : hashes) {
         CHECK(registry.Find(hash) != nullptr);
@@ -218,7 +220,7 @@ TEST(RenderBase_UtilityShaderTypesRegistered) {
 
     CHECK(clearGles == ClearDimensionCount * GlesStorageImageFormatCount);
     // 상수 구조체 크기(셰이더 생성 원문과 같은 배치).
-    CHECK(sizeof(GenerateMipsConstants) == 32 && sizeof(ClearWritableConstants) == 48 &&
+    CHECK(sizeof(GenerateMipsConstants) == 48 && sizeof(ClearWritableConstants) == 48 &&
           sizeof(ClearRegionConstants) == 32 && sizeof(DispatchArgumentsInitConstants) == 32 &&
           sizeof(SolidColorConstants) == 16);
 }
@@ -313,7 +315,7 @@ TEST(RenderBase_MipGenerationPathSelection) {
     REQUIRE(texture);
     const usize callsBefore = device.Calls().Size();
     CHECK(GenerateMips(device, shaders.set, cache, texture.Value(), rasterOnly,
-                       MipGenerationPath::Compute)
+                       MipGenerationFilter::Average, MipGenerationPath::Compute)
               .Error() == ErrorCode::Unsupported);
     CHECK(GenerateMips(device, shaders.set, cache, texture.Value(), single).Error() ==
           ErrorCode::InvalidArgument);
@@ -326,6 +328,34 @@ TEST(RenderBase_MipGenerationPathSelection) {
     device.Retire(texture.Value());
     cache.Clear();
     shaders.set.Retire();
+}
+
+// 상수: 원본과 대상 mip의 크기, 필터. slice 수는 배열은 층, cube는 면, 3D는 그 mip의 깊이다.
+TEST(RenderBase_MipGenerationConstantsAndSlices) {
+    using graphics::TextureUsage;
+    RecordingDevice device(Allocator_());
+    graphics::TextureDesc volume =
+        MipDesc(TextureDimension::Texture3D, PixelFormat::R32Float, TextureUsage::RenderTarget);
+    volume.width = 13;
+    volume.height = 5;
+    const GenerateMipsConstants first =
+        MipGenerationConstants(device, volume, 1, 3, MipGenerationFilter::Nearest);
+    CHECK(first.source.x == 13 && first.source.y == 5 && first.source.z == 8);
+    CHECK(first.destination.x == 6 && first.destination.y == 2 && first.destination.z == 4 &&
+          first.destination.w == 3);
+    CHECK(first.options.x == 1);
+    const GenerateMipsConstants last =
+        MipGenerationConstants(device, volume, 3, 0, MipGenerationFilter::Average);
+    CHECK(last.source.x == 3 && last.source.y == 1 && last.source.z == 2);
+    CHECK(last.destination.x == 1 && last.destination.y == 1 && last.destination.z == 1);
+    CHECK(last.options.x == 0);
+    CHECK(MipGenerationSlices(volume, 1) == 4 && MipGenerationSlices(volume, 3) == 1);
+    CHECK(MipGenerationSlices(MipDesc(TextureDimension::Texture2DArray, PixelFormat::R32Float,
+                                      TextureUsage::RenderTarget),
+                              2) == 2);
+    CHECK(MipGenerationSlices(MipDesc(TextureDimension::TextureCube, PixelFormat::R32Float,
+                                      TextureUsage::RenderTarget),
+                              1) == 6);
 }
 
 // clear 도우미의 기록 열과 오류다.

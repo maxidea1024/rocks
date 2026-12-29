@@ -324,6 +324,7 @@ Result<void> SetMaterialParameter(RenderMaterialScene& scene, RuntimeMaterialId 
                                 RuntimeMaterialMissing::Ignore);
     case RuntimeMaterialValueKind::DoubleVector:
     case RuntimeMaterialValueKind::Bool:
+    case RuntimeMaterialValueKind::VirtualTexture:
         break;
     }
 

@@ -5,9 +5,12 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <MaterialSchema/MaterialVirtualTextureOutput.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UiMaterialShaders.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderParameterLayout.h>
@@ -44,16 +47,61 @@ enum class BundleLighting : uint8 {
     All
 };
 
+// 피드백을 적는 퍼뮤테이션이 있는 PS와 그 번호다(VirtualTexture 7.8절).
+struct FeedbackPixel {
+    shader::ShaderTypeName type;
+    uint32 permutation = 0;
+};
+
+constexpr uint32 PlainWrites =
+    render::StaticLightingFeedbackPermutation(render::StaticLightingPolicy::None, true);
+constexpr uint32 LightmapWrites =
+    render::StaticLightingFeedbackPermutation(render::StaticLightingPolicy::Lightmap, true);
+constexpr uint32 VolumeWrites =
+    render::StaticLightingFeedbackPermutation(render::StaticLightingPolicy::Volume, true);
+constexpr uint32 Writes = render::VirtualTextureFeedbackPermutation(true);
+constexpr FeedbackPixel FeedbackPixels[] = {
+    {render::ForwardOpaquePixelType, PlainWrites},
+    {render::ForwardOpaquePixelType, LightmapWrites},
+    {render::GBufferPixelType, PlainWrites},
+    {render::GBufferPixelType, LightmapWrites},
+    {render::LayeredGBufferPixelType, PlainWrites},
+    {render::SingleLayerWaterForwardPixelType, PlainWrites},
+    {render::SingleLayerWaterGBufferPixelType, PlainWrites},
+    {render::TranslucentPixelType, PlainWrites},
+    {render::PolyteRadiaCardPixelType, Writes},
+    {render::DeferredDecalPixelType, Writes},
+    {render::DBufferDecalPixelType, Writes},
+    {render::DeferredDecalEmissivePixelType, Writes},
+    {render::DeferredDecalAmbientOcclusionPixelType, Writes},
+    {render::TranslucentVolumePixelType, PlainWrites},
+    {render::ForwardOpaquePixelType, VolumeWrites},
+    {render::GBufferPixelType, VolumeWrites},
+    {render::LayeredGBufferPixelType, LightmapWrites},
+    {render::LayeredGBufferPixelType, VolumeWrites},
+    {render::SingleLayerWaterForwardPixelType, LightmapWrites},
+    {render::SingleLayerWaterForwardPixelType, VolumeWrites},
+    {render::SingleLayerWaterGBufferPixelType, LightmapWrites},
+    {render::SingleLayerWaterGBufferPixelType, VolumeWrites},
+    {render::TranslucentPixelType, LightmapWrites},
+    {render::TranslucentPixelType, VolumeWrites},
+    {render::TranslucentVolumePixelType, LightmapWrites},
+    {render::TranslucentVolumePixelType, VolumeWrites}};
+constexpr uint32 FeedbackPixelCount = sizeof(FeedbackPixels) / sizeof(FeedbackPixels[0]);
+constexpr uint32 AllFeedbackPixels = (1u << FeedbackPixelCount) - 1u;
+
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
 // renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting, 정점 입력
-// vertexInput).
+// vertexInput, 가상 텍스처의 페이지를 그리는 PS의 퍼뮤테이션 bit virtualTexturePixels, 피드백을
+// 적는 퍼뮤테이션을 넣을 PS의 bit feedbackPixels — FeedbackPixels의 순서).
 struct BundleSet {
     explicit BundleSet(
         Span<const shader::ShaderTypeName> types,
         uint32 renderPaths = shader::ShaderRenderPathForwardPlus, uint32 renderTargets = 0,
         uint32 features = 0,
         shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash,
-        BundleLighting lighting = BundleLighting::None, uint32 sampledTextures = 0) noexcept
+        BundleLighting lighting = BundleLighting::None, uint32 sampledTextures = 0,
+        uint32 virtualTexturePixels = 0, uint32 feedbackPixels = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -63,7 +111,8 @@ struct BundleSet {
         Array<shader::ShaderLibraryValue> values(Allocator_());
         Array<shader::ShaderLibraryBuildEntry> entries(Allocator_());
         if (!layouts.TryReserve(types.Size()) || !values.TryReserve(types.Size() * 2) ||
-            !entries.TryReserve(types.Size() * render::StaticLightingPolicyCount)) {
+            !entries.TryReserve(types.Size() * render::StaticLightingPolicyCount * 2 +
+                                render::RuntimeVirtualTexturePassOutputCount)) {
             return;
         }
 
@@ -71,6 +120,14 @@ struct BundleSet {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
                                type.hash == render::GBufferPixelType.hash ||
                                type.hash == render::LayeredGBufferPixelType.hash ||
+                               type.hash == render::SingleLayerWaterForwardPixelType.hash ||
+                               type.hash == render::SingleLayerWaterGBufferPixelType.hash ||
+                               type.hash == render::TranslucentPixelType.hash ||
+                               type.hash == render::TranslucentVolumePixelType.hash ||
+                               type.hash == render::DeferredDecalPixelType.hash ||
+                               type.hash == render::DBufferDecalPixelType.hash ||
+                               type.hash == render::DeferredDecalEmissivePixelType.hash ||
+                               type.hash == render::DeferredDecalAmbientOcclusionPixelType.hash ||
                                type.hash == render::PolyteMaterialRasterPixelType.hash ||
                                type.hash == render::PolyteShadowMaterialPixelType.hash ||
                                type.hash == render::PolyteViewDepthMaterialPixelType.hash ||
@@ -79,11 +136,10 @@ struct BundleSet {
                                type.hash == render::PolyteRadiaCardPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
-                               type.hash == render::TranslucentPixelType.hash ||
-                               type.hash == render::TranslucentVolumePixelType.hash ||
-                               type.hash == render::SingleLayerWaterForwardPixelType.hash ||
-                               type.hash == render::SingleLayerWaterGBufferPixelType.hash ||
-                               type.hash == render::DepthPassPixelType.hash;
+                               type.hash == render::DepthPassPixelType.hash ||
+                               type.hash == render::RenderTargetQuadPixelType.hash ||
+                               type.hash == render::UiMaterialPixelType.hash ||
+                               type.hash == render::RuntimeVirtualTexturePixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
             layout.stage = stage;
@@ -107,6 +163,18 @@ struct BundleSet {
             entry.layoutSignature =
                 shader::ShaderParameterLayoutSignature(Span<const shader::ShaderParameterLayout>());
             entry.values = Span<const shader::ShaderLibraryValue>(values.Data() + first, 2);
+            if (type.hash == render::RuntimeVirtualTexturePixelType.hash) {
+                for (uint32 output = 0; output < render::RuntimeVirtualTexturePassOutputCount;
+                     ++output) {
+                    if ((virtualTexturePixels & (1u << output)) != 0) {
+                        entry.key.permutationId = output;
+                        (void)entries.TryPushBack(entry);
+                    }
+                }
+
+                continue;
+            }
+
             (void)entries.TryPushBack(entry);
             const bool lightingPass = type.hash == render::ForwardOpaqueVertexType.hash ||
                                       type.hash == render::ForwardOpaquePixelType.hash ||
@@ -132,6 +200,14 @@ struct BundleSet {
                 (lighting == BundleLighting::VolumeOnly || lighting == BundleLighting::All)) {
                 entry.key.permutationId = static_cast<uint32>(render::StaticLightingPolicy::Volume);
                 (void)entries.TryPushBack(entry);
+            }
+
+            for (uint32 index = 0; index < FeedbackPixelCount; ++index) {
+                if (FeedbackPixels[index].type.hash == type.hash &&
+                    (feedbackPixels & (1u << index)) != 0) {
+                    entry.key.permutationId = FeedbackPixels[index].permutation;
+                    (void)entries.TryPushBack(entry);
+                }
             }
         }
 
@@ -364,6 +440,235 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
     CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
+}
+
+// 가상 텍스처에 그리는 머티리얼은 VS와, 내는 출력을 적는 PS마다 있어야 한다(VirtualTexture 6.3절).
+// 노드가 없는 머티리얼, 저장 이미지가 없는 형식, 그리지 않는 정점 입력은 요구하지 않는다.
+TEST(RendererShaders_MaterialBundleVirtualTexturePages) {
+    const shader::ShaderTypeName types[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType,
+        render::RuntimeVirtualTexturePixelType, render::RuntimeVirtualTextureVertexType};
+    const Span<const shader::ShaderTypeName> noVertex(types, 3);
+    const Span<const shader::ShaderTypeName> baseOnly(types, 2);
+    const uint32 forward = shader::ShaderRenderPathForwardPlus;
+    const uint32 storage = shader::ShaderFeaturePixelStorage;
+    const shader::VertexInputTypeId mesh = render::StaticMeshVertexInputName.hash;
+    const shader::VertexInputTypeId skinned = render::SkinnedMeshVertexInputName.hash;
+    // 색은 세 PS가 적는다: BaseColor, BaseColorNormalRoughness, BaseColorNormalSpecular.
+    const uint32 colorPixels = 7u;
+    const BundleLighting unlit = BundleLighting::None;
+    BundleSet full(types, forward, 0, storage, mesh, unlit, 0, colorPixels);
+    BundleSet pixelMissing(types, forward, 0, storage, mesh, unlit, 0, 3u);
+    BundleSet vertexMissing(noVertex, forward, 0, storage, mesh, unlit, 0, colorPixels);
+    BundleSet none(baseOnly, forward, 0, storage);
+    BundleSet noStorage(baseOnly, forward, 0, 0);
+    BundleSet onSkinned(baseOnly, forward, 0, storage, skinned);
+    REQUIRE(full.ready && pixelMissing.ready && vertexMissing.ready && none.ready &&
+            noStorage.ready && onSkinned.ready);
+
+    material::MaterialShaderTraitsFixed color = UnlitTraits();
+    color.virtualTextureOutputs =
+        material::VirtualTextureOutputBit(material::MaterialVirtualTextureOutput::BaseColor);
+    material::MaterialShaderTraitsFixed height = UnlitTraits();
+    height.virtualTextureOutputs =
+        material::VirtualTextureOutputBit(material::MaterialVirtualTextureOutput::WorldHeight);
+    CHECK(Judge(full, color) == render::MaterialBundleState::Complete);
+    CHECK(Judge(pixelMissing, color) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(vertexMissing, color) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(none, color) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(full, height) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(none, UnlitTraits()) == render::MaterialBundleState::Complete);
+    CHECK(Judge(noStorage, color) == render::MaterialBundleState::Complete);
+    CHECK(render::MaterialBundlePasses(*onSkinned.set, Bundle, skinned, color) ==
+          render::MaterialBundleState::Complete);
+}
+
+// 가상 텍스처를 읽는 머티리얼은 그 pass의 PS마다 피드백을 적는 퍼뮤테이션도 있어야
+// 한다(VirtualTexture 7.8절). 읽지 않는 머티리얼과 픽셀 단계의 저장 이미지가 없는 형식은 요구하지
+// 않는다.
+TEST(RendererShaders_MaterialBundleVirtualTextureFeedback) {
+    const shader::ShaderTypeName types[] = {render::ForwardOpaqueVertexType,
+                                            render::ForwardOpaquePixelType,
+                                            render::GBufferVertexType,
+                                            render::GBufferPixelType,
+                                            render::LayeredGBufferPixelType,
+                                            render::SingleLayerWaterVertexType,
+                                            render::SingleLayerWaterForwardPixelType,
+                                            render::SingleLayerWaterGBufferPixelType,
+                                            render::TranslucentVertexType,
+                                            render::TranslucentPixelType,
+                                            render::TranslucentVolumeVertexType,
+                                            render::TranslucentVolumePixelType,
+                                            render::PolyteRadiaCardVertexType,
+                                            render::PolyteRadiaCardPixelType,
+                                            render::LayeredGBufferVertexType};
+    const uint32 paths = shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred |
+                         shader::ShaderRenderPathDeferredLayered;
+    const uint32 storage = shader::ShaderFeaturePixelStorage | shader::ShaderFeatureAdaptiveSurface;
+    const auto judge = [&](const material::MaterialShaderTraitsFixed& traits, uint32 pixels,
+                           BundleLighting lighting = BundleLighting::None) noexcept {
+        BundleSet bundle(types, paths, 6, storage, render::StaticMeshVertexInputName.hash, lighting,
+                         128, 0, pixels);
+        return bundle.ready && Judge(bundle, traits) == render::MaterialBundleState::Complete;
+    };
+    const auto lacks = [](uint32 index) noexcept { return AllFeedbackPixels & ~(1u << index); };
+
+    // 읽지 않는 머티리얼에는 필요 없다.
+    CHECK(judge(UnlitTraits(), 0));
+
+    material::MaterialShaderTraitsFixed opaque = UnlitTraits();
+    opaque.usesVirtualTexture = true;
+    CHECK(judge(opaque, AllFeedbackPixels));
+    CHECK(!judge(opaque, 0));
+    for (uint32 index : {0u, 2u, 4u}) {
+        CHECK(!judge(opaque, lacks(index)));
+    }
+
+    // 빛을 받지 않는 머티리얼에는 라이트맵 쪽이 없고, 다른 pass의 것도 보지 않는다.
+    CHECK(judge(opaque, (1u << 0) | (1u << 2) | (1u << 4)));
+
+    material::MaterialShaderTraitsFixed lit = opaque;
+    lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    // 정적 조명 정책마다 적는 쪽이 있어야 한다.
+    CHECK(judge(lit, AllFeedbackPixels, BundleLighting::All));
+    for (uint32 index : {0u, 1u, 2u, 3u, 4u, 14u, 15u, 16u, 17u}) {
+        CHECK(!judge(lit, lacks(index), BundleLighting::All));
+    }
+
+    CHECK(judge(lit, (1u << 0) | (1u << 2) | (1u << 4)));
+
+    material::MaterialShaderTraitsFixed water = opaque;
+    water.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    CHECK(judge(water, (1u << 5) | (1u << 6)));
+    CHECK(!judge(water, lacks(5)));
+    CHECK(!judge(water, lacks(6)));
+    CHECK(judge(water, AllFeedbackPixels, BundleLighting::All));
+    for (uint32 index : {5u, 6u, 18u, 19u, 20u, 21u}) {
+        CHECK(!judge(water, lacks(index), BundleLighting::All));
+    }
+
+    material::MaterialShaderTraitsFixed translucent = lit;
+    translucent.blendMode = BlendMode::Translucent;
+    CHECK(judge(translucent, 1u << 7));
+    CHECK(!judge(translucent, lacks(7)));
+    CHECK(judge(translucent, AllFeedbackPixels, BundleLighting::All));
+    CHECK(!judge(translucent, lacks(22), BundleLighting::All));
+    CHECK(!judge(translucent, lacks(23), BundleLighting::All));
+    CHECK(judge(translucent, lacks(24) & lacks(25), BundleLighting::All));
+    // 볼륨으로 조명하는 것은 Deferred view가 다른 PS로 그린다.
+    translucent.translucencyLightingMode =
+        material::TranslucencyLightingMode::VolumetricDirectional;
+    CHECK(judge(translucent, (1u << 7) | (1u << 13)));
+    CHECK(!judge(translucent, lacks(7)));
+    CHECK(!judge(translucent, lacks(13)));
+    CHECK(judge(translucent, AllFeedbackPixels, BundleLighting::All));
+    CHECK(!judge(translucent, lacks(24), BundleLighting::All));
+    CHECK(!judge(translucent, lacks(25), BundleLighting::All));
+
+    BundleSet noStorage(
+        types, shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred, 5, 0);
+    REQUIRE(noStorage.ready);
+    CHECK(Judge(noStorage, opaque) == render::MaterialBundleState::Complete);
+
+    // Polyte 판은 화면의 것과 Radia 카드의 것을 본다.
+    const auto polyte = [&](uint32 pixels, bool baked = false) noexcept {
+        BundleSet bundle(types, paths, 6, storage, render::PolyteVertexInputName.hash,
+                         baked ? BundleLighting::All : BundleLighting::None, 128, 0, pixels);
+        return bundle.ready &&
+               render::MaterialHasPolytePasses(*bundle.set, Bundle, baked ? lit : opaque);
+    };
+    CHECK(polyte((1u << 2) | (1u << 4) | (1u << 8)));
+    CHECK(!polyte(lacks(2)));
+    CHECK(!polyte(lacks(4)));
+    CHECK(!polyte(lacks(8)));
+    CHECK(polyte(AllFeedbackPixels, true));
+    for (uint32 index : {2u, 3u, 4u, 8u, 15u, 16u, 17u}) {
+        CHECK(!polyte(lacks(index), true));
+    }
+}
+
+// 데칼은 정점 입력이 없는 PS마다 피드백을 적는 퍼뮤테이션도 있어야 한다.
+TEST(RendererShaders_MaterialBundleDecalVirtualTextureFeedback) {
+    const shader::ShaderTypeName types[] = {
+        render::DeferredDecalPixelType, render::DBufferDecalPixelType,
+        render::DeferredDecalEmissivePixelType, render::DeferredDecalAmbientOcclusionPixelType};
+    const uint32 paths = shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred;
+    material::MaterialShaderTraitsFixed traits = UnlitTraits();
+    traits.domain = MaterialDomain::DeferredDecal;
+    traits.blendMode = BlendMode::Translucent;
+    traits.decalWrites = material::MaterialDecalWriteBaseColor;
+    const auto judge = [&](uint32 pixels) noexcept {
+        BundleSet bundle(types, paths, 5, shader::ShaderFeaturePixelStorage,
+                         shader::NoVertexInputType, BundleLighting::None, 0, 0, pixels);
+        return bundle.ready &&
+               render::MaterialBundlePasses(*bundle.set, Bundle, shader::NoVertexInputType,
+                                            traits) == render::MaterialBundleState::Complete;
+    };
+    CHECK(judge(0));
+    traits.usesVirtualTexture = true;
+    CHECK(!judge(0));
+    CHECK(judge(AllFeedbackPixels));
+    CHECK(!judge(AllFeedbackPixels & ~(1u << 9)));
+    CHECK(!judge(AllFeedbackPixels & ~(1u << 10)));
+    CHECK(judge((1u << 9) | (1u << 10)));
+
+    traits.decalWrites |= material::MaterialDecalWriteEmissive;
+    CHECK(judge(AllFeedbackPixels));
+    CHECK(!judge(AllFeedbackPixels & ~(1u << 11)));
+    traits.decalWrites |= material::MaterialDecalWriteAmbientOcclusion;
+    CHECK(judge(AllFeedbackPixels));
+    CHECK(!judge(AllFeedbackPixels & ~(1u << 12)));
+}
+
+// render target에 그리는 셰이더(RenderTargetTexture 7.3절)는 Surface면 그 정점 입력의 둘,
+// UserInterface면 UI pass의 둘이 있어야 한다. 메시 pass가 없어도 되고, 있어도 대신하지 않는다.
+TEST(RendererShaders_MaterialBundleRenderTargetDraw) {
+    const shader::ShaderTypeName quadPasses[] = {render::RenderTargetQuadVertexType,
+                                                 render::RenderTargetQuadPixelType};
+    const shader::ShaderTypeName uiPasses[] = {render::UiMaterialVertexType,
+                                               render::UiMaterialPixelType};
+    const shader::ShaderTypeName meshPasses[] = {render::ForwardOpaqueVertexType,
+                                                 render::ForwardOpaquePixelType};
+    const uint32 forward = shader::ShaderRenderPathForwardPlus;
+    const shader::VertexInputTypeId input = render::RenderTargetQuadVertexInputName.hash;
+    BundleSet quad(quadPasses, forward, 0, 0, input);
+    BundleSet quadVertex(Span<const shader::ShaderTypeName>(quadPasses, 1), forward, 0, 0, input);
+    BundleSet quadOnMesh(quadPasses);
+    BundleSet mesh(meshPasses);
+    BundleSet ui(uiPasses, forward, 0, 0, shader::NoVertexInputType);
+    BundleSet uiVertex(Span<const shader::ShaderTypeName>(uiPasses, 1), forward, 0, 0,
+                       shader::NoVertexInputType);
+    REQUIRE(quad.ready && quadVertex.ready && quadOnMesh.ready && mesh.ready && ui.ready &&
+            uiVertex.ready);
+    for (const BlendMode blend :
+         {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent, BlendMode::AlphaHoldout}) {
+        material::MaterialShaderTraitsFixed traits = UnlitTraits();
+        traits.blendMode = blend;
+        CHECK(render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle + 1, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quadVertex.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quadOnMesh.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*mesh.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, traits));
+        CHECK(Judge(quad, traits) == render::MaterialBundleState::Incomplete);
+        traits.domain = MaterialDomain::UserInterface;
+        CHECK(render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*uiVertex.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, traits));
+    }
+
+    // 엔진 기본 머티리얼과 다른 영역은 셰이더가 있어도 그리지 않는다. UI에는 색 투과가 없다.
+    material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
+    engineDefault.engineDefaultMaterial = true;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, engineDefault));
+    material::MaterialShaderTraitsFixed postProcess = UnlitTraits();
+    postProcess.domain = MaterialDomain::PostProcess;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, postProcess));
+    material::MaterialShaderTraitsFixed colored = UnlitTraits();
+    colored.blendMode = BlendMode::TranslucentColoredTransmittance;
+    CHECK(render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, colored));
+    colored.domain = MaterialDomain::UserInterface;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, colored));
 }
 
 // 정적 조명을 쿠킹하는 형식에서 lit 머티리얼의 Polyte 판은 base pass의 라이트맵·볼륨 정책이 모두

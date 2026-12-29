@@ -160,3 +160,9 @@
 - 개정 103(2026-12-26): 하드웨어 광선 추적(4장). 가속 구조 버퍼 용도·view·빌드 명령·접근 비트를 [RayScene 2장](../RayScene/02-GraphicsApi.ko.md)에 정했다. 4.6절의 `rayQuery`는 "공개 여부"에서 "켰는지"로 바뀐다.
 - 개정 104(2026-12-27): 내장 팩에 `WhiteCube`·`Black2DArray`·`Black3D`를 더한다(11.4절 5항). 머티리얼 텍스처 자리의 종류별 기본값이다(Renderer 21.13.1절). `FallbackTexture`의 선택표는 그대로다.
 - 개정 105(2026-12-26): 실패한 readback(지형 TNR10 리뷰). 오류를 실은 `ReadbackReady` 통지에는 가져갈 결과가 없고 lane도 그 자리를 지운다(전에는 실패마다 자리가 하나씩 남았다). `PostReadbackResult`가 결과를 보관하지 못하면 같은 tag에 오류를 실은 통지를 보낸다. 기다리는 쪽이 답을 잃지 않는다.
+- 개정 106(2026-12-27): 렌더 타깃 텍스처 RT4. 그래프가 같은 handle의 import를 하나로 묶고, import한 volume의 깊이 한 장에 그릴 수 있다(7.4절). 그래프 pass `AddGenerateMipsPass`. 렌더 lane 처리기가 `EngineResources()`로 엔진 렌더 자원을 내놓고, `EngineRenderResources`가 도우미 파이프라인 캐시를 갖는다([Render target 텍스처](../RenderTargetTexture/README.ko.md) 5.4절).
+- 개정 107(2026-12-27): 지형을 render target에 그리는 렌더 lane 작업 `DrawTerrainTargetOnLane`(`RenderBase/TerrainTargetDrawing.h`, Terrain 17.9절). 도우미 일의 실패를 일의 종류(`EngineUtilityWork`)마다 따로 기억한다. mip 생성과 지형 그리기가 같은 대상에서 실패해도 서로의 로그를 지우거나 되풀이하지 않는다.
+- 개정 108(2026-12-27): 텍스처 사이 사각형 복사 `CommandContext::CopyTextureRegion`(4.4절, 규칙은 `CheckTextureCopyRegion`). 같은 형식과 sRGB 짝, 그리고 정수 texel 하나 → 압축 블록 하나(`DeviceFeatures::textureRegionCopyReinterpret`). 렌더 그래프 도우미 `AddCopyTextureRegionPass`. 렌더 그래프의 복사·compute pass가 앞 raster pass의 attachment를 쓰는지 볼 때 mip·slice가 달라도 같은 텍스처면 새 기록을 연다: 장치가 attachment인 텍스처를 통째로 거절하기 때문이다.
+- 개정 109(2026-12-27): 복사로만 채우는 텍스처 용도 `TextureUsage::CopyDestination`과 `TakesInitialPixels`(4.4절 텍스처 GX2 나머지). 초기 픽셀이 없고 블록 압축 형식도 된다. 가상 텍스처 풀이 쓴다.
+- 개정 110(2026-12-28): 9.14절 공유 slot 표의 상한 `MaxSharedConstantSlots`를 16에서 24로 올렸다. 가상 텍스처 페이지 pass의 상수 `RuntimeVirtualTexturePass`가 렌더러의 열일곱째 slot이다.
+- 개정 112(2026-12-28): `RenderLane::HasReadback`. 실패한 readback은 자리를 남기지 않으므로(개정 105) 통지를 읽지 않는 쪽은 결과를 기다리는 중인지 실패했는지 가릴 수 없었다. UI 머티리얼 값 읽기(`LaneUiRenderer::TakeMaterialValues`)가 끝없이 `NotReady`를 돌려주던 것을 `DependencyFailed`로 고쳤다.

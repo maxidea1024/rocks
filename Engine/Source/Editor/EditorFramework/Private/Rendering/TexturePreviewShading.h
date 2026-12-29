@@ -50,8 +50,12 @@ struct TexturePreviewKind {
     const char* texture;
 };
 
-// 엔트리 수와 표다. 정수 cube 계열은 없다(HLSL TextureCube에 Load가 없다).
-inline constexpr uint32 TexturePreviewKindCount = 11;
+// 그 엔트리가 cube를 면이 층인 2D 배열 view로 읽는다(HLSL TextureCube에 Load가 없어 정수 cube가
+// 그렇다). 아니면 텍스처를 그대로 묶는다.
+bool ReadsCubeAsArray(const TexturePreviewKind& kind) noexcept;
+
+// 엔트리 수와 표다. 정수 cube 배열은 만드는 곳이 없어 두지 않는다.
+inline constexpr uint32 TexturePreviewKindCount = 13;
 const TexturePreviewKind& TexturePreviewKindAt(uint32 index) noexcept;
 // 표의 자리다. 보일 수 없는 조합이면 TexturePreviewKindCount다.
 uint32 FindTexturePreviewKind(graphics::TextureDimension dimension,

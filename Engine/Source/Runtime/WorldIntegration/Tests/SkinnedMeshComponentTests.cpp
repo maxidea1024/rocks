@@ -170,7 +170,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
-        88 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
+        93 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 56;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),

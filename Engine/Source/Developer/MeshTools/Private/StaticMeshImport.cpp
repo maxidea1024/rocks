@@ -546,6 +546,7 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
         mesh.supportPhysicalMaterialMasks = spec.supportPhysicalMaterialMasks;
         mesh.generateMeshDistanceField = spec.generateMeshDistanceField;
         mesh.distanceFieldSelfShadowBias = spec.distanceFieldSelfShadowBias;
+        mesh.supportUniformlyDistributedSampling = spec.supportUniformlyDistributedSampling;
         mesh.lightMapResolution = spec.lightMapResolution;
         mesh.lightMapCoordinateIndex = spec.lightMapCoordinateIndex;
         mesh.positiveBoundsExtension = spec.positiveBoundsExtension;

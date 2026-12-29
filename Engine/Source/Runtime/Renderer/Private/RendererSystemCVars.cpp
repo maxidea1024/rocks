@@ -15,6 +15,7 @@
 #include "RayShadowCVars.h"
 #include "PathTracingCVars.h"
 #include "RayTracedGiCVars.h"
+#include "VirtualTextureCVars.h"
 
 // 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
 // ShadowSetup.cpp·ConsoleManager.cpp·SceneVisibility.cpp·ScreenSpaceRayTracing.cpp·MobileSSR.cpp·
@@ -713,6 +714,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterVirtualTextureCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterIndirectQualityCVars(context); !registered) {
         return registered;
     }
@@ -842,6 +847,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.rayShadows = RayShadowSettingsFromCVars();
     settings.rayTracedGi = RayTracedGiSettingsFromCVars();
     settings.pathTracing = PathTracingSystemSettingsFromCVars();
+    settings.virtualTexture = VirtualTextureSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
     settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();

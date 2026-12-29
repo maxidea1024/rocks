@@ -152,11 +152,13 @@ private:
     };
 
     // 텍스처 표 칸이 처음 받은 텍스처의 차원이다. 새 판의 차원이 다르면 지금 셰이더가 읽을 수 없다.
-    // waiting은 텍스처의 새 판을 기다리며 비워 둔 칸이다.
+    // waiting은 텍스처의 새 판을 기다리며 비워 둔 칸이다. reportedInteger는 정수 형식이라 비운 것을
+    // 이미 알린 칸이다(정수 형식으로 남는 동안 다시 알리지 않는다).
     struct TextureShape {
         bool known = false;
         bool waiting = false;
         graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+        bool reportedInteger = false;
     };
 
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
@@ -165,7 +167,7 @@ private:
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
               textures(allocator), textureExtents(allocator), textureShapes(allocator),
               profiles(allocator), userSceneTextures(allocator), baseValues(allocator),
-              sparseVolumeTextureAssets(allocator) {
+              sparseVolumeTextureAssets(allocator), virtualTextures(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -189,6 +191,8 @@ private:
         bool isInstance = false;
         // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
         Array<AssetId> sparseVolumeTextureAssets;
+        // desc.virtualTextures다.
+        Array<render::RenderVirtualTextureId> virtualTextures;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
@@ -253,12 +257,15 @@ private:
     bool IsRefreshPending(AssetId material, const Entry& entry) const noexcept;
     // 텍스처의 새 판을 기다리며 비워 둔 칸이 지금 판에 있는지다.
     static bool HasBlankTexture(const Entry& entry) noexcept;
-    // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
-    // 텍스처의 새 판까지 기다린다).
-    bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
+    // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. version이 새 판이면 shown은 지금
+    // 판이고 텍스처의 새 판까지 기다린다. 아니면 shown은 null이다.
+    bool TexturesSettled(AssetId material, Version& version, const Version* shown) noexcept;
     // changedTextures를 쓰는 칸과 profile 텍스처의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
-    bool RefillTextures(AssetId material, Version& version,
+    // shown은 위와 같다.
+    bool RefillTextures(AssetId material, Version& version, const Version* shown,
                         Span<const AssetId> changedTextures) noexcept;
+    // shown이 texture의 정수 형식을 이미 알렸는지다. 새 판은 같은 것을 또 알리지 않는다.
+    static bool HasReportedInteger(const Version* shown, AssetId texture) noexcept;
     // storage의 profile 텍스처(toon 패턴, specular profile 텍스처)마다
     // visit(AssetId&, render::RenderProfileTexture&)를 부른다(null 에셋은 건너뛴다).
     template <class Visitor>
@@ -267,6 +274,8 @@ private:
     void AcquireProfileTextures(AssetId material, Storage& storage) noexcept;
     // profile 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
     bool ProfileTexturesSettled(AssetId material, Storage& storage) noexcept;
+    // 정수 형식이라 읽지 못하는 텍스처를 Error로 알린다(그 칸은 비워 둔다).
+    void ReportIntegerTexture(AssetId material, AssetId texture) const noexcept;
     // profile 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 텍스처 없이 그린다).
     render::RenderProfileTexture ProfileTexture(AssetId material, AssetId texture) const noexcept;
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).

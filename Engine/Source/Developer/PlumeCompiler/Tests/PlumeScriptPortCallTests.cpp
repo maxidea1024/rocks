@@ -3,12 +3,14 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
+#include <PlumeCompiler/PlumeIrInstruction.h>
+#include <PlumeCompiler/PlumeIrKind.h>
 #include <PlumeVm/PlumeVmProgram.h>
 #include <TestSupport/Test.h>
 
 // PU8b1 포트 함수 호출 시험이다(Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.5·
 // 9.8.6·9.8.11절): 원소·선언·IR 외부 함수·실행 값, exec 사슬, specifier, 같은 이름 입출력, 선언
-// 합치기, 최적화 전후 테이블, 메시지 code마다 음성 하나.
+// 합치기, 최적화 전후 테이블, 메시지 code마다 음성 하나, 행 난수 카운터 flag(09.20.6절).
 namespace rocks::plume_call_port_test {
 
 using namespace plume_compiler_test;
@@ -346,6 +348,45 @@ TEST(PlumeCompiler_PortCall) {
         const PlumeCompiledScript failed = stage.Compile();
         CHECK(!failed.succeeded);
         CHECK(failed.ports.IsEmpty() && failed.externals.IsEmpty());
+    }
+}
+
+namespace {
+
+usize ExternalCallCount(const PlumeCompiledScript& compiled) noexcept {
+    usize calls = 0;
+    for (const PlumeIrInstruction& instruction : compiled.ir.Instructions()) {
+        calls += instruction.kind == PlumeIrKind::ExternalCall ? 1 : 0;
+    }
+
+    return calls;
+}
+
+} // namespace
+
+// 행 난수 카운터(09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절): 서술 flag
+// UsesRandomCounter는 외부 함수 선언 flag PlumeVmExternalUsesRandomCounter가 된다(exec 핀이 없어
+// Pure도). 출력을 읽지 않는 호출은 다듬기에서 빠져 카운터를 쓰지 않는다.
+TEST(PlumeCompiler_PortCallRandomCounter) {
+    PortScriptEnv env;
+    for (const bool unusedCall : {false, true}) {
+        PortCallStage stage(env);
+        if (unusedCall) {
+            const Guid unused = PortCall(stage.doc, env.ports.port, "Counter");
+            stage.doc.Connect(stage.port, "Output", unused, "Fixture");
+        }
+
+        const Guid counter = PortCall(stage.doc, env.ports.port, "Counter");
+        stage.Use(counter, "result");
+        const PlumeCompiledScript compiled = stage.Compile();
+        REQUIRE(compiled.succeeded);
+        REQUIRE(compiled.ir.ExternalCount() == 1);
+        CHECK(compiled.ir.External(0).flags ==
+              (PlumeVmExternalPure | PlumeVmExternalUsesRandomCounter));
+        CHECK(ExternalCallCount(compiled) == 1);
+        for (usize row = 0; row < PortCallRows; ++row) {
+            CHECK(PortCallRunX(env, compiled, row) == 0.0f);
+        }
     }
 }
 

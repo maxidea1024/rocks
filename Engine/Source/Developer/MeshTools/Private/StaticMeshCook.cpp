@@ -13,6 +13,7 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/CookedShapeFormatKey.h>
+#include <MeshTools/StaticMeshAreaSamplingBuild.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshLodGroup.h>
@@ -476,8 +477,14 @@ bool SameCooked(Span<const uint8> leftHeader, const CookedMesh& left, Span<const
 
 // 에디터 객체의 원래 값이다(쓰기 뒤 되돌리기).
 struct SavedFields {
-    int32 minLod = 0;
-    int32 numStreamedLods = 0;
+    explicit SavedFields(Allocator& allocator) noexcept
+        : minLod(allocator), numStreamedLods(allocator) {
+    }
+
+    // 덮어쓴 값의 표까지 옮겨 둔다. 표가 남으면 패키지 쓰기가 쿠킹 LOD 번호로 옮긴 값 대신 원본
+    // LOD 번호의 값을 다시 고른다(PerPlatformResolver).
+    PerPlatformInt32 minLod;
+    PerPlatformInt32 numStreamedLods;
     int32 lodForCollision = 0;
     int32 lightMapResolution = 0;
     int32 lightMapCoordinateIndex = 0;
@@ -486,7 +493,7 @@ struct SavedFields {
 // 에디터 객체의 renderData·플랫폼 값을 되돌린다(할당하지 않는다). 에디터 패키지의 renderData는 늘
 // 비어 있으므로(쿠킹 데이터 — 임포트가 비운다) 빈 값으로 되돌린다(텍스처 platformData와 같다).
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, const SavedFields& saved) noexcept {
+                     ObjectHandle handle, SavedFields& saved) noexcept {
     auto borrowed = registry.ResolveForWrite<StaticMesh>(access, handle);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -504,8 +511,8 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.distanceField.Reset();
     mesh.cards.Reset();
     mesh.polyte.Reset();
-    mesh.minLod.defaultValue = saved.minLod;
-    mesh.numStreamedLods.defaultValue = saved.numStreamedLods;
+    mesh.minLod = Move(saved.minLod);
+    mesh.numStreamedLods = Move(saved.numStreamedLods);
     mesh.lodForCollision = saved.lodForCollision;
     mesh.lightMapResolution = saved.lightMapResolution;
     mesh.lightMapCoordinateIndex = saved.lightMapCoordinateIndex;
@@ -776,7 +783,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     Array<ConvexInput> convexInputs(allocator);
     Array<Array<MeshBuildSectionInfo>> buildSections(allocator);
     Array<Array<MeshSectionInfo>> packSections(allocator);
-    SavedFields saved;
+    SavedFields saved(allocator);
     bool autoScreen = true;
     int32 minLod = 0;
     int32 numStreamed = 0;
@@ -809,8 +816,6 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                             ErrorCode::InvalidArgument, mesh.sourceLods.Size());
         }
 
-        saved.minLod = mesh.minLod.defaultValue;
-        saved.numStreamedLods = mesh.numStreamedLods.defaultValue;
         saved.lodForCollision = mesh.lodForCollision;
         saved.lightMapResolution = mesh.lightMapResolution;
         saved.lightMapCoordinateIndex = mesh.lightMapCoordinateIndex;
@@ -1291,6 +1296,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // 6. renderData·플랫폼 값을 채우고 쓰고, 성공·실패 모두 되돌린다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     Result<void> filled = Result<void>::Success();
+    // 채우기 실패의 진단 이름이다(메시 내용 탓이면 InvalidMeshData, 그 밖은 None).
+    AssetDiagnosticCode fillCode = AssetDiagnosticCode::None;
     {
         auto borrowed = registry.ResolveForWrite<StaticMesh>(access, asset.Value());
         if (!borrowed) {
@@ -1333,6 +1340,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             mesh.lightMapCoordinateIndex = lightmap.lightMapCoordinateIndex;
         }
 
+        saved.minLod = Move(mesh.minLod);
+        saved.numStreamedLods = Move(mesh.numStreamedLods);
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         mesh.numStreamedLods.defaultValue = StaticMeshStreamedLodCount(
             numStreamed, lodGroup, static_cast<uint32>(cooked.lods.Size()));
@@ -1356,7 +1365,25 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             // 굽기도 SelectLodInputs의 순서로 번호를 매긴다(BuildStaticMeshBakeLods).
             lod.lightmapLod = sharesLighting ? 0 : static_cast<uint32>(index);
             if (device) {
-                auto added = bulk.Add(fallback ? polyte.fallbackBytes.View() : source.bytes.View());
+                const Span<const uint8> bytes =
+                    fallback ? polyte.fallbackBytes.View() : source.bytes.View();
+                // 면적 가중 표는 그리는 LOD의 byte로 만든다(Docs/Design/Plume 9.20.8절 — 캐시
+                // 적중도 같은 byte라 너겟 형식은 그대로다. 장치 없는 프로파일은 stream이 없어 표도
+                // 없다).
+                if (mesh.supportUniformlyDistributedSampling) {
+                    filled = BuildStaticMeshAreaSampling(lod, bytes, allocator,
+                                                         lod.areaWeightedSampling);
+                    if (!filled) {
+                        // 넓이가 float 범위를 넘는 위치는 메시 내용 탓이다.
+                        if (filled.Error() == ErrorCode::InvalidArgument) {
+                            fillCode = AssetDiagnosticCode::InvalidMeshData;
+                        }
+
+                        break;
+                    }
+                }
+
+                auto added = bulk.Add(bytes);
                 if (!added) {
                     filled = Result<void>::Failure(added.Error());
                     break;
@@ -1432,7 +1459,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         write.bulkSource = &bulk;
         written = WriteCookedPackage(write, StaticMeshStreamingBulkAlignment);
     } else {
-        written = CookFail(context, AssetDiagnosticCode::None, filled.Error());
+        written = CookFail(context, fillCode, filled.Error());
     }
 
     Result<void> restored = Restore(registry, access, asset.Value(), saved);

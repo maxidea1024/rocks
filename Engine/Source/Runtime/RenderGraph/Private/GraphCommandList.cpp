@@ -249,6 +249,23 @@ Result<void> GraphCommandList::CopyTexture(TextureHandle destination,
     return Result<void>::Success();
 }
 
+Result<void>
+GraphCommandList::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                    const graphics::TextureCopyRegion& region) noexcept {
+    const void* copied = Copy(&region, sizeof(region), alignof(graphics::TextureCopyRegion));
+    if (copied == nullptr) {
+        return Result<void>::Failure(error_);
+    }
+
+    Command command;
+    command.op = Op::CopyTextureRegion;
+    command.first = destination.slot;
+    command.second = source.slot;
+    command.data = copied;
+    Push(command);
+    return Result<void>::Success();
+}
+
 Result<void> GraphCommandList::ClearWritableBufferView(BufferViewHandle view,
                                                        uint32 value) noexcept {
     Command command;
@@ -447,6 +464,11 @@ Result<void> GraphCommandList::Replay(graphics::CommandContext& target) const no
             break;
         case Op::CopyTexture:
             keep(target.CopyTexture(TextureHandle{command.first}, TextureHandle{command.second}));
+            break;
+        case Op::CopyTextureRegion:
+            keep(target.CopyTextureRegion(
+                TextureHandle{command.first}, TextureHandle{command.second},
+                *static_cast<const graphics::TextureCopyRegion*>(command.data)));
             break;
         case Op::ClearWritableBufferView:
             keep(target.ClearWritableBufferView(BufferViewHandle{command.first}, command.a));

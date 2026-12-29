@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/ResourceAccess.h>
@@ -327,23 +328,63 @@ TEST(TextureDesc_StorageUsageRules) {
     CHECK(ValidateTextureDesc(desc).Error() == ErrorCode::InvalidArgument);
 }
 
-// 용도 비트 묶음: 다섯 조합만 받고, 능력은 비트마다의 합이다. MSAA는 Storage와 묶지 않는다.
+// 복사로만 채우는 텍스처: 압축 형식도 되고, 능력은 샘플하는 텍스처와 같다. 깊이·비디오 형식과
+// MSAA는 없다.
+TEST(TextureDesc_CopyDestinationRules) {
+    TextureDesc desc;
+    desc.width = 256;
+    desc.height = 128;
+    desc.usage = TextureUsage::CopyDestination;
+    for (const PixelFormat format : {PixelFormat::RGBA8Unorm, PixelFormat::R32Uint,
+                                     PixelFormat::BC1Unorm, PixelFormat::ETC2RGBA8Unorm}) {
+        desc.format = format;
+        desc.mipLevels = 1;
+        CHECK(ValidateTextureDesc(desc).IsOk());
+        CHECK(RequiredPixelFormatCaps(desc) == PixelFormatCaps::Sampled);
+        desc.mipLevels = 3;
+        CHECK(ValidateTextureDesc(desc).IsOk());
+        CHECK(RequiredPixelFormatCaps(desc) ==
+              (PixelFormatCaps::Sampled | PixelFormatCaps::Mipmaps));
+    }
+
+    desc.mipLevels = 1;
+    for (const PixelFormat format :
+         {PixelFormat::D32Float, PixelFormat::D24UnormS8Uint, PixelFormat::NV12}) {
+        desc.format = format;
+        CHECK(ValidateTextureDesc(desc).Error() == ErrorCode::InvalidArgument);
+    }
+
+    desc.format = PixelFormat::RGBA8Unorm;
+    desc.sampleCount = 4;
+    CHECK(ValidateTextureDesc(desc).Error() == ErrorCode::InvalidArgument);
+    // 쓰기 view를 만들 수 없다.
+    TextureViewDesc write;
+    write.access = ViewAccess::ReadWrite;
+    CHECK(ResolveTextureViewRange(TextureDimension::Texture2D, desc.usage, {1, 1}, write).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
+// 용도 비트 묶음: 여섯 조합만 받고, 능력은 비트마다의 합이다. MSAA는 Storage와 묶지 않는다.
 TEST(TextureDesc_UsageCombinations) {
     TextureDesc desc;
     desc.width = 8;
     desc.height = 8;
     desc.format = PixelFormat::RGBA8Unorm;
-    const TextureUsage accepted[] = {TextureUsage::Sampled, TextureUsage::RenderTarget,
-                                     TextureUsage::Storage,
-                                     TextureUsage::RenderTarget | TextureUsage::Storage};
+    const TextureUsage accepted[] = {
+        TextureUsage::Sampled, TextureUsage::RenderTarget, TextureUsage::Storage,
+        TextureUsage::RenderTarget | TextureUsage::Storage, TextureUsage::CopyDestination};
     for (TextureUsage usage : accepted) {
         desc.usage = usage;
         CHECK(ValidateTextureDesc(desc).IsOk());
+        CHECK(TakesInitialPixels(usage) == (usage == TextureUsage::Sampled));
     }
 
     const TextureUsage rejected[] = {TextureUsage::None,
                                      TextureUsage::Sampled | TextureUsage::RenderTarget,
                                      TextureUsage::Sampled | TextureUsage::Storage,
+                                     TextureUsage::Sampled | TextureUsage::CopyDestination,
+                                     TextureUsage::RenderTarget | TextureUsage::CopyDestination,
+                                     TextureUsage::Storage | TextureUsage::CopyDestination,
                                      TextureUsage::DepthStencil | TextureUsage::Storage,
                                      TextureUsage::DepthStencil | TextureUsage::RenderTarget};
     for (TextureUsage usage : rejected) {

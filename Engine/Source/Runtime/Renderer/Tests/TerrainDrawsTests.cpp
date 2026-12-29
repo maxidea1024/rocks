@@ -321,8 +321,8 @@ TEST(Renderer_TerrainVisibility) {
     REQUIRE(bench.Add(adds));
     REQUIRE(bench.table.GpuRow(4) == render::NoTerrainGpuRow);
     Array<uint32> visible(bench.allocator);
-    REQUIRE(render::ComputeVisibleTerrain(bench.table, FrontView(), bench.scheduler,
-                                          bench.allocator, visible));
+    REQUIRE(render::ComputeVisibleTerrain(bench.table, bench.scene.TerrainVirtualTextures().Rows(),
+                                          FrontView(), bench.scheduler, bench.allocator, visible));
     REQUIRE(visible.Size() == 1);
     CHECK(visible[0] == 0);
 }

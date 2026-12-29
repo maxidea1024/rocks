@@ -22,10 +22,10 @@
 #include <World/Actor.generated.h>
 
 // 스트리밍 레벨의 조명 쿠킹 시험이다(Docs/Design/Ignis 14.17.4·14.17.8절 IG13b): 결과가 주인의 셀에
-// 한 번씩 들고, 몫의 atlas 표가 자기 것만 담고, 광원과 볼륨은 주 몫에만 있고, bulk byte가 레벨
-// 패키지로 옮겨 가고, 다시 쿠킹하면 같은 byte다. 프로파일이 쓰지 않는 텍스처는 빠지고, 자료가
-// 없으면 경고, 손상되었거나 저장이 낡았으면 실패다. 스트리밍하지 않는 레벨은 자료를 그대로
-// 가리킨다.
+// 한 번씩 들고, 몫의 atlas 표가 자기 것만 담고, 광원과 벽돌 없는 볼륨은 주 몫에만 있고(벽돌은
+// LevelVolumeCookTests), bulk byte가 레벨 패키지로 옮겨 가고, 다시 쿠킹하면 같은 byte다. 프로파일이
+// 쓰지 않는 텍스처는 빠지고, 자료가 없으면 경고, 손상되었거나 저장이 낡았으면 실패다. 스트리밍하지
+// 않는 레벨은 자료를 그대로 가리킨다.
 namespace rocks::level_lighting_cook_tests_file {
 
 using namespace cooked_streaming_level_test;

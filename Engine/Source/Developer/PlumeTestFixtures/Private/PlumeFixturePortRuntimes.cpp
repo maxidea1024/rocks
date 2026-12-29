@@ -104,6 +104,15 @@ ErrorCode TaggedRows(const PlumeVmExternalContext& context) noexcept {
     return ErrorCode::None;
 }
 
+// 출력 0 = 그 행 난수 카운터(Counter — UsesRandomCounter).
+ErrorCode CounterRows(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputFloat(0, row, static_cast<float>(context.NextRandomCounter(row)));
+    }
+
+    return ErrorCode::None;
+}
+
 // 출력 없음(Emit — 실행 핀 함수의 결합만 시험한다).
 ErrorCode NoRows(const PlumeVmExternalContext& context) noexcept {
     (void)context;
@@ -145,6 +154,10 @@ public:
 
         if (info.function == "Emit" && Shape(info, 0, 1, 0)) {
             return Bound(&NoRows, nullptr);
+        }
+
+        if (info.function == "Counter" && Shape(info, 0, 0, 1)) {
+            return Bound(&CounterRows, nullptr);
         }
 
         return NotFound();

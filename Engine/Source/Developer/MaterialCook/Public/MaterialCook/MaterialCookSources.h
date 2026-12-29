@@ -8,6 +8,7 @@
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
+#include <MaterialCompiler/MaterialVirtualTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookReference.h>
@@ -27,6 +28,7 @@
 //   input.sources = &sources;
 //   input.textures = sources.Textures();
 //   input.sparseVolumeTextures = sources.SparseVolumeTextures();
+//   input.virtualTextures = sources.VirtualTextures();
 //   input.collections = sources.Collections();
 //
 // 수명: 번역이 끝날 때까지 산다. 스레드: Registry 소유 스레드 전용이다.
@@ -65,6 +67,11 @@ public:
         return sparseVolumeTextures_.View();
     }
 
+    // 런타임 가상 텍스처 사실이다(참조마다 하나, AssetId 순 — VirtualTexture 7.6절).
+    Span<const material::MaterialVirtualTextureFacts> VirtualTextures() const noexcept {
+        return virtualTextures_.View();
+    }
+
     // 파라미터 컬렉션 layout이다(AssetId 순).
     Span<const material::MaterialCollectionLayout> Collections() const noexcept {
         return collections_.View();
@@ -91,6 +98,9 @@ public:
     // asset sparse volume texture의 사실이다(없으면 nullptr).
     const material::MaterialSparseVolumeTextureFacts*
     FindSparseVolumeTexture(Guid asset) const noexcept;
+
+    // asset 가상 텍스처의 사실이다(없으면 nullptr).
+    const material::MaterialVirtualTextureFacts* FindVirtualTexture(Guid asset) const noexcept;
 
     // asset 컬렉션의 layout이다(없으면 nullptr).
     const material::MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
@@ -122,6 +132,8 @@ private:
                             ObjectHandle object) noexcept;
     Result<void> AddSparseVolumeTexture(const MaterialCookGatherContext& context, Guid asset,
                                         ObjectHandle object) noexcept;
+    Result<void> AddVirtualTexture(const MaterialCookGatherContext& context, Guid asset,
+                                   ObjectHandle object) noexcept;
     Result<void> AddCollection(const MaterialCookGatherContext& context, Guid asset,
                                ObjectHandle object, MaterialCookReference& reference) noexcept;
     // object의 패키지를 BaseAssets에 더한다(패키지가 없거나 이미 있으면 그대로다).
@@ -139,6 +151,7 @@ private:
     Array<UniquePtr<OwnedAggregate>> aggregates_;
     Array<material::MaterialTextureFacts> textures_;
     Array<material::MaterialSparseVolumeTextureFacts> sparseVolumeTextures_;
+    Array<material::MaterialVirtualTextureFacts> virtualTextures_;
     Array<material::MaterialCollectionLayout> collections_;
     Array<MaterialCookReference> references_;
     Array<AssetId> bases_;

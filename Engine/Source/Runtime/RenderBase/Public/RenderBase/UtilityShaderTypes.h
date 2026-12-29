@@ -95,7 +95,7 @@ constexpr uint32 GenerateMipsPixelPermutation(GenerateMipsPixelDimension dimensi
     return static_cast<uint32>(dimension);
 }
 
-// GenerateMips*의 그리기별 상수다(32 byte, 생성 HLSL
+// GenerateMips*의 그리기별 상수다(48 byte, 생성 HLSL
 // /Engine/Generated/RenderBase/GenerateMipsConstants.rsh).
 //
 // 사용 예(mip k → k + 1, 2D):
@@ -108,6 +108,57 @@ struct alignas(16) GenerateMipsConstants {
     shader::ShaderUint4 source;
     // 대상 mip 폭·높이·깊이와 raster의 대상 slice(배열 층·cube 면·3D 깊이 면)다.
     shader::ShaderUint4 destination;
+    // x는 필터(MipGenerationFilter)다. 나머지는 0이다.
+    shader::ShaderUint4 options;
+};
+
+// --- 지형을 render target에 그리기(TerrainTarget.rsf — Docs/Design/Terrain 17.9절) ---
+
+// 높이와 weight PS다(FullscreenTriangleVertex와 짝). 텍스처 이름은 TerrainTargetSourceNames이고
+// 높이는 첫째만 읽는다. C++ 도우미는 RenderBase/TerrainTargetDrawing.h다.
+ROCKS_SHADER_TYPE_NAME(TerrainTargetHeightPixelType, "TerrainTargetHeightPixel");
+ROCKS_SHADER_TYPE_NAME(TerrainTargetWeightPixelType, "TerrainTargetWeightPixel");
+
+inline constexpr uint32 TerrainTargetSourceCount = 4;
+inline constexpr const char* TerrainTargetSourceNames[TerrainTargetSourceCount] = {
+    "TerrainTargetSource0", "TerrainTargetSource1", "TerrainTargetSource2", "TerrainTargetSource3"};
+
+// TerrainTargetConstants::channels의 weight 값이다: 0, 1, 그리고 텍스처의 채널 c는
+// TerrainTargetChannelFirst + c다.
+inline constexpr uint32 TerrainTargetChannelZero = 0;
+inline constexpr uint32 TerrainTargetChannelOne = 1;
+inline constexpr uint32 TerrainTargetChannelFirst = 2;
+
+// TerrainTargetConstants::channels.x의 높이 값이다.
+enum class TerrainTargetHeightEncoding : uint32 {
+    // R이 위 8 bit, G가 아래 8 bit다(둘 다 0–1).
+    RedGreen,
+    // R이 높이 그대로(0–65535)다.
+    Red,
+    // Red와 같고 65504를 넘으면 65504다(16 bit float의 가장 큰 값).
+    RedHalf
+};
+
+// TerrainTarget*의 그리기별 상수다(96 byte, 생성 HLSL
+// /Engine/Generated/RenderBase/TerrainTargetConstants.rsh). component 안의 칸 좌표는
+// origin.xy + (axes.x·dx + axes.y·dy, axes.z·dx + axes.w·dy)이고 (dx, dy)는 픽셀 중심 −
+// origin.zw다.
+ROCKS_SHADER_PARAMETERS(Name = "TerrainTarget", RootConstants)
+struct alignas(16) TerrainTargetConstants {
+    // 픽셀 하나마다 칸 좌표가 달라지는 양이다: ∂X/∂x, ∂X/∂y, ∂Y/∂x, ∂Y/∂y.
+    shader::ShaderFloat4 axes;
+    // xy: 기준 픽셀의 칸 좌표, zw: 기준 픽셀(대상의 왼쪽 위에서)이다.
+    shader::ShaderFloat4 origin;
+    // 이 component가 맡는 칸 좌표의 최소 xy와 최대 zw다.
+    shader::ShaderFloat4 limits;
+    // x: subsection 한 변의 칸 수, y: 한 변의 subsection 수, zw: 텍스처에서 component의 첫
+    // texel이다.
+    shader::ShaderUint4 sections;
+    // 높이는 x가 TerrainTargetHeightEncoding이다. weight는 나가는 채널마다 넣을 값이다.
+    shader::ShaderUint4 channels;
+    // x: 대각선 이웃이 있는 모서리다(1 왼쪽 위, 2 오른쪽 위, 4 왼쪽 아래, 8 오른쪽 아래). 나머지는
+    // 0이다.
+    shader::ShaderUint4 options;
 };
 
 // --- 자원 clear(ClearResources.rsf) ---

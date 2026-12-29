@@ -1,0 +1,141 @@
+// Render target draw test (make_target_draw.py): a weighted emissive slab.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad",
+    "traits.blendMode": "Translucent",
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "f545bab1-7d44-5242-9525-8b24ec14a6b7",
+    "graphs": [
+      {
+        "id": "f545bab1-7d44-5242-9525-8b24ec14a6b7",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "3a690a7d-8bb2-5c6a-a912-f1992d85b680",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "756eee34-7ca1-515e-895e-fac555718151",
+            "type": "Material.SurfaceSlab",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceSlabProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "e1691514-237d-5f45-8faf-43dcde9cac63",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "49ca026e-c24d-5c70-bdca-2d4be746240d",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "cd9125a4-2ba2-5d89-8799-02a9f781cc76",
+            "type": "Material.SurfaceWeight",
+            "typeVersion": 1
+          },
+          {
+            "id": "6e6f53b5-2c91-5009-ab3c-e23b61543940",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "e1691514-237d-5f45-8faf-43dcde9cac63",
+              "Result"
+            ],
+            "to": [
+              "756eee34-7ca1-515e-895e-fac555718151",
+              "DiffuseAlbedo"
+            ]
+          },
+          {
+            "from": [
+              "49ca026e-c24d-5c70-bdca-2d4be746240d",
+              "Result"
+            ],
+            "to": [
+              "756eee34-7ca1-515e-895e-fac555718151",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "756eee34-7ca1-515e-895e-fac555718151",
+              "Result"
+            ],
+            "to": [
+              "cd9125a4-2ba2-5d89-8799-02a9f781cc76",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6e6f53b5-2c91-5009-ab3c-e23b61543940",
+              "Result"
+            ],
+            "to": [
+              "cd9125a4-2ba2-5d89-8799-02a9f781cc76",
+              "Weight"
+            ]
+          },
+          {
+            "from": [
+              "cd9125a4-2ba2-5d89-8799-02a9f781cc76",
+              "Result"
+            ],
+            "to": [
+              "3a690a7d-8bb2-5c6a-a912-f1992d85b680",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

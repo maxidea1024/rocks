@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <Core/Text/String.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabRevision.h>
@@ -161,10 +162,12 @@ private:
     // 같다).
     struct CookSource {
         explicit CookSource(Allocator& allocator) noexcept
-            : softUses(allocator), classAssets(allocator) {
+            : profile(allocator), softUses(allocator), classAssets(allocator) {
         }
 
         AssetId prefab{};
+        // 쿠킹 대상 프로파일 id다(플랫폼별 값을 그 값으로 풀어 두었다).
+        String profile;
         ContentHash editorKey{};
         SharedPtr<const PrefabArchetype> editor;
         ContentHash cookedKey{};

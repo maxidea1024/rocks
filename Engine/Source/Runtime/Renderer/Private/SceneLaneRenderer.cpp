@@ -10,7 +10,7 @@ namespace rocks::render {
 SceneLaneRenderer::SceneLaneRenderer(Allocator& allocator, const RendererDesc& desc,
                                      const RendererGpuDesc& gpuDesc) noexcept
     : allocator_(allocator), scenes_(allocator, desc, gpuDesc), outputs_(allocator),
-      retired_(allocator) {
+      retired_(allocator), viewsToRedraw_(allocator) {
 }
 
 SceneLaneRenderer::~SceneLaneRenderer() noexcept = default;
@@ -98,6 +98,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
         // 적용하지 못한 packet의 SVT 소스를 놓고 picking 요청에 거부 결과를 준다.
         scenes_.FinishFrame(context.Lane(), false, packet.scenes, retired_);
         RetireHandles(context);
+        FinishViews(packet);
         return;
     }
 
@@ -144,6 +145,29 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
 
     // 장면 도우미의 handle(직전 HZB 등)은 그래프가 실행된 뒤 회수한다.
     RetireHandles(context);
+    FinishViews(packet);
+}
+
+void SceneLaneRenderer::FinishViews(const SceneFramePacket& packet) noexcept {
+    if (const Span<const ViewId> views = scenes_.ViewsToRedraw(); !views.IsEmpty()) {
+        platform::LockGuard lock(redrawGate_);
+        // 알리지 못한 view는 다음에 다시 그릴 때까지 흐린 채로 남을 뿐이다.
+        (void)viewsToRedraw_.TryAppend(views);
+    }
+
+    if (packet.hasPausedViews) {
+        (void)pausedFramesFinished_.FetchAdd<platform::MemoryOrder::Release>(1);
+    }
+}
+
+Result<void> SceneLaneRenderer::TakeViewsToRedraw(Array<ViewId>& out) noexcept {
+    platform::LockGuard lock(redrawGate_);
+    auto taken = out.TryAppend(viewsToRedraw_.View());
+    if (taken) {
+        viewsToRedraw_.Clear();
+    }
+
+    return taken;
 }
 
 void SceneLaneRenderer::RetireHandles(RenderLaneContext& context) noexcept {

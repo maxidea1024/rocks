@@ -1816,6 +1816,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialTextureSlot::isAdaptive",
+      "id": "bad4c16cc60544ccbd7a5b9bb4e119bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialTextureSlot::kind",
       "id": "89115831d6ca485da1ba758e30852e70",
       "aliases": [],
@@ -1853,6 +1860,13 @@
       "kind": "field",
       "name": "rocks::material::MaterialTextureSlot::texture",
       "id": "a8ac8050025a413a8f3b25b9f5591d38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSlot::virtualTextureContent",
+      "id": "1d7a45e7869942de947cf5c00af04d57",
       "aliases": [],
       "retired": false
     },
@@ -2995,7 +3009,7 @@
       "name": "rocks::material::RuntimeVirtualTextureSampleParameterProperties::singlePhysicalSpace",
       "id": "c22324d876a94faabc685f0151752859",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -3058,7 +3072,7 @@
       "name": "rocks::material::RuntimeVirtualTextureSampleProperties::singlePhysicalSpace",
       "id": "ae309a2a242a4a5e912ae234a2c9c8c0",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -6264,7 +6278,7 @@
       "name": "rocks::material::RuntimeVirtualTextureMaterialType",
       "id": "c9e1d3177a9d4cd2aaefaebbcccf02e8",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",

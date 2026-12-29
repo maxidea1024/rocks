@@ -20,6 +20,7 @@
 #include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 그래프를 가진 머티리얼 에셋이다(Docs/Design/MaterialSystem 4.2·4.6·19.9절, UE UMaterial).
 namespace rocks {
@@ -52,8 +53,9 @@ public:
           graph(allocator), layout(allocator), parameterGroups(allocator),
 #endif
           usage(allocator), parameterCollections(allocator), referencedTextures(allocator),
-          referencedSparseVolumeTextures(allocator), renderTracePhysicalMaterials(allocator),
-          parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
+          referencedSparseVolumeTextures(allocator), referencedVirtualTextures(allocator),
+          renderTracePhysicalMaterials(allocator), parameters(allocator), artifacts(allocator),
+          formatArtifacts(allocator) {
     }
 
     // ---- 에디터 데이터 ----
@@ -88,6 +90,8 @@ public:
     // 48.10절 2). SparseVolumeTexture 역할 참조와 함수 인스턴스 SVT override 대상을 AssetId 순으로
     // 담는다.
     ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> referencedSparseVolumeTextures;
+    // 같은 규칙의 런타임 가상 텍스처 테이블이다(Docs/Design/VirtualTexture 7.5절).
+    ROCKS_PROPERTY() ObjectRefArray<RuntimeVirtualTexture> referencedVirtualTextures;
     // 물리 재질이다(UE PhysMaterial — hard 참조라 머티리얼과 함께 로드, null이면 엔진 기본 물리
     // 재질, PhysicsModule 7.1.32절 PH7b1a). 셰이더 번역·셰이더 job 키에는 들어가지 않는다(번역 키
     // 입력에 머티리얼 객체가 없다). Hard 의존이라 물리 재질을 바꾸면 이 머티리얼(과 그것을 쓰는

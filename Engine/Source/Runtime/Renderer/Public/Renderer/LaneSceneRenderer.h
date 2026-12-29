@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Result.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/RenderIds.h>
 #include <Renderer/SceneFramePacket.h>
 
 namespace rocks::render {
@@ -76,6 +78,14 @@ public:
     // 보내지 않을 slot을 버린다.
     void Abandon(Frame&& frame) noexcept;
 
+    // 렌더 lane이 다시 그려야 한다고 알린 view를 out 뒤에 붙이고 비운다(SceneLaneRenderer::
+    // TakeViewsToRedraw). 바뀔 때만 그리는 view만 든다. 받은 쪽은 그 view를 다음 프레임에 싣는다.
+    Result<void> TakeViewsToRedraw(Array<ViewId>& out) noexcept;
+
+    // 바뀔 때만 그리는 view를 보내고 아직 그 알림을 기다리는가다. 참인 동안 호스트는 오래 쉬지 않고
+    // TakeViewsToRedraw를 부른다. 장치를 잃었으면 거짓이다.
+    bool IsWaitingForViews() const noexcept;
+
     uint64 FramesSubmitted() const noexcept {
         return framesSubmitted_;
     }
@@ -84,6 +94,7 @@ private:
     RenderLane& lane_;
     SceneLaneRenderer& laneRenderer_;
     uint64 framesSubmitted_ = 0;
+    uint64 pausedFramesSubmitted_ = 0;
 };
 
 } // namespace rocks::render

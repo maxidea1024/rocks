@@ -84,6 +84,8 @@ float4 VertexInputDrawLimits(GpuSceneInstance instance) {
 // 섞기의 max가 자기 LOD로 바꾼다(UE는 빈 칸이 0 — 같은 결과, 지형 9.5절). 광선 추적 장면은 더 거친 LOD를 쓰려고
 // TERRAIN_SECTION_LOD_BIAS를 정한다(Docs/Design/RayScene 4.8절).
 // TERRAIN_VERTEX_FULL_DETAIL을 정의한 pass(TerrainGrassPass.rsf)는 LOD 블록을 읽지 않고 모든 정점을 LOD 0에 둔다.
+// TERRAIN_VERTEX_FIXED_LOD를 정의한 pass(RuntimeVirtualTexturePass.rsf)는 LOD 블록 대신 그리기 상수의 LOD 하나를
+// 쓴다. 카메라가 움직여도 모양이 같아야 하므로 이웃 LOD와 섞지 않는다.
 #ifndef TERRAIN_SECTION_LOD_BIAS
 #define TERRAIN_SECTION_LOD_BIAS 0.0
 #endif
@@ -91,6 +93,8 @@ float4 VertexInputDrawLimits(GpuSceneInstance instance) {
 float TerrainSectionLod(TerrainRecord record, int2 cell) {
 #if defined(TERRAIN_VERTEX_FULL_DETAIL)
     return 0.0;
+#elif defined(TERRAIN_VERTEX_FIXED_LOD)
+    return float(MeshDraw.instanceListOffset & TerrainFixedLodMask);
 #else
     const int2 gridMin = int2(record.group.yz);
     const int sizeX = int(record.group.w);
@@ -104,6 +108,9 @@ float TerrainSectionLod(TerrainRecord record, int2 cell) {
 // subsection 안 정규화 좌표 xy·subsection 번호의 연속 LOD다(UE CalcLOD — :121–150). 가까운 변의 이웃
 // component LOD와 경계 LOD(max(자기, 이웃))를 섞는다. 이웃 좌표는 그룹 격자 안으로 clamp한다.
 float TerrainCalcLod(TerrainRecord record, float2 xyLocalToSubsection, float2 subsection) {
+#if defined(TERRAIN_VERTEX_FIXED_LOD)
+    return TerrainSectionLod(record, int2(record.grid.yz));
+#else
     const float2 xy = (xyLocalToSubsection + subsection) / record.lod.x;
     // 변에서 1, 가운데서 0인 섞기 값이다.
     const float2 delta = xy * 2.0 - 1.0;
@@ -119,6 +126,7 @@ float TerrainCalcLod(TerrainRecord record, float2 xyLocalToSubsection, float2 su
     const int2 neighbor = min(gridMin + gridSize - int2(1, 1), max(gridMin, cell + neighborOffset));
     const float edgeLod = max(centerLod, TerrainSectionLod(record, neighbor));
     return (1.0 - blend) * centerLod + blend * edgeLod;
+#endif
 }
 
 // heightmap texel의 B·A로 local 법선을 만든다(UE :684–685·:397–398).

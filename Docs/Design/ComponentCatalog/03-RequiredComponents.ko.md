@@ -74,7 +74,7 @@ UE 근거: `UActorComponent`의 tick·태그·AssetUserData·자동 활성·Edit
 |---|---|---|---|
 | `UDecalComponent` | `DecalComponent` | RN RS7, 머티리얼 DeferredDecal 영역 | CM8 |
 | `UPostProcessComponent` | `PostProcessComponent` | RN RS6, CR17(영역 형상) | CM8 |
-| `URuntimeVirtualTextureComponent` | `VirtualTextureVolumeComponent` | 가상 텍스처 렌더 기능(문서 없음) | CM10 |
+| `URuntimeVirtualTextureComponent` | `VirtualTextureVolumeComponent` | [가상 텍스처](../VirtualTexture/README.ko.md) VT3 | CM10 |
 | `UBoundsCopyComponent` | `BoundsCopyComponent`(EditorOnly) | `VirtualTextureVolumeComponent` | CM10 |
 
 ### 3.7 정적 조명

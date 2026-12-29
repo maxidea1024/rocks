@@ -36,6 +36,7 @@
 // STATIC_MESH_SPLINE이 1이면 정점을 곡선을 따라 휜다(SplineMesh — Renderer 56.5절).
 // 첫 include(VERTEX_INPUT_DECLARE_SUPPLY)는 공급 기능만 정한다(53.13절 4.2). 이 정점 입력은 인스턴스 묶음을 받는다
 // (Renderer 55.4절).
+// STATIC_MESH_TARGET_QUAD가 1이면 render target을 덮는 사각형이다(RenderTargetQuad — RenderTargetTexture 7.3절).
 #if defined(VERTEX_INPUT_DECLARE_SUPPLY)
 #define MATERIAL_SUPPLY_INSTANCE_GROUP 1
 #else
@@ -254,7 +255,7 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     LoadMaterialPassParticle(intermediates.instanceIndex);
 #else
     intermediates.instanceIndex = GetVertexInputInstanceIndex(instanceId);
-    intermediates.instance = LoadGpuSceneInstance(intermediates.instanceIndex);
+    intermediates.instance = LoadVertexInputInstance(intermediates.instanceIndex);
 #endif
     intermediates.localPosition = GetVertexInputLocalPosition(input, intermediates.instance);
     intermediates.previousLocalPosition = GetVertexInputPreviousLocalPosition(input, intermediates.instance);
@@ -522,7 +523,7 @@ float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·CustomizedUv)를 둔다(21.6.1절). pixelNormal·
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
-    MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
+    MaterialPassInstance = LoadVertexInputInstance(VertexInputGetInstanceIndex(varyings));
 #if STATIC_MESH_CAN_BEND
     // 거울상으로 시작하는 조각은 앞뒤를 뒤집어 그린다. 양면 머티리얼의 법선 부호가 읽는 표시도 맞춘다(56.5절).
     if (StaticMeshBends(MaterialPassInstance)) {

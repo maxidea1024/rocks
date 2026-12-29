@@ -195,6 +195,7 @@ ShaderToolOutcome CompileFallback(const ShaderFormatDefinition& format, const Sh
     spirvRequest.optimization = job.options.optimization;
     spirvRequest.dxPositionW = format.compiler.dxPositionW;
     spirvRequest.reflect = true;
+    spirvRequest.markExplicitUavs = true;
     spirvRequest.warningsAsErrors = job.options.warningsAsErrors;
     Allocator& allocator = object.GetAllocator();
     Array<uint8> raw(allocator);
@@ -222,6 +223,7 @@ ShaderToolOutcome CompileFallback(const ShaderFormatDefinition& format, const Sh
     SpirvRewriteOptions options;
     options.stage = job.stage;
     options.stageLocations = true;
+    options.keptBindings = ExplicitUavBindingShift;
     if (!RewriteSpirv(words.View(), options, rewritten, diagnostics)) {
         return ShaderToolOutcome::CompileError;
     }

@@ -20,6 +20,8 @@
 //                              instance 번호는 GPU Scene 행 그대로다. 스플라인 메시의 행이면 곡선을 따라
 //                              휜다(56.10.4절).
 //   STATIC_MESH_SPLINE         1이면 위치와 기저를 곡선을 따라 휜다(SplineMesh — 56.5절).
+//   STATIC_MESH_TARGET_QUAD    1이면 render target을 덮는 사각형이다(RenderTargetQuad — Docs/Design/
+//                              RenderTargetTexture 7.3절). 정점은 pass가 만들고 물체 행은 셰이더가 만든다.
 //   VERTEX_INPUT_DIRECT_INSTANCE  1이면 CS가 정점과 GPU Scene 행을 넣는다(RayTracing/RayVertexDeform.rsf).
 #pragma once
 
@@ -51,6 +53,10 @@
 #define STATIC_MESH_SPLINE 0
 #endif
 
+#ifndef STATIC_MESH_TARGET_QUAD
+#define STATIC_MESH_TARGET_QUAD 0
+#endif
+
 #ifndef VERTEX_INPUT_DIRECT_INSTANCE
 #define VERTEX_INPUT_DIRECT_INSTANCE 0
 #endif
@@ -72,8 +78,10 @@
 #error "STATIC_MESH_CLOTH cannot be combined with STATIC_MESH_MORPH"
 #endif
 
-// 인스턴스 묶음을 받는 정점 입력인가다(Renderer 55.4절). skin한 메시, 스플라인 메시, 입자는 받지 않는다.
-#if STATIC_MESH_SKINNED || STATIC_MESH_SPLINE || (defined(STATIC_MESH_PARTICLE) && STATIC_MESH_PARTICLE)
+// 인스턴스 묶음을 받는 정점 입력인가다(Renderer 55.4절). skin한 메시, 스플라인 메시, 입자, render target 사각형은 받지
+// 않는다.
+#if STATIC_MESH_SKINNED || STATIC_MESH_SPLINE || STATIC_MESH_TARGET_QUAD ||                                            \
+    (defined(STATIC_MESH_PARTICLE) && STATIC_MESH_PARTICLE)
 #define STATIC_MESH_INSTANCE_GROUP 0
 #else
 #define STATIC_MESH_INSTANCE_GROUP 1
@@ -82,6 +90,9 @@
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
 #if STATIC_MESH_INSTANCE_GROUP
 #include "/Engine/Private/Scene/InstanceGroupRead.rsh"
+#endif
+#if STATIC_MESH_TARGET_QUAD
+#include "/Engine/Private/VertexInput/RenderTargetQuad.rsh"
 #endif
 
 #if !defined(STATIC_MESH_POSITION_ONLY)
@@ -159,10 +170,21 @@ bool StaticMeshBends(GpuSceneInstance instance) {
 // 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
 // 지형은 레코드에서 읽는다).
 uint GetVertexInputInstanceIndex(uint instanceId) {
-#if STATIC_MESH_POLYTE || VERTEX_INPUT_DIRECT_INSTANCE
+#if STATIC_MESH_TARGET_QUAD
+    return 0u;
+#elif STATIC_MESH_POLYTE || VERTEX_INPUT_DIRECT_INSTANCE
     return instanceId;
 #else
     return GpuSceneInstanceIndex(instanceId);
+#endif
+}
+
+// 그리는 물체의 값이다. render target 사각형은 GPU Scene에 없다.
+GpuSceneInstance LoadVertexInputInstance(uint instanceIndex) {
+#if STATIC_MESH_TARGET_QUAD
+    return RenderTargetQuadInstance();
+#else
+    return LoadGpuSceneInstance(instanceIndex);
 #endif
 }
 
@@ -240,8 +262,8 @@ float2 GetVertexInputTexCoord(VertexInputAttributes input, uint channel) {
 #if STATIC_MESH_TEXCOORD_PAIRS == 0
     return float2(0.0, 0.0);
 #else
-#if STATIC_MESH_POLYTE
-    // 메시의 UV 수로 막는 일은 page를 풀 때 했다(LoadPolyteUv).
+#if STATIC_MESH_POLYTE || STATIC_MESH_TARGET_QUAD
+    // 메시의 UV 수로 막는 일은 Polyte는 page를 풀 때 했고(LoadPolyteUv), 사각형은 모든 채널이 있다.
     const uint clamped = channel;
 #else
     const uint clamped = min(channel, max(MeshDraw.texCoordCount, 1u) - 1u);

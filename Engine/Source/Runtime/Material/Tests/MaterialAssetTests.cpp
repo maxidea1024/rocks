@@ -66,6 +66,10 @@
 #include <MaterialSchema/Nodes/Parameters/VectorParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <MaterialSchema/ToonProfileDefaults.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -75,6 +79,8 @@
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -734,18 +740,21 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
     REQUIRE(functionSink.Dependencies().Size() == 1);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x640));
 
-    // 덮어쓴 텍스처·sparse volume texture도 낸다(부르는 머티리얼의 쿠킹이 읽는다).
-    RootRef<Package> overridePackages[2];
+    // 덮어쓴 텍스처, sparse volume texture, 가상 텍스처도 낸다(부르는 머티리얼의 쿠킹이 읽는다).
+    RootRef<Package> overridePackages[3];
     const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x644, overridePackages[0]);
     const ObjectHandle volume =
         MakeAsset<StaticSparseVolumeTexture>(env, 0x645, overridePackages[1]);
-    REQUIRE(!texture.IsNull() && !volume.IsNull());
+    const ObjectHandle ground = MakeAsset<RuntimeVirtualTexture>(env, 0x646, overridePackages[2]);
+    REQUIRE(!texture.IsNull() && !volume.IsNull() && !ground.IsNull());
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, functionInstance, [&](MaterialFunctionInstance& value) noexcept {
             auto textureAt = source.AddElement(access, functionInstance, value.textureOverrides);
             auto volumeAt =
                 source.AddElement(access, functionInstance, value.sparseVolumeTextureOverrides);
-            return textureAt && volumeAt &&
+            auto groundAt =
+                source.AddElement(access, functionInstance, value.virtualTextureOverrides);
+            return textureAt && volumeAt && groundAt &&
                    source
                        .SetElementReference(
                            access, functionInstance, value.textureOverrides, textureAt.Value(),
@@ -756,14 +765,20 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
                            access, functionInstance, value.sparseVolumeTextureOverrides,
                            volumeAt.Value(),
                            value.sparseVolumeTextureOverrides[volumeAt.Value()].value, volume)
+                       .IsOk() &&
+                   source
+                       .SetElementReference(access, functionInstance, value.virtualTextureOverrides,
+                                            groundAt.Value(),
+                                            value.virtualTextureOverrides[groundAt.Value()].value,
+                                            ground)
                        .IsOk();
         }));
     AssetDependencySink overrideSink(env.allocator);
     REQUIRE(table.CollectBuildDependencies(source, access, functionInstance,
                                            TypeOf<MaterialFunctionInstance>(),
                                            asset_test::FixedId(0x643), overrideSink));
-    CHECK(overrideSink.Dependencies().Size() == 3);
-    for (const uint64 expected : {uint64(0x640), uint64(0x644), uint64(0x645)}) {
+    CHECK(overrideSink.Dependencies().Size() == 4);
+    for (const uint64 expected : {uint64(0x640), uint64(0x644), uint64(0x645), uint64(0x646)}) {
         bool declared = false;
         for (const PackageDependencyEntry& entry : overrideSink.Dependencies()) {
             declared = declared || (entry.asset == asset_test::FixedId(expected) &&
@@ -843,6 +858,9 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
         // 머티리얼은 SVT를 Hard 필드로 가지므로 Build 의존이 아니다.
         material::SparseVolumeTextureObjectProperties volume;
         volume.sparseVolumeTexture.assetId = asset_test::FixedId(0x6a9);
+        // 가상 텍스처도 Hard 필드다.
+        material::RuntimeVirtualTextureSampleProperties ground;
+        ground.virtualTexture.assetId = asset_test::FixedId(0x6aa);
         value.graph.domain = source.Names()->TryIntern("Material").Value();
         return layers.defaultLayers.layers.TryPushBack(Move(layer)).IsOk() &&
                AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.FunctionCall", call) &&
@@ -851,7 +869,9 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
                AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.FunctionCall", empty) &&
                AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.AttributeLayers", layers) &&
                AddGraphNode(env, value.graph, Guid{0x20, 6}, "Material.SparseVolumeTextureObject",
-                            volume);
+                            volume) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 7}, "Material.RuntimeVirtualTextureSample",
+                            ground);
     }));
     REQUIRE(asset_test::WithBorrow<MaterialFunction>(
         source, function, [&](MaterialFunction& value) noexcept {
@@ -864,16 +884,20 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
             row.atlas.assetId = asset_test::FixedId(0x6a7);
             material::SparseVolumeTextureObjectProperties volume;
             volume.sparseVolumeTexture.assetId = asset_test::FixedId(0x6a9);
+            material::RuntimeVirtualTextureSampleParameterProperties ground;
+            ground.virtualTexture.assetId = asset_test::FixedId(0x6aa);
             value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
             return AddGraphNode(env, value.graph, Guid{0x30, 1}, "Material.FunctionCall", call) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 2}, "Material.ColorRamp", ramp) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 3}, "Material.CurveAtlasRowParameter",
                                 row) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 4},
-                                "Material.SparseVolumeTextureObject", volume);
+                                "Material.SparseVolumeTextureObject", volume) &&
+                   AddGraphNode(env, value.graph, Guid{0x30, 5},
+                                "Material.RuntimeVirtualTextureSampleParameter", ground);
         }));
 
-    // SVT 참조는 역할 8로 수집된다(6.14절 1항).
+    // SVT 참조는 역할 8로(6.14절 1항), 가상 텍스처는 역할 13으로 수집된다(VirtualTexture 7.5절).
     {
         SystemAllocator scratch;
         Array<MaterialGraphReference> references(scratch);
@@ -886,14 +910,18 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
                     .IsOk();
             }));
         usize volumes = 0;
+        usize grounds = 0;
         for (const MaterialGraphReference& reference : references) {
             if (reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture) {
                 ++volumes;
                 CHECK(reference.asset == asset_test::FixedId(0x6a9));
+            } else if (reference.role == material::MaterialAssetReferenceRole::VirtualTexture) {
+                ++grounds;
+                CHECK(reference.asset == asset_test::FixedId(0x6aa));
             }
         }
 
-        CHECK(volumes == 1);
+        CHECK(volumes == 1 && grounds == 1);
     }
 
     AssetTypeHookTable table(env.allocator, env.types);
@@ -914,14 +942,15 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     AssetDependencySink functionSink(env.allocator);
     REQUIRE(table.CollectBuildDependencies(source, access, function, TypeOf<MaterialFunction>(),
                                            asset_test::FixedId(0x6a1), functionSink));
-    REQUIRE(functionSink.Dependencies().Size() == 4);
+    REQUIRE(functionSink.Dependencies().Size() == 5);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x6a3));
     // ColorRamp 색 커브도 번역이 읽는 Build 의존이다(6.13절 MS2f4).
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
-    // 함수에는 Hard 필드가 없으므로 SVT도 적는다(12.8절 개정 184).
+    // 함수에는 Hard 필드가 없으므로 SVT와 런타임 가상 텍스처도 적는다(12.8절 개정 184).
     CHECK(functionSink.Dependencies()[3].asset == asset_test::FixedId(0x6a9));
+    CHECK(functionSink.Dependencies()[4].asset == asset_test::FixedId(0x6aa));
     registrations.Clear();
 }
 
@@ -1696,10 +1725,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::TextureCollection, "textureCollectionOverrides"},
         {[](MaterialInstance& i, Allocator& a) noexcept {
-             (void)i.virtualTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
-         },
-         MaterialPrerequisite::VirtualTexture, "virtualTextureOverrides"},
-        {[](MaterialInstance& i, Allocator& a) noexcept {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
          MaterialPrerequisite::Font, "fontOverrides"},
@@ -1764,10 +1789,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)i.textureCollectionOverrides.TryPushBack(material::AssetParameterOverride(a));
          },
          MaterialPrerequisite::TextureCollection, "textureCollectionOverrides"},
-        {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
-             (void)i.virtualTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
-         },
-         MaterialPrerequisite::VirtualTexture, "virtualTextureOverrides"},
         {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },

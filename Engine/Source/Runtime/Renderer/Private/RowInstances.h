@@ -2,7 +2,9 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Graphics/PipelineState.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/VisibleInstances.h>
@@ -95,5 +97,36 @@ private:
     // 이 프레임에 움직인 자리만 그린다.
     bool movingSlotsOnly_ = false;
 };
+
+// 행 하나를 컬 방향마다 나눈 부분이다. 낱개 행과 양면은 부분 하나다.
+struct FacingPart {
+    InstanceFacing facing = InstanceFacing::Any;
+    graphics::CullMode cull = graphics::CullMode::None;
+    uint32 count = 0;
+};
+
+struct FacingParts {
+    FacingPart parts[2];
+    usize count = 0;
+
+    Span<const FacingPart> View() const noexcept {
+        return Span<const FacingPart>(parts, count);
+    }
+
+    void Add(const FacingPart& part) noexcept {
+        if (part.count != 0) {
+            parts[count++] = part;
+        }
+    }
+};
+
+// 뒤집힌 인스턴스를 그리는 컬 방향이다.
+graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept;
+
+// cull로 그리는 행을 컬 방향마다 나눈다. 그릴 인스턴스가 없는 부분은 빠진다.
+FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept;
+
+// indices가 maxIndices가 될 때까지 더 붙일 수 있는 수다.
+uint32 IndexRoom(const Array<uint32>& indices, usize maxIndices) noexcept;
 
 } // namespace rocks::render

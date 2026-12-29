@@ -762,6 +762,9 @@ private:
     Result<bool> NavigateInternal(uint32 user, FocusDirection direction,
                                   const SharedPtr<Element>& scope, bool wrap,
                                   FocusCause cause) noexcept;
+    // 스크롤하는 조상마다 target이 보이게 한다. 하나라도 옮기기로 했으면 참이다. 스크롤은 다음
+    // 배치에서 일어난다. target이 비어 있으면 거짓이다.
+    bool RevealInAncestors(const SharedPtr<Element>& target) noexcept;
     // 원인과 경로의 OnQueryShowFocus로 외곽선을 정한다(UE SetUserFocus 3097–3110행).
     bool ResolveFocusOutline(const Element& target, FocusCause cause) const noexcept;
     bool IsFocusablePath(const Element* element) const noexcept;

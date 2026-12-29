@@ -157,6 +157,8 @@ public:
     ValueType TypeOf(uint64 key) const noexcept;
     Optional<InspectorSliderRange> RowSliderRange(uint64 key) const noexcept;
     bool RowAcceptsAsset(uint64 key, AssetId asset) const noexcept;
+    // 색인에 있는 asset의 대표 형이 base를 만족하는지다(RestrictFieldAsset).
+    bool IsAssetOfType(AssetId asset, TypeId base) const noexcept;
     // RowAcceptsAsset을 부르는 조건이다(InspectorAssetTarget::accepts).
     Delegate<bool(AssetId)> RowAssetGate(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
@@ -527,6 +529,9 @@ private:
     static bool QueryShown(void* user, uint32 group, const FieldSchema& field,
                            PropertyPath ownerPath) noexcept;
     bool FieldShown(uint32 group, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // 묶음 대상 가운데 하나라도 그 구체 클래스가 field를 숨기는지다(HideFields — EditorMetadata
+    // 2.12절 규칙 8·9). 객체 바로 아래 필드에만 쓴다.
+    bool HiddenByTargetClass(uint32 group, const FieldSchema& field) const noexcept;
     // program을 묶음 group 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가
     // EnableIf면 켜짐, ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
     Result<EditConditionResult> EvaluateCondition(uint32 group, const FieldSchema& field,
