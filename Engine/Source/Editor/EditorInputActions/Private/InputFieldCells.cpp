@@ -28,17 +28,16 @@ struct FieldCell {
 };
 
 constexpr FieldCell FieldCells[] = {
-    {&GeneratedType<input::InputTrigger>::Schema, "chordActionId", &MakeChordActionCell,
+    {&TypeOf<input::InputTrigger>, "chordActionId", &MakeChordActionCell,
      ui::PropertyGridAssetValueWidth},
-    {&GeneratedType<input::InputModifier>::Schema, "responseX", &MakeInputCurveCell,
+    {&TypeOf<input::InputModifier>, "responseX", &MakeInputCurveCell,
      ui::PropertyGridAssetValueWidth},
-    {&GeneratedType<input::InputModifier>::Schema, "responseY", &MakeInputCurveCell,
+    {&TypeOf<input::InputModifier>, "responseY", &MakeInputCurveCell,
      ui::PropertyGridAssetValueWidth},
-    {&GeneratedType<input::InputModifier>::Schema, "responseZ", &MakeInputCurveCell,
+    {&TypeOf<input::InputModifier>, "responseZ", &MakeInputCurveCell,
      ui::PropertyGridAssetValueWidth},
-    {&GeneratedType<input::HapticChannel>::Schema, "curve", &MakeInputCurveCell,
-     ui::PropertyGridAssetValueWidth},
-    {&GeneratedType<input::PlayerMappingSettings>::Schema, "name", &MakeMappingNameCell,
+    {&TypeOf<input::HapticChannel>, "curve", &MakeInputCurveCell, ui::PropertyGridAssetValueWidth},
+    {&TypeOf<input::PlayerMappingSettings>, "name", &MakeMappingNameCell,
      ui::PropertyGridTextValueWidth},
 };
 
