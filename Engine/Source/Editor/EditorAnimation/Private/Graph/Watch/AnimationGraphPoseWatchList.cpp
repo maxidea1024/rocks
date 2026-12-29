@@ -17,6 +17,8 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <ToolElements/Controls/CenteredHint.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -73,8 +75,6 @@ constexpr TextLiteral DeleteToolTip =
 
 constexpr float VisibleColumnWidth = 28.0f;
 constexpr float ColorColumnWidth = 40.0f;
-// 빈 글의 좌우 여백이다.
-constexpr float EmptyInset = 8.0f;
 
 void WarnList(const Result<void>& result, StringView action) noexcept {
     if (!result) {
@@ -189,16 +189,14 @@ Result<void> AnimationGraphPoseWatchList::BuildHeader() noexcept {
 }
 
 Result<void> AnimationGraphPoseWatchList::BuildEmptyLabel() noexcept {
-    auto label =
-        ui::MakePlainLabel(allocator_, args_.shaper,
-                           Text(animation_graph_pose_watch_list::EmptyText), ui::NormalFontSize);
+    auto label = ui::MakeCenteredHint(allocator_, args_.shaper,
+                                      Text(animation_graph_pose_watch_list::EmptyText),
+                                      ui::ColorRef{ui::ColorSource::SubduedForeground});
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
 
-    // 좁은 탭에서도 다 읽히게 줄을 바꾼다.
-    Result<void> ready = label.Value()->SetLayoutOptions(0, text::TextAlignment::Center, true);
-    ready = ready ? TryAddChild(label.Value()) : Move(ready);
+    Result<void> ready = TryAddChild(label.Value());
     if (ready) {
         empty_ = Move(label.Value());
         empty_->SetVisibility(ui::Visibility::HitTestInvisible);
@@ -620,10 +618,7 @@ Result<void> AnimationGraphPoseWatchList::Arrange(const ui::Geometry& geometry) 
         return placed;
     }
 
-    const float width = math::Max(0.0f, rest.x - EmptyInset * 2.0f);
-    const Vec2 size{width, math::Min(empty_->MeasureText(width).y, rest.y)};
-    return empty_->ArrangeIfNeeded(
-        geometry.MakeChild(size, {1, 0, 0, 1, EmptyInset, top + (rest.y - size.y) * 0.5f}, {}, {}));
+    return ui::ArrangeCenteredHint(*empty_, geometry.MakeChild(rest, {1, 0, 0, 1, 0, top}, {}, {}));
 }
 
 // --- 행 소스 ---

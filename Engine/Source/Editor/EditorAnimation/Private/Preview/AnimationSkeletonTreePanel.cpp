@@ -9,12 +9,13 @@
 #include "AnimationSkeletonStatus.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <SkeletonView/SkeletonTreeBar.h>
 #include <SkeletonView/SkeletonTreeView.h>
+#include <ToolElements/Controls/CenteredHint.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -30,7 +31,6 @@ constexpr TextLiteral UnreadableText =
     Loc("AnimationPreview.SkeletonTree.Unreadable", "The preview mesh could not be read.");
 
 constexpr float PartGap = 4.0f;
-constexpr float HintInset = 8.0f;
 
 } // namespace animation_skeleton_tree_panel
 
@@ -135,16 +135,14 @@ Result<void> AnimationSkeletonTreePanel::BuildColumn() noexcept {
 }
 
 Result<void> AnimationSkeletonTreePanel::BuildHint() noexcept {
-    auto label =
-        ui::MakePlainLabel(allocator_, args_.shaper,
-                           Text(animation_skeleton_tree_panel::NoMeshText), ui::NormalFontSize);
+    auto label = ui::MakeCenteredHint(allocator_, args_.shaper,
+                                      Text(animation_skeleton_tree_panel::NoMeshText),
+                                      ui::ColorRef{ui::ColorSource::SubduedForeground});
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
 
-    Result<void> ready =
-        ui::EnableEllipsis(*label.Value(), allocator_, args_.shaper, ui::NormalFontSize);
-    ready = ready ? TryAddChild(label.Value()) : Move(ready);
+    Result<void> ready = TryAddChild(label.Value());
     if (ready) {
         hint_ = Move(label.Value());
     }
@@ -193,7 +191,6 @@ Vec2 AnimationSkeletonTreePanel::ComputeDesiredSize(float) const noexcept {
 }
 
 Result<void> AnimationSkeletonTreePanel::Arrange(const ui::Geometry& geometry) noexcept {
-    using namespace animation_skeleton_tree_panel;
     SetGeometry(geometry);
     if (!column_) {
         return Result<void>::Success();
@@ -205,12 +202,7 @@ Result<void> AnimationSkeletonTreePanel::Arrange(const ui::Geometry& geometry) n
         return placed;
     }
 
-    const Vec2 wanted = hint_->GetDesiredSize();
-    const float width = math::Max(0.0f, geometry.size.x - HintInset * 2.0f);
-    const Vec2 size{math::Min(wanted.x, width), math::Min(wanted.y, geometry.size.y)};
-    return hint_->ArrangeIfNeeded(geometry.MakeChild(
-        size, {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f},
-        {}, {}));
+    return ui::ArrangeCenteredHint(*hint_, geometry);
 }
 
 } // namespace rocks::editor

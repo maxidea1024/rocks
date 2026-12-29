@@ -16,11 +16,12 @@
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
+#include <ToolElements/Controls/CenteredHint.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Lists/HeaderColumnArgs.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -143,15 +144,14 @@ Result<void> AnimationGraphCurveList::BuildHeader() noexcept {
 }
 
 Result<void> AnimationGraphCurveList::BuildEmptyLabel() noexcept {
-    auto label = ui::MakePlainLabel(
-        allocator_, shaper_, Text(animation_graph_curve_list::EmptyText), ui::NormalFontSize);
+    auto label =
+        ui::MakeCenteredHint(allocator_, shaper_, Text(animation_graph_curve_list::EmptyText),
+                             ui::ColorRef{ui::ColorSource::SubduedForeground});
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
 
-    Result<void> ready =
-        ui::EnableEllipsis(*label.Value(), allocator_, shaper_, ui::NormalFontSize);
-    ready = ready ? TryAddChild(label.Value()) : Move(ready);
+    Result<void> ready = TryAddChild(label.Value());
     if (ready) {
         empty_ = Move(label.Value());
         empty_->SetVisibility(ui::Visibility::HitTestInvisible);
@@ -376,10 +376,7 @@ Result<void> AnimationGraphCurveList::Arrange(const ui::Geometry& geometry) noex
         return placed;
     }
 
-    const Vec2 wanted = empty_->GetDesiredSize();
-    const Vec2 size{math::Min(wanted.x, rest.x), math::Min(wanted.y, rest.y)};
-    return empty_->ArrangeIfNeeded(geometry.MakeChild(
-        size, {1, 0, 0, 1, (rest.x - size.x) * 0.5f, top + (rest.y - size.y) * 0.5f}, {}, {}));
+    return ui::ArrangeCenteredHint(*empty_, geometry.MakeChild(rest, {1, 0, 0, 1, 0, top}, {}, {}));
 }
 
 // --- 행 소스 ---
