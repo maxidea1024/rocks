@@ -41,4 +41,9 @@ struct SweepFace {
 // body 잠금은 부르는 쪽이 잡는다.
 bool FindSweepFace(const JPH::Body& body, const SweepContact& contact, SweepFace& face) noexcept;
 
+// 하위 형상이 heightfield 삼각형이면 그 앞면(표면 밖)의 월드 단위 법선을 준다. 아니면 거짓이고
+// normal은 그대로다. body 잠금은 부르는 쪽이 잡는다.
+bool FindHeightfieldNormal(const JPH::Body& body, const JPH::SubShapeID& subShape,
+                           JPH::Vec3& normal) noexcept;
+
 } // namespace rocks::physics

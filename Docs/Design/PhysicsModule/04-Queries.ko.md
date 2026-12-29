@@ -135,7 +135,18 @@ UE와 다른 점:
 
 구현은 `JoltSweepFace`다. 삼각형 후보는 접촉점에 놓은 반경 1 cm 구를 맞은 body와 충돌시켜 모은다. 장면 질의와 컴포넌트 대상 질의(11.2.3절)가 `MakeShapeHit`를 함께 쓰므로 같은 규칙이다. 구·캡슐 질의가 아니고 `returnFaceIndex`·`returnPhysicalMaterial`도 꺼져 있으면 찾지 않는다.
 
-확인할 것: 꺾인 각이 5도보다 작은 모서리(Jolt 비활성 모서리)에 닿으면 Jolt가 접촉 법선을 삼각형 법선으로 바꾼다. 양면 메시·heightfield에서 반대편 삼각형이 먼저 잡히면 `normal`이 표면 안쪽을 볼 수 있다. 코드로만 본 것이고 재현하지 않았다. `impactNormal`은 이 절의 규칙이라 영향이 없다.
+### 4.5.2 메시·heightfield의 접촉 법선
+
+형상 질의의 `normal`은 두 형상의 접촉 법선 그대로다. UE는 삼각형마다 GJK가 준 법선을 쓴다(`TriangleMeshImplicitObject.cpp:1476–1512`, `HeightField.cpp:342–366`).
+
+Jolt 기본 설정(`EActiveEdgeMode::CollideOnlyWithActive`)은 꺾인 각이 5도보다 작은 모서리와 평평한 면에서 접촉 법선을 삼각형 법선으로 바꾼다. 이때 sweep 방향으로 뒷면인 삼각형이면 법선을 뒤집는다(`CastConvexVsTriangles.cpp`, `CastSphereVsTriangles.cpp`). 뒷면도 맞는 양면 메시와 heightfield에서 두 가지가 틀렸다. Jolt만 쓰는 작은 프로그램으로 재현했다.
+
+- 4도 꺾인 능선에 비스듬히 내려앉은 구의 `normal`이 땅속을 봤다(삼각형 차례에 따라 204번 가운데 16번 또는 188번).
+- 바닥에 살짝 파묻힌 형상이 위로 떠날 때 법선이 아래를 봤다. 1 mm까지는 시작 겹침이 아니라 `time` 0의 막는 hit가 되어 떠나는 이동이 막히고, 그보다 깊으면 깊이 0인 겹침이 되었다(7.1.8절의 뒤집힌 축 규칙).
+
+그래서 형상 질의는 모두 `CollideWithAll`로 한다. 설정은 `JoltQuerySettings.h` 한곳에 있고 장면 질의·컴포넌트 대상 질의·`ComputePenetration`이 함께 쓴다. 시뮬레이션 접촉의 활성 모서리(`PhysicsSettings::mCheckActiveEdges`)는 바꾸지 않는다.
+
+heightfield의 시작 겹침은 `normal`과 `impactNormal`이 맞은 삼각형의 앞면 법선이고, 깊이는 MTD 그대로다(UE `HeightField.cpp:368–390`). 중심이 표면 아래로 내려간 형상을 땅속으로 밀지 않는다. 메시는 UE처럼 MTD 방향 그대로다.
 
 ## 4.6 단위·좌표
 

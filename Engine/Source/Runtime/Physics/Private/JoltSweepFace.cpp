@@ -2,6 +2,7 @@
 
 #include "JoltBodyBuild.h"
 #include "JoltConversions.h"
+#include "JoltQuerySettings.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
@@ -139,9 +140,7 @@ bool FindTriangleFace(const JPH::TransformedShape& shape, const SweepContact& co
 
     JPH::SphereShape probe(ToJoltLength(FaceSearchCentimeters));
     probe.SetEmbedded();
-    JPH::CollideShapeSettings settings;
-    settings.mMaxSeparationDistance = 0.0f;
-    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    const JPH::CollideShapeSettings settings = MakeCollideQuerySettings();
     const SweptElementFilter filter(element.index);
     shape.CollideShape(&probe, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(contact.point),
                        settings, contact.point, collector, filter);
@@ -243,6 +242,25 @@ bool FindSweepFace(const JPH::Body& body, const SweepContact& contact, SweepFace
     default:
         return false;
     }
+}
+
+bool FindHeightfieldNormal(const JPH::Body& body, const JPH::SubShapeID& subShape,
+                           JPH::Vec3& normal) noexcept {
+    const JPH::TransformedShape shape = body.GetTransformedShape();
+    JPH::SubShapeID path = subShape;
+    if (LeafTransformedShapeAt(shape, path).mShape->GetSubType() !=
+        JPH::EShapeSubType::HeightField) {
+        return false;
+    }
+
+    // 삼각형의 법선은 자리에 기대지 않는다.
+    const JPH::Vec3 surface = shape.GetWorldSpaceSurfaceNormal(subShape, shape.mShapePositionCOM);
+    if (!math::IsFinite(surface.LengthSq())) {
+        return false;
+    }
+
+    normal = surface;
+    return true;
 }
 
 } // namespace rocks::physics

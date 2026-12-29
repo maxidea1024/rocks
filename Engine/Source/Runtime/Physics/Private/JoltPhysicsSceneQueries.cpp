@@ -3,6 +3,7 @@
 #include "JoltBodyBuild.h"
 #include "JoltConversions.h"
 #include "JoltPhysicsScene.h"
+#include "JoltQuerySettings.h"
 #include "JoltStartContact.h"
 #include "JoltSweepFace.h"
 
@@ -666,6 +667,13 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
         if (hasAxis) {
             hit.impactNormal = FromJoltNormal(-record.axis / axisLength);
             hit.penetrationDepth = FromJoltLength(record.depth);
+            // 지형은 표면 밖으로 민다(4.5.2절 — 깊이는 MTD 그대로다).
+            JPH::BodyLockRead lock(system_.GetBodyLockInterface(), record.body);
+            JPH::Vec3 surface;
+            if (lock.Succeeded() &&
+                FindHeightfieldNormal(lock.GetBody(), record.subShape, surface)) {
+                hit.impactNormal = FromJoltNormal(surface);
+            }
         } else {
             // MTD가 없을 때(UE :622-628·646-660): 겹침은 −trace 방향(길이 0이면 +Z), 막음은 +Z다
             // (UE ComputeZeroDistanceImpactNormalAndPenetration의 삼각형 검사는 complex 형상 몫).
@@ -846,10 +854,8 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
 
     // 길이 0은 겹침 판정으로 시작 겹침만 모은다(Jolt cast의 길이 0 처리에 기대지 않는다 — 7.1.8절).
     if (math::IsNearlyZero((end - start).Length(), math::SmallNumber<double>)) {
-        JPH::CollideShapeSettings settings;
-        settings.mMaxSeparationDistance = 0.0f;
         // 겹침 판정은 삼각형 뒷면도 본다(UE는 길이 0 sweep에서 뒷면을 거르지 않는다 — 7.1.29절).
-        settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+        const JPH::CollideShapeSettings settings = MakeCollideQuerySettings();
         ShapeHitCollector<JPH::CollideShapeCollector> collector(*this, filter, params, mode, base);
         system_.GetNarrowPhaseQuery().CollideShape(
             &joltShape, scale, transform.PreTranslated(joltShape.GetCenterOfMass()), settings, base,
@@ -857,14 +863,7 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
         return finish(collector);
     }
 
-    // 시작 겹침의 MTD(가장 깊은 점·깊이)를 받는다(UE bComputeMTD). 멀어지는 방향의 시작 겹침도
-    // 찾는다(UE는 방향과 상관없이 시작 겹침을 낸다 — Jolt 기본 IgnoreBackFaces는 버린다. 볼록
-    // 형상에서 시작 겹침이 아닌 hit에는 영향이 없다. 삼각형 뒷면은 모으고 수집기가 단면 메시만
-    // 거른다 — 7.1.29절 PH6d2).
-    JPH::ShapeCastSettings settings;
-    settings.mReturnDeepestPoint = true;
-    settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
-    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+    const JPH::ShapeCastSettings settings = MakeCastQuerySettings();
     const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
         &joltShape, scale, transform, ToJoltDisplacement(end - start));
     ShapeHitCollector<JPH::CastShapeCollector> collector(*this, filter, params, mode, base);
@@ -1035,9 +1034,7 @@ Result<bool> JoltPhysicsScene::CollectOverlap(const JPH::Shape& joltShape, const
     const ElementQueryFilter shapeFilter(*this, params, exclusion, layerFilter);
     // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0). 삼각형 뒷면도 겹침이다(UE overlap은 뒷면을
     // 거르지 않는다 — 7.1.29절 PH6d2).
-    JPH::CollideShapeSettings settings;
-    settings.mMaxSeparationDistance = 0.0f;
-    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    const JPH::CollideShapeSettings settings = MakeCollideQuerySettings();
     OverlapCollector collector(*this, filter, params, mode);
     system_.GetNarrowPhaseQuery().CollideShape(&joltShape, JPH::Vec3::sReplicate(1.0f),
                                                transform.PreTranslated(joltShape.GetCenterOfMass()),

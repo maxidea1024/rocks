@@ -1,6 +1,7 @@
 // sweep hit가 고르는 면의 시험이다(Docs/Design/PhysicsModule 4.5.1절 — UE FindMostOpposingFace·
 // FindGeomOpposingNormal): 구·캡슐이 턱의 모서리에 닿으면 sweep에 맞서는 면이 맞은 면이다. 메시·
-// 볼록·heightfield와 배율·거울상·양면, 1 cm 범위, 삼각형 재질, 컴포넌트 대상 질의를 본다.
+// 볼록·heightfield와 배율·거울상·양면, 1 cm 범위, 삼각형 재질, 컴포넌트 대상 질의를 본다. 완만한
+// 모서리와 시작 겹침의 normal도 본다(4.5.2절).
 #include "../Private/JoltPhysicsScene.h"
 
 #include <Base/Compiler.h>
@@ -133,6 +134,50 @@ BodyShapeElement HullElement(Span<const Vec3d> corners) noexcept {
     return BodyShapeElement::RuntimeConvex(Move(points.Value()));
 }
 
+// y축 위의 줄(x = 0)에서 만나는 두 면이다: x < 0은 평평하고 x > 0은 bend도 내리막이다.
+SharedPtr<TriangleMeshData> MakeGentleRidge(double bend, bool farFirst) noexcept {
+    auto made = SharedPtr<TriangleMeshData>::TryMake(LedgeAllocator(), LedgeAllocator());
+    if (!made) {
+        return {};
+    }
+
+    const double fall = LedgeLength * math::Tan(math::DegreesToRadians(bend));
+    const Vec3d corners[] = {{-LedgeLength, -LedgeHalfWidth, 0.0},
+                             {0.0, -LedgeHalfWidth, 0.0},
+                             {0.0, LedgeHalfWidth, 0.0},
+                             {-LedgeLength, LedgeHalfWidth, 0.0},
+                             {LedgeLength, -LedgeHalfWidth, -fall},
+                             {LedgeLength, LedgeHalfWidth, -fall}};
+    const uint32 nearFace[] = {0u, 1u, 2u, 0u, 2u, 3u};
+    const uint32 farFace[] = {1u, 4u, 5u, 1u, 5u, 2u};
+    TriangleMeshData& data = *made.Value();
+    const bool filled =
+        data.vertices.TryAppend(Span<const Vec3d>(corners)).IsOk() &&
+        data.indices.TryAppend(Span<const uint32>(farFirst ? farFace : nearFace)).IsOk() &&
+        data.indices.TryAppend(Span<const uint32>(farFirst ? nearFace : farFace)).IsOk();
+    return filled ? Move(made.Value()) : SharedPtr<TriangleMeshData>{};
+}
+
+// 원점에서 시작하는 평평한 heightfield다.
+SharedPtr<HeightfieldData> MakeFlatField() noexcept {
+    constexpr uint32 Samples = 3;
+    auto made = SharedPtr<HeightfieldData>::TryMake(LedgeAllocator(), LedgeAllocator());
+    if (!made) {
+        return {};
+    }
+
+    HeightfieldData& data = *made.Value();
+    data.sampleCount = Samples;
+    data.sampleScale = Vec3d(LedgeDrop, LedgeDrop, 1.0);
+    for (uint32 index = 0; index < Samples * Samples; ++index) {
+        if (!data.heights.TryPushBack(static_cast<uint16>(HeightfieldZeroHeight))) {
+            return {};
+        }
+    }
+
+    return Move(made.Value());
+}
+
 struct LedgeScene {
     LedgeScene() noexcept {
         PhysicsSettings physics;
@@ -174,6 +219,13 @@ struct LedgeScene {
 
     HitResult Sweep(const Vec3d& start, const Vec3d& delta, const CollisionShape& shape,
                     const Quatd& rotation = Quatd::Identity(), bool requested = true) noexcept {
+        const HitResult hit = Trace(start, delta, shape, rotation, requested);
+        CHECK(!hit.startPenetrating);
+        return hit;
+    }
+
+    HitResult Trace(const Vec3d& start, const Vec3d& delta, const CollisionShape& shape,
+                    const Quatd& rotation = Quatd::Identity(), bool requested = true) noexcept {
         QueryParams params;
         params.traceComplex = true;
         params.returnFaceIndex = requested;
@@ -187,7 +239,6 @@ struct LedgeScene {
             QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)),
             params, TraceMode::First, &hit, nullptr);
         CHECK(traced && traced.Value());
-        CHECK(!hit.startPenetrating);
         return hit;
     }
 
@@ -569,6 +620,90 @@ TEST(PhysicsSweepFace_BodyTargetAndAll) {
     REQUIRE(!all.IsEmpty());
     CHECK(scene.Faces(all[0].impactNormal, Vec3d(0.0, 0.0, 1.0)));
     CHECK(all[0].faceIndex == TopEdgeFace);
+}
+
+// 5도보다 완만한 능선에 비스듬히 내려앉아도 normal은 접촉점에서 구 중심 쪽이다. 반대편 비탈은 sweep
+// 방향으로 뒷면이라, 삼각형 법선으로 바꾸면 땅속을 본다. 삼각형 차례와 상관없다.
+TEST(PhysicsSweepFace_GentleRidgeNormal) {
+    constexpr double Bend = 4.0;
+    constexpr double NormalTolerance = 2.0e-3;
+    const double tilt = math::DegreesToRadians(1.5);
+    const double descent = math::DegreesToRadians(3.0);
+    const Vec3d outward(math::Sin(tilt), 0.0, math::Cos(tilt));
+    const Vec3d step = Vec3d(math::Cos(descent), 0.0, -math::Sin(descent)) * SweepReach;
+    for (const bool farFirst : {false, true}) {
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        BodyShapeElement ridge[] = {
+            BodyShapeElement::DeformableTriangleMesh(MakeGentleRidge(Bend, farFirst))};
+        ridge[0].doubleSided = true;
+        REQUIRE(scene.Add(ridge));
+        const Vec3d touching = Vec3d(0.0, 0.13 * LedgeHalfWidth, 0.0) + outward * ProbeRadius;
+        const HitResult hit =
+            scene.Sweep(touching - step, step * 2.0, CollisionShape::Sphere(ProbeRadius));
+        CHECK((hit.normal - outward).Length() <= NormalTolerance);
+        CHECK(scene.Faces(hit.impactNormal, Vec3d(0.0, 0.0, 1.0)));
+    }
+}
+
+// 바닥에 파묻힌 채 시작한 sweep은 어느 쪽으로 움직여도 바닥 밖으로 미는 시작 겹침이다. 위로 떠나는
+// 이동이 이 법선으로 겹침을 무시한다(5.1절). 얕은 깊이는 떨어져 있는 것으로 보일 수 있는 값이다.
+TEST(PhysicsSweepFace_LeavingFlatGround) {
+    constexpr double Depths[] = {0.05, 3.0};
+    constexpr double DepthTolerance = 0.02;
+    const Vec3d directions[] = {Vec3d(0.0, 0.0, 1.0), Down, Forward};
+    const CollisionShape shapes[] = {
+        CollisionShape::Sphere(ProbeRadius), CollisionShape::Capsule(ProbeRadius, ProbeHalfHeight),
+        CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius))};
+    const double reaches[] = {ProbeRadius, ProbeHalfHeight, ProbeRadius};
+    for (const bool heightfield : {false, true}) {
+        if (heightfield && !LedgeRuntimeShapes) {
+            continue;
+        }
+
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        LedgeMesh top;
+        top.front = false;
+        BodyShapeElement ground[] = {heightfield ? BodyShapeElement::Heightfield(MakeFlatField())
+                                                 : LedgeElement(top)};
+        ground[0].doubleSided = true;
+        REQUIRE(scene.Add(ground));
+        for (usize shape = 0; shape < 3; ++shape) {
+            for (const double depth : Depths) {
+                // 두 바닥 모두 칸 하나의 안쪽이고 대각선 위가 아니다.
+                const Vec3d start(0.5 * LedgeDrop, 0.3 * LedgeDrop, reaches[shape] - depth);
+                for (const Vec3d& direction : directions) {
+                    const HitResult hit = scene.Trace(start, direction * SweepReach, shapes[shape]);
+                    CHECK(hit.startPenetrating);
+                    CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
+                    CHECK(scene.Faces(hit.impactNormal, Vec3d(0.0, 0.0, 1.0)));
+                    CHECK(math::Abs(hit.penetrationDepth - depth) <= DepthTolerance);
+                }
+            }
+        }
+    }
+}
+
+// 중심이 지형 표면 아래로 내려간 형상도 표면 밖으로 민다. 가장 짧은 길은 아래쪽이다.
+TEST(PhysicsSweepFace_HeightfieldPushesUp) {
+    if constexpr (!LedgeRuntimeShapes) {
+        return;
+    }
+
+    LedgeScene scene;
+    REQUIRE(scene.scene);
+    const BodyShapeElement ground[] = {BodyShapeElement::Heightfield(MakeFlatField())};
+    REQUIRE(scene.Add(ground));
+    const Vec3d sunk(0.5 * LedgeDrop, 0.3 * LedgeDrop, -0.25 * ProbeRadius);
+    const Vec3d up(0.0, 0.0, 1.0);
+    // 길이 0(겹침 판정)도 같다.
+    for (const Vec3d& delta : {up * SweepReach, Down * SweepReach, Vec3d::Zero()}) {
+        const HitResult hit = scene.Trace(sunk, delta, CollisionShape::Sphere(ProbeRadius));
+        CHECK(hit.startPenetrating);
+        CHECK(scene.Faces(hit.normal, up));
+        CHECK(hit.penetrationDepth > 0.0);
+    }
 }
 
 } // namespace physics_sweep_face_tests_file
