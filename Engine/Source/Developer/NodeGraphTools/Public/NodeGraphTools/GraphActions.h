@@ -75,10 +75,11 @@ inline constexpr float GraphActionSnap = 16.0f;
 // query 문맥의 메뉴 항목을 정렬해 out에 담는다(out은 먼저 비운다 — GD-V45·GD-V46). 담는 것:
 // 문서 도메인의 등록 종류와 공통 재경유 가운데 menu.displayName이 비지 않은 것(하위 그래프 경계·
 // 접기 종류, 문서에 이미 있는 SinglePerDocument 종류는 뺀다 — fromPins가 있으면 첫 핀과 이을 수
-// 있는 핀이 있는 종류만 — 기준은 자동 잇기가 받는 판정과 같다), 그리고 schema CollectMenuActions의
-// 도메인 항목. 시험 노드는 schema WriteNewNodeProperties(ids null)로 속성을 채우고 끈 핀이
-// 있으면 FitNewNodeToPin으로 그 핀에 맞춘다. 시험 노드
-// 판정의 할당 밖 실패(속성 hook·동적 핀 함수 실패 등)는 그 종류를 빼고 Warning 하나로 모아 남긴다.
+// 있는 핀이 있는 종류만 — 기준은 자동 잇기가 받는 판정과 같고, 사이에 변환 노드를 넣어 잇는 것도
+// 든다), 그리고 schema CollectMenuActions의 도메인 항목. 시험 노드는 schema
+// WriteNewNodeProperties(ids null)로 속성을 채우고 끈 핀이 있으면 FitNewNodeToPin으로 그 핀에
+// 맞춘다. 시험 노드 판정의 할당 밖 실패(속성 hook·동적 핀 함수 실패 등)는 그 종류를 빼고 Warning
+// 하나로 모아 남긴다.
 //
 // 인자: query.view는 이 호출 동안만 읽는다. scratch는 핀 목록·판정 임시 할당과 out 저장에 쓴다.
 // 오류: query.view가 null이거나 그래프가 없으면 InvalidArgument, 할당 실패, schema hook의 오류.
@@ -131,9 +132,11 @@ ROCKS_NODEGRAPHTOOLS_API void SortGraphActions(Span<GraphActionEntry> entries) n
 // struct가 있는 종류는 schema WriteNewNodeProperties가 쓴 Record(NodeGraph 7장 개정 40), 자리
 // = query.position — 첫 끈 핀이 입력 핀이고 그 노드와 가로 거리가 GraphActionPushDistance 미만이면
 // 그 노드 x − GraphActionPushDistance, 그다음 GraphActionSnap 맞춤)와 끈 핀마다 자동 잇기(새 노드
-// 핀을 순서대로 보며 막힘 없이 이을 수 있는 첫 핀과 잇는다. 판정이 끈 핀 쪽 기존 간선을 바꾸는
+// 핀을 순서대로 보며 바로 이을 수 있는 첫 핀과 잇고, 없으면 변환 노드를 넣어 이을 수 있는 첫 핀과
+// 잇는다(11.4.23절 GD-V175). 판정이 끈 핀 쪽 기존 간선을 바꾸는
 // 것이면 사이에 끼운다 — 끈 입력 핀이면 기존 출처 → 새 노드 입력, 끈 출력 핀이면 새 노드 출력 →
-// 기존 첫 대상을 먼저 잇는다. 변환 노드 판정은 쓰지 않는다 — UE AutowireNewNode·InsertNewNode).
+// 기존 첫 대상을 먼저 잇는다. 이 옛 끝은 바로 이을 수 있을 때만 잇는다 — UE
+// AutowireNewNode·InsertNewNode).
 // 끈 핀이 {출력, 입력}이고 둘을 잇는 간선이 있으면(연결선에서 연 메뉴 — 11.4.15절 GD-V131) 그
 // 간선 사이에 끼운다. 새 노드에 입력 핀과 맞는 출력이 없으면 출력 핀만 잇고 간선은 그대로 둔다.
 // 잇지 못한 끈 핀은 Info, 핀 목록을 모르는 종류(노드만 더함)는 Warning으로 남긴다. Domain: schema
