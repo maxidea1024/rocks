@@ -10,6 +10,7 @@
 #include <ControlRigTools/ControlRigFunctionOutputProperties.generated.h>
 #include <ControlRigTools/ControlRigFunctionPin.generated.h>
 #include <ControlRigTools/ControlRigFunctionPinKey.h>
+#include <ControlRigTools/ControlRigNodeFactory.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>

@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigCatalog.h>
+#include <ControlRigTools/ControlRigNodeFactory.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigPinType.h>
 #include <Core/Move.h>

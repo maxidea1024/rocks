@@ -9,6 +9,7 @@
 #include <ControlRigTools/ControlRigTypeRecord.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 
@@ -195,7 +196,7 @@ Result<uint32> ExchangeRigExpressions::ComposeAt(const ExchangeRigTypeRef& type,
     Array<uint32> fields(allocator_);
     ExchangeRigField field;
     for (usize index = 0; types_.FieldAt(type, index, field); ++index) {
-        const auto made = ComposeAt(field.type, cells, next);
+        auto made = ComposeAt(field.type, cells, next);
         if (!made) {
             return made;
         }
@@ -345,7 +346,7 @@ Result<uint32> ExchangeRigExpressions::OutputField(uint32 index,
     }
 
     const auto made = Output(value.Value().node, ConstantOutput, item.type, item.isLive);
-    return made ? OutputField(made.Value(), field) : made;
+    return made ? OutputField(made.Value(), field) : Result<uint32>::Failure(made.Error());
 }
 
 Result<uint32> ExchangeRigExpressions::Item(uint32 index, uint32 itemIndex) noexcept {
@@ -372,7 +373,7 @@ Result<uint32> ExchangeRigExpressions::Item(uint32 index, uint32 itemIndex) noex
     case ExchangeRigExpressionKind::Fields: {
         Array<uint32> fields(allocator_);
         for (uint32 field = 0; field < item.count; ++field) {
-            const auto made = Item(children_[item.first + field], itemIndex);
+            auto made = Item(children_[item.first + field], itemIndex);
             if (!made) {
                 return made;
             }
@@ -392,7 +393,8 @@ Result<uint32> ExchangeRigExpressions::Item(uint32 index, uint32 itemIndex) noex
         const auto node = draft_.Add(GetAtIndexKey);
         const auto input = node ? draft_.Port(node.Value(), "Index")
                                 : Result<ExchangeRigPort>::Failure(node.Error());
-        const auto values = input ? draft_.Port(node.Value(), "Values") : input;
+        const auto values = input ? draft_.Port(node.Value(), "Values")
+                                  : Result<ExchangeRigPort>::Failure(input.Error());
         if (!values) {
             return Result<uint32>::Failure(values.Error());
         }
@@ -465,7 +467,7 @@ Result<uint32> ExchangeRigExpressions::Cell(uint32 index, uint32 cell) noexcept 
 
         if (cell < cells.Size()) {
             const auto inner = Field(index, number);
-            return inner ? Cell(inner.Value(), cell) : inner;
+            return inner ? Cell(inner.Value(), cell) : Result<uint32>::Failure(inner.Error());
         }
 
         cell -= static_cast<uint32>(cells.Size());
@@ -501,7 +503,7 @@ Result<void> ExchangeRigExpressions::AddDefault(RigValueType type, ControlRigVal
     const RigPinDefault value = RigPinDefault::Of(type);
     auto added = out.numbers.TryAppend(
         Span<const double>(value.numbers, RigValueLayoutOf(type).numberCount - (hasName ? 1 : 0)));
-    return added && hasName ? out.names.TryPushBack(Name()) : added;
+    return added && hasName ? out.names.TryPushBack(Name()) : Move(added);
 }
 
 Result<void> ExchangeRigExpressions::GatherJson(JsonValue json, const Leaf& leaf,
@@ -522,7 +524,7 @@ Result<void> ExchangeRigExpressions::GatherJson(JsonValue json, const Leaf& leaf
     }
 
     auto added = out.numbers.TryAppend(read.numbers.View());
-    return added ? out.names.TryAppend(read.names.View()) : added;
+    return added ? out.names.TryAppend(read.names.View()) : Move(added);
 }
 
 Result<void> ExchangeRigExpressions::Gather(uint32 index, const Leaf& leaf,
@@ -609,7 +611,7 @@ Result<void> ExchangeRigExpressions::GatherFields(uint32 index, const Leaf& leaf
         key.name = isKnown && !name.names.IsEmpty() ? name.names[0] : Name();
         isInexact_ = isInexact_ || (!isKnown && kind.IsValid() && kindText != "None");
         auto added = out.numbers.TryPushBack(static_cast<double>(key.kind));
-        return added ? out.names.TryPushBack(values_.Elements().Find(key)) : added;
+        return added ? out.names.TryPushBack(values_.Elements().Find(key)) : Move(added);
     }
 
     if (leaf.leaf == ExchangeRigLeaf::Quaternion && !IsConstant(index)) {
@@ -712,7 +714,7 @@ Result<bool> ExchangeRigExpressions::PlaceLost(StringView reason, const Leaf& le
         const auto value = AddConstantNode(leaf.type);
         const auto result =
             value ? draft_.Port(value.Value().node, exchange_rig_expression::ConstantOutput)
-                  : value;
+                  : Result<ExchangeRigPort>::Failure(value.Error());
         if (!result) {
             return Result<bool>::Failure(result.Error());
         }
@@ -759,7 +761,7 @@ Result<bool> ExchangeRigExpressions::PlaceThroughNode(uint32 index, const Leaf& 
         return Result<bool>::Failure(value.Error());
     }
 
-    const auto placed = Place(index, value.Value());
+    auto placed = Place(index, value.Value());
     if (!placed) {
         return placed;
     }
@@ -807,7 +809,7 @@ Result<bool> ExchangeRigExpressions::PlaceOutput(const ExchangeRigExpression& it
         const auto value = AddConstantNode(wanted);
         const auto result =
             value ? draft_.Port(value.Value().node, exchange_rig_expression::ConstantOutput)
-                  : value;
+                  : Result<ExchangeRigPort>::Failure(value.Error());
         if (!result) {
             return Result<bool>::Failure(result.Error());
         }
@@ -935,8 +937,10 @@ Result<bool> ExchangeRigExpressions::PlaceElement(uint32 index,
     const auto node = draft_.Add(MakeItemKey);
     const auto kindPort =
         node ? draft_.Port(node.Value(), "Kind") : Result<ExchangeRigPort>::Failure(node.Error());
-    const auto namePort = kindPort ? draft_.Port(node.Value(), "Name") : kindPort;
-    const auto result = namePort ? draft_.Port(node.Value(), "Item") : namePort;
+    const auto namePort = kindPort ? draft_.Port(node.Value(), "Name")
+                                   : Result<ExchangeRigPort>::Failure(kindPort.Error());
+    const auto result = namePort ? draft_.Port(node.Value(), "Item")
+                                 : Result<ExchangeRigPort>::Failure(namePort.Error());
     if (!result) {
         return Result<bool>::Failure(result.Error());
     }
@@ -950,7 +954,7 @@ Result<bool> ExchangeRigExpressions::PlaceElement(uint32 index,
         return Result<bool>::Failure(set.Error());
     }
 
-    const auto placed = Place(namePart, namePort.Value());
+    auto placed = Place(namePart, namePort.Value());
     if (!placed) {
         return placed;
     }
@@ -994,9 +998,8 @@ Result<bool> ExchangeRigExpressions::PlaceList(uint32 index, const Leaf& leaf,
             }
 
             const auto target = draft_.Port(node.Value(), name.View());
-            const auto placed = target
-                                    ? Place(children_[item.first + first + child], target.Value())
-                                    : Result<bool>::Failure(target.Error());
+            auto placed = target ? Place(children_[item.first + first + child], target.Value())
+                                 : Result<bool>::Failure(target.Error());
             if (!placed) {
                 return placed;
             }
@@ -1012,13 +1015,14 @@ Result<bool> ExchangeRigExpressions::PlaceList(uint32 index, const Leaf& leaf,
             const auto join = draft_.Add(JoinArraysKey);
             const auto left = join ? draft_.Port(join.Value(), "A")
                                    : Result<ExchangeRigPort>::Failure(join.Error());
-            const auto right = left ? draft_.Port(join.Value(), "B") : left;
+            const auto right = left ? draft_.Port(join.Value(), "B")
+                                    : Result<ExchangeRigPort>::Failure(left.Error());
             if (!right) {
                 return Result<bool>::Failure(right.Error());
             }
 
             auto connected = draft_.Connect(joined, left.Value());
-            connected = connected ? draft_.Connect(made.Value(), right.Value()) : connected;
+            connected = connected ? draft_.Connect(made.Value(), right.Value()) : Move(connected);
             if (!connected) {
                 return Result<bool>::Failure(connected.Error());
             }
