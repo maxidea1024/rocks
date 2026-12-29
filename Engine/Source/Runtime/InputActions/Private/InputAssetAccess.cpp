@@ -1,3 +1,5 @@
+#include "InputAssetIdCheck.h"
+
 #include <AssetRuntime/AssetManager.h>
 #include <CurveAssets/CurveAssetSlot.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
@@ -23,37 +25,40 @@ Result<void> CollectInputContext(AssetManager& assets, const AssetLease& context
     return collected;
 }
 
+Result<void> CopyHapticEffect(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle effect, HapticEffect& out) noexcept {
+    auto borrow = registry.Resolve<HapticEffectAsset>(access, effect);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<HapticEffectAsset*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    const HapticEffectAsset& asset = *pointer.Value();
+    // 사본에 다 만든 뒤(채널 커브 slot 평탄화 포함 — 2.9절 IA9) 옮긴다(실패면 out 그대로).
+    HapticEffect staged(out.channels.GetAllocator());
+    Result<void> copied = staged.TryCopyFrom(asset.effect);
+    for (usize index = 0; copied && index < staged.channels.Size(); ++index) {
+        HapticChannel& channel = staged.channels[index];
+        copied = TryResolveCurveSlot(registry, access, asset.curveAssets, channel.curveAsset,
+                                     channel.curve);
+    }
+
+    if (copied) {
+        staged.id = asset.EffectiveId();
+        WarnIgnoredAssetId("haptic effect", asset.Id(), asset.effect.id);
+        out = Move(staged);
+    }
+
+    return copied;
+}
+
 Result<void> CopyHapticEffect(AssetManager& assets, const AssetLease& effect,
                               HapticEffect& out) noexcept {
     Result<void> copied = Result<void>::Success();
     auto opened = assets.With(effect, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = assets.Registry();
-        auto borrow = registry.Resolve<HapticEffectAsset>(registry.OwnerAccess(), object);
-        if (!borrow) {
-            copied = Result<void>::Failure(borrow.Error());
-            return;
-        }
-
-        auto pointer = borrow.Value().Get();
-        if (!pointer) {
-            copied = Result<void>::Failure(pointer.Error());
-            return;
-        }
-
-        const HapticEffectAsset& asset = *pointer.Value();
-        // 사본에 다 만든 뒤(채널 커브 slot 평탄화 포함 — 2.9절 IA9) 옮긴다(실패면 out 그대로).
-        HapticEffect staged(out.channels.GetAllocator());
-        copied = staged.TryCopyFrom(asset.effect);
-        for (usize index = 0; copied && index < staged.channels.Size(); ++index) {
-            HapticChannel& channel = staged.channels[index];
-            copied = TryResolveCurveSlot(registry, registry.OwnerAccess(), asset.curveAssets,
-                                         channel.curveAsset, channel.curve);
-        }
-
-        if (copied) {
-            staged.id = asset.EffectiveId();
-            out = Move(staged);
-        }
+        copied = CopyHapticEffect(registry, registry.OwnerAccess(), object, out);
     });
     if (!opened) {
         return opened;

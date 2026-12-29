@@ -42,6 +42,7 @@ struct MaterialSettingAssets {
     ObjectHandle parent{};
     ObjectHandle physicalMaterial{};
     ObjectHandle subsurfaceProfile{};
+    ObjectHandle specularProfile{};
     ObjectHandle toonProfile{};
 };
 
@@ -100,6 +101,7 @@ private:
     MaterialLightBakeOverrides light_;
     Optional<material::MaterialAssetReference> physicalMaterial_;
     Optional<material::MaterialAssetReference> subsurfaceProfile_;
+    Optional<material::MaterialAssetReference> specularProfile_;
     Optional<material::MaterialAssetReference> toonProfile_;
     Optional<material::MaterialAssetReference> polyteMaterial_;
 };

@@ -266,6 +266,7 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
     }
 
     FillWorldSection(menu);
+    FillLevelScriptSection(menu);
     OutlinerView* self = this;
     const auto canEdit = [self]() noexcept { return self->AllowsStructure(); };
     menu.AddEntry(Text(CreateFolderText), {.execute = Delegate<void()>::CreateLambda(

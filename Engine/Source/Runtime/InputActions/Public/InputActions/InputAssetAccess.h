@@ -3,10 +3,13 @@
 #include <Core/Result.h>
 #include <InputActions/Haptics/HapticEffect.h>
 #include <InputActions/InputContextBundle.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 class AssetLease;
 class AssetManager;
+class ObjectRegistry;
+struct ObjectAccessContext;
 } // namespace rocks
 
 // 입력 에셋을 lease로 읽는 도우미다(Docs/Design/InputActions 2.8절 — IA6a). 모두 AssetManager의
@@ -47,6 +50,16 @@ ROCKS_INPUTACTIONS_API Result<void> CollectInputContext(AssetManager& assets,
 // TypeMismatch, 커브 slot 범위 밖·null 원소 InvalidArgument, 풀리지 않는 커브 에셋은 Resolve 오류,
 // 할당 실패는 OutOfMemory다. 실패하면 out은 그대로다.
 ROCKS_INPUTACTIONS_API Result<void> CopyHapticEffect(AssetManager& assets, const AssetLease& effect,
+                                                     HapticEffect& out) noexcept;
+
+// 불러온 객체(HapticEffectAsset)에서 읽는다. 편집 집합에 연, 저장하지 않은 값을 재생하는 도구가
+// 쓴다. 규칙과 오류는 lease로 읽는 것과 같고, 객체의 오류는 Resolve의 것이다.
+//
+// 사용 예:
+//   (void)CopyHapticEffect(packages.Registry(), packages.Access(), object, effect);
+ROCKS_INPUTACTIONS_API Result<void> CopyHapticEffect(ObjectRegistry& registry,
+                                                     const ObjectAccessContext& access,
+                                                     ObjectHandle effect,
                                                      HapticEffect& out) noexcept;
 
 } // namespace rocks::input

@@ -1200,6 +1200,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::GameplayClassesSettings::defaultLevelScriptClass",
+      "id": "31905753911347fb9295d306351e633b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::GameplayClassesSettings::localPlayerClass",
       "id": "32e34a9868c7426ca252f7f748584cb9",
       "aliases": [],

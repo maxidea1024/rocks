@@ -2,10 +2,10 @@
 
 #include <Animation/Composition/BlendEasing.h>
 #include <AnimationGraph/Nodes/AnimationTransitionMode.h>
-#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -48,7 +48,10 @@ struct AnimationStateTransitionProperties {
     // Inertial이면 쓰지 않는다. Custom이면 전이 그래프가 TransitionAlpha로 읽는다.
     ROCKS_PROPERTY(Edit, Category = "Blend") BlendEasing easing = BlendEasing::Hermite;
     // FloatCurveAsset의 id다. easing이 Custom일 때만 쓴다.
-    ROCKS_PROPERTY() Guid customCurve;
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Custom Blend Curve",
+                   AllowedTypes = "rocks::FloatCurveAsset",
+                   ShowIf = "easing == BlendEasing::Custom")
+    AssetId customCurve{};
     // 스켈레톤의 본별 블렌드 프로필이다. 본마다 섞는 속도나 가중이 달라진다. 비우면 모두 같다.
     // Custom이면 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Profile") Name boneProfile;

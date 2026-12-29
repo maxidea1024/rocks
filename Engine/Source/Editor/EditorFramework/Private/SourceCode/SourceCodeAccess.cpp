@@ -29,6 +29,10 @@ constexpr TextLiteral SourceEditorSystemDefaultText =
 constexpr StringView VisualStudioCodeGotoOption = "-g";
 // VS Code 인자의 최대 수다(프로젝트 폴더·-g·위치).
 constexpr usize VisualStudioCodeArgumentCount = 3;
+// 주소를 여는 인자다. OS가 `vscode:` 주소를 넘길 때와 같은 모양이다.
+constexpr StringView VisualStudioCodeOpenUrlOption = "--open-url";
+constexpr StringView VisualStudioCodeEndOfOptions = "--";
+constexpr StringView VisualStudioCodeUrlScheme = "vscode://";
 // Visual Studio를 띄워 파일을 여는 인자다(UE VisualStudioSourceCodeAccessor의 /Edit).
 constexpr StringView VisualStudioEditOption = "/Edit";
 // 줄·열의 첫 값이다(0은 이 값으로 본다).
@@ -81,15 +85,7 @@ Result<void> SourceCodeAccess::SetProjectDirectory(StringView directory) noexcep
 
 Result<void> SourceCodeAccess::OpenFileAtLine(StringView path, uint32 line,
                                               uint32 column) noexcept {
-    SourceCodeEditor editor = SourceCodeEditor::VisualStudioCode;
-    if (settings_ != nullptr) {
-        if (const void* value =
-                settings_->FindSettings(GeneratedType<SourceCodeAccessSettings>::Id());
-            value != nullptr) {
-            editor = static_cast<const SourceCodeAccessSettings*>(value)->editor;
-        }
-    }
-
+    const SourceCodeEditor editor = Editor();
     // 새 열기가 앞의 대기 열기를 바꾼다(32.125절 d2-D2).
     ClearPendingOpen();
     Result<void> opened = path.IsEmpty() ? Result<void>::Failure(ErrorCode::InvalidArgument)
@@ -108,21 +104,55 @@ Result<void> SourceCodeAccess::OpenFileAtLine(StringView path, uint32 line,
         }
     }
 
-    if (opened) {
-        return opened;
+    if (!opened) {
+        ReportFailure(path, editor, opened.Error());
     }
 
+    return opened;
+}
+
+SourceCodeEditor SourceCodeAccess::Editor() const noexcept {
+    if (settings_ != nullptr) {
+        if (const void* value =
+                settings_->FindSettings(GeneratedType<SourceCodeAccessSettings>::Id());
+            value != nullptr) {
+            return static_cast<const SourceCodeAccessSettings*>(value)->editor;
+        }
+    }
+
+    return SourceCodeEditor::VisualStudioCode;
+}
+
+Result<void> SourceCodeAccess::OpenVisualStudioCodeUrl(StringView url, StringView path) noexcept {
+    ClearPendingOpen();
+    Result<void> opened = path.IsEmpty() || !url.StartsWith(VisualStudioCodeUrlScheme)
+                              ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                              : launcher_.CheckSourceFile(path);
+    if (opened) {
+        const StringView arguments[] = {VisualStudioCodeOpenUrlOption, VisualStudioCodeEndOfOptions,
+                                        url};
+        opened = LaunchVisualStudioCode(arguments);
+    }
+
+    if (!opened) {
+        ReportFailure(path, SourceCodeEditor::VisualStudioCode, opened.Error());
+    }
+
+    return opened;
+}
+
+void SourceCodeAccess::ReportFailure(StringView path, SourceCodeEditor editor,
+                                     ErrorCode error) noexcept {
     Log::Warning(LogEditorFramework, "Could not open {Path} in {Editor} ({Error})", path,
-                 SourceEditorLogName(editor), ErrorCodeName(opened.Error()));
+                 SourceEditorLogName(editor), ErrorCodeName(error));
     ui::NotificationInfo info(allocator_);
     info.text = Text::Format(SourceOpenFailedText, {{"Path", Text::FromValue(path)},
                                                     {"Editor", Text(SourceEditorText(editor))}});
-    info.subText = Text::FromValue(ErrorCodeName(opened.Error()));
+    info.subText = Text::FromValue(ErrorCodeName(error));
     info.defaultState = ui::NotificationCompletionState::Fail;
     (void)notifications_.AddShowLogLink(info);
     // 띄우지 못하면 Add가 Warning을 남긴다(27.5절 2).
     (void)notifications_.Add(Move(info));
-    return opened;
 }
 
 void SourceCodeAccess::Tick(double nowSeconds) noexcept {
@@ -176,11 +206,6 @@ void SourceCodeAccess::Tick(double nowSeconds) noexcept {
 
 Result<void> SourceCodeAccess::OpenInVisualStudioCode(StringView path, uint32 line,
                                                       uint32 column) noexcept {
-    String executable(allocator_);
-    if (auto found = launcher_.FindVisualStudioCode(executable); !found) {
-        return found;
-    }
-
     auto location =
         TryFormat(allocator_, "{}:{}:{}", path, SourcePosition(line), SourcePosition(column));
     if (!location) {
@@ -195,7 +220,16 @@ Result<void> SourceCodeAccess::OpenInVisualStudioCode(StringView path, uint32 li
 
     arguments[count++] = VisualStudioCodeGotoOption;
     arguments[count++] = location.Value().View();
-    auto launched = launcher_.Launch(executable.View(), Span<const StringView>(arguments, count));
+    return LaunchVisualStudioCode(Span<const StringView>(arguments, count));
+}
+
+Result<void> SourceCodeAccess::LaunchVisualStudioCode(Span<const StringView> arguments) noexcept {
+    String executable(allocator_);
+    if (auto found = launcher_.FindVisualStudioCode(executable); !found) {
+        return found;
+    }
+
+    auto launched = launcher_.Launch(executable.View(), arguments);
     if (!launched) {
         return Result<void>::Failure(launched.Error());
     }

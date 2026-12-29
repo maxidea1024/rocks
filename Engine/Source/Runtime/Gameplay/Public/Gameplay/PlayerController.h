@@ -300,10 +300,10 @@ public:
     //       (void)controller.AddInputContext(assets, Move(lease.Value()), 0);
     //   }
     //
-    // 오류: 끝난 PlayerController(OnFrameworkEndPlay 뒤)·다른 원천(다른 에셋이나 ActionInput에 직접
-    // 넣은 bundle)이 이미 넣은 컨텍스트 id·같은 에셋인데 쥘 때와 다른 id·검증 실패는
-    // InvalidArgument, 회수·무효 lease는 StaleHandle, 대표 에셋이 InputContext가 아니면
-    // TypeMismatch, 할당 실패는 OutOfMemory다. 게임 스레드(AssetManager 소유 스레드) 전용이다.
+    // 컨텍스트 id는 AssetId다. 오류: 끝난 PlayerController(OnFrameworkEndPlay 뒤)·ActionInput에
+    // 직접 넣은 bundle이 이미 쓰는 id·검증 실패는 InvalidArgument, 회수·무효 lease는 StaleHandle,
+    // 대표 에셋이 InputContext가 아니면 TypeMismatch, 할당 실패는 OutOfMemory다. 게임
+    // 스레드(AssetManager 소유 스레드) 전용이다.
     Result<void> AddInputContext(AssetManager& assets, AssetLease&& context, int32 priority,
                                  const input::ContextOptions& options = {}) noexcept;
 
@@ -317,9 +317,9 @@ public:
                                     const input::ContextOptions& options = {}) noexcept;
 
     // 쥔 lease로 다시 모아 UpdateContext한다(에셋 데이터를 바꾼 뒤 — 우선순위·등록 횟수 그대로).
-    // 오류: 쥐지 않은 에셋 NotFound, 모은 id가 쥘 때와 다르면 InvalidArgument, 회수된 lease
-    // StaleHandle, 그 밖은 AddInputContext의 모으기·검증 오류다. 실패하면 평가기 사본이 그대로다.
-    // 게임 스레드 전용이다. 모든 플레이어에 퍼뜨리려면 GameplayWorldSubsystem::RefreshInputContext.
+    // 오류: 쥐지 않은 에셋 NotFound, 회수된 lease StaleHandle, 그 밖은 AddInputContext의
+    // 모으기·검증 오류다. 실패하면 평가기 사본이 그대로다. 게임 스레드 전용이다. 모든 플레이어에
+    // 퍼뜨리려면 GameplayWorldSubsystem::RefreshInputContext.
     //
     // 사용 예:
     //   (void)controller.RefreshInputContext(assets, gameplayContextAsset, true);
@@ -577,9 +577,9 @@ private:
     void NoteStreamingOrigin(ObjectHandle actor) noexcept;
 
     // 쥔 에셋 컨텍스트 하나다(5.4절 — UE AppliedInputContextData가 컨텍스트를 쥐는 역할).
+    // 평가기의 컨텍스트 id는 asset 값이다(InputContext::EffectiveId).
     struct AppliedInputAsset {
         AssetId asset;
-        Guid context;
         // 넣을 때 평가기 칸의 세대다(PlayerActionInput::ContextSerial — 다르면 끝난 칸).
         uint64 serial = 0;
         AssetLease lease;

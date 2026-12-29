@@ -454,7 +454,8 @@ ui::KeyReply AnimationBlendGridView::OnKeyEvent(const ui::KeyEvent& key) noexcep
         return ui::KeyReply::Handled();
     }
 
-    return Element::OnKeyEvent(key);
+    // 기본 처리에 맡기면 화살표가 창의 단축키보다 먼저 초점을 옮긴다(UE도 Unhandled다).
+    return ui::KeyReply::Unhandled();
 }
 
 // ---- 끌어 놓기와 메뉴 ----

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/MessageLog/MessageLogListing.h>
+#include <EditorFramework/Shell/SparksProject.h>
 
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
@@ -9,9 +10,6 @@ namespace rocks::editor {
 
 class ShellSparksRetire;
 class SparksDiagnosticList;
-
-// Message Log의 Sparks listing id다(알림 링크·finder가 쓴다).
-inline constexpr StringView SparksMessageLogId = "Sparks";
 
 // Sparks 저장 compile 진단을 보이는 Message Log listing이다(Docs/Design/ScriptRuntime/
 // 37-EI6f4d.ko.md 32.126절 d3-D4). 진단 하나가 Error 메시지 하나다. Copy 글은 Output Log 줄과 같은

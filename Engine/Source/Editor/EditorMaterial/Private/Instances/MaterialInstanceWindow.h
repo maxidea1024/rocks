@@ -253,6 +253,9 @@ private:
     bool CheckWarnings(const PanelSelfCheckContext& context) noexcept;
     bool HasCheckOverrides(bool isOverridden) const noexcept;
     bool CheckGroupMenu(const PanelSelfCheckContext& context) noexcept;
+    // Specular Profile 칸과 사용 대상을 검색으로 걸러 그린다
+    // (MaterialInstanceWindowSettingsCheck.cpp). 값과 검색은 되돌린다.
+    bool CheckSettings(const PanelSelfCheckContext& context) noexcept;
     bool CheckPlatformStats(const PanelSelfCheckContext& context) noexcept;
     // 레이어가 둘인 부모로 바꿔 레이어 탭과 에셋 고르는 메뉴를 그린다
     // (MaterialInstanceWindowLayersCheck.cpp). 부모는 되돌린다.

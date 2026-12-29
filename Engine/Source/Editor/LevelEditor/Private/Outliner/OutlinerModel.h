@@ -8,12 +8,18 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/WorldEditing/ActorFolderTree.h>
+#include <Localization/Loc.h>
 
 namespace rocks {
 class World;
 } // namespace rocks
 
 namespace rocks::editor {
+
+// 레벨 스크립트 항목의 보이는 이름이다(Docs/Design/LevelScript 11.10절). 모델은 만들 때의 화면
+// 언어로 풀어 담고(거르기), 행은 이 글을 그대로 보인다.
+inline constexpr TextLiteral OutlinerLevelScriptLabelText =
+    Loc("Outliner.LevelScript.Label", "Level Script");
 
 // Outliner 모델이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD64·24.5절 세부 1 — UE
 // FActorMode·FActorHierarchy). 열린 레벨의 Actor를 항목으로 모으고 OutlinerActions::ParentActor로
@@ -26,6 +32,9 @@ namespace rocks::editor {
 // Actor 폴더(46.5절 — UE FActorFolderTreeItem)도 항목이다. 폴더는 정렬 방향과 무관하게 Actor보다
 // 먼저이고 그 안에서 지금 열을 따른다. 부착 부모가 없는 Actor는 자기 폴더의 자식이다(없는 폴더면
 // 뿌리). 이름이 맞는 폴더는 안의 것을 끌고 오지 않는다(UE와 같다).
+//
+// 레벨 스크립트(Docs/Design/LevelScript 11.10절)는 있을 때만 뿌리 항목 하나다. 정렬과 관계없이 맨
+// 앞이고 Actor 수·폴더·보임 계산에 들지 않는다. IsActor가 거짓이라 Actor 명령의 대상이 되지 않는다.
 //
 // World 줄(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 1 — UE FWorldTreeItem)은
 // 항목이 아니라 마커다(HasWorldItem·WorldLabel): 트리는 그 줄 하나를 뿌리로 두고 이 모델의
@@ -60,13 +69,16 @@ public:
     // 폴더를 포함한 모든 항목 수와 index번째 항목이다(거르기와 무관 — 번호는 Rebuild 순서).
     uint32 ItemCount() const noexcept;
     const OutlinerItem& Item(uint32 index) const noexcept;
-    // key·actor 항목 번호다(없으면 OutlinerNoItem).
+    // key·actor 항목 번호다(없으면 OutlinerNoItem). actor는 레벨 스크립트도 찾는다.
     uint32 FindByKey(uint64 key) const noexcept;
     uint32 FindByActor(ObjectHandle actor) const noexcept;
     uint32 FindByFolder(const Guid& folder) const noexcept;
     // Actor가 아니거나 없는 항목이면 거짓이다(index에 OutlinerNoItem을 줘도 된다).
     bool IsActor(uint32 index) const noexcept;
     bool IsFolder(uint32 index) const noexcept;
+    bool IsLevelScript(uint32 index) const noexcept;
+    // 레벨 스크립트 항목이다. 없으면 OutlinerNoItem이다(거르기에 빠져도 찾는다).
+    uint32 FindLevelScript() const noexcept;
 
     // 이 모델을 만들 때 읽은 레벨 폴더다(이름·옮기기 판정과 Move To 목록이 쓴다).
     const ActorFolderTree& Folders() const noexcept {
@@ -117,7 +129,9 @@ private:
     // seed에서 시작해 0·World 줄 키·이미 쓴 키를 비킨 키다.
     uint64 UniqueKey(uint64 seed) const noexcept;
     Result<void> AddFolder(const LevelFolder& folder) noexcept;
-    Result<void> AddActor(World& world, ObjectHandle actor, const World* editWorld) noexcept;
+    // actor를 kind(Actor·LevelScript) 항목으로 더한다. editWorld는 게임 World를 보일 때만 준다.
+    Result<void> AddActor(World& world, ObjectHandle actor, OutlinerItemKind kind,
+                          const World* editWorld) noexcept;
     // 부착 부모·폴더로 parent를, Actor가 든 폴더로 empty를 채운다.
     void LinkParents(World& world) noexcept;
     // 폴더의 hidden·containsActors를 거르기에 든 Actor로 다시 정한다.

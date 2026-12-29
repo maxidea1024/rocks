@@ -18,6 +18,8 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
 #include <World/SceneComponent.generated.h>
 
 namespace rocks::editor {
@@ -368,6 +370,11 @@ bool OutlinerEditTarget::AllowsStructure() const noexcept {
 }
 
 bool OutlinerActions::IsHiddenActor(World& world, ObjectHandle actor) noexcept {
+    // 레벨 스크립트는 골라지고 제 항목이 있어 IsListedInEditor로는 가를 수 없다.
+    if (world.Resolve<LevelScript>(actor)) {
+        return true;
+    }
+
     const auto listed = IsListedInEditor(world, actor);
     return listed && !listed.Value();
 }

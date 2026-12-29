@@ -24,6 +24,9 @@ enum class GraphConnectMessage : uint8 {
     ReplaceBoth,
     // MakeWithConversion — "Connect through a conversion node".
     Conversion,
+    // MakeWithConversion이고 입력 핀이 차 있다 — "Replace existing input connections through a
+    // conversion node".
+    ConversionReplacing,
     // Deny이고 두 핀이 같은 노드다 — "Both pins are on the same node".
     SameNode,
     // Deny이고 기본 판정 조건(종류·타입)이 어긋난다 — "Pin types are not compatible".

@@ -1,9 +1,9 @@
 #pragma once
 
 #include <Animation/Composition/BlendEasing.h>
-#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -13,7 +13,8 @@ struct AnimationRandomEntry {
     ROCKS_GENERATED_BODY()
 
     // 재생할 AnimationClip의 id다.
-    ROCKS_PROPERTY() Guid clip;
+    ROCKS_PROPERTY(Edit, Category = "Entry", AllowedTypes = "rocks::AnimationClip")
+    AssetId clip{};
     // 골라질 비율이다. 모든 원소의 합으로 나눈다. shuffle이면 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Entry", DisplayName = "Chance To Play", Min = 0)
     float chance = 1.0f;
@@ -34,7 +35,10 @@ struct AnimationRandomEntry {
     ROCKS_PROPERTY(Edit, Category = "Entry", DisplayName = "Blend Option")
     BlendEasing easing = BlendEasing::Linear;
     // easing이 Custom일 때 쓰는 FloatCurveAsset의 id다.
-    ROCKS_PROPERTY() Guid customCurve;
+    ROCKS_PROPERTY(Edit, Category = "Entry", DisplayName = "Custom Blend Curve",
+                   AllowedTypes = "rocks::FloatCurveAsset",
+                   ShowIf = "easing == BlendEasing::Custom")
+    AssetId customCurve{};
 };
 
 } // namespace rocks

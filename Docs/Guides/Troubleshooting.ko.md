@@ -121,7 +121,10 @@
 | policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
+| 화면 시험에서 누른 자리에 아무 일도 없거나, 단추를 누르는 시험이 프로그램을 끝내거나, Details가 "The selected nodes could not be shown in Details (NotFound)"를 남긴다 | 7.38 |
 | `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다 | 7.44 |
+| 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다 | 7.45 |
+| 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -137,6 +140,10 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
+| 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다 | 8.16 |
+| "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 그 값이 버려진다 | 8.17 |
+| 격자나 타임라인을 누른 뒤에는 `Left`·`Right` 단축키가 듣지 않고 초점만 옮겨진다 | 8.18 |
+| 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.19 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -702,6 +709,7 @@
 - **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -829,6 +837,39 @@
 - **고침:** `asset-reimport`로 다시 임포트하고 `.rasset`을 소스와 함께 커밋한 뒤 다시 쿠킹한다.
 - **스펙:** [경로 추적](../Design/RayScene/10-PathTracing.ko.md) 10.16절.
 
+### 7.38 화면 시험의 누름이 엉뚱한 곳으로 가거나 시험 프로그램이 끝난다
+
+- **증상:** 제품은 맞는데 화면 시험만 실패한다. 오른쪽 클릭이 메뉴를 열지 않거나, 단추를 누르는 시험이 Fatal로 끝나거나, 노드를 골라도 Details가 비고 `NotFound`가 남는다.
+- **원인:** 시험 장면의 준비가 셋 가운데 하나를 빠뜨렸다.
+  - 앞에서 연 메뉴나 겹쳐 놓은 툴바가 누를 자리를 덮는다.
+  - 도우미가 단추를 쥐지 않고 `PerformAccessibleAction`을 부른다. 단추가 메뉴를 닫으면 자기도 사라져, 실행 중인 `Delegate`가 부서진다. 실제 화면에서는 `Application`이 요소를 쥔다.
+  - 대리 객체의 타입을 가진 모듈을 등록하지 않았다. 노드의 Details는 `EditorBackend`의 `GraphNodeObject`를 쓴다.
+- **확인한 방법:** 디버거에서 `rocks::*::OnPointerEvent`에 멈춤을 걸어 누름을 받은 요소를 봤다. EditorTests의 실패 37개 가운데 16개가 이 셋이었다.
+- **고침:** 누르기 전에 메뉴를 닫거나 덮는 요소를 뗀다. 요소를 누르는 도우미는 부르는 동안 `SharedPtr`로 쥔다(`InspectorRowsTestSupport.h`의 `Perform`). 다른 모듈의 타입은 `.cpp` 도우미에서 등록한다(`AnimationGraphEditorTestSupport.cpp`). 손으로 쓴 헤더는 `*.module.generated.h`를 include할 수 없다.
+
+### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+
+- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
+- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
+- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
+- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
+
+### 7.45 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다
+
+- **증상:** 어떤 필터로 돌려도 실패한 시험이 없는데 종료 코드가 1이다. 마지막 줄이 `[Error][Localization] 1 Text objects (...) are still alive`이고, 개수가 늘 같다.
+- **원인:** 시험 파일의 파일 범위에 `const Text Label = Text::FromValue("...")`가 있었다. 이 객체는 누수 검사보다 늦게 사라진다. 그 시험을 돌리지 않아도 프로그램이 시작할 때 만들어지므로 모든 실행이 걸린다.
+- **확인한 방법:** EditorTests의 필터 463개가 모두 종료 코드 1이었다. 고친 뒤 같은 필터가 모두 0이다.
+- **고침:** 값을 돌려주는 함수로 바꾼다. `AnimationBlendEditsTests.cpp`의 `MoveLabel()`이 그 예다.
+
+### 7.50 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`로, 조명 굽기가 `IGN017 ... CorruptData`로 실패한다
+
+- **증상:** 방금 빌드한 RocksStrata의 self-test에서 셰이더 컴파일이 모두 `BadInputFile`(invalid format definition)로 끝난다. 조명 굽기는 "The lighting worker could not read the scene file (CorruptData)"로 실패한다.
+- **조건:** 같은 `out`에 출력 폴더를 정한 빌드(`--output`, `NativeOutput`)와 정하지 않은 빌드를 섞어 썼다.
+- **원인:** 옛 워커가 실행됐다. 워커는 출력 폴더를 정하지 않으면 `dotnet-windows-shadercompileworker-development`에, 정하면 `<그 폴더>-shadercompileworker`에 지어진다. 찾는 쪽은 앞의 것을 먼저 보았다. 그래서 새 워커가 있어도 이틀 전 워커가 옛 형식으로 읽었다.
+- **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
+- **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
+- **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -921,12 +962,40 @@
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
 
-### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+### 8.16 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다
 
-- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
-- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
-- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
-- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
+- **증상:** self-test가 `Delete removes the actor and clears the reference in one step`에서 실패한다. 화면에서는 참조 칸이 None 대신 빈 콤보로 보인다.
+- **조건:** 약한 참조 필드. Sparks의 액터·컴포넌트 참조 필드는 모두 약한 참조다. 강한 참조는 지울 때 엔진이 끊으므로 해당하지 않는다.
+- **원인:** 약한 참조에는 대상을 지운 뒤에도 handle이 남는다. 실행 취소로 객체가 돌아오면 다시 이어지게 하려는 것이라 결함이 아니다. 필드를 읽는 쪽이 그 handle을 살아 있는 객체처럼 다룬 것이 결함이었다.
+- **고침:** 읽은 handle을 `IsObjectGone`(`EditorBackend/ObjectGone.h`)으로 보고, 없어진 객체면 빈 값으로 다룬다. `InspectorSource::ReadReference`와 `ReadLevelScriptField`가 그렇게 한다. 저장된 handle은 지우지 않는다. 지우면 실행 취소 뒤에 참조가 돌아오지 않는다.
+- **아니었던 것:** 처음에는 self-test의 검사만 틀렸다고 보았다. 인스펙터도 같은 handle을 그대로 받아 빈 콤보를 보였다.
+- **비슷한 경우:** 파괴한 컴포넌트는 GC가 거둘 때까지 이름으로도 찾아진다. 이름으로 찾은 뒤에도 `InspectLifecycle`이 `Alive`인지, 파괴를 기다리는 중(`IsPendingDestroy`)은 아닌지 본다.
+- **시험:** `InspectorObjectRef_ShowsNoneForADeletedObject`.
+
+### 8.17 "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 버려진다
+
+- **증상:** 숫자 칸에 초점이 있는 동안 고른 것들의 값이 서로 달라지고(실행 취소 등) 그대로 칸을 떠난다. 칸은 "Multiple Values"를 보이는데, 다음에 친 값이 쓰이지 않는다.
+- **원인:** `SpinBox`는 확정을 알린 뒤 바뀐 값을 한 번 더 알린다. 확정을 받은 쪽이 `NumericEntryBox`의 값을 비워도 뒤의 알림이 옛 값을 되살렸다. 화면은 미정이고 값은 있는 상태라, 칸이 친 글을 미정 확정으로 넘기지 않았다. 코드 리뷰에서 찾았다.
+- **고침:** 확정을 받은 쪽이 비운 값은 뒤의 알림이 되살리지 않는다.
+- **확인한 방법:** `UiFramework_NumericEntryBoxStaysUndeterminedWhenTheCommitClearsIt` 시험을 더했다.
+- **스펙:** [UiToolkit 24장](../Design/UiToolkit/24-NumericInput.ko.md)
+
+### 8.18 격자나 타임라인을 누른 뒤에는 화살표 단축키가 듣지 않는다
+
+- **증상:** 블렌드 편집기의 격자를 누른 뒤 `Left`나 `Right`를 눌러도 재생이 한 프레임 움직이지 않는다. 초점만 다른 요소로 간다. viewport를 누른 뒤에는 듣는다.
+- **원인:** `Element::OnKeyEvent`는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꾼다. 그 답은 처리한 것이라 창의 단축키까지 가지 않는다. 격자는 쓰지 않는 키를 이 기본 처리에 맡겼다.
+- **고침:** 자기 키를 가진 편집 요소는 쓰지 않는 `KeyDown`에 `KeyReply::Unhandled()`를 준다. `AnimationBlendGridView`, `TimeRuler`, `TrackLaneView`, `CurveView`를 고쳤다. 단축키도 쓰지 않은 키는 전처럼 초점을 옮긴다.
+- **스펙:** [UiToolkit 53장](../Design/UiToolkit/53-Ut6Completion/README.ko.md) 개정 86.
+
+### 8.19 끄는 사이 에셋이 바뀌면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고치면 내용이 사라진다
+
+- **증상:** 블렌드 격자에서 표본을 끄는 동안 실행 취소나 다른 창이 그 블렌드를 바꾸면, 놓을 때 엉뚱한 표본이 옮겨진다. 블렌드를 읽지 못한 창에서 무엇이든 고치면 표본이 모두 사라진다.
+- **원인:** 컴포지션 편집기를 설계하며 코드를 읽다가 찾았다. 화면에서 본 적은 없다.
+  - 화면은 표본을 자리(번호)로 가리킨다. 끄는 동안에도 바뀐 에셋을 다시 읽어서, 같은 번호가 다른 표본을 가리키게 될 수 있었다.
+  - 읽지 못하면 초안이 비어 있다. 그 빈 초안을 고쳐 에셋에 썼다.
+- **고침:** `AnimationBlendEdits`는 끄는 동안 다시 읽지 않는다. 놓을 때 에셋의 세대가 달라졌으면 끌던 것을 버리고 알린다. 마지막에 읽지 못한 에셋은 `CanEdit`이 거짓이다. 컴포지션의 `AnimationCompositionEdits`도 같다.
+- **확인한 방법:** 두 경우의 시험을 더했다(`AnimationBlendEditsTests.cpp`, `AnimationCompositionEditsTests.cpp`).
+- **스펙:** [AnimationBlend 10.6.1절](../Design/AnimationBlend/10-EditorDetail/10.06-DetailsSave.ko.md)
 
 ## 3. 항목을 더하는 방법
 

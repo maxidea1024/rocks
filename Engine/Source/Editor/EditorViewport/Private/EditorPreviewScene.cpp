@@ -473,14 +473,20 @@ Result<void> EditorPreviewScene::PlaceFloor(double top, double diameter) noexcep
     const Vec3d scale(diameter / PreviewShapeSize, diameter / PreviewShapeSize,
                       PreviewFloorThickness / PreviewShapeSize);
     const Vec3d location(0.0, 0.0, top - PreviewFloorThickness * 0.5);
-    return world_->With<SceneComponent>(
-        floor_, [&](SceneComponent& scene) noexcept -> Result<void> {
+    auto placed =
+        world_->With<SceneComponent>(floor_, [&](SceneComponent& scene) noexcept -> Result<void> {
             if (auto scaled = scene.SetRelativeScale(scale); !scaled) {
                 return scaled;
             }
 
             return scene.SetRelativeLocation(location);
         });
+    if (placed) {
+        floorTop_ = top;
+        floorRadius_ = diameter * 0.5;
+    }
+
+    return placed;
 }
 
 Result<void> EditorPreviewScene::SetTicking(bool ticking) noexcept {

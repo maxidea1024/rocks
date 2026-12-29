@@ -189,7 +189,7 @@ Result<AssetId> AssetKindRegistry::Create(const AssetCreateArgs& args) noexcept 
 
 Result<AssetKindToken> AssetKindRegistry::RegisterCreation(AssetCreationDesc&& desc) noexcept {
     if (desc.type == TypeId{} || desc.displayName.IsEmpty() || desc.defaultName.IsEmpty() ||
-        !desc.create.IsBound()) {
+        desc.create.IsBound() == desc.begin.IsBound()) {
         return Result<AssetKindToken>::Failure(ErrorCode::InvalidArgument);
     }
 
