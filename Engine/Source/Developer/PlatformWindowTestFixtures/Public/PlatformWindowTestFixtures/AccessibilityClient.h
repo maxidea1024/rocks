@@ -91,4 +91,17 @@ ROCKS_PLATFORMWINDOWTESTFIXTURES_API Result<void>
 RunAccessibilityClient(Allocator& allocator, Window& window, AccessibilityScript&& script,
                        Delegate<void()>&& frame, usize clients = 1) noexcept;
 
+// 이벤트를 하나 적고 닫은 기록 객체를 OS가 아직 쥐고 있는 상황을 만들어 whileHeld를 부른다. OS는
+// 클라이언트가 끝난 뒤에도 자기 스레드에서 참조를 늦게 놓을 수 있다. 그동안 allocator에 남은 할당이
+// 없어야 시험의 할당자를 먼저 없애도 된다. whileHeld는 부른 스레드에서 한 번 불린다.
+// 오류: 접근성 API가 없는 플랫폼은 Unsupported, 메모리가 모자라면 OutOfMemory다(둘 다 부르지
+// 않는다).
+//
+// 사용 예:
+//   CHECK(HoldClosedAccessibilityEvents(allocator, Delegate<void()>::CreateLambda([&]() noexcept {
+//       CHECK(allocator.Stats().liveAllocations == 0);
+//   })));
+ROCKS_PLATFORMWINDOWTESTFIXTURES_API Result<void>
+HoldClosedAccessibilityEvents(Allocator& allocator, Delegate<void()>&& whileHeld) noexcept;
+
 } // namespace rocks::platform::testing
