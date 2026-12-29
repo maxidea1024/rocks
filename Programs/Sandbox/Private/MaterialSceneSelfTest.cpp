@@ -1668,7 +1668,8 @@ struct TextureUploadVisit {
     render::RenderHandleTable* handles = nullptr;
     Allocator* allocator = nullptr;
     UploadedTexture uploaded;
-    bool created = false;
+    // 올렸으면 None이다. 부르기 전에는 연 적이 없다는 뜻의 NotFound다.
+    ErrorCode error = ErrorCode::NotFound;
 };
 
 void UploadVisitedTexture(void* context, const TexturePlatformData& data, PlatformBulkReader reader,
@@ -1678,12 +1679,13 @@ void UploadVisitedTexture(void* context, const TexturePlatformData& data, Platfo
     auto handle = UploadTexture(*visit.device, *visit.handles, *visit.allocator, data, reader,
                                 readerContext, uploaded.mips, uploaded.swizzle);
     if (!handle) {
+        visit.error = handle.Error();
         return;
     }
 
     uploaded.handle = handle.Value();
     uploaded.extent = render::RenderTextureExtent{data.sizeX, data.sizeY, 1};
-    visit.created = true;
+    visit.error = ErrorCode::None;
 }
 
 // lane 없는 회수 경로다(RenderHandle.h — BeginRetire → 장치 Retire, GPU 완료 뒤 Remove).
@@ -34520,9 +34522,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                         &UploadVisitedTexture, &upload);
                 (void)manager.With(
                     *lease, [&](ObjectHandle object) noexcept { upload.uploaded.object = object; });
-                loaded = loaded && visited && upload.created;
-                if (!upload.created) {
-                    printf("    test texture %zu was not uploaded\n", textureIndex);
+                const ErrorCode failure = visited ? upload.error : visited.Error();
+                loaded = loaded && failure == ErrorCode::None;
+                if (failure != ErrorCode::None) {
+                    printf("    test texture %zu was not uploaded: %s\n", textureIndex,
+                           ErrorCodeName(failure));
                 } else {
                     (void)content.textures.TryPushBack(upload.uploaded);
                 }

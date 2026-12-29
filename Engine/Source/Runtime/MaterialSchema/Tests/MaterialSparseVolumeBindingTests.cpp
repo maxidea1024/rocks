@@ -36,9 +36,8 @@ bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 refe
 bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 reference,
                      const MaterialArtifactTables& tables) noexcept {
     return ValidateOneSlot(allocator, kind, reference, tables,
-                           kind == MaterialTextureKind::SparseVolumeTexture
-                               ? MaterialTextureSampleKind::NotSampled
-                               : MaterialTextureSampleKind::Unmeasured);
+                           ReadsReferencedTextures(kind) ? MaterialTextureSampleKind::Unmeasured
+                                                         : MaterialTextureSampleKind::NotSampled);
 }
 
 } // namespace rocks::material_sparse_volume_binding_tests_file
@@ -118,6 +117,12 @@ TEST(MaterialVirtualTextureBinding_SlotValidation) {
     CHECK(ValidateOneSlot(allocator, MaterialTextureKind::RuntimeVirtualTexture, 1, tables));
     CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::RuntimeVirtualTexture, 2, tables));
     CHECK(ValidateOneSlot(allocator, MaterialTextureKind::Texture2D, 2, tables));
+    // 텍스처 스트리밍이 세지 않는다. 번호가 다른 표의 것이라 남의 텍스처를 세게 된다.
+    for (const MaterialTextureSampleKind sample :
+         {MaterialTextureSampleKind::Unmeasured, MaterialTextureSampleKind::Measured}) {
+        CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::RuntimeVirtualTexture, 1, tables,
+                               sample));
+    }
 
     // 내용 종류는 열거 범위 안이다.
     constexpr VirtualTextureContent Outside = static_cast<VirtualTextureContent>(8);
@@ -127,7 +132,10 @@ TEST(MaterialVirtualTextureBinding_SlotValidation) {
         slot.kind = MaterialTextureKind::RuntimeVirtualTexture;
         slot.texture = 0;
         slot.virtualTextureContent = content;
-        REQUIRE(artifact.textures.TryPushBack(slot));
+        MaterialTextureSample sample;
+        sample.kind = MaterialTextureSampleKind::NotSampled;
+        REQUIRE(
+            (artifact.textures.TryPushBack(slot) && artifact.textureSamples.TryPushBack(sample)));
         CHECK(ValidateMaterialArtifact(artifact, tables).IsOk() == (content != Outside));
     }
 }

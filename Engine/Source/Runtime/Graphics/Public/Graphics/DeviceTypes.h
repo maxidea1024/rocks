@@ -570,9 +570,10 @@ struct TextureDesc {
     // 내용을 나중에 채운다: Sampled 텍스처를 초기 픽셀 없이 만든다(TextureStreaming 5.6절). 만든
     // 뒤 상태는 초기 픽셀로 만든 텍스처와 같은 셰이더 읽기다. 올리거나 복사하지 않은 mip의 내용은
     // 정해지지 않으므로, 그리기 전에 모든 mip을 채운다(UploadTextureFromStaging·CopyTextureMips·
-    // UpdateTexture). 초기 픽셀을 함께 주면 InvalidArgument다. 렌더 타깃·깊이·Storage는 원래 초기
-    // 픽셀이 없어 이 값의 영향이 없다. 렌더 그래프 텍스처에는 쓰지 않는다(그래프는 UploadTexture로
-    // 받은 픽셀로 만든다).
+    // UpdateTexture). 초기 픽셀을 함께 주면 InvalidArgument다. 렌더 타깃·깊이·Storage·
+    // CopyDestination은 원래 초기 픽셀이 없어 이 값의 영향이 없다. 렌더 그래프 텍스처에는 쓰지
+    // 않는다(그래프는 UploadTexture로 받은 픽셀로 만든다).
+    //
     // 사용 예(상주 mip을 늘린 새 텍스처):
     //   desc.deferredContents = true;
     //   auto grown = device.CreateTexture(desc, {});
@@ -581,7 +582,8 @@ struct TextureDesc {
     bool deferredContents = false;
 };
 
-// 초기 픽셀 없이 만드는 텍스처인가다(렌더 타깃·깊이·Storage이거나 deferredContents). 참이면
+// 초기 픽셀 없이 만드는 텍스처인가다(TakesInitialPixels가 거짓인 용도이거나 deferredContents:
+// 렌더 타깃·깊이·Storage·CopyDestination). 참이면
 // CreateTexture의 pixels가 비어 있어야 하고, 거짓이면 TextureDataBytes 크기여야 한다.
 ROCKS_GRAPHICS_API bool TextureStartsEmpty(const TextureDesc& desc) noexcept;
 

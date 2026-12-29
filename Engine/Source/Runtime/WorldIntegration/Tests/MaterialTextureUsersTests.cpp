@@ -95,35 +95,43 @@ TEST(WorldIntegration_MaterialTextureUsersOfAnyShader) {
 // 가상 텍스처에 그리는 머티리얼은 셰이더가 읽는 칸이 모두 Full이다. 페이지는 mip이 더 올라와도
 // 다시 그리지 않는다. 읽지 않는 칸과 sparse volume texture의 번호는 그대로다.
 TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
+    using material::MaterialTextureKind;
     for (const uint8 outputs : {uint8{0}, uint8{1}, uint8{0x80}}) {
-        UserInput input;
-        input.SetVirtualTextureOutputs(outputs);
-        input.AddParameter(1);
-        input.AddSlot(1, 0, 0, false);
-        input.AddSlot(0, 0, material::NoMaterialReference, false);
-        input.AddSlot(0, 2, material::NoMaterialReference, false,
-                      material::MaterialTextureKind::SparseVolumeTexture);
-        const TextureUserKind expected =
-            outputs != 0 ? TextureUserKind::Full : TextureUserKind::Streamed;
-        const render::RenderMaterialDesc desc = input.Desc();
-        Array<TextureUserKind> users(input.system);
-        REQUIRE(BuildMaterialTextureUsers(desc, users));
-        REQUIRE(users.Size() == TextureCount);
-        CHECK(users[0] == expected && users[1] == expected);
-        CHECK(users[2] == TextureUserKind::Streamed);
-        CHECK(MaterialTextureParameterUser(desc, 0) == expected);
-        CHECK(MaterialTextureParameterUser(desc, 1) == TextureUserKind::Streamed);
+        for (const MaterialTextureKind other : {MaterialTextureKind::SparseVolumeTexture,
+                                                MaterialTextureKind::RuntimeVirtualTexture}) {
+            UserInput input;
+            input.SetVirtualTextureOutputs(outputs);
+            input.AddParameter(1);
+            input.AddSlot(1, 0, 0, false);
+            input.AddSlot(0, 0, material::NoMaterialReference, false);
+            input.AddSlot(0, 2, material::NoMaterialReference, false, other);
+            const TextureUserKind expected =
+                outputs != 0 ? TextureUserKind::Full : TextureUserKind::Streamed;
+            const render::RenderMaterialDesc desc = input.Desc();
+            Array<TextureUserKind> users(input.system);
+            REQUIRE(BuildMaterialTextureUsers(desc, users));
+            REQUIRE(users.Size() == TextureCount);
+            CHECK(users[0] == expected && users[1] == expected);
+            CHECK(users[2] == TextureUserKind::Streamed);
+            CHECK(MaterialTextureParameterUser(desc, 0) == expected);
+            CHECK(MaterialTextureParameterUser(desc, 1) == TextureUserKind::Streamed);
+        }
     }
 }
 
-// sparse volume texture의 번호는 다른 표의 것이다. 표 밖의 번호도 아무것도 바꾸지 않는다.
+// sparse volume texture와 런타임 가상 텍스처의 번호는 다른 표의 것이다. 표 밖의 번호도 아무것도
+// 바꾸지 않는다.
 TEST(WorldIntegration_MaterialTextureUsersSkipOtherTables) {
     UserInput input;
     input.AddParameter(TextureCount);
     input.AddParameter(0);
-    input.AddSlot(0, 1, material::NoMaterialReference, true,
-                  material::MaterialTextureKind::SparseVolumeTexture);
-    input.AddSlot(0, 1, 1, true, material::MaterialTextureKind::SparseVolumeTexture);
+    for (const material::MaterialTextureKind kind :
+         {material::MaterialTextureKind::SparseVolumeTexture,
+          material::MaterialTextureKind::RuntimeVirtualTexture}) {
+        input.AddSlot(0, 1, material::NoMaterialReference, true, kind);
+        input.AddSlot(0, 1, 1, true, kind);
+    }
+
     input.AddSlot(0, TextureCount, material::NoMaterialReference, true);
     input.AddSlot(0, 0, 0, true);
     input.AddSlot(0, 0, 7, true);

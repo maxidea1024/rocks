@@ -332,7 +332,8 @@ Result<void> GlesDevice::UploadTextureFromStaging(TextureHandle handle, uint32 m
     }
 
     const uint64 bytes = mipLevel < record->mipLevels ? MipBytes(*record, mipLevel) : 0u;
-    if (offset > memory.Value().size || bytes > memory.Value().size - offset) {
+    if (record->isView || record->renderTarget || record->depthTarget || bytes == 0 ||
+        offset > memory.Value().size || bytes > memory.Value().size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

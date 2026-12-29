@@ -29,6 +29,7 @@ namespace rocks {
 // 10: 위 둘(0d와 0f)을 합친 생성 원문.
 // 11: Displacement 진입점(Docs/Design/Polyte 9장).
 // 12: 런타임 가상 텍스처를 읽는 노드와 텍스처 slot의 내용 종류(VirtualTexture 7.6절).
+// 13: 아래 14에서 위 12가 빠진 것(합치기 전 스트리밍 쪽의 번호).
 // 14: 텍스처를 읽는 배율(part 6 — Docs/Design/TextureStreaming 5.7.6절), 상주 mip에 맞춘 절대 mip
 // 표본과 전체 상주 표시(5.8.1절).
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{

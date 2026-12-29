@@ -95,15 +95,15 @@ private:
     Result<void> FindReads() noexcept {
         for (usize index = 0; index < values_.Size(); ++index) {
             const IrValue& value = values_[index];
-            // 크기는 내용이 아니다. sparse volume texture는 상주를 따로 관리한다.
+            // 크기는 내용이 아니다. sparse volume texture와 런타임 가상 텍스처는 상주를 따로
+            // 관리한다.
             if (value.op == IrOp::TextureSize || value.op == IrOp::ResidentTextureMip) {
                 continue;
             }
 
             for (uint8 operand = 0; operand < value.operandCount; ++operand) {
                 const IrValue& texture = values_[value.operands[operand]];
-                if (!texture.type.IsTexture() ||
-                    texture.type.texture == IrTextureKind::SparseVolumeTexture) {
+                if (!texture.type.IsTexture() || IsBundledIrTexture(texture.type.texture)) {
                     continue;
                 }
 

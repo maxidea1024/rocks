@@ -155,9 +155,9 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
         return valid;
     }
 
-    // sparse volume texture는 상주를 따로 관리한다.
+    // sparse volume texture와 가상 텍스처는 상주를 따로 관리한다.
     for (const MaterialTextureSample& sample : artifact.textureSamples) {
-        if (artifact.textures[sample.texture].kind == MaterialTextureKind::SparseVolumeTexture &&
+        if (!ReadsReferencedTextures(artifact.textures[sample.texture].kind) &&
             sample.kind != MaterialTextureSampleKind::NotSampled) {
             return corrupt();
         }

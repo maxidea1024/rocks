@@ -10,6 +10,15 @@
 // (Docs/Design/TextureStreaming 5.7.3절).
 namespace rocks {
 
+namespace {
+
+// mip의 가장 긴 변이다(texel).
+uint32 MipExtent(const TextureRenderInfo& texture, uint32 mip) noexcept {
+    return math::Max(math::Max(math::Max(texture.width, texture.height), texture.depth) >> mip, 1u);
+}
+
+} // namespace
+
 // ---- 등록 ----
 
 uint32 TextureRenderCache::StreamedMipsOf(const Texture& asset, const Package& package) noexcept {
@@ -135,9 +144,22 @@ uint32 TextureRenderCache::FixedMipsOf(const Entry& entry, const Version& versio
         return version.info.mips;
     }
 
-    return &version == entry.next.Get()
-               ? math::Min(ResidentMipsOf(entry.current), version.info.mips)
-               : 0;
+    const uint32 resident =
+        &version == entry.next.Get() ? ResidentMipsOf(entry.current) : uint32{0};
+    if (resident == 0) {
+        return 0;
+    }
+
+    // 지금 화면에 있는 mip보다 작지 않은 mip까지 채운다. mip 수로 견주면 mip을 만들지 않던
+    // 텍스처(mip 하나)를 mip이 있게 다시 저장했을 때 1×1만으로 채운 것이 된다.
+    const TextureRenderInfo& shown = entry.current.info;
+    const uint32 needed = MipExtent(shown, shown.mips - resident);
+    uint32 mips = 1;
+    while (mips < version.info.mips && MipExtent(version.info, version.info.mips - mips) < needed) {
+        ++mips;
+    }
+
+    return mips;
 }
 
 void TextureRenderCache::UpdateFixedMips(Entry& entry) noexcept {

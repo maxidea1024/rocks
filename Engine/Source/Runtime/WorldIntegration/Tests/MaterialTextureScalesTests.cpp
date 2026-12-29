@@ -142,11 +142,13 @@ TEST(WorldIntegration_MaterialTextureScalesSkipWhatIsNotRead) {
     ScaleInput input(2);
     input.AddSlot(0, 0);
     input.AddSlot(0, 1);
-    // SVT의 번호는 다른 표의 것이라 텍스처 2와 겹쳐도 상관이 없다.
+    // SVT와 런타임 가상 텍스처의 번호는 다른 표의 것이라 텍스처 2, 0과 겹쳐도 상관이 없다.
     input.AddSlot(0, 2, MaterialTextureKind::SparseVolumeTexture);
+    input.AddSlot(0, 0, MaterialTextureKind::RuntimeVirtualTexture);
     input.AddSample(0, Sample(0, MaterialTextureSampleKind::NotSampled));
     input.AddSample(0, Sample(1, 0, 2.0f));
     input.AddSample(0, Sample(2, 0, 2.0f));
+    input.AddSample(0, Sample(3, 0, 2.0f));
     const MaterialTextureScale measured[] = {{1, 0, 2.0}};
     CHECK(input.Gives(measured));
 

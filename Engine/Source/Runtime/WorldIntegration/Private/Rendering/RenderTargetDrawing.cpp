@@ -29,8 +29,7 @@ bool ReadsTarget(const MaterialRenderInfo& info, const RenderTargetRef& target) 
     const render::RenderMaterialDesc& desc = *info.desc;
     for (const material::MaterialArtifact& artifact : desc.artifacts) {
         for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
-            if (artifact.textures[slot].kind ==
-                material::MaterialTextureKind::SparseVolumeTexture) {
+            if (!material::ReadsReferencedTextures(artifact.textures[slot].kind)) {
                 continue;
             }
 

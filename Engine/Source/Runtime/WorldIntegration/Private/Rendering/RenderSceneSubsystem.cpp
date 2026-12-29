@@ -276,6 +276,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         // 다음 연결은 자기 view로 고른다.
         ClearLodViews();
         streamingViews_.Clear();
+        // 다음 연결의 텍스처는 처음부터 다시 기다린다.
+        textureSettleFrames_ = 0;
+        texturesSettling_ = false;
+        textureWaitEnded_ = false;
         FlushReleasedUses();
         heldInstances_.Clear();
         removes_.Clear();

@@ -116,6 +116,8 @@ struct RuntimeMaterialRenderCache::Cell {
     // wanted를 잡지 못했거나 쓸 수 없다(값이 바뀔 때까지 다시 보지 않는다).
     bool rejected = false;
     bool wantedHeld = false;
+    // wanted가 정한 때에 바로 보이지 못했다. 다음에 보이면 늦게 바뀐 것이다(lateTextureRevision).
+    bool late = false;
 };
 
 // 부모 한 판의 파라미터 테이블에 맞춘 배치다: 텍스처 칸과, 저장소의 값을 어디까지 옮겼는지.
@@ -158,6 +160,9 @@ struct RuntimeMaterialRenderCache::Entry {
     UniquePtr<Snapshot> held;
     // 보이는 삽입 텍스처의 내용이 바뀐 번호다(RenderMaterialDesc::textureContentRevision).
     uint64 textureContentRevision = 0;
+    // 텍스처의 그림이 늦게 바뀐 번호다(RenderMaterialDesc::lateTextureRevision). 값을 바꾼 쪽은
+    // Update가 새 텍스처를 언제 보일지 모른다.
+    uint64 lateTextureRevision = 0;
     // 지금 사본이 옛 판을 빌린다(새 판으로 다시 만들어야 한다).
     bool rebuildPending = false;
     // 렌더러가 옛 판을 빌린 사본을 쓸 수 있다(새 사본을 받을 때까지).
@@ -551,11 +556,12 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
                 if (cell.rejected && replaced(cell.wanted)) {
                     // 쓸 수 없던 텍스처를 고쳤을 수 있다.
                     cell.rejected = false;
+                    cell.late = true;
                     layout.waiting = true;
                 }
 
                 if (cell.hasShown && replaced(cell.shown)) {
-                    RefreshShown(entry, layout, cell);
+                    entry.lateTextureRevision += RefreshShown(entry, layout, cell) ? 1u : 0u;
                     shownChanged = true;
                 }
             }
@@ -592,7 +598,7 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
     });
 }
 
-void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& layout,
+bool RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& layout,
                                               Cell& cell) noexcept {
     TextureRenderInfo info;
     if (FindTexture(cell.shown.Cached(), cell.shownUser, info) && !info.handle.IsNull() &&
@@ -600,7 +606,9 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& 
         RuntimeTextureFits(cell.kind, info.dimension)) {
         cell.shownRef = render::RenderTextureRef{info.handle.slot};
         cell.shownExtent = MaterialTextureExtentOf(info);
-        return;
+        // 모양이 바뀐 render target은 지워진 채로 온다. 그것으로 페이지를 다시 그리면 있던 그림을
+        // 잃는다. 그 내용이 바뀐 것도 페이지에 알리지 않는다.
+        return !info.isRenderTarget;
     }
 
     if (!layout.kept) {
@@ -616,6 +624,7 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& 
     cell.rejected = cell.rejected || (cell.hasWanted && cell.wanted == cell.shown);
     Drop(cell.shown, cell.shownUser);
     cell.hasShown = false;
+    return true;
 }
 
 bool RuntimeMaterialRenderCache::FindTexture(const RenderTargetRef& texture, TextureUserKind user,
@@ -752,6 +761,9 @@ void RuntimeMaterialRenderCache::SyncLayout(Entry& entry, Layout& layout,
         for (Cell& cell : layout.cells) {
             const bool loading = ResolveCell(entry, layout, cell);
             layout.waiting = layout.waiting || loading;
+            // 첫 사본은 텍스처를 모두 기다리므로 늦지 않는다. 다 정해지면 다음 변화는 처음부터
+            // 센다.
+            cell.late = loading && (cell.late || static_cast<bool>(entry.current));
         }
     }
 }
@@ -1066,6 +1078,7 @@ void RuntimeMaterialRenderCache::SyncCells(Layout& layout,
 
         cell.wantedHeld = false;
         cell.rejected = false;
+        cell.late = false;
         cell.hasWanted = found != nullptr;
         cell.wanted = found != nullptr ? found->texture : RuntimeMaterialTexture{};
         // 값을 지웠으면 부모 텍스처로 되돌린다. 삽입 텍스처는 주인이 값을 바꾸고 바로 놓을 수
@@ -1077,8 +1090,7 @@ void RuntimeMaterialRenderCache::SyncCells(Layout& layout,
     }
 }
 
-bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
-                                             Cell& cell) noexcept {
+bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Layout& layout, Cell& cell) noexcept {
     const bool shows = cell.hasShown && cell.shown == cell.wanted && cell.shownUser == cell.user;
     if (!cell.hasWanted || cell.rejected || shows) {
         return false;
@@ -1184,6 +1196,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
     cell.shownExtent = extent;
     cell.hasShown = true;
     layout.dirty = true;
+    entry.lateTextureRevision += cell.late ? 1u : 0u;
     return false;
 }
 
@@ -1324,6 +1337,7 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
     snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
     snapshot.desc.virtualTextures = snapshot.virtualTextures.View();
     snapshot.desc.textureContentRevision = entry.textureContentRevision;
+    snapshot.desc.lateTextureRevision = entry.lateTextureRevision;
     if (auto scales = BuildMaterialTextureScales(snapshot.desc, snapshot.textureScales); !scales) {
         DropSnapshot(made.Value());
         return Made::Failure(scales.Error());

@@ -2629,6 +2629,7 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         update.sparseVolumeTextures = desc.sparseVolumeTextures;
         update.virtualTextures = desc.virtualTextures;
         update.textureContentRevision = desc.textureContentRevision;
+        update.lateTextureRevision = desc.lateTextureRevision;
         update.postProcess = desc.postProcess;
         update.userSceneTextureOverrides = desc.userSceneTextureOverrides;
         update.sceneColorTextureName = desc.sceneColorTextureName;

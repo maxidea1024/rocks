@@ -12,13 +12,28 @@ namespace {
 
 inline constexpr LogCategory LogSandboxTextures{"Sandbox.Textures"};
 
+// 시작하지 못하면 null이다. 그러면 캐시가 게임 lane에서 계산한다.
+WorkerScheduler* StartWorker(WorkerScheduler& scheduler) noexcept {
+    if (auto started = scheduler.Start(); !started) {
+        Log::Warning(LogSandboxTextures,
+                     "The texture streaming worker could not be started ({Error}); residency is "
+                     "planned on the game thread",
+                     ErrorCodeName(started.Error()));
+        return nullptr;
+    }
+
+    return &scheduler;
+}
+
 } // namespace
 
 CookedTextureLibrary::CookedTextureLibrary(Allocator& allocator, AssetManager& manager,
                                            const CookedManifest& manifest, TypeRegistry& types,
                                            screen::ScreenHost& screen) noexcept
     : allocator_(allocator), manifest_(manifest), types_(types), screen_(screen),
-      cache_(allocator, manager, screen.Lane(), screen.Device()), entries_(allocator) {
+      scheduler_(allocator),
+      cache_(allocator, manager, screen.Lane(), screen.Device(), StartWorker(scheduler_)),
+      entries_(allocator) {
     screen_.AttachTextureCache(&cache_);
 }
 

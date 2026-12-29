@@ -152,7 +152,7 @@ UE의 콘솔 변수 `landscape.RuntimeVirtualTextureRenderWithQuad`(강제로 �
 - 빠진 것을 기억할 메모리가 없으면 그 장면의 이 프레임 페이지를 버리고 다음 프레임에 다시 고른다. 덜 그린 타일이 알려지지 않은 채 남는 일은 없다.
 - 임시 타일이 있는 장면은 자리 잡은 것이 아니다(4.6절).
 
-**텍스처의 mip.** 가상 텍스처에 그리는 머티리얼의 텍스처는 모든 mip을 둔다([TextureStreaming 5.8.1절](../TextureStreaming/05b-ShadersAndVisibility.ko.md)). 다 올라오기 전의 머티리얼은 준비되지 않은 것이라 위의 `Material`이다. 그래서 꼬리만으로 그린 흐린 타일이 굳지 않는다. TextureStreaming TS3에서 이 타일에 필요한 mip까지만 올라왔는지를 보는 것으로 바꾼다. 필요한 mip은 TextureStreaming의 pin(그 문서 4.6절: owner, 목표 mip, 기한, 예산 승인)으로 요구한다. 관찰 지점은 카메라 거리만 알기 때문이다. 승인되지 않은 요구는 기다리지 않는다. 타일이 확정되거나 풀리면 pin을 놓는다. 확정된 타일을 다시 그릴 때는 지금 있는 mip으로 그린다. 새 pin을 걸고 임시로 되돌리는 것은 다시 그리는 까닭이 내용의 변화일 때뿐이다.
+**텍스처의 mip.** 가상 텍스처에 그리는 머티리얼의 텍스처는 모든 mip을 둔다([TextureStreaming 5.8.1절](../TextureStreaming/05b-ShadersAndVisibility.ko.md)). 다 올라오기 전의 머티리얼은 준비되지 않은 것이라, 그것을 쓰는 물체와 지형은 장면에 없다. 준비되어 더할 때 그 자리를 그린다. 그래서 꼬리만으로 그린 흐린 타일이 굳지 않는다. TextureStreaming TS3에서 이 타일에 필요한 mip까지만 올라왔는지를 보는 것으로 바꾼다. 필요한 mip은 TextureStreaming의 pin(그 문서 4.6절: owner, 목표 mip, 기한, 예산 승인)으로 요구한다. 관찰 지점은 카메라 거리만 알기 때문이다. 승인되지 않은 요구는 기다리지 않는다. 타일이 확정되거나 풀리면 pin을 놓는다. 확정된 타일을 다시 그릴 때는 지금 있는 mip으로 그린다. 새 pin을 걸고 임시로 되돌리는 것은 다시 그리는 까닭이 내용의 변화일 때뿐이다.
 
 ## 6.7 렌더러의 프레임
 

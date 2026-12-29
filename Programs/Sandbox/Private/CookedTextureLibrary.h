@@ -5,6 +5,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Core/Containers/Array.h>
+#include <Task/WorkerScheduler.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 // 쿠킹 텍스처를 엔진 에셋 런타임에서 요청해 화면 표시 목록에 올린다(Docs/Design/RenderBase 18.5절
@@ -114,6 +115,8 @@ private:
     const CookedManifest& manifest_;
     TypeRegistry& types_;
     screen::ScreenHost& screen_;
+    // 텍스처 스트리밍의 계산을 맡는 worker 하나다. 캐시보다 오래 산다.
+    WorkerScheduler scheduler_;
     TextureRenderCache cache_;
     Array<Entry> entries_;
     uint32 uploaded_ = 0;

@@ -804,13 +804,24 @@ TEST(MaterialCook_TranslationNuggetTextureSamples) {
     CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
               probe.textureSampleFactors[0].parameter = 1;
           }) == ErrorCode::CorruptData);
-    // slot의 항목이 없다. SVT를 읽는다고 적혀 있다.
+    // slot의 항목이 없다. SVT나 런타임 가상 텍스처를 읽는다고 적혀 있다.
     CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
               CHECK(probe.textureSamples.TryResize(2));
           }) == ErrorCode::CorruptData);
     CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
               probe.textureSamples[2].kind = MaterialTextureSampleKind::Unmeasured;
           }) == ErrorCode::CorruptData);
+    for (const MaterialTextureSampleKind kind :
+         {MaterialTextureSampleKind::NotSampled, MaterialTextureSampleKind::Unmeasured,
+          MaterialTextureSampleKind::Measured}) {
+        CHECK(ReadEdited(env, parts.View(),
+                         [kind](MaterialTranslationValue& probe) noexcept {
+                             probe.textures[1].kind = IrTextureKind::RuntimeVirtualTexture;
+                             probe.textureSamples[2].kind = kind;
+                         }) == (kind == MaterialTextureSampleKind::NotSampled
+                                    ? ErrorCode::None
+                                    : ErrorCode::CorruptData));
+    }
 
     // 잘린 part와 참·거짓이 아닌 byte다.
     constexpr usize SamplePart = 6;
@@ -871,7 +882,10 @@ TEST(MaterialCook_TranslationValueVirtualTextureSlot) {
     ground.kind = IrTextureKind::RuntimeVirtualTexture;
     ground.virtualTextureContent = VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg;
     ground.isAdaptive = true;
-    REQUIRE(value.textures.TryPushBack(ground));
+    MaterialTextureSample unread;
+    unread.texture = static_cast<uint32>(value.textures.Size());
+    unread.kind = MaterialTextureSampleKind::NotSampled;
+    REQUIRE((value.textures.TryPushBack(ground) && value.textureSamples.TryPushBack(unread)));
 
     Array<NuggetValue> parts(env.allocator);
     REQUIRE(WriteMaterialTranslationNugget(value, parts));

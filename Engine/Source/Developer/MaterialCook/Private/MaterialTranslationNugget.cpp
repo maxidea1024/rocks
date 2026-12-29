@@ -899,7 +899,7 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
     }
 
     for (const material::MaterialTextureSample& sample : value.textureSamples) {
-        if (value.textures[sample.texture].kind == material::IrTextureKind::SparseVolumeTexture &&
+        if (material::IsBundledIrTexture(value.textures[sample.texture].kind) &&
             sample.kind != material::MaterialTextureSampleKind::NotSampled) {
             return false;
         }

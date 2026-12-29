@@ -234,6 +234,51 @@ TEST(WorldIntegration_RenderSceneTextureSettleOfRuntimeMaterials) {
     CHECK(rig.NextRevision(id) == content + 2);
 }
 
+// 연결을 떼었다 붙이면 기다림을 처음부터 센다. 앞 연결에서 하던 기다림의 끝은 알리지 않는다.
+TEST(WorldIntegration_RenderSceneTextureSettleRestartsOnReattach) {
+    SettleRig rig;
+    REQUIRE(rig.Open(false));
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = IntVec2(640, 360);
+    const Span<const render::ViewDesc> views(&view, 1);
+    const auto settling = [&rig]() noexcept {
+        const render::SceneChangeList* changes = rig.Build();
+        CHECK(changes != nullptr);
+        const bool result = changes != nullptr && changes->texturesSettling;
+        rig.connection->Commit(true);
+        CHECK(rig.Settle());
+        return result;
+    };
+    const auto reattach = [&rig, views]() noexcept {
+        CHECK(rig.scene->AttachConnection(nullptr));
+        CHECK(rig.scene->AttachConnection(rig.connection.Get()));
+        CHECK(rig.scene->SetStreamingViews(views));
+    };
+    REQUIRE(rig.scene->SetStreamingViews(views));
+    rig.resources.settlingTextures = 1;
+    for (uint32 frame = 0; frame < CaptureWaitFrames / 2; ++frame) {
+        CHECK(settling());
+    }
+
+    reattach();
+    CHECK(!rig.scene->TakeTextureWaitEnded());
+    for (uint32 frame = 0; frame < CaptureWaitFrames; ++frame) {
+        CHECK(settling());
+    }
+
+    // 상한이 끝난 것을 아직 묻지 않았다.
+    CHECK(!settling());
+    reattach();
+    CHECK(!rig.scene->TakeTextureWaitEnded());
+    CHECK(settling());
+
+    // 기다리던 중에 떼었다. 다음 연결은 기다린 적이 없다.
+    reattach();
+    rig.resources.settlingTextures = 0;
+    CHECK(!settling() && !rig.scene->TakeTextureWaitEnded());
+}
+
 // 처음 올라오는 텍스처가 있으면 렌더러에 알린다. 로드가 끝나고 view가 생긴 뒤 정한 프레임이 지나면
 // 그만두고, 다 올라온 뒤에는 처음부터 다시 센다. World마다 따로 센다.
 TEST(WorldIntegration_RenderSceneTextureSettleHoldsCaptures) {

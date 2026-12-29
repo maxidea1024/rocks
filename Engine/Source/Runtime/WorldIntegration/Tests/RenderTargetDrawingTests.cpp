@@ -663,6 +663,35 @@ TEST(WorldIntegration_RenderTargetDrawRefusesToReadItself) {
     CHECK(rig.Send() == 1);
 }
 
+// 런타임 가상 텍스처와 sparse volume texture slot의 번호는 다른 표의 것이라, 같은 번호의 칸에
+// 대상이 있어도 대상을 읽는 것이 아니다.
+TEST(WorldIntegration_RenderTargetDrawIgnoresOtherTables) {
+    using material::MaterialTextureKind;
+    for (const MaterialTextureKind kind :
+         {MaterialTextureKind::Texture2D, MaterialTextureKind::SparseVolumeTexture,
+          MaterialTextureKind::RuntimeVirtualTexture}) {
+        DrawRig rig;
+        // Weights를 읽는 slot은 없애고, 대상이 들어갈 칸의 번호를 바로 적은 slot을 둔다.
+        REQUIRE(rig.parent.ready);
+        rig.parent.artifacts[0].textures[0].source = material::MaterialTextureSource::Asset;
+        rig.parent.artifacts[0].textures[0].kind = kind;
+        rig.parent.artifacts[0].textures[0].parameter = material::NoMaterialReference;
+        rig.parent.artifacts[0].textures[0].texture = ParentTextureCount;
+        REQUIRE(rig.Begin());
+        RenderMaterialScene* materials = rig.rig.world->GetRenderMaterialScene();
+        auto made = materials->CreateRuntimeMaterial(ParentAsset);
+        REQUIRE(made);
+        FakeResources::Entry& entry = rig.rig.resources.Ensure(rig.target);
+        entry.textureState = TextureRenderState::Ready;
+        entry.dimension = graphics::TextureDimension::Texture2D;
+        entry.isRenderTarget = true;
+        REQUIRE(
+            materials->SetRenderTarget(made.Value(), rig.parent.Named("Weights").name, rig.target));
+        REQUIRE(rig.Draw(made.Value()) != 0);
+        CHECK(rig.Send() == (kind == MaterialTextureKind::Texture2D ? 0u : 1u));
+    }
+}
+
 // 에셋 대상도, 모양을 막 바꿔 handle이 달라진 대상도 자기를 읽는 것으로 본다.
 TEST(WorldIntegration_RenderTargetDrawRefusesToReadItselfByIdentity) {
     DrawRig rig;

@@ -30,11 +30,9 @@ Result<void> BuildMaterialTextureScales(const render::RenderMaterialDesc& desc,
     out.Clear();
     for (const material::MaterialArtifact& artifact : desc.artifacts) {
         for (const material::MaterialTextureSample& sample : artifact.textureSamples) {
-            // sparse volume texture의 번호는 다른 표의 것이다.
             if (sample.kind == material::MaterialTextureSampleKind::NotSampled ||
                 sample.texture >= artifact.textures.Size() ||
-                artifact.textures[sample.texture].kind ==
-                    material::MaterialTextureKind::SparseVolumeTexture) {
+                !material::ReadsReferencedTextures(artifact.textures[sample.texture].kind)) {
                 continue;
             }
 

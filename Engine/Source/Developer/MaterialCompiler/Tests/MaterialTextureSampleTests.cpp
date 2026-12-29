@@ -881,7 +881,8 @@ TEST(MaterialTextureSample_EverySlotHasEntries) {
     const IrValueId tiled =
         graph.Binary(IrOp::Multiply, graph.Uv(), graph.Splat(graph.Scalar(7.0)));
     const IrValueId unknown = graph.Unary(IrOp::Saturate, graph.Uv());
-    // 1: 세 가지 배율로 네 번 읽는다. 2: 크기만 읽는다. 3: 한 번은 재지 못한다. 4: SVT다.
+    // 1: 세 가지 배율로 네 번 읽는다. 2: 크기만 읽는다. 3: 한 번은 재지 못한다. 4: SVT다. 5: 런타임
+    // 가상 텍스처다.
     IrValueId sum = graph.Sample(graph.Texture(1), graph.Uv());
     const auto add = [&graph, &sum](IrValueId value) noexcept {
         sum = graph.Binary(IrOp::Add, sum, value);
@@ -898,9 +899,14 @@ TEST(MaterialTextureSample_EverySlotHasEntries) {
     const IrValueId volume = graph.Texture(4, IrTextureKind::SparseVolumeTexture);
     add(graph.Take(
         graph.builder.SparseVolumeTileData(volume, graph.Float({0.0f, 0.0f, 0.0f}), 0, false)));
+    const IrValueId ground = graph.Texture(5, IrTextureKind::RuntimeVirtualTexture);
+    const IrValueId pages = graph.Take(
+        graph.builder.VirtualTextureLoad(ground, graph.Uv(), graph.Float({0.0f, 0.0f, 0.0f, 0.0f}),
+                                         graph.Float({0.0f}), 0, false, true));
+    add(graph.Take(graph.builder.VirtualTextureSample(ground, pages, 0)));
     graph.Output(IrEntry::Surface, "BaseColor", sum);
     REQUIRE(graph.Find());
-    REQUIRE(graph.module.Textures().Size() == 4);
+    REQUIRE(graph.module.Textures().Size() == 5);
 
     usize read = 0;
     double scales[3] = {};
@@ -915,7 +921,7 @@ TEST(MaterialTextureSample_EverySlotHasEntries) {
         }
     }
 
-    CHECK(read == 3 && graph.samples.Size() == 6);
+    CHECK(read == 3 && graph.samples.Size() == 7);
     CHECK(Near(scales[0], 1.0) && Near(scales[1], 2.0) && Near(scales[2], 7.0));
 }
 

@@ -223,8 +223,9 @@ private:
     void DropCells(Array<Cell>& cells) noexcept;
     // 렌더러에 있던 옛 배치와 그것으로 만든 보내지 않은 사본을 놓는다.
     void DropKept(Entry& entry) noexcept;
-    // 보이는 텍스처가 새 판으로 바뀐 칸이다. 셰이더와 다른 차원이면 칸을 비운다(부모 텍스처).
-    void RefreshShown(const Entry& entry, const Layout& layout, Cell& cell) noexcept;
+    // 보이는 텍스처가 새 판으로 바뀐 칸이다. 셰이더와 다른 차원이면 칸을 비운다(부모 텍스처). 이
+    // 칸을 그려 둔 가상 텍스처의 페이지를 다시 그려야 하면 참이다.
+    bool RefreshShown(const Entry& entry, const Layout& layout, Cell& cell) noexcept;
     // 준비된 부모의 정보다(열린 항목의 것, 없으면 부모 에셋의 것). 아직 모르면 거짓이다.
     bool FindParent(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
     // 저장소의 새 값과 텍스처의 준비를 배치에 반영한다(record가 null이면 준비만).
@@ -233,7 +234,7 @@ private:
     // 저장소의 텍스처 값을 칸에 옮긴다.
     void SyncCells(Layout& layout, const RuntimeMaterialStore::Record& record) noexcept;
     // 칸이 바라는 텍스처를 보이게 할 수 있으면 바꾼다. 아직 읽는 중이면 참이다.
-    bool ResolveCell(const Entry& entry, Layout& layout, Cell& cell) noexcept;
+    bool ResolveCell(Entry& entry, Layout& layout, Cell& cell) noexcept;
     // layout에 저장소의 값을 넣은 사본을 만든다.
     Result<UniquePtr<Snapshot>> MakeSnapshot(Entry& entry, const Layout& layout,
                                              const RuntimeMaterialStore::Record& record) noexcept;

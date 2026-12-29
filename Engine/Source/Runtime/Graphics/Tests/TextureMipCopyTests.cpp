@@ -142,8 +142,8 @@ TEST(TextureStartsEmpty_FollowsUsageAndDeferredContents) {
     CHECK(TextureStartsEmpty(desc));
     CHECK(ValidateTextureDesc(desc));
     desc.deferredContents = false;
-    for (const TextureUsage usage :
-         {TextureUsage::RenderTarget, TextureUsage::DepthStencil, TextureUsage::Storage}) {
+    for (const TextureUsage usage : {TextureUsage::RenderTarget, TextureUsage::DepthStencil,
+                                     TextureUsage::Storage, TextureUsage::CopyDestination}) {
         desc.usage = usage;
         CHECK(TextureStartsEmpty(desc));
     }
