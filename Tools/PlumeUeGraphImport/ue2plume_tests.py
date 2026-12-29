@@ -1275,6 +1275,9 @@ def test_static_mesh_port_mapping():
     return all(checks)
 
 
+NIAGARA_ID = "/Script/Niagara.NiagaraID"
+
+
 def test_id_defaults():
     # NiagaraID 핀 타입 → id(9.20.12 PU8g3d — StaticMeshLocation의 Particles.RibbonID). 기본값 글은 UE
     # FNiagaraEditorNiagaraIDTypeUtilities 규칙이다: "0"은 기본 ID(−1, −1), 아니면 ","로 나눈(빈 조각 버림) 두 int32.
@@ -1289,7 +1292,19 @@ def test_id_defaults():
             return True
         return False
 
-    return (ue2plume.rocks_type("/Script/Niagara.NiagaraID") == "id"
+    def map_set_default(text):
+        nodes = [map_input(), node("NiagaraNodeParameterMapSet", "Set", [
+            pin("Source", "in", MAP, links=[f"{INPUT}.InputMap"]), pin("Particles.RibbonID", "in", NIAGARA_ID,
+                                                                       default=text),
+            pin("Dest", "out", MAP)]),
+            node("NiagaraNodeOutput", "Out", [pin("ParameterMap", "in", MAP, links=["Set.Dest"])],
+                 {"Outputs": [], "ScriptType": "ENiagaraScriptUsage::Module"})]
+        value = find(run(nodes), "Set")["inputDefaults"]["Particles.RibbonID"]["value"]["value"]
+        return base64.b64decode(value)
+
+    # 연결되지 않은 핀의 빈 기본값 글은 타입 0이다. id는 int32 둘(8 byte)이다(리뷰 — 성분 하나로 4 byte가 나왔다).
+    return (map_set_default("") == bytes(8) and map_set_default("3,9") == struct.pack("<2i", 3, 9)
+            and ue2plume.rocks_type(NIAGARA_ID) == "id"
             and value("0") == (-1, -1) and value("-1,-1") == (-1, -1) and value("3,9") == (3, 9)
             and value(" 3,9") == (3, 9) and value("3,,9") == (3, 9) and ue2plume.parse_default("", "id") is None
             and fails("1,2,3") and fails("5") and fails("x,1") and fails("1,2147483648"))
@@ -1316,6 +1331,24 @@ def test_static_mesh_library_enums():
         checks.append(ue2plume.rocks_type(f"/Niagara/Enums/{ue}.{ue}") == plume)
         checks.append(rocks[plume] == dict(enumerate(names)))
     return all(checks) and len(checks) == 2 * len(expected)
+
+
+STATIC_MESH_PORT_PRIVATE = ENGINE / "Source" / "Runtime" / "EnginePlume" / "Private"
+
+
+def test_static_mesh_tables_match_engine():
+    # 변환기 표가 엔진 표와 맞는다(리뷰 — 이름 오타는 알림만 조용히 사라지게 한다): 판 0 이름 표는
+    # StaticMeshPortDesc.cpp VersionZeroRenames와 같고, PUD349·VC 필터 밖 이름은 모두 서술 함수 이름이다.
+    names_source = (STATIC_MESH_PORT_PRIVATE / "StaticMeshPortNames.h").read_text(encoding="utf-8")
+    constants = dict(re.findall(r'inline constexpr StringView (\w+) =\s*"(\w+)";', names_source))
+    desc = (STATIC_MESH_PORT_PRIVATE / "StaticMeshPortDesc.cpp").read_text(encoding="utf-8")
+    table = desc.split("VersionZeroRenames[] = {", 1)[1].split("};", 1)[0]
+    renames = {old: constants[new] for old, new in re.findall(r'\{"(\w+)", names::(\w+)\}', table)}
+    functions = set(constants.values()) - {constants["Type"], constants["MemberPin"]}
+    return (renames == ue2plume.STATIC_MESH_V0_RENAMES and len(renames) == 15
+            and ue2plume.STATIC_MESH_PUD349_FUNCTIONS <= functions
+            and set(ue2plume.STATIC_MESH_V0_RENAMES.values()) <= functions
+            and not set(ue2plume.STATIC_MESH_VC_FILTER_FUNCTIONS) & functions)
 
 
 def test_static_mesh_call_notes():
@@ -1420,7 +1453,8 @@ def test_debug_draw_golden_header():
             and rows.findall(re.sub(r"\s+", " ", written)) == rows.findall(re.sub(r"\s+", " ", model)))
 
 
-TESTS = [test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums, test_static_mesh_call_notes,
+TESTS = [test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums,
+         test_static_mesh_tables_match_engine, test_static_mesh_call_notes,
          test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_mesh_tri_coordinate_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,

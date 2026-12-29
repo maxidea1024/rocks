@@ -245,7 +245,9 @@ STATIC_MESH_V0_RENAMES = {
     "GetMeshLocalToWorldInverseTransposed": "GetLocalToWorldInverseTransposed",
 }
 # 판 올리기 뒤 이름으로 본 PUD349 함수(결과가 UE와 일부러 다를 수 있는 함수 — 9.20.7절 고침 자리). WS 함수는
-# 컴포넌트 없는 변환의 tile offset·역전치·기저, 소켓은 크기와 빈 필터 목록, 섹션은 한 번 찾기와 삼각형 0 섹션이다.
+# 컴포넌트 없는 변환의 tile offset·역전치·기저, 소켓은 크기와 빈 필터 목록, 섹션은 한 번 찾기와 삼각형 0 섹션,
+# GetMeshBounds는 SetInstanceIndex 범위 밖 변환의 OwnerToMeshVector다. 포트 단위 고침(CVar LOD 하한 max)은 모든
+# 함수에 닿아 함수 목록으로 알리지 않는다(9.20.12절).
 STATIC_MESH_PUD349_FUNCTIONS = frozenset((
     "GetVertexWS", "GetVertexWSInterpolated", "GetTriangleWS", "GetTriangleWSInterpolated",
     "GetFilteredTriangleAt", "GetUnfilteredTriangleAt",
@@ -253,7 +255,7 @@ STATIC_MESH_PUD349_FUNCTIONS = frozenset((
     "GetFilteredSocketTransformWSInterpolated", "GetUnfilteredSocketTransform", "GetUnfilteredSocketTransformWS",
     "GetUnfilteredSocketTransformWSInterpolated", "GetUnfilteredSocket", "RandomUnfilteredSocket",
     "GetSectionTriangleAt", "RandomFilteredSection", "RandomUnfilteredSection", "DeprecatedRandomSection",
-    "GetMeshBoundsWS", "GetLocalToWorld", "GetLocalToWorldInverseTransposed", "SetInstanceIndex",
+    "GetMeshBounds", "GetMeshBoundsWS", "GetLocalToWorld", "GetLocalToWorldInverseTransposed", "SetInstanceIndex",
     "DeprecatedGetVertexPositionWS", "DeprecatedGetTriPositionWS", "DeprecatedGetTriPositionAndVelocityWS",
     "DeprecatedGetTriNormalWS", "DeprecatedGetTriTangentsWS", "GetTriangleCoordAtUV", "GetTriangleCoordInAabb",
 ))
@@ -309,6 +311,8 @@ TRANSLATOR_SPECIFIERS = ("CompilerTagKey",)
 UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo",
               "MeshTriCoordinate": "PlumeMeshTriCoordinate"}
 STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12, "PlumeMeshTriCoordinate": 16}
+# int32 성분이 여럿인 기본 타입의 성분 수(PlumeTypeRegistry — id는 index·acquireTag). 없는 타입은 성분 하나다.
+INT_WIDTH = {"id": 2}
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
 # static 타입 핀 category다(UEdGraphSchema_Niagara PinCategoryStaticType·PinCategoryStaticEnum — 06.12.20 PUD117).
 STATIC_PIN_CATEGORIES = ("StaticType", "StaticEnum")
@@ -358,6 +362,8 @@ def pin_type(pin):
 def zero_bytes(type_name):
     if type_name in STRUCT_BYTES:
         return b"\0" * STRUCT_BYTES[type_name]
+    if type_name in INT_WIDTH:
+        return b"\0" * (4 * INT_WIDTH[type_name])
     if type_name in FLOAT_WIDTH:
         return b"\0" * (4 * FLOAT_WIDTH[type_name])
     return b"\0" * 4
