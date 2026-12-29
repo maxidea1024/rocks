@@ -89,6 +89,14 @@ struct SkeletalMeshSourceLod {
                    Help = "Clip that is used instead of Bake Pose. Its first frame is baked into "
                           "the vertices of the removed bones.")
     SoftObjectRef<AnimationClip> bakePoseOverride;
+    // 이 LOD 전체 삼각형의 면적 가중 표를 쿠킹한다(UE FSkeletalMeshLODInfo::
+    // bSupportUniformlyDistributedSampling — Docs/Design/Plume/09-DataPorts/
+    // 09.21.7-Pu8g4Foundation.ko.md). 런타임은 쿠킹 LOD 표가 비었는지로 본다.
+    ROCKS_PROPERTY(Edit, Advanced, Category = "LOD Info",
+                   Help = "Mesh supports uniformly distributed sampling in constant time. Memory "
+                          "cost is 8 bytes per triangle. Example usage is uniform spawning of "
+                          "particles.")
+    bool supportUniformlyDistributedSampling = false;
 };
 
 // lodIndex번 원본 LOD가 생성 LOD인지다(UE USkeletalMesh::IsReductionActive — SkeletalMesh.cpp:623):

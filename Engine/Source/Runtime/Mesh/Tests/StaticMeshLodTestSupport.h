@@ -71,8 +71,10 @@ inline void StoreBasis(uint8* bytes, bool wide, const Vec3& direction, float w) 
     }
 }
 
-inline bool WriteTexCoords(StaticMeshRenderLod& lod, Array<uint8>& bytes,
-                           Span<const LodVertex> vertices, const LodLayout& layout) noexcept {
+// UV stream들을 쓴다(정적·스킨 LOD — 같은 이름의 texCoords).
+template <typename Lod>
+bool WriteTexCoords(Lod& lod, Array<uint8>& bytes, Span<const LodVertex> vertices,
+                    const LodLayout& layout) noexcept {
     using graphics::VertexFormat;
     for (uint32 first = 0; first < layout.texCoordChannels; first += 2) {
         const bool pair = first + 1 < layout.texCoordChannels;

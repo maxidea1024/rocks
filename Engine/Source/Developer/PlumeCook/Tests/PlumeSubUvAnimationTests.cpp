@@ -792,7 +792,7 @@ TEST(PlumeCook_SubUvAssets) {
                       "on the final frame at the end of the index range exactly. When not "
                       "blending, this behavior is undesirable as you only see the final frame "
                       "when the index value is 1, instead of sharing equal playback time between "
-                      "all non blended frames.\r\n\r\nNow, the behavior is different depending on "
+                      "all non blended frames.\n\nNow, the behavior is different depending on "
                       "whether blending is enabled on the renderer or not, for a more intuitive "
                       "result."));
 

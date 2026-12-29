@@ -178,6 +178,13 @@ struct SystemCookShape {
     // userStaticMesh에 더해 두 번째 StaticMesh User 포트 User.SM2의 GetVertexCount를
     // Particles.MeshCount2에 쓰는가다(같은 기본 메시를 둔 포트 둘의 로드 의존 중복 제거 시험).
     bool secondUserStaticMesh = false;
+    // User.SK(SkeletalMeshPort) 선언을 더하고 입자 갱신이 GetVertexCount를
+    // Particles.MeshCount(int)에, RandomTriCoord(비결정 RandInfo) → GetSkinnedTriangleDataWS 위치를
+    // Particles.MeshPos(position)에, GetSkinnedBoneDataWS(뼈 SystemCookSkeletalMeshBone) 위치를
+    // Particles.BonePos(position)에 쓰는가다 (PU8g4c 끝에서 끝 —
+    // 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.12절 "쿠킹·끝에서 끝"). spawnCount와 함께
+    // 고른다. 기본 객체는 시험이 둔다. EnginePlume 포트를 먼저 등록한 장면에서만 고른다.
+    bool userSkeletalMesh = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
     SystemCookParticleRead particleRead = SystemCookParticleRead::None;
@@ -238,6 +245,13 @@ inline constexpr StringView SystemCookMeshCountName = "Particles.MeshCount";
 inline constexpr StringView SystemCookMeshPositionName = "Particles.MeshPos";
 inline constexpr StringView SystemCookMeshSecondCountName = "Particles.MeshCount2";
 inline constexpr int32 SystemCookStaticMeshSeed3 = -1;
+// PU8g4c SkeletalMesh 모양의 이름이다(9.21.2절 — 멤버 핀 SkeletalMesh). 읽는 뼈는 1번(쿠킹 메시의
+// leg — skeletal_mesh_package_test::PackageLeg)이다.
+inline constexpr StringView SystemCookSkeletalMeshUserName = "User.SK";
+inline constexpr StringView SystemCookSkeletalMeshTypeName = "SkeletalMeshPort";
+inline constexpr StringView SystemCookSkeletalMeshMemberPin = "SkeletalMesh";
+inline constexpr StringView SystemCookBonePositionName = "Particles.BonePos";
+inline constexpr int32 SystemCookSkeletalMeshBone = 1;
 // PU8f5 ParticleRead 모양의 이름이다(9.16.1절 — 멤버 핀은 UE 첫 입력 이름).
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
 inline constexpr StringView SystemCookParticleReadMemberPin = "Particle Reader";
@@ -547,7 +561,7 @@ struct SystemCookScene {
         emitterMapNode = emitterDoc.map;
         particleUpdateNode = emitterDoc.particleUpdate;
         if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
-            shape.userExportPort || shape.userStaticMesh ||
+            shape.userExportPort || shape.userStaticMesh || shape.userSkeletalMesh ||
             shape.particleRead == SystemCookParticleRead::OtherInA) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
@@ -629,6 +643,10 @@ struct SystemCookScene {
 
             if (shape.secondUserStaticMesh) {
                 SecondStaticMeshRead(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            }
+
+            if (shape.userSkeletalMesh) {
+                SkeletalMeshReads(emitterDoc.doc, emitterDoc.map, front, frontPin);
             }
 
             if (shape.particleRead == SystemCookParticleRead::OtherInA) {
@@ -746,9 +764,16 @@ struct SystemCookScene {
                           SystemCookPortType(SystemCookStaticMeshTypeName));
         }
 
+        if (shape.userSkeletalMesh) {
+            Need(shape.spawnCount > 0, "skeletal mesh shape needs a spawning emitter");
+            AddObjectUser(SystemCookSkeletalMeshUserName,
+                          SystemCookPortType(SystemCookSkeletalMeshTypeName));
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
-            shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh) {
+            shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh ||
+            shape.userSkeletalMesh) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }
@@ -795,6 +820,36 @@ struct SystemCookScene {
             {{SystemCookMeshCountName, "int"}, {SystemCookMeshPositionName, "position"}});
         doc.Connect(count, "Count", set, SystemCookMeshCountName);
         doc.Connect(surface, "Position", set, SystemCookMeshPositionName);
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
+        frontPin = "Dest";
+    }
+
+    // User.SK(map에서 읽음)의 읽기를 front 사슬 끝에 잇는다(SystemCookShape::userSkeletalMesh):
+    // GetVertexCount → MeshCount, RandomTriCoord → GetSkinnedTriangleDataWS의 Position → MeshPos,
+    // GetSkinnedBoneDataWS(뼈 SystemCookSkeletalMeshBone)의 Position → BonePos.
+    void SkeletalMeshReads(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin) noexcept {
+        const PlumeTypeId type = SystemCookPortType(SystemCookSkeletalMeshTypeName);
+        const Guid get =
+            doc.MapGet({{SystemCookSkeletalMeshUserName, SystemCookSkeletalMeshTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid count = PortCall(doc, type, "GetVertexCount");
+        const Guid random = PortCall(doc, type, "RandomTriCoord");
+        const Guid surface = PortCall(doc, type, "GetSkinnedTriangleDataWS");
+        const Guid bone = PortCall(doc, type, "GetSkinnedBoneDataWS");
+        for (const Guid call : {count, random, surface, bone}) {
+            doc.Connect(get, SystemCookSkeletalMeshUserName, call, SystemCookSkeletalMeshMemberPin);
+        }
+
+        doc.SetValue(random, "RandomInfo", IntBytes({0, 0, SystemCookStaticMeshSeed3}));
+        doc.Connect(random, "Coord", surface, "Coord");
+        doc.SetValue(bone, "Bone", IntBytes({SystemCookSkeletalMeshBone}));
+        const Guid set = doc.MapSet({{SystemCookMeshCountName, "int"},
+                                     {SystemCookMeshPositionName, "position"},
+                                     {SystemCookBonePositionName, "position"}});
+        doc.Connect(count, "Count", set, SystemCookMeshCountName);
+        doc.Connect(surface, "Position", set, SystemCookMeshPositionName);
+        doc.Connect(bone, "Position", set, SystemCookBonePositionName);
         doc.Connect(front, frontPin, set, "Source");
         front = set;
         frontPin = "Dest";

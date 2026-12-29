@@ -9,10 +9,11 @@ PlumeUvMappingCache::PlumeUvMappingCache(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator) {
 }
 
+template <typename Window>
 Result<SharedPtr<const PlumeMeshUvMapping>>
-PlumeUvMappingCache::Acquire(AssetManager& manager, const AssetLease& lease, ObjectHandle mesh,
-                             int32 lod, uint32 uvSet,
-                             const StaticMeshLodVertices& vertices) noexcept {
+PlumeUvMappingCache::AcquireWindow(AssetManager& manager, const AssetLease& lease,
+                                   ObjectHandle mesh, int32 lod, uint32 uvSet,
+                                   const Window& vertices) noexcept {
     using Mapping = SharedPtr<const PlumeMeshUvMapping>;
     for (const Entry& entry : entries_) {
         if (entry.mesh == mesh && entry.lod == lod && entry.uvSet == uvSet) {
@@ -47,6 +48,20 @@ PlumeUvMappingCache::Acquire(AssetManager& manager, const AssetLease& lease, Obj
     // 용량을 잡았으므로 실패하지 않는다.
     (void)entries_.TryPushBack(Move(entry));
     return Result<Mapping>::Success(entries_[entries_.Size() - 1].mapping);
+}
+
+Result<SharedPtr<const PlumeMeshUvMapping>>
+PlumeUvMappingCache::Acquire(AssetManager& manager, const AssetLease& lease, ObjectHandle mesh,
+                             int32 lod, uint32 uvSet,
+                             const StaticMeshLodVertices& vertices) noexcept {
+    return AcquireWindow(manager, lease, mesh, lod, uvSet, vertices);
+}
+
+Result<SharedPtr<const PlumeMeshUvMapping>>
+PlumeUvMappingCache::Acquire(AssetManager& manager, const AssetLease& lease, ObjectHandle mesh,
+                             int32 lod, uint32 uvSet,
+                             const SkinnedMeshLodVertices& vertices) noexcept {
+    return AcquireWindow(manager, lease, mesh, lod, uvSet, vertices);
 }
 
 void PlumeUvMappingCache::Trim() noexcept {

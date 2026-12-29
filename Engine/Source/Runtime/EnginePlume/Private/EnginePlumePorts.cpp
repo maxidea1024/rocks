@@ -2,6 +2,8 @@
 #include "CameraPortNames.h"
 #include "DebugDrawPortDesc.h"
 #include "DebugDrawPortNames.h"
+#include "SkeletalMeshPortDesc.h"
+#include "SkeletalMeshPortNames.h"
 #include "StaticMeshPortDesc.h"
 #include "StaticMeshPortNames.h"
 
@@ -11,6 +13,7 @@
 #include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/PlumeSplitScreenType.h>
+#include <EnginePlume/SkeletalMeshPort.generated.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEngineModulePorts.h>
@@ -231,6 +234,13 @@ Result<void> RegisterEnginePlumePorts() noexcept {
     // 있다(9.20.8절).
     if (auto registered = RegisterPlumeEngineModulePort<StaticMeshPort>(StaticMeshPortDesc(),
                                                                         static_mesh_port::Type);
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    // 같은 인자 struct를 쓴다(9.21.3절).
+    if (auto registered = RegisterPlumeEngineModulePort<SkeletalMeshPort>(SkeletalMeshPortDesc(),
+                                                                          skeletal_mesh_port::Type);
         !registered) {
         return Result<void>::Failure(registered.Error());
     }

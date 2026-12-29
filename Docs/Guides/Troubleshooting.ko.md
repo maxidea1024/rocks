@@ -119,6 +119,7 @@
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
 | 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
+| policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.38 |
@@ -818,6 +819,13 @@
 - **확인한 방법:** 덤프의 할당자 `stats_`에 160 byte 할당 하나가 남아 있었다. 기록 하나가 40 byte이고 첫 할당이 네 칸이라 크기가 맞는다.
 - **고침:** `Close`가 `Array::Empty`로 저장소까지 돌려준다. OS가 참조를 늦게 놓는 상황은 `PlatformWindow_AccessibilityClosedEventsKeepNoStorage`가 만든다.
 - **같은 실수를 피하려면:** 할당자보다 오래 살 수 있는 객체(COM, 다른 스레드가 쥔 참조)가 배열을 비울 때는 `Reset`이나 `Clear`가 아니라 `Empty`를 쓴다.
+
+### 7.35 policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다
+
+- **증상:** 트렁크를 합친 뒤 `Rocks.ToolTests policy`가 고치지 않은 여러 모듈(Ignis·PoseRetarget·DynamicMeshFramework 등)의 Private 헤더에 `ROCKS_…_API is not used in a private header`를 170건쯤 낸다.
+- **원인:** 병합 전에 만든 검사 도구(`Rocks.Tooling.Checks.dll`)를 썼다. 트렁크가 예외 목록(`PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`)을 고쳤는데, 옛 도구는 그 목록을 모른다. `Rocks.Engine.Rules.csproj`만 다시 빌드하면 검사 도구는 그대로다.
+- **확인한 방법:** 병합 HEAD(2c467e5b38)에서 네 프로젝트를 다시 빌드하고 policy를 돌리니 rc 0, 위반 0건이었다(같은 HEAD에서 옛 도구로는 171건).
+- **고침:** 병합한 뒤에는 `Programs/Rocks.Tools.csproj`·`Programs/Rocks.Build.Cli/Rocks.Build.Cli.csproj`·`Programs/Rocks.ToolTests/Rocks.ToolTests.csproj`·`Build/Rules/Rocks.Engine.Rules.csproj`를 다시 빌드하고 policy를 돌린다(7.32의 text-check와 같은 원인).
 
 ### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
 

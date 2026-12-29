@@ -726,8 +726,8 @@ TEST(PlumeCook_AppearanceAssets) {
     CHECK(BenchTextIs(size.description, "Takes the initial particle scale as set in the spawn "
                                         "script, and scales it by a scale factor."));
     CHECK(BenchTextIs(size.changeNote,
-                      "\r\nAdded quick-use dropdowns for scaling by curve and uniform vs "
-                      "non-uniform scaling.\r\n\r\nDefaults to a uniform curve which is common. "
+                      "\nAdded quick-use dropdowns for scaling by curve and uniform vs "
+                      "non-uniform scaling.\n\nDefaults to a uniform curve which is common. "
                       "To get back to the old default behavior, set the dropdown to "
                       "Non-Uniform."));
 
