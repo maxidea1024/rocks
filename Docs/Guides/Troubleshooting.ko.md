@@ -136,6 +136,8 @@
 | GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다 | 7.47 |
 | 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다 | 7.48 |
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.49 |
+
+| 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -952,6 +954,15 @@
 
 - **원인:** pipeline을 만들 때 버퍼의 바인딩 이름을 빈 값(`PipelineBindingNames{}`)으로 넘겼다. 셰이더가 읽는 버퍼의 자리를 찾지 못해 pipeline이 만들어지지 않는다. 컴파일과 단위 시험은 통과하므로 장치를 여는 시험에서만 드러난다.
 - **고침:** 매개변수 구조체의 버퍼 칸과 같은 이름을 `names.bufferViews[]`에 차례로 넣고, 만들 때와 그릴 때 같은 것을 넘긴다. 예는 `VolumeLightmapSamplesBindingNames`다.
+
+### 7.50 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`로, 조명 굽기가 `IGN017 ... CorruptData`로 실패한다
+
+- **증상:** 방금 빌드한 RocksStrata의 self-test에서 셰이더 컴파일이 모두 `BadInputFile`(invalid format definition)로 끝난다. 조명 굽기는 "The lighting worker could not read the scene file (CorruptData)"로 실패한다.
+- **조건:** 같은 `out`에 출력 폴더를 정한 빌드(`--output`, `NativeOutput`)와 정하지 않은 빌드를 섞어 썼다.
+- **원인:** 옛 워커가 실행됐다. 워커는 출력 폴더를 정하지 않으면 `dotnet-windows-shadercompileworker-development`에, 정하면 `<그 폴더>-shadercompileworker`에 지어진다. 찾는 쪽은 앞의 것을 먼저 보았다. 그래서 새 워커가 있어도 이틀 전 워커가 옛 형식으로 읽었다.
+- **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
+- **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
+- **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

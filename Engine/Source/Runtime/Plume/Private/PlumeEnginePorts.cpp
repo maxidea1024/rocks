@@ -3,6 +3,7 @@
 #include "PlumeArrayPortSignatures.h"
 #include "PlumeCurlNoisePortNames.h"
 #include "PlumeCurvePortNames.h"
+#include "PlumeEmitterBindingPortIssues.h"
 #include "PlumeEmitterPropertiesInstance.h"
 #include "PlumeEmitterPropertiesPortNames.h"
 #include "PlumeEnginePorts.h"
@@ -10,8 +11,10 @@
 #include "PlumeExportPortNames.h"
 #include "PlumeParticleReadInstance.h"
 #include "PlumeParticleReadPortNames.h"
+#include "PlumeRendererInfoPortIssues.h"
 #include "PlumeRendererInfoPortNames.h"
 
+#include <Base/Compiler.h>
 #include <Base/TypeTraits.h>
 #include <Core/Text/StringView.h>
 #include <Plume/FloatArrayPort.generated.h>
@@ -800,8 +803,37 @@ EngineDesc(StringView memberPinName, Span<const PlumePortFunction> functions,
                               .upgrade = upgrade,
                               .instanceDataSize = instanceDataSize,
                               .runtime = runtime,
-                              .classFlags = classFlags};
+                              .classFlags = classFlags,
+                              .issueKinds = {},
+                              .collectIssues = nullptr};
 }
+
+// 편집기 문제 종류 테이블과 수집 함수를 단다(Docs/Design/Plume/09-DataPorts/
+// 09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절 — 편집 데이터가 없는 빌드는 비워 둔다).
+template <usize Count>
+constexpr PlumePortClassDesc WithIssues(PlumePortClassDesc desc,
+                                        const PlumePortIssueKindDesc (&kinds)[Count],
+                                        PlumePortIssueFunction collect) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    desc.issueKinds = Span<const PlumePortIssueKindDesc>(kinds, Count);
+    desc.collectIssues = collect;
+#else
+    (void)kinds;
+    (void)collect;
+#endif
+    return desc;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+constexpr PlumePortIssueFunction RendererInfoIssues = &detail::CollectRendererInfoPortIssues;
+constexpr PlumePortIssueFunction EmitterPropertiesIssues =
+    &detail::CollectEmitterPropertiesPortIssues;
+constexpr PlumePortIssueFunction ParticleReadIssues = &detail::CollectParticleReadPortIssues;
+#else
+constexpr PlumePortIssueFunction RendererInfoIssues = nullptr;
+constexpr PlumePortIssueFunction EmitterPropertiesIssues = nullptr;
+constexpr PlumePortIssueFunction ParticleReadIssues = nullptr;
+#endif
 
 template <class Port>
 constexpr PlumePortClassDesc CurveDesc(const CurvePortNames& names,
@@ -837,8 +869,10 @@ constexpr EnginePort EnginePortTable[] = {
      plume_curve_ports::ColorNames.type},
     {EngineDesc<CurlNoisePort>(plume_curl_noise_port::MemberPin, CurlNoiseFunctions),
      plume_curl_noise_port::Type},
-    {EngineDesc<EmitterPropertiesPort>(emitter_properties::MemberPin, EmitterPropertiesFunctions,
-                                       static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
+    {WithIssues(EngineDesc<EmitterPropertiesPort>(
+                    emitter_properties::MemberPin, EmitterPropertiesFunctions,
+                    static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
+                detail::EmitterPropertiesIssueKinds, EmitterPropertiesIssues),
      emitter_properties::Type},
     {EngineDesc<ExportPort>(export_port::MemberPin, ExportFunctions,
                             static_cast<uint32>(sizeof(PlumeExportInstanceData)),
@@ -846,19 +880,23 @@ constexpr EnginePort EnginePortTable[] = {
                                 RefreshInPlace,
                             nullptr, PlumePortClassFlags::ReadsOwnerEmitterAttributes),
      export_port::Type},
-    {EngineDesc<ParticleReadPort>(particle_read_names::MemberPin, ParticleReadFunctions,
-                                  static_cast<uint32>(sizeof(PlumeParticleReadInstance)),
-                                  PlumePortRuntimeFlags::None, &UpgradeParticleReadCall,
-                                  PlumePortClassFlags::NoUserParameter),
+    {WithIssues(EngineDesc<ParticleReadPort>(particle_read_names::MemberPin, ParticleReadFunctions,
+                                             static_cast<uint32>(sizeof(PlumeParticleReadInstance)),
+                                             PlumePortRuntimeFlags::None, &UpgradeParticleReadCall,
+                                             PlumePortClassFlags::NoUserParameter),
+                detail::ParticleReadIssueKinds, ParticleReadIssues),
      particle_read_names::Type},
-    {EngineDesc<SpriteRendererInfoPort>(renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions,
-                                        NoInstanceData, RefreshInPlace, nullptr,
-                                        PlumePortClassFlags::NoUserParameter |
-                                            PlumePortClassFlags::NoSystemParameter),
+    {WithIssues(EngineDesc<SpriteRendererInfoPort>(
+                    renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions, NoInstanceData,
+                    RefreshInPlace, nullptr,
+                    PlumePortClassFlags::NoUserParameter | PlumePortClassFlags::NoSystemParameter),
+                detail::SpriteRendererInfoIssueKinds, RendererInfoIssues),
      renderer_info::SpriteType},
-    {EngineDesc<MeshRendererInfoPort>(renderer_info::MeshMemberPin, MeshRendererInfoFunctions,
-                                      NoInstanceData, RefreshInPlace, &UpgradeMeshRendererInfoCall,
-                                      PlumePortClassFlags::NoUserParameter),
+    {WithIssues(EngineDesc<MeshRendererInfoPort>(renderer_info::MeshMemberPin,
+                                                 MeshRendererInfoFunctions, NoInstanceData,
+                                                 RefreshInPlace, &UpgradeMeshRendererInfoCall,
+                                                 PlumePortClassFlags::NoUserParameter),
+                detail::MeshRendererInfoIssueKinds, RendererInfoIssues),
      renderer_info::MeshType},
     {ArrayDesc<FloatArrayPort>(
          array_signatures::ArraySignatures<array_signatures::FloatValue>::Functions()),
