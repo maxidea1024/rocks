@@ -105,7 +105,8 @@ struct ClipAttributeTrack {
 
 - 이름이 비었거나 겹치면(대소문자는 가리지 않는다) 그 설정 층을 쓰지 않고 경고한다.
 - `AnimationRuntime`은 설정을 모른다. 표(`AnimationAttributeBlendModeTable`)를 인자로 받고, 없으면 모두 `Blend`다. 슬롯은 `AnimationSlotOptions::attributeModes`, 그래프는 `AnimationGraphEvaluation::attributeModes`로 받는다.
-- 설정의 이름은 글이고 표의 이름은 World의 이름 풀에 있다. `SkeletalMeshComponent`가 바꿔 두고 설정이 바뀌었을 때만 다시 만든다. 설정이 기본값이면 표를 만들지 않는다.
+- 설정의 이름은 글이고 표의 이름은 메시와 클립을 읽은 이름 풀에 있다. `SkeletalMeshComponent`가 바꿔 두고 설정이나 풀이 바뀌었을 때만 다시 만든다. 설정이 기본값이면 표를 만들지 않는다. 설정의 자리는 컴포넌트가 처음 쓸 때 한 번 찾는다.
+- 이름 `None`은 빈 이름이다. 게임이 준 pose(`GivePose`)의 속성에 적힌 방식은 쓰지 않고 설정의 것으로 바꾼다.
 
 ## 10.4 지나는 곳
 
@@ -120,10 +121,10 @@ struct ClipAttributeTrack {
 | 갱신을 건너뛴 프레임 | 건너뛴 프레임의 보간 |
 | 자세를 묻는 것 | 화면과 같은 속성을 준다 |
 | 게임이 준 pose(`GivePose`) | 준 것. 주지 않으면 없다. `ControlRigComponent`가 준 자세에도 없다 |
-| 다른 메시의 pose 복사 | 본 이름으로 옮긴다. 옵션이고 기본은 끈다. `SkeletalMeshPoseView::attributes`에서 읽는다(AR7d) |
+| 다른 메시의 pose 복사 | 노드를 만들 때 정한다(10.5절) |
 | 리타깃 노드 | 대상의 입력에서 온 것만 남는다 |
 | Control Rig 노드 | 입력의 것이 그대로 지나간다. rig가 속성을 읽고 쓰게 되면(10.7절) 기억한 답(`ControlRigAnswer`)의 입력 비교와 출력에도 넣는다 |
-| IK Rig 노드 | 입력의 것이 그대로 지나간다 |
+| IK Rig 노드 | 입력의 것이 그대로 지나간다. 참조 자세에서 시작하게 했으면 입력을 받지 않으므로 없다 |
 | 물리 섞기 | 바꾸지 않는다 |
 | 컴포지션의 자체 커브 | 속성은 없다 |
 
@@ -142,17 +143,24 @@ struct ClipAttributeTrack {
 
 ## 10.5 읽기
 
-`SkeletalMeshComponent`에 타입마다 함수 하나를 둔다. 후처리까지 끝난, 화면에 보이는 pose의 속성이다. Sparks에서도 부른다.
+`SkeletalMeshComponent`의 함수 하나로 읽는다. 후처리까지 끝난, 화면에 보이는 pose의 속성이다.
 
 ```cpp
-// 없으면 fallback이다.
-double GetFloatAttribute(Name bone, Name attribute, double fallback,
-                         AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
-bool HasAttribute(Name bone, Name attribute, AnimationAttributeType type,
-                  AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
+// 없으면 nullptr이다. 자세를 다시 계산하거나 메시가 바뀌면 무효다.
+const AnimationAttributeValue*
+FindAnimationAttribute(Name bone, Name attribute, AnimationAttributeType type,
+                       AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
+
+if (const auto* step = mesh.FindAnimationAttribute(hand, comboStep, AnimationAttributeType::Int)) {
+    PlayCombo(step->Get<int32>());
+}
 ```
 
-`AnimationAttributeLookup`은 그 본만, 없으면 바로 위 본까지, 없으면 뿌리까지 셋이다. leader의 pose를 따라가는 메시는 자기 속성이 없다. 게임이 leader에 묻는다. UE와 같다.
+- Sparks에는 타입마다 하나씩 둔다: `AnimationAttributeFloat`, `Int`, `Vector`, `Quaternion`, `Transform`, `Text`. 본과 속성의 이름을 글자로 받고 없으면 값이 없다. 그래프 파라미터를 읽는 함수와 같은 모양이다. 모르는 이름을 만들지 않는다.
+- `AnimationAttributeLookup`은 그 본만(`BoneOnly`), 바로 위 본까지(`ImmediateParent`), 뿌리까지(`ParentHierarchy`) 셋이다. 가장 가까운 본의 것을 쓴다. 타입이 다른 것은 지나친다.
+- 거슬러 찾는 규칙은 `AnimationRuntime`의 `FindAnimationAttribute(attributes, bones, key, lookup)`에 있다. 그래프의 노드도 쓸 수 있다.
+- leader의 pose를 따라가는 메시는 자기 속성이 없다. 게임이 leader에 묻는다. UE와 같다.
+- 다른 메시의 pose를 복사하는 그래프 노드는 아직 없다([애니메이션 그래프](../AnimationGraph/01-Summary.ko.md) 1장). 만들 때 속성을 옮기는 옵션을 두고 기본은 끈다. 값은 `SkeletalMeshPoseView::attributes`에서 읽어 본 이름으로 옮긴다. `PoseableMeshComponent`의 pose 복사는 속성을 옮기지 않는다. 그 메시는 속성을 갖지 않는다.
 
 ## 10.6 가져오기
 
@@ -179,7 +187,7 @@ UE 교환 묶음에 타입, 본, 이름, 키의 시각과 값을 싣는다. 지�
 | AR7a | (구현) 타입, `AnimationAttributeSet`, `AnimationAttributeBlender`, 차이, 보간, 방식의 표 |
 | AR7b | (구현) 클립의 원본, 검증, 쿠킹, 연결, 평가, 가산 클립, 재쿠킹 |
 | AR7c | (구현) `PoseChannels`로 바꾸고 10.4절의 모든 곳을 지나게 하기, 프로젝트 설정 |
-| AR7d | 컴포넌트의 읽는 함수와 Sparks, pose 복사의 옵션 |
+| AR7d | (구현) 컴포넌트의 읽는 함수와 Sparks |
 | AR7e | UE 교환 |
 | CTR9b | rig의 두 노드, 기억한 답의 비교와 출력 |
 

@@ -1428,6 +1428,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationAttributeLookup",
+      "id": "f6c97fa785ea43a78e1af82ce6e05a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationAttributeType",
       "id": "b5b75e998a0b452a9683ad5e3adf5f0d",
       "aliases": [],

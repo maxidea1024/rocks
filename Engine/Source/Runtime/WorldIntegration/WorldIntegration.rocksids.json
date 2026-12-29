@@ -1739,6 +1739,48 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeFloat",
+      "id": "3a6bd917c9864165a34952209012f064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeInt",
+      "id": "3aef520c8e0b46cfa1905a3df792b472",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeQuaternion",
+      "id": "b31c234467e54f2fbcb3ee4b9c7da509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeText",
+      "id": "f882735895bb4bf99a452a84e791ef8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeTransform",
+      "id": "58c7facc7cf349eda28a38eadc990a5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptAnimationAttributeVector",
+      "id": "792906d2033d44639be3ef65cb02228c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::ScriptAnimationParameterBool",
       "id": "460acb98c34a42f0bb0b0bcef31301de",
       "aliases": [],

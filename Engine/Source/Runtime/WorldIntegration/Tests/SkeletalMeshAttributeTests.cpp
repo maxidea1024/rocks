@@ -413,7 +413,7 @@ TEST(SkeletalMeshAttribute_RejectsBadSettings) {
 }
 
 TEST(SkeletalMeshAttribute_ValidatesSettings) {
-    Fixture fixture;
+    skinned_mesh_component_tests_file::Fixture fixture;
     REQUIRE(fixture.registered);
     const auto check = [&](std::initializer_list<StringView> names) noexcept {
         AnimationAttributeSettings settings(fixture.allocator);

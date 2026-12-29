@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Animation/AnimationAttributeLookup.h>
+#include <Animation/AnimationAttributeType.h>
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
@@ -9,6 +11,7 @@
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueSlot.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeValue.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -2015,6 +2018,21 @@ public:
     //   if (body.IsReady()) { Follow(body.mesh->bones, body.component); }
     SkeletalMeshPoseView PoseView() const noexcept;
 
+    // 지금 보이는 자세의 애니메이션 속성을 읽는다(Docs/Design/AnimationRuntime 10.5절). 후처리까지
+    // 끝난 것이고, 섞은 값이다. 없으면 nullptr이다. 이름과 타입이 모두 맞아야 한다. 다른 메시의
+    // 자세를 따르는 메시(LeaderPoseComponent)에는 없으므로 그 메시에 묻는다. LOD에서 빠진 본의
+    // 속성은 없다. 늘 필요한 값은 뿌리 본에 둔다.
+    //
+    //   if (const auto* step = mesh.FindAnimationAttribute(hand, comboStep,
+    //                                                      AnimationAttributeType::Int)) {
+    //       PlayCombo(step->Get<int32>());
+    //   }
+    //
+    // 수명: 자세를 다시 계산하거나 메시가 바뀌면 무효다. 스레드: World의 게임 스레드 전용이다.
+    const AnimationAttributeValue* FindAnimationAttribute(
+        Name bone, Name attribute, AnimationAttributeType type,
+        AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
+
     // AnimationComponentPose의 부모 상대 local pose를 out에 쓴다(UE GetBoneSpaceTransforms). 오류:
     // out 길이가 뼈 수와 다름(InvalidArgument).
     Result<void> AnimationLocalPose(Span<Transform3f> out) const noexcept;
@@ -2477,6 +2495,31 @@ private:
     // 빈 문자열이면 주 그래프의 요청 전부다. 모르는 이름이면 아무것도 하지 않는다.
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "ClearAnimationTransitionRequests")
     void ScriptClearAnimationTransitionRequests(StringView name) noexcept;
+
+    // --- Sparks가 부르는 애니메이션 속성 함수(Docs/Design/AnimationRuntime 10.5절) ---
+    // FindAnimationAttribute와 같고, 이름은 문자열로 받는다. 없거나 모르는 이름이면 비어 있다. 글을
+    // 할당하지 못하면 Warning을 내고 비어 있다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeFloat")
+    Optional<float> ScriptAnimationAttributeFloat(StringView bone, StringView attribute,
+                                                  AnimationAttributeLookup lookup) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeInt")
+    Optional<int32> ScriptAnimationAttributeInt(StringView bone, StringView attribute,
+                                                AnimationAttributeLookup lookup) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeVector")
+    Optional<Vec3> ScriptAnimationAttributeVector(StringView bone, StringView attribute,
+                                                  AnimationAttributeLookup lookup) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeQuaternion")
+    Optional<Quat>
+    ScriptAnimationAttributeQuaternion(StringView bone, StringView attribute,
+                                       AnimationAttributeLookup lookup) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeTransform")
+    Optional<Transform3f>
+    ScriptAnimationAttributeTransform(StringView bone, StringView attribute,
+                                      AnimationAttributeLookup lookup) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationAttributeText")
+    Optional<String> ScriptAnimationAttributeText(StringView bone, StringView attribute,
+                                                  AnimationAttributeLookup lookup) const noexcept;
+
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
