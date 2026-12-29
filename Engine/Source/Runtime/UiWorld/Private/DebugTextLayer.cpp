@@ -446,15 +446,15 @@ float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept 
         return lineHeight_;
     }
 
-    auto measured = shaper_->MeasureLineHeight(allocator_, fontSize);
-    if (measured) {
+    auto measured = shaper_->MeasureLineHeight(allocator_, FontStyle{.size = fontSize});
+    if (measured && measured.Value()) {
         lineFontSize_ = fontSize;
-        lineHeight_ = measured.Value();
+        lineHeight_ = *measured.Value();
         return lineHeight_;
     }
 
-    // 다음 Show에서 다시 잰다.
-    failure = failure == ErrorCode::None ? measured.Error() : failure;
+    // 다음 Show에서 다시 잰다(글꼴을 기다리는 것은 실패가 아니다).
+    failure = failure == ErrorCode::None && !measured ? measured.Error() : failure;
     lineFontSize_ = 0.0f;
     lineHeight_ = fontSize * PixelsPerPoint;
     return lineHeight_;

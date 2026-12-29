@@ -46,6 +46,12 @@ public:
     Result<void> SetTextOutline(const FontOutline& outline) noexcept;
     FontOutline TextOutline() const noexcept;
     void SetTextDecoration(bool underline, bool strikeThrough) noexcept;
+    // 글꼴 에셋을 아직 읽는 중이라 글자를 보이지 않는지다(Docs/Design/UiToolkit 53.21.4절).
+    // 준비되면 스스로 보인다. Element가 없으면 거짓이다.
+    //
+    // 사용 예(글자가 보일 때까지 화면을 가린다):
+    //   if (!title.IsTextPending()) { OpenCurtain(); }
+    bool IsTextPending() const noexcept;
 
 protected:
     // 편집 컨트롤처럼 루트가 글자 요소를 감싸는 경우 내부 레이블을 반환한다.

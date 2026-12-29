@@ -51,6 +51,10 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        if (pending) {
+            return label.SetPendingText(plain);
+        }
+
         Array<text::TextCluster> clusters(allocator_);
         usize start = 0;
         for (const TextShapeRun& run : shapeRuns) {
@@ -69,12 +73,16 @@ public:
                 continue;
             }
 
-            // 코드 포인트마다 한 클러스터다(이어지는 byte 10xxxxxx는 앞 클러스터에 붙인다).
+            // 코드 포인트 clusterPoints개마다 한 클러스터다(이어지는 byte 10xxxxxx는 앞 클러스터에
+            // 붙인다).
             for (usize byte = start; byte < run.byteEnd; ++byte) {
-                usize end = byte + 1;
-                while (end < run.byteEnd &&
-                       (static_cast<uint8>(plain.Data()[end]) & 0xC0) == 0x80) {
+                usize end = byte;
+                for (uint32 point = 0; point < clusterPoints && end < run.byteEnd; ++point) {
                     ++end;
+                    while (end < run.byteEnd &&
+                           (static_cast<uint8>(plain.Data()[end]) & 0xC0) == 0x80) {
+                        ++end;
+                    }
                 }
 
                 const usize clusterEnd = end;
@@ -121,6 +129,10 @@ public:
     uint32 shapeCalls = 0;
     // 0보다 크면 다음 ShapeRuns가 레이블을 바꾼 뒤 OutOfMemory로 실패하고 1 줄인다(실패 경로 시험).
     uint32 failAfterShaping = 0;
+    // 글꼴을 아직 읽는 중인 셰이퍼 흉내다(SetTestFontReady가 바꾼다).
+    bool pending = false;
+    // 한 클러스터에 드는 코드 포인트 수다(2면 결합 글자처럼 두 개가 한 묶음이다).
+    uint32 clusterPoints = 1;
 
 private:
     Allocator& allocator_;
@@ -133,6 +145,14 @@ inline void SwitchTestFontLanguage(Application& app, RichTestShaper& shaper) noe
     ++shaper.generation;
     shaper.advanceScale = SwitchedTestAdvanceScale;
     shaper.lineHeightScale = SwitchedTestLineHeightScale;
+    app.InvalidateTextShaping();
+}
+
+// 글꼴 에셋을 읽기 시작하거나 다 읽은 것을 흉내 낸다. 셰이퍼 세대가 오르고, 묶인 글자는 다음
+// 측정에서 다시 셰이핑한다.
+inline void SetTestFontReady(Application& app, RichTestShaper& shaper, bool ready) noexcept {
+    shaper.pending = !ready;
+    ++shaper.generation;
     app.InvalidateTextShaping();
 }
 

@@ -1,7 +1,6 @@
 #include <UiFramework/Text/TextShaper.h>
 
 #include <Core/Math/MathUtility.h>
-#include <Localization/Loc.h>
 
 namespace rocks::ui {
 
@@ -64,7 +63,8 @@ Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plai
     }
 
     if (run.object || run.font.typeface != Typeface::Regular || run.font.letterSpacing != 0 ||
-        run.font.skew != 0 || options.defaultFont.typeface != Typeface::Regular) {
+        run.font.skew != 0 || !run.font.font.IsNull() ||
+        options.defaultFont.typeface != Typeface::Regular || !options.defaultFont.font.IsNull()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -79,32 +79,36 @@ Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (style.typeface != Typeface::Regular || style.letterSpacing != 0 || style.skew != 0) {
+    if (style.typeface != Typeface::Regular || style.letterSpacing != 0 || style.skew != 0 ||
+        !style.font.IsNull()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     return Shape(label, Text::FromValue(resolved), style.size);
 }
 
-Result<float> TextShaper::MeasureLineHeight(Allocator& allocator, float fontSize) noexcept {
+Result<Optional<float>> TextShaper::MeasureLineHeight(Allocator& allocator,
+                                                      const FontStyle& font) noexcept {
+    using Measured = Result<Optional<float>>;
     auto probe = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     if (!probe) {
-        return Result<float>::Failure(probe.Error());
+        return Measured::Failure(probe.Error());
     }
 
-    Text text = Invariant(" ");
+    if (auto shaped = ShapeStyled(*probe.Value(), " ", font); !shaped) {
+        return Measured::Failure(shaped.Error());
+    }
 
-    auto shaped = Shape(*probe.Value(), text, fontSize);
-    if (!shaped) {
-        return Result<float>::Failure(shaped.Error());
+    if (probe.Value()->IsTextPending()) {
+        return Measured::Success({});
     }
 
     const float height = probe.Value()->LineHeight();
     if (!math::IsFinite(height) || height <= 0) {
-        return Result<float>::Failure(ErrorCode::InvalidArgument);
+        return Measured::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Result<float>::Success(height);
+    return Measured::Success(height);
 }
 
 Result<void> TextShaper::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {

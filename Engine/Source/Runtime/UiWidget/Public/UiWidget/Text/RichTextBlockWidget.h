@@ -41,10 +41,11 @@ public:
     //   (void)body->SetText(line);
     //   ...                                              // Tick마다
     //   (void)body->SetRevealedClusters(shown);
-    //   const bool finished = shown >= body->ClusterCount();
+    //   const bool finished = !body->IsTextPending() && shown >= body->ClusterCount();
     Result<void> SetRevealedClusters(Optional<usize> count) noexcept;
     Optional<usize> RevealedClusters() const noexcept;
-    // 화면에 있는 글자의 클러스터 수다(Element가 없으면 0). 언어를 바꾸면 달라진다.
+    // 화면에 있는 글자의 클러스터 수다(Element가 없거나 글꼴을 기다리는 동안에는 0). 언어를 바꾸면
+    // 달라진다.
     usize ClusterCount() const noexcept;
     // 위젯만의 스타일이다. 오류: 잘못된 항목 InvalidArgument, 같은 이름 둘 AlreadyExists
     // (RichTextStyleSheetData::TryCreate 규칙). 실패하면 앞 스타일과 화면을 유지한다.
