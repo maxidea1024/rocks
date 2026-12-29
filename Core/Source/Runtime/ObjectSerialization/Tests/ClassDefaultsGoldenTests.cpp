@@ -33,7 +33,9 @@ namespace {
 // ScriptScoreHolder·ScriptObjectProbe 추가 — Sparks EI10d·EI10e·S1–S3, 같은 날 ScriptNodeSpec
 // 추가 — Sparks EI10f, 2026-12-24 ReplicatedReferences 추가·ReplicatedLinks 필드 추가 —
 // NetReplication NW6c, 2026-12-26 ReplicatedPlace·ReplicatedLinksChild 추가 — NetReplication
-// NW6d5).
+// NW6d5,
+// 2026-12-30 RpcModel·RpcModelChild·RpcCommands·RpcEvents·ReplicatedBulk 추가 — NetReplication
+// NW7).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -171,6 +173,12 @@ constexpr const char* GoldenLines[] = {
     "3e857728-824c-4dcb-9755-fb9a9370fa16 present "
     "f520bf9a19d8614ee07b4a14bca765d88f08f6e87eb0b340d38037f04e2194ea "
     "925fd4e9ff44795bb398e5a14346b70dce82905194ca461b8b4f2006c55767a4",
+    "3faff9b6-79ec-43a1-91cb-74b8f988296e present "
+    "a7a4cad5bd6ef77cfda305745a5e52bc110af0d353d87512cf43649cc5d065a1 "
+    "8ed394ac8502d6338e84c15664b1be8b2f7e0e783abbd56f0257171fe0e58a8c",
+    "406ef022-1799-42c5-96fc-ded247ee920d present "
+    "2410d801c5cdac9aa273e9f0e233e8b8ad37b8ae4a6dfbf61441ff9ba2b36fbf "
+    "979a67e9a1888b2ba23f834f6dcf0c988240f77d71d03703f0dbb831ddd4d7b7",
     "41b30a39-560a-4477-a41e-b7ad6347332b present "
     "064ed01dc60910a1ea599653571fadba76774a2a8acaf4f88e1036215e3468fa "
     "088272fd9de59eb3e5b7428ecf34a59e8331005386c5e505382d692c44500636",
@@ -213,6 +221,9 @@ constexpr const char* GoldenLines[] = {
     "5684c85c-fd7a-4de2-94e2-0815ca8eb3f7 present "
     "d55005a564c463a3cbfbdb07d141cb0522e4da50646b13e57c0bf1a524c2e505 "
     "2f2f119e1e4c08a03a2789010cd967e8f63df88fbecee5d4aadee2214644fed2",
+    "57123110-4792-4aa0-9d08-182ebc75ce05 present "
+    "7bc9894f626f0af8aa0389a7f3518abb119583ed7b42147c5f619ca5a8058905 "
+    "a48fd7396dc8278e1c610194b4e8dbff856fcdcf91b7f507fa3966f66be25b5b",
     "5b99793c-eef9-47f5-a148-61cda661a2b0 present "
     "e89562c98ee14451a4c0a1e1bca803adefc1991181433f306a4e14809f94a6eb "
     "f9b1d3608496d3fc2acad4aac9c41348ba664865ff92f3a1026b26566db721b5",
@@ -246,6 +257,9 @@ constexpr const char* GoldenLines[] = {
     "7083e353-8635-409b-b8b5-49b484dccf58 present "
     "7c088183f3bb906c3ff37a191a7ae7a728ed8616926201d9ba5ec0e832db5f64 "
     "b3e4831a7dddc1e881a74b574ef98afda757ea8ba68ca47e666bdd1d88477888",
+    "7157d5af-48dc-4a40-a3ba-07e0289bb920 present "
+    "4a30c6182e4273ff51c7efd0db3d3f72c8a9dfbd0d3e5c213a4ba97ebf6578a0 "
+    "d14694c92e9e9d6c36164425e528d9b44289638e16c215d473f3b288fd21d60d",
     "74f9bf88-20ee-405a-8e20-e77a0efb7aa6 present "
     "a8aa407abeea5e14d859146e067113fc98aa63f8bcb35928ede3b0f7685f3c51 "
     "d76b6f1a4d913cc44bd6ec35b1bdf3240950f546442084032f52d524a7921b69",
@@ -499,6 +513,9 @@ constexpr const char* GoldenLines[] = {
     "ee9d068c-b62c-4f93-85ff-8e6561e3f4eb present "
     "2f120ae1654f73775611f5e642a5570a112a8e462779d6cbe57a0049402d95f2 "
     "819e790650e50cf00eb737bedec855256f20ab49d3de046d7a36721deca2f64d",
+    "eedb6d97-e979-4c75-af59-b608c2437d2f present "
+    "8f24521090105babf2646356aed9dd4e0e18818ee93432dff5f23ccbc78e452b "
+    "538c937aa68efffead53d5267c50a87ec764fdd9a334d4f2b125da8ca1df5760",
     "f19ab7c5-aa5b-4552-9260-859ddb3b2a2b present "
     "caa680196bf64dfec046808d2de6e495b1dbd31d2062f43ef84ccb4d07b82e9f "
     "964e380e993359eff6f369d61c58b42e51b30ba159bae7f072a2e209928b36bc",
