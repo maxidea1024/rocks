@@ -9,7 +9,7 @@
 using namespace rocks;
 using namespace rocks::texture_streamer_test;
 
-namespace texture_streamer_settle_tests_file {
+namespace rocks::texture_streamer_settle_tests_file {
 
 constexpr uint32 MaxTicks = 100;
 
@@ -50,9 +50,9 @@ void SetUse(StreamerRig& rig, TextureUserId user, uint64 asset, float texelFacto
     CHECK(rig.streamer.SetUses(user, Span<const TextureUse>(&use, 1)));
 }
 
-} // namespace texture_streamer_settle_tests_file
+} // namespace rocks::texture_streamer_settle_tests_file
 
-using namespace texture_streamer_settle_tests_file;
+using namespace rocks::texture_streamer_settle_tests_file;
 
 // 새로 쓰기 시작하는 길마다 지켜보고, 다 올라오면 그 텍스처에 새 번호를 준다.
 TEST(TextureStreamer_FirstArrivalStarts) {

@@ -9,7 +9,7 @@
 using namespace rocks;
 using namespace rocks::texture_streamer_test;
 
-namespace texture_streamer_wait_tests_file {
+namespace rocks::texture_streamer_wait_tests_file {
 
 constexpr TextureUserId NoUser{};
 
@@ -37,9 +37,9 @@ uint32 TicksUntilSettled(StreamerRig& rig, TextureUserId user) noexcept {
     return MaxTicks;
 }
 
-} // namespace texture_streamer_wait_tests_file
+} // namespace rocks::texture_streamer_wait_tests_file
 
-using namespace texture_streamer_wait_tests_file;
+using namespace rocks::texture_streamer_wait_tests_file;
 
 // 필요한 만큼 올라온 때 참이 된다. 그 뒤로는 카메라가 다가와 더 필요해져도 참이다.
 TEST(TextureStreamer_UserWaitsForTheMipsItNeeds) {

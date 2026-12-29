@@ -40,7 +40,7 @@ Box<double> BoxOf(const ComponentBounds& bounds) noexcept {
     return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
 }
 
-bool AreSame(const TextureUserPlace& left, const TextureUserPlace& right) noexcept {
+bool IsSamePlace(const TextureUserPlace& left, const TextureUserPlace& right) noexcept {
     return left.bounds.min == right.bounds.min && left.bounds.max == right.bounds.max &&
            left.margin == right.margin;
 }
@@ -171,7 +171,7 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
     const TextureUserPlace place{
         .bounds = values.bounds,
         .margin = MarginOf(record.worldOffsetReach, record.displacementReach, values.worldScale)};
-    if (added && !AreSame(record.place, place)) {
+    if (added && !IsSamePlace(record.place, place)) {
         if (auto moved = recorder.MoveUser(record.user, place); !moved) {
             record.moved = true;
             return moved;

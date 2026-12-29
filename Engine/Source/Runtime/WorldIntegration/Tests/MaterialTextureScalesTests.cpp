@@ -11,7 +11,7 @@
 // TextureStreaming 5.7.6절 5)). 배율 하나의 계산은 MaterialSchema의 시험이 본다.
 using namespace rocks;
 
-namespace material_texture_scales_tests_file {
+namespace rocks::material_texture_scales_tests_file {
 
 using material::MaterialTextureKind;
 using material::MaterialTextureSampleKind;
@@ -105,9 +105,9 @@ struct ScaleInput {
     Array<material::MaterialParameterInfo> parameters;
 };
 
-} // namespace material_texture_scales_tests_file
+} // namespace rocks::material_texture_scales_tests_file
 
-using namespace material_texture_scales_tests_file;
+using namespace rocks::material_texture_scales_tests_file;
 
 // 텍스처와 채널마다 하나이고, 모든 artifact와 slot에서 가장 작은 배율이다. 채널이 다르면 따로
 // 남는다.
