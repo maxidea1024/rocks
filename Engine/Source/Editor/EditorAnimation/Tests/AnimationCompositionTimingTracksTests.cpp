@@ -194,7 +194,7 @@ TEST(EditorAnimation_CompositionTimingTellsWhy) {
 TEST(EditorAnimation_CompositionTimingRetriesAfterAFailure) {
     TimingBench bench;
     REQUIRE(bench.ready);
-    test::NFailAllocator failing(bench.env.allocator);
+    rocks::test::NFailAllocator failing(bench.env.allocator);
     AnimationCompositionEdits edits(failing);
     REQUIRE(bench.StartEdits(edits));
     (void)edits.Revision();
