@@ -18,12 +18,14 @@ inline constexpr usize BoneSphereLines = 30;
 inline constexpr usize BoneConeLines = 8;
 
 // 관절의 선 구다. 원이 rotation의 축을 따른다.
-ROCKS_SKELETONVIEW_API Result<void> AppendBoneSphereWire(const Vec3d& center, const Quatd& rotation, double radius,
-                                  Array<MeshWireLine>& out) noexcept;
+ROCKS_SKELETONVIEW_API Result<void> AppendBoneSphereWire(const Vec3d& center, const Quatd& rotation,
+                                                         double radius,
+                                                         Array<MeshWireLine>& out) noexcept;
 
 // from의 구에서 to로 좁아지는 네모뿔이다. beforeSphere면 to에도 반지름 radius의 구가 있어 그
 // 앞에서 끝난다. 두 자리가 같거나 뿔의 길이가 0이면 아무것도 더하지 않는다.
-ROCKS_SKELETONVIEW_API Result<void> AppendBoneConeWire(const Vec3d& from, const Vec3d& to, double radius,
-                                bool beforeSphere, Array<MeshWireLine>& out) noexcept;
+ROCKS_SKELETONVIEW_API Result<void> AppendBoneConeWire(const Vec3d& from, const Vec3d& to,
+                                                       double radius, bool beforeSphere,
+                                                       Array<MeshWireLine>& out) noexcept;
 
 } // namespace rocks::editor

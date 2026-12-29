@@ -13,6 +13,7 @@
 #include "AnimationGraphCreate.h"
 #include "AnimationGraphPreferences.h"
 #include "AnimationGraphSaving.h"
+#include "AnimationGraphSelfCheck.h"
 #include "AnimationGraphWindow.h"
 #include "Live/AnimationGraphDebugTargetBar.h"
 #include "Preview/AnimationGraphPreview.h"
@@ -91,7 +92,7 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
     }
 
     if (ready) {
-        ready = RegisterEditor(lease);
+        ready = RegisterEditor(shell, lease);
     }
 
     if (ready) {
@@ -235,8 +236,12 @@ Result<void> AnimationGraphEditorRegistration::RegisterToolBar(MenuRegistry& men
                  : Move(added);
 }
 
-Result<void> AnimationGraphEditorRegistration::RegisterEditor(const ModuleLease& lease) noexcept {
+Result<void> AnimationGraphEditorRegistration::RegisterEditor(const Shell& shell,
+                                                              const ModuleLease& lease) noexcept {
     using namespace animation_graph_editor_registration;
+    const SkeletonAssetCreateServices services{.allocator = allocator_,
+                                               .extensions = shell.extensions,
+                                               .notifications = shell.notifications};
     auto editor = extensions_->RegisterAssetEditor(
         ObjectTypeIdOf<AnimationGraph>(),
         {.name = AnimationGraphEditorName,
@@ -244,6 +249,14 @@ Result<void> AnimationGraphEditorRegistration::RegisterEditor(const ModuleLease&
          .make = AssetEditorFactory::CreateLambda(
              [this](const AssetEditorArgs& args) noexcept { return Make(args); }),
          .layoutVersion = LayoutVersion,
+         .selfCheck = AssetEditorSelfCheck::CreateLambda(
+             [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return SelfCheck(content, context);
+             }),
+         .makeSample = AssetEditorSampleMaker::CreateLambda(
+             [this, services](const AssetEditorSampleArgs& args) noexcept {
+                 return MakeAnimationGraphSample(services, nodes_, args);
+             }),
          .lease = lease});
     if (!editor) {
         return Result<void>::Failure(editor.Error());
@@ -340,6 +353,17 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
             })};
     ConnectAnimationGraphApplying(window->Applying(), content);
     return Made::Success(Move(content));
+}
+
+bool AnimationGraphEditorRegistration::SelfCheck(ui::Element& content,
+                                                 const PanelSelfCheckContext& context) noexcept {
+    if (const SharedPtr<AnimationGraphWindow> window = FindWindow(&content)) {
+        return window->SelfCheck(context);
+    }
+
+    Log::Error(LogEditorAnimation,
+               "The animation graph editor self check got content it did not make");
+    return false;
 }
 
 Result<void> AnimationGraphEditorRegistration::KeepWindow(

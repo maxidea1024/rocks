@@ -33,6 +33,7 @@ class EditorNotifications;
 class EditorViewportModuleApi;
 class MenuRegistry;
 class ShellExtensions;
+struct PanelSelfCheckContext;
 
 // 애니메이션 그래프 편집기의 셸 등록이다(Docs/Design/AnimationGraph 24.2절): 에셋 종류, 새로
 // 만들기, 명령 셋, 툴바, 편집기, 저장 전 hook, 프레임 확장. 노드 등록부와 열린 창의 목록을 갖는다.
@@ -108,10 +109,11 @@ private:
     Result<void> RegisterKind(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterToolBar(MenuRegistry& menus, const ModuleLease& lease) noexcept;
-    Result<void> RegisterEditor(const ModuleLease& lease) noexcept;
+    Result<void> RegisterEditor(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterPreSave(const ModuleLease& lease) noexcept;
     Result<void> RegisterFrame(const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
     Result<void> KeepWindow(const SharedPtr<AnimationGraphWindow>& window) noexcept;
     Result<void> Save(const AssetPreSaveArgs& args) noexcept;
 

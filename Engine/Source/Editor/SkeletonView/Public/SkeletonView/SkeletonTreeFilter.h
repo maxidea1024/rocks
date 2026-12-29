@@ -33,7 +33,8 @@ enum class SkeletonSocketFilter : uint8 {
 };
 
 // 소켓 item이 거르기에 맞는지다. 탭과 viewport가 같은 소켓을 보인다.
-ROCKS_SKELETONVIEW_API bool PassesSocketFilter(const SkeletonItem& item, SkeletonSocketFilter filter) noexcept;
+ROCKS_SKELETONVIEW_API bool PassesSocketFilter(const SkeletonItem& item,
+                                               SkeletonSocketFilter filter) noexcept;
 
 // 거른 뒤 항목의 상태다. 뒤의 것이 더 잘 보인다(UE ESkeletonTreeFilterResult).
 enum class SkeletonItemMatch : uint8 {

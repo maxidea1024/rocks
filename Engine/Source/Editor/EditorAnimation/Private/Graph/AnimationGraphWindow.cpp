@@ -14,6 +14,7 @@
 #include "AnimationGraphMessages.h"
 #include "AnimationGraphNodeActions.h"
 #include "AnimationGraphPresenter.h"
+#include "AnimationGraphSelfCheck.h"
 #include "Assets/AnimationGraphAssetList.h"
 #include "Curves/AnimationGraphCurvesPanel.h"
 #include "Live/AnimationGraphLiveCanvas.h"
@@ -602,6 +603,22 @@ void AnimationGraphWindow::OpenSlotManager(Name slot) noexcept {
     if (!slot.IsNone()) {
         slotManager_->SelectSlot(slot);
     }
+}
+
+bool AnimationGraphWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    if (released_ || assets_ == nullptr || documents_ == nullptr) {
+        Log::Error(LogEditorAnimation,
+                   "The animation graph window was released before its self check");
+        return false;
+    }
+
+    return RunAnimationGraphSelfCheck({.allocator = allocator_,
+                                       .window = *this,
+                                       .assets = *assets_,
+                                       .nodes = *documents_,
+                                       .object = object_,
+                                       .asset = asset_},
+                                      context);
 }
 
 Result<void> AnimationGraphWindow::AskBeforeSave(AssetEditorCloseReply&& reply) noexcept {

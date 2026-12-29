@@ -79,8 +79,8 @@ Result<void> AppendCapsule(const CollisionCapsule& capsule, Array<MeshWireLine>&
     for (const double end : {1.0, -1.0}) {
         for (const Vec3d& across : {frame.y, frame.x}) {
             if (added) {
-                added = AppendArcWire(frame.center + half * end, across, frame.z * end, 0.0, HalfTurn,
-                                  radius, MeshWireCircleSides / 2, out);
+                added = AppendArcWire(frame.center + half * end, across, frame.z * end, 0.0,
+                                      HalfTurn, radius, MeshWireCircleSides / 2, out);
             }
         }
     }
@@ -128,8 +128,8 @@ Result<void> AppendTaperedCapsule(const CollisionTaperedCapsule& capsule,
         const double from = tilt * end.outward;
         for (const Vec3d& across : {frame.y, frame.x}) {
             if (added) {
-                added = AppendArcWire(end.center, across, frame.z * end.outward, from, HalfTurn - from,
-                                  end.radius, MeshWireCircleSides, out);
+                added = AppendArcWire(end.center, across, frame.z * end.outward, from,
+                                      HalfTurn - from, end.radius, MeshWireCircleSides, out);
             }
         }
     }

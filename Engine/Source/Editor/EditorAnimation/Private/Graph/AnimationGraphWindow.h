@@ -83,6 +83,7 @@ class GraphVisualRegistry;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
+struct PanelSelfCheckContext;
 
 // 창 하나를 지을 재료다. 포인터가 가리키는 것은 창의 Release까지 산다.
 struct AnimationGraphWindowArgs {
@@ -290,6 +291,9 @@ public:
 
     // Slot Manager를 열거나 앞으로 가져와 슬롯을 고른다. None이면 고르지 않는다.
     void OpenSlotManager(Name slot) noexcept;
+
+    // 셸 self-test가 부르는 창의 검사다(24.9절). 맞지 않는 것마다 Error 로그를 남기고 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
     // 고른 노드나 멤버를 따라가는 Details다. 세부 내용이 대상을 바꾸지 못하면 null이다.
     GraphDetails* NodeDetails() const noexcept {

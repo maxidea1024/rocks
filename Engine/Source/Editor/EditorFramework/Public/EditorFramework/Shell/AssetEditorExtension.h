@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 
 #include <Core/Delegate.h>
@@ -207,6 +208,8 @@ struct AssetEditorDesc {
     uint32 layoutVersion = 1;
     // 선택이다(비면 self-test가 내용 검사를 하지 않는다 — AssetEditorSelfCheck).
     AssetEditorSelfCheck selfCheck{};
+    // 선택이다. self-test가 검사할 에셋을 만든다. 기본값의 에셋으로 볼 것이 있으면 비워 둔다.
+    AssetEditorSampleMaker makeSample{};
     ModuleLease lease{};
 };
 

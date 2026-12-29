@@ -21,6 +21,7 @@
 #include <EditorFramework/Panels/PanelDrawer.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -1261,6 +1262,42 @@ TEST(AssetEditorHost_RegisterValidates) {
     CHECK(extensions.AssetEditorName(ProbeType).IsEmpty());
     empty.Value().Reset();
     extensions.SetAssetEditorListener(nullptr);
+}
+
+// self-test의 에셋은 그 타입의 편집기가 만든다. 편집기나 만드는 함수가 없으면 NotFound다.
+TEST(AssetEditorHost_MakesSelfTestSamples) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    HostEditorLog log(allocator);
+    REQUIRE(log.Initialize());
+    constexpr TypeId PlainType{0x48, 0x4};
+    constexpr TypeId SampleType{0x48, 0x5};
+    static constexpr AssetId Mesh{{0x50, 0x1}};
+    static constexpr AssetId Made{{0x50, 0x2}};
+    auto plain =
+        extensions.RegisterAssetEditor(PlainType, {.name = "Plain",
+                                                   .displayName = Invariant("Plain Editor"),
+                                                   .make = MakeHostEditorFactory(log)});
+    auto sample = extensions.RegisterAssetEditor(
+        SampleType, {.name = "Sample",
+                     .displayName = Invariant("Sample Editor"),
+                     .make = MakeHostEditorFactory(log),
+                     .makeSample = editor::AssetEditorSampleMaker::CreateLambda(
+                         [](const editor::AssetEditorSampleArgs& args) noexcept {
+                             return args.path == "/Game/Sample" && args.skeletalMesh == Mesh
+                                        ? Result<AssetId>::Success(Made)
+                                        : Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+                         })});
+    REQUIRE(plain && sample);
+
+    const editor::AssetEditorSampleArgs args{.path = "/Game/Sample", .skeletalMesh = Mesh};
+    const auto made = extensions.MakeAssetEditorSample(SampleType, args);
+    CHECK(made && made.Value() == Made);
+    CHECK(HostErrorOf(extensions.MakeAssetEditorSample(SampleType, {})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.MakeAssetEditorSample(PlainType, args)) == ErrorCode::NotFound);
+    sample.Value().Reset();
+    CHECK(HostErrorOf(extensions.MakeAssetEditorSample(SampleType, args)) == ErrorCode::NotFound);
 }
 
 // 여러 타입이 편집기 하나를 나눠 쓴다(TextureEditor 7.3절): 어느 타입으로 찾아도 같은 편집기고, 빈

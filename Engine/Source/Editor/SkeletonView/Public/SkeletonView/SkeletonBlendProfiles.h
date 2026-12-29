@@ -12,18 +12,19 @@
 namespace rocks::editor {
 
 // name의 프로필이다(없으면 null). 이름은 대소문자를 무시한다.
-ROCKS_SKELETONVIEW_API const BoneBlendProfile* FindBlendProfile(Span<const BoneBlendProfile> profiles, Name name) noexcept;
+ROCKS_SKELETONVIEW_API const BoneBlendProfile*
+FindBlendProfile(Span<const BoneBlendProfile> profiles, Name name) noexcept;
 
 // 본이나 가상 본 bone의 값이다. 적지 않은 본은 1이다.
 ROCKS_SKELETONVIEW_API float BlendScaleOf(const BoneBlendProfile& profile, Name bone) noexcept;
 
 // 이름의 대소문자까지 모두 같은지다.
 ROCKS_SKELETONVIEW_API bool AreSameBlendProfiles(Span<const BoneBlendProfile> left,
-                          Span<const BoneBlendProfile> right) noexcept;
+                                                 Span<const BoneBlendProfile> right) noexcept;
 
 // to를 from으로 바꾼다. 원소는 to의 allocator를 쓴다. 오류: 할당 실패(to의 내용은 정하지 않는다).
 ROCKS_SKELETONVIEW_API Result<void> CopyBlendProfiles(Span<const BoneBlendProfile> from,
-                               Array<BoneBlendProfile>& to) noexcept;
+                                                      Array<BoneBlendProfile>& to) noexcept;
 
 // 스켈레톤의 블렌드 프로필을 고치는 작업 사본이다(Docs/Design/MeshEditor 17.9절 MX9e3). 에셋을
 // 붙들지 않는다. 소유 스레드 전용이다.

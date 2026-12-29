@@ -99,7 +99,8 @@ public:
         bases_[joint] = base;
     }
     // 메시 공간의 Transforms와 Bases를 component(컴포넌트의 World 변환) 자리로 옮긴다. 원점에 있지
-    // 않은 캐릭터를 그릴 때 자세를 읽은 뒤 한 번 부른다. 다음 SetTransforms가 메시 공간으로 되돌린다.
+    // 않은 캐릭터를 그릴 때 자세를 읽은 뒤 한 번 부른다. 다음 SetTransforms가 메시 공간으로
+    // 되돌린다.
     //
     // 사용 예:
     //   ROCKS_RETURN_IF_ERROR(ReadSkeletonPose(component, names, pose));

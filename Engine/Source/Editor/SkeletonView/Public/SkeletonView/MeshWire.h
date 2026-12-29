@@ -27,16 +27,21 @@ inline constexpr usize MeshWireSocketLines = 12;
 
 // center에서 x 방향이 0이고 y 쪽으로 from에서 to까지(라디안) 도는 호다. x와 y는 서로 수직인 단위
 // 벡터다. sides는 0이 아니다.
-ROCKS_SKELETONVIEW_API Result<void> AppendArcWire(const Vec3d& center, const Vec3d& x, const Vec3d& y, double from, double to, double radius, uint32 sides, Array<MeshWireLine>& out) noexcept;
+ROCKS_SKELETONVIEW_API Result<void> AppendArcWire(const Vec3d& center, const Vec3d& x,
+                                                  const Vec3d& y, double from, double to,
+                                                  double radius, uint32 sides,
+                                                  Array<MeshWireLine>& out) noexcept;
 // center를 지나고 x·y 평면에 놓인 원이다. x와 y는 서로 수직인 단위 벡터다. sides는 0이 아니다.
-ROCKS_SKELETONVIEW_API Result<void> AppendCircleWire(const Vec3d& center, const Vec3d& x, const Vec3d& y, double radius,
-                              Array<MeshWireLine>& out,
-                              uint32 sides = MeshWireCircleSides) noexcept;
+ROCKS_SKELETONVIEW_API Result<void> AppendCircleWire(const Vec3d& center, const Vec3d& x,
+                                                     const Vec3d& y, double radius,
+                                                     Array<MeshWireLine>& out,
+                                                     uint32 sides = MeshWireCircleSides) noexcept;
 // box의 열두 모서리다. pose로 옮긴다.
 ROCKS_SKELETONVIEW_API Result<void> AppendBoxWire(const Box<double>& box, const Transform& pose,
-                           Array<MeshWireLine>& out) noexcept;
+                                                  Array<MeshWireLine>& out) noexcept;
 // 소켓 자리의 마름모다. size는 꼭짓점까지의 거리(cm)이고 소켓의 크기도 곱한다.
-ROCKS_SKELETONVIEW_API Result<void> AppendSocketWire(const Transform& socket, Array<MeshWireLine>& out,
-                              double size = MeshWireSocketSize) noexcept;
+ROCKS_SKELETONVIEW_API Result<void> AppendSocketWire(const Transform& socket,
+                                                     Array<MeshWireLine>& out,
+                                                     double size = MeshWireSocketSize) noexcept;
 
 } // namespace rocks::editor

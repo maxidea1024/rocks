@@ -33,6 +33,7 @@
 #include "ShellSparksCommands.h"
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
+#include "ShellSelfTestAnimationGraph.h"
 #include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
@@ -3813,8 +3814,8 @@ void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindR
 
 // 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):
 // 엔진 큐브의 사본을 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨
-// 메시를 스킨 메시 편집기로 연다(SkeletalMeshPreview.ppm). /Game에 쓰므로 self-test 프로젝트에서만
-// 부른다.
+// 메시를 스킨 메시 편집기로 연다(SkeletalMeshPreview.ppm). 이어서 그 메시로 애니메이션 그래프 창을
+// 본다(AnimationGraph 24.9절). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
 void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                        AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                        const ShellExtensions& extensions, ShellSceneRendering& scenes,
@@ -3866,6 +3867,9 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
     expect(imported, "the skinned mesh is imported into the self-test project");
     if (imported) {
         check(SkeletalMeshPreviewSelfTestPath);
+        expect(RunAnimationGraphSelfTest(allocator, windows, assets, kinds, *assetEditors,
+                                         extensions, report.id),
+               "the animation graph editor checks pass");
     }
 }
 
