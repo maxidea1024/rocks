@@ -37,7 +37,8 @@ struct WorkMesh {
     Array<float> attributes;
     // MeshSimplifyVertex* 표시다: 잠금은 입력에서, 섹션 경계는 여기서 정한다.
     Array<uint8> flags;
-    // flags에 UV 이음매(같은 자리에 UV가 다른 정점이 있는 곳)의 KeepSeam을 더한 것이다.
+    // flags에 UV 이음매(같은 자리에 UV나 거울 표시가 다른 정점이 있는 곳)의 KeepSeam을 더한
+    // 것이다.
     Array<uint8> uvSeamFlags;
     Array<uint32> kinds;
     Array<uint32> indices;

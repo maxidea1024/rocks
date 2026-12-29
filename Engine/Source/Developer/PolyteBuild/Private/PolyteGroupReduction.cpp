@@ -148,8 +148,9 @@ Result<void> PreferUvSeams(const WorkMesh& work, const ReductionWeights& weights
         return done;
     }
 
-    if (ClusterCount(kept) != 0 && ClusterCount(kept) <= ClusterCount(best) &&
-        kept.error <= best.error * UvSeamErrorAllowance) {
+    const bool accepted = ClusterCount(best) == 0 || (ClusterCount(kept) <= ClusterCount(best) &&
+                                                      AcceptsUvSeams(work, kept.error, best.error));
+    if (ClusterCount(kept) != 0 && accepted) {
         best = Move(kept);
     }
 
