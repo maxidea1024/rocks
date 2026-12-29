@@ -110,6 +110,12 @@ Result<bool> InspectorSource::EditMemberOf(ObjectHandle target, uint32 index, Pr
         return Result<bool>::Failure(located.Error());
     }
 
+    // 게시하는 동안 대상을 빌려 둔다(BeginBatchPublish의 조건).
+    auto borrowed = registry.Resolve(access, target);
+    if (!borrowed) {
+        return Result<bool>::Failure(borrowed.Error());
+    }
+
     auto batch = registry.BeginBatchPublish(access, target, stamp.Value(), {}, {});
     if (!batch) {
         return Result<bool>::Failure(batch.Error());
