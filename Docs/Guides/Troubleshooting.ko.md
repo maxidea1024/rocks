@@ -877,7 +877,7 @@
 
 - **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
 - **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
-- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
+- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 단, 준비는 백그라운드에서 끝나므로 같은 에셋의 마지막 준비는 끝 표시보다 1초쯤 늦게 나올 수 있다. 에셋 ID가 구간 안의 것과 같으면 예상된 오류이고, 그 밖에서 나오면 결함으로 본다.
 - **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
 
 ### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
