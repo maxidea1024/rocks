@@ -358,7 +358,7 @@ TEST(SkinnedMesh_SharedLoadCopy) {
     CHECK(shared.generation != 0 && second->generation > shared.generation);
 }
 
-// 38.5절: 메시의 커브 정보도 morph 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
+// 38.5절: 메시의 커브 정보도 morph와 머티리얼 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
 TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -384,6 +384,8 @@ TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
     REQUIRE(shared.morphCurves.Size() == 2);
     CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
     CHECK(shared.morphCurves[1] == assets.Intern("Frown"));
+    REQUIRE(!shared.materialCurves.IsEmpty());
+    CHECK(shared.materialCurves[shared.materialCurves.Size() - 1] == assets.Intern("Glow"));
 }
 
 // 38.5절: 쿠킹 LOD가 있는데 bulk를 읽을 패키지가 없으면 렌더 몫만 비우고(Warning) pose 몫은

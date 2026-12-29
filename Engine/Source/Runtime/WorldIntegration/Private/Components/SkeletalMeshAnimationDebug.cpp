@@ -105,6 +105,8 @@ Result<void> SkeletalMeshComponent::AdvanceInEditor(double deltaSeconds) noexcep
     context.unscaledDeltaSeconds = deltaSeconds;
     context.frameIndex = world.LastStep().frameIndex;
     TickSkeletalPose(context);
+    // 재생하는 것이 없거나 평가가 실패한 프레임에도 덮는다.
+    ShowDebugCurves();
     ApplyMorphTargets(context.frameIndex);
     isAdvancingInEditor_ = false;
     return Result<void>::Success();
@@ -163,6 +165,25 @@ AnimationLayerState SkeletalMeshComponent::DebugAnimationLayer(Name path) const 
     // 후처리가 없는 컴포넌트에서 후처리의 경로를 물으면 주 그래프에 그런 노드가 없다고 답한다.
     const SkeletalMeshGraphPlayback* const playback = FindPlayback(path);
     return playback != nullptr ? playback->DebugLayer(path) : AnimationLayerState{};
+}
+
+Result<bool>
+SkeletalMeshComponent::DebugCapturePoses(SkeletalMeshGraphRole role,
+                                         Span<const AnimationPoseCaptureKey> keys) noexcept {
+    if (FindRunning(role) == nullptr) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    SkeletalMeshGraphPlayback& playback =
+        role == SkeletalMeshGraphRole::Main ? *graphPlayback_ : postProcess_->playback;
+    return playback.Instance().DebugCapturePoses(keys);
+}
+
+const AnimationCapturedPose*
+SkeletalMeshComponent::DebugCapturedPose(SkeletalMeshGraphRole role,
+                                         const AnimationPoseCaptureKey& key) const noexcept {
+    const SkeletalMeshGraphPlayback* const playback = FindRunning(role);
+    return playback != nullptr ? playback->Instance().DebugCapturedPose(key) : nullptr;
 }
 
 Result<void> SkeletalMeshComponent::DebugSetAnimationState(Name machine, Name state) noexcept {

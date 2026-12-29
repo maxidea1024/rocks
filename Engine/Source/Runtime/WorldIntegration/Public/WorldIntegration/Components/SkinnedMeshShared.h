@@ -62,8 +62,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
           slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
-          lods(allocator), lodThresholds(allocator), inverseBindMatrices(allocator),
-          slotBodyMaterials(allocator), cloth(allocator) {
+          materialCurves(allocator), lods(allocator), lodThresholds(allocator),
+          inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -91,6 +91,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 스켈레톤이나 메시의 커브 정보에 morph 표시가 있는 커브 이름이다(겹치지 않는다 —
     // AnimationRuntime 9.3절).
     Array<Name> morphCurves;
+    // 위와 같은 곳에 머티리얼 표시가 있는 커브 이름이다(겹치지 않는다).
+    Array<Name> materialCurves;
     // 쿠킹 LOD 순 렌더 몫이다.
     Array<SkinnedMeshLodInfo> lods;
     // 쿠킹 LOD 순 화면 크기 문턱이다(EngineRuntime 30.9.4절 — lods와 길이가 같다).

@@ -245,19 +245,32 @@ Result<void> FinishSkinnedMeshShared(const SkeletalMesh& mesh, AssetId skeleton,
     return Result<void>::Success();
 }
 
-// curve에 morph 표시가 있고 out에 없으면 이름을 더한다.
-Result<void> AddMorphCurve(const SkeletonCurveInfo& curve, Array<Name>& out) noexcept {
-    if (!curve.isMorphTarget) {
-        return Result<void>::Success();
-    }
-
+Result<void> AddCurveName(Name curve, Array<Name>& out) noexcept {
     for (const Name known : out) {
-        if (known == curve.name) {
+        if (known == curve) {
             return Result<void>::Success();
         }
     }
 
-    return out.TryPushBack(curve.name);
+    return out.TryPushBack(curve);
+}
+
+// curves의 morph와 머티리얼 표시를 out에 더한다.
+Result<void> AddMarkedCurves(Span<const SkeletonCurveInfo> curves,
+                             SkinnedMeshShared& out) noexcept {
+    for (const SkeletonCurveInfo& curve : curves) {
+        Result<void> added = curve.isMorphTarget ? AddCurveName(curve.name, out.morphCurves)
+                                                 : Result<void>::Success();
+        if (added && curve.isMaterial) {
+            added = AddCurveName(curve.name, out.materialCurves);
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -356,17 +369,13 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return values;
     }
 
-    // morph 커브: 스켈레톤과 메시의 커브 정보에서 isMorphTarget인 것을 합친다(38.5절).
-    for (const SkeletonCurveInfo& curve : skeleton.curves) {
-        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
-            return added;
-        }
+    // 커브의 표시는 스켈레톤과 메시의 커브 정보에서 합친다(38.5절).
+    if (auto added = AddMarkedCurves(skeleton.curves.View(), out); !added) {
+        return added;
     }
 
-    for (const SkeletonCurveInfo& curve : mesh.curves) {
-        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
-            return added;
-        }
+    if (auto added = AddMarkedCurves(mesh.curves.View(), out); !added) {
+        return added;
     }
 
     if (auto read = ReadSkinnedRenderData(mesh, package, out); !read) {

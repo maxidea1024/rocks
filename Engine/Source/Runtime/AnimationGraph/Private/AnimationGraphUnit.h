@@ -266,6 +266,9 @@ public:
                                const AnimationGraphEvaluation& options) noexcept;
     Result<void> EvaluateNode(uint32 node, const RequiredBones& required,
                               const AnimationGraphEvaluation& options) noexcept;
+    // Record(node).output에 막 낸 자세를 편집기가 부탁했으면 남긴다(28.2절). 읽는 노드가 버퍼를
+    // 이어받아 고치기 전에 부른다.
+    void CapturePose(uint32 node, const RequiredBones& required) noexcept;
 
 private:
     // 부르는 노드 하나의 안쪽이다.
@@ -351,6 +354,9 @@ private:
                                       const AnimationInertialRequest& request) noexcept;
     // 요청이 닿은 입력에서 이어 부르는 노드의 안쪽을 지나간다. 안쪽의 출력에 닿았으면 참이다.
     Result<bool> RaiseThroughCall(uint32 node, const AnimationInertialRequest& request) noexcept;
+    // EvaluateNode의 본문이다.
+    Result<void> ProduceNode(uint32 node, const RequiredBones& required,
+                             const AnimationGraphEvaluation& options) noexcept;
     Result<void> EvaluateInputPose(const AnimationPoseNode& pose, AnimationPoseRecord& record,
                                    const RequiredBones& required,
                                    const AnimationGraphEvaluation& options) noexcept;

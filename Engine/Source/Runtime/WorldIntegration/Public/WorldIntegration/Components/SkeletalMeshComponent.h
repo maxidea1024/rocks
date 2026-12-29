@@ -9,6 +9,7 @@
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueSlot.h>
+#include <AnimationGraph/Trace/AnimationPoseCaptureKey.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -85,6 +86,7 @@ class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
 class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
+struct AnimationCapturedPose;
 struct AnimationGraphEvaluation;
 struct AnimationGraphTrace;
 struct AnimationBlendSamplePlayback;
@@ -95,6 +97,7 @@ struct SkeletalMeshAnimationSource;
 struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
+struct SkeletalMeshDebugCurves;
 struct SkeletalMeshPostProcess;
 struct SkeletalMeshPreviewBase;
 struct SkeletalMeshPreviewPose;
@@ -1169,6 +1172,19 @@ public:
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double position) noexcept;
 
+    // role의 그래프에서 keys의 노드가 내는 자세를 평가마다 남긴다. 부탁은 평가
+    // AnimationPoseCaptureEvaluations번 뒤에 저절로 끝나므로 보는 동안 프레임마다 부른다. 새 열쇠가
+    // 있었으면 참이다. 그래프를 다시 시작하거나 새 판이 들어오면 부탁도 사라진다. 자세한 것은
+    // AnimationGraphInstance의 같은 함수에 있다. 오류: 그 그래프가 돌지 않음
+    // NotReady(CollectAnimationTrace와 같다), 할당 실패.
+    Result<bool> DebugCapturePoses(SkeletalMeshGraphRole role,
+                                   Span<const AnimationPoseCaptureKey> keys) noexcept;
+    // 남긴 자세다. 부탁한 적이 없거나 끝났거나 그 그래프가 돌지 않으면 nullptr이다. 이 컴포넌트를
+    // 다시 진행하거나 바꾸기 전까지만 읽는다.
+    const AnimationCapturedPose*
+    DebugCapturedPose(SkeletalMeshGraphRole role,
+                      const AnimationPoseCaptureKey& key) const noexcept;
+
     // path의 Layer 노드에 고른 그래프가 어떻게 됐는지와 그 자리에서 지금 도는 그래프다.
     // AnimationLayer는 고른 것만 답하지만 이것은 넣지 못한 까닭도 답한다. 로드하지 못하거나 맞지
     // 않아 버린 것의 까닭은 같은 경로를 다시 고르거나 다른 그래프를 넣을 때까지 남는다. path는
@@ -1228,6 +1244,23 @@ public:
     // 없고 메시도 없어 경로를 읽을 수 없음 NotReady, 할당 실패. 실패하면 앞의 것이 그대로다.
     Result<void>
     DebugReplaceAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
+
+    // 재생이 끝난 커브(컴포지션과 후처리까지)를 values로 덮는다. 정한 값 전부를 바꾸고, 빈 목록이면
+    // 덮지 않는다. 재생하는 것이 없거나 allowAnimCurveEvaluation을 꺼도 덮는다. 다음
+    // AdvanceInEditor부터 morph와 PoseView가 덮은 값을 쓴다. 메시나 그래프를 바꿔도 남는다. 재생과
+    // 관성 블렌드는 덮은 값을 모르므로 풀면 곧 원래 값이다. EvaluateAnimationBones 같은 질의도
+    // 덮지 않는다.
+    //
+    // 사용 예(편집기의 Curves 탭):
+    //   const CurveValue smile[] = {{smileName, 1.0f}};
+    //   (void)mesh.DebugOverrideCurves(smile);
+    //
+    // 오류: 빈 이름이나 겹치는 이름, 유한하지 않은 값 InvalidArgument, World의 종류가 Editor나
+    // Preview가 아님 Unsupported, 할당 실패. 실패하면 앞의 것이 그대로다.
+    Result<void> DebugOverrideCurves(Span<const CurveValue> values) noexcept;
+    // 덮기 전의 커브다. 차례는 CurveSet::Values와 같다. 덮은 것까지 든 커브는 PoseView().curves다.
+    // 다음에 자세를 평가할 때까지 유효하다.
+    Span<const CurveValue> DebugAnimatedCurves() const noexcept;
 #endif
 
     // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
@@ -2748,10 +2781,16 @@ private:
 #endif
     }
 
+    // morph와 PoseView가 보는 커브다. 편집기가 덮었으면 덮은 것이다.
+    const CurveSet& ShownCurves() const noexcept;
+
     // clipLocal_로 component 공간을 채운다. 편집 미리 보기가 옮긴 본을 더한다.
     void FillAnimationPose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 지금 커브에 편집기의 값을 다시 덮는다. 덮은 것이 없으면 할 일이 없다.
+    void ShowDebugCurves() noexcept;
+
     // 목록이 없으면 만든다. 오류: 할당 실패.
     Result<void> MakePreviewPose() noexcept;
     // 목록이 바뀐 뒤 자세를 다시 계산한다. 시간을 진행하는 중이면 그 뒤의 평가에 맡긴다.
@@ -3120,7 +3159,7 @@ private:
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
     ROCKS_NATIVE() Array<float> clipCurveValues_;
-    // morph 갈래가 읽는 지금 커브다. 단일 클립과 컴포지션을 합친 값이다(없으면 비었다).
+    // 재생이 계산한 지금 커브다(없으면 비었다). 화면에 보이는 것은 ShownCurves다.
     ROCKS_NATIVE() CurveSet clipCurves_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
@@ -3178,6 +3217,8 @@ private:
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
     // 밖에서 받은 자세를 보이는 중이면 있다. 에디터 데이터가 없는 빌드에서는 늘 null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshShownPose> shownPose_;
+    // 편집기가 덮은 커브다. 덮지 않거나 에디터 데이터가 없는 빌드면 null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshDebugCurves> debugCurves_;
     // 가산 블렌드의 미리 보기 바탕이다. 주지 않았거나 에디터 데이터가 없는 빌드면 null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewBase> previewBase_;
     // slotLayers 대신 쓸 레이어다. 미리 보기 슬롯이 없거나 에디터 데이터가 없는 빌드면 비어 있다.

@@ -26,6 +26,7 @@
 #include "SkeletalMeshInertialPose.h"
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
+#include "SkeletalMeshDebugCurves.h"
 #include "SkeletalMeshPreviewPose.h"
 #include "SkeletalMeshShownPose.h"
 
@@ -260,7 +261,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     // follower는 자기 커브 대신 leader 커브다(자기 pose를 평가하지 않는다).
     const ObjectHandle leader = LeaderPoseComponent();
     if (leader.IsNull()) {
-        applyCurves(clipCurves_);
+        applyCurves(ShownCurves());
     }
 
     // follower는 leader override가 먼저다(UE UpdateFollowerComponent :2486–2515). leader가
@@ -271,7 +272,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
                 // UE bPropagateCurvesToFollowers: leader 커브를 follower morph에 쓴다(38.10절
                 // CM7e3 — follower는 자기 pose를 평가하지 않아 자기 커브가 없다).
                 if (component.propagateCurvesToFollowers_) {
-                    applyCurves(component.clipCurves_);
+                    applyCurves(component.ShownCurves());
                 }
 
                 ApplyMorphOverrides(component.morphOverrideNames_.View(),
