@@ -120,6 +120,8 @@
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
+| 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
+| `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다 | 7.44 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -828,6 +830,13 @@
 - **확인한 방법:** `RocksCommandlet asset-info /Game/Materials/<이름> --import --project=<프로젝트>`가 `SourceChanged`를 적으면 어긋난 것이다.
 - **고침:** `asset-reimport`로 다시 임포트하고 `.rasset`을 소스와 함께 커밋한 뒤 다시 쿠킹한다.
 - **스펙:** [경로 추적](../Design/RayScene/10-PathTracing.ko.md) 10.16절.
+
+### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+
+- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
+- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
+- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
+- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
