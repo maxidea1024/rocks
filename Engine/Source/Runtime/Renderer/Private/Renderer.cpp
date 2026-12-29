@@ -307,7 +307,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         pathTracingInvalidation_ += pathTracingInvalidated ? 0 : 1;
         pathTracingInvalidated = true;
     };
-    if (HasSceneChanges(packet.changes)) {
+    if (HasDrawnSceneChanges(packet.changes)) {
         invalidatePathTracing();
     }
 
@@ -849,7 +849,7 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
         auto added = meshes_.Add(add.id, add.desc);
         const bool inserted = static_cast<bool>(added);
         if (added && add.desc.cards != nullptr) {
-            added = radia_.TrackMesh(add.id.slot.index, *add.desc.cards);
+            added = radia_.TrackMesh(add.id.slot.index, *add.desc.cards, add.desc.shapeKey);
         }
 
         // 스트리밍이 받은 소스는 그쪽이 놓는다. 어느 하나라도 받지 못하면 메시도 뺀다.
@@ -863,7 +863,7 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
         }
 
         if (added && field != nullptr) {
-            added = distanceFields_.TrackMesh(add.id.slot.index, *field);
+            added = distanceFields_.TrackMesh(add.id.slot.index, *field, add.desc.shapeKey);
         }
 
         if (added) {

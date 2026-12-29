@@ -25,6 +25,8 @@ namespace {
 // section 하나가 만드는 그리기 항목 상한이다(depth·velocity·base pass·그림자 depth·Wireframe —
 // 42.5c절 RN6c, 편집 hit proxy — 49.4절 SP-RN2a, custom depth — 51.9.5절 PP6b).
 constexpr usize DrawItemsPerSection = 7;
+// 간접 메시의 section 하나가 만드는 항목 수(깊이, BasePass)다.
+constexpr usize IndirectItemsPerSection = 2;
 
 // 편집 Wireframe 항목(42.5c절 RN6c)이다: WPO section은 section 머티리얼과 그 컬(UE 원래 머티리얼
 // 경로 — 정점 변형·마스크가 남는다), 나머지는 머티리얼 없음·컬 없음(UE WireframeMaterial)이다.
@@ -44,6 +46,14 @@ DrawItemKey HitProxyItem(MeshPass pass, const material::MaterialShaderTraitsFixe
                          uint32 section) noexcept {
     return HitProxyMaterialNeeded(traits) ? DrawItemKey{pass, mesh, cull, material, section}
                                           : DrawItemKey{pass, mesh, cull, {}, section};
+}
+
+// 깊이 항목이다. 정점이나 마스크를 머티리얼이 정하지 않으면 위치만 읽는다.
+DrawItemKey DepthItem(const material::MaterialShaderTraitsFixed& traits, RenderMeshId mesh,
+                      graphics::CullMode cull, RenderMaterialId material, uint32 section) noexcept {
+    return DepthPassVertexNeeded(traits)
+               ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, material, section}
+               : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section};
 }
 
 // custom depth 항목(51.9.5절 PP6b)이다. 컬은 물체와 머티리얼의 것 그대로다.
@@ -239,15 +249,16 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
       rows_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
       freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
-      groupsMovedThis_(allocator), groupsMovedLast_(allocator), splines_(allocator),
-      splinesMovedThis_(allocator), splinesMovedLast_(allocator), keptMaterials_(allocator),
-      keptStates_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), terrains_(allocator),
-      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator) {
+      groupsMovedThis_(allocator), groupsMovedLast_(allocator), indirectRows_(allocator),
+      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
+      keptMaterials_(allocator), keptStates_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator),
+      volumeLightmaps_(allocator), lightmapTexels_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -347,6 +358,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(groups_, rows);
     ensure(groupsMovedThis_, rows);
     ensure(groupsMovedLast_, rows);
+    ensure(indirectRows_, rows);
     ensure(splines_, rows);
     ensure(splinesMovedThis_, rows);
     ensure(splinesMovedLast_, rows);
@@ -392,6 +404,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
     ResizeReserved(groups_, rows);
+    ResizeReserved(indirectRows_, rows);
     ResizeReserved(splines_, rows);
     while (skinSlot_.Size() < rows) {
         (void)skinSlot_.TryPushBack(NoSkinSlot);
@@ -514,6 +527,36 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
 
     for (const RenderInstanceMeshUpdate& update : changes.meshUpdates) {
         if (auto grown = ensureSections(update.id, update.sectionMaterials.Size()); !grown) {
+            return grown;
+        }
+    }
+
+    for (const RenderInstanceIndirectMesh& update : changes.indirectMeshes) {
+        if (update.id.IsNull() || update.id.slot.index >= rows || update.mesh.IsNull()) {
+            continue;
+        }
+
+        UniquePtr<RowIndirectMesh>& indirect = indirectRows_[update.id.slot.index];
+        if (indirect == nullptr) {
+            auto made = UniquePtr<RowIndirectMesh>::TryMake(*allocator_, *allocator_);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            indirect = Move(made.Value());
+        }
+
+        const usize sections = update.sectionMaterials.Size();
+        if (auto grown = indirect->materials.TryEnsureCapacity(sections); !grown) {
+            return grown;
+        }
+
+        if (auto grown = indirect->states.TryEnsureCapacity(sections); !grown) {
+            return grown;
+        }
+
+        if (auto grown = indirect->items.TryEnsureCapacity(sections * IndirectItemsPerSection);
+            !grown) {
             return grown;
         }
     }
@@ -656,6 +699,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     }
 
     ApplyMeshUpdates(changes, meshes, materials, frame);
+    ApplyIndirectMeshes(changes, meshes, materials);
 
     for (const RenderInstanceTransform& update : changes.transforms) {
         if (!CheckLive(update.id, "transform")) {
@@ -694,6 +738,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         UpdateWorldState(row);
         if (negativeDeterminant_[row] != wasNegative) {
             (void)RebuildDrawItems(row, materials);
+            RebuildIndirectItems(row, materials);
         }
 
         MarkShapeDirty(row, frame);
@@ -993,6 +1038,19 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
             continue;
         }
 
+        if (const RowIndirectMesh* const indirect = indirectRows_[row].Get(); indirect != nullptr) {
+            // 그릴 수 없는 section은 엔진 기본 머티리얼로 찍는다.
+            bool isChanged = all || defaultChange == RenderMaterialChange::Structure;
+            for (const RenderMaterialId material : indirect->materials) {
+                isChanged =
+                    isChanged || materials.ChangeOf(material) == RenderMaterialChange::Structure;
+            }
+
+            if (isChanged) {
+                RebuildIndirectItems(row, materials);
+            }
+        }
+
         RenderMaterialChange change =
             all ? RenderMaterialChange::Structure : RenderMaterialChange::None;
         const RowSections& sections = rows_[row];
@@ -1089,6 +1147,10 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
 
     groupsMovedThis_.Clear();
     groupsMovedLast_.Clear();
+    for (UniquePtr<RowIndirectMesh>& indirect : indirectRows_) {
+        indirect.Reset();
+    }
+
     for (UniquePtr<RowSplineMesh>& spline : splines_) {
         spline.Reset();
     }
@@ -1755,6 +1817,7 @@ graphics::CullMode RenderScene::ObjectCull(uint32 row) const noexcept {
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
     ++sections.materialStamp;
+    sections.indirectStamp += UsesIndirectMesh(row) ? 0u : 1u;
     MarkSectionsChanged(row);
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
@@ -1961,11 +2024,8 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             continue;
         }
 
-        const bool materialDepth = DepthPassVertexNeeded(material->traits);
         const RenderMeshId mesh = mesh_[row];
-        (void)sections.items.TryPushBack(
-            materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}
-                          : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section});
+        (void)sections.items.TryPushBack(DepthItem(material->traits, mesh, cull, id, section));
         // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰고 temporal 반응성은 머티리얼이
         // 화소마다 정하므로(54.6절) 머티리얼 velocity다(53.5절). motion vector offset을 내면 그
         // pass다(54.7절). 위치 전용 항목은 화소 애니메이션
@@ -2058,6 +2118,7 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
         meshes.RemoveUser(mesh_[row]);
     }
 
+    ReleaseIndirectMesh(row, meshes, materials);
     SetStaticLighting(row, {}, {});
     RowSections& sections = rows_[row];
     for (const RenderMaterialId material : sections.materials) {
@@ -2107,6 +2168,7 @@ void RenderScene::ApplyMeshUpdates(const SceneChangeList& changes, RenderMeshTab
         }
 
         // 새 것의 사용자를 먼저 센다. 두 메시가 같을 수 있다.
+        const bool usedIndirectMesh = UsesIndirectMesh(row);
         const RenderMesh* const mesh = meshes.Find(update.mesh);
         meshes.AddUser(update.mesh);
         meshes.RemoveUser(mesh_[row]);
@@ -2125,7 +2187,125 @@ void RenderScene::ApplyMeshUpdates(const SceneChangeList& changes, RenderMeshTab
         ResetCloth(row);
         UpdateWorldState(row);
         (void)RebuildDrawItems(row, materials);
+        // Polyte에서 보통 메시로 바꾸면 이제부터 간접 메시를 찍는다.
+        rows_[row].indirectStamp += UsesIndirectMesh(row) && !usedIndirectMesh ? 1u : 0u;
         MarkShapeDirty(row, frame);
+    }
+}
+
+void RenderScene::ApplyIndirectMeshes(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                      RenderMaterialTable& materials) noexcept {
+    for (const RenderInstanceIndirectMesh& update : changes.indirectMeshes) {
+        if (!CheckLive(update.id, "indirect mesh")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        if (update.mesh.IsNull()) {
+            rows_[row].indirectStamp += UsesIndirectMesh(row) ? 1u : 0u;
+            ReleaseIndirectMesh(row, meshes, materials);
+            continue;
+        }
+
+        const RenderInstanceKind kind = kind_[row];
+        const RenderMesh* const mesh = meshes.Find(update.mesh);
+        const char* const reason =
+            kind == RenderInstanceKind::Particles || kind == RenderInstanceKind::SkinnedMesh
+                ? "only instances of static meshes have an indirect mesh"
+                : MeshSectionsViolation(kind, mesh, update.sectionMaterials, update.sectionStates,
+                                        materials);
+        if (reason != nullptr) {
+            Violation("indirect mesh", update.id, reason);
+            continue;
+        }
+
+        // 새 것의 사용자를 먼저 센다. 앞의 것과 같을 수 있다.
+        meshes.AddUser(update.mesh);
+        for (const RenderMaterialId material : update.sectionMaterials) {
+            if (!material.IsNull()) {
+                materials.AddUser(material);
+            }
+        }
+
+        ReleaseIndirectMesh(row, meshes, materials);
+        RowIndirectMesh& indirect = *indirectRows_[row];
+        indirect.mesh = update.mesh;
+        (void)indirect.materials.TryAppend(update.sectionMaterials);
+        for (usize section = 0; section < update.sectionMaterials.Size(); ++section) {
+            SectionState state;
+            state.flags = SectionFlagsOf(*mesh, update.sectionStates, section);
+            (void)indirect.states.TryPushBack(state);
+        }
+
+        RebuildIndirectItems(row, materials);
+    }
+}
+
+uint8 RenderScene::SectionFlagsOf(const RenderMesh& mesh, Span<const uint8> states,
+                                  usize section) noexcept {
+    return static_cast<uint8>(
+        (states.IsEmpty() ? 0u : uint32{states[section]}) |
+        (mesh.sections[section].disabled ? uint32{SectionDisabledByMesh} : 0u));
+}
+
+void RenderScene::ReleaseIndirectMesh(uint32 row, RenderMeshTable& meshes,
+                                      RenderMaterialTable& materials) noexcept {
+    RowIndirectMesh* const indirect = indirectRows_[row].Get();
+    if (indirect == nullptr || indirect->mesh.IsNull()) {
+        return;
+    }
+
+    meshes.RemoveUser(indirect->mesh);
+    for (const RenderMaterialId material : indirect->materials) {
+        if (!material.IsNull()) {
+            materials.RemoveUser(material);
+        }
+    }
+
+    indirect->mesh = {};
+    indirect->materials.Clear();
+    indirect->states.Clear();
+    indirect->items.Clear();
+    indirect->waiting = 0;
+}
+
+void RenderScene::RebuildIndirectItems(uint32 row, const RenderMaterialTable& materials) noexcept {
+    RowIndirectMesh* const indirect = indirectRows_[row].Get();
+    if (indirect == nullptr || indirect->mesh.IsNull()) {
+        return;
+    }
+
+    rows_[row].indirectStamp += UsesIndirectMesh(row) ? 1u : 0u;
+    indirect->items.Clear();
+    indirect->waiting = 0;
+    const graphics::CullMode objectCull = ObjectCull(row);
+    for (uint32 section = 0; section < indirect->materials.Size(); ++section) {
+        if (!indirect->states[section].IsDrawn()) {
+            continue;
+        }
+
+        // 판정의 로그는 그리는 메시와 머티리얼 테이블이 남긴다.
+        const MeshSectionMaterial chosen =
+            ChooseMeshSectionMaterial(materials, indirect->materials[section], false);
+        indirect->waiting += chosen.choice == SectionMaterialChoice::Wait ? 1u : 0u;
+        if (chosen.choice != SectionMaterialChoice::Own &&
+            chosen.choice != SectionMaterialChoice::EngineDefault) {
+            continue;
+        }
+
+        // 불투명과 마스크 section만 카드와 voxel에 남는다(DrawItems에서 읽는 것과 같다).
+        const auto& traits = chosen.material->traits;
+        if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits) ||
+            SingleLayerWaterPassNeeded(traits) || SkyPassNeeded(traits)) {
+            continue;
+        }
+
+        const graphics::CullMode cull =
+            chosen.material->state.twoSided ? graphics::CullMode::None : objectCull;
+        (void)indirect->items.TryPushBack(
+            DepthItem(traits, indirect->mesh, cull, chosen.id, section));
+        (void)indirect->items.TryPushBack(
+            DrawItemKey{MeshPass::BasePass, indirect->mesh, cull, chosen.id, section});
     }
 }
 
@@ -2178,6 +2358,7 @@ void RenderScene::SetSections(uint32 row, const RenderMesh* mesh,
                               Span<const uint8> sectionStates,
                               RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
+    sections.hasPolyteMesh = mesh != nullptr && mesh->polyteRow != NoPolyteMesh;
     // 자리는 모두 Reserve가 잡았다.
     keptMaterials_.Clear();
     (void)keptMaterials_.TryAppend(sections.materials.View());
@@ -2197,9 +2378,7 @@ void RenderScene::SetSections(uint32 row, const RenderMesh* mesh,
             }
         }
 
-        state.flags = static_cast<uint8>(
-            (sectionStates.IsEmpty() ? 0u : uint32{sectionStates[section]}) |
-            (mesh->sections[section].disabled ? uint32{SectionDisabledByMesh} : 0u));
+        state.flags = SectionFlagsOf(*mesh, sectionStates, section);
         (void)sections.states.TryPushBack(state);
         if (!sectionMaterials[section].IsNull()) {
             materials.AddUser(sectionMaterials[section]);

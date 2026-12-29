@@ -1,3 +1,4 @@
+#include "CapturedLogs.h"
 #include "MeshDistanceFieldTestData.h"
 #include "RadiaTestScene.h"
 #include "RendererTestInstances.h"
@@ -570,8 +571,110 @@ TEST(RadiaMeshCardTable_TracksMeshes) {
     const RadiaMeshCardSet* set = table.Find(3);
     REQUIRE(set != nullptr && set->cards.Size() == 6);
     CHECK(set->cards[5].direction == 5 && set->boundsMax.x == 50.0f && !set->mostlyTwoSided);
+    CHECK(table.Track(3, cards.desc).Error() == ErrorCode::AlreadyExists);
     table.Untrack(3);
     CHECK(table.Find(3) == nullptr);
+}
+
+// 모양 열쇠가 같은 메시는 카드 한 벌을 나눠 쓴다(53.14.6절). 모두 빠진 뒤에 다시 오면 새 번호다.
+TEST(RadiaMeshCardTable_SameShapeSharesOneSet) {
+    SystemAllocator allocator;
+    renderer_test::CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    constexpr RenderMeshShapeKey Shape{{1, 2}, {3, 4}};
+    constexpr RenderMeshShapeKey OtherVersion{{1, 2}, {3, 5}};
+    RadiaMeshCardTable table(allocator);
+    const BoxCards cards(50.0f);
+    const BoxCards larger(60.0f);
+    REQUIRE(table.Track(0, cards.desc, Shape));
+    REQUIRE(table.Track(2, cards.desc, Shape));
+    REQUIRE(table.Track(3, cards.desc, OtherVersion));
+    REQUIRE(table.Track(4, cards.desc));
+    const uint64 serial = table.Find(0)->serial;
+    CHECK(serial != 0 && table.Find(2) == table.Find(0));
+    CHECK(table.Find(3)->serial != serial && table.Find(4)->serial != serial &&
+          table.Find(3)->serial != table.Find(4)->serial);
+    CHECK(logs.CountAll(LogLevel::Error) == 0);
+
+    // 카드가 다르면 나누지 않는다. 그 메시가 빠져도 앞의 열쇠는 남는다.
+    REQUIRE(table.Track(5, larger.desc, Shape));
+    CHECK(table.Find(5)->serial != serial && table.Find(5)->boundsMax.x == 60.0f);
+    BoxCards moved(50.0f);
+    moved.cards[2].center.x = 1.0f;
+    REQUIRE(table.Track(6, moved.desc, Shape));
+    CHECK(table.Find(6)->serial != serial);
+    CHECK(logs.CountAll(LogLevel::Error) == 2);
+    table.Untrack(5);
+
+    table.Untrack(0);
+    REQUIRE(table.Find(2) != nullptr);
+    CHECK(table.Find(0) == nullptr && table.Find(2)->serial == serial);
+    REQUIRE(table.Track(0, cards.desc, Shape));
+    CHECK(table.Find(0)->serial == serial);
+    table.Untrack(0);
+    table.Untrack(2);
+    REQUIRE(table.Track(2, cards.desc, Shape));
+    CHECK(table.Find(2)->serial != serial && table.Find(2)->cards.Size() == 6);
+}
+
+TEST(RadiaMeshCardTable_SurvivesAllocationFailure) {
+    SystemAllocator backing;
+    constexpr RenderMeshShapeKey Shape{{1, 2}, {3, 4}};
+    const BoxCards cards(50.0f);
+    uint32 failures = 0;
+    for (uint32 attempt = 1; attempt <= 20; ++attempt) {
+        test::NFailAllocator allocator(backing);
+        RadiaMeshCardTable table(allocator);
+        allocator.FailOnAttempt(attempt);
+        auto tracked = table.Track(1, cards.desc, Shape);
+        if (!tracked) {
+            ++failures;
+            CHECK(tracked.Error() == ErrorCode::OutOfMemory && table.Find(1) == nullptr);
+            REQUIRE(table.Track(1, cards.desc, Shape));
+        }
+
+        REQUIRE(table.Track(0, cards.desc, Shape));
+        CHECK(table.Find(0) == table.Find(1));
+    }
+
+    CHECK(failures > 3);
+}
+
+// 카드를 나눠 쓰는 LOD로 바꾸면 놓은 카드가 그대로다. 카드가 다른 메시로 바꾸면 다시 놓는다.
+TEST(RadiaScene_SharedCardsStayAcrossMeshUpdates) {
+    Bench bench;
+    constexpr RenderMeshShapeKey Shape{{1, 2}, {3, 4}};
+    REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(2), bench.mesh.desc));
+    bench.table.Untrack(0);
+    REQUIRE(bench.table.Track(0, bench.cards.desc, Shape));
+    REQUIRE(bench.table.Track(1, bench.cards.desc, Shape));
+    REQUIRE(bench.table.Track(2, bench.cards.desc));
+    const RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
+    REQUIRE(bench.Add(add) && bench.Settle());
+    const uint32 index = bench.radia.MeshCardsOf(0);
+    REQUIRE(index != NoRadiaMeshCards);
+    const uint32 firstCard = bench.radia.MeshCards(index).firstCard;
+    const uint64 serial = bench.radia.MeshCards(index).cardSerial;
+    const uint32 level = bench.LevelOf(0, 0);
+    CHECK(serial == bench.table.Find(1)->serial);
+
+    RenderInstanceMeshUpdate update;
+    update.id = InstanceId(0);
+    update.mesh = BoxMeshId(1);
+    update.sectionMaterials = add.desc.sectionMaterials;
+    update.flags = add.desc.flags;
+    SceneChangeList changes;
+    changes.meshUpdates = Span<const RenderInstanceMeshUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.radia.MeshCardsOf(0) == index && bench.radia.PlacedCount() == 1);
+    CHECK(bench.radia.MeshCards(index).firstCard == firstCard && bench.LevelOf(0, 0) == level);
+
+    update.mesh = BoxMeshId(2);
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.radia.MeshCardsOf(0) != NoRadiaMeshCards);
+    CHECK(bench.radia.PlacedCount() == 1 && bench.radia.CandidateCount() == 1);
+    CHECK(bench.radia.MeshCards(bench.radia.MeshCardsOf(0)).cardSerial ==
+          bench.table.Find(2)->serial);
 }
 
 TEST(RenderMeshTable_Cards) {

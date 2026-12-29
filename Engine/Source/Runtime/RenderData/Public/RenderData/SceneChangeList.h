@@ -302,6 +302,27 @@ struct RenderInstanceMeshUpdate {
     RenderUnbuiltLightmapDesc unbuiltLightmap;
 };
 
+// 간접 조명이 표면을 읽을 때 그릴 메시다(Docs/Design/Renderer 53.14.7절). Radia 카드 캡처와
+// VoxelConeTracing의 voxel화가 그리는 메시 대신 이것을 그린다. 그래서 그리는 LOD가 바뀌어도 카드를
+// 다시 찍지 않는다. 메시 교체 뒤에도 남고, 인스턴스를 빼면 없어진다.
+//
+// mesh가 null이면 그리는 메시로 돌아간다. 그리는 메시가 Polyte이면 쓰지 않는다. section은 이 메시의
+// 것이고 규칙은 RenderInstanceDesc와 같다. materialAssignments와 sectionStateUpdates는 그리는
+// 메시만 고치므로, 머티리얼이나 숨긴 section이 바뀌면 이것도 다시 보낸다.
+//
+// 오류: 살아 있지 않은 인스턴스나 메시, 입자와 skinned 인스턴스, 본이 있는 메시, 맞지 않는 section
+// 목록이면 Error를 남기고 이 갱신만 버린다(앞의 간접 메시가 남는다).
+//
+// 사용 예:
+//   const RenderInstanceIndirectMesh indirect{id, coarseMesh, materials, {}};
+//   changes.indirectMeshes = Span<const RenderInstanceIndirectMesh>(&indirect, 1);
+struct RenderInstanceIndirectMesh {
+    RenderInstanceId id;
+    RenderMeshId mesh;
+    Span<const RenderMaterialId> sectionMaterials;
+    Span<const uint8> sectionStates;
+};
+
 // 변환 갱신이다. teleport면 이전 변환을 새 값으로 리셋한다(velocity 0 — 4.2절).
 struct RenderInstanceTransform {
     RenderInstanceId id;
@@ -369,6 +390,8 @@ struct SceneChangeList {
     Span<const RenderInstanceAdd> adds;
     // 추가 뒤, 변환 앞에 적용한다. 뒤의 갱신은 모두 새 메시에 견준다.
     Span<const RenderInstanceMeshUpdate> meshUpdates;
+    // 메시 교체 뒤에 적용한다. 경로 추적은 읽지 않으므로 누적이 이어진다.
+    Span<const RenderInstanceIndirectMesh> indirectMeshes;
     Span<const RenderInstanceTransform> transforms;
     // 인스턴스 묶음 갱신(55.2절 — 인스턴스 추가와 변환 뒤에 적용)이다. 추가한 packet에 갱신이
     // 없으면 자리가 0개인 묶음이다.
@@ -503,7 +526,10 @@ struct SceneChangeList {
 //
 // 사용 예(받아들여진 packet마다):
 //   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
-inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+//
+// HasDrawnSceneChanges는 간접 메시만 뺀 것이다. 간접 메시를 읽지 않는 그림(경로 추적의 누적)이
+// 본다.
+inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
         !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
@@ -543,6 +569,10 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
            changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
+}
+
+inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+    return HasDrawnSceneChanges(changes) || !changes.indirectMeshes.IsEmpty();
 }
 
 // 장면을 바꾸지 않지만 렌더러가 한 번은 받아야 하는 요청이 있는지다. 그릴 view와 바뀜이 없는

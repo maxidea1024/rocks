@@ -41,6 +41,12 @@ Result<void> SectionUvDensitiesOf(Span<const uint32> sectionMaterialIndices,
     return Result<void>::Success();
 }
 
+// 같은 에셋, 같은 판의 LOD들이 함께 갖는 열쇠다.
+render::RenderMeshShapeKey ShapeKeyOf(const AssetId& asset, const ObjectHandle& object) noexcept {
+    return {{asset.value.high, asset.value.low},
+            {object.registry, (uint64{object.slot} << 32) | object.generation}};
+}
+
 } // namespace
 
 const char* MeshRenderStateName(MeshRenderState state) noexcept {
@@ -63,7 +69,7 @@ const char* MeshRenderStateName(MeshRenderState state) noexcept {
 MeshRenderCache::MeshRenderCache(Allocator& allocator, AssetManager& manager,
                                  render::RenderLane& lane) noexcept
     : allocator_(allocator), manager_(manager), lane_(lane), entries_(allocator),
-      handles_(allocator) {
+      handles_(allocator), distanceFieldSources_(allocator) {
 }
 
 MeshRenderCache::~MeshRenderCache() noexcept {
@@ -351,6 +357,7 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
 
                 entry.distanceField = Move(storage.Value());
                 entry.staticStreams->desc.distanceField = &entry.distanceField->desc;
+                entry.staticStreams->desc.shapeKey = ShapeKeyOf(key.asset, object);
             }
 
             if (asset.distanceField.IsPresent() && asset.cards.IsPresent()) {
@@ -530,18 +537,36 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
 void MeshRenderCache::OpenDistanceFieldSource(
     const RenderMeshKey& key, Entry& entry,
     Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept {
-    auto source = StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
-    if (!source) {
+    const ObjectHandle object = entry.lease.Object();
+    ErrorCode error = ErrorCode::None;
+    auto shared = distanceFieldSources_.FindOrAdd(object);
+    if (!shared) {
+        error = shared.Error();
+    } else {
+        DistanceFieldSource& field = *shared.Value().value;
+        if (field.users == 0) {
+            auto source =
+                StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
+            field.source = source ? source.Value() : nullptr;
+            error = source ? ErrorCode::None : source.Error();
+        }
+
+        ++field.users;
+        entry.distanceFieldObject = object;
+        entry.distanceFieldSource = field.source;
+        entry.distanceField->desc.source = field.source;
+    }
+
+    if (entry.distanceFieldSource == nullptr) {
         KeepCoarsestDistanceFieldMip(*entry.distanceField);
+    }
+
+    if (error != ErrorCode::None) {
         Log::Warning(LogMeshRenderCache,
                      "The distance field of static mesh {Asset} cannot be streamed ({Error}); only "
                      "its coarsest mip is used",
-                     key.asset, ErrorCodeName(source.Error()));
-        return;
+                     key.asset, ErrorCodeName(error));
     }
-
-    entry.distanceFieldSource = source.Value();
-    entry.distanceField->desc.source = source.Value();
 }
 
 Result<void>
@@ -607,15 +632,24 @@ void MeshRenderCache::OpenPolyteSource(
 }
 
 void MeshRenderCache::ReleaseSources(Entry& entry) noexcept {
-    StreamedBulkRenderStreamSource** const sources[] = {&entry.distanceFieldSource,
-                                                        &entry.polyteSource};
-    for (StreamedBulkRenderStreamSource** source : sources) {
-        if (*source != nullptr) {
-            (*source)->Detach();
-            (*source)->Drop();
-            *source = nullptr;
+    const auto close = [](StreamedBulkRenderStreamSource* source) noexcept {
+        if (source != nullptr) {
+            source->Detach();
+            source->Drop();
         }
+    };
+    close(entry.polyteSource);
+    entry.polyteSource = nullptr;
+    entry.distanceFieldSource = nullptr;
+    DistanceFieldSource* const field = entry.distanceFieldObject.IsNull()
+                                           ? nullptr
+                                           : distanceFieldSources_.Find(entry.distanceFieldObject);
+    if (field != nullptr && --field->users == 0) {
+        close(field->source);
+        (void)distanceFieldSources_.Erase(entry.distanceFieldObject);
     }
+
+    entry.distanceFieldObject = {};
 }
 
 void MeshRenderCache::NoteAddSent(const RenderMeshKey& key) noexcept {

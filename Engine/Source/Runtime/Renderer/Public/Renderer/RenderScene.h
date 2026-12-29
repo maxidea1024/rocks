@@ -286,6 +286,12 @@ public:
         return mesh_[row];
     }
 
+    // 카드 캡처와 voxel화가 그릴 메시다(RenderInstanceIndirectMesh — 53.14.7절). 따로 받지 않았거나
+    // 그리는 메시가 Polyte이면 Mesh(row)다.
+    RenderMeshId IndirectMesh(uint32 row) const noexcept {
+        return UsesIndirectMesh(row) ? indirectRows_[row]->mesh : mesh_[row];
+    }
+
     // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles와 SplineMesh 행은 호출자가 준 값
     // — 53.13절, 56.2절).
     const RenderLocalBounds& LocalBounds(uint32 row) const noexcept {
@@ -427,10 +433,21 @@ public:
         return rows_[row].waiting != 0;
     }
 
-    // 행의 모습을 정하는 머티리얼의 배정·판정·렌더 상태를 다시 본 횟수다. 값이 바뀌었으면 찍어 둔
-    // 표면(Radia surface cache — 37.5f절)을 다시 찍는다.
+    // 그리는 section의 머티리얼 배정·판정·렌더 상태를 다시 본 횟수다. 값이 바뀌었으면 그것으로 만든
+    // 것(광선 장면의 섹션 자료)을 다시 만든다.
     uint64 MaterialStamp(uint32 row) const noexcept {
         return rows_[row].materialStamp;
+    }
+
+    // IndirectDrawItems로 찍은 표면이 달라졌을 수 있는 횟수다. 값이 바뀌었으면 찍어 둔 표면(Radia
+    // surface cache — 37.5f절)을 다시 찍는다. 간접 메시가 있으면 그리는 메시를 바꿔도 그대로다.
+    uint64 IndirectStamp(uint32 row) const noexcept {
+        return rows_[row].indirectStamp;
+    }
+
+    // IndirectDrawItems에 머티리얼을 기다리는(Wait) section이 있는가다.
+    bool HasWaitingIndirectSections(uint32 row) const noexcept {
+        return UsesIndirectMesh(row) ? indirectRows_[row]->waiting != 0 : HasWaitingSections(row);
     }
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(SetViewDistanceScale).
@@ -485,6 +502,12 @@ public:
     // MaterialDepth·Velocity·MaterialVelocity·BasePass 순).
     Span<const DrawItemKey> DrawItems(uint32 row) const noexcept {
         return rows_[row].items.View();
+    }
+
+    // 카드 캡처와 voxel화가 그릴 항목이다. 간접 메시를 쓰면 그 메시의 깊이 항목과 BasePass
+    // 항목뿐이고(라이트맵 없음), 아니면 DrawItems(row)다.
+    Span<const DrawItemKey> IndirectDrawItems(uint32 row) const noexcept {
+        return UsesIndirectMesh(row) ? indirectRows_[row]->items.View() : rows_[row].items.View();
     }
 
     // 변위 한도가 없는 WPO가 켜져 있는가다. bounds 밖으로 움직일 수 있어 bounds로 버리지 못한다.
@@ -789,6 +812,21 @@ private:
     const char* MeshUpdateViolation(const RenderInstanceMeshUpdate& update,
                                     const RenderMeshTable& meshes,
                                     const RenderMaterialTable& materials) const noexcept;
+    // section의 상태 플래그와 메시가 끈 표시를 합친 값이다.
+    static uint8 SectionFlagsOf(const RenderMesh& mesh, Span<const uint8> states,
+                                usize section) noexcept;
+    void ApplyIndirectMeshes(const SceneChangeList& changes, RenderMeshTable& meshes,
+                             RenderMaterialTable& materials) noexcept;
+    // 간접 메시와 머티리얼의 사용자를 놓고 비운다. 없으면 아무것도 하지 않는다.
+    void ReleaseIndirectMesh(uint32 row, RenderMeshTable& meshes,
+                             RenderMaterialTable& materials) noexcept;
+    // 간접 메시의 항목을 다시 만든다. 없으면 아무것도 하지 않는다.
+    void RebuildIndirectItems(uint32 row, const RenderMaterialTable& materials) noexcept;
+    bool UsesIndirectMesh(uint32 row) const noexcept {
+        return indirectRows_[row] != nullptr && !indirectRows_[row]->mesh.IsNull() &&
+               !rows_[row].hasPolyteMesh;
+    }
+
     // 이번 적용이 이미 추가하거나 고친 행도 뺄 수 있다.
     void RemoveTouchedRow(uint32 row, RenderMeshTable& meshes,
                           RenderMaterialTable& materials) noexcept;
@@ -839,8 +877,26 @@ private:
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
         bool distanceField = false;
         PolyteMaterials polyte = PolyteMaterials::Unsupported;
+        // 그리는 메시가 Polyte를 가졌는가다.
+        bool hasPolyteMesh = false;
         // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
         uint64 materialStamp = 0;
+        uint64 indirectStamp = 0;
+    };
+
+    // 행 하나의 간접 메시다(53.14.7절). mesh가 null이면 쓰지 않는다.
+    struct RowIndirectMesh {
+        explicit RowIndirectMesh(Allocator& allocator) noexcept
+            : materials(allocator), states(allocator), items(allocator) {
+        }
+
+        RenderMeshId mesh;
+        Array<RenderMaterialId> materials;
+        // section마다의 RenderSectionStateFlag와 메시가 끈 표시다.
+        Array<SectionState> states;
+        Array<DrawItemKey> items;
+        // 지금 Wait인 section 수다.
+        uint32 waiting = 0;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
@@ -975,6 +1031,8 @@ private:
     // 이번 프레임과 직전 프레임에 자리가 움직인 묶음 행이다.
     Array<uint32> groupsMovedThis_;
     Array<uint32> groupsMovedLast_;
+    // 간접 메시를 받은 행의 자료다. 한 번도 받지 않은 행은 null이다.
+    Array<UniquePtr<RowIndirectMesh>> indirectRows_;
     // SplineMesh 행의 자료다. 한 번도 그 종류가 아니었던 행은 null이다.
     Array<UniquePtr<RowSplineMesh>> splines_;
     // 이번 프레임과 직전 프레임에 휜 행이다.
