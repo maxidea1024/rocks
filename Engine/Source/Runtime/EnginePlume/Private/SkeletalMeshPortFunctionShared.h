@@ -22,6 +22,11 @@
 // FNDITransformHandler).
 namespace rocks::skeletal_mesh_port_vm {
 
+// 단위 축이다(표면·정점 함수의 메시 없음 기저 — UE FVector3f::{XAxis, YAxis, ZAxis}).
+inline constexpr Vec3 AxisX(1.0f, 0.0f, 0.0f);
+inline constexpr Vec3 AxisY(0.0f, 1.0f, 0.0f);
+inline constexpr Vec3 AxisZ(0.0f, 0.0f, 1.0f);
+
 using plume_port_vm::Barycentric;
 using plume_port_vm::Basis;
 using plume_port_vm::ClampIndex;

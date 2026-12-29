@@ -374,7 +374,7 @@ Result<void> BuildSampling(const SkeletalMesh& mesh, Span<const uint32> sourceLo
 }
 
 // 표와 영역을 비운다(실패 뒤).
-void ClearSampling(SkeletalMeshRenderData& renderData) noexcept {
+void ClearSkeletalSampling(SkeletalMeshRenderData& renderData) noexcept {
     for (SkinnedRenderLod& lod : renderData.lods) {
         mesh_alias_table::ClearTable(lod.areaWeightedSampling);
     }
@@ -389,7 +389,7 @@ Result<void> BuildSkeletalMeshSampling(const SkeletalMesh& mesh, Span<const uint
                                        Span<const ClothingData* const> clothing, Allocator& scratch,
                                        SkeletalMeshRenderData& renderData,
                                        Array<uint32>& warnedRegions) noexcept {
-    ClearSampling(renderData);
+    ClearSkeletalSampling(renderData);
     if (sourceLods.Size() != renderData.lods.Size() || lodBytes.Size() != renderData.lods.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -397,7 +397,7 @@ Result<void> BuildSkeletalMeshSampling(const SkeletalMesh& mesh, Span<const uint
     Result<void> built =
         BuildSampling(mesh, sourceLods, lodBytes, clothing, scratch, renderData, warnedRegions);
     if (!built) {
-        ClearSampling(renderData);
+        ClearSkeletalSampling(renderData);
     }
 
     return built;

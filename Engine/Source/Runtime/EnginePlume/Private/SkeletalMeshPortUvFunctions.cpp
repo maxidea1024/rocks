@@ -11,9 +11,10 @@ namespace rocks::skeletal_mesh_port_vm {
 
 namespace {
 
-namespace names = skeletal_mesh_port;
+namespace skeletal_names = skeletal_mesh_port;
 
-constexpr PlumeUvLookupSlots LookupSlots{names::Vec3Slots, 0, names::TriCoordSlots};
+constexpr PlumeUvLookupSlots LookupSlots{skeletal_names::Vec3Slots, 0,
+                                         skeletal_names::TriCoordSlots};
 
 } // namespace
 

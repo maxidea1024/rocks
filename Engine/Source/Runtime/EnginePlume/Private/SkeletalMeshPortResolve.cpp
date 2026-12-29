@@ -28,6 +28,8 @@
 // ConvertToValid).
 namespace rocks {
 
+namespace skeletal_mesh_port_resolve_file {
+
 namespace {
 
 // 찾기 단계를 보는 모드인가(UE if … else if 사슬의 모드 조건).
@@ -324,6 +326,8 @@ Result<void> FromWorld(const SkeletalMeshPortResolveInput& input,
 
 } // namespace
 
+} // namespace skeletal_mesh_port_resolve_file
+
 Result<void> ResolveSkeletalMeshPortSource(const SkeletalMeshPortResolveInput& input,
                                            SkeletalMeshPortFound& out) noexcept {
     out.component = ObjectHandle{};
@@ -334,11 +338,11 @@ Result<void> ResolveSkeletalMeshPortSource(const SkeletalMeshPortResolveInput& i
     const SkeletalMeshPortSettings& settings = *input.settings;
     if (!settings.meshParameter.IsEmpty()) {
         // 1: 묶였으면 모드와 상관없이 그 길만 본다(2–5를 보지 않는다).
-        if (auto user = FromUserValue(input, out); !user) {
+        if (auto user = skeletal_mesh_port_resolve_file::FromUserValue(input, out); !user) {
             return user;
         }
     } else if (input.world != nullptr) {
-        if (auto world = FromWorld(input, out); !world) {
+        if (auto world = skeletal_mesh_port_resolve_file::FromWorld(input, out); !world) {
             return world;
         }
     }
@@ -349,9 +353,10 @@ Result<void> ResolveSkeletalMeshPortSource(const SkeletalMeshPortResolveInput& i
     }
 
     // 6: 기본 메시.
-    if (UsesStep(settings.sourceMode, PlumeSkeletalMeshSourceMode::DefaultMeshOnly) &&
+    if (skeletal_mesh_port_resolve_file::UsesStep(settings.sourceMode,
+                                                  PlumeSkeletalMeshSourceMode::DefaultMeshOnly) &&
         !settings.defaultMesh.IsNull()) {
-        return SoftMesh(settings.defaultMesh, out);
+        return skeletal_mesh_port_resolve_file::SoftMesh(settings.defaultMesh, out);
     }
 
     // 7: 편집 World의 미리보기 메시(모든 모드 — UE !IsGameWorld). 편집기 데이터 빌드가 아니면
@@ -360,7 +365,7 @@ Result<void> ResolveSkeletalMeshPortSource(const SkeletalMeshPortResolveInput& i
     const bool editorWorld = world != nullptr && (world->Kind() == WorldKind::Editor ||
                                                   world->Kind() == WorldKind::Preview);
     if (editorWorld && !settings.previewMesh.IsNull()) {
-        return SoftMesh(settings.previewMesh, out);
+        return skeletal_mesh_port_resolve_file::SoftMesh(settings.previewMesh, out);
     }
 
     return Result<void>::Success();

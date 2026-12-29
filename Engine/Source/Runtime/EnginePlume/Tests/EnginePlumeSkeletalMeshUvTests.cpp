@@ -402,7 +402,7 @@ TEST(EnginePlumeSkeletalMeshUv_UvSetOutOfRange) {
     REQUIRE(instance != nullptr);
     UvLookupCompiled lookup(rig.allocator);
     REQUIRE(lookup.ready);
-    int32 warnings = 0;
+    usize warnings = 0;
     for (const int32 uvSet : {1, -5}) {
         SkeletalMeshPortSettings settings = SkinnedSettings(rig, Mode::Default, MeshUvQuad);
         settings.uvSetIndex = uvSet;

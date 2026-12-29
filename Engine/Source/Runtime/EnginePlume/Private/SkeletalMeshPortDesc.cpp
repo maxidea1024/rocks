@@ -19,9 +19,11 @@
 // 설명이고, UE에 설명이 없는 함수는 영어 한 줄이다. 대상은 모두 CPU다(GPU 전용 둘은 PU9).
 namespace rocks {
 
+namespace skeletal_mesh_port_desc_file {
+
 namespace {
 
-namespace names = skeletal_mesh_port;
+namespace skeletal_names = skeletal_mesh_port;
 
 // UE 서명 기본값 FVector3f(1.0f / 3.0f)다.
 constexpr float ThirdBary[] = {1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f};
@@ -236,49 +238,49 @@ constexpr PlumePortFunction SkeletalMeshFunction(StringView name,
                              .specifiers = {},
                              .description = description,
                              .experimentalMessage = {},
-                             .version = names::FunctionVersion,
+                             .version = skeletal_names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
                              .flags = flags};
 }
 
 constexpr PlumePortFunction SkeletalMeshPortFunctions[] = {
-    SkeletalMeshFunction(names::GetPreSkinnedLocalBounds, {}, LocalBoundsOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetPreSkinnedLocalBounds, {}, LocalBoundsOutArgs,
                          {"Plume.SkeletalMeshPort.GetPreSkinnedLocalBounds",
                           "Returns the local bounds of the Skeletal Mesh"},
                          Member),
     // 삼각형(UE GetTriangleSamplingFunctions).
-    SkeletalMeshFunction(names::RandomTriCoord, RandInArgs, CoordOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomTriCoord, RandInArgs, CoordOutArgs,
                          {"Plume.SkeletalMeshPort.RandomTriCoord",
                           "Returns a random filtered triangle coordinate, area weighted when the "
                           "regions or the LOD support uniformly distributed sampling."},
                          Random),
-    SkeletalMeshFunction(names::IsValidTriCoord, CoordInArgs, IsValidOutArgs,
+    SkeletalMeshFunction(skeletal_names::IsValidTriCoord, CoordInArgs, IsValidOutArgs,
                          {"Plume.SkeletalMeshPort.IsValidTriCoord",
                           "Determine if this tri coordinate's triangle index is valid for this "
                           "mesh. Note that this only checks the mesh index buffer size and does "
                           "not include any filtering settings."},
                          Member),
     SkeletalMeshFunction(
-        names::GetTriangleData, CoordInArgs, BindPoseOutArgs,
+        skeletal_names::GetTriangleData, CoordInArgs, BindPoseOutArgs,
         {"Plume.SkeletalMeshPort.GetTriangleData", "Returns bind pose triangle data."}, Member),
-    SkeletalMeshFunction(names::GetTriangleIndices, TriangleInArgs, IndicesOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetTriangleIndices, TriangleInArgs, IndicesOutArgs,
                          {"Plume.SkeletalMeshPort.GetTriangleIndices",
                           "Returns the three vertex indices of the triangle."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleData, CoordInArgs, SkinnedOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleData, CoordInArgs, SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleData",
                           "Returns skinning dependant data for the passed MeshTriCoord in local "
                           "space. All outputs are optional and you will incur zero to minimal "
                           "cost if they are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleDataWS, CoordInArgs, SkinnedOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleDataWS, CoordInArgs, SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleDataWS",
                           "Returns skinning dependant data for the passed MeshTriCoord in world "
                           "space. All outputs are optional and you will incur zero to minimal "
                           "cost if they are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleDataInterpolated, CoordInterpInArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleDataInterpolated, CoordInterpInArgs,
                          SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleDataInterpolated",
                           "Returns skinning dependant data for the passed MeshTriCoord in local "
@@ -286,7 +288,7 @@ constexpr PlumePortFunction SkeletalMeshPortFunctions[] = {
                           "are optional and you will incur zero to minimal cost if they are not "
                           "connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleDataWSInterpolated, CoordInterpInArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleDataWSInterpolated, CoordInterpInArgs,
                          SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleDataWSInterpolated",
                           "Returns skinning dependant data for the passed MeshTriCoord in world "
@@ -294,92 +296,94 @@ constexpr PlumePortFunction SkeletalMeshPortFunctions[] = {
                           "are optional and you will incur zero to minimal cost if they are not "
                           "connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleVertexData, TriangleInArgs, TriangleVertexOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleVertexData, TriangleInArgs,
+                         TriangleVertexOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleVertexData",
                           "Returns the skinned data of the three vertices of the triangle in local "
                           "space."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleVertexDataWS, TriangleInArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleVertexDataWS, TriangleInArgs,
                          TriangleVertexOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleVertexDataWS",
                           "Returns the skinned data of the three vertices of the triangle in world "
                           "space."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleVertexDataInterpolated, TriangleInterpInArgs,
-                         TriangleVertexOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleVertexDataInterpolated,
+                         TriangleInterpInArgs, TriangleVertexOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleVertexDataInterpolated",
                           "Returns the skinned data of the three vertices of the triangle in local "
                           "space, interpolated between the previous and current frame."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedTriangleVertexDataWSInterpolated, TriangleInterpInArgs,
-                         TriangleVertexOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedTriangleVertexDataWSInterpolated,
+                         TriangleInterpInArgs, TriangleVertexOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedTriangleVertexDataWSInterpolated",
                           "Returns the skinned data of the three vertices of the triangle in world "
                           "space, interpolated between the previous and current frame."},
                          Member),
-    SkeletalMeshFunction(names::GetTriColor, CoordInArgs, ColorOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetTriColor, CoordInArgs, ColorOutArgs,
                          {"Plume.SkeletalMeshPort.GetTriColor",
                           "Returns the interpolated vertex color at the triangle coordinate, white "
                           "when the mesh has no vertex colors."},
                          Member),
-    SkeletalMeshFunction(names::GetTriUV, CoordUvInArgs, UvOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetTriUV, CoordUvInArgs, UvOutArgs,
                          {"Plume.SkeletalMeshPort.GetTriUV",
                           "Returns the interpolated UV of the UV set at the triangle coordinate."},
                          Member),
-    SkeletalMeshFunction(names::GetTriCoordVertices, TriangleIndexInArgs, TriangleVerticesOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetTriCoordVertices, TriangleIndexInArgs,
+                         TriangleVerticesOutArgs,
                          {"Plume.SkeletalMeshPort.GetTriCoordVertices",
                           "Takes the TriangleIndex from a MeshTriCoord and returns the vertices "
                           "for that triangle."},
                          Member),
-    SkeletalMeshFunction(names::RandomTriangle, RandInArgs, CoordOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomTriangle, RandInArgs, CoordOutArgs,
                          {"Plume.SkeletalMeshPort.RandomTriangle",
                           "Returns a random triangle coordinate from the whole LOD, area weighted "
                           "when the LOD supports uniformly distributed sampling."},
                          Random),
     SkeletalMeshFunction(
-        names::GetTriangleCount, {}, CountOutArgs,
+        skeletal_names::GetTriangleCount, {}, CountOutArgs,
         {"Plume.SkeletalMeshPort.GetTriangleCount", "Returns the number of triangles in the LOD."},
         Member),
-    SkeletalMeshFunction(names::RandomFilteredTriangle, RandInArgs, CoordOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomFilteredTriangle, RandInArgs, CoordOutArgs,
                          {"Plume.SkeletalMeshPort.RandomFilteredTriangle",
                           "Returns a random triangle coordinate from the sampling regions, or the "
                           "whole LOD when there are none."},
                          Random),
-    SkeletalMeshFunction(names::GetFilteredTriangleCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredTriangleCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredTriangleCount",
                           "Returns the number of triangles in the sampling regions, or the whole "
                           "LOD when there are none."},
                          Member),
-    SkeletalMeshFunction(names::GetFilteredTriangle, FilteredTriangleInArgs, CoordOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredTriangle, FilteredTriangleInArgs, CoordOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredTriangle",
                           "Returns the triangle coordinate at the index in the filtered triangle "
                           "list."},
                          Member),
-    SkeletalMeshFunction(names::GetTriangleCoordAtUV, UvAtInArgs, UvLookupOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetTriangleCoordAtUV, UvAtInArgs, UvLookupOutArgs,
                          {"Plume.SkeletalMeshPort.GetTriangleCoordAtUV",
                           "Returns the first triangle coordinate at the UV."},
                          Member),
-    SkeletalMeshFunction(names::GetTriangleCoordInAabb, UvInAabbInArgs, UvLookupOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetTriangleCoordInAabb, UvInAabbInArgs, UvLookupOutArgs,
                          {"Plume.SkeletalMeshPort.GetTriangleCoordInAabb",
                           "Returns the first triangle coordinate overlapping the UV box."},
                          Member),
     // 정점(UE GetVertexSamplingFunctions).
     SkeletalMeshFunction(
-        names::GetVertexData, VertexInArgs, BindPoseOutArgs,
+        skeletal_names::GetVertexData, VertexInArgs, BindPoseOutArgs,
         {"Plume.SkeletalMeshPort.GetVertexData", "Returns bind pose for the vertex"}, Member),
-    SkeletalMeshFunction(names::GetSkinnedVertexData, VertexInArgs, SkinnedOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedVertexData, VertexInArgs, SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedVertexData",
                           "Returns skinning dependant data for the passed vertex in local space. "
                           "All outputs are optional and you will incur zero to minimal cost if "
                           "they are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedVertexDataWS, VertexInArgs, SkinnedOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedVertexDataWS, VertexInArgs, SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedVertexDataWS",
                           "Returns skinning dependant data for the passed vertex in world space. "
                           "All outputs are optional and you will incur zero to minimal cost if "
                           "they are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedVertexDataInterpolated, VertexInterpInArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedVertexDataInterpolated, VertexInterpInArgs,
                          SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedVertexDataInterpolated",
                           "Returns skinning dependant data for the passed vertex in local space, "
@@ -387,7 +391,7 @@ constexpr PlumePortFunction SkeletalMeshPortFunctions[] = {
                           "optional and you will incur zero to minimal cost if they are not "
                           "connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedVertexDataInterpolatedWS, VertexInterpInArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedVertexDataInterpolatedWS, VertexInterpInArgs,
                          SkinnedOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedVertexDataInterpolatedWS",
                           "Returns skinning dependant data for the passed vertex in world space, "
@@ -395,145 +399,148 @@ constexpr PlumePortFunction SkeletalMeshPortFunctions[] = {
                           "optional and you will incur zero to minimal cost if they are not "
                           "connected."},
                          Member),
-    SkeletalMeshFunction(names::GetVertexColor, VertexInArgs, ColorOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetVertexColor, VertexInArgs, ColorOutArgs,
                          {"Plume.SkeletalMeshPort.GetVertexColor",
                           "Returns the vertex color, white when the mesh has no vertex colors."},
                          Member),
     SkeletalMeshFunction(
-        names::GetVertexUV, VertexUvInArgs, UvOutArgs,
+        skeletal_names::GetVertexUV, VertexUvInArgs, UvOutArgs,
         {"Plume.SkeletalMeshPort.GetVertexUV", "Returns the UV of the UV set at the vertex."},
         Member),
-    SkeletalMeshFunction(names::IsValidVertex, VertexInArgs, IsValidOutArgs,
+    SkeletalMeshFunction(skeletal_names::IsValidVertex, VertexInArgs, IsValidOutArgs,
                          {"Plume.SkeletalMeshPort.IsValidVertex",
                           "Returns true if the vertex index is valid for the LOD."},
                          Member),
     SkeletalMeshFunction(
-        names::RandomVertex, RandInArgs, VertexOutArgs,
+        skeletal_names::RandomVertex, RandInArgs, VertexOutArgs,
         {"Plume.SkeletalMeshPort.RandomVertex", "Returns a random vertex of the LOD."}, Random),
     SkeletalMeshFunction(
-        names::GetVertexCount, {}, CountOutArgs,
+        skeletal_names::GetVertexCount, {}, CountOutArgs,
         {"Plume.SkeletalMeshPort.GetVertexCount", "Returns the number of vertices in the LOD."},
         Member),
-    SkeletalMeshFunction(names::IsValidFilteredVertex, VertexInArgs, IsValidOutArgs,
+    SkeletalMeshFunction(skeletal_names::IsValidFilteredVertex, VertexInArgs, IsValidOutArgs,
                          {"Plume.SkeletalMeshPort.IsValidFilteredVertex",
                           "Returns true if the vertex index is valid for the LOD."},
                          Member),
-    SkeletalMeshFunction(names::RandomFilteredVertex, RandInArgs, VertexOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomFilteredVertex, RandInArgs, VertexOutArgs,
                          {"Plume.SkeletalMeshPort.RandomFilteredVertex",
                           "Returns a random vertex from the sampling regions, or the whole LOD "
                           "when there are none."},
                          Random),
-    SkeletalMeshFunction(names::GetFilteredVertexCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredVertexCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredVertexCount",
                           "Returns the number of vertices in the sampling regions, or the whole "
                           "LOD when there are none."},
                          Member),
-    SkeletalMeshFunction(names::GetFilteredVertex, FilteredIndexInArgs, VertexOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredVertex, FilteredIndexInArgs, VertexOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredVertex",
                           "Returns the vertex at the index in the filtered vertex list."},
                          Member),
     // 뼈(UE GetSkeletonSamplingFunctions).
-    SkeletalMeshFunction(names::GetSkinnedBoneData, BoneInArgs, BoneDataOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedBoneData, BoneInArgs, BoneDataOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedBoneData",
                           "Returns skinning dependant data for the bone in local space. All "
                           "outputs are optional and you will incur zero to minimal cost if they "
                           "are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedBoneDataWS, BoneInArgs, BoneDataOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedBoneDataWS, BoneInArgs, BoneDataOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedBoneDataWS",
                           "Returns skinning dependant data for the bone in world space. All "
                           "outputs are optional and you will incur zero to minimal cost if they "
                           "are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedBoneDataInterpolated, BoneInterpInArgs, BoneDataOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedBoneDataInterpolated, BoneInterpInArgs,
+                         BoneDataOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedBoneDataInterpolated",
                           "Returns skinning dependant data for the bone in local space. "
                           "Interpolated between this frame and the previous based on passed "
                           "interpolation factor. All outputs are optional and you will incur zero "
                           "to minimal cost if they are not connected."},
                          Member),
-    SkeletalMeshFunction(names::GetSkinnedBoneDataWSInterpolated, BoneInterpInArgs, BoneDataOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetSkinnedBoneDataWSInterpolated, BoneInterpInArgs,
+                         BoneDataOutArgs,
                          {"Plume.SkeletalMeshPort.GetSkinnedBoneDataWSInterpolated",
                           "Returns skinning dependant data for the bone in world space. "
                           "Interpolated between this frame and the previous based on passed "
                           "interpolation factor. All outputs are optional and you will incur zero "
                           "to minimal cost if they are not connected."},
                          Member),
-    SkeletalMeshFunction(names::IsValidBone, BoneInArgs, IsValidOutArgs,
+    SkeletalMeshFunction(skeletal_names::IsValidBone, BoneInArgs, IsValidOutArgs,
                          {"Plume.SkeletalMeshPort.IsValidBone",
                           "Determine if this bone index is valid for this mesh's skeleton."},
                          Member),
     SkeletalMeshFunction(
-        names::RandomBone, RandInArgs, BoneOutArgs,
+        skeletal_names::RandomBone, RandInArgs, BoneOutArgs,
         {"Plume.SkeletalMeshPort.RandomBone", "Returns a random bone, skipping the excluded bone."},
         Random),
-    SkeletalMeshFunction(names::GetBoneCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetBoneCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetBoneCount",
                           "Returns the number of bones in the skeletal mesh."},
                          Member),
-    SkeletalMeshFunction(names::GetParentBone, BoneIndexInArgs, ParentOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetParentBone, BoneIndexInArgs, ParentOutArgs,
                          {"Plume.SkeletalMeshPort.GetParentBone",
                           "Returns the parent bone index for the given bone, -1 if no parent "
                           "exists."},
                          Member),
-    SkeletalMeshFunction(names::RandomFilteredBone, RandInArgs, BoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomFilteredBone, RandInArgs, BoneOutArgs,
                          {"Plume.SkeletalMeshPort.RandomFilteredBone",
                           "Returns a random bone from the filtered bone list."},
                          Random),
-    SkeletalMeshFunction(names::GetFilteredBoneCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredBoneCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredBoneCount",
                           "Returns the number of filtered bones in the DI list."},
                          Member),
-    SkeletalMeshFunction(names::GetFilteredBone, SpacedBoneIndexInArgs, BoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredBone, SpacedBoneIndexInArgs, BoneOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredBone",
                           "Gets the bone at the passed index in the DI's filter bones list."},
                          Member),
-    SkeletalMeshFunction(names::RandomUnfilteredBone, RandInArgs, BoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomUnfilteredBone, RandInArgs, BoneOutArgs,
                          {"Plume.SkeletalMeshPort.RandomUnfilteredBone",
                           "Returns a random bone that is not in the filtered bone list, skipping "
                           "the excluded bone."},
                          Random),
-    SkeletalMeshFunction(names::GetUnfilteredBoneCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetUnfilteredBoneCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetUnfilteredBoneCount",
                           "Returns the number of unfiltered bones (i.e. the exclusion of filtered "
                           "bones) in the DI list."},
                          Member),
-    SkeletalMeshFunction(names::GetUnfilteredBone, SpacedBoneIndexInArgs, BoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetUnfilteredBone, SpacedBoneIndexInArgs, BoneOutArgs,
                          {"Plume.SkeletalMeshPort.GetUnfilteredBone",
                           "Gets the bone at the passed index from the exclusion of the DI's "
                           "filter bones list."},
                          Member),
     // 소켓.
-    SkeletalMeshFunction(names::RandomFilteredSocket, RandInArgs, SocketBoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomFilteredSocket, RandInArgs, SocketBoneOutArgs,
                          {"Plume.SkeletalMeshPort.RandomFilteredSocket",
                           "Gets the bone for a random socket in the DI's filtered socket list."},
                          Random),
-    SkeletalMeshFunction(names::GetFilteredSocketCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredSocketCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredSocketCount",
                           "Returns the number of filtered Sockets in the DI list."},
                          Member),
-    SkeletalMeshFunction(names::GetFilteredSocket, SocketIndexInArgs, SocketBoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredSocket, SocketIndexInArgs, SocketBoneOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredSocket",
                           "Gets the bone for the socket at the passed index in the DI's filtered "
                           "socket list."},
                          Member),
-    SkeletalMeshFunction(names::GetFilteredSocketTransform, SocketTransformInArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredSocketTransform, SocketTransformInArgs,
                          SocketTransformOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredSocketTransform",
                           "Gets the transform for the socket at the passed index in the DI's "
                           "filtered socket list, in component space or with the world transform "
                           "applied."},
                          Member),
-    SkeletalMeshFunction(names::RandomFilteredSocketOrBone, RandInArgs, BoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::RandomFilteredSocketOrBone, RandInArgs, BoneOutArgs,
                          {"Plume.SkeletalMeshPort.RandomFilteredSocketOrBone",
                           "Gets the bone for a random filtered socket or bone from the DI's "
                           "list."},
                          Random),
-    SkeletalMeshFunction(names::GetFilteredSocketOrBoneCount, {}, CountOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredSocketOrBoneCount, {}, CountOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredSocketOrBoneCount",
                           "Gets the total filtered socket and bone count from the DI's list."},
                          Member),
-    SkeletalMeshFunction(names::GetFilteredSocketOrBone, SocketOrBoneIndexInArgs, BoneOutArgs,
+    SkeletalMeshFunction(skeletal_names::GetFilteredSocketOrBone, SocketOrBoneIndexInArgs,
+                         BoneOutArgs,
                          {"Plume.SkeletalMeshPort.GetFilteredSocketOrBone",
                           "Gets a filtered socket or bone from the DI's list."},
                          Member),
@@ -547,14 +554,14 @@ struct SkeletalMeshRename {
 };
 
 constexpr SkeletalMeshRename VersionZeroRenames[] = {
-    {"RandomSpecificBone", names::RandomFilteredBone},
-    {"GetSpecificBoneCount", names::GetFilteredBoneCount},
-    {"GetSpecificBone", names::GetFilteredBone},
-    {"RandomSpecificSocketBone", names::RandomFilteredSocket},
-    {"GetSpecificSocketCount", names::GetFilteredSocketCount},
-    {"GetSpecificSocketTransform", names::GetFilteredSocketTransform},
-    {"GetSpecificSocketBone", names::GetFilteredSocket},
-    {"RandomFilteredSocketBone", names::RandomFilteredSocket},
+    {"RandomSpecificBone", skeletal_names::RandomFilteredBone},
+    {"GetSpecificBoneCount", skeletal_names::GetFilteredBoneCount},
+    {"GetSpecificBone", skeletal_names::GetFilteredBone},
+    {"RandomSpecificSocketBone", skeletal_names::RandomFilteredSocket},
+    {"GetSpecificSocketCount", skeletal_names::GetFilteredSocketCount},
+    {"GetSpecificSocketTransform", skeletal_names::GetFilteredSocketTransform},
+    {"GetSpecificSocketBone", skeletal_names::GetFilteredSocket},
+    {"RandomFilteredSocketBone", skeletal_names::RandomFilteredSocket},
 };
 
 bool IsDescribed(StringView function) noexcept {
@@ -573,12 +580,12 @@ bool IsDescribed(StringView function) noexcept {
 // 서술에 있는 함수(바뀐 이름 포함)면 참이다(거짓이면 노드가 옛 판에 남아 결합이 실패한다).
 Result<bool> UpgradeSkeletalMeshCall(StringView function, uint32 from,
                                      PlumePortCallUpgrade& edit) noexcept {
-    if (from >= names::FunctionVersion) {
+    if (from >= skeletal_names::FunctionVersion) {
         return Result<bool>::Success(false);
     }
 
     StringView name = function;
-    if (from < names::RandomInfoVersion) {
+    if (from < skeletal_names::RandomInfoVersion) {
         for (const SkeletalMeshRename& rename : VersionZeroRenames) {
             if (rename.from == name) {
                 name = rename.to;
@@ -587,12 +594,12 @@ Result<bool> UpgradeSkeletalMeshCall(StringView function, uint32 from,
         }
     }
 
-    if (from < names::FilteredVertexVersion && name == names::RandomVertex) {
-        name = names::RandomFilteredVertex;
+    if (from < skeletal_names::FilteredVertexVersion && name == skeletal_names::RandomVertex) {
+        name = skeletal_names::RandomFilteredVertex;
     }
 
-    if (from < names::FilteredSocketVersion && name == "GetFilteredSocketBone") {
-        name = names::GetFilteredSocket;
+    if (from < skeletal_names::FilteredSocketVersion && name == "GetFilteredSocketBone") {
+        name = skeletal_names::GetFilteredSocket;
     }
 
     if (!IsDescribed(name)) {
@@ -610,7 +617,7 @@ Result<bool> UpgradeSkeletalMeshCall(StringView function, uint32 from,
 // 있다(9.21.5절 tick 차례). User override가 바뀌면 이 인스턴스만 다시 만든다.
 constexpr PlumePortClassDesc SkeletalMeshDesc{
     .objectType = TypeIdOf<SkeletalMeshPort>(),
-    .memberPinName = names::MemberPin,
+    .memberPinName = skeletal_names::MemberPin,
     .functions = SkeletalMeshPortFunctions,
     .targets = PlumePortTargets::Cpu,
     .upgrade = &UpgradeSkeletalMeshCall,
@@ -621,8 +628,10 @@ constexpr PlumePortClassDesc SkeletalMeshDesc{
 
 } // namespace
 
+} // namespace skeletal_mesh_port_desc_file
+
 const PlumePortClassDesc& SkeletalMeshPortDesc() noexcept {
-    return SkeletalMeshDesc;
+    return skeletal_mesh_port_desc_file::SkeletalMeshDesc;
 }
 
 } // namespace rocks

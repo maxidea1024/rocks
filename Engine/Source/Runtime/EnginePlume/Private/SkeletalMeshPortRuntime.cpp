@@ -14,6 +14,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Base/PlacementNew.h>
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
@@ -59,7 +60,7 @@ uint64 CopyGeneration(World* world, ObjectHandle component) noexcept {
 }
 
 // 컴포넌트가 메시 참조를 가지는가다(로드 대기와 메시 없음을 가른다).
-bool HasMeshReference(World* world, ObjectHandle component) noexcept {
+bool HasSkinnedMeshReference(World* world, ObjectHandle component) noexcept {
     if (world == nullptr) {
         return false;
     }
@@ -102,8 +103,8 @@ void WarnUserType(SkeletalMeshPortInstanceData& state, const SkeletalMeshPortSet
 // 검사가 이미 알렸으므로 조용히 매핑 없음이다. UV 셋이 음수이거나 채널 수 이상이면(UE는 음수를
 // 통과시켜 범위 밖을 읽는다 — PUD350) 또는 만들기가 실패하면 Warning 뒤 매핑 없음이다(초기화마다
 // 한 번 — UV 셋이 바뀌면 인스턴스를 다시 만든다).
-void OpenUvMapping(SkeletalMeshPortInstanceData& state, const PlumePortInstanceContext& context,
-                   int32 uvSet) noexcept {
+void OpenSkinnedUvMapping(SkeletalMeshPortInstanceData& state,
+                          const PlumePortInstanceContext& context, int32 uvSet) noexcept {
     namespace names = skeletal_mesh_port;
     state.uvMappingUsed =
         state.meshValid &&
@@ -125,12 +126,9 @@ void OpenUvMapping(SkeletalMeshPortInstanceData& state, const PlumePortInstanceC
     }
 
     const PlumeWorldSubsystem* plume = PlumeWorldSubsystem::FromInstance(*context.instance);
-    PlumeUvMappingCache* cache = plume != nullptr ? plume->UvMappings() : nullptr;
-    if (cache == nullptr) {
-        // 오지 않는다: manager가 있으면 subsystem이 있고(PlumePortWorldOf) 캐시는 subsystem
-        // 초기화가 만든다(AcquireSkinning과 같은 방어).
-        return;
-    }
+    // manager가 있으면 subsystem이 있고(PlumePortWorldOf) 캐시는 subsystem 초기화가 만든다.
+    ROCKS_ASSERT(plume != nullptr && plume->UvMappings() != nullptr);
+    PlumeUvMappingCache* cache = plume->UvMappings();
 
     auto mapping = cache->Acquire(*state.manager, state.lease, state.meshObject, state.lodIndex,
                                   static_cast<uint32>(uvSet), *state.lod);
@@ -212,10 +210,9 @@ Result<void> SkeletalMeshPortRuntime::AcquireSkinning(SkeletalMeshPortInstanceDa
     }
 
     const PlumeWorldSubsystem* plume = PlumeWorldSubsystem::FromInstance(*context.instance);
-    PlumeSkinningDataCache* cache = plume != nullptr ? plume->SkinningData() : nullptr;
-    if (cache == nullptr) {
-        return Result<void>::Success();
-    }
+    // World가 있으면 subsystem이 있고(PlumePortWorldOf) 캐시는 subsystem 초기화가 만든다.
+    ROCKS_ASSERT(plume != nullptr && plume->SkinningData() != nullptr);
+    PlumeSkinningDataCache* cache = plume->SkinningData();
 
     SharedPtr<const SkinnedMeshShared> copy;
     (void)world.With<SkinnedMeshComponent>(
@@ -317,7 +314,7 @@ SkeletalMeshPortRuntime::InitInstance(void* data,
     SkeletalMeshPortKeepPrevious(*state);
     state->transformFrame = world.plume != nullptr ? world.plume->FrameIndex() : 0;
     if (state->meshAsset.IsNull()) {
-        if (state->componentValid && HasMeshReference(world.world, state->sourceComponent)) {
+        if (state->componentValid && HasSkinnedMeshReference(world.world, state->sourceComponent)) {
             // 9.21.5절 "사본이 아직 없음": 로드가 끝나면 tick의 다시 찾기가 다시 만든다.
             state->waitingForCopy = true;
             Log::Info(LogEnginePlume,
@@ -352,7 +349,7 @@ SkeletalMeshPortRuntime::InitInstance(void* data,
         return opened;
     }
 
-    OpenUvMapping(*state, context, settings_.uvSetIndex);
+    OpenSkinnedUvMapping(*state, context, settings_.uvSetIndex);
     return Result<void>::Success();
 }
 

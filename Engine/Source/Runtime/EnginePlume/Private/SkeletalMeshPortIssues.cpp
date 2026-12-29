@@ -7,6 +7,7 @@
 #include "PlumePortFieldCopy.h"
 
 #include <Animation/BoneHierarchy.h>
+#include <Base/NumericLimits.h>
 #include <Animation/Skeleton.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
@@ -32,7 +33,7 @@ using plume_port_fields::NameText;
 // 이름 None의 표시 글이다(UE FName None).
 constexpr StringView NoneText = "None";
 // BoneInAllLods가 모든 가상 뼈를 볼 때의 상한이다.
-constexpr usize AllVirtualBones = ~usize{0};
+constexpr usize AllVirtualBones = NumericLimits<usize>::Max();
 
 // 판정 하나의 문맥이다: 포트 pool·메시 쪽 값·결과 목록.
 struct IssueContext {
@@ -115,7 +116,7 @@ bool HasClothing(const SkeletalMesh& mesh) noexcept {
 }
 
 // 메시 영역 중 이름이 name인 첫 영역 번호다(없으면 −1).
-int32 FindRegion(const SkeletalMesh& mesh, Name name) noexcept {
+int32 FindMeshRegion(const SkeletalMesh& mesh, Name name) noexcept {
     for (usize index = 0; index < mesh.samplingRegions.Size(); ++index) {
         if (mesh.samplingRegions[index].name == name) {
             return static_cast<int32>(index);
@@ -165,7 +166,7 @@ Result<void> CheckRegions(const IssueContext& context, const SkeletalMeshPort& s
             return read;
         }
 
-        const int32 region = found ? FindRegion(mesh, meshName) : -1;
+        const int32 region = found ? FindMeshRegion(mesh, meshName) : -1;
         if (region < 0) {
             if (auto added = AppendListed(missing, ", ", text.View()); !added) {
                 return added;

@@ -124,7 +124,7 @@ struct SkeletalMeshPortInstanceData {
     // 소켓(UE FilteredSocketInfo·FilteredSocketBoneOffset — 오프셋 = 뼈 수)이다.
     Array<SkeletalMeshPortSocket> filteredSockets;
     int32 filteredSocketBoneOffset = 0;
-    // UV(9.21.8절 — PU8g4d가 채운다).
+    // UV(9.21.8절 — 초기화 9가 연다).
     bool uvMappingUsed = false;
     SharedPtr<const PlumeMeshUvMapping> uvMapping;
     bool warnedUserType = false;

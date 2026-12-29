@@ -37,7 +37,7 @@ namespace rocks {
 
 namespace {
 
-namespace names = skeletal_mesh_port;
+namespace skeletal_names = skeletal_mesh_port;
 
 // 영역 고르기 실패다(9.21.4절 1–4).
 enum class RegionIssue : uint8 {
@@ -132,28 +132,28 @@ LodChoice ChooseLod(const SkeletalMesh& mesh, const SkeletalMeshPortSettings& se
 // 뼈·소켓·bounds 함수 밖(삼각형·정점·UV)이면 CPU 정점이 필요하다(9.21.4절 메시 검사 3).
 bool NeedsCpuVertices(StringView function) noexcept {
     constexpr StringView Safe[] = {
-        names::GetPreSkinnedLocalBounds,
-        names::GetSkinnedBoneData,
-        names::GetSkinnedBoneDataWS,
-        names::GetSkinnedBoneDataInterpolated,
-        names::GetSkinnedBoneDataWSInterpolated,
-        names::IsValidBone,
-        names::RandomBone,
-        names::GetBoneCount,
-        names::GetParentBone,
-        names::RandomFilteredBone,
-        names::GetFilteredBoneCount,
-        names::GetFilteredBone,
-        names::RandomUnfilteredBone,
-        names::GetUnfilteredBoneCount,
-        names::GetUnfilteredBone,
-        names::RandomFilteredSocket,
-        names::GetFilteredSocketCount,
-        names::GetFilteredSocketTransform,
-        names::GetFilteredSocket,
-        names::RandomFilteredSocketOrBone,
-        names::GetFilteredSocketOrBoneCount,
-        names::GetFilteredSocketOrBone,
+        skeletal_names::GetPreSkinnedLocalBounds,
+        skeletal_names::GetSkinnedBoneData,
+        skeletal_names::GetSkinnedBoneDataWS,
+        skeletal_names::GetSkinnedBoneDataInterpolated,
+        skeletal_names::GetSkinnedBoneDataWSInterpolated,
+        skeletal_names::IsValidBone,
+        skeletal_names::RandomBone,
+        skeletal_names::GetBoneCount,
+        skeletal_names::GetParentBone,
+        skeletal_names::RandomFilteredBone,
+        skeletal_names::GetFilteredBoneCount,
+        skeletal_names::GetFilteredBone,
+        skeletal_names::RandomUnfilteredBone,
+        skeletal_names::GetUnfilteredBoneCount,
+        skeletal_names::GetUnfilteredBone,
+        skeletal_names::RandomFilteredSocket,
+        skeletal_names::GetFilteredSocketCount,
+        skeletal_names::GetFilteredSocketTransform,
+        skeletal_names::GetFilteredSocket,
+        skeletal_names::RandomFilteredSocketOrBone,
+        skeletal_names::GetFilteredSocketOrBoneCount,
+        skeletal_names::GetFilteredSocketOrBone,
     };
     for (const StringView safe : Safe) {
         if (safe == function) {

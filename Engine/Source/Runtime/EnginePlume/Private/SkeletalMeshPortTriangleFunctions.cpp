@@ -25,10 +25,6 @@ constexpr uint32 FilteredBaryInput = 1;
 // 표면 출력 다섯의 성분 수다(GetSkinnedTriangleVertexData 꼭짓점 하나).
 constexpr uint32 SurfaceOutputs = 15;
 
-constexpr Vec3 AxisX(1.0f, 0.0f, 0.0f);
-constexpr Vec3 AxisY(0.0f, 1.0f, 0.0f);
-constexpr Vec3 AxisZ(0.0f, 0.0f, 1.0f);
-
 // Coord 출력(BaryCoord xyz, Tri)이다.
 void SetCoord(const PlumeVmExternalContext& context, int32 row, int32 triangle,
               const Vec3& bary) noexcept {

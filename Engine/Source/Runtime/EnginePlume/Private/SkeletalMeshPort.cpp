@@ -25,7 +25,8 @@ using plume_port_fields::NameTexts;
 using plume_port_fields::SameActor;
 using plume_port_fields::SameValues;
 
-bool SameMesh(const SoftObjectRef<SkeletalMesh>& a, const SoftObjectRef<SkeletalMesh>& b) noexcept {
+bool SameSkeletalMesh(const SoftObjectRef<SkeletalMesh>& a,
+                      const SoftObjectRef<SkeletalMesh>& b) noexcept {
     return plume_port_fields::SameRef(a, b);
 }
 
@@ -76,11 +77,11 @@ SkeletalMeshPort::SkeletalMeshPort(Allocator& allocator) noexcept
 bool SkeletalMeshPort::Equals(const PlumeDataPort& other) const noexcept {
     const auto& port = static_cast<const SkeletalMeshPort&>(other);
 #if ROCKS_WITH_EDITOR_DATA
-    if (!SameMesh(port.previewMesh, previewMesh)) {
+    if (!SameSkeletalMesh(port.previewMesh, previewMesh)) {
         return false;
     }
 #endif
-    return port.sourceMode == sourceMode && SameMesh(port.defaultMesh, defaultMesh) &&
+    return port.sourceMode == sourceMode && SameSkeletalMesh(port.defaultMesh, defaultMesh) &&
            SameActor(port.sourceActor, sourceActor) &&
            SameValues(port.componentTags, componentTags) &&
            port.optionalComponentClass == optionalComponentClass &&

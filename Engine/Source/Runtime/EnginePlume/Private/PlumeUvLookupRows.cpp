@@ -4,6 +4,7 @@
 #include "PlumePortVmShared.h"
 #include "PlumeUvTriangleSearch.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/Rect.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
@@ -26,13 +27,28 @@ Vec2d InputUv(const PlumeVmExternalContext& context, uint32 input, int32 row) no
                  static_cast<double>(context.InputFloat(input + 1, row)));
 }
 
+// double 무게중심 성분 하나를 float로 줄인다. float 범위 밖 유한 값은 ±최대 float로 자른다(UE
+// FVector3f(BaryCoordD)는 그대로 줄여 범위 밖이 UB다 — 넓이가 아주 작은 삼각형과 큰 box에서 나온다,
+// PUD385). NaN은 비교가 모두 거짓이라 그대로 NaN이다.
+float ToBaryFloat(double value) noexcept {
+    constexpr double Largest = static_cast<double>(NumericLimits<float>::Max());
+    if (value > Largest) {
+        return NumericLimits<float>::Max();
+    }
+
+    if (value < -Largest) {
+        return -NumericLimits<float>::Max();
+    }
+
+    return static_cast<float>(value);
+}
+
 // 찾은 결과 한 행이다: 삼각형(없으면 −1)·좌표(float로 — UE FVector3f)·IsValid.
 void SetLookup(const PlumeVmExternalContext& context, const PlumeUvLookupSlots& slots, int32 row,
                int32 triangle, const Vec3d& bary) noexcept {
     context.SetOutputInt(slots.triangle, row, triangle);
-    SetVec3(
-        context, slots.bary, row,
-        Vec3(static_cast<float>(bary.x), static_cast<float>(bary.y), static_cast<float>(bary.z)));
+    SetVec3(context, slots.bary, row,
+            Vec3(ToBaryFloat(bary.x), ToBaryFloat(bary.y), ToBaryFloat(bary.z)));
     SetBool(context, slots.valid, row, triangle != PlumeUvNoTriangle);
 }
 

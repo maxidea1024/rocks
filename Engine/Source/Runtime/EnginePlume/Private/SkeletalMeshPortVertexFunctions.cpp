@@ -13,10 +13,6 @@ namespace rocks::skeletal_mesh_port_vm {
 
 namespace {
 
-constexpr Vec3 AxisX(1.0f, 0.0f, 0.0f);
-constexpr Vec3 AxisY(0.0f, 1.0f, 0.0f);
-constexpr Vec3 AxisZ(0.0f, 0.0f, 1.0f);
-
 // GetSkinnedVertexData(·WS·Interpolated·InterpolatedWS): 입력 Vertex(int) 다음 Interp. 속도는
 // Lerp하지 않은 지금·이전 위치와 프레임 dt(dt 0이면 0 — 고침, PUD368 (i)(y)), 기저는 지금 기저의
 // 단위 벡터 변환(정규화 없음 — UE 그대로). 정점 창이 없으면 위치 = handler(0), 속도 0, 단위축.
