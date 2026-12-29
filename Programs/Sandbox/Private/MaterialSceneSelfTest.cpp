@@ -14841,6 +14841,8 @@ struct InstanceSceneRun {
     bool isVoxel = false;
     // 원근 view만 그리고 장면 색만 읽는다.
     bool isValues = false;
+    // 원근 view만 그린다(isValues와 달리 모든 그림을 읽는다).
+    bool isSingleView = false;
     // isValues인 run이 광선 추적 장면의 법선을 그린다. 장치가 지원해야 한다.
     bool isRays = false;
     render::RayWorldOffsetMode rayWorldOffset = render::RayWorldOffsetMode::Evaluate;
@@ -14931,6 +14933,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
     render::RenderLightAdd lightAdds[InstanceGroupSceneLightCount];
     MakeInstanceGroupSceneLights(lightAdds);
     const bool isValues = run.isValues;
+    const uint32 viewCount = isValues || run.isSingleView ? 1 : InstanceGroupSceneViewCount;
     const uint32 frameCount = run.frameCount;
     bool complete = true;
     for (uint32 step = 0; complete && step < frameCount; ++step) {
@@ -14956,7 +14959,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
 
         render::RendererFramePacket packet;
         packet.scene = run.scene;
-        packet.views = Span<const render::ViewDesc>(views, isValues ? 1 : 2);
+        packet.views = Span<const render::ViewDesc>(views, viewCount);
         changes.AppendTo(packet.changes);
         if (step == 0) {
             packet.changes.materialAdds =
@@ -14991,9 +14994,9 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
                 const render::GraphTexture textures[ExportCount] = {
                     isValues ? outputs[0].sceneColor : outputs[0].displayColor, outputs[0].depth,
                     outputs[0].velocity, outputs[0].shadowAtlas,
-                    outputs[isValues ? 0 : 1].displayColor};
+                    viewCount == 1 ? render::GraphTexture{} : outputs[1].displayColor};
                 for (uint32 index = 0; ok && index < (isValues ? 1u : ExportCount); ++index) {
-                    // 첫 프레임에는 velocity가 없다.
+                    // 첫 프레임에는 velocity가 없고, view가 하나면 옆 view가 없다.
                     if (textures[index].IsNull()) {
                         continue;
                     }
@@ -15040,7 +15043,9 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
                      (exported[2].IsNull() ||
                       ReadSceneVelocity(device, handles, exported[2], pixels, record.velocity)) &&
                      ReadExported(device, handles, exported[3], atlasBytes, record.atlas) &&
-                     ReadExported(device, handles, exported[4], pixels * 4, record.side);
+                     (exported[4].IsNull()
+                          ? viewCount == 1
+                          : ReadExported(device, handles, exported[4], pixels * 4, record.side));
             }
 
             const render::GpuScene* const gpuScene = renderer.FindGpuScene(run.scene);
@@ -15110,13 +15115,28 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, bool isRays, render::Ren
     run.frameCount = InstanceGroupSceneFramesOf(mode);
     run.isVoxel = IsInstanceGroupSceneVoxelMode(mode);
     run.isValues = isRays || mode == InstanceGroupSceneMode::Values;
+    run.isSingleView = IsInstanceGroupSceneLodMode(mode);
     run.isRays = isRays;
     // 묶음은 정점 변위를 평가하지 않는다(RayScene RYD201). 낱개 메시도 변위 없는 모양을 쓴다.
     run.rayWorldOffset = render::RayWorldOffsetMode::Undeformed;
-    const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
-    const render::RenderMeshId planeMesh{SlotHandle{1, 1}};
-    const render::RenderMeshAdd meshAdds[] = {{cubeMesh, MeshDescOf(cube, false)},
-                                              {planeMesh, MeshDescOf(plane, true)}};
+    const InstanceGroupSceneMeshes meshes = {{render::RenderMeshId{SlotHandle{0, 1}},
+                                              render::RenderMeshId{SlotHandle{2, 1}},
+                                              render::RenderMeshId{SlotHandle{3, 1}}},
+                                             render::RenderMeshId{SlotHandle{1, 1}}};
+    // 거친 LOD는 cube의 면 둘씩을 섹션으로 나눠 일부만 그린다. 면이 없는 자리가 화면, 깊이,
+    // 그림자에 모두 드러난다.
+    const uint32 part = cube.section.indexCount / 3;
+    const render::RenderMeshSection openSections[] = {{cube.section.firstIndex, part * 2}};
+    const render::RenderMeshSection splitSections[] = {{cube.section.firstIndex, part},
+                                                       {cube.section.firstIndex + part * 2, part}};
+    render::RenderMeshDesc open = MeshDescOf(cube, false);
+    open.sections = openSections;
+    render::RenderMeshDesc split = MeshDescOf(cube, false);
+    split.sections = splitSections;
+    const render::RenderMeshAdd meshAdds[] = {{meshes.cubes[0], MeshDescOf(cube, false)},
+                                              {meshes.plane, MeshDescOf(plane, true)},
+                                              {meshes.cubes[1], open},
+                                              {meshes.cubes[2], split}};
     const InstanceGroupSceneMaterials materials = {{MaterialIdOf(TestMaterial::LitConstant),
                                                     MaterialIdOf(TestMaterial::Masked),
                                                     MaterialIdOf(TestMaterial::InstanceSpace)},
@@ -15125,7 +15145,7 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, bool isRays, render::Ren
         run, path, device, allocator, handles, engineShaders, projectShaders, slots, content,
         meshAdds, removals,
         [&](InstanceGroupSceneChanges& changes, uint32 step) noexcept {
-            return changes.Build(mode, step, materials, cubeMesh, planeMesh);
+            return changes.Build(mode, step, materials, meshes);
         },
         out);
 }
@@ -15185,6 +15205,10 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
     CheckInstanceGroupScenePair("distance limits", run(InstanceGroupSceneMode::LimitedMeshes),
                                 run(InstanceGroupSceneMode::LimitedGroups),
                                 InstanceGroupSceneMatch::Edges, &Check);
+    CheckInstanceGroupScenePair("LODs", run(InstanceGroupSceneMode::LodMeshes),
+                                run(InstanceGroupSceneMode::LodGroups),
+                                InstanceGroupSceneMatch::Edges, &Check);
+    CheckInstanceGroupSceneLods(runs.View(), &Check);
     if (isVoxelSupported) {
         CheckInstanceGroupScenePair("voxel cone tracing", run(InstanceGroupSceneMode::VoxelMeshes),
                                     run(InstanceGroupSceneMode::VoxelGroups),

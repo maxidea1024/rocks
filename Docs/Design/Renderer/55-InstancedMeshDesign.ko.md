@@ -370,9 +370,12 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 처음 512행에서 버퍼를 늘리는 묶음 | 묶음 | 모든 프레임이 bit까지 같음 |
 | 그림자 캐시를 끈 묶음 | 묶음 | 깊이와 velocity는 bit까지 같다. 그림자 atlas는 텍셀마다 D16 한 단계 + 이웃 텍셀과의 기울기 × 1/64까지다: 캐시와 atlas의 viewport 자리가 달라 꼭짓점이 1/256 텍셀 격자에 다르게 붙는다. 화면은 물체 경계의 화소(0.4 %) |
 | VCT를 켠 묶음(가운데 묶음은 동적 층) | VCT를 켠 낱개 메시 | 화면과 그림자 atlas(`VoxelSun` 포함)는 물체 경계의 화소(0.4 %). voxel은 page마다 대조해 opacity와 albedo가 다른 것이 채워진 voxel의 0.4 %까지. 한쪽에만 있는 brick은 비어 있어야 한다 |
+| LOD 목록이 있는 묶음(RSI5c, 원근 view만) | 정적 메시의 식(`SelectStaticMeshLod`)으로 고른 LOD의 메시를 쓰는 낱개 메시 | 첫 행과 같음 |
 | custom data, random, fade를 색으로 내는 묶음과 낱개 메시 | CPU 식 | 0.002 |
 
 거리에 걸리는 인스턴스가 한도에서 0.01 cm 넘게 떨어져 있는지 먼저 확인한다. 물체가 움직인 프레임에 velocity 화소가 늘었는지, 버퍼가 실제로 늘었는지, 묶음의 그림자가 캐시에 담겨 그대로 쓰였는지도 본다. velocity는 이전 프레임이 있는 둘째 프레임부터 대조한다. 머티리얼은 `M_InstanceValues`와 `M_InstanceSpace`다. 뒤의 것은 정점 변위에 Local → World 변환과 `ObjectPosition`을 써서 MRD41을 확인한다. VCT run은 바뀐 것이 없는 둘째 프레임에 다시 만든 page가 0인지도 본다. 장치가 VCT를 받지 못하면 두 run을 건너뛴다.
+
+LOD run의 거친 LOD는 같은 cube에서 면을 뺀 것이라 잘못 고르면 화면, 깊이, 그림자가 모두 달라진다. 셋째 LOD는 섹션이 둘이고 앞의 두 묶음은 둘째 섹션에 서로의 머티리얼을 쓴다. 세 LOD를 모두 쓰는지, 카메라가 움직인 마지막 프레임에만 LOD가 바뀌는지, 문턱에 붙은 인스턴스가 없는지, 거친 LOD가 그림을 바꾸는지를 먼저 확인한다. 낱개 메시 하나는 LOD도 하나라 두 view에 다른 LOD를 줄 수 없어서 직교 view는 그리지 않는다. view마다 따로 고르는 것은 유닛 시험이 본다.
 
 **장면 RD의 묶음 run**(RSI3b — `MaterialSceneRadiaCards.{h,cpp}`). Radia 카드 capture 장면(37.5g절 5)을 낱개와 묶음으로 한 번씩 돌린다. 물체 넷을 묶음 셋으로 놓는다: 같은 머티리얼의 둘은 한 묶음의 서로 다른 chunk에 있고 하나는 거울상이다. 컴포넌트는 회전하고 배율이 2다. 두 run 모두 atlas의 texel을 CPU 식과 대조하므로 허용 오차가 같다. 거리장 object와 Radia 테이블은 CPU가 채우는 자료라 유닛 시험이 낱개와 견준다(`DistanceFieldInstances_*`, `RadiaInstances_*`, `RadiaSceneTables_Groups*`).
 
