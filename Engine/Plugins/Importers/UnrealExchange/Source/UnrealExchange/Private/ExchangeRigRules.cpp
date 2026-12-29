@@ -17,6 +17,43 @@ using Problem = ExchangeRigNodeProblem;
 // 결과가 자세와 상관없어 옮기지 않아도 되는 노드다. 앞뒤를 이어 건너뛴다.
 constexpr StringView SkippedTypes[] = {"RigVMDispatch_Print"};
 
+Result<void> WriteGetter(ExchangeRigAssembly& assembly, Span<const Name> names,
+                         Span<const ExchangeRigTypeRef> cells) noexcept {
+    Array<uint32> values(assembly.GetAllocator());
+    for (uint32 cell = 0; cell < cells.Size(); ++cell) {
+        const auto node = ExchangeRigVariables::AddNode(
+            assembly.Draft(), ControlRigGetVariableNodeKey, names[cell],
+            assembly.Expressions().PinTypeOf(cells[cell]));
+        const auto value = node ? assembly.Value(node.Value(), "Value", cells[cell], true)
+                                : Result<uint32>::Failure(node.Error());
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto kept = values.TryPushBack(value.Value()); !kept) {
+            return kept;
+        }
+    }
+
+    return assembly.Output("Value", values.View());
+}
+
+// UE의 변수 variable은 칸마다 Rocks의 변수 names다. UE는 구조를 통째로 만든 뒤에 적으므로, 그 값이
+// 변수 자신을 읽으면 모든 칸을 먼저 셈한다.
+Result<void> WriteSetter(ExchangeRigAssembly& assembly, Name variable, Span<const Name> names,
+                         Span<const ExchangeRigTypeRef> cells) noexcept {
+    const uint32 pin = assembly.FindPin("Value");
+    const auto readsItself =
+        cells.Size() > 1 ? assembly.ReadsVariable(pin, variable) : Result<bool>::Success(false);
+    if (!readsItself) {
+        return Result<void>::Failure(readsItself.Error());
+    }
+
+    Array<uint32> made(assembly.GetAllocator());
+    auto done = assembly.SetVariables(pin, names, cells, readsItself.Value(), made);
+    return done ? assembly.Chain(made.View()) : Move(done);
+}
+
 Result<void> WriteVariable(ExchangeRigAssembly& assembly) noexcept {
     const JsonValue json = assembly.Node().json;
     StringView text;
@@ -48,36 +85,21 @@ Result<void> WriteVariable(ExchangeRigAssembly& assembly) noexcept {
         return assembly.Fail(Problem::Type, "its type differs from the type of its variable");
     }
 
-    Array<uint32> made(allocator);
-    Array<uint32> values(allocator);
+    // 숨은 변수를 더하면 variables가 무효이므로 이름을 베낀다.
+    Array<Name> names(allocator);
     for (uint32 cell = 0; cell < cells.Size(); ++cell) {
-        const nodegraph::PinTypeId type = assembly.Expressions().PinTypeOf(cells[cell]);
-        if (type != RigPinTypeOf(variables[cell].type, variables[cell].isArray)) {
+        if (assembly.Expressions().PinTypeOf(cells[cell]) !=
+            RigPinTypeOf(variables[cell].type, variables[cell].isArray)) {
             return assembly.Fail(Problem::Type, "its type differs from the type of its variable");
         }
 
-        const auto node = ExchangeRigVariables::AddNode(assembly.Draft(),
-                                                        isGetter ? ControlRigGetVariableNodeKey
-                                                                 : ControlRigSetVariableNodeKey,
-                                                        variables[cell].name, type);
-        if (!node) {
-            return Result<void>::Failure(node.Error());
-        }
-
-        auto kept = made.TryPushBack(node.Value());
-        if (kept && isGetter) {
-            const auto value = assembly.Value(node.Value(), "Value", cells[cell], true);
-            kept = value ? values.TryPushBack(value.Value()) : Result<void>::Failure(value.Error());
-        } else if (kept) {
-            kept = assembly.Input("Value", node.Value(), "Value", cell);
-        }
-
-        if (!kept) {
+        if (auto kept = names.TryPushBack(variables[cell].name); !kept) {
             return kept;
         }
     }
 
-    return isGetter ? assembly.Output("Value", values.View()) : assembly.Chain(made.View());
+    return isGetter ? WriteGetter(assembly, names.View(), cells.View())
+                    : WriteSetter(assembly, name.Value(), names.View(), cells.View());
 }
 
 const ExchangeRigRule* FindRule(StringView type) noexcept {

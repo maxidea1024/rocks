@@ -1,3 +1,4 @@
+#include <ControlRigTools/ControlRigNodeKeys.h>
 #include <Core/Move.h>
 
 #include "ExchangeRigNodeTraits.h"
@@ -272,7 +273,8 @@ Result<void> WriteDifference(ExchangeRigAssembly& assembly) noexcept {
     return WritePairResult(assembly, "Rig.Array.Difference");
 }
 
-// UE는 배열에 다른 배열을 더하고 같은 원소를 없앤다. 값 노드 둘로 셈해 되적는다.
+// UE는 배열에 다른 배열을 더하고 같은 원소를 없앤다. 다른 배열이 비면 그대로 둔다. 값 노드로 셈해
+// 되적는다.
 Result<void> WriteUnion(ExchangeRigAssembly& assembly) noexcept {
     Array<ExchangeRigTypeRef> cells(assembly.GetAllocator());
     const auto joined = AddPair(assembly, "Rig.Array.Join", cells);
@@ -285,12 +287,25 @@ Result<void> WriteUnion(ExchangeRigAssembly& assembly) noexcept {
         return Failed(unique.Error());
     }
 
-    if (auto done = assembly.Draft().Connect(joined.Value(), "Results", unique.Value(), ValuesPin);
-        !done) {
+    const auto isEmpty = assembly.Add("Rig.Array.IsEmpty");
+    const auto chosen =
+        isEmpty ? assembly.Add(ControlRigIfNodeKey) : Result<uint32>::Failure(isEmpty.Error());
+    if (!chosen) {
+        return Failed(chosen.Error());
+    }
+
+    ExchangeRigDraft& draft = assembly.Draft();
+    auto done = draft.Connect(joined.Value(), "Results", unique.Value(), ValuesPin);
+    done = done ? assembly.Input("Other", isEmpty.Value(), ValuesPin) : Move(done);
+    done =
+        done ? draft.Connect(isEmpty.Value(), "Result", chosen.Value(), "Condition") : Move(done);
+    done = done ? assembly.Input(ArrayPin, chosen.Value(), "True") : Move(done);
+    done = done ? draft.Connect(unique.Value(), "Results", chosen.Value(), "False") : Move(done);
+    if (!done) {
         return done;
     }
 
-    const auto value = assembly.Value(unique.Value(), "Results", cells[0]);
+    const auto value = assembly.Value(chosen.Value(), "Result", cells[0]);
     const uint32 cell = value ? value.Value() : 0;
     return value ? assembly.WriteBack(ArrayPin, Span<const uint32>(&cell, 1))
                  : Failed(value.Error());

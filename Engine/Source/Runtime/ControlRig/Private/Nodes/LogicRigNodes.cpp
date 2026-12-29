@@ -15,8 +15,8 @@ namespace {
 using Type = RigValueType;
 
 constexpr Type ScalarTypes[] = {Type::Int, Type::Float};
-constexpr Type NearTypes[] = {Type::Float, Type::Vec2, Type::Vec3, Type::Quaternion,
-                              Type::Transform};
+constexpr Type NearTypes[] = {Type::Float,      Type::Vec2,      Type::Vec3, Type::Rotator,
+                              Type::Quaternion, Type::Transform, Type::Color};
 constexpr Type EveryType[] = {Type::Bool,      Type::Int,   Type::Float,   Type::Name,
                               Type::Vec2,      Type::Vec3,  Type::Rotator, Type::Quaternion,
                               Type::Transform, Type::Color, Type::Element, Type::Enum};
@@ -152,6 +152,18 @@ bool AreVectorsNear(const Vec3d& left, const Vec3d& right, double tolerance) noe
     return AreNear(ReadNumbers(Type::Vec3, &left), ReadNumbers(Type::Vec3, &right), tolerance);
 }
 
+// 0도와 360도는 같은 각이다.
+bool AreAnglesNear(const RigNumbers& left, const RigNumbers& right, double tolerance) noexcept {
+    for (uint32 index = 0; index < left.count; ++index) {
+        const double turn = math::FindDeltaAngleDegrees(left.values[index], right.values[index]);
+        if (!(math::Abs(turn) <= tolerance)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void EvaluateNearlyEqual(RigNodeContext&, const void*, Inputs inputs, Outputs outputs) noexcept {
     bool& result = outputs[0].Get<bool>();
     const double tolerance = math::Max(inputs[2].Get<double>(), NearlyZeroNumber);
@@ -166,6 +178,11 @@ void EvaluateNearlyEqual(RigNodeContext&, const void*, Inputs inputs, Outputs ou
         result = AreRotationsNear(a.rotation, b.rotation, tolerance) &&
                  AreVectorsNear(a.translation, b.translation, tolerance) &&
                  AreVectorsNear(a.scale, b.scale, tolerance);
+        return;
+    }
+
+    if (inputs[0].Type() == Type::Rotator) {
+        result = AreAnglesNear(ReadNumbers(inputs[0]), ReadNumbers(inputs[1]), tolerance);
         return;
     }
 

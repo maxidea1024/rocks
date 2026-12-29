@@ -76,6 +76,38 @@ nodegraph::PinTypeId PartType(RigValueType type, StringView part) noexcept {
     return nodegraph::UnresolvedPinType;
 }
 
+// 열거자 name의 값을 적은 자리다. 없으면 없는 값이다.
+JsonValue FindEnumeratorValue(JsonValue values, StringView name) noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        StringView known;
+        if (ReadString(Member(values.At(index), "name"), known) && known == name) {
+            return Member(values.At(index), "value");
+        }
+    }
+
+    return JsonValue();
+}
+
+// 열거자 name(목록 from)과 값이 같은 목록 to의 열거자의 이름이다. 그런 것이 없으면 그 값(수)이고,
+// name을 모르면 fallback이다.
+JsonValue FindSameValue(JsonValue from, StringView name, JsonValue to,
+                        JsonValue fallback) noexcept {
+    const JsonValue value = FindEnumeratorValue(from, name);
+    int32 number = 0;
+    if (!ReadInt32(value, number)) {
+        return fallback;
+    }
+
+    for (usize index = 0; index < to.Size(); ++index) {
+        int32 known = 0;
+        if (ReadInt32(Member(to.At(index), "value"), known) && known == number) {
+            return Member(to.At(index), "name");
+        }
+    }
+
+    return value;
+}
+
 bool ReadIndex(StringView text, uint32& out) noexcept {
     constexpr uint32 Limit = 1000000;
     uint32 value = 0;
@@ -175,11 +207,22 @@ Result<uint32> ExchangeRigExpressions::List(const ExchangeRigTypeRef& type,
 Result<uint32> ExchangeRigExpressions::Retyped(uint32 index,
                                                const ExchangeRigTypeRef& type) noexcept {
     ExchangeRigExpression item = items_[index];
-    Leaf leaf;
-    if (item.kind == ExchangeRigExpressionKind::Constant &&
-        (!FindLeaf(type, leaf) || leaf.leaf != ExchangeRigLeaf::Enum)) {
-        // 열거자의 상수는 이름으로 적혀 있어 원래 타입으로만 읽힌다. 수로 놓는 것은 놓을 때 한다.
-        return Result<uint32>::Success(uint32(index));
+    if (item.kind == ExchangeRigExpressionKind::Constant) {
+        Leaf leaf;
+        if (!FindLeaf(type, leaf) || leaf.leaf != ExchangeRigLeaf::Enum) {
+            // 열거자의 상수는 이름으로 적혀 있어 원래 타입으로만 읽힌다. 수로 놓는 것은 놓을 때
+            // 한다.
+            return Result<uint32>::Success(uint32(index));
+        }
+
+        // 다른 열거형의 상수다. 이름이 아니라 값이 같은 열거자를 찾는다.
+        Leaf old;
+        StringView name;
+        if (FindLeaf(item.type, old) && old.leaf == ExchangeRigLeaf::Enum &&
+            item.type.object != type.object && ReadString(item.json, name)) {
+            item.json = exchange_rig_expression::FindSameValue(old.enumValues, name,
+                                                               leaf.enumValues, item.json);
+        }
     }
 
     item.type = type;
@@ -497,6 +540,103 @@ bool ExchangeRigExpressions::IsConstant(uint32 index) const noexcept {
     }
 
     return true;
+}
+
+Result<uint32> ExchangeRigExpressions::Settle(uint32 index) noexcept {
+    const ExchangeRigExpression item = items_[index];
+    if (item.kind == ExchangeRigExpressionKind::Output) {
+        return item.isLive ? SettleOutput(index) : Result<uint32>::Success(uint32(index));
+    }
+
+    if (item.kind != ExchangeRigExpressionKind::Fields &&
+        item.kind != ExchangeRigExpressionKind::List) {
+        return Result<uint32>::Success(uint32(index));
+    }
+
+    Array<uint32> settled(allocator_);
+    bool isChanged = false;
+    for (uint32 child = 0; child < item.count; ++child) {
+        const uint32 part = children_[item.first + child];
+        auto made = Settle(part);
+        if (!made) {
+            return made;
+        }
+
+        isChanged = isChanged || made.Value() != part;
+        if (auto kept = settled.TryPushBack(made.Value()); !kept) {
+            return Result<uint32>::Failure(kept.Error());
+        }
+    }
+
+    return isChanged ? AddGroup(item.kind, item.type, settled.View())
+                     : Result<uint32>::Success(uint32(index));
+}
+
+Result<uint32> ExchangeRigExpressions::SettleOutput(uint32 index) noexcept {
+    const ExchangeRigExpression item = items_[index];
+    Leaf leaf;
+    if (!FindLeaf(item.type, leaf)) {
+        return Lost(item.type, exchange_rig_expression::NoSuchValue);
+    }
+
+    const auto value = AddConstantNode(leaf.type);
+    const auto placed = value ? PlaceOutput(item, leaf, value.Value(), leaf.type)
+                              : Result<bool>::Failure(value.Error());
+    if (!placed) {
+        return Result<uint32>::Failure(placed.Error());
+    }
+
+    return placed.Value()
+               ? Output(value.Value().node, exchange_rig_expression::ConstantOutput, item.type)
+               : Lost(item.type, lostReason_);
+}
+
+uint32 ExchangeRigExpressions::FindInside(uint32 index, StringView path) const noexcept {
+    StringView rest = path;
+    while (!rest.IsEmpty()) {
+        const ExchangeRigExpression& item = items_[index];
+        if (item.kind != ExchangeRigExpressionKind::Fields || item.type.isArray) {
+            return ExchangeRigNone;
+        }
+
+        StringView step = rest;
+        StringView after;
+        if (!rest.Split(".", step, after)) {
+            step = rest;
+            after = StringView();
+        }
+
+        uint32 number = 0;
+        ExchangeRigField field;
+        while (types_.FieldAt(item.type, number, field) && field.name != step) {
+            ++number;
+        }
+
+        if (number >= item.count) {
+            return ExchangeRigNone;
+        }
+
+        index = children_[item.first + number];
+        rest = after;
+    }
+
+    return index;
+}
+
+bool ExchangeRigExpressions::IsLiveWhole(uint32 index) const noexcept {
+    const ExchangeRigExpression& item = items_[index];
+    if (item.kind != ExchangeRigExpressionKind::Fields) {
+        return item.kind == ExchangeRigExpressionKind::Output && item.isLive &&
+               item.component.IsEmpty();
+    }
+
+    for (uint32 child = 0; child < item.count; ++child) {
+        if (!IsLiveWhole(children_[item.first + child])) {
+            return false;
+        }
+    }
+
+    return item.count != 0;
 }
 
 // --- 상수 모으기 ---

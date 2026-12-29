@@ -138,6 +138,8 @@ public:
 
     // pin(Pins()의 번호)과 그 안으로 들어오는 연결의 번호들이다. 글자의 차례다.
     Span<const uint32> LinksInto(uint32 pin) const noexcept;
+    // LinksInto 가운데 받는 자리가 path이거나 글자의 차례로 그 뒤인 것들이다.
+    Span<const uint32> LinksFrom(uint32 pin, StringView path) const noexcept;
 
     const ExchangeRigSourceLink& Link(uint32 index) const noexcept {
         return links_[index];

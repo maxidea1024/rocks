@@ -2,6 +2,7 @@
 
 #include "ExchangeRigNodeTraits.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Move.h>
 
 namespace rocks::exchange_detail {
@@ -21,7 +22,8 @@ Result<void> ExchangeRigExecutionOrder::Build() noexcept {
 
     FindParents();
     auto found = FindDepths();
-    return found ? FindUsers() : Move(found);
+    found = found ? FindUsers() : Move(found);
+    return found ? IndexUsers() : Move(found);
 }
 
 void ExchangeRigExecutionOrder::FindParents() noexcept {
@@ -67,6 +69,11 @@ Result<void> ExchangeRigExecutionOrder::FindDepths() noexcept {
             place.isReached = isRoot ? IsExchangeRigEvent(source_.Nodes()[path[left - 1]])
                                      : places_[place.parent].isReached;
             place.where = path[left - 1];
+            if (!isRoot) {
+                const bool isBody = IsExchangeRigLoop(source_.Nodes()[place.parent]) &&
+                                    source_.Pins()[place.parentPin].name != ExchangeRigCompletedPin;
+                place.loop = isBody ? place.parent : places_[place.parent].loop;
+            }
         }
     }
 
@@ -130,34 +137,126 @@ Result<void> ExchangeRigExecutionOrder::FindUsers() noexcept {
     return kept;
 }
 
-Result<void> ExchangeRigExecutionOrder::FindPlaces(uint32 node, Array<uint32>& out) const noexcept {
-    Array<bool> uses(allocator_);
-    if (auto sized = uses.TryResize(places_.Size()); !sized) {
+Result<void> ExchangeRigExecutionOrder::IndexUsers() noexcept {
+    if (auto sized = firstUser_.TryResize(places_.Size() + 1); !sized) {
         return sized;
     }
 
-    // 값 노드만 거쳐 node에 닿는 노드를 모두 찾는다.
-    uses[node] = true;
-    bool hasMore = true;
-    while (hasMore) {
-        hasMore = false;
+    const auto forEachUse = [&](auto&& visit) noexcept {
         for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
             for (const ExchangeRigSourceLink& link : source_.LinksOf(graph)) {
-                if (uses[link.from.node] && !places_[link.from.node].isExecuted &&
-                    !uses[link.to.node]) {
-                    uses[link.to.node] = true;
-                    hasMore = true;
+                if (!places_[link.from.node].isExecuted) {
+                    visit(link.from.node, link.to.node);
                 }
+            }
+        }
+    };
+    uint32 total = 0;
+    forEachUse([&](uint32 from, uint32) noexcept {
+        ++firstUser_[from];
+        ++total;
+    });
+    if (auto sized = users_.TryResize(total); !sized) {
+        return sized;
+    }
+
+    // 끝 자리에서 시작해 하나씩 당겨 채우면 첫 자리가 남는다.
+    uint32 end = 0;
+    for (uint32& first : firstUser_) {
+        end += first;
+        first = end;
+    }
+
+    forEachUse([&](uint32 from, uint32 to) noexcept { users_[--firstUser_[from]] = to; });
+    return Result<void>::Success();
+}
+
+Result<void> ExchangeRigExecutionOrder::FindExecutedUsers(uint32 node,
+                                                          Array<uint32>& out) const noexcept {
+    if (places_[node].isExecuted) {
+        return out.TryPushBack(node);
+    }
+
+    HashSet<uint32> seen(allocator_);
+    Array<uint32> waiting(allocator_);
+    auto kept = waiting.TryPushBack(node);
+    for (usize next = 0; next < waiting.Size() && kept; ++next) {
+        const uint32 current = waiting[next];
+        for (uint32 index = firstUser_[current]; index < firstUser_[current + 1] && kept; ++index) {
+            const uint32 user = users_[index];
+            const auto added = seen.Add(user);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            if (added.Value() == InsertOutcome::Inserted) {
+                kept = places_[user].isExecuted ? out.TryPushBack(user) : waiting.TryPushBack(user);
             }
         }
     }
 
-    const usize first = out.Size();
-    for (uint32 user = 0; user < places_.Size(); ++user) {
-        if (!uses[user] || !places_[user].isExecuted) {
-            continue;
+    return kept;
+}
+
+bool ExchangeRigExecutionOrder::AlwaysRuns(uint32 node, uint32 pin) const noexcept {
+    const ExchangeRigSourceNode& source = source_.Nodes()[node];
+    if (source_.Pins()[pin].name == ExchangeRigCompletedPin ||
+        ExchangeRigTypeName(source) == "RigVMFunction_Sequence") {
+        return true;
+    }
+
+    // 출력이 하나뿐이면 갈래가 아니다.
+    for (uint32 other = source.firstPin; other < source.firstPin + source.pinCount; ++other) {
+        const ExchangeRigSourcePin& candidate = source_.Pins()[other];
+        if (other != pin && candidate.isExecute &&
+            candidate.direction != ExchangeRigPinDirection::Input) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+uint32 ExchangeRigExecutionOrder::FirstPlace(uint32 place, Array<uint32>& users) const noexcept {
+    while (!users.Contains(place)) {
+        // 실행 핀은 적힌 차례로 돈다. Completed는 언제나 마지막에 있다.
+        uint32 first = ExchangeRigNone;
+        for (const uint32 user : users) {
+            const uint32 pin = PinFrom(place, user);
+            first = pin < first ? pin : first;
         }
 
+        if (first == ExchangeRigNone || !AlwaysRuns(place, first)) {
+            return place;
+        }
+
+        usize count = 0;
+        uint32 next = ExchangeRigNone;
+        for (const uint32 user : users) {
+            if (PinFrom(place, user) == first) {
+                next = count == 0 ? user : Common(next, user);
+                users[count++] = user;
+            }
+        }
+
+        while (users.Size() > count) {
+            (void)users.TryPopBack();
+        }
+
+        place = next;
+    }
+
+    return place;
+}
+
+Result<void> ExchangeRigExecutionOrder::FindPlaces(uint32 node, Array<uint32>& out) const noexcept {
+    Array<uint32> users(allocator_);
+    if (auto found = FindExecutedUsers(node, users); !found) {
+        return found;
+    }
+
+    const usize first = out.Size();
+    for (const uint32 user : users) {
         bool isKnown = false;
         for (usize index = first; index < out.Size() && !isKnown; ++index) {
             const uint32 common = Common(out[index], user);
@@ -172,7 +271,35 @@ Result<void> ExchangeRigExecutionOrder::FindPlaces(uint32 node, Array<uint32>& o
         }
     }
 
+    Array<uint32> inside(allocator_);
+    for (usize index = first; index < out.Size(); ++index) {
+        inside.Clear();
+        for (const uint32 user : users) {
+            if (Common(out[index], user) == out[index]) {
+                if (auto added = inside.TryPushBack(user); !added) {
+                    return added;
+                }
+            }
+        }
+
+        out[index] = FirstPlace(out[index], inside);
+    }
+
     return Result<void>::Success();
+}
+
+Result<bool> ExchangeRigExecutionOrder::IsUsedInLoop(uint32 node, uint32 loop) const noexcept {
+    Array<uint32> users(allocator_);
+    if (auto found = FindExecutedUsers(node, users); !found) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    bool isInside = false;
+    for (const uint32 user : users) {
+        isInside = isInside || IsInLoop(user, loop);
+    }
+
+    return Result<bool>::Success(bool(isInside));
 }
 
 uint32 ExchangeRigExecutionOrder::Common(uint32 left, uint32 right) const noexcept {
@@ -187,38 +314,46 @@ uint32 ExchangeRigExecutionOrder::Common(uint32 left, uint32 right) const noexce
     return left == right ? left : ExchangeRigNone;
 }
 
-uint32 ExchangeRigExecutionOrder::Loop(uint32 node) const noexcept {
-    uint32 current = places_[node].where;
-    while (current != ExchangeRigNone) {
-        const uint32 parent = places_[current].parent;
-        if (parent != ExchangeRigNone && IsExchangeRigLoop(source_.Nodes()[parent]) &&
-            source_.Pins()[places_[current].parentPin].name != ExchangeRigCompletedPin) {
-            return parent;
-        }
-
-        current = parent;
+bool ExchangeRigExecutionOrder::IsInLoop(uint32 node, uint32 loop) const noexcept {
+    uint32 current = Loop(node);
+    while (current != ExchangeRigNone && current != loop) {
+        current = places_[current].loop;
     }
 
-    return ExchangeRigNone;
+    return current == loop;
 }
 
-uint32 ExchangeRigExecutionOrder::PinFrom(uint32 loop, uint32 node) const noexcept {
-    uint32 current = places_[node].where;
-    while (current != ExchangeRigNone && places_[current].parent != loop) {
+bool ExchangeRigExecutionOrder::ChangesValues(uint32 loop) const noexcept {
+    for (uint32 node = 0; node < places_.Size(); ++node) {
+        if (!places_[node].isExecuted || !IsInLoop(node, loop)) {
+            continue;
+        }
+
+        const ExchangeRigSourceNode& source = source_.Nodes()[node];
+        if (source.kind != ExchangeRigNodeKind::Unit &&
+            source.kind != ExchangeRigNodeKind::Dispatch) {
+            // 변수를 쓰거나 다른 그래프를 부른다.
+            return true;
+        }
+
+        for (const ExchangeRigSourcePin& pin : source_.PinsOf(source)) {
+            if (!pin.isExecute && pin.direction == ExchangeRigPinDirection::IO) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+uint32 ExchangeRigExecutionOrder::PinFrom(uint32 ancestor, uint32 node) const noexcept {
+    uint32 current = node;
+    while (current != ExchangeRigNone && places_[current].parent != ancestor) {
         current = places_[current].parent;
     }
 
-    return current != ExchangeRigNone ? places_[current].parentPin : ExchangeRigNone;
-}
-
-bool ExchangeRigExecutionOrder::IsInLoop(uint32 node, uint32 loop) const noexcept {
-    const uint32 pin = PinFrom(loop, node);
-    return pin != ExchangeRigNone && source_.Pins()[pin].name != ExchangeRigCompletedPin;
-}
-
-bool ExchangeRigExecutionOrder::IsAfterLoop(uint32 node, uint32 loop) const noexcept {
-    const uint32 pin = PinFrom(loop, node);
-    return pin != ExchangeRigNone && source_.Pins()[pin].name == ExchangeRigCompletedPin;
+    return current != ExchangeRigNone ? places_[current].parentPin
+                                      : static_cast<uint32>(ExchangeRigNone);
 }
 
 } // namespace rocks::exchange_detail

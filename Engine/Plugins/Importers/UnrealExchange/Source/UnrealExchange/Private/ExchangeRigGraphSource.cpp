@@ -236,23 +236,39 @@ Result<void> ExchangeRigGraphSource::IndexLinks() noexcept {
 }
 
 Span<const uint32> ExchangeRigGraphSource::LinksInto(uint32 pin) const noexcept {
+    // 받는 핀이 before보다 앞인 연결의 수다.
+    const auto countBefore = [&](uint32 before) noexcept {
+        usize low = 0;
+        usize high = linksByTarget_.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (links_[linksByTarget_[middle]].to.pin < before) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return low;
+    };
+    const usize first = countBefore(pin);
+    return linksByTarget_.View().Slice(first, countBefore(pin + 1) - first);
+}
+
+Span<const uint32> ExchangeRigGraphSource::LinksFrom(uint32 pin, StringView path) const noexcept {
+    const Span<const uint32> links = LinksInto(pin);
     usize low = 0;
-    usize high = linksByTarget_.Size();
+    usize high = links.Size();
     while (low < high) {
         const usize middle = low + (high - low) / 2;
-        if (links_[linksByTarget_[middle]].to.pin < pin) {
+        if (StringView::CompareBytes(links_[links[middle]].to.path, path) < 0) {
             low = middle + 1;
         } else {
             high = middle;
         }
     }
 
-    usize end = low;
-    while (end < linksByTarget_.Size() && links_[linksByTarget_[end]].to.pin == pin) {
-        ++end;
-    }
-
-    return linksByTarget_.View().Slice(low, end - low);
+    return links.Slice(low, links.Size() - low);
 }
 
 const ExchangeRigSourcePin* ExchangeRigGraphSource::FindPin(const ExchangeRigSourceNode& node,

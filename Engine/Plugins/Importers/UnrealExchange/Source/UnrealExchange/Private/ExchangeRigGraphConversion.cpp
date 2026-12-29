@@ -90,7 +90,9 @@ Result<void> ExchangeRigGraphConversion::Run() noexcept {
     Log::Error(LogUnrealExchangeControlRig,
                "Unreal Control Rig {Asset}: its graphs cannot be converted; the rig has no nodes",
                context_.asset);
-    return WarnAboutFailures(CountReachedFailures());
+    // 닿는 노드의 실패가 없어도 그래프가 비었음을 알린다.
+    const uint32 disabledCount = CountReachedFailures();
+    return WarnAboutFailures(disabledCount != 0 ? disabledCount : 1);
 }
 
 Result<void> ExchangeRigGraphConversion::WarnAboutFunctions() noexcept {

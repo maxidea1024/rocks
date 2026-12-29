@@ -69,7 +69,7 @@
 | `Any True`, `All True` | 배열. 비면 `Any`는 거짓, `All`은 참이다(UE와 같다) |
 | `Equal`, `Not Equal` | `PoseItem`을 뺀 모든 타입. 사원수는 부호가 다르면 다르다 |
 | `Less`, `Less Equal`, `Greater`, `Greater Equal` | 수 |
-| `Nearly Equal` | `Float`, 벡터, `Quaternion`, `Transform`. `Tolerance`의 기본은 1e-4. 사원수는 부호가 반대여도 같다. 1e-8보다 작거나 음수인 허용치는 1e-8이다(UE는 음수면 경고한다) |
+| `Nearly Equal` | `Float`, 벡터, `Rotator`, `Quaternion`, `Transform`, `Color`. `Tolerance`의 기본은 1e-4. 각도는 한 바퀴를 돌아도 같고(0도와 360도), 사원수는 부호가 반대여도 같다. 1e-8보다 작거나 음수인 허용치는 1e-8이다(UE는 음수면 경고한다) |
 | `Constant` | `[Type]`. 적은 값을 그대로 낸다. 같은 값을 여러 곳에 줄 때 쓴다. 배열과 열거형도 된다 |
 | `Make Vector 2D`, `Make Vector`, `Make Rotator`, `Make Transform`, `Make Color` | 성분 → 값 |
 | `Break Vector 2D`, `Break Vector`, `Break Rotator`, `Break Transform`, `Break Color` | 값 → 성분. `Transform`은 이동, 회전, 크기 |

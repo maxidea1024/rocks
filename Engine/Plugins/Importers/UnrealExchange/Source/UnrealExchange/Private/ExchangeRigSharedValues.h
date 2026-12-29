@@ -23,8 +23,9 @@ namespace rocks::exchange_detail {
 class ExchangeRigSharedValues {
 public:
     explicit ExchangeRigSharedValues(ExchangeRigAssembly& assembly) noexcept
-        : assembly_(assembly), readers_(assembly.allocator_), groups_(assembly.allocator_),
-          byRoot_(assembly.allocator_), pending_(assembly.allocator_) {
+        : assembly_(assembly), isComputed_(assembly.allocator_), groupOf_(assembly.allocator_),
+          roots_(assembly.allocator_), groups_(assembly.allocator_), byRoot_(assembly.allocator_),
+          pending_(assembly.allocator_) {
     }
 
     // 규칙을 모두 부른 뒤, 실행 줄을 잇기 앞에 한 번 부른다. 오류: 이름과 할당의 오류.
@@ -38,8 +39,12 @@ private:
         Output,
         // 아무것도 잇지 않았다. 뿌리는 그 핀 자신이다.
         Own,
-        // 출력이나 변수의 일부다. 노드는 사본을 고친다.
-        Part
+        // 출력이나 변수의 일부를 이었다. 노드는 사본을 고치고, 뿌리는 그 핀 자신이다.
+        Part,
+        // 구조 변수의 칸을 이었다. 칸마다 Rocks의 변수이므로 노드가 그 변수를 고친다.
+        VariablePart,
+        // 아직 찾지 않았다.
+        Unknown
     };
 
     struct Root {
@@ -55,8 +60,11 @@ private:
         Root root;
         Array<uint32> pins;
         bool needsVariable = false;
-        // 숨은 변수의 이름이다. 칸마다 하나다.
+        // 숨은 변수의 이름이다. 칸마다 하나다. 만들지 못했으면 비어 있다.
         Array<Name> names;
+        // 변수를 읽는 식과, 그 전에 뿌리의 출력이던 식이다.
+        uint32 value = ExchangeRigNone;
+        uint32 previous = ExchangeRigNone;
     };
 
     // 이벤트의 실행 줄에 끼울 것이다. 자리는 모든 노드가 정해진 뒤에 찾는다.
@@ -66,25 +74,30 @@ private:
         bool isBefore = false;
     };
 
-    Result<void> CountReaders() noexcept;
+    Result<void> Prepare() noexcept;
     Result<void> FindGroups() noexcept;
     Result<void> AddPin(uint32 pin, uint32 node) noexcept;
-    // pin에서 뿌리까지 거슬러 간다. 가는 길에 값을 나눠 쓰는 것이 있으면 needsVariable이 참이다.
-    Root FindRoot(uint32 pin, uint32 node, bool& needsVariable) const noexcept;
+    // pin에서 뿌리까지 거슬러 간다. 앞의 입출력 핀에 닿을 때까지 값을 나눠 쓰는 것이 있으면
+    // needsVariable이 참이다. 그 앞은 그 핀이 묶음에 들 때 본다.
+    Root FindRoot(uint32 pin, uint32 node, bool& needsVariable) noexcept;
+    // pin 전체나 그것을 담은 자리에 이은 출력이다. 없으면 nullptr이다.
+    const ExchangeRigPinPlace* Giver(uint32 pin) const noexcept;
+    // 구조 변수의 칸 하나나 여럿을 그대로 읽는 자리인지다.
+    bool IsVariablePart(const ExchangeRigPinPlace& place) const noexcept;
     // node가 source보다 안쪽의 반복에 있어 source의 출력을 거듭 고치는지다.
     bool RepeatsInside(uint32 node, uint32 source) const noexcept;
+    // 뿌리의 값을 담을 변수를 만들고 뿌리의 출력을 그 변수로 바꾼다.
     Result<void> MakeVariable(Group& group) noexcept;
-    // 식 value를 변수들에 적는 노드들을 UE 노드 owner의 것으로 만든다.
-    Result<void> AddSetters(uint32 owner, uint32 value, Span<const Name> names,
-                            Span<const ExchangeRigTypeRef> cells, Array<uint32>& out) noexcept;
+    // 뿌리의 값을 변수에 담는다. 모든 묶음의 변수를 만든 뒤에 부른다.
+    Result<void> FillVariable(Group& group) noexcept;
     Result<void> WriteComputed() noexcept;
     Result<void> PlacePending() noexcept;
-    // 뿌리의 노드가 있는 UE 노드다.
-    uint32 NodeOf(uint32 pin) const noexcept;
-
     ExchangeRigAssembly& assembly_;
-    // UE 핀마다 나가는 값 연결의 수다.
-    Array<uint32> readers_;
+    // UE 핀마다 WriteBack을 불렀는지와 든 묶음과 찾은 뿌리다. 뿌리는 출력의 식이 있는 입출력 핀의
+    // 것만 적는다.
+    Array<bool> isComputed_;
+    Array<uint32> groupOf_;
+    Array<Root> roots_;
     Array<Group> groups_;
     HashMap<uint32, uint32> byRoot_;
     Array<Pending> pending_;

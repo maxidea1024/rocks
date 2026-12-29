@@ -103,6 +103,14 @@ public:
     // 식 전체가 상수인지다.
     bool IsConstant(uint32 index) const noexcept;
 
+    // 살아 있는 식(변수)을 처음 쓰일 때의 값 하나로 굳힌다. 살아 있는 부분마다 Constant 노드를
+    // 거친다. 그런 부분이 없으면 index 그대로다.
+    Result<uint32> Settle(uint32 index) noexcept;
+    // 노드를 만들지 않고 내려간 자리의 식이다. 구조의 칸이 아니면 ExchangeRigNone이다.
+    uint32 FindInside(uint32 index, StringView path) const noexcept;
+    // 모든 칸이 변수 전체를 그대로 읽는지다. 입출력 핀에 이으면 그 변수가 바뀐다.
+    bool IsLiveWhole(uint32 index) const noexcept;
+
     // 칸 하나의 식을 입력 port에 놓는다. 거짓이면 놓지 못했고 port에는 타입의 기본값이 있다. 까닭은
     // LostReason()이다. 오류: 할당과 이름의 오류.
     Result<bool> Place(uint32 index, const ExchangeRigPort& port) noexcept;
@@ -161,6 +169,7 @@ private:
     template <typename Make>
     Result<uint32> Derive(uint32 index, uint32 step, Make&& make) noexcept;
     bool FindLeaf(const ExchangeRigTypeRef& type, Leaf& out) const noexcept;
+    Result<uint32> SettleOutput(uint32 index) noexcept;
     // 상수인 부분의 수와 이름을 out 뒤에 더한다. 나머지는 기본값이다.
     Result<void> Gather(uint32 index, const Leaf& leaf, ControlRigValue& out) noexcept;
     Result<void> GatherJson(JsonValue json, const Leaf& leaf, ControlRigValue& out) noexcept;

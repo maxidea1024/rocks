@@ -218,7 +218,15 @@ Result<void> WriteForEach(ExchangeRigAssembly& assembly) noexcept {
 
     auto done = WriteLoopEnds(assembly, made.Value());
     done = done ? assembly.Input("Array", made.Value(), "Array") : Move(done);
-    // 첫 칸은 반복 노드가 내고, 나머지 칸은 그 칸의 배열에서 번호로 꺼낸다.
+    // 첫 칸은 반복 노드가 내고, 나머지 칸은 그 칸의 배열에서 번호로 꺼낸다. UE는 원소를 바퀴의
+    // 첫머리에 통째로 베끼므로, 몸통이 배열을 고칠 수 있으면 나머지 칸도 거기서 담아 둔다.
+    const bool keepsCells = cells.Size() > 1 && assembly.BodyChangesValues();
+    const auto body = assembly.Draft().Port(made.Value(), "Body");
+    const auto entry = assembly.Draft().Port(made.Value(), "Execute");
+    if (!body || !entry) {
+        return Failed(body ? entry.Error() : body.Error());
+    }
+
     Array<uint32> values(assembly.GetAllocator());
     for (uint32 cell = 0; cell < cells.Size() && done; ++cell) {
         uint32 giver = made.Value();
@@ -234,8 +242,12 @@ Result<void> WriteForEach(ExchangeRigAssembly& assembly) noexcept {
                 done ? assembly.Draft().Connect(made.Value(), "Index", giver, "Index") : Move(done);
         }
 
-        const auto value = assembly.Value(
-            giver, cell == 0 ? StringView("Element") : StringView("Result"), cells[cell]);
+        auto value = assembly.Value(giver, cell == 0 ? StringView("Element") : StringView("Result"),
+                                    cells[cell]);
+        if (value && cell != 0 && keepsCells) {
+            value = assembly.Keep(value.Value(), "Element", cells[cell], body.Value(), false);
+        }
+
         if (!value) {
             return Failed(value.Error());
         }
@@ -244,17 +256,27 @@ Result<void> WriteForEach(ExchangeRigAssembly& assembly) noexcept {
     }
 
     done = done ? assembly.Output("Element", values.View()) : Move(done);
-    if (!done || assembly.FindPin("Count") == ExchangeRigNone) {
+    const uint32 count = assembly.FindPin("Count");
+    if (!done || count == ExchangeRigNone || !assembly.IsRead(count)) {
         return done;
     }
 
+    // UE는 길이를 반복에 들어갈 때 잰다. 이어진 배열은 그 뒤에 바뀔 수 있다.
+    const ExchangeRigTypeRef number{"int32", StringView(), false};
     const auto length = assembly.Add("Rig.Array.Length");
-    if (!length) {
-        return Failed(length.Error());
+    auto value = length ? assembly.Value(length.Value(), "Length", number)
+                        : Result<uint32>::Failure(length.Error());
+    if (value && assembly.IsLinked(assembly.FindPin("Array"))) {
+        value = assembly.Keep(value.Value(), "Count", number, entry.Value(), true);
     }
 
+    if (!value) {
+        return Failed(value.Error());
+    }
+
+    const uint32 cell = value.Value();
     done = assembly.Input("Array", length.Value(), "Values");
-    return done ? OutputNumber(assembly, "Count", length.Value(), "Length") : Move(done);
+    return done ? assembly.Output("Count", Span<const uint32>(&cell, 1)) : Move(done);
 }
 
 Result<void> WriteBreak(ExchangeRigAssembly& assembly) noexcept {

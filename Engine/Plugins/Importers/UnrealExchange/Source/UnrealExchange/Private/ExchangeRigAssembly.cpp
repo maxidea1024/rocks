@@ -1,5 +1,7 @@
 #include "ExchangeRigAssembly.h"
 
+#include <ControlRig/RigArray.h>
+#include <ControlRigTools/ControlRigNodeKeys.h>
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -12,18 +14,22 @@ namespace rocks::exchange_detail {
 
 namespace exchange_rig_assembly {
 
-// 연결을 따라가는 깊이의 한도다. UE의 연결에는 고리가 없다.
+// 연결을 따라가는 깊이와 한 번의 시도에서 따라가는 횟수의 한도다. UE의 연결에는 고리가 없고, 핀마다
+// 한 번만 읽으므로 깨진 문서만 넘는다.
 constexpr uint32 MaxDepth = 256;
+constexpr uint32 MaxFollows = 1048576;
 
 constexpr StringView EnterPin = "Execute";
 constexpr StringView NextPin = "Then";
 constexpr StringView NoSuchPart = "a connection reads a part that the value does not have";
 constexpr StringView TooDeep = "its connections form a cycle or are too deep";
+constexpr StringView NoSuchOutput = "it reads an output that the Rocks nodes do not have";
 
 // 노드가 되지 않고 식으로 풀리는 노드다.
 struct Alias {
     StringView type;
     StringView output;
+    // output과 같으면 입출력 핀 하나다. 값을 복사하지 않는다.
     StringView input;
     bool isCast = false;
 };
@@ -69,16 +75,17 @@ uint32 ReadIndex(StringView text) noexcept {
 // --- 규칙이 쓰는 것 ---
 
 Result<void> ExchangeRigAssembly::Prepare() noexcept {
-    for (usize index = 0; index < source_.Pins().Size(); ++index) {
-        auto added = outputs_.TryPushBack(ExchangeRigNone);
-        added = added ? sharesInput_.TryPushBack(false) : Move(added);
-        if (!added) {
-            return added;
+    for (uint32 node = 0; node < source_.Nodes().Size(); ++node) {
+        auto added = entries_.TryPushBack(ExchangeRigPort{});
+        for (uint32 pin = 0; pin < source_.Nodes()[node].pinCount && added; ++pin) {
+            added = pinNodes_.TryPushBack(node);
+            added = added ? readerCounts_.TryPushBack(0) : Move(added);
+            added = added ? inputs_.TryPushBack(ExchangeRigNone) : Move(added);
+            added = added ? outputs_.TryPushBack(ExchangeRigNone) : Move(added);
+            added = added ? sharesInput_.TryPushBack(false) : Move(added);
         }
-    }
 
-    for (usize index = 0; index < source_.Nodes().Size(); ++index) {
-        if (auto added = entries_.TryPushBack(ExchangeRigPort{}); !added) {
+        if (!added) {
             return added;
         }
     }
@@ -86,6 +93,11 @@ Result<void> ExchangeRigAssembly::Prepare() noexcept {
     for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
         for (uint32 link = graph.firstLink; link < graph.firstLink + graph.linkCount; ++link) {
             const ExchangeRigPinPlace& from = source_.Link(link).from;
+            ++readerCounts_[from.pin];
+            if (auto added = isFollowing_.TryPushBack(false); !added) {
+                return added;
+            }
+
             if (!source_.Pins()[from.pin].isExecute) {
                 continue;
             }
@@ -104,6 +116,10 @@ Result<void> ExchangeRigAssembly::Prepare() noexcept {
 void ExchangeRigAssembly::Begin(uint32 node) noexcept {
     node_ = node;
     reader_ = node;
+    SetOwner(node);
+}
+
+void ExchangeRigAssembly::SetOwner(uint32 node) noexcept {
     const ExchangeRigSourceNode& source = source_.Nodes()[node];
     draft_.SetOwner({node, source_.Graphs()[source.graph].path, source.name,
                      source.position + offsets_[source.graph]});
@@ -308,7 +324,40 @@ bool ExchangeRigAssembly::Walk(uint32 pin, StringView path, ExchangeRigTypeRef& 
     return true;
 }
 
+bool ExchangeRigAssembly::IsPassThrough(uint32 node) const noexcept {
+    const ExchangeRigSourceNode& source = source_.Nodes()[node];
+    if (source.kind == ExchangeRigNodeKind::Reroute) {
+        return true;
+    }
+
+    const StringView type = ExchangeRigTypeName(source);
+    for (const exchange_rig_assembly::Alias& alias : exchange_rig_assembly::Aliases) {
+        if (alias.type == type) {
+            return source.kind == ExchangeRigNodeKind::Dispatch && alias.input == alias.output;
+        }
+    }
+
+    return false;
+}
+
 Result<uint32> ExchangeRigAssembly::ReadInput(uint32 pin, StringView path, uint32 depth) noexcept {
+    if (IsPassThrough(pinNodes_[pin])) {
+        return ReadPlace(pin, path, depth);
+    }
+
+    if (inputs_[pin] == ExchangeRigNone) {
+        auto whole = ReadPlace(pin, StringView(), depth);
+        if (!whole) {
+            return whole;
+        }
+
+        inputs_[pin] = whole.Value();
+    }
+
+    return expressions_.Descend(inputs_[pin], path);
+}
+
+Result<uint32> ExchangeRigAssembly::ReadPlace(uint32 pin, StringView path, uint32 depth) noexcept {
     using namespace exchange_rig_assembly;
 
     ExchangeRigTypeRef type;
@@ -317,28 +366,72 @@ Result<uint32> ExchangeRigAssembly::ReadInput(uint32 pin, StringView path, uint3
         return expressions_.Lost(type, NoSuchPart);
     }
 
-    if (depth > MaxDepth) {
+    if (depth > MaxDepth || followCount_ >= MaxFollows) {
         return expressions_.Lost(type, TooDeep);
     }
 
-    bool hasInner = false;
-    for (const uint32 index : source_.LinksInto(pin)) {
-        const ExchangeRigSourceLink& link = source_.Link(index);
-        if (link.to.path == path) {
-            return ReadOutput(link.from, depth + 1);
+    // 자리나 그것을 담은 자리에 이은 연결을 바깥쪽부터 찾는다.
+    for (usize end = 0;; ++end) {
+        if (end == 0 || end == path.ByteCount() || path.SliceBytes(end, 1) == ".") {
+            const StringView outer = path.SliceBytes(0, end);
+            const Span<const uint32> links = source_.LinksFrom(pin, outer);
+            if (!links.IsEmpty() && source_.Link(links[0]).to.path == outer) {
+                return Follow(links[0],
+                              end == path.ByteCount() ? StringView() : RestOf(path, outer), type,
+                              depth);
+            }
         }
 
-        if (IsInside(path, link.to.path)) {
-            auto whole = ReadOutput(link.from, depth + 1);
-            return whole ? expressions_.Descend(whole.Value(), RestOf(path, link.to.path))
-                         : Move(whole);
+        if (end == path.ByteCount()) {
+            break;
         }
-
-        hasInner = hasInner || IsInside(link.to.path, path);
     }
 
-    return hasInner ? ReadParts(pin, path, type, json.IsArray() ? json.Size() : 0, depth)
-                    : expressions_.Constant(json, type);
+    StringBuilder<96> prefix(allocator_);
+    if (auto written =
+            path.IsEmpty() ? Result<void>::Success() : prefix.TryAppendFormat("{}.", path);
+        !written) {
+        return Result<uint32>::Failure(written.Error());
+    }
+
+    const Span<const uint32> inner = source_.LinksFrom(pin, prefix.View());
+    if (inner.IsEmpty() || !IsInside(source_.Link(inner[0]).to.path, path)) {
+        return expressions_.Constant(json, type);
+    }
+
+    // 덤프가 값을 적지 못한 배열도 이어진 원소는 있다.
+    usize itemCount = json.IsArray() ? json.Size() : 0;
+    for (const uint32 link : inner) {
+        const StringView place = source_.Link(link).to.path;
+        if (!type.isArray || !IsInside(place, path)) {
+            break;
+        }
+
+        StringView step = RestOf(place, path);
+        StringView after;
+        (void)step.Split(".", step, after);
+        const uint32 item = ReadIndex(step);
+        if (item >= RigArray::MaxCount) {
+            return expressions_.Lost(type, NoSuchPart);
+        }
+
+        itemCount = item >= itemCount ? item + 1 : itemCount;
+    }
+
+    return ReadParts(pin, path, type, itemCount, depth);
+}
+
+Result<uint32> ExchangeRigAssembly::Follow(uint32 link, StringView path,
+                                           const ExchangeRigTypeRef& type, uint32 depth) noexcept {
+    if (isFollowing_[link]) {
+        return expressions_.Lost(type, exchange_rig_assembly::TooDeep);
+    }
+
+    isFollowing_[link] = true;
+    ++followCount_;
+    auto value = ReadOutput(source_.Link(link).from, depth + 1);
+    isFollowing_[link] = false;
+    return value ? expressions_.Descend(value.Value(), path) : Move(value);
 }
 
 Result<uint32> ExchangeRigAssembly::ReadParts(uint32 pin, StringView path,
@@ -361,7 +454,7 @@ Result<uint32> ExchangeRigAssembly::ReadParts(uint32 pin, StringView path,
             return Result<uint32>::Failure(written.Error());
         }
 
-        auto part = ReadInput(pin, place.View(), depth + 1);
+        auto part = ReadPlace(pin, place.View(), depth + 1);
         if (!part) {
             return part;
         }
@@ -407,10 +500,25 @@ uint32 ExchangeRigAssembly::FindAlias(uint32 pin, uint32 node, bool& isCast) con
     return ExchangeRigNone;
 }
 
-bool ExchangeRigAssembly::IsLoopIndexAfter(const ExchangeRigPinPlace& place) const noexcept {
-    return source_.Pins()[place.pin].name == "Index" &&
-           ExchangeRigTypeName(source_.Nodes()[place.node]) == "RigVMFunction_ForLoopCount" &&
-           order_.IsAfterLoop(reader_, place.node);
+Result<uint32> ExchangeRigAssembly::ReadCopy(uint32 pin, uint32 node, uint32 input, bool isCast,
+                                             uint32 depth) noexcept {
+    const ExchangeRigOwner owner = draft_.Owner();
+    const uint32 reader = reader_;
+    reader_ = node;
+    SetOwner(node);
+
+    ExchangeRigTypeRef type;
+    const bool isKnown = ExchangeRigTypeRef::Read(source_.Pins()[pin].json, type);
+    auto value = ReadInput(input, StringView(), depth);
+    value = value && isCast && isKnown ? expressions_.Retyped(value.Value(), type) : Move(value);
+    value = value ? expressions_.Settle(value.Value()) : Move(value);
+    reader_ = reader;
+    draft_.SetOwner(owner);
+    if (value) {
+        outputs_[pin] = value.Value();
+    }
+
+    return value;
 }
 
 Result<uint32> ExchangeRigAssembly::ReadOutput(const ExchangeRigPinPlace& place,
@@ -419,13 +527,15 @@ Result<uint32> ExchangeRigAssembly::ReadOutput(const ExchangeRigPinPlace& place,
         return ReadInput(place.pin, place.path, depth);
     }
 
-    if (IsLoopIndexAfter(place)) {
-        // UE의 Index는 반복이 끝나면 Count다.
-        const ExchangeRigSourcePin* const count =
-            source_.FindPin(source_.Nodes()[place.node], "Count");
-        if (count != nullptr) {
-            return ReadInput(static_cast<uint32>(count - source_.Pins().Data()), StringView(),
-                             depth);
+    if (IsLoopResult(place)) {
+        const auto isInside = order_.IsUsedInLoop(reader_, place.node);
+        if (!isInside) {
+            return Result<uint32>::Failure(isInside.Error());
+        }
+
+        if (!isInside.Value()) {
+            auto value = ReadLoopResult(place.pin, place.node);
+            return value ? expressions_.Descend(value.Value(), place.path) : Move(value);
         }
     }
 
@@ -433,20 +543,185 @@ Result<uint32> ExchangeRigAssembly::ReadOutput(const ExchangeRigPinPlace& place,
         return expressions_.Descend(outputs_[place.pin], place.path);
     }
 
-    ExchangeRigTypeRef type;
-    JsonValue json;
-    const bool isPlace = Walk(place.pin, place.path, type, json);
     bool isCast = false;
     const uint32 alias = FindAlias(place.pin, place.node, isCast);
+    if (alias != ExchangeRigNone && IsPassThrough(place.node)) {
+        return ReadInput(alias, place.path, depth);
+    }
+
     if (alias != ExchangeRigNone) {
-        auto value = ReadInput(alias, place.path, depth);
-        return value && isCast && isPlace ? expressions_.Retyped(value.Value(), type) : Move(value);
+        auto value = ReadCopy(place.pin, place.node, alias, isCast, depth);
+        return value ? expressions_.Descend(value.Value(), place.path) : Move(value);
     }
 
     // 옮기지 못한 노드의 입출력 핀은 들어온 값을 그대로 낸다.
-    return source_.Pins()[place.pin].direction == ExchangeRigPinDirection::IO
-               ? ReadInput(place.pin, place.path, depth)
-               : expressions_.Lost(type, StringView());
+    if (source_.Pins()[place.pin].direction == ExchangeRigPinDirection::IO) {
+        return ReadInput(place.pin, place.path, depth);
+    }
+
+    ExchangeRigTypeRef type;
+    JsonValue json;
+    (void)Walk(place.pin, place.path, type, json);
+    return expressions_.Lost(
+        type, failures_.Contains(place.node) ? StringView() : exchange_rig_assembly::NoSuchOutput);
+}
+
+// --- 숨은 변수 ---
+
+Result<bool> ExchangeRigAssembly::ReadsVariable(uint32 pin, Name name) const noexcept {
+    Array<uint32> pins(allocator_);
+    HashSet<uint32> seen(allocator_);
+    const auto visit = [&](const ExchangeRigPinPlace& from) noexcept -> Result<bool> {
+        const ExchangeRigSourceNode& node = source_.Nodes()[from.node];
+        if (node.kind == ExchangeRigNodeKind::Variable) {
+            StringView text;
+            (void)ReadString(Member(node.json, "variable"), text);
+            const auto read = draft_.Catalog().Names().TryIntern(text);
+            return read || read.Error() == ErrorCode::InvalidArgument
+                       ? Result<bool>::Success(read && read.Value() == name)
+                       : Result<bool>::Failure(read.Error());
+        }
+
+        // 실행 노드는 이미 돌았다. 입출력 핀만 이어진 변수를 지금 읽는다.
+        const bool isExecuted = order_.Where(from.node) == from.node;
+        const uint32 first = isExecuted ? from.pin : node.firstPin;
+        const uint32 end = isExecuted ? from.pin + 1 : node.firstPin + node.pinCount;
+        for (uint32 input = first; input < end; ++input) {
+            const auto added = seen.Add(input);
+            auto kept = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+            if (added && added.Value() == InsertOutcome::Inserted) {
+                kept = pins.TryPushBack(input);
+            }
+
+            if (!kept) {
+                return Result<bool>::Failure(kept.Error());
+            }
+        }
+
+        return Result<bool>::Success(false);
+    };
+
+    for (const uint32 link : source_.LinksInto(pin)) {
+        ExchangeRigTypeRef type;
+        JsonValue json;
+        Array<ExchangeRigTypeRef> cells(allocator_);
+        const auto isKnown = Walk(pin, source_.Link(link).to.path, type, json)
+                                 ? types_.CellTypes(type, cells)
+                                 : Result<bool>::Success(false);
+        if (!isKnown) {
+            return Result<bool>::Failure(isKnown.Error());
+        }
+
+        // 칸 하나에 이은 것은 UE도 적는 차례대로 읽는다.
+        if (cells.Size() > 1) {
+            auto reads = visit(source_.Link(link).from);
+            if (!reads || reads.Value()) {
+                return reads;
+            }
+        }
+    }
+
+    for (usize next = 0; next < pins.Size(); ++next) {
+        const uint32 current = pins[next];
+        for (const uint32 link : source_.LinksInto(current)) {
+            auto reads = visit(source_.Link(link).from);
+            if (!reads || reads.Value()) {
+                return reads;
+            }
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<Name> ExchangeRigAssembly::AddHidden(StringView pin,
+                                            const ExchangeRigTypeRef& type) noexcept {
+    return variables_.AddHidden(draft_, draft_.Owner().name, pin, expressions_.PinTypeOf(type));
+}
+
+Result<uint32> ExchangeRigAssembly::ReadHidden(Name name, const ExchangeRigTypeRef& type) noexcept {
+    const auto made = ExchangeRigVariables::AddNode(draft_, ControlRigGetVariableNodeKey, name,
+                                                    expressions_.PinTypeOf(type));
+    return made ? Value(made.Value(), "Value", type, true) : Result<uint32>::Failure(made.Error());
+}
+
+Result<void> ExchangeRigAssembly::WriteHidden(Name name, const ExchangeRigTypeRef& type,
+                                              uint32 value, const ExchangeRigPort& place,
+                                              bool isBefore) noexcept {
+    Array<uint32> made(allocator_);
+    Placement placement;
+    placement.node = node_;
+    placement.expression = value;
+    auto done = Result<void>::Success();
+    if (value == ExchangeRigNone) {
+        const auto setter = ExchangeRigVariables::AddNode(draft_, ControlRigSetVariableNodeKey,
+                                                          name, expressions_.PinTypeOf(type));
+        done = setter ? made.TryPushBack(setter.Value()) : Result<void>::Failure(setter.Error());
+    } else {
+        done = SetVariables(placement, Span<const Name>(&name, 1),
+                            Span<const ExchangeRigTypeRef>(&type, 1), false, made);
+    }
+
+    return done ? inserts_.TryPushBack(Insert{place, made[0], isBefore}) : Move(done);
+}
+
+Result<uint32> ExchangeRigAssembly::Keep(uint32 value, StringView pin,
+                                         const ExchangeRigTypeRef& type,
+                                         const ExchangeRigPort& place, bool isBefore) noexcept {
+    const auto name = AddHidden(pin, type);
+    if (!name) {
+        return Result<uint32>::Failure(name.Error());
+    }
+
+    const auto written = WriteHidden(name.Value(), type, value, place, isBefore);
+    return written ? ReadHidden(name.Value(), type) : Result<uint32>::Failure(written.Error());
+}
+
+Result<void> ExchangeRigAssembly::SetVariables(Placement value, Span<const Name> names,
+                                               Span<const ExchangeRigTypeRef> cells, bool isStaged,
+                                               Array<uint32>& out) noexcept {
+    Array<uint32> moves(allocator_);
+    for (uint32 cell = 0; cell < cells.Size(); ++cell) {
+        const nodegraph::PinTypeId type = expressions_.PinTypeOf(cells[cell]);
+        const auto setter =
+            ExchangeRigVariables::AddNode(draft_, ControlRigSetVariableNodeKey, names[cell], type);
+        uint32 first = setter ? setter.Value() : 0;
+        auto done = setter ? Result<void>::Success() : Result<void>::Failure(setter.Error());
+        if (done && isStaged) {
+            // 임시 변수에 담고 그것을 옮긴다.
+            const auto name = AddHidden("Staged", cells[cell]);
+            const auto getter = name ? ExchangeRigVariables::AddNode(
+                                           draft_, ControlRigGetVariableNodeKey, name.Value(), type)
+                                     : Result<uint32>::Failure(name.Error());
+            const auto stage =
+                getter ? ExchangeRigVariables::AddNode(draft_, ControlRigSetVariableNodeKey,
+                                                       name.Value(), type)
+                       : Result<uint32>::Failure(getter.Error());
+            if (!stage) {
+                return Result<void>::Failure(stage.Error());
+            }
+
+            done = draft_.Connect(getter.Value(), "Value", first, "Value");
+            done = done ? moves.TryPushBack(first) : Move(done);
+            first = stage.Value();
+        }
+
+        const auto target =
+            done ? draft_.Port(first, "Value") : Result<ExchangeRigPort>::Failure(done.Error());
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        value.cell = cell;
+        value.target = target.Value();
+        done = placements_.TryPushBack(value);
+        done = done ? out.TryPushBack(first) : Move(done);
+        if (!done) {
+            return done;
+        }
+    }
+
+    return out.TryAppend(moves.View());
 }
 
 // --- 마무리 ---
@@ -455,8 +730,7 @@ Result<void> ExchangeRigAssembly::Finish() noexcept {
     ExchangeRigSharedValues shared(*this);
     auto done = shared.Apply();
     done = done ? ConnectExecution() : Move(done);
-    done = done ? ApplyInserts() : Move(done);
-    return done ? ApplyPlacements() : Move(done);
+    return done ? ApplyAll() : Move(done);
 }
 
 ExchangeRigPort ExchangeRigAssembly::FollowExecution(uint32 link) const noexcept {
@@ -522,8 +796,28 @@ Result<void> ExchangeRigAssembly::ConnectExecution() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ExchangeRigAssembly::InsertAfter(const ExchangeRigPort& exit, uint32 made) noexcept {
+Result<void> ExchangeRigAssembly::InsertAfter(const ExchangeRigPort& place, uint32 made) noexcept {
     using namespace exchange_rig_assembly;
+
+    ExchangeRigPort exit = place;
+    for (uint32 edge = draft_.FindEdge(exit, true); edge != ExchangeRigNone;) {
+        const uint32 next = draft_.Edges()[edge].to.node;
+        if (!insertedAfter_.Contains(next)) {
+            break;
+        }
+
+        const auto then = draft_.Port(next, NextPin);
+        if (!then) {
+            return Result<void>::Failure(then.Error());
+        }
+
+        exit = then.Value();
+        edge = draft_.FindEdge(exit, true);
+    }
+
+    if (const auto kept = insertedAfter_.Add(made); !kept) {
+        return Result<void>::Failure(kept.Error());
+    }
 
     const auto entry = draft_.Port(made, EnterPin);
     const auto next = draft_.Port(made, NextPin);
@@ -556,26 +850,23 @@ Result<void> ExchangeRigAssembly::InsertBefore(const ExchangeRigPort& entry, uin
     return draft_.Connect(next.Value(), entry);
 }
 
-Result<void> ExchangeRigAssembly::ApplyInserts() noexcept {
-    for (const Insert& insert : inserts_) {
-        auto done = insert.isBefore ? InsertBefore(insert.place, insert.made)
-                                    : InsertAfter(insert.place, insert.made);
-        if (!done) {
-            return done;
+Result<void> ExchangeRigAssembly::ApplyAll() noexcept {
+    usize insert = 0;
+    usize placement = 0;
+    auto done = Result<void>::Success();
+    while (done && (insert < inserts_.Size() || placement < placements_.Size())) {
+        // 하는 동안 목록이 늘 수 있으므로 사본을 쓴다.
+        if (insert < inserts_.Size()) {
+            const Insert item = inserts_[insert++];
+            done = item.isBefore ? InsertBefore(item.place, item.made)
+                                 : InsertAfter(item.place, item.made);
+        } else {
+            const Placement item = placements_[placement++];
+            done = Place(item);
         }
     }
 
-    return Result<void>::Success();
-}
-
-Result<void> ExchangeRigAssembly::ApplyPlacements() noexcept {
-    for (const Placement& placement : placements_) {
-        if (auto placed = Place(placement); !placed) {
-            return placed;
-        }
-    }
-
-    return Result<void>::Success();
+    return done;
 }
 
 Result<void> ExchangeRigAssembly::Place(const Placement& placement) noexcept {
@@ -591,8 +882,9 @@ Result<void> ExchangeRigAssembly::Place(const Placement& placement) noexcept {
         }
 
         value = ReadInput(placement.pin, path.View(), 0);
-        value = value ? expressions_.Cell(value.Value(), placement.cell) : Move(value);
     }
+
+    value = value ? expressions_.Cell(value.Value(), placement.cell) : Move(value);
 
     if (!value) {
         return Result<void>::Failure(value.Error());

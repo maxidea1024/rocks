@@ -1,5 +1,6 @@
 #include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
@@ -162,12 +163,58 @@ Result<void> WriteCompare(ExchangeRigAssembly& assembly, StringView compareKey,
     return value ? assembly.Output("Result", Span<const uint32>(&cell, 1)) : Failed(value.Error());
 }
 
+// UE가 오차 1e-4 안이면 같다고 보는 타입인지다. 구조의 칸으로 든 것은 정확히 견준다.
+bool HasTolerance(ExchangeRigAssembly& assembly) noexcept {
+    const uint32 pin = assembly.FindPin("A");
+    ExchangeRigTypeRef type;
+    if (pin == ExchangeRigNone ||
+        !ExchangeRigTypeRef::Read(assembly.Source().Pins()[pin].json, type) || type.isArray) {
+        return false;
+    }
+
+    for (const StringView known :
+         {StringView("/Script/CoreUObject.Vector"), StringView("/Script/CoreUObject.Vector2D"),
+          StringView("/Script/CoreUObject.Rotator"), StringView("/Script/CoreUObject.Quat"),
+          StringView("/Script/CoreUObject.Transform"),
+          StringView("/Script/CoreUObject.LinearColor")}) {
+        if (type.object == known) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> WriteNearlyEqual(ExchangeRigAssembly& assembly, bool isInverted) noexcept {
+    const auto close = assembly.Add("Rig.Logic.NearlyEqual");
+    const auto result = close && isInverted
+                            ? assembly.Add("Rig.Logic.Not")
+                            : (close ? Result<uint32>::Success(uint32(close.Value()))
+                                     : Result<uint32>::Failure(close.Error()));
+    if (!result) {
+        return Failed(result.Error());
+    }
+
+    auto done = assembly.Input("A", close.Value(), "A");
+    done = done ? assembly.Input("B", close.Value(), "B") : Move(done);
+    done = done && isInverted
+               ? assembly.Draft().Connect(close.Value(), "Result", result.Value(), "Value")
+               : Move(done);
+    const auto value = done
+                           ? assembly.Value(result.Value(), "Result", {"bool", StringView(), false})
+                           : Result<uint32>::Failure(done.Error());
+    const uint32 cell = value ? value.Value() : 0;
+    return value ? assembly.Output("Result", Span<const uint32>(&cell, 1)) : Failed(value.Error());
+}
+
 Result<void> WriteEqual(ExchangeRigAssembly& assembly) noexcept {
-    return WriteCompare(assembly, "Rig.Logic.Equal", "Rig.Logic.And");
+    return HasTolerance(assembly) ? WriteNearlyEqual(assembly, false)
+                                  : WriteCompare(assembly, "Rig.Logic.Equal", "Rig.Logic.And");
 }
 
 Result<void> WriteNotEqual(ExchangeRigAssembly& assembly) noexcept {
-    return WriteCompare(assembly, "Rig.Logic.NotEqual", "Rig.Logic.Or");
+    return HasTolerance(assembly) ? WriteNearlyEqual(assembly, true)
+                                  : WriteCompare(assembly, "Rig.Logic.NotEqual", "Rig.Logic.Or");
 }
 
 constexpr ExchangeRigRule Rules[] = {

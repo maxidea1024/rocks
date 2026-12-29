@@ -240,20 +240,30 @@ bool ExchangeRigTypes::FindLeaf(const ExchangeRigTypeRef& type, ExchangeRigLeaf&
 
 bool ExchangeRigTypes::FieldAt(const ExchangeRigTypeRef& owner, usize index,
                                ExchangeRigField& out) const noexcept {
+    // 아는 구조는 덤프에 적혀 있어도 이 표를 쓴다. UE의 칸 차례가 Rocks 값의 수 차례와 다를 수
+    // 있다.
+    bool isKnown = false;
     bool isFound = false;
-    if (const JsonValue* const known = types_.Find(owner.object)) {
-        const JsonValue fields = Member(*known, "fields");
+    usize left = index;
+    for (const exchange_rig_types::KnownField& field : exchange_rig_types::KnownFields) {
+        if (field.owner != owner.object) {
+            continue;
+        }
+
+        isKnown = true;
+        if (left-- == 0) {
+            out = field.field;
+            isFound = true;
+            break;
+        }
+    }
+
+    const JsonValue* const dumped = isKnown ? nullptr : types_.Find(owner.object);
+    if (dumped != nullptr) {
+        const JsonValue fields = Member(*dumped, "fields");
         isFound = fields.IsArray() && index < fields.Size() &&
                   ReadString(Member(fields.At(index), "name"), out.name) &&
                   ExchangeRigTypeRef::Read(fields.At(index), out.type);
-    } else {
-        for (const exchange_rig_types::KnownField& field : exchange_rig_types::KnownFields) {
-            if (field.owner == owner.object && index-- == 0) {
-                out = field.field;
-                isFound = true;
-                break;
-            }
-        }
     }
 
     if (!isFound || (owner.isArray && out.type.isArray)) {
