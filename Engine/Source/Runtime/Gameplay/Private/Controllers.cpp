@@ -82,8 +82,7 @@ Controller::~Controller() noexcept = default;
 Result<void> Controller::Possess(ObjectHandle pawn) noexcept {
     World& world = GetWorld();
     // 권한 확인(UE Possess — 서버·standalone만).
-    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
-    if (gameplay != nullptr && !gameplay->HasAuthority()) {
+    if (!world.HasAuthority()) {
         Log::Warning(LogGameplay, "Possess denied in world {World}: no authority ({Code})",
                      world.Name(), DiagPossessDeniedNoAuthority);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -99,14 +98,14 @@ Result<void> Controller::Possess(ObjectHandle pawn) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const ObjectHandle previous = pawn_;
+    const ObjectHandle previous = PawnHandle();
     if (auto possessed = OnPossess(pawn); !possessed) {
         return possessed;
     }
 
-    if (pawn_ != previous) {
-        OnNewPawn(pawn_);
-        OnPossessedPawnChanged(previous, pawn_);
+    if (PawnHandle() != previous) {
+        OnNewPawn(PawnHandle());
+        OnPossessedPawnChanged(previous, PawnHandle());
     }
 
     return Result<void>::Success();
@@ -116,7 +115,7 @@ Result<void> Controller::OnPossess(ObjectHandle pawn) noexcept {
     // UE OnPossess(Controller.cpp:495–540): 기존 Pawn → 대상의 기존 Controller → PossessedBy →
     // SetPawn → ControlRotation → Restart.
     World& world = GetWorld();
-    if (!pawn_.IsNull() && pawn_ != pawn) {
+    if (!PawnHandle().IsNull() && PawnHandle() != pawn) {
         UnPossess();
     }
 
@@ -132,7 +131,7 @@ Result<void> Controller::OnPossess(ObjectHandle pawn) noexcept {
     }
 
     const ObjectHandle self = Handle();
-    const ObjectHandle playerState = playerState_;
+    const ObjectHandle playerState = PlayerStateHandle();
     auto linked = world.With<Pawn>(
         pawn, [self, playerState](Pawn& value) noexcept { value.PossessedBy(self, playerState); });
     if (!linked) {
@@ -140,58 +139,84 @@ Result<void> Controller::OnPossess(ObjectHandle pawn) noexcept {
     }
 
     SetPawn(pawn);
-    if (!playerState_.IsNull()) {
+    ++possessCount_;
+    ROCKS_NET_DIRTY(possessCount_);
+    if (!playerState.IsNull()) {
         auto noted = world.With<PlayerState>(
-            playerState_, [pawn](PlayerState& state) noexcept { state.pawn_ = pawn; });
+            playerState, [pawn](PlayerState& state) noexcept { state.pawn_ = pawn; });
         (void)noted;
     }
 
-    SetControlRotation(RootRotation(world, pawn));
-    auto restarted = world.With<Pawn>(pawn, [](Pawn& value) noexcept { value.Restart(); });
-    (void)restarted;
+    RestartPawn(pawn);
+    // OnRestart가 조종을 그만두거나 다른 Pawn으로 옮겼으면 이 Pawn을 준비하지 않는다.
+    if (PawnHandle() == pawn) {
+        BeginControl(pawn);
+    }
+
     return Result<void>::Success();
 }
 
+void Controller::RestartPawn(ObjectHandle pawn) noexcept {
+    World& world = GetWorld();
+    SetControlRotation(RootRotation(world, pawn));
+    auto restarted = world.With<Pawn>(pawn, [](Pawn& value) noexcept { value.Restart(); });
+    (void)restarted;
+}
+
 void Controller::UnPossess() noexcept {
-    if (pawn_.IsNull()) {
+    const ObjectHandle previous = PawnHandle();
+    if (previous.IsNull()) {
         return;
     }
 
-    const ObjectHandle previous = pawn_;
+    if (!GetWorld().HasAuthority()) {
+        Log::Warning(LogGameplay, "UnPossess denied in world {World}: no authority ({Code})",
+                     GetWorld().Name(), DiagPossessDeniedNoAuthority);
+        return;
+    }
+
     OnUnPossess();
-    if (pawn_ != previous) {
-        OnNewPawn(pawn_);
-        OnPossessedPawnChanged(previous, pawn_);
+    if (PawnHandle() != previous) {
+        OnNewPawn(PawnHandle());
+        OnPossessedPawnChanged(previous, PawnHandle());
     }
 }
 
 void Controller::OnUnPossess() noexcept {
     // UE OnUnPossess(Controller.cpp:386–419): Pawn UnPossessed → SetPawn(null).
     World& world = GetWorld();
-    auto released = world.With<Pawn>(pawn_, [](Pawn& value) noexcept { value.UnPossessed(); });
+    auto released =
+        world.With<Pawn>(PawnHandle(), [](Pawn& value) noexcept { value.UnPossessed(); });
     (void)released;
-    if (!playerState_.IsNull()) {
-        auto noted = world.With<PlayerState>(playerState_,
+    if (!PlayerStateHandle().IsNull()) {
+        auto noted = world.With<PlayerState>(PlayerStateHandle(),
                                              [](PlayerState& state) noexcept { state.pawn_ = {}; });
         (void)noted;
     }
 
     SetPawn({});
+    EndControl();
 }
 
 void Controller::SetPawn(ObjectHandle pawn) noexcept {
-    if (pawn_ == pawn) {
+    if (PawnHandle() == pawn) {
         return;
     }
 
-    if (!pawn_.IsNull()) {
-        RemovePawnTickDependency(pawn_);
+    if (!PawnHandle().IsNull()) {
+        RemovePawnTickDependency(PawnHandle());
     }
 
-    pawn_ = pawn;
+    pawn_ = WeakObjectRef<Pawn>(pawn);
+    ROCKS_NET_DIRTY(pawn_);
     if (!pawn.IsNull()) {
         AddPawnTickDependency(pawn);
     }
+}
+
+void Controller::SetPlayerState(ObjectHandle playerState) noexcept {
+    playerState_ = WeakObjectRef<PlayerState>(playerState);
+    ROCKS_NET_DIRTY(playerState_);
 }
 
 void Controller::AddPawnTickDependency(ObjectHandle pawn) noexcept {
@@ -240,14 +265,20 @@ void Controller::RemovePawnTickDependency(ObjectHandle pawn) noexcept {
 }
 
 void Controller::PawnPendingDestroy(ObjectHandle pawn) noexcept {
+    // 클라이언트는 연결만 푼다. 받은 필드에는 옛 handle이 남으므로 끝나는 중임을 따로 알린다.
+    if (!GetWorld().HasAuthority()) {
+        LinkReplicated(pawn);
+        return;
+    }
+
     // UE PawnPendingDestroy(Controller.cpp:421–440).
-    if (pawn != pawn_) {
+    if (pawn != PawnHandle()) {
         return;
     }
 
     UnPossess();
     state_ = ControllerState::Inactive;
-    if (playerState_.IsNull()) {
+    if (PlayerStateHandle().IsNull()) {
         auto destroyed = GetWorld().DestroyActor(Handle());
         (void)destroyed;
     }
@@ -256,18 +287,26 @@ void Controller::PawnPendingDestroy(ObjectHandle pawn) noexcept {
 Result<void> Controller::OnFrameworkPostAwake() noexcept {
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    // 클라이언트의 PlayerState는 서버가 보낸다. 여기서 만들거나 이으면 받은 값을 덮는다.
+    if (!world.HasAuthority()) {
+        return gameplay != nullptr ? gameplay->controllers_.TryPushBack(Handle())
+                                   : Result<void>::Success();
+    }
+
     // 다시 들어온 플레이어(GameDirector::SpawnPlayerController — 44.5절)나 재생성된
     // PlayerController(GameInstance::RemapPlayers — 41.2절)는 이을 PlayerState가 정해져 있다.
-    if (!playerState_.IsNull()) {
+    if (!PlayerStateHandle().IsNull()) {
         const ObjectHandle self = Handle();
-        auto linked = world.With<PlayerState>(
-            playerState_, [self](PlayerState& state) noexcept { return state.Reactivate(self); });
+        auto linked =
+            world.With<PlayerState>(PlayerStateHandle(), [self](PlayerState& state) noexcept {
+                return state.Reactivate(self);
+            });
         if (!linked) {
             return linked;
         }
     }
 
-    if (wantsPlayerState && playerState_.IsNull()) {
+    if (wantsPlayerState && PlayerStateHandle().IsNull()) {
         // PlayerState 생성(UE InitPlayerState — Owner = 이 Controller). 타입은 Director의
         // playerStateType(비면 PlayerState).
         TypeId type = ObjectTypeIdOf<PlayerState>();
@@ -298,7 +337,7 @@ Result<void> Controller::OnFrameworkPostAwake() noexcept {
             return finished;
         }
 
-        playerState_ = spawned.Value();
+        SetPlayerState(spawned.Value());
     }
 
     if (gameplay != nullptr) {
@@ -312,14 +351,14 @@ void Controller::LeaveGame(bool ending) noexcept {
     // UE AController::Destroyed는 PlayerState가 있을 때만 Logout한다(Controller.cpp:597).
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
-    if (leftGame_ || playerState_.IsNull() || gameplay == nullptr ||
+    if (leftGame_ || PlayerStateHandle().IsNull() || gameplay == nullptr ||
         gameplay->Director().IsNull()) {
         return;
     }
 
     leftGame_ = true;
     const ObjectHandle self = Handle();
-    const ObjectHandle playerState = playerState_;
+    const ObjectHandle playerState = PlayerStateHandle();
     auto kept = world.With<GameDirector>(
         gameplay->Director(), [self, playerState, ending](GameDirector& director) noexcept {
             if (director.login_ != nullptr && director.login_->controller == self) {
@@ -331,7 +370,7 @@ void Controller::LeaveGame(bool ending) noexcept {
             return !ending && director.TryKeepPlayerState(self, playerState);
         });
     if (kept && kept.Value()) {
-        playerState_ = {};
+        SetPlayerState({});
     }
 }
 
@@ -340,23 +379,33 @@ void Controller::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     const ObjectHandle self = Handle();
-    if (HasPlayer() && world.IsEndedForRegeneration(self)) {
+    if (!world.HasAuthority()) {
+        // PlayerState와 Pawn은 서버가 없앤다.
+        ReleaseReplicated();
+    } else if (HasPlayer() && world.IsEndedForRegeneration(self)) {
         // 나가는 것이 아니다. 새 PlayerController가 PlayerState를 잇는다(41.2절).
-        playerState_ = {};
+        SetPlayerState({});
     } else {
         // World가 끝나는 중이면 간직하지 않는다(목록은 World와 함께 없어진다 — 44.12절).
         LeaveGame((gameplay != nullptr && gameplay->closing_) ||
                   reason != EndPlayReason::Destroyed);
     }
 
-    if (!playerState_.IsNull()) {
-        auto destroyed = world.DestroyActor(playerState_);
-        (void)destroyed;
-        playerState_ = {};
+    if (world.HasAuthority()) {
+        if (!PlayerStateHandle().IsNull()) {
+            auto destroyed = world.DestroyActor(PlayerStateHandle());
+            (void)destroyed;
+            SetPlayerState({});
+        }
+
+        UnPossess();
     }
 
-    UnPossess();
     if (gameplay != nullptr) {
+        if (gameplay->receivedController_ == self) {
+            gameplay->receivedController_ = {};
+        }
+
         for (usize index = 0; index < gameplay->controllers_.Size(); ++index) {
             if (gameplay->controllers_[index] == self) {
                 auto removed = gameplay->controllers_.TryRemoveAt(index);
@@ -376,6 +425,9 @@ PlayerController::PlayerController(Allocator& allocator) noexcept
       stackConsumed_(allocator), actorComponents_(allocator), controllerComponents_(allocator),
       tickedComponents_(allocator) {
     wantsPlayerState = true;
+    PrimaryReplication().enabled = true;
+    PrimaryReplication().filter = NetFilterKind::OwnerOnly;
+    PrimaryReplication().replicateTransform = false;
     // pause 중에도 Tick한다(UE PlayerController.cpp:204 — TickPlayerInput·Tick).
     PrimaryTick().tick = true;
     PrimaryTick().tickWhenPaused = true;
@@ -588,12 +640,15 @@ Result<void> PlayerController::OnFrameworkPostAwake() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
-    if (auto base = Controller::OnPossess(pawn); !base) {
-        return base;
-    }
+void PlayerController::OnUnPossess() noexcept {
+    // 다음 Pawn을 받을 때까지 놓은 자리의 셀을 둔다.
+    NoteStreamingOrigin(PawnHandle());
+    Controller::OnUnPossess();
+}
 
+void PlayerController::BeginControl(ObjectHandle pawn) noexcept {
     SetState(ControllerState::Playing);
+    NoteStreamingOrigin(pawn);
     // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동·시점 입력 무시를
     // 비운다.
     ResetIgnoreMoveInput();
@@ -604,11 +659,9 @@ Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
 
     // 플레이어 입력 컴포넌트(UE PawnClientRestart — Pawn.cpp:496–527, InputActions 5.5절).
     SetupPawnInput(pawn);
-    return Result<void>::Success();
 }
 
-void PlayerController::OnUnPossess() noexcept {
-    Controller::OnUnPossess();
+void PlayerController::EndControl() noexcept {
     if (autoManageActiveCameraTarget_) {
         SetViewTargetWithBlend(Handle());
     }
@@ -630,12 +683,24 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
         cameraDirector_ = {};
     }
 
-    if (player_.IsNull() && !PawnHandle().IsNull()) {
+    if (world.HasAuthority() && player_.IsNull() && !PawnHandle().IsNull()) {
         auto destroyed = world.DestroyActor(PawnHandle());
         (void)destroyed;
     }
 
     Controller::OnFrameworkEndPlay(reason);
+    // Pawn을 놓으며 적은 자리까지 새 PlayerController가 이어받는다(41.2절).
+    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay != nullptr && hasStreamingOrigin_ && world.IsEndedForRegeneration(Handle())) {
+        auto saved = gameplay->regeneratedControllers_.TryPushBack(
+            detail::PlayerControllerRecord{Handle(), streamingOrigin_});
+        if (!saved) {
+            Log::Warning(LogGameplay,
+                         "A player controller lost its streaming origin in regeneration ({Error})",
+                         ErrorCodeName(saved.Error()));
+        }
+    }
+
     // 에셋 컨텍스트 lease는 World 파괴 안에서 놓는다(AssetSystem 11.8절 6 — 5.4절).
     ReleaseInputAssets();
     ClearPlayer();
@@ -644,6 +709,7 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
 // --- Pawn ---
 
 Pawn::Pawn(Allocator& allocator) noexcept : Actor(allocator) {
+    PrimaryReplication().enabled = true;
 }
 
 Pawn::~Pawn() noexcept = default;
@@ -669,7 +735,7 @@ void Pawn::PossessedBy(ObjectHandle controller, ObjectHandle playerState) noexce
     auto owned = SetOwner(controller);
     (void)owned;
     controller_ = controller;
-    playerState_ = playerState;
+    SetPlayerState(playerState);
     OnPossessed(controller);
     if (previous != controller) {
         OnControllerChanged(previous, controller);
@@ -679,14 +745,9 @@ void Pawn::PossessedBy(ObjectHandle controller, ObjectHandle playerState) noexce
 void Pawn::UnPossessed() noexcept {
     // UE UnPossessed(Pawn.cpp:713–751). 플레이어 입력 컴포넌트를 파괴한다(UE
     // DestroyPlayerInputComponent — :727, InputActions 5.5절).
-    if (!playerInputComponent_.IsNull()) {
-        auto destroyed = GetWorld().DestroyComponent(playerInputComponent_);
-        (void)destroyed;
-        playerInputComponent_ = {};
-    }
-
+    DestroyPlayerInput();
     const ObjectHandle previous = controller_;
-    playerState_ = {};
+    SetPlayerState({});
     auto owned = SetOwner({});
     (void)owned;
     controller_ = {};
@@ -697,6 +758,19 @@ void Pawn::UnPossessed() noexcept {
 
     // 옛 Controller의 입력을 다음 조종으로 넘기지 않는다(UE :737, EngineRuntime 34.6절).
     (void)ConsumeMovementInputVector();
+}
+
+void Pawn::DestroyPlayerInput() noexcept {
+    if (!playerInputComponent_.IsNull()) {
+        auto destroyed = GetWorld().DestroyComponent(playerInputComponent_);
+        (void)destroyed;
+        playerInputComponent_ = {};
+    }
+}
+
+void Pawn::SetPlayerState(ObjectHandle playerState) noexcept {
+    playerState_ = WeakObjectRef<PlayerState>(playerState);
+    ROCKS_NET_DIRTY(playerState_);
 }
 
 void Pawn::Restart() noexcept {
@@ -843,10 +917,19 @@ Result<void> Pawn::OnFrameworkPostAwake() noexcept {
 
 void Pawn::OnFrameworkEndPlay(EndPlayReason) noexcept {
     DetachFromControllerPendingDestroy();
+    // 서버에서는 UnPossess가 비운다. 클라이언트에는 남의 Controller가 없다.
+    if (!GetWorld().HasAuthority() && !PlayerStateHandle().IsNull()) {
+        const ObjectHandle self = Handle();
+        (void)GetWorld().With<PlayerState>(
+            PlayerStateHandle(), [self](PlayerState& state) noexcept {
+                state.pawn_ = state.pawn_ == self ? ObjectHandle{} : state.pawn_;
+            });
+    }
 }
 
 void Pawn::OutsideWorldBounds() noexcept {
-    // UE APawn::OutsideWorldBounds(Pawn.cpp:1058–1077 — 권한 판정은 네트워크 단계).
+    // UE APawn::OutsideWorldBounds(Pawn.cpp:1058–1077). 받은 Pawn에는 불리지 않는다
+    // (CheckStillInWorld가 거른다).
     if (processingOutsideWorldBounds_) {
         return;
     }

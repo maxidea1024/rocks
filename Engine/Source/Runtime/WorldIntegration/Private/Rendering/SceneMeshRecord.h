@@ -15,7 +15,8 @@ struct SceneMeshRecord {
     SceneMeshRecord(SharedPtr<SceneMesh> source, SlotHandle meshSlot,
                     render::RenderHandle meshBuffer) noexcept
         : mesh(Move(source)), slot(meshSlot), buffer(meshBuffer),
-          desc(mesh->MakeRenderDesc(render::RenderBufferRef{meshBuffer.slot}, streams)) {
+          desc(mesh->MakeRenderDesc(render::RenderBufferRef{meshBuffer.slot}, streams)),
+          uploadedVertices(mesh->VertexRevision()) {
     }
 
     SceneMeshRecord(const SceneMeshRecord&) = delete;
@@ -24,8 +25,12 @@ struct SceneMeshRecord {
     SharedPtr<SceneMesh> mesh;
     SlotHandle slot;
     render::RenderHandle buffer;
-    render::RenderVertexStreamDesc streams[SceneMesh::StreamCount];
+    render::RenderVertexStreamDesc streams[SceneMesh::MaxStreams];
     render::RenderMeshDesc desc;
+    // 버퍼에 올린 정점의 판 번호다(SceneMesh::VertexRevision).
+    uint64 uploadedVertices;
+    // 정점을 올리지 못했다고 알렸다. 성공할 때까지 다시 알리지 않는다.
+    bool updateFailed = false;
     uint32 users = 0;
     // 렌더러에 추가가 갔다(받아들여짐).
     bool added = false;

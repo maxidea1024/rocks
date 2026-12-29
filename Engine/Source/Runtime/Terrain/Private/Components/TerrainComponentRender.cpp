@@ -9,6 +9,7 @@
 #include <Terrain/Render/TerrainLodSettings.h>
 #include <Terrain/Render/TerrainRenderBounds.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
@@ -18,11 +19,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <RenderData/TerrainHeightBlocks.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
 namespace rocks {
 
@@ -42,7 +45,7 @@ constexpr uint64 TerrainRenderGuidKeyBit = uint64{1} << 63;
 // component 하나를 보낼 값이다. desc.lodToMaterial은 combinations를 가리킨다.
 struct TerrainComponentRenderValues {
     explicit TerrainComponentRenderValues(Allocator& allocator) noexcept
-        : combinations(allocator), sceneMaterials(allocator) {
+        : combinations(allocator), sceneMaterials(allocator), weightmaps(allocator) {
     }
 
     render::TerrainRenderDesc desc;
@@ -51,6 +54,10 @@ struct TerrainComponentRenderValues {
     usize materialCount = 0;
     // 그 원본 순으로 렌더 장면에 보내는 값이다. instance를 정한 뒤 채운다.
     Array<SceneMaterialRef> sceneMaterials;
+    // desc.virtualTexture.textures가 가리킨다.
+    VirtualTextureIds virtualTextures;
+    // desc.weightmaps가 가리킨다. 텍스처를 잡은 뒤 채운다.
+    Array<render::RenderTextureRef> weightmaps;
     // proxy의 LOD 그룹 키(0이면 그룹 없음)와 그 그룹에 들어갈 배치다.
     uint32 lodGroupKey = 0;
     TerrainLodGroupPlacement placement;
@@ -67,6 +74,50 @@ TerrainRenderLocalBoundsOf(const BoxSphereBounds<double>& bounds) noexcept {
     local.extent = bounds.boxExtent;
     local.sphereRadius = bounds.sphereRadius;
     return local;
+}
+
+// proxy의 가상 텍스처 값이다. 손으로 고친 파일의 값은 범위를 벗어났을 수 있어 자른다. 자르지 않으면
+// 렌더러가 component를 통째로 거부한다.
+void FillVirtualTextureValues(const TerrainProxy& proxy,
+                              TerrainComponentRenderValues& out) noexcept {
+    out.virtualTextures = CollectVirtualTextures(proxy.virtualTextures.View());
+    render::TerrainRenderDesc& desc = out.desc;
+    desc.virtualTexture.textures = out.virtualTextures.View();
+    constexpr int32 maxLods = render::TerrainMaxVirtualTextureLods;
+    desc.virtualTexture.lodBias =
+        static_cast<int8>(math::Clamp(proxy.virtualTextureLodBias, 0, maxLods));
+    desc.virtualTexture.mainPass =
+        static_cast<render::RenderVirtualTextureMainPass>(proxy.virtualTextureMainPass);
+    desc.virtualTextureNumLods =
+        static_cast<uint8>(math::Clamp(proxy.virtualTextureNumLods, 0, maxLods));
+    if (proxy.virtualTextureRenderWithQuad) {
+        desc.virtualTextureHeight = proxy.virtualTextureQuadHighQuality
+                                        ? render::RenderTerrainVirtualTextureHeight::PixelTriangle
+                                        : render::RenderTerrainVirtualTextureHeight::PixelBilinear;
+    }
+}
+
+// 잡아 둔 weightmap들과 그 가운데 구멍이 있는 자리다.
+Result<void> FillWeightmapTextures(const TerrainWeightmaps& weightmaps,
+                                   TerrainComponentRenderValues& out) noexcept {
+    if (auto reserved = out.weightmaps.TryReserve(weightmaps.textures.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SharedPtr<TerrainRenderTexture>& texture : weightmaps.textures) {
+        (void)out.weightmaps.TryPushBack(render::RenderTextureRef{texture->RenderTexture()});
+    }
+
+    out.desc.weightmaps = out.weightmaps.View();
+    for (const TerrainWeightmapAllocation& allocation : weightmaps.allocations) {
+        // TerrainWeightmaps::Create가 번호를 검사했다.
+        if (allocation.layerInfo.asset == EngineTerrainHoleLayerId) {
+            out.desc.holeWeightmap = out.weightmaps[static_cast<usize>(allocation.textureIndex)];
+            out.desc.holeChannel = static_cast<uint32>(allocation.channel);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // component·주인 proxy의 지금 값으로 out을 채운다(gridCoord는 부르는 쪽이 정한다). 오류: 주인을
@@ -102,6 +153,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
                 static_cast<double>(component.positiveZBoundsExtension) +
                     proxy.positiveZBoundsExtension);
             desc.actorWorldPosition = proxy.ActorLocation();
+            FillVirtualTextureValues(proxy, out);
             out.lodGroupKey = proxy.lodGroupKey;
             out.materialParameters = proxy.MaterialParameterValues();
             out.materialParameterRevision = proxy.MaterialParameterRevision();
@@ -161,6 +213,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.customDepthStencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
     desc.customDepthStencilMask =
         static_cast<render::RenderStencilMask>(component.CustomDepthStencilWriteMask());
+    desc.virtualTexture.castHiddenShadow = component.CastsHiddenShadow();
     desc.visibleInMainPass = component.IsVisible();
     desc.visibleInRayTracing = component.IsVisibleInRayTracing();
     desc.maxDrawDistance = static_cast<double>(component.EffectiveMaxDrawDistance());
@@ -630,6 +683,13 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
 
     for (const TerrainMaterialInstance& instance : instances) {
         (void)values.sceneMaterials.TryPushBack(SceneMaterialRef(instance.material));
+    }
+
+    if (next.weightmaps) {
+        if (auto filled = FillWeightmapTextures(*next.weightmaps, values); !filled) {
+            undo();
+            return filled;
+        }
     }
 
     values.desc.gridCoord = next.gridCoord;

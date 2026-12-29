@@ -9,8 +9,9 @@
 // 패키지를 만든다: 본 계층 검사 → LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC
 // Record) → 미적중이면 원본 로드·빌드(BuildSkinnedMeshLod)·패킹(PackSkinnedMeshLod)·Put →
 // 켠 메시면 Polyte(Docs/Design/Polyte 8.4절) → renderData·inverse-bind와 대상 프로파일 값 채우기 →
-// 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패 모두). 스켈레톤은 읽지
-// 않는다(Build 의존 없음 — 6.7.2절 3).
+// 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패 모두). 메시가 LOD 설정
+// 에셋을 쓰면 그 값을 먼저 메시에 옮기고 끝에 되돌린다(6.9.3절 4). 스켈레톤과 클립은 본을 빼며
+// pose를 굽는 LOD가 있을 때만 읽는다(그때만 Build 의존이 있다 — 6.7.2절 3, 6.8.7절).
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   SkeletalMeshCookProcessor skinCook;
@@ -52,17 +53,18 @@ inline constexpr NuggetProcessorId SkeletalMeshPolyteNuggetProcessorId{
 // 스킨 메시 쿠킹 처리기다(TypeIdOf<SkeletalMesh>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 // Cook 오류: SkeletalMesh가 아님 TypeMismatch, 원본 LOD 수가 SkeletalMeshMaxLods를 넘음
 // InvalidSetting(InvalidArgument), 본 계층 위반 InvalidSkeletonData(detail = 본 —
-// ValidateBoneHierarchy의 오류), 쓸 LOD가 없음 InvalidSource(InvalidArgument), 원본 로드 실패
-// InvalidSource(그 오류), 빌드 실패는 그 진단 코드와 오류(detail = 쿠킹 LOD), 패킹 실패(진단 None,
-// detail = 쿠킹 LOD — 크기 넘침 CapacityExceeded), 너겟 머리 상한(프로필·morph 65535개, 본 목록
-// MeshMaxBones) 초과 InvalidSetting(InvalidArgument), 천(Docs/Design/ClothSimulation 8.9절 —
-// 켠 weight map 값 수 오류 InvalidSetting(detail = 천), 바인딩 섹션이 범위 밖·삼각형 0
-// InvalidSetting(detail = 쿠킹 LOD), 영향 다섯 매핑의 퇴화 원천 삼각형 InvalidSetting(detail = 천),
-// 천 원본 위반 InvalidSource(이름·공유 설정은 detail = 천, 원본 바인딩은 detail = 원본 LOD), 쿠킹
-// 결과가 로드 검증을 못 넘음 진단 None, 객체 천 칸을 되돌리지 못함 진단 None — Error 로그, 객체에
-// 쿠킹 천 값이 남는다), verify 불일치
-// NuggetMismatch(InvalidArgument), required 너겟 캐시 실패(진단 None — 원인 오류), Registry Name
-// pool·bulk 원본 없음 InvalidArgument(진단 None), 이름 pool 오류, 쓰기 오류, 할당 실패 OutOfMemory.
+// ValidateBoneHierarchy의 오류), 굽는 pose를 읽지 못함(ReadSkeletalMeshBakePoses의 오류), 쓸 LOD가
+// 없음 InvalidSource(InvalidArgument), 원본 로드 실패 InvalidSource(그 오류), 빌드 실패는 그 진단
+// 코드와 오류(detail = 쿠킹 LOD), 패킹 실패(진단 None, detail = 쿠킹 LOD — 크기 넘침
+// CapacityExceeded), 너겟 머리 상한(프로필·morph 65535개, 본 목록 MeshMaxBones) 초과
+// InvalidSetting(InvalidArgument), 천(Docs/Design/ClothSimulation 8.9절 — 켠 weight map 값 수 오류
+// InvalidSetting(detail = 천), 바인딩 섹션이 범위 밖·삼각형 0 InvalidSetting(detail = 쿠킹 LOD),
+// 영향 다섯 매핑의 퇴화 원천 삼각형 InvalidSetting(detail = 천), 천 원본 위반
+// InvalidSource(이름·공유 설정은 detail = 천, 원본 바인딩은 detail = 원본 LOD), 쿠킹 결과가 로드
+// 검증을 못 넘음 진단 None, 객체 천 칸을 되돌리지 못함 진단 None — Error 로그, 객체에 쿠킹 천 값이
+// 남는다), verify 불일치 NuggetMismatch(InvalidArgument), required 너겟 캐시 실패(진단 None — 원인
+// 오류), Registry Name pool·bulk 원본 없음 InvalidArgument(진단 None), 이름 pool 오류, 쓰기 오류,
+// 할당 실패 OutOfMemory.
 class ROCKS_MESHTOOLS_API SkeletalMeshCookProcessor final : public CookProcessor {
 public:
     NuggetProcessorId Identity() const noexcept override {
@@ -91,6 +93,9 @@ public:
     }
 
 private:
+    // 메시 asset 하나를 쿠킹한다. LOD 설정 에셋의 값은 이미 메시에 있다.
+    Result<void> CookMesh(CookContext& context, ObjectHandle asset) const noexcept;
+
     mutable uint64 builds_ = 0;
     mutable uint64 polyteBuilds_ = 0;
     mutable ContentHash lastKey_{};

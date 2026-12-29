@@ -2,8 +2,11 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <PlumeVm/PlumeVmAllocatorOverride.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+namespace detail {
 
 namespace {
 
@@ -17,11 +20,28 @@ struct PlumeVmAllocatorStorage {
     SystemAllocator* allocator;
 };
 
+thread_local constinit Allocator* plumeVmAllocatorOverride = nullptr;
+
 } // namespace
 
 Allocator& PlumeVmAllocator() noexcept {
+    if (plumeVmAllocatorOverride != nullptr) {
+        return *plumeVmAllocatorOverride;
+    }
+
     static PlumeVmAllocatorStorage storage;
     return *storage.allocator;
 }
 
-} // namespace rocks::detail
+} // namespace detail
+
+ScopedPlumeVmAllocatorOverride::ScopedPlumeVmAllocatorOverride(Allocator& allocator) noexcept
+    : previous_(detail::plumeVmAllocatorOverride) {
+    detail::plumeVmAllocatorOverride = &allocator;
+}
+
+ScopedPlumeVmAllocatorOverride::~ScopedPlumeVmAllocatorOverride() noexcept {
+    detail::plumeVmAllocatorOverride = previous_;
+}
+
+} // namespace rocks

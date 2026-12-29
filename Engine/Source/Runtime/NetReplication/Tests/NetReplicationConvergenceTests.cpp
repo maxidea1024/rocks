@@ -21,6 +21,8 @@ constexpr usize NameCount = 40;
 constexpr int32 NamedKeys = 12;
 constexpr usize MaxPins = 3;
 constexpr uint32 PrefabCount = 3;
+// 초기 집합을 이만큼의 단계마다 다시 찍는다.
+constexpr uint32 SyncInterval = 11;
 constexpr uint32 RemovedRoots[] = {1, 4};
 constexpr uint32 RemovedParts[] = {2, 9, 700};
 
@@ -208,6 +210,7 @@ public:
         for (UniquePtr<Link>& link : links_) {
             settled =
                 settled && Holds(server_.replication.IsSettled(link->connection), "not settled") &&
+                Holds(IsSynced(*link), "an initial sync did not end") &&
                 Holds(HasConverged(server_, link->client, link->connection,
                                    Span<const NetObjectId>(ids, count),
                                    Span<const TestScope>(scopes, count)),
@@ -232,6 +235,14 @@ public:
 
         stopped_.Clear();
         return settled;
+    }
+
+    // 언제 찍은 초기 집합이든 끝났고, 모두 확정한 지금은 새로 찍을 것도 없다.
+    bool IsSynced(Link& link) noexcept {
+        NetServerReplication& server = server_.replication;
+        const bool ended = server.InitialSyncOf(link.connection).remaining == 0;
+        server.BeginInitialSync(link.connection);
+        return ended && server.InitialSyncOf(link.connection).objects == 0;
     }
 
     // 출처가 같고, 처음에만 가는 필드도 마지막으로 부탁한 때의 값이다.
@@ -366,6 +377,7 @@ public:
         double waits = 0.0;   // 에셋을 기다린 객체와 단계의 수
         uint32 dropped = 0;   // 만들지 못한 채 번호가 다시 쓰였다
         uint32 resends = 0;
+        uint32 synced = 0; // 초기 집합에 들었던 객체다
     };
 
     // 넣으려던 일이 실제로 있었는지 본다.
@@ -1094,6 +1106,13 @@ private:
         }
 
         for (UniquePtr<Link>& link : links_) {
+            if (now_ % SyncInterval == 0) {
+                server_.replication.BeginInitialSync(link->connection);
+                seen_.synced += server_.replication.InitialSyncOf(link->connection).objects;
+            }
+
+            // Debug에서는 묻는 동안 레코드마다의 표시와 수가 맞는지도 본다.
+            (void)server_.replication.InitialSyncOf(link->connection);
             SendMessages(*link, rough);
             Send(*link, rough);
             ReceiveAll(*link, rough);
@@ -1359,10 +1378,12 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
         total.waits += seen.waits;
         total.dropped += seen.dropped;
         total.resends += seen.resends;
+        total.synced += seen.synced;
     }
 
     CHECK((total.waits > 1'000.0 && total.dropped > 20 && total.resends > 500));
     CHECK((total.large > 100.0 && total.detached > 100));
+    CHECK(total.synced > 500);
     CHECK((total.roles > 100 && total.subobjects > 100 && total.emptyParts > 100));
     CHECK((total.resolved > 300 && total.missing > 300));
     CHECK((total.strongResolved > 500 && total.strongMissing > 500));

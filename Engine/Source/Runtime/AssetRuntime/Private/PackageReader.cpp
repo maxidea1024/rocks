@@ -1331,8 +1331,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "EmptyMesh";
     case AssetDiagnosticCode::PlumePortRendererOutsideSystem:
         return "PlumePortRendererOutsideSystem";
+    case AssetDiagnosticCode::InvalidContentHash:
+        return "InvalidContentHash";
     case AssetDiagnosticCode::ImportedMorphDropped:
         return "ImportedMorphDropped";
+    case AssetDiagnosticCode::UnknownMaskColors:
+        return "UnknownMaskColors";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1511,6 +1515,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PlumePortDefaultUnused:
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::ImportedMorphDropped:
+    case AssetDiagnosticCode::UnknownMaskColors:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

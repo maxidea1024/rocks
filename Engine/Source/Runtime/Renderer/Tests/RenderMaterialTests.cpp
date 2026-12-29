@@ -319,6 +319,62 @@ TEST(RenderMaterial_TerrainOnlyShaders) {
           StringView("NoMeshShaders"));
 }
 
+// render target에 그릴 셰이더만 가진 머티리얼은 그릴 수 있지만 메시 section은 엔진 기본 머티리얼로
+// 바꾼다(RenderTargetTexture 7.3절). UserInterface 머티리얼은 메시 셰이더를 묻지 않는다.
+TEST(RenderMaterial_TargetDrawOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    renderer_test::TestMaterialOptions quadOptions;
+    quadOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial quad(bench.allocator, quadOptions);
+    REQUIRE(bench.AddMaterial(Material(1), quad));
+    renderer_test::TestMaterialOptions uiOptions;
+    uiOptions.shaderSet = 0x5D;
+    uiOptions.domain = MaterialDomain::UserInterface;
+    renderer_test::TestMaterial ui(bench.allocator, uiOptions);
+    REQUIRE(bench.AddMaterial(Material(2), ui));
+    renderer_test::TestMaterialOptions collectionOptions;
+    collectionOptions.shaderSet = 0x5C;
+    collectionOptions.usesCollection = true;
+    renderer_test::TestMaterial collection(bench.allocator, collectionOptions);
+    REQUIRE(bench.AddMaterial(Material(3), collection));
+    const render::RenderMaterial* const quadMaterial = bench.materials.Find(Material(1));
+    const render::RenderMaterial* const uiMaterial = bench.materials.Find(Material(2));
+    CHECK(quadMaterial->meshReady && !quadMaterial->quadReady);
+    // UI 셰이더가 없는 UserInterface 머티리얼은 불완전이다.
+    CHECK(uiMaterial->reason == RenderMaterialReason::Incomplete);
+    CHECK(!uiMaterial->meshReady && !uiMaterial->terrainReady && !uiMaterial->quadReady);
+
+    bench.context.targetDrawOnlyBundle = quadMaterial->bundleId;
+    REQUIRE(bench.context.targetDrawOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(quadMaterial->verdict == RenderMaterialVerdict::Draw && quadMaterial->quadReady);
+    CHECK(!quadMaterial->meshReady && !quadMaterial->terrainReady && !quadMaterial->polyteShaders);
+    // 컬렉션을 읽는 머티리얼은 셰이더가 있어도 그리지 않는다.
+    CHECK(bench.materials.Find(Material(3))->reason == RenderMaterialReason::Collections);
+    CHECK(!bench.materials.Find(Material(3))->quadReady);
+    const RenderMaterialId sections[] = {Material(1), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoMeshShaders);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+
+    bench.context.targetDrawOnlyBundle = uiMaterial->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(uiMaterial->verdict == RenderMaterialVerdict::Draw && uiMaterial->quadReady);
+    CHECK(!uiMaterial->meshReady && !uiMaterial->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NotSurfaceDomain);
+}
+
 // Polyte 셰이더만 가진 머티리얼(지형의 Polyte 조합)은 RenderInstancePolyteOnly 행만 그린다. 보통
 // 행은 엔진 기본 머티리얼로 바꾼다. 플래그가 바뀌면 다시 고른다.
 TEST(RenderMaterial_PolyteOnlyShaders) {
@@ -1098,6 +1154,64 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     CHECK(scene->MissingDefaultSections() == 0);
 }
 
+// 가상 텍스처의 참조는 장면에 있는지 묻지 않는다. slot은 텍스처 상태에 들지 않는다. 같은 값의
+// 갱신은 revision이 그대로이고 바꾸면 오른다. 수가 다른 갱신은 거부하고, 표 밖을 가리키는 slot은
+// 손상이다 (VirtualTexture 7.7절).
+TEST(RenderMaterial_VirtualTextureReferences) {
+    using render::RenderMaterial;
+    using render::RenderMaterialDesc;
+    using render::RenderMaterialTable;
+    using render::RenderMaterialUpdate;
+    using render::RenderResourceState;
+    using render::RenderVirtualTextureId;
+    SystemAllocator allocator;
+    RenderMaterialTable materials(allocator);
+    renderer_test::TestMaterialContext context;
+    context.texture = RenderResourceState::Failed;
+    materials.SetContext(&context.context);
+    renderer_test::TestMaterial test(allocator, renderer_test::TestMaterialOptions{});
+    material::MaterialTextureSlot slot;
+    slot.kind = material::MaterialTextureKind::RuntimeVirtualTexture;
+    slot.texture = 0;
+    REQUIRE(test.ready);
+    REQUIRE(test.artifacts[0].textures.TryPushBack(slot));
+    const RenderVirtualTextureId ground{AssetId{Guid{0x5254, 1}}};
+    const RenderVirtualTextureId other{AssetId{Guid{0x5254, 2}}};
+    const RenderMaterialId first{SlotHandle{0, 1}};
+    const RenderMaterialId second{SlotHandle{1, 1}};
+    RenderMaterialDesc desc = test.Desc();
+    desc.virtualTextures = Span<const RenderVirtualTextureId>(&ground, 1);
+    REQUIRE(materials.Add(first, desc));
+    const RenderMaterial* material = materials.Find(first);
+    REQUIRE(material != nullptr);
+    CHECK(material->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(material->virtualTextures.Size() == 1);
+    CHECK(material->virtualTextures[0] == ground);
+    const uint64 revision = material->revision;
+
+    RenderMaterialUpdate update;
+    update.id = first;
+    update.parameters = test.parameters.View();
+    update.textures = test.textures.View();
+    update.textureExtents = test.textureExtents.View();
+    update.virtualTextures = desc.virtualTextures;
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision == revision);
+    update.virtualTextures = Span<const RenderVirtualTextureId>(&other, 1);
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision > revision && material->virtualTextures[0] == other);
+    update.virtualTextures = {};
+    CHECK(materials.Update(update).Error() == ErrorCode::InvalidArgument);
+    CHECK(material->virtualTextures[0] == other);
+
+    REQUIRE(materials.Add(second, test.Desc()));
+    const RenderMaterial* broken = materials.Find(second);
+    REQUIRE(broken != nullptr);
+    CHECK(broken->verdict == RenderMaterialVerdict::Skip);
+    CHECK(broken->reason == RenderMaterialReason::Failed);
+    REQUIRE(materials.Remove(first));
+}
+
 // 시험 11: 대체 판정 함수(23.6절) — 넷의 대체와 Wait 비대체, 기본 머티리얼 없음(문맥 있으면
 // MissingDefault — 렌더러 Fatal, 문맥 없으면 Wait).
 TEST(RenderMaterial_ChooseSectionMaterial) {
@@ -1765,6 +1879,8 @@ TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
 
     REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
     CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
+    // 다시 받으면 검사도 돌아온다(first에는 텍스처가 없다).
+    CHECK(bench.materials.Update(late).Error() == ErrorCode::InvalidArgument);
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(!bench.Batches(MeshPass::BasePass).IsEmpty());
 }

@@ -2,11 +2,15 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Engine/Engine.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/PlayerController.generated.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -28,6 +32,7 @@ namespace {
 
 constexpr double PawnX = 1500.0;
 constexpr double OtherX = -700.0;
+constexpr double StartX = 4200.0;
 constexpr double LookYaw = 90.0;
 constexpr double Tolerance = 1.0e-9;
 constexpr float ShapeRadius = 321.0f;
@@ -191,7 +196,8 @@ TEST(PlayerControllerStreamingSource_FieldsAndDisable) {
     CHECK(sources.IsEmpty());
 }
 
-// 볼 Pawn이 없으면 소스가 없고, PlayerController가 끝나면 등록도 없다.
+// 볼 것도 정한 자리도 없으면 소스가 없고, PlayerController가 끝나면 등록도 없다. 기본 Pawn은 루트가
+// 없어 자리를 남기지 않는다.
 TEST(PlayerControllerStreamingSource_NoViewAndEnd) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -214,6 +220,65 @@ TEST(PlayerControllerStreamingSource_NoViewAndEnd) {
     sources.Clear();
     REQUIRE(world.CollectStreamingSources(sources));
     CHECK(sources.IsEmpty());
+}
+
+// Pawn이 없는 동안에는 정한 자리에 낸다: 시작 자리, 조종을 놓은 자리, 게임이 정한 자리
+// (Docs/Design/GameNetworking 6.67절).
+TEST(PlayerControllerStreamingSource_KeepsAPlaceWithoutAPawn) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const auto sourceX = [&](double expected) noexcept {
+        Array<StreamingSource> sources(fixture.allocator);
+        CHECK(world.CollectStreamingSources(sources));
+        return sources.Size() == 1 && sources[0].location.x == expected;
+    };
+    const auto origin = [&fixture]() noexcept {
+        double x = 0.0;
+        CHECK(fixture.Edit([&x](PlayerController& value) noexcept {
+            CHECK(value.HasStreamingOrigin());
+            x = value.StreamingOrigin().x;
+        }));
+        return x;
+    };
+    REQUIRE(fixture.Edit([](PlayerController& value) noexcept {
+        CHECK(!value.HasStreamingOrigin());
+        value.UnPossess();
+    }));
+
+    const Transform at(Quatd::Identity(), Vec3d(StartX, 0.0, 0.0), Vec3d::One());
+    REQUIRE(world.SpawnActor<PlayerStart>(SpawnParams::At(at)));
+    const ObjectHandle controller = fixture.controller;
+    REQUIRE(world.With<GameDirector>(
+        world.GetSubsystem<GameplayWorldSubsystem>()->Director(),
+        [controller](GameDirector& value) noexcept { value.RestartPlayer(controller); }));
+    CHECK(origin() == StartX);
+    REQUIRE(fixture.Edit([](PlayerController& value) noexcept { value.UnPossess(); }));
+    CHECK(sourceX(StartX));
+
+    // 조종하는 동안에는 Pawn의 자리다. 놓으면 그때의 자리에 남는다.
+    const ObjectHandle pawn = fixture.SpawnPawn(PawnX);
+    REQUIRE(!pawn.IsNull());
+    REQUIRE(fixture.Edit([pawn](PlayerController& value) noexcept { CHECK(value.Possess(pawn)); }));
+    CHECK((origin() == PawnX && sourceX(PawnX)));
+    REQUIRE(world.With<Actor>(pawn, [](Actor& actor) noexcept {
+        CHECK(actor.SetActorLocation(Vec3d(OtherX, 0.0, 0.0)));
+    }));
+    CHECK((origin() == PawnX && sourceX(OtherX)));
+    REQUIRE(fixture.Edit([](PlayerController& value) noexcept { value.UnPossess(); }));
+    REQUIRE(world.DestroyActor(pawn));
+    REQUIRE(world.Settle());
+    CHECK((origin() == OtherX && sourceX(OtherX)));
+
+    REQUIRE(fixture.Edit([](PlayerController& value) noexcept {
+        CHECK(value.SetStreamingOrigin(Vec3d(LookYaw, 0.0, 0.0)));
+        const double infinity = platform::PlatformMath::Infinity<double>();
+        for (const Vec3d& bad : {Vec3d(infinity, 0.0, 0.0), Vec3d(0.0, -infinity, 0.0),
+                                 Vec3d(0.0, 0.0, infinity - infinity)}) {
+            CHECK(value.SetStreamingOrigin(bad).Error() == ErrorCode::InvalidArgument);
+        }
+    }));
+    CHECK((origin() == LookYaw && sourceX(LookYaw)));
 }
 
 } // namespace player_controller_streaming_source_tests_file

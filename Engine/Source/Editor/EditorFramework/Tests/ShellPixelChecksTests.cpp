@@ -54,6 +54,33 @@ constexpr PixelRect Area{4, 2, 28, 14};
 
 } // namespace
 
+// 그림을 늘이거나 줄여 그렸는지를 칸 평균으로 본다. 흰 칸·뒤집은 그림·너무 작은 칸은 거짓이다.
+TEST(ShellPixelChecks_ShowsScaledPicture) {
+    constexpr PixelRect Whole{0, 0, ImageWidth, ImageHeight};
+    constexpr PixelRect RightHalf{ImageWidth / 2, 0, ImageWidth, ImageHeight};
+    SystemAllocator allocator;
+    TestImage picture(allocator);
+    REQUIRE(picture.Fill(Panel));
+    picture.Paint(RightHalf, Ink);
+
+    TestImage shown(allocator);
+    REQUIRE(shown.Fill(Background));
+    // 가로만 반으로 줄여 (8, 0)에 그린 그림이다. 가장자리 화소가 달라도 된다.
+    constexpr PixelRect Place{8, 0, 24, ImageHeight};
+    shown.Paint({8, 0, 16, ImageHeight}, Panel);
+    shown.Paint({16, 0, 24, ImageHeight}, Ink);
+    shown.Paint({8, 0, 9, 1}, Background);
+    CHECK(ShowsScaledPicture(shown.View(), Place, picture.View()));
+    CHECK(ShowsScaledPicture(picture.View(), Whole, picture.View()));
+
+    CHECK(!ShowsScaledPicture(shown.View(), {12, 0, 28, ImageHeight}, picture.View()));
+    CHECK(!ShowsScaledPicture(shown.View(), {8, 0, 16, ImageHeight}, picture.View()));
+    CHECK(!ShowsScaledPicture(shown.View(), {}, picture.View()));
+    CHECK(!ShowsScaledPicture(shown.View(), {24, 0, ImageWidth + 8, ImageHeight}, picture.View()));
+    REQUIRE(shown.Fill({255, 255, 255, 255}));
+    CHECK(!ShowsScaledPicture(shown.View(), Place, picture.View()));
+}
+
 TEST(ShellPixelChecksFailOnBackgroundOnlyImage) {
     SystemAllocator allocator;
     TestImage image(allocator);

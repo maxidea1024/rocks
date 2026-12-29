@@ -864,12 +864,16 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
 
     PathTracingShaders opened;
     const graphics::PipelineBindingNames names = PathTracingNames();
+    // 자원 지도의 이름은 그 CS를 기록할 때의 이름과 같아야 한다. 다르면 버퍼가 다른 자리로 간다.
+    const graphics::PipelineBindingNames traceNames = PathTracingTraceNames();
+    const graphics::PipelineBindingNames segmentNames = PathTracingSegmentNames();
+    const graphics::PipelineBindingNames shadeNames = PathTracingShadeNames();
     const graphics::PipelineBindingNames imageNames = PathTracingImageNames();
     const Request requests[] = {
         {PathTracingCameraRaysComputeType, opened.cameraRays, names},
-        {PathTracingTraceComputeType, opened.trace, names},
-        {PathTracingSegmentLightsComputeType, opened.segmentLights, names},
-        {PathTracingShadeComputeType, opened.shade, names},
+        {PathTracingTraceComputeType, opened.trace, traceNames},
+        {PathTracingSegmentLightsComputeType, opened.segmentLights, segmentNames},
+        {PathTracingShadeComputeType, opened.shade, shadeNames},
         {PathTracingSubsurfaceComputeType, opened.subsurface, names},
         {PathTracingAccumulateComputeType, opened.accumulate, imageNames},
         {PathTracingStartMediumTraceComputeType, opened.startMediumTrace, names},

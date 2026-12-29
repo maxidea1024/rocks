@@ -1,0 +1,1077 @@
+{
+  "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.SK_GoldenShort",
+  "class": "SkeletalMesh",
+  "ueClass": "/Script/Engine.SkeletalMesh",
+  "dependencies": [
+    {
+      "objectPath": "/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial",
+      "class": "Material",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort_PhysicsAsset.SK_GoldenShort_PhysicsAsset",
+      "class": "PhysicsAsset",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort_Skeleton.SK_GoldenShort_Skeleton",
+      "class": "Skeleton",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "SourceModels": [
+      {
+        "TriangleCount": 288,
+        "VertexCount": 576,
+        "Bounds": {
+          "Origin": {
+            "X": 0,
+            "Y": 7.6249998807907104,
+            "Z": 63.149998426437378
+          },
+          "BoxExtent": {
+            "X": 61.5,
+            "Y": 11.37500011920929,
+            "Z": 64.54999852180481
+          },
+          "SphereRadius": 75.973634422564359
+        },
+        "CachedSkinWeightProfileNames": [],
+        "CachedMorphTargetNames": [],
+        "CachedHasVertexColors": true,
+        "CachedVertexColorGuid": {
+          "A": 1342550096,
+          "B": 1342550096,
+          "C": 1342550096,
+          "D": 1342550096
+        },
+        "MeshDescriptionBulkData": {
+          "subobject": "SkeletalMeshDescriptionBulkData_0",
+          "class": "/Script/Engine.SkeletalMeshDescriptionBulkData",
+          "properties": {}
+        },
+        "ScreenSize": {
+          "Default": 1,
+          "PerPlatform": []
+        },
+        "LODHysteresis": 0.0199999996,
+        "LODMaterialMap": [],
+        "BuildSettings": {
+          "bRecomputeNormals": false,
+          "bRecomputeTangents": true,
+          "bUseMikkTSpace": true,
+          "bComputeWeightedNormals": false,
+          "bRemoveDegenerates": false,
+          "bUseHighPrecisionTangentBasis": false,
+          "bUseHighPrecisionSkinWeights": false,
+          "bUseFullPrecisionUVs": false,
+          "bUseBackwardsCompatibleF16TruncUVs": false,
+          "bOptimizeForInstancing": false,
+          "ThresholdPosition": 1.99999995e-05,
+          "ThresholdTangentNormal": 1.99999995e-05,
+          "ThresholdUV": 0.0009765625,
+          "MorphThresholdPosition": 0.0149999997,
+          "BoneInfluenceLimit": 0
+        },
+        "ReductionSettings": {
+          "TerminationCriterion": "SMTC_NumOfTriangles",
+          "NumOfTrianglesPercentage": 1,
+          "NumOfVertPercentage": 1,
+          "MaxNumOfTriangles": 4,
+          "MaxNumOfVerts": 6,
+          "MaxNumOfTrianglesPercentage": 4294967295,
+          "MaxNumOfVertsPercentage": 4294967295,
+          "MaxDeviationPercentage": 0,
+          "ReductionMethod": "SMOT_NumOfTriangles",
+          "SilhouetteImportance": "SMOI_Normal",
+          "TextureImportance": "SMOI_Normal",
+          "ShadingImportance": "SMOI_Normal",
+          "SkinningImportance": "SMOI_Normal",
+          "bRemapMorphTargets": false,
+          "bRecalcNormals": true,
+          "WeldingThreshold": 0.100000001,
+          "NormalsThreshold": 60,
+          "MaxBonesPerVertex": 4,
+          "bEnforceBoneBoundaries": false,
+          "bMergeCoincidentVertBones": true,
+          "VolumeImportance": 1,
+          "bLockEdges": false,
+          "bLockColorBounaries": false,
+          "bImproveTrianglesForCloth": true,
+          "BaseLOD": 0
+        },
+        "BonesToRemove": [],
+        "BonesToPrioritize": [],
+        "SectionsToPrioritize": [],
+        "WeightOfPrioritization": 1,
+        "BakePose": null,
+        "BakePoseOverride": null,
+        "SourceImportFilename": "",
+        "SkinCacheUsage": "Auto",
+        "MorphTargetPositionErrorTolerance": 20,
+        "ImportedMorphTargetSourceFilename": [],
+        "VertexAttributes": [],
+        "bHasBeenSimplified": false,
+        "bHasPerLODVertexColors": false,
+        "bAllowCPUAccess": false,
+        "bBuildHalfEdgeBuffers": false,
+        "bAllowMeshDeformer": true,
+        "bSupportUniformlyDistributedSampling": false,
+        "bImportWithBaseMesh": true
+      }
+    ],
+    "Skeleton": {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort_Skeleton.SK_GoldenShort_Skeleton"
+    },
+    "PositiveBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "NegativeBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "SkelMirrorTable": [],
+    "NaniteSettings": {
+      "bEnabled": false,
+      "bExplicitTangents": false,
+      "bLerpUVs": true,
+      "bSeparable": false,
+      "bVoxelNDF": true,
+      "bVoxelOpacity": false,
+      "ShapePreservation": "None",
+      "PositionPrecision": -2147483648,
+      "NormalPrecision": -1,
+      "TangentPrecision": -1,
+      "BoneWeightPrecision": -1,
+      "TargetMinimumResidencyInKB": 0,
+      "KeepPercentTriangles": 1,
+      "TrimRelativeError": 0,
+      "GenerateFallback": "PlatformDefault",
+      "FallbackTarget": "Auto",
+      "FallbackPercentTriangles": 1,
+      "FallbackRelativeError": 1,
+      "MaxEdgeLengthFactor": 0,
+      "NumRays": 64,
+      "VoxelLevel": 0,
+      "RayBackUp": 0,
+      "DisplacementUVChannel": 0,
+      "DisplacementMaps": [],
+      "NaniteAssemblyData": {
+        "Parts": [],
+        "Nodes": []
+      }
+    },
+    "MinQualityLevelLOD": {
+      "Default": 0,
+      "PerQuality": []
+    },
+    "MinLod": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "DisableBelowMinLodStripping": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "bOverrideLODStreamingSettings": false,
+    "bSupportLODStreaming": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "MaxNumStreamedLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "MaxNumOptionalLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "LODSettings": null,
+    "DefaultAnimatingRig": null,
+    "SkelMirrorAxis": "None",
+    "SkelMirrorFlipAxis": "None",
+    "bHasVertexColors": true,
+    "bEnablePerPolyCollision": false,
+    "VertexColorGuid": {
+      "A": -631499286,
+      "B": -631499286,
+      "C": -631499286,
+      "D": -631499286
+    },
+    "PhysicsAsset": {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort_PhysicsAsset.SK_GoldenShort_PhysicsAsset"
+    },
+    "ShadowPhysicsAsset": null,
+    "NodeMappingData": [],
+    "AssetImportData": {
+      "subobject": "InterchangeAssetImportData_0",
+      "class": "/Script/InterchangeEngine.InterchangeAssetImportData",
+      "properties": {
+        "SceneImportAsset": null,
+        "NodeUniqueID": "Factory_\\\\Scene\\SK_GoldenShort_scene_0\\SK_GoldenShort_node_25Factory_\\Scene\\SK_GoldenShort_scene_0\\SK_GoldenShort_joint_0",
+        "SourceData": {}
+      }
+    },
+    "ThumbnailInfo": null,
+    "bHasCustomDefaultEditorCamera": false,
+    "DefaultEditorCameraLocation": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "DefaultEditorCameraRotation": {
+      "Pitch": 0,
+      "Yaw": 0,
+      "Roll": 0
+    },
+    "DefaultEditorCameraLookAt": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "DefaultEditorCameraOrthoZoom": 0,
+    "PreviewAttachedAssetContainer": {
+      "AttachedObjects": []
+    },
+    "bSupportRayTracing": true,
+    "RayTracingMinLOD": 0,
+    "ClothLODBiasMode": "MappingsToSameLOD",
+    "MorphTargets": [],
+    "FloorOffset": 0,
+    "BoneDrawSize": 1,
+    "PostProcessAnimBlueprint": null,
+    "PostProcessAnimBPLODThreshold": -1,
+    "MeshClothingAssets": [],
+    "SamplingInfo": {
+      "Regions": [],
+      "BuiltData": {
+        "WholeMeshBuiltData": [
+          {}
+        ],
+        "RegionBuiltData": []
+      }
+    },
+    "AssetUserData": [],
+    "AssetUserDataEditorOnly": [],
+    "Sockets": [],
+    "SkinWeightProfiles": [],
+    "DefaultMeshDeformer": null,
+    "TargetMeshDeformers": null,
+    "OverlayMaterial": null,
+    "OverlayMaterialMaxDrawDistance": 0,
+    "ForwardAxis": "Y",
+    "NumCinematicMipLevels": 0,
+    "NoRefStreamingLODBias": {
+      "Default": -1,
+      "PerQuality": []
+    },
+    "NeverStream": false,
+    "bGlobalForceMipLevelsToBeResident": false
+  },
+  "data": {
+    "bones": [
+      {
+        "name": "root",
+        "exportName": "root",
+        "parent": -1,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "pelvis",
+        "exportName": "pelvis",
+        "parent": 0,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            61.599999666213989
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "spine_01",
+        "exportName": "spine_01",
+        "parent": 1,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            8.4999978542327881
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "spine_02",
+        "exportName": "spine_02",
+        "parent": 2,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            11.900001764297485
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "spine_03",
+        "exportName": "spine_03",
+        "parent": 3,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            11.900001764297485
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "neck_01",
+        "exportName": "neck_01",
+        "parent": 4,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            15.299999713897705
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "head",
+        "exportName": "head",
+        "parent": 5,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            8.5000038146972656
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "upperarm_l",
+        "exportName": "upperarm_l",
+        "parent": 4,
+        "pose": {
+          "translation": [
+            18.000000715255737,
+            0,
+            10.199999809265137
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "lowerarm_l",
+        "exportName": "lowerarm_l",
+        "parent": 7,
+        "pose": {
+          "translation": [
+            20.999997854232788,
+            -1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "hand_l",
+        "exportName": "hand_l",
+        "parent": 8,
+        "pose": {
+          "translation": [
+            19.499999284744263,
+            1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "upperarm_twist_01_l",
+        "exportName": "upperarm_twist_01_l",
+        "parent": 7,
+        "pose": {
+          "translation": [
+            10.499998927116394,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "upperarm_r",
+        "exportName": "upperarm_r",
+        "parent": 4,
+        "pose": {
+          "translation": [
+            -18.000000715255737,
+            0,
+            10.199999809265137
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "lowerarm_r",
+        "exportName": "lowerarm_r",
+        "parent": 11,
+        "pose": {
+          "translation": [
+            -20.999997854232788,
+            -1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "hand_r",
+        "exportName": "hand_r",
+        "parent": 12,
+        "pose": {
+          "translation": [
+            -19.499999284744263,
+            1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "upperarm_twist_01_r",
+        "exportName": "upperarm_twist_01_r",
+        "parent": 11,
+        "pose": {
+          "translation": [
+            -10.499998927116394,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "thigh_l",
+        "exportName": "thigh_l",
+        "parent": 1,
+        "pose": {
+          "translation": [
+            10.000000149011612,
+            0,
+            -1.9999980926513672
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "calf_l",
+        "exportName": "calf_l",
+        "parent": 15,
+        "pose": {
+          "translation": [
+            0,
+            1.9999999552965164,
+            -25.800001621246338
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "foot_l",
+        "exportName": "foot_l",
+        "parent": 16,
+        "pose": {
+          "translation": [
+            0,
+            -1.9999999552965164,
+            -25.199999660253525
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "ball_l",
+        "exportName": "ball_l",
+        "parent": 17,
+        "pose": {
+          "translation": [
+            0,
+            12.999999523162842,
+            -7.0000002160668373
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "thigh_twist_01_l",
+        "exportName": "thigh_twist_01_l",
+        "parent": 15,
+        "pose": {
+          "translation": [
+            0,
+            0.99999997764825821,
+            -12.600001692771912
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "thigh_r",
+        "exportName": "thigh_r",
+        "parent": 1,
+        "pose": {
+          "translation": [
+            -10.000000149011612,
+            0,
+            -1.9999980926513672
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "calf_r",
+        "exportName": "calf_r",
+        "parent": 20,
+        "pose": {
+          "translation": [
+            0,
+            1.9999999552965164,
+            -25.800001621246338
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "foot_r",
+        "exportName": "foot_r",
+        "parent": 21,
+        "pose": {
+          "translation": [
+            0,
+            -1.9999999552965164,
+            -25.199999660253525
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "ball_r",
+        "exportName": "ball_r",
+        "parent": 22,
+        "pose": {
+          "translation": [
+            0,
+            12.999999523162842,
+            -7.0000002160668373
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "thigh_twist_01_r",
+        "exportName": "thigh_twist_01_r",
+        "parent": 20,
+        "pose": {
+          "translation": [
+            0,
+            0.99999997764825821,
+            -12.600001692771912
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    ],
+    "lods": [
+      {
+        "hasSource": true,
+        "source": {
+          "counts": {
+            "vertices": 576,
+            "corners": 864,
+            "edges": 720,
+            "polygons": 288,
+            "triangles": 288,
+            "polygonGroups": 1
+          },
+          "topology": [
+            {
+              "blob": "46bcc03e1b5d3bb9f832ea0ce0f28741b9318fe8b71ae2133acf98bc98a4e7d0",
+              "bytes": 3456,
+              "layout": "u32",
+              "components": 1,
+              "count": 864
+            },
+            {
+              "blob": "a15460ab3add6b4fc525b04c66be87ca02fb5f9a27267480a495cd2335eea6dd",
+              "bytes": 5760,
+              "layout": "u32",
+              "components": 2,
+              "count": 720
+            },
+            {
+              "blob": "5705bf444789fdf2b1e922e8b28a2cbfbb672a19cc4561bb2a7655630efc88b2",
+              "bytes": 1156,
+              "layout": "u32",
+              "components": 1,
+              "count": 289
+            },
+            {
+              "blob": "76b33f920505494dc887280db0e0b86accc80ce51978e1550955eb5b9d15eb38",
+              "bytes": 3456,
+              "layout": "u32",
+              "components": 1,
+              "count": 864
+            },
+            {
+              "blob": "aa4bc54c53c10c6b00f39f16bddeb2b749b74db1545ee39d5887589b18886682",
+              "bytes": 1152,
+              "layout": "u32",
+              "components": 1,
+              "count": 288
+            },
+            {
+              "blob": "76b33f920505494dc887280db0e0b86accc80ce51978e1550955eb5b9d15eb38",
+              "bytes": 3456,
+              "layout": "u32",
+              "components": 3,
+              "count": 288
+            },
+            {
+              "blob": "a9f57440126335fffdb616cc6c9692ce0c2d3d8c5dbc37b0c01e9f6e08c570e4",
+              "bytes": 1152,
+              "layout": "u32",
+              "components": 1,
+              "count": 288
+            }
+          ],
+          "attributes": [
+            {
+              "element": "Vertex",
+              "name": "Position",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "adbc075e26af56246a452287dbf0fbcec60e38e44f6d2fee1ac85463451f2100",
+                "bytes": 6912,
+                "layout": "f32",
+                "components": 3,
+                "count": 576
+              }
+            },
+            {
+              "element": "Vertex",
+              "name": "SkinWeights",
+              "type": "BoneInfluences",
+              "channels": 1,
+              "data": {
+                "blob": "f1ce8cdde67c7e2afb8a21444d3d6d0c772254b9020121e87b42e3de13a7a164",
+                "bytes": 4612,
+                "layout": "boneInfluences",
+                "components": 1,
+                "count": 576
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "BinormalSign",
+              "type": "Float",
+              "channels": 1,
+              "data": {
+                "blob": "427c6121b4742a1e31d8aa3015c85da6c99586e2f24ac5113d31919cf894031e",
+                "bytes": 3456,
+                "layout": "f32",
+                "components": 1,
+                "count": 864
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Color",
+              "type": "Vec4",
+              "channels": 1,
+              "data": {
+                "blob": "f636c9e97042a62a0451745ac00dbfceb0857bc815ddf1e9bdc69e6c38b7f394",
+                "bytes": 13824,
+                "layout": "f32",
+                "components": 4,
+                "count": 864
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Normal",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "267fd8b6749dea57c92556c5f243924b20021c771b20ac5bb7a5831679406c13",
+                "bytes": 10368,
+                "layout": "f32",
+                "components": 3,
+                "count": 864
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Tangent",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "282c4bc037fb58785cbede1a8a499e32861bcc6942d944fadee3a8e09f1b9214",
+                "bytes": 10368,
+                "layout": "f32",
+                "components": 3,
+                "count": 864
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "TexCoord",
+              "type": "Vec2",
+              "channels": 1,
+              "data": {
+                "blob": "50507a2740d36bcfd27e2451d389daa8879ac467bf48ead1398b010e98caeb62",
+                "bytes": 6912,
+                "layout": "f32",
+                "components": 2,
+                "count": 864
+              }
+            },
+            {
+              "element": "Edge",
+              "name": "IsHard",
+              "type": "Bool",
+              "channels": 1,
+              "data": {
+                "blob": "8fd6c7298bca6cbeb087feb1ed73be58c357c9d684632eef75319ba7d273ad3e",
+                "bytes": 720,
+                "layout": "u8",
+                "components": 1,
+                "count": 720
+              }
+            },
+            {
+              "element": "Polygon",
+              "name": "PartName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "21460d58552b3c3923cd7deb1fb4df222a7181f891654a113d3d2dc5b2e3d9cf",
+                "bytes": 5184,
+                "layout": "names",
+                "components": 1,
+                "count": 288
+              }
+            },
+            {
+              "element": "PolygonGroup",
+              "name": "MaterialSlotName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "8d4dd6ae963ffa4a86119a4d759212b5f1ac7e4cd3ba47044bf283a732c2ee0d",
+                "bytes": 6,
+                "layout": "names",
+                "components": 1,
+                "count": 1
+              }
+            }
+          ]
+        },
+        "generated": false,
+        "baked": null,
+        "clothBindings": []
+      }
+    ],
+    "materials": [
+      {
+        "MaterialInterface": {
+          "objectPath": "/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial"
+        },
+        "MaterialSlotName": "-1",
+        "ImportedMaterialSlotName": "-1",
+        "UVChannelData": {
+          "bInitialized": true,
+          "bOverrideDensities": false,
+          "LocalUVDensities": [
+            7.974401,
+            0,
+            0,
+            0
+          ]
+        },
+        "OverlayMaterialInterface": null
+      }
+    ],
+    "curves": []
+  }
+}

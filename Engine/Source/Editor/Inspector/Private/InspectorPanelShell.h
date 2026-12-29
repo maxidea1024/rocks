@@ -3,6 +3,7 @@
 namespace rocks::editor {
 
 class EditorCommands;
+class EditorNotifications;
 class LevelViewportKeys;
 class ShellTryoutState;
 
@@ -15,6 +16,8 @@ struct InspectorPanelShell {
     const ShellTryoutState* tryout = nullptr;
     // 트리가 받지 않은 키를 레벨 viewport로 보내는 길이다.
     const LevelViewportKeys* levelKeys = nullptr;
+    // 버튼 함수의 실패를 보일 셸 알림이다(null이면 로그만).
+    EditorNotifications* notifications = nullptr;
 };
 
 } // namespace rocks::editor

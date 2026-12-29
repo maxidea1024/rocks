@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::gameValues",
+      "id": "800bd12b786846e4af64eaacf8279eea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::groundedPin",
+      "id": "10b995b02a99487b86f7b80d28b5cb75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::ikMaxLod",
+      "id": "2f329d834dc0413f9d7168dcd01addd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::maxLod",
+      "id": "30ca5f3e5f6b4525a8bd725186fdc0bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::retarget",
+      "id": "61b4182b6eba4949aa7af80c41895e4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPoseRetargetProperties::sourceMode",
+      "id": "aad88880f3344666ad92672cc652ab93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRetargetValuePin::kind",
+      "id": "bf682aaab9024f9c81759708c5c6e396",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRetargetValuePin::name",
+      "id": "244b8ef9df7248b1ad9d1d6870b81c34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetComponent::drawsRetarget",
+      "id": "cad3d767edd146e29dd4fba563a0b678",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetComponent::retarget_",
+      "id": "dacecb3414b14a74859aad799da90d35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetComponent::sourceMesh",
+      "id": "25720a103a364abf95466faf98b221c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetComponent::targetMesh",
+      "id": "fd5283fa040d449ca664af42ec3ed1eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ClearGameValues",
+      "id": "83a5567591de44529843cab690245940",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::IsRetargetLoadPending",
+      "id": "8183fcc7717b4de191547cd6f42a16c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ResetProfiles",
+      "id": "e108094a8b1a4431bed4bdbcf723af62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ScriptClearGameValue",
+      "id": "17d81ea172634fb1be50735d0e47070c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ScriptSetGameBool",
+      "id": "d7c68cb6fc3f4e779ce0d80502f541c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ScriptSetGameNumber",
+      "id": "5278788cb3a646319436a8f8efee6663",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ScriptSetGameRotation",
+      "id": "ddc51490a74a4055beab57c1465ca827",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ScriptSetGameVector",
+      "id": "37c2491613514d19803bca83795f5085",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::ScriptSetProfiles",
+      "id": "98241944ceb5447596a2564df913a93f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::SetDrawsRetarget",
+      "id": "e04611e5f59f46b7a0696d350d29931e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::SetGround",
+      "id": "9172d9b765ca4cdfb36cc64101234bb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::SetRetarget",
+      "id": "8d74695816bd41a5a46664c91971f151",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::SetSourceMesh",
+      "id": "9e2a87970f9840878bbdd3f4f507dbe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::SetTargetMesh",
+      "id": "4023d57885ad4301a84cd07aa469bff7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationPoseRetargetProperties",
+      "id": "809d0c5870d14a1dbec4fd82761bbd74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRetargetValuePin",
+      "id": "0e5aa784e24948c18b875872cb85b766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PoseRetargetComponent",
+      "id": "5ff38b1ffc41455092bd1908eade42f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RetargetSourceMode",
+      "id": "9ae3c1f9e7b6494591f43588b6f8376e",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

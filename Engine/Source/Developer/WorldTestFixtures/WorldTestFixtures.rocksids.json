@@ -829,6 +829,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorButtonActor::actorPresses",
+      "id": "b53bc0e955264234a57d37271d0ba4ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorButtonComponent::builds",
+      "id": "0de22059225f43f693537c71b3e809c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorButtonComponent::limit",
+      "id": "52dd28fcf3b24c93a246b32946d89a37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorButtonComponent::presses",
+      "id": "6a6c9d3a54a8425195635851385b1e90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorConditionProbeComponent::archetypeOnly",
       "id": "f6baa782c4964c679f24b1c0f962e99e",
       "aliases": [],
@@ -2061,6 +2089,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::level",
+      "id": "7f87f3fd8e504e49afa5e3a90eaf2c5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::note",
+      "id": "3adb4135ecbc40b4916b74c5afa1698f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicaDefaultsPart::boost",
+      "id": "85a3ba1d62f24fe3b1f9aa47eb50df13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReplicatedActor::score",
       "id": "2126d191014440058f6ecd4712bf4afb",
       "aliases": [],
@@ -2728,6 +2777,76 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonActor::PressActor",
+      "id": "4b024e56bfc54704b495af49775e9c4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonChildComponent::ChildOnly",
+      "id": "1c38d21cc13a4fcc8a97a999b2d7475e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Build",
+      "id": "b810b08ce3454c2e850cb61583199fdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Clear",
+      "id": "7b2d6dac665449e6b278e4c61b7fdc5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::CountUp",
+      "id": "91ba0096b1124ed9aede491e9eaa3d4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Lower",
+      "id": "246a33f19e8342249b22d2302a257380",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Peek",
+      "id": "f4bc7c9dea33432f94a66663b7d4edf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Reject",
+      "id": "568334e80185490ca73c90cf09b5c589",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Reveal",
+      "id": "40436a7cd0784a6d93cf191e7682e835",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::RunTool",
+      "id": "68f12caa92ff4beeb1ea9b52f0a47134",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::InspectorOptionsProbeComponent::ChannelOptions",
       "id": "6ef811a9ecb14d10b619ffe3c8591e80",
       "aliases": [],
@@ -2791,6 +2910,20 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::InspectorButtonActor::part",
+      "id": "bd6af700f9ad4063825a32c33f4689ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::InspectorButtonActor::root",
+      "id": "93668a775c084c0c96a0b0cca1044a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::LevelSavingActor::saving",
       "id": "37a559cea9364bf1bc182d6f95d4a614",
       "aliases": [],
@@ -2835,6 +2968,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::PlacedCrate::box",
       "id": "7e77a0aea6dc49f3b491130b5065b4e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor::part",
+      "id": "8c8a9421be3b4e1393af2310d418fb34",
       "aliases": [],
       "retired": false
     },
@@ -3358,6 +3498,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::InspectorButtonActor",
+      "id": "dc69e4cd6afd4da2b4e1f01e33e6e122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorButtonChildComponent",
+      "id": "457991867c44469287119a4dbf6ccaaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorButtonComponent",
+      "id": "8350e236836e4325ac977f80f4d92e01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::InspectorConditionProbeComponent",
       "id": "2db224cb5253494a8e57533c0b9f919b",
       "aliases": [],
@@ -3430,6 +3591,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeComponent",
       "id": "97f4ef3da3a8472d98eabe433a014515",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeHidingComponent",
+      "id": "c6d1e7365d934d8db7c0553d25df55bb",
       "aliases": [],
       "retired": false
     },
@@ -3766,6 +3934,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReferenceProbeComponent",
       "id": "8fa1ba7ed1a145c4b2bf67fb2b97cb6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicaDefaultsActor",
+      "id": "86d785a3a67e4ddba17c782185d82296",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicaDefaultsPart",
+      "id": "e667019f380e46c8b5afcc8d7ee502c6",
       "aliases": [],
       "retired": false
     },

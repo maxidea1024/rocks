@@ -4,6 +4,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/Commands/ButtonPressResult.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
@@ -149,6 +150,29 @@ public:
     CommandResult ResetToDefault(const CommandHeader& header, Span<const ObjectHandle> targets,
                                  PropertyPath path, StringView title = {}) noexcept;
 
+    // targets의 에디터 버튼 함수 function(EditorButtonMeta::function)을 준 순서대로 부르고, 바뀐
+    // 값을 undo 하나로 남긴다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절 EI13b2b — UE
+    // CallInEditor). 함수가 무엇을 바꾸는지 몰라도 된다: 저장되는 필드라면 함수가 직접 쓴 다른
+    // 객체의 값까지 기록하고, 바뀐 것이 없으면 기록도 dirty도 남기지 않는다. 함수 안의 편집 명령과
+    // 기록 진입점은 같은 undo에 든다. title은 자기 범위 제목이다(비면 "Press Button" — Inspector는
+    // 버튼의 표시 이름을 준다).
+    //
+    // 객체 하나라도 실패하면 거기서 멈추고 앞선 객체까지 모두 되돌린다(Failed). 되돌리는 것은
+    // 저장되는 필드뿐이다. World의 객체 생성과 파괴는 필드로 되돌릴 수 없어 거부된다
+    // (Unsupported). 고칠 수 없는 패키지의 객체를 바꾸면 PermissionDenied다. 함수가 편집이나
+    // Transaction을 열어 두거나 이 Transaction을 스스로 끝내려 하면 Busy다(끝내는 것은 거절된다).
+    // targets와 title은 복사하므로 함수가 선택 목록을 바꿔도 된다.
+    //
+    // 1–5단계와 8단계를 본다. 열린 Transaction 안에서는 부를 수 없다(Busy — 실패했을 때 바깥
+    // 편집까지 취소하게 된다). World 문서가 Tick·hook 안이어도 Busy다. 그 객체의 버튼이 아닌
+    // function은 Failed(NotFound)다.
+    //
+    // 사용 예(Inspector 버튼):
+    //   auto pressed = commands.PressButton(header, selected, button.meta->function, label);
+    //   if (!pressed.command.IsSuccess()) { NotifyFailure(pressed); }
+    ButtonPressResult PressButton(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                  Guid function, StringView title = {}) noexcept;
+
     // targets의 path에 있는 저장되는 객체 참조(SoftEntityId)가 object를 가리키게 한다(18.6절 명령
     // 표, 29장 ST6d16). object가 null이면 비운다. path는 그 값까지의 경로다(필드, struct 멤버, 배열
     // 원소 Index, Map 값 Key). object는 Actor나 그 아래 객체이고 대상과 다른 Level에 있어도 된다.
@@ -266,6 +290,7 @@ public:
     // 사용 예(문서 닫기):
     //   if (auto canceled = commands.CancelDocumentDrags(document.Id()); !canceled) { return ...; }
     //   (void)editing.CloseDocument(document);
+    // 문서의 문(EditDocumentGate)이 닫혀 있으면 그 오류다(끌기는 그대로다).
     Result<usize> CancelDocumentDrags(DocumentId document) noexcept;
 
 private:

@@ -53,7 +53,8 @@ constexpr PlumePortArgument EchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.Echo.Out", "Same value"}, {}, {}},
 };
 
-// GpuOnly·SystemOnly·EmitterOnly·EventOnly 출력이다(대상·역할 시험 — 09.8.11절).
+// GpuOnly·SystemOnly·EmitterOnly·EventOnly·Counter 출력이다(대상·역할 시험 — 09.8.11절, 행 난수
+// 카운터 시험 — 9.20.6절).
 constexpr PlumePortArgument StageOutputs[] = {
     {"result", "float", {"Plume.Fixture.Stage.Result", "Value"}, {}, {}},
 };
@@ -65,6 +66,20 @@ constexpr PlumePortArgument CaseEchoInputs[] = {
 
 constexpr PlumePortArgument CaseEchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.CaseEcho.Out", "Same value"}, {}, {}},
+};
+
+// Mark 입력·specifier다(컴파일 태그 생성 시험 — 09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절). 접두는
+// Identifier specifier 값이고 서술 기본값은 빈 글이다(노드가 주지 않으면 접두 없음).
+constexpr float MarkRadiusDefault[] = {10.0f};
+
+constexpr PlumePortArgument MarkInputs[] = {
+    {"Center", "vec3", {"Plume.Fixture.Mark.Center", "Center"}, {}, {}},
+    {"Radius", "float", {"Plume.Fixture.Mark.Radius", "Radius"}, MarkRadiusDefault, {}},
+    {"Visible", "bool", {"Plume.Fixture.Mark.Visible", "Visible"}, {}, {}},
+};
+
+constexpr PlumePortSpecifier MarkSpecifiers[] = {
+    {"Identifier", ""},
 };
 
 // Tick 포트 함수 입출력이다(9.10.9절 — 인스턴스 데이터 시험).
@@ -170,6 +185,27 @@ const PlumePortFunction FixtureFunctions[] = {
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
+    {.name = "Mark",
+     .inputs = MarkInputs,
+     .outputs = {},
+     .specifiers = MarkSpecifiers,
+     .description = {"Plume.Fixture.Mark", "Leaves compile tags for its inputs"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
+              PlumePortFunctionFlags::CompileTagGenerator},
+    {.name = "Counter",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Counter", "Returns the row random counter"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter},
 };
 
 constexpr PlumePortArgument OtherOutputs[] = {
@@ -265,7 +301,8 @@ Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgra
 
 bool PlumeFixturePort::Equals(const PlumeDataPort& other) const noexcept {
     const auto& fixture = static_cast<const PlumeFixturePort&>(other);
-    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View();
+    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View() &&
+           fixture.loadAsset == loadAsset;
 }
 
 bool PlumeFixtureOtherPort::Equals(const PlumeDataPort& other) const noexcept {
@@ -288,6 +325,10 @@ Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
     (void)target;
     auto& fixture = static_cast<PlumeFixturePort&>(destination);
     fixture.scale = scale;
+    if (auto assigned = fixture.loadAsset.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
     return fixture.dependsOn.TryAssign(dependsOn.View());
 }
 
@@ -302,6 +343,20 @@ Result<void> PlumeFixturePort::EmitterDependencies(Array<String>& out) const noe
     }
 
     return out.TryPushBack(Move(name));
+}
+
+Result<void>
+PlumeFixturePort::CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) const noexcept {
+    if (loadAsset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    SoftObjectRef<Object> value(out.GetAllocator());
+    if (auto assigned = value.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(value));
 }
 
 Result<void> PlumeFixtureOtherPort::CopyToInternal(const PlumePortCopyTarget& target,

@@ -22,6 +22,8 @@
 #include <Object/ObjectRegistry.h>
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <UiRender/LaneUiRenderer.h>
@@ -29,6 +31,7 @@
 #include <UiWorld/MakeUiMaterialDesc.h>
 #include <UiWorld/UiAssetBrushes.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
+#include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 // UI 에셋 해석기 시험이다(Docs/Design/UiToolkit 41.16절 AB3 — UiAssetBrushes). 쿠킹 Texture2D·
@@ -65,10 +68,16 @@ constexpr uint64 TextureCpu = 0x22;
 constexpr uint64 CubeAsset = 0x23;
 constexpr uint64 FieldTexture = 0x24;
 constexpr uint64 TextureB = 0x25;
+constexpr uint64 TargetAsset = 0x26;
+constexpr uint64 CubeTargetAsset = 0x27;
 constexpr uint64 MaterialGood = 0x31;
 constexpr uint64 MaterialBad = 0x32;
 constexpr uint64 InstanceGood = 0x33;
 constexpr uint64 MissingAsset = 0x40;
+
+// 시험 render target의 크기다(가로와 세로가 다르다).
+constexpr uint32 TargetWidth = 8;
+constexpr uint32 TargetHeight = 4;
 
 ui::UiAssetKey KeyOf(uint64 id) noexcept {
     return ui::UiAssetKey{FixedId(id).value};
@@ -158,7 +167,8 @@ struct BrushRig {
         device.SetPixelFormatCaps(
             graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Texture3D |
             graphics::PixelFormatCaps::TextureCube | graphics::PixelFormatCaps::Filterable |
-            graphics::PixelFormatCaps::Mipmaps);
+            graphics::PixelFormatCaps::Mipmaps | graphics::PixelFormatCaps::RenderTarget |
+            graphics::PixelFormatCaps::Blendable);
         ready = ready && source.Get() != nullptr;
     }
 
@@ -312,6 +322,38 @@ struct BrushRig {
         return !cube.IsNull() && Publish(id, Move(package.Value()), nullptr);
     }
 
+    // render target 패키지다(TargetWidth × TargetHeight, RGBA16Float).
+    template <class Target>
+    bool AddRenderTarget(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle texture =
+            Make<Target>(registry, GeneratedType<Target>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Target>(registry, texture, [&](Target& value) {
+            value.sizeX = TargetWidth;
+            if constexpr (requires { value.sizeY; }) {
+                value.sizeY = TargetHeight;
+            }
+
+            value.targetFormat = RenderTargetTextureFormat::RGBA16Float;
+            return true;
+        });
+        return filled && handles.TryPushBack({id, texture}).IsOk() &&
+               Publish(id, Move(package.Value()), nullptr);
+    }
+
+    // 텍스처 하나의 캐시 값이다.
+    TextureRenderInfo InfoOf(const RenderTargetRef& texture) const noexcept {
+        TextureRenderInfo info;
+        CHECK(textures->Find(texture, info));
+        return info;
+    }
+
     ObjectHandle HandleOf(uint64 id) const noexcept {
         for (const TextureHandle& made : handles) {
             if (made.id == id) {
@@ -402,7 +444,8 @@ struct BrushRig {
         Array<AssetId> changedTextures(allocator);
         Array<AssetId> published(allocator);
         Array<AssetId> refilled(allocator);
-        (void)textures->PublishNext(changedTextures);
+        Array<RuntimeRenderTargetId> changedTargets(allocator);
+        (void)textures->PublishNext(changedTextures, changedTargets);
         if (!published.TryReserve(materials->Count()) || !refilled.TryReserve(materials->Count())) {
             return false;
         }
@@ -533,6 +576,24 @@ struct BrushRig {
     // 호스트 한 프레임이다(41.16절 7항 순서). 아직 읽는 기록이 있으면 참이다.
     bool Frame() noexcept {
         return StepCaches() && brushes->Update();
+    }
+
+    // 장면 연결이 없는 호스트의 한 프레임이다(RenderTargetTexture 6.1절). 새 판을 보이게 하고,
+    // 해석기가 따라간 뒤에 옛 판을 놓는다.
+    bool PublishedFrame() noexcept {
+        if (!StepCaches() || !PublishVersions()) {
+            return false;
+        }
+
+        (void)brushes->Update();
+        return ReleaseRetired();
+    }
+
+    // 위 프레임을 몇 번 돈다(새 판을 만들고 바꿀 만큼).
+    void RunFrames() noexcept {
+        for (uint32 round = 0; round < MaxRounds; ++round) {
+            CHECK(PublishedFrame());
+        }
     }
 
     // 읽는 기록이 없어질 때까지 프레임을 돈다(상한 MaxRounds).
@@ -1129,6 +1190,238 @@ TEST(UiWorld_AssetBrushesRequestFailedSlot) {
     CHECK(rig.ui->LiveMaterials() == 0);
     CHECK(warnings.Count() == 1);
     material.Value().Release();
+}
+
+// 크기를 바꾼 render target의 모양이다.
+RenderTargetShape
+TargetShape(uint32 width, uint32 height,
+            RenderTargetTextureFormat format = RenderTargetTextureFormat::RGBA16Float) noexcept {
+    RenderTargetShape shape;
+    shape.sizeX = width;
+    shape.sizeY = height;
+    shape.format = format;
+    return shape;
+}
+
+// render target 에셋: 텍스처처럼 Ready가 된다. 크기를 바꾸면 UI id는 그대로이고 새 handle과 크기를
+// 보인다. 머티리얼 칸도 따라간다. 모양이 바뀔 때마다 Revision이 한 번 오른다.
+TEST(UiWorld_AssetBrushesFollowRenderTargetSize) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddRenderTarget<RenderTargetTexture2D>(TargetAsset));
+    REQUIRE(rig.AddMaterial(MaterialGood, TargetAsset));
+    REQUIRE(rig.Start());
+    auto lease = rig.brushes->Acquire(KeyOf(TargetAsset));
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(lease && material);
+    REQUIRE(rig.Run());
+    const ui::UiAssetState before = rig.brushes->Find(KeyOf(TargetAsset));
+    REQUIRE(before.status == ui::UiAssetStatus::Ready);
+    CHECK(before.kind == ui::UiAssetKind::Texture);
+    CHECK(before.size == Vec2(TargetWidth, TargetHeight));
+    const render::RenderHandle oldHandle = rig.ui->HandleOf(before.texture);
+    CHECK(oldHandle == rig.InfoOf(FixedId(TargetAsset)).handle);
+    const ui::UiMaterialId materialId = rig.brushes->Find(KeyOf(MaterialGood)).material;
+    REQUIRE(!materialId.IsNull());
+
+    const uint64 revision = rig.brushes->Revision();
+    rig.RunFrames();
+    CHECK(rig.brushes->Revision() == revision);
+    REQUIRE(rig.textures->ReshapeRenderTarget(FixedId(TargetAsset), TargetShape(16, 32)));
+    rig.RunFrames();
+    const ui::UiAssetState after = rig.brushes->Find(KeyOf(TargetAsset));
+    REQUIRE(after.status == ui::UiAssetStatus::Ready);
+    CHECK(after.texture == before.texture);
+    CHECK(after.size == Vec2(16.0f, 32.0f));
+    CHECK(rig.brushes->Revision() == revision + 1);
+    const render::RenderHandle newHandle = rig.InfoOf(FixedId(TargetAsset)).handle;
+    CHECK(newHandle != oldHandle && rig.ui->HandleOf(after.texture) == newHandle);
+    CHECK(!rig.lane.Handles().Texture(oldHandle));
+
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == materialId);
+    const ui::UiMaterialRow* row = rig.uiLane.Materials().Find(materialId);
+    REQUIRE(row != nullptr && row->textures.Size() == 1);
+    CHECK(row->textures[0].kind == ui::UiMaterialTextureKind::Live);
+    CHECK(row->textures[0].handle == newHandle);
+    CHECK(row->textures[0].extent.x == 16 && row->textures[0].extent.y == 32);
+
+    // 형식만 바꿔도 새 판이다.
+    REQUIRE(rig.textures->ReshapeRenderTarget(
+        FixedId(TargetAsset), TargetShape(16, 32, RenderTargetTextureFormat::RGBA8)));
+    rig.RunFrames();
+    CHECK(rig.brushes->Revision() == revision + 2);
+    CHECK(rig.ui->HandleOf(after.texture) == rig.InfoOf(FixedId(TargetAsset)).handle);
+    CHECK(rig.ui->HandleOf(after.texture) != newHandle);
+}
+
+// 내용만 바뀌면 텍스처의 내용 번호가 오르고 Revision은 그대로다. 바뀌지 않은 프레임에는 오르지
+// 않는다.
+TEST(UiWorld_AssetBrushesFollowRenderTargetContent) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddRenderTarget<RenderTargetTexture2D>(TargetAsset));
+    REQUIRE(rig.Start());
+    auto lease = rig.brushes->Acquire(KeyOf(TargetAsset));
+    REQUIRE(lease);
+    REQUIRE(rig.Run());
+    const ui::UiTextureId texture = rig.brushes->Find(KeyOf(TargetAsset)).texture;
+    REQUIRE(!texture.IsNull());
+    const uint64 revision = rig.brushes->Revision();
+    const uint64 content = rig.ui->TextureContentRevision(texture);
+    rig.RunFrames();
+    CHECK(rig.ui->TextureContentRevision(texture) == content);
+
+    REQUIRE(rig.textures->WriteTarget(FixedId(TargetAsset)));
+    REQUIRE(rig.textures->FinishRenderTargetWrite(FixedId(TargetAsset)));
+    CHECK(rig.PublishedFrame());
+    const uint64 written = rig.ui->TextureContentRevision(texture);
+    CHECK(written > content);
+    rig.RunFrames();
+    CHECK(rig.ui->TextureContentRevision(texture) == written);
+    CHECK(rig.brushes->Revision() == revision);
+}
+
+// 정수 형식으로 바꾸면 그릴 수 없다. 브러시와 그 텍스처를 읽는 머티리얼이 실패로 바뀌고 저마다 한
+// 번 알린다. 읽을 수 있는 형식으로 돌리면 둘 다 돌아온다. cube render target은 처음부터 받지
+// 않는다.
+TEST(UiWorld_AssetBrushesRejectUndrawableRenderTargets) {
+    BrushWarnings warnings;
+    REQUIRE(warnings.started);
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddRenderTarget<RenderTargetTexture2D>(TargetAsset));
+    REQUIRE(rig.AddRenderTarget<RenderTargetTextureCube>(CubeTargetAsset));
+    REQUIRE(rig.AddMaterial(MaterialGood, TargetAsset));
+    REQUIRE(rig.Start());
+    auto lease = rig.brushes->Acquire(KeyOf(TargetAsset));
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    auto cube = rig.brushes->Acquire(KeyOf(CubeTargetAsset));
+    REQUIRE(lease && material && cube);
+    CHECK(rig.brushes->Find(KeyOf(CubeTargetAsset)).error == ErrorCode::InvalidArgument);
+    REQUIRE(rig.Run());
+    CHECK(warnings.Count() == 1);
+    const ui::UiAssetState before = rig.brushes->Find(KeyOf(TargetAsset));
+    REQUIRE(before.status == ui::UiAssetStatus::Ready);
+    REQUIRE(rig.ui->LiveMaterials() == 1);
+    const uint64 revision = rig.brushes->Revision();
+
+    REQUIRE(rig.textures->ReshapeRenderTarget(
+        FixedId(TargetAsset),
+        TargetShape(TargetWidth, TargetHeight, RenderTargetTextureFormat::R32Uint)));
+    rig.RunFrames();
+    const ui::UiAssetState after = rig.brushes->Find(KeyOf(TargetAsset));
+    CHECK(after.status == ui::UiAssetStatus::Failed);
+    CHECK(after.error == ErrorCode::InvalidArgument && after.texture.IsNull());
+    CHECK(rig.ui->HandleOf(before.texture).IsNull());
+    const ui::UiAssetState failed = rig.brushes->Find(KeyOf(MaterialGood));
+    CHECK(failed.status == ui::UiAssetStatus::Failed && failed.material.IsNull());
+    CHECK(failed.error == ErrorCode::InvalidArgument);
+    CHECK(rig.ui->LiveMaterials() == 0);
+    CHECK(rig.brushes->Revision() == revision + 1);
+    CHECK(warnings.Count() == 3);
+
+    REQUIRE(rig.textures->ReshapeRenderTarget(FixedId(TargetAsset),
+                                              TargetShape(TargetWidth, TargetHeight)));
+    rig.RunFrames();
+    const ui::UiAssetState restored = rig.brushes->Find(KeyOf(TargetAsset));
+    REQUIRE(restored.status == ui::UiAssetStatus::Ready && restored.error == ErrorCode::None);
+    const render::RenderHandle handle = rig.InfoOf(FixedId(TargetAsset)).handle;
+    CHECK(rig.ui->HandleOf(restored.texture) == handle);
+    const ui::UiAssetState remade = rig.brushes->Find(KeyOf(MaterialGood));
+    REQUIRE(remade.status == ui::UiAssetStatus::Ready && remade.error == ErrorCode::None);
+    const ui::UiMaterialRow* row = rig.uiLane.Materials().Find(remade.material);
+    REQUIRE(row != nullptr && row->textures.Size() == 1);
+    CHECK(row->textures[0].handle == handle);
+    CHECK(rig.brushes->Revision() == revision + 2);
+    CHECK(warnings.Count() == 3);
+    lease.Value().Release();
+    material.Value().Release();
+    cube.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TargetAsset)) == 0);
+}
+
+// render target을 머티리얼만 읽으면 텍스처 기록에 lease가 없다. 내용과 크기가 바뀌면 Revision은
+// 그대로이고(배치에 영향이 없다) 머티리얼의 내용 번호가 올라 창과 보관 표면이 다시 그린다.
+TEST(UiWorld_AssetBrushesMaterialContentFollowsRenderTarget) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddRenderTarget<RenderTargetTexture2D>(TargetAsset));
+    REQUIRE(rig.AddMaterial(MaterialGood, TargetAsset));
+    REQUIRE(rig.Start());
+    auto lease = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(lease);
+    REQUIRE(rig.Run());
+    const ui::UiMaterialId material = rig.brushes->Find(KeyOf(MaterialGood)).material;
+    REQUIRE(!material.IsNull());
+    const uint64 revision = rig.brushes->Revision();
+    const uint64 content = rig.ui->MaterialContentRevision(material);
+    rig.RunFrames();
+    CHECK(rig.ui->MaterialContentRevision(material) == content);
+
+    REQUIRE(rig.textures->WriteTarget(FixedId(TargetAsset)));
+    REQUIRE(rig.textures->FinishRenderTargetWrite(FixedId(TargetAsset)));
+    rig.RunFrames();
+    const uint64 written = rig.ui->MaterialContentRevision(material);
+    CHECK(written > content && written == rig.ui->TextureContentRevision());
+
+    REQUIRE(rig.textures->ReshapeRenderTarget(FixedId(TargetAsset), TargetShape(16, 32)));
+    rig.RunFrames();
+    CHECK(rig.ui->MaterialContentRevision(material) > written);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == material);
+    CHECK(rig.brushes->Revision() == revision);
+}
+
+// 실행 중 render target: 키가 번호를 그대로 담고, 에셋처럼 그리고 크기를 따라간다. 없는 번호는
+// 실패다.
+TEST(UiWorld_AssetBrushesRuntimeRenderTarget) {
+    CHECK(ui::UiAssetKeyOf(RuntimeRenderTargetId{}).IsNull());
+    CHECK(ui::RuntimeRenderTargetOf(KeyOf(TextureA)).IsNull());
+    RuntimeRenderTargetId made;
+    made.slot = SlotHandle{0xfffffffeu, 0x80000001u};
+    made.store = 0x80000003u;
+    CHECK(ui::RuntimeRenderTargetOf(ui::UiAssetKeyOf(made)) == made);
+
+    BrushWarnings warnings;
+    REQUIRE(warnings.started);
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.Start());
+    RuntimeRenderTargetStore store(rig.allocator);
+    REQUIRE(rig.textures->AttachStore(store));
+    RenderTargetTextureDesc desc;
+    desc.sizeX = TargetWidth;
+    desc.sizeY = TargetHeight;
+    auto target = store.Create(desc);
+    REQUIRE(target);
+    const ui::UiAssetKey key = ui::UiAssetKeyOf(target.Value());
+    auto lease = rig.brushes->Acquire(key);
+    auto missing = rig.brushes->Acquire(ui::UiAssetKeyOf(made));
+    REQUIRE(lease && missing);
+    REQUIRE(rig.Run());
+    CHECK(rig.brushes->Find(ui::UiAssetKeyOf(made)).status == ui::UiAssetStatus::Failed);
+    CHECK(warnings.Count() == 1);
+    const ui::UiAssetState before = rig.brushes->Find(key);
+    REQUIRE(before.status == ui::UiAssetStatus::Ready);
+    CHECK(before.size == Vec2(TargetWidth, TargetHeight));
+
+    REQUIRE(store.Reshape(target.Value(), TargetShape(16, 32)));
+    rig.RunFrames();
+    const ui::UiAssetState after = rig.brushes->Find(key);
+    REQUIRE(after.status == ui::UiAssetStatus::Ready);
+    CHECK(after.texture == before.texture && after.size == Vec2(16.0f, 32.0f));
+    CHECK(rig.ui->HandleOf(after.texture) == rig.InfoOf(target.Value()).handle);
+
+    // 저장소에서 지워도 브러시가 놓을 때까지 마지막 내용을 그린다.
+    REQUIRE(store.Release(target.Value()));
+    rig.RunFrames();
+    CHECK(rig.brushes->Find(key).status == ui::UiAssetStatus::Ready);
+    lease.Value().Release();
+    missing.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    rig.textures->DetachStore(store);
+    rig.Close();
 }
 
 // MakeUiMaterialDesc: 칸 수가 다르면 InvalidArgument, 같으면 필드를 옮긴다.

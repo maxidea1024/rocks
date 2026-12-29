@@ -723,7 +723,11 @@ void EditableText::CommitCompositionForPointer() noexcept {
     // 적용한다(19.2절). 한국어에서 취소하면 쓰던 음절이 사라지므로 확정이다.
     if (const SharedPtr<TextInputService> service = textInput_) {
         service->Deactivate(*this);
-        service->Activate(*this);
+        // 확정의 처리기가 이 칸을 떼거나 초점을 옮겼으면 다시 켜지 않는다(초점을 잃으며 서비스를
+        // 놓았다).
+        if (textInput_) {
+            service->Activate(*this);
+        }
     }
 
     // 서비스가 확정하지 못했으면 미리보기를 그대로 확정한다(19.2절 Deactivate 규칙).

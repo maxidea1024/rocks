@@ -110,6 +110,59 @@ TEST(WorldIntegration_RuntimeMaterialCacheValues) {
     CHECK(bench.resources.Find(ParentAsset)->users == 0 && bench.cache.Count() == 0);
 }
 
+// 가상 텍스처 파라미터마다 런타임 칸이 부모 테이블 뒤에 붙는다. 에셋의 id라 읽기를 기다리지 않는다.
+// 값이 없으면 부모 칸을 가리키고, null이면 비어 있는 것이다. 지우면 부모 값으로
+// 돌아간다(VirtualTexture 7.7절).
+TEST(WorldIntegration_RuntimeMaterialCacheVirtualTextures) {
+    constexpr uint32 Ground = ParentParameterCount;
+    constexpr uint32 Snow = ParentParameterCount + 1;
+    constexpr auto Kind = material::MaterialParameterType::RuntimeVirtualTexture;
+    Bench bench;
+    REQUIRE(bench.ready);
+    REQUIRE((bench.parent.Add(Kind, "Ground", 0) && bench.parent.Add(Kind, "SnowGround", 0)));
+    const render::RenderVirtualTextureId shared{AssetId{Guid{0x5254, 1}}};
+    const AssetId chosen{Guid{0x5254, 2}};
+    bench.parent.Install(bench.resources);
+    bench.resources.materialDesc.virtualTextures =
+        Span<const render::RenderVirtualTextureId>(&shared, 1);
+    REQUIRE(bench.store.SetVirtualTexture(bench.id, bench.parent.Named("SnowGround"), chosen));
+    // 종류가 다른 값은 뺀다.
+    REQUIRE(bench.store.SetVirtualTexture(bench.id, bench.parent.Named("Detail"), chosen));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.ParentReady();
+    bench.cache.Update();
+    MaterialRenderInfo info = bench.Info();
+    REQUIRE((info.state == MaterialRenderState::Ready && info.desc != nullptr));
+    REQUIRE(info.desc->virtualTextures.Size() == 3);
+    CHECK(info.desc->virtualTextures[0] == shared && info.desc->virtualTextures[1].asset.IsNull());
+    CHECK(info.desc->virtualTextures[2].asset == chosen);
+    CHECK(info.desc->parameters[Ground].texture == 0 && info.desc->parameters[Snow].texture == 2);
+    CHECK(info.desc->parameters[DetailParameter].texture == 0);
+    // 텍스처 칸은 늘지 않는다.
+    CHECK(info.desc->textures.Size() == ParentTextureCount + 2);
+    auto parent = bench.cache.ParentVirtualTexture(bench.id, bench.parent.Named("SnowGround"));
+    REQUIRE(parent);
+    CHECK(parent.Value() == shared.asset);
+    CHECK(bench.cache.ParentVirtualTexture(bench.id, bench.parent.Named("Detail")).Error() ==
+          ErrorCode::TypeMismatch);
+
+    REQUIRE(bench.store.SetVirtualTexture(bench.id, bench.parent.Named("SnowGround"), AssetId{}));
+    REQUIRE(bench.store.SetVirtualTexture(bench.id, bench.parent.Named("Ground"), chosen));
+    bench.cache.Update();
+    info = bench.Info();
+    REQUIRE(info.desc->virtualTextures.Size() == 3);
+    CHECK(info.desc->parameters[Snow].texture == material::NoMaterialReference);
+    CHECK(info.desc->parameters[Ground].texture == 1);
+    CHECK(info.desc->virtualTextures[1].asset == chosen);
+    CHECK(info.desc->virtualTextures[2].asset.IsNull());
+
+    REQUIRE(bench.store.ClearAll(bench.id));
+    bench.cache.Update();
+    info = bench.Info();
+    CHECK(info.desc->parameters[Snow].texture == 0 && info.desc->parameters[Ground].texture == 0);
+    bench.cache.Release(bench.id);
+}
+
 // 값 사본의 수명: 보낸 적 없는 사본은 바로, 받아들여진 사본은 다음 것이 받아들여지고 마커가 도달한
 // 뒤에 놓는다. 값이 그대로면 사본도 그대로다.
 TEST(WorldIntegration_RuntimeMaterialCacheSnapshotLifetime) {
@@ -245,6 +298,18 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     bench.cache.Update();
     CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
     CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::DependencyFailed);
+
+    // 정수 형식의 render target도 묶지 않는다.
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.resources.Ensure(FirstTexture).textureFormat = graphics::PixelFormat::R32Uint;
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    REQUIRE(bench.cache.CheckLatest(bench.id).IsOk());
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::DependencyFailed);
+    bench.resources.Ensure(FirstTexture).textureFormat = graphics::PixelFormat::RGBA8Unorm;
 
     // 삽입 텍스처: 쓰는 동안 UsesLaneTexture가 참이다.
     const render::RenderHandle lane{SlotHandle{70, 3}};

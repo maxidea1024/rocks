@@ -14,6 +14,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/LightmapUvLodCompare.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -108,7 +109,7 @@ struct BakeLodScene {
     ErrorCode Build(Array<StaticMeshBuildResult>& lods) noexcept {
         ErrorCode error = ErrorCode::None;
         const bool visited = Edit([&](StaticMesh& value) noexcept {
-            auto built = BuildStaticMeshBakeLods(value, sourceBulk, names, lods);
+            auto built = BuildStaticMeshBakeLods(value, sourceBulk, names, {}, lods);
             error = built ? ErrorCode::None : built.Error();
             return true;
         });

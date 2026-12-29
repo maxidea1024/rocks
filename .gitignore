@@ -29,7 +29,7 @@ Thumbs.db
 *.pem
 *.key
 
-# VS Code extension dependencies and build output (Docs/Design/SparksTools.ko.md section 12.1)
+# VS Code extension dependencies and build output (Docs/Design/SparksTools/08-VSCodeExtension.ko.md section 12.1)
 /Tools/VSCode/*/node_modules/
 /Tools/VSCode/*/out/
 

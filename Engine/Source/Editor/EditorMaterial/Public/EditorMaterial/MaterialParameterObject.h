@@ -53,6 +53,9 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Parameter", EnableIf = "isOverridden")
     material::MaterialAssetReference sparseVolumeTexture;
 
+    ROCKS_PROPERTY(Edit, Category = "Parameter", EnableIf = "isOverridden")
+    material::MaterialAssetReference virtualTexture;
+
     // 커브 atlas의 행으로 쓰는 Scalar의 커브다. 문서에는 행 번호로 저장된다.
     ROCKS_PROPERTY(Edit, Category = "Parameter", EnableIf = "isOverridden")
     material::MaterialAssetReference curve;

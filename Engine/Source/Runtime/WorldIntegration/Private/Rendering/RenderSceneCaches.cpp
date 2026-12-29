@@ -54,15 +54,17 @@ bool RenderSceneCaches::FindMaterial(AssetId material, MaterialRenderInfo& out) 
     return materials_.Find(material, out);
 }
 
-Result<void> RenderSceneCaches::AcquireTexture(AssetId texture, TextureUserKind kind) noexcept {
+Result<void> RenderSceneCaches::AcquireTexture(const RenderTargetRef& texture,
+                                               TextureUserKind kind) noexcept {
     return textures_.Acquire(texture, kind);
 }
 
-void RenderSceneCaches::ReleaseTexture(AssetId texture, TextureUserKind kind) noexcept {
+void RenderSceneCaches::ReleaseTexture(const RenderTargetRef& texture,
+                                       TextureUserKind kind) noexcept {
     (void)textures_.Release(texture, kind);
 }
 
-bool RenderSceneCaches::FindTexture(AssetId texture, TextureUserKind kind,
+bool RenderSceneCaches::FindTexture(const RenderTargetRef& texture, TextureUserKind kind,
                                     TextureRenderInfo& out) const noexcept {
     return textures_.Find(texture, out, kind);
 }
@@ -77,6 +79,14 @@ uint32 RenderSceneCaches::SettlingTextures(uint32 world) const noexcept {
 
 uint64 RenderSceneCaches::SettledTextureRevision() const noexcept {
     return textures_.Streamer().SettledRevision();
+}
+
+uint64 RenderSceneCaches::TextureContentEpoch() const noexcept {
+    return textures_.ContentEpoch();
+}
+
+void RenderSceneCaches::PostTextureReads() noexcept {
+    textures_.PostRenderTargetReads();
 }
 
 Result<void> RenderSceneCaches::AcquireSparseVolumeTexture(AssetId svt) noexcept {
@@ -103,15 +113,16 @@ void RenderSceneCaches::NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept {
 void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
                                     RenderResourceSwap& out) noexcept {
     out.Clear();
-    if (!textures_.HasReadyNext() && sparseVolumeTextures_.NextCount() == 0 &&
-        materials_.NextCount() == 0 && !materials_.HasBlankTextures() &&
-        !materials_.HasDraftChanges()) {
+    if (!textures_.HasReadyNext() && textures_.UnreportedRetired() == 0 &&
+        sparseVolumeTextures_.NextCount() == 0 && materials_.NextCount() == 0 &&
+        !materials_.HasBlankTextures() && !materials_.HasDraftChanges()) {
         return;
     }
 
     // 자리를 먼저 잡는다 — 텍스처만 바뀌고 그것을 쓰는 머티리얼을 알리지 못하면 렌더러가 옛
     // handle을 계속 쓴다.
     if (!out.textures.TryEnsureCapacity(textures_.Count()) ||
+        !out.renderTargets.TryEnsureCapacity(textures_.Count()) ||
         !out.sparseVolumeTextures.TryEnsureCapacity(sparseVolumeTextures_.Count()) ||
         !out.materials.TryEnsureCapacity(materials_.Count()) ||
         !out.refilledMaterials.TryEnsureCapacity(materials_.Count())) {
@@ -121,7 +132,7 @@ void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
         return;
     }
 
-    out.retired.textures = textures_.PublishNext(out.textures);
+    out.retired.textures = textures_.PublishNext(out.textures, out.renderTargets);
     out.retired.sparseVolumeTextures = sparseVolumeTextures_.PublishNext(out.sparseVolumeTextures);
     out.retired.materials = materials_.PublishNext(out.textures.View(), judge, context,
                                                    out.materials, out.refilledMaterials);

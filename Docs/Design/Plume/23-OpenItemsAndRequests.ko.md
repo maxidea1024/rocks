@@ -56,7 +56,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO17 | 속성 이름 변수의 FailIfPreviouslyNotSet(생성·갱신 단계): UE `ValidateFailIfPreviouslyNotSet` 진단 (`UsedBeforeSet`)과 함께 연다. 갱신 단계 Binding·Custom과 미룬 속성의 기본값 모드는 PUD116(6.12.20절 PU4f3a)이 닫았다 | PU17(스크립트 변수 진단) | 24.40절 리뷰 6. 지금은 `UnsupportedFeature` |
 | PUO16 | 엔진 모듈 사용 mask를 UE 그대로 옮기기: Gravity Force는 UE 184(생성·보간 생성·갱신·시뮬레이션 단계 — 이벤트 없음)인데 Rocks는 PU4f1c부터 기본 mask(이벤트 포함). PUD106(UE `RequiredDependencies` 그대로)을 사용 mask까지 넓힐지 | 이벤트 단계(PU8 이후)·스택 편집기(PU16) 전 | 6.12.16절 PU4f2c3 리뷰(24.39절 참고 8). 지금은 이벤트 단계가 없어 값 차이가 드러나지 않는다 |
 | PUO18 | (닫음 — 8.18.2절: 보간 스크립트의 생성 부분은 역할 `ParticleSpawn`으로 번역한다) 생성 판정(`spawn_`)에 보간 생성 `ParticleSpawnInterpolated`가 없다(UE `IsSpawnScript`는 넣는다). 지금 그 역할은 `UnsupportedRole`이라 차이가 없다 | 보간 생성 단계를 열 때(PU5) | 판정에 넣는다. 넣지 않으면 PUD108 Binding(Initialize Particle Ribbon 거리)이 `UnsupportedFeature`(24.47절) |
-| PUO19 | 컴파일 태그(PUD118)의 쿠킹 데이터와 실행 조회(UE `GetCompilerTag` — 상수 byte, 아니면 스크립트 즉시 상수 저장소, 그다음 override 저장소)와 매개변수 이름 바꾸기 때 태그 이름 갱신(UE NiagaraScript.cpp 3691–3712) | 첫 소비자: 디버그 그리기 데이터 인터페이스(PU8 — UE에서 태그를 읽는 곳은 여기뿐) | 지금은 컴파일 결과·합성 결과까지만 담는다 |
+| PUO19 | 컴파일 태그(PUD118)의 쿠킹 데이터와 실행 조회(UE `GetCompilerTag` — 상수 byte, 아니면 스크립트 즉시 상수 저장소, 그다음 override 저장소)와 매개변수 이름 바꾸기 때 태그 근원 갱신(UE NiagaraScript.cpp 3691–3712) | 첫 소비자: 디버그 그리기 데이터 인터페이스(PU8 — UE에서 태그를 읽는 곳은 여기뿐) | 설계함(9.19.4절 — 형식 구역 `CompileTags`, `PlumeFindCompileTag`, 이름 바꾸기는 다시 컴파일로 닫음), 구현은 PU8g2 |
 | PUO20 | 입력 표시 메타데이터: UE `UNiagaraScriptVariable` 메타데이터의 `EditCondition`·`VisibleCondition`·`bInlineEditConditionToggle`·`bAdvancedDisplay`·설명·`EditorSortPriority`·`WidgetCustomization`(정수 입력 `EnumStyle` 경우 이름 — Scale Color 1.1 `Scale Mode` 등)·`DisplayInOverviewStack` 등. 저장 자리는 PUO10의 변수 메타데이터 칸(버전 `variables`)이고, 변환기가 옮긴다(지금은 static switch 변수 정렬 값과 Input `callSortPriority`만). PUO10 "나머지 메타데이터" 중 표시 몫을 떼어 앞당긴 항목이다 | 스택 편집기(PU16 — 16장 입력 조건·고급 접기·정수 이름 표시) 착수 전: 저장 칸·변환기 옮기기·라이브러리 다시 만들기 | 그 전엔 원본에 없다. 실행·golden에는 영향이 없다(편집기 표시만) — 6.12.21절 PU4f4. 06.12.15절·06.12.17절의 고급 표시·설명·조건 미룸도 이 항목이다 |
 | PUO21 | `EffectComponent.autoManageAttachment`(UE 자동 부착 — 활성 때 부모에 붙이고 완료 때 떼기, 위치·회전·크기 규칙) | PU12 앞 별도 세부 | 그 전엔 필드 저장만, 기본이 아니면 활성 때 경고 한 번(8.22.1절) |
 | PUO22 | 겹침 실행(UE `Overlapping` pass — `requireCurrentFrameData = false` 시스템이 프레임 끝까지 다른 일과 겹침) | 비동기 묶음 실행 설계 때 | 그 전엔 phase 항목 안에서 끝남, 실효 phase 규칙(`ForceFirst`)만 UE와 같음(8.22.6절) |
@@ -69,8 +69,13 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO29 | `IdArrayPort`의 실험 표시(UE class meta `Experimental` — 포트 메뉴·Details에서 실험 기능으로 표시) | PU19 포트 메뉴·Details | 그 전엔 다른 배열 포트와 같이 보임(9.13.1절) |
 | PUO30 | UE 판 0 배열 함수 서명의 핀 이름(UE 5.8 소스에 판 0 서명이 없음 — 판 1과 다르면 Plume 판 올림에 `renames`를 더함) | 판 0 배열 자산이나 옛 판 UE 소스를 얻을 때 | 그 전엔 판 1 이름으로 잇고, 다른 핀은 retainedPins → 컴파일 오류(9.13.4절) |
 | PUO32 | Rocks 게임 viewport 분할 화면 배치(UE `GetCurrentSplitscreenConfiguration`)와 CameraPort의 분할 화면 값·viewport 전체 크기 | 분할 화면이 들어올 때(그 기능 세션) | `None`, viewport 크기는 플레이어 장면 자리(지금은 viewport 전체와 같음 — 9.18.8절) |
-| PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | PU8g1 push 뒤 Strata에 요청, 늦어도 PU16 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
+| PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | 구현함(2026-12-28 — RocksStrata 37.21절 STD414). 조종 중인 Tryout은 player 카메라가 있어 넣지 않음 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
 | PUO34 | 전역 원근 near clip 설정(UE `r.SetNearClipPlane`)과 `render::ViewDesc::nearPlane` 기본값을 `CameraViewInfo::GlobalPerspectiveNearClipPlane`에 잇기 | 끝남: `GlobalPerspectiveNearClipPlane()`(EngineRuntime 37.14절) | CameraPort가 설정 값을 읽는다 |
+| PUO35 | 새 매개변수·모듈 입력 등 포트 호출 밖 편집기 길의 기본값이 타입 편집기 기본값(`PlumeTypeEditorDefaultBytes` — 9.19.9절 PUD340)을 쓰는지 확인 | PU13 편집기 단계 | 포트 호출 입력만 고침(PU8g2) |
+| PUO36 | 컴포넌트 정점 색 override(UE `LODData.OverrideVertexColors` — 메시 페인트)가 Rocks에 없어 메시 색만 읽는다(9.20.7절) | 메시 페인트 기능이 생길 때 | `GetVertexColor`·`GetTriangleColor`는 메시 색 |
+| PUO37 | (닫음 — 24.152절 7) CVar 2의 조건은 `allowSamplingFromStreamingLods`만 본다(9.20.4절) | — | — |
+| PUO38 | Actor 찾기 재귀(UE `GetParentActor` — ChildActorComponent)가 Rocks에 없다(9.20.4절) | ChildActor 기능이 생길 때 | 재귀는 아무것도 하지 않음 |
+| PUO39 | UE `DrawDebugHud`(포트 인스턴스 글 — 메시·컴포넌트 이름) | Plume 디버거 HUD 단계(PU22) | 넣지 않음(포트 공용 틀로 더함) |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

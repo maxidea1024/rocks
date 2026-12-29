@@ -27,6 +27,8 @@
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
+#include <WorldIntegration/Rendering/VirtualTextureLodLists.h>
+#include <WorldIntegration/Rendering/VirtualTextureVolumeSender.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
@@ -37,6 +39,7 @@
 #include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
+#include <WorldIntegration/Rendering/RenderTargetScene.h>
 #include <WorldIntegration/Rendering/RenderUnbuiltLightmapQuery.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
@@ -45,6 +48,7 @@
 namespace rocks {
 
 struct RenderLightRead;
+struct TerrainTextureEdit;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
@@ -52,6 +56,7 @@ class RuntimeMaterialRenderCache;
 class TextureUseRecorder;
 class MeshComponent;
 class SceneMesh;
+class StaticMeshComponent;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
 struct RenderPrimitiveId {
@@ -163,6 +168,59 @@ public:
     const RuntimeMaterialStore& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
     }
+
+    // 이 World의 render target 창구다(Docs/Design/RenderTargetTexture 6장 — 연결이 없어도
+    // 만들고 모양을 바꾼다).
+    RenderTargetScene& RenderTargets() noexcept {
+        return renderTargets_;
+    }
+
+    const RenderTargetScene& RenderTargets() const noexcept {
+        return renderTargets_;
+    }
+
+    // 이 World의 가상 텍스처 볼륨을 렌더러로 보내는 곳이다(Docs/Design/VirtualTexture 5.3절).
+    const VirtualTextureVolumeSender& VirtualTextureVolumes() const noexcept {
+        return virtualTextureVolumes_;
+    }
+
+    // 이 World에 등록된 VirtualTextureVolumeComponent 모두다(등록 순). 렌더 연결이 없거나 장면에
+    // 넣지 않은 볼륨도 있다. 어느 볼륨이 에셋을 쓰는지를 Actor 전체를 돌지 않고 찾을 때 쓴다.
+    // 볼륨의 등록과 해제가 무효로 한다.
+    //
+    // 사용 예:
+    //   for (const ObjectHandle volume : scene->VirtualTextureVolumeComponents()) {
+    //       (void)world.With<VirtualTextureVolumeComponent>(volume, ...);
+    //   }
+    Span<const ObjectHandle> VirtualTextureVolumeComponents() const noexcept {
+        return virtualTextureVolumeComponents_.View();
+    }
+
+    // VirtualTextureVolumeComponent의 등록과 해제가 부른다. 오류: 할당 실패. 없는 것을 빼면
+    // 무동작이다.
+    Result<void> RegisterVirtualTextureVolume(ObjectHandle volume) noexcept;
+    void UnregisterVirtualTextureVolume(ObjectHandle volume) noexcept;
+
+    // 볼륨의 새 등록 순서 번호다. 넣기 전에 받아 desc.order로 쓴다.
+    uint64 NextVirtualTextureVolumeOrder() noexcept {
+        return virtualTextureVolumes_.NextOrder();
+    }
+
+    // 볼륨을 넣고, 바꾸고, 빼고, 다시 그리거나 미리 만들게 한다(VirtualTextureVolumeSender의 함수).
+    // VirtualTextureVolumeComponent가 부른다. 넣기는 연결이 있어야 하고 없으면 NotReady다.
+    // BuildFrame과 Commit 사이에 부르면 Fatal이다.
+    Result<render::RenderVirtualTextureVolumeId>
+    AddVirtualTextureVolume(const render::RenderVirtualTextureVolumeDesc& desc) noexcept;
+    void UpdateVirtualTextureVolume(render::RenderVirtualTextureVolumeId id,
+                                    const render::RenderVirtualTextureVolumeDesc& desc) noexcept;
+    void RemoveVirtualTextureVolume(render::RenderVirtualTextureVolumeId id) noexcept;
+    void InvalidateVirtualTexture(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+                                  render::VirtualTextureInvalidatePriority priority) noexcept;
+    void InvalidateAllVirtualTexture(render::RenderVirtualTextureVolumeId id,
+                                     render::VirtualTextureInvalidatePriority priority) noexcept;
+    Result<SharedPtr<render::VirtualTexturePreload>>
+    RequestVirtualTexturePreload(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
+                                 uint32 level) noexcept;
 
     // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
     // 층의 LUT·마스크·커브 같은 에셋을 post에 싣고, materials가 null이 아니면 후처리 머티리얼을 그
@@ -387,6 +445,7 @@ public:
                                    const SceneTerrainGrassMapRequest& wanted) noexcept override;
     void CancelGrassMap(uint32 request) noexcept override;
     bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override;
+    Result<void> DrawToTarget(const SceneTerrainTarget& wanted) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
     uint32 LiveTerrainTextures() const noexcept {
@@ -457,7 +516,7 @@ public:
                                        render::RendererFramePacket& packet) noexcept;
     // grass map 결과 하나를 받는다. 이 월드가 기다리는 요청이 아니면 거짓이다.
     bool DeliverTerrainGrassMap(uint32 request, ErrorCode error, Span<const uint8> pixels) noexcept;
-    // lane이 통지를 잃었다. 보낸 grass map 요청을 끝낸다.
+    // lane이 통지를 잃었다. 보낸 grass map과 render target 그리기 요청을 끝낸다.
     void NoteNoticesLost() noexcept;
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
     Result<void> Prepare() noexcept;
@@ -606,6 +665,11 @@ private:
         SharedPtr<SceneMesh> sceneMesh;
         // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
         bool sceneMeshFailureReported = false;
+        // 렌더러가 받아들인 sceneMesh의 정점 판 번호와 이번 packet에 실은 것이다(DynamicMesh
+        // 4.4절).
+        uint64 vertexRevisionSent = 0;
+        uint64 vertexRevisionInFlight = 0;
+        bool sceneMeshInFlight = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
@@ -670,6 +734,22 @@ private:
         uint32 textureWaitFrames = 0;
         // materials에 런타임 머티리얼이 있다.
         bool usesRuntimeMaterial = false;
+        // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절)이다: 쓰려는 것과 렌더러가 이
+        // 인스턴스에 갖고 있는 것이다. 각각 사용자 하나를 잡는다.
+        uint32 virtualTextureLods = VirtualTextureLodLists::None;
+        uint32 virtualTextureLodsSent = VirtualTextureLodLists::None;
+        bool virtualTextureLodsInFlight = false;
+        // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
+        bool virtualTextureLodsStale = false;
+        // sceneMesh의 구간 보이기 판 번호다. 섹션 값과 함께 섹션 상태에 싣는다.
+        uint64 visibilityRevisionSent = 0;
+        uint64 visibilityRevisionInFlight = 0;
+
+        uint64 VisibilityRevision() const noexcept;
+        // 렌더러가 모르는 구간 보이기가 있는가다.
+        bool HasNewVisibility() const noexcept {
+            return VisibilityRevision() != visibilityRevisionSent;
+        }
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
@@ -696,6 +776,10 @@ private:
         bool HasHighlight() const noexcept {
             return selectedSection >= 0 || selectedMaterial >= 0;
         }
+
+        // LOD meshLod를 그리는 메시에서 머티리얼 슬롯이 slot인 섹션 하나의 상태
+        // (RenderSectionStateFlag)다.
+        uint32 StateOf(uint32 meshLod, usize section, usize slot) const noexcept;
 
         int32 lod = -1;
         int32 isolatedSection = -1;
@@ -725,6 +809,8 @@ private:
         AssetId sent{};
         AssetId inFlight{};
         bool hasInFlight = false;
+        // 마지막으로 desc에 실은 내용의 번호다(TextureRenderInfo::contentRevision).
+        uint64 contentRevision = 0;
     };
 
     // 광원 함수 머티리얼의 사용 상태다(Renderer 32.14.7절 RS9e4 — 텍스처 자리와 같은 수명 규칙).
@@ -834,6 +920,8 @@ private:
     void CommitDecals(bool accepted) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
+    // 광원과 capture가 읽는 render target의 내용이 바뀌었으면 그 값을 다시 보내게 한다.
+    void NoteLightTextureContent() noexcept;
     // 이종 볼륨마다 머티리얼의 첫 SVT를 잡고, 컴포넌트에 SVT·프레임 배치를 넣고, 스트리밍을
     // 요청한다(Renderer 47.5g절 6 — UE TickComponent).
     void PrepareSparseVolumes() noexcept;
@@ -990,11 +1078,26 @@ private:
     // 메모리가 모자라 LOD를 바꾸지 못했다고 알린다. 모두 되는 프레임이 올 때까지 한 번만 적는다.
     void ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept;
     void ClearMeshLods() noexcept;
+    // 가상 텍스처에 그릴 LOD를 모두 올린다(RenderSceneVirtualTextureLods.cpp — VirtualTexture
+    // 6.2.1절). changed면 컴포넌트가 바뀌었을 수 있어 어느 LOD가 필요한지 다시 본다.
+    void PrepareVirtualTextureLods(uint32 index, bool changed) noexcept;
+    // source에 맞는 목록을 정한다. 대신할 앞 인스턴스의 것이 같으면 그것을 쓴다. 오류: 할당 실패.
+    Result<void> ChooseVirtualTextureLods(Primitive& primitive,
+                                          const VirtualTextureLodSource& source,
+                                          const StaticMeshComponent& component) noexcept;
+    // 목록에서 실패했던 머티리얼이 살아났으면 목록을 새로 만들게 한다.
+    void NoteVirtualTextureLodsRefreshed(Primitive& primitive,
+                                         const RenderResourceSwap& swap) noexcept;
+    // 이번 packet에 목록을 실어야 하는가다. 추가를 실은 뒤에 부른다.
+    bool SendsVirtualTextureLods(const Primitive& primitive) const noexcept;
+    Result<void> BuildVirtualTextureLods(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void CommitVirtualTextureLods(Primitive& primitive, bool accepted) noexcept;
+    void ReleaseVirtualTextureLods(Primitive& primitive) noexcept;
     // 실행 중 만든 메시(MeshComponent::RuntimeMesh)를 잡고 준비됐는지 본다.
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
     // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
-    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    // 슬롯이다. 비어 있으면 실행 중 만든 메시이고 MeshComponent::SectionMaterial을 쓴다.
     bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
                                  Primitive& primitive) noexcept;
     // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).
@@ -1084,6 +1187,16 @@ private:
     void FillLightBaked(const Light& light, render::RenderLightDesc& desc) const noexcept;
     // sky light의 확산을 어떻게 더하는가다(30.6.9절).
     render::RenderSkyLightDiffuse FindSkyDiffuse(ObjectHandle component) const noexcept;
+    // 이번 packet에 싣는 실행 중 메시의 bounds다(DynamicMesh 4.4절).
+    struct SceneMeshChanges {
+        Span<render::RenderInstanceBoundsUpdate> bounds;
+        usize boundsCount = 0;
+    };
+
+    // 실을 수 있는 최대 수만큼 자리를 잡는다. 오류: arena 할당 실패.
+    Result<void> AllocateSceneMeshChanges(FrameArena& arena, SceneMeshChanges& out) const noexcept;
+    // 렌더러가 모르는 변경을 싣는다. primitive는 추가가 갔거나 이번에 실린다.
+    void AppendSceneMeshChanges(Primitive& primitive, SceneMeshChanges& out) const noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -1103,8 +1216,9 @@ private:
                                   const EditorSections* sections = nullptr) const noexcept;
     // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
     const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
-    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 켜진
-    // bit가 없으면 비어 있다. 오류: arena 할당 실패.
+    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 실행
+    // 중 메시가 끈 구간도 숨긴다(DynamicMesh 4.4절). 켜진 bit가 없으면 비어 있다. 오류: arena 할당
+    // 실패.
     Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,
                                                  const EditorSections* sections) const noexcept;
 
@@ -1123,8 +1237,8 @@ private:
     struct TerrainEntry {
         explicit TerrainEntry(Allocator& allocator) noexcept
             : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), heightBlocks(allocator),
-              materials(allocator), materialIds(allocator), sentMaterials(allocator),
-              staleMaterials(allocator) {
+              weightmaps(allocator), virtualTextures(allocator), materials(allocator),
+              materialIds(allocator), sentMaterials(allocator), staleMaterials(allocator) {
         }
 
         bool live = false;
@@ -1142,6 +1256,11 @@ private:
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
         Array<Vec2> heightBlocks;
+        // 머티리얼이 읽는 weightmap과 그려 넣을 가상 텍스처다(Docs/Design/VirtualTexture 8.3절).
+        Array<render::RenderTextureRef> weightmaps;
+        Array<render::RenderVirtualTextureId> virtualTextures;
+        // 렌더러가 아직 받지 않은, 텍스처에서 고친 자리다. 가상 텍스처에 그릴 때만 모은다.
+        render::RenderTerrainVirtualTextureEdit virtualTextureEdit;
         // 보낼 머티리얼과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
         Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
@@ -1149,14 +1268,17 @@ private:
         // 렌더러가 가진 값의 머티리얼(사용자를 잡았다 — 교체가 받아들여지면 놓는다)이다.
         Array<SceneMaterialRef> sentMaterials;
         bool sentUsed = false;
-        // 렌더러가 가진 값의 heightmap이다(텍스처 회수가 본다).
+        // 렌더러가 가진 값의 heightmap과 구멍 weightmap이다(텍스처 회수가 본다).
         render::RenderTextureRef sentHeightmap;
+        render::RenderTextureRef sentHoles;
         // 값 교체로 밀려난, 아직 보내지 않은 머티리얼이다(새 머티리얼을 잡은 뒤 놓는다).
         Array<SceneMaterialRef> staleMaterials;
         bool staleUsed = false;
         // 추가가 렌더러에 갔다·보낼 값이 있다(추가 또는 교체)·이번 packet에 실었다.
         bool addSent = false;
         bool dirty = false;
+        // 보낼 것이 virtualTextureEdit뿐이다.
+        bool onlyVirtualTextureEdit = false;
         bool inFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
@@ -1171,6 +1293,11 @@ private:
     static const SceneMaterialRef& GrassMapMaterial(const TerrainEntry& entry) noexcept;
     uint64 GrassMapMaterialVersion(const TerrainEntry& entry) const noexcept;
 
+    // 다음 packet에 값을 싣게 한다.
+    static void MarkTerrainDirty(TerrainEntry& entry) noexcept;
+    // 가상 텍스처에 그리는 component의 고친 자리를 모은다. scaleBias는 그 텍스처의 것이다.
+    static void AddVirtualTextureEdit(TerrainEntry& entry, const Vec4& scaleBias,
+                                      const TerrainTextureEdit& edit, bool movesSurface) noexcept;
     // 지형 항목을 찾는다(모르는 handle은 null).
     TerrainEntry* FindTerrain(SlotHandle component) noexcept;
     // 이 World가 아는 머티리얼인가다. 다른 World의 런타임 머티리얼 번호는 받지 않는다(연결 하나에
@@ -1184,9 +1311,9 @@ private:
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
     void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
-    // 렌더러에 간 산 component 값이 가리키는 heightmap들이다(TerrainTextureKey 값). 오류: 할당
+    // 렌더러에 간 산 component 값이 가리키는 텍스처들이다(TerrainTextureKey 값). 오류: 할당
     // 실패.
-    Result<void> CollectSentHeightmaps(HashSet<uint64>& out) const noexcept;
+    Result<void> CollectSentTerrainTextures(HashSet<uint64>& out) const noexcept;
     // 런타임 머티리얼의 값이나 렌더러가 아직 빌린 사본이 그 텍스처를 가리키는가다.
     bool IsRuntimeMaterialTexture(render::RenderHandle texture) const noexcept;
     // 받아들여진 packet에 실은 회수 대기 텍스처 가운데 아무도 쓰지 않는 것을 회수한다.
@@ -1212,6 +1339,7 @@ private:
     // 연결을 붙인 횟수다(ConnectionSerial — 1부터).
     uint64 connectionSerial_ = 0;
     render::RenderSceneId scene_{};
+    RenderTargetScene renderTargets_;
     RuntimeMaterialStore runtimeMaterials_;
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
@@ -1352,6 +1480,8 @@ private:
     // 렌더러에 보낸 장면 sky의 지정 cube(사용자 하나)와 이번 packet에 실은 것이다(30.3절 RS7b5a).
     AssetId skyCubemapSent_{};
     AssetId skyCubemapInFlight_{};
+    // 광원 텍스처의 내용을 마지막으로 살핀 번호다(RenderSceneConnection::TextureContentEpoch).
+    uint64 lightContentEpoch_ = 0;
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
     uint32 pendingTextures_ = 0;
     // 로드가 끝나고 view가 있는 동안 텍스처의 큰 mip을 기다린 프레임 수다(WaitsForTextures).
@@ -1390,6 +1520,10 @@ private:
     TerrainEditorDisplaySender terrainEditorDisplays_;
     TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
+    VirtualTextureVolumeSender virtualTextureVolumes_;
+    // 등록된 볼륨 컴포넌트다. 연결과 상관없이 남는다.
+    Array<ObjectHandle> virtualTextureVolumeComponents_;
+    VirtualTextureLodLists virtualTextureLods_;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;
     // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).

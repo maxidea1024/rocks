@@ -170,10 +170,10 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | ID | 요구 | 상태 | 확인 근거 | 정본 |
 |---|---|---|---|---|
 | CR40 | Control Rig 런타임: rig 그래프 실행기(UE RigVM 대응)·control·space switching·본 constraint | 없음 | EIP 24.1절 표 "Control Rig / IK Retarget P2 · M6–M7" | 애니메이션 문서(없음), EIP 15·24절 |
-| CR41 | IK Rig·retarget: IK solver 묶음, retarget profile | 없음 | 같은 행 | 같음 |
+| CR41 | IK Rig·retarget: IK solver 묶음, retarget profile | 없음 | 같은 행 | [IK Rig](../IkRig/README.ko.md), [포즈 리타깃](../PoseRetarget/README.ko.md) |
 | CR42 | Motion Warping: warp target·애니메이션 notify window·root motion 수정자, 애니메이션 속성 기반 root motion | 설계(2026-12-27 — [Motion Warping](../MotionWarping/README.ko.md) 단계 MW1–MW9) | EIP 15절 "Motion Warping·stride/orientation warping·foot placement" | EIP 15절 |
 | CR43 | 물리 기반 애니메이션 제어: body별 constraint drive·control 집합(UE Physics Control) | 없음 | EIP 15절 "ragdoll은 physics result를 bone별 blend weight로 합성". 2부 `PhysicalAnimationComponent`(CM14, 필수)와 같은 역할의 UE 정식 플러그인(표지 없음)이다 | 물리 문서, CR16·CR19 위 |
-| CR44 | 애니메이션 tick 예산: significance에 따라 skeletal mesh tick 빈도를 낮추고 보간(UE AnimationBudgetAllocator) | 없음 | EIP 15절 "animation budget allocator는 거리·가시성·중요도별 update rate를 조절" | 애니메이션 문서 |
+| CR44 | 애니메이션 tick 예산: significance에 따라 skeletal mesh tick 빈도를 낮추고 보간(UE AnimationBudgetAllocator) | 설계(2026-12-27 — [애니메이션 예산](../AnimationBudget.ko.md) 단계 BG1–BG5) | EIP 15절 "animation budget allocator는 거리·가시성·중요도별 update rate를 조절" | 애니메이션 문서 |
 | CR45 | 능력 체계: attribute·effect·stack·duration·ability·cue(UE GAS 대응, [Abilities](../Abilities/README.ko.md) 단계 AB0–AB10). 예측은 prediction key가 아니라 네트워킹의 예측 스텝을 쓴다(ABD12). CR31의 gameplay task 위 | 구현(2026-12-26 — AB9 예측만 남음) | EIP 24.2절 "능력 체계는 attribute base/current value, modifier aggregation, …" | EIP 24.2절 |
 | CR46 | StateTree 런타임: 에셋·평가기·task·조건, AI 확장(brain 컴포넌트로 실행) | 구현(2026-12-26 — 단계 SR0–SR8) | EIP 19절 "State Tree·EQS·utility AI를 확장한다", 24.1절 표 P2 · M6–M7 | [StateTree](../StateTree/README.ko.md) |
 | CR47 | Smart Object: interaction definition·slot·예약 token·접근 경로·중단 사유, subsystem | 구현(2026-12-23 — 단계 SMO1–SMO8, 2026-12-26 그리기와 시험 SMO9) | EIP 24.3절 "SmartObject는 interaction definition·slot·예약 token·접근 경로·중단 사유를 …" | [Smart Object](../SmartObject/README.ko.md) |

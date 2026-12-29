@@ -109,6 +109,8 @@ public:
     // 부른다. 부르는 동안만 mesh를 읽고, World를 바꾸지 않는다. 부르는 대상이 부서지기 전에 비운다.
     using SkinnedLodShown = Delegate<void(const SkinnedMeshShared& mesh, uint32 lod)>;
     void SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept;
+    // 지금 그리는 메시와 LOD를 다음 프레임에 다시 알린다. 알림을 받지 않고 지낸 뒤에 부른다.
+    void RepeatSkinnedLod() noexcept;
 
     // 그리는 정적 메시가 바뀔 때마다 부르는 함수다(걸고 난 첫 프레임에도, 쿠킹이 끝나 새 결과를
     // 그릴 때도 부른다). 정적 메시만 부른다. 부르는 동안만 mesh를 읽고, World를 바꾸지 않는다.

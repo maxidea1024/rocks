@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Rect.h>
+#include <Core/Optional.h>
 #include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <UiCore/Element.h>
 
@@ -20,6 +22,11 @@ public:
     virtual void OnViewFocusChanged(bool focused) noexcept = 0;
     virtual void OnViewPointerCaptureLost(ui::PointerSource source, uint32 pointer) noexcept = 0;
     virtual void OnViewHoverChanged(bool hovered) noexcept = 0;
+    // 화면이 초점을 쥔 동안 창의 IME 기록 마커가 왔다. 게임의 편집 칸이 받을 것이면 참이다
+    // (Docs/Design/UiToolkit 53.19절).
+    virtual bool OnViewTextInput(uint32 record) noexcept = 0;
+    // 화면이 배치되었다. 자리나 크기가 바뀌었을 수 있다.
+    virtual void OnViewArranged() noexcept = 0;
 
 protected:
     ~TryoutGameViewInput() = default;
@@ -78,6 +85,10 @@ public:
 
     // 화면 픽셀의 창 좌표다(커서를 놓을 자리).
     Vec2 WindowPointOf(Vec2 pixel) const noexcept;
+    // 화면 픽셀 사각형을 감싸는 창 좌표의 사각형이다(IME 후보 창의 자리).
+    Box2<float> WindowBoxOf(const Box2<float>& pixels) const noexcept;
+    // 창 좌표의 화면 픽셀이다. 화면이 접혀 되돌릴 수 없으면 비어 있다.
+    Optional<Vec2> PixelPointOf(Vec2 window) const noexcept;
 
     // 장면을 보이고 있는지다.
     bool HasImage() const noexcept {
@@ -103,6 +114,7 @@ public:
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
+    bool OnTextInputRecord(uint32 user, uint32 record) noexcept override;
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
 

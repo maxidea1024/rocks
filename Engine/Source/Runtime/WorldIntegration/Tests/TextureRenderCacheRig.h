@@ -71,22 +71,36 @@ struct TextureRenderCacheRig {
 
     // 텍스처 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
     bool AddTexture(const TextureNode& node) noexcept {
+        asset_test::TestBulkSource bulk;
+        const auto fill = [&](Texture2D& value) { return FillTexture(value, node, payload, bulk); };
+        return AddAsset<Texture2D>(node.id, bulk, fill, node.optionalInstalled);
+    }
+
+    // 2D render target 패키지 하나를 더한다.
+    bool AddRenderTarget(const RenderTargetNode& node) noexcept {
+        asset_test::TestBulkSource bulk;
+        return AddAsset<RenderTargetTexture2D>(node.id, bulk, [&](RenderTargetTexture2D& value) {
+            FillRenderTarget(value, node);
+            return true;
+        });
+    }
+
+    // T를 fill(value)로 채운 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다. 선택 mip의
+    // 파일은 optionalInstalled일 때만 있다.
+    template <class T, class Fill>
+    bool AddAsset(uint64 id, asset_test::TestBulkSource& bulk, Fill&& fill,
+                  bool optionalInstalled = false) noexcept {
         ObjectRegistry& registry = *source;
         const ObjectAccessContext access = registry.OwnerAccess();
         auto package =
-            rocks::NewPackage(registry, access, asset_test::FixedId(node.id), PackageKind::Cooked);
+            rocks::NewPackage(registry, access, asset_test::FixedId(id), PackageKind::Cooked);
         if (!package) {
             return false;
         }
 
-        const ObjectHandle texture = asset_test::Make<Texture2D>(
-            registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
-        asset_test::TestBulkSource bulk;
-        const bool filled =
-            asset_test::WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
-                return FillTexture(value, node, payload, bulk);
-            });
-        if (!filled) {
+        const ObjectHandle asset =
+            asset_test::Make<T>(registry, GeneratedType<T>::Id(), package.Value().Handle(), "");
+        if (!asset_test::WithBorrow<T>(registry, asset, fill)) {
             return false;
         }
 
@@ -107,22 +121,22 @@ struct TextureRenderCacheRig {
         }
 
         auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !asset_test::FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
+        if (!added || !asset_test::FillLoaderEntry(allocator, *added.Value(), file, id)) {
             return false;
         }
 
-        if (!sidecars.Last().Fill(root, node.id, *added.Value()) ||
-            !optionalSidecars.Last().Fill(root, node.id, *added.Value(), SidecarKind::Optional)) {
+        if (!sidecars.Last().Fill(root, id, *added.Value()) ||
+            !optionalSidecars.Last().Fill(root, id, *added.Value(), SidecarKind::Optional)) {
             return false;
         }
 
-        if (!node.optionalInstalled) {
+        if (!optionalInstalled) {
             optionalSidecars.Last().bytes.Clear();
         }
 
         StringBuilder<128> path(allocator);
         String copy(allocator);
-        if (!asset_test::LoaderPackagePath(path, root, node.id, added.Value()->packageHash) ||
+        if (!asset_test::LoaderPackagePath(path, root, id, added.Value()->packageHash) ||
             !copy.TryAssign(path.View()) || !paths.TryPushBack(Move(copy)) ||
             !files.TryPushBack(Move(file))) {
             return false;
@@ -311,6 +325,13 @@ struct TextureRenderCacheRig {
         return cache->HandleNotices(notices.View());
     }
 
+    // 준비가 끝난 새 판을 옮긴다(TextureRenderCache::PublishNext). 바뀐 실행 중 render target은
+    // changedTargets에 남는다.
+    uint32 PublishNext(Array<AssetId>& changed) noexcept {
+        changedTargets.Clear();
+        return cache->PublishNext(changed, changedTargets);
+    }
+
     uint32 CountOps(render::testing::RecordingDevice::Op op) const noexcept {
         uint32 count = 0;
         for (const render::testing::RecordingDevice::Call& call : device.Calls()) {
@@ -376,6 +397,7 @@ struct TextureRenderCacheRig {
     UniquePtr<TextureRenderCache> cache;
     TextureStreamerInput input;
     Array<render::RenderNotice> notices{allocator};
+    Array<RuntimeRenderTargetId> changedTargets{allocator};
     bool ready = false;
 };
 

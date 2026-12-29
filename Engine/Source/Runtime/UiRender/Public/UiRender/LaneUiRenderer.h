@@ -101,6 +101,7 @@ public:
     void NoteTextureContentChanged(UiTextureId texture) noexcept override;
     uint64 TextureContentRevision() const noexcept override;
     uint64 TextureContentRevision(UiTextureId texture) const noexcept override;
+    uint64 MaterialContentRevision(UiMaterialId material) const noexcept override;
     WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
 
     // 보류한 머티리얼 갱신을 id마다 렌더 lane 작업 하나로 보낸다(41.12절 4항). 텍스처 칸은 이때
@@ -126,14 +127,13 @@ public:
     // FSlateUTextureResource처럼 픽셀을 복사하지 않는다. 형식·mip·sRGB·swizzle은 장치 텍스처와 그
     // view가 정한다). desc는 형식 External·용도 Static·샘플 Image이고, width·height는 논리 크기다.
     // handle은 이 렌더러와 같은 RenderLane의 장치 자원이 이어진(Ready) 텍스처다. 2D인지는 호출자가
-    // 본다(UiAssetBrushes가 Texture2D만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
+    // 본다(UiAssetBrushes가 2D 텍스처만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
     // 머티리얼 칸은 해제가 된다) handle을 Retire하지 않는다 — 주인은 handle을 Retire하기 전에 id를
-    // 놓는다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤 회수된다). UpdateTexture·
-    // ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는 External을 InvalidArgument로
-    // 거부한다.
-    // 오류: null handle·크기 0·생성이 실패한 handle·텍스처가 아닌 handle은 InvalidArgument, 아직
-    // 잇지 않은 handle(Pending)은 NotReady, Retire됐거나 표에 없는 handle은 StaleHandle(표 조회
-    // 오류는 그 오류), 할당 실패는 그 오류.
+    // 놓거나 UpdateExternalTexture로 바꾼다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤
+    // 회수된다). UpdateTexture· ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는
+    // External을 InvalidArgument로 거부한다. 오류: null handle·크기 0·생성이 실패한 handle·텍스처가
+    // 아닌 handle은 InvalidArgument, 아직 잇지 않은 handle(Pending)은 NotReady, Retire됐거나 표에
+    // 없는 handle은 StaleHandle(표 조회 오류는 그 오류), 할당 실패는 그 오류.
     //
     // 사용 예(텍스처 에셋 — UiWorld UiAssetBrushes):
     //   auto id = renderer.RegisterExternalTexture(info.handle, width, height);
@@ -143,10 +143,12 @@ public:
     Result<UiTextureId> RegisterExternalTexture(render::RenderHandle handle, uint32 width,
                                                 uint32 height) noexcept;
     // 바깥 텍스처 id가 가리키는 handle과 논리 크기를 바꾼다(에셋이 다시 저장되어 새 판의 장치
-    // 텍스처로 옮길 때). id는 그대로라 그것을 담은 brush와 머티리얼(동적 인스턴스 포함)이 새
-    // 텍스처를 따라간다. 이 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다. 옛
-    // handle은 주인이 이 호출 뒤에 Retire한다. handle이 그대로여도 그 내용이 바뀐 것으로 본다(더 큰
-    // mip이 올라왔을 때). 바뀐 때에만 부른다.
+    // 텍스처로 옮길 때, render target의 크기를 바꿨을 때 — Docs/Design/RenderTargetTexture 6.1절).
+    // id는 그대로라 그것을 담은 brush와 머티리얼(동적 인스턴스 포함)이 새 텍스처를 따라간다. 이
+    // 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다. 머티리얼 칸을 갱신하는 lane
+    // 작업을 바로 내므로 주인은 이 호출 뒤에 옛 handle을 Retire한다. handle이 그대로여도 그 내용이
+    // 바뀐 것으로 본다(더 큰 mip이 올라왔을 때). 바뀐 때에만 부른다. 내용만 바뀌었으면
+    // NoteTextureContentChanged로 충분하다.
     // 오류: 모르는 id는 NotFound, 바깥 텍스처가 아니면 InvalidArgument, 그 밖은
     // RegisterExternalTexture의 handle 오류와 같다. 실패하면 옛 텍스처가 남는다.
     Result<void> UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
@@ -213,6 +215,9 @@ private:
         bool retrying = false;
     };
 
+    // 바깥 텍스처로 이을 수 있는 handle과 크기인지 본다(RegisterExternalTexture의 오류).
+    Result<void> CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                      uint32 height) const noexcept;
     Result<render::RenderHandle>
     CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
                         SharedPtr<detail::UiUploadFence> upload = {}) noexcept;
@@ -223,9 +228,6 @@ private:
     // 텍스처 id들을 렌더 lane 칸 값으로 바꾼다(없음·해제·살아 있음).
     Result<void> MakeTextureInputs(Span<const UiTextureId> ids,
                                    Array<UiMaterialTextureInput>& inputs) const noexcept;
-    // 바깥 텍스처로 쓸 수 있는 handle과 크기인지다(RegisterExternalTexture의 오류).
-    Result<void> CheckExternalTexture(render::RenderHandle handle, uint32 width,
-                                      uint32 height) const noexcept;
     // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
     // 텍스처 Retire보다 먼저 부른다). 쓰는 머티리얼이 있으면 참이다.
     bool PostMaterialTextureUpdates(UiTextureId texture) noexcept;

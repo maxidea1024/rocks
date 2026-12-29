@@ -43,7 +43,12 @@ public:
         Delegate<Result<UniquePtr<platform::Window>>(Allocator&, const platform::WindowDesc&)>;
 
     struct Args {
+        // 크기와 자리, 늘 위에 두기를 읽는다. 두 번째 플레이어부터는 셸이 그 플레이어의 크기와
+        // 기억한 자리를 넣는다.
         TryoutPlaySettings settings{};
+        // 자리를 모르면 가운데가 아니라 previous의 오른쪽에 놓는다(PlaceNextTryoutWindow).
+        bool besidePrevious = false;
+        Optional<TryoutWindowPlacement> previous{};
         Text title{};
         // 창 단위 명령이다(PlayWorld — 창이 앞에 있어도 Stop과 Pause의 단축키가 듣는다). 비면 없음.
         SharedPtr<ui::CommandList> commands{};
@@ -90,6 +95,23 @@ public:
     // 청한 게임 화면 크기다(물리 픽셀 — self-test·시험).
     IntVec2 RequestedSize() const noexcept {
         return wanted_;
+    }
+
+    // 청한 크기와 자리다. 열지 않았거나 OS가 자리를 정했으면 빈 값이다.
+    Optional<TryoutWindowPlacement> RequestedPlacement() const noexcept {
+        return IsOpen() && wantedPosition_ ? Optional<TryoutWindowPlacement>(TryoutWindowPlacement{
+                                                 .size = wanted_, .position = *wantedPosition_})
+                                           : Optional<TryoutWindowPlacement>();
+    }
+
+    // 마지막으로 연 창에 청한 자리다. 창을 닫은 뒤에도 남는다.
+    const Optional<IntVec2>& WantedPosition() const noexcept {
+        return wantedPosition_;
+    }
+
+    // 창을 보였는지다.
+    bool IsShown() const noexcept {
+        return IsOpen() && stage_ != Stage::Fitting;
     }
 
     // 집합 listener가 넘긴다.

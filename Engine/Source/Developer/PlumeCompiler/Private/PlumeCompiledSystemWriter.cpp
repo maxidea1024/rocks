@@ -13,6 +13,7 @@
 #include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
+#include <PlumeCompiler/PlumeCompileTag.h>
 
 namespace rocks {
 
@@ -245,7 +246,7 @@ struct CompiledWriteSections {
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
           stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
           emitterOrder(allocator), staticVariables(allocator), portBindings(allocator),
-          portSources(allocator) {
+          portSources(allocator), compileTags(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -261,6 +262,7 @@ struct CompiledWriteSections {
     Array<uint8> staticVariables;
     Array<uint8> portBindings;
     Array<uint8> portSources;
+    Array<uint8> compileTags;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -320,9 +322,9 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
     return layouts.Status();
 }
 
-Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
-                                     CompiledWriteSections& sections) noexcept {
-    Array<const PlumeCompiledScript*> scripts(detail::PlumeCompilerAllocator());
+// 형식 스크립트 차례다(시스템 생성·갱신, 활성 이미터 slot 차례로 입자 생성·갱신·처리기).
+Result<void> CompiledWriteScriptList(const PlumeCompiledSystem& compiled,
+                                     Array<const PlumeCompiledScript*>& scripts) noexcept {
     if (!scripts.TryPushBack(&compiled.systemSpawn) ||
         !scripts.TryPushBack(&compiled.systemUpdate)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -344,6 +346,16 @@ Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
+                                     CompiledWriteSections& sections) noexcept {
+    Array<const PlumeCompiledScript*> scripts(detail::PlumeCompilerAllocator());
+    if (auto listed = CompiledWriteScriptList(compiled, scripts); !listed) {
+        return listed;
     }
 
     Array<StringView> names(detail::PlumeCompilerAllocator());
@@ -507,6 +519,53 @@ Result<void> CompiledWritePortBindings(const PlumeCompiledSystem& compiled,
     return writer.Status();
 }
 
+// 컴파일 태그 종류다(Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.4절).
+constexpr uint8 CompiledWriteTagValue = 0;
+constexpr uint8 CompiledWriteTagSource = 1;
+
+// 컴파일 태그 구역이다(9.19.4절 — 스크립트마다 실행 태그, 편집기 태그는 쓰지 않는다). 태그가
+// 하나도 없으면 쓰지 않는다(정규 꼴).
+Result<void> CompiledWriteCompileTags(const PlumeCompiledSystem& compiled,
+                                      CompiledWriteSections& sections) noexcept {
+    Array<const PlumeCompiledScript*> scripts(detail::PlumeCompilerAllocator());
+    if (auto listed = CompiledWriteScriptList(compiled, scripts); !listed) {
+        return listed;
+    }
+
+    bool any = false;
+    for (const PlumeCompiledScript* script : scripts) {
+        any = any || !script->compileTags.IsEmpty();
+    }
+
+    if (!any) {
+        return Result<void>::Success();
+    }
+
+    ByteWriter writer(sections.compileTags);
+    writer.WriteU32LE(static_cast<uint32>(scripts.Size()));
+    for (const PlumeCompiledScript* script : scripts) {
+        writer.WriteU32LE(static_cast<uint32>(script->compileTags.Size()));
+        for (const PlumeCompileTag& tag : script->compileTags) {
+            CompiledWriteText(writer, tag.name.View());
+            if (!CompiledWriteType(writer, tag.type)) {
+                return CompiledWriteInvalid("compile tag type is not registered");
+            }
+
+            const bool source = !tag.source.IsEmpty();
+            writer.WriteU8(source ? CompiledWriteTagSource : CompiledWriteTagValue);
+            writer.WriteU8(0);
+            writer.WriteU16LE(0);
+            if (source) {
+                CompiledWriteText(writer, tag.source.View());
+            } else {
+                CompiledWriteBytes(writer, tag.value.View());
+            }
+        }
+    }
+
+    return writer.Status();
+}
+
 // 포트 근원 구역이다(09.9.4절 — portBindings와 함께 있거나 함께 없다).
 Result<void> CompiledWritePortSources(const PlumeCompiledSystem& compiled,
                                       CompiledWriteSections& sections) noexcept {
@@ -641,6 +700,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWriteCompileTags(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
@@ -654,7 +717,8 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::EventHandlers, sections.eventHandlers.View()},
         {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()},
         {PlumeCompiledSection::StaticVariables, sections.staticVariables.View()},
-        {PlumeCompiledSection::PortSources, sections.portSources.View()}};
+        {PlumeCompiledSection::PortSources, sections.portSources.View()},
+        {PlumeCompiledSection::CompileTags, sections.compileTags.View()}};
     if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
         !written) {
         return written;

@@ -311,6 +311,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationGraph::nodeAssets",
+      "id": "8bdf798cc28a4d2a90dbaf49a4fe7baa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationGraph::parameters",
       "id": "e5f7d37cc98249bb854ed164724bbf1d",
       "aliases": [],

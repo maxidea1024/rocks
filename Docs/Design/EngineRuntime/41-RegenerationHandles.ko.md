@@ -43,6 +43,7 @@
 | NavLinkCustomComponent `movingAgents_` | 값(원소마다) |
 | LocalPlayer `owner_`·`playerController_` | World 장부 밖 — GameInstance가 World에 LocalPlayer를 붙일 때 `World::AddRegenerationHandleListener(listener, GameInstance)`, 뗄 때 `RemoveRegenerationHandleListener`. listener는 모든 LocalPlayer의 두 칸을 옮기고, `playerController_`가 바뀌면 새 PlayerController에 `SetPlayer`(LocalPlayer의 입력 원천·패드·사용자 설정 — `LoginPlayer`와 같다, hook 없음)로 다시 잇는다. 빌리지 못한 LocalPlayer는 센 뒤 Warning 하나다 |
 | Player `playerController_`·`playerState_`(접속한 사람 포함) | 같은 listener. 재생성으로 끝나는 PlayerController(`World::IsEndedForRegeneration`)는 `Logout`을 부르지 않고 PlayerState를 파괴하지 않는다. listener가 새 PlayerController에 Player와 PlayerState를 넘기고 PostAwake가 Owner를 잇는다. GameInstance는 로그인한 원격 Player의 handle 목록을 갖는다(소유하지 않음) |
+| PlayerController `streamingOrigin_`(셀을 읽던 자리) | 편집에 없는 ReadOnly 필드라 필드 옮기기가 다루지 않는다. 옛 PlayerController가 Pawn을 놓은 뒤 `GameplayWorldSubsystem`에 자리를 남기고 새것의 `RemapRegenerationHandles`가 옛 handle로 찾아 가져간다(PlayerState·GameState의 값과 같은 방식). |
 | GameplayTask `owner_`·`component_`, AiTask `ownerController_`, AiTaskMoveTo `subscribedPathFollowing_`·`finishSubscription_` | 없음 — owner가 끝나면 task도 끝난다(`EndAllResourceConsumingTasksOwnedBy`·`GameplayTasksComponent::OnUnregister`). UE `UAITask::OwnerController`는 반사 참조라 옮지만 owner End가 task를 먼저 끝낸다. 경로 추종만 재생성되면 진행 중 MoveTo의 끝 구독은 사라진다(주의) |
 | Blackboard Object key 값, Perception `perceptualData_`·`stimuliToProcess_.source`, BT instance memory(`BtFocusMemory`·PlayAnimation mesh), EQS 질의 주인 | 없음 — UE도 반사 밖 값이다(끝난 Actor는 각자의 정리 — Perception `RemoveDeadData` 등 — 가 지운다) |
 

@@ -340,10 +340,9 @@ TEST(SparksVmString_AllocationFailureEverywhere) {
             VmExecution execution(allocator);
             auto suffix = execution.NewString("!");
             REQUIRE(suffix);
-            if (failAt != 0) {
-                allocator.FailOnAttempt(allocator.Attempts() + failAt);
-            }
-
+            // 시도 수를 0으로 되돌리므로 호출 안의 할당만 센다. failAt이 0이면 실패 없이 세기만
+            // 한다.
+            allocator.FailOnAttempt(failAt);
             VmBuffer* const arguments[] = {suffix.Value()};
             auto called = execution.Call(assembler.Linked(), 0, Span<const uint64>(number, 1), {},
                                          Span<VmBuffer* const>(arguments, 1));
@@ -353,7 +352,9 @@ TEST(SparksVmString_AllocationFailureEverywhere) {
                 REQUIRE(called);
                 CHECK(Returned(execution) == "42!");
                 attempts = used;
-            } else if (!called) {
+            } else {
+                CHECK(used >= failAt); // 겨눈 할당에 닿았다
+                REQUIRE(!called);
                 CHECK(called.Error() == ErrorCode::OutOfMemory);
                 ++failures;
             }
@@ -366,7 +367,8 @@ TEST(SparksVmString_AllocationFailureEverywhere) {
         CHECK(backing.Stats().liveAllocations == before);
     }
 
-    CHECK(failures > 0);
+    CHECK(attempts > 0);
+    CHECK(failures == attempts);
 }
 
 } // namespace sparks_vm_string_tests_file

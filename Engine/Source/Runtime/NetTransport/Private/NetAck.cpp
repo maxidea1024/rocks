@@ -51,12 +51,15 @@ NetAckFrame NetAckFrame::Read(NetBitReader& reader) noexcept {
 
 bool NetReceiveHistory::TryBegin(uint64 number) noexcept {
     if (number < nextToProcess_) {
-        late_ = late_ < NetAckMaxLate ? late_ + 1 : late_;
         return false;
     }
 
     nextToProcess_ = number + 1;
     return true;
+}
+
+void NetReceiveHistory::CountLate() noexcept {
+    late_ = late_ < NetAckMaxLate ? late_ + 1 : late_;
 }
 
 void NetReceiveHistory::Confirm(uint64 number, uint64 receiveTimeNs, bool eliciting) noexcept {

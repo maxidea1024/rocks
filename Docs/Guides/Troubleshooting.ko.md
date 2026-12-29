@@ -66,6 +66,7 @@
 | 빛을 받는 여러 화면이 한꺼번에 비고 `buffer 'RayBuildScratch' has size 0`이 나온다 | 5.6 |
 | 하드웨어 광선이 맞은 자리가 검다 | 5.7 |
 | D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다 | 5.8 |
+| 병합한 뒤 메시의 뒷면이나 그림자가 특정 화면에서만 사라진다 | 5.9 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -102,10 +103,21 @@
 | 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다 | 7.22 |
 | 물음이나 알림을 띄우다 `Text format arguments do not match the pattern`로 끝난다 | 7.23 |
 | Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다 | 7.24 |
-| 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.25 |
-| `.rmaterial`을 고쳤는데 시험 장면이 그대로다 | 7.26 |
-| 다층 저장의 밝기가 CPU 기준과 1% 안팎으로 다르다 | 7.27 |
-| 다시 쿠킹했는데 장면 시험이 옛 결과로 실패한다 | 7.28 |
+| 같은 값인데 시험의 `SameValue`가 늘 거짓이다 | 7.25 |
+| World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다 | 7.26 |
+| 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다 | 7.27 |
+| 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다 | 7.28 |
+| 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다 | 7.29 |
+| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
+| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
+| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
+| 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
+| 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
+| 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.38 |
+| `.rmaterial`을 고쳤는데 시험 장면이 그대로다 | 7.39 |
+| 다층 저장의 밝기가 CPU 기준과 1% 안팎으로 다르다 | 7.40 |
+| 다시 쿠킹했는데 장면 시험이 옛 결과로 실패한다 | 7.41 |
+| Sandbox에서 텍스처 스트리밍이 전혀 일어나지 않는다 | 7.42 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -116,6 +128,11 @@
 | 시험용 머티리얼이 연결했는데도 검다 | 8.8 |
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 | 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
+| 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
+| self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다 | 8.12 |
+| 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
+| self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
+| 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -435,6 +452,12 @@
 - **원인:** 같은 기록에서 추적한 가속 구조를 다시 빌드할 때 그 사이에 UAV barrier가 없었다. 가속 구조는 상태가 하나라 상태 전이로는 순서가 생기지 않는다.
 - **고침:** 추적한 뒤의 빌드 앞에 UAV barrier를 넣었다.
 
+### 5.9 병합한 뒤 메시의 뒷면이나 그림자가 특정 화면에서만 사라진다
+
+- **원인:** 두 세션이 `RenderInstanceFlags`의 같은 비트에 다른 뜻을 넣었다. 병합은 충돌 없이 끝나고 컴파일도 된다. 뒷면 그리기와 지형의 Polyte 전용이 모두 비트 27이었다.
+- **확인한 방법:** `ObjectShadow_BackFacesAreDrawnEverywhere`가 실패했다. 두 상수를 나란히 놓고 봤다.
+- **고침:** 뒷면 그리기를 `RenderInstanceDesc::drawBackFaces` 필드로 옮겼다. 비트 32개는 이제 모두 찼다. 새 플래그는 필드로 둔다.
+
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
 - **원인:** `WindowMode::Fullscreen`이 `WindowedFullscreen`과 같아서 모니터의 지금 해상도로 창을 덮기만 했다.
@@ -682,26 +705,99 @@
 - **고침:** 인자 이름을 UE와 같은 `Parameters`로 바꿨다. 문맥 값은 `MaterialContextTime(Parameters)`처럼 읽는다.
 - **스펙:** [머티리얼 6장](../Design/MaterialSystem/06-IR/AdvancedNodes.ko.md) 6.13절 MS2f5.
 
-### 7.25 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다
+### 7.25 같은 값인데 시험의 `SameValue`가 늘 거짓이다
+
+- **원인:** 리플렉션 비교(`detail::SameValue`)는 `InstancedStruct`를 견주지 못해 늘 거짓을 준다. 구조체에 `InstancedStruct` 필드를 더하면 그 구조체를 통째로 견주던 시험이 모두 실패한다. `ClipEvent::settings`가 그랬다.
+- **고침:** 필드마다 견준다. 클립 이벤트는 `clip_test::SameEvents`(`Animation/Tests/ClipTestSupport.h`)를 쓴다.
+
+### 7.26 World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다
+
+- **원인:** World는 한 프레임을 `WorldSettings::maxUndilatedFrameTime`(기본 0.4초, UE와 같다)까지만 진행한다. `Tick(0.75)`도 0.4초만 간다. `WorldDesc::timeStep`의 한계와는 따로다.
+- **고침:** 긴 프레임이 필요한 시험은 `WithWorldSettings<WorldSettings>`로 이 값을 올린다.
+
+### 7.27 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다
+
+- **원인:** `ExecuteConsoleLine`은 이름을 모르거나 값을 거절해도 오류를 내지 않는다. 이름을 모르면 돌려준 값이 `Queued`가 아닐 뿐이다. bool 변수는 `true`와 `false`만 받고 `0`과 `1`은 거절한다. 까닭은 콘솔 출력에만 나온다.
+- **고침:** 시험은 실행 뒤에 변수의 값을 읽어 확인한다.
+
+### 7.28 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다
+
+- **증상:** 작은 메시나 빈 메시를 열면 화면 아래 가장자리에서 바닥이 가로로 잘려 있다. 창의 높이를 바꾸면 띠가 생기거나 없어진다.
+- **원인:** 맞춘 카메라가 바닥에서 몇 cm 위라, 앞쪽 바닥이 가까운 평면(기본 10 cm) 안에 들어왔다.
+- **고침:** `EditorPreviewViewportArgs::nearPlane`을 1로 준다(UE `OverrideNearClipPlane(1.0f)`). 정적 메시와 머티리얼 편집기는 이미 그렇다.
+
+### 7.29 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
+
+- **증상:** D3D11_SM5만 `shader binding rules: pixel input TEXCOORD1 is declared after a higher TEXCOORD`로 실패한다. struct에는 0, 1, 2 순서로 적혀 있다.
+- **원인:** FXC는 `float2` 둘을 한 레지스터에 묶고, 리플렉션은 묶인 순서로 준다. `float2`, `float4`, `float2` 순서로 선언하면 번호가 0, 2, 1로 읽힌다.
+- **확인한 방법:** `UiRoundedImageVertex`와 `UiRoundedImagePixel`이 엔진 쿠킹에서 실패했다.
+- **고침:** `float2` 둘을 이어서 선언하고 이어지는 번호를 준다. 그러면 묶여도 번호가 오름차순이다.
+- **스펙:** [ShaderSystem 7.2절 7항](../Design/ShaderSystem/07-BindingConventions.ko.md)
+
+### 7.30 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
+
+- **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
+- **원인:** ID manifest에 클래스나 필드 하나의 ID가 빠지면 모듈의 클래스를 하나도 등록하지 않는다. 편집 World는 스크립트를 고칠 수 있게 스크립트 없이 열리고, 까닭은 로그에만 남는다: `a field has no stable FieldId (the manifest entry is still pending)`.
+- **확인한 방법:** 시험이 로그를 가로채 원인이 보이지 않았다. 디버거로 로그 글을 꺼내 빠진 필드를 찾았다. ID를 더한 뒤 `ScriptWorldEditorScope` 시험 3개가 통과했다.
+- **고침:** manifest에 필드의 ID를 더한다. 편집 World를 여는 시험은 연 직후 `ScriptSession::BoundWorld()`가 그 World인지 본다. 보지 않으면 `Runtime()`이 null이라 엉뚱한 자리에서 죽는다.
+- **스펙:** [ScriptRuntime 55장](../Design/ScriptRuntime/55-EI13.ko.md) 55.3절.
+
+### 7.31 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
+
+- **증상:** `EngineTests --filter Type`이 47분이 지나도 끝나지 않는다.
+- **원인:** `--filter`는 이름의 앞부분이 아니라 아무 자리의 부분 문자열이다. `Type`은 `RendererShaders_CompilesMeshPassTypes` 같은 셰이더 컴파일 시험까지 454개를 골랐다.
+- **확인한 방법:** `--list` 결과에서 이름에 `Type`이 든 시험을 세고, 로그의 마지막 시험 다음 이름을 봤다. `TypeRegistry_`처럼 좁힌 네 묶음은 모두 합쳐 2분 안에 끝났다.
+- **고침:** 묶음 이름에 밑줄까지 붙인다(`TypeRegistry_`). 돌리기 전에 `--list`로 고른 시험을 본다.
+
+### 7.32 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
+
+- **증상:** `RocksCommandlet text-check`가 건드리지 않은 `en/Sandbox.json5`와 `en/UiDemo.json5`에 `the file does not match the code`를 낸다.
+- **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
+- **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
+- **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
+
+### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
+
+- **증상:** 컴파일 오류 없이 이 한 줄만 남기고 빌드가 실패한다. 다시 돌리거나 `--jobs`를 낮춰도 같은 자리에서 실패한다. 2026-12-29 뒤의 도구는 앞에 `Link action for … exceeded its 20-minute time limit.`처럼 어느 action인지 적는다.
+- **원인:** 컴파일이 아니라 링크가 5분 제한을 넘긴 것으로 보인다(짐작 — 옛 오류에는 action 이름이 없다). 링크도 `clang-cl`로 돌아서 오류에는 컴파일러 이름만 나왔다. HDD에서 쿠킹이 작은 파일을 많이 쓰는 동안 EngineTests의 링크(실행 파일 400 MB, PDB 1.5 GB)가 밀렸다.
+- **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
+- **고침:** 링크의 제한을 20분으로 늘리고, 시간 초과 오류에 action 종류와 출력 파일, 제한 시간을 넣었다. 그래도 넘기면 같은 디스크를 쓰는 쿠킹이나 다른 빌드가 끝난 뒤 다시 빌드한다. 이미 컴파일한 것은 다시 쓴다. 오류가 `Compile action`이면 링크가 아니라 그 소스나 묶음이 오래 걸린 것이다.
+- **스펙:** [유니티 빌드·PCH 설계](../Design/UnityBuildPch.ko.md) 13.1절.
+
+### 7.37 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다
+
+- **증상:** `.rmaterial`에는 맞는 설정이 있는데 쿠킹한 머티리얼은 다르게 그려진다. 경로 추적의 유리가 꺾이지 않고 그림자에 색이 없던 일이 이것이다. 쿠킹 캐시를 지워도 그대로다.
+- **원인:** 쿠킹은 소스가 아니라 `.rasset`에 임포트된 내용을 읽는다. 소스를 고친 커밋과 임포트한 커밋이 다른 브랜치에서 와서 병합되면, 병합 충돌 없이 둘이 어긋난다.
+- **확인한 방법:** `RocksCommandlet asset-info /Game/Materials/<이름> --import --project=<프로젝트>`가 `SourceChanged`를 적으면 어긋난 것이다.
+- **고침:** `asset-reimport`로 다시 임포트하고 `.rasset`을 소스와 함께 커밋한 뒤 다시 쿠킹한다.
+- **스펙:** [경로 추적](../Design/RayScene/10-PathTracing.ko.md) 10.16절.
+
+### 7.38 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다
 
 - **원인:** pipeline을 만들 때 버퍼의 바인딩 이름을 빈 값(`PipelineBindingNames{}`)으로 넘겼다. 셰이더가 읽는 버퍼의 자리를 찾지 못해 pipeline이 만들어지지 않는다. 컴파일과 단위 시험은 통과하므로 장치를 여는 시험에서만 드러난다.
 - **고침:** 매개변수 구조체의 버퍼 칸과 같은 이름을 `names.bufferViews[]`에 차례로 넣고, 만들 때와 그릴 때 같은 것을 넘긴다. 예는 `VolumeLightmapSamplesBindingNames`다.
 
-### 7.26 `.rmaterial`을 고쳤는데 시험 장면이 그대로다
+### 7.39 `.rmaterial`을 고쳤는데 시험 장면이 그대로다
 
 - **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다.
 - **원인:** 쿠킹은 `.rmaterial`이 아니라 임포트한 `.rasset`을 읽는다. 다시 가져오지 않으면 옛 내용으로 쿠킹한다.
 - **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다.
 
-### 7.27 다층 저장(layered storage)의 밝기가 CPU 기준과 1% 안팎으로 다르다
+### 7.40 다층 저장(layered storage)의 밝기가 CPU 기준과 1% 안팎으로 다르다
 
 - **원인:** 다층 저장은 확산색을 두 번 반올림한다. 먼저 확산색과 F0을 감마 2의 7·7·6 bit로 줄이고, 거기서 푼 base color와 metallic을 GBuffer의 8 bit로 다시 적는다. 기준이 한 번만 셈하면 어긋난다. 화면의 결함이 아니다.
 - **고침:** 허용 오차를 넓히지 않고 기준이 두 단계를 그대로 셈한다(Sandbox `LayeredStoredDiffuse`).
 
-### 7.28 다시 쿠킹했는데 장면 시험이 옛 결과로 실패한다
+### 7.41 다시 쿠킹했는데 장면 시험이 옛 결과로 실패한다
 
 - **원인:** 쿠킹이 끝나기 전에 시험을 시작했다. 쿠킹한 결과는 마지막에 한 번에 바뀌므로, 그 전에 연 프로그램은 옛 쿠킹본을 읽는다.
 - **빨리 알아채는 법:** 쿠킹 로그의 마지막 게시 줄과 종료 코드를 보고, 쿠킹한 폴더의 시각이 시작한 시각보다 새것인지 본다.
+
+### 7.42 Sandbox에서 텍스처 스트리밍이 전혀 일어나지 않는다
+
+- **증상:** 작은 풀을 줘도 모든 텍스처가 모든 mip으로 올라오고, 화면 시험이 "스트리밍된 텍스처가 없다"고 실패한다.
+- **원인:** 텍스처의 크기를 재지 않는 사용자가 하나라도 있으면 그 텍스처는 늘 모든 mip을 둔다. Sandbox는 화면 구석의 표시 목록에 쓰려고 장면의 텍스처를 그런 사용자로 모두 잡고 있었다.
+- **고침:** 표시 목록을 실제로 볼 때만 잡는다. 비슷한 화면을 더할 때는 `MaterialUserKind::Measured`로 잡을 수 있는지 먼저 본다. 무엇이 잡고 있는지는 `TextureStreamer`의 통계에서 고정 목표의 수로 본다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
@@ -734,6 +830,7 @@
 
 - **원인:** Debug 시험 타깃은 한 실행 파일로 묶이고 Development 에디터는 모듈마다 DLL이다. 다른 모듈이 부르는 함수에 `<모듈>_API`가 없으면 여기에서만 깨진다.
 - **고침:** 다른 모듈이 부르는 클래스·함수에 내보내기 매크로를 단다. 인라인 상수(`constexpr`)에는 달지 않는다.
+- **매크로가 있는데도 못 찾을 때:** 함수가 모두 헤더에 있는 클래스다. 자기 모듈의 cpp가 그 헤더를 하나도 포함하지 않으면 DLL에 함수가 생기지 않는다. 매크로를 떼거나, 정의 하나를 그 모듈의 cpp로 옮긴다.
 
 ### 8.7 새로 만든 머티리얼에서 "asset index is stale"이 나온다
 
@@ -756,6 +853,43 @@
 
 - **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
+- **다른 원인:** 조건으로 패턴을 고르면서(`Text::Format(shared ? A : B, {…})`) 한쪽 패턴에만 있는 인자를 함께 넘겨도 똑같이 멈춘다. 인자가 다른 패턴은 `Text::Format`을 따로 부른다. 고르는 패턴마다 그 문구를 띄우는 시험을 둔다.
+
+### 8.11 새 Element의 `GetGeometry()` 크기가 늘 0이다
+
+- **증상:** 화면에는 제대로 보이는데 그 요소의 `GetGeometry().size`를 쓰는 계산만 틀린다. 부품 갤러리 self-test가 `the Inspector gallery view gets narrow`에서 실패했다.
+- **원인:** `Arrange`를 재정의하면서 `SetGeometry(geometry)`를 부르지 않았다. 기본 `Element::Arrange`가 하는 일이 그것뿐이라, 재정의하면 직접 불러야 한다.
+- **확인한 방법:** `Arrange` 재정의 가운데 `SetGeometry`도 기본 `Arrange`도 부르지 않는 것을 찾았다. `InspectorGalleryPage`와 `ToolPartsGallery` 둘이었다.
+- **고침:** 두 `Arrange`의 첫 줄에서 `SetGeometry(geometry)`를 부른다. 시험은 `InspectorGallery_PageKeepsItsSize`와 `ToolPartsGallery_KeepsItsSize`다.
+
+### 8.12 self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다
+
+- **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
+- **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
+- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
+- **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
+
+### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
+
+- **증상:** 다른 빌드와 함께 돌린 self-test가 "only the drawn morph target has a weight"로 실패한다. 다시 돌리면 통과한다. 캡처에서 morph 줄이 꺼져 있고 정점 수가 비어 있다.
+- **원인:** 검사는 morph가 있는 메시를 만들어 목록에 넘긴다. 바로 앞의 편집 때문에 메시를 다시 준비하는데, 검사가 프레임을 그리는 동안 그 로드가 끝나면 미리보기가 실제 메시를 알려 만든 메시를 덮는다. 프레임이 느릴수록 잘 겹친다.
+- **고침:** 검사하는 동안 창이 미리보기의 메시를 넘기지 않고(`holdsMorphMesh_`), 끝나면 `MeshPreview::RepeatSkinnedLod`로 다시 알린다. 검사가 만든 값을 화면에 넣을 때는 비동기 로드가 덮을 수 있는지 먼저 본다.
+
+### 8.14 self-test에서 패널을 닫고 다시 여는 검사만 실패한다
+
+- **증상:** 손으로 해 보면 패널이 잘 닫히고 제자리에 다시 열리는데, self-test는 `the Modes panel closes in Selection`이나 `the reopened level viewport returns to its place in the panel layout`에서 실패한다.
+- **원인:** 둘 다 검사 코드의 결함이었다.
+  - 앞의 것은 패널 내용이 풀렸는지를 약한 참조로 보면서, 검사 함수가 같은 내용의 강한 참조를 지역 변수로 계속 들고 있었다. 그래서 약한 참조가 비지 않았다.
+  - 뒤의 것은 비교할 배치를 너무 일찍 읽었다. 그 뒤에 Modes 탭이 처음 열리면서 배치가 바뀌었고, 바뀐 배치를 옛 배치와 견주었다.
+- **고침:** 강한 참조를 따로 블록에 넣어 닫기 전에 놓는다(`LevelViewportPanelModeCheck.cpp`). 배치는 패널을 닫기 바로 전에 읽고, 다시 연 뒤의 것과 견준다(`ShellSelfTestScenes.cpp`).
+- **확인한 방법:** 고치기 전에는 self-test가 두 항목에서 실패해 종료 코드 9로 끝났다. 고친 뒤에는 실패 없이 종료 코드 0이다.
+
+### 8.15 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다
+
+- **증상:** `RocksCommandlet text-check --invariants`가 목록을 내다가 "Commandlet execution or output failed."로 끝난다.
+- **원인:** 원문을 byte 하나씩 `StringView(&c, 1)`로 `StringBuilder`에 붙였다. `StringBuilder`와 `String`은 붙이는 조각마다 UTF-8을 검사하므로 여러 byte 글자의 조각을 `InvalidArgument`로 거절한다. `Append`는 그 실패를 기억해 뒤의 출력도 멈추고, `TryAppend`의 결과를 버리면 그 글자만 조용히 빠진다.
+- **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
+- **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
 
 ## 3. 항목을 더하는 방법
 

@@ -101,8 +101,8 @@ Result<void> GlesDevice::UpdateTexture(TextureHandle handle, uint32 mipLevel,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->isView || mipLevel >= record->mipLevels ||
-        pixels.Size() != MipBytes(*record, mipLevel)) {
+    if (record->isView || record->depthTarget || record->sampleCount > 1 ||
+        mipLevel >= record->mipLevels || pixels.Size() != MipBytes(*record, mipLevel)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -130,21 +130,12 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->isView || record->renderTarget || record->depthTarget ||
-        record->target != GL_TEXTURE_2D) {
+    if (record->isView || record->depthTarget) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextureDesc desc;
-    desc.dimension = record->dimension;
-    desc.width = record->width;
-    desc.height = record->height;
-    desc.depth = record->depth;
-    desc.arraySize = record->slices;
-    desc.format = record->format;
-    desc.mipLevels = record->mipLevels;
-    desc.sampleCount = record->sampleCount;
-    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    auto layout = CheckTextureRegion(DescribeRecord(*record), mipLevel, region, sourceRowPitch,
+                                     pixels.Size());
     if (!layout) {
         return Result<void>::Failure(layout.Error());
     }
@@ -172,12 +163,24 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
     const auto x = static_cast<GLint>(region.x);
     const auto y = static_cast<GLint>(region.y);
+    const auto z = static_cast<GLint>(region.layer);
     const auto width = static_cast<GLsizei>(region.width);
     const auto height = static_cast<GLsizei>(region.height);
+    // 2D와 cube 면은 TexSubImage2D, layer 대상(2D 배열·cube 배열·3D)은 깊이 1의 TexSubImage3D다.
+    const bool cube = record->target == GL_TEXTURE_CUBE_MAP;
+    const bool layered = record->target != GL_TEXTURE_2D && !cube;
+    const GLenum image =
+        cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + region.layer : static_cast<GLenum>(record->target);
     if (compressed) {
-        gl_.CompressedTexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(mipLevel), x, y, width,
-                                    height, format->internalFormat,
-                                    static_cast<GLsizei>(shape.rowBytes * shape.blockRows), source);
+        const auto size = static_cast<GLsizei>(shape.rowBytes * shape.blockRows);
+        if (layered) {
+            gl_.CompressedTexSubImage3D(image, static_cast<GLint>(mipLevel), x, y, z, width, height,
+                                        1, format->internalFormat, size, source);
+        } else {
+            gl_.CompressedTexSubImage2D(image, static_cast<GLint>(mipLevel), x, y, width, height,
+                                        format->internalFormat, size, source);
+        }
+
         return Result<void>::Success();
     }
 
@@ -187,8 +190,14 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
                         static_cast<GLint>(sourceRowPitch / shape.blockBytes));
     }
 
-    gl_.TexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(mipLevel), x, y, width, height,
-                      format->externalFormat, format->externalType, source);
+    if (layered) {
+        gl_.TexSubImage3D(image, static_cast<GLint>(mipLevel), x, y, z, width, height, 1,
+                          format->externalFormat, format->externalType, source);
+    } else {
+        gl_.TexSubImage2D(image, static_cast<GLint>(mipLevel), x, y, width, height,
+                          format->externalFormat, format->externalType, source);
+    }
+
     if (rowLength) {
         gl_.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     }
@@ -239,6 +248,58 @@ Result<void> GlesDevice::CopyTextureMips(TextureHandle destination, uint32 desti
     }
 
     return CheckTextureContents("texture mip copy failed");
+}
+
+// (mip, 층)마다 임시 framebuffer에 붙여 지운다(ES에는 텍스처를 바로 지우는 명령이 없다).
+Result<void> GlesDevice::ClearRenderTexture(TextureHandle handle,
+                                            const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->isView || !record->renderTarget || record->sampleCount > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    // clear는 쓰기 mask와 scissor를 따른다.
+    ResetPassState();
+    GLuint framebuffer = 0;
+    gl_.GenFramebuffers(1, &framebuffer);
+    gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+    const GLenum drawBuffer = GL_COLOR_ATTACHMENT0;
+    gl_.DrawBuffers(1, &drawBuffer);
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    Result<void> outcome = Result<void>::Success();
+    for (uint32 level = 0; outcome && level < record->mipLevels; ++level) {
+        const uint32 layers = volume ? MipExtent(record->depth, level) : record->slices;
+        for (uint32 layer = 0; layer < layers; ++layer) {
+            AttachTextureLevel(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, *record, level, layer);
+            if (gl_.CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                outcome = Fail("render texture clear framebuffer is incomplete");
+                break;
+            }
+
+            ClearColorBuffer(0, record->format, color);
+        }
+    }
+
+    gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    gl_.DeleteFramebuffers(1, &framebuffer);
+    return outcome;
 }
 
 Result<GpuFencePoint> GlesDevice::SubmitUploads() noexcept {
@@ -326,10 +387,15 @@ StagingStats GlesDevice::StagingStatistics() const noexcept {
     return staging_->Stats();
 }
 
-Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target) noexcept {
+Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                    uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
+    }
+
+    if (recording_) {
+        return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
     }
 
     const TextureRecord* record = textures_.Find(target.slot);
@@ -337,9 +403,11 @@ Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target) noexce
         return Result<ReadbackRequest>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->framebuffer == 0 || record->sampleCount > 1 || recording_) {
-        return Result<ReadbackRequest>::Failure(recording_ ? ErrorCode::Busy
-                                                           : ErrorCode::InvalidArgument);
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    if (!record->renderTarget || record->isView || record->sampleCount > 1 ||
+        mipLevel >= record->mipLevels ||
+        layer >= (volume ? MipExtent(record->depth, mipLevel) : record->slices)) {
+        return Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (!MakeCurrentForResources()) {
@@ -351,17 +419,33 @@ Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target) noexce
     // TryReadback이 Rocks 배치로 옮긴다.
     const GlesTextureFormat* format = FindTextureFormat(record->format, features_);
     ReadbackRecord readback;
-    readback.width = record->width;
-    readback.height = record->height;
+    readback.width = MipExtent(record->width, mipLevel);
+    readback.height = MipExtent(record->height, mipLevel);
     readback.format = record->format;
-    const uint64 bytes = PixelFormatImageBytes(record->format, record->width, record->height);
+    const uint64 bytes = PixelFormatImageBytes(record->format, readback.width, readback.height);
     readback.bytes = bytes;
-    gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, record->framebuffer);
+    // 텍스처가 가진 framebuffer는 mip 0, 층 0이다. 다른 이미지는 임시 framebuffer에 붙여 읽는다.
+    const bool attached = record->framebuffer != 0 && mipLevel == 0 && layer == 0;
+    GLuint temporary = 0;
+    if (!attached) {
+        gl_.GenFramebuffers(1, &temporary);
+    }
+
+    gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, attached ? record->framebuffer : temporary);
+    if (!attached) {
+        AttachTextureLevel(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, *record, mipLevel, layer);
+        if (gl_.CheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            gl_.DeleteFramebuffers(1, &temporary);
+            return FailWith<ReadbackRequest>("readback framebuffer is incomplete");
+        }
+    }
+
     bool direct = false;
     const GlesReadPair pair = ChooseReadPair(*format, direct);
     readback.convert = !direct;
     readback.readBytes =
-        direct ? bytes : static_cast<uint64>(record->width) * record->height * pair.texelBytes;
+        direct ? bytes : static_cast<uint64>(readback.width) * readback.height * pair.texelBytes;
     gl_.GenBuffers(1, &readback.buffer);
     gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, readback.buffer);
     gl_.BufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(readback.readBytes), nullptr,
@@ -369,10 +453,14 @@ Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target) noexce
     gl_.ReadBuffer(GL_COLOR_ATTACHMENT0);
     gl_.PixelStorei(GL_PACK_ALIGNMENT, 1);
     // RenderTarget 저장소의 첫 행이 이미지 위쪽이다(ReadPixels와 같다).
-    gl_.ReadPixels(0, 0, static_cast<GLsizei>(record->width), static_cast<GLsizei>(record->height),
-                   pair.format, pair.type, nullptr);
+    gl_.ReadPixels(0, 0, static_cast<GLsizei>(readback.width),
+                   static_cast<GLsizei>(readback.height), pair.format, pair.type, nullptr);
     gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    if (!attached) {
+        gl_.DeleteFramebuffers(1, &temporary);
+    }
+
     const uint64 previous = fenceValue_;
     readback.fenceValue = Submit();
     if (readback.fenceValue == previous) {

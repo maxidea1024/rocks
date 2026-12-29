@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RecentProject.h"
+#include "UserListFile.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
@@ -17,18 +18,6 @@ inline constexpr uint64 MaxRecentProjectsFileBytes = 256 * 1024;
 // 파일 이름과 거부 원본 이름이다(배치 파일과 같은 규칙 — 20.2절 STD34).
 inline constexpr StringView RecentProjectsFileName = "RecentProjects.json";
 inline constexpr StringView RecentProjectsRejectedFileName = "RecentProjects.rejected.json";
-
-// Load가 파일을 어떻게 읽었는지다.
-enum class RecentProjectsLoadState : uint8 {
-    // 파일이 없다(빈 목록).
-    Missing,
-    // 읽었다(틀린 항목은 Warning과 함께 버렸을 수 있다).
-    Loaded,
-    // 형식이 틀려 빈 목록으로 시작한다. 원본은 다음 Save가 거부 원본 이름으로 남긴다.
-    Rejected,
-    // 읽지 못했다(크기 초과·권한·공유 위반). 빈 목록이고 Save는 그 파일을 덮어쓰지 않는다.
-    Unreadable,
-};
 
 // 최근 프로젝트 목록 저장소다(Docs/Design/RocksStrata 30장 STD125·30.4절 8 ST7c1 — UE
 // UEditorSettings::RecentlyOpenedProjectFiles). UI가 없는 순수 데이터다. 파일 형식은
@@ -55,11 +44,15 @@ public:
     // 버리고, 틀린 항목(경로가 비거나 상대, 시각 형식 오류, 같은 경로가 앞에 있음)은 그 항목만
     // Warning과 함께 버린다. 상한을 넘는 뒤 항목도 Warning과 함께 버린다. 이 뒤 Save는 같은 폴더에
     // 쓴다. 오류: 빈 directory는 InvalidArgument, 할당 실패.
-    Result<RecentProjectsLoadState> Load(StringView directory) noexcept;
+    Result<UserListState> Load(StringView directory) noexcept;
 
     // path를 맨 앞에 넣는다(같은 경로가 있으면 빼고 넣는다). 상한을 넘으면 맨 뒤를 버린다. 오류:
     // 빈 경로·상대 경로는 InvalidArgument(목록은 그대로), 할당 실패.
     Result<void> Add(StringView path, DateTime openedUtc) noexcept;
+
+    // path를 지금 시각으로 맨 앞에 넣고 저장한다. 실패는 Warning으로 남긴다(목록을 잃어도 하던 일은
+    // 이어 간다).
+    void Remember(StringView path) noexcept;
 
     // path 항목을 뺀다. 있었으면 참이다.
     bool Remove(StringView path) noexcept;
@@ -97,17 +90,12 @@ public:
     static StringView NameOf(StringView path) noexcept;
 
 private:
-    Result<void> Parse(StringView text, RecentProjectsLoadState& state) noexcept;
+    Result<void> Parse(StringView text, UserListState& state) noexcept;
 
     Allocator& allocator_;
     Array<RecentProject> entries_;
-    String directory_;
-    Array<uint8> rejected_;
+    UserListFile file_;
     uint64 generation_ = 0;
-    bool loaded_ = false;
-    bool hasRejected_ = false;
-    bool unreadable_ = false;
-    bool unreadableReported_ = false;
 };
 
 } // namespace rocks::editor

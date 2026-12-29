@@ -846,6 +846,9 @@ inline constexpr uint32 ViewFlagRoughDiffuse = 1u << 11;
 // Renderer 30.6.8절 RS7e3). GBuffer C 알파가 AO 대신 간접 조도이고, 반사 capture를 그 조도와
 // 섞는다.
 inline constexpr uint32 ViewFlagBakedLighting = 1u << 12;
+// View 상수 viewFlags bit: 이 view는 가상 텍스처의 두 level을 섞는 대신 level에 noise를 더해 하나만
+// 읽는다(Docs/Design/VirtualTexture 7.8절, HLSL VIEW_FLAG_VIRTUAL_TEXTURE_NOISE).
+inline constexpr uint32 ViewFlagVirtualTextureNoise = 1u << 13;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -3771,7 +3774,8 @@ struct alignas(16) DecalConstants {
     shader::ShaderFloat4 decalInvScale;
     // (decal X축 단위 벡터, 0)이다(UE DecalOrientation).
     shader::ShaderFloat4 decalOrientation;
-    // (화면 크기 fade alpha, 수명 alpha, 0, 0)이다(UE DecalParams).
+    // (화면 크기 fade alpha, 수명 alpha, 데칼의 번호, 0)이다(UE DecalParams). 번호는 겹친 데칼이
+    // 가상 텍스처의 피드백을 적을 칸을 고른다.
     shader::ShaderFloat4 decalParams;
     // decal 색이다(UE DecalColorParam).
     shader::ShaderFloat4 decalColor;

@@ -844,6 +844,74 @@ TEST(MaterialCook_TranslationNuggetTextureSamples) {
     CHECK(readDamaged(whole.Slice(0, sizeof(uint32) - 1)) == ErrorCode::CorruptData);
 }
 
+// 런타임 가상 텍스처 slot의 내용 종류와 adaptive는 번역 값과 artifact로 옮겨진다(VirtualTexture
+// 7.6절). 열거 범위 밖은 손상이고, 셰이더 집합 id는 배치가 다르면 다르다.
+TEST(MaterialCook_TranslationValueVirtualTextureSlot) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    BuildParameterGraph(fixture, FirstDefault);
+    const MaterialTraitsDesc traits = Traits();
+    MaterialTranslation translation(env.allocator);
+    REQUIRE(Translate(fixture, traits, translation) && translation.succeeded);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(WriteMaterialSource(env.allocator, translation.module, traits, TestAssetId, MainGraphId,
+                                source));
+    MaterialConstants constants(env.allocator);
+    REQUIRE(BuildMaterialConstants(translation.module, constants));
+    MaterialShaderTraits shaderTraits(env.allocator);
+    REQUIRE(
+        MakeMaterialShaderTraits(translation, traits, MaterialQualityLevel::None, shaderTraits));
+    MaterialTranslationValue value(env.allocator);
+    REQUIRE(MakeMaterialTranslationValue(env.names, translation, source, constants,
+                                         Move(shaderTraits), TestAssetId, value));
+    IrTexture ground;
+    ground.id = Guid{0x5654ull, 1};
+    ground.defaultAsset = ground.id;
+    ground.kind = IrTextureKind::RuntimeVirtualTexture;
+    ground.virtualTextureContent = VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg;
+    ground.isAdaptive = true;
+    REQUIRE(value.textures.TryPushBack(ground));
+
+    Array<NuggetValue> parts(env.allocator);
+    REQUIRE(WriteMaterialTranslationNugget(value, parts));
+    MaterialTranslationValue read(env.allocator);
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    REQUIRE(read.textures.Size() == value.textures.Size());
+    const IrTexture& slot = read.textures[read.textures.Size() - 1];
+    CHECK(slot.kind == IrTextureKind::RuntimeVirtualTexture);
+    CHECK(slot.virtualTextureContent == VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg);
+    CHECK(slot.isAdaptive);
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              probe.textures[probe.textures.Size() - 1].virtualTextureContent =
+                  static_cast<VirtualTextureContent>(8);
+          }) == ErrorCode::CorruptData);
+
+    constexpr uint32 GroundIndex = 5;
+    REQUIRE(read.textures.Size() == 1 && read.parameters.Size() == 1);
+    const uint32 parameterLinks[] = {0};
+    const uint32 textureLinks[] = {GroundIndex};
+    const uint32 textureParameterLinks[] = {NoMaterialReference};
+    MaterialArtifactLinks links;
+    links.parameters = parameterLinks;
+    links.textures = textureLinks;
+    links.textureParameters = textureParameterLinks;
+    MaterialArtifact artifact(env.allocator);
+    REQUIRE(MakeMaterialArtifact(read, env.names, links, artifact));
+    REQUIRE(artifact.textures.Size() == 1);
+    CHECK(artifact.textures[0].kind == MaterialTextureKind::RuntimeVirtualTexture);
+    CHECK(artifact.textures[0].texture == GroundIndex);
+    CHECK(artifact.textures[0].virtualTextureContent ==
+          VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg);
+    CHECK(artifact.textures[0].isAdaptive);
+    MaterialArtifactTables tables;
+    tables.parameters = 1;
+    tables.virtualTextures = GroundIndex + 1;
+    CHECK(ValidateMaterialArtifact(artifact, tables));
+    tables.virtualTextures = GroundIndex;
+    CHECK(ValidateMaterialArtifact(artifact, tables).Error() == ErrorCode::CorruptData);
+}
+
 // 손으로 만든 값의 artifact 변환(12.8절 MS3d2): 파라미터 텍스처 slot(출처·종류·샘플러·번호)과
 // TextureSize의 logicalSize, Double 파라미터의 tile·offset 칸, 구조 검증의 손상 판정, IR 연산
 // 대응표의 완전성(상수 프로그램 연산이면 변환되고 아니면 InvalidArgument).

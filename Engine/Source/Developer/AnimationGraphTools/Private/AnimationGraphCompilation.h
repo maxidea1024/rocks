@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationGraphRole.h>
 #include <AnimationGraph/AnimationNodePin.h>
+#include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationNodeType.h>
 #include <AnimationGraph/AnimationProgramTables.h>
 #include <AnimationGraph/AnimationSystemError.h>
@@ -355,6 +356,7 @@ private:
     Result<void> CheckParameter(uint32 index) noexcept;
     Result<void> CheckConstant(uint32 index) noexcept;
     Result<void> CheckReferences(uint32 index, bool& resolved) noexcept;
+    Result<void> CheckNodeAssets(uint32 index, bool& missing) noexcept;
     // 이름을 읽을 수 없거나 비었으면 진단하고 named를 거짓으로 한다.
     Result<void> CheckSlot(uint32 index, bool& named) noexcept;
     Result<void> CheckRequestName(uint32 index, bool& named) noexcept;
@@ -502,6 +504,8 @@ private:
     // 간선을 받는 노드끼리 모은 것이다.
     Array<const nodegraph::GraphEdge*> incoming_;
     Array<Pin> pins_;
+    // pins_의 글자를 갖는다(AnimationNodePinList::JoinText).
+    Array<AnimationNodePinList> pinTexts_;
     Array<Input> inputs_;
     Array<RerouteEnd> rerouteEnds_;
     Array<Value> values_;

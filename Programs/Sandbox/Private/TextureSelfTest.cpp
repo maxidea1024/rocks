@@ -246,6 +246,96 @@ void RunVolume(Device& device, Allocator& allocator) noexcept {
     address.Release();
 }
 
+// SetTextureSampler: 텍스처를 다시 만들지 않고 주소 모드와 필터를 바꾼다. 2×1×2 텍스처(면 0 빨강,
+// 면 1 초록, 오른쪽 열만 파랑 200)를 (0.5, 0.5, 1.25)로 샘플링한다. w는 Wrap이면 면 0, Clamp면 면
+// 1이다. u는 두 열의 경계라 Bilinear면 파랑이 100이고, Point면 0이나 200이다.
+void RunSetSampler(Device& device) noexcept {
+    if (!HasPixelFormatCaps(device.GetPixelFormatCaps(PixelFormat::RGBA8Unorm),
+                            PixelFormatCaps::Texture3D)) {
+        return;
+    }
+
+    TextureDesc slab = ColorDesc(TextureDimension::Texture3D, 1, 2, 1);
+    slab.width = 2;
+    slab.height = 1;
+    const uint8 texels[16] = {255, 0, 0, 255, 255, 0, 200, 255, 0, 255, 0, 255, 0, 255, 200, 255};
+    TextureBench bench;
+    if (!bench.Initialize(device, 1, shaders::TextureAddressWPS, "Wrapped")) {
+        Check(false, "SetTextureSampler bench resources are created");
+        return;
+    }
+
+    auto made = device.CreateTexture(slab, Span<const uint8>(texels, sizeof(texels)));
+    Check(made.IsOk(), "SetTextureSampler texture is created");
+    if (!made) {
+        bench.Release();
+        return;
+    }
+
+    const TextureHandle texture = made.Value();
+    TextureViewDesc viewDesc;
+    viewDesc.format = slab.format;
+    auto view = device.CreateTextureView(texture, viewDesc);
+    Check(view.IsOk(), "SetTextureSampler view is created");
+    // 텍스처와 view가 같은 값을 읽는지다.
+    auto reads = [&](int red, int green, bool blended) noexcept {
+        const TextureHandle sources[2] = {texture, view ? view.Value() : texture};
+        for (const TextureHandle source : sources) {
+            if (!bench.Render(source)) {
+                return false;
+            }
+
+            const uint8* pixel = bench.Pixel(0);
+            const bool halfBlue = pixel[2] >= 90 && pixel[2] <= 110;
+            if (!NearColor(pixel, red, green, pixel[2], 255) || halfBlue != blended) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const SamplerDesc clamp = slab.sampler;
+    SamplerDesc wrap = clamp;
+    wrap.addressW = AddressMode::Wrap;
+    SamplerDesc bilinear = wrap;
+    bilinear.filter = Filter::Bilinear;
+    Check(reads(0, 255, false), "the creation sampler clamps W");
+    Check(device.SetTextureSampler(texture, wrap).IsOk() && reads(255, 0, false),
+          "SetTextureSampler changes the address mode of a texture and its view");
+    Check(device.SetTextureSampler(texture, bilinear).IsOk() && reads(255, 0, true),
+          "SetTextureSampler changes the filter of a texture and its view");
+    Check(device.SetTextureSampler(texture, clamp).IsOk() && reads(0, 255, false),
+          "SetTextureSampler restores the creation sampler");
+
+    SamplerDesc comparison = clamp;
+    comparison.comparison = true;
+    comparison.compare = CompareFunction::LessEqual;
+    Check(device.SetTextureSampler(texture, comparison).Error() == ErrorCode::InvalidArgument,
+          "SetTextureSampler rejects a comparison sampler on a color texture");
+    if (view) {
+        Check(device.SetTextureSampler(view.Value(), wrap).Error() == ErrorCode::InvalidArgument,
+              "SetTextureSampler rejects a view");
+    }
+
+    auto frame = device.BeginOffscreen(bench.target, {});
+    Check(frame.IsOk(), "SetTextureSampler frame begins");
+    if (frame) {
+        Check(device.SetTextureSampler(texture, wrap).Error() == ErrorCode::Busy,
+              "SetTextureSampler while recording is refused");
+        Check(device.EndFrame().IsOk(), "SetTextureSampler frame ends");
+    }
+
+    Check(reads(0, 255, false), "refused calls keep the sampler");
+    if (view) {
+        device.Retire(view.Value());
+    }
+
+    device.Retire(texture);
+    Check(device.SetTextureSampler(texture, wrap).Error() == ErrorCode::StaleHandle,
+          "SetTextureSampler on a retired texture is stale");
+    bench.Release();
+}
+
 // cube 면 texel 값이다: R = 면 × 40 + 10, G·B = 열·행 × 100 + 50.
 void FillCubeFaces(uint8* faces, uint32 cubes) noexcept {
     for (uint32 cube = 0; cube < cubes; ++cube) {
@@ -959,6 +1049,7 @@ uint32 RunTextureChecks(const char* name, Device& device, Allocator& allocator) 
     backendName = name;
     RunArray(device, allocator);
     RunVolume(device, allocator);
+    RunSetSampler(device);
     RunCube(device, allocator);
     RunCubeArray(device, allocator);
     RunStagingUploads(device, allocator);

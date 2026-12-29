@@ -15,8 +15,10 @@
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/ScopeExit.h>
 #include <Graphics/ConstantBuffer.h>
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
@@ -43,12 +45,16 @@
 #include <Renderer/InstanceCullLists.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/RuntimeVirtualTextureDraws.h>
+#include <Renderer/RuntimeVirtualTexturePageTargets.h>
+#include <Renderer/TerrainVirtualTexture.h>
 #include <Renderer/ShadowViewConstants.h>
 #include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PolyteShadowView.h>
+#include <Renderer/PostCanvasText.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostVisualizeColorGrading.h>
@@ -148,6 +154,7 @@ TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
 TraceScopeName SceneColorHistoryPassName("Renderer.SceneColorHistory");
 TraceScopeName VoxelMaterialPassName("Renderer.VoxelMaterial");
 TraceScopeName RadiaCardCapturePassName("Renderer.RadiaCardCapture");
+TraceScopeName VirtualTexturePagePassName("Renderer.RuntimeVirtualTexturePages");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -601,13 +608,15 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       pathTracingGlassEnergy_(allocator), sparseVolumeTextureGpu_(allocator),
       sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
       temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
-      terrainGrassResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      terrainGrassResults_(allocator), targetDrawResults_(allocator), targetDrawOrder_(allocator),
+      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
       globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
-      layeredVisualize_(allocator), polyteViews_(allocator), polyteShadowLists_(allocator),
+      layeredVisualize_(allocator), polyteViews_(allocator), virtualTextures_(allocator),
+      virtualTextureBindings_(allocator), polyteShadowLists_(allocator),
       polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
       radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
       radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
@@ -626,6 +635,7 @@ void RendererGpu::SetSystemSettings(const RendererSystemSettings& settings) noex
     desc_.voxelConeTracing = settings.voxelConeTracing;
     desc_.volumeLightmapMaxUploadKib = settings.volumeLightmapMaxUploadKib;
     desc_.volumeLightmapSamples = settings.volumeLightmapSamples;
+    virtualTextures_.SetSettings(settings.virtualTexture);
 }
 
 RendererGpu::~RendererGpu() {
@@ -1814,6 +1824,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                    ErrorCodeName(opened.Error()));
     }
 
+    // 픽셀 단계의 저장 이미지가 없는 형식이면 NotFound이고 닫혀 있다.
+    if (auto opened = virtualTextures_.Open(shaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "Runtime virtual texture shaders could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    virtualTextureLimitReported_ = false;
     if (auto opened = OpenPolyteLists(shaders, slots);
         !opened && opened.Error() != ErrorCode::NotFound) {
         Log::Error(LogRenderer, "Polyte cluster list shaders could not be opened: {Error}",
@@ -2154,6 +2172,11 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
         const RendererGpu* self = static_cast<const RendererGpu*>(user);
         return MaterialHasPolytePasses(*self->project_, bundleId, traits);
     };
+    context_.targetDrawShaders = [](void* user, uint64 bundleId,
+                                    const material::MaterialShaderTraitsFixed& traits) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        return MaterialHasRenderTargetDrawPasses(*self->project_, bundleId, traits);
+    };
     // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부): 지금 Project 집합에 있는 묶음은 지금
     // 규칙(Unknown), 없는 묶음만 공급자에 묻는다.
     context_.bundleProvision = [](void* user, uint64 bundleId) noexcept {
@@ -2311,6 +2334,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.targetDrawViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.translucentVelocityViewConstants) {
         block->Release(device);
     }
@@ -2332,6 +2359,14 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.radiaViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.virtualTextureViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.virtualTexturePassConstants) {
         block->Release(device);
     }
 
@@ -3312,6 +3347,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     globalDistanceFields_.Release(retired);
     polyte_.Release(device, retired);
     polyteViews_.Release(device, retired);
+    virtualTextures_.Release(device, retired);
     polyteShadowLists_.Release(device, retired);
     polyteViewLists_.Release(device, retired);
     polyteCardLists_.Release(device, retired);
@@ -3518,9 +3554,11 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
 
     // 줄이기만 하므로 실패하지 않는다.
     (void)decalSkipReports_.TryResize(kept);
+    targetDrawOrder_.Remove(scene);
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
     rayScenes_.RemoveScene(scene, retired);
+    virtualTextures_.RemoveScene(device, scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
     radiaSurfaces_.RemoveScene(scene, retired);
     radiaLighting_.RemoveScene(scene, retired);
@@ -4992,9 +5030,7 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
-    if (!map || !out.textureSlots.TryResize(places) ||
-        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
+    if (!map || !out.ResetTextureSlots(textureCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -5006,15 +5042,7 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
-        for (uint32 slot = 0; slot < textureCount; ++slot) {
-            char name[material::MaterialTextureNameBytes];
-            out.textureSlots[slot * MaterialStageCount + stage] = SlotOrNone(
-                graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
-            FindMaterialSparseVolumeSlots(
-                layout, slot,
-                &out.sparseVolumeSlots[(slot * MaterialStageCount + stage) *
-                                       MaterialSparseVolumeSlotsPerStage]);
-        }
+        out.FindTextureSlots(layout, stage);
     }
 
     out.vertexSet = &vertexSet;
@@ -5035,6 +5063,8 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
             SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingSamplerNames[index]));
     }
 
+    out.feedbackConstantsSlot = SlotOrNone(
+        graphics::FindConstantBufferSlot(*stages[1], VirtualTextureFeedbackConstantsName));
     out.ready = true;
     return Result<void>::Success();
 }
@@ -5068,9 +5098,7 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
-    if (!map || !out.textureSlots.TryResize(places) ||
-        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
+    if (!map || !out.ResetTextureSlots(textureCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -5085,21 +5113,10 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     out.constantSlots[1] = NoMaterialBindingSlot;
     out.sharedWrapSlots[1] = NoMaterialBindingSlot;
     out.sharedClampSlots[1] = NoMaterialBindingSlot;
-    for (uint32 slot = 0; slot < textureCount; ++slot) {
-        char name[material::MaterialTextureNameBytes];
-        out.textureSlots[slot * MaterialStageCount] = SlotOrNone(
-            graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
-        out.textureSlots[slot * MaterialStageCount + 1] = NoMaterialBindingSlot;
-        uint32* sparse =
-            &out.sparseVolumeSlots[slot * MaterialStageCount * MaterialSparseVolumeSlotsPerStage];
-        FindMaterialSparseVolumeSlots(layout, slot, sparse);
-        for (uint32 index = 0; index < MaterialSparseVolumeSlotsPerStage; ++index) {
-            sparse[MaterialSparseVolumeSlotsPerStage + index] = NoMaterialBindingSlot;
-        }
-    }
-
+    out.FindTextureSlots(layout, 0);
     const shader::ShaderBindingLayout noPixelStage(*allocator_);
     out.terrainSlots = FindTerrainBindingSlots(layout, noPixelStage);
+    out.feedbackConstantsSlot = NoMaterialBindingSlot;
     out.compute = true;
     out.computeSet = &set;
     out.computeEntry = entry;
@@ -5137,13 +5154,13 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
                                      &material.depth};
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
-        pass->textureSlots.Clear();
-        pass->sparseVolumeSlots.Clear();
+        pass->ClearTextureSlots();
         pass->ready = false;
     }
 
     material.textures.Clear();
     material.sparseVolumeSlots.Clear();
+    material.virtualTextureSlots.Clear();
     material.hasDepth = false;
     material.ready = false;
 }
@@ -5239,6 +5256,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 새 값(텍스처)의 기록 실패는 앞 값의 실패와 다른 일이므로 다시 알린다.
         current->recordFailureReported = false;
         current->textureMismatchReported = false;
+        current->virtualTextureMismatchReported = false;
         ++materialValueUpdates_;
         graphics::ConstantBufferHandle replaced;
         if (const char* reason = FillMaterialValues(device, *found, *current, replaced);
@@ -5317,11 +5335,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     MaterialGpu* target = entry;
     const auto openBase = [&](const shader::ShaderTypeName& vertexType,
                               const shader::ShaderTypeName& pixelType, MaterialPassShaders& out,
-                              uint32 permutation = 0) noexcept -> const char* {
-        auto vertex =
-            project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput, permutation);
-        auto pixel =
-            project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput, permutation);
+                              uint32 pixelPermutation = 0,
+                              uint32 vertexPermutation = 0) noexcept -> const char* {
+        auto vertex = project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput,
+                                                  vertexPermutation);
+        auto pixel = project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput,
+                                                 pixelPermutation);
         if (!vertex || !pixel) {
             return "base pass shaders are missing from the project shader set";
         }
@@ -5337,7 +5356,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // DeferredDecal 머티리얼은 decal PS만 연다(30.5절 RS7d2 — 메시 pass 타입이 없다).
     const bool decal = found->traits.domain == MaterialDomain::DeferredDecal;
     if (decal) {
-        if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
+        if (const char* reason =
+                PrepareDecalPasses(device, *found, textureCount, renderPaths, *entry)) {
             return fail(reason);
         }
 
@@ -5389,7 +5409,19 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     // 메시 pass가 없는 영역이다.
-    const bool meshless = decal || lightFunction || volume || postProcess;
+    const bool meshless = decal || lightFunction || volume || postProcess ||
+                          found->traits.domain == MaterialDomain::UserInterface;
+
+    // render target에 그리는 pass(Docs/Design/RenderTargetTexture 7.3절)다.
+    if (found->quadReady) {
+        // 이 pass를 열지 못해도 메시는 그린다. 그리기 요청은 hasTargetDraw를 보고 실패한다.
+        if (const char* reason = PrepareTargetDrawPass(*found, textureCount, *entry)) {
+            Log::Error(LogRenderer,
+                       "Render material {Index}:{Generation} cannot be drawn to render targets "
+                       "({Reason})",
+                       id.slot.index, id.slot.generation, reason);
+        }
+    }
 
     // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
     // 실패 원인 또는 nullptr이다.
@@ -5398,33 +5430,40 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             MaterialTraitsForVertexInput(found->traits, meshInput);
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
         const bool translucent = !meshless && TranslucentPassNeeded(traits);
+        // 가상 텍스처의 피드백을 적는 퍼뮤테이션이다(VirtualTexture 7.8절). 정적 조명 정책마다
+        // 있다.
+        const bool feedback = UsesVirtualTextureFeedback(device, traits, 0);
+        const uint32 basePixelPermutation =
+            StaticLightingFeedbackPermutation(StaticLightingPolicy::None, feedback);
         target->receivesStaticLighting = !meshless && StaticLightingPassNeeded(traits);
         // pass의 정적 조명 정책 셰이더도 연다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b).
-        const auto openBaked = [&](StaticLightingPass pass,
-                                   const shader::ShaderTypeName& vertexType,
-                                   const shader::ShaderTypeName& pixelType,
-                                   StaticLightingPassShaders& out) noexcept -> const char* {
+        const auto openBaked =
+            [&](StaticLightingPass pass, const shader::ShaderTypeName& vertexType,
+                const shader::ShaderTypeName& pixelType, StaticLightingPassShaders& out,
+                bool writesFeedback) noexcept -> const char* {
             const shader::ShaderFormatFacts& facts = project_->Library().Facts();
             out.formatIsFull = target->receivesStaticLighting && facts.staticLighting &&
                                !StaticLightingPassFitsFormat(pass, meshInput, facts);
             const auto open = [&](StaticLightingPolicy policy,
                                   MaterialPassShaders& shaders) noexcept -> const char* {
                 return StaticLightingPolicyNeeded(pass, policy, traits, meshInput, facts)
-                           ? openBase(vertexType, pixelType, shaders, static_cast<uint32>(policy))
+                           ? openBase(vertexType, pixelType, shaders,
+                                      StaticLightingFeedbackPermutation(policy, writesFeedback),
+                                      static_cast<uint32>(policy))
                            : nullptr;
             };
             const char* const reason = open(StaticLightingPolicy::Lightmap, out.lightmap);
             return reason != nullptr ? reason : open(StaticLightingPolicy::Volume, out.volume);
         };
         if (translucent) {
-            if (const char* reason =
-                    openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
+            if (const char* reason = openBase(TranslucentVertexType, TranslucentPixelType,
+                                              target->translucent, basePixelPermutation)) {
                 return reason;
             }
 
             if (const char* reason =
                     openBaked(StaticLightingPass::Translucent, TranslucentVertexType,
-                              TranslucentPixelType, target->translucentBaked)) {
+                              TranslucentPixelType, target->translucentBaked, feedback)) {
                 return reason;
             }
 
@@ -5436,8 +5475,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 (renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 auto volumeVertex = project_->FindMaterialEntry(
                     found->bundleId, TranslucentVolumeVertexType.hash, meshInput);
-                auto volumePixel = project_->FindMaterialEntry(
-                    found->bundleId, TranslucentVolumePixelType.hash, meshInput);
+                auto volumePixel =
+                    project_->FindMaterialEntry(found->bundleId, TranslucentVolumePixelType.hash,
+                                                meshInput, basePixelPermutation);
                 if (volumeVertex && volumePixel) {
                     if (!OpenMaterialPass(*project_, volumeVertex.Value(), *project_,
                                           volumePixel.Value(), textureCount,
@@ -5447,7 +5487,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
                     if (const char* reason = openBaked(
                             StaticLightingPass::TranslucentVolume, TranslucentVolumeVertexType,
-                            TranslucentVolumePixelType, target->translucentVolumeBaked)) {
+                            TranslucentVolumePixelType, target->translucentVolumeBaked, feedback)) {
                         return reason;
                     }
 
@@ -5508,13 +5548,13 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterForwardPixelType,
-                                 target->water)) {
+                                 target->water, basePixelPermutation)) {
                     return reason;
                 }
 
                 if (const char* reason =
                         openBaked(StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
-                                  SingleLayerWaterForwardPixelType, target->waterBaked)) {
+                                  SingleLayerWaterForwardPixelType, target->waterBaked, feedback)) {
                     return reason;
                 }
             }
@@ -5522,13 +5562,13 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             if ((renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
-                                 target->waterGBuffer)) {
+                                 target->waterGBuffer, basePixelPermutation)) {
                     return reason;
                 }
 
-                if (const char* reason =
-                        openBaked(StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
-                                  SingleLayerWaterGBufferPixelType, target->waterGBufferBaked)) {
+                if (const char* reason = openBaked(
+                        StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
+                        SingleLayerWaterGBufferPixelType, target->waterGBufferBaked, feedback)) {
                     return reason;
                 }
             }
@@ -5538,14 +5578,14 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         if (!meshless && !translucent && !water &&
             (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
-            if (const char* reason =
-                    openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->base)) {
+            if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
+                                              target->base, basePixelPermutation)) {
                 return reason;
             }
 
             if (const char* reason =
                     openBaked(StaticLightingPass::ForwardOpaque, ForwardOpaqueVertexType,
-                              ForwardOpaquePixelType, target->baseBaked)) {
+                              ForwardOpaquePixelType, target->baseBaked, feedback)) {
                 return reason;
             }
         }
@@ -5555,14 +5595,18 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         if (!meshless && !translucent && !water &&
             (renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
             device.Caps().features.pixelStores) {
+            const bool layeredFeedback =
+                UsesVirtualTextureFeedback(device, traits, LayeredStorageImages);
             if (const char* reason = openBase(LayeredGBufferVertexType, LayeredGBufferPixelType,
-                                              target->layeredGBuffer)) {
+                                              target->layeredGBuffer,
+                                              StaticLightingFeedbackPermutation(
+                                                  StaticLightingPolicy::None, layeredFeedback))) {
                 return reason;
             }
 
-            if (const char* reason =
-                    openBaked(StaticLightingPass::GBuffer, LayeredGBufferVertexType,
-                              LayeredGBufferPixelType, target->layeredGBufferBaked)) {
+            if (const char* reason = openBaked(StaticLightingPass::GBuffer,
+                                               LayeredGBufferVertexType, LayeredGBufferPixelType,
+                                               target->layeredGBufferBaked, layeredFeedback)) {
                 return reason;
             }
 
@@ -5576,12 +5620,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // RN4: Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
             if (!GBufferPassFitsFormat(traits, project_->Library().Facts())) {
                 target->gbufferUnsupported = true;
-            } else if (const char* reason =
-                           openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
+            } else if (const char* reason = openBase(GBufferVertexType, GBufferPixelType,
+                                                     target->gbuffer, basePixelPermutation)) {
                 return reason;
             } else if (const char* bakedReason =
                            openBaked(StaticLightingPass::GBuffer, GBufferVertexType,
-                                     GBufferPixelType, target->gbufferBaked)) {
+                                     GBufferPixelType, target->gbufferBaked, feedback)) {
                 return bakedReason;
             }
         }
@@ -5732,8 +5776,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시와 지형 입력에만 있다.
             auto cardVertex = project_->FindMaterialEntry(
                 found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
-            auto cardPixel = project_->FindMaterialEntry(found->bundleId,
-                                                         RadiaCardCapturePixelType.hash, meshInput);
+            auto cardPixel =
+                project_->FindMaterialEntry(found->bundleId, RadiaCardCapturePixelType.hash,
+                                            meshInput, VirtualTextureFeedbackPermutation(feedback));
             if (cardVertex && cardPixel) {
                 if (!OpenMaterialPass(*project_, cardVertex.Value(), *project_, cardPixel.Value(),
                                       textureCount, target->radia)) {
@@ -5774,6 +5819,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 }
 
                 target->hasTerrainGrass = true;
+            }
+        }
+
+        // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.3절)다. 장치가 픽셀 단계에서
+        // 피드백을 적지 못하면 가상 텍스처를 쓰지 않으므로 열지 않는다(VTD14).
+        if (!meshless && device.Caps().features.pixelStores &&
+            RuntimeVirtualTexturePassNeeded(traits)) {
+            if (const char* reason =
+                    PrepareVirtualTexturePasses(*found, meshInput, textureCount, *target)) {
+                return reason;
             }
         }
 
@@ -5922,6 +5977,7 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
     const material::MaterialArtifact& artifact = *material.artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
     entry.sparseVolumeSlots.Clear();
+    entry.virtualTextureSlots.Clear();
     if (!entry.textures.TryResize(textureCount) || !entry.textureKinds.TryResize(textureCount) ||
         !entry.textureParameters.TryResize(textureCount)) {
         return "out of memory";
@@ -5942,6 +5998,24 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
             entry.textures[slot] = RenderHandle{};
             if (!entry.sparseVolumeSlots.TryPushBack(
                     MaterialSparseVolumeSlot{slot, material.sparseVolumeTextures[reference]})) {
+                return "out of memory";
+            }
+
+            continue;
+        }
+
+        // 가상 텍스처는 번호가 없어도 된다. 비어 있는 것을 묶는다.
+        if (artifact.textures[slot].kind == material::MaterialTextureKind::RuntimeVirtualTexture) {
+            const bool hasReference = reference != material::NoMaterialReference;
+            if (hasReference && reference >= material.virtualTextures.Size()) {
+                return "a virtual texture slot has no reference";
+            }
+
+            entry.textures[slot] = RenderHandle{};
+            const MaterialVirtualTextureSlot virtualTexture{
+                slot, hasReference ? material.virtualTextures[reference] : RenderVirtualTextureId{},
+                artifact.textures[slot].virtualTextureContent, artifact.textures[slot].isAdaptive};
+            if (!entry.virtualTextureSlots.TryPushBack(virtualTexture)) {
                 return "out of memory";
             }
 
@@ -6760,6 +6834,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         terrainGrassResultsFrame_ = renderer_->FrameNumber();
     }
 
+    if (targetDrawResultsFrame_ != renderer_->FrameNumber()) {
+        if (!targetDrawResults_.IsEmpty()) {
+            Log::Error(LogRenderer,
+                       "{Count} render target draw results were not posted (FinishFrame was not "
+                       "called after the graph); they are dropped",
+                       static_cast<uint64>(targetDrawResults_.Size()));
+            targetDrawResults_.Clear();
+        }
+
+        targetDrawResultsFrame_ = renderer_->FrameNumber();
+    }
+
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
     if (!(renderer_->LastScene() == scene) || found == nullptr ||
@@ -6787,6 +6873,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    virtualTextureBindings_.BeginGraph(renderer_->FrameNumber());
+    virtualTextureFeedback_.BeginGraph(renderer_->FrameNumber());
     // sparse volume texture 갱신이 view pass보다 먼저다(48.8절 9 — UE BeginAsyncUpdate 자리).
     if (auto prepared = PrepareSparseVolumeTextures(device, handles, graph, cache, retired);
         !prepared) {
@@ -7702,13 +7790,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.clothVertices.view = clothVerticesView;
-    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
-    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
-                                               *gpuScene, imported, importedTextures, retired);
-        !added) {
-        return added;
-    }
-
     // 머티리얼 noise LUT 시스템 텍스처(21.13절)다. 모든 메시 pass 파라미터(decal 포함)가 이
     // 구조체를 복사한다. 문맥 전이면 머티리얼을 그리지 않으므로 비워 둔다.
     if (!systemTextures_.perlinNoiseGradient.IsNull()) {
@@ -7724,11 +7805,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         parameters->systemTextures.perlinNoise3D.texture = volume.Value();
     }
 
-    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — morph와 천 뒤, 이것을 읽는 첫 pass 앞).
-    if (auto prepared = PrepareRayScene(sceneFrame, scene, *renderScene, buffers, *parameters,
-                                        imported, importedTextures);
-        stopsScene(prepared)) {
-        return prepared;
+    // render target 그리기(Docs/Design/RenderTargetTexture 7.4절)다. 이 장면의 머티리얼이 결과를
+    // 같은 프레임에 읽도록 머티리얼을 그리는 첫 pass보다 앞에 둔다. view가 없어도 그린다.
+    if (!renderer_->TargetDraws().requests.IsEmpty()) {
+        TargetDrawFrame targetDraw{&device, &handles, &graph, &cache, &buffers, &importedTextures};
+        const GraphBufferView targetReads[] = {
+            instanceDataView.Value(), groupViews.groups,       groupViews.custom,
+            skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
+            morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
+        if (auto added = AddTargetDrawPasses(targetDraw, *parameters, targetReads); !added) {
+            return added;
+        }
     }
 
     // 메시 pass(그림자·capture 포함)가 인스턴스 묶음 버퍼 둘(55.4절)과 그 텍스처 둘을 읽는다고
@@ -7832,14 +7919,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // caster 서명이 그대로라 그 메시 그림자가 빠진 채 남는다. 셰이더 없음·Failed처럼 되풀이해도
     // 같은 것은 넣지 않는다(매 프레임 다시 굽지 않게).
     bool drawsRetryable = false;
-    const auto noteRetryable = [&drawsRetryable]() noexcept { drawsRetryable = true; };
+    // 가상 텍스처의 페이지를 기록하는 동안 그 페이지에서 빠진 것이다(Docs/Design/VirtualTexture
+    // 6.6절).
+    Array<RuntimeVirtualTextureWait>* pageMissing = nullptr;
+    bool pageMissingLost = false;
+    const auto notePageMissing = [&](const RuntimeVirtualTextureWait& wait) noexcept {
+        if (pageMissing != nullptr && !AddRuntimeVirtualTextureWait(*pageMissing, 0, wait)) {
+            pageMissingLost = true;
+        }
+    };
+    const auto noteRetryable = [&]() noexcept {
+        drawsRetryable = true;
+        notePageMissing(RuntimeVirtualTextureWait{});
+    };
     // Radia 카드를 기록하는 중인가와 그때 건너뛴 것이 있는가다(37.5g절 RDD45 — 그 카드를 다시
     // 찍는다).
     bool recordingRadiaCards = false;
     bool radiaDrawsPending = false;
-    const auto notePending = [&](RenderResourceState state) noexcept {
+    // 가상 텍스처의 페이지를 기록하는 동안 그 target이다(Docs/Design/VirtualTexture 6.3절).
+    const RuntimeVirtualTexturePageTargets* pageTargets = nullptr;
+    // mesh는 버퍼를 기다리는 메시다. 다른 것이면 null이다.
+    const auto notePending = [&](RenderResourceState state, RenderMeshId mesh = {}) noexcept {
         if (state == RenderResourceState::Pending) {
-            noteRetryable();
+            drawsRetryable = true;
+            notePageMissing(mesh.IsNull() ? RuntimeVirtualTextureWait{}
+                                          : RuntimeVirtualTextureWait::ForMesh(mesh));
             captureDrawsPending = captureDrawsPending || recordingCaptureView;
             radiaDrawsPending = radiaDrawsPending || recordingRadiaCards;
         }
@@ -8225,8 +8329,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 item.cull = batch.cull;
                 item.wireframe = batch.terrainWireframe;
                 TerrainDrawRequest terrainRequest;
-                terrainRequest.blockStart = batch.terrainLodBlock * terrainLodCells;
-                terrainRequest.sampleCount = viewSamples;
+                const bool drawsPage = pass == MeshPass::RuntimeVirtualTexture;
+                terrainRequest.blockStart =
+                    drawsPage ? PackTerrainFixedLod(batch.terrainLod, batch.terrainHeight)
+                              : batch.terrainLodBlock * terrainLodCells;
+                terrainRequest.pageTargets = pageTargets;
+                terrainRequest.skipUnready = drawsPage;
+                terrainRequest.sampleCount = drawsPage ? 1u : viewSamples;
                 terrainRequest.viewConstantSamples = viewConstantSamples;
                 terrainRequest.gbuffer = gbuffer;
                 terrainRequest.attached = gbufferTargets;
@@ -8248,6 +8357,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                       draws.Value()[drawCount], *section.Value(), outcome);
                 if (!recorded) {
                     return Result<Span<const DrawBatch>>::Failure(recorded.Error());
+                }
+
+                // 페이지만 Retry로 적는다. 그림자 캐시의 지형은 이 길로 오지 않는다.
+                if (outcome.incomplete) {
+                    notePageMissing(RuntimeVirtualTextureWait{});
                 }
 
                 captureDrawsPending =
@@ -8276,6 +8390,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 정점을 옮기는 묶음(38.5절·56.4절)은 머티리얼의 그 정점 입력 pass로 그린다. 없으면
             // 엔진 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
             // 않는다. VoxelConeTracing 재질 voxel화와 Radia 카드에는 넣지 않는다(정적 메시만).
+            // 가상 텍스처의 페이지에는 스플라인 메시만 넣는다.
             MaterialGpu* passes = material;
             // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
             if (batch.skinRow != NoSkinRow &&
@@ -8285,7 +8400,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             const Optional<DeformedMeshInput> deformedInput = DeformedInputOf(batch, mesh);
             if (deformedInput.HasValue()) {
-                if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture) {
+                if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture ||
+                    (pass == MeshPass::RuntimeVirtualTexture &&
+                     deformedInput.Value() != DeformedMeshInput::Spline)) {
                     continue;
                 }
 
@@ -8364,6 +8481,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             selection.layered = gbuffer && layeredView;
             selection.lightmap = lightmapAtlas != nullptr;
             selection.volumeLightmap = hasVolumeLightmap && batch.lightmapAtlas.IsNull();
+            if (pass == MeshPass::RuntimeVirtualTexture) {
+                ROCKS_ASSERT(pageTargets != nullptr);
+                selection.virtualTextureOutput = pageTargets->output;
+            }
+
             const MaterialPassShaderChoice choice =
                 ChooseMaterialPassShaders(device.Caps().features, *material, *passes, selection);
             translucentVolumeDrawn = translucentVolumeDrawn || choice.translucentVolume;
@@ -8444,10 +8566,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             RenderResourceState state = RenderResourceState::Ready;
+            // 기다리는 것이 이 메시의 버퍼인가다. 기본 정점 stream이나 덮어쓴 텍스처는 메시를 봐도
+            // 언제 끝나는지 알 수 없다.
+            bool isMeshPending = false;
             for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
                 auto streamState = handles.State(streamHandles[index]);
                 if (!streamState || streamState.Value() != RenderResourceState::Ready) {
                     state = !streamState ? RenderResourceState::Failed : streamState.Value();
+                    isMeshPending = isMeshPending || (state == RenderResourceState::Pending &&
+                                                      layout.sources[index] != DefaultStreamSource);
                 }
             }
 
@@ -8455,6 +8582,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (state == RenderResourceState::Ready &&
                 (!indexState || indexState.Value() != RenderResourceState::Ready)) {
                 state = !indexState ? RenderResourceState::Failed : indexState.Value();
+                isMeshPending = state == RenderResourceState::Pending;
             }
 
             if (meshDraw) {
@@ -8487,7 +8615,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (!streamsReady || state != RenderResourceState::Ready) {
-                notePending(state);
+                notePending(state, meshDraw && isMeshPending ? meshId : RenderMeshId{});
                 if (!streamsReady) {
                     noteRetryable();
                 }
@@ -8510,7 +8638,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MaterialPassStateDesc passState;
             passState.pass = pass;
             passState.cull = batch.cull;
-            passState.material = renderer_->Materials().Find(batch.material);
+            // 페이지는 실제로 그리는 머티리얼이 내는 채널만 연다. 기본 머티리얼로 바꿨으면 그것의
+            // 출력이다.
+            passState.material = renderer_->Materials().Find(
+                pass == MeshPass::RuntimeVirtualTexture ? material->id : batch.material);
+            passState.pageTargets = pageTargets;
             passState.hasDepth = passes->hasDepth;
             passState.gbuffer = gbuffer;
             passState.attached = gbufferTargets;
@@ -8665,6 +8797,252 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<Span<const DrawBatch>>::Success(
             Span<const DrawBatch>(draws.Value().Data(), drawCount));
     };
+
+    // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.7절)다. render target 그리기와 지형
+    // 풀 지도의 뒤, 그림자의 앞이다. 페이지마다 물체를 다시 고르고, 격자 하나에 여럿을 그린 뒤 풀로
+    // 옮긴다.
+    usize virtualTexturePageIndex = 0;
+    RuntimeVirtualTextureDraws surfaceDraws(*allocator_);
+    Array<VirtualTexturePage> surfacePages(*allocator_);
+    Array<DrawBatch> surfaceBatches(*allocator_);
+    Array<RuntimeVirtualTextureWait> surfaceMissing(*allocator_);
+    const auto addSurfacePages =
+        [&](const RuntimeVirtualTexturePaint& paint, const RuntimeVirtualTexturePageGrid& grid,
+            Span<const VirtualTexturePageTarget> pages) noexcept -> Result<void> {
+        const RuntimeVirtualTextureShape& shape = paint.surface->shape;
+        auto textures = RuntimeVirtualTexturePageGpu::CreateTextures(
+            graph, grid,
+            ChooseRuntimeVirtualTexturePageTargets(device, shape.values.content, shape.layout));
+        if (!textures) {
+            return Result<void>::Failure(textures.Error());
+        }
+
+        GraphPassAccesses accesses(graph);
+        textures.Value().Declare(accesses, shape.values.clearTextures);
+        surfacePages.Clear();
+        for (const VirtualTexturePageTarget& page : pages) {
+            if (auto added = surfacePages.TryPushBack(page.page); !added) {
+                return added;
+            }
+        }
+
+        surfaceDraws.Clear();
+        if (auto built = AppendRuntimeVirtualTextureDraws(
+                {*renderScene, *gpuScene, renderer_->Meshes(), renderer_->Materials(), handles},
+                *paint.surface, surfacePages.View(), device.Caps().limits.texelBufferElements,
+                *allocator_, surfaceDraws);
+            !built) {
+            return built;
+        }
+
+        if (surfaceDraws.undrawn != 0 && !virtualTextureLimitReported_) {
+            virtualTextureLimitReported_ = true;
+            Log::Error(LogRenderer,
+                       "Runtime virtual texture pages left out {Count} instances over the device's "
+                       "buffer limit (reported once)",
+                       surfaceDraws.undrawn);
+        }
+
+        // 인스턴스 목록만 다르다. 지형만 그리면 목록이 비어 화면의 것을 그대로 둔다. 그릴 것이
+        // 없으면 지우기만 한다.
+        MeshPassParameters* pageParameters = parameters;
+        if (!surfaceDraws.indices.IsEmpty()) {
+            auto indexRead =
+                UploadUintBuffer(graph, surfaceDraws.indices.View(), "VirtualTextureInstances");
+            pageParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!indexRead || pageParameters == nullptr) {
+                return Result<void>::Failure(!indexRead ? indexRead.Error()
+                                                        : ErrorCode::OutOfMemory);
+            }
+
+            *pageParameters = *parameters;
+            pageParameters->sceneResources.instanceIndices.view = indexRead.Value();
+        }
+
+        if (!surfaceDraws.batches.IsEmpty()) {
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(pageParameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+        }
+
+        const uint32 sceneConstantSamples = viewConstantSamples;
+        pageTargets = &textures.Value().targets;
+        pageMissing = &surfaceMissing;
+        viewConstantSamples = 1;
+        ROCKS_ON_SCOPE_EXIT {
+            pageTargets = nullptr;
+            pageMissing = nullptr;
+            viewConstantSamples = sceneConstantSamples;
+        };
+        surfaceBatches.Clear();
+        for (uint32 cell = 0; cell < static_cast<uint32>(pages.Size()); ++cell) {
+            const RuntimeVirtualTexturePageDraws& range = surfaceDraws.pages[cell];
+            surfaceMissing.Clear();
+            pageMissingLost = !surfaceMissing.TryAppend(
+                surfaceDraws.waits.View().Slice(range.firstWait, range.waitCount));
+            auto recorded = recordMaterialDraws(
+                MeshPass::RuntimeVirtualTexture,
+                surfaceDraws.batches.View().Slice(range.firstBatch, range.batchCount), accesses);
+            if (!recorded) {
+                return Result<void>::Failure(recorded.Error());
+            }
+
+            // 덜 그린 것을 기억하지 못하면 이 프레임의 페이지를 버린다.
+            if (pageMissingLost) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (auto kept = virtualTextures_.SetMissing(paint, pages[cell], surfaceMissing.View());
+                !kept) {
+                return kept;
+            }
+
+            if (recorded.Value().IsEmpty()) {
+                continue;
+            }
+
+            const auto place =
+                OpenVirtualTexturePage(sceneFrame, buffers, shape, pages[cell].page, grid, cell,
+                                       views[0].constants, virtualTexturePageIndex++);
+            if (!place) {
+                return Result<void>::Failure(place.Error());
+            }
+
+            for (DrawBatch draw : recorded.Value()) {
+                draw.viewport = place.Value().viewport;
+                draw.scissor = place.Value().scissor;
+                draw.bindings = place.Value().bindings;
+                if (auto pushed = surfaceBatches.TryPushBack(draw); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        auto draws = graph.Arena().TryNewArray<DrawBatch>(surfaceBatches.Size());
+        auto failures = graph.Arena().TryNew<PassFailures>();
+        if (!draws || !failures) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < surfaceBatches.Size(); ++index) {
+            draws.Value()[index] = surfaceBatches[index];
+        }
+
+        // 그리기마다 자기 상수와 viewport를 묶는다.
+        SharedConstantBindings passBindings(*slots_);
+        const IntVec2 gridSize = grid.Size();
+        const MeshPassRecord record{
+            Span<const DrawBatch>(draws.Value().Data(), surfaceBatches.Size()),
+            passBindings,
+            shadowShaders_.slotMap,
+            shadowShaders_.resourceMap.Get(),
+            pageParameters,
+            graphics::Viewport{0.0f, 0.0f, static_cast<float>(gridSize.x),
+                               static_cast<float>(gridSize.y), 0.0f, 1.0f},
+            graphics::ScissorRect{0, 0, static_cast<uint32>(gridSize.x),
+                                  static_cast<uint32>(gridSize.y)},
+            failures.Value(),
+            "runtime virtual texture pass"};
+        if (auto added = graph.AddPass(
+                VirtualTexturePagePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                [record,
+                 failures = virtualTextures_.DrawFailures()](GraphPassContext& pass) noexcept {
+                    ExecuteMeshPass(pass, record);
+                    platform::AtomicFetchAdd(failures, record.failures->bindFailures);
+                });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        return virtualTextures_.AddStorePasses(sceneFrame, paint, textures.Value(), pages);
+    };
+    const auto addVirtualTexturePages = [&]() noexcept -> Result<void> {
+        if (auto updated = virtualTextures_.Update(sceneFrame, *renderer_->FindScene(scene),
+                                                   renderer_->Materials(), renderer_->Meshes(),
+                                                   materials && !views.IsEmpty());
+            !updated) {
+            return updated;
+        }
+
+        for (const RuntimeVirtualTexturePaint& paint : virtualTextures_.Paints()) {
+            const uint32 tileSize = paint.surface->shape.layout.pool.PaddedTileSize();
+            const usize capacity =
+                RuntimeVirtualTexturePageGrid::Capacity(device.Caps().limits, tileSize);
+            if (capacity == 0) {
+                // 이런 타일의 풀은 만들어지지 않는다.
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            for (usize first = 0; first < paint.pages.Size(); first += capacity) {
+                const Span<const VirtualTexturePageTarget> pages =
+                    paint.pages.Slice(first, math::Min(capacity, paint.pages.Size() - first));
+                const auto grid = RuntimeVirtualTexturePageGrid::Make(
+                    device.Caps().limits, tileSize, static_cast<uint32>(pages.Size()));
+                if (auto added = addSurfacePages(paint, grid, pages); !added) {
+                    return added;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    // 가상 텍스처만의 실패로 화면을 잃지 않는다. 이 프레임에는 묶지 않을 뿐이다.
+    if (auto added = addVirtualTexturePages(); !added) {
+        virtualTextures_.FailPages(scene, added.Error());
+    }
+
+    // 여기부터 머티리얼이 이 장면의 가상 텍스처를 읽는다. 앞의 pass는 결과를 여러 프레임에 걸쳐
+    // 쓰거나 페이지 자체를 그리므로 비어 있는 것을 읽었다(VirtualTexture 7.8절).
+    virtualTextures_.OpenBindings(sceneFrame, scene, virtualTextureBindings_);
+    ROCKS_ON_SCOPE_EXIT {
+        virtualTextureBindings_.CloseScene();
+    };
+
+    // 화면을 그리는 view마다, 그리고 Radia 카드의 캡처 atlas에 피드백의 자리를 준다. capture는 찍는
+    // 순간이 한 번이라 적지 않는다.
+    const usize radiaCardFeedbackView = views.Size();
+    auto feedbackSizes = graph.Arena().TryNewArray<IntVec2>(views.Size() + 1);
+    if (!feedbackSizes) {
+        return Result<void>::Failure(feedbackSizes.Error());
+    }
+
+    for (usize index = 0; index < views.Size(); ++index) {
+        const RenderViewResult& view = views[index];
+        feedbackSizes.Value()[index] =
+            view.reflectionCapture || view.skyLightCapture ? IntVec2(0, 0) : view.view.renderSize;
+    }
+
+    const RadiaScene* const capturedCards = renderer_->Radia().FindScene(scene);
+    const int32 cardAtlasSize =
+        capturedCards != nullptr && !capturedCards->SurfaceCache().Captures().IsEmpty()
+            ? static_cast<int32>(capturedCards->SurfaceCache().CapturePages() *
+                                 RadiaPhysicalPageSize)
+            : 0;
+    feedbackSizes.Value()[radiaCardFeedbackView] = IntVec2(cardAtlasSize, cardAtlasSize);
+    virtualTextures_.OpenFeedback(sceneFrame, scene, feedbackSizes.Value(),
+                                  virtualTextureFeedback_);
+    ROCKS_ON_SCOPE_EXIT {
+        virtualTextureFeedback_.CloseScene();
+    };
+
+    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
+    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
+                                               *gpuScene, imported, importedTextures, retired);
+        !added) {
+        return added;
+    }
+
+    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — morph와 천 뒤, 이것을 읽는 첫 pass 앞).
+    if (auto prepared = PrepareRayScene(sceneFrame, scene, *renderScene, buffers, *parameters,
+                                        imported, importedTextures);
+        stopsScene(prepared)) {
+        return prepared;
+    }
 
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — Fourier 계수 두 면을 한 2D 배열에, 층 = 2 × atlas
     // 번호 + 면, 없으면 null)다. 읽는 pass는 useTranslucentShadowAtlas로 묶는다(없으면 빈 atlas).
@@ -9626,6 +10004,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 카드 View의 표본 수는 1이다.
         viewConstantSamples = 1;
         recordingRadiaCards = true;
+        virtualTextureFeedback_.SelectView(radiaCardFeedbackView);
         usize pageBlockIndex = 0;
         // 페이지 하나의 View 상수를 만들고 그릴 자리를 정한다. views가 비었으면 부르지 않는다.
         struct CardPageTarget {
@@ -9803,6 +10182,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        virtualTextureFeedback_.SelectNone();
         // 옛 조명은 페이지를 옮기기 전에 읽고, 새 색으로 다시 합쳐 쓴다(37.5h절 4.1).
         if (auto moved = radiaLighting_.RecordMove(sceneFrame, radiaScene->SurfaceCache(), scene);
             !moved) {
@@ -10362,6 +10742,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
+        virtualTextureFeedback_.SelectView(viewIndex);
         // capture view는 자기 그림자 묶음의 atlas를 바로 앞에서 그린다(53.3절 RS-T19). 화면 view는
         // capture view 뒤에 오므로 묶음 0의 atlas로 되돌린다.
         if (view.shadowGroup != 0) {
@@ -10812,16 +11193,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool rayTracedIndirect =
             rayTracedReflections || view.view.indirectLighting.gi == DynamicGiMethod::RayTraced;
         const bool overlapView = view.view.stationaryLightOverlap;
-        prepass = overlapView || (!viewModePassView &&
-                                  (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
+        const bool steadyPrepass =
+            overlapView ||
+            (!viewModePassView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
                                    gatherForcesPrepass || viewSamples > 1 || layeredView));
+        // 자르는 머티리얼이 가상 텍스처의 피드백을 적으면 깊이 pass가 있어야 한다(VirtualTexture
+        // 7.8절). 이 까닭은 물체가 드나들 때마다 바뀌므로, 화면 AO와 occlusion culling과 voxel
+        // 확산은 steadyPrepass로 정한다.
+        prepass = steadyPrepass ||
+                  (!viewModePassView && drawMaterials && FeedbackNeedsDepthPass(device, view));
 
         // 확산 간접광을 모으거나 voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로
         // 더한다(30.6.5절). 앞에서 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을
         // 묶는다.
         const bool replacesBakedDiffuse =
             drawMaterials && (DynamicGiReplacesBakedDiffuse(view.view.indirectLighting) ||
-                              DrawsVoxelDiffuse(buffers, view, deferred, prepass));
+                              DrawsVoxelDiffuse(buffers, view, deferred, steadyPrepass));
         if (replacesBakedDiffuse) {
             ViewConstants constants = view.constants;
             constants.msaaSampleCount = viewConstantSamples;
@@ -11067,7 +11454,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             culling.flags = flags.Value();
         }
 
-        // occlusion 허용(27.5절): prepass 켬 ∧ CPU 몫(설정·이어짐·크기) ∧ 직전 HZB 있음.
+        // occlusion 허용(27.5절): 정한 prepass 켬 ∧ CPU 몫(설정·이어짐·크기) ∧ 직전 HZB 있음.
         RendererHzbHandles previousHzb;
         for (const HzbEntry& entry : buffers.previousHzb) {
             if (entry.view == view.view.id) {
@@ -11075,7 +11462,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        const bool occlusion = prepass && view.occlusionFromHistory && !previousHzb.IsNull();
+        const bool occlusion = steadyPrepass && view.occlusionFromHistory && !previousHzb.IsNull();
         // 단계 view 값(translated world → clip 네 행, 카메라 위치 상위·하위, 지금 카메라 위치
         // 상위·하위)과 투영 상수다.
         const auto cullView = [&](const shader::ShaderFloat4x4& toClip,
@@ -11708,7 +12095,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Success();
             }
 
-            if (!deferred && !prepass) {
+            if (!deferred && !steadyPrepass) {
                 // UE forward는 base pass 앞 HZB가 없으면 화면 AO가 없다(CL:539·649).
                 if (!ambientOcclusionForwardPrepassReported_) {
                     Log::Info(LogRenderer,
@@ -13691,7 +14078,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // VoxelConeTracing voxel AO(36.4a절 VC3b — base pass가 읽는 화면 AO 자리)다.
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
-                        graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
+                        graph, cache, buffers, view, false, steadyPrepass, bindings, depth.Value(),
                         GraphTexture{}, GraphTexture{}, output.velocity, aoWhite,
                         forwardIndirectOcclusion, viewIrradiance, viewSpecular,
                         viewTranslucencyVolume, retired);
@@ -13920,7 +14307,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // VoxelConeTracing voxel AO(36.4a절 VC3b — 화면 AO 자리를 바꾼다)다.
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
-                        graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
+                        graph, cache, buffers, view, true, steadyPrepass, bindings, depth.Value(),
                         output.gbufferA, output.gbufferB, output.velocity, aoWhite, screenAo,
                         viewIrradiance, viewSpecular, viewTranslucencyVolume, retired);
                     !added) {
@@ -18875,6 +19262,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (!written) {
                     GraphImportOptions targetImport;
                     targetImport.finalAccess = graphics::ResourceAccess::SrvGraphics;
+                    // render target 에셋은 mip이 있을 수 있다(그리는 것은 mip 0이다).
+                    if (auto resource = handles.Texture(RenderHandle{view.view.outputTarget.slot});
+                        resource) {
+                        if (auto shape = device.GetTextureSubresources(resource.Value()); shape) {
+                            targetImport.mipLevels = shape.Value().mipLevels;
+                            targetImport.slices = shape.Value().slices;
+                        }
+                    }
+
                     auto target = graph.ImportTexture(RenderHandle{view.view.outputTarget.slot},
                                                       "ViewOutputTarget", targetImport);
                     if (!target) {
@@ -19021,6 +19417,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 나머지 자리의 후처리 머티리얼(51.9.6절 PP6c)이다.
             if (drawsPostMaterials) {
                 post.materials = &postMaterials;
+            }
+
+            // 렌더 통계의 글자(Docs/Design/VirtualTexture 9.1.5절)다. 화면을 그리는 view에만
+            // 적는다.
+            PostCanvasText overlayText;
+            if (virtualTextures_.ShowsStatistics() && !view.skyLightCapture &&
+                !view.reflectionCapture) {
+                virtualTextures_.AddStatisticsText(device, scene, PostChainScreenSize(post),
+                                                   overlayText);
+                post.overlayText = &overlayText;
             }
 
             auto chain = AddPostChainPasses(graph, cache, post_, post);

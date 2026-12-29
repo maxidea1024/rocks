@@ -125,7 +125,8 @@ private:
 struct MeshBench {
     explicit MeshBench(WorldKind kind = WorldKind::Game,
                        Span<const WorldSubsystemType> extraSubsystems = {},
-                       WorkerScheduler* scheduler = nullptr) noexcept
+                       WorkerScheduler* scheduler = nullptr,
+                       config::ConfigContext* settings = nullptr) noexcept
         : types(allocator), modules(types, allocator) {
         if (!RegisterProceduralMeshTypes(modules)) {
             return;
@@ -144,6 +145,7 @@ struct MeshBench {
         desc.kind = kind;
         desc.subsystems = subsystems.View();
         desc.gcScheduler = scheduler;
+        desc.settings = settings;
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!made || !made.Value()->Initialize()) {
             return;

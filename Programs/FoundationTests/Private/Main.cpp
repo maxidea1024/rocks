@@ -72,6 +72,29 @@ static int (*objectObserverNegativeControl)(uint32) noexcept = nullptr;
 static int (*requiredCheckNegativeControl)(uint32) noexcept = nullptr;
 static int (*objectSlotHoldNegativeControl)(uint32) noexcept = nullptr;
 
+// filter는 쉼표로 나눈 부분 문자열들이다. name이 하나라도 담고 있으면 참이다. 빈 filter는 모두
+// 고른다. 한 프로세스에서 여러 묶음을 돌려 프로세스를 띄우는 시간을 아낀다.
+static bool MatchesFilter(const char* name, const char* filter) noexcept {
+    for (;;) {
+        const usize length = strcspn(filter, ",");
+        for (const char* at = name;; ++at) {
+            if (strncmp(at, filter, length) == 0) {
+                return true;
+            }
+
+            if (*at == '\0') {
+                break;
+            }
+        }
+
+        if (filter[length] == '\0') {
+            return false;
+        }
+
+        filter += length + 1;
+    }
+}
+
 // 상위 계층 시험(엔진 모듈)이 등록하는 추가 process probe 모드다. Core 계층
 // probe(RunProcessProbe)는 엔진 모듈을 모르므로 엔진 시험은 자기 probe를 이름으로 등록한다.
 struct RegisteredProcessProbe {
@@ -486,7 +509,7 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
             return test::failures == 1 ? 1 : 3;
         } else {
-            fprintf(stderr, "Usage: FoundationTests [--list] [--filter text] [--seed N] "
+            fprintf(stderr, "Usage: FoundationTests [--list] [--filter text[,text...]] [--seed N] "
                             "[--repeat N] [--json path] [--crash-dir path] "
                             "[--working-directory path]\n");
             return 2;
@@ -495,11 +518,11 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
     // 한 번에 고를 수 있는 시험 수의 상한이다. 시험 본문이 이 스레드 스택을 쓰므로 표는 정적
     // 저장소에 둔다.
-    constexpr usize MaxRunnableTests = 32768;
+    constexpr usize MaxRunnableTests = 65536;
     static test::TestCase* cases[MaxRunnableTests]{};
     usize count = 0;
     for (test::TestCase* test = test::first; test != nullptr; test = test->next) {
-        if (strstr(test->name, filter) == nullptr) {
+        if (!test::MatchesFilter(test->name, filter)) {
             continue;
         }
 

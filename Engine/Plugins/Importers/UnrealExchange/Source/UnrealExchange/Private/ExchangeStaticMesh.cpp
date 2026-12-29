@@ -392,6 +392,12 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
              SettingRow::DistanceFieldSelfShadowBias},
             {OptBool(Member(root, "GenerateMeshDistanceField"), spec.generateMeshDistanceField),
              SettingRow::GenerateMeshDistanceField},
+            {OptBool(Member(root, "SupportUniformlyDistributedSampling"),
+                     spec.supportUniformlyDistributedSampling),
+             SettingRow::SupportUniformlyDistributedSampling},
+            {OptBool(Member(root, "SupportPhysicalMaterialMasks"),
+                     spec.supportPhysicalMaterialMasks),
+             SettingRow::SupportPhysicalMaterialMasks},
         };
 
         for (const Check& check : checks) {

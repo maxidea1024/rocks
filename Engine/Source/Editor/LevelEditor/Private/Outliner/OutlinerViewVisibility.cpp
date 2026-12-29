@@ -35,8 +35,9 @@ bool OutlinerView::IsRowVisible(uint64 key) const noexcept {
 }
 
 bool OutlinerView::HasRowEye(uint64 key) const noexcept {
+    // 게임 World에는 편집기 숨김이 없다(54.4절).
     const uint32 index = model_.FindByKey(key);
-    return !model_.IsFolder(index) || model_.Item(index).containsActors;
+    return !ShowsTryout() && (!model_.IsFolder(index) || model_.Item(index).containsActors);
 }
 
 Result<void> OutlinerView::AppendRowActors(uint64 key, Array<ObjectHandle>& out) const noexcept {
@@ -56,7 +57,7 @@ Result<void> OutlinerView::AppendRowActors(uint64 key, Array<ObjectHandle>& out)
 bool OutlinerView::BeginVisibilityPaint(uint64 key, Vec2 window) noexcept {
     EndVisibilityPaint();
     const OutlinerEditTarget target = Target();
-    if (!tree_ || !target.IsValid()) {
+    if (!tree_ || !target.AllowsStructure()) {
         return false;
     }
 

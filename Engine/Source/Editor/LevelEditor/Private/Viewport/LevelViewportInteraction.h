@@ -61,6 +61,9 @@ public:
     // 활성 모드 mode(Selection이면 null)가 곧 끝난다: 모드가 쥔 누름·키·hover와 gizmo 끌기를
     // 끝낸다. 그 단추와 키를 실제로 뗄 때까지 끌기와 뗌을 버린다.
     void EndMode(EditorMode* mode) noexcept;
+    // 활성 모드를 건너뛴다(조종을 놓은 화면 — 54장 STD396). 켜면 모드가 쥔 것을 EndMode와 같이
+    // 끝내고, 그동안 모드가 없는 viewport와 같다. 그동안의 EndMode는 아무 일도 하지 않는다.
+    void SkipModes(bool skips) noexcept;
     // 마지막 포인터 자리를 새 모드와 gizmo에 다시 준다(마우스를 움직이지 않고 모드를 바꿈).
     void RefreshHover() noexcept;
 
@@ -130,6 +133,7 @@ private:
     Optional<EditorViewportPointer> hover_;
     // 모드가 마지막으로 받은 hover가 빈 값이 아닌지다.
     bool isModeHovered_ = false;
+    bool skipsModes_ = false;
     ClickHandler onClick_;
     MarqueeHandler onMarquee_;
     YieldQuery yields_;

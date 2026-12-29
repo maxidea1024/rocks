@@ -20,7 +20,7 @@ class ScriptProgram;
 //       if (auto held = director_.Choose(assets, program, type); !held) { return held; }
 //   }
 //   (void)director_.Refresh(assets, program);   // reload를 적용한 뒤
-class ScriptDirectorAssets final {
+class ROCKS_SCRIPTGAME_API ScriptDirectorAssets final {
 public:
     explicit ScriptDirectorAssets(Allocator& allocator) noexcept : held_(allocator) {
     }

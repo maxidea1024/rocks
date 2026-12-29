@@ -282,6 +282,20 @@ struct TextureRecord {
     SlotHandle heap;
 };
 
+// 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
+inline TextureDesc DescribeRecord(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = TextureArraySizeFromSlices(record.dimension, record.slices);
+    desc.format = record.format;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 // mip level 하나의 데이터 byte다(모든 slice·깊이 면, TextureMipBytes와 같은 값).
 inline uint64 MipBytes(const TextureRecord& record, uint32 level) noexcept {
     const uint64 image = PixelFormatImageBytes(record.format, MipExtent(record.width, level),
@@ -686,9 +700,10 @@ public:
     // 2D texture SRV를 쓴다. plane은 깊이·스텐실·비디오 plane 선택이다.
     // 패스 끝 MSAA resolve다(EndFrame, 잠금 안).
     void ResolveAttachments() noexcept;
-    // attachment (mip, slice)의 RTV·DSV를 handle 칸에 쓴다(3D RTV의 slice는 깊이 면 z).
+    // attachment (mip, slice)의 RTV·DSV를 handle 칸에 쓴다(3D RTV의 slice는 깊이 면 z). RTV는
+    // sliceCount로 이어진 층이나 깊이 면을 함께 담을 수 있다.
     void WriteRenderTargetView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
-                               D3D12_CPU_DESCRIPTOR_HANDLE handle) noexcept;
+                               D3D12_CPU_DESCRIPTOR_HANDLE handle, uint32 sliceCount = 1) noexcept;
     void WriteDepthStencilView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
                                bool readOnly, D3D12_CPU_DESCRIPTOR_HANDLE handle) noexcept;
     Result<TextureHandle> CreateWritableTextureView(TextureHandle texture, TextureRecord& source,
@@ -753,6 +768,9 @@ public:
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
 
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
+
     Result<GpuFencePoint> SubmitUploads() noexcept override;
 
     UploadStats UploadStatistics() const noexcept override;
@@ -774,7 +792,8 @@ public:
 
     StagingStats StagingStatistics() const noexcept override;
 
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
 
     Result<bool> TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept override;
 
@@ -838,6 +857,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
 
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -1218,7 +1239,8 @@ private:
     void CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32 slice, uint32 subresource,
                          ID3D12Resource* source,
                          const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint, bool restore,
-                         uint32 destinationX = 0, uint32 destinationY = 0) noexcept;
+                         uint32 destinationX = 0, uint32 destinationY = 0,
+                         uint32 destinationZ = 0) noexcept;
 
     // 빈틈 없는 행의 픽셀(mip firstMip부터 count개, mip 안은 slice·깊이 면 순서, 이미지 안은 plane
     // 순서 — TextureDesc 초기 픽셀 배치)을 장치 행 정렬로 ring에
@@ -1231,12 +1253,19 @@ private:
 
     void AssignPendingUploads(uint64 value) noexcept;
 
-    // 텍스처 mip 하나·slice 하나의 plane 하나를 readback 버퍼로 복사하는 기록을 쌓고 바로
-    // 제출한다(잠금 안). 3D면 그 mip의 모든 깊이 면이다. requireRenderTarget이면 RenderTarget
-    // 텍스처만 받는다(ReadPixels·RequestReadback 계약).
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel = 0,
-                                                  uint32 plane = 0, bool requireRenderTarget = true,
-                                                  uint32 slice = 0) noexcept;
+    // readback이 고르는 원본이다.
+    enum class ReadbackSource : uint8 {
+        // RenderTarget 텍스처의 이미지 한 장(ReadPixels·RequestReadback). 3D의 layer는 깊이 면이다.
+        TargetImage,
+        // 어떤 텍스처든 mip 하나의 배열 slice 하나(ReadTexture). 3D면 그 mip의 모든 깊이 면이다.
+        MipSlice
+    };
+
+    // 텍스처 mip 하나·layer 하나의 plane 하나를 readback 버퍼로 복사하는 기록을 쌓고 바로
+    // 제출한다(잠금 안).
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer, ReadbackSource from,
+                                                  uint32 plane = 0) noexcept;
 
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
 
@@ -1321,6 +1350,8 @@ private:
                             uint64 sourceOffset, uint64 size) noexcept override;
 
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                   const TextureCopyRegion& region) noexcept override;
 
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
     Result<void> BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept override;

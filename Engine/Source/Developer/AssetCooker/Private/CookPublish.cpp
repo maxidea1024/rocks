@@ -4,12 +4,15 @@
 #include <AssetCooker/CookLocalizedVariants.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>
 
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogCookPublish{"AssetCooker"};
 
 // 경로 조립 버퍼의 인라인 크기다(짧은 경로만 — 쿠킹 경로는 대개 allocator로 자란다. 경로 조립은
 // 파일 IO에 비해 싸다).
@@ -77,6 +80,7 @@ Result<void> CopyEntry(const CookedManifestEntry& source, CookedManifestEntry& o
     out.optionalSidecarBytes = source.optionalSidecarBytes;
     out.optionalSidecarHash = source.optionalSidecarHash;
     out.cookKey = source.cookKey;
+    out.contentHash = source.contentHash;
     out.flags = source.flags;
     if (auto assigned = out.pathHint.TryAssign(source.pathHint.View()); !assigned) {
         return assigned;
@@ -101,6 +105,44 @@ Result<void> CopyEntry(const CookedManifestEntry& source, CookedManifestEntry& o
         }
 
         (void)out.bundles.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+
+// 해시가 있어야 하는데 없거나 그 반대인 첫 항목을 out에 둔다(없으면 null). 항목을 옮기는 길 하나가
+// 해시를 빠뜨리면 조용히 0이 되어 서버와 클라이언트가 다른 것을 알아채지 못한다. processors가
+// null이면 보지 않는다. 오류: 처리기 조회 오류(NotFound 밖).
+Result<void> FindInvalidContentHash(const CookedManifest& manifest,
+                                    const CookProcessorTable* processors,
+                                    const CookedManifestEntry*& out) noexcept {
+    out = nullptr;
+    if (processors == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const CookedManifestEntry& entry : manifest.entries) {
+        auto processor = processors->Find(entry.type);
+        if (!processor) {
+            // 부분 쿠킹이 이어받은, 지금은 등록하지 않은 타입이다. 이 빌드가 읽을 수 없으므로
+            // 서버와 클라이언트가 다르게 읽을 것도 없다.
+            if (processor.Error() == ErrorCode::NotFound) {
+                continue;
+            }
+
+            return Result<void>::Failure(processor.Error());
+        }
+
+        const bool expected = processor.Value()->HasContentHash();
+        if (expected == !(entry.contentHash == ContentHash{})) {
+            continue;
+        }
+
+        Log::Error(LogCookPublish, "{Path} ({Id}) {Problem} a content hash; cook it again",
+                   entry.pathHint.View(), entry.asset,
+                   expected ? "lost" : "is not expected to have");
+        out = &entry;
+        return Result<void>::Success();
     }
 
     return Result<void>::Success();
@@ -415,6 +457,7 @@ Result<void> CookPublisher::AddEntry(const CookedPackage& package) noexcept {
     entry.optionalSidecarBytes = package.optionalSidecar.Size();
     entry.optionalSidecarHash = package.optionalSidecarHash;
     entry.cookKey = package.cookKey;
+    entry.contentHash = package.contentHash;
     entry.flags = package.flags;
     if (auto assigned = entry.pathHint.TryAssign(package.pathHint); !assigned) {
         return assigned;
@@ -859,6 +902,7 @@ Result<void> CookPublisher::Reuse(const CookedManifestEntry& existing, const Coo
     entry.optionalSidecarBytes = existing.optionalSidecarBytes;
     entry.optionalSidecarHash = existing.optionalSidecarHash;
     entry.cookKey = existing.cookKey;
+    entry.contentHash = existing.contentHash;
     entry.flags = target.primary ? static_cast<uint32>(CookedManifestFlags::PrimaryAsset) : 0u;
     if (auto assigned = entry.pathHint.TryAssign(pathHint); !assigned) {
         return assigned;
@@ -1283,6 +1327,18 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
         return filled;
     }
 
+    const CookedManifestEntry* wrong = nullptr;
+    if (auto checked = FindInvalidContentHash(manifest, config_.processors, wrong); !checked) {
+        return checked;
+    }
+
+    if (wrong != nullptr) {
+        return Refuse(AssetDiagnosticCode::InvalidContentHash, wrong->asset, {},
+                      ErrorCode::InvalidArgument);
+    }
+
+    // 이번에 쿠킹하지 않은 항목까지 넣어야 부분 쿠킹의 해시가 전체 쿠킹과 같다.
+    manifest.contentHash = ComputeCookedContentHash(manifest);
     if (config_.hardDependencyBudgetBytes != 0) {
         const usize before = diagnostics_.Size();
         if (auto checked =

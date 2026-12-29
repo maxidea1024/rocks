@@ -274,6 +274,15 @@ Result<void> SimplifyInPlace(const WorkMesh& work, Span<const uint8> flags,
     return out.indices.TryResize(static_cast<usize>(reduced.Value().triangleCount) * 3);
 }
 
+uint8 HighestLevel(Span<const uint8> levels) noexcept {
+    uint8 highest = 0;
+    for (const uint8 level : levels) {
+        highest = math::Max(highest, level);
+    }
+
+    return highest;
+}
+
 Result<void> Simplify(const WorkMesh& work, const SimplifyOptions& options, uint32 targetTriangles,
                       Allocator& scratch, Attempt& out) noexcept {
     out.positions.Clear();
@@ -286,25 +295,29 @@ Result<void> Simplify(const WorkMesh& work, const SimplifyOptions& options, uint
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const bool holds = !options.heldVertices.IsEmpty() && options.holdError > 0.0f;
-    if (holds) {
-        Array<uint8> flags(scratch);
+    // 낮은 단계부터 푼다. 뒤 단계의 허용 오차가 더 크므로 out.error도 커지기만 한다.
+    const uint8 levels = options.holdError > 0.0f ? HighestLevel(options.heldVertices) : uint8{0};
+    const usize targetIndices = static_cast<usize>(targetTriangles) * 3;
+    Array<uint8> flags(scratch);
+    for (uint8 level = 1; level <= levels && (level == 1 || out.indices.Size() > targetIndices);
+         ++level) {
+        flags.Clear();
         if (auto copied = flags.TryAppend(work.flags.View()); !copied) {
             return copied;
         }
 
         for (usize vertex = 0; vertex < flags.Size(); ++vertex) {
-            flags[vertex] |= options.heldVertices[vertex] != 0 ? MeshSimplifyVertexLocked : 0;
+            flags[vertex] |= options.heldVertices[vertex] >= level ? MeshSimplifyVertexLocked : 0;
         }
 
         if (auto done = SimplifyInPlace(work, flags.View(), options, targetTriangles,
-                                        options.holdError, false, out);
+                                        options.holdError * static_cast<float>(level), false, out);
             !done) {
             return done;
         }
     }
 
-    if (!holds || out.indices.Size() > static_cast<usize>(targetTriangles) * 3) {
+    if (levels == 0 || out.indices.Size() > targetIndices) {
         if (auto done = SimplifyInPlace(work, work.flags.View(), options, targetTriangles,
                                         NumericLimits<float>::Max(), options.removeSmallParts, out);
             !done) {

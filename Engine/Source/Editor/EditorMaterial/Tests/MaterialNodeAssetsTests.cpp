@@ -4,6 +4,8 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 에셋이 정하는 머티리얼 노드 속성의 시험이다(Docs/Design/MaterialEditor 9.2절 MEN7·MEN7a): 고른
 // 에셋을 새 노드에 넣기(맞는 종류·모양·첫 것·읽지 못함), Details에서 에셋을 바꾼 뒤의 샘플러
@@ -65,6 +67,23 @@ TEST(MaterialNodeAssets_FillTexture) {
     constexpr StringView Constant = "Material.Constant";
     CHECK(SameRecord(bench.Filled(Constant, {FixedId(NormalTextureId), AssetId{}}),
                      bench.Record(Constant)));
+}
+
+// render target은 차원이 같은 텍스처처럼 들어가고, 샘플러 종류는 형식이 정한다.
+TEST(MaterialNodeAssets_FillRenderTarget) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    constexpr StringView Flat = "Material.TextureSampleParameter2D";
+    constexpr StringView Cube = "Material.TextureSampleParameterCube";
+    const auto linear =
+        bench.Look(Flat, "texture", bench.Filled(Flat, {FixedId(RenderTargetId), {}}).View());
+    CHECK(linear.asset == FixedId(RenderTargetId));
+    CHECK(linear.sampler == static_cast<int64>(SamplerType::LinearColor));
+    const auto srgb =
+        bench.Look(Flat, "texture", bench.Filled(Flat, {FixedId(SrgbRenderTargetId), {}}).View());
+    CHECK(srgb.asset == FixedId(SrgbRenderTargetId));
+    CHECK(srgb.sampler == static_cast<int64>(SamplerType::Color));
+    CHECK(SameRecord(bench.Filled(Cube, {FixedId(RenderTargetId), {}}), bench.Record(Cube)));
 }
 
 // 고른 함수(인스턴스는 부모)의 핀이 새 호출에 들어간다. 함수를 읽지 못하면 빈 노드다.
@@ -130,6 +149,54 @@ TEST(MaterialNodeAssets_AdjustTexture) {
     change(FixedId(MaskTextureId), SamplerType::Masks);
     change(AssetId{}, SamplerType::Masks);
     change(FixedId(AbsentAssetId), SamplerType::Masks);
+}
+
+// 가상 텍스처를 고르면 노드의 내용 종류가 따라온다(UE InitVirtualTextureDependentSettings).
+// 비우거나 읽지 못하면 그대로다. 그래프에 놓으면 표본 노드가 생긴다.
+TEST(MaterialNodeAssets_VirtualTexture) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok && bench.MakeAsset<RuntimeVirtualTexture>("RVT_Ground", GroundTextureId));
+    REQUIRE(WithBorrow<RuntimeVirtualTexture>(
+        bench.set->Registry(), RepresentativeOf(*bench.set, GroundTextureId),
+        [](RuntimeVirtualTexture& value) noexcept {
+            value.content = VirtualTextureContent::WorldHeight;
+            return true;
+        }));
+
+    constexpr StringView Sample = "Material.RuntimeVirtualTextureSample";
+    constexpr StringView Parameter = "Material.RuntimeVirtualTextureSampleParameter";
+    constexpr StringView Field = "virtualTexture";
+    constexpr auto Height = static_cast<int64>(VirtualTextureContent::WorldHeight);
+    for (const StringView type : {Sample, Parameter}) {
+        const auto seen = bench.Look(
+            type, Field,
+            bench.Filled(type, {FixedId(NormalTextureId), FixedId(GroundTextureId)}).View());
+        CHECK(seen.asset == FixedId(GroundTextureId) && seen.content == Height);
+    }
+
+    // 다른 에셋은 들어가지 않는다.
+    CHECK(SameRecord(bench.Filled(Sample, {FixedId(NormalTextureId), {}}), bench.Record(Sample)));
+    const auto dropped = bench.assets->DroppedNodeType(FixedId(GroundTextureId));
+    CHECK(dropped && dropped.Value() == Sample);
+    const auto takes = bench.assets->TakesTexture(bench.Intern(Sample), FixedId(GroundTextureId));
+    CHECK(takes && takes.Value());
+    const auto refuses = bench.assets->TakesTexture(bench.Intern(Sample), FixedId(NormalTextureId));
+    CHECK(refuses && !refuses.Value());
+    // 텍스처 메뉴는 가상 텍스처 노드를 다루지 않는다(UE와 같다).
+    CHECK(!bench.assets->TakesTexture(bench.Intern(Sample)));
+
+    constexpr Guid GroundNode{0x4e41, 17};
+    GraphCommandList list(bench.env.allocator);
+    REQUIRE(bench.AddNode(list, GroundNode, Sample, bench.Record(Sample)) && bench.Apply(list));
+    const auto change = [&](AssetId asset, int64 expected) noexcept {
+        const Guid nodes[] = {GroundNode};
+        CHECK(bench.Change(nodes, Field, asset));
+        const auto seen = bench.Look(Sample, Field, bench.Stored(GroundNode));
+        CHECK(seen.asset == asset && seen.content == expected);
+    };
+    change(FixedId(GroundTextureId), Height);
+    change(AssetId{}, Height);
+    change(FixedId(AbsentAssetId), Height);
 }
 
 // 함수를 바꾸면 이름이 같은 핀의 연결이 새 핀으로 옮겨 가고 나머지는 끊긴다. 서로 이어진 두 호출을

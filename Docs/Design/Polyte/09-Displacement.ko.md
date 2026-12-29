@@ -37,6 +37,7 @@ UV 밀도는 UV 1이 덮는 길이(cm, 인스턴스 배율 1)이고 채널 0–3
 
 - 화면 배율은 거리 1 cm에 있는 1 cm의 픽셀 수를 `max_pixels_per_edge`로 나눈 값이다. 직교 view는 나누는 깊이가 1이다.
 - 두 끝이 모두 fade가 끝나는 거리보다 멀면 1이다.
+- 두 끝이 모두 화면의 같은 면에서 여유(9.3.4절)보다 멀리 바깥이면 1이다.
 - 위치는 WPO와 변위를 더하기 전의 것이다(스킨은 더한 뒤).
 
 두 끝을 바꿔도 값이 같으므로 변을 나눠 갖는 두 삼각형이 늘 같은 factor를 얻는다. 이것이 틈이 없는 첫째 조건이다.
@@ -67,6 +68,8 @@ UE는 factor 셋의 조합마다 미리 만든 표(`TessellationTable.cpp`)를 �
 ### 9.3.4 화면 밖 버리기
 
 밀린 자리는 바탕 자리에서 축마다 GPU Scene의 여유 칸(9.5절: 최대 WPO + 최대 변위 × 인스턴스 배율)보다 멀리 가지 않는다. WPO를 축마다 따로 자르므로 대각선으로는 여유의 `√3`배까지 간다. 그래서 평면까지의 여유는 `여유 × (|n.x| + |n.y| + |n.z|)`다. 그래서 patch의 세 꼭짓점이 모두 한 평면에서 여유보다 멀리 바깥에 있으면 버린다. 옆 평면 넷과 가까운 평면을 본다. 가까운 평면으로 자르지 않는 view와 직교 view는 옆 평면만 본다. WPO에 한도가 없으면 버리지 않는다.
+
+버리지 않는 patch도 화면 밖의 변은 나누지 않는다(9.3.1절, PYD70). 뒤에 있는 변은 깊이가 `near`로 눌려 factor가 끝까지 커진다. 점광원은 `near`가 1 cm이고 여섯 면이 저마다 뒤쪽의 구를 다 보므로, 장면 PY의 두 구만으로 patch 252만 개와 작은 삼각형 4717만 개가 필요해 목록이 넘쳤다. 같은 식을 CPU로 흉내 내면 점광원에서 WPO 한도가 없는 구 하나의 patch가 170만 개에서 3600개로 준다. 변의 두 끝만 보므로 틈이 없는 조건은 그대로다. UE는 WPO 한도가 없는 patch도 바탕 자리로 버린다. Rocks는 버리지 않고 성기게 그린다: 한도 없이 멀리 밀려 화면에 들어온 표면이 사라지지 않는다(이름 있는 차이). 그 표면은 바탕 삼각형의 모양이다.
 
 법선을 읽어 밀린 여섯 점의 껍질로 보면 더 딱 맞지만, 정점마다 법선을 풀어야 하고 WPO의 여유는 어차피 필요하다(PYD63).
 
@@ -224,8 +227,10 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 - 장면 PY의 변위 그림: 성긴 구(위도 16칸, 경도 32칸)의 위 반구를 변위 머티리얼로 그린다. 비교할 보통 메시는 같은 구의 삼각형마다 변을 여덟 토막 내고 9.2절의 식대로 CPU에서 민 것이다(`PolyteTestShape::MakeDisplaced`). 셰이더와 나누는 방법이 다르므로 변위 식, 나누기, 역변환을 모두 따로 확인한다.
   - 왼쪽 구는 마스크와 식으로 만든 높이(`M_PolyteDisplaced`), 오른쪽 구는 뒤집힌 변환, WPO, 텍스처 높이(`M_PolyteDisplacedTexture`)다. 높이는 극과 적도에서 중립이라 밀지 않는 아래 반구와 붙는다.
   - 서 있는 그림, 움직이는 그림(GBuffer와 다층 저장), 그림자, 편집(custom depth, 집기, 선택)을 대조한다. 가장자리 픽셀의 한도가 구멍도 잡는다.
+  - 그림자 지도에서는 작은 삼각형의 변을 8픽셀로 한다. 2픽셀이면 구 둘이 patch 330만 개를 만들어 기본 목록(`render.polyte.max_patches` 100만)을 넘는다.
+  - 그림자를 받는 벽은 머티리얼에 변위가 없으므로 밀지 않은 구를 두 쪽 모두에 쓴다. 왼쪽 구의 보통 메시는 CPU로 민 것이라 벽의 법선이 다르다.
   - 변위를 끈 그림이 보통 메시와 뚜렷이 다른지도 본다. 그래야 위의 대조가 변위를 본다.
-  - 굽는 변위(9.8절)는 같은 구를 `DisplacePolyteMesh`로 밀어 Polyte로 만들고 보통 머티리얼로 그린다(`BakePolyteDisplacement`). 비교할 보통 메시도 같고, 서 있는 그림과 그림자를 대조한다. 높이 함수가 같으므로 변위가 뚜렷한지는 위의 확인이 대신한다.
+  - 굽는 변위(9.8절)는 같은 구를 `DisplacePolyteMesh`로 밀어 Polyte로 만들고 보통 머티리얼로 그린다(`BakePolyteDisplacement`). 비교할 보통 메시도 같고, 서 있는 그림과 그림자를 대조한다. 면마다 다른 화면 미분만은 나눈 방법이 다르면 견줄 수 없으므로, 구운 메시를 보통 경로로 그린 것과 대조한다. 높이 함수가 같으므로 변위가 뚜렷한지는 위의 확인이 대신한다.
   - 스킨 메시의 변위는 이 장면에 없다. 나눈 정점의 스킨은 세 꼭짓점의 스킨을 섞은 것과 달라, 보통 메시가 기준이 되지 못한다.
 
 - 높이 지도(CPU): 임의의 UV 상자에서 범위 질의가 촘촘한 표본을 모두 담는다. 2의 거듭제곱이 아닌 크기와 주소 방식 네 가지를 모두 본다.
@@ -240,7 +245,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 | PY12b(끝) | 격자, factor, 역변환의 공용 식(`Polyte/PolyteTessellation.rsh`, `Polyte/PolyteDisplacement.rsh`, `Shared/PolyteTessellationLayout.h`)과 CPU 참조(`Renderer/PolyteTessellationReference`), 변위 표의 한 줄(`Renderer/PolyteDisplacement`), 시험(`PolyteTessellationTests.cpp`, probe 표 `Polyte.Tessellation`) |
 | PY12c(끝) | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view와 깊이 전용 목록(그림자, custom depth, 집기, 선택)의 래스터 |
 | PY12d(끝) | 셰이딩, velocity |
-| PY12e(코드 끝, 실행 전) | 장면 PY의 변위 그림(9.9절), 시험 콘텐츠(`TestContent/Sources/Polyte`) |
+| PY12e(끝) | 장면 PY의 변위 그림(9.9절), 시험 콘텐츠(`TestContent/Sources/Polyte`) |
 | PY12f1(코드 끝, 시험 통과) | 높이 지도와 적응형 나누기(`PolyteBuild`), 시험 |
-| PY12f2(코드 끝, 시험 실행 전) | `StaticMesh::displacementMaps`, 쿠킹과 키, 편집기 표시(메시 편집기의 Displacement Maps 묶음 — MeshEditor 18.7절 7), UE 교환 임포트 |
-| PY12f3(코드 끝, 실행 전) | 장면 PY에 구운 변위 그림(9.9절) |
+| PY12f2(끝) | `StaticMesh::displacementMaps`, 쿠킹과 키, 편집기 표시(메시 편집기의 Displacement Maps 묶음 — MeshEditor 18.7절 7), UE 교환 임포트 |
+| PY12f3(끝) | 장면 PY에 구운 변위 그림(9.9절) |

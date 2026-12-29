@@ -79,6 +79,8 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                                {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
                                     target->SetRealtime(!target->IsRealtime());
                                 }),
+                                .canExecute = Delegate<bool()>::CreateLambda(
+                                    [target]() noexcept { return !target->HasRealtimeOverride(); }),
                                 .isChecked = Delegate<bool()>::CreateLambda(
                                     [target]() noexcept { return target->IsRealtime(); })});
         !mapped) {
@@ -113,21 +115,34 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                          [target]() noexcept { return target->IsGridVisible(); })});
 }
 
-Result<void> MapEditorViewportLightingCommands(ui::CommandList& list,
-                                               EditorViewportView& view) noexcept {
+Result<void> MapEditorViewportLevelCommands(ui::CommandList& list,
+                                            EditorViewportView& view) noexcept {
     if (auto mapped = MapViewModes(list, view, EditorViewportViewModeGroup::Optimization);
         !mapped) {
         return mapped;
     }
 
     EditorViewportView* target = &view;
-    return list.Map(
-        EditorViewportToggleVolumeLightmapSamplesCommand,
-        {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
-             target->SetVolumeLightmapSamplesVisible(!target->IsVolumeLightmapSamplesVisible());
-         }),
-         .isChecked = Delegate<bool()>::CreateLambda(
-             [target]() noexcept { return target->IsVolumeLightmapSamplesVisible(); })});
+    if (auto mapped = list.Map(EditorViewportToggleVolumeLightmapSamplesCommand,
+                               {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
+                                    target->SetVolumeLightmapSamplesVisible(
+                                        !target->IsVolumeLightmapSamplesVisible());
+                                }),
+                                .isChecked = Delegate<bool()>::CreateLambda([target]() noexcept {
+                                    return target->IsVolumeLightmapSamplesVisible();
+                                })});
+        !mapped) {
+        return mapped;
+    }
+
+    return list.Map(EditorViewportToggleVirtualTexturePrimitivesCommand,
+                    {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
+                         target->SetVirtualTexturePrimitivesVisible(
+                             !target->IsVirtualTexturePrimitivesVisible());
+                     }),
+                     .isChecked = Delegate<bool()>::CreateLambda([target]() noexcept {
+                         return target->IsVirtualTexturePrimitivesVisible();
+                     })});
 }
 
 } // namespace rocks::editor

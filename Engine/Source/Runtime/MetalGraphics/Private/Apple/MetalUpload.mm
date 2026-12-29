@@ -85,7 +85,7 @@ Result<void> MetalDevice::UpdateTexture(TextureHandle handle, uint32 mipLevel,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->view || record->renderTarget || record->depthTarget ||
+    if (record->view || record->depthTarget || record->sampleCount > 1 ||
         mipLevel >= record->mipLevels || pixels.Size() != MipBytes(*record, mipLevel)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -111,20 +111,12 @@ Result<void> MetalDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->view || record->renderTarget || record->depthTarget) {
+    if (record->view || record->depthTarget) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextureDesc desc;
-    desc.dimension = record->dimension;
-    desc.width = record->width;
-    desc.height = record->height;
-    desc.depth = record->depth;
-    desc.arraySize = record->slices;
-    desc.format = record->format;
-    desc.mipLevels = record->mipLevels;
-    desc.sampleCount = record->sampleCount;
-    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    auto layout = CheckTextureRegion(DescribeRecord(*record), mipLevel, region, sourceRowPitch,
+                                     pixels.Size());
     if (!layout) {
         return Result<void>::Failure(layout.Error());
     }
@@ -145,13 +137,87 @@ Result<void> MetalDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     op.buffer = space.Value().buffer;
     op.bufferOffset = start;
     op.bytesPerRow = shape.rowBytes;
-    op.bytesPerImage = 0;
+    op.bytesPerImage = BytesPerImageOf(*record, shape.rowBytes * shape.blockRows);
     op.texture = record->texture.Get();
-    op.slice = 0;
+    // 3D의 layer는 깊이 면이고, 나머지 차원은 배열 slice다.
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    op.slice = volume ? 0u : region.layer;
     op.level = mipLevel;
-    op.origin = MTLOriginMake(region.x, region.y, 0);
+    op.origin = MTLOriginMake(region.x, region.y, volume ? region.layer : 0u);
     op.extent = MTLSizeMake(region.width, region.height, 1);
     return PushUpload(op);
+}
+
+// 쌓인 업로드를 먼저 commit하고, (mip, 층)마다 비어 있는 render pass의 load clear로 지운다. pass는
+// command buffer 하나에 담는다.
+Result<void> MetalDevice::ClearRenderTexture(TextureHandle handle,
+                                             const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->view || !record->renderTarget || record->sampleCount > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto uploads = FlushUploadsLocked();
+    if (!uploads) {
+        return Result<void>::Failure(uploads.Error());
+    }
+
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const ClearColor clear = ResolveClearColor(record->format, color);
+    @autoreleasepool {
+        id<MTLCommandBuffer> commands = [queue_.Get() commandBuffer];
+        if (commands == nil) {
+            return Fail("MTLCommandQueue commandBuffer (clear)");
+        }
+
+        for (uint32 level = 0; level < record->mipLevels; ++level) {
+            const uint32 layers = volume ? MipDepth(*record, level) : record->slices;
+            for (uint32 layer = 0; layer < layers; ++layer) {
+                MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                MTLRenderPassColorAttachmentDescriptor* target =
+                    [[pass colorAttachments] objectAtIndexedSubscript:0];
+                [target setTexture:record->texture.Get()];
+                [target setLevel:level];
+                if (volume) {
+                    [target setDepthPlane:layer];
+                } else {
+                    [target setSlice:layer];
+                }
+
+                [target setLoadAction:MTLLoadActionClear];
+                [target setStoreAction:MTLStoreActionStore];
+                [target setClearColor:MTLClearColorMake(clear.r, clear.g, clear.b, clear.a)];
+                id<MTLRenderCommandEncoder> encoder =
+                    [commands renderCommandEncoderWithDescriptor:pass];
+                if (encoder == nil) {
+                    return Fail("MTLCommandBuffer renderCommandEncoder (clear)");
+                }
+
+                [encoder endEncoding];
+            }
+        }
+
+        auto committed = CommitCommands(commands);
+        if (!committed) {
+            return Result<void>::Failure(committed.Error());
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<GpuFencePoint> MetalDevice::SubmitUploads() noexcept {
@@ -665,7 +731,7 @@ Result<uint64> MetalDevice::FlushUploadsLocked() noexcept {
                     [blit copyFromTexture:op.texture
                                      sourceSlice:op.slice
                                      sourceLevel:op.level
-                                    sourceOrigin:MTLOriginMake(0, 0, 0)
+                                    sourceOrigin:op.origin
                                       sourceSize:op.extent
                                         toBuffer:op.buffer
                                destinationOffset:static_cast<NSUInteger>(op.bufferOffset)
@@ -756,7 +822,7 @@ Result<void> MetalDevice::ReadPixels(TextureHandle handle, Span<uint8> out) noex
     }
 
     // 비동기 readback과 같은 경로로 복사를 제출하고 그 fence를 기다린다(시험·캡처용 동기 경로).
-    auto requested = RequestReadbackLocked(handle);
+    auto requested = RequestReadbackLocked(handle, 0, 0);
     if (!requested) {
         return Result<void>::Failure(requested.Error());
     }
@@ -779,7 +845,8 @@ Result<void> MetalDevice::ReadPixels(TextureHandle handle, Span<uint8> out) noex
     return outcome;
 }
 
-Result<ReadbackRequest> MetalDevice::RequestReadback(TextureHandle target) noexcept {
+Result<ReadbackRequest> MetalDevice::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                     uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
@@ -790,7 +857,7 @@ Result<ReadbackRequest> MetalDevice::RequestReadback(TextureHandle target) noexc
         return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
     }
 
-    return RequestReadbackLocked(target);
+    return RequestReadbackLocked(target, mipLevel, layer);
 }
 
 Result<bool> MetalDevice::TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept {
@@ -812,21 +879,25 @@ void MetalDevice::ReleaseReadback(ReadbackHandle handle) noexcept {
     ReleaseReadbackLocked(handle);
 }
 
-// RenderTarget 텍스처 mip 0·slice 0을 Shared 버퍼(빈틈 없는 행)로 복사하는 기록을 쌓고 바로
+// RenderTarget 텍스처의 이미지 한 장을 Shared 버퍼(빈틈 없는 행)로 복사하는 기록을 쌓고 바로
 // 제출한다(잠금 안).
-Result<ReadbackRequest> MetalDevice::RequestReadbackLocked(TextureHandle target) noexcept {
+Result<ReadbackRequest> MetalDevice::RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                           uint32 layer) noexcept {
     const TextureRecord* record = textures_.Find(target.slot);
     if (record == nullptr) {
         return Result<ReadbackRequest>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (!record->renderTarget || record->sampleCount > 1 || !HasBlitLayout(record->format)) {
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    if (!record->renderTarget || record->view || record->sampleCount > 1 ||
+        !HasBlitLayout(record->format) || mipLevel >= record->mipLevels ||
+        layer >= (volume ? MipDepth(*record, mipLevel) : record->slices)) {
         return Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
     }
 
     ReadbackRecord readback;
-    readback.width = record->width;
-    readback.height = record->height;
+    readback.width = MipExtent(record->width, mipLevel);
+    readback.height = MipExtent(record->height, mipLevel);
     readback.bytesPerPixel = GetPixelFormatInfo(record->format).blockBytes;
     const uint64 rowBytes = static_cast<uint64>(readback.width) * readback.bytesPerPixel;
     const uint64 bytes = rowBytes * readback.height;
@@ -846,7 +917,11 @@ Result<ReadbackRequest> MetalDevice::RequestReadbackLocked(TextureHandle target)
     op.kind = UploadOp::Kind::TextureToBuffer;
     op.buffer = readback.staging.Get();
     op.bytesPerRow = rowBytes;
+    op.bytesPerImage = BytesPerImageOf(*record, bytes);
     op.texture = record->texture.Get();
+    op.slice = volume ? 0u : layer;
+    op.level = mipLevel;
+    op.origin = MTLOriginMake(0, 0, volume ? layer : 0u);
     op.extent = MTLSizeMake(readback.width, readback.height, 1);
     auto pushed = PushUpload(op);
     if (!pushed) {

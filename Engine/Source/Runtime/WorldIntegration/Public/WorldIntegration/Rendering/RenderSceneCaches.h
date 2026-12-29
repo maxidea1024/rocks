@@ -35,13 +35,20 @@ public:
     Result<void> AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept override;
     void ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept override;
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override;
-    Result<void> AcquireTexture(AssetId texture, TextureUserKind kind) noexcept override;
-    void ReleaseTexture(AssetId texture, TextureUserKind kind) noexcept override;
-    bool FindTexture(AssetId texture, TextureUserKind kind,
+    Result<void> AcquireTexture(const RenderTargetRef& texture,
+                                TextureUserKind kind) noexcept override;
+    void ReleaseTexture(const RenderTargetRef& texture, TextureUserKind kind) noexcept override;
+    bool FindTexture(const RenderTargetRef& texture, TextureUserKind kind,
                      TextureRenderInfo& out) const noexcept override;
     TextureUseRecorder* TextureUses() noexcept override;
     uint32 SettlingTextures(uint32 world) const noexcept override;
     uint64 SettledTextureRevision() const noexcept override;
+    TextureRenderCache* RenderTargetCache() noexcept override {
+        return &textures_;
+    }
+
+    uint64 TextureContentEpoch() const noexcept override;
+    void PostTextureReads() noexcept override;
     Result<void> AcquireSparseVolumeTexture(AssetId svt) noexcept override;
     void ReleaseSparseVolumeTexture(AssetId svt) noexcept override;
     bool FindSparseVolumeTexture(AssetId svt,

@@ -100,6 +100,15 @@ graphics::TextureDimension GraphicsTextureDimension(TextureDimension dimension) 
     return static_cast<graphics::TextureDimension>(InvalidGraphicsDimension);
 }
 
+bool MakePlatformSampler(const TextureSamplerSettings& settings,
+                         graphics::SamplerDesc& out) noexcept {
+    out.maxAnisotropy = settings.maxAniso;
+    return ToFilter(settings.filter, out.filter) && ToAddress(settings.addressU, out.addressU) &&
+           ToAddress(settings.addressV, out.addressV) &&
+           ToAddress(settings.addressW, out.addressW) &&
+           ToBorder(settings.borderColor, out.borderColor);
+}
+
 Result<void> MakePlatformTextureSource(const TexturePlatformData& data, PlatformBulkReader reader,
                                        void* context, PlatformTextureSource& out,
                                        uint32 firstMip) noexcept {
@@ -121,11 +130,7 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
     source.srgb = data.srgb;
     const bool volume = dimension == graphics::TextureDimension::Texture3D;
     source.slices = volume ? 1u : data.numSlices;
-    if (!ToFilter(data.sampler.filter, source.sampler.filter) ||
-        !ToAddress(data.sampler.addressU, source.sampler.addressU) ||
-        !ToAddress(data.sampler.addressV, source.sampler.addressV) ||
-        !ToAddress(data.sampler.addressW, source.sampler.addressW) ||
-        !ToBorder(data.sampler.borderColor, source.sampler.borderColor) ||
+    if (!MakePlatformSampler(data.sampler, source.sampler) ||
         !ToSwizzle(data.swizzleR, out.swizzle.red) ||
         !ToSwizzle(data.swizzleG, out.swizzle.green) ||
         !ToSwizzle(data.swizzleB, out.swizzle.blue) ||
@@ -133,7 +138,6 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
         return Corrupt();
     }
 
-    source.sampler.maxAnisotropy = data.sampler.maxAniso;
     const uint32 count = static_cast<uint32>(data.mips.Size());
     // 꼬리가 없는 텍스처는 쿠킹하지 않는다.
     if (count != data.numMips || data.residentTailMips == 0) {

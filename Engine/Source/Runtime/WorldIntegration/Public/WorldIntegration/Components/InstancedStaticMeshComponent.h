@@ -554,6 +554,7 @@ private:
     // 상태가 있는 동안의 공유 형상·삼각형 재질 테이블과 장면에 넣은 body 재질이다.
     ROCKS_NATIVE() BodyGeometry instanceGeometry_;
     ROCKS_NATIVE() Array<BodyMaterial> instanceTriangleMaterials_;
+    ROCKS_NATIVE() Array<SharedPtr<const TriangleMaterialMask>> instanceTriangleMasks_;
     ROCKS_NATIVE() BodyMaterial instanceSceneMaterial_;
     // body와 마지막으로 맞춘 컴포넌트 월드 위치·회전이다(BodyReferencePose).
     ROCKS_NATIVE() Vec3d bodyReferenceLocation_ = Vec3d::Zero();

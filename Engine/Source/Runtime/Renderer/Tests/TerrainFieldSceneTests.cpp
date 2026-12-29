@@ -120,12 +120,16 @@ TEST(TerrainFieldScene_ContentChangesRebuildTheBox) {
     CHECK(bench.field.Entries()[0].holes == holes && bench.field.Entries()[0].holeChannel == 2);
     changed.holeChannel = 3;
     CHECK(rebuilds(changed));
+    // 구멍을 칠하면 텍스처는 그대로이고 내용 번호만 오른다.
+    ++changed.holeRevision;
+    CHECK(rebuilds(changed));
 
     // 구멍이 없으면 구멍의 값은 뜻이 없다.
     changed.holeWeightmap = RenderTextureRef{};
     REQUIRE(bench.Replace(0, changed));
     REQUIRE(bench.Frame() && bench.Frame());
     changed.holeChannel = 0;
+    ++changed.holeRevision;
     changed.weightmapSubsectionOffset = Vec2(0.5f, 0.5f);
     REQUIRE(bench.Replace(0, changed));
     REQUIRE(bench.Frame());

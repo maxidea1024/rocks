@@ -99,7 +99,6 @@ constexpr double LayerFloor = 0.02;
 constexpr uint32 LayerMinimumPixels = 100;
 // 판 하나와 두 겹 이상의 픽셀이다.
 constexpr usize LayerGroups = 3;
-constexpr uint32 ShadowPixelStep = 2;
 constexpr double ShadowTolerance = 0.03;
 constexpr double ShadowPixelTolerance = 0.25;
 constexpr double ShadowFloorValue = 0.05;
@@ -510,8 +509,8 @@ void CheckPathColoredShadows(const PathTracingSceneReadback& run,
     RadiaFaceSum groups[Groups];
     uint32 count = 0;
     uint32 wrong = 0;
-    for (uint32 row = 0; row < height; row += ShadowPixelStep) {
-        for (uint32 column = 0; column < width; column += ShadowPixelStep) {
+    for (uint32 row = 0; row < height; ++row) {
+        for (uint32 column = 0; column < width; ++column) {
             const Vec3d direction = rays.DirectionOf(column, row);
             const double distance = EnterBox(ShadowBoxes[ShadowFloor], start, direction, 0.0);
             const Vec3d position = start + direction * distance;

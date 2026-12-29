@@ -1,9 +1,9 @@
 #include <TestSupport/NFailAllocator.h>
 #include "SparksToolsTestSupport.h"
 
-// `sparks test` 시험이다(Docs/Design/SparksTools.ko.md 9.5절·9.6절 — LC8d): 실패 보고(진단 형식)와
-// 요약·종료 코드, 인자 아래 모듈만, `--max-frames` 적용, 진단 있는 작업 공간·시험 없음, 할당 실패
-// 전수. 결과 종류 전체는 실행기 시험(SparksTestRunner_*)이 본다.
+// `sparks test` 시험이다(Docs/Design/SparksTools/05-TestRunner.ko.md 9.5절·9.6절 — LC8d): 실패
+// 보고(진단 형식)와 요약·종료 코드, 인자 아래 모듈만, `--max-frames` 적용, 진단 있는 작업 공간·시험
+// 없음, 할당 실패 전수. 결과 종류 전체는 실행기 시험(SparksTestRunner_*)이 본다.
 using namespace rocks;
 namespace sparks_tools_test_command_tests_file {
 

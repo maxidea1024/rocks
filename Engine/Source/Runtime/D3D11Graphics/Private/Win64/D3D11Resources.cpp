@@ -496,22 +496,22 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
 }
 
 HRESULT D3D11Device::CreateAttachmentView(const TextureRecord& record, uint32 mipLevel,
-                                          uint32 slice,
-                                          ComRef<ID3D11RenderTargetView>& out) noexcept {
+                                          uint32 slice, ComRef<ID3D11RenderTargetView>& out,
+                                          uint32 sliceCount) noexcept {
     D3D11_RENDER_TARGET_VIEW_DESC view = {};
     view.Format = MappingOf(record.format).rtv;
     if (record.sampleCount > 1 && record.dimension == TextureDimension::Texture2DArray) {
         // MSAA 배열의 층 하나다(텍스처 GX2 나머지 C부).
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY;
         view.Texture2DMSArray.FirstArraySlice = slice;
-        view.Texture2DMSArray.ArraySize = 1;
+        view.Texture2DMSArray.ArraySize = sliceCount;
     } else if (record.sampleCount > 1) {
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
     } else if (record.dimension == TextureDimension::Texture3D) {
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE3D;
         view.Texture3D.MipSlice = mipLevel;
         view.Texture3D.FirstWSlice = slice;
-        view.Texture3D.WSize = 1;
+        view.Texture3D.WSize = sliceCount;
     } else if (record.dimension == TextureDimension::Texture2D) {
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipSlice = mipLevel;
@@ -519,7 +519,7 @@ HRESULT D3D11Device::CreateAttachmentView(const TextureRecord& record, uint32 mi
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
         view.Texture2DArray.MipSlice = mipLevel;
         view.Texture2DArray.FirstArraySlice = slice;
-        view.Texture2DArray.ArraySize = 1;
+        view.Texture2DArray.ArraySize = sliceCount;
     }
 
     return device_->CreateRenderTargetView(record.texture.Get(), &view, out.Out());
@@ -671,7 +671,7 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
     }
 
     if (desc.access == ViewAccess::ReadWrite) {
-        return CreateWritableTextureView(*source, resolved.Value(), range.Value(),
+        return CreateWritableTextureView(texture, *source, resolved.Value(), range.Value(),
                                          TextureViewDimensionOf(source->dimension, desc));
     }
 
@@ -704,6 +704,7 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
     record.usage = source->usage;
     record.sampleCount = source->sampleCount;
     record.view = true;
+    record.source = texture.slot;
     record.sampler = source->sampler;
     record.requestedSampler = source->requestedSampler;
     record.comparison = source->comparison;
@@ -724,7 +725,8 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
 
 // Storage 텍스처 mip 하나(slice 범위)의 UAV view다(잠금 안, SetWritableTexture로 묶는다). 형식이
 // StorageWrite가 아니면 Unsupported다.
-Result<TextureHandle> D3D11Device::CreateWritableTextureView(const TextureRecord& source,
+Result<TextureHandle> D3D11Device::CreateWritableTextureView(TextureHandle texture,
+                                                             const TextureRecord& source,
                                                              PixelFormat format,
                                                              const ResolvedSubresourceRange& range,
                                                              TextureDimension dimension) noexcept {
@@ -780,6 +782,7 @@ Result<TextureHandle> D3D11Device::CreateWritableTextureView(const TextureRecord
     record.format = format;
     record.usage = source.usage;
     record.view = true;
+    record.source = texture.slot;
     record.sampler = source.sampler;
     record.requestedSampler = source.requestedSampler;
     auto added = textures_.TryAdd(Move(record));

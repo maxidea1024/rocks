@@ -110,6 +110,7 @@ Result<void> IndexImportRecord(Allocator& allocator, Span<const uint8> bytes,
                 return Result<void>::Failure(read.Error());
             }
 
+            entry.importRecord.unreadable = true;
             const AssetDiagnosticCode code = read.Error() == ErrorCode::Unsupported
                                                  ? AssetDiagnosticCode::UnsupportedVersion
                                                  : AssetDiagnosticCode::CorruptPackage;

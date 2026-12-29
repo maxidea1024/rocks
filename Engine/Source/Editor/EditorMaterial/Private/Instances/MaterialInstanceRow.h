@@ -43,6 +43,7 @@ enum class MaterialInstanceCell : uint8 {
     Mask,
     Texture,
     SparseVolumeTexture,
+    VirtualTexture,
     SceneTexture,
 };
 

@@ -191,7 +191,8 @@ void CheckBakedTranslucencyScene(const Array<Array<uint8>>& images,
                     // 이 형식의 라이트맵은 하늘 가림 없이 구웠다(장면 VL의 atlas).
                     double skyRatio = 1.0;
                     if (hasPolicy && !isLightmapped) {
-                        skyRatio = VolumeLightmapSceneSkyRatio(sample, IgnoresNormal(surface));
+                        skyRatio =
+                            VolumeLightmapSceneSkyRatio(sample, traits.sky, IgnoresNormal(surface));
                     }
 
                     const Vec3d occluded = at(surface, Frame::SkyOccluded, pixel);

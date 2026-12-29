@@ -28,6 +28,7 @@ constexpr uint8 LastParameterType =
     static_cast<uint8>(material::MaterialParameterType::DynamicBool);
 constexpr uint8 LastTextureSource = static_cast<uint8>(material::IrTextureSource::Parameter);
 constexpr uint8 LastTextureSampler = static_cast<uint8>(material::IrTextureSampler::SharedClamp);
+constexpr uint8 LastVirtualTextureContent = static_cast<uint8>(VirtualTextureContent::Displacement);
 constexpr uint8 LastSampleKind = static_cast<uint8>(material::MaterialTextureSampleKind::Measured);
 constexpr uint8 LastSeverity = static_cast<uint8>(nodegraph::GraphDiagnosticSeverity::Error);
 constexpr uint8 LastScope = static_cast<uint8>(material::ParameterScopeKind::LayerBlend);
@@ -211,6 +212,8 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
             WriteGuid(writer, texture.id);
             writer.WriteU8(static_cast<uint8>(texture.kind));
             writer.WriteU8(static_cast<uint8>(texture.sampler));
+            writer.WriteU8(static_cast<uint8>(texture.virtualTextureContent));
+            writer.WriteU8(texture.isAdaptive ? 1 : 0);
             writer.WriteU8(texture.wholeResident ? 1 : 0);
         }
 
@@ -465,7 +468,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
     case 4: {
         uint32 count = 0;
-        constexpr usize TextureBytes = 1 + 16 + 1 + 1 + 1;
+        constexpr usize TextureBytes = 1 + 16 + 1 + 1 + 1 + 1 + 1;
         if (!ReadCount(reader, TextureBytes, count)) {
             return false;
         }
@@ -476,15 +479,20 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
             texture.id = ReadGuid(reader);
             const uint8 kind = reader.ReadU8();
             const uint8 sampler = reader.ReadU8();
+            const uint8 content = reader.ReadU8();
+            const uint8 isAdaptive = reader.ReadU8();
             const uint8 wholeResident = reader.ReadU8();
             if (reader.Failed() || source > LastTextureSource || kind > LastTextureKind ||
-                sampler > LastTextureSampler || wholeResident > 1) {
+                sampler > LastTextureSampler || content > LastVirtualTextureContent ||
+                isAdaptive > 1 || wholeResident > 1) {
                 return false;
             }
 
             texture.source = static_cast<material::IrTextureSource>(source);
             texture.kind = static_cast<material::IrTextureKind>(kind);
             texture.sampler = static_cast<material::IrTextureSampler>(sampler);
+            texture.virtualTextureContent = static_cast<VirtualTextureContent>(content);
+            texture.isAdaptive = isAdaptive == 1;
             texture.wholeResident = wholeResident != 0;
             // 참조 텍스처의 기본 asset은 자기 자신이다(파라미터는 처리기가 그래프에서 채운다).
             texture.defaultAsset =

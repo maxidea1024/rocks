@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -42,6 +43,16 @@ struct UserInput {
         parameters.Last().texture = texture;
     }
 
+    // 런타임 가상 텍스처에 outputs(bit)를 그리는 머티리얼로 만든다.
+    void SetVirtualTextureOutputs(uint8 outputs) noexcept {
+        for (material::MaterialArtifact& artifact : artifacts) {
+            material::MaterialShaderTraits traits(system);
+            traits.virtualTextureOutputs = outputs;
+            artifact.traits.Clear();
+            REQUIRE(material::WriteMaterialShaderTraits(traits, artifact.traits));
+        }
+    }
+
     render::RenderMaterialDesc Desc() const noexcept {
         render::RenderMaterialDesc desc;
         desc.artifacts = artifacts.View();
@@ -77,6 +88,30 @@ TEST(WorldIntegration_MaterialTextureUsersOfAnyShader) {
         CHECK(users[0] == TextureUserKind::Streamed);
         CHECK(users[1] == TextureUserKind::Full && users[2] == TextureUserKind::Full);
         CHECK(MaterialTextureParameterUser(desc, 0) == TextureUserKind::Full);
+        CHECK(MaterialTextureParameterUser(desc, 1) == TextureUserKind::Streamed);
+    }
+}
+
+// 가상 텍스처에 그리는 머티리얼은 셰이더가 읽는 칸이 모두 Full이다. 페이지는 mip이 더 올라와도
+// 다시 그리지 않는다. 읽지 않는 칸과 sparse volume texture의 번호는 그대로다.
+TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
+    for (const uint8 outputs : {uint8{0}, uint8{1}, uint8{0x80}}) {
+        UserInput input;
+        input.SetVirtualTextureOutputs(outputs);
+        input.AddParameter(1);
+        input.AddSlot(1, 0, 0, false);
+        input.AddSlot(0, 0, material::NoMaterialReference, false);
+        input.AddSlot(0, 2, material::NoMaterialReference, false,
+                      material::MaterialTextureKind::SparseVolumeTexture);
+        const TextureUserKind expected =
+            outputs != 0 ? TextureUserKind::Full : TextureUserKind::Streamed;
+        const render::RenderMaterialDesc desc = input.Desc();
+        Array<TextureUserKind> users(input.system);
+        REQUIRE(BuildMaterialTextureUsers(desc, users));
+        REQUIRE(users.Size() == TextureCount);
+        CHECK(users[0] == expected && users[1] == expected);
+        CHECK(users[2] == TextureUserKind::Streamed);
+        CHECK(MaterialTextureParameterUser(desc, 0) == expected);
         CHECK(MaterialTextureParameterUser(desc, 1) == TextureUserKind::Streamed);
     }
 }

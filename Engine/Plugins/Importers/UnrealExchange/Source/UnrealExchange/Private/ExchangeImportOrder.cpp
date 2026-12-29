@@ -710,7 +710,7 @@ Result<void> BuildEdges(OrderState& state, const ExchangeOrderOptions& options,
         for (usize at = 0; at < asset.dependencies.Size(); ++at) {
             const ExchangeDependency& dependency = asset.dependencies[at];
             if (dependency.kind != ExchangeDependencyKind::Hard ||
-                !IsExchangeReferenceTarget(dependency.targetClass)) {
+                !IsExchangeReferenceTarget(asset.exchangeClass, dependency.targetClass)) {
                 continue;
             }
 
@@ -773,8 +773,8 @@ Result<void> BuildEdges(OrderState& state, const ExchangeOrderOptions& options,
                 continue;
             }
 
-            const bool replaceable = IsExchangeReplaceableDependency(assets[index].exchangeClass,
-                                                                     dependency.targetClass);
+            const bool replaceable =
+                IsExchangeReplaceableTarget(asset.exchangeClass, dependency.targetClass);
             node.missingTarget = node.missingTarget || !replaceable;
             if (auto added =
                     AddOrderDiagnostic(state,

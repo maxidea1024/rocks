@@ -48,6 +48,8 @@ using static Rocks.Build.PackageText;
 // TerrainTools: the renderer self-test scene TW and the terrain showcases create terrains in a World (Docs/Design/Terrain sections 3.10.4 and
 // 14.7); creating and merging a terrain needs editor data, so only SandboxSource has it. AssetDatabase and LevelAssetsEditor save such a scene as a
 // level package (--save-level=<path>).
+// ProceduralMesh, DynamicMesh and DynamicMeshFramework: scene PM draws ProceduralMeshComponent and DynamicMeshComponent through the same frame
+// (Docs/Design/DynamicMesh sections 4.4 and 6.6).
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
@@ -124,7 +126,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
                 .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
-                .. (editorSource ? ["AssetDatabase", "ContentHashing", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "TerrainTools", "World"] : Array.Empty<string>())]
+                .. (editorSource ? ["AssetDatabase", "ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "ProceduralMesh", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }

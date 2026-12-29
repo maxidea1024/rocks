@@ -43,6 +43,26 @@ uint64 SpawnOrderOf(World& world, ObjectHandle actor) noexcept {
     return order ? order.Value() : NumericLimits<uint64>::Max();
 }
 
+// 로컬 플레이어가 구경만 할 맵인지다(UE InitNewPlayer의 SpectatorOnly 옵션).
+bool WantsSpectatorOnly(StringView options) noexcept {
+    StringView value;
+    return FindMapOption(options, "SpectatorOnly", value) && value == StringView("1");
+}
+
+// controller의 PlayerState에 구경만 하는지를 적는다(PlayerState가 없으면 무동작).
+void SetOnlySpectator(World& world, ObjectHandle controller, bool spectates) noexcept {
+    auto playerState = world.With<Controller>(
+        controller, [](Controller& value) noexcept { return value.PlayerStateHandle(); });
+    if (!playerState) {
+        return;
+    }
+
+    (void)world.With<PlayerState>(playerState.Value(), [spectates](PlayerState& value) noexcept {
+        value.SetIsSpectator(spectates);
+        value.SetIsOnlySpectator(spectates);
+    });
+}
+
 } // namespace
 
 // --- GameplayWorldSubsystem ---
@@ -134,9 +154,14 @@ Result<void> GameplayWorldSubsystem::UpdateCameras(World& world, const TickConte
 }
 
 Result<void> GameplayWorldSubsystem::StartPlay(World& world) noexcept {
-    // Director가 없으면(Client·편집·아직 없음) 바로 시작한다(21.4절).
     if (director_.IsNull()) {
-        return world.DispatchBeginPlay();
+        // 클라이언트는 받은 GameState로 시작해야 경기 시작(OnGameStarted)이 온다
+        // (GameNetworking 6.66절). 그것도 없으면(편집·아직 없음) 바로 시작한다(21.4절).
+        return gameState_.IsNull()
+                   ? world.DispatchBeginPlay()
+                   : world.With<GameState>(gameState_, [](GameState& state) noexcept {
+                         return state.HandleBeginPlay();
+                     });
     }
 
     return world.With<GameDirector>(
@@ -293,7 +318,7 @@ Result<ObjectHandle> GameDirector::SpawnPlayerController(ObjectHandle player,
     auto prepared =
         world.With<PlayerController>(spawned.Value(), [&](PlayerController& value) noexcept {
             value.remote_ = login != nullptr && login->remote;
-            value.playerState_ = resumed;
+            value.SetPlayerState(resumed);
         });
     if (!prepared) {
         auto destroyed = world.DestroyActor(spawned.Value());
@@ -304,6 +329,14 @@ Result<ObjectHandle> GameDirector::SpawnPlayerController(ObjectHandle player,
 
     if (auto finished = world.FinishSpawning(spawned.Value()); !finished) {
         return Result<ObjectHandle>::Failure(finished.Error());
+    }
+
+    // UE InitNewPlayer → StartSpectatingOnly. 파생의 InitNewPlayer가 기본을 부르지 않아도 듣는다.
+    // 맵을 여는 동안 들어온 사람만이다. 게임 중에 더한 로컬 플레이어는 바로 논다(UE도 그때는 맵
+    // URL을 보지 않는다 — UGameInstance::CreateLocalPlayer).
+    if (login != nullptr && !login->remote && world.State() != WorldState::Playing &&
+        WantsSpectatorOnly(options_.View())) {
+        SetOnlySpectator(world, spawned.Value(), true);
     }
 
     return spawned;
@@ -317,8 +350,59 @@ void GameDirector::PostLogin(ObjectHandle playerController) noexcept {
     HandleStartingNewPlayer(playerController);
 }
 
+bool GameDirector::MustSpectate(ObjectHandle controller) noexcept {
+    World& world = GetWorld();
+    auto playerState = world.With<Controller>(
+        controller, [](Controller& value) noexcept { return value.PlayerStateHandle(); });
+    if (!playerState || playerState.Value().IsNull()) {
+        return false;
+    }
+
+    auto spectates = world.With<PlayerState>(
+        playerState.Value(), [](PlayerState& value) noexcept { return value.IsOnlySpectator(); });
+    return spectates && spectates.Value();
+}
+
+void GameDirector::StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
+                                    const Rotator<double>& rotation) noexcept {
+    World& world = GetWorld();
+    // 자리가 있는지는 Pawn을 만들기 전에 묻는다. 빈 자리만 고르는 파생은 새 Pawn이 선 자리를
+    // 다시 주지 않는다.
+    const bool hasStart = !FindPlayerStart(controller, StringView()).IsNull();
+    SetOnlySpectator(world, controller, false);
+    RestartPlayer(controller);
+    if (hasStart) {
+        return;
+    }
+
+    const Rotator<double> facing(rotation.pitch, rotation.yaw, 0.0);
+    auto pawn = world.With<Controller>(controller, [facing](Controller& value) noexcept {
+        if (!value.PawnHandle().IsNull()) {
+            value.SetControlRotation(facing);
+        }
+
+        return value.PawnHandle();
+    });
+    if (!pawn || pawn.Value().IsNull()) {
+        return;
+    }
+
+    auto moved = world.With<Pawn>(pawn.Value(), [&location, facing](Pawn& value) noexcept {
+        return value.TeleportTo(location, facing.ToQuaternion());
+    });
+    if (!moved) {
+        Log::Warning(LogGameplay, "StartSpectatorAt could not move the pawn to the view: {Error}",
+                     ErrorCodeName(moved.Error()));
+    }
+}
+
+void GameDirector::OnPlayerStarted(ObjectHandle) noexcept {
+}
+
 void GameDirector::HandleStartingNewPlayer(ObjectHandle playerController) noexcept {
-    RestartPlayer(playerController);
+    if (!MustSpectate(playerController)) {
+        RestartPlayer(playerController);
+    }
 }
 
 void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
@@ -326,7 +410,7 @@ void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
     // 있으면 그 Pawn을 다시 Possess한다(새로 만들지 않는다).
     World& world = GetWorld();
     auto state = world.GetActorState(controller);
-    if (!state || state.Value() == ActorState::PendingDestroy) {
+    if (!state || state.Value() == ActorState::PendingDestroy || MustSpectate(controller)) {
         return;
     }
 
@@ -337,6 +421,10 @@ void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
     }
 
     const ObjectHandle start = FindPlayerStart(controller, StringView());
+    // Pawn을 만들지 못해도 클라이언트는 시작 자리 둘레를 읽는다.
+    (void)world.With<PlayerController>(controller, [start](PlayerController& value) noexcept {
+        value.NoteStreamingOrigin(start);
+    });
     const bool reuse = !existing.Value().IsNull();
     auto pawn = reuse ? Result<ObjectHandle>::Success(existing.Value())
                       : SpawnDefaultPawnFor(controller, start);
@@ -448,8 +536,8 @@ void GameDirector::AbandonLogin(const detail::PlayerLogin& login) noexcept {
     ObjectHandle attached;
     auto detached =
         world.With<Controller>(login.controller, [&attached](Controller& value) noexcept {
-            attached = value.playerState_;
-            value.playerState_ = {};
+            attached = value.PlayerStateHandle();
+            value.SetPlayerState({});
         });
     (void)detached;
     if (!attached.IsNull() && attached != login.resumed) {
@@ -575,7 +663,7 @@ Result<void> GameDirector::OnFrameworkPreAwake() noexcept {
     // World는 TypeRegistry를 내보이지 않으므로 빌림으로 파생을 판정한다(19.7절).
     auto initialized =
         world.With<GameState>(spawned.Value(), [directorType](GameState& state) noexcept {
-            state.directorType_ = directorType;
+            state.SetDirectorType(directorType);
         });
     if (!initialized) {
         auto destroyed = world.DestroyActor(spawned.Value());
@@ -621,6 +709,9 @@ void GameDirector::OnFrameworkEndPlay(EndPlayReason) noexcept {
 // --- GameState ---
 
 GameState::GameState(Allocator& allocator) noexcept : Actor(allocator), playerStates_(allocator) {
+    PrimaryReplication().enabled = true;
+    PrimaryReplication().filter = NetFilterKind::Always;
+    PrimaryReplication().replicateTransform = false;
 }
 
 GameState::~GameState() noexcept = default;
@@ -647,21 +738,54 @@ void GameState::RemovePlayerState(ObjectHandle playerState) noexcept {
 
 Result<void> GameState::HandleBeginPlay() noexcept {
     // 이미 시작했으면 다시 시작하지 않는다(DispatchBeginPlay도 WrongContext다 — 상태 불변).
-    if (hasBegunPlay_) {
+    // 클라이언트의 hasBegunPlay_는 서버의 값이라 이쪽이 시작했는지를 말하지 않는다.
+    const bool authority = GetWorld().HasAuthority();
+    if (matchStarted_ || (authority && hasBegunPlay_)) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
     // UE HandleBeginPlay(GameStateBase.cpp:205–211): bReplicatedHasBegunPlay → NotifyBeginPlay
     // (Actor DispatchBeginPlay) → NotifyMatchStarted.
-    hasBegunPlay_ = true;
+    if (authority) {
+        hasBegunPlay_ = true;
+        ROCKS_NET_DIRTY(hasBegunPlay_);
+    }
+
     if (auto dispatched = GetWorld().DispatchBeginPlay(); !dispatched) {
-        hasBegunPlay_ = false;
+        if (authority) {
+            hasBegunPlay_ = false;
+            ROCKS_NET_DIRTY(hasBegunPlay_);
+        }
+
         return dispatched;
     }
 
     matchStarted_ = true;
     NotifyGameStarted();
     return Result<void>::Success();
+}
+
+void GameState::SetDirectorType(TypeId type) noexcept {
+    directorType_ = ClassRef<GameDirector>(type);
+    ROCKS_NET_DIRTY(directorType_);
+}
+
+void GameState::OnHasBegunPlayReplicated() noexcept {
+    auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    if (!hasBegunPlay_ || gameplay == nullptr) {
+        return;
+    }
+
+    if (gameplay->ReplicatedBeginPlay() != ReplicatedBeginPlayState::Started) {
+        gameplay->RequestReplicatedBeginPlay();
+        return;
+    }
+
+    // World는 앞선 GameState로 이미 시작했다(서버가 GameState를 다시 만들었다).
+    if (!matchStarted_) {
+        matchStarted_ = true;
+        NotifyGameStarted();
+    }
 }
 
 Result<void> GameState::OnFrameworkPostAwake() noexcept {
@@ -683,8 +807,13 @@ Result<void> GameState::OnFrameworkPostAwake() noexcept {
         }
     }
 
+    return CollectPlayerStates();
+}
+
+Result<void> GameState::CollectPlayerStates() noexcept {
     // 이미 있는 PlayerState를 Spawn 순번으로 모은다(UE GameStateBase.cpp:54–75 — UE는 순회 순서).
-    // 새 GameState라 목록은 비어 있다.
+    World& world = GetWorld();
+    playerStates_.Clear();
     Result<void> collected = Result<void>::Success();
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         if (!collected || !IsLiveActor(world, actor)) {
@@ -720,6 +849,20 @@ Result<void> GameState::OnFrameworkPostAwake() noexcept {
     return Result<void>::Success();
 }
 
+void GameplayWorldSubsystem::ChooseReceivedGameState(ObjectHandle ending) noexcept {
+    world_->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (actor == ending || !gameState_.IsNull() || !IsLiveActor(*world_, actor)) {
+            return;
+        }
+
+        auto collected = world_->With<GameState>(
+            actor, [](GameState& state) noexcept { return state.CollectPlayerStates(); });
+        if (collected) {
+            gameState_ = actor;
+        }
+    });
+}
+
 void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
@@ -727,14 +870,18 @@ void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
         return;
     }
 
-    if (gameplay->gameState_ == Handle()) {
+    const ObjectHandle self = Handle();
+    if (gameplay->gameState_ == self) {
         gameplay->gameState_ = {};
+        if (!world.HasAuthority()) {
+            // 서버가 다시 만들었고 옛것인 이쪽이 더 늦게 왔을 수 있다. 가려졌던 새것을 쓴다.
+            gameplay->ChooseReceivedGameState(self);
+        }
     }
 
-    const ObjectHandle self = Handle();
     if (world.IsEndedForRegeneration(self)) {
         // 새 객체가 RemapRegenerationHandles에서 가져간다.
-        gameplay->regeneratedGameState_ = {self, directorType_, hasBegunPlay_, matchStarted_};
+        gameplay->regeneratedGameState_ = {self, DirectorType(), hasBegunPlay_, matchStarted_};
     }
 
     // Director의 handle도 비운다(GameStateHandle "없으면 null" 계약).
@@ -753,6 +900,9 @@ void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
 
 PlayerState::PlayerState(Allocator& allocator) noexcept
     : Actor(allocator), playerName_(allocator), accountId_(allocator) {
+    PrimaryReplication().enabled = true;
+    PrimaryReplication().filter = NetFilterKind::Always;
+    PrimaryReplication().replicateTransform = false;
 }
 
 PlayerState::~PlayerState() noexcept = default;
@@ -786,6 +936,7 @@ Result<void> PlayerState::OnFrameworkPostAwake() noexcept {
             });
         if (id) {
             playerId_ = id.Value();
+            ROCKS_NET_DIRTY(playerId_);
         }
     }
 
@@ -809,7 +960,7 @@ Result<void> PlayerState::Deactivate(double lifeSpanSeconds) noexcept {
     }
 
     pawn_ = {};
-    inactive_ = true;
+    SetInactive(true);
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr && !gameplay->GameStateHandle().IsNull()) {
@@ -849,8 +1000,80 @@ Result<void> PlayerState::Reactivate(ObjectHandle controller) noexcept {
         }
     }
 
-    inactive_ = false;
+    SetInactive(false);
     return Result<void>::Success();
+}
+
+Result<void> PlayerState::SetPlayerName(StringView name) noexcept {
+    if (name.ByteCount() > MaxNameBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (playerName_.View() == name) {
+        return Result<void>::Success();
+    }
+
+    if (auto copied = playerName_.TryAssign(name); !copied) {
+        return copied;
+    }
+
+    ROCKS_NET_DIRTY(playerName_);
+    return Result<void>::Success();
+}
+
+Result<void> PlayerState::SetAccountId(StringView accountId) noexcept {
+    if (accountId.ByteCount() > MaxAccountIdBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto copied = accountId_.TryAssign(accountId); !copied) {
+        return copied;
+    }
+
+    ROCKS_NET_DIRTY(accountId_);
+    return Result<void>::Success();
+}
+
+void PlayerState::SetIsSpectator(bool spectator) noexcept {
+    isSpectator_ = spectator;
+    ROCKS_NET_DIRTY(isSpectator_);
+}
+
+void PlayerState::SetIsOnlySpectator(bool spectator) noexcept {
+    isOnlySpectator_ = spectator;
+    ROCKS_NET_DIRTY(isOnlySpectator_);
+}
+
+void PlayerState::SetIsBot(bool bot) noexcept {
+    isBot_ = bot;
+    ROCKS_NET_DIRTY(isBot_);
+}
+
+void PlayerState::SetInactive(bool inactive) noexcept {
+    inactive_ = inactive;
+    ROCKS_NET_DIRTY(inactive_);
+}
+
+void PlayerState::OnInactiveReplicated() noexcept {
+    auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr || gameplay->GameStateHandle().IsNull()) {
+        return; // GameState가 오면 있는 것을 모은다
+    }
+
+    const ObjectHandle self = Handle();
+    auto listed = GetWorld().With<GameState>(gameplay->GameStateHandle(),
+                                             [this, self](GameState& state) noexcept {
+                                                 if (inactive_) {
+                                                     state.RemovePlayerState(self);
+                                                     return Result<void>::Success();
+                                                 }
+
+                                                 return state.AddPlayerState(self);
+                                             });
+    if (!listed) {
+        Log::Error(LogGameplay, "A returning player could not be added to the game state: {Error}",
+                   ErrorCodeName(listed.Error()));
+    }
 }
 
 void PlayerState::SaveForRegeneration(GameplayWorldSubsystem& gameplay) noexcept {
@@ -858,6 +1081,7 @@ void PlayerState::SaveForRegeneration(GameplayWorldSubsystem& gameplay) noexcept
     record.object = Handle();
     record.playerId = playerId_;
     record.isSpectator = isSpectator_;
+    record.isOnlySpectator = isOnlySpectator_;
     record.isBot = isBot_;
     record.inactive = inactive_;
     auto saved = record.playerName.TryAssign(playerName_.View());

@@ -8,10 +8,6 @@
       "source": "Custom Uv 0",
       "context": "rocks::TerrainCustomUvType::CustomUv0 DisplayName"
     },
-    "024ad204-10ce-cb7e-1b64-229de5d1b496": {
-      "source": "Grass",
-      "context": "Category Grass"
-    },
     "0ca4e390-33d2-74df-c3f4-bdbdec11740c": {
       "source": "Terrain Grass Input",
       "context": "rocks::TerrainGrassInput DisplayName"
@@ -131,6 +127,10 @@
     "8a54f7f4-3af6-8ab9-a791-29514585e19a": {
       "source": "Mapping Pan V",
       "context": "rocks::TerrainLayerCoordsProperties::mappingPanV DisplayName"
+    },
+    "8bb541c0-1f8c-80c1-17a6-341b13221899": {
+      "source": "Grass Type",
+      "context": "rocks::TerrainGrassInput::grassType DisplayName"
     },
     "8c7a583f-2f8b-12e5-2087-911f208f9571": {
       "source": "Physical Material",

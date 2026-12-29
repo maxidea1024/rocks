@@ -717,7 +717,8 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
 
     const TextureDimension dimension = TextureViewDimensionOf(source->dimension, desc);
     if (desc.access == ViewAccess::ReadWrite) {
-        return CreateWritableTextureView(*source, resolved.Value(), range.Value(), dimension);
+        return CreateWritableTextureView(texture, *source, resolved.Value(), range.Value(),
+                                         dimension);
     }
 
     // sRGB 짝 view는 짝 형식이, plane view는 원 형식이 샘플 가능해야 한다.
@@ -756,6 +757,7 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
     record.usage = source->usage;
     record.sampleCount = source->sampleCount;
     record.view = true;
+    record.source = texture.slot;
     record.sampled = true;
     record.sampler = source->sampler;
     record.requestedSampler = source->requestedSampler;
@@ -769,7 +771,8 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
 }
 
 // Storage 텍스처 mip 하나(slice 범위)의 쓰기 view다(잠금 안). cube 계열은 면 단위 2D 배열이다.
-Result<TextureHandle> MetalDevice::CreateWritableTextureView(const TextureRecord& source,
+Result<TextureHandle> MetalDevice::CreateWritableTextureView(TextureHandle texture,
+                                                             const TextureRecord& source,
                                                              PixelFormat format,
                                                              const ResolvedSubresourceRange& range,
                                                              TextureDimension dimension) noexcept {
@@ -804,6 +807,7 @@ Result<TextureHandle> MetalDevice::CreateWritableTextureView(const TextureRecord
     record.format = format;
     record.usage = source.usage;
     record.view = true;
+    record.source = texture.slot;
     record.writable = true;
     record.sampler = source.sampler;
     record.requestedSampler = source.requestedSampler;

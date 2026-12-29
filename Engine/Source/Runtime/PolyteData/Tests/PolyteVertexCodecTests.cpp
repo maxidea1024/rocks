@@ -79,14 +79,16 @@ TEST(PolyteVertexCodec_NormalErrorFollowsTheBits) {
 TEST(PolyteVertexCodec_TangentStaysPerpendicular) {
     constexpr uint32 Count = 500;
     constexpr uint32 Bits = 7;
+    constexpr uint32 NormalBits = 11;
     for (uint32 index = 0; index < Count; ++index) {
-        const Vec3 normal = Direction(index, Count);
-        const PolyteTangentFrame frame = PolyteTangentFrameOf(normal);
+        const uint32 code = EncodePolyteNormal(Direction(index, Count), NormalBits);
+        const Vec3 normal = DecodePolyteNormal(code, NormalBits);
+        const PolyteTangentFrame frame = PolyteTangentFrameOf(code, NormalBits);
         CHECK(math::Abs(Dot(frame.x, normal)) < 1.0e-5f);
         CHECK(math::Abs(Dot(frame.y, normal)) < 1.0e-5f);
         CHECK(math::Abs(Dot(frame.x, frame.y)) < 1.0e-5f);
         for (uint32 angle = 0; angle < (1u << Bits); angle += 5) {
-            const Vec3 tangent = DecodePolyteTangent(angle, normal, Bits);
+            const Vec3 tangent = DecodePolyteTangent(angle, code, NormalBits, Bits);
             CHECK(math::Abs(tangent.Length() - 1.0f) < 1.0e-5f);
             CHECK(math::Abs(Dot(tangent, normal)) < 1.0e-5f);
         }
@@ -99,6 +101,50 @@ TEST(PolyteVertexCodec_TangentStaysPerpendicular) {
         const PolyteTangentFrame frame = PolyteTangentFrameOf(axis);
         CHECK(math::Abs(frame.x.Length() - 1.0f) < 1.0e-5f);
         CHECK(math::Abs(Dot(frame.x, axis)) < 1.0e-5f);
+    }
+}
+
+// 셰이더와 같은 축을 고르려면 |x|와 |z|가 같은 격자점에서도 답이 하나여야 한다. 격자점의 좌표에
+// 격자의 가장 큰 번호를 곱하면 정수이므로 기대값은 어림 없이 정해진다.
+TEST(PolyteVertexCodec_TangentAxesFollowTheGrid) {
+    constexpr uint32 AllBits[] = {2, 3, 5, 8};
+    for (const uint32 bits : AllBits) {
+        const int32 last = (1 << bits) - 1;
+        uint32 ties = 0;
+        uint32 swaps = 0;
+        // |x| = |z|인 점의 x, y, z 부호 조합 여덟이다.
+        uint32 tieSigns = 0;
+        for (int32 row = 0; row <= last; ++row) {
+            for (int32 column = 0; column <= last; ++column) {
+                // 팔면체를 편 자리다. 아래 반구는 모서리 쪽으로 접혀 있다.
+                const int32 flatX = column * 2 - last;
+                const int32 flatY = row * 2 - last;
+                const int32 z = last - math::Abs(flatX) - math::Abs(flatY);
+                const int32 x = z >= 0 ? math::Abs(flatX) : last - math::Abs(flatY);
+                const int32 y = z >= 0 ? math::Abs(flatY) : last - math::Abs(flatX);
+                REQUIRE(x >= 0 && y >= 0 && x + y + math::Abs(z) == last);
+                const uint32 code =
+                    static_cast<uint32>(column) | (static_cast<uint32>(row) << bits);
+                const Vec3 normal = DecodePolyteNormal(code, bits);
+                const PolyteTangentFrame frame = PolyteTangentFrameOf(code, bits);
+                // 바꾼 축은 x 성분이, 바꾸지 않은 축은 z 성분이 0이다.
+                const bool swapped = math::Abs(z) > x;
+                CHECK((swapped ? frame.x.x : frame.x.z) == 0.0f);
+                const Vec3 expected =
+                    swapped ? Vec3(0.0f, normal.z, -normal.y) : Vec3(-normal.y, normal.x, 0.0f);
+                CHECK((frame.x - expected * (1.0f / expected.Length())).Length() < 1.0e-6f);
+                swaps += swapped ? 1u : 0u;
+                if (x == math::Abs(z)) {
+                    ++ties;
+                    tieSigns |= 1u << ((normal.x < 0.0f ? 1u : 0u) + (normal.y < 0.0f ? 2u : 0u) +
+                                       (normal.z < 0.0f ? 4u : 0u));
+                }
+            }
+        }
+
+        CHECK(swaps != 0 && ties != 0);
+        // 아래 반구의 z는 홀수이고 x는 짝수라 같을 수 없다.
+        CHECK(bits < 5 ? (tieSigns & 0xF0u) == 0 : tieSigns == 0x0Fu);
     }
 }
 } // namespace polyte_vertex_codec_tests_file

@@ -1,7 +1,7 @@
 #include "MaterialSceneVolumeLightmap.h"
 
-#include "MaterialSceneLightmap.h"
 #include "MaterialSceneSpecifiedCapture.h"
+#include "MaterialSceneStoredColor.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Float3Packed.h>
@@ -85,8 +85,6 @@ constexpr double DarkTolerance = 0.001;
 constexpr double ShadowTolerance = 0.01;
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
-// 다층 저장이 색을 한 번 더 양자화해 생기는 오차다(장면 LS의 평균 한도와 같다).
-constexpr double LayeredColorTolerance = 0.03;
 constexpr double BlockedTolerance = 0.01;
 // 막히지 않은 spot이 적어도 이만큼은 더해야 대조에 뜻이 있다.
 constexpr double MinimumSpot = 0.05;
@@ -261,7 +259,7 @@ struct FogColumns {
 FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, double depth,
                         const VolumeLightmapView& baked, const Vec3d& origin,
                         bool readsMasks) noexcept {
-    const render::RenderHeightFogDesc fog = VolumeLightmapSceneFog(frame);
+    const render::RenderHeightFogDesc fog = VolumeLightmapSceneFog(frame, origin);
     const render::RenderLightDesc sun = VolumeLightmapSceneLight(Frame::SunMasked, origin);
     const bool hasSun = frame == Frame::FogSunMasked || frame == Frame::FogSunOtherChannel;
     FogColumns columns;
@@ -445,8 +443,12 @@ Vec3d VolumeLightmapSceneIrradiance(const VolumeLightmapSample& sample, uint32 b
 
 // UE GetSkyLighting의 식이다.
 double VolumeLightmapSceneSkyRatio(const VolumeLightmapSample& sample,
+                                   const VolumeLightmapSceneSkySh& sky,
                                    bool ignoresNormal) noexcept {
-    using namespace material_scene_volume_lightmap_cpp;
+    // 하늘은 한 가지 색이라 채널마다 비가 같다.
+    const auto irradiance = [&sky](const Vec3d& lookup) noexcept {
+        return render::SkyShDiffuse(sky.packed, lookup).MaxAbsComponent();
+    };
     const Vec3d normal(-1.0, 0.0, 0.0);
     const Vec3d stored(static_cast<double>(sample.skyBentNormal.x),
                        static_cast<double>(sample.skyBentNormal.y),
@@ -454,13 +456,14 @@ double VolumeLightmapSceneSkyRatio(const VolumeLightmapSample& sample,
     const double visibility = stored.Length();
     const Vec3d bent = stored.NormalizedOr(normal);
     if (ignoresNormal) {
-        return SkyLobe(bent) / SkyLobe(normal) * visibility;
+        return irradiance(bent) / irradiance(normal) * visibility;
     }
 
     const double weight = 1.0 - (1.0 - visibility) * (1.0 - visibility);
     const Vec3d lookup = bent + (normal - bent) * weight;
     const double geometry = math::Clamp(Dot(bent, normal), 0.0, 1.0);
-    return SkyLobe(lookup) / SkyLobe(normal) * visibility * (geometry + (1.0 - geometry) * weight);
+    return irradiance(lookup) / irradiance(normal) * visibility *
+           (geometry + (1.0 - geometry) * weight);
 }
 
 Vec3d VolumeLightmapSceneSkyIrradiance() noexcept {
@@ -671,11 +674,15 @@ render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept {
     return settings;
 }
 
-render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame) noexcept {
+render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame,
+                                                   const Vec3d& origin) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     render::RenderHeightFogDesc fog;
     fog.present = IsFogFrame(frame);
     fog.density[0] = FogDensity;
+    // 카메라가 안개 높이보다 655.36 m 넘게 위에 있으면 해석 안개가 그 차이만큼 광선을 늘려
+    // 불투명해진다(HeightFog.rsh, UE와 같다).
+    fog.height[0] = origin.z;
     fog.volumetricFog = true;
     fog.volumetricFogDistance = FogDistance;
     fog.volumetricFogScatteringDistribution = IsForwardFog(frame) ? FogForwardDistribution : 0.0f;
@@ -837,15 +844,16 @@ render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame
 
 void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
-                              const VolumeLightmapSceneVolume& part, const Vec3d& origin,
+                              const VolumeLightmapSceneVolume& part,
+                              const VolumeLightmapSceneSkySh& sky, const Vec3d& origin,
                               bool layered, bool readsMasks, DecalCheck check) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
-    const double colorTolerance = layered ? LayeredColorTolerance : 0.0;
     const auto at = [&frames](Frame frame, usize pixel) noexcept {
         return PixelAt(frames[static_cast<usize>(frame)], pixel);
     };
     const Vec3d emissive(Emissive, Emissive, Emissive);
     const Vec3d diffuse = BaseColor * (1.0 - Metallic);
+    const LayeredStoredDiffuse storedDiffuse(BaseColor, Metallic);
     const Vec3d skyIrradiance = VolumeLightmapSceneSkyIrradiance();
     const Vec3d skyDiffuse(skyIrradiance.x * diffuse.x, skyIrradiance.y * diffuse.y,
                            skyIrradiance.z * diffuse.z);
@@ -860,6 +868,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     double skyDynamic = 0.0;
     double skyLow = 0.0;
     double skyHigh = 0.0;
+    double skyReference = 0.0;
     double unmarkedSun = 0.0;
     double markedSun = 0.0;
     double otherChannel = 0.0;
@@ -908,13 +917,18 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                         expected(isCovered ? SampleVolumeLightmap(partView, position) : sample)));
                 partOff = math::Max(partOff, RelativeError(at(Frame::PartOff, pixel), on));
                 // 하늘 프레임은 SkyBaked를 뺀 차이라 볼륨 확산과 하늘 반사가 빠진다.
-                const Vec3d dynamic = at(Frame::SkyDynamic, pixel) - skyBase;
-                const double skyRatio = VolumeLightmapSceneSkyRatio(sample, false);
+                // 볼륨을 읽는 물체의 하늘빛은 base pass가 저장하기 전의 확산색으로 더한다.
+                const Vec3d stored = at(Frame::SkyDynamic, pixel) - skyBase;
+                const Vec3d dynamic = layered ? storedDiffuse.Restore(stored, skyDiffuse) : stored;
+                const double skyRatio = VolumeLightmapSceneSkyRatio(sample, sky, false);
                 skyDynamic = math::Max(skyDynamic, RelativeError(dynamic, skyDiffuse));
-                skyLow = math::Max(skyLow, RatioError(at(Frame::SkyLowQuality, pixel) - skyBase,
-                                                      dynamic, skyRatio));
-                skyHigh = math::Max(skyHigh, RatioError(at(Frame::SkyHighQuality, pixel) - skyBase,
-                                                        dynamic, skyRatio));
+                const Vec3d lowQuality = at(Frame::SkyLowQuality, pixel) - skyBase;
+                const Vec3d highQuality = at(Frame::SkyHighQuality, pixel) - skyBase;
+                skyLow = math::Max(skyLow, RatioError(lowQuality, dynamic, skyRatio));
+                skyHigh = math::Max(skyHigh, RatioError(highQuality, dynamic, skyRatio));
+                skyReference = math::Max(skyReference,
+                                         math::Max(RatioError(lowQuality, skyDiffuse, skyRatio),
+                                                   RatioError(highQuality, skyDiffuse, skyRatio)));
                 const Vec3d sun = at(Frame::SunFull, pixel) - on;
                 const double masked = plate == Plate::SingleSample && readsMasks
                                           ? static_cast<double>(sample.directionalLightShadowing)
@@ -947,8 +961,9 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     printf("    scene VL irradiance error %.5f, with a part %.5f (%u of %u pixels), part removed "
            "%.5f, dark %.5f, lightmap %.5f\n",
            irradiance, partIrradiance, covered, covered + uncovered, partOff, dark, lightmapKept);
-    printf("    scene VL sky: dynamic %.5f, low quality %.5f, high quality %.5f, lightmap %.5f\n",
-           skyDynamic, skyLow, skyHigh, lightmapSky);
+    printf("    scene VL sky: dynamic %.5f, low quality %.5f, high quality %.5f, reference %.5f, "
+           "lightmap %.5f\n",
+           skyDynamic, skyLow, skyHigh, skyReference, lightmapSky);
     printf("    scene VL sun: single sample %.5f, unmarked %.5f, other channel %.5f, unmarked only "
            "%.5f, mesh particle %.5f; spot at least %.4f, blocked %.5f\n",
            markedSun, unmarkedSun, otherChannel, unmarkedOnly, meshParticle, weakestSpot, blocked);
@@ -961,10 +976,12 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
           "scene VL adds nothing while the volume lightmap is uploaded but not used");
     check(lightmapKept <= KeptTolerance,
           "scene VL objects with a lightmap do not read the volume lightmap");
-    check(skyDynamic <= SkyTolerance + colorTolerance,
+    check(skyDynamic <= SkyTolerance,
           "scene VL dynamic sky light matches the lower hemisphere irradiance");
-    check(math::Max(skyLow, skyHigh) <= SkyRatioTolerance + colorTolerance,
+    check(math::Max(skyLow, skyHigh) <= SkyRatioTolerance,
           "scene VL stationary sky light is multiplied by the occlusion of the volume lightmap");
+    check(skyReference <= SkyTolerance,
+          "scene VL stationary sky light matches the CPU irradiance and occlusion");
     check(lightmapSky <= KeptTolerance,
           "scene VL low quality lightmaps keep the sky light they were baked with");
     check(markedSun <= ShadowTolerance,

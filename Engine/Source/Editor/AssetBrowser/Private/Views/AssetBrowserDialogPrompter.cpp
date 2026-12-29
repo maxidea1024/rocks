@@ -168,6 +168,7 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
     case AssetBrowserActionKind::Move:
         return MoveActionText;
     case AssetBrowserActionKind::Import:
+    case AssetBrowserActionKind::ImportInto:
         return ImportActionText;
     case AssetBrowserActionKind::Reimport:
         return ReimportActionText;

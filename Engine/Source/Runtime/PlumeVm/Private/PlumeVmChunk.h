@@ -39,6 +39,7 @@ struct PlumeVmChunkContext {
     uint32 seedHash = 0; // PlumeVmHash(seed)
     PlumeVmChunkDataSet dataSets[PlumeVmMaxDataSets];
     Span<const PlumeVmBoundExternal> externals;
+    int32* randomCounters = nullptr; // 실행 행마다 난수 카운터(UsesRandomCounter일 때만)
     const PlumeVmProgram* program = nullptr;
     bool checkNaN = false;
     bool collectStats = false;

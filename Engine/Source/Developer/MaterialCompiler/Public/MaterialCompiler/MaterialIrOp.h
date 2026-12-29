@@ -183,15 +183,31 @@ enum class IrOp : uint8 {
     ToonProfile = 103,
     // specular profile 행 / 255다(LayeredSurface 12.3절). 규칙은 ToonProfile과 같다.
     SpecularProfile = 104,
+    // 런타임 가상 텍스처 읽기의 네 조각이다(Docs/Design/VirtualTexture 7.6절). 접지 않는다.
+    // 세계 → UV다. 피연산자 [가상 텍스처, 위치 Double3 또는 방향 Float3], 결과 Float2. 즉시값
+    // [0]은 방향이면 1이다(원점을 빼지 않는다).
+    VirtualTextureUv = 105,
+    // 페이지 테이블 읽기다. 피연산자 [가상 텍스처, uv Float2, (ddx, ddy) Float4, mip 값 Float1],
+    // 결과 Float4x4(줄: 두 level의 uv, 첫 level의 미분, 둘째 level의 미분, (있으면 1, 섞는 비율,
+    // 0, 0)). 즉시값 [0]은 주소 방식(IrVirtualTextureClamp·Wrap), [1]은 mip 값이 level이면
+    // 1(아니면 미분에 더하는 bias), [2]는 피드백을 적으면 1이다.
+    VirtualTextureLoad = 106,
+    // layer 표본이다. 피연산자 [가상 텍스처, VirtualTextureLoad], 결과 Float4. 즉시값 [0]은 layer
+    // 번호다.
+    VirtualTextureSample = 107,
+    // layer의 값에서 속성을 푼다. 피연산자 [가상 텍스처, VirtualTextureLoad, layer 값 Float4, layer
+    // 값 Float4(없으면 0)], 결과는 속성의 타입. 즉시값 [0]은 IrVirtualTextureProperty, [1]은
+    // VirtualTextureContent다.
+    VirtualTextureUnpack = 108,
     // 원본 텍스처 기준의 mip을 장치 텍스처의 mip으로 바꾼다(TextureStreaming 5.8.1절). 스트리밍은
     // 텍스처를 큰 mip 없이 올리므로 장치의 mip 0이 원본의 mip 0이 아닐 수 있다. 피연산자 [텍스처,
     // 논리 크기(TextureSize), mip Float1], 결과 Float1. 즉시값 [0]은 IrResidentMip이다. 접지
     // 않는다.
-    ResidentTextureMip = 105
+    ResidentTextureMip = 109
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 106;
+inline constexpr uint32 IrOpCount = 110;
 
 // sparse volume texture 속성 수(A·B)다.
 inline constexpr uint32 IrSparseVolumeAttributes = 2;

@@ -4,10 +4,10 @@
 #include <Core/Text/StringView.h>
 #include <SparksCompiler/Symbols.h>
 
-// 컴파일러가 아는 언어 단어 목록이다(Docs/Design/SparksTools.ko.md 11.6절 — 언어 서버 자동완성).
-// 검사가 쓰는 표를 그대로 내보낸다: hook은 이 목록이 정본이고(CheckEvents가 이 목록으로 검사한다),
-// attribute는 attribute 규칙 표(CheckContexts), 키워드는 lexer 키워드 표를 읽는다. 사본 표를 두지
-// 않는다(T13 — 도구와 검사가 같은 목록을 본다).
+// 컴파일러가 아는 언어 단어 목록이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.6절 — 언어
+// 서버 자동완성). 검사가 쓰는 표를 그대로 내보낸다: hook은 이 목록이 정본이고(CheckEvents가 이
+// 목록으로 검사한다), attribute는 attribute 규칙 표(CheckContexts), 키워드는 lexer 키워드 표를
+// 읽는다. 사본 표를 두지 않는다(T13 — 도구와 검사가 같은 목록을 본다).
 //
 // 사용 예:
 //   for (const LanguageHook& hook : LanguageHooks()) {

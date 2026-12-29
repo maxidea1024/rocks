@@ -51,7 +51,7 @@
 | `HeightFogComponent`의 볼륨 안개 선택 | froxel 볼륨 안개 | A25 | 위와 같다. 그 전에는 설정을 `Unsupported`로 진단 |
 | `PostProcessComponent`의 DOF·움직임 흐림·지역 노출·lens flare·FFT bloom 설정, `CinematicCameraComponent` 초점·조리개 DOF(CM15) | cinematic DOF·움직임 흐림·지역 노출·렌즈 효과 | A24 | EIP 26.4절 M5/M6 순서. CM15 선행에 "RN RS6(DOF 연결점)"이 있으므로 A24 DOF는 CM15와 함께 |
 | `InstancedSkinnedMeshComponent`(CM11)·`HlodInstancedSkinnedMeshComponent`(CM19) | 애니메이션 bank GPU 평가(A22의 후속 부분) | A22 후속 부분 | CM11 착수 때 A22에 더한다 |
-| `VirtualTextureVolumeComponent`(CM10) | 런타임 가상 텍스처 전체 | A33 | 가상 텍스처 렌더 기능 문서(없음)와 함께 |
+| `VirtualTextureVolumeComponent`(CM10) | 런타임 가상 텍스처 전체 | A33 | [가상 텍스처](../VirtualTexture/README.ko.md)와 함께 |
 | `TerrainComponent`·`TerrainSplinesComponent`·`ControlPointMeshComponent`·`TerrainMeshProxyComponent`(CM18·CM19), 풀 자동 배치 무게 | 지형 정점 입력·컬링·편집 layer, 풀 무게 | A34 | [지형 문서](../Terrain/README.ko.md)(CR35) 3장과 함께. 지금 있는 것은 A05 `VertexInput/TerrainVertexInput.rsh`, 풀 무게 `BasePass/TerrainGrassPass.rsf`(엔진 타입 `TerrainGrassVertex`·`TerrainGrassPixel`), voxel화 `VoxelConeTracing/VoxelizeTerrain.rsf`다. `ControlPointMeshComponent`는 정적 메시 경로라 지형 없이도 그려지지만 묶음이 CM18이다 |
 | `EffectComponent`(CM21, Niagara 구조) | 입자 sprite·ribbon·mesh 정점 입력, GPU 시뮬레이션, 입자 정렬(정렬 자체는 A21 기본에 있다) | A36(시뮬레이션), A05(정점 입력) | [Plume 문서](../Plume/README.ko.md)가 정한다. sprite·ribbon·mesh 정점 입력은 Renderer FU13a·b·c에서 들어왔다. A21 정렬·A05 정점 입력 인터페이스·A07 메시 pass를 재사용한다 |
 | `MediaComponent`(CM17) | 미디어 YUV → RGB 변환, Android 외부 텍스처 | A35, A18 후속 부분 | 미디어 문서(CR33)와 함께. 변환 행렬은 A03에 더한다 |

@@ -15,5 +15,6 @@ public sealed class Material : EngineModuleRules
 
     // PhysicsAssets: the material physical material (hard reference, UE PhysMaterial — Docs/Design/PhysicsModule section 7.1.32).
     // CurveAssets: the toon profile ramps (inline curves or curve assets — Docs/Design/ToonShading section 3).
-    protected override string[] PublicDependencies => ["AssetRuntime", "CurveAssets", "MaterialSchema", "Texture", "PhysicsAssets"];
+    // VirtualTextureTypes: the runtime virtual textures a material samples (Docs/Design/VirtualTexture section 7.5).
+    protected override string[] PublicDependencies => ["AssetRuntime", "CurveAssets", "MaterialSchema", "Texture", "PhysicsAssets", "VirtualTextureTypes"];
 }

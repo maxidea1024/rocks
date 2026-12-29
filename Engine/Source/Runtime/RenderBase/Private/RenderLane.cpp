@@ -1018,7 +1018,8 @@ Result<void> RenderLane::SubmitUploads() noexcept {
     });
 }
 
-Result<uint64> RenderLane::RequestReadback(RenderHandle texture, uint64 tag) noexcept {
+Result<uint64> RenderLane::RequestReadback(RenderHandle texture, uint64 tag, uint32 mipLevel,
+                                           uint32 layer) noexcept {
     auto state = handles_.State(texture);
     if (!state) {
         return Result<uint64>::Failure(state.Error());
@@ -1039,28 +1040,72 @@ Result<uint64> RenderLane::RequestReadback(RenderHandle texture, uint64 tag) noe
         id = readbacks_[readbacks_.Size() - 1].id;
     }
 
-    auto posted = PostLaneTask([this, id, texture]() noexcept {
+    auto posted = PostLaneTask([this, id, texture, mipLevel, layer]() noexcept {
         ProcessInbox();
-        RunReadback(id, texture);
+        RunReadback(id, texture, mipLevel, layer);
     });
     if (!posted) {
-        platform::LockGuard lock(readbackGate_);
-        auto removed = readbacks_.TryRemoveAt(readbacks_.Size() - 1);
-        (void)removed;
+        RemoveReadback(id);
         return Result<uint64>::Failure(posted.Error());
     }
 
     return Result<uint64>::Success(id);
 }
 
-void RenderLane::RunReadback(uint64 id, RenderHandle texture) noexcept {
+void RenderLane::CancelReadback(uint64 readback) noexcept {
+    {
+        platform::LockGuard lock(readbackGate_);
+        for (ReadbackEntry& entry : readbacks_) {
+            if (entry.id == readback && !entry.ready) {
+                // lane 작업이나 fence 통지가 남아 있다. lane이 마칠 때 장치 버퍼와 함께 뺀다.
+                entry.cancelled = true;
+                return;
+            }
+        }
+    }
+
+    RemoveReadback(readback);
+}
+
+void RenderLane::RemoveReadback(uint64 id) noexcept {
+    // 결과 메모리는 잠금 밖에서 놓는다(먼저 선언해 나중에 없앤다).
+    RenderBlob dropped;
+    platform::LockGuard lock(readbackGate_);
+    for (usize index = 0; index < readbacks_.Size(); ++index) {
+        if (readbacks_[index].id == id) {
+            dropped = Move(readbacks_[index].result);
+            (void)readbacks_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+bool RenderLane::IsReadbackCancelled(uint64 id) const noexcept {
+    platform::LockGuard lock(readbackGate_);
+    for (const ReadbackEntry& entry : readbacks_) {
+        if (entry.id == id) {
+            return entry.cancelled;
+        }
+    }
+
+    return true;
+}
+
+void RenderLane::RunReadback(uint64 id, RenderHandle texture, uint32 mipLevel,
+                             uint32 layer) noexcept {
+    if (IsReadbackCancelled(id)) {
+        // 복사를 제출하지 않는다.
+        RemoveReadback(id);
+        return;
+    }
+
     auto target = handles_.Texture(texture);
     if (!target) {
         FinishReadback(id, target.Error());
         return;
     }
 
-    auto requested = device_.RequestReadback(target.Value());
+    auto requested = device_.RequestReadback(target.Value(), mipLevel, layer);
     if (!requested) {
         FinishReadback(id, requested.Error());
         return;
@@ -1120,6 +1165,7 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
     uint64 bytes = 0;
     RenderHandle texture;
     uint64 tag = 0;
+    bool cancelled = false;
     {
         platform::LockGuard lock(readbackGate_);
         for (ReadbackEntry& entry : readbacks_) {
@@ -1128,12 +1174,13 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
                 bytes = entry.bytes;
                 texture = entry.texture;
                 tag = entry.tag;
+                cancelled = entry.cancelled;
             }
         }
     }
 
     RenderBlob result;
-    if (error == ErrorCode::None && !device.IsNull()) {
+    if (error == ErrorCode::None && !device.IsNull() && !cancelled) {
         auto buffer = allocator_.Allocate(static_cast<usize>(bytes), 16);
         if (!buffer) {
             error = buffer.Error();
@@ -1170,17 +1217,23 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
                 continue;
             }
 
-            if (error == ErrorCode::None) {
+            // 결과를 옮기는 사이에 놓았을 수도 있다.
+            cancelled = entry.cancelled;
+            if (error == ErrorCode::None && !cancelled) {
                 entry.result = Move(result);
                 entry.ready = true;
                 entry.device = {};
             } else {
-                // 실패한 결과는 가져갈 것이 없다.
+                // 실패했거나 놓은 결과는 가져갈 것이 없다.
                 (void)readbacks_.TryRemoveAt(index);
             }
 
             break;
         }
+    }
+
+    if (cancelled) {
+        return;
     }
 
     RenderNotice notice;
@@ -1226,6 +1279,17 @@ Result<RenderBlob> RenderLane::TakeReadback(uint64 readback) noexcept {
     }
 
     return Result<RenderBlob>::Failure(ErrorCode::NotFound);
+}
+
+bool RenderLane::HasReadback(uint64 readback) const noexcept {
+    platform::LockGuard lock(readbackGate_);
+    for (const ReadbackEntry& entry : readbacks_) {
+        if (entry.id == readback) {
+            return !entry.cancelled;
+        }
+    }
+
+    return false;
 }
 
 Result<LaneMarker> RenderLane::PostMarker() noexcept {

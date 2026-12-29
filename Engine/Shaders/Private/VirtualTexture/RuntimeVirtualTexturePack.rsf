@@ -1,0 +1,28 @@
+// 그린 페이지를 압축하지 않는 풀의 layer 배치로 옮긴다(엔진 셰이더 타입 RuntimeVirtualTexturePackCompute —
+// Docs/Design/VirtualTexture 6.5절). 채널을 묶어야 하는 종류(Mask4와 BaseColorNormalSpecular 셋)에만 있다. 다른 종류는
+// target을 풀에 바로 복사한다. 퍼뮤테이션이 쓰지 않는 layer는 묶지 않는다.
+//
+// 차원: VIRTUAL_TEXTURE_CONTENT.
+#include "/Engine/Private/Color/ScaledYCoCg.rsh"
+#include "/Engine/Generated/RendererShaders/RuntimeVirtualTexturePackParameters.rsh"
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTargets.rsh"
+
+[numthreads(8, 8, 1)]
+void RuntimeVirtualTexturePackCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 texel = int2(id.xy);
+#if VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_MASK4
+    runtimeVirtualTextureLayer0[id.xy] = LoadRuntimeVirtualTextureLayer0(texel);
+#elif VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR
+    runtimeVirtualTextureLayer0[id.xy] = LoadRuntimeVirtualTextureLayer0(texel);
+    runtimeVirtualTextureLayer1[id.xy] = LoadRuntimeVirtualTextureLayer1(texel);
+#elif VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_YCOCG || \
+    VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_MASK_YCOCG
+    // b가 0이면 색차의 배율이 1이다(DecodeScaledYCoCg).
+    const float3 encoded = EncodeYCoCg(LoadRuntimeVirtualTextureLayer0(texel).rgb);
+    runtimeVirtualTextureLayer0[id.xy] = float4(encoded.yz, 0.0, encoded.x);
+    runtimeVirtualTextureLayer1[id.xy] = LoadRuntimeVirtualTextureLayer1(texel);
+    runtimeVirtualTextureLayer2[id.xy] = LoadRuntimeVirtualTextureLayer2(texel);
+#else
+#error "VIRTUAL_TEXTURE_CONTENT is copied without packing"
+#endif
+}

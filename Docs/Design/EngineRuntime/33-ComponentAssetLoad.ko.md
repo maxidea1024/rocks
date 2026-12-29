@@ -98,6 +98,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 372 + i (i < 64) | `ComponentStateTreeOverrideSlotFirst`·`ComponentStateTreeOverrideSlotCount` | StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목 i(StateTree 12.7절). 64개를 넘는 표는 거부한다 |
 | 436 + i (i < 64) | `ComponentAnimationLayerAssetSlotFirst`·`ComponentAnimationLayerAssetSlotCount` | SkeletalMeshComponent의 애니메이션 그래프에 고른 레이어(AnimationGraph 19.8절) |
 | 500 + i (i < 64) | `ComponentPostProcessLayerAssetSlotFirst`·`ComponentAnimationLayerAssetSlotCount` | SkeletalMeshComponent의 후처리 그래프에 고른 레이어(AnimationGraph 19.9절) |
+| 564 | `ComponentPoseRetargetAssetSlot` | PoseRetargetComponent가 노드의 것 대신 쓸 에셋(PoseRetarget 5.3절) |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

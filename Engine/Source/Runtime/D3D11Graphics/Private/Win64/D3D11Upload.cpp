@@ -79,7 +79,7 @@ Result<void> D3D11Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->view || record->renderTarget || record->depthTarget ||
+    if (record->view || record->depthTarget || record->sampleCount > 1 ||
         mipLevel >= record->mipLevels || pixels.Size() != MipBytes(*record, mipLevel)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -104,20 +104,12 @@ Result<void> D3D11Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->view || record->renderTarget || record->depthTarget) {
+    if (record->view || record->depthTarget) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextureDesc desc;
-    desc.dimension = record->dimension;
-    desc.width = record->width;
-    desc.height = record->height;
-    desc.depth = record->depth;
-    desc.arraySize = record->slices;
-    desc.format = record->format;
-    desc.mipLevels = record->mipLevels;
-    desc.sampleCount = record->sampleCount;
-    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    auto layout = CheckTextureRegion(DescribeRecord(*record), mipLevel, region, sourceRowPitch,
+                                     pixels.Size());
     if (!layout) {
         return Result<void>::Failure(layout.Error());
     }
@@ -132,18 +124,66 @@ Result<void> D3D11Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     const PixelFormatInfo& info = GetPixelFormatInfo(record->format);
     UploadOp op;
     op.destination = record->texture.Get();
-    op.subresource = D3D11CalcSubresource(mipLevel, 0, record->mipLevels);
+    // 3D의 layer는 mip subresource 하나 안의 깊이 면이고, 나머지 차원은 배열 slice다.
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const uint32 front = volume ? region.layer : 0u;
+    op.subresource = D3D11CalcSubresource(mipLevel, volume ? 0u : region.layer, record->mipLevels);
     op.hasBox = true;
     op.box = {region.x,
               region.y,
-              0,
+              front,
               region.x + shape.blockColumns * info.blockWidth,
               region.y + shape.blockRows * info.blockHeight,
-              1};
+              front + 1};
     op.source = space.Value().data;
     op.rowPitch = static_cast<uint32>(shape.rowBytes);
     op.depthPitch = static_cast<uint32>(shape.rowBytes * shape.blockRows);
     return PushUpload(op);
+}
+
+// 기록 중이 아니므로 쌓인 업로드를 먼저 실행하고 immediate context에서 바로 지운다. view는 mip마다
+// 모든 층(3D는 깊이 면)을 담는다.
+Result<void> D3D11Device::ClearRenderTexture(TextureHandle handle,
+                                             const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->view || !record->renderTarget || record->sampleCount > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto uploads = FlushUploadsLocked();
+    if (!uploads) {
+        return Result<void>::Failure(uploads.Error());
+    }
+
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const ClearColor clear = ResolveClearColor(record->format, color);
+    const float values[4] = {clear.r, clear.g, clear.b, clear.a};
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        ComRef<ID3D11RenderTargetView> view;
+        const uint32 count = volume ? MipExtent(record->depth, level) : record->slices;
+        const HRESULT created = CreateAttachmentView(*record, level, 0, view, count);
+        if (FAILED(created)) {
+            return Fail("CreateRenderTargetView (clear)", created);
+        }
+
+        immediate_->ClearRenderTargetView(view.Get(), values);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<GpuFencePoint> D3D11Device::SubmitUploads() noexcept {
@@ -643,9 +683,7 @@ Result<uint64> D3D11Device::FlushUploadsLocked() noexcept {
     }
 
     for (const UploadOp& op : uploadOps_) {
-        if (op.kind == UploadOp::Kind::Copy) {
-            immediate_->CopyResource(op.destination, op.copySource);
-        } else if (op.kind == UploadOp::Kind::CopyRegion) {
+        if (op.kind == UploadOp::Kind::CopyRegion) {
             immediate_->CopySubresourceRegion(op.destination, op.subresource, 0, 0, 0,
                                               op.copySource, op.sourceSubresource,
                                               op.hasBox ? &op.box : nullptr);
@@ -723,7 +761,7 @@ Result<void> D3D11Device::ReadPixels(TextureHandle handle, Span<uint8> out) noex
     }
 
     // 비동기 readback과 같은 경로로 복사를 제출하고 그 fence를 기다린다(시험·캡처용 동기 경로).
-    auto requested = RequestReadbackLocked(handle);
+    auto requested = RequestReadbackLocked(handle, 0, 0);
     if (!requested) {
         return Result<void>::Failure(requested.Error());
     }
@@ -746,7 +784,8 @@ Result<void> D3D11Device::ReadPixels(TextureHandle handle, Span<uint8> out) noex
     return outcome;
 }
 
-Result<ReadbackRequest> D3D11Device::RequestReadback(TextureHandle target) noexcept {
+Result<ReadbackRequest> D3D11Device::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                     uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
@@ -757,7 +796,7 @@ Result<ReadbackRequest> D3D11Device::RequestReadback(TextureHandle target) noexc
         return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
     }
 
-    return RequestReadbackLocked(target);
+    return RequestReadbackLocked(target, mipLevel, layer);
 }
 
 Result<bool> D3D11Device::TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept {
@@ -779,24 +818,29 @@ void D3D11Device::ReleaseReadback(ReadbackHandle handle) noexcept {
     ReleaseReadbackLocked(handle);
 }
 
-// RenderTarget 텍스처를 staging 텍스처로 복사하는 기록을 쌓고 바로 제출한다(잠금 안).
-Result<ReadbackRequest> D3D11Device::RequestReadbackLocked(TextureHandle target) noexcept {
+// RenderTarget 텍스처의 이미지 한 장을 staging 텍스처로 복사하는 기록을 쌓고 바로 제출한다(잠금
+// 안).
+Result<ReadbackRequest> D3D11Device::RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                           uint32 layer) noexcept {
     const TextureRecord* record = textures_.Find(target.slot);
     if (record == nullptr) {
         return Result<ReadbackRequest>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (!record->renderTarget || record->sampleCount > 1) {
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    if (!record->renderTarget || record->view || record->sampleCount > 1 ||
+        mipLevel >= record->mipLevels ||
+        layer >= (volume ? MipExtent(record->depth, mipLevel) : record->slices)) {
         return Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
     }
 
     ReadbackRecord readback;
-    readback.width = record->width;
-    readback.height = record->height;
+    readback.width = MipExtent(record->width, mipLevel);
+    readback.height = MipExtent(record->height, mipLevel);
     readback.bytesPerPixel = GetPixelFormatInfo(record->format).blockBytes;
     D3D11_TEXTURE2D_DESC stagingDesc = {};
-    stagingDesc.Width = record->width;
-    stagingDesc.Height = record->height;
+    stagingDesc.Width = readback.width;
+    stagingDesc.Height = readback.height;
     stagingDesc.MipLevels = 1;
     stagingDesc.ArraySize = 1;
     stagingDesc.Format = MappingOf(record->format).resource;
@@ -814,9 +858,15 @@ Result<ReadbackRequest> D3D11Device::RequestReadbackLocked(TextureHandle target)
     }
 
     UploadOp op;
-    op.kind = UploadOp::Kind::Copy;
+    op.kind = UploadOp::Kind::CopyRegion;
     op.destination = readback.staging.Get();
     op.copySource = record->texture.Get();
+    op.sourceSubresource = D3D11CalcSubresource(mipLevel, volume ? 0u : layer, record->mipLevels);
+    if (volume) {
+        op.hasBox = true;
+        op.box = {0, 0, layer, readback.width, readback.height, layer + 1};
+    }
+
     auto pushed = PushUpload(op);
     if (!pushed) {
         return Result<ReadbackRequest>::Failure(pushed.Error());

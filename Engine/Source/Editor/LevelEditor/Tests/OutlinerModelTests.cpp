@@ -80,7 +80,8 @@ public:
 
 // 편집 World 하나다(소멸: World → 등록).
 struct Fixture {
-    Fixture() noexcept : types(allocator), modules(types, allocator) {
+    explicit Fixture(WorldKind kind = WorldKind::Editor) noexcept
+        : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
         auto token = RegisterNativeClass<OutlinerLampActor>(types);
         registered = registered && token.IsOk();
@@ -107,7 +108,7 @@ struct Fixture {
         desc.name = "OutlinerModel";
         desc.context = {0x4F55544C4E52ull, 1u};
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -646,6 +647,45 @@ TEST(OutlinerModel_OtherLevelListsNothing) {
     CHECK(model.CountActors().total == 0u);
     model.Clear();
     CHECK(model.ItemCount() == 0u);
+}
+
+// 도는 게임의 World는 모든 Level의 Actor를 담고, 편집 World에 짝이 없는 것을 표시한다(54.4절).
+TEST(OutlinerModel_GameWorldListsEveryLevel) {
+    Fixture edit;
+    Fixture game(WorldKind::Tryout);
+    REQUIRE(edit.Start() && game.Start());
+    const ObjectHandle original = edit.Spawn("Lamp");
+    REQUIRE(!original.IsNull());
+    const auto entity = edit.world->With<Actor>(
+        original, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(entity);
+
+    auto map = game.world->CreateLevel("Map");
+    REQUIRE(map);
+    SpawnParams params;
+    params.level = map.Value();
+    params.entityGuid = entity.Value();
+    const auto placed = game.world->SpawnActor<Actor>(params);
+    REQUIRE(placed);
+    const ObjectHandle spawned = game.Spawn("Bullet");
+    REQUIRE(!spawned.IsNull());
+
+    OutlinerModel model(game.allocator);
+    REQUIRE(model.Rebuild(*game.world, map.Value(), OutlinerTestLevelName, edit.world.Get()));
+    REQUIRE(model.ItemCount() == 2u);
+    CHECK(!model.Item(model.FindByActor(placed.Value())).gameOnly);
+    CHECK(model.Item(model.FindByActor(spawned)).gameOnly);
+
+    // 비교할 편집 World가 없으면 표시하지 않는다.
+    REQUIRE(model.Rebuild(*game.world, map.Value(), OutlinerTestLevelName));
+    CHECK(!model.Item(model.FindByActor(spawned)).gameOnly);
+
+    // 짝은 두 World에서 같은 키다(펼침이 이어진다).
+    REQUIRE(model.Rebuild(*game.world, map.Value(), OutlinerTestLevelName, edit.world.Get()));
+    const uint64 key = model.Item(model.FindByActor(placed.Value())).key;
+    OutlinerModel editModel(edit.allocator);
+    REQUIRE(editModel.Rebuild(*edit.world, edit.Level(), OutlinerTestLevelName));
+    CHECK(editModel.FindByKey(key) == editModel.FindByActor(original));
 }
 
 // Actor 폴더(46.5절 — UE FActorFolderTreeItem): 폴더는 정렬 방향과 무관하게 먼저이고, 부착 부모가

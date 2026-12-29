@@ -1,5 +1,6 @@
 #include <Renderer/VoxelRowTracker.h>
 
+#include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/VoxelRowMotion.h>
 
@@ -14,6 +15,12 @@ void MarkLevels(const VoxelBounds& bounds, VoxelLayer layer, VoxelClipmap& clipm
 }
 
 } // namespace
+
+void FillVoxelRowMesh(const RenderScene& scene, uint32 row, const RenderMesh& mesh,
+                      VoxelRowPose& pose) noexcept {
+    pose.local = mesh.bounds;
+    pose.vertexFrame = mesh.hasDynamicVertices ? scene.ShapeFrame(row) : uint64{0};
+}
 
 VoxelRowTracker::VoxelRowTracker(Allocator& allocator) noexcept
     : rows_(allocator), anchors_(allocator), freeAnchors_(allocator) {
@@ -92,6 +99,7 @@ Result<void> VoxelRowTracker::Track(uint32 row, const VoxelRowPose* pose,
     Row& entry = rows_[row];
     const bool replaced = pose == nullptr || !entry.tracked || !(entry.pose.mesh == pose->mesh) ||
                           entry.pose.sectionKey != pose->sectionKey ||
+                          entry.pose.vertexFrame != pose->vertexFrame ||
                           entry.pose.layer != pose->layer;
     const bool recolored = !replaced && entry.pose.materialKey != pose->materialKey;
     const bool due = recolored && frame_ - entry.materialFrame >= VoxelRowMaterialInterval;

@@ -1003,6 +1003,48 @@ TEST(AssetBrowserActions_ImportAliasAndDiscard) {
           fixture.IdAt("/Game/Rock") == rockId);
 }
 
+// 기록 없는 에셋에 파일을 넣기다(Docs/Design/RocksStrata 23.5절 7): 넣은 에셋을 고르고, dirty면 한
+// 번 묻고, 실패는 줄로 모은다. 채울 수 없는 에셋도 실패 줄이다.
+TEST(AssetBrowserActions_ImportInto) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-import-into", "actions-import-into-engine", true);
+    REQUIRE(fixture.ready);
+    AssetImporterInfo info = TestImporterInfo();
+    info.id = PlainImporterId;
+    info.name = "Filler";
+    info.extensions = {};
+    info.fillsExistingAsset = true;
+    TestImporter filler(info);
+    auto token = fixture.fixture.importers.Register(filler);
+    REQUIRE(token);
+    EditorPackageSet& set = fixture.fixture.scene.session.Packages();
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+    String leafSource(env.allocator);
+    REQUIRE(fixture.Put("Leaf.trock", "value=21\n", leafSource));
+    const AssetId leaf = fixture.IdAt("/Game/Leaf");
+    REQUIRE(!leaf.IsNull() && set.Open(leaf) && set.MarkDirty(leaf));
+
+    prompter.discardAnswer = false;
+    REQUIRE(actions.ImportInto("/Game/Leaf", leafSource.View(), fixture.done.Callback()));
+    CHECK(prompter.discardAsked == 1 && filler.calls == 0 && !actions.IsBusy());
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::UnsavedEdits &&
+          prompter.FailedFile(0, "/Game/Leaf"));
+
+    prompter.discardAnswer = true;
+    REQUIRE(actions.ImportInto("/Game/Leaf", leafSource.View(), fixture.done.Callback()));
+    CHECK(prompter.discardAsked == 2 && filler.calls == 1 &&
+          fixture.done.Selected(0, "/Game/Leaf") && fixture.fixture.ValueOf(leaf) == 21 &&
+          fixture.IdAt("/Game/Leaf") == leaf);
+
+    REQUIRE(actions.ImportInto("/Game/Base", leafSource.View(), fixture.done.Callback()));
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::Failed &&
+          prompter.FailedFile(0, "/Game/Base") && filler.calls == 1 && !actions.IsBusy());
+}
+
 TEST(AssetBrowserActions_ImportDeferredAnswers) {
     AssetEnv env;
     REQUIRE(env.Ready());

@@ -749,6 +749,59 @@ void ApplyReflectionLevel(int32 level, render::RadiaSettings& out) noexcept {
 
 } // namespace
 
+// 가상 텍스처의 설정이 묶음에 닿고, 에디터의 예산은 따로 읽는다(Docs/Design/VirtualTexture 3.7절).
+TEST(RendererSystemSettings_VirtualTextureCVars) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const auto virtualTexture = []() noexcept {
+        return render::RendererSystemSettingsFromCVars().virtualTexture;
+    };
+    const render::RuntimeVirtualTextureSettings defaults;
+    render::RuntimeVirtualTextureSettings read = virtualTexture();
+    CHECK(read.enabled && read.tileCountBias[0] == 0 && read.tileCountBias[2] == 0);
+    CHECK(!read.showStatistics);
+    CHECK(read.textures.poolSizeMegabytes == defaults.textures.poolSizeMegabytes);
+    CHECK(read.textures.budget.pages == 2 && read.textures.budget.continuousUpdates == 1);
+    render::UseEditorVirtualTextureBudget(read);
+    CHECK(read.textures.budget.pages == 32 && read.textures.budget.continuousUpdates == 8);
+    CHECK(read.textures.budget.lockedPages == defaults.textures.budget.lockedPages);
+
+    REQUIRE(Assign(context, "render.virtual_texture.enabled", "false"));
+    REQUIRE(Assign(context, "render.virtual_texture.stats", "true"));
+    REQUIRE(Assign(context, "render.virtual_texture.feedback_tile_size", "8"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_pages_per_frame", "3"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_pages_per_frame_in_editor", "5"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_locked_pages_per_frame", "7"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_continuous_updates_per_frame", "9"));
+    REQUIRE(
+        Assign(context, "render.virtual_texture.max_continuous_updates_per_frame_in_editor", "11"));
+    REQUIRE(Assign(context, "render.virtual_texture.page_free_threshold", "13"));
+    REQUIRE(Assign(context, "render.virtual_texture.dirty_keep_mapped_frames", "17"));
+    REQUIRE(Assign(context, "render.virtual_texture.pool_size_mb", "128"));
+    REQUIRE(Assign(context, "render.virtual_texture.mip_bias", "1.5"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_anisotropy", "4"));
+    REQUIRE(Assign(context, "render.virtual_texture.tile_count_bias_0", "-1"));
+    REQUIRE(Assign(context, "render.virtual_texture.tile_count_bias_1", "-2"));
+    REQUIRE(Assign(context, "render.virtual_texture.tile_count_bias_2", "-3"));
+    REQUIRE(context.Sync());
+    read = virtualTexture();
+    CHECK(!read.enabled && read.showStatistics);
+    CHECK(read.textures.feedbackTileSize == 8 && read.textures.poolSizeMegabytes == 128);
+    CHECK(read.textures.mipBias == 1.5f && read.textures.maxAnisotropy == 4);
+    CHECK(read.textures.budget.pages == 3 && read.textures.budget.lockedPages == 7);
+    CHECK(read.textures.budget.continuousUpdates == 9);
+    CHECK(read.textures.budget.pageFreeThreshold == 13);
+    CHECK(read.textures.budget.dirtyKeepFrames == 17);
+    CHECK(read.TileCountBias(0) == -1 && read.TileCountBias(1) == -2);
+    CHECK(read.TileCountBias(2) == -3);
+    CHECK(read.TileCountBias(render::NoVirtualTextureScalabilityGroup) == 0);
+    render::UseEditorVirtualTextureBudget(read);
+    CHECK(read.textures.budget.pages == 5 && read.textures.budget.continuousUpdates == 11);
+}
+
 // 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.
 TEST(RendererSystemSettings_IndirectQualityGroups) {
     const uint32 screenSpaceQuality[render::IndirectQualityLevels] = {0, 2, 2, 3, 4};

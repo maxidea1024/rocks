@@ -31,10 +31,14 @@
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
 #include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
@@ -47,6 +51,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
+#include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderType.h>
 #include <stdio.h>
@@ -131,6 +136,9 @@ constexpr Guid CorpusAtlasId{0x434f5250ull, 4};
 constexpr Guid CorpusVolumeId{0x434f5250ull, 5};
 constexpr Guid CorpusArrayId{0x434f5250ull, 6};
 constexpr Guid CorpusSolidId{0x434f5250ull, 7};
+constexpr uint64 CorpusGroundIdHigh = 0x434f5247ull;
+// 가상 텍스처 내용 종류의 수다.
+constexpr uint8 CorpusGroundContents = static_cast<uint8>(VirtualTextureContent::Displacement) + 1;
 // atlas 행 목록이다(ColorRamp 커브가 행 1 — CurveAtlasRowParameter가 찾는다).
 const Guid CorpusAtlasRows[] = {Guid{}, CorpusCurveId};
 // 시험 probe 파라미터 id의 상위 값이다("PROB").
@@ -153,6 +161,20 @@ const MaterialTextureFacts CorpusTextures[] = {
 // 축마다 주소 모드가 다른 sparse volume texture다.
 const MaterialSparseVolumeTextureFacts CorpusVolumes[] = {
     {CorpusVolumeId, {TextureAddress::Clamp, TextureAddress::Wrap, TextureAddress::Mirror}}};
+
+// 내용 종류마다 하나씩 있는 런타임 가상 텍스처다.
+struct CorpusGroundFacts {
+    CorpusGroundFacts() noexcept {
+        for (uint8 content = 0; content < CorpusGroundContents; ++content) {
+            facts[content].asset = Guid{CorpusGroundIdHigh, content};
+            facts[content].content = static_cast<VirtualTextureContent>(content);
+        }
+    }
+
+    MaterialVirtualTextureFacts facts[CorpusGroundContents];
+};
+
+const CorpusGroundFacts CorpusGrounds;
 
 // ColorRamp 커브 하나와 atlas 하나를 공급하는 provider다.
 class CorpusSources final : public MaterialSourceProvider {
@@ -345,7 +367,10 @@ public:
     }
 
     // Custom sink를 더해 목록을 모두 잇고 결과를 AO(픽셀) 또는 WPO(정점)에 낸다.
-    Guid Connect(GraphFixture& fixture, StringView code, bool vertex) const noexcept {
+    // pixelPin은 픽셀 단계의 값을 받을 출력 핀이다.
+    Guid Connect(GraphFixture& fixture, StringView code, bool vertex,
+                 StringView pixelPin = StringView("AmbientOcclusion"),
+                 Guid pixelNode = OutputNodeId) const noexcept {
         CustomHlslProperties properties(fixture.env.allocator);
         (void)properties.code.TryAssign(code);
         (void)properties.description.TryAssign("Sink");
@@ -365,9 +390,8 @@ public:
             fixture.Connect(items_[index].node, items_[index].pin, sink, name.View());
         }
 
-        fixture.Connect(sink, "Result", OutputNodeId,
-                        vertex ? StringView("WorldPositionOffset")
-                               : StringView("AmbientOcclusion"));
+        fixture.Connect(sink, "Result", vertex ? OutputNodeId : pixelNode,
+                        vertex ? StringView("WorldPositionOffset") : pixelPin);
         return sink;
     }
 
@@ -467,6 +491,9 @@ struct CorpusMaterial {
     String supplied;
     // 정점 엔트리도 컴파일하는가(손 모음·정점 판 노드).
     bool vertex = false;
+    // 런타임 가상 텍스처를 읽는 원문인가. 쿠킹은 pixelStorage가 없는 형식에 이런 원문을 만들지
+    // 않는다(MakeMaterialTranslationTarget).
+    bool virtualTextures = false;
 };
 
 // 모음에 더한 결과다.
@@ -494,6 +521,7 @@ struct Corpus {
                                        traits,           TestAssetId, target};
         input.textures = CorpusTextures;
         input.sparseVolumeTextures = CorpusVolumes;
+        input.virtualTextures = CorpusGrounds.facts;
         input.sources = &sources;
         firstDiagnostic.Clear();
         if (!fixture.ready || !TranslateMaterial(env.allocator, input, out).IsOk()) {
@@ -581,6 +609,7 @@ struct Corpus {
 
         CorpusMaterial& item = *material.Value();
         item.vertex = vertex;
+        item.virtualTextures = target.runtimeVirtualTextures;
         if (!WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
                                  item.source)
                  .IsOk() ||
@@ -943,6 +972,70 @@ bool BuildSparseVolume(GraphFixture& fixture, StringView code, Guid& sink, bool&
     return !outputs.Overflowed();
 }
 
+// 읽는 내용 종류의 구간이다. 모두 읽으면 텍스처가 스물둘이라 GLES의 열여섯을 넘는다.
+struct VirtualTextureRecipeState {
+    uint8 begin = 0;
+    uint8 end = 0;
+};
+
+// 런타임 가상 텍스처를 내용 종류마다 읽어 출력 전부를 모은다(Docs/Design/VirtualTexture 7.6절).
+// mip 방식 다섯, 좌표와 세계 위치, 주소 방식 둘, 피드백 켬과 끔이 섞인다. 마지막은 읽은 값으로 다른
+// 가상 텍스처의 좌표를 비튼다(이웃 자리에서도 읽는다). state는 VirtualTextureRecipeState다.
+bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                          const void* state) noexcept {
+    const VirtualTextureRecipeState& range = *static_cast<const VirtualTextureRecipeState*>(state);
+    using Mode = RuntimeVirtualTextureMipValueMode;
+    constexpr Mode Modes[] = {Mode::None, Mode::MipLevel, Mode::MipBias, Mode::DerivativeUV,
+                              Mode::DerivativeWorld};
+    constexpr usize ModeCount = sizeof(Modes) / sizeof(Modes[0]);
+    constexpr StringView Outputs[] = {"Specular", "Roughness",    "Normal", "WorldHeight",
+                                      "Mask",     "Displacement", "Mask4"};
+    ProbeSource probes(fixture, true);
+    SinkList outputs;
+    Guid previous{};
+    for (uint8 content = range.begin; content < range.end; ++content) {
+        const Mode mode = Modes[content % ModeCount];
+        const bool isLast = content + 1 == range.end;
+        RuntimeVirtualTextureSampleProperties properties;
+        properties.virtualTexture.assetId = AssetId{Guid{CorpusGroundIdHigh, content}};
+        properties.materialType = static_cast<VirtualTextureContent>(content);
+        properties.mipValueMode = mode;
+        properties.enableFeedback = mode != Mode::MipLevel;
+        properties.textureAddressMode = content % 2 == 0 ? RuntimeVirtualTextureAddressMode::Clamp
+                                                         : RuntimeVirtualTextureAddressMode::Wrap;
+        properties.worldPositionOriginType =
+            content % 4 == 2 ? PositionOrigin::CameraRelative : PositionOrigin::Absolute;
+        const Guid sample =
+            fixture.Add("Material.RuntimeVirtualTextureSample", fixture.env.Save(properties));
+        if (isLast) {
+            fixture.Connect(previous, "BaseColor", sample, "Coordinates");
+        } else if (content % 2 == 1) {
+            fixture.Connect(probes.Add(2), "Result", sample, "Coordinates");
+        } else if (content != 0) {
+            fixture.Connect(probes.Add(3), "Result", sample, "WorldPosition");
+        }
+
+        if (mode == Mode::DerivativeUV || mode == Mode::DerivativeWorld) {
+            const uint8 width = mode == Mode::DerivativeUV ? 2 : 3;
+            fixture.Connect(probes.Add(width), "Result", sample, "DDX");
+            fixture.Connect(probes.Add(width), "Result", sample, "DDY");
+        } else if (mode != Mode::None) {
+            fixture.Connect(probes.Add(1), "Result", sample, "MipValue");
+        }
+
+        (void)outputs.Add(fixture, sample, "BaseColor", MaterialPinType::Float3);
+        for (StringView output : Outputs) {
+            (void)outputs.Add(fixture, sample, output, MaterialPinType::Numeric);
+        }
+
+        previous = content == range.begin ? sample : previous;
+    }
+
+    sink = outputs.Connect(fixture, code, false);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
 // CurveAtlasRowParameter(행 파라미터·실행 값 시간 — 공유 Clamp 샘플)의 출력 전부다.
 bool BuildCurveAtlasRow(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
                         const void*) noexcept {
@@ -1219,6 +1312,60 @@ bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& has
     }
 
     sink = outputs.Connect(fixture, code, vertex);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
+// render target에 그리는 머티리얼의 판이다(Docs/Design/RenderTargetTexture 7.2절).
+struct TargetQuadRecipeState {
+    bool vertex = false;
+    // 불투명도 핀을 잇는다.
+    bool opacity = false;
+    // ThinTranslucent 표면이다.
+    bool thinTranslucent = false;
+};
+
+// 물체 행을 읽는 노드다. 이 pass에서는 GPU Scene 대신 셰이더가 만드는 행을 읽는다.
+constexpr StringView ObjectRowNodes[] = {"Material.ObjectPosition", "Material.ObjectBounds",
+                                         "Material.ObjectRadius", "Material.PerInstanceRandom"};
+
+// 물체 행과 화면 값을 읽는 머티리얼이다. state는 TargetQuadRecipeState다.
+bool BuildTargetQuad(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                     const void* state) noexcept {
+    const TargetQuadRecipeState& recipe = *static_cast<const TargetQuadRecipeState*>(state);
+    TranslatorEnv& env = fixture.env;
+    SinkList outputs;
+    for (StringView type : ObjectRowNodes) {
+        const MaterialNodeDefinition* definition = env.catalog.Find(env.Intern(type));
+        if (definition == nullptr) {
+            return false;
+        }
+
+        const Guid node = fixture.Add(type);
+        for (const MaterialPinDefinition& pin : definition->pins) {
+            if (pin.direction == nodegraph::PinDirection::Output) {
+                (void)outputs.Add(fixture, node, pin.key, pin.type);
+            }
+        }
+    }
+
+    (void)outputs.Add(fixture, fixture.Add("Material.TextureCoordinate"), "Result",
+                      MaterialPinType::Float2);
+    // Surface 핀을 이으면 출력 노드의 표면 핀은 쓰이지 않는다.
+    Guid surface = OutputNodeId;
+    if (recipe.thinTranslucent) {
+        SurfaceFromShadingModelProperties properties;
+        properties.shadingModelOverride = ShadingModelPreset::ThinTranslucent;
+        surface = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(surface, "Result", OutputNodeId, "Surface");
+    }
+
+    // 이 pass가 내보내는 값에 이어야 컴파일러가 읽기를 지우지 않는다.
+    sink = outputs.Connect(fixture, code, recipe.vertex, StringView("EmissiveColor"), surface);
+    if (recipe.opacity && !recipe.vertex) {
+        fixture.Connect(sink, "Result", surface, "Opacity");
+    }
+
     hasSink = true;
     return !outputs.Overflowed();
 }
@@ -1519,11 +1666,14 @@ TEST(MaterialShaders_CompileCorpus) {
     // 손 모음이다(두 엔트리).
     MaterialTraitsDesc customizedUv = Traits();
     customizedUv.customizedUvCount = 1;
+    const VirtualTextureRecipeState firstGrounds{0, CorpusGroundContents / 2};
+    const VirtualTextureRecipeState otherGrounds{CorpusGroundContents / 2, CorpusGroundContents};
     struct HandItem {
         StringView name;
         HandRecipe recipe;
         MaterialTraitsDesc traits;
         bool layered = false;
+        bool virtualTextures = false;
     };
 
     const HandItem hand[] = {
@@ -1537,6 +1687,10 @@ TEST(MaterialShaders_CompileCorpus) {
         {"ResidentMips", HandRecipe(&BuildResidentMips), Traits()},
         {"VolumeMipBias", HandRecipe(&BuildVolumeMipBias),
          Traits(BlendMode::Additive, MaterialDomain::Volume)},
+        {"VirtualTextures", HandRecipe(&BuildVirtualTextures, &firstGrounds), Traits(), false,
+         true},
+        {"VirtualTexturesRest", HandRecipe(&BuildVirtualTextures, &otherGrounds), Traits(), false,
+         true},
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},
         {"ViewProperties", HandRecipe(&BuildViewProperties), Traits()},
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
@@ -1549,6 +1703,7 @@ TEST(MaterialShaders_CompileCorpus) {
          Traits(BlendMode::TranslucentColoredTransmittance)}};
     for (const HandItem& item : hand) {
         corpus.target = MaterialTranslationTarget{};
+        corpus.target.runtimeVirtualTextures = item.virtualTextures;
         if (item.layered) {
             corpus.target.surfaceStorage = MaterialSurfaceStorage::Adaptive;
             corpus.target.surfaceBytesPerPixel = 256;
@@ -1629,6 +1784,11 @@ TEST(MaterialShaders_CompileCorpus) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         for (usize index = 0; index < corpus.materials.Size(); ++index) {
             const CorpusMaterial& material = *corpus.materials[index];
+            if (material.virtualTextures &&
+                (snapshot->definition.features & shader::ShaderFeaturePixelStorage) == 0) {
+                continue;
+            }
+
             for (SupplyPermutation permutation :
                  {SupplyPermutation::None, SupplyPermutation::All,
                   SupplyPermutation::AllWithoutNoiseTextures, SupplyPermutation::AllWithDerivatives,
@@ -2037,6 +2197,209 @@ TEST(MaterialParticleSupply_Compile) {
         // 한 형식 안에서 일부만 만들 수 없으면 원문 문제다.
         CHECK((unsupported == 0 || unsupported == end - begin));
         printf("  MaterialParticleSupply_Compile %.*s: %zu jobs%s\n",
+               static_cast<int>(id.ByteCount()), id.Data(), compiled,
+               unsupported != 0 ? " [SKIP] this host cannot build the format" : "");
+    }
+}
+
+// 머티리얼을 render target에 그리는 pass(BasePass/RenderTargetQuadPass.rsf)를 블렌드마다, 물체 행을
+// 읽는 머티리얼로 컴파일한다(Docs/Design/RenderTargetTexture 7.2·7.3절). 투과 색을 내는 표면과
+// closure를 내는 표면도 블렌드마다 본다. AlphaHoldout은 Unlit만 받는다. 얇은 투명과 색 투과는 dual
+// source 블렌드가 있는 형식의 판과 없는 판이 다르다.
+TEST(MaterialRenderTargetQuad_Compile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    TangentCurve empty(env.allocator);
+    const MaterialColorCurveSnapshot curve{&empty, &empty, &empty, &empty, ColorCurveAdjustments{}};
+    const CorpusSources sources(curve);
+    Corpus corpus(env, sources);
+
+    enum class QuadSurface : uint8 {
+        // 결과 노드의 핀이다.
+        Pins,
+        ThinTranslucent,
+        // 투과 색을 내는 Unlit 표면이다.
+        Transmittance,
+        // 위의 표면을 closure로 낸다.
+        TransmittanceClosure,
+        Slab,
+        Closures
+    };
+
+    struct QuadCase {
+        const char* name;
+        BlendMode blendMode;
+        QuadSurface surface = QuadSurface::Pins;
+        bool dualSource = false;
+    };
+    constexpr BlendMode Colored = BlendMode::TranslucentColoredTransmittance;
+    constexpr QuadCase Cases[] = {
+        {"Opaque", BlendMode::Opaque},
+        {"Masked", BlendMode::Masked},
+        {"Translucent", BlendMode::Translucent},
+        {"Additive", BlendMode::Additive},
+        {"Modulate", BlendMode::Modulate},
+        {"AlphaComposite", BlendMode::AlphaComposite},
+        {"AlphaHoldout", BlendMode::AlphaHoldout},
+        {"ThinTranslucent", BlendMode::Translucent, QuadSurface::ThinTranslucent},
+        {"ThinTranslucentDual", BlendMode::Translucent, QuadSurface::ThinTranslucent, true},
+        {"TransmittanceTranslucent", BlendMode::Translucent, QuadSurface::Transmittance},
+        {"TransmittanceAdditive", BlendMode::Additive, QuadSurface::Transmittance},
+        {"TransmittanceModulate", BlendMode::Modulate, QuadSurface::Transmittance},
+        {"TransmittanceAlphaComposite", BlendMode::AlphaComposite, QuadSurface::Transmittance},
+        {"TransmittanceColored", Colored, QuadSurface::Transmittance},
+        {"TransmittanceColoredDual", Colored, QuadSurface::Transmittance, true},
+        {"SlabOpaque", BlendMode::Opaque, QuadSurface::Slab},
+        {"SlabTranslucent", BlendMode::Translucent, QuadSurface::Slab},
+        {"ClosuresOpaque", BlendMode::Opaque, QuadSurface::Closures},
+        {"ClosuresMasked", BlendMode::Masked, QuadSurface::Closures},
+        {"ClosuresTranslucent", BlendMode::Translucent, QuadSurface::Closures},
+        {"ClosuresAdditive", BlendMode::Additive, QuadSurface::Closures},
+        {"ClosuresModulate", BlendMode::Modulate, QuadSurface::Closures},
+        {"ClosuresAlphaComposite", BlendMode::AlphaComposite, QuadSurface::Closures},
+        {"ClosureAlphaHoldout", BlendMode::AlphaHoldout, QuadSurface::TransmittanceClosure},
+        {"ClosuresColored", Colored, QuadSurface::Closures},
+        {"ClosuresColoredDual", Colored, QuadSurface::Closures, true}};
+    constexpr usize StageCount = 2;
+    for (const QuadCase& item : Cases) {
+        MaterialTraitsDesc traits = Traits(item.blendMode);
+        const bool thin = item.surface == QuadSurface::ThinTranslucent;
+        const bool unlit = item.surface == QuadSurface::Transmittance ||
+                           item.surface == QuadSurface::TransmittanceClosure;
+        const bool layered = item.surface == QuadSurface::TransmittanceClosure ||
+                             item.surface == QuadSurface::Slab ||
+                             item.surface == QuadSurface::Closures;
+        if (thin) {
+            traits.translucency.lightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
+        }
+
+        if (item.blendMode == BlendMode::AlphaHoldout) {
+            traits.translucency.pass = TranslucencyPass::BeforeDepthOfField;
+            traits.shadingModel = ShadingModelPreset::Unlit;
+        }
+
+        corpus.target = MaterialTranslationTarget{};
+        corpus.target.dualSourceBlending = item.dualSource;
+        if (layered) {
+            corpus.target.surfaceStorage = MaterialSurfaceStorage::Adaptive;
+            corpus.target.surfaceBytesPerPixel = 256;
+            corpus.target.surfaceClosuresPerPixel = 8;
+        }
+
+        const bool opacity =
+            item.blendMode != BlendMode::Opaque && item.blendMode != BlendMode::Masked;
+        for (usize stage = 0; stage < StageCount; ++stage) {
+            const TargetQuadRecipeState state{stage != 0, opacity, thin};
+            const HandRecipe recipe =
+                unlit                                   ? HandRecipe(&BuildUnlitTransmittance)
+                : item.surface == QuadSurface::Slab     ? HandRecipe(&BuildLayeredSlab)
+                : item.surface == QuadSurface::Closures ? HandRecipe(&BuildLayeredClosures)
+                                                        : HandRecipe(&BuildTargetQuad, &state);
+            const CorpusOutcome outcome =
+                corpus.Add(recipe, StringView(item.name), traits, state.vertex, nullptr);
+            if (outcome != CorpusOutcome::Added) {
+                printf("    %s material failed: %.*s\n", item.name,
+                       static_cast<int>(corpus.firstDiagnostic.View().ByteCount()),
+                       corpus.firstDiagnostic.View().Data());
+            }
+
+            REQUIRE(outcome == CorpusOutcome::Added);
+        }
+    }
+
+    CompileBench bench;
+    const char* skip = nullptr;
+    REQUIRE(bench.Open("materialtargetquad", skip));
+    if (skip != nullptr) {
+        printf("[SKIP] MaterialRenderTargetQuad_Compile: %s\n", skip);
+        return;
+    }
+
+    const shader::ShaderVertexInputType* input =
+        FindRendererInput(render::RenderTargetQuadVertexInputName);
+    REQUIRE(input != nullptr);
+    Allocator& allocator = shader_source_test::TestAllocator();
+    Array<shader::ShaderCompileJob> jobs(allocator);
+    Array<const CorpusMaterial*> owners(allocator);
+    Array<usize> formatBegins(allocator);
+    for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : bench.snapshots) {
+        REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+        const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        for (const shader::ShaderTypeName& name :
+             {render::RenderTargetQuadVertexType, render::RenderTargetQuadPixelType}) {
+            const shader::ShaderTypeDesc* type = FindRendererType(name);
+            REQUIRE(type != nullptr);
+            REQUIRE(shader::ShaderTypeAvailableInFormat(*type, facts));
+            for (usize index = 0; index < corpus.materials.Size(); ++index) {
+                // 쿠킹은 형식의 dual source 판만 만든다.
+                if (Cases[index / StageCount].dualSource && !facts.dualSourceBlending) {
+                    continue;
+                }
+
+                const CorpusMaterial& material = *corpus.materials[index];
+                shader::ShaderCompileJob job;
+                job.format = snapshot.Get();
+                job.entryPath = type->sourcePath;
+                job.entryPoint = type->entryPoint;
+                job.stage = type->stage;
+                job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                job.options.warningsAsErrors = true;
+                job.parameterLayouts = type->parameterLayouts;
+                job.requiredFeatures = type->requiredFeatures;
+                job.vertexInputSource = input->sourcePath;
+                job.materialSource = material.supplied.View();
+                REQUIRE(jobs.TryPushBack(job));
+                REQUIRE(owners.TryPushBack(&material));
+            }
+        }
+    }
+
+    REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+    Array<shader::ShaderCompileJobResult> results(allocator);
+    REQUIRE(bench.Compile(jobs.View(), results));
+    REQUIRE(results.Size() == jobs.Size());
+    for (usize format = 0; format < bench.snapshots.Size(); ++format) {
+        const StringView id = manager_test::ShaderFormatIds[format];
+        if (bench.snapshots[format]->definition.stages == 0) {
+            continue;
+        }
+
+        const usize begin = formatBegins[format];
+        const usize end = formatBegins[format + 1];
+        usize compiled = 0;
+        usize unsupported = 0;
+        for (usize index = begin; index < end; ++index) {
+            const shader::ShaderCompileJobResult& result = results[index];
+            if (IsHostUnsupported(result)) {
+                ++unsupported;
+                continue;
+            }
+
+            if (result.status != shader::ShaderCompileStatus::Success) {
+                const StringView name = owners[index]->name.View();
+                fprintf(stderr, "%.*s %.*s %.*s: %s\n%.*s\n", static_cast<int>(id.ByteCount()),
+                        id.Data(), static_cast<int>(jobs[index].entryPoint.ByteCount()),
+                        jobs[index].entryPoint.Data(), static_cast<int>(name.ByteCount()),
+                        name.Data(), shader::ShaderCompileStatusName(result.status),
+                        static_cast<int>(result.diagnostics.ByteCount()),
+                        result.diagnostics.Data());
+            }
+
+            CHECK(result.status == shader::ShaderCompileStatus::Success);
+            ++compiled;
+            // 장면의 물체 행을 읽는 자리가 남지 않았다.
+            shader::ShaderBindingLayout layout(allocator);
+            CHECK(static_cast<bool>(
+                shader::DecodeShaderBindingLayout(result.values.bindingLayout.View(), layout)));
+            for (const shader::ShaderBindingResource& resource : layout.resources) {
+                const bool reads = resource.name == StringView("sceneResources_instanceData") ||
+                                   resource.name == StringView("sceneResources_instanceIndices");
+                CHECK(!reads);
+            }
+        }
+
+        CHECK((unsupported == 0 || unsupported == end - begin));
+        printf("  MaterialRenderTargetQuad_Compile %.*s: %zu jobs%s\n",
                static_cast<int>(id.ByteCount()), id.Data(), compiled,
                unsupported != 0 ? " [SKIP] this host cannot build the format" : "");
     }

@@ -117,6 +117,10 @@ constexpr IrOpInfo IrOpInfos[IrOpCount] = {
     {"SparseVolumeCombine", 0},
     {"ToonProfile", 0},
     {"SpecularProfile", 0},
+    {"VirtualTextureUv", 0},
+    {"VirtualTextureLoad", 0},
+    {"VirtualTextureSample", 0},
+    {"VirtualTextureUnpack", 0},
     {"ResidentTextureMip", 0},
 };
 

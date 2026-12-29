@@ -151,7 +151,7 @@ Rocks:
 ### 35.13 ST10b3 세부(개정 5)
 
 1. **명령 셋 `Strata.PlayWorld`**(셸 넷째 셋 — `ShellCommandSetCount` = 4, 범주 "Play World", id 영역 "STRAPLAY" `0x53545241504C4159`, UE `FPlayWorldCommands`): `PlayWorldPlayCommand`(1, "Play", Alt+P — UE `RepeatLastPlay`), `PlayWorldStopCommand`(2, "Stop", Esc — UE `StopPlaySession`). ST10c가 `TogglePlayPause`(3)·`SingleFrameAdvance`(4, "Skip")를 더한다. Esc는 창 단위 명령이라 초점 경로(메뉴·대화상자·끌기 취소)가 먼저 받고, 세션이 없으면 Stop이 꺼져 있어 키가 지나간다(꺼진 명령은 처리하지 않음).
-2. **`ShellTryout`**(EditorFramework private `Shell/ShellTryout.h/.cpp`, RunWindows 소유 — 레벨 재료 뒤에 만들어 먼저 부순다): `TryoutSession` 하나(ST10d 전), 엔진 묶음 참조 표지, 주 창 명령 목록(Play·Stop 매핑), 레벨 세션 관찰자. `RequestPlay`는 표시만 하고 `RequestStop`은 세션에 표시한다(STD179). `Tick`은 셸 프레임 갱신 맨 앞에서 시작 요청 처리 → 세션 `Step` → 끝난 세션(Stopped·Failed) 놓기다.
+2. **`ShellTryout`**(EditorFramework private `Shell/ShellTryout.h/.cpp`, RunWindows 소유 — 레벨 재료 뒤에 만들어 먼저 부순다): `TryoutSession` 하나(ST10d5부터는 플레이어마다 하나 — [57장](57-TryoutPlayers.ko.md) `TryoutPlayer`), 엔진 묶음 참조 마커, 주 창 명령 목록(Play·Stop 매핑), 레벨 세션 관찰자. `RequestPlay`는 표시만 하고 `RequestStop`은 세션에 표시한다(STD179). `Tick`은 셸 프레임 갱신 맨 앞에서 시작 요청 처리 → 세션 `Step` → 끝난 세션(Stopped·Failed) 놓기다.
 3. **시작(`Tick` 안).** 레벨이 없으면 Info 뒤 요청을 버린다. 편집 문서에 열린 transaction이 있으면 `History().Cancel(OpenId())`로 취소하고 Info(UE 2612행). 에셋 색인은 셸 에셋 Tick이 같은 프레임 앞에서 동기로 끝내므로 기다릴 것이 없다(UE `WaitForCompletion` 대응 — 비동기 색인이 생기면 여기서 미룬다). `SyncLevelsForTryout` → `EncodeLevelForTryout` → 첫 Play면 `StartEngineGroup`(STD175) → `TryoutSession::Start`(게임 설명은 ST10f부터 `BuildGameStartConfig`(35.15절) + 맵 이름 = 레벨 짧은 이름, SessionId는 1부터 증가). 실패는 원인 로그가 이미 남았으므로 알림 하나("Tryout could not start", 부제 오류 이름, Show Log)다.
 4. **끝.** Stop 명령·레벨 바뀜(`EditorLevelSessionListener::OnLevelChanged` — 다른 레벨 열기·닫기·프로젝트 바꾸기 전 레벨 닫기)은 `RequestStop`이고 다음 셸 프레임 `Tick`이 끝낸다(프레임 중간에 Engine을 부수지 않는다 — 편입한 본문은 편집 World를 가리키지 않아 그동안 안전하다). 셸 종료(소멸자)는 그 자리에서 끝낸다(`RequestStop` + `Step`, 끝나지 않으면 세션 소멸자가 Warning과 함께 Shutdown). 그 뒤 `ShutdownEngineGroup`.
 5. **툴바.** `Shell.MainToolBar` Play 묶음의 꺼진 자리 항목을 명령 항목 Play·Stop으로 바꾼다(`ShellToolBar` 채우기 문맥에 Tryout 명령 목록을 더한다). 둘 다 보이고 켜짐이 바뀐다(UE는 실행 중 Play 자리에 Pause·Stop을 보인다 — Pause는 ST10c, 숨김 전환은 ST10c에서 UE처럼 맞춘다).
@@ -173,7 +173,7 @@ Rocks:
 
 게임 실행 파일과 같은 설정으로 Tryout 게임을 시작한다(EngineRuntime 40장 ERD136·40.3절 — `Gameplay/GameStartConfig.h`).
 
-1. **만들기.** `ShellTryout`은 시작마다 새 `GameStartConfig`를 만들어 세션과 같은 수명으로 쥔다(세션을 놓는 자리마다 세션을 부순 뒤 함께 놓는다 — `Game()`의 문자열을 `GameInstanceClient`가 가리킨다, 살아 있는 동안 같은 객체로 다시 Build하지 않는다). 시작은 세션이 없을 때만 한다(있으면 Error 뒤 무시 — 수명 보장을 시작 함수 안에서 닫는다). `BuildGameStartConfig` 입력:
+1. **만들기.** `ShellTryout`(ST10d5부터 `TryoutPlayer` — [57장](57-TryoutPlayers.ko.md))은 시작마다 새 `GameStartConfig`를 만들어 세션과 같은 수명으로 쥔다(세션을 놓는 자리마다 세션을 부순 뒤 함께 놓는다 — `Game()`의 문자열을 `GameInstanceClient`가 가리킨다, 살아 있는 동안 같은 객체로 다시 Build하지 않는다). 시작은 세션이 없을 때만 한다(있으면 Error 뒤 무시 — 수명 보장을 시작 함수 안에서 닫는다). `BuildGameStartConfig` 입력:
    - `settings`: Tryout 설정 문맥이 있으면 그것(35.13절 7 — Tryout 묶음 안에서 부른다), 없으면 셸 설정 문맥(`EditorShellArgs::settings` — HostSettings 문맥). 읽기만 한다.
    - `netMode`: Standalone(여러 세션·NetMode 고르기는 ST10d).
    - `engineDirectory`: 에셋 배치의 엔진 디렉터리. `projectDirectory`: 게임 마운트가 있을 때 프로젝트 뿌리(없으면 빈 칸 — 건너뛴다). 플러그인 폴더는 아직 없다.

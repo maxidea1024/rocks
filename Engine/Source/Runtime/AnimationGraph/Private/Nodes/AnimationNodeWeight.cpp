@@ -1,7 +1,6 @@
-#include "AnimationNodeWeight.h"
-#include "AnimationPropertyFields.h"
-
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationGraph/Nodes/AnimationNodeWeight.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationWeightInput.generated.h>
 #include <Core/Math/InterpTo.h>
 #include <Core/Math/MathUtility.h>

@@ -25,6 +25,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialLightBakeResolve.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialPhysicalMask.h>
 #include <Material/MaterialPhysicalMaterial.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialWorldOffsetResolution.h>
@@ -65,13 +66,21 @@
 #include <MaterialSchema/Nodes/Parameters/VectorParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <MaterialSchema/ToonProfileDefaults.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
+#include <PhysicsAssets/PhysicalMaterialMask.generated.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -419,7 +428,6 @@ TEST(Material_FieldsRoundTrip) {
         material.traits.twoSided = true;
         material.traits.translucency.pass = material::TranslucencyPass::AfterMotionBlur;
         material.traits.postProcess.priority = 7;
-        material.physicalMaterialMap[3].assetId = asset_test::FixedId(0x803);
         if (!material::AddVertexInput(material.usage, staticMesh)) {
             return false;
         }
@@ -459,8 +467,6 @@ TEST(Material_FieldsRoundTrip) {
     CHECK(copy->traits.twoSided);
     CHECK(copy->traits.translucency.pass == material::TranslucencyPass::AfterMotionBlur);
     CHECK(copy->traits.postProcess.priority == 7);
-    CHECK(copy->physicalMaterialMap[3].assetId == asset_test::FixedId(0x803));
-    CHECK(copy->physicalMaterialMap[2].IsNull());
     REQUIRE(copy->usage.vertexInputs.Size() == 1);
     CHECK(copy->usage.vertexInputs[0] == env.target->Names()->TryIntern("StaticMesh").Value());
 #if ROCKS_WITH_EDITOR_DATA
@@ -572,7 +578,7 @@ TEST(Material_InstanceOverridesRoundTrip) {
           copy->lightBakeOverrides.diffuseBoost.Value() == 2.0f);
     CHECK(!copy->lightBakeOverrides.emissiveBoost.HasValue());
     CHECK(copy->overridePhysicalMaterial && copy->physicalMaterial.Handle().IsNull());
-    CHECK(copy->physicalMaterialMask.IsNull());
+    CHECK(copy->physicalMaterialMask.Handle().IsNull());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(copy->overridesLayerStack);
     REQUIRE(copy->layers.Size() == 1);
@@ -729,18 +735,21 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
     REQUIRE(functionSink.Dependencies().Size() == 1);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x640));
 
-    // 덮어쓴 텍스처·sparse volume texture도 낸다(부르는 머티리얼의 쿠킹이 읽는다).
-    RootRef<Package> overridePackages[2];
+    // 덮어쓴 텍스처, sparse volume texture, 가상 텍스처도 낸다(부르는 머티리얼의 쿠킹이 읽는다).
+    RootRef<Package> overridePackages[3];
     const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x644, overridePackages[0]);
     const ObjectHandle volume =
         MakeAsset<StaticSparseVolumeTexture>(env, 0x645, overridePackages[1]);
-    REQUIRE(!texture.IsNull() && !volume.IsNull());
+    const ObjectHandle ground = MakeAsset<RuntimeVirtualTexture>(env, 0x646, overridePackages[2]);
+    REQUIRE(!texture.IsNull() && !volume.IsNull() && !ground.IsNull());
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, functionInstance, [&](MaterialFunctionInstance& value) noexcept {
             auto textureAt = source.AddElement(access, functionInstance, value.textureOverrides);
             auto volumeAt =
                 source.AddElement(access, functionInstance, value.sparseVolumeTextureOverrides);
-            return textureAt && volumeAt &&
+            auto groundAt =
+                source.AddElement(access, functionInstance, value.virtualTextureOverrides);
+            return textureAt && volumeAt && groundAt &&
                    source
                        .SetElementReference(
                            access, functionInstance, value.textureOverrides, textureAt.Value(),
@@ -751,14 +760,20 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
                            access, functionInstance, value.sparseVolumeTextureOverrides,
                            volumeAt.Value(),
                            value.sparseVolumeTextureOverrides[volumeAt.Value()].value, volume)
+                       .IsOk() &&
+                   source
+                       .SetElementReference(access, functionInstance, value.virtualTextureOverrides,
+                                            groundAt.Value(),
+                                            value.virtualTextureOverrides[groundAt.Value()].value,
+                                            ground)
                        .IsOk();
         }));
     AssetDependencySink overrideSink(env.allocator);
     REQUIRE(table.CollectBuildDependencies(source, access, functionInstance,
                                            TypeOf<MaterialFunctionInstance>(),
                                            asset_test::FixedId(0x643), overrideSink));
-    CHECK(overrideSink.Dependencies().Size() == 3);
-    for (const uint64 expected : {uint64(0x640), uint64(0x644), uint64(0x645)}) {
+    CHECK(overrideSink.Dependencies().Size() == 4);
+    for (const uint64 expected : {uint64(0x640), uint64(0x644), uint64(0x645), uint64(0x646)}) {
         bool declared = false;
         for (const PackageDependencyEntry& entry : overrideSink.Dependencies()) {
             declared = declared || (entry.asset == asset_test::FixedId(expected) &&
@@ -838,6 +853,9 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
         // 머티리얼은 SVT를 Hard 필드로 가지므로 Build 의존이 아니다.
         material::SparseVolumeTextureObjectProperties volume;
         volume.sparseVolumeTexture.assetId = asset_test::FixedId(0x6a9);
+        // 가상 텍스처도 Hard 필드다.
+        material::RuntimeVirtualTextureSampleProperties ground;
+        ground.virtualTexture.assetId = asset_test::FixedId(0x6aa);
         value.graph.domain = source.Names()->TryIntern("Material").Value();
         return layers.defaultLayers.layers.TryPushBack(Move(layer)).IsOk() &&
                AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.FunctionCall", call) &&
@@ -846,7 +864,9 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
                AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.FunctionCall", empty) &&
                AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.AttributeLayers", layers) &&
                AddGraphNode(env, value.graph, Guid{0x20, 6}, "Material.SparseVolumeTextureObject",
-                            volume);
+                            volume) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 7}, "Material.RuntimeVirtualTextureSample",
+                            ground);
     }));
     REQUIRE(asset_test::WithBorrow<MaterialFunction>(
         source, function, [&](MaterialFunction& value) noexcept {
@@ -859,16 +879,20 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
             row.atlas.assetId = asset_test::FixedId(0x6a7);
             material::SparseVolumeTextureObjectProperties volume;
             volume.sparseVolumeTexture.assetId = asset_test::FixedId(0x6a9);
+            material::RuntimeVirtualTextureSampleParameterProperties ground;
+            ground.virtualTexture.assetId = asset_test::FixedId(0x6aa);
             value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
             return AddGraphNode(env, value.graph, Guid{0x30, 1}, "Material.FunctionCall", call) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 2}, "Material.ColorRamp", ramp) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 3}, "Material.CurveAtlasRowParameter",
                                 row) &&
                    AddGraphNode(env, value.graph, Guid{0x30, 4},
-                                "Material.SparseVolumeTextureObject", volume);
+                                "Material.SparseVolumeTextureObject", volume) &&
+                   AddGraphNode(env, value.graph, Guid{0x30, 5},
+                                "Material.RuntimeVirtualTextureSampleParameter", ground);
         }));
 
-    // SVT 참조는 역할 8로 수집된다(6.14절 1항).
+    // SVT 참조는 역할 8로(6.14절 1항), 가상 텍스처는 역할 13으로 수집된다(VirtualTexture 7.5절).
     {
         SystemAllocator scratch;
         Array<MaterialGraphReference> references(scratch);
@@ -881,14 +905,18 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
                     .IsOk();
             }));
         usize volumes = 0;
+        usize grounds = 0;
         for (const MaterialGraphReference& reference : references) {
             if (reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture) {
                 ++volumes;
                 CHECK(reference.asset == asset_test::FixedId(0x6a9));
+            } else if (reference.role == material::MaterialAssetReferenceRole::VirtualTexture) {
+                ++grounds;
+                CHECK(reference.asset == asset_test::FixedId(0x6aa));
             }
         }
 
-        CHECK(volumes == 1);
+        CHECK(volumes == 1 && grounds == 1);
     }
 
     AssetTypeHookTable table(env.allocator, env.types);
@@ -909,14 +937,15 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     AssetDependencySink functionSink(env.allocator);
     REQUIRE(table.CollectBuildDependencies(source, access, function, TypeOf<MaterialFunction>(),
                                            asset_test::FixedId(0x6a1), functionSink));
-    REQUIRE(functionSink.Dependencies().Size() == 4);
+    REQUIRE(functionSink.Dependencies().Size() == 5);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x6a3));
     // ColorRamp 색 커브도 번역이 읽는 Build 의존이다(6.13절 MS2f4).
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
-    // 함수에는 Hard 필드가 없으므로 SVT도 적는다(12.8절 개정 184).
+    // 함수에는 Hard 필드가 없으므로 SVT와 런타임 가상 텍스처도 적는다(12.8절 개정 184).
     CHECK(functionSink.Dependencies()[3].asset == asset_test::FixedId(0x6a9));
+    CHECK(functionSink.Dependencies()[4].asset == asset_test::FixedId(0x6aa));
     registrations.Clear();
 }
 
@@ -1652,14 +1681,10 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     const MaterialCase materialCases[] = {
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
          MaterialPrerequisite::VirtualTexture, "traits.relaxVirtualTextureRestrictions"},
-        {[](Material& m) noexcept { m.physicalMaterialMask.assetId = asset_test::FixedId(1); },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMask"},
         {[](Material& m) noexcept {
              (void)m.renderTracePhysicalMaterials.TryPushBack(material::MaterialAssetReference{});
          },
          MaterialPrerequisite::PhysicalMaterial, "renderTracePhysicalMaterials"},
-        {[](Material& m) noexcept { m.physicalMaterialMap[7].assetId = asset_test::FixedId(1); },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"},
         {[](Material& m) noexcept {
              m.virtualizedGeometryOverride.assetId = asset_test::FixedId(1);
          },
@@ -1695,21 +1720,9 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::TextureCollection, "textureCollectionOverrides"},
         {[](MaterialInstance& i, Allocator& a) noexcept {
-             (void)i.virtualTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
-         },
-         MaterialPrerequisite::VirtualTexture, "virtualTextureOverrides"},
-        {[](MaterialInstance& i, Allocator& a) noexcept {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
          MaterialPrerequisite::Font, "fontOverrides"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.physicalMaterialMask.assetId = asset_test::FixedId(1);
-         },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMask"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.physicalMaterialMap[0].assetId = asset_test::FixedId(1);
-         },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"},
         {[](MaterialInstance& i, Allocator&) noexcept {
              i.virtualizedGeometryOverride = material::MaterialAssetReference{};
          },
@@ -1772,10 +1785,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::TextureCollection, "textureCollectionOverrides"},
         {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
-             (void)i.virtualTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
-         },
-         MaterialPrerequisite::VirtualTexture, "virtualTextureOverrides"},
-        {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
          MaterialPrerequisite::Font, "fontOverrides"},
@@ -1800,16 +1809,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         CHECK(uses.IsEmpty());
     }
 #endif
-
-    // 물리 재질 테이블은 마지막 칸 하나만 채워도 잡힌다(인스턴스).
-    {
-        MaterialInstance instance(allocator);
-        instance.physicalMaterialMap[MaterialPhysicalMaterialMapSize - 1].assetId =
-            asset_test::FixedId(1);
-        Array<MaterialPrerequisiteUse> uses(allocator);
-        REQUIRE(CollectUsedPrerequisites(instance, uses));
-        CHECK(ExactlyOne(uses, MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"));
-    }
 }
 
 // 물리 재질 사슬(PhysicsModule 7.1.32절 PH7b1a, UE GetPhysicalMaterial): 머티리얼은 자기 값(없으면
@@ -1886,6 +1885,104 @@ TEST(Material_PhysicalMaterialChain) {
     REQUIRE(rootCopy != nullptr);
     CHECK(rootCopy->physicalMaterial.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
+// 물리 재질 마스크(PhysicsModule 14.7절): 색마다의 재질과 마스크를 받은 머티리얼 하나에서 읽는다.
+// 인스턴스는 부모의 값을 쓰지 않는다. 마스크나 재질 한쪽만 있으면 마스크가 없는 것과 같다. 참조는
+// Hard 의존이고 저장·로드 왕복이 이어지며 선행 진단이 없다.
+TEST(Material_PhysicalMask) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[7];
+    const ObjectHandle ice = MakeAsset<PhysicalMaterial>(env, 0x6b0, packages[0]);
+    const ObjectHandle mask = MakeAsset<PhysicalMaterialMask>(env, 0x6b1, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6b2, packages[2]);
+    const ObjectHandle empty = MakeAsset<MaterialInstance>(env, 0x6b3, packages[3]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x6b4, packages[4]);
+    const ObjectHandle maskOnly = MakeAsset<Material>(env, 0x6b5, packages[5]);
+    const ObjectHandle mapOnly = MakeAsset<Material>(env, 0x6b6, packages[6]);
+    REQUIRE(!ice.IsNull() && !mask.IsNull() && !root.IsNull() && !empty.IsNull() && !own.IsNull() &&
+            !maskOnly.IsNull() && !mapOnly.IsNull());
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        return source.SetReference(access, root, value.physicalMaterialMask, mask).IsOk() &&
+               source.SetReference(access, root, value.physicalMaterialMap.green, ice).IsOk() &&
+               source.SetReference(access, root, value.physicalMaterialMap.black, ice).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, empty, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, empty, value.parent, root).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, own, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, own, value.parent, root).IsOk() &&
+                   source.SetReference(access, own, value.physicalMaterialMask, mask).IsOk() &&
+                   source.SetReference(access, own, value.physicalMaterialMap.red, ice).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, maskOnly, [&](Material& value) noexcept {
+        return source.SetReference(access, maskOnly, value.physicalMaterialMask, mask).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, mapOnly, [&](Material& value) noexcept {
+        return source.SetReference(access, mapOnly, value.physicalMaterialMap.red, ice).IsOk();
+    }));
+
+    // present의 bit마다 그 색의 칸만 ice다. 0이면 마스크도 없다.
+    const auto matches = [&](ObjectHandle material, uint32 present) noexcept {
+        auto resolved = ResolveMaterialPhysicalMask(source, access, material);
+        if (!resolved || resolved.Value().mask != (present != 0 ? mask : ObjectHandle{})) {
+            return false;
+        }
+
+        for (usize color = 0; color < MaterialMaskColorCount; ++color) {
+            const bool filled = (present & (1u << color)) != 0;
+            if (resolved.Value().materials[color] != (filled ? ice : ObjectHandle{})) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto bit = [](MaterialMaskColor color) noexcept {
+        return 1u << static_cast<uint32>(color);
+    };
+    CHECK(matches(root, bit(MaterialMaskColor::Green) | bit(MaterialMaskColor::Black)));
+    CHECK(matches(own, bit(MaterialMaskColor::Red)));
+    CHECK(matches(empty, 0));
+    CHECK(matches(maskOnly, 0));
+    CHECK(matches(mapOnly, 0));
+    CHECK(ResolveMaterialPhysicalMask(source, access, ice).Error() == ErrorCode::TypeMismatch);
+    CHECK(ResolveMaterialPhysicalMask(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
+
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        Array<MaterialPrerequisiteUse> uses(env.allocator);
+        return CollectUsedPrerequisites(value, uses).IsOk() && uses.IsEmpty();
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, own, [&](MaterialInstance& value) noexcept {
+            Array<MaterialPrerequisiteUse> uses(env.allocator);
+            return CollectUsedPrerequisites(value, uses).IsOk() && uses.IsEmpty();
+        }));
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[1].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6b0), PackageDependencyKind::Hard));
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6b1), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const Material* copy = asset_test::Pointer<Material>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->physicalMaterialMask.Handle() == loaded.assets[1]);
+    CHECK(copy->physicalMaterialMap.green.Handle() == loaded.assets[0]);
+    CHECK(copy->physicalMaterialMap.black.Handle() == loaded.assets[0]);
+    CHECK(copy->physicalMaterialMap.red.Handle().IsNull());
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 
 // 후처리 속성 사슬(Renderer 51.9.7절 PP6d, UE GetBlendableLocation·GetBlendablePriority·

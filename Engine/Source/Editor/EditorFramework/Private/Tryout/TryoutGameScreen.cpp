@@ -1,5 +1,8 @@
 #include "TryoutGameScreen.h"
 
+#include "TryoutPlayerView.h"
+#include "TryoutWorldSource.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -23,7 +26,8 @@ TryoutGameScreen::TryoutGameScreen(Allocator& allocator, const TryoutGameScreenA
     : allocator_(allocator), args_(args),
       views_(args.views != nullptr ? args.views
                                    : (args.scenes != nullptr ? &args.scenes->Views() : nullptr)),
-      input_(allocator, args.input), ui_(args.ui), postLayers_(allocator) {
+      input_(allocator, args.input), ui_(args.ui),
+      streamingView_(args.viewports, args.startsEjected), postLayers_(allocator) {
 }
 
 TryoutGameScreen::~TryoutGameScreen() noexcept {
@@ -66,6 +70,21 @@ void TryoutGameScreen::BeginShutdown(Engine&) noexcept {
 
     ui_.Detach();
     input_.Detach();
+}
+
+void TryoutGameScreen::OnWorldCreated(Engine&, World& world) noexcept {
+    // 등록은 World와 함께 없어진다.
+    if (auto added = world.AddStreamingSourceProvider(streamingView_); !added) {
+        Log::Warning(LogEditorFramework,
+                     "The Tryout World '{World}' cannot stream around the ejected view ({Error})",
+                     world.Name(), ErrorCodeName(added.Error()));
+    }
+}
+
+void TryoutGameScreen::OnWorldEnding(Engine&, World& world) noexcept {
+    if (args_.worlds != nullptr) {
+        args_.worlds->Release(world);
+    }
 }
 
 Result<void> TryoutGameScreen::Open(GameInstanceClient& client) noexcept {
@@ -173,6 +192,63 @@ void TryoutGameScreen::Close() noexcept {
     hasCamera_ = false;
 }
 
+bool TryoutGameScreen::CanEject() const noexcept {
+    return view_ && args_.viewports != nullptr && args_.viewports->CanEject();
+}
+
+bool TryoutGameScreen::IsEjected() const noexcept {
+    return view_ && args_.viewports != nullptr && args_.viewports->IsEjected();
+}
+
+Result<void> TryoutGameScreen::Eject() noexcept {
+    Optional<TryoutViewPoint> point;
+    if (hasCamera_) {
+        point =
+            TryoutViewPoint{.location = camera_.view.location, .rotation = camera_.view.rotation};
+    }
+
+    return EjectAt(point);
+}
+
+Result<void> TryoutGameScreen::StartEjected() noexcept {
+    auto ejected = EjectAt({});
+    streamingView_.FinishStart();
+    return ejected;
+}
+
+Result<void> TryoutGameScreen::EjectAt(const Optional<TryoutViewPoint>& point) noexcept {
+    if (!CanEject()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    input_.ReleaseToEditor();
+    return args_.viewports->Eject(point);
+}
+
+Optional<TryoutViewPoint> TryoutGameScreen::EjectedViewPoint() const noexcept {
+    return IsEjected() ? args_.viewports->EjectedViewPoint() : Optional<TryoutViewPoint>();
+}
+
+void TryoutGameScreen::Possess() noexcept {
+    if (!IsEjected()) {
+        return;
+    }
+
+    args_.viewports->Possess();
+    // 놓은 동안 그리지 않았다. 앞 프레임의 이력을 쓰지 않는다.
+    cutPending_ = true;
+    input_.FocusGameWhenShown();
+    if (hint_) {
+        hint_->Start();
+    }
+}
+
+void TryoutGameScreen::LeaveEjected() noexcept {
+    if (IsEjected()) {
+        args_.viewports->Hide();
+    }
+}
+
 void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
     if (!view_) {
         return;
@@ -184,6 +260,7 @@ void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
     FollowWorld(world);
     ReadCamera(client);
     input_.Sync();
+    ShareSceneView(client);
     if (hint_) {
         const GameViewportUi* viewport = input_.Viewport();
         hint_->Sync(viewport != nullptr && viewport->IsPlayerCursorHidden(),
@@ -273,8 +350,32 @@ void TryoutGameScreen::ReadCamera(GameInstanceClient& client) noexcept {
     cutPending_ = cutPending_ || (hasCamera_ && camera_.view.cameraCut);
 }
 
+void TryoutGameScreen::ShareSceneView(GameInstanceClient& client) noexcept {
+    const IntVec2 size = view_->PixelSize();
+    // 배치 전이거나, 카메라가 없거나, 조종을 놓아 편집 화면이 보이면 플레이어가 보는 장면이 없다.
+    const bool shows = hasCamera_ && size.x > 0 && size.y > 0 && !IsEjected();
+    Result<PlayerSceneView> view = shows ? MakeTryoutPlayerView(camera_, size)
+                                         : Result<PlayerSceneView>::Failure(ErrorCode::NotReady);
+    if (view) {
+        const GameViewportUi* viewport = input_.Viewport();
+        view.Value().cursorOverWorld = viewport == nullptr || viewport->IsCursorOverWorld();
+    }
+
+    (void)client.WithInstance([&view](GameInstance& instance) noexcept {
+        if (instance.LocalPlayerCount() == 0) {
+            return;
+        }
+
+        // 넣지 못한 시점(유한하지 않은 카메라)은 비운 것과 같다.
+        const ObjectHandle player = instance.LocalPlayerAt(0);
+        (void)(view ? instance.SetLocalPlayerView(player, view.Value())
+                    : instance.ClearLocalPlayerView(player));
+    });
+}
+
 bool TryoutGameScreen::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
-    if (!view_ || !hasCamera_) {
+    // 조종을 놓은 동안에는 자리가 자기 카메라로 이 World를 그린다.
+    if (!view_ || !hasCamera_ || IsEjected()) {
         return false;
     }
 

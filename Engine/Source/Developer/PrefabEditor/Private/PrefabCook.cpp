@@ -18,6 +18,7 @@
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
+#include "PrefabContentHash.h"
 #include "PrefabCookShared.h"
 
 // PrefabAsset 쿠킹 처리기다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C4–C8).
@@ -435,8 +436,10 @@ PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const n
     }
 
     const ContentHash editorKey = editor.Value()->ResolvedRevision();
+    const StringView profileId = prefab_cook::ProfileIdOf(context);
     for (const CookSource& source : sources_) {
-        if (source.prefab == prefab && source.editorKey == editorKey) {
+        if (source.prefab == prefab && source.editorKey == editorKey &&
+            source.profile.View() == profileId) {
             return Out::Success(&source);
         }
     }
@@ -478,7 +481,7 @@ PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const n
     // C5: Cooked 다시 쓰기.
     PrefabCookedArchetype cooked(allocator);
     if (auto made = CookPrefabArchetype(allocator, *types_, registry.Names(), *editor.Value(),
-                                        revision.Value(), cooked, &diagnostic);
+                                        revision.Value(), cooked, &diagnostic, profileId);
         !made) {
         (void)Forward(context, diagnostic, made.Error());
         return Out::Failure(made.Error());
@@ -494,6 +497,11 @@ PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const n
     // 쿠킹 명령마다 처리기를 만든다).
     CookSource source(allocator);
     source.prefab = prefab;
+    if (auto named = source.profile.TryAssign(profileId); !named) {
+        (void)Fail(context, AssetDiagnosticCode::None, named.Error());
+        return Out::Failure(named.Error());
+    }
+
     source.editorKey = editorKey;
     source.editor = editor.Value();
     source.cookedKey = revision.Value();
@@ -750,6 +758,12 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
         return Fail(context, AssetDiagnosticCode::None, filled.Error());
     }
 
+    auto contentHash = prefab_cook::HashPrefabContent(values.fields);
+    if (!contentHash) {
+        return Fail(context, AssetDiagnosticCode::InvalidContentHash, contentHash.Error());
+    }
+
+    context.contentHash = contentHash.Value();
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     // 본문은 부분 그래프 byte를 이은 것이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절
     // E6 — 그래프 경계는 cookedGraphs).

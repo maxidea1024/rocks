@@ -585,4 +585,14 @@ Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
     return Result<bool>::Success(!overlaps.IsEmpty());
 }
 
+Result<Vec2> FindCollisionUv(const World& world, const HitResult& hit, uint32 uvChannel) noexcept {
+    if (hit.faceIndex < 0 || hit.body.IsNull()) {
+        return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PhysicsScene* scene = world.GetPhysicsScene();
+    return scene != nullptr ? scene->FindHitUv(hit, uvChannel)
+                            : Result<Vec2>::Failure(ErrorCode::StaleHandle);
+}
+
 } // namespace rocks

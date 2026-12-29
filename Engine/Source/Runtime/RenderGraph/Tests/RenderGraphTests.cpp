@@ -726,9 +726,26 @@ TEST(RenderGraph_ImportTakesMipLevelsFromTheDevice) {
 
         CHECK(covered);
 
+        // 한 프레임에 다시 들일 때도 같다. 앞의 자원을 돌려주고 mip 수는 장치의 것 그대로다.
         RenderGraph sliced(bench.Next());
+        auto first = sliced.ImportTexture(reserved.Value(), "Source", options);
+        options.mipLevels = declared + 1;
+        auto again = sliced.ImportTexture(reserved.Value(), "Again", options);
+        REQUIRE(first && again);
+        CHECK(again.Value().index == first.Value().index);
+        CHECK(sliced.MipLevels(again.Value()) == 3);
+
+        // slice 수와, 장치의 수를 쓰지 않는 import의 mip 수는 앞의 것과 대조한다.
         options.slices = 2;
         CHECK(!sliced.ImportTexture(reserved.Value(), "Source", options));
+        options.slices = 1;
+        options.mipLevelsFromDevice = false;
+        CHECK(!sliced.ImportTexture(reserved.Value(), "Source", options));
+
+        RenderGraph fresh(bench.Next());
+        options.mipLevelsFromDevice = true;
+        options.slices = 2;
+        CHECK(!fresh.ImportTexture(reserved.Value(), "Source", options));
     }
 }
 } // namespace render_graph_tests_file

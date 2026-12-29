@@ -15,11 +15,15 @@
 #include "ClothingSystemEditorInterfaceModule.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/Texture2D.h"
 #include "Modules/ModuleManager.h"
+#include "PhysicalMaterials/PhysicalMaterialMask.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "PointWeightMap.h"
+#include "Retargeter/IKRetargeter.h"
+#include "Rig/IKRigDefinition.h"
 #include "RocksExportCommon.h"
 #include "SkeletalMeshClothingSystemUtilities.h"
 
@@ -381,6 +385,64 @@ bool URocksExportGoldenLibrary::CreateBlendAssets(const FString& Folder, UAnimSe
 	LogBlend(*Plane, PlaneSteps);
 	LogBlend(*Grid, PlaneSteps);
 	return true;
+}
+
+bool URocksExportGoldenLibrary::CreateRetargetAssets(const FString& Folder, USkeletalMesh* Source, USkeletalMesh* Target)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	if (Source == nullptr || Target == nullptr)
+	{
+		return false;
+	}
+
+	UIKRigDefinition* SourceRig = CreateAsset<UIKRigDefinition>(Folder, TEXT("IK_GoldenTall"));
+	UIKRigDefinition* TargetRig = CreateAsset<UIKRigDefinition>(Folder, TEXT("IK_GoldenShort"));
+	UIKRetargeter* Retargeter = CreateAsset<UIKRetargeter>(Folder, TEXT("RTG_Golden"));
+	if (!FillIkRig(*SourceRig, *Source) || !FillIkRig(*TargetRig, *Target) || !FillRetargeter(*Retargeter, *SourceRig, *TargetRig))
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot fill the rigs or the retargeter in %s"), *Folder);
+		return false;
+	}
+
+	return true;
+}
+
+UPhysicalMaterialMask* URocksExportGoldenLibrary::CreateMaterialMask(const FString& Folder, const FString& Name)
+{
+	if (Folder.IsEmpty() || Name.IsEmpty())
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot create a physical material mask without a folder and a name"));
+		return nullptr;
+	}
+
+	UPhysicalMaterialMask* Mask = RocksExportGoldenPrivate::CreateAsset<UPhysicalMaterialMask>(Folder, *Name);
+	FillMaterialMask(*Mask);
+	return Mask;
+}
+
+void URocksExportGoldenLibrary::FillMaterialMask(UPhysicalMaterialMask& Mask)
+{
+	static const FColor Colors[] = {FColor(255, 0, 0), FColor(0, 255, 0), FColor(0, 0, 255), FColor(0, 255, 255),
+		FColor(255, 0, 255), FColor(255, 255, 0), FColor(255, 255, 255), FColor(0, 0, 0)};
+	constexpr int32 Width = UE_ARRAY_COUNT(Colors);
+	constexpr int32 Height = 2;
+	TArray<FColor> Pixels;
+	for (int32 Y = 0; Y < Height; ++Y)
+	{
+		for (int32 X = 0; X < Width; ++X)
+		{
+			Pixels.Add(Colors[Y == 0 ? X : Width - 1 - X]);
+		}
+	}
+
+	// UE의 마스크 팩토리처럼 그림을 마스크와 같은 패키지에 둔다.
+	UTexture2D* Texture = NewObject<UTexture2D>(Mask.GetOutermost(), *(Mask.GetName() + TEXT("_Mask")), RF_NoFlags);
+	Texture->Source.Init(Width, Height, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Pixels.GetData()));
+	Mask.UVChannelIndex = 1;
+	Mask.AddressX = TA_Clamp;
+	Mask.AddressY = TA_Mirror;
+	Mask.SetMaskTexture(Texture, FString());
 }
 
 UClothingAssetBase* URocksExportGoldenLibrary::CreateClothFromSection(USkeletalMesh* Mesh, int32 LodIndex, int32 SectionIndex, const FString& Name)

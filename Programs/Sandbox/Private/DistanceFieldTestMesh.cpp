@@ -17,6 +17,8 @@ Vec3d ShapeHalfExtent(FieldShape shape) noexcept {
         return Vec3d(50.0, 30.0, 10.0);
     case FieldShape::Cube:
         return Vec3d(50.0, 50.0, 50.0);
+    case FieldShape::Plate:
+        return Vec3d(50.0, 50.0, 5.0);
     case FieldShape::Sphere:
     case FieldShape::Large:
         break;
@@ -26,7 +28,7 @@ Vec3d ShapeHalfExtent(FieldShape shape) noexcept {
 }
 
 double ShapeDistance(FieldShape shape, const Vec3d& position) noexcept {
-    if (shape != FieldShape::Box && shape != FieldShape::Cube) {
+    if (shape == FieldShape::Sphere || shape == FieldShape::Large) {
         return position.Length() - 40.0;
     }
 
@@ -101,7 +103,8 @@ bool FieldMesh::Build(FieldShape shape, bool twoSided) noexcept {
         }
     } else {
         const bool box = shape == FieldShape::Box;
-        const uint32 finest[3] = {box ? 7u : 5u, 5u, box ? 2u : 5u};
+        const uint32 thin = shape == FieldShape::Plate ? 1u : 5u;
+        const uint32 finest[3] = {box ? 7u : 5u, 5u, box ? 2u : thin};
         for (uint32 mip = 0; mip < render::RenderMeshDistanceFieldMips; ++mip) {
             const auto halved = [mip](uint32 count) noexcept {
                 return math::Max((count + (1u << mip) - 1) >> mip, 1u);

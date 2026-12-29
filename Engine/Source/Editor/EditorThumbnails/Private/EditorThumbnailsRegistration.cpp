@@ -2,6 +2,7 @@
 
 #include "CurveThumbnail.h"
 #include "EditorThumbnailsLog.h"
+#include "MaterialMaskThumbnail.h"
 #include "PrefabThumbnail.h"
 #include "SkeletonSubject.h"
 #include "SkeletonThumbnail.h"
@@ -23,6 +24,8 @@
 #include <CurveAssets/VectorCurveAsset.generated.h>
 #include <CurveAssets/VectorCurveAsset.h>
 #include <Object/NativeClass.h>
+#include <PhysicsAssets/PhysicalMaterialMask.generated.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabAsset.h>
 
@@ -59,6 +62,7 @@ Result<void> EditorThumbnailsRegistration::Register(ShellExtensions& extensions,
     const TypeId skeletons[] = {ObjectTypeIdOf<Skeleton>()};
     const TypeId clips[] = {ObjectTypeIdOf<AnimationClip>()};
     const TypeId prefabs[] = {ObjectTypeIdOf<PrefabAsset>()};
+    const TypeId masks[] = {ObjectTypeIdOf<PhysicalMaterialMask>()};
     Result<void> registered = RegisterThumbnailKind(
         extensions, curves, "curve",
         {.make = AssetThumbnailMaker::CreateLambda(
@@ -117,6 +121,17 @@ Result<void> EditorThumbnailsRegistration::Register(ShellExtensions& extensions,
             prefabs_);
     }
 
+    if (registered) {
+        registered = RegisterThumbnailKind(
+            extensions, masks, "physical material mask",
+            {.make = AssetThumbnailMaker::CreateLambda([](const AssetThumbnailArgs& args) noexcept {
+                 return MakeMaterialMaskThumbnail(args);
+             }),
+             .version = MaterialMaskThumbnailVersion,
+             .lease = lease},
+            masks_);
+    }
+
     if (!registered) {
         Release();
     }
@@ -125,6 +140,7 @@ Result<void> EditorThumbnailsRegistration::Register(ShellExtensions& extensions,
 }
 
 void EditorThumbnailsRegistration::Release() noexcept {
+    masks_.Reset();
     prefabs_.Reset();
     clips_.Reset();
     skeletons_.Reset();

@@ -1239,6 +1239,13 @@ bool MaterialTraitsSelect(Span<const uint8> traits, VertexInputTypeId, uint32 pe
     return permutationId == 0 || (!traits.IsEmpty() && traits[0] == 1);
 }
 
+// 시험 traits의 둘째 byte가 1이면 퍼뮤테이션 1만 PS storage image를 쓴다(16.5절 SSD105).
+uint32 MaterialTraitsStore(Span<const uint8> traits, VertexInputTypeId, uint32 permutationId,
+                           const ShaderFormatFacts& format) noexcept {
+    const bool stores = permutationId == 1 && traits.Size() > 1 && traits[1] == 1;
+    return stores ? format.features & ShaderFeaturePixelStorage : 0u;
+}
+
 constexpr ShaderTypeDesc MakeMaterialPass() noexcept {
     ShaderTypeDesc desc = MakeShaderTypeDesc(MaterialPassName, "/Project/MaterialPass.rsf",
                                              "PSMain", ShaderStagePixel, ShaderTypeOwner::Project);
@@ -1247,6 +1254,34 @@ constexpr ShaderTypeDesc MakeMaterialPass() noexcept {
     desc.materialShouldCompile = &MaterialTraitsSelect;
     return desc;
 }
+
+// 퍼뮤테이션 1이 PS storage image에 쓰는 pass다.
+constexpr char MaterialStorePassSource[] =
+    "#include \"/Engine/Generated/Material.rsh\"\n"
+    "#if MATERIAL_TEST_SECOND\n"
+    "ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Marks;\n"
+    "#endif\n"
+    "float4 PSMain(float4 position : SV_Position) : SV_Target {\n"
+    "#if MATERIAL_TEST_SECOND\n"
+    "    Marks[uint3(uint2(position.xy), 0u)] = 1u;\n"
+    "#endif\n"
+    "    return MaterialColor();\n"
+    "}\n";
+
+ROCKS_SHADER_TYPE_NAME(MaterialStorePassName, "CookMaterialStorePass");
+
+constexpr ShaderTypeDesc MakeMaterialStorePass(ShaderMaterialFeaturesFunction features) noexcept {
+    ShaderTypeDesc desc =
+        MakeShaderTypeDesc(MaterialStorePassName, "/Project/MaterialStorePass.rsf", "PSMain",
+                           ShaderStagePixel, ShaderTypeOwner::Project);
+    desc.flags = ShaderTypeMaterialShader;
+    desc.permutation = ShaderPermutationDomain{MaterialPassDimensions};
+    desc.materialFeatures = features;
+    return desc;
+}
+
+constexpr ShaderTypeDesc MaterialStorePass = MakeMaterialStorePass(&MaterialTraitsStore);
+constexpr ShaderTypeDesc MaterialStoreUndeclared = MakeMaterialStorePass(nullptr);
 
 constexpr ShaderTypeDesc MakeMaterialFullscreen() noexcept {
     ShaderTypeDesc desc = MakeShaderTypeDesc(MaterialFullscreenName, "/Project/MaterialPass.rsf",
@@ -1431,6 +1466,73 @@ TEST(ShaderLibraryCook_MaterialBundlesFillTheProjectLibrary) {
           problems.bundleProblems[2].asset == MaterialAsset(4));
     CHECK(StringView(ShaderLibraryBundleProblemKindName(
               ShaderLibraryBundleProblemKind::Collision)) == "Collision");
+    manager.Shutdown();
+}
+
+// 머티리얼에 따라 더 요구하는 기능(16.5절 SSD105)이 컴파일 job과 라이브러리 항목에 함께 간다:
+// 요구한 조합만 PS storage image를 쓸 수 있고, 그 항목만 런타임 확인 기능을 갖는다. 요구하지 않은
+// 타입의 같은 셰이더는 컴파일되지 않는다.
+TEST(ShaderLibraryCook_MaterialFeaturesReachTheJobAndTheEntry) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("librarycookfeatures", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderLibraryCook_MaterialFeaturesReachTheJobAndTheEntry: %s\n", skip);
+        }
+
+        return;
+    }
+
+    REQUIRE(test.fixture.Write("Project/Shaders/MaterialStorePass.rsf", MaterialStorePassSource));
+    ShaderCompileManager manager(test.Config("CookFeaturesWork"));
+    REQUIRE(manager.Start());
+    const uint8 stores[] = {1, 1};
+    const ContentHash set = MaterialSetId(0x51);
+    const MaterialShaderBundle bundles[] = {
+        MakeBundle("D3D12_SM6", set, MaterialRed, stores, {}, 3)};
+    const ShaderFormatSnapshot* const formats[] = {&test.d3d12};
+    ShaderLibraryCookDesc desc;
+    desc.allocator = &TestAllocator();
+    desc.formats = formats;
+    desc.library = ShaderLibraryKind::Project;
+    desc.manager = &manager;
+    desc.materialBundles = bundles;
+
+    ShaderTypeRegistry registry(TestAllocator());
+    const ShaderTypeDesc* const types[] = {&MaterialStorePass};
+    REQUIRE(registry.Register(types));
+    REQUIRE(registry.Freeze());
+    desc.registry = &registry;
+    ShaderLibraryCookReport report(TestAllocator());
+    Array<uint8> bytes(TestAllocator());
+    const Result<void> built = CompileShaderLibrary(desc, report, bytes);
+    for (const ShaderLibraryCookJobFailure& failure : report.failures) {
+        fprintf(stderr, "feature job %s: %s\n", failure.typeName, failure.diagnostics.Data());
+    }
+
+    REQUIRE(built);
+    ShaderLibraryView view;
+    REQUIRE(view.Open(bytes.View()));
+    const uint64 bundle = MaterialShaderBundleId(set);
+    ShaderLibraryEntry plain;
+    ShaderLibraryEntry storing;
+    REQUIRE(view.Find(ShaderLibraryKey{bundle, MaterialStorePassName.hash, NoVertexInputType, 0},
+                      plain));
+    REQUIRE(view.Find(ShaderLibraryKey{bundle, MaterialStorePassName.hash, NoVertexInputType, 1},
+                      storing));
+    CHECK(plain.runtimeFeatures == 0);
+    CHECK(storing.runtimeFeatures == ShaderFeaturePixelStorage);
+
+    ShaderTypeRegistry undeclaredRegistry(TestAllocator());
+    const ShaderTypeDesc* const undeclaredTypes[] = {&MaterialStoreUndeclared};
+    REQUIRE(undeclaredRegistry.Register(undeclaredTypes));
+    REQUIRE(undeclaredRegistry.Freeze());
+    desc.registry = &undeclaredRegistry;
+    ShaderLibraryCookReport refused(TestAllocator());
+    CHECK(!CompileShaderLibrary(desc, refused, bytes));
+    REQUIRE(refused.failures.Size() == 1);
+    CHECK(refused.failures[0].permutationId == 1 &&
+          Contains(refused.failures[0].diagnostics, "pixelStorage"));
     manager.Shutdown();
 }
 

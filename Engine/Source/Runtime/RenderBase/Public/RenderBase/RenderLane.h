@@ -51,6 +51,7 @@ inline constexpr uint32 DefaultHangTimeoutMs = 120000;
 // 막힌 lane의 위치를 로그에 남기기까지의 기본 대기 시간이다(RenderLaneConfig::stallReportMs).
 inline constexpr uint32 DefaultStallReportMs = 2000;
 
+class EngineRenderResources;
 class RenderLane;
 class RenderLaneContext;
 class RenderLaneProcessor;
@@ -143,6 +144,12 @@ public:
     // 파이프라인 캐시 비우기, 스왑체인 Retire). 반환 뒤 RenderLane이 회수 완료를 기다린다.
     virtual void OnLaneStop(RenderLaneContext& context) noexcept {
         (void)context;
+    }
+
+    // 이 처리기가 연 엔진 렌더 자원이다(없으면 null). 셰이더가 필요한 lane 작업(render target의 mip
+    // 만들기 등)이 렌더 lane에서 부른다. EngineRenderResources를 가진 처리기는 그것을 돌려준다.
+    virtual EngineRenderResources* EngineResources() noexcept {
+        return nullptr;
     }
 
 protected:
@@ -414,7 +421,19 @@ public:
     //
     // 사용 예(렌더 lane 처리기 — 렌더러가 export한 결과 텍스처):
     //   auto readback = context.Lane().RequestReadback(texture, EditorPickReadbackTag);
-    Result<uint64> RequestReadback(RenderHandle texture, uint64 tag) noexcept;
+    //
+    // mipLevel과 layer는 읽을 이미지 한 장이다(Device::RequestReadback과 같다 — 배열의 층, cube의
+    // 면, 3D의 깊이 면). 범위 밖이면 통지의 오류가 InvalidArgument다.
+    Result<uint64> RequestReadback(RenderHandle texture, uint64 tag, uint32 mipLevel = 0,
+                                   uint32 layer = 0) noexcept;
+
+    // 가져가지 않을 readback을 놓는다. 끝난 결과는 바로 버리고, 아직 끝나지 않았으면 끝나는 대로
+    // 장치 쪽 버퍼를 놓고 결과를 버린다. 놓은 번호는 TakeReadback이 NotFound로 답하고
+    // ReadbackReady 통지도 보내지 않는다(이미 나간 통지는 거두지 않는다). 모르는 번호는 무시한다.
+    // 어느 스레드에서나 부를 수 있다.
+    // 사용 예:
+    //   lane.CancelReadback(pending.readback);   // 요청한 저장소가 없어진다
+    void CancelReadback(uint64 readback) noexcept;
 
     // GPU 복사 없이 이미 만든 결과를 readback으로 게시한다(RenderBase 개정 92 — 렌더 lane이 결과를
     // CPU에서 만들 때: Docs/Design/Renderer 49.4절 SP-RN2a 거부 결과). 번호를 잡고 결과를 보관한 뒤
@@ -429,6 +448,14 @@ public:
 
     // 끝난 readback 결과를 가져간다(한 번). 실패: 아직 없거나 모르는 번호 NotFound.
     Result<RenderBlob> TakeReadback(uint64 readback) noexcept;
+
+    // 이 번호의 결과를 기다리고 있거나 가져갈 수 있다. false면 실패했거나, 이미 가져갔거나, 놓은
+    // 번호라 앞으로도 결과가 오지 않는다. 통지를 읽지 않는 쪽이 TakeReadback의 NotFound 뒤에 불러
+    // 끝나지 않을 결과를 기다리지 않는다. 어느 스레드에서나 부를 수 있다.
+    // 사용 예:
+    //   auto blob = lane.TakeReadback(id);
+    //   if (!blob && !lane.HasReadback(id)) { ... }   // 실패했다
+    bool HasReadback(uint64 readback) const noexcept;
 
     // 표면 작업(스왑체인 생성·resize·파괴, 표면 소실·재생성)을 게시한다. 장치 소유권 이관 중에
     // 게시해도 lane이 소유권을 얻은 뒤에 실행된다.
@@ -515,6 +542,8 @@ private:
         uint64 tag = 0;
         RenderBlob result;
         bool ready = false;
+        // CancelReadback이 놓았다. lane이 끝낼 때 결과를 버린다.
+        bool cancelled = false;
     };
     friend class RenderLaneContext;
     friend class RenderFrameContext;
@@ -598,8 +627,10 @@ private:
     void NotifyWhenComplete(InboxKind kind, RenderHandle handle) noexcept;
     // lease가 남아 미뤘던 Retire 가운데 마지막 lease가 풀린 것을 장치로 넘긴다(lane 작업 끝).
     void FinishDeferredRetires() noexcept;
-    void RunReadback(uint64 id, RenderHandle texture) noexcept;
+    void RunReadback(uint64 id, RenderHandle texture, uint32 mipLevel, uint32 layer) noexcept;
     void FinishReadback(uint64 id, ErrorCode error) noexcept;
+    void RemoveReadback(uint64 id) noexcept;
+    bool IsReadbackCancelled(uint64 id) const noexcept;
     // GPU가 끝낸 프레임의 timestamp 결과를 장치에서 꺼내 GpuTimestamp 통지로 넣는다(lane 작업).
     void PublishTimestamps() noexcept;
     static void OnReadbackFence(ErrorCode result, void* context) noexcept;
@@ -631,7 +662,7 @@ private:
     RenderSettingsRef settings_[MaxFrameSlots];
     SlotFenceContext slotFence_[MaxFrameSlots];
     // readback 보관함이다. lane이 채우고 게임 lane이 가져간다.
-    platform::Mutex readbackGate_;
+    mutable platform::Mutex readbackGate_;
     Array<ReadbackEntry> readbacks_;
     uint64 nextReadback_ = 1;
     // fence 완료 통지가 넣고 lane 작업이 처리한다. inboxGate_가 보호한다(gate_보다 먼저 잡지

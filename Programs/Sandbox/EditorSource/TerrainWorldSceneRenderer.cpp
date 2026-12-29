@@ -112,7 +112,7 @@ bool TerrainWorldSceneRenderer::Draw(const render::RendererFramePacket& packet, 
                  .IsOk() &&
              outputs.Size() == 1;
         if (!ok) {
-            printf("    scene TW could not record its frame\n");
+            printf("    scene %s could not record its frame\n", input_.scene);
         } else {
             auto depthExport = graph.ExportTexture(outputs[0].depth);
             auto displayExport = graph.ExportTexture(outputs[0].displayColor);
@@ -124,7 +124,7 @@ bool TerrainWorldSceneRenderer::Draw(const render::RendererFramePacket& packet, 
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
             if (!executed) {
-                printf("    scene TW graph error: %.*s\n",
+                printf("    scene %s graph error: %.*s\n", input_.scene,
                        static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
             }
 
@@ -170,7 +170,7 @@ bool TerrainWorldSceneRenderer::ReadTarget(render::RenderHandle handle, usize by
     const bool ok = texture && out.TryResize(bytes) &&
                     input_.device->ReadTexture(texture.Value(), 0, 0, out.View()).IsOk();
     if (!ok) {
-        printf("    scene TW could not read back a render target\n");
+        printf("    scene %s could not read back a render target\n", input_.scene);
     }
 
     return ok;
@@ -183,13 +183,13 @@ void TerrainWorldSceneRenderer::Retire(render::RenderHandle handle) noexcept {
 
     auto retired = input_.lane->Handles().BeginRetire(handle);
     if (!retired) {
-        printf("    scene TW could not retire a render handle\n");
+        printf("    scene %s could not retire a render handle\n", input_.scene);
         return;
     }
 
     render::ReleaseRetiredResource(*input_.device, handle, retired.Value());
     if (!input_.removals->TryPushBack(handle)) {
-        printf("    scene TW could not record a retired render handle\n");
+        printf("    scene %s could not record a retired render handle\n", input_.scene);
     }
 }
 

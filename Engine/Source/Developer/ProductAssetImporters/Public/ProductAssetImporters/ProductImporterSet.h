@@ -6,6 +6,7 @@
 #include <CurveAssetTools/CurveAssetImporterSet.h>
 #include <MaterialCook/MaterialSourceImporter.h>
 #include <MeshTools/Import/BasicShapeImporter.h>
+#include <MeshTools/Import/PhysicalMaterialMaskImporter.h>
 #include <PlumeCook/PlumeScriptSourceImporter.h>
 #include <TextureTools/SparseVolumeTextureImporter.h>
 #include <TextureTools/TextureImport.h>
@@ -17,7 +18,8 @@ namespace rocks {
 // WaveTable bank 하나(3.57.47절 f10c — 기본 확장자 없음) → 커브
 // 에셋 다섯(Docs/Design/CurveAssets 5.1절) → 머티리얼 텍스트 원본(Docs/Design/MaterialSystem
 // 4.7절) → Plume 스크립트 텍스트 원본(Docs/Design/Plume 6.12.13절) → 기본 도형 원본(Docs/Design/
-// RocksStrata 36.3절 24) 순서로 등록한다. 명령 실행
+// RocksStrata 36.3절 24) → 물리 재질 마스크(Docs/Design/PhysicsModule 14.12절 — 기본 확장자 없음)
+// 순서로 등록한다. 명령 실행
 // 파일과 에디터 셸이 같은 묶음으로 임포트한다. Unreal 교환 임포터는 플러그인이라 넣지 않는다(명령
 // 호스트가 따로 건다 — BuildTargets BD39).
 //
@@ -37,6 +39,7 @@ struct ProductImporterSet {
     MaterialSourceImporter material;
     PlumeScriptSourceImporter plume;
     BasicShapeImporter shapes;
+    PhysicalMaterialMaskImporter masks;
 };
 
 // state(ProductImporterSet)의 임포터를 위 순서로 table에 등록하고 토큰을 tokens에 붙인다

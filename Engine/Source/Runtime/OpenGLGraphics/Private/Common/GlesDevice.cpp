@@ -1207,6 +1207,44 @@ Result<void> GlesDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept 
     return Result<void>::Success();
 }
 
+// 텍스처와 view마다 자기 샘플러 객체가 있어 그 객체의 값을 바꾼다. 앞서 낸 GL 명령은 옛 값으로
+// 실행된다.
+Result<void> GlesDevice::SetTextureSampler(TextureHandle handle,
+                                           const SamplerDesc& requested) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    TextureRecord* texture = textures_.Find(handle.slot);
+    if (texture == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // comparison이 같으므로 filterable 판정(samplerFilterable)도 만들 때와 같다.
+    if (texture->isView || !IsValidSamplerDesc(requested) ||
+        requested.comparison != texture->samplerDesc.comparison) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    for (TextureRecord& record : textures_) {
+        if (&record == texture || (record.isView && record.source == handle.slot)) {
+            WriteSampler(record.sampler, requested, record.samplerFilterable);
+            record.samplerDesc = requested;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 uint32 GlesDevice::DefaultMaxAnisotropy() const noexcept {
     return ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy);
 }
@@ -1500,11 +1538,17 @@ GLuint GlesDevice::CreateColorFramebuffer(GLuint texture, GLenum target) noexcep
 }
 
 GLuint GlesDevice::CreateSampler(const SamplerDesc& requested, bool filterable) noexcept {
+    GLuint sampler = 0;
+    gl_.GenSamplers(1, &sampler);
+    WriteSampler(sampler, requested, filterable);
+    return sampler;
+}
+
+void GlesDevice::WriteSampler(GLuint sampler, const SamplerDesc& requested,
+                              bool filterable) noexcept {
     // 0(장치 기본)·비이방성 배율을 푼다(Renderer 33.2절).
     const SamplerDesc desc = ResolveSamplerDesc(
         requested, ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy));
-    GLuint sampler = 0;
-    gl_.GenSamplers(1, &sampler);
     // 선형 필터를 받지 않는 형식(정수·깊이·필터 확장 없는 32-bit float)에 선형 필터를 걸면 ES에서
     // 불완전 텍스처가 되어 texelFetch도 0을 읽는다. 그 형식은 최근접 필터로 둔다(Filterable 능력이
     // 없음을 공개한 형식이다).
@@ -1526,11 +1570,8 @@ GLuint GlesDevice::CreateSampler(const SamplerDesc& requested, bool filterable) 
     float border[4];
     BorderColorValue(desc.borderColor, border);
     gl_.SamplerParameterfv(sampler, GL_TEXTURE_BORDER_COLOR, border);
-    if (IsAnisotropicFilter(filter)) {
-        ApplySamplerAnisotropy(sampler, desc.maxAnisotropy);
-    }
-
-    return sampler;
+    // 이방성이 아니면 1이다(이방성이던 객체를 다시 쓸 때 옛 배율이 남지 않는다).
+    ApplySamplerAnisotropy(sampler, IsAnisotropicFilter(filter) ? desc.maxAnisotropy : 1);
 }
 
 void GlesDevice::ApplySamplerAnisotropy(GLuint sampler, uint32 maxAnisotropy) noexcept {

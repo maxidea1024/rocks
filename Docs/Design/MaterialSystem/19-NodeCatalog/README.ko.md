@@ -164,11 +164,11 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | ID | 없는 것 | 막는 것 | 생기는 곳 |
 |---|---|---|---|
 | `MPQ-TextureCollection` | 텍스처 컬렉션 에셋과 자원 바인딩 종류 | `TextureCollection`·`TextureCollectionParameter`·`TextureObjectFromCollection` | AssetSystem 12절 텍스처 후속 |
-| `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | 가상 텍스처 단계(TextureStreaming 후속) |
+| `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | RVT는 [가상 텍스처](../../VirtualTexture/07-MaterialSampling.ko.md) 7장(VT5), 나머지는 그 뒤 |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
-| `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
+| `MPQ-PhysicalMaterial` | RenderTrace 출력 노드 | 머티리얼 속성 `renderTracePhysicalMaterials`(`physicalMaterial`은 개정 66, 마스크와 색 칸은 물리 PH15c에서 구현) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.

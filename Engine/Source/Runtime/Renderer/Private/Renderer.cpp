@@ -55,6 +55,7 @@ static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
 static_assert(ViewFlagBakedLighting == VIEW_FLAG_BAKED_LIGHTING);
 static_assert(ViewFlagLayeredRoughRefraction == VIEW_FLAG_LAYERED_ROUGH_REFRACTION);
 static_assert(ViewFlagRoughDiffuse == VIEW_FLAG_ROUGH_DIFFUSE);
+static_assert(ViewFlagVirtualTextureNoise == VIEW_FLAG_VIRTUAL_TEXTURE_NOISE);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -64,9 +65,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       distanceFields_(allocator), polyte_(allocator), radia_(allocator), rayScenes_(allocator),
       radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      terrainGrassMaps_(allocator), editorPickInstanceIds_(allocator),
-      editorSelectedRows_(allocator), editorPickRows_(allocator), listMeshRows_(allocator),
-      loweredViews_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
+      terrainGrassMaps_(allocator), targetDrawRequests_(allocator),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), editorPickRows_(allocator),
+      listMeshRows_(allocator), loweredViews_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
       gpuSceneGrowthRows_(desc.gpuSceneGrowthRows), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
@@ -169,6 +170,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     } else {
         lightmapDensityReported_ = false;
     }
+    virtualTextureEnabled_ = settings.virtualTexture.enabled;
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
     polyte_.SetSettings(settings.polyte);
@@ -265,6 +267,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     instanceCandidates_.Clear();
     editorPicks_.Clear();
     terrainGrassMaps_.Clear();
+    targetDrawRequests_.Clear();
+    targetDrawsOldestLive_ = 0;
     editorPickInstanceIds_.Clear();
     sceneConstants_ = SceneConstants{};
     // 프레임 번호는 장면마다 단조 증가한다(장면을 만들거나 메시를 추가하기 전에 본다 — 실패하면
@@ -274,9 +278,17 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 볼륨을 받기 전에 실패하면 packet의 미리 부르기도 그 까닭으로 끝난다.
+    const auto refuse = [&packet](ErrorCode error) noexcept {
+        for (const RenderVirtualTexturePreload& preload : packet.changes.virtualTexturePreloads) {
+            preload.source->Fail(error);
+        }
+
+        return Result<void>::Failure(error);
+    };
     auto found = FindOrCreateScene(packet.scene);
     if (!found) {
-        return Result<void>::Failure(found.Error());
+        return refuse(found.Error());
     }
 
     RenderScene& scene = *scenes_[found.Value()];
@@ -285,12 +297,34 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 개정 23).
     scene.LightmapTexels().SetMaxElements(maxLightmapTexelElements_);
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
-        return reserved;
+        return refuse(reserved.Error());
     }
+
+    // 쌓은 결과는 장면이 바뀌면 버린다. 아래 어디서 실패해도 일부는 바뀌었을 수 있으므로 먼저
+    // 올린다. 한 프레임에 한 번만 올린다.
+    bool pathTracingInvalidated = false;
+    const auto invalidatePathTracing = [&]() noexcept {
+        pathTracingInvalidation_ += pathTracingInvalidated ? 0 : 1;
+        pathTracingInvalidated = true;
+    };
+    if (HasSceneChanges(packet.changes)) {
+        invalidatePathTracing();
+    }
+
+    // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)과 그 요청이다.
+    // 다른 것을 읽지 않고 실패하지 않으므로, 게임이 다시 보내지 않는 요청을 먼저 받는다.
+    scene.VirtualTextureVolumes().Apply(packet.changes);
+    scene.ApplyVirtualTextureRequests(packet.changes);
 
     if (auto copied = terrainGrassMaps_.TryAppend(packet.terrainGrassMaps); !copied) {
         return copied;
     }
+
+    if (auto copied = targetDrawRequests_.TryAppend(packet.targetDraws.requests); !copied) {
+        return copied;
+    }
+
+    targetDrawsOldestLive_ = packet.targetDraws.oldestLive;
 
     if (auto reserved = meshes_.Reserve(packet.changes.meshAdds); !reserved) {
         return reserved;
@@ -399,13 +433,17 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.HeterogeneousVolumes().Apply(packet.changes);
     // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
     // 행은 아래 gpuScene.Update가 올린다.
-    scene.Terrains().Apply(packet.changes, materials_, gpuScene);
+    scene.ApplyTerrains(packet.changes, materials_, gpuScene);
     RemoveMeshes(packet.changes);
     RemoveLightmapAtlases(packet.changes);
     RemoveMaterials(packet.changes);
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
     ApplyMaterialChanges(packet.scene);
+    if (scene.ClothChangeFrame() == frame) {
+        invalidatePathTracing();
+    }
+
     // 입자 묶음(53.13절 FU13)이다. 머티리얼 판정 뒤, 행 상태를 올리는 GPU Scene 갱신 앞이다.
     if (auto built = particles_.Build(packet.particles, particleSettings_, maxParticleDataElements_,
                                       meshes_, materials_, scene, frame);
@@ -420,6 +458,27 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto updated = polyte_.Update(frame); !updated) {
         gpuScene.RequestResync();
         return updated;
+    }
+
+    // Polyte를 쓸 때만 만드는 볼륨이 있으므로 위 갱신 뒤에 고른다.
+    scene.VirtualTextureVolumes().Choose(polyte_.IsUsable());
+    // 가상 텍스처에만 그릴 물체를 플래그에서 지운다. 플래그를 읽는 아래 갱신보다 앞이다.
+    bool showsVirtualTextureOnly = false;
+    for (const ViewDesc& view : packet.views) {
+        showsVirtualTextureOnly =
+            showsVirtualTextureOnly || (view.editorView && view.showVirtualTexturePrimitives);
+    }
+
+    const bool drawsVirtualTextures = virtualTextureSupported_ && virtualTextureEnabled_;
+    const bool mainPassChanged =
+        scene.UpdateVirtualTexturePrimitives(drawsVirtualTextures, showsVirtualTextureOnly);
+    if (mainPassChanged) {
+        invalidatePathTracing();
+    }
+
+    scene.CollectVirtualTextureDamage(materials_);
+    if (!drawsVirtualTextures) {
+        scene.FailVirtualTexturePreloads(ErrorCode::Unsupported);
     }
 
     // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
@@ -500,10 +559,6 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto functions = BuildLightFunctionAtlas(packet, scene); !functions) {
         viewCount_ = 0;
         return functions;
-    }
-
-    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame) {
-        ++pathTracingInvalidation_;
     }
 
     if (auto built = BuildViews(packet, views, scene, gpuScene, frame); !built) {
@@ -588,6 +643,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return terrain;
     }
 
+    // 다음 적용이 페이지의 지형을 다시 정한다(Docs/Design/VirtualTexture 8.3절).
+    scene.TerrainVirtualTextures().SetOverLimit(terrain_.overLimit);
     if (auto updated = UpdateRayScenes(views, scene, gpuScene, frame); !updated) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -701,6 +758,16 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
 
 const RenderScene* Renderer::FindScene(RenderSceneId id) const noexcept {
     for (const UniquePtr<RenderScene>& scene : scenes_) {
+        if (scene->Id() == id) {
+            return scene.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+RenderScene* Renderer::FindScene(RenderSceneId id) noexcept {
+    for (UniquePtr<RenderScene>& scene : scenes_) {
         if (scene->Id() == id) {
             return scene.Get();
         }
@@ -1234,7 +1301,9 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
                             left.capturePosition.z == right.capturePosition.z)) &&
            left.realTimeCapture == right.realTimeCapture &&
            left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
-           left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle &&
+           left.cubemap == right.cubemap &&
+           left.cubemapContentRevision == right.cubemapContentRevision &&
+           left.sourceCubemapAngle == right.sourceCubemapAngle &&
            (!sceneViews || (left.skyDistanceThreshold == right.skyDistanceThreshold &&
                             left.captureRevision == right.captureRevision));
 }
@@ -3016,6 +3085,7 @@ Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
         source.height = desc.rectSourceTextureSize[1];
         source.mips = desc.rectSourceTextureMips;
         source.swizzle = desc.rectSourceTextureSwizzle;
+        source.contentRevision = desc.rectSourceTextureRevision;
         for (uint32 channel = 0; channel < 4; ++channel) {
             source.scaleOffset[channel] = desc.rectSourceTextureScaleOffset[channel];
         }

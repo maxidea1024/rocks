@@ -17,6 +17,7 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
+#include <EnginePlume/PlumeWorldSubsystem.h>
 #include <EditorViewport/EditorViewportGizmoModes.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -297,9 +298,11 @@ void AnswerPreviewPick(EditorPreviewViewport& viewport, uint64 request,
 // 장면 하나와 그것을 그리는 viewport를 창 루트에 둔 시험대다(셸 렌더 없음 — view는 채우지 않지만
 // 맞추기까지는 간다).
 struct PreviewBench {
-    PreviewBench() noexcept
+    // subsystems는 장면 World가 가질 subsystem이다.
+    explicit PreviewBench(Span<const WorldSubsystemType> subsystems = {}) noexcept
         : views(host.allocator), commands(host.allocator), set(host.allocator),
           app(host.allocator) {
+        host.subsystems = subsystems;
         ok = Make();
     }
 
@@ -957,6 +960,28 @@ TEST(EditorPreviewViewport_HiddenTabSkipsFrames) {
     CHECK(bench.viewport->IsFramePending());
 }
 
+// 미리보기의 효과는 미리보기 카메라를 본다(37.21절 STD414).
+TEST(EditorPreviewViewport_SharesViewWithEffects) {
+    const WorldSubsystemType subsystems[] = {PlumeWorldSubsystem::Type()};
+    PreviewBench bench{Span<const WorldSubsystemType>(subsystems)};
+    REQUIRE(bench.ok);
+    const auto* plume = bench.scene->GetWorld().GetSubsystem<PlumeWorldSubsystem>();
+    REQUIRE(plume != nullptr);
+    bench.viewport->SetScene(bench.scene.Get());
+    CHECK(plume->EditorView() == nullptr);
+    bench.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    const editor::EditorViewportCamera& camera = bench.viewport->View().Navigation().Camera();
+    CHECK(plume->EditorView()->location == camera.ViewLocation());
+    CHECK(plume->EditorView()->fov == camera.fovDegrees);
+    CHECK(plume->EditorView()->viewportSize == PreviewViewSize);
+
+    bench.viewport->SetScene(nullptr);
+    CHECK(plume->EditorView() == nullptr);
+    bench.views.NotifyWorldFrame();
+    CHECK(plume->EditorView() == nullptr);
+}
+
 TEST(EditorPreviewViewport_FloorAndEnvironmentCommands) {
     PreviewBench bench;
     REQUIRE(bench.ok);
@@ -994,6 +1019,9 @@ TEST(EditorPreviewViewport_HasNoLightingViews) {
     CHECK(!commands->IsMapped(editor::EditorViewportStationaryLightOverlapModeCommand));
     CHECK(!commands->IsMapped(editor::EditorViewportLightmapTexelsModeCommand));
     CHECK(!commands->IsMapped(editor::EditorViewportToggleVolumeLightmapSamplesCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportVirtualTextureResidencyModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportVirtualTexturePagesModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportToggleVirtualTexturePrimitivesCommand));
     CHECK(!commands->Process({.key = input::Key::Digit0, .alt = true}, false));
     CHECK(bench.viewport->View().ViewMode() == render::RenderViewMode::Lit);
 }

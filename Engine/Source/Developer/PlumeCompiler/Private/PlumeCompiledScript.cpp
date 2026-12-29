@@ -14,6 +14,8 @@ PlumeCompiledScript::PlumeCompiledScript() noexcept
       attributesChainWritten(detail::PlumeCompilerAllocator()),
       compileTags(detail::PlumeCompilerAllocator()),
       compileTagsEditorOnly(detail::PlumeCompilerAllocator()),
+      compileTagsErased(detail::PlumeCompilerAllocator()),
+      compileTagsEditorOnlyErased(detail::PlumeCompilerAllocator()),
       messages(detail::PlumeCompilerAllocator()), linkSlots(detail::PlumeCompilerAllocator()),
       eventsWritten(detail::PlumeCompilerAllocator()), eventsRead(detail::PlumeCompilerAllocator()),
       staticVariablesWritten(detail::PlumeCompilerAllocator()),

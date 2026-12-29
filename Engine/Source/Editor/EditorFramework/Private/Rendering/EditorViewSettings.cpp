@@ -63,6 +63,7 @@ render::SceneFrameSettings EditorSceneFrameSettings() noexcept {
     settings.postChain = render::PostChainSettingsFromCVars();
     settings.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
     settings.system = render::RendererSystemSettingsFromCVars();
+    render::UseEditorVirtualTextureBudget(settings.system.virtualTexture);
     return settings;
 }
 

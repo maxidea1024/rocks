@@ -90,6 +90,11 @@ public:
     // 번호를 보내고 있는 레벨이다. 같은 레벨을 둘 올렸으면 이어진 쪽이다. 없으면 null이다.
     ObjectHandle FindReplicatedLevel(const Guid& key) const noexcept;
 
+    // 이 연결이 올렸다고 한 레벨 가운데 이쪽이 아직 등록하는 중인 것이 있는지다. 곧 그 번호를
+    // 보낸다. 이쪽에 없거나, 거절했거나, 번호의 자리를 기다리는 것은 세지 않는다. 언제 될지 모르기
+    // 때문이다. name이 있으면 그런 레벨 하나를 적는다.
+    bool IsRegisteringLevelOf(uint32 connection, StringBuilderBase* name = nullptr) const noexcept;
+
     // 레벨의 번호와 큰 레코드다. 레벨이 먼저다.
     void SendMessages(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;

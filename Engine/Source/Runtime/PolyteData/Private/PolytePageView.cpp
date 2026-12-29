@@ -234,10 +234,12 @@ PolytePageVertex PolytePageView::Attributes(const PolytePageCluster& cluster,
         bit += count;
         return value;
     };
-    result.normal = DecodePolyteNormal(read(cluster.normalBits * 2), cluster.normalBits);
+    const uint32 normalCode = read(cluster.normalBits * 2);
+    result.normal = DecodePolyteNormal(normalCode, cluster.normalBits);
     if (cluster.tangents) {
         const uint32 angle = read(cluster.tangentBits);
-        result.tangent = DecodePolyteTangent(angle, result.normal, cluster.tangentBits);
+        result.tangent =
+            DecodePolyteTangent(angle, normalCode, cluster.normalBits, cluster.tangentBits);
         result.binormalSign = read(1) != 0 ? -1.0f : 1.0f;
     }
 

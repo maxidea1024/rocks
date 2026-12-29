@@ -3,6 +3,7 @@
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <MaterialCompiler/MaterialIrType.h>
+#include <RenderData/VirtualTextureEnums.h>
 
 // 머티리얼 IR의 텍스처 slot 하나다(Docs/Design/MaterialSystem 6.10절 MS2c3). IR 값 Texture가
 // 가리키고, 모듈은 진입점에서 닿는 slot만 (출처, id, 샘플러 출처) 순으로 담는다(생성 원문
@@ -54,6 +55,10 @@ struct IrTexture {
     Guid defaultAsset;
     // slot의 샘플러 출처다(모듈 표만 — 빌더 표는 (출처, id)마다 하나라 None이다).
     IrTextureSampler sampler = IrTextureSampler::None;
+    // RuntimeVirtualTexture slot이 번역 때 본 에셋의 종류와 adaptive다. 렌더러가 묶을 때 실제
+    // 에셋과 비교한다. 다른 종류의 slot은 기본값이다.
+    rocks::VirtualTextureContent virtualTextureContent = rocks::VirtualTextureContent::BaseColor;
+    bool isAdaptive = false;
     // 모든 mip이 올라와 있어야 옳게 읽히는가다(모듈 표만). gather나 Custom HLSL이 원본의 mip이나
     // texel을 직접 다루면 참이고, 이런 텍스처는 스트리밍하지 않는다(TextureStreaming 5.8.1절).
     bool wholeResident = false;

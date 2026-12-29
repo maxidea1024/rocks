@@ -132,6 +132,13 @@ public:
     virtual Result<void> Spawn(const NetSpawnRequest& request,
                                Span<ObjectHandle> parts) noexcept = 0;
 
+    // 만들지 못했거나 끝내지 못한 객체를 포기했다. 다시 시도하지 않고, 그 객체에 다른 함수를 부르지
+    // 않는다. type은 루트의 타입이다. 그것 없이는 접속을 이어 갈 수 없는 쪽이 적어 둔다.
+    virtual void OnGivenUp(NetObjectId, TypeId type, bool owned, ErrorCode) noexcept {
+        (void)type;
+        (void)owned;
+    }
+
     // 처음 상태를 다 썼다. 같은 frame에 온 다른 객체도 모두 만들어져 있다. 곧바로 Detach가 올
     // 객체면 다 쓰지 못했을 수도 있다(번호가 다시 쓰이거나 Clear를 불러 서둘러 끝낼 때).
     //

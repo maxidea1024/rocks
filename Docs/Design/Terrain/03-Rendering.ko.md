@@ -158,6 +158,7 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
   - `holdout`은 desc 칸이 생기는 TNR1d가 보낸다.
 - **다시 보내기.** 보낸 component의 필드·transform·머티리얼·CVar 변경은 `UpdateComponent`(값 전체)다. 새 머티리얼이 준비될 때까지 옛 값이 남아 지형이 깜빡이지 않는다. 보이기 변경과 "보내지 않음"에서 넘어올 때만 Render 상태를 다시 만든다. 텍스처를 바꿀 때 순서는 새 텍스처 잡기 → `UpdateComponent` → 옛 텍스처 놓기다. 그림자·custom depth처럼 `PrimitiveComponent` setter를 거치는 값은 모든 primitive와 같이 Render 상태를 다시 만들게 표시한다. 지형은 다시 만드는 동안(`Component::IsRecreatingSystemState`) 보낸 값을 빼지 않고 남겨 두었다가, 다음 PreRender의 다시 만들기에서 `UpdateComponent`로 고친다(개정 132 — 전에는 뺐다가 다시 넣어 머티리얼 instance도 새로 만들었다). 보내지 않게 되면(숨음, 연결 없음) 그때 뺀다.
 - **보내기를 부르는 곳.** proxy의 `AfterEdit`·`AfterUndo`, region 맞춤(`SyncTerrainRegionWithOwner` — 필드를 직접 써서 hook이 불리지 않는다), component의 `AfterEdit`·`AfterUndo`(새로 더한다), transform 통지, CVar 변경이다. 모두 같은 함수 `TerrainComponent::ResendRenderValues`를 부른다.
+- **구멍과 가상 텍스처(개정 299).** `weightmaps`에는 그 component가 잡은 weightmap 모두를, `holeWeightmap`과 `holeChannel`에는 그 가운데 엔진의 구멍 layer(`EngineTerrainHoleLayerId`)가 있는 텍스처와 채널을 넣는다. 구멍 layer가 없으면 null이다. 가상 텍스처의 값은 주인 proxy의 것이고(2.5절) component의 필드는 읽지 않는다.
 - `localToWorld`는 component world transform, `actorWorldPosition`은 proxy Actor 위치, `sectionBase`는 component 값이다.
 - `lodGroupKey` desc 값: proxy 키가 0이면 지형 GUID에서 만든 64 bit 값이고(UE `ComputeLandscapeKey`), 아니면 proxy 키다. 두 종류가 겹치지 않게 최상위 bit로 가른다.
 - **`gridCoord`.** 키 0이면 `sectionBase / componentSizeQuads`다. 그룹이면 `TerrainWorldSubsystem`의 그룹 테이블(키 → 원점·두 축·해상도·component 수)이 정한다(UE `CreateResources_Internal` — `LandscapeRender.cpp:725–773`).

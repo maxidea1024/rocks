@@ -1,7 +1,6 @@
-#include "AnimationNodeEasing.h"
-#include "AnimationPropertyFields.h"
-
 #include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/Nodes/AnimationNodeEasing.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
 #include <Core/Diagnostics/Log.h>
 

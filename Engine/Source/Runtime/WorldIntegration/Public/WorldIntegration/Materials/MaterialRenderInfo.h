@@ -8,6 +8,7 @@
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <World/Textures/RenderTargetRef.h>
 #include <WorldIntegration/Materials/MaterialTextureScale.h>
 #include <WorldIntegration/Materials/SpecularProfileRenderData.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
@@ -62,6 +63,9 @@ struct MaterialRenderInfo {
     // 채널)마다 하나이고, 어느 셰이더도 읽지 않는 텍스처는 없다. 파라미터 값에 따라 달라진다.
     // 수명은 textureAssets와 같다.
     Span<const MaterialTextureScale> textureScales;
+    // desc.textures 칸마다 실행 중 render target이다(아니면 null — 그 칸은 textureAssets에서
+    // null이다). 런타임 머티리얼만 갖고 나머지는 비어 있다. 수명은 textureAssets와 같다.
+    Span<const RuntimeRenderTargetId> renderTargets;
     // artifact 주인 번호 공간 순 subsurface profile 에셋과 그 값이다(ResolveMaterialReferenceTables
     // subsurfaceProfiles — Docs/Design/Renderer 32.6.12절). 렌더러 profile id는 장면 연결이 매긴다
     // (RenderSceneConnection): desc는 subsurfaceProfileCount만 채우고 subsurfaceProfiles는 비워

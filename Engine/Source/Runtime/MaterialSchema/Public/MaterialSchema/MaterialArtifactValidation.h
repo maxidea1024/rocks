@@ -16,7 +16,10 @@
 //                                       material.referencedTextures.Size(),
 //                                       material.parameterCollections.Size(),
 //                                       material.subsurfaceProfiles.Size(),
-//                                       material.referencedSparseVolumeTextures.Size()};
+//                                       material.referencedSparseVolumeTextures.Size(),
+//                                       material.toonProfiles.Size(),
+//                                       material.specularProfiles.Size(),
+//                                       material.referencedVirtualTextures.Size()};
 //   if (auto valid = ValidateMaterialArtifact(artifact, tables); !valid) { return valid; }
 namespace rocks::material {
 
@@ -34,6 +37,9 @@ struct MaterialArtifactTables {
     usize toonProfiles = 0;
     // artifact 주인의 specular profile 표 크기다(LayeredSurface 12.3절).
     usize specularProfiles = 0;
+    // Material::referencedVirtualTextures 크기다(RuntimeVirtualTexture slot의 texture 번호 —
+    // Docs/Design/VirtualTexture 7.6절).
+    usize virtualTextures = 0;
 };
 
 // artifact를 검증한다: 명령의 피연산자 수·번호(앞 명령)·연산·형, Parameter·Texture 즉시값 번호,
@@ -41,7 +47,8 @@ struct MaterialArtifactTables {
 // DefaultSubsurfaceProfileReference — Float 성분 1, ToonProfile·SpecularProfile도 같다), 칸의 명령
 // 번호·float4 번호·성분 범위·형(Double 명령은 DoubleTile·DoubleOffset), 파라미터·텍스처·컬렉션
 // 번호(표 크기 안 — 텍스처 slot의 parameter는 파라미터 slot일 때만, SparseVolumeTexture slot의
-// texture는 sparseVolumeTextures 안), 텍스처 slot마다 읽는 배율(ValidateMaterialTextureSamples,
+// texture는 sparseVolumeTextures 안, RuntimeVirtualTexture slot은 virtualTextures 안), slot의 가상
+// 텍스처 배치(열거 범위), 텍스처 slot마다 읽는 배율(ValidateMaterialTextureSamples,
 // SparseVolumeTexture slot은 NotSampled). 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialArtifact(const MaterialArtifact& artifact,
@@ -66,13 +73,14 @@ ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noe
 //                               material.subsurfaceProfiles.Size(),
 //                               material.referencedSparseVolumeTextures.Size(),
 //                               material.toonProfiles.Size(),
-//                               material.specularProfiles.Size())) { /* 기본 */ }
+//                               material.specularProfiles.Size(),
+//                               material.referencedVirtualTextures.Size())) { /* 기본 */ }
 // sparseVolumeTextures는 SparseVolumeTexture slot의 번호 공간 크기다(Renderer 48.10절 2).
-ROCKS_MATERIALSCHEMA_API Result<void>
-ValidateCookedMaterial(Span<const MaterialParameterInfo> parameters,
-                       Span<const MaterialArtifact> artifacts,
-                       Span<const MaterialFormatArtifact> formatArtifacts, usize textures,
-                       usize collections, usize subsurfaceProfiles, usize sparseVolumeTextures = 0,
-                       usize toonProfiles = 0, usize specularProfiles = 0) noexcept;
+// virtualTextures는 RuntimeVirtualTexture slot의 것이다(VirtualTexture 7.6절).
+ROCKS_MATERIALSCHEMA_API Result<void> ValidateCookedMaterial(
+    Span<const MaterialParameterInfo> parameters, Span<const MaterialArtifact> artifacts,
+    Span<const MaterialFormatArtifact> formatArtifacts, usize textures, usize collections,
+    usize subsurfaceProfiles, usize sparseVolumeTextures = 0, usize toonProfiles = 0,
+    usize specularProfiles = 0, usize virtualTextures = 0) noexcept;
 
 } // namespace rocks::material

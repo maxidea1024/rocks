@@ -1,8 +1,8 @@
 #include "SparksToolsLspTestSupport.h"
 
-// 언어 서버의 분석 시험이다(Docs/Design/SparksTools.ko.md 10.4절–10.8절 — LC8e): 열린 문서 덮기와
-// 진단 발행·지우기, 작업 공간 뿌리, UTF-16 위치·file URI, 의미 강조 golden, conformance corpus와의
-// 진단 동등성.
+// 언어 서버의 분석 시험이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.4절–10.8절 — LC8e):
+// 열린 문서 덮기와 진단 발행·지우기, 작업 공간 뿌리, UTF-16 위치·file URI, 의미 강조 golden,
+// conformance corpus와의 진단 동등성.
 using namespace rocks;
 namespace sparks_tools_lsp_analysis_tests_file {
 

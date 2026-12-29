@@ -125,6 +125,8 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
          "User parameter User.Info has a port type that cannot be a user parameter"},
         {Code::PortNamespaceNotAllowed, "System.Info",
          "Port parameter System.Info has a port type that cannot be in the System namespace"},
+        {Code::PortCompileTagPrefixMissing, "DrawLinePersistent",
+         "Port function DrawLinePersistent needs a non-empty Identifier to name its compile tags"},
     };
 
     for (const PortText& entry : expected) {
@@ -132,7 +134,8 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
         CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
     }
 
-    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::PortNamespaceNotAllowed) + 1);
+    CHECK(PlumeCompileMessageCodeCount ==
+          static_cast<uint32>(Code::PortCompileTagPrefixMissing) + 1);
 }
 
 } // namespace rocks::plume_compiler_test

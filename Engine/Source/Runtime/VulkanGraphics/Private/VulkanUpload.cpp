@@ -453,7 +453,8 @@ Result<void> VulkanDevice::UpdateTexture(TextureHandle handle, uint32 mipLevel,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->isView || mipLevel >= record->mipLevels ||
+    if (record->isView || record->depthTarget || record->sampleCount > 1 ||
+        !record->heap.IsNull() || mipLevel >= record->mipLevels ||
         pixels.Size() != MipBytes(*record, mipLevel)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -473,20 +474,12 @@ Result<void> VulkanDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipL
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (record->isView || record->renderTarget || record->depthTarget) {
+    if (record->isView || record->depthTarget || !record->heap.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextureDesc desc;
-    desc.dimension = record->dimension;
-    desc.width = record->width;
-    desc.height = record->height;
-    desc.depth = record->depth;
-    desc.arraySize = record->slices;
-    desc.format = record->format;
-    desc.mipLevels = record->mipLevels;
-    desc.sampleCount = record->sampleCount;
-    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    auto layout = CheckTextureRegion(DescribeRecord(*record), mipLevel, region, sourceRowPitch,
+                                     pixels.Size());
     if (!layout) {
         return Result<void>::Failure(layout.Error());
     }
@@ -512,13 +505,62 @@ Result<void> VulkanDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipL
                      false);
     VkBufferImageCopy copy = {};
     copy.bufferOffset = target;
-    copy.imageSubresource = {record->aspect, mipLevel, 0, 1};
-    copy.imageOffset = {static_cast<int32_t>(region.x), static_cast<int32_t>(region.y), 0};
+    // 3D의 layer는 깊이 면이고, 나머지 차원은 이미지 array layer다.
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    copy.imageSubresource = {record->aspect, mipLevel, volume ? 0u : region.layer, 1};
+    copy.imageOffset = {static_cast<int32_t>(region.x), static_cast<int32_t>(region.y),
+                        volume ? static_cast<int32_t>(region.layer) : 0};
     copy.imageExtent = {region.width, region.height, 1};
     functions_.vkCmdCopyBufferToImage(upload_, space.Value().buffer, record->image,
                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     MipLayerBarriers(upload_, *record, record->committed, mipLevel, ResourceAccess::CopyDestination,
                      true);
+    return Result<void>::Success();
+}
+
+// 업로드 기록에 vkCmdClearColorImage 하나를 쌓는다(모든 mip과 layer, 3D는 모든 깊이 면). 전송
+// 명령이라 render pass가 필요 없고, 이미지는 모두 전송 대상 용도로 만든다.
+Result<void> VulkanDevice::ClearRenderTexture(TextureHandle handle,
+                                              const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->isView || !record->renderTarget || record->sampleCount > 1 ||
+        !record->heap.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        MipLayerBarriers(upload_, *record, record->committed, level,
+                         ResourceAccess::CopyDestination, false);
+    }
+
+    const VkClearColorValue value = ClearValueOf(record->format, color);
+    const VkImageSubresourceRange range = {record->aspect, 0, record->mipLevels, 0, record->slices};
+    functions_.vkCmdClearColorImage(upload_, record->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    &value, 1, &range);
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        MipLayerBarriers(upload_, *record, record->committed, level,
+                         ResourceAccess::CopyDestination, true);
+    }
+
     return Result<void>::Success();
 }
 
@@ -566,8 +608,9 @@ Result<void> VulkanDevice::UploadTextureFromStaging(TextureHandle handle, uint32
     }
 
     const uint64 bytes = mipLevel < record->mipLevels ? MipBytes(*record, mipLevel) : 0u;
-    if (record->isView || mipLevel >= record->mipLevels || bytes == 0 ||
-        offset > memory.Value().size || bytes > memory.Value().size - offset) {
+    if (record->isView || record->renderTarget || record->depthTarget ||
+        mipLevel >= record->mipLevels || bytes == 0 || offset > memory.Value().size ||
+        bytes > memory.Value().size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -690,26 +733,31 @@ StagingStats VulkanDevice::StagingStatistics() const noexcept {
     return staging_->Stats();
 }
 
-// RenderTarget 텍스처를 readback 버퍼로 복사하는 기록을 쌓고 바로 제출한다(잠금 안).
-Result<ReadbackRequest> VulkanDevice::RequestReadbackLocked(TextureHandle target) noexcept {
+// RenderTarget 텍스처의 이미지 한 장을 readback 버퍼로 복사하는 기록을 쌓고 바로 제출한다(잠금
+// 안).
+Result<ReadbackRequest> VulkanDevice::RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                            uint32 layer) noexcept {
     const TextureRecord* found = textures_.Find(target.slot);
     if (found == nullptr) {
         return Result<ReadbackRequest>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (!found->renderTarget) {
+    const TextureRecord& texture = *found;
+    const bool volume = texture.dimension == TextureDimension::Texture3D;
+    if (!texture.renderTarget || texture.isView || texture.sampleCount > 1 ||
+        mipLevel >= texture.mipLevels ||
+        layer >= (volume ? MipExtent(texture.depth, mipLevel) : texture.slices)) {
         return Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const TextureRecord& texture = *found;
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
         return Result<ReadbackRequest>::Failure(reserved.Error());
     }
 
     ReadbackRecord readback;
-    readback.width = texture.width;
-    readback.height = texture.height;
+    readback.width = MipExtent(texture.width, mipLevel);
+    readback.height = MipExtent(texture.height, mipLevel);
     readback.bytesPerPixel = GetPixelFormatInfo(texture.format).blockBytes;
     const uint64 bytes =
         static_cast<uint64>(readback.width) * readback.height * readback.bytesPerPixel;
@@ -728,16 +776,18 @@ Result<ReadbackRequest> VulkanDevice::RequestReadbackLocked(TextureHandle target
 
     // 업로드 기록은 상태 중립이다: 제출한 상태에서 복사 원본으로 바꿨다가 되돌린다. 이미 복사 원본
     // 상태면(그래프가 CopySource로 끝냈다) barrier를 내지 않는다.
-    const ResourceAccess resting = texture.committed[0];
-    (void)AccessBarrier(upload_, texture.image, 0, 1, resting, ResourceAccess::CopySource, false,
-                        texture.aspect);
+    const uint32 slice = volume ? 0u : layer;
+    const ResourceAccess resting = texture.committed.At(mipLevel, slice);
+    (void)AccessBarrier(upload_, texture.image, mipLevel, 1, resting, ResourceAccess::CopySource,
+                        false, texture.aspect, slice, 1);
     VkBufferImageCopy region = {};
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageExtent = {texture.width, texture.height, 1};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mipLevel, slice, 1};
+    region.imageOffset = {0, 0, volume ? static_cast<int32_t>(layer) : 0};
+    region.imageExtent = {readback.width, readback.height, 1};
     functions_.vkCmdCopyImageToBuffer(upload_, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                       readback.buffer, 1, &region);
-    (void)AccessBarrier(upload_, texture.image, 0, 1, ResourceAccess::CopySource, resting, false,
-                        texture.aspect);
+    (void)AccessBarrier(upload_, texture.image, mipLevel, 1, ResourceAccess::CopySource, resting,
+                        false, texture.aspect, slice, 1);
     // fence 뒤 CPU가 읽도록 전송 쓰기를 host 읽기에 보인다.
     VkBufferMemoryBarrier host = {};
     host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
@@ -822,7 +872,8 @@ void VulkanDevice::ReleaseReadbackLocked(ReadbackHandle handle) noexcept {
     (void)removed;
 }
 
-Result<ReadbackRequest> VulkanDevice::RequestReadback(TextureHandle target) noexcept {
+Result<ReadbackRequest> VulkanDevice::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                      uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
@@ -833,7 +884,7 @@ Result<ReadbackRequest> VulkanDevice::RequestReadback(TextureHandle target) noex
         return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
     }
 
-    return RequestReadbackLocked(target);
+    return RequestReadbackLocked(target, mipLevel, layer);
 }
 
 Result<bool> VulkanDevice::TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept {
@@ -874,7 +925,7 @@ Result<void> VulkanDevice::ReadPixels(TextureHandle handle, Span<uint8> out) noe
     }
 
     // 비동기 readback과 같은 경로로 복사를 제출하고 그 fence를 기다린다(시험·캡처용 동기 경로).
-    auto requested = RequestReadbackLocked(handle);
+    auto requested = RequestReadbackLocked(handle, 0, 0);
     if (!requested) {
         return Result<void>::Failure(requested.Error());
     }

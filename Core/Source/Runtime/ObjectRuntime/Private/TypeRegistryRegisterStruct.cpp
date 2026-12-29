@@ -319,8 +319,8 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
     }
 
     detail::EditorMetaBlockLayout fieldEditorBlock = fieldEditorChecked.Value();
-    auto typeEditorChecked = detail::ValidateTypeEditorMeta(schema.editor, schema.name,
-                                                            schema.flags, true, schema.fields);
+    auto typeEditorChecked = detail::ValidateTypeEditorMeta(
+        schema.editor, schema.name, schema.flags, true, schema.fields, schema.functions);
     if (!typeEditorChecked) {
         return Result<TypeRegistrationToken>::Failure(typeEditorChecked.Error());
     }

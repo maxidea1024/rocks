@@ -128,6 +128,10 @@ InspectorSource::ResolveObjectFields(const InspectorLayoutBuilder& layout,
         object.group = static_cast<uint32>(groups_.Size());
         object.field = recorded.field;
         PrepareLayout(object.layout);
+        if (auto added = AddButtonRows(object.layout, object.type, object.group); !added) {
+            return added;
+        }
+
         if (auto applied = registry.Apply(object.layout, Registry().Types(), instanceLayouts_);
             !applied) {
             return applied;

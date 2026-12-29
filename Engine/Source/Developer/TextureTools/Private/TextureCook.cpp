@@ -1033,8 +1033,8 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
             : TextureOptionalMipCount(count, streamingMips,
                                       settings.mipGenSettings == TextureMipGenSettings::NoMipmaps,
                                       group, context.profile->textureGroupOptionalQualityLevel);
-    // DuplicateNonOptionalMips: mip마다 따로 읽으므로 한 파일에 이어 둔 사본이 필요 없다. 만들지 않고
-    // 알린다.
+    // DuplicateNonOptionalMips: mip마다 따로 읽으므로 한 파일에 이어 둔 사본이 필요 없다. 만들지
+    // 않고 알린다.
     if (group.duplicateNonOptionalMips && streamingMips > optional) {
         if (auto warned = CookWarn(context, AssetDiagnosticCode::NonOptionalMipsNotDuplicated, 0);
             !warned) {

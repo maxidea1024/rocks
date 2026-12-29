@@ -29,11 +29,12 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/ObjectRegistry.h>
+#include <TargetProfiles/TargetProfile.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
-#include <ToolElements/Dialogs/MessageDialog.h>
 
 namespace rocks::editor {
 
@@ -158,6 +159,19 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
         return added;
     }
 
+    if (auto added = args.document->History().AddListener(*this); !added) {
+        args.document->RemoveListener(*this);
+        (void)args.preview->OnChanged().Remove(heard.Value());
+        return added;
+    }
+
+    if (auto added = args.document->History().AddClosingListener(*this); !added) {
+        args.document->History().RemoveListener(*this);
+        args.document->RemoveListener(*this);
+        (void)args.preview->OnChanged().Remove(heard.Value());
+        return added;
+    }
+
     preview_ = args.preview;
     previewChanged_ = heard.Value();
 
@@ -169,6 +183,8 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
     lodImport_ = args.lodImport;
     window_ = args.window;
     started_ = true;
+    // 닫혀 있는 동안 에셋이 바뀌었을 수 있다.
+    FollowLodSettings();
     return Result<void>::Success();
 }
 
@@ -178,6 +194,8 @@ void MeshDetailsLayout::Release() noexcept {
     }
 
     started_ = false;
+    document_->History().RemoveClosingListener(*this);
+    document_->History().RemoveListener(*this);
     document_->RemoveListener(*this);
     document_ = nullptr;
     (void)preview_->OnChanged().Remove(previewChanged_);
@@ -192,6 +210,13 @@ void MeshDetailsLayout::Release() noexcept {
     applyButton_ = {};
     autoScreenSizeCheck_ = {};
     lodCountBox_ = {};
+    lodGroupCombo_ = {};
+    lodImportCombo_ = {};
+    lodSettingsBox_ = {};
+    generateLodSettingsButton_ = {};
+    followError_ = ErrorCode::None;
+    shownLockedLods_ = 0;
+    profileReader_ = {};
     reductionWidgets_.Clear();
     polyteWidgets_ = SettingWidgets{};
     displacementWidgets_.Reset();
@@ -253,6 +278,8 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     applyButton_ = {};
     autoScreenSizeCheck_ = {};
     lodCountBox_ = {};
+    lodSettingsBox_ = {};
+    generateLodSettingsButton_ = {};
     reductionWidgets_.Clear();
     headerWidgets_.Clear();
     if (!buildWidgets_.TryResize(shape_.lods.Size()) ||
@@ -590,12 +617,14 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     struct SourceMesh {
         int32 collisionLod = 0;
         bool autoScreenSize = false;
+        Name lodGroup;
         VirtualGeometrySettings polyte{};
         Array<ClothState> cloths;
         Array<DisplacementEntry> displacement;
     };
 
-    SourceMesh whole{.cloths = Array<ClothState>(allocator_),
+    SourceMesh whole{.lodGroup = {},
+                     .cloths = Array<ClothState>(allocator_),
                      .displacement = Array<DisplacementEntry>(allocator_)};
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
@@ -621,6 +650,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 if constexpr (requires { mesh.lodForCollision; }) {
                     whole.collisionLod = mesh.lodForCollision;
                     whole.autoScreenSize = mesh.autoComputeLodScreenSize;
+                    whole.lodGroup = mesh.lodGroup;
                     whole.polyte = mesh.virtualGeometry;
                     if (auto maps = CopyDisplacementMaps(mesh, whole.displacement); !maps) {
                         return Result<bool>::Failure(maps.Error());
@@ -735,6 +765,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     out.usageKnown = true;
     out.collisionLod = whole.collisionLod;
     out.autoScreenSize = whole.autoScreenSize;
+    out.lodGroup = whole.lodGroup;
     out.polyte.polyte = whole.polyte;
     out.cloths = Move(whole.cloths);
     IdentifyDisplacementTextures(whole.displacement);

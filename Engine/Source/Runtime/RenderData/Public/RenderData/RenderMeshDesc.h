@@ -126,6 +126,10 @@ struct RenderMeshDesc {
     uint32 morphTargetCount = 0;
     RenderMorphBufferDesc morphOffsets;
     RenderMorphBufferDesc morphEntries;
+    // 메시를 더한 뒤에도 정점 버퍼의 내용이 바뀐다(Docs/Design/DynamicMesh 4.4절). 이 메시의
+    // 인스턴스는 RenderInstanceBoundsUpdate를 받는다. 정적 메시만 되고, 미리 구운
+    // 모양(clusters, distanceField, cards, polyte)을 함께 가질 수 없다.
+    bool hasDynamicVertices = false;
     // 천 섹션이다(Renderer 38.5e절 RS12e — skinned 메시만, section 번호 엄격 증가, dataIndex
     // 중복 없음). 그 section은 SkinnedMeshCloth 정점 입력으로 그린다(morph는 적용하지 않는다 — UE).
     Span<const RenderMeshClothSection> clothSections;

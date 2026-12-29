@@ -723,7 +723,8 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
         if (const TextureEntry* entry = textures_.Find(resource)) {
             const bool gammaSource = entry->desc.usage == UiTextureUsage::RenderTarget &&
                                      SpaceOf(entry->desc) == UiTargetBlendSpace::Gamma;
-            textures.Value()[index] = {entry->handle, entry->desc.sampling, gammaSource};
+            const bool external = entry->desc.format == UiTextureFormat::External;
+            textures.Value()[index] = {entry->handle, entry->desc.sampling, gammaSource, external};
         }
     }
 

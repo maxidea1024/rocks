@@ -293,7 +293,9 @@ Result<void> TextureRenderCache::WithPlatformData(AssetId texture, TexturePlatfo
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const AssetLease& lease = entry->current.lease;
+    const AssetLease& lease = !entry->current.lease.IsValid() && entry->target
+                                  ? entry->target->lease
+                                  : entry->current.lease;
     if (!lease.IsValid()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }

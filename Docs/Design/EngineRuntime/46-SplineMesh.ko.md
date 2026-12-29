@@ -117,7 +117,8 @@ Release는 실행 중 convex 껍질과 메시 삼각형 형상을 만들지 않�
 4. 물리가 거부한 껍질과 삼각형(점 부족 등 `InvalidArgument`)은 빈 자리로 남긴다. 휜 값이 `MaxBentCollisionCoordinate`(1e8 cm = 1,000 km)를 넘거나 유한하지 않은 원소(아주 큰 스플라인 값)는 `BendCollisionElements`가 빼고, 수를 행에 적는다. 물리는 부피와 관성을 float로 계산하므로(길이의 다섯제곱) 더 큰 형상은 무한대가 된다. 삼각형은 정점 하나라도 넘으면 `BendTriangleMesh`가 비우고 거부된 삼각형으로 적는다. 실행 중에 휘는 형상과 천 환경 형상도 같은 한도다. 그 밖의 오류는 레벨 쿠킹 실패다.
 5. 빠진 형상은 쿠킹 경고 `InvalidSource`(setting = 원소 번호, 삼각형은 `StaticMeshCookedTriangleWarningSetting`, 한도를 넘은 원소는 `SplineMeshSkippedWarningSetting`)와 Warning이다. 행의 byte에서 읽어 `ReportCooked`(레벨 패키지 7.4절)가 알리므로 행 너겟이 적중한 쿠킹도 같은 경고를 낸다. 메시 쿠커와 같다.
 
-**행의 byte**(`SplineMeshCookedCollision`, 판 1). 'SMCC', 판, 변형 해시, 빠진 원소 수, 원소 배열, 삼각형 형상(없음, 있음, 물리가 거부함).
+**행의 byte**(`SplineMeshCookedCollision`, 판 2). 'SMCC', 판, 변형 해시, 빠진 원소 수, 원소 배열, 삼각형 형상(없음, 있음, 물리가 거부함), 형상이 있으면 거울상 삼각형의 번호(수와 커지는 u32들).
+- 거울상 번호는 `BendTriangleMesh`가 두 모서리의 차례를 바꾼 삼각형이다(`FindMirroredTriangles`). 배포 빌드는 소스 삼각형이 없어 이 번호로 메시의 모서리 UV를 휜 형상에 맞춘다([물리 재질 마스크](../PhysicsModule/14-MaterialMasks.ko.md) 14.6절). 번호가 커지지 않으면 손상이다.
 - 변형 해시는 `SplineMeshCookedCollision::KeyOf(curve, mesh)`다. `SplineMeshCurve::HashDeform`(정점의 자리를 정하는 값: 양 끝 값, up 방향, 축, smoothstep, 곡선 0과 1에 놓이는 축 값, 범위)와 메시 에셋 id의 BLAKE3다. `polyteClusterBoundsScale`과 단면 상자는 충돌을 바꾸지 않아 들지 않는다.
 - 원소는 휜 뒤의 값 전부다(종류, 중심, 회전, 크기, 충돌 켬, 질량). 껍질은 물리 형상을 함께 담는다. 메시의 원소 번호와 짝짓지 않고 배열 전체를 갖는 까닭은, Release의 메시 사본이 쿠킹하지 못한 convex를 빼서 번호가 어긋날 수 있기 때문이다.
 - 물리 형상의 byte(형식, 해시, 내용, 슬롯)는 지형 충돌 행과 같은 함수 `<World/Physics/CookedShapeBytes.h>`로 쓰고 읽는다.
@@ -149,7 +150,7 @@ Ignis는 정적 메시를 월드 행렬 하나로 넣는다. 이 컴포넌트는
 | UE | 사유 |
 |---|---|
 | `bAllowSplineEditingPerInstance` | Blueprint 인스턴스 편집. Rocks는 prefab override가 필드마다 된다 |
-| `VirtualTextureMainPassMaxDrawDistance` | 런타임 가상 텍스처(TN15) 때 |
+| `VirtualTextureMainPassMaxDrawDistance` | [가상 텍스처](../VirtualTexture/08-PrimitivesTerrain.ko.md) 8.1절(VT4) |
 | `HLODLayer` override·`IsRelevantForSplinePartitioning` | CR36·CM19 |
 | `CachedMeshBodySetupGuid`·`FSplineMeshInstanceData` | 충돌은 반영 때 다시 만든다. 구성 스크립트 재실행은 필드 값이 대신한다 |
 | 소켓 | Rocks `StaticMeshComponent`에 아직 소켓 조회가 없다. 생기면 단면으로 옮긴다(`SliceAt`) |

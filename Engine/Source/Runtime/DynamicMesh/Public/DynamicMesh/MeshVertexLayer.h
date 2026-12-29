@@ -8,6 +8,10 @@ namespace rocks {
 
 class DynamicMesh;
 
+namespace detail {
+struct DynamicMeshAccess;
+}
+
 // 정점마다 수 하나를 두는 층이다. 붓의 세기나 마스크에 쓴다(UE FDynamicMeshWeightAttribute). 새로
 // 더한 정점은 0이고, 나누고 접고 합친 정점은 위치와 같은 비율로 섞는다. MeshAttributes에서 얻는다.
 class ROCKS_DYNAMICMESH_API MeshVertexLayer {
@@ -26,6 +30,7 @@ public:
 private:
     friend class MeshAttributes;
     friend class MeshChange;
+    friend struct detail::DynamicMeshAccess;
 
     // from에서 to로 t만큼 간 값을 target에 쓴다.
     void Mix(uint32 target, uint32 from, uint32 to, double t) noexcept;

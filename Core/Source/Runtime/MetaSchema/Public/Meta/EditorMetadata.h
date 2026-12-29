@@ -195,6 +195,25 @@ struct FieldEditorMeta {
     Span<const int64> excludedValues{};
 };
 
+// 한 타입이 선언하는 버튼 수 상한이다(TypeEditorMeta::buttons — 등록 검사).
+inline constexpr usize MaxTypeEditorButtons = 256;
+
+// 세부 패널이 버튼으로 보이는 함수 하나다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절 — UE
+// CallInEditor). 매개변수와 돌려주는 값이 없거나 `Result<void>`를 돌려주는 instance 함수만이다.
+// Sparks의 `@editorButton`과 C++의 `ROCKS_FUNCTION(EditorButton)`에서 온다.
+struct EditorButtonMeta {
+    // 함수 ID다. C++ 함수면 같은 타입의 FunctionSchema가 있고, Sparks 함수면 host가 찾는다.
+    Guid function{};
+    // 함수 이름이다(비지 않는다 — 같은 이름의 재정의를 하나로 접는 열쇠).
+    Span<const char> name{};
+    // 버튼 글이다. 비면 소비처가 name에서 기본 표시 이름을 만든다.
+    Span<const char> displayName{};
+    Span<const char> category{};
+    Span<const char> help{};
+    // 범주 안 순서다(작은 값이 앞 — UE DisplayPriority). 같으면 이름 순이다.
+    int32 priority = 0;
+};
+
 // 타입(클래스·struct) 편집 메타다(EditorMetadata 2.9절, UiToolkit 7.3 (c)·(e)). 범주 목록은 ';'로
 // 이은 정규 범주 경로다.
 struct TypeEditorMeta {
@@ -220,6 +239,9 @@ struct TypeEditorMeta {
     // 이 클래스에서 여러 줄로 편집하는 기반 필드의 ID다(MultiLineFields 병합 값). 판정은
     // FieldEditFlagsFor로 한다.
     Span<const Guid> multiLineFields{};
+    // 이 클래스가 선언한(상속하지 않은) 버튼 함수다(클래스만). 사슬의 버튼은 CollectEditorButtons
+    // (Object/EditorButtons.h)가 잇는다.
+    Span<const EditorButtonMeta> buttons{};
 };
 
 // enum 편집 메타다(EditorMetadata 2.8절). enumeratorHelp는 비었거나 EnumSchema::values와 같은 수·

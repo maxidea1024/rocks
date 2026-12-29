@@ -356,7 +356,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.pathTraced = desc.renderMode == RenderMode::PathTracing;
     view.post = desc.post;
     // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe·Lightmap
-    // Density·Lightmap Texels·Stationary Light Overlap은 Lighting·PostProcessing 끔)이다.
+    // Density·Lightmap Texels·Stationary Light Overlap과 가상 텍스처 둘은 Lighting·PostProcessing
+    // 끔)이다.
     view.viewMode = desc.viewMode;
     view.lighting = HasSceneLighting(desc.viewMode);
     view.postProcessing = view.lighting;
@@ -492,6 +493,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.editorView = desc.editorView;
+    view.showVirtualTexturePrimitives = desc.editorView && desc.showVirtualTexturePrimitives;
     view.editorSelectionColor = desc.editorSelectionColor;
     view.editorSubduedSelectionColor = desc.editorSubduedSelectionColor;
     view.editorSelectionHighlightIntensity =
@@ -715,7 +717,9 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
-        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u);
+        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u) |
+        // noise는 시간 누적이 있어야 사라진다(VirtualTexture VTD12).
+        (IsTemporalAntiAliasing(current.post.antiAliasing) ? ViewFlagVirtualTextureNoise : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.

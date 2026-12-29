@@ -42,6 +42,16 @@ bool ValidShape(const MaterialConstantInstruction& instruction) noexcept {
            instruction.components <= VectorComponents;
 }
 
+// slot 종류의 번호 공간 크기다.
+usize ReferenceCount(const MaterialArtifactTables& tables, MaterialTextureKind kind) noexcept {
+    if (kind == MaterialTextureKind::SparseVolumeTexture) {
+        return tables.sparseVolumeTextures;
+    }
+
+    return kind == MaterialTextureKind::RuntimeVirtualTexture ? tables.virtualTextures
+                                                              : tables.textures;
+}
+
 } // namespace
 
 Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
@@ -121,16 +131,16 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
 
     for (const MaterialTextureSlot& slot : artifact.textures) {
         const bool parameterSlot = slot.source == MaterialTextureSource::Parameter;
-        const usize references = slot.kind == MaterialTextureKind::SparseVolumeTexture
-                                     ? tables.sparseVolumeTextures
-                                     : tables.textures;
+        const usize references = ReferenceCount(tables, slot.kind);
         if (static_cast<uint8>(slot.source) >
                 static_cast<uint8>(MaterialTextureSource::Parameter) ||
             slot.kind == MaterialTextureKind::None ||
             static_cast<uint8>(slot.kind) >
-                static_cast<uint8>(MaterialTextureKind::SparseVolumeTexture) ||
+                static_cast<uint8>(MaterialTextureKind::RuntimeVirtualTexture) ||
             static_cast<uint8>(slot.sampler) >
                 static_cast<uint8>(MaterialSamplerSource::SharedClamp) ||
+            static_cast<uint8>(slot.virtualTextureContent) >
+                static_cast<uint8>(VirtualTextureContent::Displacement) ||
             slot.texture >= references ||
             parameterSlot != (slot.parameter != NoMaterialReference) ||
             (parameterSlot && slot.parameter >= tables.parameters)) {

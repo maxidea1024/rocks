@@ -26,6 +26,11 @@ Result<Span<const uint8>> ReadCachePackageBulk(void* context, const BulkDataRef&
 
 } // namespace
 
+bool ReadsAsFloat(const TextureRenderInfo& info) noexcept {
+    const graphics::PixelShaderType type = graphics::SampledShaderType(info.format);
+    return type == graphics::PixelShaderType::Float || type == graphics::PixelShaderType::None;
+}
+
 const char* TextureRenderStateName(TextureRenderState state) noexcept {
     switch (state) {
     case TextureRenderState::Loading:
@@ -48,14 +53,15 @@ TextureRenderCache::TextureRenderCache(Allocator& allocator, AssetManager& manag
                                        WorkerScheduler* scheduler) noexcept
     : allocator_(allocator), manager_(manager), lane_(lane), device_(device), mips_(*this),
       streamer_(allocator, scheduler, lane, device, mips_), entries_(allocator),
-      handles_(allocator), retired_(allocator) {
+      handles_(allocator), retired_(allocator), stores_(allocator), reads_(allocator, lane) {
 }
 
 TextureRenderCache::~TextureRenderCache() noexcept {
     Shutdown();
 }
 
-Result<void> TextureRenderCache::Acquire(AssetId texture, TextureUserKind kind) noexcept {
+Result<void> TextureRenderCache::Acquire(const RenderTargetRef& texture,
+                                         TextureUserKind kind) noexcept {
     if (texture.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -75,16 +81,27 @@ Result<void> TextureRenderCache::Acquire(AssetId texture, TextureUserKind kind) 
         return Result<void>::Success();
     }
 
+    if (texture.IsRuntime()) {
+        auto opened = OpenRuntime(texture.runtime);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        ++opened.Value()->users;
+        opened.Value()->fullUsers += full ? 1u : 0u;
+        return Result<void>::Success();
+    }
+
     Entry entry;
     entry.users = 1;
     entry.fullUsers = full ? 1u : 0u;
-    entry.watch.Note(manager_, texture);
+    entry.watch.Note(manager_, texture.asset);
     if (auto inserted = entries_.Insert(texture, Move(entry)); !inserted) {
         return Result<void>::Failure(inserted.Error());
     }
 
     // 요청이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
-    if (auto requested = Request(texture, entries_.Find(texture)->current); !requested) {
+    if (auto requested = Request(texture.asset, entries_.Find(texture)->current); !requested) {
         (void)entries_.Erase(texture);
         return requested;
     }
@@ -115,9 +132,10 @@ Result<void> TextureRenderCache::Request(AssetId texture, Version& version) noex
     return manager_.OnReady(version.ticket, TaskLane::Game, Move(callback.Value()));
 }
 
-Result<void> TextureRenderCache::Release(AssetId texture, TextureUserKind kind) noexcept {
+Result<void> TextureRenderCache::Release(const RenderTargetRef& texture,
+                                         TextureUserKind kind) noexcept {
     Entry* entry = entries_.Find(texture);
-    if (entry == nullptr) {
+    if (entry == nullptr || entry->users == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -131,7 +149,8 @@ Result<void> TextureRenderCache::Release(AssetId texture, TextureUserKind kind) 
     }
 
     entry->fullUsers -= full ? 1u : 0u;
-    if (--entry->users != 0) {
+    if (--entry->users != 0 || texture.IsRuntime()) {
+        // 실행 중 render target의 내용은 저장소에 있는 동안 남는다. 지워졌으면 Update가 놓는다.
         if (full && entry->fullUsers == 0) {
             UpdateFixedMips(*entry);
         }
@@ -140,7 +159,11 @@ Result<void> TextureRenderCache::Release(AssetId texture, TextureUserKind kind) 
     }
 
     // handle Retire → lease·티켓 놓기 순서다(RenderBase 6.5절 — 항목 소멸이 lease를 놓는다).
-    DropNext(texture, *entry);
+    // 마지막 사용자이므로 나간 WriteTarget이 있어도 바로 놓는다.
+    if (entry->next) {
+        RetireHandle(texture, *entry->next);
+    }
+
     RetireHandle(texture, entry->current);
     (void)entries_.Erase(texture);
     return Result<void>::Success();
@@ -163,6 +186,8 @@ void TextureRenderCache::OnReady(AssetId texture, uint64 serial,
         version = &entry->current;
     } else if (entry->next && entry->next->serial == serial) {
         version = entry->next.Get();
+    } else if (entry->target && entry->target->reload && entry->target->reload->serial == serial) {
+        version = entry->target->reload.Get();
     }
 
     if (version == nullptr) {
@@ -179,28 +204,45 @@ void TextureRenderCache::OnReady(AssetId texture, uint64 serial,
 }
 
 void TextureRenderCache::StartNext(AssetId texture, Entry& entry) noexcept {
-    // 남은 mip을 올리지 못한 것도 실패다(그 상태는 streamer가 안다).
+    // render target을 장치가 만들지 못한 것은 다시 읽어도 같다(5.2절 6 — ReconcileRenderTarget이
+    // 원하는 값이 바뀔 때 다시 만든다). 남은 mip을 올리지 못한 것도 실패다(그 상태는 streamer가
+    // 안다).
     const bool currentFailed = entry.current.info.state == TextureRenderState::Failed ||
                                streamer_.HasFixedFailed(entry.current.streamed);
-    const bool failed = !entry.next && (entry.nextFailed || currentFailed);
+    const bool failed = entry.target ? !entry.target->reload && entry.nextFailed
+                                     : !entry.next && (entry.nextFailed || currentFailed);
     if (!entry.watch.NeedsRequest(manager_, texture, failed)) {
         return;
     }
 
     entry.watch.Note(manager_, texture);
     entry.nextFailed = false;
+    if (entry.target) {
+        // 만들고 있는 새 판에는 이미 쓴 내용이 있을 수 있어 버리지 않는다.
+        RequestNewVersion(texture, entry, entry.target->reload);
+        return;
+    }
+
     DropNext(texture, entry);
+    RequestNewVersion(texture, entry, entry.next);
+}
+
+void TextureRenderCache::RequestNewVersion(AssetId texture, Entry& entry,
+                                           UniquePtr<Version>& slot) noexcept {
+    // 자리에서 먼저 뗀다 — 놓는 티켓의 늦은 callback이 앞의 요청을 찾지 못하게.
+    UniquePtr<Version> dropped = Move(slot);
+    slot.Reset();
     auto made = UniquePtr<Version>::TryMake(allocator_);
     Result<void> requested = Result<void>::Success();
     if (!made) {
         requested = Result<void>::Failure(made.Error());
     } else {
-        entry.next = Move(made.Value());
-        requested = Request(texture, *entry.next);
+        slot = Move(made.Value());
+        requested = Request(texture, *slot);
     }
 
     if (!requested) {
-        entry.next.Reset();
+        slot.Reset();
         entry.nextFailed = true;
         Log::Error(LogTextureRenderCache,
                    "The new version of texture {Asset} could not be requested: {Error}; the "
@@ -209,7 +251,7 @@ void TextureRenderCache::StartNext(AssetId texture, Entry& entry) noexcept {
     }
 }
 
-void TextureRenderCache::DropNext(AssetId texture, Entry& entry) noexcept {
+void TextureRenderCache::DropNext(const RenderTargetRef& texture, Entry& entry) noexcept {
     if (!entry.next) {
         return;
     }
@@ -217,7 +259,29 @@ void TextureRenderCache::DropNext(AssetId texture, Entry& entry) noexcept {
     // 항목에서 먼저 뗀다 — 놓는 티켓의 늦은 callback이 이 판을 찾지 못하게.
     UniquePtr<Version> dropped = Move(entry.next);
     entry.next.Reset();
-    RetireHandle(texture, *dropped);
+    Discard(texture, *dropped);
+}
+
+void TextureRenderCache::Discard(const RenderTargetRef& texture, Version& version) noexcept {
+    if (!version.handedOut || version.info.handle.IsNull()) {
+        RetireHandle(texture, version);
+        return;
+    }
+
+    // 이 handle을 실은 packet이 아직 있을 수 있다. 바뀐 옛 판과 같은 때에 놓는다.
+    Retired retired;
+    retired.texture = texture;
+    retired.version = Move(version);
+    if (retired_.TryEnsureCapacity(retired_.Size() + 1)) {
+        (void)retired_.TryPushBack(Move(retired));
+        return;
+    }
+
+    Log::Error(LogTextureRenderCache,
+               "A replaced version of render target {Asset} is released early (out of memory); "
+               "writes of the last frame may be lost",
+               texture);
+    RetireHandle(texture, retired.version);
 }
 
 uint32 TextureRenderCache::Update(const TextureStreamerInput& streaming) noexcept {
@@ -225,27 +289,51 @@ uint32 TextureRenderCache::Update(const TextureStreamerInput& streaming) noexcep
         return 0;
     }
 
+    reads_.AdvanceFrame();
     uint32 processed = 0;
-    const auto advance = [this, &processed](AssetId texture, const Entry& entry,
+    const auto advance = [this, &processed](const RenderTargetRef& texture, Entry& entry,
                                             Version& version) noexcept {
         if (version.info.state == TextureRenderState::Loading && version.lease.IsValid()) {
             Upload(texture, entry, version);
             ++processed;
         }
     };
-    entries_.ForEach([this, &advance](const AssetId& texture, Entry& entry) noexcept {
-        StartNext(texture, entry);
-        advance(texture, entry, entry.current);
-        if (!entry.next) {
-            return;
+    bool isReleased = false;
+    entries_.ForEach([&](const RenderTargetRef& texture, Entry& entry) noexcept {
+        if (texture.IsRuntime()) {
+            const bool isStored = RecordOf(texture.runtime) != nullptr;
+            isReleased = isReleased || (!isStored && entry.users == 0);
+        } else {
+            StartNext(texture.asset, entry);
         }
 
-        advance(texture, entry, *entry.next);
-        if (entry.next->info.state == TextureRenderState::Failed) {
-            DropNext(texture, entry);
-            entry.nextFailed = true;
+        advance(texture, entry, entry.current);
+        ApplyReload(texture, entry);
+        if (entry.next) {
+            advance(texture, entry, *entry.next);
+            if (entry.next->info.state == TextureRenderState::Failed) {
+                if (entry.target) {
+                    NoteRenderTargetFailure(entry);
+                } else {
+                    entry.nextFailed = true;
+                }
+
+                DropNext(texture, entry);
+            }
+        }
+
+        if (texture.IsRuntime()) {
+            SyncRuntime(texture.runtime, entry);
+        }
+
+        if (entry.target) {
+            // 실패는 안에서 적고 알린다.
+            (void)ReconcileRenderTarget(texture, entry);
         }
     });
+    while (isReleased) {
+        isReleased = DropOneReleased();
+    }
 
     TextureStreamerInput input = streaming;
     input.nonStreamingBytes += nonStreamingBytes_;
@@ -254,7 +342,19 @@ uint32 TextureRenderCache::Update(const TextureStreamerInput& streaming) noexcep
     return processed;
 }
 
-void TextureRenderCache::Upload(AssetId texture, const Entry& entry, Version& version) noexcept {
+void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
+                                Version& version) noexcept {
+    RenderTargetAsset target;
+    if (auto read = ReadRenderTargetAsset(version.lease, target); !read) {
+        Fail(texture, entry, version, read.Error(), render::CookedTextureIssue::None, "uploaded");
+        return;
+    }
+
+    if (target.isRenderTarget) {
+        AdoptRenderTarget(texture, entry, version, target);
+        return;
+    }
+
     render::CookedTextureIssue issue = render::CookedTextureIssue::None;
     ErrorCode error = ErrorCode::None;
     auto opened = WithLeasedTexture(
@@ -298,7 +398,7 @@ void TextureRenderCache::Upload(AssetId texture, const Entry& entry, Version& ve
             const graphics::TextureDesc resident = upload.Value().desc;
             if (streamedMips != 0) {
                 if (auto described =
-                        DescribeStreaming(texture, asset, package, version, resident, issue);
+                        DescribeStreaming(texture.asset, asset, package, version, resident, issue);
                     !described) {
                     error = described.Error();
                     return;
@@ -351,14 +451,14 @@ void TextureRenderCache::Upload(AssetId texture, const Entry& entry, Version& ve
     }
 }
 
-void TextureRenderCache::Fail(AssetId texture, const Entry& entry, Version& version,
+void TextureRenderCache::Fail(const RenderTargetRef& texture, const Entry& entry, Version& version,
                               ErrorCode error, render::CookedTextureIssue issue,
                               const char* reason) noexcept {
     RetireHandle(texture, version);
     version.info.state = TextureRenderState::Failed;
     version.info.error = error;
     version.info.issue = issue;
-    if (&version == entry.next.Get()) {
+    if (&version != &entry.current) {
         Log::Error(LogTextureRenderCache,
                    "The new version of texture {Asset} could not be {Reason}: {Error} ({Issue}); "
                    "the current version stays",
@@ -372,7 +472,7 @@ void TextureRenderCache::Fail(AssetId texture, const Entry& entry, Version& vers
                  render::CookedTextureIssueName(issue));
 }
 
-void TextureRenderCache::RetireHandle(AssetId texture, Version& version) noexcept {
+void TextureRenderCache::RetireHandle(const RenderTargetRef& texture, Version& version) noexcept {
     // 등록을 먼저 지운다. 진행 중인 전송은 회수된 handle을 바꾸지 않는다.
     RemoveStreaming(version);
     CountBytes(version, 0);
@@ -380,6 +480,8 @@ void TextureRenderCache::RetireHandle(AssetId texture, Version& version) noexcep
         return;
     }
 
+    // 놓은 handle은 읽을 수 없다. 쌓아 둔 읽기를 먼저 올린다.
+    reads_.PostReadsOf(version.info.handle);
     (void)handles_.Erase(HandleKey(version.info.handle));
     if (auto retired = lane_.Retire(version.info.handle); !retired) {
         Log::Warning(LogTextureRenderCache, "Texture {Asset} handle could not be retired: {Error}",
@@ -408,15 +510,17 @@ bool TextureRenderCache::IsPublishable(const Entry& entry) const noexcept {
             (streamer_.IsEnabled() && next.fixedMips == 0));
 }
 
-uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
-    uint32 published = 0;
-    entries_.ForEach([&](const AssetId& texture, Entry& entry) noexcept {
+uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed,
+                                       Array<RuntimeRenderTargetId>& changedTargets) noexcept {
+    entries_.ForEach([&](const RenderTargetRef& texture, Entry& entry) noexcept {
         const bool publishable = IsPublishable(entry);
         if (!publishable && !entry.grown) {
             return;
         }
 
-        if (!retired_.TryEnsureCapacity(retired_.Size() + 1) || !changed.TryPushBack(texture)) {
+        if (!retired_.TryEnsureCapacity(retired_.Size() + 1) ||
+            !(texture.IsRuntime() ? changedTargets.TryPushBack(texture.runtime).IsOk()
+                                  : changed.TryPushBack(texture.asset).IsOk())) {
             Log::Error(LogTextureRenderCache,
                        "The change of texture {Asset} could not be shown (out of memory); it is "
                        "tried again next frame",
@@ -444,9 +548,10 @@ uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
         entry.next.Reset();
         entry.current.shownStreamed = entry.current.shownStreamed || shown;
         UpdateFixedMips(entry);
-        ++published;
     });
-    return published;
+    const uint32 unreported = UnreportedRetired();
+    reportedRetired_ = RetiredCount();
+    return unreported;
 }
 
 void TextureRenderCache::ReleaseRetired(uint32 count) noexcept {
@@ -457,24 +562,44 @@ void TextureRenderCache::ReleaseRetired(uint32 count) noexcept {
 
     // 지우면서 lease를 놓는다.
     (void)retired_.TryRemoveAt(0, released);
+    const uint32 removed = static_cast<uint32>(released);
+    reportedRetired_ -= removed < reportedRetired_ ? removed : reportedRetired_;
 }
 
 uint32 TextureRenderCache::NextCount() const noexcept {
     uint32 count = 0;
-    entries_.ForEach(
-        [&count](const AssetId&, const Entry& entry) noexcept { count += entry.next ? 1u : 0u; });
+    entries_.ForEach([&count](const RenderTargetRef&, const Entry& entry) noexcept {
+        count += entry.next || (entry.target && entry.target->reload) ? 1u : 0u;
+    });
+    return count;
+}
+
+bool TextureRenderCache::IsRefreshing(const Entry& entry) noexcept {
+    if (entry.target && (entry.target->reload || entry.target->assetPending)) {
+        return true;
+    }
+
+    return entry.next && entry.next->fromAsset;
+}
+
+uint32 TextureRenderCache::RefreshingCount() const noexcept {
+    uint32 count = 0;
+    entries_.ForEach([&count](const RenderTargetRef&, const Entry& entry) noexcept {
+        count += IsRefreshing(entry) ? 1u : 0u;
+    });
     return count;
 }
 
 bool TextureRenderCache::HasReadyNext() const noexcept {
     bool ready = false;
-    entries_.ForEach([this, &ready](const AssetId&, const Entry& entry) noexcept {
+    entries_.ForEach([this, &ready](const RenderTargetRef&, const Entry& entry) noexcept {
         ready = ready || entry.grown || IsPublishable(entry);
     });
     return ready;
 }
 
 uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notices) noexcept {
+    reads_.HandleNotices(notices);
     uint32 changed = 0;
     for (const render::RenderNotice& notice : notices) {
         if (notice.kind != render::RenderNoticeKind::ResourceReady &&
@@ -482,7 +607,7 @@ uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notice
             continue;
         }
 
-        const AssetId* texture = handles_.Find(HandleKey(notice.handle));
+        const RenderTargetRef* texture = handles_.Find(HandleKey(notice.handle));
         Entry* entry = texture != nullptr ? entries_.Find(*texture) : nullptr;
         if (entry == nullptr) {
             continue;
@@ -515,6 +640,11 @@ uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notice
         // 다음 Update가 handle과 함께 지운다.
         info.state = TextureRenderState::Failed;
         info.error = error;
+        if (info.isRenderTarget) {
+            LogRenderTargetFailure(*texture, version.target, error);
+            continue;
+        }
+
         if (next) {
             Log::Error(LogTextureRenderCache,
                        "The device texture for the new version of {Asset} could not be created: "
@@ -531,17 +661,22 @@ uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notice
     return changed;
 }
 
-bool TextureRenderCache::Find(AssetId texture, TextureRenderInfo& out,
+bool TextureRenderCache::Find(const RenderTargetRef& texture, TextureRenderInfo& out,
                               TextureUserKind kind) const noexcept {
     const Entry* entry = entries_.Find(texture);
     if (entry == nullptr) {
         return false;
     }
 
+    // mip을 스트리밍하는 것은 에셋뿐이다.
     out = InfoOf(entry->current, kind);
-    out.settledRevision = streamer_.SettledRevisionOf(texture);
-    out.refreshing = static_cast<bool>(entry->next);
-    out.refreshFailed = entry->nextFailed;
+    out.settledRevision = streamer_.SettledRevisionOf(texture.asset);
+    out.contentRevision = entry->contentRevision;
+    out.refreshing = IsRefreshing(*entry);
+    out.refreshFailed =
+        entry->nextFailed ||
+        (entry->target && entry->target->failure != ErrorCode::None &&
+         entry->target->assetMissing && entry->current.info.state != TextureRenderState::Failed);
     return true;
 }
 
@@ -553,19 +688,24 @@ void TextureRenderCache::Shutdown() noexcept {
     shutDown_ = true;
     // 전송이 handle과 sidecar를 놓은 뒤에 나머지를 놓는다.
     streamer_.Shutdown();
+    reads_.Shutdown();
     // 모든 handle을 먼저 Retire하고, 그다음 항목을 지워 lease·티켓을 놓는다(RenderBase 6.5절).
     ReleaseRetired(RetiredCount());
-    entries_.ForEach([this](const AssetId& texture, Entry& entry) noexcept {
-        DropNext(texture, entry);
+    entries_.ForEach([this](const RenderTargetRef& texture, Entry& entry) noexcept {
+        if (entry.next) {
+            RetireHandle(texture, *entry.next);
+        }
+
         RetireHandle(texture, entry.current);
     });
     entries_.Clear();
     handles_.Clear();
+    stores_.Clear();
 }
 
 uint32 TextureRenderCache::CountIn(TextureRenderState state) const noexcept {
     uint32 count = 0;
-    entries_.ForEach([this, state, &count](const AssetId&, const Entry& entry) noexcept {
+    entries_.ForEach([this, state, &count](const RenderTargetRef&, const Entry& entry) noexcept {
         const TextureUserKind kind =
             entry.fullUsers != 0 ? TextureUserKind::Full : TextureUserKind::Streamed;
         count += InfoOf(entry.current, kind).state == state ? 1u : 0u;
@@ -573,7 +713,7 @@ uint32 TextureRenderCache::CountIn(TextureRenderState state) const noexcept {
     return count;
 }
 
-uint32 TextureRenderCache::UsersOf(AssetId texture) const noexcept {
+uint32 TextureRenderCache::UsersOf(const RenderTargetRef& texture) const noexcept {
     const Entry* entry = entries_.Find(texture);
     return entry != nullptr ? entry->users : 0u;
 }

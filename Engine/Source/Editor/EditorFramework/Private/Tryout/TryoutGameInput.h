@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TryoutGameView.h"
+#include "TryoutTextInput.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rect.h>
@@ -32,11 +33,21 @@ class CommandList;
 
 namespace rocks::editor {
 
-class ShellTryoutHost;
+class TryoutGameRunner;
+
+// 게임패드를 누가 받는지다(Docs/Design/RocksStrata 57.4절 7).
+enum class TryoutGamepads : uint8 {
+    // 키보드 초점이 있는 동안 받는다.
+    WithFocus,
+    // 초점과 상관없이 받는다(초점은 앞 게임에 있다).
+    Always,
+    // 받지 않는다(다음 게임이 받는다).
+    Never
+};
 
 struct TryoutGameInputArgs {
     // 게임 UI의 처리기를 세션 안에서 돌린다. null이면 그 자리에서 바로 돌린다(시험).
-    ShellTryoutHost* session = nullptr;
+    TryoutGameRunner* session = nullptr;
     // 게임보다 먼저 키를 보는 명령이다(Strata.PlayWorld — Stop·Pause·Mouse Control). 없어도 된다.
     SharedPtr<const ui::CommandList> commands{};
     // 게임패드를 읽을지다. 시험은 이 컴퓨터의 패드를 읽지 않는다.
@@ -109,6 +120,20 @@ public:
         return toGame_.View();
     }
 
+    // 게임패드를 받는 때를 정한다. 받지 않게 되면 진동을 바로 끄고, 누르던 단추는 다음 게임
+    // 프레임에 놓는다. 게임패드를 다른 게임으로 옮길 때는 받지 않을 게임에 먼저 부른다(진동을
+    // 끄는 일이 새 게임의 진동을 지우지 않게).
+    void SetGamepads(TryoutGamepads gamepads) noexcept;
+
+    // 이 컴퓨터의 패드 대신 읽을 것을 넣는다(시험). 화면을 닫으면 놓는다. 오류: 할당 실패.
+    Result<void> SetGamepadSource(UniquePtr<platform::GamepadBackend> source) noexcept;
+
+    // 지금 게임패드를 받는지다.
+    bool TakesGamepads() const noexcept {
+        return takesPads_ == TryoutGamepads::Always ||
+               (takesPads_ == TryoutGamepads::WithFocus && focused_);
+    }
+
     // 게임 화면이 키보드 초점을 가졌는지다.
     bool IsFocused() const noexcept {
         return focused_;
@@ -145,6 +170,8 @@ private:
     void OnViewFocusChanged(bool focused) noexcept override;
     void OnViewPointerCaptureLost(ui::PointerSource source, uint32 pointer) noexcept override;
     void OnViewHoverChanged(bool hovered) noexcept override;
+    bool OnViewTextInput(uint32 record) noexcept override;
+    void OnViewArranged() noexcept override;
 
     ui::Application* App() const noexcept;
     // 셸이 마우스를 잡아 주어야 하는지다. 단추를 누르고 있는 동안은 게임이 잡지 않았어도 놓음을
@@ -158,6 +185,13 @@ private:
     void Filter(Span<const input::InputEvent> events) noexcept;
     // 게임 UI로 거른다. 미룬 FocusLost 뒤에 초점을 되찾았으면 그 자리에서 게임 UI에 다시 알린다.
     Result<void> FilterThroughUi(Span<const input::InputEvent> events) noexcept;
+    // 게임의 편집 칸을 창의 IME에서 뗀다. 세션 안에서 돌 수 있으면 만들던 글자를 바로 확정하고,
+    // 바쁘면 확정만 미룬다(UiToolkit 53.19절). 이어져 있지 않아도 된다.
+    void ReleaseTextInput() noexcept;
+    // 미룬 확정을 한다. 세션 안에서 부른다.
+    void CommitHeldText() noexcept;
+    // 화면이 다른 창으로 옮겨 갔으면 그 창의 IME에 다시 잇는다.
+    void SyncTextInput() noexcept;
     // 플레이어의 화면 상태를 PlayerController에 맞춘다. 게임 프레임마다 한 번이다.
     void SyncPlayers() noexcept;
     // 초점을 막 얻은 누름 앞에 게임이 모르는 것을 채운다: 이미 눌린 수정키와 마우스 자리.
@@ -183,6 +217,8 @@ private:
     input::InputState state_;
     GameInputFilter filter_;
     UniquePtr<GameViewportUi> ui_;
+    // 게임 UI의 IME 서비스다. ui_와 함께 만들고 지운다.
+    SharedPtr<TryoutTextInput> text_;
     // ui_를 건 Subsystem이다(걸지 않았거나 뗐으면 null).
     GameViewportUiSubsystem* viewports_ = nullptr;
     GameInstanceClient* client_ = nullptr;
@@ -228,7 +264,9 @@ private:
     UniquePtr<platform::GamepadBackend> gamepads_;
     input::InputQueue padQueue_;
     input::GamepadSnapshot pads_[input::MaxGamepads]{};
-    bool padsFocused_ = false;
+    TryoutGamepads takesPads_ = TryoutGamepads::WithFocus;
+    // 앞 게임 프레임에 게임패드를 받았는지다.
+    bool tookPads_ = false;
 };
 
 } // namespace rocks::editor

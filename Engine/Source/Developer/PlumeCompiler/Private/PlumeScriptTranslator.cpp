@@ -73,6 +73,7 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       externals_(allocator), parameterValues_(allocator), written_(allocator), read_(allocator),
       missing_(allocator), storedBytes_(allocator), chainWritten_(allocator),
       staticWritten_(allocator), compileTags_(allocator), compileTagsEditorOnly_(allocator),
+      compileTagsErased_(allocator), compileTagsEditorOnlyErased_(allocator),
       eventsWritten_(allocator), eventWriteNames_(allocator), eventsRead_(allocator),
       eventWrites_(allocator), eventValues_(allocator), spawnTouched_(allocator),
       spawnDeferred_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),

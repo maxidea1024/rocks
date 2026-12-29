@@ -113,6 +113,9 @@ TEST(RenderMeshTable_PolyteAndEmptySections) {
     RenderMeshDesc mesh = box.desc;
     mesh.polyte = &desc;
     CHECK(ValidateRenderMeshDesc(mesh));
+    mesh.hasDynamicVertices = true;
+    CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
+    mesh.hasDynamicVertices = false;
     mesh.boneCount = 1;
     CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
     mesh.boneCount = 0;
@@ -199,6 +202,40 @@ struct RendererBench {
     Renderer renderer;
     bool ready = false;
 };
+
+// polyteOnly 가상 텍스처 볼륨은 설정과 장치가 Polyte를 그릴 수 있을 때만 쓴다. Polyte 메시가 없어도
+// 고르고, 그 뒤에 온 볼륨 명령이 없어도 설정을 따라간다(Docs/Design/VirtualTexture 5.3절).
+TEST(Renderer_PolyteOnlyVirtualTextureVolumes) {
+    RendererBench bench;
+    REQUIRE(bench.ready);
+    RenderVirtualTextureVolumeAdd add;
+    add.id = RenderVirtualTextureVolumeId{SlotHandle{0, 1}};
+    add.desc.texture = RenderVirtualTextureId{AssetId{Guid{0x5654, 1}}};
+    add.desc.order = 1;
+    add.desc.polyteOnly = true;
+    SceneChangeList changes;
+    changes.virtualTextureVolumeAdds = Span<const RenderVirtualTextureVolumeAdd>(&add, 1);
+    REQUIRE(bench.Frame(changes));
+    const RenderScene* const scene = bench.renderer.FindScene(Scene);
+    REQUIRE(scene != nullptr);
+    const RenderVirtualTextureVolumeTable& volumes = scene->VirtualTextureVolumes();
+    CHECK(!bench.renderer.Polyte().IsActive());
+    CHECK(volumes.FindActive(add.desc.texture) != nullptr);
+
+    PolyteSettings settings;
+    settings.enabled = false;
+    bench.renderer.Polyte().SetSettings(settings);
+    REQUIRE(bench.Frame());
+    CHECK(volumes.LiveCount() == 1 && volumes.FindActive(add.desc.texture) == nullptr);
+
+    bench.renderer.Polyte().SetSettings(PolyteSettings{});
+    REQUIRE(bench.Frame());
+    CHECK(volumes.FindActive(add.desc.texture) != nullptr);
+
+    bench.renderer.SetPolyteCaps(PolyteCaps{});
+    REQUIRE(bench.Frame());
+    CHECK(volumes.FindActive(add.desc.texture) == nullptr);
+}
 
 // 메시를 더하면 스트리밍이 받고, 지우면 소스를 놓는다.
 TEST(Renderer_PolyteMeshLifetime) {

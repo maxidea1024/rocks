@@ -8,7 +8,7 @@
 namespace rocks {
 
 // 메시의 이웃 관계가 맞는지 모두 본다(UE FDynamicMesh3::CheckValidity). 편집 시험과 진단에 쓴다.
-// 걸리는 시간은 모서리 수 n에 대해 n log n이다.
+// 걸리는 시간은 요소와 원소의 수에 비례한다.
 //
 // 결과가 참이면 맞고, 거짓이면 issue에 처음 어긋난 자리를 채운다. 참이면 issue는 기본값이다.
 // 오류: 작업 배열을 잡지 못하면 allocator 오류다.

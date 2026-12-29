@@ -4,9 +4,11 @@
 #include <Engine/Engine.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyBag.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/PropertyBagFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ScriptDebug/ScriptDebugObjects.h>
 #include <ScriptRuntime/ScriptHost.h>
@@ -22,6 +24,7 @@ namespace script_debug_objects_tests_file {
 using reflection_fixture::AssignHolder;
 using reflection_fixture::AssignPoint;
 using reflection_fixture::AssignTarget;
+using reflection_fixture::PropertyBagHolder;
 
 namespace {
 
@@ -177,9 +180,42 @@ TEST(ScriptDebugObjects_ShowsEveryKindOfField) {
     REQUIRE(fixture.Read(object, "Scores"));
     CHECK(fixture.fields.Size() == 1);
     CHECK(fixture.Is(R"(["left hand"])", "int32", "12"));
+    // ASCII 밖의 글자와 이스케이프가 섞인 key도 이름에 그대로 나온다.
+    REQUIRE(fixture.Set(object, "Scores[\"\uC67C\uC190 \\\"L\\\"\"]", "3"));
+    REQUIRE(fixture.Read(object, "Scores"));
+    CHECK(fixture.fields.Size() == 2);
+    CHECK(fixture.Is("[\"\uC67C\uC190 \\\"L\\\"\"]", "int32", "3"));
     // 이름의 앞부분만 같은 자리는 아니다.
     REQUIRE(fixture.Read(object, "Inn"));
     CHECK(fixture.fields.IsEmpty());
+}
+
+// PropertyBag 멤버의 이름은 여러 byte 글자로 시작할 수 있다. 미리 보기와 펼친 줄이 그대로 적는다.
+TEST(ScriptDebugObjects_ShowsNonAsciiBagNames) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto holder = fixture.Make<PropertyBagHolder>();
+    {
+        auto borrowed = fixture.registry->Resolve<PropertyBagHolder>(
+            fixture.registry->OwnerAccess(), holder.Handle());
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        PropertyBag& bag = value.Value()->value;
+        PropertyBagPropertyDesc desc(fixture.allocator);
+        desc.valueType = PropertyBagPropertyType::Int64;
+        REQUIRE(desc.name.TryAssign("\uCCB4\uB825"));
+        REQUIRE(bag.AddProperties(fixture.types, fixture.allocator,
+                                  Span<const PropertyBagPropertyDesc>(&desc, 1)));
+        REQUIRE(bag.SetInt64("\uCCB4\uB825", 3));
+    }
+
+    const uint64 object = fixture.Handle(holder.Handle());
+    REQUIRE(fixture.Read(object));
+    CHECK(fixture.Is("Value", "PropertyBag", "PropertyBag {\uCCB4\uB825: 3}", true));
+    REQUIRE(fixture.Read(object, "Value"));
+    CHECK(fixture.fields.Size() == 1);
+    CHECK(fixture.Is("\uCCB4\uB825", "int", "3"));
 }
 
 TEST(ScriptDebugObjects_ReadsOnlyTheAskedRange) {

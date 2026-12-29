@@ -52,6 +52,11 @@ struct OrderMark {
     uint32 id = 0;
 };
 
+// 시험이 열 때까지 lane을 세우는 작업 값이다(lane을 비운 뒤에 gate를 없앤다).
+struct GateMark {
+    platform::ManualResetEvent* gate = nullptr;
+};
+
 // timestamp 프레임 packet이다. 그리기를 marker 구간과 timestamp 한 쌍으로 감싼다.
 struct TimedPacket {
     uint32 draws = 1;
@@ -68,6 +73,7 @@ ROCKS_LANE_TRANSFERABLE(ScenePacket);
 ROCKS_LANE_TRANSFERABLE(TextureUpload);
 ROCKS_LANE_TRANSFERABLE(SurfaceResize);
 ROCKS_LANE_TRANSFERABLE(OrderMark);
+ROCKS_LANE_TRANSFERABLE(GateMark);
 ROCKS_LANE_TRANSFERABLE(TimedPacket);
 // 리플렉션 struct: ArrayTag는 참조가 없고, WeakLink는 WeakObjectRef 필드를, ArraySlot은 ObjectRef
 // 필드를 가진다.
@@ -1083,6 +1089,7 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
 
     // GPU 완료(fence gate) 전에는 결과도 통지도 없다.
     CHECK(lane.TakeReadback(readback.Value()).Error() == ErrorCode::NotFound);
+    CHECK(lane.HasReadback(readback.Value()));
     Array<RenderNotice> notices(allocator);
     REQUIRE(lane.Notices().TakeAll(notices));
     bool early = false;
@@ -1103,11 +1110,13 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
     }
 
     CHECK(ready);
+    CHECK(lane.HasReadback(readback.Value()));
     auto result = lane.TakeReadback(readback.Value());
     REQUIRE(result);
     REQUIRE(result.Value().Size() == 16);
     CHECK(result.Value().View()[0] == 0x5a && result.Value().View()[15] == 0x5a);
     CHECK(lane.TakeReadback(readback.Value()).Error() == ErrorCode::NotFound);
+    CHECK(!lane.HasReadback(readback.Value()));
     bool updated = false;
     for (const RecordingDevice::Call& call : device.Calls()) {
         updated = updated || call.op == RecordingDevice::Op::UpdateTexture;
@@ -1166,6 +1175,128 @@ TEST(RenderLane_ReadbackNoticeCarriesTag) {
     REQUIRE(result.Value().Size() == 16);
     CHECK(result.Value().View()[0] == 0x3c);
     REQUIRE(lane.Retire(textures[0]));
+    CHECK(lane.Shutdown());
+}
+
+// mip과 layer는 장치 요청으로 그대로 간다. 놓은 요청은 통지도 결과도 없고 장치 버퍼가 남지 않는다:
+// 복사를 제출하기 전, GPU를 기다리는 동안, 결과가 온 뒤의 세 때를 본다.
+TEST(RenderLane_ReadbackImageAndCancel) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    device.HoldCompletions(true);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Inline, processor)));
+    auto texture = lane.ReserveHandle(RenderResourceKind::Texture);
+    const uint8 pixels[16] = {};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    CHECK(texture && blob);
+    const auto count = [&lane, &allocator]() noexcept {
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        usize ready = 0;
+        for (const RenderNotice& notice : notices) {
+            ready += notice.kind == RenderNoticeKind::ReadbackReady ? 1u : 0u;
+        }
+
+        return ready;
+    };
+    if (texture && blob) {
+        CHECK(lane.PostResource(TextureUpload{texture.Value(), 2, Move(blob.Value())},
+                                &CreateTextureOnLane));
+        // GPU를 기다리는 동안 놓는다. 장치 버퍼는 fence 뒤에 놓인다.
+        auto waiting = lane.RequestReadback(texture.Value(), 5, 2, 3);
+        CHECK(waiting && lane.Drain(RenderDrainReason::Test));
+        CHECK(device.LastReadbackMip() == 2);
+        CHECK(device.LastReadbackLayer() == 3);
+        CHECK(device.LiveReadbacks() == 1);
+        lane.CancelReadback(waiting ? waiting.Value() : 0);
+        CHECK(!waiting || !lane.HasReadback(waiting.Value()));
+        device.CompleteAll();
+        CHECK(lane.Drain(RenderDrainReason::Test));
+        CHECK(count() == 0);
+        CHECK(device.LiveReadbacks() == 0);
+        CHECK(!waiting || lane.TakeReadback(waiting.Value()).Error() == ErrorCode::NotFound);
+
+        // 결과가 온 뒤에 놓는다. 이미 나간 통지는 그대로다.
+        auto ready = lane.RequestReadback(texture.Value());
+        CHECK(ready && lane.Drain(RenderDrainReason::Test));
+        CHECK(device.LastReadbackMip() == 0 && device.LastReadbackLayer() == 0);
+        device.CompleteAll();
+        CHECK(lane.Drain(RenderDrainReason::Test));
+        CHECK(count() == 1);
+        lane.CancelReadback(ready ? ready.Value() : 0);
+        CHECK(!ready || lane.TakeReadback(ready.Value()).Error() == ErrorCode::NotFound);
+
+        // GPU에서 읽지 못한 번호에는 결과가 오지 않는다.
+        auto failed = lane.RequestReadback(texture.Value());
+        CHECK(failed && lane.Drain(RenderDrainReason::Test));
+        device.SetReadbackWaitError(ErrorCode::OutOfMemory);
+        device.CompleteAll();
+        CHECK(lane.Drain(RenderDrainReason::Test));
+        device.SetReadbackWaitError(ErrorCode::None);
+        CHECK(count() == 1);
+        CHECK(!failed || !lane.HasReadback(failed.Value()));
+        CHECK(device.LiveReadbacks() == 0);
+
+        // 모르는 번호는 무시하고, 뒤의 요청은 그대로 온다.
+        lane.CancelReadback(NumericLimits<uint64>::Max());
+        auto after = lane.RequestReadback(texture.Value());
+        CHECK(after && lane.Drain(RenderDrainReason::Test));
+        device.CompleteAll();
+        CHECK(lane.Drain(RenderDrainReason::Test));
+        CHECK(count() == 1);
+        CHECK(after && lane.TakeReadback(after.Value()));
+        CHECK(lane.Retire(texture.Value()));
+    }
+
+    CHECK(lane.Shutdown());
+}
+
+namespace {
+
+void WaitGate(RenderLaneContext& context, GateMark& mark) noexcept {
+    (void)context;
+    (void)mark.gate->Wait();
+}
+
+} // namespace
+
+// 복사를 제출하기 전에 놓으면 장치에 요청하지 않는다. lane이 앞 작업에서 막힌 동안 놓는다.
+TEST(RenderLane_CancelReadbackBeforeCopy) {
+    platform::ManualResetEvent gate;
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    auto texture = lane.ReserveHandle(RenderResourceKind::Texture);
+    const uint8 pixels[16] = {};
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    CHECK(texture && blob);
+    if (texture && blob) {
+        CHECK(lane.PostResource(TextureUpload{texture.Value(), 2, Move(blob.Value())},
+                                &CreateTextureOnLane));
+        const bool held = lane.PostResource(GateMark{&gate}, &WaitGate).IsOk();
+        CHECK(held);
+        auto readback = lane.RequestReadback(texture.Value());
+        CHECK(readback);
+        lane.CancelReadback(readback ? readback.Value() : 0);
+        gate.Signal();
+        CHECK(lane.Drain(RenderDrainReason::Test));
+        for (const RecordingDevice::Call& call : device.Calls()) {
+            CHECK(call.op != RecordingDevice::Op::RequestReadback);
+        }
+
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        for (const RenderNotice& notice : notices) {
+            CHECK(notice.kind != RenderNoticeKind::ReadbackReady);
+        }
+
+        CHECK(lane.Retire(texture.Value()));
+    }
+
     CHECK(lane.Shutdown());
 }
 

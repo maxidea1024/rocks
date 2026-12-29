@@ -21,9 +21,11 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/WorldTypes.h>
 
 #include "EnginePlumeEffectFixtureActor.h"
+#include "EnginePlumeEffectFixtureLineBatch.h"
 #include "EnginePlumeEffectFixtureParent.h"
 #include "EnginePlumeEffectSoloToggler.h"
 #include "EnginePlumeTestSupport.h"
@@ -44,10 +46,12 @@ inline constexpr uint32 EffectFixtureMaxSteps = 8;
 
 // EnginePlumeEffectComponentTests.cpp의 Fixture와 같은 수명 순서다. beginPlay가 거짓이면 World를
 // 초기화만 한다(시작 전 활성 시험 — 시험이 BeginPlay를 부른다). withPlume이 거짓이면
-// PlumeWorldSubsystem 없는 World다(전용 서버처럼 그릴 수 없는 환경 — plume은 null).
+// PlumeWorldSubsystem 없는 World다(전용 서버처럼 그릴 수 없는 환경 — plume은 null). lineBatch는
+// LineBatchSubsystem 자리다(DebugDraw World 시험 — lines는 null이 아닐 때 그 subsystem).
 struct EffectFixture {
     explicit EffectFixture(const HandOptions& options = HandOptions(), bool beginPlay = true,
-                           bool withPlume = true) noexcept
+                           bool withPlume = true,
+                           EffectFixtureLineBatch lineBatch = EffectFixtureLineBatch::None) noexcept
         : types(allocator), modules(types, allocator), names(allocator), source(options) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
                      RegisterEnginePlumeTypes(modules).IsOk();
@@ -66,8 +70,20 @@ struct EffectFixture {
         desc.context = {EffectFixtureContextHigh, EffectFixtureContextLow};
         desc.timeStep = {EffectFixtureFrameSeconds, EffectFixtureMaxDeltaSeconds,
                          EffectFixtureMaxSteps};
-        desc.subsystems = withPlume ? Span<const WorldSubsystemType>(subsystemTypes)
-                                    : Span<const WorldSubsystemType>();
+        usize subsystemCount = 0;
+        if (lineBatch == EffectFixtureLineBatch::First) {
+            subsystemTypes[subsystemCount++] = LineBatchSubsystem::Type();
+        }
+
+        if (withPlume) {
+            subsystemTypes[subsystemCount++] = PlumeWorldSubsystem::Type();
+        }
+
+        if (lineBatch == EffectFixtureLineBatch::Last) {
+            subsystemTypes[subsystemCount++] = LineBatchSubsystem::Type();
+        }
+
+        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, subsystemCount);
         desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
@@ -78,6 +94,7 @@ struct EffectFixture {
                   (!beginPlay || world->BeginPlay().IsOk());
         if (started) {
             plume = world->GetSubsystem<PlumeWorldSubsystem>();
+            lines = world->GetSubsystem<LineBatchSubsystem>();
             data = source.Make();
         }
     }
@@ -161,7 +178,8 @@ struct EffectFixture {
         return PathWrite(world->Objects(), world->Access(), component, path.View(), value);
     }
 
-    const WorldSubsystemType subsystemTypes[1] = {PlumeWorldSubsystem::Type()};
+    // PlumeWorldSubsystem과 LineBatchSubsystem 자리다(ctor가 차례대로 채운다).
+    WorldSubsystemType subsystemTypes[2];
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -173,6 +191,7 @@ struct EffectFixture {
     bool started = false;
     UniquePtr<World> world;
     PlumeWorldSubsystem* plume = nullptr;
+    LineBatchSubsystem* lines = nullptr;
     RuntimeSource source;
     SharedPtr<const PlumeSystemRuntimeData> data;
 };

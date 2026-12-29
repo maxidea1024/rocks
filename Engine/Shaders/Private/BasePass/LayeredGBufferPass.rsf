@@ -13,6 +13,10 @@
 #define MATERIAL_PASS_LAYERED_SURFACE 1
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 불투명 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 자르는 머티리얼의 깊이는 깊이 pass가 이미
+// 썼으므로 깊이를 내는 머티리얼만 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MESH_PASS_WRITES_DEPTH
 #include "/Engine/Shared/StaticLightingPolicy.h"
 // 정적 조명 정책(퍼뮤테이션 — Renderer 30.7.6절 RS7e5c)이다.
 #ifndef STATIC_LIGHTING_POLICY
@@ -192,6 +196,8 @@ MeshPassPixelInput LayeredGBufferVertex(MeshPassVertexInput input, uint instance
 // 아래에서 깊이 사본과 직접 비교한다.
 #if LAYERED_PASS_WRITES_STORAGE && !MESH_PASS_WRITES_DEPTH
 [earlydepthstencil]
+#else
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 #endif
 void LayeredGBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFrontFace,
                          out float4 sceneColor : SV_Target0, out uint word0 : SV_Target1, out uint word1 : SV_Target2,
@@ -219,6 +225,11 @@ void LayeredGBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFr
     staticShadows = 0xFFFFFFFFu;
 #endif
 #endif
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
     if (holdout) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -240,4 +251,5 @@ void LayeredGBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFr
     WriteLayeredStorage(pixel, data);
 #endif
 #endif
+    WriteMaterialVirtualTextureFeedback(MeshPassStageInstanceIndex(varyings));
 }

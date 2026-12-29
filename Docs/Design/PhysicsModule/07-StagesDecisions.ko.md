@@ -23,6 +23,7 @@
 | PH12 | (하위 단계 PH12a–PH12c — 11장) 캐릭터 이동(CM13) 접점: 컴포넌트 대상 질의, 묶은 이동 갱신(UE `FScopedMovementUpdate`), base 무시 이동 | PH4, CM13 | 11장 |
 | PH13 | (하위 단계 PH13a–PH13d — 12장) heightfield 형상(지형 CM18 — 지형 요청 TNR8): `HeightfieldData`·원소 종류, Jolt 칸 구멍 수정, 칸 물리 재질·표면 꺼내기, 데이터 바꾸기, 쿠킹. 지형 세션이 구현(사용자 결정 2026-12-17). PH13a·PH13b 완료(12.9절), PH13c 완료(12.10절) | PH6(삼각형 메시·쿠킹 형상), PH7b(삼각형 재질 테이블) | 12.6절 |
 | PH14 | (하위 단계 PH14a — 13장) ISM 인스턴스 body(엔진 런타임 43장 CM6a3 요구): 번호 body 계약(hit·overlap `item` = 인스턴스 번호), `SetBodyIndex`·`BodyIndex`, `CreateBodies`, overlap 합치기 비용. 컴포넌트 연결은 컴포넌트 세션 CM6a3. PH14a 완료(13.2절 — 시험 `PhysicsIndexedBodyTests.cpp`) | PH9c(번호 body) | 13.5절 |
+| PH15 | (하위 단계 PH15a–PH15h — 14장) 물리 재질 마스크(UE `UPhysicalMaterialMask`): 마스크 에셋, 충돌 삼각형의 UV, 머티리얼의 마스크 칸, 질의 hit 재질, 에디터, 교환 | PH7b, PH6e | 14.10절 시험 |
 | (후속) | 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
 
 PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH13은 [12장](12-Heightfield.ko.md)에 설계와 세부를 함께 둔다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
@@ -104,6 +105,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 134(2026-12-28): 물리 재질 마스크의 설계(14장, PH15). 머티리얼 하나의 표면을 그림의 색으로 나눠 질의 hit의 물리 재질을 고른다.
 - 개정 128(2026-12-26): 절차 메시 충돌([동적 메시](../DynamicMesh/02-Physics.ko.md) DM1) — `BodyShapeElement::runtimeSource`·`RuntimeConvex`(Release에서도 hull을 만든다, 7.1.27절), `ReplaceDeformableVertices`가 다른 원소와 함께 있는 deformable 하나를 받음(9.9.1절).
 - 개정 130(2026-12-26): 실행 중에 형상을 바꾸는 컴포넌트의 두 경우를 고쳤다. 재질 override를 기다리는 동안 형상을 바꿔도 이미 있는 body를 지우지 않는다. 물리 상태만 있고 body가 없으면(weld된 부분의 형상이 사라진 뒤) `RefreshBodyGeometry`가 body를 다시 만든다.
 - 개정 131(2026-12-26): `PrepareBodyShape`를 더했다. 실행 중 만든 볼록과 deformable 삼각형 메시의 안쪽 형상을 다른 스레드에서 만들어 `BodyShapeElement::prepared`로 넘긴다. 미리 만든 형상은 공유 캐시(7.1.30절)를 거치지 않는다. 자세한 것은 DynamicMesh 2.5절.

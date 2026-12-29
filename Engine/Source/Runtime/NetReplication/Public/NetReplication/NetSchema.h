@@ -198,6 +198,10 @@ public:
         return fields_.View();
     }
 
+    // 필드 하나의 배치를 줄인 값이다. 두 빌드의 어느 필드가 다른지 찾을 때 쓴다(6.69절). 몇 번째
+    // 필드인지와 이름은 들지 않는다. 부를 때마다 구한다.
+    ROCKS_NETREPLICATION_API uint32 FieldHash(usize field) const noexcept;
+
     Span<const NetValueNode> Nodes() const noexcept {
         return nodes_.View();
     }

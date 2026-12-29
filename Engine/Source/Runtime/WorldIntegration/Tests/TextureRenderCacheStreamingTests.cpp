@@ -314,7 +314,7 @@ TEST(WorldIntegration_TextureCacheRetriesAfterARefresh) {
     REQUIRE(rig.SettleStreaming());
     REQUIRE(rig.cache->HasReadyNext());
     Array<AssetId> changed(rig.allocator);
-    CHECK(rig.cache->PublishNext(changed) == 1);
+    CHECK(rig.PublishNext(changed) == 1);
     rig.cache->ReleaseRetired(rig.cache->RetiredCount());
     CHECK(IsReadyWith(rig, Full, 0));
     REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
@@ -347,11 +347,11 @@ TEST(WorldIntegration_TextureCacheReportsRecovery) {
     CHECK(IsReadyWith(rig, Full, 0) && rig.InfoOf(TextureA).handle == failed.handle);
     CHECK(cache.HasReadyNext() && cache.NextCount() == 0);
     Array<AssetId> changed(rig.allocator);
-    CHECK(cache.PublishNext(changed) == 0);
+    CHECK(rig.PublishNext(changed) == 0);
     REQUIRE(changed.Size() == 1);
     CHECK(changed[0] == FixedId(TextureA));
     CHECK(!cache.HasReadyNext() && cache.RetiredCount() == 0);
-    CHECK(cache.PublishNext(changed) == 0 && changed.Size() == 1);
+    CHECK(rig.PublishNext(changed) == 0 && changed.Size() == 1);
 
     cache.Streamer().SetEnabled(true);
     cache.Streamer().SetEnabled(false);
@@ -390,7 +390,7 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingRefreshBytes) {
     REQUIRE(cache.HasReadyNext());
     CHECK(cache.NonStreamingBytes() == 2 * Bytes);
     Array<AssetId> changed(rig.allocator);
-    REQUIRE(cache.PublishNext(changed) == 1);
+    REQUIRE(rig.PublishNext(changed) == 1);
     CHECK(cache.NonStreamingBytes() == Bytes);
     cache.ReleaseRetired(cache.RetiredCount());
     CHECK(cache.NonStreamingBytes() == Bytes);
@@ -522,7 +522,7 @@ TEST(WorldIntegration_TextureCacheRefreshWaitsForTheSameMips) {
             REQUIRE(cache.HasReadyNext());
 
             Array<AssetId> changed(rig.allocator);
-            CHECK(cache.PublishNext(changed) == 1 && changed.Size() == 1);
+            CHECK(rig.PublishNext(changed) == 1 && changed.Size() == 1);
             CHECK(IsReadyWith(rig, kind, baseMip));
             const render::RenderHandle fresh = rig.InfoOf(TextureA).handle;
             CHECK(!(fresh == old) && !fresh.IsNull());
@@ -564,7 +564,7 @@ TEST(WorldIntegration_TextureCacheRefreshKeepsThePlanOfTheOldVersion) {
     REQUIRE(user && !streamer.IsUserSettled(user.Value(), {}));
     rig.Stream();
     Array<AssetId> changed(rig.allocator);
-    REQUIRE(cache.PublishNext(changed) == 1);
+    REQUIRE(rig.PublishNext(changed) == 1);
     rig.Stream(FramesPerUpdate - 1);
     CHECK(!streamer.IsUserSettled(user.Value(), {}));
     rig.Stream();
@@ -601,13 +601,13 @@ TEST(WorldIntegration_TextureCacheRefreshFollowsTheRisingVersion) {
     CHECK(IsReadyWith(rig, Streamed, 0));
     CHECK(!cache.HasReadyNext());
     Array<AssetId> changed(rig.allocator);
-    CHECK(cache.PublishNext(changed) == 0);
+    CHECK(rig.PublishNext(changed) == 0);
 
     rig.streamed.hold = false;
     rig.streamed.Complete();
     REQUIRE(rig.SettleStreaming());
     REQUIRE(cache.HasReadyNext());
-    CHECK(cache.PublishNext(changed) == 1);
+    CHECK(rig.PublishNext(changed) == 1);
     CHECK(IsReadyWith(rig, Streamed, 0));
     CHECK(UploadedAll(rig, LargeNode(32), 0, rig.InfoOf(TextureA).handle));
     cache.ReleaseRetired(cache.RetiredCount());
@@ -642,7 +642,7 @@ TEST(WorldIntegration_TextureCacheFullUserWhileARefreshWaits) {
         REQUIRE(rig.SettleStreaming());
         REQUIRE(cache.HasReadyNext());
         Array<AssetId> changed(rig.allocator);
-        CHECK(cache.PublishNext(changed) == 1);
+        CHECK(rig.PublishNext(changed) == 1);
         cache.ReleaseRetired(cache.RetiredCount());
         REQUIRE(rig.SettleStreaming());
         CHECK(StateOf(rig, Streamed) == TextureRenderState::Ready);
@@ -672,7 +672,7 @@ TEST(WorldIntegration_TextureCacheRefreshToASmallerTexture) {
     REQUIRE(rig.Save(version, {TextureA}));
     REQUIRE(rig.SettleStreaming());
     Array<AssetId> changed(rig.allocator);
-    REQUIRE(cache.PublishNext(changed) == 1);
+    REQUIRE(rig.PublishNext(changed) == 1);
     const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
     CHECK(info.state == TextureRenderState::Ready && info.mips == MipCount && info.baseMip == 0);
     CHECK(info.width == Side && UploadedAll(rig, small, 0, info.handle));
@@ -705,7 +705,7 @@ TEST(WorldIntegration_TextureCacheRefreshAgainWhileFilling) {
     rig.streamed.Complete();
     REQUIRE(rig.SettleStreaming());
     Array<AssetId> changed(rig.allocator);
-    REQUIRE(cache.PublishNext(changed) == 1);
+    REQUIRE(rig.PublishNext(changed) == 1);
     const render::RenderHandle fresh = rig.InfoOf(TextureA).handle;
     CHECK(!(fresh == old) && UploadedAll(rig, LargeNode(32), 0, fresh));
     cache.ReleaseRetired(cache.RetiredCount());
@@ -881,7 +881,7 @@ TEST(WorldIntegration_TextureCacheKeepsGoingWithoutOptionalMips) {
     CHECK(IsReadyWith(rig, Full, 0));
     CHECK(rig.cache->HasReadyNext() && rig.cache->NextCount() == 0);
     Array<AssetId> changed(rig.allocator);
-    CHECK(rig.cache->PublishNext(changed) == 0 && changed.Size() == 1);
+    CHECK(rig.PublishNext(changed) == 0 && changed.Size() == 1);
     CHECK(!rig.cache->HasReadyNext());
 }
 
@@ -943,7 +943,7 @@ TEST(WorldIntegration_TextureCacheNextVersionFillsOptionalMips) {
         for (uint32 frame = 0; frame < 60 && !published; ++frame) {
             REQUIRE(rig.Settle());
             rig.Stream();
-            published = rig.cache->PublishNext(changed) != 0;
+            published = rig.PublishNext(changed) != 0;
         }
 
         REQUIRE(published);
@@ -980,7 +980,7 @@ TEST(WorldIntegration_TextureCacheNextVersionFollowsStreamedOptionalMips) {
     for (uint32 frame = 0; frame < 60 && !published; ++frame) {
         REQUIRE(rig.Settle());
         rig.Stream();
-        published = rig.cache->PublishNext(changed) != 0;
+        published = rig.PublishNext(changed) != 0;
     }
 
     REQUIRE(published);

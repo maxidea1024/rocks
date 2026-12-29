@@ -73,6 +73,216 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentTriangles",
+      "id": "6fdc32a805d245798138b7200300f794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentTrianglesScale",
+      "id": "f3c113034b664ba180ab2c86113381a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentVertices",
+      "id": "4d2b6b0c6d45439e84574fc4175348c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentVerticesScale",
+      "id": "884e49d78b3845b8a981bb3834b0b2b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::displayName",
+      "id": "7c82d5bdd8a5452d8fe44c1934b14795",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::hardAngleThreshold",
+      "id": "569ba31a564443e489b3d8c75558690c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::hardAngleThresholdBias",
+      "id": "5cb57dd3ab4d4979a84f54f710493f74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lightMapResolution",
+      "id": "012e819d346947b8932222486d273f16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodCount",
+      "id": "008557477d8743d0ae8f58405dd379d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentTriangles",
+      "id": "04f1feb935c74b48a44e770e90d30039",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentTrianglesScale",
+      "id": "549c59a7768e4cef829f5bb856ffb0c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentVertices",
+      "id": "85066c958ac04574af3356c8c5921fc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentVerticesScale",
+      "id": "bd7503560c124073b87d28f483fe75fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxDeviation",
+      "id": "0ca79e2728284df9805741c756012fa9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxDeviationBias",
+      "id": "31872622b7b544f484a6d04a4086da56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxTriangles",
+      "id": "d4d7a3860b494bd6ad9c1457f4921adb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxVertices",
+      "id": "e1a572f73a834abcb278751f8364be67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::pixelError",
+      "id": "f29320d12fc34b22a09b410f05a3dc40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::pixelErrorBias",
+      "id": "d36c3481361642f6824faf02d8e86fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::shadingImportance",
+      "id": "2ef36c8f8ce24688a620a9455187f58a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::shadingImportanceBias",
+      "id": "e42f43be94b24e429fae1eebb3e9fef1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::silhouetteImportance",
+      "id": "e2612c80416648248c739af2b1bd430f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::silhouetteImportanceBias",
+      "id": "530a8cf8eec14d4fa77bb1b83589380a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::streamedLods",
+      "id": "90911f11f8934749b6cc1262d0f852dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::supportLodStreaming",
+      "id": "fff925cd803c41d78d2beda367926efc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::terminationCriterion",
+      "id": "e7fca74bf9c9400b917a558d49ea5282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::textureImportance",
+      "id": "9e565c79f05a45dcbb515889aeaf9601",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::textureImportanceBias",
+      "id": "2ec734d3296449cf8062f2d296cb2853",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::weldingThreshold",
+      "id": "b337e1048e94411eb600108ea73494d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::weldingThresholdBias",
+      "id": "0b18bb8220b6449aa1ab65afcda3261b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ShaderFormatList::formats",
       "id": "5cb0c1becb804e529f27e5d18b1d636d",
       "aliases": [],
@@ -208,6 +418,13 @@
       "kind": "field",
       "name": "rocks::TargetProfile::meshDistanceFields",
       "id": "37d7072926524ccdbad9935ef489ca01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::meshLodGroups",
+      "id": "43e9bd04e16941278a5f511668808386",
       "aliases": [],
       "retired": false
     },
@@ -446,6 +663,27 @@
       "kind": "type",
       "name": "rocks::MeshDistanceFieldSettings",
       "id": "3613f7e99f5f493e9cbbdce0ee8a6a29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodGroup",
+      "id": "ed4103c7bfc14500883b70d88978835d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodGroupImportance",
+      "id": "c24209e3d84c4a7db949a2e475655832",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodGroupTermination",
+      "id": "bff011e972ef483e9eba40215a81d279",
       "aliases": [],
       "retired": false
     },

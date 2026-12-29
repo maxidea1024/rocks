@@ -78,7 +78,8 @@ inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 // VMI_Wireframe, DetailLighting VMI_Lit_DetailLighting, LightingOnly VMI_LightingOnly, Reflections
 // VMI_ReflectionOverride, LightmapDensity VMI_LightmapDensity — Ignis 14.19.3절,
 // StationaryLightOverlap VMI_StationaryLightOverlap — Ignis 14.19.4절, LightmapTexels는 Rocks가
-// 더한 것 — Ignis 14.19.6절). 값은 셰이더 상수(View viewMode)와 같다.
+// 더한 것 — Ignis 14.19.6절, VirtualTextureResidency·VirtualTexturePages — VirtualTexture 9.1.5절).
+// 값은 셰이더 상수(View viewMode)와 같다.
 enum class RenderViewMode : uint8 {
     Lit = 0,
     Unlit = 1,
@@ -88,15 +89,19 @@ enum class RenderViewMode : uint8 {
     Reflections = 5,
     LightmapDensity = 6,
     StationaryLightOverlap = 7,
-    LightmapTexels = 8
+    LightmapTexels = 8,
+    VirtualTextureResidency = 9,
+    VirtualTexturePages = 10
 };
-inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::LightmapTexels);
+inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::VirtualTexturePages);
 
 // 조명과 후처리가 있는 보기 모드인가다(UE EngineShowFlagOverride).
 constexpr bool HasSceneLighting(RenderViewMode mode) noexcept {
     return mode != RenderViewMode::Unlit && mode != RenderViewMode::Wireframe &&
            mode != RenderViewMode::LightmapDensity && mode != RenderViewMode::LightmapTexels &&
-           mode != RenderViewMode::StationaryLightOverlap;
+           mode != RenderViewMode::StationaryLightOverlap &&
+           mode != RenderViewMode::VirtualTextureResidency &&
+           mode != RenderViewMode::VirtualTexturePages;
 }
 
 // 노출 전 배율을 정하는 방식이다(Renderer 51.4.1절 PP1a). Fixed는 ViewDesc::preExposure 그대로,
@@ -275,6 +280,9 @@ struct ViewDesc {
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
     // ShouldCompositeEditorPrimitives).
     bool editorView = false;
+    // 런타임 가상 텍스처에만 그리는 물체도 보이는가다(UE show flag VirtualTexturePrimitives —
+    // Docs/Design/VirtualTexture 8.2절). 에디터 view에서만 뜻이 있다.
+    bool showVirtualTexturePrimitives = false;
     Vec3d cameraLocation;
     // UE pitch·yaw·roll(도)이다.
     Rotator<double> cameraRotation;

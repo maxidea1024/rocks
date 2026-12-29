@@ -15,6 +15,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderPrimitiveVirtualTexture.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderSplineMeshDesc.h>
@@ -27,6 +28,9 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVirtualTextureLods.h>
+#include <RenderData/RenderVirtualTextureRequests.h>
+#include <RenderData/RenderVirtualTextureVolumeDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
 
@@ -209,12 +213,19 @@ struct RenderInstanceDesc {
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
+    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
+    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다. 바꾸려면 인스턴스를 다시
+    // 추가한다.
+    bool drawBackFaces = false;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 런타임 가상 텍스처에 그리기와 주 pass에서 빼기다(Docs/Design/VirtualTexture 8장). 바꾸려면
+    // 인스턴스를 다시 추가한다.
+    RenderPrimitiveVirtualTextureDesc virtualTexture;
     // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
     // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
     float distanceFieldSelfShadowBias = 0.0f;
@@ -264,8 +275,9 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
-// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
-// bounds를 쓰므로 거부한다.
+// local bounds 갱신이다. Particles 행(Renderer 53.13절 — 효과 bounds는 프레임마다 바뀐다)과 정점이
+// 바뀌는 메시(RenderMeshDesc::hasDynamicVertices)의 행만 받는다. 메시 행은 정점이 바뀌었다는 뜻이라
+// bounds가 같아도 그림자 캐시를 다시 그린다.
 struct RenderInstanceBoundsUpdate {
     RenderInstanceId id;
     RenderLocalBounds localBounds;
@@ -331,6 +343,9 @@ struct SceneChangeList {
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
     Span<const RenderInstanceSectionStates> sectionStateUpdates;
+    // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절 — 섹션 상태 다음, 머티리얼 배정 앞에
+    // 적용)이다. 추가한 packet에 없으면 인스턴스의 메시로 그린다.
+    Span<const RenderVirtualTextureLods> virtualTextureLods;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
@@ -376,6 +391,13 @@ struct SceneChangeList {
     Span<const RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves;
     Span<const RenderHeterogeneousVolumeAdd> heterogeneousVolumeAdds;
     Span<const RenderHeterogeneousVolumeUpdate> heterogeneousVolumeUpdates;
+    // 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체 순).
+    Span<const RenderVirtualTextureVolumeId> virtualTextureVolumeRemoves;
+    Span<const RenderVirtualTextureVolumeAdd> virtualTextureVolumeAdds;
+    Span<const RenderVirtualTextureVolumeUpdate> virtualTextureVolumeUpdates;
+    // 게임이 부른 다시 그리기와 미리 부르기다. 볼륨의 값 교체 다음에 적용한다(8.3–8.4절).
+    Span<const RenderVirtualTextureInvalidate> virtualTextureInvalidates;
+    Span<const RenderVirtualTexturePreload> virtualTexturePreloads;
     // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
     // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
     Span<const RenderTerrainId> terrainRemoves;
@@ -438,8 +460,9 @@ struct SceneChangeList {
 // 갱신(clothUpdates)은 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
 // RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
 // 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
-// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). SceneChangeList에 칸을 더하면 여기에도
-// 더한다.
+// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). 가상 텍스처를 미리 부르는
+// 요청(virtualTexturePreloads)은 그림을 바꾸지 않아 보지 않는다. SceneChangeList에 칸을 더하면
+// 여기에도 더한다.
 //
 // 사용 예(받아들여진 packet마다):
 //   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
@@ -454,19 +477,23 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
         !changes.instanceGroupUpdates.IsEmpty() || !changes.splineMeshUpdates.IsEmpty() ||
         !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.sectionStateUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.virtualTextureLods.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
         !changes.localFogVolumeUpdates.IsEmpty() || !changes.heterogeneousVolumeRemoves.IsEmpty() ||
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
-        !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.heterogeneousVolumeUpdates.IsEmpty() ||
+        !changes.virtualTextureVolumeRemoves.IsEmpty() ||
+        !changes.virtualTextureVolumeAdds.IsEmpty() ||
+        !changes.virtualTextureVolumeUpdates.IsEmpty() ||
+        !changes.virtualTextureInvalidates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
         !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
@@ -478,6 +505,12 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
            changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
+}
+
+// 장면을 바꾸지 않지만 렌더러가 한 번은 받아야 하는 요청이 있는지다. 그릴 view와 바뀜이 없는
+// packet도 이것이 참이면 보내야 한다. 프레임마다 다시 싣는 요청(SVT 스트리밍)은 세지 않는다.
+inline bool HasSceneRequests(const SceneChangeList& changes) noexcept {
+    return !changes.virtualTexturePreloads.IsEmpty();
 }
 
 // 이미 있는 전역 값(머티리얼·profile·라이트맵 atlas)의 내용을 바꾸는가다. 전역 값은 한 packet에만

@@ -20,7 +20,7 @@ class SkeletalMesh;
 ROCKS_MESHTOOLS_API Result<uint32> PrepareSkeletalGeometry(const MeshSource& previous,
                                                            MeshSource& source) noexcept;
 
-// LOD 0의 원본을 input으로 바꾼다. 슬롯·섹션 정보·천 바인딩·lodMaterialMap은
+// LOD 0의 원본을 input으로 바꾼다. 슬롯·섹션 정보·천 바인딩·lodMaterialMap·우선 섹션은
 // ImportSkeletalMeshLod와 같은 규칙으로 잇는다. 다른 점:
 // - 빌드·축소 설정과 화면 크기를 지킨다. LOD 0은 여전히 기본 메시와 함께 임포트한 LOD다.
 // - input.file은 contentSources.geometry가 된다(빈 자리면 기본 원본의 파일이라는 뜻이다).

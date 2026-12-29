@@ -143,6 +143,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
             continue;
         }
 
+        PrepareVirtualTextureLods(index, waiting || primitive.lodDirty);
         primitive.lodDirty = primitive.lodDirty || forcedChanged;
         // 인스턴스 묶음은 묶음의 경계로 고르지 않는다: 가까운 인스턴스까지 거친 LOD가 된다
         // (43.12절). 컴포넌트가 정한 LOD 하나를 쓴다.

@@ -363,6 +363,63 @@ TEST(Renderer_TerrainTableRejects) {
     CHECK(bench.table.Find(Terrain(0))->materials[0] == renderer_test::DrawMaterialId);
 }
 
+// 가상 텍스처의 값도 검사하고, 목록은 사본을 갖는다. 주 pass에서 뺀 값은 다음 값 교체까지 간다.
+TEST(Renderer_TerrainTableVirtualTextureValues) {
+    TerrainBench bench;
+    REQUIRE(bench.materials.ready);
+    const render::RenderVirtualTextureId textures[] = {
+        render::RenderVirtualTextureId{AssetId{Guid{0x5454, 1}}},
+        render::RenderVirtualTextureId{AssetId{Guid{0x5454, 2}}}};
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.castShadow = false;
+    desc.virtualTexture.textures = textures;
+    const int32 last = static_cast<int32>(desc.componentSizeQuads);
+    desc.virtualTextureEdit.max = IntVec2(last, last);
+    CHECK(RenderTerrainTable::ValidateDesc(desc) == nullptr);
+    TerrainRenderDesc bad = desc;
+    bad.virtualTextureNumLods = render::TerrainMaxVirtualTextureLods + 1;
+    CHECK(RenderTerrainTable::ValidateDesc(bad) != nullptr);
+    bad = desc;
+    bad.virtualTextureHeight = static_cast<render::RenderTerrainVirtualTextureHeight>(3);
+    CHECK(RenderTerrainTable::ValidateDesc(bad) != nullptr);
+    bad = desc;
+    bad.virtualTextureEdit.max.x = last + 1;
+    CHECK(RenderTerrainTable::ValidateDesc(bad) != nullptr);
+    bad.virtualTextureEdit.max.x = last;
+    bad.virtualTextureEdit.min.y = -1;
+    CHECK(RenderTerrainTable::ValidateDesc(bad) != nullptr);
+    bad = desc;
+    const render::RenderVirtualTextureId none;
+    bad.virtualTexture.textures = Span<const render::RenderVirtualTextureId>(&none, 1);
+    CHECK(RenderTerrainTable::ValidateDesc(bad) != nullptr);
+
+    const render::RenderTextureRef weightmap{SlotHandle{9, 1}};
+    desc.weightmaps = Span<const render::RenderTextureRef>(&weightmap, 1);
+    const RenderTerrainAdd add{Terrain(0), desc};
+    SceneChangeList changes;
+    changes.terrainAdds = Span<const RenderTerrainAdd>(&add, 1);
+    REQUIRE(bench.Apply(changes));
+    const uint64 added = bench.table.ChangeCount();
+    const TerrainRenderDesc& kept = bench.table.Desc(0);
+    REQUIRE(kept.virtualTexture.textures.Size() == 2);
+    CHECK(kept.virtualTexture.textures.Data() != textures && kept.weightmaps.IsEmpty());
+    CHECK(kept.virtualTexture.textures[1] == textures[1]);
+    CHECK(bench.table.SentFlags(0) == render::RenderInstanceVisible);
+
+    const uint64 revision = bench.table.Revision(0);
+    CHECK(!bench.table.SetMainPass(0, true, false) && bench.table.Revision(0) == revision);
+    CHECK(bench.table.SetMainPass(0, false, false) && bench.table.Revision(0) > revision);
+    CHECK(!bench.table.Desc(0).visibleInMainPass);
+    CHECK(bench.table.SentFlags(0) == render::RenderInstanceVisible);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(!bench.table.Desc(0).visibleInMainPass && bench.table.ChangeCount() == added);
+    const RenderTerrainUpdate update{Terrain(0), desc};
+    SceneChangeList updated;
+    updated.terrainUpdates = Span<const RenderTerrainUpdate>(&update, 1);
+    REQUIRE(bench.Apply(updated));
+    CHECK(bench.table.Desc(0).visibleInMainPass && bench.table.ChangeCount() == added + 1);
+}
+
 // GPU 행이 모자라면 component는 테이블에 남아 기다리고(Error), 행이 풀리면(격리 뒤) 다시 잡는다.
 TEST(Renderer_TerrainTableWaitsForGpuRows) {
     TerrainCapturedLogs logs;

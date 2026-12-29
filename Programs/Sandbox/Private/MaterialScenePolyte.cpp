@@ -85,6 +85,11 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
      VelocityOutlierRatio},
     {"scene PY Polyte writes the velocity flags of the ordinary mesh", 0.5, 0.001}};
 
+// 굽히지도 밀지도 않은 메시의 법선이다. 두 쪽이 같은 정점을 그리므로 섹션의 경계에서만 크게
+// 다르다. tangent의 축을 잘못 고른 정점은 가는 줄로만 드러나 다른 메시의 한도에 묻힌다(그 결함은
+// 픽셀의 0.24%였고, 고친 뒤에는 0.01%를 넘지 않는다).
+constexpr ValueRule StaticNormalRule = {"scene PY Polyte writes the normals of the ordinary mesh",
+                                        0.03, 0.006, 0.001};
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
@@ -130,9 +135,10 @@ constexpr double MinShadowRatio = 0.05;
 // 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
 constexpr double MinDisplacedRatio = 0.05;
 static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparison");
-// 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도는 더 성기게 나눈다.
+// 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도에서는 구가 화면보다 훨씬 커서 더 성기게
+// 나눈다: 견줄 메시보다는 잘고, 삼각형 수는 기본 목록에 든다.
 constexpr float DisplacedPixels = 1.0f;
-constexpr float DisplacedShadowPixels = 2.0f;
+constexpr float DisplacedShadowPixels = 8.0f;
 
 struct ValueSum {
     double total = 0.0;
@@ -202,13 +208,18 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
     return images.gbufferB[pixel * 4 + 3] != 0;
 }
 
-const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
+const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
+    if (value == static_cast<uint32>(PolyteSceneValue::Normal) &&
+        run.meshes == PolyteSceneMeshKind::Static) {
+        return StaticNormalRule;
+    }
+
     if (value == static_cast<uint32>(PolyteSceneValue::Emissive)) {
-        if (scene == PolyteSceneCase::Shadowed) {
+        if (run.scene == PolyteSceneCase::Shadowed) {
             return ShadowedColorRule;
         }
 
-        if (PolyteSceneIsBaked(scene)) {
+        if (PolyteSceneIsBaked(run.scene)) {
             return BakedColorRule;
         }
     }
@@ -265,22 +276,25 @@ Mat4d PolyteSceneTransform(PolyteSceneCase scene, uint32 object, uint32 phase) n
 }
 
 PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    Mat4d lower;
     Mat4d upper;
     Mat4d top;
-    const bool bent =
-        object < PolyteSceneObjects && (scene != PolyteSceneCase::Still || object != 0);
-    if (bent) {
+    if (object < PolyteSceneObjects) {
         const double moved = scene == PolyteSceneCase::Moving ? PoseBendStep * phase : 0.0;
         const double angle = (PoseBend + moved) * (object == 0 ? 1.0 : -1.0);
         upper = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.8, 0.0), angle)) *
                 Mat4d::Translation(Vec3d(0.0, 0.0, PoseLift));
         // 맨 위 두 본은 제 축으로도 돈다.
         top = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), angle * 0.5)) * upper;
+        if (scene == PolyteSceneCase::Still && object != 0) {
+            lower = upper;
+            top = upper;
+        }
     }
 
     PolyteScenePose pose;
     for (uint32 bone = 0; bone < PolyteTestShape::BoneCount; ++bone) {
-        const Mat4d matrix = bone < PolyteTestShape::BoneCount / 2   ? Mat4d()
+        const Mat4d matrix = bone < PolyteTestShape::BoneCount / 2   ? lower
                              : bone < PolyteTestShape::BoneCount - 2 ? upper
                                                                      : top;
         for (int32 axis = 0; axis < 3; ++axis) {
@@ -565,7 +579,7 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
             const double difference = LargestValueDifference(ValueOf(polyte, value, pixel),
                                                              ValueOf(meshes, value, pixel));
             ValueSum& sum = sums[index];
-            const bool outlier = difference > RuleOf(run.scene, index).outlier;
+            const bool outlier = difference > RuleOf(run, index).outlier;
             sum.total += outlier ? 0.0 : difference;
             sum.largest = math::Max(sum.largest, difference);
             sum.outliers += outlier ? 1u : 0u;
@@ -583,7 +597,7 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
     const double count = static_cast<double>(math::Max(covered, 1u));
     for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
         const ValueSum& sum = sums[index];
-        const ValueRule& rule = RuleOf(run.scene, index);
+        const ValueRule& rule = RuleOf(run, index);
         printf("    scene PY %s value %u: mean %.5f, largest %.4f, outliers %u\n", run.name, index,
                sum.total / count, sum.largest, sum.outliers);
         check(sum.total / count <= rule.mean && sum.outliers <= count * rule.outlierRatio,

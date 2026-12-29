@@ -4,10 +4,14 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetReplicatedTypes.h"
 #include "NetRosterText.h"
+#include "NetSchemaCompare.h"
 #include "NetWorldReceiver.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
+#include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <NetReplication/NetReplicationMessages.h>
@@ -44,11 +48,16 @@ Result<void> NetClientHost::TryStart(const NetConnectDesc& desc) noexcept {
         return Started::Failure(ErrorCode::PermissionDenied);
     }
 
+    if (auto hashed = schema_.TryBuild(shared_.engine->Objects()); !hashed) {
+        return hashed;
+    }
+
     NetJoinRequest request;
     request.buildId = shared_.desc.buildId;
     request.playerName = desc.playerName;
-    request.schemaHash = shared_.desc.schemaHash;
-    request.contentHash = shared_.desc.contentHash;
+    request.schemaHash = schema_.Hash();
+    request.contentHash = shared_.ContentHash();
+    request.content = shared_.ContentSummary();
     request.token = desc.token;
     request.options = desc.options;
     request.rate = desc.rate;
@@ -306,6 +315,7 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
             CloseSession(NetCloseReason::InternalError, "The world could not start");
         }
 
+        UpdateStart(game);
         return;
     }
 
@@ -318,6 +328,82 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
     if (world_ == nullptr) {
         Send();
     }
+}
+
+void NetClientHost::UpdateStart(GameInstance& game) noexcept {
+    if (closing_ || !session_ || receiver_ == nullptr) {
+        return;
+    }
+
+    const uint32 timeoutMs = shared_.StartTimeoutMs();
+    // hook이 접속을 끝내거나 World를 없앨 수 있다. 그 뒤로는 멤버를 다시 본다.
+    switch (start_.Update(game, *world_, *receiver_, session_->Endpoint().NowNs(), timeoutMs)) {
+    case NetStartResult::Waiting:
+    case NetStartResult::Started:
+    case NetStartResult::Running:
+        break;
+    case NetStartResult::NoLocalPlayer:
+        if (!closing_) {
+            Log::Error(LogNetGame, "This game has no local player to link to the player of the "
+                                   "server");
+            CloseSession(NetCloseReason::InternalError, "This game has no local player");
+        }
+
+        break;
+    case NetStartResult::TimedOut: {
+        if (closing_ || world_ == nullptr || receiver_ == nullptr) {
+            break;
+        }
+
+        StringBuilder<256> text(NetAllocator());
+        (void)start_.DescribeWait(*world_, *receiver_, text);
+        Log::Error(LogNetGame, "The player did not start in {Ms} ms; still waiting for {What}",
+                   timeoutMs, text.View());
+        CloseSession(NetCloseReason::StartTimeout, "The game could not start in time");
+        break;
+    }
+    }
+}
+
+Result<void> NetClientHost::DescribeStart(StringBuilderBase& out) const noexcept {
+    if (world_ == nullptr || receiver_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (start_.HasStarted()) {
+        out.Append(start_.HasLostController()
+                       ? "  the player controller is gone; waits for a new one\n"
+                       : "");
+        return out.Status();
+    }
+
+    out.Append("  not started yet; waits for ");
+    (void)start_.DescribeWait(*world_, *receiver_, out);
+    out.Append("\n");
+    return out.Status();
+}
+
+bool NetClientHost::CloseWithoutEssential() noexcept {
+    const char* missing = nullptr;
+    switch (receiver_->FailedEssential()) {
+    case NetWorldReceiver::Essential::None:
+        return false;
+    case NetWorldReceiver::Essential::GameState:
+        missing = "game state";
+        break;
+    case NetWorldReceiver::Essential::PlayerController:
+        missing = "player controller";
+        break;
+    case NetWorldReceiver::Essential::PlayerState:
+        missing = "player state";
+        break;
+    }
+
+    Log::Error(LogNetGame, "The {What} of the server could not be created; leaving the server",
+               StringView(missing));
+    CloseSession(NetCloseReason::InternalError,
+                 "This game could not create what the server needs to let it play");
+    return true;
 }
 
 void NetClientHost::Receive() noexcept {
@@ -363,11 +449,9 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
     accepted_ = true;
 }
 
-void NetClientHost::OnPlayerStart() noexcept {
-    auto* gameplay = world_ != nullptr ? world_->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
-    if (gameplay != nullptr) {
-        gameplay->RequestReplicatedBeginPlay();
-    }
+void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
+    // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
+    start_.Allow(start, session_->Endpoint().NowNs());
 }
 
 NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
@@ -433,7 +517,7 @@ void NetClientHost::SettleReceiver() noexcept {
         WriteRosters();
         CloseSession(NetCloseReason::ContentMismatch,
                      "The content of this game differs from the server");
-    } else {
+    } else if (!CloseWithoutEssential()) {
         RequestMismatched();
         ReportLevels();
     }
@@ -446,7 +530,7 @@ void NetClientHost::ReportLevels() noexcept {
     if (connection != nullptr &&
         (state == NetSessionClientState::Syncing || state == NetSessionClientState::Playing)) {
         NetConnectionSender sender(*connection);
-        receiver_->SendLevelReports(sender);
+        receiver_->SendLevelReports(sender, receiver_->IsReadyToStart());
     }
 }
 
@@ -494,6 +578,24 @@ void NetClientHost::WriteRosters() noexcept {
                    "written: {Error}",
                    CountSkippedObjects(*world_), ErrorCodeName(written.Error()));
     }
+}
+
+bool NetClientHost::ListSchemaTypes(Array<NetSchemaListType>& types) noexcept {
+    // 배포한 게임은 제 타입을 밖에 알리지 않는다.
+    return ROCKS_BUILD_RELEASE == 0 && net::ListSchemaTypes(schema_, types);
+}
+
+void NetClientHost::OnSchemaDiff(const NetSchemaDiff& diff) noexcept {
+    // 필드를 읽으려고 표를 한 번 만든다. 접속하는 동안 쥐지 않으므로 여기에는 없다.
+    NetReplicatedTypes replicated;
+    TypeRegistry& types = shared_.engine->Types();
+    const bool built = static_cast<bool>(replicated.TryBuild(types));
+    StringBuilder<> text(NetAllocator());
+    (void)DescribeSchemaDiff(diff, types, &schema_, built ? &replicated.Table() : nullptr, text);
+    ForEachLine(text.View(), [](StringView line) noexcept {
+        Log::Error(LogNetGame, "The replicated types of this game differ from the server: {Line}",
+                   line);
+    });
 }
 
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
@@ -569,7 +671,12 @@ Result<void> NetClientHost::TryOpenSessionWorld(GameInstance& game, const char*&
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return closing_ ? Result<void>::Success() : session_->TryReportWorldReady();
+    if (closing_) {
+        return Result<void>::Success();
+    }
+
+    start_.Begin(session_->Endpoint().NowNs());
+    return session_->TryReportWorldReady();
 }
 
 void NetClientHost::ReturnToStandalone(GameInstance& game) noexcept {
@@ -613,10 +720,37 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(opened.Error());
     }
 
+    if (auto same = CheckSchema(*receiver.Value(), world.Objects()); !same) {
+        return Attached::Failure(same.Error());
+    }
+
     shared_.diagnostics.SetTickRate(accepted.tickRate);
     world_ = &world;
     receiver_ = receiver.Value().Get();
     return receiver;
+}
+
+Result<void> NetClientHost::CheckSchema(const NetWorldReceiver& receiver,
+                                        ObjectRegistry& objects) noexcept {
+    NetSchemaDigest now;
+    if (auto hashed = now.TryBuild(objects, receiver.Types().Table()); !hashed) {
+        return hashed;
+    }
+
+    if (now.Hash() == schema_.Hash()) {
+        return Result<void>::Success();
+    }
+
+    // 서버와 견준 것은 접속을 청할 때의 표다. 지금 표로 읽으면 번호가 어긋난다.
+    StringBuilder<> changes(NetAllocator());
+    (void)schema_.DescribeChanges(now, objects.Types(), changes);
+    Log::Error(LogNetGame,
+               "The replicated types changed after this game asked to join: {Changes}. Load the "
+               "modules that replicate types before connecting",
+               changes.View());
+    CloseSession(NetCloseReason::SchemaMismatch,
+                 "The replicated types of this game changed while it was joining");
+    return Result<void>::Failure(ErrorCode::NotReady);
 }
 
 void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
@@ -710,7 +844,8 @@ NetHostState NetClientHost::State() const noexcept {
     case NetSessionClientState::Syncing:
         return NetHostState::Syncing;
     case NetSessionClientState::Playing:
-        return NetHostState::Playing;
+        return start_.HasStarted() ? NetHostState::Started : NetHostState::Playing;
+    case NetSessionClientState::Rejected:
     case NetSessionClientState::Closed:
         break;
     }

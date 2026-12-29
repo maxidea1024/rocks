@@ -2,6 +2,7 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserWritablePath.h"
 #include "../Model/AssetBrowserAssetLookup.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
@@ -144,6 +145,12 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
     }
 
     state.reimportWithFile = state.reimport && keys.Size() == 1;
+    if (assets && keys.Size() == 1) {
+        const StringView path = PathOfKey(keys[0]);
+        state.importInto =
+            IsAssetBrowserWritablePath(session_.Layout(), path) && session_.CanImportInto(path);
+    }
+
     if (keys.Size() == 1) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(keys[0]);
         state.rename = !entry.folder || model_.Folder(entry.index)->parent != AssetBrowserNoFolder;

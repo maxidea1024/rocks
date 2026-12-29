@@ -770,6 +770,53 @@ TEST(WorldIntegration_RenderSceneSendsCustomDepth) {
     rig.connection->Commit(true);
 }
 
+// 가상 텍스처 필드(Docs/Design/VirtualTexture 8.1절)가 추가에 실린다. 빈 참조, 에셋 안의 객체,
+// 되풀이된 참조는 빠지고, 바꾸면 인스턴스를 다시 추가한다.
+TEST(WorldIntegration_RenderSceneSendsVirtualTextures) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.adds.Size() == 1);
+    CHECK(frame.packets[0].changes.adds[0].desc.virtualTexture.textures.IsEmpty());
+    rig.connection->Commit(true);
+
+    const AssetId first{Guid{0x5654, 1}};
+    const AssetId second{Guid{0x5654, 2}};
+    SystemAllocator allocator;
+    Array<SoftObjectRef<Object>> textures(allocator);
+    const auto push = [&](AssetId asset, StringView path) noexcept {
+        SoftObjectRef<Object> texture(allocator);
+        return texture.TryAssign(asset, path) && textures.TryPushBack(Move(texture));
+    };
+    REQUIRE(push(first, StringView()) && push(AssetId{}, StringView()));
+    REQUIRE(push(second, StringView("Inner")) && push(first, StringView()));
+    REQUIRE(push(second, StringView()));
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(component, [&](StaticMeshComponent& value) noexcept {
+            CHECK(value.SetVirtualTextures(textures.View()));
+            CHECK(value.SetVirtualTextureLodBias(-3) && value.SetVirtualTextureCullMips(2) &&
+                  value.SetVirtualTextureMinCoverage(5));
+            CHECK(value.SetVirtualTextureMainPass(VirtualTextureMainPass::Never));
+            value.SetCastHiddenShadow(true);
+        }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.adds.Size() == 1);
+    const render::RenderPrimitiveVirtualTextureDesc& sent =
+        frame.packets[0].changes.adds[0].desc.virtualTexture;
+    REQUIRE(sent.textures.Size() == 2);
+    CHECK(sent.textures[0].asset == first && sent.textures[1].asset == second);
+    CHECK(sent.lodBias == -3 && sent.cullMips == 2 && sent.minCoverage == 5);
+    CHECK(sent.mainPass == render::RenderVirtualTextureMainPass::Never);
+    CHECK(sent.castHiddenShadow);
+    rig.connection->Commit(true);
+}
+
 // 기본 머티리얼이 Ready 전에는 packet을 만들지 않는다(엔진 시작 gate 대용).
 TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     SceneRig rig;

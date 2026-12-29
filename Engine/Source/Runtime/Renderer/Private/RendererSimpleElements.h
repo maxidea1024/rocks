@@ -79,7 +79,7 @@ struct SimpleElementCompositeInputs {
 // 그룹을 가리는 면 위에 얹는 선·점의 깊이 여유다(39.5f절): 그 자리에서 보이는 폭의 1/500(화면 두
 // 픽셀쯤)을 장치 깊이로 옮긴 것이다. 조각 깊이 z마다 여유는 z × x + y다(원근은 y가 0, 직교는 x가
 // 0).
-Vec2 SimpleElementGroupMargin(const RenderView& view) noexcept;
+ROCKS_RENDERER_API Vec2 SimpleElementGroupMargin(const RenderView& view) noexcept;
 
 // AddSimpleElementComposite가 더한 pass 수다.
 struct SimpleElementCompositePasses {

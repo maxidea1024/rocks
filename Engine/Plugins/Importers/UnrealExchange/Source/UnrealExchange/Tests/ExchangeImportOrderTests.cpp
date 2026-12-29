@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ContentHashing/ContentHasher.h>
@@ -396,6 +397,147 @@ TEST(UnrealExchange_PlanAnimMontageReferences) {
         CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
               HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
                             ExchangeIssue::MissingTarget, 1));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// IK rig는 메시를 Hard로 가리키지만(UE가 스켈레톤 사본에 메시를 적는다) 미리 보기에만 쓴다(25.2절).
+// 묶음에 있는 메시 뒤에 오고, 없는 메시는 경고뿐이다. 메시를 쓰는 다른 에셋과, rig를 가리키는
+// 에셋은 대상이 없으면 실패한다.
+TEST(UnrealExchange_PlanIkRigReferences) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onMesh[] = {{"/Game/B/Mesh.Mesh", "SkeletalMesh"}};
+        const SyntheticDependency onGone[] = {{"/Game/Ext/Gone.Gone", "SkeletalMesh"}};
+        const SyntheticDependency onGoneRig[] = {{"/Game/Ext/Rig.Rig", "IKRigDefinition"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Alone.Alone", "IKRigDefinition", Span<const SyntheticDependency>(onGone)},
+            {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(onGone)},
+            {"/Game/A/Rig.Rig", "IKRigDefinition", Span<const SyntheticDependency>(onMesh)},
+            {"/Game/A/User.User", "AnimSequence", Span<const SyntheticDependency>(onGoneRig)},
+            {"/Game/B/Mesh.Mesh", "SkeletalMesh", {}},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 0).depth == 0);
+        CHECK(UnitOfAsset(plan, 2).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 2).depth == 1);
+        // 클립은 rig를 참조로 옮기지 않는다. 노드의 설정이 가리킨 없는 rig는 클립을 막지 않는다.
+        CHECK(UnitOfAsset(plan, 1).state == ExchangeUnitState::Failed &&
+              UnitOfAsset(plan, 3).state == ExchangeUnitState::Ready);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
+                            ExchangeIssue::MissingTarget, 0));
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 리타기터는 rig를 참조로 옮기는 유일한 클래스다(26.2절). 묶음의 rig 뒤에 오고, 없는 rig는 실패다.
+// 리타기터를 가리키는 의존은 순서와 누락 판정에 들지 않는다.
+TEST(UnrealExchange_PlanIkRetargeterReferences) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onRigs[] = {{"/Game/B/Source.Source", "IKRigDefinition"},
+                                              {"/Game/B/Target.Target", "IKRigDefinition"}};
+        const SyntheticDependency onGone[] = {{"/Game/Ext/Gone.Gone", "IKRigDefinition"}};
+        const SyntheticDependency onRetargeters[] = {{"/Game/A/Retarget.Retarget", "IKRetargeter"},
+                                                     {"/Game/Ext/Other.Other", "IKRetargeter"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(onRetargeters)},
+            {"/Game/A/Lost.Lost", "IKRetargeter", Span<const SyntheticDependency>(onGone)},
+            {"/Game/A/Retarget.Retarget", "IKRetargeter", Span<const SyntheticDependency>(onRigs)},
+            {"/Game/B/Source.Source", "IKRigDefinition", {}},
+            {"/Game/B/Target.Target", "IKRigDefinition", {}},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 0).depth == 0);
+        CHECK(UnitOfAsset(plan, 1).state == ExchangeUnitState::Failed &&
+              UnitOfAsset(plan, 1).failure == AssetDiagnosticCode::MissingDependency);
+        CHECK(UnitOfAsset(plan, 2).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 2).depth == 1);
+        CHECK(plan.UnitOf(3) < plan.UnitOf(2) && plan.UnitOf(4) < plan.UnitOf(2));
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 1 &&
+              diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 메시는 LOD 설정 에셋 뒤에, LOD 설정 에셋은 구울 클립 뒤에 온다(27장). 없는 LOD 설정 에셋은 경고
+// 뒤 비우고, 구울 클립이 없는 LOD 설정 에셋은 MissingDependency다.
+TEST(UnrealExchange_PlanSkeletalMeshLodSettings) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onLods[] = {{"/Game/A/Pose.Pose", "AnimSequence"}};
+        const SyntheticDependency onBroken[] = {{"/Game/Ext/Gone.Gone", "AnimSequence"}};
+        const SyntheticDependency onMesh[] = {{"/Game/A/Lods.Lods", "SkeletalMeshLODSettings"}};
+        const SyntheticDependency onOther[] = {{"/Game/Ext/Lods.Lods", "SkeletalMeshLODSettings"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Broken.Broken", "SkeletalMeshLODSettings",
+             Span<const SyntheticDependency>(onBroken)},
+            {"/Game/A/Lods.Lods", "SkeletalMeshLODSettings",
+             Span<const SyntheticDependency>(onLods)},
+            {"/Game/A/Mesh.Mesh", "SkeletalMesh", Span<const SyntheticDependency>(onMesh)},
+            {"/Game/A/Other.Other", "SkeletalMesh", Span<const SyntheticDependency>(onOther)},
+            {"/Game/A/Pose.Pose", "AnimSequence", {}},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Failed &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingDependency,
+                            ExchangeIssue::MissingTarget, 0));
+        CHECK(UnitOfAsset(plan, 4).depth == 0 && UnitOfAsset(plan, 1).depth == 1 &&
+              UnitOfAsset(plan, 2).depth == 2);
+        CHECK(UnitOfAsset(plan, 2).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 3).state == ExchangeUnitState::Ready);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
+                            ExchangeIssue::MissingTarget, 3));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 머티리얼은 물리 재질 마스크 뒤에 온다(19.7절). 없는 마스크는 경고 뒤 비운다.
+TEST(UnrealExchange_PlanPhysicalMaterialMask) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onMask[] = {{"/Game/A/Mask.Mask", "PhysicalMaterialMask"}};
+        const SyntheticDependency onGone[] = {{"/Game/Ext/Gone.Gone", "PhysicalMaterialMask"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/M.M", "Material", Span<const SyntheticDependency>(onMask)},
+            {"/Game/A/Mask.Mask", "PhysicalMaterialMask", {}},
+            {"/Game/A/N.N", "Material", Span<const SyntheticDependency>(onGone)},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 1).depth == 0 && UnitOfAsset(plan, 0).depth == 1);
+        for (const uint32 index : {0u, 1u, 2u}) {
+            CHECK(UnitOfAsset(plan, index).state == ExchangeUnitState::Ready);
+        }
+
+        CHECK(diagnostics.Count(ExchangeSeverity::Error) == 0 &&
+              diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
+                            ExchangeIssue::MissingTarget, 2));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

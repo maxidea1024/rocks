@@ -652,19 +652,36 @@ bool Application::ProcessTextInput(uint32 record) noexcept {
     ReleaseInactiveTargets();
     // 처리 중 서비스가 바뀌어도 이 호출 동안 살아 있게 쥔다.
     const SharedPtr<TextInputService> service = host_->TextInput();
-    ProcessTextInputHoldingFocus(*service, record, 0);
+    RunHoldingFocus(Delegate<void()>::CreateLambda(
+        [this, &service, record]() noexcept { DispatchTextInput(*service, record); }));
     return true;
 }
 
-void Application::ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
-                                               usize index) noexcept {
-    if (index < focus_.Size()) {
-        const SharedPtr<Element> held = focus_[index].target.Lock();
-        ProcessTextInputHoldingFocus(service, record, index + 1);
-        return;
+void Application::DispatchTextInput(TextInputService& service, uint32 record) noexcept {
+    for (usize index = 0; index < focus_.Size(); ++index) {
+        // 참을 돌려준 요소의 처리기는 focus_를 바꿨을 수 있다. 바로 끝낸다.
+        const uint32 user = focus_[index].userId;
+        const SharedPtr<Element> target = focus_[index].target.Lock();
+        if (target && target->OnTextInputRecord(user, record)) {
+            return;
+        }
     }
 
     service.Process(record);
+}
+
+void Application::RunHoldingFocus(const Delegate<void()>& run) noexcept {
+    RunHoldingFocusFrom(run, 0);
+}
+
+void Application::RunHoldingFocusFrom(const Delegate<void()>& run, usize index) noexcept {
+    if (index < focus_.Size()) {
+        const SharedPtr<Element> held = focus_[index].target.Lock();
+        RunHoldingFocusFrom(run, index + 1);
+        return;
+    }
+
+    run.Execute();
 }
 
 void Application::ApplyHostServices() noexcept {

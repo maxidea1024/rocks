@@ -190,6 +190,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .types = services_.types,
                                .kinds = services_.kinds,
                                .levels = services_.levels,
+                               .worldView = services_.worldView,
                                .menus = services_.menus,
                                .commands = services_.commands,
                                .mainFrameCommands = services_.mainFrameCommands,
@@ -309,10 +310,12 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     // UE FTabManager::InvokeTab 순서다(20.12절 STD167): 열린 탭 앞으로 → 떠 있는 창의 탭과 창
     // 앞으로 → 닫힌 자리 되살림 → 새 창.
     if (area_.IsOpen(id)) {
+        areaRevealer_.ExecuteIfBound();
         return area_.ActivateTab(id);
     }
 
     if (windowHost_ == nullptr) {
+        areaRevealer_.ExecuteIfBound();
         return area_.OpenTab(id);
     }
 
@@ -322,6 +325,7 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     }
 
     if (area_.CanRestoreTab(id)) {
+        areaRevealer_.ExecuteIfBound();
         return area_.OpenTab(id);
     }
 

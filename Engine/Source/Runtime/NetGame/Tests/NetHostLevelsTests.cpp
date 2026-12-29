@@ -60,7 +60,7 @@ uint32 ConnectionIdOf(Table& table, uint32 index) noexcept {
 void Report(PeerWorld& view, PeerClient& peer) noexcept {
     REQUIRE(peer.session.Connection() != nullptr);
     SessionSender sender(*peer.session.Connection());
-    view.client.receiver->SendLevelReports(sender);
+    view.client.receiver->SendLevelReports(sender, true);
 }
 
 // 클라이언트의 LevelPlain에만 component가 하나 더 있다.

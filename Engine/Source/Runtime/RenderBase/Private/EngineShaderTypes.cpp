@@ -89,12 +89,16 @@ constexpr shader::ShaderTypeDesc TextureInspector2DUintDesc =
     MakeTextureInspector(TextureInspector2DUintPixelType, "TextureInspector2DUintPixel");
 constexpr shader::ShaderTypeDesc TextureInspector2DArrayUintDesc =
     MakeTextureInspector(TextureInspector2DArrayUintPixelType, "TextureInspector2DArrayUintPixel");
+constexpr shader::ShaderTypeDesc TextureInspectorCubeUintDesc =
+    MakeTextureInspector(TextureInspectorCubeUintPixelType, "TextureInspectorCubeUintPixel");
 constexpr shader::ShaderTypeDesc TextureInspectorVolumeUintDesc =
     MakeTextureInspector(TextureInspectorVolumeUintPixelType, "TextureInspectorVolumeUintPixel");
 constexpr shader::ShaderTypeDesc TextureInspector2DIntDesc =
     MakeTextureInspector(TextureInspector2DIntPixelType, "TextureInspector2DIntPixel");
 constexpr shader::ShaderTypeDesc TextureInspector2DArrayIntDesc =
     MakeTextureInspector(TextureInspector2DArrayIntPixelType, "TextureInspector2DArrayIntPixel");
+constexpr shader::ShaderTypeDesc TextureInspectorCubeIntDesc =
+    MakeTextureInspector(TextureInspectorCubeIntPixelType, "TextureInspectorCubeIntPixel");
 constexpr shader::ShaderTypeDesc TextureInspectorVolumeIntDesc =
     MakeTextureInspector(TextureInspectorVolumeIntPixelType, "TextureInspectorVolumeIntPixel");
 
@@ -167,6 +171,18 @@ constexpr shader::ShaderTypeDesc MakeGenerateMipsPixel() noexcept {
         shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.permutation.dimensions = GenerateMipsPixelDimensions;
     desc.parameterLayouts = GenerateMipsLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderParameterLayout TerrainTargetLayouts[] = {
+    shader::ShaderParameterLayoutOf<TerrainTargetConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTerrainTargetPixel(shader::ShaderTypeName name,
+                                                        StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, "/Engine/Private/Utility/TerrainTarget.rsf", entry,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = TerrainTargetLayouts;
     return desc;
 }
 
@@ -277,6 +293,10 @@ constexpr shader::ShaderTypeDesc MakePlaceholder(shader::ShaderTypeName name,
 
 constexpr shader::ShaderTypeDesc GenerateMipsComputeDesc = MakeGenerateMipsCompute();
 constexpr shader::ShaderTypeDesc GenerateMipsPixelDesc = MakeGenerateMipsPixel();
+constexpr shader::ShaderTypeDesc TerrainTargetHeightDesc =
+    MakeTerrainTargetPixel(TerrainTargetHeightPixelType, "TerrainTargetHeightPixel");
+constexpr shader::ShaderTypeDesc TerrainTargetWeightDesc =
+    MakeTerrainTargetPixel(TerrainTargetWeightPixelType, "TerrainTargetWeightPixel");
 constexpr shader::ShaderTypeDesc ClearWritableComputeDesc = MakeClearWritableCompute();
 constexpr shader::ShaderTypeDesc ClearRegionVertexDesc = MakeClearRegionVertex();
 constexpr shader::ShaderTypeDesc ClearRegionPixelDesc = MakeClearRegionPixel();
@@ -305,13 +325,17 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&FullscreenTriangleVertexDesc
                                                    &TextureInspectorVolumeDesc,
                                                    &TextureInspector2DUintDesc,
                                                    &TextureInspector2DArrayUintDesc,
+                                                   &TextureInspectorCubeUintDesc,
                                                    &TextureInspectorVolumeUintDesc,
                                                    &TextureInspector2DIntDesc,
                                                    &TextureInspector2DArrayIntDesc,
+                                                   &TextureInspectorCubeIntDesc,
                                                    &TextureInspectorVolumeIntDesc,
                                                    &TexturePreviewBackgroundDesc,
                                                    &GenerateMipsComputeDesc,
                                                    &GenerateMipsPixelDesc,
+                                                   &TerrainTargetHeightDesc,
+                                                   &TerrainTargetWeightDesc,
                                                    &ClearWritableComputeDesc,
                                                    &ClearRegionVertexDesc,
                                                    &ClearRegionPixelDesc,

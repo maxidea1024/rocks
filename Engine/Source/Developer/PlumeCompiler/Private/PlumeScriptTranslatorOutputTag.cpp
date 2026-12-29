@@ -66,7 +66,9 @@ bool PlumeScriptTranslator::LowerOutputTag(uint32 node) noexcept {
             continue;
         }
 
-        if (!WriteCompileTag(node, pin.key, value, editorOnly.Value(), emitMessage.Value(),
+        NameLease pinLease;
+        if (!WriteCompileTag(node, StringView(), NameText(pin.key, pinLease), pin.key, value,
+                             editorOnly.Value(), emitMessage.Value(),
                              static_cast<PlumeCompileSeverity>(severity.Value()))) {
             return false;
         }
@@ -76,20 +78,28 @@ bool PlumeScriptTranslator::LowerOutputTag(uint32 node) noexcept {
     return true;
 }
 
-bool PlumeScriptTranslator::WriteCompileTag(uint32 node, Name pin, uint32 value, bool editorOnly,
+bool PlumeScriptTranslator::WriteCompileTag(uint32 node, StringView prefix, StringView pinText,
+                                            Name pin, uint32 value, bool editorOnly,
                                             bool emitMessage,
                                             PlumeCompileSeverity severity) noexcept {
     const Guid id = GraphNodeOf(node).id;
-    NameLease pinLease;
-    const StringView pinText = NameText(pin, pinLease);
     PlumeCompileTag tag(allocator_);
     tag.type = values_[value].type;
-    // 시스템·이미터 단계는 이미터 별칭이 붙는다(UE bIsSystemOrEmitterScript — 이미터마다 태그).
-    const StringView emitter = frames_[nodes_[node].frame].emitter;
-    if (instance_ && !emitter.IsEmpty() &&
-        (!tag.name.TryAppend(emitter) || !tag.name.TryAppend(TranslatorNameSeparator))) {
-        outOfMemory_ = true;
-        return false;
+    if (!prefix.IsEmpty()) {
+        // 태그 생성 포트 함수는 "<CompilerTagKey>.<서명 입력 이름>"이다(key에 이미터 별칭이 이미
+        // 있다 — Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절).
+        if (!tag.name.TryAppend(prefix) || !tag.name.TryAppend(TranslatorNameSeparator)) {
+            outOfMemory_ = true;
+            return false;
+        }
+    } else {
+        // 시스템·이미터 단계는 이미터 별칭이 붙는다(UE bIsSystemOrEmitterScript — 이미터마다 태그).
+        const StringView emitter = frames_[nodes_[node].frame].emitter;
+        if (instance_ && !emitter.IsEmpty() &&
+            (!tag.name.TryAppend(emitter) || !tag.name.TryAppend(TranslatorNameSeparator))) {
+            outOfMemory_ = true;
+            return false;
+        }
     }
 
     if (!tag.name.TryAppend(pinText)) {
@@ -103,18 +113,21 @@ bool PlumeScriptTranslator::WriteCompileTag(uint32 node, Name pin, uint32 value,
         return false;
     }
 
+    Array<PlumeCompileTag>& tags = editorOnly ? compileTagsEditorOnly_ : compileTags_;
     if (!found) {
-        // 계산 값은 태그를 남기지 않는다(UE는 HLSL 식 문자열을 남긴다 — 차이, 조회 결과는 같다).
+        // 계산 값은 태그를 남기지 않고 앞의 같은 이름·타입 태그를 지운다(UE는 식 글로 태그를 남겨
+        // 앞 상수를 가리고, 조회는 식 글을 값으로 읽지 못한다 — 9.19.3절 PUD338). 지운 이름은 보간
+        // 생성 link가 생성 쪽 태그에도 적용한다.
         if (emitMessage) {
             ReportSeverityAt(PlumeCompileMessageCode::OutputTagNotConstant, severity, id, pin,
                              pinText, 0, 0);
         }
 
-        return true;
+        return EraseCompileTag(tags, editorOnly ? compileTagsEditorOnlyErased_ : compileTagsErased_,
+                               Move(tag));
     }
 
     // 같은 이름·타입은 마지막 값이 이긴다(UE FindTag — "Always use the latest output value").
-    Array<PlumeCompileTag>& tags = editorOnly ? compileTagsEditorOnly_ : compileTags_;
     for (PlumeCompileTag& earlier : tags) {
         if (earlier.type == tag.type && earlier.name.View() == tag.name.View()) {
             earlier = Move(tag);
@@ -123,6 +136,32 @@ bool PlumeScriptTranslator::WriteCompileTag(uint32 node, Name pin, uint32 value,
     }
 
     if (!tags.TryPushBack(Move(tag))) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    return true;
+}
+
+bool PlumeScriptTranslator::EraseCompileTag(Array<PlumeCompileTag>& tags,
+                                            Array<PlumeCompileTag>& erased,
+                                            PlumeCompileTag&& tag) noexcept {
+    for (usize index = 0; index < tags.Size(); ++index) {
+        if (tags[index].type == tag.type && tags[index].name.View() == tag.name.View()) {
+            (void)tags.TryRemoveAt(index); // index는 범위 안이다
+            break;
+        }
+    }
+
+    for (const PlumeCompileTag& earlier : erased) {
+        if (earlier.type == tag.type && earlier.name.View() == tag.name.View()) {
+            return true;
+        }
+    }
+
+    tag.value.Clear();
+    tag.source.Clear();
+    if (!erased.TryPushBack(Move(tag))) {
         outOfMemory_ = true;
         return false;
     }

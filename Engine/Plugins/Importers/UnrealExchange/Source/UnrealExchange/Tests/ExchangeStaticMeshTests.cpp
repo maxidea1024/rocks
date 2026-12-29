@@ -812,12 +812,15 @@ TEST(UnrealExchange_StaticMeshSlotsSectionsSockets) {
                                   {"settings.SectionInfoMap", Sections},
                                   {"settings.Sockets", Sockets},
                                   {"settings.bGenerateMeshDistanceField", "true"},
-                                  {"settings.DistanceFieldSelfShadowBias", "12.5"}};
+                                  {"settings.bSupportPhysicalMaterialMasks", "true"},
+                                  {"settings.DistanceFieldSelfShadowBias", "12.5"},
+                                  {"settings.bSupportUniformlyDistributedSampling", "true"}};
         Attempt attempt(allocator);
         Run(env, allocator, cube, blobs, edits, attempt, ExchangeMeshNormals::Unreal, &references);
         REQUIRE(attempt.error == ErrorCode::None);
         const StaticMeshImportSpec& spec = attempt.mesh.Spec();
-        CHECK(spec.generateMeshDistanceField && spec.distanceFieldSelfShadowBias == 12.5f);
+        CHECK(spec.generateMeshDistanceField && spec.distanceFieldSelfShadowBias == 12.5f &&
+              spec.supportPhysicalMaterialMasks && spec.supportUniformlyDistributedSampling);
         REQUIRE(spec.slots.Size() == 2);
         CHECK(spec.slots[0].slotName == "A" && spec.slots[0].importedSlotName.IsEmpty() &&
               spec.slots[0].material == materialId && spec.slots[0].overlayMaterial == AssetId{});
@@ -1141,6 +1144,8 @@ TEST(UnrealExchange_StaticMeshSettingRows) {
               "ComplexCollisionMesh" &&
           rows[static_cast<usize>(ExchangeStaticMeshSettingRow::AutoComputeLodScreenSize)].ueKey ==
               "bAutoComputeLODScreenSize" &&
+          rows[static_cast<usize>(ExchangeStaticMeshSettingRow::SupportPhysicalMaterialMasks)]
+                  .ueKey == "bSupportPhysicalMaterialMasks" &&
           rows[ExchangeStaticMeshSettingRowCount - 1].kind == ExchangeSettingKind::Unsupported);
 }
 

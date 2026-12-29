@@ -25,6 +25,41 @@ bool IsNearColor(Color a, Color b, int32 tolerance) noexcept {
     return near(a.r, b.r) && near(a.g, b.g) && near(a.b, b.b);
 }
 
+// 그림 견주기의 칸 수(한 변 — 맨 바깥 칸은 보지 않는다)와 칸 평균의 채널 차이 상한이다.
+constexpr uint32 PictureCells = 8;
+constexpr uint32 MinimumPictureCellExtent = 2;
+constexpr int32 PictureCellTolerance = 14;
+
+bool HasPictureCells(const PixelRect& rect) noexcept {
+    return rect.right - rect.left >= PictureCells * MinimumPictureCellExtent &&
+           rect.bottom - rect.top >= PictureCells * MinimumPictureCellExtent;
+}
+
+// rect를 PictureCells × PictureCells로 나눈 칸 하나의 평균 색이다.
+Color CellAverage(const ShellImageView& image, const PixelRect& rect, uint32 column,
+                  uint32 row) noexcept {
+    const uint32 width = rect.right - rect.left;
+    const uint32 height = rect.bottom - rect.top;
+    const uint32 right = rect.left + width * (column + 1) / PictureCells;
+    const uint32 bottom = rect.top + height * (row + 1) / PictureCells;
+    uint64 red = 0;
+    uint64 green = 0;
+    uint64 blue = 0;
+    uint64 count = 0;
+    for (uint32 y = rect.top + height * row / PictureCells; y < bottom; ++y) {
+        for (uint32 x = rect.left + width * column / PictureCells; x < right; ++x) {
+            const Color color = image.At(x, y);
+            red += color.r;
+            green += color.g;
+            blue += color.b;
+            ++count;
+        }
+    }
+
+    return Color{static_cast<uint8>(red / count), static_cast<uint8>(green / count),
+                 static_cast<uint8>(blue / count), 255};
+}
+
 } // namespace
 
 Color ShellImageView::At(uint32 x, uint32 y) const noexcept {
@@ -64,6 +99,26 @@ bool IsPaintedOver(const ShellImageView& image, const PixelRect& rect, Color bac
 
     const Color center = image.At((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
     return !SameShellColor(center, background);
+}
+
+bool ShowsScaledPicture(const ShellImageView& image, const PixelRect& rect,
+                        const ShellImageView& picture) noexcept {
+    const PixelRect whole{0, 0, picture.width, picture.height};
+    if (rect.IsEmpty() || whole.IsEmpty() || rect.right > image.width ||
+        rect.bottom > image.height || !HasPictureCells(rect) || !HasPictureCells(whole)) {
+        return false;
+    }
+
+    for (uint32 row = 1; row + 1 < PictureCells; ++row) {
+        for (uint32 column = 1; column + 1 < PictureCells; ++column) {
+            if (!IsNearColor(CellAverage(image, rect, column, row),
+                             CellAverage(picture, whole, column, row), PictureCellTolerance)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 bool HasMarksOnOwnBackground(const ShellImageView& image, const PixelRect& rect) noexcept {

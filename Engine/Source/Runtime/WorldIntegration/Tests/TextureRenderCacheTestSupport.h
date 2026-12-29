@@ -5,6 +5,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -138,6 +140,34 @@ inline bool FillTexture(Texture2D& value, const TextureNode& node, const Texture
     return true;
 }
 
+// 장면 2D render target 하나의 정의다.
+struct RenderTargetNode {
+    uint64 id = 0;
+    uint32 sizeX = 8;
+    uint32 sizeY = 4;
+    RenderTargetTextureFormat format = RenderTargetTextureFormat::RGBA16Float;
+    LinearColor clearColor = LinearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    bool supportsStorage = false;
+    bool autoGenerateMips = false;
+    TextureSamplerFilter filter = TextureSamplerFilter::Bilinear;
+};
+
+// value를 node의 render target으로 채운다(쿠킹한 모양 — platformData에는 샘플러만 있다).
+inline void FillRenderTarget(RenderTargetTexture2D& value, const RenderTargetNode& node) noexcept {
+    value.sizeX = node.sizeX;
+    value.sizeY = node.sizeY;
+    value.targetFormat = node.format;
+    value.clearColor = node.clearColor;
+    value.supportsStorage = node.supportsStorage;
+    value.autoGenerateMips = node.autoGenerateMips;
+    value.platformData.sampler.filter = node.filter;
+}
+
+// render target을 만들고 지우는 데 필요한 형식 능력이다(업로드에 쓰는 것을 뺀 나머지).
+inline constexpr graphics::PixelFormatCaps RenderTargetFormatCaps =
+    graphics::PixelFormatCaps::RenderTarget | graphics::PixelFormatCaps::Blendable |
+    graphics::PixelFormatCaps::StorageWrite | graphics::PixelFormatCaps::StorageAtomic;
+
 // 장치 능력: 넉넉한 한도와 모든 형식 능력(업로드 검사가 통과하게).
 inline void EnableTextureUploads(render::testing::RecordingDevice& device) noexcept {
     constexpr uint32 LimitSide = 16384;
@@ -148,10 +178,11 @@ inline void EnableTextureUploads(render::testing::RecordingDevice& device) noexc
     caps.limits.textureSizeCube = LimitSide;
     caps.limits.textureArrayLayers = LimitLayers;
     caps.features.textureCubeArray = true;
+    caps.features.computeShaders = true;
     device.SetPixelFormatCaps(
         graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Texture3D |
         graphics::PixelFormatCaps::TextureCube | graphics::PixelFormatCaps::Filterable |
-        graphics::PixelFormatCaps::Mipmaps);
+        graphics::PixelFormatCaps::Mipmaps | RenderTargetFormatCaps);
 }
 
 } // namespace rocks::texture_cache_test

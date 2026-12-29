@@ -11,6 +11,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 #include <MeshSource/MeshSource.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <PolyteBuild/PolyteDag.h>
@@ -23,6 +24,7 @@
 #include "MeshUvDensityCook.h"
 #include "SkeletalMeshClothCook.h"
 #include "SkeletalMeshCookPolyte.h"
+#include "SkeletalMeshCookPresets.h"
 #include "SkeletalMeshLodBuild.h"
 
 // 스킨 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 6.7.2절 — MA5b2). 흐름은 정적 처리기
@@ -98,14 +100,7 @@ Result<void> WriteBonesKey(NuggetKeyWriter& writer, NamePool& names,
 
         writer.WriteString(name.Value().View());
         writer.WriteI64(bone.parentIndex);
-        const Transform& pose = bones.referencePose[index];
-        const double components[] = {pose.rotation.x,    pose.rotation.y,    pose.rotation.z,
-                                     pose.rotation.w,    pose.translation.x, pose.translation.y,
-                                     pose.translation.z, pose.scale.x,       pose.scale.y,
-                                     pose.scale.z};
-        for (const double component : components) {
-            writer.WriteU64(platform::BitCast<uint64>(component));
-        }
+        mesh_cook::WriteTransformKey(writer, bones.referencePose[index]);
     }
 
     return Result<void>::Success();
@@ -583,7 +578,7 @@ void ReportClothRestoreLost(const ClothCookValues* swapped, ErrorCode error) noe
 // 맞바꾸면 제자리다). 천 칸을 되돌리지 못하면 원본 천 값(원본 LOD 번호의 lodMap·정규화 전
 // boneData 등)을 잃으므로 Error 로그로 알린다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, int32 savedMinLod, ClothCookValues* swapped,
+                     ObjectHandle handle, PerPlatformInt32& savedMinLod, ClothCookValues* swapped,
                      Span<MeshUvDensity> densities) noexcept {
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, handle);
     if (!borrowed) {
@@ -601,7 +596,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     SkeletalMeshRenderData empty(mesh.renderData.lods.GetAllocator());
     mesh.renderData = Move(empty);
     mesh.polyte.Reset();
-    mesh.minLod.defaultValue = savedMinLod;
+    mesh.minLod = Move(savedMinLod);
     mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities);
     if (swapped != nullptr) {
         if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
@@ -617,10 +612,8 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
 
 Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcept {
     using namespace skeletal_mesh_cook;
-    Allocator& allocator = *context.allocator;
     ObjectRegistry& registry = *context.registry;
     const ObjectAccessContext& access = context.access;
-    const AssetId assetId = context.entry->id;
 
     // 1. 대표 에셋과 타입.
     auto asset = registry.FindChild(access, context.package, "");
@@ -637,6 +630,28 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
     }
 
+    // 2. LOD 설정 에셋의 값(6.9.3절 4).
+    CookPresets presets(context, asset.Value());
+    if (auto applied = presets.Apply(); !applied) {
+        return applied;
+    }
+
+    Result<void> cooked = CookMesh(context, asset.Value());
+    Result<void> restored = presets.Restore();
+    if (cooked && !restored) {
+        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    return cooked;
+}
+
+Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
+                                                 ObjectHandle asset) const noexcept {
+    using namespace skeletal_mesh_cook;
+    Allocator& allocator = *context.allocator;
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    const AssetId assetId = context.entry->id;
     NamePool* names = registry.Names();
     if (names == nullptr || context.bulkSource == nullptr) {
         return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
@@ -647,7 +662,21 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     const MeshColorFormat color = StaticMeshColorFormat(*context.profile);
     const bool device = StaticMeshProfileHasDevice(*context.profile);
 
-    // 2. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
+    // 3. 뺀 본의 pose. 클립 패키지를 열 수 있어 메시를 빌리기 전에 읽는다(6.8.7절 7).
+    SkeletalMeshBakePoseInput bakeInput;
+    bakeInput.registry = &registry;
+    bakeInput.access = &access;
+    bakeInput.mesh = asset;
+    bakeInput.asset = assetId;
+    bakeInput.package = context.package;
+    bakeInput.bulk = context.bulkSource;
+    bakeInput.dependencies = context.dependencies;
+    SkeletalMeshBakePoses bakePoses(allocator);
+    if (auto read = ReadSkeletalMeshBakePoses(bakeInput, bakePoses, context.failure); !read) {
+        return read;
+    }
+
+    // 4. 본 계층·LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
     Array<LodInput> inputs(allocator);
     Array<uint32> sourceLods(allocator);
     ClothCookValues cloth(allocator);
@@ -658,7 +687,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     Array<Array<MeshBuildSectionInfo>> buildSections(allocator);
     Array<Array<MeshSectionInfo>> packSections(allocator);
     BoneHierarchy bones(allocator);
-    int32 savedMinLod = 0;
+    PerPlatformInt32 savedMinLod(allocator);
     int32 minLod = 0;
     NuggetCache* nuggets = context.nuggets;
     ContentHash sccKey{};
@@ -668,7 +697,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     CookedMesh hitMesh(allocator);
     bool hit = false;
     {
-        auto borrowed = registry.Resolve<SkeletalMesh>(access, asset.Value());
+        auto borrowed = registry.Resolve<SkeletalMesh>(access, asset);
         if (!borrowed) {
             return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
         }
@@ -698,7 +727,6 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         polyteSettings = mesh.virtualGeometry;
-        savedMinLod = mesh.minLod.defaultValue;
         minLod = mesh.minLod.Resolve(profileName);
         for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
             const SkeletalMeshSourceLod& lod = mesh.sourceLods[index];
@@ -718,6 +746,10 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 return CookFail(context, AssetDiagnosticCode::None, read.Error());
             }
 
+            if (auto copied = input.plan.bakePose.TryAppend(bakePoses.PoseOf(index)); !copied) {
+                return CookFail(context, AssetDiagnosticCode::None, copied.Error());
+            }
+
             LinkReduction(inputs.View(), input);
             const SkeletalLodBuildChoice& choice = input.plan.choice;
             if (!choice.hasInput || choice.replacedBase) {
@@ -731,6 +763,15 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
                 if (!choice.hasInput) {
                     continue;
+                }
+            }
+
+            // 굽지 못한 LOD다(클립의 스켈레톤이 메시와 다르다 — 6.8.7절 3).
+            if (index < bakePoses.lods.Size() && bakePoses.lods[index].mismatched) {
+                if (auto pushed = selection.TryPushBack(MeshCookWarning{
+                        AssetDiagnosticCode::SkeletonMismatch, static_cast<uint32>(inputs.Size())});
+                    !pushed) {
+                    return CookFail(context, AssetDiagnosticCode::None, pushed.Error());
                 }
             }
 
@@ -865,7 +906,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
     }
 
-    // 3. 미적중이거나 verify면 빌드·패킹한다.
+    // 5. 미적중이거나 verify면 빌드·패킹한다.
     CookedMesh builtMesh(allocator);
     Array<uint8> builtHeader(allocator);
     Array<uint8> builtCloth(allocator);
@@ -1032,7 +1073,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
     CookedMesh& cooked = rebuild ? builtMesh : hitMesh;
 
-    // 4. 경고(쿠킹 LOD 순서 — LOD마다 입력 선택 경고, 그다음 빌드 경고).
+    // 6. 경고(쿠킹 LOD 순서 — LOD마다 입력 선택 경고, 그다음 빌드 경고).
     if (auto warned = mesh_cook::ReportWarnings(context, static_cast<uint32>(cooked.lods.Size()),
                                                 selection.View(), cooked.warnings.View());
         !warned) {
@@ -1051,11 +1092,11 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return warned;
     }
 
-    // 4b. Polyte(Docs/Design/Polyte 8.4절). LOD 0에서만 만들고 LOD는 그대로 둔다.
+    // 6b. Polyte(Docs/Design/Polyte 8.4절). LOD 0에서만 만들고 LOD는 그대로 둔다.
     mesh_cook::CookedPolyte polyte(allocator);
     if (cooksPolyte && !cooked.lods.IsEmpty()) {
         mesh_cook::SkinnedPolyteCookInput input;
-        input.mesh = asset.Value();
+        input.mesh = asset;
         input.sourceLod = inputs[0].sourceLod;
         input.settings = polyteSettings;
         input.key = nuggets != nullptr ? &polyteKey : nullptr;
@@ -1072,7 +1113,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
     }
 
-    // 5. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
+    // 7. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
     // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
     // 맞바꾼다(ClothSimulation 8.9절 6).
     CookChainedBulkSource bulk(allocator, context.bulkSource);
@@ -1080,7 +1121,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     Result<void> filled = Result<void>::Success();
     ClothCookValues* swapped = nullptr;
     {
-        auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, asset.Value());
+        auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, asset);
         if (!borrowed) {
             return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
         }
@@ -1110,6 +1151,9 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities.View());
         }
 
+        // 덮어쓴 값의 표까지 옮겨 둔다. 표가 남으면 패키지 쓰기가 쿠킹 LOD 번호로 옮긴 값 대신 원본
+        // LOD 번호의 값을 다시 고른다(PerPlatformResolver).
+        savedMinLod = Move(mesh.minLod);
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         SkeletalMeshRenderData& data = mesh.renderData;
         data.lods.Clear();
@@ -1164,7 +1208,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     }
 
     Result<void> restored =
-        Restore(registry, access, asset.Value(), savedMinLod, swapped, densities.View());
+        Restore(registry, access, asset, savedMinLod, swapped, densities.View());
     if (!written) {
         return written;
     }
@@ -1173,7 +1217,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::None, restored.Error());
     }
 
-    // 6. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.
+    // 8. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.
     if (nuggets == nullptr || hit) {
         return Result<void>::Success();
     }

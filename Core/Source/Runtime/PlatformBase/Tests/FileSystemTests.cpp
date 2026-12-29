@@ -551,6 +551,7 @@ TEST(FileSystem_StandardDirectories) {
         CHECK(registerProbe.code == FileCode::Unsupported);
         CheckStandardDirectory(StandardDirectory::UserData);
         CheckStandardDirectory(StandardDirectory::UserCache);
+        CheckStandardDirectory(StandardDirectory::Documents);
         return;
     }
     CHECK(registerProbe.code == FileCode::InvalidArgument);

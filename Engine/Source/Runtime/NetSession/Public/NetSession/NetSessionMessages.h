@@ -19,6 +19,8 @@ enum class NetSessionMessageKind : uint8 {
     PlayerStart = 5,
     TravelBegin = 6,
     TravelReady = 7,
+    SchemaList = 8, // NetSchemaExchange.h
+    SchemaDiff = 9,
 };
 
 // 이 값부터는 위 계층(복제, 셀 보고)의 종류다.
@@ -53,6 +55,18 @@ struct NetSessionHash {
     uint8 bytes[NetSessionHashBytes] = {};
 
     friend bool operator==(const NetSessionHash&, const NetSessionHash&) noexcept = default;
+};
+
+// 콘텐츠 해시가 다를 때 까닭을 좁히는 값이다. 개발 빌드만 싣는다.
+struct NetContentSummary {
+    // 콘텐츠 해시에 든 레벨과 prefab의 수와, 그 에셋 ID만의 해시다.
+    uint32 assetCount = 0;
+    uint64 assetsHash = 0;
+
+    // 에셋이 하나도 없는 콘텐츠도 해시는 0이 아니다.
+    bool IsKnown() const noexcept {
+        return assetsHash != 0;
+    }
 };
 
 enum class NetPlatform : uint8 {
@@ -107,6 +121,7 @@ struct NetJoinRequest {
     StringView playerName;
     NetSessionHash schemaHash;
     NetSessionHash contentHash;
+    NetContentSummary content;
     Span<const uint8> token;
     // 비었거나 NetResumeTokenBytes다.
     Span<const uint8> resumeToken;
@@ -122,6 +137,9 @@ struct NetJoinRejected {
     StringView text;
     // 개발용 설명이다. 배포 빌드의 서버는 비운다.
     StringView detail;
+    // 타입의 목록(NetSchemaExchange.h)을 보내면 어느 것이 다른지 답하고 닫는다. SchemaMismatch에만
+    // 쓴다.
+    bool asksForTypes = false;
 };
 
 struct NetJoinAccepted {
@@ -142,6 +160,13 @@ struct NetJoinAccepted {
     bool resumed = false;
 };
 
+// 처음 상태를 다 보냈다. 플레이어를 시작해도 된다.
+struct NetPlayerStart {
+    uint32 worldNumber = 0;
+    // 보낼 때 이 플레이어에게 PlayerState가 있었다. 받는 쪽은 그것이 올 때까지 기다린다.
+    bool hasPlayerState = false;
+};
+
 // 메시지를 buffer에 쓰고 길이를 돌려준다. 오류: 상한을 넘거나 글이 UTF-8이 아니거나 제어 문자가
 // 있으면 InvalidArgument, buffer가 작으면 CapacityExceeded. NetMaxSessionMessageBytes면 언제나
 // 들어간다.
@@ -151,9 +176,10 @@ ROCKS_NETSESSION_API Result<usize> TryWriteJoinRejected(const NetJoinRejected& m
                                                         Span<uint8> buffer) noexcept;
 ROCKS_NETSESSION_API Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message,
                                                         Span<uint8> buffer) noexcept;
-// WorldReady와 PlayerStart는 월드 번호만 싣는다. 다른 종류를 넘기면 InvalidArgument다.
-ROCKS_NETSESSION_API Result<usize>
-TryWriteWorldMessage(NetSessionMessageKind kind, uint32 worldNumber, Span<uint8> buffer) noexcept;
+ROCKS_NETSESSION_API Result<usize> TryWriteWorldReady(uint32 worldNumber,
+                                                      Span<uint8> buffer) noexcept;
+ROCKS_NETSESSION_API Result<usize> TryWritePlayerStart(const NetPlayerStart& message,
+                                                       Span<uint8> buffer) noexcept;
 
 // 종류 byte까지 든 메시지를 읽는다. 종류가 다르거나, 잘렸거나, 남는 byte가 있거나, 값이 규칙을
 // 어기면 거짓이다. 그때 target에는 일부만 채워져 있으므로 쓰지 않는다.
@@ -163,8 +189,9 @@ ROCKS_NETSESSION_API bool ReadJoinRejected(Span<const uint8> message,
                                            NetJoinRejected& target) noexcept;
 ROCKS_NETSESSION_API bool ReadJoinAccepted(Span<const uint8> message,
                                            NetJoinAccepted& target) noexcept;
-ROCKS_NETSESSION_API bool ReadWorldMessage(NetSessionMessageKind kind, Span<const uint8> message,
-                                           uint32& worldNumber) noexcept;
+ROCKS_NETSESSION_API bool ReadWorldReady(Span<const uint8> message, uint32& worldNumber) noexcept;
+ROCKS_NETSESSION_API bool ReadPlayerStart(Span<const uint8> message,
+                                          NetPlayerStart& target) noexcept;
 
 // UTF-8이고 제어 문자가 없고 maxBytes 이하인지다. 상대가 고른 글이 로그 줄을 나누지 못하게 한다.
 ROCKS_NETSESSION_API bool IsNetSessionText(StringView text, usize maxBytes) noexcept;

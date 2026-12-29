@@ -4,8 +4,9 @@
 // 그대로 고른다(SampleLevel). 출력은 선형 표시 색이고 sRGB 부호화는 대상 view가 한다.
 //
 // 읽은 값에는 쿠킹 swizzle(sampler type 계약 — RB 6.5절)을 적용한다. 텍스처 view swizzle은 항등이다.
-// 정수 형식(uint·int)은 2D·2D 배열·volume 엔트리가 따로이고, texel을 Load로 읽어 배율을 곱한 뒤 LDR로
-// 표시한다(정수 형식은 필터 표본이 없고, HLSL TextureCube에는 Load가 없어 cube 계열은 두지 않는다).
+// 정수 형식(uint·int)은 2D·2D 배열·cube·volume 엔트리가 따로이고, texel을 Load로 읽어 배율을 곱한 뒤
+// LDR로 표시한다(정수 형식은 필터 표본이 없다). HLSL TextureCube에는 Load가 없으므로 정수 cube는 면을
+// 층으로 읽는 2D 배열 view로 받는다. 정수 cube 배열은 만드는 곳이 없어 두지 않는다.
 //
 // 표시 방식(selection.w): 0 그대로(LDR — 선형 값이 그대로 표시 색), 1 HDR(노출 × filmic 곡선 —
 // Color/FilmicToneCurve.rsh), 2 깊이(빨강 채널을 회색으로 — reversed-Z라 가까울수록 밝다), 3 노멀
@@ -126,11 +127,11 @@ float InspectorCrossFace(float2 index) {
     return face;
 }
 
-// 표시할 방향이다. 면을 골랐으면(integer.w) 그 면이 uv를 채우고, 아니면 가로 십자로 펼친다. 십자의
-// 빈 칸이면 valid = false다.
-float3 InspectorCrossDirection(float2 uv, out bool valid) {
+// 표시할 면(1–6)과 그 면 안의 자리다. 면을 골랐으면(integer.w) 그 면이 uv를 채우고, 아니면 가로
+// 십자로 펼친다. 십자의 빈 칸이면 0이다.
+float InspectorCubeFace(float2 uv, out float2 faceUv) {
     float face = Inspector.integer.w;
-    float2 faceUv = uv;
+    faceUv = uv;
     if (face == 0.0) {
         // uv 1은 마지막 칸이다(다음 칸으로 넘어가지 않게).
         const float2 cell = uv * float2(4.0, 3.0);
@@ -139,6 +140,13 @@ float3 InspectorCrossDirection(float2 uv, out bool valid) {
         faceUv = cell - index;
     }
 
+    return face;
+}
+
+// 표시할 방향이다. 십자의 빈 칸이면 valid = false다.
+float3 InspectorCrossDirection(float2 uv, out bool valid) {
+    float2 faceUv;
+    const float face = InspectorCubeFace(uv, faceUv);
     valid = face != 0.0;
     return InspectorFaceDirection(face, InspectorSampleUv(faceUv));
 }
@@ -278,6 +286,29 @@ float4 TextureInspector2DArrayUintPixel(float4 position : SV_Position, float2 uv
         float4(Source2DArrayUint.Load(int4(InspectorTexel(mapped), layer, mip))));
 }
 
+Texture2DArray<uint4> SourceCubeUint;
+
+float4 TextureInspectorCubeUintPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
+    : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
+    float2 faceUv;
+    const float face = InspectorCubeFace(mapped, faceUv);
+    if (face == 0.0) {
+        return InspectorEmptyCell();
+    }
+
+    // 층은 graphics::CubeFace(면 번호 - 1)다.
+    const int mip = int(Inspector.selection.x);
+    const int layer = int(face) - 1;
+    return InspectorIntegerDisplay(
+        float4(SourceCubeUint.Load(int4(InspectorTexel(faceUv), layer, mip))));
+}
+
 Texture3D<uint4> SourceVolumeUint;
 
 float4 TextureInspectorVolumeUintPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
@@ -322,6 +353,29 @@ float4 TextureInspector2DArrayIntPixel(float4 position : SV_Position, float2 uv 
     const int layer = int(Inspector.selection.y);
     return InspectorIntegerDisplay(
         float4(Source2DArrayInt.Load(int4(InspectorTexel(mapped), layer, mip))));
+}
+
+Texture2DArray<int4> SourceCubeInt;
+
+float4 TextureInspectorCubeIntPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
+    : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
+    float2 faceUv;
+    const float face = InspectorCubeFace(mapped, faceUv);
+    if (face == 0.0) {
+        return InspectorEmptyCell();
+    }
+
+    // 층은 graphics::CubeFace(면 번호 - 1)다.
+    const int mip = int(Inspector.selection.x);
+    const int layer = int(face) - 1;
+    return InspectorIntegerDisplay(
+        float4(SourceCubeInt.Load(int4(InspectorTexel(faceUv), layer, mip))));
 }
 
 Texture3D<int4> SourceVolumeInt;

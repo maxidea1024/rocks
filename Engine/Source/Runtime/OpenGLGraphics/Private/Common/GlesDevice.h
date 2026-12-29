@@ -157,6 +157,20 @@ struct TextureRecord {
     bool retirePending = false;
 };
 
+// 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
+inline TextureDesc DescribeRecord(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = TextureArraySizeFromSlices(record.dimension, record.slices);
+    desc.format = record.format;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 // mip level 하나의 데이터 byte다(모든 slice·깊이 면, TextureMipBytes와 같은 값).
 inline uint64 MipBytes(const TextureRecord& record, uint32 level) noexcept {
     const uint32 depth =
@@ -391,6 +405,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -404,7 +420,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle handle) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -427,6 +444,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
 
@@ -472,6 +491,12 @@ private:
     Result<void> CopyBuffer(BufferHandle destination, uint64 destinationOffset, BufferHandle source,
                             uint64 sourceOffset, uint64 size) noexcept override;
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                   const TextureCopyRegion& region) noexcept override;
+    // CheckTextureCopyRegion이 받는 형식 짝 가운데 이 context의 glCopyImageSubData가 옮길 수 있는
+    // 것인지다.
+    bool CanCopyBetweenFormats(const TextureRecord& destination,
+                               const TextureRecord& source) const noexcept;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
 
     // 그래픽 파이프라인의 고정 기능 상태를 GL 상태로 건다(SetPipeline).
@@ -521,6 +546,8 @@ private:
     // FramebufferTexture2D, cube는 면 대상, 2D 배열·cube 배열·3D는 FramebufferTextureLayer다.
     void AttachTextureLevel(GLenum target, GLenum attachment, const TextureRecord& record,
                             uint32 mipLevel, uint32 slice) noexcept;
+    // 묶인 그리기 framebuffer의 색 버퍼 하나를 형식에 맞는 값으로 지운다.
+    void ClearColorBuffer(uint32 drawBuffer, PixelFormat format, const ClearColor& clear) noexcept;
     // SetDrawConstants 거부(묶인 파이프라인 없음, 크기가 선언과 다름)의 InvalidArgument다.
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
                                         uint32 drawConstantBytes) noexcept;
@@ -560,6 +587,8 @@ private:
     // 텍스처 하나의 샘플러 객체를 만든다. filterable이 false면(정수·깊이 형식) 최근접 필터다.
     // filterable은 형식이 선형 필터를 받는지다(비교 샘플러의 깊이 형식은 선형 필터를 받는다).
     GLuint CreateSampler(const SamplerDesc& desc, bool filterable) noexcept;
+    // 이미 있는 샘플러 객체의 값을 모두 desc로 바꾼다(filterable은 CreateSampler와 같다).
+    void WriteSampler(GLuint sampler, const SamplerDesc& desc, bool filterable) noexcept;
     // 이방성 샘플러 객체의 배율을 준다(장치 한도로 자름, 확장이 없으면 아무것도 하지 않는다).
     void ApplySamplerAnisotropy(GLuint sampler, uint32 maxAnisotropy) noexcept;
 

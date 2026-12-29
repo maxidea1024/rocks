@@ -83,6 +83,11 @@ struct WindowDesc {
     // client 영역 크기다(Windows에서는 96 DPI 기준 논리 픽셀). 0이면 InvalidArgument다.
     uint32 width = 1280;
     uint32 height = 720;
+    // 사용자가 줄일 수 있는 가장 작은 client 크기다(width·height와 같은 단위 — UE SWindow
+    // MinWidth·MinHeight). 0이면 OS 기본이다. width·height보다 크면 InvalidArgument다.
+    // Windows·macOS만 쓴다.
+    uint32 minimumWidth = 0;
+    uint32 minimumHeight = 0;
     bool resizable = true;
     bool visible = true;
     bool useDesktopPosition = false;
@@ -120,6 +125,13 @@ struct WindowDesc {
     // 플랫폼은 무시한다.
     bool initiallyMaximized = false;
 };
+
+// desc의 크기 규칙이다: client 크기가 0이 아니고 가장 작은 크기가 그보다 크지 않다.
+// Window::Create가 어기면 InvalidArgument다.
+constexpr bool AreWindowSizesValid(const WindowDesc& desc) noexcept {
+    return desc.width != 0 && desc.height != 0 && desc.minimumWidth <= desc.width &&
+           desc.minimumHeight <= desc.height;
+}
 
 // 창을 있던 자리에 다시 여는 데 쓰는 값이다(Window::RestoredPlacement).
 struct WindowPlacement {

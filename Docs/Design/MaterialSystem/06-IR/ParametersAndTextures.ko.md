@@ -85,10 +85,10 @@ MS2c는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | TextureSample | 위 순서 | ME:2770–2950 |
 | TextureSampleParameter2D·Cube·2DArray·CubeArray·Volume | 파라미터 Texture로 TextureSample과 같은 샘플. 기본 asset 종류가 노드 종류와 다르면 "Found <종류>, requires <노드 종류>"(null이면 "Found NULL, requires …"), Cube·2DArray·CubeArray·Volume은 Coordinates 필수(스키마 Required — UE "Cube sample needs UV input" 등 문구). parameterName이 있으면 gatherMode·AutomaticViewMipBias 입력은 UE처럼 쓰지 않는다(속성 automaticViewMipBias만). parameterName이 없으면 UE처럼 TextureSample 경로다(gather·입력 view mip bias를 쓴다 — ME:4022–4025) | ME TextureSampleParameter* |
 
-- **편차·한계.** 외부 텍스처(External 샘플 종류)는 TODO(MPQ-ExternalTexture — 그 샘플은 PrerequisiteMissing 늦은 진단). 가상 텍스처 샘플 종류는 TODO(MPQ-RuntimeVirtualTexture). 스트리밍 기록(MaterialStoreTexSample)은 UE도 보통 no-op이라 내지 않는다. 텍스처 슬롯 순서는 UE 첫 접근 순이 아니라 (출처, id, 샘플러 출처) 순 결정적 배치다. 한 텍스처를 두 샘플러 출처로 샘플링하면 slot이 둘이다(UE는 텍스처 하나를 두 샘플러로 샘플링 — Rocks 바인딩 규칙의 편차, 텍스처 상한은 slot 수로 센다).
+- **편차·한계.** 외부 텍스처(External 샘플 종류)는 TODO(MPQ-ExternalTexture — 그 샘플은 PrerequisiteMissing 늦은 진단). 가상 텍스처 샘플 종류는 TODO(MPQ-VirtualTexture). 스트리밍 기록(MaterialStoreTexSample)은 UE도 보통 no-op이라 내지 않는다. 텍스처 슬롯 순서는 UE 첫 접근 순이 아니라 (출처, id, 샘플러 출처) 순 결정적 배치다. 한 텍스처를 두 샘플러 출처로 샘플링하면 slot이 둘이다(UE는 텍스처 하나를 두 샘플러로 샘플링 — Rocks 바인딩 규칙의 편차, 텍스처 상한은 slot 수로 센다).
 
 **상주 mip(TextureStreaming 5.8.1절).** UE에는 없다. UE는 상주한 mip이 바뀌면 명시 LOD 표본의 그림도 바뀐다.
-- **IR `ResidentTextureMip`(105).** 피연산자는 (표본과 같은 텍스처 값, `TextureSize`의 논리 크기, 원본의 mip)이고 결과는 Float1이다. 즉시값 [0]은 mip의 뜻이다(0 절대 mip, 1 bias). 2D·2DArray·3D만 받는다. 상수 식 프로그램에는 넣지 않는다(장치 텍스처의 크기는 셰이더만 안다).
+- **IR `ResidentTextureMip`(109).** 피연산자는 (표본과 같은 텍스처 값, `TextureSize`의 논리 크기, 원본의 mip)이고 결과는 Float1이다. 즉시값 [0]은 mip의 뜻이다(0 절대 mip, 1 bias). 2D·2DArray·3D만 받는다. 상수 식 프로그램에는 넣지 않는다(장치 텍스처의 크기는 셰이더만 안다).
 - **넣는 표본.** 절대 mip은 모두, bias는 Volume 영역의 2D만이다. mip이 0 이하인 상수면 넣지 않는다. view mip bias는 바꾼 mip에 더한다.
 - **전체 상주.** `IrTexture::wholeResident`는 모듈을 만들 때 채운다. IR hash에 드는 값과 Custom 원문에서 정해지므로 따로 섞지 않는다. 참인 slot마다 까닭을 Info 진단 `WholeResidentTexture`로 낸다. 까닭은 셋이다: gather, Custom HLSL의 쓰임, Custom HLSL의 include와 정의(모든 slot).
 

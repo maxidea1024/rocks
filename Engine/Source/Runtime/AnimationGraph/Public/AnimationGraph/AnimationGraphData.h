@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationGraph/AnimationGraphProgram.h>
+#include <AnimationGraph/AnimationNodeAsset.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/SharedAnimationClip.h>
 #include <Base/Compiler.h>
@@ -19,7 +20,8 @@ namespace rocks {
 // BindAnimationGraph를 쓴다.
 struct AnimationGraphData {
     explicit AnimationGraphData(Allocator& allocator) noexcept
-        : clips(allocator), blends(allocator), curves(allocator), graphs(allocator) {
+        : clips(allocator), blends(allocator), curves(allocator), graphs(allocator),
+          nodeAssets(allocator) {
     }
 
     // 자료를 읽은 그래프 에셋이다. 로그에 쓴다.
@@ -44,6 +46,8 @@ struct AnimationGraphData {
     Array<TangentCurve> curves;
     // 에셋의 graphs와 순서가 같은, 불린 그래프의 자료다. 같은 그래프는 자료 하나를 함께 쓴다.
     Array<SharedPtr<const AnimationGraphData>> graphs;
+    // 에셋의 nodeAssets와 순서가 같은, 다른 모듈의 실행 자료다. 비어 있는 원소는 없다.
+    Array<SharedPtr<const AnimationNodeAsset>> nodeAssets;
 };
 
 } // namespace rocks

@@ -129,7 +129,7 @@ TEST(SharedConstantSlots_TableRegistrationRules) {
           ErrorCode::ScopeClosed);
     CHECK(table.Count() == 2);
 
-    // 상한(8).
+    // 상한.
     SharedConstantSlotTable full;
     static char names[MaxSharedConstantSlots + 1][16];
     static char structs[MaxSharedConstantSlots + 1][32];

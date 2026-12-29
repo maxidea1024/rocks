@@ -381,6 +381,12 @@ public:
     // 잡는다. 실패: Retired·모르는 handle StaleHandle(LastError "retired"), 종류 TypeMismatch,
     // Pending·Failed NotFound. 호출자는 내장 typed fallback을 import하거나 그 pass를 넣지
     // 않는다(그래프는 조용히 대체하지 않는다).
+    //
+    // 이미 들인 handle이면 앞의 그래프 자원을 돌려준다(UE RegisterExternalTexture). 그래서 서로
+    // 모르는 두 코드가 같은 텍스처를 쓰고 읽어도 그 사이에 전이와 queue의 기다림이 생긴다. 이름과
+    // initialAccess는 첫 import의 것이고, finalAccess는 Unknown이 아닌 마지막 값이다. mip 수, slice
+    // 수, 깊이가 앞과 다르면 InvalidArgument다(깊이는 한쪽이 1이면 다른 쪽을 쓴다). 같은 자원이므로
+    // 한 pass가 둘을 읽기와 쓰기로 선언하면 거절되고, ExportTexture도 handle마다 한 번이다.
     Result<GraphTexture> ImportTexture(RenderHandle handle, const char* name,
                                        const GraphImportOptions& options = {}) noexcept;
     Result<GraphBuffer> ImportBuffer(RenderHandle handle, const char* name,
@@ -395,6 +401,20 @@ public:
     //   auto source = graph.ImportTexture(handle, "Source", options);
     //   const uint32 mips = graph.MipLevels(source.Value());
     uint32 MipLevels(GraphTexture texture) const noexcept;
+
+    // 이 그래프가 이미 들인 텍스처다. 없으면 null이다. 새로 들이지 않는다. 텍스처의 모양을 모른 채
+    // handle만 가진 pass(UI의 바깥 텍스처)가, 앞의 pass가 쓴 것이면 읽기를 선언하는 데 쓴다.
+    //
+    // 사용 예:
+    //   if (const GraphTexture written = graph.FindImportedTexture(handle); !written.IsNull()) {
+    //       accesses.Texture(written, graphics::ResourceAccess::SrvGraphics);
+    //   }
+    GraphTexture FindImportedTexture(RenderHandle handle) const noexcept;
+
+    // texture에 쓰는 pass나 업로드를 이미 선언했는가다. 들인 자원은 늘 참이다. 다른 그래프의 것과
+    // null이면 거짓이다. 만든 자원을 내보내기 전에 본다. 아무도 쓰지 않은 것을 내보내면 그래프
+    // 전체가 실패하기 때문이다.
+    bool IsProduced(GraphTexture texture) const noexcept;
 
     // 자원을 그래프 밖으로 내보낸다(7.4절, history 경로). 그래프가 끝날 때 finalAccess로 바꾸고,
     // 만든 자원이면 그 풀 자원을 새 렌더 handle에 잇는다(돌려준 handle은 Execute가 성공하면 Ready,

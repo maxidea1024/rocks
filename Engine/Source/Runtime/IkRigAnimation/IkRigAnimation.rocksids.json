@@ -1,0 +1,229 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::name",
+      "id": "b9d3d502d2654f4f9b13f7b93bda8ebb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::position",
+      "id": "850b0c152c694b3d9b1108abd7a124f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::positionAlpha",
+      "id": "6621bda54a5e48ad955ec114e4d7ab24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::positionSpace",
+      "id": "43b97a8f64644c7eba68eae3daac80b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::rotation",
+      "id": "36d780ce76fc462f9e54d61c2b668636",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::rotationAlpha",
+      "id": "7ba19ce99f0543668616073b979586ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkGoalPins::rotationSpace",
+      "id": "c299efcfe810480cb9aaa8485f6d152b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkRigProperties::goals",
+      "id": "cb6ec975a499492e8d4a3b4318b5e142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkRigProperties::maxLod",
+      "id": "d336f161222f4464a41d3c964e9ae5bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkRigProperties::rig",
+      "id": "e584d531297a420d90365328799f81aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkRigProperties::startsFromReferencePose",
+      "id": "9721d92c508b4489aef6db9166c8c626",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationIkRigProperties::weight",
+      "id": "eec5af89a8fe43c3ac98acf1c446b1f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::isEnabled",
+      "id": "898daaf814874376b4f62d6875ba2771",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::name",
+      "id": "8d2d0000ac0d4a659d16c2e22138e6c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::position",
+      "id": "270e3456272843bbada36b60b7762103",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::positionAlpha",
+      "id": "4912aa09c55743c78d3f835630e50dcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::positionSpace",
+      "id": "59c34fc98e374e19ae4a44c0e0271552",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::rotation",
+      "id": "9c7733a1e509408098661a5bf54ff510",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::rotationAlpha",
+      "id": "111bddd7444c4fea9a8cd41bfb8a2557",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::rotationSpace",
+      "id": "0132c63a933d4df6b71168654c89756f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkGoalScriptValue::sourceBone",
+      "id": "f1d02e2c35034e3ab0156144b7a0c15d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigComponent::drawsGoals",
+      "id": "4efb4c64721c41ecb8b7e576b5c0a146",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigComponent::targetMesh",
+      "id": "0505dfabf40544fd91c6957e57331bde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::IkRigComponent::ClearGoals",
+      "id": "0f5206437e4d4fc4ad5de2bf9ae9d7c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::IkRigComponent::ScriptClearGoal",
+      "id": "579b14cd9b6140bbaebbbb86a94caa98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::IkRigComponent::ScriptSetGoal",
+      "id": "5b20dd13078344238d9f6cd624f48ec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::IkRigComponent::SetDrawsGoals",
+      "id": "84156c2f338f4575a3ade52cd86366e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::IkRigComponent::SetTargetMesh",
+      "id": "f914fc02149348ee82dc617a17e4517a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationIkGoalPins",
+      "id": "1526be7604bc4c46aee8dbde7e986207",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationIkRigProperties",
+      "id": "72ecf73b0b594e3eb439148035834596",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkGoalScriptValue",
+      "id": "c227566ebe0744f48f78eed69749938a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigComponent",
+      "id": "9384b037644143008e1d1611feb4b9df",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

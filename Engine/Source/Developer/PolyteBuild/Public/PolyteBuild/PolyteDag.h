@@ -15,7 +15,7 @@ namespace rocks {
 class WorkerScheduler;
 
 // 빌드 결과가 바뀌면 올린다(너겟 키 — 2.5절). MeshOptimizer 버전을 바꿔도 올린다.
-inline constexpr uint32 PolyteBuildVersion = 3;
+inline constexpr uint32 PolyteBuildVersion = 4;
 
 // 한 묶음의 cluster 수다. 목표로 나누면 상한을 넘지 않는다.
 inline constexpr uint32 PolyteGroupTargetClusters = 24;

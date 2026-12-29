@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
+#include <RenderData/RenderTargetDraw.h>
 #include <RenderData/RenderTerrainGrassMap.h>
 #include <RenderData/RendererFramePacket.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
@@ -111,6 +112,8 @@ RenderSceneSubsystem::CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& re
 Result<void>
 RenderSceneSubsystem::BuildTerrainGrassMaps(FrameArena& arena,
                                             render::RendererFramePacket& packet) noexcept {
+    // 앞 BuildFrame이 도중에 실패했으면 Commit 없이 여기로 온다.
+    terrainGrassMaps_.Commit(false);
     const uint32 waiting = terrainGrassMaps_.WaitingCount();
     if (waiting == 0) {
         return Result<void>::Success();
@@ -150,6 +153,7 @@ bool RenderSceneSubsystem::DeliverTerrainGrassMap(uint32 request, ErrorCode erro
 
 void RenderSceneSubsystem::NoteNoticesLost() noexcept {
     terrainGrassMaps_.FinishSent(ErrorCode::NotReady);
+    renderTargets_.Drawing().LoseSent();
 }
 
 // --- 연결 ---
@@ -239,6 +243,20 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
                  texture.state == TextureRenderState::Failed;
     }
 
+    for (const RuntimeRenderTargetId target : info.renderTargets) {
+        if (target.IsNull()) {
+            continue;
+        }
+
+        TextureRenderInfo texture;
+        if (!resources_.FindTexture(target, TextureUserKind::Full, texture) ||
+            texture.state == TextureRenderState::Uploading) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        failed = failed || texture.state == TextureRenderState::Failed;
+    }
+
     return failed ? Result<void>::Failure(ErrorCode::DependencyFailed) : Result<void>::Success();
 }
 
@@ -291,12 +309,20 @@ uint64 RenderSceneConnection::MaterialRevision(const SceneMaterialRef& material)
                : 0;
 }
 
-void RenderSceneConnection::DeliverTerrainGrassMaps(
-    Span<const render::RenderNotice> notices) noexcept {
+void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> notices) noexcept {
     for (const render::RenderNotice& notice : notices) {
+        if (notice.kind != render::RenderNoticeKind::ReadbackReady) {
+            continue;
+        }
+
+        if (render::RenderTargetDrawTag draw;
+            render::DecodeRenderTargetDrawTag(notice.value, draw)) {
+            DeliverTargetDraw(notice, draw);
+            continue;
+        }
+
         render::TerrainGrassMapTag tag;
-        if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
-            !render::DecodeTerrainGrassMapTag(notice.value, tag)) {
+        if (!render::DecodeTerrainGrassMapTag(notice.value, tag)) {
             continue;
         }
 
@@ -325,6 +351,43 @@ void RenderSceneConnection::DeliverTerrainGrassMaps(
         noticesDropped_ = dropped;
         for (RenderSceneSubsystem* world : worlds_) {
             world->NoteNoticesLost();
+        }
+    }
+
+    // 장치를 잃으면 lane이 packet을 버리고 결과를 보내지 않는다.
+    if (lane_.IsDeviceLost()) {
+        for (RenderSceneSubsystem* world : worlds_) {
+            world->RenderTargets().Drawing().LoseDevice();
+        }
+    }
+
+    // 끝난 그리기의 done은 World를 연결에서 떼거나 새로 더할 수 있다.
+    for (usize index = 0; index < worlds_.Size(); ++index) {
+        worlds_[index]->RenderTargets().Drawing().RunFinished();
+    }
+}
+
+bool RenderSceneConnection::HasRenderTargetDraws() const noexcept {
+    for (const RenderSceneSubsystem* world : worlds_) {
+        if (world->RenderTargets().Drawing().IsBusy()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void RenderSceneConnection::DeliverTargetDraw(const render::RenderNotice& notice,
+                                              const render::RenderTargetDrawTag& draw) noexcept {
+    // 결과는 tag에 다 있다. lane의 빈 자리만 비운다. 통지가 결과를 보관하지 못한 오류여도 tag는
+    // 그대로다.
+    if (notice.error == ErrorCode::None) {
+        (void)lane_.TakeReadback(notice.frame);
+    }
+
+    for (RenderSceneSubsystem* world : worlds_) {
+        if (world->RenderTargets().Drawing().Deliver(draw.number, draw.error, draw.isWritten)) {
+            return;
         }
     }
 }

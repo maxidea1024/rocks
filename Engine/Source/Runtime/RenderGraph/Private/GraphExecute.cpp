@@ -669,7 +669,7 @@ void EnterScopes(FrameArena& arena, GraphState& state, uint32 scope) noexcept {
 
 namespace {
 
-// pass가 지금 장치 기록을 연 Raster pass의 attachment subresource에 접근하는지다.
+// pass가 지금 장치 기록을 연 Raster pass의 attachment 텍스처를 복사하는지다.
 bool UsesOpenAttachment(const GraphState& state, uint32 pass) noexcept {
     return state.recordingPass != GraphIndexNone &&
            UsesAttachmentsOf(state, pass, state.recordingPass);
@@ -682,8 +682,9 @@ bool UsesAttachmentsOf(const GraphState& state, uint32 pass, uint32 rasterPass) 
     const PassRecord& record = state.passes[pass];
     for (uint32 index = record.firstUse; index < record.firstUse + record.useCount; ++index) {
         const SubresourceUse& use = state.uses[index];
-        // 장치가 막는 것은 패스 attachment의 복사다(CopyTexture). SRV·UAV 접근은 backend가 render
-        // pass를 나눠 처리한다.
+        // 장치가 막는 것은 패스 attachment의 복사다(CopyTexture, CopyTextureRegion). 붙인
+        // mip·slice가 아니어도 그 텍스처면 막는다. SRV·UAV 접근은 backend가 render pass를 나눠
+        // 처리한다.
         if (!graphics::HasAnyAccess(use.access,
                                     ResourceAccess::CopySource | ResourceAccess::CopyDestination)) {
             continue;
@@ -691,8 +692,7 @@ bool UsesAttachmentsOf(const GraphState& state, uint32 pass, uint32 rasterPass) 
 
         for (uint32 other = owner.firstUse; other < owner.firstUse + owner.useCount; ++other) {
             const SubresourceUse& attached = state.uses[other];
-            if (attached.attachment && attached.resource == use.resource &&
-                attached.subresource == use.subresource) {
+            if (attached.attachment && attached.resource == use.resource) {
                 return true;
             }
         }

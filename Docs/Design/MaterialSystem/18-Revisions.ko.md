@@ -4,8 +4,13 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 210 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(105)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 13, 번역 값 버전 8, 너겟 0x13, 공통 계약 2다. 모든 머티리얼 셰이더를 다시 컴파일한다 |
-| 209 | 2026-12-29 | 12.5절: 텍스처마다 메시 UV를 몇 배로 읽는지를 번역이 IR에서 구해 `MaterialArtifact::textureSamples`·`textureSampleFactors`로 쿠킹한다(TextureStreaming 5.7.6절, 개정 22). 번역 너겟의 part 6에 값이 생겨 너겟 0x12, 번역 값 버전 7, 처리기 버전 5(인스턴스 6)다. 채우지 않던 `MaterialBase::textureSamplingScales`는 지웠다. 생성 원문은 바뀌지 않는다. 202–208은 다른 세션 몫 |
+| 210 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(109)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 14, 번역 값 버전 9, 너겟 0x14, 공통 계약 2다(트렁크와 합치며 정한 번호). 모든 머티리얼 셰이더를 다시 컴파일한다 |
+| 209 | 2026-12-29 | 12.5절: 텍스처마다 메시 UV를 몇 배로 읽는지를 번역이 IR에서 구해 `MaterialArtifact::textureSamples`·`textureSampleFactors`로 쿠킹한다(TextureStreaming 5.7.6절, 개정 22). 번역 너겟의 part 6에 값이 생겨 처리기 버전은 5(인스턴스 6)다. 번역 너겟과 번역 값의 버전은 개정 210에 있다. 채우지 않던 `MaterialBase::textureSamplingScales`는 지웠다. 생성 원문은 바뀌지 않는다. 202–208은 다른 세션 몫 |
+| 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |
+| 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 10(버전 9를 쓴 개정 207이 먼저 트렁크에 올랐다). 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
+| 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 26), 번역 너겟의 값 버전 7 |
+| 203 | 2026-12-28 | 4장·19장(PhysicsModule PH15c): 물리 재질 마스크를 `ObjectRef<PhysicalMaterialMask>`, 색마다의 물리 재질을 색 이름의 필드를 가진 `MaskPhysicalMaterials`로 바꾸고 두 필드의 선행 검사를 없앰. 셰이더 번역 키는 그대로다. 198–202는 다른 브랜치의 몫이다 |
+| 202 | 2026-12-28 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
 | 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 24)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
 | 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
 | 199 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 23). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |

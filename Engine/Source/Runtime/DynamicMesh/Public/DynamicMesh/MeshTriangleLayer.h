@@ -8,6 +8,10 @@ namespace rocks {
 
 class DynamicMesh;
 
+namespace detail {
+struct DynamicMeshAccess;
+}
+
 // 삼각형마다 번호 하나를 두는 층이다: 머티리얼 번호, 다각형이나 고른 면의 묶음(UE
 // FDynamicMeshMaterialAttribute, FDynamicMeshPolygroupAttribute). 새로 더한 삼각형은 0이고, 나눈
 // 삼각형은 원래 삼각형의 값을 물려받는다. MeshAttributes에서 얻는다.
@@ -27,6 +31,7 @@ public:
 private:
     friend class MeshAttributes;
     friend class MeshChange;
+    friend struct detail::DynamicMeshAccess;
 
     const DynamicMesh* mesh_ = nullptr;
     detail::MeshIdTable<uint32> values_;

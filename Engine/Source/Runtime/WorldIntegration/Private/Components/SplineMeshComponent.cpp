@@ -2,6 +2,7 @@
 #include <WorldIntegration/Components/SplineMeshComponent.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Object/CookedLevelData.h>
 #include <World/ComponentValueChecks.h>
@@ -369,6 +370,7 @@ void SplineMeshComponent::ClearShapes() const noexcept {
     bentElements_.Clear();
     bentTriangles_.Reset();
     bentCookedTriangles_.Reset();
+    bentTriangleUvs_.Reset();
     bentCloth_.Reset();
 }
 
@@ -449,6 +451,13 @@ Result<bool> SplineMeshComponent::UseCookedShapes(const SplineMeshCurve& curve) 
     }
 
     bentCookedTriangles_ = cookedCollision_->triangles;
+    auto uvs =
+        BendTriangleUvs(mesh.triangleUvs, cookedCollision_->mirroredTriangles.View(), allocator);
+    if (!uvs) {
+        return Result<bool>::Failure(uvs.Error());
+    }
+
+    bentTriangleUvs_ = Move(uvs.Value());
     return Result<bool>::Success(true);
 }
 
@@ -469,6 +478,9 @@ Result<void> SplineMeshComponent::BendShapes(const SplineMeshCurve& curve) const
 
         bentTriangles_ = Move(bent.Value());
         skipped += bentTriangles_ ? 0u : 1u;
+        if (auto uvs = BendSourceUvs(curve, mesh); !uvs) {
+            return uvs;
+        }
     } else if (mesh.cookedTriangles) {
         // 구운 형상만 있으면 정점을 알 수 없다.
         ++skipped;
@@ -484,6 +496,27 @@ Result<void> SplineMeshComponent::BendShapes(const SplineMeshCurve& curve) const
                      DiagSplineMeshCollisionNotCooked);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> SplineMeshComponent::BendSourceUvs(const SplineMeshCurve& curve,
+                                                const StaticMeshLoadInfo& mesh) const noexcept {
+    if (!mesh.triangleUvs || !bentTriangles_) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = bentElements_.GetAllocator();
+    Array<uint32> mirrored(allocator);
+    if (auto found = FindMirroredTriangles(curve, *mesh.triangles, mirrored); !found) {
+        return found;
+    }
+
+    auto uvs = BendTriangleUvs(mesh.triangleUvs, mirrored.View(), allocator);
+    if (!uvs) {
+        return Result<void>::Failure(uvs.Error());
+    }
+
+    bentTriangleUvs_ = Move(uvs.Value());
     return Result<void>::Success();
 }
 
@@ -512,7 +545,17 @@ Result<StaticMeshCollisionShapes> SplineMeshComponent::CollisionShapes() const n
     shapes.elements = bentElements_.View();
     shapes.triangles = bentTriangles_;
     shapes.cookedTriangles = bentCookedTriangles_;
+    shapes.triangleUvs = bentTriangleUvs_;
     return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
+}
+
+Result<void>
+SplineMeshComponent::SetVirtualTextureMainPassMaxDrawDistance(float distance) noexcept {
+    if (!component_checks::NonNegative(distance)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignVirtualTextureMainPassMaxDrawDistance(distance);
 }
 
 const ClothEnvironmentGeometry* SplineMeshComponent::ClothEnvironment() const noexcept {

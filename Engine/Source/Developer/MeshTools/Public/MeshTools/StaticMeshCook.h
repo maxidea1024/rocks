@@ -43,6 +43,10 @@ namespace rocks {
 // PhysicsModule 7.1.30절 PH6e3b).
 inline constexpr uint32 StaticMeshCookedTriangleWarningSetting = NumericLimits<uint32>::Max();
 
+// 메시의 LOD 그룹 이름이 대상 프로파일에 없다는 경고(UnsupportedSetting)의 setting 값이다. 그룹의
+// 보정 없이 쿠킹한다(뺀 LOD의 경고는 LOD 번호 — Docs/Design/MeshAnimationAssets 5.8.2절).
+inline constexpr uint32 StaticMeshUnknownLodGroupWarningSetting = NumericLimits<uint32>::Max();
+
 // 거리장 대체 메시에 원래 메시에 없는 번호의 섹션이 있어 뺐다는 경고(InvalidSetting)의 setting
 // 값이다(Docs/Design/Renderer 37.5a절).
 inline constexpr uint32 StaticMeshDistanceFieldSectionWarningSetting =
@@ -62,19 +66,21 @@ inline constexpr uint32 StaticMeshStreamingBulkAlignment = 4096;
 // (Docs/Design/Renderer 37.5a절). 8: 카드(37.5e절). 9: LOD 축소·정점 순서·축소 오차로 정한 화면
 // 크기(Docs/Design/MeshAnimationAssets 5.7절). 10: Polyte(Docs/Design/Polyte 3.6절). 11: LOD마다
 // 읽을 라이트맵의 LOD 번호(Renderer 30.6.11절). 12: 삼각형 묶음(Docs/Design/Renderer 36.7.2절).
-// 13: Polyte의 본 수(Docs/Design/Polyte 8.4절). 14: 슬롯의 UV 밀도(Docs/Design/TextureStreaming
-// 5.7.1절).
+// 13: Polyte의 본 수(Docs/Design/Polyte 8.4절). 14: 충돌 삼각형의 UV(Docs/Design/PhysicsModule
+// 14.6절). 15: 면적 가중 표본 표(Docs/Design/Plume 9.20.8절). 16: 슬롯의 UV 밀도
+// (Docs/Design/TextureStreaming 5.7.1절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x000000000000000eull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000010ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
 // MeshEditor 8.6절). 7: 머리 버전 7(축소 오차 — Docs/Design/MeshAnimationAssets 5.7절). 8: 머리
-// 버전 8(삼각형 묶음 — Docs/Design/Renderer 36.7.2절).
+// 버전 8(삼각형 묶음 — Docs/Design/Renderer 36.7.2절). 9: 머리 버전 9(충돌 삼각형의 UV —
+// Docs/Design/PhysicsModule 14.6절).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000008ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000009ull}};
 
 // 거리장 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshDistanceFieldNuggetProcessorId{

@@ -213,6 +213,23 @@ TEST(Renderer_ReflectionCaptureTableApplies) {
     Apply(table, second);
     CHECK(table.ContentVersion(0) > movedVersion);
 
+    // 지정 cube(render target)의 내용이 바뀌면 다시 찍는다. 장면 capture는 그 번호를 보지 않는다.
+    const bool sources[] = {false, true};
+    for (const bool specified : sources) {
+        RenderReflectionCaptureDesc cube = Sphere(120.0);
+        cube.source = specified ? render::RenderReflectionCaptureSource::SpecifiedCubemap
+                                : render::RenderReflectionCaptureSource::CapturedScene;
+        const RenderReflectionCaptureUpdate before[] = {{Capture(0), cube}};
+        second.reflectionCaptureUpdates = before;
+        Apply(table, second);
+        const uint64 shown = table.ContentVersion(0);
+        cube.cubemapContentRevision = 3;
+        const RenderReflectionCaptureUpdate written[] = {{Capture(0), cube}};
+        second.reflectionCaptureUpdates = written;
+        Apply(table, second);
+        CHECK((table.ContentVersion(0) > shown) == specified);
+    }
+
     // 계약 위반: 이미 산 index, 오래된 generation, 0 반경, 음수 밝기, 죽은 id 갱신·제거·다시 찍기.
     RenderReflectionCaptureDesc negative = Sphere(10.0);
     negative.brightness = -1.0;

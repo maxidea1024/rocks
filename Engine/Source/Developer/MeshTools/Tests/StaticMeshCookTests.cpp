@@ -21,7 +21,9 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -84,7 +86,48 @@ TEST(StaticMeshCook_CookedPackage) {
           lod.colors.vertexFormat == MeshRenderStreamNone && !lod.data.IsEmpty());
     CHECK(mesh->renderData.box.max.x == 100.0 && mesh->renderData.box.max.z == 0.0);
     CHECK(StaticMeshExtendedBounds(*mesh).box.max.z == 10.0);
+    // 면적 가중 표는 플래그가 참일 때만 만든다(StaticMeshCook_AreaSampling).
+    CHECK(!lod.areaWeightedSampling.HasTables());
     CHECK(scene.EditorUntouched());
+}
+
+// 면적 가중 표(Docs/Design/Plume 9.20.8절): 플래그가 참이면 쿠킹 LOD마다 표가 패키지 왕복 뒤에도
+// 남는다(사각형 — 넓이 5000 삼각형 둘이라 확률 1·alias 자신, 섹션 표는 합 10000 하나). 장치 없는
+// 프로파일은 stream이 없어 표도 없다.
+TEST(StaticMeshCook_AreaSampling) {
+    for (const bool device : {true, false}) {
+        CookScene scene(device ? "D3D12" : "");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.Make(4));
+        REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+            value.supportUniformlyDistributedSampling = true;
+            return true;
+        }));
+        StaticMeshCookProcessor processor;
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(mesh != nullptr);
+        CHECK(mesh->supportUniformlyDistributedSampling);
+        REQUIRE(mesh->renderData.lods.Size() == 1);
+        CHECK(ValidateStaticMeshRenderData(mesh->renderData).IsOk());
+        const StaticMeshAreaSampling& sampling = mesh->renderData.lods[0].areaWeightedSampling;
+        if (!device) {
+            CHECK(!sampling.HasTables() && sampling.sections.probabilities.IsEmpty());
+            continue;
+        }
+
+        REQUIRE(sampling.HasTables() && sampling.sectionTriangles.Size() == 1);
+        const MeshAliasTableData& triangles = sampling.sectionTriangles[0];
+        REQUIRE(triangles.probabilities.Size() == 2 && triangles.aliases.Size() == 2);
+        CHECK(triangles.totalWeight == 10000.0f);
+        CHECK(triangles.probabilities[0] == 1.0f && triangles.probabilities[1] == 1.0f &&
+              triangles.aliases[0] == 0 && triangles.aliases[1] == 1);
+        CHECK(sampling.sections.probabilities.Size() == 1 &&
+              sampling.sections.probabilities[0] == 1.0f && sampling.sections.aliases[0] == 0 &&
+              sampling.sections.totalWeight == 10000.0f);
+        CHECK(scene.EditorUntouched());
+    }
 }
 
 // 라이트맵 설정 제약(Docs/Design/Ignis 14.7.3절): 쿠킹 패키지 값은 render 경로 제약을 거친다.
@@ -275,6 +318,23 @@ TEST(StaticMeshCook_LodInputs) {
 
     CHECK(scene.EditorUntouched(2, 5));
 
+    // 프로파일이 덮어쓴 minLod도 쿠킹 LOD 번호로 자르고, 에디터의 표는 되돌린다.
+    const Name windows = scene.names.TryIntern("Windows").Value();
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        value.minLod.defaultValue = 0;
+        return value.minLod.perPlatform.Insert(windows, 5).IsOk() &&
+               value.numStreamedLods.perPlatform.Insert(windows, 1).IsOk();
+    }));
+    CookOut overriddenOut(scene.allocator);
+    Loaded overriddenLoaded;
+    const StaticMesh* overridden = CookAndLoad(scene, processor, overriddenOut, overriddenLoaded);
+    REQUIRE(overridden != nullptr);
+    CHECK(overridden->minLod.defaultValue == 2 && overridden->numStreamedLods.defaultValue == 1);
+    CHECK(scene.EditorUntouched(0, 5));
+    CHECK(scene.Edit([&](StaticMesh& value) noexcept {
+        return value.minLod.Resolve(windows) == 5 && value.numStreamedLods.Resolve(windows) == 1;
+    }));
+
     // LOD 0에 원본이 없으면 LOD 0과 그것을 줄일 LOD 1을 뺀다. 원본 LOD 2가 쿠킹 LOD 0이다.
     CookScene dropped;
     REQUIRE(dropped.ready);
@@ -294,7 +354,7 @@ TEST(StaticMeshCook_LodInputs) {
     CHECK(droppedMesh->renderData.lods[0].lightmapLod == 0);
     Array<StaticMeshBuildResult> droppedBakes(dropped.allocator);
     REQUIRE(dropped.Edit([&](StaticMesh& value) noexcept {
-        return BuildStaticMeshBakeLods(value, dropped.sourceBulk, dropped.names, droppedBakes)
+        return BuildStaticMeshBakeLods(value, dropped.sourceBulk, dropped.names, {}, droppedBakes)
             .IsOk();
     }));
     CHECK(droppedBakes.Size() == 1);
@@ -391,7 +451,12 @@ constexpr uint64 HeaderTriangleBytes = 32;
 constexpr uint16 HeaderSlotA = 3;
 constexpr uint16 HeaderSlotB = 7;
 constexpr usize HeaderSlotTailBytes = 4 + 2 * 2;
-constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1 + HeaderSlotTailBytes;
+// 삼각형 UV의 byte 수(u64)와 채널 수(u32)가 맨 끝이다(판 9).
+constexpr usize HeaderUvTailBytes = 8 + 4;
+constexpr uint64 HeaderUvBytes = 96;
+constexpr uint32 HeaderUvChannels = 2;
+constexpr usize HeaderPhysicsTailBytes =
+    4 + 2 * 8 + 8 + 1 + HeaderSlotTailBytes + HeaderUvTailBytes;
 // 마지막 LOD의 섹션 뒤에 오는 삼각형 묶음 구간(형식·시작·크기)과 물리 꼬리의 byte 수다.
 constexpr usize HeaderSectionTailBytes = 4 + 8 + 8 + HeaderPhysicsTailBytes;
 constexpr usize HeaderConvexCountHighByte = 3;
@@ -428,6 +493,8 @@ TEST(StaticMeshCook_NuggetHeader) {
     physics.trianglesExpected = true;
     REQUIRE(physics.triangleSlots.TryPushBack(HeaderSlotA));
     REQUIRE(physics.triangleSlots.TryPushBack(HeaderSlotB));
+    physics.triangleUvBytes = HeaderUvBytes;
+    physics.triangleUvChannels = HeaderUvChannels;
     Array<uint8> header(allocator);
     const float deviations[1] = {HeaderDeviation};
     REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const float>(deviations),
@@ -453,6 +520,8 @@ TEST(StaticMeshCook_NuggetHeader) {
     REQUIRE(readPhysics.triangleSlots.Size() == 2);
     CHECK(readPhysics.triangleSlots[0] == HeaderSlotA &&
           readPhysics.triangleSlots[1] == HeaderSlotB);
+    CHECK(readPhysics.triangleUvBytes == HeaderUvBytes &&
+          readPhysics.triangleUvChannels == HeaderUvChannels);
     CHECK(readWarnings[0].code == AssetDiagnosticCode::MaterialSlotFallback);
     CHECK(read.lods[0].clusters.offset == 112 && read.lods[0].clusters.byteSize == 24);
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && read.lods[0].vertexCount == 4 &&
@@ -502,7 +571,9 @@ TEST(StaticMeshCook_NuggetHeader) {
                                           outPhysics)
                    .Error() == ErrorCode::CorruptData;
     };
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 9; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept {
+        b[0] = static_cast<uint8>(StaticMeshNuggetHeaderVersion + 1);
+    }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 1; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[4] = 9; }));
     // 축소 오차가 음수다.
@@ -514,10 +585,35 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(rejects([](Array<uint8>& b) noexcept {
         b[b.Size() - HeaderPhysicsTailBytes + HeaderConvexCountHighByte] = 0xff;
     }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderSlotTailBytes - 1] = 2; }));
     CHECK(rejects([](Array<uint8>& b) noexcept {
-        b[b.Size() - HeaderSlotTailBytes] = HeaderSlotCountBeyond;
+        b[b.Size() - HeaderUvTailBytes - HeaderSlotTailBytes - 1] = 2;
     }));
+    CHECK(rejects([](Array<uint8>& b) noexcept {
+        b[b.Size() - HeaderUvTailBytes - HeaderSlotTailBytes] = HeaderSlotCountBeyond;
+    }));
+    // 삼각형 UV: byte 수가 삼각형으로 나뉘지 않음·0, 채널 수가 0·상한 초과·나뉘지 않음.
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderUvTailBytes] += 1; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderUvTailBytes] = 0; }));
+    for (const uint32 channels : {0u, 3u, MeshMaxTexCoords + 1}) {
+        Array<uint8> broken(allocator);
+        REQUIRE(broken.TryAppend(header.View()));
+        broken[broken.Size() - sizeof(uint32)] = static_cast<uint8>(channels);
+        StaticMeshRenderData out(allocator);
+        Array<float> outDeviations(allocator);
+        Array<MeshCookWarning> outWarnings(allocator);
+        StaticMeshNuggetPhysics outPhysics(allocator);
+        CHECK(ReadStaticMeshNuggetHeader(broken.View(), out, outDeviations, outWarnings, outPhysics)
+                  .Error() == ErrorCode::CorruptData);
+    }
+
+    // 삼각형 없이 UV만 있을 수 없다.
+    physics.triangleBytes = 0;
+    physics.triangleSlots.Clear();
+    Array<uint8> orphan(allocator);
+    REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const float>(deviations),
+                                        Span<const MeshCookWarning>(warnings), physics, orphan));
+    CHECK(ReadStaticMeshNuggetHeader(orphan.View(), read, readDeviations, readWarnings, readPhysics)
+              .Error() == ErrorCode::CorruptData);
 }
 
 // 자동 화면 크기(UE 식 — 2.0, 0.75^i)와 색·장치 판정, 처리기 등록.
