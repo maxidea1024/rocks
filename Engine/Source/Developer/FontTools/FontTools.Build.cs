@@ -17,4 +17,7 @@ public sealed class FontTools : EngineModuleRules
     // AssetCooker: CookProcessor. AssetDatabase: AssetImporter and AssetImportContext. Font: the font asset classes and the import options.
     // TextLayout: the font file header reader and the inspection function type.
     protected override string[] PublicDependencies => ["Core", "AssetCooker", "AssetDatabase", "Font", "TextLayout"];
+
+    // Localization: the text of the import options window (section 14.6).
+    protected override string[] PrivateDependencies => ["Localization"];
 }

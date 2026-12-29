@@ -1,6 +1,6 @@
 ## 14. FT4 세부 설계(임포트와 쿠킹)
 
-기준: UE 5.8 `UFontFileImportFactory`·`UFontFactory`(`EF` 5108–5300행), 이 문서의 5장. 5장과 다르게 정한 것은 14.9절에 모았다. 상태: 설계(구현 전).
+기준: UE 5.8 `UFontFileImportFactory`·`UFontFactory`(`EF` 5108–5300행), 이 문서의 5장. 5장과 다르게 정한 것은 14.9절에 모았다. 상태: FT4a–FT4d 구현(빌드·시험 실행 전), FT4e·FT4f 남음.
 
 ### 14.1 지금 상태
 
@@ -104,7 +104,7 @@ UE의 자동 임포트(명령줄)는 묻지 않고, 스크립트가 `BatchCreate
 
 **거리장을 만들 수 없는 face.** 비트맵으로 그리는 face도 받는다. FreeType은 컬러 비트맵이 있으면 윤곽이 함께 있어도 비트맵을 쓴다. 크기가 정해져 있어 거리장을 만들 수 없으므로 임포트가 경고 `FontFaceNotScalable`(detail = face 번호)을 남긴다.
 
-**필수 테이블.** 5.1절의 `maxp`·`head`·`hhea`·`cmap` 검사는 따로 하지 않는다. FreeType이 face를 열 때 앞의 셋을 읽고, 없으면 열기가 실패한다. `cmap`이 없는 face는 글자를 하나도 그리지 못하므로 검사 함수가 유니코드 문자 맵이 있는지 보고, 없으면 `InvalidSource`다. 기호 문자 맵만 있는 옛 기호 글꼴도 거부한다. 실행의 backend는 유니코드 문자 맵만 고르므로(UE도 다른 것을 고르지 않는다) 임포트해도 글자가 하나도 나오지 않는다. 글리프 이름이 있는 글꼴은 FreeType이 유니코드 문자 맵을 만들어 준다.
+**필수 테이블.** 5.1절의 `maxp`·`head`·`hhea`·`cmap` 검사는 임포터가 아니라 위의 검사 함수 `InspectFontFile`이 한다. face를 연 뒤에 앞의 셋이 있는지와 글리프 수를 보고, `cmap`은 유니코드 문자 맵이 있는지로 본다. 하나라도 없으면 글자를 제대로 그리지 못하므로 `InvalidSource`다. 기호 문자 맵만 있는 옛 기호 글꼴도 거부한다. 실행의 backend는 유니코드 문자 맵만 고르므로(UE도 다른 것을 고르지 않는다) 임포트해도 글자가 하나도 나오지 않는다. 글리프 이름이 있는 글꼴은 FreeType이 유니코드 문자 맵을 만들어 준다.
 
 **`subFaceCount`를 저장한다.** 지금은 저장하지 않는 칸(Transient)이라 다시 열면 0이고, Font 검사는 번호의 위쪽 범위를 보지 못한다. 원본을 열어 세려면 쿠킹마다 큰 CJK 파일을 통째로 읽고 풀어야 한다. bulk의 앞부분만 읽는 길은 없다. 그래서 `EditorOnly`로 저장하고 임포트가 채운다. 쿠킹한 패키지에는 없고, 실행 중의 검사는 지금처럼 "검사하지 못함"이다.
 
@@ -129,7 +129,7 @@ UE의 자동 임포트(명령줄)는 묻지 않고, 스크립트가 `BatchCreate
 **`FontCookProcessor`**
 
 1. 참조한 FontFace는 Hard 의존이라 이미 열려 있다. 하위 face 번호는 그 `subFaceCount`로 검사하고 원본은 읽지 않는다. 수를 모르면(0) 쿠킹에서는 잘못으로 다룬다.
-2. `ValidateFont`의 잘못을 모두 로그에 남긴다. 줄마다 에셋 경로, 부분(기본·대체·보조 몇 번째), 번호, 설명이 든다. `IsFontError`인 것이 있으면 `InvalidFontAsset`(detail = 첫 잘못의 종류)으로 실패한다.
+2. `ValidateFont`의 잘못을 모두 로그에 남긴다. 줄마다 에셋 경로, 부분(기본·대체·보조 몇 번째), 번호, 설명이 든다. 하나라도 있으면(알림인 `SubFaceCountUnknown`도 포함) `InvalidFontAsset`(detail = 첫 잘못의 종류)으로 실패한다.
 3. 값은 그대로 쓴다. Prebaked의 페이지는 텍스처 처리기가 쿠킹한다.
 
 FontFace의 원본이 바뀌면 그것을 가리키는 Font도 다시 검사해야 한다. Hard 의존의 cookKey가 참조하는 쪽으로 퍼지므로 따로 할 일이 없다.
@@ -138,10 +138,14 @@ FontFace의 원본이 바뀌면 그것을 가리키는 Font도 다시 검사해�
 
 ### 14.6 에디터(FT4d)
 
-1. **임포트 옵션 창.** `FontFaceImporter`가 `PreviewOptions`로 답하고 Asset Browser의 창(RocksStrata 23.10절)이 그린다. 제목은 "Font Face Import Options", 칸은 "Create Font Asset"(Yes·No·Only If Missing)이다. collection이면 "One Typeface Entry per Face"(No·Yes)를 더한다. 표에는 face마다 번호, family, style을 보인다. 창은 이름이 겹치는지 묻기 전에 뜬다. 겹쳐서 Overwrite를 고르면 재임포트라 Font를 만들지 않으므로, "Create Font Asset" 아래에 "Only new font faces get a Font asset. Overwriting keeps existing Font assets."를 늘 보인다.
-2. **나머지에도 적용.** UE의 창에는 Yes All과 No All이 있다. 글꼴 여러 개를 한 번에 놓는 일이 흔하므로 창에 확인란 "Apply to All Font Files"를 둔다. `AssetImportOptionPreview::applyToAllLabel`이 비지 않은 임포터만 보이고, 그 임포터의 뒤 파일이 있을 때만 켤 수 있다. 켜고 [Import]를 누르면 같은 임포터의 나머지 파일은 묻지 않고 같은 답을 쓴다. 답은 (칸 경로, 값)의 사본으로 임포터마다 두고(창의 글을 빌리지 않는다) 묶음의 처음과 끝에 비운다. 그 파일에 없는 칸의 답은 버린다. 거꾸로 앞에서 묻지 않은 칸이 있는 파일(단일 글꼴 뒤의 collection)은 창을 다시 띄우고, 앞의 답을 처음 값으로 둔다.
+1. **임포트 옵션 창.** `FontFaceImporter`가 `PreviewOptions`로 답하고 Asset Browser의 창(RocksStrata 23.10절)이 그린다. 제목은 "Font Face Import Options", 칸은 "Create Font Asset"(Yes·No·Only If Missing)이다. collection이면 "One Typeface Entry per Face"(No·Yes)를 더한다. 표에는 face마다 번호, family, style을 보인다. 창은 이름이 겹치는지 묻기 전에 뜬다. 겹쳐서 Overwrite를 고르면 재임포트라 Font를 만들지 않으므로, "Create Font Asset" 아래에 "Only new font faces get a Font asset. Overwriting keeps existing Font assets."를 늘 보인다. 칸 아래의 안내는 새 칸 `AssetImportOptionRow::note`다. 창은 비지 않은 안내를 폭에 맞춰 줄을 나누어 보인다. 파일을 읽고 고르는 검사는 임포트와 같은 함수를 쓴다. 그래서 열 수 없는 파일은 창 없이 같은 까닭으로 실패한다.
+2. **나머지에도 적용.** UE의 창에는 Yes All과 No All이 있다. 글꼴 여러 개를 한 번에 놓는 일이 흔하므로 창에 확인란 "Apply to All Font Files"를 둔다. `AssetImportOptionPreview::applyToAllLabel`이 비지 않은 임포터이고 그 임포터의 뒤 파일이 있을 때만 단추 줄 위에 보인다(이름 충돌 창의 "Apply to all remaining"과 같은 자리와 규칙). 켜고 [Import]를 누르면 같은 임포터의 나머지 파일은 묻지 않고 같은 답을 쓴다. 답은 (칸 경로, 값)의 사본으로 임포터마다 두고(창의 글을 빌리지 않는다) 묶음의 처음과 끝에 비운다. 그 파일에 없는 칸의 답은 버린다. 거꾸로 앞에서 묻지 않은 칸이 있는 파일(단일 글꼴 뒤의 collection)은 창을 다시 띄우고, 앞의 답을 고른 채로 둔다. 확인란도 켜져 있다. [Reset to Default]는 앞의 답이 아니라 임포터의 처음 값으로 되돌린다. 끄고 [Import]를 누르면 기억한 답을 버리고 다음 파일부터 다시 묻는다. 기억한 값이 그 파일의 후보에 없어도 다시 묻는다.
 3. **새로 만들기.** Asset Browser의 새로 만들기 메뉴 UI 갈래에 "Font"를 둔다(UE `UFontFactory`). 빈 OnDemand Font다. FontFace는 파일 없이 만들 수 없으므로 메뉴에 두지 않는다(UE와 같다).
-4. **열린 Font가 가리키는 face의 재임포트.** Font를 열면 FontFace도 함께 열린다. 콘텐츠 브라우저의 Overwrite와 Reimport는 주 출력을 닫고 하므로 그때마다 `Busy`로 거부된다. 다른 열린 패키지가 가리키는 주 출력은 에셋 창의 재임포트처럼 열린 채 재임포트(`ReimportOpen`)한다. 그 함수가 실행 취소 기록도 남긴다.
+4. **열린 Font가 가리키는 face의 재임포트.** Font를 열면 FontFace도 함께 열린다. 콘텐츠 브라우저의 Overwrite와 Reimport는 주 출력을 닫고 하므로 그때마다 `Busy`로 거부된다. 다른 열린 패키지가 가리키는 주 출력은 에셋 창의 재임포트처럼 열린 채 재임포트(`ReimportOpen`)한다. 그 함수가 실행 취소 기록도 남긴다. 고른 옵션을 받는 `ReimportOpen(path, newSource, options, editing, report)`을 더한다.
+   - 판정은 세션 `Reimport`가 한다. 닫을 패키지(주 출력과 같은 기록의 출력) 밖의 열린 패키지가 그 가운데 하나라도 가리키면 닫을 수 없으므로 열린 채 한다. 그 밖에는 지금처럼 닫고 저장까지 한다. 글꼴만의 규칙이 아니다. 열린 머티리얼이 쓰는 텍스처, 열린 레벨이 쓰는 메시도 같다.
+   - 편집 기반은 셸이 `SetReimportEditing`으로 건다(`ShellAssetEditing`의 시작과 끝). 걸지 않은 세션(명령 도구)은 지금처럼 `ReferencedBy`로 거부한다.
+   - 열린 채 한 재임포트는 저장하지 않는다(UE와 같다). 보고의 `keptOpen`이 참이고 로그가 저장할 것이 남았다고 적는다. 저장하지 않은 편집을 버리지 않으므로 버릴지 묻지 않는다.
+   - 끌기나 열린 편집 때문에 시작하지 못하면 `editInProgress`다. 다른 프로세스의 잠금과 같은 `Busy`라서 갈라야 까닭을 바르게 보인다.
 5. 글꼴 편집기 화면은 UT4다. 그 전에는 일반 에셋 창에서 고친다.
 
 ### 14.7 UiDemo(FT4e)
@@ -176,7 +180,7 @@ FT4f는 FT4e 다음에 한다. FT7을 막지 않는다.
 | 쿠킹이 빈 참조 규칙(FP6)을 기다림 | 지금 규칙으로 됨 | 로더가 이미 빈 참조를 받는다 |
 | 쿠킹 geometry를 FT4에 | FT2f와 함께 | 14.8절 |
 | 열지 못한 파일은 `InvalidFormat` | `InvalidSource` | 다른 임포터와 같은 진단이다 |
-| 필수 테이블 넷을 검사 | FreeType의 열기와 유니코드 문자 맵 유무로 대신함. 글자에 쓰는 테이블이 파일 끝을 넘는지는 직접 봄 | 14.4절 |
+| 필수 테이블 넷을 검사 | 연 뒤에 `head`·`hhea`·`maxp`와 글리프 수, 유니코드 문자 맵을 봄. 글자에 쓰는 테이블이 파일 끝을 넘는지는 직접 봄 | 14.4절 |
 | 기호 글꼴을 말하지 않음 | 기호 문자 맵만 있는 글꼴은 거부 | 실행에서 글자가 나오지 않는다 |
 | 두 처리기의 에셋 너겟 키 | 너겟을 쓰지 않음 | byte를 옮기기만 하므로 패키지 cookKey로 충분하다. FT4f가 geometry와 함께 정한다 |
 | 같은 SHA-256이면 재임포트가 아무것도 하지 않음 | 임포트 서비스의 공용 규칙을 따름(다시 넣고 저장) | 옵션이나 임포터 판이 달라졌을 수 있고, 다른 에셋과 같다 |
@@ -193,5 +197,5 @@ FT4f는 FT4e 다음에 한다. FT7을 막지 않는다.
 - **FT4a**: 새 임포트의 독립 에셋에 기록과 ImportOwner가 없음, 저장 차례와 실패마다의 되돌리기(할당·파일 쓰기), 이름 규칙(차 있음·별칭·열린 새 패키지·디스크에만 있음·예약 경로·64 byte에 가까운 이름), `SkipExisting`, 재임포트에서 거부, 상한, 묶음 임포트, 재임포트에 고아 경고가 없음, Font가 다른 face를 가리키면 처음 FontFace를 지울 수 있음, 임포트 → 실행 취소 → 다시 하기(Replace 묶음 포함, EditorTests).
 - **FT4b**: 확장자 넷과 내용 판정, 어긋난 확장자의 경고, 잘린 파일을 byte마다, WOFF 거부, 글꼴이 아닌 파일, 검사 함수 없음, 다른 스레드의 검사, face의 offset이 큰 collection, 옵션 셋, `entryPerSubFace`의 이름 겹침, 재임포트가 설정과 Font를 건드리지 않음(지운 Font가 되살아나지 않음), face 수 줄어듦, 손상된 새 원본이면 기존 에셋 그대로, 검사 중 할당 실패는 손상이 아니라 `OutOfMemory`.
 - **FT4c**: 로딩 방식 셋의 배치와 압축 여부, 쿠킹 → 로드 → 글자 재기, 서버 쿠킹의 빈 참조와 로드, 검사의 거부와 로그, 번호 초과와 `subFaceCount` 0·불일치, 준비 스레드에서 쿠킹, 실패 뒤 에디터 객체 그대로, 두 번 쿠킹의 byte 같음, FontFace가 바뀌면 Font를 다시 쿠킹.
-- **FT4d**: 창의 칸과 처음 값, 나머지에도 적용(다른 임포터가 섞임, 단일 뒤의 collection은 다시 물음, 고른 No가 뒤 파일에 적용됨, 중간 취소), 새 Font.
+- **FT4d**: 창의 칸과 처음 값, 안내 글, 나머지에도 적용(다른 임포터가 섞임, 단일 뒤의 collection은 다시 물음, 고른 No가 뒤 파일에 적용됨, 끄면 다시 물음, 후보에 없는 값, 중간 취소, 다음 임포트에 남지 않음), 새 Font, 열린 패키지가 가리키는 주 출력의 재임포트(값·옵션·실행 취소·저장하지 않은 편집·끌기 중 거부, 편집 기반이 없으면 지금처럼 거부).
 - **FT4e**: 14.7절 5항과 스냅샷 직접 확인.

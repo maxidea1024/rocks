@@ -314,7 +314,7 @@ public abstract class TestsModule : ModuleRules
         // profile and make a lighting data asset. PhysicsAssets: the shell asset kind tests create physical materials and masks.
         // The lighting view feed tests (Docs/Design/Ignis section 14.19.8, IG7g5b) adopt a level with baked lighting through the registry
         // fixture of StaticLightingWorld.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Material",
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Font", "Material",
             "ObjectSerialization", "PhysicsAssets", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "StaticLighting", "StaticLightingWorld", "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],

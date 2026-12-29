@@ -4,6 +4,7 @@
 #include "AssetBrowserActionKind.h"
 #include "AssetBrowserActionResult.h"
 #include "AssetBrowserImportItem.h"
+#include "AssetBrowserImportOptionsMemory.h"
 #include "AssetBrowserPrompter.h"
 
 #include <AssetDatabase/AssetImportPreview.h>
@@ -186,8 +187,10 @@ public:
     // Both다(Info). 세션이 열린 dirty로 거부하면 편집 버리기를 한 번만 묻는다. 고를 것을 답하는
     // 임포터면(previewsOptions — VDB) 파일마다 먼저 prompter ChooseImportOptions로 묻고, 이어지는
     // 번호의 파일들을 시퀀스 하나로 가져가면 files에 함께 든 그 파일들은 따로 가져오지
-    // 않는다(23.10절). 한 파일 실패는 줄로 모으고 다음 파일로 가며, 끝에 줄이 있으면
-    // ShowImportFailures 한 번이다. 결과 select는 성공한 주 출력들이다.
+    // 않는다(23.10절). 임포터가 "나머지에도 적용" 이름을 주면(글꼴) 그 답을 켠 뒤의 같은 임포터
+    // 파일은 묻지 않는다. 답하지 않은 칸이 생기거나 고른 값이 후보에 없으면 다시 묻는다. 답은 이
+    // 임포트가 끝나면 버린다(Docs/Design/Font 14.6절 2). 한 파일 실패는 줄로 모으고 다음 파일로
+    // 가며, 끝에 줄이 있으면 ShowImportFailures 한 번이다. 결과 select는 성공한 주 출력들이다.
     //
     // 사용 예(끌어 놓기):
     //   StringView files[] = {"D:/Art/Rock.png", "D:/Art/Tree.png"};
@@ -285,8 +288,11 @@ private:
     ImportStep StartImport(const ImportProgress& progress) noexcept;
     // from부터 따로 가져올 파일 수다(앞 항목의 시퀀스에 든 파일은 뺀다).
     usize ImportsFrom(usize from) const noexcept;
-    // 임포트 창을 묻는다(물었으면 Wait, 원본을 읽지 못하면 실패 줄과 Advance).
-    ImportStep AskImportOptions(const ImportProgress& progress) noexcept;
+    // 임포트 창을 묻는다(물었으면 Wait, 원본을 읽지 못하면 실패 줄과 Advance). 앞 파일의 답을
+    // 쓰기로 해 물을 것이 없으면 비어 있다(그대로 이어서 가져온다).
+    Optional<ImportStep> AskImportOptions(const ImportProgress& progress) noexcept;
+    // 지금 파일 뒤에 importer로 따로 가져올 파일이 있는지다.
+    bool HasLaterImport(const AssetImporter& importer) const noexcept;
     void AnswerImportOptions(AssetBrowserImportOptionsAnswer answer) noexcept;
     // 지금 항목의 물음에 답했다. choice가 있으면 충돌 답이다. 바퀴를 다시 돌아 진행 창 안에서
     // 가져온다(23.9절 1).
@@ -311,6 +317,8 @@ private:
     // report_의 진단으로 사유를 가른 실패 줄이다(Locked·Failed).
     void AddImportFailure(StringView source, ErrorCode error) noexcept;
     void LogImportWarnings(StringView source) noexcept;
+    // 다른 열린 에셋이 써서 닫지 않고 재임포트했으면 저장할 것이 남았다고 적는다.
+    void LogKeptOpen() const noexcept;
     void FinishImports() noexcept;
     void RunReimports() noexcept;
     // path 하나를 file로 읽는다(ReimportWithFile·ImportInto — action은 문구만 가른다).
@@ -337,6 +345,8 @@ private:
     String importFolder_;
     // 지금 항목의 임포트 창 내용이다(답한 뒤 가져올 때까지 산다).
     Optional<AssetImportOptionPreview> importOptions_;
+    // "나머지에도 적용"을 켠 답이다. 임포트 하나가 끝나면 비운다.
+    AssetBrowserImportOptionsMemory importMemory_;
     // 지금 항목의 물음에 답했는지와, 충돌·편집 버리기 물음 뒤 할 일이다. 답한 항목은 바퀴 머리의
     // 취소 확인을 건너뛴다(23.9절 3).
     bool importAnswered_ = false;

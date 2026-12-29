@@ -71,6 +71,8 @@ struct AssetOperationReport {
         closedPackage = false;
         discardedEdits = false;
         unsavedEdits = false;
+        keptOpen = false;
+        editInProgress = false;
         recorded = false;
         staleRecord = false;
         droppedStep = false;
@@ -108,6 +110,12 @@ struct AssetOperationReport {
     bool discardedEdits = false;
     // Normal·Force 삭제가 열린 dirty 패키지라 거부했다(Busy — 화면은 버리기를 묻는다).
     bool unsavedEdits = false;
+    // 재임포트가 에셋을 닫지 않고 열린 객체를 고쳤다(다른 열린 패키지가 가리켜 닫을 수 없다). 고친
+    // 것은 저장하지 않은 채 dirty이고 편집 기록(Transaction)으로 되돌린다.
+    bool keptOpen = false;
+    // 끌기나 열린 편집 때문에 열린 채 재임포트를 시작하지 못했다(Busy — 다른 프로세스의 프로젝트
+    // 잠금과 가른다).
+    bool editInProgress = false;
     // 성공한 조작의 단계를 되돌리기 기록부에 남겼다(22.5절 ST8a5a 2 — 휴지통 파일이 없는 삭제·기록
     // 할당 실패면 거짓, 되돌리기·다시 하기 자체는 늘 거짓. 묶음 안이면 대기 기록에 붙었다는
     // 뜻이다).

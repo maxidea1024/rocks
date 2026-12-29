@@ -195,6 +195,21 @@ public:
         closer_ = closer;
     }
 
+    // 닫을 수 없는 에셋(다른 열린 패키지가 가리킨다)을 열린 채 재임포트할 때 쓸 편집 기반을 건다
+    // (Docs/Design/Font 14.6절 4). 이 세션 집합(Packages)의 것이어야 한다. null이면 뗀다: 그런
+    // 재임포트는 Busy와 진단 ReferencedBy로 거부한다. editing은 걸려 있는 동안 산다.
+    //
+    // 사용 예(셸):
+    //   session.SetReimportEditing(&editing);   // 편집 기반을 시작한 뒤
+    //   ... session.SetReimportEditing(nullptr); // 편집 기반을 부수기 전
+    void SetReimportEditing(AssetEditing* editing) noexcept {
+        reimportEditing_ = editing;
+    }
+
+    AssetEditing* ReimportEditing() const noexcept {
+        return reimportEditing_;
+    }
+
     // 조작 넷(STD48)이다. 순서: 쓰기 구간 → 열린 패키지 처리 → 서비스 → 구간 닫기. report는 처음에
     // 비우고 결과·진단·경고를 담는다. 성공하면 되돌리기 단계 하나를 남긴다(report.recorded — 묶음
     // 안이면 묶음 기록에 붙는다).
@@ -457,6 +472,9 @@ public:
     // Busy(dirty·closer 거부), BeginWrite·서비스의 오류(기록 없음·참조 기록 InvalidArgument 등).
     // options는 기록한 옵션 위에 덧씌울 대입이다(23.10절 — 충돌 Overwrite가 창에서 고른 값).
     // 임포트 기록이 없는 에셋도 CanImportInto가 참이고 newSource를 주면 처음 임포트한다.
+    // 닫아야 할 출력을 그 밖의 열린 패키지가 가리키면(열린 Font가 쓰는 FontFace) 닫을 수 없다.
+    // SetReimportEditing으로 건 편집 기반이 있으면 ReimportOpen으로 하고 report.keptOpen이 참이다:
+    // 저장하지 않은 편집을 버리지 않고, 저장하지 않는다. 없으면 Busy와 진단 ReferencedBy다.
     Result<void> Reimport(StringView path, StringView newSource, bool discardChanges,
                           AssetOperationReport& report) noexcept {
         return Reimport(path, newSource, {}, discardChanges, report);
@@ -481,8 +499,16 @@ public:
     //   AssetOperationReport report(allocator);
     //   if (auto done = session.ReimportOpen("/Game/Rock", {}, editing, report); !done) { ... }
     //   ... 사용자가 Ctrl+Z를 누르면 editing.History().Undo() ...
+    // options는 Reimport와 같다. 끌기나 열린 편집 때문에 시작하지 못하면 Busy와
+    // report.editInProgress다.
     Result<void> ReimportOpen(StringView path, StringView newSource, AssetEditing& editing,
-                              AssetOperationReport& report) noexcept;
+                              AssetOperationReport& report) noexcept {
+        return ReimportOpen(path, newSource, {}, editing, report);
+    }
+
+    Result<void> ReimportOpen(StringView path, StringView newSource,
+                              Span<const reflection_text::TextAssignment> options,
+                              AssetEditing& editing, AssetOperationReport& report) noexcept;
     // ReimportStatus: path를 다시 임포트할 원본이 있는지 본다(내용은 견주지 않는다 — 원본마다 상태
     // None·MissingSource·InvalidSource). 열려 있으면 메모리의 기록을, 아니면 파일의 기록을 본다.
     // 화면이 재임포트 앞에 불러 원본이 없으면 파일을 묻는다. path는 지금 경로다(옛 경로의 별칭을
@@ -658,9 +684,13 @@ private:
     // 때문에 닫지 않게, 22.5절).
     Result<void> CheckTrashSlot(AssetMount mount, AssetId id,
                                 AssetOperationReport& report) noexcept;
-    // Reimport 전에 path(주 출력 id)와 같은 owner의 열린 출력을 닫는다(ClosePackages).
-    Result<void> CloseForReimport(AssetId owner, bool discardChanges,
-                                  AssetOperationReport& report) noexcept;
+    // 주 출력 owner의 재임포트가 닫을 후보를 ids에 모은다(주 출력, 그 기록의 출력, 같은 owner의
+    // 참조 기록 항목, 주 출력을 EditorOnly로 참조하는 dirty 패키지). 오류: 할당 실패.
+    Result<void> CollectReimportPackages(AssetId owner, Array<AssetId>& ids) noexcept;
+    // ids 밖의 열린 패키지가 ids 가운데 하나를 가리키는지다. 가리키면 target에 가리킨 것,
+    // referencer에 가리키는 것을 둔다. 오류: 할당 실패.
+    Result<bool> FindOutsideReferencer(Span<const AssetId> ids, AssetId& target,
+                                       AssetId& referencer) noexcept;
     // ids 중 열린 패키지를 모두 닫는다(재임포트 전·임포트 undo 전 — 23장 STD51). 하나라도
     // dirty인데 discardChanges가 아니면 아무것도 닫지 않고 Busy와 report.unsavedEdits·id·path다.
     // ids 밖의 열린 패키지가 가리켜도 아무것도 닫지 않고 Busy와 진단 ReferencedBy다. ids끼리의
@@ -705,6 +735,7 @@ private:
     PackageReadOptions read_;
     AssetDatabaseLock lock_;
     AssetPackageCloser* closer_ = nullptr;
+    AssetEditing* reimportEditing_ = nullptr;
     // 설정의 타입 Registry다(새 레벨 본문 인코딩 — CreateLevel).
     TypeRegistry* types_ = nullptr;
     NamePool* names_ = nullptr;

@@ -1,5 +1,5 @@
 #include "FontEntryNames.h"
-#include "FontToolsLog.h"
+#include "FontFileCheck.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
@@ -8,7 +8,6 @@
 #include <Font/FontFaceImportOptions.generated.h>
 #include <FontTools/FontFaceImporter.h>
 #include <Object/ObjectRegistry.h>
-#include <TextLayout/FontFileInfo.h>
 
 namespace rocks {
 
@@ -53,40 +52,17 @@ bool MismatchesExtension(StringView path, text::FontFileKind kind) noexcept {
 Result<void> CheckFontFile(AssetImportContext& context, const AssetImportSource& source,
                            text::FontFileInspector inspector,
                            Array<text::FontFaceInfo>& faces) noexcept {
-    auto file = text::ReadFontFileInfo(source.bytes);
-    if (!file) {
-        const bool unsupported = file.Error() == ErrorCode::Unsupported;
-        Log::Error(LogFontTools, "'{Path}' cannot be imported: {Reason}", source.path,
-                   unsupported ? "it is not a TrueType or OpenType font file"
-                               : "the font file is truncated or corrupt");
-        return context.Fail(unsupported ? AssetDiagnosticCode::UnsupportedSourceFormat
-                                        : AssetDiagnosticCode::InvalidSource,
-                            file.Error());
+    text::FontFileKind kind{};
+    font_import::FontFileProblem problem;
+    if (auto read = font_import::ReadFontFaces(source, inspector, faces, kind, problem); !read) {
+        return problem.code == AssetDiagnosticCode::None
+                   ? Move(read)
+                   : context.Fail(problem.code, read.Error(), problem.detail);
     }
 
-    if (auto inspected = inspector(context.Registry().ObjectAllocator(), source.bytes, faces);
-        !inspected) {
-        if (inspected.Error() != ErrorCode::CorruptData) {
-            return inspected;
-        }
-
-        Log::Error(LogFontTools, "'{Path}' cannot be imported: sub-face {Index} cannot be used",
-                   source.path, faces.Size());
-        return context.Fail(AssetDiagnosticCode::InvalidSource, inspected.Error(), faces.Size());
-    }
-
-    if (faces.Size() != file.Value().faceCount) {
-        Log::Error(LogFontTools,
-                   "'{Path}' cannot be imported: it declares {Declared} sub-faces but {Opened} "
-                   "can be opened",
-                   source.path, file.Value().faceCount, faces.Size());
-        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData,
-                            faces.Size());
-    }
-
-    if (MismatchesExtension(source.path, file.Value().kind)) {
-        if (auto warned = context.Warn(AssetDiagnosticCode::FontExtensionMismatch,
-                                       static_cast<uint64>(file.Value().kind));
+    if (MismatchesExtension(source.path, kind)) {
+        if (auto warned =
+                context.Warn(AssetDiagnosticCode::FontExtensionMismatch, static_cast<uint64>(kind));
             !warned) {
             return warned;
         }
@@ -223,19 +199,13 @@ FontFaceImporter::FontFaceImporter() noexcept {
     info_.outputType = TypeIdOf<FontFace>();
     info_.optionsType = TypeIdOf<FontFaceImportOptions>();
     info_.extensions = Span<const StringView>(FontFaceExtensions);
+    info_.previewsOptions = true;
 }
 
 Result<void> FontFaceImporter::Import(AssetImportContext& context) noexcept {
     const Span<const AssetImportSource> sources = context.Sources();
     if (sources.Size() != 1) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (inspector_ == nullptr) {
-        Log::Error(LogFontTools,
-                   "Font files cannot be imported because this program did not set the function "
-                   "that opens font faces (FontFaceImporter::SetInspector)");
-        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     FontFaceImportOptions options;

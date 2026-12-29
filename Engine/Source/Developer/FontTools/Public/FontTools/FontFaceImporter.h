@@ -45,6 +45,12 @@ public:
     // 번호), 재임포트에서 face가 줄어듦 FontFaceCountReduced(detail = 새 수).
     Result<void> Import(AssetImportContext& context) noexcept override;
 
+    // 에디터 임포트 창의 칸(Font를 만들지, 하위 face마다 entry를 둘지)과 하위 face 표다. 오류는
+    // Import의 검사와 같다. 까닭은 로그에 적는다.
+    Result<void> PreviewOptions(const AssetImportSource& source,
+                                AssetImportOptionPreview& out) noexcept override;
+    Text OptionsHeading() const noexcept override;
+
 private:
     AssetImporterInfo info_;
     text::FontFileInspector inspector_ = nullptr;

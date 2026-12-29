@@ -76,9 +76,10 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      true},
     {"WidgetAsset", Loc("AssetKind.WidgetAsset", "Widget"), KindIcon("AssetBrowser/WidgetAsset"),
      ui::ThemeSlot::AccentBlue, AssetCategory::UI},
-    // 글꼴이다. 새로 만들기와 파일 가져오기는 글꼴 임포터가 맡는다(Docs/Design/Font 5장).
+    // 글꼴이다(Docs/Design/Font 14.6절). 빈 Font는 만들 수 있고(UE UFontFactory), FontFace는 글꼴
+    // 파일을 가져와야 생긴다.
     {"Font", Loc("AssetKind.Font", "Font"), KindIcon("AssetBrowser/Font"),
-     ui::ThemeSlot::AccentYellow, AssetCategory::UI},
+     ui::ThemeSlot::AccentYellow, AssetCategory::UI, true},
     {"FontFace", Loc("AssetKind.FontFace", "Font Face"), KindIcon("AssetBrowser/Font"),
      ui::ThemeSlot::AccentYellow, AssetCategory::UI},
     // 지형 칠하기 층 정보다(UE ULandscapeLayerInfoObject "Landscape Layer Info" — 편집기 없이 일반

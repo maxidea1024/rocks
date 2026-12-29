@@ -1,12 +1,16 @@
 #include "../../../Runtime/TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
 #include "../../AssetDatabase/Tests/AssetImportSceneTestSupport.h"
 
+#include <AssetDatabase/AssetImportPreview.h>
 #include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Font/Font.generated.h>
 #include <Font/FontFace.generated.h>
 #include <Font/FontModule.h>
 #include <FontTools/FontFaceImporter.h>
+#include <Localization/TextContext.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TextLayout/FontFileInfo.h>
 #include <TextLayoutBackend/InspectFontFile.h>
 
@@ -78,6 +82,14 @@ struct FontImportScene {
         failure = AssetDiagnostic{};
         auto done = service.Import(scene.lock, path, inputs, {}, options.list.View(), diagnostics,
                                    result, &warnings, &failure);
+        return done ? ErrorCode::None : done.Error();
+    }
+
+    // 마지막에 둔 원본의 임포트 창 내용이다.
+    ErrorCode Preview(AssetImportOptionPreview& out) noexcept {
+        const String file = scene.Absolute(env.allocator, source.View());
+        failure = AssetDiagnostic{};
+        auto done = service.PreviewImportOptions(file.View(), importer, {}, out, &failure);
         return done ? ErrorCode::None : done.Error();
     }
 
@@ -172,6 +184,30 @@ struct FontImportScene {
 };
 
 constexpr StringView DefaultEntry[] = {"Default"};
+
+// 원문 문맥으로 푼 문구가 expected인지다.
+bool Shows(const Text& text, StringView expected) noexcept {
+    SourceTextContextProvider source;
+    auto shown = ResolveText(text, source.Acquire());
+    return shown && shown.Value().value.View() == expected;
+}
+
+// 칸의 후보 값들이 values 순서인지다.
+bool Offers(const AssetImportOptionPreview& preview, usize row,
+            std::initializer_list<StringView> values) noexcept {
+    const auto& choices = preview.choiceLists[preview.rows[row].choiceList].choices;
+    usize at = 0;
+    for (const StringView value : values) {
+        if (at == choices.Size() || !(choices[at].value.View() == value) ||
+            choices[at].label.IsEmpty()) {
+            return false;
+        }
+
+        ++at;
+    }
+
+    return at == choices.Size();
+}
 
 } // namespace
 
@@ -391,6 +427,103 @@ TEST(FontFaceImporter_Reimport) {
     REQUIRE(at.Put(CollectionPath, "Many.ttc") && at.Reimport("/Game/Many") == ErrorCode::None);
     CHECK(at.warnings.IsEmpty() && at.IsFace("/Game/Many", 2) &&
           !at.scene.files.Has("Content/Many_Font.rasset"));
+}
+
+// 임포트 창의 내용이다(14.6절 1): 하위 face가 하나면 칸도 하나다. 처음 값은 옵션 없이 가져올 때와
+// 같고, 창의 값을 그대로 옵션으로 써도 결과가 같다.
+TEST(FontFaceImporter_PreviewsOptions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    FontImportScene at(env, sources, "font-preview");
+    REQUIRE(at.ready && at.importer.Info().previewsOptions);
+    CHECK(Shows(at.importer.OptionsHeading(), "Import font file"));
+
+    AssetImportOptionPreview single(env.allocator);
+    REQUIRE(at.Put(RobotoPath, "One.ttf") && at.Preview(single) == ErrorCode::None);
+    REQUIRE(single.IsValid() && single.CanImport() && single.rows.Size() == 1 &&
+            single.groups.Size() == 1 && single.table.RowCount() == 1);
+    CHECK(Shows(single.title, "Font Face Import Options") &&
+          Shows(single.applyToAllLabel, "Apply to All Font Files") &&
+          Shows(single.groups[0].title, "Font Asset"));
+    CHECK(single.rows[0].path.View() == "createFont" && single.rows[0].selected == 0 &&
+          !single.rows[0].note.IsEmpty() && Offers(single, 0, {"Yes", "No", "IfMissing"}));
+    CHECK(Shows(single.table.cells[0], "0.") && Shows(single.table.cells[1], "Roboto") &&
+          Shows(single.table.cells[2], "Regular"));
+
+    AssetImportOptionPreview many(env.allocator);
+    REQUIRE(at.Put(CollectionPath, "Many.ttc") && at.Preview(many) == ErrorCode::None);
+    REQUIRE(many.IsValid() && many.rows.Size() == 2 && many.groups[0].rowCount == 2 &&
+            many.table.RowCount() == 2);
+    CHECK(many.rows[1].path.View() == "entryPerSubFace" && many.rows[1].selected == 0 &&
+          many.rows[1].note.IsEmpty() && Offers(many, 1, {"false", "true"}));
+    CHECK(Shows(many.table.cells[3], "1.") && Shows(many.table.cells[4], "Noto Naskh Arabic") &&
+          Shows(many.table.cells[5], "Regular"));
+
+    // 창에서 고른 값이 그대로 옵션이다. 후보마다 임포트가 받는다.
+    const String file = at.scene.Absolute(env.allocator, at.source.View());
+    const AssetImportSourceInput inputs[] = {{DefaultImportSourceRole, file.View()}};
+    for (usize create = 0; create < 3; ++create) {
+        many.rows[0].selected = create;
+        many.rows[1].selected = 1;
+        Array<reflection_text::TextAssignment> chosen(env.allocator);
+        REQUIRE(many.Assignments(chosen));
+        auto path = TryFormat(env.allocator, "/Game/Chosen{}", create);
+        REQUIRE(path && at.service.Import(at.scene.lock, path.Value().View(), inputs,
+                                          at.importer.Info().name, chosen.View(), at.diagnostics,
+                                          at.result, &at.warnings, &at.failure));
+        const usize fonts = create == 1 ? 0 : 1;
+        REQUIRE(at.result.companions.Size() == fonts);
+        const StringView names[] = {"Roboto Regular", "Noto Naskh Arabic Regular"};
+        CHECK(fonts == 0 || at.IsFont(at.result.companions[0].path.View(), at.result.id, names));
+    }
+}
+
+// 가져올 수 없는 파일은 창 없이 임포트와 같은 까닭으로 거부한다. 실패는 out을 바꾸지 않는다.
+TEST(FontFaceImporter_PreviewRefusals) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    FontImportScene at(env, sources, "font-preview-bad");
+    REQUIRE(at.ready);
+    AssetImportOptionPreview out(env.allocator);
+    REQUIRE(at.Put(WoffPath, "Bad.ttf"));
+    CHECK(at.Preview(out) == ErrorCode::Unsupported &&
+          at.failure.code == AssetDiagnosticCode::UnsupportedSourceFormat && out.rows.IsEmpty());
+    REQUIRE(at.Put(OpenTypePath, "Bad.otf") && at.bytes.TryResize(at.bytes.Size() / 2) &&
+            at.PutBytes("Bad.otf"));
+    CHECK(at.Preview(out) == ErrorCode::CorruptData &&
+          at.failure.code == AssetDiagnosticCode::InvalidSource && out.rows.IsEmpty());
+
+    REQUIRE(at.Put(OpenTypePath, "Bad.otf"));
+    at.importer.SetInspector(nullptr);
+    CHECK(at.Preview(out) == ErrorCode::Unsupported && out.rows.IsEmpty());
+}
+
+TEST(FontFaceImporter_PreviewAllocationFailures) {
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    REQUIRE(textlayouttest::ReadTestFile(CollectionPath, bytes));
+    FontFaceImporter importer;
+    importer.SetInspector(&text::InspectFontFile);
+    const AssetImportSource source{.path = "Many.ttc", .bytes = bytes.View()};
+    test::NFailAllocator failing(allocator);
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; !finished; ++attempt) {
+        AssetImportOptionPreview out(failing);
+        failing.FailOnAttempt(attempt);
+        auto done = importer.PreviewOptions(source, out);
+        finished = done.IsOk();
+        failing.DisableFailure();
+        CHECK(finished ? out.IsValid() && out.table.RowCount() == 2
+                       : done.Error() == ErrorCode::OutOfMemory);
+        failures += finished ? 0 : 1;
+    }
+
+    CHECK(failures > 0);
 }
 
 TEST(FontFaceImporter_Registration) {

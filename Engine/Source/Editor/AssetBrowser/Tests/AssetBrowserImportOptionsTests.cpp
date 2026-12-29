@@ -1,7 +1,10 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetImportSequenceTestSupport.h"
 #include "AssetBrowserActionsTestSupport.h"
 
+#include "../Private/Actions/AssetBrowserImportOptionsMemory.h"
+
 #include <Base/Compiler.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 임포트 창 흐름 시험이다(Docs/Design/RocksStrata 23.10절 9): 끌어 놓은 시퀀스 파일 묶기와 이름, 창
@@ -37,8 +40,10 @@ constexpr int32 SecondScaleChoice = 2;
 
 struct OptionsScene {
     OptionsScene(AssetEnv& env, const char* projectTag, const char* engineTag) noexcept
-        : base(env, projectTag, engineTag, false), single(OptionsFrameInfo(false)),
-          sequence(OptionsFrameInfo(true)) {
+        : base(env, projectTag, engineTag, false),
+          paths{String(env.allocator), String(env.allocator), String(env.allocator),
+                String(env.allocator)},
+          single(OptionsFrameInfo(false)), sequence(OptionsFrameInfo(true)) {
         auto first = base.fixture.importers.Register(single);
         auto second = base.fixture.importers.Register(sequence);
         ready = base.ready && first && second;
@@ -52,6 +57,28 @@ struct OptionsScene {
         return base.actions.Import(files, "/Game", base.done.Callback());
     }
 
+    // 이어지지 않는 파일 name을 두고 가져올 목록에 더한다.
+    bool Add(StringView name, StringView text) noexcept {
+        return count < MaxFiles && base.Put(name, text, paths[count]) && ++count != 0;
+    }
+
+    // Add로 더한 파일들을 가져오고 목록을 비운다.
+    bool ImportAdded() noexcept {
+        StringView files[MaxFiles];
+        for (usize at = 0; at < count; ++at) {
+            files[at] = paths[at].View();
+        }
+
+        const bool imported = static_cast<bool>(Import(Span<const StringView>(files, count))) &&
+                              !base.actions.IsBusy();
+        for (String& path : paths) {
+            path.Clear();
+        }
+
+        count = 0;
+        return imported;
+    }
+
     bool Has(StringView path) noexcept {
         return base.fixture.scene.Entry(path) != nullptr;
     }
@@ -60,7 +87,11 @@ struct OptionsScene {
         return base.fixture.ValueOf(base.IdAt(path));
     }
 
+    static constexpr usize MaxFiles = 4;
+
     ImportActionsScene base;
+    String paths[MaxFiles];
+    usize count = 0;
     FrameImporter single;
     FrameImporter sequence;
     AssetImporterRegistration singleToken;
@@ -453,6 +484,141 @@ TEST(AssetBrowserImportOptions_CancelsOneFile) {
     REQUIRE(scene.Import(frameOnly));
     CHECK(hook.cancelled == 4 && prompter.lastOverwrite && prompter.importShown == 0 &&
           !scene.base.actions.IsBusy() && scene.ValueOf("/Game/Rock_1") == 1);
+}
+
+// "나머지에도 적용"을 켜면 같은 임포터의 뒤 파일은 묻지 않고 같은 답으로 가져온다. 다른 임포터의
+// 파일은 상관없다. 답은 다음 임포트에 남지 않는다(Docs/Design/Font 14.6절 2).
+TEST(AssetBrowserImportOptions_AppliesToRemainingFiles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OptionsScene scene(env, "options-apply", "options-apply-engine");
+    REQUIRE(scene.ready);
+    FakePrompter& prompter = scene.base.prompter;
+
+    // 임포터가 이름을 주지 않으면 켜는 곳이 없다.
+    REQUIRE(scene.Add("Ash.tframe", FrameOne) && scene.Add("Bay.tframe", FrameOne));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 2 && prompter.applyOffered == 0);
+
+    scene.single.offersApplyToAll = true;
+    scene.sequence.offersApplyToAll = true;
+    prompter.optionsAsked = 0;
+    prompter.AnswerOptions({{.choice = SecondScaleChoice, .applyToAll = true}});
+    REQUIRE(scene.Add("Cat.tframe", FrameOne) && scene.Add("Rock.trock", "value=3\n") &&
+            scene.Add("Dog.tframe", FrameTwo) && scene.Add("Elk.tframe", FrameThree));
+    const uint32 calls = scene.single.calls;
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 1 && prompter.lastCanApply && !prompter.lastApply);
+    CHECK(scene.single.calls == calls + 3 && scene.single.lastScale == SecondScale &&
+          prompter.importShown == 0);
+    CHECK(scene.Has("/Game/Cat") && scene.Has("/Game/Rock") && scene.Has("/Game/Dog") &&
+          scene.Has("/Game/Elk"));
+
+    // 다음 임포트는 다시 묻고 처음 값이다. 켜지 않으면 파일마다 묻는다. 마지막 파일에는 적용할
+    // 나머지가 없다.
+    prompter.optionsAsked = 0;
+    prompter.applyOffered = 0;
+    REQUIRE(scene.Add("Fox.tframe", FrameOne) && scene.Add("Gnu.tframe", FrameOne));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 2 && prompter.applyOffered == 1 && !prompter.lastCanApply &&
+          prompter.lastSelected == 1 && scene.single.lastScale == FirstScale);
+
+    // 시퀀스 임포터의 창은 뒤의 파일 하나짜리와 임포터가 달라 묻지 않는다.
+    prompter.applyOffered = 0;
+    REQUIRE(scene.Add("Hen_1.tframe", FrameOne) && scene.Add("Hen_2.tframe", FrameTwo) &&
+            scene.Add("Ibis.tframe", FrameOne));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.applyOffered == 0 && scene.Has("/Game/Hen") && scene.Has("/Game/Ibis"));
+}
+
+// 앞의 답이 다음 파일에 맞지 않으면 맞는 칸은 고른 채, 확인란은 켠 채 다시 묻는다. 끄고 답하면 그
+// 뒤의 파일도 묻는다. 도중에 Cancel하면 답을 버린다.
+TEST(AssetBrowserImportOptions_AsksAgainWhenTheAnswerDoesNotFit) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OptionsScene scene(env, "options-again", "options-again-engine");
+    REQUIRE(scene.ready);
+    scene.single.offersApplyToAll = true;
+    FakePrompter& prompter = scene.base.prompter;
+    // 둘째 칸의 답 5가 없는 원본이다. 첫 칸의 답 6은 있다.
+    constexpr StringView OtherLayers = "value=1\nlayers=7,6\n";
+
+    prompter.AnswerOptions(
+        {{.choice = SecondScaleChoice, .applyToAll = true}, {.applyToAll = true}});
+    REQUIRE(scene.Add("Ash.tframe", FrameOne) && scene.Add("Bay.tframe", OtherLayers) &&
+            scene.Add("Cat.tframe", OtherLayers));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 2 && prompter.lastCanApply && prompter.lastApply);
+    CHECK(prompter.lastSelected == SecondScaleChoice && prompter.lastDefault == 1 &&
+          scene.single.lastScale == SecondScale && scene.single.calls == 3);
+
+    prompter.optionsAsked = 0;
+    prompter.AnswerOptions({{.choice = SecondScaleChoice, .applyToAll = true}, {}, {}});
+    REQUIRE(scene.Add("Dog.tframe", FrameOne) && scene.Add("Elk.tframe", OtherLayers) &&
+            scene.Add("Fox.tframe", FrameOne) && scene.Add("Gnu.tframe", FrameOne));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 4 && !prompter.lastApply && prompter.lastSelected == 1 &&
+          scene.single.lastScale == FirstScale);
+
+    prompter.optionsAsked = 0;
+    prompter.AnswerOptions({{.choice = SecondScaleChoice, .applyToAll = true}, {.proceed = false}});
+    REQUIRE(scene.Add("Hen.tframe", FrameOne) && scene.Add("Ibis.tframe", OtherLayers) &&
+            scene.Add("Jay.tframe", FrameOne));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 2 && scene.Has("/Game/Hen") && !scene.Has("/Game/Ibis") &&
+          !scene.Has("/Game/Jay") && prompter.importShown == 0);
+    REQUIRE(scene.Add("Kea.tframe", FrameOne) && scene.Add("Lynx.tframe", FrameOne));
+    REQUIRE(scene.ImportAdded());
+    CHECK(prompter.optionsAsked == 4 && prompter.lastSelected == 1);
+}
+
+// 답은 임포터와 칸의 경로로 찾는다. 답하지 않은 칸이 있으면 거짓이고, 적다가 할당이 실패하면 그
+// 임포터의 답을 모두 잊는다.
+TEST(AssetBrowserImportOptions_MemoryMatchesPaths) {
+    SystemAllocator allocator;
+    const auto fill = [&](AssetImportOptionPreview& out, usize rows) noexcept {
+        AssetImportChoiceList list(allocator);
+        for (const StringView value : {"off", "on"}) {
+            AssetImportChoice choice(allocator);
+            if (!choice.value.TryAssign(value) || !list.choices.TryPushBack(Move(choice))) {
+                return false;
+            }
+        }
+
+        return out.choiceLists.TryPushBack(Move(list)) && out.AddRow("first", {}, 0, 0, false) &&
+               (rows == 1 || out.AddRow("second", {}, 0, 0, false));
+    };
+    FrameImporter single(OptionsFrameInfo(false));
+    FrameImporter other(OptionsFrameInfo(true));
+    AssetImportOptionPreview one(allocator);
+    AssetImportOptionPreview two(allocator);
+    REQUIRE(fill(one, 1) && fill(two, 2));
+    one.rows[0].selected = 1;
+
+    AssetBrowserImportOptionsMemory memory(allocator);
+    REQUIRE(memory.Remember(single, one));
+    CHECK(memory.Contains(single) && !memory.Contains(other));
+    CHECK(!memory.Apply(other, two) && two.rows[0].selected == 0);
+    CHECK(!memory.Apply(single, two) && two.rows[0].selected == 1 && two.rows[1].selected == 0);
+    REQUIRE(memory.Remember(other, one) && memory.Remember(single, two));
+    two.Reset();
+    CHECK(memory.Apply(single, two) && two.rows[0].selected == 1);
+    memory.Forget(single);
+    CHECK(!memory.Contains(single) && memory.Contains(other));
+    memory.Clear();
+    CHECK(!memory.Contains(other));
+
+    test::NFailAllocator failing(allocator);
+    bool remembered = false;
+    for (uint64 attempt = 1; !remembered; ++attempt) {
+        AssetBrowserImportOptionsMemory kept(failing);
+        failing.FailOnAttempt(attempt);
+        auto done = kept.Remember(single, two);
+        remembered = done.IsOk();
+        failing.DisableFailure();
+        CHECK(kept.Contains(single) == remembered);
+        CHECK((remembered || done.Error() == ErrorCode::OutOfMemory));
+    }
 }
 
 #endif

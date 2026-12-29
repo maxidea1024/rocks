@@ -246,10 +246,10 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
     return Result<void>::Success();
 }
 
-Result<void> EditorAssetSession::CloseForReimport(AssetId owner, bool discardChanges,
-                                                  AssetOperationReport& report) noexcept {
-    // 닫을 후보: 주 출력, 그 기록의 출력, 같은 owner의 참조 기록 항목(고아 입양 대상 포함).
-    Array<AssetId> ids(*allocator_);
+Result<void> EditorAssetSession::CollectReimportPackages(AssetId owner,
+                                                         Array<AssetId>& ids) noexcept {
+    // 주 출력, 그 기록의 출력, 같은 owner의 참조 기록 항목(고아 입양 대상 포함).
+    ids.Clear();
     if (auto pushed = ids.TryPushBack(owner); !pushed) {
         return pushed;
     }
@@ -291,7 +291,27 @@ Result<void> EditorAssetSession::CloseForReimport(AssetId owner, bool discardCha
         }
     }
 
-    return ClosePackages(ids.View(), discardChanges, report);
+    return Result<void>::Success();
+}
+
+Result<bool> EditorAssetSession::FindOutsideReferencer(Span<const AssetId> ids, AssetId& target,
+                                                       AssetId& referencer) noexcept {
+    Array<AssetId> referencers(*allocator_);
+    for (const AssetId& id : ids) {
+        if (auto listed = Packages().Referencers(id, referencers); !listed) {
+            return Result<bool>::Failure(listed.Error());
+        }
+
+        for (const AssetId& each : referencers) {
+            if (!Contains(ids, each)) {
+                target = id;
+                referencer = each;
+                return Result<bool>::Success(true);
+            }
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool discardChanges,
@@ -311,22 +331,20 @@ Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool dis
     }
 
     // ids 밖의 열린 패키지가 가리키면 닫을 수 없다. 하나도 닫기 전에 본다.
-    Array<AssetId> referencers(*allocator_);
-    for (const AssetId& id : ids) {
-        if (auto listed = Packages().Referencers(id, referencers); !listed) {
-            return listed;
-        }
+    AssetId target{};
+    AssetId referencer{};
+    auto outside = FindOutsideReferencer(ids, target, referencer);
+    if (!outside) {
+        return Result<void>::Failure(outside.Error());
+    }
 
-        for (const AssetId& referencer : referencers) {
-            if (!Contains(ids, referencer)) {
-                report.id = id;
-                report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
-                report.diagnostic.error = ErrorCode::Busy;
-                report.diagnostic.asset = id;
-                report.diagnostic.related = referencer;
-                return Result<void>::Failure(ErrorCode::Busy);
-            }
-        }
+    if (outside.Value()) {
+        report.id = target;
+        report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+        report.diagnostic.error = ErrorCode::Busy;
+        report.diagnostic.asset = target;
+        report.diagnostic.related = referencer;
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     // 가리키는 쪽부터 닫는다. 주 출력이 추가 출력을 가리키고 독립 에셋이 주 출력을 가리키므로 ids의
@@ -415,7 +433,28 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
             return checked;
         }
 
-        if (auto closed = CloseForReimport(entry.Value()->id, discardChanges, report); !closed) {
+        Array<AssetId> ids(*allocator_);
+        if (auto collected = CollectReimportPackages(entry.Value()->id, ids); !collected) {
+            return collected;
+        }
+
+        // 다른 열린 패키지가 가리켜 닫을 수 없으면 열린 채 한다(Docs/Design/Font 14.6절 4).
+        if (reimportEditing_ != nullptr) {
+            AssetId pointed{};
+            AssetId referencer{};
+            auto outside = FindOutsideReferencer(ids.View(), pointed, referencer);
+            if (!outside) {
+                return Result<void>::Failure(outside.Error());
+            }
+
+            if (outside.Value()) {
+                auto reimported = ReimportOpen(path, newSource, options, *reimportEditing_, report);
+                report.keptOpen = reimported.IsOk();
+                return reimported;
+            }
+        }
+
+        if (auto closed = ClosePackages(ids.View(), discardChanges, report); !closed) {
             return closed;
         }
     }

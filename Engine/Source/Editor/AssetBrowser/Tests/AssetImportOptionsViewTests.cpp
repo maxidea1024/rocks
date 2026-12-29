@@ -206,3 +206,21 @@ TEST(AssetImportOptionsView_WithoutSequence) {
     CHECK(view.HeadingShown() == "Import static" && view.PathShown() == question.singlePath);
     CHECK(view.ComputeDesiredSize(1).x == ImportOptionsWidth);
 }
+
+// 안내가 있는 칸만 콤보 아래에 안내가 있고, 긴 안내는 창 폭을 넓히지 않고 아래로 늘어난다.
+TEST(AssetImportOptionsView_Notes) {
+    OptionsViewScene plain;
+    OptionsViewScene noted;
+    REQUIRE(plain.ready && noted.ready);
+    constexpr StringView Note =
+        "Only new font faces get a Font asset. Overwriting keeps the Font assets that already use "
+        "the face, so nothing else changes.";
+    noted.preview.rows[SourceRow].note = Text::FromValue(Note);
+    REQUIRE(plain.view->Initialize(plain.Question(false)) &&
+            noted.view->Initialize(noted.Question(false)));
+    CHECK(noted.view->NoteShown(SourceRow) == Note && noted.view->NoteShown(FormatRow).IsEmpty() &&
+          noted.view->NoteShown(2).IsEmpty() && plain.view->NoteShown(SourceRow).IsEmpty());
+    const Vec2 before = plain.view->ComputeDesiredSize(1);
+    const Vec2 after = noted.view->ComputeDesiredSize(1);
+    CHECK(after.x == ImportOptionsWidth && after.y > before.y);
+}
