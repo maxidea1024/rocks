@@ -109,6 +109,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
+| policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
@@ -729,6 +730,13 @@
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
+
+### 7.35 policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다
+
+- **증상:** 트렁크를 합친 뒤 `Rocks.ToolTests policy`가 고치지 않은 여러 모듈(Ignis·PoseRetarget·DynamicMeshFramework 등)의 Private 헤더에 `ROCKS_…_API is not used in a private header`를 170건쯤 낸다.
+- **원인:** 병합 전에 만든 검사 도구(`Rocks.Tooling.Checks.dll`)를 썼다. 트렁크가 예외 목록(`PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`)을 고쳤는데, 옛 도구는 그 목록을 모른다. `Rocks.Engine.Rules.csproj`만 다시 빌드하면 검사 도구는 그대로다.
+- **확인한 방법:** 병합 HEAD(2c467e5b38)에서 네 프로젝트를 다시 빌드하고 policy를 돌리니 rc 0, 위반 0건이었다(같은 HEAD에서 옛 도구로는 171건).
+- **고침:** 병합한 뒤에는 `Programs/Rocks.Tools.csproj`·`Programs/Rocks.Build.Cli/Rocks.Build.Cli.csproj`·`Programs/Rocks.ToolTests/Rocks.ToolTests.csproj`·`Build/Rules/Rocks.Engine.Rules.csproj`를 다시 빌드하고 policy를 돌린다(7.32의 text-check와 같은 원인).
 
 ### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
 
