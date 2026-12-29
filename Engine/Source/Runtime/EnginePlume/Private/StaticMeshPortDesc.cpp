@@ -1,8 +1,10 @@
 #include "StaticMeshPortDesc.h"
 
+#include "MeshPortIssueCollect.h"
 #include "StaticMeshPortInstanceData.h"
 #include "StaticMeshPortNames.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
@@ -710,7 +712,15 @@ constexpr PlumePortClassDesc StaticMeshDesc{
     .upgrade = &UpgradeStaticMeshCall,
     .instanceDataSize = static_cast<uint32>(sizeof(StaticMeshPortInstanceData)),
     .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::RefreshInPlace,
-    .classFlags = PlumePortClassFlags::None};
+    .classFlags = PlumePortClassFlags::None,
+#if ROCKS_WITH_EDITOR_DATA
+    .issueKinds = detail::StaticMeshIssueKinds,
+    .collectIssues = &detail::CollectStaticMeshPortIssues,
+#else
+    .issueKinds = {},
+    .collectIssues = nullptr,
+#endif
+};
 
 } // namespace
 

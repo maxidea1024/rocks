@@ -15,6 +15,7 @@
 #include <Core/Text/StringView.h>
 #include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/DebugDrawPort.h>
+#include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/SkeletalMeshPort.generated.h>
 #include <EnginePlume/SkeletalMeshPort.h>
 #include <EnginePlume/SkeletalMeshPortIssues.h>
@@ -27,6 +28,11 @@
 #include <Mesh/SkeletalMesh/SkinnedClothSection.h>
 #include <Mesh/SkeletalMesh/SkinnedRenderLod.h>
 #include <Meta/GeneratedType.h>
+#include <Plume/PlumeCollectPortIssues.h>
+#include <Plume/PlumePortIssue.h>
+#include <Plume/PlumePortIssueContext.h>
+#include <Plume/PlumePortIssueKindDesc.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/NFailAllocator.h>
@@ -277,6 +283,35 @@ Judged Judge(IssueScene& scene, const PortInput& input,
 
     result.ok = static_cast<bool>(
         SkeletalMeshPortIssues(registry, rig.world->Access(), root.Handle(), found, result.issues));
+    if (!result.ok || found.mesh != nullptr) {
+        return result;
+    }
+
+    // 메시 없는 판정은 편집기 문제 수집(9.23.3절 — 설정 항목만)과 종류·차례·detail이 같아야 한다.
+    if (!RegisterEnginePlumePorts()) {
+        result.ok = false;
+        return result;
+    }
+
+    const PlumePortIssueContext context{.registry = registry,
+                                        .access = rig.world->Access(),
+                                        .port = root.Handle(),
+                                        .system = ObjectHandle(),
+                                        .compiled = nullptr,
+                                        .source = PlumePortIssueNoSource};
+    Array<PlumePortIssue> collected(rig.allocator);
+    if (!PlumeCollectPortIssues(context, collected) || collected.Size() != result.issues.Size()) {
+        result.ok = false;
+        return result;
+    }
+
+    for (usize index = 0; index < collected.Size(); ++index) {
+        if (collected[index].kind != static_cast<uint32>(result.issues[index].kind) ||
+            collected[index].detail.View() != result.issues[index].detail.View()) {
+            result.ok = false;
+        }
+    }
+
     return result;
 }
 
@@ -612,6 +647,71 @@ TEST(EnginePlumeSkeletalMeshIssue_OrderAndAppend) {
     REQUIRE(issues.Size() == 2);
     CHECK(issues[0].kind == Kind::FilteredBonesLodOut);
     CHECK(issues[1].kind == Kind::NoMesh);
+}
+
+// 포트 문제 모으기(PU8h — 09.23-Pu8hExternalPortAndIssues.ko.md 9.23.3절): 메시 없이 부르므로 설정
+// 항목만 난다(천·영역·필터 뼈가 있어도 — 메시 내용 항목은 PU16 미리보기 몫, PUD413). 종류 테이블은
+// 여섯 모두(천은 Info), DefaultMeshUnused 고침은 defaultMesh를 비운다.
+TEST(EnginePlumeSkeletalMeshIssue_CollectAndFix) {
+    IssueScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(RegisterEnginePlumePorts().IsOk());
+    REQUIRE(scene.UseEditorData());
+    ObjectRegistry& registry = scene.rig.world->Objects();
+    const ObjectAccessContext access = scene.rig.world->Access();
+    auto created = registry.NewObject<SkeletalMeshPort>(access, TypeIdOf<SkeletalMeshPort>());
+    REQUIRE(created);
+    RootRef<SkeletalMeshPort> root = Move(created.Value());
+    {
+        auto writable = registry.ResolveForWrite<SkeletalMeshPort>(access, root.Handle());
+        REQUIRE(writable);
+        SkeletalMeshPort& port = *writable.Value().Get().Value();
+        port.sourceMode = PlumeSkeletalMeshSourceMode::Default;
+        REQUIRE(port.defaultMesh.TryAssign(FixedId(IssueMeshPackage), StringView()));
+        REQUIRE(PortNames(scene.rig, {"Gone"}, port.samplingRegions));
+        REQUIRE(PortNames(scene.rig, {"arm"}, port.filteredBones));
+    }
+
+    const PlumePortIssueContext context{.registry = registry,
+                                        .access = access,
+                                        .port = root.Handle(),
+                                        .system = ObjectHandle(),
+                                        .compiled = nullptr,
+                                        .source = PlumePortIssueNoSource};
+    Array<PlumePortIssue> issues(scene.rig.allocator);
+    REQUIRE(PlumeCollectPortIssues(context, issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].kind == static_cast<uint32>(Kind::DefaultMeshUnused));
+    CHECK(issues[0].detail.IsEmpty());
+    const PlumeTypeId type = issues[0].portType;
+    const PlumePortClassDesc* desc = PlumePortRegistry::Find(type);
+    REQUIRE(desc != nullptr);
+    CHECK(desc->issueKinds.Size() == 6);
+    for (uint32 kind = 0; kind < 6; ++kind) {
+        CHECK(PlumePortRegistry::FindIssueKind(type, kind) != nullptr);
+    }
+
+    // 종류 글: 키·원문이 비지 않고 키가 겹치지 않는다(9.23.7절 KindText — 이 모듈 포트 몫).
+    for (usize index = 0; index < desc->issueKinds.Size(); ++index) {
+        const PlumePortIssueKindDesc& kind = desc->issueKinds[index];
+        CHECK((!kind.summary.key.IsEmpty() && !kind.message.key.IsEmpty() &&
+               !kind.summary.source.IsEmpty() && !kind.message.source.IsEmpty()));
+        CHECK(kind.summary.key != kind.message.key);
+        for (usize other = 0; other < index; ++other) {
+            CHECK(desc->issueKinds[other].summary.key != kind.summary.key);
+            CHECK(desc->issueKinds[other].message.key != kind.message.key);
+        }
+    }
+
+    CHECK(PlumePortRegistry::FindIssueKind(type, static_cast<uint32>(Kind::ClothingSampling))
+              ->severity == PlumePortIssueSeverity::Info);
+    const PlumePortIssueKindDesc* unused = PlumePortRegistry::FindIssueKind(type, issues[0].kind);
+    REQUIRE((unused != nullptr && unused->fix != nullptr));
+    REQUIRE(unused->fix(context, issues[0]));
+    issues.Clear();
+    REQUIRE(PlumeCollectPortIssues(context, issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].kind == static_cast<uint32>(Kind::NoMesh));
 }
 
 // 종류 값은 저장·표시 표가 기대는 고정 번호다(UE 항목 차례).

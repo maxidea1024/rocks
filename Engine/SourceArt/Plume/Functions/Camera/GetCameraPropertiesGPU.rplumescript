@@ -1,0 +1,156 @@
+// GetCameraPropertiesGPU: camera property function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md PU8h3).
+// Asset id e755a3ef-f8ed-4e5c-8685-668b0db35560.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "af141ad6-7c5d-4c5b-ae85-bbd2ee32280c",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "keywords": "View Clip Camera Transform",
+      "moduleUsageMask": 249,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "acfbf1f1-eee6-58b0-9067-1364a37dd92d",
+    "graphs": [
+      {
+        "id": "acfbf1f1-eee6-58b0-9067-1364a37dd92d",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "9de5c6c0-8edd-548d-8d90-3b2dfbad3cfe",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Camera Position World",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Forward Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Up Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Right Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 368.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "0a9de8fd-5dac-5be4-9ade-e795e54c7db8",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "CameraPositionWorld = 0.0;\nViewForwardVector = 0.0;\nViewUpVector = 0.0;\nViewRightVector = 0.0;\n\n#if GPU_SIMULATION\n\tFLWCVector3 CameraPos = PrimaryView.TileOffset.WorldCameraOrigin;\n    LWCSetTile(CameraPos, LWCGetTile(CameraPos) - GetEngineOwnerLWCTile()); // convert to simulation space\n    CameraPositionWorld = LWCToFloat(CameraPos);\t\n    ViewForwardVector = View.ViewForward;\n\tViewUpVector = View.ViewUp;\n\tViewRightVector = View.ViewRight;\n#endif",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "CameraPositionWorld",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "ViewForwardVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "ViewUpVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "ViewRightVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -624.0,
+              "y": 80.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "0a9de8fd-5dac-5be4-9ade-e795e54c7db8",
+              "CameraPositionWorld"
+            ],
+            "to": [
+              "9de5c6c0-8edd-548d-8d90-3b2dfbad3cfe",
+              "Camera Position World"
+            ]
+          },
+          {
+            "from": [
+              "0a9de8fd-5dac-5be4-9ade-e795e54c7db8",
+              "ViewForwardVector"
+            ],
+            "to": [
+              "9de5c6c0-8edd-548d-8d90-3b2dfbad3cfe",
+              "Forward Vector World"
+            ]
+          },
+          {
+            "from": [
+              "0a9de8fd-5dac-5be4-9ade-e795e54c7db8",
+              "ViewUpVector"
+            ],
+            "to": [
+              "9de5c6c0-8edd-548d-8d90-3b2dfbad3cfe",
+              "Up Vector World"
+            ]
+          },
+          {
+            "from": [
+              "0a9de8fd-5dac-5be4-9ade-e795e54c7db8",
+              "ViewRightVector"
+            ],
+            "to": [
+              "9de5c6c0-8edd-548d-8d90-3b2dfbad3cfe",
+              "Right Vector World"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

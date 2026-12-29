@@ -255,6 +255,87 @@ TEST(AnimationCompositionDraft_SetsSegment) {
     CHECK(draft.SlotTracks()[0].segments[0].clipStartTime == 0.0f && draft.Length() == 1.5);
 }
 
+// 여러 칸이 틀린 세그먼트를 한 칸씩 고친다.
+TEST(AnimationCompositionDraft_RepairsSegment) {
+    DraftScene scene;
+    REQUIRE(scene.ready);
+    const float unknown = platform::PlatformMath::QuietNaN<float>();
+    scene.tracks[0].segments[0] = MakeSegment(0, 0.75f, 0.25f, 0.0f, 0);
+    scene.tracks[0].segments[1] = MakeSegment(1, unknown, 0.5f, unknown);
+    AnimationCompositionDraft draft(scene.allocator);
+    REQUIRE(scene.Read(draft));
+    CHECK(!draft.CanTrimSegment(0, 0) && !draft.CanTrimSegment(0, 1));
+    CHECK(draft.CanTrimSegment(1, 0) && !draft.CanTrimSegment(1, 1));
+    // 배율과 반복이다. 다른 칸이 틀린 채여도 받는다.
+    CHECK(!draft.SetSegment(0, 0, MakeSegment(0, 0.75f, 0.25f, unknown, 0)));
+    CHECK(draft.SetSegment(0, 0, MakeSegment(0, 0.75f, 0.25f, 1.0f, 0)));
+    CHECK(draft.SetSegment(0, 0, MakeSegment(0, 0.75f, 0.25f, 1.0f, 2)));
+    CHECK(!draft.SetSegment(0, 0, MakeSegment(0, 0.75f, 0.25f, 1.0f, 0)));
+    // 뒤집힌 구간은 한쪽씩 고칠 수 있지만, 두 끝을 함께 주면 순서가 맞아야 한다.
+    CHECK(!draft.SetSegment(0, 0, MakeSegment(0, 0.9f, 0.1f, 1.0f, 2)));
+    CHECK(!draft.SetSegment(0, 0, MakeSegment(0, 0.75f, 2.0f, 1.0f, 2)));
+    CHECK(!draft.SetSegment(0, 0, MakeSegment(0, -0.5f, 0.25f, 1.0f, 2)));
+    CHECK(draft.SetSegment(0, 0, MakeSegment(0, 0.5f, 0.25f, 1.0f, 2)));
+    CHECK(draft.SetSegment(0, 0, MakeSegment(0, 0.5f, 1.0f, 1.0f, 2)));
+    CHECK(draft.CanTrimSegment(0, 0) && draft.SegmentLength(0, 0) == 1.0);
+    // 맞은 뒤에는 다시 뒤집을 수 없다.
+    CHECK(!draft.SetSegment(0, 0, MakeSegment(0, 0.5f, 0.25f, 1.0f, 2)));
+
+    CHECK(draft.SetSegment(0, 1, MakeSegment(1, unknown, 0.5f, 2.0f)));
+    CHECK(draft.SetSegment(0, 1, MakeSegment(1, 0.0f, 0.5f, 2.0f)));
+    CHECK(draft.CanTrimSegment(0, 1) && draft.SegmentLength(0, 1) == 0.25);
+}
+
+// 안쪽 번호는 자리를 옮기고, 지우고, 정렬하고, 떠 와도 같은 항목을 가리킨다.
+TEST(AnimationCompositionDraft_KeepsIds) {
+    constexpr uint32 NoId = AnimationCompositionDraft::NoId;
+    DraftScene scene;
+    REQUIRE(scene.ready && scene.AddSection("Loop", 0.5f) && scene.AddSection("End", 1.0f));
+    AnimationCompositionDraft read(scene.allocator);
+    REQUIRE(scene.Read(read));
+    CHECK(read.TrackId(0) == 0 && read.TrackId(1) == 1 && read.TrackId(2) == NoId);
+    CHECK(read.SegmentId(0, 0) == 0 && read.SegmentId(0, 1) == 1 && read.SegmentId(1, 0) == 2);
+    CHECK(read.SegmentId(0, 2) == NoId && read.SectionId(2) == 2 && read.SectionId(3) == NoId);
+
+    AnimationCompositionDraft draft(scene.allocator);
+    REQUIRE(draft.CopyFrom(read) && draft.SlotTracks().IsEmpty());
+    // Finish 전의 값이다.
+    const uint32 first[] = {0};
+    REQUIRE(draft.MoveSegments(0, Indices(first), 2.0));
+    CHECK(draft.SegmentId(0, 0) == 1 && draft.SegmentId(0, 1) == 0);
+    const AnimationCompositionSegment* value = draft.FindSegmentValue(0, 1);
+    REQUIRE(value != nullptr);
+    CHECK(draft.Clips()[value->clip].asset.value.low == Swing);
+    CHECK(draft.FindSegmentValue(0, 2) == nullptr && draft.FindSegmentValue(2, 0) == nullptr);
+    CHECK(read.SegmentId(0, 0) == 0);
+
+    // 트랙을 앞으로 옮기고 더한다.
+    REQUIRE(draft.MoveTrackToFront(1) && draft.AddTrack(scene.N("Face")) &&
+            draft.DuplicateTrack(1, scene.N("Hands")));
+    CHECK(draft.TrackId(0) == 1 && draft.TrackId(1) == 0 && draft.TrackId(2) == 2 &&
+          draft.TrackId(3) == 3);
+    CHECK(draft.TrackSlot(0) == scene.N("Upper") && draft.TrackSlot(4).IsNone());
+    CHECK(draft.SegmentId(0, 0) == 2 && draft.SegmentId(3, 0) == 3 && draft.SegmentId(3, 1) == 4);
+    REQUIRE(draft.RemoveTrack(1));
+    CHECK(draft.TrackId(1) == 2 && draft.TrackId(2) == 3 && draft.SegmentId(2, 0) == 3);
+
+    // 섹션은 정렬해도, 앞의 것을 지워도 같은 번호다.
+    const uint32 loop[] = {1};
+    REQUIRE(draft.InsertSegment(0, 9.0, MakeClip(Fresh, 2.0)) &&
+            draft.MoveSections(Indices(loop), 1.0) && draft.Finish());
+    CHECK(draft.SectionId(0) == 0 && draft.SectionId(1) == 2 && draft.SectionId(2) == 1);
+    REQUIRE(draft.RemoveSections(Indices(first)));
+    CHECK(draft.SectionId(0) == 2 && draft.SectionId(1) == 1 && draft.FirstSection() == 0);
+    // 지운 번호를 다시 쓰지 않는다.
+    REQUIRE(draft.AddSection(scene.N("Tail"), 2.5));
+    CHECK(draft.SectionId(2) == 3);
+
+    // 앞 번호의 섹션이 뒤에 놓여 있어도 첫 섹션은 시작이 가장 이른 것이다.
+    scene.sections.Clear();
+    REQUIRE(scene.AddSection("Late", 0.5f) && scene.AddSection("Early", 0.0f) && scene.Read(draft));
+    CHECK(draft.FirstSection() == 1);
+}
+
 // 클립 바꾸기: 전체를 쓰던 것은 전체, 일부를 쓰던 것은 자르고, 남는 구간이 없으면 전체다.
 TEST(AnimationCompositionDraft_ReplacesClip) {
     DraftScene scene;
@@ -456,6 +537,8 @@ TEST(AnimationCompositionDraft_AllocationFailures) {
             scene.AddEvent(1.25f, 0.0f, AnimationLinkMethod::Relative));
     const uint32 first[] = {0};
     const AnimationCompositionSegmentIndex removed[] = {{0, 0}};
+    AnimationCompositionDraft copied(scene.allocator);
+    REQUIRE(scene.Read(copied));
     const auto edit = [&](AnimationCompositionDraft& draft, uint32 step) noexcept {
         switch (step) {
         case 0:
@@ -487,12 +570,14 @@ TEST(AnimationCompositionDraft_AllocationFailures) {
             return draft.AddSection(scene.N("End"), 1.0).Error();
         case 13:
             return draft.LinkSectionsInOrder().Error();
+        case 14:
+            return draft.CopyFrom(copied).Error();
         default:
             return draft.Finish().Error();
         }
     };
 
-    constexpr uint32 Steps = 15;
+    constexpr uint32 Steps = 16;
     constexpr uint64 MaxAttempts = 64;
     for (uint32 step = 0; step < Steps; ++step) {
         test::NFailAllocator failing(scene.allocator);

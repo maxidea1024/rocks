@@ -67,7 +67,10 @@ enum class MaterialNodeFlags : uint8 {
     // UE Experimental 표지 노드다(19.1절, 결정 MD11).
     Experimental = 1u << 1,
     // 파라미터 노드다(이름·ParameterId 속성을 가진다 — 9.2절).
-    Parameter = 1u << 2
+    Parameter = 1u << 2,
+    // 불투명 머티리얼을 Masked로 바꾼 조합이 쓰는 mask다(지형 구멍). 불투명 머티리얼의 OpacityMask
+    // 핀에 이어도 쓰이지 않는 핀이라고 경고하지 않는다(5.6.1절).
+    MasksOpaqueVariant = 1u << 3
 };
 
 constexpr MaterialNodeFlags operator|(MaterialNodeFlags left, MaterialNodeFlags right) noexcept {
@@ -79,7 +82,7 @@ constexpr bool HasNodeFlag(MaterialNodeFlags set, MaterialNodeFlags flag) noexce
 }
 
 // 정의된 노드 표지 비트 전체다.
-inline constexpr uint8 MaterialNodeFlagMask = (1u << 3) - 1;
+inline constexpr uint8 MaterialNodeFlagMask = (1u << 4) - 1;
 
 // 노드 안에 결과 그림을 보이는 방식이다(Docs/Design/MaterialEditor 12.5b절 MED47 — UE 노드 생성자의
 // bCollapsed·bHidePreviewWindow).

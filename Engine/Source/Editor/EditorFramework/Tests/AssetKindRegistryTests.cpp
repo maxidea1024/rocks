@@ -310,7 +310,25 @@ TEST(AssetKindRegistry_KeepsMoreCreationsOfOneType) {
     CHECK(!noCreate && noCreate.Error() == ErrorCode::InvalidArgument);
     CHECK(!noType && noType.Error() == ErrorCode::InvalidArgument);
     CHECK(!noFile && noFile.Error() == ErrorCode::InvalidArgument);
+    // 만드는 함수와 먼저 묻는 함수를 함께 줄 수 없다.
+    editor::AssetCreationDesc both = make(LevelType, "Layer", "NewLayer");
+    both.begin = editor::AssetCreationStarter::CreateLambda(
+        [](const editor::AssetCreationStart&) noexcept {});
+    auto twoWays = registry.RegisterCreation(Move(both));
+    CHECK(!twoWays && twoWays.Error() == ErrorCode::InvalidArgument);
     CHECK(registry.Creations().Size() == 0 && registry.Revision() == 0);
+
+    // 먼저 묻는 함수만 있어도 된다.
+    {
+        editor::AssetCreationDesc asks = make(LevelType, "Blend", "NewBlend");
+        asks.create = {};
+        asks.begin = editor::AssetCreationStarter::CreateLambda(
+            [](const editor::AssetCreationStart&) noexcept {});
+        auto asking = registry.RegisterCreation(Move(asks));
+        CHECK(asking && registry.Creations().Size() == 1);
+    }
+
+    CHECK(registry.Creations().Size() == 0 && registry.Revision() == 2);
 
     // 같은 타입에 둘을 더하고, 하나를 놓아도 다른 것의 id는 그대로다.
     auto layer = registry.RegisterCreation(make(LevelType, "Layer", "NewLayer"));
@@ -320,12 +338,12 @@ TEST(AssetKindRegistry_KeepsMoreCreationsOfOneType) {
     const uint64 first = registry.Creations()[0].id;
     const uint64 second = registry.Creations()[1].id;
     CHECK(first != 0 && second != 0 && first != second);
-    CHECK(registry.Revision() == 2);
+    CHECK(registry.Revision() == 4);
     // 종류 자신의 만들기와는 따로다.
     CHECK(!registry.CanCreate(LevelType) && registry.Count() == 0);
 
     layer.Value().Reset();
-    CHECK(registry.FindCreation(first) == nullptr && registry.Revision() == 3);
+    CHECK(registry.FindCreation(first) == nullptr && registry.Revision() == 5);
     const AssetKindRegistry::Creation* kept = registry.FindCreation(second);
     REQUIRE(kept != nullptr);
     CHECK(kept->desc.defaultName == "NewBlend");

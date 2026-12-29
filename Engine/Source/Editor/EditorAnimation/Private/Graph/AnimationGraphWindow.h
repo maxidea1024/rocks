@@ -1,0 +1,267 @@
+#pragma once
+
+#include "AnimationGraphChecker.h"
+#include "AnimationGraphDetails.h"
+
+#include <Base/Guid.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <GraphView/GraphNavigator.h>
+#include <Object/AssetId.h>
+#include <UiFramework/Notifications/NotificationCompletionState.h>
+
+namespace rocks {
+
+class AnimationDocumentNodeRegistry;
+class EditorPackageSet;
+
+} // namespace rocks
+
+namespace rocks::nodegraph {
+
+struct GraphTextContext;
+
+} // namespace rocks::nodegraph
+
+namespace rocks::ui {
+
+class CommandList;
+class CommandSet;
+class DockManager;
+class Element;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AnimationGraphApplying;
+class AnimationGraphEditorNodes;
+class AnimationGraphMembersView;
+class AnimationGraphMessages;
+class AnimationGraphNodeActions;
+class AnimationGraphPreview;
+class AnimationGraphPreviewParameters;
+class AnimationGraphSignatures;
+class AssetEditorWindow;
+class AssetKindRegistry;
+class EditorAssetSession;
+class EditorViewportModuleApi;
+class GraphCanvas;
+class GraphDetails;
+class GraphFindResults;
+class GraphSessionModel;
+class GraphTitleBar;
+class MessageLogListView;
+class PreviewSceneTab;
+class ShellExtensions;
+struct AssetEditorArgs;
+
+// 창 하나를 지을 재료다. 포인터가 가리키는 것은 창의 Release까지 산다.
+struct AnimationGraphWindowArgs {
+    const AssetEditorArgs* editor = nullptr;
+    ShellExtensions* extensions = nullptr;
+    // Prepare를 마친 것이다.
+    AnimationGraphEditorNodes* nodes = nullptr;
+    // 열린 창들의 적용한 서명이다.
+    AnimationGraphSignatures* signatures = nullptr;
+    // 노드가 가리키는 에셋을 연다.
+    AssetKindRegistry* kinds = nullptr;
+    SharedPtr<ui::CommandSet> commandSet{};
+    // 캔버스의 편집 명령 셋이다(셸의 Generic과 GraphEditor).
+    const ui::CommandSet* generic = nullptr;
+    const ui::CommandSet* graphEditor = nullptr;
+    // 미리 보기의 조명을 저장하고 Preview Scene Settings 탭을 만드는 모듈이다. 없으면 그 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
+};
+
+// 애니메이션 그래프 편집기의 창 내용이다(Docs/Design/AnimationGraph 24.4–24.7, 23.6, 23.7절):
+// 왼쪽의 미리 보기와 Members, 가운데 이동 줄과 그래프, 오른쪽 Details와 Preview Parameters, 닫아 둔
+// Messages와 Find Results.
+// 고친 그래프를 스스로 검사하고, Compile하거나 저장해야 레벨에 보인다.
+//
+// 사용 예(편집기 공장):
+//   auto window = SharedPtr<AnimationGraphWindow>::TryMake(allocator, allocator);
+//   if (auto built = window.Value()->Build(args); !built) { ... }
+//   content.element = SharedPtr<ui::Element>(window.Value()->Docks());
+//   content.release = ...;   // window->Release()
+//
+// 수명: host가 쥔 release가 이 객체를 쥔다. 캔버스와 명령 목록은 더 오래 살 수 있다. Release 뒤의
+// 캔버스에는 모델이 없고 명령은 꺼진다. UI 스레드 전용이다.
+class AnimationGraphWindow final {
+public:
+    explicit AnimationGraphWindow(Allocator& allocator) noexcept;
+    ~AnimationGraphWindow() noexcept;
+
+    AnimationGraphWindow(const AnimationGraphWindow&) = delete;
+    AnimationGraphWindow& operator=(const AnimationGraphWindow&) = delete;
+
+    // 탭과 명령을 짓는다. 오류: 재료가 모자람 InvalidArgument, 셸의 그래프 편집 기반이나 명령 셋이
+    // 없음 NotReady, 세부 내용, 그래프 세션, 화면 부품의 오류. 실패하면 지은 것을 놓는다.
+    Result<void> Build(const AnimationGraphWindowArgs& args) noexcept;
+
+    // 문서와 셸을 쓰는 것을 모두 놓는다. 여러 번 불러도 된다.
+    void Release() noexcept;
+
+    // Release가 끝났는지다. 화면 나무가 쥔 창은 놓은 뒤에도 남는다.
+    bool IsReleased() const noexcept {
+        return released_;
+    }
+
+    // 셸 프레임마다 부른다. 바뀐 그래프를 검사하고 미리 보기, 이동 줄, 에셋의 이름, 읽기 전용을
+    // 맞춘다.
+    void Update() noexcept;
+
+    // 다음 프레임에 할 일이 남았는지다.
+    bool NeedsUpdate() const noexcept;
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    const SharedPtr<ui::CommandList>& Commands() const noexcept {
+        return commands_;
+    }
+
+    // 캔버스의 GraphEditor 명령 목록이다(툴바의 Auto Arrange).
+    SharedPtr<ui::CommandList> ElementCommands() const noexcept;
+
+    GraphCanvas* Canvas() const noexcept {
+        return canvas_.Get();
+    }
+
+    GraphNavigator& Navigator() noexcept {
+        return navigator_;
+    }
+
+    GraphTitleBar* TitleBar() const noexcept {
+        return titleBar_.Get();
+    }
+
+    GraphFindResults* FindResults() const noexcept {
+        return find_.Get();
+    }
+
+    const AnimationGraphChecker& Checker() const noexcept {
+        return checker_;
+    }
+
+    // Build가 성공한 뒤부터 Release까지 있다.
+    const SharedPtr<AnimationGraphApplying>& Applying() const noexcept {
+        return applying_;
+    }
+
+    AnimationGraphMembersView* Members() const noexcept {
+        return members_.Get();
+    }
+
+    // 미리 보기다. Release 뒤에도 있지만 재생하지 않는다.
+    const SharedPtr<AnimationGraphPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
+    // Preview Parameters 탭이다. Release 뒤에는 줄이 없다.
+    AnimationGraphPreviewParameters* PreviewParameters() const noexcept {
+        return previewParameters_.Get();
+    }
+
+    // 노드 메뉴의 명령이다. Build가 성공한 뒤부터 있다.
+    AnimationGraphNodeActions* NodeActions() const noexcept {
+        return actions_.Get();
+    }
+
+    MessageLogListView* Messages() const noexcept {
+        return messagesView_.Get();
+    }
+
+    // 고른 노드나 멤버를 따라가는 Details다. 세부 내용이 대상을 바꾸지 못하면 null이다.
+    GraphDetails* NodeDetails() const noexcept {
+        return nodeDetails_.Following();
+    }
+
+private:
+    Result<void> BuildDetails(const AnimationGraphWindowArgs& args) noexcept;
+    Result<void> BuildGraph(const AnimationGraphWindowArgs& args) noexcept;
+    // 검사기를 켜고 첫 검사를 한다.
+    Result<void> BuildChecker(const AnimationGraphWindowArgs& args) noexcept;
+    // 이동 줄과 찾기를 캔버스에 잇는다.
+    Result<void> BuildNavigation(const AnimationGraphWindowArgs& args) noexcept;
+    // Members 탭을 짓고 그 끌어 놓기를 캔버스가 받게 한다.
+    Result<void> BuildMembers(const AnimationGraphWindowArgs& args) noexcept;
+    Result<void> BuildMessages(const AnimationGraphWindowArgs& args) noexcept;
+    // 이동 줄을 캔버스 위에 쌓은 그래프 탭의 내용이다.
+    Result<SharedPtr<ui::Element>> MakeGraphTab() noexcept;
+    Result<void> BuildPreview(const AnimationGraphWindowArgs& args) noexcept;
+    Result<void> BuildDocks(const AnimationGraphWindowArgs& args) noexcept;
+    // 탭들의 기본 자리다.
+    Result<void> PlaceTabs(ui::DockManager& area) noexcept;
+    // Preview Scene Settings 탭을 Details 뒤에 둔다.
+    Result<void> BuildPreviewScene(const AnimationGraphWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
+    // viewport의 메뉴가 그 탭을 열게 한다.
+    void ConnectPreviewScene() noexcept;
+    void ReleasePreview() noexcept;
+    // Members와 Details가 그래프의 선택을 따라가게 한다.
+    Result<void> FollowSelection(const AnimationGraphWindowArgs& args) noexcept;
+    // 에셋을 적용한 상태로 붙잡는다.
+    Result<void> BuildApplying(const AnimationGraphWindowArgs& args) noexcept;
+    Result<void> BuildNodeActions(const AnimationGraphWindowArgs& args) noexcept;
+    // 명령 목록을 만들고 캔버스의 메뉴에 노드 명령을 더한다.
+    Result<void> BuildCommands(const AnimationGraphWindowArgs& args) noexcept;
+    // 새로 검사했으면 진단을 노드와 Messages에 보인다.
+    void ShowCheck() noexcept;
+    // Messages 탭을 앞에 띄운다.
+    void OpenMessages() noexcept;
+    // 노드들을 Find Results에 보이고 그 탭을 앞에 띄운다.
+    void ShowReferences(Span<const Guid> nodes) noexcept;
+    // 색인이 바뀌었으면 이동 줄의 첫 조각을 에셋의 지금 이름으로 바꾼다.
+    void ShowAssetName() noexcept;
+    // 두 번 누른 노드다. 하위 그래프로 들어가거나 가리키는 에셋을 연다.
+    void OpenNode(Guid node) noexcept;
+    void OpenAsset(AssetId asset) noexcept;
+    void NotifyOpenFailed(StringView name, ErrorCode error) noexcept;
+    void Notify(Text&& text, Text&& detail, ui::NotificationCompletionState state) noexcept;
+    // 하지 못한 일을 창 알림으로 보인다. detail은 비어 있을 수 있다.
+    void NotifyProblem(Text&& text, Text&& detail) noexcept;
+
+    Allocator& allocator_;
+    const AnimationDocumentNodeRegistry* documents_ = nullptr;
+    AssetKindRegistry* kinds_ = nullptr;
+    EditorAssetSession* assets_ = nullptr;
+    AssetEditorWindow* window_ = nullptr;
+    AssetId asset_{};
+    ObjectHandle object_{};
+    AssetDetailsContent details_{};
+    // details_를 놓은 뒤 놓는다.
+    AnimationGraphDetails nodeDetails_;
+    SharedPtr<GraphSessionModel> model_;
+    // 캔버스의 클립보드가 쓴다. 캔버스에서 뗀 뒤 놓는다.
+    SharedPtr<nodegraph::GraphTextContext> clipboardText_;
+    SharedPtr<GraphCanvas> canvas_;
+    GraphNavigator navigator_;
+    SharedPtr<GraphTitleBar> titleBar_;
+    SharedPtr<GraphFindResults> find_;
+    SharedPtr<AnimationGraphMembersView> members_;
+    AnimationGraphChecker checker_;
+    // 목록은 탭 생성기가 쥐어 더 오래 산다. 떼고 나서 놓는다.
+    UniquePtr<AnimationGraphMessages> messages_;
+    SharedPtr<MessageLogListView> messagesView_;
+    SharedPtr<AnimationGraphApplying> applying_;
+    SharedPtr<AnimationGraphNodeActions> actions_;
+    SharedPtr<AnimationGraphPreview> preview_;
+    // 아래의 둘은 미리 보기보다 먼저 놓는다.
+    SharedPtr<AnimationGraphPreviewParameters> previewParameters_;
+    SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<ui::DockManager> docks_;
+    SharedPtr<ui::CommandList> commands_;
+    // 마지막으로 보인 검사의 번호와 진단의 번호다.
+    uint64 shownCheck_ = 0;
+    uint64 shownDiagnostics_ = 0;
+    // 이동 줄의 이름을 읽은 때의 색인 세대다.
+    uint64 namedRevision_ = 0;
+    bool isNamed_ = false;
+    bool released_ = false;
+};
+
+} // namespace rocks::editor

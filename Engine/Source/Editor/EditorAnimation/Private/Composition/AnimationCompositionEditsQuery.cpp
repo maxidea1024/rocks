@@ -1,0 +1,305 @@
+#include "../AssetName.h"
+#include "AnimationCompositionEdits.h"
+
+#include <Animation/Composition/AnimationCompositionValidation.h>
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
+#include <Object/ObjectRegistry.h>
+
+// 컴포지션 편집 클래스에서 문제, 이름, 번호를 찾는 곳이다(Docs/Design/AnimationComposition
+// 13.14.3절).
+namespace rocks::editor {
+
+namespace animation_composition_edits_query {
+
+// frame rate 둘의 비가 정수인지 볼 때의 허용 오차다. 29.97(30000/1001)과 59.94도 맞는 것으로
+// 본다.
+constexpr double RateTolerance = 1.0e-3;
+
+// 진단의 번호가 클립의 번호이고 그 클립을 쓰는 세그먼트가 무효인지다. 겹치거나 쓰지 않는 클립은
+// 세그먼트의 잘못이 아니다. 다음 편집이 정리한다.
+bool IsClipIssue(AnimationCompositionIssue issue) noexcept {
+    return issue == AnimationCompositionIssue::MissingClip ||
+           issue == AnimationCompositionIssue::ClipSkeleton ||
+           issue == AnimationCompositionIssue::BaseClip ||
+           issue == AnimationCompositionIssue::ClipPlayback;
+}
+
+} // namespace animation_composition_edits_query
+
+// ---- 문제 ----
+
+uint32 AnimationCompositionEdits::IssueClip(uint32 clip) const noexcept {
+    const Span<const AnimationCompositionDraftClip> clips = Draft().Clips();
+    if (clip >= clips.Size() || clips[clip].asset.IsNull()) {
+        return clip;
+    }
+
+    for (uint32 index = 0; index < clip; ++index) {
+        if (clips[index].asset == clips[clip].asset) {
+            return index;
+        }
+    }
+
+    return clip;
+}
+
+bool AnimationCompositionEdits::IsSegmentProblem(const AnimationCompositionProblem& problem,
+                                                 uint32 number, uint32 issueClip) const noexcept {
+    if (problem.kind != AnimationCompositionItemKind::None) {
+        return problem.kind == AnimationCompositionItemKind::Segment && problem.number == number;
+    }
+
+    return animation_composition_edits_query::IsClipIssue(problem.diagnostic.issue) &&
+           problem.diagnostic.index == issueClip;
+}
+
+const AnimationCompositionDiagnostic*
+AnimationCompositionEdits::FindIssue(AnimationCompositionItemKind kind,
+                                     uint32 number) const noexcept {
+    for (const AnimationCompositionProblem& problem : problems_) {
+        if (problem.kind == kind && problem.number == number) {
+            return &problem.diagnostic;
+        }
+    }
+
+    return nullptr;
+}
+
+const AnimationCompositionDiagnostic*
+AnimationCompositionEdits::FindTrackIssue(uint32 track) const noexcept {
+    return FindIssue(AnimationCompositionItemKind::Track, TrackNumber(track));
+}
+
+const AnimationCompositionDiagnostic*
+AnimationCompositionEdits::FindSectionIssue(uint32 section) const noexcept {
+    return FindIssue(AnimationCompositionItemKind::Section, SectionNumber(section));
+}
+
+const AnimationCompositionDiagnostic*
+AnimationCompositionEdits::FindSegmentIssue(uint32 track, uint32 segment) const noexcept {
+    const AnimationCompositionSegment* const value = Draft().FindSegmentValue(track, segment);
+    if (value == nullptr) {
+        return nullptr;
+    }
+
+    const uint32 number = SegmentNumber(track, segment);
+    const uint32 clip = IssueClip(value->clip);
+    for (const AnimationCompositionProblem& problem : problems_) {
+        if (IsSegmentProblem(problem, number, clip)) {
+            return &problem.diagnostic;
+        }
+    }
+
+    return nullptr;
+}
+
+bool AnimationCompositionEdits::IsProblemOf(const AnimationCompositionProblem& problem,
+                                            uint32 track, uint32 segment) const noexcept {
+    const AnimationCompositionSegment* const value = Draft().FindSegmentValue(track, segment);
+    return value != nullptr &&
+           IsSegmentProblem(problem, SegmentNumber(track, segment), IssueClip(value->clip));
+}
+
+AnimationCompositionSegmentState
+AnimationCompositionEdits::SegmentState(uint32 track, uint32 segment) const noexcept {
+    using State = AnimationCompositionSegmentState;
+    const AnimationCompositionSegment* const value = Draft().FindSegmentValue(track, segment);
+    if (value == nullptr) {
+        return State::Broken;
+    }
+
+    const uint32 number = SegmentNumber(track, segment);
+    const uint32 clip = IssueClip(value->clip);
+    // 뒤집혔거나 음수인 구간은 클립을 되돌려도 고쳐지지 않는다.
+    const bool isOrdered = value->clipStartTime >= 0.0f &&
+                           value->clipStartTime < value->clipEndTime &&
+                           math::IsFinite(value->clipEndTime);
+    State state = State::Ready;
+    for (const AnimationCompositionProblem& problem : problems_) {
+        if (!IsSegmentProblem(problem, number, clip)) {
+            continue;
+        }
+
+        if (problem.diagnostic.issue != AnimationCompositionIssue::SegmentRange || !isOrdered) {
+            return State::Broken;
+        }
+
+        state = State::TooLong;
+    }
+
+    return state;
+}
+
+bool AnimationCompositionEdits::IsShortTrack(uint32 track) const noexcept {
+    const AnimationCompositionDraft& draft = Draft();
+    const auto lengthOf = [&](uint32 index) noexcept {
+        const uint32 count = draft.SegmentCount(index);
+        return count > 0
+                   ? draft.SegmentStart(index, count - 1) + draft.SegmentLength(index, count - 1)
+                   : 0.0;
+    };
+    for (uint32 index = 0; index < draft.TrackCount(); ++index) {
+        for (uint32 segment = 0; segment < draft.SegmentCount(index); ++segment) {
+            if (SegmentState(index, segment) == AnimationCompositionSegmentState::Broken) {
+                return false;
+            }
+        }
+    }
+
+    return draft.SegmentCount(track) > 0 &&
+           lengthOf(track) < draft.Length() - AnimationCompositionTimeTolerance;
+}
+
+bool AnimationCompositionEdits::HasUnevenFrameRates() const noexcept {
+    const double fastest = rate_.AsDecimal();
+    for (const double rate : frameRates_) {
+        const double times = rate > 0.0 ? fastest / rate : 1.0;
+        if (math::Abs(times - math::Floor(times + 0.5)) >
+            animation_composition_edits_query::RateTolerance) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// ---- 이름 ----
+
+Text AnimationCompositionEdits::NameText(Name name) const noexcept {
+    return args_.packages != nullptr ? ReadNameText(*args_.packages, name) : Text();
+}
+
+AssetId AnimationCompositionEdits::SegmentClip(uint32 track, uint32 segment) const noexcept {
+    const AnimationCompositionSegment* const value = Draft().FindSegmentValue(track, segment);
+    const Span<const AnimationCompositionDraftClip> clips = Draft().Clips();
+    return value != nullptr && value->clip < clips.Size() ? clips[value->clip].asset : AssetId{};
+}
+
+Text AnimationCompositionEdits::SegmentName(uint32 track, uint32 segment) const noexcept {
+    return ClipName(SegmentClip(track, segment));
+}
+
+Text AnimationCompositionEdits::ClipName(AssetId clip) const noexcept {
+    String name(allocator_);
+    return args_.packages != nullptr && !clip.IsNull() &&
+                   ReadAssetName(*args_.packages, clip, name, allocator_)
+               ? Text::FromValue(name.View())
+               : Text();
+}
+
+Text AnimationCompositionEdits::SlotGroupName(Name slot) const noexcept {
+    Text group;
+    const NamePool* const names =
+        args_.packages != nullptr ? args_.packages->Registry().Names() : nullptr;
+    if (names == nullptr || skeleton_.IsNull()) {
+        return group;
+    }
+
+    // 스켈레톤이 풀리지 않으면 비어 있다. 문제로 보인다. 멤버 Skeleton()이 타입을 가린다.
+    (void)ReadObject<rocks::Skeleton>(
+        args_.packages->Registry(), args_.packages->Access(), skeleton_,
+        [&](const rocks::Skeleton& skeleton) noexcept {
+            const auto found = FindAnimationSlotGroup(skeleton, *names, slot);
+            if (found) {
+                group = found.Value() < skeleton.slotGroups.Size()
+                            ? NameText(skeleton.slotGroups[found.Value()].name)
+                            : Text::FromValue(DefaultAnimationSlotGroupName);
+            }
+
+            return Result<void>::Success();
+        });
+    return group;
+}
+
+// ---- 클립 ----
+
+Optional<AdditiveType>
+AnimationCompositionEdits::TrackAdditiveType(uint32 track,
+                                             const Optional<uint32>& without) const noexcept {
+    // 검증과 같이 값을 아는 첫 세그먼트가 정한다.
+    for (uint32 index = 0; index < read_.SegmentCount(track); ++index) {
+        const uint32 clip = read_.FindSegmentValue(track, index)->clip;
+        if (!(without == Optional<uint32>(index)) && clip < additiveTypes_.Size() &&
+            additiveTypes_[clip].HasValue()) {
+            return additiveTypes_[clip];
+        }
+    }
+
+    return {};
+}
+
+// ---- 번호 ----
+
+uint32 AnimationCompositionEdits::TrackNumber(uint32 track) const noexcept {
+    return numbers_.TrackNumber(Draft().TrackId(track));
+}
+
+uint32 AnimationCompositionEdits::SegmentNumber(uint32 track, uint32 segment) const noexcept {
+    return numbers_.SegmentNumber(Draft().SegmentId(track, segment));
+}
+
+uint32 AnimationCompositionEdits::SectionNumber(uint32 section) const noexcept {
+    return numbers_.SectionNumber(Draft().SectionId(section));
+}
+
+Optional<uint32> AnimationCompositionEdits::FindTrack(uint32 number) const noexcept {
+    for (uint32 index = 0; index < Draft().TrackCount(); ++index) {
+        if (TrackNumber(index) == number) {
+            return Optional<uint32>(index);
+        }
+    }
+
+    return {};
+}
+
+Optional<AnimationCompositionSegmentIndex>
+AnimationCompositionEdits::FindSegmentIn(const AnimationCompositionDraft& draft,
+                                         uint32 number) const noexcept {
+    for (uint32 track = 0; track < draft.TrackCount(); ++track) {
+        const uint32 count = draft.SegmentCount(track);
+        for (uint32 index = 0; index < count; ++index) {
+            if (numbers_.SegmentNumber(draft.SegmentId(track, index)) == number) {
+                return AnimationCompositionSegmentIndex{track, index};
+            }
+        }
+    }
+
+    return {};
+}
+
+Optional<uint32> AnimationCompositionEdits::FindSectionIn(const AnimationCompositionDraft& draft,
+                                                          uint32 number) const noexcept {
+    for (uint32 index = 0; index < draft.Sections().Size(); ++index) {
+        if (numbers_.SectionNumber(draft.SectionId(index)) == number) {
+            return Optional<uint32>(index);
+        }
+    }
+
+    return {};
+}
+
+Optional<AnimationCompositionSegmentIndex>
+AnimationCompositionEdits::FindSegment(uint32 number) const noexcept {
+    return FindSegmentIn(Draft(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindSection(uint32 number) const noexcept {
+    return FindSectionIn(Draft(), number);
+}
+
+Optional<AnimationCompositionSegmentIndex>
+AnimationCompositionEdits::FindStoredSegment(uint32 number) const noexcept {
+    return FindSegmentIn(Stored(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindStoredSection(uint32 number) const noexcept {
+    return FindSectionIn(Stored(), number);
+}
+
+} // namespace rocks::editor

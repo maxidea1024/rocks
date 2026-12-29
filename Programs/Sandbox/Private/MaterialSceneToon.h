@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
+#include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/ViewDesc.h>
 
 // 장면 TN(Toon 셰이딩 — Docs/Design/ToonShading TO5)이다. 원점 카메라가 +X의 벽 하나를 본다. 벽은
@@ -15,6 +16,7 @@
 // 그린다(ToonSceneRun).
 // - 직접광(확산 계단, 하이라이트, 광원 둘의 확산 합치기)과 반사 계단은 CPU 식과 같다.
 // - 그림자 안은 빗금 texture의 두 진하기만 보인다.
+// - 볼륨 라이트맵이 태양을 가려도 같은 두 진하기다(Renderer 30.6.6절).
 // - 다층 저장과 Forward+는 GBuffer 저장과 같은 색이다.
 namespace sandbox {
 
@@ -31,6 +33,8 @@ enum class ToonSceneFrame : rocks::uint8 {
     ShadowHatch,
     // 같은 장면에서 빗금을 거친 그림자를 ramp 자리에 곱한다.
     ShadowRamp,
+    // 상자 대신 볼륨 라이트맵의 태양 가림(0)이 벽 전체를 가린다. 나머지는 ShadowHatch와 같다.
+    ShadowVolume,
     Count
 };
 
@@ -60,7 +64,32 @@ rocks::render::RenderLightDesc ToonSceneLight(rocks::uint32 index) noexcept;
 rocks::Mat4d ToonSceneWallTransform() noexcept;
 rocks::Mat4d ToonSceneOccluderTransform() noexcept;
 
-// 그 프레임에 그림자 광원과 상자가 있는가다.
+// ShadowVolume의 그림자 광원이다. 구운 조명이 유효한 Stationary이고 CSM이 없다.
+rocks::render::RenderLightDesc ToonSceneBakedLight() noexcept;
+
+// 벽을 덮는 벽돌 하나짜리 볼륨 라이트맵이다. 구운 빛이 없고 태양은 모두 가린다. Desc가 이 객체의
+// byte와 상태를 가리키므로 볼륨을 쓰는 프레임이 끝날 때까지 산다.
+class ToonSceneVolume {
+public:
+    rocks::render::RenderVolumeLightmapDesc Desc() noexcept;
+
+    bool IsReady() const noexcept {
+        return status_.State() == rocks::render::RenderVolumeLightmapState::Ready;
+    }
+
+private:
+    static constexpr rocks::int32 BrickSize = 4;
+    static constexpr rocks::int32 PaddedSize = BrickSize + 1;
+    static constexpr rocks::usize TexelCount =
+        static_cast<rocks::usize>(PaddedSize) * static_cast<rocks::usize>(PaddedSize * PaddedSize);
+
+    rocks::uint8 indirection_[4] = {0, 0, 0, 1};
+    // 색 층들이 같이 쓰는 0이다. ambient가 0이라 조도도 0이다.
+    rocks::uint8 zeros_[TexelCount * 4] = {};
+    rocks::render::RenderVolumeLightmapStatus status_;
+};
+
+// 그 프레임에 그림자 광원이 있는가다.
 bool ToonSceneFrameHasShadow(ToonSceneFrame frame) noexcept;
 rocks::render::RenderToonProfileSettings ToonSceneSettings(ToonSceneFrame frame) noexcept;
 // 에셋의 ramp에서 반사 계단 ramp만 시험 값(두 단계)으로 바꾼다. 오류: 할당 실패면 거짓이다.
@@ -78,11 +107,13 @@ struct ToonSceneImages {
     explicit ToonSceneImages(rocks::Allocator& allocator) noexcept
         : frames{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
                  rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-                 rocks::Array<rocks::uint8>(allocator)} {
-        static_assert(ToonSceneFrameCount == 5, "ToonSceneImages initializes one image per frame");
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+        static_assert(ToonSceneFrameCount == 6, "ToonSceneImages initializes one image per frame");
     }
 
     rocks::Array<rocks::uint8> frames[ToonSceneFrameCount];
+    // ShadowVolume의 view가 구운 그림자를 읽었는가다. 읽지 않으면 그 프레임에는 그림자가 없다.
+    bool readsMasks = false;
 };
 
 // 그 장치가 그릴 수 있는 저장이다. gbuffer가 거짓이면(렌더 타깃이 다섯보다 적어 GBuffer D가 없는

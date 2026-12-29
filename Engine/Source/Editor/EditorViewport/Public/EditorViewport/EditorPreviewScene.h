@@ -155,6 +155,18 @@ public:
     // 하늘 구는 대상이 늘 안에 있게 키운다. 오류: 비유한·뒤집힌 경계 InvalidArgument.
     Result<void> FitToTarget(const Box<double>& bounds) noexcept;
 
+    // 바닥 윗면의 높이와 반지름(cm)이다. 바닥은 원점에 중심을 둔 원판이고, 숨겨도 값은 같다.
+    //
+    // 사용 예(걷는 캐릭터가 바닥을 벗어났는가):
+    //   const bool isOutside = math::Sqrt(at.x * at.x + at.y * at.y) > scene.FloorRadius();
+    double FloorTop() const noexcept {
+        return floorTop_;
+    }
+
+    double FloorRadius() const noexcept {
+        return floorRadius_;
+    }
+
     // 참이면 프레임 갱신이 World를 Tick한다: Actor와 컴포넌트가 움직이고 천이 돈다(MeshEditor
     // 15.5절). 처음 켤 때 World를 BeginPlay한다. 거짓이면 시계와 렌더 상태만 진행한다(기본). 끈
     // 동안 흐른 시간은 다시 켜도 시뮬레이션에 들어가지 않는다. 강체는 켜도 움직이지 않는다(Preview
@@ -225,6 +237,8 @@ private:
     ObjectHandle sky_{};
     ObjectHandle floor_{};
     ObjectHandle postProcess_{};
+    double floorTop_ = 0.0;
+    double floorRadius_ = 0.0;
     double skyRotation_ = 0.0;
     // 하늘빛에 넣은 각이다(스스로 도는 동안 skyRotation_보다 조금 뒤질 수 있다).
     double skyLightRotation_ = 0.0;

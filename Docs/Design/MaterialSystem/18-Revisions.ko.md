@@ -4,10 +4,12 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 212 | 2026-12-29 | 6.8절: 번역 규칙 버전 16. 런타임 가상 텍스처의 읽기가 adaptive 에셋을 받고(VirtualTexture 11장), 그 UV의 생성 원문이 달라짐. |
-| 211 | 2026-12-29 | 번역 규칙 버전 15: 전체 상주 표시가 런타임 가상 텍스처 slot의 번호를 보통 텍스처의 번호로 읽지 않는다(TextureStreaming 개정 37). 같은 머티리얼의 번역 결과가 달라지므로 올렸다. 12장의 버전 숫자는 개정 210을 가리키게 했다. |
-| 210 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(109)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 14, 번역 값 버전 9, 너겟 0x14, 공통 계약 2다(트렁크와 합치며 정한 번호). 모든 머티리얼 셰이더를 다시 컴파일한다 |
-| 209 | 2026-12-29 | 12.5절: 텍스처마다 메시 UV를 몇 배로 읽는지를 번역이 IR에서 구해 `MaterialArtifact::textureSamples`·`textureSampleFactors`로 쿠킹한다(TextureStreaming 5.7.6절, 개정 22). 번역 너겟의 part 6에 값이 생겨 처리기 버전은 5(인스턴스 6)다. 번역 너겟과 번역 값의 버전은 개정 210에 있다. 채우지 않던 `MaterialBase::textureSamplingScales`는 지웠다. 생성 원문은 바뀌지 않는다. 202–208은 다른 세션 몫 |
+| 213 | 2026-12-29 | 6.8절: 번역 규칙 버전 16. 런타임 가상 텍스처의 읽기가 adaptive 에셋을 받고(VirtualTexture 11장), 그 UV의 생성 원문이 달라짐. |
+| 212 | 2026-12-29 | 번역 규칙 버전 15: 전체 상주 표시가 런타임 가상 텍스처 slot의 번호를 보통 텍스처의 번호로 읽지 않는다(TextureStreaming 개정 37). 같은 머티리얼의 번역 결과가 달라지므로 올렸다. 12장의 버전 숫자는 개정 211을 가리키게 했다. |
+| 211 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(109)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 14, 번역 값 버전 9, 너겟 0x14, 공통 계약 2다(트렁크와 합치며 정한 번호). 모든 머티리얼 셰이더를 다시 컴파일한다 |
+| 210 | 2026-12-29 | 12.5절: 텍스처마다 메시 UV를 몇 배로 읽는지를 번역이 IR에서 구해 `MaterialArtifact::textureSamples`·`textureSampleFactors`로 쿠킹한다(TextureStreaming 5.7.6절, 개정 22). 번역 너겟의 part 6에 값이 생겨 처리기 버전은 5(인스턴스 6)다. 번역 너겟과 번역 값의 버전은 개정 211에 있다. 채우지 않던 `MaterialBase::textureSamplingScales`는 지웠다. 생성 원문은 바뀌지 않는다. 202–208은 다른 세션 몫 |
+| 209 | 2026-12-29 | 5.6.1절(Terrain 요청): 불투명 지형 머티리얼이 `OpacityMask`에 `Terrain.VisibilityMask`를 이으면 V5를 내지 않는다. 노드 표지 `MasksOpaqueVariant`를 더했다. 번역 규칙 버전은 그대로이고, 결과가 바뀌는 그래프는 이 노드를 쓰는 것뿐이라 노드의 lowering 버전을 2로 올렸다 |
+| 208 | 2026-12-29 | 12.8절: 아직 효과가 없는 속성에 값이 있으면 쿠킹이 `PrerequisiteMissing`으로 실패하고, 파라미터 override 목록과 편집기의 다시 만들기는 경고한다. 검사 함수는 있었지만 쿠킹이 부르지 않아 Polyte Override Material 같은 값이 조용히 무시됐다. 번역 규칙 버전은 그대로다 |
 | 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |
 | 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 10(버전 9를 쓴 개정 207이 먼저 트렁크에 올랐다). 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
 | 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 26), 번역 너겟의 값 버전 7 |

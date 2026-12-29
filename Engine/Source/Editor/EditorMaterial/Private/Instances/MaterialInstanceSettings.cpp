@@ -21,6 +21,7 @@
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SpecularProfile.generated.h>
 #include <Material/ToonProfile.generated.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <Object/ObjectRegistry.h>
@@ -41,6 +42,8 @@ constexpr StringView InstanceSettingFields[] = {
     "virtualizedGeometryOverride",
     "overrideSubsurfaceProfile",
     "subsurfaceProfileOverride",
+    "overrideSpecularProfile",
+    "specularProfileOverride",
     "overrideToonProfile",
     "toonProfileOverride",
     "preview",
@@ -258,6 +261,12 @@ Result<void> ReadInherited(EditorPackageSet& packages, AppliedAssetReader* appli
     }
 
     if (copied) {
+        copied = CopyReference(packages,
+                               ResolveMaterialSpecularProfileOverride(registry, access, parent),
+                               out.specularProfile);
+    }
+
+    if (copied) {
         copied =
             CopyReference(packages, ResolveMaterialToonProfileOverride(registry, access, parent),
                           out.toonProfile);
@@ -269,6 +278,8 @@ Result<void> ReadInherited(EditorPackageSet& packages, AppliedAssetReader* appli
 
     // 그래프의 profile은 부르는 쪽이 더한다(저장된 참조 표는 함수가 바뀐 뒤 뒤처질 수 있다).
     out.usesSubsurfaceProfile = UsesProfileShading(effective.traits.shadingModel);
+    out.usesSpecularProfile = !out.specularProfile.assetId.IsNull();
+    out.usesToonProfile = !out.toonProfile.assetId.IsNull();
     if (out.isPostProcess) {
         SystemAllocator scratch;
         // ReplacingTonemapper는 덮어도 벗어날 수 없다. 렌더가 쓰는 값과 같게 읽는다.
@@ -296,11 +307,13 @@ void ClearInherited(MaterialInstanceObject& out) noexcept {
     out.exportResolutionScale = light.exportResolutionScale;
     out.physicalMaterial = {};
     out.subsurfaceProfile = {};
+    out.specularProfile = {};
     out.toonProfile = {};
     out.polyteMaterial = {};
     out.isPostProcess = false;
     out.usesRefraction = false;
     out.usesSubsurfaceProfile = false;
+    out.usesSpecularProfile = false;
     out.usesToonProfile = false;
 }
 
@@ -378,7 +391,6 @@ Result<void> ReadMaterialSettings(EditorPackageSet& packages, ObjectHandle insta
             value = isOverridden ? *field : parentValue;
         });
     out.usesRefraction = inherited.usesRefraction;
-    out.usesToonProfile = inherited.usesToonProfile;
     out.usesSubsurfaceProfile =
         inherited.usesSubsurfaceProfile || UsesProfileShading(out.shadingModel);
     out.isPostProcess = inherited.isPostProcess;
@@ -397,7 +409,15 @@ Result<void> ReadMaterialSettings(EditorPackageSet& packages, ObjectHandle insta
     };
     out.overridePhysicalMaterial = source.overridePhysicalMaterial;
     out.overrideSubsurfaceProfile = source.overrideSubsurfaceProfile;
+    out.overrideSpecularProfile = source.overrideSpecularProfile;
     out.overrideToonProfile = source.overrideToonProfile;
+    // 그래프가 쓰지 않아도 자기가 덮었으면 보여야 끌 수 있다(UE와 같다).
+    out.usesSpecularProfile =
+        inherited.usesSpecularProfile ||
+        (source.overrideSpecularProfile && !source.specularProfileOverride.Handle().IsNull());
+    out.usesToonProfile =
+        inherited.usesToonProfile ||
+        (source.overrideToonProfile && !source.toonProfileOverride.Handle().IsNull());
     Result<void> copied = copy(true, source.parent.Handle(), {}, out.parent);
     if (copied) {
         copied = copy(out.overridePhysicalMaterial, source.physicalMaterial.Handle(),
@@ -407,6 +427,11 @@ Result<void> ReadMaterialSettings(EditorPackageSet& packages, ObjectHandle insta
     if (copied) {
         copied = copy(out.overrideSubsurfaceProfile, source.subsurfaceProfileOverride.Handle(),
                       inherited.subsurfaceProfile, out.subsurfaceProfile);
+    }
+
+    if (copied) {
+        copied = copy(out.overrideSpecularProfile, source.specularProfileOverride.Handle(),
+                      inherited.specularProfile, out.specularProfile);
     }
 
     if (copied) {
@@ -431,6 +456,7 @@ Result<void> OpenMaterialSettingAssets(EditorPackageSet& packages,
          out.physicalMaterial},
         {settings.overrideSubsurfaceProfile, settings.subsurfaceProfile.assetId,
          out.subsurfaceProfile},
+        {settings.overrideSpecularProfile, settings.specularProfile.assetId, out.specularProfile},
         {settings.overrideToonProfile, settings.toonProfile.assetId, out.toonProfile},
     };
     for (const auto& item : wanted) {
@@ -484,6 +510,11 @@ Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle inst
     }
 
     if (error == ErrorCode::None) {
+        error = store(StoreReference(registry, access, instance, target.specularProfileOverride,
+                                     assets.specularProfile));
+    }
+
+    if (error == ErrorCode::None) {
         error = store(StoreReference(registry, access, instance, target.toonProfileOverride,
                                      assets.toonProfile));
     }
@@ -498,6 +529,7 @@ Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle inst
     };
     assign(target.overridePhysicalMaterial, settings.overridePhysicalMaterial);
     assign(target.overrideSubsurfaceProfile, settings.overrideSubsurfaceProfile);
+    assign(target.overrideSpecularProfile, settings.overrideSpecularProfile);
     assign(target.overrideToonProfile, settings.overrideToonProfile);
     VisitSettings(
         settings, settings, target.traitOverrides, target.lightBakeOverrides,
@@ -554,6 +586,8 @@ bool SameMaterialSettings(const MaterialInstanceObject& left,
                 right.overridePhysicalMaterial, right.physicalMaterial) &&
            same(left.overrideSubsurfaceProfile, left.subsurfaceProfile,
                 right.overrideSubsurfaceProfile, right.subsurfaceProfile) &&
+           same(left.overrideSpecularProfile, left.specularProfile, right.overrideSpecularProfile,
+                right.specularProfile) &&
            same(left.overrideToonProfile, left.toonProfile, right.overrideToonProfile,
                 right.toonProfile) &&
            same(left.overridePolyteMaterial, left.polyteMaterial, right.overridePolyteMaterial,
@@ -597,6 +631,8 @@ void MaterialSettingMemory::Note(const MaterialInstanceObject& before,
         {before.overrideSubsurfaceProfile, after.overrideSubsurfaceProfile,
          before.subsurfaceProfile, inherited.subsurfaceProfile, after.subsurfaceProfile,
          subsurfaceProfile_},
+        {before.overrideSpecularProfile, after.overrideSpecularProfile, before.specularProfile,
+         inherited.specularProfile, after.specularProfile, specularProfile_},
         {before.overrideToonProfile, after.overrideToonProfile, before.toonProfile,
          inherited.toonProfile, after.toonProfile, toonProfile_},
         {before.overridePolyteMaterial, after.overridePolyteMaterial, before.polyteMaterial,

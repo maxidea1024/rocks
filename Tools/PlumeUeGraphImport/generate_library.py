@@ -70,6 +70,10 @@ MESH_DOC = "Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko
 MESH_FUNCTION_HEADER = "mesh sampling function, converted from the UE graph"
 MESH_MODULE_HEADER = "mesh sampling module, converted from the UE graph"
 MESH_DYNAMIC_INPUT_HEADER = "mesh sampling dynamic input, converted from the UE graph"
+CAMERA_DOC = "Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md PU8h3"
+CAMERA_MODULE_HEADER = "camera distance module, converted from the UE graph"
+CAMERA_FUNCTION_HEADER = "camera property function, converted from the UE graph"
+CAMERA_DYNAMIC_INPUT_HEADER = "camera distance dynamic input, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 # --ue-luts 헤더의 한 줄 값 수다(clang-format 100열 안 — 4칸 들여쓰기 + "0x%08X, " 12자 × 8). 줄 나눔은
@@ -221,6 +225,14 @@ SCRIPTS = [
      "header": MESH_MODULE_HEADER},
     {"path": "Modules/Update/MeshInterface/Update_MeshReproductionSprite", "name": "Update_MeshReproductionSprite",
      "doc": MESH_DOC, "header": MESH_MODULE_HEADER},
+    # 38–40: 카메라 거리 규모 자리(9.4절 등급 A — 9.23.5절 PU8h3, PUD417): GPU 길 피호출 함수, 라이브러리에 보이는
+    # 동적 입력 DistanceToCamera, UE가 감춘 모듈 ScaleAttributesByCameraDistance.
+    {"path": "Functions/Camera/GetCameraPropertiesGPU", "name": "GetCameraPropertiesGPU", "doc": CAMERA_DOC,
+     "header": CAMERA_FUNCTION_HEADER},
+    {"path": "DynamicInputs/Camera/DistanceToCamera", "name": "DistanceToCamera", "doc": CAMERA_DOC,
+     "header": CAMERA_DYNAMIC_INPUT_HEADER},
+    {"path": "Modules/Update/Camera/ScaleAttributesByCameraDistance", "name": "ScaleAttributesByCameraDistance",
+     "doc": CAMERA_DOC, "header": CAMERA_MODULE_HEADER},
 ]
 
 def guid_text(high, low):

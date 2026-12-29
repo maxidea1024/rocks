@@ -450,9 +450,10 @@ TEST(ObjectShadow_SetupAndShaderData) {
     CHECK(data[6].x == -3.0f);
 }
 
-// 받는 물체를 그리지 않는 preshadow는 깊이 bias와 전이 폭이 없다. 있으면 물체의 광원 쪽 끝이 그늘
-// 속에서도 해를 받는다. 해상도를 낮춘 뒤 bias를 다시 구해도 0이다.
-TEST(ObjectShadow_PreshadowHasNoBias) {
+// 그린 물체가 받지 않는 preshadow는 깊이 bias와 전이 폭이 없다. 있으면 물체의 광원 쪽 끝이 그늘
+// 속에서도 해를 받는다. 해상도를 낮춘 뒤 bias를 다시 구해도 0이다. 그린 물체도 받으면 자기 그림자와
+// 같은 값이다.
+TEST(ObjectShadow_PreshadowBiasFollowsReceivers) {
     const ShadowSettings settings;
     const RenderLightDesc sun = Sun();
     render::LocalShadowResolution resolution;
@@ -462,22 +463,31 @@ TEST(ObjectShadow_PreshadowHasNoBias) {
     ShadowViewSetup own =
         render::MakeObjectShadow(sun, 3, 2, 17, center, 100.0, resolution, false, settings);
     ShadowViewSetup setup =
-        render::MakePreshadow(sun, 3, 2, 17, center, 100.0, resolution, settings);
+        render::MakePreshadow(sun, 3, 2, 17, center, 100.0, resolution, false, settings);
+    ShadowViewSetup received =
+        render::MakePreshadow(sun, 3, 2, 17, center, 100.0, resolution, true, settings);
     CHECK(setup.kind == ShadowViewKind::Object && setup.casterRow == 17 && setup.lightRow == 3);
     CHECK(setup.casters == render::ShadowCasterSet::Baked && setup.forMaskedViews);
     CHECK(!setup.selfShadowOnly && setup.fadeAlpha == 0.5f && setup.innerResolution == 64);
     CHECK(own.depthBias > 0.0f && own.slopeBias > 0.0f);
     CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+    CHECK(received.casters == render::ShadowCasterSet::Baked && received.forMaskedViews);
+    CHECK(received.depthBias == own.depthBias && received.slopeBias == own.slopeBias);
 
     own.innerResolution = 8;
     setup.innerResolution = 8;
+    received.innerResolution = 8;
     render::ApplyShadowResolution(sun, settings, own);
     render::ApplyShadowResolution(sun, settings, setup);
+    render::ApplyShadowResolution(sun, settings, received);
     CHECK(own.depthBias > 0.0f);
     CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+    CHECK(received.depthBias == own.depthBias && received.slopeBias == own.slopeBias);
 
     CHECK(Near(render::ShadowTransitionScale(setup, sun, settings), 1.0e5));
-    CHECK(render::ShadowTransitionScale(own, sun, settings) < 1.0e3);
+    const double ownTransition = render::ShadowTransitionScale(own, sun, settings);
+    CHECK(ownTransition < 1.0e3);
+    CHECK(render::ShadowTransitionScale(received, sun, settings) == ownTransition);
 }
 
 // 받는 거리는 max(반지름 × 배율, 하한)이다. 거리가 물체 길이보다 짧으면 물체 뒤끝에서 자른다.
@@ -666,7 +676,7 @@ TEST(ObjectShadow_PreshadowOutlivesOwnShadow) {
     settings.shadows.fadeResolution = AboveEveryObject;
     bench.renderer.SetSystemSettings(settings);
     REQUIRE(bench.Start({0, BakedStatic, 0}));
-    CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 0);
     CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 2);
     CHECK(bench.SunCell(0, 8).x == 2.0f);
     const render::ShadowFrame& shadows = bench.renderer.Shadows();
@@ -684,13 +694,13 @@ TEST(ObjectShadow_PreshadowOutlivesOwnShadow) {
     settings.shadows.objectPreshadowFadeResolution = AboveEveryObject;
     bench.renderer.SetSystemSettings(settings);
     REQUIRE(bench.Frame(render::SceneChangeList{}));
-    CHECK(bench.ViewCount(ShadowViewKind::Object) == 0);
+    CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 0);
     CHECK(bench.SunCell(0, 8).x == 0.0f && shadows.droppedObjects == 0);
 }
 
 // 볼륨 라이트맵에서 한 점 그림자를 읽는 물체에는 정적 그림자를 따로 그리지 않는다(30.6.10절
 // RS7e4c). 볼륨이 꺼져 있거나, 광원의 채널이 0이 아니거나, 표지가 없으면 그린다. 물체가 드리우는
-// 그림자는 그대로다.
+// 그림자는 그대로다. 남은 정적 그림자는 구운 물체도 스스로 받을 수 있을 때만 bias를 쓴다.
 TEST(ObjectShadow_SingleSampleSkipsPreshadow) {
     constexpr double SunDistance = 500.0;
     for (const int32 channel : {0, 1}) {
@@ -706,15 +716,26 @@ TEST(ObjectShadow_SingleSampleSkipsPreshadow) {
         const auto preshadows = [&bench]() noexcept {
             return bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked);
         };
+        const auto isBiased = [&bench](bool expected) noexcept {
+            for (const ShadowViewSetup& setup : bench.renderer.Shadows().views) {
+                if (setup.kind == ShadowViewKind::Object &&
+                    setup.casters == render::ShadowCasterSet::Baked &&
+                    (setup.castersReceive != expected || (setup.depthBias > 0.0f) != expected)) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
         REQUIRE(bench.Frame(render::SceneChangeList{}));
-        CHECK(preshadows() == 2);
+        CHECK((preshadows() == 2 && isBiased(true)));
         CHECK((bench.renderer.Views()[0].constants.viewFlags & render::ViewFlagBakedLighting) == 0);
         REQUIRE(volume.Use(bench, true));
-        CHECK(preshadows() == (channel == 0 ? 1u : 2u));
+        CHECK((preshadows() == (channel == 0 ? 1u : 2u) && isBiased(channel != 0)));
         CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
         CHECK((bench.renderer.Views()[0].constants.viewFlags & render::ViewFlagBakedLighting) != 0);
         REQUIRE(volume.Use(bench, false));
-        CHECK(preshadows() == 2);
+        CHECK((preshadows() == 2 && isBiased(true)));
         CHECK((bench.renderer.Views()[0].constants.viewFlags & render::ViewFlagBakedLighting) == 0);
     }
 }

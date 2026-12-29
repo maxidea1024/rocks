@@ -6,6 +6,7 @@
 
 // 애니메이션 에셋 타입 hook이다(Docs/Design/MeshAnimationAssets 7.6.1절 2).
 // 스켈레톤·클립·컴포지션은 커브·이벤트·동기 마커의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1).
+// 클립은 가산 종류도 남긴다(AnimationAdditiveTag.h).
 // AnimationAsset의 Build 의존(skeleton)을 선언한다: 쿠킹 트랙 → 본 번호가 스켈레톤에 기대므로
 // 스켈레톤 콘텐츠가 바뀌면 쿠커가 클립을 다시 쿠킹한다(AssetSystem 10.2절 결정 5 — UE도 애니메이션
 // 파생 데이터 키에 스켈레톤 Guid를 넣는다). AnimationClip은 가산 기준 클립도,

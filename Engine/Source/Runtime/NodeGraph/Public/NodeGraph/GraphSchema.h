@@ -10,6 +10,7 @@
 #include <NodeGraph/GraphMenuSink.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/NodeNameCheck.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 // 도메인 그래프 schema다(Docs/Design/NodeGraph 7·8.6절). schema는 정책만 맡는다(GD9). 지금
@@ -40,7 +41,8 @@ enum class ConnectAction : uint8 {
     // 출력 핀의 기존 간선을 빼고 잇는다.
     MakeReplacingOutput,
     MakeReplacingBoth,
-    // conversionNodeType 노드를 사이에 넣어 잇는다(첫 입력 핀·첫 출력 핀).
+    // conversionNodeType 노드를 사이에 넣어 잇는다(첫 입력 핀·첫 출력 핀). 입력 핀이 maxEdges만큼
+    // 차 있으면 그 핀의 기존 간선을 빼고 잇는다.
     MakeWithConversion
 };
 
@@ -262,6 +264,39 @@ public:
     virtual Result<void> DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
                                            Allocator& allocator,
                                            GraphNodeTitle& out) const noexcept;
+
+    // 사람이 화면에서 고칠 수 있는 node의 이름을 out에 쓴다(비어 들어온다). 고칠 이름이 없는 노드면
+    // 거짓이다. 속성을 읽을 수 없는 노드도 거짓이다(고쳐 쓸 수 없다). 이름이 있는 종류인데 아직
+    // 비어 있으면 참과 빈 이름이다. 메뉴와 F2의
+    // 켜짐이 이 함수로 정해지므로 빨라야 한다. allocator는 임시 할당이다. 쓰는 쪽은
+    // ReadGraphNodeName(GraphNodeName.h)을 부른다. 기본은 거짓이다(11.4.21절 GD-V160). 재정의하면
+    // BuildNodeRename도 재정의한다.
+    //
+    // 사용 예(도메인 재정의):
+    //   if (node.type != stateType_) { return Result<bool>::Success(false); }
+    //   auto copied = out.TryAssign(StateName(node));
+    //   return copied ? Result<bool>::Success(true) : Result<bool>::Failure(copied.Error());
+    //
+    // 오류: 할당 실패.
+    virtual Result<bool> ReadNodeName(const GraphReadView& view, const GraphNode& node,
+                                      Allocator& allocator, String& out) const noexcept;
+
+    // graph의 node에 name을 붙일 수 있는지 검사하고, 바르면 고치는 명령을 out 끝에 더한다. 그
+    // 이름을 가리키는 다른 노드도 여기서 고친다(실행 취소 하나). 문제가 있으면 out을 바꾸지 않는다.
+    // name은 비지 않았고 앞뒤 빈칸이 없으며 지금 이름과 다르다. 글을 치는 동안에도 부른다. 쓰는
+    // 쪽은 BuildGraphNodeRename을 부른다. 기본은 Unsupported다.
+    //
+    // 사용 예(도메인 재정의):
+    //   if (IsStateNameUsed(graph, node.id, name)) {
+    //       return Result<NodeNameCheck>::Success({.issue = NodeNameIssue::Taken});
+    //   }
+    //   ... name을 쓴 속성 Record를 만들어 out.SetNodeProperties(graph.id, node.id, bytes) ...
+    //
+    // 오류: 속성 Record의 오류, 할당 실패. 실패하면 out에 쓰다 만 명령이 남을 수 있다.
+    virtual Result<NodeNameCheck> BuildNodeRename(const GraphReadView& view, const Graph& graph,
+                                                  const GraphNode& node, StringView name,
+                                                  Allocator& allocator,
+                                                  GraphCommandList& out) const noexcept;
 
     // 핀 타입 id의 저장 이름을 out에 쓴다(10장 — 접은 그래프 경계 핀 GraphBoundaryPin.type). 저장
     // 이름은 세션마다 같아야 한다. 기본은 표 이름(PinTypes)이고, 표 밖 id(UnresolvedPinType 포함)면

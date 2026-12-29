@@ -750,8 +750,8 @@ uint64 InspectorSource::FindTopFieldRow(StringView field) const noexcept {
     for (const InspectorNode& node : table_.nodes) {
         // 기준 타입의 직접 필드 행이다(멤버·원소·구획·필드 경로·플랫폼 덮어쓰기 행이 아니다).
         if (node.field == nullptr || node.group != 0 || node.element != InspectorNoElement ||
-            node.pathCustom != InspectorNoCustom || node.platformOverride ||
-            table_.FieldPathOf(node).steps.Size() != 1) {
+            (node.pathCustom != InspectorNoCustom && !node.editedInPlace) ||
+            node.platformOverride || table_.FieldPathOf(node).steps.Size() != 1) {
             continue;
         }
 

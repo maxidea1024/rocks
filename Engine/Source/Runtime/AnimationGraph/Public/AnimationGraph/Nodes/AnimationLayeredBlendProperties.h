@@ -19,7 +19,8 @@ struct AnimationLayeredBlendProperties {
     }
 
     // 층마다 pose와 가중의 핀이 생긴다. 한 본을 두 층이 덮으면 뒤의 것이 이긴다.
-    ROCKS_PROPERTY(Edit, Category = "Layers", MaxElements = 64) Array<AnimationPoseLayer> layers;
+    ROCKS_PROPERTY(Edit, Category = "Layers", FixedSize, MaxElements = 64)
+    Array<AnimationPoseLayer> layers;
     ROCKS_PROPERTY(Edit, Category = "Layers", DisplayName = "Blend Mode")
     AnimationLayerMode mode = AnimationLayerMode::Branch;
     // 회전과 크기를 부모가 아니라 메시를 기준으로 섞는다.
