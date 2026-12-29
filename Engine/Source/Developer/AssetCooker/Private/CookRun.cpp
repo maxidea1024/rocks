@@ -223,10 +223,9 @@ private:
         }
 
         const EditorPackageInfo& info = *packages.Find(target.id);
-        if (!info.unresolved.IsEmpty()) {
+        if (const PackageUnresolvedImport* lost = packages.FirstUnresolved(info); lost != nullptr) {
             // null로 이은 import가 있다 — 그대로 쓰면 참조가 빠진 쿠킹 패키지가 된다.
-            Diagnose(AssetDiagnosticCode::MissingDependency, target.id, info.unresolved[0].target,
-                     info.unresolved[0].error);
+            Diagnose(AssetDiagnosticCode::MissingDependency, target.id, lost->target, lost->error);
             return Release();
         }
 

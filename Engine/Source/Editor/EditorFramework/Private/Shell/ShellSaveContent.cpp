@@ -1,6 +1,7 @@
 #include "ShellSaveContent.h"
 
 #include "ShellAssetEditing.h"
+#include "ShellMissingReferences.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -100,6 +101,7 @@ void ShellSaveContent::DetachWindow() noexcept {
     prompt_.Reset();
     failureDialog_.Reset();
     pending_ = {};
+    pendingMissing_ = {};
     anchor_.Reset();
 }
 
@@ -154,8 +156,9 @@ Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out) const noe
     return Result<void>::Success();
 }
 
-Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids,
-                                            SaveContentFailure* failure) noexcept {
+Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids, SaveContentFailure* failure,
+                                            Array<AssetId>* refused,
+                                            Span<const EditorApprovedDrop> approvedDrops) noexcept {
     Array<AssetId> done(allocator_);
     Array<AssetId> also(allocator_);
     Array<AssetId> outside(allocator_);
@@ -165,7 +168,7 @@ Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids,
         }
 
         AssetDiagnostic diagnostic;
-        auto saved = editing_.Save(id, &diagnostic, &also);
+        auto saved = editing_.Save(id, &diagnostic, &also, approvedDrops);
         // done에 적지 못하면(할당 실패) 한 번 더 저장할 뿐이다. 알림에 적지 못한 것은 로그로
         // 남긴다.
         (void)done.TryAppend(also.View());
@@ -181,6 +184,11 @@ Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids,
             if (failure != nullptr) {
                 *failure =
                     SaveContentFailure{.id = id, .error = saved.Error(), .diagnostic = diagnostic};
+            }
+
+            if (refused != nullptr && missing_ != nullptr && missing_->IsRefusal(diagnostic) &&
+                refused->TryPushBack(id)) {
+                continue;
             }
 
             return saved;
@@ -269,11 +277,15 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
 }
 
 bool ShellSaveContent::IsPrompting() const noexcept {
+    return IsContentOpen() || (missing_ != nullptr && missing_->IsPrompting());
+}
+
+bool ShellSaveContent::IsContentOpen() const noexcept {
     return prompt_ && prompt_->IsOpen();
 }
 
 ui::CustomDialog* ShellSaveContent::Dialog() const noexcept {
-    return IsPrompting() ? prompt_.Get() : nullptr;
+    return IsContentOpen() ? prompt_.Get() : nullptr;
 }
 
 ui::CheckBox* ShellSaveContent::RowCheck(usize index) const noexcept {
@@ -400,8 +412,15 @@ void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
         return;
     }
 
+    SaveAssets(chosen.View(), {}, Move(next));
+}
+
+void ShellSaveContent::SaveAssets(Span<const AssetId> ids,
+                                  Span<const EditorApprovedDrop> approvedDrops,
+                                  Continuation&& next) noexcept {
     SaveContentFailure failure;
-    if (saved = SaveSelected(chosen.View(), &failure); !saved) {
+    Array<AssetId> refused(allocator_);
+    if (auto saved = SaveSelected(ids, &failure, &refused, approvedDrops); !saved) {
         const StringView first = editing_.FailedFirstPath(failure.id, failure.diagnostic);
         Log::Error(LogEditorFramework,
                    "Save Content: '{Path}' could not be saved ({Error}, {Diagnostic}) while saving "
@@ -413,8 +432,53 @@ void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
         return;
     }
 
-    Log::Info(LogEditorFramework, "Save Content: saved {Count} asset packages", chosen.Size());
+    if (!refused.IsEmpty()) {
+        AskMissing(refused.View(), failure, Move(next));
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "Save Content: saved {Count} asset packages", ids.Size());
     next.ExecuteIfBound();
+}
+
+void ShellSaveContent::AskMissing(Span<const AssetId> refused, const SaveContentFailure& failure,
+                                  Continuation&& next) noexcept {
+    // 열린 물음의 답을 기다리는 일을 덮어쓰지 않는다.
+    if (missing_ != nullptr && missing_->IsPrompting()) {
+        Log::Info(LogEditorFramework,
+                  "The missing references prompt is already open; the request is ignored");
+        return;
+    }
+
+    Result<void> asked = Result<void>::Failure(ErrorCode::NotReady);
+    if (missing_ != nullptr && anchor_) {
+        pendingMissing_ = Move(next);
+        ShellSaveContent* self = this;
+        asked = missing_->Ask(*anchor_, refused,
+                              ShellMissingReferences::SaveCallback::CreateLambda(
+                                  [self](const MissingReferencesAnswer& answer) noexcept {
+                                      self->HandleMissingAnswer(answer);
+                                  }),
+                              ShellMissingReferences::CancelCallback::CreateLambda(
+                                  [self]() noexcept { self->pendingMissing_ = {}; }));
+    }
+
+    if (!asked) {
+        pendingMissing_ = {};
+        ShowFailure(failure);
+    }
+}
+
+void ShellSaveContent::HandleMissingAnswer(const MissingReferencesAnswer& answer) noexcept {
+    Continuation next = Move(pendingMissing_);
+    if (!answer.isComplete) {
+        Log::Info(LogEditorFramework,
+                  "Save Content: some assets have empty references that must be assigned before "
+                  "saving; the operation is canceled");
+        next = {};
+    }
+
+    SaveAssets(answer.assets, answer.drops, Move(next));
 }
 
 Text SaveContentFailureText(StringView name, StringView first,
@@ -437,15 +501,8 @@ void ShellSaveContent::ShowFailure(const SaveContentFailure& failure) noexcept {
         return;
     }
 
-    StringView name;
-    for (const SaveContentRow& row : rows_) {
-        if (row.id == failure.id) {
-            name = row.path.View();
-        }
-    }
-
     const StringView first = editing_.FailedFirstPath(failure.id, failure.diagnostic);
-    const Text message = SaveContentFailureText(name, first, failure);
+    const Text message = SaveContentFailureText(editing_.PathOf(failure.id), first, failure);
     auto dialog = SharedPtr<ui::MessageDialog>::TryMake(
         allocator_, allocator_, shaper_,
         ui::Platform{.readClipboardText = &platform::ReadClipboardText,

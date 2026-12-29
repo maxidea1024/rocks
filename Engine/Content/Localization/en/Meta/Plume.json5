@@ -72,6 +72,10 @@
       "source": "Acquire Tag",
       "context": "rocks::PlumeParticleId::acquireTag DisplayName"
     },
+    "071fcfbf-69ef-cc46-9d35-ef714a25760b": {
+      "source": "Deprecation Note",
+      "context": "rocks::PlumeScriptVersion::deprecationNote DisplayName"
+    },
     "07608ffb-bcce-f9a8-44e9-4e42e6da25f8": {
       "source": "Fixed Size",
       "context": "rocks::PlumeExportGpuAllocationMode::FixedSize DisplayName"
@@ -899,6 +903,10 @@
     "5059afb2-df0f-520d-f2f4-e8c094aea888": {
       "source": "Export Port",
       "context": "rocks::ExportPort DisplayName"
+    },
+    "505e1a33-e013-a048-c4dc-1be96322dfe5": {
+      "source": "Usage Note",
+      "context": "rocks::PlumeScriptVersion::usageNote DisplayName"
     },
     "50a4e160-c699-507a-3254-e9ef4b29967b": {
       "source": "Plume Event Handler",
@@ -2240,6 +2248,10 @@
       "source": "Renderer Visibility Tag Binding",
       "context": "rocks::PlumeSpriteRendererProperties::rendererVisibilityTagBinding DisplayName"
     },
+    "c10cca19-398e-982a-1f57-449d1507c987": {
+      "source": "Experimental",
+      "context": "rocks::PlumeScriptVersion::experimental DisplayName"
+    },
     "c1a6c45c-1a4d-0144-2137-7d7b44050f28": {
       "source": "Lwc Tile Update Mode",
       "context": "rocks::PlumeSystem::lwcTileUpdateMode DisplayName"
@@ -2519,6 +2531,10 @@
     "d6c110af-283b-e197-f5f3-fd23744ffac8": {
       "source": "Velocity Binding",
       "context": "rocks::PlumeSpriteRendererProperties::velocityBinding DisplayName"
+    },
+    "d6eb2b17-33bb-23d0-3cd9-9387bb555080": {
+      "source": "Port Load Dependencies",
+      "context": "rocks::PlumeSystem::portLoadDependencies DisplayName"
     },
     "d6fadd40-a686-92b2-125f-447628c9c319": {
       "source": "Visibility",
@@ -3007,6 +3023,10 @@
     "fd2ccbf6-75e6-4fbb-02ec-4c07fbb1902e": {
       "source": "Plume Cutout Opacity Source",
       "context": "rocks::PlumeCutoutOpacitySource DisplayName"
+    },
+    "fd32d96b-e1e6-d21a-0a86-d5c959cf543c": {
+      "source": "Experimental Note",
+      "context": "rocks::PlumeScriptVersion::experimentalNote DisplayName"
     },
     "fd41ad0b-791b-5b90-15ac-d6734f543885": {
       "source": "Plume Parameter Library",

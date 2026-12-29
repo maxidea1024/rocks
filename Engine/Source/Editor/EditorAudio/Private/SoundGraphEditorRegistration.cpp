@@ -508,6 +508,13 @@ Result<void> SoundGraphEditorRegistration::SyncReferences(const AssetPreSaveArgs
 }
 
 void SoundGraphEditorRegistration::NoticeStaleGraphs(const AssetPreSaveArgs& args) noexcept {
+    // 끊긴 참조 때문에 거부될 저장이면 알리지 않는다. 사용자가 답한 뒤의 저장이 다시 부른다.
+    const EditorPackageInfo* package = args.packages.Find(args.asset);
+    if (package != nullptr &&
+        args.packages.FirstUnresolved(*package, args.approvedDrops) != nullptr) {
+        return;
+    }
+
     uint64 opens = 0;
     EditorDependencyOpener opener(args.packages, opens);
     Array<AssetId> stale(allocator_);

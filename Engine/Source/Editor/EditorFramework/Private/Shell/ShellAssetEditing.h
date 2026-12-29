@@ -70,14 +70,16 @@ public:
     // 재임포트가 id보다 먼저 저장하라고 한 패키지도 함께 저장하고 그 id를 alsoSaved에 둔다(실패해도
     // 이미 저장한 것은 저장된 채이고 거기 있다 — Docs/Design/MeshEditor 10.11절 4). 부르는 쪽은
     // 사용자가 고르지 않은 것을 ReportAlsoSaved로 알린다. 오류(진단은 failure): 시작 전 NotReady,
-    // 쓰기 구간의 오류(다른 프로세스 잠금 Busy), AssetEditing::Save의 오류.
+    // 쓰기 구간의 오류(다른 프로세스 잠금 Busy), AssetEditing::Save의 오류. approvedDrops는 버려도
+    // 되는 끊긴 참조다(ShellMissingReferences의 답 — 함께 저장하는 패키지에도 쓴다).
     //
     // 사용 예:
     //   Array<AssetId> also(allocator);
     //   auto saved = editing.Save(id, &failure, &also);
     //   editing.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
     Result<void> Save(AssetId id, AssetDiagnostic* failure = nullptr,
-                      Array<AssetId>* alsoSaved = nullptr) noexcept;
+                      Array<AssetId>* alsoSaved = nullptr,
+                      Span<const EditorApprovedDrop> approvedDrops = {}) noexcept;
 
     // 사용자가 고른 id와 함께 저장된 다른 패키지를 알린다: 경로마다 Info 로그 한 줄, id도
     // 저장됐으면 알림 하나("Saved Rock and 2 other assets"). also가 비면 아무것도 하지 않는다.

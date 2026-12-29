@@ -453,9 +453,9 @@ TEST(PrefabAsset_RoundTripNodesAndBody) {
 }
 
 // 의존 분류(11.4절): plain Soft 값은 Hard(assetReferences), LazyLoad는 Soft(softReferences),
-// EditorOnly는 EditorOnly(editorAssetReferences), 색인에 없는 대상은 경고(missingReferences, 목록
-// 밖), 자기 자신은 import하지 않는다(어느 목록에도 없다 — selfReference). Required Soft 대상이
-// 없으면 MissingDependency이고 패키지가 바뀌지 않는다.
+// EditorOnly는 EditorOnly(editorAssetReferences), 색인에 없는 대상은 경고(missingReferences)와
+// Soft(softReferences — 색인이 참조를 잃지 않는다), 자기 자신은 import하지 않는다(어느 목록에도
+// 없다 — selfReference). Required Soft 대상이 없으면 MissingDependency이고 패키지가 바뀌지 않는다.
 TEST(PrefabAsset_SaveDependencies) {
     PrefabScene scene("prefab-dependencies");
     REQUIRE(scene.ready);
@@ -492,8 +492,12 @@ TEST(PrefabAsset_SaveDependencies) {
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(asset->editorAssetReferences.Size() == 1);
 #endif
-    REQUIRE(asset->softReferences.Size() == 1);
-    CHECK(asset->softReferences[0].asset == FixedId(DerivedId));
+    REQUIRE(asset->softReferences.Size() == 2);
+    const auto hasSoft = [&](uint64 id) noexcept {
+        return asset->softReferences[0].asset == FixedId(id) ||
+               asset->softReferences[1].asset == FixedId(id);
+    };
+    CHECK(hasSoft(DerivedId) && hasSoft(NowhereId));
     auto entry = scene.project.index.FindById(FixedId(PrefabId));
     REQUIRE(entry);
     CHECK(DependencyOf(*entry.Value(), BaseId) == PackageDependencyKind::Hard);
@@ -502,7 +506,7 @@ TEST(PrefabAsset_SaveDependencies) {
     CHECK(DependencyOf(*entry.Value(), LeafId) == PackageDependencyKind::EditorOnly);
 #endif
     CHECK(DependencyOf(*entry.Value(), PrefabId) == NoDependency);
-    CHECK(DependencyOf(*entry.Value(), NowhereId) == NoDependency);
+    CHECK(DependencyOf(*entry.Value(), NowhereId) == PackageDependencyKind::Soft);
 
     // Required Soft 대상 없음: MissingDependency, 패키지 객체·파일 그대로.
     const ContentHash revision = asset->contentRevision;
@@ -516,6 +520,40 @@ TEST(PrefabAsset_SaveDependencies) {
     CHECK(failure.code == AssetDiagnosticCode::MissingDependency);
     CHECK(scene.Asset()->contentRevision == revision);
     CHECK(SameBytes(scene.project.files.Bytes("Content/Prefabs/Crate.rasset"), before.View()));
+}
+
+// 대상 에셋은 있는데 안쪽 객체가 없으면 없는 대상과 같다: 저장되고, 수를 세고, Soft 의존이 남는다
+// (Docs/Design/AssetSystem 7.1절 33). Required 쓰임이면 거부한다.
+TEST(PrefabAsset_SaveWithoutInnerObject) {
+    PrefabScene scene("prefab-inner-object");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle plain = scene.Spawn<SaveActor>();
+    REQUIRE(scene.world->With<SaveActor>(plain, [](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(BaseId), "Gone").IsOk();
+    }));
+    const ObjectHandle roots[] = {plain};
+    auto saved = scene.Save(roots, {});
+    REQUIRE(saved);
+    CHECK(saved.Value().missingReferences == 1);
+    const PrefabAsset* asset = scene.Asset();
+    REQUIRE(asset != nullptr);
+    CHECK(asset->assetReferences.IsEmpty());
+    REQUIRE(asset->softReferences.Size() == 1);
+    CHECK(asset->softReferences[0].asset == FixedId(BaseId));
+    auto entry = scene.project.index.FindById(FixedId(PrefabId));
+    REQUIRE(entry);
+    CHECK(DependencyOf(*entry.Value(), BaseId) == PackageDependencyKind::Soft);
+
+    const ObjectHandle required = scene.Spawn<PrefabSoftActor>();
+    REQUIRE(scene.world->With<PrefabSoftActor>(required, [](PrefabSoftActor& value) noexcept {
+        return value.required.TryAssign(FixedId(BaseId), "Gone").IsOk();
+    }));
+    const ObjectHandle both[] = {plain, required};
+    AssetDiagnostic failure;
+    CHECK(ErrorOf(scene.Save(both, {}, PrefabId, &failure)) == ErrorCode::NotFound);
+    CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
+          failure.related == FixedId(BaseId));
 }
 
 // LazyLoad PropertyBag 필드의 SoftObject 멤버는 필드 플래그를 물려받아 Soft 의존이다(리플렉션

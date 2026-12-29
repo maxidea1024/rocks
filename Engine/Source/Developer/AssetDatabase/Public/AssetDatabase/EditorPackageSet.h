@@ -170,10 +170,41 @@ struct EditorWarning {
     }
 };
 
+// 저장이 버려도 되는 끊긴 참조의 대상 하나다.
+struct EditorApprovedDrop {
+    AssetId package{};
+    AssetId target{};
+};
+
+// 열 때 null로 이은 참조의 자리와 사용자가 버린 것이다(EditorPackageInfo::openUnresolvedSites).
+struct EditorUnresolvedSite {
+    PackageUnresolvedSite site;
+    // 버리고 저장했을 때 그 컨테이너에 남아 있던 null의 수다. 이보다 많아지면 다시 남은 것으로
+    // 본다.
+    uint32 droppedNulls = 0;
+};
+
+// 열 때 끊겼고 아직 고치지 않은 참조 하나다(EditorPackageSet::ListUnresolved).
+struct EditorUnresolvedReference {
+    explicit EditorUnresolvedReference(Allocator& allocator) noexcept : location(allocator) {
+    }
+
+    PackageUnresolvedImport record;
+    // 참조를 담은 객체다. 자리를 알 수 없는 기록이면 null이다.
+    ObjectHandle object{};
+    // 그 객체 안의 지금 자리다(`slots[2].material`). 읽을 수 없으면 빈다.
+    String location;
+    // 비운 채로는 저장할 수 없는 칸(Required)이다.
+    bool isRequired = false;
+};
+
 // 저장 옵션이다.
 struct EditorSaveOptions {
-    // 미해결 import가 있어도 null로 저장한다(명령 --force — 경고 DroppedUnresolvedImport).
+    // 남은 끊긴 참조가 있어도 모두 null로 저장한다(명령 --force — 경고 DroppedUnresolvedImport).
     bool dropUnresolved = false;
+    // 남은 끊긴 참조의 대상이 모두 여기 있으면 null로 저장한다. 하나라도 없으면 거부한다(Docs/
+    // Design/AssetSystem 7.1절 33 — 사용자에게 보인 것만 버린다). 저장하는 동안 유효해야 한다.
+    Span<const EditorApprovedDrop> approvedDrops{};
     // 외부 변경 판정(대상이 열 때·마지막 저장 때와 다름·사라짐)을 건너뛰고 쓴다(Docs/Design/
     // RocksStrata/19-EditDocuments.ko.md 19.6절 "내 것 덮어쓰기"). 대상 열기·읽기의 IO 실패는
     // 판정 전이라 그대로 그 오류다(사용 중인 파일을 덮지 않는다).
@@ -256,9 +287,9 @@ inline constexpr BulkCodec EditorPackageBulkCodec = BulkCodec::Zstd;
 // 열린 패키지 하나의 정보다.
 struct EditorPackageInfo {
     explicit EditorPackageInfo(Allocator& allocator) noexcept
-        : fileName(allocator), logicalPath(allocator), unresolved(allocator),
-          importRecord(allocator), importOwner(allocator), saveFirst(allocator),
-          overrides(allocator) {
+        : fileName(allocator), logicalPath(allocator), openUnresolved(allocator),
+          openUnresolvedSites(allocator), importRecord(allocator), importOwner(allocator),
+          saveFirst(allocator), overrides(allocator) {
     }
 
     EditorPackageInfo(EditorPackageInfo&&) noexcept = default;
@@ -281,8 +312,11 @@ struct EditorPackageInfo {
     // Docs/Design/MaterialEditor 5.7절 ME1b4). readOnly와 달리 내용은 파일과 같아 복제·굽기·
     // reimport·참조는 그대로 되고 저장만 거부된다(자동 저장 사본도 건너뛴다).
     bool writeProtected = false;
-    // null로 이은 import다(비어 있지 않으면 저장은 명시 선택이 있어야 한다 — A2c2b).
-    Array<PackageUnresolvedImport> unresolved;
+    // 열 때 null로 이은 import와 그것을 가리키던 자리다(Docs/Design/AssetSystem 7.1절 33). 편집이
+    // 고쳐도 남는다. 지금 남은 것은 EditorPackageSet::FirstUnresolved로 본다. 저장이 버린 칸의
+    // 것만 지운다.
+    Array<PackageUnresolvedImport> openUnresolved;
+    Array<EditorUnresolvedSite> openUnresolvedSites;
     // 열 때 읽은 ImportRecord byte와 ImportOwner 의존이다(저장이 그대로 쓴다 — 임포트 A2f가 새로
     // 만든다).
     Array<uint8> importRecord;
@@ -554,7 +588,7 @@ public:
     //
     // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 테이블 없음·이
     // 프로젝트의 잡은 잠금이 아님 InvalidArgument, 열리지 않음 NotFound, 읽기 전용 NewerVersion /
-    // Unsupported, 미해결 import가 있는데 dropUnresolved가 아님 MissingDependency /
+    // Unsupported, 고치지 않은 끊긴 참조가 있는데 버리기로 하지 않음 MissingDependency /
     // InvalidArgument(related = 첫 대상), 새 패키지의 대상이 이미 있거나 색인에 같은 경로 키
     // DuplicatePath / AlreadyExists, 외부 변경(대상의 지문이 열 때와 다름·대상 없음·대상 헤더 손상)
     // ExternalModification / StaleHandle, 대표 에셋 찾기·타입 조회·hook 오류(진단 None),
@@ -791,6 +825,24 @@ public:
     //   auto outermost = set.Registry().GetOutermost(set.Access(), object);
     //   const EditorPackageInfo* info = outermost ? set.FindByPackage(outermost.Value()) : nullptr;
     const EditorPackageInfo* FindByPackage(ObjectHandle package) const noexcept;
+
+    // info(열린 패키지)가 열 때 잃은 참조 가운데 아직 고치지 않은 첫 기록이다. 없으면 null이다.
+    // 지금 값을 읽어 판정하므로 undo로 다시 비면 다시 나온다. 읽을 수 없는 자리와 할당 실패는 남은
+    // 것으로 본다. 결과는 info와 같은 동안 유효하다.
+    //
+    // 사용 예(쓰기 전 거부):
+    //   if (const PackageUnresolvedImport* lost = set.FirstUnresolved(*set.Find(id))) {
+    //       return Refuse(lost->target);
+    //   }
+    //
+    // approved에 있는 대상은 건너뛴다. 그 승인으로 저장하면 끊긴 참조 때문에 거부될지를 미리 볼 때
+    // 쓴다.
+    const PackageUnresolvedImport*
+    FirstUnresolved(const EditorPackageInfo& info,
+                    Span<const EditorApprovedDrop> approved = {}) const noexcept;
+    // 아직 고치지 않은 참조를 모두 out에 적는다(물음의 목록). 오류는 할당 실패이고 out은 그대로다.
+    Result<void> ListUnresolved(const EditorPackageInfo& info,
+                                Array<EditorUnresolvedReference>& out) const noexcept;
 
     // object(열린 패키지 안 객체)의 경로 쓰기를 override 집합에 기록한다(RuntimeClassMetadata 'A5b'
     // — asset-set·asset-new·임포트 설정 대입). path는 그 객체 타입 스키마의 경로이고 단위로
@@ -1170,6 +1222,15 @@ private:
     // 그 오류), MarkDirty의 오류. 실패해도 닫지 않는다(부른 쪽이 CloseOpened로 닫는다).
     Result<void> RebuildOpened(Span<const AssetId> before, Array<EditorWarning>* warnings,
                                AssetDiagnostic* failure) noexcept;
+    // target을 가리키던 자리가 아직 비어 있는지다(자리가 없으면 참).
+    bool IsUnresolvedTarget(const EditorPackageInfo& info, AssetId target) const noexcept;
+    // 저장이 버릴 기록을 dropped에 모은다. 버리기로 하지 않은 대상이 남았으면 실패한다.
+    Result<void> PlanUnresolved(const EditorPackageInfo& info, const EditorSaveOptions& options,
+                                Array<PackageUnresolvedImport>& dropped,
+                                AssetDiagnostic& diagnostic) const noexcept;
+    // 저장한 뒤 버린 칸의 기록을 지운다. 같은 대상이라도 고친 자리는 undo 뒤 다시 묻도록 남긴다.
+    void SettleUnresolved(EditorPackageInfo& info,
+                          Span<const PackageUnresolvedImport> dropped) noexcept;
     // 저장의 판정(교체 전 — 실패하면 아무것도 쓰지 않는다)과 쓰기·교체·뒷정리다.
     struct SavePlan;
     // 복제 쓰기다(사본 id와 다시 쓴 ImportRecord byte).
@@ -1224,6 +1285,9 @@ private:
     // 사본을 쓸 수 있는 상태인지 보고 열린 패키지의 자리를 준다(사본 쓰기 공용).
     Result<usize> FindCopySource(AssetId id, StringView absolutePath,
                                  AssetDiagnostic* failure) const noexcept;
+    // 고치지 않은 끊긴 참조가 있으면 저장과 같은 진단으로 실패한다(사본 쓰기 공용).
+    Result<void> CheckCopyReferences(const EditorPackageInfo& info,
+                                     AssetDiagnostic* failure) const noexcept;
     // info의 패키지를 사본으로 쓴다(alias가 null이면 자기 id — 사본 쓰기 공용).
     Result<void> WriteCopyFile(const EditorPackageInfo& info, AssetId alias,
                                StringView absolutePath, Array<EditorWarning>* warnings,

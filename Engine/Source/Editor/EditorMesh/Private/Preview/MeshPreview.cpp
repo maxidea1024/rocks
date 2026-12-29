@@ -49,9 +49,10 @@ constexpr StringView SkeletalMeshPreviewCaptureName = "SkeletalMeshPreview.ppm";
 constexpr StringView SkeletalMeshPreviewTopCaptureName = "SkeletalMeshPreviewTop.ppm";
 // self-test가 메시·머티리얼 셰이더 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double MeshPreviewReadySeconds = 300.0;
-// 정적 메시 미리보기의 가까운 평면(cm)이다. 작은 메시나 빈 메시는 카메라가 바닥에 가까워 기본값이면
-// 앞쪽 바닥이 잘린다(UE FStaticMeshEditorViewportClient의 OverrideNearClipPlane).
-constexpr double StaticMeshPreviewNearPlane = 1.0;
+// 메시 미리보기의 가까운 평면(cm)이다. 작은 메시나 빈 메시는 카메라가 바닥에 가까워 기본값이면 앞쪽
+// 바닥이 잘린다(UE FStaticMeshEditorViewportClient의 OverrideNearClipPlane). UE는 정적 메시만
+// 줄이지만 스킨 메시도 똑같이 잘리므로 두 종류에 쓴다.
+constexpr double MeshPreviewNearPlane = 1.0;
 
 // 로그가 부르는 종류 이름이다.
 StringView MeshPreviewKindName(MeshEditorKind kind) noexcept {
@@ -107,9 +108,7 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
         EditorPreviewViewportArgs{.scenes = editor.preview.scenes,
                                   .commands = editor.preview.commands,
                                   .menus = editor.preview.menus,
-                                  .nearPlane = kind == MeshEditorKind::Static
-                                                   ? StaticMeshPreviewNearPlane
-                                                   : EditorViewportDefaultNearPlane,
+                                  .nearPlane = MeshPreviewNearPlane,
                                   .profiles = viewports});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());

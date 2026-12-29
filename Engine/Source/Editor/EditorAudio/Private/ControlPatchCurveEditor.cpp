@@ -14,7 +14,6 @@
 #include <AudioAssets/Modulation/ControlPatch.generated.h>
 #include <AudioAssets/Modulation/ControlPatch.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -51,46 +50,6 @@ constexpr float TitleGap = 4.0f;
 // 고치지 못하는 외부 곡선의 색을 흐리는 몫이다(UE FWaveTableCurveModel::GetColor).
 constexpr float ExternalDesaturation = 0.35f;
 
-// 밝기를 지킨 채 amount만큼 회색에 가깝게 한다(UE FLinearColor::Desaturate).
-LinearColor Desaturate(const LinearColor& color, float amount) noexcept {
-    const float gray = color.r * 0.3f + color.g * 0.59f + color.b * 0.11f;
-    return {math::Lerp(color.r, gray, amount), math::Lerp(color.g, gray, amount),
-            math::Lerp(color.b, gray, amount), color.a};
-}
-
-bool SameValue(float left, float right) noexcept {
-    return left == right || (math::IsNaN(left) && math::IsNaN(right));
-}
-
-bool SameKey(const TangentCurveKey& left, const TangentCurveKey& right) noexcept {
-    return left.time == right.time && SameValue(left.value, right.value) &&
-           left.interp == right.interp && left.tangentMode == right.tangentMode &&
-           left.tangentWeight == right.tangentWeight &&
-           SameValue(left.arriveTangent, right.arriveTangent) &&
-           SameValue(left.leaveTangent, right.leaveTangent) &&
-           SameValue(left.arriveTangentWeight, right.arriveTangentWeight) &&
-           SameValue(left.leaveTangentWeight, right.leaveTangentWeight);
-}
-
-bool SameCurve(const TangentCurve& left, const TangentCurve& right) noexcept {
-    const Span<const TangentCurveKey> a = left.Keys();
-    const Span<const TangentCurveKey> b = right.Keys();
-    if (a.Size() != b.Size() || left.preExtrapolation != right.preExtrapolation ||
-        left.postExtrapolation != right.postExtrapolation ||
-        left.defaultValue.HasValue() != right.defaultValue.HasValue() ||
-        (left.defaultValue && !SameValue(*left.defaultValue, *right.defaultValue))) {
-        return false;
-    }
-
-    for (usize at = 0; at < a.Size(); ++at) {
-        if (!SameKey(a[at], b[at])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 } // namespace
 
 // 작업 사본을 화면에 보이고, 바뀌면 편집기에 알린다.
@@ -107,7 +66,7 @@ public:
     }
 
     LinearColor Color() const noexcept override {
-        LinearColor color = external ? Desaturate(TangentCurveSource::Color(), ExternalDesaturation)
+        LinearColor color = external ? TangentCurveSource::Color().Desaturated(ExternalDesaturation)
                                      : TangentCurveSource::Color();
         color.a *= bypass ? BypassOpacity : 1.0f;
         return color;
@@ -250,7 +209,7 @@ void ControlPatchCurveEditor::Show(const ControlPatchInputState& state) noexcept
 Result<void> ControlPatchCurveEditor::Update(const ControlPatchInputState& state) noexcept {
     // 묶음이 열려 있으면 작업 사본이 앞선다. 읽기 전용이 됐으면 쓰기가 거절되고, 닫을 때 취소한다.
     if (transaction_ == 0) {
-        if (!SameCurve(curve_, state.custom)) {
+        if (!curve_.IsIdenticalTo(state.custom)) {
             if (auto copied = curve_.TryCopyFrom(state.custom); !copied) {
                 return copied;
             }
@@ -458,7 +417,7 @@ Result<bool> ControlPatchCurveEditor::WriteInput(ObjectHandle object) noexcept {
     }
 
     TangentCurve& stored = patch.inputs[input_].custom.curve;
-    if (SameCurve(stored, curve_)) {
+    if (stored.IsIdenticalTo(curve_)) {
         return Written::Success(false);
     }
 
