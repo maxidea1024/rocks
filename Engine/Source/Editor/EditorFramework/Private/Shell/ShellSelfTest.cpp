@@ -4780,7 +4780,7 @@ int32 RunShellSelfTest(
         // 끊긴 참조가 있는 에셋의 저장 물음이다(60장).
         expect(assetEditors != nullptr && saveContent != nullptr &&
                    saveContent->MissingReferences() != nullptr &&
-                   RunMissingReferencesSelfTest(allocator, windows, assets, kinds, *assetEditors,
+                   RunMissingReferencesSelfTest(allocator, windows, assets, *assetEditors,
                                                 *saveContent->MissingReferences()),
                "saving an asset with missing references asks first");
         // 저장하지 않은 변경도 보이는지다(50.6절 AP3b2).
