@@ -27,6 +27,7 @@ class ConfigContext;
 namespace rocks::editor {
 
 class EditorNotifications;
+class ShellAssetBrowsing;
 class ShellAssetSource;
 class ShellFileNotices;
 class ShellLevels;
@@ -90,7 +91,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home) noexcept;
+    const ShellLightingParts& lighting, const ShellHomeParts& home,
+    ShellAssetBrowsing& browsing) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

@@ -83,8 +83,6 @@ constexpr TextLiteral ContextBreakPinLinksTitle =
     Loc("GraphView.ContextMenu.BreakPinLinksTitle", "Break Pin Links");
 constexpr TextLiteral ContextBreakPinLinkTitle =
     Loc("GraphView.ContextMenu.BreakPinLinkTitle", "Break Pin Link");
-constexpr TextLiteral ContextResetPinTitle =
-    Loc("GraphView.ContextMenu.ResetPinValueTitle", "Reset Pin Value");
 constexpr TextLiteral ContextDeleteOrphanTitle =
     Loc("GraphView.ContextMenu.DeleteOrphanedPinTitle", "Delete Orphaned Pin");
 
@@ -495,6 +493,12 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
 
     ExtendContextMenu(menu, GraphContextMenuSections::NodeActions);
     menu.BeginSection(Text(ContextGeneralHeading));
+    if (editable && IsOnlySelected(contextNode_) && HasNodeName(contextNode_)) {
+        AddRenameEntry(menu, Delegate<void()>::CreateLambda([this]() noexcept {
+                           (void)RenameNode(contextNode_, contextUser_);
+                       }));
+    }
+
     AddSelectionEntries(menu, deletable);
     // 상하류 선택은 Duplicate 뒤다(UE MaterialGraphNode 515–520행 — 11.4.9절 GD-V87).
     AddSelectConnectedEntries(menu);
@@ -508,14 +512,9 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
 Result<void> GraphCanvas::BuildCommentContextMenu(ui::MenuBuilder& menu) noexcept {
     menu.BeginSection(Text(ContextGeneralHeading));
     if (!model_->IsReadOnly()) {
-        const ui::KeyChord shortcut = commands_.Get() != nullptr
-                                          ? CommandShortcut(*commands_, GenericRenameCommand)
-                                          : ui::KeyChord{};
-        menu.AddEntry(Text(ui::CommonText::Rename),
-                      {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+        AddRenameEntry(menu, Delegate<void()>::CreateLambda([this]() noexcept {
                            (void)RenameComment(contextComment_, contextUser_);
-                       })},
-                      shortcut);
+                       }));
     }
 
     // 주석은 언제나 지울 수 있다.
@@ -525,6 +524,13 @@ Result<void> GraphCanvas::BuildCommentContextMenu(ui::MenuBuilder& menu) noexcep
     AddArrangeEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::Organization);
     return Result<void>::Success();
+}
+
+void GraphCanvas::AddRenameEntry(ui::MenuBuilder& menu, Delegate<void()>&& rename) noexcept {
+    const ui::KeyChord shortcut = commands_.Get() != nullptr
+                                      ? CommandShortcut(*commands_, GenericRenameCommand)
+                                      : ui::KeyChord{};
+    menu.AddEntry(Text(ui::CommonText::Rename), {.execute = Move(rename)}, shortcut);
 }
 
 void GraphCanvas::AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noexcept {
@@ -956,7 +962,7 @@ bool GraphCanvas::ResetPinValue(const GraphPinRef& pin) noexcept {
         }
     }
 
-    return RunContextCommand(list, Text(ContextResetPinTitle));
+    return RunContextCommand(list, GraphPinValueWriter::ResetTitle());
 }
 
 bool GraphCanvas::DeleteOrphanedPin(const GraphPinRef& pin) noexcept {
@@ -1060,6 +1066,7 @@ bool GraphCanvas::ShowComment(Guid graph, Guid comment) noexcept {
 void GraphCanvas::ApplyPendingJump(Vec2 size) noexcept {
     const Guid target = *jumpPending_;
     jumpPending_.Reset();
+    viewGraph_ = graph_;
     Optional<Box2<float>> bounds = NodeBounds(target);
     if (!bounds) {
         bounds = CommentBounds(target);

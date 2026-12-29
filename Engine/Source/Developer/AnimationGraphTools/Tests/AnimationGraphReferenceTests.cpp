@@ -1,5 +1,10 @@
 #include "AnimationGraphCookTestScene.h"
 
+#include <AnimationGraph/Nodes/AnimationPlayRandomProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationPlayRandomProperties.h>
+#include <AnimationGraph/Nodes/AnimationRandomEntry.generated.h>
+#include <AnimationGraph/Nodes/AnimationRandomEntry.h>
+#include <Base/InitializerList.h>
 #include <Core/Optional.h>
 
 // 참조 배열을 문서에 맞추고 프로그램을 에셋에 넣는 시험이다(Docs/Design/AnimationGraph 13.10절).
@@ -134,6 +139,49 @@ TEST(AnimationGraphReferences_OpenFailuresKeepTheArrays) {
     AnimationGraphReferenceContext empty;
     const auto invalid = SyncAnimationGraphReferences(empty, scene.asset.object, changed);
     CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+}
+
+// 노드 하나의 에셋이다. 편집기가 노드에서 에셋을 열 때 쓴다.
+TEST(AnimationGraphReferences_OfOneNode) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene content(env);
+    const Guid first{1, 1};
+    const Guid second{1, 2};
+    Array<AnimationReference> found(env.Memory());
+    const auto collect = [&](Guid node) noexcept {
+        const auto known = CollectAnimationNodeReferences(
+            content.Node(node), env.documentNodes.Catalog(), env.Memory(), found);
+        CHECK(known);
+        return known && known.Value();
+    };
+
+    REQUIRE(collect(content.Add(AnimationClipNodeKey, env.ClipAsset(second))));
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].kind == AnimationReferenceKind::Clip && found[0].asset == second);
+
+    // 여러 에셋은 id 순이고 겹치지 않는다. 고르지 않은 칸은 세지 않는다.
+    AnimationPlayRandomProperties random(env.Memory());
+    for (const Guid clip : {second, Guid{}, first, second}) {
+        AnimationRandomEntry entry;
+        entry.clip = {clip};
+        REQUIRE(random.entries.TryPushBack(entry));
+    }
+
+    REQUIRE(collect(content.Add(AnimationPlayRandomNodeKey, env.Save(random))));
+    REQUIRE(found.Size() == 2);
+    CHECK(found[0].asset == first && found[1].asset == second);
+
+    // 고르지 않은 노드와 에셋을 쓰지 않는 노드다. 앞의 결과를 남기지 않는다.
+    CHECK(collect(content.Add(AnimationClipNodeKey)) && found.IsEmpty());
+    CHECK(collect(content.Add(AnimationOutputNodeKey)) && found.IsEmpty());
+
+    // 알 수 없는 노드다: 모르는 종류, 읽을 수 없는 속성.
+    REQUIRE(collect(content.Add(AnimationClipNodeKey, env.ClipAsset(first))));
+    CHECK(!collect(content.Add("Game.Missing")) && found.IsEmpty());
+    Array<uint8> broken = env.ClipAsset(first);
+    REQUIRE(broken.TryResize(broken.Size() / 2));
+    CHECK(!collect(content.Add(AnimationClipNodeKey, broken)) && found.IsEmpty());
 }
 
 // --- 재생 자료 ---

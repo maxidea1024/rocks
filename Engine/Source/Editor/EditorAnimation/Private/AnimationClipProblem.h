@@ -4,9 +4,9 @@
 
 namespace rocks::editor {
 
-// 클립을 블렌드에 놓을 수 없는 까닭이다(Docs/Design/AnimationBlend 10.3.2, 10.6.1절). 가산 종류는
-// 초안이 보고 TypeMismatch로 알린다.
-enum class AnimationBlendClipProblem : uint8 {
+// 클립을 블렌드나 컴포지션에 놓을 수 없는 까닭이다(Docs/Design/AnimationBlend 10.3.2절,
+// Docs/Design/AnimationComposition 13.8.3절). 가산 종류는 놓을 곳에 따라 다르므로 쓰는 쪽이 본다.
+enum class AnimationClipProblem : uint8 {
     None,
     // 비었거나, 열린 클립이 아니다.
     NotClip,

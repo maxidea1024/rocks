@@ -267,6 +267,7 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.hasBodyArrow = false;
     out.hasPreviewButton = false;
     out.hasMenuButton = false;
+    out.hasNestedIssue = false;
     out.addInput = {};
     out.addOutput = {};
     out.hasBody = false;
@@ -295,8 +296,8 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     const float titleWidth = math::Max(input.titleSize.x, input.titleDetailsSize.x);
     float width = title.left + titleWidth + title.right;
     const bool hasEye = input.bodyArrow && input.previewButton;
-    const uint32 buttonCount =
-        (input.bodyArrow ? 1u : 0u) + (hasEye ? 1u : 0u) + (input.menuButton ? 1u : 0u);
+    const uint32 buttonCount = (input.bodyArrow ? 1u : 0u) + (hasEye ? 1u : 0u) +
+                               (input.menuButton ? 1u : 0u) + (input.nestedIssue ? 1u : 0u);
     if (buttonCount > 0) {
         width = title.left + titleWidth + style.titleButtonGap +
                 style.titleButtonSize * static_cast<float>(buttonCount) + style.titleButtonMargin;
@@ -382,6 +383,12 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     placeButton(input.bodyArrow, out.hasBodyArrow, out.bodyArrow);
     placeButton(hasEye, out.hasPreviewButton, out.previewButton);
     placeButton(input.menuButton, out.hasMenuButton, out.menuButton);
+    placeButton(input.nestedIssue, out.hasNestedIssue, out.nestedIssue);
+    if (out.hasNestedIssue) {
+        const float icon = math::Min(style.nestedIssueIconSize, style.titleButtonSize);
+        out.nestedIssue =
+            BoxAt(out.nestedIssue.Center() - Vec2{icon, icon} * 0.5f, Vec2{icon, icon});
+    }
 
     const float pinTop = titleHeight + style.pinAreaVerticalPadding;
     if (auto placed = PlaceColumn(style, input.inputs, true, pinTop, width, out.inputs); !placed) {

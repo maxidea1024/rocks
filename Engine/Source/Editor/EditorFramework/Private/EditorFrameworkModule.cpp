@@ -1916,7 +1916,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
              .bake = &lightBake,
              .results = &lightingResults,
              .unbuilt = &unbuiltLighting},
-            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar});
+            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing);
     }
 
     if (args.snapshot) {

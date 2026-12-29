@@ -215,6 +215,29 @@ Result<void> AssignArray(const AnimationGraphReferenceContext& context, ObjectHa
 
 } // namespace animation_graph_references
 
+Result<bool> CollectAnimationNodeReferences(const nodegraph::GraphNode& node,
+                                            const AnimationGraphCatalog& catalog,
+                                            Allocator& allocator,
+                                            Array<AnimationReference>& out) noexcept {
+    using namespace animation_graph_references;
+    out.Clear();
+    const AnimationNodeType* type = catalog.Find(node.type);
+    if (type == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    AnimationReferenceSink sink(out);
+    auto collected = CollectNode(node, *type, allocator, sink);
+    if (!collected || !collected.Value()) {
+        // 읽다가 멈춘 노드의 앞쪽 에셋만 돌려주지 않는다.
+        out.Clear();
+        return collected;
+    }
+
+    SortUnique(out);
+    return collected;
+}
+
 Result<void> CollectAnimationGraphReferences(const nodegraph::GraphDocument& document,
                                              const AnimationGraphCatalog& catalog,
                                              const nodegraph::NodeTypeRegistry& registry,

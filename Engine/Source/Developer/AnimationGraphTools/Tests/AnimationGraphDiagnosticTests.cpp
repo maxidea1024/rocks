@@ -429,7 +429,7 @@ TEST(AnimationGraphDiagnostics_BlendAxisUnusedIsAWarning) {
 
     // 표본 노드도 같다.
     AnimationBlendSampleProperties sample;
-    sample.blend = blend;
+    sample.blend = {blend};
     GraphScene scene(env);
     scene.AddAsset(AnimationReferenceKind::Blend, blend, AnimationPoseSpace::Pose, 1);
     const Guid node = scene.Add(AnimationBlendSampleNodeKey, env.Save(sample));

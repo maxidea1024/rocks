@@ -100,7 +100,7 @@ private:
     Entry* Find(AssetId asset) noexcept;
     // 지금 상태를 entry에 뜬다. 실패하면 Error를 남기고 비운다.
     void Capture(Entry& entry) noexcept;
-    Result<void> Apply(AssetId asset) noexcept;
+    Result<void> Apply(AssetId asset, ApplyPreview preview) noexcept;
     Result<void> Revert(AssetId asset, StringView title) noexcept;
     void Release(AssetId asset) noexcept;
     Result<void> MakeSnapshot(Entry& entry) noexcept;

@@ -3,11 +3,11 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../Actions/AssetBrowserDropVerdict.h"
 #include "../AssetBrowserLog.h"
+#include "AssetBrowserDragStart.h"
 #include "AssetBrowserScrollPanel.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
-#include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Lists/ListView.h>
@@ -16,13 +16,6 @@
 // 행 끌기 시작, 폴더 트리 행·폴더 카드·자산 판의 놓을 곳 판정과 놓기(OS 파일 끌기는 임포트 —
 // 23.5절 세부 5).
 namespace rocks::editor {
-
-namespace {
-
-constexpr TextLiteral DragItemsText =
-    Loc("AssetBrowser.Drag.Items", "{Count, plural, one {# item} other {# items}}");
-
-} // namespace
 
 ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerEvent&) noexcept {
     const ui::ListView* view = AssetView();
@@ -94,24 +87,7 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
             entry.folder ? model_.Folder(entry.index)->Name() : model_.ItemAt(entry.index).Name();
     }
 
-    if (items.IsEmpty()) {
-        return {};
-    }
-
-    const Text label =
-        items.Size() == 1
-            ? Text::FromValue(name)
-            : Text::Format(DragItemsText, {{"Count", static_cast<int64>(items.Size())}});
-    auto operation = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
-    auto ready = operation ? operation.Value()->Initialize(items.View(), label.Clone())
-                           : Result<void>::Failure(operation.Error());
-    if (!ready) {
-        Log::Warning(LogAssetBrowser, "The Asset Browser could not start a drag ({Error})",
-                     ErrorCodeName(ready.Error()));
-        return {};
-    }
-
-    return ui::PointerReply{.handled = true, .beginDrag = operation.Value()};
+    return StartAssetDrag(allocator_, shaper_, items.View(), name);
 }
 
 uint32 AssetBrowserView::DropFolderOfKey(uint64 key, bool& asset) const noexcept {
