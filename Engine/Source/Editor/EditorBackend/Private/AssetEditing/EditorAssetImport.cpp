@@ -30,6 +30,16 @@ StringView FileExtension(StringView file) noexcept {
     return StringView();
 }
 
+bool Contains(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId& each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<LogicalPath> ParseImportPath(const ProjectLayout& layout, StringView text,
@@ -300,10 +310,37 @@ Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool dis
         }
     }
 
+    // ids 밖의 열린 패키지가 가리키면 닫을 수 없다. 하나도 닫기 전에 본다.
+    Array<AssetId> referencers(*allocator_);
     for (const AssetId& id : ids) {
+        if (auto listed = Packages().Referencers(id, referencers); !listed) {
+            return listed;
+        }
+
+        for (const AssetId& referencer : referencers) {
+            if (!Contains(ids, referencer)) {
+                report.id = id;
+                report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+                report.diagnostic.error = ErrorCode::Busy;
+                report.diagnostic.asset = id;
+                report.diagnostic.related = referencer;
+                return Result<void>::Failure(ErrorCode::Busy);
+            }
+        }
+    }
+
+    // 가리키는 쪽부터 닫는다. 주 출력이 추가 출력을 가리키고 독립 에셋이 주 출력을 가리키므로 ids의
+    // 차례로는 닫을 수 없다.
+    while (true) {
+        auto next = NextToClose(ids);
+        if (!next) {
+            return Result<void>::Failure(next.Error());
+        }
+
+        const AssetId id = next.Value();
         const EditorPackageInfo* info = Packages().Find(id);
         if (info == nullptr) {
-            continue;
+            return Result<void>::Success();
         }
 
         const bool dirty = info->dirty;
@@ -328,8 +365,28 @@ Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool dis
         report.closedPackage = true;
         report.discardedEdits = report.discardedEdits || dirty;
     }
+}
 
-    return Result<void>::Success();
+Result<AssetId> EditorAssetSession::NextToClose(Span<const AssetId> ids) noexcept {
+    AssetId blocked;
+    for (const AssetId& id : ids) {
+        if (Packages().Find(id) == nullptr) {
+            continue;
+        }
+
+        auto incoming = Packages().IncomingReferences(id, nullptr);
+        if (!incoming) {
+            return Result<AssetId>::Failure(incoming.Error());
+        }
+
+        if (incoming.Value() == 0) {
+            return Result<AssetId>::Success(id);
+        }
+
+        blocked = blocked.IsNull() ? id : blocked;
+    }
+
+    return Result<AssetId>::Success(blocked);
 }
 
 Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,

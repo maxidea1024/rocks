@@ -1,3 +1,4 @@
+#include "../Private/AssetImportCompanionPath.h"
 #include "AssetDatabaseTestSupport.h"
 #include "AssetImportSceneTestSupport.h"
 #include "AssetImportTestSupport.h"
@@ -238,6 +239,48 @@ TEST(AssetImportCompanion_ShortensLongName) {
     CHECK(at.Makes(service, path(ThreeByteLetter, 21, {}).View(),
                    path(ThreeByteLetter, 19, "_Font").View()));
     CHECK(Matches(env, scene, service.Index()));
+}
+
+// 깊은 폴더에서는 번호 자리가 없어도 첫 이름이 들어가면 쓴다. 파일을 만들지 않고 이름만 본다.
+TEST(AssetImportCompanion_DeepDirectory) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    // 폴더가 242 byte라 이름 자리가 13 byte다: `A_Font`는 들어가고 번호 자리(8)는 없다.
+    String main(env.allocator);
+    REQUIRE(main.TryAppend("/Game"));
+    for (const usize length : {64, 64, 64, 41}) {
+        REQUIRE(main.TryAppend("/"));
+        for (usize index = 0; index < length; ++index) {
+            REQUIRE(main.TryAppend("D"));
+        }
+    }
+
+    REQUIRE(main.ByteCount() == 242 && main.TryAppend("/A"));
+    bool taken = false;
+    asset_database_detail::CompanionPathOptions options;
+    options.suffix = "_Font";
+    options.check.state = &taken;
+    options.check.isFree = [](void* state, const LogicalPath&, AssetDiagnostic*) noexcept {
+        return *static_cast<bool*>(state) ? Result<void>::Failure(ErrorCode::AlreadyExists)
+                                          : Result<void>::Success();
+    };
+    AssetDiagnostic failure;
+    const auto find = [&]() noexcept {
+        return asset_database_detail::FindCompanionPath(env.allocator, main.View(), options,
+                                                        failure);
+    };
+    auto free = find();
+    REQUIRE(free && free.Value().HasValue());
+    CHECK(free.Value().Value().Name() == "A_Font" && failure.code == AssetDiagnosticCode::None);
+
+    // 차 있으면 번호를 붙일 자리가 없다. 다른 이름을 찾지 않으면 만들지 않을 뿐이다.
+    taken = true;
+    auto full = find();
+    CHECK(!full && full.Error() == ErrorCode::InvalidArgument &&
+          failure.code == AssetDiagnosticCode::InvalidPath);
+    options.unique = false;
+    auto skipped = find();
+    CHECK(skipped && !skipped.Value().HasValue() && failure.code == AssetDiagnosticCode::None);
 }
 
 // 거부는 아무것도 남기지 않는다(모르는 타입 말고는 InvalidArgument): 주 출력 전, 재임포트, suffix

@@ -861,6 +861,14 @@ TEST(AssetBrowserActions_ImportCompanions) {
 
     CHECK(fixture.IdAt("/Game/Rock").IsNull() && fixture.IdAt("/Game/Rock_Font").IsNull() &&
           fixture.IdAt("/Game/Rock_Font1").IsNull());
+
+    // 앞에서 임포트에 실패한 파일의 이름은 비어 있으므로 독립 에셋이 쓴다.
+    REQUIRE(fixture.Put("Rock_Font.trock", "value=2\nopen=bogus\n", font));
+    const StringView failedFirst[] = {font.View(), rock.View()};
+    REQUIRE(fixture.actions.Import(failedFirst, "/Game", fixture.done.Callback()));
+    CHECK(fixture.prompter.importReasons.Size() == 1 &&
+          fixture.fixture.ValueOf(fixture.IdAt("/Game/Rock_Font")) == 1 &&
+          fixture.IdAt("/Game/Rock_Font1").IsNull());
 }
 
 TEST(AssetBrowserActions_ImportConflicts) {

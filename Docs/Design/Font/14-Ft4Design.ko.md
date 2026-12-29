@@ -43,7 +43,7 @@ virtual Result<ObjectHandle> CreateCompanion(StringView suffix, TypeId type,
 1. **소유.** 임포트 기록도 ImportOwner 의존도 없다. 새로 만들기로 만든 에셋과 같다. 재임포트와 삭제에서 주 출력과 묶이지 않는다.
 2. **부를 수 있는 때.** 새 임포트에서 주 출력을 받은 뒤다. 재임포트(열린 채 재임포트 포함)와 주 출력 전에는 `InvalidArgument`다. 한 임포트에 `MaxImporterCompanions`(8)개까지다.
 3. **이름.** `SkipExisting`이고 그 경로가 차 있으면 null handle로 성공한다. `Unique`는 콘텐츠 브라우저의 복제와 같은 이름 규칙을 쓴다. 그 규칙(`DuplicateNameSequence`)은 EditorBackend에 있었으므로 AssetDatabase로 옮기고(네임스페이스 `rocks`) EditorBackend와 AssetBrowser가 그것을 쓴다. 차 있는지는 색인, 별칭, 열린 패키지, 디스크, 이번 묶음의 출력을 모두 본다(`NewPathFree`와 같은 검사). 호스트가 `Import`의 `reservedKeys`(묶음은 `AssetImportGroupMember::reservedKeys`)로 넘긴 경로 키도 찬 것으로 본다. 콘텐츠 브라우저는 함께 놓은 나머지 파일의 계획 경로를 넣는다. 그러지 않으면 `Foo.ttf`가 만든 `Foo_Font`가 뒤따르는 `Foo_Font.ttf`의 자리를 차지한다.
-   - 이름의 구성 요소는 64 byte까지다. 접미사와 번호가 들어갈 만큼 주 출력 이름을 code point 경계에서 줄인다. 긴 이름의 글꼴도 임포트된다.
+   - 이름의 구성 요소는 64 byte까지다. 접미사와 번호가 들어갈 만큼 주 출력 이름을 code point 경계에서 줄인다. 긴 이름의 글꼴도 임포트된다. 깊은 폴더라 번호 자리가 없으면 첫 이름만 쓰고, 그것도 차 있으면 거부한다.
    - 이름은 임포터가 부를 때 정하고, 엔진 콘텐츠의 쓰기 구간은 저장할 때 연다. 그 사이 다른 프로세스가 같은 이름을 만들면 임포트 전체가 `AlreadyExists`로 되돌려진다. 다시 하면 된다.
 4. **저장 차례.** 독립 에셋은 주 출력을 가리킨다. 그래서 새 주 출력 바로 뒤, 고친 다른 에셋 앞에 저장한다. 실패하면 이번에 쓴 다른 새 파일과 함께 지운다. 되돌리기 목록의 자리(파일·id·마운트·이름)는 독립 에셋까지 세어 저장 전에 잡고, 결과를 비우는 곳은 `companions`도 비운다.
 5. **결과.** `AssetImportResult::companions`(id와 경로)에 담는다. 명령줄은 만든 경로를 출력하고, 콘텐츠 브라우저는 주 출력과 함께 고른다. 에디터의 실행 취소 기록에도 주 출력과 같은 단계로 넣는다. 빠지면 Font가 FontFace를 가리켜 임포트를 실행 취소할 수 없다.
@@ -139,7 +139,8 @@ FontFace의 원본이 바뀌면 그것을 가리키는 Font도 다시 검사해�
 1. **임포트 옵션 창.** `FontFaceImporter`가 `PreviewOptions`로 답하고 Asset Browser의 창(RocksStrata 23.10절)이 그린다. 제목은 "Font Face Import Options", 칸은 "Create Font Asset"(Yes·No·Only If Missing)이다. collection이면 "One Typeface Entry per Face"(No·Yes)를 더한다. 표에는 face마다 번호, family, style을 보인다. 창은 이름이 겹치는지 묻기 전에 뜬다. 겹쳐서 Overwrite를 고르면 재임포트라 Font를 만들지 않으므로, "Create Font Asset" 아래에 "Only new font faces get a Font asset. Overwriting keeps existing Font assets."를 늘 보인다.
 2. **나머지에도 적용.** UE의 창에는 Yes All과 No All이 있다. 글꼴 여러 개를 한 번에 놓는 일이 흔하므로 창에 확인란 "Apply to All Font Files"를 둔다. `AssetImportOptionPreview::applyToAllLabel`이 비지 않은 임포터만 보이고, 그 임포터의 뒤 파일이 있을 때만 켤 수 있다. 켜고 [Import]를 누르면 같은 임포터의 나머지 파일은 묻지 않고 같은 답을 쓴다. 답은 (칸 경로, 값)의 사본으로 임포터마다 두고(창의 글을 빌리지 않는다) 묶음의 처음과 끝에 비운다. 그 파일에 없는 칸의 답은 버린다. 거꾸로 앞에서 묻지 않은 칸이 있는 파일(단일 글꼴 뒤의 collection)은 창을 다시 띄우고, 앞의 답을 처음 값으로 둔다.
 3. **새로 만들기.** Asset Browser의 새로 만들기 메뉴 UI 갈래에 "Font"를 둔다(UE `UFontFactory`). 빈 OnDemand Font다. FontFace는 파일 없이 만들 수 없으므로 메뉴에 두지 않는다(UE와 같다).
-4. 글꼴 편집기 화면은 UT4다. 그 전에는 일반 에셋 창에서 고친다.
+4. **열린 Font가 가리키는 face의 재임포트.** Font를 열면 FontFace도 함께 열린다. 콘텐츠 브라우저의 Overwrite와 Reimport는 주 출력을 닫고 하므로 그때마다 `Busy`로 거부된다. 다른 열린 패키지가 가리키는 주 출력은 에셋 창의 재임포트처럼 열린 채 재임포트(`ReimportOpen`)한다. 그 함수가 실행 취소 기록도 남긴다.
+5. 글꼴 편집기 화면은 UT4다. 그 전에는 일반 에셋 창에서 고친다.
 
 ### 14.7 UiDemo(FT4e)
 

@@ -57,14 +57,16 @@ Result<Optional<LogicalPath>> FindCompanionPath(Allocator& allocator, StringView
                            ? MaxLogicalPathBytes - directory.ByteCount() - 1
                            : 0;
     const usize limit = left < MaxNameComponentBytes ? left : MaxNameComponentBytes;
-    if (limit <= options.suffix.ByteCount() + NumberRoomBytes) {
+    if (limit <= options.suffix.ByteCount()) {
         return refuse(AssetDiagnosticCode::InvalidPath, ErrorCode::InvalidArgument);
     }
 
     const usize firstRoom = limit - options.suffix.ByteCount();
+    // 번호를 붙일 자리가 없으면 첫 이름만 쓸 수 있다.
+    const usize numberedRoom = firstRoom > NumberRoomBytes ? firstRoom - NumberRoomBytes : 0;
     String numbered(allocator);
-    if (auto joined = Join(numbered, ShortenName(main.Value().Name(), firstRoom - NumberRoomBytes),
-                           options.suffix);
+    if (auto joined =
+            Join(numbered, ShortenName(main.Value().Name(), numberedRoom), options.suffix);
         !joined) {
         return refuse(AssetDiagnosticCode::None, joined.Error());
     }
@@ -80,6 +82,10 @@ Result<Optional<LogicalPath>> FindCompanionPath(Allocator& allocator, StringView
     }
 
     for (uint32 attempt = 0; attempt <= MaxDuplicateNameAttempts; ++attempt) {
+        if (attempt != 0 && numberedRoom == 0) {
+            return refuse(AssetDiagnosticCode::InvalidPath, ErrorCode::InvalidArgument);
+        }
+
         if (named && attempt != 0) {
             named = names.Next(name);
         }

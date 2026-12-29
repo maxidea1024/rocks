@@ -631,8 +631,9 @@ Result<void> AssetBrowserActions::CollectPlannedKeys(Array<StringView>& out) con
         return sized;
     }
 
-    for (usize at = 0; at < imports_.Size(); ++at) {
-        if (at != next_ && !imports_[at].key.IsEmpty()) {
+    // 앞의 것은 이미 임포트했거나(색인이 안다) 실패했고, 시퀀스에 든 파일은 따로 만들지 않는다.
+    for (usize at = next_ + 1; at < imports_.Size(); ++at) {
+        if (!imports_[at].covered && !imports_[at].key.IsEmpty()) {
             (void)out.TryPushBack(imports_[at].key.View());
         }
     }

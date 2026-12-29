@@ -663,9 +663,13 @@ private:
                                   AssetOperationReport& report) noexcept;
     // ids 중 열린 패키지를 모두 닫는다(재임포트 전·임포트 undo 전 — 23장 STD51). 하나라도
     // dirty인데 discardChanges가 아니면 아무것도 닫지 않고 Busy와 report.unsavedEdits·id·path다.
-    // closer가 있으면 그것으로 닫는다.
+    // ids 밖의 열린 패키지가 가리켜도 아무것도 닫지 않고 Busy와 진단 ReferencedBy다. ids끼리의
+    // 참조는 가리키는 쪽부터 닫는다. closer가 있으면 그것으로 닫는다.
     Result<void> ClosePackages(Span<const AssetId> ids, bool discardChanges,
                                AssetOperationReport& report) noexcept;
+    // ids에서 다음에 닫을 열린 패키지다: 열린 패키지가 가리키지 않는 첫 번째. 서로 가리켜 그런 것이
+    // 없으면 열린 첫 번째이고(닫기가 거부한다), 열린 것이 없으면 null이다.
+    Result<AssetId> NextToClose(Span<const AssetId> ids) noexcept;
     // 묶음 하나를 닫는다(가장 바깥이면 대기 기록을 기록부에 넣는다). 옛 세대 묶음은 무시한다.
     void EndGroup(uint64 generation) noexcept;
     // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에, moves는

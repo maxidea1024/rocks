@@ -31,8 +31,9 @@ struct CompanionPathOptions {
 // 따르고, 이름 구성 요소나 전체 경로의 상한을 넘으면 이름 쪽을 code point 경계에서 줄인다. unique가
 // 거짓이고 첫 이름이 찼으면 비어 있다. 오류: 붙일 자리가 없음 InvalidArgument, 후보를 모두 씀
 // AlreadyExists, 할당 실패와 check의 그 밖의 오류. failure는 채워진 채로 온다.
-Result<Optional<LogicalPath>> FindCompanionPath(Allocator& allocator, StringView mainPath,
-                                                const CompanionPathOptions& options,
-                                                AssetDiagnostic& failure) noexcept;
+// ROCKS_ASSETDATABASE_API는 모듈 시험이 직접 부르기 위한 것이다.
+ROCKS_ASSETDATABASE_API Result<Optional<LogicalPath>>
+FindCompanionPath(Allocator& allocator, StringView mainPath, const CompanionPathOptions& options,
+                  AssetDiagnostic& failure) noexcept;
 
 } // namespace rocks::asset_database_detail

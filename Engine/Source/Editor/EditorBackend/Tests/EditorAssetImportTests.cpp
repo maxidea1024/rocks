@@ -513,12 +513,22 @@ TEST(EditorAssetImport_CompanionUndoRedo) {
     CHECK(top->steps[2].kind == AssetOperationKind::Import && top->steps[2].id == companion &&
           top->steps[2].after.View() == "/Game/Rock_Font");
 
+    // 독립 에셋 → 주 출력 → 추가 출력으로 가리키며 모두 열려 있어도 가리키는 쪽부터 닫는다.
+    REQUIRE(fixture.ValueOf(companion) == 3 && session.Packages().Find(companion) != nullptr &&
+            session.Packages().Find(main) != nullptr);
     REQUIRE(session.Undo(report));
-    CHECK(scene.Entry("/Game/Rock") == nullptr && scene.Entry("/Game/Rock_Font") == nullptr);
+    CHECK(report.closedPackage && scene.Entry("/Game/Rock") == nullptr &&
+          scene.Entry("/Game/Rock_Font") == nullptr && scene.Entry("/Game/Rock_extra") == nullptr);
     REQUIRE(session.Redo(report));
     entry = scene.Entry("/Game/Rock_Font");
     CHECK(entry != nullptr && entry->id == companion && fixture.ValueOf(companion) == 3 &&
           scene.Entry("/Game/Rock") != nullptr);
+
+    // 열린 독립 에셋이 가리키면 재임포트는 아무것도 닫지 않고 거부한다.
+    CHECK(ErrorOf(session.Reimport("/Game/Rock", StringView(), false, report)) == ErrorCode::Busy &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy &&
+          report.diagnostic.related == companion && !report.closedPackage &&
+          session.Packages().Find(main) != nullptr);
 
     // 재임포트는 만들지 않는다.
     REQUIRE(session.Packages().Close(companion) && session.Packages().Close(main));
@@ -532,8 +542,8 @@ TEST(EditorAssetImport_CompanionUndoRedo) {
         auto group = session.BeginGroup();
         REQUIRE(group);
         REQUIRE(session.Delete("/Game/Rock_Font", editor::AssetDeleteMode::Normal, report));
-        REQUIRE(session.Delete("/Game/Rock", editor::AssetDeleteMode::Normal, report));
         REQUIRE(session.Delete("/Game/Rock_extra", editor::AssetDeleteMode::Normal, report));
+        REQUIRE(session.Delete("/Game/Rock", editor::AssetDeleteMode::Normal, report));
         REQUIRE(session.Import(source.View(), "/Game/Rock", report));
         fresh = report.id;
     }
