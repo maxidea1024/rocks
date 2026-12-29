@@ -152,7 +152,9 @@ inline Basis ReferenceBasis(const SkinnedMeshLodVertices& lod, uint32 vertex) no
 // 정점 창이 있을 때만 만든다. 공유 skinning이 없거나 모드가 None이면 bind 값(이전 = 지금),
 // SkinOnTheFly면 지금·이전 skinning 행렬로 그때 스키닝, PreSkin이면 공유 데이터의 미리 스키닝한
 // 값이다. 등록은 정점 창이 있는 인스턴스의 LOD 행렬(PreSkin이면 PreSkin 값도)을 늘 올린다
-// (9.21.5절 등록 2 — 어기면 assert).
+// (9.21.5절 등록 2). 두 assert는 도달 불가다: 정점 창이 있으면 AcquireSkinning이 늘 request.lod를
+// lodIndex로 정하고, Register가 참이면 늘 usage.lod·matrix를(PreSkin 요청이면 preSkin도) 정하며,
+// 참이 아니면 state.skinning을 두지 않는다(PU8g4c 리뷰 R).
 class SurfaceReader {
 public:
     explicit SurfaceReader(const SkeletalMeshPortInstanceData& state) noexcept : lod_(&*state.lod) {

@@ -51,6 +51,12 @@ constexpr StringView ComponentNullWarning =
 constexpr StringView ComponentClassWarning =
     "Component in \"Set Skeletal Mesh Port Component\" is not a skinned mesh component, "
     "OverrideName \"{Name}\", skipping.";
+constexpr StringView MissingSocketsWarning =
+    "Plume port SkeletalMeshPort of system {System} could not find filtered sockets {Sockets} on "
+    "mesh {Mesh}";
+constexpr StringView MissingRegionWarning =
+    "Plume port SkeletalMeshPort of system {System} is trying to use region {Region} on mesh "
+    "{Mesh}, which does not provide this region";
 
 // 쿠킹 패키지 bytes의 asset Hard 의존 수다.
 usize HardCount(Allocator& allocator, Span<const uint8> bytes, AssetId asset) noexcept {
@@ -421,8 +427,10 @@ TEST(PlumeSkeletalMeshCook_SetComponent) {
 
 // 이름 목록 셋(9.21.10절 — SetSkeletalMeshPortSamplingRegions·FilteredBones·FilteredSockets):
 // override 사본 칸을 그 목록으로 바꾸고(같은 값이면 바꾼 것이 없어 다시 만들지 않음 — 성공), 빈
-// 목록은 비운다. 없는 이름은 NotFound, SkeletalMeshPort가 아닌 User 포트는 TypeMismatch다. 비운
-// 뒤 효과는 계속 돈다.
+// 목록은 비운다. 없는 포트 이름은 NotFound, SkeletalMeshPort가 아닌 User 포트는 TypeMismatch다.
+// 패키지 메시에 있는 영역 Body·뼈 leg를 넣으면 다시 초기화한 효과가 계속 돈다. 패키지 메시엔
+// 소켓이 없어 소켓 leg는 Warning 한 번만 남기고 효과는 계속 돈다(UE와 같다 — 영역과 달리
+// 초기화 실패가 아니다). 비운 뒤에도 효과는 계속 돈다.
 TEST(PlumeSkeletalMeshCook_SetNameLists) {
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -432,19 +440,26 @@ TEST(PlumeSkeletalMeshCook_SetNameLists) {
     const ObjectHandle fixture = rig.Spawn(SystemCookId(LoadPortLow));
     Run(rig);
     REQUIRE(CountRows(rig, component, OneQuadVertices) > 0);
-    auto interned = rig.names.TryIntern(skeletal_mesh_package_test::PackageLegBone);
-    REQUIRE(interned);
-    const Name values[1] = {interned.Value()};
+    auto region = rig.names.TryIntern(skeletal_mesh_package_test::PackageBodyRegion);
+    auto leg = rig.names.TryIntern(skeletal_mesh_package_test::PackageLegBone);
+    REQUIRE(region);
+    REQUIRE(leg);
     using Setter = Result<void> (EffectComponent::*)(StringView, Span<const Name>) noexcept;
     const struct {
         Setter setter;
         Array<Name> SkeletalMeshPort::* field;
+        Name name;
+        uint32 socketWarnings;
     } cases[] = {
-        {&EffectComponent::SetSkeletalMeshPortSamplingRegions, &SkeletalMeshPort::samplingRegions},
-        {&EffectComponent::SetSkeletalMeshPortFilteredBones, &SkeletalMeshPort::filteredBones},
-        {&EffectComponent::SetSkeletalMeshPortFilteredSockets, &SkeletalMeshPort::filteredSockets},
+        {&EffectComponent::SetSkeletalMeshPortSamplingRegions, &SkeletalMeshPort::samplingRegions,
+         region.Value(), 0},
+        {&EffectComponent::SetSkeletalMeshPortFilteredBones, &SkeletalMeshPort::filteredBones,
+         leg.Value(), 0},
+        {&EffectComponent::SetSkeletalMeshPortFilteredSockets, &SkeletalMeshPort::filteredSockets,
+         leg.Value(), 1},
     };
     for (const auto& item : cases) {
+        const Name values[1] = {item.name};
         rig.On(component, [&](EffectComponent& effect) noexcept {
             CHECK((effect.*item.setter)(MeshPortName, Span<const Name>(values)));
             CHECK((effect.*item.setter)(MeshPortName, Span<const Name>(values)));
@@ -456,6 +471,10 @@ TEST(PlumeSkeletalMeshCook_SetNameLists) {
         REQUIRE(OverrideNames(rig, component, MeshPortName, item.field, stored));
         REQUIRE(stored.Size() == 1);
         CHECK(stored[0] == values[0]);
+        Run(rig);
+        CHECK(rig.IsActive(component));
+        CHECK(CountRows(rig, component, OneQuadVertices) > 0);
+        CHECK(logs.Count(LogLevel::Warning, MissingSocketsWarning) == item.socketWarnings);
         rig.On(fixture, [&](EffectComponent& effect) noexcept {
             auto mismatched = (effect.*item.setter)(FixturePortName, Span<const Name>(values));
             REQUIRE(!mismatched);
@@ -471,6 +490,7 @@ TEST(PlumeSkeletalMeshCook_SetNameLists) {
     Run(rig);
     CHECK(rig.IsActive(component));
     CHECK(CountRows(rig, component, OneQuadVertices) > 0);
+    CHECK(logs.Count(LogLevel::Warning, MissingRegionWarning) == 0);
 }
 
 } // namespace rocks::plume_skeletal_mesh_cook_test

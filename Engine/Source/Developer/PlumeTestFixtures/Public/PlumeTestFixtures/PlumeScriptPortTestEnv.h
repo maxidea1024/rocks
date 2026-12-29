@@ -20,11 +20,17 @@
 // PU8b1 포트 컴파일 시험 환경이다(Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md
 // 9.8.11절). 시험 포트(PlumeFixturePort·PlumeFixtureOtherPort)를 catalog 등록 전에 넣은 등록표,
 // 포트 함수 호출 노드 도움 함수, 컴파일 결과 externals로 묶는 시험 결합 함수(Scale = value × 3,
-// Echo·CaseEcho = value, Tagged = Mode마다 다른 상수 vec3, Emit = count를 기록에 더함)다.
+// Echo·CaseEcho = value, Tagged = Mode마다 다른 상수 vec3, Emit = count를 기록에 더함, MakeCoord·
+// ReadCoord = PortRunMakeCoord·PortRunReadCoord)다.
 namespace rocks::plume_compiler_test {
 
 // 시험 결합 함수 Scale의 배율이다(서술의 port scale과 상관없는 시험 상수).
 inline constexpr float PortRunScaleFactor = 3.0f;
+// MakeCoord 결합 값: BaryCoord = (value, 2·value, 3·value), Tri = PortRunCoordTri.
+inline constexpr int32 PortRunCoordTri = 7;
+// ReadCoord 결합 값: BaryCoord.x + 10·y + 100·z + 1000·Tri(성분마다 다른 무게 — slot 차례 시험).
+inline constexpr float PortRunCoordWeights[] = {1.0f, 10.0f, 100.0f, 1000.0f};
+
 // Tagged 결합 값이다(Mode=Linear·Cubic).
 inline constexpr float PortRunLinear[] = {1.0f, 2.0f, 3.0f};
 inline constexpr float PortRunCubic[] = {4.0f, 5.0f, 6.0f};
@@ -181,6 +187,33 @@ inline ErrorCode PortRunEmit(const PlumeVmExternalContext& context) noexcept {
     return ErrorCode::None;
 }
 
+// struct PlumeMeshTriCoordinate 출력 slot은 float 먼저(BaryCoord 0–2), int 나중(Tri 3)이다.
+inline ErrorCode PortRunMakeCoord(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        const float value = context.InputFloat(0, row);
+        for (uint32 component = 0; component < 3; ++component) {
+            context.SetOutputFloat(component, row, value * static_cast<float>(component + 1));
+        }
+
+        context.SetOutputInt(3, row, PortRunCoordTri);
+    }
+
+    return ErrorCode::None;
+}
+
+inline ErrorCode PortRunReadCoord(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        float sum = static_cast<float>(context.InputInt(3, row)) * PortRunCoordWeights[3];
+        for (uint32 component = 0; component < 3; ++component) {
+            sum += context.InputFloat(component, row) * PortRunCoordWeights[component];
+        }
+
+        context.SetOutputFloat(0, row, sum);
+    }
+
+    return ErrorCode::None;
+}
+
 // 출력 0 = 그 행 난수 카운터(Counter — UsesRandomCounter 선언이 있어야 한다).
 inline ErrorCode PortRunCounter(const PlumeVmExternalContext& context) noexcept {
     for (int32 row = 0; row < context.RowCount(); ++row) {
@@ -209,6 +242,10 @@ struct PortBindings {
                 entry.function = &PortRunScale;
             } else if (function == "Echo" || function == "CaseEcho") {
                 entry.function = &PortRunEcho;
+            } else if (function == "MakeCoord") {
+                entry.function = &PortRunMakeCoord;
+            } else if (function == "ReadCoord") {
+                entry.function = &PortRunReadCoord;
             } else if (function == "Counter") {
                 entry.function = &PortRunCounter;
             } else if (function == "Emit") {

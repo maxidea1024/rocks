@@ -1,8 +1,10 @@
 #include <AnimationRuntime/SkinningMatrix.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringView.h>
 #include <EnginePlume/PlumeSkeletalMeshSkinningMode.h>
 #include <EnginePlume/PlumeSkeletalMeshSourceMode.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
@@ -19,11 +21,13 @@
 // 컴포넌트는 로드할 때마다 새 사본을 만들어 World 틀로는 "tick을 건너뛴 옛 항목에 새 등록"이 생기지
 // 않으므로, 등록 채움·할당 실패는 World 캐시와 따로 만든 캐시로 본다(World가 tick하지 않음 — 항목
 // 무효는 tick 건너뜀과 같은 상태로 손으로 둔다). 메시 교체 뒤 첫 프레임·사본 해제·Unsupported 정점
-// 창 PreSkin은 World 틀로 본다.
+// 창 PreSkin은 World 틀로 본다. lease 회수는 AssetManager Shutdown이 유일한 길이다(scope 없는
+// lease·DuplicateLease 복제는 scope Revoke와 무관 — PU8g4c 리뷰 R).
 namespace engine_plume_skeletal_mesh_skinning_cache_tests_file {
 
 using namespace rocks;
 using namespace rocks::engine_plume_skeletal_mesh_world_test;
+using plume_compiler_test::PlumeCompilerTestLogs;
 using rocks::engine_plume_debug_draw_test::DebugDrawSwitchAllocator;
 using Mode = PlumeSkeletalMeshSourceMode;
 using Skinning = PlumeSkeletalMeshSkinningMode;
@@ -31,6 +35,8 @@ using Skinning = PlumeSkeletalMeshSkinningMode;
 constexpr usize LegBone = static_cast<usize>(BoneLeg);
 constexpr float LegRestZ = -10.0f;
 constexpr float LegPosedZ = -30.0f;
+constexpr StringView MeshLoadWarning =
+    "Plume port SkeletalMeshPort of system {System} could not load mesh {Mesh} ({Error})";
 
 bool SameMatrices(const Array<SkinningMatrix>& left, const Array<SkinningMatrix>& right) noexcept {
     return left.Size() == right.Size() &&
@@ -267,6 +273,55 @@ TEST(EnginePlumeSkeletalMeshSkinningCache_UnsupportedPreSkin) {
     }
 
     CHECK(rig.Cache().LiveCount() == 0);
+}
+
+// lease 회수(9.21.5절 tick 3 — AssetManager Shutdown이 모든 lease를 회수한다): PreSkin 사용자가
+// 있는 항목에서 Shutdown하면 다음 항목 tick이 그 LOD 정점 창을 놓고(lease 무효) PreSkin 배열은
+// 길이 그대로 둔다(사용자 셈 그대로). 인스턴스 tick은 자기 lease 회수를 보고 다시 만들기를
+// 요청하고, 다시 만들기는 ShuttingDown으로 메시를 못 열어 Warning 한 번을 남기고 PreSkin 등록을
+// 내린다. World는 Shutdown 뒤 tick하지 않는다(종료 순서 World → lease → AssetManager는 틀 소멸이
+// 지킨다).
+TEST(EnginePlumeSkeletalMeshSkinningCache_LeaseShutdown) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    CacheScene scene;
+    REQUIRE(scene.ready);
+    PlumeSystemInstance* instance = scene.rig.AddEffect(ObjectHandle{});
+    REQUIRE(instance != nullptr);
+    SkeletalMeshPortSettings settings =
+        SkinnedSettings(scene.rig, Mode::Source, 0, Skinning::PreSkin);
+    settings.sourceComponent = scene.body;
+    SkinnedPortInstance port(scene.rig.allocator, Move(settings), instance);
+    REQUIRE(port.MeshValid());
+    REQUIRE(port.State().registeredPreSkin);
+    const SharedPtr<PlumeSkinningData> held = port.State().skinning;
+    REQUIRE(held);
+    PlumeSkinningData& data = *held;
+    const usize index = static_cast<usize>(port.State().registeredLod);
+    REQUIRE(index < data.lods.Size());
+    PlumeSkinningLod& lod = data.lods[index];
+    REQUIRE(lod.vertices.HasValue());
+    REQUIRE(lod.lease.IsValid());
+    const usize vertices = lod.preSkinned.positions[0].Size();
+    REQUIRE(vertices > 0);
+    CHECK(logs.Count(LogLevel::Warning, MeshLoadWarning) == 0);
+
+    REQUIRE(scene.rig.manager->Shutdown());
+    CHECK(!lod.lease.IsValid());
+    CHECK(!port.State().lease.IsValid());
+    PlumeSkinningDataCache::TickEntry(*scene.rig.world, data, data.tickedFrame + 1);
+    CHECK(!lod.vertices.HasValue());
+    CHECK(lod.preSkinned.positions[0].Size() == vertices);
+    CHECK(lod.preSkinned.positions[1].Size() == vertices);
+    CHECK(lod.preSkinUsers == 1);
+    CHECK(lod.matrixUsers == 1);
+
+    CHECK(port.Tick());
+    port.Rebuild();
+    CHECK(!port.MeshValid());
+    CHECK(logs.Count(LogLevel::Warning, MeshLoadWarning) == 1);
+    CHECK(lod.preSkinUsers == 0);
+    CHECK(lod.matrixUsers == 0);
 }
 
 } // namespace engine_plume_skeletal_mesh_skinning_cache_tests_file

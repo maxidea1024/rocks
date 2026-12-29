@@ -20,6 +20,8 @@
 #include <Core/Text/StringView.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshRegionSampling.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSamplingRegion.h>
 #include <Mesh/SkeletalMesh/SkinnedRenderLod.h>
 #include <Mesh/Tests/SkinnedLodTestSupport.h>
 #include <Meta/GeneratedType.h>
@@ -127,6 +129,8 @@ inline constexpr StringView PackageLegBone = "leg";
 inline constexpr int32 PackageBoneCount = 2;
 inline constexpr int32 PackageLeg = 1;
 inline constexpr float PackageQuadSize = 10.0f;
+// 패키지 메시마다 LOD 0 삼각형·정점 전부를 담는 쿠킹 표본 영역 이름이다(면적 가중 표 없음).
+inline constexpr StringView PackageBodyRegion = "Body";
 
 inline Transform PackageLegLocal() noexcept {
     return Transform(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), math::Pi<double> * 0.5),
@@ -162,6 +166,37 @@ inline bool FillPackageBones(BoneHierarchy& hierarchy, NamePool& names,
     return true;
 }
 
+// mesh에 LOD 0 삼각형 triangles개·정점 vertices개 전부를 담는 쿠킹 영역 PackageBodyRegion을 둔다
+// (원본 영역과 쿠킹 결과를 같은 차례로). 실패하면 false다.
+inline bool AddPackageBodyRegion(SkeletalMesh& mesh, NamePool& names, Allocator& allocator,
+                                 uint32 triangles, uint32 vertices) noexcept {
+    auto name = names.TryIntern(PackageBodyRegion);
+    if (!name) {
+        return false;
+    }
+
+    SkeletalMeshSamplingRegion region(allocator);
+    region.name = name.Value();
+    region.lodIndex = 0;
+    SkeletalMeshRegionSampling cooked(allocator);
+    cooked.lod = 0;
+    cooked.lodTriangleCount = triangles;
+    for (uint32 index = 0; index < triangles; ++index) {
+        if (!cooked.triangles.TryPushBack(static_cast<int32>(index))) {
+            return false;
+        }
+    }
+
+    for (uint32 index = 0; index < vertices; ++index) {
+        if (!cooked.vertices.TryPushBack(static_cast<int32>(index))) {
+            return false;
+        }
+    }
+
+    return mesh.samplingRegions.TryPushBack(Move(region)) &&
+           mesh.renderData.samplingRegions.TryPushBack(Move(cooked));
+}
+
 // 쿠킹 스켈레톤 패키지 하나와 스킨 메시 패키지들의 byte다(WriteSkeletalPackages가 채움).
 struct SkeletalPackageSet {
     explicit SkeletalPackageSet(Allocator& allocator) noexcept
@@ -174,8 +209,7 @@ struct SkeletalPackageSet {
 
 // 쿠킹 스켈레톤 패키지와 그 스켈레톤을 쓰는 쿠킹 스킨 메시 패키지(meshAssets 차례) byte를 out에
 // 쓴다. 메시마다 LOD 하나에 사각형 quads[i]개(i번 사각형은 x = 2·크기·i에서 시작, 모두 leg에
-// 붙음)를 둔다. 실패하면 false다.
-
+// 붙음)와 그 전부를 담는 영역 PackageBodyRegion을 둔다. 실패하면 false다.
 inline bool WriteSkeletalPackages(Allocator& allocator, ObjectRegistry& registry, NamePool& names,
                                   AssetId skeletonAsset, Span<const AssetId> meshAssets,
                                   Span<const uint32> quads, SkeletalPackageSet& out) noexcept {
@@ -245,7 +279,10 @@ inline bool WriteSkeletalPackages(Allocator& allocator, ObjectRegistry& registry
                 }
 
                 return AddSkinnedRenderLod(value, bulk, allocator, vertices.View(), indices.View(),
-                                           static_cast<usize>(PackageBoneCount));
+                                           static_cast<usize>(PackageBoneCount)) &&
+                       AddPackageBodyRegion(value, names, allocator,
+                                            static_cast<uint32>(indices.Size() / 3),
+                                            static_cast<uint32>(vertices.Size()));
             });
         if (!filled) {
             return false;
