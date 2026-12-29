@@ -160,8 +160,9 @@ ParticleCheck CheckParticles(CookLoadRig& rig, ObjectHandle component, int32 cou
                            buffer->FloatComponent(surface + 1)[row],
                            buffer->FloatComponent(surface + 2)[row]);
             auto local = toWorld.TryInverseTransformPoint(at);
-            auto bind = local ? skin.TryInverseTransformPoint(local.Value()) : local;
             bool inside = false;
+            auto bind = local ? skin.TryInverseTransformPoint(local.Value())
+                              : Result<Vec3d>::Failure(local.Error());
             if (bind) {
                 const Vec3d point = bind.Value();
                 for (uint32 quad = 0; quad < quads; ++quad) {

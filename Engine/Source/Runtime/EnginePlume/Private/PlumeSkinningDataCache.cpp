@@ -348,8 +348,8 @@ void PlumeSkinningDataCache::TickEntry(World& world, PlumeSkinningData& data,
             data.warnedLength = true;
             Log::Warning(LogEnginePlume,
                          "Plume port SkeletalMeshPort could not read the pose of component "
-                         "{Component}; keeping the previous pose",
-                         data.component);
+                         "#{Component}; keeping the previous pose",
+                         data.component.slot);
         }
 
         data.valid = false;

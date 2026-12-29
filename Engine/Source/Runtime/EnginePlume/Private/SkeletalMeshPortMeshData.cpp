@@ -384,7 +384,7 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
         NamePool* pool = registry.Names();
         if (auto reserved = state.samplingRegions.TryReserve(settings_.samplingRegions.Size());
             !reserved) {
-            filled = reserved;
+            filled = Move(reserved);
             return;
         }
 
@@ -454,8 +454,9 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
                 state.waitingForCopy = true;
                 Log::Info(LogEnginePlume,
                           "Plume port SkeletalMeshPort of system {System} is waiting for "
-                          "component {Component} to load mesh {Mesh}",
-                          context.instance->SystemName(), state.sourceComponent, state.meshAsset);
+                          "component #{Component} to load mesh {Mesh}",
+                          context.instance->SystemName(), state.sourceComponent.slot,
+                          state.meshAsset);
                 state.lod.Reset();
                 return;
             }
@@ -464,7 +465,7 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
             state.bones = SharedPtr<const PoseSkeleton>(copy, &copy->bones);
         } else if (auto built = BuildOwnBones(state, mesh, registry, *allocator_); !built) {
             if (built.Error() == ErrorCode::OutOfMemory) {
-                filled = built;
+                filled = Move(built);
                 return;
             }
 
@@ -497,7 +498,7 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
         state.lodIndex = lod;
         if (auto regions = FillRegions(state, mesh, choice.allAreaWeighted, *allocator_);
             !regions) {
-            filled = regions;
+            filled = Move(regions);
             return;
         }
 

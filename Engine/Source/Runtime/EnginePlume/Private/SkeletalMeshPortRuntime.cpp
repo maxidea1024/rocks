@@ -249,8 +249,8 @@ Result<void> SkeletalMeshPortRuntime::AcquireSkinning(SkeletalMeshPortInstanceDa
     if (!registered.Value()) {
         Log::Warning(LogEnginePlume,
                      "Plume port SkeletalMeshPort of system {System} could not read the pose of "
-                     "component {Component}; using the reference pose",
-                     context.instance->SystemName(), state.sourceComponent);
+                     "component #{Component}; using the reference pose",
+                     context.instance->SystemName(), state.sourceComponent.slot);
         return Result<void>::Success();
     }
 
@@ -319,8 +319,8 @@ SkeletalMeshPortRuntime::InitInstance(void* data,
             state->waitingForCopy = true;
             Log::Info(LogEnginePlume,
                       "Plume port SkeletalMeshPort of system {System} is waiting for component "
-                      "{Component} to load its mesh",
-                      context.instance->SystemName(), state->sourceComponent);
+                      "#{Component} to load its mesh",
+                      context.instance->SystemName(), state->sourceComponent.slot);
         } else {
             // 메시 검사 1: UE는 로그를 내지 않는다(Rocks가 더함 — 결과는 같다).
             Log::Info(LogEnginePlume, "SkeletalMesh port has no valid mesh - {System}",

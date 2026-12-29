@@ -113,7 +113,8 @@ public:
             ++alternateResolves_;
             if (alternateResolves_ % 2 == 0) {
                 return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{alternate_, Span<const PlumeCompileVariable>(), resolved});
+                    PlumeResolvedScript{alternate_, Span<const PlumeCompileVariable>(), resolved,
+                                        false, StringView(), StringView()});
             }
         }
 
