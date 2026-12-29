@@ -265,11 +265,14 @@ TEST(WorldIntegration_TextureUsesMarginFollowsMaterials) {
 TEST(WorldIntegration_TextureUsesComponentSettings) {
     StaticUseRig rig;
     REQUIRE(rig.Open());
-    REQUIRE(rig.Edit([](StaticMeshComponent& mesh) noexcept {
-        return mesh.SetStreamingDistanceMultiplier(2.5f).IsOk();
-    }));
-    REQUIRE(rig.Step());
-    CHECK(rig.recorded.Measures(SharedTexture, 25.0f));
+    // 이미 적은 뒤에 바꾼 배율도 다시 적는다.
+    for (const float multiplier : {4.0f, 2.5f}) {
+        REQUIRE(rig.Edit([multiplier](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetStreamingDistanceMultiplier(multiplier).IsOk();
+        }));
+        REQUIRE(rig.Step() && rig.Step());
+        CHECK(rig.recorded.Measures(SharedTexture, 10.0f * multiplier));
+    }
 
     REQUIRE(rig.Edit([](StaticMeshComponent& mesh) noexcept {
         mesh.SetIgnoreInstanceForTextureStreaming(true);
@@ -413,6 +416,13 @@ TEST(WorldIntegration_TextureUsesFollowRuntimeMaterial) {
     CHECK(rig.recorded.Measures(SecondTexture, 10.0f) &&
           rig.recorded.UseOf(FirstTexture) == nullptr);
     CHECK(rig.recorded.adds == 0 && rig.recorded.removes == 0);
+
+    // 부모가 표면을 미는 거리가 바뀌면 자리의 여유를 다시 적는다.
+    CHECK(rig.recorded.Live()->place.margin == 0.0f);
+    rig.resources.Ensure(ParentAsset).worldOffsetReach = 6.0f;
+    rig.resources.listedMaterials[0] = ParentAsset;
+    REQUIRE(rig.Step() && rig.Step());
+    CHECK(rig.recorded.Live()->place.margin == 6.0f);
 }
 
 // 인스턴스는 가장 큰 배율을 곱하고, 알리지 않아도 바뀐 bounds와 배율을 같은 프레임에 적는다.
@@ -549,6 +559,11 @@ TEST(WorldIntegration_TextureUsesSkinned) {
     REQUIRE(rig.recorded.LiveCount() == 1);
     CHECK(rig.recorded.Measures(SharedTexture, 30.0f));
     CHECK(rig.BoundsMatch<SkeletalMeshComponent>(mesh));
+    REQUIRE(edit([](SkeletalMeshComponent& component) noexcept {
+        return component.SetStreamingDistanceMultiplier(5.0f).IsOk();
+    }));
+    REQUIRE(rig.Step() && rig.Step());
+    CHECK(rig.recorded.Measures(SharedTexture, 50.0f));
     REQUIRE(edit([](SkeletalMeshComponent& component) noexcept {
         return component.SetRelativeLocation(Vec3d(0.0, 300.0, 0.0)).IsOk();
     }));

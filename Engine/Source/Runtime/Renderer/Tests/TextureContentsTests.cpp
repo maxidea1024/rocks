@@ -71,6 +71,14 @@ TEST(TextureContents_FollowsTheResidentMips) {
     REQUIRE(reused.Value().slot.index == other.Value().slot.index);
     REQUIRE(bench.handles.BindTexture(reused.Value(), Created(bench, 2)));
     CHECK(contents(reused.Value()) != replaced);
+
+    // 장치가 mip 수를 알려 주지 않아도 들어온 것은 안다.
+    auto unknown = bench.handles.Reserve(render::RenderResourceKind::Texture);
+    REQUIRE(unknown);
+    const uint64 waiting = contents(unknown.Value());
+    REQUIRE(
+        bench.handles.BindTexture(unknown.Value(), graphics::TextureHandle{SlotHandle{12345, 1}}));
+    CHECK(contents(unknown.Value()) != waiting);
 }
 
 } // namespace texture_contents_tests_file

@@ -22,8 +22,6 @@ constexpr int StreamColorTolerance = 2;
 // BC7 블록의 크기다.
 constexpr uint32 BlockExtent = 4;
 constexpr uint32 BlockBytes = 16;
-// 시험하는 텍스처의 가장 작은 mip이 갖는 byte의 상한이다. BC7 블록 하나씩 다섯 면이 가장 크다.
-constexpr usize MaxLastMipBytes = 80;
 
 // 시험하는 텍스처 하나다. 전체 사슬은 1×1×1까지다. tailMips는 처음에 상주하는 mip 수다.
 struct StreamCase {
@@ -394,12 +392,8 @@ void CompareOnLane(render::RenderLaneContext& context, ProbeJob& job) noexcept {
         device.Info().backend != Backend::OpenGL ||
         GetPixelFormatInfo(probe.data->desc.format).kind != PixelFormatKind::Compressed;
     probe.sameBytes = !canRead || SameBytes(device, probe, texture, job.mips);
-    // 사슬은 1×1×1에서 끝나므로, mip이 더 있다면 그 크기는 마지막 mip과 같다.
-    const uint32 last = probe.data->desc.mipLevels - 1;
-    uint8 extra[MaxLastMipBytes];
-    const usize extraBytes = probe.data->Mip(last).Size();
-    probe.sameMipCount = extraBytes <= MaxLastMipBytes &&
-                         !device.ReadTexture(texture, job.mips, 0, Span<uint8>(extra, extraBytes));
+    const auto shape = device.GetTextureSubresources(texture);
+    probe.sameMipCount = shape && shape.Value().mipLevels == job.mips;
     probe.samePixels = SamePixels(probe, texture, job.mips);
 }
 
@@ -562,9 +556,11 @@ void RunStreamMode(render::RenderLaneMode mode, Device& device, Allocator& alloc
                         "queue", "no transfer or staging is left");
         }
 
-        StreamCheck(lane.Handles().Count() == 0, "lane", "no render handle is left");
         StreamCheck(lane.Failure() == ErrorCode::None && lane.Shutdown().IsOk(), "lane",
                     "lane closes without a failure");
+        // 놓은 handle은 장치가 그 텍스처를 다 쓴 뒤에 지워진다. 그때까지 기다리는 것은
+        // Shutdown이다.
+        StreamCheck(lane.Handles().Count() == 0, "lane", "no render handle is left");
     }
 
     StreamCheck(device.IsOwnerThread() && device.PendingRetireCount() == 0, "device",

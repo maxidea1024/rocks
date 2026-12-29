@@ -56,7 +56,6 @@ public:
     }
 };
 
-// 가짜 렌더 자원이다: 메시 하나(section 하나 → slot 0), 머티리얼은 id마다 상태를 시험이 정한다.
 // 텍스처 칸 count개를 모두 메시 UV 0 그대로 읽는 머티리얼의 배율이다.
 inline Span<const MaterialTextureScale> PlainScales(usize count) noexcept {
     static constexpr MaterialTextureScale Scales[] = {{0, 0, 1.0}, {1, 0, 1.0}, {2, 0, 1.0},
@@ -66,6 +65,7 @@ inline Span<const MaterialTextureScale> PlainScales(usize count) noexcept {
     return Span<const MaterialTextureScale>(Scales, count);
 }
 
+// 가짜 렌더 자원이다: 메시 하나(section 하나 → slot 0), 머티리얼은 id마다 상태를 시험이 정한다.
 struct FakeResources final : public RenderSceneResources {
     // 장면이 적은 텍스처 사용 기록이다. null이면 스트리밍하지 않는 자원이다.
     TextureUseRecorder* textureUses = nullptr;

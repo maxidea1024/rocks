@@ -138,6 +138,8 @@ public:
         usize planned = 0;
         usize planUses = 0;
         uint64 fixedBytes = 0;
+        uint64 plannedBytes = 0;
+        bool canDrop = false;
         for (uint32 index = 0; index < TextureCount; ++index) {
             const StreamedTextureId id = textures_[index];
             if (id.IsNull()) {
@@ -154,6 +156,12 @@ public:
             }
 
             ++planned;
+            // 멈춘 뒤에는 예산을 나눈 결과가 그대로 올라와 있다.
+            CHECK(actual.Value().budgetedMips == resident);
+            plannedBytes += descs_[index].plan.BytesFor(resident);
+            canDrop =
+                canDrop || (!descs_[index].plan.terrain && !descs_[index].plan.hierarchicalLod &&
+                            resident > actual.Value().minMips);
             usize uses = 0;
             bool hasSizedUse = isUsedAnywhere_[index];
             streaming::StreamingTextureDesc desc = descs_[index].plan;
@@ -192,6 +200,12 @@ public:
         const TextureStreamerStats stats = rig_.streamer.Stats();
         CHECK(stats.plannedTextures == planned && stats.pendingChanges == 0);
         CHECK(stats.fixedBytes == fixedBytes);
+        // 고정과 계획 사이를 어떻게 오갔든, 풀에서 지금의 고정분만 뺀 것이 예산이다. 더 깎을 것이
+        // 있는데 예산을 넘겨 두지 않는다.
+        const uint64 pool = rig_.settings.poolBytes;
+        const uint64 budget = pool > fixedBytes ? pool - fixedBytes : 0;
+        CHECK(planned == 0 || stats.plan.effectiveBudgetBytes == budget);
+        CHECK(plannedBytes <= budget || !canDrop);
         CHECK(planned == 0 ||
               (stats.plan.textureCount == planned && stats.plan.useCount == planUses));
     }

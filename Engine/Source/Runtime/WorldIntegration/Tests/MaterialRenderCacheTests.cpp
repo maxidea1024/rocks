@@ -372,11 +372,11 @@ struct MaterialCacheRig {
     }
 
     // 셰이더 특성이 traits인 머티리얼 패키지다.
-    // edit는 머티리얼의 나머지 값을 정한다. 패키지를 쓴 뒤에 바꾼 값은 읽은 쪽에 가지 않는다.
     bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits) noexcept {
         return AddTraitMaterial(id, traits, [](Material&) noexcept {});
     }
 
+    // edit는 머티리얼의 나머지 값을 정한다. 패키지를 쓴 뒤에 바꾼 값은 읽은 쪽에 가지 않는다.
     template <typename Edit>
     bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits,
                           const Edit& edit) noexcept {

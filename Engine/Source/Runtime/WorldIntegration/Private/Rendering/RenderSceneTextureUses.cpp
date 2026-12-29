@@ -45,7 +45,8 @@ bool AreSame(const TextureUserPlace& left, const TextureUserPlace& right) noexce
            left.margin == right.margin;
 }
 
-// 렌더러가 bounds를 키우는 것과 같다(RenderScene::UpdatePaddedBounds): 변위만 물체의 배율을 따른다.
+// 렌더러가 bounds를 키우는 식(RenderScene::UpdatePaddedBounds)처럼 변위만 물체의 배율을 따른다.
+// 인스턴스와 스플라인의 배율도 곱한 값을 받으므로 렌더러의 여유와 같거나 그보다 넓다.
 float MarginOf(float worldOffsetReach, float displacementReach, double scale) noexcept {
     constexpr double Largest = NumericLimits<float>::Max();
     const double margin =

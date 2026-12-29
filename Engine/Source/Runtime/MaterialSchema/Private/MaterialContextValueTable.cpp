@@ -6,6 +6,9 @@
 // Double) UE 이름은 unrealName에 둔다. HLSL 정의는 두지 않는다(MS2b MaterialCommon.rsh의 일).
 // 공급하지 않을 때의 값은 UE 템플릿과 같이 0이고 파티클 색만 1이다(결정 MD15 —
 // SH/Private/MaterialTemplate.ush:665–670, 761).
+//
+// 행을 바꾸면 같은 머티리얼의 번역 결과가 달라진다. 번역 캐시의 키에는 이 표가 없으므로
+// MaterialTranslationRuleVersion(MaterialCompiler)을 함께 올린다.
 namespace rocks::material {
 
 namespace {
