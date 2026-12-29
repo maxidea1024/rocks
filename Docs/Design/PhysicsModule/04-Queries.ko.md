@@ -96,7 +96,7 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 | `normal` | 쓸고 간 형상 쪽 법선(line은 `impactNormal`과 같다) |
 | `impactNormal` | 맞은 표면 법선(바깥 방향, 어댑터 경계 5절). 구·캡슐 sweep은 고른 면의 법선이다(4.5.1절) |
 | `traceStart`·`traceEnd` | 시작·시도한 끝 |
-| `penetrationDepth` | 시작 겹침의 MTD 깊이(`normal` 방향, cm). MTD를 못 구하면 법선 +Z·깊이 0(UE `CollisionConversions.cpp:617–628`) |
+| `penetrationDepth` | 시작 겹침의 MTD 깊이(cm). `normal` 방향으로 잰 값이다. 다만 heightfield는 `normal`이 표면 법선이라 그 방향으로 잰 깊이와 다를 수 있다(4.5.2절). MTD를 못 구하면 법선 +Z·깊이 0(UE `CollisionConversions.cpp:617–628`) |
 | `blockingHit`·`startPenetrating` | 막음 여부·시작 겹침 여부. `IsValidBlockingHit` = 막음 && !시작 겹침 |
 | `faceIndex` | 맞은 삼각형의 번호(`returnFaceIndex`일 때만). 삼각형 메시는 원소의 삼각형 번호이고, 형상을 만들며 퇴화·중복 삼각형이 빠지거나 메시가 나뉘어도 바뀌지 않는다(Jolt 삼각형마다 원래 번호를 싣는다 — 삼각형마다 4 byte, UE face remap 테이블과 같은 몫). heightfield는 칸 번호 × 2 + 칸 안 삼각형이다(UE와 같다). 다른 형상은 −1 |
 | `body`·`triangleWeights` | 맞은 body와 맞은 점의 삼각형 안 자리다. 자리는 `returnFaceIndex`이고 메시에 UV가 있을 때만 채운다. `FindCollisionUv`가 읽는다([14.11절](14-MaterialMasks.ko.md)) |
@@ -112,7 +112,7 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 
 ### 4.5.1 sweep이 고르는 면
 
-형상이 모서리나 꼭짓점에 닿으면 접촉점에 여러 면이 모인다. 어느 면을 맞은 면으로 볼지는 UE `ConvertTraceResults`(`CollisionConversions.cpp:492–545`)와 `FindGeomOpposingNormal`(`:115–140`)을 따른다. 시작 겹침이 아닌 sweep hit에만 적용하고, 시작 겹침은 MTD 방향 그대로다(7.1.8절).
+형상이 모서리나 꼭짓점에 닿으면 접촉점에 여러 면이 모인다. 어느 면을 맞은 면으로 볼지는 UE `ConvertTraceResults`(`CollisionConversions.cpp:492–545`)와 `FindGeomOpposingNormal`(`:115–140`)을 따른다. 시작 겹침이 아닌 sweep hit에만 적용하고, 시작 겹침의 법선은 4.5.2절과 4.5.3절이 정한다(7.1.8절).
 
 | 맞은 원소 | 후보 | 고른 면이 정하는 값 |
 |---|---|---|
@@ -139,7 +139,7 @@ UE와 다른 점:
 
 형상 질의의 `normal`은 두 형상의 접촉 법선 그대로다. UE는 삼각형마다 GJK가 준 법선을 쓴다(`TriangleMeshImplicitObject.cpp:1476–1512`, `HeightField.cpp:342–366`).
 
-Jolt 기본 설정(`EActiveEdgeMode::CollideOnlyWithActive`)은 꺾인 각이 5도보다 작은 모서리와 평평한 면에서 접촉 법선을 삼각형 법선으로 바꾼다. 이때 sweep 방향으로 뒷면인 삼각형이면 법선을 뒤집는다(`CastConvexVsTriangles.cpp`, `CastSphereVsTriangles.cpp`). 뒷면도 맞는 양면 메시와 heightfield에서 두 가지가 틀렸다. Jolt만 쓰는 작은 프로그램으로 재현했다.
+Jolt 기본 설정(`EActiveEdgeMode::CollideOnlyWithActive`)은 꺾인 각이 5도보다 작은 모서리, 오목한 모서리(각도와 상관없다), 평평한 면에서 접촉 법선을 삼각형 법선으로 바꾼다. 이때 sweep 방향으로 뒷면인 삼각형이면 법선을 뒤집는다(`CastConvexVsTriangles.cpp`, `CastSphereVsTriangles.cpp`). 뒷면도 맞는 양면 메시와 heightfield에서 두 가지가 틀렸다. Jolt만 쓰는 작은 프로그램으로 재현했다.
 
 - 4도 꺾인 능선에 비스듬히 내려앉은 구의 `normal`이 땅속을 봤다(삼각형 차례에 따라 204번 가운데 16번 또는 188번).
 - 바닥에 살짝 파묻힌 형상이 위로 떠날 때 법선이 아래를 봤다. 1 mm까지는 시작 겹침이 아니라 `time` 0의 막는 hit가 되어 떠나는 이동이 막히고, 그보다 깊으면 깊이 0인 겹침이 되었다(7.1.8절의 뒤집힌 축 규칙).
@@ -147,6 +147,26 @@ Jolt 기본 설정(`EActiveEdgeMode::CollideOnlyWithActive`)은 꺾인 각이 5�
 그래서 형상 질의는 모두 `CollideWithAll`로 한다. 설정은 `JoltQuerySettings.h` 한곳에 있고 장면 질의·컴포넌트 대상 질의·`ComputePenetration`이 함께 쓴다. 시뮬레이션 접촉의 활성 모서리(`PhysicsSettings::mCheckActiveEdges`)는 바꾸지 않는다.
 
 heightfield의 시작 겹침은 `normal`과 `impactNormal`이 맞은 삼각형의 앞면 법선이고, 깊이는 MTD 그대로다(UE `HeightField.cpp:368–390`). 중심이 표면 아래로 내려간 형상을 땅속으로 밀지 않는다. 메시는 UE처럼 MTD 방향 그대로다.
+
+### 4.5.3 시작한 자리에서 닿은 면
+
+`time` 0의 hit는 Jolt 결과를 그대로 쓰면 틀리는 경우가 셋 있다. 모두 Jolt만 쓰는 작은 프로그램으로 확인했다.
+
+**중심이 삼각형 평면 위.** 구·상자·캡슐·원기둥은 중심에 대해 점대칭이라, 중심이 평면 위(0.01 cm 안)에 있으면 어느 쪽으로 밀어도 깊이가 같다. Jolt는 구에는 접촉과 상관없는 고정된 축을, 다른 형상에는 두 방향 가운데 아무 쪽이나 준다. 이때는 삼각형의 앞면 쪽으로 민다. pivot이 바닥 높이에 있는 물체를 땅속으로 밀지 않는다. `ComputePenetration`도 같다.
+
+**닿기만 한 접촉.** 면이 서로 맞닿은 채(간격 0–0.01 cm) 시작한 sweep은 Jolt가 접촉 법선 대신 sweep을 마주 보는 방향을 준다. 그대로 쓰면 바닥에 놓인 상자를 들어 올리는 이동도 막힌다. 볼록·메시·heightfield가 모두 같다. 깊이가 0.02 cm보다 얕고 축이 sweep 방향과 나란하면, 1 mm 여유를 둔 제자리 충돌(`mMaxSeparationDistance`)로 그 하위 형상의 축과 깊이를 다시 구한다.
+
+**이웃 삼각형이 이미 말한 모서리 접촉(`All`).** 삼각형마다 따로 판정하므로, 바닥에 파묻힌 상자가 이음매를 조금 넘으면 넘어간 삼각형은 옆으로 미는 짧은 길을 답한다. `MoveComponent`는 이동에 가장 맞서는 시작 겹침을 고르므로(5.1절) 평평한 바닥에서 벽 같은 법선이 나온다. 파묻힌 채 비스듬히 떠날 때는 앞에 있는 이음매가 이동을 막는다. 다음을 모두 만족하는 hit를 버린다.
+
+1. 삼각형의 변이나 꼭짓점으로 닿았다(법선이 자기 면 법선과 나란하지 않다).
+2. 접촉점을 지나는 같은 원소의 다른 삼각형에 먼저 닿았다. 먼저는 `time`이 이른 것, 같으면 깊은 것이다.
+3. 그 삼각형이 접촉점에서 이어진다. 꺾인 각이 5도보다 작거나, 형상 쪽으로 솟지 않는 내리막이다.
+
+벽이나 오르막은 3번에 걸려 남는다. 같은 부분의 시작 겹침은 깊은 것이 앞에 온다.
+
+UE와 다른 점: UE는 메시 하나에서 가장 깊은 시작 겹침 하나만 준다(`TriangleMeshImplicitObject.cpp` `VisitSweep`의 `ScaledTime < OutTime`). 그래서 이음매 문제가 없지만, 바닥에 파묻힌 채 바닥을 떠나며 벽 쪽으로 가면 그 이동은 같은 메시의 벽을 지나간다. Rocks는 벽의 hit를 남긴다.
+
+구현은 `JoltStartPush`(면과 축)와 `JoltPhysicsSceneStartContacts.cpp`(hit 목록)다. 수집기는 버려질 수 있는 hit(시작한 자리, 모서리 접촉)로는 sweep을 자르지 않는다. 자르면 그 뒤의 벽을 잃는다.
 
 ## 4.6 단위·좌표
 

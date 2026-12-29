@@ -244,23 +244,4 @@ bool FindSweepFace(const JPH::Body& body, const SweepContact& contact, SweepFace
     }
 }
 
-bool FindHeightfieldNormal(const JPH::Body& body, const JPH::SubShapeID& subShape,
-                           JPH::Vec3& normal) noexcept {
-    const JPH::TransformedShape shape = body.GetTransformedShape();
-    JPH::SubShapeID path = subShape;
-    if (LeafTransformedShapeAt(shape, path).mShape->GetSubType() !=
-        JPH::EShapeSubType::HeightField) {
-        return false;
-    }
-
-    // 삼각형의 법선은 자리에 기대지 않는다.
-    const JPH::Vec3 surface = shape.GetWorldSpaceSurfaceNormal(subShape, shape.mShapePositionCOM);
-    if (!math::IsFinite(surface.LengthSq())) {
-        return false;
-    }
-
-    normal = surface;
-    return true;
-}
-
 } // namespace rocks::physics

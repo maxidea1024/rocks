@@ -36,6 +36,8 @@ class WorkerScheduler;
 
 namespace physics {
 
+struct SweptShape;
+
 // Jolt body user data에 칸 번호(위 32 bit)와 세대(아래 32 bit)를 넣는다(장면·질의가 같이 쓴다).
 inline constexpr uint32 UserDataIndexShift = 32;
 
@@ -566,6 +568,11 @@ private:
         float depth = 0.0f;
         // 양면 삼각형 메시의 뒷면 ray hit다(법선을 ray 쪽으로 뒤집는다 — 7.1.29절 PH6d2).
         bool backFace = false;
+        // 모서리 접촉을 거를 때만 채운다(DropSeamContacts): 맞은 원소의 번호, 삼각형이 자기 면으로
+        // 닿았는지, 이웃이 대신해 버릴 hit인지다.
+        uint32 element = 0;
+        bool faceContact = false;
+        bool dropped = false;
     };
 
     // 질의에서 더 뺄 body·부분이다(컴포넌트 질의 — 7.1.9·7.1.22절). null이면 빼지 않는다.
@@ -683,6 +690,7 @@ private:
     template <class CollectorBase>
     class ShapeHitCollector;
     class OverlapCollector;
+    class SeamCollector;
 
     // Jolt 형상(Jolt 좌표·scale이 구워진 형상)으로 하는 shape trace다(TraceShape·TraceBody의 공통
     // 경로 — 7.1.8절). queryKind는 impactNormal 규칙에 쓴다. rotation은 단위 quaternion이다.
@@ -735,16 +743,24 @@ private:
     // 모은 hit 하나를 HitResult로 바꾼다(UE ConvertQueryImpactHit — line, shape는 시작 겹침의
     // ConvertOverlappedShapeToImpactHit 포함). shape hit는 맞은 면을 골라 record.subShape를 그
     // 면으로 바꾼다(4.5.1절 — 뒤이은 FillHitDetails가 고른 삼각형의 번호·재질을 채운다).
-    // params에서는 그 값들이 필요한지만 본다.
+    // params에서는 그 값들이 필요한지만 본다. shape의 시작 hit는 RefineTouch를 먼저 거친 것이다.
     HitResult MakeLineHit(const Vec3d& start, const Vec3d& end,
                           const QueryHitRecord& record) const noexcept;
-    HitResult MakeShapeHit(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
+    HitResult MakeShapeHit(const Vec3d& start, const Vec3d& end, const SweptShape& swept,
                            const QueryParams& params, QueryHitRecord& record) const noexcept;
 
-    // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). queryKind가 Line이면
+    // 닿기만 한 채 시작한 hit의 축과 깊이를 다시 구한다(4.5.3절). 다른 hit는 그대로다.
+    void RefineTouch(const SweptShape& swept, const Vec3d& delta,
+                     QueryHitRecord& record) const noexcept;
+
+    // queryHits_에서, 먼저 닿은 이웃 삼각형이 접촉점에서 그대로 이어지는 모서리 접촉을 버린다
+    // (4.5.3절). 남은 hit는 body·하위 형상 순이다.
+    void DropSeamContacts() const noexcept;
+
+    // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). swept가 Line이면
     // line hit로 바꾼다. params가 고른 값(재질·삼각형 번호)을 채운다. 반환 값은 보고된 막는
     // hit가 있는지다. 오류: all 할당 실패.
-    Result<bool> FlushAllHits(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
+    Result<bool> FlushAllHits(const Vec3d& start, const Vec3d& end, const SweptShape& swept,
                               const QueryParams& params, Array<HitResult>& all) const noexcept;
 
     // 접점 쓰기가 step 밖인지 확인한다(3.2절 — step 안의 job thread가 응답 묶음 표·body를 읽는다,

@@ -5,6 +5,7 @@
 #include "JoltPhysicsScene.h"
 #include "JoltQuerySettings.h"
 #include "JoltStartContact.h"
+#include "JoltStartPush.h"
 #include "JoltSweepFace.h"
 
 #include <Base/NumericLimits.h>
@@ -426,7 +427,9 @@ public:
                 return;
             }
 
-            if (record.stops) {
+            // 시작한 자리의 hit와 모서리 접촉은 이웃 삼각형이 대신해 버려질 수 있다
+            // (DropSeamContacts). 그 뒤의 막음을 잃지 않도록 자르지 않는다.
+            if (record.stops && record.fraction > 0.0f && !IsEdgeContact(record)) {
                 Narrow(record.fraction);
             }
 
@@ -439,6 +442,14 @@ public:
     QueryHitRecord best;
 
 private:
+    // 삼각형의 변이나 꼭짓점으로 닿았는지다.
+    bool IsEdgeContact(const QueryHitRecord& record) const noexcept {
+        const JPH::TransformedShape* target = this->GetContext();
+        const float length = record.axis.Length();
+        return target != nullptr && IsTriangle(*target, record.subShape) &&
+               !(length > 0.0f && IsFaceContact(*target, record.subShape, record.axis / length));
+    }
+
     // 같은 key의 다른 body도 비교하도록 다음 float까지 줄인다.
     void Narrow(float key) noexcept {
         const float limit = math::NextUp(key);
@@ -546,7 +557,7 @@ Result<bool> JoltPhysicsScene::TraceLine(const Vec3d& start, const Vec3d& end,
         return Result<bool>::Success(collector.found);
     }
 
-    return FlushAllHits(start, end, CollisionShapeKind::Line, params, *all);
+    return FlushAllHits(start, end, SweptShape{}, params, *all);
 }
 
 void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryParams& params,
@@ -639,7 +650,7 @@ bool JoltPhysicsScene::IsExcludedPart(const BodyPart& part, const QueryParams& p
 }
 
 HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
-                                         CollisionShapeKind queryKind, const QueryParams& params,
+                                         const SweptShape& swept, const QueryParams& params,
                                          QueryHitRecord& record) const noexcept {
     const Vec3d delta = end - start;
     HitResult hit;
@@ -664,16 +675,23 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
         hit.startPenetrating = true;
         hit.time = 0.0;
         hit.location = start;
-        if (hasAxis) {
-            hit.impactNormal = FromJoltNormal(-record.axis / axisLength);
-            hit.penetrationDepth = FromJoltLength(record.depth);
-            // 지형은 표면 밖으로 민다(4.5.2절 — 깊이는 MTD 그대로다).
+        hit.penetrationDepth = hasAxis ? FromJoltLength(record.depth) : 0.0;
+        JPH::Vec3 push = hasAxis ? -record.axis / axisLength : JPH::Vec3::sZero();
+        bool pushes = hasAxis;
+        {
+            // 지형은 표면 밖으로 민다(4.5.2절 — 깊이는 MTD 그대로다). 양쪽 깊이가 같으면 앞면
+            // 쪽이다(4.5.3절).
             JPH::BodyLockRead lock(system_.GetBodyLockInterface(), record.body);
-            JPH::Vec3 surface;
-            if (lock.Succeeded() &&
-                FindHeightfieldNormal(lock.GetBody(), record.subShape, surface)) {
-                hit.impactNormal = FromJoltNormal(surface);
+            if (lock.Succeeded()) {
+                const JPH::TransformedShape target = lock.GetBody().GetTransformedShape();
+                pushes = FindHeightfieldNormal(target, record.subShape, push) ||
+                         FindCenteredNormal(target, record.subShape, swept, record.contact, push) ||
+                         pushes;
             }
+        }
+
+        if (pushes) {
+            hit.impactNormal = FromJoltNormal(push);
         } else {
             // MTD가 없을 때(UE :622-628·646-660): 겹침은 −trace 방향(길이 0이면 +Z), 막음은 +Z다
             // (UE ComputeZeroDistanceImpactNormalAndPenetration의 삼각형 검사는 complex 형상 몫).
@@ -698,7 +716,7 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
     hit.impactNormal = hit.normal;
     // 맞은 면은 구·캡슐 질의의 impactNormal과, 삼각형이 정하는 번호·재질에 쓴다(4.5.1절).
     const bool faceNormal =
-        queryKind == CollisionShapeKind::Sphere || queryKind == CollisionShapeKind::Capsule;
+        swept.kind == CollisionShapeKind::Sphere || swept.kind == CollisionShapeKind::Capsule;
     if (!moves || (!faceNormal && !params.returnFaceIndex && !params.returnPhysicalMaterial)) {
         return hit;
     }
@@ -725,8 +743,18 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
 }
 
 Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end,
-                                            CollisionShapeKind queryKind, const QueryParams& params,
+                                            const SweptShape& swept, const QueryParams& params,
                                             Array<HitResult>& all) const noexcept {
+    const bool line = swept.kind == CollisionShapeKind::Line;
+    if (!line) {
+        const Vec3d delta = end - start;
+        for (QueryHitRecord& record : queryHits_) {
+            RefineTouch(swept, delta, record);
+        }
+
+        DropSeamContacts();
+    }
+
     // 가장 가까운 자르기 기준(시작 겹침이 아닌 막음) 하나만 두고, 그보다 먼 hit와 다른 막음은 버린
     // 뒤 정렬한다(4.5절). 압축이 원소를 덮어쓰므로 가장 가까운 막음은 위치·fraction 값으로
     // 기억한다.
@@ -760,9 +788,23 @@ Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end
     }
 
     // UE FCompareFHitResultTime: time, 같으면 보고된 막음이 뒤(CollisionConversions.cpp:930-939).
+    // 같은 부분의 시작 겹침은 깊은 것이 앞이다(UE는 가장 깊은 것 하나만 준다 — 4.5.3절).
     algo::Sort(queryHits_.View(), [](const QueryHitRecord& a, const QueryHitRecord& b) noexcept {
-        return HitBefore(a.fraction, a.reportBlocking, HitKey(a), b.fraction, b.reportBlocking,
-                         HitKey(b));
+        if (HitBefore(a.fraction, a.reportBlocking, HitKey(a), b.fraction, b.reportBlocking,
+                      HitKey(b))) {
+            return true;
+        }
+
+        if (HitBefore(b.fraction, b.reportBlocking, HitKey(b), a.fraction, a.reportBlocking,
+                      HitKey(a))) {
+            return false;
+        }
+
+        if (a.order != b.order) {
+            return a.order < b.order;
+        }
+
+        return a.subShape.GetValue() < b.subShape.GetValue();
     });
     if (auto reserved = all.TryEnsureCapacity(all.Size() + queryHits_.Size()); !reserved) {
         queryHits_.Clear();
@@ -770,9 +812,8 @@ Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end
     }
 
     for (QueryHitRecord& record : queryHits_) {
-        HitResult hit = queryKind == CollisionShapeKind::Line
-                            ? MakeLineHit(start, end, record)
-                            : MakeShapeHit(start, end, queryKind, params, record);
+        HitResult hit = line ? MakeLineHit(start, end, record)
+                             : MakeShapeHit(start, end, swept, params, record);
         FillHitDetails(record, params, hit);
         (void)all.TryPushBack(hit);
     }
@@ -823,6 +864,8 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
     const JPH::RMat44 transform =
         JPH::RMat44::sRotationTranslation(ToJoltRotation(rotation), base) * local;
     const JPH::Vec3 scale = JPH::Vec3::sReplicate(1.0f);
+    const SweptShape swept{queryKind, &joltShape,
+                           transform.PreTranslated(joltShape.GetCenterOfMass())};
     QueryLayerFilter layerFilter(responseSets_, filter, params, RuleOf(mode));
     QueryBodyFilter bodyFilter(*this, params, exclusion);
     const ElementQueryFilter shapeFilter(*this, params, exclusion, layerFilter);
@@ -842,14 +885,15 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
 
         if (mode == TraceMode::First) {
             if (collector.found) {
-                *first = MakeShapeHit(start, end, queryKind, params, collector.best);
+                RefineTouch(swept, end - start, collector.best);
+                *first = MakeShapeHit(start, end, swept, params, collector.best);
                 FillHitDetails(collector.best, params, *first);
             }
 
             return Result<bool>::Success(collector.found);
         }
 
-        return FlushAllHits(start, end, queryKind, params, *all);
+        return FlushAllHits(start, end, swept, params, *all);
     };
 
     // 길이 0은 겹침 판정으로 시작 겹침만 모은다(Jolt cast의 길이 0 처리에 기대지 않는다 — 7.1.8절).
@@ -857,9 +901,9 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
         // 겹침 판정은 삼각형 뒷면도 본다(UE는 길이 0 sweep에서 뒷면을 거르지 않는다 — 7.1.29절).
         const JPH::CollideShapeSettings settings = MakeCollideQuerySettings();
         ShapeHitCollector<JPH::CollideShapeCollector> collector(*this, filter, params, mode, base);
-        system_.GetNarrowPhaseQuery().CollideShape(
-            &joltShape, scale, transform.PreTranslated(joltShape.GetCenterOfMass()), settings, base,
-            collector, {}, layerFilter, bodyFilter, shapeFilter);
+        system_.GetNarrowPhaseQuery().CollideShape(&joltShape, scale, swept.start, settings, base,
+                                                   collector, {}, layerFilter, bodyFilter,
+                                                   shapeFilter);
         return finish(collector);
     }
 

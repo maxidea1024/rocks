@@ -6,6 +6,7 @@
 #include "JoltPhysicsScene.h"
 #include "JoltQuerySettings.h"
 #include "JoltStartContact.h"
+#include "JoltStartPush.h"
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Core/Math/MathUtility.h>
@@ -98,7 +99,8 @@ private:
 // 틀린 겹침은 깊이 0으로 보아, 밀어낼 수 있는 겹침이 하나라도 있으면 그것을 고른다.
 class DeepestCollideCollector final : public JPH::CollideShapeCollector {
 public:
-    explicit DeepestCollideCollector(uint32 part) noexcept : part_(part) {
+    DeepestCollideCollector(uint32 part, JPH::RVec3Arg baseOffset) noexcept
+        : part_(part), baseOffset_(baseOffset) {
     }
 
     void AddHit(const JPH::CollideShapeResult& result) override {
@@ -114,15 +116,20 @@ public:
             found = true;
             depth = pushDepth;
             axis = canPush ? result.mPenetrationAxis : JPH::Vec3::sZero();
+            subShape = result.mSubShapeID2;
+            contact = baseOffset_ + result.mContactPointOn2;
         }
     }
 
     bool found = false;
     float depth = 0.0f;
     JPH::Vec3 axis = JPH::Vec3::sZero();
+    JPH::SubShapeID subShape;
+    JPH::RVec3 contact = JPH::RVec3::sZero();
 
 private:
     uint32 part_;
+    JPH::RVec3 baseOffset_;
 };
 
 // 부분의 단순 역할 원소와 겹침이 하나라도 있는지다(OverlapBodyWithBody — 11.4.2절). 찾으면
@@ -403,10 +410,11 @@ Result<bool> JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, Object
         // 원소 질의 켬은 보지 않고 그 부분의 단순 역할 잎만 쓴다(UE Overlap_Geom은 대상 body의 단순
         // 표지 형상 가운데 그 body에 묶인 것을 모두 쓴다 — PhysInterface_Chaos.cpp:1137-1148,
         // 7.1.29절 PH6d2·11.2.4절).
-        DeepestCollideCollector collector(static_cast<uint32>(partIndex));
+        DeepestCollideCollector collector(static_cast<uint32>(partIndex), base);
         const TargetElementFilter filter(static_cast<uint32>(partIndex), TargetRole::Simple);
-        target.CollideShape(&joltShape, JPH::Vec3::sReplicate(1.0f),
-                            transform.PreTranslated(joltShape.GetCenterOfMass()), settings, base,
+        const SweptShape placed{shape.kind, &joltShape,
+                                transform.PreTranslated(joltShape.GetCenterOfMass())};
+        target.CollideShape(&joltShape, JPH::Vec3::sReplicate(1.0f), placed.start, settings, base,
                             collector, filter);
         if (!collector.found) {
             return Result<bool>::Success(false);
@@ -414,9 +422,14 @@ Result<bool> JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, Object
 
         // Jolt 축은 body(shape 2)를 밀어낼 방향이라 질의 형상은 반대로 간다. 축이 0·비유한이면
         // (중심이 겹침) sweep 시작 겹침 hit와 같이 +Z다(MakeShapeHit — UE MTD 없음의 막음 법선).
+        // 중심이 삼각형 평면 위면 앞면 쪽이다(4.5.3절).
         const float axisLength = collector.axis.Length();
         const bool hasAxis = axisLength > 0.0f && math::IsFinite(axisLength);
-        out.direction = hasAxis ? FromJoltNormal(-collector.axis / axisLength) : Vec3d::Up();
+        JPH::Vec3 push = hasAxis ? -collector.axis / axisLength : JPH::Vec3::sZero();
+        const bool pushes =
+            FindCenteredNormal(target, collector.subShape, placed, collector.contact, push) ||
+            hasAxis;
+        out.direction = pushes ? FromJoltNormal(push) : Vec3d::Up();
         out.distance = math::Max(FromJoltLength(collector.depth), 0.0);
         return Result<bool>::Success(true);
     });
@@ -513,6 +526,8 @@ Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHa
         const JPH::RMat44 transform =
             JPH::RMat44::sRotationTranslation(ToJoltRotation(unit.Value()), base);
         const JPH::Vec3 scale = JPH::Vec3::sReplicate(1.0f);
+        const SweptShape swept{shape.kind, &joltShape,
+                               transform.PreTranslated(joltShape.GetCenterOfMass())};
         auto finish = [&](const auto& collector) noexcept {
             if (!collector.found) {
                 return Result<bool>::Success(false);
@@ -521,7 +536,8 @@ Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHa
             QueryParams details = params;
             details.returnPhysicalMaterial = false;
             QueryHitRecord converted = record(collector.best);
-            out = MakeShapeHit(start, end, shape.kind, details, converted);
+            RefineTouch(swept, delta, converted);
+            out = MakeShapeHit(start, end, swept, details, converted);
             FillHitDetails(converted, details, out);
             return Result<bool>::Success(true);
         };
@@ -530,9 +546,7 @@ Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHa
         if (math::IsNearlyZero(delta.Length(), math::SmallNumber<double>)) {
             const JPH::CollideShapeSettings settings = MakeCollideQuerySettings();
             TargetShapeCollector<JPH::CollideShapeCollector> collector(partNumber, role, base);
-            target.CollideShape(&joltShape, scale,
-                                transform.PreTranslated(joltShape.GetCenterOfMass()), settings,
-                                base, collector, filter);
+            target.CollideShape(&joltShape, scale, swept.start, settings, base, collector, filter);
             return finish(collector);
         }
 
