@@ -138,7 +138,9 @@ struct TextureStreamingMeta {
     ROCKS_PROPERTY() int32 lodBiasSmallest = -1;
     ROCKS_PROPERTY() int32 maxLodSizeSmaller = -1;
     ROCKS_PROPERTY() int32 maxLodSizeSmallest = -1;
-    // 품질 등급 Low·Medium·High·Epic 상한이다(−1 = 없음).
+    // 품질 등급 Low·Medium·High·Epic 상한이다. 그룹에 하나도 없으면 넷 다 −1이고, 하나라도 있으면
+    // 쿠킹이 빈 등급을 채우고 낮은 등급이 높은 등급보다 크지 않게 맞춘 값이다(TextureTools
+    // TextureQualityMaxSizes).
     ROCKS_PROPERTY() int32 maxLodSizeLow = -1;
     ROCKS_PROPERTY() int32 maxLodSizeMedium = -1;
     ROCKS_PROPERTY() int32 maxLodSizeHigh = -1;

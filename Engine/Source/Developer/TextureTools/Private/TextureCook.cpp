@@ -1059,7 +1059,10 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
 
         filled = CookFillPlatformData(value.Value()->platformData, dimension, output, kept,
                                       resident, optional, facts.sampler, bulk, tail);
-        // 스트리밍 그룹 메타(12.5.1절 7 SC3 — 그룹 값 그대로).
+        // 스트리밍 그룹 메타(12.5.1절 7 SC3). 품질 등급의 상한은 빈 등급을 채운 값이다. 채울 때
+        // 쓰는 optionalMaxLodSize를 런타임은 모른다. 나머지는 그룹 값 그대로다.
+        int32 qualitySizes[4];
+        TextureQualityMaxSizes(group, qualitySizes);
         TextureStreamingMeta& meta = value.Value()->platformData.streaming;
         meta.numStreamedMips = group.numStreamedMips;
         meta.highPriorityLoad = group.highPriorityLoad;
@@ -1069,10 +1072,10 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         meta.lodBiasSmallest = group.lodBiasSmallest;
         meta.maxLodSizeSmaller = group.maxLodSizeSmaller;
         meta.maxLodSizeSmallest = group.maxLodSizeSmallest;
-        meta.maxLodSizeLow = group.maxLodSizeLow;
-        meta.maxLodSizeMedium = group.maxLodSizeMedium;
-        meta.maxLodSizeHigh = group.maxLodSizeHigh;
-        meta.maxLodSizeEpic = group.maxLodSizeEpic;
+        meta.maxLodSizeLow = qualitySizes[0];
+        meta.maxLodSizeMedium = qualitySizes[1];
+        meta.maxLodSizeHigh = qualitySizes[2];
+        meta.maxLodSizeEpic = qualitySizes[3];
         meta.numOptionalMips = optional;
     }
 

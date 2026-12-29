@@ -1012,6 +1012,25 @@ TEST(TextureCook_StreamingRules) {
         CHECK(data->sizeX == 32);
         scene.profile.textureLodGroups.Clear();
     }
+
+    {
+        // 일부 등급만 있으면 나머지를 채워 적는다: Low는 optionalMaxLodSize, Medium은 그 두 배,
+        // Epic은 maxLodSize다. High는 두 배(1024)가 아니라 정한 값이다.
+        TextureLodGroup world;
+        world.maxLodSize = 2048;
+        world.optionalMaxLodSize = 256;
+        world.maxLodSizeHigh = 800;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 64, 64));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        const TextureStreamingMeta& meta = data->streaming;
+        CHECK(meta.maxLodSizeLow == 256 && meta.maxLodSizeMedium == 512 &&
+              meta.maxLodSizeHigh == 800 && meta.maxLodSizeEpic == 2048);
+        scene.profile.textureLodGroups.Clear();
+    }
 }
 
 // 스트리밍 mip의 자리(TextureStreaming 5.7.3절): sidecar 출력이 있으면 꼬리를 뺀 mip이 모두
