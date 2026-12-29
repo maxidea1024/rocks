@@ -325,6 +325,11 @@ Result<StagingBuffer> GlesDevice::AcquireStaging(uint64 bytes) noexcept {
 
 Result<void> GlesDevice::UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                                   StagingHandle staging, uint64 offset) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
     auto memory = staging_->Find(staging);
     const TextureRecord* record = textures_.Find(handle.slot);
     if (!memory || record == nullptr) {

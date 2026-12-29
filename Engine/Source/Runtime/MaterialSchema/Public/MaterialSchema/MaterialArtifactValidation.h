@@ -49,7 +49,7 @@ struct MaterialArtifactTables {
 // 번호(표 크기 안 — 텍스처 slot의 parameter는 파라미터 slot일 때만, SparseVolumeTexture slot의
 // texture는 sparseVolumeTextures 안, RuntimeVirtualTexture slot은 virtualTextures 안), slot의 가상
 // 텍스처 배치(열거 범위), 텍스처 slot마다 읽는 배율(ValidateMaterialTextureSamples,
-// SparseVolumeTexture slot은 NotSampled). 오류: 위반 CorruptData.
+// SparseVolumeTexture slot과 RuntimeVirtualTexture slot은 NotSampled). 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialArtifact(const MaterialArtifact& artifact,
                          const MaterialArtifactTables& tables) noexcept;

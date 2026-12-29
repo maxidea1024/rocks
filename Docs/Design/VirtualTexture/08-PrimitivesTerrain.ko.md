@@ -68,7 +68,7 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 
 모으는 방법(VT4b2):
 
-1. 행마다 마지막으로 정한 세계 상자와 그림의 해시를 기억한다. 해시에는 변환, Actor의 위치, 메시, 곡선, section 상태와 머티리얼, 그 머티리얼의 구조 번호, `lodBias`와 `cullMips`와 `minCoverage`, translucency 정렬 우선순위가 들어간다. LOD 목록이 있으면 인스턴스의 메시와 머티리얼 대신 목록의 것을 본다(6.2.1절). 상자에는 WPO 변위를 넣지 않는다. 장면이 그 행을 건드렸을 때만 다시 견준다. 선택만 바뀐 플래그 갱신이나 velocity만 맞추는 프레임은 해시가 같아 아무 일도 없다.
+1. 행마다 마지막으로 정한 세계 상자와 그림의 해시를 기억한다. 해시에는 변환, Actor의 위치, 메시, 곡선, section 상태와 머티리얼, 그 머티리얼의 구조 번호와 `lateTextureRevision`, `lodBias`와 `cullMips`와 `minCoverage`, translucency 정렬 우선순위가 들어간다. LOD 목록이 있으면 인스턴스의 메시와 머티리얼 대신 목록의 것을 본다(6.2.1절). 상자에는 WPO 변위를 넣지 않는다. 장면이 그 행을 건드렸을 때만 다시 견준다. 선택만 바뀐 플래그 갱신이나 velocity만 맞추는 프레임은 해시가 같아 아무 일도 없다.
 2. 게임이 숨긴 물체는 가상 텍스처에도 그리지 않는다. 숨기고 보이는 것은 제거와 추가로 친다. 8.2절로 주 pass에서 뺀 물체는 그린다.
 3. 한 번의 적용에서 빠진 그림과 같은 그림이 다시 들어오면 둘 다 버린다. 하나는 하나와만 짝을 이룬다. LOD가 바뀐 물체가 이렇다. 인스턴스 묶음은 내용을 견줄 수 없으므로 짝을 이루지 않는다.
 4. 인스턴스 묶음은 바뀐 자리들의 옛 상자를 합친 것과 새 상자를 합친 것이다. 한 갱신에 바뀐 자리가 1,024개를 넘거나 모든 자리를 바꾸거나 custom data의 수가 바뀌면 묶음 전체다. UE는 늘 묶음 전체다.
@@ -89,7 +89,7 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 3. subsection의 경계에서는 texel이 겹치므로 texel마다 자기 subsection의 정점으로 바꾼다.
 4. component마다 사각형 하나로 합친다. packet이 거부되면 다음에 싣고, 받아들여지면 비운다. 아직 보내지 않은 component의 것은 버린다. 추가가 전체를 다시 그린다. 그 사이에 값을 바꿔도 남기되, 읽는 heightmap의 자리나 칸 수가 바뀌었거나 목록이 비면 버린다.
 5. 렌더러는 사각형에 component의 높이 범위를 더해 세계 상자로 바꾼다. 높이 범위는 값 교체의 앞과 뒤를 합친 것이다.
-6. component의 해시에는 변환, Actor의 위치, 칸 수와 시작 칸, heightmap의 id와 배치, weightmap의 배치, 고른 머티리얼과 그 구조 번호와 고른 까닭, 그리는 LOD의 범위와 높이 방식, `virtualTexture.lodBias`와 `cullMips`와 `minCoverage`, heightmap의 mip bias(`TerrainRenderDesc::lodBias`), 정렬 우선순위가 들어간다. **bounds와 heightmap의 내용 번호는 넣지 않는다.** 높이를 고치면 둘 다 바뀌는데, 넣으면 붓이 닿은 자리만 다시 그리는 뜻이 없어진다. 머티리얼의 텍스처 파라미터도 넣지 않는다. 넣으면 다른 까닭으로 해시를 다시 볼 때만 반영되어 결과가 편집 순서에 달린다.
+6. component의 해시에는 변환, Actor의 위치, 칸 수와 시작 칸, heightmap의 id와 배치, weightmap의 배치, 고른 머티리얼과 그 구조 번호와 `lateTextureRevision`과 고른 까닭, 그리는 LOD의 범위와 높이 방식, `virtualTexture.lodBias`와 `cullMips`와 `minCoverage`, heightmap의 mip bias(`TerrainRenderDesc::lodBias`), 정렬 우선순위가 들어간다. **bounds와 heightmap의 내용 번호는 넣지 않는다.** 높이를 고치면 둘 다 바뀌는데, 넣으면 붓이 닿은 자리만 다시 그리는 뜻이 없어진다. 머티리얼의 텍스처 파라미터도 넣지 않는다. 넣으면 다른 까닭으로 해시를 다시 볼 때만 반영되어 결과가 편집 순서에 달린다. 이미 준 텍스처의 그림이 그 뒤에 바뀐 횟수(`lateTextureRevision`)만 넣는다. 그때는 렌더러가 해시를 다시 본다.
 7. 붓이 새 텍스처를 만드는 때(layer의 첫 칠, heightmap 교체)에는 머티리얼이나 heightmap의 id가 달라져 component 전체를 다시 그린다.
 8. 지형을 고르고 편집하면 우선순위가 `High`다. 고른 물체의 규칙 그대로다.
 

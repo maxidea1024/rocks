@@ -28,6 +28,7 @@
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialRuntime/MaterialRuntime.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <UiCore/Rendering/UiMaterial.h>
@@ -704,6 +705,11 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
     };
     const material::MaterialArtifact& artifact = drawing.preview.artifacts[0];
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
+        // sparse volume texture와 런타임 가상 텍스처의 번호는 다른 표의 것이다.
+        if (!material::ReadsReferencedTextures(artifact.textures[slot].kind)) {
+            continue;
+        }
+
         const uint32 index =
             material::MaterialTextureReference(artifact, drawing.preview.parameters.View(), slot);
         if (index >= references.textures.Size() || !drawing.textures[index].IsNull()) {

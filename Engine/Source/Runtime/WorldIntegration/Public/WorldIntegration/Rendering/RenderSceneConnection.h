@@ -16,6 +16,7 @@
 #include <RenderData/RenderPolyteReport.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
+#include <WorldIntegration/Rendering/MissingMips.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
@@ -254,17 +255,25 @@ public:
         return runtimeMaterials_;
     }
 
-    // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로 그리는가다. 옛 판이나 엔진 기본
-    // 머티리얼로 그린 것을 받으면 안 되는 쪽(지형 grass map — Renderer 55.7절)이 월드의 변경을
-    // 만든 뒤(RenderSceneSubsystem::BuildChanges) 묻는다. 참이 아니면 NotReady(셰이더, 텍스처나 새
-    // 판을 기다린다) 또는 DependencyFailed(머티리얼, 셰이더나 가장 나중의 새 판이 실패했다)다.
-    // null 머티리얼과 사용자가 없는 머티리얼은 DependencyFailed다.
-    Result<void> CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept;
-    // material이 읽는 텍스처의 모든 mip을 요구한다(지형 grass map — 가장 큰 mip을 읽는다).
-    // CheckMaterialIsLatest는 덜 올라온 텍스처에 NotReady를 주므로, 그 전에 부르지 않으면
-    // 스트리밍이 필요 없다고 본 텍스처에서 끝없이 기다린다. 요구는 마지막으로 부른 뒤 BuildFrame
-    // 120번 동안 남는다. 그래서 답을 받을 때까지 되풀이해 묻는 쪽은 물을 때마다 부르면 된다. 할당에
-    // 실패하면 다음 호출이 다시 한다.
+    // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로, 텍스처의 모든 mip과 함께
+    // 그리는가다. 한 번 그린 결과를 두고 쓰는 쪽(지형 grass map — Renderer 55.7절, 머티리얼로
+    // render target 그리기 — RenderTargetTexture 7.4절)이 월드의 변경을 만든 뒤
+    // (RenderSceneSubsystem::BuildChanges) 묻는다. 모든 mip을 스스로 요구하므로
+    // (RequireFullTextures) 답을 받을 때까지 프레임마다 다시 물으면 된다.
+    //
+    // missingMips는 큰 mip을 끝내 읽지 못했을 때의 동작이다.
+    //
+    // 오류: 셰이더, 텍스처나 새 판을 기다리면 NotReady. 머티리얼, 텍스처, 셰이더나 가장 나중의 새
+    // 판이 실패했거나, null 머티리얼이거나, 사용자가 없는 머티리얼이면 DependencyFailed.
+    //
+    // 사용 예(보내기 직전):
+    //   auto latest = connection.RequireLatestMaterial(material, MissingMips::UseResident);
+    //   if (!latest && latest.Error() == ErrorCode::NotReady) { return; } // 다음 프레임에 다시
+    Result<void> RequireLatestMaterial(const SceneMaterialRef& material,
+                                       MissingMips missingMips) noexcept;
+    // material이 읽는 텍스처의 모든 mip을 요구한다. 아직 물을 차례가 아닌 머티리얼을 미리 올릴 때
+    // 부른다. 요구는 마지막으로 부른 뒤 BuildFrame 120번 동안 남는다. 준비되지 않은 머티리얼과
+    // null에는 아무것도 하지 않는다. 할당에 실패하면 다음 호출이 다시 한다.
     void RequireFullTextures(const SceneMaterialRef& material) noexcept;
     // material의 에셋(런타임 머티리얼은 부모)이 보이는 값의 번호다(MaterialRenderInfo::revision).
     // 사용자가 없으면 0이다.
@@ -828,10 +837,12 @@ private:
     // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
     void DeliverTargetDraw(const render::RenderNotice& notice,
                            const render::RenderTargetDrawTag& draw) noexcept;
-    // info의 텍스처가 모두 저장한 내용 그대로, 모든 mip과 함께 보이는가다(CheckMaterialIsLatest의
+    // info의 텍스처가 모두 저장한 내용 그대로, 모든 mip과 함께 보이는가다(RequireLatestMaterial의
     // 텍스처 몫). info는 Ready다. 오류: 읽거나 올리는 중이거나 아직 덜 올라왔으면 NotReady, 실패한
-    // 텍스처나 읽지 못하는 칸이 있으면 DependencyFailed.
-    Result<void> CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept;
+    // 텍스처나 읽지 못하는 칸이 있으면 DependencyFailed. 큰 mip만 읽지 못한 텍스처는 missingMips를
+    // 따른다.
+    Result<void> CheckMaterialTextures(const MaterialRenderInfo& info,
+                                       MissingMips missingMips) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;

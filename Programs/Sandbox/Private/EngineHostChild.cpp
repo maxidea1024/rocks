@@ -29,7 +29,8 @@ bool NeedsWholeTextures(Span<const platform::ProcessArgument> arguments) noexcep
     bool moves = false;
     for (const platform::ProcessArgument& argument : arguments) {
         const StringView text(argument.text, argument.bytes);
-        captures = captures || text == StringView("--capture");
+        captures =
+            captures || text == StringView("--capture") || text == StringView("--capture-video");
         waits = waits || text == StringView("--capture-after-scene-ready");
         moves = moves || text == StringView("--camera-path");
     }

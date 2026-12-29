@@ -31,8 +31,8 @@ ROCKS_MATERIALSCHEMA_API double MaterialTextureSampleScale(
 
 // 표본 목록이 온전한지 본다: 모든 slot(0부터 slotCount − 1)에 항목이 하나 이상 있고 slot 번호
 // 순이다. NotSampled와 Unmeasured는 그 slot에 혼자다. 채널, 계수, 인수의 범위와 번호가 유효하다. 행
-// 하나의 인수는 MaxMaterialTextureSampleFactors개까지다. sparse volume texture slot이
-// NotSampled인지는 부르는 쪽이 본다. 오류: 위반 CorruptData.
+// 하나의 인수는 MaxMaterialTextureSampleFactors개까지다. sparse volume texture와 런타임
+// 가상 텍스처 slot이 NotSampled인지는 부르는 쪽이 본다. 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialTextureSamples(Span<const MaterialTextureSample> samples,
                                Span<const MaterialTextureSampleFactor> factors, usize slotCount,

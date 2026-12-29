@@ -873,6 +873,47 @@ TEST(WorldIntegration_RenderTargetCacheBecomesStreamed) {
     }
 }
 
+// 새 판의 크기가 다르면 화면의 판보다 작지 않은 mip까지만 채우고 바꾼다. 새 판이 더 작으면 모든
+// mip이다. mip의 번호나 수로 견주면 크기가 다른 두 판에서 틀린다.
+TEST(WorldIntegration_RenderTargetCacheMatchesTheShownSize) {
+    struct Row {
+        uint32 shownSide;
+        uint32 savedSide;
+        uint32 baseMip;
+    };
+    for (const Row& row : {Row{8, 16, 1}, Row{4, 16, 2}, Row{16, 8, 0}}) {
+        TextureNode saved{TargetA};
+        saved.side = row.savedSide;
+        saved.sidecar = true;
+        RenderTargetNode shown{TargetA};
+        shown.sizeX = row.shownSide;
+        shown.sizeY = row.shownSide;
+        TextureRenderCacheRig version;
+        REQUIRE((version.ready && version.AddTexture(saved)));
+        TextureRenderCacheRig rig;
+        REQUIRE((rig.ready && rig.AddRenderTarget(shown) && rig.Start(true)));
+        TextureRenderCache& cache = *rig.cache;
+        streaming::ResidencySettings settings;
+        settings.poolBytes = 1;
+        settings.framesPerUpdate = 1;
+        REQUIRE(cache.Streamer().SetSettings(settings));
+        cache.Streamer().SetEnabled(true);
+        REQUIRE(cache.Acquire(FixedId(TargetA), TextureUserKind::Streamed));
+        REQUIRE(rig.RunFrame());
+        REQUIRE(rig.InfoOf(TargetA, TextureUserKind::Streamed).isRenderTarget);
+
+        REQUIRE(rig.Save(version, {TargetA}));
+        REQUIRE(rig.RunFrame());
+        REQUIRE(rig.SettleStreaming());
+        REQUIRE(cache.HasReadyNext());
+        CHECK(PublishAndRelease(rig) == 1);
+        const TextureRenderInfo info = rig.InfoOf(TargetA, TextureUserKind::Streamed);
+        CHECK(info.state == TextureRenderState::Ready && !info.isRenderTarget);
+        CHECK(IsSize(info, row.savedSide, row.savedSide) && info.baseMip == row.baseMip);
+        REQUIRE(cache.Release(FixedId(TargetA), TextureUserKind::Streamed));
+    }
+}
+
 // 스트리밍하는 새 판을 채우는 동안 render target으로 다시 저장하면 채우던 판을 버린다. 늦게 온
 // 읽기는 무동작이다.
 TEST(WorldIntegration_RenderTargetCacheDropsFillingStreamedVersion) {

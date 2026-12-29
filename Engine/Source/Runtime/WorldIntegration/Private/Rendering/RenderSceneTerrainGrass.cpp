@@ -10,6 +10,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
+#include "../Materials/FindMaterialTexture.h"
 
 // 지형 grass map 요청(Docs/Design/Renderer 55.7절 TNR10)의 게임 쪽 몫이다. 렌더러는 packet이 담은
 // 상태로 그리므로, 그 상태가 요청한 데이터와 머티리얼의 것인지는 여기서 판정한다.
@@ -105,8 +106,7 @@ RenderSceneSubsystem::CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& re
     }
 
     // 화면에 작게 보이거나 보이지 않아도 가장 큰 mip으로 그린다(Renderer 55.7절).
-    connection_->RequireFullTextures(GrassMapMaterial(*entry));
-    return connection_->CheckMaterialIsLatest(GrassMapMaterial(*entry));
+    return connection_->RequireLatestMaterial(GrassMapMaterial(*entry), MissingMips::Fail);
 }
 
 Result<void>
@@ -167,8 +167,11 @@ uint32 RenderSceneConnection::NextTerrainGrassMapRequest() noexcept {
     return request;
 }
 
-Result<void>
-RenderSceneConnection::CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept {
+Result<void> RenderSceneConnection::RequireLatestMaterial(const SceneMaterialRef& material,
+                                                          MissingMips missingMips) noexcept {
+    // 아래는 덜 올라온 텍스처를 기다린다. 요구하지 않으면 작게 보이거나 보이지 않는 텍스처를 끝없이
+    // 기다린다.
+    RequireFullTextures(material);
     const Shared* shared = material.IsNull() ? nullptr : materials_.Find(material);
     MaterialRenderInfo info;
     // 런타임 머티리얼은 부모 에셋의 새 판을 기다린다.
@@ -198,7 +201,7 @@ RenderSceneConnection::CheckMaterialIsLatest(const SceneMaterialRef& material) c
         }
     }
 
-    if (auto textures = CheckMaterialTextures(info); !textures) {
+    if (auto textures = CheckMaterialTextures(info, missingMips); !textures) {
         return textures;
     }
 
@@ -213,8 +216,8 @@ RenderSceneConnection::CheckMaterialIsLatest(const SceneMaterialRef& material) c
                : Result<void>::Success();
 }
 
-Result<void>
-RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept {
+Result<void> RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info,
+                                                          MissingMips missingMips) const noexcept {
     bool failed = false;
     for (usize index = 0; index < info.textureAssets.Size(); ++index) {
         if (index < info.textureErrors.Size() && info.textureErrors[index] != ErrorCode::None) {
@@ -228,8 +231,13 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
         }
 
         TextureRenderInfo texture;
-        if (!resources_.FindTexture(asset, TextureUserKind::Full, texture) || texture.refreshing ||
-            texture.state == TextureRenderState::Loading ||
+        const auto find = [&](TextureUserKind kind, TextureRenderInfo& out) noexcept {
+            return resources_.FindTexture(asset, kind, out);
+        };
+        const bool isFound = missingMips == MissingMips::UseResident
+                                 ? FindMaterialTexture(TextureUserKind::Full, texture, find)
+                                 : find(TextureUserKind::Full, texture);
+        if (!isFound || texture.refreshing || texture.state == TextureRenderState::Loading ||
             texture.state == TextureRenderState::Uploading) {
             return Result<void>::Failure(ErrorCode::NotReady);
         }

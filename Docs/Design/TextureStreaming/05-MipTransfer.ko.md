@@ -240,7 +240,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 | `TextureUserKind` | 쓰는 곳 | 뜻 |
 |---|---|---|
-| `Full`(기본) | UI, 광원과 IES, 라이트맵, 머티리얼의 profile 텍스처, 후처리의 LUT와 kernel, sky와 반사 cubemap, 도구 화면, 시험 | 모든 mip이 상주할 때까지 `Uploading`이고, 그 뒤로 내리지 않는다 |
+| `Full`(기본) | 한 번 그려 두고 쓰는 머티리얼의 텍스처(지형 grass map, 머티리얼로 render target 그리기), UI, 광원과 IES, 라이트맵, 머티리얼의 profile 텍스처, 후처리의 LUT와 kernel, sky와 반사 cubemap, 도구 화면, 시험 | 모든 mip이 상주할 때까지 `Uploading`이고, 그 뒤로 내리지 않는다 |
 | `Streamed` | 머티리얼과 런타임 머티리얼의 텍스처 테이블 | 꼬리가 준비되면 `Ready`다. 상주 mip이 프레임 사이에 바뀔 수 있다 |
 
 - 기본이 `Full`이므로, 이 규칙을 모르는 코드는 지금과 같은 텍스처를 받는다. 렌더 자원 인터페이스(`RenderSceneResources::AcquireTexture`, `ReleaseTexture`, `FindTexture`)도 종류를 받는다.
@@ -248,6 +248,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - 텍스처를 만들 때는 늘 꼬리만 올린다. sidecar의 mip은 비동기로만 읽을 수 있기 때문이다. `Full` 사용자가 있으면 고정 목표를 전체로 두고 전송으로 마저 올린다.
 - `Full` 사용자가 나중에 생겨도 같다. handle이 바뀌지 않으므로 이미 그리던 `Streamed` 사용자는 아무것도 다시 만들지 않는다.
 - `Full` 사용자가 모두 떠나면 고정 목표를 푼다.
+- 한 번 그린 결과를 두고 쓰는 쪽은 그리기 전에 `RenderSceneConnection::RequireLatestMaterial`로 묻는다. 이 함수가 머티리얼의 텍스처를 `Full`로 잡고, 다 올라올 때까지 `NotReady`를 준다. 잡는 것과 묻는 것을 두 함수로 나누면 잡지 않고 묻는 쪽이 끝없이 기다린다. 큰 mip을 읽지 못한 텍스처는 부르는 쪽이 고른다(`MissingMips`). 저장되는 grass map은 실패로 끝내고, render target 그리기는 있는 mip으로 그린다.
 - 고정 목표까지 올리지 못하면 `Find(Full)`은 `Failed`이고 `Streamed`는 지금 mip으로 계속 그린다. Warning을 한 번 남긴다. 회복하는 길은 둘이다. 에셋이 다시 저장되면(어느 에셋이든) 다른 실패한 텍스처와 같이 새 판을 만든다. 새 판은 handle이 새것이고, `PublishNext`가 옮긴 수에 든다. 같은 등록이 다시 올라오기도 한다(스트리밍을 껐다 켬, `ClearFailures`, 새 `Full` 사용자). 이때는 handle이 그대로라 handle만 보는 쪽이 회복을 알 수 없으므로, 모두 올라오면 `PublishNext`가 id만 알리고 옮긴 수에는 넣지 않는다. UI brush처럼 캐시를 직접 묻는 쪽은 handle과 상태를 함께 견준다.
 - 스트리밍이 꺼져 있으면 `Streamed` 사용자도 전체가 상주할 때까지 `Uploading`을 받는다. 한 번 `Ready`를 준 텍스처는 다시 `Uploading`으로 돌아가지 않는다. 켰다가 끈 것은 `TextureStreamer::EnabledChanges`로 안다. 등록할 때의 값과 다르면 그 사이에 켜져 있던 때가 있고, 그때 꼬리로 이미 보였다. 프레임마다 켜져 있는지를 견주면, 같은 프레임에 켰다 끈 것을 놓친다.
 
