@@ -77,6 +77,26 @@ constexpr TourFocus ParkFocus[] = {{0.0, 0.0, {1330.0, 1130.0, 215.0}},
 constexpr double CrewAperture = 1.8;
 constexpr TourFocus CrewFocus[] = {{0.0, 0.0, {1465.0, 262.0, 140.0}}};
 
+// 인물 시점이다. 때는 투어의 시각이고 자리는 항모 기준 cm다. 모두 갑판 장면이 나오기 전후라 배가
+// 떠오른 뒤이고 출격 앞이다. 초점은 얼굴과 손의 가운데에 맞춘다.
+struct Portrait {
+    rocks::StringView name;
+    double seconds;
+    double fieldOfView;
+    double aperture;
+    TourKey eye;
+    TourKey target;
+};
+
+constexpr Portrait Portraits[] = {
+    // 출력 올림 신호다.
+    {"shooter", 70.5, 40.0, 1.6, {1690.0, 165.0, 156.0}, {1450.0, 260.0, 142.0}},
+    // 두 팔을 머리 위에서 엇갈려 전투기를 세운다.
+    {"director", 56.7, 46.0, 1.6, {1895.0, 290.0, 158.0}, {2150.0, 220.0, 150.0}},
+    // 엄지를 든다.
+    {"checker", 68.7, 46.0, 1.6, {355.0, 585.0, 160.0}, {270.0, 330.0, 152.0}},
+};
+
 constexpr TourShot Shots[] = {
     // 구름 바다 위에서 기다린다. 불빛이 번지고 꼬리날개와 함교가 먼저 나오고, 배가 카메라보다 높이
     // 떠오른다(SkyCarrierRiseAt).
@@ -322,6 +342,26 @@ ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds
     return pose;
 }
 
+bool SkyCarrierPortraitOf(rocks::StringView name, const rocks::Vec3d& origin,
+                          SkyCarrierPortrait& out) noexcept {
+    for (const Portrait& portrait : Portraits) {
+        if (portrait.name != name) {
+            continue;
+        }
+
+        const rocks::Vec3d eye = At(portrait.eye);
+        const rocks::Vec3d look = At(portrait.target) - eye;
+        out.seconds = portrait.seconds;
+        out.pose.location = origin + eye;
+        out.pose.rotation = rocks::Rotator<double>::FromDirection(look);
+        out.pose.fieldOfView = portrait.fieldOfView;
+        out.pose.lens = {look.Length(), portrait.aperture, ParkSensorWidth};
+        return true;
+    }
+
+    return false;
+}
+
 rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noexcept {
     // 꺼진 투어(OnAwake의 시작 자세)는 부상을 건드리지 않는다: 항모가 제자리에 있어야 한다.
     if (IsActive() && !motion_.IsNull()) {
@@ -337,7 +377,8 @@ rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noe
         }
     }
 
-    return rocks::Result<ShowcaseTourPose>::Success(SkyCarrierTourPoseAt(origin_, seconds));
+    return rocks::Result<ShowcaseTourPose>::Success(
+        still_ ? stillPose_ : SkyCarrierTourPoseAt(origin_, seconds));
 }
 
 void SkyCarrierTourCamera::OnTick(const rocks::TickContext& context) noexcept {
@@ -393,7 +434,7 @@ double SkyCarrierTourCamera::LapSeconds() const noexcept {
 }
 
 bool SkyCarrierTourCamera::CutsBetween(double from, double to) const noexcept {
-    return SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
+    return !still_ && SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
 }
 
 bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {

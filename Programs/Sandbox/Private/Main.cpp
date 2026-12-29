@@ -103,8 +103,8 @@
 //                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
 //                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
 //                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
-//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun)
-//                                  이다.
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun·
+//                                  shooter·director·checker)이다.
 //                                  --showcase terrain-holes는 지형 구멍 장면이다(Docs/Design/
 //                                  Terrain 14.7.4절 — --editor-source·--window가 있어야 한다).
 //                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로

@@ -1338,7 +1338,7 @@ rocks::Result<rocks::Transform> CameraStart(const char* focus) noexcept {
 
     rocks::Log::Error(LogSkyCarrier,
                       "--showcase-focus {Name} is not a sky carrier view; use wide, front, side, "
-                      "stern, belly, fan, deck, lifter or sun",
+                      "stern, belly, fan, deck, lifter, sun, shooter, director or checker",
                       wanted);
     return rocks::Result<rocks::Transform>::Failure(rocks::ErrorCode::NotFound);
 }
@@ -1353,6 +1353,16 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         rocks::Log::Error(LogSkyCarrier, "The sky carrier demo needs the engine asset manager "
                                          "(cooked content); the world has none");
         return Fail(rocks::ErrorCode::NotFound);
+    }
+
+    // 인물 시점은 투어 카메라를 세워 두고 찍는다(DOF와 갑판의 시각이 투어 카메라에 있다).
+    SkyCarrierPortrait portrait{};
+    const bool still =
+        focus != nullptr && SkyCarrierPortraitOf(rocks::StringView(focus), ShipOrigin, portrait);
+    if (still) {
+        tour = true;
+        tourStart = portrait.seconds;
+        focus = "deck";
     }
 
     auto start = CameraStart(focus);
@@ -1389,14 +1399,18 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return Fail(camera.Error());
     }
 
-    if (auto set = world.With<SkyCarrierTourCamera>(
-            camera.Value(),
-            [tour, tourStart, waitStart, &ship](SkyCarrierTourCamera& value) noexcept {
-                value.SetOrigin(ShipOrigin);
-                value.SetMotion(ship.Value());
-                value.SetStartActive(tour, tourStart);
-                value.SetHeld(tour && waitStart);
-            });
+    if (auto set = world.With<SkyCarrierTourCamera>(camera.Value(),
+                                                    [tour, tourStart, waitStart, still, &portrait,
+                                                     &ship](SkyCarrierTourCamera& value) noexcept {
+                                                        value.SetOrigin(ShipOrigin);
+                                                        value.SetMotion(ship.Value());
+                                                        if (still) {
+                                                            value.SetStill(portrait.pose);
+                                                        }
+
+                                                        value.SetStartActive(tour, tourStart);
+                                                        value.SetHeld(tour && waitStart);
+                                                    });
         !set) {
         return Fail(set.Error());
     }
