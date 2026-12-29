@@ -17,12 +17,22 @@ internal static class Program
         return await RunAsync(arguments);
     }
 
-    /// <summary>명령 하나를 실행한다(단독 실행과 serve 요청이 같은 코드다). 진단은 콘솔에 쓰고 종료 코드를 돌려준다.</summary>
-    internal static async Task<int> RunAsync(string[] arguments)
+    /// <summary>
+    /// 명령 하나를 실행한다(단독 실행과 serve 요청이 같은 코드다). 인자가 <c>@&lt;응답 파일&gt;</c> 하나면 먼저 펼치므로 어느 명령이든 파일로 받을 수
+    /// 있다. 진단은 콘솔에 쓰고 종료 코드를 돌려준다. served면 serve가 받지 않는 명령을 종료 코드 2로 거절한다(파일로 온 것도).
+    /// </summary>
+    internal static async Task<int> RunAsync(string[] arguments, bool served = false)
     {
         string input = "<command-line>";
         try
         {
+            arguments = ExpandResponseFile(arguments);
+            if (served && arguments.Length != 0 && arguments[0] is ("serve" or "shader-parameters"))
+            {
+                Console.Error.WriteLine($"error RMC1000: '{arguments[0]}' is not served (run it as its own process)");
+                return 2;
+            }
+
             if (arguments.Length != 0 && arguments[0] == "ids")
             {
                 return IdentityCommands.Run(arguments[1..]);
@@ -40,7 +50,7 @@ internal static class Program
                 return await ShaderParameterGenerator.RunAsync(arguments[1..]);
             }
 
-            CompilerOptions options = CompilerOptions.Parse(ExpandResponseFile(arguments));
+            CompilerOptions options = CompilerOptions.Parse(arguments);
             input = options.Inputs[0].Path;
             MetaRunRecorder recorder = MetaRunRecorder.Begin();
             try

@@ -95,3 +95,5 @@
 - 개정 95(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 199): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.
 - 개정 96(2026-12-28): 정적 메시의 `NaniteSettings.DisplacementMaps`를 `StaticMesh::displacementMaps`로 옮긴다(5.5절 4번, Polyte 9.8절). 정적 메시 임포터 버전 3.
 - 개정 97(2026-12-28): 물리 재질 마스크(UE `UPhysicalMaterialMask`)를 옮긴다(19.4–19.7절 — UX15). 머티리얼과 인스턴스의 `PhysMaterialMask`·`PhysicalMaterialMap`, 정적 메시의 `bSupportPhysicalMaterialMasks`가 경고에서 참조와 값으로 바뀐다. 교환 클래스는 27개다. 머티리얼과 인스턴스 임포터의 버전은 3, 정적 메시 임포터의 버전은 4다. 문법 검사만 했다.
+- 개정 98(2026-12-29): 스킨 메시의 `SamplingInfo.Regions`와 LOD `bSupportUniformlyDistributedSampling`을 옮기고, `bAllowCPUAccess`는 경고 없이 버린다(6.4절 3번·4번, Plume 9.21절·PUD364). 행 43 `SamplingInfo`가 Unsupported에서 멤버 표로 바뀐다. 스킨 메시 임포터 버전 2.
+- 개정 99(2026-12-29): UE 5.8.4에서 만든 물리 재질 마스크 golden 묶음 `GoldenMask.rxbundle`과 시험 `UnrealExchange_GoldenPhysicalMaterialMask`를 더한다(12장, 19.7절). 교환 형식과 임포터는 그대로다.

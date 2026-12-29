@@ -971,8 +971,6 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             // 읽는다. 창은 목록이 같아도 다시 그린다(내용 revision과 머티리얼 보류).
             const uint64 seen = user.TextureContentRevision();
             CHECK(!user.HasPendingMaterialUpdates());
-            REQUIRE(user.UpdateExternalTexture(external.Value(), handle, 64, 32));
-            CHECK(user.TextureContentRevision() == seen && !user.HasPendingMaterialUpdates());
             const render::RenderHandle fresh = owner.HandleOf(second.Value());
             REQUIRE(user.UpdateExternalTexture(external.Value(), fresh, 8, 4));
             CHECK(user.HandleOf(external.Value()) == fresh);
@@ -988,6 +986,20 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             auto freshPacket = user.RecordWindows(freshArena, freshBuffer);
             REQUIRE(freshPacket);
             CHECK(freshPacket.Value().Targets()[0].batch.textures[0].handle == fresh);
+            CHECK(!user.HasPendingMaterialUpdates());
+
+            // 같은 handle로 부르면 그 내용이 바뀐 것이다(더 큰 mip이 올라왔을 때). 다시 그린다.
+            const uint64 replaced = user.TextureContentRevision(external.Value());
+            REQUIRE(user.UpdateExternalTexture(external.Value(), fresh, 8, 4));
+            CHECK(user.HandleOf(external.Value()) == fresh);
+            CHECK(user.TextureContentRevision(external.Value()) > replaced);
+            CHECK(user.HasPendingMaterialUpdates());
+            REQUIRE(bench.Settle());
+            CHECK(row->textures[0].handle == fresh);
+            FrameArena sameArena(bench.allocator);
+            UiDrawBuffer sameBuffer(bench.allocator);
+            REQUIRE(sameBuffer.AddOffscreen(userTarget.Value(), 16, 8, {0, 0, 0, 1}, batch));
+            REQUIRE(user.RecordWindows(sameArena, sameBuffer));
             CHECK(!user.HasPendingMaterialUpdates());
 
             // 바꿀 수 없으면 앞의 텍스처가 남는다.

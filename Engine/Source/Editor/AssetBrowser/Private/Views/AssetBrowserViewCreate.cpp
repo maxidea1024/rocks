@@ -76,6 +76,24 @@ void AssetBrowserView::BeginCreateWith(uint64 creation, uint32 user) noexcept {
         return;
     }
 
+    if (found->desc.begin.IsBound()) {
+        // 받은 쪽이 물은 뒤 BeginCreate로 돌아온다. 경로는 모델이 바뀌어도 남게 떠 둔다.
+        String folder(allocator_);
+        const Result<void> kept =
+            browsing_ != nullptr ? folder.TryAssign(model_.Folder(CurrentFolder())->path.View())
+                                 : Result<void>::Failure(ErrorCode::NotReady);
+        if (!kept) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not start the new asset '{Name}' ({Error})",
+                         found->desc.defaultName, ErrorCodeName(kept.Error()));
+            return;
+        }
+
+        found->desc.begin.Execute(
+            {.owner = *this, .browsing = *browsing_, .folder = folder.View()});
+        return;
+    }
+
     // 이름을 짓는 사이에 방법이 놓일 수 있어 만들 때 다시 찾는다.
     AssetKindRegistry* kinds = kinds_;
     auto create =
@@ -428,6 +446,24 @@ bool AssetBrowserView::CheckNewAsset() noexcept {
 
         expect(calls == 1 && createKey_ == 0 && history.UndoCount() == undoCount,
                "Enter calls the given creator once");
+    }
+
+    // 먼저 묻는 방법(AssetCreationDesc::begin)은 지금 폴더를 받고, 임시 항목은 아직 없다.
+    uint32 asked = 0;
+    auto question = kinds_->RegisterCreation(
+        {.type = type,
+         .displayName = Text(Invariant("Self Test Question")),
+         .defaultName = SelfTestInlineName,
+         .begin = AssetCreationStarter::CreateLambda(
+             [this, &asked](const AssetCreationStart& start) noexcept {
+                 asked += start.folder == GameMount && &start.browsing == browsing_ ? 1u : 0u;
+             })});
+    if (expect(question.IsOk(), "a new asset with a question is registered")) {
+        const Span<const AssetKindRegistry::Creation> creations = kinds_->Creations();
+        BeginCreateWith(creations[creations.Size() - 1].id, 0);
+        expect(asked == 1 && createKey_ == 0,
+               "a new asset with a question asks before it is named");
+        question.Value().Reset();
     }
 
     // Enter: 그 이름으로 만들고 고르며, 되돌리기는 지운다.

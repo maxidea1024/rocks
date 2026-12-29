@@ -18,6 +18,7 @@
 
 #include "RayMaterialDispatch.h"
 #include "RendererMaterialDraw.h"
+#include "TextureContents.h"
 
 namespace rocks::render {
 
@@ -164,7 +165,7 @@ Result<bool> RendererGpu::PathTracingClouds::Prepare(const SceneGpuFrame& frame)
     return Out::Success(true);
 }
 
-uint64 RendererGpu::PathTracingClouds::Contents() const noexcept {
+uint64 RendererGpu::PathTracingClouds::Contents(const SceneGpuFrame& frame) const noexcept {
     uint64 contents = 0;
     if (material_ != nullptr) {
         for (const graphics::PipelineHandle pipeline : pipelines_) {
@@ -172,9 +173,8 @@ uint64 RendererGpu::PathTracingClouds::Contents() const noexcept {
             contents = HashCombine(contents, uint64{slot.index} << 32 | slot.generation);
         }
 
-        for (const RenderHandle texture : material_->textures) {
-            contents = HashCombine(contents, texture.IsNull() ? 0u : 1u);
-        }
+        contents = HashCombine(
+            contents, TextureContents(frame.device, frame.handles, material_->textures.View()));
     }
 
     return contents;

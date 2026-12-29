@@ -1,5 +1,6 @@
 #include "StaticMeshPortCpuAccess.h"
 
+#include "PlumePortCompiledCalls.h"
 #include "StaticMeshPortNames.h"
 
 #include <Plume/PlumeCompiledExternalData.h>
@@ -42,34 +43,6 @@ constexpr StringView NoCpuAccessFunctions[] = {
     names::GetUnfilteredSocket,
 };
 
-// 컴파일 결과의 모든 스크립트에서 포트 근원 source로 부르는 함수 가운데 matches(이름)가 참인 것이
-// 있는가다.
-template <class Matches>
-bool PortCallsAny(const PlumeCompiledSystemData* compiled, uint32 source,
-                  const Matches& matches) noexcept {
-    if (compiled == nullptr) {
-        return false;
-    }
-
-    for (int32 index = 0;; ++index) {
-        const PlumeCompiledScriptData* script = PlumeCompiledScriptAt(*compiled, index);
-        if (script == nullptr) {
-            return false;
-        }
-
-        for (const PlumeCompiledExternalData& external : script->externals) {
-            if (external.port >= script->ports.Size() ||
-                script->ports[external.port].source != source) {
-                continue;
-            }
-
-            if (matches(external.function.View())) {
-                return true;
-            }
-        }
-    }
-}
-
 } // namespace
 
 bool StaticMeshFunctionNeedsCpuAccess(StringView function) noexcept {
@@ -84,13 +57,13 @@ bool StaticMeshFunctionNeedsCpuAccess(StringView function) noexcept {
 
 bool StaticMeshPortCallsNeedCpuAccess(const PlumeCompiledSystemData* compiled,
                                       uint32 source) noexcept {
-    return PortCallsAny(compiled, source, [](StringView function) noexcept {
+    return PlumePortCallsAny(compiled, source, [](StringView function) noexcept {
         return StaticMeshFunctionNeedsCpuAccess(function);
     });
 }
 
 bool StaticMeshPortCallsUvLookup(const PlumeCompiledSystemData* compiled, uint32 source) noexcept {
-    return PortCallsAny(compiled, source, [](StringView function) noexcept {
+    return PlumePortCallsAny(compiled, source, [](StringView function) noexcept {
         return function == names::GetTriangleCoordAtUV || function == names::GetTriangleCoordInAabb;
     });
 }

@@ -4,13 +4,16 @@
 
 #include <Base/Compiler.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/TextCollator.h>
+#include <Object/ClassRef.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -19,7 +22,7 @@
 // Component, 기대 형식·ExcludedTypes, 표시 이름 — Actor label·빈 label은 타입 이름·Component는
 // "{Actor}.{타입}", 표시 이름 순, 파괴 대기·WorldSettings 빠짐 — 41장 41.5절 3), 값 칸(검색 콤보
 // 선택지·고름·쓰기·NoClear·다시 보이기의 후보 다시 읽기·대상마다 다른 값), Use Selected(선택 순서의
-// 처음 맞는 객체)·찾아가기(선택 바꾸기).
+// 처음 맞는 객체)·찾아가기(선택 바꾸기), 지운 객체를 가리키던 값.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -251,6 +254,43 @@ TEST(InspectorObjectRef_ChoicesSkipWorldSettings) {
     CHECK(NameOf(choices, settingsPart.Value()).IsEmpty() && NameOf(choices, settings).IsEmpty());
 }
 
+// 후보: 레벨 스크립트와 그 Component도 없다(Docs/Design/LevelScript 11.10절).
+TEST(InspectorObjectRef_ChoicesSkipLevelScript) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    auto script = fixture.world->SetLevelScript(fixture.world->PersistentLevel(),
+                                                ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(script);
+    auto part = fixture.world->AddComponent<SceneComponent>(script.Value());
+    REQUIRE(part);
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {scene.door};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    Array<InspectorObjectChoice> choices(fixture.allocator);
+    REQUIRE(source.Handle(source.FindKey(TargetRow)).ObjectChoices(choices).IsOk());
+    CHECK(NameOf(choices, script.Value()).IsEmpty() && !NameOf(choices, scene.doorActor).IsEmpty());
+    REQUIRE(source.Handle(source.FindKey(PartRow)).ObjectChoices(choices).IsOk());
+    CHECK(NameOf(choices, part.Value()).IsEmpty() && !NameOf(choices, scene.door).IsEmpty());
+
+    // Use Selected도 레벨 스크립트와 그 Component를 건너뛰고 다음 것을 고른다.
+    const auto select = [&](Span<const ObjectHandle> objects) noexcept {
+        editor::CommandHeader header;
+        header.document = fixture.document->Id();
+        return fixture.commands.Select(header, {SelectionMode::Replace, objects}).IsSuccess();
+    };
+    const auto target = source.Handle(source.FindKey(TargetRow));
+    const ObjectHandle scriptFirst[] = {script.Value(), part.Value(), scene.doorActor};
+    REQUIRE(select(scriptFirst));
+    auto picked = target.SelectedObject();
+    CHECK(picked && picked.Value() == scene.doorActor);
+    const ObjectHandle onlyScript[] = {script.Value(), part.Value()};
+    REQUIRE(select(onlyScript));
+    CHECK(target.SelectedObject().Error() == ErrorCode::NotFound);
+}
+
 // 값 칸: "None" + 후보이고 고름은 지금 값이다. 코드 고름은 쓰지 않고 사용자 고름은 "Edit {Name}"
 // 쓰기 하나다. NoClear 행은 "None"이 없다. 칸을 만든 뒤 생긴 객체를 가리키면 다시 보이기가 후보를
 // 다시 읽는다. 대상마다 값이 다르면 고름이 없고 찾아가기가 꺼진다.
@@ -319,6 +359,51 @@ TEST(InspectorObjectRef_ValueCell) {
     REQUIRE(line != nullptr);
     CHECK(PickerOf(*line)->Combo()->SelectedIndex() == -1);
     CHECK(!ButtonOf(*line, BrowseChild)->IsEnabled());
+}
+
+// 약한 참조가 가리키던 객체를 지우면 "None"이고, 실행 취소로 돌아오면 다시 그 객체다.
+TEST(InspectorObjectRef_ShowsNoneForADeletedObject) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {scene.door};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    CellSetup setup(fixture, source);
+    REQUIRE(setup.ready);
+    const editor::FieldHandle part = source.Handle(source.FindKey(OtherPartRow));
+    auto written = part.SetReference(scene.extraPart);
+    REQUIRE(written.IsOk() && written.Value().IsSuccess());
+
+    SharedPtr<ui::Element> cell;
+    ui::HorizontalStack* line = MakeLine(fixture, source, OtherPartRow, cell);
+    REQUIRE(line != nullptr);
+    ui::SearchableComboBox* picker = PickerOf(*line);
+    REQUIRE(picker != nullptr && picker->Combo() != nullptr);
+    const int32 shown = picker->Combo()->SelectedIndex();
+    CHECK(shown > 0);
+
+    editor::WorldCommands structure(fixture.allocator, fixture.documents);
+    editor::CommandHeader header;
+    header.document = fixture.document->Id();
+    const ObjectHandle gone[] = {scene.anchorActor};
+    REQUIRE(structure.DestroyObjects(header, gone).IsSuccess());
+    // 필드에는 handle이 남아 있다.
+    CHECK(ReadReference(source, OtherPartRow, fixture.allocator) == scene.extraPart);
+    auto read = part.ReadReference();
+    REQUIRE(read.IsOk());
+    CHECK(read.Value().object.IsNull() && !read.Value().isMissing);
+    source.SyncCells(nullptr);
+    CHECK(picker->Combo()->SelectedIndex() == OptionIndex(*picker, "None"));
+    CHECK(part.SelectReferenced().Error() == ErrorCode::NotFound);
+
+    REQUIRE(fixture.History().Undo().IsOk());
+    read = part.ReadReference();
+    REQUIRE(read.IsOk());
+    CHECK(read.Value().object == scene.extraPart);
+    source.SyncCells(nullptr);
+    CHECK(picker->Combo()->SelectedIndex() == shown);
 }
 
 // Use Selected는 선택 순서에서 처음 맞는 객체를 쓰고(맞는 것이 없으면 쓰지 않는다), 찾아가기는

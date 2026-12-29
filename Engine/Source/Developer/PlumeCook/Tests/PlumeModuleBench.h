@@ -8,7 +8,10 @@
 
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <EnginePlume/EnginePlumeModule.h>
+#include <EnginePlume/EnginePlumePorts.h>
 #include <Localization/Text.h>
 #include <Platform/File.h>
 #include <Plume/PlumeCompiledFormat.h>
@@ -22,7 +25,9 @@
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCook/PlumeScriptSourceImporter.h>
+#include <PlumeSchema/PlumePortCalls.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
 
 #include <stdio.h>
 
@@ -227,14 +232,26 @@ inline const PlumeEngineScriptEntry& BenchEntry(AssetId id) noexcept {
     return PlumeEngineScripts[0];
 }
 
+// EnginePlume 포트를 env 멤버보다 먼저 등록한다(ScriptEnv 생성자가 카탈로그 핀 타입 테이블을
+// 만들 때 포트 타입이 이미 있어야 한다 — 그래서 멤버가 아닌 첫 기반 클래스다).
+struct BenchEnginePortStart {
+    BenchEnginePortStart() noexcept {
+        plume_compiler_test::Need(RegisterEnginePlumePorts().IsOk(),
+                                  "bench engine ports were not registered");
+    }
+};
+
 // 엔진 스크립트를 가져와 붙잡고 해석기로 내준다. 해석은 id와 버전이 모두 같아야 한다(빈 버전은
-// 노출 버전).
-class ModuleBench final : public PlumeScriptResolver {
+// 노출 버전). 메시 표본 원본(09.21.14절)의 포트 기본값·포트 타입이 EnginePlume 포트라 EnginePlume
+// 포트와 객체 타입(World 타입 위)도 등록한다.
+class ModuleBench final : BenchEnginePortStart, public PlumeScriptResolver {
 public:
     ModuleBench() noexcept
-        : ready(RegisterPlumeTypes(env.modules).IsOk()), roots(env.allocator), ids_(env.allocator),
-          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator),
-          variables_(env.allocator) {
+        : ready(RegisterPlumeTypes(env.modules).IsOk() && RegisterWorldTypes(env.modules).IsOk() &&
+                RegisterEnginePlumeTypes(env.modules).IsOk()),
+          roots(env.allocator), ids_(env.allocator), versionIds_(env.allocator),
+          scripts_(env.allocator), versions_(env.allocator), variables_(env.allocator),
+          upgraded_(env.allocator) {
     }
 
     // entry의 원본을 읽어 가져오고 노출 버전을 빌려 둔다. 원본을 읽지 못하거나 가져오기가
@@ -285,7 +302,26 @@ public:
             return false;
         }
 
-        return ids_.TryPushBack(entry.id).IsOk() &&
+        // 쿠킹 해석기처럼 포트 함수 호출 판을 올린 사본을 해석 결과로 준다(9.7.4절 PUD405 — 올릴
+        // 노드가 없으면 빈 사본 포인터, 판 그래프 그대로).
+        auto made = UniquePtr<nodegraph::GraphDocument>::TryMake(env.allocator, env.allocator);
+        if (!made) {
+            return false;
+        }
+
+        Array<PlumePortUpgradeEntry> entries(env.allocator);
+        auto upgraded = PlumeUpgradePortCallsCopy(value.Value()->graph, env.objects, env.allocator,
+                                                  *made.Value(), entries);
+        if (!upgraded) {
+            return false;
+        }
+
+        UniquePtr<nodegraph::GraphDocument> copy;
+        if (upgraded.Value()) {
+            copy = Move(made.Value());
+        }
+
+        return upgraded_.TryPushBack(Move(copy)).IsOk() && ids_.TryPushBack(entry.id).IsOk() &&
                versionIds_.TryPushBack(entry.versionId).IsOk() &&
                scripts_.TryPushBack(Move(script.Value())).IsOk() &&
                versions_.TryPushBack(Move(borrowed.Value())).IsOk() &&
@@ -335,9 +371,14 @@ public:
         return Version(0);
     }
 
-    // index번째 가져온 스크립트의 노출 버전 그래프다.
+    // index번째 가져온 스크립트의 노출 버전 그래프다(저장된 그대로 — 판 올림 전).
     const nodegraph::GraphDocument& Graph(usize index) const noexcept {
         return Version(index).graph;
+    }
+
+    // index번째 가져온 스크립트의 컴파일 그래프다(포트 함수 호출 판을 올린 사본이 있으면 그 사본).
+    const nodegraph::GraphDocument& CompiledGraph(usize index) const noexcept {
+        return upgraded_[index].Get() != nullptr ? *upgraded_[index].Get() : Graph(index);
     }
 
     // index번째 가져온 스크립트의 컴파일 변수다(노출 버전 variables를 푼 목록).
@@ -349,8 +390,24 @@ public:
                                               Guid version) const noexcept override {
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script && (version == Guid{} || version == versionIds_[index])) {
-                return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{&Graph(index), Variables(index), versionIds_[index]});
+                // 폐기 추천은 엔진 표의 패키지 경로다(쿠킹 해석기의 색인 경로와 같다 — PUD393).
+                const PlumeScriptVersion& value = Version(index);
+                StringView recommendation;
+                if (value.deprecated && !value.deprecationRecommendation.IsNull()) {
+                    for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+                        if (entry.id == value.deprecationRecommendation.asset) {
+                            recommendation = entry.packagePath;
+                        }
+                    }
+
+                    plume_compiler_test::Need(!recommendation.IsEmpty(),
+                                              "bench deprecation recommendation is not an engine "
+                                              "script");
+                }
+
+                return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+                    &CompiledGraph(index), Variables(index), versionIds_[index], value.deprecated,
+                    value.deprecationNote.SourcePattern(), recommendation});
             }
         }
 
@@ -367,6 +424,7 @@ private:
     Array<Borrow<PlumeScript>> scripts_;
     Array<Borrow<PlumeScriptVersion>> versions_;
     Array<Array<PlumeCompileVariable>> variables_;
+    Array<UniquePtr<nodegraph::GraphDocument>> upgraded_;
 };
 
 // 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀은 statics의 static 핀만 — 타입과
@@ -582,7 +640,7 @@ struct BenchCompile {
                  Span<const PlumeCompileConstant> values = {}) noexcept
         : bytes(bench.env.allocator), messages(bench.env.allocator), subjects(bench.env.allocator),
           nodes(bench.env.allocator), callHeads(bench.env.allocator),
-          particleUpdateTags(bench.env.allocator) {
+          particleUpdateTags(bench.env.allocator), places(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
         auto compiled = CompilePlumeSystem(request);
@@ -600,7 +658,8 @@ struct BenchCompile {
                                           messages.TryPushBack(message.code).IsOk() &&
                                           subjects.TryPushBack(Move(subject)).IsOk() &&
                                           nodes.TryPushBack(message.node).IsOk() &&
-                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk(),
+                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk() &&
+                                          places.TryPushBack(BenchPlace(bench, message)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -630,7 +689,8 @@ struct BenchCompile {
                                           messages.TryPushBack(message.code).IsOk() &&
                                           subjects.TryPushBack(Move(subject)).IsOk() &&
                                           nodes.TryPushBack(message.node).IsOk() &&
-                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk(),
+                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk() &&
+                                          places.TryPushBack(BenchPlace(bench, message)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -667,9 +727,28 @@ struct BenchCompile {
     void PrintMessages() const noexcept {
         for (usize index = 0; index < messages.Size(); ++index) {
             const StringView subject = subjects[index].View();
-            fprintf(stderr, "bench message %u \"%.*s\"\n", static_cast<uint32>(messages[index]),
-                    static_cast<int>(subject.ByteCount()), subject.Data());
+            const StringView place = places[index].View();
+            fprintf(stderr, "bench message %u \"%.*s\" %.*s\n",
+                    static_cast<uint32>(messages[index]), static_cast<int>(subject.ByteCount()),
+                    subject.Data(), static_cast<int>(place.ByteCount()), place.Data());
         }
+    }
+
+    // 메시지 자리 글이다(노드·핀·단계 역할·호출 경로 — 원인 진단에 쓴다).
+    static String BenchPlace(ModuleBench& bench, const PlumeCompileMessage& message) noexcept {
+        auto lease = bench.env.names.Acquire(message.pin);
+        const StringView pin = lease ? lease.Value().View() : StringView("?");
+        auto text = TryFormat(bench.env.allocator, "node {} pin \"{}\" role {} path", message.node,
+                              pin, static_cast<uint32>(message.role));
+        plume_compiler_test::Need(static_cast<bool>(text), "bench message place failed");
+        String place = Move(text.Value());
+        for (const Guid& call : message.callPath) {
+            auto step = TryFormat(bench.env.allocator, " {}", call);
+            plume_compiler_test::Need(step && place.TryAppend(step.Value().View()).IsOk(),
+                                      "bench message place failed");
+        }
+
+        return place;
     }
 
     bool succeeded = false;
@@ -685,6 +764,8 @@ struct BenchCompile {
     Array<Guid> callHeads;
     // 첫 이미터 입자 갱신 단계의 컴파일 태그다(06.12.20 PUD118 — 합성이 성공했을 때).
     Array<PlumeCompileTag> particleUpdateTags;
+    // messages와 같은 차례의 자리 글이다(BenchPlace).
+    Array<String> places;
     PlumeCompiledSystemData data;
 };
 

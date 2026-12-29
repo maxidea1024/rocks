@@ -86,6 +86,10 @@ public:
     // 지금 글자를 Escape가 복원할 내용으로 바꾼다. 초점이 있는 동안 SetText로 새 값을 보인 뒤
     // 부른다. 부르지 않으면 Escape가 옛 값으로 되돌린다. 초점이 없으면 하는 일이 없다.
     void MarkRevertText() noexcept;
+    // Escape가 복원할 내용을 text로 정한다. 확정을 받지 않고 친 글을 남길 때 확정 콜백 안에서
+    // 부른다. Enter는 콜백을 부르기 전에 친 글을 복원할 내용으로 바꾸므로, 부르지 않으면 Escape가
+    // 받지 않은 글에 머문다. 화면의 글자는 그대로다. 초점이 없거나 비밀번호면 하는 일이 없다.
+    void SetRevertText(StringView text) noexcept;
     void SelectAllText() noexcept;
     // 비밀번호면 비어 있다.
     StringView SelectedText() const noexcept;
@@ -134,6 +138,17 @@ public:
     TextLabel& Label() const noexcept;
     // 조합을 버린다. 미리보기와 IME 조합이 함께 취소된다.
     void CancelComposition() noexcept;
+    // 조합 중인 글자를 확정한다. GetText는 확정한 글자만 주므로, 초점이 옮겨지기 전에 글을 읽고
+    // 닫는 화면이 먼저 부른다. 초점과 IME는 그대로다. 글자가 바뀌면 변경을 알린다. 조합 중이 아니면
+    // 하는 일이 없다.
+    //
+    // 사용 예(입력란 밖을 누를 때 닫기):
+    //   editor.CommitComposition();
+    //   (void)name.TryAssign(editor.GetText());
+    void CommitComposition() noexcept;
+    // 거짓이면 IME를 끈다(조합은 버린다). 글자, 키, 모양은 그대로다. 입력란을 연 키를 아직 누르고
+    // 있을 때처럼 잠시 쓴다. 처음에는 참이다.
+    void SetInputMethodAllowed(bool allowed) noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
     // 확정된 글자다. 비밀번호 칸은 글자 대신 표지만 준다.
@@ -265,8 +280,6 @@ private:
     void RequestCaretInView() noexcept;
     // 스크롤을 [0, 내용 - 보이는 크기]로 자른다.
     void ClampScroll() noexcept;
-    // 조합 중 누름의 조합 확정이다(22.12절 — 서비스를 Deactivate·Activate해 OS 조합을 완료한다).
-    void CommitCompositionForPointer() noexcept;
     // 초점 잃음 처리다(문맥 메뉴가 열린 동안은 미룬다 — 22.7a절).
     void HandleFocusLost(uint32 user) noexcept;
     // 편집 명령이다(키와 문맥 메뉴가 함께 쓴다 — 사용자 편집이라 통지·이력이 있다).
@@ -331,6 +344,7 @@ private:
     bool multiline_;
     bool password_ = false;
     bool readOnly_ = false;
+    bool inputMethodAllowed_ = true;
     bool selectAllOnFocus_ = false;
     bool selectAllOnCommit_ = false;
     bool revertOnEscape_ = false;

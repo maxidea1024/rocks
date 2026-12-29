@@ -24,7 +24,7 @@ Array<uint8> RandomClips(ToolsEnv& env, Span<const Guid> clips,
     AnimationPlayRandomProperties properties(env.Memory());
     for (const Guid clip : clips) {
         AnimationRandomEntry entry;
-        entry.clip = clip;
+        entry.clip = {clip};
         entry.blendDuration = blendDuration;
         CHECK(properties.entries.TryPushBack(entry));
     }

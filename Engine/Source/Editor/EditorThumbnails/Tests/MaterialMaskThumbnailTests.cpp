@@ -1,23 +1,33 @@
+#include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 #include "../Private/MaterialMaskThumbnail.h"
 
 #include <Collision/MaterialMaskColor.h>
 #include <Collision/MaterialMaskData.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
+#include <Object/NativeClass.h>
+#include <PhysicsAssets/PhysicalMaterialMask.generated.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
+#include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <RasterCodec/RasterDecode.h>
 #include <TestSupport/Test.h>
 
 // 물리 재질 마스크 썸네일 그림의 시험이다(Docs/Design/RocksStrata 52.4절 17): 크기, 색의 자리, 키울
-// 때와 줄일 때, 여덟 색이 아닌 텍셀, 홀수 폭.
+// 때와 줄일 때, 여덟 색이 아닌 텍셀, 홀수 폭, 로드한 패키지의 텍셀로 그리는 일감.
 namespace material_mask_thumbnail_tests_file {
 
 using namespace rocks;
+using namespace rocks::asset_test;
+using editor::MakeMaterialMaskThumbnail;
 using editor::MaterialMaskThumbnailSize;
 using editor::PaintMaterialMask;
 
 namespace {
 
 constexpr Color UnknownColor{48, 48, 48};
+constexpr uint64 MaskAssetId = 1;
+constexpr int32 MaskJobSize = 6;
 
 struct MaskPicture {
     MaskPicture(uint32 maskWidth, uint32 maskHeight, uint32 width, uint32 height) noexcept
@@ -52,6 +62,76 @@ struct MaskPicture {
     SystemAllocator allocator;
     MaterialMaskData mask;
     raster::RasterImage image;
+};
+
+// 마스크 에셋 하나를 쿠킹해 AssetManager에 올린다. cells가 비면 그림이 없는 마스크다.
+struct MaskJobRig {
+    MaskJobRig() noexcept : rig(env), file(env.allocator) {
+    }
+
+    bool Prepare(uint32 width, uint32 height, Span<const uint8> cells) noexcept {
+        if (!env.Ready() || !RegisterPhysicsAssetsTypes(env.modules)) {
+            return false;
+        }
+
+        ObjectRegistry& source = *env.source;
+        auto package =
+            NewPackage(source, source.OwnerAccess(), FixedId(MaskAssetId), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle asset =
+            Make<PhysicalMaterialMask>(source, MaskType(), package.Value().Handle(), "");
+        TestBulkSource bulk;
+        const bool filled = WithBorrow<PhysicalMaterialMask>(
+            source, asset, [&](PhysicalMaterialMask& mask) noexcept {
+                mask.width = width;
+                mask.height = height;
+                if (!cells.IsEmpty()) {
+                    mask.cells = bulk.Add(1, cells);
+                }
+
+                return true;
+            });
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = &bulk;
+        file = Write(env.allocator, source, package.Value().Handle(), options);
+        if (!filled || file.IsEmpty()) {
+            return false;
+        }
+
+        rig.scene.Add(MaskAssetId).cookedPackage = file.View();
+        return rig.Cook() && rig.Start();
+    }
+
+    // 일감을 만들어 로드를 끝낸다. 로드가 끝나기 전에는 준비되지 않는다.
+    UniquePtr<editor::AssetThumbnailJob> LoadedJob() noexcept {
+        auto job = MakeMaterialMaskThumbnail({.allocator = env.allocator,
+                                              .asset = FixedId(MaskAssetId),
+                                              .type = MaskType(),
+                                              .assets = rig.manager.Get(),
+                                              .maxSize = MaskJobSize});
+        if (!job) {
+            return {};
+        }
+
+        IntVec2 size;
+        auto waiting = job.Value()->Prepare(size);
+        if (!waiting || waiting.Value() || !rig.Settle()) {
+            return {};
+        }
+
+        return Move(job.Value());
+    }
+
+    static TypeId MaskType() noexcept {
+        return ObjectTypeIdOf<PhysicalMaterialMask>();
+    }
+
+    AssetEnv env;
+    ManagerRig rig;
+    Array<uint8> file;
 };
 
 } // namespace
@@ -109,6 +189,69 @@ TEST(MaterialMaskThumbnail_AveragesTexels) {
     PaintMaterialMask(wide.mask, wide.image);
     CHECK(wide.At(0, 0) == Color(0, 255, 0) && wide.At(0, 1) == Color(0, 255, 0));
     CHECK(wide.At(1, 0) == Color(0, 0, 255) && wide.At(1, 1) == Color(0, 0, 255));
+}
+
+// 로드한 패키지의 텍셀로 그린다. 일감을 놓으면 에셋도 놓는다.
+TEST(MaterialMaskThumbnail_JobPaintsLoadedAsset) {
+    // 위 행 빨강·초록·파랑, 아래 행 검정·모르는 색·흰색이다. 낮은 4 bit가 왼쪽이다.
+    const uint8 cells[] = {0x10, 0xF2, 0xF7, 0xF6};
+    const Color wanted[] = {Color(255, 0, 0), Color(0, 255, 0), Color(0, 0, 255),
+                            Color(0, 0, 0),   UnknownColor,     Color(255, 255, 255)};
+    MaskJobRig mask;
+    REQUIRE(mask.Prepare(3, 2, cells));
+    {
+        UniquePtr<editor::AssetThumbnailJob> job = mask.LoadedJob();
+        REQUIRE(job);
+        IntVec2 size;
+        auto ready = job->Prepare(size);
+        REQUIRE(ready && ready.Value());
+        REQUIRE(size == IntVec2(6, 4));
+        // 다시 불러도 같다.
+        auto again = job->Prepare(size);
+        CHECK(again && again.Value() && size == IntVec2(6, 4));
+
+        MaskPicture picture(1, 1, 6, 4);
+        editor::AssetThumbnailPixelJob* pixels = job->AsPixelJob();
+        REQUIRE(pixels != nullptr);
+        REQUIRE(pixels->Paint(picture.image));
+        for (uint32 y = 0; y < 4; ++y) {
+            for (uint32 x = 0; x < 6; ++x) {
+                CHECK(picture.At(x, y) == wanted[(y / 2) * 3 + x / 2]);
+            }
+        }
+    }
+
+    REQUIRE(mask.rig.Settle());
+    CHECK(mask.rig.UnitCount() == 0);
+}
+
+// 그림이 없는 마스크는 Unsupported(종류 아이콘이 남는다), 크기와 길이가 다른 텍셀은
+// CorruptData다. 준비되지 않은 일감은 그리지 않고, AssetManager가 없으면 만들지 못한다.
+TEST(MaterialMaskThumbnail_JobRejects) {
+    const auto prepares = [](uint32 width, uint32 height, Span<const uint8> cells) noexcept {
+        MaskJobRig mask;
+        CHECK(mask.Prepare(width, height, cells));
+        UniquePtr<editor::AssetThumbnailJob> job = mask.LoadedJob();
+        CHECK(job);
+        if (!job) {
+            return ErrorCode::None;
+        }
+
+        IntVec2 size;
+        auto ready = job->Prepare(size);
+        MaskPicture picture(1, 1, 1, 1);
+        CHECK(job->AsPixelJob()->Paint(picture.image).Error() == ErrorCode::NotReady);
+        return ready ? ErrorCode::None : ready.Error();
+    };
+    const uint8 cells[] = {0x10, 0xF2};
+    CHECK(prepares(0, 0, {}) == ErrorCode::Unsupported);
+    CHECK(prepares(3, 2, cells) == ErrorCode::CorruptData);
+
+    SystemAllocator allocator;
+    CHECK(
+        MakeMaterialMaskThumbnail(
+            {.allocator = allocator, .asset = FixedId(MaskAssetId), .type = MaskJobRig::MaskType()})
+            .Error() == ErrorCode::NotReady);
 }
 
 } // namespace material_mask_thumbnail_tests_file

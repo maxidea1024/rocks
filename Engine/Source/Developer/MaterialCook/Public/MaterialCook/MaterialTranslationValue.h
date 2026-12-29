@@ -14,6 +14,8 @@
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCook/MaterialTranslationDiagnostic.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/MaterialTextureSample.h>
+#include <MaterialSchema/MaterialTextureSampleFactor.h>
 
 // 번역 너겟 값이다(Docs/Design/MaterialSystem 12.2절 값 목록·12.8절 MS3c "값"). 번역·생성 결과에서
 // 만들거나(MakeMaterialTranslationValue) 너겟 값에서 해석해(ReadMaterialTranslationNugget) 쿠킹
@@ -24,7 +26,8 @@ namespace rocks {
 struct MaterialTranslationValue {
     explicit MaterialTranslationValue(Allocator& allocator) noexcept
         : source(allocator), members(allocator), steps(allocator), parameters(allocator),
-          textures(allocator), traits(allocator), locations(allocator), diagnostics(allocator),
+          textures(allocator), traits(allocator), textureSamples(allocator),
+          textureSampleFactors(allocator), locations(allocator), diagnostics(allocator),
           userSceneTextures(allocator), origins(allocator), collections(allocator) {
     }
 
@@ -40,7 +43,9 @@ struct MaterialTranslationValue {
     Array<material::IrTexture> textures;
     // part 5 — 셰이더 특성.
     material::MaterialShaderTraits traits;
-    // part 6 — 텍스처 sampling scale(12.5절)은 MS3d가 채운다(TODO(MS3d) — 지금 빈 목록).
+    // part 6 — 텍스처 slot마다 읽는 배율(12.5절). 인수의 파라미터는 part 3의 표 번호다.
+    Array<material::MaterialTextureSample> textureSamples;
+    Array<material::MaterialTextureSampleFactor> textureSampleFactors;
     // part 7 — 원문 위치 지도.
     Array<material::MaterialSourceLocation> locations;
     // part 8 — 통계(IR 값 수).

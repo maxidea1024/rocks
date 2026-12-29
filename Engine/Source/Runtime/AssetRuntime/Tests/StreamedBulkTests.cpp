@@ -1153,6 +1153,58 @@ TEST(StreamedBulk_WorkerRunFailures) {
           stream.io.active == 0);
 }
 
+// 동시에 여는 파일 수(AS 20.6 5): 상한이 1이면 두 파일의 읽기를 함께 걸어도 열기 작업은 하나씩이고,
+// 앞 파일을 연 뒤에 다음 파일을 연다. 열기 작업을 걸지 못한 파일은 상한을 차지한 채 남지 않는다.
+TEST(StreamedBulk_OpenJobsAreBounded) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StreamRig stream(env);
+    REQUIRE(stream.Start(true, 1));
+    AssetLease firstLease;
+    AssetLease secondLease;
+    uint8 bytes[2] = {};
+    {
+        StreamedBulk first = stream.Open(1, firstLease);
+        StreamedBulk second = stream.Open(2, secondLease);
+        REQUIRE(first.IsValid() && second.IsValid());
+        stream.rig.worker.hold = true;
+        REQUIRE(stream.rig.worker.pending.IsEmpty());
+        Recorder firstRead;
+        Recorder secondRead;
+        auto firstHandle =
+            first.Read(0, Span<uint8>(bytes, 1), BulkReadPriority::Normal, Record, &firstRead);
+        auto secondHandle = second.Read(0, Span<uint8>(bytes + 1, 1), BulkReadPriority::Normal,
+                                        Record, &secondRead);
+        REQUIRE(firstHandle && secondHandle);
+        CHECK(stream.rig.worker.pending.Size() == 1 && stream.io.opens == 0);
+        stream.rig.worker.RunFirst();
+        CHECK(stream.io.opens == 1);
+        stream.Drain();
+        CHECK(stream.io.opens == 2);
+        CHECK(firstRead.calls == 1 && firstRead.last.error == ErrorCode::None);
+        CHECK(secondRead.calls == 1 && secondRead.last.error == ErrorCode::None);
+    }
+
+    // 손잡이를 모두 놓아 파일을 닫은 뒤, 열기 작업을 한 번 걸지 못하게 한다.
+    CHECK(stream.io.closes == 2);
+    StreamedBulk first = stream.Open(1, firstLease);
+    StreamedBulk second = stream.Open(2, secondLease);
+    REQUIRE(first.IsValid() && second.IsValid());
+    Recorder failed;
+    stream.rig.worker.failRun = ErrorCode::OutOfMemory;
+    auto failedHandle =
+        first.Read(0, Span<uint8>(bytes, 1), BulkReadPriority::Normal, Record, &failed);
+    stream.rig.worker.failRun = ErrorCode::None;
+    REQUIRE(failedHandle);
+    CHECK(failed.calls == 1 && failed.last.error == ErrorCode::OutOfMemory);
+    Recorder after;
+    auto afterHandle =
+        second.Read(0, Span<uint8>(bytes, 1), BulkReadPriority::Normal, Record, &after);
+    REQUIRE(afterHandle);
+    stream.Drain();
+    CHECK(after.calls == 1 && after.last.error == ErrorCode::None);
+}
+
 // 취소 경합(AS 20.6 7·11): io.Read가 도는 동안 들어온 취소는 Read가 돌아온 뒤 IO 취소 한 번으로
 // 가고 결과는 Cancelled다. IO가 끝났지만 검증 작업 전인 요청의 취소는 IO 취소를 부르되(구현은
 // 무동작) 결과는 원래 결과(Done)이고 IO 자원은 돌려준다.
@@ -1314,6 +1366,60 @@ ErrorCode ReadOnDisk(StreamedBulk& bulk, DiskRead& read) noexcept {
 
 } // namespace
 
+// 가득 찬 worker(AS 20.6 8): scheduler의 자리가 하나이고 다른 작업이 차지하고 있어도 읽기는
+// 실패하지 않는다. 자리가 나면 두 파일을 열고 검증해 모두 Done이다.
+TEST(StreamedBulk_FullSchedulerDelaysReads) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WorkerScheduler scheduler(env.allocator);
+    WorkerSchedulerConfig workers;
+    workers.workerCount = 1;
+    workers.maxInFlight = 1;
+    REQUIRE(scheduler.Start(workers));
+    {
+        WorkerSchedulerLoaderWorker worker(scheduler, env.allocator);
+        StreamRig stream(env);
+        stream.worker = &worker;
+        REQUIRE(stream.Start());
+        AssetLease firstLease;
+        AssetLease secondLease;
+        StreamedBulk first = stream.Open(1, firstLease);
+        StreamedBulk second = stream.Open(2, secondLease);
+        REQUIRE(first.IsValid() && second.IsValid());
+        struct Blocker {
+            platform::ManualResetEvent entered;
+            platform::ManualResetEvent release;
+        } blocker;
+        REQUIRE(worker.Run(
+            [](void* context) noexcept {
+                auto& state = *static_cast<Blocker*>(context);
+                state.entered.Signal();
+                (void)state.release.Wait();
+            },
+            &blocker));
+        (void)blocker.entered.Wait();
+        uint8 bytes[2][32] = {};
+        DiskRead reads[2];
+        reads[0].target = Span<uint8>(bytes[0], 32);
+        reads[1].target = Span<uint8>(bytes[1], 32);
+        auto firstHandle = first.Read(BlockBytes - 16, reads[0].target, BulkReadPriority::Normal,
+                                      RecordDisk, &reads[0]);
+        auto secondHandle =
+            second.Read(0, reads[1].target, BulkReadPriority::Normal, RecordDisk, &reads[1]);
+        blocker.release.Signal();
+        REQUIRE(firstHandle && secondHandle);
+        for (DiskRead& read : reads) {
+            (void)read.done.Wait();
+        }
+
+        // callback이 돌아온 뒤에 기록을 본다.
+        REQUIRE(scheduler.Shutdown());
+        CHECK(reads[0].calls == 1 && reads[0].result.error == ErrorCode::None);
+        CHECK(reads[1].calls == 1 && reads[1].result.error == ErrorCode::None);
+        CHECK(stream.Matches(Span<const uint8>(bytes[0], 32), BlockBytes - 16));
+    }
+}
+
 // 디스크 IO(AS 20.6 1·6 — AsyncStreamedBulkIo + WorkerSchedulerLoaderWorker): 임시 디렉터리에 쓴
 // sidecar를 실제 비동기 IO로 읽는다. 블록 경계를 넘는 범위와 전체가 byte까지 맞고, 4 스레드가 시작
 // gate를 함께 지나 동시에 읽어도 모두 Done이다. IO 완료 오류 주입은 그 오류다. 블록 2의 byte
@@ -1385,6 +1491,12 @@ TEST(StreamedBulk_DiskIo) {
             edgeRead.offset = BlockBytes - 32;
             CHECK(ReadOnDisk(bulk, edgeRead) == ErrorCode::None);
             CHECK(stream.Matches(Span<const uint8>(edge, sizeof(edge)), BlockBytes - 32));
+            memset(edge, 0, sizeof(edge));
+            CHECK(bulk.ReadBlocking(BlockBytes - 32, Span<uint8>(edge, sizeof(edge))));
+            CHECK(stream.Matches(Span<const uint8>(edge, sizeof(edge)), BlockBytes - 32));
+            CHECK(bulk.ReadBlocking(0, {}));
+            CHECK(bulk.ReadBlocking(bulk.Bytes(), Span<uint8>(edge, 1)).Error() ==
+                  ErrorCode::InvalidArgument);
 
             // 다른 스레드가 끝내는 읽기를 기다린다.
             for (uint64 offset = 0; offset < BigBytes; offset += BlockBytes / 2) {
@@ -1430,6 +1542,8 @@ TEST(StreamedBulk_DiskIo) {
             io.InjectFault({platform::AsyncIoFaultPoint::Completion, injected, 0});
             faultRead.target = Span<uint8>(edge, 1);
             CHECK(ReadOnDisk(bulk, faultRead) == FileErrorCode(injected));
+            io.InjectFault({platform::AsyncIoFaultPoint::Completion, injected, 0});
+            CHECK(bulk.ReadBlocking(0, Span<uint8>(edge, 1)).Error() == FileErrorCode(injected));
             io.ClearFault();
 #endif
         }

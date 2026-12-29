@@ -1,0 +1,180 @@
+{
+  "objectPath": "/Game/RxGoldenMask/MI_MaskedOwn.MI_MaskedOwn",
+  "class": "MaterialInstanceConstant",
+  "ueClass": "/Script/Engine.MaterialInstanceConstant",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenMask/M_Masked.M_Masked",
+      "class": "Material",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/PMM_Golden.PMM_Golden",
+      "class": "PhysicalMaterialMask",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenMask/PM_Blue.PM_Blue",
+      "class": "PhysicalMaterial",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "ParameterStateId": {
+      "A": 1336207145,
+      "B": 1171763662,
+      "C": 1177971840,
+      "D": -83340082
+    },
+    "PhysMaterialMask": {
+      "objectPath": "/Game/RxGoldenMask/PMM_Golden.PMM_Golden"
+    },
+    "PhysMaterial": null,
+    "PhysicalMaterialMap": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      {
+        "objectPath": "/Game/RxGoldenMask/PM_Blue.PM_Blue"
+      },
+      null
+    ],
+    "Parent": {
+      "objectPath": "/Game/RxGoldenMask/M_Masked.M_Masked"
+    },
+    "NaniteOverrideMaterial": {
+      "bEnableOverride": true,
+      "OverrideMaterialEditor": null,
+      "OverrideMaterial": null,
+      "OverrideMaterialRef": null
+    },
+    "SpecularProfileOverride": null,
+    "ToonProfileOverride": null,
+    "bHasStaticPermutationResource": false,
+    "bOverrideSubsurfaceProfile": false,
+    "bOverrideSpecularProfile": false,
+    "bOverrideToonProfile": false,
+    "bOverrideBlendableLocation": false,
+    "bOverrideBlendablePriority": false,
+    "bOverridePhysMaterial": false,
+    "BlendableLocationOverride": "BL_SceneColorAfterTonemapping",
+    "BlendablePriorityOverride": 0,
+    "ScalarParameterValues": [],
+    "VectorParameterValues": [],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "FontParameterValues": [],
+    "UserSceneTextureOverrides": [],
+    "EnumerationObjects": [],
+    "BasePropertyOverrides": {
+      "bOverride_OpacityMaskClipValue": false,
+      "bOverride_BlendMode": false,
+      "bOverride_ShadingModel": false,
+      "bOverride_DitheredLODTransition": false,
+      "bOverride_CastDynamicShadowAsMasked": false,
+      "bOverride_TwoSided": false,
+      "bOverride_bIsThinSurface": false,
+      "bOverride_OutputTranslucentVelocity": false,
+      "bOverride_bHasPixelAnimation": false,
+      "bOverride_bEnableTessellation": false,
+      "bOverride_DisplacementScaling": false,
+      "bOverride_bEnableDisplacementFade": false,
+      "bOverride_DisplacementFadeRange": false,
+      "bOverride_MaxWorldPositionOffsetDisplacement": false,
+      "bOverride_CompatibleWithLumenCardSharing": false,
+      "bOverride_UsageFlags": 0,
+      "TwoSided": false,
+      "bIsThinSurface": false,
+      "DitheredLODTransition": false,
+      "bCastDynamicShadowAsMasked": false,
+      "bOutputTranslucentVelocity": false,
+      "bHasPixelAnimation": false,
+      "bEnableTessellation": false,
+      "bEnableDisplacementFade": false,
+      "bCompatibleWithLumenCardSharing": false,
+      "BlendMode": "BLEND_Opaque",
+      "ShadingModel": "MSM_DefaultLit",
+      "OpacityMaskClipValue": 0.333299994,
+      "DisplacementScaling": {
+        "Magnitude": 4,
+        "Center": 0.5
+      },
+      "DisplacementFadeRange": {
+        "StartSizePixels": 4,
+        "EndSizePixels": 1
+      },
+      "MaxWorldPositionOffsetDisplacement": 0,
+      "UsageFlags": 4194304
+    },
+    "StaticParametersRuntime": {
+      "StaticSwitchParameters": [],
+      "MaterialLayers": {
+        "Layers": [],
+        "Blends": []
+      },
+      "bHasMaterialLayers": false
+    },
+    "ReferencedTextureGuids": [],
+    "EditorOnlyData": {
+      "subobject": "MI_MaskedOwnEditorOnlyData",
+      "class": "/Script/Engine.MaterialInstanceEditorOnlyData",
+      "properties": {
+        "StaticParameters": {
+          "StaticComponentMaskParameters": [],
+          "TerrainLayerWeightParameters": [],
+          "MaterialLayers": {
+            "LayerStates": [],
+            "LayerNames": [],
+            "RestrictToLayerRelatives": [],
+            "RestrictToBlendRelatives": [],
+            "LayerGuids": [],
+            "LayerLinkStates": [],
+            "DeletedParentLayerGuids": []
+          }
+        }
+      }
+    },
+    "SubsurfaceProfile": null,
+    "SubsurfaceProfiles": [],
+    "SpecularProfiles": [],
+    "ToonProfiles": [],
+    "NeuralProfile": null,
+    "LightmassSettings": {
+      "EmissiveBoost": 1,
+      "DiffuseBoost": 1,
+      "ExportResolutionScale": 1,
+      "bCastShadowAsMasked": false,
+      "bOverrideCastShadowAsMasked": false,
+      "bOverrideEmissiveBoost": false,
+      "bOverrideDiffuseBoost": false,
+      "bOverrideExportResolutionScale": false
+    },
+    "TextureStreamingDataVersion": 0,
+    "TextureStreamingData": [],
+    "ReferencedDefaultTextures": [],
+    "AssetUserData": [],
+    "bIncludedInBaseGame": false,
+    "PreviewMesh": null,
+    "ThumbnailInfo": null,
+    "LayerParameterExpansion": [],
+    "ParameterOverviewExpansion": [],
+    "AssetImportData": null,
+    "LightingGuid": {
+      "A": -2013187512,
+      "B": 1234580030,
+      "C": 2090500525,
+      "D": -694773862
+    }
+  },
+  "data": {
+    "resolved": []
+  }
+}

@@ -29,8 +29,7 @@ bool ReadsTarget(const MaterialRenderInfo& info, const RenderTargetRef& target) 
     const render::RenderMaterialDesc& desc = *info.desc;
     for (const material::MaterialArtifact& artifact : desc.artifacts) {
         for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
-            if (artifact.textures[slot].kind ==
-                material::MaterialTextureKind::SparseVolumeTexture) {
+            if (!material::ReadsReferencedTextures(artifact.textures[slot].kind)) {
                 continue;
             }
 
@@ -398,7 +397,10 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
         return Result<void>::Success();
     }
 
-    if (auto latest = connection_->CheckMaterialIsLatest(entry.material); !latest) {
+    // 한 번 그린 그림이 남으므로 흐린 텍스처로 그리지 않는다. 큰 mip을 읽지 못하는 것은 기다려도
+    // 낫지 않으므로 화면의 물체처럼 있는 mip으로 그린다.
+    auto latest = connection_->RequireLatestMaterial(entry.material, MissingMips::UseResident);
+    if (!latest) {
         return latest;
     }
 
@@ -437,8 +439,15 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
     }
 
     usize count = 0;
+    bool isBlocked = false;
     for (RenderTargetDrawQueue::Entry& entry : queue_.Entries()) {
         if (entry.state != RenderTargetDrawQueue::State::Waiting) {
+            continue;
+        }
+
+        if (isBlocked) {
+            // 차례가 왔을 때 처음부터 기다리지 않게 텍스처를 미리 올린다. 지우기는 null이다.
+            connection_->RequireFullTextures(entry.material);
             continue;
         }
 
@@ -446,7 +455,8 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
         if (auto prepared = Prepare(entry, request); !prepared) {
             // 앞 요청이 기다리면 뒤 요청도 기다린다.
             if (prepared.Error() == ErrorCode::NotReady) {
-                break;
+                isBlocked = true;
+                continue;
             }
 
             RenderTargetDrawQueue::Fail(entry, prepared.Error());

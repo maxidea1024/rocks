@@ -1,4 +1,5 @@
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPostProcess.h"
 
@@ -107,6 +108,41 @@ Result<void> SkeletalMeshComponent::AdvanceInEditor(double deltaSeconds) noexcep
     ApplyMorphTargets(context.frameIndex);
     isAdvancingInEditor_ = false;
     return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::DebugRestartAnimation(SkeletalMeshGraphRole role) noexcept {
+    // 애니메이션을 끄면 멈춘 인스턴스가 남아 있다. 멈추기만 하고 다시 시작하지 못한다.
+    if (!enableAnimation_ || FindRunning(role) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (IsAdvancingAnimation() || isAdvancingInEditor_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // pose 확정 알림의 처리기가 다시 부르지 못하게 한다.
+    isAdvancingInEditor_ = true;
+    ObjectAccessScope scope(GetWorld().Access());
+    const bool isMain = role == SkeletalMeshGraphRole::Main;
+    SkeletalMeshGraphPlayback& playback = isMain ? *graphPlayback_ : postProcess_->playback;
+    playback.ForgetTransitionRequests();
+    // 새 판을 받을 때처럼 자료와 준 값, 고른 레이어는 남는다. 구간의 끝을 받은 처리기가 그래프를
+    // 바꾸면 아래의 시작은 그때의 상태를 따른다.
+    if (isMain) {
+        ForgetInertialPose();
+        const SkeletalMeshAnimationSource previous = AnimationSource();
+        playback.Stop();
+        EndClipEvents(previous, clipEvents_, true);
+        StartAnimationGraph();
+    } else {
+        // 구간의 끝은 StartPostProcess가 낸다.
+        StopPostProcess();
+        StartPostProcess();
+    }
+
+    isAdvancingInEditor_ = false;
+    const ErrorCode error = playback.StartError();
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 SkeletalMeshGraphPlayback* SkeletalMeshComponent::FindDebugged(Name path) const noexcept {

@@ -276,6 +276,8 @@ Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource&
     out.program.Clear();
     out.parameters.Clear();
     out.textures.Clear();
+    out.textureSamples.Clear();
+    out.textureSampleFactors.Clear();
     out.floatVectors = source.floatVectors;
     for (const material::MaterialConstantMember& member : source.members) {
         material::MaterialConstantSlot slot;
@@ -354,6 +356,7 @@ Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource&
         slot.texture = links.textures[index];
         slot.virtualTextureContent = texture.virtualTextureContent;
         slot.isAdaptive = texture.isAdaptive;
+        slot.wholeResident = texture.wholeResident;
         // 논리 크기 사용: TextureSize 명령의 피연산자(Texture 명령)가 이 slot이다.
         for (const material::IrValue& step : source.steps) {
             if (step.op != IrOp::TextureSize || step.operandCount == 0 ||
@@ -411,6 +414,16 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
 
     if (auto made = MakeMaterialArtifactConstants(source, links, out); !made) {
         return made;
+    }
+
+    // 배율의 slot과 파라미터 번호는 artifact의 것과 같다(값의 표와 같은 순서).
+    if (auto copied = out.textureSamples.TryAppend(value.textureSamples.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = out.textureSampleFactors.TryAppend(value.textureSampleFactors.View());
+        !copied) {
+        return copied;
     }
 
     if (auto copied = out.collections.TryAppend(links.collections); !copied) {

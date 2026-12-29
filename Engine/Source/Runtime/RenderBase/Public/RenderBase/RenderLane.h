@@ -397,6 +397,16 @@ public:
                                      const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
                                      RenderBlob&& pixels) noexcept;
 
+    // 앞서 게시한 자원 작업이 쌓은 업로드를 프레임을 기다리지 않고 제출하고, GPU가 그것을 끝내면
+    // 장치가 staging과 회수 대기 자원을 거두게 한다. 프레임 없이 업로드를 이어 가는 쪽이 부른다:
+    // 창을 최소화해 프레임이 없으면 아무도 제출하지 않아 그 메모리가 돌아오지 않는다. 쌓인 것이
+    // 없으면 거두기만 한다. 제출 실패는 lane 실패로 남는다(Failure). Inline 모드에서는 GPU가 끝난
+    // 뒤의 거두기를 다음 lane 작업이 한다. 실패: 게시 실패는 그 오류다.
+    // 사용 예:
+    //   (void)lane.PostResource(Move(upload), &UploadOnLane);
+    //   (void)lane.SubmitUploads();
+    Result<void> SubmitUploads() noexcept;
+
     // 렌더 타깃 텍스처의 비동기 readback을 요청하고 번호를 돌려준다(GX8). lane이 지금까지의 그리기
     // 뒤에 복사를 제출하고, 그 fence가 끝나면 결과를 보관하고 ReadbackReady 통지(frame = 번호)를
     // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 통지에 오류가 있으면 가져갈 결과가
@@ -519,7 +529,7 @@ public:
     Result<void> Shutdown() noexcept;
 
 private:
-    struct RetireWait;
+    struct CompletionWait;
     struct ReadbackWait;
 
     // lane이 보관하는 readback 진행·결과다(readbackGate_ 보호).
@@ -552,7 +562,9 @@ private:
     enum class InboxKind : uint8 {
         FrameCompleted,
         RetireCompleted,
-        ReadbackCompleted
+        ReadbackCompleted,
+        // SubmitUploads의 제출이 끝났다.
+        UploadsCompleted
     };
 
     // fence 완료 통지가 lane에 넘기는 항목이다.
@@ -611,6 +623,8 @@ private:
     // 장치 Retire와 GPU 완료 통지 등록이다(RunRetire와 미룬 Retire가 함께 쓴다).
     void RetireOnDevice(RenderHandle handle,
                         const RenderHandleTable::RetiredResource& retired) noexcept;
+    // 지금까지의 제출이 GPU에서 끝나면 kind의 항목을 통지함에 넣는다.
+    void NotifyWhenComplete(InboxKind kind, RenderHandle handle) noexcept;
     // lease가 남아 미뤘던 Retire 가운데 마지막 lease가 풀린 것을 장치로 넘긴다(lane 작업 끝).
     void FinishDeferredRetires() noexcept;
     void RunReadback(uint64 id, RenderHandle texture, uint32 mipLevel, uint32 layer) noexcept;
@@ -621,7 +635,7 @@ private:
     void PublishTimestamps() noexcept;
     static void OnReadbackFence(ErrorCode result, void* context) noexcept;
     static void OnSlotFence(ErrorCode result, void* context) noexcept;
-    static void OnRetireFence(ErrorCode result, void* context) noexcept;
+    static void OnCompletionFence(ErrorCode result, void* context) noexcept;
 
     Allocator& allocator_;
     graphics::Device& device_;

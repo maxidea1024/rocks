@@ -509,6 +509,48 @@ Result<TextureCopyLayout> CheckTextureCopyRegion(const DeviceCaps& caps,
     return Result<TextureCopyLayout>::Success(layout);
 }
 
+bool TextureStartsEmpty(const TextureDesc& desc) noexcept {
+    return desc.deferredContents || !TakesInitialPixels(desc.usage);
+}
+
+Result<void> CheckTextureMipCopy(const TextureDesc& destination, uint32 destinationMip,
+                                 const TextureDesc& source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept {
+    const PixelFormatInfo& info = GetPixelFormatInfo(source.format);
+    const bool colorLike =
+        (info.kind == PixelFormatKind::Color || info.kind == PixelFormatKind::Compressed) &&
+        info.planeCount == 1;
+    const bool sameShape = destination.dimension == source.dimension &&
+                           destination.format == source.format &&
+                           TextureSliceCount(destination) == TextureSliceCount(source);
+    const TextureUsage attachment = TextureUsage::RenderTarget | TextureUsage::DepthStencil;
+    if (!colorLike || !sameShape || destination.sampleCount != 1 || source.sampleCount != 1 ||
+        HasTextureUsage(destination.usage, attachment) ||
+        HasTextureUsage(source.usage, attachment)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 뺄셈으로 비교해 첫 mip + 수의 uint32 넘침을 피한다.
+    if (mipCount == 0 || destinationMip >= destination.mipLevels ||
+        mipCount > destination.mipLevels - destinationMip || sourceMip >= source.mipLevels ||
+        mipCount > source.mipLevels - sourceMip) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool volume = source.dimension == TextureDimension::Texture3D;
+    for (uint32 index = 0; index < mipCount; ++index) {
+        const uint32 to = destinationMip + index;
+        const uint32 from = sourceMip + index;
+        if (MipExtent(destination.width, to) != MipExtent(source.width, from) ||
+            MipExtent(destination.height, to) != MipExtent(source.height, from) ||
+            (volume && MipExtent(destination.depth, to) != MipExtent(source.depth, from))) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void CopyTextureRegionRows(const TextureRegionLayout& layout, const uint8* source,
                            uint64 sourceRowPitch, uint8* destination,
                            uint64 destinationRowPitch) noexcept {

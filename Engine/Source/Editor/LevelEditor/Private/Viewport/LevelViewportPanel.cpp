@@ -109,9 +109,9 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        SharedPtr<ui::TextShaper> shaper,
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(&session),
-      shaper_(Move(shaper)), args_(args), toolbarContext_{this}, picking_(allocator),
-      outline_(allocator), navigationDisplay_(allocator), assetDrop_(allocator, MakeDropArgs()),
-      dropPreview_(allocator, MakeDropArgs()) {
+      shaper_(Move(shaper)), args_(args), toolbarContext_{this}, deletion_(allocator),
+      picking_(allocator), outline_(allocator), navigationDisplay_(allocator),
+      assetDrop_(allocator, MakeDropArgs()), dropPreview_(allocator, MakeDropArgs()) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
@@ -1020,6 +1020,8 @@ void LevelViewportPanel::OnWorldReleasing(EditorWorldSource&) noexcept {
         ForgetEditorViewportView(*world);
     }
 
+    // 앞 World에 대한 물음이다.
+    deletion_.Close();
     assetDrop_.Clear();
     dropPreview_.End();
     gizmo_->Release();
@@ -1327,21 +1329,22 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
     }
 
     LevelViewportPanel* self = this;
-    edits_.Initialize({.owner = this,
-                       .modes = args_.modes,
-                       .tryout = args_.tryout,
-                       .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
-                           return self->IsDraggingGizmo() ||
-                                  (self->args_.tracker != nullptr &&
-                                   self->args_.tracker->IsDraggingGizmo());
-                       }),
-                       .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
-                           return CanDeleteLevelSelection(self->allocator_, *self->worldSource_,
-                                                          self->args_.tryout);
-                       }),
-                       .deleteSelection = Delegate<void()>::CreateLambda([self]() noexcept {
-                           DeleteLevelSelection(self->allocator_, *self->worldSource_);
-                       })});
+    edits_.Initialize(
+        {.owner = this,
+         .modes = args_.modes,
+         .tryout = args_.tryout,
+         .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return self->IsDraggingGizmo() ||
+                    (self->args_.tracker != nullptr && self->args_.tracker->IsDraggingGizmo());
+         }),
+         .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return CanDeleteLevelSelection(self->allocator_, *self->worldSource_,
+                                            self->args_.tryout);
+         }),
+         .deleteSelection = Delegate<void()>::CreateLambda([self]() noexcept {
+             self->deletion_.Run(
+                 {.source = *self->worldSource_, .from = *self, .shaper = self->shaper_});
+         })});
     auto mapped = edits_.Map(*list.Value(), *generic);
     if (mapped) {
         mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, *worldSource_);

@@ -89,12 +89,6 @@
     "AssetKind.FontFace": {
       "source": "Font Face"
     },
-    "AssetKind.InputAction": {
-      "source": "Input Action"
-    },
-    "AssetKind.InputContext": {
-      "source": "Input Context"
-    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },

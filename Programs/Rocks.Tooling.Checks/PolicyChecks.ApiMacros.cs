@@ -361,6 +361,10 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/PlumePortRandom.h",
         "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortMeshFill.h",
         "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortRuntime.h",
+        // 시험이 SkeletalMesh 실행 객체를 직접 만들어 초기화·tick·다시 만들기를 부른다(Plume PU8g4b — 9.21.12절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
+        // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

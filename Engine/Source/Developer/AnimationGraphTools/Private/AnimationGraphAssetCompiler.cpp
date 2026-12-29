@@ -11,7 +11,6 @@
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
-#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <Object/ObjectRegistry.h>
@@ -134,27 +133,6 @@ Result<void> ReadNodeAssets(ObjectRegistry& registry, const ObjectAccessContext&
     return Result<void>::Success();
 }
 
-// 적용한 서명이 있으면 문서에서 읽은 입력 pose와 파라미터를 그것으로 바꾼다.
-Result<void> UseAppliedSignature(Span<const AnimationGraphAppliedSignature> applied, AssetId graph,
-                                 AnimationGraphSignature& signature) noexcept {
-    for (const AnimationGraphAppliedSignature& entry : applied) {
-        if (!(entry.graph == graph)) {
-            continue;
-        }
-
-        ROCKS_ASSERT(entry.signature != nullptr);
-        signature.inputs.Clear();
-        signature.parameters.Clear();
-        if (auto copied = signature.inputs.TryAppend(entry.signature->inputs.View()); !copied) {
-            return copied;
-        }
-
-        return signature.parameters.TryAppend(entry.signature->parameters.View());
-    }
-
-    return Result<void>::Success();
-}
-
 // 불린 그래프의 정보와 서명을 모은다. out이 signatures의 원소를 가리킨다.
 Result<void> ReadCalledGraphs(ObjectRegistry& registry, const ObjectAccessContext& access,
                               const AnimationGraph& graph,
@@ -191,8 +169,8 @@ Result<void> ReadCalledGraphs(ObjectRegistry& registry, const ObjectAccessContex
             return done;
         }
 
-        if (auto used =
-                UseAppliedSignature(applied, AssetId{info.reference.asset}, *signature.Value());
+        if (auto used = UseAppliedAnimationSignature(applied, AssetId{info.reference.asset},
+                                                     *signature.Value());
             !used) {
             return used;
         }

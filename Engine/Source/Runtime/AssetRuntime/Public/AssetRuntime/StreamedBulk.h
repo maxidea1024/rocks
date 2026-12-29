@@ -212,7 +212,18 @@ public:
     // AssetManager Shutdown 뒤
     // ShuttingDown, 할당 실패 OutOfMemory.
     Result<BulkReadHandle> Read(uint64 offset, Span<uint8> destination, BulkReadPriority priority,
-                                BulkReadCallback callback, void* context) noexcept;
+                                BulkReadCallback callback, void* context) const noexcept;
+
+    // [offset, offset + destination.Size())를 읽고, 끝날 때까지 부른 스레드를 막는다. 내용을
+    // CPU에서 보는 도구와 시험이 쓴다. 게임의 프레임 안에서는 Read를 쓰고, 그리는 도중에 꼭
+    // 기다려야 하면 기다린 시간을 기록하는 AssetManager::ReadStreamedBlocking을 쓴다. worker 안에서
+    // 부르면 그 worker가 끝내야 할 읽기를 기다려 멈출 수 있으므로 부르지 않는다.
+    //
+    //   Array<uint8> bytes(allocator);
+    //   if (bytes.TryResize(bulk.Bytes()) && bulk.ReadBlocking(0, bytes.View())) { ... }
+    //
+    // 오류: Read의 즉시 오류와, 읽기 결과의 오류(BulkReadResult::error)다.
+    Result<void> ReadBlocking(uint64 offset, Span<uint8> destination) const noexcept;
 
 private:
     friend class AssetManager;

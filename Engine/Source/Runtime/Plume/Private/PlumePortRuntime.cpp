@@ -33,6 +33,12 @@ bool PlumePortRuntime::TickInstancePostSimulate(void* data, const PlumePortInsta
     return false;
 }
 
+void PlumePortRuntime::FrameEndInstance(void* data,
+                                        const PlumePortInstanceContext& context) const noexcept {
+    (void)data;
+    (void)context;
+}
+
 PlumePortTickGroups PlumePortRuntime::TickGroups(const void* data) const noexcept {
     (void)data;
     return PlumePortTickGroups{};

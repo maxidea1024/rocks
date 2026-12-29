@@ -12,6 +12,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/SkeletalMeshBakePose.h>
+#include <MeshTools/SkeletalMeshSamplingBuild.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <PolyteBuild/PolyteDag.h>
@@ -21,6 +22,7 @@
 #include <Platform/Memory.h>
 
 #include "MeshCookCommon.h"
+#include "MeshUvDensityCook.h"
 #include "SkeletalMeshClothCook.h"
 #include "SkeletalMeshCookPolyte.h"
 #include "SkeletalMeshCookPresets.h"
@@ -577,8 +579,8 @@ void ReportClothRestoreLost(const ClothCookValues* swapped, ErrorCode error) noe
 // 맞바꾸면 제자리다). 천 칸을 되돌리지 못하면 원본 천 값(원본 LOD 번호의 lodMap·정규화 전
 // boneData 등)을 잃으므로 Error 로그로 알린다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, PerPlatformInt32& savedMinLod,
-                     ClothCookValues* swapped) noexcept {
+                     ObjectHandle handle, PerPlatformInt32& savedMinLod, ClothCookValues* swapped,
+                     Span<MeshUvDensity> densities) noexcept {
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, handle);
     if (!borrowed) {
         ReportClothRestoreLost(swapped, borrowed.Error());
@@ -596,6 +598,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.renderData = Move(empty);
     mesh.polyte.Reset();
     mesh.minLod = Move(savedMinLod);
+    mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities);
     if (swapped != nullptr) {
         if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
             ReportClothRestoreLost(swapped, restored.Error());
@@ -1115,7 +1118,10 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
     // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
     // 맞바꾼다(ClothSimulation 8.9절 6).
     CookChainedBulkSource bulk(allocator, context.bulkSource);
+    Array<MeshUvDensity> densities(allocator);
     Result<void> filled = Result<void>::Success();
+    AssetDiagnosticCode fillCode = AssetDiagnosticCode::None;
+    Array<uint32> warnedRegions(allocator);
     ClothCookValues* swapped = nullptr;
     {
         auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, asset);
@@ -1134,6 +1140,20 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
         }
 
         swapped = &cloth;
+        // 슬롯의 UV 밀도다(정적 메시와 같다 — Docs/Design/TextureStreaming 5.7.1절).
+        if (device) {
+            mesh_cook::UvDensityLod uvLods[SkeletalMeshMaxLods];
+            for (usize index = 0; index < cooked.lods.Size(); ++index) {
+                uvLods[index] = mesh_cook::UvDensityLod::Of(cooked.lods[index].lod,
+                                                            cooked.lods[index].bytes.View());
+            }
+
+            filled = mesh_cook::MeasureSlotUvDensities(
+                Span<const mesh_cook::UvDensityLod>(uvLods, cooked.lods.Size()), mesh.materialSlots,
+                densities);
+            mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities.View());
+        }
+
         // 덮어쓴 값의 표까지 옮겨 둔다. 표가 남으면 패키지 쓰기가 쿠킹 LOD 번호로 옮긴 값 대신 원본
         // LOD 번호의 값을 다시 고른다(PerPlatformResolver).
         savedMinLod = Move(mesh.minLod);
@@ -1142,7 +1162,10 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
         data.lods.Clear();
         data.box = cooked.box;
         data.sphereRadius = cooked.sphereRadius;
-        filled = data.lods.TryReserve(cooked.lods.Size());
+        if (filled) {
+            filled = data.lods.TryReserve(cooked.lods.Size());
+        }
+
         for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
             CookedLod& source = cooked.lods[index];
             SkinnedRenderLod lod = Move(source.lod);
@@ -1161,6 +1184,36 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
             }
 
             (void)data.lods.TryPushBack(Move(lod));
+        }
+
+        // 표본 표·영역은 쿠킹 LOD byte로 만든다(Docs/Design/Plume 9.21.7절 — 캐시 적중도 같은
+        // byte라 너겟 형식은 그대로다. 장치 없는 프로파일은 byte가 없어 표·영역도 없다).
+        // 천 값은 위에서 맞바꿨다 — cloth.views는 이제 편집 원본(원본 LOD 번호 lodMap)을 가리키므로
+        // 렌더 LOD 번호로 옮긴 쿠킹 값(mesh.clothing)을 넘긴다.
+        if (filled && device) {
+            Array<Span<const uint8>> lodBytes(allocator);
+            Array<const ClothingData*> clothing(allocator);
+            filled = lodBytes.TryReserve(cooked.lods.Size());
+            if (filled) {
+                filled = clothing.TryReserve(mesh.clothing.Size());
+            }
+
+            for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
+                (void)lodBytes.TryPushBack(cooked.lods[index].bytes.View());
+            }
+
+            for (usize index = 0; filled && index < mesh.clothing.Size(); ++index) {
+                (void)clothing.TryPushBack(&mesh.clothing[index]);
+            }
+
+            if (filled) {
+                filled = BuildSkeletalMeshSampling(mesh, sourceLods.View(), lodBytes.View(),
+                                                   clothing.View(), allocator, data, warnedRegions);
+                // 넓이가 float 범위를 넘는 위치는 메시 내용 탓이다.
+                if (!filled && filled.Error() == ErrorCode::InvalidArgument) {
+                    fillCode = AssetDiagnosticCode::InvalidMeshData;
+                }
+            }
         }
 
         // LOD가 없으면 inverse-bind도 없다(null ref — ValidateSkeletalMesh).
@@ -1184,16 +1237,24 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
         write.bulkSource = &bulk;
         written = WriteCookedPackage(write, SkeletalMeshStreamingBulkAlignment);
     } else {
-        written = CookFail(context, AssetDiagnosticCode::None, filled.Error());
+        written = CookFail(context, fillCode, filled.Error());
     }
 
-    Result<void> restored = Restore(registry, access, asset, savedMinLod, swapped);
+    Result<void> restored =
+        Restore(registry, access, asset, savedMinLod, swapped, densities.View());
     if (!written) {
         return written;
     }
 
     if (!restored) {
         return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    // 표본 영역 경고(영역 LOD 없음·메시에 없는 뼈 필터 — detail = 영역 번호, 9.21.7절).
+    for (const uint32 region : warnedRegions) {
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::InvalidSetting, region); !warned) {
+            return CookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
     }
 
     // 8. 미적중이면 Put한다(값 byte를 옮긴다 — 쓰기가 끝난 뒤). Put 실패는 required일 때만 오류다.

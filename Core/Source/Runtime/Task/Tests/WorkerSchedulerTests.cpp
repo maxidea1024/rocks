@@ -74,6 +74,7 @@ struct ProducerContext {
     Counter* counter;
     ManualResetEvent* launch;
     bool ok = true;
+    bool queueBeyondLimit = false;
 };
 
 void SubmitMany(void* raw) noexcept {
@@ -87,7 +88,9 @@ void SubmitMany(void* raw) noexcept {
             context.ok = false;
             return;
         }
-        auto handle = context.scheduler->Submit(Move(body.Value()));
+        WorkerSubmitOptions options;
+        options.queueBeyondLimit = context.queueBeyondLimit;
+        auto handle = context.scheduler->Submit(Move(body.Value()), {}, options);
         if (!handle) {
             context.ok = false;
             return;
@@ -191,11 +194,16 @@ struct ReservedSubmission {
     PausedAllocator* allocator;
     Body body;
     ErrorCode error = ErrorCode::None;
+    bool queueBeyondLimit = false;
+    // 종료가 시작된 뒤 함께 켤 이벤트다(막아 둔 작업을 푼다).
+    ManualResetEvent* alsoRelease = nullptr;
 };
 
 void SubmitReserved(void* raw) noexcept {
     auto& context = *static_cast<ReservedSubmission*>(raw);
-    auto result = context.scheduler->Submit(Move(context.body));
+    WorkerSubmitOptions options;
+    options.queueBeyondLimit = context.queueBeyondLimit;
+    auto result = context.scheduler->Submit(Move(context.body), {}, options);
     context.error = result.Error();
 }
 
@@ -209,6 +217,9 @@ void ReleaseAfterAdmissionClosed(void* raw) noexcept {
         YieldThread();
     }
     context.allocator->release.Signal();
+    if (context.alsoRelease != nullptr) {
+        context.alsoRelease->Signal();
+    }
 }
 } // namespace
 
@@ -428,15 +439,290 @@ TEST(WorkerSchedulerCapacityAndAllocationFailurePreserveCallerFunction) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+namespace {
+
+// 한도와 상관없이 받는 제출이다.
+Result<WorkerTaskHandle> SubmitQueued(WorkerScheduler& scheduler, Body&& body,
+                                      Span<const WorkerTaskHandle> dependencies = {}) noexcept {
+    WorkerSubmitOptions options;
+    options.queueBeyondLimit = true;
+    return scheduler.Submit(Move(body), dependencies, options);
+}
+
+// 실행한 순서를 적는다.
+struct RunLog {
+    Mutex gate;
+    uint32 order[16] = {};
+    uint32 count = 0;
+
+    void Add(uint32 value) noexcept {
+        LockGuard lock(gate);
+        order[count++] = value;
+    }
+};
+
+} // namespace
+
+// 한도가 찬 뒤 queueBeyondLimit로 낸 작업은 거부되지 않고 낸 순서대로 돈다. 그동안 보통 제출은
+// CapacityExceeded다(앞지르지 않는다). 모두 끝나면 다시 제출할 수 있다.
+TEST(WorkerSchedulerQueueBeyondLimitRunsInOrder) {
+    SystemAllocator allocator;
+    {
+        ManualResetEvent entered;
+        ManualResetEvent release;
+        RunLog log;
+        WorkerScheduler scheduler(allocator);
+        OpenOnExit unblock{release};
+        REQUIRE(scheduler.Start({1, 2, 4}));
+        auto blockerBody = Body::TryCreate(allocator, [&](WorkerTaskContext&) noexcept {
+            entered.Signal();
+            CHECK(release.Wait(10000) == WaitResult::Signaled);
+        });
+        REQUIRE(blockerBody);
+        auto blocker = scheduler.Submit(Move(blockerBody.Value()));
+        REQUIRE(blocker);
+        REQUIRE(entered.Wait(10000) == WaitResult::Signaled);
+        constexpr uint32 Count = 9;
+        WorkerTaskHandle handles[Count];
+        for (uint32 index = 0; index < Count; ++index) {
+            auto body = Body::TryCreate(
+                allocator, [&log, index](WorkerTaskContext&) noexcept { log.Add(index); });
+            REQUIRE(body);
+            auto submitted = SubmitQueued(scheduler, Move(body.Value()));
+            REQUIRE(submitted);
+            handles[index] = Move(submitted.Value());
+        }
+
+        CHECK(scheduler.Stats().inFlight == Count + 1);
+        CHECK(scheduler.Stats().beyondLimit == Count - 1);
+        auto ordinary = Body::TryCreate(allocator, [](WorkerTaskContext&) noexcept {});
+        REQUIRE(ordinary);
+        CHECK(scheduler.Submit(Move(ordinary.Value())).Error() == ErrorCode::CapacityExceeded);
+        CHECK(static_cast<bool>(ordinary.Value()));
+        CHECK(scheduler.TryCreateEvent().Error() == ErrorCode::CapacityExceeded);
+        release.Signal();
+        for (WorkerTaskHandle& handle : handles) {
+            CheckTerminal(handle, WorkerTaskState::Succeeded);
+        }
+
+        REQUIRE(log.count == Count);
+        for (uint32 index = 0; index < Count; ++index) {
+            CHECK(log.order[index] == index);
+        }
+
+        CheckTerminal(blocker.Value(), WorkerTaskState::Succeeded);
+        CHECK(scheduler.Stats().inFlight == 0 && scheduler.Stats().beyondLimit == 0);
+        auto after = scheduler.Submit(Move(ordinary.Value()));
+        REQUIRE(after);
+        CheckTerminal(after.Value(), WorkerTaskState::Succeeded);
+        REQUIRE(scheduler.Shutdown());
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 한도가 외부 이벤트로 찼어도 넘어서 받은 작업은 돈다(그 작업이 이벤트를 완료한다). 넘어서 받은
+// 작업에 의존한 작업도 앞 작업이 끝난 뒤에 돈다.
+TEST(WorkerSchedulerQueueBeyondLimitRunsWhileEventsFillTheLimit) {
+    SystemAllocator allocator;
+    {
+        RunLog log;
+        WorkerScheduler scheduler(allocator);
+        REQUIRE(scheduler.Start({2, 1, 4}));
+        auto event = scheduler.TryCreateEvent();
+        REQUIRE(event);
+        ManualResetEvent release;
+        OpenOnExit unblock{release};
+        auto triggerBody = Body::TryCreate(allocator, [&](WorkerTaskContext&) noexcept {
+            CHECK(release.Wait(10000) == WaitResult::Signaled);
+            log.Add(0);
+            CHECK(event.Value().TryTrigger().Value());
+        });
+        REQUIRE(triggerBody);
+        auto trigger = SubmitQueued(scheduler, Move(triggerBody.Value()));
+        REQUIRE(trigger);
+        auto afterBody =
+            Body::TryCreate(allocator, [&](WorkerTaskContext&) noexcept { log.Add(1); });
+        REQUIRE(afterBody);
+        auto after = SubmitQueued(scheduler, Move(afterBody.Value()),
+                                  Span<const WorkerTaskHandle>(&trigger.Value(), 1));
+        REQUIRE(after);
+        CHECK(scheduler.Stats().beyondLimit == 2);
+        release.Signal();
+        CheckTerminal(after.Value(), WorkerTaskState::Succeeded);
+        CheckTerminal(event.Value().Handle(), WorkerTaskState::Succeeded);
+        CHECK(log.count == 2 && log.order[0] == 0 && log.order[1] == 1);
+        REQUIRE(scheduler.Shutdown());
+        CHECK(scheduler.Stats().beyondLimit == 0);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 한도를 넘어 받은 작업 가운데 가운데·처음·끝을 회수하면 나머지만 순서대로 돈다. 취소를 요청한
+// 작업은 body 없이 Cancelled다. record 할당이 실패한 제출은 body를 보존하고 예약을 남기지 않는다.
+TEST(WorkerSchedulerQueueBeyondLimitRevokeCancelAndOutOfMemory) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    {
+        ManualResetEvent entered;
+        ManualResetEvent release;
+        RunLog log;
+        WorkerScheduler scheduler(failing);
+        OpenOnExit unblock{release};
+        REQUIRE(scheduler.Start({1, 1, 4}));
+        auto blockerBody = Body::TryCreate(allocator, [&](WorkerTaskContext&) noexcept {
+            entered.Signal();
+            CHECK(release.Wait(10000) == WaitResult::Signaled);
+        });
+        REQUIRE(blockerBody);
+        auto blocker = scheduler.Submit(Move(blockerBody.Value()));
+        REQUIRE(blocker);
+        REQUIRE(entered.Wait(10000) == WaitResult::Signaled);
+        constexpr uint32 Count = 6;
+        WorkerTaskHandle handles[Count];
+        for (uint32 index = 0; index < Count; ++index) {
+            auto body = Body::TryCreate(
+                allocator, [&log, index](WorkerTaskContext&) noexcept { log.Add(index); });
+            REQUIRE(body);
+            auto submitted = SubmitQueued(scheduler, Move(body.Value()));
+            REQUIRE(submitted);
+            handles[index] = Move(submitted.Value());
+        }
+
+        auto lostBody = Body::TryCreate(allocator, [](WorkerTaskContext&) noexcept {});
+        REQUIRE(lostBody);
+        failing.FailOnAttempt(1);
+        CHECK(SubmitQueued(scheduler, Move(lostBody.Value())).Error() == ErrorCode::OutOfMemory);
+        failing.DisableFailure();
+        CHECK(static_cast<bool>(lostBody.Value()));
+        CHECK(scheduler.Stats().reservedSubmissions == 0);
+        CHECK(scheduler.Stats().beyondLimit == Count);
+
+        // 가운데, 처음, 끝의 순서로 회수한다.
+        const uint32 revokedOrder[] = {2, 0, 5};
+        for (const uint32 index : revokedOrder) {
+            auto revoked = handles[index].TryRevoke();
+            REQUIRE(revoked);
+            CHECK(revoked.Value());
+            CheckTerminal(handles[index], WorkerTaskState::Cancelled);
+        }
+
+        CHECK(scheduler.Stats().beyondLimit == Count - 3);
+        REQUIRE(handles[3].RequestCancel());
+        release.Signal();
+        CheckTerminal(handles[1], WorkerTaskState::Succeeded);
+        CheckTerminal(handles[3], WorkerTaskState::Cancelled);
+        CheckTerminal(handles[4], WorkerTaskState::Succeeded);
+        CHECK(log.count == 2 && log.order[0] == 1 && log.order[1] == 4);
+        REQUIRE(scheduler.Shutdown());
+        auto closed = SubmitQueued(scheduler, Move(lostBody.Value()));
+        CHECK(!closed && closed.Error() == ErrorCode::ShuttingDown);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 종료: Drain은 한도를 넘어 받은 작업까지 모두 돌리고, Cancel은 그것도 body 없이 Cancelled로
+// 끝낸다. record를 만들던 제출은 종료가 기다리고 ShuttingDown으로 거부한다(body 보존).
+TEST(WorkerSchedulerQueueBeyondLimitShutdown) {
+    SystemAllocator backing;
+    const WorkerShutdownMode modes[] = {WorkerShutdownMode::Drain, WorkerShutdownMode::Cancel};
+    for (const WorkerShutdownMode mode : modes) {
+        PausedAllocator allocator(backing);
+        ManualResetEvent entered;
+        ManualResetEvent release;
+        Counter counter;
+        WorkerScheduler scheduler(allocator);
+        OpenOnExit unblock{release};
+        REQUIRE(scheduler.Start({1, 1, 4}));
+        auto blockerBody = Body::TryCreate(backing, [&](WorkerTaskContext&) noexcept {
+            entered.Signal();
+            CHECK(release.Wait(10000) == WaitResult::Signaled);
+        });
+        REQUIRE(blockerBody);
+        auto blocker = scheduler.Submit(Move(blockerBody.Value()));
+        REQUIRE(blocker);
+        REQUIRE(entered.Wait(10000) == WaitResult::Signaled);
+        WorkerTaskHandle handles[4];
+        for (WorkerTaskHandle& handle : handles) {
+            auto body = Body::TryCreate(
+                backing, [&counter](WorkerTaskContext&) noexcept { counter.Increment(); });
+            REQUIRE(body);
+            auto submitted = SubmitQueued(scheduler, Move(body.Value()));
+            REQUIRE(submitted);
+            handle = Move(submitted.Value());
+        }
+
+        auto lateBody = Body::TryCreate(backing, [](WorkerTaskContext&) noexcept {});
+        REQUIRE(lateBody);
+        ReservedSubmission late{&scheduler, &allocator, Move(lateBody.Value())};
+        late.queueBeyondLimit = true;
+        late.alsoRelease = &release;
+        Thread submitter;
+        Thread releaser;
+        allocator.Arm();
+        REQUIRE(submitter.Start(SubmitReserved, &late) == ThreadStatus::Success);
+        if (allocator.entered.Wait(10000) != WaitResult::Signaled) {
+            Fatal("Submission never reserved storage");
+        }
+
+        CHECK(scheduler.Stats().reservedSubmissions == 1);
+        if (releaser.Start(ReleaseAfterAdmissionClosed, &late) != ThreadStatus::Success) {
+            Fatal("Could not start reserved submission releaser");
+        }
+
+        CHECK(scheduler.Shutdown(mode));
+        JoinTestThread(submitter);
+        JoinTestThread(releaser);
+        CHECK(late.error == ErrorCode::ShuttingDown && static_cast<bool>(late.body));
+        const bool drain = mode == WorkerShutdownMode::Drain;
+        for (const WorkerTaskHandle& handle : handles) {
+            CheckTerminal(handle, drain ? WorkerTaskState::Succeeded : WorkerTaskState::Cancelled);
+        }
+
+        CHECK(counter.calls == (drain ? 4u : 0u));
+        CHECK(scheduler.Stats().beyondLimit == 0 && scheduler.Stats().reservedSubmissions == 0);
+    }
+    CHECK(backing.Stats().liveAllocations == 0);
+}
+
+// 8개 스레드가 한도 2인 scheduler에 queueBeyondLimit로 32개씩 낸다. 하나도 거부되거나 사라지지
+// 않는다.
+TEST(WorkerSchedulerQueueBeyondLimitKeepsEveryConcurrentSubmission) {
+    SystemAllocator allocator;
+    {
+        WorkerScheduler scheduler(allocator);
+        REQUIRE(scheduler.Start({3, 2, 0}));
+        Counter counter;
+        ManualResetEvent launch;
+        OpenOnExit unblock{launch};
+        ProducerContext contexts[8];
+        Thread producers[8];
+        for (uint32 index = 0; index < 8; ++index) {
+            contexts[index] = {&scheduler, &allocator, &counter, &launch};
+            contexts[index].queueBeyondLimit = true;
+            REQUIRE(producers[index].Start(SubmitMany, &contexts[index]) == ThreadStatus::Success);
+        }
+
+        launch.Signal();
+        for (uint32 index = 0; index < 8; ++index) {
+            JoinTestThread(producers[index]);
+            CHECK(contexts[index].ok);
+        }
+
+        REQUIRE(scheduler.Shutdown());
+        CHECK(counter.calls == 8 * 32);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(WorkerSchedulerStartAllocationFailuresAndPartialNativeStartRollback) {
     SystemAllocator allocator;
-    for (uint64 nth = 1; nth <= 4; ++nth) {
+    for (uint64 nth = 1; nth <= 3; ++nth) {
         {
             test::NFailAllocator failing(allocator);
             failing.FailOnAttempt(nth);
             WorkerScheduler scheduler(failing);
             auto started = scheduler.Start({4, 16, 4});
-            if (nth <= 3) {
+            if (nth <= 2) {
                 CHECK(!started && started.Error() == ErrorCode::OutOfMemory);
             } else {
                 CHECK(started);

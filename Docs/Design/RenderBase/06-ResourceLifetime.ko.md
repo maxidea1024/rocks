@@ -56,7 +56,7 @@ AssetSystem A5가 쿠킹하는 텍스처 플랫폼 데이터를 렌더(GPU 업�
 - 형식·sRGB·swizzle. 모두 GraphicsTypes 값이다.
 - 기준 크기: 폭·높이, 그리고 depth(3D) 또는 slice 수(array). cube는 face 6 × cube 수다.
 - mip 수와 상주 꼬리 mip 수.
-- mip마다: 크기(폭·높이·depth), 바이트 크기(패딩 제외), 덩어리 hash(Core 공용 hash. 스트리밍 전송이 읽은 뒤 대조한다, [텍스처 스트리밍](../TextureStreaming.ko.md) 5.1절), 위치(상주 꼬리 덩어리 안의 오프셋, 또는 스트리밍 덩어리 id·오프셋).
+- mip마다: 크기(폭·높이·depth), 바이트 크기(패딩 제외), 덩어리 hash(Core 공용 hash. 스트리밍 전송이 읽은 뒤 대조한다, [텍스처 스트리밍](../TextureStreaming/05-MipTransfer.ko.md) 5.1절), 위치(상주 꼬리 덩어리 안의 오프셋, 또는 스트리밍 덩어리 id·오프셋).
 - 렌더는 상주 mip 수를 다시 계산하지 않고 메타 값을 쓴다.
 
 **바이트 배치.**
@@ -73,7 +73,7 @@ AssetSystem A5가 쿠킹하는 텍스처 플랫폼 데이터를 렌더(GPU 업�
 **스트리밍 단위와 정렬.**
 - 스트리밍 mip은 mip마다 따로 읽을 수 있는 덩어리 하나다.
 - 상주 꼬리(가장 작은 mip들)는 한 덩어리로 묶어 에셋과 함께 읽는다.
-- 상주 꼬리 mip 수는 max(설정한 최소 상주 mip 수, 형식이 요구하는 mip tail 수)이고, 쿠킹 때 정해 메타에 적는다. 최소 상주 mip 수의 기본값은 7이고, 블록 압축 형식은 가장 작은 스트리밍 mip이 블록 4×4 이상이 되도록 늘린다(UE와 같다, [텍스처 스트리밍](../TextureStreaming.ko.md) 4.3절).
+- 상주 꼬리 mip 수는 max(설정한 최소 상주 mip 수, 형식이 요구하는 mip tail 수)이고, 쿠킹 때 정해 메타에 적는다. 최소 상주 mip 수의 기본값은 7이고, 블록 압축 형식은 가장 작은 스트리밍 mip이 블록 4×4 이상이 되도록 늘린다(UE와 같다, [텍스처 스트리밍](../TextureStreaming/04-ResidencyPlan.ko.md) 4.3절).
 - 스트리밍 덩어리의 시작 오프셋은 파일 안에서 4 KiB 정렬이고 패딩은 0으로 채운다. 메타의 크기는 패딩을 뺀 실제 크기다. 나중에 unbuffered 비동기 읽기나 mmap을 쓸 여지를 남기려는 것이고, 지금 직접 I/O를 쓰지는 않는다. 상주 꼬리 덩어리 안의 mip 오프셋은 16 byte 정렬이다.
 - 덩어리를 패키지 안에 둘지 별도 파일에 둘지는 AssetSystem A1 패키지 형식이 정한다.
 
@@ -113,7 +113,7 @@ AssetSystem A5가 쿠킹하는 텍스처 플랫폼 데이터를 렌더(GPU 업�
 - 패키지 게시에서 시작한다: 쿠킹 텍스처에는 PostLoad hook이 없고(AssetSystem 12.15절 A5k), 샘플러도 쿠킹 때 정해진다. 그래서 업로드는 AssetManager 준비 callback(패키지 공개) 뒤 게임 lane이 낸다(`TextureRenderCache::Update`). 상주 수명은 그 lease가 정한다(lease를 놓기 전에 handle을 `Retire`한다).
 - CPU Availability 텍스처(AssetSystem 12.4.1절)는 쿠킹 mip을 올리지 않는다. 그리는 쪽이 내장 검정 2D(`BuiltinTexture::Black2D`)로 대체한다(UE는 쿠킹 때 작은 검정 placeholder를 GPU에 둔다 — `Engine/Private/Texture.cpp:4477–4481`). Availability는 에셋 칸이라 변환 층이 본다.
 
-**후속.** optional mip(선택 다운로드), 가상 텍스처(AssetSystem 12.4절), 플랫폼 tiling 배치. 블록 압축 형식 테이블(BC1–7·ASTC·ETC2와 GLES·Android 가용성)는 에셋 세션 압축 단계(AssetSystem 12.17절 TC1–TC5)가 정한다 — BC1·BC3·BC4·BC5는 TC2, BC6H·BC7은 TC3에서 들어왔고(위 "블록 압축 형식과 비압축 대체"), Android ASTC(TC4)가 남았다. 형식 정의·블록 크기·고정 번호표·backend 가용성은 [픽셀 형식](../PixelFormat/05-FormatList.ko.md) 5·6·8·12절이 정하고, 프로필별 형식 선택과 인코더가 에셋 세션 몫으로 남는다. 메타의 "sRGB" 항목은 픽셀 형식 결정 PX1에 따라 형식에 포함되거나 따로 남는다.
+**후속.** 가상 텍스처(AssetSystem 12.4절), 플랫폼 tiling 배치. 블록 압축 형식 테이블(BC1–7·ASTC·ETC2와 GLES·Android 가용성)는 에셋 세션 압축 단계(AssetSystem 12.17절 TC1–TC5)가 정한다 — BC1·BC3·BC4·BC5는 TC2, BC6H·BC7은 TC3에서 들어왔고(위 "블록 압축 형식과 비압축 대체"), Android ASTC(TC4)가 남았다. 형식 정의·블록 크기·고정 번호표·backend 가용성은 [픽셀 형식](../PixelFormat/05-FormatList.ko.md) 5·6·8·12절이 정하고, 프로필별 형식 선택과 인코더가 에셋 세션 몫으로 남는다. 메타의 "sRGB" 항목은 픽셀 형식 결정 PX1에 따라 형식에 포함되거나 따로 남는다.
 
 ### 6.6 손상 데이터 오류(`CorruptData`, 개정 58)
 

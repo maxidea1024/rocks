@@ -536,6 +536,24 @@ Result<void> PlumeSimulationHost::EndFrame() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> PlumeSimulationHost::RunPortFrameEnd() noexcept {
+    // 프레임 끝 일은 그 프레임의 모든 step 뒤다(전진의 step 사이에는 하지 않는다 — 9.22.4절).
+    if (advanceDepth_ > 0 || Busy()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (const UniquePtr<PlumeSystemBatch>& batch : batches_) {
+        batch->RunPortFrameEnd();
+    }
+
+    // solo 배열은 지울 때 자리를 바꾸므로 만든 차례와 다를 수 있다(결과는 차례와 무관하다).
+    for (const UniquePtr<PlumeSystemBatch>& batch : soloBatches_) {
+        batch->RunPortFrameEnd();
+    }
+
+    return Result<void>::Success();
+}
+
 bool PlumeSimulationHost::IsFrameOpen() const noexcept {
     return frameOpen_;
 }

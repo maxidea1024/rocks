@@ -14,6 +14,13 @@ inline constexpr StringView EditorTargetSuffix = "Editor";
 // 게임 출력 아래 Sparks 프로그램 목록 자리다(ScriptRuntime 33장 d-D3).
 inline constexpr StringView SparksProgramListPath = "Sparks/Program.sparkprogram.json";
 
+// 프로젝트 Editor 타깃의 출력 폴더를 out에 쓴다: `<프로젝트>/out/<호스트>-<이름 소문자>editor-<구성
+// 소문자>`(끝 구분자 없음). 인자와 오류는 SparksProgramFile과 같다.
+ROCKS_EDITORBACKEND_API Result<void> EditorTargetOutputFolder(StringView projectDirectory,
+                                                              StringView projectName,
+                                                              StringView configuration,
+                                                              StringBuilderBase& out) noexcept;
+
 // 프로젝트 Editor 타깃 출력의 Sparks 프로그램 목록 경로를 out에 쓴다(Docs/Design/ScriptRuntime/
 // 35-EI6f.ko.md 32.93절 f-D1): `<프로젝트>/out/<호스트>-<이름 소문자>editor-<구성 소문자>/Sparks/
 // Program.sparkprogram.json`. Rocks.Build `GameProjectLayout.DefaultOutput`과 같은 규칙이고

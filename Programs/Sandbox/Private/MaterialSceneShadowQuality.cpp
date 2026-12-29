@@ -117,16 +117,17 @@ ShadowMeasure Measure(const Array<uint8>& image, const Array<uint8>& unshadowed)
     return result;
 }
 
-// image의 가시도가 boxOnly × wallOnly와 다른 최댓값이다. 빛이 거의 닿지 않는 화소는 뺀다.
-double SplitDifference(const Array<uint8>& image, const Array<uint8>& boxOnly,
-                       const Array<uint8>& wallOnly, const Array<uint8>& unshadowed) noexcept {
+// image의 가시도가 first의 가시도 × second의 가시도와 다른 최댓값이다. 빛이 거의 닿지 않는 화소는
+// 뺀다. second가 unshadowed면 first와 견주는 것이다.
+double ProductDifference(const Array<uint8>& image, const Array<uint8>& first,
+                         const Array<uint8>& second, const Array<uint8>& unshadowed) noexcept {
     constexpr double MinLit = 0.05;
     double difference = 0.0;
     for (int32 y = 0; y < ShadowQualitySceneSize.y; ++y) {
         for (int32 x = 0; x < ShadowQualitySceneSize.x; ++x) {
             if (Green(unshadowed, x, y) - Emissive >= MinLit) {
                 const double expected =
-                    Visibility(boxOnly, unshadowed, x, y) * Visibility(wallOnly, unshadowed, x, y);
+                    Visibility(first, unshadowed, x, y) * Visibility(second, unshadowed, x, y);
                 difference = math::Max(difference,
                                        math::Abs(Visibility(image, unshadowed, x, y) - expected));
             }
@@ -256,7 +257,8 @@ render::RendererSystemSettings ShadowQualitySettings(ShadowQualityFrame frame) n
     return settings;
 }
 
-void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityCheck check) noexcept {
+void CheckShadowQualityScene(const Array<Array<uint8>>& images, bool readsStaticShadows,
+                             ShadowQualityCheck check) noexcept {
     const Array<uint8>& unshadowed = images[static_cast<usize>(ShadowQualityFrame::Quality0)];
     ShadowMeasure measures[ShadowQualitySunFrameCount];
     double wallError = 0.0;
@@ -313,10 +315,13 @@ void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityChe
     const double spotCenter = Measure(spotWhole, spotUnshadowed).center;
     const double boxCenter = Measure(boxOnly, spotUnshadowed).center;
     const double wallCenter = Measure(wallOnly, spotUnshadowed).center;
-    const double bakedBox = SplitDifference(imageOf(ShadowQualityFrame::SpotBakedBox), boxOnly,
-                                            wallOnly, spotUnshadowed);
-    const double movingBox = SplitDifference(imageOf(ShadowQualityFrame::SpotMovingBox), boxOnly,
-                                             wallOnly, spotUnshadowed);
+    // mask를 읽지 못하면 구운 물체도 움직이는 물체와 함께 한 번에 거른다.
+    const Array<uint8>& first = readsStaticShadows ? boxOnly : spotWhole;
+    const Array<uint8>& second = readsStaticShadows ? wallOnly : spotUnshadowed;
+    const double bakedBox =
+        ProductDifference(imageOf(ShadowQualityFrame::SpotBakedBox), first, second, spotUnshadowed);
+    const double movingBox = ProductDifference(imageOf(ShadowQualityFrame::SpotMovingBox), first,
+                                               second, spotUnshadowed);
     printf("    scene OS spot: center %.4f (box only %.4f, wall only %.4f), baked box difference "
            "%.4f, moving box difference %.4f\n",
            spotCenter, boxCenter, wallCenter, bakedBox, movingBox);
@@ -327,7 +332,10 @@ void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityChe
     check(wallCenter >= MinimumWallLit,
           "scene OS spot lights the wall when the box casts no shadow");
     check(bakedBox <= LitTolerance && movingBox <= LitTolerance,
-          "scene OS stationary spot multiplies the box and wall shadows whichever is baked");
+          readsStaticShadows
+              ? "scene OS stationary spot multiplies the box and wall shadows whichever is baked"
+              : "scene OS stationary spot without baked masks shadows the box and the wall "
+                "together");
 }
 
 } // namespace sandbox

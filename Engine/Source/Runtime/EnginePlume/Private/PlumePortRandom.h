@@ -3,6 +3,7 @@
 #include "PlumePortRandInfo.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 
@@ -62,6 +63,11 @@ public:
     float RandRange(float min, float max) noexcept;
 
     Vec3 RandomBarycentricCoord() noexcept;
+
+    // alias 표(probabilities·aliases — math::PickWeightedAlias 꼴)에서 칸 하나를 고른다. UE
+    // GetEntryIndex(Rand, Rand)의 인자 평가가 오른쪽부터라 비교 난수 r1을 먼저, 칸 난수 r0를 다음에
+    // 뽑는다(9.20.7절 alias 표 뽑기의 난수 차례 — PUD356). 빈 표면 난수 둘을 쓰고 −1이다.
+    int32 PickAlias(Span<const float> probabilities, Span<const int32> aliases) noexcept;
 
 private:
     float NextFraction() noexcept;

@@ -125,7 +125,8 @@ private:
     enum class DataState : uint8 {
         Waiting,
         Ready,
-        // 텍스처가 실패했거나 읽을 수 있는 품질이 구워지지 않았다.
+        // atlas를 잡지 못했거나(atlases가 비어 있다) 텍스처가 실패했다. 텍스처의 실패는 atlas를 쥔
+        // 채 계속 보고, 텍스처가 회복하면 Ready가 된다.
         Failed
     };
 
@@ -149,7 +150,7 @@ private:
         bool isOutdated = false;
         // 자료의 atlas가 모두 같은 품질이다.
         bool highQuality = true;
-        // LevelLightingData::atlases 순이다. 놓은 뒤에는 비어 있다.
+        // LevelLightingData::atlases 순이다. 놓았거나 잡지 못했으면 비어 있다.
         Array<Atlas> atlases;
         // 이번 훑기에서 등록부에 있었다.
         bool isSeen = false;

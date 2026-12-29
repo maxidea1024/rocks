@@ -56,7 +56,7 @@ VirtualTextureStatusQueries MakeStatusQueries(ShellExtensions* extensions) noexc
         return document != nullptr ? document->Revision() : uint64{0};
     });
     queries.drawsVirtualTextures = Delegate<bool()>::CreateLambda([extensions]() noexcept {
-        const ShellSceneRendering* const scenes = extensions->Scenes();
+        ShellSceneRendering* const scenes = extensions->Scenes();
         return scenes != nullptr &&
                render::RuntimeVirtualTextureGpu::IsDeviceSupported(scenes->Device()) &&
                render::RendererSystemSettingsFromCVars().virtualTexture.enabled;
@@ -117,7 +117,7 @@ public:
             textureDetails_.Register(inspector->ClassLayouts(),
                                      VirtualTextureInfoRows::FindDevice::CreateLambda(
                                          [extensions]() noexcept -> const graphics::Device* {
-                                             const ShellSceneRendering* const scenes =
+                                             ShellSceneRendering* const scenes =
                                                  extensions->Scenes();
                                              return scenes != nullptr ? &scenes->Device() : nullptr;
                                          }));

@@ -388,7 +388,7 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
    | Sync Markers | — | — | 동기 마커 | — |
 
    UE의 스켈레톤은 알림과 마커의 이름 목록도 갖지만 Rocks의 `Skeleton`에는 그 목록이 없다. 뼈대마다 쓰는 이름은 태그에서 모은다. PoseAsset은 생기면 더한다. 클립의 transform 커브는 본의 이름이라 다루지 않는다(UE는 Float 커브만 다룬다).
-2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. morph는 쿠킹이 읽지 않는 원본의 것도 넣는다: 이름을 바꿀 때 함께 바뀐다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
+2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. 클립에는 이름이 아닌 태그 `Animation.Additive`도 있다(애니메이션 블렌드 10.6.2절). 이름을 모을 때는 위 네 키만 본다. morph는 쿠킹이 읽지 않는 원본의 것도 넣는다: 이름을 바꿀 때 함께 바뀐다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
 3. **머티리얼 파라미터.** UE는 스킨 메시의 태그에 머티리얼의 스칼라 파라미터 이름을 넣는다. 머티리얼을 고치고 메시를 다시 저장하지 않으면 낡는다. Rocks는 머티리얼이 자기 그래프의 스칼라 파라미터 이름을 `Material.ScalarParameter`로 쓰고, 찾을 때 색인의 의존을 따라 메시 → 머티리얼(인스턴스면 부모의 끝)로 잇는다. 스칼라 파라미터는 ScalarParameter와 CurveAtlasRowParameter 노드다. 머티리얼 함수 안의 파라미터는 다루지 않는다: 함수는 여러 머티리얼이 함께 쓴다(UE는 찾기만 하고 바꾸지 못한다). 대소문자만 다른 파라미터는 번역이 하나로 보므로 처음 나온 글 하나로 모으고, 바꾸고 지울 때도 함께 고친다.
 4. **이름 바꾸기 계획.** 에셋 하나의 이름들과 찾는 글·바꿀 글·조건을 받아 (앞 이름, 새 이름)의 목록과 거절한 것의 목록을 만드는 순수 함수다. 에셋마다 다음 규칙을 쓴다.
    - 전체 일치면 이름을 바꿀 글로 바꾼다. 부분 일치면 이름 안의 찾는 글을 모두 바꾼다. 대소문자를 가리지 않으면 ASCII 대소문자를 무시한다(`Name`과 같다).

@@ -109,7 +109,7 @@ FontCodePointRange  { uint32 first; uint32 last; }     // 닫힌 구간, first �
 | LazyLoad | 패키지 옆 **sidecar bulk**(패키지 로드가 읽지 않는다 — FP1, 에셋 시스템 20장. 압축하지 않는다) | 처음 쓸 때 entry 전체를 읽는다. 기본은 동기, `ui.font.async_lazy_load`면 비동기(4.5절) |
 | Stream | sidecar bulk(임의 위치 읽기) | face를 열 때 범위 읽기 handle을 만들고 FreeType 스트림 콜백이 필요한 범위만 읽는다 |
 
-- UE는 Inline이 아니면 패키지 옆 `.ufont` 파일을 따로 쓴다(1.2절). Rocks는 같은 패키지 안의 지연 bulk entry로 둔다(FD8). 텍스처 mip 스트리밍도 "덩어리가 패키지 안인지 별도 파일인지"를 AssetSystem이 정하기로 했다([텍스처 스트리밍](../TextureStreaming.ko.md) 5.4절). 글꼴은 그 결정을 그대로 따른다. 지금 쿠킹 패키지 v1 로더는 패키지 전체를 읽으므로(에셋 시스템 5.7절 6) 지연 entry가 선행 조건이다(10.1절 FP1).
+- UE는 Inline이 아니면 패키지 옆 `.ufont` 파일을 따로 쓴다(1.2절). Rocks는 같은 패키지 안의 지연 bulk entry로 둔다(FD8). 텍스처 mip 스트리밍도 "덩어리가 패키지 안인지 별도 파일인지"를 AssetSystem이 정하기로 했다([텍스처 스트리밍](../TextureStreaming/05-MipTransfer.ko.md) 5.4절). 글꼴은 그 결정을 그대로 따른다. 지금 쿠킹 패키지 v1 로더는 패키지 전체를 읽으므로(에셋 시스템 5.7절 6) 지연 entry가 선행 조건이다(10.1절 FP1).
 - Stream entry를 압축하지 않는 이유: FreeType은 glyph 하나를 위해 `glyf`·`CFF ` 표의 작은 범위를 읽는다. 블록 압축(256 KiB)이면 범위마다 블록 전체를 풀어야 한다. sidecar는 LazyLoad에서도 압축하지 않는다(에셋 시스템 20.1절 — 개정 4에서 바로잡음).
 - 거리장 geometry는 쿠킹 데이터에 담지 않는다. UE는 `.ufont`에 함께 두지만, Rocks는 실행 중에 뽑아 푼다(14.8절).
 - 서버 타깃 쿠킹은 원본 byte를 담지 않는다(5.4절).

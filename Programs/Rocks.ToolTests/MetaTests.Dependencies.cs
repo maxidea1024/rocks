@@ -36,6 +36,32 @@ internal static partial class MetaTests
             Verify.That(files.Any(file => file.EndsWith("Included.h", StringComparison.OrdinalIgnoreCase)), "the opened header must be recorded: " + string.Join(", ", files));
             Verify.That(!files.Any(file => Path.GetFileName(file) is "-" or "<stdin>"), "standard input must not be recorded");
         });
+        // 명령줄이 호스트 한도를 넘으면 응답 파일로 넘기고, 연 파일도 그대로 적는다.
+        suite.Add("Meta.ClangInvocationPassesLongCommandsThroughResponseFile", async () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write("마지막 폴더/Included.h", "struct Included { int value; };\n");
+            string resolved = NativeEnvironment.FindExecutable(compiler, environment);
+            bool clangCl = Path.GetFileNameWithoutExtension(resolved).Contains("clang-cl", StringComparison.OrdinalIgnoreCase);
+            List<string> arguments = clangCl
+                ? ["--no-default-config", "/nologo", "/TP", "/clang:-fsyntax-only", "/DNAME=\"a b\\\\c\""]
+                : ["-x", "c++", "-fsyntax-only", "-DNAME=\"a b\\\\c\""];
+            for (int index = 0; index < 400; ++index)
+            {
+                arguments.Add((clangCl ? "/I" : "-I") + temporary.FilePath($"{index:D3}-" + new string('d', 400)));
+            }
+
+            arguments.AddRange([(clangCl ? "/I" : "-I") + temporary.FilePath("마지막 폴더"), "-"]);
+            Verify.That(ResponseFile.ExceedsHostLimit(resolved, arguments), "the command must exceed the limit");
+            MetaRunRecorder recorder = MetaRunRecorder.Begin();
+            ProcessResult result = await ClangInvocation.RunAsync(new(resolved, arguments, temporary.Root, environment,
+                "#include \"Included.h\"\nstatic_assert(sizeof(NAME) == 6 && NAME[3] == '\\\\');\nIncluded value;\n", ProbeTimeout), clangCl);
+            Verify.Equal(0, result.ExitCode, result.StdErr);
+            string record = temporary.FilePath("record.json");
+            recorder.WriteDependencyRecord(record);
+            Verify.That(JsonNode.Parse(File.ReadAllText(record))!["files"]!.AsArray().Any(node =>
+                node!.GetValue<string>().EndsWith("Included.h", StringComparison.OrdinalIgnoreCase)), "the opened header must be recorded");
+        });
         suite.Add("Meta.ClangInvocationRejectsMissingDepfile", async () =>
         {
             using TemporaryDirectory temporary = new();

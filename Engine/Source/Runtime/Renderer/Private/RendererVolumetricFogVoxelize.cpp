@@ -386,6 +386,7 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         MaterialDraw& bound = *drawMaterial.Value();
         bound.slotMap = shaders.slotMap;
         bound.resourceMap = shaders.resourceMap.Get();
+        bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
         bound.constants = particleSet != nullptr
                               ? buffers.particleMaterialConstants[particle->materialSet]
                               : material->constants;

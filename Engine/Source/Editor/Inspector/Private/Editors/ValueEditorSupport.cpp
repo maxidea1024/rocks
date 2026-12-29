@@ -381,6 +381,18 @@ Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& ou
     return Result<void>::Success();
 }
 
+Result<Text> HiddenEnumeratorText(const EnumSchema& schema, int64 value) noexcept {
+    for (usize index = 0; index < schema.values.Size(); ++index) {
+        const EnumeratorSchema& enumerator = schema.values[index];
+        if (enumerator.value == value &&
+            (enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0) {
+            return EnumeratorDisplayName(schema, index);
+        }
+    }
+
+    return Result<Text>::Success(Text{});
+}
+
 Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
                                   Allocator& allocator) noexcept {
     const FieldHandle child = parent.Child(member);

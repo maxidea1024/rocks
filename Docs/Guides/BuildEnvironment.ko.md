@@ -146,7 +146,8 @@ NDK는 `-p:AndroidNdk=<경로>`, `adb`는 `-p:Adb=<경로>`로 한 번만 바꿀
 
 ## 7. 선택 작업
 
-**커밋 전 검사.** 첫 빌드 뒤에 쓸 수 있다. `format`에 `--write`를 붙이면 고친다.
+**커밋 전 검사.** 첫 빌드 뒤에 쓸 수 있다. `format`에 `--write`를 붙이면 고친다. `policy`는 검사 넷을 함께 돌린다. 수를 바꾸려면
+`--jobs <수>`를 붙인다. 출력 순서는 이 수와 상관없이 같다.
 
 ```powershell
 dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .

@@ -45,6 +45,8 @@ ROCKS_UIWORLD_API RuntimeRenderTargetId RuntimeRenderTargetOf(UiAssetKey key) no
 //   텍스처도 2D만 받는다(UI 셰이더 — cube·배열·volume 칸은 InvalidArgument).
 // - 실패는 키마다 Warning 한 번이고, 마지막 lease가 풀릴 때까지 다시 읽지 않는다. 에셋이 새 판이
 //   되면 다시 판정한다.
+// - 늦게 온 mip: Ready인 텍스처의 상주 mip이 바뀌면(읽지 못했던 선택 mip을 다시 올렸을 때) id와
+//   handle은 그대로고, 그 텍스처를 그리는 창과 보관 표면이 다시 그려진다.
 // - 새 판(Docs/Design/RocksStrata 49.3절 — 에디터에서 에셋을 다시 저장하거나 고칠 때): 두 캐시가
 //   보이는 판을 바꾸면 다음 Update가 따라간다. 텍스처는 UI id가 그대로고 handle만 바뀐다.
 //   머티리얼은 새 id로 다시 만든다(저장하지 않은 기본값이 바뀌어도 같다). 이미 만든 동적 인스턴스는
@@ -128,9 +130,12 @@ private:
         Vec2 size{};
         // 텍스처의 거리장 메타다(거리장이 아니면 spread 0).
         UiAssetDistanceField distanceField{};
-        // 마지막으로 판정한 캐시의 판이다(텍스처는 handle, 머티리얼은 MaterialRenderInfo::version).
-        // 캐시 값이 이것과 다르면 다시 판정한다.
+        // 마지막으로 판정한 캐시의 판이다(텍스처는 handle과 상태와 맨 위 mip, 머티리얼은
+        // MaterialRenderInfo::version). 캐시 값이 이것과 다르면 다시 판정한다. 읽지 못했던 mip을
+        // 다시 올려 성공하면 handle은 그대로다. 상태가 바뀌거나, 선택 mip이면 맨 위 mip만 바뀐다.
         render::RenderHandle seenHandle{};
+        TextureRenderState seenState = TextureRenderState::Loading;
+        uint32 seenBaseMip = 0;
         // UI 렌더러에 알린 텍스처 내용의 번호다(TextureRenderInfo::contentRevision).
         uint64 contentRevision = 0;
         uint64 seenVersion = 0;

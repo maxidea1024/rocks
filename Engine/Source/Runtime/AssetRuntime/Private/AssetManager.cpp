@@ -1016,7 +1016,7 @@ Result<void> AssetManager::ReadStreamedBlocking(const StreamedBulk& bulk, uint64
         return Result<void>::Failure(start.Error());
     }
 
-    auto read = impl.streamed->ReadBlocking(bulk.file_, bulk.offset_ + offset, destination);
+    auto read = bulk.ReadBlocking(offset, destination);
     impl.loader->EndSyncWait(start.Value(), asset, site);
     return read;
 }

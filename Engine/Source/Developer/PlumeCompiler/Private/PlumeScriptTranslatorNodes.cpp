@@ -48,40 +48,8 @@ bool NodeFindIn(Span<const StringView> names, StringView name, usize count, uint
     return false;
 }
 
-// 성분 이름의 성분 번호(float → int32 → half 순서)다. 없으면 false.
-bool NodeComponentIndex(PlumeTypeId type, StringView name, uint32& out) noexcept {
-    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
-    if (layout == nullptr || !layout->IsDataSetType()) {
-        return false;
-    }
-
-    const usize count =
-        layout->floatOffsets.Size() + layout->int32Offsets.Size() + layout->halfOffsets.Size();
-    if (layout->typeClass == PlumeTypeClass::Struct) {
-        // struct는 스칼라 성분의 이름이다(성분 순서 — float 성분, int32 성분).
-        uint32 floatIndex = 0;
-        uint32 intIndex = 0;
-        for (const PlumeStructMember& member : PlumeTypeRegistry::StructMembers(type)) {
-            const PlumeTypeLayout* memberLayout = PlumeTypeRegistry::Layout(member.type);
-            if (memberLayout == nullptr) {
-                return false;
-            }
-
-            const uint32 floats = static_cast<uint32>(memberLayout->floatOffsets.Size());
-            const uint32 ints = static_cast<uint32>(memberLayout->int32Offsets.Size());
-            if (member.name == name && floats + ints == 1) {
-                out = floats == 1 ? floatIndex
-                                  : static_cast<uint32>(layout->floatOffsets.Size()) + intIndex;
-                return true;
-            }
-
-            floatIndex += floats;
-            intIndex += ints;
-        }
-
-        return false;
-    }
-
+// 내장(struct가 아닌) 타입 성분 이름의 타입 안 성분 번호다. 없으면 false.
+bool NodeBuiltinIndex(PlumeTypeId type, StringView name, usize count, uint32& out) noexcept {
     if (count == 1) {
         out = 0;
         return name == NodeScalarComponent;
@@ -96,6 +64,113 @@ bool NodeComponentIndex(PlumeTypeId type, StringView name, uint32& out) noexcept
     }
 
     return NodeFindIn(Span<const StringView>(NodeVectorComponents), name, count, out);
+}
+
+// struct 안 값(type)의 path 성분 번호를 부모 값 성분 차례로 out 끝에 더한다. floatBase·intBase는
+// 이 값의 float·int32 성분이 부모 값 성분 차례에서 시작하는 번호다(struct 값은 float 성분 다음
+// int32 성분 — 필드마다 제 float·int32 성분이 그 구역 안에 차례로 있다). half 성분은 struct
+// 필드로 옮기지 않는다(false). 결과: 찾으면 참, 모르는 이름·half면 거짓, 할당 실패 OutOfMemory.
+Result<bool> NodeMemberPath(PlumeTypeId type, StringView path, uint32 floatBase, uint32 intBase,
+                            Array<uint32>& out) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr || !layout->IsDataSetType() || !layout->halfOffsets.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    const uint32 floats = static_cast<uint32>(layout->floatOffsets.Size());
+    const uint32 ints = static_cast<uint32>(layout->int32Offsets.Size());
+    if (path.IsEmpty()) {
+        for (uint32 index = 0; index < floats + ints; ++index) {
+            const uint32 component = index < floats ? floatBase + index : intBase + index - floats;
+            if (auto pushed = out.TryPushBack(component); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    // 첫 점 앞이 이 값의 이름, 뒤가 그 안의 경로다(빈 이름·빈 나머지는 모르는 경로).
+    StringView head = path;
+    StringView rest;
+    const bool dotted = path.Split(".", head, rest, StringComparison::CaseSensitive);
+    if (head.IsEmpty() || (dotted && rest.IsEmpty())) {
+        return Result<bool>::Success(false);
+    }
+
+    if (layout->typeClass != PlumeTypeClass::Struct) {
+        uint32 index = 0;
+        if (!rest.IsEmpty() || !NodeBuiltinIndex(type, head, floats + ints, index)) {
+            return Result<bool>::Success(false);
+        }
+
+        const uint32 component = index < floats ? floatBase + index : intBase + index - floats;
+        if (auto pushed = out.TryPushBack(component); !pushed) {
+            return Result<bool>::Failure(pushed.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    uint32 floatsBefore = 0;
+    uint32 intsBefore = 0;
+    for (const PlumeStructMember& member : PlumeTypeRegistry::StructMembers(type)) {
+        const PlumeTypeLayout* memberLayout = PlumeTypeRegistry::Layout(member.type);
+        if (memberLayout == nullptr) {
+            return Result<bool>::Success(false);
+        }
+
+        if (member.name == head) {
+            return NodeMemberPath(member.type, rest, floatBase + floatsBefore, intBase + intsBefore,
+                                  out);
+        }
+
+        floatsBefore += static_cast<uint32>(memberLayout->floatOffsets.Size());
+        intsBefore += static_cast<uint32>(memberLayout->int32Offsets.Size());
+    }
+
+    return Result<bool>::Success(false);
+}
+
+// Convert 연결 성분 경로 path(UE FNiagaraConvertConnection 경로를 점으로 이은 글 — 빈 글은 값
+// 전체)의 성분 번호를 값 성분 차례(float → int32 → half)로 out에 쓴다(06.12.4절 PUD407). 값 전체는
+// half까지 모든 성분이다. 내장 타입은 성분 이름 하나(X·R·Index·Value), struct는 필드 이름과 그
+// 안의 경로(BaryCoord·BaryCoord.X)다. 결과: 찾으면 참, 모르는 경로는 거짓, 할당 실패 OutOfMemory.
+Result<bool> NodeComponentPath(PlumeTypeId type, StringView path, Array<uint32>& out) noexcept {
+    out.Clear();
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr || !layout->IsDataSetType()) {
+        return Result<bool>::Success(false);
+    }
+
+    const uint32 floats = static_cast<uint32>(layout->floatOffsets.Size());
+    const uint32 ints = static_cast<uint32>(layout->int32Offsets.Size());
+    const uint32 count = floats + ints + static_cast<uint32>(layout->halfOffsets.Size());
+    if (path.IsEmpty()) {
+        for (uint32 index = 0; index < count; ++index) {
+            if (auto pushed = out.TryPushBack(index); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    if (layout->typeClass != PlumeTypeClass::Struct) {
+        // 내장 타입은 성분 차례 그대로다(half 벡터 포함).
+        uint32 index = 0;
+        if (!NodeBuiltinIndex(type, path, count, index)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (auto pushed = out.TryPushBack(index); !pushed) {
+            return Result<bool>::Failure(pushed.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    return NodeMemberPath(type, path, 0, floats, out);
 }
 
 } // namespace
@@ -550,15 +625,19 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     } else if (updateAttribute) {
         // FailIfPreviouslyNotSet은 앞선 쓰기(이 단계 사슬 쓰기·입자 생성 사슬 쓰기 — 합성이 넘긴
         // 이름)가 있어야 한다(규칙 7 — 진단은 PU17). 입구가 푸는 읽기는 진단하지 않는다(UE
-        // bIgnoreDefaultSetFirst).
+        // bIgnoreDefaultSetFirst). 수식 속성은 원본 이름으로 찾는다(PUD409 — UE
+        // GetSourceForPreviousValue).
+        const bool checked = !entry && graphMode == PlumeDefaultMode::FailIfPreviouslyNotSet;
+        const Name search = checked ? FailIfNotSetSearchName(name, aliasedText, id, key) : name;
         uint32 written = FrontNone;
-        bool set = entry || graphMode != PlumeDefaultMode::FailIfPreviouslyNotSet ||
-                   LatestWrite(head, name, written);
+        bool set = !checked || (!search.IsNone() && LatestWrite(head, search, written));
         for (const Name spawned : request_.spawnWrittenAttributes) {
-            set = set || spawned == name;
+            set = set || (!search.IsNone() && spawned == search);
         }
 
-        if (!set) {
+        if (search.IsNone()) {
+            value = ErrorValue();
+        } else if (!set) {
             NameLease keyLease;
             Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, NameText(key, keyLease));
             value = ErrorValue();
@@ -1296,6 +1375,8 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
         // 연결의 toPin은 출력 목록 이름(표시 이름)이다. 입력과 같은 이름인 출력은 키가
         // "<이름>#Out"이라 키와 다르다(PUD115).
         const StringView outputText = output.displayName;
+        Array<uint32> fromParts(allocator_);
+        Array<uint32> toParts(allocator_);
         bool failed = false;
         for (usize index = 0; index < connections.Value().Count() && !failed; ++index) {
             auto connection = connections.Value().Element(index);
@@ -1352,18 +1433,39 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
                 continue;
             }
 
-            uint32 from = 0;
-            uint32 to = 0;
-            if (!NodeComponentIndex(inputType.type, fromComponent.Value(), from) ||
-                !NodeComponentIndex(outputType.type, toComponent.Value(), to) ||
-                from >= source.Size() || to >= components.Size()) {
+            // 성분 경로(스칼라 하나·struct 필드·한쪽이 값 전체 — PUD407): 두 경로의 성분 수가
+            // 같아야 하고 차례대로 옮긴다. subject는 풀지 못한 쪽 경로다.
+            auto from = NodeComponentPath(inputType.type, fromComponent.Value(), fromParts);
+            auto to = from && from.Value()
+                          ? NodeComponentPath(outputType.type, toComponent.Value(), toParts)
+                          : Result<bool>::Success(false);
+            if (!from || !to) {
+                outOfMemory_ = true;
+                return true;
+            }
+
+            // 근원 쪽(풀지 못함·값 성분 범위 밖)이 먼저 subject다.
+            bool fromFits = from.Value();
+            for (usize part = 0; fromFits && part < fromParts.Size(); ++part) {
+                fromFits = fromParts[part] < source.Size();
+            }
+
+            bool fits = fromFits && to.Value() && fromParts.Size() == toParts.Size();
+            for (usize part = 0; fits && part < toParts.Size(); ++part) {
+                fits = toParts[part] < components.Size();
+            }
+
+            if (!fits) {
                 Report(PlumeCompileMessageCode::InvalidComponent, graphNode.id, output.key,
-                       fromComponent.Value());
+                       fromFits ? toComponent.Value() : fromComponent.Value());
                 failed = true;
                 continue;
             }
 
-            components[to] = ConvertComponent(source[from], types[to]);
+            for (usize part = 0; part < fromParts.Size(); ++part) {
+                components[toParts[part]] =
+                    ConvertComponent(source[fromParts[part]], types[toParts[part]]);
+            }
         }
 
         AddOutput(node, output.key,

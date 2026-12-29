@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-25 · 개정 27 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-29 · 개정 28 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -72,3 +72,4 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 25 | 2026-12-22 | 2.3·2.4절(Strata 29장 ST6d8b): 숫자 struct 판정이 컨테이너 멤버의 원소·Map 값을 본다(`PerPlatformFloat`·`PerPlatformInt32`에 범위·단위), 편집 명령은 경로의 모든 필드 범위로 자른다(벡터 성분 쓰기가 바깥 필드 범위를 놓치던 것). 텍스처 `downscale` 0–8(5.30절), `SkinWeightProfileInfo::defaultProfileFromLod` 0 이상 |
 | 26 | 2026-12-25 | 5.18절 `SimpleCollision`과 형상 struct, 5.31절 `sockets`·`simpleCollision` 노출(MeshEditor 16.4·16.5절): 노출하지 않은 필드는 편집 명령이 거부해 Collision 메뉴와 Socket Manager가 고치지 못했다. 형상은 UE처럼 Collision 범주의 "Primitives"로 보인다 |
 | 27 | 2026-12-23 | 3.6절(지형 TN7b3): `InlineToggle` bool을 보이는 필드가 따로 있으면 같은 bool을 읽는 필드에 `NoInlineToggle`을 쓸 수 있다(UE `HideEditConditionToggle`). RMC3413은 보이는 필드가 하나도 없을 때만 난다 |
+| 28 | 2026-12-29 | 5.32절(Plume PU8g4a): SkeletalMesh `samplingRegions`, SkeletalMeshSourceLod `supportUniformlyDistributedSampling`(UE 조건 `bAllowCPUAccess`는 없음 — PUD364), SkeletalMeshSamplingRegion·MaterialFilter·BoneFilter 표를 더하고 "Rocks에 없는 UE 필드"에서 `SamplingInfo`·`bSupportUniformlyDistributedSampling`을 뺌 |

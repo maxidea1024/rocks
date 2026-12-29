@@ -169,8 +169,8 @@ Result<void> ShellSceneConnection::Build(AssetPrepareService& service,
         return ShellSceneStageFailure(stage, "asset manager", made.Error());
     }
 
-    auto textures = UniquePtr<TextureRenderCache>::TryMake(allocator_, allocator_, *manager_,
-                                                           scenes_.Lane(), scenes_.Device());
+    auto textures = UniquePtr<TextureRenderCache>::TryMake(
+        allocator_, allocator_, *manager_, scenes_.Lane(), scenes_.Device(), scheduler_.Get());
     if (!textures) {
         return ShellSceneStageFailure(stage, "texture cache", textures.Error());
     }

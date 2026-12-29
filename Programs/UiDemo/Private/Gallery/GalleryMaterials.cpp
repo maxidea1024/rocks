@@ -177,7 +177,7 @@ bool GalleryMaterials::FindCookedRoot(StringView override, String& root) noexcep
 
 Result<void> GalleryMaterials::Load(ModuleLoader& modules, StringView root,
                                     LaneUiRenderer& renderer, render::RenderLane& lane,
-                                    const graphics::Device& device) noexcept {
+                                    graphics::Device& device) noexcept {
     auto fail = [this](StringView step, ErrorCode error) noexcept {
         Log::Error(LogUiDemo,
                    "Gallery UI materials could not load ({Step}: {Error}); re-cook "
@@ -377,7 +377,7 @@ Result<void> GalleryMaterials::KeepResident(GalleryAsset asset, TypeId type) noe
 }
 
 Result<void> GalleryMaterials::StartAssetBrushes(LaneUiRenderer& renderer, render::RenderLane& lane,
-                                                 const graphics::Device& device) noexcept {
+                                                 graphics::Device& device) noexcept {
     EngineAssetsSubsystem* assets = engine_->GetSubsystem<EngineAssetsSubsystem>();
     AssetManager& manager = assets->Manager();
     const CookedManifest& manifest = assets->Manifest();

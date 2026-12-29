@@ -474,6 +474,41 @@ TEST(RenderTerrainVirtualTextures_FollowsMaterials) {
     CHECK(bench.IsOne(0.0, 126.0));
 }
 
+// 텍스처의 그림이 늦게 바뀌면 다시 그린다. 값만 바뀐 갱신과, 가상 텍스처에 내는 출력이 없는
+// 머티리얼은 아니다.
+TEST(RenderTerrainVirtualTextures_RedrawsWhenATextureArrivesLate) {
+    for (const uint8 outputs : {uint8{0}, uint8{1}}) {
+        VirtualTextureBench bench;
+        REQUIRE(bench.ready);
+        renderer_test::TestMaterialOptions options;
+        options.usesTexture = true;
+        options.virtualTextureOutputs = outputs;
+        renderer_test::TestMaterial paint(bench.allocator, options);
+        REQUIRE(paint.ready && bench.materials.table.Add(TwoSidedMaterialId, paint.Desc()).IsOk());
+        TerrainRenderDesc desc = PaintedAt(0.0);
+        desc.materials = Span<const RenderMaterialId>(&TwoSidedMaterialId, 1);
+        REQUIRE(bench.Add(0, desc) && bench.Step());
+        CHECK(bench.IsClean());
+
+        RenderMaterialUpdate update;
+        update.id = TwoSidedMaterialId;
+        update.parameters = paint.parameters.View();
+        update.textures = paint.textures.View();
+        update.textureExtents = paint.textureExtents.View();
+        paint.textures[0] = RenderTextureRef{SlotHandle{8, 1}};
+        REQUIRE(bench.materials.table.Update(update));
+        REQUIRE(bench.Step());
+        CHECK(bench.IsClean());
+
+        update.lateTextureRevision = 1;
+        for (const bool isFirst : {true, false}) {
+            REQUIRE(bench.materials.table.Update(update));
+            REQUIRE(bench.Step());
+            CHECK(isFirst && outputs != 0 ? bench.IsOne(0.0, 126.0) : bench.IsClean());
+        }
+    }
+}
+
 // 숨기고 보이는 것은 빼고 더하는 것이다. 고른 component는 먼저 그린다.
 TEST(RenderTerrainVirtualTextures_FollowsVisibilityAndSelection) {
     VirtualTextureBench bench;

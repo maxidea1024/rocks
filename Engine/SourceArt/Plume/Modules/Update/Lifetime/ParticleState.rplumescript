@@ -13,7 +13,7 @@
       "version.minor": 2,
       "libraryVisibility": "Library",
       "category": "Lifetime",
-      "description": "Manages Particle Age/Lifetime.\r\n\r\nTakes the current Particles.Age attribute and updates it by adding Engine.DeltaTime. \r\n\r\nIf \"Enable Particle Lifetime Looping\" is set and \"Kill Particles When Lifetime Has Elapsed\" is unset then Particles.Age will wrap around to 0 after exceeding Particles.Lifetime.  \r\n\r\nElse if \"Kill Particles When Lifetime Has Elapsed\" is disabled the particle lives indefinitely.\r\n\r\nOtherwise the particle is killed when Particles.Age exceeds Particles.Lifetime.\r\n\r\nA normalized version of Particles.Age is stored in Particles.NormalizedAge, where a value 0.0 is the birth of the particle and 1.0 is a full lifetime. This is convenient in animated ranges.",
+      "description": "Manages Particle Age/Lifetime.\n\nTakes the current Particles.Age attribute and updates it by adding Engine.DeltaTime. \n\nIf \"Enable Particle Lifetime Looping\" is set and \"Kill Particles When Lifetime Has Elapsed\" is unset then Particles.Age will wrap around to 0 after exceeding Particles.Lifetime.  \n\nElse if \"Kill Particles When Lifetime Has Elapsed\" is disabled the particle lives indefinitely.\n\nOtherwise the particle is killed when Particles.Age exceeds Particles.Lifetime.\n\nA normalized version of Particles.Age is stored in Particles.NormalizedAge, where a value 0.0 is the birth of the particle and 1.0 is a full lifetime. This is convenient in animated ranges.",
       "moduleUsageMask": 160,
       "numericOutputTypeSelection": "Largest",
       "changeNote": "FirstFrame should now be more stable and don't produce double FirstFrames",

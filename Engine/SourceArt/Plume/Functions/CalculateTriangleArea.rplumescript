@@ -1,0 +1,499 @@
+// CalculateTriangleArea: mesh sampling function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 44c110f2-0e1f-4fe4-8eb6-6a6c27d8fe6c.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "c30ad740-edce-4f1d-9ad3-8f451890257d",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Math",
+      "description": "Calculates the area of a triangle using Heron's formula.",
+      "moduleUsageMask": 4095,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "12c17c16-8f2a-54e8-aad5-b3baca7da893",
+    "graphs": [
+      {
+        "id": "12c17c16-8f2a-54e8-aad5-b3baca7da893",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "8ff53b8b-c689-5b2c-b884-187883e993b9",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Area",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1248.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "7f725551-62f2-5537-9870-449ea0bd390f",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Side A Length",
+                "type": "float",
+                "defaultValue": "AACAPw==",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -800.0,
+              "y": 192.0
+            }
+          },
+          {
+            "id": "95d857ef-a155-59f9-8c8d-3e16feb1bd4a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Side B Length",
+                "type": "float",
+                "defaultValue": "AACAPw==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -800.0,
+              "y": 304.0
+            }
+          },
+          {
+            "id": "11d459c8-b591-5e09-9d62-16b345d2aa33",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Side C Length",
+                "type": "float",
+                "defaultValue": "AACAPw==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -800.0,
+              "y": 416.0
+            }
+          },
+          {
+            "id": "9de1ac4d-da72-5f4e-9e54-a8be28b218e9",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": -512.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "9e73b151-86fe-5103-a850-3bb6c184ba1b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": -288.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "9ae7fb00-3b25-5724-ab7b-f25eb37419f9",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -128.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "b098cd08-f10b-5500-a67b-86e7e2db32d4",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Sqrt"
+              }
+            },
+            "layout": {
+              "x": 1056.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "a0402c1a-66f1-5dfb-ad08-a61610ff6a1f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 384.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "c191022c-9426-5e36-8594-e0a42b393814",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 608.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "579a0299-4f55-54c8-b208-2dbd81e0967a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 864.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "2ab41cb7-c81d-57e9-b67e-8dff07d13865",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 144.0,
+              "y": 176.0
+            }
+          },
+          {
+            "id": "6695b2f0-508b-5154-b78a-d9813c42d354",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 144.0,
+              "y": 288.0
+            }
+          },
+          {
+            "id": "a837051f-9ed4-56b5-985f-7f79dbe03e93",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 144.0,
+              "y": 400.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "b098cd08-f10b-5500-a67b-86e7e2db32d4",
+              "Result"
+            ],
+            "to": [
+              "8ff53b8b-c689-5b2c-b884-187883e993b9",
+              "Area"
+            ]
+          },
+          {
+            "from": [
+              "7f725551-62f2-5537-9870-449ea0bd390f",
+              "Output"
+            ],
+            "to": [
+              "9de1ac4d-da72-5f4e-9e54-a8be28b218e9",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "95d857ef-a155-59f9-8c8d-3e16feb1bd4a",
+              "Output"
+            ],
+            "to": [
+              "9de1ac4d-da72-5f4e-9e54-a8be28b218e9",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9de1ac4d-da72-5f4e-9e54-a8be28b218e9",
+              "Result"
+            ],
+            "to": [
+              "9e73b151-86fe-5103-a850-3bb6c184ba1b",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "11d459c8-b591-5e09-9d62-16b345d2aa33",
+              "Output"
+            ],
+            "to": [
+              "9e73b151-86fe-5103-a850-3bb6c184ba1b",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9e73b151-86fe-5103-a850-3bb6c184ba1b",
+              "Result"
+            ],
+            "to": [
+              "9ae7fb00-3b25-5724-ab7b-f25eb37419f9",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "579a0299-4f55-54c8-b208-2dbd81e0967a",
+              "Result"
+            ],
+            "to": [
+              "b098cd08-f10b-5500-a67b-86e7e2db32d4",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "9ae7fb00-3b25-5724-ab7b-f25eb37419f9",
+              "Result"
+            ],
+            "to": [
+              "a0402c1a-66f1-5dfb-ad08-a61610ff6a1f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2ab41cb7-c81d-57e9-b67e-8dff07d13865",
+              "Result"
+            ],
+            "to": [
+              "a0402c1a-66f1-5dfb-ad08-a61610ff6a1f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "a0402c1a-66f1-5dfb-ad08-a61610ff6a1f",
+              "Result"
+            ],
+            "to": [
+              "c191022c-9426-5e36-8594-e0a42b393814",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6695b2f0-508b-5154-b78a-d9813c42d354",
+              "Result"
+            ],
+            "to": [
+              "c191022c-9426-5e36-8594-e0a42b393814",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "c191022c-9426-5e36-8594-e0a42b393814",
+              "Result"
+            ],
+            "to": [
+              "579a0299-4f55-54c8-b208-2dbd81e0967a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "a837051f-9ed4-56b5-985f-7f79dbe03e93",
+              "Result"
+            ],
+            "to": [
+              "579a0299-4f55-54c8-b208-2dbd81e0967a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9ae7fb00-3b25-5724-ab7b-f25eb37419f9",
+              "Result"
+            ],
+            "to": [
+              "2ab41cb7-c81d-57e9-b67e-8dff07d13865",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "7f725551-62f2-5537-9870-449ea0bd390f",
+              "Output"
+            ],
+            "to": [
+              "2ab41cb7-c81d-57e9-b67e-8dff07d13865",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9ae7fb00-3b25-5724-ab7b-f25eb37419f9",
+              "Result"
+            ],
+            "to": [
+              "6695b2f0-508b-5154-b78a-d9813c42d354",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "95d857ef-a155-59f9-8c8d-3e16feb1bd4a",
+              "Output"
+            ],
+            "to": [
+              "6695b2f0-508b-5154-b78a-d9813c42d354",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "9ae7fb00-3b25-5724-ab7b-f25eb37419f9",
+              "Result"
+            ],
+            "to": [
+              "a837051f-9ed4-56b5-985f-7f79dbe03e93",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "11d459c8-b591-5e09-9d62-16b345d2aa33",
+              "Output"
+            ],
+            "to": [
+              "a837051f-9ed4-56b5-985f-7f79dbe03e93",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
