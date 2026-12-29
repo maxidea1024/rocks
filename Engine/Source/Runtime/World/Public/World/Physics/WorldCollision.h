@@ -38,6 +38,22 @@ ROCKS_WORLD_API bool LineTraceFirst(const World& world, const Vec3d& start, cons
                                     const QueryFilter& filter, const QueryParams& params,
                                     HitResult& hit) noexcept;
 
+// LineTraceFirst와 같은 값이고, 장면 질의 실패만 오류로 돌려준다(Docs/Design/PhysicsModule 4.1절 —
+// LineTraceFirst는 실패를 hit 없음으로 바꾼다). 물리 없는 World·비유한 끝점·길이 0은 성공·거짓이다.
+// 오류: 장면 질의의 할당 실패(OutOfMemory — hit는 빈 hit). 질의 실패를 조용히 넘기면 안 되는
+// 호출자(Plume CollisionQuery 포트)가 쓴다.
+//
+// 사용 예:
+//   auto traced = TryLineTraceFirst(world, start, end, filter, params, hit);
+//   if (!traced) {
+//       Warn(traced.Error());
+//   } else if (traced.Value()) {
+//       Use(hit.impactPoint);
+//   }
+ROCKS_WORLD_API Result<bool> TryLineTraceFirst(const World& world, const Vec3d& start,
+                                               const Vec3d& end, const QueryFilter& filter,
+                                               const QueryParams& params, HitResult& hit) noexcept;
+
 // hits를 비우고 가장 가까운 막는 hit까지의 겹침들과 그 막는 hit를 거리 순으로 채운다(UE
 // LineTraceMultiBy* — 같은 거리면 겹침이 앞, 그다음 body handle 순). 반환 값은 막는 hit가 있는지다.
 // ObjectTypes 필터는 자르지 않고 맞힌 것을 모두 막음으로 돌려준다. 오류: hits 할당 실패(hits는 비어

@@ -55,6 +55,14 @@ public:
     virtual bool TickInstancePostSimulate(void* data, const PlumePortInstanceContext& context,
                                           float deltaSeconds) const noexcept;
 
+    // 프레임 끝 호출이다(서술 flag FrameEnd일 때만 — 소유자가 부르는 PlumeSimulationHost::
+    // RunPortFrameEnd,
+    // Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절). 그 프레임의
+    // 모든 step 뒤에 자기 data를 마무리한다(예: 쌓은 비동기 질의를 돌린다). 실행·생성 대기·일시정지
+    // 인스턴스가 받는다. 재초기화 요청은 없다. 기본은 아무것도 하지 않는다.
+    virtual void FrameEndInstance(void* data,
+                                  const PlumePortInstanceContext& context) const noexcept;
+
     // 함수 하나의 VM 결합이다(UE GetVMExternalFunction). data는 이 인스턴스의 데이터(크기 0이면
     // null)이고, 인스턴스 데이터 없는 Object 근원 시스템 스크립트 함수는 묶음이 한 번 null로
     // 부른다(공유 결합). 돌려준 userData는 함수가 context.UserData()로 받는다.
