@@ -1083,6 +1083,8 @@ private:
         }
 
         listedTexturesRequested_ = true;
+        Log::Info(LogSandboxHost, "The texture inspector keeps every cooked texture fully resident "
+                                  "until exit; scene textures no longer stream");
         if (auto requested = textures_->RequestAll(); !requested) {
             Log::Error(LogSandboxHost, "The cooked textures could not be listed: {Error}",
                        ErrorCodeName(requested.Error()));

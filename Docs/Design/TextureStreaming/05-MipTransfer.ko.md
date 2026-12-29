@@ -63,9 +63,9 @@
 - 회수는 업로드 fence 완료 뒤다. 업로드에 쓰지 않은 staging(읽기 실패, 취소)은 놓는 즉시 돌아온다. 회수를 부를 다음 제출이 없을 수 있기 때문이다. 크기 상한은 4.5절 IO·decode staging 예산이다.
 - IO 우선순위는 둘이다(`RenderStreamPriority`). 고정 전송과 급한 올림은 `Normal`, 나머지는 `Low`다. 급한 올림은 상주 mip이 min(예산을 나눈 mip, 보이는 mip)보다 적고, 강제 전체 상주·지형·먼저 읽는 그룹이거나 그 차이가 2 mip("저해상도로 보임"이면 1 mip)을 넘는 것이다(5.8.2절). UE(`ES/StreamingTexture.cpp:600–609`)와 다른 점은 둘이다. UE는 목표가 보이는 크기를 넘으면 급하지 않은 것으로 본다. 많이 모자란지는 `r.Streaming.LowResHandlingMode`를 켰을 때만 보고 기본은 끔이다. 텍스처는 `Normal` 위로 올리지 않는다. 늦은 텍스처는 잠깐 흐릴 뿐이지만, 같은 IO를 쓰는 소리의 읽기가 늦으면 소리가 끊긴다. 올림을 시작하는 순서는 로드 우선순위(4.7절)다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
 - IO·hash 실패는 그 전송을 오류로 끝낸다. 그 텍스처는 현재 상주 상태를 유지하고 실패 상한(4.7절)에 기록한다. 상주 꼬리 실패는 4.6절 fallback이다.
-- 선택 mip 읽기(`AssetManager::OpenStreamedBulk`의 Optional entry)의 오류는 둘로 나눈다(AssetSystem 21.1절 5).
-  - `NotFound`(가용 상태 Absent — IO 없음)는 "선택 mip 없음"이다. 오류로 세지 않고 실패 상한에도 넣지 않는다. 4.3절 규칙으로 `maxMips`가 N − O로 내려가 다시 요청하지 않는다.
-  - `CorruptData`(가용 상태 Corrupt, 또는 열기 검증 실패)는 실패 상한(4.7절)에 그 구간을 기록한다. 진단에 `(optional mip)`을 붙인다.
+- 선택 mip을 못 쓰는 경우는 둘로 나눈다(AssetSystem 21.1절 5).
+  - 가용 상태가 Available이 아니면(파일이 없는 Absent, 크기가 다른 Corrupt) 선택 mip이 없는 텍스처로 등록한다. 4.3절 규칙으로 `maxMips`가 N − O가 되므로 열지 않고, 실패로도 세지 않는다. Corrupt의 Error 로그는 패키지를 로드할 때 로더가 남긴다.
+  - Available인데 열거나 읽지 못하면 다른 mip의 실패와 같다: 실패 상한(4.7절)에 기록하고 목표 mip 수를 적은 Warning을 남긴다. 로드한 뒤에 파일이 사라진 `NotFound`도 여기에 든다. 필수 mip은 그대로 쓴다.
 
 ### 5.5 종류별
 

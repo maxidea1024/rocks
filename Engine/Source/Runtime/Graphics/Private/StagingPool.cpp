@@ -10,10 +10,15 @@ StagingPool::~StagingPool() noexcept {
     Clear();
 }
 
+bool StagingPool::FitsBudgetLocked(uint64 bytes) const noexcept {
+    // 더하면 넘칠 수 있으므로 남은 예산과 견준다. 예산보다 큰 staging이 혼자 있으면 이미 넘은
+    // 상태다.
+    return createdBytes_ <= budgetBytes_ && bytes <= budgetBytes_ - createdBytes_;
+}
+
 void StagingPool::TrimFreeLocked(uint64 needed) noexcept {
     // 빈 staging을 지워 예산 안에 needed byte를 둘 자리를 만든다.
-    for (usize index = 0; index < entries_.SlotCount() && createdBytes_ + needed > budgetBytes_;
-         ++index) {
+    for (usize index = 0; index < entries_.SlotCount() && !FitsBudgetLocked(needed); ++index) {
         const Entry* entry = entries_.FindAt(index);
         if (entry != nullptr && entry->state == State::Free) {
             source_.DestroyStaging(entry->memory);
@@ -55,10 +60,10 @@ Result<StagingBuffer> StagingPool::Acquire(uint64 bytes) noexcept {
             StagingBuffer{StagingHandle{added.Value()}, reused.memory.data, reused.memory.size});
     }
 
-    if (createdBytes_ + bytes > budgetBytes_) {
+    if (!FitsBudgetLocked(bytes)) {
         TrimFreeLocked(bytes);
         // 예산보다 큰 것은 혼자일 때만 만든다.
-        if (createdBytes_ != 0 && createdBytes_ + bytes > budgetBytes_) {
+        if (createdBytes_ != 0 && !FitsBudgetLocked(bytes)) {
             return Result<StagingBuffer>::Failure(ErrorCode::CapacityExceeded);
         }
     }

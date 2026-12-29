@@ -94,8 +94,6 @@ struct TestSlot {
     bool wholeResident = false;
 };
 
-// 쿠킹 장면·로더·AssetManager·렌더 lane·텍스처·머티리얼 캐시다. 닫는 순서: 머티리얼 캐시 →
-// 텍스처 캐시 → AssetManager → lane.
 // AddTraitMaterial이 특성이 기본값인 셰이더 형식을 어디에 더하는가다.
 enum class PlainArtifact : uint8 {
     None,
@@ -103,6 +101,8 @@ enum class PlainArtifact : uint8 {
     After
 };
 
+// 쿠킹 장면·로더·AssetManager·렌더 lane·텍스처·머티리얼 캐시다. 닫는 순서: 머티리얼 캐시 →
+// 텍스처 캐시 → AssetManager → lane.
 struct MaterialCacheRig {
     MaterialCacheRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),

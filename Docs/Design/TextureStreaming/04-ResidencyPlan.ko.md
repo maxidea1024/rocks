@@ -65,7 +65,8 @@
 - 2의 거듭제곱이 아닌 크기(1차, UE와 같다)
 - `MipLoadOptions` = OnlyFirstMip(첫 mip 하나만 쿠킹)
 - Availability = CPU(GPU에는 placeholder만 있다)
-- "전체 상주 전용" 표시(5.3절)
+
+셰이더가 모든 mip을 써야 하는 텍스처("전체 상주", 5.3절)는 여기에 들지 않는다. 스트리밍 텍스처로 등록하고, 모든 mip을 고정 목표로 둔다(5.8.1절).
 
 ### 4.4 텍스처 설정 입력(AssetSystem 12.4절)
 

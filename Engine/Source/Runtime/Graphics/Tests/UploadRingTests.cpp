@@ -202,6 +202,8 @@ TEST(StagingPool_OversizedStagingIsAlone) {
     auto small = pool.Acquire(1024);
     REQUIRE(small);
     CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
+    // 가진 것과 더하면 넘치는 크기도 예산 안으로 보지 않는다.
+    CHECK(pool.Acquire(~uint64{0}).Error() == ErrorCode::CapacityExceeded);
     REQUIRE(pool.MarkPending(small.Value().handle));
     pool.AssignPending(1);
     pool.Release(small.Value().handle);

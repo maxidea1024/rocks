@@ -913,6 +913,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         if (auto users = BuildMaterialTextureUsers(desc, storage.textureUsers); !users) {
             error = users.Error();
         }
+
         desc.virtualTextures = storage.virtualTextures.View();
     });
     if (!opened) {

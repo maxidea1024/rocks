@@ -520,6 +520,7 @@ bool SameRequests(Span<const MipTransferRequest> left,
             left[index].residentMips != right[index].residentMips ||
             left[index].targetMips != right[index].targetMips ||
             left[index].priority != right[index].priority ||
+            left[index].urgent != right[index].urgent ||
             left[index].revision != right[index].revision) {
             return false;
         }

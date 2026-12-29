@@ -38,13 +38,12 @@ protected:
 //
 // 계약:
 // - 받은 handle은 Release까지 그 메모리를 가리킨다. Release 뒤에는 stale이다.
-// - 제출 전 업로드가 쓰는(MarkPending) staging은 AssignPending이 fence를 줄 때까지, fence를 받은
-// 뒤에는
-//   그 fence가 끝날 때까지 다시 내주지 않는다. Release 순서와 무관하다. 쓴 업로드가 없거나 이미
-//   끝난 것은 Release가 바로 되돌린다.
-// - 재사용은 크기가 요청 이상이고 두 배 이하인 빈 staging을 고른다. 없으면 새로 만든다. 만든 전체
-// 크기는
-//   budgetBytes를 넘지 않는다(넘으면 빈 staging부터 지우고, 그래도 넘으면 CapacityExceeded).
+// - 제출 전 업로드가 쓰는(MarkPending) staging은 AssignPending이 fence를 줄 때까지, fence를
+//   받은 뒤에는 그 fence가 끝날 때까지 다시 내주지 않는다. Release 순서와 무관하다. 쓴 업로드가
+//   없거나 이미 끝난 것은 Release가 바로 되돌린다.
+// - 재사용은 크기가 요청 이상이고 두 배 이하인 빈 staging을 고른다. 없으면 새로 만든다. 만든
+//   전체 크기는 budgetBytes를 넘지 않는다(넘으면 빈 staging부터 지우고, 그래도 넘으면
+//   CapacityExceeded).
 // - budgetBytes보다 큰 요청 하나는 다른 staging이 하나도 없을 때 받는다. mip 하나가 예산보다 큰
 //   텍스처(8K RGBA16F)도 올릴 수 있어야 하기 때문이다. 그런 staging은 다 쓰면 재사용 목록에 남기지
 //   않고 바로 지운다.
@@ -98,6 +97,8 @@ private:
         bool pending = false;
     };
 
+    // 지금 가진 것에 bytes를 더해도 예산 안인가다. gate_를 잡고 부른다.
+    bool FitsBudgetLocked(uint64 bytes) const noexcept;
     void TrimFreeLocked(uint64 needed) noexcept;
 
     StagingSource& source_;
