@@ -55,6 +55,7 @@ namespace rocks::render {
 
 class RenderLightmapAtlasTable;
 class RenderMeshTable;
+struct RenderMesh;
 
 // skin 헤더 자리가 없는 행의 값이다.
 inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
@@ -336,6 +337,12 @@ public:
     // 굽기 전 라이트맵 해상도다(Ignis 14.19.3절). 라이트맵을 가진 행에서는 쓰지 않는다.
     const RenderUnbuiltLightmapDesc& UnbuiltLightmap(uint32 row) const noexcept {
         return unbuiltLightmap_[row];
+    }
+
+    // 구운 조명이나 굽기 전 해상도가 바뀐 마지막 프레임이다. GPU Scene이 라이트맵 행을 다시 올릴지
+    // 이것으로 정한다.
+    uint64 StaticLightingFrame(uint32 row) const noexcept {
+        return staticLightingFrame_[row];
     }
 
     // 메시의 라이트맵 UV 채널이다(라이트맵을 받지 않으면 0).
@@ -775,15 +782,36 @@ private:
     Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
                                        bool whole) const noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
+    // 행을 유지한 채 메시를 바꾼다(53.14절). 맞지 않는 갱신은 그 행을 뺀다.
+    void ApplyMeshUpdates(const SceneChangeList& changes, RenderMeshTable& meshes,
+                          RenderMaterialTable& materials, uint64 frame) noexcept;
+    // 맞지 않는 메시 갱신의 이유다(맞으면 nullptr).
+    const char* MeshUpdateViolation(const RenderInstanceMeshUpdate& update,
+                                    const RenderMeshTable& meshes,
+                                    const RenderMaterialTable& materials) const noexcept;
+    // 이번 적용이 이미 추가하거나 고친 행도 뺄 수 있다.
+    void RemoveTouchedRow(uint32 row, RenderMeshTable& meshes,
+                          RenderMaterialTable& materials) noexcept;
+    // 행의 section 머티리얼과 상태를 바꾸고 머티리얼 사용자를 맞춘다. 앞에 있던 머티리얼의 판정은
+    // 이어받는다.
+    void SetSections(uint32 row, const RenderMesh* mesh,
+                     Span<const RenderMaterialId> sectionMaterials, Span<const uint8> sectionStates,
+                     RenderMaterialTable& materials) noexcept;
+    // 행의 구운 조명을 바꾸고 atlas 사용자와 라이트맵 인스턴스 수를 맞춘다.
+    void SetStaticLighting(uint32 row, const RenderStaticLightingDesc& lighting,
+                           const RenderUnbuiltLightmapDesc& unbuilt) noexcept;
+    void ResetSkin(uint32 row) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
     static const char* AddKindViolation(const RenderInstanceDesc& desc,
                                         const RenderMeshTable& meshes,
                                         const RenderMaterialTable& materials) noexcept;
 
-    // 구운 정적 조명 값 검사다(위반이면 이유 — 통과면 nullptr).
-    const char* AddStaticLightingViolation(const RenderInstanceDesc& desc,
-                                           const RenderMeshTable& meshes) const noexcept;
+    // 구운 정적 조명 값 검사다(위반이면 이유 — 통과면 nullptr). mesh는 살아 있는 메시거나, 입자면
+    // null이다.
+    const char* StaticLightingViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                        const RenderStaticLightingDesc& lighting,
+                                        const RenderUnbuiltLightmapDesc& unbuilt) const noexcept;
 
     // 행 하나의 section 머티리얼·판정·그리기 항목이다(Reserve가 용량을 확보한다).
     struct RowSections {
@@ -828,6 +856,8 @@ private:
         Array<float> previousWeights;
         // pose 갱신을 받은 마지막 프레임이다(그 프레임에만 이전이 따로 있다).
         uint64 poseFrame = 0;
+        // 메시를 바꾼 마지막 프레임이다(그 프레임의 첫 pose만 이전 pose를 받는다 — 53.14절).
+        uint64 meshFrame = 0;
     };
 
     // 스플라인 메시 행의 곡선이다(56.4절).
@@ -911,6 +941,7 @@ private:
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
+    Array<uint64> staticLightingFrame_;
     Array<DrawDistanceRange> drawDistance_;
     Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
@@ -950,6 +981,9 @@ private:
     Array<uint32> splinesMovedThis_;
     Array<uint32> splinesMovedLast_;
     WorkerScheduler* scheduler_ = nullptr;
+    // SetSections가 앞의 머티리얼과 판정을 옮겨 두는 자리다(행 사이 공용).
+    Array<RenderMaterialId> keptMaterials_;
+    Array<SectionState> keptStates_;
     // 천 갱신 적용 중 이전 값을 모으는 자리다(행 사이 공용).
     Array<ClothEntry> clothScratchEntries_;
     Array<Vec3> clothScratchValues_;

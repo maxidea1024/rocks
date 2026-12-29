@@ -260,11 +260,46 @@ struct RenderInstanceAdd {
 // 값이다 (velocity 0). 장면이 복사한다(packet arena 수명).
 // morphWeights는 메시 morph 수와 같은 수다(morph 없는 메시는 비움 — 38.5c절 RS12c, 다르거나
 // 유한하지 않으면 그 갱신을 거부). 음수·1 넘는 값도 그대로 쓴다(UE와 같다).
+//
+// previousBones와 previousMorphWeights는 메시를 바꾼 프레임(meshUpdates)의 첫 pose에만 준다. 지난
+// 프레임의 pose를 새 메시의 본 배치와 morph 수로 다시 구한 값이다. 그 프레임에도 본 움직임이
+// velocity에 남는다. 둘 다 비우면 이전 = 현재다. 다른 때에 주거나, 수가 다르거나, 유한하지 않거나,
+// teleport와 함께 주면 그 갱신을 거부한다.
 struct RenderSkinPose {
     RenderInstanceId id;
     Span<const RenderSkinBone> bones;
     bool teleport = false;
     Span<const float> morphWeights;
+    Span<const RenderSkinBone> previousBones = {};
+    Span<const float> previousMorphWeights = {};
+};
+
+// 인스턴스를 유지한 채 그리는 메시를 바꾼다(Docs/Design/Renderer 53.14절). 같은 물체의 LOD를 바꿀
+// 때 쓴다. 빼고 다시 넣는 것과 달리 이전 변환과 GPU 행 같은 물체의 상태가 끊기지 않는다. 다른
+// 물체로 바뀌는 것이면 removes와 adds를 쓴다.
+//
+// 새 메시는 같은 packet의 meshAdds로 올려도 되고, 옛 메시는 같은 packet의 meshRemoves로 지워도
+// 된다. skinned 인스턴스의 pose와 천 결과는 비운다. 같은 packet의 skinPoses와 clothUpdates로 새
+// 메시의 값을 준다.
+//
+// 오류: 메시나 머티리얼이 살아 있지 않거나, 종류·섹션 수·라이트맵 값이 새 메시와 맞지 않으면
+// Error를 남기고 그 인스턴스를 뺀다. 추가가 거부된 것과 같다. 옛 메시가 곧 지워질 수 있어 남기지
+// 않는다.
+//
+// 사용 예:
+//   const RenderInstanceMeshUpdate update{id, lodMesh, materials, {}, flags};
+//   changes.meshUpdates = Span<const RenderInstanceMeshUpdate>(&update, 1);
+struct RenderInstanceMeshUpdate {
+    RenderInstanceId id;
+    RenderMeshId mesh;
+    // section 순서의 머티리얼과 상태다. 규칙은 RenderInstanceDesc와 같다.
+    Span<const RenderMaterialId> sectionMaterials;
+    Span<const uint8> sectionStates;
+    // 새 RenderInstanceFlagBits다. 구운 조명을 따르는 비트가 LOD마다 다르므로 함께 바꾼다.
+    uint32 flags = RenderInstanceVisible;
+    // 구운 조명은 LOD마다 다르다. 규칙은 RenderInstanceDesc와 같다.
+    RenderStaticLightingDesc staticLighting;
+    RenderUnbuiltLightmapDesc unbuiltLightmap;
 };
 
 // 변환 갱신이다. teleport면 이전 변환을 새 값으로 리셋한다(velocity 0 — 4.2절).
@@ -332,6 +367,8 @@ struct SceneChangeList {
     Span<const RenderVolumeLightmapUse> volumeLightmapUses;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
+    // 추가 뒤, 변환 앞에 적용한다. 뒤의 갱신은 모두 새 메시에 견준다.
+    Span<const RenderInstanceMeshUpdate> meshUpdates;
     Span<const RenderInstanceTransform> transforms;
     // 인스턴스 묶음 갱신(55.2절 — 인스턴스 추가와 변환 뒤에 적용)이다. 추가한 packet에 갱신이
     // 없으면 자리가 0개인 묶음이다.
@@ -474,16 +511,17 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.specularProfileUpdates.IsEmpty() || !changes.specularProfileRemoves.IsEmpty() ||
         !changes.materialAdds.IsEmpty() || !changes.materialReplaces.IsEmpty() ||
         !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
-        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
-        !changes.instanceGroupUpdates.IsEmpty() || !changes.splineMeshUpdates.IsEmpty() ||
-        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.sectionStateUpdates.IsEmpty() || !changes.virtualTextureLods.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.meshUpdates.IsEmpty() ||
+        !changes.transforms.IsEmpty() || !changes.instanceGroupUpdates.IsEmpty() ||
+        !changes.splineMeshUpdates.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
+        !changes.virtualTextureLods.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

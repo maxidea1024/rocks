@@ -171,6 +171,58 @@ const char* SectionStatesViolation(Span<const uint8> states, usize sectionCount)
     return nullptr;
 }
 
+// 종류와 메시, section 목록이 서로 맞는가다(위반이면 이유 — 통과면 nullptr).
+const char* MeshSectionsViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                  Span<const RenderMaterialId> sectionMaterials,
+                                  Span<const uint8> sectionStates,
+                                  const RenderMaterialTable& materials) noexcept {
+    if (mesh == nullptr) {
+        return "mesh id is not live";
+    }
+
+    // 종류와 메시가 맞아야 한다(38.5a절 RS12a — skinned는 skin 메시, 정적은 정적 메시).
+    if ((kind == RenderInstanceKind::SkinnedMesh) != (mesh->boneCount != 0)) {
+        return "instance kind does not match the mesh (skinned needs bones)";
+    }
+
+    if (sectionMaterials.Size() != mesh->sections.Size()) {
+        return "section material count differs from the mesh section count";
+    }
+
+    for (const RenderMaterialId material : sectionMaterials) {
+        if (!material.IsNull() && !materials.Contains(material)) {
+            return "a section material id is not live";
+        }
+    }
+
+    return SectionStatesViolation(sectionStates, sectionMaterials.Size());
+}
+
+bool AreBonesFinite(Span<const RenderSkinBone> bones) noexcept {
+    for (const RenderSkinBone& bone : bones) {
+        if (!IsClothBoneFinite(bone)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 메시의 morph 수와 같은 수의 유한한 가중치인가다(38.5c절 RS12c).
+bool AreMorphWeightsValid(Span<const float> weights, uint32 morphTargetCount) noexcept {
+    if (weights.Size() != morphTargetCount) {
+        return false;
+    }
+
+    for (const float weight : weights) {
+        if (!math::IsFinite(weight)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
@@ -178,7 +230,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
       actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
       drawsBackFaces_(allocator), customDepth_(allocator), staticLighting_(allocator),
-      unbuiltLightmap_(allocator), drawDistance_(allocator),
+      unbuiltLightmap_(allocator), staticLightingFrame_(allocator), drawDistance_(allocator),
       distanceFieldSelfShadowBias_(allocator), evaluateWorldOffset_(allocator),
       worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
       sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
@@ -188,14 +240,14 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       rows_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
       freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
       groupsMovedThis_(allocator), groupsMovedLast_(allocator), splines_(allocator),
-      splinesMovedThis_(allocator), splinesMovedLast_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
-      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
-      virtualTexturePreloads_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator),
-      volumeLightmaps_(allocator), lightmapTexels_(allocator) {
+      splinesMovedThis_(allocator), splinesMovedLast_(allocator), keptMaterials_(allocator),
+      keptStates_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
+      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
+      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
+      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
+      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), terrains_(allocator),
+      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -268,6 +320,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(customDepth_, rows);
     ensure(staticLighting_, rows);
     ensure(unbuiltLightmap_, rows);
+    ensure(staticLightingFrame_, rows);
     ensure(drawDistance_, rows);
     ensure(distanceFieldSelfShadowBias_, rows);
     ensure(evaluateWorldOffset_, rows);
@@ -319,6 +372,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(customDepth_, rows);
     ResizeReserved(staticLighting_, rows);
     ResizeReserved(unbuiltLightmap_, rows);
+    ResizeReserved(staticLightingFrame_, rows);
     ResizeReserved(drawDistance_, rows);
     ResizeReserved(distanceFieldSelfShadowBias_, rows);
     ResizeReserved(evaluateWorldOffset_, rows);
@@ -365,6 +419,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
             return grown;
         }
 
+        // 받는 pose의 이전 pose는 지금 pose와 수가 같다.
         if (auto grown = skin.previous.TryEnsureCapacity(pose.bones.Size()); !grown) {
             return grown;
         }
@@ -429,14 +484,18 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         return grown;
     }
 
-    // 추가 행의 section 목록 용량이다(빈 행만 늘어나는 것은 무해하다 — 적용은 실패하지 않는다).
-    for (const RenderInstanceAdd& add : changes.adds) {
-        if (add.id.IsNull() || add.id.slot.index >= RenderIdIndexLimit) {
-            continue;
+    // 추가하거나 메시를 바꾸는 행의 section 목록 용량이다(빈 행만 늘어나는 것은 무해하다 — 적용은
+    // 실패하지 않는다). 바꾸는 행은 앞의 목록을 옮겨 둘 자리도 있어야 한다. 같은 packet에서 여러 번
+    // 바뀔 수 있어 가장 긴 목록으로 잡는다.
+    usize keptSections = 0;
+    const auto ensureSections = [this, &keptSections](RenderInstanceId id,
+                                                      usize sections) noexcept -> Result<void> {
+        if (id.IsNull() || id.slot.index >= rows_.Size()) {
+            return Result<void>::Success();
         }
 
-        RowSections& row = rows_[add.id.slot.index];
-        const usize sections = add.desc.sectionMaterials.Size();
+        RowSections& row = rows_[id.slot.index];
+        keptSections = math::Max(keptSections, math::Max(row.materials.Size(), sections));
         if (auto grown = row.materials.TryEnsureCapacity(sections); !grown) {
             return grown;
         }
@@ -445,12 +504,25 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
             return grown;
         }
 
-        if (auto grown = row.items.TryEnsureCapacity(sections * DrawItemsPerSection); !grown) {
+        return row.items.TryEnsureCapacity(sections * DrawItemsPerSection);
+    };
+    for (const RenderInstanceAdd& add : changes.adds) {
+        if (auto grown = ensureSections(add.id, add.desc.sectionMaterials.Size()); !grown) {
             return grown;
         }
     }
 
-    return Result<void>::Success();
+    for (const RenderInstanceMeshUpdate& update : changes.meshUpdates) {
+        if (auto grown = ensureSections(update.id, update.sectionMaterials.Size()); !grown) {
+            return grown;
+        }
+    }
+
+    if (auto grown = keptMaterials_.TryEnsureCapacity(keptSections); !grown) {
+        return grown;
+    }
+
+    return keptStates_.TryEnsureCapacity(keptSections);
 }
 
 Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
@@ -504,7 +576,13 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
-        if (const char* reason = AddStaticLightingViolation(desc, meshes); reason != nullptr) {
+        // 입자 물체는 메시와 section이 없다. 나머지는 AddKindViolation이 살아 있는 메시임을
+        // 확인했다.
+        const bool particles = desc.kind == RenderInstanceKind::Particles;
+        const RenderMesh* const mesh = particles ? nullptr : meshes.Find(desc.mesh);
+        if (const char* reason =
+                StaticLightingViolation(desc.kind, mesh, desc.staticLighting, desc.unbuiltLightmap);
+            reason != nullptr) {
             Violation("add", add.id, reason);
             continue;
         }
@@ -528,10 +606,6 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         generation_[row] = add.id.slot.generation;
         alive_[row] = true;
-        const bool particles = desc.kind == RenderInstanceKind::Particles;
-        // 입자 물체는 메시와 section이 없다. 나머지는 AddKindViolation이 살아 있는 메시임을
-        // 확인했다.
-        const RenderMesh* const mesh = particles ? nullptr : meshes.Find(desc.mesh);
         mesh_[row] = desc.mesh;
         const bool spline = desc.kind == RenderInstanceKind::SplineMesh;
         localBounds_[row] = mesh == nullptr || spline ? desc.localBounds : mesh->bounds;
@@ -542,8 +616,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         wireframeColor_[row] = desc.wireframeColor;
         drawsBackFaces_[row] = desc.drawBackFaces;
         customDepth_[row] = desc.customDepth;
-        staticLighting_[row] = desc.staticLighting;
-        unbuiltLightmap_[row] = desc.unbuiltLightmap;
+        SetStaticLighting(row, desc.staticLighting, desc.unbuiltLightmap);
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
         distanceFieldSelfShadowBias_[row] = desc.distanceFieldSelfShadowBias;
         evaluateWorldOffset_[row] = desc.evaluateWorldPositionOffset;
@@ -555,11 +628,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         transformFrame_[row] = 0;
         teleportFrame_[row] = 0;
         kind_[row] = desc.kind;
-        skins_[row].current.Clear();
-        skins_[row].previous.Clear();
-        skins_[row].currentWeights.Clear();
-        skins_[row].previousWeights.Clear();
-        skins_[row].poseFrame = 0;
+        ResetSkin(row);
         if (desc.kind == RenderInstanceKind::SkinnedMesh) {
             TakeSkinSlot(row);
         }
@@ -575,32 +644,9 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             *splines_[row] = RowSplineMesh{desc.splineMesh, desc.splineMesh, frame, frame};
         }
 
-        RowSections& sections = rows_[row];
-        sections.materials.Clear();
-        (void)sections.materials.TryAppend(desc.sectionMaterials);
-        // 처음 상태는 Draw로 둔다(그리지 못하는 section은 추가 때 상태 변화로 로그가 한 번 남는다).
-        sections.states.Clear();
-        for (usize section = 0; section < desc.sectionMaterials.Size(); ++section) {
-            SectionState state{RenderMaterialVerdict::Draw, RenderMaterialReason::None};
-            state.flags = static_cast<uint8>(
-                (desc.sectionStates.IsEmpty() ? 0u : uint32{desc.sectionStates[section]}) |
-                (mesh->sections[section].disabled ? uint32{SectionDisabledByMesh} : 0u));
-            (void)sections.states.TryPushBack(state);
-        }
-
-        for (const RenderMaterialId material : desc.sectionMaterials) {
-            if (!material.IsNull()) {
-                materials.AddUser(material);
-            }
-        }
-
+        SetSections(row, mesh, desc.sectionMaterials, desc.sectionStates, materials);
         if (!particles) {
             meshes.AddUser(desc.mesh);
-        }
-
-        if (HasLightmap(row)) {
-            lightmapAtlases_->AddUser(desc.staticLighting.atlas);
-            ++lightmapInstanceCount_;
         }
 
         ++liveCount_;
@@ -608,6 +654,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         (void)RebuildDrawItems(row, materials);
         MarkShapeDirty(row, frame);
     }
+
+    ApplyMeshUpdates(changes, meshes, materials, frame);
 
     for (const RenderInstanceTransform& update : changes.transforms) {
         if (!CheckLive(update.id, "transform")) {
@@ -690,34 +738,43 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
-        bool finite = true;
-        for (const RenderSkinBone& bone : pose.bones) {
-            for (const auto& column : bone.columns) {
-                for (const float value : column) {
-                    finite = finite && math::IsFinite(value);
-                }
-            }
-        }
-
-        if (!finite) {
+        if (!AreBonesFinite(pose.bones)) {
             Violation("skin pose", pose.id, "a bone matrix is not finite");
             continue;
         }
 
-        // morph 가중치(38.5c절 RS12c): 메시 morph 수와 같은 수, 유한한 값이다.
-        bool finiteWeights = pose.morphWeights.Size() == mesh->morphTargetCount;
-        for (const float weight : pose.morphWeights) {
-            finiteWeights = finiteWeights && math::IsFinite(weight);
-        }
-
-        if (!finiteWeights) {
+        if (!AreMorphWeightsValid(pose.morphWeights, mesh->morphTargetCount)) {
             Violation("skin pose", pose.id,
                       "the morph weight count differs from the mesh or a weight is not finite");
             continue;
         }
 
         RowSkin& skin = skins_[row];
-        if (skin.poseFrame != frame) {
+        // 메시를 바꾼 프레임의 첫 pose는 이전 pose도 새 메시의 배치로 준다(53.14절).
+        const bool hasPrevious =
+            !pose.previousBones.IsEmpty() || !pose.previousMorphWeights.IsEmpty();
+        if (hasPrevious && (skin.meshFrame != frame || skin.poseFrame == frame || pose.teleport)) {
+            Violation("skin pose", pose.id,
+                      "a previous pose is only accepted with the first pose after a mesh update "
+                      "that does not teleport");
+            continue;
+        }
+
+        if (hasPrevious &&
+            (pose.previousBones.Size() != mesh->boneCount || !AreBonesFinite(pose.previousBones) ||
+             !AreMorphWeightsValid(pose.previousMorphWeights, mesh->morphTargetCount))) {
+            Violation("skin pose", pose.id,
+                      "the previous pose does not fit the mesh or a value is not finite");
+            continue;
+        }
+
+        if (hasPrevious) {
+            skin.previous.Clear();
+            (void)skin.previous.TryAppend(pose.previousBones);
+            skin.previousWeights.Clear();
+            (void)skin.previousWeights.TryAppend(pose.previousMorphWeights);
+            skin.poseFrame = frame;
+        } else if (skin.poseFrame != frame) {
             skin.previous.Clear();
             (void)skin.previous.TryAppend(skin.current.IsEmpty() ? pose.bones
                                                                  : skin.current.View());
@@ -1564,25 +1621,24 @@ const RenderLightmapAtlasDesc& RenderScene::LightmapAtlasOf(uint32 row) const no
     return *atlas;
 }
 
-const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& desc,
-                                                    const RenderMeshTable& meshes) const noexcept {
-    const RenderUnbuiltLightmapDesc& unbuilt = desc.unbuiltLightmap;
+const char*
+RenderScene::StaticLightingViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                     const RenderStaticLightingDesc& lighting,
+                                     const RenderUnbuiltLightmapDesc& unbuilt) const noexcept {
     if (unbuilt.innerResolution != 0 &&
-        (!CanHaveLightmap(desc.kind) ||
-         unbuilt.innerResolution > RenderUnbuiltLightmapMaxResolution ||
+        (!CanHaveLightmap(kind) || unbuilt.innerResolution > RenderUnbuiltLightmapMaxResolution ||
          static_cast<uint32>(unbuilt.mark) >= RenderLightmapTexelMarkCount ||
-         unbuilt.texCoordIndex >= meshes.Find(desc.mesh)->texCoordCount)) {
+         unbuilt.texCoordIndex >= mesh->texCoordCount)) {
         return "the unbuilt lightmap needs a static mesh or a spline mesh with the lightmap "
                "texture "
                "coordinate channel, a supported resolution and a known texel mark";
     }
 
-    const RenderStaticLightingDesc& lighting = desc.staticLighting;
     if (lighting.atlas.IsNull()) {
         return nullptr;
     }
 
-    if (!CanHaveLightmap(desc.kind)) {
+    if (!CanHaveLightmap(kind)) {
         return "only a static mesh or a spline mesh can have a lightmap";
     }
 
@@ -1590,7 +1646,7 @@ const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& de
         return "lightmap atlas id is not live";
     }
 
-    if (lighting.texCoordIndex >= meshes.Find(desc.mesh)->texCoordCount) {
+    if (lighting.texCoordIndex >= mesh->texCoordCount) {
         return "the mesh does not have the lightmap texture coordinate channel";
     }
 
@@ -1685,27 +1741,8 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
         return "the spline mesh curve or its bounds are not finite";
     }
 
-    const RenderMesh* mesh = meshes.Find(desc.mesh);
-    if (mesh == nullptr) {
-        return "mesh id is not live";
-    }
-
-    // 종류와 메시가 맞아야 한다(38.5a절 RS12a — skinned는 skin 메시, 정적은 정적 메시).
-    if ((desc.kind == RenderInstanceKind::SkinnedMesh) != (mesh->boneCount != 0)) {
-        return "instance kind does not match the mesh (skinned needs bones)";
-    }
-
-    if (desc.sectionMaterials.Size() != mesh->sections.Size()) {
-        return "section material count differs from the mesh section count";
-    }
-
-    for (const RenderMaterialId material : desc.sectionMaterials) {
-        if (!material.IsNull() && !materials.Contains(material)) {
-            return "a section material id is not live";
-        }
-    }
-
-    return SectionStatesViolation(desc.sectionStates, desc.sectionMaterials.Size());
+    return MeshSectionsViolation(desc.kind, meshes.Find(desc.mesh), desc.sectionMaterials,
+                                 desc.sectionStates, materials);
 }
 
 graphics::CullMode RenderScene::ObjectCull(uint32 row) const noexcept {
@@ -2021,12 +2058,7 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
         meshes.RemoveUser(mesh_[row]);
     }
 
-    if (HasLightmap(row)) {
-        lightmapAtlases_->RemoveUser(staticLighting_[row].atlas);
-        --lightmapInstanceCount_;
-        staticLighting_[row] = RenderStaticLightingDesc{};
-    }
-
+    SetStaticLighting(row, {}, {});
     RowSections& sections = rows_[row];
     for (const RenderMaterialId material : sections.materials) {
         if (!material.IsNull()) {
@@ -2043,10 +2075,7 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     sections.materials.Clear();
     sections.states.Clear();
     sections.items.Clear();
-    skins_[row].current.Clear();
-    skins_[row].previous.Clear();
-    skins_[row].currentWeights.Clear();
-    skins_[row].previousWeights.Clear();
+    ResetSkin(row);
     if (skinSlot_[row] != NoSkinSlot) {
         PushReserved(freeSkinSlots_, skinSlot_[row]);
         skinSlot_[row] = NoSkinSlot;
@@ -2054,6 +2083,162 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
 
     --liveCount_;
     PushReserved(removedRows_, row);
+}
+
+void RenderScene::ApplyMeshUpdates(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                   RenderMaterialTable& materials, uint64 frame) noexcept {
+    for (const RenderInstanceMeshUpdate& update : changes.meshUpdates) {
+        if (!CheckLive(update.id, "mesh update")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        if (const char* reason = MeshUpdateViolation(update, meshes, materials);
+            reason != nullptr) {
+            // 부르는 쪽은 거부를 알 수 없어 곧 옛 메시를 지운다. 행을 남기면 지울 수 없는 메시가
+            // 된다.
+            ++contractViolations_;
+            Log::Error(LogRenderer,
+                       "Render scene removes instance {Index}:{Generation} because its mesh update "
+                       "is not valid: {Reason}",
+                       update.id.slot.index, update.id.slot.generation, reason);
+            RemoveTouchedRow(row, meshes, materials);
+            continue;
+        }
+
+        // 새 것의 사용자를 먼저 센다. 두 메시가 같을 수 있다.
+        const RenderMesh* const mesh = meshes.Find(update.mesh);
+        meshes.AddUser(update.mesh);
+        meshes.RemoveUser(mesh_[row]);
+        mesh_[row] = update.mesh;
+        SetSections(row, mesh, update.sectionMaterials, update.sectionStates, materials);
+        SetStaticLighting(row, update.staticLighting, update.unbuiltLightmap);
+        flags_[row] = virtualTextureRows_.SetFlags(row, update.flags);
+        // 스플라인 메시의 bounds는 곡선이 정한다. 부르는 쪽이 준 값을 그대로 쓴다.
+        if (kind_[row] != RenderInstanceKind::SplineMesh) {
+            localBounds_[row] = mesh->bounds;
+        }
+
+        // pose와 천 결과는 옛 메시의 본과 정점에 맞춘 값이다.
+        ResetSkin(row);
+        skins_[row].meshFrame = frame;
+        ResetCloth(row);
+        UpdateWorldState(row);
+        (void)RebuildDrawItems(row, materials);
+        MarkShapeDirty(row, frame);
+    }
+}
+
+const char* RenderScene::MeshUpdateViolation(const RenderInstanceMeshUpdate& update,
+                                             const RenderMeshTable& meshes,
+                                             const RenderMaterialTable& materials) const noexcept {
+    const RenderInstanceKind kind = kind_[update.id.slot.index];
+    if (kind == RenderInstanceKind::Particles) {
+        return "a particle instance has no mesh";
+    }
+
+    const RenderMesh* const mesh = meshes.Find(update.mesh);
+    if (const char* reason = MeshSectionsViolation(kind, mesh, update.sectionMaterials,
+                                                   update.sectionStates, materials);
+        reason != nullptr) {
+        return reason;
+    }
+
+    return StaticLightingViolation(kind, mesh, update.staticLighting, update.unbuiltLightmap);
+}
+
+void RenderScene::RemoveTouchedRow(uint32 row, RenderMeshTable& meshes,
+                                   RenderMaterialTable& materials) noexcept {
+    // 변경 행 목록에는 살아 있는 행만, 제거 행 목록에는 행마다 한 번만 둔다. 거부된 갱신만 여기로
+    // 오므로 목록을 훑어도 된다.
+    const usize removedCount = removedRows_.Size();
+    bool isListed = false;
+    for (const uint32 removed : removedRows_) {
+        isListed = isListed || removed == row;
+    }
+
+    RemoveRow(row, meshes, materials);
+    if (isListed) {
+        (void)removedRows_.TryResize(removedCount);
+    }
+
+    for (usize index = 0; index < dirtyRows_.Size(); ++index) {
+        if (dirtyRows_[index] == row) {
+            dirtyRows_[index] = dirtyRows_.Last();
+            (void)dirtyRows_.TryPopBack();
+            break;
+        }
+    }
+
+    dirtyFrame_[row] = 0;
+}
+
+void RenderScene::SetSections(uint32 row, const RenderMesh* mesh,
+                              Span<const RenderMaterialId> sectionMaterials,
+                              Span<const uint8> sectionStates,
+                              RenderMaterialTable& materials) noexcept {
+    RowSections& sections = rows_[row];
+    // 자리는 모두 Reserve가 잡았다.
+    keptMaterials_.Clear();
+    (void)keptMaterials_.TryAppend(sections.materials.View());
+    keptStates_.Clear();
+    (void)keptStates_.TryAppend(sections.states.View());
+    sections.materials.Clear();
+    (void)sections.materials.TryAppend(sectionMaterials);
+    sections.states.Clear();
+    for (usize section = 0; section < sectionMaterials.Size(); ++section) {
+        // 처음 보는 머티리얼은 Draw로 둔다. 그리지 못하면 상태가 바뀌어 로그가 한 번 남는다. 앞에
+        // 있던 머티리얼은 판정을 이어받아 메시를 바꿀 때마다 같은 로그를 되풀이하지 않는다.
+        SectionState state{RenderMaterialVerdict::Draw, RenderMaterialReason::None};
+        for (usize kept = 0; kept < keptMaterials_.Size(); ++kept) {
+            if (keptMaterials_[kept] == sectionMaterials[section]) {
+                state = keptStates_[kept];
+                break;
+            }
+        }
+
+        state.flags = static_cast<uint8>(
+            (sectionStates.IsEmpty() ? 0u : uint32{sectionStates[section]}) |
+            (mesh->sections[section].disabled ? uint32{SectionDisabledByMesh} : 0u));
+        (void)sections.states.TryPushBack(state);
+        if (!sectionMaterials[section].IsNull()) {
+            materials.AddUser(sectionMaterials[section]);
+        }
+    }
+
+    // 두 목록에 함께 있는 머티리얼의 사용자가 잠깐이라도 0이 되지 않게 새 것을 센 뒤에 놓는다.
+    for (const RenderMaterialId material : keptMaterials_) {
+        if (!material.IsNull()) {
+            materials.RemoveUser(material);
+        }
+    }
+}
+
+void RenderScene::SetStaticLighting(uint32 row, const RenderStaticLightingDesc& lighting,
+                                    const RenderUnbuiltLightmapDesc& unbuilt) noexcept {
+    if (!lighting.atlas.IsNull()) {
+        lightmapAtlases_->AddUser(lighting.atlas);
+        ++lightmapInstanceCount_;
+    }
+
+    if (HasLightmap(row)) {
+        lightmapAtlases_->RemoveUser(staticLighting_[row].atlas);
+        --lightmapInstanceCount_;
+    }
+
+    staticLighting_[row] = lighting;
+    unbuiltLightmap_[row] = unbuilt;
+    staticLightingFrame_[row] = lastFrame_;
+}
+
+void RenderScene::ResetSkin(uint32 row) noexcept {
+    RowSkin& skin = skins_[row];
+    skin.current.Clear();
+    skin.previous.Clear();
+    skin.currentWeights.Clear();
+    skin.previousWeights.Clear();
+    skin.poseFrame = 0;
+    skin.meshFrame = 0;
 }
 
 } // namespace rocks::render
