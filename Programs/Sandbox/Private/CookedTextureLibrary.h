@@ -17,7 +17,7 @@
 // 사용 예(엔진 호스트 — 엔진 Initialize·화면 Start 뒤):
 //   CookedTextureLibrary library(allocator, assets.Manager(), assets.Manifest(), engine.Types(),
 //                                screen);
-//   library.RequestAll();
+//   library.RequestAll();   // 엔진 호스트는 사용자가 목록을 처음 넘길 때 부른다
 //   // 프레임 끝(EndFrame — 에셋 Pump 뒤): library.Update();
 //   // 엔진 종료 hook(BeginShutdown, 화면 BlockFrames 전): library.Release();
 //
@@ -38,8 +38,9 @@ public:
     CookedTextureLibrary(const CookedTextureLibrary&) = delete;
     CookedTextureLibrary& operator=(const CookedTextureLibrary&) = delete;
 
-    // 매니페스트의 텍스처 항목을 모두 Acquire한다. 요청한 수를 돌려준다. 오류: 할당 실패(요청
-    // 하나의 실패는 Warning을 남기고 그 항목을 건너뛴다).
+    // 매니페스트의 텍스처 항목을 모두 Acquire한다. 요청한 수를 돌려준다. 목록은 모든 mip을 보여
+    // 주므로 전체 상주로 잡는다. 이 텍스처들은 Release까지 스트리밍하지 않는다. 오류: 할당
+    // 실패(요청 하나의 실패는 Warning을 남기고 그 항목을 건너뛴다).
     Result<uint32> RequestAll() noexcept;
 
     // 캐시를 갱신하고(공개된 텍스처 업로드) Loading을 벗어난 항목을 표시 목록에 더한다(프레임마다).

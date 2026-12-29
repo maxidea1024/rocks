@@ -1,5 +1,6 @@
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -46,7 +47,8 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
     constexpr uint64 Mebibyte = 1024ull * 1024;
     streaming::ResidencySettings residency = settings_;
     residency.framesPerUpdate = settings.framesPerUpdate;
-    residency.poolBytes = settings.poolMebibytes * Mebibyte;
+    residency.poolBytes = settings.poolMebibytes != 0 ? settings.poolMebibytes * Mebibyte
+                                                      : NumericLimits<uint64>::Max();
     residency.temporaryBytes = settings.temporaryMebibytes * Mebibyte;
     residency.hiddenScale = settings.hiddenScale;
     residency.maxHiddenBoost = settings.maxHiddenBoost;

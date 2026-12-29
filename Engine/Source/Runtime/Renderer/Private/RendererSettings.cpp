@@ -141,6 +141,13 @@ constinit CVar<int32> PropagateAlphaVar =
               "and upscaling into the output alpha (1); the output alpha is 1 otherwise (0).")
         .Range(0, 1);
 
+constinit CVar<int32> QuantizationDitherBitsVar =
+    cvar::Var("render.post_processing.quantization_dither_bits", 0)
+        .Help("Bits per channel that the display quantization dither assumes: 0 uses the display "
+              "format, larger values weaken the dither (UE "
+              "r.BackbufferQuantizationDitheringOverride).")
+        .Range(0, MaxPostQuantizationDitherBits);
+
 constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
     cvar::Var("render.subsurface.transmittance_distance", DefaultSubsurfaceTransmittanceDistance)
         .Help("Distance in meters at which the Subsurface shading model's subsurface color is the "
@@ -2057,6 +2064,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::TemporalUpscalerVar, renderer_settings_detail::UpscalerQualityVar,
         renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
+        renderer_settings_detail::QuantizationDitherBitsVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::PreExposureOverrideVar,
@@ -2729,6 +2737,10 @@ float FsrSharpnessSetting() noexcept {
 
 bool PropagateAlphaSetting() noexcept {
     return renderer_settings_detail::PropagateAlphaVar.Get() != 0;
+}
+
+int32 QuantizationDitherBitsSetting() noexcept {
+    return renderer_settings_detail::QuantizationDitherBitsVar.Get();
 }
 
 float ScreenPercentageSetting() noexcept {

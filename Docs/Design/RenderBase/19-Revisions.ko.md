@@ -164,3 +164,4 @@
 - 개정 114(2026-12-29): `GraphImportOptions::mipLevelsFromDevice`와 `RenderGraph::MipLevels`(7.4절). 스트리밍이 mip을 바꾼 텍스처를 전에 적어 둔 수로 들이면 그래프 전체가 실패했다. 112와 113은 다른 브랜치가 쓴다.
 - 개정 115(2026-12-29): 5.2절 완료 통지에서 텍스처 스트리밍의 보임 신호를 뺐다. 보이는지는 상주 계획이 view의 절두체로 판단한다([텍스처 스트리밍](../TextureStreaming/README.ko.md) 결정 T3을 바꿈).
 - 개정 116(2026-12-29): 5.2절 완료 통지에서 텍스처 스트리밍의 mip 전송 완료를 뺐다. 처음부터 전송 큐(`MipTransferQueue::Update`)가 결과를 돌려주었고, 이 통지는 만든 적이 없다.
+- 개정 117(2026-12-29): 4.4절 GX4에 mip 구간 복사 `Device::CopyTextureMips`를 적고, 6.5절 후속에서 이미 끝난 선택 mip을 뺐다(텍스처 스트리밍 TS2a·TS2c5).

@@ -19,6 +19,7 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     // 설정 render.eye_adaptation.pre_exposure_override다.
     view.preExposureMode = render::PreExposureMode::Automatic;
     view.preExposureOverride = render::PreExposureOverrideSetting();
+    view.post.quantizationDitherBits = render::QuantizationDitherBitsSetting();
     // 노출 설정(51.4.6절 PP1f1·PP1f2 — render.eye_adaptation.*·render.auto_exposure.*)이다.
     render::FillViewExposureSettings(view.exposureSettings);
     render::FillViewDepthOfFieldSettings(view.depthOfFieldSettings);

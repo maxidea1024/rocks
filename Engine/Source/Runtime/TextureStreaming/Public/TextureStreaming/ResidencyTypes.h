@@ -196,7 +196,8 @@ struct ResidencyStats {
     uint64 requiredBytes = 0;
     uint64 budgetedBytes = 0;
     uint64 residentBytes = 0;
-    // 스트리밍 텍스처가 쓸 수 있는 양이다. 비스트리밍과 여유분을 뺀 값이며 천천히 는다.
+    // 계획이 나눌 수 있는 양이다. 풀에서 비스트리밍과 여유분, 고정분을 뺀 값이다. 비스트리밍이
+    // 줄어든 만큼은 천천히 늘고, 고정분이 줄어든 만큼은 바로 는다.
     uint64 effectiveBudgetBytes = 0;
     // 예산 때문에 깎은 mip의 수와, 필요 없지만 예산이 남아 그대로 둔 mip의 수다.
     uint64 droppedMips = 0;

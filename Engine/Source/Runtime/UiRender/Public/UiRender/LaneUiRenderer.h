@@ -145,7 +145,8 @@ public:
     // 바깥 텍스처 id가 가리키는 handle과 논리 크기를 바꾼다(에셋이 다시 저장되어 새 판의 장치
     // 텍스처로 옮길 때). id는 그대로라 그것을 담은 brush와 머티리얼(동적 인스턴스 포함)이 새
     // 텍스처를 따라간다. 이 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다. 옛
-    // handle은 주인이 이 호출 뒤에 Retire한다. handle과 크기가 그대로면 무동작이다.
+    // handle은 주인이 이 호출 뒤에 Retire한다. handle이 그대로여도 그 내용이 바뀐 것으로 본다(더 큰
+    // mip이 올라왔을 때). 바뀐 때에만 부른다.
     // 오류: 모르는 id는 NotFound, 바깥 텍스처가 아니면 InvalidArgument, 그 밖은
     // RegisterExternalTexture의 handle 오류와 같다. 실패하면 옛 텍스처가 남는다.
     Result<void> UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,

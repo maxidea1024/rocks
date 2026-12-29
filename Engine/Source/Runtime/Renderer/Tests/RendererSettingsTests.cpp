@@ -1443,6 +1443,38 @@ TEST(RendererSettings_PropagateAlphaRegisteredAndDefaultsOff) {
     CHECK(!render::PropagateAlphaSetting());
 }
 
+// 양자화 dither의 비트 수는 기본 0(표시 형식)이고 0–16을 받는다.
+TEST(RendererSettings_QuantizationDitherBits) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    constexpr const char* Name = "render.post_processing.quantization_dither_bits";
+    CHECK(render::QuantizationDitherBitsSetting() == 0);
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", Name, "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", Name, "17"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", Name, "16"));
+    REQUIRE(context.Sync());
+    CHECK(render::QuantizationDitherBitsSetting() == 16);
+}
+
+// dither의 폭은 1/(2^비트 수 − 1)이다. 0이면 8 bit 화면의 1/255이고, 끄면 0이다.
+TEST(PostChain_QuantizationDitherWidth) {
+    render::PostSettings settings;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 255.0f);
+    settings.quantizationDitherBits = 10;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 1023.0f);
+    settings.quantizationDitherBits = 16;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 65535.0f);
+    settings.quantizationDitherBits = 40;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 65535.0f);
+    settings.quantizationDitherBits = -1;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 1.0f / 255.0f);
+    settings.quantizationDither = false;
+    CHECK(render::PostQuantizationDitherWidth(settings) == 0.0f);
+}
+
 // primitive alpha holdout 지원(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout)은 기본 끔인
 // boot 값이고 1로 켠다. RendererDesc 기본도 끔이다.
 TEST(RendererSettings_SupportPrimitiveAlphaHoldoutDefaultsOffAndCanBeTurnedOn) {

@@ -233,6 +233,11 @@ public:
         return contentFrames_;
     }
 
+    // 장면 시계를 다시 0부터 센다. 다음에 내용이 다 준비된 프레임이 첫 프레임이고, 그 프레임은
+    // 노출과 시간 이력도 새로 시작한다. 준비된 뒤 설정을 바꿨다가 되돌린 화면을 처음부터 그
+    // 설정이던 화면과 견줄 때 쓴다. 프레임 번호가 다르면 그림자와 반사의 표본 자리가 다르다.
+    void RestartSceneClock() noexcept;
+
     // 장면이 쓰는 텍스처 캐시다. 장면을 그리지 않는 실행이면 null이다.
     TextureRenderCache* TextureCache() const noexcept {
         return cache_;
@@ -400,6 +405,9 @@ public:
     // 호스트 입력으로 표시를 바꾼다(숫자 0 장면, 1–6 엔진 절차 텍스처, `,`·`.`·패드 D-pad 좌우
     // 목록 이전·다음, `[`·`]`·패드 어깨 버튼 층, `-`·`=` mip, F1 상태 패널 켜고 끄기).
     void HandleInspectorInput(const input::InputState& input) noexcept;
+    // 이번 프레임의 입력이 표시 목록을 앞뒤로 넘기는가다(쉼표·마침표, 첫 게임패드의 좌우 방향
+    // 단추).
+    static bool IsInspectorStep(const input::InputState& input) noexcept;
 
     // 다음 프레임부터 장면을 그리는 view의 종류다. editorView면 편집 view라 편집 표시(고른 물체,
     // 지형의 편집 표시)가 보인다(Docs/Design/Renderer 39.5b절). mode는 편집 보기 모드다(42절).

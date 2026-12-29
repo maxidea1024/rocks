@@ -712,6 +712,7 @@ public:
             UpdateHudReadyCapture(engine);
             UpdateTerrainReadyCapture(engine);
             UpdateSceneReadyCapture(engine);
+            RequestListedTextures();
             screen_->HandleInspectorInput(input_);
             const bool capturesNow =
                 options_.captureFromStart
@@ -1072,6 +1073,22 @@ private:
         }
     }
 
+    // 텍스처 표시 목록을 처음 넘길 때 쿠킹 텍스처를 모두 요청한다. 표시 목록은 모든 mip을 보여
+    // 주므로 요청한 텍스처는 종료까지 전체가 상주한다. 시작할 때 요청하면 장면의 텍스처가
+    // 스트리밍하지 않는다.
+    void RequestListedTextures() noexcept {
+        if (textures_ == nullptr || listedTexturesRequested_ ||
+            !screen::ScreenHost::IsInspectorStep(input_)) {
+            return;
+        }
+
+        listedTexturesRequested_ = true;
+        if (auto requested = textures_->RequestAll(); !requested) {
+            Log::Error(LogSandboxHost, "The cooked textures could not be listed: {Error}",
+                       ErrorCodeName(requested.Error()));
+        }
+    }
+
     // 찍기 직전과 직후에 텍스처 스트리밍이 가라앉아 있는지 보고, 찍은 뒤 mip 수를 파일로 쓴다.
     // 준비를 판단한 뒤에 새로 올라오기 시작한 것이 있으면 그림이 실행마다 다르다.
     void CheckTextureStreaming() noexcept {
@@ -1118,7 +1135,15 @@ private:
                 return;
             }
 
-            if (!moved.Value()) {
+            // 되돌아온 화면은 장면 시계를 처음부터 다시 센다. 다른 실행과 같은 프레임 번호에서
+            // 찍는다.
+            const bool isRaised = moved.Value();
+            if (isRaised && !textureStreamingRaised_) {
+                textureStreamingRaised_ = true;
+                screen_->RestartSceneClock();
+            }
+
+            if (!isRaised || screen_->ContentFrames() == 0) {
                 if (pumped_ == options_.sceneReadyDeadline) {
                     Log::Error(LogSandboxHost, "Texture streaming did not settle by frame {Frame}",
                                pumped_);
@@ -1371,6 +1396,7 @@ private:
     bool windowShown_ = false;
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
+    bool listedTexturesRequested_ = false;
     RenderSceneCaches* sceneCaches_ = nullptr;
     RenderSceneConnection* sceneConnection_ = nullptr;
     // 게임 viewport UI 에셋 해석기(선택)와 지난 Update가 읽는 키를 남겼는지다.
@@ -1398,6 +1424,8 @@ private:
     bool streamingCellsFailed_ = false;
     TextureStreamingCapture textureStreaming_;
     bool textureStreamingFailed_ = false;
+    // 내렸던 mip이 다시 다 올라와 장면 시계를 다시 세기 시작했다.
+    bool textureStreamingRaised_ = false;
     input::InputState input_;
     InputEventLog inputLog_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
@@ -2192,13 +2220,13 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 }
             }
 
-            // 쿠킹 텍스처를 요청한다(패키지 공개 뒤 프레임 끝에 올린다 — 6.5절 "업로드").
+            // 텍스처 캐시와 쿠킹 텍스처 표시 목록이다. 목록은 처음 넘길 때 요청한다.
             if (EngineAssetsSubsystem* assets = engine.GetSubsystem<EngineAssetsSubsystem>();
                 assets != nullptr && screenHost) {
                 auto library = UniquePtr<CookedTextureLibrary>::TryMake(
                     allocator, allocator, assets->Manager(), assets->Manifest(), engine.Types(),
                     *screenHost);
-                if (library && library.Value()->RequestAll()) {
+                if (library) {
                     textures = Move(library.Value());
                     bridge.AttachTextures(textures.Get());
                 }

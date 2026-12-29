@@ -62,6 +62,10 @@
 //   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
 //   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
 //   PostSettings::propagateAlpha에 준다.
+// - render.post_processing.quantization_dither_bits(실행 중 변경, 0–16, 기본 0): 표시 색의 양자화
+//   dither가 가정하는 채널 비트 수다(UE r.BackbufferQuantizationDitheringOverride). 0이면 표시
+//   형식을 따른다. 16이면 8 bit 화면에서는 dither가 거의 없다. 화면을 견주는 시험이 쓴다. 호스트가
+//   PostSettings::quantizationDitherBits에 준다.
 // - render.deferred.support_primitive_alpha_holdout(Boot, 0·1, 기본 0): holdout 인스턴스가 알파를
 //   전파하는 view에서 장면을 뚫는다(46.5절 HO2 — UE r.Deferred.SupportPrimitiveAlphaHoldout).
 //   호스트가 RendererDesc::supportPrimitiveAlphaHoldout에 준다.
@@ -322,6 +326,10 @@ ROCKS_RENDERER_API float FsrSharpnessSetting() noexcept;
 // 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
 // PostSettings::propagateAlpha에 준다.
 ROCKS_RENDERER_API bool PropagateAlphaSetting() noexcept;
+
+// 설정 render.post_processing.quantization_dither_bits 값이다(등록 전이면 기본값 0). 호스트가
+// PostSettings::quantizationDitherBits에 준다.
+ROCKS_RENDERER_API int32 QuantizationDitherBitsSetting() noexcept;
 
 // 설정 render.subsurface.transmittance_distance 값이다(m, 등록 전이면 기본값 0.15 — 범위는
 // RenderData/ViewDesc.h). 호스트가 ViewDesc::subsurfaceTransmittanceDistance에 준다.

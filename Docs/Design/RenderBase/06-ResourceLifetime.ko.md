@@ -113,7 +113,7 @@ AssetSystem A5가 쿠킹하는 텍스처 플랫폼 데이터를 렌더(GPU 업�
 - 패키지 게시에서 시작한다: 쿠킹 텍스처에는 PostLoad hook이 없고(AssetSystem 12.15절 A5k), 샘플러도 쿠킹 때 정해진다. 그래서 업로드는 AssetManager 준비 callback(패키지 공개) 뒤 게임 lane이 낸다(`TextureRenderCache::Update`). 상주 수명은 그 lease가 정한다(lease를 놓기 전에 handle을 `Retire`한다).
 - CPU Availability 텍스처(AssetSystem 12.4.1절)는 쿠킹 mip을 올리지 않는다. 그리는 쪽이 내장 검정 2D(`BuiltinTexture::Black2D`)로 대체한다(UE는 쿠킹 때 작은 검정 placeholder를 GPU에 둔다 — `Engine/Private/Texture.cpp:4477–4481`). Availability는 에셋 칸이라 변환 층이 본다.
 
-**후속.** optional mip(선택 다운로드), 가상 텍스처(AssetSystem 12.4절), 플랫폼 tiling 배치. 블록 압축 형식 테이블(BC1–7·ASTC·ETC2와 GLES·Android 가용성)는 에셋 세션 압축 단계(AssetSystem 12.17절 TC1–TC5)가 정한다 — BC1·BC3·BC4·BC5는 TC2, BC6H·BC7은 TC3에서 들어왔고(위 "블록 압축 형식과 비압축 대체"), Android ASTC(TC4)가 남았다. 형식 정의·블록 크기·고정 번호표·backend 가용성은 [픽셀 형식](../PixelFormat/05-FormatList.ko.md) 5·6·8·12절이 정하고, 프로필별 형식 선택과 인코더가 에셋 세션 몫으로 남는다. 메타의 "sRGB" 항목은 픽셀 형식 결정 PX1에 따라 형식에 포함되거나 따로 남는다.
+**후속.** 가상 텍스처(AssetSystem 12.4절), 플랫폼 tiling 배치. 블록 압축 형식 테이블(BC1–7·ASTC·ETC2와 GLES·Android 가용성)는 에셋 세션 압축 단계(AssetSystem 12.17절 TC1–TC5)가 정한다 — BC1·BC3·BC4·BC5는 TC2, BC6H·BC7은 TC3에서 들어왔고(위 "블록 압축 형식과 비압축 대체"), Android ASTC(TC4)가 남았다. 형식 정의·블록 크기·고정 번호표·backend 가용성은 [픽셀 형식](../PixelFormat/05-FormatList.ko.md) 5·6·8·12절이 정하고, 프로필별 형식 선택과 인코더가 에셋 세션 몫으로 남는다. 메타의 "sRGB" 항목은 픽셀 형식 결정 PX1에 따라 형식에 포함되거나 따로 남는다.
 
 ### 6.6 손상 데이터 오류(`CorruptData`, 개정 58)
 

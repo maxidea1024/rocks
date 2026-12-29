@@ -49,6 +49,8 @@ constexpr const char* Disable = "--set=render.texture_streaming.enable=false";
 constexpr const char* AmpleBoost = "--set=render.texture_streaming.boost=2";
 constexpr const char* AmplePool = "--set=render.texture_streaming.pool_size_mb=4096";
 constexpr const char* LowerMips = "--set=render.texture_streaming.mip_bias=2";
+// 표시 색의 dither는 자리와 프레임마다 다르다. 8 bit로 반올림하면 보이지 않을 만큼 줄인다.
+constexpr const char* NoDither = "--set=render.post_processing.quantization_dither_bits=16";
 constexpr const char* NoAntiAliasing = "--set=render.anti_aliasing.method=0";
 constexpr const char* HalfScreen = "--set=render.screen_percentage=50";
 constexpr const char* DeferredPath = "--set=render.path=1";
@@ -328,7 +330,7 @@ private:
         (void)graphics.TryAppendFormat("--graphics={}", StringView(device_));
         (void)cooked.TryAppendFormat("--set=asset.cooked_root={}", root_);
         for (const char* text : {"--engine", "--window", "--fixed-frame-delta", "--no-splash",
-                                 "--ignore-input", "--showcase"}) {
+                                 "--ignore-input", NoDither, "--showcase"}) {
             arguments.Add(StringView(text));
         }
     }
@@ -474,11 +476,12 @@ private:
             const TextureStreamingReport::Row* row = report.Find(StringView(panel.texture));
             const StringView name(panel.name);
             // 기준 장면의 짝 텍스처가 스트리밍하면 전송의 흠이 두 그림에 똑같이 나타난다.
+            // 스트리밍하는 텍스처의 줄은 있어도 된다. 짝 머티리얼은 인스턴스라 부모의 텍스처도 함께
+            // 읽는다.
             if (shot.expect == Expect::Whole) {
                 const TextureStreamingReport::Row* whole =
                     report.Find(StringView(panel.wholeTexture));
-                passed =
-                    ReportMips(shot, panel, whole, whole == nullptr && row == nullptr, 0) && passed;
+                passed = ReportMips(shot, panel, whole, whole == nullptr, 0) && passed;
                 continue;
             }
 

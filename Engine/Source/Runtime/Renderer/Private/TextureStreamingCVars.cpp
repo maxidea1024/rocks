@@ -21,7 +21,8 @@ constinit CVar<bool> EnableVar =
 
 constinit CVar<int32> PoolSizeVar =
     cvar::Var("render.texture_streaming.pool_size_mb", static_cast<int32>(Defaults.poolMebibytes))
-        .Help("Memory in MiB that streamed and other textures share (UE r.Streaming.PoolSize).")
+        .Help("Memory in MiB that streamed and other textures share; 0 sets no limit (UE "
+              "r.Streaming.PoolSize).")
         .Range(0, 1 << 20);
 
 constinit CVar<int32> TemporaryVar =

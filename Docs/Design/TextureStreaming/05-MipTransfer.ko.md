@@ -34,7 +34,7 @@
 ### 5.3 바인딩 snapshot과 셰이더 쪽 규칙
 
 **snapshot.**
-- 렌더 lane은 텍스처마다 `{물리 텍스처, logicalExtent, logicalMipCount, residentBaseMip, residentMipCount, generation}`을 프레임 경계에서 게시한다(계획 9.5절).
+- 렌더 lane이 논리 handle이 가리키는 장치 텍스처를 통째로 바꾼다(`RenderHandleTable::ExchangeTexture`, 5.6절). 상주 mip 수는 장치 텍스처의 mip 수로 알고(`Device::GetTextureSubresources`), 논리 크기는 텍스처 메타에서 온다. 계획 9.5절이 말하는 값들을 묶은 구조체는 따로 없다.
 - 프레임 packet과 재질·파라미터 묶음은 논리 handle(`RenderHandle`)만 든다. 그래프를 구성할 때 그 프레임의 snapshot으로 물리 텍스처를 찾아 import한다(RenderBase 7.4절).
 - 게시 전에 구성된 그래프는 구 텍스처의 lease를 이미 잡고 있으므로, `Retire`가 그 그래프를 깨지 않는다.
 
@@ -180,7 +180,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 | 방법 | 언제 | 목표 |
 |---|---|---|
 | 계획 | `Streamed` 사용자만 있고 스트리밍이 켜짐 | `ResidencyPlanner`가 정한다 |
-| 고정 | `Full` 사용자가 있음, 스트리밍이 꺼짐, 새 판을 채우는 중 | `SetFixedMips`로 준 mip 수다. 계획에는 등록하지 않고 크기를 비스트리밍 바이트에 넣는다 |
+| 고정 | `Full` 사용자가 있음, 스트리밍이 꺼짐, 새 판을 채우는 중 | `SetFixedMips`로 준 mip 수다. 계획에는 등록하지 않는다. 크기는 고정분으로 따로 세어 풀에서 빼고, 고정이 풀리면 바로 예산에 돌아온다(4.10절) |
 
 - 두 방법은 같은 handle의 전송을 쓴다. 방법이 바뀌어도 handle과 기록은 그대로다.
 - 고정으로 바꾸면 지금 상주 mip에서 목표까지 올린다. 이미 더 많이 상주하면 그대로 둔다. 계획으로 돌아가면 지금 상주한 채로 계획에 등록하고, 내리는 것은 계획이 정한다.
@@ -226,7 +226,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 **계획에 더하는 것.**
 - `StreamingViewpoint::fixedDistance`: 0보다 크면 bounds까지의 거리 대신 쓴다. 직교 view가 쓴다(5.7.4절).
 - `StreamingTextureDesc::tieBreaker`: 우선순위가 같을 때의 순서다. 지금은 등록한 자리 번호인데, 등록은 IO가 끝난 순서라 실행마다 다르다. `AssetId`에서 만든 값을 넣는다. 같으면 자리 번호를 쓴다.
-- 임시 상한보다 큰 전송: 큰 올림은 진행 중인 올림이 없을 때, 큰 내림은 진행 중인 전송이 하나도 없을 때 하나만 시작한다(4.5절). UE는 그런 텍스처의 최대 mip을 낮춰서 8K 텍스처가 조용히 흐려진다. 여기서는 낮추지 않는다. `MipLimitReason::TemporaryLimit`과, 임시 상한이 꼬리보다 작을 때의 `CapacityExceeded`는 없앤다.
+- 임시 상한보다 큰 전송: 큰 올림은 진행 중인 올림과 자리를 못 얻은 내림이 없을 때, 큰 내림은 진행 중인 전송이 하나도 없을 때 하나만 시작한다(4.5절). UE는 그런 텍스처의 최대 mip을 낮춰서 8K 텍스처가 조용히 흐려진다. 여기서는 낮추지 않는다. `MipLimitReason::TemporaryLimit`과, 임시 상한이 꼬리보다 작을 때의 `CapacityExceeded`는 없앤다.
 
 #### 5.7.3 텍스처 캐시(TS2c3)
 
@@ -311,7 +311,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 | CVar | 기본 | 뜻 |
 |---|---|---|
 | `render.texture_streaming.enable` | true | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
-| `render.texture_streaming.pool_size_mb` | 1000 | 상주 풀 |
+| `render.texture_streaming.pool_size_mb` | 1000 | 상주 풀. 0이면 제한이 없다(UE와 같다) |
 | `render.texture_streaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
 | `render.texture_streaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수. 기록 10만 개마다 하나씩 더한다(5.7.2절) |
 | `render.texture_streaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |
@@ -332,7 +332,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - 고정 목표도 두 번에 나눠 올린다. 먼저 필수 mip, 그다음 선택 mip이다. 한 전송이 두 파일을 읽으면 선택 파일의 실패가 필수 mip까지 막는다. 계획은 이미 그렇게 한다(4.3절).
 - 선택 mip을 올리다 실패한 등록은 그 뒤로 선택 mip이 없는 것으로 본다. 고정 목표의 실패가 아니다. `ClearFailures`, `SetFixedMips`, `SetEnabled`가 다시 시도하게 한다.
 - 모든 mip을 요구하는 사용자(`Full`)의 "준비됨"은 읽을 수 있는 mip이 모두 올라온 때다. 선택 mip도 기다린다. 이런 사용자는 mip 수를 적어 두고 쓴다. 필수 mip만 보고 준비됐다고 하면 뒤이어 올라온 선택 mip 때문에 적어 둔 수가 틀린다. 선택 mip을 읽지 못하면 그때 준비된 것이다.
-- 한 번 준비된 것은 다시 "올리는 중"으로 돌아가지 않는다. 읽지 못했던 선택 mip을 다시 올리는 동안에도 전에 준비됐을 때의 mip이 있으면 준비된 것이다. 돌아가면 보이던 UI가 깜빡인다. 다 올라와 mip 수가 전과 달라지면 텍스처가 바뀌었다고 알린다.
+- 한 번 준비된 것은 다시 "올리는 중"으로 돌아가지 않는다. 읽지 못했던 선택 mip을 다시 올리는 동안에도 전에 준비됐을 때의 mip이 있으면 준비된 것이다. 돌아가면 보이던 UI가 깜빡인다. 다 올라와 mip 수가 전과 달라지면 텍스처가 바뀌었다고 알린다. UI 해석기(`UiAssetBrushes`)는 캐시의 맨 위 mip을 보고 알며, 그 텍스처를 그리는 창과 보관 표면을 다시 그리게 한다.
 - 렌더러도 적어 둔 mip 수를 그대로 믿지 않는다. 그래프에 들일 때 장치의 수를 쓴다(RenderBase 7.4절 `mipLevelsFromDevice`). 알림은 다음 프레임에 오므로, 그 사이의 프레임에서는 두 수가 다를 수 있다.
 
 풀의 크기를 장치 메모리에서 정하는 것은 TS3이다.

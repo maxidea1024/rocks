@@ -293,8 +293,14 @@ bool UiAssetBrushes::NeedsTextureUpdate(AssetId asset, const Record& record) con
     }
 
     TextureRenderInfo info;
-    return textures_.Find(asset, info) &&
-           !(info.handle == record.seenHandle && info.state == record.seenState);
+    if (!textures_.Find(asset, info)) {
+        return false;
+    }
+
+    // 그리고 있는 텍스처는 상주 mip이 바뀌어도 다시 그려야 한다. handle은 그대로다.
+    const bool mipsChanged =
+        record.status == UiAssetStatus::Ready && info.baseMip != record.seenBaseMip;
+    return !(info.handle == record.seenHandle) || info.state != record.seenState || mipsChanged;
 }
 
 bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
@@ -310,6 +316,7 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
 
     record.seenHandle = info.handle;
     record.seenState = info.state;
+    record.seenBaseMip = info.baseMip;
     if (info.state == TextureRenderState::Failed) {
         Fail(asset, record,
              info.error == ErrorCode::None ? ErrorCode::DependencyFailed : info.error,
@@ -338,7 +345,8 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
         return true;
     }
 
-    // 새 판은 같은 UI id로 옮긴다 — 이 텍스처를 쓰는 brush와 동적 인스턴스가 따라간다.
+    // 새 판은 같은 UI id로 옮긴다. 이 텍스처를 쓰는 brush와 동적 인스턴스가 따라간다. mip만
+    // 바뀌어도 부른다. 그래야 창과 보관 표면이 다시 그린다.
     if (!record.texture.IsNull()) {
         if (auto replaced = renderer_.UpdateExternalTexture(record.texture, info.handle, info.width,
                                                             info.height);

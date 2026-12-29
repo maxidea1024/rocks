@@ -147,7 +147,6 @@ UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegat
 | `PerInstancePrevTransform`·`SetPreviousTransformById`·`GetInstancePrevTransform`·`SetHasPerInstancePrevTransforms`·prev 인자 batch | 렌더 속도 — CM6a2 |
 | `BatchUpdateInstancesData`(`FInstancedStaticMeshInstanceData*` 직접) | 날 포인터 묶음 — batch 변환 API로 대신한다 |
 | 선택(`SelectedInstances`·`IsInstanceTouchingSelection*`)·`ComponentIsTouchingSelection*` | 편집기 — Strata 인스턴스 편집 때 |
-| 텍스처 스트리밍 scale(`GetTextureStreamingTransformScale`)·`GetMaterialStreamingData` | 텍스처 스트리밍 단계 |
 | 내비게이션 갱신(`PartialNavigationUpdate`·`IsNavigationRelevant`의 인스턴스 수) | 내비게이션 체계 — 43.5절 알림을 구독해 붙인다 |
 | `r.ISM.ForceRemoveAtSwap` CVar | 디버그 강제 — 필요해지면 CVar 체계로 |
 | HLOD(`ComputeHLODHash`·`IsHLODRelevant`)·라이트맵(`GetStaticLightingInfo`) | CR36·Ignis 단계 |

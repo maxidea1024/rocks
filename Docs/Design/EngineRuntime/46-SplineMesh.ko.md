@@ -153,7 +153,6 @@ Ignis는 정적 메시를 월드 행렬 하나로 넣는다. 이 컴포넌트는
 | `HLODLayer` override·`IsRelevantForSplinePartitioning` | CR36·CM19 |
 | `CachedMeshBodySetupGuid`·`FSplineMeshInstanceData` | 충돌은 반영 때 다시 만든다. 구성 스크립트 재실행은 필드 값이 대신한다 |
 | 소켓 | Rocks `StaticMeshComponent`에 아직 소켓 조회가 없다. 생기면 단면으로 옮긴다(`SliceAt`) |
-| 텍스처 스트리밍 배율 | 텍스처 스트리밍 단계(43.7절과 같다). 값은 휜 상자와 원래 상자 extent의 가장 큰 비다 |
 
 ### 46.10 단계, 결정, 시험
 

@@ -885,6 +885,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.post.upscalerSharpness = upscalerSharpness;
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
     out.post.propagateAlpha = render::PropagateAlphaSetting();
+    out.post.quantizationDitherBits = render::QuantizationDitherBitsSetting();
     // Subsurface 투과 기준 거리는 설정
     // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
     out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();
@@ -944,6 +945,12 @@ bool ScreenHost::IsSceneLoading(World& world) const noexcept {
 
     return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_) ||
            scenes_->SettlingTextures(scene->TextureWorld()) != 0 || !cache_->Streamer().IsSettled();
+}
+
+void ScreenHost::RestartSceneClock() noexcept {
+    contentReady_ = false;
+    contentDrawn_ = false;
+    contentFrames_ = 0;
 }
 
 bool ScreenHost::SceneContentStarting(World& world) noexcept {
@@ -1254,6 +1261,13 @@ void ScreenHost::AddEngineTextures() noexcept {
 
         engineEntries_[index] = added.Value();
     }
+}
+
+bool ScreenHost::IsInspectorStep(const input::InputState& input) noexcept {
+    constexpr uint32 FirstGamepad = 0;
+    return input.WasPressed(input::Key::Period) || input.WasPressed(input::Key::Comma) ||
+           input.WasPressed(FirstGamepad, input::GamepadButton::DPadRight) ||
+           input.WasPressed(FirstGamepad, input::GamepadButton::DPadLeft);
 }
 
 void ScreenHost::HandleInspectorInput(const input::InputState& input) noexcept {

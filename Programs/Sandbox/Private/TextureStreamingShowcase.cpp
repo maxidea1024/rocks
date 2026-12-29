@@ -167,7 +167,8 @@ Result<void> SpawnPanels(World& world, const AssetManager& manager, bool whole) 
     return Result<void>::Success();
 }
 
-// 노출과 bloom을 고정한다. 자동 노출이면 한 판이 흐려질 때 다른 판의 밝기도 바뀐다.
+// 노출을 고정하고 bloom과 vignette를 끈다. 자동 노출이면 한 판이 흐려질 때 다른 판의 밝기도 바뀌고,
+// vignette가 있으면 자리가 다른 판의 색을 견줄 수 없다.
 Result<void> SpawnFixedView(World& world) noexcept {
     auto actor = world.SpawnActor<Actor>();
     if (!actor) {
@@ -182,6 +183,8 @@ Result<void> SpawnFixedView(World& world) noexcept {
     PostProcessSettings settings;
     settings.overrideBloomIntensity = true;
     settings.bloomIntensity = 0.0f;
+    settings.overrideVignetteIntensity = true;
+    settings.vignetteIntensity = 0.0f;
     settings.overrideAutoExposureMinBrightness = true;
     settings.autoExposureMinBrightness = FixedExposure;
     settings.overrideAutoExposureMaxBrightness = true;

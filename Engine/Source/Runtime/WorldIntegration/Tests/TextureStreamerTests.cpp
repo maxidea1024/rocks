@@ -1060,6 +1060,23 @@ TEST(TextureStreamer_BoostScalesTheDemand) {
     CHECK(rig.streamer.IsSettled());
 }
 
+// 풀 크기 0은 제한이 없다는 뜻이다. 예산이 0인 것이 아니다.
+TEST(TextureStreamer_ZeroPoolSizeIsUnlimited) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    render::TextureStreamingSettings settings;
+    settings.poolMebibytes = 1;
+    REQUIRE(rig.streamer.ApplySettings(settings));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) < 11);
+    rig.input.nonStreamingBytes = uint64{1} << 40;
+    settings.poolMebibytes = 0;
+    REQUIRE(rig.streamer.ApplySettings(settings));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+}
+
 // CVar에서 읽은 묶음을 모두 적용한다. 같은 값이면 아무 일도 하지 않고, 틀린 값이면 그대로다.
 TEST(TextureStreamer_AppliesEverySetting) {
     StreamerRig rig;
