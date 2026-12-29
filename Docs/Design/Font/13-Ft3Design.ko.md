@@ -152,6 +152,8 @@ public:
 
 ### 13.7 UI에서 고르기(FT3e — 방향)
 
+세부 설계는 [UiToolkit 53.21절](../UiToolkit/53-Ut6Completion/53.21-FontAssets.ko.md)이다.
+
 - `FontStyle`에 `UiAssetKey font`를 더한다(0 = 호스트 기본 글꼴). brush가 텍스처·머티리얼 에셋을 가리키는 방법과 같고, 값 형식이라 `constexpr` 스타일이 그대로다. `SameShaping`에 넣는다.
 - 에셋의 typeface 이름은 자유롭다. `Typeface` 열거형 밖의 이름을 고르는 값을 더한다.
 - UiWorld의 `UiAssetBrushes` 옆에서 키 → lease → `ResolvedFontSpec` → 조합 글꼴을 잇는다. 실패는 키마다 Warning 한 번이다.
