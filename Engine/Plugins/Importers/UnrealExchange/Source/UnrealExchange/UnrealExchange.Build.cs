@@ -36,5 +36,6 @@ public sealed class UnrealExchange : PluginModuleRules
     // same reason through MeshTools (static mesh physics cooking — PhysicsModule section 7.1.30 PH6e3b). PhysicsAssets: the physical
     // material importer's output type (section 19.2, stage UX9b). CurveAssets: the float curve importer's output type (section 21.3). Physics, PhysicsAssets: the physics asset importer (section 22.2, stage UX12b).
     // Terrain: the output type of the grass type importer (section 23.2, stage UX13b).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAssets", "CurveAtlas", "Physics", "PhysicsAssets", "Terrain"];
+    // ControlRigTools: the graph domain, node catalog and compiler the Control Rig graph conversion uses (sections 27.6-27.9).
+    protected override string[] PrivateDependencies => ["ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAssets", "CurveAtlas", "Physics", "PhysicsAssets", "Terrain", "ControlRigTools"];
 }

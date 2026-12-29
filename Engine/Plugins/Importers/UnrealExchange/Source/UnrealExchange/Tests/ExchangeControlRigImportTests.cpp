@@ -18,8 +18,8 @@ constexpr StringView RigFile = "Content/Unreal/Game/A/Rig.rasset";
 
 // 이 묶음에 없는 메시와 rig를 가리킨다.
 constexpr StringView Dependencies =
-    R"([{"objectPath": "/Game/A/Mesh.Mesh", "class": "SkeletalMesh", "kind": "hard"},)"
-    R"( {"objectPath": "/Game/A/Library.Library", "class": "ControlRig", "kind": "hard"}])";
+    R"([{"objectPath": "/Game/A/Library.Library", "class": "ControlRig", "kind": "hard"},)"
+    R"( {"objectPath": "/Game/A/Mesh.Mesh", "class": "SkeletalMesh", "kind": "hard"}])";
 
 constexpr StringView Document = R"({
 "settings": {"PreviewSkeletalMesh": {"objectPath": "/Game/A/Mesh.Mesh"}},

@@ -7,14 +7,15 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Text/String.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRegistry.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
 // 교환 Control Rig(UE UControlRigBlueprint, UControlRigRuntimeAsset) → ControlRig
 // 변환이다(Docs/Design/UnrealExchange 27.4절). 임포터 unreal_control_rig가 문서를 검사한 뒤 값을
-// 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수를 옮긴다. 그래프는
-// 비운다.
+// 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수를 옮긴다. 노드는
+// 옮기지 않고 빈 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
 //
 //   ExchangeControlRigInput input{&asset, &options->references, &context.Registry(),
 //                                 context.Access()};
@@ -74,9 +75,9 @@ public:
     // 코드 없이 OutOfMemory다.
     Result<void> Build(const ExchangeControlRigInput& input, ExchangeMeshFailure& failure) noexcept;
 
-    // output(ControlRig)의 모든 값을 바꾼다. 그래프와 프로그램은 비운다. 읽은 값을 옮기므로 Build
-    // 뒤 한 번만 부른다. 오류: output이 ControlRig가 아니거나 쓸 수 없음, Registry 오류,
-    // OutOfMemory. 실패하면 일부만 쓴 상태로 남을 수 있다.
+    // output(ControlRig)의 모든 값을 바꾼다. 그래프는 빈 주 그래프 하나이고 프로그램은 비운다. 읽은
+    // 값을 옮기므로 Build 뒤 한 번만 부른다. 오류: output이 ControlRig가 아니거나 쓸 수 없음,
+    // Registry 오류, OutOfMemory. 실패하면 일부만 쓴 상태로 남을 수 있다.
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
                        ObjectHandle output) noexcept;
 
@@ -123,6 +124,8 @@ private:
     Array<ControlRigControl> controls_;
     Array<ControlRigConnector> connectors_;
     Array<ControlRigVariable> variables_;
+    nodegraph::GraphDocument document_;
+    nodegraph::GraphDocumentLayout layout_;
     AssetId previewMesh_;
     AssetId skeletonSource_;
     Array<ExchangeSettingWarning> warnings_;

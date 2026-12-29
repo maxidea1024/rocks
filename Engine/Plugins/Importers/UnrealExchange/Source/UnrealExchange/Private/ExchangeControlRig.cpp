@@ -1,9 +1,11 @@
 #include <UnrealExchange/ExchangeControlRig.h>
 
 #include <ControlRig/ControlRig.generated.h>
+#include <ControlRigTools/ControlRigCatalog.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 
+#include "ExchangeContentGuid.h"
 #include "ExchangeObjectList.h"
 #include "ExchangeRigContext.h"
 #include "ExchangeRigElements.h"
@@ -175,8 +177,33 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
         return out.variables_.TryPushBack(Move(variable));
     }
 
+    // 빈 주 그래프를 만든다.
+    Result<void> AddMainGraph() noexcept {
+        auto domain = names.TryIntern(ControlRigDomainName);
+        if (!domain) {
+            return Result<void>::Failure(domain.Error());
+        }
+
+        out.document_.domain = domain.Value();
+        out.document_.mainGraph = exchange_detail::ContentGuid(
+            input.asset->objectPath, exchange_detail::MainGraphRole, StringView());
+        nodegraph::Graph graph(*out.allocator_);
+        graph.id = out.document_.mainGraph;
+        if (auto added = out.document_.graphs.TryPushBack(Move(graph)); !added) {
+            return added;
+        }
+
+        nodegraph::GraphLayout placed(*out.allocator_);
+        placed.graph = out.document_.mainGraph;
+        return out.layout_.graphs.TryPushBack(Move(placed));
+    }
+
     Result<void> Run() noexcept {
         using exchange_detail::Member;
+        if (auto added = AddMainGraph(); !added) {
+            return added;
+        }
+
         if (auto read = ReadSettings(); !read) {
             return read;
         }
@@ -220,7 +247,7 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
 
 ExchangeControlRig::ExchangeControlRig(Allocator& allocator) noexcept
     : allocator_(&allocator), elements_(allocator), controls_(allocator), connectors_(allocator),
-      variables_(allocator), warnings_(allocator) {
+      variables_(allocator), document_(allocator), layout_(allocator), warnings_(allocator) {
 }
 
 Result<void> ExchangeControlRig::Build(const ExchangeControlRigInput& input,
@@ -259,8 +286,8 @@ Result<void> ExchangeControlRig::Write(ObjectRegistry& registry, const ObjectAcc
         rig.program.Clear();
 #if ROCKS_WITH_EDITOR_DATA
         rig.variables = Move(variables_);
-        rig.document = nodegraph::GraphDocument(registry.ObjectAllocator());
-        rig.layout = nodegraph::GraphDocumentLayout(registry.ObjectAllocator());
+        rig.document = Move(document_);
+        rig.layout = Move(layout_);
         if (auto assigned = rig.previewMesh.TryAssign(previewMesh_, StringView()); !assigned) {
             return assigned;
         }

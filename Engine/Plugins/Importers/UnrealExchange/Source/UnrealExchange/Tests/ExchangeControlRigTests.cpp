@@ -2,6 +2,10 @@
 
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRigHierarchy.h>
+#include <ControlRig/RigNodeRegistry.h>
+#include <ControlRigTools/ControlRigAssetCompiler.h>
+#include <ControlRigTools/ControlRigDocumentNodeRegistry.h>
+#include <NodeGraph/GraphDiagnostics.h>
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 
@@ -44,6 +48,21 @@ constexpr StringView Control = R"([{"type": "Control", "name": "hand", "parents"
 
 constexpr StringView Variable = R"([{"name": "Speed", "type": "double", "typeObject": "",
   "isArray": false, "isPublic": true, "tooltip": "How fast", "value": 2.5}])";
+
+// 쓴 에셋이 쿠킹할 때처럼 컴파일되는지 본다.
+bool Compiles(ControlRigImportScene& scene) noexcept {
+    RigNodeRegistry nodes(scene.allocator);
+    ControlRigDocumentNodeRegistry documentNodes(scene.allocator, scene.names, nodes);
+    if (!RegisterBuiltInRigNodes(nodes) || !documentNodes.Update()) {
+        return false;
+    }
+
+    nodegraph::GraphDiagnosticList diagnostics(scene.allocator);
+    Array<uint8> program(scene.allocator);
+    return CompileControlRigAsset(scene.Rig(), documentNodes, scene.allocator, diagnostics,
+                                  program) &&
+           !program.IsEmpty();
+}
 
 } // namespace
 
@@ -213,10 +232,7 @@ TEST(UnrealExchangeControlRig_WarnsAboutElements) {
         {{"data.elements.0.metadata.1.type", R"("Matrix")"}, "root"},
         {{"data.elements.0.metadata.1.name", R"("None")"}, "root"},
         {{"data.elements.0.metadata.1.value", R"("much")"}, "root"},
-        // 종류가 없는 요소인데 이름이 있다.
-        {{"data.elements.0.metadata.2.value.1.Name", R"("lost")"}, "root"},
         {{"data.elements.1.local.Rotation.Z", "0"}, "hand"},
-        {{"data.elements.1.local.Rotation.Z", "0.5"}, "hand"},
         {{"data.elements.1.parents.0.name", R"("nobody")"}, "hand"},
         // 본은 부모가 하나다.
         {{"data.elements.1.parents.+", R"({"type": "Null", "name": "space"})"}, "hand"},
@@ -234,6 +250,15 @@ TEST(UnrealExchangeControlRig_WarnsAboutElements) {
                    static_cast<int>(attempt.error),
                    static_cast<unsigned>(attempt.rig.Warnings().Size()));
         }
+    }
+
+    // 종류가 없는 요소는 이름이 남아 있어도 UE가 찾지 않고, 단위 길이가 아닌 회전은 UE처럼 길이를
+    // 맞춘다. 둘 다 잃는 것이 없다.
+    for (const JsonEdit& edit : {JsonEdit{"data.elements.0.metadata.2.value.1.Name", R"("lost")"},
+                                 JsonEdit{"data.elements.1.local.Rotation.Z", "0.5"}}) {
+        ControlRigAttempt attempt(scene, {.elements = Elements}, Span<const JsonEdit>(&edit, 1));
+        REQUIRE(attempt.Clean() && attempt.rig.Elements().Size() == 5);
+        CHECK(attempt.rig.Elements()[1].transform.rotation == Quatd(0.0, 0.0, 1.0, 0.0));
     }
 
     const JsonEdit newSetting{"settings.NewSetting", "1"};
@@ -348,6 +373,11 @@ TEST(UnrealExchangeControlRig_Writes) {
     RigHierarchy hierarchy(scene.allocator);
     CHECK(BuildRigHierarchy(scene.Rig(), hierarchy) && hierarchy.ElementCount() == 5);
 
+    // 노드가 없는 rig도 컴파일된다.
+    REQUIRE(scene.Rig().document.graphs.Size() == 1);
+    const Guid mainGraph = scene.Rig().document.mainGraph;
+    CHECK(mainGraph != Guid{} && Compiles(scene));
+
     // 다시 쓰면 사용자가 고친 것도 원본의 값으로 돌아간다.
     REQUIRE(scene.Rig().program.TryPushBack(1));
     REQUIRE(asset_test::WithBorrow<ControlRig>(
@@ -359,6 +389,8 @@ TEST(UnrealExchangeControlRig_Writes) {
     CHECK(scene.Rig().elements.Size() == 1 && scene.Rig().controls.Size() == 1 &&
           scene.Rig().variables.IsEmpty() && scene.Rig().modules.IsEmpty() &&
           scene.Rig().program.IsEmpty() && scene.Rig().previewMesh.asset.IsNull());
+    // 주 그래프의 식별자는 그대로다.
+    CHECK(scene.Rig().document.graphs.Size() == 1 && scene.Rig().document.mainGraph == mainGraph);
 
     // rig가 아닌 것에는 쓰지 않는다.
     ControlRigAttempt wrong(scene, {.elements = Control});

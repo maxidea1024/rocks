@@ -450,8 +450,8 @@ TEST(UnrealExchange_PlanControlRigReferences) {
                                               {"/Game/Ext/Lost2.Lost2", "Skeleton"},
                                               {"/Game/Ext/Shape.Shape", "StaticMesh"}};
         const SyntheticDependency onMesh[] = {{"/Game/B/Mesh.Mesh", "SkeletalMesh"}};
-        const SyntheticDependency fromClip[] = {{"/Game/Ext/Lost.Lost", "ControlRig"},
-                                                {"/Game/B/Library.Library", "ControlRig"}};
+        const SyntheticDependency fromClip[] = {{"/Game/B/Library.Library", "ControlRig"},
+                                                {"/Game/Ext/Lost.Lost", "ControlRig"}};
         const SyntheticAsset assets[] = {
             {"/Game/A/Alone.Alone", "ControlRig", Span<const SyntheticDependency>(onGone)},
             {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(fromClip)},
