@@ -99,6 +99,14 @@ double ClampShadowResolution(double unclamped, float resolutionScale, uint32 max
 // 대신 평균 0.5)다.
 void ObjectBias(const RenderLightDesc& light, const ShadowSettings& settings,
                 ShadowViewSetup& out) noexcept {
+    // preshadow의 caster에는 받는 물체가 없어 자기 그림자 얼룩이 생기지 않는다.
+    if (out.casters == ShadowCasterSet::Baked) {
+        out.depthBias = 0.0f;
+        out.slopeBias = 0.0f;
+        out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+        return;
+    }
+
     constexpr double AverageUserBias = 0.5;
     constexpr double MaxObjectDepthBias = 0.1;
     double depthBias = settings.objectDepthBias / (2.0 * out.depthRange);
@@ -532,6 +540,18 @@ ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, 
     return setup;
 }
 
+ShadowViewSetup MakePreshadow(const RenderLightDesc& light, uint32 lightRow, uint32 index,
+                              uint32 receiverRow, const Vec3d& center, double radius,
+                              const LocalShadowResolution& resolution,
+                              const ShadowSettings& settings) noexcept {
+    ShadowViewSetup setup = MakeObjectShadow(light, lightRow, index, receiverRow, center, radius,
+                                             resolution, false, settings);
+    setup.casters = ShadowCasterSet::Baked;
+    setup.forMaskedViews = true;
+    ObjectBias(light, settings, setup);
+    return setup;
+}
+
 bool NeedsPreshadow(const RenderView& view, const ShadowDistanceFade& fade, const Vec3d& center,
                     double radius) noexcept {
     // UE는 CSM이 사라지기 시작하는 거리보다 이만큼 안쪽부터 만든다(ShadowSetup.cpp:3605–3612).
@@ -738,7 +758,10 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
     // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
     constexpr double MinTransitionSize = 0.00001;
     double size;
-    if (setup.kind == ShadowViewKind::Object) {
+    if (setup.kind == ShadowViewKind::Object && setup.casters == ShadowCasterSet::Baked) {
+        // 깊이 bias와 같은 까닭으로 caster에 바로 붙은 곳부터 그늘이다.
+        size = 0.0;
+    } else if (setup.kind == ShadowViewKind::Object) {
         size = 1.0 / math::Max(static_cast<double>(settings.objectTransitionScale), 1.0e-6);
         size *= 2.0 * light.shadowBias;
     } else if (IsOrthographicShadow(setup.kind)) {

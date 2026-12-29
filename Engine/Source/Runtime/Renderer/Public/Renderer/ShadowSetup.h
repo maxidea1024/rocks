@@ -412,6 +412,15 @@ ROCKS_RENDERER_API ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light
                                                     bool selfShadowOnly,
                                                     const ShadowSettings& settings) noexcept;
 
+// 구운 물체들이 이동 물체 하나(receiverRow)에 드리우는 그림자 view다(30.6.6절). 투영은
+// MakeObjectShadow와 같다. 받는 물체를 그리지 않으므로 깊이 bias와 전이 폭이 없다(UE
+// UpdateShaderDepthBias·ComputeTransitionSize의 preshadow 갈래).
+ROCKS_RENDERER_API ShadowViewSetup MakePreshadow(const RenderLightDesc& light, uint32 lightRow,
+                                                 uint32 index, uint32 receiverRow,
+                                                 const Vec3d& center, double radius,
+                                                 const LocalShadowResolution& resolution,
+                                                 const ShadowSettings& settings) noexcept;
+
 // 물체별 그림자의 받는 쪽 거리 fade다(UE PerObjectShadowFadeStart·InvPerObjectShadowFadeLength):
 // 가시도 = lerp(그림자, 1, saturate((d − start) × inverseLength)), d는 정규화 깊이(1 = 물체 뒤끝,
 // 넘을 수 있다)다.
