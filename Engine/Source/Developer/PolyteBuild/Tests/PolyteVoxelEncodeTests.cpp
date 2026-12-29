@@ -262,6 +262,20 @@ TEST(PolyteVoxelEncode_RestoresEveryVoxel) {
         }
 
         PolyteDagInput input = VoxelInput(leaves.Input());
+        // 마지막은 tangent가 있는 메시다. 삼각형 cluster만 tangent를 적는다.
+        Array<Vec3> tangents(allocator);
+        Array<float> signs(allocator);
+        if (shape == 3) {
+            for (usize index = 0; index < leaves.positions.Size(); ++index) {
+                REQUIRE(tangents.TryPushBack(Vec3(1.0f, 0.0f, 0.0f)));
+                REQUIRE(signs.TryPushBack(1.0f));
+            }
+
+            input.vertices.tangents = tangents.View();
+            input.vertices.binormalSigns = signs.View();
+            input.explicitTangents = true;
+        }
+
         input.voxels.normalDistribution = shape % 2 == 0;
         input.voxels.opacity = shape == 1 || shape == 2;
         PolyteDag dag(allocator);
@@ -457,6 +471,53 @@ TEST(PolyteVoxelCut_HoldsOnlyTriangles) {
     CHECK(wasCoarser);
 }
 
+// 삼각형의 오차가 voxel보다 커서 목표가 먼저 차도 voxel을 남기지 않는다.
+TEST(PolyteVoxelCut_ExpandsVoxelsBeforeCoarserTriangles) {
+    SystemAllocator allocator;
+    // 큰 구 옆에 아주 작은 잎이 흩어져 있다.
+    TestMesh mesh(allocator);
+    MakeSphere(mesh, 60, 120);
+    for (Vec3& position : mesh.positions) {
+        position = position * 40.0f;
+    }
+
+    TestMesh leaves(allocator);
+    MakeLeaves(leaves, 1500, CrownRadius * 0.05f, LeafSize * 0.05f);
+    const uint32 first = static_cast<uint32>(mesh.positions.Size());
+    for (const Vec3& position : leaves.positions) {
+        REQUIRE(mesh.positions.TryPushBack(position + Vec3(9000.0f, 0.0f, 0.0f)));
+    }
+
+    REQUIRE(mesh.normals.TryAppend(leaves.normals.View()));
+    for (const uint32 index : leaves.indices) {
+        REQUIRE(mesh.indices.TryPushBack(index + first));
+    }
+
+    REQUIRE(mesh.sections.TryAppend(leaves.sections.View()));
+    mesh.texCoords.Clear();
+    mesh.colors.Clear();
+    PolyteDagInput input = VoxelInput(mesh.Input());
+    input.voxels.level = 6;
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteDag(input, dag));
+    float finestVoxel = 1.0e30f;
+    float coarsestTriangle = 0.0f;
+    for (const PolyteCluster& cluster : dag.set.clusters) {
+        if (cluster.IsVoxels()) {
+            finestVoxel = math::Min(finestVoxel, cluster.lodError);
+        } else {
+            coarsestTriangle = math::Max(coarsestTriangle, cluster.lodError);
+        }
+    }
+
+    CHECK(finestVoxel < coarsestTriangle);
+    PolyteCutTarget target;
+    target.error = 1.0e9f;
+    PolyteCut cut(allocator);
+    REQUIRE(FindPolyteCut(dag, target, cut));
+    CheckCovers(dag, cut, allocator);
+}
+
 // 자른 계층도 잎은 삼각형이고, 대체 메시와 page를 만들 수 있다.
 TEST(PolyteVoxelCut_TrimKeepsTriangleLeaves) {
     SystemAllocator allocator;
@@ -566,6 +627,28 @@ TEST(PolytePageView_RejectsWrongBricks) {
     // 이어지지 않는 voxel 번호다.
     CHECK(rejects(second + 3, words[second + 3] ^ (1u << layout::PolyteBrickFirstVoxelShift)));
     CHECK(rejects(first + 3, words[first + 3] ^ (1u << layout::PolyteBrickFirstVoxelShift)));
+
+    // 나머지는 자료를 page 뒤에 새로 적어 다른 곳은 바르게 둔다. 섹션 표가 brick을 하나 남긴다.
+    const uint32 end = static_cast<uint32>(words.Size());
+    REQUIRE(words.TryPushBack(cluster.brickCount << layout::PolyteSectionLengthShift));
+    words[header(layout::PolyteClusterSectionWord)] =
+        layout::PolyteSectionTable | 1u << layout::PolyteSectionCountShift | end;
+    CHECK(PolytePageView::Open(words.View(), 2, 9));
+    CHECK(rejects(end, (cluster.brickCount - 1) << layout::PolyteSectionLengthShift));
+
+    // 가중치가 바른 영향 둘이다. brick에는 하나만 둔다.
+    REQUIRE(words.TryResize(end + 1 + cluster.brickCount));
+    for (uint32 index = 0; index < cluster.brickCount; ++index) {
+        words[end + 1 + index] = 0x0F0F0F0Fu;
+    }
+
+    words[counts] &= (1u << layout::PolyteBoneCountShift) - 1u;
+    words[influences] = (words[influences] & layout::PolyteClusterFinest) |
+                        (end + 1) << layout::PolyteSkinPlaceShift |
+                        1u << layout::PolyteInfluenceCountShift;
+    CHECK(PolytePageView::Open(words.View(), 2, 9));
+    CHECK(rejects(influences, words[influences] + (1u << layout::PolyteInfluenceCountShift) +
+                                  (4u << layout::PolyteBoneWeightBitsShift)));
 }
 
 // 어떤 word를 어떻게 바꿔도 읽기가 page를 벗어나지 않는다.
