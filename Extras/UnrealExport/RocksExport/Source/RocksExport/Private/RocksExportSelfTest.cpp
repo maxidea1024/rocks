@@ -2234,6 +2234,8 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunBlendSpaceExtraction(Errors);
 	RunIkRigExtraction(Errors);
 	RunIkRetargeterExtraction(Errors);
+	RunControlRigExtraction(Errors);
+	RunRigNodeList(Errors);
 	RunPhysicalMaterialExtraction(Errors);
 	RunPhysicsAssetExtraction(Errors);
 	RunGrassTypeExtraction(Errors);

@@ -4,7 +4,9 @@
 // (static mesh source and the UE prepared copy); UX7a adds SkeletalMeshDescription (skin weights and morph targets); UX10a adds the
 // clothing modules and SkeletalMeshEditor (clothing section bindings, and the golden content helper that makes clothing data the
 // way the skeletal mesh editor does); UX13a adds Landscape (grass types); AB8a adds Persona (the blend space analysis settings are defined there); IK7a adds IKRig, and
-// IKRigEditor for the golden content helper that edits a rig the way the IK rig editor does.
+// IKRigEditor for the golden content helper that edits a rig the way the IK rig editor does; CTR13a adds the ControlRig and
+// RigVM modules (the hierarchy, the graphs and the node upgrade), AnimationCore for the Euler transform
+// values and ControlRigEditor for the self test that makes rigs with the asset factory.
 
 using UnrealBuildTool;
 
@@ -17,11 +19,15 @@ public class RocksExport : ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new string[]
 			{
+				"AnimationCore",
 				"AssetRegistry",
 				"ClothingSystemEditorInterface",
 				"ClothingSystemRuntimeCommon",
 				"ClothingSystemRuntimeInterface",
 				"ContentBrowser",
+				"ControlRig",
+				"ControlRigDeveloper",
+				"ControlRigEditor",
 				"Core",
 				"CoreUObject",
 				"DesktopPlatform",
@@ -38,6 +44,8 @@ public class RocksExport : ModuleRules
 				"PhysicsCore",
 				"Projects",
 				"RHI",
+				"RigVM",
+				"RigVMDeveloper",
 				"SkeletalMeshDescription",
 				"SkeletalMeshEditor",
 				"Slate",

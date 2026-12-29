@@ -61,6 +61,13 @@ namespace RocksExportSelfTest
 	void RunIkRigExtraction(TArray<FString>& Errors);
 	void RunIkRetargeterExtraction(TArray<FString>& Errors);
 
+	// Control Rig 추출(27.3절): 작은 rig 둘을 만들어 계층, 변수, 그래프, 올라간 낡은 노드(접은 그래프 안의 것까지), 다른 rig의 함수를
+	// 보고, 조립 rig와 UE가 내놓는 모듈을 추출한다. 두 번 추출한 bytes가 같은지, 원본의 그래프와 패키지가 그대로인지도 본다.
+	void RunControlRigExtraction(TArray<FString>& Errors);
+
+	// rig 노드의 목록(27.3절): 두 번 만든 bytes가 같은지, 낡은 노드와 그 새 노드, 노드와 dispatch의 핀을 본다.
+	void RunRigNodeList(TArray<FString>& Errors);
+
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
 	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.
 	void RunPhysicalMaterialExtraction(TArray<FString>& Errors);
