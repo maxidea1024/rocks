@@ -195,7 +195,7 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 - `Type`은 `PoseItem`과 `Enum`을 뺀 모든 타입이다. 열거형은 `Enum To Int`(10.2절)로 담는다.
 - **읽는 타입이 담긴 타입과 다르면** 3.1절의 저절로 바꾸기가 되는 것은 바꾼다. 예: `Int`로 담은 차례를 `Float`로 읽는다. 바꿀 수 없거나 한쪽만 배열이면 `Default`이고 `InvalidValue`를 알린다. 조용히 기본값을 주면 까닭을 찾기 어렵다.
 - 요소가 없으면 `MissingElement`이고 읽는 노드는 `Default`를 준다. 빈 이름으로는 쓸 수 없다(`InvalidValue`). 빈 태그도 그렇고, 나머지 태그는 단다.
-- `Get Items With Tags`에 빈 배열을 주면 `Kind`에 맞는 모두다.
+- `Get Items With Tags`에 빈 배열을 주면 `Kind`에 맞는 모두다. 조립 rig에서는 읽는 모듈과 바탕의 것만이고, `Scope`가 `Rig`면 rig 전체다.
 - **`Type`을 끌어온 핀에 맞추는 것.** 값의 핀에서 노드를 만들면 `Type`이 그 타입이 된다. `Element`나 `Name` 하나를 내는 핀에서 만들면 바꾸지 않는다. `Item`이나 `Name`에 이으려는 것일 수 있다.
 - 단일 값과 배열을 한 노드가 함께 받지 않으므로 두 벌이다. 조립 rig에서 누가 단 것인지는 속성 `Scope`로 고른다(18.9절). 배열의 메타데이터를 쓸 때의 할당은 처음과 커질 때뿐이다.
 - 태그는 단 차례로 담고 `RigHierarchy::CopyTags`가 그 차례로 준다.

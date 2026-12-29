@@ -118,6 +118,12 @@ void EvaluateGet(RigNodeContext& context, const void* settings, Inputs inputs,
     }
 }
 
+// 태그가 없으면 단 모듈로 가릴 것이 없다. 다른 모듈의 요소까지 고르지 않게 요소의 모듈을 본다.
+bool IsSeenFrom(const RigHierarchy& hierarchy, uint32 element, uint32 module) noexcept {
+    const uint32 owner = hierarchy.ModuleOf(element);
+    return module == RigHierarchy::NoModule || owner == RigHierarchy::NoModule || owner == module;
+}
+
 void EvaluateFind(RigNodeContext& context, const void* settings, Inputs inputs,
                   Outputs outputs) noexcept {
     uint32 module = RigHierarchy::NoModule;
@@ -137,6 +143,7 @@ void EvaluateFind(RigNodeContext& context, const void* settings, Inputs inputs,
     RigElementList found(context);
     for (uint32 element = 0; element < count; ++element) {
         if (PassesFilter(hierarchy.Kind(element), filter) &&
+            (!tags.IsEmpty() || IsSeenFrom(hierarchy, element, module)) &&
             CountTags(hierarchy, element, tags, module) == tags.Size()) {
             found.Add(element);
         }
@@ -195,8 +202,10 @@ constexpr RigNodeType Nodes[] = {
     WithMetadataScope(PureNode(
         "Rig.GetItemsWithTags", "Get Items With Tags", Category, FindPins, &EvaluateFind,
         "Label Mark Group Search Find Collection",
-        "Returns the items of a kind that have all of the tags. The node looks at every item, "
-        "so run it in the construction event and keep the result in a variable.")),
+        "Returns the items of a kind that have all of the tags. An empty list returns every "
+        "item of the kind, without the items of other modules unless Scope is Rig. The node "
+        "looks at every item, so run it in the construction event and keep the result in a "
+        "variable.")),
     WithMetadataScope(PureNode(
         "Rig.FilterItemsByTags", "Filter Items By Tags", Category, FilterPins, &EvaluateFilter,
         "Label Mark Group Collection Exclude",

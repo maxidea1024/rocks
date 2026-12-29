@@ -17,7 +17,7 @@ namespace rig_node_parity_tests_file {
 using Kind = RigElementKind;
 using Scene = RigNodeParityScene;
 
-// 입력에 적는 요소의 이름이다. 뒤의 둘은 없는 것과 커넥터다.
+// 입력에 적는 요소의 이름이다. 앞의 Usable개는 있는 요소이고, 뒤는 없는 것과 커넥터다.
 struct Written {
     Kind kind;
     StringView name;
@@ -27,17 +27,28 @@ constexpr Written Items[] = {
     {Kind::Bone, "root"},      {Kind::Bone, "b0"},        {Kind::Bone, "b1"},
     {Kind::Bone, "b2"},        {Kind::Bone, "b3"},        {Kind::Control, "c0"},
     {Kind::Control, "c1"},     {Kind::Pivot, "p0"},       {Kind::Socket, "s0"},
-    {Kind::Curve, "u0"},       {Kind::Bone, "missing"},   {Kind::Connector, "base"},
-    {Kind::Connector, "many"}, {Kind::Connector, "lost"},
+    {Kind::Pivot, "p1"},       {Kind::Curve, "u0"},       {Kind::Bone, "missing"},
+    {Kind::Connector, "base"}, {Kind::Connector, "many"}, {Kind::Connector, "lost"},
 };
+constexpr uint32 Usable = 11;
+
+// 모듈은 바탕의 요소를 뺄 수 없으므로(18.7절) 자기 요소만 준다.
+constexpr Written OwnItems[] = {
+    {Kind::Bone, "b0"},    {Kind::Bone, "b1"},  {Kind::Bone, "b2"},   {Kind::Bone, "b3"},
+    {Kind::Control, "c0"}, {Kind::Pivot, "p0"}, {Kind::Socket, "s0"}, {Kind::Bone, "missing"},
+};
+
+// 부모가 둘인 요소와 그 부모들이다. 아무 요소나 주면 부모의 목록이 맞는 일이 거의 없다.
+constexpr Written ParentItems[] = {{Kind::Pivot, "p1"}, {Kind::Control, "c0"}, {Kind::Bone, "b1"}};
 
 constexpr StringView Names[] = {"",     "b1",   "c0",    "u0",    "tag", "length",
                                 "base", "many", "fresh", "first", "b",   "u"};
 
-// 모듈인지에 따라 답이 달라야 하는 노드다. RigModuleReadNodeTests.cpp가 시험한다.
-bool AsksAboutModules(StringView key) noexcept {
-    for (const StringView each :
-         {"Rig.GetModuleName", "Rig.GetItemModule", "Rig.GetModuleItems", "Rig.IsInThisModule"}) {
+// 모듈인지에 따라 답이 달라야 하는 노드다. RigModuleReadNodeTests.cpp가 시험한다. Remove All
+// Items는 모듈에서 바탕의 요소를 두며, RigModuleNodeTests.cpp가 시험한다.
+bool DiffersInModules(StringView key) noexcept {
+    for (const StringView each : {"Rig.GetModuleName", "Rig.GetItemModule", "Rig.GetModuleItems",
+                                  "Rig.IsInThisModule", "Rig.RemoveAllItems"}) {
         if (key == each) {
             return true;
         }
@@ -51,6 +62,12 @@ struct ParityPair {
     ParityPair(const RigNodeType& node, RigValueType type, RigEvent event, uint64 seed) noexcept
         : alone(node.key, type, event, false), module(node.key, type, event, true), random(seed),
           pins(alone.allocator) {
+        if (node.key == StringView("Rig.RemoveItem")) {
+            items = OwnItems;
+        } else if (node.key == StringView("Rig.SetParentWeights")) {
+            items = ParentItems;
+        }
+
         CHECK(CollectRigNodePins(node, {}, alone.allocator, pins));
     }
 
@@ -70,7 +87,8 @@ struct ParityPair {
 
     void GiveItem(void* left, void* right) noexcept {
         // 대부분은 쓸 수 있는 요소다.
-        const Written& item = Items[Below(Below(4) == 0 ? 14 : 9)];
+        const uint32 all = static_cast<uint32>(items.Size());
+        const Written& item = items[Below(Below(4) == 0 || all < Usable ? all : Usable)];
         *static_cast<RigElementRef*>(left) =
             RigElementRef{RigElementKey{item.kind, alone.Text(item.name)}};
         *static_cast<RigElementRef*>(right) =
@@ -142,16 +160,26 @@ struct ParityPair {
     }
 
     void GiveInputs(RigValueType any) noexcept {
-        uint32 index = 0;
+        uint32 inputIndex = 0;
+        uint32 outputIndex = 0;
+        // 나란한 배열은 길이가 같아야 하는 노드가 있어 절반은 같은 길이다.
+        const uint32 sharedCount = Below(5);
+        const bool isShared = Below(2) == 0;
         for (const RigNodePin& pin : pins.View()) {
-            if (pin.kind == RigPinKind::Execution || pin.direction != RigPinDirection::Input) {
+            if (pin.kind == RigPinKind::Execution) {
+                continue;
+            }
+
+            // InOut 핀의 값은 노드가 읽고 고친다. 프로브는 출력으로 센다.
+            const bool isInput = pin.direction == RigPinDirection::Input;
+            const uint32 index = isInput ? inputIndex++ : outputIndex++;
+            if (pin.direction == RigPinDirection::Output) {
                 continue;
             }
 
             const RigValueType type = pin.kind == RigPinKind::Any ? any : pin.type;
-            const RigValueSlot left = alone.Input(index);
-            const RigValueSlot right = module.Input(index);
-            ++index;
+            const RigValueSlot left = isInput ? alone.Input(index) : alone.Output(index);
+            const RigValueSlot right = isInput ? module.Input(index) : module.Output(index);
             // 기본값도 남겨 둔다. 기본값에서만 하는 일이 있다.
             if (Below(4) == 0) {
                 continue;
@@ -162,7 +190,7 @@ struct ParityPair {
                 continue;
             }
 
-            const uint32 count = Below(5);
+            const uint32 count = isShared ? sharedCount : Below(5);
             CHECK(left.Resize(count) && right.Resize(count));
             for (uint32 item = 0; item < count; ++item) {
                 Give(pin, type, left.Item(item), right.Item(item));
@@ -267,11 +295,15 @@ struct ParityPair {
             return false;
         }
 
-        const uint32 parent = own.FirstParent(left);
-        const uint32 otherParent = other.FirstParent(right);
-        if ((parent == NoElement) != (otherParent == NoElement) ||
-            (parent != NoElement && !IsSameKey(own.Key(parent), other.Key(otherParent)))) {
-            return false;
+        for (uint32 index = 0; index < own.ParentCount(left); ++index) {
+            const RigParentWeight weight = own.ParentWeight(left, index, RigPoseKind::Current);
+            const RigParentWeight otherWeight =
+                other.ParentWeight(right, index, RigPoseKind::Current);
+            if (!IsSameKey(own.Key(own.Parent(left, index)),
+                           other.Key(other.Parent(right, index))) ||
+                !platform::MemoryEquals(&weight, &otherWeight, sizeof(weight))) {
+                return false;
+            }
         }
 
         if (kind == Kind::Control) {
@@ -371,6 +403,7 @@ struct ParityPair {
     Scene module;
     RandomStream random;
     RigNodePinList pins;
+    Span<const Written> items = Items;
     bool didWork = false;
 };
 
@@ -402,7 +435,7 @@ TEST(RigNodeParity_EveryNodeRunsTheSameInAModule) {
     uint32 count = 0;
     uint32 working = 0;
     for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
-        if (AsksAboutModules(node.type.key)) {
+        if (DiffersInModules(node.type.key)) {
             continue;
         }
 

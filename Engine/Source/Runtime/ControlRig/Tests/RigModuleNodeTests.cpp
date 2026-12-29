@@ -608,6 +608,18 @@ TEST(RigModuleNodes_TagsFollowTheScope) {
     }
 }
 
+// 태그를 적지 않으면 읽는 모듈과 바탕의 요소만이다.
+TEST(RigModuleNodes_NoTagsKeepsOtherModulesOut) {
+    RigModuleScene own("Rig.GetItemsWithTags");
+    CHECK(own.RunIn(own.left).failureCount == 0 &&
+          own.Gives(0, own.root, own.hand, own.leftHand, own.leftFinger, own.leftOther));
+    CHECK(own.RunIn(own.spine).failureCount == 0 && own.Gives(0, own.root, own.hand));
+
+    RigModuleScene all("Rig.GetItemsWithTags", Type::Float, ScopeOf(RigMetadataScope::Rig));
+    CHECK(all.RunIn(all.left).failureCount == 0 &&
+          all.Output(0).AsArray().Count() == all.hierarchy.ElementCount());
+}
+
 TEST(RigModuleNodes_BuildNamesItemsAfterTheModule) {
     RigModuleScene add("Rig.AddBone", Type::Float, {}, RigEvent::Construction);
     add.Write(0, "hand");

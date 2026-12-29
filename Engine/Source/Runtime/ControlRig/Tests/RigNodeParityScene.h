@@ -11,7 +11,8 @@ namespace rocks::rig_test {
 // 모듈로 돌린다. 바탕에는 본 root만 있다. 모듈로 돌리면 요소의 이름이 같은 다른 모듈 decoy가 앞에
 // 있다.
 //
-// 커넥터는 하나인 base(root에 잇는다), 여럿인 many, 잇지 않은 lost다.
+// 피벗 p1은 부모가 둘(컨트롤 c0, 본 b1)이다. 커넥터는 하나인 base(root에 잇는다), 여럿인 many, 잇지
+// 않은 lost다.
 struct RigNodeParityScene : RigNodeProbe {
     RigNodeParityScene(StringView key, RigValueType any, RigEvent runEvent, bool isModule) noexcept
         : RigNodeProbe(key, any, {}, runEvent), connections(allocator) {
@@ -86,9 +87,11 @@ private:
 
     void Fill(uint32 module, uint32 root) noexcept {
         uint32 parent = root;
+        uint32 second = NoElement;
         for (const StringView name : {"b0", "b1", "b2", "b3"}) {
             parent = Own(module, name,
                          builder.AddBone(FullName(module, name), parent, At(10.0, 1.0, 0.0)));
+            second = name == StringView("b1") ? parent : second;
         }
 
         RigControlSettings settings;
@@ -100,6 +103,9 @@ private:
         (void)Own(module, "c1", builder.AddControl(FullName(module, "c1"), control, settings));
         (void)Own(module, "p0",
                   builder.AddPivot(FullName(module, "p0"), control, At(0.0, 0.0, 4.0)));
+        const uint32 shared =
+            Own(module, "p1", builder.AddPivot(FullName(module, "p1"), control, At(1.0, 0.0, 4.0)));
+        CHECK(builder.AddParent(shared, second));
         (void)Own(module, "s0",
                   builder.AddSocket(FullName(module, "s0"), parent, At(0.0, 2.0, 0.0)));
         const uint32 curve = Own(module, "u0", builder.AddCurve(FullName(module, "u0")));
