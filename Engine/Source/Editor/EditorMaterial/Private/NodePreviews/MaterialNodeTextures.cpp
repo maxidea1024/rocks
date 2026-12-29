@@ -2,6 +2,7 @@
 
 #include "../EditorMaterialLog.h"
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 
@@ -30,7 +31,12 @@ Result<void> MaterialNodeTextures::Hold(AssetId texture) noexcept {
         return acquired;
     }
 
-    auto added = entries_.TryPushBack(Entry{.asset = texture, .users = 1});
+    // 새 판을 이을 때 앞 id를 적지 못하는 일이 없게 놓을 자리를 먼저 잡는다.
+    auto added = retired_.TryReserve(entries_.Size() + 1);
+    if (added) {
+        added = entries_.TryPushBack(Entry{.asset = texture, .users = 1});
+    }
+
     if (!added) {
         access_->Release(texture);
     }
@@ -86,15 +92,9 @@ bool MaterialNodeTextures::Update() noexcept {
         entry.handle = reading.handle;
         entry.baseMip = reading.baseMip;
         if (entry.texture != ui::NoUiTexture) {
-            if (auto kept = retired_.TryPushBack(entry.texture); !kept) {
-                // 놓을 자리를 기억하지 못하면 앞 판을 계속 보인다.
-                Log::Warning(LogEditorMaterial,
-                             "The new version of the texture {Asset} could not be shown on the "
-                             "nodes ({Error})",
-                             entry.asset, ErrorCodeName(kept.Error()));
-                continue;
-            }
-
+            // 자리는 Hold가 잡았다. 텍스처마다 하나이고 ReleaseRetired가 비운다.
+            const auto kept = retired_.TryPushBack(entry.texture);
+            ROCKS_ASSERT(kept.IsOk());
             changed = true;
             entry.texture = ui::NoUiTexture;
         }

@@ -34,7 +34,8 @@ public:
     // Hold 한 번을 되돌린다. 마지막이면 다음 ReleaseRetired가 놓는다.
     void Drop(AssetId texture) noexcept;
 
-    // 올라온 텍스처를 잇는다. 이미 쓰던 id가 바뀌었으면 참이다.
+    // 올라온 텍스처를 잇는다. 이미 쓰던 id가 바뀌었으면 참이고, 그러면 다음 Update 앞에
+    // ReleaseRetired를 부른다.
     bool Update() noexcept;
     // Update가 할 일이 있는가다.
     bool NeedsUpdate() const noexcept;

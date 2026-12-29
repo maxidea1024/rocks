@@ -163,7 +163,7 @@ ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyCubemapCopyPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                       const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;
 
-// 게임 lane이 보낸 지정 cube(lane 텍스처 handle)를 그래프에 들인다(선언: mips mip × 6면). 장치가
+// 게임 lane이 보낸 지정 cube(lane 텍스처 handle)를 그래프에 들인다(6면). 장치가
 // 구성을 알려 주면 면의 수를 import 앞에서 대조한다 — import의 대조는 그래프 전체를 실패로 만들어,
 // 이 cube 하나 때문에 프레임이 사라진다. mip 수는 보낸 뒤에 스트리밍이 바꿀 수 있어 장치의 값을
 // 쓴다. 실패: null 참조·mips 0·면이 여섯이 아님 InvalidArgument(Log Error — 그래프는 그대로 쓸 수

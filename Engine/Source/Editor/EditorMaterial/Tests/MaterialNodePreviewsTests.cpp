@@ -43,6 +43,27 @@ constexpr Guid PictureConstant{0x4e50, 2};
 constexpr Guid PictureSum{0x4e50, 3};
 constexpr Guid PictureNormalize{0x4e50, 4};
 constexpr Guid PictureTexture{0x4e50, 5};
+
+// isRefusing인 동안 새 할당을 모두 실패로 돌려준다.
+class RefusingAllocator final : public Allocator {
+public:
+    explicit RefusingAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        return isRefusing ? Result<void*>::Failure(ErrorCode::OutOfMemory)
+                          : inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    bool isRefusing = false;
+
+private:
+    Allocator& inner_;
+};
 constexpr Guid PictureOther{0x4e50, 6};
 
 // 텍스처를 시험이 정한 때에 준비하는 대역이다.
@@ -572,6 +593,42 @@ TEST(MaterialNodeTextures_SharesAndReplaces) {
         REQUIRE(textures.Hold(asset));
         CHECK(!textures.Update());
         CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Failed);
+    }
+
+    CHECK(fake.held == 0);
+}
+
+// 메모리가 모자라도 이미 쓰는 텍스처는 새 판으로 바뀐다. 놓을 자리는 처음 쓸 때 잡는다.
+TEST(MaterialNodeTextures_ReplacesWithoutMemory) {
+    SystemAllocator allocator;
+    ui::NullUiRenderer renderer(allocator);
+    auto access = SharedPtr<FakeNodeTextures>::TryMake(allocator, renderer);
+    REQUIRE(access);
+    FakeNodeTextures& fake = *access.Value();
+    const AssetId asset = FixedId(NormalTextureId);
+    RefusingAllocator limited(allocator);
+    {
+        MaterialNodeTextures textures(limited,
+                                      SharedPtr<MaterialNodeTextureAccess>(access.Value()));
+        limited.isRefusing = true;
+        CHECK(!textures.Hold(asset) && fake.held == 0);
+        limited.isRefusing = false;
+        REQUIRE(textures.Hold(asset));
+        fake.Finish(1);
+        CHECK(!textures.Update());
+        const ui::UiTextureId before = textures.Find(asset);
+
+        limited.isRefusing = true;
+        fake.Finish(2);
+        CHECK(textures.Update() && !textures.NeedsUpdate());
+        CHECK(!(textures.Find(asset) == before) && fake.shared == 2);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 1);
+
+        fake.reading = {.state = MaterialNodeTextureState::Failed};
+        CHECK(textures.Update() && !textures.NeedsUpdate());
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 0);
     }
 
     CHECK(fake.held == 0);
