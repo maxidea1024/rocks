@@ -49,9 +49,10 @@ void AppendTransform(const Transform3d& value, StringBuilderBase& out) noexcept 
 
 void AppendElement(RigNodeContext& context, const RigElementKey& key,
                    StringBuilderBase& out) noexcept {
-    constexpr StringView Kinds[RigElementKindCount] = {"Bone ", "Pivot ", "Control ", "Curve "};
+    constexpr StringView Kinds[RigElementKeyKindCount] = {"Bone ",  "Pivot ",  "Control ",
+                                                          "Curve ", "Socket ", "Connector "};
     const uint32 kind = static_cast<uint32>(key.kind);
-    (void)out.TryAppend(kind < RigElementKindCount ? Kinds[kind] : StringView("? "));
+    (void)out.TryAppend(kind < RigElementKeyKindCount ? Kinds[kind] : StringView("? "));
     AppendDebugName(context, key.name, out);
 }
 

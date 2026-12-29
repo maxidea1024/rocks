@@ -159,7 +159,7 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 | `Get Chain` | `Start`, `End`, `Include Start`(참), `Include End`(참), `Reverse`(거짓) → `Items[]` | `Start`에서 `End`까지. `End`에서 부모를 따라 `Start`를 찾는다. 닿지 못하면 비고 `InvalidValue`다. 둘이 같으면 하나다 |
 | `Find Closest Item` | `Items[]`, `Point` → `Item`, `Index`, `Distance`, `Found` | global로 잰다. 같으면 앞의 것. 목록이 비면 `Found`가 거짓이다 |
 | `Get Parent Indices` | `Items[]` → `Indices[]` | 배열 안에서 가장 가까운 조상의 자리. 없으면 −1 |
-| `Make Item`, `Break Item` | `Kind`(`RigElementKind`, 기본 `Bone`), `Name` ↔ `Item` | |
+| `Make Item`, `Break Item` | `Kind`(`RigElementKind`, 기본 `Bone`), `Name` ↔ `Item`. `Break Item`은 `Short Name`도 준다 | 짧은 이름은 조립 rig에서 모듈의 이름을 뗀 것이다(18.3절). 보통 rig에서는 `Name`과 같다 |
 | `Replace Items` | `Items[]`, `Old`, `New`, `Match`(기본 `Anywhere`), `Remove Missing`(거짓) → `Items[]` | 이름을 바꾼 요소의 목록. 왼쪽 rig를 오른쪽에 쓴다 |
 
 - 부모가 여럿인 요소의 부모는 지금 따르는 첫 부모(`FirstParent`)다. UE는 목록의 첫 부모이고 따르는 부모는 옵션이다. 칼을 손에 옮긴 뒤 부모를 물으면 손이 나오는 쪽을 골랐다.
@@ -197,7 +197,7 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 - 요소가 없으면 `MissingElement`이고 읽는 노드는 `Default`를 준다. 빈 이름으로는 쓸 수 없다(`InvalidValue`). 빈 태그도 그렇고, 나머지 태그는 단다.
 - `Get Items With Tags`에 빈 배열을 주면 `Kind`에 맞는 모두다.
 - **`Type`을 끌어온 핀에 맞추는 것.** 값의 핀에서 노드를 만들면 `Type`이 그 타입이 된다. `Element`나 `Name` 하나를 내는 핀에서 만들면 바꾸지 않는다. `Item`이나 `Name`에 이으려는 것일 수 있다.
-- 단일 값과 배열을 한 노드가 함께 받지 않으므로 두 벌이다. 이름 공간은 CTR10에서 더한다. 배열의 메타데이터를 쓸 때의 할당은 처음과 커질 때뿐이다.
+- 단일 값과 배열을 한 노드가 함께 받지 않으므로 두 벌이다. 조립 rig에서 누가 단 것인지는 속성 `Scope`로 고른다(18.9절). 배열의 메타데이터를 쓸 때의 할당은 처음과 커질 때뿐이다.
 - 태그는 단 차례로 담고 `RigHierarchy::CopyTags`가 그 차례로 준다.
 
 ## 9.9 만들기

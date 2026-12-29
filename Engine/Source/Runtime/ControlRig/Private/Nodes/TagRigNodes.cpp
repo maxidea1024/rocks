@@ -1,5 +1,6 @@
 #include "BuiltInRigNodes.h"
 #include "RigElementList.h"
+#include "RigModuleScopes.h"
 #include "RigNodeTable.h"
 
 #include <ControlRig/RigElementFilter.generated.h>
@@ -29,16 +30,24 @@ constexpr RigNodePin FilterPins[] = {RigArrayPin(RigInputPin("Items", Type::Elem
                                      RigArrayPin(RigOutputPin("Results", Type::Element))};
 
 // 요소가 가진 태그의 수를 센다. 목록에 같은 것이 여럿이면 여럿으로 센다.
-uint32 CountTags(const RigHierarchy& hierarchy, uint32 element, Span<const Name> tags) noexcept {
+uint32 CountTags(const RigHierarchy& hierarchy, uint32 element, Span<const Name> tags,
+                 uint32 module) noexcept {
     uint32 count = 0;
     for (const Name tag : tags) {
-        count += hierarchy.HasTag(element, tag) ? 1 : 0;
+        count += hierarchy.HasTag(element, tag, module) ? 1 : 0;
     }
 
     return count;
 }
 
-void ExecuteAdd(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+void ExecuteAdd(RigExecutionContext& context, const void* settings, Inputs inputs,
+                Outputs) noexcept {
+    uint32 module = RigHierarchy::NoModule;
+    if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
+                            inputs, module)) {
+        return;
+    }
+
     const uint32 element = context.FindElement(inputs[0]);
     const Span<const Name> tags = inputs[1].Values<Name>();
     if (element == NoElement || !context.Spend(tags.Size())) {
@@ -47,7 +56,7 @@ void ExecuteAdd(RigExecutionContext& context, const void*, Inputs inputs, Output
 
     RigHierarchy& hierarchy = context.Hierarchy();
     for (const Name tag : tags) {
-        if (const auto added = hierarchy.AddTag(element, tag); !added) {
+        if (const auto added = hierarchy.AddTag(element, tag, module); !added) {
             context.Fail(added.Error() == ErrorCode::OutOfMemory ? RigNodeError::OutOfMemory
                                                                  : RigNodeError::InvalidValue,
                          hierarchy.Key(element));
@@ -55,7 +64,14 @@ void ExecuteAdd(RigExecutionContext& context, const void*, Inputs inputs, Output
     }
 }
 
-void ExecuteRemove(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+void ExecuteRemove(RigExecutionContext& context, const void* settings, Inputs inputs,
+                   Outputs) noexcept {
+    uint32 module = RigHierarchy::NoModule;
+    if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
+                            inputs, module)) {
+        return;
+    }
+
     const uint32 element = context.FindElement(inputs[0]);
     const Span<const Name> tags = inputs[1].Values<Name>();
     if (element == NoElement || !context.Spend(tags.Size())) {
@@ -63,31 +79,53 @@ void ExecuteRemove(RigExecutionContext& context, const void*, Inputs inputs, Out
     }
 
     for (const Name tag : tags) {
-        (void)context.Hierarchy().RemoveTag(element, tag);
+        (void)context.Hierarchy().RemoveTag(element, tag, module);
     }
 }
 
-void EvaluateHas(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateHas(RigNodeContext& context, const void* settings, Inputs inputs,
+                 Outputs outputs) noexcept {
+    uint32 module = RigHierarchy::NoModule;
+    if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
+                            inputs, module)) {
+        return;
+    }
+
     const uint32 element = context.FindElement(inputs[0]);
     const Span<const Name> tags = inputs[1].Values<Name>();
     if (element != NoElement && context.Spend(tags.Size())) {
-        outputs[0].Get<bool>() = CountTags(context.Hierarchy(), element, tags) == tags.Size();
+        outputs[0].Get<bool>() =
+            CountTags(context.Hierarchy(), element, tags, module) == tags.Size();
     }
 }
 
-void EvaluateGet(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateGet(RigNodeContext& context, const void* settings, Inputs inputs,
+                 Outputs outputs) noexcept {
+    uint32 module = RigHierarchy::NoModule;
+    if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
+                            inputs, module)) {
+        return;
+    }
+
     const uint32 element = context.FindElement(inputs[0]);
     if (element == NoElement) {
         return;
     }
 
-    const uint32 count = context.Hierarchy().TagCount(element);
+    const uint32 count = context.Hierarchy().TagCount(element, module);
     if (context.Spend(count) && context.Resize(outputs[0], count)) {
-        context.Hierarchy().CopyTags(element, outputs[0].Values<Name>());
+        context.Hierarchy().CopyTags(element, outputs[0].Values<Name>(), module);
     }
 }
 
-void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateFind(RigNodeContext& context, const void* settings, Inputs inputs,
+                  Outputs outputs) noexcept {
+    uint32 module = RigHierarchy::NoModule;
+    if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
+                            inputs, module)) {
+        return;
+    }
+
     const RigHierarchy& hierarchy = context.Hierarchy();
     const Span<const Name> tags = inputs[0].Values<Name>();
     const uint32 count = hierarchy.ElementCount();
@@ -99,7 +137,7 @@ void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     RigElementList found(context);
     for (uint32 element = 0; element < count; ++element) {
         if (PassesFilter(hierarchy.Kind(element), filter) &&
-            CountTags(hierarchy, element, tags) == tags.Size()) {
+            CountTags(hierarchy, element, tags, module) == tags.Size()) {
             found.Add(element);
         }
     }
@@ -108,7 +146,14 @@ void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs o
 }
 
 // Items, Tags, Keep의 순서다.
-void EvaluateFilter(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateFilter(RigNodeContext& context, const void* settings, Inputs inputs,
+                    Outputs outputs) noexcept {
+    uint32 module = RigHierarchy::NoModule;
+    if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
+                            inputs, module)) {
+        return;
+    }
+
     const Span<const RigElementRef> items = inputs[0].Values<RigElementRef>();
     const Span<const Name> tags = inputs[1].Values<Name>();
     const uint32 count = static_cast<uint32>(items.Size());
@@ -122,8 +167,9 @@ void EvaluateFilter(RigNodeContext& context, const void*, Inputs inputs, Outputs
     uint32 used = 0;
     for (const RigElementRef& item : items) {
         const uint32 element = context.FindElement(item);
-        if (element != NoElement && CountTags(context.Hierarchy(), element, tags) == wanted) {
-            results[used++] = RigElementRef{item.key, element};
+        if (element != NoElement &&
+            CountTags(context.Hierarchy(), element, tags, module) == wanted) {
+            results[used++] = RigElementRef{context.Hierarchy().Key(element), element};
         }
     }
 
@@ -133,25 +179,29 @@ void EvaluateFilter(RigNodeContext& context, const void*, Inputs inputs, Outputs
 constexpr StringView Category = "Hierarchy|Tags";
 
 constexpr RigNodeType Nodes[] = {
-    ExecutionNode("Rig.AddTags", "Add Tags", Category, ChangePins, &ExecuteAdd,
-                  "Label Mark Group Metadata Set",
-                  "Adds tags to an item. Tags that the item already has stay."),
-    ExecutionNode("Rig.RemoveTags", "Remove Tags", Category, ChangePins, &ExecuteRemove,
-                  "Label Mark Group Metadata Delete Clear",
-                  "Removes tags from an item. Tags that the item does not have are ignored."),
-    PureNode("Rig.HasTags", "Has Tags", Category, HasPins, &EvaluateHas,
-             "Label Mark Group Contains",
-             "Returns true when the item has all of the tags. An empty list returns true."),
-    PureNode("Rig.GetTags", "Get Tags", Category, GetPins, &EvaluateGet, "Label Mark Group List",
-             "Returns the tags of an item in the order in which they were added."),
-    PureNode("Rig.GetItemsWithTags", "Get Items With Tags", Category, FindPins, &EvaluateFind,
-             "Label Mark Group Search Find Collection",
-             "Returns the items of a kind that have all of the tags. The node looks at every item, "
-             "so run it in the construction event and keep the result in a variable."),
-    PureNode("Rig.FilterItemsByTags", "Filter Items By Tags", Category, FilterPins, &EvaluateFilter,
-             "Label Mark Group Collection Exclude",
-             "Keeps the items that have all of the tags. When Keep is off, keeps the items that "
-             "have none of the tags."),
+    WithMetadataScope(ExecutionNode("Rig.AddTags", "Add Tags", Category, ChangePins, &ExecuteAdd,
+                                    "Label Mark Group Metadata Set",
+                                    "Adds tags to an item. Tags that the item already has stay.")),
+    WithMetadataScope(
+        ExecutionNode("Rig.RemoveTags", "Remove Tags", Category, ChangePins, &ExecuteRemove,
+                      "Label Mark Group Metadata Delete Clear",
+                      "Removes tags from an item. Tags that the item does not have are ignored.")),
+    WithMetadataScope(PureNode(
+        "Rig.HasTags", "Has Tags", Category, HasPins, &EvaluateHas, "Label Mark Group Contains",
+        "Returns true when the item has all of the tags. An empty list returns true.")),
+    WithMetadataScope(PureNode(
+        "Rig.GetTags", "Get Tags", Category, GetPins, &EvaluateGet, "Label Mark Group List",
+        "Returns the tags of an item in the order in which they were added.")),
+    WithMetadataScope(PureNode(
+        "Rig.GetItemsWithTags", "Get Items With Tags", Category, FindPins, &EvaluateFind,
+        "Label Mark Group Search Find Collection",
+        "Returns the items of a kind that have all of the tags. The node looks at every item, "
+        "so run it in the construction event and keep the result in a variable.")),
+    WithMetadataScope(PureNode(
+        "Rig.FilterItemsByTags", "Filter Items By Tags", Category, FilterPins, &EvaluateFilter,
+        "Label Mark Group Collection Exclude",
+        "Keeps the items that have all of the tags. When Keep is off, keeps the items that "
+        "have none of the tags.")),
 };
 
 } // namespace

@@ -17,6 +17,7 @@ namespace {
 using Type = RigValueType;
 
 constexpr uint32 NoElement = RigHierarchy::NoElement;
+constexpr uint32 NoModule = RigHierarchy::NoModule;
 constexpr RigPoseKind BothPoses[] = {RigPoseKind::Initial, RigPoseKind::Current};
 
 constexpr RigNodePin ParentPin = RigInputPin("Parent", Type::Element);
@@ -59,17 +60,22 @@ void ExecuteAddPlaced(RigExecutionContext& context, const void*, Inputs inputs,
         return;
     }
 
-    key.name = FindFreeName(context, key);
-    if (key.name.IsNone()) {
+    RigNewName name;
+    if (!FindFreeName(context, key, name)) {
         return;
     }
 
+    key.name = name.full;
     const bool isGlobal = ReadSpace(inputs[3]) == RigSpace::Global;
     const Transform3d local = isGlobal ? Transform3d() : transform;
     const auto added = Kind == RigElementKind::Bone ? builder->AddBone(key.name, parent, local)
                                                     : builder->AddPivot(key.name, parent, local);
     if (!added) {
         ReportBuild(context, key, added.Error());
+        return;
+    }
+
+    if (!FinishBuild(context, *builder, added.Value(), name)) {
         return;
     }
 
@@ -91,15 +97,17 @@ void ExecuteAddCurve(RigExecutionContext& context, const void*, Inputs inputs,
         return;
     }
 
-    key.name = FindFreeName(context, key);
-    if (key.name.IsNone()) {
+    RigNewName name;
+    if (!FindFreeName(context, key, name)) {
         return;
     }
 
-    if (const auto added = builder->AddCurve(key.name); added) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{key, added.Value()};
-    } else {
+    key.name = name.full;
+    const auto added = builder->AddCurve(key.name);
+    if (!added) {
         ReportBuild(context, key, added.Error());
+    } else if (FinishBuild(context, *builder, added.Value(), name)) {
+        outputs[0].Get<RigElementRef>() = RigElementRef{key, added.Value()};
     }
 }
 
@@ -162,6 +170,34 @@ void ExecuteRemoveParent(RigExecutionContext& context, const void*, Inputs input
     }
 }
 
+// 모듈은 자기 요소만 뺀다. 다른 모듈의 요소가 따르는 것은 빼지 않는다: 그 모듈이 까닭 없이 몸을
+// 따라가지 않게 된다(18.7절). 요소를 모두 훑으므로 부르는 쪽이 명령을 센다.
+bool CanRemove(const RigExecutionContext& context, uint32 element) noexcept {
+    const uint32 module = context.Module();
+    if (module == NoModule) {
+        return true;
+    }
+
+    const RigHierarchy& hierarchy = context.Hierarchy();
+    if (hierarchy.ModuleOf(element) != module) {
+        return false;
+    }
+
+    for (uint32 other = 0; other < hierarchy.ElementCount(); ++other) {
+        if (hierarchy.ModuleOf(other) == module) {
+            continue;
+        }
+
+        for (uint32 parent = 0; parent < hierarchy.ParentCount(other); ++parent) {
+            if (hierarchy.Parent(other, parent) == element) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 void ExecuteRemove(RigExecutionContext& context, const void*, Inputs inputs,
                    Outputs outputs) noexcept {
     RigHierarchyBuilder* const builder = context.Builder();
@@ -170,6 +206,11 @@ void ExecuteRemove(RigExecutionContext& context, const void*, Inputs inputs,
     }
 
     if (const uint32 element = context.FindElement(inputs[0]); element != NoElement) {
+        if (!CanRemove(context, element)) {
+            context.Fail(RigNodeError::NotAllowed, context.Hierarchy().Key(element));
+            return;
+        }
+
         builder->Remove(element);
         outputs[0].Get<bool>() = true;
     }
@@ -177,8 +218,29 @@ void ExecuteRemove(RigExecutionContext& context, const void*, Inputs inputs,
 
 void ExecuteRemoveAll(RigExecutionContext& context, const void*, Inputs, Outputs) noexcept {
     RigHierarchyBuilder* const builder = context.Builder();
-    if (builder != nullptr && context.Spend(context.Hierarchy().ElementCount())) {
+    const RigHierarchy& hierarchy = context.Hierarchy();
+    if (builder == nullptr || !context.Spend(hierarchy.ElementCount())) {
+        return;
+    }
+
+    if (context.Module() == NoModule) {
         builder->Clear();
+        return;
+    }
+
+    // 뒤에서부터 빼면 앞의 번호가 그대로다.
+    for (uint32 element = hierarchy.ElementCount(); element-- != 0;) {
+        if (hierarchy.ModuleOf(element) != context.Module()) {
+            continue;
+        }
+
+        if (!CanRemove(context, element)) {
+            context.Fail(RigNodeError::NotAllowed, hierarchy.Key(element));
+        } else if (context.Spend(hierarchy.ElementCount())) {
+            builder->Remove(element);
+        } else {
+            return;
+        }
     }
 }
 

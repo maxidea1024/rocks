@@ -22,6 +22,7 @@ namespace rocks {
 class CollisionQuery;
 class ControlRigBones;
 class RigAttributeAccess;
+class RigConnections;
 class RigDebugOutput;
 class RigProgramRunner;
 
@@ -90,6 +91,17 @@ public:
         return attributes_;
     }
 
+    // 이 노드가 든 모듈의 번호다(RigHierarchy의 모듈). 조립 rig의 모듈이 아니면
+    // RigHierarchy::NoModule이다.
+    uint32 Module() const noexcept {
+        return module_;
+    }
+
+    // 이 모듈의 커넥터가 이은 것이다. 커넥터가 없는 rig면 nullptr이다.
+    const RigConnections* Connections() const noexcept {
+        return connections_;
+    }
+
     // 프로그램에서 이 노드의 번호다. RigDebugOutput::Print에 준다.
     uint32 NodeIndex() const noexcept {
         return node_;
@@ -128,6 +140,16 @@ public:
     // FindElement와 같고 없어도 알리지 않는다. 요소가 있는지를 묻는 노드가 쓴다.
     uint32 TryFindElement(const RigValueView& element) noexcept;
     uint32 TryFindElement(const RigElementRef& element) const noexcept;
+
+    // element를 어느 모듈에서나 같은 요소를 가리키는 값으로 바꾼다(18.3절). 모듈의 그래프에 적은
+    // 짧은 이름과 커넥터가 전체 이름이 된다. 찾지 못하면 그대로다. 요소의 키를 견주거나, 받은 키를
+    // 그대로 내는 노드가 쓴다. 계층에서 얻은 키는 이미 전체 이름이다.
+    RigElementRef Resolve(const RigElementRef& element) const noexcept;
+
+    // Resolve가 값을 바꿀 수 있는지다. 거짓이면 부르지 않아도 된다.
+    bool NeedsResolve() const noexcept {
+        return module_ != RigHierarchy::NoModule || connections_ != nullptr;
+    }
 
     // 배열 출력의 길이를 바꾼다. 늘어난 자리는 기본값이다. 거짓이면 길이가 한도를 넘거나 메모리가
     // 모자란 것이고, 오류를 이미 알렸다.
@@ -254,6 +276,9 @@ protected:
 private:
     friend class RigProgramRunner;
 
+    uint32 FindUnknownElement(const RigElementKey& key) const noexcept;
+    // 요소를 찾지 못한 까닭을 알린다.
+    void FailToFind(const RigElementKey& key) noexcept;
     Result<Name> FindOrMakeName(StringView text, bool isExact) noexcept;
     // 실패했으면 오류를 알리고 빈 이름이다.
     Name Reported(const Result<Name>& name, const RigElementKey& element) noexcept;
@@ -266,6 +291,8 @@ private:
     RigDebugOutput* debug_ = nullptr;
     const ControlRigBones* bones_ = nullptr;
     const CollisionQuery* collision_ = nullptr;
+    const RigConnections* connections_ = nullptr;
+    uint32 module_ = RigHierarchy::NoModule;
     // 이벤트에 남은 명령의 수다.
     uint64 remaining_ = 0;
     // 계층을 훑은 수 가운데 명령으로 센 것이다.

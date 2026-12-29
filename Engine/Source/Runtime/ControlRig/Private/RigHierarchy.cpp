@@ -6,8 +6,8 @@ namespace rocks {
 
 RigHierarchy::RigHierarchy(Allocator& allocator) noexcept
     : elements_(allocator), links_(allocator), controls_(allocator), curves_(allocator),
-      tags_(allocator), metadata_(allocator), indices_(allocator), stack_(allocator),
-      visits_(allocator), ranks_(allocator) {
+      tags_(allocator), metadata_(allocator), indices_(allocator), modules_(allocator),
+      shortIndices_(allocator), stack_(allocator), visits_(allocator), ranks_(allocator) {
 }
 
 RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
@@ -15,6 +15,7 @@ RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
       controls_(Move(other.controls_)), curves_(Move(other.curves_)), tags_(Move(other.tags_)),
       freeTag_(other.freeTag_), metadata_(Move(other.metadata_)),
       freeMetadata_(other.freeMetadata_), indices_(Move(other.indices_)),
+      modules_(Move(other.modules_)), shortIndices_(Move(other.shortIndices_)),
       topologyVersion_(other.topologyVersion_), stack_(Move(other.stack_)),
       visits_(Move(other.visits_)), visit_(other.visit_), ranks_(Move(other.ranks_)) {
     other.MarkRanksStale();
@@ -38,6 +39,8 @@ RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
     metadata_ = Move(other.metadata_);
     freeMetadata_ = other.freeMetadata_;
     indices_ = Move(other.indices_);
+    modules_ = Move(other.modules_);
+    shortIndices_ = Move(other.shortIndices_);
     stack_ = Move(other.stack_);
     visits_ = Move(other.visits_);
     ranks_ = Move(other.ranks_);
@@ -84,6 +87,14 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
         return reserved;
     }
 
+    if (auto reserved = modules_.TryEnsureCapacity(source.modules_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = shortIndices_.Reserve(source.shortIndices_.Size()); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = stack_.TryEnsureCapacity(count); !reserved) {
         return reserved;
     }
@@ -111,15 +122,22 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
     copy(curves_, source.curves_);
     copy(tags_, source.tags_);
     copy(visits_, source.visits_);
+    copy(modules_, source.modules_);
     CopyMetadata(source);
     MarkRanksStale();
     freeTag_ = source.freeTag_;
     visit_ = source.visit_;
     stack_.Clear();
     indices_.Clear();
+    shortIndices_.Clear();
     for (uint32 element = 0; element < ElementCount(); ++element) {
-        const auto inserted = indices_.Insert(elements_[element].key, element);
+        const Element& entry = elements_[element];
+        const auto inserted = indices_.Insert(entry.key, element);
         ROCKS_ASSERT(inserted.IsOk());
+        if (entry.module != NoModule) {
+            const auto added = shortIndices_.Insert(ShortKey(entry), element);
+            ROCKS_ASSERT(added.IsOk());
+        }
     }
 
     // 옮겨 온 메타데이터의 요소가 source의 번호를 기억할 수 있으므로 source의 앞 값과도 달라야
@@ -131,6 +149,36 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
 uint32 RigHierarchy::Find(const RigElementKey& key) const noexcept {
     const uint32* found = indices_.Find(key);
     return found != nullptr ? *found : NoElement;
+}
+
+uint32 RigHierarchy::FindModule(Name name) const noexcept {
+    for (uint32 module = 0; module < modules_.Size(); ++module) {
+        if (modules_[module].name == name) {
+            return module;
+        }
+    }
+
+    return NoModule;
+}
+
+bool RigHierarchy::HasShortNamesake(const RigElementKey& key) const noexcept {
+    for (uint32 module = 0; module < modules_.Size(); ++module) {
+        if (shortIndices_.Find(RigModuleElementKey{module, key}) != nullptr) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 RigHierarchy::FindFrom(uint32 module, const RigElementKey& key) const noexcept {
+    if (module != NoModule) {
+        if (const uint32* const found = shortIndices_.Find(RigModuleElementKey{module, key})) {
+            return *found;
+        }
+    }
+
+    return Find(key);
 }
 
 double RigHierarchy::CurveValue(uint32 element) const noexcept {
@@ -157,30 +205,32 @@ void RigHierarchy::ClearCurveValue(uint32 element) noexcept {
     curves_[elements_[element].detail] = Curve{};
 }
 
-uint32 RigHierarchy::TagCount(uint32 element) const noexcept {
+uint32 RigHierarchy::TagCount(uint32 element, uint32 module) const noexcept {
     uint32 count = 0;
     for (uint32 index = elements_[element].firstTag; index != NoElement;
          index = tags_[index].next) {
-        ++count;
+        count += tags_[index].module == module ? 1 : 0;
     }
 
     return count;
 }
 
-void RigHierarchy::CopyTags(uint32 element, Span<Name> out) const noexcept {
+void RigHierarchy::CopyTags(uint32 element, Span<Name> out, uint32 module) const noexcept {
     uint32 count = 0;
     for (uint32 index = elements_[element].firstTag; index != NoElement;
          index = tags_[index].next) {
-        ROCKS_ASSERT(count < out.Size());
-        out[count++] = tags_[index].name;
+        if (tags_[index].module == module) {
+            ROCKS_ASSERT(count < out.Size());
+            out[count++] = tags_[index].name;
+        }
     }
 }
 
-bool RigHierarchy::HasTag(uint32 element, Name tag) const noexcept {
+bool RigHierarchy::HasTag(uint32 element, Name tag, uint32 module) const noexcept {
     for (uint32 index = elements_[element].firstTag; index != NoElement;
          index = tags_[index].next) {
         ++visitedCount_;
-        if (tags_[index].name == tag) {
+        if (tags_[index].name == tag && tags_[index].module == module) {
             return true;
         }
     }
@@ -188,12 +238,12 @@ bool RigHierarchy::HasTag(uint32 element, Name tag) const noexcept {
     return false;
 }
 
-Result<void> RigHierarchy::AddTag(uint32 element, Name tag) noexcept {
+Result<void> RigHierarchy::AddTag(uint32 element, Name tag, uint32 module) noexcept {
     if (!tag.IsValid() || tag.IsNone()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (HasTag(element, tag)) {
+    if (HasTag(element, tag, module)) {
         return Result<void>::Success();
     }
 
@@ -207,7 +257,7 @@ Result<void> RigHierarchy::AddTag(uint32 element, Name tag) noexcept {
         }
     }
 
-    tags_[index] = Tag{tag, NoElement};
+    tags_[index] = Tag{tag, module, NoElement};
     uint32* last = &elements_[element].firstTag;
     while (*last != NoElement) {
         last = &tags_[*last].next;
@@ -217,12 +267,12 @@ Result<void> RigHierarchy::AddTag(uint32 element, Name tag) noexcept {
     return Result<void>::Success();
 }
 
-bool RigHierarchy::RemoveTag(uint32 element, Name tag) noexcept {
+bool RigHierarchy::RemoveTag(uint32 element, Name tag, uint32 module) noexcept {
     uint32* previous = &elements_[element].firstTag;
     while (*previous != NoElement) {
         ++visitedCount_;
         const uint32 index = *previous;
-        if (tags_[index].name == tag) {
+        if (tags_[index].name == tag && tags_[index].module == module) {
             *previous = tags_[index].next;
             tags_[index].next = freeTag_;
             freeTag_ = index;

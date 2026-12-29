@@ -3,6 +3,7 @@
 #include "RigDebugLines.h"
 #include "RigDebugText.h"
 #include "RigElementAccess.h"
+#include "RigModuleScopes.h"
 #include "RigNodeTable.h"
 #include "RigSpatialMath.h"
 
@@ -411,7 +412,8 @@ void ExecuteArc(RigExecutionContext& context, const void*, Inputs inputs, Output
 }
 
 // All Items, Items, Scale, Initial의 순서다.
-void ExecuteHierarchy(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+void ExecuteHierarchy(RigExecutionContext& context, const void* settings, Inputs inputs,
+                      Outputs) noexcept {
     DrawStyle style;
     if (!ReadColoredStyle(context, inputs, style)) {
         return;
@@ -446,13 +448,14 @@ void ExecuteHierarchy(RigExecutionContext& context, const void*, Inputs inputs, 
     };
 
     if (inputs[0].Get<bool>()) {
+        const auto& scope = *static_cast<const RigItemScopeProperties*>(settings);
         const uint32 count = hierarchy.ElementCount();
         if (!context.Spend(count)) {
             return;
         }
 
         for (uint32 element = 0; element < count; ++element) {
-            if (HasRigTransform(hierarchy.Kind(element)) &&
+            if (HasRigTransform(hierarchy.Kind(element)) && IsInScope(context, scope, element) &&
                 !draw(element, [](uint32) noexcept { return true; })) {
                 return;
             }
@@ -552,11 +555,12 @@ constexpr RigNodeType Nodes[] = {
               "Circle Angle Limit Cone Primitive",
               "Draws a part of a circle on the XY plane of Transform. 0 degrees is the X axis and "
               "90 degrees is the Y axis."),
-    DebugNode(
+    WithItemScope(DebugNode(
         "Rig.Debug.DrawHierarchy", "Draw Hierarchy", HierarchyPins, &ExecuteHierarchy,
         "Bones Skeleton Controls Pose Items",
         "Draws the axes of the elements and lines to the parents they follow. With Items, only "
-        "parents that are also in Items are linked."),
+        "parents that are also in Items are linked. In a module, All Items leaves out the "
+        "elements of other modules unless Whole Rig is on.")),
     PrintNode(),
 };
 

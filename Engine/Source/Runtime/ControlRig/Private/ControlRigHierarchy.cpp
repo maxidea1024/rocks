@@ -193,7 +193,7 @@ Result<void> HierarchyReader::AddElements() noexcept {
 
 Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
     const ControlRigElement& element = rig_.elements[index];
-    if (!IsWithin(element.kind, RigElementKind::Curve)) {
+    if (!IsWithin(element.kind, RigElementKind::Socket)) {
         return ReportElement(Kind::InvalidKind, index);
     }
 
@@ -215,6 +215,12 @@ Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
         break;
     case RigElementKind::Curve:
         added = builder_.AddCurve(element.name);
+        break;
+    case RigElementKind::Socket:
+        added = builder_.AddSocket(element.name, NoElement, element.transform);
+        break;
+    case RigElementKind::Connector:
+        // 앞에서 거른다.
         break;
     case RigElementKind::Control: {
         RigControlSettings settings;
@@ -275,7 +281,7 @@ Result<void> HierarchyReader::AddParents() noexcept {
 Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
     const uint32 element = added_[index];
     const ControlRigParent& parent = rig_.elements[index].parents[item];
-    if (!IsWithin(parent.kind, RigElementKind::Curve)) {
+    if (!IsWithin(parent.kind, RigElementKind::Socket)) {
         return ReportElement(Kind::InvalidKind, index, item);
     }
 

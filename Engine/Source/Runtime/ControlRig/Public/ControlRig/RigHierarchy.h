@@ -8,6 +8,7 @@
 #include <ControlRig/RigControlShape.h>
 #include <ControlRig/RigControlValue.h>
 #include <ControlRig/RigElementKey.h>
+#include <ControlRig/RigModuleElementKey.h>
 #include <ControlRig/RigParentChange.h>
 #include <ControlRig/RigParentWeight.h>
 #include <ControlRig/RigPoseKind.h>
@@ -50,6 +51,8 @@ public:
     static constexpr uint32 NoElement = NumericLimits<uint32>::Max();
     static constexpr uint32 MaxElements = 65535;
     static constexpr uint32 MaxParents = 255;
+    static constexpr uint32 NoModule = NumericLimits<uint32>::Max();
+    static constexpr uint32 MaxModules = 256;
 
     explicit RigHierarchy(Allocator& allocator) noexcept;
     // 옮겨 간 other는 빈 계층이다. 대입하면 TopologyVersion이 두 객체의 앞 값과 다르다.
@@ -85,6 +88,55 @@ public:
 
     // 없으면 NoElement다.
     uint32 Find(const RigElementKey& key) const noexcept;
+
+    // --- 모듈 --- 조립 rig의 모듈이 요소를 나눠 갖는다(18.3절). 보통 rig에는 모듈이 없다.
+
+    uint32 ModuleCount() const noexcept {
+        return static_cast<uint32>(modules_.Size());
+    }
+
+    Name ModuleName(uint32 module) const noexcept {
+        return modules_[module].name;
+    }
+
+    // 뿌리 모듈이면 NoModule이다.
+    uint32 ParentModule(uint32 module) const noexcept {
+        return modules_[module].parent;
+    }
+
+    // 없으면 NoModule이다.
+    uint32 FindModule(Name name) const noexcept;
+
+    // 요소를 가진 모듈이다. 조립 rig 자신이나 메시의 것이면 NoModule이다.
+    uint32 ModuleOf(uint32 element) const noexcept {
+        return elements_[element].module;
+    }
+
+    // 모듈의 이름을 뗀 이름이다. 모듈의 것이 아니면 Key의 이름과 같다.
+    Name ShortName(uint32 element) const noexcept {
+        const Element& entry = elements_[element];
+        return entry.module == NoModule ? entry.key.name : entry.shortName;
+    }
+
+    // module의 그래프에 적은 키가 가리키는 요소다. 그 모듈의 짧은 이름을 먼저 보고 전체 이름을
+    // 본다. 없으면 NoElement다. module이 NoModule이면 Find와 같다.
+    uint32 FindFrom(uint32 module, const RigElementKey& key) const noexcept;
+
+    // FindFrom(module, key)가 element인지를 찾지 않고 안다. 거짓이면 모르는 것이니 찾는다.
+    // element는 범위 밖이어도 된다.
+    bool IsKnownAs(uint32 element, uint32 module, const RigElementKey& key) const noexcept {
+        if (element >= elements_.Size()) {
+            return false;
+        }
+
+        const Element& entry = elements_[element];
+        if (entry.key == key) {
+            return module == NoModule || !entry.hasShortNamesake;
+        }
+
+        return module != NoModule && entry.module == module && entry.key.kind == key.kind &&
+               entry.shortName == key.name;
+    }
 
     // --- 변환 ---
 
@@ -247,19 +299,19 @@ public:
     bool SetCurveValue(uint32 element, double value) noexcept;
     void ClearCurveValue(uint32 element) noexcept;
 
-    // --- 태그 --- 단 차례를 지킨다.
+    // --- 태그 --- 단 차례를 지킨다. 모듈마다 따로 단다. module은 단 모듈이다(18.9절).
 
-    uint32 TagCount(uint32 element) const noexcept;
-    // 단 차례로 out에 담는다. out의 크기는 TagCount(element) 이상이어야 한다.
-    void CopyTags(uint32 element, Span<Name> out) const noexcept;
-    bool HasTag(uint32 element, Name tag) const noexcept;
+    uint32 TagCount(uint32 element, uint32 module = NoModule) const noexcept;
+    // 단 차례로 out에 담는다. out의 크기는 TagCount(element, module) 이상이어야 한다.
+    void CopyTags(uint32 element, Span<Name> out, uint32 module = NoModule) const noexcept;
+    bool HasTag(uint32 element, Name tag, uint32 module = NoModule) const noexcept;
     // 이미 있으면 그대로 성공한다. 오류: InvalidArgument(빈 이름), OutOfMemory.
-    Result<void> AddTag(uint32 element, Name tag) noexcept;
+    Result<void> AddTag(uint32 element, Name tag, uint32 module = NoModule) noexcept;
     // 있던 태그를 지웠으면 참이다.
-    bool RemoveTag(uint32 element, Name tag) noexcept;
+    bool RemoveTag(uint32 element, Name tag, uint32 module = NoModule) noexcept;
 
     // --- 메타데이터 --- 요소마다 이름과 값이나 배열을 단다. 자세가 아니므로 ResetToInitial이
-    // 지우지 않는다.
+    // 지우지 않는다. 태그처럼 모듈마다 따로 단다. 이름이 같아도 단 모듈이 다르면 다른 것이다.
 
     // 거짓이면 그 이름이 없고 value는 그대로다. value는 이 계층의 어느 요소든 메타데이터를
     // 더하거나 빼거나 타입을 바꾸기 전까지 유효하다.
@@ -269,11 +321,12 @@ public:
     //   if (rig.FindMetadata(bone, lengthName, value) && value.Type() == RigValueType::Float) {
     //       length = value.Get<double>();
     //   }
-    bool FindMetadata(uint32 element, Name name, RigValueView& value) const noexcept;
+    bool FindMetadata(uint32 element, Name name, RigValueView& value,
+                      uint32 module = NoModule) const noexcept;
 
     // 타입은 보지 않는다.
-    bool HasMetadata(uint32 element, Name name) const noexcept {
-        return FindMetadataIndex(element, name) != NoElement;
+    bool HasMetadata(uint32 element, Name name, uint32 module = NoModule) const noexcept {
+        return FindMetadataIndex(element, name, module) != NoElement;
     }
 
     // 이 이름의 메타데이터를 쓸 자리다. 없으면 기본값이나 빈 배열로 만든다. 있는데 타입이나
@@ -284,18 +337,21 @@ public:
     //   auto slot = rig.EnsureMetadata(bone, lengthName, RigValueType::Float, false);
     //   if (!slot) { return Result<void>::Failure(slot.Error()); }
     //   slot.Value().Get<double>() = length;
-    Result<RigValueSlot> EnsureMetadata(uint32 element, Name name, RigValueType type,
-                                        bool isArray) noexcept;
+    Result<RigValueSlot> EnsureMetadata(uint32 element, Name name, RigValueType type, bool isArray,
+                                        uint32 module = NoModule) noexcept;
 
     // 그 이름의 값을 source와 같은 배열로 한다. 없으면 만들고, 타입이 달라도 된다. 오류:
     // InvalidArgument(빈 이름), OutOfMemory. 실패하면 앞의 값이 남는다. source는 이 계층의
     // 다른 메타데이터가 아니어야 한다. 새 자리를 만들 때 옮겨진다.
-    Result<void> SetMetadataArray(uint32 element, Name name, const RigArray& source) noexcept;
+    Result<void> SetMetadataArray(uint32 element, Name name, const RigArray& source,
+                                  uint32 module = NoModule) noexcept;
 
     // 있던 것을 지웠으면 참이다.
-    bool RemoveMetadata(uint32 element, Name name) noexcept;
-    void ClearMetadata(uint32 element) noexcept;
+    bool RemoveMetadata(uint32 element, Name name, uint32 module = NoModule) noexcept;
+    // module이 단 것을 모두 지운다. 지운 것이 있으면 참이다.
+    bool ClearMetadata(uint32 element, uint32 module = NoModule) noexcept;
 
+    // 어느 모듈이 달았든 센다.
     uint32 MetadataCount(uint32 element) const noexcept;
     // index번째 메타데이터의 이름이다. 마지막에 만든 것이 0이다.
     Name MetadataName(uint32 element, uint32 index) const noexcept;
@@ -314,8 +370,19 @@ private:
         bool isGlobalValid = false;
     };
 
+    struct Module {
+        Name name;
+        uint32 parent = NoModule;
+    };
+
     struct Element {
         RigElementKey key;
+        // 모듈의 요소일 때만 있다.
+        Name shortName;
+        uint32 module = NoModule;
+        // 전체 이름이 어느 모듈의 짧은 이름과 같거나 같았다. 그 모듈 안에서는 가려지므로 번호를
+        // 기억한 쪽도 다시 찾아야 한다.
+        bool hasShortNamesake = false;
         // 컨트롤이나 커브면 그 자료의 번호다.
         uint32 detail = NoElement;
         uint32 firstParent = NoElement;
@@ -351,6 +418,8 @@ private:
 
     struct Tag {
         Name name;
+        // 단 모듈이다.
+        uint32 module = NoModule;
         uint32 next = NoElement;
     };
 
@@ -359,6 +428,8 @@ private:
         }
 
         Name name;
+        // 단 모듈이다.
+        uint32 module = NoModule;
         // 배열이 아니면 원소가 하나다. 지워도 메모리를 남겨 다음에 쓴다.
         RigArray value;
         bool isArray = false;
@@ -367,6 +438,14 @@ private:
 
     static constexpr uint32 IndexOf(RigPoseKind pose) noexcept {
         return static_cast<uint32>(pose);
+    }
+
+    // 어느 모듈이든 key를 짧은 이름으로 갖는지다. O(모듈 수).
+    bool HasShortNamesake(const RigElementKey& key) const noexcept;
+
+    // 모듈의 요소에만 쓴다.
+    static RigModuleElementKey ShortKey(const Element& element) noexcept {
+        return RigModuleElementKey{element.module, {element.key.kind, element.shortName}};
     }
 
     const Control& ControlOf(uint32 element) const noexcept {
@@ -437,14 +516,14 @@ private:
     // 가중이 0인 부모를 목록에 더한다. links_의 자리는 이미 얻었어야 한다.
     void AddUnfollowedLink(uint32 element, uint32 parent) noexcept;
 
-    uint32 FindMetadataIndex(uint32 element, Name name) const noexcept;
+    uint32 FindMetadataIndex(uint32 element, Name name, uint32 module) const noexcept;
     // CopyFrom이 실패하지 않고 옮길 자리를 얻는다. 지금 내용은 그대로다.
     Result<void> ReserveMetadata(const RigHierarchy& source) noexcept;
     void CopyMetadata(const RigHierarchy& source) noexcept;
     // name의 항목의 번호다. 없으면 쓰지 않는 항목(freeMetadata_)을 준다. LinkMetadata를 부르기
     // 전에는 목록에 없다.
-    Result<uint32> TakeMetadata(uint32 element, Name name) noexcept;
-    void LinkMetadata(uint32 element, Name name) noexcept;
+    Result<uint32> TakeMetadata(uint32 element, Name name, uint32 module) noexcept;
+    void LinkMetadata(uint32 element, Name name, uint32 module) noexcept;
     // 목록에서 뺀 항목을 다시 쓸 수 있게 한다.
     void FreeMetadata(uint32 index) noexcept;
 
@@ -458,6 +537,8 @@ private:
     Array<Metadata> metadata_;
     uint32 freeMetadata_ = NoElement;
     HashMap<RigElementKey, uint32> indices_;
+    Array<Module> modules_;
+    HashMap<RigModuleElementKey, uint32> shortIndices_;
     uint32 topologyVersion_ = 0;
 
     // 계층을 훑을 때 쓴다. 크기는 요소의 수와 같다.

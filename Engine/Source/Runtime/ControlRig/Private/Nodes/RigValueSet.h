@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <ControlRig/RigArray.h>
+#include <ControlRig/RigNodeContext.h>
 #include <Core/Containers/Span.h>
 
 namespace rocks::rig_nodes {
@@ -17,8 +18,9 @@ public:
     // 원소 count개를 담는 데 드는 자리의 수다.
     static uint32 SlotCount(uint32 count) noexcept;
 
-    // slots의 크기는 SlotCount(values.Count())다. values와 slots는 표보다 오래 산다.
-    RigValueSet(const RigArray& values, Span<uint32> slots) noexcept;
+    // slots의 크기는 SlotCount(values.Count())다. 셋 모두 표보다 오래 산다. context로는 요소의
+    // 이름을 푼다.
+    RigValueSet(const RigNodeContext& context, const RigArray& values, Span<uint32> slots) noexcept;
 
     // 담긴 원소 가운데 value와 같은 것의 번호다. 없으면 None이다. value는 values의 타입이다.
     uint32 Find(const void* value) const noexcept;
@@ -33,6 +35,7 @@ private:
     // 같은 값의 자리이거나 담을 빈자리다.
     uint32 FindSlot(const void* value, uint64 hash) const noexcept;
 
+    const RigNodeContext& context_;
     const RigArray& values_;
     Span<uint32> slots_;
 };

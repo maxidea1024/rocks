@@ -2,9 +2,10 @@
 
 namespace rocks {
 
-uint32 RigHierarchy::FindMetadataIndex(uint32 element, Name name) const noexcept {
+uint32 RigHierarchy::FindMetadataIndex(uint32 element, Name name, uint32 module) const noexcept {
     uint32 index = elements_[element].firstMetadata;
-    while (index != NoElement && metadata_[index].name != name) {
+    while (index != NoElement &&
+           (metadata_[index].name != name || metadata_[index].module != module)) {
         ++visitedCount_;
         index = metadata_[index].next;
     }
@@ -12,8 +13,9 @@ uint32 RigHierarchy::FindMetadataIndex(uint32 element, Name name) const noexcept
     return index;
 }
 
-bool RigHierarchy::FindMetadata(uint32 element, Name name, RigValueView& value) const noexcept {
-    const uint32 index = FindMetadataIndex(element, name);
+bool RigHierarchy::FindMetadata(uint32 element, Name name, RigValueView& value,
+                                uint32 module) const noexcept {
+    const uint32 index = FindMetadataIndex(element, name, module);
     if (index == NoElement) {
         return false;
     }
@@ -25,13 +27,13 @@ bool RigHierarchy::FindMetadata(uint32 element, Name name, RigValueView& value) 
 }
 
 Result<RigValueSlot> RigHierarchy::EnsureMetadata(uint32 element, Name name, RigValueType type,
-                                                  bool isArray) noexcept {
+                                                  bool isArray, uint32 module) noexcept {
     ROCKS_ASSERT(element < ElementCount());
     if (!name.IsValid() || name.IsNone() || static_cast<uint32>(type) >= RigValueTypeCount) {
         return Result<RigValueSlot>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto taken = TakeMetadata(element, name);
+    auto taken = TakeMetadata(element, name, module);
     if (!taken) {
         return Result<RigValueSlot>::Failure(taken.Error());
     }
@@ -48,21 +50,21 @@ Result<RigValueSlot> RigHierarchy::EnsureMetadata(uint32 element, Name name, Rig
     }
 
     if (isNew) {
-        LinkMetadata(element, name);
+        LinkMetadata(element, name, module);
     }
 
     return Result<RigValueSlot>::Success(isArray ? RigValueSlot(entry.value)
                                                  : RigValueSlot(type, entry.value.At(0)));
 }
 
-Result<void> RigHierarchy::SetMetadataArray(uint32 element, Name name,
-                                            const RigArray& source) noexcept {
+Result<void> RigHierarchy::SetMetadataArray(uint32 element, Name name, const RigArray& source,
+                                            uint32 module) noexcept {
     ROCKS_ASSERT(element < ElementCount());
     if (!name.IsValid() || name.IsNone()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto taken = TakeMetadata(element, name);
+    auto taken = TakeMetadata(element, name, module);
     if (!taken) {
         return Result<void>::Failure(taken.Error());
     }
@@ -81,14 +83,14 @@ Result<void> RigHierarchy::SetMetadataArray(uint32 element, Name name,
 
     entry.isArray = true;
     if (taken.Value() == freeMetadata_) {
-        LinkMetadata(element, name);
+        LinkMetadata(element, name, module);
     }
 
     return Result<void>::Success();
 }
 
-Result<uint32> RigHierarchy::TakeMetadata(uint32 element, Name name) noexcept {
-    const uint32 found = FindMetadataIndex(element, name);
+Result<uint32> RigHierarchy::TakeMetadata(uint32 element, Name name, uint32 module) noexcept {
+    const uint32 found = FindMetadataIndex(element, name, module);
     if (found != NoElement) {
         return Result<uint32>::Success(uint32(found));
     }
@@ -105,21 +107,22 @@ Result<uint32> RigHierarchy::TakeMetadata(uint32 element, Name name) noexcept {
     return Result<uint32>::Success(uint32(freeMetadata_));
 }
 
-void RigHierarchy::LinkMetadata(uint32 element, Name name) noexcept {
+void RigHierarchy::LinkMetadata(uint32 element, Name name, uint32 module) noexcept {
     const uint32 index = freeMetadata_;
     Metadata& entry = metadata_[index];
     freeMetadata_ = entry.next;
     entry.name = name;
+    entry.module = module;
     entry.next = elements_[element].firstMetadata;
     elements_[element].firstMetadata = index;
 }
 
-bool RigHierarchy::RemoveMetadata(uint32 element, Name name) noexcept {
+bool RigHierarchy::RemoveMetadata(uint32 element, Name name, uint32 module) noexcept {
     uint32* previous = &elements_[element].firstMetadata;
     while (*previous != NoElement) {
         ++visitedCount_;
         const uint32 index = *previous;
-        if (metadata_[index].name == name) {
+        if (metadata_[index].name == name && metadata_[index].module == module) {
             *previous = metadata_[index].next;
             FreeMetadata(index);
             return true;
@@ -131,13 +134,21 @@ bool RigHierarchy::RemoveMetadata(uint32 element, Name name) noexcept {
     return false;
 }
 
-void RigHierarchy::ClearMetadata(uint32 element) noexcept {
-    uint32& first = elements_[element].firstMetadata;
-    while (first != NoElement) {
-        const uint32 index = first;
-        first = metadata_[index].next;
-        FreeMetadata(index);
+bool RigHierarchy::ClearMetadata(uint32 element, uint32 module) noexcept {
+    bool isCleared = false;
+    uint32* previous = &elements_[element].firstMetadata;
+    while (*previous != NoElement) {
+        const uint32 index = *previous;
+        if (metadata_[index].module == module) {
+            *previous = metadata_[index].next;
+            FreeMetadata(index);
+            isCleared = true;
+        } else {
+            previous = &metadata_[index].next;
+        }
     }
+
+    return isCleared;
 }
 
 void RigHierarchy::FreeMetadata(uint32 index) noexcept {
@@ -197,6 +208,7 @@ void RigHierarchy::CopyMetadata(const RigHierarchy& source) noexcept {
         const Metadata& from = source.metadata_[index];
         Metadata& to = metadata_[index];
         to.name = from.name;
+        to.module = from.module;
         to.isArray = from.isArray;
         to.next = from.next;
         to.value.Reset(from.value.Type());

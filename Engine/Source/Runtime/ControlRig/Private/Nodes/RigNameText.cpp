@@ -21,6 +21,23 @@ usize NextCharacter(StringView text, usize at) noexcept {
 
 } // namespace
 
+StringView WithoutModuleName(StringView text) noexcept {
+    usize start = text.ByteCount();
+    while (start != 0 && text.Data()[start - 1] != ModuleSeparator) {
+        --start;
+    }
+
+    return StringView(text.Data() + start, text.ByteCount() - start);
+}
+
+StringView ShortElementText(RigNodeContext& context, uint32 element) noexcept {
+    // 메시의 본에는 '/'가 든 이름이 있을 수 있다. 모듈의 요소에만 앞이 붙어 있다.
+    const StringView text = context.ElementText(element);
+    return context.Hierarchy().ModuleOf(element) == RigHierarchy::NoModule
+               ? text
+               : WithoutModuleName(text);
+}
+
 void RigNameText::Append(StringView text) noexcept {
     const usize count = math::Min(text.ByteCount(), sizeof(bytes_) - size_);
     if (count != 0) {

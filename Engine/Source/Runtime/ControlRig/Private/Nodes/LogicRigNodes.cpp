@@ -114,9 +114,9 @@ void EvaluateArray(RigNodeContext& context, const void*, Inputs inputs, Outputs 
 }
 
 template <bool Expected>
-void EvaluateEqual(RigNodeContext&, const void*, Inputs inputs, Outputs outputs) noexcept {
-    outputs[0].Get<bool>() =
-        AreRigValuesEqual(inputs[0].Type(), inputs[0].Data(), inputs[1].Data()) == Expected;
+void EvaluateEqual(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+    outputs[0].Get<bool>() = AreRigValuesEqual(context, inputs[0].Type(), inputs[0].Data(),
+                                               inputs[1].Data()) == Expected;
 }
 
 // int32는 double에 정확히 들어간다.

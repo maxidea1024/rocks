@@ -44,7 +44,8 @@ bool HasEnoughItems(RigNodeContext& context, Span<const RigElementRef> items, us
 bool FindChain(RigNodeContext& context, Span<const RigElementRef> items, Span<uint32> out) noexcept;
 
 // 누구의 기억인지를 정하는 값이다(RigNodeContext::History의 owner). 요소나 차례가 다르면 다르다.
-uint64 OwnerOf(Span<const RigElementRef> items) noexcept;
+// elements는 FindChain이 찾은 것이다.
+uint64 OwnerOf(const RigHierarchy& hierarchy, Span<const uint32> elements) noexcept;
 
 // Initial에서 잰 from과 to 사이의 거리를 지금 from의 크기에 맞춘 것이다.
 double RestLength(const RigHierarchy& hierarchy, uint32 from, uint32 to) noexcept;

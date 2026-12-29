@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ControlRig/RigMetadataScope.h>
 #include <ControlRig/RigMetadataType.h>
 #include <Meta/Annotations.h>
 
@@ -11,6 +12,9 @@ struct RigMetadataProperties {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY(Edit, Category = "Metadata") RigMetadataType type = RigMetadataType::Float;
+
+    // Named면 핀 Module이 생긴다.
+    ROCKS_PROPERTY(Edit, Category = "Metadata") RigMetadataScope scope = RigMetadataScope::Module;
 };
 
 } // namespace rocks

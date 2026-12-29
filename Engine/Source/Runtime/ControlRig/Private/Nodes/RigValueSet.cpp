@@ -38,8 +38,12 @@ bool MixTransform(const Transform3d& transform, uint64& hash) noexcept {
     return MixNumbers(numbers, 10, hash);
 }
 
-bool MixPoseItem(const RigPoseItem& item, uint64& hash) noexcept {
-    hash = HashCombine(Hash<RigElementKey>{}(item.element.key), item.hasCurveValue ? 1 : 0);
+uint64 HashElement(const RigNodeContext& context, const RigElementRef& element) noexcept {
+    return Hash<RigElementKey>{}(context.Resolve(element).key);
+}
+
+bool MixPoseItem(const RigNodeContext& context, const RigPoseItem& item, uint64& hash) noexcept {
+    hash = HashCombine(HashElement(context, item.element), item.hasCurveValue ? 1 : 0);
     const double numbers[] = {item.angles.pitch, item.angles.yaw, item.angles.roll,
                               item.curveValue};
     return MixTransform(item.local, hash) && MixTransform(item.global, hash) &&
@@ -47,7 +51,8 @@ bool MixPoseItem(const RigPoseItem& item, uint64& hash) noexcept {
 }
 
 // 같은 값은 해시도 같다. 무엇과도 같지 않은 값이면 거짓이다.
-bool HashRigValue(RigValueType type, const void* value, uint64& hash) noexcept {
+bool HashRigValue(const RigNodeContext& context, RigValueType type, const void* value,
+                  uint64& hash) noexcept {
     hash = 0;
     switch (type) {
     case RigValueType::Bool:
@@ -61,12 +66,12 @@ bool HashRigValue(RigValueType type, const void* value, uint64& hash) noexcept {
         hash = Hash<Name>{}(*static_cast<const Name*>(value));
         return true;
     case RigValueType::Element:
-        hash = Hash<RigElementKey>{}(static_cast<const RigElementRef*>(value)->key);
+        hash = HashElement(context, *static_cast<const RigElementRef*>(value));
         return true;
     case RigValueType::Transform:
         return MixTransform(*static_cast<const Transform3d*>(value), hash);
     case RigValueType::PoseItem:
-        return MixPoseItem(*static_cast<const RigPoseItem*>(value), hash);
+        return MixPoseItem(context, *static_cast<const RigPoseItem*>(value), hash);
     default: {
         const RigNumbers numbers = ReadNumbers(type, value);
         return MixNumbers(numbers.values, numbers.count, hash);
@@ -86,8 +91,9 @@ uint32 RigValueSet::SlotCount(uint32 count) noexcept {
     return slots;
 }
 
-RigValueSet::RigValueSet(const RigArray& values, Span<uint32> slots) noexcept
-    : values_(values), slots_(slots) {
+RigValueSet::RigValueSet(const RigNodeContext& context, const RigArray& values,
+                         Span<uint32> slots) noexcept
+    : context_(context), values_(values), slots_(slots) {
     ROCKS_ASSERT(slots.Size() == SlotCount(values.Count()));
     for (uint32& slot : slots_) {
         slot = None;
@@ -98,7 +104,7 @@ uint32 RigValueSet::FindSlot(const void* value, uint64 hash) const noexcept {
     const uint32 mask = static_cast<uint32>(slots_.Size()) - 1;
     uint32 slot = static_cast<uint32>(hash ^ (hash >> 32)) & mask;
     while (slots_[slot] != None &&
-           !AreRigValuesEqual(values_.Type(), values_.At(slots_[slot]), value)) {
+           !AreRigValuesEqual(context_, values_.Type(), values_.At(slots_[slot]), value)) {
         slot = (slot + 1) & mask;
     }
 
@@ -107,13 +113,14 @@ uint32 RigValueSet::FindSlot(const void* value, uint64 hash) const noexcept {
 
 uint32 RigValueSet::Find(const void* value) const noexcept {
     uint64 hash = 0;
-    return HashRigValue(values_.Type(), value, hash) ? slots_[FindSlot(value, hash)] : None;
+    return HashRigValue(context_, values_.Type(), value, hash) ? slots_[FindSlot(value, hash)]
+                                                               : None;
 }
 
 uint32 RigValueSet::FindOrAdd(uint32 index) noexcept {
     const void* const value = values_.At(index);
     uint64 hash = 0;
-    if (!HashRigValue(values_.Type(), value, hash)) {
+    if (!HashRigValue(context_, values_.Type(), value, hash)) {
         return None;
     }
 

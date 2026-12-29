@@ -6,7 +6,7 @@ namespace rocks::rig_nodes {
 
 RigElementFilter ReadFilter(const RigValueView& value) noexcept {
     const int32 number = value.Get<int32>();
-    return number >= 0 && number <= static_cast<int32>(RigElementFilter::Curve)
+    return number >= 0 && number <= static_cast<int32>(RigElementFilter::Socket)
                ? static_cast<RigElementFilter>(number)
                : RigElementFilter::All;
 }
@@ -23,6 +23,8 @@ bool PassesFilter(RigElementKind kind, RigElementFilter filter) noexcept {
         return kind == RigElementKind::Control;
     case RigElementFilter::Curve:
         return kind == RigElementKind::Curve;
+    case RigElementFilter::Socket:
+        return kind == RigElementKind::Socket;
     }
 
     return false;

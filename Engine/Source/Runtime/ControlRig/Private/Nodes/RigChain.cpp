@@ -107,10 +107,10 @@ bool FindChain(RigNodeContext& context, Span<const RigElementRef> items,
     return isValid;
 }
 
-uint64 OwnerOf(Span<const RigElementRef> items) noexcept {
-    uint64 owner = items.Size();
-    for (const RigElementRef& item : items) {
-        owner = HashCombine(owner, Hash<RigElementKey>{}(item.key));
+uint64 OwnerOf(const RigHierarchy& hierarchy, Span<const uint32> elements) noexcept {
+    uint64 owner = elements.Size();
+    for (const uint32 element : elements) {
+        owner = HashCombine(owner, Hash<RigElementKey>{}(hierarchy.Key(element)));
     }
 
     return owner;

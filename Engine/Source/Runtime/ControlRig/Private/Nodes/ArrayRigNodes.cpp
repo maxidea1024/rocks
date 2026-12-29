@@ -88,7 +88,7 @@ void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     outputs[0].Get<int32>() = -1;
     uint32 index = 0;
     while (index < values.Count() &&
-           !AreRigValuesEqual(values.Type(), values.At(index), inputs[1].Data())) {
+           !AreRigValuesEqual(context, values.Type(), values.At(index), inputs[1].Data())) {
         ++index;
     }
 
@@ -157,7 +157,7 @@ void EvaluateUnique(RigNodeContext& context, const void*, Inputs inputs, Outputs
         return;
     }
 
-    RigValueSet seen(values, slots);
+    RigValueSet seen(context, values, slots);
     ResultWriter writer{outputs[0]};
     for (uint32 index = 0; index < values.Count(); ++index) {
         if (seen.FindOrAdd(index) == RigValueSet::None) {
@@ -193,8 +193,8 @@ void EvaluatePair(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     }
 
     const auto select = [&](auto&& add) noexcept {
-        RigValueSet seen(first, slots.Left(firstSlots));
-        RigValueSet other(second, slots.Slice(firstSlots, secondSlots));
+        RigValueSet seen(context, first, slots.Left(firstSlots));
+        RigValueSet other(context, second, slots.Slice(firstSlots, secondSlots));
         other.AddAll();
         for (uint32 index = 0; index < first.Count(); ++index) {
             const bool isShared = other.Find(first.At(index)) != RigValueSet::None;

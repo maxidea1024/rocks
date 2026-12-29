@@ -31,7 +31,7 @@ constexpr RigNodePin MakePins[] = {RigEnumPin("Kind", RigElementKind::Bone),
 constexpr RigNodePin BreakPins[] = {
     RigInputPin("Item", Type::Element),
     RigEnumPin("Kind", RigElementKind::Bone, RigPinDirection::Output),
-    RigOutputPin("Name", Type::Name)};
+    RigOutputPin("Name", Type::Name), Labeled(RigOutputPin("ShortName", Type::Name), "Short Name")};
 constexpr RigNodePin ClosestPins[] = {ItemsPin,
                                       RigInputPin("Point", Type::Vec3),
                                       RigOutputPin("Item", Type::Element),
@@ -53,19 +53,24 @@ void EvaluateExists(RigNodeContext& context, const void*, Inputs inputs, Outputs
 
 void EvaluateMake(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const int32 kind = inputs[0].Get<int32>();
-    if (kind < 0 || kind >= static_cast<int32>(RigElementKindCount)) {
+    if (kind < 0 || kind >= static_cast<int32>(RigElementKeyKindCount)) {
         context.Fail(RigNodeError::InvalidValue);
         return;
     }
 
-    outputs[0].Get<RigElementRef>().key = {static_cast<RigElementKind>(kind),
-                                           inputs[1].Get<Name>()};
+    RigElementRef item;
+    item.key = {static_cast<RigElementKind>(kind), inputs[1].Get<Name>()};
+    outputs[0].Get<RigElementRef>() = context.Resolve(item);
 }
 
-void EvaluateBreak(RigNodeContext&, const void*, Inputs inputs, Outputs outputs) noexcept {
-    const RigElementKey& key = inputs[0].Get<RigElementRef>().key;
+void EvaluateBreak(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+    // 보통 rig에서는 적은 이름이 곧 전체 이름이고 짧은 이름이므로 찾지 않는다.
+    const uint32 found = context.NeedsResolve() ? context.TryFindElement(inputs[0]) : NoElement;
+    const RigElementKey& key =
+        found != NoElement ? context.Hierarchy().Key(found) : inputs[0].Get<RigElementRef>().key;
     outputs[0].Get<int32>() = static_cast<int32>(key.kind);
     outputs[1].Get<Name>() = key.name;
+    outputs[2].Get<Name>() = found != NoElement ? context.Hierarchy().ShortName(found) : key.name;
 }
 
 void EvaluateClosest(RigNodeContext& context, const void*, Inputs inputs,
@@ -108,7 +113,7 @@ void EvaluateClosest(RigNodeContext& context, const void*, Inputs inputs,
     }
 
     if (closest != NoElement) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{items[closestItem].key, closest};
+        outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(closest), closest};
         outputs[1].Get<int32>() = static_cast<int32>(closestItem);
         WriteNumber(context, shortest, false, outputs[2]);
         outputs[3].Get<bool>() = true;
@@ -191,17 +196,25 @@ void EvaluateReplace(RigNodeContext& context, const void*, Inputs inputs,
     const Span<RigElementRef> results = outputs[0].Values<RigElementRef>();
     uint32 used = 0;
     for (const RigElementRef& item : items) {
-        const auto text = context.NameText(item.key.name);
-        RigElementRef result = item;
+        // 모듈의 이름은 바꾸지 않는다. arm_l/hand_l의 _l을 바꾸면 arm_l/hand_r이다.
+        RigElementRef result = context.Resolve(item);
+        const auto text = context.NameText(result.key.name);
+        const StringView whole = text ? text.Value().View() : StringView();
+        const uint32 element = context.NeedsResolve() ? context.TryFindElement(result) : NoElement;
+        const bool isOwned =
+            element != NoElement && context.Hierarchy().ModuleOf(element) != RigHierarchy::NoModule;
+        const StringView shown = isOwned ? WithoutModuleName(whole) : whole;
         RigNameText replaced;
+        replaced.Append(whole.SliceBytes(0, whole.ByteCount() - shown.ByteCount()));
         if (!text) {
             context.Fail(RigNodeError::InvalidValue, item.key);
             result.key.name = Name();
-        } else if (ReplaceNameText(text.Value().View(), old.Value().View(),
-                                   replacement.Value().View(), match, replaced)) {
+        } else if (ReplaceNameText(shown, old.Value().View(), replacement.Value().View(), match,
+                                   replaced)) {
             result.key.name = context.MakeName(replaced.View(), item.key);
         }
 
+        result = context.Resolve(result);
         result.lastFound = context.TryFindElement(result);
         if (!removesMissing || result.lastFound != NoElement) {
             results[used++] = result;
@@ -221,7 +234,9 @@ constexpr RigNodeType Nodes[] = {
              "Name To Element Key Bone Control Null Curve",
              "Returns the item of a kind with a name. The rig does not need to have it."),
     PureNode("Rig.BreakItem", "Break Item", Category, BreakPins, &EvaluateBreak,
-             "Element Key To Name Kind Type", "Returns the kind and the name of an item."),
+             "Element Key To Name Kind Type",
+             "Returns the kind and the name of an item. Short Name leaves out the name of the "
+             "module that made the item."),
     PureNode("Rig.FindClosestItem", "Find Closest Item", Category, ClosestPins, &EvaluateClosest,
              "Nearest Distance Point",
              "Returns the item whose global position is closest to the point. The first one wins "
@@ -239,7 +254,7 @@ constexpr RigNodeType Nodes[] = {
              "the list unless Remove Missing is on. A text that is only _ and a number is an empty "
              "name, so write more of the name, such as finger_1. Run it in the construction event "
              "and keep the "
-             "result in a variable."),
+             "result in a variable. In a module, the name of the module does not change."),
 };
 
 } // namespace

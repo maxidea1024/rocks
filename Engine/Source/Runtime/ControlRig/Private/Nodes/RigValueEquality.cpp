@@ -16,15 +16,24 @@ bool AreTransformsEqual(const Transform3d& left, const Transform3d& right) noexc
            left.scale == right.scale;
 }
 
-bool ArePoseItemsEqual(const RigPoseItem& left, const RigPoseItem& right) noexcept {
-    return left.element == right.element && AreTransformsEqual(left.local, right.local) &&
+bool AreElementsEqual(const RigNodeContext& context, const RigElementRef& left,
+                      const RigElementRef& right) noexcept {
+    return left == right ||
+           (context.NeedsResolve() && context.Resolve(left) == context.Resolve(right));
+}
+
+bool ArePoseItemsEqual(const RigNodeContext& context, const RigPoseItem& left,
+                       const RigPoseItem& right) noexcept {
+    return AreElementsEqual(context, left.element, right.element) &&
+           AreTransformsEqual(left.local, right.local) &&
            AreTransformsEqual(left.global, right.global) && left.angles == right.angles &&
            left.curveValue == right.curveValue && left.hasCurveValue == right.hasCurveValue;
 }
 
 } // namespace
 
-bool AreRigValuesEqual(RigValueType type, const void* left, const void* right) noexcept {
+bool AreRigValuesEqual(const RigNodeContext& context, RigValueType type, const void* left,
+                       const void* right) noexcept {
     switch (type) {
     case RigValueType::Bool:
         return AreEqual<bool>(left, right);
@@ -49,9 +58,10 @@ bool AreRigValuesEqual(RigValueType type, const void* left, const void* right) n
     case RigValueType::Color:
         return AreEqual<LinearColor>(left, right);
     case RigValueType::Element:
-        return AreEqual<RigElementRef>(left, right);
+        return AreElementsEqual(context, *static_cast<const RigElementRef*>(left),
+                                *static_cast<const RigElementRef*>(right));
     case RigValueType::PoseItem:
-        return ArePoseItemsEqual(*static_cast<const RigPoseItem*>(left),
+        return ArePoseItemsEqual(context, *static_cast<const RigPoseItem*>(left),
                                  *static_cast<const RigPoseItem*>(right));
     }
 

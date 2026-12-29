@@ -11,6 +11,15 @@ namespace rocks::rig_nodes {
 // 이름 하나의 글을 얻거나 만들 때 명령으로 세는 양이다. 이름 풀의 잠금을 몇 번 지난다.
 inline constexpr uint64 NameWorkCost = 64;
 
+// 조립 rig에서 모듈의 이름과 요소의 이름 사이에 적는 글자다(18.3절). 예: arm_l/hand
+inline constexpr char ModuleSeparator = '/';
+
+// 앞에 붙은 모듈의 이름을 뗀 글이다. 붙은 것이 없으면 그대로다.
+StringView WithoutModuleName(StringView text) noexcept;
+
+// 요소의 짧은 이름의 글이다. RigNodeContext::ElementText와 같은 동안 유효하다.
+StringView ShortElementText(RigNodeContext& context, uint32 element) noexcept;
+
 // 결과의 글을 모으는 자리다. 이름의 한도를 넘으면 한 바이트만 더 담아 두고, 그러면 이름을 만들 때
 // LimitExceeded가 된다.
 class RigNameText {

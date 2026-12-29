@@ -251,16 +251,21 @@ void ExecuteAddControl(RigExecutionContext& context, const void* settings, Input
         return;
     }
 
-    key.name = FindFreeName(context, key);
-    if (key.name.IsNone()) {
+    RigNewName name;
+    if (!FindFreeName(context, key, name)) {
         return;
     }
 
+    key.name = name.full;
     const bool isGlobal = ReadSpace(inputs[3]) == RigSpace::Global;
     const auto added =
         builder->AddControl(key.name, parent, control, isGlobal ? Transform3d() : offset);
     if (!added) {
         ReportBuild(context, key, added.Error());
+        return;
+    }
+
+    if (!FinishBuild(context, *builder, added.Value(), name)) {
         return;
     }
 

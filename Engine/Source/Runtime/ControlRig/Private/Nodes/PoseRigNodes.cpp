@@ -3,6 +3,7 @@
 #include "RigElementAccess.h"
 #include "RigElementList.h"
 #include "RigElementWriter.h"
+#include "RigModuleScopes.h"
 #include "RigNodeTable.h"
 #include "RigScratch.h"
 #include "RigTransformWrite.h"
@@ -92,12 +93,13 @@ struct PoseEntry {
 };
 
 // 담을 요소를 entries의 앞에 부모부터 모으고 그 수를 돌려준다. entries의 크기는 요소의 수다.
-uint32 GatherEntries(RigNodeContext& context, Inputs inputs, RigPoseKind pose,
-                     Span<PoseEntry> entries) noexcept {
+uint32 GatherEntries(RigNodeContext& context, const RigItemScopeProperties& scope, Inputs inputs,
+                     RigPoseKind pose, Span<PoseEntry> entries) noexcept {
     const RigHierarchy& hierarchy = context.Hierarchy();
     const bool isAll = inputs[0].Get<bool>();
     for (uint32 element = 0; element < entries.Size(); ++element) {
-        entries[element] = PoseEntry{element, isAll ? element : NoElement, 0};
+        entries[element] = PoseEntry{
+            element, isAll && IsInScope(context, scope, element) ? element : NoElement, 0};
     }
 
     if (!isAll) {
@@ -152,7 +154,8 @@ bool ReadPoseItem(RigNodeContext& context, uint32 element, RigPoseKind pose,
 }
 
 // All Items, Items, Kind, Initial의 순서다.
-void EvaluateGet(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateGet(RigNodeContext& context, const void* settings, Inputs inputs,
+                 Outputs outputs) noexcept {
     const uint32 elementCount = context.Hierarchy().ElementCount();
     const usize itemCount = inputs[0].Get<bool>() ? 0 : inputs[1].AsArray().Count();
     if (!context.Spend(elementCount + itemCount)) {
@@ -165,7 +168,8 @@ void EvaluateGet(RigNodeContext& context, const void*, Inputs inputs, Outputs ou
     }
 
     const RigPoseKind pose = ReadPose(inputs[3]);
-    const uint32 count = GatherEntries(context, inputs, pose, entries);
+    const uint32 count = GatherEntries(
+        context, *static_cast<const RigItemScopeProperties*>(settings), inputs, pose, entries);
     if (!SpendItems(context, Type::PoseItem, count) || !context.Resize(outputs[0], count)) {
         return;
     }
@@ -243,7 +247,9 @@ bool PrepareWrite(RigExecutionContext& context, const PoseWriters& writers, cons
 }
 
 // Pose, All Items, Items, Kind, Space, Weight, Move Children의 순서다.
-void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+void ExecuteSet(RigExecutionContext& context, const void* settings, Inputs inputs,
+                Outputs) noexcept {
+    const auto& scope = *static_cast<const RigItemScopeProperties*>(settings);
     double weight = 0.0;
     if (!ReadWeight(context, inputs[5], weight)) {
         return;
@@ -295,7 +301,8 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
         write.element =
             isAll ? context.FindElement(item.element) : context.TryFindElement(item.element);
         write.item = index;
-        if (write.element != NoElement && (isAll || isWanted[write.element]) &&
+        if (write.element != NoElement &&
+            (isAll ? IsInScope(context, scope, write.element) : isWanted[write.element]) &&
             PrepareWrite(context, writers, item, weight, write)) {
             memory[used++] = write;
         }
@@ -316,7 +323,7 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
 // Item, Local, Global, Angles, Curve Value, Has Curve Value의 순서다.
 void EvaluateMake(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     RigPoseItem item;
-    item.element = inputs[0].Get<RigElementRef>();
+    item.element = context.Resolve(inputs[0].Get<RigElementRef>());
     item.local = inputs[1].Get<Transform3d>();
     item.global = inputs[2].Get<Transform3d>();
     item.angles = inputs[3].Get<Rotator<double>>();
@@ -347,11 +354,11 @@ void EvaluateBreak(RigNodeContext&, const void*, Inputs inputs, Outputs outputs)
 
 void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const Span<const RigPoseItem> pose = inputs[0].Values<RigPoseItem>();
-    const RigElementRef& wanted = inputs[1].Get<RigElementRef>();
+    const RigElementRef wanted = context.Resolve(inputs[1].Get<RigElementRef>());
     outputs[1].Get<int32>() = -1;
     // 같은 요소가 여럿이면 뒤의 것이 이긴다. 빈 이름은 없는 요소이므로 빈 항목과도 맞지 않는다.
     usize left = wanted.key.name.IsNone() ? 0 : pose.Size();
-    while (left != 0 && !(pose[left - 1].element == wanted)) {
+    while (left != 0 && !(context.Resolve(pose[left - 1].element) == wanted)) {
         --left;
     }
 
@@ -442,20 +449,23 @@ void EvaluateBlend(RigNodeContext& context, const void*, Inputs inputs, Outputs 
 constexpr StringView Category = "Hierarchy|Pose";
 
 constexpr RigNodeType Nodes[] = {
-    PureNode("Rig.GetPose", "Get Pose", Category, GetPins, &EvaluateGet,
-             "Cache Store Save Snapshot Collection Bones Controls Curves",
-             "Stores the transforms of many items and the values of the curves. Turn off All Items "
-             "to store only the listed items. Parents come before their children. The local "
-             "transform of a control does not include its offset. A pose is an array: use For Each "
-             "to go through it. It takes about 250 bytes for each item, so keep it in one variable "
-             "and do not copy it often."),
-    ExecutionNode(
+    WithItemScope(PureNode(
+        "Rig.GetPose", "Get Pose", Category, GetPins, &EvaluateGet,
+        "Cache Store Save Snapshot Collection Bones Controls Curves",
+        "Stores the transforms of many items and the values of the curves. Turn off All Items "
+        "to store only the listed items. Parents come before their children. The local "
+        "transform of a control does not include its offset. A pose is an array: use For Each "
+        "to go through it. It takes about 250 bytes for each item, so keep it in one variable "
+        "and do not copy it often. In a module, All Items leaves out the items of other modules "
+        "unless Whole Rig is on.")),
+    WithItemScope(ExecutionNode(
         "Rig.SetPose", "Set Pose", Category, SetPins, &ExecuteSet,
         "Cache Restore Apply Snapshot Collection Bones Controls Curves",
         "Moves the items to a stored pose. Turn off All Items to move only the listed "
         "items. The node does not restore the parents that the items followed: if they "
         "changed since the pose was stored, use the global space. A curve without a value "
-        "in the pose is unset only when the weight is 1."),
+        "in the pose is unset only when the weight is 1. In a module, All Items leaves out the "
+        "items of other modules unless Whole Rig is on.")),
     PureNode("Rig.MakePoseItem", "Make Pose Item", Category, MakePins, &EvaluateMake,
              "Create Construct Struct",
              "Makes one item of a pose. Angles is for controls that turn more than once: Set Pose "

@@ -242,8 +242,9 @@ void EvaluateInfo(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     WriteNumber(context, distance, false, outputs[2]);
     WriteNumber(context, StretchOf(path.Length(), rest.Length()), false, outputs[3]);
     outputs[4].Get<int32>() = static_cast<int32>(segment);
-    outputs[5].Get<RigElementRef>() = RigElementRef{items[segment].key, elements[segment]};
-    outputs[6].Get<RigElementRef>() = RigElementRef{items[next].key, elements[next]};
+    outputs[5].Get<RigElementRef>() =
+        RigElementRef{hierarchy.Key(elements[segment]), elements[segment]};
+    outputs[6].Get<RigElementRef>() = RigElementRef{hierarchy.Key(elements[next]), elements[next]};
     WriteNumber(context, length, false, outputs[7]);
     WriteNumber(context, part, false, outputs[8]);
     WriteNumber(context, StretchOf(length, rest.distances[next] - rest.distances[segment]), false,

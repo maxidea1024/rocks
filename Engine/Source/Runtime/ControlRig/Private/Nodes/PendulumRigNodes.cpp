@@ -235,7 +235,8 @@ void ExecutePendulum(RigExecutionContext& context, const void*, Inputs inputs, O
     }
 
     bool isNew = false;
-    const Span<PendulumPoint> points = context.History<PendulumPoint>(count, OwnerOf(items), isNew);
+    const Span<PendulumPoint> points =
+        context.History<PendulumPoint>(count, OwnerOf(context.Hierarchy(), chain.elements), isNew);
     if (points.Size() != count) {
         return;
     }

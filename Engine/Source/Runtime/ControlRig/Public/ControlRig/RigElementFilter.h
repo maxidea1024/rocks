@@ -13,7 +13,8 @@ enum class RigElementFilter : uint8 {
     Bone = 1,
     Pivot = 2,
     Control = 3,
-    Curve = 4
+    Curve = 4,
+    Socket = 5
 };
 
 } // namespace rocks

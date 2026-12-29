@@ -1,5 +1,6 @@
 #include "BuiltInRigNodes.h"
 #include "RigElementList.h"
+#include "RigModuleScopes.h"
 #include "RigNameText.h"
 #include "RigNodeTable.h"
 
@@ -46,13 +47,15 @@ constexpr RigNodePin ChainPins[] = {
 // 와일드카드는 글을 되짚으므로 이만큼의 글자마다 하나를 더 센다.
 constexpr uint64 WildcardBytesPerInstruction = 8;
 
-void EvaluateGet(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateGet(RigNodeContext& context, const void* settings, Inputs inputs,
+                 Outputs outputs) noexcept {
     const auto wanted = context.NameText(inputs[0].Get<Name>());
     if (!wanted) {
         context.Fail(RigNodeError::InvalidValue);
         return;
     }
 
+    const auto& scope = *static_cast<const RigItemScopeProperties*>(settings);
     const RigHierarchy& hierarchy = context.Hierarchy();
     const StringView pattern = wanted.Value().View();
     const uint32 count = hierarchy.ElementCount();
@@ -66,8 +69,9 @@ void EvaluateGet(RigNodeContext& context, const void*, Inputs inputs, Outputs ou
     RigElementList found(context);
     for (uint32 element = 0; element < count; ++element) {
         // 이름을 견주는 것이 더 비싸다.
-        if (PassesFilter(hierarchy.Kind(element), filter) &&
-            (pattern.IsEmpty() || MatchesNamePattern(context.ElementText(element), pattern))) {
+        if (PassesFilter(hierarchy.Kind(element), filter) && IsInScope(context, scope, element) &&
+            (pattern.IsEmpty() ||
+             MatchesNamePattern(ShortElementText(context, element), pattern))) {
             found.Add(element);
         }
     }
@@ -125,8 +129,9 @@ void EvaluateParent(RigNodeContext& context, const void*, Inputs inputs, Outputs
     }
 }
 
-void EvaluateSiblings(RigNodeContext& context, const void*, Inputs inputs,
+void EvaluateSiblings(RigNodeContext& context, const void* settings, Inputs inputs,
                       Outputs outputs) noexcept {
+    const auto& scope = *static_cast<const RigItemScopeProperties*>(settings);
     const RigHierarchy& hierarchy = context.Hierarchy();
     const uint32 item = context.FindElement(inputs[0]);
     if (item == NoElement || !HasRigTransform(hierarchy.Kind(item)) ||
@@ -141,7 +146,8 @@ void EvaluateSiblings(RigNodeContext& context, const void*, Inputs inputs,
     } else {
         for (uint32 element = 0; element < hierarchy.ElementCount(); ++element) {
             if (HasRigTransform(hierarchy.Kind(element)) &&
-                hierarchy.FirstParent(element) == NoElement) {
+                hierarchy.FirstParent(element) == NoElement &&
+                (element == item || IsInScope(context, scope, element))) {
                 found.Add(element);
             }
         }
@@ -193,13 +199,16 @@ void EvaluateChain(RigNodeContext& context, const void*, Inputs inputs, Outputs 
 constexpr StringView Category = "Hierarchy|Search";
 
 constexpr RigNodeType Nodes[] = {
-    PureNode("Rig.GetItems", "Get Items", Category, GetPins, &EvaluateGet,
-             "All Find Search Collection Name Bones Controls Nulls Curves Wildcard",
-             "Returns the items of a kind whose names contain the text. An empty text returns "
-             "every item. With * or ? the whole name must match: * is any text and ? is one "
-             "character. Upper and lower case letters are the same. A text that is only _ and a "
-             "number is an empty name: write *_2 instead of _2. The node looks at every item, "
-             "so run it in the construction event and keep the result in a variable."),
+    WithItemScope(PureNode(
+        "Rig.GetItems", "Get Items", Category, GetPins, &EvaluateGet,
+        "All Find Search Collection Name Bones Controls Nulls Curves Wildcard",
+        "Returns the items of a kind whose names contain the text. An empty text returns "
+        "every item. With * or ? the whole name must match: * is any text and ? is one "
+        "character. Upper and lower case letters are the same. A text that is only _ and a "
+        "number is an empty name: write *_2 instead of _2. The node looks at every item, "
+        "so run it in the construction event and keep the result in a variable. In a module, "
+        "the text is compared with the names without the module, and the items of other "
+        "modules are left out unless Whole Rig is on.")),
     PureNode("Rig.GetChildren", "Get Children", Category, ChildrenPins, &EvaluateChildren,
              "Collection Descendants Recursive Hierarchy",
              "Returns the items that follow the parent, the nearest ones first. Recursive adds the "
@@ -213,10 +222,12 @@ constexpr RigNodeType Nodes[] = {
              "Hierarchy Default",
              "Returns the first parent that the item follows now. Found is false when it follows "
              "none."),
-    PureNode("Rig.GetSiblings", "Get Siblings", Category, SiblingsPins, &EvaluateSiblings,
-             "Hierarchy Collection Brothers",
-             "Returns the items that follow the same parent. For an item without a parent, returns "
-             "the other items without a parent."),
+    WithItemScope(PureNode(
+        "Rig.GetSiblings", "Get Siblings", Category, SiblingsPins, &EvaluateSiblings,
+        "Hierarchy Collection Brothers",
+        "Returns the items that follow the same parent. For an item without a parent, returns "
+        "the other items without a parent. In a module, those of other modules are left out "
+        "unless Whole Rig is on.")),
     PureNode("Rig.GetChain", "Get Chain", Category, ChainPins, &EvaluateChain,
              "Collection Bones Between Limb Spine",
              "Returns the items from Start to End. End must be below Start in the hierarchy."),

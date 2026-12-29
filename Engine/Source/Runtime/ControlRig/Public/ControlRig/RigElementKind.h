@@ -15,13 +15,21 @@ enum class RigElementKind : uint8 {
     // 사람이나 게임이 값을 넣는 손잡이. 부모가 여럿일 수 있다.
     Control,
     // 수 하나. 변환과 부모가 없다.
-    Curve
+    Curve,
+    // 조립 rig의 모듈이 붙는 자리(18.3절). 부모가 하나다.
+    Socket,
+    // 모듈이 밖의 요소를 받는 이름(18.4절). 키에만 쓰고, 계층에는 이 종류의 요소가 없다.
+    Connector
 };
 
-inline constexpr uint32 RigElementKindCount = 4;
+// 계층의 요소가 될 수 있는 종류의 수다. 번호가 이보다 작으면 된다.
+inline constexpr uint32 RigElementKindCount = 5;
+
+// 키에 쓸 수 있는 종류의 수다.
+inline constexpr uint32 RigElementKeyKindCount = 6;
 
 constexpr bool HasRigTransform(RigElementKind kind) noexcept {
-    return kind != RigElementKind::Curve;
+    return kind != RigElementKind::Curve && kind != RigElementKind::Connector;
 }
 
 // 부모를 여럿 갖고 실행 중에 바꿀 수 있는지다.

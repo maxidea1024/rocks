@@ -1,4 +1,5 @@
 #include <Base/NumericLimits.h>
+#include <ControlRig/RigConnections.h>
 #include <ControlRig/RigExecutionContext.h>
 #include <ControlRig/RigNodeContext.h>
 #include <ControlRig/RigProgramRunner.h>
@@ -13,9 +14,34 @@ uint32 RigNodeContext::TryFindElement(const RigElementRef& element) const noexce
     // 번호는 계층의 구조가 바뀌거나, 노드가 key를 바꾸거나, 다른 계층에서 옮겨 온 값이면 낡는다.
     // 그 번호의 요소가 key와 같은지 보면 모두 걸러진다.
     const uint32 last = element.lastFound;
-    const bool isCurrent =
-        last < hierarchy_->ElementCount() && hierarchy_->Key(last) == element.key;
-    return isCurrent ? last : hierarchy_->Find(element.key);
+    return hierarchy_->IsKnownAs(last, module_, element.key) ? last
+                                                             : FindUnknownElement(element.key);
+}
+
+uint32 RigNodeContext::FindUnknownElement(const RigElementKey& key) const noexcept {
+    if (key.kind == RigElementKind::Connector) {
+        return connections_ != nullptr ? connections_->Find(*hierarchy_, key.name)
+                                       : RigHierarchy::NoElement;
+    }
+
+    return hierarchy_->FindFrom(module_, key);
+}
+
+RigElementRef RigNodeContext::Resolve(const RigElementRef& element) const noexcept {
+    if (!NeedsResolve()) {
+        return element;
+    }
+
+    const uint32 found = TryFindElement(element);
+    return found == RigHierarchy::NoElement ? element
+                                            : RigElementRef{hierarchy_->Key(found), found};
+}
+
+void RigNodeContext::FailToFind(const RigElementKey& key) noexcept {
+    // 여럿을 이은 커넥터는 요소 하나로 쓸 수 없다.
+    const bool hasMany = key.kind == RigElementKind::Connector && connections_ != nullptr &&
+                         connections_->Targets(key.name).Size() > 1;
+    Fail(hasMany ? RigNodeError::InvalidValue : RigNodeError::MissingElement, key);
 }
 
 uint32 RigNodeContext::TryFindElement(const RigValueView& element) noexcept {
@@ -32,7 +58,7 @@ uint32 RigNodeContext::TryFindElement(const RigValueView& element) noexcept {
 uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
     const uint32 found = TryFindElement(element);
     if (found == RigHierarchy::NoElement) {
-        Fail(RigNodeError::MissingElement, element.key);
+        FailToFind(element.key);
     }
 
     return found;
@@ -41,7 +67,7 @@ uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
 uint32 RigNodeContext::FindElement(const RigValueView& element) noexcept {
     const uint32 found = TryFindElement(element);
     if (found == RigHierarchy::NoElement) {
-        Fail(RigNodeError::MissingElement, element.Get<RigElementRef>().key);
+        FailToFind(element.Get<RigElementRef>().key);
     }
 
     return found;

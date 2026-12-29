@@ -59,6 +59,7 @@ Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 p
 
     RigHierarchy::Element added;
     added.key = key;
+    added.hasShortNamesake = rig.HasShortNamesake(key);
     for (RigHierarchy::ElementPose& pose : added.poses) {
         pose.local = local;
         pose.local.rotation = rotation.Value();
@@ -87,6 +88,68 @@ Result<uint32> RigHierarchyBuilder::AddBone(Name name, uint32 parent,
 Result<uint32> RigHierarchyBuilder::AddPivot(Name name, uint32 parent,
                                              const Transform3d& local) noexcept {
     return Add(RigElementKind::Pivot, name, parent, local);
+}
+
+Result<uint32> RigHierarchyBuilder::AddSocket(Name name, uint32 parent,
+                                              const Transform3d& local) noexcept {
+    return Add(RigElementKind::Socket, name, parent, local);
+}
+
+Result<uint32> RigHierarchyBuilder::AddModule(Name name, uint32 parent) noexcept {
+    RigHierarchy& rig = hierarchy_;
+    if (!name.IsValid() || name.IsNone() ||
+        (parent != RigHierarchy::NoModule && parent >= rig.ModuleCount())) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (rig.FindModule(name) != RigHierarchy::NoModule) {
+        return Result<uint32>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    const uint32 module = rig.ModuleCount();
+    if (module == RigHierarchy::MaxModules) {
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (auto added = rig.modules_.TryPushBack(RigHierarchy::Module{name, parent}); !added) {
+        return Result<uint32>::Failure(added.Error());
+    }
+
+    return Result<uint32>::Success(uint32(module));
+}
+
+Result<void> RigHierarchyBuilder::SetModule(uint32 element, uint32 module,
+                                            Name shortName) noexcept {
+    RigHierarchy& rig = hierarchy_;
+    ROCKS_ASSERT(element < rig.ElementCount() && module < rig.ModuleCount());
+    const RigElementKey shortKey{rig.Kind(element), shortName};
+    ErrorCode error = ErrorCode::None;
+    if (!shortName.IsValid() || shortName.IsNone() ||
+        rig.ModuleOf(element) != RigHierarchy::NoModule) {
+        error = ErrorCode::InvalidArgument;
+    } else if (rig.shortIndices_.Find(RigModuleElementKey{module, shortKey}) != nullptr) {
+        error = ErrorCode::AlreadyExists;
+    } else if (auto added =
+                   rig.shortIndices_.Insert(RigModuleElementKey{module, shortKey}, element);
+               !added) {
+        error = added.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        Remove(element);
+        return Result<void>::Failure(error);
+    }
+
+    RigHierarchy::Element& entry = rig.elements_[element];
+    entry.module = module;
+    entry.shortName = shortName;
+    const uint32 namesake = rig.Find(shortKey);
+    if (namesake != RigHierarchy::NoElement) {
+        rig.elements_[namesake].hasShortNamesake = true;
+    }
+
+    ++rig.topologyVersion_;
+    return Result<void>::Success();
 }
 
 Result<uint32> RigHierarchyBuilder::AddControl(Name name, uint32 parent,
@@ -290,7 +353,7 @@ Result<void> RigHierarchyBuilder::RemoveParent(uint32 element, uint32 parent,
 
 Result<void> RigHierarchyBuilder::Rename(uint32 element, Name name) noexcept {
     RigHierarchy& rig = hierarchy_;
-    if (!name.IsValid() || name.IsNone()) {
+    if (!name.IsValid() || name.IsNone() || rig.ModuleOf(element) != RigHierarchy::NoModule) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -309,6 +372,7 @@ Result<void> RigHierarchyBuilder::Rename(uint32 element, Name name) noexcept {
     }
 
     rig.elements_[element].key = key;
+    rig.elements_[element].hasShortNamesake = rig.HasShortNamesake(key);
     ++rig.topologyVersion_;
     return Result<void>::Success();
 }
@@ -320,14 +384,24 @@ void RigHierarchyBuilder::Remove(uint32 element) noexcept {
         rig.HoldChildren(element, RigHierarchy::IndexOf(pose));
     }
 
-    while (rig.elements_[element].firstTag != RigHierarchy::NoElement) {
-        (void)rig.RemoveTag(element, rig.tags_[rig.elements_[element].firstTag].name);
+    // 어느 모듈이 단 것이든 지운다.
+    const RigHierarchy::Element& removed = rig.elements_[element];
+    while (removed.firstTag != RigHierarchy::NoElement) {
+        const RigHierarchy::Tag tag = rig.tags_[removed.firstTag];
+        (void)rig.RemoveTag(element, tag.name, tag.module);
     }
 
-    rig.ClearMetadata(element);
+    while (removed.firstMetadata != RigHierarchy::NoElement) {
+        (void)rig.ClearMetadata(element, rig.metadata_[removed.firstMetadata].module);
+    }
+
     const RigElementKind kind = rig.Kind(element);
     const uint32 detail = rig.elements_[element].detail;
     (void)rig.indices_.Erase(rig.Key(element));
+    if (rig.ModuleOf(element) != RigHierarchy::NoModule) {
+        (void)rig.shortIndices_.Erase(RigHierarchy::ShortKey(rig.elements_[element]));
+    }
+
     (void)rig.elements_.TryRemoveAt(element);
     (void)rig.visits_.TryRemoveAt(element);
     if (kind == RigElementKind::Control) {
@@ -344,6 +418,9 @@ void RigHierarchyBuilder::Remove(uint32 element) noexcept {
 
         if (index >= element) {
             *rig.indices_.Find(entry.key) = index;
+            if (entry.module != RigHierarchy::NoModule) {
+                *rig.shortIndices_.Find(RigHierarchy::ShortKey(entry)) = index;
+            }
         }
     }
 
@@ -370,6 +447,8 @@ void RigHierarchyBuilder::Clear() noexcept {
     rig.metadata_.Clear();
     rig.freeMetadata_ = RigHierarchy::NoElement;
     rig.indices_.Clear();
+    rig.modules_.Clear();
+    rig.shortIndices_.Clear();
     rig.stack_.Clear();
     rig.visits_.Clear();
     rig.MarkRanksStale();

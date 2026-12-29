@@ -234,8 +234,8 @@ void ExecuteSpringOverTime(RigExecutionContext& context, const void* settings, I
     }
 
     bool isNew = false;
-    const Span<RigSpringPoint> points =
-        context.History<RigSpringPoint>(items.Size(), OwnerOf(items), isNew);
+    const Span<RigSpringPoint> points = context.History<RigSpringPoint>(
+        items.Size(), OwnerOf(context.Hierarchy(), run.chain.elements), isNew);
     if (points.Size() != items.Size()) {
         return;
     }

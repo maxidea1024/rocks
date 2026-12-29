@@ -58,6 +58,8 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     context.bones_ = input.bones;
     context.collision_ = input.collision;
     context.attributes_ = input.attributes;
+    context.module_ = input.module;
+    context.connections_ = input.connections;
     context.rigToWorld_ = input.rigToWorld;
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;

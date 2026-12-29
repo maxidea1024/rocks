@@ -167,7 +167,8 @@ bool ReadRigValue(RigValueType type, Span<const double> numbers, Span<const Name
         return true;
     case RigValueType::Element: {
         RigElementRef element;
-        if (!ReadInteger(numbers[0], 0.0, static_cast<double>(RigElementKindCount - 1), integer) ||
+        if (!ReadInteger(numbers[0], 0.0, static_cast<double>(RigElementKeyKindCount - 1),
+                         integer) ||
             !ReadName(numbers[1], names, element.key.name)) {
             return false;
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <ControlRig/RigHierarchy.h>
 #include <Core/Math/Transform.h>
 
 namespace rocks {
@@ -8,6 +9,7 @@ namespace rocks {
 class CollisionQuery;
 class ControlRigBones;
 class RigAttributeAccess;
+class RigConnections;
 class RigDebugOutput;
 
 // 이벤트를 한 번 실행할 때 밖에서 주는 것이다(Docs/Design/ControlRig 4.1절).
@@ -33,6 +35,11 @@ struct RigExecuteInput {
     // pose의 애니메이션 속성이다(17.7절). nullptr이면 속성의 노드는 없다고 답하고 쓰지 않는다.
     // bones와 같은 메시의 것이어야 한다. 부르는 동안만 쓴다.
     RigAttributeAccess* attributes = nullptr;
+    // 조립 rig의 모듈을 도는 것이면 그 모듈의 번호다(RigHierarchy의 모듈, 18.7절). 아니면
+    // RigHierarchy::NoModule이다. ControlRigInstance가 채운다.
+    uint32 module = RigHierarchy::NoModule;
+    // module의 커넥터가 이은 것이다. 커넥터가 없는 rig면 nullptr이다. 부르는 동안만 쓴다.
+    const RigConnections* connections = nullptr;
 };
 
 } // namespace rocks

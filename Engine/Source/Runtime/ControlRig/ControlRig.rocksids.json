@@ -668,6 +668,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigItemScopeProperties::isWholeRig",
+      "id": "37674c7306b944b8b75403186b82f05d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigMakeSplineProperties::frames",
       "id": "f67fd2bbb9e04bf4b0e7bda0b212b75e",
       "aliases": [],
@@ -703,8 +710,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigMetadataProperties::scope",
+      "id": "ba94c88d83fc4d15a46e3d2c5b8ca7f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigMetadataProperties::type",
       "id": "87ab9aaebae046d091febd9041d3915b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMetadataScopeProperties::scope",
+      "id": "bc3d5ccaf3ab4e5b99f77f44ae890b58",
       "aliases": [],
       "retired": false
     },
@@ -1312,6 +1333,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigItemScopeProperties",
+      "id": "c8314c28118e4106975b66504d04a833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigMakeSplineProperties",
       "id": "3c4701ad89b14614a9ecec3cd240010e",
       "aliases": [],
@@ -1328,6 +1356,20 @@
       "kind": "type",
       "name": "rocks::RigMetadataProperties",
       "id": "51c253974dc94dc29ab666e50e9aa100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataScope",
+      "id": "661434624aa24d0382a1ea1623d42e8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataScopeProperties",
+      "id": "59748333aa3c4da1bf0ed66cee56e1a9",
       "aliases": [],
       "retired": false
     },

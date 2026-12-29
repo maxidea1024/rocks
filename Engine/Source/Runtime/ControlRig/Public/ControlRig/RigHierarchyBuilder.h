@@ -28,8 +28,22 @@ public:
     // 값은 0(크기는 1)을 제한으로 자른 것이다.
     Result<uint32> AddControl(Name name, uint32 parent, const RigControlSettings& settings,
                               const Transform3d& offset = Transform3d::Identity()) noexcept;
+    Result<uint32> AddSocket(Name name, uint32 parent, const Transform3d& local) noexcept;
     // 값이 없는 커브를 더한다.
     Result<uint32> AddCurve(Name name) noexcept;
+
+    // 조립 rig의 모듈을 더하고 번호를 준다(18.3절). 부모를 먼저 더한다. parent가
+    // RigHierarchy::NoModule이면 뿌리다. 오류: AlreadyExists, CapacityExceeded(MaxModules).
+    Result<uint32> AddModule(Name name, uint32 parent) noexcept;
+
+    // 방금 더한 요소를 module의 것으로 한다. shortName은 모듈의 이름을 뗀 이름이다. 요소를 더한 뒤
+    // 한 번만 부른다. 실패하면 요소를 뺀다. 오류: InvalidArgument(빈 이름, 이미 모듈의 것),
+    // AlreadyExists(모듈에 종류와 짧은 이름이 같은 요소가 있음), OutOfMemory.
+    //
+    // 사용 예:
+    //   auto hand = builder.AddBone(fullName, arm, local);      // arm_l/hand
+    //   if (hand) { auto owned = builder.SetModule(hand.Value(), armModule, shortName); }
+    Result<void> SetModule(uint32 element, uint32 module, Name shortName) noexcept;
 
     // 피벗이나 컨트롤에 부모를 더한다. 이미 부모면 AlreadyExists다. weight는 Initial과 Current에
     // 함께 넣는다.
@@ -45,12 +59,13 @@ public:
     Result<void> RemoveParent(uint32 element, uint32 parent,
                               RigParentChange change = RigParentChange::KeepGlobal) noexcept;
 
+    // 모듈의 요소는 바꾸지 못한다(InvalidArgument).
     Result<void> Rename(uint32 element, Name name) noexcept;
 
     // 요소를 뺀다. 자식은 제자리에 남고 이 부모만 잃는다. 뒤의 번호가 하나씩 당겨진다. O(요소 수).
     void Remove(uint32 element) noexcept;
 
-    // 모두 비운다. 자리는 남긴다.
+    // 모듈까지 모두 비운다. 자리는 남긴다.
     void Clear() noexcept;
 
 private:
