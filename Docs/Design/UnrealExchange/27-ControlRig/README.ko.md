@@ -18,7 +18,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../../C
 | CTR13d | 노드 표 전부와 목록 시험, 모자란 Rocks 노드(27.8절, 27.10절) | CTR13c |
 | CTR13e | 함수, 접은 그래프, 다른 에셋의 함수(27.11절) | CTR13d |
 | CTR13f | 모듈과 조립 rig(27.12절) | CTR13e |
-| CTR13g | golden 묶음과 UE 자세 비교(27.14절) | CTR13a–CTR13f |
+| CTR13g | 재임포트 알림, 쓰는 rig의 검사, 보고(27.5절). golden 묶음과 UE 자세 비교(27.14절) | CTR13a–CTR13f |
 
 자세 비교는 CTR13d부터 노드를 더하면서 함께 한다. 컴파일은 되지만 뜻이 다른 변환은 이것으로만 드러난다.
 

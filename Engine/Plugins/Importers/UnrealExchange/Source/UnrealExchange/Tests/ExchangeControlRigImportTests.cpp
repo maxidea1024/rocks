@@ -2,6 +2,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <ControlRigTools/ControlRigTypeHooks.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <UnrealExchange/UnrealControlRigImporter.h>
 
@@ -144,8 +145,13 @@ TEST(UnrealExchangeControlRig_ImportCommand) {
 
 namespace {
 
-// Library와 그것을 쓰는 Rig, 두 에셋의 묶음 name을 쓴다.
-bool WritePair(Scene& scene, StringView name, StringView library, StringView rig,
+struct RigText {
+    StringView name;
+    StringView text;
+};
+
+// rig들의 묶음 name을 쓴다. rig의 자리는 /Game/A다.
+bool WriteRigs(Scene& scene, StringView name, Span<const RigText> rigs,
                StringBuilderBase& path) noexcept {
     StringBuilder<256> file(scene.allocator);
     const auto write = [&](StringView place, StringView text) noexcept {
@@ -153,48 +159,134 @@ bool WritePair(Scene& scene, StringView name, StringView library, StringView rig
         return file.TryAppendFormat("{}/{}", name, place).IsOk() &&
                scene.WriteText(file.View(), text);
     };
-    return write("assets/Game/A/Library.json", library) && write("assets/Game/A/Rig.json", rig) &&
-           write("bundle.json",
-                 "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", "
-                 "\"pluginVersion\": \"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": "
-                 "\"0\"}, \"projectSettings\": {\"substrate\": false, \"retainJpegFormat\": true}, "
-                 "\"assets\": [{\"objectPath\": \"/Game/A/Library.Library\", \"class\": "
-                 "\"ControlRig\", \"file\": \"assets/Game/A/Library.json\"}, {\"objectPath\": "
-                 "\"/Game/A/Rig.Rig\", \"class\": \"ControlRig\", \"file\": "
-                 "\"assets/Game/A/Rig.json\"}], \"redirects\": []}\n") &&
+    StringBuilder<1024> manifest(scene.allocator);
+    bool isMade = manifest
+                      .TryAppend("{\"formatVersion\": 2, \"exporter\": {\"plugin\": "
+                                 "\"RocksExport\", \"pluginVersion\": \"1.0.0\", "
+                                 "\"engineVersion\": \"5.8.4\", \"engineCommit\": \"0\"}, "
+                                 "\"projectSettings\": {\"substrate\": false, "
+                                 "\"retainJpegFormat\": true}, \"assets\": [")
+                      .IsOk();
+    StringBuilder<128> place(scene.allocator);
+    for (usize index = 0; index < rigs.Size() && isMade; ++index) {
+        const StringView rig = rigs[index].name;
+        place.Clear();
+        isMade =
+            manifest.TryAppendFormat("{}{{\"objectPath\": \"/Game/A/{}.{}\", \"class\": "
+                                     "\"ControlRig\", \"file\": \"assets/Game/A/{}.json\"}}",
+                                     index == 0 ? StringView() : StringView(", "), rig, rig, rig) &&
+            place.TryAppendFormat("assets/Game/A/{}.json", rig) &&
+            write(place.View(), rigs[index].text);
+    }
+
+    return isMade && manifest.TryAppend("], \"redirects\": []}\n") &&
+           write("bundle.json", manifest.View()) &&
            path.TryAppendFormat("{}/{}", scene.root.Root(), name);
+}
+
+// Library와 그것을 쓰는 Rig의 묶음이다.
+bool WritePair(Scene& scene, StringView name, StringView library, StringView rig,
+               StringBuilderBase& path) noexcept {
+    const RigText rigs[] = {{"Library", library}, {"Rig", rig}};
+    return WriteRigs(scene, name, rigs, path);
+}
+
+// 그래프만 있는 rig다. used는 쓰는 rig의 이름이고 없으면 비운다.
+bool AppendRig(StringBuilderBase& out, StringView name, StringView used,
+               StringView graph) noexcept {
+    return out.TryAppendFormat(
+               R"({{"objectPath": "/Game/A/{}.{}", "class": "ControlRig", "ueClass": )"
+               R"("/Script/ControlRigDeveloper.ControlRigBlueprint", "dependencies": [)",
+               name, name) &&
+           (used.IsEmpty() ||
+            out.TryAppendFormat(
+                R"({{"objectPath": "/Game/A/{}.{}", "class": "ControlRig", "kind": "hard"}})", used,
+                used)) &&
+           out.TryAppendFormat(
+               R"(], "diagnostics": [], "settings": {{}}, "data": {{"rigType": "IndependentRig", )"
+               R"("elements": [], "variables": [], "modules": [], "connections": [], "types": [], )"
+               R"("graphs": [{}]}}}})",
+               graph);
+}
+
+constexpr StringView ExecutePin =
+    R"({"name": "ExecuteContext", "type": "FRigVMExecutePin", "isExecute": true, "direction": )";
+
+// rig 라이브러리의 함수를 부르는 노드와 그 앞의 연결로 그래프를 닫는다. rig가 비면 부르지 않는다.
+bool AppendCall(StringBuilderBase& out, StringView before, StringView rig,
+                StringView function) noexcept {
+    return rig.IsEmpty()
+               ? out.TryAppend(R"(], "links": []})").IsOk()
+               : out.TryAppendFormat(
+                        R"(, {{"name": "Call", "kind": "FunctionReference", "type": "", )"
+                        R"("function": {{"owner": {{"objectPath": "/Game/A/{}.{}"}}, "name": )"
+                        R"("{}"}}, "pins": [{}"IO"}}]}}], "links": [["{}.ExecuteContext", )"
+                        R"("Call.ExecuteContext"]]}})",
+                        rig, rig, function, ExecutePin, before)
+                     .IsOk();
+}
+
+// 함수 name의 그래프다. rig의 함수 called를 부른다.
+bool AppendFunction(StringBuilderBase& out, StringView name, bool isPublic, StringView rig = {},
+                    StringView called = {}) noexcept {
+    return out.TryAppendFormat(
+               R"({{"path": "{}", "role": "Function", "function": {{"name": "{}", "isPublic": {}, )"
+               R"("pins": [], "variables": []}}, "nodes": [{{"name": "Entry", "kind": )"
+               R"("FunctionEntry", "type": "", "pins": [{}"Output"}}]}})",
+               name, name, isPublic ? StringView("true") : StringView("false"), ExecutePin) &&
+           AppendCall(out, "Entry", rig, called);
+}
+
+// 앞으로 푸는 이벤트의 그래프다. rig의 함수 called를 부른다.
+bool AppendEvent(StringBuilderBase& out, StringView rig, StringView called) noexcept {
+    return out.TryAppendFormat(
+               R"({{"path": "RigVMModel", "role": "Event", "nodes": [{{"name": "Begin", "kind": )"
+               R"("Unit", "type": "/Script/ControlRig.RigUnit_BeginExecution", "pins": )"
+               R"([{}"Output"}}]}})",
+               ExecutePin) &&
+           AppendCall(out, "Begin", rig, called);
 }
 
 // 라이브러리의 함수 Reach를 부르는 rig와 그 라이브러리다. isPublic이 거짓이면 부를 수 없다.
 bool WriteCaller(Scene& scene, bool isPublic, StringBuilderBase& path) noexcept {
-    constexpr StringView Head =
-        R"({{"objectPath": "/Game/A/{}.{}", "class": "ControlRig", "ueClass": )"
-        R"("/Script/ControlRigDeveloper.ControlRigBlueprint", "dependencies": [{}], )"
-        R"("diagnostics": [], "settings": {{}}, "data": {{"rigType": "IndependentRig", )"
-        R"("elements": [], "variables": [], "modules": [], "connections": [], "types": [], )"
-        R"("graphs": [)";
-    constexpr StringView Execute =
-        R"({"name": "ExecuteContext", "type": "FRigVMExecutePin", "isExecute": true, "direction": )";
+    StringBuilder<2048> graph(scene.allocator);
     StringBuilder<4096> library(scene.allocator);
     StringBuilder<4096> caller(scene.allocator);
+    if (!AppendFunction(graph, "Reach", isPublic) ||
+        !AppendRig(library, "Library", "", graph.View())) {
+        return false;
+    }
+
+    graph.Clear();
+    return AppendEvent(graph, "Library", "Reach") &&
+           AppendRig(caller, "Rig", "Library", graph.View()) &&
+           WritePair(scene, "Caller.rxbundle", library.View(), caller.View(), path);
+}
+
+// Rig가 Middle의 함수를 부르고 그 함수가 Library의 함수를 부른다. isWhole이 거짓이면 Library에 그
+// 함수가 없다.
+bool WriteChain(Scene& scene, bool isWhole, StringBuilderBase& path) noexcept {
+    StringBuilder<2048> graph(scene.allocator);
+    StringBuilder<4096> library(scene.allocator);
+    StringBuilder<4096> middle(scene.allocator);
+    StringBuilder<4096> caller(scene.allocator);
+    if (!AppendFunction(graph, isWhole ? "Reach" : "Other", true) ||
+        !AppendRig(library, "Library", "", graph.View())) {
+        return false;
+    }
+
+    graph.Clear();
+    if (!AppendFunction(graph, "Pass", true, "Library", "Reach") ||
+        !AppendRig(middle, "Middle", "Library", graph.View())) {
+        return false;
+    }
+
+    graph.Clear();
     const bool isMade =
-        library.TryAppendFormat(Head, "Library", "Library", "") &&
-        library.TryAppendFormat(
-            R"({{"path": "Reach", "role": "Function", "function": {{"name": "Reach", "isPublic": )"
-            R"({}, "pins": [], "variables": []}}, "nodes": [{{"name": "Entry", "kind": )"
-            R"("FunctionEntry", "type": "", "pins": [{}"Output"}}]}}], "links": []}}]}}}})",
-            isPublic ? StringView("true") : StringView("false"), Execute) &&
-        caller.TryAppendFormat(Head, "Rig", "Rig",
-                               R"({"objectPath": "/Game/A/Library.Library", "class": )"
-                               R"("ControlRig", "kind": "hard"})") &&
-        caller.TryAppendFormat(
-            R"({{"path": "RigVMModel", "role": "Event", "nodes": [{{"name": "Begin", "kind": )"
-            R"("Unit", "type": "/Script/ControlRig.RigUnit_BeginExecution", "pins": [{}"Output"}}]}}, )"
-            R"({{"name": "Call", "kind": "FunctionReference", "type": "", "function": {{"owner": )"
-            R"({{"objectPath": "/Game/A/Library.Library"}}, "name": "Reach"}}, "pins": [{}"IO"}}]}}], )"
-            R"("links": [["Begin.ExecuteContext", "Call.ExecuteContext"]]}}]}}}})",
-            Execute, Execute);
-    return isMade && WritePair(scene, "Caller.rxbundle", library.View(), caller.View(), path);
+        AppendEvent(graph, "Middle", "Pass") && AppendRig(caller, "Rig", "Middle", graph.View());
+    const RigText rigs[] = {
+        {"Library", library.View()}, {"Middle", middle.View()}, {"Rig", caller.View()}};
+    return isMade && WriteRigs(scene, "Chain.rxbundle", rigs, path);
 }
 
 // rigType인 rig library와 그것을 끼운 조립 rig다. 조립 rig는 모듈 rig로 used를 가리킨다.
@@ -287,6 +379,184 @@ TEST(UnrealExchangeControlRig_ImportsAssemblies) {
         CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported, 0 failed"));
         REQUIRE(scene.ReadBytes(RigFile, after));
         CHECK(StringView(before.Data(), before.Size()) == StringView(after.Data(), after.Size()));
+    }
+}
+
+namespace {
+
+bool SameBytes(const Array<char>& left, const Array<char>& right) noexcept {
+    return StringView(left.Data(), left.Size()) == StringView(right.Data(), right.Size());
+}
+
+} // namespace
+
+// 고친 그래프를 지우거나 결과가 바뀔 때만 알린다. 결과와 노드의 수는 태그와 끝 줄에 남는다.
+TEST(UnrealExchangeControlRig_NotesReimports) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    Scene scene(allocator, "ctr13g-notes");
+    REQUIRE(scene.ready);
+    Tool tool(allocator);
+    StringBuilder<512> bundle(allocator);
+    REQUIRE(WriteCaller(scene, true, bundle));
+    const StringView run[] = {bundle.View(), scene.project.View()};
+    const auto isQuiet = [&]() noexcept {
+        return !tool.Error("RigGraphReplaced") && !tool.Error("RigResultChanged") &&
+               !tool.Error("RigUserBroken");
+    };
+    CHECK(Ran(tool, tool.Unreal(run), "control rigs: 2 converted, 0 disabled"));
+    CHECK(tool.Out("control rig nodes: 2 of 2 converted") && !tool.Out("not converted") &&
+          !tool.Out("materials:"));
+    CHECK(isQuiet());
+    CHECK(scene.FileContains(RigFile, "UnrealExchange.RigResult") &&
+          scene.FileContains(RigFile, "UnrealExchange.RigGraph"));
+    CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported"));
+    CHECK(isQuiet());
+
+    // 그래프가 아닌 것을 고친 것은 그래프를 고친 것이 아니다. 배치는 그래프다.
+    const StringView preview[] = {RigAsset, "previewMesh=/Game/Unreal/Game/A/Library",
+                                  scene.project.View()};
+    CHECK(Ran(tool, tool.Set(preview), ""));
+    CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported"));
+    CHECK(isQuiet());
+    const StringView edit[] = {RigAsset, "layout.graphs[0].title=Edited", scene.project.View()};
+    CHECK(Ran(tool, tool.Set(edit), ""));
+    CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported"));
+    CHECK(tool.Error("RigGraphReplaced: /Game/Unreal/Game/A/Rig: warning") &&
+          !tool.Error("RigResultChanged"));
+    CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported"));
+    CHECK(isQuiet());
+
+    // 멈췄다가 다시 돈다.
+    for (const bool isPublic : {false, true}) {
+        bundle.Clear();
+        REQUIRE(WriteCaller(scene, isPublic, bundle));
+        CHECK(Ran(tool, tool.Unreal(run),
+                  isPublic ? "control rigs: 2 converted, 0 disabled"
+                           : "control rigs: 1 converted, 1 disabled"));
+        CHECK(tool.Error("RigResultChanged: /Game/Unreal/Game/A/Rig: warning") &&
+              !tool.Error("RigGraphReplaced") && !tool.Out("not converted"));
+        CHECK(tool.Out("control rig nodes: 2 of 2 converted") == isPublic &&
+              tool.Out("control rig nodes: 1 of 2 converted") == !isPublic);
+        CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported"));
+        CHECK(isQuiet());
+    }
+}
+
+// 옮기지 못한 노드의 종류를 모은다.
+TEST(UnrealExchangeControlRig_SummarizesMissingNodes) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    Scene scene(allocator, "ctr13g-missing");
+    REQUIRE(scene.ready);
+    Tool tool(allocator);
+    StringBuilder<512> bundle(allocator);
+    const JsonEdit graphs{
+        "data.graphs",
+        R"([{"path": "RigVMModel", "role": "Event", "links": [], "nodes": [)"
+        R"({"name": "A", "kind": "Unit", "type": "/Script/X.RigUnit_A", "pins": []},)"
+        R"({"name": "B", "kind": "Unit", "type": "/Script/X.RigUnit_A", "pins": []}]}])"};
+    REQUIRE(WriteRig(scene, Span<const JsonEdit>(&graphs, 1), bundle));
+    const StringView run[] = {bundle.View(), scene.project.View()};
+    CHECK(Ran(tool, tool.Unreal(run), "control rig nodes: 0 of 2 converted"));
+    CHECK(tool.Out("control rigs: 1 converted, 0 disabled") &&
+          tool.Out("control rig node not converted: /Script/X.RigUnit_A (1 rig)"));
+    CHECK(scene.FileContains(RigFile, "/Script/X.RigUnit_A"));
+}
+
+// 종류마다 그것이 든 rig를 센다. 많은 것이 먼저다.
+TEST(UnrealExchangeControlRig_SummarizesSeveralRigs) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    Scene scene(allocator, "ctr13g-several");
+    REQUIRE(scene.ready);
+    Tool tool(allocator);
+    constexpr StringView Graph =
+        R"({{"path": "RigVMModel", "role": "Event", "links": [], "nodes": [)"
+        R"({{"name": "A", "kind": "Unit", "type": "/Script/X.RigUnit_{}", "pins": []}},)"
+        R"({{"name": "B", "kind": "Unit", "type": "/Script/X.RigUnit_C", "pins": []}}]}})";
+    StringBuilder<1024> graph(allocator);
+    StringBuilder<2048> first(allocator);
+    StringBuilder<2048> second(allocator);
+    REQUIRE(graph.TryAppendFormat(Graph, "B") && AppendRig(first, "Library", "", graph.View()));
+    graph.Clear();
+    REQUIRE(graph.TryAppendFormat(Graph, "A") && AppendRig(second, "Rig", "", graph.View()));
+    StringBuilder<512> bundle(allocator);
+    REQUIRE(WritePair(scene, "Several.rxbundle", first.View(), second.View(), bundle));
+    const StringView run[] = {bundle.View(), scene.project.View()};
+    CHECK(
+        Ran(tool, tool.Unreal(run),
+            "asset-import-unreal: control rigs: 2 converted, 0 disabled\n"
+            "asset-import-unreal: control rig nodes: 0 of 4 converted\n"
+            "asset-import-unreal: control rig node not converted: /Script/X.RigUnit_C (2 rigs)\n"
+            "asset-import-unreal: control rig node not converted: /Script/X.RigUnit_A (1 rig)\n"
+            "asset-import-unreal: control rig node not converted: /Script/X.RigUnit_B (1 rig)\n"));
+}
+
+// 다시 임포트한 rig를 쓰는 rig의 함수를 부르는 rig까지 찾는다.
+TEST(UnrealExchangeControlRig_ChecksUsersOfUsers) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    Scene scene(allocator, "ctr13g-chain");
+    REQUIRE(scene.ready);
+    Tool tool(allocator);
+    tool.assets.typeHooks = {&RegisterControlRigTypeHooks, nullptr};
+    StringBuilder<512> bundle(allocator);
+    REQUIRE(WriteChain(scene, true, bundle));
+    const StringView all[] = {bundle.View(), scene.project.View()};
+    CHECK(Ran(tool, tool.Unreal(all), "control rigs: 3 converted, 0 disabled"));
+    const StringView only[] = {bundle.View(), "--only=/Game/A/Library.Library",
+                               scene.project.View()};
+    CHECK(Ran(tool, tool.Unreal(only), "0 created, 1 reimported"));
+    CHECK(!tool.Error("RigUserBroken"));
+
+    bundle.Clear();
+    REQUIRE(WriteChain(scene, false, bundle));
+    CHECK(Ran(tool, tool.Unreal(only), "0 created, 1 reimported"));
+    // Middle의 이벤트는 그 함수를 부르지 않으므로 Middle은 컴파일된다.
+    CHECK(!tool.Error("/Game/Unreal/Game/A/Middle"));
+    CHECK(tool.Error("RigUserBroken: /Game/A/Library.Library: warning BrokenUser "
+                     "/Game/Unreal/Game/A/Rig\n"));
+}
+
+// 라이브러리나 모듈 rig만 다시 임포트하면 그것을 쓰는 rig를 검사한다. 쓰는 rig는 바뀌지 않는다.
+TEST(UnrealExchangeControlRig_ChecksUsersOfReimportedRigs) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    for (const bool isAssembly : {false, true}) {
+        Scene scene(allocator, "ctr13g-users");
+        REQUIRE(scene.ready);
+        Tool tool(allocator);
+        // 함수를 부르는 rig의 의존은 타입 hook이 적는다.
+        tool.assets.typeHooks = {&RegisterControlRigTypeHooks, nullptr};
+        StringBuilder<512> bundle(allocator);
+        const auto write = [&](bool isWhole) noexcept {
+            bundle.Clear();
+            return isAssembly ? WriteAssembly(scene, isWhole ? "RigModule" : "IndependentRig",
+                                              "Library.Library", bundle)
+                              : WriteCaller(scene, isWhole, bundle);
+        };
+        REQUIRE(write(true));
+        const StringView all[] = {bundle.View(), scene.project.View()};
+        CHECK(Ran(tool, tool.Unreal(all), "2 created, 0 reimported"));
+        Array<char> before(allocator);
+        Array<char> after(allocator);
+        REQUIRE(scene.ReadBytes(RigFile, before));
+        const StringView only[] = {bundle.View(), "--only=/Game/A/Library.Library",
+                                   scene.project.View()};
+        CHECK(Ran(tool, tool.Unreal(only), "0 created, 1 reimported"));
+        CHECK(!tool.Error("RigUserBroken"));
+
+        REQUIRE(write(false));
+        CHECK(Ran(tool, tool.Unreal(only), "0 created, 1 reimported"));
+        CHECK(tool.Error("RigUserBroken: /Game/A/Library.Library: warning BrokenUser "
+                         "/Game/Unreal/Game/A/Rig\n"));
+        REQUIRE(scene.ReadBytes(RigFile, after));
+        CHECK(SameBytes(before, after));
+
+        // 깨진 rig도 함께 임포트하면 임포터가 이미 확인한 것이다.
+        CHECK(Ran(tool, tool.Unreal(all), "0 created, 2 reimported"));
+        CHECK(!tool.Error("RigUserBroken"));
     }
 }
 

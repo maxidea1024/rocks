@@ -1329,6 +1329,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "UntranslatedRigNode";
     case AssetDiagnosticCode::RigDisabled:
         return "RigDisabled";
+    case AssetDiagnosticCode::RigResultChanged:
+        return "RigResultChanged";
+    case AssetDiagnosticCode::RigGraphReplaced:
+        return "RigGraphReplaced";
+    case AssetDiagnosticCode::RigUserBroken:
+        return "RigUserBroken";
     case AssetDiagnosticCode::HardDependencyBudgetExceeded:
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EmptyMesh:
@@ -1504,6 +1510,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MaterialResultChanged:
     case AssetDiagnosticCode::UntranslatedRigNode:
     case AssetDiagnosticCode::RigDisabled:
+    case AssetDiagnosticCode::RigResultChanged:
+    case AssetDiagnosticCode::RigGraphReplaced:
+    case AssetDiagnosticCode::RigUserBroken:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PlumeSystemCompileWarning:

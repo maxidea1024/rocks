@@ -131,6 +131,7 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
             .controls = out.controls_.View(),
             .document = out.document_,
             .layout = out.layout_,
+            .report = out.nodes_,
             .documentNodes = input.documentNodes,
             .functions = input.functions};
         exchange_detail::ExchangeRigGraphConversion conversion(*this, conversionInput);
@@ -217,7 +218,7 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
 ExchangeControlRig::ExchangeControlRig(Allocator& allocator) noexcept
     : allocator_(&allocator), elements_(allocator), controls_(allocator), connectors_(allocator),
       variables_(allocator), modules_(allocator), document_(allocator), layout_(allocator),
-      warnings_(allocator) {
+      nodes_(allocator), warnings_(allocator) {
 }
 
 Result<void> ExchangeControlRig::Build(const ExchangeControlRigInput& input,

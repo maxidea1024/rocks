@@ -11,6 +11,7 @@
 #include <Object/ObjectRegistry.h>
 #include <UnrealExchange/ExchangeControlRigModule.h>
 #include <UnrealExchange/ExchangeControlRigModuleRig.h>
+#include <UnrealExchange/ExchangeControlRigNodes.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
@@ -138,6 +139,11 @@ public:
         return skeletonSource_;
     }
 
+    // 그래프를 얼마나 옮겼는지다. 조립 rig의 그래프는 옮기지 않으므로 0이다.
+    const ExchangeControlRigNodes& Nodes() const noexcept {
+        return nodes_;
+    }
+
     // key는 input.asset의 문서를 가리킨다.
     Span<const ExchangeSettingWarning> Warnings() const noexcept {
         return warnings_.View();
@@ -161,6 +167,7 @@ private:
     Array<ExchangeControlRigModule> modules_;
     nodegraph::GraphDocument document_;
     nodegraph::GraphDocumentLayout layout_;
+    ExchangeControlRigNodes nodes_;
     AssetId previewMesh_;
     AssetId skeletonSource_;
     Array<ExchangeSettingWarning> warnings_;

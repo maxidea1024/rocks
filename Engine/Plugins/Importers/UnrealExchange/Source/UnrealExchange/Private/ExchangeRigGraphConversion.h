@@ -23,6 +23,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <Core/Text/Json.h>
+#include <UnrealExchange/ExchangeControlRigNodes.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphDocument.h>
 
@@ -42,6 +43,8 @@ struct ExchangeRigGraphConversionInput {
     // 빈 주 그래프와 그 배치만 들어 있다.
     nodegraph::GraphDocument& document;
     nodegraph::GraphDocumentLayout& layout;
+    // 비어 있다. 얼마나 옮겼는지 적는다.
+    ExchangeControlRigNodes& report;
     // ExchangeControlRigInput::documentNodes다.
     const ControlRigDocumentNodeRegistry* documentNodes = nullptr;
     // ExchangeControlRigInput::functions다.
@@ -130,6 +133,8 @@ private:
     Result<void> DisableEvents(ExchangeRigAssembly& assembly, ExchangeRigDraft& draft,
                                Array<Cut>& cuts) noexcept;
     Result<void> WarnAboutFailures(uint32 disabledCount) noexcept;
+    // 노드를 센다. isEmpty이면 아무것도 옮기지 못한 것이다.
+    Result<void> Report(uint32 disabledCount, bool isEmpty) noexcept;
     Result<void> WarnAboutValues(Span<const uint32> nodes, StringView reason) noexcept;
     Result<void> WarnAboutDifferences(Span<const ExchangeRigNote> notes) noexcept;
     void LogSkipped(Span<const uint32> nodes) const noexcept;

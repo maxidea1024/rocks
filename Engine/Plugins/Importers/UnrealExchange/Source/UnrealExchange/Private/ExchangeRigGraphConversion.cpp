@@ -42,6 +42,28 @@ bool IsExecutionPort(const ExchangeRigDraft& draft, uint32 node, StringView pin,
     return type.Value() == RigExecutionPinType;
 }
 
+// 보고에서 세는 노드인지다. 접은 노드는 편 것이면 Boundary이므로 세지 않는다. 남은 접은 노드는
+// 안쪽 그래프가 없어 옮기지 못한 것이라 센다.
+bool IsCounted(const ExchangeRigSourceNode& node) noexcept {
+    // 펴면서 만든 노드는 UE에 없다.
+    if (!node.json.IsValid()) {
+        return false;
+    }
+
+    switch (node.kind) {
+    case ExchangeRigNodeKind::FunctionEntry:
+    case ExchangeRigNodeKind::FunctionReturn:
+    case ExchangeRigNodeKind::Reroute:
+    case ExchangeRigNodeKind::Comment:
+        return false;
+    case ExchangeRigNodeKind::Boundary:
+        // 함수의 인자를 읽는 변수 노드도 Boundary가 되었다.
+        return node.argument != ExchangeRigNone;
+    default:
+        return true;
+    }
+}
+
 } // namespace exchange_rig_graph_conversion
 
 Result<void> ExchangeRigGraphConversion::Run() noexcept {
@@ -91,8 +113,10 @@ Result<void> ExchangeRigGraphConversion::Run() noexcept {
                "Unreal Control Rig {Asset}: its graphs cannot be converted; the rig has no nodes",
                context_.asset);
     // 닿는 노드의 실패가 없어도 그래프가 비었음을 알린다.
-    const uint32 disabledCount = CountReachedFailures();
-    return WarnAboutFailures(disabledCount != 0 ? disabledCount : 1);
+    const uint32 failedCount = CountReachedFailures();
+    const uint32 disabledCount = failedCount != 0 ? failedCount : 1;
+    auto done = WarnAboutFailures(disabledCount);
+    return done ? Report(disabledCount, true) : Move(done);
 }
 
 Vec2 ExchangeRigGraphConversion::TopLeftOf(const ExchangeRigSourceGraph& graph) const noexcept {
@@ -537,6 +561,49 @@ Result<void> ExchangeRigGraphConversion::WarnAboutFailures(uint32 disabledCount)
     return context_.Warn(AssetDiagnosticCode::RigDisabled, disabledCount, "graphs");
 }
 
+Result<void> ExchangeRigGraphConversion::Report(uint32 disabledCount, bool isEmpty) noexcept {
+    ExchangeControlRigNodes& report = input_.report;
+    report.isDisabled = disabledCount != 0;
+    for (uint32 node = 0; node < source_.Nodes().Size(); ++node) {
+        if (source_.RootOf(node) == ExchangeRigNone ||
+            !exchange_rig_graph_conversion::IsCounted(source_.Nodes()[node])) {
+            continue;
+        }
+
+        ++report.count;
+        report.convertedCount += isEmpty || failures_.Contains(node) ? 0 : 1;
+    }
+
+    usize droppedCount = 0;
+    for (const ExchangeRigFailures::Item& item : failures_.Items()) {
+        const StringView type = source_.Nodes()[item.node].type;
+        // 함수나 이벤트를 부르는 노드와 변수 노드에는 타입이 없다. 부르거나 읽을 것이 없는 것이지
+        // Rocks에 노드가 모자란 것이 아니다.
+        if (type.IsEmpty() || report.missingTypes.Contains(type)) {
+            continue;
+        }
+
+        if (report.missingTypes.Size() == ExchangeControlRigMaxMissingTypes) {
+            ++droppedCount;
+            continue;
+        }
+
+        if (auto added = report.missingTypes.TryPushBack(type); !added) {
+            return added;
+        }
+    }
+
+    if (droppedCount != 0) {
+        Log::Info(
+            LogUnrealExchangeControlRig,
+            "Unreal Control Rig {Asset}: {Count} more nodes have types that are not listed in "
+            "the tags of the asset",
+            context_.asset, droppedCount);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ExchangeRigGraphConversion::WarnAboutValues(Span<const uint32> nodes,
                                                          StringView reason) noexcept {
     Array<uint32> sorted(allocator_);
@@ -689,6 +756,7 @@ Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
                                                        context_.names, allocator_)
                 : Move(done);
     done = done ? WarnAboutFailures(disabledCount) : Move(done);
+    done = done ? Report(disabledCount, false) : Move(done);
     done = done ? WarnAboutValues(assembly.InexactNodes(),
                                   "a value on it cannot be kept as it is; the nearest or default "
                                   "value is used")

@@ -507,7 +507,14 @@ enum class AssetDiagnosticCode : uint16 {
     // 로그에 남는다). 이벤트에서 닿는 노드를 옮기지 못해 이벤트의 실행 줄을 끊었다(RigDisabled —
     // rig는 입력 자세를 그대로 낸다. detail = 닿는 노드 가운데 옮기지 못한 것의 수).
     UntranslatedRigNode,
-    RigDisabled
+    RigDisabled,
+    // Unreal 교환 Control Rig의 재임포트(27.5절, 경고): 옮긴 rig와 멈춘 rig 사이가
+    // 바뀌었다(RigResultChanged — detail = 옛 번호 << 32 | 새 번호, 옮긴 rig 1, 멈춘 rig 2). 앞
+    // 임포트 뒤에 고친 그래프를 재임포트가 바꿨다(RigGraphReplaced). 다시 임포트한 rig를 쓰는 rig가
+    // 컴파일되지 않는다(RigUserBroken).
+    RigResultChanged,
+    RigGraphReplaced,
+    RigUserBroken
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

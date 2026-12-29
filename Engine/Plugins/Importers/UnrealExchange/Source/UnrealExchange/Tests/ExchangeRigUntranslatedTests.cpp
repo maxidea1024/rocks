@@ -71,6 +71,7 @@ TEST(UnrealExchangeRigUntranslated_StopsTheRig) {
     text.Log("Strange.Value", "4");
     REQUIRE(scene.Import());
     CHECK(scene.Lost("Strange", Problem::NoMatch) && scene.DisabledCount() == 1);
+    CHECK(scene.attempt->rig.Nodes().isDisabled);
     CHECK(HasComment(scene, "Strange") && HasComment(scene, "Amount = 0.5") &&
           HasComment(scene, "Value -> Log1.Element") && HasComment(scene, "Execute of Log0") &&
           scene.Rig().layout.graphs[0].comments.Size() == 2);
@@ -269,6 +270,87 @@ TEST(UnrealExchangeRigUntranslated_AllocationFailures) {
 
     failing.DisableFailure();
     CHECK(isFinished && scene.allocator.Stats().liveAllocations == live);
+}
+
+// 임포터가 태그로 적는 보고다(27.5절). 종류는 하나씩만 적는다.
+TEST(UnrealExchangeRigUntranslated_ReportsNodes) {
+    RigGraphScene scene;
+    REQUIRE(scene.ready);
+    RigGraphText& text = scene.text;
+    text.Event();
+    REQUIRE(scene.Import());
+    const ExchangeControlRigNodes& event = scene.attempt->rig.Nodes();
+    CHECK(event.count == 1 && event.convertedCount == 1 && !event.isDisabled &&
+          event.missingTypes.IsEmpty());
+
+    text.Reset();
+    text.Event();
+    text.Node("First", "Unit", UnknownType, "In Amount double 0.5; Out Value double");
+    text.Node("Second", "Unit", UnknownType, "In Amount double 0.5; Out Value double");
+    text.Node("Third", "Unit", "/Script/Other.RigUnit_Else", "Out Value double");
+    // 부르는 함수가 없는 것은 모자란 노드가 아니다.
+    text.Call("Call", "Shift", "Out Value double", "/Game/Lib.Lib");
+    text.Node("Turn", "Reroute", "", "");
+    REQUIRE(scene.Import());
+    const ExchangeControlRigNodes& nodes = scene.attempt->rig.Nodes();
+    CHECK(nodes.count == 5 && nodes.convertedCount == 1 && !nodes.isDisabled);
+    REQUIRE(nodes.missingTypes.Size() == 2);
+    CHECK(nodes.missingTypes[0] == UnknownType &&
+          nodes.missingTypes[1] == StringView("/Script/Other.RigUnit_Else"));
+}
+
+// UE의 노드만 센다. 바깥 변수를 읽으려고 더한 노드는 빼고 인자를 읽는 변수 노드는 센다.
+TEST(UnrealExchangeRigUntranslated_CountsUnrealNodes) {
+    RigGraphScene scene;
+    REQUIRE(scene.ready);
+    RigGraphText& text = scene.text;
+    text.Variable("Speed", "double", "9");
+    text.Event();
+    text.Call("Call", "Use", "IO ExecuteContext exec; Var Speed double Speed; In Value double 1");
+    text.EndGraph();
+    text.Entry("Out ExecuteContext exec; OutVar Speed double Speed; Out Value double");
+    text.Get("Speed", "Speed", "double");
+    text.Get("Value", "Value", "double", "Argument");
+    text.Node("Turn", "Reroute", "", "");
+    text.EndFunction("Use");
+    REQUIRE(scene.Import() && scene.attempt->Clean());
+    const ExchangeControlRigNodes& nodes = scene.attempt->rig.Nodes();
+    CHECK(nodes.count == 4 && nodes.convertedCount == 4);
+
+    // 안쪽 그래프가 없는 접은 노드는 옮기지 못한 것이다. 편 것은 안의 노드를 센다.
+    text.Reset();
+    text.Event();
+    text.Collapse("Box", "Box", "IO ExecuteContext exec");
+    text.Collapse("Gone", "Gone", "IO ExecuteContext exec");
+    text.EndGraph();
+    text.Entry("Out ExecuteContext exec");
+    text.Return("In ExecuteContext exec");
+    text.EndCollapse("Box");
+    REQUIRE(scene.Import());
+    CHECK(scene.Lost("Gone", Problem::NoMatch));
+    const ExchangeControlRigNodes& collapsed = scene.attempt->rig.Nodes();
+    CHECK(collapsed.count == 2 && collapsed.convertedCount == 1 && collapsed.isDisabled &&
+          collapsed.missingTypes.IsEmpty());
+}
+
+TEST(UnrealExchangeRigUntranslated_LimitsTheReport) {
+    RigGraphScene scene;
+    REQUIRE(scene.ready);
+    RigGraphText& text = scene.text;
+    text.Event();
+    constexpr usize Count = ExchangeControlRigMaxMissingTypes + 1;
+    for (usize index = 0; index < Count; ++index) {
+        StringBuilder<64> name(scene.allocator);
+        StringBuilder<64> type(scene.allocator);
+        REQUIRE(name.TryAppendFormat("Node{}", index));
+        REQUIRE(type.TryAppendFormat("/Script/Other.RigUnit_{}", index));
+        text.Node(name.View(), "Unit", type.View(), "Out Value double");
+    }
+
+    REQUIRE(scene.Import());
+    const ExchangeControlRigNodes& nodes = scene.attempt->rig.Nodes();
+    CHECK(nodes.count == Count + 1 && nodes.convertedCount == 1);
+    CHECK(nodes.missingTypes.Size() == ExchangeControlRigMaxMissingTypes);
 }
 
 } // namespace exchange_rig_untranslated_tests_file

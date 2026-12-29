@@ -1,6 +1,5 @@
 #include "UnrealRigFunctions.h"
 
-#include <AssetDatabase/AssetImporter.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigFunctionReferences.h>
@@ -11,6 +10,7 @@
 #include <Object/ObjectRegistry.h>
 
 #include "ExchangeJsonRead.h"
+#include "UnrealRigOpener.h"
 
 namespace rocks::exchange_detail {
 
@@ -46,7 +46,7 @@ Result<void> UnrealRigFunctions::Add(Guid id) noexcept {
     return rigs_.TryPushBack(Move(added.Value()));
 }
 
-Result<void> UnrealRigFunctions::Gather(AssetImportContext& context, const ExchangeAsset& asset,
+Result<void> UnrealRigFunctions::Gather(UnrealRigOpener& opener, const ExchangeAsset& asset,
                                         const OrderedMap<String, AssetId>& references) noexcept {
     // 그래프의 형식은 변환이 검사한다. 여기서는 읽을 수 있는 것만 본다.
     const JsonValue graphs = Member(asset.data, "graphs");
@@ -72,29 +72,74 @@ Result<void> UnrealRigFunctions::Gather(AssetImportContext& context, const Excha
         }
     }
 
+    return OpenAll(opener);
+}
+
+Result<void> UnrealRigFunctions::GatherCalls(UnrealRigOpener& opener, ObjectHandle rig) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    ObjectRegistry& registry = opener.Registry();
+    Array<Guid> called(allocator_);
+    {
+        auto borrowed = registry.Resolve<ControlRig>(opener.Access(), rig);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        const auto source = borrowed.Value().Get();
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        if (auto collected = CollectControlRigFunctionRigs(
+                source.Value()->document, source.Value()->Id().value, *registry.Names(), called);
+            !collected) {
+            return collected;
+        }
+    }
+
+    for (const Guid id : called) {
+        if (auto added = Add(id); !added) {
+            return added;
+        }
+    }
+
+    return OpenAll(opener);
+#else
+    (void)opener;
+    (void)rig;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+#endif
+}
+
+Result<void> UnrealRigFunctions::OpenAll(UnrealRigOpener& opener) noexcept {
     if (rigs_.IsEmpty()) {
         return Result<void>::Success();
     }
 
-    auto nodes = UniquePtr<ControlRigDocumentNodeRegistry>::TryMake(
-        allocator_, allocator_, *context.Registry().Names(), EngineRigNodes());
-    if (!nodes) {
-        return Result<void>::Failure(nodes.Error());
+    auto done = Result<void>::Success();
+    if (nodes_ == nullptr) {
+        auto nodes = UniquePtr<ControlRigDocumentNodeRegistry>::TryMake(
+            allocator_, allocator_, *opener.Registry().Names(), EngineRigNodes());
+        if (!nodes) {
+            return Result<void>::Failure(nodes.Error());
+        }
+
+        ownNodes_ = Move(nodes.Value());
+        nodes_ = ownNodes_.Get();
+        done = ownNodes_->Update();
     }
 
-    nodes_ = Move(nodes.Value());
-    auto done = nodes_->Update();
     for (usize index = 0; index < rigs_.Size() && done; ++index) {
-        done = Open(context, *rigs_[index]);
+        done = Open(opener, *rigs_[index]);
     }
 
     return done;
 }
 
-Result<void> UnrealRigFunctions::Open(AssetImportContext& context, Rig& rig) noexcept {
-    const auto opened = context.OpenAsset(AssetId{rig.id});
+Result<void> UnrealRigFunctions::Open(UnrealRigOpener& opener, Rig& rig) noexcept {
+    const auto opened = opener.Open(AssetId{rig.id});
     const auto copied =
-        opened ? Copy(context, opened.Value(), rig) : Result<void>::Failure(opened.Error());
+        opened ? Copy(opener, opened.Value(), rig) : Result<void>::Failure(opened.Error());
     if (copied || copied.Error() == ErrorCode::OutOfMemory) {
         return copied ? Result<void>::Success() : Result<void>::Failure(copied.Error());
     }
@@ -106,12 +151,12 @@ Result<void> UnrealRigFunctions::Open(AssetImportContext& context, Rig& rig) noe
     return Result<void>::Success();
 }
 
-Result<void> UnrealRigFunctions::Copy(AssetImportContext& context, ObjectHandle object,
+Result<void> UnrealRigFunctions::Copy(UnrealRigOpener& opener, ObjectHandle object,
                                       Rig& rig) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     Array<Guid> called(allocator_);
     {
-        auto borrowed = context.Registry().Resolve<ControlRig>(context.Access(), object);
+        auto borrowed = opener.Registry().Resolve<ControlRig>(opener.Access(), object);
         if (!borrowed) {
             return Result<void>::Failure(borrowed.Error());
         }
@@ -143,7 +188,7 @@ Result<void> UnrealRigFunctions::Copy(AssetImportContext& context, ObjectHandle 
 
     return Result<void>::Success();
 #else
-    (void)context;
+    (void)opener;
     (void)object;
     (void)rig;
     return Result<void>::Failure(ErrorCode::Unsupported);
