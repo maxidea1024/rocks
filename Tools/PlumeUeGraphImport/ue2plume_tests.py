@@ -1230,6 +1230,158 @@ def test_debug_draw_specifiers():
             and len(stored_warnings) == 1 and "CompilerTagKey" in stored_warnings[0])
 
 
+COLLISION_DI_CLASS = "NiagaraDataInterfaceCollisionQuery"
+COLLISION_DI = f"/Script/Niagara.{COLLISION_DI_CLASS}"
+COLLISION_CHANNEL = "/Script/Engine.ECollisionChannel"
+POSITION = "/Script/Niagara.NiagaraPosition"
+
+
+def collision_call(function, version, extra_pins=(), position=POSITION, start_default="", start_auto="",
+                   position_links=()):
+    """CollisionQuery 포트 호출 노드(9.22.2 PU8g5c): 멤버 핀·위치 입력 둘·채널·위치 출력 하나와 extra_pins."""
+    start = pin("TraceStartWorld", "in", position, default=start_default)
+    start["autoDefault"] = start_auto
+    end = pin("TraceEndWorld", "in", position)
+    end["autoDefault"] = ""
+    pins = [pin("CollisionQuery", "in", COLLISION_DI, links=[f"{INPUT}.Query"]), start, end,
+            pin("TraceChannel", "in", COLLISION_CHANNEL, default="ECC_Visibility"), *extra_pins,
+            pin("CollisionPosWorld", "out", position, links=position_links)]
+    for item in pins:
+        # UE 함수 호출 핀에는 Guid가 없다(PUD387 — 이름으로 짝짓는다).
+        item["persistent"] = ue2plume.ZERO_PERSISTENT
+    signature = {"Name": function}
+    if version:
+        signature["FunctionVersion"] = version
+    return node("NiagaraNodeFunctionCall", "Call", pins,
+                {"Signature": signature, "FunctionScript": {}, "FunctionDisplayName": "Call"})
+
+
+def collision_run(call_node, props=None):
+    return run([curve_input(INPUT, "Di", COLLISION_DI, "Query"), call_node],
+               [curve_di(INPUT, "Di", props or {}, COLLISION_DI_CLASS)])
+
+
+def collision_raises(call_node, text, props=None):
+    return raises([curve_input(INPUT, "Di", COLLISION_DI, "Query"), call_node], text,
+                  [curve_di(INPUT, "Di", props or {}, COLLISION_DI_CLASS)])
+
+
+def test_collision_query_port_mapping():
+    # CollisionQuery DI(9.22.7 PU8g5c): 칸 없는 포트로 옮긴다(모르는 칸은 ConvertError). 두 CPU 함수의 이름·판은
+    # 그대로이고 채널 핀은 PlumeCollisionChannel이다. GPU 함수는 "unknown function" ConvertError다.
+    document = collision_run(collision_call("PerformCollisionQuerySyncCPU", 6))
+    value = find(document, "Call")["properties"]["value"]
+    entry = document["version"]["portDefaults"][0]
+    inputs = {item["name"]: item["type"] for item in value["inputs"]}
+    outputs = {item["name"]: item["type"] for item in value["outputs"]}
+    asynchronous = find(collision_run(collision_call("PerformCollisionQueryAsyncCPU", 6)), "Call")
+    gpu = ("QuerySceneDepthGPU", "QueryScenePartialDepthGPU", "QueryCustomDepthGPU", "QueryMeshDistanceFieldGPU",
+           "IssueAsyncRayTraceGpu", "CreateAsyncRayTraceGpu", "ReserveAsyncRayTraceGpu", "ReadAsyncRayTraceGpu")
+    checks = [
+        entry["class"] == "CollisionQueryPort", entry["properties"] == {},
+        value["portType"] == "CollisionQueryPort", value["function"] == "PerformCollisionQuerySyncCPU",
+        value["functionVersion"] == 6, inputs["TraceChannel"] == "PlumeCollisionChannel",
+        inputs["TraceStartWorld"] == "position", outputs["CollisionPosWorld"] == "position",
+        asynchronous["properties"]["value"]["function"] == "PerformCollisionQueryAsyncCPU",
+        collision_raises(collision_call("PerformCollisionQuerySyncCPU", 6), "unknown NiagaraDataInterfaceCollisionQuery "
+                         "fields", {"Other": 1}),
+    ]
+    checks.extend(collision_raises(collision_call(name, 6), f"CollisionQuery function {name} runs on the GPU only")
+                  for name in gpu)
+    # 두 CPU 함수도 GPU 함수도 아닌 이름은 GPU 문구가 아니라 모르는 함수다.
+    checks.append(collision_raises(collision_call("PerformCollisionQuery", 6),
+                                   "unknown CollisionQuery function PerformCollisionQuery"))
+    return all(checks) and len(checks) == 10 + len(gpu) + 1
+
+
+def test_collision_channel_enum():
+    # 채널 enum(9.22.3·9.22.7 PU8g5c): UE ECollisionChannel 0–63은 ECC_를 뗀 Rocks 이름과 값이 같다.
+    # ECC_OverlapAll_Deprecated·ECC_MAX와 범위 밖 정수(static switch 기본값)는 ConvertError다.
+    rocks = load_rocks_enums(ENGINE)["PlumeCollisionChannel"]
+    names = ue2plume.NATIVE_ENUMS["ECollisionChannel"]
+    enums = Enums(None, ENGINE)
+    channel_count = 64
+    checks = [ue2plume.rocks_type(COLLISION_CHANNEL) == "PlumeCollisionChannel", len(names) == channel_count,
+              rocks == {index: name.removeprefix("ECC_") for index, name in enumerate(names)},
+              names[3] == "ECC_Visibility", names[63] == "ECC_GameTraceChannel50"]
+    checks.extend(enums.value(COLLISION_CHANNEL, name) == index for index, name in enumerate(names))
+    for unmapped in ("ECC_OverlapAll_Deprecated", "ECC_MAX"):
+        try:
+            enums.value(COLLISION_CHANNEL, unmapped)
+            checks.append(False)
+        except ConvertError as error:
+            checks.append(f"ECollisionChannel value {unmapped} has no Rocks collision channel" in str(error))
+    call = collision_call("PerformCollisionQuerySyncCPU", 6)
+    channel = next(item for item in call["pins"] if item["name"] == "TraceChannel")
+    channel["default"] = "ECC_OverlapAll_Deprecated"
+    checks.append(collision_raises(call, "ECollisionChannel value ECC_OverlapAll_Deprecated has no Rocks"))
+    default = find(collision_run(collision_call("PerformCollisionQuerySyncCPU", 6)), "Call")
+    channel_value = default["inputDefaults"]["TraceChannel"]["value"]["value"]
+    checks.append(base64.b64decode(channel_value) == struct.pack("<i", 3))
+
+    def static_switch(value):
+        variable = {"class": "NiagaraScriptVariable", "name": "Channel", "outer": SOURCE_OUTER,
+                    "props": {"bIsStaticSwitch": True, "StaticSwitchDefaultValue": value,
+                              "Variable": {"name": "Channel", "type": type_ref(COLLISION_CHANNEL)}}}
+        return [curve_input(INPUT, "Di", COLLISION_DI, "Query"), collision_call("PerformCollisionQuerySyncCPU", 6)], \
+            [curve_di(INPUT, "Di", {}, COLLISION_DI_CLASS), variable]
+
+    in_range_nodes, in_range_extra = static_switch(63)
+    run(in_range_nodes, in_range_extra)
+    for value in (64, -1):
+        nodes, extra = static_switch(value)
+        checks.append(raises(nodes, f"ECollisionChannel value {value} has no Rocks collision channel", extra))
+    # static switch 케이스 핀 이름은 UE 표시 이름이다: DisplayName이 있는 여덟은 그 글, 나머지는
+    # NameToDisplayString(항목 이름). 프로젝트가 이름 붙인 게임 채널과 DisplayName 대신 쓴 항목 이름은 모른다.
+    cases = (("Visibility", "Visibility"), ("WorldStatic", "WorldStatic"),
+             ("ECC Engine Trace Channel 1", "EngineTraceChannel1"), ("ECC Game Trace Channel 50", "GameTraceChannel50"))
+    checks.extend(enums.case_name(COLLISION_CHANNEL, display) == rocks_name for display, rocks_name in cases)
+    for unknown in ("ECC Visibility", "My Projectile Channel"):
+        try:
+            enums.case_name(COLLISION_CHANNEL, unknown)
+            checks.append(False)
+        except ConvertError as error:
+            checks.append(f"unknown enum case {unknown!r}" in str(error))
+    return all(checks) and len(checks) == 5 + channel_count + 2 + 2 + 2 + len(cases) + 2
+
+
+def test_collision_query_old_versions():
+    # 판 올리기(9.22.2 PU8g5c): 판 4 전 vec3 위치 핀은 연결·고친 값이 없으면 position 핀이 되고(값은 새 핀 기본값),
+    # 있으면 ConvertError다(PUD387). 판 0·1·3의 빠진 핀(SkipTrace·CollisionMaterialIndex·TraceComplex)은 컴파일러
+    # 판 올리기가 더하므로 변환은 있는 핀만 옮긴다. 판 4 이상은 그대로다.
+    function = "PerformCollisionQuerySyncCPU"
+
+    def types(call_node):
+        value = find(collision_run(call_node), "Call")["properties"]["value"]
+        return ({item["name"]: item["type"] for item in value["inputs"]},
+                {item["name"]: item["type"] for item in value["outputs"]}, value)
+
+    checks = []
+    for version in (0, 1, 3):
+        inputs, outputs, value = types(collision_call(function, version, position=VEC3))
+        checks += [inputs["TraceStartWorld"] == "position", inputs["TraceEndWorld"] == "position",
+                   outputs["CollisionPosWorld"] == "position", value.get("functionVersion", 0) == version]
+    skip = pin("SkipTrace", "in", BOOL)
+    inputs, _, value = types(collision_call(function, 1, [skip], position=VEC3))
+    checks += [inputs["SkipTrace"] == "bool", value["functionVersion"] == 1]
+    inputs, outputs, _ = types(collision_call(function, 4))
+    checks += [inputs["TraceStartWorld"] == "position", outputs["CollisionPosWorld"] == "position"]
+    checks.append(collision_raises(collision_call(function, 3, position=VEC3, start_default="1,2,3",
+                                                  start_auto="0,0,0"),
+                                   "vec3 input 'TraceStartWorld' with a set value"))
+    checks.append(collision_raises(collision_call(function, 0, position=VEC3, position_links=["Other.In"]),
+                                   "vec3 output 'CollisionPosWorld' with a link"))
+    # 판 4 이상의 vec3 핀은 판 올리기 규칙이 아니다(원본 오류 — 컴파일이 타입 다름을 알린다).
+    inputs, _, _ = types(collision_call(function, 4, position=VEC3))
+    checks.append(inputs["TraceStartWorld"] == "vec3")
+    # Guid·orphan 핀은 UE가 이름으로 짝짓지 않으므로 짐작하지 않는다(PUD387).
+    for marks in ({"persistent": "C" * 32}, {"bits": ue2plume.PIN_ORPHANED}):
+        call = collision_call(function, 3, position=VEC3)
+        next(item for item in call["pins"] if item["name"] == "TraceEndWorld").update(marks)
+        checks.append(collision_raises(call, "vec3 input 'TraceEndWorld' that is orphaned or has a pin Guid"))
+    return all(checks) and len(checks) == 12 + 2 + 2 + 3 + 2
+
+
 STATIC_MESH_DI_CLASS = "NiagaraDataInterfaceStaticMesh"
 STATIC_MESH_DI = f"/Script/Niagara.{STATIC_MESH_DI_CLASS}"
 STATIC_MESH_PATH = "/Game/Meshes/Rock.Rock"
@@ -1983,8 +2135,30 @@ def test_engine_constant_case():
             and raises([map_input(), map_get("Emitter.Localspace")], "only in case"))
 
 
+
+def test_map_get_default_convert():
+    # Map Get 기본값 핀의 vec3 ↔ position 연결도 성분 Convert를 넣는다(06.12.19 PUD110 — 9.22 PU8g5d 마른 실행:
+    # CollisionQuery 모듈의 Line Trace Origin 기본값).
+    point = node("NiagaraNodeInput", "Point", [pin("Point", "out", VEC3)],
+                 {"Input": {"name": "Point", "type": type_ref(VEC3)}, "Usage": "ENiagaraInputNodeUsage::Parameter"})
+    get = node("NiagaraNodeParameterMapGet", "Get", [
+        pin("Source", "in", MAP, links=[f"{INPUT}.InputMap"]),
+        pin("None", "in", POSITION, links=["Point.Point"], persistent="OriginDefault"),
+        pin("Module.Origin", "out", POSITION, persistent="Origin")],
+        {"PinOutputToPinDefaultPersistentId": [["Origin", "OriginDefault"]]})
+    document = run([map_input(), point, get])
+    converts = [item for item in document["graph"]["graphs"][0]["nodes"] if item["type"] == "Plume.Convert"]
+    convert_ids = {item["id"] for item in converts}
+    value = converts[0]["properties"]["value"] if converts else {}
+    return (len(converts) == 1
+            and (value["inputs"][0]["type"], value["outputs"][0]["type"]) == ("vec3", "position")
+            and ((node_id("Point"), "Output"), (converts[0]["id"], "Input")) in edges(document)
+            and ((converts[0]["id"], "Output"), (node_id("Get"), "Module.Origin Default")) in edges(document)
+            and not any(target == (node_id("Get"), "Module.Origin Default") and source[0] not in convert_ids
+                        for source, target in edges(document)))
+
 TESTS = [test_library_version_choice, test_library_metadata, test_library_metadata_closed_list, test_library_names,
-         test_call_version_choice, test_stale_call_pins, test_old_version_rules, test_engine_constant_case,
+         test_call_version_choice, test_stale_call_pins, test_old_version_rules, test_map_get_default_convert, test_engine_constant_case,
          test_skeletal_mesh_port_mapping, test_skeletal_mesh_library_enums, test_skeletal_mesh_tables_match_engine,
          test_skeletal_mesh_call_notes, test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums,
          test_static_mesh_tables_match_engine, test_static_mesh_call_notes,
@@ -1997,7 +2171,8 @@ TESTS = [test_library_version_choice, test_library_metadata, test_library_metada
          test_renderer_info_port_mapping, test_renderer_info_enums,
          test_array_port_mapping, test_matrix_native_read, test_port_call_function_version,
          test_particle_read_port_mapping, test_port_call_function_specifiers,
-         test_curl_noise_golden_header, test_debug_draw_golden_header]
+         test_curl_noise_golden_header, test_debug_draw_golden_header,
+         test_collision_query_port_mapping, test_collision_channel_enum, test_collision_query_old_versions]
 
 
 def main():
