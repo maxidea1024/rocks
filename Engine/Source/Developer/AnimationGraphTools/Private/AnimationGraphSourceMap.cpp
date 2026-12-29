@@ -6,6 +6,7 @@ namespace rocks {
 void AnimationGraphSourceMap::Clear() noexcept {
     program = ContentHash();
     poses.Clear();
+    blends.Clear();
     machines.Clear();
     states.Clear();
     transitions.Clear();

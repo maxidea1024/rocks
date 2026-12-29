@@ -392,6 +392,8 @@ private:
 
     // --- 대응표 (AnimationGraphCompileSources.cpp) ---
     AnimationSourceNode SourceOf(uint32 index) const noexcept;
+    // 노드가 쓰는 블렌드의 번호다(그래프의 블렌드 안에서). 블렌드를 쓰지 않으면 비어 있다.
+    Optional<uint32> BlendOf(uint32 index) const noexcept;
     Result<void> AddMachineSources(const Machine& machine,
                                    AnimationGraphSourceMap& out) const noexcept;
     Result<void> AddValueSources(uint32 index, AnimationGraphSourceMap& out) const noexcept;

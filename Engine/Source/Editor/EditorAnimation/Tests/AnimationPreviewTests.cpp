@@ -556,12 +556,12 @@ TEST(EditorAnimation_PreviewReportsFailures) {
         [&](SkeletalMeshComponent&) noexcept { ++reads; }));
     bench.Run();
     bench.Run();
-    CHECK(bench.preview.Failure() == ErrorCode::OutOfMemory && reads == 0);
+    CHECK(bench.preview.Failure() == ErrorCode::OutOfMemory && reads == 2);
     CHECK(logs.Count(LogLevel::Error, Template) == 1);
 
     error = ErrorCode::None;
     bench.Run();
-    CHECK(bench.preview.Failure() == ErrorCode::None && reads == 1);
+    CHECK(bench.preview.Failure() == ErrorCode::None && reads == 3);
     // 나았다가 다시 실패하면 다시 남긴다.
     error = ErrorCode::OutOfMemory;
     bench.Run();

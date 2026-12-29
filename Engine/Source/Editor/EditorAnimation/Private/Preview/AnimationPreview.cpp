@@ -271,7 +271,9 @@ void AnimationPreview::UpdateFrame(double seconds) noexcept {
             const Result<void> advanced = Advance(mesh, seconds);
             if (!advanced) {
                 error = advanced.Error();
-            } else if (after_.IsBound()) {
+            }
+
+            if (after_.IsBound()) {
                 after_.Execute(mesh);
             }
 

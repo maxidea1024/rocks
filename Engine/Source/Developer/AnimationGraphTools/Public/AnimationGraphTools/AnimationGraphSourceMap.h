@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Text/Name.h>
 
 namespace rocks {
@@ -28,8 +29,8 @@ namespace rocks {
 //   }
 struct ROCKS_ANIMATIONGRAPHTOOLS_API AnimationGraphSourceMap {
     explicit AnimationGraphSourceMap(Allocator& allocator) noexcept
-        : poses(allocator), machines(allocator), states(allocator), transitions(allocator),
-          values(allocator) {
+        : poses(allocator), blends(allocator), machines(allocator), states(allocator),
+          transitions(allocator), values(allocator) {
     }
 
     void Clear() noexcept;
@@ -41,6 +42,9 @@ struct ROCKS_ANIMATIONGRAPHTOOLS_API AnimationGraphSourceMap {
     ContentHash program;
     // 프로그램의 pose 노드 번호 순서다.
     Array<AnimationSourceNode> poses;
+    // poses와 같은 순서다. 블렌드를 재생하거나 표본으로 쓰는 노드면 AnimationGraphData::blends의
+    // 번호다. 나머지는 비어 있다. 돌지 않는 노드의 블렌드를 알 때 쓴다.
+    Array<Optional<uint32>> blends;
     // 프로그램의 상태 기계 번호 순서다.
     Array<AnimationSourceMachine> machines;
     // 상태 기계 순서이고, 그 안에서는 상태 기계 안의 번호 순서다. 분기점도 상태에 든다.

@@ -19,12 +19,31 @@ AnimationSourceNode AnimationGraphCompilation::SourceOf(uint32 index) const noex
     return {isFlattened ? owners_[at].graph : scopes_[nodes_[index].scope].source->id, id};
 }
 
+Optional<uint32> AnimationGraphCompilation::BlendOf(uint32 index) const noexcept {
+    const uint32 asset = nodes_[index].asset;
+    if (asset == None || references_[asset].kind != AnimationReferenceKind::Blend) {
+        return Optional<uint32>();
+    }
+
+    // 에셋의 번호는 종류 안에서 센다.
+    uint32 blend = 0;
+    for (const AnimationReference& reference : references_.View().Slice(0, asset)) {
+        blend += reference.kind == AnimationReferenceKind::Blend ? 1 : 0;
+    }
+
+    return Optional<uint32>(blend);
+}
+
 // Run이 성공한 뒤에 부른다.
 Result<void> AnimationGraphCompilation::FillSourceMap(Span<const uint8> program,
                                                       AnimationGraphSourceMap& out) const noexcept {
     out.Clear();
     for (const uint32 index : poseOrder_) {
         if (auto added = out.poses.TryPushBack(SourceOf(index)); !added) {
+            return added;
+        }
+
+        if (auto added = out.blends.TryPushBack(BlendOf(index)); !added) {
             return added;
         }
     }

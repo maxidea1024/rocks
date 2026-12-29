@@ -83,11 +83,46 @@ struct MappedProgram {
 };
 
 bool IsEmptyMap(const AnimationGraphSourceMap& map) noexcept {
-    return map.poses.IsEmpty() && map.machines.IsEmpty() && map.states.IsEmpty() &&
-           map.transitions.IsEmpty() && map.values.IsEmpty() && map.program == ContentHash();
+    return map.poses.IsEmpty() && map.blends.IsEmpty() && map.machines.IsEmpty() &&
+           map.states.IsEmpty() && map.transitions.IsEmpty() && map.values.IsEmpty() &&
+           map.program == ContentHash();
 }
 
 // --- 노드와 값 ---
+
+// 블렌드의 번호는 그래프의 블렌드 안에서 센다. 클립과 자세만 받는 노드에는 없다.
+TEST(AnimationGraphSourceMap_BlendsOfNodes) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    const Guid clip{1, 1};
+    const Guid firstBlend{2, 1};
+    const Guid secondBlend{2, 2};
+    GraphScene scene(env);
+    scene.AddAsset(AnimationReferenceKind::Clip, clip);
+    scene.AddAsset(AnimationReferenceKind::Blend, firstBlend, AnimationPoseSpace::Pose, 2);
+    scene.AddAsset(AnimationReferenceKind::Blend, secondBlend, AnimationPoseSpace::Pose, 2);
+    const Guid outer = scene.Add(AnimationTwoWayBlendNodeKey);
+    const Guid inner = scene.Add(AnimationTwoWayBlendNodeKey);
+    const Guid playsSecond = scene.Add(AnimationBlendNodeKey, env.BlendAsset(secondBlend));
+    const Guid playsFirst = scene.Add(AnimationBlendNodeKey, env.BlendAsset(firstBlend));
+    const Guid playsClip = scene.Add(AnimationClipNodeKey, env.ClipAsset(clip));
+    scene.Connect(playsSecond, "Pose", outer, "A");
+    scene.Connect(inner, "Pose", outer, "B");
+    scene.Connect(playsFirst, "Pose", inner, "A");
+    scene.Connect(playsClip, "Pose", inner, "B");
+    scene.Connect(outer, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+
+    const MappedProgram mapped(scene);
+    REQUIRE(mapped.ready && mapped.PosesMatch());
+    REQUIRE(mapped.map.blends.Size() == mapped.map.poses.Size());
+    for (usize index = 0; index < mapped.map.poses.Size(); ++index) {
+        const Guid node = mapped.map.poses[index].node;
+        const Optional<uint32> expected = node == playsFirst    ? Optional<uint32>(0u)
+                                          : node == playsSecond ? Optional<uint32>(1u)
+                                                                : Optional<uint32>();
+        CHECK(mapped.map.blends[index] == expected);
+    }
+}
 
 // 이어지지 않은 노드와 상수는 프로그램에 없다.
 TEST(AnimationGraphSourceMap_PosesAndValues) {

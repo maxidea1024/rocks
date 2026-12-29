@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Blend/AnimationBlend.h>
+#include <Animation/Blend/AnimationBlendDiagonal.h>
 #include <Animation/Blend/AnimationBlendValidation.h>
 #include <AnimationRuntime/Blend/AnimationBlendLayout.h>
 #include <AnimationRuntime/Blend/AnimationBlendMarkers.h>
@@ -29,8 +30,11 @@ struct AnimationBlendData {
     // 에셋의 samples와 같은 순서다. singleFrameTime은 클립의 재생 길이를 넘지 않는다.
     // useSingleFrame이 거짓이면 0이다.
     Array<AnimationBlendSample> samples;
-    // samples의 배치에서 미리 계산한 보간 자료다(4장).
+    // samples의 배치에서 미리 계산한 보간 자료다(4장). 그것을 만들 때 쓴 에셋의 설정도 남긴다. 같은
+    // 삼각형을 다시 만들어 보일 때 쓴다(Docs/Design/AnimationGraph 26.4절).
     AnimationBlendLayout layout;
+    bool usesGrid = false;
+    AnimationBlendDiagonal diagonal = AnimationBlendDiagonal::Tangential;
     // 본과 그 자손의 가중 속도다. 에셋의 boneWeightSpeeds이거나, boneProfile이 있으면 프로필에
     // 적힌 본마다 푼 속도다(5.2절). 비어 있으면 본별 완화를 쓰지 않는다.
     Array<AnimationBlendBoneSpeed> boneSpeeds;

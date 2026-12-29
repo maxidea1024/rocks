@@ -122,8 +122,8 @@ public:
     using Drive = Delegate<Result<void>(SkeletalMeshComponent&, double seconds)>;
     void SetDrive(Drive&& drive) noexcept;
 
-    // 진행한 뒤의 캐릭터를 읽는 함수다. Drive가 실패한 프레임에는 부르지 않는다. 부르는 대상이
-    // 부서지기 전에 비운다.
+    // 진행한 뒤의 캐릭터를 읽는 함수다. 진행이 실패한 프레임에도 부른다. 읽던 것이 옛것이 된 것을
+    // 알아야 한다. 그때의 캐릭터는 앞의 자세 그대로다. 부르는 대상이 부서지기 전에 비운다.
     using AfterDrive = Delegate<void(SkeletalMeshComponent&)>;
     void SetAfterDrive(AfterDrive&& after) noexcept;
 
