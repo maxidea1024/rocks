@@ -496,6 +496,73 @@ TEST(TerrainDuplicate_RegionNamesAndOwners) {
     CHECK(scene.editor.EditorErrors() == 0);
 }
 
+// 편집 기반의 할당이 어느 자리에서 실패해도 사본, 색인, 기록이 남지 않고 원래 지형은 그대로다.
+TEST(TerrainDuplicate_AllocationFailuresLeaveNothing) {
+    DuplicateScene scene(false);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    editor::TransactionHistory& history = scene.editor.History();
+    const auto actorCount = [&]() noexcept {
+        usize count = 0;
+        world.ForEachActor(
+            [&](ObjectHandle actor) noexcept { count += world.IsPendingDestroy(actor) ? 0 : 1; });
+        return count;
+    };
+    const usize actors = actorCount();
+    const usize infos = scene.editor.scene.Subsystem().InfoCount();
+    const usize undos = history.UndoCount();
+    const ObjectHandle sources[] = {scene.Owner()};
+    // 상한은 무한 반복을 막을 뿐이다.
+    constexpr uint64 MaxAttempts = 5000;
+    uint64 attempt = 1;
+    bool done = false;
+    for (; attempt < MaxAttempts && !done; ++attempt) {
+        scene.copies[0] = {};
+        bool made = false;
+        bool failed = false;
+        {
+            TransactionScope scope(history, "Duplicate Terrain");
+            scene.editor.failing.FailOnAttempt(attempt);
+            const Result<void> result = editor::DuplicateActorsRecorded(
+                history, world, sources, {.offset = DuplicateOffset},
+                Span<ObjectHandle>(scene.copies, 1));
+            failed = scene.editor.failing.Attempts() >= attempt;
+            scene.editor.failing.DisableFailure();
+            made = result.IsOk();
+            CHECK(made || result.Error() == ErrorCode::OutOfMemory);
+        }
+
+        REQUIRE(world.Settle());
+        // 실패를 넘기고 성공한 자리는 되돌린다. 실패가 없이 성공하면 모든 자리를 지났다.
+        done = made && !failed;
+        if (made && failed) {
+            REQUIRE(history.Undo());
+            REQUIRE(world.Settle());
+        }
+
+        if (!done) {
+            CHECK(made || scene.copies[0].IsNull());
+            CHECK(made || history.UndoCount() == undos);
+            CHECK(actorCount() == actors);
+            CHECK(scene.editor.scene.Subsystem().InfoCount() == infos);
+        }
+    }
+
+    CHECK(done);
+    CHECK(attempt > 10);
+    CHECK(scene.editor.scene.Subsystem().InfoCount() == infos + 1);
+    Array<Guid> layers(TerrainAllocator());
+    scene.LayersOf(scene.Owner(), layers);
+    REQUIRE(layers.Size() == OpsLayerCount);
+    for (usize index = 0; index < OpsLayerCount; ++index) {
+        CHECK(layers[index] == OpsLayerGuid(index));
+    }
+
+    const TerrainInfo* const source = scene.InfoOf(OpsTerrainGuid());
+    REQUIRE(source != nullptr);
+    CHECK(source->RegionCount() == 1);
+}
+
 // 지형 둘을 함께 복제하면 사본마다 GUID가 다르고, region은 자기 주인의 사본에 붙는다. undo 하나가
 // 둘을 모두 없앤다.
 TEST(TerrainDuplicate_TwoTerrainsTogether) {

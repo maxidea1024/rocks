@@ -17,6 +17,7 @@
 #include <TerrainEditor/TerrainEditorChangeSink.h>
 #include <TerrainEditor/TerrainRectChangeStep.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
@@ -63,8 +64,8 @@ struct EditorScene {
         }
 
         World& world = scene.GetWorld();
-        auto made = UniquePtr<editor::RegistryEditing>::TryMake(allocator, allocator,
-                                                                world.Objects(), world.Access());
+        auto made = UniquePtr<editor::RegistryEditing>::TryMake(allocator, failing, world.Objects(),
+                                                                world.Access());
         if (!made) {
             return;
         }
@@ -146,6 +147,8 @@ struct EditorScene {
     EditorLogCounter counter;
     OpsScene scene;
     SystemAllocator allocator;
+    // 편집 기반의 할당이다. 시험이 실패를 넣을 수 있다.
+    NFailAllocator failing{allocator};
     UniquePtr<editor::RegistryEditing> editing;
     bool ready = false;
 };
