@@ -7,7 +7,7 @@
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshSource/MeshSourceTypes.h>
 
-#include "StaticMeshLodReader.h"
+#include "../Common/MeshLodReader.h"
 
 namespace rocks {
 

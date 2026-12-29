@@ -10,6 +10,7 @@ namespace rocks::ui {
 
 class Button;
 class Element;
+class ScrollView;
 class TextLabel;
 class TextShaper;
 class VerticalStack;
@@ -52,6 +53,11 @@ public:
         return bars_;
     }
 
+    // 값과 단추의 스크롤 영역이다. 칸이 낮을 때만 막대가 보인다.
+    const SharedPtr<ui::ScrollView>& ValuesScroll() const noexcept {
+        return valuesScroll_;
+    }
+
     const SharedPtr<ui::Button>& ResetButton() const noexcept {
         return reset_;
     }
@@ -78,6 +84,7 @@ private:
     SharedPtr<SoundAnalyzers> analyzers_;
     SharedPtr<ui::Element> root_;
     SharedPtr<SoundLoudnessView> bars_;
+    SharedPtr<ui::ScrollView> valuesScroll_;
     SharedPtr<ui::Button> reset_;
     Row integrated_;
     Row range_;

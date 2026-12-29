@@ -25,7 +25,8 @@ constexpr uint64 BytesNodeHigh = 0x1122334455667788ull;
 constexpr uint64 BytesNodeLow = 0x99aabbccddeeff00ull;
 // 메시지 byte 자리(아래 BytesOneMessage — subject "Ab", pin "In"): 판·수·severity·code·subject
 // 길이·subject 첫 byte·subject 채움 byte, 판 2 칸(node 16·pin 8·line·column 뒤 emitter 16 byte 다음
-// role·callPath 수).
+// role·callPath 수), 판 3 칸(callPath Guid 둘 뒤 detail 길이·suggestion 길이 — detail "Why"는 4
+// byte로 채운다).
 constexpr usize BytesVersionAt = 0;
 constexpr usize BytesSeverityAt = 8;
 constexpr usize BytesCodeAt = 12;
@@ -34,6 +35,8 @@ constexpr usize BytesSubjectAt = 20;
 constexpr usize BytesSubjectPaddingAt = 22;
 constexpr usize BytesRoleAt = 72;
 constexpr usize BytesPathCountAt = 76;
+constexpr usize BytesDetailLengthAt = 112;
+constexpr usize BytesSuggestionLengthAt = 120;
 // 옛 판(1 — 위치 칸 없음)이다.
 constexpr uint8 BytesOldVersion = 1;
 constexpr uint8 BytesUnknownRole = 0x7F;
@@ -96,7 +99,7 @@ PlumeCompileCacheEntry BytesEntry(usize formatBytes) noexcept {
 }
 
 // Error 메시지 하나(subject "Ab", pin "In", node·line·column, emitter·role EmitterSpawn·callPath
-// 둘)다.
+// 둘, detail "Why"·suggestion "/Engine/X")다.
 Array<PlumeCompileMessage> BytesOneMessage(ScriptEnv& env) noexcept {
     Array<PlumeCompileMessage> messages(TestAllocator());
     PlumeCompileMessage message(TestAllocator());
@@ -112,6 +115,8 @@ Array<PlumeCompileMessage> BytesOneMessage(ScriptEnv& env) noexcept {
     Need(message.callPath.TryPushBack(Guid{BytesNodeHigh, BytesLine}).IsOk() &&
              message.callPath.TryPushBack(Guid{BytesNodeHigh, BytesColumn}).IsOk(),
          "call path failed");
+    Need(message.detail.TryAppend("Why").IsOk() && message.suggestion.TryAppend("/Engine/X").IsOk(),
+         "detail failed");
     Need(messages.TryPushBack(Move(message)).IsOk(), "message failed");
     return messages;
 }
@@ -127,8 +132,8 @@ bool BytesReadRejects(ScriptEnv& env, const Array<uint8>& bytes) noexcept {
 } // namespace
 
 TEST(PlumeCompiler_CompileMessageBytesRoundTrip) {
-    // 모든 칸(severity·code·subject·node·pin 이름 pool 글·line·column·emitter·role·callPath)이
-    // 왕복하고 빈 목록도 된다.
+    // 모든 칸(severity·code·subject·node·pin 이름 pool 글·line·column·emitter·role·callPath·
+    // detail·suggestion)이 왕복하고 빈 목록도 된다.
     ScriptEnv env;
     const Array<PlumeCompileMessage> messages = BytesOneMessage(env);
     Array<uint8> bytes(TestAllocator());
@@ -138,6 +143,7 @@ TEST(PlumeCompiler_CompileMessageBytesRoundTrip) {
     REQUIRE(static_cast<bool>(ReadPlumeCompileMessages(bytes.View(), env.registry.Names(), read)));
     CHECK(CacheSameMessages(read, messages));
     CHECK(read[0].pin == env.Intern("In"));
+    CHECK(read[0].detail.View() == "Why" && read[0].suggestion.View() == "/Engine/X");
 
     Array<uint8> empty(TestAllocator());
     REQUIRE(static_cast<bool>(WritePlumeCompileMessages({}, env.registry.Names(), empty)));
@@ -169,13 +175,17 @@ TEST(PlumeCompiler_CompileMessageBytesCorrupt) {
          "Cause=a severity does not match its message code;"},
         {BytesSubjectLengthAt, BytesLongLength, "Cause=a length runs past the bytes;"},
         {BytesSubjectPaddingAt, 1, "Cause=a padding byte is not zero;"},
-        {BytesSubjectAt, BytesNotUtf8, "Cause=text is not UTF-8;"}};
+        {BytesSubjectAt, BytesNotUtf8, "Cause=text is not UTF-8;"},
+        {BytesDetailLengthAt, BytesLongLength, "Cause=a length runs past the bytes;"},
+        {BytesSuggestionLengthAt, BytesLongLength, "Cause=a length runs past the bytes;"}};
     for (const Fault& fault : faults) {
         Array<uint8> bytes(TestAllocator());
         REQUIRE(static_cast<bool>(bytes.TryAppend(good.View())));
         bytes[fault.at] = fault.value;
+        // 길이 결함은 칸 셋이 같은 원인이라 앞선 수에 하나가 더해지는지 본다.
+        const auto before = logs.CountWith(LogLevel::Error, BytesMessagesCorrupt, fault.cause);
         CHECK(BytesReadRejects(env, bytes));
-        CHECK(logs.CountWith(LogLevel::Error, BytesMessagesCorrupt, fault.cause) == 1);
+        CHECK(logs.CountWith(LogLevel::Error, BytesMessagesCorrupt, fault.cause) == before + 1);
     }
 
     Array<uint8> trailing(TestAllocator());

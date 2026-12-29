@@ -24,6 +24,8 @@ constexpr StringView StaticSwitchType = "Material.StaticSwitch";
 constexpr StringView StaticSwitchValuePin = "Value";
 constexpr StringView StaticSwitchTruePin = "A";
 constexpr StringView StaticSwitchFalsePin = "B";
+// Masked로 바꾼 조합만 쓰는 결과 노드 핀이다.
+constexpr StringView MaskPin = "OpacityMask";
 
 bool SameOriginKey(const IrParameterOrigin& left, const IrParameterOrigin& right) noexcept {
     if (!(left.owner == right.owner) || !(left.parameterId == right.parameterId) ||
@@ -176,6 +178,57 @@ Result<void> Translator::CollectReachSources(usize index, Array<usize>& out) noe
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> Translator::MaskedVariantUsesPin(const nodegraph::GraphNode& output,
+                                              StringView key) noexcept {
+    if (key != MaskPin || input_.traits.domain != MaterialDomain::Surface ||
+        input_.traits.blendMode != BlendMode::Opaque) {
+        return Result<bool>::Success(false);
+    }
+
+    SystemAllocator scratch;
+    Array<uint8> visited(scratch);
+    Array<usize> pending(scratch);
+    Array<Dependency> dependencies(scratch);
+    if (auto sized = visited.TryResize(graph_->nodes.Size()); !sized) {
+        return Result<bool>::Failure(sized.Error());
+    }
+
+    if (auto started = AddReachSource(output, key, pending); !started) {
+        return Result<bool>::Failure(started.Error());
+    }
+
+    while (!pending.IsEmpty()) {
+        const usize index = pending.Last();
+        if (auto shrunk = pending.TryResize(pending.Size() - 1); !shrunk) {
+            return Result<bool>::Failure(shrunk.Error());
+        }
+
+        if (visited[index] != 0) {
+            continue;
+        }
+
+        visited[index] = 1;
+        const nodegraph::GraphNode& node = graph_->nodes[index];
+        const MaterialNodeDefinition* definition = input_.catalog.Find(node.type);
+        if (definition != nullptr && node.enableState != nodegraph::NodeEnableState::Disabled &&
+            HasNodeFlag(definition->flags, MaterialNodeFlags::MasksOpaqueVariant)) {
+            return Result<bool>::Success(true);
+        }
+
+        if (auto collected = CollectDependencies(index, false, dependencies); !collected) {
+            return Result<bool>::Failure(collected.Error());
+        }
+
+        for (const Dependency& dependency : dependencies) {
+            if (auto added = pending.TryPushBack(dependency.source); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<void> Translator::CollectReachStarts(Array<usize>& out) noexcept {

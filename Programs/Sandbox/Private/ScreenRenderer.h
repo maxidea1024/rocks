@@ -330,6 +330,12 @@ public:
         return capturedTerrainShadows_[slot < MaxCaptureSlots ? slot : 0];
     }
 
+    // 그 자리의 마지막 capture 프레임에 첫 장면의 볼륨 라이트맵이 쓰던 수다(capture가 없었으면 모두
+    // 0).
+    const render::VolumeLightmapStats& CapturedVolumeLightmap(uint32 slot) const noexcept {
+        return capturedVolumeLightmaps_[slot < MaxCaptureSlots ? slot : 0];
+    }
+
     // 그 자리의 마지막 capture 프레임이 지형을 그린 길이다(capture가 없었으면 모두 0).
     const ScreenTerrainRows& CapturedTerrainRows(uint32 slot) const noexcept {
         return capturedTerrainRows_[slot < MaxCaptureSlots ? slot : 0];
@@ -455,6 +461,8 @@ private:
     ScreenTerrainRows capturedTerrainRows_[MaxCaptureSlots];
     ScreenTerrainRows frameTerrainRows_;
     uint64 terrainShadowCacheDraws_ = 0;
+    // capture 자리마다의 볼륨 라이트맵 수다.
+    render::VolumeLightmapStats capturedVolumeLightmaps_[MaxCaptureSlots];
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
     platform::File video_;

@@ -209,7 +209,8 @@ ErrorCode Fill(Fixture& fixture, ObjectHandle owner, ObjectHandle a, ObjectHandl
         }
 
         object.items[index.Value()].weight = 7;
-        return registry.SetReference(access, owner, object.items[index.Value()].link, b);
+        return registry.SetElementReference(access, owner, object.items, index.Value(),
+                                            object.items[index.Value()].link, b);
     });
 }
 
@@ -414,7 +415,8 @@ TEST(UndoRebindModule_StructArrayValues) {
                                            UndoTarget{fresh, fields, values, {}, {}})) == expected);
         CHECK(fixture.Edit(fresh, [revised](AssignHolder& value) noexcept {
             CHECK(value.points.Size() == (revised ? 0u : 1u));
-            CHECK(revised || (value.points[0].x == 3 && value.points[0].y == 4));
+            CHECK(revised ||
+                  (value.points.Size() == 1 && value.points[0].x == 3 && value.points[0].y == 4));
             return Result<void>::Success();
         }) == ErrorCode::None);
     }

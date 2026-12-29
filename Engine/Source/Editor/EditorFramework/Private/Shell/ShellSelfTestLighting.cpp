@@ -13,11 +13,17 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Platform/Clock.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.generated.h>
@@ -49,6 +55,9 @@ constexpr Vec3d ImportanceScale{4.0, 4.0, 4.0};
 // 짧게 끝나도록 texel과 표본을 줄인다.
 constexpr int32 FloorLightmapResolution = 8;
 constexpr int32 GiSamples = 1;
+// 다시 굽기 전에 바꾸는 광원의 세기다(놓을 때는 기본값이다).
+constexpr float RebakeIntensity = 1234.0f;
+constexpr StringView LightIntensityField = "intensity";
 // 바닥과 광원이다.
 constexpr usize UnbuiltObjects = 2;
 // 다시 구워야 한다는 viewport 안내 캡처다.
@@ -118,6 +127,76 @@ bool PlaceScene(Allocator& allocator, World& world, AssetId floorMesh) noexcept 
         component.SetMobility(ComponentMobility::Static);
     });
     return meshed && meshed.Value() && fixed && world.Settle();
+}
+
+// 놓은 점광원의 세기를 편집 명령으로 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다. 다시
+// 구울 수는 문서의 판이 바뀔 때 다시 세므로(Docs/Design/Ignis 14.16.7절) World의 값을 바로 바꾸면
+// 표시가 따라오지 않는다.
+bool ChangeLight(Allocator& allocator, EditorLevelSession& session) noexcept {
+    World* world = session.GetWorld();
+    const WorldDocument* document = session.Document();
+    if (world == nullptr || document == nullptr) {
+        return false;
+    }
+
+    ObjectHandle light{};
+    world->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (world->Resolve<PointLight>(actor)) {
+            (void)world->With<Actor>(actor,
+                                     [&](Actor& value) noexcept { light = value.RootComponent(); });
+        }
+    });
+
+    PropertyPathBuffer path;
+    if (light.IsNull() ||
+        !ParsePropertyPath(world->Objects(), world->Access(), light, LightIntensityField, path)) {
+        return false;
+    }
+
+    FieldValue value(allocator);
+    value.kind = ValueKind::Float32;
+    value.float32 = RebakeIntensity;
+    const ObjectHandle targets[] = {light};
+    return session.Commands()
+               .SetProperty({.document = document->Id(), .expectedRevision = document->Revision()},
+                            targets, path.View(), value)
+               .IsSuccess() &&
+           world->Settle();
+}
+
+// 마지막 편집을 되돌리거나 다시 한다.
+bool StepHistory(EditorLevelSession& session, bool isUndo) noexcept {
+    const WorldDocument* document = session.Document();
+    if (document == nullptr) {
+        return false;
+    }
+
+    const CommandHeader header{.document = document->Id(),
+                               .expectedRevision = document->Revision()};
+    EditCommands& commands = session.Commands();
+    return (isUndo ? commands.Undo(header) : commands.Redo(header)).IsSuccess();
+}
+
+// 화면이 쓰는 구운 조명이다: 올린 자료의 게시와, 기다리는 자료가 없는지다.
+struct ShownLighting {
+    Guid publishId;
+    AssetId data;
+    bool isSettled = false;
+};
+
+ShownLighting ShownLightingOf(World* world) noexcept {
+    ShownLighting shown;
+    auto* registry = world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
+    if (registry == nullptr) {
+        return shown;
+    }
+
+    const LevelLightingRegistryStats stats = registry->Stats();
+    const auto data = world->GetLevelLightingData(world->MainLevel());
+    shown.publishId = registry->RegisteredPublishId(world->MainLevel());
+    shown.data = data ? data.Value() : AssetId{};
+    shown.isSettled = stats.registered == 1 && stats.pending == 0 && stats.outdated == 0;
+    return shown;
 }
 
 } // namespace
@@ -196,12 +275,37 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                   message.location.path, message.text);
     }
 
-    World* world = session.GetWorld();
-    auto data = world != nullptr ? world->GetLevelLightingData(world->MainLevel())
-                                 : Result<AssetId>::Failure(ErrorCode::NotReady);
-    expect(data && !data.Value().IsNull(), "the level has its built lighting");
     expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
            "nothing needs lighting to be rebuilt after the build");
+    World* world = session.GetWorld();
+    const ShownLighting first = ShownLightingOf(world);
+    expect(!first.data.IsNull() && first.isSettled && !(first.publishId == Guid{}),
+           "the level has its built lighting");
+
+    // 다시 구우면 같은 id의 새 판이 올라온다(Docs/Design/Ignis 14.16.3절). 렌더 캐시와 등록부가 옛
+    // 판을 쥔 채다.
+    const auto showsUnbuilt = [&](usize count) noexcept {
+        return StepUntil(windows,
+                         [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == count; });
+    };
+    if (expect(ChangeLight(allocator, session) && showsUnbuilt(UnbuiltObjects),
+               "changing the light needs lighting to be rebuilt")) {
+        expect(StepHistory(session, true) && showsUnbuilt(0),
+               "undoing the change of the light needs no lighting to be rebuilt");
+        expect(StepHistory(session, false) && showsUnbuilt(UnbuiltObjects),
+               "redoing the change of the light needs lighting to be rebuilt");
+        bake.Build();
+        expect(bake.IsBuilding(), "the second lighting build starts");
+        expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
+               "the second lighting build ends");
+        expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
+               "nothing needs lighting to be rebuilt after the second build");
+        const ShownLighting second = ShownLightingOf(world);
+        expect(second.data == first.data && second.isSettled &&
+                   !(second.publishId == first.publishId),
+               "the second build replaces the lighting that is shown");
+    }
+
     expect(session.Close(true).IsOk(), "the lighting self-test level closes");
     (void)DrawShellFrames(windows);
     return passed;

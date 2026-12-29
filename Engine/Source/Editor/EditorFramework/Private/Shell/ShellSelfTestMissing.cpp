@@ -9,7 +9,6 @@
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
-#include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -68,8 +67,7 @@ bool LinkMissingSelfTest(Allocator& allocator, EditorPackageSet& set, ObjectHand
 } // namespace
 
 bool RunMissingReferencesSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
-                                  ShellAssets& assets, AssetKindRegistry& kinds,
-                                  ShellAssetEditors& assetEditors,
+                                  ShellAssets& assets, ShellAssetEditors& assetEditors,
                                   ShellMissingReferences& missing) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
@@ -111,7 +109,8 @@ bool RunMissingReferencesSelfTest(Allocator& allocator, ui::UiWindowSet& windows
     expect(session.Delete(MissingParentPath, AssetDeleteMode::Force, removed) &&
                session.Delete(MissingBusPath, AssetDeleteMode::Force, removed),
            "the referenced assets are deleted");
-    const bool opened = kinds.Open(category, child.id).IsOk() && DrawShellFrames(windows);
+    // 사운드 분류는 등록된 에셋 종류가 아니라서 종류로 열지 않고 에셋 창을 바로 연다.
+    const bool opened = assetEditors.Open(child.id).IsOk() && DrawShellFrames(windows);
     const ShellMenuBar* bar = opened ? assetEditors.FindMenuBar(child.id) : nullptr;
     const ui::CommandList* commands =
         bar != nullptr ? bar->FillContext().FindCommands(AssetEditorSaveCommand) : nullptr;

@@ -402,6 +402,10 @@ private:
     Result<void> PushFrame(const VmLinkedModule& linked, uint32 function,
                            const uint32 (&base)[BytecodeBankCount]) noexcept;
     Result<VmCallResult> Run(const VmLimits& limits) noexcept;
+    // 명령 loop다. Debugged가 참이면 명령마다 VmDebugger::Before를 부른다. 붙지 않은 실행이 그
+    // 호출 때문에 느려지지 않게 따로 컴파일한다(SparksDebugger 4.1절).
+    template <bool Debugged>
+    Result<VmCallResult> RunLoop(const VmLimits& limits) noexcept;
     Result<VmCallResult> MakeFault(VmFaultKind kind, uint32 word, uint64 steps) noexcept;
     // 실행 중 Buf stack을 모두 놓고 frame을 비운다(fault·실행 끝·할당 실패).
     void Unwind() noexcept;

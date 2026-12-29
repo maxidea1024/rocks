@@ -512,6 +512,7 @@ Result<void> CollectGraphFacts(const MaterialCookGatherContext& context,
                                MaterialInstanceGraphFacts& facts) noexcept {
     const MaterialReferenceTables& tables = prepared.References();
     facts.usesSubsurfaceProfile = !tables.subsurfaceProfiles.IsEmpty();
+    facts.usesSpecularProfile = !tables.specularProfiles.IsEmpty();
     facts.usesToonProfile = !tables.toonProfiles.IsEmpty();
     const MaterialCookSources& sources = prepared.Sources();
     for (const MaterialCookReference& reference : sources.References()) {
@@ -605,6 +606,7 @@ Result<void> ListMaterialInstanceParameters(const MaterialCookGatherContext& con
         facts->assets.Clear();
         facts->sceneTextures.Clear();
         facts->usesSubsurfaceProfile = false;
+        facts->usesSpecularProfile = false;
         facts->usesToonProfile = false;
     }
 

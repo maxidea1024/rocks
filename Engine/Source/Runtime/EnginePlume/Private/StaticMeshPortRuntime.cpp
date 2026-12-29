@@ -2,6 +2,7 @@
 
 #include "EnginePlumeLog.h"
 #include "EnginePlumeVariables.h"
+#include "PlumePortWorld.h"
 #include "PlumeUvMappingCache.h"
 #include "StaticMeshPortCpuAccess.h"
 #include "StaticMeshPortFunctions.h"
@@ -38,26 +39,10 @@ StaticMeshPortInstanceData& InstanceStateOf(void* data) noexcept {
     return *static_cast<StaticMeshPortInstanceData*>(data);
 }
 
-// 인스턴스의 World·효과 컴포넌트·에셋 매니저다(없으면 null·빈 handle).
-struct StaticMeshPortWorld {
-    World* world = nullptr;
-    ObjectHandle effectComponent;
-    AssetManager* manager = nullptr;
-};
+using StaticMeshPortWorld = PlumePortWorld;
 
 StaticMeshPortWorld WorldOf(const PlumeSystemInstance& instance) noexcept {
-    StaticMeshPortWorld out;
-    const PlumeWorldSubsystem* plume = PlumeWorldSubsystem::FromInstance(instance);
-    if (plume == nullptr) {
-        return out;
-    }
-
-    out.world = plume->GetWorld();
-    out.effectComponent = plume->OwnerComponent(instance);
-    const ComponentAssetLoader* loader =
-        out.world != nullptr ? out.world->GetSubsystem<ComponentAssetLoader>() : nullptr;
-    out.manager = loader != nullptr ? loader->Manager() : nullptr;
-    return out;
+    return PlumePortWorldOf(instance);
 }
 
 bool SameSource(const StaticMeshPortInstanceData& state,
@@ -70,13 +55,8 @@ bool HasMesh(const StaticMeshPortFound& found) noexcept {
     return !found.meshAsset.IsNull();
 }
 
-// handle이 이 World에서 살아 있는가다(지운 컴포넌트는 거짓).
 bool Alive(World* world, ObjectHandle handle) noexcept {
-    if (world == nullptr || handle.IsNull()) {
-        return false;
-    }
-
-    return static_cast<bool>(world->Objects().AcquireType(world->Access(), handle));
+    return PlumePortAlive(world, handle);
 }
 
 // tick 5: BuildUvMapping이 UV 셋을 정했고 매핑이 없으면 World 캐시에서 연다(Docs/Design/Plume/

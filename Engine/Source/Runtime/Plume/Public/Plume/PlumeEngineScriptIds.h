@@ -396,8 +396,321 @@ inline constexpr AssetId PlumeEngineScriptExportParticleDataToBlueprintId{
 inline constexpr Guid PlumeEngineScriptExportParticleDataToBlueprintVersionId{
     0x58c254609ee248d3ull, 0x9abca6f320d51598ull};
 
+// NearlyEqual(Functions/Math/NearlyEqual — 09.21.14절 PU8g4f): 두 수 입력이 허용 오차 안에서 같은지
+// 본다.
+inline constexpr AssetId PlumeEngineScriptNearlyEqualId{
+    Guid{0xf9dadde4eec8499cull, 0x8106ed3cb5a7be67ull}};
+inline constexpr Guid PlumeEngineScriptNearlyEqualVersionId{0xf466fb63e2a540faull,
+                                                            0x8489a354a6dde0aaull};
+
+// PointPlaneDistance(Functions/Helpers/PointPlaneDistance — 09.21.14절 PU8g4f): 점과
+// 평면(점·법선)의 부호 있는 거리를 낸다.
+inline constexpr AssetId PlumeEngineScriptPointPlaneDistanceId{
+    Guid{0xe0e1c52b4cfc490eull, 0x858855876d70db70ull}};
+inline constexpr Guid PlumeEngineScriptPointPlaneDistanceVersionId{0x4abd98edf5074976ull,
+                                                                   0xa356ba01f68a88a8ull};
+
+// CalculateLinePlaneIntersection(Functions/Math/CalculateLinePlaneIntersection — 09.21.14절
+// PU8g4f): 선(원점·방향)과 평면의 교점 거리를 낸다(평행이면 유효 bool이 거짓).
+inline constexpr AssetId PlumeEngineScriptCalculateLinePlaneIntersectionId{
+    Guid{0x533a792250454454ull, 0x921d67eaadcef4a2ull}};
+inline constexpr Guid PlumeEngineScriptCalculateLinePlaneIntersectionVersionId{
+    0x77845f02fb0d4d5full, 0x85121c0fa0e19bafull};
+
+// TranslateBarycentricEdgeCoordinates(Functions/Math/BarycentricCoordinates/TranslateBarycentricEdgeCoordinates
+// — 09.21.14절 PU8g4f): 삼각형 변 위 무게중심 좌표를 이웃 삼각형의 좌표로 옮긴다.
+inline constexpr AssetId PlumeEngineScriptTranslateBarycentricEdgeCoordinatesId{
+    Guid{0x0d91eeaf9d1b418full, 0x8b8096e4587b822aull}};
+inline constexpr Guid PlumeEngineScriptTranslateBarycentricEdgeCoordinatesVersionId{
+    0x38e650494c1c4ac8ull, 0xaad873e5cc354e9dull};
+
+// ValidateBarycentricCoordinates(Functions/Math/BarycentricCoordinates/ValidateBarycentricCoordinates
+// — 09.21.14절 PU8g4f): 무게중심 좌표를 유효 범위로 맞추고 꼭짓점에서 조금 띄울 수 있다.
+inline constexpr AssetId PlumeEngineScriptValidateBarycentricCoordinatesId{
+    Guid{0x937e87fb05e44befull, 0x9b9a6336eb6d0ad1ull}};
+inline constexpr Guid PlumeEngineScriptValidateBarycentricCoordinatesVersionId{
+    0x523196d135ad48beull, 0x8f907f71ba7156e3ull};
+
+// SimulationStageIterationInfo(Functions/SimulationStageIterationInfo — 09.21.14절 PU8g4f): 지금
+// 시뮬레이션 단계 반복 정보를 낸다.
+inline constexpr AssetId PlumeEngineScriptSimulationStageIterationInfoId{
+    Guid{0xcff6634fb0a2464eull, 0x8e6b439edec2919dull}};
+inline constexpr Guid PlumeEngineScriptSimulationStageIterationInfoVersionId{0xc4bb489615a84908ull,
+                                                                             0xbc05d04c08a8d411ull};
+
+// QuaternionToRotationMatrix(Functions/Rotation/QuaternionToRotationMatrix — 09.21.14절 PU8g4f):
+// 사원수를 회전 행렬로 바꾼다.
+inline constexpr AssetId PlumeEngineScriptQuaternionToRotationMatrixId{
+    Guid{0xc6347cf39d274938ull, 0xa5ba3cce4e30435dull}};
+inline constexpr Guid PlumeEngineScriptQuaternionToRotationMatrixVersionId{0x58d63df888104d64ull,
+                                                                           0x9f8f5765fed1f2cdull};
+
+// TransformQuaternion(Functions/Localspace/TransformQuaternion — 09.21.14절 PU8g4f): 사원수를 원본
+// 좌표 공간에서 대상 좌표 공간으로 옮긴다.
+inline constexpr AssetId PlumeEngineScriptTransformQuaternionId{
+    Guid{0x88563b295646444eull, 0x8a7a41770c1ee7c3ull}};
+inline constexpr Guid PlumeEngineScriptTransformQuaternionVersionId{0xa4cace0b678d4754ull,
+                                                                    0xbb4c1b668b060b5cull};
+
+// CalculateTriangleArea(Functions/CalculateTriangleArea — 09.21.14절 PU8g4f): Heron 식으로 삼각형
+// 넓이를 낸다.
+inline constexpr AssetId PlumeEngineScriptCalculateTriangleAreaId{
+    Guid{0x44c110f20e1f4fe4ull, 0x8eb66a6c27d8fe6cull}};
+inline constexpr Guid PlumeEngineScriptCalculateTriangleAreaVersionId{0xc30ad740edce4f1dull,
+                                                                      0x9ad38f451890257dull};
+
+// RandomRangeInteger(Functions/RandomRangeInteger — 09.21.14절 PU8g4f): 정수·bool·enum 구간 균등
+// 난수를 낸다(Min·Max 포함).
+inline constexpr AssetId PlumeEngineScriptRandomRangeIntegerId{
+    Guid{0xf4c468fe012b4f07ull, 0xa20790d6e35b0802ull}};
+inline constexpr Guid PlumeEngineScriptRandomRangeIntegerVersionId{0xf106ed3b5afb4597ull,
+                                                                   0x9f0af391afbc6918ull};
+
+// FindPlaneNormal(Functions/V2/FindPlaneNormal — 09.21.14절 PU8g4f): 평면 위 세 점으로 법선을
+// 낸다(판 2 — UE 메시 삼각형 감김 차례).
+inline constexpr AssetId PlumeEngineScriptFindPlaneNormalId{
+    Guid{0x4269d3d30ece41ebull, 0xa0d90d04c7ffe8ebull}};
+inline constexpr Guid PlumeEngineScriptFindPlaneNormalVersionId{0x487e07f1b2c64c42ull,
+                                                                0x8d4828de4924e14aull};
+
+// FindBarycentricCoordinate(Functions/Math/BarycentricCoordinates/FindBarycentricCoordinate —
+// 09.21.14절 PU8g4f): 삼각형 꼭짓점으로 점의 무게중심 좌표를 낸다.
+inline constexpr AssetId PlumeEngineScriptFindBarycentricCoordinateId{
+    Guid{0xa488a0fa60de42cbull, 0xbbac2f25bd49c27cull}};
+inline constexpr Guid PlumeEngineScriptFindBarycentricCoordinateVersionId{0x9a5723763c864102ull,
+                                                                          0xbd2f080c7149a120ull};
+
+// ProjectPositionOnPlane(Functions/Helpers/ProjectPositionOnPlane — 09.21.14절 PU8g4f): 위치를 평면
+// 위로 투영한다.
+inline constexpr AssetId PlumeEngineScriptProjectPositionOnPlaneId{
+    Guid{0x153a518af1234e2eull, 0xad7efc0e47204c4aull}};
+inline constexpr Guid PlumeEngineScriptProjectPositionOnPlaneVersionId{0xa92bbe98eddd4144ull,
+                                                                       0x99c3872381a51206ull};
+
+// DeriveTriangleInformation(Functions/Math/DeriveTriangleInformation — 09.21.14절 PU8g4f):
+// SkeletalMesh 삼각형의 면 법선·변 법선·중심·꼭짓점 위치를 낸다.
+inline constexpr AssetId PlumeEngineScriptDeriveTriangleInformationId{
+    Guid{0x0ceb34890d7447c8ull, 0xbc8b5fc2b75d97b1ull}};
+inline constexpr Guid PlumeEngineScriptDeriveTriangleInformationVersionId{0x9b559e221a0045d1ull,
+                                                                          0xa65e128291645b2eull};
+
+// FindSkeletalMeshTriangleNormal(Functions/SkeletalMesh/FindSkeletalMeshTriangleNormal — 09.21.14절
+// PU8g4f): SkeletalMesh 삼각형 꼭짓점 위치로 면 법선을 낸다.
+inline constexpr AssetId PlumeEngineScriptFindSkeletalMeshTriangleNormalId{
+    Guid{0x6ced64bafeab4000ull, 0xae7cf52b05ba2980ull}};
+inline constexpr Guid PlumeEngineScriptFindSkeletalMeshTriangleNormalVersionId{
+    0xce762945b1524a70ull, 0x8f0f1fabccb5bb8dull};
+
+// SampleStaticMesh(Modules/Spawn/MeshInterface/SampleStaticMesh — 09.21.14절 PU8g4f): StaticMesh를
+// 표본하고 표본 값을 입자 속성에 쓴다.
+inline constexpr AssetId PlumeEngineScriptSampleStaticMeshId{
+    Guid{0xff2a4b668e124237ull, 0xb977858927f9728aull}};
+inline constexpr Guid PlumeEngineScriptSampleStaticMeshVersionId{0x2d306c5ccd3c4611ull,
+                                                                 0xa6121da49f23f658ull};
+
+// SampleStaticMesh_PositionOnly(Modules/Spawn/MeshInterface/SampleStaticMesh_PositionOnly —
+// 09.21.14절 PU8g4f): StaticMesh 위치만 표본한다(폐기 — Sample Static Mesh 추천).
+inline constexpr AssetId PlumeEngineScriptSampleStaticMesh_PositionOnlyId{
+    Guid{0x0957341b4ee24765ull, 0xaac82e71b9abc04bull}};
+inline constexpr Guid PlumeEngineScriptSampleStaticMesh_PositionOnlyVersionId{
+    0xe9236344ad7344b3ull, 0x893fcd6a5c359b58ull};
+
+// RandomTriCoordinate_StaticMesh(DynamicInputs/DataInterface/RandomTriCoordinate_StaticMesh —
+// 09.21.14절 PU8g4f): StaticMesh의 임의 삼각형 좌표를 만든다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptRandomTriCoordinate_StaticMeshId{
+    Guid{0x3cc2791f6bbf41e8ull, 0xb139a28f00244e6bull}};
+inline constexpr Guid PlumeEngineScriptRandomTriCoordinate_StaticMeshVersionId{
+    0x037d6d45982443d2ull, 0x85c7424ae03fd32eull};
+
+// StaticMeshLocation(Modules/Spawn/Location/StaticMeshLocation — 09.21.14절 PU8g4f): StaticMesh
+// 표면·정점·소켓에서 입자를 만든다.
+inline constexpr AssetId PlumeEngineScriptStaticMeshLocationId{
+    Guid{0xafeb99c05e094792ull, 0x8339d0fbae69b8a9ull}};
+inline constexpr Guid PlumeEngineScriptStaticMeshLocationVersionId{0xac858d9043b745d5ull,
+                                                                   0xa480bd2875f677a0ull};
+
+// StaticMeshVelocity(Modules/Spawn/Velocity/StaticMeshVelocity — 09.21.14절 PU8g4f): StaticMesh
+// 법선과 메시 속도로 속도를 더한다.
+inline constexpr AssetId PlumeEngineScriptStaticMeshVelocityId{
+    Guid{0x4d6d59f95d044112ull, 0x86aacecbafff5a66ull}};
+inline constexpr Guid PlumeEngineScriptStaticMeshVelocityVersionId{0xb9f2b51668ae4784ull,
+                                                                   0xaac7ae594498087full};
+
+// RandomTriCoordinate_SkeletalMesh(DynamicInputs/DataInterface/RandomTriCoordinate_SkeletalMesh —
+// 09.21.14절 PU8g4f): SkeletalMesh의 임의 삼각형 좌표를 만든다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptRandomTriCoordinate_SkeletalMeshId{
+    Guid{0x19e60669f5e44089ull, 0x974154b54924ce3aull}};
+inline constexpr Guid PlumeEngineScriptRandomTriCoordinate_SkeletalMeshVersionId{
+    0xb5d4dc172493489full, 0xb3f3c923bcffec29ull};
+
+// GetVertexCount(DynamicInputs/Meshes/GetVertexCount — 09.21.14절 PU8g4f): SkeletalMesh 정점 수를
+// 낸다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptGetVertexCountId{
+    Guid{0x41480b83db744ca1ull, 0x94107fb59c9f6f39ull}};
+inline constexpr Guid PlumeEngineScriptGetVertexCountVersionId{0x95e26c5a44e04515ull,
+                                                               0xafcb5605bb31276full};
+
+// RandomSpecificBone(DynamicInputs/Meshes/RandomSpecificBone — 09.21.14절 PU8g4f): 지정 뼈 목록에서
+// 임의 뼈를 고른다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptRandomSpecificBoneId{
+    Guid{0xbb4ff82fe4644744ull, 0xbe36b18d81590b7bull}};
+inline constexpr Guid PlumeEngineScriptRandomSpecificBoneVersionId{0x70dce64b3c0148bfull,
+                                                                   0xb1ee476172295879ull};
+
+// RandomSpecificSocket(DynamicInputs/Meshes/RandomSpecificSocket — 09.21.14절 PU8g4f): 지정 소켓
+// 목록에서 임의 소켓의 뼈를 고른다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptRandomSpecificSocketId{
+    Guid{0x3e8f4f330c6948dfull, 0x92b229cca8d34250ull}};
+inline constexpr Guid PlumeEngineScriptRandomSpecificSocketVersionId{0xbba5f2f4fb04403dull,
+                                                                     0xa701b66b90c00f87ull};
+
+// SpecificBone(DynamicInputs/Meshes/SpecificBone — 09.21.14절 PU8g4f): 지정 뼈 목록 번호의 실제 뼈
+// 번호를 낸다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptSpecificBoneId{
+    Guid{0x351467521c1c4540ull, 0xb61beae0d6d23e0cull}};
+inline constexpr Guid PlumeEngineScriptSpecificBoneVersionId{0x90c3dbf097104dffull,
+                                                             0xa8227fdabe18fe7aull};
+
+// SpecificSocket(DynamicInputs/Meshes/SpecificSocket — 09.21.14절 PU8g4f): 지정 소켓 목록 번호의
+// 실제 뼈 번호를 낸다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptSpecificSocketId{
+    Guid{0x3f1c51609280411cull, 0x81006ff50ace16cfull}};
+inline constexpr Guid PlumeEngineScriptSpecificSocketVersionId{0xd51f0d8585cf48a3ull,
+                                                               0x8427bad2f757490bull};
+
+// InitializeTraverseSkeletalMesh(Modules/Mesh/InitializeTraverseSkeletalMesh — 09.21.14절 PU8g4f):
+// SkeletalMesh 표면 따라가기 변수를 준비한다(입자 생성 끝).
+inline constexpr AssetId PlumeEngineScriptInitializeTraverseSkeletalMeshId{
+    Guid{0x161cbfddc2a24d98ull, 0xba9d7de5f2d1ed46ull}};
+inline constexpr Guid PlumeEngineScriptInitializeTraverseSkeletalMeshVersionId{
+    0x28ada6902561496dull, 0x9a55cbe7a8cea6e7ull};
+
+// PrepareTraverseSkeletalMesh(Modules/Mesh/PrepareTraverseSkeletalMesh — 09.21.14절 PU8g4f):
+// SkeletalMesh 표면 따라가기의 이동·찾기 벡터를 셈한다(입자 갱신 끝).
+inline constexpr AssetId PlumeEngineScriptPrepareTraverseSkeletalMeshId{
+    Guid{0x7957dc1b59974601ull, 0xae90b3100fdf14c5ull}};
+inline constexpr Guid PlumeEngineScriptPrepareTraverseSkeletalMeshVersionId{0x603d8a6802884633ull,
+                                                                            0x87fe2e1deceff669ull};
+
+// ApplyTraverseSkeletalMeshUpdate(Modules/Mesh/ApplyTraverseSkeletalMeshUpdate — 09.21.14절
+// PU8g4f): SkeletalMesh 표면 따라가기 결과를 입자 기본 속성에 쓴다.
+inline constexpr AssetId PlumeEngineScriptApplyTraverseSkeletalMeshUpdateId{
+    Guid{0xf289b99fd7d24c9bull, 0xbc322313181e9bf5ull}};
+inline constexpr Guid PlumeEngineScriptApplyTraverseSkeletalMeshUpdateVersionId{
+    0x5c7ab7847a474aebull, 0xb90197ac52cab623ull};
+
+// TraverseSkeletalMesh(Modules/Mesh/TraverseSkeletalMesh — 09.21.14절 PU8g4f): 메시 인접 정보로
+// SkeletalMesh 표면을 따라 걷는다(GPU 전용 함수를 부름).
+inline constexpr AssetId PlumeEngineScriptTraverseSkeletalMeshId{
+    Guid{0x82490218b43b4dbbull, 0x8d924facb9af5fecull}};
+inline constexpr Guid PlumeEngineScriptTraverseSkeletalMeshVersionId{0x37f0d970764e4beaull,
+                                                                     0x8517d3fecfbdf4c8ull};
+
+// SkeletalMeshLocation(Modules/Spawn/Location/V2/SkeletalMeshLocation — 09.21.14절 PU8g4f):
+// SkeletalMesh 뼈·소켓·삼각형·정점에 입자를 두고 표본 값을 낸다.
+inline constexpr AssetId PlumeEngineScriptSkeletalMeshLocationId{
+    Guid{0x485394b312cb4822ull, 0xa8bdbf9288785f0bull}};
+inline constexpr Guid PlumeEngineScriptSkeletalMeshLocationVersionId{0x53a9bc3f87e24593ull,
+                                                                     0xb05afecaeed9e3a8ull};
+
+// Initialize_MeshReproductionSprite(Modules/Spawn/MeshInterface/Initialize_MeshReproductionSprite —
+// 09.21.14절 PU8g4f): SkeletalMesh 임의 삼각형에 맞춘 sprite 크기·UV·정렬을 정한다.
+inline constexpr AssetId PlumeEngineScriptInitialize_MeshReproductionSpriteId{
+    Guid{0x16cb5b7c72d2480dull, 0xa399cec5e4789845ull}};
+inline constexpr Guid PlumeEngineScriptInitialize_MeshReproductionSpriteVersionId{
+    0xa69a088fd1a34abdull, 0xa42a7a396bb399aeull};
+
+// SampleSkeletalMeshSkeleton(Modules/Spawn/MeshInterface/SampleSkeletalMeshSkeleton — 09.21.14절
+// PU8g4f): SkeletalMesh 뼈·소켓 위치를 표본해 입자 속성에 쓴다.
+inline constexpr AssetId PlumeEngineScriptSampleSkeletalMeshSkeletonId{
+    Guid{0x99a1810098ea45cdull, 0x8beadbbc5789cc97ull}};
+inline constexpr Guid PlumeEngineScriptSampleSkeletalMeshSkeletonVersionId{0xa18f7b9c11c94e19ull,
+                                                                           0x95e22f201ec747b0ull};
+
+// SampleSkeletalMeshSurfaceDeprecated(Modules/Spawn/MeshInterface/SampleSkeletalMeshSurface —
+// 09.21.14절 PU8g4f): SkeletalMesh를 표본한다(폐기 — Surface/SampleSkeletalMeshSurface 추천).
+inline constexpr AssetId PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedId{
+    Guid{0x9afd1d2c35ba4823ull, 0xa2ffa14de7850a99ull}};
+inline constexpr Guid PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedVersionId{
+    0x370a041a94024aeeull, 0xb54297a3fe6876e7ull};
+
+// SampleSkeletalMeshSurface(Modules/Spawn/MeshInterface/Surface/SampleSkeletalMeshSurface —
+// 09.21.14절 PU8g4f): SkeletalMesh 표면(삼각형·정점)을 표본해 입자 속성에 쓴다.
+inline constexpr AssetId PlumeEngineScriptSampleSkeletalMeshSurfaceId{
+    Guid{0x9c8a3e8f8d5648c1ull, 0xb49dbaf26d111f9cull}};
+inline constexpr Guid PlumeEngineScriptSampleSkeletalMeshSurfaceVersionId{0x4d30f3111c3d40d4ull,
+                                                                          0x857e86370bcd342bull};
+
+// SampleSkeletalMesh(Modules/Update/MeshInterface/SampleSkeletalMesh — 09.21.14절 PU8g4f): 어느
+// 스택 문맥에서나 SkeletalMesh 뼈·삼각형·정점을 표본한다.
+inline constexpr AssetId PlumeEngineScriptSampleSkeletalMeshId{
+    Guid{0x05dcba9ffd614355ull, 0x88f7562d214e8abcull}};
+inline constexpr Guid PlumeEngineScriptSampleSkeletalMeshVersionId{0x129c066c95d64690ull,
+                                                                   0xa725e9f413ef819dull};
+
+// Update_MeshReproductionSprite(Modules/Update/MeshInterface/Update_MeshReproductionSprite —
+// 09.21.14절 PU8g4f): Initialize Mesh Reproduction Sprite가 고른 삼각형을 따라 sprite를 갱신한다.
+inline constexpr AssetId PlumeEngineScriptUpdate_MeshReproductionSpriteId{
+    Guid{0x54d2c2f37f714a61ull, 0xb00f51634bee1db0ull}};
+inline constexpr Guid PlumeEngineScriptUpdate_MeshReproductionSpriteVersionId{
+    0x07b23f2c42cd4659ull, 0x8e3e0e49d9b2b15aull};
+
+// GetCameraPropertiesGPU(Functions/Camera/GetCameraPropertiesGPU — 09.23.5절 PU8h3): GPU 시점
+// 값에서 카메라 위치·방향을 낸다(ScaleAttributesByCameraDistance의 GPU 길).
+inline constexpr AssetId PlumeEngineScriptGetCameraPropertiesGPUId{
+    Guid{0xe755a3eff8ed4e5cull, 0x8685668b0db35560ull}};
+inline constexpr Guid PlumeEngineScriptGetCameraPropertiesGPUVersionId{0xaf141ad67c5d4c5bull,
+                                                                       0xae85bbd2ee32280cull};
+
+// DistanceToCamera(DynamicInputs/Camera/DistanceToCamera — 09.23.5절 PU8h3): 위치와 지금 카메라
+// 사이 거리를 낸다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptDistanceToCameraId{
+    Guid{0x6c70dc7646ff40f3ull, 0x9fdaf36462c74a79ull}};
+inline constexpr Guid PlumeEngineScriptDistanceToCameraVersionId{0xb0b380cdf82148dfull,
+                                                                 0x9288cd29daf3386eull};
+
+// ScaleAttributesByCameraDistance(Modules/Update/Camera/ScaleAttributesByCameraDistance — 09.23.5절
+// PU8h3): 카메라 거리를 최소·최대 거리로 정규화해(Output.Module.NormalizedCameraDistance) 초기
+// sprite 크기에 최소·최대 배율 사이 값을 곱한다.
+inline constexpr AssetId PlumeEngineScriptScaleAttributesByCameraDistanceId{
+    Guid{0x0178795f1de54216ull, 0xb3ef74c3389fb249ull}};
+inline constexpr Guid PlumeEngineScriptScaleAttributesByCameraDistanceVersionId{
+    0xa55f201448354fb4ull, 0x81b3c3a0c965c9c6ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
+    {PlumeEngineScriptDistanceToCameraId, PlumeEngineScriptDistanceToCameraVersionId,
+     "/Engine/Plume/DynamicInputs/Camera/DistanceToCamera",
+     "SourceArt/Plume/DynamicInputs/Camera/DistanceToCamera.rplumescript"},
+    {PlumeEngineScriptRandomTriCoordinate_SkeletalMeshId,
+     PlumeEngineScriptRandomTriCoordinate_SkeletalMeshVersionId,
+     "/Engine/Plume/DynamicInputs/DataInterface/RandomTriCoordinate_SkeletalMesh",
+     "SourceArt/Plume/DynamicInputs/DataInterface/RandomTriCoordinate_SkeletalMesh.rplumescript"},
+    {PlumeEngineScriptRandomTriCoordinate_StaticMeshId,
+     PlumeEngineScriptRandomTriCoordinate_StaticMeshVersionId,
+     "/Engine/Plume/DynamicInputs/DataInterface/RandomTriCoordinate_StaticMesh",
+     "SourceArt/Plume/DynamicInputs/DataInterface/RandomTriCoordinate_StaticMesh.rplumescript"},
+    {PlumeEngineScriptGetVertexCountId, PlumeEngineScriptGetVertexCountVersionId,
+     "/Engine/Plume/DynamicInputs/Meshes/GetVertexCount",
+     "SourceArt/Plume/DynamicInputs/Meshes/GetVertexCount.rplumescript"},
+    {PlumeEngineScriptRandomSpecificBoneId, PlumeEngineScriptRandomSpecificBoneVersionId,
+     "/Engine/Plume/DynamicInputs/Meshes/RandomSpecificBone",
+     "SourceArt/Plume/DynamicInputs/Meshes/RandomSpecificBone.rplumescript"},
+    {PlumeEngineScriptRandomSpecificSocketId, PlumeEngineScriptRandomSpecificSocketVersionId,
+     "/Engine/Plume/DynamicInputs/Meshes/RandomSpecificSocket",
+     "SourceArt/Plume/DynamicInputs/Meshes/RandomSpecificSocket.rplumescript"},
+    {PlumeEngineScriptSpecificBoneId, PlumeEngineScriptSpecificBoneVersionId,
+     "/Engine/Plume/DynamicInputs/Meshes/SpecificBone",
+     "SourceArt/Plume/DynamicInputs/Meshes/SpecificBone.rplumescript"},
+    {PlumeEngineScriptSpecificSocketId, PlumeEngineScriptSpecificSocketVersionId,
+     "/Engine/Plume/DynamicInputs/Meshes/SpecificSocket",
+     "SourceArt/Plume/DynamicInputs/Meshes/SpecificSocket.rplumescript"},
+    {PlumeEngineScriptCalculateTriangleAreaId, PlumeEngineScriptCalculateTriangleAreaVersionId,
+     "/Engine/Plume/Functions/CalculateTriangleArea",
+     "SourceArt/Plume/Functions/CalculateTriangleArea.rplumescript"},
+    {PlumeEngineScriptGetCameraPropertiesGPUId, PlumeEngineScriptGetCameraPropertiesGPUVersionId,
+     "/Engine/Plume/Functions/Camera/GetCameraPropertiesGPU",
+     "SourceArt/Plume/Functions/Camera/GetCameraPropertiesGPU.rplumescript"},
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
      "/Engine/Plume/Functions/DirectionAndLengthSafe",
      "SourceArt/Plume/Functions/DirectionAndLengthSafe.rplumescript"},
@@ -410,6 +723,12 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptGetRandomInfoId, PlumeEngineScriptGetRandomInfoVersionId,
      "/Engine/Plume/Functions/GetRandomInfo",
      "SourceArt/Plume/Functions/GetRandomInfo.rplumescript"},
+    {PlumeEngineScriptPointPlaneDistanceId, PlumeEngineScriptPointPlaneDistanceVersionId,
+     "/Engine/Plume/Functions/Helpers/PointPlaneDistance",
+     "SourceArt/Plume/Functions/Helpers/PointPlaneDistance.rplumescript"},
+    {PlumeEngineScriptProjectPositionOnPlaneId, PlumeEngineScriptProjectPositionOnPlaneVersionId,
+     "/Engine/Plume/Functions/Helpers/ProjectPositionOnPlane",
+     "SourceArt/Plume/Functions/Helpers/ProjectPositionOnPlane.rplumescript"},
     {PlumeEngineScriptSetBoolByTimerId, PlumeEngineScriptSetBoolByTimerVersionId,
      "/Engine/Plume/Functions/Helpers/SetBoolByTimer",
      "SourceArt/Plume/Functions/Helpers/SetBoolByTimer.rplumescript"},
@@ -435,9 +754,31 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptTransformPositionId, PlumeEngineScriptTransformPositionVersionId,
      "/Engine/Plume/Functions/Localspace/TransformPosition",
      "SourceArt/Plume/Functions/Localspace/TransformPosition.rplumescript"},
+    {PlumeEngineScriptTransformQuaternionId, PlumeEngineScriptTransformQuaternionVersionId,
+     "/Engine/Plume/Functions/Localspace/TransformQuaternion",
+     "SourceArt/Plume/Functions/Localspace/TransformQuaternion.rplumescript"},
     {PlumeEngineScriptTransformVectorId, PlumeEngineScriptTransformVectorVersionId,
      "/Engine/Plume/Functions/Localspace/TransformVector",
      "SourceArt/Plume/Functions/Localspace/TransformVector.rplumescript"},
+    {PlumeEngineScriptFindBarycentricCoordinateId,
+     PlumeEngineScriptFindBarycentricCoordinateVersionId,
+     "/Engine/Plume/Functions/Math/BarycentricCoordinates/FindBarycentricCoordinate",
+     "SourceArt/Plume/Functions/Math/BarycentricCoordinates/"
+     "FindBarycentricCoordinate.rplumescript"},
+    {PlumeEngineScriptTranslateBarycentricEdgeCoordinatesId,
+     PlumeEngineScriptTranslateBarycentricEdgeCoordinatesVersionId,
+     "/Engine/Plume/Functions/Math/BarycentricCoordinates/TranslateBarycentricEdgeCoordinates",
+     "SourceArt/Plume/Functions/Math/BarycentricCoordinates/"
+     "TranslateBarycentricEdgeCoordinates.rplumescript"},
+    {PlumeEngineScriptValidateBarycentricCoordinatesId,
+     PlumeEngineScriptValidateBarycentricCoordinatesVersionId,
+     "/Engine/Plume/Functions/Math/BarycentricCoordinates/ValidateBarycentricCoordinates",
+     "SourceArt/Plume/Functions/Math/BarycentricCoordinates/"
+     "ValidateBarycentricCoordinates.rplumescript"},
+    {PlumeEngineScriptCalculateLinePlaneIntersectionId,
+     PlumeEngineScriptCalculateLinePlaneIntersectionVersionId,
+     "/Engine/Plume/Functions/Math/CalculateLinePlaneIntersection",
+     "SourceArt/Plume/Functions/Math/CalculateLinePlaneIntersection.rplumescript"},
     {PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionId,
      PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionVersionId,
      "/Engine/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection",
@@ -446,6 +787,13 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptCentimeterMeterConversionVersionId,
      "/Engine/Plume/Functions/Math/CentimeterMeterConversion",
      "SourceArt/Plume/Functions/Math/CentimeterMeterConversion.rplumescript"},
+    {PlumeEngineScriptDeriveTriangleInformationId,
+     PlumeEngineScriptDeriveTriangleInformationVersionId,
+     "/Engine/Plume/Functions/Math/DeriveTriangleInformation",
+     "SourceArt/Plume/Functions/Math/DeriveTriangleInformation.rplumescript"},
+    {PlumeEngineScriptNearlyEqualId, PlumeEngineScriptNearlyEqualVersionId,
+     "/Engine/Plume/Functions/Math/NearlyEqual",
+     "SourceArt/Plume/Functions/Math/NearlyEqual.rplumescript"},
     {PlumeEngineScriptSaturateFloatId, PlumeEngineScriptSaturateFloatVersionId,
      "/Engine/Plume/Functions/Math/SaturateFloat",
      "SourceArt/Plume/Functions/Math/SaturateFloat.rplumescript"},
@@ -472,6 +820,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptRandomRangeFloatId, PlumeEngineScriptRandomRangeFloatVersionId,
      "/Engine/Plume/Functions/RandomRangeFloat",
      "SourceArt/Plume/Functions/RandomRangeFloat.rplumescript"},
+    {PlumeEngineScriptRandomRangeIntegerId, PlumeEngineScriptRandomRangeIntegerVersionId,
+     "/Engine/Plume/Functions/RandomRangeInteger",
+     "SourceArt/Plume/Functions/RandomRangeInteger.rplumescript"},
     {PlumeEngineScriptAngleUnitConverterId, PlumeEngineScriptAngleUnitConverterVersionId,
      "/Engine/Plume/Functions/Rotation/AngleUnitConverter",
      "SourceArt/Plume/Functions/Rotation/AngleUnitConverter.rplumescript"},
@@ -498,6 +849,10 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptMultiplyVectorWithQuaternionVersionId,
      "/Engine/Plume/Functions/Rotation/MultiplyVectorWithQuaternion",
      "SourceArt/Plume/Functions/Rotation/MultiplyVectorWithQuaternion.rplumescript"},
+    {PlumeEngineScriptQuaternionToRotationMatrixId,
+     PlumeEngineScriptQuaternionToRotationMatrixVersionId,
+     "/Engine/Plume/Functions/Rotation/QuaternionToRotationMatrix",
+     "SourceArt/Plume/Functions/Rotation/QuaternionToRotationMatrix.rplumescript"},
     {PlumeEngineScriptRotateVector2DId, PlumeEngineScriptRotateVector2DVersionId,
      "/Engine/Plume/Functions/Rotation/RotateVector2D",
      "SourceArt/Plume/Functions/Rotation/RotateVector2D.rplumescript"},
@@ -507,6 +862,14 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptXYZRotationToQuaternionId, PlumeEngineScriptXYZRotationToQuaternionVersionId,
      "/Engine/Plume/Functions/Rotation/XYZRotationToQuaternion",
      "SourceArt/Plume/Functions/Rotation/XYZRotationToQuaternion.rplumescript"},
+    {PlumeEngineScriptSimulationStageIterationInfoId,
+     PlumeEngineScriptSimulationStageIterationInfoVersionId,
+     "/Engine/Plume/Functions/SimulationStageIterationInfo",
+     "SourceArt/Plume/Functions/SimulationStageIterationInfo.rplumescript"},
+    {PlumeEngineScriptFindSkeletalMeshTriangleNormalId,
+     PlumeEngineScriptFindSkeletalMeshTriangleNormalVersionId,
+     "/Engine/Plume/Functions/SkeletalMesh/FindSkeletalMeshTriangleNormal",
+     "SourceArt/Plume/Functions/SkeletalMesh/FindSkeletalMeshTriangleNormal.rplumescript"},
     {PlumeEngineScriptSphericalToCartesianCoordinatesId,
      PlumeEngineScriptSphericalToCartesianCoordinatesVersionId,
      "/Engine/Plume/Functions/SphericalToCartesianCoordinates",
@@ -535,6 +898,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDistanceBasedFalloffId, PlumeEngineScriptDistanceBasedFalloffVersionId,
      "/Engine/Plume/Functions/V2/DistanceBasedFalloff",
      "SourceArt/Plume/Functions/V2/DistanceBasedFalloff.rplumescript"},
+    {PlumeEngineScriptFindPlaneNormalId, PlumeEngineScriptFindPlaneNormalVersionId,
+     "/Engine/Plume/Functions/V2/FindPlaneNormal",
+     "SourceArt/Plume/Functions/V2/FindPlaneNormal.rplumescript"},
     {PlumeEngineScriptRemapRangeId, PlumeEngineScriptRemapRangeVersionId,
      "/Engine/Plume/Functions/V2/RemapRange",
      "SourceArt/Plume/Functions/V2/RemapRange.rplumescript"},
@@ -552,6 +918,21 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptExportParticleDataToBlueprintVersionId,
      "/Engine/Plume/Modules/ExportParticleData/ExportParticleDataToBlueprint",
      "SourceArt/Plume/Modules/ExportParticleData/ExportParticleDataToBlueprint.rplumescript"},
+    {PlumeEngineScriptApplyTraverseSkeletalMeshUpdateId,
+     PlumeEngineScriptApplyTraverseSkeletalMeshUpdateVersionId,
+     "/Engine/Plume/Modules/Mesh/ApplyTraverseSkeletalMeshUpdate",
+     "SourceArt/Plume/Modules/Mesh/ApplyTraverseSkeletalMeshUpdate.rplumescript"},
+    {PlumeEngineScriptInitializeTraverseSkeletalMeshId,
+     PlumeEngineScriptInitializeTraverseSkeletalMeshVersionId,
+     "/Engine/Plume/Modules/Mesh/InitializeTraverseSkeletalMesh",
+     "SourceArt/Plume/Modules/Mesh/InitializeTraverseSkeletalMesh.rplumescript"},
+    {PlumeEngineScriptPrepareTraverseSkeletalMeshId,
+     PlumeEngineScriptPrepareTraverseSkeletalMeshVersionId,
+     "/Engine/Plume/Modules/Mesh/PrepareTraverseSkeletalMesh",
+     "SourceArt/Plume/Modules/Mesh/PrepareTraverseSkeletalMesh.rplumescript"},
+    {PlumeEngineScriptTraverseSkeletalMeshId, PlumeEngineScriptTraverseSkeletalMeshVersionId,
+     "/Engine/Plume/Modules/Mesh/TraverseSkeletalMesh",
+     "SourceArt/Plume/Modules/Mesh/TraverseSkeletalMesh.rplumescript"},
     {PlumeEngineScriptApplyRotationVectorId, PlumeEngineScriptApplyRotationVectorVersionId,
      "/Engine/Plume/Modules/Solvers/ApplyRotationVector",
      "SourceArt/Plume/Modules/Solvers/ApplyRotationVector.rplumescript"},
@@ -561,15 +942,51 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
      "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
      "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},
+    {PlumeEngineScriptStaticMeshLocationId, PlumeEngineScriptStaticMeshLocationVersionId,
+     "/Engine/Plume/Modules/Spawn/Location/StaticMeshLocation",
+     "SourceArt/Plume/Modules/Spawn/Location/StaticMeshLocation.rplumescript"},
     {PlumeEngineScriptShapeLocationId, PlumeEngineScriptShapeLocationVersionId,
      "/Engine/Plume/Modules/Spawn/Location/V2/ShapeLocation",
      "SourceArt/Plume/Modules/Spawn/Location/V2/ShapeLocation.rplumescript"},
+    {PlumeEngineScriptSkeletalMeshLocationId, PlumeEngineScriptSkeletalMeshLocationVersionId,
+     "/Engine/Plume/Modules/Spawn/Location/V2/SkeletalMeshLocation",
+     "SourceArt/Plume/Modules/Spawn/Location/V2/SkeletalMeshLocation.rplumescript"},
+    {PlumeEngineScriptInitialize_MeshReproductionSpriteId,
+     PlumeEngineScriptInitialize_MeshReproductionSpriteVersionId,
+     "/Engine/Plume/Modules/Spawn/MeshInterface/Initialize_MeshReproductionSprite",
+     "SourceArt/Plume/Modules/Spawn/MeshInterface/Initialize_MeshReproductionSprite.rplumescript"},
+    {PlumeEngineScriptSampleSkeletalMeshSkeletonId,
+     PlumeEngineScriptSampleSkeletalMeshSkeletonVersionId,
+     "/Engine/Plume/Modules/Spawn/MeshInterface/SampleSkeletalMeshSkeleton",
+     "SourceArt/Plume/Modules/Spawn/MeshInterface/SampleSkeletalMeshSkeleton.rplumescript"},
+    {PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedId,
+     PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedVersionId,
+     "/Engine/Plume/Modules/Spawn/MeshInterface/SampleSkeletalMeshSurface",
+     "SourceArt/Plume/Modules/Spawn/MeshInterface/SampleSkeletalMeshSurface.rplumescript"},
+    {PlumeEngineScriptSampleStaticMeshId, PlumeEngineScriptSampleStaticMeshVersionId,
+     "/Engine/Plume/Modules/Spawn/MeshInterface/SampleStaticMesh",
+     "SourceArt/Plume/Modules/Spawn/MeshInterface/SampleStaticMesh.rplumescript"},
+    {PlumeEngineScriptSampleStaticMesh_PositionOnlyId,
+     PlumeEngineScriptSampleStaticMesh_PositionOnlyVersionId,
+     "/Engine/Plume/Modules/Spawn/MeshInterface/SampleStaticMesh_PositionOnly",
+     "SourceArt/Plume/Modules/Spawn/MeshInterface/SampleStaticMesh_PositionOnly.rplumescript"},
+    {PlumeEngineScriptSampleSkeletalMeshSurfaceId,
+     PlumeEngineScriptSampleSkeletalMeshSurfaceVersionId,
+     "/Engine/Plume/Modules/Spawn/MeshInterface/Surface/SampleSkeletalMeshSurface",
+     "SourceArt/Plume/Modules/Spawn/MeshInterface/Surface/SampleSkeletalMeshSurface.rplumescript"},
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
+    {PlumeEngineScriptStaticMeshVelocityId, PlumeEngineScriptStaticMeshVelocityVersionId,
+     "/Engine/Plume/Modules/Spawn/Velocity/StaticMeshVelocity",
+     "SourceArt/Plume/Modules/Spawn/Velocity/StaticMeshVelocity.rplumescript"},
     {PlumeEngineScriptSystemStateId, PlumeEngineScriptSystemStateVersionId,
      "/Engine/Plume/Modules/System/SystemState",
      "SourceArt/Plume/Modules/System/SystemState.rplumescript"},
+    {PlumeEngineScriptScaleAttributesByCameraDistanceId,
+     PlumeEngineScriptScaleAttributesByCameraDistanceVersionId,
+     "/Engine/Plume/Modules/Update/Camera/ScaleAttributesByCameraDistance",
+     "SourceArt/Plume/Modules/Update/Camera/ScaleAttributesByCameraDistance.rplumescript"},
     {PlumeEngineScriptScaleColorId, PlumeEngineScriptScaleColorVersionId,
      "/Engine/Plume/Modules/Update/Color/ScaleColor",
      "SourceArt/Plume/Modules/Update/Color/ScaleColor.rplumescript"},
@@ -582,6 +999,13 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptParticleStateId, PlumeEngineScriptParticleStateVersionId,
      "/Engine/Plume/Modules/Update/Lifetime/ParticleState",
      "SourceArt/Plume/Modules/Update/Lifetime/ParticleState.rplumescript"},
+    {PlumeEngineScriptSampleSkeletalMeshId, PlumeEngineScriptSampleSkeletalMeshVersionId,
+     "/Engine/Plume/Modules/Update/MeshInterface/SampleSkeletalMesh",
+     "SourceArt/Plume/Modules/Update/MeshInterface/SampleSkeletalMesh.rplumescript"},
+    {PlumeEngineScriptUpdate_MeshReproductionSpriteId,
+     PlumeEngineScriptUpdate_MeshReproductionSpriteVersionId,
+     "/Engine/Plume/Modules/Update/MeshInterface/Update_MeshReproductionSprite",
+     "SourceArt/Plume/Modules/Update/MeshInterface/Update_MeshReproductionSprite.rplumescript"},
     {PlumeEngineScriptSpriteRotationRateId, PlumeEngineScriptSpriteRotationRateVersionId,
      "/Engine/Plume/Modules/Update/Orientation/SpriteRotationRate",
      "SourceArt/Plume/Modules/Update/Orientation/SpriteRotationRate.rplumescript"},

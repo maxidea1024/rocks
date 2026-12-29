@@ -11,6 +11,7 @@
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/Streaming/StreamingSource.h>
@@ -145,14 +146,13 @@ struct StreamedTryout {
                                              editor.base.session.Packages(), body);
     }
 
+    // 조명 등록부는 늘 있다(에디터에서는 모듈이 넣는다). withSubsystem은 스트리밍할 Subsystem이다.
     bool Play(bool withSubsystem, EngineLoopHooks* hooks = nullptr) noexcept {
-        static const WorldSubsystemType types[] = {LevelLoader::Type(),
-                                                   WorldStreamingSubsystem::Type()};
+        static const WorldSubsystemType types[] = {
+            LevelLightingRegistry::Type(), LevelLoader::Type(), WorldStreamingSubsystem::Type()};
         TryoutStartArgs args = SessionArgs(1);
         args.hooks = hooks;
-        if (withSubsystem) {
-            args.game.worldSubsystems = Span<const WorldSubsystemType>(types);
-        }
+        args.game.worldSubsystems = Span<const WorldSubsystemType>(types, withSubsystem ? 3 : 1);
 
         if (!session.Start(Move(args), Move(body))) {
             return false;
@@ -405,6 +405,33 @@ TEST(TryoutStreaming_LoadsWholeLevelWhenOff) {
         for (uint32 index = 0; index < FarCells; ++index) {
             CHECK(tryout.CountScore(FirstFarScore + static_cast<int32>(index)) == 1);
         }
+    }
+}
+
+// 본문에 합친 레벨 인스턴스를 조명 등록부에 알린다. 스트리밍할 Subsystem이 없어 통째로 올려도
+// 본문은 합친 것이다. 스트리밍을 끈 레벨에는 합친 것이 없다.
+TEST(TryoutStreaming_TellsLightingEmbeddedInstances) {
+    constexpr Guid Instance{0x54525949ull, 0x1ull};
+    struct Case {
+        bool isStreamed = false;
+        bool hasSubsystem = false;
+    };
+
+    for (const auto [streamed, hasSubsystem] :
+         {Case{true, true}, Case{true, false}, Case{false, true}}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        StreamedTryout tryout(env);
+        REQUIRE(tryout.ready && tryout.Encode(streamed));
+        if (streamed) {
+            REQUIRE(tryout.body.streaming.embeddedInstances.TryPushBack(Instance));
+        }
+
+        REQUIRE(tryout.Play(hasSubsystem));
+        auto* lighting = tryout.GameWorld()->GetSubsystem<LevelLightingRegistry>();
+        REQUIRE(lighting != nullptr);
+        REQUIRE(lighting->EmbeddedInstances().Size() == (streamed ? 1u : 0u));
+        CHECK((!streamed || lighting->EmbeddedInstances()[0] == Instance));
     }
 }
 

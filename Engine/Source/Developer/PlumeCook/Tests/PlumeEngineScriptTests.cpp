@@ -39,28 +39,97 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // Spawn Rate 1 — Random Range Float, Spawn Burst Instantaneous 1 — Calculate Random Range Float,
 // 06.12.23절 PU4f5b + Emitter State 10 — Emitter Change State 9, 포트 호출 SampleCurve 1,
 // 06.12.24절 PU4f5c + System State 5 — System Change State 5, 06.12.25절 PU4f5d + Export Particle
-// Data To Blueprint 2 — Set Bool By Timer, 포트 호출 ExportParticleData 1, 09.15절 PU8f4).
-constexpr usize EngineScriptCallNodes = 201;
+// Data To Blueprint 2 — Set Bool By Timer, 포트 호출 ExportParticleData 1, 09.15절 PU8f4 + 메시
+// 표본 원본 37개 249 — 스크립트 호출 91, StaticMesh·SkeletalMesh 포트 호출 158, 09.21.14절 PU8g4f).
+constexpr usize EngineScriptCallNodes = 458;
 // 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3·06.12.19절)의
 // 함수·포트 타입 쌍과 쌍마다의 호출 수다(포트 타입은 엔진 포트 class 이름 — 렌더러 정보는 PU8f3부터
 // SpriteRendererInfoPort·MeshRendererInfoPort, 09.14.8절). Initialize Particle 메시 수 2, Shape
 // Location Lathe 곡선 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브
 // 2와 Emitter State 생성 수 배율 커브 1, Scale Color 커브 1, Scale Sprite Size Non-Uniform Curve 1,
 // SubUV Animation 렌더러 정보 4(Sprite·Mesh 각 2 — 두 쌍), Export Particle Data To Blueprint의
-// Export 1(09.15절)이다.
+// Export 1(09.15절), 메시 표본 원본 37개의 StaticMesh·SkeletalMesh 포트 함수(09.21.14절 — 원본에서
+// 센 값), Distance To Camera·Scale Attributes By Camera Distance의 Camera 포트 각 1(09.23.5절)이다.
 struct EngineScriptPort {
     StringView function;
     StringView portType;
     usize calls;
 };
 
-constexpr EngineScriptPort EngineScriptPorts[] = {{"GetNumMeshes", "MeshRendererInfoPort", 2},
-                                                  {"SampleCurve", "CurvePort", 6},
-                                                  {"SampleColorCurve", "ColorCurvePort", 1},
-                                                  {"SampleVector2DCurve", "Vector2CurvePort", 1},
-                                                  {"GetSubUVDetails", "SpriteRendererInfoPort", 2},
-                                                  {"GetSubUVDetails", "MeshRendererInfoPort", 2},
-                                                  {"ExportParticleData", "ExportPort", 1}};
+constexpr EngineScriptPort EngineScriptPorts[] = {
+    {"GetNumMeshes", "MeshRendererInfoPort", 2},
+    {"SampleCurve", "CurvePort", 6},
+    {"SampleColorCurve", "ColorCurvePort", 1},
+    {"SampleVector2DCurve", "Vector2CurvePort", 1},
+    {"GetSubUVDetails", "SpriteRendererInfoPort", 2},
+    {"GetSubUVDetails", "MeshRendererInfoPort", 2},
+    {"ExportParticleData", "ExportPort", 1},
+    {"DeprecatedGetTriPosition", "StaticMeshPort", 1},
+    {"DeprecatedGetTriPositionAndVelocityWS", "StaticMeshPort", 1},
+    {"DeprecatedRandomTriCoord", "StaticMeshPort", 3},
+    {"GetFilteredSocket", "StaticMeshPort", 1},
+    {"GetFilteredTriangleAt", "StaticMeshPort", 1},
+    {"GetPreSkinnedLocalBounds", "StaticMeshPort", 1},
+    {"GetSectionTriangleAt", "StaticMeshPort", 1},
+    {"GetSocketTransform", "StaticMeshPort", 2},
+    {"GetSocketTransformWS", "StaticMeshPort", 1},
+    {"GetSocketTransformWSInterpolated", "StaticMeshPort", 1},
+    {"GetTriangle", "StaticMeshPort", 3},
+    {"GetTriangleColor", "StaticMeshPort", 2},
+    {"GetTriangleUV", "StaticMeshPort", 2},
+    {"GetTriangleWS", "StaticMeshPort", 2},
+    {"GetTriangleWSInterpolated", "StaticMeshPort", 1},
+    {"GetVertex", "StaticMeshPort", 1},
+    {"GetVertexColor", "StaticMeshPort", 1},
+    {"GetVertexUV", "StaticMeshPort", 1},
+    {"GetVertexWS", "StaticMeshPort", 1},
+    {"IsValidTriangle", "StaticMeshPort", 1},
+    {"RandomFilteredSocket", "StaticMeshPort", 1},
+    {"RandomFilteredTriangle", "StaticMeshPort", 1},
+    {"RandomSocket", "StaticMeshPort", 1},
+    {"RandomTriangle", "StaticMeshPort", 3},
+    {"RandomUnfilteredSocket", "StaticMeshPort", 1},
+    {"RandomVertex", "StaticMeshPort", 1},
+    {"GetFilteredBone", "SkeletalMeshPort", 4},
+    {"GetFilteredBoneCount", "SkeletalMeshPort", 1},
+    {"GetFilteredSocket", "SkeletalMeshPort", 4},
+    {"GetFilteredSocketCount", "SkeletalMeshPort", 1},
+    {"GetFilteredSocketOrBone", "SkeletalMeshPort", 2},
+    {"GetFilteredTriangle", "SkeletalMeshPort", 2},
+    {"GetFilteredVertex", "SkeletalMeshPort", 2},
+    {"GetFilteredVertexCount", "SkeletalMeshPort", 1},
+    {"GetPreSkinnedLocalBounds", "SkeletalMeshPort", 2},
+    {"GetSkinnedBoneData", "SkeletalMeshPort", 3},
+    {"GetSkinnedBoneDataInterpolated", "SkeletalMeshPort", 3},
+    {"GetSkinnedBoneDataWS", "SkeletalMeshPort", 3},
+    {"GetSkinnedBoneDataWSInterpolated", "SkeletalMeshPort", 3},
+    {"GetSkinnedTriangleData", "SkeletalMeshPort", 4},
+    {"GetSkinnedTriangleDataInterpolated", "SkeletalMeshPort", 4},
+    {"GetSkinnedTriangleDataWS", "SkeletalMeshPort", 10},
+    {"GetSkinnedTriangleDataWSInterpolated", "SkeletalMeshPort", 4},
+    {"GetSkinnedVertexData", "SkeletalMeshPort", 3},
+    {"GetSkinnedVertexDataWS", "SkeletalMeshPort", 9},
+    {"GetTriColor", "SkeletalMeshPort", 5},
+    {"GetTriCoordVertices", "SkeletalMeshPort", 2},
+    {"GetTriUV", "SkeletalMeshPort", 9},
+    {"GetTriangleData", "SkeletalMeshPort", 2},
+    {"GetTriangleNeighbor", "SkeletalMeshPort", 1},
+    {"GetUnfilteredBone", "SkeletalMeshPort", 2},
+    {"GetVertexColor", "SkeletalMeshPort", 3},
+    {"GetVertexData", "SkeletalMeshPort", 2},
+    {"GetVertexUV", "SkeletalMeshPort", 3},
+    {"RandomBone", "SkeletalMeshPort", 2},
+    {"RandomFilteredBone", "SkeletalMeshPort", 3},
+    {"RandomFilteredSocket", "SkeletalMeshPort", 3},
+    {"RandomFilteredSocketOrBone", "SkeletalMeshPort", 2},
+    {"RandomFilteredTriangle", "SkeletalMeshPort", 2},
+    {"RandomFilteredVertex", "SkeletalMeshPort", 3},
+    {"RandomTriCoord", "SkeletalMeshPort", 5},
+    {"RandomTriangle", "SkeletalMeshPort", 4},
+    {"RandomUnfilteredBone", "SkeletalMeshPort", 2},
+    {"RandomVertex", "SkeletalMeshPort", 2},
+    {"GetCameraPropertiesCPU/GPU", "CameraPort", 2},
+};
 constexpr usize EngineScriptPortCount = sizeof(EngineScriptPorts) / sizeof(EngineScriptPorts[0]);
 
 // ids에 id가 이미 있는가(없으면 더한다).
@@ -193,7 +262,9 @@ TEST(PlumeCook_EngineScriptSources) {
     // Velocity의 여섯(PU4f3d), Scale Color의 하나와 Scale Sprite Size의 둘(포트 호출 — PU4f4a),
     // SubUV Animation의 아홉(스크립트 셋·포트 여섯 — PU4f4b), Random Range Float·Spawn Rate·Spawn
     // Burst Instantaneous 각 하나(PU4f5b), Export Particle Data To Blueprint의 둘(포트 호출 하나 —
-    // PU8f4)이다. 부르는 스크립트가 들어오면 이 수가 는다.
+    // PU8f4), 메시 표본 원본 37개의 249(PU8g4f), 카메라 거리 원본 둘의 여덟(각 넷 — 포트 호출 하나·
+    // 스크립트 호출 셋, Get Camera Properties GPU는 호출 없음 — PU8h3)이다. 부르는 스크립트가
+    // 들어오면 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
     for (usize port = 0; port < EngineScriptPortCount; ++port) {
         CHECK(portCalls[port] == EngineScriptPorts[port].calls);

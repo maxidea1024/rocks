@@ -62,17 +62,17 @@ Result<Array<uint8>> LevelNavigationSplit::MainData() const noexcept {
     return WriteNavMainData(data_);
 }
 
-Result<Array<uint8>> LevelNavigationSplit::CellData(const StreamingCellPlan& cell) const noexcept {
-    if (cell.regions.IsEmpty()) {
+Result<Array<uint8>> LevelNavigationSplit::CellData(Span<const uint32> regions) const noexcept {
+    if (regions.IsEmpty()) {
         return Result<Array<uint8>>::Success(Array<uint8>(NavigationAllocator()));
     }
 
     Array<const NavTileChunk*> placed(NavigationAllocator());
-    if (auto reserved = placed.TryReserve(cell.regions.Size()); !reserved) {
+    if (auto reserved = placed.TryReserve(regions.Size()); !reserved) {
         return Result<Array<uint8>>::Failure(reserved.Error());
     }
 
-    for (const uint32 region : cell.regions) {
+    for (const uint32 region : regions) {
         (void)placed.TryPushBack(&chunks_[region]);
     }
 

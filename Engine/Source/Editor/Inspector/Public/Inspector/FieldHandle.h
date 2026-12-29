@@ -304,8 +304,9 @@ public:
 
     // 객체를 가리키는 행의 지금 값이다. 객체 참조 행(ObjectReference·WeakObjectReference)과 엔티티
     // 참조 행(SoftEntityId — 29장 ST6d16)을 같은 모양으로 읽는다. 엔티티 참조는 대상마다 자기
-    // Level 기준으로 푼다. 오류: 없는 행 NotFound, 객체를 가리키는 행이 아니거나 World 문서가 아닌
-    // 곳의 엔티티 참조 Unsupported, 읽기 실패는 그 오류다.
+    // Level 기준으로 푼다. 객체 참조가 가리키던 객체를 지웠으면 빈 값이다. 오류: 없는 행 NotFound,
+    // 객체를 가리키는 행이 아니거나 World 문서가 아닌 곳의 엔티티 참조 Unsupported, 읽기 실패는 그
+    // 오류다.
     //
     // 사용 예:
     //   auto value = handle.ReadReference();

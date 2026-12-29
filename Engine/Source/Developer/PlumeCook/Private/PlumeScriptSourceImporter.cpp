@@ -67,9 +67,23 @@ constexpr StringView ScriptSourceReservedScript[] = {"versions", "exposedVersion
 constexpr StringView ScriptSourceReservedVersion[] = {"graph", "graphLayout", "variables",
                                                       "portDefaults"};
 constexpr StringView ScriptSourceVersionPaths[] = {"version", "version.id"};
-// Text 칸이다(PlumeScriptVersion의 최상위 Text 필드 전부 — 결정적 id의 Localized로 둔다).
-constexpr StringView ScriptSourceTextFields[] = {"category", "description", "keywords",
-                                                 "changeNote"};
+// Text 칸 하나다: 원본 철자와 PlumeScriptVersion 필드.
+struct ScriptSourceTextField {
+    StringView name;
+    Text PlumeScriptVersion::* member = nullptr;
+};
+
+// Text 칸이다(PlumeScriptVersion의 최상위 Text 필드 전부 — 결정적 id의 Localized로 둔다, 06.12.13).
+// 필드는 이 표로만 찾는다(표에 없는 이름은 오류 — 9.21.14절 PUD392).
+constexpr ScriptSourceTextField ScriptSourceTextFields[] = {
+    {"category", &PlumeScriptVersion::category},
+    {"description", &PlumeScriptVersion::description},
+    {"keywords", &PlumeScriptVersion::keywords},
+    {"changeNote", &PlumeScriptVersion::changeNote},
+    {"deprecationNote", &PlumeScriptVersion::deprecationNote},
+    {"experimentalNote", &PlumeScriptVersion::experimentalNote},
+    {"usageNote", &PlumeScriptVersion::usageNote},
+};
 // 안쪽 Text 칸(모듈 의존 설명)의 필드 경로 조각이다: moduleDependencies[<의존 id>].description.
 constexpr StringView ScriptSourceDependencyField = "moduleDependencies";
 constexpr StringView ScriptSourceDependencyText = "description";
@@ -115,14 +129,25 @@ bool ScriptSourceVersionReserved(StringView path) noexcept {
 }
 
 // path가 최상위 Text 칸이면 그 필드 이름(정해진 철자)이다. 아니면 빈 값이다.
-StringView ScriptSourceTextField(StringView path) noexcept {
-    for (const StringView field : ScriptSourceTextFields) {
-        if (EqualsIgnoringAsciiCase(path, field)) {
-            return field;
+StringView ScriptSourceTextFieldName(StringView path) noexcept {
+    for (const ScriptSourceTextField& field : ScriptSourceTextFields) {
+        if (EqualsIgnoringAsciiCase(path, field.name)) {
+            return field.name;
         }
     }
 
     return StringView();
+}
+
+// 정해진 철자 name의 Text 필드다. 표에 없으면 null이다.
+Text PlumeScriptVersion::* ScriptSourceTextMember(StringView name) noexcept {
+    for (const ScriptSourceTextField& field : ScriptSourceTextFields) {
+        if (name == field.name) {
+            return field.member;
+        }
+    }
+
+    return nullptr;
 }
 
 // 속성 값의 대입 텍스트다(asset-set 값 표기 — 문자열은 그대로, 수는 원문 토큰, 불은 true/false).
@@ -363,7 +388,7 @@ Result<void> ScriptSourceSplit(AssetImportContext& context, const JsonValue& obj
             continue;
         }
 
-        const StringView field = textFields ? ScriptSourceTextField(path) : StringView();
+        const StringView field = textFields ? ScriptSourceTextFieldName(path) : StringView();
         if (!field.IsEmpty()) {
             const JsonValue value = object.ValueAt(index);
             if (!value.IsString()) {
@@ -501,11 +526,12 @@ Result<void> ScriptSourceWriteTexts(AssetImportContext& context, PlumeScriptVers
             return ScriptSourceTextFail(context, made.Error(), text.detail);
         }
 
-        Text* target = text.field == "category"      ? &value.category
-                       : text.field == "description" ? &value.description
-                       : text.field == "keywords"    ? &value.keywords
-                                                     : &value.changeNote;
-        *target = Move(made.Value());
+        Text PlumeScriptVersion::* member = ScriptSourceTextMember(text.field);
+        if (member == nullptr) {
+            return ScriptSourceFail(context, "a text property has no text field", text.detail);
+        }
+
+        value.*member = Move(made.Value());
     }
 
     // 의존 설명의 키는 의존 이름이다(같은 이름 n번째는 #n — UE는 이름이 비거나 겹치는 의존을 막지

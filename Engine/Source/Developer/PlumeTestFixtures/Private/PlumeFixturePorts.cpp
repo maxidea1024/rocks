@@ -82,6 +82,16 @@ constexpr PlumePortSpecifier MarkSpecifiers[] = {
     {"Identifier", ""},
 };
 
+// MakeCoord·ReadCoord 입출력이다(포트 함수 struct 출력 → struct 입력 연결 시험 — 09.21.6절
+// PU8g4c 리뷰 R).
+constexpr PlumePortArgument MakeCoordInputs[] = {
+    {"value", "float", {"Plume.Fixture.MakeCoord.Value", "Value"}, {}, {}},
+};
+
+constexpr PlumePortArgument CoordArguments[] = {
+    {"Coord", "PlumeMeshTriCoordinate", {"Plume.Fixture.Coord", "Triangle coordinate"}, {}, {}},
+};
+
 // Tick 포트 함수 입출력이다(9.10.9절 — 인스턴스 데이터 시험).
 constexpr PlumePortArgument TickScaleInputs[] = {
     {"value", "float", {"Plume.FixtureTick.Scale.Value", "Value to scale"}, {}, {}},
@@ -206,6 +216,26 @@ const PlumePortFunction FixtureFunctions[] = {
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter},
+    {.name = "MakeCoord",
+     .inputs = MakeCoordInputs,
+     .outputs = CoordArguments,
+     .specifiers = {},
+     .description = {"Plume.Fixture.MakeCoord", "Makes a triangle coordinate from the value"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "ReadCoord",
+     .inputs = CoordArguments,
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.ReadCoord", "Folds a triangle coordinate into one value"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
 };
 
 constexpr PlumePortArgument OtherOutputs[] = {
@@ -417,7 +447,9 @@ const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {
                                          .upgrade = plume_fixture_ports::FixtureUpgrade,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,
-                                         .classFlags = PlumePortClassFlags::None};
+                                         .classFlags = PlumePortClassFlags::None,
+                                         .issueKinds = {},
+                                         .collectIssues = nullptr};
     return desc;
 }
 
@@ -429,21 +461,25 @@ const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,
-                                         .classFlags = PlumePortClassFlags::None};
+                                         .classFlags = PlumePortClassFlags::None,
+                                         .issueKinds = {},
+                                         .collectIssues = nullptr};
     return desc;
 }
 
 const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
-    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureTickPort>(),
-                                         .memberPinName = "Tick",
-                                         .functions = plume_fixture_ports::TickFunctions,
-                                         .targets = PlumePortTargets::Cpu,
-                                         .upgrade = nullptr,
-                                         .instanceDataSize = PlumeFixtureTickDataSize,
-                                         .runtime = PlumePortRuntimeFlags::PreTick |
-                                                    PlumePortRuntimeFlags::PostTick |
-                                                    PlumePortRuntimeFlags::TickGroups,
-                                         .classFlags = PlumePortClassFlags::None};
+    static const PlumePortClassDesc desc{
+        .objectType = TypeIdOf<PlumeFixtureTickPort>(),
+        .memberPinName = "Tick",
+        .functions = plume_fixture_ports::TickFunctions,
+        .targets = PlumePortTargets::Cpu,
+        .upgrade = nullptr,
+        .instanceDataSize = PlumeFixtureTickDataSize,
+        .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
+                   PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::FrameEnd,
+        .classFlags = PlumePortClassFlags::None,
+        .issueKinds = {},
+        .collectIssues = nullptr};
     return desc;
 }
 
@@ -457,7 +493,9 @@ const PlumePortClassDesc& PlumeFixtureRefreshPortDesc() noexcept {
         .instanceDataSize = PlumeFixtureTickDataSize,
         .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
                    PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::RefreshInPlace,
-        .classFlags = PlumePortClassFlags::None};
+        .classFlags = PlumePortClassFlags::None,
+        .issueKinds = {},
+        .collectIssues = nullptr};
     return desc;
 }
 

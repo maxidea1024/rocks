@@ -470,8 +470,7 @@ bool ScrollView::GetThumb(Vec2& position, Vec2& size) const noexcept {
         return false;
     }
 
-    const float proportional = length * GetViewFraction();
-    const float thumbLength = math::Min(length, math::Max(MinScrollThumbLength, proportional));
+    const float thumbLength = ScrollThumbLength(length, GetViewFraction());
     const float thickness = math::Min(thickness_, cross);
     const float start = maxOffset_ > 0 ? (length - thumbLength) * offset_ / maxOffset_ : 0;
     position = trackPosition + (vertical ? Vec2(0, start) : Vec2(start, 0));
@@ -519,6 +518,16 @@ bool ScrollView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
 
     RequestScrollIntoView(child, ScrollIntoViewAlignment::Nearest);
     return true;
+}
+
+bool ScrollView::ScrollsAlong(FocusDirection direction) const noexcept {
+    if (maxOffset_ <= 0) {
+        return false;
+    }
+
+    return direction_ == StackDirection::Vertical
+               ? direction == FocusDirection::Up || direction == FocusDirection::Down
+               : direction == FocusDirection::Left || direction == FocusDirection::Right;
 }
 
 } // namespace rocks::ui

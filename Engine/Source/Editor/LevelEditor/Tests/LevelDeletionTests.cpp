@@ -1,3 +1,4 @@
+#include "../Private/LevelScript/LevelScriptFields.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Selection/LevelDeletion.h"
 #include "LevelScriptStageTestSupport.h"
@@ -177,10 +178,17 @@ TEST(LevelDeletion_AsksForAReferencedActor) {
     REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
     CHECK(!bench.Exists(gate));
     CHECK(bench.stage.bench.Records() == records + 1);
-    // 객체 참조는 되돌리면 다시 이어진다.
+    // 객체 참조는 빈 값으로 읽히고, 되돌리면 다시 이어진다.
+    const auto pointed = [&bench]() noexcept {
+        auto read = editor::ReadLevelScriptField(bench.Edited(), bench.stage.bench.Script(),
+                                                 StageGateId, bench.stage.allocator);
+        CHECK(read);
+        return read ? read.Value() : ObjectHandle{};
+    };
+    CHECK(pointed().IsNull());
     bench.Undo();
     CHECK(bench.Exists(gate));
-    CHECK(bench.stage.Pointed() == gate);
+    CHECK(pointed() == gate);
 }
 
 TEST(LevelDeletion_ClearsSavedReferences) {

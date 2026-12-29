@@ -10,7 +10,6 @@ class UiWindowSet;
 
 namespace rocks::editor {
 
-class AssetKindRegistry;
 class ShellAssetEditors;
 class ShellAssets;
 class ShellMissingReferences;
@@ -21,8 +20,7 @@ class ShellMissingReferences;
 // MissingReferences.ppm에 쓴다. Cancel은 dirty로 두고, Remove and Save는 저장한다. 실패한 검사마다
 // Error 로그를 남기고 거짓이다. 끝나면 창이 닫혀 있다.
 bool RunMissingReferencesSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
-                                  ShellAssets& assets, AssetKindRegistry& kinds,
-                                  ShellAssetEditors& assetEditors,
+                                  ShellAssets& assets, ShellAssetEditors& assetEditors,
                                   ShellMissingReferences& missing) noexcept;
 
 } // namespace rocks::editor

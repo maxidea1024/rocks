@@ -10,8 +10,9 @@
 // 컴파일 메시지 byte다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e4b — 캐시 원소의 messages). 결과 형식과 같은 기본 꼴(little-endian uint32, 문자열은
 // uint32 길이 + UTF-8, 4 byte 정렬)로 판·수·메시지마다 {severity, code, subject, node, pin, line,
-// column, emitter, role, callPath 수, callPath Guid들}을 쓴다(판 2 — PU4e5 위치). pin은 이름 pool
-// 글로 쓰고 읽을 때 같은 pool에 넣는다.
+// column, emitter, role, callPath 수, callPath Guid들, detail, suggestion}을 쓴다(판 2 — PU4e5
+// 위치, 판 3 — detail·suggestion, 09.21.14절 PUD397). pin은 이름 pool 글로 쓰고 읽을 때 같은
+// pool에 넣는다.
 //
 // 사용 예:
 //   Array<uint8> bytes(allocator);
@@ -23,7 +24,7 @@
 // 판: 칸이 바뀌면 PlumeCompileMessagesVersion과 PlumeCompilerVersion을 함께 올린다.
 namespace rocks {
 
-inline constexpr uint32 PlumeCompileMessagesVersion = 2;
+inline constexpr uint32 PlumeCompileMessagesVersion = 3;
 
 // messages를 out에 쓴다(out은 비우고 쓴다). names는 메시지 pin 이름의 pool이다.
 // 오류: pin 이름이 names에 없음 InvalidArgument(Error 로그), 할당 실패 OutOfMemory. 실패하면 out

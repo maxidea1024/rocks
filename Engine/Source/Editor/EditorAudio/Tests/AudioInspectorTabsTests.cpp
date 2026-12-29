@@ -463,6 +463,11 @@ TEST(EditorAudio_AudioInspectorModulationRows) {
     REQUIRE(scene.Paint());
     const AudioInspectorValueTable& table = *scene.panel->Modulation().Modulators();
     CHECK(table.VisibleCount() == 3);
+    // 낮은 패널에서 넘친 글이 다음 구획에 겹치지 않는다.
+    const ui::Element& sections = *scene.panel->Modulation().Root();
+    REQUIRE(sections.ChildCount() == 2);
+    CHECK(sections.ChildAt(0)->GetClipping() == ui::ElementClipping::ClipToBounds &&
+          sections.ChildAt(1)->GetClipping() == ui::ElementClipping::ClipToBounds);
     CHECK(Cell(table, 1, AudioInspectorModulatorColumn::Name) == "Hum");
     CHECK(Cell(table, 1, AudioInspectorModulatorColumn::UnitValue) == "0 dB");
     CHECK(Cell(table, 2, AudioInspectorModulatorColumn::UnitValue) == "20,000 Hz");

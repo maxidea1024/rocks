@@ -966,6 +966,49 @@ uint32 NameBinder::FindInherited(uint32 owner, StringView name, bool foldSparks)
     return NoSymbol;
 }
 
+uint32 NameBinder::FindEngineFieldName(uint32 owner, StringView name, EngineNameSet set,
+                                       StringView& found) const noexcept {
+    const Compilation& c = compilation_;
+    uint32 at = c.symbols_[owner].base;
+    for (uint32 step = 0; at != NoSymbol && step < c.symbols_.Size();
+         ++step, at = c.symbols_[at].base) {
+        if (c.symbols_[at].kind != SymbolKind::EngineType) {
+            continue;
+        }
+
+        const BindingSchema& schema = c.schemas_[c.symbols_[at].index].schema;
+        const SchemaType& type = schema.Types()[c.symbols_[at].item];
+        const auto matches = [&](SchemaText text) noexcept {
+            found = schema.Text(text);
+            return EqualsIgnoringAsciiCase(found, name);
+        };
+
+        if (set == EngineNameSet::Hidden) {
+            for (uint32 index = 0; index < type.hiddenNameCount; ++index) {
+                if (matches(schema.HiddenNames()[type.firstHiddenName + index])) {
+                    return at;
+                }
+            }
+
+            continue;
+        }
+
+        for (uint32 index = 0; index < type.fieldCount; ++index) {
+            if (matches(schema.Fields()[type.firstField + index].name)) {
+                return at;
+            }
+        }
+
+        for (uint32 index = 0; index < type.eventCount; ++index) {
+            if (matches(schema.Events()[type.firstEvent + index].name)) {
+                return at;
+            }
+        }
+    }
+
+    return NoSymbol;
+}
+
 uint32 NameBinder::FindMemberInChain(uint32 type, StringView name) const noexcept {
     const Compilation& c = compilation_;
     for (uint32 step = 0; type != NoSymbol && step < c.symbols_.Size(); ++step) {
@@ -1171,6 +1214,30 @@ void NameBinder::CheckMember(uint32 module, uint32 owner, uint32 member) noexcep
         }
     }
 
+    // 필드와 이벤트는 엔진 필드와 같은 이름 공간에 등록된다. 등록부는 대소문자를 무시하고 견주므로
+    // 여기서 먼저 알린다(SparksBinding 13절 B42).
+    const bool registered = isClass && !ownerIncomplete &&
+                            (entry.kind == SymbolKind::Field || entry.kind == SymbolKind::Event);
+    StringView engineName;
+    if (registered) {
+        const uint32 engine =
+            FindEngineFieldName(owner, entry.name, EngineNameSet::Visible, engineName);
+        if (engine != NoSymbol) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("'{}' differs from the member '{}' of the base type '{}' only in "
+                                 "letter case.",
+                                 entry.name, engineName, c.symbols_[engine].name);
+            if (Succeeded(message)) {
+                ReportNameDiagnostic(DiagnosticCode::HidesInheritedMember, member, message.View(),
+                                     "Fields and events share one set of names with the engine "
+                                     "base type, and letter case does not count.",
+                                     "Rename the member.");
+            }
+
+            return;
+        }
+    }
+
     const uint32 type = LookupType(module, entry.name);
     if (type != NoSymbol) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
@@ -1185,6 +1252,26 @@ void NameBinder::CheckMember(uint32 module, uint32 owner, uint32 member) noexcep
         }
 
         return;
+    }
+
+    if (registered) {
+        const uint32 engine =
+            FindEngineFieldName(owner, entry.name, EngineNameSet::Hidden, engineName);
+        if (engine != NoSymbol) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("'{}' has the same name as the engine field '{}' of the base type "
+                                 "'{}'.",
+                                 entry.name, engineName, c.symbols_[engine].name);
+            if (Succeeded(message)) {
+                ReportNameDiagnostic(
+                    DiagnosticCode::NameConflict, member, message.View(),
+                    "The engine field is not visible to Sparks, but a class cannot "
+                    "have two fields with one name. Letter case does not count.",
+                    "Rename the member.");
+            }
+
+            return;
+        }
     }
 
     const uint32 other = [&]() noexcept {

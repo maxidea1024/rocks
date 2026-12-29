@@ -442,8 +442,8 @@ TEST(EnginePlumeStaticMeshFind_Instanced) {
     CHECK(port.State().transform.m[13] == 50.0f);
 }
 
-// 변환: 메시 컴포넌트가 없어도 tile offset을 더하고(효과 tile (3, −1, 0) — UE와 다름, PUD349),
-// captureTransformsPerFrame이 켜지면 tick이 이전·지금을 옮기고 꺼지면 그대로다.
+// 변환: 메시 컴포넌트가 없어도 tile offset을 더하고(효과 tile (3, −1, 0) — UE 시스템 변환도 tile
+// 상대라 같은 뜻), captureTransformsPerFrame이 켜지면 tick이 이전·지금을 옮기고 꺼지면 그대로다.
 TEST(EnginePlumeStaticMeshFind_Transforms) {
     StaticMeshWorldRig rig;
     REQUIRE(rig.ready);
@@ -484,6 +484,38 @@ TEST(EnginePlumeStaticMeshFind_Transforms) {
         CHECK(state.transform.m[12] == (capture ? 5.0f : 0.0f));
         CHECK(state.transform.m[14] == (capture ? 7.0f : 0.0f));
     }
+}
+
+// OwnerToMeshVector: 효과와 메시가 tile (3, −1, 0)에 있어도 두 절대 위치의 차다. UE는 컴포넌트 절대
+// 위치에서 tile 상대 시스템 위치를 빼 tile 원점만큼 틀린다(PUD349).
+TEST(EnginePlumeStaticMeshFind_OwnerToMeshVectorTile) {
+    StaticMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const double tile = static_cast<double>(PlumeLwcTileSize);
+    const Vec3d far(3.4 * tile, -1.2 * tile, 0.0);
+    const ObjectHandle actor = rig.SpawnActor();
+    const ObjectHandle mesh = rig.AddMeshComponent(actor, MeshOneQuad);
+    REQUIRE(!mesh.IsNull());
+    const Vec3d offset(10.0, 20.0, 30.0);
+    REQUIRE(rig.Place(mesh, Transform(Quatd::Identity(), far + offset, Vec3d(1.0, 1.0, 1.0))));
+    REQUIRE(rig.SettleAndTick());
+    PlumeSystemInstance* instance =
+        rig.AddEffect(ObjectHandle{}, Transform(Quatd::Identity(), far, Vec3d(1.0, 1.0, 1.0)));
+    REQUIRE(instance != nullptr);
+    REQUIRE((rig.Tick() && rig.Tick()));
+
+    StaticMeshPortSettings settings = MeshSettings(rig, Mode::Source);
+    settings.sourceComponent = mesh;
+    MeshPortInstance port(rig.allocator, Move(settings), instance);
+    REQUIRE(port.MeshValid());
+    const Vec3d tileOrigin = Vec3d(instance->LwcTile()) * tile;
+    REQUIRE(tileOrigin.x != 0.0);
+    const Vec3 vector = port.State().ownerToMeshVector;
+    CHECK(vector.x == 10.0f);
+    CHECK(vector.y == 20.0f);
+    CHECK(vector.z == 30.0f);
+    // UE 식: 컴포넌트 절대 위치 − (시스템 절대 위치 − tile 원점) = offset + tile 원점.
+    CHECK(vector.x != static_cast<float>(offset.x + tileOrigin.x));
 }
 
 // LOD: 음수 요청(N + r), 범위 밖 요청은 N − 1, 최소 LOD 아래는 최소 LOD. CVar 1은 m = max(최소 LOD,

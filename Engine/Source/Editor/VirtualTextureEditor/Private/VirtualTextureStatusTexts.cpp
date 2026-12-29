@@ -14,8 +14,32 @@ namespace rocks::editor {
 
 namespace {
 
-// VirtualTextureStatusProblem의 차례다.
-constexpr TextLiteral StatusProblemTexts[] = {
+// 목록의 칸마다 나오는 문제의 글이다. EntryUnsaved부터 EntryHasNoOutput까지의 차례이고 모두 칸의
+// 번호({Index})를 쓴다.
+constexpr TextLiteral StatusEntryTexts[] = {
+    Loc("VirtualTextureEditor.Status.EntryUnsaved",
+        "Draw In Virtual Textures [{Index}]: the virtual texture has never been saved. Save it to "
+        "use it "
+        "in the level."),
+    Loc("VirtualTextureEditor.Status.EntryNoVolume",
+        "Draw In Virtual Textures [{Index}]: no volume in the level uses this virtual texture."),
+    Loc("VirtualTextureEditor.Status.EntryVolumeNotUsed",
+        "Draw In Virtual Textures [{Index}]: the volume of this virtual texture is not used. "
+        "Select the "
+        "volume to see why."),
+    Loc("VirtualTextureEditor.Status.EntryOutside",
+        "Draw In Virtual Textures [{Index}]: this is outside the volume of the virtual texture."),
+    Loc("VirtualTextureEditor.Status.EntryNoOutput",
+        "Draw In Virtual Textures [{Index}]: no material writes the values that this virtual "
+        "texture "
+        "stores. Add a Runtime Virtual Texture Output node to the material.")};
+constexpr usize FirstStatusEntry = static_cast<usize>(VirtualTextureStatusProblem::EntryUnsaved);
+constexpr usize StatusEntryCount = sizeof(StatusEntryTexts) / sizeof(StatusEntryTexts[0]);
+static_assert(FirstStatusEntry + StatusEntryCount ==
+              static_cast<usize>(VirtualTextureStatusProblem::NotVisible));
+
+// 나머지 문제의 글이다. 칸의 문제를 뺀 VirtualTextureStatusProblem의 차례이고 인자가 없다.
+constexpr TextLiteral StatusTargetTexts[] = {
     Loc("VirtualTextureEditor.Status.NoTexture", "This volume has no virtual texture."),
     Loc("VirtualTextureEditor.Status.Unsaved",
         "The virtual texture has never been saved. Save it to use it in the level."),
@@ -34,37 +58,32 @@ constexpr TextLiteral StatusProblemTexts[] = {
         "No primitive inside the volume draws to this virtual texture."),
     Loc("VirtualTextureEditor.Status.UndrawableKind",
         "This kind of primitive cannot draw to virtual textures."),
-    Loc("VirtualTextureEditor.Status.EntryUnsaved",
-        "Draw In Virtual Textures [{Index}]: the virtual texture has never been saved. Save it to "
-        "use it "
-        "in the level."),
-    Loc("VirtualTextureEditor.Status.EntryNoVolume",
-        "Draw In Virtual Textures [{Index}]: no volume in the level uses this virtual texture."),
-    Loc("VirtualTextureEditor.Status.EntryVolumeNotUsed",
-        "Draw In Virtual Textures [{Index}]: the volume of this virtual texture is not used. "
-        "Select the "
-        "volume to see why."),
-    Loc("VirtualTextureEditor.Status.EntryOutside",
-        "Draw In Virtual Textures [{Index}]: this is outside the volume of the virtual texture."),
-    Loc("VirtualTextureEditor.Status.EntryNoOutput",
-        "Draw In Virtual Textures [{Index}]: no material writes the values that this virtual "
-        "texture "
-        "stores. Add a Runtime Virtual Texture Output node to the material."),
     Loc("VirtualTextureEditor.Status.NotVisible",
         "This is not drawn anywhere. The main pass leaves it out and no virtual texture draws "
         "it.")};
-static_assert(sizeof(StatusProblemTexts) / sizeof(StatusProblemTexts[0]) ==
+static_assert(sizeof(StatusTargetTexts) / sizeof(StatusTargetTexts[0]) + StatusEntryCount ==
               VirtualTextureStatusProblemCount);
+
+Text StatusIssueText(const VirtualTextureStatusIssue& issue) noexcept {
+    const usize problem = static_cast<usize>(issue.problem);
+    if (problem < FirstStatusEntry) {
+        return Text(StatusTargetTexts[problem]);
+    }
+
+    const usize entry = problem - FirstStatusEntry;
+    if (entry < StatusEntryCount) {
+        return StatusEntryTexts[entry].Format({{"Index", uint64{issue.element}}});
+    }
+
+    return Text(StatusTargetTexts[problem - StatusEntryCount]);
+}
 
 } // namespace
 
 Text VirtualTextureStatusText(Span<const VirtualTextureStatusIssue> issues) noexcept {
     Text message;
     for (const VirtualTextureStatusIssue& issue : issues) {
-        const TextLiteral& text = StatusProblemTexts[static_cast<usize>(issue.problem)];
-        message = AddTextLine(Move(message), issue.element == VirtualTextureStatusIssue::NoElement
-                                                 ? Text(text)
-                                                 : text.Format({{"Index", uint64{issue.element}}}));
+        message = AddTextLine(Move(message), StatusIssueText(issue));
     }
 
     return message;

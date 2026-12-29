@@ -83,18 +83,22 @@ struct CallBench : MembersBench {
         return Open() && Attach();
     }
 
-    // 불린 그래프의 파라미터를 끝에서 count개 뺀다.
+    // 불린 그래프의 파라미터를 끝에서 count개 뺀다. 그 그래프의 창에서 고친 것처럼 알린다.
     bool DropParameters(usize count) noexcept {
         const auto object = OpenAssetObject(assets.Packages(), called);
         return object &&
-               assets.Change<AnimationGraph>(object.Value(), [&](AnimationGraph& graph) noexcept {
-                   bool dropped = graph.parameters.Size() >= count;
-                   for (usize index = 0; dropped && index < count; ++index) {
-                       dropped = graph.parameters.TryRemoveAt(graph.parameters.Size() - 1).IsOk();
-                   }
+               assets.Change<AnimationGraph>(
+                   object.Value(),
+                   [&](AnimationGraph& graph) noexcept {
+                       bool dropped = graph.parameters.Size() >= count;
+                       for (usize index = 0; dropped && index < count; ++index) {
+                           dropped =
+                               graph.parameters.TryRemoveAt(graph.parameters.Size() - 1).IsOk();
+                       }
 
-                   return dropped;
-               });
+                       return dropped;
+                   }) &&
+               assets.Packages().MarkDirty(called);
     }
 
     AssetId called{};
