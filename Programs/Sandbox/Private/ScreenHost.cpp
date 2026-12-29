@@ -221,10 +221,13 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept {
         ScreenBackend backend;
     };
 
-    static constexpr Name Names[] = {
-        {"auto", ScreenBackend::Auto},     {"d3d12", ScreenBackend::D3D12},
-        {"d3d11", ScreenBackend::D3D11},   {"vulkan", ScreenBackend::Vulkan},
-        {"opengl", ScreenBackend::OpenGL}, {"metal", ScreenBackend::Metal}};
+    static constexpr Name Names[] = {{"auto", ScreenBackend::Auto},
+                                     {"d3d12", ScreenBackend::D3D12},
+                                     {"d3d12-warp", ScreenBackend::D3D12Warp},
+                                     {"d3d11", ScreenBackend::D3D11},
+                                     {"vulkan", ScreenBackend::Vulkan},
+                                     {"opengl", ScreenBackend::OpenGL},
+                                     {"metal", ScreenBackend::Metal}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             backend = name.backend;
@@ -261,6 +264,8 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
         return "Auto";
     case ScreenBackend::D3D12:
         return "D3D12";
+    case ScreenBackend::D3D12Warp:
+        return "D3D12 WARP";
     case ScreenBackend::D3D11:
         return "D3D11";
     case ScreenBackend::Vulkan:
@@ -285,12 +290,14 @@ CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidat
     graphics::DeviceDesc desc;
     desc.enableValidation = validation != ScreenValidation::Off;
     desc.enableGpuValidation = validation == ScreenValidation::Gpu;
+    desc.preferSoftware = backend == ScreenBackend::D3D12Warp;
     desc.vulkanExtensions = vulkanExtensions;
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     switch (backend) {
     case ScreenBackend::D3D12:
+    case ScreenBackend::D3D12Warp:
         created = graphics::CreateD3D12Device(allocator, desc, &report);
         break;
     case ScreenBackend::D3D11:

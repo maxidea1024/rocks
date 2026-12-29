@@ -90,8 +90,9 @@
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
-//                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
-//                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
+//                                  --graphics=<auto|d3d12|d3d12-warp|d3d11|vulkan|opengl>는 창 렌더
+//                                  경로의 장치다(기본 auto — D3D12 → Vulkan → OpenGL ES,
+//                                  d3d12-warp는 소프트웨어 장치라 아주 느리다),
 //                                  --graphics-validation은 API 검증 계층을, --gpu-validation은
 //                                  D3D12의 GPU 기반 검증까지 켜고(아주 느리다), --no-render는
 //                                  렌더 없이 창만 연다(Docs/Design/RenderBase 18.5절). 창 모드는
@@ -244,7 +245,7 @@ int Usage() noexcept {
             "[--self-test-scenes=<SCENE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
-            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--graphics=auto|d3d12|d3d12-warp|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--gpu-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--log-input] "
             "[--fixed-frame-delta] [--fixed-frame-rate N] [--hud] [--inventory] "

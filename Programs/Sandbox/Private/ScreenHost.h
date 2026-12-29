@@ -67,13 +67,15 @@ using namespace rocks;
 enum class ScreenBackend : uint8 {
     Auto,
     D3D12,
+    // D3D12의 소프트웨어 장치(WARP)다. 아주 느리지만 GPU가 못 하는 기능(광선 추적)도 그린다.
+    D3D12Warp,
     D3D11,
     Vulkan,
     OpenGL,
     Metal
 };
 
-// --graphics= 값(auto·d3d12·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
+// --graphics= 값(auto·d3d12·d3d12-warp·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept;
 
 const char* ScreenBackendName(ScreenBackend backend) noexcept;
