@@ -26,10 +26,15 @@ RootRef<Object> MakeUnreadableObject(TypeRegistry& types, World& world,
         return {};
     }
 
-    auto holder = objects.Resolve<InstancedHolder>(world.Access(), made.Value().Handle());
+    auto resolved = objects.Resolve<InstancedHolder>(world.Access(), made.Value().Handle());
+    if (!resolved) {
+        return {};
+    }
+
+    auto holder = resolved.Value().Get();
     // struct의 멤버에 담은 깊이 16 struct는 경로가 상한보다 한 단계 길다.
-    if (!holder || !holder.Value().Get()->host.value.Emplace<InstancedDepth16>(
-                       types, objects.ObjectAllocator())) {
+    if (!holder ||
+        !holder.Value()->host.value.Emplace<InstancedDepth16>(types, objects.ObjectAllocator())) {
         return {};
     }
 
