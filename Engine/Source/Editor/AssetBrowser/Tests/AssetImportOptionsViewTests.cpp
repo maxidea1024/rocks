@@ -220,6 +220,8 @@ TEST(AssetImportOptionsView_Notes) {
             noted.view->Initialize(noted.Question(false)));
     CHECK(noted.view->NoteShown(SourceRow) == Note && noted.view->NoteShown(FormatRow).IsEmpty() &&
           noted.view->NoteShown(2).IsEmpty() && plain.view->NoteShown(SourceRow).IsEmpty());
+    // 높이는 자식을 잰 뒤에 정해진다.
+    REQUIRE(plain.view->Prepass(1) && noted.view->Prepass(1));
     const Vec2 before = plain.view->ComputeDesiredSize(1);
     const Vec2 after = noted.view->ComputeDesiredSize(1);
     CHECK(after.x == ImportOptionsWidth && after.y > before.y);

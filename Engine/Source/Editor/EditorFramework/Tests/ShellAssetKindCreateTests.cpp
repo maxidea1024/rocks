@@ -69,16 +69,8 @@ TEST(ShellAssetKinds_CreatesDefaultAssets) {
         entry = scene.Entry(at.path);
         CHECK(entry != nullptr && entry->id == made.Value());
     }
-}
 
-// 글꼴 파일을 가져와야 생기는 FontFace는 새로 만들 수 없다.
-TEST(ShellAssetKinds_FontFaceNeedsAFile) {
-    AssetEnv env;
-    REQUIRE(env.Ready());
-    REQUIRE(RegisterFontTypes(env.modules));
-    AssetKindRegistry registry(env.allocator, &env.types);
-    ShellAssetKinds kinds(env.allocator);
-    REQUIRE(kinds.Register(registry, env.types, nullptr));
+    // 글꼴 파일을 가져와야 생기는 FontFace는 종류는 있어도 새로 만들 수 없다.
     CHECK(registry.Find(GeneratedType<FontFace>::Id()) != nullptr &&
           !registry.CanCreate(GeneratedType<FontFace>::Id()));
 }

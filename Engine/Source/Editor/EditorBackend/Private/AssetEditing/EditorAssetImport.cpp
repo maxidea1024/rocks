@@ -429,16 +429,14 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
     // 서비스가 거부할 재임포트를 먼저 보고(편집을 버리지 않게), 열린 출력을 닫는다(서비스는 열린
     // 출력을 Busy로 거부한다). 색인에 없거나 같은 경로 키 둘이면 서비스가 진단한다.
     if (auto entry = service_->Index().FindByPath(target.Value()); entry) {
-        if (auto checked = CheckReimportable(*entry.Value(), newSource, report); !checked) {
-            return checked;
-        }
-
         Array<AssetId> ids(*allocator_);
         if (auto collected = CollectReimportPackages(entry.Value()->id, ids); !collected) {
             return collected;
         }
 
-        // 다른 열린 패키지가 가리켜 닫을 수 없으면 열린 채 한다(Docs/Design/Font 14.6절 4).
+        // 다른 열린 패키지가 가리켜 닫을 수 없으면 열린 채 한다(Docs/Design/Font 14.6절 4). 그
+        // 함수가 메모리의 기록으로 앞검사를 하므로 파일의 기록을 보는 CheckReimportable보다
+        // 먼저 가른다: 저장하지 않은 재임포트가 원본을 바꿨으면 파일의 원본은 없어도 된다.
         if (reimportEditing_ != nullptr) {
             AssetId pointed{};
             AssetId referencer{};
@@ -452,6 +450,10 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
                 report.keptOpen = reimported.IsOk();
                 return reimported;
             }
+        }
+
+        if (auto checked = CheckReimportable(*entry.Value(), newSource, report); !checked) {
+            return checked;
         }
 
         if (auto closed = ClosePackages(ids.View(), discardChanges, report); !closed) {
