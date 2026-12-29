@@ -113,7 +113,8 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
     if (done) {
         // 기록하지 못하면 이 함수가 사본을 모두 지운다.
         done = detail::RecordSpawnedActors(history, world, reservation, entered.Value(),
-                                           duplicator.Copies(), attached.View());
+                                           duplicator.Copies(), detail::SubtreeRecord::Roots::Actor,
+                                           attached.View());
     } else {
         for (const ObjectHandle copy : duplicator.Copies()) {
             if (!copy.IsNull()) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -21,6 +23,7 @@ struct SourceLaunch;
 namespace rocks::editor {
 
 class EditorNotifications;
+enum class SourceCodeEditor : uint8;
 
 // 셸의 원천 열기 서비스다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 d1-D2·32.125절 d2-D2 —
 // UE FSourceCodeNavigation·ISourceCodeAccessor::OpenFileAtLine). 편집기 설정 `Source Code Editor`
@@ -59,6 +62,22 @@ public:
     // 알림을 남긴다.
     Result<void> OpenFileAtLine(StringView path, uint32 line, uint32 column) noexcept;
 
+    // 지금 설정한 편집기다. 부를 때마다 설정을 읽는다.
+    SourceCodeEditor Editor() const noexcept;
+
+    // Visual Studio Code의 확장이 받는 `vscode://` 주소를 연다. path는 그 주소가 다루는 원천
+    // 파일이다. 먼저 있는지 보고, 실패 알림에 쓴다. 어느 창이 받을지는 정하지 못한다. 마지막에 쓴
+    // 창이 받으므로 확장이 맞는 창으로 넘긴다(Docs/Design/LevelScript 4.8절 "창 고르기"). 확장이
+    // 한 일은 돌아오지 않는다. 설정한 편집기와 상관없이 VS Code로 연다. 부르는 쪽이 Editor()를 먼저
+    // 본다. 오류와 알림은 OpenFileAtLine과 같고, `vscode://`로 시작하지 않는 url은
+    // InvalidArgument다.
+    Result<void> OpenVisualStudioCodeUrl(StringView url, StringView path) noexcept;
+
+    // SetProjectDirectory로 둔 폴더다. VS Code는 이 폴더를 연 창에서 파일을 연다. 없으면 빈 글자다.
+    StringView ProjectDirectory() const noexcept {
+        return projectDirectory_.View();
+    }
+
     // 대기 열기를 돌린다(셸 프레임 갱신이 단조 초로 부른다). 열기 뒤 첫 Tick이 시작 시각을 잡고,
     // 그 뒤 0.5 s마다 실행 중인 Visual Studio에서 다시 열어 본다. 되면 지운다. 시작에서 30 s가
     // 지나거나 실행기가 실패하면 Warning을 남기고 지운다(알림은 없다).
@@ -74,6 +93,8 @@ public:
     static constexpr double PendingTimeoutSeconds = 30.0;
 
 private:
+    void ReportFailure(StringView path, SourceCodeEditor editor, ErrorCode error) noexcept;
+    Result<void> LaunchVisualStudioCode(Span<const StringView> arguments) noexcept;
     Result<void> OpenInVisualStudioCode(StringView path, uint32 line, uint32 column) noexcept;
     Result<void> OpenInVisualStudio(StringView path, uint32 line, uint32 column) noexcept;
     Result<void> SetPendingOpen(StringView path, uint32 line, uint32 column) noexcept;

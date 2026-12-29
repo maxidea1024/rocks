@@ -106,9 +106,12 @@ public:
     };
 
     // 루트 종류다. Subobject는 World 장부 밖 Inner다(Actor·Component·Level이 아닌 형 — 40.13절):
-    // Registry Discard로 없애고 LoadObjectGraph로 되살리며 "있음" 동안 루트를 쥔다.
+    // Registry Discard로 없애고 LoadObjectGraph로 되살리며 "있음" 동안 루트를 쥔다. LevelScript는
+    // Level의 레벨 스크립트 Actor다. Actor와 같되 World의 전용 짝(DestroyLevelScript·
+    // RestoreLevelScript)이 없애고 되살리며 Level의 levelScript를 함께 바꾼다(LevelScript 11.10절).
     enum class Roots : uint8 {
         Actor,
+        LevelScript,
         Component,
         Subobject
     };
@@ -235,7 +238,12 @@ private:
     Result<RootRef<Object>> RestoreSubobject(SubtreeEntry& entry,
                                              const WorldRestoreLoaded& loaded) noexcept;
 
-    // 로그의 루트 이름이다("Actor"·"Component"·"Subobject").
+    // 루트가 Level actors에 놓인 Actor인지다(레벨 스크립트 포함).
+    bool HasActorRoots() const noexcept {
+        return roots_ == Roots::Actor || roots_ == Roots::LevelScript;
+    }
+
+    // 로그의 루트 이름이다("Actor"·"Level script"·"Component"·"Subobject").
     StringView RootNoun() const noexcept;
 
     Allocator& allocator_;

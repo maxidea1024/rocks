@@ -693,6 +693,16 @@ public:
     Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
     void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
 
+    // 열린 Transaction이 object의 필드를 실제로 바꿨는지다. 쓰지 않은 편집, 아직 확정하지 않은
+    // 끌기, 구조 단계는 세지 않는다. 열린 Transaction이 없으면 거짓이다. 닫기 직전 구독자가 자기
+    // 객체의 편집만 골라 덧붙일 때 쓴다(기록부는 여러 문서가 나눠 쓴다).
+    //
+    // 사용 예:
+    //   void OnTransactionClosing(TransactionHistory& history, uint64) noexcept override {
+    //       if (history.HasOpenEdit(object_)) { NormalizeObject(); }
+    //   }
+    bool HasOpenEdit(ObjectHandle object) const noexcept;
+
     // 만들 때 받은 기록부 예산이다(40.16절 2 — 바뀌지 않는다). 큰 편집 앞에서 기록 예산을 보는
     // 쪽(지형 sink)이 쓴다.
     const TransactionLimits& Limits() const noexcept {

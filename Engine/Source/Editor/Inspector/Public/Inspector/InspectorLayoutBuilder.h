@@ -213,6 +213,10 @@ struct InspectorRowUi {
 // 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은 InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자
 // 정의 빌더 머리 행 CopyAction·PasteAction). menuItems는 머리 행 메뉴에 더할 항목이다(행의 것과
 // 같다). afterFields가 참이면 범주의 필드 행 뒤에 온다(맨 위 묶음만 — 29장 ST6d13).
+// expandOnBuild가 참이면 이번에 지은 뒤 사용자가 펼친 것처럼 펼친다(접힘 기억보다 앞선다). 배치가
+// 접힌 묶음에 행을 더한 다음 한 번만 준다(29장 ST6d19). currentName이 있으면 값을 다시 읽을
+// 때마다 물어 name 대신 쓴다(29장 ST6d20). 값에서 온 이름이 바뀌어도 다시 짓지 않는다. 이름 칸은
+// makeWholeRow를 준 배치가 스스로 고치고, 이 이름은 검색과 접근성에 쓰인다.
 //
 // 사용 예(Surface 묶음 안의 Detail 묶음):
 //   InspectorCustomGroup inner;
@@ -236,6 +240,8 @@ struct InspectorCustomGroup {
     Span<InspectorRowMenuItem> menuItems{};
     Span<InspectorCustomRow> rows{};
     bool afterFields = false;
+    bool expandOnBuild = false;
+    Delegate<Text()> currentName{};
 };
 
 // 보기 원본이 쥐는 다시 짓기 신호다(공개 API 아님 — InspectorRefreshRequest가 약하게 가리킨다,
@@ -570,6 +576,8 @@ public:
         uint32 parent = NoCustomParent;
         bool group = false;
         bool initiallyCollapsed = false;
+        bool expandOnBuild = false;
+        Delegate<Text()> currentName{};
         InspectorCustomRow row{};
         // 행 메뉴 항목이다(row.menuItems에서 옮겼다 — 기록의 row.menuItems는 빈 Span).
         Array<InspectorRowMenuItem> menuItems;

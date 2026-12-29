@@ -102,7 +102,8 @@ public:
 
     // 배치가 정한 고급 행 펼침(InspectorLayoutBuilder::SetShowAdvanced)을 grid에 놓는다(29장 ST6d7
     // — 표를 다시 지은 뒤 한 번, 그 밖에는 아무 일도 없다). grid는 새 표를 읽은(Refresh) 뒤여야
-    // 한다. 펼침 기억은 바꾸지 않는다.
+    // 한다. 펼침 기억은 바꾸지 않는다. 배치가 펼치라고 한 묶음(InspectorCustomGroup::expandOnBuild)
+    // 도 이때 펼치고, 이것은 기억한다.
     void ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept;
 
     // 마지막 ReadValues가 지을 때와 다른 컨테이너 원소 수(또는 같음·다름)를 보았는지다(29장 ST6b3b
@@ -229,6 +230,12 @@ public:
     // key 행의 대상 객체마다 path를 풀어 읽는다(규칙은 FieldHandle::ReadTarget 주석).
     Result<InspectorValueState> ReadTarget(uint64 key, StringView path,
                                            FieldValue& out) const noexcept;
+    // 규칙은 FieldHandle::Path·Targets·EditTargets 주석이다.
+    PropertyPath PathOf(uint64 key) const noexcept;
+    Span<const ObjectHandle> TargetsOfRow(uint64 key) const noexcept;
+    Result<CommandResult> EditTargets(uint64 key, Span<const Guid> fields,
+                                      const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                                      StringView title) noexcept;
     Result<CommandResult> WriteText(uint64 key, Span<const TextEditRequest> requests) noexcept;
     Result<CommandResult> BeginDrag(uint64 key) noexcept;
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;

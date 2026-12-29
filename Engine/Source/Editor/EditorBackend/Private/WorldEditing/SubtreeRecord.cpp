@@ -182,6 +182,8 @@ StringView SubtreeRecord::RootNoun() const noexcept {
     switch (roots_) {
     case Roots::Actor:
         return "Actor";
+    case Roots::LevelScript:
+        return "Level script";
     case Roots::Component:
         return "Component";
     case Roots::Subobject:
@@ -233,7 +235,8 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
     auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
     bool pending = false;
     switch (roots_) {
-    case Roots::Actor: {
+    case Roots::Actor:
+    case Roots::LevelScript: {
         auto actorState = world_.GetActorState(entry.root);
         pending = !actorState || actorState.Value() == ActorState::PendingDestroy;
         break;
@@ -286,7 +289,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
             position = index;
         }
     };
-    if (roots_ == Roots::Actor) {
+    if (HasActorRoots()) {
         auto level = world_.GetActorLevel(root);
         if (!level) {
             return Result<void>::Failure(level.Error());
@@ -428,8 +431,7 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    entry.hiddenInEditor =
-        roots_ == Roots::Actor && world_.IsActorTemporarilyHiddenInEditor(entry.root);
+    entry.hiddenInEditor = HasActorRoots() && world_.IsActorTemporarilyHiddenInEditor(entry.root);
 #endif
 
     PinImports(entry, saved.Value().Externals());
@@ -645,6 +647,9 @@ Result<void> SubtreeRecord::Detach() noexcept {
         case Roots::Actor:
             destroyed = world_.DestroyActor(entry->root, entry->hold);
             break;
+        case Roots::LevelScript:
+            destroyed = world_.DestroyLevelScript(entry->root, entry->hold);
+            break;
         case Roots::Component:
             destroyed = world_.DestroyComponent(entry->root, entry->hold);
             break;
@@ -762,6 +767,16 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             continue;
         }
 
+        // 기록 밖에서 다른 레벨 스크립트를 만들었다. Level에는 하나뿐이라 되살릴 자리가 없다.
+        // 오류로 두면 이 Transaction에서 undo가 늘 멈추므로 기록 밖에서 없어진 루트처럼 건너뛴다.
+        if (roots_ == Roots::LevelScript && !world_.GetLevelScript(entry->owner).IsNull()) {
+            Log::Warning(LogEditorBackend,
+                         "Level script #{Slot} is not restored because its level got another level "
+                         "script outside the transaction history",
+                         entry->root.slot);
+            continue;
+        }
+
         // 리플렉션 밖 데이터를 로드 뒤·등록 전에 형 hook으로 되읽는다(40장 40.6절 3 — UE
         // PreEditUndo → Serialize → PostEditUndo 순서).
         SubtreeNativeRestore native{world_, entry->nodes.View(), entry->nativeData.View()};
@@ -783,13 +798,12 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
                 restored = Result<void>::Failure(revived.Error());
             }
         } else {
-            auto revived = roots_ == Roots::Actor
-                               ? world_.RestoreActor(entry->owner, entry->snapshot.View(),
-                                                     entry->imports.View(), entry->hold,
-                                                     entry->position, loaded)
-                               : world_.RestoreComponent(entry->owner, entry->snapshot.View(),
-                                                         entry->imports.View(), entry->hold,
-                                                         entry->position, loaded);
+            const auto restore = roots_ == Roots::Actor         ? &World::RestoreActor
+                                 : roots_ == Roots::LevelScript ? &World::RestoreLevelScript
+                                                                : &World::RestoreComponent;
+            auto revived =
+                (world_.*restore)(entry->owner, entry->snapshot.View(), entry->imports.View(),
+                                  entry->hold, entry->position, loaded);
             if (!revived) {
                 restored = Result<void>::Failure(revived.Error());
             }

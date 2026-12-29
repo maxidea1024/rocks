@@ -36,8 +36,8 @@ using detail::RootOf;
 
 namespace {
 
-// World 장부 간선 필드 수다(Level actors, Actor components·rootComponent).
-constexpr usize LedgerFieldCount = 3;
+// World 장부 간선 필드 수다(Level actors·levelScript, Actor components·rootComponent).
+constexpr usize LedgerFieldCount = 4;
 
 // 삭제 거르기 문맥이다(CutStrongReferences의 user).
 struct DeleteContext {
@@ -439,6 +439,7 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
     context.ledger[0] = FieldIdOf<Level>("actors");
     context.ledger[1] = FieldIdOf<Actor>("components");
     context.ledger[2] = FieldIdOf<Actor>("rootComponent");
+    context.ledger[3] = FieldIdOf<Level>("levelScript");
 
     // 1단계: 들어오는 강한 참조와 루트 사이 참조를 끊어 기록한다(17.3절). 아무것도 지우지 못하면
     // 부착을 되돌리고 영수증으로 끊기를 되돌린다(끊기만 담은 Transaction이 남지 않게 — 17.11절 c2
@@ -488,7 +489,8 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
 
     // 일반 하위 객체는 부착이 없다(40.13절 1).
     Result<void> attached = Result<void>::Success();
-    if (kind == detail::SubtreeRecord::Roots::Actor) {
+    if (kind == detail::SubtreeRecord::Roots::Actor ||
+        kind == detail::SubtreeRecord::Roots::LevelScript) {
         attached = DetachForActorDelete(world, context, record.Attachments(), allocator);
     } else if (kind == detail::SubtreeRecord::Roots::Component) {
         attached = PromoteForComponentDelete(world, roots, record.Attachments(), allocator);
@@ -893,7 +895,8 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
     }
 
     const ObjectHandle actors[] = {spawned.Value()};
-    if (auto recorded = RecordSpawnedActors(history, world, reservation, entered.Value(), actors);
+    if (auto recorded = RecordSpawnedActors(history, world, reservation, entered.Value(), actors,
+                                            detail::SubtreeRecord::Roots::Actor);
         !recorded) {
         return Result<ObjectHandle>::Failure(recorded.Error());
     }
@@ -929,7 +932,8 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
     const ObjectHandle actors[] = {spawned.Value()};
     Result<void> done = PrepareSpawnedActor(history, world, actors[0], prepare);
     if (done) {
-        done = RecordSpawnedActors(history, world, reservation, entered.Value(), actors);
+        done = RecordSpawnedActors(history, world, reservation, entered.Value(), actors,
+                                   detail::SubtreeRecord::Roots::Actor);
     } else {
         DeleteUnrecordedActor(history, world, actors[0]);
     }
@@ -984,7 +988,8 @@ Result<void> SpawnActorsRecorded(TransactionHistory& history, World& world,
     }
 
     if (done) {
-        done = RecordSpawnedActors(history, world, reservation, entered.Value(), spawned);
+        done = RecordSpawnedActors(history, world, reservation, entered.Value(), spawned,
+                                   detail::SubtreeRecord::Roots::Actor);
     } else {
         for (usize index = 0; index < count; ++index) {
             DeleteUnrecordedActor(history, world, spawned[index]);
@@ -1069,6 +1074,93 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
     }
 
     return DeleteRecorded(history, world, actors, detail::SubtreeRecord::Roots::Actor);
+}
+
+Result<ObjectHandle> SetLevelScriptRecorded(TransactionHistory& history, World& world,
+                                            ObjectHandle level,
+                                            const ClassRef<LevelScript>& scriptClass) noexcept {
+    using Out = Result<ObjectHandle>;
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Out::Failure(entered.Error());
+    }
+
+    // 옛것을 지우기 전에 거부할 것을 모두 거부한다.
+    if (auto allowed = world.CheckSetLevelScript(level, scriptClass); !allowed) {
+        return Out::Failure(allowed.Error());
+    }
+
+    const ObjectHandle previous = world.GetLevelScript(level);
+    const bool creates = scriptClass.Id() != TypeId{};
+    if (previous.IsNull() && !creates) {
+        return Out::Success(ObjectHandle{});
+    }
+
+    const ObjectHandle previousActor[] = {previous};
+    if (!previous.IsNull() && entered.Value()) {
+        // 회수할 수 없으면 지운 노드가 회수 대기로 남는다(DestroyActorsRecorded와 같다).
+        if (auto collectable = world.Objects().CheckCollectSafepoint(world.Access());
+            !collectable) {
+            return Out::Failure(collectable.Error());
+        }
+
+        if (auto deleted = DeleteRecorded(history, world, previousActor,
+                                          detail::SubtreeRecord::Roots::LevelScript);
+            !deleted) {
+            return Out::Failure(deleted.Error());
+        }
+    } else if (!previous.IsNull()) {
+        history.MarkPackages(previousActor);
+        MarkAttachmentNeighbors(history, world, previousActor);
+    }
+
+    if (!creates && entered.Value()) {
+        return Out::Success(ObjectHandle{});
+    }
+
+    ReservedRecord reservation(history);
+    if (entered.Value()) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
+            return Out::Failure(reserved.Error());
+        }
+    }
+
+    auto made = world.SetLevelScript(level, scriptClass);
+    if (!made) {
+        if (!previous.IsNull() && !entered.Value()) {
+            // 앞에서 표시한 패키지가 다음 변경의 알림에 섞이지 않게 지금 알린다.
+            history.NoteUnrecorded();
+        }
+
+        return made;
+    }
+
+    if (!entered.Value()) {
+        // 지운 Actor 아래 일반 하위 객체의 있음 고정을 놓는다(DestroyActorsRecorded와 같다).
+        history.RefreshAllPins();
+    }
+
+    if (!creates) {
+        // 기록 없이 지웠다.
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "Level script #{Slot} was removed outside a transaction; it cannot be "
+                         "undone",
+                         previous.slot);
+        }
+
+        history.NoteUnrecorded();
+        return made;
+    }
+
+    const ObjectHandle actors[] = {made.Value()};
+    if (auto recorded = RecordSpawnedActors(history, world, reservation, entered.Value(), actors,
+                                            detail::SubtreeRecord::Roots::LevelScript);
+        !recorded) {
+        return Out::Failure(recorded.Error());
+    }
+
+    return made;
 }
 
 Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,

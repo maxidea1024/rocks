@@ -40,7 +40,16 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
 void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHandle actor) noexcept {
     const ObjectHandle spawnedActor[] = {actor};
     history.MarkPackages(spawnedActor);
-    if (auto destroyed = world.DestroyActor(actor); !destroyed) {
+    Result<void> destroyed = Result<void>::Success();
+    const auto level = world.GetActorLevel(actor);
+    if (level && world.GetLevelScript(level.Value()) == actor) {
+        auto cleared = world.SetLevelScript(level.Value(), {});
+        destroyed = cleared ? Move(destroyed) : Result<void>::Failure(cleared.Error());
+    } else {
+        destroyed = world.DestroyActor(actor);
+    }
+
+    if (!destroyed) {
         Log::Error(LogEditorBackend,
                    "Unrecorded actor #{Slot} could not be deleted ({Error}); it stays in the "
                    "world and cannot be undone",
@@ -52,7 +61,7 @@ void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHand
 
 Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
                                  ReservedRecord& reservation, bool record,
-                                 Span<const ObjectHandle> actors,
+                                 Span<const ObjectHandle> actors, SubtreeRecord::Roots roots,
                                  Span<const ObjectHandle> attached) noexcept {
     if (!record) {
         // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
@@ -69,9 +78,8 @@ Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
     }
 
     Allocator& allocator = history.GetAllocator();
-    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
-                                                          detail::SubtreeRecord::Kind::Spawn,
-                                                          detail::SubtreeRecord::Roots::Actor);
+    auto made = UniquePtr<SubtreeRecord>::TryMake(allocator, allocator, world,
+                                                  SubtreeRecord::Kind::Spawn, roots);
     Result<void> recorded = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
     for (usize index = 0; index < actors.Size() && recorded; ++index) {
         recorded = made.Value()->AddRoot(actors[index]);

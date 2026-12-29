@@ -110,10 +110,8 @@ ObjectHandle InputIconAddSet(input_asset_test::InputAssetScene& scene, uint64 id
 
 // 그림 둘·키보드 자료·"XSX" 패드 자료·"PS5" 패드 자료를 만든다.
 bool InputIconBuild(input_asset_test::InputAssetScene& scene) noexcept {
-    const ObjectHandle space =
-        scene.AddAction(IconImageSpaceLow, Guid{}, input::InputValueType::Boolean);
-    const ObjectHandle south =
-        scene.AddAction(IconImageSouthLow, Guid{}, input::InputValueType::Boolean);
+    const ObjectHandle space = scene.AddAction(IconImageSpaceLow, input::InputValueType::Boolean);
+    const ObjectHandle south = scene.AddAction(IconImageSouthLow, input::InputValueType::Boolean);
     return !space.IsNull() && !south.IsNull() &&
            !InputIconAddSet(scene, IconKeyboardSetLow, ui::ScreenInputDevice::KeyboardMouse, "",
                             "SpaceBar", space)

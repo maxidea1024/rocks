@@ -724,6 +724,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::keyed",
+      "id": "d730930fb4414e6bbcd239709a7746d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EntityReferenceProbeComponent::others",
       "id": "7d4cf20cedd24f29b5ef01b83a6fcf4d",
       "aliases": [],

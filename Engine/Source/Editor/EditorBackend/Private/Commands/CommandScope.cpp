@@ -25,6 +25,12 @@ CommandResult FinishCommandScope(EditCommands& commands, DocumentId document, ui
         return last;
     }
 
+    // 바깥 범위가 열려 있으면 취소는 바깥의 몫이다. 바깥은 돌려준 실패를 보고 전체를 취소한다.
+    if (cancelled.issue == CommandIssue::TransactionMismatch &&
+        commands.EndTransaction(header).IsSuccess()) {
+        return last;
+    }
+
     Log::Error(LogEditorBackend,
                "A failed edit ({Action}) could not be cancelled ({Status}, {Issue}); the changes "
                "made so far are kept",

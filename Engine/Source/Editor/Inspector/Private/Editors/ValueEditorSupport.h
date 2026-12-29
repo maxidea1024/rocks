@@ -141,6 +141,14 @@ struct InspectorEnumOptions {
 // Text 오류(EnumeratorDisplayName·EnumeratorHelp).
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
 
+// value가 Hidden 열거자의 값이면 그 표시 이름이다. 선택지에 없는 값이 이미 적혀 있을 때 콤보가 빈칸
+// 대신 보인다(고를 수는 없다). Hidden 열거자가 아니면 빈 Text다. 오류: 표시 이름 Text 오류.
+//
+// 사용 예:
+//   auto hidden = HiddenEnumeratorText(schema, value.signedInteger);
+//   if (hidden && !hidden.Value().IsEmpty()) { (void)combo.SetEmptyText(hidden.Value()); }
+Result<Text> HiddenEnumeratorText(const EnumSchema& schema, int64 value) noexcept;
+
 // 형 콤보 선택지 index의 표시 문구다(TextComboBox labelFor — 29장 ST6 리뷰): hasNone이고 0번이면
 // "None"(번역한다 — UE LOCTEXT "None"), 나머지는 후보의 타입 표시 이름 Text 복제다(Docs/Design/
 // Localization 6.2절 LZ5a3b2). 범위 밖이면 무효 Text다(콤보가 그 칸을 만들지 않는다).

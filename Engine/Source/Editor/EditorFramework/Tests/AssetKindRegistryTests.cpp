@@ -5,9 +5,9 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Memory/SystemAllocator.h>
-#include <InputActions/InputAction.generated.h>
-#include <InputActions/InputAction.h>
-#include <InputActions/InputActionsModule.h>
+#include <CurveAssets/CurveAssetsModule.h>
+#include <CurveAssets/FloatCurveAsset.generated.h>
+#include <CurveAssets/FloatCurveAsset.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
@@ -83,14 +83,14 @@ struct TextureTypes {
     ModuleRegistration registration;
 };
 
-// 입력 액션 모듈 타입 표다(셸 기본 표에 있는 형식 가운데 한 모듈 것만 있는 경우).
-struct InputTypes {
-    explicit InputTypes(Allocator& allocator) noexcept
+// 커브 에셋 모듈 타입 표다(셸 기본 표에 있는 형식 가운데 한 모듈 것만 있는 경우).
+struct CurveTypes {
+    explicit CurveTypes(Allocator& allocator) noexcept
         : types(allocator), registration(types, allocator) {
-        REQUIRE(input::RegisterInputActionsTypes(registration));
+        REQUIRE(RegisterCurveAssetsTypes(registration));
     }
 
-    ~InputTypes() noexcept {
+    ~CurveTypes() noexcept {
         CHECK(registration.Unregister());
         CHECK(types.Shutdown());
     }
@@ -541,8 +541,8 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
         CHECK(!Text(rows[at].displayName).IsEmpty());
         CHECK(!rows[at].icon.IsNull());
         // LevelAsset은 ShellLevels 몫, Material 넷은 EditorMaterial 몫, StaticMesh·SkeletalMesh는
-        // EditorMesh 몫, 텍스처 다섯은 EditorTexture 몫이다(겹치면 그 등록이 AlreadyExists —
-        // MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절).
+        // EditorMesh 몫, 텍스처 다섯은 EditorTexture 몫, 입력 셋은 EditorInputActions 몫이다(겹치면
+        // 그 등록이 AlreadyExists — MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절).
         CHECK(rows[at].toolName != "LevelAsset");
         CHECK(rows[at].toolName != "Material");
         CHECK(rows[at].toolName != "MaterialInstance");
@@ -555,6 +555,9 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
         CHECK(rows[at].toolName != "VolumeTexture");
         CHECK(rows[at].toolName != "TextureCube");
         CHECK(rows[at].toolName != "TextureCubeArray");
+        CHECK(rows[at].toolName != "InputAction");
+        CHECK(rows[at].toolName != "InputContext");
+        CHECK(rows[at].toolName != "HapticEffectAsset");
         for (usize other = at + 1; other < rows.Size(); ++other) {
             CHECK(rows[at].toolName != rows[other].toolName);
         }
@@ -645,30 +648,30 @@ TEST(ShellAssetKinds_CreatableRows) {
 
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     SystemAllocator allocator;
-    InputTypes inputs(allocator);
-    AssetKindRegistry registry(allocator, &inputs.types);
+    CurveTypes curves(allocator);
+    AssetKindRegistry registry(allocator, &curves.types);
 
-    // 입력 액션 모듈만 있으면 그 형식만 등록되고 나머지는 Warning 뒤 빠진다.
-    usize inputRows = 0;
+    // 커브 에셋 모듈만 있으면 그 형식만 등록되고 나머지는 Warning 뒤 빠진다.
+    usize curveRows = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
-        auto lease = inputs.types.AcquireByToolName(
+        auto lease = curves.types.AcquireByToolName(
             Span<const char>(row.toolName.Data(), row.toolName.ByteCount()));
-        inputRows += lease ? 1 : 0;
+        curveRows += lease ? 1 : 0;
     }
 
-    REQUIRE(inputRows != 0);
+    REQUIRE(curveRows != 0);
     editor::ShellAssetKinds kinds(allocator);
-    REQUIRE(kinds.Register(registry, inputs.types, nullptr));
-    CHECK(kinds.Count() == inputRows);
-    CHECK(registry.Count() == inputRows);
+    REQUIRE(kinds.Register(registry, curves.types, nullptr));
+    CHECK(kinds.Count() == curveRows);
+    CHECK(registry.Count() == curveRows);
 
-    const AssetKindDesc* action = registry.Find(GeneratedType<input::InputAction>::Id());
-    REQUIRE(action != nullptr);
-    CHECK(action->displayName.SourcePattern() == "Input Action");
-    CHECK((action->categories & AssetCategoryBit(AssetCategory::Input)) != 0);
-    CHECK(!action->open.IsBound());
+    const AssetKindDesc* curve = registry.Find(GeneratedType<FloatCurveAsset>::Id());
+    REQUIRE(curve != nullptr);
+    CHECK(curve->displayName.SourcePattern() == "Float Curve");
+    CHECK((curve->categories & AssetCategoryBit(AssetCategory::Misc)) != 0);
+    CHECK(!curve->open.IsBound());
 
-    auto twice = kinds.Register(registry, inputs.types, nullptr);
+    auto twice = kinds.Register(registry, curves.types, nullptr);
     REQUIRE(!twice);
     CHECK(twice.Error() == ErrorCode::AlreadyExists);
 
@@ -676,13 +679,13 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     const usize all = kinds.Count();
     kinds.Reset();
     CHECK(registry.Count() == 0);
-    auto taken = registry.Register(MakeKind(GeneratedType<input::InputAction>::Id(), "Taken"));
+    auto taken = registry.Register(MakeKind(GeneratedType<FloatCurveAsset>::Id(), "Taken"));
     REQUIRE(taken);
-    auto clash = kinds.Register(registry, inputs.types, nullptr);
+    auto clash = kinds.Register(registry, curves.types, nullptr);
     REQUIRE(clash);
     CHECK(kinds.Count() == all - 1);
     CHECK(registry.Count() == all);
-    const AssetKindDesc* kept = registry.Find(GeneratedType<input::InputAction>::Id());
+    const AssetKindDesc* kept = registry.Find(GeneratedType<FloatCurveAsset>::Id());
     REQUIRE(kept != nullptr);
     CHECK(kept->displayName.SourcePattern() == "Taken");
 }

@@ -279,6 +279,27 @@ Result<void> ComponentCatalog::Collect(TypeRegistry& types,
     return Result<void>::Success();
 }
 
+Result<void> ComponentCatalog::Exclude(TypeRegistry& types, TypeId base,
+                                       Array<ComponentCatalogEntry>& entries) noexcept {
+    Array<ComponentCatalogEntry> kept(entries.GetAllocator());
+    Result<void> filtered = kept.TryReserve(entries.Size());
+    for (usize index = 0; filtered && index < entries.Size(); ++index) {
+        const auto derived = types.IsA(entries[index].type, base);
+        if (!derived) {
+            filtered = Result<void>::Failure(derived.Error());
+        } else if (!derived.Value()) {
+            filtered = kept.TryPushBack(Move(entries[index]));
+        }
+    }
+
+    entries.Clear();
+    if (filtered) {
+        entries = Move(kept);
+    }
+
+    return filtered;
+}
+
 Result<bool> ComponentCatalog::Matches(const ComponentCatalogEntry& entry, StringView filter,
                                        const TextContextSnapshot& context) noexcept {
     const StringView sources[] = {entry.name.SourcePattern(), entry.group.SourcePattern()};

@@ -153,6 +153,11 @@ CommandResult OutlinerFolderActions::Rename(const OutlinerEditTarget& target, ui
 
 CommandResult OutlinerFolderActions::Delete(const OutlinerEditTarget& target, uint64 revision,
                                             Span<const Guid> folders) noexcept {
+    // 지울 수 없는 레벨 스크립트가 섞이면 폴더만 지우지 않고 전체를 거부한다.
+    if (LevelSelection::HasLevelScript(target)) {
+        return LevelSelection::Delete(target);
+    }
+
     if (!target.IsValid() || !LevelSelection::CanDelete(target)) {
         return ActorFolders::Delete(FolderTargetOf(target), revision, folders);
     }

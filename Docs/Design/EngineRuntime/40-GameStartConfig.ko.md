@@ -135,7 +135,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 
 **Gameplay `GameplayClassesSettings`(ERD132).**
 
-- `ROCKS_STRUCT(Settings(Branch = "Engine", Section = "DefaultClasses"), DisplayName = "Default Classes")`, 범주 Default Classes: `localPlayerClass`("Local Player Class").
+- `ROCKS_STRUCT(Settings(Branch = "Engine", Section = "DefaultClasses"), DisplayName = "Default Classes")`, 범주 Default Classes: `localPlayerClass`("Local Player Class"), `defaultLevelScriptClass`("Default Level Script Class" — 에디터가 새 레벨 스크립트의 기반으로 읽는다. 게임은 읽지 않는다. [LevelScript](../LevelScript/README.ko.md) LD20).
 - Gameplay 모듈 수명 객체(`GameplayModule`)를 `DefaultModuleImplementation`에서 고유 클래스로 바꾸고 `RegisterSettings`를 둔다.
 - 호스트 전제(38장 STD205와 같다): Gameplay를 싣는 호스트는 HostSettings에 Gameplay 모듈을 포함한다. 포함하지 않은 호스트가 "DefaultClasses" 섹션이 든 `Engine.json5`를 읽으면 모르는 섹션(UnknownSection) 진단이다.
 

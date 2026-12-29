@@ -1060,6 +1060,51 @@ Result<InspectorValueState> InspectorSource::ReadTarget(uint64 key, StringView p
     return Result<InspectorValueState>::Success(state);
 }
 
+PropertyPath InspectorSource::PathOf(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr && node->pathCount > 0 ? table_.FieldPathOf(*node) : PropertyPath{};
+}
+
+Span<const ObjectHandle> InspectorSource::TargetsOfRow(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr ? TargetsOf(*node) : Span<const ObjectHandle>{};
+}
+
+Result<CommandResult>
+InspectorSource::EditTargets(uint64 key, Span<const Guid> fields,
+                             const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                             StringView title) noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<CommandResult>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!CanEdit()) {
+        return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    if (dragKey_ != 0) {
+        return Result<CommandResult>::Failure(ErrorCode::Busy);
+    }
+
+    // 명령의 통지가 표를 다시 지으면 node가 사라지므로 뒤에 쓸 글은 먼저 복사한다.
+    String rowTitle(allocator_);
+    String row(allocator_);
+    Result<void> named = row.TryAssign(node->persistId.View());
+    if (named) {
+        named = title.IsEmpty() ? EditTitle(*node, rowTitle) : rowTitle.TryAssign(title);
+    }
+
+    if (!named) {
+        return Result<CommandResult>::Failure(named.Error());
+    }
+
+    const CommandResult result = commands_->EditFields(Header(readRevision_, 0), TargetsOf(*node),
+                                                       fields, apply, rowTitle.View());
+    AfterCommand(row.View(), result, "edit");
+    return Result<CommandResult>::Success(result);
+}
+
 Result<CommandResult> InspectorSource::WriteText(uint64 key,
                                                  Span<const TextEditRequest> requests) noexcept {
     auto node = WritableNode(key);
@@ -1553,7 +1598,11 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
         node->kind == InspectorNodeKind::Struct ||
         (node->kind == InspectorNodeKind::Optional && node->value.kind == ValueKind::Struct &&
          node->shape.state == InspectorShapeState::Same && node->shape.set);
-    if (structCell && editors_ != nullptr && FieldFactoryOf(*node) == nullptr) {
+    if (editors_ != nullptr && FieldFactoryOf(*node) != nullptr) {
+        if (const auto width = editors_->FieldValueWidth(node->field->id); width) {
+            out.valueWidth = width;
+        }
+    } else if (structCell && editors_ != nullptr) {
         if (const auto width = editors_->StructOptions(node->value.type).valueWidth; width) {
             out.valueWidth = width;
         }
