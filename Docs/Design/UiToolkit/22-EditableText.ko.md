@@ -57,7 +57,7 @@
 ### 22.5 이력·힌트·caret
 
 - **이력**: 99단계(UE `EditableTextDefs::MaxUndoLevels`, TextEditHelper.h 15행). 이름 있는 상수 `MaxUndoSteps = 99`.
-- **힌트**: 본문이 비었을 때 상자 전경색 × `hintOpacity`로 그린다(UE SlateEditableTextLayout.cpp 3683행).
+- **힌트**: 본문이 비었을 때 상자 전경색 × `hintOpacity`로 그린다(UE SlateEditableTextLayout.cpp 3683행). 칸보다 길면 줄임표로 끝난다. UE는 `OverflowPolicy`를 준 칸만 힌트를 줄이고(같은 파일 572–580행) 기본은 글자 중간에서 자른다. 좁은 숫자 칸의 "Multiple Values"처럼 잘린 글자가 보이므로 힌트는 늘 줄인다. 본문은 스크롤하므로 줄이지 않는다.
 - **caret 폭**: clamp(0.08 × 줄 높이, 1, 2) px(UE `CalculateCaretWidth`, TextEditHelper.cpp 15–19행). 지금 1 px 고정을 바꾼다.
 - **caret 깜박임**: UE 규칙(SlateEditableTextTypes.cpp 127–130행) 그대로다.
   - 마지막 상호작용(타자·IME·붙여 넣기·caret 이동·포인터 누름) 뒤 0.1초(`CaretBlinkPauseTime`)는 항상 보인다.

@@ -79,6 +79,12 @@ private:
     Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
         Array<text::TextCluster> clusters(allocator_);
         for (usize i = 0; i < plain.ByteCount(); ++i) {
+            // 이어지는 byte는 앞 글자에 든다(줄임표 "…" 등).
+            if ((static_cast<uint8>(plain.Data()[i]) & 0xc0u) == 0x80u && !clusters.IsEmpty()) {
+                clusters[clusters.Size() - 1].byteEnd = i + 1;
+                continue;
+            }
+
             if (auto added = clusters.TryPushBack({.byteEnd = i + 1, .advance = 7.0f}); !added) {
                 return added;
             }

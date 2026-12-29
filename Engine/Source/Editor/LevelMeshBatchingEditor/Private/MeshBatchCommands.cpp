@@ -14,12 +14,11 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -43,8 +42,6 @@ namespace {
 constexpr TextLiteral PathTitleText =
     Loc("LevelMeshBatchingEditor.Dialog.NewPath", "Create Mesh Batch");
 constexpr StringView NewBatchSuffix = "_Batch";
-// 레벨이 쓸 수 없는 콘텐츠에 있을 때 새 prefab을 둘 폴더다.
-constexpr StringView GameFolder = "/Game";
 // 로그에 쓰는 일의 이름이다.
 constexpr StringView CreateWork = "create a mesh batch";
 constexpr StringView UpdateWork = "update the mesh batches of a level";
@@ -255,43 +252,6 @@ void MeshBatchCommands::ReportFailure(StringView work, ErrorCode error) noexcept
     ShowMeshBatchNotice(notifications_, allocator_, summary);
 }
 
-Result<void> MeshBatchCommands::SuggestPath(const PanelServices& services, AssetId level,
-                                            String& folder, String& name) const noexcept {
-    auto entry = services.assets->Service().Index().FindById(level);
-    if (!entry) {
-        return Result<void>::Failure(entry.Error());
-    }
-
-    auto source = ParseLogicalPath(allocator_, entry.Value()->path.View());
-    if (!source) {
-        return Result<void>::Failure(source.Error());
-    }
-
-    const ProjectLayout& layout = services.assets->Layout();
-    const bool editable = IsEditableContentMount(layout, layout.MountOf(source.Value()));
-    Result<void> made = folder.TryAssign(editable ? source.Value().Directory() : GameFolder);
-    String candidate(allocator_);
-    const StringView parts[] = {folder.View(), "/", source.Value().Name(), NewBatchSuffix};
-    for (const StringView part : parts) {
-        if (made) {
-            made = candidate.TryAppend(part);
-        }
-    }
-
-    String free(allocator_);
-    AssetOperationReport report(allocator_);
-    if (made) {
-        made = services.assets->FindFreePath(candidate.View(), {}, free, report);
-    }
-
-    if (!made) {
-        return made;
-    }
-
-    auto chosen = ParseLogicalPath(allocator_, free.View());
-    return chosen ? name.TryAssign(chosen.Value().Name()) : Result<void>::Failure(chosen.Error());
-}
-
 void MeshBatchCommands::CreateFrom(AssetId level, const WeakPtr<ui::Element>& owner) noexcept {
     const PanelServices* services = ServicesFor(CreateWork);
     if (services == nullptr) {
@@ -307,7 +267,8 @@ void MeshBatchCommands::CreateFrom(AssetId level, const WeakPtr<ui::Element>& ow
 
     String folder(allocator_);
     String name(allocator_);
-    Result<void> asked = SuggestPath(*services, level, folder, name);
+    Result<void> asked =
+        SuggestSiblingAssetPath(*services->assets, level, {.suffix = NewBatchSuffix}, folder, name);
     if (asked) {
         MeshBatchCommands* self = this;
         asked = prompts_.AskPath(

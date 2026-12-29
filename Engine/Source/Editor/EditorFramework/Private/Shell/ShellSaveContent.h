@@ -10,7 +10,8 @@
 
 namespace rocks {
 class Text;
-}
+struct EditorApprovedDrop;
+} // namespace rocks
 
 namespace rocks::ui {
 class CheckBox;
@@ -25,6 +26,8 @@ enum class CheckState : uint8;
 namespace rocks::editor {
 
 class ShellAssetEditing;
+class ShellMissingReferences;
+struct MissingReferencesAnswer;
 
 // Save Content 물음의 단추 번호다(CustomDialog 결과·단추 순서 — self-test도 이 번호로 누른다).
 enum class SaveContentButton : uint8 {
@@ -85,6 +88,16 @@ public:
     void AttachWindow(const SharedPtr<ui::Element>& anchor) noexcept;
     void DetachWindow() noexcept;
 
+    // 끊긴 참조 때문에 저장이 거부된 에셋을 물을 창이다(60장 — null이면 뗀다). 없으면 그 거부도
+    // 저장 실패로 알린다. 이 객체보다 오래 살거나 null로 뗀다.
+    void SetMissingReferences(ShellMissingReferences* missing) noexcept {
+        missing_ = missing;
+    }
+
+    ShellMissingReferences* MissingReferences() const noexcept {
+        return missing_;
+    }
+
     // dirty 패키지가 있는지다(나가기 guard가 묻기 전에 본다). 목록을 얻지 못하면 참이다(묻는
     // 쪽으로 — 조용히 버리지 않는다).
     bool HasDirty() const noexcept;
@@ -95,14 +108,26 @@ public:
     // ids 패키지를 차례로 저장하고 첫 실패에서 멈춘다(그 패키지와 원인을 failure에 쓴다 — 앞에서
     // 저장한 것은 저장된 채다). 앞의 것이 함께 저장한 패키지는 다시 저장하지 않는다. ids에 없는데
     // 함께 저장된 패키지는 ShellAssetEditing::ReportAlsoSaved로 알린다. 오류는 그 실패의 오류다.
-    Result<void> SaveSelected(Span<const AssetId> ids, SaveContentFailure* failure) noexcept;
+    //
+    // refused가 있고 물을 창이 걸렸으면 끊긴 참조 때문에 거부된 것은 실패로 보지 않고 거기 담은 뒤
+    // 이어서 저장한다(그 원인도 failure에 쓴다). 부르는 쪽이 끝에 AskMissing으로 한 번에 묻는다.
+    // approvedDrops는 그 답이 버려도 된다고 한 참조다.
+    Result<void> SaveSelected(Span<const AssetId> ids, SaveContentFailure* failure,
+                              Array<AssetId>* refused = nullptr,
+                              Span<const EditorApprovedDrop> approvedDrops = {}) noexcept;
+
+    // SaveSelected가 거부된 것으로 돌려준 에셋을 묻는다. 비우고 저장하면 다시 저장하고, 모두
+    // 저장했으면 next를 부른다. 새로 거부된 것이 있으면 다시 묻는다. 취소했거나 비운 채로 저장할
+    // 수 없는 에셋이 남으면 next를 부르지 않는다. 묻지 못하면 failure를 저장 실패로 알린다.
+    void AskMissing(Span<const AssetId> refused, const SaveContentFailure& failure,
+                    Continuation&& next) noexcept;
 
     // dirty 패키지를 묻는다. 없으면 바로 next를 부른다. Save Selected는 고른 행을 저장하고(실패는
     // 오류 대화상자 뒤 next를 부르지 않는다) 모두 성공하면 next, Don't Save는 next, Cancel·닫기는
     // 부르지 않는다. 물음이 이미 열려 있으면 Info 뒤 무시, 창이 없으면 Error 뒤 취소한다.
     void Confirm(Continuation&& next) noexcept;
 
-    // 물음이 열려 있는지다.
+    // Save Content나 끊긴 참조 물음이 열려 있는지다.
     bool IsPrompting() const noexcept;
 
     // 열린 물음과 그 행 고르기 칸이다(self-test — 열려 있지 않으면 null·0).
@@ -125,6 +150,11 @@ private:
     void HandleRowToggled(usize index, ui::CheckState state) noexcept;
     void HandleClosed(int32 result) noexcept;
     void SaveChosen(Continuation&& next) noexcept;
+    // ids를 저장하고, 끊긴 참조 때문에 거부된 것이 있으면 묻는다. 모두 저장했으면 next를 부른다.
+    void SaveAssets(Span<const AssetId> ids, Span<const EditorApprovedDrop> approvedDrops,
+                    Continuation&& next) noexcept;
+    void HandleMissingAnswer(const MissingReferencesAnswer& answer) noexcept;
+    bool IsContentOpen() const noexcept;
 
     Allocator& allocator_;
     ShellAssetEditing& editing_;
@@ -136,6 +166,9 @@ private:
     Array<SaveContentRow> rows_;
     Array<SharedPtr<ui::CheckBox>> checks_;
     Continuation pending_;
+    ShellMissingReferences* missing_ = nullptr;
+    // 끊긴 참조 물음의 답을 기다리는 다음 할 일이다.
+    Continuation pendingMissing_;
 };
 
 } // namespace rocks::editor
