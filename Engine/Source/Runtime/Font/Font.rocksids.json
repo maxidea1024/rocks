@@ -1,0 +1,810 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::CompositeFontDesc::defaultTypeface",
+      "id": "581013a721d3463a8078e7d8f3294b2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CompositeFontDesc::enableAscentDescentOverride",
+      "id": "94d5748807b449279807be3cbecf9d5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CompositeFontDesc::fallbackTypeface",
+      "id": "1a571ef7bc5541a199b0b2a8b0a62682",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CompositeFontDesc::subTypefaces",
+      "id": "759d0f20b1a4426f9a339fc10bdff213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FallbackFontDesc::scalingFactor",
+      "id": "b2767ae20cc645419cac29d37e34e8a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FallbackFontDesc::typeface",
+      "id": "51177321980f467d8359296e6edc8caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::cacheType",
+      "id": "e82eea2673bd4cf98489882d0f846296",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::compositeFont",
+      "id": "1e9084b6b8ce45979ae6af338a2d8d98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::defaultSize",
+      "id": "beed25c94142499da94395fc69b731f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::defaultTypeface",
+      "id": "50eca662a188474d8eb09b3b83c8df12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::importOptions",
+      "id": "055b34b8ad3f44c4a2c7b9e5e09e75fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::prebaked",
+      "id": "2dff9c42309f41558d02b5f16da3e886",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::runtimeSource",
+      "id": "8258d17ca36a4a50bed29b5071387091",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Font::scalingFactor",
+      "id": "ea63cbc77251419dbf8e4b595ab152af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontBoxExtension::bottom",
+      "id": "0e08f5f427fd4f46883a7eba3c3a0b44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontBoxExtension::left",
+      "id": "344177dbbf754a4b8141b8bdc472527d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontBoxExtension::right",
+      "id": "bd94853c686b49799607d9afbf01bd0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontBoxExtension::top",
+      "id": "85999814890c48f48a0dbe7e3be87aa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::pageIndex",
+      "id": "5a7fe16d7d734dacbcbdf9c42287a11a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::sizeU",
+      "id": "2a8e63ce7ee545cab93dfff1f8d34499",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::sizeV",
+      "id": "ce44f97a48374e9ba96604ba2ec96f41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::startU",
+      "id": "3a7319098662419d851a137480d3bac1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::startV",
+      "id": "6d6a0b06fe3942a3968cf62c3bbcab13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::verticalOffset",
+      "id": "b2974c1ba91e4c6bbd853b9296291b5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCodePointRange::first",
+      "id": "a43edafee23043dba458783a7d566d51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCodePointRange::last",
+      "id": "cc2bfbd865d449ca827b5f04b79d9bbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldPpem::high",
+      "id": "a5bf372622e04a52bda32a57caf3ab87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldPpem::low",
+      "id": "864094002cee4ecaa117452edd72b140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldPpem::medium",
+      "id": "f418a1cb55db4932bde7589c37c3afe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldSettings::enabled",
+      "id": "be16a022717e43ddab5bd95a1bc16b28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldSettings::modeOverride",
+      "id": "a8a90601324c49f1848adf3806f5ddc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldSettings::msdfPpem",
+      "id": "03107bc6d8e3497abc94b41938d45539",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldSettings::overrideModes",
+      "id": "141111d500964b6b98c7da773b383b80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontDistanceFieldSettings::sdfPpem",
+      "id": "78aae5cfa5a24514a55056595e3b59eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::ascentOverride",
+      "id": "3222e5eb2201468b9c1f958ac664f5e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::descentOverride",
+      "id": "ff63702a0f924386b5154304d4b86ee7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::distanceField",
+      "id": "be76472bc0154eb2b24ee2887adddf56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::hinting",
+      "id": "13704b3396144458af236ba8fc100ebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::layoutMethod",
+      "id": "3cf804ba211b484fbe8586a05fad5919",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::loadingPolicy",
+      "id": "4d4fa3c0a1c4422fb8ef70e4f3ee44c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::overrideAscent",
+      "id": "b4357e4a56f643cfb899f0d5916e15a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::overrideDescent",
+      "id": "0a7acf2afeca472db8cca59bd70addc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::sourceData",
+      "id": "66eb632767fb4c339c28589fa7276c42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::strikeHeightPercent",
+      "id": "f7ec321646d5455b86ec8bfdaee2b8b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFace::subFaceCount",
+      "id": "1997bb967fd148f1963279e6777bf5bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontPagePadding::x",
+      "id": "1d508744050242aa83c13d03e9f98f2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontPagePadding::y",
+      "id": "8a6c6b0cbbb44949848c3b23e62011db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontRasterModeOverride::msdf",
+      "id": "218f682a04b64f2092f83cf2b547c546",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontRasterModeOverride::sdf",
+      "id": "ef43ee3f7ad64ece8c0dcfa2f0e92c8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontRasterModeOverride::sdfApproximation",
+      "id": "19a69169ed094c76b8b308a10d988a8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontSubTypeface::characterRanges",
+      "id": "af97f5afa7a14e099c5ae1e97d24e4d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontSubTypeface::cultures",
+      "id": "a20b566200a34b47ad33399115cdb7f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontSubTypeface::editorName",
+      "id": "294393b2ebd74e6688db90e4b498b85a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontSubTypeface::scalingFactor",
+      "id": "647ade70267f4d3b9aa1d9c72358275b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontSubTypeface::typeface",
+      "id": "d0dde831029c4d2c83e2dfe054233bf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::ascent",
+      "id": "ceb8bf4d15984e109da713a88e4f61d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::characters",
+      "id": "9b4fe61f05ca491c806625577151e85d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::codePointMap",
+      "id": "8b2ce598dfe547eba11c44ea6f09db8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::descent",
+      "id": "4f341d8d483c4d39abfe47127ce21995",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::emScale",
+      "id": "1ef614a2b85943359f337b7cc73781bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::kerning",
+      "id": "eb72e3bcf831458fbcc746a55f9c1c36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::leading",
+      "id": "da702bfe32c64cdda5829be83eaa5116",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::pages",
+      "id": "9e9d3ac001c541d2bf7ae41aebb10578",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::alphaOnly",
+      "id": "750562e82d3a46e2a55a6f5e362140b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::antialiasing",
+      "id": "af378e87d6a14a9e88c14790c3b1eeab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::bold",
+      "id": "1a6349755a234363bffee796ad6fb58c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::characterSet",
+      "id": "dac7bf1fd0654bd9845b208cc90a8faa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::characters",
+      "id": "ff0689867afb43b48696b2bf7cf96a0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::charactersFile",
+      "id": "add0595d2e324db48a3c5a00b979cff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::distanceFieldAlpha",
+      "id": "b8a5ed69a7e04515bcd70a0352f96489",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::distanceFieldScale",
+      "id": "209f252b69b74e92a22427b90fbd1718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::distanceFieldScanRadiusScale",
+      "id": "853c0209b393438b9a34becacdaae04e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::dropShadow",
+      "id": "33b348b9bc3942d9ade27e572a9779e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::extendBox",
+      "id": "e5898e67de63467e98c771217f436a76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::face",
+      "id": "844723e07e7745c6b9c3726982eda180",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::foregroundColor",
+      "id": "22904bdd2ebf4a6f8eba8f5587e85ad2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::height",
+      "id": "f51a9ffcc0014e5ca1910245e298e3c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::includeAsciiRange",
+      "id": "bb8f28d2f20845c0b8241f4bc261f725",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::italic",
+      "id": "fcaefe8b80454b3db0eeefc8b1a145e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::kerning",
+      "id": "eac8711be7dd4af595ec52803d6b99ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::padding",
+      "id": "5f83f939d88045109aa21aa1c2a347e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::pageMaxHeight",
+      "id": "f6422306bee4449990202e6ba7d4c228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::pageWidth",
+      "id": "97d4fbd9e2bc44419cd831161fc5e1a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::printableOnly",
+      "id": "d5a25976b17848faace06a2546c60e7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::sourceFile",
+      "id": "905f46516c3d4067bd09098d1b79ed63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::subFaceIndex",
+      "id": "6a0fc3423e0e4c8c85cdb77659808774",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::underline",
+      "id": "e6e6402a54b84e838521571ba6598c8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontImportOptions::unicodeRanges",
+      "id": "917e66f552f24619986b5b407d9f9892",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TypefaceDesc::entries",
+      "id": "e3fe6f920bab49c1884270e1e82e0f60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TypefaceEntryDesc::face",
+      "id": "927affc2db89451985a192ccdaed1651",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TypefaceEntryDesc::name",
+      "id": "0e8868a6c63447e390fa74269e631e6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TypefaceEntryDesc::subFaceIndex",
+      "id": "c34d3a8e342643f7a46423dd457d874e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CompositeFontDesc",
+      "id": "e0be349aba38476796d708c5f0866051",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FallbackFontDesc",
+      "id": "63f4a15e7f334579ac2d1a1c84ad776b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Font",
+      "id": "afd2d45b3d134590b7686a7bf2104507",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontBoxExtension",
+      "id": "5f76b1896fa24345bc1edee8bcc0027a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontCacheType",
+      "id": "ba387b4c3ebb4dcab358f1930a92abfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontCharacter",
+      "id": "78d5bdea1ce54cd5bee4448a081157d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontCodePointRange",
+      "id": "3a0f06abb7c94536a74e0b185bcd919a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontDistanceFieldPpem",
+      "id": "fe8b9d6f6be44a2b99a98dbc88bd8a6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontDistanceFieldSettings",
+      "id": "faa97c4e949746c690e4ef474939d4d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontFace",
+      "id": "2ad039a965a44202bdfd15cc37f3b5ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontHinting",
+      "id": "2d6e08af6dde4f6bbfb7f80f0df959b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontImportCharacterSet",
+      "id": "2d477ed81bcf4917a1d14f419e671d18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontLayoutMethod",
+      "id": "1e44ff76f3d4480ebb52b40eb98cc2cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontLoadingPolicy",
+      "id": "e61813d1796b48858235655c5d7a4b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontPagePadding",
+      "id": "97c67d5859284a5391a21dc8b7f940e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontRasterMode",
+      "id": "8ec8e6699195448587daa25ad8f0e944",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontRasterModeOverride",
+      "id": "19ef0feca5f34ef2a3915d8130f6aa26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontRuntimeSource",
+      "id": "53d49135018c401f989f900a4fd63ccf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontSubTypeface",
+      "id": "edf00e3b449b46c6a6173fdf9c42c66d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrebakedFontData",
+      "id": "de0e3fb9352a4d12b44d3ed2d2fce17c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrebakedFontImportOptions",
+      "id": "88a683aab2584d9c9136caea88726913",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TypefaceDesc",
+      "id": "412b81e1c9cd4198b0a512a60ffaec1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TypefaceEntryDesc",
+      "id": "e0f985f69e174e3fa7077a1340dae231",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -52,6 +52,7 @@ class ModuleLoader;
 // IkRigAnimation은 애니메이션 그래프의 IK Rig 노드다(Docs/Design/IkRig 5.2절).
 // PoseRetargetAnimation은 Pose Retarget 노드다(Docs/Design/PoseRetarget 5.3절).
 // VirtualTextureTypes는 런타임 가상 텍스처(Docs/Design/VirtualTexture 5.1절)다.
+// Font는 글꼴 에셋(FontFace·Font — Docs/Design/Font 4장)이다.
 // 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
 // ProductAssetHooks를 거쳐 링크한다).
 inline constexpr StringView AssetTypeModules[] = {"Animation",
@@ -81,7 +82,8 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "PoseRetarget",
                                                   "IkRigAnimation",
                                                   "PoseRetargetAnimation",
-                                                  "VirtualTextureTypes"};
+                                                  "VirtualTextureTypes",
+                                                  "Font"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

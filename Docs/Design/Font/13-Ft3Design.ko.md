@@ -20,7 +20,7 @@
 |---|---|---|
 | FT3a | TextLayout·UiWindowHost: face 번호와 face cache, 처음 쓸 때 열기, UE와 다른 속성 비교 고침, cache 비움을 호스트에 잇기 | 13.8절 A. 도구 글꼴의 측정과 스냅샷은 고르는 규칙이 바뀐 글자 말고는 그대로다(아래) |
 | FT3b | TextLayout: `FontFaceSource`, 상태, FreeType 스트림 열기와 오류 검사 | 13.8절 B |
-| FT3c | `Font` 모듈: 열거형 미러, `FontFace`·`Font`, 저장 기술, 저장 검증 | FV8 |
+| FT3c | `Font` 모듈: 열거형 미러, `FontFace`·`Font`, 저장 기술, 검사 | FV8 |
 | FT3d | 에셋 → TextLayout: face 공급자, Resolve, 로딩 방식 셋, 종료 순서 | FV9(동기)·FV10 |
 | FT3e | UI가 글꼴 에셋을 가리킨다(`FontStyle`·run마다 다른 조합 글꼴·Widget 필드) | 13.7절. 세부는 UiToolkit 문서에 먼저 쓴다 |
 | FT3f | 비동기 LazyLoad | FV9(비동기) |
@@ -129,7 +129,15 @@ public:
 - **종료.** `Shutdown()`은 모든 소스를 닫는다. 호스트가 AssetManager를 끝내기 전에 부른다(`UiAssetBrushes::Shutdown`과 같은 자리). 닫힌 뒤에도 이미 메모리에 있는 자료는 그대로 쓴다. 스트림 자료는 `ShuttingDown`으로 실패한다. 4.5절의 "객체가 사라져도 source가 산다"는 AssetManager가 사는 동안만 맞다.
 - **바뀜.** 자료는 고치지 않고 새로 만든다. 실행 쪽은 Font의 `AssetVersionWatch`로 새 판을 알고, 새 판이 준비될 때까지 옛것을 쓴다. 에디터에서 객체를 바로 고치면 Font와 그 FontFace의 개정 번호를 합쳐 본다. 언어를 바꾸면 다시 요청한다. 바꾸기는 `BeginFrame`에서 비움과 같은 순서로 한다. 스트림의 옛 자료를 먼저 닫아야 같은 파일의 실패 기록이 이어지지 않는다.
 - `runtimeSource`가 `DefaultStyle`이면 호스트가 준 기본 조합을 쓴다. 없으면 `NotReady`다. 엔진 기본 글꼴 콘텐츠는 FT7이 채운다.
-- 저장 검증은 4.3.1절과 같다. 하위 face 수를 모르면(backend 없음) `subFaceIndex`의 위쪽 범위는 "검사하지 못함"으로 알린다. 통과로 치지 않는다.
+- 검사는 4.3.1절과 같다. 하위 face 수를 모르면(backend 없음) `subFaceIndex`의 위쪽 범위는 "검사하지 못함"으로 알린다. 통과로 치지 않는다.
+
+**구현하며 정한 것(FT3c).**
+
+- 저장을 막지 않고 쿠킹과 Resolve가 거부한다(FD28). 첫 설계의 "저장 거부"는 채우는 중인 글꼴을 저장할 수 없게 만든다.
+- 보조 typeface는 객체 `FontSubTypeface`다(FD29). 첫 설계의 struct 배열은 참조 배열이 겹쳐 선언할 수 없다.
+- `Min`·`Max`는 편집기 쓰기만 자른다. 파일에서 읽은 값과 코드가 쓴 값은 검사 함수가 본다.
+- 미리 구운 글꼴의 문자 수와 최대 높이(4.3.2절의 로드 뒤 계산)는 그리는 쪽이 생길 때 함께 만든다.
+- `Font`는 에셋 타입 모듈 목록에 든다. 그래야 명령과 에디터가 이 에셋을 연다. 임포터와 쿠킹 처리기는 FT4다.
 
 ### 13.7 UI에서 고르기(FT3e — 방향)
 
@@ -162,6 +170,8 @@ public:
 | FD25 | face 참조 | 칸 번호와 세대(`FontFaceId`) | 포인터를 두고 옛 face를 늦게 해제(레이블이 모두 갱신됐는지 알 방법이 없다) |
 | FD26 | 소스의 주인 | AssetManager마다 `FontAssetProvider` | 에셋 객체 / 글꼴 서비스(AssetManager보다 오래 산다) |
 | FD27 | 고르는 규칙 | UE대로 고침(`FontStyleRequest` 제거) | 지금 규칙 유지 |
+| FD28 | 잘못된 글꼴의 저장 | 막지 않고 쿠킹과 Resolve가 거부(UE도 저장을 막지 않는다) | 저장 거부(작업을 잃는다) |
+| FD29 | 보조 typeface | Font 안의 객체 | 평평한 entry 배열과 typeface 번호(편집이 어렵다) / Soft 참조(face가 함께 로드되지 않는다) |
 
 ### 13.10 교차 검증에서 바뀐 것
 

@@ -35,7 +35,7 @@ UE `UTrueTypeFontFactory`(`TTF`·`TTI`) 대응. UE는 **설치된 시스템 글�
 | `distanceFieldAlpha` · `distanceFieldScale` · `distanceFieldScanRadiusScale` | false · 16 · 1.0 | `bUseDistanceFieldAlpha` · `DistanceFieldScaleFactor` · `DistanceFieldScanRadiusScale` |
 
 - `bold`·`italic`: 입력 face가 그 스타일이 아니면 FreeType 합성(`FT_GlyphSlot_Embolden`·`FT_GlyphSlot_Oblique` — `ftsynth.c`)으로 만든다. UE GDI 경로의 합성 굵게·기울임과 같은 의미다.
-- `unicodeRanges`는 `CodePointRange` 배열이다(UE는 "0000-007F,AC00-D7A3" 같은 문자열 — 파싱 오류가 늦게 드러난다). `charactersFile`은 파일 하나이며 와일드카드는 받지 않는다. 임포트 때 읽어 **결과 문자 목록을 옵션에 함께 저장**한다(파일이 사라져도 재생성할 수 있게).
+- `unicodeRanges`는 `FontCodePointRange` 배열이다(UE는 "0000-007F,AC00-D7A3" 같은 문자열 — 파싱 오류가 늦게 드러난다). `charactersFile`은 파일 하나이며 와일드카드는 받지 않는다. 임포트 때 읽어 **결과 문자 목록을 옵션에 함께 저장**한다(파일이 사라져도 재생성할 수 있게).
 - 배치: 문자를 code point 순서로, 페이지 폭 안에서 왼쪽→오른쪽·위→아래 줄 채움(UE `TTI`와 같은 선반 방식). 결정적이다.
 - 거리장 alpha: UE와 같은 강제값을 쓴다 — 안티앨리어싱·그림자 끔, `distanceFieldScale`은 2 이상의 2의 거듭제곱으로 올림, `distanceFieldScanRadiusScale`은 0–8로 자름, `padding`은 최소 4, 페이지 크기는 4의 배수로 올림(`TTI` 183–198행). `height × distanceFieldScale`로 고해상도 래스터 후 탐색 반경 (height/2) × 배율 × 반경 배율(948행)로 거리장을 만들어 축소한다.
 - **페이지 형식과 채널**: UE는 `alphaOnly`여도 페이지를 `TC_DistanceFieldFont`·sRGB 끔으로 만들고 마스크를 A 채널에 둔다(`TTI` 963–977행). Rocks 텍스처 압축 설정 `DistanceFieldFont`는 R 채널을 읽는다([에셋 시스템](../AssetSystem/12-Textures.ko.md) 12.4.3절 132행). 그래서 Rocks 페이지 TextureSource는 **마스크(또는 거리장)를 R 채널**에 두고, `alphaOnly`·거리장이면 `DistanceFieldFont` 단일 채널, 아니면 RGBA8(sRGB 끔, 색 = `foregroundColor`, 마스크는 A에도 복사)이다. 머티리얼 `FontSample`의 A 출력은 페이지 형식에 맞춰 R 또는 A를 준다(7.4절).

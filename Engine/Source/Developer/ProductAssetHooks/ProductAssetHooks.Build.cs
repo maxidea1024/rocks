@@ -30,7 +30,8 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // IkRigAnimation: the IK rig node of animation graphs (Docs/Design/IkRig section 5.2).
     // PoseRetargetAnimation: the pose retarget node of animation graphs (Docs/Design/PoseRetarget section 5.3).
     // VirtualTextureTypes: the runtime virtual texture asset (Docs/Design/VirtualTexture section 5.1).
+    // Font: the font face and font assets (Docs/Design/Font chapter 4).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font"];
 }

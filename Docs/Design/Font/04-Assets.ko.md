@@ -9,13 +9,13 @@
 | `FontHinting` | Default·Auto·AutoLight·Monochrome·None | `EFontHinting` |
 | `FontLoadingPolicy` | LazyLoad·Stream·Inline | `EFontLoadingPolicy` |
 | `FontLayoutMethod` | Metrics·BoundingBox | `EFontLayoutMethod` |
-| `FontRasterizationMode` | Bitmap·Msdf·Sdf·SdfApproximation | `EFontRasterizationMode` |
+| `FontRasterMode` | Bitmap·Msdf·Sdf·SdfApproximation | `EFontRasterizationMode` |
 | `FontCacheType` | **Prebaked**·**OnDemand** | `EFontCacheType` Offline·Runtime(FD4) |
 | `FontRuntimeSource` | Asset·DefaultStyle | `ERuntimeFontSource` Asset·CoreStyleDefault |
 | `FontFallback` | None·LastResort·All | `EFontFallback` FF_NoFallback·FF_LastResortFallback·FF_Max |
 | `TextShapingMethod` | Auto·KerningOnly·FullShaping | `ETextShapingMethod` |
 
-TextLayout은 Object를 모르므로 열거형 본체는 TextLayout의 일반 enum이고, `Font` 모듈이 같은 값의 리플렉션 enum 미러를 둔다(미러와 본체의 값 일치는 `static_assert`로 묶는다).
+TextLayout은 Object를 모르므로 `FontHinting`·`FontLayoutMethod`·`FontRasterMode`의 본체는 TextLayout의 일반 enum이고, `Font` 모듈이 같은 값의 리플렉션 enum 미러를 둔다(미러와 본체의 값 일치는 `static_assert`로 묶는다). `FontLoadingPolicy`·`FontCacheType`·`FontRuntimeSource`는 에셋만 쓰므로 `Font` 모듈에만 있다. `FontFallback`·`TextShapingMethod`의 미러는 그것을 저장하는 필드가 생길 때(FT3e) 둔다.
 
 ### 4.2 `FontFace : Asset`
 
@@ -65,20 +65,26 @@ TextLayout은 Object를 모르므로 열거형 본체는 TextLayout의 일반 en
 
 ```text
 CompositeFontDesc   { TypefaceDesc defaultTypeface; FallbackFontDesc fallbackTypeface;
-                      Array<SubFontDesc> subTypefaces; bool enableAscentDescentOverride = true; }
-TypefaceDesc        { Array<TypefaceEntryDesc> entries; }
+                      ObjectRefArray<FontSubTypeface> subTypefaces;
+                      bool enableAscentDescentOverride = true; }
+TypefaceDesc        { StructRefArray<TypefaceEntryDesc> entries; }
 TypefaceEntryDesc   { Name name; ObjectRef<FontFace> face; int32 subFaceIndex = 0; }
 FallbackFontDesc    { TypefaceDesc typeface; float scalingFactor = 1.0; }
-SubFontDesc : FallbackFontDesc { Array<CodePointRange> characterRanges; Array<Name> cultures;
+FontSubTypeface : Object { TypefaceDesc typeface; float scalingFactor = 1.0;
+                      Array<FontCodePointRange> characterRanges; Array<Name> cultures;
                       String editorName(EditorOnly); }
-CodePointRange      { uint32 first; uint32 last; }     // 닫힌 구간, first ≤ last ≤ 0x10FFFF
+FontCodePointRange  { uint32 first; uint32 last; }     // 닫힌 구간, first ≤ last ≤ 0x10FFFF
 ```
 
+- 보조 typeface는 struct가 아니라 Font 패키지 안의 객체(`FontSubTypeface`, Outer = Font)다. entry가 강한 참조를 들어 `StructRefArray`여야 하는데, `StructRefArray`의 원소는 다른 참조 배열을 담지 못한다(RMC2304). UE `FCompositeSubFont`는 struct다.
 - face 참조는 Hard 참조다(UE `FontFaceAsset`이 `TObjectPtr`). Font를 로드하면 face 객체도 로드된다. 원본 byte를 언제 올리는지는 face의 `loadingPolicy`가 정한다.
 - UE `FFontData`의 파일 이름 경로(`FontFilename` — face 에셋 없이 디스크 파일을 가리킴)는 두지 않는다(FD6, 예외는 7.5절 내장 글꼴).
-- UE `FCompositeSubFont::Cultures`는 `;`로 이은 문자열이다. Rocks는 `Array<Name>`이다(검증·중복 거부를 저장 때 한다).
-- 편집기의 구간 선택은 이름 있는 유니코드 블록 표(UE `FUnicodeBlockRange` 대응 `UnicodeBlockRanges` — TextLayout 데이터 표)를 쓴다. 저장 형식은 `CodePointRange`뿐이다.
-- 검증(저장 거부): 같은 typeface 안 entry 이름 중복, `subFaceIndex` ≥ face의 하위 face 수, 구간 범위 밖·역전, 빈 기본 typeface(OnDemand이고 `runtimeSource` = Asset일 때).
+- UE `FCompositeSubFont::Cultures`는 `;`로 이은 문자열이다. Rocks는 `Array<Name>`이다.
+- 편집기의 구간 선택은 이름 있는 유니코드 블록 표(UE `FUnicodeBlockRange` 대응 `UnicodeBlockRanges` — TextLayout 데이터 표)를 쓴다. 저장 형식은 `FontCodePointRange`뿐이다.
+- 검사는 `ValidateFont`·`ValidateFontFace`가 하고 잘못을 목록으로 준다. **저장은 막지 않는다.** 값을 채우는 중인 글꼴을 저장하지 못하면 작업을 잃기 때문이다(UE도 막지 않는다). 쿠킹(FT4)과 Resolve(FT3d)가 거부하고, 편집기는 목록으로 칸을 표시한다. 능력 에셋(`ValidateAbilityKit`)과 같은 방식이다.
+- OnDemand이고 `runtimeSource` = Asset일 때 보는 것: 빈 기본 typeface, 빈 보조 typeface(비거나 없는 객체 포함), 같은 typeface 안 entry 이름 중복, 없는 face, `subFaceIndex` 음수 또는 ≥ face의 하위 face 수, 0 이하이거나 유한하지 않은 배율, 구간 범위 밖·역전, 빈 culture와 중복 culture. 하위 face 수를 모르면(`subFaceCount` = 0) 잘못이 아니라 알림 `SubFaceCountUnknown`이다.
+- Prebaked일 때 보는 것: 빈 페이지, 없는 페이지를 가리키는 문자, 음수인 문자 칸, 없는 문자를 가리키거나 U+10FFFF를 넘는 `codePointMap`, 유한하지 않은 metric, 0 이하이거나 유한하지 않은 `scalingFactor`. 늘 보는 것: `defaultSize` 1–1000.
+- `ValidateFontFace`가 보는 것: 표의 범위(ascent·descent 재정의, 취소선, ppem). 꺼진 재정의 값도 본다(켜는 순간 쓰인다). 원본이 비었는지는 쿠킹이 본다.
 
 #### 4.3.2 미리 구운 글꼴 데이터(`PrebakedFontData`)
 

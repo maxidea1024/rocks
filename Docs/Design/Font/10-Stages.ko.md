@@ -39,7 +39,7 @@
 | FV5 | 래스터 | Bitmap 크기·기울임별 golden(플랫폼별 허용), 컬러 글리프(CBDT strike 선택·축소, COLRv0), non-scalable 배율 무시, 외곽선 mitered·round, 단색(안티앨리어싱 끔) |
 | FV6 | 거리장 | 전처리 geometry 결정성(플랫폼 사이 같은 byte), Msdf(MTSDF 4채널)·Sdf·근사 golden, 자리표시 → 교체(Msdf·Sdf)·근사는 자리표시만, ppem 단계 셋·모드별 표 선택·재정의 표, spread가 다른 키, 비트맵 전용 글꼴 진단, Task 생성 중 face 잠금 미사용 |
 | FV7 | 글리프 cache | 페이지 할당·여백, atlas 밖 글리프, 상한 초과 시 다음 프레임 비움, 성장 창 안 재초과 시 늘림, 비울 때 face 닫기, 통계 덤프 |
-| FV8 | 에셋 저장 | 모든 필드 왕복, 기본값(cacheType 예외 포함), 범위 밖 값 거부, `CompositeFontDesc` 검증(이름 중복·하위 face 번호·구간 역전·빈 기본 typeface) |
+| FV8 | 에셋 저장 | 모든 필드 왕복, 기본값(cacheType 예외 포함), 범위 밖 값 검사(저장은 막지 않는다 — FD28), `CompositeFontDesc` 검증(이름 중복·하위 face 번호·구간 역전·빈 기본 typeface) |
 | FV9 | 로딩 방식 | Inline·LazyLoad(동기·비동기, 준비 사건·Layout 무효화)·Stream(패키지 해제 뒤에도 handle 수명), geometry가 로딩 방식을 따름, IO 실패 → Failed와 다음 단계, 편집기·Tryout에서 비동기 금지 |
 | FV10 | Resolve | Font 편집·재임포트 뒤 cache 버림, DefaultStyle, 서버 타깃에서 Resolve 성공·측정 `Unsupported` |
 | FV11 | 임포트 | 확장자 넷, 내용 판정(확장자 어긋남 Warning), Font 생성 Yes·No·IfMissing과 `_Font` 이름·충돌 번호, `entryPerSubFace`, 일괄 적용 |
