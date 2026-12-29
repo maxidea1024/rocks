@@ -304,6 +304,32 @@ TEST(LevelDeletion_DeletesAComponentWithoutAsking) {
     CHECK(!bench.Exists(added.Value()));
 }
 
+// 지운 컴포넌트를 되돌리면 그것을 가리키던 저장된 참조가 다시 풀린다.
+TEST(LevelDeletion_UndoRestoresAReferenceToAComponent) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    auto added = bench.Edited().AddComponent<EntityReferenceProbeComponent>(gate);
+    REQUIRE(added);
+    const ObjectHandle part = bench.AddProbe(added.Value());
+    REQUIRE(bench.AllSaved(part, added.Value()));
+    bench.Select(added.Value());
+    bench.Run();
+    REQUIRE(!bench.Exists(added.Value()));
+    PropertyPathBuffer path;
+    bench.Parse(part, "target", path);
+    auto read =
+        editor::ReadEntityReference(bench.Edited(), part, path.View(), bench.stage.allocator);
+    CHECK(read && read.Value().isMissing);
+
+    bench.Undo();
+    const ObjectHandle restored = bench.Read(part, "target");
+    CHECK(bench.Exists(restored));
+    CHECK(bench.Edited().GetOwningActor(restored) == gate);
+    CHECK(bench.AllSaved(part, restored));
+}
+
 TEST(LevelDeletion_StopsWhenTheLevelChanged) {
     AssetEnv env;
     REQUIRE(env.Ready());
