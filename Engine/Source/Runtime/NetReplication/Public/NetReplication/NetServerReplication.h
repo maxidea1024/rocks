@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetBase/NetStageClock.h>
@@ -1713,7 +1714,7 @@ private:
     bool recordGuards_ = false;
     bool skipUntouched_ = true;
     bool keepsPages_ = false;
-    uint32 pageChunks_ = ~uint32{0}; // LimitPages가 줄인다
+    uint32 pageChunks_ = NumericLimits<uint32>::Max(); // LimitPages가 줄인다
     bool sending_ = false;
 };
 

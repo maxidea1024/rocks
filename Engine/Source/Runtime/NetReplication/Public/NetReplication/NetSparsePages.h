@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -181,7 +182,7 @@ public:
 
 private:
     static constexpr uint32 WordBits = 64;
-    static constexpr uint32 AllUsed = ~uint32{0};
+    static constexpr uint32 AllUsed = NumericLimits<uint32>::Max();
     static constexpr Page Blank{};
 
     struct Chunk {

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetBitWriter.h>
