@@ -239,6 +239,11 @@ Result<void> FontText::OpenAllFaces() noexcept {
     return font_.Get() != nullptr ? font_->OpenAll() : Result<void>::Failure(ErrorCode::NotReady);
 }
 
+Result<void> FontText::OpenTypeface(Typeface typeface) noexcept {
+    return font_.Get() != nullptr ? font_->OpenTypeface(TypefaceName(typeface))
+                                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
 void FontText::SetAsyncFaceLoading(bool enabled) noexcept {
     asyncFaceLoading_ = enabled;
     if (faces_.Get() != nullptr) {
@@ -547,15 +552,18 @@ Result<void> FontText::FinishAssetText(TextLabel& label, StringView text, UiFont
         return shaped;
     }
 
+    RetryBlankText(label, source, shaped.Error());
+    return shaped;
+}
+
+void FontText::RetryBlankText(const TextLabel& label, UiFontSourceId source,
+                              ErrorCode error) noexcept {
     // 앞 글자가 보이는 레이블은 그대로 두면 된다. 보이는 글자가 없으면 빈 칸으로 굳지 않게 다시
     // 한다.
-    const bool blank =
-        label.IsTextPending() || (assets.requested && label.ShapedClusters().IsEmpty());
-    if (blank && text::FontFaceCache::IsRetryable(shaped.Error())) {
+    const bool blank = label.IsTextPending() || label.ShapedClusters().IsEmpty();
+    if (blank && text::FontFaceCache::IsRetryable(error)) {
         RequestReshape(source);
     }
-
-    return shaped;
 }
 
 Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {

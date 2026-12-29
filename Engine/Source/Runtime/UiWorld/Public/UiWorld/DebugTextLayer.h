@@ -12,6 +12,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiWorld/DebugTextView.h>
 #include <World/Debug/DebugText.h>
 #include <World/Debug/DebugTextBatch.h>
@@ -66,6 +67,12 @@ public:
 
     // 글꼴 서비스다. 바꾸면 보이던 글자를 모두 지운다. null이면 Show가 NotReady다.
     void SetTextShaper(SharedPtr<TextShaper> shaper) noexcept;
+
+    // 글자의 글꼴과 typeface다(처음은 셰이퍼 기본 글꼴의 Regular). 크기는 쓰지 않는다. 글자마다의
+    // 배율과 DebugTextView::textScale이 정한다. 셰이핑이 달라지는 지정으로 바꾸면 보이던 글자를
+    // 모두 지운다. 게임은 EngineFontStyle(EngineFontKind::Small)을 준다(UE DrawDebugString도
+    // Small이다).
+    void SetFont(const FontStyle& font) noexcept;
 
     // 보일 글자를 texts와 batch로 바꾼다. 카메라 뒤와 화면 밖의 글자는 빠진다. 보이는 것이 앞과
     // 같으면 다시 그리지 않는다.
@@ -147,6 +154,10 @@ private:
     // 찾지 못한 글자에 남는 레이블이나 새 레이블을 준다. 첫 셰이핑 오류를 failure에 남긴다.
     Result<void> FillLabels(ErrorCode& failure) noexcept;
     Result<void> ShapeSlot(Slot& slot, const Request& request) noexcept;
+    // font_를 fontSize로 쓴 지정이다.
+    FontStyle FontOf(float fontSize) const noexcept;
+    // 보이던 글자와 셰이핑한 레이블을 모두 버린다.
+    void DropLabels() noexcept;
     // 위에 가운데 맞출 글자의 왼쪽 위를 정한다. 화면 밖이면 뺀다.
     void PlaceAbove(const DebugTextView& view) noexcept;
     // 화면 줄을 쌓고 바탕과 막대를 nextFills_에 모은다.
@@ -165,6 +176,7 @@ private:
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
+    FontStyle font_{};
     Array<Slot> slots_;
     HashMap<uint64, usize> lookup_;
     Array<Request> requests_;

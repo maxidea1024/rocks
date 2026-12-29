@@ -606,6 +606,73 @@ TEST(UiWindowHost_FontSourcesAreIndependent) {
     bench.font.RemoveFontSource(added.Value());
 }
 
+// 기본 글꼴을 정한 셰이퍼는 글꼴을 고르지 않은 글자에만 그 글꼴을 쓴다. 어느 함수로 셰이핑해도
+// 같다.
+TEST(UiWindowHost_DefaultAssetFontFillsUnsetFonts) {
+    SourceBench bench;
+    REQUIRE(bench.Build());
+    auto made = SharedPtr<FontTextShaper>::TryMake(bench.allocator, bench.allocator, bench.font,
+                                                   bench.id, TitleFont);
+    REQUIRE(made);
+    FontTextShaper& shaper = *made.Value();
+    const FontStyle unset{.size = SourceFontSize};
+    const FontStyle body{.size = SourceFontSize, .font = BodyFont};
+    const TextShapeRun runs[] = {{.byteEnd = 1, .font = unset}, {.byteEnd = 2, .font = body}};
+    TextLabel sized(bench.allocator);
+    TextLabel styled(bench.allocator);
+    TextLabel chosen(bench.allocator);
+    TextLabel mixed(bench.allocator);
+    TextLabel empty(bench.allocator);
+    const auto shape = [&]() noexcept {
+        return shaper.Shape(sized, Text::FromValue("H"), SourceFontSize) &&
+               shaper.ShapeStyled(styled, "H", unset) && shaper.ShapeStyled(chosen, "H", body) &&
+               shaper.ShapeRuns(bench.allocator, mixed, "HH", runs, {.defaultFont = unset}) &&
+               shaper.ShapeEmptyLine(bench.allocator, empty, unset);
+    };
+    // 기본 글꼴도 읽는 동안 기다린다.
+    REQUIRE(shape());
+    CHECK(sized.IsTextPending() && styled.IsTextPending() && mixed.IsTextPending() &&
+          empty.IsTextPending());
+
+    REQUIRE(bench.source.SetReady(TitleFont) && bench.source.SetReady(BodyFont));
+    REQUIRE(bench.font.BeginFrame());
+    REQUIRE(shape());
+    const text::FontFaceId title = SourceBench::FaceOf(sized);
+    CHECK(!title.IsNull() && title != bench.HostFace());
+    CHECK(SourceBench::FaceOf(styled) == title && SourceBench::FaceOf(mixed) == title);
+    CHECK(SourceBench::FaceOf(chosen) != title);
+    CHECK(SourceBench::FaceOf(mixed, 1) == SourceBench::FaceOf(chosen));
+    CHECK(!empty.IsTextPending() && empty.LineHeight() > 0);
+
+    // 읽지 못한 기본 글꼴은 호스트 글꼴이다.
+    bench.source.SetState(TitleFont, UiAssetStatus::Failed);
+    REQUIRE(bench.font.BeginFrame());
+    REQUIRE(shaper.ShapeStyled(styled, "H", unset));
+    CHECK(SourceBench::FaceOf(styled) == bench.HostFace());
+}
+
+// 기본 글꼴을 넣은 문단은 할당이 실패하면 그 오류를 돌려주고, 다음 프레임에 다시 셰이핑하게 한다.
+TEST(UiWindowHost_DefaultAssetFontParagraphSurvivesOutOfMemory) {
+    SourceBench bench;
+    REQUIRE(bench.Build() && bench.source.SetReady(TitleFont));
+    test::NFailAllocator failing(bench.allocator);
+    auto made = SharedPtr<FontTextShaper>::TryMake(bench.allocator, bench.allocator, bench.font,
+                                                   bench.id, TitleFont);
+    REQUIRE(made);
+    const TextShapeRun runs[] = {{.byteEnd = 1, .font = {.size = SourceFontSize}}};
+    const ParagraphShapeOptions options{.defaultFont = {.size = SourceFontSize}};
+    TextLabel label(bench.allocator);
+    const uint64 generation = made.Value()->ShapingGeneration();
+    failing.FailOnAttempt(1);
+    CHECK(made.Value()->ShapeRuns(failing, label, "H", runs, options).Error() ==
+          ErrorCode::OutOfMemory);
+    failing.DisableFailure();
+    REQUIRE(bench.font.BeginFrame());
+    CHECK(made.Value()->ShapingGeneration() == generation + 1);
+    REQUIRE(made.Value()->ShapeRuns(failing, label, "H", runs, options));
+    CHECK(!label.IsTextPending() && SourceBench::FaceOf(label) != bench.HostFace());
+}
+
 // 한 소스를 두 FontText가 쓰면 사용 수를 따로 센다. FontText가 먼저 없어지면 스스로 뗀다.
 TEST(UiWindowHost_FontSourceIsSharedByTwoTexts) {
     SourceBench bench;

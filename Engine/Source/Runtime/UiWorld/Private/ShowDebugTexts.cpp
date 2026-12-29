@@ -28,7 +28,8 @@ void ClearDebugTextsFrom(GameViewportUi& viewport, uint32 first) noexcept {
 // 플레이어 하나에 보인다.
 Result<void> ShowPlayerDebugTexts(const DebugTextSubsystem& texts, const DebugTextView& view,
                                   GameViewportUi& viewport, uint32 player,
-                                  const SharedPtr<TextShaper>& shaper) noexcept {
+                                  const SharedPtr<TextShaper>& shaper,
+                                  const FontStyle& font) noexcept {
     if (!shaper) {
         ClearDebugTexts(viewport, player);
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -40,13 +41,14 @@ Result<void> ShowPlayerDebugTexts(const DebugTextSubsystem& texts, const DebugTe
     }
 
     layer.Value()->SetTextShaper(shaper);
+    layer.Value()->SetFont(font);
     return layer.Value()->Show(view, texts.Texts(), texts.SourceBatch());
 }
 
 } // namespace
 
-Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
-                            SharedPtr<TextShaper> shaper) noexcept {
+Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport, SharedPtr<TextShaper> shaper,
+                            const FontStyle& font) noexcept {
     auto* const texts = world != nullptr ? world->GetSubsystem<DebugTextSubsystem>() : nullptr;
     const auto* const widgets =
         world != nullptr ? world->GetSubsystem<WorldWidgetSubsystem>() : nullptr;
@@ -87,7 +89,7 @@ Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
             continue;
         }
 
-        auto drawn = ShowPlayerDebugTexts(*texts, view, viewport, player, shaper);
+        auto drawn = ShowPlayerDebugTexts(*texts, view, viewport, player, shaper, font);
         const ErrorCode error = drawn ? ErrorCode::None : drawn.Error();
         outOfMemory = outOfMemory || error == ErrorCode::OutOfMemory;
         // 셰이핑하지 못한 글자는 다시 해도 같으므로 보인 것으로 친다.

@@ -57,11 +57,20 @@ public:
                                    false);
     }
 
+    // 글꼴 지정을 기억하고 크기만으로 셰이핑한다.
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        lastStyle = style;
+        return Shape(label, Text::FromValue(resolved), style.size);
+    }
+
     uint64 ShapingGeneration() const noexcept override {
         return generation;
     }
 
     uint32 calls = 0;
+    // 마지막으로 받은 글꼴 지정이다.
+    FontStyle lastStyle{};
     uint64 generation = 0;
     StringView refused = "refused";
 

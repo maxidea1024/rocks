@@ -144,6 +144,11 @@ public:
     // 있어야 하는 호스트가 시작할 때 불러 오류를 미리 안다.
     Result<void> OpenAll() noexcept;
 
+    // 기본 typeface에서 name(예: "Regular")의 face 하나를 연다. 나머지는 쓸 때 여는 호스트가 글꼴
+    // 파일을 읽을 수 있는지 시작할 때 본다. 비동기 읽기를 켰어도 다 읽고 돌아온다. 이름은 Select와
+    // 같은 규칙으로 견준다. 오류: 그런 이름이 없거나 None이면 NotFound, 그 밖은 face를 여는 오류다.
+    Result<void> OpenTypeface(StringView name) noexcept;
+
     // culture(예: "ko-KR")를 정하고 culture 우선 구간 표를 다시 만든다. 빈 culture는 우선 구간이
     // 없다. 할당 실패는 OutOfMemory다(이전 culture가 남는다).
     Result<void> SetCulture(StringView culture) noexcept;

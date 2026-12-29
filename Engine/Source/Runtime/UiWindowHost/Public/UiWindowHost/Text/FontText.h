@@ -22,8 +22,8 @@
 // DemoText에서 옮김). 호출자가 만든 text::TextBackend와 조합 글꼴 설정으로 ShapeText → GlyphCache를
 // 거쳐 글리프를 GPU 텍스처(GlyphCacheTextures)에 두고, grapheme 클러스터·줄 경계·BiDi 수준을 붙여
 // TextLabel::SetShapedText에 넘긴다. 어떤 글꼴 파일을 쓸지, ICU 데이터 읽기, backend 만들기는
-// 호출자 몫이다(이 모듈이 ClientOnly인 TextLayoutBackend에 의존하지 않게 — 33.2절). 엔진 기본
-// 글꼴 에셋(글꼴 설계 FT3)이 생기기 전에는 호출자가 저장소 시험 글꼴을 넘긴다.
+// 호출자 몫이다(이 모듈이 ClientOnly인 TextLayoutBackend에 의존하지 않게 — 33.2절). 게임은
+// GameFontService가 엔진 글꼴 에셋을, 도구는 ToolFontSet의 파일을 넘긴다.
 //
 // 사용 예:
 //   FontText text(allocator, renderer);
@@ -71,6 +71,14 @@ public:
     // 조합 글꼴의 모든 face를 지금 연다. 하나가 실패해도 나머지를 열고 첫 오류를 돌려준다.
     // Initialize 전이면 NotReady다.
     Result<void> OpenAllFaces() noexcept;
+
+    // 호스트 기본 글꼴의 typeface 하나를 지금 연다. 글꼴 파일을 쓸 때 읽는 호스트가 시작할 때 기본
+    // typeface로 불러 못 읽는 글꼴을 미리 안다. 오류: Initialize 전이면 NotReady, 그 이름의
+    // typeface가 글꼴에 없으면 NotFound, 그 밖은 글꼴 파일을 읽고 여는 오류다.
+    //
+    // 사용 예:
+    //   if (auto opened = text.OpenTypeface(Typeface::Regular); !opened) { ... }
+    Result<void> OpenTypeface(Typeface typeface) noexcept;
 
     // 다음 BeginFrame이 글리프 cache를 비우게 한다(콘솔 명령 ui.font.flush_cache는 모든 FontText를
     // 비운다). Initialize 전이면 아무것도 하지 않는다.
@@ -162,6 +170,11 @@ public:
     // 다음 BeginFrame이 source의 세대를 한 번 올리게 한다(TextShaper::RequestReshape). 없는 번호와
     // 뗀 번호, Initialize 전에는 아무 일도 없다.
     void RequestReshape(UiFontSourceId source) noexcept;
+
+    // label을 셰이핑하기 전에 error로 실패한 셰이퍼가 부른다. 보이는 글자가 없고 다시 하면 될 수
+    // 있는 오류(메모리 부족 등)면 RequestReshape와 같고, 아니면 아무 일도 없다. SetText와
+    // ShapeRuns의 실패는 이미 이렇게 한다.
+    void RetryBlankText(const TextLabel& label, UiFontSourceId source, ErrorCode error) noexcept;
 
     // 기기 래스터 정책(ui.font.distance_field_* — UiWindowSet::SetFontRasterPolicySource가 창마다
     // 그리기 앞에서 넘긴다, Docs/Design/UiToolkit 49.2절 UO1b1)을 정한다. face의 거리장
@@ -280,7 +293,8 @@ private:
                                                   AssetFonts& assets) noexcept;
     // 셰이핑이 끝난 label에 사용권을 준다. 글꼴 파일을 읽는 중이라 실패했으면 label을 준비 중인
     // text로 두고 성공이다. 보이던 글자가 없는 label이 잠깐의 오류로 실패했으면 다음
-    // BeginFrame이 다시 셰이핑하게 한다.
+    // BeginFrame이 다시 셰이핑하게 한다. 호스트 기본 글꼴도 파일에서 읽으므로 글꼴 에셋을 골랐는지
+    // 가리지 않는다.
     Result<void> FinishAssetText(TextLabel& label, StringView text, UiFontSourceId source,
                                  AssetFonts& assets, Result<void> shaped) noexcept;
 

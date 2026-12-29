@@ -1,5 +1,6 @@
 #include "TextLibrariesTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -312,6 +313,28 @@ TEST(TextLayout_CompositeNoneTypefaceUsesTheFirstEntry) {
         IsFamily(fixture, font->Select(LetterA, "None", text::FontFallback::None).face, "Roboto"));
     // 첫 entry에 글리프가 없으면 다른 이름과 똑같이 대체 문자로 간다.
     CHECK(font->Select(HangulHan, "", text::FontFallback::None).codePoint == Replacement);
+}
+
+// 이름이 맞는 face 하나만 연다. 보조 typeface의 이름은 찾지 않는다.
+TEST(TextLayout_CompositeOpensOneTypeface) {
+    Fixture fixture;
+    REQUIRE(fixture.Create());
+    const text::CompositeTypefaceEntry entries[] = {
+        {.name = "Latin", .face = {.data = fixture.roboto}},
+        {.name = "Korean", .face = {.data = fixture.nanum}}};
+    const text::CompositeTypefaceEntry arabic[] = {
+        {.name = "Arabic", .face = {.data = fixture.naskh}}};
+    auto font = fixture.Resolve({.defaultTypeface = entries, .fallbackTypeface = arabic});
+    REQUIRE(font);
+    for (const StringView missing : {StringView("Arabic"), StringView("None"), StringView()}) {
+        CHECK(font->OpenTypeface(missing).Error() == ErrorCode::NotFound);
+    }
+
+    CHECK(fixture.faces->OpenFaceCount() == 0);
+    REQUIRE(font->OpenTypeface("korean"));
+    CHECK(fixture.faces->OpenFaceCount() == 1);
+    REQUIRE(font->OpenTypeface("Korean"));
+    CHECK(fixture.faces->OpenFaceCount() == 1);
 }
 
 TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {

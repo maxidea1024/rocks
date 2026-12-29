@@ -32,17 +32,18 @@ struct AsyncBench {
     // enabled를 Initialize 앞에서 정한다(뒤에 정해도 같다 — 다른 시험이 본다).
     bool Build(bool enabled) noexcept {
         font.SetAsyncFaceLoading(enabled);
-        auto backend = text::CreateTextBackend({.allocator = &allocator});
-        if (!textlayouttest::EnsureTextLibraries() || !backend ||
+        if (!textlayouttest::EnsureTextLibraries() ||
             !textlayouttest::ReadTestFile(fonttexttest::RobotoPath, bytes)) {
             return false;
         }
+
+        auto backend = text::CreateTextBackend({.allocator = &allocator});
 
         gate.bytes = bytes.View();
         auto memory = text::FontFaceData::TryCreate(allocator, bytes.View());
         const auto deferred = GatedFontSource::MakeDeferred(allocator, gate);
         auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font);
-        if (!memory || !deferred || !made) {
+        if (!backend || !memory || !deferred || !made) {
             return false;
         }
 
@@ -120,6 +121,94 @@ TEST(UiWindowHost_AsyncFontFilesRetryOrFallBack) {
     REQUIRE(bench.shaper->ShapeStyled(label, "H", AsyncStyle));
     CHECK(!label.IsTextPending() && label.ShapedGlyphs().Size() == 1);
     CHECK(bench.gate.begun == 2 && bench.font.OpenFaceCount() == 1);
+}
+
+// 기본 face는 그 자리에서 읽는 파일이고, 대체 face는 메모리에 있는 글꼴이다.
+struct FileBench {
+    SystemAllocator allocator;
+    NullUiRenderer renderer{allocator};
+    // 글꼴보다 오래 산다.
+    Array<uint8> bytes{allocator};
+    textlayouttest::FontSourceLog log;
+    FontText font{allocator, renderer};
+    SharedPtr<FontTextShaper> shaper;
+
+    bool Build() noexcept {
+        constexpr uint64 BlockBytes = 64 * 1024;
+        log.blockBytes = BlockBytes;
+        if (!textlayouttest::EnsureTextLibraries() ||
+            !textlayouttest::ReadTestFile(fonttexttest::RobotoPath, bytes)) {
+            return false;
+        }
+
+        auto backend = text::CreateTextBackend({.allocator = &allocator});
+
+        auto file = text::FontFaceData::TryCreateDeferred(
+            allocator, textlayouttest::LoggedFontSource::Make(allocator, bytes.View(), log));
+        auto memory = text::FontFaceData::TryCreate(allocator, bytes.View());
+        auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font);
+        if (!backend || !file || !memory || !made) {
+            return false;
+        }
+
+        shaper = made.Value();
+        const text::CompositeTypefaceEntry base[] = {
+            {.name = "Regular", .face = {.data = Move(file.Value())}}};
+        const text::CompositeTypefaceEntry fallback[] = {
+            {.name = "Regular", .face = {.data = Move(memory.Value())}}};
+        return font
+            .Initialize(Move(backend.Value()),
+                        {.defaultTypeface = base, .fallbackTypeface = fallback})
+            .IsOk();
+    }
+};
+
+// 기본 글꼴 파일을 읽다가 취소되어도 빈 글자로 굳지 않는다. 다음 프레임이 다시 부르게 한다.
+TEST(UiWindowHost_HostFontRetriesACancelledRead) {
+    FileBench bench;
+    REQUIRE(bench.Build());
+    bench.log.failFrom = 1;
+    bench.log.error = ErrorCode::Cancelled;
+    TextLabel label(bench.allocator);
+    const uint64 generation = bench.shaper->ShapingGeneration();
+    CHECK(bench.shaper->ShapeStyled(label, "H", AsyncStyle).Error() == ErrorCode::Cancelled);
+    CHECK(label.ShapedGlyphs().IsEmpty() && bench.font.IsLoadingFaces());
+    REQUIRE(bench.font.BeginFrame());
+    CHECK(bench.shaper->ShapingGeneration() == generation + 1);
+    REQUIRE(bench.shaper->ShapeStyled(label, "H", AsyncStyle));
+    CHECK(label.ShapedGlyphs().Size() == 1 && bench.font.OpenFaceCount() == 1);
+    CHECK(!bench.font.IsLoadingFaces() && !bench.font.BeginFrame());
+}
+
+// 다시 해도 같은 오류는 다시 부르지 않는다.
+TEST(UiWindowHost_HostFontDoesNotRetryABrokenFile) {
+    FileBench bench;
+    REQUIRE(bench.Build());
+    bench.log.failFrom = 1;
+    TextLabel label(bench.allocator);
+    // 기본 face를 열지 못하면 대체 face로 그린다.
+    REQUIRE(bench.shaper->ShapeStyled(label, "H", AsyncStyle));
+    CHECK(label.ShapedGlyphs().Size() == 1);
+    CHECK(!bench.font.IsLoadingFaces() && !bench.font.BeginFrame());
+}
+
+// typeface 하나만 연다. 비동기 읽기를 켰어도 다 읽고 돌아오고, 읽지 못하면 그 오류다.
+TEST(UiWindowHost_OpenTypefaceOpensOneFace) {
+    FileBench bench;
+    CHECK(bench.font.OpenTypeface(Typeface::Regular).Error() == ErrorCode::NotReady);
+    REQUIRE(bench.Build());
+    bench.font.SetAsyncFaceLoading(true);
+    CHECK(bench.font.OpenTypeface(Typeface::Italic).Error() == ErrorCode::NotFound);
+    CHECK(bench.font.OpenTypeface(Typeface::First).Error() == ErrorCode::NotFound);
+    CHECK(bench.font.OpenFaceCount() == 0 && bench.log.reads == 0);
+    REQUIRE(bench.font.OpenTypeface(Typeface::Regular));
+    CHECK(bench.font.OpenFaceCount() == 1 && bench.log.reads > 0);
+    CHECK(!bench.font.IsLoadingFaces());
+
+    FileBench broken;
+    REQUIRE(broken.Build());
+    broken.log.failFrom = 1;
+    CHECK(broken.font.OpenTypeface(Typeface::Regular).Error() == ErrorCode::IoError);
 }
 
 // 캡처는 읽기를 기다린 뒤 다시 셰이핑한다. 읽는 중에 글꼴을 없애도 된다.

@@ -139,8 +139,11 @@ struct GameTextBench {
         return target.GetSubsystem<DebugTextSubsystem>()->Add(location, text, options).IsOk();
     }
 
+    // 호스트가 준 글꼴이다.
+    FontStyle font{.typeface = Typeface::Light};
+
     Result<void> Show() noexcept {
-        return ShowDebugTexts(world.Get(), viewport, shaper);
+        return ShowDebugTexts(world.Get(), viewport, shaper, font);
     }
 
     // player의 화면에 보이는 글이다. Element가 없으면 아무것도 보이지 않는 것이다.
@@ -195,6 +198,7 @@ TEST(ShowDebugTexts_DrawsEveryPlayersOwnView) {
     REQUIRE(bench.Shows(0, {"world"}) && bench.Shows(1, {"world"}));
     CHECK(source.calls == 0);
 #endif
+    CHECK(bench.shaper->lastStyle.typeface == Typeface::Light);
     CHECK(bench.viewport.DebugTextLayerAt(0)->Items()[0].position == Vec2(100.0f, 50.0f));
     CHECK(bench.viewport.DebugTextLayerAt(1)->Items()[0].position ==
           Vec2(ViewWidth + 100.0f, 50.0f));

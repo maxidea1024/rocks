@@ -75,14 +75,14 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 - `defaultFont`: 비면 `/Engine/Fonts/Roboto`.
 - `tiny`, `small`, `medium`, `large`, `subtitle`, `monospace`: `{ font, typeface, size }`. `font`가 비면 기본 글꼴이다.
 - `additional`: 같은 항목의 목록.
-- `EngineFontStyle(settings, EngineFontKind)`가 `FontStyle`을 준다. 첫 사용처는 디버그 문자열이다(UE `DrawDebugString`도 Small을 쓴다). `DebugTextLayer`가 크기만 넘기던 자리를 `FontStyle`로 바꾸고, 크기 규칙은 지금 그대로 둔다. 나머지는 Canvas가 쓴다.
+- `EngineFontStyle(settings, EngineFontKind, assets)`가 `FontStyle`을, `AdditionalFontStyle(settings, index, assets)`가 추가 목록의 것을 준다. 경로는 `assets`(`AssetManager`)의 목록에서 id로 바꾸고, 없는 경로는 경고를 남기고 기본 글꼴이 된다. `DefaultGameFont(settings, assets)`는 `defaultFont`의 id다. 첫 사용처는 디버그 문자열이다(UE `DrawDebugString`도 Small을 쓴다). `DebugTextLayer`가 크기만 넘기던 자리를 `FontStyle`로 바꾸고, 크기 규칙은 지금 그대로 둔다. 설정에 적은 디버그 글꼴의 `size`는 디버그 문자열에는 쓰이지 않는다. 나머지는 Canvas가 쓴다.
 - 바꾼 값은 다음 실행부터 쓴다. 프로젝트가 고른 글꼴은 `alwaysCook`에 넣는다(입력 아이콘과 같다).
 
 ### 15.6 FT7b — 게임 글꼴 서비스
 
 새 ClientOnly 모듈 `GameFonts`의 `ui::GameFontService`가 `SandboxFonts`를 대신한다. `Shaper`·`IsLoading`·`BeginFrame`·`Upload`는 그대로다. UI 렌더러를 호스트가 쥐므로 이것도 엔진 Subsystem이 아니라 호스트가 쥔다. 출시 게임이 링크하는 모듈이라 Commandlet도 링크한다(정책 `cooker-module-set`).
 
-`Load(renderer, assets, settings)`의 순서:
+`Load(renderer, assets, use)`의 순서. `use`(`GameFontAssets`)는 기본 글꼴, 엔진 글꼴, ICU 자료의 id이고, 비우면 엔진의 고정 id다. 호스트는 `DefaultGameFont`로 기본 글꼴만 채운다. 설정을 직접 받지 않아 시험이 자기 에셋으로 서비스를 만들 수 있다.
 
 1. `TextLibraryData`를 `LoadBlocking`으로 읽어 `InitializeTextLibraries`에 주고 놓는다.
 2. `UiAssetFonts`를 만들고 `/Engine/Fonts/Roboto`를 미리 읽어 `Acquire`한다. 그 `ResolvedFontSpec`으로 `FontText::Initialize`를 부른다. `FontAssetProvider`는 AssetManager 하나에 하나이므로 따로 만들지 않는다.
@@ -124,7 +124,7 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 | ICU 자료의 소유 | 원본 버퍼를 덮어쓴 뒤에도 태국어 줄바꿈이 됨, 내용이 같은 다른 버퍼는 성공, 다른 내용은 거부, 판이 다른 자료는 실패 |
 | 설정 | 여섯 종류의 기본값, 빈 `font`, 추가 목록의 범위 밖 |
 | 서비스 | 쿠킹한 에셋으로 라틴·한글·아랍 글자를 셰이핑함, 엔진 글꼴·ICU 자료 없음은 실패, 부순 뒤 다시 만들기 |
-| 프로젝트 기본 글꼴 | 빈 `font`에만 쓰임, 언어 전환·재저장을 따라감, 읽기 실패는 엔진 글꼴과 경고 하나 |
+| 프로젝트 기본 글꼴 | 빈 `font`에만 쓰임, 언어 전환·재저장을 따라감, 읽기 실패는 엔진 글꼴이 되고, 읽지 못한 까닭과 엔진 글꼴로 그린다는 것을 글꼴마다 한 번씩 경고 |
 | 다시 하기 | 바탕 글꼴의 첫 읽기가 취소된 레이블이 다음 프레임에 글자를 가짐 |
 | Sandbox | `--hud` self-test를 Debug와 Release에서. 전용 서버가 `GameFonts`를 링크하지 않음 |
 | 고지 파일 | 필요한 라이브러리가 모두 있고 없는 것은 빠짐, 원문이 byte 그대로임, 다시 만들어도 같음 |

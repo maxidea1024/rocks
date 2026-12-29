@@ -4,19 +4,33 @@ namespace rocks::font_test {
 
 namespace {
 
-// assets를 scene의 노드로 더한다. 쿠킹은 부른 쪽이 한다.
-void AddCookedNodes(asset_test::LoaderScene& scene, Span<const CookedAsset> assets) noexcept {
+// assets를 scene의 노드로 더한다. 쿠킹은 부른 쪽이 한다. 준비자가 함께 넘길 것을 알게, 쿠킹한
+// 패키지에 적힌 Hard 의존을 노드에도 적는다(assets에 없는 것은 뺀다).
+bool AddCookedNodes(asset_test::LoaderScene& scene, Span<const CookedAsset> assets) noexcept {
     for (const CookedAsset& asset : assets) {
         asset_test::LoaderNode& node = scene.Add(asset.id);
         node.cookedPackage = asset.package.View();
         node.cookedSidecar = asset.sidecar.View();
     }
 
-    // 준비자가 글꼴과 함께 넘길 것을 안다. 실제 의존은 쿠킹한 패키지에 있다.
-    if (scene.Find(FontAssetScene::FontPackage) != nullptr &&
-        scene.Find(FontAssetScene::FacePackage) != nullptr) {
-        scene.Hard(FontAssetScene::FontPackage, FontAssetScene::FacePackage);
+    for (const CookedAsset& asset : assets) {
+        const auto contents =
+            ReadPackage(asset.package.GetAllocator(), asset.package.View(), PackageReadOptions{});
+        if (!contents) {
+            return false;
+        }
+
+        for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
+            for (const CookedAsset& target : assets) {
+                if (dependency.kind == PackageDependencyKind::Hard &&
+                    dependency.asset == asset_test::FixedId(target.id)) {
+                    scene.Hard(asset.id, target.id);
+                }
+            }
+        }
     }
+
+    return true;
 }
 
 } // namespace
@@ -63,8 +77,7 @@ bool SavedFonts::Cook(Span<const CookedAsset> assets) noexcept {
         return false;
     }
 
-    AddCookedNodes(scene, assets);
-    return scene.Cook();
+    return AddCookedNodes(scene, assets) && scene.Cook();
 }
 
 bool FontManagerRig::Start(Span<const CookedAsset> assets, const FontRigOptions& options) noexcept {
@@ -72,8 +85,8 @@ bool FontManagerRig::Start(Span<const CookedAsset> assets, const FontRigOptions&
         return false;
     }
 
-    AddCookedNodes(rig.scene, assets);
-    if (!rig.Cook() || (options.sidecars && !AddSidecars(rig.scene))) {
+    if (!AddCookedNodes(rig.scene, assets) || !rig.Cook() ||
+        (options.sidecars && !AddSidecars(rig.scene))) {
         return false;
     }
 

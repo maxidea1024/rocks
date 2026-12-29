@@ -59,10 +59,30 @@ void DebugTextLayer::SetTextShaper(SharedPtr<TextShaper> shaper) noexcept {
         return;
     }
 
+    DropLabels();
+    shaper_ = Move(shaper);
+}
+
+void DebugTextLayer::SetFont(const FontStyle& font) noexcept {
+    FontStyle next = font;
+    next.size = font_.size;
+    if (!next.SameShaping(font_)) {
+        DropLabels();
+    }
+
+    font_ = next;
+}
+
+FontStyle DebugTextLayer::FontOf(float fontSize) const noexcept {
+    FontStyle font = font_;
+    font.size = fontSize;
+    return font;
+}
+
+void DebugTextLayer::DropLabels() noexcept {
     Clear();
     slots_.Clear();
     lineFontSize_ = 0.0f;
-    shaper_ = Move(shaper);
 }
 
 Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTextEntry> texts,
@@ -314,7 +334,8 @@ Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexc
         return styled;
     }
 
-    if (auto shaped = slot.label->ShapeValue(*shaper_, request.text, request.fontSize); !shaped) {
+    if (auto shaped = shaper_->ShapeStyled(*slot.label, request.text, FontOf(request.fontSize));
+        !shaped) {
         return shaped;
     }
 
@@ -447,7 +468,7 @@ float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept 
     }
 
     ui::TextLabel line(allocator_);
-    auto measured = shaper_->ShapeEmptyLine(allocator_, line, FontStyle{.size = fontSize});
+    auto measured = shaper_->ShapeEmptyLine(allocator_, line, FontOf(fontSize));
     if (measured && !line.IsTextPending()) {
         lineFontSize_ = fontSize;
         lineHeight_ = line.LineHeight();

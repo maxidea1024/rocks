@@ -12,8 +12,15 @@
 // 글꼴 에셋(FontStyle::font)은 만들 때 준 소스(FontText::AddFontSource)가 푼다. 소스를 주지 않으면
 // 호스트 기본 글꼴로 보인다.
 //
+// defaultFont를 주면 글꼴을 고르지 않은 글자(font 키가 빈 지정)가 그 에셋을 쓴다. 화면이 직접 고른
+// 글꼴과 똑같이 다룬다: 읽는 동안 준비 중이고, 언어별 판과 다시 저장한 판을 따라가며, 읽지 못하면
+// 호스트 기본 글꼴이다. 소스가 없으면 쓸 수 없다. 프로젝트가 정한 게임의 기본 글꼴이 이것이다
+// (Docs/Design/Font 15.6절).
+//
 // 사용 예:
 //   auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, fontText);
+//   auto game = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, fontText, sourceId,
+//                                                  UiAssetKey{fontId.value});
 //   auto box = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(), platform,
 //                                                  false);
 namespace rocks::ui {
@@ -21,7 +28,8 @@ namespace rocks::ui {
 class ROCKS_UIWINDOWHOST_API FontTextShaper final : public TextShaper {
 public:
     FontTextShaper(Allocator& allocator, FontText& text,
-                   UiFontSourceId source = UiFontSourceId::None) noexcept;
+                   UiFontSourceId source = UiFontSourceId::None,
+                   UiAssetKey defaultFont = {}) noexcept;
 
     Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept override;
     // 양식 그대로 셰이핑한다(FontText::SetText — 굵기·자간 유지).
@@ -43,8 +51,12 @@ public:
     }
 
 private:
+    // 글꼴을 고르지 않은 지정에 defaultFont_를 넣는다.
+    FontStyle Resolve(const FontStyle& style) const noexcept;
+
     FontText& text_;
     UiFontSourceId source_;
+    UiAssetKey defaultFont_;
 };
 
 } // namespace rocks::ui

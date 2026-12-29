@@ -2088,8 +2088,7 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
 
     // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
     ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
-    // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
+    // 글꼴 구성은 도구 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {
         auto made = UniquePtr<ui::ToolFontSet>::TryMake(allocator, allocator);
         if (!made) {

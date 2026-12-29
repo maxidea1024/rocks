@@ -41,7 +41,7 @@ nanosvg는 글꼴이 아니라 UiToolkit SVG brush(4.1절)용이며 소비 모�
 - ICU는 경계 규칙·사전(태국어·라오어·크메르어·버마어·CJK)을 데이터 파일에서 읽는다. 문자 속성(`uprops`·`ubidi`·`ucase`·`ulayout` 등)은 `common`에 내장되어 있어 데이터 파일이 필요 없다.
 - 공식 `icu4c-79.1-data-bin-l.zip`(little-endian `.dat`, release digest·서명 확인)을 원본으로 들이고, 필요한 항목만 남긴 부분집합을 만든다: `brkitr/` 아래 규칙(char·word·line·sentence와 그 culture 변형)과 사전, 그리고 그것들이 참조하는 `brkitr` 로캘 리소스·`res_index`. 그 밖의 로캘 데이터·변환기·collation·IDNA는 뺀다.
 - 부분집합은 ICU 공식 Windows 바이너리(`icu4c-79.1-Win64-MSVC2026.zip`, release digest 확인)의 `icupkg.exe`로 만든다: `icupkg -tl -r remove.txt icudt79l.dat <dir>/icudt79l.dat`(remove.txt = `icupkg -l` 전체에서 남길 항목을 뺀 목록). 남긴 항목은 39개다: `brkitr/` 36개(경계 규칙·로캘 리소스·태국어·라오어·크메르어·버마어·CJK 사전), `nfkc.nrm`(CJK 사전 엔진), `ulayout.icu`·`uemoji.icu`(데이터로 읽는 배치·이모지 속성). icupkg는 항목 이름 앞에 패키지 이름을 붙이므로 출력 파일 이름은 ICU가 찾는 `icudt79l.dat` 그대로여야 하고, 그러면 두 번 만들어도 byte가 같다.
-- 결과(3,509,728 byte)는 데이터 라이브러리 `Engine/Source/ThirdParty/IcuData`(kind = data)에 생성 파일로 커밋하고, 입력 SHA-256·도구·명령·남긴 항목을 `ThirdParty.json`에 적는다(별도 도구 빌드 체계 대신 — 데이터 하나라 공식 바이너리로 한 번 만든다). 게임에는 엔진 에셋 `/Engine/Fonts/TextLibraryData`로 배포한다(15.3절). 도구와 시험은 이 폴더의 파일을 바로 읽는다. 등록은 `InitializeTextLibraries`가 `udata_setCommonData`로 한다. 자료가 없거나 링크한 ICU와 판이 다르면(판 확인은 FT7b, 15.4절) 등록이 실패한다(경계·BiDi가 없는 채로 돌지 않는다).
+- 결과(3,509,728 byte)는 데이터 라이브러리 `Engine/Source/ThirdParty/IcuData`(kind = data)에 생성 파일로 커밋하고, 입력 SHA-256·도구·명령·남긴 항목을 `ThirdParty.json`에 적는다(별도 도구 빌드 체계 대신 — 데이터 하나라 공식 바이너리로 한 번 만든다). 게임에는 엔진 에셋 `/Engine/Fonts/TextLibraryData`로 배포한다(15.3절). 도구와 시험은 이 폴더의 파일을 바로 읽는다. 등록은 `InitializeTextLibraries`가 `udata_setCommonData`로 한다. 자료가 없거나 링크한 ICU와 판이 다르면(15.4절) 등록이 실패한다(경계·BiDi가 없는 채로 돌지 않는다).
 - 크기: 전체 데이터 33.6 MB에서 3.5 MB로 줄였다(사전이 대부분).
 
 ### 8.4 고지

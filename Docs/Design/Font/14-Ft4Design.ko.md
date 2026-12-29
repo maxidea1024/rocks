@@ -76,7 +76,7 @@ using FontFileInspector = Result<void> (*)(Allocator& allocator, Span<const uint
                                            Array<FontFaceInfo>& out) noexcept;
 ```
 
-- `TextBackend`를 쓰지 않는다. 그것은 ICU 데이터를 먼저 읽어야 만들 수 있고(없으면 `NotReady`), 그 byte가 프로세스 끝까지 살아야 하며, 한 스레드 것이다. 검사는 FreeType만 있으면 된다. `InspectFontFile`은 부를 때마다 라이브러리를 만들고 부순다. 그래서 상태가 없고, 명령줄이 ICU 데이터를 읽을 일도 없다.
+- `TextBackend`를 쓰지 않는다. 그것은 ICU 데이터를 먼저 읽어야 만들 수 있고(없으면 `NotReady`), 한 스레드 것이다. 검사는 FreeType만 있으면 된다. `InspectFontFile`은 부를 때마다 라이브러리를 만들고 부순다. 그래서 상태가 없고, 명령줄이 ICU 데이터를 읽을 일도 없다.
 - 필수 테이블은 `head`(비트맵 글꼴은 `bhed`)·`hhea`·`maxp`다. FreeType은 CFF 글꼴의 `head`나 TrueType 글꼴의 `maxp`가 없어도 열고, 그런 글꼴은 글자나 줄 높이가 비어 나온다. 그래서 연 뒤에 테이블과 글리프 수를 따로 본다.
 - `ProductImporterSet`에 `FontFaceImporter font`를 더하고, 호스트가 등록 전에 `font.SetInspector(&text::InspectFontFile)`을 부른다. 에디터 셸과 Commandlet이 한다. Commandlet에 `TextLayoutBackend` 의존을 더한다.
 - 넘기지 않은 호스트에서는 임포트와 옵션 미리 보기가 `Unsupported`와 이유 로그로 실패한다. 검사를 빼고 만들지 않는다.

@@ -167,6 +167,16 @@ Result<void> ResolvedCompositeFont::OpenAll() noexcept {
     return first;
 }
 
+Result<void> ResolvedCompositeFont::OpenTypeface(StringView name) noexcept {
+    const CompositeFontEntry* const entry = FindTypefaceEntry(defaultTypeface_, name);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto opened = faces_.OpenBlocking(entry->face);
+    return opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
+}
+
 Result<UniquePtr<ResolvedCompositeFont>>
 ResolvedCompositeFont::TryCreate(Allocator& allocator, FontFaceCache& faces,
                                  const CompositeFontSpec& spec) noexcept {

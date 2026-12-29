@@ -704,8 +704,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 글꼴 구성은
-    // 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata 16.4절).
+    // 글꼴 구성은 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata
+    // 16.4절).
     ToolFontSet fonts(allocator);
     FontText font(allocator, renderer);
     // 글꼴 파일 실패 원인은 ToolFontSet이 Error로 남긴다.
