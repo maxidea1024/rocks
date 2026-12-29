@@ -322,6 +322,8 @@ World가 요청 표시와 처리 함수 자리를 가진다(Engine은 `WorldStre
 
 처리는 다음을 되풀이한다: 판정(예산 없음) → 원하는 셀을 정렬 순서대로 `StartPrepare`·`FinishPrepare`(동기 구간 안) → 편입할 셀 가운데 옛 Level이 아직 있는 것이 있으면 `World::Settle` → 시간 한도 없이 편입. `Settle`이 실패하면 그 셀만 다음 프레임으로 넘기고 Error 한 줄을 남긴다. 새로 편입한 셀이 소스나 층을 바꿀 수 있어, 처리할 셀이 없을 때까지 돈다. 상한은 `MaxStreamingBlockPasses`(16)이고 넘으면 Error 한 줄 뒤 끝낸다(나머지는 다음 프레임 판정 몫). `Failed` 셀은 기다리지 않는다.
 
+같은 모양의 자리가 하나 더 있다. `World::SetStreamingCellLocator`로 `WorldStreamingSubsystem`이 자리에서 셀을 찾는 쪽(`IStreamingCellLocator`)을 달고, `World::AppendStreamingCellLevels(place, out)`가 그 자리에 선 것의 바닥이 있을 수 있는 셀의 Level을 더한다. 게임 네트워킹이 셀을 올리지 않은 접속에 Actor를 보내지 않는 데 쓴다. 셀을 고르는 규칙은 [게임 네트워킹](../GameNetworking/07c-InterestExtensions.ko.md) 7.29절에 있다.
+
 ### 4.7.4 느린 스트리밍 판정
 
 UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 같다. 활성을 원하지만 아직 편입되지 않은 셀마다 비율 = (소스에서 셀 내용 bounds까지 거리) / 모양 반지름의 최솟값을 둘 구한다.

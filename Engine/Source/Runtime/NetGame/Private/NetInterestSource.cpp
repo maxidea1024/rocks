@@ -6,6 +6,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
@@ -44,8 +45,9 @@ Vec3d ScaleOf(World& world, ObjectHandle actor) noexcept {
 } // namespace net_interest_source_detail
 
 NetInterestSource::NetInterestSource(World& world, NetServerReplication& replication) noexcept
-    : world_(world), replication_(replication), toldRange_(NetAllocator()),
-      toldPriority_(NetAllocator()), toldLost_(NetAllocator()), toldEverywhere_(NetAllocator()) {
+    : world_(world), replication_(replication), cellLevels_(NetAllocator()), cells_(NetAllocator()),
+      toldRange_(NetAllocator()), toldPriority_(NetAllocator()), toldLost_(NetAllocator()),
+      toldEverywhere_(NetAllocator()) {
 }
 
 bool NetInterestSource::IsSpatial(NetObjectId object) const noexcept {
@@ -81,6 +83,7 @@ void NetInterestSource::ApplySettings(ObjectHandle actor, NetObjectId object,
                                       const ActorReplication& settings, bool isNew) noexcept {
     SetRange(actor, object, settings, isNew);
     SetSchedule(actor, object, settings);
+    replication_.Interest().SetRequiresCell(object.Index(), settings.requireLoadedCell);
 }
 
 void NetInterestSource::SetRange(ObjectHandle actor, NetObjectId object,
@@ -307,6 +310,29 @@ void NetInterestSource::Finish() noexcept {
             world_.MarkActorMoved(ActorAt(member));
         }
     });
+
+    replication_.VisitStaleCells([this](uint32 root) noexcept { FindCells(root); });
+}
+
+void NetInterestSource::FindCells(uint32 root) noexcept {
+    // World에서 다시 읽지 않는다. 판정이 쓰는 자리와 같아야 한다.
+    const Vec3d& place = replication_.Interest().PlaceOf(root);
+    cellLevels_.Clear();
+    cells_.Clear();
+    if (!world_.AppendStreamingCellLevels(place, cellLevels_) ||
+        !cells_.TryEnsureCapacity(cellLevels_.Size())) {
+        return;
+    }
+
+    for (const ObjectHandle level : cellLevels_) {
+        // 등록하지 않은 레벨은 아무도 보고할 수 없으므로 세지 않는다. 등록하면 다시 찾는다.
+        const NetServerLevelId id = replication_.Levels().Find(world_.GetLevelNetKey(level));
+        if (!id.IsNull()) {
+            (void)cells_.TryPushBack(id);
+        }
+    }
+
+    (void)replication_.SetCells(root, cells_.View());
 }
 
 } // namespace rocks::net

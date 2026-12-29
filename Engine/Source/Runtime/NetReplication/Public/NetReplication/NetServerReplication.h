@@ -13,6 +13,7 @@
 #include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetSendSettings.h>
+#include <NetReplication/NetServerLevelId.h>
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
@@ -597,6 +598,33 @@ public:
         return interest_;
     }
 
+    // 연결이 셀을 갖고 있어야 보내는 뿌리(NetInterest::SetRequiresCell) 가운데, SetCells로 다시
+    // 정해야 하는 것을 준다. 처음이거나, 자리가 바뀌었거나, 레벨을 내보내거나 뺐다. 자리는
+    // NetInterest::PlaceOf(root)다. 자리와 묶음을 모두 정한 뒤, JudgePass 앞에 부른다. fn은
+    // SetCells만 부른다.
+    //
+    // 사용 예:
+    //   replication.VisitStaleCells([&](uint32 root) noexcept {
+    //       /* PlaceOf(root)에 있는 레벨을 found에 담는다. 실패하면 그냥 돌아온다 */
+    //       (void)replication.SetCells(root, found); // 실패하면 다음 패스에 다시 준다
+    //   });
+    template <typename Fn>
+    void VisitStaleCells(Fn&& fn) noexcept {
+        interest_.VisitCellRoots([&](uint32 root) noexcept {
+            const CellList* cells = CellsOf(slots_[root]);
+            if (interest_.HasPlace(root) && (cells == nullptr || cells->version != cellVersion_ ||
+                                             cells->place != interest_.PlaceOf(root))) {
+                fn(root);
+            }
+        });
+    }
+
+    // 뿌리의 발밑에 있는 레벨이다. 비었으면 셀이 필요 없다. 거리로 받는 연결은 이 가운데
+    // 내보낸(NetServerLevels::Publish) 것을 모두 갖고 있어야 한다. 한 번도 정하지 않은 묶음은
+    // 새로 보내지 않고 판정을 기다린다. 실패하면 앞의 것이 남는다. 오류: OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void> SetCells(uint32 root,
+                                                   Span<const NetServerLevelId> levels) noexcept;
+
     // 클라이언트로 보내는 RPC다. TryInitialize가 성공한 뒤에 부른다.
     NetRpcOutbox& Rpcs() noexcept {
         return *rpcs_;
@@ -789,15 +817,26 @@ private:
         }
     };
 
+    // 뿌리의 발밑에 있는 레벨과, 그것을 구한 때의 자리와 판이다.
+    struct CellList {
+        explicit CellList(Allocator& allocator) noexcept : levels(allocator) {
+        }
+
+        Array<NetServerLevelId> levels;
+        Vec3d place;
+        uint32 version = 0; // 0이면 아직 구하지 않았다
+    };
+
     // 드문 설정이라 쓰는 객체만 갖는다.
     struct SlotOptions {
         explicit SlotOptions(Allocator& allocator) noexcept
-            : fieldGroups(allocator), closed(allocator), initialOnly(allocator) {
+            : fieldGroups(allocator), closed(allocator), initialOnly(allocator), cells(allocator) {
         }
 
         Array<FieldGroup> fieldGroups;
         Array<ClosedFields> closed;
         Array<InitialOnlyFields> initialOnly;
+        CellList cells;
     };
 
     struct Slot {
@@ -1125,6 +1164,12 @@ private:
                                 const NetValueContext& context) noexcept;
     void DropPart(const NetObjectPart& part) noexcept;
     Result<SlotOptions*> OptionsOf(Slot& slot) noexcept;
+
+    // 구한 적이 없으면 null이다.
+    static const CellList* CellsOf(const Slot& slot) noexcept {
+        return slot.options && slot.options->cells.version != 0 ? &slot.options->cells : nullptr;
+    }
+
     Result<void> CopyFieldGroups(Slot& slot, uint32 schema) noexcept;
     void DropFieldGroups(uint32 index, uint32 schema) noexcept;
     // 다음 패스에 보내야 할 것이 생겼다. 실패하지 않는다.
@@ -1339,6 +1384,8 @@ private:
     NetGroupSet groups_;
     NetFilterSet filters_;
     NetInterest interest_;
+    // 레벨을 내보내거나 뺄 때마다 오른다(NetServerLevels). 0은 쓰지 않는다.
+    uint32 cellVersion_ = 1;
     // TryInitialize가 만든다.
     UniquePtr<NetServerReferences> references_;
     UniquePtr<NetSumReferences> sumReferences_;

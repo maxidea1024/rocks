@@ -316,7 +316,7 @@ void NetServerReplication::AskFilter(uint32 index, uint64 nowMs) noexcept {
         }
 
         const bool isDue = slot.asksFilter || connection->asksFilters ||
-                           !interest_.HasJudged(number) || interest_.IsForced(number) ||
+                           !interest_.HasJudged(number) || interest_.HasJumped(number) ||
                            interest_.HasLeft(number, index, nowMs) ||
                            (uint64{filterPass_} + number + index) % entry.slicePasses == 0;
         if (isDue) {

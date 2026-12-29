@@ -65,6 +65,7 @@ struct SavedActorArrival;
 struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
+class IStreamingCellLocator;
 class IStreamingSourceProvider;
 struct ScriptObjectPrepare;
 struct StreamingSource;
@@ -2310,6 +2311,21 @@ public:
     // 뗄 때까지 산다. 오류: 이미 있으면 AlreadyExists.
     Result<void> SetStreamingBlocker(StreamingBlocker blocker, void* owner) noexcept;
 
+    // 자리에서 셀을 찾는 함수의 자리다(하나). WorldStreamingSubsystem이 단다. null이면 뗀다.
+    // locator는 뗄 때까지 산다. 오류: 이미 있으면 AlreadyExists.
+    Result<void> SetStreamingCellLocator(IStreamingCellLocator* locator) noexcept;
+
+    // place에 선 것의 바닥이 있을 수 있는 셀 가운데, 지금 올라 있는 것의 Level을 out 끝에 더한다.
+    // 주 격자의 셀만 보고, 격자 칸이 아니라 셀의 내용이 차지하는 상자로 고른다. 여럿일 수 있고
+    // 순서는 정하지 않는다. 셀이 없는 자리이거나 스트리밍을 쓰지 않는 World면 아무것도 더하지
+    // 않는다. place는 유한해야 한다. 오류는 할당 실패뿐이고, 그때는 out이 그대로다.
+    //
+    // 사용 예:
+    //   Array<ObjectHandle> floors(allocator);
+    //   if (world.AppendStreamingCellLevels(actor.GetActorLocation(), floors)) { ... }
+    Result<void> AppendStreamingCellLevels(const Vec3d& place,
+                                           Array<ObjectHandle>& out) const noexcept;
+
     // 이번 프레임의 World Tick이 끝나면 바라는 셀이 들어올 때까지 기다리게 한다(UE
     // UWorld::bRequestedBlockOnAsyncLoading). 여러 번 부르면 가장 넓은 범위다. Tick이나 hook
     // 안에서도 된다. 게임이 그동안 멈추므로 로딩 화면 뒤나 순간 이동 직후처럼 멈춰도 되는 때에
@@ -4499,6 +4515,7 @@ private:
     uint32 componentNetMembers_ = UnknownNetMembers;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
+    IStreamingCellLocator* streamingCellLocator_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;
     // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).
     bool IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) noexcept;

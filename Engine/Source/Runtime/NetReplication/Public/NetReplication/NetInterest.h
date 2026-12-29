@@ -28,6 +28,8 @@ struct NetInterestSettings {
     uint32 refineMs = 66;
     // 원하지 않게 된 것을 이만큼 더 보낸다. 30,000까지다.
     uint32 leaveDelayMs = 200;
+    // 서버가 새로 올린 셀을 받는 쪽이 올릴 때까지 이만큼 기다려 준다. 600,000까지다(7.20절).
+    uint32 cellWaitMs = 10'000;
 };
 
 // 판정하는 동안 물어보는 것이다. 읽기만 한다. NW9에서는 여러 worker가 함께 부른다.
@@ -178,7 +180,32 @@ public:
     // 자리를 잃었다. Spatial이 아닌 것만이다.
     ROCKS_NETREPLICATION_API void ClearPlace(uint32 index) noexcept;
 
+    // 켜면 뿌리일 때 거리와 의존만으로는 가까워지지 않는다. NetInterestGates::HasCells도 참이어야
+    // 한다. 자리를 모르는 뿌리에는 뜻이 없다.
     ROCKS_NETREPLICATION_API void SetRequiresCell(uint32 index, bool isRequired) noexcept;
+
+    // SetRequiresCell을 켠 뿌리의 셀을 아직 모른다. 그동안 묶음의 새것은 자리 잡지 않고, 풀리면
+    // 바로 판정한다. Judge 앞에 부른다.
+    ROCKS_NETREPLICATION_API void SetAwaitsCells(uint32 root, bool isAwaiting) noexcept;
+
+    // SetRequiresCell을 켠 뿌리를 번호 순으로 준다. fn은 SetAwaitsCells만 부른다.
+    template <typename Fn>
+    void VisitCellRoots(Fn&& fn) const noexcept {
+        for (usize word = 0; cellObjectCount_ != 0 && word < cellObjects_.Size(); ++word) {
+            for (uint64 bits = cellObjects_[word]; bits != 0; bits &= bits - 1) {
+                const uint32 index = static_cast<uint32>(word * WordBits) +
+                                     platform::PlatformMath::CountTrailingZeros64(bits);
+                if (objects_[index].root == index) {
+                    fn(index);
+                }
+            }
+        }
+    }
+
+    // SetRequiresCell을 켠 객체가 있는지다.
+    bool HasCellObjects() const noexcept {
+        return cellObjectCount_ != 0;
+    }
 
     // 뿌리의 월드 크기다. 앞에 준 것과 다르면 NoteMemberMoved와 같다. 거리를 정하는 VisitStale의
     // fn에서도 부른다. 그래야 그 거리가 어느 크기에서 잰 것인지 남는다.
@@ -221,7 +248,7 @@ public:
     // 이 연결에 이 객체의 문이 열렸을 수 있다. 의존이 있는 객체만 다시 판정한다.
     ROCKS_NETREPLICATION_API void NoteOpened(uint32 connection, uint32 index) noexcept;
 
-    // 다음 Judge가 이 연결을 처음부터 판정한다. 셀을 내린 때다.
+    // 다음 Judge가 이 연결을 처음부터 판정한다. 가진 셀이 바뀐 때다.
     ROCKS_NETREPLICATION_API void ForceFull(uint32 connection) noexcept;
 
     // Spatial이 아닌 객체를 부르는 쪽이 스스로 판정할 때 쓴다(사용자 필터 —
@@ -251,9 +278,13 @@ public:
         return settings_.leaveDelayMs;
     }
 
-    // 시점이 뛰었거나 ForceFull을 불러, 다음 Judge가 처음부터 판정한다.
-    bool IsForced(uint32 connection) const noexcept {
-        return connections_[connection - 1]->isForced;
+    uint32 CellWaitMs() const noexcept {
+        return settings_.cellWaitMs;
+    }
+
+    // 마지막 전체 판정 뒤로 시점이 뛰었는가. ForceFull은 들지 않는다.
+    bool HasJumped(uint32 connection) const noexcept {
+        return connections_[connection - 1]->hasJumped;
     }
 
     Span<const Vec3d> ViewsOf(uint32 connection) const noexcept {
@@ -369,6 +400,7 @@ private:
         // 자리 잡은 뒤 Spatial로 바뀌어 다시 판정받아야 한다.
         Rejudged = 1 << 13,
         Held = 1 << 14,
+        AwaitsCells = 1 << 15,
         ListFlags = InStale | InChanged | InMust | InHurry | InUngrouped | InInherited | InNewRoots,
     };
 
@@ -417,6 +449,7 @@ private:
         uint64 lastFull = 0;
         bool isJudged = false;
         bool isForced = false;
+        bool hasJumped = false;
     };
 
     static bool Has(const Array<uint64>& bits, uint32 index) noexcept {
@@ -429,6 +462,7 @@ private:
         word = value ? word | bit : word & ~bit;
     }
 
+    void PutRequiresCell(uint32 index, bool isRequired) noexcept;
     static Result<void> TryCoverConnection(Connection& connection, uint32 count) noexcept;
     Connection* ConnectionOf(uint32 number) noexcept;
 
@@ -498,6 +532,9 @@ private:
     // 0번은 쓰지 않는다. source가 0이면 빈 자리다.
     Array<Dependency> dependencies_;
     uint32 freeDependency_ = 0;
+    // RequiresCell을 켠 살아 있는 객체의 bit와 그 수다.
+    Array<uint64> cellObjects_;
+    uint32 cellObjectCount_ = 0;
     Array<UniquePtr<Connection>> connections_;
 
     // 반경을 다시 구할 뿌리, bit를 맞출 뿌리, 꼭 판정할 것, 서두르는 것, 묶음을 잃은 것, 떠나기

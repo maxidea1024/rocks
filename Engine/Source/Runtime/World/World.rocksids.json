@@ -255,6 +255,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ActorReplication::requireLoadedCell",
+      "id": "db9a5797c56a4dbaa736eb6f15164dbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AvoidanceSettings::artificialRadiusExpansion",
       "id": "72f11e20820e4a75b9d768374ff53a42",
       "aliases": [],

@@ -172,6 +172,13 @@ constinit CVar<int32> InterestLeaveDelayVar =
               "actor at the edge from being created again and again.")
         .Range(0, 30'000)
         .Clamp();
+constinit CVar<int32> InterestCellWaitVar =
+    cvar::Var("net.interest.cell_wait_ms", static_cast<int32>(Defaults.interest.cellWaitMs))
+        .Help("Milliseconds an actor that requires a loaded cell stays on a client while the "
+              "client loads a cell that the server has just added. 0 hides the actor until the "
+              "cell is loaded.")
+        .Range(0, 600'000)
+        .Clamp();
 constinit CVar<double> LodNearVar =
     cvar::Var("net.lod.near", Defaults.send.nearShare)
         .Help("Share of its cull distance up to which an actor is sent every "
@@ -269,7 +276,7 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
         registered = context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
                                       RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcMaxLargeBytesVar,
                                       RpcUnreliableLifeVar, InterestCellSizeVar, InterestRefineVar,
-                                      InterestLeaveDelayVar);
+                                      InterestLeaveDelayVar, InterestCellWaitVar);
     }
 
     if (registered) {
@@ -356,6 +363,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.interest.cellSize = InterestCellSizeVar.Get();
     settings.interest.refineMs = static_cast<uint32>(InterestRefineVar.Get());
     settings.interest.leaveDelayMs = static_cast<uint32>(InterestLeaveDelayVar.Get());
+    settings.interest.cellWaitMs = static_cast<uint32>(InterestCellWaitVar.Get());
     settings.send.nearShare = LodNearVar.Get();
     settings.send.midShare = LodMidVar.Get();
     settings.send.intervals[0] = static_cast<uint8>(LodNearIntervalVar.Get());

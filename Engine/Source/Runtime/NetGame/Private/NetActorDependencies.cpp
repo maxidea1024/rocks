@@ -66,7 +66,12 @@ Result<void> NetActorDependencies::TryAdd(ObjectHandle source, ObjectHandle targ
         return Result<void>::Success();
     }
 
-    if ((known != nullptr && known->Size() >= NetMaxInterestTargets) || count_ >= forgetAt_) {
+    if (known != nullptr && known->Size() >= NetMaxInterestTargets) {
+        ForgetGoneOf(source);
+        known = targets_.Find(source);
+    }
+
+    if (count_ >= forgetAt_) {
         ForgetGone();
         forgetAt_ = math::Max(usize{64}, count_ * 2);
         known = targets_.Find(source);
@@ -127,6 +132,16 @@ void NetActorDependencies::NoteEnded(ObjectHandle actor) noexcept {
 
     while (const Actors* sources = sources_.Find(actor)) {
         Remove((*sources)[sources->Size() - 1], actor);
+    }
+}
+
+void NetActorDependencies::ForgetGoneOf(ObjectHandle source) noexcept {
+    // 하나도 남지 않으면 목록도 없어지지만, 그것은 첫 자리를 지운 때다.
+    const Actors& targets = *targets_.Find(source);
+    for (usize index = targets.Size(); index-- > 0;) {
+        if (const ObjectHandle target = targets[index]; !IsUsable(target)) {
+            Remove(source, target);
+        }
     }
 }
 

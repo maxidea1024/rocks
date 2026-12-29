@@ -14,6 +14,7 @@ constexpr double OffsetStep = 100.0;
 constexpr uint32 MaxRefineMs = 1'000;
 // 떠나기 시작한 때를 16 bit로 적으므로 그 절반보다 짧아야 한다.
 constexpr uint32 MaxLeaveDelayMs = 30'000;
+constexpr uint32 MaxCellWaitMs = 600'000;
 
 template <typename T>
 Result<void> TryGrow(Array<T>& array, usize size) noexcept {
@@ -28,11 +29,11 @@ NetInterest::Connection::Connection() noexcept
 }
 
 NetInterest::NetInterest() noexcept
-    : objects_(NetAllocator()), dependencies_(NetAllocator()), connections_(NetAllocator()),
-      stale_(NetAllocator()), changed_(NetAllocator()), must_(NetAllocator()),
-      hurry_(NetAllocator()), ungrouped_(NetAllocator()), inherited_(NetAllocator()),
-      newRoots_(NetAllocator()), instant_(NetAllocator()), wanted_(NetAllocator()),
-      wantedRoots_(NetAllocator()) {
+    : objects_(NetAllocator()), dependencies_(NetAllocator()), cellObjects_(NetAllocator()),
+      connections_(NetAllocator()), stale_(NetAllocator()), changed_(NetAllocator()),
+      must_(NetAllocator()), hurry_(NetAllocator()), ungrouped_(NetAllocator()),
+      inherited_(NetAllocator()), newRoots_(NetAllocator()), instant_(NetAllocator()),
+      wanted_(NetAllocator()), wantedRoots_(NetAllocator()) {
 }
 
 NetInterest::~NetInterest() = default;
@@ -46,6 +47,7 @@ void NetInterest::SetSettings(const NetInterestSettings& settings) noexcept {
     settings_ = settings;
     settings_.refineMs = math::Min(settings.refineMs, MaxRefineMs);
     settings_.leaveDelayMs = math::Min(settings.leaveDelayMs, MaxLeaveDelayMs);
+    settings_.cellWaitMs = math::Min(settings.cellWaitMs, MaxCellWaitMs);
     if (!isResized) {
         return;
     }
@@ -96,8 +98,10 @@ Result<void> NetInterest::TryCover(uint32 count) noexcept {
         }
     }
 
-    if (auto grown = TryGrow(wanted_, (usize{count} + WordBits - 1) / WordBits); !grown) {
-        return grown;
+    for (Array<uint64>* bits : {&wanted_, &cellObjects_}) {
+        if (auto grown = TryGrow(*bits, (usize{count} + WordBits - 1) / WordBits); !grown) {
+            return grown;
+        }
     }
 
     for (UniquePtr<Connection>& connection : connections_) {
@@ -217,6 +221,7 @@ void NetInterest::Drop(uint32 index) noexcept {
     }
 
     LeaveGroup(index);
+    PutRequiresCell(index, false);
     Object& object = objects_[index];
     while (object.firstOut != 0) {
         RemoveDependencyAt(object.firstOut);
@@ -423,10 +428,33 @@ void NetInterest::SetRange(uint32 index, double range, bool counts) noexcept {
 
 void NetInterest::SetRequiresCell(uint32 index, bool isRequired) noexcept {
     ROCKS_ASSERT(IsLive(index));
-    Object& object = objects_[index];
-    if (((object.flags & RequiresCell) != 0) != isRequired) {
-        object.flags = static_cast<uint16>(object.flags ^ RequiresCell);
+    if (((objects_[index].flags & RequiresCell) != 0) != isRequired) {
+        PutRequiresCell(index, isRequired);
         AddTo(must_, InMust, index);
+    }
+}
+
+void NetInterest::PutRequiresCell(uint32 index, bool isRequired) noexcept {
+    uint16& flags = objects_[index].flags;
+    if (((flags & RequiresCell) != 0) == isRequired) {
+        return;
+    }
+
+    flags = static_cast<uint16>((flags ^ RequiresCell) & ~uint32{AwaitsCells});
+    Put(cellObjects_, index, isRequired);
+    cellObjectCount_ += isRequired ? 1 : ~uint32{0};
+}
+
+void NetInterest::SetAwaitsCells(uint32 root, bool isAwaiting) noexcept {
+    uint16& flags = objects_[root].flags;
+    ROCKS_ASSERT((flags & RequiresCell) != 0);
+    if (((flags & AwaitsCells) != 0) == isAwaiting) {
+        return;
+    }
+
+    flags = static_cast<uint16>(flags ^ AwaitsCells);
+    if (!isAwaiting) {
+        AddTo(must_, InMust, root);
     }
 }
 
@@ -490,7 +518,7 @@ void NetInterest::SetViews(uint32 connection, Span<const Vec3d> views) noexcept 
         next[count++] = view;
     }
 
-    viewer->isForced = viewer->isForced || isJump;
+    viewer->hasJumped = viewer->hasJumped || isJump;
     for (uint32 at = 0; at < count; ++at) {
         viewer->views[at] = next[at];
     }
@@ -667,12 +695,13 @@ void NetInterest::EndPass() noexcept {
             continue;
         }
 
-        // 묶음이 없거나 Judge 뒤에 등록하거나 묶은 Spatial은 판정받지 못했다.
+        // 묶음이 없거나, Judge 뒤에 등록하거나 묶었거나, 셀을 모르는 Spatial은 판정받지 못했다.
         const uint32 root = object.root;
-        const bool isDone =
-            (object.flags & Spatial) == 0
-                ? (object.flags & Held) == 0
-                : root != 0 && ((object.flags | objects_[root].flags) & InMust) == 0;
+        const bool isDone = (object.flags & Spatial) == 0
+                                ? (object.flags & Held) == 0
+                                : root != 0 &&
+                                      ((object.flags | objects_[root].flags) & InMust) == 0 &&
+                                      (objects_[root].flags & AwaitsCells) == 0;
         if (isDone) {
             object.flags = static_cast<uint16>((object.flags | Settled) & ~uint32{Rejudged});
             --unjudged_;

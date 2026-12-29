@@ -974,9 +974,58 @@ TEST(NetInterest_RegisteredAfterJudgingIsNotSettled) {
     CHECK((rig.interest.IsSettled(3) && rig.Receives(1, 3)));
 }
 
+// 셀을 아직 모르는 뿌리다. 묶음의 새것은 자리 잡지 않고, 알게 되면 그 패스에 판정한다.
+TEST(NetInterest_UnknownCellsWaitForTheAnswer) {
+    InterestRig rig(12);
+    NetInterest& interest = rig.interest;
+    rig.View(1, 0.0);
+    rig.Spawn(1, 0.0);
+    interest.SetRequiresCell(1, true);
+    rig.Pass();
+    CHECK((rig.Receives(1, 1) && interest.IsSettled(1)));
+    rig.tickMs = 1.0;
+    rig.missing[1][1] = true;
+    interest.SetAwaitsCells(1, true);
+    rig.Spawn(2, 0.0);
+    rig.Attach(2, 1);
+    rig.waiting[1] = true;
+    rig.Pass(3);
+    CHECK((rig.Receives(1, 1) && interest.IsSettled(1) && !interest.IsSettled(2)));
+    interest.SetAwaitsCells(1, true); // 바뀐 것이 없다
+    rig.missing[1][1] = false;
+    interest.SetAwaitsCells(1, false);
+    rig.Pass();
+    CHECK((rig.Receives(1, 2) && interest.IsSettled(2)));
+
+    uint32 roots = 0;
+    const auto count = [&]() noexcept {
+        roots = 0;
+        interest.VisitCellRoots([&](uint32) noexcept { ++roots; });
+        return roots;
+    };
+    interest.SetRequiresCell(2, true); // 구성원이라 세지 않는다
+    CHECK((count() == 1 && interest.HasCellObjects()));
+    interest.SetRequiresCell(1, false);
+    CHECK((count() == 0 && interest.HasCellObjects()));
+    rig.Kill(2);
+    CHECK(!interest.HasCellObjects());
+    // 새로 이 번호를 쓰는 것에는 앞의 설정이 없다.
+    rig.Spawn(2, 0.0);
+    interest.SetRequiresCell(2, true);
+    interest.SetAwaitsCells(2, true);
+    rig.missing[1][2] = true;
+    rig.Pass(2);
+    CHECK((!rig.Receives(1, 2) && !interest.IsSettled(2)));
+    interest.SetRequiresCell(2, false);
+    rig.Pass();
+    CHECK((rig.Receives(1, 2) && interest.IsSettled(2)));
+}
+
 TEST(NetInterest_SettingsAreClamped) {
     InterestRig rig(8);
-    rig.interest.SetSettings({.refineMs = 0xffff'ffff, .leaveDelayMs = 70'000});
+    rig.interest.SetSettings(
+        {.refineMs = 0xffff'ffff, .leaveDelayMs = 70'000, .cellWaitMs = 0xffff'ffff});
+    CHECK(rig.interest.CellWaitMs() == 600'000);
     rig.View(1, 0.0);
     rig.Spawn(1, 0.0);
     rig.tickMs = 500.0; // 두 패스에 한 번이다

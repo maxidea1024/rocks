@@ -53,7 +53,8 @@ private:
     static void Unlink(Links& links, ObjectHandle from, ObjectHandle to) noexcept;
 
     bool IsUsable(ObjectHandle actor) const noexcept;
-    // 시작하기 전에 없어진 Actor에는 알림이 오지 않는다.
+    // 시작하기 전에 없어진 Actor에는 알림이 오지 않는다. source의 것만, 또는 모두에서 지운다.
+    void ForgetGoneOf(ObjectHandle source) noexcept;
     void ForgetGone() noexcept;
     // 둘 다 등록되어 있으면 넘긴다.
     void Pass(ObjectHandle source, ObjectHandle target) noexcept;

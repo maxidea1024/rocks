@@ -247,4 +247,103 @@ TEST(StreamingCellIndex_AllocationFailures) {
     CHECK(finished && failures > 0);
 }
 
+// 발밑의 셀은 격자 칸이 아니라 내용 상자로 고른다. 겹치면 여럿이고, 다른 격자의 셀과 자리와 무관한
+// 셀은 찾지 않는다. 2D 격자는 높이를 보지 않는다.
+TEST(StreamingCellIndex_CellsUnderAPlace) {
+    CellTable f;
+    REQUIRE(f.ready);
+    Array<uint32> found(f.allocator);
+    REQUIRE(f.index.FindCellsUnder(Vec3d(), found));
+    CHECK(found.IsEmpty()); // 만들기 전이다
+
+    // 0번의 내용은 자기 칸(0–1000)을 넘어 1번의 것과 겹친다.
+    StreamingCellInfo& building = f.Add(Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(2500.0, 900, 50)));
+    building.cellBounds = Box<double>(Vec3d(0.0, 0.0, -1.0e6), Vec3d(1000.0, 1000.0, 1.0e6));
+    (void)f.Add(Box<double>(Vec3d(2000.0, 0.0, 0.0), Vec3d(3000.0, 900.0, 50.0)));
+    (void)f.Add(Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(5000.0, 900.0, 50.0)), 0, DetailGrid);
+    (void)f.AddNonSpatial();
+    REQUIRE(f.Build());
+    struct Row {
+        Vec3d place;
+        bool first;
+        bool second;
+    };
+
+    const Row rows[] = {{Vec3d(500.0, 100.0, 90.0), true, false},
+                        {Vec3d(1500.0, 100.0, 90.0), true, false},
+                        {Vec3d(2250.0, 100.0, 90.0), true, true},
+                        {Vec3d(2800.0, 100.0, 90.0), false, true},
+                        {Vec3d(2250.0, 100.0, 80'000.0), true, true},
+                        {Vec3d(2250.0, 100.0, -80'000.0), true, true},
+                        {Vec3d(3000.0, 900.0, 0.0), false, true},
+                        {Vec3d(3001.0, 100.0, 0.0), false, false},
+                        {Vec3d(500.0, 950.0, 0.0), false, false},
+                        {Vec3d(1.0e15, -1.0e15, 1.0e15), false, false}};
+    for (const Row& row : rows) {
+        found.Clear();
+        REQUIRE(found.TryPushBack(77)); // 앞의 것 뒤에 더한다
+        REQUIRE(f.index.FindCellsUnder(row.place, found));
+        CHECK(found[0] == 77);
+        CHECK(found.Contains(0) == row.first);
+        CHECK(found.Contains(1) == row.second);
+        CHECK(found.Size() == 1u + (row.first ? 1u : 0u) + (row.second ? 1u : 0u));
+    }
+}
+
+// 3D 격자의 바닥이다. 원점은 대개 바닥보다 위에 있고, 아래층에 선 것은 위층의 셀을 보지 않는다.
+TEST(StreamingCellIndex_FloorsUnderAPlace) {
+    CellTable f;
+    REQUIRE(f.ready);
+    f.settings.mainGrid.is2D = false;
+    constexpr double Limit = StreamingCellIndex::MaxHeightAboveCell;
+    (void)f.Add(Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(900.0, 900.0, 100.0)));
+    (void)f.Add(Box<double>(Vec3d(0.0, 0.0, 3000.0), Vec3d(900.0, 900.0, 3100.0)));
+    REQUIRE(f.Build());
+    struct Row {
+        double height;
+        bool lower;
+        bool upper;
+    };
+
+    const Row rows[] = {{-1.0, false, false},         {0.0, true, false},
+                        {190.0, true, false}, // 상자 위 90 cm
+                        {100.0 + Limit, true, false}, {101.0 + Limit, false, false},
+                        {2999.0, false, false},       {3000.0, false, true},
+                        {3190.0, false, true},        {3101.0 + Limit, false, false}};
+    for (const Row& row : rows) {
+        Array<uint32> found(f.allocator);
+        REQUIRE(f.index.FindCellsUnder(Vec3d(450.0, 450.0, row.height), found));
+        CHECK(found.Contains(0) == row.lower);
+        CHECK(found.Contains(1) == row.upper);
+        CHECK(found.Size() == (row.lower ? 1u : 0u) + (row.upper ? 1u : 0u));
+    }
+}
+
+TEST(StreamingCellIndex_FailedPlacesAddNothing) {
+    CellTable f;
+    REQUIRE(f.ready);
+    constexpr uint32 Stacked = 20;
+    for (uint32 count = 0; count < Stacked; ++count) {
+        (void)f.AddAt(0.0);
+    }
+
+    REQUIRE(f.Build());
+    bool isDone = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; attempt < MaxAllocationFailures && !isDone; ++attempt) {
+        test::NFailAllocator failing(f.allocator);
+        Array<uint32> found(failing);
+        REQUIRE(found.TryPushBack(77));
+        failing.FailOnAttempt(attempt);
+        const auto made = f.index.FindCellsUnder(Vec3d(50.0, 50.0, 0.0), found);
+        isDone = made.IsOk();
+        failures += isDone ? 0 : 1;
+        CHECK((isDone || made.Error() == ErrorCode::OutOfMemory));
+        CHECK((found[0] == 77 && found.Size() == (isDone ? 1 + Stacked : 1)));
+    }
+
+    // 앞의 실패는 하나도 더하기 전이고, 뒤의 것은 몇 개를 더한 뒤다.
+    CHECK(isDone && failures > 1);
+}
+
 } // namespace streaming_cell_index_tests_file

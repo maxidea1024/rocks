@@ -35,8 +35,11 @@ public:
                record->state != NetRecordState::Binding;
     }
 
-    bool HasCells(uint32, uint32, bool) const noexcept override {
-        return true; // NW8e에서 셀을 본다
+    bool HasCells(uint32 connection, uint32 root, bool isKept) const noexcept override {
+        // 모르면 새것을 막고 가까운 것은 둔다.
+        const CellList* cells = CellsOf(owner_.slots_[root]);
+        return cells != nullptr ? owner_.levels_->HasCells(connection, cells->levels.View(), isKept)
+                                : isKept;
     }
 
 private:
@@ -193,6 +196,29 @@ void NetServerReplication::CheckRequired(Connection& connection) noexcept {
     }
 }
 
+Result<void> NetServerReplication::SetCells(uint32 root,
+                                            Span<const NetServerLevelId> levels) noexcept {
+    ROCKS_ASSERT(interest_.RootOf(root) == root && interest_.HasPlace(root));
+    auto options = OptionsOf(slots_[root]);
+    if (!options) {
+        return Result<void>::Failure(options.Error());
+    }
+
+    CellList& cells = options.Value()->cells;
+    if (auto grown = cells.levels.TryEnsureCapacity(levels.Size()); !grown) {
+        return grown;
+    }
+
+    cells.levels.Clear();
+    for (const NetServerLevelId level : levels) {
+        (void)cells.levels.TryPushBack(level);
+    }
+
+    cells.place = interest_.PlaceOf(root);
+    cells.version = cellVersion_;
+    return Result<void>::Success();
+}
+
 void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     RequireNotSending();
     // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
@@ -203,6 +229,11 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
         }
     }
 
+    interest_.VisitCellRoots([this](uint32 root) noexcept {
+        interest_.SetAwaitsCells(root,
+                                 interest_.HasPlace(root) && CellsOf(slots_[root]) == nullptr);
+    });
+    levels_->AdvanceWaits(pass.nowMs);
     interest_.Judge(pass, Gates(*this));
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (!connections_[number - 1]) {

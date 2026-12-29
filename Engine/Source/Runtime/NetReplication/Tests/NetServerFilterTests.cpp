@@ -251,6 +251,16 @@ TEST(NetServerFilter_SomeQuestionsDoNotWait) {
     scene.Sync(NetMaxSlicePasses);
     CHECK(slow.asked == 2); // 연결마다 한 번이다
 
+    // 셀이 바뀌어 처음부터 판정하는 것은 필터에 다시 물을 까닭이 아니다.
+    slow.asked = 0;
+    for (uint32 pass = 0; pass < NetMaxSlicePasses; ++pass) {
+        scene.Server().Interest().ForceFull(scene.bed.Connection(0));
+        scene.Server().Interest().ForceFull(scene.bed.Connection(1));
+        scene.Sync();
+    }
+
+    CHECK(slow.asked == 2);
+
     // 같은 값을 다시 정한다. 자리를 옮긴다. 자리가 없어지고 생긴다. 이름을 바꾼다.
     bool expected = false;
     const auto follows = [&]() noexcept {

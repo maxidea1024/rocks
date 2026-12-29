@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <NetReplication/NetLevelPlace.h>
+#include <NetReplication/NetServerLevelId.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetConnection.h>
 
@@ -13,18 +14,6 @@ namespace rocks::net {
 
 struct NetLevelReportItem;
 struct NetObjectTextOptions;
-
-// 등록한 레벨 하나다. 뺀 뒤에는 옛 번호가 된다.
-struct NetServerLevelId {
-    uint32 number = 0; // 0이면 null이다
-    uint32 serial = 0;
-
-    bool IsNull() const noexcept {
-        return number == 0;
-    }
-
-    friend bool operator==(const NetServerLevelId&, const NetServerLevelId&) noexcept = default;
-};
 
 struct NetServerLevelDesc {
     // 두 쪽이 같은 레벨에 같은 값을 갖는다.
@@ -230,6 +219,10 @@ private:
         bool persistent = false;
         bool published = false;
         bool removed = false;
+        // 이 레벨을 기다려 주는 연결이 있을 수 있다(Peer::awaited).
+        bool isAwaited = false;
+        bool hasWaitStart = false;
+        uint64 waitStartMs = 0;
     };
 
     // 연결이 추가 block 하나에 관해 들은 것이다.
@@ -282,14 +275,16 @@ private:
 
     struct Peer {
         explicit Peer(Allocator& allocator) noexcept
-            : entries(allocator), serialOf(allocator), byKey(allocator), sent(allocator),
-              toldPlaces(allocator) {
+            : entries(allocator), serialOf(allocator), awaited(allocator), byKey(allocator),
+              sent(allocator), toldPlaces(allocator) {
         }
 
         Array<Entry> entries; // serial 순서다. 끝난 것이 섞여 있다
         usize finishedCount = 0;
         // levels_의 자리마다, 그 번호를 보냈고 닫지 않은 항목의 serial이다.
         Array<uint32> serialOf;
+        // levels_의 자리마다, 이쪽이 새로 올린 것을 상대가 올릴 때까지 기다려 주는 중인지다.
+        Array<bool> awaited;
         // 상대가 올려 둔 레벨의 serial이다.
         HashMap<Guid, uint32> byKey;
         Array<SentMessage> sent;
@@ -318,6 +313,19 @@ private:
     bool IsSettled(uint32 connection) const noexcept;
     bool IsPersistent(uint32 level) const noexcept;
     void ReportStats(NetStatBlock& stats) const noexcept;
+    // 연결이 levels를 모두 갖고 있는가(7.20절). 내보내지 않은 것은 세지 않는다. isKept면 기다려
+    // 주는 것도 갖고 있는 것으로 친다.
+    bool HasCells(uint32 connection, Span<const NetServerLevelId> levels,
+                  bool isKept) const noexcept;
+    // 기다려 주는 시간이 지난 레벨을 그만 기다린다. 판정 앞에 부른다.
+    void AdvanceWaits(uint64 nowMs) noexcept;
+
+    // 상대가 이 레벨을 올려 두었고 이쪽이 닫지 않았다. 번호를 다 받았는지는 보지 않는다.
+    static bool Holds(Peer& peer, const Guid& key) noexcept;
+    // 내보낸 레벨의 번호다. 없으면 0이다.
+    uint32 PublishedNumber(const Guid& key) const noexcept;
+    // 연결이 가진 셀이 바뀌었다. 다음 판정을 처음부터 한다.
+    void NoteCells(uint32 connection) noexcept;
 
     Level* LevelOf(NetServerLevelId id) const noexcept;
     Peer* PeerOf(uint32 connection) const noexcept;

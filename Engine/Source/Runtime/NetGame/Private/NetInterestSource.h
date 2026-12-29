@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetServerLevelId.h>
 #include <Object/ObjectHandle.h>
 #include <Meta/TypeSchema.h>
 #include <World/ActorPlacement.h>
@@ -58,7 +59,8 @@ public:
     // 이것이 읽은 뒤에야 적히므로, 추적을 바꾼 뒤에 부른다.
     void NoteMoved(const MovedActor& moved, NetObjectId object) noexcept;
 
-    // 새로 뿌리가 된 것의 자리와 구성원의 거리를 읽는다.
+    // 새로 뿌리가 된 것의 자리와 구성원의 거리를 읽는다. 셀이 필요한 뿌리의 발밑의 셀도 찾는다.
+    // 메모리가 없어 찾지 못한 것은 다음 패스에 다시 찾는다.
     void Finish() noexcept;
 
 private:
@@ -83,8 +85,13 @@ private:
     void SetSchedule(ObjectHandle actor, NetObjectId object,
                      const ActorReplication& settings) noexcept;
 
+    void FindCells(uint32 root) noexcept;
+
     World& world_;
     NetServerReplication& replication_;
+    // FindCells가 잠시 쓴다.
+    Array<ObjectHandle> cellLevels_;
+    Array<NetServerLevelId> cells_;
     // 한 번 알린 타입이다.
     Array<TypeId> toldRange_;
     Array<TypeId> toldPriority_;

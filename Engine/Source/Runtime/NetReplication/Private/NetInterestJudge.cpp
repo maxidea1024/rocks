@@ -138,7 +138,7 @@ void NetInterest::PlaceRoot(uint32 root, double reach) noexcept {
 
 bool NetInterest::IsFullDue(uint32 number, const Connection& connection,
                             uint64 period) const noexcept {
-    return !connection.isJudged || connection.isForced ||
+    return !connection.isJudged || connection.isForced || connection.hasJumped ||
            (pass_ + number) / period != (connection.lastFull + number) / period;
 }
 
@@ -165,6 +165,7 @@ void NetInterest::JudgeConnection(uint32 number, Connection& connection, bool is
         connection.lastFull = pass_;
         connection.isJudged = true;
         connection.isForced = false;
+        connection.hasJumped = false;
     }
 
     for (const uint32 root : wantedRoots_) {

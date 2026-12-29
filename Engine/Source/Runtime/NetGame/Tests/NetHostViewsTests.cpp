@@ -494,6 +494,7 @@ TEST(NetHostViews_SettingsReachTheServer) {
         settings.Set("net.interest.leave_delay_ms", "0");
         settings.Set("net.interest.refine_ms", "0");
         settings.Set("net.interest.cell_size", "1000");
+        settings.Set("net.interest.cell_wait_ms", "250");
         seat.table.Run(2);
         CHECK(seat.Sees(false, true, false));
         seat.StartAt(0.0);
@@ -501,6 +502,8 @@ TEST(NetHostViews_SettingsReachTheServer) {
         CHECK(seat.Sees(true, false, false));
         const NetInterestSettings now = NetReplicationSetting().interest;
         CHECK((now.cellSize == 1'000.0 && now.refineMs == 0 && now.leaveDelayMs == 0));
+        CHECK(now.cellWaitMs == 250);
+        CHECK(seat.table.Host().ServerReplication()->Interest().CellWaitMs() == 250);
     }
 }
 
