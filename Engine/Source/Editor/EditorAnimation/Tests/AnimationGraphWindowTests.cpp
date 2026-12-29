@@ -69,6 +69,8 @@ TEST(EditorAnimation_GraphWindowOpens) {
     CHECK(docks.IsOpen(AnimationGraphEditorMembersTab));
     CHECK(docks.IsOpen(AnimationGraphEditorDetailsTab));
     CHECK(docks.IsOpen(AnimationGraphEditorPreviewParametersTab));
+    CHECK(docks.IsOpen(AnimationGraphEditorAssetBrowserTab) &&
+          docks.IsActive(AnimationGraphEditorPreviewParametersTab));
     CHECK(!docks.IsOpen(AnimationGraphEditorFindResultsTab));
     CHECK(!docks.IsOpen(AnimationGraphEditorMessagesTab));
     CHECK(bench.NodeCount() == 1 && bench.graphDetailsMade == 1);

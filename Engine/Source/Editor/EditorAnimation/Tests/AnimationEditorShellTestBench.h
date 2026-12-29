@@ -2,6 +2,7 @@
 
 #include "AnimationBlendWindowTestBench.h"
 
+#include <Core/Containers/Array.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
@@ -232,6 +233,8 @@ struct EditorShellBench {
         ++pickers;
         // 목록은 부르는 동안만 산다.
         picksSkeleton = config.types.Size() == 1 && config.types[0] == ObjectTypeIdOf<Skeleton>();
+        pickedTypes.Clear();
+        const Result<void> kept = pickedTypes.TryAppend(config.types);
         picked = Move(config);
         picked.types = {};
         if (picked.refresh != nullptr) {
@@ -240,9 +243,9 @@ struct EditorShellBench {
         }
 
         auto frame = SharedPtr<ui::Frame>::TryMake(screen.allocator, screen.allocator);
-        return frame
+        return frame && kept
                    ? Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()))
-                   : Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+                   : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
     AssetEditorArgs EditorArgs() noexcept {
@@ -276,6 +279,7 @@ struct EditorShellBench {
     ShellExtensionToken details;
     ShellExtensionToken picker;
     AssetPickerConfig picked{};
+    Array<TypeId> pickedTypes{screen.allocator};
     int32 pickers = 0;
     int32 pickerRefreshes = 0;
     int32 detailsMade = 0;

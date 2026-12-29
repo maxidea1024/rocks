@@ -48,7 +48,7 @@ constexpr TextLiteral KindText = Loc("AssetKind.AnimationGraph", "Animation Grap
 constexpr StringView OwnerName = "EditorAnimation.AnimationGraphEditor";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/AnimationGraph");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 4;
+constexpr uint32 LayoutVersion = 5;
 // viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
 constexpr StringView LodSection = "AnimationGraphLod";
 constexpr AnimationPreviewMeshBarDesc MeshBar{.toolBar = AnimationGraphEditorToolBarName,

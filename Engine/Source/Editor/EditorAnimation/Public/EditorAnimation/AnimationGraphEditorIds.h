@@ -20,6 +20,8 @@ inline constexpr StringView AnimationGraphEditorPreviewSceneTab =
 inline constexpr StringView AnimationGraphEditorPreviewParametersTab =
     "AnimationGraphEditor.PreviewParameters";
 inline constexpr StringView AnimationGraphEditorSlotManagerTab = "AnimationGraphEditor.SlotManager";
+inline constexpr StringView AnimationGraphEditorAssetBrowserTab =
+    "AnimationGraphEditor.AssetBrowser";
 
 // 명령 셋이다(부모는 GraphEditor 셋).
 inline constexpr StringView AnimationGraphEditorCommandSetName = "Strata.AnimationGraphEditor";

@@ -13,6 +13,7 @@
 #include "AnimationGraphMessages.h"
 #include "AnimationGraphNodeActions.h"
 #include "AnimationGraphPresenter.h"
+#include "Assets/AnimationGraphAssetList.h"
 #include "Live/AnimationGraphLiveCanvas.h"
 #include "Live/AnimationGraphLiveControl.h"
 #include "Members/AnimationGraphMembersView.h"
@@ -43,6 +44,7 @@
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphCanvas.h>
@@ -632,6 +634,10 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
     }
 
     if (ready) {
+        ready = BuildAssetList(args, area);
+    }
+
+    if (ready) {
         ready = BuildPreviewScene(args, area);
     }
 
@@ -641,6 +647,41 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
     }
 
     return ready;
+}
+
+Result<void> AnimationGraphWindow::BuildAssetList(const AnimationGraphWindowArgs& args,
+                                                  ui::DockManager& area) noexcept {
+    ShellAssetBrowsing* const browsing = args.editor->details.browsing;
+    if (browsing == nullptr || !browsing->CanMakeAssetPicker()) {
+        Log::Warning(LogEditorAnimation,
+                     "The animation graph editor has no Asset Browser tab because the shell has no "
+                     "asset picker");
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<AnimationGraphAssetList>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    assetList_ = Move(made.Value());
+    Result<void> ready = assetList_->Start(
+        {.browsing = browsing,
+         .assets = assets_,
+         .shaper = shaper_,
+         .asset = asset_,
+         .object = object_,
+         .open = Delegate<void(AssetId)>::CreateRaw(this, &AnimationGraphWindow::OpenAsset)});
+    if (ready) {
+        ready = assetList_->AddTab(area);
+    }
+
+    if (ready) {
+        ready = area.Dock(AnimationGraphEditorAssetBrowserTab,
+                          AnimationGraphEditorPreviewParametersTab, ui::DockSide::Center);
+    }
+
+    return ready ? area.ActivateTab(AnimationGraphEditorPreviewParametersTab) : Move(ready);
 }
 
 Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
@@ -815,6 +856,9 @@ void AnimationGraphWindow::Update() noexcept {
     previewParameters_->Update();
     ShowSkeletonSlots();
     slotManager_->Update();
+    if (assetList_) {
+        assetList_->Update(*docks_);
+    }
 }
 
 bool AnimationGraphWindow::NeedsUpdate() const noexcept {
@@ -822,7 +866,8 @@ bool AnimationGraphWindow::NeedsUpdate() const noexcept {
            (tabs_.NeedsUpdate() || checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
             applying_->NeedsUpdate() || NeedsLive() || members_->NeedsUpdate() ||
             nodeDetails_.NeedsUpdate() || actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
-            previewParameters_->NeedsUpdate() || slotManager_->NeedsUpdate());
+            previewParameters_->NeedsUpdate() || slotManager_->NeedsUpdate() ||
+            (assetList_ && assetList_->NeedsUpdate(*docks_)));
 }
 
 void AnimationGraphWindow::ShowCheck() noexcept {
@@ -979,7 +1024,7 @@ void AnimationGraphWindow::OpenAsset(AssetId asset) noexcept {
 void AnimationGraphWindow::NotifyOpenFailed(StringView name, ErrorCode error) noexcept {
     using namespace animation_graph_window;
     Log::Error(LogEditorAnimation,
-               "The asset '{Name}' of a node in the animation graph {Asset} could not be opened "
+               "The asset '{Name}' could not be opened from the animation graph {Asset} "
                "({Error})",
                name, asset_, ErrorCodeName(error));
     if (name.IsEmpty() && error == ErrorCode::NotFound) {
@@ -1026,6 +1071,10 @@ void AnimationGraphWindow::Release() noexcept {
     }
 
     assetDrop_.Stop();
+    if (assetList_) {
+        assetList_->Stop();
+    }
+
     saveQuestion_.Cancel();
     if (slotManager_) {
         slotManager_->Stop();

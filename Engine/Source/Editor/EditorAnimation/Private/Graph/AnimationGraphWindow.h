@@ -50,6 +50,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AnimationGraphApplying;
+class AnimationGraphAssetList;
 class AnimationGraphEditorNodes;
 class AnimationGraphEditorRegistration;
 class AnimationGraphLiveCanvas;
@@ -96,8 +97,8 @@ struct AnimationGraphWindowArgs {
 };
 
 // 애니메이션 그래프 편집기의 창 내용이다(Docs/Design/AnimationGraph 24.4–24.7, 23.6, 23.7절):
-// 왼쪽의 미리 보기와 Members, 가운데 그래프 탭들, 오른쪽 Details와 Preview Parameters, 닫아 둔
-// Messages와 Find Results와 Slot Manager.
+// 왼쪽의 미리 보기와 Members, 가운데 그래프 탭들, 오른쪽 Details와 Preview Parameters와 Asset
+// Browser, 닫아 둔 Messages와 Find Results와 Slot Manager.
 // 고친 그래프를 스스로 검사하고, Compile하거나 저장해야 레벨에 보인다.
 //
 // 사용 예(편집기 공장):
@@ -271,6 +272,9 @@ private:
     // 그래프가 지금 고른 스켈레톤이다. 읽을 수 없으면 앞의 것을 둔다.
     void ShowSkeletonSlots() noexcept;
     Result<void> BuildDocks(const AnimationGraphWindowArgs& args) noexcept;
+    // Asset Browser 탭을 Preview Parameters 뒤에 둔다. 셸에 선택기가 없으면 그 탭도 없다.
+    Result<void> BuildAssetList(const AnimationGraphWindowArgs& args,
+                                ui::DockManager& area) noexcept;
     // 탭들의 기본 자리다.
     Result<void> PlaceTabs(ui::DockManager& area) noexcept;
     // Preview Scene Settings 탭을 Details 뒤에 둔다.
@@ -345,6 +349,8 @@ private:
     SharedPtr<GraphFindResults> find_;
     SharedPtr<AnimationGraphMembersView> members_;
     AnimationGraphAssetDropTarget assetDrop_;
+    // 셸에 선택기가 없으면 null이다.
+    SharedPtr<AnimationGraphAssetList> assetList_;
     AnimationGraphChecker checker_;
     // 목록은 탭 생성기가 쥐어 더 오래 산다. 떼고 나서 놓는다.
     UniquePtr<AnimationGraphMessages> messages_;
