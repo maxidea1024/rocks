@@ -1,0 +1,7 @@
+// The courtyard is looked at on Direct3D 12, so only that shader format is cooked.
+{
+  "graphicsBackends": ["D3D12"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]}
+  }
+}
