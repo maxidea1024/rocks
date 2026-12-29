@@ -122,7 +122,7 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 
 ## 9.5 외부 포트 추가
 
-게임·플러그인 모듈이 자기 포트를 등록할 수 있다(UE `ExampleCustomDataInterface` 대응). 등록은 리플렉션 클래스 + 모듈 시작 시 `PlumePortRegistry::Register`다. 포트 함수 이름 충돌은 등록 오류다. 시험 묶음에 예제 포트 하나를 두어 외부 등록 경로를 확인한다(22.2절). 예제 포트는 UE 예제 플러그인과 같은 `MousePositionPort`(마우스 위치를 CPU·GPU 함수로 노출 — UE `ExampleCustomDataInterface/…/NiagaraDataInterfaceMousePosition.h`)이고, 엔진 포트 목록이 아니라 `Engine/Extras` 쪽 예제 모듈에 둔다(메모리 "Engine layer essentials only").
+게임·플러그인 모듈이 자기 포트를 등록할 수 있다(UE `ExampleCustomDataInterface` 대응). 등록은 리플렉션 클래스 + 모듈 시작 시 `RegisterPlumeEngineModulePort`다(엔진 모듈 포트와 같은 길 — 모듈 시작에는 `TypeRegistry`가 없어 `PlumePortRegistry::Register(types, …)`는 시험·도구 길이다, 개정 198). 포트 함수 이름 충돌은 등록 오류다. 시험 묶음에 예제 포트 하나를 두어 외부 등록 경로를 확인한다(22.2절). 예제 포트는 UE 예제 플러그인과 같은 `MousePositionPort`(마우스 위치를 CPU·GPU 함수로 노출 — UE `ExampleCustomDataInterface/…/NiagaraDataInterfaceMousePosition.h`)이고, 엔진 포트 목록이 아니라 Samples 플러그인 `Engine/Plugins/Samples/PlumeMousePositionSample`에 둔다(개정 198 — 9.23.4절, PUD414).
 
 ## 세부 절
 
@@ -152,3 +152,4 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
   - [9.21.9–9.21.13 편집기·컴포넌트 API·변환기·시험·결정](09-DataPorts/09.21.9-Pu8g4EditorTestsDecisions.ko.md)
   - [9.21.14 엔진 원본 라이브러리(PU8g4f)](09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md)
 - [9.22 PU8g5 CollisionQuery 포트](09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md)
+- [9.23 PU8h 외부 포트 예제·포트 문제 수집·PU8 완료 확인](09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md)

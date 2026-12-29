@@ -11,6 +11,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
 | PUR17 | PU8g3d push 때 렌더링 세션에 알림(TS5 착수 전) |
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
+| PUR20 | 개정 198에 Game Play 세션에 보냄. 들어오면 PU8h2 시작 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
@@ -38,6 +39,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR17 | TextureStreaming 4.9절(TS5) | 상주 LOD의 정점·index byte를 상주하는 동안 패키지에 남기는 계약(4.9절 "상주 LOD의 CPU 사본" 줄 — Plume이 더함)을 TS5 구현이 지키고 시험해 달라는 요청. StaticMesh 포트의 편집기 문제 판정이 없는 근거다(PUD359) | TS5 |
 | PUR18 | PhysicsModule 4.1절·7.1.32절(PH7b3) | `HitResult` native 칸 `friction`·`restitution`(질의·접촉 hit, 기본 재질 값, `TurnAround`가 지움, 리플렉션 복사·복제에 실리지 않음)과 실패를 알리는 `TryLineTraceFirst`. Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD399) | PU8g5a |
 | PUR19 | EngineRuntime 15.4절(프레임 차례) | `WorldSubsystem::OnFrameEnd` — PreRender 뒤·파괴 정리 뒤·`ScriptFrameEnd` 앞, pause 중에도, 초기화 차례(UE `OnWorldPostActorTick`). Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD403) | PU8g5a |
+| PUR20 | EngineRuntime 20.5절(PlayerController, Game Play 세션) | UE 대응 `bool GetMousePosition(float& x, float& y) const`(viewport 전체 기준 커서 픽셀을 입력 원천 `inputSource_`에서 바로 읽음 — 스냅숏 `playerInput_` 아님, 원천이 없거나 `HasMousePosition` 거짓이면 거짓·값 그대로, UE `PlayerController.cpp` 6166)와 `void GetViewportSize(int32& x, int32& y) const`(먼저 0, viewport가 있으면 viewport 전체 크기 — 화면 나눔의 플레이어 rect가 아님, UE 1262). 입력 스냅숏은 Plume 포트 앞 tick과 차례가 없어 프레임이 정해지지 않는다(9.23.4절 — PUD415) | PU8h2 |
 
 ## 23.2 열린 항목
 
@@ -94,6 +96,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO50 | World 호스트 worker 실행(UE `Tick_Concurrent` — 시스템·이미터·입자 VM을 worker에서, 게임 스레드 일과 나눔). 지금은 scheduler 없이 게임 스레드에서 돈다(호스트·VM은 행 병렬 지원). 붙일 때 동기 CollisionQuery 질의(worker에서 World 질의 — 물리 동시 읽기 계약)와 나눔 경계를 정한다 | PU12(규모) 성능 측정과 함께 | 9.22절 PUD398(지금은 다른 스레드면 VM `WrongContext`), 사용자 질문(2026-12-29)으로 단계표에 빠진 일임을 확인 |
 | PUO51 | `PlumeCollisionChannel` 핀에 프로젝트 충돌 채널 이름 보이기·숨김 풀기(UE `UCollisionProfile`) | PU16 편집기 enum 핀 표시 | 지금은 enum 이름, 8–63 숨김(9.22.3절) |
 | PUO52 | 에셋 태그 `CPUCollision`(UE `GetAssetTagsForContext`) | Plume 에셋 태그 길(18장 자산 고르기) | 9.22.7절 |
+| PUO53 | `MousePositionPort` viewport 두 경우: 화면 나눔의 viewport 전체 크기(UE `GetViewportSize` — PlayerController에 viewport 전체 크기가 필요), 플레이어 없는 편집기 미리보기의 마우스(UE `GCurrentLevelEditingViewportClient`) | 화면 나눔 호스트, PU16 Strata 미리보기 viewport | 9.23.4절 |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

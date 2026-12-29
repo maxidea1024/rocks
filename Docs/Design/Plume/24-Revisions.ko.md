@@ -280,3 +280,4 @@
 - [24.168 PU8g4 첫 전체 시험 반영](24-Revisions/24.168-Pu8g4FirstRun.ko.md)
 - [24.169 PU8g5a·g5b CollisionQuery 포트 구현](24-Revisions/24.169-Pu8g5abImplementation.ko.md)
 - [24.170 PU8g5c·g5d CollisionQuery 변환기·쿠킹 흐름 시험·엔진 라이브러리 마른 실행](24-Revisions/24.170-Pu8g5cImplementation.ko.md)
+- [24.171 PU8h 포트 문제 수집·외부 포트 예제 설계](24-Revisions/24.171-Pu8hDesign.ko.md)
