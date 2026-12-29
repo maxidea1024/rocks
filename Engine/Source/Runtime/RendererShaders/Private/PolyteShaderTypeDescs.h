@@ -143,6 +143,12 @@ inline constexpr shader::ShaderTypeDesc RasterHardwareVertexDesc = MakeRasterTyp
 inline constexpr shader::ShaderTypeDesc RasterHardwarePixelDesc =
     MakeRasterType(PolyteRasterHardwarePixelType, "/Engine/Private/Polyte/PolyteRasterHardware.rsf",
                    shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
+inline constexpr shader::ShaderTypeDesc RasterVoxelVertexDesc =
+    MakeRasterType(PolyteRasterVoxelVertexType, "/Engine/Private/Polyte/PolyteRasterVoxel.rsf",
+                   shader::ShaderStageVertex, shader::ShaderFeaturePixelStorage);
+inline constexpr shader::ShaderTypeDesc RasterVoxelPixelDesc =
+    MakeRasterType(PolyteRasterVoxelPixelType, "/Engine/Private/Polyte/PolyteRasterVoxel.rsf",
+                   shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
 inline constexpr shader::ShaderTypeDesc MaterialClusterCountComputeDesc =
     MakeComputeType(PolyteMaterialClusterCountComputeType,
                     "/Engine/Private/Polyte/PolyteMaterialClusters.rsf", MaterialClusterLayouts);

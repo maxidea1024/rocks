@@ -15,6 +15,9 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterArgsComputeType, "PolyteRasterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterSoftwareComputeType, "PolyteRasterSoftwareCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
+// 하드웨어로 그리는 voxel cluster다(10.6.3절).
+ROCKS_SHADER_TYPE_NAME(PolyteRasterVoxelVertexType, "PolyteRasterVoxelVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteRasterVoxelPixelType, "PolyteRasterVoxelPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterCountComputeType, "PolyteMaterialClusterCountCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterArgsComputeType, "PolyteMaterialClusterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterListComputeType, "PolyteMaterialClusterListCompute");

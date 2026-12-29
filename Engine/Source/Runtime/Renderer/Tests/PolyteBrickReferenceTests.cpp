@@ -178,6 +178,7 @@ TEST(PolyteBrickReference_SeesTheMiddleOfAVoxel) {
     scene.Fill(TestVoxels{20.0f}, OneVoxel(0, 0, 0));
     scene.Draw();
     CHECK(scene.Compare().IsMatch());
+    CHECK(scene.Compare().voxels == scene.Covered());
     // 화면의 오른쪽은 +Y, 위는 +Z다.
     const usize inside = BrickCenter - 160 + 0;
     CHECK(math::Abs(scene.DistanceAt(inside) - 1010.0f) < 0.1f);

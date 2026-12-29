@@ -37,6 +37,8 @@ struct PolyteRasterReferenceInputs {
 struct PolyteRasterMismatch {
     // 무엇인가가 그려진 픽셀이다.
     uint32 covered = 0;
+    // covered 가운데 voxel cluster의 brick을 가리키는 픽셀이다.
+    uint32 voxels = 0;
     // 가리키는 삼각형이나 brick이 없거나, 그 픽셀을 덮지 않거나, 버려야 할 삼각형이다.
     uint32 wrongSurface = 0;
     // 삼각형이나 brick은 맞지만 깊이가 다르다.

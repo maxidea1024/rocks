@@ -1,6 +1,7 @@
 #include "PolyteTestShape.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/RandomStream.h>
 #include <RenderData/RenderMeshPolyte.h>
 
 namespace sandbox {
@@ -60,6 +61,64 @@ bool PolyteTestShape::MakeSphere(uint32 rings, uint32 slices) noexcept {
             (void)sections.TryPushBack(section);
             (void)sections.TryPushBack(section);
         }
+    }
+
+    return true;
+}
+
+bool PolyteTestShape::MakeLeaves(uint32 count, float size) noexcept {
+    constexpr uint32 Corners = 4;
+    const usize vertexCount = usize{count} * Corners;
+    if (!positions.TryResize(vertexCount) || !normals.TryResize(vertexCount) ||
+        !tangents.TryResize(vertexCount) || !binormalSigns.TryResize(vertexCount) ||
+        !texCoords.TryResize(vertexCount * TexCoordChannels) || !colors.TryResize(vertexCount) ||
+        !indices.TryReserve(usize{count} * 6) || !sections.TryReserve(usize{count} * 2)) {
+        return false;
+    }
+
+    RandomStream random(count);
+    const auto direction = [&random]() noexcept {
+        const float z = random.NextFloatInRange(-1.0f, 1.0f);
+        const float angle = random.NextFloatInRange(0.0f, 2.0f * math::Pi<float>);
+        const float side = math::Sqrt(math::Max(1.0f - z * z, 0.0f));
+        return Vec3(side * math::Cos(angle), side * math::Sin(angle), z);
+    };
+    // 모서리까지 공 안에 든다.
+    const float radius = 100.0f - size;
+    for (uint32 leaf = 0; leaf < count; ++leaf) {
+        // 고른 값 셋 가운데 큰 것은 공 안에 고르게 흩어진 점의 반지름과 분포가 같다.
+        const float reach =
+            math::Max(math::Max(random.NextFloat01(), random.NextFloat01()), random.NextFloat01());
+        const Vec3 center = direction() * (radius * reach);
+        const Vec3 normal = direction();
+        const Vec3 helper = math::Abs(normal.z) < 0.9f ? Vec3::UnitZ() : Vec3::UnitX();
+        const Vec3 side = Cross(helper, normal);
+        const Vec3 tangent = side / side.Length();
+        const Vec3 up = Cross(normal, tangent);
+        const Vec4 color(ByteStep(random.NextFloat01()), ByteStep(random.NextFloat01()), 0.0f,
+                         1.0f);
+        const uint32 first = leaf * Corners;
+        for (uint32 corner = 0; corner < Corners; ++corner) {
+            const Vec2 uv(static_cast<float>(corner & 1u), static_cast<float>(corner >> 1u));
+            const usize at = usize{first} + corner;
+            positions[at] = center + tangent * ((uv.x - 0.5f) * size) + up * ((uv.y - 0.5f) * size);
+            normals[at] = normal;
+            tangents[at] = tangent;
+            binormalSigns[at] = -1.0f;
+            texCoords[at] = uv;
+            texCoords[vertexCount + at] = uv * 0.5f;
+            colors[at] = color;
+        }
+
+        // 구처럼 (c − a) × (b − a)가 법선 쪽이다.
+        const uint32 corners[6] = {first, first + 2, first + 1, first + 2, first + 3, first + 1};
+        for (const uint32 corner : corners) {
+            (void)indices.TryPushBack(corner);
+        }
+
+        const uint16 section = leaf * 2 < count ? 0 : 1;
+        (void)sections.TryPushBack(section);
+        (void)sections.TryPushBack(section);
     }
 
     return true;

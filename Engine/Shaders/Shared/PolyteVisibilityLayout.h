@@ -28,6 +28,10 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSoftwareMaxPixels = 64u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterGroupSize = 64u;
 // 하드웨어 래스터의 인스턴스 하나가 그리는 정점 수다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteClusterDrawVertices = PolyteLayoutMaxTriangles * 3u;
+// brick 하나의 화면 사각형과, voxel cluster 하나가 그리는 정점 수다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteBrickDrawVertices = 6u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVoxelDrawVertices =
+    PolyteLayoutMaxBricks * PolyteBrickDrawVertices;
 
 // ---- 간접 인자(PolyteRasterArguments)의 byte 자리 ----
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterDispatchOffset = 0u;
@@ -36,7 +40,9 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterDrawOffset = 16u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterAddedDispatchOffset = 32u;
 // 지금까지 고른 cluster(Main과 Post, 소프트웨어와 하드웨어) 전체를 그리는 draw다(6.5.1절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterEveryDrawOffset = 48u;
-ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 16u;
+// 이번 단계에 더해진 하드웨어 voxel cluster의 draw다(10.6.2절).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterVoxelDrawOffset = 64u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 20u;
 
 // ---- 섹션 상태(PolyteSections): 섹션마다 uint 하나 ----
 // 줄의 시작 + 1은 GPU Scene 항목 WorldOffset의 w다. 0이면 표가 없고 모든 섹션의 상태는 0이다.
@@ -104,7 +110,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityMaxClusters ==
 
 ROCKS_SHADER_STATIC_ASSERT(PolyteOverviewColumns * PolyteOverviewRows == PolyteVisualizeOverview,
                            "the overview has a tile for the screen and for every kind before it");
-ROCKS_SHADER_STATIC_ASSERT(PolyteRasterArgumentWords * 4u == PolyteRasterEveryDrawOffset + 16u,
+ROCKS_SHADER_STATIC_ASSERT(PolyteRasterArgumentWords * 4u == PolyteRasterVoxelDrawOffset + 16u,
                            "the draw of every cluster is the last raster argument");
 
 #undef ROCKS_POLYTE_VISIBILITY_CONSTANT

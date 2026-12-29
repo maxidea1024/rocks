@@ -384,6 +384,7 @@ Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInpu
     constexpr uint8 Missed = 4;
     // brick에서는 한 픽셀이 여러 칸을 본다. 어느 하나와 맞으면 된다.
     constexpr uint8 DepthFound = 8;
+    constexpr uint8 BrickFound = 16;
     Array<uint8> marks(allocator);
     if (!marks.TryResize(pixels.Size())) {
         return Out::Failure(ErrorCode::OutOfMemory);
@@ -418,7 +419,8 @@ Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInpu
                         const double drawn = drawnDepth(pixel);
                         if (static_cast<uint32>(pixels[pixel]) == code) {
                             const bool right = math::Abs(drawn - cell.depth) <= cell.tolerance;
-                            marks[pixel] |= SurfaceFound | (right ? DepthFound : DepthWrong);
+                            marks[pixel] |=
+                                SurfaceFound | BrickFound | (right ? DepthFound : DepthWrong);
                         }
 
                         if (cell.chord > VoxelMinChord && cell.depth - cell.tolerance > drawn) {
@@ -435,6 +437,7 @@ Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInpu
     for (usize pixel = 0; pixel < pixels.Size(); ++pixel) {
         const bool drawn = pixels[pixel] != 0;
         mismatch.covered += drawn ? 1u : 0u;
+        mismatch.voxels += (marks[pixel] & BrickFound) != 0 ? 1u : 0u;
         mismatch.wrongSurface += drawn && (marks[pixel] & SurfaceFound) == 0 ? 1u : 0u;
         mismatch.wrongDepth += (marks[pixel] & (DepthWrong | DepthFound)) == DepthWrong ? 1u : 0u;
         mismatch.missing += (marks[pixel] & Missed) != 0 ? 1u : 0u;

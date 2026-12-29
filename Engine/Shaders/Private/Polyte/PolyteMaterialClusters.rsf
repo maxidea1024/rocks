@@ -50,7 +50,8 @@ uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     } else if (columns != 0u) {
         const uint column = material || everyBin ? polyteBinRemap[bin] : 0u;
         list = shown ? added.view * columns + column : PolyteNoList;
-    } else if (shown && material && bin != 0u) {
+    } else if (shown && material && bin != 0u && added.cluster.brickCount == 0u) {
+        // voxel은 고정 래스터가 이미 그렸다(10.6.4절).
         list = bin;
     }
 

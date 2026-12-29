@@ -137,6 +137,7 @@ PS는 색 대상 없이 visibility buffer에 `InterlockedMax`한다. 장면 깊�
 | 2 | `PolyteRasterArgsCompute` | 이번 단계에 더해진 두 구간으로 간접 dispatch와 간접 그리기 인자를 만든다. Main의 구간은 0부터이고 Post는 Main이 적어 둔 두 카운터부터다 |
 | 3 | `PolyteRasterSoftwareCompute` | 목록 앞쪽 cluster마다 group 하나 |
 | 4 | `PolyteRasterHardwareVertex`·`Pixel` | 목록 뒤쪽 cluster마다 인스턴스 하나 |
+| 5 | `PolyteRasterVoxelVertex`·`Pixel` | voxel을 가진 메시가 그릴 후보에 있을 때만. 하드웨어 쪽 voxel cluster마다 인스턴스 하나([10.6.3절](10-Voxel.ko.md)) |
 
 Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 5.8절이다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다.
 

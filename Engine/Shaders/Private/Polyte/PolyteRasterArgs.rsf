@@ -17,4 +17,7 @@ void PolyteRasterArgsCompute() {
                            DispatchArgumentsForThreads(added.x + added.y, PolyteMaterialClusterGroupSize));
     polyteRasterArguments.Store4(PolyteRasterEveryDrawOffset,
                                  uint4(PolyteClusterDrawVertices, counts.x + counts.y, 0u, 0u));
+    const uint2 voxels = polyteStateRead.Load2(PolyteStateHardwareVoxels * 4u);
+    polyteRasterArguments.Store4(PolyteRasterVoxelDrawOffset,
+                                 uint4(PolyteVoxelDrawVertices, voxels.x - voxels.y, 0u, 0u));
 }

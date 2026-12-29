@@ -4252,6 +4252,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::RasterSoftwareComputeDesc,
     &polyte::RasterHardwareVertexDesc,
     &polyte::RasterHardwarePixelDesc,
+    &polyte::RasterVoxelVertexDesc,
+    &polyte::RasterVoxelPixelDesc,
     &polyte::ShadowDepthVertexDesc,
     &polyte::ShadowDepthPixelDesc,
     &polyte::ViewDepthVertexDesc,
