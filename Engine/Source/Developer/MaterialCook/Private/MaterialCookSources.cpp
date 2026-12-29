@@ -1071,7 +1071,9 @@ Result<void> MaterialCookSources::AddVirtualTexture(const MaterialCookGatherCont
     }
 
     return virtualTextures_.TryPushBack(
-        material::MaterialVirtualTextureFacts{.asset = asset, .content = pointer.Value()->content});
+        material::MaterialVirtualTextureFacts{.asset = asset,
+                                              .content = pointer.Value()->content,
+                                              .isAdaptive = pointer.Value()->isAdaptive});
 }
 
 Result<void> MaterialCookSources::AddBase(const MaterialCookGatherContext& context,

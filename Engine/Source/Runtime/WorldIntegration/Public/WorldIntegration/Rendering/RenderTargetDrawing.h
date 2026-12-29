@@ -63,10 +63,38 @@ public:
     // 지우기를 줄의 끝에 넣는다. 읽는 중인 대상은 기다린다. 오류: 대상을 쓸 수 없는
     // 까닭(WriteTarget — NotReady는 아니다), CapacityExceeded, 할당 실패.
     Result<void> Clear(const RenderTargetRef& target, const LinearColor& color) noexcept;
+    // RenderTargetScene::Copy다.
+    Result<void> Copy(const RenderTargetRef& destination, const RenderTargetRef& source) noexcept;
     // 끝나지 않은 요청이 있는가다. 그동안 lane 작업으로 쓰면 순서가 어긋난다.
     bool IsBusy() const noexcept {
         return queue_.LiveCount() != 0;
     }
+
+    // --- 묶음(7.7절). RenderTargetScene의 같은 이름 함수다 ---
+    Result<uint64> BeginGroup() noexcept;
+    Result<void> EndGroup(RenderTargetDrawDone&& done) noexcept;
+    void CancelGroup(uint64 number) noexcept;
+    void Protect(const RenderTargetRef& target) noexcept;
+    bool IsGroupOpen() const noexcept {
+        return openGroup_ != 0;
+    }
+
+    // 열린 묶음의 첫 오류다. 열린 묶음이 없거나 오류가 없으면 None이다.
+    ErrorCode GroupError() const noexcept;
+
+    // 끝나지 않은 묶음이 있는가다. 읽기만 남았어도 참이다.
+    bool HasGroups() const noexcept {
+        return !groups_.IsEmpty();
+    }
+
+    // 열린 묶음에 올리기나 읽기를 넣는다. read는 붙잡아 둔 읽기의 번호이고, 실패하면 부른 쪽이
+    // 놓는다. 오류: Clear와 같다.
+    Result<void> QueueUpload(const RenderTargetRef& target, uint32 mipLevel,
+                             const graphics::TextureRegion2D& region, uint64 rowPitch,
+                             render::RenderBlob&& pixels) noexcept;
+    Result<void> QueueRead(const RenderTargetRef& target, uint64 read) noexcept;
+    // 열린 묶음 안에서 부른 일이 곧바로 실패했다. 묶음이 없으면 아무 일도 하지 않는다.
+    void NoteGroupError(ErrorCode error) noexcept;
 
     // --- RenderSceneSubsystem이 부른다 ---
     // 지금 보낼 수 있는 요청을 packet에 싣고, 그릴 수 없는 요청을 끝낸다. 이 World의
@@ -104,10 +132,32 @@ private:
         bool operator==(const Failure&) const noexcept = default;
     };
 
-    // 쓸 대상이다. 지우기가 아니면 머티리얼을 그릴 수 있는지도 본다. 오류: 7.1절의 표, 대상을 읽는
-    // 중이면 NotReady.
+    struct Group {
+        uint64 number = 0;
+        // 첫 오류다.
+        ErrorCode error = ErrorCode::None;
+        Array<uint64> reads;
+        RenderTargetDrawDone done;
+    };
+
+    // 쓸 대상이다. Material이면 머티리얼을 그릴 수 있는지, Copy면 2D인지도 본다. 오류: 7.1절의 표,
+    // 대상을 읽는 중이면 NotReady.
     Result<RenderTargetWriteTarget> OpenTarget(const RenderTargetRef& target,
-                                               bool isClear) const noexcept;
+                                               RenderTargetDrawQueue::Kind kind) const noexcept;
+    // 머티리얼이 아닌 요청을 줄에 넣는다. entry의 kind, target과 그 종류의 값이 차 있다.
+    Result<void> AddEntry(RenderTargetDrawQueue::Entry&& entry) noexcept;
+    // 열린 묶음이 지키는 대상인가다. 그러면 Warning을 남긴다.
+    bool IsProtected(const RenderTargetRef& target) const noexcept;
+    Group* FindGroup(uint64 number) noexcept;
+    // 묶음의 첫 오류를 적고, 보내지 않은 요청을 버린다.
+    void FailGroup(uint64 number, ErrorCode error) noexcept;
+    // group의 읽기를 모두 놓는다.
+    void DropReads(const Group& group) noexcept;
+    // limit보다 작은 번호의 묶음 가운데 다 끝난 것을 지우고 done을 부른다.
+    void FinishGroups(uint64 limit) noexcept;
+    // 맨 앞에 온 올리기와 읽기를 lane에 올린다. 하나라도 끝났으면 참이다.
+    bool RunTransfers() noexcept;
+    Result<void> RunTransfer(RenderTargetDrawQueue::Entry& entry) noexcept;
     // material로 그릴 렌더러 머티리얼을 잡는다. 런타임이면 지금 값을 담은 사본이다.
     Result<SceneMaterialRef> HoldMaterial(const SceneMaterialRef& material) noexcept;
     Result<usize> HoldCopy(RuntimeMaterialId source) noexcept;
@@ -120,6 +170,9 @@ private:
     // 밖이면 그 오류로 끝낸다.
     Result<void> Prepare(RenderTargetDrawQueue::Entry& entry,
                          render::RenderTargetDrawRequest& out) noexcept;
+    Result<void> PrepareCopy(RenderTargetDrawQueue::Entry& entry,
+                             const RenderTargetWriteTarget& target,
+                             render::RenderTargetDrawRequest& out) noexcept;
     // 끝난 요청 하나를 마무리한다.
     void Finish(RenderTargetDrawQueue::Entry& entry, bool callsDone) noexcept;
     void ReportFailure(const RenderTargetDrawQueue::Entry& entry, ErrorCode error) noexcept;
@@ -131,6 +184,7 @@ private:
     // packet을 만드는 동안 부르면 치명 오류다.
     void RequireClosedFrame() const noexcept;
 
+    Allocator& allocator_;
     RenderTargetScene& targets_;
     RenderSceneConnection* connection_ = nullptr;
     RuntimeMaterialStore* materials_ = nullptr;
@@ -138,6 +192,12 @@ private:
     RenderTargetDrawQueue queue_;
     Array<HeldMaterial> held_;
     Array<Failure> reported_;
+    // 열린 묶음과, 끝냈지만 결과를 기다리는 묶음이다. 번호가 커지는 순서다.
+    Array<Group> groups_;
+    // 열린 묶음의 번호다(없으면 0).
+    uint64 openGroup_ = 0;
+    // 열린 묶음이 쓰지 못하는 대상이다.
+    RenderTargetRef protected_;
     // 앞 프레임에 가장 오래된 요청의 번호와, 그 요청이 가장 앞에서 기다린 프레임 수다.
     uint64 waitedNumber_ = 0;
     uint32 waitedFrames_ = 0;

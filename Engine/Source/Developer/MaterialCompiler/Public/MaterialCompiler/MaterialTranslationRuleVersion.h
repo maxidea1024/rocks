@@ -8,6 +8,6 @@ namespace rocks::material {
 // 더하거나 조이면 올린다. 같은 입력에서 다른 결과가 나오게 되어도 올린다. 번역 결과를 캐시하는
 // 쪽(MaterialCook의 번역 키·쿠킹 설정 키)이 이 값을 키에 넣어, 전에 성공한 번역이 적중해 새 오류를
 // 가리지 않게 한다.
-inline constexpr uint32 MaterialTranslationRuleVersion = 10;
+inline constexpr uint32 MaterialTranslationRuleVersion = 11;
 
 } // namespace rocks::material

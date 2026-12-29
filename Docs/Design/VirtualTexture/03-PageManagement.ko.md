@@ -9,10 +9,10 @@
 셰이더와 C++은 공용 헤더 `Engine/Shaders/Shared/VirtualTextureLayout.h`를 함께 쓴다.
 
 - **요청**(32 bit): x 12 | y 12 | level + 3이 4 | 공간 4. 비었음은 모든 bit 1이다.
-  - x와 y는 그 level에서의 페이지 좌표다. 한 축은 4096 페이지까지다.
-  - level에 3을 더해 두는 까닭은 adaptive다(9.2절). 3보다 작은 값은 "지금 있는 가장 자세한 것보다 더 자세히"라는 뜻이다. adaptive가 아니면 셰이더가 0으로 자른 뒤 더한다. 저장할 수 있는 level은 12까지다.
+  - x와 y는 그 level에서의 페이지 좌표다. 한 축은 4096 페이지까지다. adaptive면 페이지 테이블의 좌표이고 level은 테이블의 mip이다(11.4절).
+  - level에 3을 더해 두는 까닭은 adaptive다(11.4절). 3보다 작은 값은 "지금 있는 가장 자세한 것보다 더 자세히"라는 뜻이다. adaptive가 아니면 셰이더가 0으로 자른 뒤 더한다. 저장할 수 있는 level은 12까지다.
   - "비었음"과 겹치려면 공간 15, level 12, x와 y가 4095여야 한다. level 12의 좌표는 0뿐이므로 겹치지 않는다.
-- **페이지 테이블 항목**(32 bit): 타일 x 10 | 타일 y 10 | level 4 | 0. 0은 비었음이다. 풀의 타일 (0, 0)은 쓰지 않는다.
+- **페이지 테이블 항목**(32 bit): 타일 x 10 | 타일 y 10 | level 5 | 0. adaptive면 level은 테이블의 mip이 아니라 전체 가상 텍스처의 level이다. 0은 비었음이다. 풀의 타일 (0, 0)은 쓰지 않는다.
 
 ## 3.2 풀
 
@@ -97,6 +97,8 @@ CVar의 앞은 모두 `render.virtual_texture.`다.
 | `max_locked_pages_per_frame` | 64 | 프레임마다 만드는 잠글 타일 |
 | `max_continuous_updates_per_frame` | 1 | 이어 고치기 |
 | `max_continuous_updates_per_frame_in_editor` | 8 | 에디터의 화면에서 쓰는 위의 값 |
+| `max_cell_changes_per_frame` | 4 | adaptive 가상 텍스처에서 프레임마다 키우는 칸(11.5절. UE의 `r.VT.AVT.MaxAllocPerFrame`) |
+| `max_cell_changes_per_frame_in_editor` | 32 | 에디터의 화면에서 쓰는 위의 값 |
 | `page_free_threshold` | 15 | 이 안에 쓴 타일은 빼지 않는다 |
 | `dirty_keep_mapped_frames` | 8 | 다시 그릴 타일을 옛 내용으로 두는 프레임 |
 | `pool_size_mb` | 64 | 풀 하나의 크기 |

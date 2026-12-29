@@ -53,6 +53,11 @@ public:
         return dropsBelow_;
     }
 
+    // 놓으면 이 줄 안에 들어가는지다. 끄는 것이 없으면 거짓이다.
+    bool DropsInto() const noexcept {
+        return dropsInto_;
+    }
+
     ui::AccessibleRole GetAccessibleRole() const noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
@@ -73,6 +78,8 @@ protected:
         bool isAccepted = false;
         // DropsBelow가 된다. 받지만 바뀌는 것이 없으면 비어 있다.
         Optional<bool> isBelow;
+        // 줄의 위나 아래가 아니라 줄이 나타내는 것 안에 넣는지다. 줄 전체를 표시한다.
+        bool isInto = false;
     };
 
     explicit TerrainLayerRowFrame(Allocator& allocator) noexcept;
@@ -93,7 +100,7 @@ private:
     // FindDropPlace가 받는다고 한 것을 놓았다.
     virtual void DropRow(const ui::DragOperation& drag) noexcept = 0;
 
-    void SetDropsBelow(const Optional<bool>& below) noexcept;
+    void ShowDropPlace(const DropPlace& place) noexcept;
 
     ui::ElementAttribute<bool, ui::InvalidateReason::Paint> isSelected_;
     // 이 줄에서 누른 단추다.
@@ -101,6 +108,7 @@ private:
     // 그 누름이 두 번 누르기의 두 번째인지다.
     bool isSecondPress_ = false;
     Optional<bool> dropsBelow_;
+    bool dropsInto_ = false;
     // 위에 있는 끌기를 받겠다고 했는지다.
     bool acceptsDrag_ = false;
     uint32 hoverCount_ = 0;

@@ -152,9 +152,9 @@ private:
         bool isDone = false;
     };
 
-    // 가상 텍스처의 slot << 32 | 페이지 키다. 세대는 Entry가 견준다.
+    // 가상 텍스처의 slot과 페이지 키다. 세대는 Entry가 견준다.
     static uint64 KeyOf(const VirtualTexturePageRef& page) noexcept {
-        return uint64{page.texture.slot.index} << 32 | page.page.Key();
+        return uint64{page.texture.slot.index} << VirtualTexturePageKeyBits | page.page.Key();
     }
 
     // page의 것이다. 없으면 만든다. 오류: 할당 실패.

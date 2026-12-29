@@ -808,6 +808,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::FixedReferenceComponent::pair",
+      "id": "dbffd46b28f24b0aa66a00ad3a3e296a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InheritedTextBlock::caption",
       "id": "eefc539b79be46e7abf5a697f4d6fe6b",
       "aliases": [],
@@ -3533,6 +3540,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::FixedReferenceComponent",
+      "id": "2a950a804f66448f9900efd6b1f3f3d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::FlaggedArmActor",
       "id": "ce34a09cef4f401eadb2cb836380dd91",
       "aliases": [],
@@ -4298,6 +4312,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::TraceLevelScript",
       "id": "edf3f6e16fe149158cdc4edd4050bc11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TransientSceneComponent",
+      "id": "635f9edba1c846d5b443a4490887e6e7",
       "aliases": [],
       "retired": false
     },

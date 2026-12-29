@@ -164,4 +164,19 @@ TEST(VirtualTextureLookupConstantsDescribeThePool) {
     CHECK(constants.pool.x == 1.0f / 272.0f);
     CHECK(constants.pool.y == 1.0f / 544.0f);
     CHECK(constants.pool.z == 4.0f);
+    CHECK(constants.pool.w == 0.0f);
+
+    // 칸으로 나누는 가상 텍스처만 칸 하나의 level 수를 준다.
+    desc.columns = 1u << 14;
+    desc.rows = 1u << 13;
+    desc.maxLevel = 14;
+    CHECK(MakeVirtualTextureLookupConstants(desc, layout, IntVec2(2, 4), 11, 0.5f, 4).pool.w ==
+          0.0f);
+    desc.isAdaptive = true;
+    CHECK(MakeVirtualTextureLookupConstants(desc, layout, IntVec2(2, 4), 11, 0.5f, 4).pool.w ==
+          8.0f);
+    desc.columns = 1024;
+    desc.rows = 1024;
+    CHECK(MakeVirtualTextureLookupConstants(desc, layout, IntVec2(2, 4), 11, 0.5f, 4).pool.w ==
+          0.0f);
 }

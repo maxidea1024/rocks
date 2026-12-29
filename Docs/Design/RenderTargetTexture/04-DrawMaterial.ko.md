@@ -15,11 +15,12 @@ UE `DrawMaterialToRenderTarget`(`KismetRenderingLibrary.cpp` 164–229)에 대�
 - **순서.** 요청은 World 안에서 부른 순서대로 그린다. 앞 요청이 아직 준비되지 않았으면 뒤 요청도 기다린다. 앞의 결과를 뒤에서 읽을 수 있고, 무엇을 읽는지는 셰이더가 준비된 뒤에야 알기 때문이다. 대신 컴파일 중인 머티리얼 하나가 그 World의 다른 대상까지 늦춘다. 한 에셋을 여러 World가 그리면 World 사이의 순서는 정하지 않는다.
 - **아직 읽지 못한 대상.** 에셋 대상을 읽는 중이면 요청을 받아 두고 기다린다. 2D가 아니거나 그릴 수 없는 형식인 것을 읽은 뒤에 알면 그 오류는 `done`으로 간다.
 - **취소.** `CancelDraw(번호)`는 `done`을 부르지 않게 하고, 아직 보내지 않은 요청이면 버린다. 이미 보낸 요청은 그려질 수 있다. 그래서 취소는 대상이 그대로라고 약속하지 않는다.
-- **다른 쓰기.** `Clear`는 같은 줄에 넣어 순서를 지킨다. 대상을 아직 읽는 중이면 줄이 비어 있어도 줄에 넣어 기다린다. 256개에 함께 세고, 실패는 Error로 남긴다. `Upload`는 lane 작업이라 packet보다 앞선다. 줄이 비고 보낸 요청의 결과가 모두 올 때까지, 대상과 상관없이 `Busy`다. 다른 대상이라도 줄의 그리기가 읽을 수 있다. `WriteTarget`으로 그래프에서 쓰는 쪽(지형, Plume)은 줄과 순서를 맞추지 않는다. 그 pass는 줄의 요청 뒤, view 앞이다.
+- **다른 쓰기.** `Clear`는 같은 줄에 넣어 순서를 지킨다. 대상을 아직 읽는 중이면 줄이 비어 있어도 줄에 넣어 기다린다. 줄의 한계에 함께 세고, 실패는 Error로 남긴다. `Upload`는 lane 작업이라 packet보다 앞선다. 줄이 비고 보낸 요청의 결과가 모두 올 때까지, 대상과 상관없이 `Busy`다. 다른 대상이라도 줄의 그리기가 읽을 수 있다. `WriteTarget`으로 그래프에서 쓰는 쪽(지형, Plume)은 줄과 순서를 맞추지 않는다. 그 pass는 줄의 요청 뒤, view 앞이다.
 - **읽기.** `Read`는 그리기를 기다리지 않는다. 그린 내용을 읽으려면 `done`에서 부른다. 그 사이에 뒤 요청이 같은 대상에 그렸으면 그것까지 읽힌다.
 - **끝.** 다 그리면 `FinishRenderTargetWrite(UpToDate)`를 창구가 부른다. mip은 같은 그래프에서 이미 만들었다. 내용 번호는 그린 것이 확인된 뒤에 오른다. 기다리는 동안 프레임마다 오르면 그림자 캐시가 계속 버려지기 때문이다. 그래서 이 텍스처를 읽는 머티리얼의 그림자는 몇 프레임 늦게 바뀐다.
 - **`done`이 불리는 때.** 연결이 통지를 받는 자리, 곧 틱에서 프레임을 열기 전이다. 그 안에서 `DrawMaterial`, `CancelDraw`, `Read`를 불러도 된다. 새 요청은 줄의 끝에 붙는다. 연결을 떼면 남은 요청이 `Cancelled`로 끝나고, 그 안에서 부른 `DrawMaterial`은 `Unsupported`다. World를 닫을 때는 부르지 않는다. 프레임을 여는 동안(packet을 채우는 동안) 창구를 부르면 다른 창구처럼 치명 오류다.
-- 줄은 World마다 256개까지다. 넘으면 `CapacityExceeded`다.
+- 줄은 World마다 1024개까지다. 넘으면 `CapacityExceeded`다. packet 하나에는 앞에서부터 256개까지 싣고 나머지는 다음 packet이 싣는다.
+- 여러 쓰기와 읽기를 한 차례로 이으려면 묶음을 쓴다(7.7절).
 - 프레임이 돌아야 줄이 비워진다. 화면이 그대로면 쉬는 호스트(에디터)는 줄이 빌 때까지 프레임을 낸다(`RenderSceneConnection::HasRenderTargetDraws`).
 
 바로 돌려주는 오류:
@@ -192,3 +193,27 @@ UI 영역의 Additive는 opacity를 색에 곱한다. UI 표면 노드, 결과 �
 | 0 | view 없이 모든 대상을 지운다. 텍스처가 아직 없는 그리기와 그 뒤의 준비된 그리기가 `NotReady`이고 아무것도 쓰지 않는다 |
 | 1 | 텍스처를 잇고 그 둘을 같은 번호로 다시 보낸다. 나머지를 모두 그린다. 자기 대상을 읽는 머티리얼은 `InvalidArgument`, 용도를 켜지 않은 머티리얼은 `UnsupportedCapability`이고 대상은 그대로다. Forward+와 Deferred view가 이 프레임에 그린 대상을 읽는다 |
 | 2 | 그 대상을 다른 색으로 지우고, 두 view가 바로 그 색을 읽는다 |
+| 3 | view 없이 대상을 복사하고, 소스를 다른 색으로 덮고, 사본을 다시 복사한다. 두 사본은 덮기 전의 값이어야 한다. mip이 있는 대상에 복사하면 모든 mip이 새 값을 따른다. 자기에게, 형식이 다른 것에, 크기가 다른 것에 복사하면 `InvalidArgument`이고 대상은 그대로다 |
+
+### 7.7 묶음
+
+`BeginGroup()`과 `EndGroup(done)` 사이에 부른 올리기, 복사, 그리기, 지우기, 읽기는 모두 부른 순서로 줄에 선다. CPU의 값을 올리고, 그 위에 여러 번 그리고, 결과를 읽어 오는 일을 한 번에 요청할 때 쓴다(지형의 스크립트 brush — Terrain 18.6절). 묶음 밖의 동작은 그대로다.
+
+```cpp
+auto group = targets.BeginGroup();
+(void)targets.Upload(input, 0, region, rowBytes, Move(pixels));
+(void)targets.Copy(output, input);          // output ← input
+(void)targets.DrawMaterial(output, brush);  // 이 그리기는 input을 읽을 수 있다
+auto read = targets.Read(output);
+(void)targets.EndGroup(Move(done));         // 모두 끝나면 done, 그 안에서 TakeRead(read)
+```
+
+- **`Copy(destination, source)`**는 mip 0을 그대로 옮긴다. 둘 다 2D이고 크기와 형식이 같아야 한다. 묶음 밖에서도 부를 수 있고 늘 줄에 선다. 요청의 종류 `RenderTargetDrawKind::Copy`이고, 렌더러는 Copy pass 하나로 한다. 자동 mip은 그리기와 같이 만든다.
+- **올리기와 읽기는 lane 작업이다.** packet에 싣지 않는다. 앞선 요청의 결과가 모두 온 뒤에 줄이 lane에 올린다. 그 전에 올리면 앞 그리기가 새 값을 읽거나, `NotReady`로 돌아와 다시 그릴 내용을 놓친다. 그 뒤의 요청은 같은 프레임에 이어진다. 그래서 읽고 다시 올리는 자리마다 결과가 돌아오는 시간(두세 프레임)이 든다.
+- **올리기**는 mip 0이면 자동 mip을 다시 만들고 쓰기를 스스로 끝낸다. 픽셀을 `RenderBlob`으로 넘기면 복사하지 않는다.
+- **읽기**의 번호는 부른 자리에서 정해진다. lane에 올리기 전에 대상의 모양이 바뀌면 그 읽기는 `StaleHandle`이다.
+- **실패.** 하나가 실패하면 그 묶음의 아직 보내지 않은 요청을 모두 버린다. 앞의 결과를 읽는 요청이 뒤에 있기 때문이다. 줄에 넣지 못하고 곧바로 거절된 부르기도 묶음의 실패로 센다. Sparks처럼 부른 쪽이 오류를 보지 않는 코드가 묶음 안에서 그릴 수 있어서다. `done`은 묶음의 요청과 읽기가 모두 끝나면 한 번 불리고 첫 오류를 받는다. 성공이면 읽기를 모두 `TakeRead`로 가져갈 수 있다. 실패면 읽기는 이미 놓였다. 열린 묶음이 이미 실패했는지는 `GroupError()`로 본다: 스크립트를 부른 직후에 보면 누가 거절된 그리기를 했는지 안다.
+- **막아 두기.** `ProtectInGroup(target)`은 다음에 부를 때까지 이 묶음이 target에 쓰는 것을 거절한다(빈 번호를 주면 푼다). 스크립트에 읽기용으로 준 대상을 지킨다. 거절은 `InvalidArgument`이고 Warning을 남기며 묶음의 실패다.
+- 묶음은 겹치지 않는다. 이미 열려 있으면 `BeginGroup`은 `Busy`다. 열어 둔 채 프레임을 만들면 치명 오류다. 끝낸 묶음 여럿이 함께 기다릴 수 있다.
+- `CancelGroup(번호)`은 `CancelDraw`처럼 `done`을 부르지 않게 하고 남은 요청과 읽기를 버린다. 연결을 떼면 끝낸 묶음은 `Cancelled`로 끝나고, 열린 묶음은 없어져 `EndGroup`이 `InvalidArgument`다.
+- 읽기만 남은 묶음도 쉬는 호스트가 프레임을 내게 한다(`HasRenderTargetDraws`).

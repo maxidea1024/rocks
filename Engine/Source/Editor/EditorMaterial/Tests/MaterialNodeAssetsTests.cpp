@@ -151,15 +151,18 @@ TEST(MaterialNodeAssets_AdjustTexture) {
     change(FixedId(AbsentAssetId), SamplerType::Masks);
 }
 
-// 가상 텍스처를 고르면 노드의 내용 종류가 따라온다(UE InitVirtualTextureDependentSettings).
-// 비우거나 읽지 못하면 그대로다. 그래프에 놓으면 표본 노드가 생긴다.
+// 가상 텍스처를 고르면 노드의 내용 종류와 adaptive가 따라온다(UE
+// InitVirtualTextureDependentSettings). 비우거나 읽지 못하면 그대로다. 그래프에 놓으면 표본 노드가
+// 생긴다.
 TEST(MaterialNodeAssets_VirtualTexture) {
     NodeAssetsBench bench;
-    REQUIRE(bench.ok && bench.MakeAsset<RuntimeVirtualTexture>("RVT_Ground", GroundTextureId));
+    REQUIRE(bench.ok && bench.MakeAsset<RuntimeVirtualTexture>("RVT_Ground", GroundTextureId) &&
+            bench.MakeAsset<RuntimeVirtualTexture>("RVT_PlainGround", PlainGroundTextureId));
     REQUIRE(WithBorrow<RuntimeVirtualTexture>(
         bench.set->Registry(), RepresentativeOf(*bench.set, GroundTextureId),
         [](RuntimeVirtualTexture& value) noexcept {
             value.content = VirtualTextureContent::WorldHeight;
+            value.isAdaptive = true;
             return true;
         }));
 
@@ -171,7 +174,7 @@ TEST(MaterialNodeAssets_VirtualTexture) {
         const auto seen = bench.Look(
             type, Field,
             bench.Filled(type, {FixedId(NormalTextureId), FixedId(GroundTextureId)}).View());
-        CHECK(seen.asset == FixedId(GroundTextureId) && seen.content == Height);
+        CHECK(seen.asset == FixedId(GroundTextureId) && seen.content == Height && seen.isAdaptive);
     }
 
     // 다른 에셋은 들어가지 않는다.
@@ -188,15 +191,17 @@ TEST(MaterialNodeAssets_VirtualTexture) {
     constexpr Guid GroundNode{0x4e41, 17};
     GraphCommandList list(bench.env.allocator);
     REQUIRE(bench.AddNode(list, GroundNode, Sample, bench.Record(Sample)) && bench.Apply(list));
-    const auto change = [&](AssetId asset, int64 expected) noexcept {
+    const auto change = [&](AssetId asset, int64 content, bool isAdaptive) noexcept {
         const Guid nodes[] = {GroundNode};
         CHECK(bench.Change(nodes, Field, asset));
         const auto seen = bench.Look(Sample, Field, bench.Stored(GroundNode));
-        CHECK(seen.asset == asset && seen.content == expected);
+        CHECK(seen.asset == asset && seen.content == content && seen.isAdaptive == isAdaptive);
     };
-    change(FixedId(GroundTextureId), Height);
-    change(AssetId{}, Height);
-    change(FixedId(AbsentAssetId), Height);
+    change(FixedId(GroundTextureId), Height, true);
+    change(AssetId{}, Height, true);
+    change(FixedId(AbsentAssetId), Height, true);
+    change(FixedId(PlainGroundTextureId), static_cast<int64>(RuntimeVirtualTextureValues{}.content),
+           false);
 }
 
 // 함수를 바꾸면 이름이 같은 핀의 연결이 새 핀으로 옮겨 가고 나머지는 끊긴다. 서로 이어진 두 호출을

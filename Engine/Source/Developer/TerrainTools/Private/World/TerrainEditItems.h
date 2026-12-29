@@ -14,21 +14,22 @@
 
 namespace rocks {
 
-// 패치를 EditObjects 한 번으로 고칠 때의 필드 목록이다(Docs/Design/Terrain 15.7절, 15.9절).
+// 패치나 스크립트 brush를 EditObjects 한 번으로 고칠 때의 필드 목록이다(Docs/Design/Terrain 15.7절,
+// 15.9절, 18.9절).
 //
 // 사용 예:
-//   TerrainPatchEditItems items;
+//   TerrainEditItems items;
 //   bool isKnown = items.Add<TerrainTexturePatch>("heightSource");
 //   const EditRequest request{objects, items.View(), EditOrigin::Tool};
-class TerrainPatchEditItems {
+class TerrainEditItems {
 public:
     // 한 번에 고치는 필드의 최대 수다.
     static constexpr usize MaxCount = 8;
 
-    TerrainPatchEditItems() = default;
+    TerrainEditItems() = default;
     // items_가 steps_를 가리킨다.
-    TerrainPatchEditItems(const TerrainPatchEditItems&) = delete;
-    TerrainPatchEditItems& operator=(const TerrainPatchEditItems&) = delete;
+    TerrainEditItems(const TerrainEditItems&) = delete;
+    TerrainEditItems& operator=(const TerrainEditItems&) = delete;
 
     // T의 필드를 도구 이름 name으로 찾아 더한다. 생성 스키마에 없거나 자리가 없으면 거짓이다.
     template <class T>

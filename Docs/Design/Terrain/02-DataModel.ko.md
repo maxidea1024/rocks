@@ -100,18 +100,20 @@ UE는 편집 데이터도 GPU 텍스처 객체(`UTexture2D` 하위 객체)로 �
 | `merged` | 높이 `uint16[(CSQ + 1)²]`·법선 `uint8[2][(CSQ + 1)²]`·칠 layer마다 `uint8` 평면 | 병합 결과(5.3절). 열 때 다시 병합하지 않도록 함께 저장한다(UE도 최종 텍스처를 저장한다) |
 | `grass` | 생성 키와 grass map(공유 객체) 또는 없음 | 병합 결과와 머티리얼에서 만든 값(6.8.2절). undo 기록에 들지 않는다 |
 | `merged.patches` | `TerrainAppliedPatch` 배열 | 병합 결과에 들어간 패치(15.7절) |
+| `merged.brushStages` | `TerrainBrushStageData` 배열 | edit layer마다 스크립트 brush들이 낸 결과(18.5절) |
 | `neighborEdges` | 8방향 이웃의 가장자리 한 줄 높이와 그 줄을 준 지형의 GUID | 다른 레벨에 있는 LOD 그룹 이웃이 로드되지 않았을 때 법선 계산(9.3.1절) |
 
 weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하위 2 bit 마커 — UE `PackWeightAlpha`·`UnpackWeightAlpha`, `LandscapeCommon.ush:79–93`)이다. 정점 순서는 행 우선(y 바깥, x 안)이다.
 
-**byte 형식(판 7).** 모두 little-endian이고 V = (CSQ + 1)²다.
+**byte 형식(판 8).** 모두 little-endian이고 V = (CSQ + 1)²다.
 
-1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 7, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기), 주인(판 7부터 — 앞 판은 모름으로 읽는다): 지형 GUID(`high`·`low` `uint64`)와 `sectionBase`(`int32` 둘). 앞부분은 36 byte다. 주인은 본문을 풀지 않고 행만 읽는 쪽(Polyte 메시 생성기, 16.3절)이 `TryReadHeader`로 읽는다(레벨 행이 앞 byte의 사본을 갖는다). 편집 소스로 읽을 때는 버린다: component의 값이 진실이다. 주인이 지형이 아닌 component의 GUID는 null이다.
+1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 8, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기), 주인(판 7부터 — 앞 판은 모름으로 읽는다): 지형 GUID(`high`·`low` `uint64`)와 `sectionBase`(`int32` 둘). 앞부분은 36 byte다. 주인은 본문을 풀지 않고 행만 읽는 쪽(Polyte 메시 생성기, 16.3절)이 `TryReadHeader`로 읽는다(레벨 행이 앞 byte의 사본을 갖는다). 편집 소스로 읽을 때는 버린다: component의 값이 진실이다. 주인이 지형이 아닌 component의 GUID는 null이다.
 2. edit layer 수 `uint32`, layer마다: `layerGuid`(`high`·`low` `uint64`), 마커 `uint8`(bit 0 = height alpha 있음), heights `uint16 × V`, (있으면) heightAlpha `uint16 × V`, 칠 layer 수 `uint32`, 칠 layer마다: `layerInfo`(`AssetId` — `uint64` 둘), 마커 `uint8`(bit 0 = alpha 있음), weights `uint8 × V`, (있으면) alpha `uint16 × V`.
 3. 병합 결과: heights `uint16 × V`, 법선 X 평면 `uint8 × V`, 법선 Y 평면 `uint8 × V`, 칠 layer 수 `uint32`, 칠 layer마다 `layerInfo`와 weights `uint8 × V`.
 4. 이웃 가장자리: 있음 마커 `uint8`(bit i = 방향 i), 있는 방향마다 소스 지형 GUID(`high`·`low` `uint64`, 판 3부터 — 앞 판은 null로 읽는다)와 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.
 5. grass map(판 4부터 — 앞 판은 없음으로 읽는다): 있음 `uint8`(0이나 1), 있으면 생성 키 32 byte, 자리의 해시 32 byte, byte 수 `uint32`, grass map byte(6.8.2절 `TerrainGrassMapFormat`), 충돌 map의 byte 수 `uint32`(판 6부터 — 앞 판은 없음으로 읽는다, 4.7.3절)와 그 byte. 충돌 map은 0 byte이거나, 마커 `uint8`(bit 0 = 높이 차이, bit 1 = 번호, 적어도 하나), (있으면) 높이 차이 `int16 × V`, (있으면) 물리 머티리얼 수 `uint32`와 `AssetId`들, 번호 `uint8 × V`다.
 6. 적용한 패치(판 5부터 — 앞 판은 없음으로 읽는다, 15.7절): 행 수 `uint32`, 행마다 `key`, `layer`, `level`, `levelInstance`(GUID 넷), 마커 `uint8`(bit 0 = `missing`), `heightState`와 `weightState`(32 byte씩). 행은 (`key`, `level`, `levelInstance`) 순서이고 겹치지 않는다. 순서가 어긋나거나 빈 행은 `CorruptData`다.
+7. 스크립트 brush의 결과(판 8부터 — 앞 판은 없음으로 읽는다, 18.5절): 행 수 `uint32`, 행마다 edit layer의 GUID, 마커 `uint8`(bit 0 = 높이의 입력이 낡음, bit 1 = weight의 입력이 낡음, bit 2 = 높이 평면이 있음, bit 3 = 높이의 brush 상태가 낡음, bit 4 = weight의 brush 상태가 낡음), `heightState`, `weightState`, `heightInput`(32 byte씩), (있으면) 높이 `uint16 × V`, 칠 layer 수 `uint32`, 칠 layer마다 `layerInfo`, 마커 `uint8`(bit 0 = 평면이 있음), 입력의 해시 32 byte, (있으면) weight `uint8 × V`. 평면이 없으면 입력과 같은 결과다. 행은 GUID 순서이고 겹치지 않는다. 순서가 어긋나거나, 비었거나, 상태가 0인 종류에 결과가 있는 행은 `CorruptData`다.
 
 읽기 오류: 마커 다름·잘림·남는 byte·판 0·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 줄이 없는 방향의 소스 GUID는 null이어야 한다(`Validate`). 알 수 없는 남은 병합 마커도 `CorruptData`다. 안의 grass map이나 충돌 map만 읽을 수 없거나 크기가 다르면 둘 다 없음으로 읽고 Warning을 남긴다: 다시 만들 수 있는 값이 손으로 만든 높이와 weight를 막지 않는다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
 

@@ -875,6 +875,85 @@ TEST(EventFieldGraph_CookRejectsEditorOnlyFunction) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// deferredEvents를 주면 대상이 살아 있지 않은 바인딩과 같은 필드의 그 뒤 바인딩을 버리지 않고
+// 모은다. BindDeferredEvents가 받은 차례로 잇는다.
+TEST(EventFieldGraph_DefersEventsOfMissingTargets) {
+    SystemAllocator allocator;
+    {
+        Registries registries(allocator);
+        ObjectRegistry& source = registries.source;
+        const Guid add = FunctionIdOf(registries.types, "Add");
+        const Guid bump = FunctionIdOf(registries.types, "Bump");
+        RootRef<EventPublisher> publisher = New<EventPublisher>(source);
+        RootRef<CallTarget> first = New<CallTarget>(source);
+        RootRef<CallTarget> second = New<CallTarget>(source);
+        With<EventPublisher>(source, publisher.Handle(), [&](EventPublisher& value) noexcept {
+            const ObjectAccessContext access = source.OwnerAccess();
+            REQUIRE(value.changed.TryBind(source, access, first.Handle(), add));
+            REQUIRE(value.changed.TryBind(source, access, second.Handle(), add));
+            REQUIRE(value.pinged.TryBind(source, access, second.Handle(), bump));
+        });
+        ObjectGraphSaveOptions save;
+        save.writeNodeTable = true;
+        save.externals = GraphExternalPolicy::Include;
+        const ObjectHandle nodes[] = {publisher.Handle(), first.Handle(), second.Handle()};
+        auto saved = SaveObjectGraphSet(allocator, source, source.OwnerAccess(),
+                                        Span<const ObjectHandle>(nodes, 3), save);
+        REQUIRE(saved);
+        const Array<uint8> bytes = saved.Value().TakeBytes();
+
+        ObjectRegistry& target = registries.target;
+        const ObjectAccessContext access = target.OwnerAccess();
+        Array<GraphDeferredEvent> events(allocator);
+        ObjectGraphLoadOptions load;
+        load.deferredEvents = &events;
+        ObjectGraphStage stage(allocator, target, registries.types, access, load);
+        ObjectGraphInput input;
+        input.bytes = bytes.View();
+        REQUIRE(stage.Validate(input));
+        RootRef<Object> roots[3];
+        {
+            ConstructionContext transaction(target, access);
+            REQUIRE(stage.CreateObjects(transaction));
+            REQUIRE(stage.ApplyFields(transaction));
+            REQUIRE(stage.CheckRequired(transaction));
+            REQUIRE(transaction.Commit(stage.Nodes(), Span<RootRef<Object>>(roots, 3)));
+        }
+
+        // 첫 대상이 없는 채로 잇는다. changed의 둘째는 살아 있어도 차례를 지키려고 함께 미룬다.
+        REQUIRE(target.RequestDestroy(access, roots[1].Handle()));
+        auto bound = stage.BindEvents();
+        REQUIRE(bound);
+        CHECK(bound.Value() == 1);
+        REQUIRE(events.Size() == 2);
+        CHECK(events[0].publisher == roots[0].Handle() && events[1].field == events[0].field);
+        CHECK(events[0].target == roots[1].Handle() && events[1].target == roots[2].Handle());
+        CHECK(events[0].functionId == add && events[1].functionId == add);
+
+        // 대상을 바꿔 준다. 찾지 못한 함수는 부탁하면 남고, 없는 대상은 건너뛴다.
+        RootRef<CallTarget> restored = New<CallTarget>(target);
+        const GraphDeferredEvent missing{events[0].publisher, events[0].field, roots[1].Handle(),
+                                         add};
+        const GraphDeferredEvent unknown{events[0].publisher, events[0].field, restored.Handle(),
+                                         Guid{7, 7}};
+        events[0].target = restored.Handle();
+        REQUIRE(events.TryPushBack(missing));
+        REQUIRE(events.TryPushBack(unknown));
+        CHECK(BindDeferredEvents(target, access, events.View(), true) == 2);
+        // 이미 이은 것은 다시 잇지 않는다.
+        CHECK(BindDeferredEvents(target, access, Span<const GraphDeferredEvent>(events.Data(), 2),
+                                 false) == 0);
+        With<EventPublisher>(target, roots[0].Handle(), [&](EventPublisher& value) noexcept {
+            CHECK(value.changed.UnresolvedCount() == 1);
+            CHECK(value.pinged.BindingCount() == 1);
+            value.changed.Broadcast({target, access, roots[0].Handle()}, 3);
+        });
+        CHECK(TotalOf(target, restored.Handle()) == 3);
+        CHECK(TotalOf(target, roots[2].Handle()) == 3);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 클래스 기본값 레코드가 만들어지고(이벤트 필드는 레코드에 없다), 바뀐 필드 판정은 값 필드만 본다.
 // 속성 경로는 이벤트 필드 이름을 찾지 않는다.
 TEST(EventFieldGraph_ClassDefaultsAndPathsSkipEvents) {

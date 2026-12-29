@@ -59,6 +59,17 @@ public:
     // 오류는 Attach와 같다.
     Result<bool> Detach(ObjectHandle child, AttachmentRule rule) noexcept;
 
+    // 이미 붙어 있는 child의 지금 부착을 전 상태로, World의 자리를 지켜 뗀 것을 뒤 상태로 더한다
+    // (바꾸지 않는다 — Docs/Design/RocksStrata/59-ActorDuplicate.ko.md STD428). 생성 기록이 쓴다:
+    // 없애기는 떼고, 되살리기는 모두 되살린 뒤 붙인다. 한 부모의 자식 여럿은 자식 목록의 뒤에서부터
+    // 더해야 색인이 맞는다. 부모가 없으면 더하지 않는다. 오류: SceneComponent가 아님 등 With의
+    // 오류, 할당 실패.
+    Result<void> AddCurrent(ObjectHandle child) noexcept;
+
+    // AddCurrent로 더한 항목의 전·뒤 상태를 지금 부착에서 다시 읽는다(생성 기록이 떼기 직전에
+    // 부른다). 살아 있지 않은 child는 건너뛴다. 오류: 할당 실패.
+    Result<void> RefreshCurrent() noexcept;
+
     bool IsEmpty() const noexcept {
         return entries_.IsEmpty();
     }
@@ -98,6 +109,8 @@ public:
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
 
 private:
+    // entry.child의 지금 부착을 전 상태로, World 자리를 지켜 뗀 것을 뒤 상태로 읽는다.
+    Result<void> ReadCurrent(AttachEntry& entry) noexcept;
     // child의 지금 상태를 out에 읽는다. 오류: SceneComponent가 아님 등 With의 오류, 할당 실패.
     Result<void> Read(ObjectHandle child, AttachState& out) noexcept;
     // parent 자식 목록 안 child의 색인이다(없으면 InvalidArgument — 계층이 어긋났다).

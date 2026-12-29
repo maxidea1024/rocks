@@ -27,8 +27,9 @@ namespace rocks::editor {
 // 예산의 기본값이다(15.5절 — 바이트 크기 API가 없어 Transaction 수·상자 수로 센다, SP-RF8).
 inline constexpr usize DefaultMaxTransactions = 100;
 inline constexpr usize DefaultMaxTransactionBoxes = 65536;
-// 구조 기록 스냅샷 byte 예산의 기본값이다(17.8절 — 상자 수와 따로 센다).
-inline constexpr usize DefaultMaxTransactionSnapshotBytes = usize(64) * 1024 * 1024;
+// 구조 기록 스냅샷 byte 예산의 기본값이다(17.8절 — 상자 수와 따로 센다). UE의 undo 버퍼와 같은
+// 256 MiB다. 넘는 Transaction 하나는 undo할 수 있지만 다음 편집이 버린다.
+inline constexpr usize DefaultMaxTransactionSnapshotBytes = usize(256) * 1024 * 1024;
 // 저장 뒤 실행 취소가 되찾도록 패키지가 쥔 bulk의 상한이다(Docs/Design/AssetSystem 23.4절 3). 큰
 // 메시 하나가 스냅샷 예산을 넘겨 방금 한 편집까지 밀어내지 않게 따로 둔다.
 inline constexpr uint64 DefaultMaxRetainedBulkBytes = uint64(1024) * 1024 * 1024;

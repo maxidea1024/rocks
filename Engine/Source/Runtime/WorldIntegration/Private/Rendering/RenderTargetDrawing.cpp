@@ -74,6 +74,22 @@ StringView FailureHint(ErrorCode error) noexcept {
     }
 }
 
+// 로그 문장의 첫 낱말이다.
+StringView ActionName(RenderTargetDrawQueue::Kind kind) noexcept {
+    switch (kind) {
+    case RenderTargetDrawQueue::Kind::Clear:
+        return "Clearing";
+    case RenderTargetDrawQueue::Kind::Copy:
+        return "Copying to";
+    case RenderTargetDrawQueue::Kind::Upload:
+        return "Uploading to";
+    case RenderTargetDrawQueue::Kind::Read:
+        return "Reading";
+    default:
+        return "Drawing to";
+    }
+}
+
 render::RenderTargetDrawTarget DrawTargetOf(const RenderTargetWriteTarget& target) noexcept {
     render::RenderTargetDrawTarget out;
     out.texture = render::RenderTextureRef{target.handle.slot};
@@ -92,7 +108,8 @@ render::RenderTargetDrawTarget DrawTargetOf(const RenderTargetWriteTarget& targe
 } // namespace
 
 RenderTargetDrawing::RenderTargetDrawing(Allocator& allocator, RenderTargetScene& targets) noexcept
-    : targets_(targets), queue_(allocator), held_(allocator), reported_(allocator) {
+    : allocator_(allocator), targets_(targets), queue_(allocator), held_(allocator),
+      reported_(allocator), groups_(allocator) {
 }
 
 RenderTargetDrawing::~RenderTargetDrawing() noexcept {
@@ -119,6 +136,18 @@ void RenderTargetDrawing::Detach(bool callsDone) noexcept {
         Finish(entry, callsDone);
     }
 
+    // 열린 묶음은 없어진다. 끝낸 묶음은 남은 요청이 없으므로 모두 끝난다.
+    for (Group& group : groups_) {
+        DropReads(group);
+        group.error = group.error == ErrorCode::None ? ErrorCode::Cancelled : group.error;
+        if (group.number == openGroup_ || !callsDone) {
+            group.done = RenderTargetDrawDone{};
+        }
+    }
+
+    openGroup_ = 0;
+    protected_ = RenderTargetRef{};
+    FinishGroups(RenderTargetDrawQueue::NextNumber());
     while (!held_.IsEmpty()) {
         ReleaseHeld(held_.Size() - 1);
     }
@@ -136,16 +165,22 @@ void RenderTargetDrawing::RequireClosedFrame() const noexcept {
     }
 }
 
-Result<RenderTargetWriteTarget> RenderTargetDrawing::OpenTarget(const RenderTargetRef& target,
-                                                                bool isClear) const noexcept {
+Result<RenderTargetWriteTarget>
+RenderTargetDrawing::OpenTarget(const RenderTargetRef& target,
+                                RenderTargetDrawQueue::Kind kind) const noexcept {
     using Opened = Result<RenderTargetWriteTarget>;
+    const bool isMaterial = kind == RenderTargetDrawQueue::Kind::Material;
     auto opened = targets_.WriteTarget(target);
-    if (!opened || isClear) {
+    if (!opened || (!isMaterial && kind != RenderTargetDrawQueue::Kind::Copy)) {
         return opened;
     }
 
     if (opened.Value().dimension != graphics::TextureDimension::Texture2D) {
         return Opened::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (!isMaterial) {
+        return opened;
     }
 
     if (opened.Value().isInteger) {
@@ -165,7 +200,7 @@ Result<uint64> RenderTargetDrawing::Draw(const RenderTargetRef& target,
     }
 
     RequireClosedFrame();
-    if (target.IsNull() || material.IsNull()) {
+    if (target.IsNull() || material.IsNull() || IsProtected(target)) {
         return Drawn::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -179,7 +214,7 @@ Result<uint64> RenderTargetDrawing::Draw(const RenderTargetRef& target,
     }
 
     // 읽는 중인 대상은 받아 두고 기다린다.
-    auto opened = OpenTarget(target, false);
+    auto opened = OpenTarget(target, RenderTargetDrawQueue::Kind::Material);
     if (!opened && opened.Error() != ErrorCode::NotReady) {
         (void)targets_.Release(target);
         return Drawn::Failure(opened.Error());
@@ -195,6 +230,7 @@ Result<uint64> RenderTargetDrawing::Draw(const RenderTargetRef& target,
     entry.number = RenderTargetDrawQueue::NextNumber();
     entry.target = target;
     entry.targetVersion = opened ? opened.Value().version : 0;
+    entry.group = openGroup_;
     entry.material = held.Value();
     entry.source = material;
     entry.done = Move(done);
@@ -209,36 +245,325 @@ Result<uint64> RenderTargetDrawing::Draw(const RenderTargetRef& target,
     return Drawn::Success(number);
 }
 
-Result<void> RenderTargetDrawing::Clear(const RenderTargetRef& target,
-                                        const LinearColor& color) noexcept {
+Result<void> RenderTargetDrawing::AddEntry(RenderTargetDrawQueue::Entry&& entry) noexcept {
+    using Added = Result<void>;
     if (connection_ == nullptr || isClosing_) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        return Added::Failure(ErrorCode::Unsupported);
     }
 
     RequireClosedFrame();
+    const RenderTargetRef target = entry.target;
+    // 읽기는 대상을 바꾸지 않는다.
+    if (entry.kind != RenderTargetDrawQueue::Kind::Read && IsProtected(target)) {
+        return Added::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto used = targets_.AddUser(target); !used) {
         return used;
     }
 
     // 읽는 중인 대상은 받아 두고 기다린다.
-    auto opened = OpenTarget(target, true);
+    auto opened = OpenTarget(target, entry.kind);
     if (!opened && opened.Error() != ErrorCode::NotReady) {
         (void)targets_.Release(target);
-        return Result<void>::Failure(opened.Error());
+        return Added::Failure(opened.Error());
     }
 
-    RenderTargetDrawQueue::Entry entry;
     entry.number = RenderTargetDrawQueue::NextNumber();
-    entry.isClear = true;
-    entry.target = target;
     entry.targetVersion = opened ? opened.Value().version : 0;
-    entry.color = color;
+    entry.group = openGroup_;
     auto added = queue_.Add(Move(entry));
     if (!added) {
         (void)targets_.Release(target);
     }
 
     return added;
+}
+
+Result<void> RenderTargetDrawing::Clear(const RenderTargetRef& target,
+                                        const LinearColor& color) noexcept {
+    RenderTargetDrawQueue::Entry entry;
+    entry.kind = RenderTargetDrawQueue::Kind::Clear;
+    entry.target = target;
+    entry.color = color;
+    return AddEntry(Move(entry));
+}
+
+Result<void> RenderTargetDrawing::Copy(const RenderTargetRef& destination,
+                                       const RenderTargetRef& source) noexcept {
+    using Copied = Result<void>;
+    if (connection_ == nullptr || isClosing_) {
+        return Copied::Failure(ErrorCode::Unsupported);
+    }
+
+    if (destination.IsNull() || source.IsNull() || destination == source) {
+        return Copied::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto used = targets_.AddUser(source); !used) {
+        return used;
+    }
+
+    auto opened = OpenTarget(source, RenderTargetDrawQueue::Kind::Copy);
+    if (!opened && opened.Error() != ErrorCode::NotReady) {
+        (void)targets_.Release(source);
+        return Copied::Failure(opened.Error());
+    }
+
+    RenderTargetDrawQueue::Entry entry;
+    entry.kind = RenderTargetDrawQueue::Kind::Copy;
+    entry.target = destination;
+    entry.copySource = source;
+    entry.copySourceVersion = opened ? opened.Value().version : 0;
+    auto added = AddEntry(Move(entry));
+    if (!added) {
+        (void)targets_.Release(source);
+    }
+
+    return added;
+}
+
+// --- 묶음 ---
+
+Result<uint64> RenderTargetDrawing::BeginGroup() noexcept {
+    using Begun = Result<uint64>;
+    if (connection_ == nullptr || isClosing_) {
+        return Begun::Failure(ErrorCode::Unsupported);
+    }
+
+    RequireClosedFrame();
+    if (IsGroupOpen()) {
+        return Begun::Failure(ErrorCode::Busy);
+    }
+
+    const uint64 number = RenderTargetDrawQueue::NextNumber();
+    if (auto added = groups_.TryPushBack(
+            Group{number, ErrorCode::None, Array<uint64>(allocator_), RenderTargetDrawDone{}});
+        !added) {
+        return Begun::Failure(added.Error());
+    }
+
+    openGroup_ = number;
+    protected_ = RenderTargetRef{};
+    return Begun::Success(number);
+}
+
+Result<void> RenderTargetDrawing::EndGroup(RenderTargetDrawDone&& done) noexcept {
+    Group* group = FindGroup(openGroup_);
+    if (group == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RequireClosedFrame();
+    group->done = Move(done);
+    if (group->error != ErrorCode::None) {
+        // 실패한 뒤에 부른 것도 버린다.
+        queue_.DropGroup(openGroup_, false);
+    }
+
+    openGroup_ = 0;
+    protected_ = RenderTargetRef{};
+    // 앞선 요청이 없으면 이번 프레임의 packet이 바로 그리기를 싣는다. 끝난 것은 다음 RunFinished가
+    // 마무리한다. 부른 쪽 안에서 done을 부르지 않는다.
+    (void)RunTransfers();
+    return Result<void>::Success();
+}
+
+void RenderTargetDrawing::CancelGroup(uint64 number) noexcept {
+    Group* group = FindGroup(number);
+    if (group == nullptr) {
+        return;
+    }
+
+    RequireClosedFrame();
+    if (number == openGroup_) {
+        openGroup_ = 0;
+        protected_ = RenderTargetRef{};
+    }
+
+    DropReads(*group);
+    (void)groups_.TryRemoveAt(static_cast<usize>(group - groups_.Data()));
+    queue_.DropGroup(number, true);
+}
+
+void RenderTargetDrawing::Protect(const RenderTargetRef& target) noexcept {
+    protected_ = IsGroupOpen() ? target : RenderTargetRef{};
+}
+
+bool RenderTargetDrawing::IsProtected(const RenderTargetRef& target) const noexcept {
+    if (protected_.IsNull() || protected_ != target) {
+        return false;
+    }
+
+    Log::Warning(LogRenderTargetDrawing,
+                 "Render target {Target} can only be read here; the write is refused", target);
+    return true;
+}
+
+Result<void> RenderTargetDrawing::QueueUpload(const RenderTargetRef& target, uint32 mipLevel,
+                                              const graphics::TextureRegion2D& region,
+                                              uint64 rowPitch,
+                                              render::RenderBlob&& pixels) noexcept {
+    RenderTargetDrawQueue::Entry entry;
+    entry.kind = RenderTargetDrawQueue::Kind::Upload;
+    entry.target = target;
+    entry.mipLevel = mipLevel;
+    entry.region = region;
+    entry.rowPitch = rowPitch;
+    entry.pixels = Move(pixels);
+    return AddEntry(Move(entry));
+}
+
+Result<void> RenderTargetDrawing::QueueRead(const RenderTargetRef& target, uint64 read) noexcept {
+    Group* group = FindGroup(openGroup_);
+    if (group == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = group->reads.TryEnsureCapacity(group->reads.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    RenderTargetDrawQueue::Entry entry;
+    entry.kind = RenderTargetDrawQueue::Kind::Read;
+    entry.target = target;
+    entry.read = read;
+    auto added = AddEntry(Move(entry));
+    if (added) {
+        (void)group->reads.TryPushBack(read);
+    }
+
+    return added;
+}
+
+void RenderTargetDrawing::NoteGroupError(ErrorCode error) noexcept {
+    if (IsGroupOpen()) {
+        FailGroup(openGroup_, error);
+    }
+}
+
+ErrorCode RenderTargetDrawing::GroupError() const noexcept {
+    for (const Group& group : groups_) {
+        if (group.number == openGroup_) {
+            return group.error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+RenderTargetDrawing::Group* RenderTargetDrawing::FindGroup(uint64 number) noexcept {
+    for (Group& group : groups_) {
+        if (group.number == number) {
+            return &group;
+        }
+    }
+
+    return nullptr;
+}
+
+void RenderTargetDrawing::FailGroup(uint64 number, ErrorCode error) noexcept {
+    Group* group = FindGroup(number);
+    if (group != nullptr && group->error == ErrorCode::None) {
+        group->error = error;
+    }
+
+    // 뒤 요청은 앞의 결과를 읽는다.
+    queue_.DropGroup(number, false);
+}
+
+void RenderTargetDrawing::DropReads(const Group& group) noexcept {
+    for (const uint64 read : group.reads) {
+        targets_.CancelRead(read);
+    }
+}
+
+void RenderTargetDrawing::FinishGroups(uint64 limit) noexcept {
+    usize index = 0;
+    while (index < groups_.Size() && groups_[index].number < limit) {
+        Group& group = groups_[index];
+        if (group.number == openGroup_ || queue_.CountGroup(group.number) != 0) {
+            ++index;
+            continue;
+        }
+
+        bool isWaiting = false;
+        for (const uint64 read : group.reads) {
+            if (group.error != ErrorCode::None) {
+                break;
+            }
+
+            const Result<void> checked = targets_.CheckRead(read);
+            if (!checked && checked.Error() == ErrorCode::NotReady) {
+                isWaiting = true;
+            } else if (!checked) {
+                group.error = checked.Error();
+            }
+        }
+
+        if (isWaiting && group.error == ErrorCode::None) {
+            ++index;
+            continue;
+        }
+
+        // done이 묶음을 더하거나 연결을 뗄 수 있으므로 먼저 지운다.
+        Group ended = Move(group);
+        (void)groups_.TryRemoveAt(index);
+        if (ended.error != ErrorCode::None) {
+            DropReads(ended);
+        }
+
+        if (ended.done) {
+            ended.done(ended.error == ErrorCode::None ? Result<void>::Success()
+                                                      : Result<void>::Failure(ended.error));
+            // 앞쪽이 바뀌었을 수 있다. 남은 것은 처음부터 다시 본다.
+            index = 0;
+        }
+    }
+}
+
+Result<void> RenderTargetDrawing::RunTransfer(RenderTargetDrawQueue::Entry& entry) noexcept {
+    auto opened = OpenTarget(entry.target, entry.kind);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    if (entry.targetVersion != 0 && entry.targetVersion != opened.Value().version) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (entry.kind == RenderTargetDrawQueue::Kind::Read) {
+        return targets_.PostHeldRead(entry.read);
+    }
+
+    if (auto uploaded = targets_.UploadNow(entry.target, entry.mipLevel, entry.region,
+                                           entry.rowPitch, Move(entry.pixels));
+        !uploaded) {
+        return uploaded;
+    }
+
+    return targets_.FinishWrite(entry.target, entry.mipLevel == 0 ? RenderTargetMips::Rebuild
+                                                                  : RenderTargetMips::UpToDate);
+}
+
+bool RenderTargetDrawing::RunTransfers() noexcept {
+    bool hasFinished = false;
+    while (RenderTargetDrawQueue::Entry* entry = queue_.NextTransfer()) {
+        const Result<void> ran = RunTransfer(*entry);
+        if (!ran && ran.Error() == ErrorCode::NotReady) {
+            break;
+        }
+
+        hasFinished = true;
+        if (ran) {
+            RenderTargetDrawQueue::Complete(*entry);
+        } else {
+            RenderTargetDrawQueue::Fail(*entry, ran.Error());
+            FailGroup(entry->group, ran.Error());
+        }
+    }
+
+    return hasFinished;
 }
 
 void RenderTargetDrawing::Cancel(uint64 number) noexcept {
@@ -375,7 +700,7 @@ void RenderTargetDrawing::ReleaseHeld(usize index) noexcept {
 
 Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
                                           render::RenderTargetDrawRequest& out) noexcept {
-    auto opened = OpenTarget(entry.target, entry.isClear);
+    auto opened = OpenTarget(entry.target, entry.kind);
     if (!opened) {
         return Result<void>::Failure(opened.Error());
     }
@@ -391,11 +716,17 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
 
     out.number = entry.number;
     out.target = DrawTargetOf(target);
-    if (entry.isClear) {
+    if (entry.kind == RenderTargetDrawQueue::Kind::Clear) {
         // 모든 mip을 지우므로 만들 mip이 없다.
         out.kind = render::RenderTargetDrawKind::Clear;
         out.color = entry.color;
         return Result<void>::Success();
+    }
+
+    out.generatesMips = target.autoGenerateMips;
+    out.nearestMips = target.mipsFilter == render::MipGenerationFilter::Nearest;
+    if (entry.kind == RenderTargetDrawQueue::Kind::Copy) {
+        return PrepareCopy(entry, target, out);
     }
 
     if (auto latest = connection_->CheckMaterialIsLatest(entry.material); !latest) {
@@ -414,8 +745,6 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
     }
 
     out.kind = render::RenderTargetDrawKind::Material;
-    out.generatesMips = target.autoGenerateMips;
-    out.nearestMips = target.mipsFilter == render::MipGenerationFilter::Nearest;
     out.material = held->id;
     out.time = entry.time;
     out.realTime = entry.realTime;
@@ -423,15 +752,50 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
     return Result<void>::Success();
 }
 
+Result<void> RenderTargetDrawing::PrepareCopy(RenderTargetDrawQueue::Entry& entry,
+                                              const RenderTargetWriteTarget& target,
+                                              render::RenderTargetDrawRequest& out) noexcept {
+    auto opened = OpenTarget(entry.copySource, RenderTargetDrawQueue::Kind::Copy);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    const RenderTargetWriteTarget& source = opened.Value();
+    if (entry.copySourceVersion == 0) {
+        entry.copySourceVersion = source.version;
+    }
+
+    if (entry.copySourceVersion != source.version) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (source.width != target.width || source.height != target.height ||
+        source.format != target.format) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out.kind = render::RenderTargetDrawKind::Copy;
+    out.source = DrawTargetOf(source);
+    return Result<void>::Success();
+}
+
 Result<void> RenderTargetDrawing::Build(FrameArena& arena,
                                         render::RendererFramePacket& packet) noexcept {
+    if (IsGroupOpen()) {
+        Log::Fatal(LogRenderTargetDrawing,
+                   "A render target group was left open while the frame was built");
+    }
+
     // 앞 BuildFrame이 도중에 실패했으면 Commit 없이 여기로 온다.
     queue_.Commit(false);
     if (connection_ == nullptr || !queue_.CanSend()) {
         return Result<void>::Success();
     }
 
-    auto requests = arena.TryNewArray<render::RenderTargetDrawRequest>(queue_.LiveCount());
+    const uint32 live = queue_.LiveCount();
+    const uint32 capacity =
+        live < RenderTargetDrawQueue::PacketCapacity ? live : RenderTargetDrawQueue::PacketCapacity;
+    auto requests = arena.TryNewArray<render::RenderTargetDrawRequest>(capacity);
     if (!requests) {
         return Result<void>::Failure(requests.Error());
     }
@@ -442,6 +806,11 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
             continue;
         }
 
+        // 올리기와 읽기는 앞선 요청의 결과가 온 뒤에 RunTransfers가 한다.
+        if (count == capacity || RenderTargetDrawQueue::IsTransfer(entry.kind)) {
+            break;
+        }
+
         render::RenderTargetDrawRequest request;
         if (auto prepared = Prepare(entry, request); !prepared) {
             // 앞 요청이 기다리면 뒤 요청도 기다린다.
@@ -450,6 +819,11 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
             }
 
             RenderTargetDrawQueue::Fail(entry, prepared.Error());
+            if (entry.group != 0) {
+                // 아직 싣지 않은 뒤 요청은 이 결과를 읽는다.
+                FailGroup(entry.group, prepared.Error());
+            }
+
             continue;
         }
 
@@ -492,11 +866,11 @@ void RenderTargetDrawing::CountWait() noexcept {
         return;
     }
 
-    if (oldest->isClear) {
+    if (oldest->kind != RenderTargetDrawQueue::Kind::Material) {
         Log::Warning(LogRenderTargetDrawing,
-                     "Clearing render target {Target} has waited {Frames} frames; later draws of "
+                     "{Action} render target {Target} has waited {Frames} frames; later draws of "
                      "this world wait too",
-                     oldest->target, WaitWarningFrames);
+                     ActionName(oldest->kind), oldest->target, WaitWarningFrames);
         return;
     }
 
@@ -509,9 +883,17 @@ void RenderTargetDrawing::CountWait() noexcept {
 
 void RenderTargetDrawing::RunFinished() noexcept {
     CountWait();
-    RenderTargetDrawQueue::Entry entry;
-    while (queue_.TakeFinished(entry)) {
-        Finish(entry, true);
+    // done이 새로 만든 묶음은 다음 프레임에 끝낸다.
+    const uint64 limit = RenderTargetDrawQueue::NextNumber();
+    bool mayHaveMore = true;
+    while (mayHaveMore) {
+        RenderTargetDrawQueue::Entry entry;
+        while (queue_.TakeFinished(entry)) {
+            Finish(entry, true);
+        }
+
+        FinishGroups(limit);
+        mayHaveMore = connection_ != nullptr && RunTransfers();
     }
 
     for (usize index = held_.Size(); index > 0; --index) {
@@ -534,8 +916,12 @@ void RenderTargetDrawing::Finish(RenderTargetDrawQueue::Entry& entry, bool calls
         }
     }
 
-    if (!entry.isClear) {
+    if (entry.kind == RenderTargetDrawQueue::Kind::Material) {
         DropMaterial(entry.material);
+    }
+
+    if (entry.group != 0 && error != ErrorCode::None) {
+        FailGroup(entry.group, error);
     }
 
     if (!entry.isCancelled && error != ErrorCode::None && error != ErrorCode::Cancelled) {
@@ -549,6 +935,9 @@ void RenderTargetDrawing::Finish(RenderTargetDrawQueue::Entry& entry, bool calls
 
     // done이 대상을 읽을 수 있게 그 뒤에 놓는다.
     (void)targets_.Release(entry.target);
+    if (entry.kind == RenderTargetDrawQueue::Kind::Copy) {
+        (void)targets_.Release(entry.copySource);
+    }
 }
 
 void RenderTargetDrawing::ReportFailure(const RenderTargetDrawQueue::Entry& entry,
@@ -565,10 +954,13 @@ void RenderTargetDrawing::ReportFailure(const RenderTargetDrawQueue::Entry& entr
     }
 
     (void)reported_.TryPushBack(failure);
-    if (entry.isClear) {
+    if (entry.kind != RenderTargetDrawQueue::Kind::Material) {
         Log::Error(LogRenderTargetDrawing,
-                   "Clearing render target {Target} failed: {Error}; {Hint}", entry.target,
-                   ErrorCodeName(error), FailureHint(error));
+                   "{Action} render target {Target} failed: {Error}; {Hint}",
+                   ActionName(entry.kind), entry.target, ErrorCodeName(error),
+                   error == ErrorCode::InvalidArgument
+                       ? StringView("the region, the mip or the shapes do not match")
+                       : FailureHint(error));
         return;
     }
 

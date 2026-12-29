@@ -185,12 +185,14 @@ enum class IrOp : uint8 {
     SpecularProfile = 104,
     // 런타임 가상 텍스처 읽기의 네 조각이다(Docs/Design/VirtualTexture 7.6절). 접지 않는다.
     // 세계 → UV다. 피연산자 [가상 텍스처, 위치 Double3 또는 방향 Float3], 결과 Float2. 즉시값
-    // [0]은 방향이면 1이다(원점을 빼지 않는다).
+    // [0]은 방향이면 1이다(원점을 빼지 않는다). adaptive인 가상 텍스처의 위치는 Float4(높은 쪽 둘,
+    // 낮은 쪽 둘)이고 둘의 합이 UV다(11.4절).
     VirtualTextureUv = 105,
-    // 페이지 테이블 읽기다. 피연산자 [가상 텍스처, uv Float2, (ddx, ddy) Float4, mip 값 Float1],
-    // 결과 Float4x4(줄: 두 level의 uv, 첫 level의 미분, 둘째 level의 미분, (있으면 1, 섞는 비율,
-    // 0, 0)). 즉시값 [0]은 주소 방식(IrVirtualTextureClamp·Wrap), [1]은 mip 값이 level이면
-    // 1(아니면 미분에 더하는 bias), [2]는 피드백을 적으면 1이다.
+    // 페이지 테이블 읽기다. 피연산자 [가상 텍스처, uv Float2(adaptive면 VirtualTextureUv의
+    // Float4), (ddx, ddy) Float4, mip 값 Float1], 결과 Float4x4(줄: 두 level의 uv, 첫 level의 미분,
+    // 둘째 level의 미분, (있으면 1, 섞는 비율, 0, 0)). 즉시값 [0]은 주소
+    // 방식(IrVirtualTextureClamp·Wrap), [1]은 mip 값이 level이면 1(아니면 미분에 더하는 bias),
+    // [2]는 피드백을 적으면 1이다.
     VirtualTextureLoad = 106,
     // layer 표본이다. 피연산자 [가상 텍스처, VirtualTextureLoad], 결과 Float4. 즉시값 [0]은 layer
     // 번호다.

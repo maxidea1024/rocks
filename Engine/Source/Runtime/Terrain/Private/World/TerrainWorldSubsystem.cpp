@@ -5,6 +5,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
+#include <Terrain/Brushes/TerrainBrush.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Patches/TerrainPatchComponent.h>
@@ -150,6 +151,7 @@ void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
     splineMeshActors_.Clear();
     patches_.Clear();
     patchesWantingLayer_.Clear();
+    brushes_.Clear();
 #endif
     world_ = nullptr;
 }
@@ -1293,6 +1295,32 @@ void TerrainWorldSubsystem::UnregisterPatch(const TerrainPatchComponent& patch) 
         if (patches_[index - 1] == patch.Handle()) {
             (void)patches_.TryRemoveAt(index - 1, 1);
             NotePatchChanged();
+        }
+    }
+}
+
+void TerrainWorldSubsystem::RegisterBrush(const TerrainBrush& brush) noexcept {
+    const ObjectHandle handle = brush.Handle();
+    if (world_ == nullptr || brushes_.Contains(handle) || world_->IsTransientActor(handle)) {
+        return;
+    }
+
+    if (auto added = brushes_.TryPushBack(handle); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain brush '{Name}' (slot {Slot}) will not change the terrain: {Error}",
+                   TerrainWorldObjectName(*world_, handle).View(), handle.slot,
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    NoteBrushChanged();
+}
+
+void TerrainWorldSubsystem::UnregisterBrush(const TerrainBrush& brush) noexcept {
+    for (usize index = brushes_.Size(); index > 0; --index) {
+        if (brushes_[index - 1] == brush.Handle()) {
+            (void)brushes_.TryRemoveAt(index - 1, 1);
+            NoteBrushChanged();
         }
     }
 }

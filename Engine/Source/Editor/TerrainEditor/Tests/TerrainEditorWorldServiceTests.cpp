@@ -19,6 +19,8 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
@@ -963,9 +965,11 @@ bool ServiceReopen(ServiceTerrainScene& setup) noexcept {
            setup.OpenLevel();
 }
 
-// 주 지형 component들의 편집 소스 byte를 칸 키 행 우선 순서로 out 끝에 잇는다(병합 결과 포함).
-bool ServiceEditBytes(ServiceTerrainScene& setup, Array<uint8>& out) noexcept {
-    const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+// 지형 component들의 편집 소스 byte를 칸 키 행 우선 순서로 out 끝에 잇는다(병합 결과 포함). guid를
+// 주지 않으면 주 지형이다.
+bool ServiceEditBytes(ServiceTerrainScene& setup, Array<uint8>& out,
+                      const Guid& guid = OpsTerrainGuid()) noexcept {
+    const TerrainInfo* info = setup.Subsystem().FindInfo(guid);
     Array<ObjectHandle> components(TerrainAllocator());
     if (info == nullptr || !info->ComponentsInRowMajorOrder(components)) {
         return false;
@@ -1200,6 +1204,69 @@ TEST(TerrainEditor_LevelReopenKeepsRegions) {
     REQUIRE(ServiceEditBytes(setup, after));
     CHECK(!before.IsEmpty() && ServiceSameBytes(before, after));
     CHECK(!setup.HasMerge() && !setup.LevelDirty() && setup.ModifiedProxies() == 0u);
+    CHECK(setup.EditorWarnings() == 0 && setup.EditorErrors() == 0);
+}
+
+// 복제한 지형도 저장하고 다시 열면 region과 편집 소스가 같고, region이 사본의 주인을 가리킨다.
+TEST(TerrainEditor_LevelReopenKeepsDuplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, true));
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        TerrainDiscardChangeSink discard;
+        const IntVec2 next[] = {IntVec2(1, 0)};
+        Array<ObjectHandle> added(TerrainAllocator());
+        REQUIRE(AddTerrainComponents(setup.GetWorld(), OpsTerrainGuid(), next, discard, added));
+        auto changed = ChangeTerrainGridSize(setup.GetWorld(), OpsTerrainGuid(), 1, discard);
+        REQUIRE(changed && changed.Value());
+    }
+
+    REQUIRE(ServiceMergeAll(setup));
+    const ObjectHandle sources[] = {setup.Subsystem().FindInfo(OpsTerrainGuid())->Owner()};
+    ObjectHandle copies[1];
+    {
+        editor::TransactionScope scope(setup.History(), "Duplicate Terrain");
+        REQUIRE(editor::DuplicateActorsRecorded(setup.History(), setup.GetWorld(), sources,
+                                                {.offset = Vec3d(0.0, 100000.0, 0.0)}, copies));
+    }
+
+    auto guid = setup.GetWorld().With<Terrain>(
+        copies[0], [](Terrain& terrain) noexcept { return terrain.terrainGuid; });
+    REQUIRE(guid);
+    REQUIRE(setup.level.SaveSettled());
+    const auto check = [&]() noexcept {
+        World& world = setup.GetWorld();
+        CHECK(setup.Subsystem().InfoCount() == 2);
+        const TerrainInfo* info = setup.Subsystem().FindInfo(guid.Value());
+        REQUIRE(info != nullptr);
+        CHECK(info->RegionCount() == 2 && info->ComponentCount() == 2);
+        for (usize index = 0; index < info->RegionCount(); ++index) {
+            CHECK(world.With<TerrainRegion>(
+                info->RegionAt(index), [&](TerrainRegion& region) noexcept {
+                    auto owner = region.terrain.ToRef(TerrainAllocator());
+                    CHECK(owner && world.Resolve(owner.Value()) == info->Owner());
+                }));
+        }
+
+        CHECK(!setup.Subsystem().HasMergeRequests(guid.Value()) && !setup.HasMerge());
+        CHECK(!setup.LevelDirty());
+    };
+    check();
+    Array<uint8> before(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, before, guid.Value()));
+    REQUIRE(ServiceReopen(setup));
+    check();
+    Array<uint8> after(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, after, guid.Value()));
+    CHECK(!before.IsEmpty() && ServiceSameBytes(before, after));
     CHECK(setup.EditorWarnings() == 0 && setup.EditorErrors() == 0);
 }
 

@@ -154,16 +154,21 @@ const MaterialTextureFacts CorpusTextures[] = {
 const MaterialSparseVolumeTextureFacts CorpusVolumes[] = {
     {CorpusVolumeId, {TextureAddress::Clamp, TextureAddress::Wrap, TextureAddress::Mirror}}};
 
-// 내용 종류마다 하나씩 있는 런타임 가상 텍스처다.
+// 내용 종류마다 하나씩 있는 런타임 가상 텍스처와, 마지막의 adaptive인 것 하나다.
 struct CorpusGroundFacts {
     CorpusGroundFacts() noexcept {
         for (uint8 content = 0; content < CorpusGroundContents; ++content) {
             facts[content].asset = Guid{CorpusGroundIdHigh, content};
             facts[content].content = static_cast<VirtualTextureContent>(content);
         }
+
+        MaterialVirtualTextureFacts& adaptive = facts[CorpusGroundContents];
+        adaptive.asset = Guid{CorpusGroundIdHigh, CorpusGroundContents};
+        adaptive.content = VirtualTextureContent::BaseColorNormalRoughness;
+        adaptive.isAdaptive = true;
     }
 
-    MaterialVirtualTextureFacts facts[CorpusGroundContents];
+    MaterialVirtualTextureFacts facts[CorpusGroundContents + 1];
 };
 
 const CorpusGroundFacts CorpusGrounds;
@@ -989,6 +994,55 @@ bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
     return !outputs.Overflowed();
 }
 
+// adaptive인 런타임 가상 텍스처 하나를 mip 방식 다섯으로 읽는다(Docs/Design/VirtualTexture 11.4절).
+// 좌표와 세계 위치, 주소 방식 둘이 섞이고 마지막은 읽은 값으로 좌표를 비튼다.
+bool BuildAdaptiveVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                                  const void*) noexcept {
+    using Mode = RuntimeVirtualTextureMipValueMode;
+    constexpr Mode Modes[] = {Mode::MipBias, Mode::MipLevel, Mode::DerivativeUV,
+                              Mode::DerivativeWorld, Mode::None};
+    constexpr usize ReadCount = sizeof(Modes) / sizeof(Modes[0]);
+    ProbeSource probes(fixture, true);
+    SinkList outputs;
+    Guid previous{};
+    for (usize index = 0; index < ReadCount; ++index) {
+        const Mode mode = Modes[index];
+        RuntimeVirtualTextureSampleProperties properties;
+        properties.virtualTexture.assetId = AssetId{Guid{CorpusGroundIdHigh, CorpusGroundContents}};
+        properties.materialType = VirtualTextureContent::BaseColorNormalRoughness;
+        properties.adaptive = true;
+        properties.mipValueMode = mode;
+        properties.textureAddressMode = index % 2 == 0 ? RuntimeVirtualTextureAddressMode::Clamp
+                                                       : RuntimeVirtualTextureAddressMode::Wrap;
+        const Guid sample =
+            fixture.Add("Material.RuntimeVirtualTextureSample", fixture.env.Save(properties));
+        if (index + 1 == ReadCount) {
+            fixture.Connect(previous, "BaseColor", sample, "Coordinates");
+        } else if (index % 2 == 1) {
+            fixture.Connect(probes.Add(2), "Result", sample, "Coordinates");
+        } else if (index != 0) {
+            fixture.Connect(probes.Add(3), "Result", sample, "WorldPosition");
+        }
+
+        if (mode == Mode::DerivativeUV || mode == Mode::DerivativeWorld) {
+            const uint8 width = mode == Mode::DerivativeUV ? 2 : 3;
+            fixture.Connect(probes.Add(width), "Result", sample, "DDX");
+            fixture.Connect(probes.Add(width), "Result", sample, "DDY");
+        } else if (mode != Mode::None) {
+            fixture.Connect(probes.Add(1), "Result", sample, "MipValue");
+        }
+
+        (void)outputs.Add(fixture, sample, "BaseColor", MaterialPinType::Float3);
+        (void)outputs.Add(fixture, sample, "Normal", MaterialPinType::Float3);
+        (void)outputs.Add(fixture, sample, "Roughness", MaterialPinType::Numeric);
+        previous = sample;
+    }
+
+    sink = outputs.Connect(fixture, code, false);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
 // CurveAtlasRowParameter(행 파라미터·실행 값 시간 — 공유 Clamp 샘플)의 출력 전부다.
 bool BuildCurveAtlasRow(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
                         const void*) noexcept {
@@ -1636,6 +1690,8 @@ TEST(MaterialShaders_CompileCorpus) {
         {"VirtualTextures", HandRecipe(&BuildVirtualTextures, &firstGrounds), Traits(), false,
          true},
         {"VirtualTexturesRest", HandRecipe(&BuildVirtualTextures, &otherGrounds), Traits(), false,
+         true},
+        {"AdaptiveVirtualTextures", HandRecipe(&BuildAdaptiveVirtualTextures), Traits(), false,
          true},
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},
         {"ViewProperties", HandRecipe(&BuildViewProperties), Traits()},

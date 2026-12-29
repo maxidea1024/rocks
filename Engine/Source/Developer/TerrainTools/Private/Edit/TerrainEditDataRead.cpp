@@ -5,6 +5,7 @@
 
 #include "../Merge/TerrainMergeHeightAlpha.h"
 #include "../Patch/TerrainPatchInputs.h"
+#include "../ScriptBrush/TerrainBrushStageInputs.h"
 #include "TerrainEditDataInternal.h"
 
 #include <Core/Assert.h>
@@ -157,8 +158,9 @@ Result<TerrainEditAccess> TerrainEditData::ReadMergedWeights(const AssetId& laye
 
 Result<TerrainEditAccess>
 TerrainEditData::ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexRect& rect,
-                                     Span<uint16> out,
-                                     const TerrainPatchSet* patches) const noexcept {
+                                     Span<uint16> out, const TerrainPatchSet* patches,
+                                     const TerrainBrushStageSet* stages,
+                                     TerrainCombinedEnd end) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
     usize selected = layers_.Size();
     for (usize index = 0; index < layers_.Size(); ++index) {
@@ -182,6 +184,7 @@ TerrainEditData::ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexR
     Array<uint16> zeroAlpha(TerrainAllocator());
     Array<TerrainHeightMergeLayer> mergeLayers(TerrainAllocator());
     TerrainPatchInputs patchInputs(patches);
+    TerrainBrushStageInputs brushInputs(stages);
     Array<uint16> combined(TerrainAllocator());
     Array<int32> touched(TerrainAllocator());
     bool outOfMemory = false;
@@ -206,6 +209,7 @@ TerrainEditData::ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexR
         patchInputs.Begin(IntVec2(component.sectionBase.x / componentSizeQuads_,
                                   component.sectionBase.y / componentSizeQuads_),
                           vertexCount);
+        brushInputs.Begin(component.data->merged.brushStages.View(), vertexCount);
         for (usize index = 0; index <= selected; ++index) {
             const TerrainEditLayerState& state = layers_[index];
             if (!state.storesData) {
@@ -230,6 +234,14 @@ TerrainEditData::ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexR
             layer.alpha = state.heightAlpha;
             layer.visible = state.visible;
             if (auto added = mergeLayers.TryPushBack(layer); !added) {
+                return ReadResult::Failure(added.Error());
+            }
+
+            if (index == selected && end == TerrainCombinedEnd::LayerData) {
+                continue;
+            }
+
+            if (auto added = brushInputs.AddHeights(state.layerGuid, mergeLayers); !added) {
                 return ReadResult::Failure(added.Error());
             }
         }

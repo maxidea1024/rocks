@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Assert.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
@@ -18,6 +19,8 @@ namespace rocks {
 class World;
 class Actor;
 class Component;
+struct GraphDeferredEvent;
+struct ObjectGraphLimits;
 
 // 같은 재생성 묶음의 옛 → 새 객체(Actor·component)다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md
 // 32.38절·32.63절). 묶음 밖 객체는 그대로 돌려준다.
@@ -539,6 +542,13 @@ struct LevelAdoptOptions {
 struct WorldRestoreLoaded {
     void (*function)(void* user) noexcept = nullptr;
     void* user = nullptr;
+    // 선택 — 대상이 아직 되살아나지 않은 이벤트 연결을 모은다(ObjectGraphLoadOptions::
+    // deferredEvents). 여럿을 되살리는 쪽이 모두 되살린 뒤 BindDeferredEvents로 잇는다. null이면
+    // 그런 연결은 버린다.
+    Array<GraphDeferredEvent>* deferredEvents = nullptr;
+    // 선택 — 스냅샷을 쓸 때의 그래프 한도다(ObjectGraphSaveOptions::limits). 기본보다 큰 한도로 쓴
+    // 스냅샷은 같은 한도를 줘야 읽힌다. null이면 기본 한도다. 부르는 동안만 살아 있으면 된다.
+    const ObjectGraphLimits* limits = nullptr;
 };
 
 // 편입 전 본문 Level의 WorldSettings 수리 결과다(World::RepairLevelWorldSettings —

@@ -20,7 +20,7 @@ IR 연산은 넷이다. 피연산자는 연산마다 많아야 넷이라 미분�
 
 | 연산 | 피연산자 → 결과 |
 | --- | --- |
-| `VirtualTextureUv` | (자원, 위치 Double3 또는 방향 Float3) → Float2 |
+| `VirtualTextureUv` | (자원, 위치 Double3 또는 방향 Float3) → Float2. adaptive 자원의 위치는 Float4다(11.4절) |
 | `VirtualTextureLoad` | (자원, UV Float2, 미분 Float4, mip 값 Float1) → Float4x4(두 level의 타일 UV, 미분, 섞는 비율, 비었음) |
 | `VirtualTextureSample` | (자원, 페이지 읽기) → Float4. 즉시값은 layer |
 | `VirtualTextureUnpack` | (자원, 페이지 읽기, layer 값, layer 값) → 속성. 즉시값은 속성 |
@@ -39,7 +39,7 @@ slot k의 이름은 sparse volume texture와 같은 규칙이다.
 
 1. 타일 수 X와 Y, 가장 높은 level, mip bias(풀 + CVar)
 2. 타일 크기, 테두리를 더한 타일 크기, 공간 번호, 켜짐 여부
-3. 풀 텍스처 크기의 역수 xy, 비등방의 상한, 0
+3. 풀 텍스처 크기의 역수 xy, 비등방의 상한, 칸 하나의 level 수(adaptive가 아니면 0. 11.4절)
 4. 볼륨 원점의 높은 부분 xyz, 높이의 범위(1 cm 이상)
 5. 볼륨 원점의 낮은 부분 xyz, 높이의 최솟값
 6. U축: 세계 → U의 xyz, 0
@@ -53,7 +53,7 @@ layer는 모두 공유 샘플러 `SharedClampSampler`로 읽는다(UE도 공유 
 
 ## 7.3 계산
 
-`Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`에 두고, 다른 엔진 셰이더도 같은 함수를 쓴다.
+`Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`에 두고, 다른 엔진 셰이더도 같은 함수를 쓴다. adaptive인 자원은 `VirtualTextureAdaptive.rsh`로 자리를 찾는다(11.4절). 아래의 1과 4–6이 달라지고 나머지는 같다.
 
 1. UV = ((위치 − 원점)·U축, (위치 − 원점)·V축). 빼기는 Double이고 결과는 float다. 주소 방식은 `Clamp`(페이지 안쪽 반 texel에서 자름)와 `Wrap`이다.
 2. 변화량은 level 0의 texel 단위다: UV 미분 × 타일 수 × 타일 크기. level = 0.5 × log2(변화량²) + 풀의 bias + 노드의 bias. 비스듬한 면은 짧은 쪽 변화량을 쓰되 비율을 `max_anisotropy`로 자른다. 샘플러가 비등방이 아니어도 그렇다(UE와 같다). view의 자동 mip bias는 번역이 미분이나 mip 값에 넣는다(7.6절). 여기서는 다시 더하지 않는다.
@@ -84,7 +84,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 ## 7.6 번역(VT5b)
 
-**사실.** 번역은 에셋마다 `MaterialVirtualTextureFacts { VirtualTextureContent content; bool adaptive; }`를 받는다. 둘 다 번역 키에 든다. adaptive는 VT8까지 늘 거짓이고, 켠 에셋은 쿠킹이 이미 거절한다(5장). 타일의 크기와 수는 상수 블록으로 오므로 키에 들지 않는다.
+**사실.** 번역은 에셋마다 `MaterialVirtualTextureFacts { VirtualTextureContent content; bool adaptive; }`를 받는다. 둘 다 번역 키에 든다. adaptive면 다른 함수로 읽는다(11.4절). 타일의 크기와 수는 상수 블록으로 오므로 키에 들지 않는다.
 
 **종류.** `IrTextureKind::RuntimeVirtualTexture` = 8. 샘플러 출처는 None이다. `TextureSample` 계열, Custom 입력, `TextureProperty`는 sparse volume texture처럼 거부한다. 이 값을 내는 노드 핀은 없다. 두 노드가 속성으로만 받는다.
 
@@ -163,6 +163,8 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. 투명은 픽셀마다 조명하는 셰이더와 Deferred view에서 볼륨으로 조명하는 셰이더(`TranslucentVolumePixel`)가 모두 적는다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 구운 조명을 읽는 pass(Forward, GBuffer, layer 표면, 투명, 물)에는 정적 조명 방식마다 둘을 둔다. 번호는 방식 + 방식의 수 × 피드백(`StaticLightingFeedbackPermutation`)이다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
 
+GLES의 한 단계 텍스처는 16개까지다([Renderer 7.4절](../Renderer/07-Deferred.ko.md)). 가상 텍스처 읽기 하나는 페이지 테이블과 그 content의 물리 텍스처를 더한다. `Surface` 방식으로 볼륨 조명을 받는 투명은 렌더러의 텍스처가 구운 조명을 읽을 때 이미 16개라, 가상 텍스처를 읽으면 GLES 쿠킹이 오류로 끝난다. 그 머티리얼은 `VolumetricNonDirectional`을 쓰거나 GLES를 쿠킹하지 않는다. 시험 장면의 `M_VtReadLevelVolume`도 `VolumetricNonDirectional`이다.
+
 Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나로 보고 자기 자리를 판에 받는다. 적지 않으면 처음 찍힌 때의 거친 페이지가 카드에 남는다. 카드는 돌아가며 다시 찍히므로 페이지가 온 다음 바퀴에 자세해진다. 반사 capture는 찍는 순간이 한 번이라 적지 않고, 그때 있던 페이지로 읽는다.
 
 덧그림 칸을 고르는 key는 물체의 GPU Scene 행이다. 행이 없는 데칼은 데칼의 번호, 입자는 emitter의 그리기 번호다.
@@ -224,7 +226,7 @@ pass의 실제 색 대상 수가 아니라 형식의 최댓값으로 견준다. 
 | 8 | 다른 종류의 가상 텍스처 | 비어 있는 것으로 읽음 |
 | 9 | 볼륨이 없는 가상 텍스처 | 비어 있는 것으로 읽음 |
 | 10 | 자르는 물체 | 잘린 자리의 뒤가 보이고, 남은 자리가 자세함 |
-| 11 | 겹친 투명 셋 | 가상 텍스처 셋의 페이지가 모두 옴 |
+| 11 | 겹친 투명 셋. 셋째는 adaptive다(한 축 2^11 타일) | 가상 텍스처 셋의 페이지가 모두 옴. adaptive의 결과가 보통의 것과 같음(11.8절) |
 | 12 | 볼륨으로 조명하는 투명 | Deferred에서 `TranslucentVolumePixel`의 피드백 |
 | 13 | 데칼 | 데칼의 피드백 |
 | 14 | 정점에서 읽은 높이 | World Position Offset으로 옮긴 판의 높이. 정점은 피드백을 적지 않으므로 늘 풀에 있는 가장 거친 페이지의 값이다. 높이가 기울기 하나인 면이라 값은 정확하다 |
@@ -250,6 +252,6 @@ pass의 실제 색 대상 수가 아니라 형식의 최댓값으로 견준다. 
 
 **허용 차이.** 압축하지 않으면 0.02, 압축하면 0.06이다(선형 값). sRGB 8 bit와 BC1의 5 bit 끝점에서 생기는 가장 큰 오차에 여유를 둔 값이고, 장치에서 처음 재어 줄인다. 판의 가장자리와 법선 z의 부호가 바뀌는 선과 얼룩의 가장자리는 뺀다.
 
-**에셋.** `/Game/VirtualTexture`에 종류 여덟의 `RuntimeVirtualTexture`와 머티리얼을 둔다. `Sources/VirtualTexture/make_virtual_texture.py`가 소스와 임포트 명령을 만든다. level을 읽는 판은 파라미터 노드를 쓰고, 장면이 판마다 다른 가상 텍스처를 준다.
+**에셋.** `/Game/VirtualTexture`에 종류 여덟과 adaptive 하나의 `RuntimeVirtualTexture`와 머티리얼을 둔다. `Sources/VirtualTexture/make_virtual_texture.py`가 소스와 임포트 명령을 만든다. level을 읽는 판은 파라미터 노드를 쓰고, 장면이 판마다 다른 가상 텍스처를 준다.
 
 **하지 않는 것.** 백버퍼에서 읽는 판은 두지 않는다. 피드백은 view의 대상이 무엇이든 같은 pass가 같은 판에 적으므로 백버퍼라서 달라지는 길이 없다. 피드백 없는 permutation은 `pixelStores`가 없는 장치에서만 쓰이고, 그런 장치는 6단계만 돈다. view 둘이 피드백 하나를 나눠 쓰는 것은 단위 시험(`VirtualTextureGpu_FeedbackRowsFollowTheViews`)이 본다.

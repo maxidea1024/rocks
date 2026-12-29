@@ -577,6 +577,42 @@ TEST(WorldIntegration_RenderTargetReadsEndWithoutNotices) {
     CHECK(lost && finished);
 }
 
+// 붙잡아 둔 읽기는 PostHeld를 부를 때까지 올리지 않는다. 그 전에 텍스처를 놓으면 StaleHandle이다.
+TEST(WorldIntegration_RenderTargetReadsHeld) {
+    SystemAllocator system;
+    ReadLaneRig rig(system);
+    REQUIRE(rig.ready);
+    auto held = rig.reads.RequestHeld(rig.texture, rig.desc, 0, 0);
+    auto stale = rig.reads.RequestHeld(rig.texture, rig.desc, 0, 0);
+    REQUIRE((held && stale));
+    rig.reads.PostAll();
+    rig.reads.AdvanceFrame();
+    rig.reads.AdvanceFrame();
+    REQUIRE(rig.Drain());
+    Array<render::RenderNotice> notices(system);
+    REQUIRE(rig.lane.Notices().TakeAll(notices));
+    CHECK(notices.IsEmpty());
+    CHECK(rig.reads.Check(held.Value()).Error() == ErrorCode::NotReady);
+    CHECK(rig.reads.Take(held.Value()).Error() == ErrorCode::NotReady);
+
+    REQUIRE(rig.reads.PostHeld(held.Value()));
+    // 두 번 불러도 한 번 올린다.
+    REQUIRE(rig.reads.PostHeld(held.Value()));
+    rig.reads.PostReadsOf(rig.texture);
+    CHECK(rig.reads.Check(stale.Value()).Error() == ErrorCode::StaleHandle);
+    CHECK(rig.reads.PostHeld(stale.Value()).Error() == ErrorCode::StaleHandle);
+    CHECK(rig.reads.Take(stale.Value()).Error() == ErrorCode::StaleHandle);
+    REQUIRE(rig.Drain());
+    REQUIRE(rig.lane.Notices().TakeAll(notices));
+    CHECK(notices.Size() == 1);
+    rig.reads.HandleNotices(notices.View());
+    // 보기만 하면 결과가 남는다.
+    CHECK((rig.reads.Check(held.Value()) && rig.reads.Check(held.Value())));
+    CHECK(rig.reads.Take(held.Value()));
+    CHECK(rig.reads.Check(held.Value()).Error() == ErrorCode::NotFound);
+    CHECK(rig.reads.PostHeld(held.Value()).Error() == ErrorCode::NotFound);
+}
+
 // 크기가 다른 결과는 주지 않는다. GPU를 기다리는 동안 장치를 잃으면 그 오류로 끝난다.
 TEST(WorldIntegration_RenderTargetReadsCheckResult) {
     SystemAllocator system;

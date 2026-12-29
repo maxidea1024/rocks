@@ -321,7 +321,8 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
 
 bool RenderSceneConnection::HasRenderTargetDraws() const noexcept {
     for (const RenderSceneSubsystem* world : worlds_) {
-        if (world->RenderTargets().Drawing().IsBusy()) {
+        const RenderTargetDrawing& drawing = world->RenderTargets().Drawing();
+        if (drawing.IsBusy() || drawing.HasGroups()) {
             return true;
         }
     }
