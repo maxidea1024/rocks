@@ -48,6 +48,7 @@
 #include <WorldIntegration/Components/AnimationGraphParameterValue.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
 #include <WorldIntegration/Components/AnimationLayerChoice.h>
+#include <WorldIntegration/Components/AnimationLayerState.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/AnimationTickPrerequisites.h>
@@ -1167,6 +1168,17 @@ public:
     // Unsupported.
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double position) noexcept;
+
+    // path의 Layer 노드에 고른 그래프가 어떻게 됐는지와 그 자리에서 지금 도는 그래프다.
+    // AnimationLayer는 고른 것만 답하지만 이것은 넣지 못한 까닭도 답한다. 로드하지 못하거나 맞지
+    // 않아 버린 것의 까닭은 같은 경로를 다시 고르거나 다른 그래프를 넣을 때까지 남는다. path는
+    // SetAnimationLayer의 것과 같다. 재생하지 않는 동안에는 고른 것이 있으면 Pending, 없으면
+    // Default다.
+    //
+    // 사용 예(편집기의 레이어 줄):
+    //   const AnimationLayerState state = mesh.DebugAnimationLayer(upper);
+    //   if (state.placement == AnimationLayerPlacement::Rejected) { ...state.status... }
+    AnimationLayerState DebugAnimationLayer(Name path) const noexcept;
 
     // role의 그래프를 처음부터 다시 시작한다(편집기의 Restart). 새 판을 로드했을 때와 같은 길을
     // 간다. 준 파라미터 값과 고른 레이어, 도는 컴포지션은 남는다. 기다리던 전이 요청은 버리고,

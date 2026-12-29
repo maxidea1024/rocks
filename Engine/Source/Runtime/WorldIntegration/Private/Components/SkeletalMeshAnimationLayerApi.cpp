@@ -275,6 +275,10 @@ void SkeletalMeshComponent::RefreshLayerLoads(SkeletalMeshGraphPlayback& playbac
                      "Animation layer {Layer} graph {Asset} could not be requested: {Error}",
                      skeletal_mesh_animation_layer_api::LayerText(*this, layer.path).View(),
                      layer.graph, ErrorCodeName(requested.Error()));
+        layers.NoteFailure({.path = layer.path,
+                            .graph = layer.graph,
+                            .placement = AnimationLayerPlacement::LoadFailed,
+                            .error = requested.Error()});
         layers.Remove(layer);
     }
 
@@ -328,6 +332,10 @@ void SkeletalMeshComponent::OnAnimationLayerReady(const ComponentAssetReady& rea
                 "Animation layer {Layer} graph {Asset} failed to load: {Error}",
                 skeletal_mesh_animation_layer_api::LayerText(component, layer->path).View(),
                 ready.asset, ErrorCodeName(error));
+            playback->Layers().NoteFailure({.path = layer->path,
+                                            .graph = layer->graph,
+                                            .placement = AnimationLayerPlacement::LoadFailed,
+                                            .error = error});
             // 옛 레이어를 계속 재생한다. 같은 묶음의 나머지는 이것을 기다리지 않는다.
             playback->Layers().Remove(*layer);
             if (isPostProcess) {

@@ -111,8 +111,8 @@
 
 ```cpp
 enum class AnimationLayerPlacement : uint8 {
-    Default,      // 고르지 않았다
-    Pending,      // 로드나 함께 고른 것을 기다린다
+    Default,      // 고르지 않았거나 되돌렸다
+    Pending,      // 로드나 함께 고른 것, 다음 갱신을 기다린다
     Playing,      // 고른 판이 돈다
     NoSuchLayer,  // 도는 그래프에 그 노드가 없다
     Rejected,     // status와 name이 까닭이다. 앞의 것이 돌고 있을 수 있다
@@ -122,6 +122,7 @@ enum class AnimationLayerPlacement : uint8 {
 struct AnimationLayerState {
     AnimationLayerPlacement placement = AnimationLayerPlacement::Default;
     AnimationLayerStatus status = AnimationLayerStatus::Accepted;
+    ErrorCode error = ErrorCode::None;   // LoadFailed와, 할당 실패처럼 맞지 않은 것이 아닌 Rejected
     Name name{};               // 맞지 않은 파라미터 등. 이 컴포넌트의 NamePool이다
     AssetId playing{};         // 그 자리에서 지금 도는 그래프. 기본 그래프도 답한다
     ContentHash program{};     // 그것의 programHash

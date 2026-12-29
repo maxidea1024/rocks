@@ -159,6 +159,12 @@ SkeletalMeshGraphPlayback* SkeletalMeshComponent::FindDebugged(Name path) const 
     return isPostProcess ? &postProcess_->playback : graphPlayback_.Get();
 }
 
+AnimationLayerState SkeletalMeshComponent::DebugAnimationLayer(Name path) const noexcept {
+    // 후처리가 없는 컴포넌트에서 후처리의 경로를 물으면 주 그래프에 그런 노드가 없다고 답한다.
+    const SkeletalMeshGraphPlayback* const playback = FindPlayback(path);
+    return playback != nullptr ? playback->DebugLayer(path) : AnimationLayerState{};
+}
+
 Result<void> SkeletalMeshComponent::DebugSetAnimationState(Name machine, Name state) noexcept {
     SkeletalMeshGraphPlayback* const playback = FindDebugged(machine);
     return playback != nullptr ? playback->Instance().DebugSetState(machine, state)
