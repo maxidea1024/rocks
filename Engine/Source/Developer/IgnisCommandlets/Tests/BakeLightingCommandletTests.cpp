@@ -445,6 +445,22 @@ void CheckSponzaLights(World& world) noexcept {
     }
 }
 
+// 노출이 어디서나 같은 값으로 고정되는지 본다.
+void CheckSponzaExposure(World& world) noexcept {
+    const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(SponzaExposureRole));
+    const ObjectHandle volume = world.FindComponent<PostProcessComponent>(actor);
+    REQUIRE(!volume.IsNull());
+    CHECK(world.With<PostProcessComponent>(volume, [](PostProcessComponent& v) noexcept {
+        const PostProcessSettings& settings = v.Settings();
+        CHECK(v.IsUnbound() && v.IsPostProcessEnabled());
+        CHECK(settings.overrideAutoExposureMinBrightness);
+        CHECK(settings.overrideAutoExposureMaxBrightness);
+        CHECK(settings.autoExposureMinBrightness == SponzaExposureEv100);
+        CHECK(settings.autoExposureMaxBrightness == SponzaExposureEv100);
+        CHECK(settings.overrideAutoExposureBias && settings.autoExposureBias == 0.0f);
+    }));
+}
+
 // 중요도 볼륨과 표본 간격, 기본 시점(Spawn 순번이 가장 작은 PlayerStart)을 본다.
 void CheckSponzaSettings(World& world) noexcept {
     const ObjectHandle volume = world.FindActorByEntityId(SponzaEntity(SponzaVolumeRole));
@@ -771,6 +787,7 @@ TEST(SponzaContent_SavesLevel) {
                              }
 
                              CheckSponzaLights(world);
+                             CheckSponzaExposure(world);
                              CheckSponzaSettings(world);
                          }));
 }

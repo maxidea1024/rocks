@@ -8,6 +8,8 @@
 #include <World/Environment/SkyAtmosphere.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.generated.h>
+#include <World/PostProcess/PostProcessComponent.generated.h>
+#include <World/PostProcess/PostProcessComponent.h>
 
 namespace rocks::bake_lighting_test {
 
@@ -22,20 +24,24 @@ inline constexpr uint64 SponzaSunRole = 1;
 inline constexpr uint64 SponzaAtmosphereRole = 2;
 inline constexpr uint64 SponzaSkyRole = 3;
 inline constexpr uint64 SponzaVolumeRole = 4;
+inline constexpr uint64 SponzaExposureRole = 5;
 inline constexpr uint64 SponzaViewRole = 0x10;
 inline constexpr uint64 SponzaLampRole = 0x100;
 inline constexpr uint64 SponzaPieceRole = 0x1000;
 
 // 등의 빛이 닿는 거리(cm)다. 회랑 한 칸 반을 덮는다.
 inline constexpr float SponzaLampReach = 900.0f;
+// 고정 노출(EV100)이다. 자동 노출은 시점마다 밝기를 바꿔 그림을 서로 견줄 수 없다. 해가 든 벽이
+// 날아가지 않으면서 회랑의 간접광도 보이는 값이다(Docs/Design/Ignis 13.3.2절).
+inline constexpr float SponzaExposureEv100 = 12.7f;
 // 볼륨 라이트맵의 표본 간격(cm)이다(Docs/Design/Ignis 13.3.2절).
 inline constexpr float SponzaVolumeSpacing = 100.0f;
 
 inline constexpr usize SponzaPlaceCount = sizeof(SponzaPlaces) / sizeof(SponzaPlaces[0]);
 inline constexpr usize SponzaLampCount = sizeof(SponzaLamps) / sizeof(SponzaLamps[0]);
 inline constexpr usize SponzaViewCount = sizeof(SponzaViews) / sizeof(SponzaViews[0]);
-// 해, 대기, 하늘, 볼륨, WorldSettings를 더한 Actor 수다.
-inline constexpr usize SponzaActorCount = SponzaPlaceCount + SponzaLampCount + SponzaViewCount + 5;
+// 해, 대기, 하늘, 볼륨, 노출, WorldSettings를 더한 Actor 수다.
+inline constexpr usize SponzaActorCount = SponzaPlaceCount + SponzaLampCount + SponzaViewCount + 6;
 
 inline Guid SponzaEntity(uint64 role) noexcept {
     return Guid{SponzaContentHigh | role, SponzaContentSeed};
@@ -134,6 +140,10 @@ private:
         }
 
         if (auto placed = SpawnImportance(world, level); !placed) {
+            return placed;
+        }
+
+        if (auto placed = SpawnExposure(world, level); !placed) {
             return placed;
         }
 
@@ -335,6 +345,30 @@ private:
         return world.With<BoxComponent>(bounds.Value(), [&](BoxComponent& value) noexcept {
             return value.SetBoxExtent(extent);
         });
+    }
+
+    // 밝기 범위의 두 끝을 같게 두면 노출이 고정된다. 경계가 없는 볼륨이라 어디서나 같다.
+    static Result<void> SpawnExposure(World& world, ObjectHandle level) noexcept {
+        auto actor = world.SpawnActor<Actor>(At(level, SponzaExposureRole, Vec3d(0.0, 0.0, 0.0)));
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto volume = world.AddComponent<PostProcessComponent>(actor.Value());
+        if (!volume) {
+            return Result<void>::Failure(volume.Error());
+        }
+
+        PostProcessSettings settings;
+        settings.overrideAutoExposureMinBrightness = true;
+        settings.autoExposureMinBrightness = SponzaExposureEv100;
+        settings.overrideAutoExposureMaxBrightness = true;
+        settings.autoExposureMaxBrightness = SponzaExposureEv100;
+        settings.overrideAutoExposureBias = true;
+        settings.autoExposureBias = 0.0f;
+        return world.With<PostProcessComponent>(
+            volume.Value(),
+            [&](PostProcessComponent& value) noexcept { return value.SetSettings(settings); });
     }
 
     static LinearColor ColorOf(const float (&rgb)[3]) noexcept {

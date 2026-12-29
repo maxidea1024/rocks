@@ -24,13 +24,14 @@ from sponza_ids import asset_id  # noqa: E402
 HEADER = HERE.parents[4] / "Engine/Source/Developer/IgnisCommandlets/Tests/SponzaLayout.h"
 DENSITY = 16                                            # texels per metre; charts fill about half of a map
 FILL = .5
-# Pieces that no point of view comes near.
-COARSE = {"SM_Sponza_WallAttic": .2, "SM_Sponza_WallAtticCorner": .2, "SM_Sponza_Roof": .3, "SM_Sponza_RoofCorner": .3, "SM_Sponza_CeilingUpper": .7, "SM_Sponza_CeilingUpperCorner": .7}
-LEAST, MOST, BUDGET = 32, 512, 4_000_000                # texels of all the pieces that stand still
+# Pieces that no point of view comes near get less, and cloth more: a fold is only about 20 cm wide.
+DETAIL = {"SM_Sponza_WallAttic": .2, "SM_Sponza_WallAtticCorner": .2, "SM_Sponza_Roof": .3, "SM_Sponza_RoofCorner": .3, "SM_Sponza_CeilingUpper": .7, "SM_Sponza_CeilingUpperCorner": .7,
+          "SM_Sponza_Curtain": 3, "SM_Sponza_CurtainTied": 3}
+LEAST, MOST, BUDGET = 32, 512, 4_500_000                # texels of all the pieces that stand still
 
 
 def resolution(name, area):
-    return min(MOST, max(LEAST, 8 * math.ceil(DENSITY * COARSE.get(name, 1) * math.sqrt(area / FILL) / 8)))
+    return min(MOST, max(LEAST, 8 * math.ceil(DENSITY * DETAIL.get(name, 1) * math.sqrt(area / FILL) / 8)))
 
 
 def number(v):
