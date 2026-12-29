@@ -8,15 +8,16 @@ import pathlib
 import sys
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sponza_layout as plan  # noqa: E402
 import sponza_parts as parts  # noqa: E402
+import sponza_sky as air  # noqa: E402
 
 SUN = 4.0                                               # irradiance of the sun
 NITS = SUN / plan.SUN["lux"]                            # radiance of one nit (and radiant intensity of one candela)
-SKY = .0297                                             # strength of the scattering sky that gives the light of the engine's atmosphere in the level
 LAMP_Z = -.245                                          # the flame below the hook of a lantern (export_sponza.py)
 cameras, width, samples, out, *rest = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.read_factory_settings(use_empty=True); scene = bpy.context.scene
@@ -47,8 +48,8 @@ else:
 print("triangles in the scene", sum(sum(len(p.vertices) - 2 for p in ob.data.polygons) for ob in scene.collection.objects if ob.type == "MESH"))
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN")); scene.collection.objects.link(sun); s = plan.SUN; e, a = math.radians(s["elevation"]), math.radians(s["azimuth"])
 sun.rotation_euler = Vector((math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), -math.sin(e))).to_track_quat("-Z", "Y").to_euler()
-# Radiometric units: the sun, the sky and the lamps keep the ratio that they have in the level.
-sun.data.energy = SUN; sun.data.color = s["colour"]; sun.data.angle = math.radians(s["angle"])
+# Radiometric units: the sun, the sky and the lamps keep the ratio that they have in the level. The atmosphere of the engine colours the sun.
+sun.data.energy = SUN; sun.data.color = [float(c * t) for c, t in zip(s["colour"], air.through_air(e))]; sun.data.angle = math.radians(s["angle"])
 scene.world = bpy.data.worlds.new("World"); scene.world.use_nodes = True; sky = next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND")
 # The table of surfaces gives nits. The lamps of the level are point lights in the lanterns; the flame itself lights nothing there.
 for m in bpy.data.materials:
@@ -60,10 +61,10 @@ if not cameras.startswith("piece:"):
         if name == "SM_Sponza_Lantern":
             lamp = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT")); scene.collection.objects.link(lamp); lamp.location = (at[0], at[1], at[2] + LAMP_Z)
             lamp.data.energy = 4 * math.pi * plan.LAMP["candela"] * NITS; lamp.data.color = plan.LAMP["colour"]; lamp.data.shadow_soft_size = plan.LAMP["radius"]
-air = scene.world.node_tree.nodes.new("ShaderNodeTexSky"); air.sky_type = "MULTIPLE_SCATTERING"; air.sun_disc = False; air.sun_elevation = e
-# The sun of this texture stands at +Y for no rotation and turns clockwise. It is on the side that the light comes from.
-air.sun_rotation = math.radians(90) - (a + math.pi)
-scene.world.node_tree.links.new(air.outputs[0], sky.inputs[0]); sky.inputs[1].default_value = SKY
+# The sky of the engine's atmosphere, in nits.
+nits = air.picture((-math.cos(e) * math.cos(a), -math.cos(e) * math.sin(a), math.sin(e)), [s["lux"] * c for c in s["colour"]]); rows, columns, _ = nits.shape
+image = bpy.data.images.new("Sky", columns, rows, float_buffer=True, is_data=True); image.pixels.foreach_set(np.concatenate([nits, np.ones((rows, columns, 1))], -1).astype(np.float32).ravel()); image.update()
+around = scene.world.node_tree.nodes.new("ShaderNodeTexEnvironment"); around.image = image; scene.world.node_tree.links.new(around.outputs[0], sky.inputs[0]); sky.inputs[1].default_value = NITS
 cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")); scene.collection.objects.link(cam); scene.camera = cam; cam.data.clip_start = .02
 r = scene.render; r.engine = "CYCLES"; r.resolution_x, r.resolution_y = int(width), int(width) * 9 // 16; r.image_settings.file_format = "PNG"
 scene.cycles.samples = int(samples); scene.cycles.use_denoising = True; scene.cycles.max_bounces = 10; scene.cycles.diffuse_bounces = 8
