@@ -473,7 +473,7 @@ TEST(AnimationAttributeClip_FollowsTheSharedClip) {
     const float expected[] = {3.0f, 2.0f};
     for (uint32 clip = 0; clip < 2; ++clip) {
         REQUIRE(EvaluateSharedAnimationClipAttributes(scene.required, clips, bindings.View(), clip,
-                                                      0.0, scene.values, scene.scratch));
+                                                      0.0, nullptr, scene.values, scene.scratch));
         REQUIRE(scene.values.Size() == 1);
         CHECK(scene.values.Values()[0].value.Get<float>() == expected[clip]);
     }

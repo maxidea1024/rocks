@@ -8,11 +8,12 @@
 // 클립에 든 애니메이션 속성의 평가다(Docs/Design/AnimationRuntime 10.2절).
 //
 // 공통 규칙: binding은 playback으로 만든 것이다(ROCKS_ASSERT). 평가 목록(RequiredBones::Evaluate)에
-// 없는 본의 속성은 결과에 없다. 섞는 방식은 적지 않으므로 이어서
-// AnimationAttributeBlendModeTable::ApplyTo를 부른다. 할당에 실패하면 그 오류이고 out의 내용은
-// 정하지 않는다. 스레드: 입력은 읽기만 한다.
+// 없는 본의 속성은 결과에 없다. 섞는 방식은 EvaluateSharedAnimationClipAttributes만 적는다. 다른
+// 함수를 쓰면 이어서 AnimationAttributeBlendModeTable::ApplyTo를 부른다. 할당에 실패하면 그
+// 오류이고 out의 내용은 정하지 않는다. 스레드: 입력은 읽기만 한다.
 namespace rocks {
 
+class AnimationAttributeBlendModeTable;
 class AnimationAttributeSet;
 class ClipBinding;
 class RequiredBones;
@@ -42,11 +43,12 @@ EvaluateAdditiveClipAttributes(const ClipBinding& binding, const ClipPlayback& p
                                const AdditiveClipInput& input, AnimationAttributeSet& out,
                                AnimationAttributeSet& baseScratch) noexcept;
 
-// 공용 클립 하나의 속성이다. 가산 클립은 차이를 낸다. 계약은 EvaluateSharedAnimationClipCurves와
-// 같다.
+// 공용 클립 하나의 속성이다. 가산 클립은 차이를 낸다. modes로 섞는 방식까지 적는다. nullptr이면
+// 모두 Blend다. 계약은 EvaluateSharedAnimationClipCurves와 같다.
 ROCKS_ANIMATIONRUNTIME_API Result<void> EvaluateSharedAnimationClipAttributes(
     const RequiredBones& required, Span<const SharedAnimationClip> clips,
-    Span<const ClipBinding> bindings, uint32 clip, double seconds, AnimationAttributeSet& out,
+    Span<const ClipBinding> bindings, uint32 clip, double seconds,
+    const AnimationAttributeBlendModeTable* modes, AnimationAttributeSet& out,
     AnimationAttributeSet& baseScratch) noexcept;
 
 } // namespace rocks

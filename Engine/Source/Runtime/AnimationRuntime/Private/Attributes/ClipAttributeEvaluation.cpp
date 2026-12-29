@@ -5,6 +5,7 @@
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/AdditiveEvaluation.h>
 #include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlendModeTable.h>
 #include <AnimationRuntime/Attributes/ClipAttributeEvaluation.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/RequiredBones.h>
@@ -128,17 +129,23 @@ Result<void> EvaluateAdditiveClipAttributes(const ClipBinding& binding,
 Result<void> EvaluateSharedAnimationClipAttributes(const RequiredBones& required,
                                                    Span<const SharedAnimationClip> clips,
                                                    Span<const ClipBinding> bindings, uint32 clip,
-                                                   double seconds, AnimationAttributeSet& out,
+                                                   double seconds,
+                                                   const AnimationAttributeBlendModeTable* modes,
+                                                   AnimationAttributeSet& out,
                                                    AnimationAttributeSet& baseScratch) noexcept {
     ROCKS_ASSERT(clip < clips.Size() && bindings.Size() == clips.Size());
     const AnimationClipData& data = *clips[clip].data;
-    if (data.additiveType == AdditiveType::None) {
-        return EvaluateClipAttributes(bindings[clip], data.playback, required, seconds, out);
+    auto evaluated =
+        data.additiveType == AdditiveType::None
+            ? EvaluateClipAttributes(bindings[clip], data.playback, required, seconds, out)
+            : EvaluateAdditiveClipAttributes(
+                  bindings[clip], data.playback, required, seconds,
+                  SharedAnimationClipAdditiveInput(clips, bindings, clip), out, baseScratch);
+    if (evaluated && modes != nullptr) {
+        modes->ApplyTo(out);
     }
 
-    return EvaluateAdditiveClipAttributes(bindings[clip], data.playback, required, seconds,
-                                          SharedAnimationClipAdditiveInput(clips, bindings, clip),
-                                          out, baseScratch);
+    return evaluated;
 }
 
 } // namespace rocks
