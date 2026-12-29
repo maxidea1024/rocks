@@ -48,7 +48,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 - 렌더 설정(CP4)은 프레임 packet에 snapshot으로 담는다. 렌더 쪽 사본 주소에 쓰는 전파는 하지 않는다.
 - **프레임 packet 수명(개정 60).** packet은 그 slot의 프레임 arena를 가리킬 수 있으므로(가변 길이 목록) slot을 돌려주기 전에 끝나야 한다. `SubmitFrame`은 진입 직후 packet을 지역 값으로 옮겨 **모든 반환 경로에서 소비**한다(빈 함수·잘못된 ticket·종료 단계·전달 검사·게시 실패 — 실패 뒤 호출자의 packet은 옮겨진 원본이다). lane 작업은 `render(context, packet)` → **packet 파괴** → 지연 Retire 처리(`FinishDeferredRetires` — packet 소멸자가 요청한 Retire도 이 프레임에서 처리한다) → lane 처리 완료 표지(`FinishFrame`, slot 반환 시작) 순서다. 그래서 게임 lane이 다음 `BeginFrame`에서 그 slot의 arena를 비울 때 lane 스레드가 같은 arena를 읽지 않는다. 이전에는 packet이 lane 작업 객체에 담긴 채 작업이 끝난 뒤(`DedicatedLane` 작업 객체 해제) 파괴되어, Thread 모드에서 slot이 Free가 된 뒤 arena Reset과 경쟁할 수 있었다(UI 세션 보고). 자원·표면 작업의 값은 arena를 쓰지 않으므로 그대로다.
 - **GPU가 놀지 않게 하는 두 상한(개정 113).** slot이 둘이어도 장치 안에서 렌더 lane이 GPU를 기다리면 다음 프레임을 미리 내지 못해 GPU가 논다.
-  - 기록 저장소: D3D12의 `MaxCommandAllocators`는 64다(graphics와 compute가 저마다). 프레임 기록, 업로드, readback 요청이 저마다 하나씩 쓰므로 프레임 하나가 여러 개를 쓴다. 저장소는 쓰는 만큼만 만들고 장치가 없어질 때까지 갖는다. 상한에 닿아 기다리면 횟수와 시간을 Warning으로(graphics만), 끝날 때 만든 수를 Info로 남긴다.
+  - 기록 저장소: D3D12의 `MaxCommandAllocators`는 64다(graphics와 compute가 저마다). 프레임 기록, 업로드, readback 요청이 저마다 하나씩 쓰므로 프레임 하나가 여러 개를 쓴다. 저장소는 쓰는 만큼만 만들고 장치가 없어질 때까지 갖는다. 상한에 닿아 기다리면 횟수와 시간을 Warning으로, 끝날 때 만든 수와 기다린 횟수를 Info로 남긴다. 둘 다 graphics와 compute를 나눠 적는다.
   - 잰 값(2026-12-29, GTX 1060 3GB, Release, SkyCarrier 라이팅 룸, Radia, 같은 실행 파일에서 상한만 바꿈). 기다린 횟수는 1280x720 110프레임이다.
 
     | 상한 | 기다린 횟수 | 쓴 수 |

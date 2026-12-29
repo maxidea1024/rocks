@@ -1179,7 +1179,7 @@ private:
     void ApplyVertexBuffer(uint32 stream) noexcept;
     void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
     // 기록 저장소가 모자라 GPU를 기다린 시간을 로그에 남긴다.
-    void ReportAllocatorWait(uint64 elapsed) noexcept;
+    void ReportAllocatorWait(const char* queue, uint64& waits, uint64 elapsed) noexcept;
     // Direct present 하나를 기록한다. shown은 Present가 돌아온 시각이다.
     void RecordDirectPresent(SwapChainRecord& record, uint64 shown) noexcept;
 
@@ -1597,6 +1597,7 @@ private:
     // async compute queue(RG4)의 timeline·기록 저장소·timestamp 장부다(아래 compute 멤버와 함께).
     FenceTimeline computeTimeline_;
     Array<AllocatorRecord> computeAllocators_;
+    uint64 computeAllocatorWaits_ = 0;
     TimestampRing computeTimestamps_;
     DeviceOwnership ownership_;
     Allocator& allocator_;

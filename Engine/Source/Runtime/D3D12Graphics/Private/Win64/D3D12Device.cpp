@@ -46,9 +46,10 @@ D3D12Device::~D3D12Device() {
         auto idle = WaitIdle();
         (void)idle;
         Log::Info(LogGraphicsD3D12,
-                  "D3D12 used {Allocators} command allocators; recording waited {Waits} times for "
-                  "one",
-                  allocators_.Size(), allocatorWaits_);
+                  "D3D12 used {Allocators} graphics and {ComputeAllocators} compute command "
+                  "allocators; recording waited {Waits} and {ComputeWaits} times for one",
+                  allocators_.Size(), computeAllocators_.Size(), allocatorWaits_,
+                  computeAllocatorWaits_);
     }
     // 모든 제출이 끝났거나(WaitIdle) 장치가 제거되어 관찰 스레드가 곧 빠져나온다.
     timeline_.StopWatcher();
@@ -714,23 +715,23 @@ Result<uint32> D3D12Device::PickCommandAllocator() noexcept {
     }
     const uint64 start = platform::MonotonicNanoseconds();
     auto waited = WaitFenceOwner(allocators_[oldest].fenceValue);
-    ReportAllocatorWait(platform::MonotonicNanoseconds() - start);
+    ReportAllocatorWait("graphics", allocatorWaits_, platform::MonotonicNanoseconds() - start);
     if (!waited) {
         return Result<uint32>::Failure(waited.Error());
     }
     return Result<uint32>::Success(oldest);
 }
 
-void D3D12Device::ReportAllocatorWait(uint64 elapsed) noexcept {
-    ++allocatorWaits_;
-    if (allocatorWaits_ > AllocatorWaitReports && allocatorWaits_ % AllocatorWaitEvery != 0) {
+void D3D12Device::ReportAllocatorWait(const char* queue, uint64& waits, uint64 elapsed) noexcept {
+    ++waits;
+    if (waits > AllocatorWaitReports && waits % AllocatorWaitEvery != 0) {
         return;
     }
 
     Log::Warning(LogGraphicsD3D12,
-                 "Recording waited {Elapsed} us for the GPU ({Count} so far): all {Limit} command "
-                 "allocators are in use",
-                 elapsed / 1'000u, allocatorWaits_, MaxCommandAllocators);
+                 "Recording waited {Elapsed} us for the GPU ({Count} so far): all {Limit} {Queue} "
+                 "command allocators are in use",
+                 elapsed / 1'000u, waits, MaxCommandAllocators, queue);
 }
 
 // 소유 스레드가 value 완료를 직접 기다린다(업로드·readback·WaitIdle·저장소 재사용).
