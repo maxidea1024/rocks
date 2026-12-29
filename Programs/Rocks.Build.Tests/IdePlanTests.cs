@@ -195,6 +195,35 @@ internal static class IdePlanTests
         Check(Print(IdePlanner.Select(ActionGraph.Create(planned with { Pch = false }), output)) != idePrint, "--pch off must change the fingerprint");
         Check(Print([.. ide.Compiles.Skip(1)]) != idePrint && IdePlanner.Fingerprint(ide.Compiles, null, "toolchain") != idePrint &&
             IdePlanner.Fingerprint(ide.Compiles, "App.exe", "other") != idePrint, "fingerprint ignores sources, executable or toolchain");
+        // 차례로 해시해도 정규 텍스트 전체의 해시와 같다: 앞부분을 함께 쓰는 인자, 이은 배열, 모듈과 소스가 같은 명령 둘, 앞부분에 object
+        // 인자가 든 명령, 뒷부분이 object 인자뿐인 명령.
+        Check(ide.Compiles.All(compile => compile.Arguments is SharedArguments) &&
+            ide.Compiles.Where(compile => compile.Module == "Lib").Select(compile => ((SharedArguments)compile.Arguments).Common).Distinct(ReferenceEqualityComparer.Instance).Count() == 1,
+            "commands of one module share their common arguments");
+        IdeCompile sample = ide.Compiles[0];
+        IReadOnlyList<string> objectArguments = OperatingSystem.IsWindows() ? [@"/FoX:\a.obj"] : ["-o", "/x/a.o"];
+        IReadOnlyList<IdeCompile>[] printed =
+        [
+            ide.Compiles, [], [sample],
+            [.. ide.Compiles.Select(compile => compile with { Arguments = [.. compile.Arguments] })],
+            [.. ide.Compiles.Reverse(), sample with { Arguments = ["/Zz", .. sample.Arguments] }, sample with { Arguments = ["/Aa"] }, sample],
+            [sample with { Arguments = new SharedArguments([.. objectArguments, "/A"], ["/B"]) }],
+            [sample with { Arguments = new SharedArguments(["/A"], objectArguments) }, sample with { Arguments = new SharedArguments([], ["/B"]) }]
+        ];
+        foreach (IReadOnlyList<IdeCompile> compiles in printed)
+        {
+            Check(Print(compiles) == Canonical(compiles, "App.exe", "toolchain") &&
+                IdePlanner.Fingerprint(compiles, null, "한글") == Canonical(compiles, null, "한글"), "fingerprint differs from the hash of the whole canonical text");
+        }
+
+        static string Canonical(IReadOnlyList<IdeCompile> compiles, string? executable, string toolchain)
+        {
+            string[] lines = [.. compiles.Select(compile => string.Join('\t', compile.Module, compile.Source,
+                string.Join('\u001f', CompileObjectArguments.Without(compile.Arguments)), string.Join('\u001f', compile.ForcedIncludes),
+                compile.PchHeader ?? "")).Order(StringComparer.Ordinal)];
+            return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(string.Join('\n', [toolchain, executable ?? "", .. lines]))));
+        }
     }
 
     private static void Model(NativeBuildRequest request, string root)
@@ -281,6 +310,21 @@ internal static class IdePlanTests
         Check(gamma.Bundles.Count == 2 && gamma.DefaultBundle is not null, "one bundle per distinct value tuple");
         Check(model.DefinitionCopies.Keys.All(name => name.Length == 16 + 2) &&
             model.DefinitionCopies.Values.All(content => !content.Contains(fixture, StringComparison.OrdinalIgnoreCase)), "definition copies are content named and path free");
+
+        // 모델은 값을 하나로 모으지만, 내용은 명령 전체를 따로 분류한 값과 같다.
+        foreach (IntelliSenseModel value in new[] { model, unnamed })
+        {
+            foreach ((IdeProject project, IdeSourceFile file) in value.Projects.SelectMany(project => project.Sources.Select(file => (project, file))))
+            {
+                foreach ((string key, IdeChoice? choice) in file.Choices)
+                {
+                    IntelliSenseValues? folded = project.Bundles[file.Bundle!.Value].Values[key];
+                    string? direct = choice is null ? null : IntelliSenseModel.Values(choice.Compile, choice.Plan,
+                        (_, content) => Path.Combine(projectFiles, "Definitions", IntelliSenseModel.CopyName(content))).Canonical();
+                    Check(folded?.Canonical() == direct, "shared values differ from the command's own values: " + file.Path + " " + key);
+                }
+            }
+        }
 
         // 모델 검사: 접힌 값이 고른 명령과 왕복한다. 묶음 값을 하나 바꾸면 잡는다.
         Check(IntelliSenseModel.Verify(model, named, projectFiles).Count == 0, "model verification: " + string.Join(" | ", IntelliSenseModel.Verify(model, named, projectFiles)));

@@ -111,10 +111,16 @@ internal static class ProjectFilesOutput
         string toolchainHash)
     {
         var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (IdeTargetPlan plan in plans)
+        var values = new string[plans.Count];
+        Parallel.For(0, plans.Count, index =>
         {
+            IdeTargetPlan plan = plans[index];
             string? executable = targets[plan.Target].Executables.GetValueOrDefault(plan.Configuration);
-            result[plan.Target + "|" + plan.Configuration] = IdePlanner.Fingerprint(plan.Plan.Compiles, executable, toolchainHash);
+            values[index] = IdePlanner.Fingerprint(plan.Plan.Compiles, executable, toolchainHash);
+        });
+        for (int index = 0; index < plans.Count; ++index)
+        {
+            result[plans[index].Target + "|" + plans[index].Configuration] = values[index];
         }
 
         return result;

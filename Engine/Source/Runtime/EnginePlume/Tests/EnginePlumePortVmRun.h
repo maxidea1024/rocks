@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringView.h>
@@ -117,6 +118,8 @@ struct PortVmResult {
     // 외부 함수 호출 명령의 시작 code word 번호다(비결정 난수 Random01의 site).
     uint32 site = 0;
     bool ran = false;
+    // VM 실행 오류다(실행이 오류로 끝났을 때만 None이 아니다 — 함수가 돌려준 오류).
+    ErrorCode error = ErrorCode::None;
 };
 
 // 포트 portType(함수 판 functionVersion)의 runtime으로 인스턴스 데이터 state를 결합한 name 함수를
@@ -280,7 +283,12 @@ inline PortVmResult RunPortVm(StringView portType, uint32 functionVersion,
     args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
     args.externals = Span<const PlumeVmBoundExternal>(&bound.Value(), 1);
     auto ran = ExecutePlumeVm(program, args);
-    if (!ran || (outputs > 0 && ran.Value().outputCount[0] != rows)) {
+    if (!ran) {
+        result.error = ran.Error();
+        return result;
+    }
+
+    if (outputs > 0 && ran.Value().outputCount[0] != rows) {
         return result;
     }
 

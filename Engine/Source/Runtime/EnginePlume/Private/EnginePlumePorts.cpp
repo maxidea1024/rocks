@@ -1,5 +1,7 @@
 #include "CameraPortInstanceData.h"
 #include "CameraPortNames.h"
+#include "CollisionQueryPortDesc.h"
+#include "CollisionQueryPortNames.h"
 #include "DebugDrawPortDesc.h"
 #include "DebugDrawPortNames.h"
 #include "SkeletalMeshPortDesc.h"
@@ -10,6 +12,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/CameraPort.generated.h>
+#include <EnginePlume/CollisionQueryPort.generated.h>
 #include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/PlumeSplitScreenType.h>
@@ -241,6 +244,19 @@ Result<void> RegisterEnginePlumePorts() noexcept {
     // 같은 인자 struct를 쓴다(9.21.3절).
     if (auto registered = RegisterPlumeEngineModulePort<SkeletalMeshPort>(SkeletalMeshPortDesc(),
                                                                           skeletal_mesh_port::Type);
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    // 채널 enum(PlumeCollisionChannel — 9.22.3절)을 서술보다 먼저 올린다.
+    if (auto registered = PlumeTypeRegistry::RegisterEnum(collision_query_port::ChannelTypeName,
+                                                          CollisionQueryChannelValues());
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    if (auto registered = RegisterPlumeEngineModulePort<CollisionQueryPort>(
+            CollisionQueryPortDesc(), collision_query_port::Type);
         !registered) {
         return Result<void>::Failure(registered.Error());
     }
