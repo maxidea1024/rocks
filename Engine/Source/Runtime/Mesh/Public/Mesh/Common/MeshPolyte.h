@@ -33,6 +33,11 @@ struct MeshPolyte {
         return !pages.IsEmpty();
     }
 
+    // voxel cluster가 하나라도 있는지다.
+    bool HasVoxels() const noexcept {
+        return voxelClusterCount != 0;
+    }
+
     PolyteTableCounts TableCounts() const noexcept {
         PolyteTableCounts counts;
         counts.pages = static_cast<uint32>(pages.Size());
@@ -59,8 +64,6 @@ struct MeshPolyte {
     ROCKS_PROPERTY() uint32 tangentBits = 0;
     ROCKS_PROPERTY() uint32 texCoordChannels = 0;
     ROCKS_PROPERTY() bool colors = false;
-    // voxel cluster가 하나라도 있다(Docs/Design/Polyte 10장).
-    ROCKS_PROPERTY() bool voxels = false;
     // cluster가 쓰는 섹션 번호는 renderData LOD 0의 섹션 번호다. 수도 같다.
     ROCKS_PROPERTY() uint32 sectionCount = 0;
     ROCKS_PROPERTY() uint32 rootPageCount = 0;
@@ -76,8 +79,15 @@ struct MeshPolyte {
     // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다. culling의 단계 수 상한이다.
     ROCKS_PROPERTY() uint32 hierarchyDepth = 0;
     ROCKS_PROPERTY() uint32 clusterCount = 0;
+    // clusterCount 가운데 voxel cluster의 수와, 그 brick과 voxel의 수다(Docs/Design/Polyte 10장).
+    ROCKS_PROPERTY() uint32 voxelClusterCount = 0;
+    ROCKS_PROPERTY() uint32 brickCount = 0;
+    ROCKS_PROPERTY() uint32 voxelCount = 0;
     // 가장 자세한 단계의 삼각형 수다(통계).
     ROCKS_PROPERTY() uint32 triangleCount = 0;
+    // 대체 메시(renderData LOD 0)가 원본의 표면에서 벗어난 크기(cm)다. 줄이지 않은
+    // 메시와 스킨 메시는 0이다. 광선은 대체 메시에 닿으므로, 그린 표면과의 차이를 이 값으로 안다.
+    ROCKS_PROPERTY() float fallbackError = 0.0f;
     // 섹션마다 UV 채널 0–3의 밀도다(UV 1이 덮는 길이, cm). 모르는 채널은 0이다. 변위가 읽는
     // 텍스처의 mip을 정한다(Docs/Design/Polyte 9.2절).
     ROCKS_PROPERTY() Array<float> uvDensities;

@@ -59,7 +59,7 @@
 | 항목 | 전제 |
 |---|---|
 | 변위 tessellation | [9장](09-Displacement.ko.md). 변위 텍스처를 빌드 때 굽는 `DisplacementMaps`도 PY12f에서 한다 |
-| Voxel(`Voxelize`) | [10장](10-Voxel.ko.md). PY14c가 끝나기 전에는 `Voxelize` 설정을 `PreserveArea`로 빌드하고 Info를 한 번 낸다 |
+| Voxel(`Voxelize`) | [10장](10-Voxel.ko.md) |
 | Assembly | 인스턴스화된 부품 계층 |
 | 반투명 | UE도 기본 끔 |
 | 가상 그림자 | 별도 스펙. Polyte의 다중 view culling(5.2절)이 그 입력이다 |

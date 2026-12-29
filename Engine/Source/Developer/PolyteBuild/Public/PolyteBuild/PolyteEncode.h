@@ -81,8 +81,10 @@ struct PolyteEncodedMesh {
     // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다.
     uint32 hierarchyDepth = 0;
     uint32 clusterCount = 0;
-    // voxel cluster가 하나라도 있다.
-    bool voxels = false;
+    // clusterCount 가운데 voxel cluster의 수와, 그 brick과 voxel의 수다.
+    uint32 voxelClusterCount = 0;
+    uint32 brickCount = 0;
+    uint32 voxelCount = 0;
     // 정점 번호를 창 안에 두려고 더한 정점 수다.
     uint32 repeatedVertices = 0;
 };

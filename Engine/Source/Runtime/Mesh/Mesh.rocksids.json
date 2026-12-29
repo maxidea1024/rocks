@@ -1006,6 +1006,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshPolyte::brickCount",
+      "id": "6739a62be167498d96419a771a81597a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshPolyte::clusterCount",
       "id": "311dafc2451c4ddeb9e69eb1ba800a1f",
       "aliases": [
@@ -1029,6 +1036,13 @@
       "aliases": [
         "rocks::StaticMeshPolyte::dependencyCount"
       ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::fallbackError",
+      "id": "675e20291ff44c5696b382a77f4e3526",
+      "aliases": [],
       "retired": false
     },
     {
@@ -1173,8 +1187,15 @@
     },
     {
       "kind": "field",
-      "name": "rocks::MeshPolyte::voxels",
-      "id": "1ba48c6192d34b0ca2f77c0c0242eebe",
+      "name": "rocks::MeshPolyte::voxelClusterCount",
+      "id": "342008b4be1e49bd92cd9143af201cbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::voxelCount",
+      "id": "a20afbdb263a4bf28940a37bee98a876",
       "aliases": [],
       "retired": false
     },

@@ -201,6 +201,18 @@ TEST(StaticMeshOverlay_PolyteLines) {
     for (usize index = 0; index < 11; ++index) {
         CHECK(Reads(bench.overlay->Lines()[index], expected[index]));
     }
+
+    // voxel cluster가 있으면 cluster 수 뒤에 한 줄이 더 놓인다.
+    editor::MeshDrawPolyte voxels = stats.polyte.Value();
+    voxels.voxelClusterCount = 21;
+    voxels.brickCount = 1234;
+    voxels.voxelCount = 56789;
+    stats.polyte = Optional<editor::MeshDrawPolyte>(voxels);
+    bench.overlay->SetStats(Optional<StaticMeshStats>(stats));
+    CHECK(Reads(bench.overlay->Lines()[6], expected[6]));
+    CHECK(
+        Reads(bench.overlay->Lines()[7], "Polyte Voxels: 56,789 in 1,234 bricks and 21 clusters"));
+    CHECK(Reads(bench.overlay->Lines()[8], expected[7]));
 }
 
 // 그리지 못하는 보기의 이름이다. Show 메뉴의 글과 같다.

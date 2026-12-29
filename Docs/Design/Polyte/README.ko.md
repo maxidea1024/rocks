@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-30, 개정 72. 상태: **PY1–PY12, PY14a–PY14e 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. 쿠킹에는 아직 잇지 않았다, [10장](10-Voxel.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-30, 개정 73. 상태: **PY1–PY12, PY14a–PY14e 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기까지 했고 장면 PY와 측정이 남았다, [10장](10-Voxel.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -84,3 +84,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 70 | 2026-12-30 | PY14d: voxel의 셰이딩과 velocity. 투영 값을 view의 행렬에서 되찾는 방법, 머티리얼 셰이더의 이전 위치, 잡음의 프레임 규칙(10.7절) |
 | 71 | 2026-12-30 | PY14e: 그림자, custom depth, 집기, 선택의 voxel 칸과 카드 셰이더의 voxel 갈래(10.6.5절). 카드는 셰이더를 더하지 않는다. 그림자 bias는 voxel의 광선 쪽 깊이다 |
 | 72 | 2026-12-30 | PY14f: voxel의 시각화 색, 겹쳐 그리기, 통계(10.8절) |
+| 73 | 2026-12-30 | PY14f: `Voxelize`를 쿠킹에 이음(키, 광선 수 맞추기, 틀린 값은 실패), 쿠킹 데이터의 voxel 수와 대체 메시의 오차(3.5절), 메시 편집기의 voxel 설정과 통계(10.5절, 10.8절) |

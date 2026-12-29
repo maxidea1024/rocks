@@ -48,7 +48,6 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.tangentBits = from.tangentBits;
     to.texCoordChannels = from.texCoordChannels;
     to.colors = from.colors;
-    to.voxels = from.voxels;
     to.sectionCount = from.sectionCount;
     to.rootPageCount = from.rootPageCount;
     to.partCount = from.partCount;
@@ -60,7 +59,11 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.boneCount = from.boneCount;
     to.hierarchyDepth = from.hierarchyDepth;
     to.clusterCount = from.clusterCount;
+    to.voxelClusterCount = from.voxelClusterCount;
+    to.brickCount = from.brickCount;
+    to.voxelCount = from.voxelCount;
     to.triangleCount = from.triangleCount;
+    to.fallbackError = from.fallbackError;
     to.uvDensities.Clear();
     return to.uvDensities.TryAppend(from.uvDensities.View());
 }
@@ -82,7 +85,6 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(shape.tangentBits);
     writer.WriteU32LE(shape.texCoordChannels);
     writer.WriteU8(shape.colors ? 1 : 0);
-    writer.WriteU8(shape.voxels ? 1 : 0);
     writer.WriteU32LE(shape.sectionCount);
     writer.WriteU32LE(shape.rootPageCount);
     writer.WriteU32LE(shape.partCount);
@@ -94,7 +96,11 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(shape.boneCount);
     writer.WriteU32LE(shape.hierarchyDepth);
     writer.WriteU32LE(shape.clusterCount);
+    writer.WriteU32LE(shape.voxelClusterCount);
+    writer.WriteU32LE(shape.brickCount);
+    writer.WriteU32LE(shape.voxelCount);
     writer.WriteU32LE(shape.triangleCount);
+    writer.WriteF32LE(shape.fallbackError);
     for (const float density : shape.uvDensities) {
         writer.WriteF32LE(density);
     }
@@ -137,7 +143,6 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     shape.tangentBits = reader.ReadU32LE();
     shape.texCoordChannels = reader.ReadU32LE();
     shape.colors = ReadFlag(reader, valid);
-    shape.voxels = ReadFlag(reader, valid);
     shape.sectionCount = reader.ReadU32LE();
     shape.rootPageCount = reader.ReadU32LE();
     shape.partCount = reader.ReadU32LE();
@@ -149,7 +154,11 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     shape.boneCount = reader.ReadU32LE();
     shape.hierarchyDepth = reader.ReadU32LE();
     shape.clusterCount = reader.ReadU32LE();
+    shape.voxelClusterCount = reader.ReadU32LE();
+    shape.brickCount = reader.ReadU32LE();
+    shape.voxelCount = reader.ReadU32LE();
     shape.triangleCount = reader.ReadU32LE();
+    shape.fallbackError = reader.ReadF32LE();
     const uint64 densities = uint64{shape.sectionCount} * MeshUvDensityChannels;
     if (!valid || reader.Failed() || reader.Remaining() < densities * sizeof(float)) {
         return Result<bool>::Success(false);
@@ -459,15 +468,29 @@ void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& sett
     writer.WriteF32(settings.keepPercentTriangles);
     writer.WriteF32(settings.trimRelativeError);
     writer.WriteF32(settings.maxEdgeLengthFactor);
+    const PolyteVoxelSettings voxels = MeshVoxelSettings(settings);
+    if (voxels.enabled) {
+        writer.WriteU32(voxels.level);
+        writer.WriteU32(voxels.rayCount);
+        writer.WriteBool(voxels.separable);
+        writer.WriteF32(voxels.rayBackUp);
+        writer.WriteBool(voxels.normalDistribution);
+        writer.WriteBool(voxels.opacity);
+    }
 }
 
-void ReportPolyteSettings(const CookContext& context,
-                          const VirtualGeometrySettings& settings) noexcept {
-    if (settings.shapePreservation == VirtualGeometryShapePreservation::Voxelize) {
-        Log::Info(mesh_cook_polyte::LogPolyteCook,
-                  "Voxel shape preservation is not available yet, {Path} keeps its area instead",
-                  context.entry->path.View());
+Result<void> CheckPolyteSettings(const CookContext& context,
+                                 const VirtualGeometrySettings& settings) noexcept {
+    if (AreMeshVoxelSettingsValid(settings)) {
+        return Result<void>::Success();
     }
+
+    Log::Error(mesh_cook_polyte::LogPolyteCook,
+               "{Path} cannot be voxelized: voxelLevel ({Level}), numRays ({Rays}) and rayBackUp "
+               "({BackUp}) must be finite and not negative",
+               context.entry->path.View(), settings.voxelLevel, settings.numRays,
+               settings.rayBackUp);
+    return CookFail(context, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument);
 }
 
 Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& built,
@@ -481,7 +504,6 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.tangentBits = encoded.tangentBits;
     shape.texCoordChannels = encoded.format.texCoordChannels;
     shape.colors = encoded.format.colors;
-    shape.voxels = encoded.voxels;
     shape.sectionCount = sectionCount;
     shape.rootPageCount = counts.rootPages;
     shape.partCount = counts.parts;
@@ -493,7 +515,11 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.boneCount = counts.bones;
     shape.hierarchyDepth = encoded.hierarchyDepth;
     shape.clusterCount = encoded.clusterCount;
+    shape.voxelClusterCount = encoded.voxelClusterCount;
+    shape.brickCount = encoded.brickCount;
+    shape.voxelCount = encoded.voxelCount;
     shape.triangleCount = built.leafTriangles;
+    shape.fallbackError = built.fallbackError;
     shape.uvDensities = Move(built.uvDensities);
     out.rootClusters = built.rootClusters;
     out.displaced = built.displaced;

@@ -137,7 +137,7 @@ bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents) 
 
 bool PolyteTestMesh::BuildVoxels(const PolyteTestShape& shape,
                                  const PolyteVoxelSettings& voxels) noexcept {
-    return Build(shape, false, voxels) && encoded_.voxels;
+    return Build(shape, false, voxels) && encoded_.voxelClusterCount != 0;
 }
 
 bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents,
@@ -190,7 +190,7 @@ render::RenderMeshPolyteDesc PolyteTestMesh::Desc() noexcept {
     desc.tangentBits = encoded_.tangentBits;
     desc.texCoordChannels = encoded_.format.texCoordChannels;
     desc.colors = encoded_.format.colors;
-    desc.voxels = encoded_.voxels;
+    desc.voxels = encoded_.voxelClusterCount != 0;
     desc.uvDensities = uvDensities_.View();
     desc.tables = PolyteWordBytes(tables_.View());
     desc.pageBytes = pageBytes_.View();

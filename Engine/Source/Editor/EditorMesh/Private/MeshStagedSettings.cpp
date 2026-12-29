@@ -241,6 +241,10 @@ bool TargetsError(const Values& values) noexcept {
     return values.polyte.fallbackTarget == VirtualGeometryFallbackTarget::RelativeError;
 }
 
+bool Voxelizes(const Values& values) noexcept {
+    return values.polyte.shapePreservation == VirtualGeometryShapePreservation::Voxelize;
+}
+
 // ---- 툴팁 ----
 
 constexpr TextLiteral PositionToolTipText =
@@ -269,6 +273,31 @@ constexpr TextLiteral FallbackErrorToolTipText =
         "The fallback mesh is reduced until it reaches this error, relative to the size of the "
         "mesh. It is used wherever the full detail Polyte data cannot be, including platforms "
         "without Polyte rendering.");
+constexpr TextLiteral ShapeToolTipText =
+    Loc("MeshEditor.Details.Polyte.ShapeToolTip",
+        "How distant levels keep the shape of the mesh. Voxelize suits foliage and other meshes "
+        "made of many separate pieces, not meshes with large connected surfaces. Distant voxels "
+        "do not follow World Position Offset, so animate wind with bones instead.");
+constexpr TextLiteral RaysToolTipText =
+    Loc("MeshEditor.Details.Polyte.RaysToolTip",
+        "Rays traced per voxel to measure how much it covers. Rounded up to a multiple of 16, at "
+        "most 1024. With 1 ray, coverage is not measured.");
+constexpr TextLiteral VoxelLevelToolTipText =
+    Loc("MeshEditor.Details.Polyte.VoxelLevelToolTip",
+        "Levels from this one on are always voxels. 0 picks the better of triangles and voxels "
+        "for every level.");
+constexpr TextLiteral RayBackUpToolTipText =
+    Loc("MeshEditor.Details.Polyte.RayBackUpToolTip",
+        "How far behind the voxel each ray starts, in voxel sizes. Rays blocked before they reach "
+        "the voxel are not counted.");
+constexpr TextLiteral SeparableToolTipText =
+    Loc("MeshEditor.Details.Polyte.SeparableToolTip",
+        "Traces rays only along the three axes. Suits meshes made of axis-aligned walls.");
+constexpr TextLiteral VoxelNdfToolTipText = Loc("MeshEditor.Details.Polyte.VoxelNdfToolTip",
+                                                "Stores how the normals spread in each voxel.");
+constexpr TextLiteral VoxelOpacityToolTipText =
+    Loc("MeshEditor.Details.Polyte.VoxelOpacityToolTip",
+        "Stores how much each voxel covers instead of matching it with the number of voxels.");
 constexpr TextLiteral DisplacementUvToolTipText =
     Loc("MeshEditor.Details.Polyte.DisplacementUvToolTip",
         "The UV channel used to sample displacement maps.");
@@ -367,8 +396,22 @@ constexpr MeshSettingRow PolyteRows[] = {
                                                      &DisplacementUvToolTipText),
            ui::NumericKind::Int32),
     PolyteRow<&Polyte::maxEdgeLengthFactor>("maxEdgeLengthFactor", Kind::Number),
-    Choose(PolyteRow<&Polyte::shapePreservation>("shapePreservation", Kind::Choice),
-           &ListEnum<VirtualGeometryShapePreservation>),
+    Choose(
+        PolyteRow<&Polyte::shapePreservation>("shapePreservation", Kind::Choice, &ShapeToolTipText),
+        &ListEnum<VirtualGeometryShapePreservation>),
+    When(Number(PolyteRow<&Polyte::numRays>("numRays", Kind::Number, &RaysToolTipText),
+                ui::NumericKind::Int32),
+         &Voxelizes),
+    When(Number(PolyteRow<&Polyte::voxelLevel>("voxelLevel", Kind::Number, &VoxelLevelToolTipText),
+                ui::NumericKind::Int32),
+         &Voxelizes),
+    When(PolyteRow<&Polyte::rayBackUp>("rayBackUp", Kind::Number, &RayBackUpToolTipText),
+         &Voxelizes),
+    When(PolyteRow<&Polyte::separable>("separable", Kind::Check, &SeparableToolTipText),
+         &Voxelizes),
+    When(PolyteRow<&Polyte::voxelNdf>("voxelNdf", Kind::Check, &VoxelNdfToolTipText), &Voxelizes),
+    When(PolyteRow<&Polyte::voxelOpacity>("voxelOpacity", Kind::Check, &VoxelOpacityToolTipText),
+         &Voxelizes),
 };
 
 static_assert(sizeof(ReductionRows) / sizeof(ReductionRows[0]) <= MeshSettingMaxRows);

@@ -184,9 +184,16 @@ private:
 
         out_.repeatedVertices = stored > vertices ? static_cast<uint32>(stored - vertices) : 0;
         out_.clusterCount = static_cast<uint32>(pieces_.Size());
-        out_.voxels = false;
+        // voxel cluster는 나누지 않으므로 계층의 수가 곧 적는 수다.
+        out_.voxelClusterCount = 0;
+        out_.brickCount = 0;
+        out_.voxelCount = 0;
         for (const PolyteCluster& cluster : dag_.set.clusters) {
-            out_.voxels = out_.voxels || cluster.IsVoxels();
+            if (cluster.IsVoxels()) {
+                ++out_.voxelClusterCount;
+                out_.brickCount += cluster.brickCount;
+                out_.voxelCount += cluster.vertexCount;
+            }
         }
 
         return Result<void>::Success();

@@ -6,9 +6,10 @@
 
 // 가상 기하(VirtualGeometry — UE Nanite 대응) 빌드 설정이다(Docs/Design/MeshAnimationAssets
 // 5.5.1절 5, UE FMeshNaniteSettings — EngineTypes.h). 정적 메시와 스킨 메시의 Polyte
-// 쿠킹이 읽는다(Docs/Design/Polyte 1.4절, 8.4절). voxel 설정은 보존이다. UE가
-// 여기에 두는 DisplacementMaps는 StaticMesh::displacementMaps다(Docs/Design/Polyte 9.8.1절).
-// NaniteAssemblyData는 쓰는 단계에서 더한다.
+// 쿠킹이 읽는다(Docs/Design/Polyte 1.4절, 8.4절). voxel 값은 shapePreservation이
+// Voxelize일 때만 쓴다(10.5절). UE가 여기에 두는 DisplacementMaps는
+// StaticMesh::displacementMaps다(Docs/Design/Polyte 9.8.1절). NaniteAssemblyData는 쓰는 단계에서
+// 더한다.
 namespace rocks {
 
 // 먼 거리에서 형상을 지키는 방식이다(UE ENaniteShapePreservation — 값 순서가 같다).
@@ -99,15 +100,15 @@ struct VirtualGeometrySettings {
     ROCKS_PROPERTY(Edit, Category = "Polyte Settings", EnableIf = "enabled")
     float maxEdgeLengthFactor = 0.0f;
     ROCKS_PROPERTY(
-        Edit, Category = "Polyte Settings",
+        Edit, Category = "Polyte Settings", Min = 1, Max = 1024,
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     int32 numRays = 64;
     ROCKS_PROPERTY(
-        Edit, Category = "Polyte Settings",
+        Edit, Category = "Polyte Settings", Min = 0,
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     int32 voxelLevel = 0;
     ROCKS_PROPERTY(
-        Edit, Category = "Polyte Settings",
+        Edit, Category = "Polyte Settings", Min = 0,
         EnableIf = "enabled && shapePreservation == VirtualGeometryShapePreservation::Voxelize")
     float rayBackUp = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Polyte Settings", DisplayName = "Displacement UV Channel",

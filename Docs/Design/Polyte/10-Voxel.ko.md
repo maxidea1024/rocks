@@ -178,8 +178,9 @@ UE는 절단면에 든 brick마다 삼각형 하나를 놓아 대체 메시를 �
 - `voxelLevel`이 1이면 삼각형 단계가 잎뿐이라 대체 메시를 원본에서 한 번에 줄인다. 원본이 크면 시간과 메모리가 든다. PY14f에서 재고 문서에 적는다.
 - 화면에서 고르는 절단면(`SelectPolyteCut`)은 GPU와 같아야 하므로 voxel을 고른다.
 - 너겟 키에 `voxelLevel`, `numRays`, `separable`, `rayBackUp`, `voxelNdf`, `voxelOpacity`를 `shapePreservation`이 `Voxelize`일 때만 넣는다. 다른 메시의 키는 바뀌지 않는다(판 번호는 바뀐다).
-- `numRays`는 UE처럼 맞춘다: 0은 1, 1보다 크면 16의 배수로 올리고 1024에서 자른다. `voxelLevel`이 음수이거나 `rayBackUp`이 음수이거나 유한하지 않으면 이름과 값을 담아 쿠킹이 실패한다.
-- 지금의 "Voxelize를 PreserveArea로 만들었다"는 로그는 없앤다.
+  광선 수는 아래처럼 맞춘 값을 넣으므로, 결과가 같은 값끼리는 너겟도 같다.
+- `numRays`는 UE처럼 맞춘다: 0은 1, 1보다 크면 16의 배수로 올리고 1024에서 자른다. `voxelLevel`이나 `numRays`가 음수이거나 `rayBackUp`이 음수이거나 유한하지 않으면, 세 이름과 값을 로그에 적고 `InvalidSetting`으로 쿠킹이 실패한다(`CheckPolyteSettings`). 편집기 칸은 이 범위 밖을 받지 않는다.
+- 쿠킹 데이터 `MeshPolyte`는 voxel cluster, brick, voxel의 수(`voxelClusterCount`, `brickCount`, `voxelCount`)를 가진다. voxel cluster가 하나라도 있는지는 이 수로 안다(`HasVoxels`). 로드할 때 cluster ≤ brick ≤ voxel인지 본다.
 - UE 임포트(`UnrealExchange`)는 이미 같은 필드를 옮긴다. 번호가 바뀌지 않으므로 다시 가져올 필요가 없다.
 
 ## 10.6 culling과 래스터
@@ -287,7 +288,7 @@ WPO 때문에 넓힌 상자(5.7.3절)는 voxel에도 그대로 쓴다. 느슨할
 
 ## 10.8 에디터와 시각화
 
-- 메시 편집기: `Voxelize`를 고르면 voxel 설정 여섯이 보이고, 다른 값이면 숨긴다. 통계 줄에 voxel cluster 수, brick 수, voxel 수를 더한다. 도움말에 둘을 적는다: 이어진 면이 많은 메시에는 맞지 않는다. WPO로 만든 바람은 voxel에서 멈추므로, 바람은 스킨으로 넣는다.
+- 메시 편집기: `Voxelize`를 고르면 `Shape Preservation` 바로 뒤에 voxel 설정 여섯이 보이고, 다른 값이면 숨긴다(UE는 늘 보이고 끈다. 쓰지 않는 칸 여섯이 자리를 차지하지 않게 숨긴다). voxel cluster가 있는 메시는 통계에 한 줄이 더 있다("Polyte Voxels: 56,789 in 1,234 bricks and 21 clusters"). `Shape Preservation`의 도움말에 둘을 적는다: 이어진 면이 많은 메시에는 맞지 않는다. WPO로 만든 바람은 voxel에서 멈추므로, 바람은 스킨으로 넣는다.
 - 시각화(6.5절): Triangles는 brick마다 다른 색이고, Raster Mode는 voxel을 따로 칠한다(소프트웨어 청록, 하드웨어 노랑). Raster Bins에서는 머티리얼이 깊이를 정하는 섹션이어도 voxel은 고정 기능 색이다. 겹쳐 그리기는 voxel을 가진 메시가 있을 때 그리기 하나(`PolyteOverdrawVoxelVertex`·`Pixel`)를 더해, 고른 voxel cluster를 10.6.3절의 하드웨어 길로 그리고 맞은 brick마다 1을 센다. 그 간접 인자(`PolyteRasterEveryVoxelDrawOffset`)는 보이는 voxel cluster가 없으면 인스턴스가 0이다.
 - 통계의 삼각형 수에는 brick을 넣지 않는다. 보이는 voxel cluster와 brick의 카운터(`PolyteStateVoxelClusters`, `PolyteStateBricks`)를 따로 두고 시각화의 글자에 한 줄로 쓴다.
 
@@ -317,10 +318,10 @@ WPO 때문에 넓힌 상자(5.7.3절)는 voxel에도 그대로 쓴다. 느슨할
 | 단계 | 내용 | 전제 |
 |---|---|---|
 | PY14a | 빌드: 칸 찾기, 광선, 줄이기, NDF, brick, 고르기, 묶기. CPU 시험 | — |
-| PY14b | 인코딩과 검증, 대체 메시, 쿠킹 연결과 키, 편집기 설정 | PY14a |
+| PY14b | 인코딩과 검증, 대체 메시 | PY14a |
 | PY14c | culling 목록, 소프트웨어와 하드웨어 래스터, 스플라인 변환, CPU 참조 대조 | PY14b |
 | PY14d | 셰이딩, velocity, 다층 저장 | PY14c |
 | PY14e | 그림자, custom depth, 집기, 선택, 카드 | PY14d |
-| PY14f | 스킨, 시각화와 통계, 장면 PY, 쿠킹 시간과 GPU 시간 측정 | PY14e |
+| PY14f | 시각화와 통계, 쿠킹 연결과 키, 편집기 설정, 스킨, 장면 PY, 쿠킹 시간과 GPU 시간 측정 | PY14e |
 
-PY14c가 끝날 때까지는 `Voxelize`를 지금처럼 PreserveArea로 만든다. 그리지 못하는 자료를 쿠킹하지 않는다.
+쿠킹 연결과 편집기 설정은 그리기가 모두 끝난 PY14f에서 켰다. 그때까지는 `Voxelize`를 PreserveArea로 만들어, 그리지 못하는 자료를 쿠킹하지 않았다.

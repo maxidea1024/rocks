@@ -74,7 +74,8 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 
 - 섹션의 수와 차례는 원본과 같다. 삼각형이 모두 없어진 섹션은 0개로 남는다. 그래서 섹션 번호를 쓰는 설정과 6.3절의 상태가 두 표현에서 같다.
 - tangent를 저장하지 않는 메시는 줄인 뒤 MikkTSpace로 다시 구한다. 꼭짓점마다 다르면 정점을 나눈다. UE는 나누지 않는다. 그러면 UV가 거울처럼 접히는 경계에서 한쪽 tangent가 틀린다(이름 있는 차이).
-- `shapePreservation`이 `PreserveArea`이면 열린 테두리를 넓혀 넓이를 지킨다(2.4절과 같은 규칙).
+- `shapePreservation`이 `PreserveArea`나 `Voxelize`이면 열린 테두리를 넓혀 넓이를 지킨다(2.4절과 같은 규칙).
+- 대체 메시가 원본에서 벗어난 크기(cm)를 `MeshPolyte::fallbackError`에 적는다. 줄이지 않았으면 0이다. 가속 구조는 대체 메시로 만들므로, 광선을 쓰는 기능은 그린 cluster의 오차와 이 값을 더해 두 표면의 차이를 안다(RayScene 7.3.1절).
 
 결과는 LOD 0 자리에 들어간다. LOD 1부터와 화면 크기, 상자는 그대로다. 원본이 필요한 소비자는 원래 LOD 0에서 만든다: 거리장(37.5a절), 카드(37.5e절), 정밀 충돌, Ignis 굽기(PYD9·PYD12). 개발 구성은 쿠킹한 충돌 형상의 형식이 맞지 않으면 렌더 LOD로 다시 만든다. Polyte 메시의 충돌 LOD가 0이면 그렇게 하지 않는다. 줄인 메시로 바뀌기 때문이다. 쿠킹한 정밀 충돌이 없는 Polyte 메시는 Warning을 남기고 대체 메시를 쓴다.
 
@@ -99,4 +100,4 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
 | `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤, 3은 Polyte를 만들 수 없어 밀지 못함 |
 
-`shapePreservation`이 `Voxelize`이면 아직 `PreserveArea`로 만들고 로그에 남긴다. PY14b와 PY14c가 이것을 없앤다([10장](10-Voxel.ko.md)).
+`shapePreservation`이 `Voxelize`이면 거친 단계를 voxel로 만든다. 설정과 키, 실패하는 값은 [10.5절](10-Voxel.ko.md)이다.
