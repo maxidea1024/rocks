@@ -113,11 +113,14 @@ class Piece(lib.Part):
         quads = [[a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]] for i in range(n)]
         self.shell([*quads, a, b[::-1]], mat, (*hide, *(() if ends else (n, n + 1))))
 
-    def square_moulding(self, profile, mat, at=(0, 0), caps=True):
-        """A (half width, z) profile led round a square, listed upwards. caps closes both ends, neither (False) or the upper one ("top")."""
+    def square_moulding(self, profile, mat, at=(0, 0), caps=True, hide=""):
+        """A (half width, z) profile led round a square, listed upwards. caps closes both ends, neither (False) or the upper one ("top").
+        hide names sides that nobody sees, such as '+x +y'."""
         rings = [[(at[0] + sx * r, at[1] + sy * r, z) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for r, z in profile]
         quads = [[p[i], p[(i + 1) % 4], q[(i + 1) % 4], q[i]] for p, q in zip(rings, rings[1:]) for i in range(4)]
-        n = len(quads); self.shell([*quads, rings[0][::-1], rings[-1]], mat, (n,) if caps == "top" else () if caps else (n, n + 1))
+        n = len(quads); sides = [i for i, name in enumerate(("-y", "+x", "+y", "-x")) if name in hide.split()]
+        hidden = [i for i in range(n) if i % 4 in sides] + ([n] if caps == "top" else [] if caps else [n, n + 1])
+        self.shell([*quads, rings[0][::-1], rings[-1]], mat, hidden)
 
     def turned(self, profile, mat, at=(0, 0, 0), sides=32, caps=(True, True)):
         """A (radius, z) profile revolved about the vertical, listed upwards; the ends are closed."""
@@ -394,8 +397,9 @@ def corner_upper():
 
 
 def corner_top():
+    # The outer two sides look into the closed space under the roof.
     p = Piece("CornerTop"); z = CROWN
-    p.square_moulding([(.285, 0), (.285, z - .50), (.345, z - .47), (.44, z - .436), (.44, z - .29), (.46, z - .20), (.60, z - .08), (.62, z)], "Trim", caps=False)
+    p.square_moulding([(.285, 0), (.285, z - .50), (.345, z - .47), (.44, z - .436), (.44, z - .29), (.46, z - .20), (.60, z - .08), (.62, z)], "Trim", caps=False, hide="+x +y")
     return p.done()
 
 
