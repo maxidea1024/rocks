@@ -11,7 +11,6 @@
 #include <CurveAssets/CurveAssetsModule.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <CurveAssets/FloatCurveAsset.h>
-#include <CurveAssetsTestFixtures/CurveAssetsTestFixtures.module.generated.h>
 #include <CurveAssetsTestFixtures/CurveSourceHolder.generated.h>
 #include <CurveAssetsTestFixtures/CurveSourceHolder.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
@@ -62,6 +61,9 @@ inline bool FillKeys(TangentCurve& curve, float middle) noexcept {
     return curve.TrySetKeys(keys).IsOk();
 }
 
+// 시험용 곡선 객체 모듈(CurveAssetsTestFixtures)의 타입을 modules에 등록한다. 실패하면 거짓이다.
+bool RegisterCurveFixtureTypes(ModuleRegistration& modules) noexcept;
+
 // 곡선 원천 셋을 가진 에셋 하나를 Inspector로 보는 장면이다. 곡선 에셋(Ramp)도 하나 있다.
 // 소멸: 화면 → 편집 기반 → 명령 → 문서 표 → 세션.
 struct CurveCellScene {
@@ -69,8 +71,8 @@ struct CurveCellScene {
         : allocator(env.allocator), assets(env, projectTag, engineTag), documents(allocator),
           commands(allocator, documents), editors(allocator), app(allocator) {
         ready = env.Ready() && RegisterCurveAssetsTypes(env.modules).IsOk() &&
-                generated::CurveAssetsTestFixtures::RegisterModuleTypes(env.modules).IsOk() &&
-                assets.Prepare(env, nullptr) && assets.Open(env) &&
+                RegisterCurveFixtureTypes(env.modules) && assets.Prepare(env, nullptr) &&
+                assets.Open(env) &&
                 Create("/Game/Holder", GeneratedType<CurveSourceHolder>::Id(), HolderId) &&
                 Create("/Game/Ramp", GeneratedType<FloatCurveAsset>::Id(), RampId);
         if (!ready) {
