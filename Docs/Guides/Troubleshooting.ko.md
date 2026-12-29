@@ -139,6 +139,7 @@
 
 | 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
 | 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.51 |
+| 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다 | 7.52 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -970,6 +971,13 @@
 - **원인:** 타입의 번호를 템플릿 안의 전역 주소로 정한다. DLL마다 그 전역이 따로 있어 같은 타입의 번호가 달라진다.
 - **확인한 방법:** 같은 시험이 EngineTests에서는 통과하고 EngineModularTests에서만 실패한다. 타입의 헤더에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`가 없다.
 - **고침:** 다른 모듈이 찾는 타입의 헤더에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`, cpp에 `ROCKS_DEFINE_NATIVE_TYPE_KEY`를 둔다. 예는 `BodyMaterialResolverSubsystem`이다. 시험만 다른 DLL에서 찾는 타입(디버그 표시의 상태)도 같다.
+
+### 7.52 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다
+
+- **증상:** Actor의 컴포넌트를 차례로 돌며 이름을 견주는데, 찾는 것이 첫 컴포넌트일 때만 찾는다. 예: `ControlRigComponent`의 잇기가 둘째 컴포넌트부터 이어지지 않았다.
+- **원인:** `ObjectRegistry::GetName`은 `out`을 비우지 않고 뒤에 붙인다. 같은 `String`을 반복에서 다시 쓰면 앞 이름이 남아 `ArmHand`처럼 이어진 글과 견준다.
+- **확인한 방법:** 컴포넌트가 둘 이상인 Actor로 시험하면 늘 실패한다.
+- **고침:** 부르기 전에 `name.Clear()`를 부르거나, 반복 안에서 새 `StringBuilder`를 만든다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
