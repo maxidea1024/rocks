@@ -758,6 +758,36 @@ TEST(ToolElements_DockWindowLayoutKeepsFloatingWindows) {
     CHECK(bench.desktop.made == made + 3 && bench.Floating(home) == 1);
 }
 
+// 저장하지 않는 탭만 있는 떠 있는 창은 배치에 없고, 집에서 그 탭의 등록을 없애면 창이
+// 닫힌다(33.27절).
+TEST(ToolElements_DockWindowTransientTabs) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    bench.RegisterTab(*home.area, "Graph.1");
+    REQUIRE(home.area->SetTabPersistent("Graph.1", false));
+    const Array<uint8> plain = bench.Save(*home.area);
+    REQUIRE(bench.docks->OpenTabInNewWindow(*home.window, "Graph.1", TabWindowSize));
+    CHECK(LayoutText(bench.Save(*home.area)) == LayoutText(plain));
+    DockManager* const area = home.area->FindAreaInGroup("Graph.1");
+    CHECK(area != nullptr && area != home.area.Get() && area->IsOpen("Graph.1"));
+    CHECK(home.area->FindAreaInGroup("Details") == home.area.Get());
+    CHECK(home.area->FindAreaInGroup("Missing") == nullptr);
+
+    REQUIRE(home.area->UnregisterInGroup("Graph.1"));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && home.area->FindAreaInGroup("Graph.1") == nullptr);
+    CHECK(home.area->UnregisterInGroup("Graph.1").Error() == ErrorCode::NotFound);
+
+    // 사용자가 닫은 창의 탭은 닫힌 채 집으로 돌아오고, 창은 기록하지 않는다.
+    bench.RegisterTab(*home.area, "Graph.2");
+    REQUIRE(home.area->SetTabPersistent("Graph.2", false));
+    REQUIRE(bench.docks->OpenTabInNewWindow(*home.window, "Graph.2", TabWindowSize));
+    bench.CloseLast();
+    CHECK(WindowBench::Registers(*home.area, "Graph.2") && !home.area->IsOpenInGroup("Graph.2"));
+    CHECK(LayoutText(bench.Save(*home.area)) == LayoutText(plain));
+    CHECK(home.area->UnregisterInGroup("Graph.2").IsOk());
+}
+
 // 등록하지 않은 탭의 창은 열지 않지만 다시 저장된다(UE InvalidDockAreas — 플러그인을 껐다 켠다).
 TEST(ToolElements_DockWindowLayoutKeepsUnknownWindows) {
     WindowBench bench;
