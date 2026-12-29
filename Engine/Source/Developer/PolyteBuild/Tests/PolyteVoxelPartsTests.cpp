@@ -396,6 +396,20 @@ TEST(PolyteBoxPartition_SeparatesFarBoxes) {
             CHECK(item % 2 == parts.Part(part)[0] % 2);
         }
     }
+
+    // 멀리 떨어진 하나를 혼자 두는 것이 가장 싸지만 가장 적은 수보다 적게 가르지 않는다.
+    boxes.Clear();
+    for (uint32 item = 0; item < 40; ++item) {
+        const Vec3 low(item == 0 ? 1.0e5f : 0.0f, static_cast<float>(item), 0.0f);
+        REQUIRE(boxes.TryPushBack(PartitionBox{low, low + Vec3(1.0f, 1.0f, 1.0f), 1}));
+    }
+
+    limits.minItems = 4;
+    limits.maxItems = 39;
+    split = PartitionBoxes(boxes.View(), limits, parts);
+    REQUIRE(split);
+    REQUIRE(split.Value() && parts.PartCount() == 2);
+    CHECK(parts.Part(0).Size() >= 4 && parts.Part(1).Size() >= 4);
 }
 
 TEST(PolyteBoxPartition_ReportsWhatDoesNotFit) {
@@ -473,6 +487,20 @@ TEST(PolyteVoxelThin_KeepsAsManyAsAreCovered) {
     CHECK(voxels[0].cell.x == 30 && dropped.Size() == 4);
 }
 
+TEST(PolyteVoxelThin_ComparesTheCoverageItHasNow) {
+    SystemAllocator allocator;
+    Array<Voxel> voxels(allocator);
+    Array<VoxelCell> dropped(allocator);
+    // 첫 칸이 빠지면 둘째가 그 가림을 받아 셋째보다 커진다. 그래서 다음은 셋째가 빠진다.
+    REQUIRE(voxels.TryPushBack(MakeVoxel(0, 0, 0, 0.1)));
+    REQUIRE(voxels.TryPushBack(MakeVoxel(0, 0, 1, 0.3)));
+    REQUIRE(voxels.TryPushBack(MakeVoxel(0, 0, 9, 0.35)));
+    REQUIRE(ThinVoxels(voxels, dropped));
+    REQUIRE(voxels.Size() == 1);
+    CHECK((voxels[0].cell == VoxelCell{0, 0, 1}));
+    CHECK(math::Abs(voxels[0].measure.coverage - 0.37) < 1.0e-12);
+}
+
 TEST(PolyteVoxelThin_GivesCoverageToNeighbors) {
     SystemAllocator allocator;
     Array<Voxel> voxels(allocator);
@@ -501,7 +529,8 @@ TEST(PolyteVoxelBricks_HoldEveryVoxelOnce) {
         for (int32 y = -9; y < 9; ++y) {
             for (int32 x = -9; x < 9; ++x) {
                 if (random.NextDouble01() < 0.3) {
-                    REQUIRE(voxels.TryPushBack(MakeVoxel(x, y, z, 1.0, y < 0 ? 5 : 2)));
+                    // 섹션의 경계가 4칸 격자와 어긋나 brick 하나의 자리에 두 섹션이 든다.
+                    REQUIRE(voxels.TryPushBack(MakeVoxel(x, y, z, 1.0, y < 1 ? 2 : 5)));
                 }
             }
         }
@@ -647,8 +676,11 @@ TEST(PolyteVoxelMeasure_SeparableFillsAxisAlignedWalls) {
     settings.rayCount = 1;
     CHECK(MeasureVoxel(scene.source, settings, VoxelCell{19, 0, 0}, 1.0).coverage == 1.0);
     CHECK(MeasureVoxel(scene.source, settings, VoxelCell{19, 1, 0}, 1.0).coverage == 0.0);
-    // 벽의 끝이 걸친 칸은 다 차지 않는다.
+    // 광선은 칸보다 길지만 옆 칸의 벽은 세지 않는다.
     settings.rayCount = 64;
+    CHECK(MeasureVoxel(scene.source, settings, VoxelCell{0, 0, -1}, 1.0).coverage == 0.0);
+    CHECK(MeasureVoxel(scene.source, settings, VoxelCell{0, 0, 1}, 1.0).coverage == 0.0);
+    // 벽의 끝이 걸친 칸은 다 차지 않는다.
     const double thin = MeasureVoxel(scene.source, settings, VoxelCell{19, 0, 0}, 1.0).coverage;
     CHECK(thin >= 0.0 && thin < 0.2);
 }
@@ -695,11 +727,11 @@ TEST(PolyteVoxelSource_InterpolatesNormals) {
 
     // 서로 지우는 법선이면 면이 향한 쪽이다.
     Scene folded(allocator);
-    folded.AddQuad(Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f));
-    folded.attributes[2] = -1.0f;
+    folded.AddQuad(Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
+    folded.attributes[0] = -1.0f;
     folded.Build();
-    const TriangleBvhHit other = folded.source.Trace(Vec3d(-0.9, -0.9, 1.0), Vec3d(0.0, 0.0, -2.0));
+    const TriangleBvhHit other = folded.source.Trace(Vec3d(1.0, -0.9, -0.9), Vec3d(-2.0, 0.0, 0.0));
     const Vec3d fallback =
-        folded.source.NormalAt(folded.source.PointAt(other.triangle, Vec3d(-1.0, 0.0, 0.0)));
-    CHECK(math::Abs(math::Abs(fallback.z) - 1.0) < 1.0e-9);
+        folded.source.NormalAt(folded.source.PointAt(other.triangle, Vec3d(0.0, -1.0, 0.0)));
+    CHECK(math::Abs(math::Abs(fallback.x) - 1.0) < 1.0e-9);
 }

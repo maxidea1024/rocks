@@ -6,6 +6,7 @@
 #include "PolyteBoxPartition.h"
 #include "PolyteSphereMath.h"
 #include "PolyteVoxelBricks.h"
+#include "PolyteVoxelCode.h"
 #include "PolyteVoxelFill.h"
 
 namespace rocks::polyte_build {
@@ -115,12 +116,11 @@ private:
 
         targetVoxels_ = math::Max<uint64>(vertices * 3 / 4, 1);
         const uint64 byItems = (items + 2 * input_.brickLimit - 1) / (2 * input_.brickLimit);
-        const uint64 byVoxels =
-            (targetVoxels_ + PolyteClusterMaxVoxels - 1) / PolyteClusterMaxVoxels;
+        const uint64 byVoxels = (targetVoxels_ + voxelLimit_ - 1) / voxelLimit_;
         parentCount_ = static_cast<uint32>(math::Max(byItems, byVoxels));
         if (input_.shrinkRoot) {
             parentCount_ = 1;
-            targetVoxels_ = math::Min<uint64>(targetVoxels_, PolyteClusterMaxVoxels);
+            targetVoxels_ = math::Min<uint64>(targetVoxels_, voxelLimit_);
         }
     }
 
@@ -326,7 +326,7 @@ private:
 
         BoxPartitionLimits limits;
         limits.maxItems = input_.brickLimit;
-        limits.maxWeight = PolyteClusterMaxVoxels;
+        limits.maxWeight = voxelLimit_;
         limits.maxParts = parentCount_;
         return PartitionBoxes(boxes.View(), limits, parts_);
     }
@@ -617,6 +617,8 @@ private:
     Vec3d boxMax_{};
     double area_ = 0.0;
     double childError_ = 0.0;
+    // 부모 하나가 가질 수 있는 voxel 수다.
+    uint32 voxelLimit_ = ClusterVoxelLimit(set_.format);
     uint64 targetVoxels_ = 1;
     uint32 parentCount_ = 1;
 };

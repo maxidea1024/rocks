@@ -99,6 +99,8 @@ private:
         Array<float> attributes(scratch_);
         dag_.set.format = ChooseSourceFormat(input_.vertices, input_.explicitTangents);
         dag_.boneCount = input_.vertices.boneCount;
+        dag_.set.voxelRoughness = input_.voxels.enabled && input_.voxels.normalDistribution;
+        dag_.set.voxelCoverage = input_.voxels.enabled && input_.voxels.opacity;
         if (auto gathered = GatherAttributes(input_.vertices, dag_.set.format, attributes);
             !gathered) {
             return gathered;

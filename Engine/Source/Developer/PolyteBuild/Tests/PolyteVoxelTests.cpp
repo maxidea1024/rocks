@@ -404,6 +404,16 @@ TEST(PolyteVoxel_EndsForOddMeshes) {
     REQUIRE(BuildPolyteDag(input, dag));
     CheckHierarchy(dag);
 
+    // 칸보다 훨씬 작은 삼각형이 흩어져 광선이 하나도 맞지 않는다. 그래도 voxel 하나는 남는다.
+    TestMesh dust(allocator);
+    MakeLeaves(dust, 300, CrownRadius, 0.001f);
+    input = dust.Input();
+    input.voxels.enabled = true;
+    input.voxels.level = 1;
+    REQUIRE(BuildPolyteDag(input, dag));
+    CheckHierarchy(dag);
+    CHECK(dag.rootClusters == 1 && dag.set.clusters.Last().IsVoxels());
+
     // 잎 하나와 빈 메시다.
     TestMesh one(allocator);
     MakeCards(one, 1);

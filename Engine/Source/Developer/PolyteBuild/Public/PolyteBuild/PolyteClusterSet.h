@@ -110,6 +110,9 @@ struct PolyteClusterSet {
     }
 
     PolyteVertexFormat format;
+    // voxelShapes의 값에 뜻이 있는지다. 거짓이면 page에 적지 않는다.
+    bool voxelRoughness = false;
+    bool voxelCoverage = false;
     Array<PolyteCluster> clusters;
     Array<Vec3> positions;
     Array<float> attributes;
