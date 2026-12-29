@@ -8,6 +8,24 @@
     "AssetKind.AttenuationSettings": {
       "source": "Sound Attenuation"
     },
+    "AssetKind.BusConvolutionReverbPreset": {
+      "source": "Bus Convolution Reverb Preset"
+    },
+    "AssetKind.BusDelayPreset": {
+      "source": "Bus Delay Preset"
+    },
+    "AssetKind.BusDynamicsPreset": {
+      "source": "Bus Dynamics Preset"
+    },
+    "AssetKind.BusEqPreset": {
+      "source": "Bus EQ Preset"
+    },
+    "AssetKind.BusReverbPreset": {
+      "source": "Bus Reverb Preset"
+    },
+    "AssetKind.ConcurrencyGroup": {
+      "source": "Concurrency Group"
+    },
     "AssetKind.ControlAdEnvelope": {
       "source": "Control AD Envelope"
     },
@@ -56,11 +74,44 @@
     "AssetKind.DialogueLine": {
       "source": "Dialogue Line"
     },
+    "AssetKind.DialogueSection": {
+      "source": "Dialogue"
+    },
     "AssetKind.DialogueVoice": {
       "source": "Dialogue Voice"
     },
+    "AssetKind.EffectsMenu": {
+      "source": "DSP Effects and Synthesis"
+    },
+    "AssetKind.ImpulseResponse": {
+      "source": "Impulse Response"
+    },
+    "AssetKind.MixBus": {
+      "source": "Mix Bus"
+    },
+    "AssetKind.MixSnapshot": {
+      "source": "Mix Snapshot"
+    },
     "AssetKind.ModulationMenu": {
       "source": "Modulation"
+    },
+    "AssetKind.PropertiesSection": {
+      "source": "Properties"
+    },
+    "AssetKind.ReverbPreset": {
+      "source": "Reverb Preset"
+    },
+    "AssetKind.RoutingSection": {
+      "source": "Routing"
+    },
+    "AssetKind.SignalBus": {
+      "source": "Signal Bus"
+    },
+    "AssetKind.SignalBusSound": {
+      "source": "Signal Bus Sound"
+    },
+    "AssetKind.SoundCategory": {
+      "source": "Sound Category"
     },
     "AssetKind.SoundClip": {
       "source": "Sound Clip"
@@ -70,6 +121,9 @@
     },
     "AssetKind.SoundGraphPatch": {
       "source": "Sound Graph Patch"
+    },
+    "AssetKind.WaveTableBank": {
+      "source": "WaveTable Bank"
     },
     "AudioEditor.CreateFailed": {
       "source": "{Name} could not be created"
@@ -824,6 +878,18 @@
     "ControlPatchEditor.ValueProblem": {
       "source": "No curve: every value is not a finite number"
     },
+    "EditorAudio.CreateImpulseResponseFailed": {
+      "source": "The impulse response could not be created"
+    },
+    "EditorAudio.CreateImpulseResponseNoSource": {
+      "source": "The sound clip has no source audio."
+    },
+    "EditorAudio.Menu.CreateImpulseResponse": {
+      "source": "Create Impulse Response"
+    },
+    "EditorAudio.Menu.CreateImpulseResponseToolTip": {
+      "source": "Creates an impulse response asset from the selected sound clip."
+    },
     "EditorAudio.Menu.Play": {
       "source": "Play"
     },
@@ -838,6 +904,9 @@
     },
     "EditorAudio.Menu.RestartToolTip": {
       "source": "Restarts the selected sound."
+    },
+    "EditorAudio.Menu.Sound": {
+      "source": "Sound"
     },
     "EditorAudio.Menu.Stop": {
       "source": "Stop"
