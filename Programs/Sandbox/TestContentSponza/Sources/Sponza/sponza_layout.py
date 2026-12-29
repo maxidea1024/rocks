@@ -47,7 +47,7 @@ def layout():
             side("WallLowerDoor" if i in DOORS[name] else "WallLower", x)
             side("FloorUpper", x, FLOOR); side("Balustrade", x, FLOOR); side("ArchUpper", x, FLOOR); side("CeilingUpper", x, FLOOR)
             side("WallUpperDoor" if i in UPPER_DOORS[name] else "WallUpper", x, FLOOR)
-            side("WallTop", x, UPPER); side("Roof", x, UPPER + CROWN)
+            side("WallTop", x, UPPER); side("WallAttic", x, UPPER); side("Roof", x, UPPER + CROWN)
             if i in CURTAINS.get(name, {}):
                 mesh, cloth = CURTAINS[name][i]; side(mesh, x, 0, 0, cloth)
         for i in range(bays + 1):
@@ -58,7 +58,7 @@ def layout():
             side("Lantern", (i - (bays - 1) / 2) * BAY, 3.55, DEPTH / 2 + .15); side("Lantern", (i - (bays - 1) / 2) * BAY, FLOOR + 3.2, DEPTH / 2)
     for (x, y), yaw in CORNERS:
         for mesh, z in (("CornerLower", 0), ("VaultCorner", 0), ("FloorLowerCorner", 0), ("WallLowerCorner", 0), ("CornerUpper", FLOOR), ("FloorUpperCorner", FLOOR),
-                        ("CeilingUpperCorner", FLOOR), ("WallUpperCorner", FLOOR), ("CornerTop", UPPER), ("RoofCorner", UPPER + CROWN)):
+                        ("CeilingUpperCorner", FLOOR), ("WallUpperCorner", FLOOR), ("CornerTop", UPPER), ("WallAtticCorner", UPPER), ("RoofCorner", UPPER + CROWN)):
             put(mesh, (x, y, z), yaw)
     for i in range(LONG):
         for j in range(SHORT):

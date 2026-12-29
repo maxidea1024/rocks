@@ -1,0 +1,87 @@
+"""Looks for holes and flicker in the courtyard as it stands: faces that show their back, and faces of two pieces in one plane.
+
+Usage: blender -b --factory-startup -P check_sponza.py     (about a minute; the exit code is 1 when something is found)
+The engine draws and bakes one side of a face. A wall that shows its back is not seen, and light goes through it. Cycles
+draws both sides, so its pictures do not show this.
+"""
+import collections
+import math
+import pathlib
+import random
+import sys
+
+import bpy
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import sponza_layout as plan  # noqa: E402
+import sponza_parts as parts  # noqa: E402
+
+RAYS = 25000                                            # for each region
+FEW = 10                                                # rays that slip between the leaves of a capital
+PLANE = 6e-4                                            # metres between two faces that count as one plane
+BEHIND_THE_FLOOR = {("WallLower", "WallUpperDoor"), ("WallLowerDoor", "WallUpperDoor")}   # the sill of an upper door
+PROBES = [Vector(v).normalized() for v in ((.1, .2, 1), (1, .1, .2), (-1, .2, .1), (.2, 1, .1), (.1, -1, .2))]
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for _ in parts.pieces():
+    pass
+shapes = {ob.name: ([v.co.copy() for v in ob.data.vertices], [tuple(f.vertices) for f in ob.data.polygons]) for ob in bpy.data.collections["Sponza"].objects}
+places = plan.layout(); points, faces, owner = [], [], []
+for k, (name, at, yaw, _, _) in enumerate(places):
+    m = Matrix.Translation(at) @ Matrix.Rotation(math.radians(yaw), 4, "Z"); first = len(points)
+    points += [m @ v for v in shapes[name][0]]; faces += [tuple(first + i for i in f) for f in shapes[name][1]]; owner += [k] * len(shapes[name][1])
+tree = BVHTree.FromPolygons(points, faces)
+
+
+def title(face):
+    return places[owner[face]][0].removeprefix("SM_Sponza_")
+
+
+def shows_back(at, way):
+    _, normal, face, _ = tree.ray_cast(at, way)
+    return face is not None and normal.dot(way) > 1e-4
+
+
+def backs():
+    """Rays from the open places. A point inside a pot or a ball sees backs on nearly every side and does not count."""
+    x, y, d, rng, found = plan.HALF_X, plan.HALF_Y, plan.DEPTH, random.Random(1), collections.Counter(); where = {}
+    regions = {"court": ((.8 - x, x - .8), (.8 - y, y - .8), (.5, 11)), "above": ((-22, 22), (-14, 14), (15, 18)),
+               "arcade north": ((.4 - x - d, x + d - .4), (y + .8, y + d - .4), (.3, 2.6)), "arcade east": ((x + .8, x + d - .4), (-y, y), (.3, 2.6)),
+               "gallery north": ((.4 - x - d, x + d - .4), (y + .6, y + d - .4), (5.4, 8.2)), "gallery east": ((x + .6, x + d - .4), (-y, y), (5.4, 8.2))}
+    for region, box in regions.items():
+        for _ in range(RAYS):
+            at = Vector([rng.uniform(*side) for side in box]); up = rng.uniform(-1, 1); turn = rng.uniform(0, math.tau); flat = math.sqrt(1 - up * up)
+            way = Vector((flat * math.cos(turn), flat * math.sin(turn), up))
+            if shows_back(at, way) and sum(shows_back(at, probe) for probe in PROBES) < 3:
+                hit, _, face, _ = tree.ray_cast(at, way); key = region, title(face); found[key] += 1; where.setdefault(key, tuple(round(v, 2) for v in hit))
+    return [(f"{piece} shows its back from {region}", n, where[region, piece]) for (region, piece), n in found.most_common() if n > FEW]
+
+
+def is_covered(at, normal, face):
+    """True inside another piece, and where one lies on the face or closely over it."""
+    return shows_back(at + normal * .001, normal) or any(owner[f] != owner[face] and (n.dot(normal) < -.99 or (at + normal * .02 - p).dot(n) * (at - p).dot(n) < 0) for p, n, f, _ in tree.find_nearest_range(at, .02))
+
+
+def planes():
+    found = collections.Counter(); where = {}
+    for i, corners in enumerate(faces):
+        a, b, c = (points[j] for j in corners[:3]); normal = (b - a).cross(c - a)
+        if normal.length < 6e-4:
+            continue
+        normal.normalize(); middle = sum((points[j] for j in corners), Vector()) / len(corners)
+        for at in [middle, *(middle.lerp(points[j], .7) for j in corners[:4])]:
+            other = next((f for _, n, f, _ in tree.find_nearest_range(at, PLANE) if owner[f] != owner[i] and n.dot(normal) > .999), None)
+            if other is not None and not is_covered(at, normal, i):
+                key = tuple(sorted((title(i), title(other))))
+                if key not in BEHIND_THE_FLOOR:
+                    found[key] += 1; where.setdefault(key, tuple(round(v, 2) for v in at))
+    return [(f"{a} and {b} share a plane", n, where[a, b]) for (a, b), n in found.most_common()]
+
+
+problems = backs() + planes()
+for text, count, at in problems:
+    print(f"check_sponza.py: {text}: {count}, first at {at}")
+print(f"check_sponza.py: {len(places)} pieces, {len(faces)} faces, {len(problems)} problems")
+sys.exit(1 if problems else 0)

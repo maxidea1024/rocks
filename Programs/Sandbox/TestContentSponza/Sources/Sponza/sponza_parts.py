@@ -75,7 +75,7 @@ class Piece(lib.Part):
 
     def shell(self, quads, mat, hidden=()):
         """Faces of one closed shell. quads are lists of points; equal points become one vertex."""
-        verts = {}
+        verts, faces = {}, []
 
         def vert(p):
             key = tuple(round(v, 5) for v in p)
@@ -92,8 +92,11 @@ class Piece(lib.Part):
             if len(loop) < 3:
                 continue
             f = self.bm.faces.new(loop); f.material_index = self.slot(mat[i] if isinstance(mat, list) else mat)
+            faces.append(f)
             if i in hidden:
                 self.hidden.append(f)
+        # The quads may be wound either way: face_outwards turns whole shells and needs one winding in each.
+        bmesh.ops.recalc_face_normals(self.bm, faces=faces)
 
     def block(self, x, y, z, mat, bevel=.012, hide=()):
         """A box from ranges. hide names sides that touch a neighbour, such as '-z +x'; those boxes have no bevel."""
@@ -111,10 +114,10 @@ class Piece(lib.Part):
         self.shell([*quads, a, b[::-1]], mat, (*hide, *(() if ends else (n, n + 1))))
 
     def square_moulding(self, profile, mat, at=(0, 0), caps=True):
-        """A (half width, z) profile led round a square, listed upwards; the ends are closed."""
+        """A (half width, z) profile led round a square, listed upwards. caps closes both ends, neither (False) or the upper one ("top")."""
         rings = [[(at[0] + sx * r, at[1] + sy * r, z) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for r, z in profile]
         quads = [[p[i], p[(i + 1) % 4], q[(i + 1) % 4], q[i]] for p, q in zip(rings, rings[1:]) for i in range(4)]
-        n = len(quads); self.shell([*quads, rings[0][::-1], rings[-1]], mat, () if caps else (n, n + 1))
+        n = len(quads); self.shell([*quads, rings[0][::-1], rings[-1]], mat, (n,) if caps == "top" else () if caps else (n, n + 1))
 
     def turned(self, profile, mat, at=(0, 0, 0), sides=32, caps=(True, True)):
         """A (radius, z) profile revolved about the vertical, listed upwards; the ends are closed."""
@@ -197,10 +200,12 @@ class Piece(lib.Part):
 # ---------------------------------------------------------------- lower storey
 
 R = 1.25                                                # opening of the lower arches; the wall above a column is as wide as .7
+PROUD = .006                                            # keeps faces of two pieces out of one plane, where they would flicker
 THICK = .35                                             # half of the thickness of the lower arch wall
 
 
-def column(name, plinth, r0, r1, height, foot, capital, leaves):
+def column(name, plinth, r0, r1, height, foot, capital, leaves, half):
+    """half is half of the abacus: it must cover the foot of the wall that stands on it."""
     p = Piece(name); z = foot
     if foot:                                            # the gallery's columns stand on the pedestals of the balustrade
         p.square_moulding([(plinth + .035, 0), (plinth + .035, .10), (plinth, .14), (plinth, foot - .16), (plinth + .02, foot - .13), (plinth + .05, foot - .09), (plinth + .05, foot)], "Trim")
@@ -217,7 +222,7 @@ def column(name, plinth, r0, r1, height, foot, capital, leaves):
     for row, (count, share, wide) in enumerate(leaves):
         for i in range(count):
             p.leaf((0, 0, neck + .06 * k), math.tau * (i + .5 * row) / count, (capital - .16 * k) * share, wide, r1 * 1.0, r1 * (.18 + .16 * row), r1 * (.30 + .10 * row), "Marble")
-    top = height - .12 * k; half = r0 * 1.40
+    top = height - .12 * k
     for q in range(4):                                  # scrolls under the corners of the abacus
         a = math.pi / 4 + q * math.pi / 2; d = Vector((math.cos(a), math.sin(a), 0)); c = d * (half * 1.13) + Vector((0, 0, top - .075 * k))
         path = [c + (d * math.cos(t) + Vector((0, 0, 1)) * math.sin(t)) * (.068 * k * (1 - i / 26)) for i, t in enumerate(math.pi / 2 - v * .42 for v in range(23))]
@@ -227,11 +232,11 @@ def column(name, plinth, r0, r1, height, foot, capital, leaves):
 
 
 def column_lower():
-    return column("ColumnLower", 0, .30, .255, SPRING, 0, .62, ((8, .52, .185), (8, .86, .185)))
+    return column("ColumnLower", 0, .30, .255, SPRING, 0, .62, ((8, .52, .185), (8, .86, .185)), .42)
 
 
 def column_upper():
-    return column("ColumnUpper", .25, .175, .150, 2.6, 1.0, .40, ((8, .80, .110),))
+    return column("ColumnUpper", .25, .175, .150, 2.6, 1.0, .40, ((8, .80, .110),), .325)
 
 
 COURSE = [(0, -.30), (-.05, -.30), (-.07, -.27), (-.07, -.23), (-.10, -.20), (-.145, -.15), (-.16, -.11), (-.16, -.075), (-.19, -.06), (-.19, 0), (0, 0)]   # string course: (out of the wall, below the top)
@@ -280,8 +285,8 @@ def rib_lower():
         v.co = Vector((-v.co.y, v.co.x, v.co.z))
     p.block((-.21, .21), (DEPTH - .20, DEPTH), (.16, SPRING - .16), "Trim", 0, "+y -z +z")
     # The arch is deeper than the abacus of the column: a corbel carries the rest.
-    p.shell([[(x, y, z) for y, z in ((.30, SPRING), (.30, SPRING - .26), (.40, SPRING - .24), (.52, SPRING - .12), (.575, SPRING - .07), (.575, SPRING))][::d] for x, d in ((-.235, 1), (.235, -1))]
-            + [[(-.235, *a), (.235, *a), (.235, *b), (-.235, *b)] for a, b in (lambda q: list(zip(q, q[1:] + q[:1])))([(.30, SPRING), (.30, SPRING - .26), (.40, SPRING - .24), (.52, SPRING - .12), (.575, SPRING - .07), (.575, SPRING)])], "Trim", (2,))
+    p.shell([[(x, y, z) for y, z in ((.30, SPRING + PROUD), (.30, SPRING - .26), (.40, SPRING - .24), (.52, SPRING - .12), (.575, SPRING - .07), (.575, SPRING + PROUD))][::d] for x, d in ((-.235, 1), (.235, -1))]
+            + [[(-.235, *a), (.235, *a), (.235, *b), (-.235, *b)] for a, b in (lambda q: list(zip(q, q[1:] + q[:1])))([(.30, SPRING + PROUD), (.30, SPRING - .26), (.40, SPRING - .24), (.52, SPRING - .12), (.575, SPRING - .07), (.575, SPRING + PROUD)])], "Trim", (2,))
     for z0, profile in ((0, [(0, 0), (.05, 0), (.05, .10), (.02, .14), (0, .16)]), (SPRING - .16, [(0, 0), (.02, .02), (.05, .06), (.05, .13), (0, .16)])):
         ring = lambda d, z: [(-.21 - d, DEPTH, z0 + z), (-.21 - d, DEPTH - .20 - d, z0 + z), (.21 + d, DEPTH - .20 - d, z0 + z), (.21 + d, DEPTH, z0 + z)]
         rows = [ring(d, z) for d, z in profile]; quads = [[a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]] for a, b in zip(rows, rows[1:]) for i in range(4)]
@@ -356,6 +361,17 @@ def wall_corner(name, height):
     return p.done()
 
 
+def attic(name, corner):
+    """The outer wall between the gallery and the roof. Without it the sun shines on the open backs of the ceilings."""
+    p = Piece(name); a, b = DEPTH, DEPTH + WALL
+    if not corner:
+        p.block((-H, H), (a, b), (0, CROWN), "Plaster", 0, "-x +x -y -z +z")
+        return p.done()
+    plan = [(0, a), (a, a), (a, 0), (b, 0), (b, b), (0, b)]; low = [(x, y, 0) for x, y in plan]; high = [(x, y, CROWN) for x, y in plan]
+    p.shell([*[[low[i], low[(i + 1) % 6], high[(i + 1) % 6], high[i]] for i in range(6)], low[::-1], high], "Plaster", (0, 1, 2, 5, 6, 7))
+    return p.done()
+
+
 def slab(name, plan, z0, z1, mat, hide="-x +x +y -z", nosing=False):
     p = Piece(name); (x, y) = plan; p.block(x, y, (z0, z1), mat, 0, hide)
     if nosing:                                          # the step down to the court
@@ -366,27 +382,28 @@ def slab(name, plan, z0, z1, mat, hide="-x +x +y -z", nosing=False):
 def corner_lower():
     p = Piece("CornerLower")
     p.square_moulding([(.50, COURT - .02), (.50, .20), (.47, .25), (.45, .28), (.45, SPRING - .24), (.47, SPRING - .21), (.52, SPRING - .13), (.52, SPRING - .02), (.50, SPRING)], "Trim")
-    p.square_moulding([(.385, SPRING), (.385, FLOOR - .30), (.43, FLOOR - .24), (.52, FLOOR - .11), (.56, FLOOR - .06), (.56, FLOOR)], "Trim", caps=False)
+    p.square_moulding([(.395, SPRING), (.395, FLOOR - .30), (.43, FLOOR - .24), (.52, FLOOR - .11), (.56, FLOOR - .06), (.56, FLOOR + PROUD)], "Trim", caps="top")
     return p.done()
 
 
 def corner_upper():
     p = Piece("CornerUpper")
     p.square_moulding([(.36, 0), (.36, .10), (.33, .14), (.33, .86), (.35, .89), (.38, .93), (.38, 1.0), (.32, 1.02), (.32, 2.38), (.34, 2.41), (.39, 2.48), (.39, 2.57), (.37, 2.6)], "Trim")
-    p.square_moulding([(.285, 2.6), (.285, TOP - .30), (.33, TOP - .24), (.42, TOP - .11), (.46, TOP - .06), (.46, TOP)], "Trim", caps=False)
+    p.square_moulding([(.295, 2.6), (.295, TOP - .30), (.33, TOP - .24), (.42, TOP - .11), (.46, TOP - .06), (.46, TOP + PROUD)], "Trim", caps="top")
     return p.done()
 
 
 def corner_top():
     p = Piece("CornerTop"); z = CROWN
-    p.square_moulding([(.285, 0), (.285, z - .50), (.33, z - .46), (.33, z - .32), (.46, z - .20), (.60, z - .08), (.62, z)], "Trim", caps=False)
+    p.square_moulding([(.285, 0), (.285, z - .50), (.345, z - .47), (.44, z - .436), (.44, z - .29), (.46, z - .20), (.60, z - .08), (.62, z)], "Trim", caps=False)
     return p.done()
 
 
 def balustrade():
-    p = Piece("Balustrade"); x = H - .27
+    # The ends stand inside the pedestals and the top lies below theirs: faces in one plane flicker.
+    p = Piece("Balustrade"); x = H - .245
     p.block((-x, x), (-.13, .13), (0, .13), "Trim", 0, "-x +x -z")
-    rail = [(-.10, .82), (-.13, .85), (-.15, .88), (-.17, .92), (-.17, .97), (-.15, 1.0), (.15, 1.0), (.17, .97), (.17, .92), (.15, .88), (.13, .85), (.10, .82)]
+    rail = [(-.10, .82), (-.13, .85), (-.15, .88), (-.17, .92), (-.17, .955), (-.15, .985), (.15, .985), (.17, .955), (.17, .92), (.15, .88), (.13, .85), (.10, .82)]
     p.moulding(rail, -x, x, "Trim")
     shape = [(.062, 0), (.062, .035), (.044, .05), (.036, .075), (.050, .12), (.072, .19), (.076, .24), (.062, .31), (.040, .40), (.030, .48), (.028, .54), (.044, .56), (.044, .585), (.032, .60), (.040, .63), (.062, .65), (.062, .69)]
     for i in range(11):
@@ -399,7 +416,7 @@ def ceiling(name, x, y, corner=False):
     p = Piece(name); p.block(x, y, (TOP - .12, TOP), "Wood", 0, "-x +x -y +y +z")
     count = round((x[1] - x[0]) / .80)
     for i in range(count):
-        at = x[0] + (i + .5) * (x[1] - x[0]) / count; p.block((at - .075, at + .075), y, (TOP - .34, TOP - .12), "Wood", 0, "-y +y +z")
+        at = x[0] + (i + .5) * (x[1] - x[0]) / count; p.block((at - .075, at + .075), y, (TOP - .34, TOP - .12), "Wood", 0, "+z" if corner else "-y +y +z")
         for end, s in ((y[0], 1), (y[1], -1)):
             if not corner:
                 p.block((at - .06, at + .06), sorted((end, end + s * .32)), (TOP - .50, TOP - .34), "Wood", .02)
@@ -422,7 +439,7 @@ def wall_top():
         for i in range(rows):                            # slats of the shutter
             z = lo + .08 + (i + .5) * (hi - lo - .16) / rows
             p.box(((x0 + x1) / 2, f + .03, z), (x1 - x0 - .12, .012, .095), "Wood", 0, Matrix.Rotation(math.radians(-32), 3, "X"))
-        p.block((x0, x1), (f + .06, t), (lo, hi), "Wood", 0, "-x +x -z +z")
+        p.block(sorted((0, s * w)), (f + .06, t), (lo, hi), "Wood", 0, "-x +x -z +z")
     p.moulding([(-t, hi + .16), (-t - .09, hi + .16), (-t - .09, hi + .12), (-t - .05, hi + .08), (-t - .05, hi), (-t, hi)], -w - .19, w + .19, "Trim", True, (5,))
     p.moulding([(-t, lo), (-t - .11, lo), (-t - .11, lo - .06), (-t - .07, lo - .10), (-t, lo - .10)], -w - .22, w + .22, "Trim", True, (4,))
     z = CROWN; p.moulding([(-t, z - .52), (-t - .05, z - .52), (-t - .05, z - .46), (-t - .07, z - .44), (-t - .07, z - .32), (-t - .20, z - .30), (-t - .20, z - .20), (-t - .26, z - .16), (-t - .33, z - .08), (-t - .35, z - .06), (-t - .35, z), (-t, z)], -H, H, "Trim", hide=(11,))
@@ -453,17 +470,17 @@ def roof():
     p = Piece("Roof"); far = DEPTH + WALL; long = (far + .68) / math.cos(PITCH); up = (far + .62) * math.tan(PITCH)
     p.shell([[(-H, -.62, 0), (H, -.62, 0), (H, -.62, .05), (-H, -.62, .05)], [(-H, -.62, .05), (H, -.62, .05), (H, far, .05 + up), (-H, far, .05 + up)],
              [(-H, far, 0), (-H, far, .05 + up), (H, far, .05 + up), (H, far, 0)], [(-H, -.62, 0), (-H, far, 0), (H, far, 0), (H, -.62, 0)],
-             [(-H, -.62, 0), (-H, -.62, .05), (-H, far, .05 + up), (-H, far, 0)], [(H, -.62, 0), (H, far, 0), (H, far, .05 + up), (H, -.62, .05)]], "RoofTile", (4, 5))
+             [(-H, -.62, 0), (-H, -.62, .05), (-H, far, .05 + up), (-H, far, 0)], [(H, -.62, 0), (H, far, 0), (H, far, .05 + up), (H, -.62, .05)]], "RoofTile")
     n = 14; tiles(p, [-H + (i + .5) * BAY / n for i in range(n)], [long] * n); return p.done(50)
 
 
 def roof_corner():
     """The hip over a corner: two slopes that meet on the diagonal."""
-    p = Piece("RoofCorner"); far = DEPTH + WALL; rise = math.tan(PITCH); e = -.62; up = .05 + (far - e) * rise
+    p = Piece("RoofCorner"); far = DEPTH + WALL; rise = math.tan(PITCH); e = -.62; up = .04 + (far - e) * rise   # a little thinner than the roofs that it runs under
     a, b, c, d = (e, e), (far, e), (far, far), (e, far)
-    low = {k: (*k, 0) for k in (a, b, c, d)}; top = {a: (*a, .05), b: (*b, .05), c: (*c, up), d: (*d, .05)}
+    low = {k: (*k, .01) for k in (a, b, c, d)}; top = {a: (*a, .04), b: (*b, .04), c: (*c, up), d: (*d, .04)}
     p.shell([[top[a], top[b], top[c]], [top[a], top[c], top[d]], [low[a], low[d], low[c], low[b]], *[[low[u], low[v], top[v], top[u]] for u, v in ((a, b), (b, c), (c, d), (d, a))]], "RoofTile")
-    p.tube([(e - .05, e - .05, .12), (far, far, up + .06)], .09, "RoofTile", 12)
+    p.tube([(e - .05, e - .05, .12), (far, far, up + .07)], .09, "RoofTile", 12)
     return p.done(50)
 
 
@@ -618,6 +635,7 @@ def pieces():
                               balustrade, wall_upper, wall_upper_door, wall_top, corner_top, roof, roof_corner, court_floor, curtain, curtain_tied, planter, well, lantern, ball))
     yield slab("FloorLower", ((-H, H), (0, DEPTH)), -.17, 0, "Paver", "-x +x +y -y -z", True); yield slab("FloorLowerCorner", ((0, DEPTH), (0, DEPTH)), -.17, 0, "Paver", "-x +x +y -y -z")
     # The vaults hide the underside of the gallery.
-    yield slab("FloorUpper", ((-H, H), (-.25, DEPTH)), -.30, 0, "Paver", "-x +x +y -y -z"); yield slab("FloorUpperCorner", ((0, DEPTH), (0, DEPTH)), -.30, 0, "Paver", "-x +x +y -y -z")
+    yield slab("FloorUpper", ((-H, H), (-THICK, DEPTH)), -.30, 0, "Paver", "-x +x +y -y -z"); yield slab("FloorUpperCorner", ((0, DEPTH), (0, DEPTH)), -.30, 0, "Paver", "-x +x +y -y -z")
     yield wall_corner("WallLowerCorner", FLOOR); yield wall_corner("WallUpperCorner", TOP)
+    yield attic("WallAttic", False); yield attic("WallAtticCorner", True)
     yield ceiling("CeilingUpper", (-H, H), (.25, DEPTH)); yield ceiling("CeilingUpperCorner", (0, DEPTH), (0, DEPTH), True)

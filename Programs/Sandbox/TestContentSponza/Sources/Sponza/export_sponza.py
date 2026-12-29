@@ -25,7 +25,7 @@ HEADER = HERE.parents[4] / "Engine/Source/Developer/IgnisCommandlets/Tests/Sponz
 DENSITY = 16                                            # texels per metre; charts fill about half of a map
 FILL = .5
 # Pieces that no point of view comes near.
-COARSE = {"SM_Sponza_Roof": .3, "SM_Sponza_RoofCorner": .3, "SM_Sponza_CeilingUpper": .7, "SM_Sponza_CeilingUpperCorner": .7}
+COARSE = {"SM_Sponza_WallAttic": .2, "SM_Sponza_WallAtticCorner": .2, "SM_Sponza_Roof": .3, "SM_Sponza_RoofCorner": .3, "SM_Sponza_CeilingUpper": .7, "SM_Sponza_CeilingUpperCorner": .7}
 LEAST, MOST, BUDGET = 32, 512, 4_000_000                # texels of all the pieces that stand still
 
 
