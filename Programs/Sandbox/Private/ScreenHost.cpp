@@ -876,6 +876,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.renderPath = render::RenderPathSetting();
     out.editorView = host.editorView_;
     out.viewMode = host.viewMode_;
+    out.showVolumeLightmapSamples = host.volumeLightmapSamples_;
     // 카메라가 앞 프레임과 이어지지 않으면 시간 누적을 버린다(게임 카메라의 cameraCut, 카메라 경로
     // --camera-path cut·cut-reference — 29.9절 RS6d3). 카메라 경로의 cut은 장면 view에 들어간 것만
     // 알린다(ScreenPathCutLog — 월드 화면 시험이 요구한다).

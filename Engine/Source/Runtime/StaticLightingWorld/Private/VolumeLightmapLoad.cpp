@@ -10,12 +10,12 @@ namespace rocks {
 
 namespace volume_lightmap_load_cpp {
 
-// layers_의 차례다.
+// layers_의 차례다. 벽돌 층은 PackedVolumeLayer의 차례 그대로 이어진다.
 inline constexpr usize IndirectionLayer = 0;
-inline constexpr usize AmbientLayer = 1;
-inline constexpr usize SkyLayer = 2;
-inline constexpr usize ShadowingLayer = 3;
-inline constexpr usize FirstShLayer = 4;
+inline constexpr usize FirstBrickLayer = 1;
+inline constexpr usize FirstShLayer = FirstBrickLayer + 1;
+inline constexpr usize SkyLayer = FirstShLayer + VolumeLightmapShLayerCount;
+inline constexpr usize ShadowingLayer = SkyLayer + 1;
 
 } // namespace volume_lightmap_load_cpp
 
@@ -25,7 +25,7 @@ VolumeLightmapLoad::VolumeLightmapLoad(Allocator& allocator) noexcept
 
 Result<SharedPtr<VolumeLightmapLoad>>
 VolumeLightmapLoad::Start(Allocator& allocator, AssetManager& manager,
-                          const VolumeLightmapFound& found) noexcept {
+                          const VolumeLightmapFound& found, BulkReadPriority priority) noexcept {
     using Started = Result<SharedPtr<VolumeLightmapLoad>>;
     if (!found.IsFound() || found.lease == nullptr) {
         return Started::Failure(ErrorCode::InvalidArgument);
@@ -41,7 +41,7 @@ VolumeLightmapLoad::Start(Allocator& allocator, AssetManager& manager,
         return Started::Failure(opened.Error());
     }
 
-    if (auto read = load->Read(manager, load); !read) {
+    if (auto read = load->Read(manager, load, priority); !read) {
         load->Cancel();
         return Started::Failure(read.Error());
     }
@@ -67,18 +67,45 @@ Result<void> VolumeLightmapLoad::Open(AssetManager& manager,
     }
 
     lease_ = Move(lease.Value());
-    const auto setLayer = [this](usize index, const VolumeLightmapLayer& layer) noexcept {
-        layers_[index].view.format = layer.Format();
-        layers_[index].source = layer.data;
-    };
-    setLayer(IndirectionLayer, data.indirection);
-    setLayer(AmbientLayer, data.ambientVector);
-    setLayer(SkyLayer, data.skyBentNormal);
-    setLayer(ShadowingLayer, data.directionalLightShadowing);
-    for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
-        setLayer(FirstShLayer + index, data.shCoefficients[index]);
+    const bool isPacked = found.packed != nullptr;
+    layers_[IndirectionLayer].format = data.indirection.Format();
+    sources_[0].data = isPacked ? *found.packed : data.indirection.data;
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        const VolumeLightmapLayer& layer = PackedVolumeLayer(data, index);
+        layers_[FirstBrickLayer + index].format = layer.Format();
+        if (!isPacked) {
+            sources_[FirstBrickLayer + index].data = layer.data;
+        }
     }
 
+    if (auto resolved = Resolve(manager); !resolved) {
+        return resolved;
+    }
+
+    if (!isPacked) {
+        for (usize index = 0; index < LayerCount; ++index) {
+            layers_[index].texels = sources_[index].bytes;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 층의 크기의 합이 bulk의 크기와 같은 것은 몫을 읽을 때 보았다(ReadLightingPart).
+    Span<const uint8> rest = sources_[0].bytes;
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        const auto size = static_cast<usize>(PackedVolumeLayer(data, index).data.rawBytes);
+        if (size > rest.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        layers_[FirstBrickLayer + index].texels = rest.Left(size);
+        rest = rest.Slice(size, rest.Size() - size);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> VolumeLightmapLoad::Resolve(AssetManager& manager) noexcept {
     Result<void> resolved = Result<void>::Success();
     usize streamedBytes = 0;
     const auto opened = manager.With(lease_, [&](ObjectHandle) noexcept {
@@ -95,14 +122,14 @@ Result<void> VolumeLightmapLoad::Open(AssetManager& manager,
             return;
         }
 
-        for (Layer& layer : layers_) {
-            if (layer.source.IsEmpty()) {
+        for (Source& source : sources_) {
+            if (source.data.IsEmpty()) {
                 continue;
             }
 
-            auto bytes = borrowed.Value()->BulkBytes(layer.source);
+            auto bytes = borrowed.Value()->BulkBytes(source.data);
             if (bytes) {
-                layer.view.texels = bytes.Value();
+                source.bytes = bytes.Value();
                 continue;
             }
 
@@ -112,9 +139,9 @@ Result<void> VolumeLightmapLoad::Open(AssetManager& manager,
                 return;
             }
 
-            layer.isStreamed = true;
-            layer.offset = streamedBytes;
-            streamedBytes += static_cast<usize>(layer.source.rawBytes);
+            source.isStreamed = true;
+            source.offset = streamedBytes;
+            streamedBytes += static_cast<usize>(source.data.rawBytes);
         }
     });
     if (!opened) {
@@ -129,10 +156,10 @@ Result<void> VolumeLightmapLoad::Open(AssetManager& manager,
         return sized;
     }
 
-    for (Layer& layer : layers_) {
-        if (layer.isStreamed) {
-            layer.view.texels = Span<const uint8>(buffer_.Data() + layer.offset,
-                                                  static_cast<usize>(layer.source.rawBytes));
+    for (Source& source : sources_) {
+        if (source.isStreamed) {
+            source.bytes = Span<const uint8>(buffer_.Data() + source.offset,
+                                             static_cast<usize>(source.data.rawBytes));
         }
     }
 
@@ -140,45 +167,46 @@ Result<void> VolumeLightmapLoad::Open(AssetManager& manager,
 }
 
 Result<void> VolumeLightmapLoad::Read(AssetManager& manager,
-                                      const SharedPtr<VolumeLightmapLoad>& self) noexcept {
+                                      const SharedPtr<VolumeLightmapLoad>& self,
+                                      BulkReadPriority priority) noexcept {
     uint32 count = 0;
-    for (const Layer& layer : layers_) {
-        count += layer.isStreamed ? 1u : 0u;
+    for (const Source& source : sources_) {
+        count += source.isStreamed ? 1u : 0u;
     }
 
     remaining_.Store<platform::MemoryOrder::Relaxed>(count);
-    for (Layer& layer : layers_) {
-        if (!layer.isStreamed) {
+    for (Source& source : sources_) {
+        if (!source.isStreamed) {
             continue;
         }
 
-        auto bulk = manager.OpenStreamedBulk(lease_, layer.source);
+        auto bulk = manager.OpenStreamedBulk(lease_, source.data);
         if (!bulk) {
             return Result<void>::Failure(bulk.Error());
         }
 
-        layer.owner = self;
-        const Span<uint8> destination(buffer_.Data() + layer.offset,
-                                      static_cast<usize>(layer.source.rawBytes));
+        source.owner = self;
+        const Span<uint8> destination(buffer_.Data() + source.offset,
+                                      static_cast<usize>(source.data.rawBytes));
         // 손잡이가 파일을 쥐므로 StreamedBulk는 읽기를 시작한 뒤 놓아도 된다.
-        auto handle = bulk.Value().Read(0, destination, BulkReadPriority::Normal, &OnRead, &layer);
+        auto handle = bulk.Value().Read(0, destination, priority, &OnRead, &source);
         if (!handle) {
-            layer.owner.Reset();
+            source.owner.Reset();
             return Result<void>::Failure(handle.Error());
         }
 
-        layer.handle = Move(handle.Value());
+        source.handle = Move(handle.Value());
     }
 
     return Result<void>::Success();
 }
 
 void VolumeLightmapLoad::OnRead(void* context, const BulkReadResult& result) noexcept {
-    Layer& layer = *static_cast<Layer*>(context);
+    Source& source = *static_cast<Source*>(context);
     // 이 함수가 끝날 때까지 객체를 쥔다. 쓰는 쪽이 이미 놓았으면 여기서 사라진다.
-    const SharedPtr<VolumeLightmapLoad> self = Move(layer.owner);
+    const SharedPtr<VolumeLightmapLoad> self = Move(source.owner);
     ErrorCode error = result.error;
-    if (error == ErrorCode::None && result.bytes != layer.source.rawBytes) {
+    if (error == ErrorCode::None && result.bytes != source.data.rawBytes) {
         error = ErrorCode::CorruptData;
     }
 
@@ -198,8 +226,8 @@ VolumeLightmapLoad::State VolumeLightmapLoad::Poll() noexcept {
         return State::Loading;
     }
 
-    for (Layer& layer : layers_) {
-        layer.handle = BulkReadHandle();
+    for (Source& source : sources_) {
+        source.handle = BulkReadHandle();
     }
 
     return Error() == ErrorCode::None ? State::Ready : State::Failed;
@@ -210,20 +238,20 @@ ErrorCode VolumeLightmapLoad::Error() const noexcept {
 }
 
 void VolumeLightmapLoad::Cancel() noexcept {
-    for (Layer& layer : layers_) {
-        layer.handle.Cancel();
+    for (Source& source : sources_) {
+        source.handle.Cancel();
     }
 }
 
 VolumeLightmapView VolumeLightmapLoad::View() const noexcept {
     using namespace volume_lightmap_load_cpp;
     VolumeLightmapView view = header_;
-    view.indirection = layers_[IndirectionLayer].view.texels;
-    view.ambientVector = layers_[AmbientLayer].view;
-    view.skyBentNormal = layers_[SkyLayer].view;
-    view.directionalLightShadowing = layers_[ShadowingLayer].view;
+    view.indirection = layers_[IndirectionLayer].texels;
+    view.ambientVector = layers_[FirstBrickLayer];
+    view.skyBentNormal = layers_[SkyLayer];
+    view.directionalLightShadowing = layers_[ShadowingLayer];
     for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
-        view.shCoefficients[index] = layers_[FirstShLayer + index].view;
+        view.shCoefficients[index] = layers_[FirstShLayer + index];
     }
 
     return view;

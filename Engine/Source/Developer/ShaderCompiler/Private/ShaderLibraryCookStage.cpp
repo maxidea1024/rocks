@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <HostConfig/HostSettings.h>
+#include <Platform/Clock.h>
 #include <ShaderCompiler/CurrentShaderHost.h>
 #include <ShaderCompiler/ShaderNugget.h>
 #include <ShaderCompiler/ShaderWorkerLocation.h>
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <TargetProfiles/TargetProfile.h>
+#include <Task/WorkerScheduler.h>
 
 // 셰이더 라이브러리 비에셋 산출물 단계(Docs/Design/ShaderSystem 16.1절 SSD44–SSD46)다. 규칙은 공개
 // 헤더 주석을 따른다.
@@ -33,6 +35,8 @@ constexpr char WorkerDirectoryName[] = "ShaderWorkers";
 constexpr char PreviewFormatId[] = "GLES31_PC";
 // 문자열 저장소 byte 수(경로 builder 인라인)다.
 constexpr usize StageInlineBytes = 512;
+// 로그의 시간 단위(ms)다.
+constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
 
 // 원천이 넘긴 머티리얼 셰이더 묶음의 사본이다(16.5절 SSD87).
 struct OwnedBundle {
@@ -223,10 +227,12 @@ public:
             return prepared;
         }
 
+        const uint64 collectStart = platform::MonotonicNanoseconds();
         if (auto collected = CollectBundles(); !collected) {
             return collected;
         }
 
+        collectNanoseconds_ = platform::MonotonicNanoseconds() - collectStart;
         return CookFormats();
     }
 
@@ -510,6 +516,7 @@ private:
 
     // 5–8. 형식마다 라이브러리를 만들고 재사용·게시한다.
     Result<void> CookFormats() noexcept {
+        const uint64 start = platform::MonotonicNanoseconds();
         ShaderCompileManager manager(ManagerConfig(cache_));
         if (auto started = manager.Start(); !started) {
             manager.Shutdown();
@@ -529,7 +536,9 @@ private:
             }
         }
 
+        const ShaderCompileProgress progress = manager.Progress();
         manager.Shutdown();
+        LogTimes(progress, platform::MonotonicNanoseconds() - start);
         if (!result) {
             return result;
         }
@@ -553,6 +562,25 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 단계 시간을 로그 한 줄로 남긴다(16.6절 SSD107). 실행마다 다른 값이라 쿠킹 보고서에는 넣지
+    // 않는다. libraries는 관리자 시작부터 마지막 형식까지이고, 관리자의 네 시간(verify 대조의
+    // 관리자는 빼고)을 뺀 나머지가 job 만들기·라이브러리 쓰기·대조다.
+    void LogTimes(const ShaderCompileProgress& progress, uint64 libraryNanoseconds) noexcept {
+        Log::Info(LogShaderLibraryCook,
+                  "Shader library cook times for {Profile}: {Jobs} jobs, {Hits} cache hits, "
+                  "{Workers} scheduler workers; material bundles {Collect} ms, libraries "
+                  "{Libraries} ms (prepare {Prepare} ms, lookup {Lookup} ms, compile {Compile} ms, "
+                  "publish {Publish} ms)",
+                  request_.profile->id.View(), progress.total, progress.cacheHits,
+                  request_.scheduler != nullptr ? request_.scheduler->Stats().workerCount : 0u,
+                  collectNanoseconds_ / NanosecondsPerMillisecond,
+                  libraryNanoseconds / NanosecondsPerMillisecond,
+                  progress.prepareNanoseconds / NanosecondsPerMillisecond,
+                  progress.lookupNanoseconds / NanosecondsPerMillisecond,
+                  progress.compileNanoseconds / NanosecondsPerMillisecond,
+                  progress.publishNanoseconds / NanosecondsPerMillisecond);
     }
 
     ShaderLibraryCookDesc Desc(const ShaderFormatSnapshot* const* format,
@@ -803,6 +831,8 @@ private:
     Array<MaterialShaderBundle> bundles_;
     MaterialShaderBundleSourceTable* bundleTable_ = nullptr;
     bool project_ = false;
+    // 머티리얼 묶음을 모은 시간이다(로그).
+    uint64 collectNanoseconds_ = 0;
     NuggetCache* cache_ = nullptr;
     char engine_[StagePathBytes] = {};
     char formats_[StagePathBytes] = {};

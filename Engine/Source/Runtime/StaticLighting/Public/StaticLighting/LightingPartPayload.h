@@ -35,6 +35,9 @@ public:
     // 스레드에서나 부른다. 오류: ReadLightingPart와 같다. 실패하면 몫은 빈다.
     Result<void> Read(Span<const uint8> bytes, Span<const BulkDataRef> bulk) noexcept;
 
+    // 인스턴스와 atlas를 버리고 나머지(볼륨)만 남긴다. World에 넘기기 전에만 부른다.
+    void DropLightmaps() noexcept;
+
     // 몫이 든 레벨 패키지의 lease를 맡긴다. 깊이 맵과 볼륨 byte를 이것으로 읽는다. lease를 가지면
     // 게임 스레드에서 소멸시킨다.
     void SetPackage(AssetLease package) noexcept;

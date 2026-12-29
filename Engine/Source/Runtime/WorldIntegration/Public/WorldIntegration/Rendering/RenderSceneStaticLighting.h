@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
@@ -111,8 +112,14 @@ public:
     }
 
     // 기다리는 것 전부다: 등록부가 아직 올리지 못한 자료, 준비 중인 atlas와 볼륨(반사·sky light
-    // capture가 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다.
+    // capture가 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다. 셀의
+    // 볼륨은 capture가 기다리지 않으므로 따로 센다.
     uint32 PendingLoads() const noexcept;
+
+    // 올라오기를 기다리는 셀의 볼륨 라이트맵 수다.
+    uint32 PendingCellVolumes() const noexcept {
+        return volumes_.PendingCellVolumes();
+    }
 
 private:
     enum class DataState : uint8 {
@@ -138,6 +145,9 @@ private:
         DataState state = DataState::Waiting;
         // 스트리밍 셀의 몫이다.
         bool isCell = false;
+        // 다시 구운 파일의 새 판을 기다리는 지난 자료다(LevelLightingRegistry::IsOutdated).
+        // 등록부가 인스턴스와 광원에 빈 답을 주므로 sky light와 볼륨도 쓰지 않는다.
+        bool isOutdated = false;
         // 자료의 atlas가 모두 같은 품질이다.
         bool highQuality = true;
         // LevelLightingData::atlases 순이다. 놓았거나 잡지 못했으면 비어 있다.
@@ -146,20 +156,26 @@ private:
         bool isSeen = false;
     };
 
-    // 등록부에서 사라진 자료를 놓고 새 자료를 잡는다. 쓰던 자료(셀의 몫 제외)를 놓았으면 참이다.
+    // 등록부에서 사라진 자료를 놓고 새 자료를 잡는다. 쓰던 자료(셀의 몫 제외)를 놓았거나, 지난
+    // 자료가 되어 쓰지 않게 됐거나 다시 쓰게 됐으면 참이다.
     bool Synchronize(const World& world, const LevelLightingRegistry* registry,
                      RenderSceneConnection& connection) noexcept;
     void Acquire(ObjectHandle level, uint64 serial, Span<const LightingAtlasTextures> atlases,
-                 bool isCell, RenderSceneConnection& connection) noexcept;
+                 bool isCell, bool isOutdated, RenderSceneConnection& connection) noexcept;
     // 기다리는 자료의 상태를 다시 보고, 쓰기 시작한 자료를 change에 적는다.
     void Poll(const RenderSceneConnection& connection, RenderSceneLightingChange& change) noexcept;
     static void Release(Data& data, RenderSceneConnection& connection) noexcept;
-    // 지금 쓰는 자료인가다. 준비되었고, 셀의 몫이면 주 Level의 자료도 준비되었다.
+    // 지금 쓰는 자료인가다. 준비되었고, 지난 자료가 아니고, 셀의 몫이면 주 Level의 자료도
+    // 준비되었다.
     bool IsUsed(const Data& data) const noexcept;
     const Data* FindUsed(uint64 serial) const noexcept;
+    // data_의 자리를 다시 적는다. 용량은 Acquire가 잡아 두었다.
+    void IndexData() noexcept;
 
     Allocator& allocator_;
     Array<Data> data_;
+    // 등록 번호로 data_의 자리를 찾는다.
+    HashMap<uint64, uint32> dataNumbers_;
     RenderSceneVolumeLightmaps volumes_;
     // 마지막 Prepare가 쓰기 시작한 셀이다.
     Array<ObjectHandle> readyCells_;
@@ -169,7 +185,7 @@ private:
     bool hasLeaving_ = false;
     // 주 Level의 자료가 올라왔지만 쓸 수 없다(준비 전이거나 실패).
     bool isMainUnready_ = false;
-    // 등록부가 기다리는 자료 수다(LevelLightingRegistryStats::pending).
+    // 등록부가 기다리는 자료 수다(LevelLightingRegistryStats의 pending과 outdated).
     uint32 pendingData_ = 0;
 };
 

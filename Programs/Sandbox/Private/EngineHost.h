@@ -224,6 +224,10 @@ struct EngineHostOptions {
     // TextureStreamingCapture::WriteReport). 그 프레임에 스트리밍이 가라앉아 있지 않으면 실행
     // 실패(1)다. captureAfterSceneReady가 있어야 한다.
     const char* textureStreamingReport = nullptr;
+    // 볼륨 라이트맵의 표본을 구로 보인다(`--volume-lightmap-samples` —
+    // Docs/Design/Ignis 14.17.7절). 볼륨은 장면이 준비된 뒤에도 올라올 수 있으므로,
+    // captureAfterSceneReady와 함께 쓰면 장면이 기다리는 것이 없을 때부터 K를 센다.
+    bool volumeLightmapSamples = false;
     // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
     // 있어야 한다 — Main이 확인한다).
     EnginePadInjection padInjections[MaxEnginePadInjections] = {};

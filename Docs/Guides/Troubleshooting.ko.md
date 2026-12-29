@@ -47,8 +47,10 @@
 | 굽은 벽이 넓은 판을 이어 붙인 것처럼 각져 보인다 | 3.10 |
 | 빨리 돌 때 유리에 비친 글자가 번진다 | 3.11 |
 | 기본 머티리얼을 입힌 평평한 바닥에 자잘한 줄무늬가 있다 | 3.12 |
-| Polyte 메시의 normal map이 점점이 엉뚱한 쪽으로 밝다 | 3.13 |
-| 변위를 켠 Polyte 메시의 일부가 사라지고 "Polyte culling lists are full"이 나온다 | 3.14 |
+| 같은 장면을 두 번 그렸는데 화소 값이 조금씩 다르다(다층 머티리얼 저장) | 3.13 |
+| subsurface profile을 꽂은 표면이 다층 저장에서만 산란하지 않는다 | 3.14 |
+| Polyte 메시의 normal map이 점점이 엉뚱한 쪽으로 밝다 | 3.15 |
+| 변위를 켠 Polyte 메시의 일부가 사라지고 "Polyte culling lists are full"이 나온다 | 3.16 |
 | SVOTI를 켜면 프레임이 몇 분의 1로 떨어진다 | 4.1 |
 | SVOTI에서 큰 물체가 검거나, 실내에 햇빛이 새거나, 금속에 톱니 경계가 있다 | 4.2 |
 | SVOTI를 켜면 빠른 물체와 그 둘레가 심하게 깜박인다 | 4.3 |
@@ -67,6 +69,9 @@
 | 하드웨어 광선이 맞은 자리가 검다 | 5.7 |
 | D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다 | 5.8 |
 | 병합한 뒤 메시의 뒷면이나 그림자가 특정 화면에서만 사라진다 | 5.9 |
+| 새 pass의 셰이더는 컴파일되는데 렌더러가 열리지 않는다 | 5.10 |
+| OpenGL ES 형식에서만 정점·픽셀 셰이더가 컴파일되지 않는다 | 5.11 |
+| 엔진 셰이더는 모두 쿠킹되는데 프로젝트를 쿠킹하면 입자 머티리얼만 실패한다 | 5.12 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -111,6 +116,8 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
+| 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
+| 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.38 |
@@ -289,14 +296,29 @@
 - **교훈:** 월드 위치를 내림해 무늬를 만들면 경계에 놓인 면을 시험한다.
 - **스펙:** [머티리얼 11장](../Design/MaterialSystem/11-CompilePreviewReload.ko.md) 11.3절 EC4b.
 
-### 3.13 Polyte 메시의 normal map이 점점이 엉뚱한 쪽으로 밝다
+### 3.13 같은 장면을 두 번 그렸는데 화소 값이 조금씩 다르다(다층 머티리얼 저장)
+
+- **조건:** 다층 GBuffer(`DeferredLayered`)에서 두 프레임을 화소마다 견줄 때다. 단층 저장에서는 같다.
+- **원인:** 다층 저장은 확산색과 F0를 7·7·6 bit로 줄이며 dither를 넣고, 그 무늬가 프레임 번호를 8로 나눈 나머지에 따라 바뀐다.
+- **고침:** 견주는 두 프레임의 번호를 8의 배수만큼 띄운다. 허용 오차를 넓히지 않는다. CPU 기준값과 견줄 때는 줄이는 반올림도 CPU에서 똑같이 셈한다.
+
+### 3.14 subsurface profile을 꽂은 표면이 다층 저장에서만 산란하지 않는다
+
+- **조건:** MFP 입력을 잇지 않고 subsurface profile만 꽂은 slab이다. 단층 저장에서는 산란한다.
+- **원인:** 번역기가 그 slab에 산란 표지(`SurfaceFeature::Sss`)를 켜지 않아, 셰이더의 `LimitSlabFeatures`가 산란을 지웠다.
+- **확인한 방법:** 장면 LS의 구운 조명 비교에서 평균 차이 0.0424가 나왔다. 산란을 뺀 CPU 계산이 같은 값을 냈다. 고친 뒤 D3D12 하드웨어와 WARP에서 통과했다.
+- **고침:** `LowerSurfaceSlab`이 profile이 있는 slab에 표지를 켠다. 번역 규칙이 바뀌므로 머티리얼을 다시 쿠킹해야 화면에 나온다.
+- **아니었던 것:** 저장 형식의 반올림. 차이의 절반만 설명됐다.
+- **스펙:** [MaterialSystem 개정 207](../Design/MaterialSystem/18-Revisions.ko.md).
+
+### 3.15 Polyte 메시의 normal map이 점점이 엉뚱한 쪽으로 밝다
 
 - **증상:** 매끈한 구에 normal map을 입히면 특정한 방향의 띠에서만 정점 둘레가 줄무늬처럼 틀린다. 보통 메시는 멀쩡하다.
 - **원인:** 저장한 tangent는 법선에 수직인 축에서 잰 각이다. 그 축은 법선의 x와 z 가운데 큰 쪽으로 고르는데, 팔면체 격자에는 둘의 크기가 똑같은 법선이 많다. float로 풀어 견주면 쿠킹한 코드와 셰이더가 서로 다른 축을 골랐다.
 - **고침:** 양쪽이 격자의 정수로 견준다(`PolyteTangentFrameOf`, `PolyteSwapsTangentAxes`, `PolyteBuildVersion` 4).
 - **스펙:** [Polyte 3장](../Design/Polyte/03-CookedData.ko.md), PYD69.
 
-### 3.14 변위를 켠 Polyte 메시의 일부가 사라지고 "Polyte culling lists are full"이 나온다
+### 3.16 변위를 켠 Polyte 메시의 일부가 사라지고 "Polyte culling lists are full"이 나온다
 
 - **조건:** 점광원 그림자처럼 `near`가 아주 작은 화면이 여럿일 때 심하다.
 - **원인:** 화면 뒤에 있는 변은 깊이가 `near`로 눌려 화면에서 아주 긴 변으로 셈해졌고, 끝까지 나뉘었다. 구 두 개가 patch 252만 개를 요구해 기본 목록(`render.polyte.max_patches`, 100만 개)을 넘었다.
@@ -457,6 +479,21 @@
 - **원인:** 두 세션이 `RenderInstanceFlags`의 같은 비트에 다른 뜻을 넣었다. 병합은 충돌 없이 끝나고 컴파일도 된다. 뒷면 그리기와 지형의 Polyte 전용이 모두 비트 27이었다.
 - **확인한 방법:** `ObjectShadow_BackFacesAreDrawnEverywhere`가 실패했다. 두 상수를 나란히 놓고 봤다.
 - **고침:** 뒷면 그리기를 `RenderInstanceDesc::drawBackFaces` 필드로 옮겼다. 비트 32개는 이제 모두 찼다. 새 플래그는 필드로 둔다.
+
+### 5.10 새 pass의 셰이더는 컴파일되는데 렌더러가 열리지 않는다
+
+- **원인:** 셰이더가 읽는 버퍼의 이름이 그 pass의 바인딩 목록에 없었다. 셰이더 컴파일은 이것을 보지 않고, 파이프라인을 만들 때 실패한다.
+- **고침:** pass의 바인딩 목록에 버퍼 이름을 더한다. 새 GPU pass를 더하면 컴파일 통과로 끝내지 말고 장치(WARP라도 된다)로 렌더러를 한 번 연다.
+
+### 5.11 OpenGL ES 형식에서만 정점·픽셀 셰이더가 컴파일되지 않는다
+
+- **원인:** 우리 OpenGL ES 경로의 정점·픽셀 셰이더는 구조화 버퍼와 raw 버퍼를 읽지 못한다. compute 셰이더만 읽는다.
+- **고침:** 두 단계에서 읽는 버퍼는 `Buffer<uint>` 같은 typed 버퍼로 만든다. 원소 수가 장치의 한도를 넘지 않는지도 본다.
+
+### 5.12 엔진 셰이더는 모두 쿠킹되는데 프로젝트를 쿠킹하면 입자 머티리얼만 실패한다
+
+- **원인:** 머티리얼 pass가 `varyings.instanceIndex`를 직접 읽었다. sprite와 ribbon의 정점 입력에는 이 값이 없다. mesh 입자에는 있지만 GPU Scene의 행이 아니라서, 컴파일돼도 다른 물체의 행을 읽는다.
+- **고침:** 정점 입력마다 다른 값은 그 정점 입력이 주는 함수로 얻는다. 머티리얼 셰이더를 고치면 EngineTests의 `MaterialParticleSupply_Compile`로 정점 입력을 모두 컴파일해 본다.
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -697,6 +734,7 @@
 
 - **원인 하나:** `Loc` 글의 `'{Name}'`은 인자가 아니라 글자 `{Name}`이다(ICU 규칙). 넘긴 인자가 쓰이지 않아 끝난다. 작은따옴표를 보이려면 `''{Name}''`으로 쓴다.
 - **원인 둘:** 여러 글을 함수 하나로 만들면서 어떤 글이 쓰지 않는 인자까지 넘겼다. 글마다 쓰는 인자만 넘긴다.
+- **미리 찾기:** `RocksCommandlet text-check`가 `Format` 호출의 인자 이름을 글과 견줘 오류로 알린다. 따라가지 못한 호출은 `--formats`로 볼 수 있다. 배포 빌드(Release)는 끝나지 않고 Error 로그를 남긴 뒤 계속한다.
 - **헷갈리는 것:** `Log::Error`의 글은 다른 규칙이라 `'{Name}'`이 맞다.
 
 ### 7.24 Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다
@@ -756,11 +794,26 @@
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
 
+### 7.33 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다
+
+- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 끝에서 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
+- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 소유 모듈 검사는 컴파일이 모두 끝난 뒤 실제 include 기록으로 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b).
+- **확인한 방법:** plan-only, 문법 검사, policy는 모두 통과했다. 이 셋으로는 찾을 수 없고 네이티브 빌드에서만 나온다.
+- **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
+
+### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
+
+- **증상:** `UiWindowHost_AccessibilityClientPressesAButton`이 한 번 끝났고, 다시 돌리면 통과했다.
+- **원인:** 시험용 이벤트 기록 객체(`Win64AccessibilityEvents`)의 `Close`가 `Array::Reset`을 불렀다. `Reset`은 원소만 지우고 저장소는 남긴다. UIA 스레드가 이 객체의 마지막 참조를 늦게 놓으면 저장소가 시험의 할당자보다 오래 남는다.
+- **확인한 방법:** 덤프의 할당자 `stats_`에 160 byte 할당 하나가 남아 있었다. 기록 하나가 40 byte이고 첫 할당이 네 칸이라 크기가 맞는다.
+- **고침:** `Close`가 `Array::Empty`로 저장소까지 돌려준다. OS가 참조를 늦게 놓는 상황은 `PlatformWindow_AccessibilityClosedEventsKeepNoStorage`가 만든다.
+- **같은 실수를 피하려면:** 할당자보다 오래 살 수 있는 객체(COM, 다른 스레드가 쥔 참조)가 배열을 비울 때는 `Reset`이나 `Clear`가 아니라 `Empty`를 쓴다.
+
 ### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
 
 - **증상:** 컴파일 오류 없이 이 한 줄만 남기고 빌드가 실패한다. 다시 돌리거나 `--jobs`를 낮춰도 같은 자리에서 실패한다. 2026-12-29 뒤의 도구는 앞에 `Link action for … exceeded its 20-minute time limit.`처럼 어느 action인지 적는다.
-- **원인:** 컴파일이 아니라 링크가 5분 제한을 넘긴 것으로 보인다(짐작 — 옛 오류에는 action 이름이 없다). 링크도 `clang-cl`로 돌아서 오류에는 컴파일러 이름만 나왔다. HDD에서 쿠킹이 작은 파일을 많이 쓰는 동안 EngineTests의 링크(실행 파일 400 MB, PDB 1.5 GB)가 밀렸다.
-- **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
+- **원인:** 컴파일이 아니라 링크가 5분 제한을 넘겼다. 링크도 `clang-cl`로 돌아서 오류에는 컴파일러 이름만 나왔다. HDD에서 쿠킹이 작은 파일을 많이 쓰는 동안 EngineTests의 링크(실행 파일 400 MB, PDB 1.5 GB)가 밀렸다.
+- **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 제한을 20분으로 늘린 도구로 다시 빌드하니 같은 링크가 411초 만에 끝났다(쿠킹이 없을 때 — `action-report.json`의 `EngineTests:link`). 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
 - **고침:** 링크의 제한을 20분으로 늘리고, 시간 초과 오류에 action 종류와 출력 파일, 제한 시간을 넣었다. 그래도 넘기면 같은 디스크를 쓰는 쿠킹이나 다른 빌드가 끝난 뒤 다시 빌드한다. 이미 컴파일한 것은 다시 쓴다. 오류가 `Compile action`이면 링크가 아니라 그 소스나 묶음이 오래 걸린 것이다.
 - **스펙:** [유니티 빌드·PCH 설계](../Design/UnityBuildPch.ko.md) 13.1절.
 
@@ -858,7 +911,7 @@
 
 ### 8.10 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다
 
-- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
+- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal — Release는 Error 로그 뒤 계속), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
 - **다른 원인:** 조건으로 패턴을 고르면서(`Text::Format(shared ? A : B, {…})`) 한쪽 패턴에만 있는 인자를 함께 넘겨도 똑같이 멈춘다. 인자가 다른 패턴은 `Text::Format`을 따로 부른다. 고르는 패턴마다 그 문구를 띄우는 시험을 둔다.
 

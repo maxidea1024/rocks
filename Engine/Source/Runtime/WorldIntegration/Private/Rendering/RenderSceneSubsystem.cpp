@@ -2257,8 +2257,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Span<const render::RenderSparseVolumeTextureRequest>(requests.Value().Data(), request);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
-    // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
-    out.pendingLoads = PendingLoads();
+    // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1). 셀의 볼륨은 capture가
+    // 기다리지 않는다.
+    out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
     if (auto built = staticLighting_.BuildChanges(arena, out); !built) {
         return built;
     }
@@ -4128,7 +4129,8 @@ void RenderSceneSubsystem::ClearStationaryLightOverlap() noexcept {
 }
 
 uint32 RenderSceneSubsystem::PendingLoads() const noexcept {
-    return PendingPrimitives() + staticLighting_.PendingLoads();
+    return PendingPrimitives() + staticLighting_.PendingLoads() +
+           staticLighting_.PendingCellVolumes();
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {

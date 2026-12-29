@@ -640,6 +640,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRecord::lightingVolume",
+      "id": "a39a14d42d94410bb8706c4a2639671b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRecord::name",
       "id": "6a854b8a95904759a8bc5f61562d8608",
       "aliases": [],

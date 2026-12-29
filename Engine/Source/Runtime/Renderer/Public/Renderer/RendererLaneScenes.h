@@ -163,6 +163,12 @@ public:
         return renderer_;
     }
 
+    // scene의 볼륨 라이트맵이 지금 쓰는 벽돌과 조각의 수다(진단 —
+    // RendererGpu::VolumeLightmapStatsOf). 없는 장면이면 모두 0이다.
+    VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept {
+        return gpu_.VolumeLightmapStatsOf(scene);
+    }
+
     // 외부 업스케일러마다 이 장치에서 쓸 수 있는가다(Renderer 50.5절). Open이 채운다. 렌더 lane
     // 전용이다: 게임 lane에 보일 호스트는 Open 뒤에 값을 옮겨 둔다.
     //
