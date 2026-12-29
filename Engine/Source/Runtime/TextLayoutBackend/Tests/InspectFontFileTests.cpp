@@ -169,8 +169,10 @@ TEST(InspectFontFile_RejectsBrokenFaces) {
             REQUIRE(file.ready && file.HideTable(tag));
             CHECK(Inspect(file, faces) == ErrorCode::CorruptData && faces.IsEmpty());
         }
-
-        FontFile file(path);
+    }
+    {
+        // CFF 글꼴의 글리프 수는 maxp가 아니라 CFF 테이블에서 오므로 TrueType 글꼴로만 본다.
+        FontFile file(RobotoPath);
         Array<text::FontFaceInfo> faces(file.allocator);
         REQUIRE(file.ready && file.ClearGlyphCount());
         CHECK(Inspect(file, faces) == ErrorCode::CorruptData && faces.IsEmpty());

@@ -809,6 +809,9 @@ public abstract class TestsModule : ModuleRules
         ["ScriptPrefab"] = ["AssetRuntime"],
         ["ScriptStreaming"] = ["AssetRuntime"],
         ["ScriptGame"] = ["AssetRuntime"],
+        // The font asset and font cook tests load cooked font packages with the manager test support (FontManagerRig.h).
+        ["Font"] = ["AssetRuntime"],
+        ["FontTools"] = ["AssetRuntime"],
         ["UiWidget"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["SubtitleUi"] = ["AssetRuntime"],
