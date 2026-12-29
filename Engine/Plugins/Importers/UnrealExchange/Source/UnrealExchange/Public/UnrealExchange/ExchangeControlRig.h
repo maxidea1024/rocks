@@ -14,8 +14,9 @@
 
 // 교환 Control Rig(UE UControlRigBlueprint, UControlRigRuntimeAsset) → ControlRig
 // 변환이다(Docs/Design/UnrealExchange 27.4절). 임포터 unreal_control_rig가 문서를 검사한 뒤 값을
-// 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수를 옮긴다. 노드는
-// 옮기지 않고 빈 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
+// 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수, 이벤트
+// 그래프를 옮긴다. 옮기지 못한 노드가 있으면 이벤트의 실행 줄을 끊는다(27.9절). 그래프가 없어도 빈
+// 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
 //
 //   ExchangeControlRigInput input{&asset, &options->references, &context.Registry(),
 //                                 context.Access()};
@@ -24,6 +25,8 @@
 //   if (auto built = rig.Build(input, failure); !built) { ... }
 //   return rig.Write(context.Registry(), context.Access(), output);
 namespace rocks {
+
+class ControlRigDocumentNodeRegistry;
 
 // 경고와 오류의 detail이다. 모르는 settings 키는 ExchangeUnknownSettingDetail을 쓴다.
 enum class ExchangeControlRigRow : uint32 {
@@ -56,6 +59,10 @@ struct ExchangeControlRigInput {
     // Name pool이 있어야 한다.
     ObjectRegistry* registry = nullptr;
     ObjectAccessContext access{};
+    // 그래프를 만들고 확인할 때 쓰는 노드의 등록표다. Update를 마친 것이고 이름 pool이 registry의
+    // 것과 같아야 한다. null이면 등록표를 새로 만든다. 노드가 많아 비싸므로 rig를 여럿 읽을 때는
+    // 하나를 함께 쓴다.
+    const ControlRigDocumentNodeRegistry* documentNodes = nullptr;
 };
 
 // 스레드: Registry의 소유 스레드 전용이다. 복사하지 않는다.
@@ -68,17 +75,18 @@ public:
     // 덤프를 읽는다. 한 객체에 한 번만 부른다.
     //
     // 경고(detail은 ExchangeControlRigRow, 무엇인지는 로그에 남는다): Rocks에 없는 요소,
-    // 메타데이터, 커넥터 규칙, 변수 타입, 그래프, 모듈을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
-    // UnsupportedSetting. references에 없는 미리 보기 메시와 본의 에셋을 비움 —
-    // MissingUnrealDependency. UE 편집기에서만 쓰는 컨트롤 설정과 모듈 rig의 미리 보기 요소는
-    // 로그에만 남긴다.
+    // 메타데이터, 커넥터 규칙, 변수 타입, 함수, 모듈을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
+    // UnsupportedSetting. 옮기지 못한 노드 — UntranslatedRigNode(detail은 ExchangeRigNodeProblem).
+    // 그 때문에 이벤트의 실행 줄을 끊음 — RigDisabled(detail은 그런 노드의 수). references에 없는
+    // 미리 보기 메시와 본의 에셋을 비움 — MissingUnrealDependency. UE 편집기에서만 쓰는 컨트롤
+    // 설정과 모듈 rig의 미리 보기 요소는 로그에만 남긴다.
     //
     // 오류(failure의 코드 / 오류): 호출 계약(asset이나 registry가 없음, Control Rig가 아님, 두 번
     // 부름) InvalidSource / InvalidArgument, 덤프의 형식 CorruptBundle / CorruptData. 할당 실패는
     // 코드 없이 OutOfMemory다.
     Result<void> Build(const ExchangeControlRigInput& input, ExchangeMeshFailure& failure) noexcept;
 
-    // output(ControlRig)의 모든 값을 바꾼다. 그래프는 빈 주 그래프 하나이고 프로그램은 비운다. 읽은
+    // output(ControlRig)의 모든 값과 그래프를 바꾸고 프로그램은 비운다. 읽은
     // 값을 옮기므로 Build 뒤 한 번만 부른다. 오류: output이 ControlRig가 아니거나 쓸 수 없음,
     // Registry 오류, OutOfMemory. 실패하면 일부만 쓴 상태로 남을 수 있다.
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,

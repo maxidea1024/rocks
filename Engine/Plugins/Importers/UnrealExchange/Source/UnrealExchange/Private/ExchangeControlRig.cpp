@@ -262,7 +262,7 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
 
         const exchange_detail::ExchangeRigGraphConversionInput conversionInput{
             graphs,         types,         elementNames, graphVariables,
-            out.variables_, out.document_, out.layout_};
+            out.variables_, out.document_, out.layout_,  input.documentNodes};
         exchange_detail::ExchangeRigGraphConversion conversion(*this, conversionInput);
         return conversion.Run();
     }

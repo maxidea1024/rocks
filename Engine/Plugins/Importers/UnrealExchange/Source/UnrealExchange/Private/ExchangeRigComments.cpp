@@ -61,9 +61,11 @@ Result<void> ExchangeRigComments::AddSource(uint32 node) noexcept {
     const JsonValue size = Member(source.json, "size");
     const bool hasSize = size.IsArray() && size.Size() == 2;
     const JsonValue color = Member(source.json, "color");
-    const LinearColor shown(
-        ReadFloat(Member(color, "R"), 1.0f), ReadFloat(Member(color, "G"), 1.0f),
-        ReadFloat(Member(color, "B"), 1.0f), ReadFloat(Member(color, "A"), 1.0f));
+    const bool hasColor = color.IsArray() && color.Size() == 4;
+    const LinearColor shown =
+        hasColor ? LinearColor(ReadFloat(color.At(0), 1.0f), ReadFloat(color.At(1), 1.0f),
+                               ReadFloat(color.At(2), 1.0f), ReadFloat(color.At(3), 1.0f))
+                 : LinearColor::White();
     return Add(node, SourceRole, text, source.position,
                Vec2(hasSize ? ReadFloat(size.At(0), NoteWidth) : NoteWidth,
                     hasSize ? ReadFloat(size.At(1), NoteHeight) : NoteHeight),

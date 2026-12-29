@@ -81,8 +81,9 @@ Result<void> WriteVariable(ExchangeRigAssembly& assembly) noexcept {
 }
 
 const ExchangeRigRule* FindRule(StringView type) noexcept {
-    for (const Span<const ExchangeRigRule> rules :
-         {ExchangeRigFlowRules(), ExchangeRigArrayRules(), ExchangeRigValueRules()}) {
+    const Span<const ExchangeRigRule> groups[] = {ExchangeRigFlowRules(), ExchangeRigArrayRules(),
+                                                  ExchangeRigValueRules()};
+    for (const Span<const ExchangeRigRule> rules : groups) {
         for (const ExchangeRigRule& rule : rules) {
             if (rule.type == type) {
                 return &rule;

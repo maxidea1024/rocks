@@ -66,7 +66,7 @@ Result<void> ExchangeRigGraphConversion::Run() noexcept {
 
     auto ready = order_.Build();
     ready = ready ? FindOffsets() : Move(ready);
-    ready = ready ? nodes_.Update() : Move(ready);
+    ready = ready && input_.documentNodes == nullptr ? ownNodes_.Update() : Move(ready);
     if (!ready) {
         return ready;
     }

@@ -35,6 +35,8 @@ struct ExchangeRigGraphConversionInput {
     // 빈 주 그래프와 그 배치만 들어 있다.
     nodegraph::GraphDocument& document;
     nodegraph::GraphDocumentLayout& layout;
+    // ExchangeControlRigInput::documentNodes다.
+    const ControlRigDocumentNodeRegistry* documentNodes = nullptr;
 };
 
 // 덤프의 이벤트 그래프를 Rocks의 주 그래프로 옮긴다(Docs/Design/UnrealExchange 27.6절–27.9절).
@@ -54,7 +56,8 @@ public:
           source_(context.allocator), order_(source_, context.allocator),
           failures_(context.allocator), offsets_(context.allocator),
           values_(context.names, input.elementNames),
-          nodes_(context.allocator, context.names, EngineRigNodes()) {
+          ownNodes_(context.allocator, context.names, EngineRigNodes()),
+          nodes_(input.documentNodes != nullptr ? *input.documentNodes : ownNodes_) {
     }
 
     ExchangeRigGraphConversion(const ExchangeRigGraphConversion&) = delete;
@@ -110,7 +113,9 @@ private:
     ExchangeRigFailures failures_;
     Array<Vec2> offsets_;
     ExchangeRigValueReader values_;
-    ControlRigDocumentNodeRegistry nodes_;
+    // 받은 등록표가 없을 때만 채운다.
+    ControlRigDocumentNodeRegistry ownNodes_;
+    const ControlRigDocumentNodeRegistry& nodes_;
 };
 
 } // namespace rocks::exchange_detail

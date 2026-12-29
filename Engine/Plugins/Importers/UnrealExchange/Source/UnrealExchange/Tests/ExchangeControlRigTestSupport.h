@@ -82,7 +82,8 @@ struct ControlRigText {
 //   REQUIRE(attempt.Clean());
 struct ControlRigAttempt {
     ControlRigAttempt(ControlRigImportScene& scene, const ControlRigText& text,
-                      Span<const JsonEdit> edits = {}) noexcept
+                      Span<const JsonEdit> edits = {},
+                      const ControlRigDocumentNodeRegistry* documentNodes = nullptr) noexcept
         : source(scene.allocator), document(scene.allocator), asset(scene.allocator),
           references(scene.allocator), rig(scene.allocator) {
         StringBuilder<> made(scene.allocator);
@@ -108,7 +109,7 @@ struct ControlRigAttempt {
         asset.state = ExchangeAssetState::Ready;
         asset.settings = document.Root().Find("settings");
         asset.data = document.Root().Find("data");
-        input = {&asset, &references, &scene.Registry(), scene.Access()};
+        input = {&asset, &references, &scene.Registry(), scene.Access(), documentNodes};
         error = rig.Build(input, failure).Error();
     }
 
