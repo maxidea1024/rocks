@@ -35,6 +35,12 @@ public:
     // 그림 영역이다(이 요소의 좌표).
     Box2<float> PlotBounds() const noexcept;
 
+    // 더한 차례로 index번째 눈금의 글자를 그리는지다. 자리가 좁으면 글자가 겹치지 않게 솎는다.
+    bool IsMarkShown(usize index) const noexcept;
+    // index번째 눈금 글자의 상자다(이 요소의 좌표).
+    Box2<float> MarkBounds(usize index) const noexcept;
+    usize MarkCount() const noexcept;
+
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
@@ -56,7 +62,8 @@ protected:
                       const SharedPtr<const SoundAnalyzers>& analyzers, TextLiteral name) noexcept;
     ~SoundAnalyzerView() noexcept override;
 
-    // position(0에서 1)에 눈금선을 긋고 text를 적는다. 오류: 글자와 할당의 오류.
+    // position(0에서 1)에 눈금선을 긋고 text를 적는다. 한 축의 눈금은 자리 차례로 더한다. 오류:
+    // 글자와 할당의 오류.
     Result<void> AddMark(MarkSide side, float position, const Text& text) noexcept;
     // 아래 칸 오른쪽 끝에 글자 하나를 둔다. 다시 부르면 바꾼다.
     Result<void> SetCornerText(const Text& text) noexcept;
@@ -74,9 +81,19 @@ private:
         MarkSide side = MarkSide::Left;
         float position = 0.0f;
         SharedPtr<ui::TextLabel> label;
+        bool lineShown = true;
+        bool textShown = true;
     };
 
     void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+    // 보이는 글자다. 숨긴 글자도 재야 넓어졌을 때 다시 보이므로 그리기에서만 뺀다.
+    Span<const SharedPtr<ui::Element>> PaintChildren() const noexcept override;
+    Vec2 MarkPosition(const Mark& mark, const Box2<float>& plot) const noexcept;
+    // step개마다 하나씩 두면 이 축의 눈금이 겹치지 않는지다. text면 글자 상자를, 아니면 선 사이의
+    // 최소 간격을 본다.
+    bool MarksFit(bool left, bool text, usize step, const Box2<float>& plot) const noexcept;
+    // 겹치지 않는 가장 촘촘한 간격으로 이 축의 선과 글자를 보인다. 글자가 있으면 선도 있다.
+    void ThinMarks(bool left, const Box2<float>& plot) noexcept;
     Result<SharedPtr<ui::TextLabel>> AddLabel(const Text& text) noexcept;
 
     Allocator& allocator_;
@@ -84,6 +101,8 @@ private:
     SharedPtr<const SoundAnalyzers> analyzers_;
     TextLiteral name_;
     Array<Mark> marks_;
+    // 그릴 글자다. 배치가 다시 채운다.
+    Array<SharedPtr<ui::Element>> shownLabels_;
     SharedPtr<ui::TextLabel> corner_;
     float labelGap_ = ui::ChartStyle{}.axisLabelGap;
     uint64 shownRevision_ = 0;

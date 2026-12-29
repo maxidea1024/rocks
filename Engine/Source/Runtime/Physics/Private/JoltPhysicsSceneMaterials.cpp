@@ -4,6 +4,8 @@
 #include "JoltPhysicsSceneSupport.h"
 #include "PhysicsLog.h"
 
+#include <Core/Math/IntersectionDistance.h>
+
 // clang-format off
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/Body.h>
@@ -22,16 +24,9 @@ constexpr uint32 HitCorners = TriangleMeshIndicesPerTriangle;
 // 모서리 차례다. 잎이 삼각형 메시가 아니면 거짓이다.
 bool HitTriangle(const JPH::Body& body, const JPH::SubShapeID& subShape, const JPH::RVec3& origin,
                  Vec3d (&corners)[HitCorners]) noexcept {
-    // 잎까지 내려가며 배율을 모은다. 거울상 배율이면 Jolt가 뒤의 두 꼭짓점을 바꿔 준다.
-    JPH::TransformedShape leaf = body.GetTransformedShape();
+    // 거울상 배율이면 Jolt가 뒤의 두 꼭짓점을 바꿔 준다.
     JPH::SubShapeID path = subShape;
-    while (leaf.mShape->GetType() == JPH::EShapeType::Compound ||
-           leaf.mShape->GetType() == JPH::EShapeType::Decorated) {
-        JPH::SubShapeID rest;
-        leaf = leaf.GetSubShapeTransformedShape(path, rest);
-        path = rest;
-    }
-
+    const JPH::TransformedShape leaf = LeafTransformedShapeAt(body.GetTransformedShape(), path);
     if (leaf.mShape->GetSubType() != JPH::EShapeSubType::Mesh) {
         return false;
     }
@@ -54,8 +49,8 @@ bool HitTriangle(const JPH::Body& body, const JPH::SubShapeID& subShape, const J
     return true;
 }
 
-// 원점의 무게중심 좌표다. 0 이상이고 합이 1이다(원점이 반올림으로 삼각형을 벗어나면 자른다).
-// 넓이가 없는 삼각형이면 거짓이다.
+// 원점에 가장 가까운 삼각형 위 점의 무게중심 좌표다. 0 이상이고 합이 1이다. 접촉점은 고른 삼각형을
+// 1 cm까지 벗어날 수 있다(4.5.1절). 넓이가 없는 삼각형이면 거짓이다.
 bool OriginWeights(const Vec3d (&corners)[HitCorners], Vec3d& weights) noexcept {
     const Vec3d first = corners[1] - corners[0];
     const Vec3d second = corners[2] - corners[0];
@@ -65,8 +60,16 @@ bool OriginWeights(const Vec3d (&corners)[HitCorners], Vec3d& weights) noexcept 
         return false;
     }
 
-    weights.y = math::Max(Dot(Cross(-corners[0], second), normal) / area, 0.0);
-    weights.z = math::Max(Dot(Cross(first, -corners[0]), normal) / area, 0.0);
+    const auto closest =
+        TryClosestPoint(Triangle<double>(corners[0], corners[1], corners[2]), Vec3d::Zero());
+    if (!closest) {
+        return false;
+    }
+
+    // 최근접점은 삼각형 위라 자르기는 반올림만 다룬다.
+    const Vec3d offset = closest.Value() - corners[0];
+    weights.y = math::Max(Dot(Cross(offset, second), normal) / area, 0.0);
+    weights.z = math::Max(Dot(Cross(first, offset), normal) / area, 0.0);
     weights.x = math::Max(1.0 - weights.y - weights.z, 0.0);
     const double sum = weights.x + weights.y + weights.z;
     if (!(sum > 0.0) || !math::IsFinite(sum)) {

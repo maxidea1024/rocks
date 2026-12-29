@@ -40,7 +40,8 @@ struct HitResult {
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d impactPoint;
     // 쓸고 간 형상 쪽 법선이다(line은 impactNormal과 같다).
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d normal;
-    // 맞은 표면의 바깥 법선이다.
+    // 맞은 표면의 바깥 법선이다. 구·캡슐 sweep이 모서리에 닿으면 접촉점의 면 가운데 sweep에 가장
+    // 맞서는 면의 법선이다(normal은 모서리에서 형상 쪽으로 기운다 — PhysicsModule 4.5.1절).
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d impactNormal;
     // 시작·시도한 끝이다.
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d traceStart;

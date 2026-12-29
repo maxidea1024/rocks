@@ -234,7 +234,7 @@ PC02(질의 결과를 x64와 비교)는 플랫폼별 실행이 필요해 PH3c의
 - **수집기**: Rocks `CastRayCollector`가 hit마다 body 층으로 막음 여부를 다시 계산한다.
   - Test는 첫 막음에서 끝낸다.
   - First는 가장 가까운 막음 하나를 고른다. 같은 fraction이면 칸 번호가 작은 것이다(PMD10). early-out은 그 fraction의 다음 float(`NextUp`)로 둔다 — 같은 fraction의 다른 body도 비교하기 위해서다.
-  - All은 모두 모으되, 막음이 생기면 early-out을 그 다음 float로 줄인다. 끝난 뒤 가장 가까운 막음 하나만 남기고, 그보다 먼 hit와 다른 막음은 버린다. 정렬은 time 오름차순, 같은 time이면 겹침이 앞, 그다음 칸 번호 순이다(UE `CollisionConversions.cpp:500–528·930–939`, PMD10).
+  - All은 모두 모으되, 막음이 생기면 early-out을 그 다음 float로 줄인다(버려질 수 있는 형상 hit로는 줄이지 않는다 — 4.5.3절). 끝난 뒤 가장 가까운 막음 하나만 남기고, 그보다 먼 hit와 다른 막음은 버린다. 정렬은 time 오름차순, 같은 time이면 겹침이 앞, 그다음 칸 번호, 깊은 시작 겹침 순이다(UE `CollisionConversions.cpp:500–528·930–939`, PMD10).
   - ObjectTypes All은 모든 hit를 겹침으로 모아 자르지 않고, 결과의 `blockingHit`을 참으로 둔다(4.4절 3). 겹침으로 모으므로 `ignoreTouches`가 그 hit를 버리고 `ignoreBlocks`는 버리지 않는다(UE `CollisionQueryFilterCallback.cpp:36–38·160–168`).
   - 무시 목록의 null handle은 건너뛴다(UE `AddIgnoredActor`도 null을 넣지 않는다).
 - **결과 변환**(UE `ConvertQueryImpactHit` — `CollisionConversions.cpp:366–445`):
@@ -292,8 +292,8 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 - 길이 0은 Jolt `CollideShape`(분리 거리 0)로 겹침을 모아 모두 시작 겹침으로 다룬다. Jolt cast의 길이 0 처리에 기대지 않는다.
 
 **결과 변환**:
-- 시작 겹침(UE `ConvertOverlappedShapeToImpactHit` — `CollisionConversions.cpp:582–671`): `time` 0, `distance` 0, `location` = 시작, `impactPoint` = 맞은 body 쪽 MTD 접촉점, `normal` = `impactNormal` = 형상을 밀어낼 방향(Jolt −penetration axis), `penetrationDepth` = MTD 깊이다. MTD 방향을 못 구하면 +Z·0이다.
-- 그 밖: `time` = fraction, `location` = 시작 + time·(끝 − 시작), `impactPoint` = 접촉점이다. `normal`은 쓸고 간 형상 쪽 법선(−penetration axis)이다. `impactNormal`은 UE `FindGeomOpposingNormal`(`CollisionConversions.cpp:115–140`)이다: 구·캡슐 질의가 상자 body를 맞히면 상자 로컬 축 가운데 `normal` 성분이 있는 면들 중 sweep 방향에 가장 맞서는 면의 법선(ChaosCore `AABB::FindGeometryOpposingNormal`), 그 밖(상자 질의, 구·캡슐 body)은 `normal` 그대로다.
+- 시작 겹침(UE `ConvertOverlappedShapeToImpactHit` — `CollisionConversions.cpp:582–671`): `time` 0, `distance` 0, `location` = 시작, `impactPoint` = 맞은 body 쪽 MTD 접촉점, `normal` = `impactNormal` = 형상을 밀어낼 방향(Jolt −penetration axis), `penetrationDepth` = MTD 깊이다. heightfield는 법선이 맞은 삼각형의 앞면 법선이다(4.5.2절). MTD 방향을 못 구하면 +Z·0이다.
+- 그 밖: `time` = fraction, `location` = 시작 + time·(끝 − 시작), `impactPoint` = 접촉점이다. `normal`은 쓸고 간 형상 쪽 법선(−penetration axis)이다. `impactNormal`은 UE `FindGeomOpposingNormal`(`CollisionConversions.cpp:115–140`)이다: 구·캡슐 질의가 상자 body를 맞히면 상자 로컬 축 가운데 `normal` 성분이 있는 면들 중 sweep 방향에 가장 맞서는 면의 법선(ChaosCore `AABB::FindGeometryOpposingNormal`), 메시·heightfield·볼록이면 고른 면의 법선(4.5.1절), 그 밖(상자 질의, 구·캡슐 body)은 `normal` 그대로다.
 
 **시험**(`PhysicsSweepTests.cpp`):
 - PA08 sweep: 구를 바닥으로 쓸면 `impactNormal`·`normal`이 +Z이고, `location.z`는 반경이다.
@@ -307,7 +307,7 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 **PH3c1 리뷰 반영(2026-11-26).** 치명 0, 중요 2, 경미 7.
 - `impactNormal`을 UE `FindGeomOpposingNormal` 규칙으로 바꿨다(위). 가장 가까운 면을 고르는 Jolt `GetSurfaceNormal`은 모서리에서 UE와 다른 면을 골랐다.
 - 회전 quaternion은 정규화해 쓰고, 0·비유한이면 hit 없음이다. Jolt 회전 assert(Fatal)를 막는다.
-- Jolt 허용 오차 안의 분리(fraction 0, 부호 있는 깊이 < 0)는 시작 겹침이 아니라 time 0의 일반 hit다. 분리로 믿는 거리는 1 mm까지다(2026-12-25). 깊이 파묻힌 채 시작하면 Jolt의 EPA가 드물게 뒤집힌 축을 돌려주는데, fraction 0은 두 형상이 닿았다는 뜻이므로 이것은 시작 겹침이다. 이때 축은 쓰지 않고 MTD를 못 구한 겹침(+Z·0)으로 돌려준다. 깊이를 0으로 보므로 밀어낼 수 있는 다른 시작 겹침이 먼저다. `ComputePenetration`도 같다.
+- Jolt 허용 오차 안의 분리(fraction 0, 부호 있는 깊이 < 0)는 시작 겹침이 아니라 time 0의 일반 hit다. 분리로 믿는 거리는 1 mm까지다(2026-12-25). 깊이 파묻힌 채 시작하면 Jolt의 EPA가 드물게 뒤집힌 축을 돌려주는데, fraction 0은 두 형상이 닿았다는 뜻이므로 이것은 시작 겹침이다. 이때 축은 쓰지 않고 MTD를 못 구한 겹침(+Z·0)으로 돌려준다. 평평한 메시·heightfield에서 뒤집힌 축이 나오던 것은 Jolt의 활성 모서리 보정 때문이었고 개정 141에서 껐다(4.5.2절). heightfield와 중심이 삼각형 평면 위인 형상은 축이 없어도 앞면 법선을 준다(4.5.3절). 깊이를 0으로 보므로 밀어낼 수 있는 다른 시작 겹침이 먼저다. `ComputePenetration`도 같다.
 - MTD가 없을 때의 대체 법선은 UE와 같다: 겹침은 −trace 방향, 막음은 +Z다.
 - 질의 형상은 stack에 만든다(질의마다 힙에 할당하지 않는다).
 - Cylinder는 World가 hit 없음으로 돌려준다(All도 오류가 아니다). (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
