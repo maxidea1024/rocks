@@ -844,12 +844,15 @@ TEST(UiRender_LaneRendererReplacesExternalTextures) {
               ErrorCode::NotFound);
         CHECK(user.HandleOf(external.Value()) == before);
 
+        // 같은 handle과 크기로 불러도 내용이 바뀐 것으로 센다(늦게 올라온 mip).
         const uint64 content = user.TextureContentRevision(external.Value());
         REQUIRE(user.UpdateExternalTexture(external.Value(), before, 8, 4));
-        CHECK(user.TextureContentRevision(external.Value()) == content);
+        CHECK(user.HandleOf(external.Value()) == before);
+        const uint64 refreshed = user.TextureContentRevision(external.Value());
+        CHECK(refreshed > content);
         REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32));
         CHECK(user.HandleOf(external.Value()) == after);
-        CHECK(user.TextureContentRevision(external.Value()) > content);
+        CHECK(user.TextureContentRevision(external.Value()) > refreshed);
         auto described = user.DescribeTexture(external.Value());
         REQUIRE(described);
         CHECK(described.Value().width == 16 && described.Value().height == 32);
