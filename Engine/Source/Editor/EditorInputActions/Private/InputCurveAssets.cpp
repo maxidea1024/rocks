@@ -40,10 +40,10 @@ struct CurveSlotName {
 };
 
 constexpr CurveSlotName CurveSlotNames[] = {
-    {&GeneratedType<input::InputModifier>::Schema, "responseX", "responseXAsset"},
-    {&GeneratedType<input::InputModifier>::Schema, "responseY", "responseYAsset"},
-    {&GeneratedType<input::InputModifier>::Schema, "responseZ", "responseZAsset"},
-    {&GeneratedType<input::HapticChannel>::Schema, "curve", "curveAsset"},
+    {&TypeOf<input::InputModifier>, "responseX", "responseXAsset"},
+    {&TypeOf<input::InputModifier>, "responseY", "responseYAsset"},
+    {&TypeOf<input::InputModifier>, "responseZ", "responseZAsset"},
+    {&TypeOf<input::HapticChannel>, "curve", "curveAsset"},
 };
 
 input::InputActionSettings& DataOf(input::InputAction& action) noexcept {
