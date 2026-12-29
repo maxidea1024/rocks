@@ -1,0 +1,131 @@
+// Runtime virtual texture test (make_virtual_texture.py): writes a half transparent color and nothing else.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "ea576445-ca4e-5020-bacc-0b563ec21834",
+    "graphs": [
+      {
+        "id": "ea576445-ca4e-5020-bacc-0b563ec21834",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "81ab0bf8-f0b1-59d7-8235-f65914dd25aa",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "303f7892-82c0-55a3-9f47-9adeeccb5101",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "5afa3714-924f-5d29-9802-99ff739b4f70",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.3,
+                  "g": 0.2,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "cf2725dd-aa60-50b8-ab34-f07211635a0d",
+            "type": "Material.RuntimeVirtualTextureOutput",
+            "typeVersion": 1
+          },
+          {
+            "id": "474f9152-a8b7-5621-bbb6-57e96f593334",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.1,
+                  "b": 0.6,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "f210d2e2-a044-5985-b250-51c55e622072",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "5afa3714-924f-5d29-9802-99ff739b4f70",
+              "Result"
+            ],
+            "to": [
+              "303f7892-82c0-55a3-9f47-9adeeccb5101",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "303f7892-82c0-55a3-9f47-9adeeccb5101",
+              "Result"
+            ],
+            "to": [
+              "81ab0bf8-f0b1-59d7-8235-f65914dd25aa",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "474f9152-a8b7-5621-bbb6-57e96f593334",
+              "Result"
+            ],
+            "to": [
+              "cf2725dd-aa60-50b8-ab34-f07211635a0d",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "f210d2e2-a044-5985-b250-51c55e622072",
+              "Result"
+            ],
+            "to": [
+              "cf2725dd-aa60-50b8-ab34-f07211635a0d",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

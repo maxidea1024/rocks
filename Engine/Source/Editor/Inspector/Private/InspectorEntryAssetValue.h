@@ -7,6 +7,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Inspector/InspectorEntryStatus.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Meta/TypeSchema.h>
 
@@ -19,7 +20,8 @@ class InspectorEntryAssetValue : public InspectorAssetValue {
 public:
     InspectorEntryAssetValue(Allocator& allocator, const InspectorAssetContext& context,
                              TypeId allowedType, bool allowClear, Delegate<bool()>&& enabled,
-                             Delegate<bool(AssetId)>&& accepts) noexcept;
+                             Delegate<bool(AssetId)>&& accepts,
+                             Delegate<InspectorEntryStatus()>&& status) noexcept;
 
     bool IsReadOnly() const noexcept override;
     bool IsClearable() const noexcept override;
@@ -35,6 +37,9 @@ public:
     void Warn(StringView action, ErrorCode error) const noexcept override;
 
 protected:
+    InspectorEntryStatus Status() const noexcept;
+    // Value가 아닌 상태의 읽기 결과다.
+    static Current ReadStatus(InspectorEntryStatus status) noexcept;
     TypeRegistry& Types() const noexcept;
     // 지금 값의 에셋이다(빈 값·모르는 패키지 NotFound, 세션 없음 NotReady).
     Result<AssetId> CurrentAsset() const noexcept;
@@ -49,6 +54,7 @@ protected:
     bool allowClear_ = true;
     Delegate<bool()> enabled_;
     Delegate<bool(AssetId)> accepts_;
+    Delegate<InspectorEntryStatus()> status_;
 };
 
 // 칸 하나의 메뉴와 줄이다.

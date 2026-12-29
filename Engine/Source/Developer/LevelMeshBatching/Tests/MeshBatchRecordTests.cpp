@@ -129,6 +129,12 @@ bool GrowArray(Sweep& sweep, StringView path, StaticMeshComponent& mesh) noexcep
         return mesh.SetDefaultCustomPrimitiveData(0, tint).IsOk();
     }
 
+    if (path == "virtualTextures") {
+        SoftObjectRef<Object> texture(sweep.allocator);
+        return texture.TryAssign(FixedId(TableMesh), StringView()) &&
+               mesh.SetVirtualTextures(Span<const SoftObjectRef<Object>>(&texture, 1)).IsOk();
+    }
+
     SoftObjectRef<MaterialBase> material(sweep.allocator);
     if (!material.TryAssign(FixedId(TableMesh), StringView())) {
         return false;

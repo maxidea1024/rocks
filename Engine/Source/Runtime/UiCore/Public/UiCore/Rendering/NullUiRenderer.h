@@ -51,6 +51,7 @@ public:
     void NoteTextureContentChanged(UiTextureId texture) noexcept override;
     uint64 TextureContentRevision() const noexcept override;
     uint64 TextureContentRevision(UiTextureId texture) const noexcept override;
+    uint64 MaterialContentRevision(UiMaterialId material) const noexcept override;
     WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
     Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
@@ -100,10 +101,15 @@ private:
 
     // 갱신 검사에 쓰는 등록 때 수다.
     struct MaterialShape {
+        explicit MaterialShape(Allocator& allocator) noexcept : textures(allocator) {
+        }
+
         usize parameterCount = 0;
         uint32 referencedTextureCount = 0;
         // 다음 DrawWindows까지 보류한 갱신이 있는지다.
         bool pending = false;
+        // 읽는 텍스처다(MaterialContentRevision).
+        Array<UiTextureId> textures;
     };
 
     struct Capture {

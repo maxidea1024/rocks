@@ -125,9 +125,14 @@ public:
     // 필드 공장을 등록한다. field는 필드의 안정 ID(FieldSchema::id — 상속 필드도 같은 ID라 파생
     // 타입의 행에도 쓴다)다. 공장은 그 필드 자신의 행(값·struct·Optional의 안쪽 칸)을 만들고 후보
     // 함수(Options) 콤보보다 앞선다. 오류: field가 빈 ID거나 owner가 비었거나 factory가 null
-    // InvalidArgument, 나머지는 RegisterKind와 같다.
-    Result<void> RegisterField(const Guid& field, StringView owner,
-                               InspectorValueFactory factory) noexcept;
+    // InvalidArgument, 나머지는 RegisterKind와 같다. valueWidth는 값 칸의 폭이다(비면 그 행의 기본
+    // 폭 — struct 행은 좁은 머리 폭이라 칸을 두면 준다).
+    //
+    // 사용 예(struct 필드의 머리에 에셋 칸):
+    //   (void)editors.RegisterField(curveField, "EditorInputActions", &MakeCurveCell,
+    //                               ui::PropertyGridAssetValueWidth);
+    Result<void> RegisterField(const Guid& field, StringView owner, InspectorValueFactory factory,
+                               Optional<ui::PropertyGridValueWidth> valueWidth = {}) noexcept;
 
     // 플랫폼별 값(PerPlatformFloat 등)의 더하기 메뉴가 쓸 플랫폼 이름 목록을 등록한다(29장 ST6d8 —
     // 등록부에 하나). 오류: owner가 비었거나 lister가 비었음 InvalidArgument, 이미 있음
@@ -157,6 +162,8 @@ public:
 
     // 필드 field의 필드 공장이다(없거나 빈 ID면 null).
     InspectorValueFactory FindField(const Guid& field) const noexcept;
+    // 필드 공장과 함께 등록한 폭이다(없으면 비어 있다).
+    Optional<ui::PropertyGridValueWidth> FieldValueWidth(const Guid& field) const noexcept;
 
     usize Size() const noexcept {
         return entries_.Size();
@@ -170,7 +177,7 @@ private:
         Guid field{};
         String owner;
         InspectorValueFactory factory = nullptr;
-        // struct 공장의 행 모양이다.
+        // struct 공장의 행 모양이다. 필드 공장은 폭만 쓴다.
         InspectorStructCellOptions structOptions{};
     };
 
@@ -243,6 +250,25 @@ enum class InspectorEmptyOption : uint8 {
 ROCKS_INSPECTOR_API Result<InspectorValueCell>
 MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabels labels,
                        InspectorEmptyOption empty) noexcept;
+
+// 입력하는 글을 검사한다. 쓸 수 없으면 까닭, 쓸 수 있으면 빈 Text다. text 뷰는 호출 동안만
+// 유효하다. 편집기 스레드에서 글자를 칠 때마다, 그리고 확정할 때 불린다.
+using InspectorTextCheck = Delegate<Text(StringView text)>;
+
+// String·Name 행의 기본 글 칸에 검사를 붙인 것이다(Docs/Design/RocksStrata 29장 ST6d22 — UE
+// SEditableTextBox::OnVerifyTextChanged). 맞지 않는 글을 치는 동안 칸 아래에 까닭이 보인다. 맞지
+// 않는 글은 확정해도 쓰지 않는다: Enter면 글과 까닭을 두어 고칠 수 있게 하고, 초점을 잃으면 앞
+// 값으로 돌아간다. 필드 공장(InspectorValueEditors::RegisterField) 안에서 부른다. check가 붙잡은
+// 대상은 칸보다 오래 살아야 한다. 오류: check가 비었음 InvalidArgument, 행이 String·Name이 아님
+// TypeMismatch, 할당 실패.
+//
+// 사용 예:
+//   return MakeCheckedTextCell(
+//       args, InspectorTextCheck::CreateLambda([handle = args.handle](StringView text) noexcept {
+//           return IsNameFree(handle, text) ? Text() : Text(NameTakenText);
+//       }));
+ROCKS_INSPECTOR_API Result<InspectorValueCell>
+MakeCheckedTextCell(const InspectorValueArgs& args, InspectorTextCheck&& check) noexcept;
 
 // struct 행의 값 칸으로 멤버 하나의 칸을 쓴다(Docs/Design/AudioSystem 3.60a.9절 — UE
 // CustomizeHeader가 자식 하나의 CreatePropertyValueWidget을 넣는 것). 멤버 행은 보통 숨긴다

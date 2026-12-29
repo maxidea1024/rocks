@@ -27,12 +27,16 @@ constexpr TexturePreviewKind PreviewKinds[TexturePreviewKindCount] = {
      render::TextureInspector2DUintPixelType, render::TextureInspector2DUintSourceName},
     {graphics::TextureDimension::Texture2DArray, TexturePreviewComponent::Uint,
      render::TextureInspector2DArrayUintPixelType, render::TextureInspector2DArrayUintSourceName},
+    {graphics::TextureDimension::TextureCube, TexturePreviewComponent::Uint,
+     render::TextureInspectorCubeUintPixelType, render::TextureInspectorCubeUintSourceName},
     {graphics::TextureDimension::Texture3D, TexturePreviewComponent::Uint,
      render::TextureInspectorVolumeUintPixelType, render::TextureInspectorVolumeUintSourceName},
     {graphics::TextureDimension::Texture2D, TexturePreviewComponent::Int,
      render::TextureInspector2DIntPixelType, render::TextureInspector2DIntSourceName},
     {graphics::TextureDimension::Texture2DArray, TexturePreviewComponent::Int,
      render::TextureInspector2DArrayIntPixelType, render::TextureInspector2DArrayIntSourceName},
+    {graphics::TextureDimension::TextureCube, TexturePreviewComponent::Int,
+     render::TextureInspectorCubeIntPixelType, render::TextureInspectorCubeIntSourceName},
     {graphics::TextureDimension::Texture3D, TexturePreviewComponent::Int,
      render::TextureInspectorVolumeIntPixelType, render::TextureInspectorVolumeIntSourceName}};
 
@@ -170,6 +174,11 @@ MakeTexturePreviewBackgroundConstants(const TexturePreviewView& view) noexcept {
     constants.dark = {background.checkerDark.r, background.checkerDark.g, background.checkerDark.b,
                       background.isCheckeredBehind ? 1.0f : 0.0f};
     return constants;
+}
+
+bool ReadsCubeAsArray(const TexturePreviewKind& kind) noexcept {
+    return kind.dimension == graphics::TextureDimension::TextureCube &&
+           kind.component != TexturePreviewComponent::Float;
 }
 
 const TexturePreviewKind& TexturePreviewKindAt(uint32 index) noexcept {

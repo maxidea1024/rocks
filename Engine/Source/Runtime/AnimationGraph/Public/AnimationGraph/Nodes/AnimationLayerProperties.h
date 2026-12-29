@@ -1,11 +1,11 @@
 #pragma once
 
 #include <AnimationGraph/Nodes/AnimationCallParameter.h>
-#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -22,7 +22,8 @@ struct AnimationLayerProperties {
     // 그래프 안에서 하나뿐인 이름이다. 게임이 레이어를 바꿀 때 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Layer") Name name;
     // 바꾸기 전에 도는 AnimationGraph의 id다.
-    ROCKS_PROPERTY() Guid graph;
+    ROCKS_PROPERTY(Edit, Category = "Layer", AllowedTypes = "rocks::AnimationGraph")
+    AssetId graph{};
     // 레이어에 주는 입력 pose의 이름이다. 여기에 없는 입력을 받는 그래프로는 바꿀 수 없다.
     ROCKS_PROPERTY(Edit, Category = "Layer", MaxElements = 64) Array<Name> inputs;
     // 핀으로 줄 파라미터다. 이것이 모두 있는 그래프로만 바꿀 수 있다.

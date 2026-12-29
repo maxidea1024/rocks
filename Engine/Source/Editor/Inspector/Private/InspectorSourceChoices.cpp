@@ -9,6 +9,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/EntityReferenceRead.h>
+#include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
@@ -110,6 +111,16 @@ public:
             }
 
             if (!listed || !listed.Value()) {
+                continue;
+            }
+
+            // 레벨 스크립트도 후보가 아니다(LevelScript 11.10절).
+            auto script = IsLevelScriptActor(world_, actor);
+            if (!script && script.Error() != ErrorCode::StaleHandle) {
+                return Result<void>::Failure(script.Error());
+            }
+
+            if (!script || script.Value()) {
                 continue;
             }
 
@@ -608,6 +619,13 @@ Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept 
     const FieldEditorMeta* meta = node.field != nullptr ? node.field->editor : nullptr;
     for (const ObjectHandle object : document->Selection().Elements()) {
         if (object.IsNull() || !document->Contains(object) || world.IsPendingDestroy(object)) {
+            continue;
+        }
+
+        // 후보에 없는 레벨 스크립트와 그 Component는 고르지 않은 것으로 본다(LevelScript 11.10절).
+        const ObjectHandle owner = world.GetOwningActor(object);
+        const auto script = IsLevelScriptActor(world, owner.IsNull() ? object : owner);
+        if (!script || script.Value()) {
             continue;
         }
 

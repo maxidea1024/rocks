@@ -22,15 +22,16 @@ struct NoComputeRootConstants {};
 
 // 셰이더 entry 하나로 groups를 dispatch하는 pass를 넣는다. parameters는 그래프가 만든 구조체,
 // names는 pipeline·resourceMap과 같은 이름 표, constants는 null이면 없다. 묶기가 실패하면
-// dispatch하지 않고 그래프마다 Error 한 번이다. what은 로그에 쓰는 정적 문자열이다. 오류:
-// 그래프·파이프라인 오류.
+// dispatch하지 않고 그래프마다 Error 한 번이다. what은 로그에 쓰는 정적 문자열이다. bindFailures를
+// 주면 묶기 실패를 거기에 세고(atomic), 처음 0에서 오를 때만 Error를 남긴다. 그래프가 끝날 때까지
+// 살아 있어야 한다. 오류: 그래프·파이프라인 오류.
 template <typename Parameters, typename Constants = NoComputeRootConstants>
 Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                       uint32 entry, const ShaderResourceMap& resourceMap,
                                       const graphics::PipelineBindingNames& names,
                                       const Parameters* parameters, const Constants* constants,
                                       ComputeGroupCount groups, TraceScopeName& name,
-                                      const char* what) noexcept {
+                                      const char* what, uint32* bindFailures = nullptr) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
@@ -44,9 +45,13 @@ Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, 
         return Result<void>::Failure(pipeline.Error());
     }
 
-    auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!failures) {
-        return Result<void>::Failure(failures.Error());
+    if (bindFailures == nullptr) {
+        auto counted = graph.Arena().TryNew<uint32>(0u);
+        if (!counted) {
+            return Result<void>::Failure(counted.Error());
+        }
+
+        bindFailures = counted.Value();
     }
 
     GraphPassAccesses accesses(graph);
@@ -81,7 +86,7 @@ Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, 
 
     record.groups = groups;
     record.what = what;
-    record.failures = failures.Value();
+    record.failures = bindFailures;
     auto added = graph.AddPass(
         name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept {

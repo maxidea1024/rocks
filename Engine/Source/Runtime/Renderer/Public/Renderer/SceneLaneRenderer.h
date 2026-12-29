@@ -4,9 +4,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Platform/Atomics.h>
+#include <Platform/Sync.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <Renderer/RendererLaneScenes.h>
 #include <Renderer/SceneFramePacket.h>
@@ -72,6 +75,17 @@ public:
     // 그래프가 실패하면 Log Error다(그래프 실패는 lane 실패로도 남긴다).
     void Render(RenderFrameContext& context, const SceneFramePacket& packet) noexcept;
 
+    // 그 뒤로 다시 그려야 한다고 알려진 view를 out 뒤에 붙이고 비운다(RendererLaneScenes::
+    // ViewsToRedraw). 같은 view가 여러 번 들 수 있다. 아무 스레드에서나 부른다. 오류: out을 늘리지
+    // 못함(알림은 남는다).
+    Result<void> TakeViewsToRedraw(Array<ViewId>& out) noexcept;
+
+    // 바뀔 때만 그리는 view가 든 프레임(SceneFramePacket::hasPausedViews) 가운데 Render가 끝낸
+    // 수다. 그 프레임의 알림을 넣은 뒤에 는다. 아무 스레드에서나 부른다.
+    uint64 PausedFramesFinished() const noexcept {
+        return pausedFramesFinished_.Load<platform::MemoryOrder::Acquire>();
+    }
+
     const SceneLaneRendererStats& Stats() const noexcept {
         return stats_;
     }
@@ -82,6 +96,8 @@ public:
 
 private:
     void RetireHandles(RenderLaneContext& context) noexcept;
+    // 다시 그릴 view를 게임 lane에 알리고 프레임을 끝낸다.
+    void FinishViews(const SceneFramePacket& packet) noexcept;
 
     Allocator& allocator_;
     RendererLaneScenes scenes_;
@@ -92,6 +108,9 @@ private:
     SceneLaneRendererStats stats_;
     // 따라가는 엔진 렌더 자원이다(자원 판 Open — 없으면 Open의 집합 그대로).
     EngineRenderResources* resources_ = nullptr;
+    platform::Mutex redrawGate_;
+    Array<ViewId> viewsToRedraw_;
+    platform::Atomic<uint64> pausedFramesFinished_{0};
 };
 
 } // namespace rocks::render

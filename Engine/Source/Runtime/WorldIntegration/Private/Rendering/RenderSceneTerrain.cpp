@@ -1,5 +1,8 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include "TerrainTargetPlan.h"
+#include "TerrainTextureEdits.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -28,32 +31,6 @@ uint64 TerrainTextureKey(SlotHandle slot) noexcept {
 uint32 TerrainMipExtent(uint32 extent, uint32 mip) noexcept {
     const uint32 value = extent >> mip;
     return value == 0 ? 1u : value;
-}
-
-// 0 이상인 UV bias를 texel 오프셋으로 되돌린다(bias = 오프셋 / 크기 — TerrainHeightmapSlot).
-uint32 TerrainBiasTexels(float bias, int32 size) noexcept {
-    const double texels = math::Round(static_cast<double>(bias) * static_cast<double>(size));
-    return texels > 0.0 ? static_cast<uint32>(texels) : 0u;
-}
-
-// mip의 갱신 구간 [begin, begin + count)이 component가 읽는 구간과 겹치는지다(한 축).
-bool TerrainSpanTouches(uint32 offset, uint32 texels, uint32 mip, uint32 begin,
-                        uint32 count) noexcept {
-    const uint32 first = offset >> mip;
-    const uint32 last = (offset + texels - 1) >> mip;
-    return begin <= last && begin + count > first;
-}
-
-// 텍스처 mip의 갱신 사각형이 component의 heightmap 영역과 겹치는지다. desc.heightmapSize는
-// 등록부 값이다.
-bool TerrainReadsTexels(const render::TerrainRenderDesc& desc, uint32 mip, uint32 x, uint32 y,
-                        uint32 width, uint32 height) noexcept {
-    const uint32 texels = desc.numSubsections * (desc.subsectionSizeQuads + 1);
-    const Vec4& scaleBias = desc.heightmapScaleBias;
-    return TerrainSpanTouches(TerrainBiasTexels(scaleBias.z, desc.heightmapSize.x), texels, mip, x,
-                              width) &&
-           TerrainSpanTouches(TerrainBiasTexels(scaleBias.w, desc.heightmapSize.y), texels, mip, y,
-                              height);
 }
 
 // 두 값이 같은 heightmap의 같은 영역을 읽는지다.
@@ -200,17 +177,113 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
     // 캐시 서명·voxel 바뀜 추적이 읽는다 — Renderer 45.2.12절. 같은 텍스처를 여러 component가
     // 나누므로 한 component의 갱신이 이웃의 캐시를 버리지 않는다).
     ++entry->revision;
+    const TerrainTextureEdit edit{
+        IntVec2(static_cast<int32>(entry->width), static_cast<int32>(entry->height)),
+        mipLevel,
+        x,
+        y,
+        width,
+        height};
     for (TerrainEntry& component : terrains_) {
-        if (component.live && component.desc.heightmap.slot == texture &&
-            TerrainReadsTexels(component.desc, mipLevel, x, y, width, height)) {
+        if (!component.live) {
+            continue;
+        }
+
+        if (component.desc.heightmap.slot == texture &&
+            TerrainAreaReads(component.desc, component.desc.heightmapScaleBias, edit)) {
             component.desc.heightmapRevision = entry->revision;
-            component.dirty = true;
-            component.waitFrames = 0;
-            component.waitReported = false;
+            AddVirtualTextureEdit(component, component.desc.heightmapScaleBias, edit, true);
+            MarkTerrainDirty(component);
+        }
+
+        // weight만 바뀌면 화면은 머티리얼이 새 텍스처를 읽어 바뀌고, 마스크 그림자와 카드는
+        // 머티리얼의 텍스처 내용 번호로 안다. 여기서는 구멍을 읽는 거리장과 카드, 가상 텍스처의
+        // 페이지에 쓰는 component만 다시 보낸다.
+        const bool readsHoles = component.desc.holeWeightmap.slot == texture;
+        const bool readsWeights = !component.virtualTextures.IsEmpty() && component.addSent &&
+                                  component.weightmaps.Contains(render::RenderTextureRef{texture});
+        if ((readsHoles || readsWeights) &&
+            TerrainAreaReads(component.desc, component.desc.weightmapScaleBias, edit)) {
+            component.desc.holeRevision =
+                readsHoles ? entry->revision : component.desc.holeRevision;
+            if (readsWeights) {
+                AddVirtualTextureEdit(component, component.desc.weightmapScaleBias, edit, false);
+            }
+
+            const bool hasOtherChange =
+                readsHoles || (component.dirty && !component.onlyVirtualTextureEdit);
+            MarkTerrainDirty(component);
+            component.onlyVirtualTextureEdit = !hasOtherChange;
         }
     }
 
     return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::MarkTerrainDirty(TerrainEntry& entry) noexcept {
+    entry.dirty = true;
+    entry.onlyVirtualTextureEdit = false;
+    entry.waitFrames = 0;
+    entry.waitReported = false;
+}
+
+void RenderSceneSubsystem::AddVirtualTextureEdit(TerrainEntry& entry, const Vec4& scaleBias,
+                                                 const TerrainTextureEdit& edit,
+                                                 bool movesSurface) noexcept {
+    // 추가는 component 전체를 그린다.
+    if (!entry.virtualTextures.IsEmpty() && entry.addSent) {
+        AddTerrainTextureEdit(entry.desc, scaleBias, edit, movesSurface, entry.virtualTextureEdit);
+    }
+}
+
+// --- render target에 그리기 ---
+
+Result<void> RenderSceneSubsystem::DrawToTarget(const SceneTerrainTarget& wanted) noexcept {
+    if (connection_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderSceneTerrain,
+                   "A terrain was drawn to a render target between BuildFrame and Commit");
+    }
+
+    auto target = renderTargets_.WriteTarget(wanted.target);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    Array<render::RenderHandle> textures(allocator_);
+    if (auto reserved = textures.TryEnsureCapacity(wanted.sources.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SceneTerrainTargetSource& source : wanted.sources) {
+        render::RenderHandle handle;
+        if (!source.texture.IsNull()) {
+            const TerrainTexture* entry = terrainTextures_.Find(TerrainTextureKey(source.texture));
+            if (entry == nullptr) {
+                return Result<void>::Failure(ErrorCode::StaleHandle);
+            }
+
+            handle = entry->handle;
+        }
+
+        // 자리는 위에서 두었다.
+        (void)textures.TryPushBack(handle);
+    }
+
+    render::TerrainTargetDrawing drawing(allocator_);
+    if (auto planned = PlanTerrainTarget(wanted, target.Value(), textures.View(), drawing);
+        !planned) {
+        return planned;
+    }
+
+    if (auto posted = connection_->DrawTerrainTarget(Move(drawing)); !posted) {
+        return posted;
+    }
+
+    return renderTargets_.FinishWrite(wanted.target);
 }
 
 // --- component ---
@@ -261,6 +334,15 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 구멍 텍스처도 등록부의 것이어야 한다.
+    const TerrainTexture* holes =
+        desc.holeWeightmap.IsNull()
+            ? nullptr
+            : terrainTextures_.Find(TerrainTextureKey(desc.holeWeightmap.slot));
+    if (holes == nullptr && !desc.holeWeightmap.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 사본 용량을 먼저 모두 확보한다(실패하면 항목은 그대로다).
     Result<void> reserved = Result<void>::Success();
     const auto ensure = [&reserved](auto& values, usize capacity) noexcept {
@@ -271,6 +353,8 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
     ensure(entry.lodToMaterial, desc.lodToMaterial.Size());
     ensure(entry.mipToMipMaxDeltas, desc.mipToMipMaxDeltas.Size());
     ensure(entry.heightBlocks, desc.heightBlocks.Size());
+    ensure(entry.weightmaps, desc.weightmaps.Size());
+    ensure(entry.virtualTextures, desc.virtualTexture.textures.Size());
     ensure(entry.materials, materials.Size());
     ensure(entry.materialIds, materials.Size());
     ensure(entry.sentMaterials, materials.Size());
@@ -291,28 +375,42 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
     entry.lodToMaterial.Clear();
     entry.mipToMipMaxDeltas.Clear();
     entry.heightBlocks.Clear();
+    entry.weightmaps.Clear();
+    entry.virtualTextures.Clear();
     entry.materials.Clear();
     entry.materialIds.Clear();
     (void)entry.lodToMaterial.TryAppend(desc.lodToMaterial);
     (void)entry.mipToMipMaxDeltas.TryAppend(desc.mipToMipMaxDeltas);
     (void)entry.heightBlocks.TryAppend(desc.heightBlocks);
+    (void)entry.weightmaps.TryAppend(desc.weightmaps);
+    (void)entry.virtualTextures.TryAppend(desc.virtualTexture.textures);
     (void)entry.materials.TryAppend(materials);
     // 같은 영역을 그대로 읽는 값 교체는 내용 번호를 지킨다(이웃 component의 갱신이 올린 텍스처
     // revision을 받지 않는다). 새 component와 영역이 바뀐 component는 텍스처 revision에서 시작한다.
-    const uint32 heightmapRevision = entry.live && TerrainSameHeightmapArea(entry.desc, desc)
-                                         ? entry.desc.heightmapRevision
-                                         : heightmap->revision;
+    const bool keepsArea = entry.live && TerrainSameHeightmapArea(entry.desc, desc);
+    const uint32 heightmapRevision = keepsArea ? entry.desc.heightmapRevision : heightmap->revision;
+    const bool keepsHoles = entry.live && entry.desc.holeWeightmap == desc.holeWeightmap;
+    const uint32 holeRevision =
+        keepsHoles ? entry.desc.holeRevision : (holes != nullptr ? holes->revision : 0);
+    // 칸이나 heightmap이 바뀌면 렌더러가 component 전체를 다시 그린다. 모아 둔 정점 번호는 새 칸의
+    // 것이 아니다.
+    if (!keepsArea || entry.virtualTextures.IsEmpty()) {
+        entry.virtualTextureEdit = render::RenderTerrainVirtualTextureEdit{};
+    }
+
     entry.desc = desc;
     entry.desc.lodToMaterial = {};
     entry.desc.mipToMipMaxDeltas = {};
     entry.desc.heightBlocks = {};
+    entry.desc.weightmaps = {};
+    entry.desc.virtualTexture.textures = {};
+    entry.desc.virtualTextureEdit = render::RenderTerrainVirtualTextureEdit{};
     entry.desc.heightmapSize =
         IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
     entry.desc.heightmapRevision = heightmapRevision;
+    entry.desc.holeRevision = holeRevision;
     ++entry.valueSerial;
-    entry.dirty = true;
-    entry.waitFrames = 0;
-    entry.waitReported = false;
+    MarkTerrainDirty(entry);
     return Result<void>::Success();
 }
 
@@ -633,9 +731,7 @@ void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) 
         }
 
         if (changed) {
-            entry.dirty = true;
-            entry.waitFrames = 0;
-            entry.waitReported = false;
+            MarkTerrainDirty(entry);
         }
     }
 }
@@ -734,6 +830,8 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         auto lods = TerrainCopyToArena<uint8>(arena, entry.lodToMaterial.View());
         auto deltas = TerrainCopyToArena<float>(arena, entry.mipToMipMaxDeltas.View());
         auto blocks = TerrainCopyToArena<Vec2>(arena, entry.heightBlocks.View());
+        auto virtualTextures =
+            TerrainCopyToArena<render::RenderVirtualTextureId>(arena, entry.virtualTextures.View());
         if (!materials || !lods) {
             return Result<void>::Failure(!materials ? materials.Error() : lods.Error());
         }
@@ -742,17 +840,24 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
             return Result<void>::Failure(!deltas ? deltas.Error() : blocks.Error());
         }
 
+        if (!virtualTextures) {
+            return Result<void>::Failure(virtualTextures.Error());
+        }
+
         desc.materials = materials.Value();
         desc.lodToMaterial = lods.Value();
         desc.mipToMipMaxDeltas = deltas.Value();
         desc.heightBlocks = blocks.Value();
+        desc.virtualTexture.textures = virtualTextures.Value();
+        desc.virtualTextureEdit = entry.virtualTextureEdit;
         desc.editorFlags = EditorSelectionFlagsOf(entry.owner);
         entry.selectionInFlight = desc.editorFlags;
         desc.polyteInstance = terrainPolyteLinks_.InstanceOf(entry.polyte);
         TerrainPolyteLinks::Load(entry.polyte, desc.polyteInstance);
         entry.selectionLoaded = true;
         if (entry.addSent) {
-            updates.Value()[update++] = render::RenderTerrainUpdate{id, desc};
+            updates.Value()[update++] =
+                render::RenderTerrainUpdate{id, desc, entry.onlyVirtualTextureEdit};
         } else {
             adds.Value()[add++] = render::RenderTerrainAdd{id, desc};
         }
@@ -837,10 +942,13 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         // 용량은 SetTerrainValues가 확보했다.
         (void)entry.sentMaterials.TryAppend(entry.materials.View());
         entry.sentHeightmap = entry.desc.heightmap;
+        entry.sentHoles = entry.desc.holeWeightmap;
         entry.sentUsed = entry.materialsUsed;
         entry.materialsUsed = false;
         entry.addSent = true;
         entry.dirty = false;
+        // 거부된 packet의 것은 남아 다음 packet에 실린다.
+        entry.virtualTextureEdit = render::RenderTerrainVirtualTextureEdit{};
     }
 
     terrainPolyteLinks_.Commit(accepted);
@@ -873,10 +981,10 @@ void RenderSceneSubsystem::RetireTerrainTextures() noexcept {
 
     // 받아들여진 packet 뒤 렌더러에 간 값이 더는 가리키지 않는 텍스처를 lane에서 회수한다(lane
     // FIFO에서 그 프레임 뒤다). 아직 가리키면(교체 값이 새 머티리얼을 기다린다) 남겨 다음 packet
-    // 뒤에 다시 본다. 큰 지형을 다시 만들면 component 수만큼 대기하므로 가리키는 heightmap은 한
+    // 뒤에 다시 본다. 큰 지형을 다시 만들면 component 수만큼 대기하므로 가리키는 텍스처는 한
     // 번만 모은다. 모으지 못하면 모두 남긴다(다음 packet이 다시 본다).
-    HashSet<uint64> heightmaps(allocator_);
-    if (!CollectSentHeightmaps(heightmaps)) {
+    HashSet<uint64> textures(allocator_);
+    if (!CollectSentTerrainTextures(textures)) {
         terrainTextureRetiresInFlight_ = 0;
         return;
     }
@@ -886,7 +994,7 @@ void RenderSceneSubsystem::RetireTerrainTextures() noexcept {
     for (usize index = 0; index < terrainTextureRetires_.Size(); ++index) {
         const render::RenderHandle handle = terrainTextureRetires_[index];
         if (index < terrainTextureRetiresInFlight_ &&
-            !heightmaps.Contains(TerrainTextureKey(handle.slot)) &&
+            !textures.Contains(TerrainTextureKey(handle.slot)) &&
             !IsRuntimeMaterialTexture(handle)) {
             connection_->RetireLaneTexture(handle);
         } else {
@@ -898,14 +1006,21 @@ void RenderSceneSubsystem::RetireTerrainTextures() noexcept {
     terrainTextureRetiresInFlight_ = 0;
 }
 
-Result<void> RenderSceneSubsystem::CollectSentHeightmaps(HashSet<uint64>& out) const noexcept {
+Result<void> RenderSceneSubsystem::CollectSentTerrainTextures(HashSet<uint64>& out) const noexcept {
     for (const TerrainEntry& entry : terrains_) {
-        if (!entry.live || !entry.addSent || entry.sentHeightmap.slot.IsNull()) {
+        if (!entry.live || !entry.addSent) {
             continue;
         }
 
-        if (auto added = out.Add(TerrainTextureKey(entry.sentHeightmap.slot)); !added) {
-            return Result<void>::Failure(added.Error());
+        const render::RenderTextureRef textures[] = {entry.sentHeightmap, entry.sentHoles};
+        for (const render::RenderTextureRef& texture : textures) {
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            if (auto added = out.Add(TerrainTextureKey(texture.slot)); !added) {
+                return Result<void>::Failure(added.Error());
+            }
         }
     }
 

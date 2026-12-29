@@ -302,6 +302,25 @@ Result<InspectorValueState> FieldHandle::ReadTarget(StringView path,
     return source_->ReadTarget(key_, path, out);
 }
 
+PropertyPath FieldHandle::Path() const noexcept {
+    return source_ != nullptr ? source_->PathOf(key_) : PropertyPath{};
+}
+
+Span<const ObjectHandle> FieldHandle::Targets() const noexcept {
+    return source_ != nullptr ? source_->TargetsOfRow(key_) : Span<const ObjectHandle>{};
+}
+
+bool FieldHandle::CanEditTargets() const noexcept {
+    return !Targets().IsEmpty() && source_->CanEdit();
+}
+
+Result<CommandResult>
+FieldHandle::EditTargets(Span<const Guid> fields,
+                         const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                         StringView title) const noexcept {
+    return source_ != nullptr ? source_->EditTargets(key_, fields, apply, title) : NoSource();
+}
+
 Result<CommandResult> FieldHandle::SetText(Span<const TextEditRequest> requests) const noexcept {
     return source_ != nullptr ? source_->WriteText(key_, requests) : NoSource();
 }

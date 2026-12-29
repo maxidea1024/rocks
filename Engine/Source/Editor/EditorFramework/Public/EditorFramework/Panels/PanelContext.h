@@ -45,6 +45,7 @@ class ShellLightingState;
 class ShellLightingViews;
 class ShellTryoutState;
 class SourceCodeAccess;
+class SparksProject;
 class StartupProject;
 class TryoutViewports;
 class MessageLogRegistry;
@@ -113,6 +114,9 @@ struct PanelContext {
     // 셸 소스 열기 서비스다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 d1-D2 — Message Log
     // 행이 소스를 연다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
     SourceCodeAccess* sourceCode = nullptr;
+    // 연 프로젝트의 Sparks 원문과 저장 컴파일이다(Docs/Design/LevelScript 11.10절 LS4c5 — 셸 수명).
+    // 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    SparksProject* sparks = nullptr;
     // 셸 Message Log 등록부다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절 d3-D2 — Message
     // Log 패널이 listing을 보인다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
     MessageLogRegistry* messageLogs = nullptr;

@@ -70,7 +70,7 @@ Result<uint32> SharedConstantSlotTable::Register(const SharedConstantSlotDesc& d
     }
 
     if (count_ == MaxSharedConstantSlots) {
-        return RejectSlot(reason, "the shared constant slot table is full (8 slots)",
+        return RejectSlot(reason, "the shared constant slot table is full",
                           ErrorCode::CapacityExceeded);
     }
 

@@ -1,6 +1,5 @@
 #include <Renderer/InstanceBatches.h>
 
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/GpuScene.h>
@@ -141,61 +140,6 @@ Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const Rend
     batch.count = range.Value().count;
     batch.particleDraw = key.section;
     return Result<InstanceBatch>::Success(batch);
-}
-
-// 뒤집힌 인스턴스를 그리는 컬 방향이다.
-graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept {
-    switch (cull) {
-    case graphics::CullMode::Front:
-        return graphics::CullMode::Back;
-    case graphics::CullMode::Back:
-        return graphics::CullMode::Front;
-    case graphics::CullMode::None:
-        break;
-    }
-
-    return cull;
-}
-
-// 행 하나를 컬 방향마다 나눈 부분이다. 낱개 행과 양면은 부분 하나다.
-struct FacingPart {
-    InstanceFacing facing = InstanceFacing::Any;
-    graphics::CullMode cull = graphics::CullMode::None;
-    uint32 count = 0;
-};
-
-struct FacingParts {
-    FacingPart parts[2];
-    usize count = 0;
-
-    Span<const FacingPart> View() const noexcept {
-        return Span<const FacingPart>(parts, count);
-    }
-
-    void Add(const FacingPart& part) noexcept {
-        if (part.count != 0) {
-            parts[count++] = part;
-        }
-    }
-};
-
-FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept {
-    FacingParts out;
-    if (!drawn.IsGroup() || cull == graphics::CullMode::None) {
-        out.Add(FacingPart{InstanceFacing::Any, cull, drawn.Count(InstanceFacing::Any)});
-        return out;
-    }
-
-    out.Add(FacingPart{InstanceFacing::Upright, cull, drawn.Count(InstanceFacing::Upright)});
-    out.Add(FacingPart{InstanceFacing::Mirrored, FlippedCull(cull),
-                       drawn.Count(InstanceFacing::Mirrored)});
-    return out;
-}
-
-// 목록 상한까지 남은 수다.
-uint32 IndexRoom(const Array<uint32>& indices, usize maxIndices) noexcept {
-    const usize left = maxIndices > indices.Size() ? maxIndices - indices.Size() : 0;
-    return static_cast<uint32>(math::Min<usize>(left, NumericLimits<uint32>::Max()));
 }
 
 // primitive 자체가 움직였는가다.

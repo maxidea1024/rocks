@@ -83,12 +83,6 @@
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },
-    "AssetKind.InputAction": {
-      "source": "Input Action"
-    },
-    "AssetKind.InputContext": {
-      "source": "Input Context"
-    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },
@@ -106,6 +100,9 @@
     },
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
+    },
+    "AssetKind.RuntimeVirtualTexture": {
+      "source": "Runtime Virtual Texture"
     },
     "AssetKind.Skeleton": {
       "source": "Skeleton"

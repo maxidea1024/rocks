@@ -43,7 +43,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 2. 클래스: 등록됐고 `LevelScript` 파생이며 Abstract가 아니고 만들 수 있어야 한다. 아니면 Error 한 줄 뒤 `InvalidArgument`이고 아무것도 바뀌지 않는다.
 3. 새 것을 만든다: `SpawnActorPlaced`(영속 목록 끝 — UE `RegenerateLevelScriptActor`도 새로 spawn한다, `Level.cpp:5095-5141`) → PrimitiveComponent 검사(11.4절) → label `LevelScript` → `FinishSpawning`(편집 World라 게임 hook은 없다). 어느 단계든 실패하면 새 것을 지우고 그 오류다. 옛 것은 그대로다.
 4. 바꿔 단다: `levelScript_`를 새 handle로 대입하고(대입이 옛 간선을 끊는다) 레코드를 고친 뒤, 옛 것을 파괴 요청한다(`DestroyActorFor` — 간선은 이미 끊겼다). 파괴는 다음 정리 단계(Tick·`Settle`)가 한다.
-5. 같은 클래스를 다시 줘도 바꾼다(UE와 같다 — 값을 처음으로 돌린다). undo는 LS4가 정한다(지금 API는 기록을 남기지 않는다).
+5. 같은 클래스를 다시 줘도 바꾼다(UE와 같다 — 값을 처음으로 돌린다). 이 API는 기록을 남기지 않는다. 되돌릴 수 있는 바꾸기는 `SetLevelScriptRecorded`다(11.10절).
 
 ### 11.4 거부와 간선 끊기(LS1a)
 
@@ -51,7 +51,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 |---|---|---|
 | `SpawnActor`·`SpawnActorDeferred` | `LevelScript` 파생 클래스면 `InvalidArgument`(타입 `IsA` 한 번 — 만들기 전) | Error `LevelScriptSpawnRejected` |
 | `AdoptActors`(prefab spawn·붙여넣기·복제) | 묶음에 LevelScript Actor가 있으면 `InvalidArgument`(바꾸지 않는다) | Error `LevelScriptSpawnRejected` |
-| `RestoreActor`(구조 되살리기) | 되살린 Actor가 LevelScript면 `InvalidArgument`(삭제가 막혀 있으니 정상 경로에는 없다 — LS4 undo가 따로 정한다) | Error `LevelScriptSpawnRejected` |
+| `RestoreActor`(구조 되살리기) | 되살린 Actor가 LevelScript면 `InvalidArgument`(레벨 스크립트는 `RestoreLevelScript`가 되살린다 — 11.10절) | Error `LevelScriptSpawnRejected` |
 | `DestroyActor`(두 overload)·`RequestDestroy`·수명 만료·KillZ | 보호된 LevelScript(Level 레코드의 것, 생성 중 아님, Level이 파괴 대기 아님)면 `InvalidArgument`. 스크립트 진입 안이어도 요청 때 거부한다(지연 큐에 넣지 않는다) | Warning `LevelScriptDestroyRejected` — LevelScript instance마다 한 번 |
 | `AddComponent`(재생성 포함) | 대상이 LevelScript이고 타입이 `PrimitiveComponent` 파생이면 `InvalidArgument` | Error `LevelScriptCollider` |
 | `SetLevelScript`·편입·재생성 | 선언 subobject·저장 Component에 PrimitiveComponent가 있으면 그 경로의 실패(11.3·11.5·11.7절) | Error `LevelScriptCollider` |
@@ -116,9 +116,101 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - 상태: 끝. LS3a 위치별 보고(VM `VmSession::IgnoredSites`·ObjectRuntime `RefusedRequestCapture`·`ScriptHost` Warning — 위치마다 한 줄, 그 뒤는 세기만), LS3b 재생성 끝내기 두 번(`ScriptRegenerationHandler::FinishesLast` — World 판정은 `IsLevelScript`), LS3c 끝단 시험(`ScriptLevelHooks/Tests/ScriptLevelScriptTests.cpp` — 저장·쿠킹·로드, 내림 순서, cookKey, 위치별 보고, 재생성 순서).
 - 남은 빈틈(LS3 밖): Sparks `Log.*`가 엔진 로그로 가지 않는다(ScriptRuntime 12-EI3b2). 그래서 끝단 시험은 내림 순서를 로그가 아니라 WorldService(`Trail`) 값으로 본다.
 
-### 11.10 편집기(LS4 — Strata)
+### 11.10 편집기(LS4 — Game Play 세션)
 
-- Outliner "레벨 스크립트" 항목·Details 편집·명령 거부(4.1절), 4.8절 명령, `SetLevelScript`의 undo 기록(구조 기록 — 옛 LevelScript를 붙잡는 World API가 필요하면 그때 엔진 런타임에 요청한다), 프로젝트 설정 `DefaultLevelScriptClass`, LSP `sparks.levelScript.*`.
+모듈은 LevelEditor다. 파일은 `LevelEditor/Private/LevelScript`에 둔다.
+
+| 단계 | 내용 | 기다리는 것 |
+|---|---|---|
+| LS4a | 이름 계산(`LevelScriptNames` — 4.8절 "생성 경로"의 구간 바꾸기, 예약 이름, 충돌 번호, 필드 이름). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-27) |
+| LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거(아래) | 구현 끝(2026-12-28), 엔진 빌드와 화면 확인은 묶음 끝에 |
+| LS4b1 | 되돌리기 기반: `World::DestroyLevelScript`·`RestoreLevelScript`, `SetLevelScriptRecorded`(아래). 화면을 모른다. LS4b보다 먼저 한다 | 끝(2026-12-27) |
+| LS4c1 | 새 파일의 내용(`LevelScriptSource` — 4.8절 "템플릿")과 기반 클래스 검사. 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
+| LS4c2 | 프로젝트 설정 `defaultLevelScriptClass`와 읽기(`ReadDefaultLevelScriptClass`). 없는 이름이나 레벨 스크립트가 아닌 클래스면 까닭을 보이고 멈춘다. 기본값으로 대신하지 않는다 | 끝(2026-12-28) |
+| LS4c3 | 작업 공간 조회(SparksTools `LevelScriptWorkspace`): 패키지 목록, 클래스의 파일, 경로의 상태, 새 파일을 임시로 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28) |
+| LS4c4 | 자리와 내용 정하기(`LevelScriptFilePlan`)와 파일 쓰기. 패키지 폴더 찾기(EditorBackend `FindSparksPackageFolders`). 화면을 모른다 | 끝(2026-12-28) |
+| LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
+| LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
+| LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
+| LS4d2 | 작업 공간 조회에 참조와 이벤트를 더한다(`LevelScriptWorkspace`): 클래스 체인에서 Sparks가 아는 가장 가까운 타입, 그 타입의 이벤트 목록, 필드 이름을 넣어 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28, 병합 전) |
+| LS4d3 | 편집 보내기: VS Code면 URI 하나(`SourceCodeAccess`), 다른 편집기면 `EditLevelScript`로 얻은 원문을 파일에 쓴다(`SendLevelScriptEdit`) | 끝(2026-12-28, 병합 전 — 설정을 읽는 시험은 엔진 빌드 때 돌린다) |
+| LS4d4 | 명령과 화면: 필드 이름 정하기, 이름 창, 컴파일된 필드 기다리기와 값 지정, Outliner 메뉴 | 끝(2026-12-28, 병합 전 — 레벨을 여는 시험과 화면은 엔진 빌드 때 돌린다) |
+| LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "창 고르기"). **구현함(2026-12-28)**: `Tools/VSCode/sparks`의 `levelScriptTarget.ts`·`levelScriptInbox.ts`, 시험은 `npm test`. 실제 VS Code에서 본 것은 [Sparks 쪽 문서](../SparksLevelScriptCommands.ko.md) 5절. Sparks 세션의 리뷰가 남았다 | Sparks EI13b push |
+| LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | 끝(2026-12-28, 병합 전 — 시험은 엔진 빌드 때 돌린다. 실제 Sparks 필드로 뜬 창의 확인은 LS4e) |
+| LS4e | 창 self-test(11.10절 "창 검사")와 스냅숏 확인, 실제 VS Code 확인(별도 사용자 폴더와 별도 데스크톱) | LS4d2–LS4d6. self-test 코드는 씀(2026-12-28), 실행은 RocksStrata를 빌드한 뒤다. VS Code에서는 네트워크 서버를 묻는 창, 신뢰를 준 뒤의 진행, 저장하지 않은 변경이 있는 파일만 아직 보지 않았다 |
+
+- **되돌리기(LS4b1)**: 바꾸기 하나는 구조 기록 둘이다 — 옛것을 없앤 기록과 새것을 만든 기록. 액터의 기록(`SubtreeRecord` — [RocksStrata 17장](../RocksStrata/17-StructuralChanges.ko.md))을 그대로 쓰고 루트 종류 `LevelScript`만 더한다. 그래서 undo·redo가 같은 handle, 이름, Level 안의 자리, 값, 다른 객체가 가리키던 weak 참조를 되살린다.
+  - `World::DestroyLevelScript(actor, hold)`: `DestroyActor(actor, hold)`와 같고 레벨 스크립트만 받는다. `levelScript` 간선을 끊고 파괴 대기에 넣는다. Level의 레벨 스크립트가 아닌 액터는 `InvalidArgument`다. 편집 World 전용이다. 실패하면 간선도 그대로다.
+  - `World::RestoreLevelScript(level, …)`: `RestoreActor`와 같고, 되살린 뒤 `levelScript`를 잇는다. Level에 이미 하나가 있으면 `AlreadyExists`, 되살린 것이 LevelScript가 아니면 `TypeMismatch`, PrimitiveComponent가 있으면 `InvalidArgument`(`LevelScriptCollider`)다. 실패하면 되살린 것을 지우고 Level에는 레벨 스크립트가 없다.
+  - `SetLevelScriptRecorded(history, world, level, scriptClass)`(EditorBackend): 옛것이 있으면 없애고 기록한 뒤 새것을 만들고 기록한다. `levelScript`는 `actors`와 같은 장부 간선이라 강한 참조 끊기에 넣지 않는다. 클래스는 아무것도 바꾸기 전에 검사한다(`World::CheckSetLevelScript`). 새것을 만들다가 실패하면 옛것을 없앤 기록이 Transaction에 남으므로, 다른 기록 진입점처럼 호출자가 Transaction을 취소해 되돌린다.
+  - 기록 밖에서 다른 레벨 스크립트가 생긴 뒤의 undo·redo는 되살리기를 Warning과 함께 건너뛴다. Level에는 하나뿐이다. 오류로 두면 실행 취소가 그 자리에서 늘 멈춘다. 편집기는 늘 `SetLevelScriptRecorded`를 Transaction 안에서 부른다(LS4c의 컴파일 완료 뒤 만들기도 같다).
+  - 옛것을 가리키던 강한 참조는 끊어 기록한다(액터 삭제와 같다). 새것으로 옮기지 않는다. 클래스가 다르면 맞는 참조인지 알 수 없다.
+- **Outliner 항목(LS4b)**: Level에 레벨 스크립트가 있을 때만 World 줄 바로 아래 첫 줄에 "Level Script" 항목 하나를 둔다. 정렬 열과 방향에 관계없이 폴더와 Actor보다 먼저다. Type 열은 클래스 이름이고 아이콘은 `ClassIcons/LevelScript`다. 검색은 보이는 이름으로 거른다. 바닥 줄의 Actor 수와 고른 수에는 넣지 않는다.
+  - 고르면 문서 선택에 레벨 스크립트 Actor가 들어가 Details가 그 값을 편집한다. Ctrl로 다른 Actor와 함께 고를 수 있다. 뷰포트 기즈모의 대상에서는 뺀다. Component를 더하면 root가 생길 수 있어 root가 없다는 것만으로는 막히지 않는다. 그 root에 붙은 Actor는 레벨 스크립트와 함께 골라도 옮길 수 있다.
+  - 눈 칸, 이름 바꾸기, 끌기, 폴더로 옮기기, 붙이기, 붙일 부모 후보, 전체 선택·뒤집기, 참조 에셋 메뉴에서 빠진다. 다른 것을 이 줄에 놓으면 까닭을 보이고 거부한다. 고른 것에 레벨 스크립트가 들어 있으면 Delete는 꺼진다. 섞인 선택에서 나머지만 지우면 무엇이 지워졌는지 알기 어렵다. 판정은 문서의 선택으로 한다. 그 줄이 검색에 빠져 있어도 같고, 폴더를 함께 골랐어도 폴더만 지우지 않는다. 레벨 스크립트의 Component를 골랐으면 뷰포트의 Delete처럼 그 Component를 지운다. 트리에서 Ctrl+A를 누르면 레벨 스크립트는 빼고 고른다. 두 번 누르기는 LS4c의 "열기"가 맡고, 그때까지 아무 일도 하지 않는다(뷰포트를 맞추지 않는다).
+  - 문맥 메뉴의 "Remove Level Script"가 제거다. 한 번의 undo로 되돌아온다. Tryout World처럼 바꿀 수 없는 곳에서는 꺼진다.
+  - Details의 객체 참조 후보에서 레벨 스크립트와 그 Component를 뺀다. "Use Selected"도 이들을 건너뛴다. UE의 액터 선택기도 편집할 수 없는 Actor를 보이지 않는다. Component 더하기 목록에서는 PrimitiveComponent를 뺀다(LD18 — World가 거부한다).
+- **명령(LS4b)**: `WorldCommands::SetLevelScript(header, level, scriptClass, select)`가 `SetLevelScriptRecorded`를 Transaction 하나로 부른다. 범위 이름은 "Set Level Script", 클래스가 비면 "Remove Level Script"다.
+  - 옛것과 그 Component를 선택에서 먼저 뺀다. 옛것을 고르고 있었거나 `select`가 참이면 새것을 고른다.
+  - 실패하면 `DestroyObjects`와 같은 규칙으로 되돌린다: 바깥 Transaction이 없으면 취소하고, 있으면 선택만 되돌리고 바깥이 취소한다.
+  - 레벨 스크립트가 없는데 지우라고 하면 기록 없이 성공이다.
+  - `SpawnActor`와 `DestroyObjects`는 WorldSettings처럼 레벨 스크립트를 Warning과 함께 거부한다. 하나라도 들어 있으면 `DestroyObjects`는 아무것도 지우지 않는다. `ActorFolders`의 만들기·옮기기도 대상에 레벨 스크립트가 있으면 `InvalidTarget`이다.
+- 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문을 새 파일 검사(아래 LS4c3)로 답한다. 기반이 Sparks 클래스면 그 모듈의 최상위 선언도 충돌이다. import가 그 이름을 모두 도입해 겹치면 컴파일되지 않는다(SL 3.4절). 기반에서 물려받는 멤버 이름도 같다(`Enabled`, `Components`, 기반의 `fn Intro` 등). 클래스 이름이 물려받은 멤버와 같으면 S0310이다.
+- **새 파일의 내용(LS4c1)**: 기반이 C++ 클래스면 import 줄이 없다. Sparks 클래스면 `import <경로>;` 줄과 빈 줄을 앞에 두고, 다른 패키지면 경로 앞에 패키지 이름을 붙인다. 쓸 수 없는 기반은 파일을 만들기 전에 까닭을 보이고 멈춘다: Sparks에서 상속할 수 없는 C++ 클래스(노출되지 않음, `NotScriptExtensible`, 구현하지 않은 추상 함수가 있음), 대상 패키지가 core(4.8절), `open class`가 아님, 기반의 패키지가 대상 manifest의 `dependencies`에 없음. manifest를 대신 고치지 않는다.
+
+- **작업 공간 조회(LS4c3)**: `LevelScriptWorkspace`는 패키지 폴더와 schema 폴더를 읽어 한 번 컴파일하고 세 가지를 답한다. 디스크의 저장된 내용을 본다. 열 때마다 새로 만들고 쥐고 있지 않는다.
+  - 패키지: 이름, 폴더, profile, `dependencies`. manifest에 오류가 있는 패키지는 목록에 있지만 새 파일을 만들 수 없다.
+  - 클래스의 파일: 도구 이름(`Levels.Stage01.Stage01` — 모듈 경로와 클래스 이름)으로 찾는다. 프로그램 하나에 같은 모듈 경로가 둘 있을 수 없으므로 패키지 이름이 없어도 하나로 정해진다. 구문 오류가 있는 파일도 찾는다. 사용자가 고치려고 여는 파일이기 때문이다.
+  - 경로의 상태: 비었음, LevelScript 파생 클래스가 있음(그 파일을 쓴다 — LD19), 다른 것이 있음. 대소문자를 무시하고, 파일 `X.spark`와 폴더 `X/`의 공존도 겹침으로 본다. 앞 마디가 모듈 파일이면 막힌 경로다. 마지막 이름에 번호를 붙여도 풀리지 않으므로 까닭을 보이고 멈춘다.
+  - 새 파일 검사: 디스크에 쓰지 않고 그 내용을 넣어 컴파일한다. 새 파일에 이름 진단(S0307·S0309–S0313)만 나면 "이름이 쓰임", 다른 진단이 나면 그 진단이 까닭이다. 이름 규칙을 편집기에 다시 만들지 않으므로 컴파일러와 어긋나지 않는다. 다른 파일에 원래 있던 오류는 막지 않는다.
+- **패키지 고르기(LS4c4)**: 후보는 레벨과 소유자가 같은 패키지다. 소유자는 플러그인 폴더(그 콘텐츠의 레벨)나 프로젝트다. 레벨 파일이 든 폴더나 그 조상이 패키지면 가장 가까운 그것이 답이다. 아니면 후보가 하나일 때 그것을 쓰고, 둘 이상이면 이름 창에서 고른다. 창은 폴더 경로 순의 첫 후보를 초안으로 둔다. 몰래 고르지 않는다.
+  - 프로젝트에 패키지가 하나도 없으면 이름 창이 새 패키지 `Scripts/`를 함께 만든다고 알리고, 확인하면 `SparksPackage.json5`(이름은 프로젝트 이름을 4.8절 규칙으로 바꾼 것, profile core)를 쓴다. 플러그인에 패키지가 없으면 프로젝트의 패키지를 후보로 삼지 않고 까닭을 보인다. 플러그인의 콘텐츠가 프로젝트를 참조하게 되기 때문이다.
+  - 폴더 찾기는 빌드 도구(`SparksCompileRunner.PackageRoots`)와 같은 규칙이다. 빼는 폴더는 `IsSparksExcludedPath`가 정하고, 패키지 안으로는 내려가지 않으며, 링크를 만나면 오류다. 빌드 도구가 거부할 프로젝트에 파일을 만들지 않는다.
+- **파일 쓰기(LS4c4)**: `CreateNew`로 만든다. 검사한 뒤에 다른 프로그램이 같은 파일을 만들었으면 덮어쓰지 않고 까닭을 보인다. 만든 폴더와 파일은 되돌리기에 넣지 않는다. undo는 Level의 레벨 스크립트만 되돌린다(4.8절 "파일은 지우지 않는다"와 같은 뜻이다).
+- **셸 접점(LS4c5)**: `SparksProject`는 셸이 구현하고 `PanelContext`와 `LevelEditorMenuContext`로 준다. 편집기 명령은 셸의 저장 컴파일과 session 소유자를 직접 알지 않는다.
+  - 폴더: 패키지 폴더(`FindPackageFolders`)와 schema 폴더(`FindSchemaFolders`)를 따로 답한다. 패키지 폴더는 저장 컴파일이 꺼져 있어도 답한다. 있는 레벨 스크립트의 파일을 여는 데는 컴파일이 필요 없다.
+  - schema 폴더는 저장 컴파일이 도구에 넘기는 것과 같다(`FindSparksSchemaFolders` — SDK의 엔진 schema, 게임 출력의 schema, 있으면 리터럴 사전). 폴더가 없으면 찾지 못한 까닭을 답한다. 그 프로젝트는 저장 컴파일도 실패하므로 파일을 만들지 않는다.
+  - 알림: `ShellSparksEditScripts`의 알림은 받는 쪽이 하나다. `SparksProject`가 그 하나가 되어 여러 명령에 나눈다. 더한 명령은 셸이 끝나기 전에 뗀다(`ShellFrameExtension::detach`).
+  - 상태: 저장 컴파일이 꺼진 까닭은 "Compile Sparks Scripts" 항목의 툴팁과 같은 글이다.
+- **열기 명령(LS4c)**: `LevelScriptOpener`가 흐름을, `LevelScriptWait`가 기다리기를 맡는다. 한 번에 하나만 기다린다.
+  1. Level에 레벨 스크립트가 있으면 그 클래스의 파일을 연다. C++ 클래스면 열 수 있는 Sparks 파일이 없다고 알린다.
+  2. 없으면 계획을 세우고, 필요하면 이름 창을 거쳐 파일을 만든 뒤 바로 외부 편집기로 연다. 컴파일을 기다리는 동안에도 사용자가 코드를 쓸 수 있다.
+  3. 클래스가 이미 등록되어 있으면 그 자리에서 지정한다. 아니면 진행 알림 "Waiting for the level script to compile"을 띄우고 `SparksProject`의 알림마다 클래스를 다시 찾는다. 찾으면 `WorldCommands::SetLevelScript`(select 참)를 부르고 알림을 닫는다.
+  4. 컴파일 실패, 적용 거부, 막힘이면 알림의 둘째 줄을 그 까닭으로 바꾸고 계속 기다린다. 까닭이 없을 때의 둘째 줄은 파일 경로다. 알림의 Cancel은 기다리기만 끝내고 파일은 둔다.
+  5. 레벨을 닫거나 다른 레벨을 열어도 끝난다. "막힘"일 때만 남는다. 그 레벨을 다시 열어야 풀리는데, 같은 레벨을 바로 다시 여는 명령이 없어 다른 레벨을 거치기 때문이다. 돌아오면 다시 지정해 본다. 기다리는 사이 다른 레벨 스크립트가 생겼으면 그 자리에서 끝낸다.
+  6. Tryout 중이거나 Transaction이 열려 있으면 지정을 미뤘다가 끝난 뒤 프레임에서 다시 한다. 끌기 도중의 Transaction에 섞이지 않는다.
+  - 알림이 오지 않는 까닭은 `SparksProject::CompileState`를 프레임마다 보고 적는다: 저장 컴파일이 꺼짐(프로젝트 폴더가 지워짐 등), 사용자가 취소함, 이미 실패해 있음. 등록된 클래스를 지정하지 못한 까닭이 있으면 그것이 먼저다.
+  - 기다리는 동안 다시 열면 새로 만들지 않고 그 파일을 연다.
+  - 저장 컴파일이 꺼져 있으면(SDK 밖에서 빌드한 Strata, 프로젝트 없음) 파일을 만들기 전에 까닭을 보이고 멈춘다. 만들어도 클래스가 생기지 않아 끝없이 기다리게 된다.
+  - 저장한 적 없는 레벨은 처음 저장할 경로로 이름을 짓는다.
+  - Tryout 중에는 꺼진다. 파일 열기만은 Tryout 중에도 된다(1번).
+  - 열지 못하면 실패 알림 "Could not open the level script"를 띄우고 둘째 줄에 까닭을 적는다.
+- **이름 창(LS4c)**: `LevelScriptNameDialog`다. 계획이 이름이나 패키지를 정하지 못할 때만 뜬다. 패키지 칸은 고를 것이 둘 이상일 때만 있다. 이름이 이름 규칙(4.8절)을 통과해야 Create가 켜진다. 창이 닫힌 뒤 작업 공간을 다시 읽는다. 창이 떠 있는 동안 디스크가 바뀌었을 수 있다. 프로젝트에 패키지가 하나도 없으면 Create가 `Scripts` 패키지부터 만든다. 새 패키지에서 쓸 수 없는 기반은 이름을 묻기 전에 거부한다. 패키지를 만든 뒤 다른 까닭으로 멈추면 패키지는 남기고, 남았다고 까닭에 적는다.
+- **자리(LS4c)**: 명령은 레벨 편집기 메뉴의 "Open Level Script"(UE 툴바 Blueprints 메뉴의 "Open Level Blueprint"와 같은 자리 — Sparks 메뉴의 첫 항목), Outliner의 레벨 스크립트 줄 두 번 누르기와 그 줄 문맥 메뉴의 "Edit Level Script"다. 레벨 스크립트가 없는 레벨에서도 첫째 자리로 만든다. 첫째 자리의 섹션 이름은 `LevelEditorLevelScriptSection`(제목 "Level Scripts")이다.
+- **편집 보내기(LS4d3)**: `EditLevelScript`를 디스크의 원문에 먼저 계산한다. 이름이 겹치는지(`LevelScriptEdit::nameTaken`)와 편집할 수 없는 까닭을 편집기 화면에서 바로 알리기 위해서다. 그 뒤 VS Code면 URI만 열고 원문은 쓰지 않는다. 저장하지 않은 내용까지 아는 언어 서버가 다시 계산한다. 다른 편집기면 계산한 원문을 원자 교체로 쓰고 커서의 줄을 연다.
+- **참조와 이벤트 추가(LS4d2–LS4d4)**: 자리는 Outliner 문맥 메뉴의 Actor Options 묶음이다. 레벨 Actor 하나를 골랐을 때 "Add Reference to Level Script"와 하위 메뉴 "Add Level Script Event"가 보인다. 뷰포트에는 아직 문맥 메뉴가 없다(RocksStrata 44장 "명령"의 Visibility 하위 메뉴와 같은 사정). 생기면 이 묶음을 함께 쓴다.
+  - 켜지는 조건: 같은 Level에 Sparks로 쓴 레벨 스크립트가 있고, 레벨이 읽기 전용이 아니고, Tryout 중이 아니다. 꺼지면 툴팁이 까닭이다. 레벨 스크립트가 없으면 먼저 "Open Level Script"로 만들라고 알린다. 저장 컴파일이 꺼져 있으면 원문을 검사할 schema를 찾을 수 없고 필드도 생기지 않으므로, 고른 뒤 까닭을 알림으로 보이고 멈춘다.
+  - 하위 메뉴는 열 때 작업 공간을 읽어, Actor의 타입이 가진 이벤트를 가까운 클래스부터 클래스 이름으로 묶어 보인다. 읽지 못했거나 이벤트가 없으면 꺼진 항목 하나가 까닭을 보인다.
+  - 타입: Actor의 클래스에서 기반으로 올라가며 Sparks가 아는 첫 클래스다. Sparks 클래스면 그 모듈을 함께 넘긴다. 레벨 스크립트의 패키지가 그 모듈을 import할 수 없으면(다른 패키지이고 `dependencies`에 없음) 그 클래스를 건너뛰고 기반으로 올라간다. manifest를 대신 고치지 않는다.
+  - 이미 있는 필드: 레벨 스크립트의 편집 가능한 참조 필드 가운데 그 Actor를 가리키는 것이 있으면 그 필드를 쓴다. 참조 추가는 커서만 옮기고, 이벤트 추가는 그 필드에 handler를 넣는다. 이벤트를 넣을 때는 필드의 타입이 그 이벤트를 가진 것만 센다. `Actor?` 필드에 `Door`의 이벤트를 넣을 수 없으면 새 필드를 만든다. C++ 기반 클래스의 필드도 Sparks에 노출된 것이면 쓴다. 노출되지 않은 필드는 원문에서 부를 수 없으므로 건너뛴다.
+  - 기다리는 필드: 그 Actor의 필드가 컴파일을 기다리고 있으면 새로 만들지 않고 그 필드를 쓴다. 요청에 참조를 함께 넣으므로 VS Code가 앞 요청을 아직 저장하지 않았어도 된다.
+  - 이름: Actor의 표시 이름을 4.8절 규칙으로 바꾸고, 겹치면 번호를 붙인다. 겹치는지는 LS4c3처럼 필드를 넣은 원문을 컴파일해 답한다(`nameTaken`). 원문에 이름과 타입이 같은 필드가 이미 있어도 겹친 것으로 본다. 같은 클래스에 넣고 기다리는 필드의 이름과, 컴파일러가 모르는 C++ 기반 클래스의 필드 이름도 뺀다. 두 경우 모두 대소문자를 무시한다. 표시 이름이 없는 Actor는 클래스의 짧은 이름을 쓴다. 버린 글자가 있거나 비었으면 이름 창을 띄운다. 창은 새 레벨 스크립트의 이름 창과 같은 것이고 패키지 칸이 없다.
+  - 기다리기: 새 필드를 넣을 때만 기다린다. LS4c의 기다리기(`LevelScriptWait`)를 함께 쓰고, 다른 것은 할 일(`LevelScriptWaitTask`)뿐이다. 여러 Actor를 잇달아 넣을 수 있도록 필드마다 하나씩 기다린다. 레벨 스크립트의 클래스에서 그 이름의 필드를 찾으면 고른 Actor를 지정한다. 값 지정은 실행 취소 하나다.
+  - Actor는 `EntityRef`로 기억한다. "막힘"이 풀려 레벨을 다시 열어도 같은 Actor를 찾는다. Actor가 그사이 지워졌거나, 지정이 거부되거나, 컴파일된 필드가 편집할 수 있는 참조가 아니거나, 값을 읽지 못하면 까닭을 보인 뒤 끝낸다. 이 알림은 8초 보이고 로그에도 남는다. 외부 편집기를 보는 동안 끝나기 쉽기 때문이다. 필드에 이미 다른 값이 있거나 레벨 스크립트의 클래스가 바뀌었으면 사용자가 고른 것이므로 조용히 끝낸다.
+- **지우기 경고(LS4d6)**: 레벨 스크립트가 가리키는 Actor를 지우려 하면 먼저 묻는다(UE `SDeleteReferencedActorDialog`의 "Delete Referenced Actor"). 레벨 viewport, Modes 패널, Outliner의 Delete가 모두 `LevelDeletion`을 거친다. UE는 Actor마다 묻지만 여기서는 한 번만 묻는다. 여럿을 지울 때 같은 창이 되풀이되지 않는다. 묻는 동안 Tryout이 끝나는 등 Outliner나 뷰포트가 보이는 World가 바뀌면 그 창을 닫고 지우지 않는다.
+  - 찾는 곳(`FindLevelScriptUses`): 편집 중인 레벨의 레벨 스크립트와 그 아래 객체(Component 등)의 저장되는 값이다. 객체 참조(강한·weak)와 `SoftEntityId`를 배열, Map, struct 안까지 본다. Actor의 Component를 가리켜도 그 Actor의 참조로 센다. 원문의 코드가 이름으로 찾는 Actor는 알 수 없다.
+  - 창은 참조마다 한 줄 "Gate (Gate)"(Actor 이름과 필드 이름)를 보인다. 같은 필드의 여러 원소는 한 줄이고, 10줄이 넘으면 나머지는 수만 적는다. 단추는 Delete와 Cancel이다.
+  - 가리키지 않는 Actor와 Component를 지울 때는 묻지 않는다. 창을 띄우지 못하면 지우지 않고 Warning을 남긴다. 묻는 사이 문서나 선택이 바뀌어도 지우지 않는다.
+  - 읽지 못한 값이 있으면 가리키는 자리를 찾지 못했어도 묻고, 창에 그 사실을 적는다. 값 하나가 망가졌다고 레벨의 모든 Actor를 지우지 못하게 하지 않는다. 까닭은 Warning으로 남긴다.
+  - `SoftEntityId`는 Actor만 본다. 가리키던 Component가 없어졌어도 레벨을 저장할 때는 Actor를 견주므로(LS2-D1), 이 값을 두고 Actor를 지우면 저장이 막힌다. 저장되지 않는 객체(Transient 클래스, Runtime 출처, 파괴 대기)와 그 아래는 보지 않는다.
+  - 객체 참조는 Actor를 지우면 저절로 비고, 되돌리면 다시 이어진다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비우기는 사용자가 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드, `EnableIf`로 꺼진 필드, `InstancedStruct`에 담긴 값도 비운다(`ClearEntityReference`, RocksStrata 18.6절). setter가 없는 ReadOnly 필드만 비우지 못한다. 그때는 Warning을 남기고 지운 것은 그대로 두며, 레벨을 저장할 때 그 필드를 다시 알린다.
+  - prefab 배치를 지우면 펼친 Actor도 사라지지만, 펼친 Actor를 가리키는 참조는 묻지 않는다. 배치 자체를 가리키는 참조만 본다.
+- **창 검사(LS4e)**: 셸 self-test가 만든 프로젝트에는 Sparks 프로그램이 없다. 그래서 `--self-test-scripts=<.rocksproject 경로>`로 이미 컴파일한 Sparks 프로젝트를 함께 싣는다.
+  - 그 프로젝트의 Editor 타깃 출력(`Sparks/Program.sparkprogram.json`)을 편집 World와 Tryout이 읽는다. 그 프로젝트의 파일은 바꾸지 않는다. 콘텐츠를 바꾸는 검사는 그대로 self-test 프로젝트에서 돈다.
+  - 프로젝트 인자나 `--home-test`와 함께 주거나 `--self-test` 없이 주면 `InvalidArguments`로 끝낸다. 인자를 주지 않으면 이 검사를 하지 않는다. 주었는데 Actor를 받는 필드를 가진 Sparks 레벨 스크립트 클래스가 없으면 실패다.
+  - 보는 것: 고른 Actor를 넣는 두 항목이 켜짐, 이벤트 하위 메뉴가 열림, 가리키는 Actor를 지울 때 묻는 창, Cancel 뒤 그대로임, Delete 뒤 Actor와 참조가 함께 없어짐, 한 번의 undo로 둘 다 돌아옴.
+  - 캡처는 `OutlinerSparksLevelScriptMenu.ppm`과 `OutlinerDeleteReferencedActor.ppm`이다.
+  - self-test에서는 저장 컴파일이 꺼져 있어 이벤트 목록 자리에 까닭이 보인다. 이벤트 목록과 편집기로 보내기는 설치 SDK의 Strata에서 직접 본다.
 
 ### 11.11 시험(LS1)
 

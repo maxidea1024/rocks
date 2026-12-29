@@ -16,8 +16,8 @@ namespace rocks {
 // 없음)으로 번역해 진입점에서 닿는 텍스처만 본다: 출력에 이어지지 않은 노드, static 스위치가
 // 고르지 않은 가지, 숨긴 레이어의 텍스처는 빠진다. 인스턴스면 사슬의 static 값·기본 속성·레이어
 // 스택으로 번역하고, 텍스처·sparse volume texture 파라미터는 잎에 가장 가까운 null 아닌 override
-// 값이다(런타임 ResolveMaterialInstanceParameters와 같은 규칙). 커브 atlas도 텍스처다. 저장하지
-// 않은 편집도 반영한다.
+// 값이다(런타임 ResolveMaterialInstanceParameters와 같은 규칙). 커브 atlas도 텍스처다. 런타임
+// 가상 텍스처는 텍스처 에셋이 아니라 빠진다. 저장하지 않은 편집도 반영한다.
 //
 // 그래프가 쓰는 함수·텍스처 패키지를 opener로 연다. 편집기는 연 패키지를 닫지 않는다(닫으면 공용
 // 에셋 실행 취소 기록이 비워진다 — AssetPreSaveHook과 같은 규칙).

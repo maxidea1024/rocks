@@ -28,12 +28,25 @@ enum Slot : uint32 {
     FirstDupSlot,
     SecondDupSlot,
     SmokeSlot,
+    GroundSlot,
     SlotCount
 };
 
-// 시험 표의 텍스처·SVT 번호 공간 크기다(Smoke는 SVT 1번).
+// 시험 표의 번호 공간 크기다(Smoke는 SVT 1번, Ground는 가상 텍스처 2번).
 constexpr uint32 Textures = 1;
 constexpr uint32 Volumes = 2;
+constexpr uint32 Grounds = 3;
+
+constexpr DynamicMaterialReferenceCounts CountsOf(uint32 textures, uint32 volumes,
+                                                  uint32 grounds) noexcept {
+    DynamicMaterialReferenceCounts counts;
+    counts.textures = textures;
+    counts.sparseVolumeTextures = volumes;
+    counts.virtualTextures = grounds;
+    return counts;
+}
+
+constexpr DynamicMaterialReferenceCounts Counts = CountsOf(Textures, Volumes, Grounds);
 
 struct Fixture {
     Fixture() noexcept : names(allocator), table(allocator) {
@@ -49,7 +62,8 @@ struct Fixture {
                 Add(MaterialParameterType::Scalar, "Glow", NoMaterialReference, true) &&
                 Add(MaterialParameterType::Scalar, "Dup") &&
                 Add(MaterialParameterType::Scalar, "Dup") &&
-                Add(MaterialParameterType::SparseVolumeTexture, "Smoke", 1);
+                Add(MaterialParameterType::SparseVolumeTexture, "Smoke", 1) &&
+                Add(MaterialParameterType::RuntimeVirtualTexture, "Ground", 2);
         if (ready) {
             table[GlowSlot].defaults[0] = 0.25;
         }
@@ -100,8 +114,8 @@ TEST(MaterialRuntime_DynamicInstanceFind) {
     Fixture fixture;
     REQUIRE(fixture.ready);
     REQUIRE(ValidateMaterialParameterTable(fixture.table.View()));
-    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
+    auto created =
+        DynamicMaterialInstance::TryCreate(fixture.table.View(), Counts, fixture.allocator);
     REQUIRE(created);
     DynamicMaterialInstance& instance = created.Value();
     CHECK(instance.ParameterCount() == SlotCount);
@@ -150,8 +164,8 @@ TEST(MaterialRuntime_DynamicInstanceFind) {
 TEST(MaterialRuntime_DynamicInstanceSetValues) {
     Fixture fixture;
     REQUIRE(fixture.ready);
-    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
+    auto created =
+        DynamicMaterialInstance::TryCreate(fixture.table.View(), Counts, fixture.allocator);
     REQUIRE(created);
     DynamicMaterialInstance& instance = created.Value();
 
@@ -207,8 +221,8 @@ TEST(MaterialRuntime_DynamicInstanceSetValues) {
 TEST(MaterialRuntime_DynamicInstanceTextures) {
     Fixture fixture;
     REQUIRE(fixture.ready);
-    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
+    auto created =
+        DynamicMaterialInstance::TryCreate(fixture.table.View(), Counts, fixture.allocator);
     REQUIRE(created);
     DynamicMaterialInstance& instance = created.Value();
 
@@ -247,8 +261,8 @@ TEST(MaterialRuntime_DynamicInstanceTextures) {
 TEST(MaterialRuntime_DynamicInstanceSparseVolumeTextures) {
     Fixture fixture;
     REQUIRE(fixture.ready);
-    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
+    auto created =
+        DynamicMaterialInstance::TryCreate(fixture.table.View(), Counts, fixture.allocator);
     REQUIRE(created);
     DynamicMaterialInstance& instance = created.Value();
     CHECK(instance.SparseVolumeTextureCount() == Volumes);
@@ -285,8 +299,8 @@ TEST(MaterialRuntime_DynamicInstanceSparseVolumeTextures) {
     CHECK(parent.Value() == 1);
 
     // SVT 번호가 SVT 표 밖이면 텍스처 칸 수가 충분해도 손상이다.
-    auto corrupt = DynamicMaterialInstance::TryCreate(fixture.table.View(), Volumes, Volumes - 1,
-                                                      fixture.allocator);
+    auto corrupt = DynamicMaterialInstance::TryCreate(
+        fixture.table.View(), CountsOf(Volumes, Volumes - 1, Grounds), fixture.allocator);
     REQUIRE(!corrupt);
     CHECK(corrupt.Error() == ErrorCode::CorruptData);
 
@@ -295,25 +309,68 @@ TEST(MaterialRuntime_DynamicInstanceSparseVolumeTextures) {
     CHECK(instance.SparseVolumeTextureCount() == 0);
 }
 
+// 런타임 가상 텍스처: 번호 공간이 따로이고, 소유자가 붙인 칸은 수를 알린 뒤에만 쓸 수 있다. 처음
+// 수보다 줄이거나 쓰는 칸을 없앨 수 없다(VirtualTexture 7.7절).
+TEST(MaterialRuntime_DynamicInstanceVirtualTextures) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto created =
+        DynamicMaterialInstance::TryCreate(fixture.table.View(), Counts, fixture.allocator);
+    REQUIRE(created);
+    DynamicMaterialInstance& instance = created.Value();
+    CHECK(instance.VirtualTextureCount() == Grounds);
+    CHECK(instance.Parameters()[GroundSlot].texture == 2);
+
+    REQUIRE(instance.SetVirtualTexture(GroundSlot, 0));
+    REQUIRE(instance.SetVirtualTexture(GroundSlot, 0));
+    CHECK(instance.Version() == 1);
+    REQUIRE(instance.SetTextureCount(Grounds + 5));
+    CHECK(instance.SetVirtualTexture(GroundSlot, Grounds).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(instance.SetVirtualTextureCount(Grounds + 1));
+    REQUIRE(instance.SetVirtualTexture(GroundSlot, Grounds));
+    CHECK(instance.Parameters()[GroundSlot].texture == Grounds && instance.Version() == 2);
+    CHECK(instance.SetVirtualTextureCount(Grounds).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(instance.SetVirtualTexture(GroundSlot, NoMaterialReference));
+    REQUIRE(instance.SetVirtualTextureCount(Grounds));
+    CHECK(instance.SetVirtualTextureCount(Grounds - 1).Error() == ErrorCode::InvalidArgument);
+    CHECK(instance.VirtualTextureCount() == Grounds && instance.Version() == 3);
+
+    CHECK(instance.SetVirtualTexture(MaskSlot, 0).Error() == ErrorCode::TypeMismatch);
+    CHECK(instance.SetTexture(GroundSlot, 0).Error() == ErrorCode::TypeMismatch);
+    CHECK(instance.SetSparseVolumeTexture(GroundSlot, 0).Error() == ErrorCode::TypeMismatch);
+    CHECK(instance.SetVirtualTexture(SlotCount, 0).Error() == ErrorCode::InvalidArgument);
+    auto parent = instance.ParentTexture(GroundSlot);
+    REQUIRE(parent);
+    CHECK(parent.Value() == 2);
+
+    auto corrupt = DynamicMaterialInstance::TryCreate(
+        fixture.table.View(), CountsOf(Grounds, Grounds, Grounds - 1), fixture.allocator);
+    REQUIRE(!corrupt);
+    CHECK(corrupt.Error() == ErrorCode::CorruptData);
+
+    DynamicMaterialInstance moved(Move(instance));
+    CHECK(moved.VirtualTextureCount() == Grounds && instance.VirtualTextureCount() == 0);
+}
+
 // 부모 표 검사(정렬·유일, 텍스처 값 범위)와 이동(원본은 빈 표).
 TEST(MaterialRuntime_DynamicInstanceCreateAndMove) {
     Fixture fixture;
     REQUIRE(fixture.ready);
-    auto outside =
-        DynamicMaterialInstance::TryCreate(fixture.table.View(), 0, Volumes, fixture.allocator);
+    auto outside = DynamicMaterialInstance::TryCreate(
+        fixture.table.View(), CountsOf(0, Volumes, Grounds), fixture.allocator);
     REQUIRE(!outside);
     CHECK(outside.Error() == ErrorCode::CorruptData);
 
     Fixture unsorted;
     REQUIRE(unsorted.ready);
     unsorted.table[TintSlot].key.parameterId = Guid{0x1, 1};
-    auto corrupt = DynamicMaterialInstance::TryCreate(unsorted.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
+    auto corrupt =
+        DynamicMaterialInstance::TryCreate(unsorted.table.View(), Counts, fixture.allocator);
     REQUIRE(!corrupt);
     CHECK(corrupt.Error() == ErrorCode::CorruptData);
 
-    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
+    auto created =
+        DynamicMaterialInstance::TryCreate(fixture.table.View(), Counts, fixture.allocator);
     REQUIRE(created);
     REQUIRE(created.Value().SetScalar(GlowSlot, 2.0f));
     DynamicMaterialInstance moved(Move(created.Value()));

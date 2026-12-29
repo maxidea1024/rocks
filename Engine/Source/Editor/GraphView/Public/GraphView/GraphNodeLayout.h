@@ -38,6 +38,8 @@ struct GraphNodeLayoutInput {
     bool previewButton = false;
     // 그 왼쪽에 메뉴 단추를 둘지다(bodyArrow와 따로 본다 — 11.4.18절).
     bool menuButton = false;
+    // 다시 그 왼쪽에 하위 그래프 안의 진단 그림을 둘지다(11.4.20절 GD-V159).
+    bool nestedIssue = false;
     // 핀을 더하는 단추의 글자 크기다(0이면 단추 없음).
     Vec2 addInputSize{};
     Vec2 addOutputSize{};
@@ -105,6 +107,9 @@ struct GraphNodeLayout {
     Box2<float> previewButton;
     bool hasMenuButton = false;
     Box2<float> menuButton;
+    // 그림의 상자다(누르는 단추가 아니다).
+    bool hasNestedIssue = false;
+    Box2<float> nestedIssue;
     GraphAddPinLayout addInput;
     GraphAddPinLayout addOutput;
     bool hasBody = false;
@@ -122,7 +127,8 @@ struct GraphNodeLayout {
 //
 // 본문(bodySize)은 핀 줄이 적은 열의 핀 아래에 붙고, 두 열의 줄 수가 같으면 핀 영역 아래에 온다
 // (ChooseGraphNodeBodySide). 본문이 있는 열은 본문 폭보다 좁지 않다. 제목 화살표는 제목 줄의
-// 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에, 메뉴 단추는 다시 그 왼쪽에 붙는다.
+// 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에, 메뉴 단추는 다시 그 왼쪽에 붙는다. 하위 그래프
+// 안의 진단 그림은 그 단추들의 왼쪽 자리 가운데에 있다.
 //
 // 안쪽 핀(innerSize)은 핀 위젯과 같은 줄에서 노드 가운데 쪽에 있고, 줄마다 같은 자리에서 끝난다.
 // 줄은 안쪽 핀보다 낮지 않다. 안쪽 핀은 핀 적중 상자(widget)에 들지 않는다.

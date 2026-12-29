@@ -79,7 +79,8 @@ const MaterialNodeValueFields* NodeOpenerColorOf(StringView type) noexcept {
 // Asset Browser에서 보일 참조인지, 편집기로 열 참조인지다(둘 다 아니면 두 번 눌러도 그대로다).
 bool NodeOpenerShows(MaterialAssetReferenceRole role) noexcept {
     return role == MaterialAssetReferenceRole::Texture ||
-           role == MaterialAssetReferenceRole::SparseVolumeTexture;
+           role == MaterialAssetReferenceRole::SparseVolumeTexture ||
+           role == MaterialAssetReferenceRole::VirtualTexture;
 }
 
 bool NodeOpenerOpens(MaterialAssetReferenceRole role) noexcept {

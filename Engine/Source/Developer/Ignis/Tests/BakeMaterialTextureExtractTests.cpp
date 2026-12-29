@@ -16,6 +16,8 @@
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 
 using namespace rocks;
 namespace bake_material_texture_extract_tests_file {
@@ -37,6 +39,7 @@ constexpr uint32 CubeSlices = 6;
 constexpr uint64 WrongClass = 2;
 constexpr uint64 CannotBuild = 3;
 constexpr uint64 NoData = 4;
+constexpr uint64 RenderTarget = 5;
 constexpr uint64 MaterialTextureDetail = 3;
 constexpr uint32 CauseShift = 32;
 // 상주 꼬리 bulk에서 mip 앞에 두는 빈 byte 수와 그 값이다(tailOffset이 쓰이는지 본다).
@@ -476,6 +479,7 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         Usable,
         OtherClass,
         Empty,
+        RenderTarget,
         CookedShape,
         MissingBulk,
     };
@@ -486,6 +490,7 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         {Case::Usable, 0},
         {Case::OtherClass, WrongClass},
         {Case::Empty, NoData},
+        {Case::RenderTarget, RenderTarget},
         {Case::CookedShape,
          CannotBuild | (static_cast<uint64>(AssetDiagnosticCode::TypeMismatch) << CauseShift)},
         // 검사는 byte를 읽지 않으므로 없는 bulk는 표면 단계가 빌드하다 안다(이유 3, 원인 있음).
@@ -505,6 +510,11 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         AssetId texture = EmptyTextureId;
         if (item.which == Case::Empty) {
             REQUIRE(MakeEmptyTexture(fixture, EmptyTextureId, "/Game/Ignis/T_Empty"));
+        } else if (item.which == Case::RenderTarget) {
+            auto path = ParseLogicalPath(fixture.env.allocator, "/Game/Ignis/RT_Override");
+            REQUIRE((path &&
+                     fixture.set.Create(path.Value(), GeneratedType<RenderTargetTexture2D>::Id(),
+                                        EmptyTextureId)));
         } else {
             auto made = MakeBakeTestTexture(fixture.set, Seed, spec);
             REQUIRE(static_cast<bool>(made));

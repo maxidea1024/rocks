@@ -14,6 +14,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <Object/TypeRegistry.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -241,6 +242,12 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
     FlushRebuild();
     expect(CheckFolders(parent, child, context),
            "the Outliner folders hold, move and release actors");
+    FlushRebuild();
+    expect(CheckLevelScriptRow(parent, child, context),
+           "the Outliner lists, selects and removes the level script");
+    FlushRebuild();
+    expect(!context.hasScripts || CheckSparksLevelScript(child, context),
+           "the Outliner adds actors to a Sparks level script and asks before deleting them");
     FlushRebuild();
 
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).

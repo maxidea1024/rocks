@@ -7,6 +7,7 @@
 #include <Core/Guid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/ClassDefaults.h>
 #include <Object/SoftObjectRef.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -189,6 +190,12 @@ struct WorldBodyEncodeOptions {
     // 프리팹 부분 그래프 Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W2). Include와
     // Import를 함께 주면 graph가 InvalidArgument다.
     GraphWeakExternalPolicy weakExternals = GraphWeakExternalPolicy::Default;
+    // 쿠킹 대상 프로파일 id다. 있으면 플랫폼별 값(PerPlatformFloat 등)을 그 프로파일의 값으로
+    // 쓴다(PerPlatformResolver — hooks의 SubstituteStruct가 돌려준 값에 한다, Docs/Design/
+    // VirtualTexture 5.4절). 비면 기본값을 그대로 쓴다(덮어쓴 값은 EditorOnly라 Editor 구성에만
+    // 남는다). Cooked 구성에만 준다(Editor면 덮어쓴 값을 잃으므로 InvalidArgument). 인코딩이 끝날
+    // 때까지 살아 있어야 한다.
+    StringView profileId{};
 };
 
 // EncodeWorldBody의 결과다.

@@ -13,6 +13,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/OsFileDragOperation.h>
+#include <UiCore/Rendering/ContentRevision.h>
 #include <UiCore/TimeUnits.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -1218,11 +1219,9 @@ bool UiWindowSet::DrawsChangedTexture(UiWindow& host) noexcept {
         return false;
     }
 
-    for (const DrawCommand& command : host.batch_.Commands()) {
-        if (!command.resource.IsNull() &&
-            renderer_.TextureContentRevision(command.resource) > host.textureContentSeen_) {
-            return true;
-        }
+    // 값이 바뀐 머티리얼은 Step이 창과 상관없이 다시 그린다.
+    if (DrawsChangedContent(renderer_, host.batch_, host.textureContentSeen_, false)) {
+        return true;
     }
 
     // 이 창은 바뀐 텍스처를 그리지 않는다 — 다음 판정은 지금 값부터 본다.

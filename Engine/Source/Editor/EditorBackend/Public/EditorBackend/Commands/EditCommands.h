@@ -150,6 +150,34 @@ public:
     CommandResult ResetToDefault(const CommandHeader& header, Span<const ObjectHandle> targets,
                                  PropertyPath path, StringView title = {}) noexcept;
 
+    // targets의 path에 있는 저장되는 객체 참조(SoftEntityId)가 object를 가리키게 한다(18.6절 명령
+    // 표, 29장 ST6d16). object가 null이면 비운다. path는 그 값까지의 경로다(필드, struct 멤버, 배열
+    // 원소 Index, Map 값 Key). object는 Actor나 그 아래 객체이고 대상과 다른 Level에 있어도 된다.
+    // 저장되는 값은 대상이 속한 Level에 따라 다르므로 명령이 대상마다 만든다. 값 전체가 한 번에
+    // 바뀐다. 이미 그 값인 대상은 쓰지 않고, 모두 그렇다면 기록 없이 Success다. 필드의
+    // AllowedTypes는 보지 않는다(고르는 쪽이 지킨다).
+    //
+    // 거부: 값이 SoftEntityId가 아님 TypeMismatch, World 문서가 아님 TypeMismatch(Unsupported),
+    // object가 이 World의 Actor나 그 아래 객체가 아님 InvalidValue(InvalidArgument, 대상 색인).
+    // 나머지는 SetProperty의 1–6단계와 8단계다. title은 자기 범위 제목이다(비면 "Set Reference").
+    //
+    // 사용 예(고른 Component들이 지형 Actor를 가리키게):
+    //   auto result = commands.SetEntityReference(header, components, path.View(), terrain,
+    //                                             "Edit Terrain");
+    CommandResult SetEntityReference(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                     PropertyPath path, ObjectHandle object,
+                                     StringView title = {}) noexcept;
+
+    // target의 path에 있는 저장되는 객체 참조(SoftEntityId)를 비운다. 가리키던 객체를 지우며 남는
+    // 참조를 함께 치울 때 쓴다. 사용자가 그 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드,
+    // DisplayOnly, EnableIf로 꺼진 필드도 받고, InstancedStruct에 담긴 값도 받는다. 나머지는
+    // SetEntityReference에 null을 준 것과 같다. title이 비면 "Clear Reference"다.
+    //
+    // 거부: 값이 SoftEntityId가 아님 TypeMismatch(원인은 읽기 오류). 필드가 ReadOnly이고 setter가
+    // 없으면 쓰지 못해 Failed다.
+    CommandResult ClearEntityReference(const CommandHeader& header, ObjectHandle target,
+                                       PropertyPath path, StringView title = {}) noexcept;
+
     // targets의 에디터 버튼 함수 function(EditorButtonMeta::function)을 준 순서대로 부르고, 바뀐
     // 값을 undo 하나로 남긴다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절 EI13b2b — UE
     // CallInEditor). 함수가 무엇을 바꾸는지 몰라도 된다: 저장되는 필드라면 함수가 직접 쓴 다른
@@ -172,24 +200,6 @@ public:
     //   if (!pressed.command.IsSuccess()) { NotifyFailure(pressed); }
     ButtonPressResult PressButton(const CommandHeader& header, Span<const ObjectHandle> targets,
                                   Guid function, StringView title = {}) noexcept;
-
-    // targets의 path에 있는 저장되는 객체 참조(SoftEntityId)가 object를 가리키게 한다(18.6절 명령
-    // 표, 29장 ST6d16). object가 null이면 비운다. path는 그 값까지의 경로다(필드, struct 멤버, 배열
-    // 원소 Index, Map 값 Key). object는 Actor나 그 아래 객체이고 대상과 다른 Level에 있어도 된다.
-    // 저장되는 값은 대상이 속한 Level에 따라 다르므로 명령이 대상마다 만든다. 값 전체가 한 번에
-    // 바뀐다. 이미 그 값인 대상은 쓰지 않고, 모두 그렇다면 기록 없이 Success다. 필드의
-    // AllowedTypes는 보지 않는다(고르는 쪽이 지킨다).
-    //
-    // 거부: 값이 SoftEntityId가 아님 TypeMismatch, World 문서가 아님 TypeMismatch(Unsupported),
-    // object가 이 World의 Actor나 그 아래 객체가 아님 InvalidValue(InvalidArgument, 대상 색인).
-    // 나머지는 SetProperty의 1–6단계와 8단계다. title은 자기 범위 제목이다(비면 "Set Reference").
-    //
-    // 사용 예(고른 Component들이 지형 Actor를 가리키게):
-    //   auto result = commands.SetEntityReference(header, components, path.View(), terrain,
-    //                                             "Edit Terrain");
-    CommandResult SetEntityReference(const CommandHeader& header, Span<const ObjectHandle> targets,
-                                     PropertyPath path, ObjectHandle object,
-                                     StringView title = {}) noexcept;
 
     // 함수 편집이다(18.6절 명령 표 — MeshEditor MXR7, UE FScopedTransaction + UObject::Modify +
     // 직접 쓰기). 경로 값 하나로 나타낼 수 없는 고치기(정렬된 테이블에 항목 넣기, 여러 필드를 함께

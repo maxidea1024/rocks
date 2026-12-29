@@ -59,6 +59,10 @@ TEST(GraphView_ConnectFeedbackMessages) {
                GraphConnectIcon::Allowed, "Replace existing connections"));
     CHECK(Says(Verdict(ConnectAction::MakeWithConversion), GraphConnectMessage::Conversion,
                GraphConnectIcon::Conversion, "Connect through a conversion node"));
+    ConnectCheck replacing = Verdict(ConnectAction::MakeWithConversion);
+    replacing.replacesInput = true;
+    CHECK(Says(replacing, GraphConnectMessage::ConversionReplacing, GraphConnectIcon::Conversion,
+               "Replace existing input connections through a conversion node"));
 
     // Deny 문구는 기본 판정 조건으로 가른다.
     CHECK(Says(Verdict(ConnectAction::Deny, false), GraphConnectMessage::Incompatible,

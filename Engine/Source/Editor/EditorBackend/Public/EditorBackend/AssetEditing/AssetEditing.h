@@ -212,7 +212,9 @@ private:
     // 열린 문서 id에 끝나지 않은 명령 끌기가 있는지.
     bool IsDragging(AssetId id) const noexcept;
 
-    // 열린 패키지 id 대표 객체 타입의 저장 전 hook을 부른다(표·hook이 없으면 아무것도 하지 않는다).
+    // 열린 패키지 id 대표 객체의 설정을 정리하고(EditorPackageSet::NormalizeSettings — 명령줄의
+    // asset-set과 같은 규칙) 그 타입의 저장 전 hook을 부른다. 둘 다 기록하지 않는 편집 구간
+    // 안이다. 정리 hook도 저장 전 hook도 없는 타입이면 바뀌는 것이 없다.
     Result<void> RunPreSave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
                             Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
 

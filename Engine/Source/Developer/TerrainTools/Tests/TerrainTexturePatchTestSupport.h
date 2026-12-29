@@ -106,8 +106,8 @@ public:
     ErrorCode findError = ErrorCode::None;
 };
 
-inline SoftObjectRef<Texture2D> PatchTextureRef(const AssetId& texture) noexcept {
-    SoftObjectRef<Texture2D> made(TerrainAllocator());
+inline SoftObjectRef<Texture> PatchTextureRef(const AssetId& texture) noexcept {
+    SoftObjectRef<Texture> made(TerrainAllocator());
     CHECK(texture.IsNull() || made.TryAssign(texture, StringView()));
     return made;
 }

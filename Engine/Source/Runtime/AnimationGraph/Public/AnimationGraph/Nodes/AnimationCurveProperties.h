@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Base/Guid.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -11,7 +11,8 @@ struct AnimationCurveProperties {
     ROCKS_GENERATED_BODY()
 
     // FloatCurveAsset의 id다.
-    ROCKS_PROPERTY() Guid curve;
+    ROCKS_PROPERTY(Edit, Category = "Curve", AllowedTypes = "rocks::FloatCurveAsset")
+    AssetId curve{};
 };
 
 } // namespace rocks

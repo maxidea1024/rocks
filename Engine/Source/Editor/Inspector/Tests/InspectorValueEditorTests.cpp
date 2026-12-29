@@ -12,6 +12,7 @@
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Layout/Frame.h>
 
 // Inspector 값 칸 시험이다(Docs/Design/RocksStrata 29.5절 ST6b2b — 창 없이): 등록부
@@ -77,6 +78,23 @@ struct ValueSetup {
     InspectorSource source;
     bool ready = false;
 };
+
+// element 아래에서 처음 만나는 글자다(닫힌 콤보의 머리 글). 없으면 빈 값이다.
+StringView FirstLabelText(const ui::Element& element) noexcept {
+    if (const auto* label = ui::ElementCast<ui::TextLabel>(&element); label != nullptr) {
+        return label->GetText();
+    }
+
+    for (usize index = 0; index < element.ChildCount(); ++index) {
+        const ui::Element* child = element.ChildAt(index);
+        const StringView text = child != nullptr ? FirstLabelText(*child) : StringView();
+        if (!text.IsEmpty()) {
+            return text;
+        }
+    }
+
+    return {};
+}
 
 FieldValue Int32Value(Allocator& allocator, int32 number) noexcept {
     FieldValue value(allocator);
@@ -269,6 +287,50 @@ TEST(InspectorValueEditors_EnumComboWritesSelection) {
     CHECK(written == InspectorProbeMode::Run);
     CHECK(fixture.History().UndoCount() == 1);
     CHECK(fixture.History().NextUndoTitle() == StringView("Edit Mode"));
+}
+
+// 숨김 열거자 값이 이미 적혀 있으면 고름은 없지만 그 이름이 보인다. 다시 읽을 때도 값을 따라간다.
+// 콤보로 고르면 보통 값이 되고, 대상마다 다르면 "Multiple Values"다.
+TEST(InspectorValueEditors_EnumComboShowsHiddenValue) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    const ObjectHandle other = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull() && !other.IsNull());
+    const auto setMode = [&](InspectorProbeMode mode) noexcept {
+        fixture.WithProbe(probe,
+                          [&](InspectorProbeComponent& value) noexcept { value.mode = mode; });
+    };
+    setMode(InspectorProbeMode::Debug);
+
+    ValueSetup setup(fixture);
+    REQUIRE(setup.ready);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(setup.source.SetTargets(fixture.Targets(one)).IsOk());
+    auto mode = setup.Make(fixture, ModeRow);
+    auto* combo = ui::ElementCast<ui::TextComboBox>(mode.Get());
+    REQUIRE(combo != nullptr);
+    CHECK(combo->OptionCount() == 3u && combo->SelectedIndex() == -1);
+    CHECK(FirstLabelText(*combo) == StringView("Debug"));
+
+    setMode(InspectorProbeMode::Pause);
+    setup.source.SyncCells(nullptr);
+    CHECK(combo->SelectedIndex() == 2 && FirstLabelText(*combo) == StringView("Paused"));
+    setMode(InspectorProbeMode::Debug);
+    setup.source.SyncCells(nullptr);
+    CHECK(combo->SelectedIndex() == -1 && FirstLabelText(*combo) == StringView("Debug"));
+    REQUIRE(combo->Select(1, ui::SelectionCause::Pointer).IsOk());
+    InspectorProbeMode written = InspectorProbeMode::Idle;
+    fixture.WithProbe(probe,
+                      [&](InspectorProbeComponent& value) noexcept { written = value.mode; });
+    CHECK(written == InspectorProbeMode::Run);
+
+    setMode(InspectorProbeMode::Debug);
+    const ObjectHandle both[] = {probe, other};
+    REQUIRE(setup.source.SetTargets(fixture.Targets(both)).IsOk());
+    auto mixed = setup.Make(fixture, ModeRow);
+    REQUIRE(mixed.Get() != nullptr);
+    CHECK(FirstLabelText(*mixed.Get()) == StringView("Multiple Values"));
 }
 
 TEST(InspectorValueEditors_NumericDragAndCommit) {

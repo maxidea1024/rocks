@@ -53,4 +53,18 @@ ROCKS_WORLDINTEGRATION_API Result<void> BuildMaterialSparseVolumeTextureTable(
     Span<const ObjectHandle> baseSparseVolumeTextures, Span<const ObjectHandle> parameterTextures,
     Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& table) noexcept;
 
+// 렌더 머티리얼의 런타임 가상 텍스처 표를 만든다(Docs/Design/VirtualTexture 7.7절). 규칙은 SVT 표와
+// 같고 RuntimeVirtualTexture parameter만 본다. 내용의 종류가 다른 override는
+// ResolveMaterialInstanceParameters가 이미 버렸다.
+// - baseVirtualTextures는 artifact 주인의 번호 공간(MaterialReferenceTables::virtualTextures)이다.
+// 오류: 할당 실패.
+//
+// 사용 예:
+//   Array<ObjectHandle> virtualTextures(allocator);
+//   BuildMaterialVirtualTextureTable(owner.virtualTextures.View(), textures.View(), parameters,
+//                                    virtualTextures);
+ROCKS_WORLDINTEGRATION_API Result<void> BuildMaterialVirtualTextureTable(
+    Span<const ObjectHandle> baseVirtualTextures, Span<const ObjectHandle> parameterTextures,
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& table) noexcept;
+
 } // namespace rocks

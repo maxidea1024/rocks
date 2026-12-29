@@ -19,7 +19,8 @@ struct EnumEdit {
     InspectorEnumOptions options;
     Allocator* allocator = nullptr;
 
-    // 행 값의 선택지 번호다(다르거나 읽지 못하거나 숨김 열거자 값이면 −1 — 고름 없음).
+    // 행 값의 선택지 번호다(다르거나 읽지 못하거나 숨김 열거자 값이면 −1 — 고름 없음, 숨김 값의
+    // 이름은 EnumEmptyText가 보인다).
     int32 ReadIndex(const InspectorValueArgs& args) const noexcept {
         if (args.item.undetermined) {
             return -1;
@@ -48,6 +49,21 @@ struct EnumEdit {
     }
 };
 
+// 고름이 없을 때 보일 문구다: 대상마다 다르면 "Multiple Values", 숨김 열거자 값이면 그 이름이다.
+Result<Text> EnumEmptyText(const InspectorValueArgs& args) noexcept {
+    FieldValue value(args.allocator);
+    if (args.item.undetermined || !args.handle.Read(value)) {
+        return Result<Text>::Success(InspectorEmptyComboText(args));
+    }
+
+    auto lease = args.handle.AcquireEnum();
+    if (!lease) {
+        return Result<Text>::Failure(lease.Error());
+    }
+
+    return HiddenEnumeratorText(lease.Value().Enum(), value.signedInteger);
+}
+
 } // namespace
 
 Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcept {
@@ -67,6 +83,11 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
     state.allocator = &args.allocator;
     if (auto built = BuildEnumOptions(lease.Value().Enum(), state.options); !built) {
         return Result<InspectorValueCell>::Failure(built.Error());
+    }
+
+    auto emptyText = EnumEmptyText(args);
+    if (!emptyText) {
+        return Result<InspectorValueCell>::Failure(emptyText.Error());
     }
 
     auto combo =
@@ -94,7 +115,7 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
              const Array<Text>& helps = shared->options.helps;
              return index < helps.Size() ? helps[index].Clone() : Text{};
          }),
-         .emptyText = InspectorEmptyComboText(args)});
+         .emptyText = Move(emptyText.Value())});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
@@ -107,7 +128,12 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        if (auto emptied = shown->SetEmptyText(InspectorEmptyComboText(next)); !emptied) {
+        auto nextEmpty = EnumEmptyText(next);
+        if (!nextEmpty) {
+            return Result<void>::Failure(nextEmpty.Error());
+        }
+
+        if (auto emptied = shown->SetEmptyText(nextEmpty.Value()); !emptied) {
             return emptied;
         }
 

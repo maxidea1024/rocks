@@ -277,6 +277,23 @@ TEST(StaticMeshCook_LodInputs) {
 
     CHECK(scene.EditorUntouched(2, 5));
 
+    // 프로파일이 덮어쓴 minLod도 쿠킹 LOD 번호로 자르고, 에디터의 표는 되돌린다.
+    const Name windows = scene.names.TryIntern("Windows").Value();
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        value.minLod.defaultValue = 0;
+        return value.minLod.perPlatform.Insert(windows, 5).IsOk() &&
+               value.numStreamedLods.perPlatform.Insert(windows, 1).IsOk();
+    }));
+    CookOut overriddenOut(scene.allocator);
+    Loaded overriddenLoaded;
+    const StaticMesh* overridden = CookAndLoad(scene, processor, overriddenOut, overriddenLoaded);
+    REQUIRE(overridden != nullptr);
+    CHECK(overridden->minLod.defaultValue == 2 && overridden->numStreamedLods.defaultValue == 1);
+    CHECK(scene.EditorUntouched(0, 5));
+    CHECK(scene.Edit([&](StaticMesh& value) noexcept {
+        return value.minLod.Resolve(windows) == 5 && value.numStreamedLods.Resolve(windows) == 1;
+    }));
+
     // LOD 0에 원본이 없으면 LOD 0과 그것을 줄일 LOD 1을 뺀다. 원본 LOD 2가 쿠킹 LOD 0이다.
     CookScene dropped;
     REQUIRE(dropped.ready);

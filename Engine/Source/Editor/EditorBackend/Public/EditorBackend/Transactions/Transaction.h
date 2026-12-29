@@ -116,6 +116,9 @@ public:
     usize BoxCount() const noexcept;
     usize ConfirmedCount() const noexcept;
 
+    // object의 확정된 값 기록이 있는지다.
+    bool HasEdit(ObjectHandle object) const noexcept;
+
     // 구조 단계가 지금 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
     usize SnapshotBytes() const noexcept;
 

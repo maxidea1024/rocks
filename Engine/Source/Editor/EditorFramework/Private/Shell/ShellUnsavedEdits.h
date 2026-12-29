@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Shell/AppliedEditsHold.h>
 #include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <EditorFramework/Shell/AssetShownState.h>
 #include <Object/AssetId.h>
@@ -27,7 +28,6 @@ class FileSystem;
 namespace rocks::editor {
 
 class ShellUnsavedEditsHost;
-enum class UnshownEditsReason : uint8;
 
 // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(Docs/Design/RocksStrata 50장). dirty인
 // 패키지를 `<Saved>/EditorPreview/<에셋 id>.<번호>.rasset`에 써서 에셋 원천이 저장된 파일 대신 읽게
@@ -87,6 +87,13 @@ public:
     void Release(AssetId asset) noexcept;
     // 미리보기 에셋을 변경마다 다시 쓸지 정한다. 켜면 다음 Tick이 지금 상태로 맞춘다.
     void SetLive(AssetId asset, bool live) noexcept;
+    // 첫 미리보기도 UpdatePreview만 쓴다(AppliedEditsHold::UpdateOnRequestOnly). 붙잡지 않았으면
+    // 무동작이다.
+    void UpdateOnRequestOnly(AssetId asset) noexcept;
+    // 붙잡은 에셋의 미리보기를 지금 상태로 한 번 맞춘다(AppliedEditsHold::UpdatePreview). 오류:
+    // 붙잡지 않았으면 NotFound, 쓸 수 없는 패키지면 DependencyFailed, 쓰기 실패.
+    Result<bool> UpdatePreview(AssetId asset,
+                               PreviewChange change = PreviewChange::Edited) noexcept;
     // 미리보기 에셋을 어떻게 보이는지 정한다(머티리얼 창의 스킨 메시와 보는 노드). 바뀌면 같은
     // 사본을 다시 읽히므로 SetLive(false)여도 편집은 보이지 않는다. 다만 새로 볼 노드는 낡은 사본에
     // 없을 수 있어, 그때는 SetLive(false)여도 사본을 한 번 새로 쓴다(고치는 도중이면 끝난 뒤 Tick이
@@ -101,10 +108,10 @@ public:
     bool HasUnapplied(AssetId asset) const noexcept;
     // 미리보기 에셋을 읽을 수 있는가다.
     bool HasPreview(AssetId asset) const noexcept;
-    // 붙잡은 에셋의 지금 상태를 적용한 상태로 하고 레벨과 미리보기 에셋에 보인다. 저장된 상태와
-    // 같으면 레벨은 저장된 파일을 읽는다. 오류: 붙잡지 않았으면 NotFound, 고치는 도중 Busy, 쓰기
-    // 실패. 실패하면 적용한 상태는 그대로다.
-    Result<void> ShowApplied(AssetId asset) noexcept;
+    // 붙잡은 에셋의 지금 상태를 적용한 상태로 하고 레벨에 보인다. preview가 Keep이 아니면 미리보기
+    // 에셋에도 보인다. 저장된 상태와 같으면 레벨은 저장된 파일을 읽는다. 오류: 붙잡지 않았으면
+    // NotFound, 고치는 도중 Busy, 쓰기 실패. 실패하면 적용한 상태는 그대로다.
+    Result<void> ShowApplied(AssetId asset, ApplyPreview preview = ApplyPreview::Update) noexcept;
     // 붙잡은 에셋의 지금 상태를 적용한 상태로 적기만 한다(저장한 뒤, 적용한 상태로 되돌린 뒤).
     // isShown이면 레벨이 이미 그 상태를 보이고 있어 다시 쓰지 않는다.
     void AcceptCurrent(AssetId asset, bool isShown) noexcept;
@@ -180,6 +187,8 @@ private:
         // 미리보기 에셋을 어떻게 보이는가다.
         AssetCopyUse use{};
         bool live = true;
+        // live가 아닐 때, 아직 쓰지 못한 첫 사본을 Tick이 쓰는가다.
+        bool writesFirst = true;
         // live가 아니어도 사본을 한 번 새로 쓴다(새로 볼 노드가 낡은 사본에 없을 수 있다).
         bool needsCopy = false;
         // 바탕과 미리보기를 만드는 데 쓴 다른 에셋이 바뀌었다. live가 아니어도 다시 쓴다.

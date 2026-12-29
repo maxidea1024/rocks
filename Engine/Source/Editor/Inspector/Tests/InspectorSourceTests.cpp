@@ -3,6 +3,7 @@
 #include "../Private/Editors/ValueEditorSupport.h"
 #include "../Private/InspectorFieldLookup.h"
 
+#include <Base/InitializerList.h>
 #include <Base/Compiler.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
@@ -30,6 +31,7 @@ using inspector_test_fixture::GermanTextContext;
 using inspector_test_fixture::ShownText;
 using world_fixture::InspectorProbeChildComponent;
 using world_fixture::InspectorProbeComponent;
+using world_fixture::InspectorProbeHidingComponent;
 
 namespace {
 
@@ -198,6 +200,18 @@ TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
         CHECK(options.texts[index].SourcePattern() == options.views[index]);
     }
 
+    // 숨김 열거자는 선택지가 아니지만 이미 적힌 값의 이름은 나온다. 보통 값·모르는 값은 빈
+    // 문구다.
+    constexpr int64 HiddenValue = static_cast<int64>(world_fixture::InspectorProbeMode::Debug);
+    CHECK(options.IndexOf(HiddenValue) == -1);
+    auto hidden = editor::HiddenEnumeratorText(mode.Value().Enum(), HiddenValue);
+    REQUIRE(hidden.IsOk());
+    CHECK(hidden.Value().SourcePattern() == StringView("Debug"));
+    for (const int64 value : {int64{0}, int64{1}, int64{3}, int64{99}}) {
+        auto none = editor::HiddenEnumeratorText(mode.Value().Enum(), value);
+        CHECK(none.IsOk() && none.Value().IsEmpty());
+    }
+
     // 도움말은 열거자 번호의 EnumeratorHelp다(LZ5a3b3 — Hidden 뒤의 Pause는 열거자 3번).
     REQUIRE(options.helps.Size() == 3u);
     constexpr usize EnumeratorIndices[] = {0, 1, 3};
@@ -268,6 +282,37 @@ TEST(InspectorSource_TargetNameIsText) {
     REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
     CHECK(source.TargetName().Error() == ErrorCode::WrongContext);
     CHECK(source.NamedObject().IsNull());
+}
+
+// 클래스가 숨긴 부모 필드는 행이 없다(HideFields — EditorMetadata 2.12절). 여러 대상이면 하나라도
+// 숨기는 클래스일 때 숨긴다. 기준 타입의 목록만 보면 부모와 함께 고를 때 다시 나타난다.
+TEST(InspectorSource_HideFieldsOfTheTargetClass) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle parent = fixture.MakeProbe<InspectorProbeComponent>();
+    const ObjectHandle hiding = fixture.MakeProbe<InspectorProbeHidingComponent>();
+    REQUIRE(!parent.IsNull() && !hiding.IsNull());
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {hiding};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    CHECK(source.FindKey("InspectorProbeHidingComponent/Behavior/acceleration") != 0);
+    CHECK(source.FindKey("InspectorProbeHidingComponent/Behavior/speed") == 0);
+    CHECK(source.FindKey("InspectorProbeHidingComponent/Behavior|Limits/range") == 0);
+    CHECK(source.FindKey("InspectorProbeHidingComponent/Behavior|Limits/range/low") == 0);
+    CHECK(source.FindKey("InspectorProbeHidingComponent/Rendering/brightness") != 0);
+    CHECK(source.FindKey("InspectorProbeHidingComponent/Rendering/tint/red") == 0);
+
+    const ObjectHandle both[] = {parent, hiding};
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
+    CHECK(source.BaseType() == GeneratedType<InspectorProbeComponent>::Id());
+    CHECK(source.FindKey("InspectorProbeComponent/Behavior/acceleration") != 0);
+    CHECK(source.FindKey("InspectorProbeComponent/Behavior/speed") == 0);
+
+    const ObjectHandle base[] = {parent};
+    REQUIRE(source.SetTargets(fixture.Targets(base)).IsOk());
+    CHECK(source.FindKey("InspectorProbeComponent/Behavior/speed") != 0);
+    CHECK(source.FindKey("InspectorProbeComponent/Rendering/tint/red") != 0);
 }
 
 // 행 이름·툴팁은 메타데이터 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3b1): 번역

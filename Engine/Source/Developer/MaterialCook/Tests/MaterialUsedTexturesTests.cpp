@@ -431,6 +431,31 @@ TEST(MaterialCook_UsedTexturesSparseVolume) {
     CHECK(scene.Uses(scene.child, scene.otherVolume));
 }
 
+// 런타임 가상 텍스처는 텍스처 에셋이 아니다. 읽는 머티리얼의 목록에 들지 않는다(UE
+// GetUsedTextures).
+TEST(MaterialCook_UsedTexturesSkipVirtualTextures) {
+    UsedScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    constexpr uint64 GroundIdValue = 0xb27;
+    REQUIRE(!scene.MakeAsset<RuntimeVirtualTexture>(GroundIdValue, 2).IsNull());
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            constexpr Guid SampleId{0x14, 9};
+            material::RuntimeVirtualTextureSampleProperties sample;
+            sample.virtualTexture.assetId = asset_test::FixedId(GroundIdValue);
+            sample.materialType = VirtualTextureContent::BaseColorNormalSpecular;
+            return scene.AddNode(value.graph, SampleId, "Material.RuntimeVirtualTextureSample",
+                                 &sample) &&
+                   scene.DriveEmissive(value, SampleId,
+                                       registry.Names()->TryIntern("BaseColor").Value());
+        }));
+    auto collected = scene.Collect(scene.material);
+    REQUIRE(collected);
+    CHECK(collected.Value());
+    CHECK(scene.used.IsEmpty());
+}
+
 // 번역하지 못하는 그래프는 false와 빈 목록이고, 잘못된 입력은 오류와 빈 목록이다.
 TEST(MaterialCook_UsedTexturesFailures) {
     UsedScene scene;

@@ -132,6 +132,14 @@ void ShellUnsavedEdits::Release(AssetId asset) noexcept {
 void ShellUnsavedEdits::SetLive(AssetId asset, bool live) noexcept {
     if (const usize at = FindHeld(asset); at < held_.Size()) {
         held_[at].live = live;
+        held_[at].writesFirst = held_[at].writesFirst || live;
+    }
+}
+
+void ShellUnsavedEdits::UpdateOnRequestOnly(AssetId asset) noexcept {
+    if (const usize at = FindHeld(asset); at < held_.Size()) {
+        held_[at].live = false;
+        held_[at].writesFirst = false;
     }
 }
 
@@ -140,6 +148,32 @@ void ShellUnsavedEdits::RenewPreview(AssetId asset) noexcept {
         held_[at].isStale = true;
         held_[at].needsBase = true;
     }
+}
+
+Result<bool> ShellUnsavedEdits::UpdatePreview(AssetId asset, PreviewChange change) noexcept {
+    using Updated = Result<bool>;
+    const usize at = FindHeld(asset);
+    const EditorPackageInfo* package = packages_.Find(asset);
+    if (at == held_.Size() || package == nullptr) {
+        return Updated::Failure(ErrorCode::NotFound);
+    }
+
+    Held& held = held_[at];
+    if (!CanPreview(held, *package)) {
+        return Updated::Failure(ErrorCode::DependencyFailed);
+    }
+
+    if (change == PreviewChange::Edited && !held.isBehind && IsCurrent(held, *package)) {
+        return Updated::Success(true);
+    }
+
+    // 앞의 모습이 나온 다음 마지막 상태를 보낸다(STD319).
+    if (WaitsForEdit(asset) || (!held.preview.path.View().IsEmpty() && host_.IsUpdating())) {
+        return Updated::Success(false);
+    }
+
+    const Result<void> written = WritePreview(held);
+    return written ? Updated::Success(true) : Updated::Failure(written.Error());
 }
 
 Result<void> ShellUnsavedEdits::SetUse(AssetId asset, const AssetCopyUse& use) noexcept {
@@ -247,7 +281,7 @@ Result<void> ShellUnsavedEdits::ReusePreview(Held& held) noexcept {
     return refresh_.TryPushBack(preview.asset);
 }
 
-Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
+Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset, ApplyPreview preview) noexcept {
     const usize at = FindHeld(asset);
     const EditorPackageInfo* package = packages_.Find(asset);
     if (at == held_.Size() || package == nullptr) {
@@ -306,7 +340,8 @@ Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
         return shown;
     }
 
-    const EditorPackageInfo* current = packages_.Find(asset);
+    const EditorPackageInfo* current =
+        preview == ApplyPreview::Update ? packages_.Find(asset) : nullptr;
     if (current != nullptr && CanPreview(held_[at], *current) && !IsCurrent(held_[at], *current)) {
         (void)WritePreview(held_[at]);
     }
@@ -330,9 +365,10 @@ void ShellUnsavedEdits::AcceptCurrent(AssetId asset, bool isShown) noexcept {
 }
 
 bool ShellUnsavedEdits::NeedsPreview(const Held& held) const noexcept {
-    // 꺼 둔 채로 열어도 처음 모습은 쓴다(끌기 도중에 열었으면 끌기가 끝난 뒤다).
-    const bool isWanted =
-        held.live || held.needsCopy || held.isStale || held.preview.package.IsNull();
+    // 꺼 둔 채로 열어도 처음 모습은 쓴다(끌기 도중에 열었으면 끌기가 끝난 뒤다). 창이 맡았으면
+    // 아니다.
+    const bool isWanted = held.live || held.needsCopy || held.isStale ||
+                          (held.writesFirst && held.preview.package.IsNull());
     const EditorPackageInfo* package = isWanted ? packages_.Find(held.asset) : nullptr;
     if (package == nullptr || IsCurrent(held, *package)) {
         return false;
