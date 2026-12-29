@@ -338,7 +338,11 @@ private:
     // 위치를 복제하지 않는 Actor의 배치를 처음 한 번만 싣게 하고, 배치를 다시 쓰게 한다. 메모리가
     // 없으면 Sweep이 다시 한다. 등록하지 않은 Actor면 아무 일도 하지 않는다.
     void RestartPlacement(ObjectHandle actor) noexcept;
-    NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
+    // 설정대로 받을 연결을 정하는 값이다. 붙은 곳은 보지 않는다.
+    NetObjectAudience AudienceOf(ObjectHandle actor, const ActorReplication& settings,
+                                 uint32 owner) const noexcept;
+    // Actor::SetReplicationFilterData가 같은 값을 다시 정했다.
+    void AskFilterAgain(ObjectHandle actor) noexcept;
     // 클라이언트의 레벨에도 있지만 명단이 없어 가리킬 수 없는 Actor인지다.
     bool IsInUnknownLevel(ObjectHandle actor) const noexcept;
     // 등록할 수 없는 자리의 Actor면 한 번 알리고 참이다. 다시 묻지 않게 한다.
@@ -399,7 +403,6 @@ private:
     bool captureFailed_ = false;
     bool verifyFailed_ = false;
     bool toldPlaced_ = false;
-    bool toldCustom_ = false;
     bool skipsUntouched_ = false;
     // TryAddCompanion이 번호나 메모리가 없어 실패했다.
     bool companionsFull_ = false;

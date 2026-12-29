@@ -267,7 +267,7 @@ bool NetRpcOutbox::IsCaptured(NetObjectId object) const noexcept {
 
 bool NetRpcOutbox::IsJudged(NetObjectId object) const noexcept {
     // 하나만 빠져도, 받을 연결이 없다고 쥔 신뢰 RPC를 버린다.
-    return replication_->interest_.IsJudged(object.Index()) && IsCaptured(object);
+    return replication_->IsJudged(object.Index()) && IsCaptured(object);
 }
 
 NetRpcDrop NetRpcOutbox::MissingAudience(const Target& target, uint32 rpc) const noexcept {

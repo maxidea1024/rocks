@@ -1,4 +1,4 @@
-#include "NetServerInterestTestSupport.h"
+#include "NetServerFilterTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
@@ -15,6 +15,7 @@ namespace net_server_interest_tests_file {
 using namespace reflection_fixture;
 using namespace server_interest;
 using rocks::test::NFailAllocator;
+using server_filter::TestFilter;
 
 TEST(NetServerInterest_OnlyNearConnectionsReceive) {
     ReplicationTypes types;
@@ -759,6 +760,12 @@ public:
             group = added.Value();
         }
 
+        near_.slicePasses = seed % 5 == 0 ? 7 : 1;
+        near_.usesDelay = seed % 2 == 0;
+        auto name = scene_.bed.server.registry.Names()->TryIntern("Near");
+        REQUIRE(name);
+        name_ = name.Value();
+        CHECK(scene_.Server().AddFilter(name_, near_));
         for (Item& item : items_) {
             Create(item);
         }
@@ -796,6 +803,7 @@ public:
             Send(0);
         }
 
+        isSettling_ = false;
         return HasConverged();
     }
 
@@ -827,9 +835,10 @@ private:
     }
 
     NetObjectFilter SomeFilter() noexcept {
-        const uint32 at = Below(6);
+        const uint32 at = Below(8);
         return at == 0   ? NetObjectFilter::Always
                : at == 1 ? NetObjectFilter::OwnerOnly
+               : at <= 3 ? NetObjectFilter::Custom
                          : NetObjectFilter::Spatial;
     }
 
@@ -848,7 +857,8 @@ private:
             scene_.bed.Register(item.object.root.Handle(),
                                 {.owner = item.owner == 0 ? -1 : static_cast<int32>(item.owner) - 1,
                                  .filter = item.filter,
-                                 .keep = item.keep});
+                                 .keep = item.keep,
+                                 .custom = {.name = name_}});
         if (Below(2) == 0) {
             Call(item);
         }
@@ -893,7 +903,7 @@ private:
         case 8:
             item.filter = SomeFilter();
             item.keep = Below(4) == 0;
-            scene_.SetFilter(item.object.id, item.filter, item.keep);
+            CHECK(server.SetFilter(item.object.id, item.filter, item.keep, name_));
             break;
         case 9:
             item.filter = SomeFilter();
@@ -902,7 +912,8 @@ private:
             CHECK(server.SetAudience(item.object.id, {.filter = item.filter,
                                                       .keepWhenOutOfScope = item.keep,
                                                       .owner = item.owner,
-                                                      .group = item.group}));
+                                                      .group = item.group,
+                                                      .custom = {.name = name_}}));
             break;
         case 10: {
             const uint32 target = items_[Below(Count)].object.id.Index();
@@ -941,6 +952,12 @@ private:
         NetInterest& interest = scene_.Interest();
         interest.VisitUngrouped([](uint32) noexcept {});
         for (Item& item : items_) {
+            if (item.filter == NetObjectFilter::Custom) {
+                // 자리는 사용자 필터가 본다. 다른 것과 묶지 않는다.
+                const Vec3d place{item.x, 0.0, 0.0};
+                scene_.Server().NotePlace(item.object.id, &place, false);
+            }
+
             if (item.filter != NetObjectFilter::Spatial) {
                 continue;
             }
@@ -958,6 +975,10 @@ private:
 
         interest.VisitNewRoots([](uint32) noexcept {});
         for (Item& item : items_) {
+            if (item.filter == NetObjectFilter::Custom) {
+                continue;
+            }
+
             const uint32 index = item.object.id.Index();
             CHECK(interest.SetPlace(index, {item.x, 0.0, 0.0}, false));
             interest.NoteMemberMoved(index);
@@ -976,7 +997,11 @@ private:
             }
         }
 
-        return item.filter == NetObjectFilter::Always || item.owner == connection ||
+        // 언제 답이 바뀌는지는 NetServerFilterRandomTests.cpp가 본다. 여기서는 의존과 섞는다.
+        const bool isAnswered =
+            item.filter == NetObjectFilter::Custom && !isSettling_ &&
+            Distance({item.x, 0.0, 0.0}, scene_.Interest().ViewsOf(connection)[0]) <= Range;
+        return item.filter == NetObjectFilter::Always || item.owner == connection || isAnswered ||
                (item.filter == NetObjectFilter::Spatial &&
                 scene_.Interest().IsNear(connection, item.object.id.Index()));
     }
@@ -985,7 +1010,8 @@ private:
         for (uint32 at = 0; at < Clients; ++at) {
             for (const Item& item : items_) {
                 const NetRecordState state = scene_.State(item.object.id, at);
-                if (scene_.Has(item.object.id, at) != Expects(item, at) ||
+                const bool isLate = isSettling_ && item.filter == NetObjectFilter::Custom;
+                if ((!isLate && scene_.Has(item.object.id, at) != Expects(item, at)) ||
                     state == NetRecordState::Binding ||
                     (state == NetRecordState::Paused && !item.keep)) {
                     printf("  client %u, object %u: state %u\n", at, item.object.id.Index(),
@@ -1074,6 +1100,11 @@ private:
         bool isDelivered = false;
     };
 
+    // scene_보다 오래 산다.
+    TestFilter near_{TestFilter::Rule::Near};
+    Name name_{};
+    // 조각과 지연 때문에 Custom의 답이 늦을 수 있는 동안이다.
+    bool isSettling_ = true;
     InterestBed scene_;
     RandomStream random_;
     NetGroupId groups_[2];

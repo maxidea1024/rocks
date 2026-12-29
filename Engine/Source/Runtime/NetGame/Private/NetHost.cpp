@@ -16,6 +16,7 @@
 #include <NetReplication/NetTypeSchema.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -226,6 +227,7 @@ ObjectHandle NetHost::PlayerAt(uint32 index) const noexcept {
 }
 
 Result<void> NetHost::TryKick(uint32 connectionId, StringView text) noexcept {
+    RequireNotSending();
     NetSessionServer* session = ServerSession();
     NetSessionPlayer* player = session != nullptr ? session->FindPlayer(connectionId) : nullptr;
     // 이미 나가는 사람은 없는 것과 같다.
@@ -370,41 +372,103 @@ NetServerReplication* NetHost::ServerReplication() noexcept {
     return replication != nullptr ? &replication->Replication() : nullptr;
 }
 
+void NetHost::RequireNotSending() noexcept {
+    if (NetServerReplication* replication = ServerReplication();
+        replication != nullptr && replication->IsSending()) {
+        platform::Fatal("NetHost was changed from a NetFilter or a NetPrioritizer that it called");
+    }
+}
+
+Result<void> NetHost::AddFilter(Name name, const NetFilter& filter) noexcept {
+    RequireNotSending();
+    if (!shared_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto added = shared_->filters.TryAdd(name, filter); !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (NetServerReplication* replication = ServerReplication()) {
+        if (auto added = replication->AddFilter(name, filter); !added) {
+            (void)shared_->filters.Remove(name);
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void NetHost::RemoveFilter(Name name) noexcept {
+    RequireNotSending();
+    if (NetServerReplication* replication = ServerReplication()) {
+        replication->RemoveFilter(name);
+    }
+
+    if (shared_) {
+        (void)shared_->filters.Remove(name);
+    }
+}
+
+Result<void> NetHost::SetFilterData(uint32 connectionId, uint32 data) noexcept {
+    RequireNotSending();
+    return server_ ? server_->SetFilterData(connectionId, data)
+                   : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void NetHost::SetPrioritizer(const NetPrioritizer* prioritizer) noexcept {
+    RequireNotSending();
+    if (NetServerReplication* replication = ServerReplication()) {
+        replication->SetPrioritizer(prioritizer);
+    }
+
+    if (shared_) {
+        shared_->prioritizer = prioritizer;
+    }
+}
+
 Result<void> NetHost::SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept {
+    RequireNotSending();
     NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
     return replication != nullptr ? replication->SetActorGroup(actor, group)
                                   : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> NetHost::RemoveGroup(NetGroupId group) noexcept {
+    RequireNotSending();
     NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
     return replication != nullptr ? replication->RemoveGroup(group)
                                   : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 Result<NetViewId> NetHost::AddView(uint32 connectionId, ObjectHandle actor) noexcept {
+    RequireNotSending();
     NetServerViews* views = server_ ? server_->Views() : nullptr;
     return views != nullptr ? views->Add(server_->ReplicationLinkOf(connectionId), actor)
                             : Result<NetViewId>::Failure(ErrorCode::NotReady);
 }
 
 Result<NetViewId> NetHost::AddView(uint32 connectionId, const Vec3d& place) noexcept {
+    RequireNotSending();
     NetServerViews* views = server_ ? server_->Views() : nullptr;
     return views != nullptr ? views->Add(server_->ReplicationLinkOf(connectionId), place)
                             : Result<NetViewId>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> NetHost::SetView(NetViewId view, ObjectHandle actor) noexcept {
+    RequireNotSending();
     NetServerViews* views = server_ ? server_->Views() : nullptr;
     return views != nullptr ? views->Set(view, actor) : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> NetHost::SetView(NetViewId view, const Vec3d& place) noexcept {
+    RequireNotSending();
     NetServerViews* views = server_ ? server_->Views() : nullptr;
     return views != nullptr ? views->Set(view, place) : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 void NetHost::RemoveView(NetViewId view) noexcept {
+    RequireNotSending();
     if (NetServerViews* views = server_ ? server_->Views() : nullptr) {
         views->Remove(view);
     }

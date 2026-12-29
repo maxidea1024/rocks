@@ -19,7 +19,7 @@ struct NetFilterObject {
     ObjectHandle actor;             // 게임이 만든 표에서 찾는 데만 쓴다. 객체를 열지 않는다
     uint32 filterData = 0;          // ActorReplication::filterData
     bool hasPlace = false;          // 루트가 없으면 거짓이다
-    Vec3d place;                    // 루트의 월드 자리
+    Vec3d place;                    // 루트의 월드 자리. 판정을 빌려 쓰는 것(7.26절)은 판정하는 것의 자리다
 };
 
 class NetFilter {
@@ -44,7 +44,7 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 - `AddFilter`의 오류: 빈 이름이거나 `SlicePasses`가 1–64 밖이면 `InvalidArgument`, 이미 있으면 `AlreadyExists`, `OutOfMemory`. `NetHost`와 지금의 복제 두 곳에 더하다 실패하면 앞의 것도 되돌린다.
 - **`RemoveFilter`는 실패하지 않는다.** 돌아오면 포인터를 다시 쓰지 않으므로 바로 지워도 된다. 쓰던 객체는 등록되지 않은 이름을 쓰는 것이 된다. 없는 이름이면 아무것도 하지 않는다. `Busy`로 거절하면, 필터를 가진 게임 모듈이 끝날 때 Actor가 남아 있어 포인터가 매달린다.
 - `SlicePasses`와 `UsesLeaveDelay`는 더할 때 한 번 읽는다. 도중에 바뀌면 판정하지 않는 객체가 생긴다. 단위는 tick이 아니라 송신 패스다. `net.send.rate`가 tick rate와 다르면 둘이 다르다.
-- 연결 쪽 값은 접속마다 하나이고 처음은 0이다. World가 바뀌어도 접속이 끝날 때까지 남는다. 아직 World에 들지 않은 접속자에게도 정할 수 있다. `NetHost`가 적어 두고 연결을 복제에 더할 때 넘긴다. 없는 접속자면 `NotFound`다. 재접속(5.7절)은 새 접속이다. 값을 옮기는 일은 NW16이 플레이어를 이을 때 한다.
+- 연결 쪽 값은 접속마다 하나이고 처음은 0이다. 접속이 끝날 때까지 남는다. 지금은 World를 바꾸면 접속을 모두 닫으므로 다음 World로 건너가는 접속이 없다. 접속을 남긴 채 옮기는 일(NW16)이 생기면 값도 함께 남는다. 아직 World에 들지 않은 접속자에게도 정할 수 있다. `NetSessionPlayer`에 적어 두고(세션은 읽지 않는다) 연결을 복제에 더할 때 넘긴다. 접속과 수명이 같아 지울 자리가 따로 없다. 없는 접속자면 `NotFound`다. 재접속(5.7절)은 새 접속이다. 값을 옮기는 일은 NW16이 플레이어를 이을 때 한다.
 - **같은 값을 다시 정해도 다시 묻는다**(연결과 객체 모두). 32 bit로 모자라면 자료를 게임의 표에 두고 값은 그 번호로 쓴다. 표의 내용만 바뀐 것을 엔진은 모르므로 같은 번호를 다시 정해 알린다.
 - `SetReplicationFilter`는 `filterData`를 그대로 둔다. 인자로 받고 기본값을 두면, 필터를 껐다 켜는 코드가 팀을 0으로 만든다. 주석의 예는 "0은 정하지 않음이고 거절한다"로 쓴다. 연결의 처음 값도 0이라 `a == b`만 보는 필터는 잊은 것끼리 서로 보인다.
 
@@ -52,9 +52,11 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 
 - `Allows`는 송신 패스와 진단에서만 불린다. 그 밖의 게임 스레드 코드에서는 필터가 보는 자기 표를 고쳐도 된다.
 - `Allows`는 상태를 바꾸지 않는다. NW9부터 여러 worker가 함께 부른다. 물리 질의처럼 게임 스레드만 되는 일도 하지 않는다. 시야는 World의 Tick에서 나눠 구해 표에 적고, `Allows`는 표를 읽는다. 표를 읽는 필터는 `SlicePasses`를 1로 둔다. 조각은 `Allows`의 계산이 비쌀 때만 쓴다.
-- 부르는 동안 `NetHost`, 복제, 관심의 바꾸는 함수를 부르면 `platform::Fatal`이다. `NetHost`의 함수도 같은 표시를 본다. World에 들지 않은 접속의 `SetFilterData`나 `AddView`는 복제를 지나지 않기 때문이다. `Weigh`도 같다.
+- 부르는 동안 복제나 관심의 바꾸는 함수, `NetHost`에서 그룹·시점·필터·우선순위를 바꾸는 함수나 `TryKick`을 부르면 `platform::Fatal`이다. `NetHost`의 함수도 같은 표시를 본다. World에 들지 않은 접속의 `SetFilterData`나 `AddView`는 복제를 지나지 않기 때문이다. `Weigh`도 같다.
 
 **바로 반영한다.** 두 `Set…` 함수는 `ActorNoticeKind::ReplicationChanged`로 알리고, 받은 자리에서 설정과 다시 물을 표시를 고친다. 다음 `Prepare`까지 미루면 숨긴 직후에 부른 `AllClients` RPC가 옛 연결에 간다. 묻는 것은 다음 `JudgePass`다. 값이 그대로면 setter가 알리지 않으므로, `SetReplicationFilterData`는 값이 같을 때 새 종류 `ReplicationFilterRepeated`를 스스로 알린다.
+
+**그룹은 설정이 아니다.** 등록한 Actor의 설정을 다시 적을 때 그룹은 복제에 있는 것을 그대로 둔다. `ServerReplication()->SetObjectGroup`으로 바로 정한 그룹이 필터 값을 바꿀 때 풀리면 감춘 것이 모두에게 간다.
 
 **이름의 항목.** 복제는 이름마다 항목 하나(이름, 필터, 오류를 알렸는지)를 둔다. 등록되지 않은 이름도 쓰는 객체가 생기면 만든다. 만든 항목은 World가 끝날 때까지 지우지 않는다. 이름의 수는 게임의 코드와 에셋이 정하므로 늘어나지 않는다. 빈 이름도 이름 하나다.
 
@@ -72,7 +74,7 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
   - 그 연결의 모든 객체: 첫 판정, 연결 쪽 값을 정함, 시점이 뜀(`isForced`).
   - 떠남 지연이 지난 (연결, 객체).
 - 필터가 없으면(등록되지 않은 이름) 모든 연결에 "아니오"로 답한 것으로 치고 그 패스에 닫는다. 조각도 지연도 없다. 판정은 받은 것이다.
-- 답이 바뀌면 `NetInterest`의 `marked` bit를 켠다. 거리의 판정이 켠 것과 함께 반영 단계가 `Enter`나 `Leave`로 옮긴다. 들이고 내보내는 길은 하나다. 문이 열리거나 떠나기를 그만두면 `NoteOpened`도 부른다. 그래야 의존 대상이 같은 패스에 간다.
+- 답이 바뀌면 `NetInterest`의 `marked` bit를 켠다. 거리의 판정이 켠 것과 함께 반영 단계가 `Enter`나 `Leave`로 옮긴다. 들이고 내보내는 길은 하나다. 문이 열리면 `NoteOpened`도 부른다. 그래야 의존 대상이 같은 패스에 간다. 떠나기를 그만둔 것에는 부르지 않는다. 대상을 내보내는 것은 전체 판정뿐이고, 거기서 원본을 다시 본다.
 
 **쥐는 RPC.** 다시 물을 객체는 판정받을 때까지 `IsJudged`가 거짓이다(`NetInterest`의 `Rejudged`). 연결 쪽 값을 정하면 어느 연결이든 다음 `JudgePass`까지 `NetRpcOutbox::IsJudged`가 모든 `Custom` 객체에 거짓을 답한다. 받을 연결은 호출마다 한 번에 정하므로 연결 하나만 미룰 수 없다. 쥔 것은 같은 프레임에 풀리므로 늦지 않는다. `NetInterest`의 `isJudged`(연결)는 건드리지 않는다. 거짓으로 되돌리면 초기 동기화와 `Inherit`이 새 연결로 안다. 순간이동은 `Capture`가 알기 때문에 그 프레임의 RPC를 쥐지 못한다. `Spatial`과 같다.
 
@@ -97,7 +99,7 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 
 **함께 판정하는 것.** 자리에 `judgeAs`(판정을 빌려 오는 객체의 `NetObjectId`)를 둔다. 스스로 정하는 객체는 자기다.
 
-- 딸린 것은 이끄는 것의 `judgeAs`를 쓴다(`CopyAudience`).
+- 딸린 것은 이끄는 것의 `judgeAs`를 쓴다(`CopyAudience`). 이끄는 것이 메모리가 없어 필터의 이름을 적지 못한 것이면 딸린 것도 적지 못한 것으로 두고 `OutOfMemory`를 돌려준다. 빈 이름을 베끼면 그런 필터가 없다는 틀린 오류가 남는다.
 - **붙은 `Custom`은 바로 위의 것과 필터의 이름과 `filterData`가 같으면 그것의 `judgeAs`를 쓴다.** "바로 위의 것"은 7.15절의 뿌리와 같은 방법으로 올라가 처음 만나는, 스스로 복제하는 Actor다. 저마다 물으면 자리와 조각이 달라 답이 갈리고, 손에 든 무기가 `World` 배치로 떨어진다. 값이 다르면 스스로 정한다.
 - 판정은 두 바퀴다. 스스로 정하는 것을 모두 묻고, 이어서 나머지가 빌려 온다. 베끼는 것은 `allowed`, `leaving`, 때다. 답이 바뀌면 묻는 것과 똑같이 `marked`와 `NoteOpened`를 켠다.
 - 빌려 줄 것이 등록되지 않았거나(`IsRegistered`), 스스로 정하지 않거나, 이름과 값이 다르면 `allowed`를 그대로 두고 `leaving`을 지운다. generation만 보면 끝내는 중인 것을 놓친다. 이런 일은 `FollowAudiences`가 다시 구하기 전뿐이다.
@@ -108,7 +110,7 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 - `Custom`이고 `judgeAs`가 같으며, 소유자가 없거나 부모와 같다. 자식에게만 소유자가 있으면 그 연결은 부모 없이 받는다.
 - `OwnerOnly`이고 소유자가 부모와 같으며 0이 아니다. 소유자는 필터의 예외다.
 
-**오류.** 등록되지 않은 이름은 이름마다 한 번 적는다: 이름, 처음 쓴 객체의 타입, "소유 연결에만 보낸다". 판정할 때 적는다. 같은 프레임에 등록하면 적지 않는다. 필터가 더해지면 알린 표시를 지운다. 필수 객체의 경고는 막은 것을 `filter 'Team'`처럼 적는다.
+**오류.** 등록되지 않은 이름은 이름마다 한 번 적는다: 이름, 처음 쓴 객체의 타입, "소유 연결에만 보낸다". 판정할 때 적는다. 같은 프레임에 등록하면 적지 않는다. 필터가 더해지면 알린 표시를 지운다. 필수 객체의 경고는 막은 것을 `filter "Team"`처럼 적는다.
 
 ## 7.27 우선순위의 API
 
@@ -215,4 +217,4 @@ NW8e1의 시험은 7.22절의 필터·우선순위 장면에 다음을 더한다
 - `Always` 열차를 탄 `Custom`의 자리가 따라감. 루트를 잃음.
 - 의존: 떠나는 중인 `Custom` 원본, 소유한 원본의 답이 "아니오", 조각 64와 지연, 떠나던 `Spatial` 원본이 대상의 지연이 끝나는 패스에 돌아옴.
 - 보고 있던 대상이 필터로 숨으면 경고가 한 번 옴.
-- World를 바꾼 뒤에도 필터와 연결 쪽 값이 남음. 첫 판정 전에 정한 연결 쪽 값이 첫 패스부터 쓰임. `Allows`와 `Weigh` 안에서 바꾸면 끝냄.
+- World를 바꾼 뒤에도 필터가 남음. 연결 쪽 값은 접속마다 0부터임. 첫 판정 전에 정한 연결 쪽 값이 첫 패스부터 쓰임. `Allows`와 `Weigh` 안에서 바꾸면 끝냄.

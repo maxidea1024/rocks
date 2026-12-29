@@ -34,9 +34,17 @@ constexpr uint32 NetWaitedPasses(uint32 waited, uint32 interval) noexcept {
     return waited > interval ? waited - (interval - 1) : 1;
 }
 
+// 회선이 모자랄 때 차지하는 몫이다. 기다린 것은 넣지 않는다. 0.01–100이다.
+ROCKS_NETREPLICATION_API double WeightOf(const NetSendSettings& settings,
+                                         const NetSendScore& of) noexcept;
+// weight를 같은 범위로 자르고 기다린 것을 곱한다. weight는 유한하다.
+ROCKS_NETREPLICATION_API double ScoreOf(const NetSendSettings& settings, const NetSendScore& of,
+                                        double weight) noexcept;
+
 // 큰 것이 먼저다. 언제나 유한하고 0보다 크다.
-ROCKS_NETREPLICATION_API double ScoreOf(const NetSendSettings& settings,
-                                        const NetSendScore& of) noexcept;
+inline double ScoreOf(const NetSendSettings& settings, const NetSendScore& of) noexcept {
+    return ScoreOf(settings, of, WeightOf(settings, of));
+}
 
 // 보낼 객체를 점수가 큰 것부터 준다. 같은 점수면 번호를 순번만큼 돌린 차례다. 할당은 TryCover만
 // 한다.

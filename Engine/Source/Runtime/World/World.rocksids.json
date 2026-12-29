@@ -213,6 +213,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ActorReplication::filterData",
+      "id": "99200fb779534e56be46d508186f1b61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::filterName",
+      "id": "be026de8923f45d48ba459baeb17ed0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ActorReplication::keepWhenOutOfScope",
       "id": "c817a774886b46e889fa71f98dc5ab46",
       "aliases": [],

@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetGame/NetHostTypes.h>
 #include <Object/ObjectHandle.h>
@@ -23,6 +24,8 @@ struct NetHostTestAccess;
 class NetClientHost;
 class NetClientJob;
 class NetClientReplication;
+class NetFilter;
+class NetPrioritizer;
 class NetServerHost;
 class NetServerReplication;
 class NetSessionClient;
@@ -208,6 +211,39 @@ public:
     Result<void> SetView(NetViewId view, const Vec3d& place) noexcept;
     // 이미 없어진 view면 아무것도 하지 않는다.
     void RemoveView(NetViewId view) noexcept;
+
+    // --- 게임이 정하는 필터와 우선순위(Docs/Design/GameNetworking 7.25–7.27절) ---
+    // 서버를 열기 전에도 되고 World가 바뀌어도 남는다. NetFilter와 NetPrioritizer의 함수 안에서
+    // 그룹, 시점, 필터, 우선순위를 바꾸거나 TryKick을 부르면 프로세스를 끝낸다.
+
+    // Actor가 고를 필터를 더한다(ActorReplication::filterName). filter는 RemoveFilter까지 살아
+    // 있어야 한다. 그 이름을 이미 쓰는 Actor에는 다음 송신에 묻는다. 오류: 빈 이름이거나
+    // SlicePasses가 1–NetMaxSlicePasses 밖이면 InvalidArgument, 이미 있는 이름이면 AlreadyExists,
+    // OutOfMemory, 게임이 끝났으면 NotReady.
+    //
+    // 사용 예(같은 팀에만 보인다. 0은 정하지 않은 것이다):
+    //   class TeamFilter final : public net::NetFilter {
+    //       bool Allows(const net::NetFilterConnection& connection,
+    //                   const net::NetFilterObject& object) const noexcept override {
+    //           return object.filterData != 0 && object.filterData == connection.filterData;
+    //       }
+    //   };
+    //   host.AddFilter(teamName, teamFilter_);                   // 게임이 시작할 때
+    //   host.SetFilterData(player.ConnectionId(), teamNumber);   // 팀을 정했다
+    //   marker.SetReplicationFilter(NetFilterKind::Custom, teamName);
+    //   marker.SetReplicationFilterData(teamNumber);
+    Result<void> AddFilter(Name name, const NetFilter& filter) noexcept;
+    Result<void> AddFilter(Name name, const NetFilter&& filter) = delete;
+    // 필터를 뺀다. 돌아오면 바로 지워도 된다. 그 이름을 쓰는 Actor는 다시 더할 때까지 소유한
+    // 연결에만 간다. 없는 이름이면 아무것도 하지 않는다.
+    void RemoveFilter(Name name) noexcept;
+    // 필터에 줄 접속자(NetPlayer::ConnectionId)의 값이다. 처음은 0이고 접속이 끝날 때까지 남는다.
+    // 아직 World에 들지 않은 접속자에게도 된다. 같은 값이어도 그 접속자의 것을 모두 다시 묻는다.
+    // 오류: 그런 접속자가 없으면 NotFound.
+    Result<void> SetFilterData(uint32 connectionId, uint32 data) noexcept;
+    // 무엇부터 보낼지 정하는 것을 바꾼다. 뺄 때까지 살아 있어야 한다. null이면 엔진의 식이다.
+    void SetPrioritizer(const NetPrioritizer* prioritizer) noexcept;
+
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 
@@ -231,6 +267,8 @@ private:
     static Result<void> RunStepBegin(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 
+    // 필터나 우선순위가 부르는 중이면 끝낸다. 세션만 바꾸는 함수는 복제를 지나지 않는다.
+    void RequireNotSending() noexcept;
     void FinishClient(GameInstance& game) noexcept;
     void EndReceiver() noexcept;
     // net.connect가 있으면 접속한다. 기본 맵을 연 뒤 한 번이다.

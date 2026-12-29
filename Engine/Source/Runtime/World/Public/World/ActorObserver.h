@@ -47,6 +47,9 @@ enum class ActorNoticeKind : uint8 {
     // 알리는 Actor의 복제 설정(Actor::Replication)이 바뀌었거나, Actor::SetReplicated가
     // 끝낸 복제를 다시 켰다. 지금 복제해야 하는지는 World::WantsActorReplication으로 묻는다.
     ReplicationChanged,
+    // Actor::SetReplicationFilterData가 이미 있던 값을 다시 정했다. 필터가 보는 게임의 자료가
+    // 바뀌었으므로 다시 물어야 한다. 값이 바뀌었으면 ReplicationChanged만 온다.
+    ReplicationFilterRepeated,
     // 알리는 Actor의 복제를 게임이 끝냈다(Actor::StopReplication).
     ReplicationStopped,
     // 알리는 Actor와 함께 복제할 객체를 목록에 넣었다(Actor::AddReplicatedSubobject).

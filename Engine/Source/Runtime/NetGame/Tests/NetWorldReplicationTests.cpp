@@ -375,11 +375,16 @@ TEST(NetWorldReplication_FiltersFollowTheSettings) {
     REQUIRE(server.Configure(actor, NetFilterKind::Custom, false));
     REQUIRE(server.Configure(actor, NetFilterKind::OwnerOnly, false));
     CHECK(!server.Reaches(other, actor));
-    // 아직 고를 수 없으므로 소유한 쪽에만 간다. 모두에게 새는 것보다 낫다.
+    // 이름을 정하지 않았으면 소유한 쪽에만 간다. 모두에게 새는 것보다 낫다. 판정할 때 정하고 한 번
+    // 알린다.
     REQUIRE(server.Configure(actor, NetFilterKind::Always, false));
     REQUIRE(server.Configure(actor, NetFilterKind::Custom, false));
-    CHECK(server.Reaches(mine, actor) && !server.Reaches(other, actor));
-    CHECK(logs.errors == 1 && logs.warnings == 0);
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        server.Send();
+        CHECK(server.Reaches(mine, actor) && !server.Reaches(other, actor));
+    }
+
+    CHECK(logs.replicationErrors == 1 && logs.errors == 0 && logs.warnings == 0);
 
     // 소유자가 바뀔 때 앞 소유자에게 남길지는 그때의 설정이다.
     const ObjectHandle second = server.Spawn(ObjectTypeIdOf<Actor>(), false);

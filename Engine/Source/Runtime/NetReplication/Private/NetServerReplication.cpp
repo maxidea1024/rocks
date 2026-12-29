@@ -35,10 +35,11 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
                                            NetSchemaCache& schemas,
                                            const NetSchemaTable& table) noexcept
     : registry_(&registry), access_(access), table_(&table),
-      capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
-      connections_(NetAllocator()), written_(NetAllocator()), touched_(NetAllocator()),
-      switching_(NetAllocator()), untouchedCandidates_(NetAllocator()), message_(NetAllocator()),
-      sumScratch_(NetAllocator()), traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
+      capture_(registry, access, schemas, store_), slots_(NetAllocator()), customs_(NetAllocator()),
+      indexOf_(NetAllocator()), connections_(NetAllocator()), written_(NetAllocator()),
+      touched_(NetAllocator()), switching_(NetAllocator()), untouchedCandidates_(NetAllocator()),
+      message_(NetAllocator()), sumScratch_(NetAllocator()), traffic_(NetAllocator()),
+      allowedMissing_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -47,8 +48,15 @@ NetServerReplication::~NetServerReplication() {
 
 void NetServerReplication::RequireNotSending() const noexcept {
     if (sending_) {
-        platform::Fatal("NetServerReplication was changed from a NetMessageSender that it called");
+        platform::Fatal(
+            "NetServerReplication was changed from a NetMessageSender, a NetFilter or a "
+            "NetPrioritizer that it called");
     }
+}
+
+NetInterest& NetServerReplication::Interest() noexcept {
+    RequireNotSending();
+    return interest_;
 }
 
 Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc& desc) noexcept {
@@ -186,6 +194,12 @@ Result<void> NetServerReplication::TryCover(Connection& connection, uint32 slotC
         }
     }
 
+    if (connection.allowed.Size() < words) {
+        if (auto grown = connection.allowed.TryResize(words); !grown) {
+            return grown;
+        }
+    }
+
     while (connection.waitingSince.Size() < slotCount) {
         if (auto pushed = connection.waitingSince.TryPushBack(0); !pushed) {
             return pushed;
@@ -223,6 +237,13 @@ Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
 
     if (auto covered = queue_->TryCover(slotCount); !covered) {
         return covered;
+    }
+
+    const usize words = (slotCount + PendingBits - 1) / PendingBits;
+    if (customs_.Size() < words) {
+        if (auto grown = customs_.TryResize(words); !grown) {
+            return grown;
+        }
     }
 
     if (auto grown = touched_.TryEnsureCapacity(slotCount); !grown) {
@@ -427,6 +448,13 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
         }
     }
 
+    uint32 custom = 0;
+    if (done && desc.filter == NetObjectFilter::Custom) {
+        auto number = filters_.TryIntern(desc.custom.name);
+        done = number ? Result<void>::Success() : Result<void>::Failure(number.Error());
+        custom = number ? number.Value() : 0;
+    }
+
     if (done && !desc.group.IsNull()) {
         done = groups_.TryAddUser(desc.group, index);
     }
@@ -460,6 +488,9 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
     slot.touch = late ? NetTouch::Late : NetTouch::NotJudged;
     interest_.Fill(index, desc.filter == NetObjectFilter::Spatial);
     interest_.SetOwner(index, desc.owner);
+    slot.custom = custom;
+    slot.customData = desc.custom.data;
+    FillFilter(index, NetObjectId(index, slot.generation));
     ++liveCount_;
     return done;
 }
@@ -519,6 +550,7 @@ void NetServerReplication::EndSlot(uint32 index) noexcept {
 
     ClearSlot(index);
     interest_.Drop(index);
+    PutCustom(index, false);
     slot.state = SlotState::Dying;
     --liveCount_;
     ++awaitingCount_;
@@ -617,6 +649,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
     OpenFields(*slot, revision);
     // 가까움은 남는다. 번호를 기다리는 연결이 마지막 값을 받을지를 그것으로 정한다.
     interest_.Drop(index);
+    PutCustom(index, false);
     slot->state = SlotState::Stopping;
     slot->nextStopped = 0;
     (lastStopped_ == 0 ? firstStopped_ : slots_[lastStopped_].nextStopped) = index;
@@ -938,6 +971,10 @@ uint32 NetServerReplication::OwnerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].owner : 0;
 }
 
+NetGroupId NetServerReplication::GroupOf(NetObjectId id) const noexcept {
+    return IsRegistered(id) ? slots_[id.Index()].group : NetGroupId{};
+}
+
 NetObjectFilter NetServerReplication::FilterOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].filter : NetObjectFilter::OwnerOnly;
 }
@@ -1133,34 +1170,28 @@ Result<void> NetServerReplication::SetGroupMember(NetGroupId group, uint32 conne
 }
 
 Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter filter,
-                                             bool keepWhenOutOfScope) noexcept {
-    RequireNotSending();
-    Slot* slot = SlotOf(id);
-    if (slot == nullptr) {
+                                             bool keepWhenOutOfScope, Name customName) noexcept {
+    if (!IsRegistered(id)) {
+        RequireNotSending();
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool keep = keepWhenOutOfScope || slot->level != 0;
-    if (slot->filter == filter && slot->keepWhenOutOfScope == keep) {
-        return Result<void>::Success();
-    }
-
-    const NetObjectAudience before = AudienceOf(*slot);
-    slot->filter = filter;
-    slot->keepWhenOutOfScope = keep;
-    FollowFilter(id.Index(), before);
-    NoteTouch(id.Index(), NetTouch::Group);
-    for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (connections_[number - 1]) {
-            Rescope(number, id.Index(), false);
-        }
-    }
-
-    return Result<void>::Success();
+    NetObjectAudience audience = AudienceOf(slots_[id.Index()]);
+    audience.filter = filter;
+    audience.keepWhenOutOfScope = keepWhenOutOfScope;
+    audience.custom.name = customName;
+    audience.judgeAs = NetObjectId{};
+    const auto set = SetAudience(id, audience);
+    return set ? Result<void>::Success() : Result<void>::Failure(set.Error());
 }
 
 Result<bool> NetServerReplication::SetAudience(NetObjectId id,
                                                const NetObjectAudience& audience) noexcept {
+    return ApplyAudience(id, audience, false);
+}
+
+Result<bool> NetServerReplication::ApplyAudience(NetObjectId id, const NetObjectAudience& audience,
+                                                 bool isNameLost) noexcept {
     using Changed = Result<bool>;
     RequireNotSending();
     Slot* slot = SlotOf(id);
@@ -1170,13 +1201,24 @@ Result<bool> NetServerReplication::SetAudience(NetObjectId id,
     }
 
     const uint32 index = id.Index();
-    const NetObjectAudience before = AudienceOf(*slot);
+    const Doors before = DoorsOf(*slot);
     const NetGroupId group = before.group;
     const uint32 owner = before.owner;
     const bool keep = audience.keepWhenOutOfScope || slot->level != 0;
     const bool regrouped = group != audience.group;
-    const bool rescoped = slot->filter != audience.filter || slot->keepWhenOutOfScope != keep;
-    if (!regrouped && !rescoped && owner == audience.owner) {
+    const bool refiltered = slot->filter != audience.filter;
+    const bool rescoped = refiltered || slot->keepWhenOutOfScope != keep;
+    const bool isCustom = audience.filter == NetObjectFilter::Custom;
+    // 이름을 적지 못했던 것이면 다시 해 본다.
+    const bool isRenamed =
+        isCustom && (refiltered || !(filters_.At(slot->custom).name == audience.custom.name));
+    const bool isRevalued = slot->customData != audience.custom.data;
+    const NetObjectId judge = !isCustom                               ? id
+                              : !audience.judgeAs.IsNull()            ? audience.judgeAs
+                              : refiltered || isRenamed || isRevalued ? id
+                                                                      : slot->judgeAs;
+    if (!regrouped && !rescoped && owner == audience.owner && !isRenamed && !isRevalued &&
+        judge == slot->judgeAs) {
         return Changed::Success(false);
     }
 
@@ -1186,13 +1228,23 @@ Result<bool> NetServerReplication::SetAudience(NetObjectId id,
         }
     }
 
+    auto custom = !isRenamed   ? Result<uint32>::Success(isCustom ? slot->custom : 0)
+                  : isNameLost ? Result<uint32>::Failure(ErrorCode::OutOfMemory)
+                               : filters_.TryIntern(audience.custom.name);
     // 하나씩 바꾸며 범위를 다시 정하면 계속 받을 연결이 그사이에 나간다.
     slot->filter = audience.filter;
     slot->keepWhenOutOfScope = keep;
     slot->owner = audience.owner;
     slot->group = audience.group;
+    slot->custom = custom ? custom.Value() : 0;
+    slot->customData = audience.custom.data;
     interest_.SetOwner(index, audience.owner);
     FollowFilter(index, before);
+    if (refiltered || isRenamed || isRevalued || !(judge == slot->judgeAs)) {
+        slot->awaitsPlace = slot->awaitsPlace || refiltered;
+        FollowCustom(index, isRenamed, judge);
+    }
+
     if (regrouped || rescoped) {
         NoteTouch(index, NetTouch::Group);
     }
@@ -1213,7 +1265,7 @@ Result<bool> NetServerReplication::SetAudience(NetObjectId id,
         }
     }
 
-    return Changed::Success(true);
+    return custom ? Changed::Success(true) : Changed::Failure(custom.Error());
 }
 
 Result<bool> NetServerReplication::CopyAudience(NetObjectId id, NetObjectId leader) noexcept {
@@ -1221,7 +1273,10 @@ Result<bool> NetServerReplication::CopyAudience(NetObjectId id, NetObjectId lead
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return SetAudience(id, AudienceOf(slots_[leader.Index()]));
+    // 적지 못한 이름을 빈 이름으로 옮기면 그런 필터가 없다는 틀린 오류가 남는다.
+    const Slot& from = slots_[leader.Index()];
+    return ApplyAudience(id, AudienceOf(from),
+                         from.filter == NetObjectFilter::Custom && from.custom == 0);
 }
 
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {

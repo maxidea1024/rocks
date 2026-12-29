@@ -94,6 +94,8 @@ public:
     NetSessionPlayer* PlayerOf(ObjectHandle controller) noexcept;
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+    // 게임이 정한 접속자의 값이다(NetHost::SetFilterData). 오류: 그런 접속자가 없으면 NotFound.
+    Result<void> SetFilterData(uint32 connectionId, uint32 data) noexcept;
     // 접속자에게서 받은 RPC다. Replication이 null이면 null이다.
     const NetServerRpcs* ReceivedRpcs() const noexcept {
         return rpcs_.Get();

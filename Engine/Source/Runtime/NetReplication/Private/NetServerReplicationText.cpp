@@ -58,6 +58,8 @@ const char* FilterName(NetObjectFilter filter) noexcept {
         return "OwnerOnly";
     case NetObjectFilter::Spatial:
         return "Spatial";
+    case NetObjectFilter::Custom:
+        return "Custom";
     }
 
     return "Always";
@@ -116,6 +118,21 @@ void NetServerReplication::NoteWhyUnknown(uint32 index, uint32 connection,
         notes.AddIf(!isJudged, "its distance has not been judged yet");
         notes.AddIf(isJudged && slot.owner != connection && !interest_.IsNear(connection, index),
                     "too far away");
+    }
+
+    if (slot.filter == NetObjectFilter::Custom && slot.state == SlotState::Live &&
+        slot.owner != connection) {
+        const NetFilterSet::Entry& entry = filters_.At(slot.custom);
+        const bool isAllowed = IsAllowed(*ConnectionOf(connection), index);
+        if (entry.filter == nullptr) {
+            AppendFilterName(notes.Next().Append("no filter is registered as "), *registry_,
+                             entry.name);
+        } else if (!IsJudged(index)) {
+            notes.Next().Append(interest_.IsHeld(index) ? "its filter waits for its place"
+                                                        : "its filter has not been asked yet");
+        } else if (!isAllowed) {
+            AppendFilterName(notes.Next().Append("refused by filter "), *registry_, entry.name);
+        }
     }
 
     if (!slot.group.IsNull() && !groups_.IsMember(slot.group, connection)) {
@@ -300,6 +317,17 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
             out.Append("-\n");
         } else {
             AppendQuoted(out, groups_.Name(slot.group));
+            out.Append("\n");
+        }
+
+        if (slot.filter == NetObjectFilter::Custom) {
+            AppendFilterName(out.Append("  filter name "), *registry_,
+                             filters_.At(slot.custom).name);
+            out.AppendFormat(", filter data {}", slot.customData);
+            if (!(slot.judgeAs == id)) {
+                AppendObjectId(out.Append(", judged as "), slot.judgeAs);
+            }
+
             out.Append("\n");
         }
     }

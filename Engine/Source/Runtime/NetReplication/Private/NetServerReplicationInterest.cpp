@@ -1,13 +1,16 @@
 #include "NetReplicationLog.h"
+#include "NetStateTextParts.h"
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
+#include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 
 // 어느 연결이 객체를 받는지다(Docs/Design/GameNetworking 7.13절). 그룹, 소유, 레벨의 번호는 무엇도
-// 이기지 못하는 문이고, 그 안에서 NetInterest가 거리로 거른다. 들고 나는 레코드의 상태를 바꾸는
-// 곳은 NetServerReplication.cpp에 있다.
+// 이기지 못하는 문이고, 그 안에서 사용자 필터(NetServerReplicationFilters.cpp)와 NetInterest의
+// 거리가 거른다. 들고 나는 레코드의 상태를 바꾸는 곳은 NetServerReplication.cpp에 있다.
 namespace rocks::net {
 
 // NetInterest가 판정하는 동안 묻는 문이다. 읽기만 한다.
@@ -18,7 +21,8 @@ public:
 
     bool IsOpen(uint32 connection, uint32 object) const noexcept override {
         const Slot& slot = owner_.slots_[object];
-        if (slot.state != SlotState::Live || !owner_.LetsThrough(AudienceOf(slot), connection)) {
+        if (slot.state != SlotState::Live ||
+            !owner_.LetsThrough(DoorsOf(slot), object, connection)) {
             return false;
         }
 
@@ -39,22 +43,29 @@ private:
     const NetServerReplication& owner_;
 };
 
-NetObjectAudience NetServerReplication::AudienceOf(const Slot& slot) noexcept {
-    return NetObjectAudience{.filter = slot.filter,
-                             .keepWhenOutOfScope = slot.keepWhenOutOfScope,
-                             .owner = slot.owner,
-                             .group = slot.group};
+NetObjectAudience NetServerReplication::AudienceOf(const Slot& slot) const noexcept {
+    return NetObjectAudience{
+        .filter = slot.filter,
+        .keepWhenOutOfScope = slot.keepWhenOutOfScope,
+        .owner = slot.owner,
+        .group = slot.group,
+        .custom = {.name = filters_.At(slot.custom).name, .data = slot.customData},
+        .judgeAs = slot.judgeAs};
 }
 
-bool NetServerReplication::LetsThrough(const NetObjectAudience& audience,
+bool NetServerReplication::LetsThrough(const Doors& doors, uint32 index,
                                        uint32 connection) const noexcept {
-    return (audience.filter != NetObjectFilter::OwnerOnly || audience.owner == connection) &&
-           (audience.group.IsNull() || groups_.IsMember(audience.group, connection));
+    const bool isOwned = doors.owner == connection;
+    const bool isFiltered = doors.filter == NetObjectFilter::OwnerOnly
+                                ? !isOwned
+                                : doors.filter == NetObjectFilter::Custom && !isOwned &&
+                                      !IsAllowed(*ConnectionOf(connection), index);
+    return !isFiltered && (doors.group.IsNull() || groups_.IsMember(doors.group, connection));
 }
 
 bool NetServerReplication::Reaches(uint32 index, uint32 connection) const noexcept {
     const Slot& slot = slots_[index];
-    return LetsThrough(AudienceOf(slot), connection) &&
+    return LetsThrough(DoorsOf(slot), index, connection) &&
            (slot.filter != NetObjectFilter::Spatial || slot.owner == connection ||
             interest_.IsNear(connection, index));
 }
@@ -63,16 +74,39 @@ bool NetServerReplication::InScope(uint32 index, uint32 connection) const noexce
     return slots_[index].state == SlotState::Live && Reaches(index, connection);
 }
 
-void NetServerReplication::FollowFilter(uint32 index, const NetObjectAudience& before) noexcept {
-    const bool isSpatial = slots_[index].filter == NetObjectFilter::Spatial;
-    interest_.SetSpatial(index, isSpatial);
-    if (!isSpatial || before.filter == NetObjectFilter::Spatial) {
+void NetServerReplication::FollowFilter(uint32 index, const Doors& before) noexcept {
+    const NetObjectFilter filter = slots_[index].filter;
+    if (filter == before.filter) {
         return;
     }
 
-    // 판정하기 앞이라고 빼면 옆에 선 플레이어에게서도 없어졌다 다시 생긴다.
+    const bool isSpatial = filter == NetObjectFilter::Spatial;
+    const bool wasCustom = before.filter == NetObjectFilter::Custom;
+    PutCustom(index, filter == NetObjectFilter::Custom);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (connections_[number - 1] && LetsThrough(before, number)) {
+        Connection* connection = ConnectionOf(number);
+        if (connection == nullptr) {
+            continue;
+        }
+
+        // SetSpatial이 가까움을 지우기 앞에 본다. 새로 판정하기 앞이라고 빼면 옆에 선
+        // 플레이어에게서도 없어졌다 다시 생긴다.
+        const bool isReached = interest_.HasJudged(number) && interest_.IsSettled(index) &&
+                               LetsThrough(before, index, number) &&
+                               (before.filter != NetObjectFilter::Spatial ||
+                                before.owner == number || interest_.IsNear(number, index));
+        if (wasCustom) {
+            interest_.SetLeaving(number, index, false);
+        }
+
+        // Custom이 아니면 아래에서만 읽는다.
+        PutAllowed(*connection, index, isReached);
+    }
+
+    interest_.SetSpatial(index, isSpatial);
+    for (uint32 number = 1; isSpatial && number <= connections_.Size(); ++number) {
+        const Connection* connection = ConnectionOf(number);
+        if (connection != nullptr && IsAllowed(*connection, index)) {
             interest_.Inherit(number, index);
         }
     }
@@ -107,6 +141,14 @@ bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) con
         return true;
     case NetObjectFilter::OwnerOnly:
         return isOwnedAlike;
+    case NetObjectFilter::Custom:
+        // 소유자는 필터의 답과 무관하게 받는다. 자식에게만 소유자가 있으면 그 연결은 부모 없이
+        // 받는다.
+        return inner.filter == NetObjectFilter::Custom
+                   ? inner.judgeAs == outer.judgeAs && inner.custom == outer.custom &&
+                         inner.customData == outer.customData &&
+                         (inner.owner == 0 || inner.owner == outer.owner)
+                   : isOwnedAlike && outer.owner != 0;
     case NetObjectFilter::Spatial: {
         // 한 묶음은 함께 들고 난다. 어느 연결이 지금 가까운지는 보지 않는다.
         const uint32 root = interest_.RootOf(parent.Index());
@@ -123,25 +165,38 @@ void NetServerReplication::CheckRequired(Connection& connection) noexcept {
     for (uint32 index = 1; !connection.isToldRequired && index < slots_.Size(); ++index) {
         const Slot& slot = slots_[index];
         if (slot.state != SlotState::Live || !IsRequired(slot, connection, index) ||
-            LetsThrough(AudienceOf(slot), connection.number)) {
+            LetsThrough(DoorsOf(slot), index, connection.number)) {
             continue;
         }
 
+        if (interest_.IsHeld(index)) {
+            connection.checksRequired = true; // 아직 묻지 못했다
+            continue;
+        }
+
+        StringBuilder<> gate(NetAllocator());
+        if (slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection.number) {
+            gate.Append("owner-only filter");
+        } else if (slot.filter == NetObjectFilter::Custom && slot.owner != connection.number &&
+                   !IsAllowed(connection, index)) {
+            AppendFilterName(gate.Append("filter "), *registry_, filters_.At(slot.custom).name);
+        } else {
+            gate.Append("group");
+        }
+
         connection.isToldRequired = true;
-        Log::Warning(
-            LogNetRepl,
-            "Connection {Connection} needs object {Index} of {Type}, which it controls, "
-            "watches or always receives, but the {Gate} of the object keeps it away",
-            LogNumberOf(connection.number), index,
-            table_->At(slot.parts[0].schema)->Schema().Name(),
-            slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection.number
-                ? StringView("owner-only filter (or a custom filter that is not available)")
-                : StringView("group"));
+        Log::Warning(LogNetRepl,
+                     "Connection {Connection} needs object {Index} of {Type}, which it controls, "
+                     "watches or always receives, but the {Gate} of the object keeps it away",
+                     LogNumberOf(connection.number), index,
+                     table_->At(slot.parts[0].schema)->Schema().Name(), gate.View());
     }
 }
 
 void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     RequireNotSending();
+    // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
+    JudgeFilters(pass.nowMs);
     for (const UniquePtr<Connection>& connection : connections_) {
         if (connection && connection->checksRequired) {
             CheckRequired(*connection);

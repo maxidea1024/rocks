@@ -17,7 +17,7 @@ class NetServerReplication;
 
 // 거리로 거르는 데 쓰는 것을 World에서 읽어 NetInterest에 넣는다: 반경, 함께 다니는 묶음, 자리
 // (Docs/Design/GameNetworking 7.14·7.15절). NetWorldReplication의 한 부분이고 게임 스레드에서만
-// 쓴다. Spatial이 아닌 객체에는 반경만 적는다.
+// 쓴다. Custom 객체의 자리와, 그 판정을 빌려 오는 곳도 적는다(7.26절). 나머지에는 반경만 적는다.
 //
 // 사용 예(한 패스):
 //   source.MarkUngrouped();                           // 움직인 Actor를 꺼내기 앞
@@ -45,7 +45,8 @@ public:
     // 뿌리가 없어져 묶음을 잃은 Actor를 World에 움직인 것으로 적는다. 다시 꺼내 묶음을 구한다.
     void MarkUngrouped() noexcept;
 
-    // 스스로 복제하는 actor나, 따를 것이 없는 딸린 것의 묶음을 붙은 곳에서 다시 구한다.
+    // 스스로 복제하는 actor나, 따를 것이 없는 딸린 것의 묶음을 붙은 곳에서 다시 구한다. Custom이면
+    // 판정을 빌려 오는 곳이다.
     Followed FollowRoot(ObjectHandle actor, NetObjectId object) noexcept;
     // 딸린 것을 leader의 묶음에 넣는다. leader의 묶음이 아직 없으면 그대로 둔다.
     Followed FollowLeader(NetObjectId object, NetObjectId leader) noexcept;
@@ -63,9 +64,15 @@ public:
 private:
     bool IsSpatial(NetObjectId object) const noexcept;
     ObjectHandle ActorAt(uint32 index) const noexcept;
+    // component가 따라가는 것 가운데 처음 만나는 Actor의 루트로 component를 옮긴다. 그 Actor가
+    // 스스로 복제하면 그 객체이고, 없거나 아니면 null이다.
+    NetObjectId Climb(ObjectHandle& component) const noexcept;
     uint32 FindRoot(ObjectHandle actor, NetObjectId object) const noexcept;
+    // 스스로 정하는 Custom인지다. 빌려 오는 것의 자리는 쓰지 않는다.
+    bool IsJudge(NetObjectId object) const noexcept;
     Followed Follow(uint32 index, uint32 root) noexcept;
     void Place(ObjectHandle actor, uint32 index, bool isTeleport) noexcept;
+    void PlaceCustom(ObjectHandle actor, NetObjectId object, bool isTeleport) noexcept;
     // 이 타입을 처음 알리는 것이면 참이다.
     bool IsFirst(Array<TypeId>& told, ObjectHandle actor) const noexcept;
     // 쓸 수 있는 값인지다. 아니면 타입마다 한 번 알린다. what은 "cull distance" 같은 이름이다.

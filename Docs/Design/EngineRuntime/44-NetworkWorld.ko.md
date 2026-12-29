@@ -298,6 +298,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | 알림 | 시점 |
 |---|---|
 | `ReplicationChanged` | 복제 설정(`Actor::Replication`)이 바뀌었거나 `SetReplicated(true)`가 끝낸 복제를 다시 켠 뒤 |
+| `ReplicationFilterRepeated` | `Actor::SetReplicationFilterData`가 이미 있던 값을 다시 정한 뒤(NW8e1). 필터가 보는 게임의 자료가 바뀌었다는 뜻이다. 값이 바뀌었으면 `ReplicationChanged`만 온다 |
 | `ReplicationStopped` | `Actor::StopReplication` 뒤. `keepOnClients`가 함께 온다 |
 | `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
 | `ComponentReplicationChanged` | `Component::SetReplicated`나 `SceneComponent::SetReplicateTransform`이 값을 바꾼 뒤(NW6d5d). `OnAwake`가 끝난 component만이다. 그 전에 바꾼 것은 `ComponentAdded`에서 읽는다. `OnEnable`이나 스크립트의 Awake·Enable에서 바꾸면 `ComponentAdded`보다 먼저 온다 |

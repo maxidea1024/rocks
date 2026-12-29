@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetReplication/NetFilterSet.h>
 #include <NetReplication/NetGroupSet.h>
 #include <NetReplication/NetInterest.h>
 #include <NetReplication/NetMessageSender.h>
@@ -37,6 +38,10 @@ enum class NetObjectFilter : uint8 {
     // 소유 연결과 가까운 연결이다. 등록하거나 이것으로 바꾼 뒤 NetServerReplication::Interest()에
     // 묶음과 자리를 준다. 묶음을 주기 전에는 판정하지 않는다.
     Spatial,
+    // 소유 연결과, 이름으로 정한 NetFilter가 고른 연결이다(7.25·7.26절). 그 이름의 필터가 없으면
+    // 소유 연결뿐이다. 등록하거나 이것으로 바꾼 뒤 NotePlace로 자리를 준다. 그 전에는 판정하지
+    // 않는다.
+    Custom,
 };
 
 // 받는 쪽이 루트를 만들 때 함께 생기는 subobject 하나다.
@@ -55,6 +60,11 @@ struct NetObjectAudience {
     // 0이면 없다.
     uint32 owner = 0;
     NetGroupId group{};
+    // 이름은 filter가 Custom일 때만 쓴다.
+    NetCustomFilter custom{};
+    // Custom일 때 판정을 함께 쓸 객체다(FollowJudgement). null이면, 필터나 값이 바뀔 때 스스로
+    // 정하게 되고 그대로면 지금의 것을 둔다.
+    NetObjectId judgeAs{};
 };
 
 // 연결 하나가 한꺼번에 보는 객체의 수다. 카메라가 옮겨 가는 동안 둘이다.
@@ -102,6 +112,8 @@ struct NetObjectDesc {
     // 받는 쪽이 클래스가 아니라 prefab에서 만들 것이면 그 자리다. 등록한 뒤에는 바뀌지 않는다.
     // 레벨에 놓인 객체(Levels())면 비운다.
     NetObjectOrigin origin{};
+    // 이름은 filter가 Custom일 때만 쓴다.
+    NetCustomFilter custom{};
 };
 
 // 등록한 객체 하나를 이루는 것이다.
@@ -307,6 +319,9 @@ public:
     // 소유 연결이다. 없거나 옛 번호면 0이다.
     ROCKS_NETREPLICATION_API uint32 OwnerOf(NetObjectId id) const noexcept;
 
+    // 객체의 그룹이다(SetObjectGroup). 없거나 옛 번호면 null이다.
+    ROCKS_NETREPLICATION_API NetGroupId GroupOf(NetObjectId id) const noexcept;
+
     // 지금의 필터다. 옛 번호면 OwnerOnly다.
     ROCKS_NETREPLICATION_API NetObjectFilter FilterOf(NetObjectId id) const noexcept;
 
@@ -320,21 +335,63 @@ public:
     // 정밀도로 간다. 범위와 소유는 바뀌지 않는다. 0이면 없앤다. 오류는 SetOwner와 같다.
     ROCKS_NETREPLICATION_API Result<void> SetController(NetObjectId id, uint32 connection) noexcept;
 
-    // 등록할 때 정한 filter와 keepWhenOutOfScope를 바꾼다. 범위에서 나간 연결의 객체는
+    // 등록할 때 정한 filter와 keepWhenOutOfScope를 바꾼다. customName은 filter가 Custom일 때의
+    // 이름이고 filterData는 그대로다. 범위에서 나간 연결의 객체는
     // keepWhenOutOfScope면 멈추고 아니면 없어진다. 멈춰 있던 것도 keepWhenOutOfScope를 끄면
     // 없어진다. 레벨에 놓인 객체(Levels())는 keepWhenOutOfScope가 언제나 참이다. 오류: 옛 번호면
-    // InvalidArgument.
+    // InvalidArgument. 필터의 이름을 적을 메모리가 없으면 OutOfMemory이고, 다시 부를 때까지 소유
+    // 연결에만 보낸다. 앞의 것을 두면 감추려던 것이 계속 간다.
     ROCKS_NETREPLICATION_API Result<void> SetFilter(NetObjectId id, NetObjectFilter filter,
-                                                    bool keepWhenOutOfScope) noexcept;
+                                                    bool keepWhenOutOfScope,
+                                                    Name customName = {}) noexcept;
 
-    // filter, keepWhenOutOfScope, 소유 연결, 그룹을 한꺼번에 바꾼다. 계속 받을 연결은 끊기지
-    // 않는다. 바뀐 것이 있으면 참이다. 오류: 옛 번호나 없는 연결·그룹이면 InvalidArgument,
-    // OutOfMemory. 실패하면 바뀌지 않는다.
+    // filter, keepWhenOutOfScope, 소유 연결, 그룹, 사용자 필터를 한꺼번에 바꾼다. 계속 받을 연결은
+    // 끊기지 않는다. 바뀐 것이 있으면 참이다. 오류: 옛 번호나 없는 연결·그룹이면 InvalidArgument,
+    // OutOfMemory. 실패하면 바뀌지 않는다. 다만 필터의 이름을 적을 메모리가 없을 때는 SetFilter와
+    // 같다.
     ROCKS_NETREPLICATION_API Result<bool> SetAudience(NetObjectId id,
                                                       const NetObjectAudience& audience) noexcept;
-    // leader의 것과 같게 한다. leader가 바뀌어도 따라가지 않으므로 다시 부른다. 오류: 옛 번호면
-    // InvalidArgument, SetAudience의 오류.
+    // leader의 것과 같게 한다. leader가 바뀌어도 따라가지 않으므로 다시 부른다. leader가 필터의
+    // 이름을 적지 못한 것이면 함께 감춘다. 오류: 옛 번호면 InvalidArgument, SetAudience의 오류.
     ROCKS_NETREPLICATION_API Result<bool> CopyAudience(NetObjectId id, NetObjectId leader) noexcept;
+
+    // 사용자 필터(NetObjectFilter::Custom)다.
+
+    // 이름으로 찾는 필터를 더한다. filter는 뺄 때까지 산다. 이미 그 이름을 쓰는 객체는 다음
+    // JudgePass에 묻는다. 오류는 NetFilterSet::TryAdd와 같다.
+    ROCKS_NETREPLICATION_API Result<void> AddFilter(Name name, const NetFilter& filter) noexcept;
+    Result<void> AddFilter(Name name, const NetFilter&& filter) = delete;
+    // 돌아온 뒤로는 필터를 부르지 않는다. 쓰던 객체는 다음 JudgePass부터 소유 연결에만 간다. 없는
+    // 이름이면 아무것도 하지 않는다.
+    ROCKS_NETREPLICATION_API void RemoveFilter(Name name) noexcept;
+
+    // 필터가 볼 연결의 값이다. 처음은 0이다. 다음 JudgePass가 이 연결의 모든 Custom 객체를 다시
+    // 묻는다. 값이 그대로여도 그렇다. 없는 연결이면 아무것도 하지 않는다.
+    ROCKS_NETREPLICATION_API void SetFilterData(uint32 connection, uint32 data) noexcept;
+    // 필터가 볼 객체의 값이다. 다음 JudgePass가 모든 연결에 다시 묻는다. 값이 그대로여도 그렇다.
+    // 오류: 옛 번호면 InvalidArgument.
+    ROCKS_NETREPLICATION_API Result<void> SetObjectFilterData(NetObjectId id, uint32 data) noexcept;
+
+    // Custom 객체의 월드 자리다. null이면 루트가 없다. 유한하지 않으면 앞의 자리를 둔다. Custom이
+    // 아니거나 옛 번호면 아무것도 하지 않는다.
+    ROCKS_NETREPLICATION_API void NotePlace(NetObjectId id, const Vec3d* place,
+                                            bool isTeleport) noexcept;
+
+    // Custom 객체가 above와 필터의 이름과 값이 같으면 그것의 판정을 함께 쓰게 하고, 아니면 스스로
+    // 정하게 한다. above는 붙어 있는 바로 위의 객체이고 null이면 없다. 어느 쪽의 필터든 붙은 것이든
+    // 바뀌면 다시 부른다. 바뀌었으면 참이고, 이것에 붙은 것도 다시 부른다. 스스로 정하게 되었으면
+    // NotePlace를 기다린다. Custom이 아니거나 옛 번호면 거짓이다.
+    ROCKS_NETREPLICATION_API bool FollowJudgement(NetObjectId id, NetObjectId above) noexcept;
+    // 판정을 정하는 객체다. 스스로 정하면 자기다. Custom이 아니거나 옛 번호면 null이다.
+    ROCKS_NETREPLICATION_API NetObjectId JudgeOf(NetObjectId id) const noexcept;
+
+    // 다음 WriteState부터 우선순위를 이것이 정한다. null이면 엔진의 식이다. 뺄 때까지 산다.
+    ROCKS_NETREPLICATION_API void SetPrioritizer(const NetPrioritizer* prioritizer) noexcept;
+
+    // NetMessageSender, NetFilter, NetPrioritizer를 부르는 중이다. 이것을 바꾸는 함수는 Fatal이다.
+    bool IsSending() const noexcept {
+        return sending_;
+    }
 
     // 지금의 주기와 몫이다. 옛 번호면 기본값이다.
     ROCKS_NETREPLICATION_API NetObjectSchedule ScheduleOf(NetObjectId id) const noexcept;
@@ -479,8 +536,9 @@ public:
     ROCKS_NETREPLICATION_API Result<void> BeginPass(uint32 serverTick,
                                                     const NetValueContext& context) noexcept;
 
-    // Spatial 객체를 받을 연결을 거리로 다시 정한다. BeginPass 뒤, Rpcs().BeginPass 앞에 송신
-    // 단계마다 부른다. Spatial 객체가 없어도 부른다. 새 객체에 부른 RPC가 이것을 기다린다.
+    // Custom 객체를 받을 연결을 필터에 묻고, Spatial 객체를 받을 연결을 거리로 다시 정한다.
+    // BeginPass 뒤, Rpcs().BeginPass 앞에 송신 단계마다 부른다. 그런 객체가 없어도 부른다. 새
+    // 객체에 부른 RPC가 이것을 기다린다.
     ROCKS_NETREPLICATION_API void JudgePass(const NetInterestPass& pass) noexcept;
 
     // 표시 없이 바뀐 필드를 찾는다(net.debug.verify_dirty). NetStateCapture::VerifyDirty와 같고 이
@@ -525,7 +583,7 @@ public:
 
     // 거리로 거르는 일의 설정이다. 번호는 NetObjectId::Index()와 AddConnection이 준 것이다. 묶음,
     // 자리, 반경, 의존, 시점, 고정만 바꾼다. 객체와 연결을 더하고 빼는 함수, SetSpatial, Inherit,
-    // SetOwner, NoteOpened, Judge, VisitMarked, EndPass는 이 복제가 부른다.
+    // SetOwner, NoteOpened, Judge, VisitMarked, EndPass와 사용자 필터를 위한 것은 이 복제가 부른다.
     //
     // 사용 예:
     //   replication.SetFilter(car, NetObjectFilter::Spatial, false);
@@ -533,9 +591,7 @@ public:
     //   replication.Interest().SetRoot(car.Index(), car.Index());
     //   replication.Interest().SetPlace(car.Index(), position, false);
     //   replication.Interest().SetViews(connection, views);
-    NetInterest& Interest() noexcept {
-        return interest_;
-    }
+    ROCKS_NETREPLICATION_API NetInterest& Interest() noexcept;
 
     const NetInterest& Interest() const noexcept {
         return interest_;
@@ -778,6 +834,17 @@ private:
         NetObjectFilter filter = NetObjectFilter::Always;
         NetRequired required = NetRequired::None;
         NetObjectSchedule schedule{};
+        // 필터의 항목이다(NetFilterSet). Custom이 아니면 0이다.
+        uint32 custom = 0;
+        uint32 customData = 0;
+        // 판정을 정하는 객체다. Custom이 아니면 자기다.
+        NetObjectId judgeAs{};
+        // 다음 JudgePass가 모든 연결에 묻는다.
+        bool asksFilter = false;
+        // 지금의 필터가 아직 답한 적이 없다. "아니오"면 지연 없이 닫는다.
+        bool isFilterNew = false;
+        // 스스로 정하지만 자리를 아직 받지 못했다. 그동안 묻지 않는다.
+        bool awaitsPlace = false;
         bool keepWhenOutOfScope = false;
         // Dying으로 끝나도 파괴가 아니라 Detached로 알린다. 남기려던 레벨의 객체에만 있다.
         bool keptWhenDying = false;
@@ -832,15 +899,16 @@ private:
     static constexpr uint8 NotEnded = 3; // NetRecordEnd에 없는 값이다
     static constexpr usize NoLimit = ~usize{0};
 
-    // sender를 부르는 동안 쥔다.
+    // sender, 필터, 우선순위를 부르는 동안 쥔다.
     class Sending {
     public:
-        explicit Sending(NetServerReplication& owner) noexcept : owner_(owner) {
+        explicit Sending(NetServerReplication& owner) noexcept
+            : owner_(owner), before_(owner.sending_) {
             owner_.sending_ = true;
         }
 
         ~Sending() {
-            owner_.sending_ = false;
+            owner_.sending_ = before_;
         }
 
         Sending(const Sending&) = delete;
@@ -848,6 +916,7 @@ private:
 
     private:
         NetServerReplication& owner_;
+        bool before_;
     };
 
     static constexpr uint32 PageRecords = 256;
@@ -904,7 +973,8 @@ private:
         explicit Connection(Allocator& allocator) noexcept
             : pages(allocator), pending{PendingObjects(allocator), PendingObjects(allocator),
                                         PendingObjects(allocator), PendingObjects(allocator)},
-              messages(allocator), knownTokens(allocator), waitingSince(allocator) {
+              messages(allocator), knownTokens(allocator), waitingSince(allocator),
+              allowed(allocator) {
         }
 
         Array<UniquePtr<Page>> pages;
@@ -933,6 +1003,12 @@ private:
         NetInitialSync initial;
         // 객체마다 보낼 것이 된 순번의 아래 16 bit다. 손실로 돌아온 것은 앞의 값을 둔다.
         Array<uint16> waitingSince;
+        // 사용자 필터가 받으라고 한 객체의 bitmap이다. 소유와 그룹은 넣지 않는다. 떠나는 중인 것도
+        // 켜져 있다(NetInterest::IsLeaving).
+        Array<uint64> allowed;
+        uint32 filterData = 0;
+        // 다음 JudgePass가 모든 Custom 객체를 묻는다.
+        bool asksFilters = false;
         // 보고 있는 객체의 자리다. 0이면 없다.
         uint32 viewTargets[NetMaxViewTargets] = {};
         // Deferred 순서다. 0이면 없다.
@@ -1016,7 +1092,7 @@ private:
     static constexpr uint32 EpochBits = NetPacketItem::IdBits - NetObjectId::IndexBits;
     static constexpr uint32 EpochCount = 1u << EpochBits;
 
-    // sender 안에서 부른 것이면 Fatal이다.
+    // sender, 필터, 우선순위 안에서 부른 것이면 Fatal이다.
     void RequireNotSending() const noexcept;
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
@@ -1089,15 +1165,63 @@ private:
     // 범위를 정하는 일이다(NetServerReplicationInterest.cpp).
 
     class Gates;
-    static NetObjectAudience AudienceOf(const Slot& slot) noexcept;
-    // 그룹과 소유가 이 연결을 막지 않는지다. 무엇도 이것을 이기지 못한다.
-    bool LetsThrough(const NetObjectAudience& audience, uint32 connection) const noexcept;
+
+    // 거리가 이기지 못하는 문을 정하는 설정이다.
+    struct Doors {
+        NetObjectFilter filter = NetObjectFilter::Always;
+        uint32 owner = 0;
+        NetGroupId group{};
+    };
+
+    static Doors DoorsOf(const Slot& slot) noexcept {
+        return Doors{.filter = slot.filter, .owner = slot.owner, .group = slot.group};
+    }
+
+    NetObjectAudience AudienceOf(const Slot& slot) const noexcept;
+    // isNameLost면 필터의 이름을 적을 메모리가 없었던 것과 같다.
+    Result<bool> ApplyAudience(NetObjectId id, const NetObjectAudience& audience,
+                               bool isNameLost) noexcept;
+    // 그룹, 소유, 사용자 필터가 이 연결을 막지 않는지다. 무엇도 이것을 이기지 못한다.
+    bool LetsThrough(const Doors& doors, uint32 index, uint32 connection) const noexcept;
     // 설정과 거리가 이 연결에 보내라고 하는지다. 객체가 살아 있는지와 레벨의 번호는 보지 않는다.
     bool Reaches(uint32 index, uint32 connection) const noexcept;
     bool InScope(uint32 index, uint32 connection) const noexcept;
     // 필터가 before의 것에서 바뀌었다. Spatial이 되었으면 받던 연결이 이어 받게 한다. 범위를 다시
     // 정하기 앞에 부른다.
-    void FollowFilter(uint32 index, const NetObjectAudience& before) noexcept;
+    void FollowFilter(uint32 index, const Doors& before) noexcept;
+
+    // 사용자 필터다(NetServerReplicationFilters.cpp).
+
+    static bool IsAllowed(const Connection& connection, uint32 index) noexcept;
+    static void PutAllowed(Connection& connection, uint32 index, bool isAllowed) noexcept;
+    // Custom이고 Live인 객체의 bitmap이다.
+    void PutCustom(uint32 index, bool isCustom) noexcept;
+    template <typename Fn>
+    void VisitCustoms(Fn&& fn) noexcept;
+    // 새로 등록한 자리다. slot.filter와 slot.custom을 정한 뒤에 부른다.
+    void FillFilter(uint32 index, NetObjectId id) noexcept;
+    // 다음 JudgePass가 모든 연결에 묻는다. 그때까지 RPC를 쥔다.
+    void AskAgain(uint32 index) noexcept;
+    void SetJudge(uint32 index, NetObjectId judge) noexcept;
+    // 필터의 이름이나 값이 바뀌었다. FollowFilter 뒤에 부른다.
+    void FollowCustom(uint32 index, bool isNew, NetObjectId judge) noexcept;
+    // 필터가 더해지거나 빠졌다.
+    void AskUsersOf(uint32 custom) noexcept;
+    // 필터에 물어 Custom 객체를 받을 연결을 정한다.
+    void JudgeFilters(uint64 nowMs) noexcept;
+    void AskFilter(uint32 index, uint64 nowMs) noexcept;
+    void BorrowAnswers(uint32 index) noexcept;
+    // 필터가 없다. 소유 연결만 남긴다.
+    void CloseFilter(uint32 index) noexcept;
+    void TakeAnswer(Connection& connection, uint32 index, bool allows, bool hasDelay,
+                    uint64 nowMs) noexcept;
+    void SetAllowed(Connection& connection, uint32 index, bool isAllowed) noexcept;
+    bool CanBorrow(const Slot& slot) const noexcept;
+    // 지금의 필터로 받을 연결이 정해졌는지다(NetInterest::IsJudged). RPC가 본다.
+    bool IsJudged(uint32 index) const noexcept;
+    NetFilterConnection FilterConnectionOf(const Connection& connection) const noexcept;
+    NetFilterObject FilterObjectOf(uint32 index) const noexcept;
+    double Weigh(const Connection& connection, uint32 index, const NetPriorityObject& of) noexcept;
 
     // 범위나 보이는 필드가 바뀌었을 수 있다. revealed면 보이는 필드나 역할이 바뀌었다.
     void Rescope(uint32 connection, uint32 index, bool revealed) noexcept;
@@ -1213,16 +1337,25 @@ private:
     NetStateStore store_;
     NetStateCapture capture_;
     NetGroupSet groups_;
+    NetFilterSet filters_;
     NetInterest interest_;
     // TryInitialize가 만든다.
     UniquePtr<NetServerReferences> references_;
     UniquePtr<NetSumReferences> sumReferences_;
     Array<Slot> slots_;
+    Array<uint64> customs_;
     // Registry 슬롯 번호로 찾는 자리다.
     Array<uint32> indexOf_;
     Array<UniquePtr<Connection>> connections_;
     Array<Written> written_;
     NetSendSettings sendSettings_;
+    const NetPrioritizer* prioritizer_ = nullptr;
+    // prioritizer_가 유한하지 않은 값을 냈다고 알렸다.
+    bool isWeightTold_ = false;
+    // JudgePass마다 오른다. 어느 객체를 물을 차례인지 정한다.
+    uint32 filterPass_ = 0;
+    // 연결의 값이 바뀌어 다음 JudgePass까지 Custom 객체를 받을 연결을 모른다.
+    bool isCustomStale_ = false;
     // 연결 하나의 Rest를 보내는 순서다. TryInitialize가 만든다. 연결 하나의 패킷을 이어서 쓰므로
     // 하나로 된다.
     UniquePtr<NetSendQueue> queue_;

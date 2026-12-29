@@ -161,6 +161,19 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
         return opened;
     }
 
+    // 필터 하나라도 빠지면 그것을 쓰는 Actor가 보이지 않는다. 열지 않는 편이 낫다.
+    NetServerReplication& replication = made.Value()->Replication();
+    for (uint32 number = 1; number < shared_.filters.End(); ++number) {
+        const NetFilterSet::Entry& entry = shared_.filters.At(number);
+        if (entry.filter != nullptr) {
+            if (auto added = replication.AddFilter(entry.name, *entry.filter); !added) {
+                return added;
+            }
+        }
+    }
+
+    replication.SetPrioritizer(shared_.prioritizer);
+
     // World를 바꾸는 사이 모듈이 타입을 더했을 수 있으므로 이 World가 쓰는 표로 구한다.
     NetSchemaDigest schema;
     if (auto hashed = schema.TryBuild(world.Objects(), made.Value()->Types().Table()); !hashed) {
@@ -696,6 +709,21 @@ NetSessionPlayer* NetServerHost::PlayerOf(ObjectHandle controller) noexcept {
     return nullptr;
 }
 
+Result<void> NetServerHost::SetFilterData(uint32 connectionId, uint32 data) noexcept {
+    NetSessionPlayer* player = listening_ ? session_.FindPlayer(connectionId) : nullptr;
+    if (player == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    player->SetFilterData(data);
+    // 아직 World에 들지 않았으면 들 때 넘긴다.
+    if (const uint32 link = ReplicationLinkOf(connectionId); link != 0) {
+        replication_->Replication().SetFilterData(link, data);
+    }
+
+    return Result<void>::Success();
+}
+
 void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     if (entry.link == 0) {
         return;
@@ -915,6 +943,7 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
 
     players_.Last().link = link.Value();
     replication_->Replication().SetLogNumber(link.Value(), player.Id());
+    replication_->Replication().SetFilterData(link.Value(), player.FilterData());
     if (auto added = views_->TryAddConnection(link.Value()); !added) {
         RemoveEntry(handle);
         return added;

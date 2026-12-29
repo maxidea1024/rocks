@@ -22,22 +22,33 @@ uint32 NetSendInterval(const NetSendSettings& settings, uint32 minInterval, uint
     return interval;
 }
 
-double ScoreOf(const NetSendSettings& settings, const NetSendScore& of) noexcept {
+namespace {
+
+// 0이거나 음수면 기다릴수록 나아지지 않고, 비가 크면 회선이 밀린 동안 끝내 가지 못한다. 셀 수 없는
+// 값은 가장 낮은 것으로 친다.
+double ClampWeight(double weight) noexcept {
     constexpr double Lowest = 0.01;
     constexpr double Highest = 100.0;
+    weight = weight > Lowest ? weight : Lowest;
+    return weight < Highest ? weight : Highest;
+}
+
+} // namespace
+
+double WeightOf(const NetSendSettings& settings, const NetSendScore& of) noexcept {
     constexpr double FarShare = 0.25;
     constexpr double OwnerFactor = 2.0;
     double weight = double{of.priority} * (1.0 - (1.0 - FarShare) * of.distance / 255.0);
     weight *= of.isOwned ? OwnerFactor : 1.0;
     weight *= of.isNew ? settings.createBoost : 1.0;
     weight *= of.hasReliable ? settings.rpcBoost : 1.0;
-    // 0이거나 음수면 기다릴수록 나아지지 않고, 비가 크면 회선이 밀린 동안 끝내 가지 못한다. 셀 수
-    // 없는 값은 가장 낮은 것으로 친다.
-    weight = weight > Lowest ? weight : Lowest;
-    weight = weight < Highest ? weight : Highest;
+    return ClampWeight(weight);
+}
+
+double ScoreOf(const NetSendSettings& settings, const NetSendScore& of, double weight) noexcept {
     const double wait = NetWaitedPasses(of.waited, of.interval);
     const double starve = settings.starvePasses;
-    return weight * (wait > starve ? wait * wait / starve : wait);
+    return ClampWeight(weight) * (wait > starve ? wait * wait / starve : wait);
 }
 
 NetSendQueue::NetSendQueue() noexcept : entries_(NetAllocator()), setAside_(NetAllocator()) {

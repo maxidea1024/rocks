@@ -233,6 +233,17 @@ void NetInterest::Drop(uint32 index) noexcept {
     object.flags = static_cast<uint16>(object.flags & ~Live);
 }
 
+void NetInterest::PutRejudged(uint32 index, bool isRejudged) noexcept {
+    uint16& flags = objects_[index].flags;
+    if (((flags & Rejudged) != 0) == isRejudged) {
+        return;
+    }
+
+    ROCKS_ASSERT((flags & Settled) != 0);
+    flags = static_cast<uint16>(flags ^ Rejudged);
+    unjudged_ += isRejudged ? 1 : ~uint32{0};
+}
+
 void NetInterest::SetSpatial(uint32 index, bool isSpatial) noexcept {
     ROCKS_ASSERT(IsLive(index));
     Object& object = objects_[index];
@@ -242,13 +253,7 @@ void NetInterest::SetSpatial(uint32 index, bool isSpatial) noexcept {
 
     LeaveGroup(index);
     object.flags = static_cast<uint16>(object.flags ^ Spatial);
-    if (isSpatial && IsSettled(index)) {
-        object.flags = static_cast<uint16>(object.flags | Rejudged);
-        ++unjudged_;
-    } else if ((object.flags & Rejudged) != 0) {
-        object.flags = static_cast<uint16>(object.flags & ~uint32{Rejudged});
-        --unjudged_;
-    }
+    PutRejudged(index, isSpatial && IsSettled(index));
 
     AddTo(must_, InMust, index);
     if (!isSpatial) {
@@ -392,6 +397,12 @@ bool NetInterest::SetPlace(uint32 index, const Vec3d& place, bool isTeleport) no
 
     PlaceRoot(index, reach);
     return true;
+}
+
+void NetInterest::ClearPlace(uint32 index) noexcept {
+    Object& object = objects_[index];
+    ROCKS_ASSERT((object.flags & (Live | Spatial)) == Live);
+    object.flags = static_cast<uint16>(object.flags & ~uint32{Placed});
 }
 
 void NetInterest::SetRange(uint32 index, double range, bool counts) noexcept {
@@ -608,6 +619,42 @@ void NetInterest::ForceFull(uint32 connection) noexcept {
     }
 }
 
+void NetInterest::Rejudge(uint32 index) noexcept {
+    ROCKS_ASSERT(IsLive(index));
+    if (IsSettled(index)) {
+        PutRejudged(index, true);
+    }
+}
+
+void NetInterest::SetHeld(uint32 index, bool isHeld) noexcept {
+    uint16& flags = objects_[index].flags;
+    flags = static_cast<uint16>(isHeld ? flags | Held : flags & ~uint32{Held});
+}
+
+void NetInterest::Mark(uint32 connection, uint32 index) noexcept {
+    Put(connections_[connection - 1]->marked, index, true);
+}
+
+void NetInterest::SetLeaving(uint32 connection, uint32 index, bool isLeaving,
+                             uint64 sinceMs) noexcept {
+    ROCKS_ASSERT((objects_[index].flags & Spatial) == 0);
+    Connection& receiver = *connections_[connection - 1];
+    Put(receiver.leaving, index, isLeaving);
+    receiver.leftAt[index] = static_cast<uint16>(sinceMs);
+}
+
+bool NetInterest::HasLeft(uint32 connection, uint32 index, uint64 nowMs) const noexcept {
+    const Connection& receiver = *connections_[connection - 1];
+    return Has(receiver.leaving, index) &&
+           NetElapsedMs(nowMs, receiver.leftAt[index]) >= settings_.leaveDelayMs;
+}
+
+void NetInterest::CopyLeaving(uint32 connection, uint32 from, uint32 to) noexcept {
+    Connection& receiver = *connections_[connection - 1];
+    Put(receiver.leaving, to, Has(receiver.leaving, from));
+    receiver.leftAt[to] = receiver.leftAt[from];
+}
+
 void NetInterest::EndPass() noexcept {
     if (unjudged_ == 0) {
         return;
@@ -622,8 +669,11 @@ void NetInterest::EndPass() noexcept {
 
         // 묶음이 없거나 Judge 뒤에 등록하거나 묶은 Spatial은 판정받지 못했다.
         const uint32 root = object.root;
-        if ((object.flags & Spatial) == 0 ||
-            (root != 0 && ((object.flags | objects_[root].flags) & InMust) == 0)) {
+        const bool isDone =
+            (object.flags & Spatial) == 0
+                ? (object.flags & Held) == 0
+                : root != 0 && ((object.flags | objects_[root].flags) & InMust) == 0;
+        if (isDone) {
             object.flags = static_cast<uint16>((object.flags | Settled) & ~uint32{Rejudged});
             --unjudged_;
         } else {

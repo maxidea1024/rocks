@@ -116,26 +116,36 @@ void NetInterestSource::MarkUngrouped() noexcept {
         [this](uint32 index) noexcept { world_.MarkActorMoved(ActorAt(index)); });
 }
 
-uint32 NetInterestSource::FindRoot(ObjectHandle actor, NetObjectId object) const noexcept {
+NetObjectId NetInterestSource::Climb(ObjectHandle& component) const noexcept {
     using namespace net_interest_source_detail;
-    uint32 root = object.Index();
     // 절대 위치인 것은 부모를 따라가지 않는다. component의 부모에는 고리가 없어 끝난다.
-    for (Anchor anchor = AnchorOf(world_, RootOf(world_, actor));
-         !anchor.parent.IsNull() && !anchor.isAbsolute; anchor = AnchorOf(world_, anchor.parent)) {
+    for (Anchor anchor = AnchorOf(world_, component); !anchor.parent.IsNull() && !anchor.isAbsolute;
+         anchor = AnchorOf(world_, anchor.parent)) {
         const ObjectHandle owner = world_.GetOwningActor(anchor.parent);
         if (anchor.parent != RootOf(world_, owner)) {
             continue; // 그 Actor가 거꾸로 이쪽에 붙어 있을 수 있다
         }
 
+        component = anchor.parent;
         const NetObjectId above = replication_.Find(owner);
-        if (!IsSpatial(above) || replication_.IsCompanion(above)) {
-            break;
-        }
+        return replication_.IsCompanion(above) ? NetObjectId{} : above;
+    }
 
+    return NetObjectId{};
+}
+
+uint32 NetInterestSource::FindRoot(ObjectHandle actor, NetObjectId object) const noexcept {
+    uint32 root = object.Index();
+    ObjectHandle component = RootOf(world_, actor);
+    for (NetObjectId above = Climb(component); IsSpatial(above); above = Climb(component)) {
         root = above.Index();
     }
 
     return root;
+}
+
+bool NetInterestSource::IsJudge(NetObjectId object) const noexcept {
+    return !object.IsNull() && replication_.JudgeOf(object) == object;
 }
 
 NetInterestSource::Followed NetInterestSource::Follow(uint32 index, uint32 root) noexcept {
@@ -153,6 +163,12 @@ NetInterestSource::Followed NetInterestSource::Follow(uint32 index, uint32 root)
 
 NetInterestSource::Followed NetInterestSource::FollowRoot(ObjectHandle actor,
                                                           NetObjectId object) noexcept {
+    if (replication_.FilterOf(object) == NetObjectFilter::Custom) {
+        // 스스로 정하게 됐으면 자리를 기다린다. 움직인 것이라서 불렀으므로 NoteMoved가 준다.
+        ObjectHandle component = RootOf(world_, actor);
+        return {.isChanged = replication_.FollowJudgement(object, Climb(component))};
+    }
+
     if (!IsSpatial(object)) {
         return {};
     }
@@ -173,7 +189,8 @@ NetInterestSource::Followed NetInterestSource::FollowLeader(NetObjectId object,
 
 bool NetInterestSource::NeedsParentMoves(ObjectHandle actor, NetObjectId object) const noexcept {
     using namespace net_interest_source_detail;
-    if (!IsSpatial(object)) {
+    const bool isJudge = IsJudge(object);
+    if (!IsSpatial(object) && !isJudge) {
         return false;
     }
 
@@ -182,7 +199,7 @@ bool NetInterestSource::NeedsParentMoves(ObjectHandle actor, NetObjectId object)
         return false;
     }
 
-    const uint32 root = replication_.Interest().RootOf(object.Index());
+    const uint32 root = isJudge ? 0 : replication_.Interest().RootOf(object.Index());
     if (root == 0 || root == object.Index()) {
         return true;
     }
@@ -220,7 +237,26 @@ void NetInterestSource::Place(ObjectHandle actor, uint32 index, bool isTeleport)
     }
 }
 
+void NetInterestSource::PlaceCustom(ObjectHandle actor, NetObjectId object,
+                                    bool isTeleport) noexcept {
+    const auto place = net_interest_source_detail::PlaceOf(world_, actor);
+    if (place && !place.Value().IsFinite() && IsFirst(toldLost_, actor)) {
+        auto type = world_.Objects().AcquireType(world_.Access(), actor);
+        Log::Error(LogNetGame,
+                   "Actor #{Slot} of {Type} moved to a place that is not finite; its filter is "
+                   "asked with its last place",
+                   actor.slot, type ? NetTypeName(type.Value()) : StringView("an unknown type"));
+    }
+
+    replication_.NotePlace(object, place ? &place.Value() : nullptr, isTeleport);
+}
+
 void NetInterestSource::NoteMoved(const MovedActor& moved, NetObjectId object) noexcept {
+    if (IsJudge(object)) {
+        PlaceCustom(moved.actor, object, moved.teleported);
+        return;
+    }
+
     if (!IsSpatial(object)) {
         return;
     }

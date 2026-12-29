@@ -353,6 +353,9 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
     case ActorNoticeKind::ReplicationChanged:
         self.SyncActor(notice.actor);
         break;
+    case ActorNoticeKind::ReplicationFilterRepeated:
+        self.AskFilterAgain(notice.actor);
+        break;
     case ActorNoticeKind::Started:
         break;
     case ActorNoticeKind::Placed:
@@ -435,8 +438,13 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     auto settings =
         world_.With<Actor>(actor, [](Actor& value) noexcept { return value.Replication(); });
     if (settings) {
-        (void)replication_.SetFilter(object, FilterOf(settings.Value()),
-                                     settings.Value().keepWhenOutOfScope);
+        // 필터의 이름을 적을 메모리가 없으면 소유한 연결에만 가고, 다음 Prepare가 다시 한다.
+        // 그룹은 설정이 아니다. ServerReplication으로 바로 정한 것일 수 있다.
+        NetObjectAudience audience =
+            AudienceOf(actor, settings.Value(), replication_.OwnerOf(object));
+        audience.group = replication_.GroupOf(object);
+        const auto set = replication_.SetAudience(object, audience);
+        sweep_ = sweep_ || (!set && IsTransientError(set.Error()));
         interestSource_.ApplySettings(actor, object, settings.Value(), false);
     }
 
@@ -448,17 +456,44 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     (void)SyncParts(actor, object);
 }
 
-NetObjectFilter NetWorldReplication::FilterOf(const ActorReplication& settings) noexcept {
-    if (settings.filter == NetFilterKind::Custom && !toldCustom_) {
-        toldCustom_ = true;
-        Log::Error(LogNetGame, "Custom replication filters are not available yet; the actors that "
-                               "use one go only to the connection that owns them");
+void NetWorldReplication::AskFilterAgain(ObjectHandle actor) noexcept {
+    const NetObjectId object = replication_.Find(actor);
+    // 이끄는 것이 있는 딸린 것은 그것의 필터를 쓴다.
+    if (object.IsNull() || (replication_.IsCompanion(object) && !LeaderOf(actor).IsNull())) {
+        return;
     }
 
-    // 감추려던 것이 모두에게 가지 않게 Custom은 좁은 쪽이다.
-    return settings.filter == NetFilterKind::Always    ? NetObjectFilter::Always
-           : settings.filter == NetFilterKind::Spatial ? NetObjectFilter::Spatial
-                                                       : NetObjectFilter::OwnerOnly;
+    if (const auto data = world_.With<Actor>(
+            actor, [](Actor& value) noexcept { return value.Replication().filterData; })) {
+        (void)replication_.SetObjectFilterData(object,
+                                               data.Value()); // 등록한 것이면 실패하지 않는다
+    }
+}
+
+NetObjectAudience NetWorldReplication::AudienceOf(ObjectHandle actor,
+                                                  const ActorReplication& settings,
+                                                  uint32 owner) const noexcept {
+    NetObjectAudience audience;
+    switch (settings.filter) {
+    case NetFilterKind::Always:
+        audience.filter = NetObjectFilter::Always;
+        break;
+    case NetFilterKind::Spatial:
+        audience.filter = NetObjectFilter::Spatial;
+        break;
+    case NetFilterKind::OwnerOnly:
+        audience.filter = NetObjectFilter::OwnerOnly;
+        break;
+    case NetFilterKind::Custom:
+        audience.filter = NetObjectFilter::Custom;
+        break;
+    }
+
+    audience.keepWhenOutOfScope = settings.keepWhenOutOfScope;
+    audience.owner = owner;
+    audience.group = GroupOf(actor);
+    audience.custom = {.name = settings.filterName, .data = settings.filterData};
+    return audience;
 }
 
 bool NetWorldReplication::IsInUnknownLevel(ObjectHandle actor) const noexcept {
@@ -579,9 +614,11 @@ NetObjectDesc NetWorldReplication::DescOf(ObjectHandle actor,
     NetObjectDesc desc;
     desc.root = actor;
     desc.subobjects = baseParts_.View();
-    desc.filter = FilterOf(settings);
-    desc.keepWhenOutOfScope = settings.keepWhenOutOfScope;
-    desc.group = GroupOf(actor);
+    const NetObjectAudience audience = AudienceOf(actor, settings, 0);
+    desc.filter = audience.filter;
+    desc.keepWhenOutOfScope = audience.keepWhenOutOfScope;
+    desc.group = audience.group;
+    desc.custom = audience.custom;
     desc.required = net_world_replication_detail::RequiredOf(world_, actor);
     return desc;
 }

@@ -27,6 +27,7 @@ struct RpcEventObjectDesc {
     NetObjectFilter filter = NetObjectFilter::Always;
     bool keep = false; // keepWhenOutOfScope
     bool sync = true;  // 모든 클라이언트가 받게 한다
+    NetCustomFilter custom{};
 };
 
 class RpcEventBed {

@@ -115,16 +115,27 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
                 NetWaitedPasses(waited, interval) > sendSettings_.starvePasses && IsWritable(slot)
                     ? 1
                     : 0;
-            const double score =
-                ScoreOf(sendSettings_, {.priority = slot.schedule.priority,
-                                        .distance = interest_.DistanceOf(connection.number, index),
-                                        .isOwned = slot.owner == connection.number,
-                                        .isNew = record.state == NetRecordState::Creating,
-                                        .hasReliable = record.rpcs && !record.rpcsStalled &&
-                                                       rpcs_->HasReliable(connection.number, index),
-                                        .waited = waited,
-                                        .interval = interval});
-            queue_->Add(index, score, revision_);
+            const NetSendScore of{.priority = slot.schedule.priority,
+                                  .distance = interest_.DistanceOf(connection.number, index),
+                                  .isOwned = slot.owner == connection.number,
+                                  .isNew = record.state == NetRecordState::Creating,
+                                  .hasReliable = record.rpcs && !record.rpcsStalled &&
+                                                 rpcs_->HasReliable(connection.number, index),
+                                  .waited = waited,
+                                  .interval = interval};
+            double weight = WeightOf(sendSettings_, of);
+            if (prioritizer_ != nullptr) {
+                weight = Weigh(connection, index,
+                               {.object = FilterObjectOf(index),
+                                .engineWeight = weight,
+                                .priority = of.priority,
+                                .distance = of.distance / 255.0f,
+                                .isOwned = of.isOwned,
+                                .isNew = of.isNew,
+                                .hasReliableRpc = of.hasReliable});
+            }
+
+            queue_->Add(index, ScoreOf(sendSettings_, of, weight), revision_);
             return true;
         });
     queue_->Build();

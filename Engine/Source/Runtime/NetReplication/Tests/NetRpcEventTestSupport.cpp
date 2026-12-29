@@ -52,12 +52,12 @@ RpcEventBed::~RpcEventBed() {
 }
 
 NetObjectId RpcEventBed::Register(ObjectHandle root, const RpcEventObjectDesc& desc) noexcept {
-    auto made =
-        server.replication.Register({.root = root,
-                                     .filter = desc.filter,
-                                     .keepWhenOutOfScope = desc.keep,
-                                     .owner = desc.owner < 0 ? 0 : connections_[desc.owner]},
-                                    server.context);
+    auto made = server.replication.Register({.root = root,
+                                             .filter = desc.filter,
+                                             .keepWhenOutOfScope = desc.keep,
+                                             .owner = desc.owner < 0 ? 0 : connections_[desc.owner],
+                                             .custom = desc.custom},
+                                            server.context);
     CHECK(made);
     return made ? made.Value() : NetObjectId{};
 }

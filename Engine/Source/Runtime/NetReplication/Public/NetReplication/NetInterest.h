@@ -16,6 +16,12 @@ inline constexpr uint32 NetMaxInterestPins = 4;
 // 객체 하나가 끌어들이는 객체의 수의 상한이다.
 inline constexpr uint32 NetMaxInterestTargets = 16;
 
+// since부터 지난 시간이다. 때는 아래 16 bit만 적는다. 떠남 지연과 묻는 간격을 더해도 한 바퀴를 넘지
+// 않는다.
+constexpr uint32 NetElapsedMs(uint64 nowMs, uint16 since) noexcept {
+    return static_cast<uint16>(static_cast<uint16>(nowMs) - since);
+}
+
 struct NetInterestSettings {
     double cellSize = NetInterestGrid::DefaultCellSize;
     // 연결 하나를 처음부터 다시 판정하는 사이의 시간이다. 1,000까지다.
@@ -169,6 +175,9 @@ public:
     // 묶음에서 반경에 넣지 않는다(딸린 Actor).
     ROCKS_NETREPLICATION_API void SetRange(uint32 index, double range, bool counts) noexcept;
 
+    // 자리를 잃었다. Spatial이 아닌 것만이다.
+    ROCKS_NETREPLICATION_API void ClearPlace(uint32 index) noexcept;
+
     ROCKS_NETREPLICATION_API void SetRequiresCell(uint32 index, bool isRequired) noexcept;
 
     // 뿌리의 월드 크기다. 앞에 준 것과 다르면 NoteMemberMoved와 같다. 거리를 정하는 VisitStale의
@@ -215,6 +224,43 @@ public:
     // 다음 Judge가 이 연결을 처음부터 판정한다. 셀을 내린 때다.
     ROCKS_NETREPLICATION_API void ForceFull(uint32 connection) noexcept;
 
+    // Spatial이 아닌 객체를 부르는 쪽이 스스로 판정할 때 쓴다(사용자 필터 —
+    // Docs/Design/GameNetworking 7.26절). Judge 앞에 부른다.
+
+    // 받을 연결을 다시 정해야 한다. 다음 EndPass까지 IsJudged가 거짓이다.
+    ROCKS_NETREPLICATION_API void Rejudge(uint32 index) noexcept;
+    // 참이면 이 객체는 EndPass가 자리 잡게 하지 않는다.
+    ROCKS_NETREPLICATION_API void SetHeld(uint32 index, bool isHeld) noexcept;
+    // 이 연결에서 결과가 바뀌었다. VisitMarked가 준다.
+    ROCKS_NETREPLICATION_API void Mark(uint32 connection, uint32 index) noexcept;
+    // 떠나는 중으로 두거나 그만둔다. 소유하지 않은 연결에서 떠나는 중인 원본은 의존한 것을 끌어오지
+    // 않는다. since는 떠나기 시작한 때다(NetInterestPass::nowMs).
+    ROCKS_NETREPLICATION_API void SetLeaving(uint32 connection, uint32 index, bool isLeaving,
+                                             uint64 sinceMs = 0) noexcept;
+    // 떠나는 중이고, 그때부터 떠남 지연이 지났는가.
+    ROCKS_NETREPLICATION_API bool HasLeft(uint32 connection, uint32 index,
+                                          uint64 nowMs) const noexcept;
+    // 다른 객체의 떠나는 중과 때를 그대로 옮긴다.
+    ROCKS_NETREPLICATION_API void CopyLeaving(uint32 connection, uint32 from, uint32 to) noexcept;
+
+    bool IsHeld(uint32 index) const noexcept {
+        return (objects_[index].flags & Held) != 0;
+    }
+
+    uint32 LeaveDelayMs() const noexcept {
+        return settings_.leaveDelayMs;
+    }
+
+    // 시점이 뛰었거나 ForceFull을 불러, 다음 Judge가 처음부터 판정한다.
+    bool IsForced(uint32 connection) const noexcept {
+        return connections_[connection - 1]->isForced;
+    }
+
+    Span<const Vec3d> ViewsOf(uint32 connection) const noexcept {
+        const Connection& receiver = *connections_[connection - 1];
+        return Span<const Vec3d>(receiver.views, receiver.viewCount);
+    }
+
     // 연결마다 무엇이 가까운지 정한다.
     ROCKS_NETREPLICATION_API void Judge(const NetInterestPass& pass,
                                         const NetInterestGates& gates) noexcept;
@@ -251,7 +297,8 @@ public:
         return (objects_[index].flags & Settled) != 0;
     }
 
-    // 지금의 필터로 받을 연결이 정해졌는가. 자리 잡은 것도 Spatial로 바꾸면 다음 판정까지 아니다.
+    // 지금의 필터로 받을 연결이 정해졌는가. 자리 잡은 것도 Spatial로 바꾸거나 Rejudge를 부르면
+    // 다음 판정까지 아니다.
     bool IsJudged(uint32 index) const noexcept {
         return (objects_[index].flags & (Settled | Rejudged)) == Settled;
     }
@@ -321,6 +368,7 @@ private:
         InNewRoots = 1 << 12,
         // 자리 잡은 뒤 Spatial로 바뀌어 다시 판정받아야 한다.
         Rejudged = 1 << 13,
+        Held = 1 << 14,
         ListFlags = InStale | InChanged | InMust | InHurry | InUngrouped | InInherited | InNewRoots,
     };
 
@@ -388,6 +436,8 @@ private:
         return (objects_[index].flags & Live) != 0;
     }
 
+    // 자리 잡은 객체만이다. 이미 그러면 아무것도 하지 않는다.
+    void PutRejudged(uint32 index, bool isRejudged) noexcept;
     void AddTo(Array<uint32>& list, Flags flag, uint32 index) noexcept;
     static void AddInstant(Connection& connection, uint32 index) noexcept;
 
@@ -417,6 +467,10 @@ private:
     void WantTargets(uint32 number, const Connection& connection,
                      const NetInterestGates& gates) noexcept;
     void Want(uint32 root) noexcept;
+    // Spatial이 아닌 원본이 의존한 것을 끌어오는가. 떠나는 중이면 아니다. 다만 소유한 것은 필터의
+    // 답과 무관하게 남는다.
+    static bool IsStaying(uint32 number, const Connection& connection, uint32 source,
+                          const NetInterestGates& gates) noexcept;
     void BringTargets(uint32 number, const Connection& connection, uint32 source,
                       const NetInterestGates& gates) noexcept;
     void BringTarget(uint32 number, const Connection& connection, uint32 target,

@@ -370,11 +370,8 @@ Result<bool> NetWorldReplication::FollowAudience(ObjectHandle actor, NetObjectId
                                              : Followed::Failure(settings.Error());
     }
 
-    auto set =
-        replication_.SetAudience(object, {.filter = FilterOf(settings.Value()),
-                                          .keepWhenOutOfScope = settings.Value().keepWhenOutOfScope,
-                                          .owner = owners_.FindConnection(actor),
-                                          .group = GroupOf(actor)});
+    auto set = replication_.SetAudience(
+        object, AudienceOf(actor, settings.Value(), owners_.FindConnection(actor)));
     if (!set) {
         return set;
     }

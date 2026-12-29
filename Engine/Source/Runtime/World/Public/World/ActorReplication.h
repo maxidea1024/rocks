@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -15,7 +16,9 @@ enum class NetFilterKind : uint8 {
     Always,
     // 소유한 연결뿐이다. Owner 사슬을 따라 올라가 만나는 PlayerController의 연결이다.
     OwnerOnly,
-    // 게임이 정한다. 아직 없는 기능이라 그동안은 OwnerOnly와 같고 오류를 한 번 남긴다.
+    // filterName으로 등록한 필터(net::NetHost::AddFilter)가 정한다. 팀, 은신, 시야처럼 게임만 아는
+    // 규칙이다. 소유한 연결에는 필터의 답과 무관하게 간다. 그런 이름의 필터가 없으면 소유한
+    // 연결에만 가고 오류를 한 번 남긴다.
     Custom
 };
 
@@ -57,6 +60,20 @@ struct ActorReplication {
     bool enabled = false;
     ROCKS_PROPERTY(Edit, Category = "Replication", Help = "Which connections receive the actor.")
     NetFilterKind filter = NetFilterKind::Spatial;
+    // filter가 Custom일 때 쓰는 필터의 이름이다. 실행 중에는 Actor::SetReplicationFilter로 바꾼다.
+    ROCKS_PROPERTY(Edit, Category = "Replication", DisplayName = "Filter Name",
+                   EnableIf = "filter == NetFilterKind::Custom",
+                   Help = "Name of the game's filter that chooses which connections receive the "
+                          "actor.")
+    Name filterName;
+    // 필터(net::NetFilter)와 우선순위(net::NetPrioritizer)에 그대로 주는 값이다. 뜻은 게임이
+    // 정한다: 팀의 번호, 게임이 가진 표의 자리. 0은 정하지 않은 것으로 쓰고 필터가 거절하는 편이
+    // 안전하다. 접속자의 처음 값도 0이라, 둘이 같은지만 보는 필터는 정하기를 잊은 것끼리 서로
+    // 보이게 한다. 실행 중에는 Actor::SetReplicationFilterData로 바꾼다.
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Replication", DisplayName = "Filter Data",
+                   Help = "Value that the game's filter receives together with the actor, such as "
+                          "a team number.")
+    uint32 filterData = 0;
     ROCKS_PROPERTY(Edit, Category = "Replication", Min = 0, ExclusiveMin, Units = "Centimeters",
                    Help = "Players farther away than this do not receive the actor.")
     // 0 이하거나 유한하지 않은 값을 넣으면 앞의 값을 그대로 쓰고 오류를 남긴다.

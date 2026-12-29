@@ -137,11 +137,22 @@ public:
         return userData_;
     }
 
+    // 필터에 줄 이 접속자의 값이다(NetGame의 NetHost::SetFilterData). 세션은 읽지 않는다. 접속이
+    // 끝날 때까지 남는다.
+    void SetFilterData(uint32 data) noexcept {
+        filterData_ = data;
+    }
+
+    uint32 FilterData() const noexcept {
+        return filterData_;
+    }
+
 private:
     friend class NetSessionServer;
 
     NetConnection* connection_ = nullptr;
     void* userData_ = nullptr;
+    uint32 filterData_ = 0;
     uint32 id_ = 0;
     NetPlayerState state_ = NetPlayerState::Joining;
     uint64 openNs_ = 0;

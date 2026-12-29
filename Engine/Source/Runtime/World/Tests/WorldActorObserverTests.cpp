@@ -140,6 +140,8 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "removing";
     case ActorNoticeKind::ReplicationChanged:
         return "replication";
+    case ActorNoticeKind::ReplicationFilterRepeated:
+        return "filter repeated";
     case ActorNoticeKind::ReplicationStopped:
         return "stopped";
     case ActorNoticeKind::SubobjectAdded:

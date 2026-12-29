@@ -9,11 +9,6 @@ namespace {
 
 constexpr uint8 FarDistance = 255;
 
-// 때는 아래 16 bit만 적는다. 판정은 1초 안에 돌아오므로 한 바퀴를 넘지 않는다.
-uint32 ElapsedMs(uint64 nowMs, uint16 since) noexcept {
-    return static_cast<uint16>(static_cast<uint16>(nowMs) - since);
-}
-
 } // namespace
 
 void NetInterest::Judge(const NetInterestPass& pass, const NetInterestGates& gates) noexcept {
@@ -223,7 +218,7 @@ void NetInterest::WantAll(uint32 number, const Connection& connection,
     // Spatial인 원본은 원한 묶음에서 만난다. 나머지는 여기서 본다.
     for (const Dependency& dependency : dependencies_) {
         if (dependency.source != 0 && (objects_[dependency.source].flags & Spatial) == 0 &&
-            gates.IsOpen(number, dependency.source)) {
+            IsStaying(number, connection, dependency.source, gates)) {
             BringTarget(number, connection, dependency.target, gates);
         }
     }
@@ -260,7 +255,7 @@ void NetInterest::WantOne(uint32 number, const Connection& connection, uint32 in
     }
 
     if ((object.flags & Spatial) == 0) {
-        if (object.firstOut != 0 && gates.IsOpen(number, index)) {
+        if (object.firstOut != 0 && IsStaying(number, connection, index, gates)) {
             BringTargets(number, connection, index, gates);
         }
 
@@ -294,6 +289,12 @@ void NetInterest::WantTargets(uint32 number, const Connection& connection,
             member = objects_[member].next;
         } while (member != root);
     }
+}
+
+bool NetInterest::IsStaying(uint32 number, const Connection& connection, uint32 source,
+                            const NetInterestGates& gates) noexcept {
+    return gates.IsOpen(number, source) &&
+           (!Has(connection.leaving, source) || Has(connection.owned, source));
 }
 
 void NetInterest::BringTargets(uint32 number, const Connection& connection, uint32 source,
@@ -371,11 +372,13 @@ bool NetInterest::IsBrought(uint32 number, const Connection& connection, uint32 
             // 이번에 함께 판정하므로 원하게 되면 스스로 끌어온다.
             const uint32 source = dependencies_[at].source;
             const Object& from = objects_[source];
-            const bool isStaying = from.root != 0 && (objects_[from.root].flags & InChanged) == 0 &&
-                                   Has(connection.close, source) &&
-                                   !Has(connection.leaving, source);
-            if (((from.flags & Spatial) == 0 || isStaying) && gates.IsOpen(number, source) &&
-                gates.IsOpen(number, member)) {
+            const bool isStaying =
+                (from.flags & Spatial) == 0
+                    ? IsStaying(number, connection, source, gates)
+                    : from.root != 0 && (objects_[from.root].flags & InChanged) == 0 &&
+                          Has(connection.close, source) && !Has(connection.leaving, source) &&
+                          gates.IsOpen(number, source);
+            if (isStaying && gates.IsOpen(number, member)) {
                 return true;
             }
         }
@@ -432,7 +435,7 @@ void NetInterest::AgreeGroup(uint32 number, Connection& connection, uint32 root,
             if (isClose && !Has(connection.leaving, member)) {
                 isAnyStaying = true;
             } else if (isClose) {
-                longest = math::Max(longest, ElapsedMs(nowMs_, connection.leftAt[member]));
+                longest = math::Max(longest, NetElapsedMs(nowMs_, connection.leftAt[member]));
             }
         }
 
@@ -493,7 +496,7 @@ void NetInterest::ReleaseGroup(uint32 number, Connection& connection, uint32 roo
     const bool isLeaving = Has(connection.leaving, root);
     const uint16 leftAt = isLeaving ? connection.leftAt[root] : static_cast<uint16>(nowMs_);
     // 바닥이 없는 연결에는 지연을 주지 않는다. 떨어지는 것이 보인다.
-    const bool isOut = ElapsedMs(nowMs_, leftAt) >= settings_.leaveDelayMs ||
+    const bool isOut = NetElapsedMs(nowMs_, leftAt) >= settings_.leaveDelayMs ||
                        IsBlocked(number, connection, root, gates);
     uint32 member = root;
     do {

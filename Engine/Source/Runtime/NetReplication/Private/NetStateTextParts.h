@@ -2,6 +2,7 @@
 
 #include <NetReplication/NetSchema.h>
 #include <NetReplication/NetStateText.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 
 namespace rocks::net {
@@ -18,6 +19,9 @@ inline uint32 ShownConnection(const NetObjectTextOptions& options, uint32 connec
                         options.shownConnections[connection - 1] != 0;
     return listed ? options.shownConnections[connection - 1] : connection;
 }
+
+// 따옴표로 묶은 필터의 이름이다. 이름이 없으면 ""다.
+void AppendFilterName(StringBuilderBase& out, ObjectRegistry& registry, Name name) noexcept;
 
 // 문자 하나를 escape해 붙인다. quote는 글을 묶은 따옴표다.
 void AppendEscaped(StringBuilderBase& out, char32_t point, char32_t quote) noexcept;
