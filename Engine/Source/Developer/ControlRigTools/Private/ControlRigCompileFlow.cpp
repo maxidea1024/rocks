@@ -84,6 +84,21 @@ Result<void> ControlRigCompilation::EmitEvents() noexcept {
     // 여기까지 만든 작업 값은 지역 변수뿐이다.
     localWorks_ = static_cast<uint32>(works_.Size());
     for (uint32 event = 0; event < events_.Size(); ++event) {
+        if (input_.isModular && !IsChecking()) {
+            // 새 문서에는 늘 Forward가 있으므로 아무것도 잇지 않은 것은 없는 것으로 본다.
+            const uint32 node = events_[event].node;
+            auto reported = NextOf(node) == None
+                                ? Result<void>::Success()
+                                : Report(Code::ModularRigHasEvents, node, Name(),
+                                         "A rig with modules cannot run its own graph; move the "
+                                         "nodes to a module");
+            if (!reported) {
+                return reported;
+            }
+
+            continue;
+        }
+
         if (auto emitted = EmitEvent(event); !emitted) {
             return emitted;
         }

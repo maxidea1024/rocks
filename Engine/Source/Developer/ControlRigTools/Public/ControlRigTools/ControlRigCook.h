@@ -12,11 +12,11 @@ namespace rocks {
 // 버전은 WriteSettingsKey가 따로 적는다.
 inline constexpr NuggetProcessorId ControlRigCookProcessorId{
     Guid{0x524f434b43524947ull, 0x0000000000000001ull},
-    Guid{0x524f434b43524956ull, 0x0000000000000003ull}};
+    Guid{0x524f434b43524956ull, 0x0000000000000004ull}};
 
 // 컨트롤 rig의 쿠킹 처리기다(Docs/Design/ControlRig 8.9절). 문서를 다시 컴파일해 쿠킹 패키지에
-// 싣는다. 다른 rig의 함수는 CookContext::dependencies로 열어 함께 컴파일한다. 편집한 에셋은 바뀌지
-// 않는다.
+// 싣는다. 다른 rig의 함수는 CookContext::dependencies로 열어 함께 컴파일한다. 조립 rig면 모듈의
+// 목록도 다시 검사한다. 편집한 에셋은 바뀌지 않는다.
 //
 // 실패의 까닭(CookContext::failure의 code):
 //   ControlRigCompileFailed: 계층이나 그래프에 잘못이 있다. detail은 첫 오류 진단의 코드다.

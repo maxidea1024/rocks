@@ -12,6 +12,9 @@ class ControlRig;
 // 에셋에 적은 요소로 계층을 만든다(Docs/Design/ControlRig 8.2절). out의 앞 내용은 지운다. 요소의
 // 번호는 rig.elements의 번호와 같다.
 //
+// 모듈 rig면 혼자 돌릴 때의 계층이다(18.4절). 커넥터인 부모는 그 previewTargets의 첫 요소이고, 그런
+// 요소가 없으면 따르지 않는다. 커넥터의 잘못도 함께 본다. 조립 rig면 모듈의 요소는 들지 않는다.
+//
 // 사용 예:
 //   RigHierarchy hierarchy(allocator);
 //   Array<ControlRigProblem> problems(allocator);

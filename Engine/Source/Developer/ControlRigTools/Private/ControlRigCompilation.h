@@ -241,6 +241,8 @@ private:
     // 에셋의 변수를 모두 프로그램의 표에 더한다.
     Result<void> CheckVariables() noexcept;
     Result<void> AddVariable(const ControlRigVariable& source) noexcept;
+    // 모듈의 이름을 앞에 붙이는 글자가 들어 있는지다.
+    Result<bool> HasSeparator(Name name) noexcept;
     Result<nodegraph::PinTypeId> CheckVariableType(const ControlRigVariable& source,
                                                    uint32 node) noexcept;
     // 변수의 타입과 처음 값이다. 틀리면 진단하고 initial이 비어 있다. node는 진단할 곳이다.

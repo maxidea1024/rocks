@@ -6,6 +6,7 @@
 #include <AssetNugget/NuggetKey.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
+#include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRig/RigNodePinList.h>
 #include <ControlRig/RigProgramFile.h>
 #include <ControlRigTools/ControlRigAssetCompiler.h>
@@ -183,13 +184,19 @@ Result<void> ControlRigCookProcessor::Cook(CookContext& context) const noexcept 
         }
 
         const ControlRig& rig = *value.Value();
+        // 직접 참조라 이 패키지를 열 때 함께 열렸다.
+        ControlRigModuleRigs modules(*context.allocator);
+        if (auto opened = modules.Open(registry, access, rig); !opened) {
+            return CookFail(context, AssetDiagnosticCode::None, opened.Error());
+        }
+
         nodegraph::GraphDiagnosticList diagnostics(*context.allocator);
         const bool keepsDebugNodes =
             context.profile == nullptr || context.profile->controlRigDebugNodes;
         auto compiled = CompileControlRigAsset(
             rig, *nodes.Value(), *context.allocator, diagnostics, program, nullptr,
-            keepsDebugNodes ? ControlRigDebugNodes::Keep : ControlRigDebugNodes::Remove,
-            &functions);
+            keepsDebugNodes ? ControlRigDebugNodes::Keep : ControlRigDebugNodes::Remove, &functions,
+            &modules);
         const uint64 first = LogDiagnostics(diagnostics, rig.Id(), *registry.Names());
         if (!compiled) {
             return CookFail(context,

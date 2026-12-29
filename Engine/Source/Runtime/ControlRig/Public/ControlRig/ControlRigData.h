@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <ControlRig/ControlRigModuleData.h>
+#include <ControlRig/ControlRigModuleRig.h>
 #include <ControlRig/RigHierarchy.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigProgram.h>
@@ -14,13 +16,25 @@
 namespace rocks {
 
 class ControlRig;
+class ControlRigModuleRigs;
 
 // rig 에셋 하나를 실행하는 데 필요한 자료다(Docs/Design/ControlRig 8.2절). 에셋 객체를 쥐지 않고,
 // 만든 뒤 바꾸지 않으며, 같은 rig를 쓰는 캐릭터가 함께 쓴다.
-struct ControlRigData {
+struct ROCKS_CONTROLRIG_API ControlRigData {
     explicit ControlRigData(Allocator& allocator) noexcept
-        : hierarchy(allocator), skeletonBones(allocator) {
+        : hierarchy(allocator), skeletonBones(allocator), modules(allocator) {
     }
+
+    // --- 변수 ---
+    //
+    // 조립 rig면 모든 모듈의 변수를 하나로 센다. 자기 변수가 앞이고, 모듈의 것은 도는 차례다.
+    // 모듈의 변수의 이름은 앞에 모듈의 이름이 붙는다. 예: arm_l/speed
+
+    uint32 VariableCount() const noexcept;
+    // 번호는 VariableCount()보다 작다.
+    ControlRigModuleRig::Variable Variable(uint32 variable) const noexcept;
+    // 없으면 RigProgram::NoIndex다.
+    uint32 FindVariable(Name name) const noexcept;
 
     // 자료를 읽은 에셋이다. 로그에 쓴다.
     AssetId asset;
@@ -32,7 +46,11 @@ struct ControlRigData {
     // 스켈레톤에서 가져온 본의 번호다. 메시에 없으면 알릴 만한 것이다.
     Array<uint32> skeletonBones;
 
+    // 조립 rig면 변수만 있고 이벤트가 없다.
     SharedPtr<const RigProgram> program;
+
+    // 조립 rig의 모듈이다. 도는 차례다. 보통 rig와 모듈 rig는 비어 있다.
+    Array<ControlRigModuleData> modules;
 };
 
 // rig에서 out을 만든다.
@@ -47,8 +65,13 @@ struct ControlRigData {
 //
 // 오류: 프로그램이 비어 있음(컴파일하지 않음) NotReady, BuildRigHierarchy와 LoadRigProgram의 오류.
 // 고칠 수 있는 까닭은 로그로 남긴다. 실패하면 out은 그대로다. 스레드: 게임 스레드.
+//
+// 조립 rig면 modules에 모듈 rig들을 연 것을 준다. 모듈 하나라도 읽지 못하면 InvalidArgument다.
+// 다리가 빠진 채 도는 캐릭터를 만들지 않는다. 없는 커넥터나 변수를 적은 것처럼 그 항목만 쓰지 않는
+// 잘못은 경고로 남기고 읽는다.
 ROCKS_CONTROLRIG_API Result<void>
 ReadControlRigData(const ControlRig& rig, NamePool& names, ControlRigData& out,
-                   const RigNodeRegistry& nodes = EngineRigNodes()) noexcept;
+                   const RigNodeRegistry& nodes = EngineRigNodes(),
+                   const ControlRigModuleRigs* modules = nullptr) noexcept;
 
 } // namespace rocks

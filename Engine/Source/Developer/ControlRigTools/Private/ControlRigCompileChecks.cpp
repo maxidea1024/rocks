@@ -149,6 +149,12 @@ Result<void> ControlRigCompilation::CheckVariables() noexcept {
                : Result<void>::Success();
 }
 
+Result<bool> ControlRigCompilation::HasSeparator(Name name) noexcept {
+    auto text = names_.Acquire(name);
+    return text ? Result<bool>::Success(text.Value().View().Contains("/"))
+                : Result<bool>::Failure(text.Error());
+}
+
 Result<nodegraph::PinTypeId>
 ControlRigCompilation::CheckVariableType(const ControlRigVariable& source, uint32 node) noexcept {
     using Checked = Result<nodegraph::PinTypeId>;
@@ -246,6 +252,16 @@ Result<void> ControlRigCompilation::AddVariable(const ControlRigVariable& source
 
     if (source.name.IsNone()) {
         return Result<void>::Success();
+    }
+
+    auto hasSeparator = HasSeparator(source.name);
+    if (!hasSeparator) {
+        return Result<void>::Failure(hasSeparator.Error());
+    }
+
+    if (hasSeparator.Value()) {
+        return Report(Code::InvalidName, None, source.name,
+                      "The name of a variable cannot contain '/'");
     }
 
     auto added = variableIndices_.FindOrAdd(source.name, uint32(index));

@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ControlRig::connectors",
+      "id": "4babf388b4e740e893781eb28c637ec2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRig::controls",
       "id": "74b46fb64c1a4899902d0214cd60da63",
       "aliases": [],
@@ -31,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlRig::modules",
+      "id": "6dc2cb9f9ccf4a0b9295959cf9a5196a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRig::previewMesh",
       "id": "e4b1a26d7d0345a2a8f57fd76c8a9a42",
       "aliases": [],
@@ -54,6 +68,104 @@
       "kind": "field",
       "name": "rocks::ControlRig::variables",
       "id": "77418224c7684dcfb3f7dd1303f93409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::description",
+      "id": "11ffe4cc041444258676fff7a0c97fd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isAfterConstruction",
+      "id": "02d4040fa3a64dac9c4117bf83e0ead2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isArray",
+      "id": "f9417372a0dc4b74aab8c3b15333d3a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isOptional",
+      "id": "6474d26ee8824d21bf3e12cfb03f6a08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isPrimary",
+      "id": "30d8a9ac5dbc42ee9cc14732fb6aef39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::name",
+      "id": "63b03adb7e144a5c9969bd23310d07aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::previewTargets",
+      "id": "69cc7f80cf674fd7b150881f60f5d51c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::rules",
+      "id": "6a1c002114044d11a8e7d01c5a2e5052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::elementKind",
+      "id": "62c976a061a24829be5c5fa935e48047",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::kind",
+      "id": "bf1ecf68f3424c2f9e7d1b8c5526ae1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::maximum",
+      "id": "9564571d5fc44e6293d0db2d13d95cbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::minimum",
+      "id": "b33fb38d601045cd89c6ac4e9d4e047c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::parent",
+      "id": "c95d9dcb59814fd4be07ea4720bbec74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::tag",
+      "id": "b11ae4af489d4cfd96c12776977fa689",
       "aliases": [],
       "retired": false
     },
@@ -241,6 +353,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlRigModuleBinding::sourceModule",
+      "id": "c81e3a776917453abde07a76f4d47a3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleBinding::sourceVariable",
+      "id": "eecca3e205c244e9b4be2e9f54b5eb07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleBinding::variable",
+      "id": "0edc111b58e34c47a6882c8d0284fca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleConnection::connector",
+      "id": "9ca89122c7964c4ea742571cc2df1a8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleConnection::targets",
+      "id": "304a5b20bbe3454a920a0913a35b2891",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::bindings",
+      "id": "45e62b98f57c4a2f8666d1ef0fffacda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::connections",
+      "id": "ed703a0ef5db4c9d9bee376a8144e063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::name",
+      "id": "bda847941d294ff6949f7c9b56981203",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::parent",
+      "id": "9902501005d34b49a9a3f60a35cace03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::rig",
+      "id": "c4b7483a5a1645d6ac463598c0f22dbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::values",
+      "id": "aa2f4d83c3904ffdb249eaaa55f7adc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::enumType",
+      "id": "07496220f7d64615831dfd8bbe35e200",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::isArray",
+      "id": "49302bb8088a49fc82fe3aa8a20d5974",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::type",
+      "id": "35235ff1adc041d28cd86cbc668d138c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::value",
+      "id": "67b2dad87d9b48d5911752035d8c9142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::variable",
+      "id": "972a33af120a40c6848f12d2bc6d0bb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRigParent::kind",
       "id": "2abab444076f47b191b6878dcc103698",
       "aliases": [],
@@ -257,6 +481,20 @@
       "kind": "field",
       "name": "rocks::ControlRigParent::weight",
       "id": "161dac767f294cec90714ce6793b54a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigTarget::kind",
+      "id": "637ac9671abe486682da8e7d29d68958",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigTarget::name",
+      "id": "80a1f5f81b5c4730baa95e20dfb634d2",
       "aliases": [],
       "retired": false
     },
@@ -1109,6 +1347,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ControlRigConnector",
+      "id": "7531cc0e260348be8333a05a3870f871",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigConnectorRule",
+      "id": "5d16d28543c24e76be870009b4bd5caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigConnectorRuleKind",
+      "id": "8b4e903ab0864622b371b44ba42fc719",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ControlRigControl",
       "id": "d46839a91f56459b81ddcac2e540ad3c",
       "aliases": [],
@@ -1137,8 +1396,43 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ControlRigModuleBinding",
+      "id": "2f0c4bc98edf4484bc71e72eed9737a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleConnection",
+      "id": "2a51ef9736f54d3499adeca118b8a44c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleEntry",
+      "id": "d4a5735cd4c0487da68ed32d3286bf25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleValue",
+      "id": "2d32f70532234a92bca12395631067c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ControlRigParent",
       "id": "e9b00dc4fbc1459e902e7293dce12aa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigTarget",
+      "id": "b33e49a1986f47758d099b92203013ec",
       "aliases": [],
       "retired": false
     },

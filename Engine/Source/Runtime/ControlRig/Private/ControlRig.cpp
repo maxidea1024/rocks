@@ -4,13 +4,16 @@
 
 #include <ControlRig/ControlRigData.h>
 #include <ControlRig/ControlRigHierarchy.h>
+#include <ControlRig/ControlRigModuleRigs.h>
+#include <ControlRig/ControlRigModules.h>
 #include <ControlRig/RigProgramFile.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
 
 namespace rocks {
 
 ControlRig::ControlRig(Allocator& allocator) noexcept
-    : elements(allocator), controls(allocator),
+    : elements(allocator), controls(allocator), connectors(allocator), modules(allocator),
 #if ROCKS_WITH_EDITOR_DATA
       variables(allocator), document(allocator), layout(allocator), previewMesh(allocator),
       skeletonSource(allocator),
@@ -26,6 +29,8 @@ void LogProblem(const ControlRig& rig, const ControlRigProblem& problem, NamePoo
         name = rig.elements[problem.element].name;
     } else if (problem.control != ControlRigProblem::None) {
         name = rig.controls[problem.control].name;
+    } else if (problem.connector != ControlRigProblem::None) {
+        name = rig.connectors[problem.connector].name;
     }
 
     auto lease = names.Acquire(name);
@@ -34,10 +39,91 @@ void LogProblem(const ControlRig& rig, const ControlRigProblem& problem, NamePoo
                lease ? lease.Value().View() : StringView());
 }
 
+void LogModuleProblem(const ControlRig& rig, const ControlRigModuleProblem& problem,
+                      NamePool& names) noexcept {
+    const Name module =
+        problem.module != ControlRigModuleProblem::None ? rig.modules[problem.module].name : Name();
+    auto moduleText = names.Acquire(module);
+    auto text = names.Acquire(problem.name);
+    Log::Write(problem.IsError() ? LogLevel::Error : LogLevel::Warning, LogControlRig,
+               RuntimeTemplate("Control rig {Asset}: {Problem} (module \"{Module}\", \"{Name}\")"),
+               rig.Id(), DescribeControlRigModuleProblem(problem.kind),
+               moduleText ? moduleText.Value().View() : StringView(),
+               text ? text.Value().View() : StringView());
+}
+
+Result<void> ReadModules(const ControlRig& rig, const ControlRigModuleRigs* modules,
+                         NamePool& names, const RigNodeRegistry& nodes,
+                         ControlRigData& data) noexcept {
+    Allocator& allocator = data.hierarchy.GetAllocator();
+    Array<ControlRigModuleRig::Variable> variables(allocator);
+    for (uint32 index = 0; index < data.VariableCount(); ++index) {
+        if (auto pushed = variables.TryPushBack(data.Variable(index)); !pushed) {
+            return pushed;
+        }
+    }
+
+    const ControlRigModuleRigs none(allocator);
+    Array<ControlRigModuleProblem> problems(allocator);
+    auto read = ReadControlRigModules({rig, modules != nullptr ? *modules : none, data.hierarchy,
+                                       variables.View(), names, &nodes},
+                                      data.modules, problems);
+    for (const ControlRigModuleProblem& problem : problems) {
+        LogModuleProblem(rig, problem, names);
+    }
+
+    return read;
+}
+
 } // namespace
 
+uint32 ControlRigData::VariableCount() const noexcept {
+    if (!modules.IsEmpty()) {
+        const ControlRigModuleData& last = modules[modules.Size() - 1];
+        return last.firstVariable + static_cast<uint32>(last.rig->variables.Size());
+    }
+
+    return static_cast<uint32>(program->Variables().Size());
+}
+
+ControlRigModuleRig::Variable ControlRigData::Variable(uint32 variable) const noexcept {
+    const Span<const RigProgram::Variable> own = program->Variables();
+    if (variable < own.Size()) {
+        const RigProgram::Variable& found = own[variable];
+        return {found.name, found.type, found.isArray, found.isPublic, Name()};
+    }
+
+    ROCKS_ASSERT(variable < VariableCount());
+    usize module = modules.Size() - 1;
+    while (modules[module].firstVariable > variable) {
+        --module;
+    }
+
+    const uint32 index = variable - modules[module].firstVariable;
+    ControlRigModuleRig::Variable found = modules[module].rig->variables[index];
+    found.name = modules[module].variableNames[index];
+    return found;
+}
+
+uint32 ControlRigData::FindVariable(Name name) const noexcept {
+    if (const uint32 own = program->FindVariable(name); own != RigProgram::NoIndex) {
+        return own;
+    }
+
+    for (const ControlRigModuleData& module : modules) {
+        for (uint32 index = 0; index < module.variableNames.Size(); ++index) {
+            if (module.variableNames[index] == name) {
+                return module.firstVariable + index;
+            }
+        }
+    }
+
+    return RigProgram::NoIndex;
+}
+
 Result<void> ReadControlRigData(const ControlRig& rig, NamePool& names, ControlRigData& out,
-                                const RigNodeRegistry& nodes) noexcept {
+                                const RigNodeRegistry& nodes,
+                                const ControlRigModuleRigs* modules) noexcept {
     if (rig.program.IsEmpty()) {
         Log::Error(LogControlRig, "Control rig {Asset} is not compiled", rig.Id());
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -74,6 +160,12 @@ Result<void> ReadControlRigData(const ControlRig& rig, NamePool& names, ControlR
     }
 
     data.program = Move(program.Value());
+    if (rig.modules.Size() != 0) {
+        if (auto read = ReadModules(rig, modules, names, nodes, data); !read) {
+            return read;
+        }
+    }
+
     out = Move(data);
     return Result<void>::Success();
 }

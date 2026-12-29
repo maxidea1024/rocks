@@ -36,7 +36,20 @@ struct ControlRigProblem {
         // tags[item]이 비었다.
         EmptyTag,
         // metadata[item]의 이름이 비었거나 앞에 또 있거나 값이 타입과 맞지 않는다.
-        InvalidMetadata
+        InvalidMetadata,
+        // 모듈 rig의 요소가 스켈레톤에서 가져온 본인 parents[item]을 따른다. 모듈은 커넥터로
+        // 붙는다.
+        SkeletonParent,
+        // 커넥터가 있는데 기본 커넥터가 없다.
+        MissingPrimary,
+        // 기본 커넥터가 앞에 또 있다.
+        RepeatedPrimary,
+        // 기본 커넥터가 선택이거나, 여럿을 잇거나, 만든 뒤에 잇는다.
+        InvalidPrimary,
+        // previewTargets[item]의 종류나 이름을 쓸 수 없거나, 하나만 잇는 커넥터의 둘째다.
+        InvalidTarget,
+        // rules[item]의 값이나 parent가 틀렸다.
+        InvalidRule
     };
 
     static constexpr uint32 None = NumericLimits<uint32>::Max();
@@ -46,8 +59,10 @@ struct ControlRigProblem {
     uint32 element = None;
     // ControlRig::controls의 번호다. 설정의 잘못이 아니면 None이다.
     uint32 control = None;
-    // 요소의 부모, 태그, 메타데이터의 번호다.
+    // 요소의 부모, 태그, 메타데이터나 커넥터의 대상, 규칙의 번호다.
     uint32 item = None;
+    // ControlRig::connectors의 번호다. 커넥터의 잘못이 아니면 None이다.
+    uint32 connector = None;
 
     friend constexpr bool operator==(const ControlRigProblem&,
                                      const ControlRigProblem&) noexcept = default;

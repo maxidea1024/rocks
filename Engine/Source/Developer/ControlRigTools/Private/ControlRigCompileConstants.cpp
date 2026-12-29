@@ -285,19 +285,37 @@ Result<RigOperand> ControlRigCompilation::AddConstant(nodegraph::PinTypeId type,
 Result<void> ControlRigCompilation::WarnUnknownElements(uint32 node, Name pin,
                                                         nodegraph::PinTypeId type,
                                                         const ControlRigValue& value) noexcept {
-    if (input_.hierarchy == nullptr || RigPinValueType(type) != RigValueType::Element) {
+    if (RigPinValueType(type) != RigValueType::Element) {
         return Result<void>::Success();
     }
 
     // 함수만 있는 rig에는 계층이 없다.
-    if (IsChecking() && input_.hierarchy->ElementCount() == 0) {
+    if (IsChecking() && (input_.hierarchy == nullptr || input_.hierarchy->ElementCount() == 0)) {
         return Result<void>::Success();
     }
 
+    const auto isKnown = [&](const RigElementKey& key) noexcept {
+        if (key.name.IsNone()) {
+            return true;
+        }
+
+        if (key.kind != RigElementKind::Connector) {
+            return input_.hierarchy == nullptr ||
+                   input_.hierarchy->Find(key) != RigHierarchy::NoElement;
+        }
+
+        for (const ControlRigConnector& connector : input_.connectors) {
+            if (connector.name == key.name) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     for (usize index = 0; index < value.names.Size(); ++index) {
         const RigElementKey key{static_cast<RigElementKind>(value.numbers[index]),
                                 value.names[index]};
-        if (key.name.IsNone() || input_.hierarchy->Find(key) != RigHierarchy::NoElement) {
+        if (isKnown(key)) {
             continue;
         }
 
@@ -308,8 +326,10 @@ Result<void> ControlRigCompilation::WarnUnknownElements(uint32 node, Name pin,
 
         // 만들기 이벤트가 더할 수 있어 오류가 아니다.
         StringBuilder<> message(allocator_);
-        if (auto built =
-                message.TryAppendFormat("The rig has no element '{}'", text.Value().View());
+        if (auto built = message.TryAppendFormat("The rig has no {} '{}'",
+                                                 key.kind == RigElementKind::Connector ? "connector"
+                                                                                       : "element",
+                                                 text.Value().View());
             !built) {
             return built;
         }

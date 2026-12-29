@@ -103,7 +103,7 @@ CTR10이다. 팔, 다리, 목 같은 rig를 모듈로 만들어 두고, 캐릭�
 | `rules` | 후보를 거르는 조건(18.8절) |
 | `previewTargets` | 이 rig를 혼자 돌릴 때 이을 요소. 쿠킹에도 남는다 |
 
-모듈 rig는 혼자서도 돈다. 이때 커넥터는 `previewTargets`에 이어지고 모듈의 이름은 없다. 편집기의 미리보기와 시험이 이것을 쓴다.
+모듈 rig는 혼자서도 돈다. 이때 커넥터는 `previewTargets`에 이어지고 모듈의 이름은 없다. 편집기의 미리보기와 시험이 이것을 쓴다. 부모로 적은 커넥터에 `previewTargets`가 없거나 그 요소가 rig에 없으면 아무것도 따르지 않는다. 혼자 돌릴 때만의 일이라 알리지 않는다.
 
 **에셋에 적은 요소도 모듈에 든다**(CTRD61). UE는 커넥터만 넣어서 컨트롤을 모두 만들기 그래프로 만들어야 하고, 성분마다 다른 제한이나 대리 컨트롤처럼 `Add Control`로 되지 않는 것(9.9절)을 쓸 수 없다.
 
@@ -139,36 +139,50 @@ CTR10이다. 팔, 다리, 목 같은 rig를 모듈로 만들어 두고, 캐릭�
 
 | 문제 | |
 |---|---|
-| `rig`가 비었거나, 자기 자신이거나, 모듈 rig가 아니다. 모듈의 이름이 틀렸거나 겹친다. 부모가 없거나 서로를 따른다 | 오류 |
-| 대상이 뒤의 모듈의 것이다. 변수 잇기가 돌고 돈다 | 오류 |
+| `rig`가 비었거나, 자기 자신이거나, 모듈 rig가 아니거나, 그 rig에 잘못이 있다. 모듈의 이름이 틀렸거나 겹친다. 부모가 없거나 서로를 따른다 | 오류 |
+| 전체 이름이 255바이트를 넘거나, 바탕의 요소가 이미 그 이름을 갖는다 | 오류 |
+| 대상이 이 모듈이나 뒤의 모듈의 것이다. 변수 잇기가 돌고 돈다 | 오류 |
 | 꼭 이어야 하는 커넥터가 비었다 | 경고 |
-| 모듈 rig에 없는 커넥터나 변수, 맞지 않는 타입 | 경고. 그 항목만 쓰지 않는다 |
+| 모듈 rig에 없는 커넥터나 변수, 공개가 아닌 변수, 맞지 않는 타입, 앞의 항목과 겹치는 항목, 하나만 잇는 커넥터의 여러 대상 | 경고. 그 항목만 쓰지 않는다 |
+| 뒤의 모듈에서 받는 변수 | 경고. 쓴다(18.7절) |
+
+- 검사와 실행 자료 만들기는 함수 하나(`ReadControlRigModules`)다. 저장, 쿠킹, 로드의 규칙이 어긋나지 않는다. 잘못은 `ControlRigModuleProblem`이고, 컴파일러는 `InvalidModule` 진단으로 바꾼다.
+- 저장하고 쿠킹할 때는 모듈 rig의 프로그램 대신 변수 목록을 본다. 모듈 rig를 고치고 아직 컴파일하지 않았어도 검사가 맞다. 열거형의 이름은 이때만 견준다. 프로그램에는 없기 때문이다.
+- 대상의 이름에 `/`가 있으면 앞이 모듈의 이름인지 본다. 바탕에 이름이 같은 요소가 있으면 그것이고, 그런 모듈이 없으면 메시의 본으로 본다. 요소가 정말 있는지는 만들어 봐야 알므로 검사하지 않는다.
 
 모듈 rig는 조립 rig의 쿠킹 의존(`Build`)이다. 모듈 rig의 속만 바뀌면 조립 rig를 다시 저장하지 않아도 되고, 쿠킹은 검사를 다시 한다. 편집기에서 모듈 rig를 저장하면 그것을 참조하는 에셋도 새 판이 되어 도는 인스턴스가 다시 잇는다. 이미 있는 규칙이다.
 
 ## 18.6 실행 자료
 
-`ControlRigData`가 모듈의 목록을 더 갖는다. 캐릭터가 함께 쓴다. 보통 rig는 비어 있다.
+`ControlRigData`가 모듈의 목록을 더 갖는다. 캐릭터가 함께 쓴다. 보통 rig는 비어 있다. 모듈 rig 하나에서 나온 것은 `ControlRigModuleRig`에 두어, 그 rig를 쓰는 모듈들이 나눠 쓴다.
 
 ```cpp
+// 모듈 rig 하나에서 조립 rig가 쓰는 자료다.
+struct ControlRigModuleRig {
+    AssetId asset;
+    SharedPtr<const RigProgram> program;
+    Array<Variable> variables;      // 프로그램의 변수와 번호가 같다
+    Array<Connector> connectors;
+    Array<ControlRigElement> elements;  // 스켈레톤에서 가져온 것은 뺐다
+    Array<ControlRigControl> controls;
+};
+
 // 조립 rig의 모듈 하나를 돌리는 데 필요한 자료다. 도는 차례로 늘어놓는다.
 struct ControlRigModuleData {
     Name name;
-    // 부모 모듈의 번호다. 뿌리면 NoModule이다.
-    uint32 parent = NoModule;
-    AssetId asset;
-    // 같은 모듈 rig를 쓰는 모듈끼리 나눠 쓴다.
-    SharedPtr<const RigProgram> program;
-    // 에셋에 적은 요소다. 전체 이름은 이미 만들어 두었다.
-    Array<ControlRigModuleElement> elements;
-    Array<ControlRigModuleConnection> connections;
-    // 처음 값은 변수의 기본값에 values를 얹은 것이다.
-    Array<ControlRigModuleValue> values;
-    Array<ControlRigModuleBinding> bindings;
+    uint32 parent;                  // 뿌리면 NoModule이다
+    uint32 entry;                   // ControlRig::modules의 번호
+    SharedPtr<const ControlRigModuleRig> rig;
+    Array<Name> elementNames;       // 전체 이름. 예: arm_l/hand
+    Array<Name> variableNames;
+    uint32 firstVariable;           // rig 전체에서 센 첫 변수의 번호
+    RigConnections connections;     // 인스턴스마다 사본을 만든다
+    Array<Value> values;
+    Array<Binding> bindings;
 };
 ```
 
-- `ReadControlRigData`는 모듈 rig를 여는 인터페이스를 받는다. `LoadControlRigData`가 `ObjectRegistry`로 그것을 채운다. 모듈 하나를 읽지 못하면 조립 rig 전체가 실패한다. 까닭을 모르는 채 다리가 빠진 캐릭터를 내보내지 않는다.
+- `ReadControlRigData`는 모듈 rig들을 빌려 둔 `ControlRigModuleRigs`를 받는다. `LoadControlRigData`, `UpdateControlRigProgram`, 쿠킹이 `ObjectRegistry`에서 연다. 직접 참조라 조립 rig와 함께 이미 로드되어 있다. 모듈 하나를 읽지 못하면 조립 rig 전체가 실패한다. 까닭을 모르는 채 다리가 빠진 캐릭터를 내보내지 않는다.
 - 변수의 번호는 rig 전체에서 하나로 센다. 바탕의 것이 앞이다. 밖에서는 `모듈/변수`로 찾는다. `ControlRigData::Variable(번호)`가 이름과 타입을 준다. 밖의 코드가 `program->Variables()`를 바로 읽지 않게 고친다.
 - 한도: 모듈 256개. 요소는 합쳐서 계층의 한도(65,535)다. 에셋의 요소의 이름은 에셋이 정한 수뿐이므로 노드가 만드는 이름(10.7절)으로 세지 않는다.
 

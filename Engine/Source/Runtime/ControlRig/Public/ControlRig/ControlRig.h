@@ -3,13 +3,16 @@
 #include <AssetRuntime/Package.h>
 #include <Base/Compiler.h>
 #include <Base/Types.h>
+#include <ControlRig/ControlRigConnector.h>
 #include <ControlRig/ControlRigControl.h>
 #include <ControlRig/ControlRigElement.h>
+#include <ControlRig/ControlRigModuleEntry.h>
 #include <ControlRig/ControlRigVariable.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 
 namespace rocks {
 
@@ -19,6 +22,9 @@ inline constexpr uint32 RigMaxProgramBytes = 1048576;
 // 컨트롤 rig 에셋이다(Docs/Design/ControlRig 8.1절, UE UControlRigBlueprint). 본과 컨트롤과 커브의
 // 계층, 그리고 그것을 움직이는 노드 그래프가 있다. 본은 이름으로만 적어 본 이름이 같은 여러 메시가
 // 함께 쓴다.
+//
+// 커넥터가 있으면 다른 rig에 끼울 수 있는 모듈 rig이고, 모듈이 있으면 그것들을 이어 만든 조립
+// rig다(18장). 둘 다일 수는 없다. 조립 rig의 그래프에는 이벤트가 없다.
 //
 // 편집기는 문서와 변수를 고치고, 저장할 때와 쿠킹할 때 컴파일해 program을 쓴다. 실행은
 // ReadControlRigData가 만든 자료를 읽는다.
@@ -35,6 +41,12 @@ public:
     ROCKS_PROPERTY() Array<ControlRigElement> elements;
     // 컨트롤인 요소마다 이름이 같은 것이 하나씩 있다.
     ROCKS_PROPERTY() Array<ControlRigControl> controls;
+    // 모듈이 밖의 요소를 받는 이름이다. 기본 커넥터가 하나 있다.
+    ROCKS_PROPERTY(Edit, Category = "Modules", MaxElements = 256)
+    Array<ControlRigConnector> connectors;
+    // 끼운 모듈이다. 부모가 먼저 돌고, 부모가 같으면 이 목록의 차례로 돈다.
+    ROCKS_PROPERTY(Edit, Category = "Modules", MaxElements = 256)
+    StructRefArray<ControlRigModuleEntry> modules;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 실행은 프로그램에 든 것을 읽는다.

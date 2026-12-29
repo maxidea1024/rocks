@@ -92,6 +92,15 @@ Result<void> ControlRigCompilation::AddEvent(uint32 node) noexcept {
         return Report(Code::EmptyEventName, node, Name(), "The event has no name");
     }
 
+    auto hasSeparator = HasSeparator(event.name);
+    if (!hasSeparator) {
+        return Result<void>::Failure(hasSeparator.Error());
+    }
+
+    if (hasSeparator.Value()) {
+        return Report(Code::InvalidName, node, Name(), "The name of an event cannot contain '/'");
+    }
+
     auto added = namedEvents_.FindOrAdd(event.name, uint32(node));
     if (!added) {
         return Result<void>::Failure(added.Error());

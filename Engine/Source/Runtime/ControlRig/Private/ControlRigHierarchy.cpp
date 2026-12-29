@@ -1,8 +1,10 @@
+#include <Base/InitializerList.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/RigHierarchyBuilder.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Platform/Memory.h>
 
 namespace rocks {
@@ -84,7 +86,7 @@ public:
                     Array<ControlRigProblem>* problems) noexcept
         : rig_(rig), out_(out), builder_(out), problems_(problems), controls_(out.GetAllocator()),
           usedControls_(out.GetAllocator()), added_(out.GetAllocator()),
-          value_(RigValueType::Float, out.GetAllocator()) {
+          sources_(out.GetAllocator()), value_(RigValueType::Float, out.GetAllocator()) {
     }
 
     Result<void> Read() noexcept;
@@ -104,6 +106,14 @@ private:
         return Report({.kind = kind, .control = control});
     }
 
+    Result<void> ReportConnector(Kind kind, uint32 connector,
+                                 uint32 item = ControlRigProblem::None) noexcept {
+        return Report({.kind = kind, .item = item, .connector = connector});
+    }
+
+    Result<void> CheckConnectors() noexcept;
+    Result<void> CheckConnector(uint32 index) noexcept;
+    Result<void> CheckRules(uint32 index) noexcept;
     Result<void> IndexControls() noexcept;
     Result<void> AddElements() noexcept;
     Result<void> AddParents() noexcept;
@@ -115,6 +125,12 @@ private:
     // 설정이 없거나 틀렸으면 알리고 거짓이다.
     Result<bool> FindControlSettings(uint32 index, RigControlSettings& settings) noexcept;
     Result<void> AddParent(uint32 index, uint32 item) noexcept;
+    // 이름이 connector인 커넥터다. 없으면 nullptr이다.
+    const ControlRigConnector* FindConnector(Name connector) const noexcept;
+    // 부모로 적은 커넥터가 이은 요소다. 없으면 NoElement다.
+    uint32 PreviewTarget(const ControlRigConnector& connector) const noexcept;
+    // 부모 목록의 item과 앞의 다른 부모가 같은 요소다. 큰 가중으로 합친다.
+    Result<void> MergeParent(uint32 index, uint32 item, uint32 target) noexcept;
     void SetControlValue(uint32 index) noexcept;
     Result<void> AddMetadata(uint32 index, uint32 item) noexcept;
 
@@ -127,6 +143,8 @@ private:
     Array<bool> usedControls_;
     // rig_.elements의 번호마다 계층의 번호다. 잘못이 있어 더하지 않았으면 NoElement다.
     Array<uint32> added_;
+    // 계층의 번호마다 rig_.elements의 번호다.
+    Array<uint32> sources_;
     RigArray value_;
     bool hasProblems_ = false;
 };
@@ -137,9 +155,10 @@ Result<void> HierarchyReader::Read() noexcept {
     }
 
     using Step = Result<void> (HierarchyReader::*)() noexcept;
-    constexpr Step Steps[] = {&HierarchyReader::IndexControls, &HierarchyReader::AddElements,
-                              &HierarchyReader::AddParents, &HierarchyReader::AddDetails,
-                              &HierarchyReader::FindUnusedControls};
+    constexpr Step Steps[] = {
+        &HierarchyReader::CheckConnectors, &HierarchyReader::IndexControls,
+        &HierarchyReader::AddElements,     &HierarchyReader::AddParents,
+        &HierarchyReader::AddDetails,      &HierarchyReader::FindUnusedControls};
     for (const Step step : Steps) {
         if (auto done = (this->*step)(); !done) {
             return done;
@@ -148,6 +167,119 @@ Result<void> HierarchyReader::Read() noexcept {
 
     return hasProblems_ ? Result<void>::Failure(ErrorCode::InvalidArgument)
                         : Result<void>::Success();
+}
+
+Result<void> HierarchyReader::CheckConnectors() noexcept {
+    if (rig_.connectors.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    bool hasPrimary = false;
+    for (uint32 index = 0; index < rig_.connectors.Size(); ++index) {
+        if (auto checked = CheckConnector(index); !checked) {
+            return checked;
+        }
+
+        if (!rig_.connectors[index].isPrimary) {
+            continue;
+        }
+
+        if (hasPrimary) {
+            if (auto reported = ReportConnector(Kind::RepeatedPrimary, index); !reported) {
+                return reported;
+            }
+        }
+
+        hasPrimary = true;
+    }
+
+    return hasPrimary ? Result<void>::Success() : ReportConnector(Kind::MissingPrimary, 0);
+}
+
+Result<void> HierarchyReader::CheckConnector(uint32 index) noexcept {
+    const ControlRigConnector& connector = rig_.connectors[index];
+    if (IsEmptyName(connector.name)) {
+        if (auto reported = ReportConnector(Kind::EmptyName, index); !reported) {
+            return reported;
+        }
+    } else if (FindConnector(connector.name) != &connector) {
+        if (auto reported = ReportConnector(Kind::RepeatedName, index); !reported) {
+            return reported;
+        }
+    }
+
+    if (connector.isPrimary &&
+        (connector.isOptional || connector.isArray || connector.isAfterConstruction)) {
+        if (auto reported = ReportConnector(Kind::InvalidPrimary, index); !reported) {
+            return reported;
+        }
+    }
+
+    for (uint32 item = 0; item < connector.previewTargets.Size(); ++item) {
+        const ControlRigTarget& target = connector.previewTargets[item];
+        if (IsWithin(target.kind, RigElementKind::Socket) && !IsEmptyName(target.name) &&
+            (item == 0 || connector.isArray)) {
+            continue;
+        }
+
+        if (auto reported = ReportConnector(Kind::InvalidTarget, index, item); !reported) {
+            return reported;
+        }
+    }
+
+    return CheckRules(index);
+}
+
+Result<void> HierarchyReader::CheckRules(uint32 index) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    using RuleKind = ControlRigConnectorRuleKind;
+    const Span<const ControlRigConnectorRule> rules = rig_.connectors[index].rules.View();
+    for (uint32 item = 0; item < rules.Size(); ++item) {
+        const ControlRigConnectorRule& rule = rules[item];
+        const bool isOutside = rule.parent == ControlRigConnectorRule::NoParent;
+        bool isValid = static_cast<uint32>(rule.kind) < ControlRigConnectorRuleKindCount;
+        if (!isOutside) {
+            isValid = isValid && rule.parent >= 0 && static_cast<uint32>(rule.parent) < item &&
+                      (rules[static_cast<uint32>(rule.parent)].kind == RuleKind::All ||
+                       rules[static_cast<uint32>(rule.parent)].kind == RuleKind::Any);
+        }
+
+        if (rule.kind == RuleKind::Kind) {
+            isValid = isValid && IsWithin(rule.elementKind, RigElementKind::Socket);
+        } else if (rule.kind == RuleKind::Tag) {
+            isValid = isValid && !IsEmptyName(rule.tag);
+        } else if (rule.kind == RuleKind::Count) {
+            // 후보를 거르지 않으므로 다른 규칙과 묶을 수 없다.
+            isValid = isValid && isOutside && (rule.maximum == 0 || rule.minimum <= rule.maximum);
+        }
+
+        if (isValid) {
+            continue;
+        }
+
+        if (auto reported = ReportConnector(Kind::InvalidRule, index, item); !reported) {
+            return reported;
+        }
+    }
+#else
+    (void)index;
+#endif
+    return Result<void>::Success();
+}
+
+const ControlRigConnector* HierarchyReader::FindConnector(Name connector) const noexcept {
+    for (const ControlRigConnector& candidate : rig_.connectors) {
+        if (candidate.name == connector) {
+            return &candidate;
+        }
+    }
+
+    return nullptr;
+}
+
+uint32 HierarchyReader::PreviewTarget(const ControlRigConnector& connector) const noexcept {
+    return connector.previewTargets.IsEmpty() ? NoElement
+                                              : out_.Find(connector.previewTargets[0].Key());
 }
 
 Result<void> HierarchyReader::IndexControls() noexcept {
@@ -240,7 +372,7 @@ Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
 
     if (added) {
         added_[index] = added.Value();
-        return Result<void>::Success();
+        return sources_.TryPushBack(uint32(index));
     }
 
     return added.Error() == ErrorCode::InvalidArgument
@@ -281,13 +413,23 @@ Result<void> HierarchyReader::AddParents() noexcept {
 Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
     const uint32 element = added_[index];
     const ControlRigParent& parent = rig_.elements[index].parents[item];
-    if (!IsWithin(parent.kind, RigElementKind::Socket)) {
+    if (!IsWithin(parent.kind, RigElementKind::Connector)) {
         return ReportElement(Kind::InvalidKind, index, item);
     }
 
-    const uint32 target = out_.Find({parent.kind, parent.name});
-    if (target == NoElement) {
+    const ControlRigConnector* const connector =
+        parent.kind == RigElementKind::Connector ? FindConnector(parent.name) : nullptr;
+    const uint32 target =
+        connector != nullptr ? PreviewTarget(*connector) : out_.Find({parent.kind, parent.name});
+    if (connector != nullptr) {
+        if (connector->isArray || connector->isAfterConstruction) {
+            return ReportElement(Kind::InvalidParent, index, item);
+        }
+    } else if (target == NoElement) {
         return ReportElement(Kind::UnknownParent, index, item);
+    } else if (!rig_.connectors.IsEmpty() && !rig_.elements[index].isFromSkeleton &&
+               rig_.elements[sources_[target]].isFromSkeleton) {
+        return ReportElement(Kind::SkeletonParent, index, item);
     }
 
     // 본과 채널은 부모 하나를 그대로 따른다.
@@ -304,6 +446,11 @@ Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
         return ReportElement(Kind::InvalidTransform, index, item);
     }
 
+    // 이은 것이 없는 커넥터다.
+    if (target == NoElement) {
+        return Result<void>::Success();
+    }
+
     // 적힌 변환은 부모 기준이다.
     auto added = hasWeights
                      ? builder_.AddParent(element, target, weight, RigParentChange::KeepLocal)
@@ -314,7 +461,7 @@ Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
 
     switch (added.Error()) {
     case ErrorCode::AlreadyExists:
-        return ReportElement(Kind::RepeatedParent, index, item);
+        return MergeParent(index, item, target);
     case ErrorCode::CycleDetected:
         return ReportElement(Kind::ParentCycle, index, item);
     case ErrorCode::InvalidArgument:
@@ -323,6 +470,39 @@ Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
     default:
         return added;
     }
+}
+
+Result<void> HierarchyReader::MergeParent(uint32 index, uint32 item, uint32 target) noexcept {
+    const Array<ControlRigParent>& parents = rig_.elements[index].parents;
+    for (uint32 earlier = 0; earlier < item; ++earlier) {
+        if (parents[earlier].kind == parents[item].kind &&
+            parents[earlier].name == parents[item].name) {
+            return ReportElement(Kind::RepeatedParent, index, item);
+        }
+    }
+
+    const uint32 element = added_[index];
+    uint32 place = 0;
+    while (out_.Parent(element, place) != target) {
+        ++place;
+    }
+
+    const RigParentWeight first = out_.ParentWeight(element, place);
+    const RigParentWeight second = ToWeight(parents[item].weight);
+    const RigParentWeight weight(math::Max(first.translation, second.translation),
+                                 math::Max(first.rotation, second.rotation),
+                                 math::Max(first.scale, second.scale));
+    for (const RigPoseKind pose : {RigPoseKind::Initial, RigPoseKind::Current}) {
+        auto changed =
+            out_.SetParentWeight(element, target, weight, RigParentChange::KeepLocal, pose);
+        if (!changed) {
+            return changed.Error() == ErrorCode::CycleDetected
+                       ? ReportElement(Kind::ParentCycle, index, item)
+                       : Move(changed);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> HierarchyReader::AddDetails() noexcept {
@@ -447,6 +627,19 @@ const char* DescribeControlRigProblem(ControlRigProblem::Kind kind) noexcept {
         return "a tag is empty";
     case Kind::InvalidMetadata:
         return "the metadata has no name, repeats a name or has a value of another type";
+    case Kind::SkeletonParent:
+        return "an element of a module rig follows a skeleton bone; follow a connector instead";
+    case Kind::MissingPrimary:
+        return "the rig has connectors but no primary connector";
+    case Kind::RepeatedPrimary:
+        return "the rig already has a primary connector";
+    case Kind::InvalidPrimary:
+        return "the primary connector cannot be optional, take several targets or wait for the "
+               "construction";
+    case Kind::InvalidTarget:
+        return "a preview target cannot be used";
+    case Kind::InvalidRule:
+        return "a rule has an invalid value or is not inside an earlier All or Any rule";
     }
 
     return "";

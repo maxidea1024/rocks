@@ -1,5 +1,6 @@
 #include <ControlRigTools/ControlRigTypeHooks.h>
 
+#include <AssetRuntime/OutermostPackage.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRigTools/ControlRigFunctionReferences.h>
@@ -40,6 +41,27 @@ Result<void> CollectBuildDependencies(const AssetTypeHookContext& context,
 
     for (const Guid rig : rigs) {
         if (auto added = sink.Add(AssetId{rig}); !added) {
+            return added;
+        }
+    }
+
+    // 모듈 rig의 속만 바뀌어도 이 rig의 목록을 다시 검사한다.
+    for (usize index = 0; index < value.Value()->modules.Size(); ++index) {
+        const ObjectHandle module = value.Value()->modules[index].rig.Handle();
+        if (module.IsNull()) {
+            continue;
+        }
+
+        auto package = OutermostPackageId(context.registry, context.access, module);
+        if (!package) {
+            return Result<void>::Failure(package.Error());
+        }
+
+        if (package.Value().IsNull() || package.Value() == context.asset) {
+            continue;
+        }
+
+        if (auto added = sink.Add(package.Value()); !added) {
             return added;
         }
     }

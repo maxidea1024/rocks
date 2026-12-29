@@ -50,6 +50,22 @@ struct RigAssetScene : RigProgramScene {
         return AddElement(RigElementKind::Control, name);
     }
 
+    // 돌려준 것은 커넥터의 번호다. target이 비어 있지 않으면 혼자 돌릴 때 이을 본이다.
+    uint32 AddConnector(StringView name, bool isPrimary = false, StringView target = {}) noexcept {
+        ControlRigConnector connector(allocator);
+        connector.name = Text(name);
+        connector.isPrimary = isPrimary;
+        if (!target.IsEmpty()) {
+            ControlRigTarget preview;
+            preview.kind = RigElementKind::Bone;
+            preview.name = Text(target);
+            CHECK(connector.previewTargets.TryPushBack(preview));
+        }
+
+        CHECK(rig.connectors.TryPushBack(Move(connector)));
+        return static_cast<uint32>(rig.connectors.Size() - 1);
+    }
+
     ErrorCode Build() noexcept {
         return BuildRigHierarchy(rig, built, &problems).Error();
     }

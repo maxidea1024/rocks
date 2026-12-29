@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <ControlRig/ControlRigConnector.h>
 #include <ControlRig/ControlRigVariable.h>
 #include <ControlRigTools/ControlRigDebugNodes.h>
 #include <Core/Containers/Array.h>
@@ -38,6 +39,10 @@ struct ControlRigCompileInput {
     ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
     // 다른 rig의 함수를 찾는 곳이다. 없으면 이 문서의 함수만 부를 수 있다.
     const ControlRigFunctionSource* functions = nullptr;
+    // 에셋의 커넥터다. 핀이 가리키는 커넥터가 있는지 본다.
+    Span<const ControlRigConnector> connectors = {};
+    // 조립 rig인지다. 그러면 이벤트가 아무것도 하지 않아야 하고, 이벤트 없는 프로그램을 낸다.
+    bool isModular = false;
 };
 
 // rig의 그래프를 프로그램의 바이트(RigProgramFile)로 컴파일한다(Docs/Design/ControlRig 8.7절).

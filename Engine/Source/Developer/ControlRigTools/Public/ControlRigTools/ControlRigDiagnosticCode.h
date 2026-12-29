@@ -56,7 +56,13 @@ enum class ControlRigDiagnosticCode : uint32 {
     // 다른 rig의 함수가 쓰는 변수를 잇지 않았다.
     FunctionVariableUnmapped,
     // 경고: 함수가 핀의 타입을 바꿔 적은 값을 버렸다.
-    FunctionPinChanged
+    FunctionPinChanged,
+    // 요소, 커넥터, 변수, 이벤트의 이름에 '/'가 있다. 모듈의 이름을 앞에 붙이는 글자다.
+    InvalidName,
+    // 조립 rig의 그래프가 이벤트에서 무엇을 한다.
+    ModularRigHasEvents,
+    // 모듈 목록에 적은 것이 틀렸다(ControlRigModuleProblem). 그 항목만 쓰지 않는 것은 경고다.
+    InvalidModule
 };
 
 } // namespace rocks
