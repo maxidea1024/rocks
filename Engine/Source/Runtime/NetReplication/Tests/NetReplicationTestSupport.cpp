@@ -55,6 +55,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(child);
     childToken = child.Value();
     REQUIRE(GeneratedType<ReplicatedInventory>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedBulk>::Register(types));
     auto modelChild = GeneratedType<ReplicatedModelChild>::Register(types);
     REQUIRE(modelChild);
     modelChildToken = modelChild.Value();
@@ -79,6 +80,7 @@ ReplicationTypes::ReplicationTypes() noexcept
                           TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(),
                           TypeIdOf<ReplicatedInventory>(),
+                          TypeIdOf<ReplicatedBulk>(),
                           TypeIdOf<ReplicatedModelChild>(),
                           TypeIdOf<ReplicatedReferences>(),
                           TypeIdOf<ReplicatedPlace>(),

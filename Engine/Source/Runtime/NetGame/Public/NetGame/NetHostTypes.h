@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetInterest.h>
 #include <NetReplication/NetRpc.h>
+#include <NetReplication/NetSendSettings.h>
 #include <NetSession/NetAuthProvider.h>
 #include <NetSession/NetServerStatus.h>
 #include <NetSession/NetSessionMessages.h>
@@ -124,6 +125,8 @@ struct NetReplicationSettings {
     uint32 assetWaitWarnMs = 5000;
     // 거리로 거르는 일의 격자와 때다(net.interest.*). 도는 동안 바꿔도 된다.
     NetInterestSettings interest{};
+    // 보내는 간격과 순서다(net.lod.*, net.priority.*). 도는 동안 바꿔도 된다.
+    NetSendSettings send{};
     // RPC의 빈도와 대기의 한도다(net.rpc.*). 서버와 클라이언트가 저마다 제 값을 쓰고, 도는 동안
     // 바꿔도 된다.
     NetRpcSettings rpc{};

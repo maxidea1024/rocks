@@ -7,6 +7,10 @@
 
 #include <Core/Assert.h>
 #include <Core/Containers/InlineArray.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/GameState.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcOutbox.h>
@@ -19,6 +23,25 @@
 #include <World/World.h>
 
 namespace rocks::net {
+
+namespace net_world_replication_detail {
+
+template <typename T>
+bool IsA(World& world, ObjectHandle actor) noexcept {
+    return world.With<T>(actor, [](T&) noexcept {}).IsOk();
+}
+
+// 다른 것보다 먼저 보낼 연결이다(Docs/Design/GameNetworking 7.18절). 조종하는 Pawn과 카메라가 보는
+// 대상은 연결마다 SyncPlayer와 NetServerViews가 정한다.
+NetRequired RequiredOf(World& world, ObjectHandle actor) noexcept {
+    return IsA<GameState>(world, actor) ? NetRequired::All
+           : IsA<PlayerController>(world, actor) || IsA<PlayerState>(world, actor)
+               ? NetRequired::Owner
+               : NetRequired::None;
+}
+
+} // namespace net_world_replication_detail
+
 NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noexcept
     : world_(world), stats_(stats), placed_(world),
       replication_(world.Objects(), world.Access(), types_.Schemas(), types_.Table()),
@@ -414,7 +437,7 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     if (settings) {
         (void)replication_.SetFilter(object, FilterOf(settings.Value()),
                                      settings.Value().keepWhenOutOfScope);
-        interestSource_.SetRange(actor, object, settings.Value(), false);
+        interestSource_.ApplySettings(actor, object, settings.Value(), false);
     }
 
     placements_.MarkChanged(actor);
@@ -512,7 +535,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         auto registered = replication_.Register(desc, Context());
         if (registered) {
             object = registered.Value();
-            interestSource_.SetRange(actor, object, settings.Value(), true);
+            interestSource_.ApplySettings(actor, object, settings.Value(), true);
         } else {
             done = Result<void>::Failure(registered.Error());
         }
@@ -559,6 +582,7 @@ NetObjectDesc NetWorldReplication::DescOf(ObjectHandle actor,
     desc.filter = FilterOf(settings);
     desc.keepWhenOutOfScope = settings.keepWhenOutOfScope;
     desc.group = GroupOf(actor);
+    desc.required = net_world_replication_detail::RequiredOf(world_, actor);
     return desc;
 }
 

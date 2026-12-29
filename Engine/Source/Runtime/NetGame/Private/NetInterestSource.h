@@ -37,10 +37,10 @@ public:
     NetInterestSource(const NetInterestSource&) = delete;
     NetInterestSource& operator=(const NetInterestSource&) = delete;
 
-    // 등록했거나 설정이 바뀌었다. 쓸 수 없는 cullDistance면 앞의 값을 두고 타입마다 한 번 알린다.
-    // 앞의 값이 없으면(isNew) 기본값이다.
-    void SetRange(ObjectHandle actor, NetObjectId object, const ActorReplication& settings,
-                  bool isNew) noexcept;
+    // 등록했거나 설정이 바뀌었다. 반경과 보내는 주기를 적는다. 쓸 수 없는 cullDistance나 priority면
+    // 앞의 값을 두고 타입마다 한 번 알린다. 앞의 값이 없으면(isNew) 기본값이다.
+    void ApplySettings(ObjectHandle actor, NetObjectId object, const ActorReplication& settings,
+                       bool isNew) noexcept;
 
     // 뿌리가 없어져 묶음을 잃은 Actor를 World에 움직인 것으로 적는다. 다시 꺼내 묶음을 구한다.
     void MarkUngrouped() noexcept;
@@ -68,11 +68,19 @@ private:
     void Place(ObjectHandle actor, uint32 index, bool isTeleport) noexcept;
     // 이 타입을 처음 알리는 것이면 참이다.
     bool IsFirst(Array<TypeId>& told, ObjectHandle actor) const noexcept;
+    // 쓸 수 있는 값인지다. 아니면 타입마다 한 번 알린다. what은 "cull distance" 같은 이름이다.
+    bool CheckSetting(ObjectHandle actor, float value, StringView what,
+                      Array<TypeId>& told) const noexcept;
+    void SetRange(ObjectHandle actor, NetObjectId object, const ActorReplication& settings,
+                  bool isNew) noexcept;
+    void SetSchedule(ObjectHandle actor, NetObjectId object,
+                     const ActorReplication& settings) noexcept;
 
     World& world_;
     NetServerReplication& replication_;
     // 한 번 알린 타입이다.
     Array<TypeId> toldRange_;
+    Array<TypeId> toldPriority_;
     Array<TypeId> toldLost_;
     Array<TypeId> toldEverywhere_;
 };

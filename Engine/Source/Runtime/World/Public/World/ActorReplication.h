@@ -34,8 +34,14 @@ enum class NetFilterKind : uint8 {
 //   않는다. 반경 20 m인 것이 초속 100 m로 스치면 놓칠 수 있다.
 // - 멀어진 것은 net.interest.leave_delay_ms(200 ms) 뒤에 없앤다.
 //
-// priority와 minInterval은 아직 효과가 없다. keepWhenOutOfScope는 멀어질 때와 OwnerOnly Actor의
-// 소유자가 바뀔 때 쓴다.
+// 받는 연결마다 얼마나 자주, 무엇부터 보내는지다(7.18·7.19절).
+// - 연결의 PlayerController, PlayerState, Pawn, 카메라가 보는 대상과 GameState가 먼저다.
+// - 나머지는 priority와 거리, 소유, 기다린 시간으로 정한다. 회선이 넉넉하면 차례와 무관하게 모두
+//   간다.
+// - 먼 것은 드물게 보낸다. cullDistance의 40%까지는 매 서버 tick, 70%까지는 두 tick, 그 너머는 네
+//   tick에 한 번이다(net.lod.*). 소유한 연결과 위의 먼저 가는 것에는 하지 않는다.
+//
+// keepWhenOutOfScope는 멀어질 때와 OwnerOnly Actor의 소유자가 바뀔 때 쓴다.
 //
 // 사용 예:
 //   explicit Door(Allocator& allocator) noexcept : Actor(allocator) {
@@ -57,10 +63,19 @@ struct ActorReplication {
     float cullDistance = 15000.0f;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Replication", Min = 0, ExclusiveMin,
                    Help = "Share of the bandwidth compared with other actors.")
+    // 순위가 아니라 몫이다. 낮은 것도 기다리면 간다. 거리와 소유를 곱한 뒤 0.01–100으로 자르므로 그
+    // 밖의 값은 더 벌어지지 않는다. 0 이하거나 유한하지 않은 값을 넣으면 앞의 값을 그대로 쓰고
+    // 오류를 남긴다.
     float priority = 1.0f;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Replication", Min = 1,
-                   Help = "Fewest server ticks between two updates of the actor.")
+                   Help = "Average number of server ticks between two updates of the actor.")
+    // 회선이 밀려 늦게 나간 다음 갱신은 이보다 빨리 갈 수 있다. 생기고 없어지는 것과 RPC는
+    // 기다리지 않는다. 0은 1과 같다.
     uint8 minInterval = 1;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Replication", DisplayName = "Fewer Updates Far Away",
+                   Help = "Updates the actor less often for players that are far from it. Turn it "
+                          "off for projectiles.")
+    bool distanceInterval = true;
     ROCKS_PROPERTY(Edit, Category = "Replication", DisplayName = "Replicate Movement",
                    Help = "Sends the location and rotation of the actor.")
     bool replicateTransform = true;

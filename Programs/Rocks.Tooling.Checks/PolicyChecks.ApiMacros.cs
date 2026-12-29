@@ -70,6 +70,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetPlacedNames.h",
         "Engine/Source/Runtime/NetReplication/Private/NetRpcRates.h",
         "Engine/Source/Runtime/NetReplication/Private/NetRpcWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetSendOrder.h",
         "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",

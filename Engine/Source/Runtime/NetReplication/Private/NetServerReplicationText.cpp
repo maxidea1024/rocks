@@ -46,6 +46,10 @@ const char* EndName(uint8 end) noexcept {
     return "destroyed";
 }
 
+const char* RequiredName(NetRequired required) noexcept {
+    return required == NetRequired::None ? "no" : required == NetRequired::Owner ? "owner" : "all";
+}
+
 const char* FilterName(NetObjectFilter filter) noexcept {
     switch (filter) {
     case NetObjectFilter::Always:
@@ -290,7 +294,7 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
         out.AppendFormat("  filter {}, keep out of scope {}, required {}, owner {}, controller {}, "
                          "group ",
                          FilterName(slot.filter), YesNo(slot.keepWhenOutOfScope),
-                         YesNo(slot.required), ShownConnection(options, slot.owner),
+                         RequiredName(slot.required), ShownConnection(options, slot.owner),
                          ShownConnection(options, slot.controller));
         if (slot.group.IsNull()) {
             out.Append("-\n");

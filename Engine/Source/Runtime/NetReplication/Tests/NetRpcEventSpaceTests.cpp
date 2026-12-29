@@ -233,7 +233,7 @@ TEST(NetRpcSpace_RequiredObjectsLeaveTheRest) {
     ReplicationTypes types;
     RpcEventBed bed(types);
     auto busy = bed.server.Make<RpcEvents>();
-    CHECK(bed.server.replication.Register({.root = busy.Handle(), .required = true},
+    CHECK(bed.server.replication.Register({.root = busy.Handle(), .required = NetRequired::All},
                                           bed.server.context));
     const auto quiet = bed.Add();
     int32 heard = 0;

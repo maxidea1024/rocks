@@ -201,6 +201,11 @@ public:
         return false;
     }
 
+    // NetConnectionClient::WantsWholePacket과 같다.
+    virtual bool WantsWholePacket(NetSessionPlayer&) noexcept {
+        return false;
+    }
+
     virtual NetFrameOutcome OnMessage(NetSessionPlayer&, Span<const uint8>) noexcept {
         return NetFrameOutcome::Rejected;
     }
@@ -319,6 +324,7 @@ private:
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WantsWholePacket(NetConnection& connection) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;

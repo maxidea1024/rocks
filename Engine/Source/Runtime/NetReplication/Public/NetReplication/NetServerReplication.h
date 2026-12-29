@@ -11,6 +11,7 @@
 #include <NetReplication/NetRpcLog.h>
 #include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
+#include <NetReplication/NetSendSettings.h>
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
@@ -22,6 +23,7 @@ namespace rocks::net {
 
 class NetFieldReports;
 class NetRpcOutbox;
+class NetSendQueue;
 class NetServerLevels;
 class NetServerReferences;
 class NetSumReferences;
@@ -55,14 +57,40 @@ struct NetObjectAudience {
     NetGroupId group{};
 };
 
+// 연결 하나가 한꺼번에 보는 객체의 수다. 카메라가 옮겨 가는 동안 둘이다.
+inline constexpr uint32 NetMaxViewTargets = 2;
+
+// 다른 객체보다 먼저 보낼 연결이다(Docs/Design/GameNetworking 7.18절). 조종하는 연결과 시점
+// 대상으로 정한 연결(SetViewTargets)에는 이것과 무관하게 먼저 보낸다.
+enum class NetRequired : uint8 {
+    None,
+    Owner, // 소유 연결
+    All,
+};
+
+// 객체를 얼마나 자주, 다른 것과 견주어 얼마나 먼저 보내는지다(7.18·7.19절).
+struct NetObjectSchedule {
+    // 회선이 모자랄 때 차지하는 몫이다. 순위가 아니다. 낮은 것도 기다리면 간다. 0보다 크고
+    // 유한하다.
+    //
+    // 거리·소유와 곱한 값을 0.01–100으로 자른다. 양 끝을 함께 쓰고 회선이 오래 밀리면(패스마다 한
+    // 패킷이면 300패킷쯤) 가장 낮은 것은 그동안 가지 못할 수 있다.
+    float priority = 1.0f;
+    // 두 번 보내는 사이의 평균 패스 수다. 1 이상이다. 밀린 것은 다음 번과 이보다 가까울 수 있다.
+    // 만들기, 없애기, RPC, 역할과 구성의 변화는 기다리지 않는다.
+    uint8 minInterval = 1;
+    // 멀수록 드물게 보낸다(NetSendSettings::intervals). 소유 연결과 먼저 보낼 연결은 빼고다.
+    bool usesDistance = true;
+};
+
 struct NetObjectDesc {
     ObjectHandle root{};
     // 기본 subobject다. 받는 쪽이 같은 타입의 객체를 만들면 같은 순서로 생기는 것이어야 한다.
     // 이쪽에서 이미 없어진 것도 빼지 않고 빈 자리로 둔다. 빼면 뒤의 순서가 어긋난다.
     Span<const NetBasePart> subobjects{};
     NetObjectFilter filter = NetObjectFilter::Always;
-    // 다른 객체보다 먼저 보낸다.
-    bool required = false;
+    NetRequired required = NetRequired::None;
+    NetObjectSchedule schedule{};
     // 범위에서 나가도 받는 쪽 객체를 없애지 않는다. 다시 들어오면 그사이의 변경만 보낸다.
     bool keepWhenOutOfScope = false;
     // 소유 연결이다(AddConnection). 0이면 없다.
@@ -308,6 +336,31 @@ public:
     // InvalidArgument, SetAudience의 오류.
     ROCKS_NETREPLICATION_API Result<bool> CopyAudience(NetObjectId id, NetObjectId leader) noexcept;
 
+    // 지금의 주기와 몫이다. 옛 번호면 기본값이다.
+    ROCKS_NETREPLICATION_API NetObjectSchedule ScheduleOf(NetObjectId id) const noexcept;
+
+    // 등록할 때 정한 schedule을 바꾼다. 오류: 옛 번호나 쓸 수 없는 값이면 InvalidArgument.
+    ROCKS_NETREPLICATION_API Result<void> SetSchedule(NetObjectId id,
+                                                      const NetObjectSchedule& schedule) noexcept;
+
+    // 이 연결이 보고 있는 객체다. 다른 것보다 먼저 보낸다. null은 무시한다. 앞에 정한 것은 잊는다.
+    // 없는 연결이면 아무것도 하지 않는다. NetMaxViewTargets개까지다.
+    ROCKS_NETREPLICATION_API void SetViewTargets(uint32 connection,
+                                                 Span<const NetObjectId> targets) noexcept;
+
+    // 다음 WriteState부터 쓴다.
+    void SetSendSettings(const NetSendSettings& settings) noexcept {
+        sendSettings_ = settings;
+    }
+
+    // 다음 WriteState에 빈 패킷을 주어야 하는지다. 큰 것이 신뢰 메시지에 자리를 빼앗겨 들어가지
+    // 못했다. 없는 연결이면 거짓이다(NetConnectionClient::WantsWholePacket).
+    ROCKS_NETREPLICATION_API bool WantsWholePacket(uint32 connection) const noexcept;
+
+    // 마지막 순서를 정할 때 NetSendSettings::starvePasses보다 오래 기다린 객체의 수다. 0이 아니면
+    // 회선이 모자라다. 없는 연결이면 0이다.
+    ROCKS_NETREPLICATION_API uint32 StarvedCount(uint32 connection) const noexcept;
+
     // 복제 그룹을 만든다. 오류는 NetGroupSet::TryAdd와 같다.
     //
     // 사용 예:
@@ -549,6 +602,12 @@ public:
     ROCKS_NETREPLICATION_API NetRecordState RecordState(uint32 connection,
                                                         NetObjectId id) const noexcept;
 
+    // 이 연결에 다른 것보다 먼저 보낼 객체인지다. 없는 연결이나 옛 번호면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsRequiredFor(uint32 connection, NetObjectId id) const noexcept;
+
+    // 이 연결에 마지막으로 실은 순번이다. 잃으면 그 앞의 것으로 돌아간다. 실은 적이 없으면 0이다.
+    ROCKS_NETREPLICATION_API uint32 SentRevision(uint32 connection, NetObjectId id) const noexcept;
+
     // 없는 연결이면 빈 값이다.
     ROCKS_NETREPLICATION_API NetRpcPeer RpcPeerOf(uint32 connection, NetObjectId id) const noexcept;
 
@@ -717,7 +776,8 @@ private:
         uint8 generation = 0;
         SlotState state = SlotState::Free;
         NetObjectFilter filter = NetObjectFilter::Always;
-        bool required = false;
+        NetRequired required = NetRequired::None;
+        NetObjectSchedule schedule{};
         bool keepWhenOutOfScope = false;
         // Dying으로 끝나도 파괴가 아니라 Detached로 알린다. 남기려던 레벨의 객체에만 있다.
         bool keptWhenDying = false;
@@ -770,6 +830,7 @@ private:
     static_assert(sizeof(Record) == 16);
 
     static constexpr uint8 NotEnded = 3; // NetRecordEnd에 없는 값이다
+    static constexpr usize NoLimit = ~usize{0};
 
     // sender를 부르는 동안 쥔다.
     class Sending {
@@ -795,7 +856,7 @@ private:
         Record records[PageRecords]{};
     };
 
-    // 한 패킷 안에서 이 순서로 싣는다.
+    // 보낼 것을 나눈 갈래다. 싣는 차례는 WriteState에 있다.
     enum class Phase : uint8 {
         Destroy,
         Required,
@@ -805,12 +866,15 @@ private:
 
     static constexpr usize PhaseCount = 4;
 
-    // 한 패킷에서 단계 하나가 끝난 모습이다.
-    enum class PhaseEnd : uint8 {
-        Done,
-        RpcsLeft, // 레코드는 모두 실었고 RPC가 남았다
-        Full,
+    // 앞의 것들이 자리를 쓴 패킷에는 들어가지 않던 것이다. 종류마다 하나를 기억해 두고 번갈아
+    // 패킷의 맨 앞에 싣는다. 그러지 않으면 앞의 것이 패스마다 있을 때 영영 가지 못한다.
+    enum class Deferred : uint8 {
+        Destroy,
+        Rest,
+        RequiredRpc, // 필수 객체의 맨 앞 신뢰 RPC다
     };
+
+    static constexpr usize DeferredCount = 3;
 
     // 한 단계에서 보낼 것이 있는 객체다.
     struct PendingObjects {
@@ -818,7 +882,7 @@ private:
         }
 
         Array<uint64> bits;
-        // 지난번에 자리가 모자라 멈춘 객체다. 거기서 이어 싣는다.
+        // 다음 패킷이 처음 볼 객체다. Rest는 RPC만 남은 객체를 돌 때에만 쓴다.
         uint32 cursor = 0;
     };
 
@@ -840,7 +904,7 @@ private:
         explicit Connection(Allocator& allocator) noexcept
             : pages(allocator), pending{PendingObjects(allocator), PendingObjects(allocator),
                                         PendingObjects(allocator), PendingObjects(allocator)},
-              messages(allocator), knownTokens(allocator) {
+              messages(allocator), knownTokens(allocator), waitingSince(allocator) {
         }
 
         Array<UniquePtr<Page>> pages;
@@ -867,6 +931,21 @@ private:
         uint32 blocked = 0;
         // remaining은 Record::initial이 켜진 레코드의 수다.
         NetInitialSync initial;
+        // 객체마다 보낼 것이 된 순번의 아래 16 bit다. 손실로 돌아온 것은 앞의 값을 둔다.
+        Array<uint16> waitingSince;
+        // 보고 있는 객체의 자리다. 0이면 없다.
+        uint32 viewTargets[NetMaxViewTargets] = {};
+        // Deferred 순서다. 0이면 없다.
+        uint32 deferred[DeferredCount] = {};
+        uint8 nextDeferred = 0; // 다음에 볼 종류다
+        uint32 lastCaller = 0;  // 마지막으로 미룬 RequiredRpc다. 다음 것은 이 뒤의 번호부터다
+        // 미룬 것이 있으면 다음 패킷은 그것부터다.
+        bool isDeferredTurn = false;
+        bool wantsWholePacket = false;
+        // 필수 객체가 문에 막혔는지 다음 판정에서 본다.
+        bool checksRequired = false;
+        bool isToldRequired = false;
+        uint32 starved = 0;
     };
 
     struct Written {
@@ -880,9 +959,13 @@ private:
     struct RpcSpace {
         usize items = 0;     // 패킷의 장부에 남은 항목이다. 레코드의 것은 뺐다
         bool wanted = false; // 실을 것이 있다
-        usize count = 0;     // 실은 수
+        usize maxBits = NoLimit;
+        usize count = 0; // 실은 수
+        usize bits = 0;  // 실은 크기
         bool left = false;
-        bool headLeft = false; // 맨 앞의 신뢰 RPC가 들어가지 않았다
+        bool isCut = false;      // maxBits 때문에 남은 것이 있다
+        bool headLeft = false;   // 맨 앞의 신뢰 RPC가 들어가지 않았다
+        bool isHeadLeft = false; // 맨 앞의 신뢰나 비신뢰 RPC가 들어가지 않았다
     };
 
     enum class WriteOutcome : uint8 {
@@ -890,6 +973,43 @@ private:
         Nothing,  // 이 연결에 보이는 변화가 없다
         NotReady, // 첫 상태가 아직 없다
         Full,
+    };
+
+    // 패킷 하나를 채우는 동안의 것이다(NetServerReplicationPack.cpp).
+    struct Packing {
+        uint32 number = 0;
+        Connection& connection;
+        NetPacketWriter& packet;
+        const NetValueContext& context;
+        // 신뢰 메시지가 자리를 차지하지 않은 패킷이다. 여기에 혼자서도 들어가지 않으면 어느
+        // 패킷에도 들어가지 않는다.
+        bool isRoomy = false;
+        bool hasTried = false;   // 하나라도 실었거나 자리가 모자랐다
+        usize destroyedBits = 0; // Destroy 단계가 실은 파괴다. 미룬 하나는 세지 않는다
+        // 맨 앞의 것이 신뢰 메시지 때문에 들어가지 않았다.
+        bool isBlocked = false;
+        // 다음 패킷에 갈 것이 남았다.
+        bool hasMore = false;
+        uint32 restMisses = 0;
+    };
+
+    enum class Fit : uint8 {
+        Written,
+        Settled, // 실을 것이 없거나, 지금은 쓸 수 없거나, 다른 갈래로 갔다
+        Missed,  // 이 패킷에는 자리가 없다
+        RpcsCut, // RPC만 있는 레코드인데 몫이 모자라다
+        NoItems, // 장부에 자리가 없다
+    };
+
+    struct Attempt {
+        Fit fit = Fit::Settled;
+        usize bits = 0;
+        usize rpcBits = 0;
+        bool isFirst = false; // 이 패킷이 처음 써 본 것이다
+        // 맨 앞의 신뢰 RPC나 맨 앞의 비신뢰 RPC가 들어가지 않았다. 한쪽의 작은 것이 실려도 다른
+        // 쪽의 큰 것은 그대로 남는다.
+        bool isRpcHeadLeft = false;
+        bool isReliableLeft = false; // 그것이 신뢰 RPC다
     };
 
     // NetPacketItem::id의 배치다: 자리 24 bit, 회차 4 bit.
@@ -1000,6 +1120,11 @@ private:
     }
 
     bool CanSend(const Record& record, uint32 index) const noexcept;
+    // 문이 막는지는 보지 않는다.
+    static bool IsRequired(const Slot& slot, const Connection& connection, uint32 index) noexcept;
+    // 필수 객체가 그룹이나 소유 때문에 가지 못하는 연결을 한 번 알린다.
+    void CheckRequired(Connection& connection) noexcept;
+    static bool IsValidSchedule(const NetObjectSchedule& schedule) noexcept;
     void Refresh(Connection& connection, uint32 index) noexcept;
     void SetPending(Connection& connection, uint32 index, bool on) noexcept;
     void SetBlocked(Connection& connection, uint32 index, bool on) noexcept;
@@ -1017,8 +1142,34 @@ private:
     NetStateRef StateOf(const NetObjectPart& part) const noexcept;
     NetFieldMask VisibleFields(uint32 number, const Slot& slot, const NetObjectPart& part,
                                const NetSchema& schema, bool first) const noexcept;
-    PhaseEnd WritePhase(uint32 number, Phase phase, NetPacketWriter& packet, bool roomy,
-                        const NetValueContext& context) noexcept;
+    // 처음 상태를 다 담았는지다.
+    bool IsWritable(const Slot& slot) const noexcept;
+
+    // 패킷을 채우는 일이다(NetServerReplicationPack.cpp).
+
+    static bool IsPending(const Connection& connection, Phase phase, uint32 index) noexcept;
+    // 지금 순번의 간격이다. 기다리지 않을 것이면 1이다.
+    uint32 IntervalOf(const Connection& connection, uint32 index) const noexcept;
+    bool IsSendTurn(const Connection& connection, uint32 index) const noexcept;
+    // 이번 패스에 보낼 것이 남았다. 꺼낸 것을 순서에 되돌린 뒤에 묻는다.
+    bool HasUnsent(const Connection& connection) const noexcept;
+    bool HasRequiredTurn(const Connection& connection) const noexcept;
+    void BuildQueue(Connection& connection) noexcept;
+    bool IsInPacket(uint32 index) const noexcept;
+    // 더는 미룰 까닭이 없는 것을 잊고, 이번에 실을 종류를 고른다. 없으면 DeferredCount다.
+    usize PickDeferred(Connection& connection) const noexcept;
+    static void Defer(Connection& connection, Deferred kind, uint32 index) noexcept;
+    static void Forget(Connection& connection, Deferred kind, uint32 index) noexcept;
+    // 레코드 하나를 실어 본다. maxBits는 레코드의, maxRpcBits는 그 RPC의 몫이다.
+    Attempt TryRecord(Packing& packing, uint32 index, usize maxBits, usize maxRpcBits) noexcept;
+    void WriteDeferred(Packing& packing, usize kind) noexcept;
+    void WriteRequired(Packing& packing, usize maxRpcBits) noexcept;
+    // 크기의 합이 maxBits를 넘지 않게, stopBits에 이를 때까지 싣는다.
+    void WriteDestroys(Packing& packing, usize maxBits, usize stopBits) noexcept;
+    void WriteRest(Packing& packing, usize stopBits) noexcept;
+    // 상태는 실었지만 RPC가 남은 객체를 돌아가며 싣는다.
+    void WriteLeftRpcs(Packing& packing) noexcept;
+
     WriteOutcome WriteRecord(uint32 number, const Record& record, uint32 index,
                              NetBitWriter& writer, RpcSpace& rpcs,
                              const NetValueContext& context) noexcept;
@@ -1071,6 +1222,15 @@ private:
     Array<uint32> indexOf_;
     Array<UniquePtr<Connection>> connections_;
     Array<Written> written_;
+    NetSendSettings sendSettings_;
+    // 연결 하나의 Rest를 보내는 순서다. TryInitialize가 만든다. 연결 하나의 패킷을 이어서 쓰므로
+    // 하나로 된다.
+    UniquePtr<NetSendQueue> queue_;
+    // queue_가 어느 연결의 어느 패스의 것인지다. 연결이 0이면 다시 만든다.
+    uint32 queueConnection_ = 0;
+    uint32 queueRevision_ = 0;
+    // 손실을 처리하는 동안이다. 다시 보낼 것이 기다린 만큼 앞서게 한다.
+    bool isLosing_ = false;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.
     Array<uint32> touched_;
     // InitialOnlyFields::wanted를 기다리는 자리다. slots_만큼 자리를 잡아 둔다.

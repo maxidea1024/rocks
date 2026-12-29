@@ -45,7 +45,7 @@ Vec3d ScaleOf(World& world, ObjectHandle actor) noexcept {
 
 NetInterestSource::NetInterestSource(World& world, NetServerReplication& replication) noexcept
     : world_(world), replication_(replication), toldRange_(NetAllocator()),
-      toldLost_(NetAllocator()), toldEverywhere_(NetAllocator()) {
+      toldPriority_(NetAllocator()), toldLost_(NetAllocator()), toldEverywhere_(NetAllocator()) {
 }
 
 bool NetInterestSource::IsSpatial(NetObjectId object) const noexcept {
@@ -62,20 +62,31 @@ bool NetInterestSource::IsFirst(Array<TypeId>& told, ObjectHandle actor) const n
     return RememberFirst(told, type ? type.Value().Id() : TypeId{});
 }
 
-void NetInterestSource::SetRange(ObjectHandle actor, NetObjectId object,
-                                 const ActorReplication& settings, bool isNew) noexcept {
-    double range = settings.cullDistance;
-    const bool isUsable = math::IsFinite(range) && range > 0.0;
-    if (!isUsable && IsFirst(toldRange_, actor)) {
+bool NetInterestSource::CheckSetting(ObjectHandle actor, float value, StringView what,
+                                     Array<TypeId>& told) const noexcept {
+    const bool isUsable = math::IsFinite(value) && value > 0.0f;
+    if (!isUsable && IsFirst(told, actor)) {
         auto type = world_.Objects().AcquireType(world_.Access(), actor);
         Log::Error(LogNetGame,
-                   "Actor #{Slot} of {Type} has a cull distance of {Distance}, which is not a "
-                   "distance; it keeps the one before",
+                   "Actor #{Slot} of {Type} has a {Setting} of {Value}, which is not a number "
+                   "above 0; it keeps the one before",
                    actor.slot, type ? NetTypeName(type.Value()) : StringView("an unknown type"),
-                   range);
+                   what, value);
     }
 
-    if (!isUsable) {
+    return isUsable;
+}
+
+void NetInterestSource::ApplySettings(ObjectHandle actor, NetObjectId object,
+                                      const ActorReplication& settings, bool isNew) noexcept {
+    SetRange(actor, object, settings, isNew);
+    SetSchedule(actor, object, settings);
+}
+
+void NetInterestSource::SetRange(ObjectHandle actor, NetObjectId object,
+                                 const ActorReplication& settings, bool isNew) noexcept {
+    float range = settings.cullDistance;
+    if (!CheckSetting(actor, range, "cull distance", toldRange_)) {
         if (!isNew) {
             return;
         }
@@ -85,6 +96,19 @@ void NetInterestSource::SetRange(ObjectHandle actor, NetObjectId object,
 
     // 딸린 것의 값은 복제하려고 정한 것이 아니므로 다른 것의 묶음을 넓히지 않는다.
     replication_.Interest().SetRange(object.Index(), range, !replication_.IsCompanion(object));
+}
+
+void NetInterestSource::SetSchedule(ObjectHandle actor, NetObjectId object,
+                                    const ActorReplication& settings) noexcept {
+    // 새로 등록한 것의 앞의 값은 기본값이다.
+    NetObjectSchedule schedule = replication_.ScheduleOf(object);
+    if (CheckSetting(actor, settings.priority, "priority", toldPriority_)) {
+        schedule.priority = settings.priority;
+    }
+
+    schedule.minInterval = settings.minInterval != 0 ? settings.minInterval : uint8{1};
+    schedule.usesDistance = settings.distanceInterval;
+    (void)replication_.SetSchedule(object, schedule); // 옛 번호면 할 것이 없다
 }
 
 void NetInterestSource::MarkUngrouped() noexcept {

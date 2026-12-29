@@ -777,15 +777,23 @@ void NetConnection::WriteClose(NetPacketWriter& packet) noexcept {
 }
 
 bool NetConnection::WriteContent(NetPacketWriter& packet) noexcept {
-    // 큰 메시지가 나머지를 굶기지 않도록 먼저 자기 몫만큼만 쓴다.
+    const bool isWhole = client_->WantsWholePacket(*this);
+    bool hasMore = isWhole && client_->WriteFrames(*this, packet);
+    // 큰 메시지가 나머지를 굶기지 않도록 먼저 자기 몫만큼만 쓴다. WriteFrames가 연결을 닫았을 수
+    // 있다.
     uint32 written = packet.BytesOf(NetFrameKind::Message);
-    while (budget_.CanSendMessages() && reliable_.WriteNext(packet, stats_)) {
+    while (state_ == NetConnectionState::Open && budget_.CanSendMessages() &&
+           reliable_.WriteNext(packet, stats_)) {
         const uint32 total = packet.BytesOf(NetFrameKind::Message);
         budget_.SpendMessages(total - written);
         written = total;
     }
 
-    if (client_->WriteFrames(*this, packet)) {
+    if (!isWhole) {
+        hasMore = client_->WriteFrames(*this, packet);
+    }
+
+    if (hasMore) {
         return true;
     }
 

@@ -4,6 +4,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetGame/NetTransform.generated.h>
 #include <NetGame/NetTransform.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -527,6 +529,52 @@ TEST(NetInterestSource_RangesMayChange) {
     bed.SetRange(late, 1'500.0f);
     bed.Pass(4);
     CHECK((!bed.Here(late) && reach(late) == 1'500.0));
+}
+
+// 주기와 몫도 설정에서 온다. 쓸 수 없는 priority는 앞의 값이나 기본값이고 타입마다 한 번 알린다.
+TEST(NetInterestSource_SchedulesMayChange) {
+    RangeBed bed;
+    const auto write = [&](ObjectHandle actor, StringView field, const FieldValue& value) noexcept {
+        auto type = bed.world.Objects().AcquireType(bed.world.Access(), actor);
+        PropertyPathBuffer path;
+        CHECK((type && ParsePropertyPath(type.Value(), field, path)));
+        CHECK(PathWrite(bed.world.Objects(), bed.world.Access(), actor, path.View(), value));
+    };
+    const auto set = [&](ObjectHandle actor, float priority, uint8 interval, bool uses) noexcept {
+        FieldValue value(NetAllocator());
+        value.kind = ValueKind::Float32;
+        value.float32 = priority;
+        write(actor, "replication.priority", value);
+        value.kind = ValueKind::UInt8;
+        value.unsignedInteger = interval;
+        write(actor, "replication.minInterval", value);
+        value.kind = ValueKind::Bool;
+        value.boolean = uses;
+        write(actor, "replication.distanceInterval", value);
+    };
+    const auto has = [&](ObjectHandle actor, float priority, uint8 interval, bool uses) noexcept {
+        const NetObjectSchedule now = bed.server.Server().ScheduleOf(bed.server.Find(actor));
+        return now.priority == priority && now.minInterval == interval && now.usesDistance == uses;
+    };
+    const ObjectHandle actor = bed.Spawn(0.0);
+    bed.Pass();
+    CHECK(has(actor, 1.0f, 1, true));
+    set(actor, 3.0f, 4, false);
+    bed.Pass();
+    CHECK((has(actor, 3.0f, 4, false) && bed.logs.errors == 0));
+    for (const float bad : {0.0f, -1.0f, platform::PlatformMath::Infinity<float>(),
+                            platform::PlatformMath::QuietNaN<float>()}) {
+        set(actor, bad, 0, true);
+        bed.Pass();
+        // 나머지는 새 값이고 0은 1과 같다.
+        CHECK((has(actor, 3.0f, 1, true) && bed.logs.errors == 1));
+    }
+
+    const ObjectHandle late = bed.Spawn(0.0, false);
+    set(late, -5.0f, 2, false);
+    bed.Share(late);
+    bed.Pass();
+    CHECK((has(late, 1.0f, 2, false) && bed.logs.errors == 1));
 }
 
 // 루트가 없으면 모두에게 가고 타입마다 한 번 알린다. 루트가 생기면 그 자리에서 재고, 잃으면

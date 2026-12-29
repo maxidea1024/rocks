@@ -2,6 +2,8 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
+#include <NetGame/NetGameStats.h>
+#include <stdio.h>
 
 // 패킷에 들어가지 않는 인자의 RPC가 두 엔진 사이를 오가는 것을 끝에서 끝까지
 // 본다(Docs/Design/GameNetworking 8.17절). 항목 하나하나의 규칙은 NetReplication의
@@ -97,6 +99,58 @@ TEST(NetGameRpcLarge_CallsArriveBothWays) {
     CHECK((games.ClientStats().Total(StatRpcLarge) == 1 &&
            games.ClientStats().Total(StatRpcConfirmed) == 3));
     CHECK((logs.errors == 0 && logs.warnings == 0 && logs.replicationWarnings == 0));
+}
+
+// 신뢰 메시지가 모든 패킷의 앞을 차지한다. 패킷만 한 RPC는 연결이 State를 먼저 쓰라는 부탁을 전해야
+// 간다(7.18절). 기다린 것은 net.priority.starved에 보인다.
+TEST(NetGameRpcLarge_WholePacketsAreAskedForThroughTheHost) {
+    SettingsTable settings;
+    settings.Set("net.reliable.tick_share", "100");
+    settings.Set("net.priority.starve_ticks", "1");
+    Games games(&settings.fixture.Context());
+    games.Join();
+    ObjectHandle busy[6];
+    for (ObjectHandle& actor : busy) {
+        actor = games.SpawnOwned();
+    }
+
+    const ObjectHandle quiet = games.SpawnOwned();
+    const auto spreads = [&](ObjectHandle actor) noexcept {
+        return games.LookHere(actor, [](RpcActor& value) noexcept { return value.spreads; });
+    };
+    const auto starvedNow = [&]() noexcept {
+        uint32 id = 0;
+        games.server.WithNetPlayer(0, [&](NetPlayer& who) noexcept { id = who.ConnectionId(); });
+        const NetConnection* found =
+            games.server.Host().ServerSession()->Endpoint().FindConnection(id);
+        CHECK(found != nullptr);
+        return found != nullptr ? found->Stats().Value(StatPriorityStarved) : -1.0;
+    };
+    for (int32 round = 0; round < 3; ++round) {
+        for (const ObjectHandle actor : busy) {
+            Spread(games, actor, round);
+        }
+    }
+
+    games.Run(20); // 메시지가 쌓였다
+    Spread(games, quiet, 7, 1'000);
+    double starved = 0.0;
+    uint32 frames = 0;
+    for (; frames < 2 * Second && spreads(quiet) == 0; ++frames) {
+        games.Step();
+        starved = starvedNow() > starved ? starvedNow() : starved;
+    }
+
+    printf("  the call took %u frames, starved %g\n", frames, starved);
+    uint32 left = 0;
+    for (const ObjectHandle actor : busy) {
+        left += 3 - spreads(actor);
+    }
+
+    CHECK((spreads(quiet) == 1 && frames < 30 && left >= 6 && starved >= 1.0));
+    CHECK(games.RunUntil([&]() noexcept { return IsIdle(games); }, 30 * Second));
+    games.Run(5);
+    CHECK(starvedNow() == 0.0);
 }
 
 TEST(NetGameRpcLarge_LossyConnectionsKeepTheOrder) {

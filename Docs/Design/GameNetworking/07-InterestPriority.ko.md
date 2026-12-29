@@ -98,7 +98,7 @@ wait           보낼 것이 된 뒤 기다린 패스 수. net.priority.starve_t
 | 40–70% | 2 tick | 30 Hz |
 | 70% 이상 | 4 tick | 15 Hz |
 
-- 단계 경계와 간격은 `net.lod.near`·`net.lod.mid`·`net.lod.intervals`로 바꾸고, 객체마다 `ActorReplication::distanceInterval`로 끌 수 있다(예: 발사체는 단계 없음). 간격의 상한은 255 tick이다. 소유자에게 가는 것과 필수 객체에는 거리 단계를 적용하지 않고 `minInterval`은 지킨다.
+- 단계 경계와 간격은 `net.lod.near`·`net.lod.mid`(반경에 대한 비율)와 `net.lod.near_interval`·`mid_interval`·`far_interval`(tick)로 바꾸고, 객체마다 `ActorReplication::distanceInterval`로 끌 수 있다(예: 발사체는 단계 없음). 간격의 상한은 255 tick이다. 소유자에게 가는 것과 필수 객체에는 거리 단계를 적용하지 않고 `minInterval`은 지킨다.
 - 단계가 낮아 건너뛴 객체는 그동안의 변경이 변경 순번에 쌓여 있다가 차례가 오면 한 번에 실린다(중간 값은 보내지 않는다).
 
 ## 7.8 delta 압축

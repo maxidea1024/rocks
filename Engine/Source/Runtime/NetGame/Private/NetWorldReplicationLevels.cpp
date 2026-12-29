@@ -365,7 +365,7 @@ Result<void> NetWorldReplication::StartPlaced(const PlacedLevel& entry, ObjectHa
         return done;
     }
 
-    interestSource_.SetRange(actor, object, settings.Value(), true);
+    interestSource_.ApplySettings(actor, object, settings.Value(), true);
 
     // 여기서부터 되돌리면 받는 쪽의 것이 끝난다. 못 한 것은 다음 Prepare의 Sweep이 잇는다. 명단은
     // 그 뒤에야 보낸다. 추가 block은 바로 가지만, 레코드는 받는 쪽의 확인이 온 뒤에 간다.

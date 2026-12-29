@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Platform/PlatformMath.h>
 #include <World/SceneComponent.generated.h>
@@ -500,6 +501,117 @@ TEST(NetHostViews_SettingsReachTheServer) {
         CHECK(seat.Sees(true, false, false));
         const NetInterestSettings now = NetReplicationSetting().interest;
         CHECK((now.cellSize == 1'000.0 && now.refineMs == 0 && now.leaveDelayMs == 0));
+    }
+}
+
+// 접속자가 조종하는 것과 카메라가 보는 것, 자기 PlayerController와 PlayerState, GameState가 먼저다.
+TEST(NetHostViews_WhatThePlayerNeedsGoesFirst) {
+    Watched seat;
+    NetServerReplication& replication = *seat.table.Host().ServerReplication();
+    const uint32 link = LinkAt(seat.table, 0);
+    const auto isFirst = [&](ObjectHandle actor) noexcept {
+        const NetObjectId id = replication.Find(actor);
+        CHECK(!id.IsNull());
+        return replication.IsRequiredFor(link, id);
+    };
+    CHECK(isFirst(seat.controller));
+    CHECK(isFirst(player::StateOf(seat.Here(), seat.controller)));
+    CHECK(isFirst(seat.Here().GetSubsystem<GameplayWorldSubsystem>()->GameStateHandle()));
+    seat.StartAt(0.0);
+    seat.table.Run(2);
+    CHECK(!isFirst(seat.near0));
+
+    const ObjectHandle pawn = seat.Body(0.0);
+    CHECK(seat.Here().With<Actor>(pawn,
+                                  [](Actor& value) noexcept { return value.SetReplicated(true); }));
+    seat.table.Run(2);
+    CHECK(!isFirst(pawn));
+    seat.Possess(pawn);
+    seat.table.Run(2);
+    CHECK(isFirst(pawn));
+    // 카메라가 옮겨 가는 동안에는 둘 다다.
+    seat.Look(seat.near0);
+    seat.table.Run(2);
+    CHECK((isFirst(seat.near0) && isFirst(pawn)));
+    seat.Look(seat.nearSide, 0.5);
+    seat.table.Run(2);
+    CHECK((isFirst(seat.near0) && isFirst(seat.nearSide)));
+    seat.table.Run(60);
+    CHECK((!isFirst(seat.near0) && isFirst(seat.nearSide)));
+}
+
+// 다른 플레이어의 PlayerController를 본다. 주인만 받는 것이므로 그 Pawn을 보는 것으로 친다.
+TEST(NetHostViews_WatchingAnotherPlayerWatchesTheirPawn) {
+    Watched seat;
+    PeerClient& peer = seat.table.Join(1);
+    REQUIRE(seat.table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    const ObjectHandle other = ControllerAt(seat.table, 1);
+    NetServerReplication& replication = *seat.table.Host().ServerReplication();
+    const uint32 link = LinkAt(seat.table, 0);
+    // 그 눈에서 재면 반경 밖이다. 고정되어야 남는다.
+    const ObjectHandle pawn = seat.Tiny(Away);
+    CHECK(seat.Here().With<PlayerController>(
+        other, [&](PlayerController& value) noexcept { return value.Possess(pawn); }));
+    seat.table.Run(2);
+    const usize warnings = seat.logs.warnings;
+    seat.Look(other);
+    seat.table.Run(LeaveFrames);
+    CHECK(replication.IsRequiredFor(link, replication.Find(pawn)));
+    CHECK((seat.IsNear(pawn) && seat.Sees(false, true, false)));
+    CHECK(!replication.IsRequiredFor(link, replication.Find(other)));
+    CHECK(replication.RecordState(link, replication.Find(pawn)) == NetRecordState::Present);
+    CHECK(replication.RecordState(link, replication.Find(other)) == NetRecordState::None);
+    CHECK((seat.logs.warnings == warnings && seat.logs.errors == 0));
+}
+
+// 보내는 간격의 설정도 다음 송신부터 쓴다. CVar가 있으면 그 값이다.
+TEST(NetHostViews_SendSettingsReachTheServer) {
+    for (const bool console : {false, true}) {
+        SettingsTable settings;
+        NetReplicationSettings given;
+        given.send.intervals[0] = 60;
+        Watched seat(given, console ? &settings.fixture.Context() : nullptr);
+        if (console) {
+            settings.Set("net.lod.near_interval", "60");
+        }
+
+        seat.StartAt(0.0);
+        seat.table.Run(20);
+        NetServerReplication& replication = *seat.table.Host().ServerReplication();
+        const NetObjectId id = replication.Find(seat.near0);
+        const uint32 link = LinkAt(seat.table, 0);
+        const auto countSent = [&](uint32 frames) noexcept {
+            uint32 sent = 0;
+            uint32 last = replication.SentRevision(link, id);
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                MoveActor(seat.Here(), seat.near0, Vec3d(1.0 + frame % 7, 0.0, 0.0));
+                seat.table.Step();
+                const uint32 now = replication.SentRevision(link, id);
+                sent += now != last ? 1 : 0;
+                last = now;
+            }
+
+            return sent;
+        };
+        const uint32 slow = countSent(120);
+        CHECK((slow >= 1 && slow <= 3));
+        if (!console) {
+            continue;
+        }
+
+        settings.Set("net.lod.near_interval", "1");
+        CHECK(countSent(60) >= 50);
+        settings.Set("net.lod.near", "0.25");
+        settings.Set("net.lod.mid", "0.5");
+        settings.Set("net.lod.mid_interval", "3");
+        settings.Set("net.lod.far_interval", "9");
+        settings.Set("net.priority.create_boost", "4");
+        settings.Set("net.priority.rpc_boost", "5");
+        settings.Set("net.priority.starve_ticks", "6");
+        const NetSendSettings now = NetReplicationSetting().send;
+        CHECK((now.nearShare == 0.25 && now.midShare == 0.5 && now.intervals[0] == 1));
+        CHECK((now.intervals[1] == 3 && now.intervals[2] == 9 && now.createBoost == 4.0));
+        CHECK((now.rpcBoost == 5.0 && now.starvePasses == 6));
     }
 }
 

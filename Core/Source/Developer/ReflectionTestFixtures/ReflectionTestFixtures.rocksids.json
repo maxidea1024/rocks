@@ -5179,6 +5179,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBulk::load",
+      "id": "a6ee6e5e4f9144a595b4baea77a188d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBulk::secret",
+      "id": "cdeaf98c16404b84aaac6d897384d264",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBulk::stamp",
+      "id": "e08666f55e574aca9d81bfeece1c185c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedCargo::weight",
       "id": "aa49c42714b14a678bdd0625fc6a20d8",
       "aliases": [],
@@ -9859,6 +9880,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedBits",
       "id": "d605124782a74173896cdb1d34b53792",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedBulk",
+      "id": "5712311047924aa09d08182ebc75ce05",
       "aliases": [],
       "retired": false
     },

@@ -984,6 +984,18 @@ bool NetRpcOutbox::HasCalls(uint32 connection, uint32 index) const noexcept {
     return stream != nullptr && !stream->IsEmpty();
 }
 
+bool NetRpcOutbox::HasReliable(uint32 connection, uint32 index) const noexcept {
+    bool isFound = false;
+    if (const Stream* stream = FindStream(connection, index); stream != nullptr) {
+        stream->VisitReady([&](uint32) noexcept {
+            isFound = true;
+            return false;
+        });
+    }
+
+    return isFound;
+}
+
 void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
     replication_->RequireNotSending();
     nowNs_ = nowNs;
@@ -1247,8 +1259,9 @@ bool NetRpcOutbox::OnMessageDelivered(uint32 connection, uint32 sequence) noexce
 }
 
 NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitWriter& writer,
-                                        usize maxItems, uint32 tailBits) noexcept {
+                                        usize maxItems, uint32 tailBits, usize maxBits) noexcept {
     Batch batch;
+    const usize start = writer.BitPosition();
     Stream* stream = FindStream(connection, index);
     if (stream == nullptr || stream->IsEmpty()) {
         return batch;
@@ -1267,10 +1280,14 @@ NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitW
             WriteRpcBits(writer, entry.call->bits.View(), item.length);
         }
 
-        if (writer.HasOverflowed() || writer.RemainingBits() < tailBits) {
+        const bool isFull = writer.HasOverflowed() || writer.RemainingBits() < tailBits;
+        const bool isCut = !isFull && writer.BitPosition() - start > maxBits;
+        if (isFull || isCut) {
             writer.RollBack(mark);
             batch.left = true;
+            batch.isCut = batch.isCut || isCut;
             batch.headLeft = batch.headLeft || (reliable && batch.count == 0);
+            batch.isUnreliableLeft = batch.isUnreliableLeft || (!reliable && at == 0);
             return false;
         }
 
@@ -1287,6 +1304,7 @@ NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitW
         }
     }
 
+    batch.bits = writer.BitPosition() - start;
     return batch;
 }
 

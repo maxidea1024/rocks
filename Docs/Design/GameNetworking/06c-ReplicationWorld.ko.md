@@ -224,7 +224,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 빠지고, 그때도 `SubobjectRemoved`를 알린다.
 - 끝냈거나 포기한 Actor의 설정을 편집 화면에서 켜도 복제하지 않는다. 다시 켜는 것은 `SetReplicated(true)`뿐이다. 까닭은 `net.object`가 보여 준다(NW6d6).
 - 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 서버가 옮기는 레벨에 배치된 Actor도 같다(6.50절).
-- `cullDistance`는 `Spatial`이 쓴다(7.14절). `priority`와 `minInterval`은 NW8d부터 쓴다(7b장). NW8e 전의 `Custom`은 소유 연결에만 가고 World마다 한 번 오류를 남긴다. 모두에게 보내면 감추려던 것이 샌다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
+- `cullDistance`는 `Spatial`이 쓴다(7.14절). `priority`·`minInterval`·`distanceInterval`은 7.18·7.19절이 쓴다. NW8e 전의 `Custom`은 소유 연결에만 가고 World마다 한 번 오류를 남긴다. 모두에게 보내면 감추려던 것이 샌다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
 
 **타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입(복제할 수 없는 필드나 RPC의 인자)이 하나라도 있으면 표 전체의 실패이고 복제를 열지 않는다. 까닭은 타입마다 로그에 남기고, 고칠 것이 한 번에 보이게 끝까지 살핀다. 빼고 열면 두 쪽이 똑같이 빼므로 접속은 되고, 그 클래스의 복제만 조용히 사라진다. 메모리가 없어 만들지 못한 것도 표 전체의 실패다. 표에 없는 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 시간은 World를 열 때 한 번이고 로그로 남긴다. SandboxServer(Debug, 클래스 39개, 다른 빌드로 CPU가 100%인 기계)에서 다섯 번 잰 값은 0.71·0.71·0.73·1.38·7.66 ms다.
 

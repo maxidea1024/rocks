@@ -40,7 +40,7 @@ public:
     // 없는 연결이면 아무것도 하지 않는다.
     void RemoveConnection(uint32 connection) noexcept;
 
-    // 이 연결의 시점과 고정을 지금 것으로 바꾼다. shown은 로그에 적을 번호다.
+    // 이 연결의 시점과 고정, 먼저 보낼 시점 대상을 지금 것으로 바꾼다. shown은 로그에 적을 번호다.
     void Sync(uint32 connection, ObjectHandle controller, uint32 shown) noexcept;
 
     // NetHost의 AddView, SetView, RemoveView다. 연결이 0이면 NotFound다.

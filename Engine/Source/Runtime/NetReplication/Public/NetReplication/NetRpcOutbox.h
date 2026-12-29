@@ -216,8 +216,11 @@ private:
     // 레코드 하나에 실은 결과다.
     struct Batch {
         usize count = 0;
-        bool left = false;     // 자리가 모자라 남은 것이 있다
-        bool headLeft = false; // 신뢰 RPC를 하나도 싣지 못했다
+        usize bits = 0;
+        bool left = false;             // 자리가 모자라 남은 것이 있다
+        bool isCut = false;            // 그 가운데 maxBits 때문인 것이 있다
+        bool headLeft = false;         // 신뢰 RPC를 하나도 싣지 못했다
+        bool isUnreliableLeft = false; // 비신뢰 RPC를 하나도 싣지 못했다
     };
 
     // 아래는 복제가 부른다.
@@ -244,9 +247,12 @@ private:
     void ConfirmSealed(uint32 connection, uint32 index) noexcept;
     // 흐름에 남은 것이 있는지다. 가는 중인 것과 빈 순번도 센다.
     bool HasCalls(uint32 connection, uint32 index) const noexcept;
-    // 실을 수 있는 만큼 싣는다. 신뢰 RPC는 maxItems개까지다. 뒤에 tailBits가 더 들어가게 남긴다.
+    // 지금 실을 수 있는 신뢰 RPC가 있는지다.
+    bool HasReliable(uint32 connection, uint32 index) const noexcept;
+    // 실을 수 있는 만큼 maxBits까지 싣는다. 신뢰 RPC는 maxItems개까지다. 뒤에 tailBits가 더
+    // 들어가게 남긴다.
     Batch Write(uint32 connection, uint32 index, NetBitWriter& writer, usize maxItems,
-                uint32 tailBits) noexcept;
+                uint32 tailBits, usize maxBits) noexcept;
 
     usize WrittenCount() const noexcept {
         return written_.Size();

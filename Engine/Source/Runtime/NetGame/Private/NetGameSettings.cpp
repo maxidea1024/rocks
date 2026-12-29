@@ -172,6 +172,54 @@ constinit CVar<int32> InterestLeaveDelayVar =
               "actor at the edge from being created again and again.")
         .Range(0, 30'000)
         .Clamp();
+constinit CVar<double> LodNearVar =
+    cvar::Var("net.lod.near", Defaults.send.nearShare)
+        .Help("Share of its cull distance up to which an actor is sent every "
+              "net.lod.near_interval ticks. 1 sends every actor that often.")
+        .Range(0.0, 1.0)
+        .Clamp();
+constinit CVar<double> LodMidVar =
+    cvar::Var("net.lod.mid", Defaults.send.midShare)
+        .Help(
+            "Share of its cull distance up to which an actor is sent every net.lod.mid_interval "
+            "ticks. Farther ones are sent every net.lod.far_interval ticks. Has no effect when it "
+            "is not above net.lod.near.")
+        .Range(0.0, 1.0)
+        .Clamp();
+constinit CVar<int32> LodNearIntervalVar =
+    cvar::Var("net.lod.near_interval", static_cast<int32>(Defaults.send.intervals[0]))
+        .Help("Server ticks between two updates of an actor that is near a player, or that every "
+              "client receives at any distance.")
+        .Range(1, 255)
+        .Clamp();
+constinit CVar<int32> LodMidIntervalVar =
+    cvar::Var("net.lod.mid_interval", static_cast<int32>(Defaults.send.intervals[1]))
+        .Help("Server ticks between two updates of an actor at a middle distance.")
+        .Range(1, 255)
+        .Clamp();
+constinit CVar<int32> LodFarIntervalVar =
+    cvar::Var("net.lod.far_interval", static_cast<int32>(Defaults.send.intervals[2]))
+        .Help("Server ticks between two updates of an actor that is far from a player.")
+        .Range(1, 255)
+        .Clamp();
+constinit CVar<double> PriorityCreateBoostVar =
+    cvar::Var("net.priority.create_boost", Defaults.send.createBoost)
+        .Help("How much earlier an actor that a client does not have yet is sent when the "
+              "bandwidth runs out. 1 treats it like the others.")
+        .Range(0.01, 100.0)
+        .Clamp();
+constinit CVar<double> PriorityRpcBoostVar =
+    cvar::Var("net.priority.rpc_boost", Defaults.send.rpcBoost)
+        .Help("How much earlier an actor with a reliable RPC is sent when the bandwidth runs out. "
+              "1 treats it like the others.")
+        .Range(0.01, 100.0)
+        .Clamp();
+constinit CVar<int32> PriorityStarveVar =
+    cvar::Var("net.priority.starve_ticks", static_cast<int32>(Defaults.send.starvePasses))
+        .Help("Server ticks after which an actor that waits to be sent moves ahead quickly. "
+              "net.priority.starved counts the actors that waited longer.")
+        .Range(1, 10'000)
+        .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
         .Help("Mark the length of every replicated record so that a serializer that reads less or "
@@ -222,6 +270,12 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
                                       RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcMaxLargeBytesVar,
                                       RpcUnreliableLifeVar, InterestCellSizeVar, InterestRefineVar,
                                       InterestLeaveDelayVar);
+    }
+
+    if (registered) {
+        registered = context.Register(LodNearVar, LodMidVar, LodNearIntervalVar, LodMidIntervalVar,
+                                      LodFarIntervalVar, PriorityCreateBoostVar,
+                                      PriorityRpcBoostVar, PriorityStarveVar);
     }
 
     if (!registered) {
@@ -302,6 +356,14 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.interest.cellSize = InterestCellSizeVar.Get();
     settings.interest.refineMs = static_cast<uint32>(InterestRefineVar.Get());
     settings.interest.leaveDelayMs = static_cast<uint32>(InterestLeaveDelayVar.Get());
+    settings.send.nearShare = LodNearVar.Get();
+    settings.send.midShare = LodMidVar.Get();
+    settings.send.intervals[0] = static_cast<uint8>(LodNearIntervalVar.Get());
+    settings.send.intervals[1] = static_cast<uint8>(LodMidIntervalVar.Get());
+    settings.send.intervals[2] = static_cast<uint8>(LodFarIntervalVar.Get());
+    settings.send.createBoost = PriorityCreateBoostVar.Get();
+    settings.send.rpcBoost = PriorityRpcBoostVar.Get();
+    settings.send.starvePasses = static_cast<uint32>(PriorityStarveVar.Get());
     settings.rpc.defaultRate = RpcRateVar.Get();
     settings.rpc.defaultBurst = static_cast<uint32>(RpcBurstVar.Get());
     settings.rpc.maxPerSecond = RpcMaxPerSecondVar.Get();

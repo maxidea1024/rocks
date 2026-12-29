@@ -203,7 +203,7 @@ Result<void> NetWorldReplication::RegisterCompanion(ObjectHandle actor) noexcept
     }
 
     if (done) {
-        interestSource_.SetRange(actor, registered.Value(), settings.Value(), true);
+        interestSource_.ApplySettings(actor, registered.Value(), settings.Value(), true);
         auto followed = FollowAudience(actor, registered.Value());
         done = followed ? Result<void>::Success() : Result<void>::Failure(followed.Error());
     }
@@ -265,7 +265,7 @@ void NetWorldReplication::SyncCompanion(ObjectHandle actor, NetObjectId object) 
     // 자기 설정은 붙은 곳이 없을 때 쓴다.
     if (auto settings =
             world_.With<Actor>(actor, [](Actor& value) noexcept { return value.Replication(); })) {
-        interestSource_.SetRange(actor, object, settings.Value(), false);
+        interestSource_.ApplySettings(actor, object, settings.Value(), false);
     }
 
     placements_.MarkChanged(actor);

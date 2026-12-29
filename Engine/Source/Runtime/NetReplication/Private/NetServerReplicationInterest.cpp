@@ -1,4 +1,7 @@
+#include "NetReplicationLog.h"
+
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 
@@ -115,8 +118,36 @@ bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) con
     return false;
 }
 
+void NetServerReplication::CheckRequired(Connection& connection) noexcept {
+    connection.checksRequired = false;
+    for (uint32 index = 1; !connection.isToldRequired && index < slots_.Size(); ++index) {
+        const Slot& slot = slots_[index];
+        if (slot.state != SlotState::Live || !IsRequired(slot, connection, index) ||
+            LetsThrough(AudienceOf(slot), connection.number)) {
+            continue;
+        }
+
+        connection.isToldRequired = true;
+        Log::Warning(
+            LogNetRepl,
+            "Connection {Connection} needs object {Index} of {Type}, which it controls, "
+            "watches or always receives, but the {Gate} of the object keeps it away",
+            LogNumberOf(connection.number), index,
+            table_->At(slot.parts[0].schema)->Schema().Name(),
+            slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection.number
+                ? StringView("owner-only filter (or a custom filter that is not available)")
+                : StringView("group"));
+    }
+}
+
 void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     RequireNotSending();
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (connection && connection->checksRequired) {
+            CheckRequired(*connection);
+        }
+    }
+
     interest_.Judge(pass, Gates(*this));
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (!connections_[number - 1]) {

@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <NetBase/NetMemory.h>
 #include <NetSocket/NetConditionSimulator.h>
@@ -474,6 +475,142 @@ TEST(NetConnection_FollowsTheClientToANewAddress) {
     CHECK(pair.client.intact && pair.client.closed == 0 && pair.server.closed == 0);
     // 클라이언트에게 서버의 주소는 그대로다.
     CHECK(pair.bed.ClientConnection(0)->Stats().Total(StatPathMigrated) == 0);
+}
+
+// 서버가 매 tick 신뢰 메시지와 번호가 늘어나는 frame을 함께 보낸다. 받는 쪽은 그 순서를 적는다.
+struct Orderly final : public NetConnectionClient {
+    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept override {
+        ++frames;
+        framesFirst += messages < frames ? 1 : 0;
+        return NetFrameOutcome::Accepted;
+    }
+
+    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+        ++messages;
+        messagesFirst += frames < messages ? 1 : 0;
+        return NetFrameOutcome::Accepted;
+    }
+
+    bool WantsWholePacket(NetConnection&) noexcept override {
+        ++asked;
+        return isWhole;
+    }
+
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
+        if (!isSending) {
+            return false;
+        }
+
+        ++writes;
+        whole += packet.RemainingContentBytes() >= NetGuaranteedContentBytes ? 1 : 0;
+        const usize size = frameBytes < packet.RemainingContentBytes()
+                               ? frameBytes
+                               : packet.RemainingContentBytes();
+        NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Datagram);
+        for (usize byte = 0; byte < size; ++byte) {
+            bits.WriteBits(1, 8);
+        }
+
+        packet.Track({.kind = 1});
+        CHECK(packet.EndFrame());
+        if (closes) {
+            connection.Close(NetCloseReason::Kicked);
+        }
+
+        return hasMore;
+    }
+
+    void OnPacketFate(NetConnection&, const NetPacketFate&) noexcept override {
+    }
+
+    void OnStateChanged(NetConnection&, NetConnectionState state) noexcept override {
+        closed += state == NetConnectionState::Closed ? 1 : 0;
+    }
+
+    usize frameBytes = 8;
+    uint32 frames = 0;
+    uint32 messages = 0;
+    // 한 패킷에서 그것이 먼저 온 수다.
+    uint32 framesFirst = 0;
+    uint32 messagesFirst = 0;
+    uint32 asked = 0;
+    uint32 writes = 0;
+    uint32 whole = 0;
+    uint32 closed = 0;
+    bool isWhole = false;
+    bool isSending = false;
+    bool hasMore = false;
+    bool closes = false;
+};
+
+struct OrderlyPair {
+    OrderlyPair() noexcept {
+        REQUIRE((bed.TryInitialize({}, server, client) && bed.TryConnectAll()));
+        REQUIRE(bed.RunUntil(
+            [this]() noexcept {
+                const NetConnection* mine = bed.ClientConnection(0);
+                return bed.Server().FindConnection(1) != nullptr && mine != nullptr &&
+                       mine->State() == NetConnectionState::Open;
+            },
+            6 * TicksPerSecond));
+    }
+
+    // tick마다 100 byte 메시지 하나와 frame 하나를 보낸다.
+    void Run(uint32 ticks) noexcept {
+        server.isSending = true;
+        const uint8 bytes[100] = {};
+        for (uint32 tick = 0; tick < ticks; ++tick) {
+            REQUIRE(bed.Server().FindConnection(1)->TrySendMessage(Span<const uint8>(bytes)));
+            bed.Run(1);
+        }
+    }
+
+    Orderly server;
+    Orderly client;
+    NetConnectionBed bed; // 위의 것보다 먼저 없어진다
+};
+
+// 메시지가 앞이고, WantsWholePacket이 참이면 frame이 앞이다. 남은 자리에는 메시지가 함께 실린다.
+TEST(NetMessage_WholePacketsComeBeforeMessages) {
+    for (const bool isWhole : {false, true}) {
+        OrderlyPair pair;
+        pair.server.isWhole = isWhole;
+        pair.Run(60);
+        pair.bed.Run(10);
+        CHECK((pair.server.asked != 0 && pair.client.messages == 60 && pair.client.frames >= 60));
+        if (isWhole) {
+            CHECK((pair.server.whole == pair.server.writes && pair.client.messagesFirst == 0));
+            CHECK(pair.client.framesFirst >= 55);
+        } else {
+            CHECK((pair.server.whole < 15 && pair.client.framesFirst <= pair.client.frames - 60));
+        }
+    }
+}
+
+// 큰 것을 먼저 실어 자리가 없어도 메시지는 다음 패킷에 간다. 메시지의 몫도 그대로 센다.
+TEST(NetMessage_WholePacketsDoNotLoseMessages) {
+    OrderlyPair pair;
+    pair.server.isWhole = true;
+    pair.server.frameBytes = 1'000;
+    pair.server.hasMore = true;
+    pair.Run(60);
+    // 언제나 frame이 앞이고 더 있다고 답해도 남은 자리에 메시지가 실린다. 한 패킷에 하나쯤이다.
+    CHECK((pair.server.whole == pair.server.writes && pair.client.messages >= 25));
+    pair.server.isWhole = false;
+    pair.server.hasMore = false;
+    pair.bed.Run(60);
+    CHECK(pair.client.messages == 60);
+}
+
+// WriteFrames가 연결을 닫으면 그 뒤에 메시지를 싣지 않는다.
+TEST(NetMessage_ClosingWhileWritingAWholePacketEndsIt) {
+    OrderlyPair pair;
+    pair.server.isWhole = true;
+    pair.server.closes = true;
+    pair.Run(1);
+    pair.bed.Run(10);
+    CHECK((pair.server.writes == 1 && pair.client.messages == 0));
+    CHECK(pair.client.closed == 1);
 }
 
 } // namespace net_message_tests_file

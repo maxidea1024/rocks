@@ -124,10 +124,22 @@ void NetServerViews::Sync(uint32 connection, ObjectHandle controller, uint32 sho
     const auto indexOf = [this](ObjectHandle actor) noexcept {
         return replication_.Find(actor).Index();
     };
-    const uint32 pins[] = {indexOf(viewer.pawn), indexOf(viewer.target), indexOf(viewer.outgoing),
+    // 다른 Controller를 보면 보이는 것은 그 Pawn이다. Controller는 주인만 받으므로 필수로 삼으면
+    // 언제나 막힌다.
+    const auto subjectOf = [this](ObjectHandle actor) noexcept {
+        const auto pawn = world_.With<Controller>(
+            actor, [](Controller& value) noexcept { return value.PawnHandle(); });
+        return pawn ? pawn.Value() : actor;
+    };
+    const ObjectHandle target = subjectOf(viewer.target);
+    const ObjectHandle outgoing = subjectOf(viewer.outgoing);
+    const uint32 pins[] = {indexOf(viewer.pawn), indexOf(target), indexOf(outgoing),
                            indexOf(viewer.base)};
     static_assert(sizeof(pins) / sizeof(pins[0]) <= NetMaxInterestPins);
     replication_.Interest().SetPins(connection, Span<const uint32>(pins));
+    const NetObjectId targets[] = {replication_.Find(target), replication_.Find(outgoing)};
+    static_assert(sizeof(targets) / sizeof(targets[0]) <= NetMaxViewTargets);
+    replication_.SetViewTargets(connection, Span<const NetObjectId>(targets));
 
     InlineArray<Vec3d, NetMaxInterestViews> views;
     static_assert(MaxOwnViews + NetMaxAddedViews <= NetMaxInterestViews);

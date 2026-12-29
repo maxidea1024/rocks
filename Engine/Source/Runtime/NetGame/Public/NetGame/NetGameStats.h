@@ -23,6 +23,10 @@ extern ROCKS_NETGAME_API constinit NetStat StatInitialSyncObjects;
 extern ROCKS_NETGAME_API constinit NetStat StatInitialSyncBlocked;
 extern ROCKS_NETGAME_API constinit NetStat StatInitialSyncTimeouts;
 
+// 이 접속자에게 보낼 것 가운데 net.priority.starve_ticks보다 오래 기다린 객체의 수다. 0이 아니면
+// 회선이나 net.rate.max가 모자라거나 priority를 잘못 준 것이다.
+extern ROCKS_NETGAME_API constinit NetStat StatPriorityStarved;
+
 // 끝점을 만들기 전에 부른다. NetHost가 부르고, 다시 불러도 된다. 오류: OutOfMemory.
 ROCKS_NETGAME_API Result<void> TryRegisterNetGameStats() noexcept;
 

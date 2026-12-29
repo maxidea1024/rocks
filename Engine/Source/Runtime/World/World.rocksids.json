@@ -192,6 +192,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ActorReplication::distanceInterval",
+      "id": "5671375dba1743698c1f4c622409c4f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ActorReplication::enabled",
       "id": "ca3d71d0a71c413b98b30ee524476088",
       "aliases": [],

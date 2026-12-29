@@ -1,5 +1,6 @@
 #include "NetFieldReports.h"
 #include "NetReplicationLog.h"
+#include "NetSendOrder.h"
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
@@ -7,6 +8,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcOutbox.h>
@@ -92,6 +94,11 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return Result<void>::Failure(reports.Error());
     }
 
+    auto queue = UniquePtr<NetSendQueue>::TryMake(NetAllocator());
+    if (!queue) {
+        return Result<void>::Failure(queue.Error());
+    }
+
     auto levels = UniquePtr<NetServerLevels>::TryMake(NetAllocator(), *this);
     if (!levels) {
         return Result<void>::Failure(levels.Error());
@@ -131,6 +138,7 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     sumReferences_ = Move(sums.Value());
     meter_ = Move(meter.Value());
     missingTargets_ = Move(reports.Value());
+    queue_ = Move(queue.Value());
     levels_ = Move(levels.Value());
     rpcs_ = Move(rpcs.Value());
     maxObjects_ = desc.maxObjects;
@@ -178,6 +186,12 @@ Result<void> NetServerReplication::TryCover(Connection& connection, uint32 slotC
         }
     }
 
+    while (connection.waitingSince.Size() < slotCount) {
+        if (auto pushed = connection.waitingSince.TryPushBack(0); !pushed) {
+            return pushed;
+        }
+    }
+
     const usize pages = (slotCount + PageRecords - 1) / PageRecords;
     while (connection.pages.Size() < pages) {
         auto page = UniquePtr<Page>::TryMake(NetAllocator());
@@ -204,6 +218,10 @@ Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
     }
 
     if (auto covered = interest_.TryCover(slotCount); !covered) {
+        return covered;
+    }
+
+    if (auto covered = queue_->TryCover(slotCount); !covered) {
         return covered;
     }
 
@@ -347,6 +365,7 @@ bool NetServerReplication::IsValidDesc(const NetObjectDesc& desc) const noexcept
            (desc.owner == 0 || ConnectionOf(desc.owner) != nullptr) &&
            (desc.controller == 0 || ConnectionOf(desc.controller) != nullptr) &&
            (desc.group.IsNull() || groups_.Contains(desc.group)) && desc.origin.IsValid() &&
+           IsValidSchedule(desc.schedule) &&
            (!desc.origin.companion || desc.subobjects.Size() == 1);
 }
 
@@ -372,7 +391,14 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
     }
 
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (connections_[number - 1] && InScope(index, number)) {
+        if (!connections_[number - 1]) {
+            continue;
+        }
+
+        Connection& connection = *connections_[number - 1];
+        connection.checksRequired =
+            connection.checksRequired || IsRequired(slots_[index], connection, index);
+        if (InScope(index, number)) {
             Enter(number, index);
         }
     }
@@ -417,6 +443,7 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
     slot.state = SlotState::Live;
     slot.filter = desc.filter;
     slot.required = desc.required;
+    slot.schedule = desc.schedule;
     // 레벨에 놓인 객체를 받는 쪽에서 지우면 되살릴 길이 없다.
     slot.keepWhenOutOfScope = desc.keepWhenOutOfScope || slot.level != 0;
     slot.keptWhenDying = false;
@@ -942,6 +969,7 @@ void NetServerReplication::Rescope(uint32 connection, uint32 index, bool reveale
         return;
     }
 
+    target.checksRequired = target.checksRequired || IsRequired(slot, target, index);
     interest_.NoteOpened(connection, index);
     if (inScope) {
         Enter(connection, index);
@@ -995,6 +1023,65 @@ Result<void> NetServerReplication::SetController(NetObjectId id, uint32 connecti
     }
 
     return Result<void>::Success();
+}
+
+bool NetServerReplication::IsValidSchedule(const NetObjectSchedule& schedule) noexcept {
+    return math::IsFinite(schedule.priority) && schedule.priority > 0.0f &&
+           schedule.minInterval != 0;
+}
+
+NetObjectSchedule NetServerReplication::ScheduleOf(NetObjectId id) const noexcept {
+    return IsRegistered(id) ? slots_[id.Index()].schedule : NetObjectSchedule{};
+}
+
+Result<void> NetServerReplication::SetSchedule(NetObjectId id,
+                                               const NetObjectSchedule& schedule) noexcept {
+    RequireNotSending();
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr || !IsValidSchedule(schedule)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    slot->schedule = schedule;
+    return Result<void>::Success();
+}
+
+void NetServerReplication::SetViewTargets(uint32 connection,
+                                          Span<const NetObjectId> targets) noexcept {
+    RequireNotSending();
+    Connection* target = ConnectionOf(connection);
+    if (target == nullptr) {
+        return;
+    }
+
+    uint32 before[NetMaxViewTargets] = {};
+    uint32 count = 0;
+    bool isChanged = false;
+    for (uint32 at = 0; at < NetMaxViewTargets; ++at) {
+        before[at] = target->viewTargets[at];
+        target->viewTargets[at] = 0;
+    }
+
+    for (const NetObjectId id : targets) {
+        if (IsRegistered(id) && count < NetMaxViewTargets) {
+            target->viewTargets[count++] = id.Index();
+        }
+    }
+
+    for (uint32 at = 0; at < NetMaxViewTargets; ++at) {
+        isChanged = isChanged || before[at] != target->viewTargets[at];
+    }
+
+    // 보낼 것이 있으면 새 갈래로 옮긴다.
+    for (uint32 at = 0; isChanged && at < NetMaxViewTargets; ++at) {
+        for (const uint32 index : {before[at], target->viewTargets[at]}) {
+            if (index != 0) {
+                Refresh(*target, index);
+            }
+        }
+    }
+
+    target->checksRequired = target->checksRequired || isChanged;
 }
 
 Result<NetGroupId> NetServerReplication::AddGroup(StringView name) noexcept {
@@ -1543,6 +1630,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     made.Value()->firstPacket = firstPacket;
     made.Value()->number = number;
     made.Value()->serial = ++lastConnectionSerial_;
+    made.Value()->checksRequired = true;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(index, number)) {
@@ -1583,6 +1671,7 @@ void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
         }
     }
 
+    queueConnection_ = queueConnection_ == connection ? 0 : queueConnection_;
     levels_->RemovePeer(connection);
     groups_.RemoveConnection(connection);
     interest_.RemoveConnection(connection);
@@ -1800,16 +1889,37 @@ void NetServerReplication::Refresh(Connection& connection, uint32 index) noexcep
     SetPending(connection, index, CanSend(record, index));
 }
 
+bool NetServerReplication::IsRequired(const Slot& slot, const Connection& connection,
+                                      uint32 index) noexcept {
+    bool isRequired = slot.required == NetRequired::All || slot.controller == connection.number ||
+                      (slot.required == NetRequired::Owner && slot.owner == connection.number);
+    for (const uint32 target : connection.viewTargets) {
+        isRequired = isRequired || target == index;
+    }
+
+    return isRequired;
+}
+
 void NetServerReplication::SetPending(Connection& connection, uint32 index, bool on) noexcept {
     const Record& record = RecordOf(connection, index);
-    const Phase phase = record.state == NetRecordState::Destroying ? Phase::Destroy
-                        : record.large                             ? Phase::Large
-                        : slots_[index].required                   ? Phase::Required
-                                                                   : Phase::Rest;
+    const Phase phase = record.state == NetRecordState::Destroying     ? Phase::Destroy
+                        : record.large                                 ? Phase::Large
+                        : IsRequired(slots_[index], connection, index) ? Phase::Required
+                                                                       : Phase::Rest;
     const uint64 bit = uint64{1} << (index % PendingBits);
+    bool wasOn = false;
     for (usize number = 0; number < PhaseCount; ++number) {
         uint64& word = connection.pending[number].bits[index / PendingBits];
+        wasOn = wasOn || (word & bit) != 0;
         word = on && number == static_cast<usize>(phase) ? word | bit : word & ~bit;
+    }
+
+    if (on && !wasOn && !isLosing_) {
+        connection.waitingSince[index] = static_cast<uint16>(revision_);
+    }
+
+    if (on && phase == Phase::Rest && queueConnection_ == connection.number) {
+        queueConnection_ = 0; // 이미 정한 순서에 없을 수 있다
     }
 }
 
@@ -1834,6 +1944,19 @@ void NetServerReplication::Pause(Connection& connection, uint32 index) noexcept 
     record.paused = true;
     rpcs_->Suspend(connection.number, index, NetRpcDrop::OutOfScope);
     EndInitial(connection, record);
+}
+
+bool NetServerReplication::IsRequiredFor(uint32 connection, NetObjectId id) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    return target != nullptr && IsRegistered(id) &&
+           IsRequired(slots_[id.Index()], *target, id.Index());
+}
+
+uint32 NetServerReplication::SentRevision(uint32 connection, NetObjectId id) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    const Record* record =
+        target != nullptr && IsRegistered(id) ? FindRecord(*target, id.Index()) : nullptr;
+    return record != nullptr ? record->sent : 0;
 }
 
 NetRecordState NetServerReplication::RecordState(uint32 connection, NetObjectId id) const noexcept {

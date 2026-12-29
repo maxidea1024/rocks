@@ -592,6 +592,7 @@ void NetServerHost::Send() noexcept {
 void NetServerHost::Replicate() noexcept {
     const NetReplicationSettings settings = shared_.Replication();
     replication_->Replication().Interest().SetSettings(settings.interest);
+    replication_->Replication().SetSendSettings(settings.send);
     replication_->Prepare();
     for (const Entry& entry : players_) {
         SyncPlayer(entry);
@@ -749,7 +750,20 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
 
 bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
     const uint32 link = ReplicationLinkOf(player.Id());
-    return link != 0 && replication_->WriteState(link, packet);
+    if (link == 0) {
+        player.Connection().Stats().Set(StatPriorityStarved, 0); // 앞 World의 것이 남지 않게 한다
+        return false;
+    }
+
+    const bool hasMore = replication_->WriteState(link, packet);
+    player.Connection().Stats().Set(StatPriorityStarved,
+                                    replication_->Replication().StarvedCount(link));
+    return hasMore;
+}
+
+bool NetServerHost::WantsWholePacket(NetSessionPlayer& player) noexcept {
+    const uint32 link = ReplicationLinkOf(player.Id());
+    return link != 0 && replication_->Replication().WantsWholePacket(link);
 }
 
 NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,

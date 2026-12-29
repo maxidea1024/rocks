@@ -76,6 +76,12 @@ public:
         return false;
     }
 
+    // 다음 패킷에서 신뢰 메시지보다 WriteFrames를 먼저 부를지다. 빈 패킷에만 들어가는 것이 메시지에
+    // 밀렸을 때 참이다. 남은 자리에는 메시지가 실린다. 언제나 참이면 메시지가 굶는다.
+    virtual bool WantsWholePacket(NetConnection&) noexcept {
+        return false;
+    }
+
     // 상대가 TrySendMessage로 보낸 메시지다. 보낸 순서대로 하나도 빠짐없이 온다. message는 이
     // 호출 동안만 유효하다. Retry면 상대가 다시 보낼 때 같은 메시지가 다시 오고, 그때까지 뒤의
     // 메시지도 기다린다.

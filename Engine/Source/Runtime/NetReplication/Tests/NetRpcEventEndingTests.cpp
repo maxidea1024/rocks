@@ -238,7 +238,7 @@ TEST(NetRpcEnding_OtherRecordsDoNotHideACrowdedCall) {
     LogCounter logs(types.allocator);
     RpcEventBed bed(types);
     auto busy = bed.server.Make<RpcEvents>();
-    CHECK(bed.server.replication.Register({.root = busy.Handle(), .required = true},
+    CHECK(bed.server.replication.Register({.root = busy.Handle(), .required = NetRequired::All},
                                           bed.server.context));
     auto root = bed.server.Make<ReplicatedInventory>();
     auto part = bed.server.Make<RpcEvents>();

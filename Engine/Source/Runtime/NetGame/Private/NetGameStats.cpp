@@ -57,13 +57,20 @@ constinit NetStat StatInitialSyncTimeouts{"net.session.initial_sync.timeouts",
                                           NetStatAlways,
                                           NetStatUnit::Count,
                                           "Players removed because they did not start in time"};
+constinit NetStat StatPriorityStarved{
+    "net.priority.starved",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects that waited longer than net.priority.starve_ticks to be sent, as of the last packet"};
 
 Result<void> TryRegisterNetGameStats() noexcept {
-    NetStat* const stats[] = {&StatTickMeasuredHz,      &StatTickDurationMs,
-                              &StatTickDropped,         &StatTickOverrun,
-                              &StatInitialSyncLevelsMs, &StatInitialSyncMs,
-                              &StatInitialSyncBytes,    &StatInitialSyncObjects,
-                              &StatInitialSyncBlocked,  &StatInitialSyncTimeouts};
+    NetStat* const stats[] = {
+        &StatTickMeasuredHz,      &StatTickDurationMs,      &StatTickDropped,
+        &StatTickOverrun,         &StatInitialSyncLevelsMs, &StatInitialSyncMs,
+        &StatInitialSyncBytes,    &StatInitialSyncObjects,  &StatInitialSyncBlocked,
+        &StatInitialSyncTimeouts, &StatPriorityStarved};
     return NetStatRegistry::TryRegister(Span<NetStat* const>(stats));
 }
 
