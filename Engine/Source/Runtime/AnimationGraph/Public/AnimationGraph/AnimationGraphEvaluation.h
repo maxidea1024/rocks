@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class AnimationAttributeBlendModeTable;
 class CollisionQuery;
 
 // 평가 하나의 선택이다(AnimationGraphInstance::Evaluate — Docs/Design/AnimationGraph 15.8절).
@@ -21,7 +22,10 @@ struct AnimationGraphEvaluation {
     // 물어볼 때도 준다. 순간 이동한 뒤의 답이 곧 할 평가와 같아야 한다.
     float teleportDistance = 0.0f;
     // 거짓이면 애니메이션 커브를 구하지 않는다. 결과의 커브는 비어 있고 PoseCurve는 0이다.
+    // 속성은 그대로 구한다.
     bool evaluatesCurves = true;
+    // 애니메이션 속성을 섞는 방식이다. nullptr이면 모두 Blend다. 평가하는 동안만 유효하다.
+    const AnimationAttributeBlendModeTable* attributeModes = nullptr;
     // InputPose 노드가 낼 자세다. 후처리 그래프로 쓸 때만 준다.
     AnimationGraphInput input;
     // 컴포넌트가 노드에 주는 값이다. 불린 그래프와 레이어의 노드도 같은 것을 본다. 포인터는 이 평가

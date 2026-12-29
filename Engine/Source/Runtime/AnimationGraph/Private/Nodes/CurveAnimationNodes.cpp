@@ -158,7 +158,7 @@ public:
             return Result<void>::Success();
         }
 
-        CurveSet& curves = output.Value()->Curves();
+        CurveSet& curves = output.Value()->Channels().curves;
         for (uint32 index = 0; index < values_.Size(); ++index) {
             const Name name = settings.curves[index];
             const float current = curves.Get(name);
@@ -211,7 +211,7 @@ public:
             return Result<void>::Success();
         }
 
-        CurveSet& curves = output.Value()->Curves();
+        CurveSet& curves = output.Value()->Channels().curves;
         if (!settings.keepOnly) {
             for (const Name name : settings.curves) {
                 curves.Remove(name);

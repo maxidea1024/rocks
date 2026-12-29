@@ -3,6 +3,7 @@
 #include "AnimationGraphTestScene.h"
 
 #include <Animation/BoneBlendProfile.h>
+#include <Animation/ClipPlaybackAttribute.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationNodeAsset.h>
@@ -18,6 +19,7 @@
 #include <AnimationGraph/Nodes/AnimationWeightInput.generated.h>
 #include <AnimationGraph/Nodes/AnimationWeightInput.h>
 #include <AnimationRuntime/PoseBlend.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/SharedAnimationClipEvaluation.h>
 #include <AnimationRuntime/Tests/BlendPlayerTestSupport.h>
 #include <Core/Math/RandomStream.h>
@@ -90,7 +92,7 @@ struct PlayScene {
           curves(clips.allocator), nodeAssets(clips.allocator), boneCurves(clips.allocator),
           masks(clips.allocator), slotGroups(clips.allocator), curveNames(clips.allocator),
           called(clips.allocator), graphs(clips.allocator), calledData(clips.allocator),
-          pose(clips.allocator), poseCurves(clips.allocator) {
+          pose(clips.allocator), poseChannels(clips.allocator) {
         ready = clips.ready && RegisterBuiltInAnimationNodes(nodes).IsOk();
     }
 
@@ -303,7 +305,40 @@ struct PlayScene {
     }
 
     bool Evaluate() noexcept {
-        return graph->Evaluate(clips.required, pose, poseCurves).IsOk();
+        if (!graph->Evaluate(clips.required, pose, poseChannels)) {
+            return false;
+        }
+
+        // 노드가 자세를 섞을 때마다 속성도 같은 가중으로 섞는지 본다.
+        CHECK(!checksAttributes || FollowsPose());
+        return true;
+    }
+
+    // 섞은 속성 Follow의 x다. 없으면 기본값인 0이고, 참조 pose의 x도 0이다.
+    float FollowX(uint16 bone) noexcept {
+        const AnimationAttributeValue* value =
+            poseChannels.attributes.Find({bone, N("Follow"), AnimationAttributeType::Vector});
+        return value != nullptr ? value->Get<Vec3>().x : 0.0f;
+    }
+
+    // child와 tip의 섞은 속성이 섞은 자세를 따르는지다.
+    bool FollowsPose() noexcept {
+        constexpr float Tolerance = 1.0e-3f;
+        const auto follows = [&](const Pose& shown) noexcept {
+            return Near(FollowX(Child), shown.Local()[Child].translation.x, Tolerance) &&
+                   Near(FollowX(Tip), shown.Local()[Tip].translation.x, Tolerance);
+        };
+        if (follows(pose)) {
+            return true;
+        }
+
+        // 관성은 자세에만 남는다. 속성은 관성을 뺀 자세를 따른다.
+        AnimationGraphEvaluation query;
+        query.isQuery = true;
+        Pose plain(Memory());
+        PoseChannels plainChannels(Memory());
+        return plain.Reset(clips.bones) &&
+               graph->Evaluate(clips.required, plain, plainChannels, query) && follows(plain);
     }
 
     // 갱신하고 평가한 child의 x다. 실패하면 시험도 실패한다.
@@ -314,6 +349,46 @@ struct PlayScene {
 
     float X(uint16 bone = Child) const noexcept {
         return pose.Local()[bone].translation.x;
+    }
+
+    // 클립이 움직이는 child와 tip마다 이동과 값이 같은 속성 Follow를 넣는다. 속성이 이미 있는
+    // 클립은 그대로 둔다. 재생을 시작할 때 저절로 부른다.
+    bool AddFollow() noexcept {
+        for (const SharedAnimationClip& clip : clips.data.clips) {
+            ClipPlayback& playback = rocks::test::blend_player_fixture::EditClip(clip).playback;
+            if (!playback.attributes.IsEmpty()) {
+                continue;
+            }
+
+            for (usize index = 0; index < playback.tracks.Size(); ++index) {
+                const int32 bone = playback.trackToBone[index];
+                if (bone != Child && bone != Tip) {
+                    continue;
+                }
+
+                ClipPlaybackAttribute attribute(Memory());
+                attribute.bone = N(bone == Child ? "child" : "tip");
+                attribute.name = N("Follow");
+                attribute.type = AnimationAttributeType::Vector;
+                float time = 0.0f;
+                for (const Vec3& value : playback.tracks[index].translation) {
+                    if (!attribute.times.TryPushBack(time) ||
+                        !attribute.numbers.TryPushBack(value.x) ||
+                        !attribute.numbers.TryPushBack(value.y) ||
+                        !attribute.numbers.TryPushBack(value.z)) {
+                        return false;
+                    }
+
+                    time += static_cast<float>(playback.Length());
+                }
+
+                if (!playback.attributes.TryPushBack(Move(attribute))) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     // 클립 하나를 바로 평가한 pose를 out에 쓴다.
@@ -375,8 +450,10 @@ struct PlayScene {
     SharedPtr<const AnimationGraphBinding> binding;
     SharedPtr<AnimationGraphInstance> graph;
     Pose pose;
-    CurveSet poseCurves;
+    PoseChannels poseChannels;
     RandomStream random{1};
+    // 자세만 고치는 노드를 쓰는 시험은 끈다.
+    bool checksAttributes = true;
     bool ready = false;
 
 private:
@@ -386,6 +463,10 @@ private:
     }
 
     Result<void> MakeData() noexcept {
+        if (!AddFollow()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         // 표본이 없으면 메시도 만들지 않으므로 클립 하나를 놓는다.
         if ((clips.data.samples.IsEmpty() && !clips.AddSample(0)) || !clips.Start()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);

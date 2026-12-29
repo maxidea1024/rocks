@@ -118,7 +118,7 @@ struct LayerScene : PlayScene {
     }
 
     float Curve(StringView name) noexcept {
-        return poseCurves.Get(N(name), -1.0f);
+        return poseChannels.curves.Get(N(name), -1.0f);
     }
 
     static constexpr StringView LayerNames[] = {"First", "Second", "Third"};

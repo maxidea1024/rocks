@@ -1,6 +1,8 @@
 #include "AnimationAttributeSetAccess.h"
 #include <AnimationRuntime/Attributes/AnimationAttributeSet.h>
+#include <AnimationRuntime/RequiredBones.h>
 #include <Core/Algorithms.h>
+#include <Core/Assert.h>
 
 namespace rocks {
 
@@ -61,6 +63,24 @@ Result<void> AnimationAttributeSet::TryAssign(const AnimationAttributeSet& other
 
     values_.Clear();
     return values_.TryAppend(other.values_.View());
+}
+
+Result<void> AnimationAttributeSet::TryAssign(const AnimationAttributeSet& other,
+                                              const RequiredBones& bones) noexcept {
+    ROCKS_ASSERT(this != &other);
+    if (auto reserved = values_.TryEnsureCapacity(other.values_.Size()); !reserved) {
+        return reserved;
+    }
+
+    values_.Clear();
+    for (const AnimationAttribute& attribute : other.values_) {
+        if (bones.Contains(attribute.key.bone)) {
+            // 자리를 미리 잡았으므로 실패하지 않는다.
+            (void)values_.TryPushBack(attribute);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

@@ -1,6 +1,7 @@
 #include "AnimationPoseMixer.h"
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/Pose.h>
@@ -14,6 +15,10 @@ namespace rocks::animation_nodes {
 
 Result<void> PoseMixer::Reserve(uint32 count) noexcept {
     if (auto reserved = poses_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = channels_.TryReserve(count); !reserved) {
         return reserved;
     }
 
@@ -33,6 +38,7 @@ Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float>
     const usize boneCount = context.Bones().BoneCount();
     ROCKS_ASSERT(boneWeights.IsEmpty() || boneWeights.Size() == weights.Size() * boneCount);
     poses_.Clear();
+    channels_.Clear();
     curves_.Clear();
     weights_.Clear();
     boneWeights_.Clear();
@@ -47,7 +53,11 @@ Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float>
             return added;
         }
 
-        if (auto added = curves_.TryPushBack(&input.Curves()); !added) {
+        if (auto added = channels_.TryPushBack(&input.Channels()); !added) {
+            return added;
+        }
+
+        if (auto added = curves_.TryPushBack(&input.Channels().curves); !added) {
             return added;
         }
 
@@ -99,7 +109,39 @@ Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float>
         }
     }
 
-    return BlendCurves(curves_.View(), weights_.View(), output.Value()->Curves());
+    PoseChannels& channels = output.Value()->Channels();
+    if (auto blended = BlendCurves(curves_.View(), weights_.View(), channels.curves); !blended) {
+        return blended;
+    }
+
+    return BlendAttributes(context, channels.attributes);
+}
+
+Result<void> PoseMixer::BlendAttributes(AnimationEvaluateContext& context,
+                                        AnimationAttributeSet& out) const noexcept {
+    const auto weightOf = [this](usize input, uint16 bone) noexcept {
+        return boneWeights_.IsEmpty() ? weights_[input] : boneWeights_[input][bone];
+    };
+    AnimationAttributeBlender& blender = context.AttributeBlender();
+    blender.Begin();
+    for (usize input = 0; input < channels_.Size(); ++input) {
+        if (auto added = blender.TryAdd(
+                channels_[input]->attributes,
+                [&weightOf, input](uint16 bone) noexcept { return weightOf(input, bone); });
+            !added) {
+            return added;
+        }
+    }
+
+    const auto totalOf = [&](uint16 bone) noexcept {
+        double total = 0.0;
+        for (usize input = 0; input < channels_.Size(); ++input) {
+            total += AnimationAttributeBlender::CountedWeight(weightOf(input, bone));
+        }
+
+        return total;
+    };
+    return blender.TryFinish(totalOf, out);
 }
 
 } // namespace rocks::animation_nodes

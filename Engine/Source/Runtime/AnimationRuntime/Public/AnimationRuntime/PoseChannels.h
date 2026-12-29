@@ -30,7 +30,7 @@ public:
         attributes.Clear();
     }
 
-    // other와 같게 한다. 오류: 할당 실패. 그때 내용은 정하지 않는다.
+    // other와 같게 한다. 오류: 할당 실패. 그때 내용은 그대로다.
     Result<void> TryAssign(const PoseChannels& other) noexcept;
 
     CurveSet curves;

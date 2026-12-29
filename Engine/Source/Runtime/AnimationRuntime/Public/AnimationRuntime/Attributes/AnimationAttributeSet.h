@@ -7,6 +7,8 @@
 
 namespace rocks {
 
+class RequiredBones;
+
 namespace animation_runtime_detail {
 struct AnimationAttributeSetAccess;
 } // namespace animation_runtime_detail
@@ -55,6 +57,10 @@ public:
 
     // other와 같게 한다. 할당에 실패하면 묶음은 그대로다.
     Result<void> TryAssign(const AnimationAttributeSet& other) noexcept;
+
+    // other에서 bones의 평가 목록에 있는 본의 속성만 갖는다. 다른 본 목록으로 만든 묶음을 받을 때
+    // 쓴다. 할당에 실패하면 묶음은 그대로다. 계약: other는 다른 객체다(ROCKS_ASSERT).
+    Result<void> TryAssign(const AnimationAttributeSet& other, const RequiredBones& bones) noexcept;
 
     void Clear() noexcept {
         values_.Clear();
