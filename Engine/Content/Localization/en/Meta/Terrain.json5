@@ -252,6 +252,10 @@
       "source": "Disable painting startup slowdown.",
       "context": "rocks::TerrainSettings::disablePaintingStartupSlowdown Help"
     },
+    "166ac288-4ce0-ba6b-b585-e3dcd11b33c4": {
+      "source": "Interpolate the height read per pixel over the same triangles as the most detailed terrain mesh.",
+      "context": "rocks::TerrainProxy::virtualTextureQuadHighQuality Help"
+    },
     "1712a6b1-29ad-2889-9638-7b76e17d83fb": {
       "source": "Whether the terrain casts shadows even when hidden.",
       "context": "rocks::TerrainProxy::castHiddenShadow Help"
@@ -868,6 +872,10 @@
       "source": "Material Overrides",
       "context": "rocks::TerrainSplinePoint::materialOverrides DisplayName"
     },
+    "5704a667-94d9-5585-5543-e8e4dfefaec5": {
+      "source": "Draw In Main Pass",
+      "context": "rocks::TerrainProxy::virtualTextureMainPass DisplayName"
+    },
     "570d6aa7-97bd-9c85-fa60-4d9cd48bfdbb": {
       "source": "Specifies the distribution for the other LODs.",
       "context": "rocks::TerrainProxy::lodDistributionSetting Help"
@@ -1052,6 +1060,10 @@
       "source": "Layer Info",
       "context": "rocks::TerrainTargetLayerSettings::layerInfo DisplayName"
     },
+    "67eda138-9354-9446-f320-46c752764e65": {
+      "source": "High Quality Per Pixel Height",
+      "context": "rocks::TerrainProxy::virtualTextureQuadHighQuality DisplayName"
+    },
     "680d74d5-8fe4-8fb5-361c-f47fdae1f068": {
       "source": "Center Adjust",
       "context": "rocks::TerrainSplineSegmentMesh::centerAdjust DisplayName"
@@ -1232,6 +1244,10 @@
       "source": "Exclusive Radius",
       "context": "rocks::TerrainCircleHeightPatch::exclusiveRadius_ DisplayName"
     },
+    "7a397857-d224-d8ec-e702-60716963a5b4": {
+      "source": "Render With Quad",
+      "context": "rocks::TerrainProxy::virtualTextureRenderWithQuad DisplayName"
+    },
     "7a9ad70d-bb61-e1a3-fd36-fce02a3d73c3": {
       "source": "Range of the Y scale.",
       "context": "rocks::TerrainGrassVariety::scaleY Help"
@@ -1269,7 +1285,7 @@
       "context": "rocks::TerrainTexturePatch::worldSpaceScale_ Help"
     },
     "7e7e1946-7003-6e57-a9e5-131ed914d844": {
-      "source": "Alpha texture to use when the source mode is Texture Asset.",
+      "source": "Alpha texture or render target to use when the source mode is Texture Asset.",
       "context": "rocks::TerrainPatchAlphaSettings::texture Help"
     },
     "7e942bcc-5b77-beef-ae81-8eb4438aa57b": {
@@ -1355,6 +1371,10 @@
     "83b498ba-7371-770d-ebc6-7121b61e3bc6": {
       "source": "When true, temporal anti-aliasing will be inactive while in Terrain mode.",
       "context": "rocks::TerrainSettings::disableTemporalAntiAliasingInTerrainMode Help"
+    },
+    "8420b8f5-60d2-07d0-421f-cdbb57325309": {
+      "source": "Virtual Texture Num LODs",
+      "context": "rocks::TerrainProxy::virtualTextureNumLods DisplayName"
     },
     "8434b8ce-6fca-779d-4983-315be4ed709d": {
       "source": "Whether terrain.grass.density_scale changes the density of this grass. Turn it off for grass that matters to the game.",
@@ -1489,7 +1509,7 @@
       "context": "rocks::TerrainTexturePatch::zeroInEncoding_ DisplayName"
     },
     "91102b7a-74e7-57d2-9ab1-1d7d0abc80f0": {
-      "source": "Texture to use when the source mode is Texture Asset.",
+      "source": "Texture or render target to use when the source mode is Texture Asset. A render target is read again whenever something draws to it.",
       "context": "rocks::TerrainTexturePatch::heightTexture_ Help"
     },
     "91c0d032-b0eb-6c06-0868-d87016251153": {
@@ -1952,6 +1972,10 @@
       "source": "Alpha Texture",
       "context": "rocks::TerrainPatchAlphaSettings::texture DisplayName"
     },
+    "c6641b8e-5214-f439-85eb-9eaa876e94ea": {
+      "source": "Whether a terrain that draws into virtual textures is also drawn in the main pass.",
+      "context": "rocks::TerrainProxy::virtualTextureMainPass Help"
+    },
     "c6fdef6f-cf3a-77a9-0456-f53774f45046": {
       "source": "Channel of the texture used as weight.",
       "context": "rocks::TerrainWeightPatch::channel Help"
@@ -2087,6 +2111,10 @@
     "d1c07677-8d0b-57f7-f946-974379a05ebf": {
       "source": "Layer Name",
       "context": "rocks::TerrainWeightmapAllocation::layerName DisplayName"
+    },
+    "d1cee74a-2407-2475-d871-487023894eee": {
+      "source": "Added to the mesh LOD when drawing into virtual textures. Higher values use coarser LODs.",
+      "context": "rocks::TerrainProxy::virtualTextureLodBias Help"
     },
     "d220b483-ddfd-c731-07f6-ae7b0d023f68": {
       "source": "Align to Surface",
@@ -2304,6 +2332,10 @@
       "source": "Meshes placed for this grass, each with its own density.",
       "context": "rocks::TerrainGrassType::varieties Help"
     },
+    "e4dd4e84-de6a-644e-e2c4-bb7843c6ff2c": {
+      "source": "Draw In Virtual Textures",
+      "context": "rocks::TerrainProxy::virtualTextures DisplayName"
+    },
     "e5b1f4ec-9e77-c356-4f36-e1dbc99152fe": {
       "source": "Use World Unit Tiling",
       "context": "rocks::TerrainPatchTextureTransform::useWorldUnitTiling DisplayName"
@@ -2321,7 +2353,7 @@
       "context": "Category Terrain Layer Info"
     },
     "e8059209-1fc6-cf05-104b-0dc5ead9b25d": {
-      "source": "Texture to use when the source mode is Texture Asset.",
+      "source": "Texture or render target to use when the source mode is Texture Asset. A render target is read again whenever something draws to it.",
       "context": "rocks::TerrainWeightPatch::texture Help"
     },
     "e8063016-5bc5-11e9-2b39-3078a7fe9cf8": {
@@ -2348,6 +2380,10 @@
       "source": "Defines how much 'resistance' areas painted with this layer will offer to the Erosion tool. 0 is fully affected, 1 is fully unaffected.",
       "context": "rocks::TerrainLayerInfo::hardness Help"
     },
+    "ea734e9d-e8ed-4ca6-1edc-0efa4b0c2072": {
+      "source": "Runtime virtual textures the terrain draws into. The terrain material needs a runtime virtual texture output, and a volume that uses the same asset has to cover the terrain.",
+      "context": "rocks::TerrainProxy::virtualTextures Help"
+    },
     "ea7f4065-df2d-3fcb-e672-d5cba845ad76": {
       "source": "Max Components",
       "context": "rocks::TerrainSettings::maxComponents DisplayName"
@@ -2367,6 +2403,10 @@
     "ec8971bf-bfcb-a234-1713-e927545c08c9": {
       "source": "Fill Collision Under Terrain for Navmesh",
       "context": "rocks::TerrainProxy::fillCollisionUnderTerrainForNavmesh DisplayName"
+    },
+    "ed2f1e0c-6d32-21aa-c06d-b816415743d1": {
+      "source": "Number of mesh LODs used when drawing into virtual textures. Lower values draw fewer vertices but follow the terrain less exactly.",
+      "context": "rocks::TerrainProxy::virtualTextureNumLods Help"
     },
     "ee780ccf-35c9-055f-c2e9-0514035c6ae5": {
       "source": "Output Physical Materials",
@@ -2435,6 +2475,10 @@
     "f57edc0c-5251-b9db-6cce-3e5eeadbd841": {
       "source": "Positive ZBounds Extension",
       "context": "rocks::TerrainComponent::positiveZBoundsExtension DisplayName"
+    },
+    "f59d12d2-b06a-03d6-d77d-a976436a725b": {
+      "source": "Virtual Texture LOD Bias",
+      "context": "rocks::TerrainProxy::virtualTextureLodBias DisplayName"
     },
     "f634f0ca-a120-f9aa-4c91-34f0f3c1a170": {
       "source": "Use Dynamic Material Instance",
@@ -2511,6 +2555,10 @@
     "fe9fef90-8cdf-d85b-4e81-12b04ec1968f": {
       "source": "Default Layer Info Object",
       "context": "rocks::TerrainSettings::defaultLayerInfoObject DisplayName"
+    },
+    "ff05682e-282f-84f1-406b-5552e5edad73": {
+      "source": "Draw the terrain into virtual texture pages with the coarsest grid and read the height per pixel. The volume has to be parallel to the terrain, otherwise the terrain mesh is drawn.",
+      "context": "rocks::TerrainProxy::virtualTextureRenderWithQuad Help"
     },
     "ffdef648-895b-8b0f-e0c9-b166fd3a96f3": {
       "source": "Grass type to use instead. Empty creates no grass for the name.",

@@ -216,6 +216,10 @@
       "source": "Primitive Component",
       "context": "rocks::PrimitiveComponent DisplayName"
     },
+    "066025db-d90d-9d37-b2e8-5a39fa330bee": {
+      "source": "X",
+      "context": "rocks::BoundsCopyComponent::copyXBounds DisplayName"
+    },
     "06713bf8-8765-c0d1-9382-e7c6ab62f3c9": {
       "source": "Entering Cost Override",
       "context": "rocks::NavFilterArea::enteringCostOverride DisplayName"
@@ -271,6 +275,10 @@
     "08608749-0a0f-a99b-7f0e-38b078554f34": {
       "source": "Cast Translucent Shadows",
       "context": "rocks::LightComponent::castTranslucentShadows_ DisplayName"
+    },
+    "0874cdbf-13b0-1b6e-7ab0-0df8886ccab3": {
+      "source": "Use Colliding Components For Own Bounds",
+      "context": "rocks::BoundsCopyComponent::useCollidingComponentsForOwnBounds DisplayName"
     },
     "08a50380-ec62-7870-2dcb-fb64e11b5949": {
       "source": "Minimum focal length, in mm.",
@@ -744,6 +752,10 @@
       "source": "Sharpness of the directional inscattering lobe.",
       "context": "rocks::HeightFogSettings::directionalInscatteringExponent Help"
     },
+    "170d7c44-7146-864c-e357-ea395d4e4bff": {
+      "source": "Never",
+      "context": "rocks::VirtualTextureMainPass::Never DisplayName"
+    },
     "174326a3-5469-7fac-e250-716592eda67c": {
       "source": "Static Lighting Scattering Intensity",
       "context": "rocks::HeightFogSettings::volumetricFogStaticLightingScatteringIntensity DisplayName"
@@ -911,6 +923,10 @@
     "1bc47809-e6e4-6570-cbd0-c6f7b5662766": {
       "source": "Aerial Perspective Mie Scattering Fade Distance",
       "context": "rocks::VolumetricCloudComponent::aerialPerspectiveMieScatteringFadeDistance_ DisplayName"
+    },
+    "1bde0ace-e7e4-cac8-296e-be003d76f9e1": {
+      "source": "From Virtual Texture",
+      "context": "rocks::VirtualTextureMainPass::FromVirtualTexture DisplayName"
     },
     "1be306b5-12af-ac33-c446-95ae1d6dee80": {
       "source": "Override Ambient Occlusion Mip Threshold",
@@ -1572,6 +1588,10 @@
       "source": "Exponential Height Fog Component",
       "context": "Category Exponential Height Fog Component"
     },
+    "2e74f992-e90c-f08e-b382-7ab2d03ce8e3": {
+      "source": "Scale this actor so that its own bounds match the source bounds. If false, the scale becomes half the size of the source bounds.",
+      "context": "rocks::BoundsCopyComponent::keepOwnBoundsScale Help"
+    },
     "2e820da2-9700-68cd-12e9-3f1ab99fb988": {
       "source": "Override Local Exposure Shadow Threshold Strength",
       "context": "rocks::PostProcessSettings::overrideLocalExposureShadowThresholdStrength DisplayName"
@@ -1716,6 +1736,10 @@
       "source": "Mix snapshot asset active while the map is played. Empty uses the engine default mix.",
       "context": "rocks::WorldSettings::defaultBaseSoundMix Help"
     },
+    "33a63bb5-68f5-49fa-0abf-4b5f5e8d16ae": {
+      "source": "Virtual Texture Skip Mips",
+      "context": "rocks::PrimitiveComponent::virtualTextureCullMips_ DisplayName"
+    },
     "33ae85fd-067e-1b45-5e00-0f8b37ea707a": {
       "source": "Max Bounces",
       "context": "rocks::PostProcessSettings::rayTracedGiMaxBounces DisplayName"
@@ -1827,6 +1851,10 @@
     "36c4999a-02df-b502-c602-b26051b8c2a6": {
       "source": "Y",
       "context": "rocks::PlaneConstraintAxis::Y DisplayName"
+    },
+    "36dbabad-e4f0-edf1-d7b9-5dee599bbc50": {
+      "source": "Virtual Texture Main Pass",
+      "context": "rocks::VirtualTextureMainPass DisplayName"
     },
     "36e47396-b3fc-c2e5-aad8-ab132c343ef2": {
       "source": "Treat the contact shadow length as world units instead of a fraction of the screen.",
@@ -2035,6 +2063,10 @@
     "3c35e2f2-d984-45fc-2015-f47dc34badee": {
       "source": "Tracking Focus",
       "context": "Category Tracking Focus"
+    },
+    "3c512fbe-4c64-d474-7720-03638326a69a": {
+      "source": "Bounds Copy",
+      "context": "rocks::BoundsCopyComponent DisplayName"
     },
     "3c51df10-d966-3089-a3a6-0e6fdc779c0c": {
       "source": "Override Path Tracing Include Volume",
@@ -2544,6 +2576,10 @@
       "source": "Distance over which the capture blends out at the box edges.",
       "context": "rocks::BoxReflectionCaptureComponent::boxTransitionDistance_ Help"
     },
+    "4c597645-3f80-98db-2a01-e415eff1e82b": {
+      "source": "Number of the lowest detail mips the primitive is not drawn into.",
+      "context": "rocks::PrimitiveComponent::virtualTextureCullMips_ Help"
+    },
     "4c74d24c-a9dc-6b51-24d2-63a86f5656fc": {
       "source": "Largest number of substeps per tick.",
       "context": "rocks::ProjectileMovementComponent::maxSimulationIterations_ Help"
@@ -2964,6 +3000,10 @@
       "source": "Cloud Ambient Occlusion Extent",
       "context": "rocks::SkyLightComponent::cloudAmbientOcclusionExtent_ DisplayName"
     },
+    "59580fea-ffed-9a46-060d-047e84ed3f01": {
+      "source": "Skips drawing when the primitive covers fewer texels than 2 to this power in a virtual texture page.",
+      "context": "rocks::PrimitiveComponent::virtualTextureMinCoverage_ Help"
+    },
     "5985b7b4-b000-6946-5f62-08391a7de22d": {
       "source": "Cast Shadows on Atmosphere",
       "context": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_ DisplayName"
@@ -3280,6 +3320,10 @@
       "source": "Distance",
       "context": "rocks::HitResult::distance DisplayName"
     },
+    "626e6fb8-352e-0a99-45ec-ecfa8443f37a": {
+      "source": "Virtual Texture LOD Bias",
+      "context": "rocks::PrimitiveComponent::virtualTextureLodBias_ DisplayName"
+    },
     "62759e7d-b12a-9b4a-d425-8d5aff650505": {
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::bloomIntensity DisplayName"
@@ -3291,6 +3335,10 @@
     "62db7b9d-1a90-031f-0c9a-c5610b90a8ff": {
       "source": "Cropped Aspect Ratio",
       "context": "rocks::PlateCropSettings::aspectRatio DisplayName"
+    },
+    "62eb9f7a-83b0-1145-47db-23d95897dd8d": {
+      "source": "Z",
+      "context": "rocks::BoundsCopyComponent::copyZBounds DisplayName"
     },
     "62fe7de8-b996-5f98-6ea2-110aa736a335": {
       "source": "World layers whose actors are part of the saved navmesh. Actors in other layers are left out of it.",
@@ -3572,6 +3620,10 @@
       "source": "Lighting Components",
       "context": "Category Path Tracing|Lighting Components"
     },
+    "6b0f16c9-7a81-d85d-ef49-84aa2689a464": {
+      "source": "Use Colliding Components For Source Bounds",
+      "context": "rocks::BoundsCopyComponent::useCollidingComponentsForSourceBounds DisplayName"
+    },
     "6b10a27d-3c1c-756c-942a-597182204e6c": {
       "source": "User Flags",
       "context": "rocks::PostProcessSettings::userFlags DisplayName"
@@ -3591,6 +3643,10 @@
     "6b776a5d-4b9b-e700-248e-8029f39312af": {
       "source": "Use Temperature",
       "context": "rocks::LightComponent::useTemperature_ DisplayName"
+    },
+    "6b970d88-379e-87c4-6509-52fb7484da6c": {
+      "source": "Added to the mesh LOD when drawing into virtual textures. Higher values use coarser LODs.",
+      "context": "rocks::PrimitiveComponent::virtualTextureLodBias_ Help"
     },
     "6ba14578-dcaa-3611-e27a-325f22fc7278": {
       "source": "Samples Per Pixel",
@@ -3955,6 +4011,10 @@
     "77750de1-6b7b-da59-a67e-f406ab5773fc": {
       "source": "Boost Mult",
       "context": "rocks::PostProcessSettings::bloomConvolutionPreFilterMultiplier DisplayName"
+    },
+    "777b1628-5fc1-4de3-59e9-2666e02e54dd": {
+      "source": "Draw In Virtual Textures",
+      "context": "rocks::PrimitiveComponent::virtualTextures_ DisplayName"
     },
     "77b6ead2-b62b-5354-bae4-57cb7c7fc73b": {
       "source": "Override Vignette Intensity",
@@ -4676,6 +4736,10 @@
       "source": "Distance below which the primitive is not drawn.",
       "context": "rocks::PrimitiveComponent::minDrawDistance_ Help"
     },
+    "8be3ce1e-c6bc-aac6-1a5e-cc5efac0751e": {
+      "source": "Transform From Bounds",
+      "context": "Category Transform From Bounds"
+    },
     "8bf3c136-d4dd-9a2c-0367-6e0b687441fd": {
       "source": "Actor of the parent body. Empty with an empty component name means the world.",
       "context": "rocks::PhysicsConstraintComponent::constraintActor2_ Help"
@@ -4763,6 +4827,10 @@
     "8ee15976-d6db-7fc4-5f0e-9d52aacb5f8f": {
       "source": "Material",
       "context": "rocks::VolumetricCloudComponent::material_ DisplayName"
+    },
+    "8ef824a2-c5cb-0325-bb6a-e5f693aa8b02": {
+      "source": "Always",
+      "context": "rocks::VirtualTextureMainPass::Always DisplayName"
     },
     "8f0d1e76-6c69-f421-9ad9-19a7d54796bc": {
       "source": "Bloom Threshold",
@@ -5051,6 +5119,10 @@
     "96cbad90-e025-7017-cc6d-bda250d90c38": {
       "source": "Scene color must be brighter than this to create bloom.",
       "context": "rocks::LightComponent::bloomThreshold_ Help"
+    },
+    "96ffe7f0-90eb-5911-9179-a82f836e598f": {
+      "source": "Actor whose rotation and bounds are copied to this actor.",
+      "context": "rocks::BoundsCopyComponent::boundsSourceActor Help"
     },
     "97230949-fbd4-7dbe-f0c8-0aa6ae688c6b": {
       "source": "Sky Light",
@@ -5744,6 +5816,10 @@
       "source": "Attach Socket",
       "context": "rocks::SceneComponent::attachSocket_ DisplayName"
     },
+    "aba194ff-0420-db00-0a0a-4e7c45739dc1": {
+      "source": "Source Actor",
+      "context": "rocks::BoundsCopyComponent::boundsSourceActor DisplayName"
+    },
     "abdf1989-c52d-a7c1-4e08-5026033adb04": {
       "source": "Impulse Strength",
       "context": "rocks::RadialForceComponent::impulseStrength_ DisplayName"
@@ -5872,6 +5948,10 @@
       "source": "Translucency Sort Priority",
       "context": "rocks::PrimitiveComponent::translucencySortPriority_ DisplayName"
     },
+    "b0291e65-b5c4-97e2-6cf0-fc53cef63107": {
+      "source": "Whether a primitive that draws into virtual textures is also drawn in the main pass.",
+      "context": "rocks::PrimitiveComponent::virtualTextureMainPass_ Help"
+    },
     "b044bcd7-6754-b8a1-53cc-f7776f92a5fb": {
       "source": "Area",
       "context": "rocks::NavFilterArea::area DisplayName"
@@ -5951,6 +6031,10 @@
     "b27e2edb-076b-acd2-51f0-3dd1dd0921f3": {
       "source": "Auto Register Updated Component",
       "context": "rocks::MovementComponent::autoRegisterUpdatedComponent_ DisplayName"
+    },
+    "b280d201-4220-7a35-bd0d-26f1f3c152a7": {
+      "source": "Runtime virtual textures the primitive draws into. A volume that uses the same asset and covers the primitive is needed.",
+      "context": "rocks::PrimitiveComponent::virtualTextures_ Help"
     },
     "b2b4708b-3ac9-f591-32c6-52193d833ea3": {
       "source": "Ambient Cubemap",
@@ -6184,6 +6268,10 @@
       "source": "Override Film Shoulder",
       "context": "rocks::PostProcessSettings::overrideFilmShoulder DisplayName"
     },
+    "b91f02f4-6b19-49a8-08ab-bfd58b216d1b": {
+      "source": "Draw In Main Pass",
+      "context": "rocks::PrimitiveComponent::virtualTextureMainPass_ DisplayName"
+    },
     "b956ddbf-3dbb-e282-5c84-c940eecdd387": {
       "source": "Group 9",
       "context": "rocks::NavAvoidanceMask::Group9 DisplayName"
@@ -6271,6 +6359,10 @@
     "bc63b2b3-dfd3-ea43-159b-3995e9638653": {
       "source": "Override Color Gain",
       "context": "rocks::PostProcessSettings::overrideColorGain DisplayName"
+    },
+    "bc851f81-100c-8d6d-a252-4d1660b74c4b": {
+      "source": "Y",
+      "context": "rocks::BoundsCopyComponent::copyYBounds DisplayName"
     },
     "bc89088e-05a4-5dfd-b304-a5587969e251": {
       "source": "Editor Only",
@@ -6731,6 +6823,10 @@
     "ca672bbd-131f-e2d3-c5cf-cdc428a3289a": {
       "source": "Use Per Sample Atmospheric Light Transmittance",
       "context": "rocks::VolumetricCloudComponent::usePerSampleAtmosphericLightTransmittance_ DisplayName"
+    },
+    "ca859d3f-df99-1f42-1025-1b03dc8a3644": {
+      "source": "Count only the components of this actor that collide.",
+      "context": "rocks::BoundsCopyComponent::useCollidingComponentsForOwnBounds Help"
     },
     "caa3b333-346f-32b5-362a-125ba1e46978": {
       "source": "Draw the primitive into the custom depth buffer.",
@@ -7300,6 +7396,10 @@
       "source": "Desired Velocity Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::desiredVelocityWeight DisplayName"
     },
+    "d962dda3-c51f-9168-ed2e-8c2245919752": {
+      "source": "Keep Own Bounds Scale",
+      "context": "rocks::BoundsCopyComponent::keepOwnBoundsScale DisplayName"
+    },
     "d9821535-1faa-8836-9d0a-dfec1b1e505b": {
       "source": "IRoot Motion Provider",
       "context": "rocks::IRootMotionProvider DisplayName"
@@ -7811,6 +7911,10 @@
     "e84151e2-d341-226b-84a1-1a6976320280": {
       "source": "Height Fog Extinction",
       "context": "rocks::LocalFogVolumeComponent::heightFogExtinction_ DisplayName"
+    },
+    "e8968794-d4ad-beab-414a-d388bd703ad6": {
+      "source": "Virtual Texture Min Coverage",
+      "context": "rocks::PrimitiveComponent::virtualTextureMinCoverage_ DisplayName"
     },
     "e8ad1434-5e48-8ed0-cb7d-b14212af1ee6": {
       "source": "Override Radia Final Gather Lighting Update Speed",
@@ -8347,6 +8451,10 @@
     "f7dbfa4a-4312-d016-c938-9f225c595dd6": {
       "source": "Lens Presets",
       "context": "rocks::CinematicCameraSettings::lensPresets DisplayName"
+    },
+    "f80ad04f-5458-2751-2556-cfc2923da7e9": {
+      "source": "Count only the primitives of the source actor that collide.",
+      "context": "rocks::BoundsCopyComponent::useCollidingComponentsForSourceBounds Help"
     },
     "f82b2dba-5a5a-0af6-cf32-a6d20fe732a2": {
       "source": "Treat the primitive as background when testing occlusion.",
