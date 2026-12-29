@@ -61,6 +61,10 @@ public:
         : frame_(frame), parameters_(parameters), constants_(constants), bindings_(bindings) {
     }
 
+    // 상수는 참조로 두므로 임시 값을 받지 않는다. Add가 읽을 때는 이미 사라진 뒤다.
+    Recorder(const SceneGpuFrame& frame, const Parameters* parameters, const Constants&& constants,
+             const SharedConstantBindings& bindings) noexcept = delete;
+
     // 뒤의 Add가 쓸 자원을 바꾼다.
     void SetParameters(const Parameters* parameters) noexcept {
         parameters_ = parameters;

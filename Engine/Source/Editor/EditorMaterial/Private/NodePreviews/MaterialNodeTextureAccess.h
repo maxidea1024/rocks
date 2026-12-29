@@ -22,6 +22,8 @@ struct MaterialNodeTextureReading {
     MaterialNodeTextureState state = MaterialNodeTextureState::Waiting;
     // 새 판으로 바뀌면 달라진다(Ready일 때만 뜻이 있다).
     render::RenderHandle handle{};
+    // 올라온 가장 큰 mip이다. 읽지 못했던 큰 mip이 뒤에 올라오면 handle은 그대로고 이것만 바뀐다.
+    uint32 baseMip = 0;
 };
 
 // 노드 그림이 텍스처 에셋을 UI 텍스처로 얻는 통로다. 셸에서는 ShellTexturePreview이고, 시험은

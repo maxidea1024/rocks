@@ -603,6 +603,9 @@ public:
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,

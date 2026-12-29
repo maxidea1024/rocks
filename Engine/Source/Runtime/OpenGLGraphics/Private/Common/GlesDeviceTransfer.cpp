@@ -1,10 +1,32 @@
 #include "GlesDevice.h"
 
+#include "GlesTextureMemory.h"
+
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 
 // 업로드·readback(GX8)·GPU 계측(GX9)·fence·소유권(GX10)이다(GlesDevice.h).
 namespace rocks::graphics::gles {
+
+namespace {
+
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
+} // namespace
 
 TimestampReadState GlesTimestampSource::ReadTimestamps(TimestampRange range,
                                                        uint64* ticks) noexcept {
@@ -183,6 +205,51 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
     return Result<void>::Success();
 }
 
+Result<void> GlesDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                         TextureHandle source, uint32 sourceMip,
+                                         uint32 mipCount) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->isView || from->isView) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    DiscardGlErrors(gl_);
+    // mip마다 한 번이다. 배열 layer·cube 면·3D 깊이 면은 모두 z 구간이다(ES 3.2 18.4절).
+    for (uint32 index = 0; index < mipCount; ++index) {
+        const uint32 level = sourceMip + index;
+        const uint32 layers = from->dimension == TextureDimension::Texture3D
+                                  ? MipExtent(from->depth, level)
+                                  : from->slices;
+        gl_.CopyImageSubData(from->texture, from->target, static_cast<GLint>(level), 0, 0, 0,
+                             to->texture, to->target, static_cast<GLint>(destinationMip + index), 0,
+                             0, 0, static_cast<GLsizei>(MipExtent(from->width, level)),
+                             static_cast<GLsizei>(MipExtent(from->height, level)),
+                             static_cast<GLsizei>(layers));
+    }
+
+    return CheckTextureContents("texture mip copy failed");
+}
+
 // (mip, 층)마다 임시 framebuffer에 붙여 지운다(ES에는 텍스처를 바로 지우는 명령이 없다).
 Result<void> GlesDevice::ClearRenderTexture(TextureHandle handle,
                                             const ClearColor& color) noexcept {
@@ -258,6 +325,11 @@ Result<StagingBuffer> GlesDevice::AcquireStaging(uint64 bytes) noexcept {
 
 Result<void> GlesDevice::UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                                   StagingHandle staging, uint64 offset) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
     auto memory = staging_->Find(staging);
     const TextureRecord* record = textures_.Find(handle.slot);
     if (!memory || record == nullptr) {
@@ -265,13 +337,33 @@ Result<void> GlesDevice::UploadTextureFromStaging(TextureHandle handle, uint32 m
     }
 
     const uint64 bytes = mipLevel < record->mipLevels ? MipBytes(*record, mipLevel) : 0u;
-    if (offset > memory.Value().size || bytes > memory.Value().size - offset) {
+    if (record->isView || record->renderTarget || record->depthTarget || bytes == 0 ||
+        offset > memory.Value().size || bytes > memory.Value().size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return UpdateTexture(
-        handle, mipLevel,
-        Span<const uint8>(memory.Value().data + offset, static_cast<usize>(bytes)));
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    DiscardGlErrors(gl_);
+    auto updated =
+        UpdateTexture(handle, mipLevel,
+                      Span<const uint8>(memory.Value().data + offset, static_cast<usize>(bytes)));
+    return updated ? CheckTextureContents("texture mip upload failed") : Move(updated);
+}
+
+// 드라이버는 저장소를 처음 채울 때 메모리를 잡을 수 있다. 그 실패는 텍스처를 만들지 못한 것과
+// 같으므로 OutOfMemory(잠깐 모자란 CPU 메모리)로 돌려주지 않는다.
+Result<void> GlesDevice::CheckTextureContents(const char* message) noexcept {
+    const GLenum error = gl_.GetError();
+    if (error == GL_NO_ERROR) {
+        return Result<void>::Success();
+    }
+
+    Diagnostic text;
+    text.Text(message).Text(" (").Text(GlErrorName(error)).Text(")");
+    return Reject(text, ErrorCode::DependencyFailed);
 }
 
 Result<void> GlesDevice::UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,

@@ -1,5 +1,7 @@
 #include <Renderer/SpecularProfileAtlasGpu.h>
 
+#include "RecordedTextureImport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -272,10 +274,8 @@ Result<GraphTexture> AddSpecularProfileAtlas(RenderGraph& graph, PipelineCache& 
         const bool textured = !textures[slice].IsNull();
         GraphTexture source = blank.Value();
         if (textured) {
-            GraphImportOptions options;
-            options.mipLevels = math::Max(profile.texture.mips, 1u);
-            auto imported = graph.ImportTexture(RenderHandle{textures[slice].slot},
-                                                "SpecularProfileTexture", options);
+            auto imported = ImportRecordedTexture(graph, textures[slice], profile.texture.mips, 1,
+                                                  "SpecularProfileTexture");
             if (!imported) {
                 return imported;
             }
@@ -300,7 +300,9 @@ Result<GraphTexture> AddSpecularProfileAtlas(RenderGraph& graph, PipelineCache& 
                                                   : SpecularProfileViewLight),
             static_cast<int32>(RenderSpecularProfileSamples)};
         record.constants.source = shader::ShaderFloat4{
-            textured ? SpecularProfileMip(profile.texture, resolution) : 0.0f,
+            textured ? SpecularProfileMip(WithDeviceMips(profile.texture, graph.MipLevels(source)),
+                                          resolution)
+                     : 0.0f,
             textured ? 1.0f : 0.0f, static_cast<float>(SpecularProfileFilterSamples), 0.0f};
         record.resourceMap = opened->fillMap.Get();
         record.parameters = parameters;

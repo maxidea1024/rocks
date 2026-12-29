@@ -1,6 +1,7 @@
 #include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "TextureRenderCacheTestSupport.h"
 
+#include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <AssetRuntime/AssetManager.h>
@@ -84,6 +85,22 @@ struct MadeHandle {
     ObjectHandle handle{};
 };
 
+// 시험 머티리얼의 셰이더가 읽는 텍스처 slot 하나다.
+struct TestSlot {
+    // 몇 번째 셰이더(artifact)인가다. 0부터 빈 번호 없이 준다.
+    uint32 artifact = 0;
+    // 머티리얼의 텍스처 표 번호다.
+    uint32 texture = 0;
+    bool wholeResident = false;
+};
+
+// AddTraitMaterial이 특성이 기본값인 셰이더 형식을 어디에 더하는가다.
+enum class PlainArtifact : uint8 {
+    None,
+    Before,
+    After
+};
+
 // 쿠킹 장면·로더·AssetManager·렌더 lane·텍스처·머티리얼 캐시다. 닫는 순서: 머티리얼 캐시 →
 // 텍스처 캐시 → AssetManager → lane.
 struct MaterialCacheRig {
@@ -123,13 +140,20 @@ struct MaterialCacheRig {
                  TestBulkSource* bulk = nullptr) noexcept {
         PackageWriteOptions options = CookedOptions();
         options.bulkSource = bulk;
+        auto sidecar = sidecars.TryEmplaceBack(allocator);
+        if (!sidecar) {
+            return false;
+        }
+
+        options.sidecar = &sidecar.Value()->sink;
         Array<uint8> file = Write(allocator, *source, package.Handle(), options);
         if (file.IsEmpty()) {
             return false;
         }
 
         auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id)) {
+        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id) ||
+            !sidecar.Value()->Fill(root, id, *added.Value())) {
             return false;
         }
 
@@ -228,6 +252,100 @@ struct MaterialCacheRig {
         return linked && Publish(id, Move(package.Value()), material);
     }
 
+    // 텍스처 표가 textures이고 셰이더가 slots를 읽는 머티리얼 패키지다. virtualTextureOutputs는
+    // 런타임 가상 텍스처에 내는 출력의 bit다.
+    bool AddSlotMaterial(uint64 id, Span<const uint64> textures, Span<const TestSlot> slots,
+                         uint8 virtualTextureOutputs = 0) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            for (const uint64 texture : textures) {
+                if (!registry.AddReference(access, material, value.referencedTextures,
+                                           HandleOf(texture))) {
+                    return false;
+                }
+            }
+
+            for (const TestSlot& item : slots) {
+                while (value.artifacts.Size() <= item.artifact) {
+                    if (!value.artifacts.TryPushBack(
+                            material::MaterialArtifact(value.artifacts.GetAllocator()))) {
+                        return false;
+                    }
+                }
+
+                material::MaterialArtifact& artifact = value.artifacts[item.artifact];
+                material::MaterialTextureSample sample;
+                sample.texture = static_cast<uint32>(artifact.textures.Size());
+                sample.kind = material::MaterialTextureSampleKind::Unmeasured;
+                material::MaterialTextureSlot slot;
+                slot.texture = item.texture;
+                slot.wholeResident = item.wholeResident;
+                if (!artifact.textures.TryPushBack(slot) ||
+                    !artifact.textureSamples.TryPushBack(sample)) {
+                    return false;
+                }
+            }
+
+            material::MaterialShaderTraits traits(allocator);
+            traits.virtualTextureOutputs = virtualTextureOutputs;
+            for (material::MaterialArtifact& artifact : value.artifacts) {
+                if (!material::WriteMaterialShaderTraits(traits, artifact.traits)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+        return filled && Publish(id, Move(package.Value()), material);
+    }
+
+    // 메시 UV에 스칼라 파라미터 하나(값 tiling)를 곱해 texture를 읽는 머티리얼 패키지다.
+    bool AddTiledMaterial(uint64 id, uint64 texture, double tiling) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialParameterInfo parameter(value.parameters.GetAllocator());
+            parameter.key.parameterId = PostParameter;
+            parameter.defaultOwner = FixedId(id);
+            parameter.defaults[0] = tiling;
+            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+            material::MaterialTextureSlot slot;
+            slot.texture = 0;
+            material::MaterialTextureSample sample;
+            sample.kind = material::MaterialTextureSampleKind::Measured;
+            sample.slopes[0] = 1.0f;
+            sample.slopes[3] = 1.0f;
+            sample.factorCount = 2;
+            material::MaterialTextureSampleFactor factors[2];
+            factors[1].row = 1;
+            return registry
+                       .AddReference(access, material, value.referencedTextures, HandleOf(texture))
+                       .IsOk() &&
+                   artifact.parameters.TryPushBack(0).IsOk() &&
+                   artifact.textures.TryPushBack(slot).IsOk() &&
+                   artifact.textureSamples.TryPushBack(sample).IsOk() &&
+                   artifact.textureSampleFactors.TryAppend(factors).IsOk() &&
+                   value.parameters.TryPushBack(Move(parameter)).IsOk() &&
+                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+        });
+        return filled && Publish(id, Move(package.Value()), material);
+    }
+
     // pattern이 0이 아니면 확산 offset 패턴 텍스처다(먼저 넣은 텍스처).
     bool AddToonProfile(uint64 id, float extinction, uint64 pattern = 0) noexcept {
         ObjectRegistry& registry = *source;
@@ -289,6 +407,22 @@ struct MaterialCacheRig {
 
     // 쿠킹한 셰이더 특성의 섞기가 blend인 머티리얼 패키지다.
     bool AddBlendMaterial(uint64 id, BlendMode blend) noexcept {
+        material::MaterialShaderTraits traits(allocator);
+        traits.blendMode = blend;
+        return AddTraitMaterial(id, traits);
+    }
+
+    // 셰이더 특성이 traits인 머티리얼 패키지다.
+    bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits) noexcept {
+        return AddTraitMaterial(id, traits, [](Material&) noexcept {});
+    }
+
+    // edit는 머티리얼의 나머지 값을 정한다. 패키지를 쓴 뒤에 바꾼 값은 읽은 쪽에 가지 않는다.
+    // plainArtifact가 None이 아니면 섞기(plainBlend) 말고는 특성이 기본값인 셰이더 형식 하나를
+    // 앞이나 뒤에 더한다.
+    template <typename Edit>
+    bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits,
+                          const Edit& edit) noexcept {
         ObjectRegistry& registry = *source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
@@ -299,11 +433,16 @@ struct MaterialCacheRig {
         const ObjectHandle material =
             Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
         const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
-            material::MaterialShaderTraits traits(allocator);
-            traits.blendMode = blend;
-            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
-            return material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk() &&
-                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+            edit(value);
+            const auto add = [&](const material::MaterialShaderTraits& written) noexcept {
+                material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+                return material::WriteMaterialShaderTraits(written, artifact.traits).IsOk() &&
+                       value.artifacts.TryPushBack(Move(artifact)).IsOk();
+            };
+            material::MaterialShaderTraits plain(allocator);
+            plain.blendMode = plainBlend;
+            return (plainArtifact != PlainArtifact::Before || add(plain)) && add(traits) &&
+                   (plainArtifact != PlainArtifact::After || add(plain));
         });
         return filled && Publish(id, Move(package.Value()), material);
     }
@@ -568,7 +707,8 @@ struct MaterialCacheRig {
     bool AddFiles(const MaterialCacheRig& from) noexcept {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
-                !preparer.Save(from.manifest.entries[index])) {
+                !preparer.Save(from.manifest.entries[index]) ||
+                !from.sidecars[index].AddTo(io, streamed)) {
                 return false;
             }
         }
@@ -618,6 +758,7 @@ struct MaterialCacheRig {
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
         config.preparer = refreshable ? &preparer : nullptr;
+        config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
             return false;
@@ -681,6 +822,10 @@ struct MaterialCacheRig {
             }
 
             (void)textures->Update();
+            if (!DeliverNotices()) {
+                return false;
+            }
+
             (void)materials->Update();
             if (materials->Find(material, out) && out.state != MaterialRenderState::Loading &&
                 out.state != MaterialRenderState::WaitingTextures) {
@@ -698,6 +843,16 @@ struct MaterialCacheRig {
         }
 
         (void)textures->Update();
+        if (!DeliverNotices()) {
+            return false;
+        }
+
+        (void)materials->Update();
+        return true;
+    }
+
+    // 게시한 lane 작업을 끝내고 통지를 텍스처 캐시에 넘긴다.
+    bool DeliverNotices() noexcept {
         auto marker = lane.PostMarker();
         notices.Clear();
         if (!marker || !lane.WaitMarker(marker.Value()) || !lane.Notices().TakeAll(notices)) {
@@ -705,7 +860,6 @@ struct MaterialCacheRig {
         }
 
         (void)textures->HandleNotices(notices.View());
-        (void)materials->Update();
         return true;
     }
 
@@ -788,12 +942,15 @@ struct MaterialCacheRig {
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
+    // files와 같은 순서다. sidecar가 없으면 비어 있다.
+    Array<CookedSidecar> sidecars{allocator};
     Array<RootRef<Package>> packages;
     Array<MadeHandle> handles;
     StringView root = "cooked";
     TexturePayload payload;
     SavedEntriesPreparer preparer;
     TestPackageIo io;
+    GateStreamedIo streamed{allocator};
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
     RecordingDevice device;
@@ -806,6 +963,8 @@ struct MaterialCacheRig {
     Array<RuntimeRenderTargetId> changedTargets{allocator};
     Array<AssetId> changed{allocator};
     Array<AssetId> refilled{allocator};
+    PlainArtifact plainArtifact = PlainArtifact::None;
+    BlendMode plainBlend = BlendMode::Opaque;
     bool ready = false;
 };
 
@@ -864,11 +1023,92 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
 }
 
+// 그림자 캐시에 남는 모양이 텍스처에 달릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/
+// TextureStreaming 5.7.7절).
+TEST(WorldIntegration_MaterialRenderCacheTexturedShape) {
+    using Traits = material::MaterialShaderTraits;
+    struct Case {
+        uint64 id;
+        bool Traits::* trait;
+    };
+    const Case cases[] = {{MaskedMaterial, &Traits::usesOpacityMask},
+                          {TranslucentMaterial, &Traits::usesWpo},
+                          {MaskedInstance, &Traits::usesPdo},
+                          {BrokenMaterial, &Traits::usesDisplacement},
+                          {RootMaterial, nullptr}};
+    for (const Case& entry : cases) {
+        // 어느 셰이더 형식에만 있어도 같다.
+        for (const PlainArtifact plain :
+             {PlainArtifact::None, PlainArtifact::Before, PlainArtifact::After}) {
+            MaterialCacheRig rig;
+            REQUIRE(rig.ready);
+            Traits traits(rig.allocator);
+            if (entry.trait != nullptr) {
+                traits.*entry.trait = true;
+            }
+
+            rig.plainArtifact = plain;
+            REQUIRE(rig.AddTraitMaterial(entry.id, traits));
+            REQUIRE(rig.Start());
+            REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+            MaterialRenderInfo info;
+            REQUIRE(rig.Run(FixedId(entry.id), info));
+            REQUIRE(info.state == MaterialRenderState::Ready);
+            CHECK(info.hasTexturedShape == (entry.trait != nullptr));
+            CHECK(rig.materials->Release(FixedId(entry.id)));
+        }
+    }
+}
+
+// 표면을 bounds 밖으로 밀 수 있는 길이다(Docs/Design/TextureStreaming 5.8.2절). 셰이더가 그 기능을
+// 쓸 때만 있고, 인스턴스는 부모의 셰이더로 정한다.
+TEST(WorldIntegration_MaterialRenderCacheSurfaceReach) {
+    constexpr float Offset = 25.0f;
+    constexpr float Magnitude = 8.0f;
+    constexpr float Center = 0.25f;
+    // 어느 셰이더 형식에만 있어도 같다.
+    const struct {
+        bool usesWpo;
+        bool usesDisplacement;
+        PlainArtifact plain;
+    } cases[] = {{false, false, PlainArtifact::None},  {true, false, PlainArtifact::None},
+                 {false, true, PlainArtifact::None},   {true, true, PlainArtifact::None},
+                 {true, false, PlainArtifact::Before}, {false, true, PlainArtifact::Before},
+                 {true, false, PlainArtifact::After},  {false, true, PlainArtifact::After}};
+    for (const auto& [usesWpo, usesDisplacement, plain] : cases) {
+        MaterialCacheRig rig;
+        REQUIRE(rig.ready);
+        rig.plainArtifact = plain;
+        material::MaterialShaderTraits traits(rig.allocator);
+        traits.usesWpo = usesWpo;
+        traits.usesDisplacement = usesDisplacement;
+        REQUIRE(rig.AddTraitMaterial(MaskedMaterial, traits, [](Material& value) noexcept {
+            value.traits.maxWorldPositionOffset = Offset;
+            value.traits.displacement.magnitude = Magnitude;
+            value.traits.displacement.center = Center;
+        }));
+        REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
+        REQUIRE(rig.Start());
+        for (const uint64 id : {MaskedMaterial, MaskedInstance}) {
+            REQUIRE(rig.materials->Acquire(FixedId(id)));
+            MaterialRenderInfo info;
+            REQUIRE(rig.Run(FixedId(id), info));
+            REQUIRE(info.state == MaterialRenderState::Ready);
+            CHECK(info.worldOffsetReach == (usesWpo ? Offset : 0.0f));
+            CHECK(info.displacementReach ==
+                  (usesDisplacement ? (1.0f - Center) * Magnitude : 0.0f));
+            CHECK(rig.materials->Release(FixedId(id)));
+        }
+    }
+}
+
 // Polyte로 그릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/Polyte 8.1.1절). 인스턴스는
 // 셰이더를 가진 부모의 것이고, 셰이더가 없으면 엔진 기본 머티리얼처럼 불투명이다.
-TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
+void CheckPolyteSupport(PlainArtifact plain, BlendMode plainBlend) noexcept {
     MaterialCacheRig rig;
     REQUIRE(rig.ready);
+    rig.plainArtifact = plain;
+    rig.plainBlend = plainBlend;
     const uint64 noProfiles[2] = {ProfileA, ProfileA};
     REQUIRE(rig.AddProfile(ProfileA, DistanceA) && rig.AddMaterial(RootMaterial, noProfiles));
     REQUIRE(rig.AddBlendMaterial(MaskedMaterial, BlendMode::Masked));
@@ -890,6 +1130,16 @@ TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
         REQUIRE(info.state == MaterialRenderState::Ready);
         CHECK(info.polyte == entry.support);
         CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
+}
+
+TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
+    // 셰이더 형식 하나라도 Polyte로 그리지 못하면 보통 메시로 그린다.
+    for (const PlainArtifact plain :
+         {PlainArtifact::None, PlainArtifact::Before, PlainArtifact::After}) {
+        for (const BlendMode blend : {BlendMode::Opaque, BlendMode::Masked}) {
+            CheckPolyteSupport(plain, blend);
+        }
     }
 }
 
@@ -1393,6 +1643,51 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTexture) {
     CHECK(rig.textures->Count() == 0);
 }
 
+// 텍스처를 읽는 배율은 지금 보이는 파라미터 값으로 계산한다: 저장하지 않은 기본값과 새 판을
+// 따라가고, 옛 배열은 놓을 때까지 읽을 수 있다.
+TEST(WorldIntegration_MaterialRenderCacheTextureScales) {
+    constexpr double Saved = 2.0;
+    constexpr double Edited = 5.0;
+    constexpr double Next = 0.5;
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture({TextureA}) &&
+            version.AddTiledMaterial(TexturedMaterial, TextureA, Next));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddTexture({TextureA}) &&
+            rig.AddTiledMaterial(TexturedMaterial, TextureA, Saved) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    const AssetId owner = FixedId(TexturedMaterial);
+    REQUIRE(cache.Acquire(owner) && rig.RunTexturedStart());
+    REQUIRE(rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready);
+    const auto shows = [&rig](double scale) noexcept {
+        const Span<const MaterialTextureScale> scales = rig.InfoOf(TexturedMaterial).textureScales;
+        return scales.Size() == 1 && scales[0] == MaterialTextureScale{0, 0, scale};
+    };
+    CHECK(shows(Saved));
+
+    const MaterialDraftDefault edited{.owner = owner,
+                                      .parameterId = PostParameter,
+                                      .type = material::MaterialParameterType::Scalar,
+                                      .values = {Edited}};
+    const Span<const MaterialTextureScale> old = rig.InfoOf(TexturedMaterial).textureScales;
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
+    CHECK(shows(Saved));
+    CHECK(rig.PublishAll() == 1 && rig.refilled.Size() == 1 && shows(Edited));
+    CHECK(old.Size() == 1 && old[0].scale == Saved);
+    rig.ReleaseRetired();
+    REQUIRE(cache.SetDraftDefaults(owner, {}));
+    cache.ReleaseDraftDefaults(owner);
+    CHECK(rig.PublishAll() == 1 && shows(Saved));
+    rig.ReleaseRetired();
+
+    REQUIRE(rig.Save(version, {TexturedMaterial}) && rig.RunFrame());
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    CHECK(shows(Saved));
+    CHECK(rig.PublishAll() == 1 && shows(Next));
+    REQUIRE(cache.Release(owner));
+}
+
 // toon 패턴 텍스처의 새 판은 그 텍스처를 쓰는 머티리얼의 패턴 handle을 제자리에서 바꾸고, 텍스처
 // 사용자는 옛 판을 놓을 때 준다.
 TEST(WorldIntegration_MaterialRenderCacheRefreshToonPattern) {
@@ -1436,6 +1731,326 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshToonPattern) {
     CHECK(cache.NextCount() == 0 && rig.textures->UsersOf(FixedId(TextureA)) == 1);
     REQUIRE(cache.Release(FixedId(RootMaterial)));
     CHECK(rig.textures->Count() == 0);
+}
+
+// 꺼져 있으면 표의 텍스처가 모두 올라올 때까지 WaitingTextures다. 켜져 있으면 꼬리만으로
+// Ready다. 나머지가 올라와도 기술과 handle은 그대로다.
+TEST(WorldIntegration_MaterialRenderCacheWaitsForStreamedTextures) {
+    for (const bool enabled : {false, true}) {
+        TextureNode node{TextureA};
+        node.side = 16;
+        node.sidecar = true;
+        MaterialCacheRig rig;
+        REQUIRE(rig.ready && rig.AddTexture(node) &&
+                rig.AddTextureMaterial(TexturedMaterial, {TextureA}) && rig.Start());
+        rig.textures->Streamer().SetEnabled(enabled);
+        rig.streamed.hold = true;
+        REQUIRE(rig.materials->Acquire(FixedId(TexturedMaterial)));
+        for (uint32 frame = 0; frame < 6; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        CHECK(rig.InfoOf(TexturedMaterial).state ==
+              (enabled ? MaterialRenderState::Ready : MaterialRenderState::WaitingTextures));
+        const render::RenderHandle handle = rig.TextureOf(TextureA).handle;
+        CHECK(!handle.IsNull());
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        const MaterialRenderInfo info = rig.InfoOf(TexturedMaterial);
+        REQUIRE(info.state == MaterialRenderState::Ready && info.desc != nullptr);
+        CHECK(info.desc->textures[0].slot == handle.slot);
+        CHECK(rig.TextureOf(TextureA).handle == handle);
+        REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
+        CHECK(rig.textures->Count() == 0);
+    }
+}
+
+// 셰이더 하나라도 모든 mip이 필요한 텍스처는 스트리밍이 켜져 있어도 모든 mip을 기다린다. 같은
+// 머티리얼의 다른 텍스처는 꼬리로 그린다. 놓을 때 잡은 종류로 놓는다(다르면 항목이 남는다).
+TEST(WorldIntegration_MaterialRenderCacheWholeResidentTextures) {
+    struct Case {
+        TestSlot slots[3];
+        usize count;
+        // 꼬리만 있을 때 그릴 수 있는가다. B는 꼬리뿐인 작은 텍스처다.
+        bool tailIsEnough;
+        uint8 virtualTextureOutputs = 0;
+    };
+
+    const Case cases[] = {// 표시가 없다.
+                          {{{0, 0, false}, {0, 1, false}}, 2, true},
+                          {{{0, 0, true}, {0, 1, false}}, 2, false},
+                          // 다른 텍스처의 표시다.
+                          {{{0, 0, false}, {0, 1, true}}, 2, true},
+                          // 두 slot이 같은 텍스처를 읽고 둘째만 표시가 있다.
+                          {{{0, 0, false}, {0, 0, true}, {0, 1, false}}, 3, false},
+                          // 둘째 셰이더에만 표시가 있다.
+                          {{{0, 0, false}, {1, 1, false}, {1, 0, true}}, 3, false},
+                          // 표시가 있는 셰이더 뒤에 없는 셰이더가 온다.
+                          {{{0, 0, true}, {1, 0, false}, {1, 1, false}}, 3, false},
+                          // 가상 텍스처의 페이지는 mip이 더 올라와도 다시 그리지 않으므로 모두
+                          // 기다린다.
+                          {{{0, 0, false}, {0, 1, false}}, 2, false, 1}};
+    for (const Case& item : cases) {
+        TextureNode node{TextureA};
+        node.side = 16;
+        node.sidecar = true;
+        const uint64 table[] = {TextureA, TextureB};
+        MaterialCacheRig rig;
+        REQUIRE((rig.ready && rig.AddTexture(node) && rig.AddTexture({TextureB}) &&
+                 rig.AddSlotMaterial(TexturedMaterial, table,
+                                     Span<const TestSlot>(item.slots, item.count),
+                                     item.virtualTextureOutputs) &&
+                 rig.Start()));
+        rig.textures->Streamer().SetEnabled(true);
+        rig.streamed.hold = true;
+        REQUIRE(rig.materials->Acquire(FixedId(TexturedMaterial)));
+        for (uint32 frame = 0; frame < 6; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        CHECK(rig.InfoOf(TexturedMaterial).state == (item.tailIsEnough
+                                                         ? MaterialRenderState::Ready
+                                                         : MaterialRenderState::WaitingTextures));
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        const MaterialRenderInfo info = rig.InfoOf(TexturedMaterial);
+        REQUIRE((info.state == MaterialRenderState::Ready && info.desc != nullptr));
+        CHECK(info.desc->textures[0].slot == rig.TextureOf(TextureA).handle.slot);
+        CHECK(info.desc->textures[1].slot == rig.TextureOf(TextureB).handle.slot);
+        REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
+        CHECK(rig.textures->Count() == 0);
+    }
+}
+
+// 큰 mip을 읽지 못하면 있는 mip으로 그린다. 텍스처를 아예 만들지 못하면 다른 실패처럼 그 칸이 비고
+// 머티리얼은 그려진다.
+TEST(WorldIntegration_MaterialRenderCacheWholeResidentFailure) {
+    for (const bool texture : {false, true}) {
+        TextureNode node{TextureA};
+        node.side = 16;
+        // 큰 mip을 따로 두지 않으면 한 번에 만들고, 바이트 수가 틀리면 아무것도 남지 않는다.
+        node.sidecar = !texture;
+        node.wrongByteSize = texture;
+        const uint64 table[] = {TextureA};
+        const TestSlot slot{0, 0, true};
+        MaterialCacheRig rig;
+        REQUIRE((rig.ready && rig.AddTexture(node) &&
+                 rig.AddSlotMaterial(TexturedMaterial, table, Span<const TestSlot>(&slot, 1)) &&
+                 rig.Start()));
+        rig.textures->Streamer().SetEnabled(true);
+        rig.streamed.hold = true;
+        REQUIRE(rig.materials->Acquire(FixedId(TexturedMaterial)));
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+            rig.streamed.FailFirst(ErrorCode::IoError);
+        }
+
+        const MaterialRenderInfo info = rig.InfoOf(TexturedMaterial);
+        REQUIRE((info.state == MaterialRenderState::Ready && info.desc != nullptr));
+        // 모든 mip을 바라는 쪽에는 둘 다 실패다. 꼬리로 그릴 수 있으면 handle이 있다.
+        const TextureRenderInfo shown = rig.TextureOf(TextureA);
+        CHECK(shown.state == TextureRenderState::Failed);
+        CHECK(shown.handle.IsNull() == texture);
+        CHECK(info.desc->textures[0].slot == shown.handle.slot);
+        REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
+        CHECK(rig.textures->Count() == 0);
+    }
+}
+
+// 읽지 못했던 큰 mip을 뒤에 읽으면, 모든 mip을 바라던 머티리얼을 다시 채운 것으로 알린다. handle이
+// 그대로라 렌더러는 이 알림으로만 가상 텍스처의 페이지를 다시 그린다.
+TEST(WorldIntegration_MaterialRenderCacheWholeResidentRecovers) {
+    for (const uint8 outputs : {uint8{0}, uint8{1}}) {
+        TextureNode node{TextureA};
+        node.side = 16;
+        node.sidecar = true;
+        const uint64 table[] = {TextureA};
+        const TestSlot slot{0, 0, outputs == 0};
+        MaterialCacheRig rig;
+        REQUIRE((
+            rig.ready && rig.AddTexture(node) &&
+            rig.AddSlotMaterial(TexturedMaterial, table, Span<const TestSlot>(&slot, 1), outputs) &&
+            rig.Start()));
+        rig.textures->Streamer().SetEnabled(true);
+        rig.streamed.hold = true;
+        REQUIRE(rig.materials->Acquire(FixedId(TexturedMaterial)));
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+            rig.streamed.FailFirst(ErrorCode::IoError);
+        }
+
+        REQUIRE(rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready);
+        const TextureRenderInfo failed = rig.TextureOf(TextureA);
+        REQUIRE((failed.state == TextureRenderState::Failed && !failed.handle.IsNull()));
+        (void)rig.PublishAll();
+        CHECK(rig.refilled.IsEmpty() && rig.changed.IsEmpty());
+
+        // 켜고 끄면 멈춘 것을 한 번 더 해 본다.
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        rig.textures->Streamer().SetEnabled(false);
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        REQUIRE(rig.TextureOf(TextureA).state == TextureRenderState::Ready);
+        CHECK(rig.TextureOf(TextureA).handle == failed.handle);
+        (void)rig.PublishAll();
+        REQUIRE(rig.refilled.Size() == 1);
+        CHECK(rig.refilled[0] == FixedId(TexturedMaterial) && rig.changed.IsEmpty());
+        REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
+        CHECK(rig.textures->Count() == 0);
+    }
+}
+
+// 텍스처는 그대로이고 표시만 바뀐 새 판이다. 두 판이 저마다의 종류로 잡고 놓는다.
+TEST(WorldIntegration_MaterialRenderCacheWholeResidentChanges) {
+    for (const bool whole : {false, true}) {
+        TextureNode node{TextureA};
+        node.side = 16;
+        node.sidecar = true;
+        const uint64 table[] = {TextureA};
+        const TestSlot oldSlot{0, 0, !whole};
+        const TestSlot newSlot{0, 0, whole};
+        MaterialCacheRig version;
+        REQUIRE(
+            (version.ready && version.AddTexture(node) &&
+             version.AddSlotMaterial(TexturedMaterial, table, Span<const TestSlot>(&newSlot, 1))));
+        MaterialCacheRig rig;
+        REQUIRE((rig.ready && rig.AddTexture(node) &&
+                 rig.AddSlotMaterial(TexturedMaterial, table, Span<const TestSlot>(&oldSlot, 1)) &&
+                 rig.Start(true)));
+        rig.textures->Streamer().SetEnabled(true);
+        MaterialRenderCache& cache = *rig.materials;
+        REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
+        REQUIRE(old.state == MaterialRenderState::Ready);
+        REQUIRE(rig.Save(version, {TexturedMaterial}));
+        for (uint32 frame = 0; frame < 6; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 2);
+        CHECK(rig.PublishAll() == 1);
+        CHECK(rig.InfoOf(TexturedMaterial).desc != old.desc);
+        rig.ReleaseRetired();
+        CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 1);
+        REQUIRE(cache.Release(FixedId(TexturedMaterial)));
+        CHECK(rig.textures->Count() == 0);
+    }
+}
+
+// 크기를 재지 않는 사용자가 있는 동안에만 텍스처마다 하나씩 센다. 새 판은 풀리면 세고, 놓기를
+// 기다리는 옛 판은 놓을 때까지 센다. 잡은 적 없는 종류로는 놓을 수 없다.
+TEST(WorldIntegration_MaterialRenderCacheUserKinds) {
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture({TextureA}) && version.AddTexture({TextureB}) &&
+            version.AddTextureMaterial(TexturedMaterial, {TextureB}));
+    MaterialCacheRig rig;
+    REQUIRE(StartTextured(rig));
+    MaterialRenderCache& cache = *rig.materials;
+    const AssetId material = FixedId(TexturedMaterial);
+    const auto countOf = [&rig](uint64 texture) noexcept {
+        return rig.textures->Streamer().UnmeasuredUsersOf(FixedId(texture));
+    };
+    // StartTextured가 기본값(재지 않는다)으로 하나 잡았다.
+    CHECK(cache.UnmeasuredUsersOf(material) == 1 && countOf(TextureA) == 1);
+    REQUIRE(cache.Acquire(material) && cache.Acquire(material, MaterialUserKind::Measured));
+    CHECK(cache.UsersOf(material) == 3 && countOf(TextureA) == 1);
+
+    REQUIRE(rig.Save(version, {TexturedMaterial}));
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    REQUIRE(cache.HasReadyNext());
+    CHECK(countOf(TextureA) == 1 && countOf(TextureB) == 1);
+    CHECK(rig.PublishAll() == 1);
+    CHECK(countOf(TextureA) == 1 && countOf(TextureB) == 1);
+    rig.ReleaseRetired();
+    CHECK(countOf(TextureA) == 0 && countOf(TextureB) == 1);
+
+    REQUIRE(cache.Release(material));
+    CHECK(countOf(TextureB) == 1);
+    REQUIRE(cache.Release(material));
+    CHECK(cache.UsersOf(material) == 1 && countOf(TextureB) == 0);
+    CHECK(cache.Release(material).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.UsersOf(material) == 1);
+    // 이미 그리는 머티리얼에 재지 않는 사용자가 다시 생기면 바로 센다.
+    REQUIRE(cache.Acquire(material));
+    CHECK(countOf(TextureB) == 1);
+    REQUIRE(cache.Release(material, MaterialUserKind::Measured));
+    CHECK(cache.Release(material, MaterialUserKind::Measured).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(cache.Release(material));
+    CHECK(cache.Release(material).Error() == ErrorCode::NotFound);
+    CHECK(countOf(TextureB) == 0 && rig.textures->Count() == 0);
+}
+
+// profile 텍스처는 켜져 있어도 모든 mip을 기다린다. 셰이더가 받는 크기와 mip 수가 원래 값이다.
+// 읽지 못한 텍스처가 뒤에 올라오면 그 값으로 다시 채운다.
+TEST(WorldIntegration_MaterialRenderCacheProfileTexturesLoadWhole) {
+    const uint64 slots[2] = {ToonA, ToonB};
+    for (const bool enabled : {false, true}) {
+        for (const bool fails : {false, true}) {
+            TextureNode node{TextureA};
+            node.side = 16;
+            node.sidecar = true;
+            MaterialCacheRig rig;
+            REQUIRE(rig.ready && rig.AddTexture(node) &&
+                    rig.AddToonProfile(ToonA, ExtinctionA, TextureA) &&
+                    rig.AddToonProfile(ToonB, ExtinctionB) &&
+                    rig.AddToonMaterial(RootMaterial, slots) && rig.Start(true));
+            rig.textures->Streamer().SetEnabled(enabled);
+            rig.streamed.hold = true;
+            REQUIRE(rig.materials->Acquire(FixedId(RootMaterial)));
+            for (uint32 frame = 0; frame < 8; ++frame) {
+                REQUIRE(rig.RunFrame());
+                if (fails) {
+                    rig.streamed.FailFirst(ErrorCode::IoError);
+                } else {
+                    CHECK(rig.InfoOf(RootMaterial).state != MaterialRenderState::Ready);
+                }
+            }
+
+            rig.streamed.hold = false;
+            rig.streamed.Complete();
+            for (uint32 frame = 0; frame < 12; ++frame) {
+                REQUIRE(rig.RunFrame());
+            }
+
+            MaterialRenderInfo info = rig.InfoOf(RootMaterial);
+            REQUIRE(info.state == MaterialRenderState::Ready && info.toonProfiles.Size() == 2);
+            if (fails) {
+                CHECK(info.toonProfiles[0]->patterns[0].width != 16);
+                rig.textures->Streamer().SetEnabled(!enabled);
+                for (uint32 frame = 0; frame < 12; ++frame) {
+                    REQUIRE(rig.RunFrame());
+                }
+
+                (void)rig.PublishAll();
+                CHECK(rig.changedTextures.Size() == 1 && rig.refilled.Size() == 1);
+                info = rig.InfoOf(RootMaterial);
+                REQUIRE(info.toonProfiles.Size() == 2);
+            }
+
+            const render::RenderProfileTexture& pattern = info.toonProfiles[0]->patterns[0];
+            CHECK(pattern.texture.slot == rig.TextureOf(TextureA).handle.slot);
+            CHECK(pattern.width == 16 && pattern.height == 16 && pattern.mips == 5);
+            REQUIRE(rig.materials->Release(FixedId(RootMaterial)));
+        }
+    }
 }
 
 // 텍스처의 차원이 바뀌면 옛 판의 칸은 비운다(옛 셰이더는 옛 차원으로 읽는다). 새 판은 새 handle을

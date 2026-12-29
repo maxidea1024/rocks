@@ -416,8 +416,8 @@ Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& 
         return Result<void>::Failure(parameters.Error());
     }
 
-    HitLightingRecorder recorder(frame, parameters.Value(), MakeHitLightingConstants(inputs, paths),
-                                 *inputs.bindings);
+    const RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, paths);
+    HitLightingRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
     recorder.Add(inputs.hitLighting->shaders->lighting, RayHitLightingNames(),
                  RadiaRayHitLightingPassName, ComputeGroupCount{},
                  engine_compute::IndirectGroups{groups.buffer, groups.offset});

@@ -2951,8 +2951,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         double grainY = 0.0;
         PostGrainOffset(chain.frameIndex, grainX, grainY);
         constants.finish = {sharpen / PostSharpenDivisor,
-                            settings.quantizationDither && !floatOutput ? PostQuantizationDither
-                                                                        : 0.0f,
+                            floatOutput ? 0.0f : PostQuantizationDitherWidth(settings),
                             static_cast<float>(grainX), static_cast<float>(grainY)};
         constants.grain = {1.0f / static_cast<float>(chain.sceneColorExtent.x),
                            1.0f / static_cast<float>(chain.sceneColorExtent.y), width, height};

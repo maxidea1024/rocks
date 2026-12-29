@@ -1,5 +1,7 @@
 #include "CustomCodeScan.h"
 
+#include "CustomCodeReader.h"
+
 // Custom HLSL V13 토큰 검사다(Docs/Design/MaterialSystem 6.13절 MS2f5).
 namespace rocks::material::detail {
 
@@ -8,18 +10,19 @@ namespace {
 constexpr StringView CustomForbiddenWords[CustomForbiddenWordCount] = {
     "register", "cbuffer", "tbuffer", "groupshared", "static", "_Pragma", "__pragma"};
 
+// 생성 원문의 텍스처 이름 앞부분이다(MaterialSourceWriter가 slot 번호를 붙인다).
+constexpr StringView CustomGeneratedTexturePrefix = "MaterialTexture";
+
 bool IsScanIdentifierStart(char character) noexcept {
     return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
            character == '_';
 }
 
-bool IsScanIdentifierPart(char character) noexcept {
-    return IsScanIdentifierStart(character) || (character >= '0' && character <= '9');
-}
-
-bool IsScanSpace(char character) noexcept {
-    return character == ' ' || character == '\t' || character == '\n' || character == '\r' ||
-           character == '\v' || character == '\f';
+// 생성 원문이 텍스처에 붙인 이름(MaterialTexture<번호>…)인가다.
+bool NamesGeneratedTexture(StringView word) noexcept {
+    const usize prefix = CustomGeneratedTexturePrefix.ByteCount();
+    return word.StartsWith(CustomGeneratedTexturePrefix, StringComparison::CaseSensitive) &&
+           word.ByteCount() > prefix && word.Data()[prefix] >= '0' && word.Data()[prefix] <= '9';
 }
 
 } // namespace
@@ -28,13 +31,21 @@ StringView CustomForbiddenWord(usize index) noexcept {
     return index < CustomForbiddenWordCount ? CustomForbiddenWords[index] : StringView();
 }
 
+bool IsCustomIdentifierPart(char character) noexcept {
+    return IsScanIdentifierStart(character) || (character >= '0' && character <= '9');
+}
+
+bool IsCustomLineEnd(char character) noexcept {
+    return character == '\n' || character == '\r';
+}
+
 bool IsCustomIdentifier(StringView text) noexcept {
     if (text.IsEmpty() || !IsScanIdentifierStart(text.Data()[0])) {
         return false;
     }
 
     for (usize at = 1; at < text.ByteCount(); ++at) {
-        if (!IsScanIdentifierPart(text.Data()[at])) {
+        if (!IsCustomIdentifierPart(text.Data()[at])) {
             return false;
         }
     }
@@ -45,118 +56,53 @@ bool IsCustomIdentifier(StringView text) noexcept {
 void ScanCustomCode(StringView code, CustomCodeScan& scan) noexcept {
     const char* text = code.Data();
     const usize size = code.ByteCount();
-    for (usize at = 0; at + 1 < size; ++at) {
-        if (text[at] == '\\' && (text[at + 1] == '\n' ||
-                                 (text[at + 1] == '\r' && at + 2 < size && text[at + 2] == '\n'))) {
-            scan.lineContinuation = true;
-        }
+    // 지금 보는 문자 앞이 \ 와 공백뿐인가다.
+    bool afterBackslash = false;
+    for (usize at = 0; at < size; ++at) {
+        const char character = text[at];
+        scan.lineContinuation =
+            scan.lineContinuation || (afterBackslash && IsCustomLineEnd(character));
+        const bool blank =
+            character == ' ' || character == '\t' || character == '\v' || character == '\f';
+        afterBackslash = character == '\\' || (afterBackslash && blank);
     }
 
     int64 depth = 0;
-    // # 를 본 뒤 지시 이름(공백 다음 식별자)을 기다리는가.
+    // # 를 본 뒤 지시 이름(다음 식별자)을 기다리는가.
     bool afterHash = false;
-    // 식별자 clip 뒤 다음 토큰을 기다리는가(공백·주석은 건너뛴다).
+    // 식별자 clip 바로 뒤의 토큰인가.
     bool afterClip = false;
-    usize at = 0;
-    while (at < size) {
-        const char character = text[at];
-        if (character == '/' && at + 1 < size && text[at + 1] == '/') {
-            scan.comment = true;
-            while (at < size && text[at] != '\n') {
-                ++at;
-            }
-
-            continue;
-        }
-
-        if (character == '/' && at + 1 < size && text[at + 1] == '*') {
-            scan.comment = true;
-            at += 2;
-            while (at + 1 < size && !(text[at] == '*' && text[at + 1] == '/')) {
-                ++at;
-            }
-
-            if (at + 1 >= size) {
-                scan.unterminatedComment = true;
-                at = size;
-            } else {
-                at += 2;
-            }
-
-            continue;
-        }
-
-        if (IsScanSpace(character)) {
-            ++at;
-            continue;
-        }
-
-        if (character == '"') {
-            afterHash = false;
-            afterClip = false;
-            ++at;
-            bool closed = false;
-            while (at < size) {
-                if (text[at] == '\\' && at + 1 < size) {
-                    at += 2;
-                    continue;
-                }
-
-                if (text[at] == '\n') {
-                    break;
-                }
-
-                if (text[at] == '"') {
-                    closed = true;
-                    ++at;
-                    break;
-                }
-
-                ++at;
-            }
-
-            scan.unterminatedString = scan.unterminatedString || !closed;
-            continue;
-        }
-
-        if (IsScanIdentifierStart(character)) {
-            const usize start = at;
-            while (at < size && IsScanIdentifierPart(text[at])) {
-                ++at;
-            }
-
-            const StringView word(text + start, at - start);
-            if (afterHash && scan.directiveName.IsEmpty()) {
-                scan.directiveName = word;
+    CustomCodeReader reader(code);
+    for (CustomCodeToken token = reader.Next(); token.kind != CustomCodeTokenKind::End;
+         token = reader.Next()) {
+        if (token.kind == CustomCodeTokenKind::Word) {
+            if (afterHash) {
+                scan.directiveName = token.text;
             }
 
             for (usize index = 0; index < CustomForbiddenWordCount; ++index) {
-                scan.words[index] = scan.words[index] || word == CustomForbiddenWords[index];
+                scan.words[index] = scan.words[index] || token.text == CustomForbiddenWords[index];
             }
 
-            scan.discardWord = scan.discardWord || word == StringView("discard");
-            afterHash = false;
-            afterClip = word == StringView("clip");
-            continue;
+            scan.discardWord = scan.discardWord || token.IsWord("discard");
+            if (scan.generatedTexture.IsEmpty() && NamesGeneratedTexture(token.text)) {
+                scan.generatedTexture = token.text;
+            }
         }
 
-        scan.clipCall = scan.clipCall || (afterClip && character == '(');
-        afterClip = false;
-        afterHash = false;
-        if (character == '#') {
-            // 첫 # 만 이름을 기록한다(## 연산자·지시 모두 막는다).
-            afterHash = !scan.directive;
-            scan.directive = true;
-        } else if (character == '{') {
-            ++depth;
-        } else if (character == '}') {
-            --depth;
-            scan.closesBody = scan.closesBody || depth < 0;
-        }
-
-        ++at;
+        scan.clipCall = scan.clipCall || (afterClip && token.IsSymbol('('));
+        afterClip = token.IsWord("clip");
+        // 첫 # 만 이름을 기록한다(## 연산자·지시 모두 막는다).
+        afterHash = token.IsSymbol('#') && !scan.directive;
+        scan.directive = scan.directive || token.IsSymbol('#');
+        depth += token.IsSymbol('{') ? 1 : 0;
+        depth -= token.IsSymbol('}') ? 1 : 0;
+        scan.closesBody = scan.closesBody || depth < 0;
     }
 
+    scan.comment = reader.SawComment();
+    scan.unterminatedComment = reader.SawUnterminatedComment();
+    scan.unterminatedString = reader.SawUnterminatedString();
     scan.leavesOpen = depth > 0;
 }
 

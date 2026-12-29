@@ -198,11 +198,16 @@ enum class IrOp : uint8 {
     // layer의 값에서 속성을 푼다. 피연산자 [가상 텍스처, VirtualTextureLoad, layer 값 Float4, layer
     // 값 Float4(없으면 0)], 결과는 속성의 타입. 즉시값 [0]은 IrVirtualTextureProperty, [1]은
     // VirtualTextureContent다.
-    VirtualTextureUnpack = 108
+    VirtualTextureUnpack = 108,
+    // 원본 텍스처 기준의 mip을 장치 텍스처의 mip으로 바꾼다(TextureStreaming 5.8.1절). 스트리밍은
+    // 텍스처를 큰 mip 없이 올리므로 장치의 mip 0이 원본의 mip 0이 아닐 수 있다. 피연산자 [텍스처,
+    // 논리 크기(TextureSize), mip Float1], 결과 Float1. 즉시값 [0]은 IrResidentMip이다. 접지
+    // 않는다.
+    ResidentTextureMip = 109
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 109;
+inline constexpr uint32 IrOpCount = 110;
 
 // sparse volume texture 속성 수(A·B)다.
 inline constexpr uint32 IrSparseVolumeAttributes = 2;

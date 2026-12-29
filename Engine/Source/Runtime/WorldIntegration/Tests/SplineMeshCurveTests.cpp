@@ -562,4 +562,60 @@ TEST(SplineMesh_BoundsHoldSkimmedUp) {
     }
 }
 
+// 텍스처가 덮는 길이가 늘어난 배율이다: 곡선에서 가장 많이 늘어난 자리와 단면 배율 가운데 큰 값이고
+// 1보다 작지 않다. 두께가 없는 메시는 단면만 본다.
+TEST(SplineMesh_LargestStretch) {
+    SplineMeshParams params;
+    params.endPos = Vec3d(MeshLength, 0.0, 0.0);
+    params.startTangent = params.endTangent = params.endPos;
+    CHECK(Near(CurveOf(params).LargestStretch(), 1.0));
+
+    params.endPos = Vec3d(MeshLength * 6.0, 0.0, 0.0);
+    params.startTangent = params.endTangent = params.endPos;
+    CHECK(Near(CurveOf(params).LargestStretch(), 6.0));
+    // 메시가 곡선의 절반만 덮으면 그만큼만 늘어난다. 거꾸로 따라가도 같다.
+    CHECK(Near(CurveOf(params, false, 0.0, MeshLength * 2.0).LargestStretch(), 3.0));
+    CHECK(Near(CurveOf(params, false, MeshLength * 2.0, 0.0).LargestStretch(), 3.0));
+
+    params.startScale = Vec2d(1.0, -9.0);
+    CHECK(Near(CurveOf(params).LargestStretch(), 9.0));
+    params.endPos = Vec3d(MeshLength * 0.1, 0.0, 0.0);
+    params.startTangent = params.endTangent = params.endPos;
+    params.startScale = Vec2d(0.5, 0.5);
+    params.endScale = Vec2d(0.25, 0.25);
+    CHECK(Near(CurveOf(params).LargestStretch(), 1.0));
+
+    // 접선이 고르지 않으면 가장 많이 늘어난 자리로 정한다. 끝점 사이는 메시 길이와 같아도 시작에서
+    // 다섯 배로 늘어난다.
+    params = SplineMeshParams();
+    params.endPos = Vec3d(MeshLength, 0.0, 0.0);
+    params.startTangent = Vec3d(MeshLength * 5.0, 0.0, 0.0);
+    params.endTangent = params.endPos;
+    CHECK(Near(CurveOf(params).LargestStretch(), 5.0));
+    // 끝에서만 늘어나는 곡선의 앞 절반을 덮는 메시는 그 절반만 본다.
+    params.startTangent = params.endPos;
+    params.endTangent = Vec3d(MeshLength * 5.0, 0.0, 0.0);
+    CHECK(Near(CurveOf(params, false, 0.0, MeshLength * 2.0).LargestStretch(), 1.0));
+
+    // 양 끝의 접선이 없으면 가운데가 가장 많이 늘어난다(3차 보간의 기울기 1.5배).
+    params.startTangent = params.endTangent = Vec3d();
+    params.endPos = Vec3d(MeshLength * 4.0, 0.0, 0.0);
+    CHECK(Near(CurveOf(params).LargestStretch(), 6.0));
+
+    // 반지름 100인 사분원에 가까운 곡선이다. 접선의 길이는 호를 고르게 나눈 것에 가깝다.
+    constexpr double Radius = 100.0;
+    params = SplineMeshParams();
+    params.endPos = Vec3d(Radius, Radius, 0.0);
+    params.startTangent = Vec3d(Radius * HalfPi, 0.0, 0.0);
+    params.endTangent = Vec3d(0.0, Radius * HalfPi, 0.0);
+    CHECK(Near(CurveOf(params).LargestStretch(), Radius * HalfPi / MeshLength, 0.02));
+
+    ComponentBounds flat = SlabBounds();
+    flat.boxExtent.x = 0.0;
+    params.endScale = Vec2d(2.0, 1.0);
+    const SplineMeshCurve sheet(params, Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0, 0.0, flat,
+                                flat);
+    CHECK(Near(sheet.LargestStretch(), 2.0));
+}
+
 } // namespace spline_mesh_curve_tests_file

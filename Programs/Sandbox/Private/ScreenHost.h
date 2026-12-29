@@ -135,9 +135,6 @@ struct ScreenView {
     bool mirrored = false;
 };
 
-// near 평면 거리다(cm, UE BaseEngine.ini NearClipPlane 10 — 무한 원평면 reversed-Z).
-inline constexpr double ScreenNearPlane = 10.0;
-
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 
@@ -237,8 +234,19 @@ public:
         return contentFrames_;
     }
 
+    // 장면 시계를 다시 0부터 센다. 다음에 내용이 다 준비된 프레임이 첫 프레임이고, 그 프레임은
+    // 노출과 시간 이력도 새로 시작한다. 준비된 뒤 설정을 바꿨다가 되돌린 화면을 처음부터 그
+    // 설정이던 화면과 견줄 때 쓴다. 프레임 번호가 다르면 그림자와 반사의 표본 자리가 다르다.
+    void RestartSceneClock() noexcept;
+
+    // 장면이 쓰는 텍스처 캐시다. 장면을 그리지 않는 실행이면 null이다.
+    TextureRenderCache* TextureCache() const noexcept {
+        return cache_;
+    }
+
     // world의 장면이 아직 기다리는 것이 있는지다: 메시·머티리얼·텍스처의 로드와 업로드, 보내지 않은
-    // 인스턴스, 올라오는 구운 조명. 마지막으로 제출한 프레임의 값이다. 장면이 없으면 참이다.
+    // 인스턴스, 올라오는 구운 조명, 올리거나 내리는 중인 텍스처의 mip. 마지막으로 제출한 프레임의
+    // 값이다. 장면이 없으면 참이다.
     bool IsSceneLoading(World& world) const noexcept;
 
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
@@ -398,6 +406,9 @@ public:
     // 호스트 입력으로 표시를 바꾼다(숫자 0 장면, 1–6 엔진 절차 텍스처, `,`·`.`·패드 D-pad 좌우
     // 목록 이전·다음, `[`·`]`·패드 어깨 버튼 층, `-`·`=` mip, F1 상태 패널 켜고 끄기).
     void HandleInspectorInput(const input::InputState& input) noexcept;
+    // 이번 프레임의 입력이 표시 목록을 앞뒤로 넘기는가다(쉼표·마침표, 첫 게임패드의 좌우 방향
+    // 단추).
+    static bool IsInspectorStep(const input::InputState& input) noexcept;
 
     // 다음 프레임부터 장면을 그리는 view의 종류다. editorView면 편집 view라 편집 표시(고른 물체,
     // 지형의 편집 표시)가 보인다(Docs/Design/Renderer 39.5b절). mode는 편집 보기 모드다(42절).
@@ -452,7 +463,7 @@ public:
     }
 
     // 장치다(업로드 검사의 능력 값 — Start 뒤 렌더 lane이 소유하므로 게임 lane은 능력 질의만 한다).
-    const graphics::Device& Device() const noexcept {
+    graphics::Device& Device() noexcept {
         return device_;
     }
 

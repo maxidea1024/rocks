@@ -123,9 +123,12 @@ struct ShadowSettings {
     uint32 maxObjects = 64;
     // 구운 그림자를 쓰는 directional의 물체별 그림자(30.6.6절 RS7e2c)다: CSM 거리(cm)가 이 값
     // 이상이면 만들지 않고(UE r.MaxCSMRadiusToAllowPerObjectShadows), 물체가 받는 정적 그림자의
-    // 해상도 배율이다(UE r.Shadow.PreShadowResolutionFactor).
+    // 해상도 배율이다(UE r.Shadow.PreShadowResolutionFactor). 배율을 곱한 해상도가 fade 값부터
+    // 옅어지고 하한에서 없어진다(UE r.Shadow.PreShadowFadeResolution·MinPreShadowResolution).
     float objectMaxStationaryDistance = 8000.0f;
     float objectPreshadowResolutionFactor = 0.5f;
+    uint32 objectPreshadowFadeResolution = 16;
+    uint32 objectPreshadowMinResolution = 8;
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
@@ -199,6 +202,9 @@ struct ShadowViewSetup {
     // 이 view에 그리는 물체다(30.6.6절 RS7e2c). Object에서 Baked면 그 물체가 받는 정적
     // 그림자(preshadow)라 그 물체가 아니라 구운 물체들을 그린다.
     ShadowCasterSet casters = ShadowCasterSet::All;
+    // 그린 물체도 이 그림자를 받는가다. 받지 않으면 자기 그림자 얼룩이 없어 물체별 그림자(Object)의
+    // 깊이 bias와 전이 폭이 0이다.
+    bool castersReceive = true;
     UnbuiltCasterRule unbuiltCasters = UnbuiltCasterRule::Draw;
     // 구운 그림자 mask를 읽는 view만 쓰는가다. Cascade면 그 view가 mask를 읽는가다.
     bool forMaskedViews = false;
@@ -384,10 +390,14 @@ ROCKS_RENDERER_API LocalShadowResolution ComputeLocalShadowResolution(
 // directional 물체별 그림자의 해상도와 fade alpha다(53.3절 — UE CreatePerObjectProjectedShadow).
 // screenRadius는 view들 가운데 가장 큰 화면 반지름(픽셀)이다. 원하는 해상도 d(배율·상한·하한)에서
 // 안쪽 = min(2^(⌈log2 d⌉ − 1), 상한)이다. fade alpha가 ShadowMinFadeAlpha보다 작으면 안쪽 0이다.
-// factor는 배율·상한·하한을 적용한 d에 곱한다(preshadow — UE PreShadowResolutionFactor).
-ROCKS_RENDERER_API LocalShadowResolution
-ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
-                              const ShadowSettings& settings, float factor = 1.0f) noexcept;
+ROCKS_RENDERER_API LocalShadowResolution ComputeObjectShadowResolution(
+    double screenRadius, float resolutionScale, const ShadowSettings& settings) noexcept;
+
+// 물체가 받는 정적 그림자(preshadow — 30.6.6절 RS7e2c)의 해상도와 fade alpha다. d에
+// objectPreshadowResolutionFactor를 곱하고, 사라지는 기준은 objectPreshadowFadeResolution과
+// objectPreshadowMinResolution이다. 그래서 자기 그림자가 사라진 작은 물체도 정적 그림자를 받는다.
+ROCKS_RENDERER_API LocalShadowResolution ComputePreshadowResolution(
+    double screenRadius, float resolutionScale, const ShadowSettings& settings) noexcept;
 
 // 물체가 view에서 CSM이 다 그리는 거리 밖에 있어 정적 그림자를 따로 받아야 하는가다(30.6.6절
 // RS7e2c — UE ShadowSetup.cpp의 preshadow 조건). fade는 그 view의 ComputeShadowDistanceFade이고,
@@ -404,6 +414,17 @@ ROCKS_RENDERER_API ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light
                                                     const LocalShadowResolution& resolution,
                                                     bool selfShadowOnly,
                                                     const ShadowSettings& settings) noexcept;
+
+// 구운 물체들이 이동 물체 하나(receiverRow)에 드리우는 그림자 view다(30.6.6절). 투영은
+// MakeObjectShadow와 같다. castersReceive는 구운 물체의 화소도 이 그림자를 받는가다. 거짓이면 깊이
+// bias와 전이 폭이 없고(UE UpdateShaderDepthBias·ComputeTransitionSize의 preshadow 갈래), 참이면
+// 얼룩을 막으려고 자기 그림자와 같은 값을 쓴다.
+ROCKS_RENDERER_API ShadowViewSetup MakePreshadow(const RenderLightDesc& light, uint32 lightRow,
+                                                 uint32 index, uint32 receiverRow,
+                                                 const Vec3d& center, double radius,
+                                                 const LocalShadowResolution& resolution,
+                                                 bool castersReceive,
+                                                 const ShadowSettings& settings) noexcept;
 
 // 물체별 그림자의 받는 쪽 거리 fade다(UE PerObjectShadowFadeStart·InvPerObjectShadowFadeLength):
 // 가시도 = lerp(그림자, 1, saturate((d − start) × inverseLength)), d는 정규화 깊이(1 = 물체 뒤끝,

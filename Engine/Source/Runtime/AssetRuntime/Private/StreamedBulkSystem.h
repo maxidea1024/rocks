@@ -129,6 +129,9 @@ struct StreamedBulkSystem {
     // 제출해 IO가 진행 중인 요청이다(Shutdown이 취소를 요청한다).
     Array<StreamedBulkReadOp*> submitted;
     uint32 inFlight = 0;
+    // 열기 작업이 끝나지 않은 파일 수다. 진행 IO와 같은 상한(maxInFlight)을 따로 둔다: 파일 수백
+    // 개를 한꺼번에 읽기 시작해도 worker를 열기 작업으로 채우지 않는다.
+    uint32 opening = 0;
     uint64 sequence = 0;
     // callback이 아직 돌아오지 않은 요청 수 + 진행 중 열기 작업 수와 살아 있는 요청 객체 수다.
     uint64 outstanding = 0;

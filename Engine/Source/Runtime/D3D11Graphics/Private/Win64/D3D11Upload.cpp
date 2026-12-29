@@ -18,6 +18,22 @@ uint32 D3D11StagingExtent(PixelFormat format, uint32 extent, bool horizontal) no
     return (extent + block - 1) / block * block;
 }
 
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 } // namespace
 
 Result<void> D3D11Device::UpdateBuffer(BufferHandle handle, uint64 offset,
@@ -227,7 +243,20 @@ Result<void> D3D11Device::UploadTextureFromStaging(TextureHandle handle, uint32 
         return marked;
     }
 
-    return RecordAnyUpload(*record, mipLevel, memory.Value().data + offset);
+    auto recorded = RecordAnyUpload(*record, mipLevel, memory.Value().data + offset);
+    if (!recorded) {
+        DropPendingWithoutRecords();
+    }
+
+    return recorded;
+}
+
+// 쌓인 기록이 하나도 없으면 staging의 제출 전 표시를 지운다(잠금 안). 기록에 실패한 뒤 그대로 두면
+// 다른 업로드가 제출될 때까지 staging이 돌아오지 않는다.
+void D3D11Device::DropPendingWithoutRecords() noexcept {
+    if (uploadOps_.IsEmpty()) {
+        staging_->ClearPending();
+    }
 }
 
 Result<void> D3D11Device::UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,
@@ -261,7 +290,58 @@ Result<void> D3D11Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     op.box = {static_cast<UINT>(destinationOffset),        0, 0,
               static_cast<UINT>(destinationOffset + size), 1, 1};
     op.source = memory.Value().data + sourceOffset;
-    return PushUpload(op);
+    auto pushed = PushUpload(op);
+    if (!pushed) {
+        DropPendingWithoutRecords();
+    }
+
+    return pushed;
+}
+
+Result<void> D3D11Device::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                          TextureHandle source, uint32 sourceMip,
+                                          uint32 mipCount) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    // 자리를 먼저 잡아 일부 mip만 쌓이는 일이 없게 한다.
+    auto reserved = uploadOps_.TryEnsureCapacity(uploadOps_.Size() +
+                                                 static_cast<usize>(mipCount) * from->slices);
+    if (!reserved) {
+        return Result<void>::Failure(reserved.Error());
+    }
+
+    for (uint32 index = 0; index < mipCount; ++index) {
+        for (uint32 slice = 0; slice < from->slices; ++slice) {
+            // 3D는 subresource 하나가 모든 깊이 면이다.
+            UploadOp op;
+            op.kind = UploadOp::Kind::CopyRegion;
+            op.destination = to->texture.Get();
+            op.subresource = D3D11CalcSubresource(destinationMip + index, slice, to->mipLevels);
+            op.copySource = from->texture.Get();
+            op.sourceSubresource = D3D11CalcSubresource(sourceMip + index, slice, from->mipLevels);
+            auto pushed = PushUpload(op);
+            if (!pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void D3D11Device::ReleaseStaging(StagingHandle staging) noexcept {

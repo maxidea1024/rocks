@@ -120,6 +120,15 @@ Result<bool> CheckCustomTokens(LoweringContext& context, StringView text,
         }
     }
 
+    if (!scan.generatedTexture.IsEmpty()) {
+        const StringView parts[] = {"Custom HLSL code must not use the generated texture name '",
+                                    scan.generatedTexture,
+                                    "'. Connect the texture to an input of the node"};
+        if (auto reported = report(parts); !reported) {
+            return Result<bool>::Failure(reported.Error());
+        }
+    }
+
     struct Flagged {
         bool present;
         StringView message;

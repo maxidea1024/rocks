@@ -1,0 +1,141 @@
+// Texture streaming test: panel VolumeMip1 (Docs/Design/TextureStreaming 5.9.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "8f9eeb01-27ad-584a-ad78-4b664e375956",
+    "graphs": [
+      {
+        "id": "8f9eeb01-27ad-584a-ad78-4b664e375956",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "f772f69b-481d-5f3f-9393-7c773f4636dd",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "fa4e573d-e6bc-5ee8-b43a-a310be9cae45",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 2.0,
+                "vTiling": 2.0
+              }
+            }
+          },
+          {
+            "id": "6520a8e9-cf6f-54a1-9aa3-708492fede33",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "3e569245-be35-5ae2-89c4-7e69ae4f489f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          },
+          {
+            "id": "a9879492-480d-595b-9cbe-e0bae6c3d6a0",
+            "type": "Material.TextureSampleParameterVolume",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameterVolumeProperties",
+              "value": {
+                "texture": {
+                  "assetId": "b4f30375-a12b-5d80-b1dd-dfeadc37177f",
+                  "expectedClass": "VolumeTexture"
+                },
+                "samplerType": "Color",
+                "parameterName": "Map",
+                "parameterId": "6ad90799-bfd5-5ff6-817f-80e4d12c1dd7",
+                "samplerSource": "FromTextureAsset",
+                "mipValueMode": "MipLevel",
+                "constMipValue": 1
+              }
+            }
+          },
+          {
+            "id": "8722fa86-e95c-5eb9-b94d-c8be3f50236f",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "fa4e573d-e6bc-5ee8-b43a-a310be9cae45",
+              "Result"
+            ],
+            "to": [
+              "6520a8e9-cf6f-54a1-9aa3-708492fede33",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "3e569245-be35-5ae2-89c4-7e69ae4f489f",
+              "Result"
+            ],
+            "to": [
+              "6520a8e9-cf6f-54a1-9aa3-708492fede33",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6520a8e9-cf6f-54a1-9aa3-708492fede33",
+              "Result"
+            ],
+            "to": [
+              "a9879492-480d-595b-9cbe-e0bae6c3d6a0",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "a9879492-480d-595b-9cbe-e0bae6c3d6a0",
+              "RGB"
+            ],
+            "to": [
+              "8722fa86-e95c-5eb9-b94d-c8be3f50236f",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "8722fa86-e95c-5eb9-b94d-c8be3f50236f",
+              "Result"
+            ],
+            "to": [
+              "f772f69b-481d-5f3f-9393-7c773f4636dd",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

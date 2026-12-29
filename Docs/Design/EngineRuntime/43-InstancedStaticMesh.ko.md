@@ -147,7 +147,6 @@ UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegat
 | `PerInstancePrevTransform`·`SetPreviousTransformById`·`GetInstancePrevTransform`·`SetHasPerInstancePrevTransforms`·prev 인자 batch | 렌더 속도 — CM6a2 |
 | `BatchUpdateInstancesData`(`FInstancedStaticMeshInstanceData*` 직접) | 날 포인터 묶음 — batch 변환 API로 대신한다 |
 | 선택(`SelectedInstances`·`IsInstanceTouchingSelection*`)·`ComponentIsTouchingSelection*` | 편집기 — Strata 인스턴스 편집 때 |
-| 텍스처 스트리밍 scale(`GetTextureStreamingTransformScale`)·`GetMaterialStreamingData` | 텍스처 스트리밍 단계 |
 | 내비게이션 갱신(`PartialNavigationUpdate`·`IsNavigationRelevant`의 인스턴스 수) | 내비게이션 체계 — 43.5절 알림을 구독해 붙인다 |
 | `r.ISM.ForceRemoveAtSwap` CVar | 디버그 강제 — 필요해지면 CVar 체계로 |
 | HLOD(`ComputeHLODHash`·`IsHLODRelevant`)·라이트맵(`GetStaticLightingInfo`) | CR36·Ignis 단계 |
@@ -279,6 +278,8 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 장면 쪽 설계는 [렌더러 55장](../Renderer/55-InstancedMeshDesign.ko.md)이다. 이 절은 컴포넌트와 `RenderSceneSubsystem`의 몫이다. 렌더러 코드는 `render-fu13`이 본선에 들어온 뒤에 고친다.
 
 **상태.** `WantsSystemState(Render)`는 기반 조건에 "인스턴스가 하나 이상"을 더한다(UE `CreateSceneProxy` — `ISM.cpp:2611–2624`). 숨었거나 메시가 없는 컴포넌트도 상태는 있고 프리미티브만 없다(정적 메시와 같다). 0개에서 늘거나 0개로 줄면 렌더 상태를 만들거나 없앤다. 만들기가 실패하면(할당) 다음에 인스턴스 수가 바뀔 때 다시 만든다. 옮기기는 다시 만들지 않는다. 프리미티브는 지금처럼 하나이고, 종류가 `RenderInstanceKind::InstancedStaticMesh`다.
+
+**가장 큰 배율.** `LargestInstanceScale()`은 인스턴스 배율의 절댓값 가운데 가장 큰 값이다(인스턴스가 없으면 0). 텍스처 스트리밍이 쓴다([텍스처 스트리밍 5.7.4절](../TextureStreaming/05-MipTransfer.ko.md)). 인스턴스가 바뀌면 다음에 물을 때 다시 구한다.
 
 **보내는 값.** 추가와 함께 인스턴스 전체를, 그 뒤에는 바뀐 자리만 보낸다(`RenderInstanceGroupUpdate` — 렌더러 55.2절). 자리 번호는 43.11절 slot이다. 그래서 RemoveAt으로 뒤 인스턴스가 모두 당겨져도 변환은 다시 보내지 않는다. 지운 자리 하나와, 번호를 따라 바뀌는 random만 보낸다.
 
