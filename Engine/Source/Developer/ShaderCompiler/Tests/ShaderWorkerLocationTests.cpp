@@ -16,6 +16,8 @@ namespace {
 constexpr usize PathBytes = 512;
 // 워커 파일 이름이다(플랫폼마다 둘 중 하나를 찾는다 — 시험은 Windows 이름 하나를 둔다).
 constexpr char WorkerFileName[] = "ShaderCompileWorker.exe";
+// 2026년 무렵의 시각이다.
+constexpr int64 FileTicksForTest = 739000ll * 24 * 60 * 60 * platform::FileTicksPerSecond;
 
 // 시험마다 쓰는 임시 폴더다(현재 폴더 아래, 끝나면 지운다).
 struct ScratchRoot {
@@ -87,6 +89,14 @@ bool MakeExecutableDirectory(const ScratchRoot& scratch, StringView relative,
     return true;
 }
 
+// 워커 파일을 마지막으로 쓴 시각을 정한다.
+bool SetWorkerTime(const ScratchRoot& scratch, StringView relative, int64 ticks) noexcept {
+    char file[PathBytes];
+    const StringView path = Join(scratch, relative, file);
+    return static_cast<bool>(
+        platform::PhysicalFileSystem().SetModifiedTime(path.Data(), path.ByteCount(), ticks));
+}
+
 bool EndsWith(const char* text, StringView suffix) noexcept {
     const usize bytes = strlen(text);
     return bytes >= suffix.ByteCount() &&
@@ -123,6 +133,35 @@ TEST(ShaderWorkerLocationFindsCustomOutputSibling) {
     char worker[PathBytes];
     REQUIRE(shader::FindShaderCompileWorkerFrom(executable, worker, sizeof(worker)));
     CHECK(EndsWith(worker, "ci-strata-shadercompileworker/bin/ShaderCompileWorker.exe"));
+}
+
+// 출력 폴더를 정한 빌드와 아닌 빌드의 워커가 모두 있으면 나중에 빌드한 것이다.
+TEST(ShaderWorkerLocationPrefersTheNewerSibling) {
+    ScratchRoot scratch;
+    char executable[PathBytes];
+    REQUIRE(MakeExecutableDirectory(scratch, "dotnet-windows-rocksstrata-debug/bin", executable));
+    REQUIRE(PlaceWorker(scratch, "dotnet-windows-shadercompileworker-debug/bin"));
+    REQUIRE(PlaceWorker(scratch, "dotnet-windows-rocksstrata-debug-shadercompileworker/bin"));
+    constexpr StringView Shared =
+        "dotnet-windows-shadercompileworker-debug/bin/ShaderCompileWorker.exe";
+    constexpr StringView Own =
+        "dotnet-windows-rocksstrata-debug-shadercompileworker/bin/ShaderCompileWorker.exe";
+    constexpr int64 Older = FileTicksForTest;
+    constexpr int64 Newer = Older + platform::FileTicksPerSecond * 60;
+    char worker[PathBytes];
+    REQUIRE(SetWorkerTime(scratch, Shared, Older) && SetWorkerTime(scratch, Own, Newer));
+    REQUIRE(shader::FindShaderCompileWorkerFrom(executable, worker, sizeof(worker)));
+    CHECK(EndsWith(worker, Own));
+    REQUIRE(SetWorkerTime(scratch, Shared, Newer) && SetWorkerTime(scratch, Own, Older));
+    REQUIRE(shader::FindShaderCompileWorkerFrom(executable, worker, sizeof(worker)));
+    CHECK(EndsWith(worker, Shared));
+    // 같으면 자기 출력의 것이다.
+    REQUIRE(SetWorkerTime(scratch, Own, Newer));
+    REQUIRE(shader::FindShaderCompileWorkerFrom(executable, worker, sizeof(worker)));
+    CHECK(EndsWith(worker, Own));
+
+    char tiny[8];
+    CHECK(!shader::FindShaderCompileWorkerFrom(executable, tiny, sizeof(tiny)));
 }
 
 TEST(ShaderWorkerLocationReportsMissingWorkerAndBadInput) {
