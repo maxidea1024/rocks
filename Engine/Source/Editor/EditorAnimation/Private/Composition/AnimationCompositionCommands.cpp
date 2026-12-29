@@ -180,6 +180,7 @@ void AnimationCompositionCommands::Release() noexcept {
     openAsset_.Unbind();
     browseAsset_.Unbind();
     workspace_.onNotice.Unbind();
+    workspace_.openSlotManager.Unbind();
     workspace_.timeline.Reset();
     workspace_.shaper.Reset();
     workspace_.edits = nullptr;

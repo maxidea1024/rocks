@@ -6,6 +6,7 @@
 
 #include "../EditorAnimationLog.h"
 #include "../SkeletonSlots.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
@@ -39,6 +40,8 @@ constexpr TextLiteral SlotNameText =
 constexpr TextLiteral NewSlotText = Loc("AnimationCompositionEditor.Slot.New", "New Slot");
 constexpr TextLiteral NewSlotToolTip = Loc("AnimationCompositionEditor.Slot.NewToolTip",
                                            "Adds a track for another slot of the same slot group.");
+constexpr TextLiteral ManagerText =
+    Loc("AnimationCompositionEditor.Slot.Manager", "Slot Manager...");
 constexpr TextLiteral DuplicateText =
     Loc("AnimationCompositionEditor.Slot.Duplicate", "Duplicate Slot");
 constexpr TextLiteral DuplicateToolTip =
@@ -250,6 +253,7 @@ void AnimationCompositionSlotCommands::FillTrackMenu(ui::MenuBuilder& menu, uint
                     }),
                     {.canExecute = allows(canEdit)});
     FillNewSlot(menu);
+    FillSlotManager(menu, track);
     menu.AddEntry(Text(DuplicateText),
                   {.execute = runs(&AnimationCompositionSlotCommands::Duplicate),
                    .canExecute = allows(canEdit && hasFreeSlot),
@@ -338,6 +342,33 @@ void AnimationCompositionSlotCommands::FillNewSlot(ui::MenuBuilder& menu) noexce
         {.canExecute = Delegate<bool()>::CreateLambda(
              [canAdd = CanEdit() && hasFreeSlot]() noexcept { return canAdd; }),
          .toolTip = Text(hasFreeSlot ? NewSlotToolTip : NoFreeSlotText)});
+}
+
+void AnimationCompositionSlotCommands::FillSlotManager(ui::MenuBuilder& menu,
+                                                       Optional<uint32> track) noexcept {
+    if (!workspace_.IsReady() || !workspace_.openSlotManager.IsBound()) {
+        return;
+    }
+
+    menu.AddEntry(Text(animation_composition_slot_commands::ManagerText),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [weak = owner_.WeakFromThis(), track]() noexcept {
+                           if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
+                               self->Slots().OpenManager(track);
+                           }
+                       }),
+                   .toolTip = Text(AnimationSlotManagerOpenToolTip)});
+}
+
+void AnimationCompositionSlotCommands::OpenManager(Optional<uint32> track) noexcept {
+    if (!workspace_.IsReady()) {
+        return;
+    }
+
+    (void)workspace_.edits->Revision();
+    const Optional<uint32> at = track ? workspace_.edits->FindTrack(*track) : Optional<uint32>();
+    workspace_.openSlotManager.ExecuteIfBound(at ? workspace_.edits->Draft().TrackSlot(*at)
+                                                 : Name{});
 }
 
 Result<void> AnimationCompositionSlotCommands::FillGroupSlots(ui::MenuBuilder& menu) noexcept {

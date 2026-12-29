@@ -4,11 +4,14 @@
 #include "AnimationCompositionEdits.h"
 #include "../Curves/AnimationCurveTracks.h"
 #include "../Events/AnimationEventTracks.h"
+#include "../Slots/AnimationSlotSaveQuestion.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionCurveEditing.h"
 #include "AnimationCompositionEventEditing.h"
 #include "AnimationCompositionStatus.h"
+#include "AnimationCompositionTimingNumbers.h"
+#include "AnimationCompositionTimingTracks.h"
 #include "AnimationCompositionTracks.h"
 #include "Preview/AnimationCompositionDragFollower.h"
 
@@ -16,6 +19,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetPickerConfig.h>
@@ -46,7 +50,9 @@ class AnimationCompositionItemDetails;
 class AnimationCompositionPreview;
 class AnimationCompositionSectionsPanel;
 class AnimationCurveEditorPanel;
+class AnimationSlotManagerPanel;
 struct AnimationCompositionWorkspace;
+struct AnimationTimelineOptions;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
 class AssetEditorWindow;
@@ -76,7 +82,7 @@ struct AnimationCompositionWindowArgs {
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
 // FAnimationEditor). 독 영역에 미리 보기, 타임라인과 재생 줄, Asset Details, 고른 것의 Details,
 // Preview Scene Settings, 놓을 수 있는 클립의 Asset Browser, Composition Sections를 두고 편집
-// 클래스와 트랙을 잇는다. Curve Editor 탭은 처음에 닫혀 있다. UI 스레드 전용이다.
+// 클래스와 트랙을 잇는다. Curve Editor와 Slot Manager 탭은 처음에 닫혀 있다. UI 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -100,7 +106,8 @@ public:
 
     // 상태 아이콘을 더한다. 놓였으면 아무것도 더하지 않는다.
     Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
-    // 재생할 수 없는 컴포지션이면 알린 뒤 저장하게 한다(AssetEditorContent::confirmSave).
+    // 재생할 수 없는 컴포지션이면 알리고, 쓰는 슬롯이 스켈레톤의 파일에 아직 없으면 그것을 먼저
+    // 저장할지 묻는다(AssetEditorContent::confirmSave).
     Result<void> AskBeforeSave(AssetEditorCloseReply&& reply) noexcept;
 
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
@@ -117,6 +124,10 @@ public:
 
     AnimationEventTracks& EventTracks() noexcept {
         return eventTracks_;
+    }
+
+    AnimationCompositionTimingTracks& TimingTracks() noexcept {
+        return timingTracks_;
     }
 
     AnimationTimelineRowStack& Rows() noexcept {
@@ -152,6 +163,16 @@ public:
         return curveEditor_;
     }
 
+    // Slot Manager 탭의 내용이다. 요소는 Release 뒤에도 남는다.
+    const SharedPtr<AnimationSlotManagerPanel>& SlotManager() const noexcept {
+        return slotManager_;
+    }
+
+    // 저장 전의 물음이다.
+    AnimationSlotSaveQuestion& SaveQuestion() noexcept {
+        return saveQuestion_;
+    }
+
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
@@ -168,9 +189,14 @@ public:
 
 private:
     Result<void> BuildTimeline(const AnimationCompositionWindowArgs& args) noexcept;
+    // 타임라인의 Options로 고른 것을 줄에 넘긴다.
+    void ApplyTimelineOptions(const AnimationTimelineOptions& options) noexcept;
     Result<void> BuildCurveEditor(const AnimationCompositionWindowArgs& args) noexcept;
     // Curve Editor를 열거나 앞으로 가져와 커브를 보인다.
     void EditCurve(uint32 curve) noexcept;
+    Result<void> BuildSlotManager(const AnimationCompositionWindowArgs& args) noexcept;
+    // Slot Manager를 열거나 앞으로 가져와 슬롯을 고른다. None이면 고르지 않는다.
+    void OpenSlotManager(Name slot) noexcept;
 
     // ---- 미리 보기(AnimationCompositionWindowPreview.cpp) ----
 
@@ -240,12 +266,16 @@ private:
     AnimationEventTracks eventTracks_;
     AnimationCompositionCurveEditing curveEditing_;
     AnimationCurveTracks curveTracks_;
+    AnimationCompositionTimingNumbers timingNumbers_;
+    AnimationCompositionTimingTracks timingTracks_;
     // 화면이 보이는 소스다.
     AnimationTimelineRowStack rows_;
     // 화면이 편집 묶음을 알리는 곳이다. rows_에 전한다.
     AnimationCompositionDragFollower follower_;
     SharedPtr<AnimationTimelineView> timeline_;
     SharedPtr<AnimationCurveEditorPanel> curveEditor_;
+    SharedPtr<AnimationSlotManagerPanel> slotManager_;
+    AnimationSlotSaveQuestion saveQuestion_;
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<AnimationCompositionSectionsPanel> sections_;

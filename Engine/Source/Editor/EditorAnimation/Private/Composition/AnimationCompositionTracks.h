@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineNumberedName.h"
 #include "../Timeline/AnimationTimelineRowGroup.h"
 #include "../Timeline/AnimationTimelineRowSource.h"
 
@@ -49,6 +50,8 @@ public:
 
     // 툴팁의 시간을 보이는 방식이다.
     void SetTimeDisplay(ui::TimeDisplay display) noexcept;
+    // 주면 섹션의 이름 앞에 타이밍 번호를 붙인다. 비우면 붙이지 않는다.
+    void SetTimingNumbers(AnimationTimelineTimingNumber&& numbers) noexcept;
     // 주지 않으면 슬롯 줄에 메뉴가 없다.
     void SetRowMenu(AnimationCompositionRowMenu&& menu) noexcept;
 
@@ -136,6 +139,7 @@ private:
     AnimationCompositionRowMenu rowMenu_{};
     AnimationCompositionSnapping snapping_{};
     ui::TimeDisplay timeDisplay_ = ui::TimeDisplay::Frames;
+    AnimationTimelineTimingNumber timingNumbers_{};
 
     // ---- 줄 ----
 

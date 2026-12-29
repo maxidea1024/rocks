@@ -10,6 +10,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::showTimingEventEnds",
+      "id": "7e442fa5194f4d2fba2cff5cf1b4d0eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::showTimingEvents",
+      "id": "aa28dca3c6714610b8ed5312803b2ae1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::showTimingImmediateEvents",
+      "id": "7e94e3dd12fb414e86fd82250f5e65ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::showTimingInTracks",
+      "id": "9a71f844792e4c019382ac88b3f06697",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::showTimingSections",
+      "id": "9ddd31501e664453ac23b046bcd573da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AnimationTimelineUserSettings::snapToEvents",
       "id": "1bd0fc618c75432882a23efa17be50ce",
       "aliases": [],

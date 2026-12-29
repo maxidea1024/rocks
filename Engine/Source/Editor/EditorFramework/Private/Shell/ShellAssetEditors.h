@@ -297,6 +297,8 @@ private:
         void ShowError(const Text& errorTitle, const Text& message) noexcept override;
         void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
         void SetStatusMessage(const Text& message) noexcept override;
+        bool SaveAsset(AssetId asset) noexcept override;
+        bool CanSaveAsset(AssetId asset) const noexcept override;
 
         // 창 목록의 주인이다(항목보다 오래 산다).
         ShellAssetEditors& owner;
@@ -452,6 +454,8 @@ private:
     void Save(AssetId id) noexcept;
     void AnswerSave(uint64 ticket, bool save) noexcept;
     void SaveNow(AssetId id) noexcept;
+    // 저장하고 함께 저장된 것을 알린다. 실패하면 로그를 남기고 보일 글을 problem에 쓴다.
+    bool TrySave(AssetId id, Text& problem) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;

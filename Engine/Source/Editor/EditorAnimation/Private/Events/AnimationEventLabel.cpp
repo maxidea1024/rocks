@@ -4,6 +4,7 @@
 
 #include <Animation/AnimationClip.h>
 #include <Core/Containers/Span.h>
+#include <Core/Move.h>
 #include <Localization/Loc.h>
 
 namespace rocks::editor {
@@ -24,7 +25,11 @@ Text AnimationEventLabel(const AnimationEventEditing& editing, uint32 event) noe
         label = editing.NameText(!value.name.IsNone() ? value.name : value.type);
     }
 
-    return label.IsEmpty() ? Text(animation_event_label::NoneText) : label.Clone();
+    return AnimationEventLabel(Move(label));
+}
+
+Text AnimationEventLabel(Text&& name) noexcept {
+    return name.IsEmpty() ? Text(animation_event_label::NoneText) : Move(name);
 }
 
 } // namespace rocks::editor

@@ -216,6 +216,9 @@ public:
     // packages의 열린 에셋이어야 한다. 길이와 가산 종류는 보지 않는다.
     AnimationClipProblem ReadClip(ObjectHandle clip, AnimationCompositionDraftClip& out,
                                   AdditiveType& additiveType) const noexcept;
+    // clip의 이벤트를 out에 더한다. 시간, 길이, 트랙, 이름, 종류, 즉시만 채운다. 설정은 자기 타입의
+    // 등록을 붙잡으므로 뜨지 않는다. 오류: Release 뒤 NotReady, 여는 오류, 클립이 아님, 할당 실패.
+    Result<void> ReadClipEvents(AssetId clip, Array<ClipEvent>& out) const noexcept;
     // 줄의 가산 종류를 정하는 세그먼트의 것이다. without을 바꾸는 중이면 그것은 빼고 본다. 정하는
     // 세그먼트가 없으면 비어 있다.
     Optional<AdditiveType> TrackAdditiveType(uint32 track,

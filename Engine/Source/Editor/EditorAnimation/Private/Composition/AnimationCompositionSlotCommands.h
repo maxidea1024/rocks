@@ -44,6 +44,8 @@ public:
     void FillTrackMenu(ui::MenuBuilder& menu, uint32 track) noexcept;
     // New Slot 하나다.
     void FillNewSlot(ui::MenuBuilder& menu) noexcept;
+    // Slot Manager 하나다. track은 메뉴를 연 줄이고, 없으면 탭만 연다.
+    void FillSlotManager(ui::MenuBuilder& menu, Optional<uint32> track) noexcept;
     // Set Elements to와, 줄이 둘 이상이면 Link All Elements to Slot이다.
     void FillElementLinks(ui::MenuBuilder& menu) noexcept;
 
@@ -56,6 +58,8 @@ public:
     void MoveToFront(uint32 track) noexcept;
     void SetLinkMethods(AnimationLinkMethod method) noexcept;
     void LinkToSlot(Name slot) noexcept;
+    // 그 줄의 슬롯을 Slot Manager에서 보인다.
+    void OpenManager(Optional<uint32> track) noexcept;
 
     // 물음을 답 없이 닫는다.
     void CancelQuestion() noexcept;

@@ -55,7 +55,9 @@ constexpr TextLiteral DisabledText =
     Loc("AnimationCurves.Track.Disabled", "This curve is disabled. It is not played.");
 
 Interval<double> ShownValues(const ui::CurveSource& source) noexcept {
-    const double resting = source.Evaluate(0.0);
+    // 키의 값은 비유한일 수 있다. 그러면 선은 없고 줄의 나머지는 그대로 보인다.
+    const double value = source.Evaluate(0.0);
+    const double resting = math::IsFinite(value) ? value : 0.0;
     const Interval<double> values = source.ValueRange().ValueOr(Interval<double>(resting, resting));
     const double size = values.Size();
     return size > ui::ViewRangeMinimumSpan
@@ -269,6 +271,10 @@ Result<void> AnimationCurveTracks::PaintLane(usize lane, ui::PaintList& list,
                             layer);
     const float reach = KeySize.x * 0.5f;
     for (usize key = 0; done && showsKeys_ && key < keys_.Size(); ++key) {
+        if (!math::IsFinite(keys_[key].value)) {
+            continue;
+        }
+
         const Vec2 at = space.ToPixel(keys_[key].time, keys_[key].value);
         if (at.x < -reach || at.x > space.Size().x + reach) {
             continue;

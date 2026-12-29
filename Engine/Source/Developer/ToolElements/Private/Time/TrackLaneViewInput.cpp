@@ -159,7 +159,9 @@ Result<void> TrackLaneView::SelectAll() noexcept {
     Result<void> selected = Result<void>::Success();
     const usize count = source_->LaneCount();
     for (usize i = 0; selected && i < count; ++i) {
-        selected = source_->ReadItems(i, {-ViewRangeLimit, ViewRangeLimit}, items);
+        if (!source_->LaneAt(i).joinsMarkers) {
+            selected = source_->ReadItems(i, {-ViewRangeLimit, ViewRangeLimit}, items);
+        }
     }
 
     for (usize i = 0; selected && i < items.Size(); ++i) {
@@ -320,6 +322,16 @@ TrackItemPart TrackLaneView::BarPartAt(const ShownLane& lane, const ShownItem& s
                    source_ == nullptr || !source_->CanMove(id, id, part)
                ? TrackItemPart::Body
                : part;
+}
+
+TrackHit TrackLaneView::PressableAt(Vec2 local) const noexcept {
+    for (const ShownLane& lane : lanes_) {
+        if (lane.style.joinsMarkers && local.y >= lane.top && local.y < lane.top + lane.height) {
+            return {};
+        }
+    }
+
+    return HitTestLocal(local);
 }
 
 TrackHit TrackLaneView::HitTestLocal(Vec2 local) const noexcept {
@@ -488,7 +500,7 @@ PointerReply TrackLaneView::OnPress(const PointerEvent& event, Vec2 local) noexc
     grip_ = PointerGrip::Of(event);
 
     Sync();
-    const TrackHit hit = HitTestLocal(local);
+    const TrackHit hit = PressableAt(local);
     const double time = TimePixels(*scale_, GetGeometry().size.x).TimeAt(local.x);
     switch (event.button) {
     case input::MouseButton::Left: {
@@ -714,6 +726,10 @@ void TrackLaneView::FinishMarquee(SelectMode mode) noexcept {
 
     Result<void> changed = Result<void>::Success();
     for (const ShownLane& lane : lanes_) {
+        if (lane.style.joinsMarkers) {
+            continue;
+        }
+
         for (const ShownItem& shown : lane.items) {
             Box2<float> box = BoxOf(lane, shown);
             // 막대와 표시는 닿기만 하면, 키는 가운데가 들어오면 고른다.
@@ -790,7 +806,7 @@ PointerReply TrackLaneView::OnRelease(const PointerEvent& event, Vec2 local) noe
         gesture_ = Gesture::None;
         if (navigation_->Release()) {
             // 메뉴가 가리키는 항목을 고른다. 이미 골랐으면 여럿을 그대로 둔다.
-            const TrackHit hit = HitTestLocal(pressAt_);
+            const TrackHit hit = PressableAt(pressAt_);
             if (hit.id != TrackItemId::None && !selection_.Contains(hit.id)) {
                 SelectOrWarn(hit.id, SelectMode::Replace);
             }

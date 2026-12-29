@@ -1442,12 +1442,18 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
 }
 
 void ShellAssetEditors::SaveNow(AssetId id) noexcept {
+    if (Text problem; !TrySave(id, problem)) {
+        ShowError(problem);
+    }
+}
+
+bool ShellAssetEditors::TrySave(AssetId id, Text& problem) noexcept {
     AssetDiagnostic failure;
     Array<AssetId> also(allocator_);
     auto saved = editing_.Save(id, &failure, &also);
     editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
     if (saved) {
-        return;
+        return true;
     }
 
     if (const StringView other = editing_.FailedFirstPath(id, failure); !other.IsEmpty()) {
@@ -1456,17 +1462,18 @@ void ShellAssetEditors::SaveNow(AssetId id) noexcept {
             "The asset {Id} could not be saved because '{Other}', which must be saved first, "
             "failed ({Error}, {Diagnostic})",
             id, other, ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
-        ShowError(
+        problem =
             Text::Format(AssetEditorSaveFirstFailedText,
                          {{"Other", Text::FromValue(other)},
                           {"Error", Text::FromValue(ErrorCodeName(saved.Error()))},
-                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.code))}}));
-        return;
+                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.code))}});
+        return false;
     }
 
     Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})", id,
                ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
-    ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure));
+    problem = AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure);
+    return false;
 }
 
 bool ShellAssetEditors::CanSave(AssetId id) const noexcept {
@@ -1528,6 +1535,21 @@ void ShellAssetEditors::Entry::SetStatusMessage(const Text& message) noexcept {
                      "The status text of an asset window could not be changed ({Error})",
                      ErrorCodeName(shown.Error()));
     }
+}
+
+bool ShellAssetEditors::Entry::SaveAsset(AssetId asset) noexcept {
+    Text problem;
+    if (owner.TrySave(asset, problem)) {
+        return true;
+    }
+
+    ShowError(Text(AssetEditorErrorTitleText), problem);
+    return false;
+}
+
+bool ShellAssetEditors::Entry::CanSaveAsset(AssetId asset) const noexcept {
+    const EditorPackageInfo* const info = owner.editing_.Assets().Packages().Find(asset);
+    return info != nullptr && !info->readOnly && !info->writeProtected;
 }
 
 void ShellAssetEditors::ShowErrorOn(const ui::Element& from, const Text& title,

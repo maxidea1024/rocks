@@ -5,6 +5,7 @@
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionEdits.h"
+#include "AnimationCompositionTimingTracks.h"
 #include "AnimationCompositionTracks.h"
 
 #include <Core/Containers/Array.h>
@@ -77,15 +78,24 @@ Result<void> ConnectAnimationCompositionRows(AnimationTimelineRowStack& rows,
                                              AnimationCompositionEdits& edits,
                                              AnimationCompositionTracks& tracks,
                                              AnimationEventTracks& events,
-                                             AnimationCurveTracks& curves) noexcept {
+                                             AnimationCurveTracks& curves,
+                                             AnimationCompositionTimingTracks* timing) noexcept {
     using Kind = AnimationTimelineItemKind;
-    const AnimationTimelineRowStack::Part parts[] = {
-        {.source = &tracks,
-         .kinds = AnimationTimelineKinds(Kind::Section, Kind::Segment, Kind::Track)},
-        {.source = &events, .kinds = AnimationTimelineKinds(Kind::Event, Kind::EventTrack)},
-        {.source = &curves, .kinds = AnimationTimelineKinds(Kind::Curve)}};
+    using Part = AnimationTimelineRowStack::Part;
+    constexpr usize MaxParts = 4;
+    Part parts[MaxParts];
+    usize count = 0;
+    parts[count++] = {.source = &tracks,
+                      .kinds = AnimationTimelineKinds(Kind::Section, Kind::Segment, Kind::Track)};
+    if (timing != nullptr) {
+        parts[count++] = {.source = timing, .kinds = AnimationTimelineKinds(Kind::Timing)};
+    }
+
+    parts[count++] = {.source = &events,
+                      .kinds = AnimationTimelineKinds(Kind::Event, Kind::EventTrack)};
+    parts[count++] = {.source = &curves, .kinds = AnimationTimelineKinds(Kind::Curve)};
     return rows.Initialize(
-        {.parts = Span<const AnimationTimelineRowStack::Part>(parts),
+        {.parts = Span<const Part>(parts, count),
          .beginGroup =
              Delegate<bool()>::CreateLambda([&edits]() noexcept { return edits.BeginEdit(); }),
          .endGroup = Delegate<void(bool)>::CreateLambda(

@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/Name.h>
 #include <Localization/Text.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -52,6 +53,8 @@ struct AnimationCompositionWorkspace {
     ui::Platform platform{};
     // 편집을 시작하지 못한 까닭이다(없어도 된다). 편집의 실패는 edits가 알린다.
     Delegate<void(const Text&)> onNotice{};
+    // Slot Manager 탭을 열고 그 슬롯을 고른다. None이면 열기만 한다. 없으면 그 항목이 없다.
+    Delegate<void(Name)> openSlotManager{};
 
     bool IsReady() const noexcept {
         return edits != nullptr && tracks != nullptr && eventEditing != nullptr &&

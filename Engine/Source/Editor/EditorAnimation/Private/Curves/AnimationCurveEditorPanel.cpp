@@ -326,11 +326,19 @@ void AnimationCurveEditorPanel::Remove(uint32 number) noexcept {
 
 void AnimationCurveEditorPanel::ShowSelected() noexcept {
     // 끌던 커브를 빼면 그 끌기가 취소되고 에셋에 맞춘다. 그때 없어진 커브가 빠질 수 있다.
+    bool isChanged = false;
     for (usize index = 0; index < curves_.Size(); ++index) {
-        SetShown(*curves_[index], list_->IsSelected(curves_[index]->Number()));
+        AnimationCurveEditorCurve& curve = *curves_[index];
+        const bool isSelected = list_->IsSelected(curve.Number());
+        isChanged = isChanged || (curve.shown != ui::CurveId::None) != isSelected;
+        SetShown(curve, isSelected);
     }
 
     ShowHint();
+    // 보이는 커브가 바뀌면 값 축을 다시 맞춘다(UE SCurveEditorPanel).
+    if (isChanged && view_->CurveCount() > 0) {
+        view_->FitAllValues();
+    }
 }
 
 void AnimationCurveEditorPanel::StopSelected() noexcept {
@@ -479,7 +487,8 @@ void AnimationCurveEditorPanel::BeginEdit(const Text& label) noexcept {
 
     isEditing_ = true;
     hasFailed_ = false;
-    isBlocked_ = !args_.editing->BeginEdit();
+    // 에셋의 값을 읽지 못한 사본을 쓰면 에셋의 키를 덮는다. 다음 프레임에 다시 읽는다.
+    isBlocked_ = !synced_ || !args_.editing->BeginEdit();
 }
 
 Result<void> AnimationCurveEditorPanel::Preview() noexcept {

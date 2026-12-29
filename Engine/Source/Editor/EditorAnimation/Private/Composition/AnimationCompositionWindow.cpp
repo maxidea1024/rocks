@@ -6,6 +6,7 @@
 
 #include "../Curves/AnimationCurveEditorPanel.h"
 #include "../EditorAnimationLog.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "../Timeline/AnimationTimelineView.h"
@@ -23,11 +24,14 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationComposition.generated.h>
+#include <Animation/Composition/AnimationComposition.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -156,7 +160,8 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
     : allocator_(allocator), edits_(allocator), tracks_(edits_), eventEditing_(edits_),
       eventTracks_(eventEditing_), curveEditing_(edits_), curveTracks_(curveEditing_),
-      rows_(allocator), follower_(rows_), cells_(allocator) {
+      timingNumbers_(edits_), timingTracks_(edits_, timingNumbers_), rows_(allocator),
+      follower_(rows_), saveQuestion_(allocator), cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -194,6 +199,10 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
 
     if (built) {
         built = BuildCurveEditor(args);
+    }
+
+    if (built) {
+        built = BuildSlotManager(args);
     }
 
     if (built) {
@@ -243,15 +252,16 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
     timeline_ = Move(view.Value());
     timeline_->SetOnOptionsChanged(AnimationTimelineView::OptionsHandler::CreateLambda(
         [this](const AnimationTimelineOptions& options) noexcept {
-            tracks_.SetTimeDisplay(options.display);
-            tracks_.SetSnapping(
-                {.sections = options.snapsToSections, .segments = options.snapsToSegments});
-            eventTracks_.SetTimeDisplay(options.display);
-            eventTracks_.SetSnapsToEvents(options.snapsToEvents);
-            curveTracks_.SetShowsKeys(options.showsCurveKeys);
+            ApplyTimelineOptions(options);
         }));
-    if (auto connected =
-            ConnectAnimationCompositionRows(rows_, edits_, tracks_, eventTracks_, curveTracks_);
+    // 메뉴는 화면이 사는 동안만 열린다.
+    timingTracks_.SetRowMenu(AnimationCompositionTimingTracks::RowMenu::CreateLambda(
+        [this](ui::MenuBuilder& menu) noexcept {
+            timeline_->FillTimingOptions(menu);
+            return Result<void>::Success();
+        }));
+    if (auto connected = ConnectAnimationCompositionRows(rows_, edits_, tracks_, eventTracks_,
+                                                         curveTracks_, &timingTracks_);
         !connected) {
         return connected;
     }
@@ -261,6 +271,26 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
                                   .shaper = shaper_,
                                   .platform = args.platform,
                                   .preferences = args.preferences});
+}
+
+void AnimationCompositionWindow::ApplyTimelineOptions(
+    const AnimationTimelineOptions& options) noexcept {
+    tracks_.SetTimeDisplay(options.display);
+    tracks_.SetSnapping({.sections = options.snapsToSections, .segments = options.snapsToSegments});
+    eventTracks_.SetTimeDisplay(options.display);
+    eventTracks_.SetSnapsToEvents(options.snapsToEvents);
+    curveTracks_.SetShowsKeys(options.showsCurveKeys);
+    timingTracks_.SetOptions(options.timing);
+    if (!options.timing.showsInTracks) {
+        tracks_.SetTimingNumbers({});
+        eventTracks_.SetTimingNumbers({});
+        return;
+    }
+
+    tracks_.SetTimingNumbers(AnimationTimelineTimingNumber::CreateLambda(
+        [this](uint32 section) noexcept { return timingNumbers_.FindSection(section); }));
+    eventTracks_.SetTimingNumbers(AnimationTimelineTimingNumber::CreateLambda(
+        [this](uint32 event) noexcept { return timingNumbers_.FindEvent(event); }));
 }
 
 Result<void>
@@ -288,6 +318,39 @@ void AnimationCompositionWindow::EditCurve(uint32 curve) noexcept {
     ShowTab(AnimationCompositionCurveEditorTab);
 }
 
+Result<void>
+AnimationCompositionWindow::BuildSlotManager(const AnimationCompositionWindowArgs& args) noexcept {
+    auto panel = SharedPtr<AnimationSlotManagerPanel>::TryMake(allocator_, allocator_, shaper_);
+    if (!panel) {
+        return Result<void>::Failure(panel.Error());
+    }
+
+    slotManager_ = Move(panel.Value());
+    auto started = slotManager_->Start({.packages = &session_->Packages(),
+                                        .history = &args.editor->details.document->History(),
+                                        .window = window_,
+                                        .kinds = kinds_,
+                                        .shell = args.editor->preview.commands,
+                                        .platform = args.platform});
+    if (started) {
+        slotManager_->SetSkeleton(edits_.Skeleton());
+    }
+
+    return started;
+}
+
+void AnimationCompositionWindow::OpenSlotManager(Name slot) noexcept {
+    if (isReleased_ || !docks_) {
+        return;
+    }
+
+    ShowTab(AnimationCompositionSlotManagerTab);
+    slotManager_->SetSkeleton(edits_.Skeleton());
+    if (!slot.IsNone()) {
+        slotManager_->SelectSlot(slot);
+    }
+}
+
 AnimationCompositionWorkspace
 AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept {
     return {.edits = &edits_,
@@ -305,7 +368,9 @@ AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept
             .onNotice =
                 Delegate<void(const Text&)>::CreateLambda([this](const Text& reason) noexcept {
                     Notify(Text(animation_composition_window::EditFailedText), reason, true);
-                })};
+                }),
+            .openSlotManager = Delegate<void(Name)>::CreateWeak(
+                SharedFromThis(), &AnimationCompositionWindow::OpenSlotManager)};
 }
 
 Result<void>
@@ -465,7 +530,11 @@ Result<void> AnimationCompositionWindow::RegisterTabs(ui::DockManager& area) noe
          itemDetails_.lease},
         {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent},
         {AnimationCompositionSectionsTab, SectionsText, sections_->Element(), {}},
-        {AnimationCompositionCurveEditorTab, CurveEditorText, curveEditor_->Element(), {}}};
+        {AnimationCompositionCurveEditorTab, CurveEditorText, curveEditor_->Element(), {}},
+        {AnimationCompositionSlotManagerTab,
+         AnimationSlotManagerTitle,
+         SharedPtr<ui::Element>(slotManager_),
+         {}}};
     for (const Row& row : rows) {
         auto spawner =
             ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content, row.lease);
@@ -528,6 +597,11 @@ Result<void> AnimationCompositionWindow::PlaceTabs(const AnimationCompositionWin
     }
 
     if (ready) {
+        ready = area.SetClosedPlace(AnimationCompositionSlotManagerTab,
+                                    AnimationCompositionAssetBrowserTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
         ready = BuildPreviewScene(args, area);
     }
 
@@ -555,6 +629,11 @@ void AnimationCompositionWindow::Release() noexcept {
     // 명령과 미리 보기를 부르지 않게 먼저 놓는다.
     if (sections_) {
         sections_->Release();
+    }
+
+    saveQuestion_.Cancel();
+    if (slotManager_) {
+        slotManager_->Stop();
     }
 
     // 열린 메뉴와 물음을 먼저 닫는다. 메뉴의 칸이 닫히며 확정할 수 있어 edits_가 있어야 한다.
@@ -734,11 +813,11 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
     }
 
     (void)edits_.Revision();
-    if (problem.kind == AnimationTimelineItemKind::Track) {
+    // 고를 항목이 없는 줄의 문제다.
+    if (problem.kind == AnimationTimelineItemKind::Track ||
+        problem.kind == AnimationTimelineItemKind::Curve) {
         ShowTab(AnimationCompositionTimelineTab);
-        ShowAnimationTimelineRow(*timeline_, rows_,
-                                 ToTrackItemId(AnimationTimelineItemKind::Track, problem.number));
-
+        ShowAnimationTimelineRow(*timeline_, rows_, ToTrackItemId(problem.kind, problem.number));
         return;
     }
 
@@ -795,6 +874,8 @@ void AnimationCompositionWindow::Update() noexcept {
     UpdateTimeline();
     UpdatePreview();
     curveEditor_->Update();
+    slotManager_->SetSkeleton(edits_.Skeleton());
+    slotManager_->Update();
     if (session_->Revision() != listedIndex_ || !(edits_.Skeleton() == listedSkeleton_)) {
         listedIndex_ = session_->Revision();
         listedSkeleton_ = edits_.Skeleton();
@@ -877,8 +958,12 @@ Result<void> AnimationCompositionWindow::AskBeforeSave(AssetEditorCloseReply&& r
                AnimationCompositionIssueText(edits_.Problems()[0].diagnostic), false);
     }
 
-    reply.ExecuteIfBound(true);
-    return Result<void>::Success();
+    return saveQuestion_.Ask(*docks_, shaper_,
+                             {.packages = &session_->Packages(),
+                              .window = window_,
+                              .object = composition_,
+                              .type = ObjectTypeIdOf<AnimationComposition>()},
+                             Move(reply));
 }
 
 // ---- 클립 ----

@@ -83,6 +83,12 @@ void AnimationCompositionTracks::SetTimeDisplay(ui::TimeDisplay display) noexcep
     timeDisplay_ = display;
 }
 
+void AnimationCompositionTracks::SetTimingNumbers(
+    AnimationTimelineTimingNumber&& numbers) noexcept {
+    timingNumbers_ = Move(numbers);
+    ++revision_;
+}
+
 void AnimationCompositionTracks::SetRowMenu(AnimationCompositionRowMenu&& menu) noexcept {
     rowMenu_ = Move(menu);
     ++revision_;
@@ -387,6 +393,11 @@ ui::TrackItem AnimationCompositionTracks::SectionItem(uint32 section) const noex
     item.iconToolTip = note.Clone();
     Text text = SectionToolTipText.Format({{"Name", item.name}, {"Time", TimeText(item.start)}});
     item.toolTip = note.IsEmpty() ? Move(text) : NoteText.Format({{"Text", text}, {"Note", note}});
+    if (timingNumbers_.IsBound()) {
+        item.name = AnimationTimelineNumberedName(
+            Move(item.name), timingNumbers_.Execute(NumberOfTrackItem(item.id)));
+    }
+
     return item;
 }
 

@@ -116,12 +116,23 @@ TEST(EditorAnimation_TimelinePreferencesKeepTheirOwnValues) {
     REQUIRE(preferences.SetSnapsToSegments(false));
     REQUIRE(preferences.SetSnapsToEvents(true));
     REQUIRE(preferences.SetShowsCurveKeys(true));
-    CHECK((preferences.Options() == AnimationTimelineOptions{.display = ui::TimeDisplay::Seconds,
-                                                             .snapsToFrames = true,
-                                                             .snapsToSections = false,
-                                                             .snapsToSegments = false,
-                                                             .snapsToEvents = true,
-                                                             .showsCurveKeys = true}));
+    REQUIRE(preferences.SetShowsTimingSections(false));
+    REQUIRE(preferences.SetShowsTimingEvents(false));
+    REQUIRE(preferences.SetShowsTimingEventEnds(false));
+    REQUIRE(preferences.SetShowsTimingImmediateEvents(false));
+    REQUIRE(preferences.SetShowsTimingInTracks(true));
+    CHECK(
+        (preferences.Options() == AnimationTimelineOptions{.display = ui::TimeDisplay::Seconds,
+                                                           .snapsToFrames = true,
+                                                           .snapsToSections = false,
+                                                           .snapsToSegments = false,
+                                                           .snapsToEvents = true,
+                                                           .showsCurveKeys = true,
+                                                           .timing = {.showsSections = false,
+                                                                      .showsEvents = false,
+                                                                      .showsEventEnds = false,
+                                                                      .showsImmediateEvents = false,
+                                                                      .showsInTracks = true}}));
     // 이 화면이 고를 수 없는 표시다.
     CHECK(preferences.SetDisplay(ui::TimeDisplay::Timecode).Error() == ErrorCode::InvalidArgument);
     CHECK(preferences.Options().display == ui::TimeDisplay::Seconds);
@@ -142,13 +153,23 @@ TEST(EditorAnimation_TimelinePreferencesSaveToTheUserLayer) {
     REQUIRE(preferences.SetSnapsToSegments(false));
     REQUIRE(preferences.SetSnapsToEvents(true));
     REQUIRE(preferences.SetShowsCurveKeys(true));
+    REQUIRE(preferences.SetShowsTimingSections(false));
+    REQUIRE(preferences.SetShowsTimingEvents(false));
+    REQUIRE(preferences.SetShowsTimingEventEnds(false));
+    REQUIRE(preferences.SetShowsTimingImmediateEvents(false));
+    REQUIRE(preferences.SetShowsTimingInTracks(true));
     CHECK(fixture.HasFile());
     const AnimationTimelineOptions chosen{.display = ui::TimeDisplay::Seconds,
                                           .snapsToFrames = true,
                                           .snapsToSections = false,
                                           .snapsToSegments = false,
                                           .snapsToEvents = true,
-                                          .showsCurveKeys = true};
+                                          .showsCurveKeys = true,
+                                          .timing = {.showsSections = false,
+                                                     .showsEvents = false,
+                                                     .showsEventEnds = false,
+                                                     .showsImmediateEvents = false,
+                                                     .showsInTracks = true}};
     CHECK(preferences.Options() == chosen);
 
     // 바깥에서 바꾼 값(설정 화면)도 보인다.

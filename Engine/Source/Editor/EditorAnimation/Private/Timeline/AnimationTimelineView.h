@@ -137,6 +137,9 @@ public:
     // 커브 줄의 메뉴에 커브의 표시를 더한다. 묶음은 부르는 쪽이 연다. 메뉴는 이 화면이 사는
     // 동안만 연다.
     void FillCurveOptions(ui::MenuBuilder& menu) noexcept;
+    // Timing 줄의 메뉴를 채운다: 번호를 보일 종류와, 다른 줄에도 번호를 보일지다. 메뉴는 이 화면이
+    // 사는 동안만 연다.
+    void FillTimingOptions(ui::MenuBuilder& menu) noexcept;
 
     // 설정과 소스의 바뀜을 지금 읽는다. 보통은 프레임마다 스스로 한다.
     void Update() noexcept;

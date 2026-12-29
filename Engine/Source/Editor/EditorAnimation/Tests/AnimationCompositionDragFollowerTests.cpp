@@ -2,6 +2,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Timeline/AnimationTimelineReveal.h"
+#include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionPreviewTestBench.h"
 
 #include <ToolElements/Time/TimeScale.h>
@@ -31,7 +33,15 @@ struct FollowBench : CompositionPreviewBench {
             return false;
         }
 
-        Timeline().RevealLane(EventLane);
+        // 줄의 자리는 위에 어떤 줄이 있는지에 따라 달라진다.
+        const Optional<usize> lane = FindAnimationTimelineRow(
+            window->Rows(),
+            ToTrackItemId(AnimationTimelineItemKind::EventTrack, Edits().EventTrackNumber(0)));
+        if (!lane) {
+            return false;
+        }
+
+        Timeline().RevealLane(*lane);
         return Step(0.0);
     }
 
@@ -89,7 +99,6 @@ struct FollowBench : CompositionPreviewBench {
         return EditorShellBench::window;
     }
 
-    static constexpr usize EventLane = 4;
     static constexpr double NudgeSeconds = 0.1;
     Vec2 grabbed{};
     Vec2 reach{};

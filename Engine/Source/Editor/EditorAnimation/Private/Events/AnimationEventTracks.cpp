@@ -71,6 +71,11 @@ void AnimationEventTracks::SetTimeDisplay(ui::TimeDisplay display) noexcept {
     timeDisplay_ = display;
 }
 
+void AnimationEventTracks::SetTimingNumbers(AnimationTimelineTimingNumber&& numbers) noexcept {
+    timingNumbers_ = Move(numbers);
+    ++revision_;
+}
+
 void AnimationEventTracks::SetRowMenu(AnimationEventRowMenu&& menu) noexcept {
     rowMenu_ = Move(menu);
     ++revision_;
@@ -269,6 +274,11 @@ ui::TrackItem AnimationEventTracks::EventItem(uint32 event) const noexcept {
     }
 
     item.toolTip = EventToolTip(event, item.name);
+    if (timingNumbers_.IsBound()) {
+        item.name = AnimationTimelineNumberedName(
+            Move(item.name), timingNumbers_.Execute(NumberOfTrackItem(item.id)));
+    }
+
     return item;
 }
 

@@ -2606,6 +2606,33 @@ TEST(AssetEditorHost_SaveQuestion) {
     CHECK(set.Find(graph) != nullptr && set.Find(graph)->dirty);
 }
 
+// 창은 다른 에셋도 저장할 수 있다. 저장 물음은 부르지 않는다. 열려 있지 않은 에셋이면 그 창에
+// 오류를 보인다.
+TEST(AssetEditorHost_SaveAnotherAsset) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withSaveHook = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    const AssetId graph = FixedId(GraphHostId);
+    const AssetId link = FixedId(LinkHostId);
+    REQUIRE(host.Open(graph));
+    CHECK(!log.window->CanSaveAsset(link));
+    CHECK(!log.window->SaveAsset(link));
+
+    REQUIRE(set.Open(link));
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+    CHECK(log.window->CanSaveAsset(link));
+    REQUIRE(log.window->SaveAsset(link));
+    CHECK(!set.Find(link)->dirty && set.Find(graph)->dirty);
+
+    // 자기 에셋도 묻지 않고 저장한다.
+    REQUIRE(log.window->SaveAsset(graph));
+    CHECK(log.saveAsks == 0 && !set.Find(graph)->dirty);
+}
+
 // 치던 칸은 묻기 전에 확정된다.
 TEST(AssetEditorHost_CloseCommitsTypedValue) {
     HostBench bench;

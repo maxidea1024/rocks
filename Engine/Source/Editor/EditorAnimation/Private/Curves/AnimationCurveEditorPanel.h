@@ -147,7 +147,7 @@ private:
     // 실행 취소 목록에 보일 이름이다. 묶음을 닫을 때까지 editing이 빌린다.
     String title_;
     bool isEditing_ = false;
-    // 다른 화면이 묶음을 열고 있어 이 끌기를 쓰지 않는다.
+    // 다른 화면이 묶음을 열고 있거나 에셋을 읽지 못해 이 끌기를 쓰지 않는다.
     bool isBlocked_ = false;
     // 마지막 Preview가 실패했다.
     bool hasFailed_ = false;

@@ -8,6 +8,7 @@
 #include <Core/Math/Interval.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Memory.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/ThemeColors.h>
@@ -148,6 +149,16 @@ TEST(EditorAnimation_CurveTracksPaint) {
     Painted empty(allocator);
     REQUIRE(empty.Paint(bench.curveTracks, SpeedRow));
     CHECK(!empty.list.Points().IsEmpty() && empty.list.Boxes().Size() == plain);
+
+    // 비유한 키가 있어도 줄을 그리는 데 실패하지 않는다. 그런 키는 그리지 않는다.
+    REQUIRE(bench.assets.Modify([](AnimationComposition& composition) noexcept {
+        return composition.curves[0]
+            .curve.TryAddKey(0.0f, platform::BitCast<float>(0x7fc00000u))
+            .IsOk();
+    }) && bench.Refresh());
+    Painted broken(allocator);
+    REQUIRE(broken.Paint(bench.curveTracks, SpeedRow));
+    CHECK(broken.list.Boxes().Size() == plain);
 }
 
 TEST(EditorAnimation_CurveColorFollowsTheName) {

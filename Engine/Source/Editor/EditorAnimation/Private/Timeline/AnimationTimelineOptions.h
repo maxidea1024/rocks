@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AnimationTimingOptions.h"
+
 #include <ToolElements/Time/TimeDisplay.h>
 
 namespace rocks::editor {
@@ -13,6 +15,7 @@ struct AnimationTimelineOptions {
     bool snapsToEvents = false;
     // 커브 줄의 그림에 키도 그린다.
     bool showsCurveKeys = false;
+    AnimationTimingOptions timing{};
 
     bool operator==(const AnimationTimelineOptions&) const noexcept = default;
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Slots/AnimationSlotSaveQuestion.h"
 #include "AnimationGraphChecker.h"
 #include "AnimationGraphDetails.h"
 
@@ -7,9 +8,12 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <GraphView/GraphNavigator.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <UiFramework/Notifications/NotificationCompletionState.h>
 
 namespace rocks {
@@ -31,6 +35,7 @@ class CommandList;
 class CommandSet;
 class DockManager;
 class Element;
+class TextShaper;
 
 } // namespace rocks::ui
 
@@ -44,6 +49,7 @@ class AnimationGraphNodeActions;
 class AnimationGraphPreview;
 class AnimationGraphPreviewParameters;
 class AnimationGraphSignatures;
+class AnimationSlotManagerPanel;
 class AssetEditorWindow;
 class AssetKindRegistry;
 class EditorAssetSession;
@@ -56,7 +62,6 @@ class GraphTitleBar;
 class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
-struct AssetEditorArgs;
 
 // 창 하나를 지을 재료다. 포인터가 가리키는 것은 창의 Release까지 산다.
 struct AnimationGraphWindowArgs {
@@ -78,7 +83,7 @@ struct AnimationGraphWindowArgs {
 
 // 애니메이션 그래프 편집기의 창 내용이다(Docs/Design/AnimationGraph 24.4–24.7, 23.6, 23.7절):
 // 왼쪽의 미리 보기와 Members, 가운데 이동 줄과 그래프, 오른쪽 Details와 Preview Parameters, 닫아 둔
-// Messages와 Find Results.
+// Messages와 Find Results와 Slot Manager.
 // 고친 그래프를 스스로 검사하고, Compile하거나 저장해야 레벨에 보인다.
 //
 // 사용 예(편집기 공장):
@@ -170,6 +175,23 @@ public:
         return messagesView_.Get();
     }
 
+    // Slot Manager 탭의 내용이다. Release 뒤에도 있지만 아무 일도 하지 않는다.
+    const SharedPtr<AnimationSlotManagerPanel>& SlotManager() const noexcept {
+        return slotManager_;
+    }
+
+    // 저장 전의 물음이다.
+    AnimationSlotSaveQuestion& SaveQuestion() noexcept {
+        return saveQuestion_;
+    }
+
+    // 쓰는 슬롯이 스켈레톤의 파일에 아직 없으면 그것을 먼저 저장할지 묻는다
+    // (AssetEditorContent::confirmSave). 오류: 놓은 뒤 NotReady.
+    Result<void> AskBeforeSave(AssetEditorCloseReply&& reply) noexcept;
+
+    // Slot Manager를 열거나 앞으로 가져와 슬롯을 고른다. None이면 고르지 않는다.
+    void OpenSlotManager(Name slot) noexcept;
+
     // 고른 노드나 멤버를 따라가는 Details다. 세부 내용이 대상을 바꾸지 못하면 null이다.
     GraphDetails* NodeDetails() const noexcept {
         return nodeDetails_.Following();
@@ -188,6 +210,9 @@ private:
     // 이동 줄을 캔버스 위에 쌓은 그래프 탭의 내용이다.
     Result<SharedPtr<ui::Element>> MakeGraphTab() noexcept;
     Result<void> BuildPreview(const AnimationGraphWindowArgs& args) noexcept;
+    Result<void> BuildSlotManager(const AnimationGraphWindowArgs& args) noexcept;
+    // 그래프가 지금 고른 스켈레톤이다. 읽을 수 없으면 앞의 것을 둔다.
+    void ShowSkeletonSlots() noexcept;
     Result<void> BuildDocks(const AnimationGraphWindowArgs& args) noexcept;
     // 탭들의 기본 자리다.
     Result<void> PlaceTabs(ui::DockManager& area) noexcept;
@@ -225,6 +250,7 @@ private:
     AssetKindRegistry* kinds_ = nullptr;
     EditorAssetSession* assets_ = nullptr;
     AssetEditorWindow* window_ = nullptr;
+    SharedPtr<ui::TextShaper> shaper_;
     AssetId asset_{};
     ObjectHandle object_{};
     AssetDetailsContent details_{};
@@ -242,6 +268,8 @@ private:
     // 목록은 탭 생성기가 쥐어 더 오래 산다. 떼고 나서 놓는다.
     UniquePtr<AnimationGraphMessages> messages_;
     SharedPtr<MessageLogListView> messagesView_;
+    SharedPtr<AnimationSlotManagerPanel> slotManager_;
+    AnimationSlotSaveQuestion saveQuestion_;
     SharedPtr<AnimationGraphApplying> applying_;
     SharedPtr<AnimationGraphNodeActions> actions_;
     SharedPtr<AnimationGraphPreview> preview_;

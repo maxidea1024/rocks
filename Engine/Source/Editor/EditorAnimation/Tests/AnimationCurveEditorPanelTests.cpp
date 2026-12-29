@@ -190,6 +190,9 @@ TEST(EditorAnimation_CurveEditorList) {
     REQUIRE(bench.screen.Click(rowAt(0)));
     CHECK(panel.List()->IsSelected(speed) && !panel.List()->IsSelected(blend));
     CHECK(panel.CurveCount() == 2 && bench.Keys().CurveCount() == 1);
+    // 값 축을 보이는 커브에 다시 맞춘다. Speed는 0에서 1까지다.
+    const Interval<double>& values = bench.Keys().Space().Value();
+    CHECK(values.min <= 0.0 && values.max >= 1.0);
 
     // 고르지 않은 줄의 오른쪽 클릭은 그 줄을 고른다.
     REQUIRE(bench.screen.Click(rowAt(1), input::MouseButton::Right));
@@ -426,11 +429,16 @@ TEST(EditorAnimation_CurveEditorRulerScrubsTheTimeline) {
     // 화면과 눈금 줄은 너비가 같아야 시간이 나란하다.
     CHECK(Near(geometry.size.x, bench.Keys().GetGeometry().size.x));
 
-    // 타임라인을 놓은 뒤에는 긁어도 알리지 않는다.
-    const double time = bench.view->CurrentTime();
+    // 타임라인을 놓은 뒤에는 긁어도 알리지 않는다. 함께 보는 시간 축의 눈금은 움직인다.
+    int32 told = 0;
+    bench.view->SetOnTimeChanged(AnimationTimelineView::TimeHandler::CreateLambda(
+        [&told](double, bool) noexcept { ++told; }));
+    REQUIRE(bench.screen.Down(at(0.2f)) && bench.screen.Up(at(0.2f)));
+    const int32 before = told;
+    CHECK(before > 0);
     bench.view->Release();
     REQUIRE(bench.screen.Down(at(0.1f)) && bench.screen.Up(at(0.1f)));
-    CHECK(bench.view->CurrentTime() == time);
+    CHECK(told == before);
 }
 
 // 탭은 처음에 닫혀 있다. Edit Curve가 열어 앞으로 가져온다.

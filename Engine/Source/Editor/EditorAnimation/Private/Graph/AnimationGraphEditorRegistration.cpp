@@ -312,7 +312,11 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
         .commands = window->Commands(),
         .elementCommands = window->ElementCommands(),
         .docks = window->Docks(),
-        .release = Delegate<void()>::CreateLambda([window]() noexcept { window->Release(); })};
+        .release = Delegate<void()>::CreateLambda([window]() noexcept { window->Release(); }),
+        .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+            [window](AssetEditorCloseReply&& reply) noexcept {
+                return window->AskBeforeSave(Move(reply));
+            })};
     ConnectAnimationGraphApplying(window->Applying(), content);
     return Made::Success(Move(content));
 }

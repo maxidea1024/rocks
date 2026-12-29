@@ -217,6 +217,13 @@ TEST(EditorAnimation_SkeletonSlotsAddTheDefaultSlot) {
     }));
     CHECK(groups[0].slots.Size() == 1 && groups[1].slots.Size() == 2);
 
+    // 그때 빠진 기본 그룹은 빈 채로 더한다.
+    REQUIRE(read(
+        [](Skeleton& skeleton) noexcept { return skeleton.slotGroups.TryRemoveAt(0).IsOk(); }));
+    REQUIRE(groups.Size() == 2);
+    CHECK(groups[0].name == bench.assets.N(DefaultAnimationSlotGroupName) &&
+          groups[0].slots.IsEmpty() && groups[1].slots.Contains(standard));
+
     REQUIRE(read([](Skeleton& skeleton) noexcept {
         skeleton.slotGroups.Clear();
         return true;

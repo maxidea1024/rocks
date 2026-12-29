@@ -6,6 +6,7 @@
 
 #include "../AssetName.h"
 #include "../EditorAnimationLog.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
 #include "AnimationGraphEditorNodes.h"
@@ -28,6 +29,8 @@
 #include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
+#include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
@@ -47,6 +50,7 @@
 #include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphText.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -98,7 +102,7 @@ constexpr usize HomeKeyCount = sizeof(HomeKeys) / sizeof(HomeKeys[0]);
 struct Tab {
     StringView id;
     TextLiteral title;
-    ui::VectorImageKey icon;
+    Optional<ui::VectorImageKey> icon;
     SharedPtr<ui::Element> content;
     ModuleLease lease{};
 };
@@ -112,13 +116,14 @@ Result<void> AddTab(Allocator& allocator, ui::DockManager& docks,
 
     auto added = docks.RegisterSpawner(tab.id, Text(tab.title), {}, ui::DockRole::Panel, true, true,
                                        Move(spawner.Value()));
-    return added ? docks.SetTabIcon(tab.id, tab.icon) : Move(added);
+    return added && tab.icon ? docks.SetTabIcon(tab.id, *tab.icon) : Move(added);
 }
 
 } // namespace animation_graph_window
 
 AnimationGraphWindow::AnimationGraphWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), nodeDetails_(allocator), navigator_(allocator), checker_(allocator) {
+    : allocator_(allocator), nodeDetails_(allocator), navigator_(allocator), checker_(allocator),
+      saveQuestion_(allocator) {
 }
 
 AnimationGraphWindow::~AnimationGraphWindow() noexcept {
@@ -149,6 +154,7 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
     kinds_ = args.kinds;
     assets_ = editor.details.assets;
     window_ = editor.window;
+    shaper_ = editor.details.shaper;
     object_ = editor.details.object;
     Result<void> built = BuildDetails(args);
     if (built) {
@@ -173,6 +179,10 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
 
     if (built) {
         built = BuildPreview(args);
+    }
+
+    if (built) {
+        built = BuildSlotManager(args);
     }
 
     if (built) {
@@ -382,6 +392,72 @@ Result<void> AnimationGraphWindow::BuildMessages(const AnimationGraphWindowArgs&
     return Result<void>::Success();
 }
 
+Result<void> AnimationGraphWindow::BuildSlotManager(const AnimationGraphWindowArgs& args) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    auto panel = SharedPtr<AnimationSlotManagerPanel>::TryMake(allocator_, allocator_, shaper_);
+    if (!panel) {
+        return Result<void>::Failure(panel.Error());
+    }
+
+    slotManager_ = Move(panel.Value());
+    auto started =
+        slotManager_->Start({.packages = &assets_->Packages(),
+                             .history = &editor.details.document->History(),
+                             .window = window_,
+                             .kinds = kinds_,
+                             .shell = editor.preview.commands,
+                             .platform = {.readClipboardText = &platform::ReadClipboardText,
+                                          .writeClipboardText = &platform::WriteClipboardText}});
+    if (started) {
+        ShowSkeletonSlots();
+    }
+
+    return started;
+}
+
+void AnimationGraphWindow::ShowSkeletonSlots() noexcept {
+    EditorPackageSet& packages = assets_->Packages();
+    ObjectHandle skeleton{};
+    const auto read = ReadObject<AnimationGraph>(packages.Registry(), packages.Access(), object_,
+                                                 [&](const AnimationGraph& graph) noexcept {
+                                                     skeleton = graph.skeleton.Handle();
+                                                     return Result<void>::Success();
+                                                 });
+    if (read) {
+        slotManager_->SetSkeleton(skeleton);
+    }
+}
+
+void AnimationGraphWindow::OpenSlotManager(Name slot) noexcept {
+    if (released_ || !docks_) {
+        return;
+    }
+
+    if (auto opened = docks_->InvokeTab(AnimationGraphEditorSlotManagerTab); !opened) {
+        Log::Error(LogEditorAnimation, "The Slot Manager tab could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return;
+    }
+
+    ShowSkeletonSlots();
+    if (!slot.IsNone()) {
+        slotManager_->SelectSlot(slot);
+    }
+}
+
+Result<void> AnimationGraphWindow::AskBeforeSave(AssetEditorCloseReply&& reply) noexcept {
+    if (released_ || !docks_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return saveQuestion_.Ask(*docks_, shaper_,
+                             {.packages = &assets_->Packages(),
+                              .window = window_,
+                              .object = object_,
+                              .type = ObjectTypeIdOf<AnimationGraph>()},
+                             Move(reply));
+}
+
 Result<SharedPtr<ui::Element>> AnimationGraphWindow::MakeGraphTab() noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
@@ -431,6 +507,10 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
          SharedPtr<ui::Element>(messagesView_)},
         {AnimationGraphEditorFindResultsTab, FindResultsTabText, panel_icons::FindResults,
          SharedPtr<ui::Element>(find_)},
+        {AnimationGraphEditorSlotManagerTab,
+         AnimationSlotManagerTitle,
+         {},
+         SharedPtr<ui::Element>(slotManager_)},
     };
     Result<void> ready = Result<void>::Success();
     for (const Tab& tab : tabs) {
@@ -488,6 +568,11 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
         ready =
             area.SetClosedPlace(AnimationGraphEditorFindResultsTab, AnimationGraphEditorGraphTab,
                                 ui::DockSide::Bottom, BottomShare);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(AnimationGraphEditorSlotManagerTab,
+                                    AnimationGraphEditorPreviewParametersTab, ui::DockSide::Center);
     }
 
     if (ready) {
@@ -619,6 +704,8 @@ void AnimationGraphWindow::Update() noexcept {
     actions_->Update();
     preview_->Update();
     previewParameters_->Update();
+    ShowSkeletonSlots();
+    slotManager_->Update();
     titleBar_->Update();
 }
 
@@ -627,7 +714,7 @@ bool AnimationGraphWindow::NeedsUpdate() const noexcept {
            (checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
             applying_->NeedsUpdate() || members_->NeedsUpdate() || nodeDetails_.NeedsUpdate() ||
             actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
-            previewParameters_->NeedsUpdate());
+            previewParameters_->NeedsUpdate() || slotManager_->NeedsUpdate());
 }
 
 void AnimationGraphWindow::ShowCheck() noexcept {
@@ -784,6 +871,11 @@ void AnimationGraphWindow::Release() noexcept {
 
     if (members_) {
         members_->Stop();
+    }
+
+    saveQuestion_.Cancel();
+    if (slotManager_) {
+        slotManager_->Stop();
     }
 
     nodeDetails_.Stop();

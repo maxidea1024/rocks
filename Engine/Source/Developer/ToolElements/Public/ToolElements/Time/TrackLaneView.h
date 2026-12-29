@@ -133,7 +133,8 @@ public:
 
     // 소스가 바뀌었는지 지금 확인한다(보통은 프레임마다 스스로 한다).
     void Refresh() noexcept;
-    // 창 좌표 지점의 항목이다. 표시, 키, 키의 이름, 막대의 차례로 먼저다.
+    // 창 좌표 지점의 항목이다. 표시, 키, 키의 이름, 막대의 차례로 먼저다. 모은 표시(TrackLane::
+    // joinsMarkers)면 그 첫 표시다.
     TrackHit HitTest(Vec2 position) const noexcept;
     // 창 좌표 지점의 행과 시간이다. 화면 밖이거나, 그 자리에 행이 없으면 비어 있다.
     Optional<usize> FindLane(Vec2 position) const noexcept;
@@ -225,6 +226,9 @@ private:
     Result<void> Rebuild() noexcept;
     Result<void> ReadShownLanes() noexcept;
     Result<void> ReadMarkerLines() noexcept;
+    // 겹치는 표시를 하나로 모으고 화면에 보이는 것만 시간 순서로 남긴다(TrackLane::joinsMarkers).
+    // 모은 것의 번호는 첫 표시의 것이다.
+    Result<void> JoinMarkers(Array<TrackItem>& items) noexcept;
     Result<void> BuildLabels() noexcept;
     // 줄의 글(TrackLaneSource::LaneCaption)을 왼쪽 끝에 놓는다.
     Result<void> AddCaption(ShownLane& lane) noexcept;
@@ -244,6 +248,8 @@ private:
     Box2<float> IconBoxOf(const ShownLane& lane, const ShownItem& shown) const noexcept;
     const ShownItem* FindShown(TrackItemId id) const noexcept;
     TrackHit HitTestLocal(Vec2 local) const noexcept;
+    // 누를 수 있는 항목이다. 표시를 모으는 줄이면 빈 곳이다.
+    TrackHit PressableAt(Vec2 local) const noexcept;
     // 막대의 어디를 잡았는지다.
     TrackItemPart BarPartAt(const ShownLane& lane, const ShownItem& shown, float x) const noexcept;
     // 아래 끝이 offset(픽셀 — 맨 위 행의 위가 0)보다 아래인 첫 행이다. 없으면 행의 수다.

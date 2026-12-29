@@ -32,6 +32,7 @@ struct FakeItem {
     uint8 tier = 0;
     bool hasIcon = false;
     StringView toolTip = "";
+    ColorRef color = ColorRef::FromTheme(ThemeSlot::White);
 };
 
 // 20 px 행 넷이다. 규칙 함수는 켠 것만 다르게 움직인다.
@@ -201,6 +202,7 @@ public:
         read.readOnly = item.readOnly;
         read.name = Text::FromValue(item.name);
         read.tier = item.tier;
+        read.color = item.color;
         if (!item.toolTip.IsEmpty()) {
             read.toolTip = Text::FromValue(item.toolTip);
         }

@@ -43,6 +43,25 @@ public:
         (void)message;
     }
 
+    // 열린 에셋 하나를 저장한다. 이 창이 편집하는 에셋이 아니어도 된다. 창이 고치는 다른 에셋(예:
+    // 애니메이션 창의 스켈레톤)을 그 창에서 저장할 때 쓴다. 그 에셋의 창이 따로 열려 있어도 그
+    // 창의 저장 물음(AssetEditorContent::confirmSave)은 부르지 않는다. 저장하지 못하면 이 창 위에
+    // 까닭을 보이고 거짓이다. 저장할 수 없는 host면 늘 거짓이다.
+    //
+    // 사용 예:
+    //   if (window->CanSaveAsset(skeleton) && !window->SaveAsset(skeleton)) { return; }
+    virtual bool SaveAsset(AssetId asset) noexcept {
+        (void)asset;
+        return false;
+    }
+
+    // SaveAsset을 부를 수 있는지다. 열려 있지 않거나 쓸 수 없는 에셋이면 거짓이다. 저장할 것이
+    // 있는지는 보지 않는다.
+    virtual bool CanSaveAsset(AssetId asset) const noexcept {
+        (void)asset;
+        return false;
+    }
+
 protected:
     ~AssetEditorWindow() = default;
 };

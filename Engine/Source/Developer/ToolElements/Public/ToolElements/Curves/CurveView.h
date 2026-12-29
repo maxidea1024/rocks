@@ -136,6 +136,8 @@ public:
     // 고른 키(없으면 모든 곡선)에 시간 축이나 값 축만 맞춘다.
     void FitTime() noexcept;
     void FitValue() noexcept;
+    // 고른 키와 상관없이 모든 곡선에 값 축만 맞춘다. 보이는 곡선이 바뀌었을 때 쓴다.
+    void FitAllValues() noexcept;
     // 보이는 범위가 바뀔 때마다(SetView 포함) 불린다.
     void SetOnViewChanged(ChangedHandler&& handler) noexcept;
 

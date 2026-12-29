@@ -41,8 +41,8 @@ namespace {
 constexpr usize Header = 0;
 constexpr usize Base = 1;
 constexpr usize Upper = 2;
-// Events 머리 줄과 이벤트 트랙 하나다.
-constexpr usize EventRows = 3;
+// 트랙 다음의 줄이다: Events 머리 줄, 이벤트 트랙 하나, Curves 머리 줄.
+constexpr usize OtherRows = 3;
 
 struct TimelineBench {
     TimelineBench() noexcept
@@ -150,7 +150,7 @@ TEST(EditorAnimation_TimelineViewLinesUpNamesAndTracks) {
     TimelineBench bench;
     REQUIRE(bench.ready);
     CHECK(bench.optionChanges == 1 && bench.shown == AnimationTimelineOptions{});
-    REQUIRE(bench.view->Rows()->CellCount() == 3 + EventRows);
+    REQUIRE(bench.view->Rows()->CellCount() == 3 + OtherRows);
     const float tracksTop = bench.Lanes().GetGeometry().render.Apply({0, 0}).y;
     float top = tracksTop;
     for (usize lane = 0; lane < 3; ++lane) {
@@ -170,7 +170,7 @@ TEST(EditorAnimation_TimelineViewCollapsesAndFilters) {
     REQUIRE(bench.ready);
     REQUIRE(bench.screen.Click(bench.At(*bench.Cell(Header).Arrow(), 0.5f, 0.5f)));
     REQUIRE(bench.Refresh());
-    CHECK(bench.tracks.LaneCount() == 1 && bench.view->Rows()->CellCount() == 1 + EventRows);
+    CHECK(bench.tracks.LaneCount() == 1 && bench.view->Rows()->CellCount() == 1 + OtherRows);
     REQUIRE(bench.screen.Click(bench.At(*bench.Cell(Header).Arrow(), 0.5f, 0.5f)));
     REQUIRE(bench.Refresh());
     CHECK(bench.tracks.LaneCount() == 3);
@@ -181,7 +181,7 @@ TEST(EditorAnimation_TimelineViewCollapsesAndFilters) {
     CHECK(!bench.tracks.LaneOfTrack(0).HasValue() && bench.tracks.LaneOfTrack(1).HasValue());
     bench.tracks.ShowAllRows();
     REQUIRE(bench.Refresh());
-    CHECK(bench.tracks.LaneCount() == 3 && bench.view->Rows()->CellCount() == 3 + EventRows);
+    CHECK(bench.tracks.LaneCount() == 3 && bench.view->Rows()->CellCount() == 3 + OtherRows);
 }
 
 // 막대를 끌면 놓을 때 한 단계로 쓰고, Esc를 누르면 그대로다.
@@ -394,6 +394,36 @@ TEST(EditorAnimation_TimelineViewCurveOptions) {
     REQUIRE(row != nullptr && !bench.shown.showsCurveKeys);
     row->Invoke();
     CHECK(bench.preferences.Options().showsCurveKeys && bench.shown.showsCurveKeys);
+}
+
+// Timing 줄의 메뉴다. 고른 것은 설정에 남고 바로 알린다.
+TEST(EditorAnimation_TimelineViewTimingOptions) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    ui::ComboButton& options = *bench.view->OptionsButton();
+    auto context = ui::MenuContext::ForElement(bench.screen.allocator, options,
+                                               bench.screen.MakeShaper(), options);
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), &options);
+    bench.view->FillTimingOptions(menu);
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    CHECK(bench.shown.timing == AnimationTimingOptions{});
+    const auto turn = [&](StringView label) noexcept {
+        ui::MenuRow* const row = BlendWindowBench::FindRow(panel.Value().Get(), label);
+        if (row != nullptr) {
+            row->Invoke();
+        }
+
+        return row != nullptr;
+    };
+    REQUIRE(turn("Sections") && turn("Ranged Event Ends") && turn("Show Numbers in Tracks"));
+    const AnimationTimingOptions chosen{
+        .showsSections = false, .showsEventEnds = false, .showsInTracks = true};
+    CHECK(bench.shown.timing == chosen && bench.preferences.Options().timing == chosen);
+    REQUIRE(turn("Events") && turn("Immediate Events") && turn("Sections"));
+    CHECK(bench.shown.timing.showsSections && !bench.shown.timing.showsEvents &&
+          !bench.shown.timing.showsImmediateEvents);
 }
 
 // 줄의 단추와 오른쪽 클릭은 같은 메뉴를 연다. 포인터가 줄 위에 있을 때만 단추가 보인다.

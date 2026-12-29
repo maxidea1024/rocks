@@ -22,6 +22,8 @@ inline constexpr StringView AnimationCompositionPreviewSceneTab =
 inline constexpr StringView AnimationCompositionSectionsTab = "AnimationCompositionEditor.Sections";
 inline constexpr StringView AnimationCompositionCurveEditorTab =
     "AnimationCompositionEditor.CurveEditor";
+inline constexpr StringView AnimationCompositionSlotManagerTab =
+    "AnimationCompositionEditor.SlotManager";
 
 // 명령 셋이다(부모는 공용 편집 셋).
 inline constexpr StringView AnimationCompositionEditorCommandSetName =

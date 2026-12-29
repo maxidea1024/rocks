@@ -5,6 +5,7 @@
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionIssueTexts.h"
 #include "../Private/Composition/AnimationCompositionWindow.h"
+#include "../Private/Timeline/AnimationTimelineReveal.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
@@ -19,6 +20,8 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
@@ -300,6 +303,38 @@ TEST(EditorAnimation_CompositionWindowIssuesLeadToTheirPlace) {
     CHECK(leads());
 }
 
+// Timing 줄은 창에 이어져 있고, 메뉴로 고른 것이 다른 줄에도 보인다.
+TEST(EditorAnimation_CompositionWindowNumbersTheTracks) {
+    WindowBench bench;
+    REQUIRE(bench.ready && bench.screen.Paint());
+    AnimationTimelineRowStack& rows = bench.editor->Rows();
+    REQUIRE(bench.editor->TimingTracks().LaneCount() == 1);
+    CHECK(ShowsAs(bench.editor->TimingTracks().RowAt(0).menuLabel, "Timing"));
+    const ui::TrackItemId loop =
+        ToTrackItemId(Kind::Section, bench.editor->Edits().SectionNumber(1));
+    ui::TrackItem item;
+    REQUIRE(rows.FindItem(loop, item));
+    CHECK(ShowsAs(item.name, "Loop"));
+
+    AnimationTimelineTrackArea& area = bench.editor->Timeline().TrackArea();
+    auto context = ui::MenuContext::ForElement(bench.screen.allocator, area,
+                                               bench.screen.MakeShaper(), *area.Menu());
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), nullptr);
+    REQUIRE(bench.editor->TimingTracks().FillRowMenu(0, menu));
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    ui::MenuRow* const row =
+        BlendWindowBench::FindRow(panel.Value().Get(), "Show Numbers in Tracks");
+    REQUIRE(row != nullptr);
+    row->Invoke();
+    REQUIRE(bench.screen.Paint() && rows.FindItem(loop, item));
+    CHECK(ShowsAs(item.name, "2. Loop"));
+    row->Invoke();
+    REQUIRE(bench.screen.Paint() && rows.FindItem(loop, item));
+    CHECK(ShowsAs(item.name, "Loop"));
+}
+
 // 클립의 문제는 그 클립을 쓰는 세그먼트 모두, 줄의 문제는 그 줄, 나머지는 Asset Details다.
 TEST(EditorAnimation_CompositionWindowShowsEveryKindOfProblem) {
     WindowBench bench;
@@ -360,6 +395,26 @@ TEST(EditorAnimation_CompositionWindowShowsEveryKindOfProblem) {
     track.number = bench.editor->Edits().TrackNumber(1);
     bench.editor->ShowProblem(track);
     CHECK(docks.IsOpen(AnimationCompositionTimelineTab));
+
+    // 커브에는 고를 항목이 없어 줄을 보인다. 거르기로 가렸으면 푼다.
+    REQUIRE(bench.Modify([&](AnimationComposition& composition) noexcept {
+        ClipCurve curve(composition.curves.GetAllocator());
+        curve.name = bench.assets.N("Speed");
+        return curve.curve.TryAddKey(0.0f, 1.0f).IsOk() &&
+               composition.curves.TryPushBack(Move(curve)).IsOk();
+    }));
+    AnimationTimelineRowStack& rows = bench.editor->Rows();
+    REQUIRE(rows.SetFilter("Upper"));
+    AnimationCompositionProblem curve;
+    curve.kind = Kind::Curve;
+    curve.number = bench.editor->Edits().CurveNumber(0);
+    const ui::TrackItemId row = ToTrackItemId(Kind::Curve, curve.number);
+    bench.Lanes().Refresh();
+    REQUIRE(!FindAnimationTimelineRow(rows, row));
+    REQUIRE(docks.CloseTab(AnimationCompositionAssetDetailsTab));
+    bench.editor->ShowProblem(curve);
+    CHECK(FindAnimationTimelineRow(rows, row).HasValue());
+    CHECK(!docks.IsOpen(AnimationCompositionAssetDetailsTab));
 }
 
 // 클립 목록은 놓을 수 있는 것만 보이고, 색인이나 스켈레톤이 바뀌면 다시 거른다.

@@ -52,6 +52,20 @@ public:
         status = message.Clone();
     }
 
+    bool SaveAsset(AssetId asset) noexcept override {
+        ++saves;
+        saved = asset;
+        return onSave.IsBound() && onSave.Execute(asset);
+    }
+
+    bool CanSaveAsset(AssetId) const noexcept override {
+        return onSave.IsBound();
+    }
+
+    // 묶으면 저장할 수 있는 창이다.
+    Delegate<bool(AssetId)> onSave;
+    int32 saves = 0;
+    AssetId saved{};
     int32 rebuilds = 0;
     int32 errors = 0;
     int32 notices = 0;

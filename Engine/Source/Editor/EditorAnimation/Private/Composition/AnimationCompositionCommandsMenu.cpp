@@ -449,6 +449,7 @@ void AnimationCompositionCommands::AddTrackItems(ui::MenuBuilder& menu) noexcept
         slots_.FillTrackMenu(menu, *spot_.track);
     } else {
         slots_.FillNewSlot(menu);
+        slots_.FillSlotManager(menu, {});
     }
 
     menu.BeginSection(Text(ElementsHeading));

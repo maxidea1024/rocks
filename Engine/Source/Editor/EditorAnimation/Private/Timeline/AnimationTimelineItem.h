@@ -17,6 +17,8 @@ enum class AnimationTimelineItemKind : uint8 {
     // 이벤트 트랙과 커브의 줄이다. 트랙 화면의 항목은 아니다.
     EventTrack = 5,
     Curve = 6,
+    // 타이밍의 번호다. 고를 수 없는 표시다.
+    Timing = 7,
 };
 
 // 트랙 화면이 선택을 기억하는 번호의 위 8비트가 종류이고 나머지가 번호다. 줄의

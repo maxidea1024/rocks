@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Timeline/AnimationTimelineNumberedName.h"
 #include "../Timeline/AnimationTimelineRowGroup.h"
 #include "../Timeline/AnimationTimelineRowSource.h"
 
@@ -40,6 +41,8 @@ public:
 
     // 툴팁의 시간을 보이는 방식이다.
     void SetTimeDisplay(ui::TimeDisplay display) noexcept;
+    // 주면 이벤트의 이름 앞에 타이밍 번호를 붙인다. 비우면 붙이지 않는다.
+    void SetTimingNumbers(AnimationTimelineTimingNumber&& numbers) noexcept;
     // 주지 않으면 줄에 메뉴가 없다.
     void SetRowMenu(AnimationEventRowMenu&& menu) noexcept;
 
@@ -90,6 +93,7 @@ private:
     AnimationEventRowMenu rowMenu_{};
     bool snaps_ = false;
     ui::TimeDisplay timeDisplay_ = ui::TimeDisplay::Frames;
+    AnimationTimelineTimingNumber timingNumbers_{};
 
     AnimationTimelineRowGroup group_;
     uint64 revision_ = 0;

@@ -60,6 +60,17 @@ constexpr TextLiteral ShowCurveKeysText =
     Loc("AnimationTimeline.Options.ShowCurveKeys", "Show Curve Keys");
 constexpr TextLiteral ShowCurveKeysToolTip = Loc("AnimationTimeline.Options.ShowCurveKeysToolTip",
                                                  "Shows the keys on the curves of the timeline.");
+constexpr TextLiteral TimingSectionsText =
+    Loc("AnimationTimeline.Options.TimingSections", "Sections");
+constexpr TextLiteral TimingEventsText = Loc("AnimationTimeline.Options.TimingEvents", "Events");
+constexpr TextLiteral TimingEventEndsText =
+    Loc("AnimationTimeline.Options.TimingEventEnds", "Ranged Event Ends");
+constexpr TextLiteral TimingImmediateEventsText =
+    Loc("AnimationTimeline.Options.TimingImmediateEvents", "Immediate Events");
+constexpr TextLiteral TimingInTracksText =
+    Loc("AnimationTimeline.Options.TimingInTracks", "Show Numbers in Tracks");
+constexpr TextLiteral TimingShowText = Loc("AnimationTimeline.Options.TimingShow", "Show",
+                                           {.note = "Heading above what the Timing row shows."});
 
 // 이름과 트랙이 처음 나누는 비율이다(UE SAnimTimeline).
 constexpr float NamesShare = 0.25f;
@@ -91,6 +102,24 @@ constexpr SnapRow SnapRows[] = {{SnapFramesText, &AnimationTimelineOptions::snap
                                  &AnimationTimelinePreferences::SetSnapsToSegments},
                                 {SnapEventsText, &AnimationTimelineOptions::snapsToEvents,
                                  &AnimationTimelinePreferences::SetSnapsToEvents}};
+
+struct TimingRow {
+    TextLiteral label;
+    bool AnimationTimingOptions::* option;
+    Result<void> (AnimationTimelinePreferences::*set)(bool) noexcept;
+};
+
+constexpr TimingRow TimingRows[] = {{TimingSectionsText, &AnimationTimingOptions::showsSections,
+                                     &AnimationTimelinePreferences::SetShowsTimingSections},
+                                    {TimingEventsText, &AnimationTimingOptions::showsEvents,
+                                     &AnimationTimelinePreferences::SetShowsTimingEvents},
+                                    {TimingEventEndsText, &AnimationTimingOptions::showsEventEnds,
+                                     &AnimationTimelinePreferences::SetShowsTimingEventEnds},
+                                    {TimingImmediateEventsText,
+                                     &AnimationTimingOptions::showsImmediateEvents,
+                                     &AnimationTimelinePreferences::SetShowsTimingImmediateEvents}};
+constexpr TimingRow TimingInTracksRow = {TimingInTracksText, &AnimationTimingOptions::showsInTracks,
+                                         &AnimationTimelinePreferences::SetShowsTimingInTracks};
 
 struct FormatRow {
     TextLiteral label;
@@ -448,6 +477,34 @@ void AnimationTimelineView::FillCurveOptions(ui::MenuBuilder& menu) noexcept {
                    }),
                    .check = ui::MenuCheckKind::Check,
                    .toolTip = Text(ShowCurveKeysToolTip)});
+}
+
+void AnimationTimelineView::FillTimingOptions(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_timeline_view;
+    const auto add = [&](const TimingRow& row) noexcept {
+        const TimingRow* const shown = &row;
+        menu.AddEntry(Text(row.label),
+                      {.execute = Delegate<void()>::CreateLambda([this, shown]() noexcept {
+                           if (args_.preferences != nullptr) {
+                               const bool shows =
+                                   args_.preferences->Options().timing.*shown->option;
+                               Warn((args_.preferences->*shown->set)(!shows), "timing");
+                               Update();
+                           }
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda([this, shown]() noexcept {
+                           return args_.preferences != nullptr &&
+                                  args_.preferences->Options().timing.*shown->option;
+                       }),
+                       .check = ui::MenuCheckKind::Check});
+    };
+    menu.BeginSection(Text(TimingShowText));
+    for (const TimingRow& row : TimingRows) {
+        add(row);
+    }
+
+    menu.AddSeparator();
+    add(TimingInTracksRow);
 }
 
 void AnimationTimelineView::Release() noexcept {

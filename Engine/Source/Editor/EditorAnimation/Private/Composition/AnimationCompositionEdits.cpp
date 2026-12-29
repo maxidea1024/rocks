@@ -265,6 +265,7 @@ AnimationCompositionEdits::ReadProblems(const AnimationComposition& composition)
             break;
         // 이벤트 트랙의 문제는 없다. 없는 트랙을 가리키는 것은 이벤트의 문제다.
         case AnimationTimelineItemKind::EventTrack:
+        case AnimationTimelineItemKind::Timing:
         case AnimationTimelineItemKind::None:
             break;
         }
@@ -409,6 +410,36 @@ Result<ObjectHandle> AnimationCompositionEdits::OpenClip(AssetId clip) noexcept 
 bool AnimationCompositionEdits::CouldUse(AssetId clip) const noexcept {
     return args_.packages != nullptr &&
            CouldUseAnimationClip(*args_.packages, clip, {.skeleton = skeleton_});
+}
+
+Result<void> AnimationCompositionEdits::ReadClipEvents(AssetId clip,
+                                                       Array<ClipEvent>& out) const noexcept {
+    if (args_.packages == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const auto opened = OpenAssetObject(*args_.packages, clip);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    return ReadObject<AnimationClip>(args_.packages->Registry(), args_.packages->Access(),
+                                     opened.Value(), [&](const AnimationClip& value) noexcept {
+                                         for (const ClipEvent& event : value.events) {
+                                             ClipEvent copy;
+                                             copy.time = event.time;
+                                             copy.duration = event.duration;
+                                             copy.track = event.track;
+                                             copy.name = event.name;
+                                             copy.type = event.type;
+                                             copy.immediate = event.immediate;
+                                             if (auto added = out.TryPushBack(Move(copy)); !added) {
+                                                 return added;
+                                             }
+                                         }
+
+                                         return Result<void>::Success();
+                                     });
 }
 
 AnimationClipProblem
