@@ -110,8 +110,9 @@ Result<void> SimplifyToTargets(const WorkMesh& work, const ReductionWeights& wei
         return done;
     }
 
-    if (!kept.indices.IsEmpty() && kept.indices.Size() / 3 <= targets.triangles &&
-        kept.error <= out.error * UvSeamErrorAllowance) {
+    const bool accepted = out.indices.IsEmpty() || (kept.indices.Size() / 3 <= targets.triangles &&
+                                                    AcceptsUvSeams(work, kept.error, out.error));
+    if (!kept.indices.IsEmpty() && accepted) {
         out = Move(kept);
     }
 

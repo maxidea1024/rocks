@@ -30,7 +30,12 @@ uint32 MirrorBits(const WorkSource& source, const uint32* corners) noexcept {
     return bits;
 }
 
+// 두 정점이 UV로 이어져 있다. 거울처럼 뒤집히는 곳은 값이 같아도 조각의 가장자리다.
 bool SameUvs(const WorkMesh& work, uint32 left, uint32 right) noexcept {
+    if (((work.kinds[left] ^ work.kinds[right]) >> WorkMirrorShift) != 0) {
+        return false;
+    }
+
     const usize stride = work.format.Stride();
     for (uint32 channel = 0; channel < work.format.texCoordChannels; ++channel) {
         const uint32 at = work.format.UvAt(channel);
