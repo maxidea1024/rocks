@@ -571,7 +571,8 @@ public:
     uint32 LivePrimitives() const noexcept;
     uint32 PendingPrimitives() const noexcept;
     // 장면이 아직 기다리는 것의 수다: 보내지 않은 인스턴스, 올라오는 구운 조명 자료와 라이트맵
-    // atlas. 마지막으로 장면을 만든 때의 값이다. 렌더 캐시의 로드는 SceneLoadsInFlight로 따로 본다.
+    // atlas와 볼륨(스트리밍 셀의 것 포함). 마지막으로 장면을 만든 때의 값이다. 렌더 캐시의 로드는
+    // SceneLoadsInFlight로 따로 본다.
     uint32 PendingLoads() const noexcept;
     // 장면에 들어온 광원 수다(sky·보내지 않는 rect 포함).
     uint32 LiveLights() const noexcept;

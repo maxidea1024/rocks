@@ -12,6 +12,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <RenderData/SceneBufferLimits.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -1796,11 +1797,17 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     out.removedScenes =
         Span<const render::RenderSceneId>(scenes.Value().Data(), removedScenes_.Size());
     // 컴포넌트가 쥔 에셋도 다시 저장됐으면 새 판을 요청한다(통지는 뒤의 Pump — 여기서 월드가 바뀌지
-    // 않는다).
+    // 않는다). 구운 조명 자료도 같다. 다른 World가 읽어 둔 새 판이면 여기서 바로 바뀌고 아래
+    // Prepare가 본다.
     for (RenderSceneSubsystem* world : worlds_) {
         World* host = world->GetWorldOrNull();
         if (auto* loader = host != nullptr ? host->GetSubsystem<ComponentAssetLoader>() : nullptr) {
             loader->RequestChangedAssets();
+        }
+
+        if (auto* lighting =
+                host != nullptr ? host->GetSubsystem<LevelLightingRegistry>() : nullptr) {
+            lighting->RequestChangedData();
         }
     }
 

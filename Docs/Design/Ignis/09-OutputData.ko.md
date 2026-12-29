@@ -81,6 +81,7 @@ UE 적응 세분을 따른다: 가장 거친 격자에서 시작해 Static 기�
 
 - 가장 고운 단계의 벽돌은 그 벽돌의 세분을 일으킨 기하가 속한 Level에 간다(UE `IntersectingLevelGuid`). 거친 단계 벽돌과 색인 전체는 주 Level(맵 — `LevelAdoptOptions::main`, WorldSettings 2.4절)에 간다. UE persistent Level에 해당하는 것이 Rocks에서는 주 Level이다(Rocks `World::PersistentLevel`은 World가 만드는 패키지 없는 Level이라 결과를 가질 수 없다 — 14.6.8절).
 - Level마다 벽돌 atlas는 따로이고 한 축 최대 256 벽돌 규칙도 Level마다 적용한다.
+- 쿠킹이 색인에서 벽돌을 되찾으므로(14.17.7절) 다음 둘은 자료의 규칙이다. 벽돌의 번호(atlas를 x, y, z 순으로 편 자리)는 단계 내림차순이고 같은 단계 안에서는 칸 z, y, x 순이다. 벽돌이 있으면 그 자리를 덮는 한 단계 거친 벽돌이 주 Level에 반드시 있다.
 - 런타임은 주 Level 데이터를 기준으로 두고, 다른 Level이 편입될 때 그 벽돌을 전역 벽돌 atlas에 더하고 색인을 고친다. 빠질 때 되돌린다(UE `FPrecomputedVolumetricLightmapData::AddToSceneData`·`RemoveFromSceneData`, `R/RendererScene.cpp:3071–3093`). 이 합치기는 런타임 필수 기능이고 렌더 RS7e 범위다(11장).
 - 주 Level만 굽고 다른 Level을 나중에 편입하면 그 Level 벽돌이 없으니 색인은 주 Level 값 그대로다(stale 표시는 12.5절).
 
@@ -105,4 +106,4 @@ UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`,
 - 라이트맵 텍스처는 일반 텍스처 스트리밍을 탄다(LOD 그룹 `Lightmap`·`Shadowmap` — 텍스처 스트리밍 문서의 그룹 규칙). UE는 lightmap 스트리밍을 끄는 쪽이 기본이다(`GAllowStreamingLightmaps=false` — `EN/Private/LightMap.cpp:53`). Rocks는 그룹 규칙(크기 계수)대로 스트리밍한다(결정 IGD12).
 - 볼륨 라이트맵은 Level 단위로 스트리밍된다: Level을 편입하면 적재해 합치고, 해제하면 빼고 놓는다(9.5.2절). 그 byte(벽돌 atlas·색인)는 텍스처 스트리밍과 같은 예산 회계에 Level 상주량으로 들어간다(계획 14.10절 "lightmap mip·probe cell을 streaming budget에 포함"). 벽돌 양은 굽기 때 `volumeLightmapMaximumBrickMemoryMiB`(10.5절)로 이미 제한된다.
 - 쿠킹은 HQ·LQ 중 TargetProfile이 쓰는 쪽만 남긴다.
-- 스트리밍 레벨의 쿠킹은 자료를 셀마다 나눠 레벨 패키지에 싣는다(14.17.4절). 셀을 읽을 때 그 셀의 결과와 텍스처만 읽는다.
+- 스트리밍 레벨의 쿠킹은 자료를 셀마다 나눠 레벨 패키지에 싣는다(14.17.4절). 셀을 읽을 때 그 셀의 결과와 텍스처만 읽는다. 볼륨 라이트맵도 가장 고운 벽돌은 셀에 실린다(14.17.7절).

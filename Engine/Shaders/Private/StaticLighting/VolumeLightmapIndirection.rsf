@@ -1,8 +1,10 @@
 // 볼륨 라이트맵의 합친 색인을 쌓은 텍스처의 색인 구역에 쓰는 CS다(Docs/Design/Renderer 30.6.10절 RS7e4 —
 // 엔진 타입 VolumeLightmapIndirectionCompute). 칸마다 스레드 하나다.
 //
-// 입력 volumeLightmapIndirectionCells는 칸을 x, y, z 순으로 편 raw 버퍼다. 칸마다 낱말 하나이고 아래 byte부터
-// 벽돌 x, y, z, 벽돌이 덮는 칸 수다. 읽는 쪽은 Load한 값에 255를 곱하고 반올림한다.
+// 입력 volumeLightmapIndirectionCells는 raw 버퍼이고 indirectionInput.x가 배치를 가른다.
+//   0: 칸을 x, y, z 순으로 편 색인 전체다. 칸마다 낱말 하나다.
+//   1: 바뀐 칸만이다. 칸마다 낱말 둘(칸 번호, 값)이고 같은 칸은 한 번만 든다.
+// 값은 아래 byte부터 벽돌 x, y, z, 벽돌이 덮는 칸 수다. 읽는 쪽은 Load한 값에 255를 곱하고 반올림한다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/VolumeLightmapIndirectionParameters.rsh"
@@ -12,13 +14,22 @@ static const uint VolumeLightmapIndirectionGroupSize = 64u;
 
 [numthreads(64, 1, 1)]
 void VolumeLightmapIndirectionCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
-    const uint cell = UnwrapDispatchThreadId(groupId, groupIndex, VolumeLightmapIndirectionGroupSize);
+    const uint item = UnwrapDispatchThreadId(groupId, groupIndex, VolumeLightmapIndirectionGroupSize);
     const uint4 region = VolumeLightmapIndirectionRoot.indirectionRegion;
-    if (cell >= region.x) {
+    if (item >= region.x) {
         return;
     }
 
-    const uint bits = volumeLightmapIndirectionCells.Load(cell << 2u);
+    uint cell = item;
+    uint bits = 0u;
+    if (VolumeLightmapIndirectionRoot.indirectionInput.x != 0u) {
+        const uint2 edit = volumeLightmapIndirectionCells.Load2(item << 3u);
+        cell = edit.x;
+        bits = edit.y;
+    } else {
+        bits = volumeLightmapIndirectionCells.Load(item << 2u);
+    }
+
     const uint row = cell / region.y;
     volumeLightmapStackTarget[uint3(cell % region.y, row % region.z, region.w + row / region.z)] =
         float4(bits & 0xFFu, (bits >> 8u) & 0xFFu, (bits >> 16u) & 0xFFu, bits >> 24u) / 255.0;

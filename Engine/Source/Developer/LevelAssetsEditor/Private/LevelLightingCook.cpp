@@ -9,10 +9,12 @@
 #include <Core/Move.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <StaticLighting/Volume/PackedVolumeLayers.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <StaticLightingCook/ReadLightingForCook.h>
 
 #include "LevelEmbeddedLevels.h"
+#include "LevelVolumeCook.h"
 
 namespace rocks::level_detail {
 
@@ -161,7 +163,7 @@ private:
 
 } // namespace level_lighting_cook
 
-Result<void> LevelLightingCook::Read(AssetId lighting) noexcept {
+Result<void> LevelLightingCook::Read(AssetId lighting, LevelStreamingSplitState& state) noexcept {
     auto entry = context_.index->FindById(lighting);
     if (!entry) {
         if (entry.Error() != ErrorCode::NotFound) {
@@ -202,6 +204,44 @@ Result<void> LevelLightingCook::Read(AssetId lighting) noexcept {
 
     lighting_ = lighting;
     isRead_ = true;
+    auto kept = KeepIndirection(state);
+    return kept ? Result<void>::Success()
+                : LevelCookFail(context_, AssetDiagnosticCode::None, kept.Error(), lighting_);
+}
+
+// 셀 나누기가 벽돌을 찾을 색인을 읽어 둔다. 색인은 첫 항목(주 Level의 볼륨)에만 있다.
+Result<void> LevelLightingCook::KeepIndirection(LevelStreamingSplitState& state) noexcept {
+    if (whole_.volumes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const BulkDataRef& ref = whole_.volumes[LevelVolumeSplit::BaseEntry].data.indirection.data;
+    Span<const uint8> indirection;
+    if (!ref.IsEmpty()) {
+        PackageBulkSource* source = context_.dependencies->BulkSource(lighting_);
+        if (source == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        // 읽은 byte는 다음 읽기까지만 유효하다(PackageBulkSource 계약).
+        auto read = source->ReadBulk(ref);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        Array<uint8> copy(*context_.allocator);
+        if (auto copied = copy.TryAppend(read.Value()); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = kept_.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+
+        indirection = kept_[kept_.Size() - 1].View();
+    }
+
+    state.volumes.SetSource(lighting_, whole_.volumes.View(), indirection);
     return Result<void>::Success();
 }
 
@@ -286,39 +326,96 @@ Result<void> LevelLightingCook::Split(const LevelStreamingSplitState& state, Lig
     }
 
     main.lights = Move(whole_.lights);
-    main.volumes = Move(whole_.volumes);
     return Result<void>::Success();
 }
 
-// 광원과 볼륨은 주 몫에만 있으므로 bulk도 주 본문만 가진다.
-Result<void> LevelLightingCook::MoveBulk(LightingPart& main, CookChainedBulkSource& bulk,
-                                         Array<BulkDataRef>& refs) noexcept {
-    PackageBulkSource* source = context_.dependencies->BulkSource(lighting_);
-    if (source == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+// 볼륨 항목을 주 몫과 셀에 옮긴다. 나누지 않았으면 모두 주 몫에 그대로 둔다. 이 뒤에는 state의 볼륨
+// 항목을 읽지 않는다(표를 옮긴다).
+Result<void> LevelLightingCook::PlaceVolumes(const LevelStreamingSplitState& state,
+                                             PackageBulkSource& source, CookChainedBulkSource& bulk,
+                                             LightingPart& main, Array<LightingPart>& parts,
+                                             Array<BulkDataRef>& refs,
+                                             Array<StreamingCellRecord>& cells) noexcept {
+    if (state.volumes.IsSplit()) {
+        LevelVolumeCook volumes(*context_.allocator, state, source, kept_);
+        if (auto read = volumes.Read(); !read) {
+            return read;
+        }
+
+        VolumeLightmapEntry base(*context_.allocator);
+        if (auto placed = volumes.PlaceMain(bulk, refs, base); !placed) {
+            return placed;
+        }
+
+        if (auto pushed = main.volumes.TryPushBack(Move(base)); !pushed) {
+            return pushed;
+        }
+
+        if (auto placed = volumes.PlaceCells(bulk, parts, cells); !placed) {
+            return placed;
+        }
+
+        LogVolumes(state, cells);
     }
 
-    for (LightBakeLightEntry& light : main.lights) {
-        if (auto moved = MoveBulkRef(*source, bulk, light.depthMap.depthSamples, refs); !moved) {
+    for (usize index = 0; index < whole_.volumes.Size(); ++index) {
+        if (!state.volumes.IsKept(index)) {
+            continue;
+        }
+
+        VolumeLightmapEntry& entry = whole_.volumes[index];
+        if (auto moved = MoveVolumeBulk(source, bulk, entry.data, refs); !moved) {
             return moved;
         }
+
+        if (auto pushed = main.volumes.TryPushBack(Move(entry)); !pushed) {
+            return pushed;
+        }
     }
 
-    for (VolumeLightmapEntry& volume : main.volumes) {
-        VolumeLightmapData& data = volume.data;
-        VolumeLightmapLayer* const layers[] = {&data.indirection, &data.ambientVector,
-                                               &data.skyBentNormal,
-                                               &data.directionalLightShadowing};
-        for (VolumeLightmapLayer* layer : layers) {
-            if (auto moved = MoveBulkRef(*source, bulk, layer->data, refs); !moved) {
-                return moved;
-            }
-        }
+    return Result<void>::Success();
+}
 
-        for (VolumeLightmapLayer& layer : data.shCoefficients) {
-            if (auto moved = MoveBulkRef(*source, bulk, layer.data, refs); !moved) {
-                return moved;
-            }
+void LevelLightingCook::LogVolumes(const LevelStreamingSplitState& state,
+                                   const Array<StreamingCellRecord>& cells) const noexcept {
+    if (state.volumes.Bricks().IsEmpty()) {
+        return;
+    }
+
+    usize largest = 0;
+    usize brickOnly = 0;
+    for (usize index = 0; index < cells.Size(); ++index) {
+        largest = cells[index].lightingVolume.rawBytes > cells[largest].lightingVolume.rawBytes
+                      ? index
+                      : largest;
+        brickOnly += !state.VolumeRegions(index).IsEmpty() &&
+                             state.NavigationRegions(index).IsEmpty() &&
+                             state.partition.cells[index].rows.IsEmpty()
+                         ? 1
+                         : 0;
+    }
+
+    Log::Info(level_lighting_cook::LogLevelLightingCook,
+              "Level {Level} volumetric lightmap put {Fine} bricks in streaming cells and kept "
+              "{Coarse} always loaded; {Empty} cells hold only bricks, and the cell with the most "
+              "brick data is {Cell} with {Bytes} bytes",
+              context_.entry->id.value, state.volumes.Bricks().Size(),
+              state.volumes.Coarse().coarseCount, brickOnly, cells[largest].name.View(),
+              cells[largest].lightingVolume.rawBytes);
+}
+
+Result<void> LevelLightingCook::MoveVolumeBulk(PackageBulkSource& source,
+                                               CookChainedBulkSource& bulk,
+                                               VolumeLightmapData& data,
+                                               Array<BulkDataRef>& refs) noexcept {
+    if (auto moved = MoveBulkRef(source, bulk, data.indirection.data, refs); !moved) {
+        return moved;
+    }
+
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        if (auto moved = MoveBulkRef(source, bulk, PackedVolumeLayer(data, index).data, refs);
+            !moved) {
+            return moved;
         }
     }
 
@@ -405,8 +502,21 @@ Result<void> LevelLightingCook::PlaceParts(const LevelStreamingSplitState& state
         return split;
     }
 
-    if (auto moved = MoveBulk(mainPart, bulk, main.bulk); !moved) {
-        return moved;
+    PackageBulkSource* source = context_.dependencies->BulkSource(lighting_);
+    if (source == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (LightBakeLightEntry& light : mainPart.lights) {
+        if (auto moved = MoveBulkRef(*source, bulk, light.depthMap.depthSamples, main.bulk);
+            !moved) {
+            return moved;
+        }
+    }
+
+    if (auto placed = PlaceVolumes(state, *source, bulk, mainPart, cellParts, main.bulk, cells);
+        !placed) {
+        return placed;
     }
 
     auto placedMain = PlacePart(mainPart, main.bulk.View(), packBulk, bulk);
@@ -429,7 +539,11 @@ Result<void> LevelLightingCook::PlaceParts(const LevelStreamingSplitState& state
     usize largest = 0;
     usize largestBytes = 0;
     for (usize index = 0; index < cells.Size(); ++index) {
-        auto placed = PlacePart(cellParts[index], {}, packBulk, bulk);
+        // 셀의 몫은 자기 벽돌의 bulk 하나만 가리킨다.
+        const BulkDataRef& volume = cells[index].lightingVolume;
+        auto placed =
+            PlacePart(cellParts[index],
+                      Span<const BulkDataRef>(&volume, volume.IsEmpty() ? 0u : 1u), packBulk, bulk);
         if (!placed) {
             return Result<void>::Failure(placed.Error());
         }

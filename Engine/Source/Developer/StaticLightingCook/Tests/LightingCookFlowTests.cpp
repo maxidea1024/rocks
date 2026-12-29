@@ -111,11 +111,12 @@ constexpr uint8 LayerSeedStride = 9;
 constexpr uint32 DepthSize = 2;
 constexpr usize DepthBytes = DepthSize * DepthSize * 2;
 
-// 볼륨 차원이다(indirection 2³ texel, 벽돌 하나 — brickSize 3에 여백 1을 더한 4³ texel).
-constexpr int32 IndirectionExtent = 2;
-constexpr int32 BrickExtent = 4;
+// 볼륨 차원이다(brickSize 3에 여백 1을 더한 4³ texel 벽돌 하나). 색인 한 축은 가장 큰 벽돌이 덮는
+// 칸 수(brickSize²)의 배수라, 가장 작은 볼륨은 벽돌 하나가 덮는 9³칸이다.
 constexpr int32 BrickSize = 3;
-constexpr usize IndirectionTexels = 8;
+constexpr int32 BrickExtent = BrickSize + 1;
+constexpr int32 IndirectionExtent = BrickSize * BrickSize;
+constexpr usize IndirectionTexels = 729;
 constexpr usize BrickTexels = 64;
 
 // UE 층 형식의 texel byte(ImportVolumetricLightmap.cpp:1075–1115)다.
@@ -358,6 +359,16 @@ struct CornellCookProject {
         return set.StageBulk(FixedId(LightingId), Move(copy));
     }
 
+    // 색인의 모든 칸을 atlas (0, 0, 0)의 벽돌 하나로 둔다. 칸은 (벽돌 x, y, z, 덮는 칸 수)다.
+    static void PointAtOnlyBrick(Array<uint8>& bytes) noexcept {
+        for (usize at = 0; at < bytes.Size(); at += FourByteTexel) {
+            bytes[at] = 0;
+            bytes[at + 1] = 0;
+            bytes[at + 2] = 0;
+            bytes[at + 3] = static_cast<uint8>(IndirectionExtent);
+        }
+    }
+
     bool MakeLighting() noexcept {
         auto path = ParseLogicalPath(env.allocator, LightingPath);
         if (!path || !set.Create(path.Value(), GeneratedType<LevelLightingData>::Id(),
@@ -388,6 +399,11 @@ struct CornellCookProject {
             if (!Fill(bytes, layerBytes[index],
                       static_cast<uint8>(LayerSeed + index * LayerSeedStride))) {
                 return false;
+            }
+
+            // 색인은 층 0이다. 쿠킹이 벽돌을 되찾으므로 임의 byte로 두지 않는다.
+            if (index == 0) {
+                PointAtOnlyBrick(bytes);
             }
 
             auto ref = Stage(bytes);

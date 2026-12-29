@@ -36,9 +36,10 @@ public:
         : context_(context), whole_(*context.allocator), kept_(*context.allocator) {
     }
 
-    // 레벨의 조명 자료 lighting을 읽는다. 자료가 색인에 없으면 Warning을 남기고 조명 없이 이어
-    // 간다. 오류(진단은 context): ReadLightingForCook의 오류, 색인 조회 오류, 할당 실패.
-    Result<void> Read(AssetId lighting) noexcept;
+    // 레벨의 조명 자료 lighting을 읽고, 셀 나누기가 놓을 볼륨 라이트맵을 state에 넣는다(state는 이
+    // 객체의 표와 byte를 빌린다). 자료가 색인에 없으면 Warning을 남기고 조명 없이 이어 간다.
+    // 오류(진단은 context): ReadLightingForCook의 오류, 색인 조회와 bulk 읽기 오류, 할당 실패.
+    Result<void> Read(AssetId lighting, LevelStreamingSplitState& state) noexcept;
 
     // 읽은 자료를 나눠 bulk에 두고, 주 몫을 main에, 셀 몫을 cells에 적는다. 읽은 자료가 없으면 아무
     // 일도 하지 않는다. state는 셀을 나눈 뒤의 것이고 cells와 셀 번호가 같다. 한 번만 부른다.
@@ -62,8 +63,15 @@ private:
     Result<void> Split(const LevelStreamingSplitState& state, LightingPart& main,
                        Array<LightingPart>& cells) noexcept;
     Result<void> WarnStaleOwners(const LevelStreamingSplitState& state) noexcept;
-    Result<void> MoveBulk(LightingPart& main, CookChainedBulkSource& bulk,
-                          Array<BulkDataRef>& refs) noexcept;
+    Result<void> KeepIndirection(LevelStreamingSplitState& state) noexcept;
+    Result<void> PlaceVolumes(const LevelStreamingSplitState& state, PackageBulkSource& source,
+                              CookChainedBulkSource& bulk, LightingPart& main,
+                              Array<LightingPart>& parts, Array<BulkDataRef>& refs,
+                              Array<StreamingCellRecord>& cells) noexcept;
+    Result<void> MoveVolumeBulk(PackageBulkSource& source, CookChainedBulkSource& bulk,
+                                VolumeLightmapData& data, Array<BulkDataRef>& refs) noexcept;
+    void LogVolumes(const LevelStreamingSplitState& state,
+                    const Array<StreamingCellRecord>& cells) const noexcept;
     Result<void> MoveBulkRef(PackageBulkSource& source, CookChainedBulkSource& bulk,
                              BulkDataRef& ref, Array<BulkDataRef>& refs) noexcept;
     Result<PlacedPart> PlacePart(const LightingPart& part, Span<const BulkDataRef> refs,

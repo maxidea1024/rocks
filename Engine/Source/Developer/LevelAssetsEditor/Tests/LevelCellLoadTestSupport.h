@@ -4,6 +4,7 @@
 #include "LevelLightingTestSupport.h"
 #include "LevelNavigationTestSupport.h"
 #include "LevelStreamingTestSupport.h"
+#include "LevelVolumeTestSupport.h"
 #include "RecordingNavigation.h"
 
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
@@ -134,6 +135,8 @@ struct CellSceneOptions {
     bool realNavigation = false;
     // 있으면 셀 셋 대신 구운 레벨(LitLevel)을 짓고 그 텍스처를 모두 에셋으로 둔다.
     const level_lighting_test::LitLevelOptions* lighting = nullptr;
+    // 있으면 구운 레벨의 볼륨을 이것으로 바꾼다(lighting과 함께만 쓴다).
+    const level_volume_test::VolumeSource* volume = nullptr;
     // 0이 아니면 매니페스트에서 뺄 텍스처다.
     uint64 missingTexture = 0;
 };
@@ -161,7 +164,10 @@ struct CellLoadScene {
 
     bool Cook(const CellSceneOptions& options) noexcept {
         if (options.lighting != nullptr) {
-            return lit.Build(*options.lighting) && CookMain(source, cooked, options.cook).IsOk();
+            const level_volume_test::VolumeSource* const volumes[] = {options.volume};
+            return lit.Build(*options.lighting) &&
+                   (options.volume == nullptr || level_volume_test::SetVolumes(lit, volumes)) &&
+                   CookMain(source, cooked, options.cook).IsOk();
         }
 
         const auto assign = [&](ObjectHandle actor, uint64 asset) noexcept {
