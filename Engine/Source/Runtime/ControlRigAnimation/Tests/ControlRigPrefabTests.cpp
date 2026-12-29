@@ -23,6 +23,8 @@ constexpr ClassDefaultsConfiguration Defaults = ClassDefaultsConfiguration::Edit
 // 움직인다.
 struct PrefabScene : ComponentScene {
     PrefabScene() noexcept : cache(allocator), nodes_(allocator) {
+        // 게임이 도는 동안 만든 것은 프리팹에 담지 못한다.
+        waitsToPlay = true;
         isRegistered = isRegistered && RegisterPrefabTypes(modules);
     }
 
@@ -123,6 +125,7 @@ TEST(ControlRigPrefab_LinksPointAtTheirOwnInstance) {
     scene.With([&](ControlRigComponent& value) noexcept { CHECK(value.AddMeshLink(mesh)); });
     const auto archetype = scene.Make();
     REQUIRE(archetype);
+    REQUIRE(scene.world->BeginPlay());
     const auto nodeOf = [&](ObjectHandle source) noexcept {
         Guid guid;
         if (source == scene.other) {
