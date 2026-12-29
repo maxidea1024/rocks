@@ -6,8 +6,9 @@
 #include <Core/Text/StringView.h>
 
 // SkeletalMesh 포트 결합 테이블이다(Docs/Design/Plume/09-DataPorts/
-// 09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.3절 — UE GetVMExternalFunction의 뼈·소켓·bounds 갈래).
-// 성분 수는 VM slot 수다(9.8절). 삼각형·정점 함수는 PU8g4c, UV 찾기는 PU8g4d가 더한다.
+// 09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.3절 — UE GetVMExternalFunction의 뼈·소켓·bounds·삼각형·
+// 정점 갈래). 성분 수는 VM slot 수다(9.8절). UV 찾기 둘(GetTriangleCoordAtUV·InAabb)은 PU8g4d가
+// 더한다.
 namespace rocks {
 
 namespace {
@@ -50,6 +51,52 @@ constexpr SkeletalMeshFunctionShape SkeletalMeshBindShapes[] = {
      &vm::RandomFilteredSocketOrBoneRows},
     {names::GetFilteredSocketOrBoneCount, 0, 1, &vm::GetFilteredSocketOrBoneCountRows},
     {names::GetFilteredSocketOrBone, 1, 1, &vm::GetFilteredSocketOrBoneRows},
+    {names::RandomTriCoord, names::RandInfoSlots, names::TriCoordSlots, &vm::RandomTriCoordRows},
+    {names::IsValidTriCoord, names::TriCoordSlots, 1, &vm::IsValidTriCoordRows},
+    {names::GetTriangleData, names::TriCoordSlots, names::BindPoseSlots, &vm::GetTriangleDataRows},
+    {names::GetTriangleIndices, 1, 3, &vm::GetTriangleIndicesRows},
+    {names::GetSkinnedTriangleData, names::TriCoordSlots, names::SurfaceSlots,
+     &vm::GetSkinnedTriangleDataRows},
+    {names::GetSkinnedTriangleDataWS, names::TriCoordSlots, names::SurfaceSlots,
+     &vm::GetSkinnedTriangleDataWSRows},
+    {names::GetSkinnedTriangleDataInterpolated, names::TriCoordSlots + 1, names::SurfaceSlots,
+     &vm::GetSkinnedTriangleDataInterpolatedRows},
+    {names::GetSkinnedTriangleDataWSInterpolated, names::TriCoordSlots + 1, names::SurfaceSlots,
+     &vm::GetSkinnedTriangleDataWSInterpolatedRows},
+    {names::GetSkinnedTriangleVertexData, 1, names::TriangleVertexSlots,
+     &vm::GetSkinnedTriangleVertexDataRows},
+    {names::GetSkinnedTriangleVertexDataWS, 1, names::TriangleVertexSlots,
+     &vm::GetSkinnedTriangleVertexDataWSRows},
+    {names::GetSkinnedTriangleVertexDataInterpolated, 2, names::TriangleVertexSlots,
+     &vm::GetSkinnedTriangleVertexDataInterpolatedRows},
+    {names::GetSkinnedTriangleVertexDataWSInterpolated, 2, names::TriangleVertexSlots,
+     &vm::GetSkinnedTriangleVertexDataWSInterpolatedRows},
+    {names::GetTriColor, names::TriCoordSlots, names::ColorSlots, &vm::GetTriColorRows},
+    {names::GetTriUV, names::TriCoordSlots + 1, names::Vec2Slots, &vm::GetTriUVRows},
+    {names::GetTriCoordVertices, 1, 3, &vm::GetTriangleIndicesRows},
+    {names::RandomTriangle, names::RandInfoSlots, names::TriCoordSlots, &vm::RandomTriangleRows},
+    {names::GetTriangleCount, 0, 1, &vm::GetTriangleCountRows},
+    {names::RandomFilteredTriangle, names::RandInfoSlots, names::TriCoordSlots,
+     &vm::RandomFilteredTriangleRows},
+    {names::GetFilteredTriangleCount, 0, 1, &vm::GetFilteredTriangleCountRows},
+    {names::GetFilteredTriangle, 1 + names::Vec3Slots, names::TriCoordSlots,
+     &vm::GetFilteredTriangleRows},
+    {names::GetVertexData, 1, names::BindPoseSlots, &vm::GetVertexDataRows},
+    {names::GetSkinnedVertexData, 1, names::SurfaceSlots, &vm::GetSkinnedVertexDataRows},
+    {names::GetSkinnedVertexDataWS, 1, names::SurfaceSlots, &vm::GetSkinnedVertexDataWSRows},
+    {names::GetSkinnedVertexDataInterpolated, 2, names::SurfaceSlots,
+     &vm::GetSkinnedVertexDataInterpolatedRows},
+    {names::GetSkinnedVertexDataInterpolatedWS, 2, names::SurfaceSlots,
+     &vm::GetSkinnedVertexDataInterpolatedWSRows},
+    {names::GetVertexColor, 1, names::ColorSlots, &vm::GetVertexColorRows},
+    {names::GetVertexUV, 2, names::Vec2Slots, &vm::GetVertexUVRows},
+    {names::IsValidVertex, 1, 1, &vm::IsValidVertexRows},
+    {names::RandomVertex, names::RandInfoSlots, 1, &vm::RandomVertexRows},
+    {names::GetVertexCount, 0, 1, &vm::GetVertexCountRows},
+    {names::IsValidFilteredVertex, 1, 1, &vm::IsValidFilteredVertexRows},
+    {names::RandomFilteredVertex, names::RandInfoSlots, 1, &vm::RandomFilteredVertexRows},
+    {names::GetFilteredVertexCount, 0, 1, &vm::GetFilteredVertexCountRows},
+    {names::GetFilteredVertex, 1, 1, &vm::GetFilteredVertexRows},
 };
 
 } // namespace

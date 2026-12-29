@@ -26,6 +26,7 @@ namespace rocks {
 
 class AssetManager;
 class PlumeSystemInstance;
+struct SkeletalMeshRenderData;
 
 // 삼각형 필터 모드다(Docs/Design/Plume/09-DataPorts/09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.4절 —
 // UE ENDISkeletalMesh_FilterMode): 영역 없음, 영역 하나, 영역 둘 이상.
@@ -66,6 +67,9 @@ struct SkeletalMeshPortInstanceData {
     // 고른 LOD 스킨 정점 창(없으면 CPU 정점 없음)과 렌더 LOD 번호다(UE CachedLODIdx).
     Optional<SkinnedMeshLodVertices> lod;
     int32 lodIndex = -1;
+    // 메시 렌더 데이터(LOD 면적 표·쿠킹 영역 — 9.21.6절 삼각형·정점 함수)다. meshValid일 때만 둔다.
+    // lease가 메시를 살리는 동안 유효하다(StaticMesh 포트 renderLod와 같다).
+    const SkeletalMeshRenderData* renderData = nullptr;
     // 메시 검사를 통과한 메시 객체다(에셋 Registry — 다시 만들기 판단, 메시 없음이 된 실패도 그
     // 메시를 남긴다 — 9.21.4절 메시 검사).
     ObjectHandle meshObject;

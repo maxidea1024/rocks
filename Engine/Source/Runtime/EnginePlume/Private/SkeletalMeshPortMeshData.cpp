@@ -493,6 +493,9 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
         }
 
         state.meshValid = static_cast<bool>(filled);
+        if (state.meshValid) {
+            state.renderData = &mesh.renderData;
+        }
     });
     if (!opened || !objectOpened) {
         Log::Warning(LogEnginePlume,
@@ -506,6 +509,7 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
     if (!state.meshValid) {
         state.lod.Reset();
         state.lodIndex = -1;
+        state.renderData = nullptr;
         state.bones = SharedPtr<const PoseSkeleton>{};
         state.samplingRegions.Clear();
     }

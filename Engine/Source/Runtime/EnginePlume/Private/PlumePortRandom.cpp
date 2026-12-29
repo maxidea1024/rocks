@@ -1,6 +1,8 @@
 #include "PlumePortRandom.h"
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/WeightedAliasTable.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
 namespace rocks {
@@ -109,6 +111,14 @@ float PlumePortRandom::RandRange(float min, float max) noexcept {
 
 Vec3 PlumePortRandom::RandomBarycentricCoord() noexcept {
     return PlumePortBarycentric(Rand2());
+}
+
+int32 PlumePortRandom::PickAlias(Span<const float> probabilities,
+                                 Span<const int32> aliases) noexcept {
+    ROCKS_ASSERT(probabilities.Size() == aliases.Size());
+    const float r1 = Rand();
+    const float r0 = Rand();
+    return math::PickWeightedAlias(probabilities, aliases, r0, r1);
 }
 
 float PlumePortRandom::NextFraction() noexcept {

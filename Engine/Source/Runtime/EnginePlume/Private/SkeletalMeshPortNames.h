@@ -28,6 +28,16 @@ inline constexpr uint32 BoneDataSlots = 3 * Vec3Slots + QuatSlots;
 inline constexpr uint32 SocketTransformSlots = 2 * Vec3Slots + QuatSlots;
 // GetPreSkinnedLocalBounds 출력: Center·ExtentsMin·ExtentsMax·Extents·Half Extents.
 inline constexpr uint32 LocalBoundsSlots = 5 * Vec3Slots;
+// PlumeMeshTriCoordinate(컴파일러 성분 차례 — BaryCoord xyz 다음 Tri)다.
+inline constexpr uint32 TriCoordSlots = Vec3Slots + 1;
+inline constexpr uint32 ColorSlots = 4;
+inline constexpr uint32 Vec2Slots = 2;
+// GetTriangleData·GetVertexData 출력: Position·Normal·Binormal·Tangent.
+inline constexpr uint32 BindPoseSlots = 4 * Vec3Slots;
+// Skinned 출력: Position·Velocity·Normal·Binormal·Tangent.
+inline constexpr uint32 SurfaceSlots = 5 * Vec3Slots;
+// GetSkinnedTriangleVertexData 출력: 꼭짓점 셋 × Skinned 출력.
+inline constexpr uint32 TriangleVertexSlots = 3 * SurfaceSlots;
 
 // 기타
 inline constexpr StringView GetPreSkinnedLocalBounds = "GetPreSkinnedLocalBounds";

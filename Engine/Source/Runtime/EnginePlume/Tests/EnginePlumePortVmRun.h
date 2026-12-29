@@ -30,8 +30,9 @@
 // StaticMesh·SkeletalMesh 포트 시험이 같이 쓴다.
 namespace rocks::engine_plume_port_vm_test {
 
-// 한 호출의 성분 수 상한이다(소켓 13·bounds 18·행렬 16 + 입력).
-inline constexpr uint32 PortVmMaxComponents = 24;
+// 한 호출의 성분 수 상한이다(SkeletalMesh GetSkinnedTriangleVertexData 입력 2 + 출력 45가
+// 가장 크다).
+inline constexpr uint32 PortVmMaxComponents = 48;
 inline constexpr int32 PortVmTrue = -1;
 
 inline Allocator& PortVmAllocator() noexcept {

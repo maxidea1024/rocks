@@ -270,3 +270,4 @@
 - [24.158 PU8g4 SkeletalMesh 포트 설계](24-Revisions/24.158-Pu8g4Design.ko.md)
 - [24.159 PU8g4a 기반 구현](24-Revisions/24.159-Pu8g4aImplementation.ko.md)
 - [24.160 PU8g4b 런타임 1 구현](24-Revisions/24.160-Pu8g4bImplementation.ko.md)
+- [24.161 PU8g4c 런타임 2 구현](24-Revisions/24.161-Pu8g4cImplementation.ko.md)

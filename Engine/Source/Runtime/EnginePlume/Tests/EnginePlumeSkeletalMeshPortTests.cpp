@@ -25,11 +25,11 @@
 #include "../Private/SkeletalMeshPortRuntime.h"
 #include "EnginePlumeEffectFixture.h"
 
-// PU8g4b SkeletalMeshPort 등록·판 올리기·결합·포트 객체 시험이다(Docs/Design/Plume/09-DataPorts/
+// SkeletalMeshPort 등록·판 올리기·결합·포트 객체 시험이다(Docs/Design/Plume/09-DataPorts/
 // 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.12절 "등록·결합·판"): 서술 함수 58개의 UE 차례·판·
-// flag·설명 key, 뼈·소켓·bounds 함수 성분 수(UE 서명에서 옮긴 값 — 결합 테이블과 따로 적어 대조),
-// 판 1–3 이름 표, 결합(뼈·소켓·bounds는 되고 삼각형·정점은 PU8g4c까지 NotFound), Equals·복사의 모든
-// 칸, 실행 사본(태그·제외 뼈), 로드 의존. 함수 값은 EnginePlumeSkeletalMeshBoneTests.cpp가 본다.
+// flag·설명 key, 결합하는 함수 성분 수(UE 서명에서 옮긴 값 — 결합 테이블과 따로 적어 대조), 판 1–3
+// 이름 표, 결합(UV 찾기 둘만 PU8g4d까지 NotFound), Equals·복사의 모든 칸, 실행 사본(태그·제외 뼈),
+// 로드 의존. 함수 값은 EnginePlumeSkeletalMeshBoneTests.cpp·SurfaceTests.cpp가 본다.
 namespace engine_plume_skeletal_mesh_port_tests_file {
 
 using namespace rocks;
@@ -103,14 +103,15 @@ constexpr StringView ExpectedNames[FunctionCount] = {
     "GetFilteredSocketOrBone",
 };
 
-// 뼈·소켓·bounds 함수의 UE 서명 성분 수다(int·bool 1, RandInfo 3, position·vec3 3, quat 4).
-struct BoneShape {
+// 결합하는 함수의 UE 서명 성분 수다(int·bool 1, RandInfo 3, position·vec3 3, quat·color 4,
+// vec2 2, MeshTriCoordinate 4). UV 찾기 둘(PU8g4d)만 빠진다.
+struct BoundShape {
     StringView name;
     uint32 inputs;
     uint32 outputs;
 };
 
-constexpr BoneShape BoneShapes[] = {
+constexpr BoundShape BoundShapes[] = {
     {"GetPreSkinnedLocalBounds", 0, 15},
     {"GetSkinnedBoneData", 1, 13},
     {"GetSkinnedBoneDataWS", 1, 13},
@@ -133,10 +134,44 @@ constexpr BoneShape BoneShapes[] = {
     {"RandomFilteredSocketOrBone", 3, 1},
     {"GetFilteredSocketOrBoneCount", 0, 1},
     {"GetFilteredSocketOrBone", 1, 1},
+    {"RandomTriCoord", 3, 4},
+    {"IsValidTriCoord", 4, 1},
+    {"GetTriangleData", 4, 12},
+    {"GetTriangleIndices", 1, 3},
+    {"GetSkinnedTriangleData", 4, 15},
+    {"GetSkinnedTriangleDataWS", 4, 15},
+    {"GetSkinnedTriangleDataInterpolated", 5, 15},
+    {"GetSkinnedTriangleDataWSInterpolated", 5, 15},
+    {"GetSkinnedTriangleVertexData", 1, 45},
+    {"GetSkinnedTriangleVertexDataWS", 1, 45},
+    {"GetSkinnedTriangleVertexDataInterpolated", 2, 45},
+    {"GetSkinnedTriangleVertexDataWSInterpolated", 2, 45},
+    {"GetTriColor", 4, 4},
+    {"GetTriUV", 5, 2},
+    {"GetTriCoordVertices", 1, 3},
+    {"RandomTriangle", 3, 4},
+    {"GetTriangleCount", 0, 1},
+    {"RandomFilteredTriangle", 3, 4},
+    {"GetFilteredTriangleCount", 0, 1},
+    {"GetFilteredTriangle", 4, 4},
+    {"GetVertexData", 1, 12},
+    {"GetSkinnedVertexData", 1, 15},
+    {"GetSkinnedVertexDataWS", 1, 15},
+    {"GetSkinnedVertexDataInterpolated", 2, 15},
+    {"GetSkinnedVertexDataInterpolatedWS", 2, 15},
+    {"GetVertexColor", 1, 4},
+    {"GetVertexUV", 2, 2},
+    {"IsValidVertex", 1, 1},
+    {"RandomVertex", 3, 1},
+    {"GetVertexCount", 0, 1},
+    {"IsValidFilteredVertex", 1, 1},
+    {"RandomFilteredVertex", 3, 1},
+    {"GetFilteredVertexCount", 0, 1},
+    {"GetFilteredVertex", 1, 1},
 };
 
-const BoneShape* FindBoneShape(StringView name) noexcept {
-    for (const BoneShape& shape : BoneShapes) {
+const BoundShape* FindBoundShape(StringView name) noexcept {
+    for (const BoundShape& shape : BoundShapes) {
         if (shape.name == name) {
             return &shape;
         }
@@ -234,14 +269,14 @@ TEST(EnginePlumeSkeletalMeshPort_Registration) {
         CHECK(function.description.key.StartsWith(FunctionKeyPrefix));
         CHECK(function.description.key.EndsWith(function.name));
         CHECK(!function.description.source.IsEmpty());
-        if (const BoneShape* shape = FindBoneShape(function.name)) {
+        if (const BoundShape* shape = FindBoundShape(function.name)) {
             CHECK(Components(function.inputs) == shape->inputs);
             CHECK(Components(function.outputs) == shape->outputs);
             ++shapes;
         }
     }
 
-    CHECK(shapes == sizeof(BoneShapes) / sizeof(BoneShapes[0]));
+    CHECK(shapes == sizeof(BoundShapes) / sizeof(BoundShapes[0]));
 }
 
 // 판 올리기: 판마다 이름 표(그 판 아래에서만), 서술에 있는 판 < 11 호출은 참(이름 그대로 — 예:
@@ -297,8 +332,8 @@ TEST(EnginePlumeSkeletalMeshPort_Upgrade) {
     CHECK(specifiers.IsEmpty());
 }
 
-// 결합: 뼈·소켓·bounds 함수는 서술 성분 수로 되고 성분·판·specifier가 어긋나면 NotFound다.
-// 삼각형·정점·UV 찾기 함수는 PU8g4c·d까지 NotFound다.
+// 결합: 뼈·소켓·bounds·삼각형·정점 함수는 서술 성분 수로 되고 성분·판·specifier가 어긋나면
+// NotFound다. UV 찾기 둘은 PU8g4d까지 NotFound다.
 TEST(EnginePlumeSkeletalMeshPort_Bind) {
     PlumeTypeId type;
     const PlumePortClassDesc* desc = SkeletalMeshDesc(type);
@@ -327,7 +362,7 @@ TEST(EnginePlumeSkeletalMeshPort_Bind) {
     for (const PlumePortFunction& function : desc->functions) {
         const uint32 inputs = Components(function.inputs);
         const uint32 outputs = Components(function.outputs);
-        if (FindBoneShape(function.name) == nullptr) {
+        if (FindBoundShape(function.name) == nullptr) {
             CHECK(notFound(bind(function.name, inputs, outputs)));
             continue;
         }
@@ -345,7 +380,7 @@ TEST(EnginePlumeSkeletalMeshPort_Bind) {
         ++bound;
     }
 
-    CHECK(bound == sizeof(BoneShapes) / sizeof(BoneShapes[0]));
+    CHECK(bound == sizeof(BoundShapes) / sizeof(BoundShapes[0]));
     CHECK(notFound(bind("GetTriPosition", 4, 3)));
 }
 

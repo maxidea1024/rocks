@@ -32,6 +32,24 @@ inline Vec3 UnsafeNormal(const Vec3& value) noexcept {
     return Vec3(value.x * scale, value.y * scale, value.z * scale);
 }
 
+// UE SMALL_NUMBER다(GetSafeNormal 문턱).
+inline constexpr float SafeNormalTolerance = 1.0e-8f;
+
+// UE GetSafeNormal: 길이 제곱이 1이면 그대로, SMALL_NUMBER보다 작으면 0이다.
+inline Vec3 SafeNormal(const Vec3& vector) noexcept {
+    const float squareSum = vector.x * vector.x + vector.y * vector.y + vector.z * vector.z;
+    if (squareSum == 1.0f) {
+        return vector;
+    }
+
+    if (squareSum < SafeNormalTolerance) {
+        return Vec3::Zero();
+    }
+
+    const float scale = 1.0f / math::Sqrt(squareSum);
+    return Vec3(vector.x * scale, vector.y * scale, vector.z * scale);
+}
+
 // 지금(previous 거짓)·이전 변환으로 바꾸는 handler다(UE FNDITransformHandler·Noop). State는
 // transform·transformInverseTransposed·rotation·scale과 그 prev 칸을 가진 포트 인스턴스 값이다.
 template <typename State>
