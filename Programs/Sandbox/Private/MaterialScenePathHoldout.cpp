@@ -128,20 +128,59 @@ HoldoutLook LookAlong(const Vec3d& start, const Vec3d& direction) noexcept {
     return look;
 }
 
-// 필터의 네 귀가 모두 같은 답인가다. 상자는 볼록하고 필터보다 크다.
+// 상자의 꼭짓점 하나라도 필터의 네 귀를 지나는 광선 안에 있는가다. sides는 이웃한 귀의 광선이 놓인
+// 평면이고, 법선은 안쪽을 본다.
+bool HasBoxCorner(const Vec3d& start, const Vec3d (&sides)[4]) noexcept {
+    bool found = false;
+    for (const PathTranslucencyBox& box : HoldoutBoxes) {
+        for (uint32 corner = 0; corner < 8; ++corner) {
+            const Vec3d toward = box.center - start +
+                                 Vec3d((corner & 1u) != 0u ? box.half.x : -box.half.x,
+                                       (corner & 2u) != 0u ? box.half.y : -box.half.y,
+                                       (corner & 4u) != 0u ? box.half.z : -box.half.z);
+            bool inside = true;
+            for (const Vec3d& side : sides) {
+                inside = inside && Dot(side, toward) >= 0.0;
+            }
+
+            found = found || inside;
+        }
+    }
+
+    return found;
+}
+
+// 필터 안이 모두 같은 답인가다. 네 귀의 답이 같아야 한다. 상자는 볼록하고 필터보다 넓으므로, 네
+// 귀를 피해 들어오는 것은 상자의 꼭짓점뿐이다.
 bool IsEven(const RadiaCameraRays& rays, const Vec3d& start, uint32 column, uint32 row,
             const HoldoutLook& middle) noexcept {
+    // 필터의 둘레를 도는 차례다.
+    constexpr double Around[4][2] = {{-FilterHalf, -FilterHalf},
+                                     {FilterHalf, -FilterHalf},
+                                     {FilterHalf, FilterHalf},
+                                     {-FilterHalf, FilterHalf}};
+    Vec3d corners[4];
     bool even = true;
     for (uint32 corner = 0; corner < 4; ++corner) {
-        const double x = (corner & 1u) != 0u ? FilterHalf : -FilterHalf;
-        const double y = (corner & 2u) != 0u ? FilterHalf : -FilterHalf;
-        const HoldoutLook other = LookAlong(start, rays.DirectionOf(column + x, row + y));
+        corners[corner] = rays.DirectionOf(column + Around[corner][0], row + Around[corner][1]);
+        const HoldoutLook other = LookAlong(start, corners[corner]);
         even = even && other.group == middle.group &&
                LargestError(other.color, middle.color) < 1.0e-9 &&
                math::Abs(other.alpha - middle.alpha) < 1.0e-9;
     }
 
-    return even;
+    if (!even) {
+        return false;
+    }
+
+    const Vec3d center = rays.DirectionOf(column, row);
+    Vec3d sides[4];
+    for (uint32 corner = 0; corner < 4; ++corner) {
+        const Vec3d normal = Cross(corners[corner], corners[(corner + 1) % 4]);
+        sides[corner] = Dot(normal, center) < 0.0 ? normal * -1.0 : normal;
+    }
+
+    return !HasBoxCorner(start, sides);
 }
 
 } // namespace
