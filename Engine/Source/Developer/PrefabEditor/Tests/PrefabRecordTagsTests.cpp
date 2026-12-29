@@ -10,6 +10,7 @@
 #include <Prefab/PrefabPlacement.h>
 #include <PrefabEditor/PrefabEditSession.h>
 #include <PrefabEditor/PrefabPlacementRecordTags.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
@@ -25,6 +26,7 @@ namespace {
 
 using namespace save_test;
 using namespace record_tags_test;
+using layered_test::GuidFill;
 using layered_test::LogCount;
 using world_fixture::CommandContainerEntry;
 using world_fixture::CommandContainerProbeComponent;
@@ -42,6 +44,8 @@ constexpr uint64 GroupCopyId = 5964;
 constexpr const char* GroupCopyPath = "/Game/Prefabs/RecordGroupCopy";
 // 원형에 없는 노드다(값은 고아로 남아 저장이 그대로 다시 낸다).
 constexpr Guid VanishedRecordNode{0x52454354ull, 1};
+// variant에 더한 컴포넌트의 NodeGuid다.
+constexpr Guid AddedEntriesNode{0x52454354ull, 2};
 constexpr const char* NoRecordHookNeedle = "have no record tag hook";
 
 // 배치 장면에 CommandContainerEntry의 태그 hook과 배치 hook을 건 것이다.
@@ -123,8 +127,10 @@ struct RecordScene {
         return save.Place(PrefabVariantEditGuid(FixedId(HolderVariantId)), HolderId, Transform{});
     }
 
-    bool SaveVariant(PrefabInstanceId edit) noexcept {
+    // fill은 variant에 더한 노드의 NodeGuid를 준다.
+    bool SaveVariant(PrefabInstanceId edit, PrefabPlacementInputs fill = {}) noexcept {
         PrefabSaveInput input;
+        input.inputs = fill;
         input.prefabs = save.side.prefabs.Get();
         input.variant = edit;
         return save.Save(input, HolderVariantId).IsOk();
@@ -307,8 +313,10 @@ TEST(PrefabRecordTags_VariantOverridesAndAddedNodes) {
     REQUIRE(scene.SaveVariant(edit.Value()));
     CHECK(scene.Tagged(HolderVariantId, {"5", "9"}));
 
-    REQUIRE(!scene.AddEntries(actor, {11}).IsNull());
-    REQUIRE(scene.SaveVariant(edit.Value()));
+    const ObjectHandle added = scene.AddEntries(actor, {11});
+    REQUIRE(!added.IsNull());
+    GuidFill fill{edit.Value(), added, AddedEntriesNode};
+    REQUIRE(scene.SaveVariant(edit.Value(), fill.Inputs()));
     REQUIRE(scene.save.Asset(HolderVariantId)->overrides.added.Size() == 1);
     CHECK(scene.Tagged(HolderVariantId, {"5", "9", "11"}));
     CHECK(scene.Tagged(HolderId, {"5", "7"}));

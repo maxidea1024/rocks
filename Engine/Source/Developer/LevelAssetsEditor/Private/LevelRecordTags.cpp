@@ -4,6 +4,7 @@
 #include "LevelTagKeys.h"
 
 #include <AssetRuntime/DerivedAsset.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <ObjectSerialization/ObjectRecord.h>
@@ -42,14 +43,21 @@ Result<void> VisitRecord(void* user, Guid type, Span<const uint8> record) noexce
         return Result<void>::Failure(read.Error());
     }
 
+    bool isComplete = read.Value();
     for (const String& value : values) {
+        // 태그에 담을 수 없는 긴 글이다. 저장을 막지 않는다.
+        if (value.View().ByteCount() > PackageMaxStringBytes) {
+            isComplete = false;
+            continue;
+        }
+
         if (auto added = walk.sink.Add(hook->key, value.View()); !added) {
             return added;
         }
     }
 
-    return read.Value() ? Result<void>::Success()
-                        : walk.sink.Add(hook->unreadableKey, LevelRecordUnreadableTagValue);
+    return isComplete ? Result<void>::Success()
+                      : walk.sink.Add(hook->unreadableKey, LevelRecordUnreadableTagValue);
 }
 
 // 등록된 모든 hook에 무엇인가를 보지 못했다고 남긴다.

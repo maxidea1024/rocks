@@ -7,9 +7,11 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 
 #include <AnimationTools/AnimationSlotTag.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <LevelAssetsEditor/LevelNodeTagSink.h>
 #include <LevelAssetsEditor/LevelRecordTags.h>
 #include <MeshComponentCook/SkeletalMeshSlotTags.h>
@@ -160,6 +162,30 @@ TEST(SkeletalMeshSlotTags_OldRecordsAreUnreadable) {
           sink.Tags()[0].value.View() == NoAnimationSlotTagValue);
     CHECK(sink.Tags()[1].key.View() == AnimationSlotUnreadableTagKey &&
           sink.Tags()[1].value.View() == LevelRecordUnreadableTagValue);
+}
+
+// 태그에 담을 수 없게 긴 이름은 저장을 막지 않고 "읽지 못함"으로 남는다. 상한까지는 그대로 낸다.
+TEST(SkeletalMeshSlotTags_LongNamesAreUnreadable) {
+    SlotTagsScene scene;
+    REQUIRE(scene.ready);
+    String longest(scene.env.allocator);
+    while (longest.View().ByteCount() < PackageMaxStringBytes) {
+        REQUIRE(longest.TryAppend("s"));
+    }
+
+    const StringView fits[] = {longest.View()};
+    LevelNodeTagSink kept(scene.env.allocator);
+    REQUIRE((scene.Collect(fits, kept) && kept.Tags().Size() == 1));
+    CHECK(kept.Tags()[0].value.View() == longest.View());
+
+    String tooLong(scene.env.allocator);
+    REQUIRE((tooLong.TryAssign(longest.View()) && tooLong.TryAppend("s")));
+    const StringView names[] = {tooLong.View(), "Face"};
+    LevelNodeTagSink sink(scene.env.allocator);
+    REQUIRE((scene.Collect(names, sink) && scene.Finish(sink) && sink.Tags().Size() == 2));
+    CHECK(sink.Tags()[0].key.View() == AnimationSlotLayerTagKey &&
+          sink.Tags()[0].value.View() == "Face");
+    CHECK(sink.Tags()[1].key.View() == AnimationSlotUnreadableTagKey);
 }
 
 } // namespace rocks::test::skeletal_mesh_slot_tags_tests_file

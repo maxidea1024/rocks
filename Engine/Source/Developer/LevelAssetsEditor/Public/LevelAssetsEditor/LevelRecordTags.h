@@ -35,8 +35,9 @@ struct LevelRecordTagsHook {
     StringView noneValue;
     // 읽지 못한 기록이 있을 때만 내는 태그의 키다.
     StringView unreadableKey;
-    // record(등록한 struct의 Record 전체)의 값을 values에 더한다. 순서와 중복은 자유다. 읽을 수
-    // 없는 기록이면 거짓을 준다. 옛 버전의 기록일 수도 있으므로 버전을 보지 말고 필드 ID와 wire
+    // record(등록한 struct의 Record 전체)의 값을 values에 더한다. 순서와 중복은 자유다. 태그에
+    // 담을 수 없게 긴 값(PackageMaxStringBytes 초과)은 읽지 못한 것으로 친다. 읽을 수 없는
+    // 기록이면 거짓을 준다. 옛 버전의 기록일 수도 있으므로 버전을 보지 말고 필드 ID와 wire
     // 형식으로 찾는다. 오류는 그대로 저장의 오류가 된다.
     Result<bool> (*collect)(Allocator& allocator, Span<const uint8> record,
                             Array<String>& values) noexcept = nullptr;
