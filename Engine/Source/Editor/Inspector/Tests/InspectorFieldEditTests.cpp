@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Object/InstancedStruct.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
