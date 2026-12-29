@@ -177,8 +177,8 @@ Result<void> FontAssetProvider::MakeFaceData(const AssetLease& lease, const Pack
         return Result<void>::Failure(bulk.Error());
     }
 
-    auto source =
-        UniquePtr<FontAssetSource>::TryMake(allocator_, assets_, lease.Asset(), Move(bulk.Value()));
+    auto source = UniquePtr<FontAssetSource>::TryMake(allocator_, allocator_, assets_,
+                                                      lease.Asset(), Move(bulk.Value()));
     if (!source) {
         return Result<void>::Failure(source.Error());
     }

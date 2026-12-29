@@ -1,3 +1,5 @@
+#include "FontSourceTestSupport.h"
+
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>
@@ -617,6 +619,70 @@ TEST(TextLayout_FontFaceCacheRejectsOtherThreadsAndBadDescs) {
     CHECK(attempt.acquired == ErrorCode::WrongThread && attempt.opened == ErrorCode::WrongThread);
     CHECK(scene.faces->FaceCount() == 1 && scene.backend->TotalOpens() == 0);
     scene.faces->Release(face.Value());
+}
+
+// 비동기 읽기를 켜면 읽는 동안 face를 열지 않고 다른 face로 넘어가지도 않는다. 자료가 같은 칸은
+// 읽기 하나를 함께 쓴다. 끝나면 한 번만 거두고, 그 뒤의 열기는 평소와 같다.
+TEST(TextLayout_AsyncFacesWaitWithoutFallingBack) {
+    const uint8 bytes[] = {1, 2, 3};
+    textlayouttest::FontReadGate gate(bytes);
+    textlayouttest::FontReadGate slow(bytes);
+    Scene scene;
+    REQUIRE(scene.faces);
+    scene.backend->defs[0].characters = "A";
+    scene.backend->defs[1].characters = "AB";
+    scene.backend->defs[2].characters = "C";
+    const auto data = textlayouttest::GatedFontSource::MakeDeferred(scene.allocator, gate);
+    const auto other = textlayouttest::GatedFontSource::MakeDeferred(scene.allocator, slow);
+    REQUIRE(data && other);
+    const text::CompositeTypefaceEntry base[] = {{.name = "Regular", .face = {.data = data}},
+                                                 scene.Entry("Memory", 1)};
+    const text::CompositeTypefaceEntry fallback[] = {scene.Entry("Regular", 1)};
+    auto font = scene.Resolve({.defaultTypeface = base, .fallbackTypeface = fallback});
+    auto shared = scene.faces->Acquire({.data = data, .subFaceIndex = 2});
+    auto late = scene.faces->Acquire({.data = other, .subFaceIndex = 3});
+    REQUIRE(font && shared && late);
+    scene.faces->SetAsyncLoading(true, nullptr);
+
+    for (uint32 again = 0; again < 2; ++again) {
+        const text::FontSelection waiting = font->Select('B', "Regular", text::FontFallback::All);
+        CHECK(waiting.face.IsNull() && waiting.error == ErrorCode::NotReady);
+    }
+
+    Array<text::ShapedGlyph> glyphs(scene.allocator);
+    CHECK(text::ShapeText(scene.faces->Backend(), *font, "B", {}, glyphs).Error() ==
+          ErrorCode::NotReady);
+    CHECK(font->LineMetrics("Regular", 10, 1).Error() == ErrorCode::NotReady);
+    CHECK(scene.faces->Open(shared.Value()).Error() == ErrorCode::NotReady);
+    CHECK(scene.faces->Open(late.Value()).Error() == ErrorCode::NotReady);
+    CHECK(gate.begun == 1 && slow.begun == 1 && scene.backend->TotalOpens() == 0);
+    // 메모리에 든 자료는 기다리지 않는다.
+    CHECK(scene.IsFace(font->Select('A', "Memory", text::FontFallback::None).face, 1));
+
+    CHECK(scene.faces->IsLoading() && scene.faces->CollectLoadedFaces() == 0);
+    gate.CompleteAll();
+    // 거두기 전에는 여전히 기다리는 중이다.
+    CHECK(scene.faces->IsLoading() && scene.faces->CollectLoadedFaces() == 2);
+    CHECK(scene.faces->CollectLoadedFaces() == 0 && scene.faces->IsLoading());
+    const text::FontSelection ready = font->Select('A', "Regular", text::FontFallback::All);
+    CHECK(ready.glyphIndex == 'A' && scene.backend->opens[0] == 1);
+    CHECK(scene.faces->Open(shared.Value()) && gate.begun == 1);
+    REQUIRE(text::ShapeText(scene.faces->Backend(), *font, "B", {}, glyphs));
+
+    // 실패도 거둔 뒤의 열기가 알린다. 다시 시도할 수 있으면 그다음 열기가 새로 읽는다.
+    slow.CompleteAll(ErrorCode::Cancelled);
+    CHECK(scene.faces->CollectLoadedFaces() == 1 && !scene.faces->IsLoading());
+    CHECK(scene.faces->Open(late.Value()).Error() == ErrorCode::Cancelled);
+    CHECK(scene.faces->Open(late.Value()).Error() == ErrorCode::NotReady && slow.begun == 2);
+
+    // 끄면 다음 열기가 진행 중인 읽기를 기다린다. 가짜 backend는 자료를 읽지 않으므로 바로 연다.
+    slow.CompleteAll();
+    scene.faces->WaitForLoads();
+    scene.faces->SetAsyncLoading(false, nullptr);
+    CHECK(scene.faces->Open(late.Value()) && slow.begun == 2);
+    CHECK(scene.faces->CollectLoadedFaces() == 1);
+    scene.faces->Release(shared.Value());
+    scene.faces->Release(late.Value());
 }
 
 } // namespace font_face_cache_tests_file

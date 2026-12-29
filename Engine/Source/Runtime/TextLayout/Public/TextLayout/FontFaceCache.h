@@ -63,11 +63,33 @@ public:
     // 유효하다. 오류: 빈·옛 번호 NotFound, 다른 스레드 WrongThread, 열기 실패는 backend 오류다.
     // 열기 실패와 연 뒤에 잃은 face(BackendFace::Failure)는 칸이 기억하고 Error 로그를 한 번
     // 남긴다 — 다시 부르면 읽지 않고 같은 오류를 준다. IsRetryable 오류는 기억하지 않고 다음 호출이
-    // 다시 연다.
+    // 다시 연다. 비동기 읽기를 켰고(SetAsyncLoading) 지연 자료를 아직 읽지 못했으면 읽기를 시작하고
+    // NotReady를 준다 — 로그를 남기지 않는다.
     Result<BackendFace*> Open(FontFaceId id) noexcept;
 
+    // 지연 자료(FontFaceDataKind::Deferred)를 기다리지 않고 읽을지다(ui.font.async_lazy_load,
+    // 처음은 거짓). wake는 자료 하나를 다 읽을 때마다 부른다(FontFaceData::BeginLoad). 끄면 다음
+    // Open이 진행 중인 읽기가 끝나기를 기다린다.
+    void SetAsyncLoading(bool enabled, FontLoadWake wake) noexcept {
+        asyncLoading_ = enabled;
+        loadWake_ = wake;
+    }
+
+    // Open이 NotReady를 준 뒤 아직 CollectLoadedFaces가 거두지 않은 칸이 있는지다. 다 읽었어도
+    // 거두기 전이면 참이다.
+    bool IsLoading() const noexcept;
+
+    // 기다리던 읽기가 끝난 칸 수를 주고 그 칸의 기다림을 푼다(성공과 실패를 가리지 않는다). 0이
+    // 아니면 글자를 다시 셰이핑한다 — 그때 Open이 열거나 실패를 준다. 다른 스레드에서 부르면
+    // 0이다.
+    uint32 CollectLoadedFaces() noexcept;
+
+    // 기다리는 읽기가 모두 끝날 때까지 기다린다(캡처·시험). 반영은 CollectLoadedFaces가 한다. 다른
+    // 스레드에서 부르면 하는 일이 없다.
+    void WaitForLoads() noexcept;
+
     // 다시 시도하면 성공할 수 있어 칸이 기억하지 않는 오류인지다(OutOfMemory·Cancelled·
-    // ShuttingDown). 이 오류를 받은 셰이핑은 다른 face로 넘어가지 않고 실패한다.
+    // ShuttingDown·NotReady). 이 오류를 받은 셰이핑은 다른 face로 넘어가지 않고 실패한다.
     static bool IsRetryable(ErrorCode error) noexcept {
         return IsRetryableFontError(error);
     }
@@ -129,6 +151,8 @@ private:
         uint32 references = 0;
         // 마지막 ReleaseUnused 뒤에 Open이 이 face를 돌려주었다.
         bool used = false;
+        // Open이 NotReady를 주었다(CollectLoadedFaces가 지운다).
+        bool loading = false;
     };
 
     bool IsOwnerThread() const noexcept;
@@ -142,6 +166,8 @@ private:
     SlotArray<Entry> entries_;
     uint64 ownerThread_;
     uint64 lostFaces_ = 0;
+    bool asyncLoading_ = false;
+    FontLoadWake loadWake_ = nullptr;
 };
 
 } // namespace rocks::text

@@ -21,6 +21,9 @@ class ConfigContext;
 //   해상도다.
 // - ui.font.unload_face_data_on_flush(기본 true, UE Slate.UnloadFreeTypeDataOnFlush): 글리프
 //   cache를 비울 때 앞 비움 뒤로 쓰지 않은 글꼴 face를 닫는다.
+// - ui.font.async_lazy_load(기본 false, UE Slate.Font.AsyncLazyLoad): 늦게 읽는 글꼴 파일을
+//   기다리지 않고 읽는다. 그동안 그 글꼴이 필요한 글은 비어 있다. 허락하는 호스트(게임)만
+//   FontText::SetAsyncFaceLoading에 넘긴다.
 // - ui.text.hangul_wrapping(기본 1, UE Localization.HangulTextWrappingMethod): 0이면 한글 음절
 //   사이마다, 1이면 단어 단위로 줄을 나눈다. 다른 값은 UE처럼 1이다.
 //
@@ -47,6 +50,9 @@ ROCKS_UIWINDOWHOST_API text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept;
 
 // ui.font.unload_face_data_on_flush를 읽는다. 스레드 조건은 위와 같다.
 ROCKS_UIWINDOWHOST_API bool ReadUiFontUnloadFacesOnFlush() noexcept;
+
+// ui.font.async_lazy_load를 읽는다. 스레드 조건은 위와 같다.
+ROCKS_UIWINDOWHOST_API bool ReadUiFontAsyncLazyLoad() noexcept;
 
 // ui.text.hangul_wrapping을 읽는다. 스레드 조건은 위와 같다.
 ROCKS_UIWINDOWHOST_API text::HangulWrapping ReadUiHangulWrapping() noexcept;

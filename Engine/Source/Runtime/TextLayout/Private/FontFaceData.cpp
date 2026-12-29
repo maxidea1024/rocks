@@ -1,9 +1,45 @@
 // 글꼴 원본 자료다(Docs/Design/Font 13.4절).
+#include <Platform/Atomics.h>
 #include <Platform/Clock.h>
+#include <Platform/Sync/ParkingLot.h>
 #include <TextLayout/FontFaceData.h>
 #include <string.h>
 
 namespace rocks::text {
+
+Result<void> FontFaceSource::BeginRead(uint64 offset, Span<uint8> destination, FontReadDone done,
+                                       void* context) noexcept {
+    const Result<void> read = Read(offset, destination);
+    done(context, read ? ErrorCode::None : read.Error());
+    return Result<void>::Success();
+}
+
+void FontFaceData::PendingLoad::Fail(ErrorCode failure) noexcept {
+    ErrorCode none = ErrorCode::None;
+    (void)platform::AtomicCompareExchangeStrong(&error, none, failure);
+}
+
+bool FontFaceData::PendingLoad::IsDone() const noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&remaining) == 0;
+}
+
+void FontFaceData::PendingLoad::OnRead(void* context, ErrorCode error) noexcept {
+    PendingLoad& load = *static_cast<PendingLoad*>(context);
+    if (error != ErrorCode::None) {
+        load.Fail(error);
+    }
+
+    // 마지막 조각이면 수를 내린 순간부터 load가 없어질 수 있다. 그 뒤에는 미리 꺼낸 값과 주소만
+    // 쓴다.
+    const FontLoadWake wake = load.wake;
+    const uint32* const remaining = &load.remaining;
+    if (platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(&load.remaining, 1) == 1) {
+        platform::ParkingLot::WakeAll(remaining);
+        if (wake != nullptr) {
+            wake();
+        }
+    }
+}
 
 FontFaceData::FontFaceData(Allocator& allocator) noexcept
     : allocator_(allocator), ownerThread_(platform::CurrentThreadId()), bytes_(allocator),
@@ -106,6 +142,9 @@ Result<void> FontFaceData::CheckSource() const noexcept {
 void FontFaceData::CloseSource() const noexcept {
     if (source_.Get() != nullptr) {
         source_->Close();
+        // 취소한 읽기도 버퍼를 쓰고 있을 수 있다.
+        WaitForLoad();
+        loading_.Reset();
         source_.Reset();
     }
 }
@@ -119,39 +158,155 @@ Result<FontByteRange> FontFaceData::BlockAt(uint64 offset) const noexcept {
                  : Result<FontByteRange>::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<void> FontFaceData::LoadAll() const noexcept {
-    // 실패하면 읽던 byte를 버리게 따로 채운다.
-    Array<uint8> bytes(allocator_);
+Result<uint64> FontFaceData::ChunkEnd(uint64 offset) const noexcept {
+    if (byteCount_ - offset <= ReadChunkBytes) {
+        return Result<uint64>::Success(byteCount_);
+    }
+
+    // 블록 중간에서 끊으면 소스가 그 블록을 두 번 읽는다.
+    auto block = BlockAt(offset + ReadChunkBytes);
+    if (!block) {
+        return Result<uint64>::Failure(block.Error());
+    }
+
+    // 블록이 조각보다 크면 그 블록 끝까지 읽는다.
+    return Result<uint64>::Success(block.Value().offset > offset
+                                       ? block.Value().offset
+                                       : block.Value().offset + block.Value().size);
+}
+
+Result<void> FontFaceData::LoadAll(Array<uint8>& bytes) const noexcept {
     if (auto sized = bytes.TryResize(static_cast<usize>(byteCount_)); !sized) {
         return sized;
     }
 
-    // 블록 경계에서 끊은 조각으로 읽는다. 블록 중간에서 끊으면 소스가 그 블록을 두 번 읽는다.
     uint64 offset = 0;
     while (offset < byteCount_) {
-        uint64 end = byteCount_;
-        if (byteCount_ - offset > ReadChunkBytes) {
-            auto block = BlockAt(offset + ReadChunkBytes);
-            if (!block) {
-                return Result<void>::Failure(block.Error());
-            }
-
-            // 블록이 조각보다 크면 그 블록 끝까지 읽는다.
-            end = block.Value().offset > offset ? block.Value().offset
-                                                : block.Value().offset + block.Value().size;
+        auto end = ChunkEnd(offset);
+        if (!end) {
+            return Result<void>::Failure(end.Error());
         }
 
-        if (auto read = source_->Read(
-                offset, Span<uint8>(bytes.Data() + offset, static_cast<usize>(end - offset)));
+        if (auto read =
+                source_->Read(offset, Span<uint8>(bytes.Data() + offset,
+                                                  static_cast<usize>(end.Value() - offset)));
             !read) {
             return read;
         }
 
-        offset = end;
+        offset = end.Value();
     }
 
-    bytes_ = Move(bytes);
     return Result<void>::Success();
+}
+
+Result<void> FontFaceData::StartLoad(FontLoadWake wake) const noexcept {
+    auto made = UniquePtr<PendingLoad>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    PendingLoad& load = *made.Value();
+    if (auto sized = load.bytes.TryResize(static_cast<usize>(byteCount_)); !sized) {
+        return sized;
+    }
+
+    load.wake = wake;
+    loading_ = Move(made.Value());
+    // 조각을 모두 한꺼번에 부탁한다. 동시에 나가는 수는 소스가 제한한다. 부탁하지 못한 조각이
+    // 있으면 멈추고, 이미 부탁한 것이 끝난 뒤 그 오류로 끝낸다.
+    uint64 offset = 0;
+    while (offset < byteCount_) {
+        auto end = ChunkEnd(offset);
+        if (!end) {
+            load.Fail(end.Error());
+            break;
+        }
+
+        (void)platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&load.remaining, 1);
+        const Span<uint8> chunk(load.bytes.Data() + offset,
+                                static_cast<usize>(end.Value() - offset));
+        if (auto begun = source_->BeginRead(offset, chunk, &PendingLoad::OnRead, &load); !begun) {
+            load.Fail(begun.Error());
+            (void)platform::AtomicFetchSub<platform::MemoryOrder::Relaxed>(&load.remaining, 1);
+            break;
+        }
+
+        offset = end.Value();
+    }
+
+    // 부탁하는 동안 쥔 하나를 놓는다. 여기서 0이 되면 부른 쪽이 바로 거두므로 깨우지 않는다.
+    (void)platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(&load.remaining, 1);
+    return Result<void>::Success();
+}
+
+Result<void> FontFaceData::CollectLoad() const noexcept {
+    const UniquePtr<PendingLoad> load = Move(loading_);
+    const ErrorCode error = load->error;
+    return SettleLoad(error == ErrorCode::None ? Result<void>::Success()
+                                               : Result<void>::Failure(error),
+                      Move(load->bytes));
+}
+
+Result<void> FontFaceData::SettleLoad(Result<void> loaded, Array<uint8>&& bytes) const noexcept {
+    if (!loaded && IsRetryableFontError(loaded.Error())) {
+        return loaded;
+    }
+
+    // 다 읽었거나 더 읽지 않을 소스다.
+    CloseSource();
+    if (loaded) {
+        bytes_ = Move(bytes);
+    } else {
+        loadError_ = loaded.Error();
+    }
+
+    return loaded;
+}
+
+Result<bool> FontFaceData::BeginLoad(FontLoadWake wake) const noexcept {
+    if (kind_ != FontFaceDataKind::Deferred) {
+        return Result<bool>::Success(true);
+    }
+
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<bool>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (loading_.Get() == nullptr) {
+        if (loadError_ != ErrorCode::None || !bytes_.IsEmpty()) {
+            return Result<bool>::Success(true);
+        }
+
+        if (auto ready = CheckSource(); !ready) {
+            return Result<bool>::Failure(ready.Error());
+        }
+
+        if (auto started = StartLoad(wake); !started) {
+            return Result<bool>::Failure(started.Error());
+        }
+    }
+
+    if (!loading_->IsDone()) {
+        return Result<bool>::Success(false);
+    }
+
+    // 기억한 실패는 Load가 준다.
+    const Result<void> collected = CollectLoad();
+    return collected || loadError_ != ErrorCode::None ? Result<bool>::Success(true)
+                                                      : Result<bool>::Failure(collected.Error());
+}
+
+bool FontFaceData::IsLoading() const noexcept {
+    return loading_.Get() != nullptr && !loading_->IsDone();
+}
+
+void FontFaceData::WaitForLoad() const noexcept {
+    while (IsLoading()) {
+        const PendingLoad& load = *loading_;
+        (void)platform::ParkingLot::Wait(
+            &load.remaining, [&load]() noexcept { return !load.IsDone(); }, []() noexcept {});
+    }
 }
 
 Result<Span<const uint8>> FontFaceData::Load() const noexcept {
@@ -165,6 +320,13 @@ Result<Span<const uint8>> FontFaceData::Load() const noexcept {
             return Loaded::Failure(ErrorCode::WrongThread);
         }
 
+        if (loading_.Get() != nullptr) {
+            WaitForLoad();
+            if (auto collected = CollectLoad(); !collected) {
+                return Loaded::Failure(collected.Error());
+            }
+        }
+
         if (loadError_ != ErrorCode::None) {
             return Loaded::Failure(loadError_);
         }
@@ -174,16 +336,10 @@ Result<Span<const uint8>> FontFaceData::Load() const noexcept {
                 return Loaded::Failure(ready.Error());
             }
 
-            const Result<void> loaded = LoadAll();
-            if (!loaded && IsRetryableFontError(loaded.Error())) {
-                return Loaded::Failure(loaded.Error());
-            }
-
-            // 다 읽었거나 더 읽지 않을 소스다.
-            CloseSource();
-            if (!loaded) {
-                loadError_ = loaded.Error();
-                return Loaded::Failure(loadError_);
+            Array<uint8> bytes(allocator_);
+            Result<void> loaded = LoadAll(bytes);
+            if (auto settled = SettleLoad(Move(loaded), Move(bytes)); !settled) {
+                return Loaded::Failure(settled.Error());
             }
         }
     }

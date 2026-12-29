@@ -75,6 +75,19 @@ public:
     // 비운다). Initialize 전이면 아무것도 하지 않는다.
     void RequestFlush() noexcept;
 
+    // 지연 자료의 글꼴을 기다리지 않고 읽을지다(ui.font.async_lazy_load — 처음은 거짓, UE
+    // Slate.Font.AsyncLazyLoad). 켜면 아직 읽지 못한 글꼴이 필요한 글은 글 전체가 준비 중이고
+    // (TextLabel::SetPendingText), 다 읽은 뒤의 BeginFrame이 ShapingGeneration을 올린다. Initialize
+    // 전에도 기억한다. 에디터처럼 처음부터 맞게 재야 하는 호스트는 부르지 않는다.
+    void SetAsyncFaceLoading(bool enabled) noexcept;
+
+    // 읽는 중이거나 읽고 나서 아직 BeginFrame이 반영하지 않은 글꼴이 있는지다(캡처가 기다린다).
+    bool IsLoadingFaces() const noexcept;
+
+    // 읽는 중인 글꼴을 모두 기다린다(캡처·시험). 반영은 다음 BeginFrame이 하고, 다시 셰이핑하면서
+    // 다른 글꼴의 읽기가 시작될 수 있으므로 IsLoadingFaces가 거짓일 때까지 되풀이한다.
+    void FinishPendingFaces() noexcept;
+
     // 비울 때 앞 비움 뒤로 쓰지 않은 face를 닫을지다(ui.font.unload_face_data_on_flush — 기본 참,
     // UE Slate.UnloadFreeTypeDataOnFlush).
     void SetUnloadFacesOnFlush(bool unload) noexcept {
@@ -263,10 +276,11 @@ private:
     // assets에 더한다.
     Result<text::ResolvedCompositeFont*> FindFont(UiFontSourceId source, const FontStyle& font,
                                                   AssetFonts& assets) noexcept;
-    // 셰이핑이 끝난 label에 사용권을 준다. 보이던 글자가 없는 label이 잠깐의 오류로 실패했으면 다음
+    // 셰이핑이 끝난 label에 사용권을 준다. 글꼴 파일을 읽는 중이라 실패했으면 label을 준비 중인
+    // text로 두고 성공이다. 보이던 글자가 없는 label이 잠깐의 오류로 실패했으면 다음
     // BeginFrame이 다시 셰이핑하게 한다.
-    Result<void> FinishAssetText(TextLabel& label, UiFontSourceId source, AssetFonts& assets,
-                                 Result<void> shaped) noexcept;
+    Result<void> FinishAssetText(TextLabel& label, StringView text, UiFontSourceId source,
+                                 AssetFonts& assets, Result<void> shaped) noexcept;
 
     // skew는 자른 값이다.
     Result<void> Shape(TextLabel& label, text::ResolvedCompositeFont& font, StringView value,
@@ -324,6 +338,7 @@ private:
     uint64 flushCommandsSeen_ = 0;
     uint64 statCommandsSeen_ = 0;
     bool unloadFacesOnFlush_ = true;
+    bool asyncFaceLoading_ = false;
     text::FontRasterPolicy policy_{};
     text::HangulWrapping hangulWrapping_ = text::HangulWrapping::Word;
     // 반영한 거리장이 있는데 아직 PumpDistanceFields가 참으로 알리지 못했다.

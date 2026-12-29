@@ -111,7 +111,8 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
 }
 
 bool SandboxFonts::IsLoading() const noexcept {
-    return state_ && state_->fontAssets && state_->fontAssets->IsLoading();
+    return state_ && ((state_->fontAssets && state_->fontAssets->IsLoading()) ||
+                      state_->text.IsLoadingFaces());
 }
 
 SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
@@ -138,6 +139,7 @@ SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
 
     // 글리프가 atlas를 넘쳐 요청된 비움이다. 비우면 셰이핑 세대가 올라 아래에서 알린다.
     text.SetUnloadFacesOnFlush(ui::ReadUiFontUnloadFacesOnFlush());
+    text.SetAsyncFaceLoading(ui::ReadUiFontAsyncLazyLoad());
     (void)text.BeginFrame();
     // 실패한 프레임이 반영한 거리장은 다음에 성공한 프레임이 알린다(FontText).
     if (auto pumped = text.PumpDistanceFields(); pumped) {

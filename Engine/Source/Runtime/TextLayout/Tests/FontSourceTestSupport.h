@@ -1,8 +1,11 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Platform/Thread.h>
+#include <TextLayout/FontFaceData.h>
 #include <TextLayout/FontFaceSource.h>
 #include <string.h>
 
@@ -92,6 +95,108 @@ public:
 private:
     Span<const uint8> bytes_;
     FontSourceLog& log_;
+};
+
+// 부탁받은 읽기를 쌓아 두고 시험이 정한 차례와 결과로 끝내는 소스의 상태다. 소스보다 오래 산다.
+struct FontReadGate {
+    static constexpr usize MaxReads = 8;
+
+    struct Held {
+        uint64 offset = 0;
+        Span<uint8> destination;
+        text::FontReadDone done = nullptr;
+        void* context = nullptr;
+    };
+
+    explicit FontReadGate(Span<const uint8> source) noexcept : bytes(source) {
+    }
+
+    // index번째로 쌓인 읽기를 끝낸다.
+    void Complete(usize index, ErrorCode error = ErrorCode::None) noexcept {
+        const Held read = held[index];
+        for (usize next = index + 1; next < count; ++next) {
+            held[next - 1] = held[next];
+        }
+
+        --count;
+        if (error == ErrorCode::None) {
+            memcpy(read.destination.Data(), bytes.Data() + read.offset, read.destination.Size());
+        }
+
+        read.done(read.context, error);
+    }
+
+    // 쌓인 읽기를 먼저 부탁한 것부터 모두 끝낸다.
+    void CompleteAll(ErrorCode error = ErrorCode::None) noexcept {
+        while (count != 0) {
+            Complete(0, error);
+        }
+    }
+
+    Span<const uint8> bytes;
+    Held held[MaxReads];
+    usize count = 0;
+    // 부탁받은 읽기 수와 닫힌 횟수다.
+    uint32 begun = 0;
+    uint32 closes = 0;
+    bool destroyed = false;
+    // 0이 아니면 이 번째 부탁(1부터)을 refusal로 거절한다.
+    uint32 refuseAt = 0;
+    ErrorCode refusal = ErrorCode::OutOfMemory;
+};
+
+class GatedFontSource final : public text::FontFaceSource {
+public:
+    explicit GatedFontSource(FontReadGate& gate) noexcept : gate_(gate) {
+    }
+
+    ~GatedFontSource() override {
+        gate_.destroyed = true;
+    }
+
+    static SharedPtr<const text::FontFaceData> MakeDeferred(Allocator& allocator,
+                                                            FontReadGate& gate) noexcept {
+        auto source = UniquePtr<GatedFontSource>::TryMake(allocator, gate);
+        if (!source) {
+            return {};
+        }
+
+        auto data = text::FontFaceData::TryCreateDeferred(allocator, Move(source.Value()));
+        return data ? SharedPtr<const text::FontFaceData>(Move(data.Value()))
+                    : SharedPtr<const text::FontFaceData>();
+    }
+
+    uint64 Bytes() const noexcept override {
+        return gate_.bytes.Size();
+    }
+
+    text::FontByteRange Block(uint64 offset) const noexcept override {
+        return {offset, 1};
+    }
+
+    // 기다리지 않는 읽기만 본다.
+    Result<void> Read(uint64, Span<uint8>) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> BeginRead(uint64 offset, Span<uint8> destination, text::FontReadDone done,
+                           void* context) noexcept override {
+        ++gate_.begun;
+        if (gate_.begun == gate_.refuseAt || gate_.count == FontReadGate::MaxReads) {
+            return Result<void>::Failure(gate_.refusal);
+        }
+
+        gate_.held[gate_.count++] = {offset, destination, done, context};
+        return Result<void>::Success();
+    }
+
+    void Close() noexcept override {
+        ++gate_.closes;
+        gate_.CompleteAll(ErrorCode::Cancelled);
+    }
+
+private:
+    FontReadGate& gate_;
 };
 
 } // namespace rocks::textlayouttest

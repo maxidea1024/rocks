@@ -227,6 +227,7 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
     }
 
     faces_ = Move(faces.Value());
+    SetAsyncFaceLoading(asyncFaceLoading_);
     font_ = Move(font.Value());
     sources_ = Move(sources.Value());
     cache_ = Move(cache.Value());
@@ -236,6 +237,23 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
 
 Result<void> FontText::OpenAllFaces() noexcept {
     return font_.Get() != nullptr ? font_->OpenAll() : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void FontText::SetAsyncFaceLoading(bool enabled) noexcept {
+    asyncFaceLoading_ = enabled;
+    if (faces_.Get() != nullptr) {
+        faces_->SetAsyncLoading(enabled, &platform::WakeMessageWait);
+    }
+}
+
+bool FontText::IsLoadingFaces() const noexcept {
+    return faces_.Get() != nullptr && faces_->IsLoading();
+}
+
+void FontText::FinishPendingFaces() noexcept {
+    if (faces_.Get() != nullptr) {
+        faces_->WaitForLoads();
+    }
 }
 
 void FontText::RequestFlush() noexcept {
@@ -332,13 +350,15 @@ bool FontText::BeginFrame() noexcept {
     // cache는 그대로다.
     (void)faces_->CollectLostFaces();
     const bool lostFace = faces_->LostFaceCount() != lostFacesSeen_;
-    if (lostFace) {
+    // 다 읽은 글꼴을 기다리던 글자도 다시 셰이핑한다. 여는 것은 그 셰이핑이 한다.
+    const bool loadedFace = faces_->CollectLoadedFaces() != 0;
+    if (lostFace || loadedFace) {
         lostFacesSeen_ = faces_->LostFaceCount();
         ++generation_;
     }
 
     if (!cache_->AdvanceFrame()) {
-        return lostFace || fonts.generation;
+        return lostFace || loadedFace || fonts.generation;
     }
 
     // cache를 비운 뒤라 face 번호를 쥔 것은 이미 셰이핑한 글리프뿐이다. 없어진 칸의 번호는 찾지
@@ -443,8 +463,13 @@ Result<void> FontText::SetText(TextLabel& label, StringView value, int32 pixelHe
     const float size = static_cast<float>(pixelHeight) *
                        static_cast<float>(text::FontPointsPerInch) /
                        static_cast<float>(text::FontRenderDpi);
-    return font_.Get() != nullptr ? Shape(label, *font_, value, size, "Regular", 0, 0.0f)
-                                  : Result<void>::Failure(ErrorCode::NotReady);
+    if (font_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    AssetFonts none(allocator_);
+    return FinishAssetText(label, value, UiFontSourceId::None, none,
+                           Shape(label, *font_, value, size, "Regular", 0, 0.0f));
 }
 
 Result<void> FontText::SetText(TextLabel& label, StringView value, const FontStyle& font,
@@ -464,7 +489,7 @@ Result<void> FontText::SetText(TextLabel& label, StringView value, const FontSty
                                    : Shape(label, *composite.Value(), value, font.size,
                                            TypefaceName(font.typeface), font.letterSpacing,
                                            ClampFontTextSkew(font.skew));
-    return FinishAssetText(label, source, assets, Move(shaped));
+    return FinishAssetText(label, value, source, assets, Move(shaped));
 }
 
 Result<text::ResolvedCompositeFont*>
@@ -496,8 +521,13 @@ FontText::FindFont(UiFontSourceId source, const FontStyle& font, AssetFonts& ass
     return Found::Success(composite != nullptr ? composite : font_.Get());
 }
 
-Result<void> FontText::FinishAssetText(TextLabel& label, UiFontSourceId source, AssetFonts& assets,
-                                       Result<void> shaped) noexcept {
+Result<void> FontText::FinishAssetText(TextLabel& label, StringView text, UiFontSourceId source,
+                                       AssetFonts& assets, Result<void> shaped) noexcept {
+    // 필요한 글꼴 파일을 읽는 중이면 글 전체가 기다린다. 다 읽으면 BeginFrame이 세대를 올린다.
+    if (!shaped && shaped.Error() == ErrorCode::NotReady && faces_->IsLoading()) {
+        shaped = label.SetPendingText(text);
+    }
+
     if (shaped) {
         if (!assets.uses.IsEmpty()) {
             label.HoldFontUses(Move(assets.uses));
@@ -1004,13 +1034,14 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
     AssetFonts assets(allocator_);
     auto paragraphFont = FindFont(source, options.defaultFont, assets);
     if (!paragraphFont) {
-        return FinishAssetText(label, source, assets, Result<void>::Failure(paragraphFont.Error()));
+        return FinishAssetText(label, plain, source, assets,
+                               Result<void>::Failure(paragraphFont.Error()));
     }
 
     // 여기서부터의 실패도 모두 FinishAssetText를 거친다(기다리던 레이블이 빈 칸으로 굳지 않게).
     Array<text::ParagraphRun> paragraphRuns(allocator_);
     if (auto reserved = paragraphRuns.TryReserve(runs.Size()); !reserved) {
-        return FinishAssetText(label, source, assets, Move(reserved));
+        return FinishAssetText(label, plain, source, assets, Move(reserved));
     }
 
     for (const TextShapeRun& run : runs) {
@@ -1018,7 +1049,8 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
         if (!run.object) {
             auto found = FindFont(source, run.font, assets);
             if (!found) {
-                return FinishAssetText(label, source, assets, Result<void>::Failure(found.Error()));
+                return FinishAssetText(label, plain, source, assets,
+                                       Result<void>::Failure(found.Error()));
             }
 
             runFont = found.Value();
@@ -1034,15 +1066,16 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
                                                 .objectDescent = run.objectDescent,
                                                 .font = runFont});
         if (!added) {
-            return FinishAssetText(label, source, assets, Move(added));
+            return FinishAssetText(label, plain, source, assets, Move(added));
         }
     }
 
     if (assets.pending) {
-        return FinishAssetText(label, source, assets, label.SetPendingText(plain));
+        return FinishAssetText(label, plain, source, assets, label.SetPendingText(plain));
     }
 
-    return FinishAssetText(label, source, assets, text::RetryLostFaces(*faces_, [&]() noexcept {
+    return FinishAssetText(label, plain, source, assets,
+                           text::RetryLostFaces(*faces_, [&]() noexcept {
                                return ShapeRunsOnce(label, *paragraphFont.Value(), plain, runs,
                                                     paragraphRuns.View(), options);
                            }));

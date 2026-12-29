@@ -473,6 +473,46 @@ TEST(FontAssetProvider_ReadsLaterWhenItCannotWait) {
     CHECK(Holds(FirstData(spec), source.View()));
 }
 
+// 기다리지 않고 읽는다. 읽는 중에 공급자를 끝내면 읽기를 취소하고, AssetManager도 끝낼 수 있다.
+TEST(FontAssetProvider_ReadsInTheBackground) {
+    const Source source;
+    for (bool cancelled : {false, true}) {
+        SimpleFont scene;
+        const CookedAsset assets[] = {CookFace(scene, source.View(), Placement::Sidecar),
+                                      CookFont(scene)};
+        REQUIRE(scene.ready);
+        FontManagerRig rig;
+        REQUIRE(rig.Start(assets));
+        FontAssetProvider provider(rig.env.allocator, rig.Manager());
+        const UniquePtr<ResolvedFontSpec> spec = rig.Resolve(provider);
+        REQUIRE(spec);
+        const text::FontFaceData& data = FirstData(spec);
+        // 작업을 걸지 못한 것은 잠깐의 실패다.
+        rig.rig.worker.failRun = ErrorCode::CapacityExceeded;
+        CHECK(data.BeginLoad(nullptr).Error() == ErrorCode::Cancelled);
+        rig.rig.worker.failRun = ErrorCode::None;
+
+        rig.streamed.hold = true;
+        rig.streamed.completeOnCancel = true;
+        auto began = data.BeginLoad(nullptr);
+        REQUIRE(began);
+        CHECK(!began.Value() && data.IsLoading() && rig.streamed.held.Size() == 1);
+        if (cancelled) {
+            provider.Shutdown();
+            CHECK(!data.IsLoading() && LoadError(data) == ErrorCode::ShuttingDown);
+            CHECK(rig.streamed.held.IsEmpty());
+        } else {
+            rig.streamed.Complete();
+            auto ended = data.BeginLoad(nullptr);
+            CHECK(ended && ended.Value() && Holds(data, source.View()));
+            provider.Shutdown();
+        }
+
+        REQUIRE(rig.Manager().Shutdown());
+        rig.rig.manager.Reset();
+    }
+}
+
 // 작업을 걸지 못한 읽기는 그때만 실패한다. 같은 자료로 다시 읽는다.
 TEST(FontAssetProvider_ReadsAgainAfterAPassingFailure) {
     const Source source;

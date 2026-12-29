@@ -75,7 +75,7 @@ public:
     // 셰이퍼다(준비 전·글꼴 없는 빌드면 null).
     SharedPtr<ui::TextShaper> Shaper() const noexcept;
 
-    // 아직 읽는 글꼴 에셋이 있는지다(캡처가 기다린다).
+    // 아직 읽는 글꼴 에셋이나 글꼴 파일(ui.font.async_lazy_load)이 있는지다(캡처가 기다린다).
     bool IsLoading() const noexcept;
 
     // 글꼴 언어를 지금 텍스트 문맥(--culture)에, 글자 설정을 ui.font.*·ui.text.* 값에 맞추고 밀린

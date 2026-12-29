@@ -28,6 +28,13 @@ constinit CVar<bool> UnloadFaceDataOnFlushVar =
         .Help("Closes font faces that were not used since the previous flush when the glyph cache "
               "is flushed (UE Slate.UnloadFreeTypeDataOnFlush).");
 
+constinit CVar<bool> AsyncLazyLoadVar =
+    cvar::Var("ui.font.async_lazy_load", false)
+        .Help("Reads lazily loaded font files in the background; text that needs a font that is "
+              "still being read stays empty until it arrives. Hosts that must measure text "
+              "correctly the first time, such as the editor, ignore it (UE "
+              "Slate.Font.AsyncLazyLoad).");
+
 // UE Localization.HangulTextWrappingMethod의 PerSyllable 값이다(나머지 값은 모두 단어 단위다).
 constexpr int32 HangulWrappingPerSyllable = 0;
 constexpr int32 HangulWrappingPerWord = 1;
@@ -42,7 +49,7 @@ constinit CVar<int32> HangulWrappingVar =
 Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept {
     if (auto registered =
             context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
-                             UnloadFaceDataOnFlushVar, HangulWrappingVar);
+                             UnloadFaceDataOnFlushVar, AsyncLazyLoadVar, HangulWrappingVar);
         !registered) {
         return registered;
     }
@@ -60,6 +67,10 @@ text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
 
 bool ReadUiFontUnloadFacesOnFlush() noexcept {
     return UnloadFaceDataOnFlushVar.Get();
+}
+
+bool ReadUiFontAsyncLazyLoad() noexcept {
+    return AsyncLazyLoadVar.Get();
 }
 
 text::HangulWrapping ReadUiHangulWrapping() noexcept {

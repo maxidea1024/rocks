@@ -118,7 +118,7 @@ FontCodePointRange  { uint32 first; uint32 last; }     // 닫힌 구간, first �
 
 - `FontFaceData`는 TextLayout의 스레드 안전 공유 객체다(UE `FFontFaceData`와 같은 역할). 내용: 원본 byte(Inline·LazyLoad) 또는 범위 읽기 source(Stream), 전처리 geometry, 상태(NotLoaded·Loading·Ready·Failed).
 - `Font` 모듈의 face 공급자가 FontFace 객체마다 하나를 만든다. 객체가 GC로 사라져도 글꼴 cache가 쥔 공유 참조로 byte·source가 산다(UE와 같다). Stream source는 패키지 파일 범위 읽기 handle을 쥐며 마지막 참조가 놓일 때 닫는다. AssetManager를 끝내기 전에는 남은 source를 모두 닫는다(13.6절).
-- **LazyLoad 읽기 시점.** UE 기본(`Slate.Font.AsyncLazyLoad` = false)은 처음 쓸 때 동기로 읽는다. Rocks도 기본은 동기다(측정이 처음부터 맞다). `ui.font.async_lazy_load`(CVar, 기본 false)를 켜면 비동기로 읽고, 그동안 이 face는 "준비 안 됨"으로 측정되며 준비되면 TextLayout이 `FontFaceReady` 사건을 내고 UI가 해당 텍스트의 Layout을 무효화한다. 편집기·Tryout에서는 UE처럼 비동기를 쓰지 않는다. 준비 중인 글자의 처리는 13.5절이 정한다.
+- **LazyLoad 읽기 시점.** UE 기본(`Slate.Font.AsyncLazyLoad` = false)은 처음 쓸 때 동기로 읽는다. Rocks도 기본은 동기다(측정이 처음부터 맞다). `ui.font.async_lazy_load`(CVar, 기본 false)를 켜면 비동기로 읽고, 그동안 이 face가 필요한 글은 비어 있다가, 다 읽으면 다음 프레임이 다시 셰이핑한다. 편집기·Tryout에서는 UE처럼 비동기를 쓰지 않는다. 준비 중인 글자의 처리는 13.5절이 정한다.
 - 실패(파일 IO·손상 글꼴): face 상태 Failed, 오류 코드 보존(로그 영어), 조합 탐색은 다음 단계로 넘어간다(6.3절). 가짜 metric을 만들지 않는다.
 
 ### 4.6 에셋 → TextLayout 연결

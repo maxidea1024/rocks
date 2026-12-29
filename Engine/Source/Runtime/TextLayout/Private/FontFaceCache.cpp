@@ -123,6 +123,18 @@ Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
         return Opened::Success(entry->face.Get());
     }
 
+    if (asyncLoading_) {
+        auto ready = entry->desc.data->BeginLoad(loadWake_);
+        if (!ready) {
+            return Opened::Failure(ready.Error());
+        }
+
+        if (!ready.Value()) {
+            entry->loading = true;
+            return Opened::Failure(ErrorCode::NotReady);
+        }
+    }
+
     auto opened = backend_->OpenFace(entry->desc);
     ErrorCode error = opened ? ErrorCode::None : opened.Error();
     if (opened) {
@@ -145,6 +157,44 @@ Result<BackendFace*> FontFaceCache::Open(FontFaceId id) noexcept {
     }
 
     return Opened::Failure(error);
+}
+
+bool FontFaceCache::IsLoading() const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.loading) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 FontFaceCache::CollectLoadedFaces() noexcept {
+    if (!IsOwnerThread()) {
+        return 0;
+    }
+
+    uint32 found = 0;
+    for (Entry& entry : entries_) {
+        if (entry.loading && !entry.desc.data->IsLoading()) {
+            entry.loading = false;
+            ++found;
+        }
+    }
+
+    return found;
+}
+
+void FontFaceCache::WaitForLoads() noexcept {
+    if (!IsOwnerThread()) {
+        return;
+    }
+
+    for (const Entry& entry : entries_) {
+        if (entry.loading) {
+            entry.desc.data->WaitForLoad();
+        }
+    }
 }
 
 Result<StringView> FontFaceCache::StyleName(FontFaceId id) noexcept {

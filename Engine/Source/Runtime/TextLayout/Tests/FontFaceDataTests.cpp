@@ -14,7 +14,9 @@ namespace font_face_data_tests_file {
 namespace {
 
 using text::FontFaceData;
+using textlayouttest::FontReadGate;
 using textlayouttest::FontSourceLog;
+using textlayouttest::GatedFontSource;
 using textlayouttest::LoggedFontSource;
 
 struct Scene {
@@ -334,6 +336,7 @@ TEST(TextLayout_FontFaceDataRejectsOtherThreads) {
         ErrorCode read = ErrorCode::None;
         ErrorCode closed = ErrorCode::None;
         ErrorCode loaded = ErrorCode::None;
+        ErrorCode begunLoad = ErrorCode::None;
     };
     Attempt attempt{*stream, *deferred.Value()};
     platform::Thread thread;
@@ -345,13 +348,194 @@ TEST(TextLayout_FontFaceDataRejectsOtherThreads) {
                     active.read = active.stream.Read(0, one).Error();
                     active.closed = active.stream.Close().Error();
                     active.loaded = active.deferred.Load().Error();
+                    active.begunLoad = active.deferred.BeginLoad(nullptr).Error();
                 },
                 &attempt) == platform::ThreadStatus::Success);
     CHECK(thread.Join() == platform::ThreadStatus::Success);
     CHECK(attempt.began == ErrorCode::WrongThread && attempt.read == ErrorCode::WrongThread);
     CHECK(attempt.closed == ErrorCode::WrongThread && attempt.loaded == ErrorCode::WrongThread);
+    CHECK(attempt.begunLoad == ErrorCode::WrongThread);
     CHECK(scene.log.reads == 0 && scene.log.closes == 0 && other.log.reads == 0);
     CHECK(scene.ReadsBack(*stream, 0, 10) && deferred.Value()->Load());
+}
+
+namespace {
+
+uint32 loadWakes = 0;
+
+// 만든 스레드에서만 끝내는 시험이 쓴다.
+void CountLoadWake() noexcept {
+    ++loadWakes;
+}
+
+ErrorCode LoadError(const FontFaceData& data) noexcept {
+    auto loaded = data.Load();
+    return loaded ? ErrorCode::None : loaded.Error();
+}
+
+bool IsStarted(const Result<bool>& began) noexcept {
+    return began && !began.Value();
+}
+
+bool IsReady(const Result<bool>& began) noexcept {
+    return began && began.Value();
+}
+
+} // namespace
+
+// 조각을 한꺼번에 부탁하고, 어떤 차례로 끝나도 마지막에 한 번 깨운다. 여러 번 불러도 읽기는
+// 하나다.
+TEST(TextLayout_DeferredFontFaceDataLoadsInTheBackground) {
+    Scene scene(FontFaceData::ReadChunkBytes * 2 + 10);
+    FontReadGate gate(scene.bytes.View());
+    const auto data = GatedFontSource::MakeDeferred(scene.allocator, gate);
+    REQUIRE(data);
+    loadWakes = 0;
+    CHECK(!data->IsLoading() && gate.begun == 0);
+    CHECK(IsStarted(data->BeginLoad(&CountLoadWake)));
+    CHECK(gate.count == 3 && data->IsLoading());
+    CHECK(IsStarted(data->BeginLoad(&CountLoadWake)) && gate.begun == 3);
+    gate.Complete(2);
+    gate.Complete(0);
+    CHECK(data->IsLoading() && loadWakes == 0);
+    CHECK(IsStarted(data->BeginLoad(&CountLoadWake)));
+    gate.Complete(0);
+    CHECK(!data->IsLoading() && loadWakes == 1);
+
+    CHECK(IsReady(data->BeginLoad(&CountLoadWake)));
+    CHECK(gate.closes == 1 && gate.destroyed);
+    auto loaded = data->Load();
+    REQUIRE(loaded && loaded.Value().Size() == scene.bytes.Size());
+    CHECK(scene.Matches(loaded.Value(), 0));
+    CHECK(IsReady(data->BeginLoad(&CountLoadWake)) && loadWakes == 1);
+}
+
+// 읽어 둘 것이 없는 종류와 바로 읽는 소스는 기다리지 않는다.
+TEST(TextLayout_FontFaceDataWithoutBackgroundReadsIsReady) {
+    Scene scene(100);
+    auto memory = FontFaceData::TryCreate(scene.allocator, scene.bytes.View());
+    auto absent = FontFaceData::TryCreateAbsent(scene.allocator);
+    auto stream = scene.Stream(2);
+    REQUIRE(memory && absent && stream);
+    CHECK(IsReady(memory.Value()->BeginLoad(nullptr)));
+    CHECK(IsReady(absent.Value()->BeginLoad(nullptr)));
+    CHECK(IsReady(stream->BeginLoad(nullptr)) && scene.log.reads == 0);
+
+    // BeginRead의 기본 구현은 그 자리에서 읽고, 부른 쪽을 깨우지 않는다.
+    Scene direct(100);
+    auto data = FontFaceData::TryCreateDeferred(direct.allocator, direct.Source());
+    REQUIRE(data);
+    loadWakes = 0;
+    CHECK(IsReady(data.Value()->BeginLoad(&CountLoadWake)));
+    CHECK(loadWakes == 0 && direct.log.reads == 1 && direct.log.closes == 1);
+    auto loaded = data.Value()->Load();
+    CHECK(loaded && direct.Matches(loaded.Value(), 0) && direct.log.reads == 1);
+}
+
+// 다시 시도할 수 있는 실패는 한 번 알리고 처음부터 다시 읽는다. 그 밖의 실패는 기억하고 Load가
+// 준다.
+TEST(TextLayout_BackgroundFontLoadsFailLikeDirectOnes) {
+    Scene scene(FontFaceData::ReadChunkBytes + 10);
+    FontReadGate gate(scene.bytes.View());
+    const auto data = GatedFontSource::MakeDeferred(scene.allocator, gate);
+    REQUIRE(data && IsStarted(data->BeginLoad(nullptr)));
+    gate.Complete(0, ErrorCode::Cancelled);
+    CHECK(data->IsLoading());
+    gate.Complete(0);
+    CHECK(!data->IsLoading());
+    CHECK(data->BeginLoad(nullptr).Error() == ErrorCode::Cancelled && gate.closes == 0);
+    CHECK(IsStarted(data->BeginLoad(nullptr)) && gate.begun == 4);
+    // Load가 대신 거둘 때도 같다.
+    gate.CompleteAll(ErrorCode::OutOfMemory);
+    CHECK(LoadError(*data) == ErrorCode::OutOfMemory);
+
+    // 일부만 부탁했으면 그것이 끝난 뒤 그 오류다.
+    gate.refuseAt = gate.begun + 2;
+    CHECK(IsStarted(data->BeginLoad(nullptr)) && gate.count == 1);
+    gate.CompleteAll();
+    CHECK(data->BeginLoad(nullptr).Error() == ErrorCode::OutOfMemory);
+    // 하나도 부탁하지 못했으면 바로 그 오류다.
+    gate.refuseAt = gate.begun + 1;
+    CHECK(data->BeginLoad(nullptr).Error() == ErrorCode::OutOfMemory && !data->IsLoading());
+
+    CHECK(IsStarted(data->BeginLoad(nullptr)));
+    gate.Complete(1, ErrorCode::CorruptData);
+    gate.Complete(0, ErrorCode::Cancelled);
+    CHECK(IsReady(data->BeginLoad(nullptr)) && gate.closes == 1);
+    const uint32 begun = gate.begun;
+    CHECK(LoadError(*data) == ErrorCode::CorruptData);
+    CHECK(IsReady(data->BeginLoad(nullptr)) && gate.begun == begun);
+}
+
+// 읽는 중의 Load는 다시 읽지 않고 기다린다. 읽기는 다른 스레드가 끝낸다.
+TEST(TextLayout_LoadWaitsForTheBackgroundRead) {
+    Scene scene(FontFaceData::ReadChunkBytes + 10);
+    FontReadGate gate(scene.bytes.View());
+    const auto data = GatedFontSource::MakeDeferred(scene.allocator, gate);
+    REQUIRE(data && IsStarted(data->BeginLoad(nullptr)));
+    platform::Thread reader;
+    const auto complete = [](void* context) noexcept {
+        static_cast<FontReadGate*>(context)->CompleteAll();
+    };
+    REQUIRE(reader.Start(complete, &gate) == platform::ThreadStatus::Success);
+    auto loaded = data->Load();
+    CHECK(reader.Join() == platform::ThreadStatus::Success);
+    REQUIRE(loaded);
+    CHECK(scene.Matches(loaded.Value(), 0) && gate.begun == 2);
+
+    // 기다린 뒤의 결과는 다음 호출이 준다.
+    FontReadGate failing(scene.bytes.View());
+    const auto other = GatedFontSource::MakeDeferred(scene.allocator, failing);
+    REQUIRE(other);
+    other->WaitForLoad();
+    REQUIRE(IsStarted(other->BeginLoad(nullptr)));
+    platform::Thread failer;
+    const auto fail = [](void* context) noexcept {
+        static_cast<FontReadGate*>(context)->CompleteAll(ErrorCode::IoError);
+    };
+    REQUIRE(failer.Start(fail, &failing) == platform::ThreadStatus::Success);
+    other->WaitForLoad();
+    CHECK(failer.Join() == platform::ThreadStatus::Success);
+    CHECK(!other->IsLoading() && LoadError(*other) == ErrorCode::IoError);
+}
+
+// 읽는 중에 닫거나 버리면 읽기를 취소하고, 버퍼는 done이 모두 온 뒤에 없어진다.
+TEST(TextLayout_ClosingCancelsTheBackgroundRead) {
+    Scene scene(FontFaceData::ReadChunkBytes + 10);
+    FontReadGate gate(scene.bytes.View());
+    auto source = UniquePtr<GatedFontSource>::TryMake(scene.allocator, gate);
+    REQUIRE(source);
+    auto data = FontFaceData::TryCreateDeferred(scene.allocator, Move(source.Value()));
+    REQUIRE(data && IsStarted(data.Value()->BeginLoad(nullptr)));
+    REQUIRE(data.Value()->Close());
+    CHECK(gate.count == 0 && gate.closes == 1 && gate.destroyed);
+    CHECK(!data.Value()->IsLoading());
+    CHECK(data.Value()->BeginLoad(nullptr).Error() == ErrorCode::ShuttingDown);
+    CHECK(LoadError(*data.Value()) == ErrorCode::ShuttingDown);
+
+    FontReadGate dropped(scene.bytes.View());
+    auto owner = GatedFontSource::MakeDeferred(scene.allocator, dropped);
+    REQUIRE(owner && IsStarted(owner->BeginLoad(nullptr)));
+    owner.Reset();
+    CHECK(dropped.count == 0 && dropped.destroyed);
+}
+
+// 버퍼를 잡지 못하면 읽기를 시작하지 않고, 다음 호출이 다시 한다.
+TEST(TextLayout_BackgroundFontLoadsRetryAfterAllocationFailures) {
+    Scene scene(100);
+    FontReadGate gate(scene.bytes.View());
+    test::NFailAllocator allocator(scene.allocator);
+    const auto data = GatedFontSource::MakeDeferred(allocator, gate);
+    REQUIRE(data);
+    allocator.FailOnAttempt(1);
+    CHECK(data->BeginLoad(nullptr).Error() == ErrorCode::OutOfMemory);
+    allocator.FailOnAttempt(2);
+    CHECK(data->BeginLoad(nullptr).Error() == ErrorCode::OutOfMemory);
+    allocator.DisableFailure();
+    CHECK(gate.begun == 0 && !data->IsLoading());
+    REQUIRE(IsStarted(data->BeginLoad(nullptr)));
+    gate.CompleteAll();
+    CHECK(LoadError(*data) == ErrorCode::None);
 }
 
 } // namespace font_face_data_tests_file
