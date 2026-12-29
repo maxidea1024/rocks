@@ -12,13 +12,7 @@ namespace texture_streamer_memory_tests_file {
 
 namespace {
 
-constexpr uint32 AllMips = 11;
-constexpr uint32 TailMips = 4;
 constexpr uint32 LongRun = 2000;
-
-uint64 BytesOf(uint32 mips) noexcept {
-    return streaming::residency_test::SquareTexture(AllMips, TailMips, 4).BytesFor(mips);
-}
 
 // 풀에 끝이 없고, 전송하는 동안 텍스처 여덟 개만큼 더 쓸 수 있다. 호출 기록은 끈다(오래 돈다).
 struct MemoryRig : StreamerRig {
@@ -38,10 +32,6 @@ struct MemoryRig : StreamerRig {
         return streamer.Stats();
     }
 };
-
-TexturePinState StateOf(const StreamerRig& rig, TexturePinId pin) noexcept {
-    return rig.streamer.PinStatus(pin).state;
-}
 
 } // namespace
 

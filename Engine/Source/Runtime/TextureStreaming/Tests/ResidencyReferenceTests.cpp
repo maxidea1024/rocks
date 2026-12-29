@@ -349,6 +349,7 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
     // 크기를 재는 기록이다.
     double all = 0.0;
     double visible = 0.0;
+    double fixedSize = 0.0;
     usize sizedUses = 0;
     bool wantsAll = desc.usedAnywhere;
     bool showsAll = desc.usedAnywhere;
@@ -384,7 +385,9 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
         loadsFully =
             loadsFully || (use.desc.loadFully && use.desc.kind == StreamingUseKind::Distance);
         unknown = unknown || !history.measured;
-        if (history.measured) {
+        if (use.desc.kind == StreamingUseKind::FixedSize) {
+            fixedSize = math::Max<double>(fixedSize, use.desc.texelFactor);
+        } else if (history.measured) {
             all = math::Max(all, history.hidden);
             visible = seen ? math::Max(visible, history.visible) : visible;
         }
@@ -394,6 +397,8 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
                 math::Max(math::Max(all, visible), top) / top >= desc.assetScale * 2.0;
     all *= desc.assetScale;
     visible *= desc.assetScale;
+    all = math::Max(all, fixedSize);
+    visible = math::Max(visible, fixedSize);
     if (sizedUses == 0 && unsizedUses != 0) {
         all = unsizedSeen ? top : 0.0;
         visible = unsizedVisible ? top : 0.0;

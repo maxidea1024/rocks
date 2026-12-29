@@ -14,9 +14,6 @@ namespace {
 using graphics::BufferDesc;
 using graphics::BufferHandle;
 
-constexpr uint32 AllMips = 11;
-constexpr uint32 TailMips = 4;
-
 // 다른 것이 아무것도 쓰지 않으면 available만큼 쓸 수 있는 장치 메모리다(vramReserveMebibytes 0).
 constexpr uint64 BudgetFor(uint64 available) noexcept {
     return (available * 10 + 8) / 9;

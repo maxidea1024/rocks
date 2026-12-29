@@ -197,6 +197,10 @@ public:
     // 죽은 id는 무시한다.
     void RemoveUser(TextureUserId user) noexcept override;
     bool IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept override;
+    bool TakeSharperTextures(TextureUserId user) noexcept override;
+    uint64 SharperRevision() const noexcept override {
+        return sharperRevision_;
+    }
 
     // 자리를 모르는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
     // 텍스처는 늘 보이는 것으로 치고 모든 mip을 요구한다. 관찰 지점이 없어도 같다. 오류: null
@@ -220,7 +224,8 @@ public:
 
     // 더 바뀔 것이 없는지다: 진행 중인 전송과 넣지 않은 변경이 없고, 고정 목표에 모두 닿았고(실패한
     // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았고, 곧
-    // 숨은 것으로 바뀔 물체도 곧 돌아올 예산도 없다. 화면이 멈춘 뒤 30여 프레임(비스트리밍 메모리가
+    // 숨은 것으로 바뀔 물체도 곧 돌아올 예산도 없고, 관찰 지점이 있는 World에 다시 그려야 하는
+    // 사용자(TakeSharperTextures)도 없다. 화면이 멈춘 뒤 30여 프레임(비스트리밍 메모리가
     // 줄었으면 70여 프레임) 안에 참이 된다. 화면 시험과 썸네일이
     // 이것을 기다린다. 카메라나 물체가 움직이면 끝내 참이 되지 않을 수 있으므로 기다리는 쪽이
     // 상한을 둔다. 움직이는 장면에서는 SettlingTextures를 쓴다.
@@ -238,6 +243,9 @@ public:
     // world를 주면 그 World가 쓰는 것과, 자리를 모르는 사용자가 쓰는 것을 센다. 그 World에 아직
     // 관찰 지점이 없으면 필요한 크기를 모르므로 계속 센다. 인자가 없으면 관찰 지점이 있는 모든
     // World를 센다(하나도 없으면 모든 World). 한 텍스처를 여러 World가 쓰면 World마다 센다.
+    //
+    // 정해진 크기로 그리는 사용자(TextureUseKind::FixedSize)가 텍스처를 기다리거나 아직 다시 그리지
+    // 않았으면 하나로 더 센다.
     uint32 SettlingTextures() const noexcept;
     uint32 SettlingTextures(uint32 world) const noexcept;
 
@@ -347,8 +355,10 @@ private:
         // 자리를 모르는 사용자와, 모든 mip을 요구하는 쓰임의 수다.
         uint32 unmeasured = 0;
         uint32 fullMips = 0;
-        // 둘의 합이 0에서 늘어난 때의 changeSerial_이다. 이보다 앞선 계산은 모든 mip을 요구하지
-        // 않았다.
+        // 크기를 정한 쓰임(FixedSize)의 수다.
+        uint32 fixedSizes = 0;
+        // unmeasured와 fullMips의 합이 0에서 늘어난 때의 changeSerial_이다. 이보다 앞선 계산은 모든
+        // mip을 요구하지 않았다.
         uint64 wholeSerial = 0;
         uint32 firstUse = NoIndex;
         // 이 에셋을 쓰는 World마다 하나다(AssetWorldRow).
@@ -390,6 +400,10 @@ private:
         bool settled = false;
         // settled가 되려면 상주해야 하는 mip 수다. 0이면 아직 모른다. 줄기만 한다.
         uint32 wantedMips = 0;
+        // FixedSize일 때만 뜻이 있다. 마지막으로 그린 때의 mip 수와, 그 뒤로 가장 적었던 수다. 자기
+        // 크기로 자르지 않은 값이다: 크기는 나중에 바뀔 수 있다.
+        uint32 drawnMips = 0;
+        uint32 lowestMips = 0;
         bool dirty = false;
         // 계획에 넣은 기록과 그 텍스처다. planned가 참일 때만 뜻이 있다.
         bool planned = false;
@@ -409,6 +423,11 @@ private:
         uint64 usesSerial = 0;
         // watchedUsers_에 들어 있다.
         bool watched = false;
+        // 아래 둘은 크기를 정한 쓰임(FixedSize)이 있는 사용자만 쓴다. 참인 동안 watched도 참이다.
+        // 텍스처가 자리 잡기를 기다린다.
+        bool settling = false;
+        // 자리 잡았고, 전에 그린 것보다 선명해졌다. TakeSharperTextures가 가져간다.
+        bool sharper = false;
     };
 
     struct PinRow {
@@ -472,9 +491,31 @@ private:
     // 도는 동안에는 계획을 읽지 못하므로 거짓일 수 있다.
     bool HasReached(const TextureRow& row, uint64 serial, uint32& wantedMips) const noexcept;
     bool IsUseSettled(UseRow& use, const UserRow& user) const noexcept;
-    bool SettleUses(const UserRow& user) noexcept;
+    bool SettleUses(UserRow& user) noexcept;
     // 계산을 거둔 뒤에 부른다. 기다리는 사용자를 새 결정과 견준다.
     void SettleWatchedUsers() noexcept;
+    // IsUserSettled가 거짓이었거나, 크기를 정한 쓰임을 기다리는 사용자를 지켜본다.
+    void WatchUser(uint32 user) noexcept;
+
+    static bool HasViewpoint(Span<const streaming::StreamingViewpoint> viewpoints,
+                             uint64 world) noexcept;
+
+    // ---- 정해진 크기로 그리는 사용자(TextureStreamerFixedSize.cpp) ----
+    // mips 가운데 use의 크기에 드는 mip 수다.
+    static uint32 UsefulMips(const TextureRow& row, const UseRow& use, uint32 mips) noexcept;
+    // 목록을 새로 받은 사용자다. 크기를 정한 쓰임이 있으면 기다린다.
+    void StartFixedSizes(uint32 user) noexcept;
+    // 등록의 상주 mip 수가 previousMips에서 바뀌었다.
+    void NoteFixedSizeMips(const TextureRow& row, uint32 previousMips) noexcept;
+    // 에셋의 등록이 바뀌었다. 내용이 다른 텍스처이므로 그린 적이 없는 것으로 친다.
+    void ForgetDrawnMips(uint32 asset) noexcept;
+    // 사용자의 텍스처를 모두 다시 기다린다. 이미 기다리는 중이면 그대로다.
+    void WaitForFixedSizes(uint32 user) noexcept;
+    bool HasSharperTextures(const UserRow& user) const noexcept;
+    // 기다리거나 다시 그려야 하는 사용자의 수다. 인자가 없으면 관찰 지점이 있는 World를 모두 센다
+    // (하나도 없으면 모든 World).
+    uint32 FixedSizeUsersLeft() const noexcept;
+    uint32 FixedSizeUsersLeft(uint32 world) const noexcept;
     static bool HasUses(const AssetRow& asset) noexcept;
     // World 하나가 에셋을 새로 쓰기 시작했거나, 쓰던 에셋의 등록이 바뀌었다. 다 올라올 때까지
     // 지켜본다. 이미 지켜보는 중이고 그 계산이 시작했으면, 그것이 끝난 뒤 한 번 더 본다.
@@ -611,7 +652,7 @@ private:
     Array<StreamedTextureId> waitingFixed_;
     // 장치 메모리가 모자라 못 한 일이 있는 등록이다.
     Array<StreamedTextureId> shortTextures_;
-    // IsUserSettled가 거짓이었던 사용자다.
+    // IsUserSettled가 거짓이었거나, 정해진 크기로 그리면서 기다리거나 다시 그려야 하는 사용자다.
     Array<TextureUserId> watchedUsers_;
     // 지켜보는 AssetWorldRow다.
     Array<SlotHandle> watchedWorlds_;
@@ -692,6 +733,7 @@ private:
     uint32 shortTicks_ = 0;
     // 마지막으로 준 AssetRow::settledRevision이다.
     uint64 settledRevision_ = 0;
+    uint64 sharperRevision_ = 0;
     uint32 enabledChanges_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;

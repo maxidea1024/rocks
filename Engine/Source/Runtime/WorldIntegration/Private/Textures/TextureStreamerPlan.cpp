@@ -60,6 +60,8 @@ streaming::StreamingUseKind PlanKindOf(TextureUseKind kind) noexcept {
         return streaming::StreamingUseKind::Unsized;
     case TextureUseKind::FullMips:
         return streaming::StreamingUseKind::FullMips;
+    case TextureUseKind::FixedSize:
+        return streaming::StreamingUseKind::FixedSize;
     case TextureUseKind::Measured:
         break;
     }
@@ -483,7 +485,8 @@ bool TextureStreamer::ChangesWithTime() const noexcept {
 bool TextureStreamer::IsSettled() const noexcept {
     return shutDown_ ||
            (settledSerial_ == changeSerial_ && !ChangesWithTime() && waitingFixed_.IsEmpty() &&
-            memoryRests_ == 0 && transfers_.ActiveCount() == 0);
+            memoryRests_ == 0 && transfers_.ActiveCount() == 0 &&
+            (viewpoints_.IsEmpty() || FixedSizeUsersLeft() == 0));
 }
 
 void TextureStreamer::LogPlanFailure(ErrorCode error) noexcept {

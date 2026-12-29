@@ -24,6 +24,8 @@ public:
         uint32 world = 0;
         TextureUserPlace place;
         Array<TextureUse> uses;
+        // 다음 TakeSharperTextures가 참이다.
+        bool sharper = false;
     };
 
     explicit RecordedTextureUses(Allocator& allocator) noexcept
@@ -101,6 +103,33 @@ public:
         }
 
         return true;
+    }
+
+    bool TakeSharperTextures(TextureUserId id) noexcept override {
+        User* user = Find(id);
+        const bool sharper = user != nullptr && user->sharper;
+        if (sharper) {
+            user->sharper = false;
+        }
+
+        return sharper;
+    }
+
+    uint64 SharperRevision() const noexcept override {
+        return sharperRevision_;
+    }
+
+    // 살아 있는 index번째 사용자의 텍스처가 선명해졌다.
+    void MarkSharper(usize index) noexcept {
+        for (User& user : users_) {
+            if (user.live && index-- == 0) {
+                user.sharper = true;
+                ++sharperRevision_;
+                return;
+            }
+        }
+
+        CHECK(false);
     }
 
     Result<void> AddUnmeasuredUser(AssetId texture) noexcept override {
@@ -211,6 +240,7 @@ private:
     Allocator& allocator_;
     Array<User> users_;
     Array<AssetId> unmeasured_;
+    uint64 sharperRevision_ = 0;
 };
 
 // 가짜 기록자를 쓰는 장면이다.

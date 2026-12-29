@@ -47,7 +47,7 @@ struct StreamingTextureDesc {
     uint32 groupMaxMips = 0;
     uint32 globalMipBias = 0;
 
-    // 요구 크기에 곱하는 계수다. 0보다 큰 유한 값이어야 한다.
+    // 화면에서 잰 요구 크기에 곱하는 계수다. 0보다 큰 유한 값이어야 한다.
     float assetScale = DefaultStreamingAssetScale;
 
     // 모든 mip을 요구한다(전역 강제 상주 설정과 Skybox 그룹). 보이는 mip부터 나눠 올리는 것은
@@ -79,6 +79,10 @@ struct StreamingTextureDesc {
     constexpr uint64 BytesFor(uint32 mips) const noexcept {
         return mips == 0 ? 0 : mipBytes[mips - 1];
     }
+
+    // 긴 변이 size texel 이상이 되는 가장 작은 mip 수다. 상주 꼬리와 mipCount 사이로 자른다. 위의
+    // 줄이는 값은 보지 않는다. 예: mip이 11개이면 512 → 10, 513 → 11, 4096 → 11.
+    ROCKS_TEXTURESTREAMING_API uint32 MipsForSize(double size) const noexcept;
 };
 
 // desc가 위 규칙을 지키는지 본다. 어긴 것이 있으면 InvalidArgument다.

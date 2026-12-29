@@ -25,9 +25,9 @@ constexpr AssetId GrassMaterial{Guid{0x5254545500000000ull, 1}};
 constexpr AssetId RockMaterial{Guid{0x5254545500000000ull, 2}};
 constexpr AssetId GrassTexture{Guid{0x5254545500000000ull, 3}};
 constexpr AssetId RockTexture{Guid{0x5254545500000000ull, 4}};
-constexpr AssetId DefaultTexture{Guid{0x5254545500000000ull, 5}};
+constexpr AssetId TerrainDefaultTexture{Guid{0x5254545500000000ull, 5}};
 // 새 텍스처를 기다리는 프레임 수다(RenderSceneTextureUses.cpp의 MaxTextureWaitFrames).
-constexpr uint32 WaitFrames = 120;
+constexpr uint32 TerrainWaitFrames = 120;
 
 struct TerrainUseRig : TextureUseRig {
     bool Open() noexcept {
@@ -124,7 +124,7 @@ struct TerrainUseRig : TextureUseRig {
                                               SceneMaterialRef(RockMaterial)};
     AssetId grassTextures[1] = {GrassTexture};
     AssetId rockTextures[2] = {RockTexture, GrassTexture};
-    AssetId defaultTextures[1] = {DefaultTexture};
+    AssetId defaultTextures[1] = {TerrainDefaultTexture};
     RenderTerrainScene* terrain = nullptr;
     SlotHandle heightmap;
     SlotHandle component;
@@ -220,26 +220,26 @@ TEST(WorldIntegration_TerrainTextureUsesFailedMaterial) {
     REQUIRE(rig.Open());
     rig.resources.Ensure(GrassMaterial).state = MaterialRenderState::Failed;
     REQUIRE(rig.Add(Vec2d(100.0, 100.0), rig.grass) && rig.Step());
-    CHECK(rig.recorded.UseOf(DefaultTexture) != nullptr &&
+    CHECK(rig.recorded.UseOf(TerrainDefaultTexture) != nullptr &&
           rig.recorded.UseOf(GrassTexture) == nullptr);
 
     // 엔진 기본 머티리얼의 새 판도 따른다.
     rig.SetMaterial(EngineDefaultSurfaceMaterialId, rig.rockTextures, MaterialRenderState::Ready);
     rig.resources.listedMaterials[0] = EngineDefaultSurfaceMaterialId;
     REQUIRE(rig.Step());
-    CHECK(rig.recorded.UseOf(DefaultTexture) == nullptr &&
+    CHECK(rig.recorded.UseOf(TerrainDefaultTexture) == nullptr &&
           rig.recorded.UseOf(RockTexture) != nullptr);
     rig.SetMaterial(EngineDefaultSurfaceMaterialId, rig.defaultTextures,
                     MaterialRenderState::Ready);
     rig.resources.refilledMaterials[0] = EngineDefaultSurfaceMaterialId;
     REQUIRE(rig.Step());
-    CHECK(rig.recorded.UseOf(DefaultTexture) != nullptr);
+    CHECK(rig.recorded.UseOf(TerrainDefaultTexture) != nullptr);
 
     rig.resources.Ensure(GrassMaterial).state = MaterialRenderState::Ready;
     rig.resources.listedMaterials[0] = GrassMaterial;
     REQUIRE(rig.Step());
     REQUIRE(rig.Step());
-    CHECK(rig.recorded.UseOf(DefaultTexture) == nullptr &&
+    CHECK(rig.recorded.UseOf(TerrainDefaultTexture) == nullptr &&
           rig.recorded.UseOf(GrassTexture) != nullptr);
 }
 
@@ -314,7 +314,7 @@ TEST(WorldIntegration_TerrainTextureWaitReplacesMaterial) {
     CHECK(rig.recorded.Live(0)->place.bounds.min.x == -150.0 &&
           rig.recorded.Live(1)->place.bounds.min.x == 350.0);
     REQUIRE(rig.Update(rig.Values(Vec2d(100.0, 100.0), 500.0), fallback) && rig.Step());
-    CHECK(rig.recorded.UseOf(DefaultTexture, 1) != nullptr &&
+    CHECK(rig.recorded.UseOf(TerrainDefaultTexture, 1) != nullptr &&
           rig.recorded.UseOf(RockTexture, 1) == nullptr);
     REQUIRE(rig.Update(rig.Values(Vec2d(100.0, 100.0), 500.0), rig.rock) && rig.Step());
     CHECK(rig.updates == 0 && rig.recorded.LiveCount() == 2);
@@ -397,8 +397,8 @@ TEST(WorldIntegration_TerrainTextureUsesFollowRuntimeMaterial) {
 TEST(WorldIntegration_TerrainTextureWaitLimit) {
     TerrainUseRig rig;
     REQUIRE(rig.ReplaceUnsettled());
-    for (uint32 frame = 0; frame < WaitFrames; ++frame) {
-        if (frame == WaitFrames / 2) {
+    for (uint32 frame = 0; frame < TerrainWaitFrames; ++frame) {
+        if (frame == TerrainWaitFrames / 2) {
             REQUIRE(rig.Update(rig.Values(Vec2d(100.0, 100.0)), rig.grassAndRock));
         }
 
@@ -409,7 +409,7 @@ TEST(WorldIntegration_TerrainTextureWaitLimit) {
     REQUIRE(rig.Step());
     CHECK(rig.updates == 1 && rig.recorded.LiveCount() == 1);
 
-    AssetId moreTextures[1] = {DefaultTexture};
+    AssetId moreTextures[1] = {TerrainDefaultTexture};
     rig.SetMaterial(GrassMaterial, moreTextures, MaterialRenderState::Ready);
     REQUIRE(rig.Update(rig.Values(Vec2d(100.0, 100.0)), rig.grass) && rig.Step());
     CHECK(rig.updates == 0 && rig.recorded.LiveCount() == 2);

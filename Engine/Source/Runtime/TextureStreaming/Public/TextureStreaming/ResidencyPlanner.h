@@ -34,9 +34,11 @@ struct PlannedTexture {
     // 사용 기록을 마지막으로 더한 계산의 번호다.
     uint64 usesAddedCycle = 0;
 
-    // 여기부터는 계산이 쓰는 값이다. 두 크기는 크기를 아는 기록의 최댓값이다.
+    // 여기부터는 계산이 쓰는 값이다. 앞의 두 크기는 거리로 잰 기록의 최댓값이고, 셋째는 크기를 정한
+    // 기록(FixedSize)의 최댓값이다.
     double hiddenSize = 0.0;
     double visibleSize = 0.0;
+    double fixedSize = 0.0;
     // 기록 가운데 가장 최근에 보인 것이 화면을 벗어난 뒤로 지난 프레임 수다.
     uint32 unseenFrames = NeverSeenFrames;
     // Unsized 기록만의 같은 값이다.

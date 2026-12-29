@@ -45,6 +45,39 @@ public:
         rig.input.viewpoints = views_;
     }
 
+    void Tick(uint32 count = 1) noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            rig_.Tick();
+            DrawPictures();
+        }
+    }
+
+    // 더 바뀔 것이 없을 때까지 돈다.
+    void Settle() noexcept {
+        for (uint32 index = 0; index < 400; ++index) {
+            Tick();
+            if (rig_.streamer.IsSettled()) {
+                return;
+            }
+        }
+
+        CHECK(false);
+    }
+
+    // 정해진 크기로 그려 둔 그림에 흐린 채로 남은 곳이 없다. 지금 mip이 전에 다시 그린 때보다
+    // 적으면 그대로 둔 것이 맞다.
+    void CheckPictures() noexcept {
+        for (uint32 user = 0; user < UserCount; ++user) {
+            for (uint32 use = 0; use < useCounts_[user]; ++use) {
+                const uint32 current = UsefulMips(user, use, ResidentOf(user, use));
+                const uint32 drawn = UsefulMips(user, use, pictures_[user][use].drawnMips);
+                const uint32 worst = UsefulMips(user, use, pictures_[user][use].worstMips);
+                CHECK(uses_[user][use].kind != TextureUseKind::FixedSize || current == 0 ||
+                      worst >= current || current < drawn);
+            }
+        }
+    }
+
     // 변경 하나를 하고 모형에도 적는다.
     void Step() noexcept {
         const uint32 user = random_.NextUInt32Below(UserCount);
@@ -55,6 +88,7 @@ public:
                 StreamedTextureDesc& desc = descs_[texture];
                 desc.residentMips = resident_[texture] != 0 ? resident_[texture] : 3;
                 textures_[texture] = rig_.Add(desc);
+                ForgetPictures(texture);
             }
             break;
         case 1:
@@ -122,7 +156,7 @@ public:
         rig_.mips.source.failPart = ~0u;
         rig_.streamer.SetEnabled(true);
         // 이미 실패한 전송의 결과를 받은 뒤에 잊는다.
-        rig_.Tick(2);
+        Tick(2);
         rig_.streamer.ClearFailures();
     }
 
@@ -229,11 +263,63 @@ public:
     }
 
 private:
+    // 정해진 크기로 한 번 그려 둔 그림이다. mip 수는 자기 크기로 자르지 않은 값이다.
+    struct Picture {
+        // 전체를 마지막으로 그린 때와, 그 뒤로 일부를 그렸을 수 있는 가장 흐린 때의 mip 수다.
+        uint32 drawnMips = 0;
+        uint32 worstMips = 0;
+    };
+
+    uint32 TextureOf(uint32 user, uint32 use) const noexcept {
+        for (uint32 index = 0; index < TextureCount; ++index) {
+            if (descs_[index].asset == uses_[user][use].texture) {
+                return index;
+            }
+        }
+
+        return 0;
+    }
+
+    // 등록이 없으면 0이다.
+    uint32 ResidentOf(uint32 user, uint32 use) const noexcept {
+        return rig_.streamer.ResidentMips(textures_[TextureOf(user, use)]);
+    }
+
+    uint32 UsefulMips(uint32 user, uint32 use, uint32 mips) const noexcept {
+        const float size = uses_[user][use].texelFactor;
+        return math::Min(mips, descs_[TextureOf(user, use)].plan.MipsForSize(size));
+    }
+
+    // 지금 mip으로 일부를 그렸을 수 있다. 다시 그리라고 하면 전체를 그린다.
+    void DrawPictures() noexcept {
+        for (uint32 user = 0; user < UserCount; ++user) {
+            const bool redraws = rig_.streamer.TakeSharperTextures(users_[user]);
+            for (uint32 use = 0; use < useCounts_[user]; ++use) {
+                Picture& picture = pictures_[user][use];
+                if (const uint32 resident = ResidentOf(user, use); resident != 0) {
+                    picture.worstMips = redraws ? resident : math::Min(picture.worstMips, resident);
+                    picture.drawnMips = redraws ? resident : picture.drawnMips;
+                }
+            }
+        }
+    }
+
+    void ForgetPictures(uint32 texture) noexcept {
+        for (uint32 user = 0; user < UserCount; ++user) {
+            for (uint32 use = 0; use < useCounts_[user]; ++use) {
+                if (TextureOf(user, use) == texture) {
+                    pictures_[user][use] = {};
+                }
+            }
+        }
+    }
+
     streaming::TextureUseDesc PlanUseOf(uint32 user, const TextureUse& use) const noexcept {
         streaming::TextureUseDesc desc;
-        desc.kind = use.kind == TextureUseKind::FullMips  ? streaming::StreamingUseKind::FullMips
-                    : use.kind == TextureUseKind::Ignored ? streaming::StreamingUseKind::Unsized
-                                                          : streaming::StreamingUseKind::Distance;
+        desc.kind = use.kind == TextureUseKind::FullMips    ? streaming::StreamingUseKind::FullMips
+                    : use.kind == TextureUseKind::Ignored   ? streaming::StreamingUseKind::Unsized
+                    : use.kind == TextureUseKind::FixedSize ? streaming::StreamingUseKind::FixedSize
+                                                            : streaming::StreamingUseKind::Distance;
         desc.texelFactor = use.texelFactor;
         desc.bounds = places_[user].bounds;
         desc.boundsMargin = places_[user].margin;
@@ -265,7 +351,7 @@ private:
         rig_.streamer.Remove(textures_[texture]);
         textures_[texture] = {};
         // 취소가 늦어 전송이 끝까지 가면 장치 텍스처가 바뀐다. 다시 등록할 때는 장치의 값을 쓴다.
-        rig_.Tick(2);
+        Tick(2);
         resident_[texture] = rig_.DeviceMips(descs_[texture].handle);
     }
 
@@ -278,7 +364,31 @@ private:
             const uint32 kind = random_.NextUInt32Below(12);
             next[index].kind = kind == 0   ? TextureUseKind::FullMips
                                : kind == 1 ? TextureUseKind::Ignored
+                               : kind <= 3 ? TextureUseKind::FixedSize
                                            : TextureUseKind::Measured;
+        }
+
+        // 같은 텍스처를 계속 쓰면 그려 둔 것이 남는다.
+        Picture pictures[4];
+        for (uint32 index = 0; index < count; ++index) {
+            uint32 resident = 0;
+            for (uint32 texture = 0; texture < TextureCount; ++texture) {
+                resident = descs_[texture].asset == next[index].texture
+                               ? rig_.streamer.ResidentMips(textures_[texture])
+                               : resident;
+            }
+
+            pictures[index] = {.drawnMips = resident, .worstMips = resident};
+            for (uint32 old = 0; old < useCounts_[user]; ++old) {
+                const Picture& known = pictures_[user][old];
+                if (uses_[user][old].texture == next[index].texture &&
+                    uses_[user][old].kind == next[index].kind) {
+                    pictures[index].drawnMips =
+                        math::Min(pictures[index].drawnMips, known.drawnMips);
+                    pictures[index].worstMips =
+                        math::Min(pictures[index].worstMips, known.worstMips);
+                }
+            }
         }
 
         const Span<const TextureUse> uses(next, count);
@@ -295,6 +405,7 @@ private:
         useCounts_[user] = count;
         for (uint32 index = 0; index < count; ++index) {
             uses_[user][index] = next[index];
+            pictures_[user][index] = pictures[index];
         }
     }
 
@@ -312,6 +423,7 @@ private:
     streaming::TextureGroupLevels levels_;
     float boost_ = 1.0f;
     TextureUse uses_[UserCount][4];
+    Picture pictures_[UserCount][4];
     uint32 useCounts_[UserCount] = {};
 };
 
@@ -334,13 +446,14 @@ TEST(TextureStreamer_RandomChangesReachTheSamePlan) {
             for (uint32 step = 0; step < 60; ++step) {
                 scene.Step();
                 if (step % 4 == 0) {
-                    rig.Tick();
+                    scene.Tick();
                 }
             }
 
             scene.Recover();
-            rig.Settle();
+            scene.Settle();
             scene.CheckAgainstFreshPlan();
+            scene.CheckPictures();
         }
     }
 }
@@ -362,7 +475,7 @@ TEST(TextureStreamer_WorkersDoNotChangeTheResult) {
                 RandomScene scene(rig, seed);
                 for (uint32 step = 0; step < Steps; ++step) {
                     scene.Step();
-                    rig.Tick();
+                    scene.Tick();
                     const uint64 digest = scene.Digest();
                     CHECK(workers == 0 || digest == expected[step]);
                     expected[step] = workers == 0 ? digest : expected[step];

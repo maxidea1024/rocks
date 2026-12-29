@@ -6,9 +6,8 @@
 // 5.7.4절)과, 텍스처를 새로 쓰기 시작한 뒤 처음 다 올라올 때까지 지켜보는 것(5.7.7절)이다.
 namespace rocks {
 
-namespace {
-
-bool HasViewpoint(Span<const streaming::StreamingViewpoint> viewpoints, uint64 world) noexcept {
+bool TextureStreamer::HasViewpoint(Span<const streaming::StreamingViewpoint> viewpoints,
+                                   uint64 world) noexcept {
     for (const streaming::StreamingViewpoint& viewpoint : viewpoints) {
         if (viewpoint.world == world) {
             return true;
@@ -17,8 +16,6 @@ bool HasViewpoint(Span<const streaming::StreamingViewpoint> viewpoints, uint64 w
 
     return false;
 }
-
-} // namespace
 
 bool TextureStreamer::HasReached(const TextureRow& row, uint64 serial,
                                  uint32& wantedMips) const noexcept {
@@ -56,13 +53,21 @@ bool TextureStreamer::IsUseSettled(UseRow& use, const UserRow& user) const noexc
         return true;
     }
 
+    // 정해진 크기로 그리는 쓰임은 그 크기까지만 본다. 다른 쓰임이 바라는 더 큰 mip은 기다리지
+    // 않는다.
+    if (const uint32 kept = KeptMipsOf(*row);
+        use.kind == TextureUseKind::FixedSize &&
+        kept >= UsefulMips(*row, use, row->desc.plan.mipCount)) {
+        return true;
+    }
+
     // 계산이나 전송이 메모리가 모자라 멈췄으면 언제 올라올지 모른다.
     const bool isShort =
         shortTicks_ != 0 || deviceLost_ || (planFailureLogged_ && FixedTarget(*row) == 0);
     return isShort || HasReached(*row, user.usesSerial, use.wantedMips);
 }
 
-bool TextureStreamer::SettleUses(const UserRow& user) noexcept {
+bool TextureStreamer::SettleUses(UserRow& user) noexcept {
     bool settled = true;
     for (uint32 index = user.firstUse; index != NoIndex;) {
         UseRow& use = uses_.ElementAt(index);
@@ -71,7 +76,21 @@ bool TextureStreamer::SettleUses(const UserRow& user) noexcept {
         index = use.nextOfUser;
     }
 
+    if (settled && user.settling) {
+        user.settling = false;
+        user.sharper = HasSharperTextures(user);
+        sharperRevision_ += user.sharper ? 1u : 0u;
+    }
+
     return settled;
+}
+
+void TextureStreamer::WatchUser(uint32 user) noexcept {
+    // 자리는 사용자를 더할 때 잡아 두었다.
+    if (UserRow& row = users_.ElementAt(user); !row.watched) {
+        row.watched = true;
+        (void)watchedUsers_.TryPushBack(TextureUserId{users_.HandleAt(user)});
+    }
 }
 
 bool TextureStreamer::IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept {
@@ -97,11 +116,7 @@ bool TextureStreamer::IsUserSettled(TextureUserId user, TextureUserId replaced) 
     }
 
     // 결정은 계산과 계산 사이에만 읽을 수 있고, 그것은 Tick 안이다. 거기서 견준다.
-    if (!row->watched) {
-        row->watched = true;
-        (void)watchedUsers_.TryPushBack(user);
-    }
-
+    WatchUser(user.slot.index);
     return false;
 }
 
@@ -114,7 +129,7 @@ void TextureStreamer::SettleWatchedUsers() noexcept {
             continue;
         }
 
-        if (SettleUses(*row)) {
+        if (SettleUses(*row) && !row->sharper) {
             row->watched = false;
             continue;
         }
@@ -227,7 +242,7 @@ uint32 TextureStreamer::SettlingTextures() const noexcept {
                      : 0u;
     }
 
-    return count;
+    return count + FixedSizeUsersLeft();
 }
 
 uint32 TextureStreamer::SettlingTextures(uint32 world) const noexcept {
@@ -237,7 +252,7 @@ uint32 TextureStreamer::SettlingTextures(uint32 world) const noexcept {
         count += watch != nullptr && (watch->world == Anywhere || watch->world == world) ? 1u : 0u;
     }
 
-    return count;
+    return count + FixedSizeUsersLeft(world);
 }
 
 uint64 TextureStreamer::SettledRevisionOf(AssetId texture) const noexcept {

@@ -71,6 +71,7 @@ PlannedViewpoint PlanViewpoint(const StreamingViewpoint& viewpoint,
 void ClearDemand(PlannedTexture& texture) noexcept {
     texture.hiddenSize = 0.0;
     texture.visibleSize = 0.0;
+    texture.fixedSize = 0.0;
     texture.unseenFrames = detail::NeverSeenFrames;
     texture.unsizedUnseenFrames = detail::NeverSeenFrames;
     texture.useCount = 0;
@@ -656,6 +657,11 @@ void ResidencyPlanner::AddDemand(PlannedTexture& texture, const UseDemand& deman
     texture.loadsFully = texture.loadsFully || demand.loadsFully;
     if (!demand.measured) {
         texture.hasUnmeasuredUse = true;
+        return;
+    }
+
+    if (demand.kind == StreamingUseKind::FixedSize) {
+        texture.fixedSize = math::Max(texture.fixedSize, demand.visibleSize);
         return;
     }
 

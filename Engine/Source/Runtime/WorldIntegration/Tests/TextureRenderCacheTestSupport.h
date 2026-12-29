@@ -18,6 +18,9 @@ namespace rocks::texture_cache_test {
 inline constexpr uint32 Side = 4;
 inline constexpr uint32 MipCount = 3;
 inline constexpr uint32 ResidentTailMips = 2;
+// 스트리밍 시험의 큰 텍스처다. 16 × 16은 mip이 다섯이고, 작은 둘이 꼬리다.
+inline constexpr uint32 LargeSide = 16;
+inline constexpr uint32 LargeMips = 5;
 inline constexpr uint32 Mip0Bytes = Side * Side * 4;
 // 꼬리: mip 1(2×2 = 16 byte) 오프셋 0, mip 2(1×1 = 4 byte) 오프셋 16(16 byte 정렬). 배열과 3D는
 // slice 수와 깊이만큼 길다(TailOffsetOf, TailBytesOf).

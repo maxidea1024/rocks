@@ -29,7 +29,8 @@ struct TextureUseHandle {
 enum class StreamingUseKind : uint8 {
     // 크기 = texelFactor × 화면 크기 ÷ bounds까지의 거리다. 보통의 메시가 쓴다.
     Distance,
-    // 거리와 상관없이 texelFactor가 곧 필요한 크기(texel)다. 지형 heightmap이 쓴다.
+    // 거리와 상관없이 texelFactor가 곧 필요한 크기(texel)다. 가상 텍스처의 페이지처럼 정해진 크기로
+    // 그리는 곳이 쓴다. 텍스처의 assetScale을 곱하지 않는다.
     FixedSize,
     // 모든 mip이 필요하다. 밀도나 표본 배율을 모르는 메시가 쓴다. 화면에 보이는지는 올리고 깎는
     // 순서만 정한다.

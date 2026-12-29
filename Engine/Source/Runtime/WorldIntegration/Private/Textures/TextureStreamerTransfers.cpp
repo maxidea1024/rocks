@@ -49,6 +49,7 @@ void TextureStreamer::CollectTransfers() noexcept {
         }
 
         row->transferring = false;
+        const uint32 previousMips = row->residentMips;
         row->residentMips = result.residentMips;
         row->requestedMips = result.residentMips;
         if (result.error == ErrorCode::None) {
@@ -70,6 +71,7 @@ void TextureStreamer::CollectTransfers() noexcept {
             (void)FailTransfer(index, result.targetMips, result.error);
         }
 
+        NoteFixedSizeMips(*row, previousMips);
         UpdateTarget(index);
     }
 }

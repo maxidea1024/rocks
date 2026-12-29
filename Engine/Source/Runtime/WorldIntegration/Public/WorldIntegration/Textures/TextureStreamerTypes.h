@@ -132,14 +132,20 @@ enum class TextureUseKind : uint8 {
     Measured,
     // 크기를 재지 못한다. 관찰 지점과 상관없이 모든 mip을 요구한다. 보이는지는 올리고 깎는 순서만
     // 정한다.
-    FullMips
+    FullMips,
+    // 관찰 지점과 상관없이 texelFactor가 곧 필요한 크기(긴 변의 texel)다. 가상 텍스처의 페이지처럼
+    // 정해진 해상도로 한 번 그려 두는 곳이 쓴다. 늘 보이는 것으로 친다. 화면의 쓰임과 합치지 않고
+    // 따로 적는다. 이런 쓰임이 있는 사용자는 TextureUseRecorder::TakeSharperTextures로 다시 그릴
+    // 때를 안다.
+    FixedSize
 };
 
 // 컴포넌트 하나가 쓰는 텍스처 하나다.
 struct TextureUse {
     AssetId texture;
     // UV 밀도 × 객체 scale ÷ 표본 배율이다(ResidencyTypes.h의 TextureUseDesc::texelFactor).
-    // Measured이면 0보다 큰 유한 값이어야 한다. 다른 종류에서는 보지 않는다.
+    // FixedSize이면 필요한 texel 수이고, 모든 mip이 필요하면 float의 최댓값을 넣는다. 두 종류에서는
+    // 0보다 큰 유한 값이어야 한다. 다른 종류에서는 보지 않는다.
     float texelFactor = 0.0f;
     TextureUseKind kind = TextureUseKind::Measured;
 };

@@ -17,20 +17,21 @@ using render::RenderHandle;
 using render::RenderLaneMode;
 using render::RenderStreamPriority;
 
-constexpr uint32 AllMips = 7;
+constexpr uint32 LimitMips = 7;
 constexpr uint32 SmallMips = 5;
 // 64×64 RGBA8의 위쪽 mip 둘(64×64, 32×32)이다.
 constexpr uint64 NewMipBytes = (64 * 64 + 32 * 32) * 4;
 
 struct LimitRig : TransferRig {
     LimitRig() noexcept
-        : TransferRig(RenderLaneMode::Inline), full(TextureOf(64, 64, AllMips)), source(allocator) {
+        : TransferRig(RenderLaneMode::Inline), full(TextureOf(64, 64, LimitMips)),
+          source(allocator) {
         source.immediate = true;
     }
 
     MipTransferDesc Grow(RenderStreamPriority priority = RenderStreamPriority::Low) noexcept {
         MipTransferDesc desc =
-            TransferOf(AddTexture(full, SmallMips), full, SmallMips, AllMips, &source);
+            TransferOf(AddTexture(full, SmallMips), full, SmallMips, LimitMips, &source);
         desc.priority = priority;
         return desc;
     }
@@ -139,15 +140,15 @@ TEST(MipTransferLimits_ShrinksAreNotCounted) {
     const MipTransferHandle first = rig.Begin(rig.Grow());
     rig.Begin(rig.Grow());
     for (uint32 index = 0; index < 3; ++index) {
-        const RenderHandle handle = rig.AddTexture(rig.full, AllMips);
-        rig.Begin(TransferOf(handle, rig.full, AllMips, SmallMips, nullptr));
+        const RenderHandle handle = rig.AddTexture(rig.full, LimitMips);
+        rig.Begin(TransferOf(handle, rig.full, LimitMips, SmallMips, nullptr));
     }
 
     CHECK(rig.Frame() == 4);
     uint32 grown = 0;
     for (const MipTransferResult& result : rig.results) {
-        grown += result.residentMips == AllMips ? 1u : 0u;
-        CHECK(result.residentMips != AllMips || result.transfer == first);
+        grown += result.residentMips == LimitMips ? 1u : 0u;
+        CHECK(result.residentMips != LimitMips || result.transfer == first);
     }
 
     CHECK(grown == 1);
@@ -225,10 +226,10 @@ TEST(MipTransferLimits_ShutdownIgnoresTheLimit) {
 // 곧 만들 텍스처는 시작할 때부터 장치가 만들 때까지 센다. 그 뒤로는 장치가 센다.
 TEST(MipTransfer_PromisedBytesEndWhenTheDeviceCounts) {
     TransferRig rig(RenderLaneMode::Thread);
-    const TextureDesc full = TextureOf(64, 64, AllMips);
+    const TextureDesc full = TextureOf(64, 64, LimitMips);
     MipSource source(rig.allocator);
     MipTransferDesc desc =
-        TransferOf(rig.AddTexture(full, SmallMips), full, SmallMips, AllMips, &source);
+        TransferOf(rig.AddTexture(full, SmallMips), full, SmallMips, LimitMips, &source);
     desc.textureBytes = graphics::TextureDataBytes(full);
     const uint64 before = rig.device.QueryMemoryUsage().streamedTextureBytes;
     REQUIRE(rig.queue.Begin(desc));
@@ -284,12 +285,12 @@ TEST(MipTransfer_PromisedBytesReturnAfterAFailure) {
 TEST(MipTransfer_RequestedReclaimFreesTheOldTexture) {
     for (const RenderLaneMode mode : BothModes) {
         TransferRig rig(mode);
-        const TextureDesc full = TextureOf(64, 64, AllMips);
+        const TextureDesc full = TextureOf(64, 64, LimitMips);
         MipSource source(rig.allocator);
         source.immediate = true;
         const RenderHandle handle = rig.AddTexture(full, SmallMips);
         rig.device.HoldCompletions(true);
-        REQUIRE(rig.queue.Begin(TransferOf(handle, full, SmallMips, AllMips, &source)));
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, SmallMips, LimitMips, &source)));
         REQUIRE(rig.queue.Update(rig.results));
         rig.PassLane();
         REQUIRE(rig.queue.Update(rig.results));

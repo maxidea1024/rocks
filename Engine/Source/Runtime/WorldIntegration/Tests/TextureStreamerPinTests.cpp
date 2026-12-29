@@ -13,13 +13,6 @@ namespace texture_streamer_pin_tests_file {
 
 namespace {
 
-constexpr uint32 AllMips = 11;
-constexpr uint32 TailMips = 4;
-
-uint64 BytesOf(uint32 mips) noexcept {
-    return streaming::residency_test::SquareTexture(AllMips, TailMips, 4).BytesFor(mips);
-}
-
 // 텍스처 하나는 다 올리고, 나머지 others개는 꼬리만 올릴 수 있는 풀이다.
 void UsePoolForOne(StreamerRig& rig, uint32 others) noexcept {
     rig.settings.marginBytes = 0;
@@ -32,10 +25,6 @@ TexturePinId PinOf(StreamerRig& rig, const TexturePinDesc& desc) noexcept {
     auto pin = rig.streamer.Pin(desc);
     CHECK(pin);
     return pin ? pin.Value() : TexturePinId{};
-}
-
-TexturePinState StateOf(const StreamerRig& rig, TexturePinId pin) noexcept {
-    return rig.streamer.PinStatus(pin).state;
 }
 
 } // namespace

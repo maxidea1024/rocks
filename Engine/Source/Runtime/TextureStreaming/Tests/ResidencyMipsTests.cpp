@@ -471,15 +471,15 @@ TEST(TextureStreaming_AssetScaleAndLowResolution) {
     StreamingTextureDesc desc = SquareTexture(11);
     desc.assetScale = 0.71f;
     const auto texture = fixture.Add(desc);
-    // 513 × 0.71 = 364 → mip 10. 계수가 없으면 11이다. 숨은 축소를 막으려고 고정 크기를 쓴다.
-    const auto use = fixture.Use(texture, FixedUse(513.0f));
+    // 513 × 0.71 = 364 → mip 10. 계수가 없으면 11이다. 모든 것이 보이므로 숨은 축소는 없다.
+    const auto use = fixture.Use(texture, UseToward(Front, 513.0f));
     CHECK(fixture.Ideal(texture) == 10);
     CHECK(!fixture.Get(texture).looksLowResolution);
     // 최대 1024의 1.42배가 문턱이다.
-    REQUIRE(fixture.planner.UpdateUse(use, FixedUse(1450.0f)));
+    REQUIRE(fixture.planner.UpdateUse(use, UseToward(Front, 1450.0f)));
     fixture.Run();
     CHECK(!fixture.Get(texture).looksLowResolution);
-    REQUIRE(fixture.planner.UpdateUse(use, FixedUse(1460.0f)));
+    REQUIRE(fixture.planner.UpdateUse(use, UseToward(Front, 1460.0f)));
     fixture.Run();
     CHECK(fixture.Get(texture).looksLowResolution);
 
@@ -492,6 +492,38 @@ TEST(TextureStreaming_AssetScaleAndLowResolution) {
     REQUIRE(fixture.planner.UpdateUse(loweredUse, UseToward(Front, 32.0f)));
     CHECK(fixture.Ideal(lowered) == 5);
     CHECK(fixture.Get(lowered).looksLowResolution);
+}
+
+// 정해진 크기로 그리는 곳은 assetScale 없이 그 크기를 그대로 받는다. 거리로 잰 기록과는 큰 쪽이
+// 듣는다. 화면에서 저해상도로 보이는지는 거리로 잰 기록만 정한다.
+TEST(TextureStreaming_FixedSizeIsNotScaled) {
+    Fixture fixture;
+    StreamingTextureDesc desc = SquareTexture(11);
+    desc.assetScale = 0.6f;
+    const auto texture = fixture.Add(desc);
+    const auto fixed = fixture.Use(texture, FixedUse(256.0f));
+    CHECK(fixture.Ideal(texture) == 9);
+    // 관찰 지점이 없어도, 다른 곳을 보아도 같다.
+    fixture.Look(Back, 1000);
+    CHECK(fixture.Get(texture).visibleMips == 9);
+
+    fixture.view.frustum = {};
+    const auto seen = fixture.Use(texture, UseToward(Front, 400.0f));
+    CHECK(fixture.Ideal(texture) == 9);
+    REQUIRE(fixture.planner.UpdateUse(seen, UseToward(Front, 800.0f)));
+    CHECK(fixture.Ideal(texture) == 10);
+    REQUIRE(fixture.planner.UpdateUse(fixed, FixedUse(NumericLimits<float>::Max())));
+    CHECK(fixture.Ideal(texture) == 11);
+    CHECK(!fixture.Get(texture).looksLowResolution);
+    REQUIRE(fixture.planner.RemoveUse(seen));
+    fixture.input.viewpoints = {};
+    CHECK(fixture.Ideal(texture) == 11);
+}
+
+TEST(TextureStreaming_MipsForSizeOfATexture) {
+    const StreamingTextureDesc desc = SquareTexture(11, 4);
+    CHECK(desc.MipsForSize(512.0) == 10 && desc.MipsForSize(513.0) == 11);
+    CHECK(desc.MipsForSize(4096.0) == 11 && desc.MipsForSize(1.0) == 4);
 }
 
 TEST(TextureStreaming_TerrainAndForcedAreNotScaledDown) {

@@ -83,6 +83,10 @@ void ResidencyPlanner::PlanTexture(PlannedTexture& texture) const noexcept {
         visibleSize *= desc.assetScale;
     }
 
+    // 정해진 크기로 그리는 곳은 그 크기가 그대로 필요하다. 늘 보이는 것으로 친다.
+    hiddenSize = math::Max(hiddenSize, texture.fixedSize);
+    visibleSize = math::Max(visibleSize, texture.fixedSize);
+
     // 크기를 정하지 않는 기록만 있으면 보이는지만으로 정한다.
     const bool unsizedOnly = texture.useCount != 0 && !texture.hasSizedUse;
     if (unsizedOnly && texture.unsizedUnseenFrames != detail::NeverSeenFrames) {

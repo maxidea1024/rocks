@@ -10,18 +10,6 @@ namespace texture_streaming_budget_tests_file {
 using namespace rocks::streaming;
 using namespace rocks::streaming::residency_test;
 
-namespace {
-
-// 여유분 없이 풀 바이트를 그대로 예산으로 쓰는 설정이다.
-ResidencySettings PoolOf(uint64 bytes) noexcept {
-    ResidencySettings settings;
-    settings.poolBytes = bytes;
-    settings.marginBytes = 0;
-    return settings;
-}
-
-} // namespace
-
 TEST(TextureStreaming_BudgetDropsLowestPriorityFirst) {
     Fixture fixture;
     const StreamingTextureDesc desc = SquareTexture(11, 1);

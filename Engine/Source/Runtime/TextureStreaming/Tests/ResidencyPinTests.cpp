@@ -11,15 +11,6 @@ using namespace rocks::streaming::residency_test;
 
 namespace {
 
-constexpr uint32 AllMips = 11;
-
-ResidencySettings PoolOf(uint64 bytes) noexcept {
-    ResidencySettings settings;
-    settings.poolBytes = bytes;
-    settings.marginBytes = 0;
-    return settings;
-}
-
 // pins를 넣고 계산한 뒤 답을 준다.
 Span<const ResidencyPinResult> RunPins(Fixture& fixture, Span<const ResidencyPin> pins) noexcept {
     fixture.input.pins = pins;

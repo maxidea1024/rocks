@@ -12,19 +12,6 @@ namespace texture_streamer_admission_tests_file {
 
 namespace {
 
-constexpr uint32 AllMips = 11;
-constexpr uint32 TailMips = 4;
-
-// RGBA8 정사각 텍스처의 작은 mip mips개가 차지하는 바이트다.
-constexpr uint64 BytesOf(uint32 mips) noexcept {
-    uint64 bytes = 0;
-    for (uint32 mip = 0; mip < mips; ++mip) {
-        bytes += (uint64{4} << mip) << mip;
-    }
-
-    return bytes;
-}
-
 // 여유분을 빼면 bytes가 남는 풀이다.
 uint64 PoolFor(const StreamerRig& rig, uint64 bytes) noexcept {
     return bytes + rig.settings.marginBytes;

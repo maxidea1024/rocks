@@ -10,17 +10,6 @@ namespace texture_streaming_memory_limit_tests_file {
 using namespace rocks::streaming;
 using namespace rocks::streaming::residency_test;
 
-namespace {
-
-constexpr uint32 AllMips = 11;
-constexpr uint32 TailMips = 4;
-
-bool FailsWith(const Result<void>& result, ErrorCode error) noexcept {
-    return !result && result.Error() == error;
-}
-
-} // namespace
-
 // 만들 자리가 없던 크기에는 예산도 주지 않는다. 남는 예산은 다른 텍스처가 쓴다.
 TEST(TextureStreaming_MemoryLimitStopsGrowth) {
     Fixture fixture;

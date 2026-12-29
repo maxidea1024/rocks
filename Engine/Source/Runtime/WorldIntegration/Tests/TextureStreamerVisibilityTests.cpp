@@ -16,8 +16,6 @@ using streaming::residency_test::Back;
 using streaming::residency_test::Front;
 
 constexpr uint32 OtherWorld = 7;
-constexpr uint32 AllMips = 11;
-constexpr uint32 TailMips = 4;
 // 이 배율이면 1 cm 앞의 물체가 모든 mip을 요구한다.
 constexpr float FullFactor = 1024.0f;
 // 절두체 평면을 이만큼 앞으로 밀면 1 cm 앞의 물체가 밖이다.
