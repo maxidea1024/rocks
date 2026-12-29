@@ -28,8 +28,9 @@ struct ObjectAccessContext;
 //   }
 //
 // 오류: port null·mesh.mesh가 있는데 mesh.names null InvalidArgument, port class가
-// SkeletalMeshPort가 아님 TypeMismatch, 빌리기·이름표 lease 오류, 할당 실패(그때 out에는 앞
-// 문제까지만 있다).
+// SkeletalMeshPort가 아님 TypeMismatch, 빌리기·이름표 lease 오류, 메시 pool 찾기의 NotFound 밖
+// 오류(ShuttingDown 등), 필터 뼈를 원본 LOD로 볼 때 메시 뼈 계층이 불변식을 어김
+// (ValidateBoneHierarchy의 오류), 할당 실패(오류 때 out에는 앞 문제까지만 있다).
 // 스레드: registry와 메시 Registry 소유 스레드다.
 ROCKS_ENGINEPLUME_API Result<void>
 SkeletalMeshPortIssues(ObjectRegistry& registry, const ObjectAccessContext& access,

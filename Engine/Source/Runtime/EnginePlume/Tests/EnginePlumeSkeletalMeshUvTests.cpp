@@ -25,6 +25,7 @@
 
 #include "../Private/PlumeMeshUvMapping.h"
 #include "../Private/PlumeUvMappingCache.h"
+#include "../Private/PlumeUvLookupRows.h"
 #include "../Private/PlumeUvTriangleSearch.h"
 #include "../Private/SkeletalMeshPortNames.h"
 #include "EnginePlumeSkeletalMeshScene.h"
@@ -388,6 +389,24 @@ TEST(EnginePlumeSkeletalMeshUv_EndToEndAnimated) {
         CHECK(Lookup(found, 1, 1, Vec3(0.25f, 0.5f, 0.25f)));
         CHECK(Lookup(found, 2, 0, Vec3(0.25f, 0.25f, 0.5f)));
     }
+}
+
+// 찾기 결과 무게중심을 float로 줄일 때(PUD385): float 범위 밖 유한 값은 ±최대 float, 범위 안 값은
+// 그대로 줄인 값과 bit가 같고, ±inf와 NaN은 그대로다(UE와 같은 정의된 변환).
+TEST(EnginePlumeSkeletalMeshUv_BaryToFloat) {
+    const double finiteMax = NumericLimits<double>::Max();
+    const double infinity = finiteMax * 2.0;
+    const float floatMax = NumericLimits<float>::Max();
+    CHECK(PlumeUvBaryToFloat(1e300) == floatMax);
+    CHECK(PlumeUvBaryToFloat(-1e300) == -floatMax);
+    CHECK(PlumeUvBaryToFloat(finiteMax) == floatMax);
+    CHECK(PlumeUvBaryToFloat(static_cast<double>(floatMax)) == floatMax);
+    CHECK(PlumeUvBaryToFloat(0.25) == 0.25f);
+    CHECK(PlumeUvBaryToFloat(-3.5e38) == -floatMax);
+    CHECK(PlumeUvBaryToFloat(1.0 / 3.0) == static_cast<float>(1.0 / 3.0));
+    CHECK(PlumeUvBaryToFloat(infinity) > floatMax);
+    CHECK(PlumeUvBaryToFloat(-infinity) < -floatMax);
+    CHECK(math::IsNaN(PlumeUvBaryToFloat(infinity - infinity)));
 }
 
 // uvSetIndex가 LOD UV 채널 수 이상이거나 음수면 인스턴스마다 Warning 한 번·매핑 없음이다(UE는

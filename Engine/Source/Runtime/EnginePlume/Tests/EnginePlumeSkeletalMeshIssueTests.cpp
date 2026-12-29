@@ -8,6 +8,7 @@
 #include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -34,9 +35,10 @@
 #include "EnginePlumeSkeletalMeshWorld.h"
 
 // PU8g4e SkeletalMesh 포트 문제 판정 시험이다(Docs/Design/Plume/09-DataPorts/
-// 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.9절): 여섯 종류의 조건·차례·detail, 편집 데이터
-// (원본 LOD)와 쿠킹 렌더 데이터 두 길, 포트 pool과 다른 메시 pool의 이름 비교, 가상 뼈(PUD384),
-// 메시 없음은 내용 항목을 건너뜀, 오류(null·names 없음·다른 class·할당 실패).
+// 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.9절): 여섯 종류의 조건·차례·detail·고정 값, 편집
+// 데이터(원본 LOD)와 쿠킹 렌더 데이터 두 길과 그 우선 규칙, 원본 LOD 범위 밖 영역, 포트 pool과 다른
+// 메시 pool의 이름 비교(대소문자 무시), 가상 뼈(PUD384 — 두 길), 메시 없음은 내용 항목을 건너뜀,
+// 오류(null·names 없음·다른 class·손상된 뼈 계층·모든 할당 실패 자리).
 namespace engine_plume_skeletal_mesh_issue_tests_file {
 
 using namespace rocks;
@@ -48,16 +50,18 @@ constexpr uint64 IssueContextHigh = 0x504c534953535545ull;
 constexpr uint64 IssueMeshPackage = 81;
 constexpr uint64 IssueSkeletonPackage = 82;
 
-// 메시 뼈다: root → spine → arm, root → leg. 원본 LOD 1이 spine(과 자식 arm)을 뺀다.
+// 메시 뼈다: root → spine → arm, root → leg. 원본 LOD 1이 spine(과 자식 arm)을 뺀다. 기준 pose는
+// 단위 변환이다(판정이 원본 LOD 길에서 ValidateBoneHierarchy로 계층을 검증한다).
 constexpr StringView IssueBones[] = {"root", "spine", "arm", "leg"};
 constexpr int32 IssueParents[] = {NoParentBone, 0, 1, 0};
-// 영역(이름, 원본 lodIndex)이다. Far는 −1(마지막 원본 LOD = 2)이다.
+// 영역(이름, 원본 lodIndex)이다. Far는 −1(마지막 원본 LOD = 2)이다. Beyond(3)·Below(−2)는 원본
+// LOD 범위 밖이다(쿠킹이 lod −1로 둔다).
 struct IssueRegion {
     StringView name;
     int32 lodIndex;
 };
-constexpr IssueRegion IssueRegions[] = {
-    {"Body", 0}, {"Arms", 0}, {"Mid", 1}, {"Far", -1}, {"Last", 2}};
+constexpr IssueRegion IssueRegions[] = {{"Body", 0}, {"Arms", 0},   {"Mid", 1},   {"Far", -1},
+                                        {"Last", 2}, {"Beyond", 3}, {"Below", -2}};
 constexpr usize IssueSourceLods = 3;
 constexpr usize IssueBoneCount = sizeof(IssueBones) / sizeof(IssueBones[0]);
 constexpr usize IssueRegionCount = sizeof(IssueRegions) / sizeof(IssueRegions[0]);
@@ -100,7 +104,8 @@ struct IssueScene {
                 BoneInfo bone(rig.allocator);
                 bone.name = MeshName(IssueBones[index]);
                 bone.parentIndex = IssueParents[index];
-                if (bone.name.IsNone() || !value.bones.bones.TryPushBack(Move(bone))) {
+                if (bone.name.IsNone() || !value.bones.bones.TryPushBack(Move(bone)) ||
+                    !value.bones.referencePose.TryPushBack(Transform())) {
                     return false;
                 }
             }
@@ -146,8 +151,10 @@ struct IssueScene {
         return true;
     }
 
-    // 쿠킹 데이터: 렌더 LOD 둘(requiredBones {root, spine, arm, leg}·{root, leg})과 영역 다섯의
-    // 쿠킹 값(원본 LOD 1이 빠져 Mid가 렌더 LOD 0 — Body·Mid 함께 쓸 수 있음, Arms는 삼각형 없음).
+    // 쿠킹 데이터: 렌더 LOD 둘(requiredBones {root, spine, arm, leg}·{root, leg})과 영역 일곱의
+    // 쿠킹 값이다. 원본 LOD 1이 빠지면 쿠킹 MapLodWith가 원본 1·2를 렌더 1로 옮긴다(Mid·Far·Last가
+    // 렌더 LOD 1 — 원본 번호로는 다른 Mid·Last를 함께 씀). Arms는 삼각형 없음, Beyond·Below는 lod
+    // −1.
     bool UseCookedData() noexcept {
         return EditMesh([&](SkeletalMesh& value) noexcept {
             const uint16 required[2][4] = {{0, 1, 2, 3}, {0, 3, 0, 0}};
@@ -165,8 +172,9 @@ struct IssueScene {
                 }
             }
 
-            const int32 cookedLods[IssueRegionCount] = {0, 0, 0, 1, 1};
-            const bool hasTriangles[IssueRegionCount] = {true, false, true, true, true};
+            const int32 cookedLods[IssueRegionCount] = {0, 0, 1, 1, 1, -1, -1};
+            const bool hasTriangles[IssueRegionCount] = {true, false, true, true,
+                                                         true, false, false};
             for (usize index = 0; index < IssueRegionCount; ++index) {
                 SkeletalMeshRegionSampling cooked(rig.allocator);
                 cooked.lod = cookedLods[index];
@@ -322,17 +330,31 @@ TEST(EnginePlumeSkeletalMeshIssue_RegionsEditorData) {
     REQUIRE(lastAndMid.ok);
     REQUIRE(lastAndMid.issues.Size() == 1);
     CHECK(lastAndMid.Is(0, Kind::SamplingRegionsUnusable, "Far, Mid"));
+
+    const Judged midAndLast = Judge(scene, {.regions = {"Mid", "Last"}}, found);
+    REQUIRE(midAndLast.ok);
+    REQUIRE(midAndLast.issues.Size() == 1);
+    CHECK(midAndLast.Is(0, Kind::SamplingRegionsUnusable, "Mid, Last"));
+
+    // 원본 LOD 범위 밖 lodIndex는 하나만 있어도 쓸 수 없다(초기화가 NoTriangles로 실패).
+    for (const StringView outside : {StringView("Beyond"), StringView("Below")}) {
+        const Judged alone = Judge(scene, {.regions = {outside}}, found);
+        REQUIRE(alone.ok);
+        REQUIRE(alone.issues.Size() == 1);
+        CHECK(alone.Is(0, Kind::SamplingRegionsUnusable, outside));
+    }
 }
 
 // 영역(쿠킹 데이터): 쿠킹 lod(렌더 번호)로 비교하고(원본 LOD가 달라도 렌더 LOD가 같으면 함께
-// 씀), 쿠킹 삼각형이 없는 영역은 하나만 있어도 쓸 수 없다.
+// 씀), 쿠킹 삼각형이 없는 영역은 하나만 있어도 쓸 수 없다. 쿠킹 영역 표가 메시 영역 표와 길이가
+// 다르면(낡은 쿠킹 값) 모든 영역을 원본 lodIndex로 본다(전부 아니면 전무).
 TEST(EnginePlumeSkeletalMeshIssue_RegionsCookedData) {
     IssueScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.UseCookedData());
     const SkeletalMeshPortIssueMesh found = scene.Found();
 
-    const Judged together = Judge(scene, {.regions = {"Body", "Mid"}}, found);
+    const Judged together = Judge(scene, {.regions = {"Mid", "Last"}}, found);
     REQUIRE(together.ok);
     CHECK(together.issues.IsEmpty());
 
@@ -341,10 +363,29 @@ TEST(EnginePlumeSkeletalMeshIssue_RegionsCookedData) {
     REQUIRE(empty.issues.Size() == 1);
     CHECK(empty.Is(0, Kind::SamplingRegionsUnusable, "Arms"));
 
-    const Judged apart = Judge(scene, {.regions = {"Body", "Far"}}, found);
+    const Judged apart = Judge(scene, {.regions = {"Body", "Mid"}}, found);
     REQUIRE(apart.ok);
     REQUIRE(apart.issues.Size() == 1);
-    CHECK(apart.Is(0, Kind::SamplingRegionsUnusable, "Body, Far"));
+    CHECK(apart.Is(0, Kind::SamplingRegionsUnusable, "Body, Mid"));
+
+    const Judged beyond = Judge(scene, {.regions = {"Beyond"}}, found);
+    REQUIRE(beyond.ok);
+    REQUIRE(beyond.issues.Size() == 1);
+    CHECK(beyond.Is(0, Kind::SamplingRegionsUnusable, "Beyond"));
+
+    // 영역을 하나 더해 쿠킹 표가 짧아지면 원본 lodIndex 길이다: Arms(원본 0)도 Body와 함께 쓴다.
+    const Judged cookedEmpty = Judge(scene, {.regions = {"Body", "Arms"}}, found);
+    REQUIRE(cookedEmpty.ok);
+    REQUIRE(cookedEmpty.issues.Size() == 1);
+    CHECK(cookedEmpty.Is(0, Kind::SamplingRegionsUnusable, "Body, Arms"));
+    REQUIRE(scene.EditMesh([&](SkeletalMesh& value) noexcept {
+        SkeletalMeshSamplingRegion extra(scene.rig.allocator);
+        extra.name = scene.MeshName("Extra");
+        return value.samplingRegions.TryPushBack(Move(extra)).IsOk();
+    }));
+    const Judged stale = Judge(scene, {.regions = {"Body", "Arms"}}, found);
+    REQUIRE(stale.ok);
+    CHECK(stale.issues.IsEmpty());
 }
 
 // 천: 편집 데이터면 어느 원본 LOD의 clothBindings, 쿠킹 데이터면 렌더 LOD clothSections다.
@@ -435,6 +476,105 @@ TEST(EnginePlumeSkeletalMeshIssue_FilteredBonesCookedData) {
     REQUIRE(judged.ok);
     REQUIRE(judged.issues.Size() == 1);
     CHECK(judged.Is(0, Kind::FilteredBonesLodOut, "\nspine\narm"));
+
+    // 가상 뼈도 렌더 LOD requiredBones로 본다(원본·대상 모두 남아야 함).
+    REQUIRE(scene.EditSkeleton([&](Skeleton& value) noexcept {
+        VirtualBone kept;
+        kept.name = scene.MeshName("VB leg_root");
+        kept.sourceBone = scene.MeshName("leg");
+        kept.targetBone = scene.MeshName("root");
+        VirtualBone lost;
+        lost.name = scene.MeshName("VB arm_leg");
+        lost.sourceBone = scene.MeshName("arm");
+        lost.targetBone = scene.MeshName("leg");
+        return value.virtualBones.TryPushBack(kept).IsOk() &&
+               value.virtualBones.TryPushBack(lost).IsOk();
+    }));
+    const Judged virtuals = Judge(scene, {.bones = {"VB leg_root", "VB arm_leg"}}, scene.Found());
+    REQUIRE(virtuals.ok);
+    REQUIRE(virtuals.issues.Size() == 1);
+    CHECK(virtuals.Is(0, Kind::FilteredBonesLodOut, "\nVB arm_leg"));
+}
+
+// 이름 비교는 pool 사이에서도 ASCII 대소문자를 무시한다(Name 규칙): 포트 "LEG"·"Root"는 메시
+// "leg"·"root"이고, 알릴 때는 포트 글 그대로다.
+TEST(EnginePlumeSkeletalMeshIssue_NamesIgnoreCase) {
+    IssueScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.UseEditorData());
+    const Judged judged =
+        Judge(scene, {.regions = {"BODY", "arms"}, .bones = {"LEG", "Root", "ARM"}}, scene.Found());
+    REQUIRE(judged.ok);
+    REQUIRE(judged.issues.Size() == 1);
+    CHECK(judged.Is(0, Kind::FilteredBonesLodOut, "\nARM"));
+}
+
+// 원본 LOD 길의 필터 뼈 판정은 빌린 메시의 뼈 계층을 검증한다: 부모 번호가 범위 밖이거나 자기
+// 이상이면(고리) ValidateBoneHierarchy의 오류(InvalidArgument)이고 그 뒤 항목은 내지 않는다.
+TEST(EnginePlumeSkeletalMeshIssue_CorruptHierarchy) {
+    for (const int32 parent : {7, 2}) {
+        IssueScene scene;
+        REQUIRE(scene.ready);
+        REQUIRE(scene.UseEditorData());
+        REQUIRE(scene.EditMesh([&](SkeletalMesh& value) noexcept {
+            value.bones.bones[1].parentIndex = parent;
+            return true;
+        }));
+        const Judged judged = Judge(scene, {.bones = {"arm"}}, scene.Found());
+        CHECK(!judged.ok);
+        CHECK(judged.issues.IsEmpty());
+
+        // 필터 뼈가 없으면 계층을 보지 않는다.
+        const Judged plain = Judge(scene, {}, scene.Found());
+        CHECK(plain.ok);
+    }
+}
+
+// 할당 실패: N번째 할당에서 실패시키며(1부터) 모든 자리를 지난다. 실패하면 OutOfMemory이고 out에는
+// 완성된 앞 항목만 있다(detail 할당 실패는 더한 원소를 되돌린다). 끝내 성공한 결과는 실패 없는
+// 결과와 같다.
+TEST(EnginePlumeSkeletalMeshIssue_AllocationFailures) {
+    IssueScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.UseEditorData());
+    ObjectRegistry& registry = scene.rig.world->Objects();
+    const ObjectAccessContext& access = scene.rig.world->Access();
+    auto created = registry.NewObject<SkeletalMeshPort>(access, TypeIdOf<SkeletalMeshPort>());
+    REQUIRE(created);
+    RootRef<SkeletalMeshPort> root = Move(created.Value());
+    {
+        auto writable = registry.ResolveForWrite<SkeletalMeshPort>(access, root.Handle());
+        REQUIRE(writable);
+        auto pointer = writable.Value().Get();
+        REQUIRE(pointer);
+        REQUIRE(pointer.Value()->previewMesh.TryAssign(FixedId(IssueMeshPackage), StringView()));
+        REQUIRE(PortNames(scene.rig, {"Gone"}, pointer.Value()->samplingRegions));
+        REQUIRE(PortNames(scene.rig, {"arm"}, pointer.Value()->filteredBones));
+    }
+
+    const SkeletalMeshPortIssueMesh found = scene.Found();
+    const Kind kinds[] = {Kind::MissingSamplingRegions, Kind::FilteredBonesLodOut};
+    const StringView details[] = {"Gone", "\narm"};
+    bool succeeded = false;
+    for (usize attempt = 1; attempt <= 64 && !succeeded; ++attempt) {
+        test::NFailAllocator failingAllocator(scene.rig.allocator);
+        failingAllocator.FailFromAttempt(attempt);
+        Array<SkeletalMeshPortIssue> issues(failingAllocator);
+        auto judged = SkeletalMeshPortIssues(registry, access, root.Handle(), found, issues);
+        succeeded = static_cast<bool>(judged);
+        if (!succeeded) {
+            CHECK(judged.Error() == ErrorCode::OutOfMemory);
+        }
+
+        REQUIRE(issues.Size() <= 2);
+        CHECK((succeeded ? issues.Size() == 2 : true));
+        for (usize index = 0; index < issues.Size(); ++index) {
+            CHECK(issues[index].kind == kinds[index]);
+            CHECK(issues[index].detail.View() == details[index]);
+        }
+    }
+
+    CHECK(succeeded);
 }
 
 // 차례: 여섯 종류는 SkeletalMeshPortIssueKind 차례로 나고 앞 것이 있어도 뒤 것을 본다(NoMesh와
@@ -472,6 +612,16 @@ TEST(EnginePlumeSkeletalMeshIssue_OrderAndAppend) {
     REQUIRE(issues.Size() == 2);
     CHECK(issues[0].kind == Kind::FilteredBonesLodOut);
     CHECK(issues[1].kind == Kind::NoMesh);
+}
+
+// 종류 값은 저장·표시 표가 기대는 고정 번호다(UE 항목 차례).
+TEST(EnginePlumeSkeletalMeshIssue_KindValues) {
+    CHECK(static_cast<uint8>(Kind::ClothingSampling) == 0);
+    CHECK(static_cast<uint8>(Kind::MissingSamplingRegions) == 1);
+    CHECK(static_cast<uint8>(Kind::SamplingRegionsUnusable) == 2);
+    CHECK(static_cast<uint8>(Kind::NoMesh) == 3);
+    CHECK(static_cast<uint8>(Kind::DefaultMeshUnused) == 4);
+    CHECK(static_cast<uint8>(Kind::FilteredBonesLodOut) == 5);
 }
 
 // 오류: null port·메시가 있는데 names 없음 InvalidArgument, 다른 포트 class TypeMismatch(out은

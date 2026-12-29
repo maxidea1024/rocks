@@ -18,14 +18,29 @@ namespace rocks {
 
 namespace {
 
-// text 이름(에셋 이름표)의 뼈다. 없으면 −1이다.
-int32 FindBone(const PoseSkeleton& bones, NamePool* pool, StringView text) noexcept {
+// text 이름(에셋 이름표)의 토큰이다. pool에 없으면 None이다. pool이 없거나 찾기가 NotFound 밖의
+// 오류(ShuttingDown 등)면 그 오류다(없음으로 바꾸지 않는다 — PUD350).
+Result<Name> FindPortName(NamePool* pool, StringView text) noexcept {
     if (pool == nullptr) {
-        return -1;
+        return Result<Name>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto name = pool->TryFind(text);
-    return name ? bones.FindBone(name.Value()) : -1;
+    if (!name && name.Error() == ErrorCode::NotFound) {
+        return Result<Name>::Success(Name());
+    }
+
+    return name;
+}
+
+// text 이름(에셋 이름표)의 뼈다. 없으면 −1이다.
+Result<int32> FindBone(const PoseSkeleton& bones, NamePool* pool, StringView text) noexcept {
+    auto name = FindPortName(pool, text);
+    if (!name) {
+        return Result<int32>::Failure(name.Error());
+    }
+
+    return Result<int32>::Success(name.Value().IsNone() ? -1 : bones.FindBone(name.Value()));
 }
 
 // 이름 목록 글에 이름 하나를 더한다(", " 사이).
@@ -49,7 +64,12 @@ Result<void> SkeletalMeshPortFillBones(SkeletalMeshPortInstanceData& state,
     const uint32 count = bones.BoneCount();
     state.excludedBone = -1;
     if (!settings.excludeBoneName.IsEmpty()) {
-        state.excludedBone = FindBone(bones, pool, settings.excludeBoneName.View());
+        auto excluded = FindBone(bones, pool, settings.excludeBoneName.View());
+        if (!excluded) {
+            return Result<void>::Failure(excluded.Error());
+        }
+
+        state.excludedBone = excluded.Value();
         if (state.excludedBone < 0) {
             Log::Warning(LogEnginePlume,
                          "Plume port SkeletalMeshPort of system {System} is missing bone {Bone}; "
@@ -80,7 +100,12 @@ Result<void> SkeletalMeshPortFillBones(SkeletalMeshPortInstanceData& state,
 
     String missing(allocator);
     for (const String& text : settings.filteredBones) {
-        const int32 bone = FindBone(bones, pool, text.View());
+        auto filtered = FindBone(bones, pool, text.View());
+        if (!filtered) {
+            return Result<void>::Failure(filtered.Error());
+        }
+
+        const int32 bone = filtered.Value();
         if (bone < 0) {
             if (auto added = AppendName(missing, text.View()); !added) {
                 return added;
@@ -132,10 +157,13 @@ Result<void> SkeletalMeshPortFillSockets(SkeletalMeshPortInstanceData& state,
     for (const String& text : settings.filteredSockets) {
         SkeletalMeshPortSocket socket;
         socket.local = Transform3f::Identity();
-        auto name = pool != nullptr ? pool->TryFind(text.View())
-                                    : Result<Name>::Failure(ErrorCode::NotFound);
+        auto name = FindPortName(pool, text.View());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
         bool found = false;
-        if (name) {
+        if (!name.Value().IsNone()) {
             if (!state.componentValid) {
                 const int32 bone = bones.FindBone(name.Value());
                 if (bone >= 0) {

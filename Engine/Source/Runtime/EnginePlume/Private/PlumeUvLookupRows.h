@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Error.h>
 #include <PlumeVm/PlumeVmExternal.h>
@@ -24,6 +25,25 @@ struct PlumeUvLookupSlots {
     uint32 bary = 0;
     uint32 valid = 0;
 };
+
+// double 무게중심 성분 하나를 float로 줄인다(찾기 결과 칸 — UE FVector3f(BaryCoordD)). float 범위
+// 밖 유한 값은 ±최대 float로 자른다(UE는 그대로 줄여 범위 밖이 UB다 — 넓이가 아주 작은 삼각형과 큰
+// box에서 나온다, PUD385). ±inf와 NaN은 그대로 둔다(double → float 변환이 정의된 값이고 UE와 같다).
+//
+// 사용 예: PlumeUvBaryToFloat(1e300) == NumericLimits<float>::Max().
+inline float PlumeUvBaryToFloat(double value) noexcept {
+    constexpr double Largest = static_cast<double>(NumericLimits<float>::Max());
+    constexpr double Finite = NumericLimits<double>::Max();
+    if (value > Largest && value <= Finite) {
+        return NumericLimits<float>::Max();
+    }
+
+    if (value < -Largest && value >= -Finite) {
+        return -NumericLimits<float>::Max();
+    }
+
+    return static_cast<float>(value);
+}
 
 // mapping(없으면 모든 행 −1·0·거짓)에서 Enabled 행마다 UV ± Tolerance 안 첫 삼각형을 찾는다.
 ErrorCode PlumeUvLookupAtRows(const PlumeVmExternalContext& context,

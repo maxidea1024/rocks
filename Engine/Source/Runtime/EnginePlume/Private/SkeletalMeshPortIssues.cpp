@@ -7,8 +7,9 @@
 #include "PlumePortFieldCopy.h"
 
 #include <Animation/BoneHierarchy.h>
-#include <Base/NumericLimits.h>
 #include <Animation/Skeleton.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/SkeletalMeshPort.generated.h>
@@ -32,8 +33,6 @@ using plume_port_fields::NameText;
 
 // 이름 None의 표시 글이다(UE FName None).
 constexpr StringView NoneText = "None";
-// BoneInAllLods가 모든 가상 뼈를 볼 때의 상한이다.
-constexpr usize AllVirtualBones = NumericLimits<usize>::Max();
 
 // 판정 하나의 문맥이다: 포트 pool·메시 쪽 값·결과 목록.
 struct IssueContext {
@@ -59,7 +58,8 @@ Result<void> AddIssue(Array<SkeletalMeshPortIssue>& out, SkeletalMeshPortIssueKi
 }
 
 // 포트 칸 이름 name의 글(None이면 "None")을 text에, 메시 pool의 같은 이름을 meshName에 둔다.
-// 메시 pool에 없으면(None 포함) found가 거짓이다.
+// 메시 pool에 없으면(None 포함) found가 거짓이다. 찾기의 NotFound 밖 오류(ShuttingDown 등)는
+// 돌려준다(없음으로 바꾸지 않는다 — PUD350).
 Result<void> PortNameInMesh(const IssueContext& context, Name name, String& text, Name& meshName,
                             bool& found) noexcept {
     text.Clear();
@@ -72,11 +72,14 @@ Result<void> PortNameInMesh(const IssueContext& context, Name name, String& text
         return text.TryAppend(NoneText);
     }
 
-    if (auto looked = context.found.names->TryFind(text.View())) {
-        meshName = looked.Value();
-        found = true;
+    auto looked = context.found.names->TryFind(text.View());
+    if (!looked) {
+        return looked.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                     : Result<void>::Failure(looked.Error());
     }
 
+    meshName = looked.Value();
+    found = true;
     return Result<void>::Success();
 }
 
@@ -126,8 +129,10 @@ int32 FindMeshRegion(const SkeletalMesh& mesh, Name name) noexcept {
     return -1;
 }
 
-// 영역 region의 LOD와 쓸 수 있는지다(3번 항목): 쿠킹 값이 있으면 쿠킹 lod(렌더 번호)와 삼각형
-// 있음, 없으면 원본 lodIndex(−1은 마지막 원본 LOD — 편집 데이터가 없으면 마지막 렌더 LOD).
+// 영역 region의 LOD와 쓸 수 있는지다(3번 항목): 쿠킹 영역 표가 메시 영역 표와 길이가 같으면 쿠킹
+// lod(렌더 번호)와 삼각형 있음, 아니면(에디터 패키지·낡은 쿠킹 값) 원본 lodIndex(−1은 마지막 원본
+// LOD — 편집 데이터가 없으면 마지막 렌더 LOD)다. 원본 lodIndex가 −1 미만이거나 LOD 수 이상이면
+// 쓸 수 없다(쿠킹이 lod −1로 두어 초기화가 NoTriangles로 실패한다).
 struct RegionUse {
     int32 lod = -1;
     bool empty = false;
@@ -135,7 +140,7 @@ struct RegionUse {
 
 RegionUse UseOf(const SkeletalMesh& mesh, usize region) noexcept {
     RegionUse use;
-    if (region < mesh.renderData.samplingRegions.Size()) {
+    if (mesh.renderData.samplingRegions.Size() == mesh.samplingRegions.Size()) {
         const SkeletalMeshRegionSampling& cooked = mesh.renderData.samplingRegions[region];
         use.lod = cooked.lod;
         use.empty = cooked.triangles.IsEmpty();
@@ -146,6 +151,7 @@ RegionUse UseOf(const SkeletalMesh& mesh, usize region) noexcept {
     const usize count =
         !mesh.sourceLods.IsEmpty() ? mesh.sourceLods.Size() : mesh.renderData.lods.Size();
     use.lod = lodIndex == -1 ? static_cast<int32>(count) - 1 : lodIndex;
+    use.empty = lodIndex < -1 || lodIndex >= static_cast<int32>(count);
     return use;
 }
 
@@ -204,7 +210,7 @@ Result<void> CheckRegions(const IssueContext& context, const SkeletalMeshPort& s
 }
 
 // 메시 뼈 bone이 원본 LOD lod에서 빠지는가다(그 뼈나 조상이 bonesToRemove에 있음 — UE
-// BonesToRemove는 자식도 뺀다).
+// BonesToRemove는 자식도 뺀다). 계층은 검증된 것이다(부모 번호가 자기보다 작음).
 bool RemovedIn(const BoneHierarchy& bones, const SkeletalMeshSourceLod& lod, int32 bone) noexcept {
     for (int32 at = bone; at != NoParentBone;
          at = bones.bones[static_cast<usize>(at)].parentIndex) {
@@ -247,9 +253,10 @@ bool RawBoneInAllLods(const SkeletalMesh& mesh, int32 bone) noexcept {
 }
 
 // 이름 name(메시 pool)의 뼈가 모든 LOD에 남는가다. 메시 뼈가 아니면 스켈레톤 가상 뼈 중 앞
-// virtualLimit개에서 찾아, 원본·대상 뼈가 모두 남으면 참이다(PUD384 — 가상 뼈의 원본·대상은 앞
-// 가상 뼈일 수 있고, 앞 것만 보므로 고리가 없다).
-bool BoneInAllLods(const SkeletalMeshPortIssueMesh& found, Name name, usize virtualLimit) noexcept {
+// virtualOk.Size()개에서 같은 이름의 첫 가상 뼈의 virtualOk 값이다(PUD384 — 가상 뼈의 원본·대상은
+// 앞 가상 뼈일 수 있다).
+bool BoneInAllLods(const SkeletalMeshPortIssueMesh& found, Span<const bool> virtualOk,
+                   Name name) noexcept {
     const SkeletalMesh& mesh = *found.mesh;
     const int32 bone = FindBoneIndex(mesh.bones, name);
     if (bone != NoParentBone) {
@@ -261,21 +268,45 @@ bool BoneInAllLods(const SkeletalMeshPortIssueMesh& found, Name name, usize virt
     }
 
     const Array<VirtualBone>& virtuals = found.skeleton->virtualBones;
-    const usize limit = virtualLimit < virtuals.Size() ? virtualLimit : virtuals.Size();
-    for (usize index = 0; index < limit; ++index) {
+    for (usize index = 0; index < virtualOk.Size(); ++index) {
         if (virtuals[index].name == name) {
-            return BoneInAllLods(found, virtuals[index].sourceBone, index) &&
-                   BoneInAllLods(found, virtuals[index].targetBone, index);
+            return virtualOk[index];
         }
     }
 
     return false;
 }
 
-// 6. 필터 뼈.
+// 6. 필터 뼈. 가상 뼈마다 남는지를 앞에서부터 한 번 채운다(가상 뼈 i는 앞 i개만 본다 — 사슬이
+// 길어도 가상 뼈마다 두 번 찾는다).
 Result<void> CheckFilteredBones(const IssueContext& context,
                                 const SkeletalMeshPort& settings) noexcept {
     Allocator& allocator = context.out.GetAllocator();
+    const SkeletalMesh& mesh = *context.found.mesh;
+    // 원본 LOD 길은 부모를 따라간다: 빌린 메시의 계층이 불변식을 어기면 그 오류다.
+    if (!mesh.sourceLods.IsEmpty()) {
+        if (auto valid = ValidateBoneHierarchy(mesh.bones, allocator); !valid) {
+            return valid;
+        }
+    }
+
+    Array<bool> virtualOk(allocator);
+    if (context.found.skeleton != nullptr) {
+        const Array<VirtualBone>& virtuals = context.found.skeleton->virtualBones;
+        if (auto reserved = virtualOk.TryReserve(virtuals.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const VirtualBone& bone : virtuals) {
+            const Span<const bool> earlier(virtualOk.Data(), virtualOk.Size());
+            const bool ok = BoneInAllLods(context.found, earlier, bone.sourceBone) &&
+                            BoneInAllLods(context.found, earlier, bone.targetBone);
+            // 용량은 위에서 잡았다.
+            (void)virtualOk.TryPushBack(ok);
+        }
+    }
+
+    const Span<const bool> allVirtual(virtualOk.Data(), virtualOk.Size());
     String missing(allocator);
     String text(allocator);
     for (const Name name : settings.filteredBones) {
@@ -285,7 +316,7 @@ Result<void> CheckFilteredBones(const IssueContext& context,
             return read;
         }
 
-        if (found && BoneInAllLods(context.found, meshName, AllVirtualBones)) {
+        if (found && BoneInAllLods(context.found, allVirtual, meshName)) {
             continue;
         }
 

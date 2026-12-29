@@ -240,7 +240,8 @@ bool StartsWithRandom(StringView name) noexcept {
     return name.StartsWith("Random");
 }
 
-// 이름이 name인 칸의 편집 메타다(없으면 null).
+#if ROCKS_WITH_EDITOR_DATA
+// 이름이 name인 칸의 편집 메타다(없으면 null — 편집 메타는 에디터 데이터 빌드에만 있다).
 const FieldEditorMeta* PortFieldEditor(StringView name) noexcept {
     for (const FieldSchema& field : GeneratedType<SkeletalMeshPort>::Schema().fields) {
         if (StringView(field.name.Data(), field.name.Size()) == name) {
@@ -258,6 +259,7 @@ StringView PortEnableIf(StringView name) noexcept {
                ? StringView(editor->enableIf.text.Data(), editor->enableIf.text.Size())
                : StringView();
 }
+#endif
 
 // 등록: 타입·객체 class 대응, 서술 칸(멤버 핀·인스턴스 크기·실행 flag 셋), 함수 58개의 차례·판·
 // 대상·flag(Random* 전부 UsesRandomCounter)·설명 key, 뼈·소켓·bounds 성분 수.
@@ -587,7 +589,7 @@ TEST(EnginePlumeSkeletalMeshPort_Object) {
     CHECK(withoutNames.Error() == ErrorCode::InvalidArgument);
 }
 
-// 로드 의존: Default·DefaultMeshOnly이고 기본 메시가 있을 때만 그 메시 하나(경로 그대로)다.
+#if ROCKS_WITH_EDITOR_DATA
 // 편집 조건(9.21.9절 — UE CanEditChange 2590–2606·EditCondition): 기본 메시는
 // Default·DefaultMeshOnly, 소스 Actor는 Default·Source에서만 편집하고, 제외 뼈 이름은 인라인 토글을
 // 따른다. 그 밖 모드 칸은 조건이 없다(UE도 막지 않는다).
@@ -610,7 +612,9 @@ TEST(EnginePlumeSkeletalMeshPort_EditConditions) {
     REQUIRE(actor != nullptr);
     CHECK(!actor->enableIf.ops.IsEmpty());
 }
+#endif
 
+// 로드 의존: Default·DefaultMeshOnly이고 기본 메시가 있을 때만 그 메시 하나(경로 그대로)다.
 TEST(EnginePlumeSkeletalMeshPort_LoadDependencies) {
     SkeletalMeshPort port(TestPortAllocator());
     const AssetId meshAsset{Guid{0x534b454c4d455348ull, 9}};

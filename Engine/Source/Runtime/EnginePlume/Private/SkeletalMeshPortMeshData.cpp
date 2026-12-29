@@ -56,44 +56,51 @@ struct LodChoice {
     bool allAreaWeighted = true;
 };
 
-// 메시 표본 정보에서 text 이름의 첫 영역이다(UE IndexOfRegion). 없으면 −1이다.
-int32 FindRegion(const SkeletalMesh& mesh, NamePool* pool, StringView text) noexcept {
+// 메시 표본 정보에서 text 이름의 첫 영역이다(UE IndexOfRegion). 없으면 −1이다. 이름 pool이 없거나
+// 찾기가 NotFound 밖의 오류(ShuttingDown 등)면 그 오류다(없음으로 바꾸지 않는다 — PUD350).
+Result<int32> FindRegion(const SkeletalMesh& mesh, NamePool* pool, StringView text) noexcept {
     if (pool == nullptr) {
-        return -1;
+        return Result<int32>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto name = pool->TryFind(text);
     if (!name) {
-        return -1;
+        return name.Error() == ErrorCode::NotFound ? Result<int32>::Success(-1)
+                                                   : Result<int32>::Failure(name.Error());
     }
 
     for (usize index = 0; index < mesh.samplingRegions.Size(); ++index) {
         if (mesh.samplingRegions[index].name == name.Value()) {
-            return static_cast<int32>(index);
+            return Result<int32>::Success(static_cast<int32>(index));
         }
     }
 
-    return -1;
+    return Result<int32>::Success(-1);
 }
 
 // LOD와 영역을 고른다(9.21.4절 — UE CalculateLODIndexAndSamplingRegions). regions가 null이 아니면
 // 영역 번호를 더한다. N은 0보다 크다.
-LodChoice ChooseLod(const SkeletalMesh& mesh, const SkeletalMeshPortSettings& settings,
-                    NamePool* pool, Array<int32>* regions) noexcept {
+Result<LodChoice> ChooseLod(const SkeletalMesh& mesh, const SkeletalMeshPortSettings& settings,
+                            NamePool* pool, Array<int32>* regions) noexcept {
     LodChoice choice;
     const int32 count = static_cast<int32>(mesh.renderData.lods.Size());
     if (settings.samplingRegions.IsEmpty()) {
         choice.lod = settings.wholeMeshLod == -1 ? count - 1
                                                  : math::Clamp(settings.wholeMeshLod, 0, count - 1);
-        return choice;
+        return Result<LodChoice>::Success(choice);
     }
 
     for (usize slot = 0; slot < settings.samplingRegions.Size(); ++slot) {
         choice.region = slot;
-        const int32 index = FindRegion(mesh, pool, settings.samplingRegions[slot].View());
+        auto found = FindRegion(mesh, pool, settings.samplingRegions[slot].View());
+        if (!found) {
+            return Result<LodChoice>::Failure(found.Error());
+        }
+
+        const int32 index = found.Value();
         if (index < 0) {
             choice.issue = RegionIssue::Missing;
-            return choice;
+            return Result<LodChoice>::Success(choice);
         }
 
         // 쿠킹 값이 없거나(서버 프로파일) LOD를 찾지 못한 영역은 삼각형 없음과 같은 실패다.
@@ -104,17 +111,17 @@ LodChoice ChooseLod(const SkeletalMesh& mesh, const SkeletalMeshPortSettings& se
         const int32 lod = region != nullptr ? region->lod : -1;
         if (lod < 0 || lod >= count) {
             choice.issue = RegionIssue::NoTriangles;
-            return choice;
+            return Result<LodChoice>::Success(choice);
         }
 
         if (slot > 0 && lod != choice.lod) {
             choice.issue = RegionIssue::DifferentLod;
-            return choice;
+            return Result<LodChoice>::Success(choice);
         }
 
         if (region->triangles.IsEmpty()) {
             choice.issue = RegionIssue::NoTriangles;
-            return choice;
+            return Result<LodChoice>::Success(choice);
         }
 
         choice.lod = lod;
@@ -126,7 +133,7 @@ LodChoice ChooseLod(const SkeletalMesh& mesh, const SkeletalMeshPortSettings& se
         }
     }
 
-    return choice;
+    return Result<LodChoice>::Success(choice);
 }
 
 // 뼈·소켓·bounds 함수 밖(삼각형·정점·UV)이면 CPU 정점이 필요하다(9.21.4절 메시 검사 3).
@@ -278,8 +285,13 @@ Result<int32> SkeletalMeshPortCurrentLod(AssetManager& manager,
             return;
         }
 
-        const LodChoice choice = ChooseLod(*mesh.Value(), settings, registry.Names(), nullptr);
-        lod = choice.issue == RegionIssue::None ? choice.lod : -1;
+        auto choice = ChooseLod(*mesh.Value(), settings, registry.Names(), nullptr);
+        if (!choice) {
+            resolved = Result<void>::Failure(choice.Error());
+            return;
+        }
+
+        lod = choice.Value().issue == RegionIssue::None ? choice.Value().lod : -1;
     });
     if (!read) {
         return Result<int32>::Failure(read.Error());
@@ -376,7 +388,13 @@ Result<void> SkeletalMeshPortRuntime::OpenMesh(SkeletalMeshPortInstanceData& sta
             return;
         }
 
-        const LodChoice choice = ChooseLod(mesh, settings_, pool, &state.samplingRegions);
+        auto chosen = ChooseLod(mesh, settings_, pool, &state.samplingRegions);
+        if (!chosen) {
+            filled = Result<void>::Failure(chosen.Error());
+            return;
+        }
+
+        const LodChoice& choice = chosen.Value();
         if (choice.issue != RegionIssue::None) {
             const StringView region = settings_.samplingRegions[choice.region].View();
             if (choice.issue == RegionIssue::Missing) {
