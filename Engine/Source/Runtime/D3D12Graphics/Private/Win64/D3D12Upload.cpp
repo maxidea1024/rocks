@@ -749,7 +749,7 @@ Result<bool> D3D12Device::TryReadbackLocked(ReadbackHandle handle, Span<uint8> o
     }
     const uint64 completed = fence_->GetCompletedValue();
     if (completed == D3D12FenceSource::RemovedFenceValue) {
-        timeline_.MarkLost();
+        DetectRemovedFence();
         return Result<bool>::Failure(ErrorCode::Destroyed);
     }
     if (completed < record->fenceValue) {

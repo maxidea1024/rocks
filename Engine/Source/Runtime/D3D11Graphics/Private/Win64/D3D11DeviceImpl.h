@@ -246,17 +246,23 @@ public:
     uint64 frequency = 0;
 };
 
+class D3D11Device;
+
 // fence 관찰 스레드가 제출 하나의 완료를 기다리는 경계다. 장치가 제거되면 fence 완료 값이
 // UINT64_MAX가 되어 대기가 풀린다.
 class FenceEventSource final : public FenceWaitSource {
 public:
     bool WaitSubmission(uint64 value, void* token) noexcept override;
 
+    // 손실의 이유를 남길 장치다. 관찰 스레드가 도는 동안 살아 있다.
+    D3D11Device* device = nullptr;
     ID3D11Fence* fence = nullptr;
     HANDLE event = nullptr;
 };
 
 class D3D11Device final : public Device, private CommandContext {
+    friend class FenceEventSource;
+
 public:
     explicit D3D11Device(Allocator& allocator) noexcept;
     ~D3D11Device() override;
