@@ -1,4 +1,4 @@
-# -b crew8.blend -P export.py -- out.glb : the crew with its three performances. Written by hand: helper transforms come from cloth_<role>.npz
+# -b crew8.blend -P export.py -- out.glb : the crew with its three performances. Written by hand: helper transforms come from cloth_<role>.npz and, for the vest, hug.npz
 import bpy,sys,os,json,struct,time,numpy as np
 H=os.environ['CREW_WORK']; A=sys.argv[sys.argv.index('--')+1:]; out=A[0]; PRE=A[1] if len(A)>1 else 'cloth'; O=bpy.data.objects; rig=O['Rig']; ob=O['CarrierCrew']; me=ob.data; sc=bpy.context.scene; t0=time.time(); N=1862; FPS=30
 C=np.array([[1,0,0],[0,0,1],[0,-1,0]],float)                                 # Blender (z up) to glTF (y up)
@@ -23,11 +23,11 @@ for v in me.vertices:
     g=sorted(((x.weight,gmap[x.group]) for x in v.groups if x.weight>0 and x.group in gmap),reverse=True)[:8]
     for k,(w,j) in enumerate(g): jo[v.index,k]=j; we[v.index,k]=w
 s=we.sum(1,keepdims=True); assert (s>0).all(); we/=s; print('influences',(we>0).sum(1).max(),flush=True); prims=[]
-POSE={k:v for k,v in np.load(H+'/poses.npz').items()}; assert set(map(str,POSE['bones']))=={n for n,h in zip(nm,helper) if not h}
+POSE={k:v for k,v in np.load(H+'/poses.npz').items()}; HUG=np.load(H+'/hug.npz'); assert set(map(str,POSE['bones']))=={n for n,h in zip(nm,helper) if not h}
 def world(role):    # where every bone is in every frame
     W=np.zeros((N+1,J,4,4)); K=POSE[role.lower()]; K[N]=K[0]
     for k,n in enumerate(POSE['bones']): W[:,ix[str(n)]]=K[:,k]@REST[ix[str(n)]]
-    T=np.load(f'{H}/{PRE}_{role.lower()}.npz')['T'].astype(float); T=np.concatenate([T,T[:1]]); hp=[i for i in range(J) if helper[i]]; M=np.zeros((N+1,len(hp),4,4)); M[...,:3,:]=T[:,[int(nm[i][1:]) for i in hp]]; M[...,3,3]=1; W[:,hp]=M@REST[hp]
+    T=np.load(f'{H}/{PRE}_{role.lower()}.npz')['T'].astype(float); T=np.concatenate([T,HUG[role.lower()]],1); T=np.concatenate([T,T[:1]]); hp=[i for i in range(J) if helper[i]]; M=np.zeros((N+1,len(hp),4,4)); M[...,:3,:]=T[:,[int(nm[i][1:]) for i in hp]]; M[...,3,3]=1; W[:,hp]=M@REST[hp]
     return W,hp
 # normals: a skinned normal only turns with its bones, and the cloth under an arm is crumpled in the pose of the rig, so its normal there would face away from the light once the arm is up. Each normal is the one that, turned with the bones, lies nearest to the surface over all three performances; stretched cloth, the cloth one sees, counts by its area
 tri=vi.reshape(-1,3)

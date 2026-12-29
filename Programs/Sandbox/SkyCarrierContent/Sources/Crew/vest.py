@@ -61,6 +61,8 @@ names=[g.name for g in o.vertex_groups]; W=np.zeros((nv,len(names)))
 for v in me.vertices:
     for g in v.groups: W[v.index,g.group]=g.weight
 WS=(W[:n]+W[n:Vc])/2; WS[fi]=np.linalg.solve(K[np.ix_(free,free)],-K[np.ix_(free,~free)]@WS[~free])
+# points stand in heaps where the cloth was crumpled, so weights that run smoothly from point to point still jump from one place to the next: spread them by distance, a heap counting as one point
+d2=((new[:,None]-new[None])**2).sum(2); alone=1/np.exp(-d2/(2*.004**2)).sum(1); far=np.exp(-d2[fi]/(2*.018**2))*alone; WS[fi]=far@WS/far.sum(1,keepdims=True)
 Y=X.copy(); two=np.r_[free,free]; Y[:n][fi]=(new-Dn)[fi]; Y[n:Vc][fi]=(new+Dn)[fi]; W2=W.copy(); W2[:n][fi]=WS[fi]; W2[n:Vc][fi]=WS[fi]
 ff=two[FC].any(1); Y[Vc+Ec:][ff]=Y[FC[ff]].mean(1); W2[Vc+Ec:][ff]=W2[FC[ff]].mean(1); acc=np.zeros((Ec,3)); cnt=np.zeros(Ec)
 for k in (1,3): np.add.at(acc,q[:,k]-Vc,Y[q[:,2]]); np.add.at(cnt,q[:,k]-Vc,1)
@@ -96,7 +98,7 @@ for a,b in zip(cut[:-1],cut[1:]):
                 if d<best[0]: best=(d,ix)
     if len(best)<2: print('PIPE',m,'rings: no rim of that length',[len(l) for l in loops]); continue
     ix=best[1]; away=np.linalg.norm(c-new[ix]-W1[ix]*.003,axis=1)>.006; away=np.convolve(np.pad(away,4,'wrap'),np.ones(9),'valid')>0; fr=free[ix]|away; T=c.copy(); T[~fr]+=(new-M)[ix][~fr]; seat=np.median(((c-M[ix])*W0[ix]).sum(1)[~fr&~free[ix]]); T[fr]=(new+W1*seat)[ix][fr]
-    w=len(set(ix))<m; E=lambda T:np.r_[T[-2:-1],T,T[1:2]] if w else np.r_[2*T[:1]-T[1:2],T,2*T[-1:]-T[-2:-1]]       # w: a closed line, its last ring lies on the first
+    ring=len(set(ix))<m; E=lambda T:np.r_[T[-2:-1],T,T[1:2]] if ring else np.r_[2*T[:1]-T[1:2],T,2*T[-1:]-T[-2:-1]]       # ring: a closed line, its last ring lies on the first
     for _ in range(6): e=E(T); T=np.where(fr[:,None],(e[:-2]+2*T+e[2:])/4,T)
     e=E(T); tn=unit(e[2:]-e[:-2]); off=P[a:b]-c[:,None]; k=0
     def turn(v,x,y):    # the least turn that brings x to y
@@ -111,6 +113,19 @@ for a,b in zip(cut[:-1],cut[1:]):
             z=turn(run[-1],prev,tn[k])[0]; u=unit(z); v=np.cross(tn[k],u); w=unit(off[k][0]); th=np.arctan2(w@v,w@u)
             for j,x in enumerate(run): h=th*(j+1)/(len(run)+1); x[:]=x*np.cos(h)+np.cross(tn[s+j],x)*np.sin(h)
         off[s:k]=np.array(run)
+    if ring and (np.linalg.norm(np.diff(T,axis=0),axis=1)[1:-1]<.001).sum()>3:     # rings that stand in a heap, because the rim was crumpled there, are set out evenly along the line
+        k=[0]; [k.append(j) for j in range(1,m-1) if np.linalg.norm(T[j]-T[k[-1]])>.003]; L=T[k]
+        while True:     # and the line does not double back
+            z=unit(np.roll(L,-1,0)-L); turned=(z*np.roll(z,1,0)).sum(1); j=int(np.argmin(turned))
+            if turned[j]>.5: break
+            L=np.delete(L,j,0)
+        L=np.r_[L,L[:1]]; way=np.r_[0,np.cumsum(np.linalg.norm(np.diff(L,axis=0),axis=1))]; T=np.stack([np.interp(np.linspace(0,way[-1],m),way,L[:,i]) for i in range(3)],1)
+        for _ in range(4): e=E(T); T=(e[:-2]+2*T+e[2:])/4
+        e=E(T); tn=unit(e[2:]-e[:-2]); base=turn(unit(off[0]),unit(np.cross(off[0,0],off[0,3])),tn[0]*np.sign(np.cross(off[0,0],off[0,3])@tn[0])); off=np.empty((m,10,3))
+        for j in range(m): base=turn(base,tn[max(j-1,0)],tn[j]); base=unit(base-(base@tn[j])[:,None]*tn[j]); off[j]=base*.0066
+        u=unit(off[-1,0]); v=np.cross(tn[-1],u); x=unit(off[0,0]); th=np.arctan2(x@v,x@u)
+        for j in range(m): h=th*j/(m-1); off[j]=off[j]*np.cos(h)+np.cross(tn[j],off[j])*np.sin(h)
+        rl=np.array(sorted(set(ix.tolist()))); ix=rl[np.argmin(np.linalg.norm(new[rl][None]-T[:,None],axis=2),1)]; print('PIPE set out evenly, step mm',(1000*np.linalg.norm(np.diff(T,axis=0),axis=1)[[0,m//2,-1]]).round(1),'closing twist deg',round(float(np.degrees(th))))
     Q[a:b]=T[:,None]+off; moved=np.linalg.norm(T-c,axis=1)>2e-4; rows+=[a+i for i in np.nonzero(moved)[0]]; PW[a:b]=np.r_[WS][ix]; print('PIPE',m,'rings fit mm',round(best[0]*1000,2),'seat mm',round(seat*1000,1),'relaid',int(fr.sum()),'moved',int(moved.sum()))
 pm.vertices.foreach_set('co',Q.reshape(-1).astype(np.float32)); pm.update(); put(p,np.repeat(PW,10,0),[i*10+j for i in rows for j in range(10)])
 bpy.ops.wm.save_as_mainfile(filepath=H+'/crew7c.blend'); print('SAVED',round(time.time()-t0,1))

@@ -1,4 +1,4 @@
-# -b crew7c.blend -P join.py -- : one skinned mesh with two material slots, actions kept -> crew8.blend
+# -b crew7d.blend -P join.py -- : one skinned mesh with two material slots, actions kept -> crew8.blend
 import bpy,sys,os,numpy as np
 H=os.environ['CREW_WORK']; O=bpy.data.objects; rig=O['Rig']
 CL=('Jersey','Trousers','Vest','Pockets','Piping','Gaiter','Gloves','GloveStraps','Webbing','Belt','Tape','TrouserSeams','GoggleStrap')

@@ -52,7 +52,10 @@ def stages(work):
     yield "vest", [("crew7b.blend", "vest", [])]
     yield "paint", [("crew7c.blend", "paint", [sheet, str(size), *part]) for sheet, size in SHEETS.items() for part in (PASSES[:2], PASSES[2:])]
     yield "sheets", [(None, "sheets", [sheet, part]) for sheet in SHEETS for part in PASSES]
-    yield "join", [("crew7c.blend", "join", [])]
+    yield "read-vest", [("crew7c.blend", "panel", ["read"])]
+    yield "hug", [(None, "hug", [])]
+    yield "panel", [("crew7c.blend", "panel", ["write"])]
+    yield "join", [("crew7d.blend", "join", [])]
     yield "export", [("crew8.blend", "export", [str(HERE / "Export/SK_CarrierCrew.glb")])]
 
 
