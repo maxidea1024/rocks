@@ -197,9 +197,9 @@ bool TextureStreamer::CollectCycle() noexcept {
 
 void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     // 앞 계산이 새 요청을 내지 않았고, 그 뒤로 바뀐 것이 없고, 프레임이 지나는 것만으로 숨은 것이
-    // 될 물체도 없으면 다시 해도 같다. 쉬는 동안의 프레임은 세지 않는다: 오래 쉰 뒤 카메라를 돌려도
-    // 방금까지 보던 것은 아직 보이는 것이다.
-    if (settledSerial_ == changeSerial_ && planStats_.expiringUses == 0) {
+    // 될 물체나 돌아올 예산도 없으면 다시 해도 같다. 쉬는 동안의 프레임은 세지 않는다: 오래 쉰 뒤
+    // 카메라를 돌려도 방금까지 보던 것은 아직 보이는 것이다.
+    if (settledSerial_ == changeSerial_ && !ChangesWithTime()) {
         elapsedFrames_ = 0;
         return;
     }
@@ -226,7 +226,10 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     }
 
     for (streaming::StreamingViewpoint& viewpoint : cycleViewpoints_) {
-        viewpoint.boost *= boost_;
+        // 화각이 아주 좁은 카메라 하나가 곱을 넘치게 하면 계획이 모든 World의 계산을 거절한다.
+        viewpoint.boost = static_cast<float>(
+            math::Min(static_cast<double>(viewpoint.boost) * static_cast<double>(boost_),
+                      static_cast<double>(NumericLimits<float>::Max())));
     }
 
     streaming::ResidencyInput& plan = cycleInput_;
@@ -349,6 +352,13 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
 
     (void)planner_.SetResidency(row->planHandle, row->residentMips,
                                 row->transferring ? row->requestedMips : row->residentMips);
+    // 계획에서 빼고 다시 넣은 등록은 적어 둔 실패가 없다. 두 계산 사이에 목표가 갔다가 돌아오면
+    // 뺀 적이 없으므로 여기서 지운다.
+    if (row->forgetsPlanFailures) {
+        (void)planner_.ClearFailures(row->planHandle);
+        row->forgetsPlanFailures = false;
+    }
+
     if (row->failedMips != 0) {
         // 실패한 목표가 지금의 상주 mip 수와 같으면 계획이 거절하고, 그때는 알릴 것도 없다.
         (void)planner_.ReportFailure(row->planHandle, row->failedMips);
@@ -401,8 +411,12 @@ bool TextureStreamer::SyncUse(uint32 index) noexcept {
 
 // ---- 상태 ----
 
+bool TextureStreamer::ChangesWithTime() const noexcept {
+    return planStats_.expiringUses != 0 || planStats_.growingBudgetBytes != 0;
+}
+
 bool TextureStreamer::IsSettled() const noexcept {
-    return shutDown_ || (settledSerial_ == changeSerial_ && planStats_.expiringUses == 0 &&
+    return shutDown_ || (settledSerial_ == changeSerial_ && !ChangesWithTime() &&
                          waitingFixed_.IsEmpty() && transfers_.ActiveCount() == 0);
 }
 

@@ -280,6 +280,8 @@ private:
     void PlanTextures() noexcept;
     void PlanTexture(detail::PlannedTexture& texture) const noexcept;
     void UpdateEffectiveBudget() noexcept;
+    // 조금 는 몫 available이 충분히 이어졌으면 예산에 돌려준다.
+    void GrowBudgetSlowly(uint64 available) noexcept;
     void DistributeBudget() noexcept;
     void BuildRequests() noexcept;
     bool IsUnchanged(usize textureIndex) const noexcept;
@@ -323,6 +325,10 @@ private:
 
     // 스트리밍 텍스처 전체(계획과 고정)의 몫이다. 늘 때는 천천히 는다.
     uint64 streamingBudget_ = 0;
+    // 돌려줄지 지켜보는 몫(지켜보는 동안의 최솟값)과 지켜본 프레임 수다. 없으면 0이고, 있으면
+    // streamingBudget_보다 크다.
+    uint64 growingBudget_ = 0;
+    uint32 growingFrames_ = 0;
     // 계획이 나눌 예산이다. 위에서 고정분을 뺀 것이다.
     uint64 effectiveBudget_ = 0;
     // 몫을 마지막으로 정한 계산의 설정이다. 이 값이 바뀌면 몫을 바로 새로 정한다.

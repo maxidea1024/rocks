@@ -44,7 +44,8 @@ void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
     uint64 available = pool > nonStreamingBytes_ ? pool - nonStreamingBytes_ : 0;
     available = available > margin ? available - margin : 0;
 
-    // 줄 때는 바로 줄인다. 늘 때는 임시 할당이나 여유분 때문에 잠깐 흔들린 것이 아닌지 보고 늘린다.
+    // 줄 때는 바로 줄인다. 늘 때는 잠깐 흔들린 것이 아닌지 보고 늘린다: 많이 늘었으면 바로, 조금
+    // 늘었으면 그대로 이어진 뒤에 늘린다.
     const bool grows = available > streamingBudget_ &&
                        available - streamingBudget_ > cycleSettings_.temporaryBytes &&
                        available - streamingBudget_ - cycleSettings_.temporaryBytes > margin;
@@ -53,6 +54,11 @@ void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
                                  cycleSettings_.temporaryBytes != budgetTemporaryBytes_;
     if (settingsChanged || available < streamingBudget_ || grows) {
         streamingBudget_ = available;
+        growingBudget_ = 0;
+    } else if (available > streamingBudget_) {
+        GrowBudgetSlowly(available);
+    } else {
+        growingBudget_ = 0;
     }
 
     // 고정분은 계획과 오가는 바이트다. 돌아온 텍스처의 요구가 계획에 더해지므로 그 몫도 바로
@@ -65,6 +71,26 @@ void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
     budgetKnown_ = true;
 
     stats_.effectiveBudgetBytes = effectiveBudget_;
+    stats_.growingBudgetBytes = growingBudget_ != 0 ? growingBudget_ - streamingBudget_ : 0;
+}
+
+void ResidencyPlanner::GrowBudgetSlowly(uint64 available) noexcept {
+    // 이 분기를 따로 두지 않으면 (임시 상한 + 여유분)보다 작은 풀은 한 번 준 예산을 끝내 돌려받지
+    // 못한다(UE가 그렇다). 기다리는 동안 가장 작았던 몫만 이어진 것이다.
+    if (growingBudget_ == 0) {
+        growingBudget_ = available;
+        growingFrames_ = 0;
+        return;
+    }
+
+    growingBudget_ = math::Min(growingBudget_, available);
+    growingFrames_ += math::Min(elapsedFrames_, detail::BudgetGrowthFrames - growingFrames_);
+    if (growingFrames_ == detail::BudgetGrowthFrames) {
+        streamingBudget_ = growingBudget_;
+        // 그 뒤에 더 는 몫은 다시 기다린다.
+        growingBudget_ = available > streamingBudget_ ? available : 0;
+        growingFrames_ = 0;
+    }
 }
 
 void ResidencyPlanner::DistributeBudget() noexcept {

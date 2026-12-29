@@ -183,7 +183,8 @@ public:
 
     // 더 바뀔 것이 없는지다: 진행 중인 전송과 넣지 않은 변경이 없고, 고정 목표에 모두 닿았고(실패한
     // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았고, 곧
-    // 숨은 것으로 바뀔 물체가 없다. 화면이 멈춘 뒤 30여 프레임 안에 참이 된다. 화면 시험과 썸네일이
+    // 숨은 것으로 바뀔 물체도 곧 돌아올 예산도 없다. 화면이 멈춘 뒤 30여 프레임(비스트리밍 메모리가
+    // 줄었으면 70여 프레임) 안에 참이 된다. 화면 시험과 썸네일이
     // 이것을 기다린다. 카메라나 물체가 움직이면 끝내 참이 되지 않을 수 있으므로 기다리는 쪽이
     // 상한을 둔다. 움직이는 장면에서는 SettlingTextures를 쓴다.
     bool IsSettled() const noexcept;
@@ -264,6 +265,8 @@ private:
         bool waitingFixed = false;
         // 계획에 알릴 실패다. 0이면 없다.
         uint32 failedMips = 0;
+        // 계획이 적어 둔 실패도 지워야 한다.
+        bool forgetsPlanFailures = false;
         // 계획에 등록한 핸들이다. planned가 참일 때만 뜻이 있다.
         streaming::StreamingTextureHandle planHandle;
         bool planned = false;
@@ -411,8 +414,8 @@ private:
     // ---- 목표 ----
     static uint32 RequiredMips(const TextureRow& row) noexcept;
     static uint32 AvailableMips(const TextureRow& row) noexcept;
-    // 전에 멈춘 고정 목표를 다시 시도하게 한다.
-    static void ForgetFixedFailures(TextureRow& row) noexcept;
+    // 전에 실패해 멈춘 mip을 다시 시도하게 한다. 계획이 적어 둔 것은 다음 계산을 시작할 때 지운다.
+    static void ForgetFailures(TextureRow& row) noexcept;
     // 진행 중인 전송이 끝나도 남아 있을 mip 수다.
     static uint32 KeptMipsOf(const TextureRow& row) noexcept;
     // 고정 목표다. 계획이 정하는 등록이면 0이다.
@@ -442,6 +445,8 @@ private:
     void WaitForCycle() noexcept;
     // 거둘 Tick이면 끝나기를 기다려 거두고 참을 돌려준다.
     bool CollectCycle() noexcept;
+    // 바뀐 것이 없어도 프레임이 지나는 것만으로 마지막 계산의 결과가 바뀌는지다.
+    bool ChangesWithTime() const noexcept;
     void StartCycle(const TextureStreamerInput& input) noexcept;
     // 모아 둔 변경을 계획에 넣는다. 메모리가 모자라면 거짓이고, 넣지 못한 것은 다음에 다시 한다.
     bool SyncPlan() noexcept;

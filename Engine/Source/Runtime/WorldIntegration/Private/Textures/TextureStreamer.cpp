@@ -102,7 +102,7 @@ void TextureStreamer::SetEnabled(bool enabled) noexcept {
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
             // 목표가 새로 정해지므로 전에 멈춘 것도 한 번 더 해 본다.
-            ForgetFixedFailures(*row);
+            ForgetFailures(*row);
             UpdateTarget(static_cast<uint32>(index));
         }
     }
@@ -295,7 +295,7 @@ void TextureStreamer::SetFixedMips(StreamedTextureId texture, uint32 mips) noexc
     }
 
     TextureRow& row = textures_.ElementAt(index);
-    ForgetFixedFailures(row);
+    ForgetFailures(row);
     row.desc.fixedMips = mips;
     UpdateTarget(index);
 }
@@ -333,7 +333,7 @@ void TextureStreamer::ClearFailures() noexcept {
     ++changeSerial_;
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
-            ForgetFixedFailures(*row);
+            ForgetFailures(*row);
             UpdateTarget(static_cast<uint32>(index));
         }
     }
@@ -348,11 +348,12 @@ uint32 TextureStreamer::AvailableMips(const TextureRow& row) noexcept {
     return optional ? row.desc.plan.mipCount : RequiredMips(row);
 }
 
-void TextureStreamer::ForgetFixedFailures(TextureRow& row) noexcept {
+void TextureStreamer::ForgetFailures(TextureRow& row) noexcept {
     row.fixedFailed = false;
     row.optionalFailed = false;
     // 고정 목표일 때의 실패를 계획에 넘기지 않는다. 넘기면 계획도 그 mip을 다시 올리지 않는다.
     row.failedMips = 0;
+    row.forgetsPlanFailures = true;
 }
 
 uint32 TextureStreamer::KeptMipsOf(const TextureRow& row) noexcept {

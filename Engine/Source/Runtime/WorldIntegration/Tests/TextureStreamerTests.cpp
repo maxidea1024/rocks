@@ -953,6 +953,100 @@ TEST(TextureStreamer_PlanRetriesWhatTheFixedTargetFailed) {
     }
 }
 
+// 두 계산 사이에 목표가 갔다가 돌아와도, 계획이 올리다 실패한 mip을 다시 시도한다. 계획에서 빼고
+// 다시 넣는 일이 없으므로 계획의 실패를 따로 지워야 한다.
+TEST(TextureStreamer_PlanRetriesAfterTheTargetComesBack) {
+    for (const bool toggles : {false, true}) {
+        for (const bool whileCycleRuns : {false, true}) {
+            StreamerRig rig;
+            const StreamedTextureId texture = rig.Add(AssetOf(1), 9, 4);
+            const StreamedTextureId other = rig.Add(AssetOf(2), 9, 4);
+            rig.Use(AssetOf(1), 1.0, 256.0f);
+            rig.Use(AssetOf(2), 1.0, 256.0f);
+            rig.mips.source.failPart = 0;
+            rig.Settle();
+            CHECK(rig.streamer.ResidentMips(texture) == 8 && rig.streamer.ResidentMips(other) == 8);
+            rig.mips.source.failPart = ~0u;
+            if (whileCycleRuns) {
+                rig.settings.framesPerUpdate = 5;
+                rig.Configure();
+                rig.Tick(2);
+            }
+
+            const uint64 started = rig.streamer.Stats().cyclesStarted;
+            if (toggles) {
+                rig.streamer.SetEnabled(false);
+                rig.Tick(whileCycleRuns ? 1 : 0);
+                rig.streamer.SetEnabled(true);
+            } else {
+                rig.streamer.SetFixedMips(texture, 9);
+                rig.Tick(whileCycleRuns ? 1 : 0);
+                rig.streamer.SetFixedMips(texture, 0);
+            }
+
+            CHECK(rig.streamer.Stats().cyclesStarted == started);
+            rig.Settle();
+            CHECK(rig.streamer.ResidentMips(texture) == 9);
+            // 목표가 바뀌지 않은 등록의 실패는 그대로다.
+            CHECK(rig.streamer.ResidentMips(other) == (toggles ? 9u : 8u));
+        }
+    }
+}
+
+// 다시 시도하는 것은 한 번이다. 또 실패하면 등록의 다른 값이 바뀌어도 그 mip을 다시 읽지 않는다.
+TEST(TextureStreamer_ComingBackRetriesOnlyOnce) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 9, 4);
+    rig.Use(AssetOf(1), 1.0, 256.0f);
+    rig.mips.source.failPart = 0;
+    rig.Settle();
+    uint32 opened = rig.mips.opened;
+    rig.streamer.SetFixedMips(texture, 9);
+    rig.streamer.SetFixedMips(texture, 0);
+    rig.Settle();
+    CHECK(rig.mips.opened == opened + 1 && rig.streamer.ResidentMips(texture) == 8);
+    opened = rig.mips.opened;
+    rig.streamer.SetMipBias(1);
+    rig.Settle();
+    rig.streamer.SetMipBias(0);
+    rig.Settle();
+    CHECK(rig.mips.opened == opened && rig.streamer.ResidentMips(texture) == 8);
+}
+
+// 비스트리밍 메모리가 잠깐 늘었다 돌아오면, 바뀐 것이 더 없어도 계산이 이어져 mip이 돌아온다.
+TEST(TextureStreamer_SmallPoolRecoversFromAShortSpike) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    render::TextureStreamingSettings settings;
+    settings.poolMebibytes = 20;
+    REQUIRE(rig.streamer.ApplySettings(settings));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+    rig.input.nonStreamingBytes = 20 * Mebibyte;
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) < 11);
+    rig.input.nonStreamingBytes = 0;
+    rig.Tick(30);
+    CHECK(rig.streamer.ResidentMips(texture) < 11 && !rig.streamer.IsSettled());
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+    const uint64 started = rig.streamer.Stats().cyclesStarted;
+    rig.Tick(20);
+    CHECK(rig.streamer.Stats().cyclesStarted == started);
+}
+
+// 화각이 거의 0인 카메라가 있어도 다른 World의 텍스처까지 멈추지 않는다.
+TEST(TextureStreamer_HugeBoostDoesNotStopThePlan) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 9, 4);
+    rig.Use(AssetOf(1), 1.0, 256.0f);
+    CHECK(rig.streamer.SetBoost(4.0f));
+    rig.view.boost = NumericLimits<float>::Max();
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+}
+
 // 고정 목표인 등록의 바이트는 올리는 동안에도 다 올린 크기로 세고, 계획으로 돌아가거나 지우면 뺀다.
 TEST(TextureStreamer_CountsTheBytesOfFixedTargets) {
     StreamerRig rig;

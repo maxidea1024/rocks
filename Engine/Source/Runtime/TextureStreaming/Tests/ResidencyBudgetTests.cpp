@@ -224,6 +224,52 @@ TEST(TextureStreaming_FixedBytesReturnToTheBudgetAtOnce) {
     CHECK(budget(90 * Mebibyte, 0) == 895 * Mebibyte);
 }
 
+// 풀이 (임시 상한 + 여유분)보다 작아도, 잠깐 준 예산은 1초 뒤에 돌아온다. 기다리는 동안 가장 작았던
+// 몫만 돌려주고, 도로 줄면 처음부터 다시 기다린다.
+TEST(TextureStreaming_SmallBudgetGrowthReturnsAfterASecond) {
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.poolBytes = 100 * Mebibyte;
+    settings.marginBytes = 5 * Mebibyte;
+    settings.temporaryBytes = 50 * Mebibyte;
+    fixture.Configure(settings);
+    const auto budget = [&fixture](uint64 nonStreaming, uint32 frames) noexcept {
+        fixture.input.nonStreamingBytes = nonStreaming * Mebibyte;
+        fixture.input.elapsedFrames = frames;
+        fixture.Run();
+        return fixture.planner.Stats().effectiveBudgetBytes / Mebibyte;
+    };
+    const auto growing = [&fixture]() noexcept {
+        return fixture.planner.Stats().growingBudgetBytes / Mebibyte;
+    };
+    CHECK(budget(60, 0) == 35 && growing() == 0);
+    CHECK(budget(100, 5) == 0 && growing() == 0);
+    // 처음 본 계산까지의 프레임은 세지 않는다.
+    CHECK(budget(60, 1000) == 0 && growing() == 35);
+    CHECK(budget(70, 30) == 0 && growing() == 25);
+    CHECK(budget(60, 29) == 0 && growing() == 25);
+    // 이어진 것은 25 MiB뿐이다. 나머지 10 MiB는 이제부터 기다린다.
+    CHECK(budget(60, 1) == 25 && growing() == 10);
+    CHECK(budget(60, 59) == 25 && growing() == 10);
+    CHECK(budget(60, 1) == 35 && growing() == 0);
+    CHECK(budget(60, 100) == 35 && growing() == 0);
+
+    // 몫이 지금 예산으로 돌아가면 지켜보던 것을 버린다. 더 줄어도 같다.
+    CHECK(budget(50, 0) == 35 && growing() == 10);
+    CHECK(budget(60, 59) == 35 && growing() == 0);
+    CHECK(budget(50, 59) == 35 && growing() == 10);
+    CHECK(budget(65, 59) == 30 && growing() == 0);
+    CHECK(budget(60, 59) == 30 && growing() == 5);
+    CHECK(budget(60, 59) == 30 && growing() == 5);
+    // 많이 늘거나 설정을 바꾸면 기다리지 않는다. 지켜보던 것도 끝난다.
+    CHECK(budget(0, 0) == 95 && growing() == 0);
+    CHECK(budget(60, 0) == 35 && budget(50, 0) == 35 && growing() == 10);
+    settings.poolBytes = 101 * Mebibyte;
+    fixture.Configure(settings);
+    CHECK(budget(50, 0) == 46 && growing() == 0);
+    CHECK(budget(49, 60) == 46 && growing() == 1);
+}
+
 TEST(TextureStreaming_SmallPoolIsUsedFromTheStart) {
     // 풀이 임시 상한 + 여유분보다 작아도 첫 계산부터 쓴다.
     Fixture fixture;

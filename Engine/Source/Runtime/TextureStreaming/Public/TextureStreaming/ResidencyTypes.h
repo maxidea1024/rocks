@@ -111,8 +111,8 @@ struct ResidencyInput {
     // 앞의 Begin 뒤로 지난 프레임 수다. 화면을 벗어난 물체가 이만큼 오래된 것이 된다. 계산을 쉰
     // 동안은 넣지 않아도 된다: 그러면 방금까지 보던 것이 오래 쉰 뒤에도 보이는 것으로 남는다.
     uint32 elapsedFrames = 0;
-    // 비스트리밍 텍스처가 쓰는 바이트다. 풀에서 먼저 뺀다. 조금 줄어든 것은 예산에 돌려주지 않는다
-    // (ResidencyStats::effectiveBudgetBytes).
+    // 비스트리밍 텍스처가 쓰는 바이트다. 풀에서 먼저 뺀다. 조금 줄어든 것은 1초쯤 이어진 뒤에
+    // 예산에 돌려준다(ResidencyStats::growingBudgetBytes).
     uint64 nonStreamingBytes = 0;
     // 스트리밍하는 텍스처지만 지금은 계획 밖에서 크기를 고정한 것의 바이트다. 역시 풀에서 뺀다.
     // 계획과 오가는 양이라, 줄어든 만큼 바로 예산에 돌아온다.
@@ -199,6 +199,9 @@ struct ResidencyStats {
     // 계획이 나눌 수 있는 양이다. 풀에서 비스트리밍과 여유분, 고정분을 뺀 값이다. 비스트리밍이
     // 줄어든 만큼은 천천히 늘고, 고정분이 줄어든 만큼은 바로 는다.
     uint64 effectiveBudgetBytes = 0;
+    // 비스트리밍이 조금 줄어, 이대로 이어지면 곧 예산에 돌려줄 바이트다. 0이 아니면 프레임이 지나는
+    // 것만으로 결과가 바뀐다.
+    uint64 growingBudgetBytes = 0;
     // 예산 때문에 깎은 mip의 수와, 필요 없지만 예산이 남아 그대로 둔 mip의 수다.
     uint64 droppedMips = 0;
     uint64 keptMips = 0;

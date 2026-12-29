@@ -15,8 +15,8 @@ public sealed class TextureStreaming : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["Core", "RenderBase"];
+    protected override string[] PublicDependencies => ["Core", "RenderBase", "RenderData"];
 
     // Not used by the public headers beyond forward declarations, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["RenderData", "Task", "Texture"];
+    protected override string[] PrivateDependencies => ["Task", "Texture"];
 }

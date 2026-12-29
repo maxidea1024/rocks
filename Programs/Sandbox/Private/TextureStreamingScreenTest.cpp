@@ -335,7 +335,9 @@ private:
         }
     }
 
-    // 자식을 띄우고 로그를 본다. 스트리밍과 텍스처의 경고, 모든 오류가 실패다.
+    // 자식을 띄우고 로그를 본다. 스트리밍과 텍스처의 경고, 그래픽 검증 메시지, 그리기를 버린 경고,
+    // 모든 오류가 실패다. 렌더 lane의 "느린 프레임"처럼 기계의 속도나 설치 상태에 달린 경고는 보지
+    // 않는다.
     bool RunChecked(const Arguments& arguments, const char* shot) noexcept {
         static char errorText[SelfTestOutputBytes];
         const ChildRun child = RunChild(arguments.View(), errorText, sizeof(errorText));
@@ -343,7 +345,8 @@ private:
         for (const char* unwanted :
              {"[Error]", "[Fatal]", "[Warning][WorldIntegration.Texture",
               "[Warning][WorldIntegration.Materials]", "[Warning][StreamedBulk]",
-              "[Warning][RenderLane]", "[Warning][Graphics"}) {
+              "[Warning][Graphics.D3D12.Validation]", "[Warning][Graphics.D3D11.Validation]",
+              "[Warning][Graphics.Vulkan.Validation]", "exhausted; further"}) {
             passed = passed && !child.stderrText.Contains(StringView(unwanted),
                                                           StringComparison::CaseSensitive);
         }
@@ -354,6 +357,10 @@ private:
             hasCreatedDevice_ || child.code == 0 ||
             child.stderrText.Contains("Created Vulkan device on", StringComparison::CaseSensitive);
         isMissing_ = !hasCreatedDevice_ && StringView(device_) == StringView("vulkan");
+        // 장치를 만들 때 남기는 줄이다. D3D12는 true, Vulkan은 on이라고 적는다.
+        isValidated_ =
+            child.stderrText.Contains("(validation true", StringComparison::CaseSensitive) ||
+            child.stderrText.Contains("(validation on)", StringComparison::CaseSensitive);
         if (!passed) {
             printf("  [%s] engine host: texture streaming %s %s: the run (exit %u%s)\n%.*s\n",
                    isMissing_ ? "INFO" : "FAIL", device_, shot, child.code,
@@ -428,6 +435,13 @@ private:
         (void)platform::PhysicalFileSystem().Delete(report.CString(), report.ByteCount());
         if (!RunChecked(arguments, shot.name)) {
             return false;
+        }
+
+        if (shot.validatesGraphics && !isValidated_) {
+            printf("  [NOT RUN] engine host: texture streaming %s %s (graphics validation is not "
+                   "installed)\n",
+                   device_, shot.name);
+            return true;
         }
 
         raster::DecodeResult& drawn = images_[index];
@@ -921,6 +935,8 @@ private:
     // 이 기계에 그 backend가 없다.
     bool isMissing_ = false;
     bool hasCreatedDevice_ = false;
+    // 마지막 실행이 그래픽 검증을 켜고 돌았다.
+    bool isValidated_ = false;
     Array<raster::DecodeResult> images_;
     Array<TextureStreamingReport> reports_;
     // 영상의 프레임 하나다.
