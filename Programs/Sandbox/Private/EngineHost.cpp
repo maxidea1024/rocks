@@ -4027,8 +4027,10 @@ usize CountBoxPixels(const raster::RasterImage& image) noexcept {
     return count;
 }
 
-// 볼륨 표본을 켠 화면에서 구가 적어도 차지하는 비율이다.
+// 볼륨 표본을 켠 화면에서 구가 차지하는 비율이다(측정 1.62%). 구가 화면 전체의 밝기를 바꾸면 모든
+// 화소가 구로 세어져 뒤의 판정이 느슨해지므로 위도 막는다.
 constexpr double StreamedCornellMinSampleRatio = 0.01;
+constexpr double StreamedCornellMaxSampleRatio = 0.04;
 // 셀을 내린 뒤에도 거친 벽돌의 구가 남아 있어야 한다.
 constexpr double StreamedCornellMinCoarseSampleRatio = 0.001;
 
@@ -4213,7 +4215,8 @@ bool JudgeStreamedCornell(const Array<StreamedCornellCapture>& captures) noexcep
                        static_cast<double>(CountBoxPixels(imageOf(CornellStreamed))) / pixels,
                        hasCells);
     case CornellWholeSamples: {
-        const bool passed = samples >= StreamedCornellMinSampleRatio && report.bricks != 0;
+        const bool passed = samples >= StreamedCornellMinSampleRatio &&
+                            samples <= StreamedCornellMaxSampleRatio && report.bricks != 0;
         printf("  [%s] engine host: Cornell box volume lightmap samples fill %.2f%% of the screen "
                "(%u bricks)\n",
                passed ? "PASS" : "FAIL", samples * 100.0, report.bricks);
