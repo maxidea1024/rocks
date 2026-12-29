@@ -1,4 +1,8 @@
+#include "../RenderLodSettings.h"
+
+#include <Base/NumericLimits.h>
 #include <Core/Hash/Crc32.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
@@ -20,6 +24,18 @@ namespace {
 
 // 해시가 0일 때의 seed다(UE InitializeInstancingRandomSeed와 같은 값).
 constexpr int32 FallbackRandomSeed = 42;
+
+// LOD 문턱에 곱하는 배율이다(UE StaticMeshSceneProxy.cpp:2883). 렌더러는 0 이상의 유한한 값만
+// 받는다.
+float LodScreenScale(float distanceScale) noexcept {
+    const double instances = distanceScale > 0.0f ? 1.0 / static_cast<double>(distanceScale) : 1.0;
+    const double scale =
+        static_cast<double>(render_lod_settings::StaticMeshDistanceScale()) * instances;
+    // NaN은 어느 비교도 참이 아니라 0이 된다.
+    return scale > 0.0 ? static_cast<float>(
+                             math::Min(scale, static_cast<double>(NumericLimits<float>::Max())))
+                       : 0.0f;
+}
 
 uint32 HashGuid(const Guid& id) noexcept {
     uint8 bytes[16];
@@ -45,8 +61,21 @@ void InstancedStaticMeshComponent::SetInstanceMinDrawDistance(int32 distance) no
     ChangeField(&InstancedStaticMeshComponent::AssignInstanceMinDrawDistance, distance);
 }
 
-void InstancedStaticMeshComponent::OnDrawDistanceAssigned() noexcept {
+void InstancedStaticMeshComponent::OnGroupValuesAssigned() noexcept {
     renderChanges_.NoteValues();
+}
+
+void InstancedStaticMeshComponent::NoteLodSettingsChanged() noexcept {
+    renderChanges_.NoteValues();
+}
+
+render::RenderInstanceLodSelection InstancedStaticMeshComponent::LodSelection() const noexcept {
+    if (InstanceLodCount() == 0 || !SelectsLodByScreenSize()) {
+        return render::RenderInstanceLodSelection::Fixed;
+    }
+
+    return useGpuLodSelection_ ? render::RenderInstanceLodSelection::Instance
+                               : render::RenderInstanceLodSelection::Group;
 }
 
 int32 InstancedStaticMeshComponent::EffectiveRandomSeed() const noexcept {
@@ -92,6 +121,8 @@ InstancedStaticMeshComponent::BuildRenderChanges(FrameArena& arena,
     source.values.fadeStartDistance = static_cast<float>(instanceStartCullDistance_);
     source.values.fadeEndDistance = static_cast<float>(instanceEndCullDistance_);
     source.values.minDrawDistance = static_cast<float>(instanceMinDrawDistance_);
+    source.values.lodSelection = LodSelection();
+    source.values.lodScreenScale = LodScreenScale(instanceLodDistanceScale_);
     return renderChanges_.Build(arena, source, out);
 }
 

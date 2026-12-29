@@ -685,11 +685,16 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
-        // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절)이다: 쓰려는 것과 렌더러가 이
-        // 인스턴스에 갖고 있는 것이다. 각각 사용자 하나를 잡는다.
+        // 렌더러가 고를 LOD의 목록(Renderer 55.6절, VirtualTexture 6.2.1절)이다: 쓰려는 것과
+        // 렌더러가 이 인스턴스에 갖고 있는 것이다. 각각 사용자 하나를 잡는다.
         uint32 instanceLods = InstanceLodLists::None;
         uint32 instanceLodsSent = InstanceLodLists::None;
+        // 보낸 목록에 들어 있던 LOD를 안다(InstanceLodLists::RevisionOf).
+        uint32 instanceLodsRevisionSent = 0;
+        uint32 instanceLodsRevisionInFlight = 0;
         bool instanceLodsInFlight = false;
+        // 가상 텍스처에 그린다. 페이지를 여러 번 다시 그리지 않게 목록이 다 정해진 뒤에 보낸다.
+        bool instanceLodsWhole = false;
         // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
         bool instanceLodsStale = false;
         // sceneMesh의 구간 보이기 판 번호다. 섹션 값과 함께 섹션 상태에 싣는다.
@@ -974,9 +979,12 @@ private:
     // 메모리가 모자라 LOD를 바꾸지 못했다고 알린다. 모두 되는 프레임이 올 때까지 한 번만 적는다.
     void ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept;
     void ClearMeshLods() noexcept;
-    // 가상 텍스처에 그릴 LOD를 모두 올린다(RenderSceneInstanceLods.cpp — VirtualTexture
-    // 6.2.1절). changed면 컴포넌트가 바뀌었을 수 있어 어느 LOD가 필요한지 다시 본다.
+    // 렌더러가 고를 LOD를 모두 올린다(RenderSceneInstanceLods.cpp — Renderer 55.6절,
+    // VirtualTexture 6.2.1절). changed면 컴포넌트가 바뀌었을 수 있어 어느 LOD가 필요한지 다시 본다.
     void PrepareInstanceLods(uint32 index, bool changed) noexcept;
+    // LOD 설정(render.force_lod, render.static_mesh.lod_distance_scale)이 바뀌어 묶음의 값을 다시
+    // 보내게 한다.
+    void NoteGroupLodSettings(const Primitive& primitive) noexcept;
     // source에 맞는 목록을 정한다. 대신할 앞 인스턴스의 것이 같으면 그것을 쓴다. 오류: 할당 실패.
     Result<void> ChooseInstanceLods(Primitive& primitive, const InstanceLodSource& source,
                                     const StaticMeshComponent& component) noexcept;
@@ -1278,6 +1286,7 @@ private:
     Array<SkinnedLodMember> lodMembers_;
     uint32 lodSerial_ = 0;
     int32 forcedLod_ = -1;
+    float lodDistanceScale_ = 1.0f;
     // 이번 PrepareMeshLods에 메모리가 모자랐는지와 그것을 이미 알렸는지다.
     bool lodFailed_ = false;
     bool lodFailureReported_ = false;

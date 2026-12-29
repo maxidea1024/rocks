@@ -22,7 +22,8 @@ InstanceLodLists::InstanceLodLists(Allocator& allocator) noexcept
     : allocator_(allocator), lists_(allocator), freeLists_(allocator) {
 }
 
-Result<uint32> InstanceLodLists::Create(const InstanceLodSource& source) noexcept {
+Result<uint32> InstanceLodLists::Create(const InstanceLodSource& source,
+                                        Span<const float> screenSizes) noexcept {
     using Created = Result<uint32>;
     if (source.lodCount == 0 || source.lodCount > render::RenderMaxInstanceLods) {
         return Created::Failure(ErrorCode::InvalidArgument);
@@ -41,8 +42,10 @@ Result<uint32> InstanceLodLists::Create(const InstanceLodSource& source) noexcep
     list.source = source;
     list.users = 1;
     for (uint32 index = 0; index < source.lodCount; ++index) {
-        list.lods[index].mesh = RenderMeshKey{source.mesh, source.firstLod + index,
-                                              RenderMeshKind::Static, source.version};
+        const uint32 lod = source.firstLod + index;
+        list.lods[index].mesh =
+            RenderMeshKey{source.mesh, lod, RenderMeshKind::Static, source.version};
+        list.lods[index].screenSize = lod < screenSizes.Size() ? screenSizes[lod] : 0.0f;
     }
 
     if (freeLists_.IsEmpty()) {
@@ -103,13 +106,15 @@ Result<void> InstanceLodLists::Prepare(uint32 list, RenderSceneConnection& conne
     Result<void> first = Result<void>::Success();
     bool complete = true;
     for (Lod& lod : entry.lods) {
-        if (lod.state == LodState::Loading) {
+        const bool wasLoading = lod.state == LodState::Loading;
+        if (wasLoading) {
             if (auto prepared = PrepareLod(entry, lod, connection, held, component);
                 !prepared && first) {
                 first = Move(prepared);
             }
         }
 
+        entry.revision += wasLoading && lod.state == LodState::Ready ? 1u : 0u;
         complete = complete && lod.state != LodState::Loading;
     }
 
@@ -138,10 +143,11 @@ Result<void> InstanceLodLists::PrepareLod(List& list, Lod& lod, RenderSceneConne
     if (info.state == MeshRenderState::Failed || info.state == MeshRenderState::Empty) {
         const ErrorCode error =
             info.state == MeshRenderState::Failed ? info.error : ErrorCode::NotFound;
-        Log::Warning(LogInstanceLods,
-                     "LOD {Lod} of mesh {Asset} is left out of runtime virtual textures: it could "
-                     "not be prepared ({Error})",
-                     lod.mesh.lod, lod.mesh.asset, ErrorCodeName(error));
+        Log::Warning(
+            LogInstanceLods,
+            "LOD {Lod} of mesh {Asset} could not be prepared ({Error}); the other LODs are "
+            "drawn instead",
+            lod.mesh.lod, lod.mesh.asset, ErrorCodeName(error));
         lod.state = LodState::Dropped;
         return Result<void>::Success();
     }
@@ -183,8 +189,7 @@ Result<void> InstanceLodLists::UseMaterials(List& list, Lod& lod, RenderSceneCon
             // 없는 머티리얼은 다시 물어도 같다. 화면과 같이 엔진 기본 머티리얼로 그린다.
             Log::Warning(LogInstanceLods,
                          "LOD {Lod} of mesh {Asset} has a section whose material could not be "
-                         "requested ({Error}); runtime virtual textures draw it with the engine "
-                         "default material",
+                         "requested ({Error}); it is drawn with the engine default material",
                          lod.mesh.lod, lod.mesh.asset, ErrorCodeName(used.Error()));
             material = SceneMaterialRef{};
             used = Result<render::RenderMaterialId>::Success(render::RenderMaterialId{});
@@ -253,6 +258,14 @@ bool InstanceLodLists::HasLods(uint32 list) const noexcept {
     }
 
     return false;
+}
+
+bool InstanceLodLists::HasFirstLod(uint32 list) const noexcept {
+    return lists_[list]->lods[0].state == LodState::Ready;
+}
+
+uint32 InstanceLodLists::RevisionOf(uint32 list) const noexcept {
+    return lists_[list]->revision;
 }
 
 bool InstanceLodLists::HasMaterialsOf(uint32 list, const RenderSceneConnection& connection,
@@ -328,7 +341,8 @@ Result<Span<const render::RenderInstanceLod>> InstanceLodLists::Build(FrameArena
             lods.Value()[count++] = render::RenderInstanceLod{
                 lod.mesh.lod, lod.id,
                 Span<const render::RenderMaterialId>(materials.Value().Data() + lod.firstMaterial,
-                                                     lod.materialCount)};
+                                                     lod.materialCount),
+                lod.screenSize};
         }
     }
 

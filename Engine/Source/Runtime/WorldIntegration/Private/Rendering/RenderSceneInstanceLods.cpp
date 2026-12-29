@@ -1,42 +1,47 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include <AssetRuntime/AssetManager.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Move.h>
 #include <RenderData/SceneChangeList.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
-// 런타임 가상 텍스처에 그리는 메시의 LOD를 모두 올려 목록으로 보낸다(Docs/Design/VirtualTexture
-// 6.2.1절). 인스턴스의 메시는 카메라로 고른 LOD라 가상 텍스처의 페이지에는 쓸 수 없다.
+// 렌더러가 LOD를 고르는 메시의 LOD를 모두 올려 목록으로 보낸다. 인스턴스 묶음은 한 행에 가까운
+// 인스턴스와 먼 인스턴스가 함께 있어 렌더러가 인스턴스마다 고른다(Docs/Design/Renderer 55.6절).
+// 런타임 가상 텍스처에 그리는 메시는 카메라로 고른 LOD를 페이지에 쓸 수 없다(Docs/Design/
+// VirtualTexture 6.2.1절).
 namespace rocks {
 
 namespace {
 
-// 페이지에 그릴 LOD다. 목록이 필요 없으면 lodCount가 0이다. 고정한 LOD, Polyte 메시, LOD가 하나인
-// 메시, 실행 중 만든 메시는 인스턴스의 메시로 그린다. LOD를 고정하는 CVar는 화면만 바꾼다.
-InstanceLodSource LodSourceOf(const StaticMeshComponent& component, ObjectHandle version) noexcept {
-    InstanceLodSource source;
-    bool draws = false;
+bool DrawsVirtualTextures(const StaticMeshComponent& component) noexcept {
     for (const SoftObjectRef<Object>& reference : component.VirtualTextures()) {
-        draws = draws || IsVirtualTextureReference(reference);
+        if (IsVirtualTextureReference(reference)) {
+            return true;
+        }
     }
 
-    const StaticMeshLoadInfo& info = component.LoadedMeshInfo();
-    if (!draws || component.RuntimeMesh() || component.ForcedLodModel() > 0 || info.hasPolyte) {
-        return source;
-    }
+    return false;
+}
 
-    const uint32 first = static_cast<uint32>(component.ComputeMinLod());
-    if (first + 1 < info.renderLodCount) {
+// 보낼 LOD다. 목록이 필요 없으면 lodCount가 0이고 인스턴스의 메시로 그린다. LOD를 고정하는 CVar는
+// 보지 않는다: 페이지의 그림은 그대로이고, 묶음은 값으로 알린다.
+InstanceLodSource LodSourceOf(const StaticMeshComponent& component, bool drawsVirtualTextures,
+                              bool isGroup, ObjectHandle version) noexcept {
+    InstanceLodSource source;
+    // 화면 크기가 없는 묶음은 고를 것이 없다.
+    const bool selects = isGroup && component.LoadedMeshInfo().lodScreenSizes.Size() > 1;
+    const uint32 count = component.InstanceLodCount();
+    if ((drawsVirtualTextures || selects) && count != 0) {
         source.mesh = component.GetStaticMesh().asset;
         source.version = version;
-        source.firstLod = first;
-        source.lodCount = math::Min(static_cast<uint32>(info.renderLodCount) - first,
-                                    static_cast<uint32>(render::RenderMaxInstanceLods));
+        source.firstLod = static_cast<uint32>(component.ComputeMinLod());
+        source.lodCount = count;
     }
 
     return source;
@@ -52,11 +57,12 @@ void RenderSceneSubsystem::PrepareInstanceLods(uint32 index, bool changed) noexc
         return;
     }
 
+    const bool isGroup = primitive.kind == render::RenderInstanceKind::InstancedStaticMesh;
     Result<void> prepared = Result<void>::Success();
     (void)world_->With<StaticMeshComponent>(
         primitive.component, [&](StaticMeshComponent& component) noexcept {
             // 대부분의 메시는 가상 텍스처에 그리지 않는다.
-            if (component.VirtualTextures().IsEmpty() &&
+            if (!isGroup && component.VirtualTextures().IsEmpty() &&
                 primitive.instanceLods == InstanceLodLists::None) {
                 primitive.instanceLodsStale = false;
                 return;
@@ -69,7 +75,9 @@ void RenderSceneSubsystem::PrepareInstanceLods(uint32 index, bool changed) noexc
 
             const AssetLease* held = MeshLeaseOf(primitive.component);
             const ObjectHandle version = held != nullptr ? held->Object() : ObjectHandle{};
-            const InstanceLodSource source = LodSourceOf(component, version);
+            primitive.instanceLodsWhole = DrawsVirtualTextures(component);
+            const InstanceLodSource source =
+                LodSourceOf(component, primitive.instanceLodsWhole, isGroup, version);
             if (auto chosen = ChooseInstanceLods(primitive, source, component); !chosen) {
                 prepared = Move(chosen);
                 return;
@@ -118,7 +126,7 @@ RenderSceneSubsystem::ChooseInstanceLods(Primitive& primitive, const InstanceLod
         return Result<void>::Success();
     }
 
-    auto created = instanceLods_.Create(source);
+    auto created = instanceLods_.Create(source, component.LoadedMeshInfo().lodScreenSizes.View());
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -126,6 +134,13 @@ RenderSceneSubsystem::ChooseInstanceLods(Primitive& primitive, const InstanceLod
     current = created.Value();
     primitive.instanceLodsStale = false;
     return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::NoteGroupLodSettings(const Primitive& primitive) noexcept {
+    (void)world_->With<InstancedStaticMeshComponent>(
+        primitive.component, [](InstancedStaticMeshComponent& component) noexcept {
+            component.NoteLodSettingsChanged();
+        });
 }
 
 void RenderSceneSubsystem::NoteInstanceLodsRefreshed(Primitive& primitive,
@@ -154,19 +169,25 @@ bool RenderSceneSubsystem::SendsInstanceLods(const Primitive& primitive) const n
         return false;
     }
 
-    // 새 목록이 끝날 때까지는 보낸 목록으로 그린다.
-    const uint32 list = primitive.instanceLods;
-    if (list != InstanceLodLists::None && !instanceLods_.IsComplete(list)) {
-        return false;
-    }
-
     // 이번에 더하는 인스턴스에는 아직 목록이 없다.
     const uint32 sent = primitive.addSent ? primitive.instanceLodsSent : InstanceLodLists::None;
+    const uint32 list = primitive.instanceLods;
+    if (list != InstanceLodLists::None && !instanceLods_.IsComplete(list)) {
+        // 묶음은 첫 LOD부터 준비되는 대로 보낸다. 다른 목록을 보냈으면 새 목록이 끝날 때까지 그
+        // 목록으로 그린다: 이미 그리던 거친 LOD가 잠깐 사라지지 않게 한다.
+        const bool replaces = sent != InstanceLodLists::None && sent != list;
+        if (primitive.instanceLodsWhole || replaces || !instanceLods_.HasFirstLod(list)) {
+            return false;
+        }
+    }
+
     if (list == InstanceLodLists::None || !instanceLods_.HasLods(list)) {
         return sent != InstanceLodLists::None && sent != list;
     }
 
-    return list != sent && instanceLods_.IsSendable(list, *connection_);
+    const bool isNew =
+        list != sent || instanceLods_.RevisionOf(list) != primitive.instanceLodsRevisionSent;
+    return isNew && instanceLods_.IsSendable(list, *connection_);
 }
 
 Result<void> RenderSceneSubsystem::BuildInstanceLods(FrameArena& arena,
@@ -206,6 +227,8 @@ Result<void> RenderSceneSubsystem::BuildInstanceLods(FrameArena& arena,
             }
 
             update.lods = built.Value();
+            primitive.instanceLodsRevisionInFlight =
+                instanceLods_.RevisionOf(primitive.instanceLods);
         }
 
         primitive.instanceLodsInFlight = true;
@@ -223,6 +246,7 @@ void RenderSceneSubsystem::CommitInstanceLods(Primitive& primitive, bool accepte
 
     if (accepted && primitive.instanceLodsInFlight) {
         primitive.instanceLodsSent = instanceLods_.AddUser(primitive.instanceLods);
+        primitive.instanceLodsRevisionSent = primitive.instanceLodsRevisionInFlight;
     }
 
     primitive.instanceLodsInFlight = false;
