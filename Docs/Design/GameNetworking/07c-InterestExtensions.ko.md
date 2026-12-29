@@ -52,7 +52,7 @@ Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 
 - `Allows`는 송신 패스와 진단에서만 불린다. 그 밖의 게임 스레드 코드에서는 필터가 보는 자기 표를 고쳐도 된다.
 - `Allows`는 상태를 바꾸지 않는다. NW9부터 여러 worker가 함께 부른다. 물리 질의처럼 게임 스레드만 되는 일도 하지 않는다. 시야는 World의 Tick에서 나눠 구해 표에 적고, `Allows`는 표를 읽는다. 표를 읽는 필터는 `SlicePasses`를 1로 둔다. 조각은 `Allows`의 계산이 비쌀 때만 쓴다.
-- 부르는 동안 복제나 관심의 바꾸는 함수, `NetHost`에서 그룹·시점·필터·우선순위를 바꾸는 함수나 `TryKick`을 부르면 `platform::Fatal`이다. `NetHost`의 함수도 같은 표시를 본다. World에 들지 않은 접속의 `SetFilterData`나 `AddView`는 복제를 지나지 않기 때문이다. `Weigh`도 같다.
+- 부르는 동안 복제나 관심의 바꾸는 함수, `NetHost`에서 그룹·의존·시점·필터·우선순위를 바꾸는 함수나 `TryKick`을 부르면 `platform::Fatal`이다. `NetHost`의 함수도 같은 표시를 본다. World에 들지 않은 접속의 `SetFilterData`나 `AddView`는 복제를 지나지 않기 때문이다. `Weigh`도 같다.
 
 **바로 반영한다.** 두 `Set…` 함수는 `ActorNoticeKind::ReplicationChanged`로 알리고, 받은 자리에서 설정과 다시 물을 표시를 고친다. 다음 `Prepare`까지 미루면 숨긴 직후에 부른 `AllClients` RPC가 옛 연결에 간다. 묻는 것은 다음 `JudgePass`다. 값이 그대로면 setter가 알리지 않으므로, `SetReplicationFilterData`는 값이 같을 때 새 종류 `ReplicationFilterRepeated`를 스스로 알린다.
 
@@ -147,10 +147,10 @@ void RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept;
 ```
 
 - 오류: `ServerReplication`이 null이면 `NotReady`, 살아 있는 Actor가 아니거나 파괴를 요청한 것이면 `NotFound`(`SetActorGroup`과 같다), 둘이 같으면 `InvalidArgument`, 원본의 열일곱째면 `CapacityExceeded`, `OutOfMemory`. 이미 있으면 성공이다.
-- `NetWorldReplication`이 Actor handle의 쌍으로 적어 둔다. 원본에서 대상으로, 대상에서 원본으로 가는 표가 둘이다. 둘째에 넣다 실패하면 첫째를 되돌린다. 16개는 이 표에서 센다. 등록하지 않은 대상도 센다. 나중에 등록될 때 넘치면 알릴 곳이 없다.
-- **없어진 Actor의 쌍을 지우는 때는 둘이다**: 끝남 알림, 그리고 `groups_`를 훑는 자리. 시작하기 전에 없어진 Actor에는 알림이 오지 않는다. 더하다 16개가 찼으면 없어진 것을 지우고 다시 센다.
+- `NetWorldReplication`의 한 부분인 `NetActorDependencies`가 Actor handle의 쌍으로 적어 둔다. 원본에서 대상으로, 대상에서 원본으로 가는 표가 둘이다. 둘째에 넣다 실패하면 첫째를 되돌린다. 16개는 이 표에서 센다. 등록하지 않은 대상도 센다. 나중에 등록될 때 넘치면 알릴 곳이 없다.
+- **없어진 Actor의 쌍을 지우는 때는 셋이다**: 끝남 알림, 원본의 16개가 찬 채 더할 때, 모두의 수가 한계에 닿은 채 더할 때. 시작하기 전에 없어진 Actor에는 알림이 오지 않으므로 뒤의 둘이 표 전체를 훑어 지운다. 한계는 64에서 시작하고 훑을 때마다 남은 것의 두 배(적어도 64)로 다시 정한다. 그래서 없어진 것이 끝없이 쌓이지 않고, 훑는 비용은 더한 수에 비례한다.
 - 둘 다 등록되어 있으면(`Find`가 유효하다) `NetInterest`에 넘긴다. 등록하는 길은 넷(`Register`, `StartPlaced`, `AddLate`, `RegisterCompanion`)이고 모두 함수 하나를 부른다. 그 함수가 객체가 든 쌍을 보고 상대도 등록되어 있으면 넘긴다. 등록을 풀면 `NetInterest::Drop`이 자기 것을 지운다. `RemoveDependency`는 표와 `NetInterest` 양쪽에서 지운다.
-- 넘기다 메모리가 없으면 표시해 두고 다음 `Prepare`가 다시 한다. 그동안 대상은 거리로만 간다.
+- 넘기다 메모리가 없거나, 파괴를 요청해 여기서는 지웠지만 아직 등록되어 있는 것이 자리를 차지하고 있으면 표시해 두고 다음 `Prepare`가 다시 한다. 그동안 대상은 거리로만 간다.
 - World가 끝나면 모두 없어진다. 셀이 다시 올라오거나 Actor를 다시 만들면 handle이 바뀌므로 다시 더해야 한다. 주석에 적는다.
 - **주석의 예는 "파티원은 멀어도 보인다"로 한다.** 원본은 자기 PlayerController다. 자기 Pawn으로 하면 나를 보는 적에게도 파티원이 간다. PlayerController는 주인에게만 가므로 새지 않는다.
 - 시점의 공개 API(`AddView`)는 NW8c에서 끝났다.

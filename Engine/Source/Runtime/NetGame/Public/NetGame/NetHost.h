@@ -192,6 +192,25 @@ public:
     // 쓰는 것이다. 그 안에서 부른 RPC가 이 그룹에 간다. 그래서 마지막 Actor의 OnDestroy에서 부르면
     // Busy다.
     Result<void> RemoveGroup(NetGroupId group) noexcept;
+
+    // source를 받는 연결은 target이 멀어도 받는다. 거리만 이긴다. 그룹, OwnerOnly, 게임이 더한
+    // 필터, 올리지 않은 레벨이 막는 것은 여전히 가지 않는다. 등록하지 않은 Actor도 되고, 복제를
+    // 껐다 켜도 남는다. 어느 한쪽이 없어지거나 World가 끝나면 함께 없어진다. 레벨을 다시 올리거나
+    // Actor를 재생성하면 새 Actor이므로 다시 더한다.
+    //
+    // 누가 받는지는 source가 정한다. 한 사람에게만 보이려면 그 사람의 PlayerController를 source로
+    // 쓴다. Pawn을 쓰면 그 Pawn을 보는 적에게도 target이 간다.
+    //
+    // 이미 있으면 성공이다. 오류: ServerReplication이 null이면 NotReady, 어느 쪽이든 살아 있는
+    // Actor가 아니면 NotFound, 둘이 같으면 InvalidArgument, source의 것이
+    // 16개(NetMaxInterestTargets)를 넘으면 CapacityExceeded, OutOfMemory.
+    //
+    // 사용 예:
+    //   host.AddDependency(myController, partyMember); // 파티원은 멀어도 보인다
+    //   host.RemoveDependency(myController, partyMember);
+    Result<void> AddDependency(ObjectHandle source, ObjectHandle target) noexcept;
+    // 없으면 아무것도 하지 않는다.
+    void RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept;
     // 접속자가 볼 자리를 더한다. 그 둘레의 Spatial Actor도 그 접속자에게 간다. 카메라가 보는 대상과
     // 조종하는 Pawn은 저절로 들어 있으므로, 서버가 모르는 것만 더한다: 감시 카메라 화면,
     // 클라이언트만 바꾼 카메라. 접속자마다 NetMaxAddedViews개까지다. actor면 그 눈의 위치를
@@ -214,7 +233,7 @@ public:
 
     // --- 게임이 정하는 필터와 우선순위(Docs/Design/GameNetworking 7.25–7.27절) ---
     // 서버를 열기 전에도 되고 World가 바뀌어도 남는다. NetFilter와 NetPrioritizer의 함수 안에서
-    // 그룹, 시점, 필터, 우선순위를 바꾸거나 TryKick을 부르면 프로세스를 끝낸다.
+    // 그룹, 의존, 시점, 필터, 우선순위를 바꾸거나 TryKick을 부르면 프로세스를 끝낸다.
 
     // Actor가 고를 필터를 더한다(ActorReplication::filterName). filter는 RemoveFilter까지 살아
     // 있어야 한다. 그 이름을 이미 쓰는 Actor에는 다음 송신에 묻는다. 오류: 빈 이름이거나

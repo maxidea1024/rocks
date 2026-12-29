@@ -376,6 +376,7 @@ Result<void> NetWorldReplication::StartPlaced(const PlacedLevel& entry, ObjectHa
         sweep_ = true;
     }
 
+    dependencies_.NoteRegistered(actor);
     return Result<void>::Success();
 }
 

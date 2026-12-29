@@ -218,6 +218,7 @@ Result<void> NetWorldReplication::RegisterCompanion(ObjectHandle actor) noexcept
         return done;
     }
 
+    dependencies_.NoteRegistered(actor);
     CheckEntityFields(actor);
     return done;
 }

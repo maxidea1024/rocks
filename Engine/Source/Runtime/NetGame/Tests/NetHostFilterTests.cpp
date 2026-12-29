@@ -279,6 +279,61 @@ TEST(NetHostFilter_WorldsOpenWithEveryFilter) {
     CHECK(failures > 5);
 }
 
+// 의존은 서버의 World가 있는 동안만 더하고, World와 함께 없어진다.
+TEST(NetHostFilter_DependenciesEndWithTheWorld) {
+    {
+        Table table(NetMode::Standalone);
+        REQUIRE(table.Start());
+        NetHost& host = table.Host();
+        CHECK(host.AddDependency({}, {}).Error() == ErrorCode::NotReady);
+        host.RemoveDependency({}, {});
+    }
+
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    ObjectHandle old[2];
+    for (uint32 round = 0; round < 2; ++round) {
+        JoinAndStart(table, round);
+        World& world = *table.Current();
+        ObjectHandle actors[2];
+        for (ObjectHandle& actor : actors) {
+            auto made = world.SpawnActor(PlacedType());
+            REQUIRE(made);
+            actor = made.Value();
+            WriteCullDistance(world, actor, static_cast<float>(Range));
+        }
+
+        const auto [source, target] = actors;
+        MoveActor(world, target, Vec3d(1.0e7, 0.0, 0.0));
+        CHECK(SetActorFilter(world, source, NetFilterKind::Always));
+        CHECK(SetActorFilter(world, target, NetFilterKind::Spatial));
+        for (const ObjectHandle actor : actors) {
+            CHECK(world.With<Actor>(
+                actor, [](Actor& value) noexcept { return value.SetReplicated(true); }));
+        }
+
+        if (round != 0) {
+            CHECK(host.AddDependency(old[0], old[1]).Error() == ErrorCode::NotFound);
+            host.RemoveDependency(old[0], old[1]);
+        }
+
+        table.Run(5);
+        CHECK((Receives(table, 0, source) && !Receives(table, 0, target)));
+        REQUIRE(host.AddDependency(source, target));
+        table.Run(5);
+        CHECK(Receives(table, 0, target));
+        old[0] = source;
+        old[1] = target;
+        if (round == 0) {
+            REQUIRE(table.engine->DestroyWorld(table.Current(), EndPlayReason::Quit));
+            CHECK(host.AddDependency(source, target).Error() == ErrorCode::NotReady);
+            host.RemoveDependency(source, target);
+            REQUIRE(table.Open("Harbor"));
+        }
+    }
+}
+
 // 필터나 우선순위가 부른 동안 NetHost를 바꾸면 끝난다. 복제를 지나지 않는 함수도 그렇다.
 namespace {
 
@@ -296,6 +351,8 @@ enum class Inner : uint8 {
     SetView,
     RemoveView,
     Kick,
+    AddDependency,
+    RemoveDependency,
     Look, // 읽는 함수는 불러도 된다
 };
 
@@ -316,6 +373,8 @@ constexpr Probe Probes[] = {
     {"net-host-move-view-in-filter", true, Inner::SetView},
     {"net-host-unview-in-filter", true, Inner::RemoveView},
     {"net-host-kick-in-filter", true, Inner::Kick},
+    {"net-host-depend-in-filter", true, Inner::AddDependency},
+    {"net-host-undepend-in-filter", true, Inner::RemoveDependency},
     {"net-host-look-in-filter", true, Inner::Look},
     {"net-host-data-in-weigh", false, Inner::SetFilterData},
     {"net-host-look-in-weigh", false, Inner::Look},
@@ -383,6 +442,12 @@ private:
             break;
         case Inner::Kick:
             (void)host->TryKick(0, {});
+            break;
+        case Inner::AddDependency:
+            (void)host->AddDependency({}, {});
+            break;
+        case Inner::RemoveDependency:
+            host->RemoveDependency({}, {});
             break;
         case Inner::Look:
             break;

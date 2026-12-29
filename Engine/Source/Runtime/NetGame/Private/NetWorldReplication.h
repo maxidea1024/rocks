@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NetActorDependencies.h"
 #include "NetComponentWriter.h"
 #include "NetInterestSource.h"
 #include "NetOwnerTree.h"
@@ -71,6 +72,20 @@ public:
     // 메모리가 없었을 때와, 등록을 기다리는 것에 붙은 딸린 것이 앞의 그룹을 지키고 있을 때도
     // Busy다.
     Result<void> RemoveGroup(NetGroupId group) noexcept;
+
+    // source를 받는 연결은 target도 거리와 무관하게 받는다(NetHost::AddDependency). 등록과 무관하게
+    // 어느 한쪽이 없어질 때까지 남는다. 오류: NetActorDependencies::TryAdd의 것.
+    Result<void> AddDependency(ObjectHandle source, ObjectHandle target) noexcept {
+        return dependencies_.TryAdd(source, target);
+    }
+
+    void RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept {
+        dependencies_.Remove(source, target);
+    }
+
+    usize DependencyCount() const noexcept {
+        return dependencies_.Count();
+    }
 
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
@@ -360,6 +375,7 @@ private:
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;
     NetOwnerTree owners_;
+    NetActorDependencies dependencies_;
     // 연결 번호 - 1의 자리다.
     Array<PlayerLink> players_;
     Array<NetBasePart> baseParts_;

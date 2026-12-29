@@ -441,6 +441,20 @@ Result<void> NetHost::RemoveGroup(NetGroupId group) noexcept {
                                   : Result<void>::Failure(ErrorCode::NotReady);
 }
 
+Result<void> NetHost::AddDependency(ObjectHandle source, ObjectHandle target) noexcept {
+    RequireNotSending();
+    NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
+    return replication != nullptr ? replication->AddDependency(source, target)
+                                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void NetHost::RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept {
+    RequireNotSending();
+    if (NetWorldReplication* replication = server_ ? server_->Replication() : nullptr) {
+        replication->RemoveDependency(source, target);
+    }
+}
+
 Result<NetViewId> NetHost::AddView(uint32 connectionId, ObjectHandle actor) noexcept {
     RequireNotSending();
     NetServerViews* views = server_ ? server_->Views() : nullptr;

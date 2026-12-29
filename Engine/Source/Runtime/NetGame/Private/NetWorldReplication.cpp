@@ -48,11 +48,12 @@ NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noex
       placementSource_(world, replication_), interestSource_(world, replication_),
       placements_(world, replication_, placementSource_, interestSource_),
       componentStates_(world, replication_, placementSource_),
-      owners_(world, replication_, &placements_), players_(NetAllocator()),
-      baseParts_(NetAllocator()), components_(NetAllocator()), removedParts_(NetAllocator()),
-      refused_(NetAllocator()), groups_(NetAllocator()), waiting_(NetAllocator()),
-      queued_(NetAllocator()), toldPrefabs_(NetAllocator()), toldCompanions_(NetAllocator()),
-      toldCreated_(NetAllocator()), toldOverridden_(NetAllocator()), toldLoose_(NetAllocator()),
+      owners_(world, replication_, &placements_), dependencies_(world, replication_),
+      players_(NetAllocator()), baseParts_(NetAllocator()), components_(NetAllocator()),
+      removedParts_(NetAllocator()), refused_(NetAllocator()), groups_(NetAllocator()),
+      waiting_(NetAllocator()), queued_(NetAllocator()), toldPrefabs_(NetAllocator()),
+      toldCompanions_(NetAllocator()), toldCreated_(NetAllocator()),
+      toldOverridden_(NetAllocator()), toldLoose_(NetAllocator()),
       toldEntityFields_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()),
       levels_(NetAllocator()), gone_(NetAllocator()), kept_(NetAllocator()),
       fresh_(NetAllocator()) {
@@ -253,6 +254,7 @@ void NetWorldReplication::Prepare() noexcept {
 
     AdvanceCompanions();
     owners_.Recheck();
+    dependencies_.Advance();
 }
 
 void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass) noexcept {
@@ -606,6 +608,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         sweep_ = true;
     }
 
+    dependencies_.NoteRegistered(actor);
     NotePrefabReplicated(actor);
 }
 
@@ -712,6 +715,7 @@ void NetWorldReplication::OnEnded(ObjectHandle actor) noexcept {
     EndObject(actor); // 등록하지 않았거나 앞에서 끝냈으면 하는 일이 없다
     (void)refused_.Erase(actor);
     (void)groups_.Erase(actor);
+    dependencies_.NoteEnded(actor);
     owners_.OnEnding(actor);
 }
 
