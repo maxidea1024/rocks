@@ -3,11 +3,19 @@
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellFolderSaving.h"
 #include "../Private/Shell/ShellMissingReferences.h"
+#include "../Private/Shell/ShellReferenceLocation.h"
 #include "../Private/Shell/ShellSaveContent.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <AssetTestFixtures/CombinationAssets.generated.h>
+#include <AssetTestFixtures/CombinationAssets.h>
+#include <AssetTestFixtures/TestAssets.generated.h>
+#include <AssetTestFixtures/TestAssets.h>
+#include <AssetTestFixtures/ValueAssets.generated.h>
+#include <AssetTestFixtures/ValueAssets.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <UiFramework/Controls/Button.h>
@@ -25,6 +33,7 @@ using editor::MissingReferenceAsset;
 using editor::MissingReferenceRow;
 using editor::MissingReferencesAnswer;
 using editor::MissingReferencesButton;
+using editor::ReferenceLocationText;
 using editor::SaveContentButton;
 using editor::SaveContentFailure;
 using editor::ShellAssetEditing;
@@ -181,6 +190,12 @@ struct MissingBench {
     usize continued = 0;
 };
 
+// text가 화면에서 expected로 보이는지다(영어 원문).
+bool ShowsAs(const Text& text, StringView expected) noexcept {
+    auto shown = ResolveText(text, TextContextSnapshot::Source());
+    return shown && shown.Value().value.View() == expected;
+}
+
 } // namespace
 
 // 막힌 것을 두고 나머지를 저장한 뒤 한 번에 묻는다. 지우고 저장하면 이어질 일을 한다.
@@ -206,6 +221,7 @@ TEST(ShellMissingReferences_AsksOnceAndSaves) {
         const bool isBase = row.target == FixedId(BaseId);
         CHECK(isBase || row.target == FixedId(DerivedId));
         CHECK(row.location.View() == StringView(isBase ? "hard" : "editorRef"));
+        CHECK(ShowsAs(row.shownLocation, isBase ? "Hard" : "Editor Ref"));
         CHECK(!row.isRequired);
     }
 
@@ -328,6 +344,36 @@ TEST(ShellMissingReferences_FolderSave) {
     CHECK(bench.missing->IsPrompting() && !bench.IsDirty(LeafId));
     REQUIRE(bench.Press(MissingReferencesButton::Remove));
     CHECK(!bench.IsDirty(HeroId) && saving.SaveUnder(folders));
+}
+
+// 참조의 자리는 디테일 패널과 같은 표시 이름으로 보인다. 순번과 키는 그대로다.
+TEST(ShellMissingReferences_ShowsDisplayNamesOfTheLocation) {
+    AssetEnv env;
+    ObjectRegistry& registry = *env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    RootRef<Package> packages[3];
+    const ObjectHandle plain =
+        MakeAsset<asset_fixture::DuplicableAsset>(registry, 901, packages[0]);
+    const ObjectHandle derived =
+        MakeAsset<asset_fixture::DerivedGameAsset>(registry, 902, packages[1]);
+    const ObjectHandle combined = MakeAsset<asset_fixture::ComboAsset>(registry, 903, packages[2]);
+    REQUIRE(!plain.IsNull() && !derived.IsNull() && !combined.IsNull());
+    const auto shows = [&](ObjectHandle object, StringView location, StringView expected) noexcept {
+        return ShowsAs(ReferenceLocationText(env.allocator, registry, access, object, location),
+                       expected);
+    };
+    CHECK(shows(plain, "titleCopy", "Title Copy"));
+    CHECK(shows(plain, "slot.kept", "Slot.Kept"));
+    CHECK(shows(plain, "classLines[3]", "Class Lines[3]"));
+    CHECK(shows(plain, "slots[2].kept", "Slots[2].Kept"));
+    // 상속한 필드의 이름은 선언한 클래스의 것이다.
+    CHECK(shows(derived, "baseValue", "Base Value"));
+    CHECK(shows(derived, "extras[0]", "Extras[0]"));
+    CHECK(shows(combined, "values.cBool.mapped[7]", "Values.C Bool.Mapped[7]"));
+    // 풀 수 없는 경로와 없는 객체는 받은 글 그대로다.
+    CHECK(shows(plain, "noSuchField", "noSuchField"));
+    CHECK(shows(ObjectHandle{}, "slots[2].kept", "slots[2].kept"));
+    CHECK(ReferenceLocationText(env.allocator, registry, access, plain, "").IsEmpty());
 }
 
 } // namespace shell_missing_references_tests_file
