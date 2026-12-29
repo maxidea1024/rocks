@@ -398,6 +398,51 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingRefreshBytes) {
     CHECK(cache.NonStreamingBytes() == 0);
 }
 
+// 장치가 할당 크기를 답하면 그 값으로 센다. 꼬리부터 전체까지 모두 할당 단위 하나에 들어가면 mip을
+// 다 올려도 메모리가 늘지 않으므로, 예산이 없어도 다 올린다.
+TEST(WorldIntegration_TextureCacheUsesAllocatedSizes) {
+    constexpr uint64 Unit = 65536;
+    {
+        TextureNode whole = LargeNode();
+        whole.sidecar = false;
+        TextureRenderCacheRig rig;
+        rig.device.SetAllocationUnit(Unit);
+        REQUIRE(StartWith(rig, whole, Full, false));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(rig.cache->NonStreamingBytes() == Unit);
+        REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+        CHECK(rig.cache->NonStreamingBytes() == 0);
+    }
+
+    for (const bool answers : {false, true}) {
+        TextureRenderCacheRig rig;
+        rig.device.SetAllocationUnit(answers ? Unit : 0);
+        REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
+        const TextureUse use{.texture = FixedId(TextureA), .kind = TextureUseKind::FullMips};
+        REQUIRE(rig.cache->Streamer().AddUser(0, {}, Span<const TextureUse>(&use, 1)));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Streamed, answers ? 0 : LargeStreamed));
+        REQUIRE(rig.cache->Release(FixedId(TextureA), Streamed));
+    }
+}
+
+// 꼬리만 있을 때도 스트리밍 텍스처의 메모리로 센다. 스트리밍하지 않는 텍스처는 그 밖의 것이다.
+TEST(WorldIntegration_TextureCacheMarksStreamedMemory) {
+    for (const bool streams : {false, true}) {
+        TextureNode node = LargeNode();
+        node.sidecar = streams;
+        TextureRenderCacheRig rig;
+        const uint64 before = rig.device.QueryMemoryUsage().otherBytes;
+        REQUIRE(StartWith(rig, node, Streamed, true));
+        REQUIRE(rig.SettleStreaming());
+        const uint64 bytes = streams ? 4 * (4 + 1) : 4 * (256 + 64 + 16 + 4 + 1);
+        const graphics::DeviceMemoryUsage usage = rig.device.QueryMemoryUsage();
+        CHECK(usage.streamedTextureBytes == (streams ? bytes : 0));
+        CHECK(usage.otherBytes - before == (streams ? 0 : bytes));
+        REQUIRE(rig.cache->Release(FixedId(TextureA), Streamed));
+    }
+}
+
 // 스트리밍하지 않는 텍스처의 바이트는 장치에 있는 것만 센다.
 TEST(WorldIntegration_TextureCacheCountsNonStreamingBytes) {
     TextureNode whole = LargeNode();

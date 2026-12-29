@@ -344,6 +344,7 @@ void VulkanDevice::RetireEntry(Retired&& entry) noexcept {
     entry.fenceValue = fenceValue_;
     entry.pending = recording_;
     entry.uploadPending = uploadOpen_;
+    entry.counted.BeginRetiring();
     // 용량은 자원을 만들 때 확보했으므로(ReserveRetireCapacity) 실패하지 않는다.
     if (!retired_.TryPushBack(Move(entry))) {
         platform::Fatal("Vulkan retire list capacity invariant violated");
@@ -352,6 +353,7 @@ void VulkanDevice::RetireEntry(Retired&& entry) noexcept {
 
 void VulkanDevice::KeepUntilDestruction(Retired&& entry) noexcept {
     entry.fenceValue = RetainUntilDestructionFence;
+    entry.counted.BeginRetiring();
     entry.pending = false;
     entry.uploadPending = false;
     if (!retired_.TryPushBack(Move(entry))) {

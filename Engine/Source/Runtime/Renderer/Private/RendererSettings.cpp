@@ -535,25 +535,30 @@ constinit CVar<int32> SvtStreamingRequestSizeGranularityVar =
 namespace texture_streaming = texture_streaming_cvars_detail;
 
 // 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy와
-// r.Streaming.PoolSize·Boost). UE의 r.Streaming.MipBias는 예산이 모자랄 때 깎아도 되는 mip의
-// 수다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞추므로 등급이 정하지 않는다.
+// r.Streaming.PoolSize·LimitPoolSizeToVRAM·Boost). UE의 r.Streaming.MipBias는 예산이 모자랄 때
+// 깎아도 되는 mip의 수다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞추므로 등급이 정하지 않는다.
 constinit cvar::CVarGroup TextureQualityGroup =
     cvar::Group("quality.texture", DefaultTextureQualityLevel)
         .Help("Texture scalability (UE TextureQuality)")
         .Level(0, {{MaxAnisotropyVar, 1},
                    {texture_streaming::PoolSizeVar, 400},
+                   {texture_streaming::LimitToVramVar, true},
                    {texture_streaming::BoostVar, 0.3f}})
         .Level(1, {{MaxAnisotropyVar, 2},
                    {texture_streaming::PoolSizeVar, 600},
+                   {texture_streaming::LimitToVramVar, true},
                    {texture_streaming::BoostVar, 1.0f}})
         .Level(2, {{MaxAnisotropyVar, 4},
                    {texture_streaming::PoolSizeVar, 800},
+                   {texture_streaming::LimitToVramVar, true},
                    {texture_streaming::BoostVar, 1.0f}})
         .Level(3, {{MaxAnisotropyVar, 8},
                    {texture_streaming::PoolSizeVar, 1000},
+                   {texture_streaming::LimitToVramVar, false},
                    {texture_streaming::BoostVar, 1.0f}})
         .Level(4, {{MaxAnisotropyVar, 8},
                    {texture_streaming::PoolSizeVar, 3000},
+                   {texture_streaming::LimitToVramVar, false},
                    {texture_streaming::BoostVar, 1.0f}});
 
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =

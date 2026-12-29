@@ -202,8 +202,8 @@
 // - quality.texture(품질 묶음, 등급 0–4, 기본 3): 텍스처 품질 등급이다(UE TextureQuality —
 //   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
 //   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다). 텍스처 스트리밍의 풀
-//   (render.texture_streaming.pool_size_mb — 400·600·800·1000·3000)과 배율(…boost — 등급 0만
-//   0.3)도 정한다.
+//   (render.texture_streaming.pool_size_mb — 400·600·800·1000·3000)과 풀을 장치에 남은 메모리로
+//   줄일지(…limit_to_vram — 등급 0–2만 켬), 배율(…boost — 등급 0만 0.3)도 정한다.
 // - render.texture_streaming.*(실행 중 변경): 텍스처 스트리밍의 켬·끔, 풀, 전송 상한, 배율이다
 //   (Docs/Design/TextureStreaming 5.7.5절). 호스트가 프레임마다
 //   TextureStreamingSettingsFromCVars로 읽어 텍스처 캐시(TextureStreamer::ApplySettings)에

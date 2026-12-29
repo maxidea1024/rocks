@@ -2,6 +2,7 @@
 #include "SandboxShaders.h"
 #include "TextureBench.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Platform/Memory.h>
 #include <stdio.h>
@@ -883,6 +884,79 @@ void RunMipCopies(Device& device, Allocator& allocator) noexcept {
     }
 }
 
+// 장치가 센 메모리가 할당 크기를 물은 답과 같고, 놓은 것은 GPU가 다 쓴 뒤에 빠지는지 본다
+// (Docs/Design/TextureStreaming 5.10.1절).
+void RunDeviceMemory(Device& device) noexcept {
+    const auto settle = [&device]() noexcept {
+        const bool idle = device.WaitIdle().IsOk();
+        device.ReclaimCompleted();
+        return idle;
+    };
+    Check(settle(), "device memory starts idle");
+    const DeviceMemoryUsage before = device.QueryMemoryUsage();
+    Check(before.streamedTextureBytes >= before.retiringStreamedBytes,
+          "retiring memory is part of the streamed memory");
+    const uint64 budget = device.QueryMemoryBudget();
+    printf("  device memory: streamed %llu, other %llu, budget %llu bytes\n",
+           static_cast<unsigned long long>(before.streamedTextureBytes),
+           static_cast<unsigned long long>(before.otherBytes),
+           static_cast<unsigned long long>(budget));
+    Check(device.Info().backend == Backend::OpenGL || budget != 0, "the memory budget is known");
+
+    for (const bool isStreamed : {true, false}) {
+        const char* kind = isStreamed ? "streamed" : "other";
+        char what[160];
+        TextureDesc desc;
+        desc.width = 256;
+        desc.height = 256;
+        desc.format = PixelFormat::RGBA8Unorm;
+        desc.mipLevels = 9;
+        desc.deferredContents = true;
+        desc.isStreamed = isStreamed;
+        const auto asked = device.TextureAllocationBytes(desc);
+        const uint64 data = TextureDataBytes(desc);
+        snprintf(what, sizeof(what), "%s texture allocation covers its data or is unsupported",
+                 kind);
+        Check(asked ? asked.Value() >= data : asked.Error() == ErrorCode::Unsupported, what);
+        const uint64 bytes = asked ? asked.Value() : data;
+        const DeviceMemoryUsage start = device.QueryMemoryUsage();
+        auto texture = device.CreateTexture(desc, {});
+        snprintf(what, sizeof(what), "%s texture for the memory check is created", kind);
+        Check(texture.IsOk(), what);
+        if (!texture) {
+            PrintLastError(device);
+            continue;
+        }
+
+        const DeviceMemoryUsage made = device.QueryMemoryUsage();
+        snprintf(what, sizeof(what), "%s texture adds its allocation", kind);
+        Check(made.streamedTextureBytes - start.streamedTextureBytes == (isStreamed ? bytes : 0) &&
+                  made.otherBytes - start.otherBytes == (isStreamed ? 0 : bytes),
+              what);
+        device.Retire(texture.Value());
+        const DeviceMemoryUsage retired = device.QueryMemoryUsage();
+        snprintf(what, sizeof(what), "%s texture stays counted until the GPU is done", kind);
+        Check(retired.streamedTextureBytes == made.streamedTextureBytes &&
+                  retired.otherBytes == made.otherBytes &&
+                  retired.retiringStreamedBytes - start.retiringStreamedBytes ==
+                      (isStreamed ? bytes : 0),
+              what);
+        snprintf(what, sizeof(what), "%s texture memory is returned", kind);
+        Check(settle(), what);
+        const DeviceMemoryUsage freed = device.QueryMemoryUsage();
+        Check(freed.streamedTextureBytes == start.streamedTextureBytes &&
+                  freed.retiringStreamedBytes == 0 && freed.otherBytes == start.otherBytes,
+              what);
+    }
+
+    TextureDesc wrong;
+    wrong.width = 0;
+    const auto refused = device.TextureAllocationBytes(wrong);
+    Check(!refused && (refused.Error() == ErrorCode::InvalidArgument ||
+                       refused.Error() == ErrorCode::Unsupported),
+          "the allocation size of a wrong texture is refused");
+}
+
 // 블록 압축(BC1) 배열·cube·3D 왕복이다. OpenGL ES는 블록 압축 텍스처를 읽지 못한다(ReadTexture
 // Unsupported, Docs/Design/PixelFormat 14.2절).
 void RunCompressed(Device& device, Allocator& allocator) noexcept {
@@ -1054,6 +1128,7 @@ uint32 RunTextureChecks(const char* name, Device& device, Allocator& allocator) 
     RunCubeArray(device, allocator);
     RunStagingUploads(device, allocator);
     RunMipCopies(device, allocator);
+    RunDeviceMemory(device);
     RunCompressed(device, allocator);
     RunSwizzle(device);
     RunSwizzleIsolation(device);

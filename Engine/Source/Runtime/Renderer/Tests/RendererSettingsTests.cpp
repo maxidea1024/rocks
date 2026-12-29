@@ -1620,6 +1620,9 @@ TEST(RendererSettings_TextureStreamingValues) {
     const Assignment assignments[] = {
         {"render.texture_streaming.enable", "false", nullptr, nullptr},
         {"render.texture_streaming.pool_size_mb", "700", "-1", "1048577"},
+        {"render.texture_streaming.vram_percent", "55", "-1", "101"},
+        {"render.texture_streaming.vram_reserve_mb", "512", "-1", "1048577"},
+        {"render.texture_streaming.limit_to_vram", "true", nullptr, nullptr},
         {"render.texture_streaming.temporary_mb", "60", "0", "1048577"},
         {"render.texture_streaming.frames_per_update", "7", "0", "1001"},
         {"render.texture_streaming.mip_bias", "2", "-1", "17"},
@@ -1639,6 +1642,9 @@ TEST(RendererSettings_TextureStreamingValues) {
     REQUIRE(context.CompleteStartup());
     const render::TextureStreamingSettings expected{.enabled = false,
                                                     .poolMebibytes = 700,
+                                                    .vramPercent = 55,
+                                                    .vramReserveMebibytes = 512,
+                                                    .limitToVram = true,
                                                     .temporaryMebibytes = 60,
                                                     .framesPerUpdate = 7,
                                                     .mipBias = 2,
@@ -1656,7 +1662,8 @@ TEST(RendererSettings_TextureStreamingValues) {
     }
 }
 
-// 텍스처 품질 묶음은 등급마다 스트리밍의 풀과 배율도 정한다(UE TextureQuality의 PoolSize·Boost).
+// 텍스처 품질 묶음은 등급마다 스트리밍의 풀과 배율, 풀을 장치 메모리로 줄일지도 정한다(UE
+// TextureQuality의 PoolSize·Boost·LimitPoolSizeToVRAM).
 // 나머지 스트리밍 설정은 건드리지 않는다.
 TEST(RendererSettings_TextureQualityGroupSetsStreamingPool) {
     const uint32 pools[render::TextureQualityLevels] = {400, 600, 800, 1000, 3000};
@@ -1673,6 +1680,7 @@ TEST(RendererSettings_TextureQualityGroupSetsStreamingPool) {
         render::TextureStreamingSettings expected;
         expected.poolMebibytes = pools[level];
         expected.boost = level == 0 ? 0.3f : 1.0f;
+        expected.limitToVram = level < 3;
         CHECK(render::TextureStreamingSettingsFromCVars() == expected);
     }
 }

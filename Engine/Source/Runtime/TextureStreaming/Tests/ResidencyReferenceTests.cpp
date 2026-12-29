@@ -54,6 +54,7 @@ struct Scene {
     ResidencySettings settings;
     uint64 nonStreamingBytes = 0;
     uint64 fixedBytes = 0;
+    uint64 deviceBytes = UnknownDeviceBytes;
 };
 
 TextureUseDesc RandomUse(RandomStream& random, bool unsized) noexcept {
@@ -108,6 +109,13 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
         const uint32 mips = 6 + random.NextUInt32Below(8);
         const uint32 tail = 1 + random.NextUInt32Below(5);
         StreamingTextureDesc desc = SquareTexture(mips, tail, 1 + random.NextUInt32Below(4));
+        if (random.NextBool()) {
+            // 장치가 64 KiB 단위로 할당한 크기다. 작은 mip 수들의 크기가 같아진다.
+            for (uint64& bytes : desc.mipBytes) {
+                bytes = (bytes + 65535) / 65536 * 65536;
+            }
+        }
+
         desc.assetScale = random.NextBool() ? 0.71f : 1.0f;
         desc.streamedMips = random.NextUInt32Below(4) == 0 ? 3 : -1;
         desc.mipBias = random.NextUInt32Below(5) == 0 ? 1 : 0;
@@ -145,6 +153,10 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
     scene.settings.hiddenScale = HiddenScales[random.NextUInt32Below(4)];
     scene.nonStreamingBytes = random.NextUInt32Below(20) * Mebibyte;
     scene.fixedBytes = random.NextUInt32Below(10) * Mebibyte;
+    scene.settings.limitToDevice = random.NextBool();
+    scene.deviceBytes = random.NextUInt32Below(3) == 0
+                            ? UnknownDeviceBytes
+                            : (10ull + random.NextUInt32Below(300)) * Mebibyte;
 }
 
 // ---- 기준 모형 ----
@@ -417,8 +429,16 @@ void SortModels(const Scene& scene, const Model (&models)[TextureCount],
 }
 
 void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
-    const uint64 taken = scene.nonStreamingBytes + scene.fixedBytes + scene.settings.marginBytes;
-    const int64 budget = static_cast<int64>(scene.settings.poolBytes) - static_cast<int64>(taken);
+    const int64 margin = static_cast<int64>(scene.settings.marginBytes);
+    const int64 pool = static_cast<int64>(scene.settings.poolBytes);
+    int64 budget = math::Max<int64>(pool - static_cast<int64>(scene.nonStreamingBytes) - margin, 0);
+    if (scene.deviceBytes != UnknownDeviceBytes) {
+        const int64 left = math::Max<int64>(static_cast<int64>(scene.deviceBytes) - margin, 0);
+        const int64 device = math::Min(left, pool);
+        budget = scene.settings.limitToDevice ? device : math::Max(budget, device);
+    }
+
+    budget -= static_cast<int64>(scene.fixedBytes);
     const auto bytesOf = [&](usize index, uint32 mips) noexcept {
         return static_cast<int64>(scene.textures[index].desc.BytesFor(mips));
     };
@@ -435,7 +455,8 @@ void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
             const usize index = order[at - 1];
             Model& model = models[index];
             const StreamingTextureDesc& desc = scene.textures[index].desc;
-            if (desc.terrain || desc.hierarchicalLod || model.budgeted <= model.minimum) {
+            if (desc.terrain || desc.hierarchicalLod ||
+                bytesOf(index, model.budgeted) == bytesOf(index, model.minimum)) {
                 continue;
             }
 
@@ -443,8 +464,12 @@ void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
             if (model.missing > 0) {
                 --model.missing;
             } else {
-                total -= bytesOf(index, model.budgeted) - bytesOf(index, model.budgeted - 1);
-                --model.budgeted;
+                const int64 before = bytesOf(index, model.budgeted);
+                while (bytesOf(index, model.budgeted) == before) {
+                    --model.budgeted;
+                }
+
+                total -= before - bytesOf(index, model.budgeted);
             }
         }
     }
@@ -468,6 +493,18 @@ void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
             total += added;
             ++model.budgeted;
             changed = true;
+        }
+    }
+
+    // 값이 없는 mip은 예산과 상관없이 가진다.
+    for (usize index = 0; index < TextureCount; ++index) {
+        Model& model = models[index];
+        const uint32 ideal = math::Max(model.visible, model.hidden);
+        const uint32 held = math::Min(scene.textures[index].resident, model.maximum);
+        for (uint32 mips = model.budgeted + 1; mips <= math::Max(ideal, held); ++mips) {
+            if (bytesOf(index, mips) == bytesOf(index, model.budgeted)) {
+                model.budgeted = mips;
+            }
         }
     }
 }
@@ -503,6 +540,7 @@ void RunScene(ResidencyPlanner& planner, const Scene& scene, WorkerScheduler* sc
     input.elapsedFrames = scene.elapsedFrames;
     input.nonStreamingBytes = scene.nonStreamingBytes;
     input.fixedBytes = scene.fixedBytes;
+    input.deviceBytes = scene.deviceBytes;
     REQUIRE(planner.Begin(input));
     while (planner.IsRunning()) {
         REQUIRE(planner.Advance(scheduler));

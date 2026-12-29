@@ -34,4 +34,11 @@ ROCKS_DXGIGRAPHICS_API bool AdapterHasHdrOutput(IDXGIAdapter* adapter) noexcept;
 ROCKS_DXGIGRAPHICS_API Result<void> AssignAdapterName(IDXGIAdapter1* adapter,
                                                       String& name) noexcept;
 
+// 운영체제가 지금 이 프로세스에 준 장치 메모리다(IDXGIAdapter3::QueryVideoMemoryInfo의 LOCAL
+// Budget, byte). adapter가 null이거나 물을 수 없으면 0이다. 스레드 안전. Windows 빌드에만 있다.
+//
+// 사용 예:
+//   const uint64 budget = dxgi::LocalMemoryBudget(adapter_.Get());
+ROCKS_DXGIGRAPHICS_API uint64 LocalMemoryBudget(IDXGIAdapter1* adapter) noexcept;
+
 } // namespace rocks::graphics::dxgi

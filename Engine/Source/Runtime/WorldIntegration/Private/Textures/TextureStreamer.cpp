@@ -26,10 +26,10 @@ bool IsBoostValid(float boost) noexcept {
 TextureStreamer::TextureStreamer(Allocator& allocator, WorkerScheduler* scheduler,
                                  render::RenderLane& lane, graphics::Device& device,
                                  TextureMipProvider& provider) noexcept
-    : allocator_(allocator), scheduler_(scheduler), lane_(lane), provider_(provider),
-      planner_(allocator), transfers_(allocator, lane, device), textures_(allocator),
-      assets_(allocator), assetWorlds_(allocator), users_(allocator), uses_(allocator),
-      assetIndices_(allocator), dirtyTextures_(allocator), dirtyUses_(allocator),
+    : allocator_(allocator), scheduler_(scheduler), lane_(lane), device_(device),
+      provider_(provider), planner_(allocator), transfers_(allocator, lane, device),
+      textures_(allocator), assets_(allocator), assetWorlds_(allocator), users_(allocator),
+      uses_(allocator), assetIndices_(allocator), dirtyTextures_(allocator), dirtyUses_(allocator),
       removedTextures_(allocator), removedUses_(allocator), waitingFixed_(allocator),
       watchedUsers_(allocator), watchedWorlds_(allocator), texturesByPlan_(allocator),
       activeTransfers_(allocator), results_(allocator), changes_(allocator), viewpoints_(allocator),
@@ -49,13 +49,14 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
     residency.framesPerUpdate = settings.framesPerUpdate;
     residency.poolBytes = settings.poolMebibytes != 0 ? settings.poolMebibytes * Mebibyte
                                                       : NumericLimits<uint64>::Max();
+    residency.limitToDevice = settings.limitToVram;
     residency.temporaryBytes = settings.temporaryMebibytes * Mebibyte;
     residency.hiddenScale = settings.hiddenScale;
     residency.maxHiddenBoost = settings.maxHiddenBoost;
     residency.maxEffectiveScreenSize = settings.maxScreenSize;
     // 실패하면 아무것도 바꾸지 않도록 실패할 수 있는 것을 먼저 한다. SetBoost는 여기서 실패하지
     // 않는다.
-    const Result<void> set = IsBoostValid(settings.boost)
+    const Result<void> set = IsBoostValid(settings.boost) && settings.vramPercent <= 100
                                  ? SetSettings(residency)
                                  : Result<void>::Failure(ErrorCode::InvalidArgument);
     if (!set) {
@@ -70,6 +71,8 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
         return Result<void>::Failure(set.Error());
     }
 
+    deviceSettings_.percent = settings.vramPercent;
+    deviceSettings_.reserveBytes = settings.vramReserveMebibytes * Mebibyte;
     (void)SetBoost(settings.boost);
     SetMipBias(settings.mipBias);
     SetEnabled(settings.enabled);

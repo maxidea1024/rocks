@@ -173,10 +173,11 @@ Result<void> D3D11Device::Initialize(const DeviceDesc& desc) noexcept {
     }
 
     // 이름은 진단용이라 읽지 못해도(빈 이름) 장치 생성은 계속한다.
-    auto named = dxgi::AssignAdapterName(adapter.Get(), adapterName_);
+    adapter_ = Move(adapter);
+    auto named = dxgi::AssignAdapterName(adapter_.Get(), adapterName_);
     (void)named;
     DXGI_ADAPTER_DESC1 adapterDesc = {};
-    if (SUCCEEDED(adapter->GetDesc1(&adapterDesc))) {
+    if (SUCCEEDED(adapter_->GetDesc1(&adapterDesc))) {
         adapterLuid_ =
             (static_cast<uint64>(static_cast<uint32>(adapterDesc.AdapterLuid.HighPart)) << 32) |
             static_cast<uint64>(adapterDesc.AdapterLuid.LowPart);
@@ -216,7 +217,7 @@ Result<void> D3D11Device::Initialize(const DeviceDesc& desc) noexcept {
 
     // 장치 능력(GX1)과 형식 능력은 장치 수명 동안 바뀌지 않으므로 한 번 질의해
     // 둔다(Docs/Design/PixelFormat PF4). MSAA 표본 수가 2 이상이면 Multisample 능력이다.
-    caps_ = QueryDeviceCaps(device_.Get(), adapter.Get());
+    caps_ = QueryDeviceCaps(device_.Get(), adapter_.Get());
     for (uint32 number = 0; number <= MaxPixelFormatNumber; ++number) {
         const PixelFormat format = static_cast<PixelFormat>(number);
         PixelFormatCaps formatCaps = QueryFormatCaps(device_.Get(), format, software_);
@@ -550,6 +551,14 @@ usize D3D11Device::PendingRetireCount() const noexcept {
     return retired_.Size();
 }
 
+DeviceMemoryUsage D3D11Device::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+uint64 D3D11Device::QueryMemoryBudget() const noexcept {
+    return dxgi::LocalMemoryBudget(adapter_.Get());
+}
+
 uint64 D3D11Device::PresentCount() const noexcept {
     platform::LockGuard lock(gate_);
     return presents_;
@@ -678,8 +687,11 @@ Result<void> D3D11Device::WaitFenceOwner(uint64 value) noexcept {
     return Result<void>::Success();
 }
 
-void D3D11Device::RetireObjects(ComRef<IUnknown> (&objects)[MaxRetiredObjects]) noexcept {
+void D3D11Device::RetireObjects(ComRef<IUnknown> (&objects)[MaxRetiredObjects],
+                                CountedDeviceMemory&& counted) noexcept {
     Retired entry;
+    entry.counted = Move(counted);
+    entry.counted.BeginRetiring();
     for (usize index = 0; index < MaxRetiredObjects; ++index) {
         entry.objects[index] = Move(objects[index]);
     }

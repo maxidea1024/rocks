@@ -94,6 +94,7 @@ D3D12Device::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
             created == E_OUTOFMEMORY ? ErrorCode::OutOfMemory : failed.Error());
     }
 
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.bytes, false);
     auto added = heaps_.TryAdd(Move(record));
     if (!added) {
         return Result<TransientHeapHandle>::Failure(added.Error());
@@ -120,7 +121,7 @@ void D3D12Device::RetireTransientHeap(TransientHeapHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->heap), -1, -1);
+    Defer(Move(record->heap), -1, -1, -1, {}, Move(record->counted));
     auto removed = heaps_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -137,6 +138,40 @@ void D3D12Device::ReleasePlacement(SlotHandle slot) noexcept {
         auto removed = heaps_.TryRemove(slot);
         (void)removed;
     }
+}
+
+CountedDeviceMemory D3D12Device::CountMemory(const D3D12_RESOURCE_DESC& resource,
+                                             bool isStreamed) noexcept {
+    // 이미 만든 자원과 같은 설정이라 크기를 모른다는 답은 오지 않는다. 오면 세지 않는다.
+    const D3D12_RESOURCE_ALLOCATION_INFO info = device_->GetResourceAllocationInfo(0, 1, &resource);
+    return CountedDeviceMemory(memoryCounter_,
+                               info.SizeInBytes != InvalidAllocationBytes ? info.SizeInBytes : 0,
+                               isStreamed);
+}
+
+// 스레드 안전하다(아래 GetTexturePlacement와 같다). 이쪽은 Sampled 텍스처도 답한다.
+Result<uint64> D3D12Device::TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+    // 초기 픽셀이 필요한 텍스처도 크기만 물을 수 있다.
+    TextureDesc empty = desc;
+    empty.deferredContents = desc.usage == TextureUsage::Sampled;
+    const TextureDescCheck check = CheckTextureDesc(empty, 0);
+    if (check.code != ErrorCode::None) {
+        return Result<uint64>::Failure(check.code);
+    }
+
+    const D3D12_RESOURCE_DESC resource = TextureResourceFor(empty);
+    const D3D12_RESOURCE_ALLOCATION_INFO info = device_->GetResourceAllocationInfo(0, 1, &resource);
+    return info.SizeInBytes != InvalidAllocationBytes
+               ? Result<uint64>::Success(info.SizeInBytes)
+               : Result<uint64>::Failure(ErrorCode::Unsupported);
+}
+
+DeviceMemoryUsage D3D12Device::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+uint64 D3D12Device::QueryMemoryBudget() const noexcept {
+    return dxgi::LocalMemoryBudget(adapter_.Get());
 }
 
 // 스레드 안전하다(장치 생성 뒤 바뀌지 않는 표와 GetResourceAllocationInfo만 쓴다).

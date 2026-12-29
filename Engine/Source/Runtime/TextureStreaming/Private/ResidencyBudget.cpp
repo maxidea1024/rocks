@@ -1,5 +1,7 @@
 #include "ResidencyMath.h"
 
+#include <Base/NumericLimits.h>
+
 // 풀 예산을 텍스처에 나눈다(Docs/Design/TextureStreaming 4.5·4.10절).
 namespace rocks::streaming {
 
@@ -36,13 +38,43 @@ int32 RetentionPriorityOf(const PlannedTexture& texture, uint32 decayFrames) noe
     return priority;
 }
 
+// 바이트가 실제로 줄어드는 다음 mip 수다. 최소까지 그런 수가 없으면 지금 값이다: 깎아도 돌아오는
+// 메모리가 없다.
+uint32 CheaperMipsOf(const PlannedTexture& texture) noexcept {
+    const TextureResidency& result = texture.result;
+    const uint64 bytes = texture.desc.BytesFor(result.budgetedMips);
+    for (uint32 mips = result.budgetedMips; mips > result.minMips;) {
+        --mips;
+        if (texture.desc.BytesFor(mips) < bytes) {
+            return mips;
+        }
+    }
+
+    return result.budgetedMips;
+}
+
 } // namespace
 
-void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
+// 문서 5.10.1절의 share다.
+uint64 ResidencyPlanner::AvailableBytes() const noexcept {
     const uint64 pool = cycleSettings_.poolBytes;
     const uint64 margin = cycleSettings_.marginBytes;
     uint64 available = pool > nonStreamingBytes_ ? pool - nonStreamingBytes_ : 0;
     available = available > margin ? available - margin : 0;
+    if (deviceBytes_ == UnknownDeviceBytes || pool == NumericLimits<uint64>::Max()) {
+        return available;
+    }
+
+    // 장치에 자리가 넉넉하면 비스트리밍의 몫을 풀에서 빼지 않는다. 풀이 작은 등급에서 비스트리밍이
+    // 풀을 다 차지하는 일을 막는다(UE와 같다).
+    const uint64 device = math::Min(deviceBytes_ > margin ? deviceBytes_ - margin : 0, pool);
+    return cycleSettings_.limitToDevice || device > available ? device : available;
+}
+
+void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
+    const uint64 pool = cycleSettings_.poolBytes;
+    const uint64 margin = cycleSettings_.marginBytes;
+    const uint64 available = AvailableBytes();
 
     // 줄 때는 바로 줄인다. 늘 때는 잠깐 흔들린 것이 아닌지 보고 늘린다: 많이 늘었으면 바로, 조금
     // 늘었으면 그대로 이어진 뒤에 늘린다.
@@ -51,7 +83,8 @@ void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
                        available - streamingBudget_ - cycleSettings_.temporaryBytes > margin;
     const bool settingsChanged = !budgetKnown_ || pool != budgetPoolBytes_ ||
                                  margin != budgetMarginBytes_ ||
-                                 cycleSettings_.temporaryBytes != budgetTemporaryBytes_;
+                                 cycleSettings_.temporaryBytes != budgetTemporaryBytes_ ||
+                                 cycleSettings_.limitToDevice != budgetLimitsToDevice_;
     if (settingsChanged || available < streamingBudget_ || grows) {
         streamingBudget_ = available;
         growingBudget_ = 0;
@@ -68,6 +101,7 @@ void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
     budgetPoolBytes_ = pool;
     budgetMarginBytes_ = margin;
     budgetTemporaryBytes_ = cycleSettings_.temporaryBytes;
+    budgetLimitsToDevice_ = cycleSettings_.limitToDevice;
     budgetKnown_ = true;
 
     stats_.effectiveBudgetBytes = effectiveBudget_;
@@ -124,7 +158,7 @@ void ResidencyPlanner::DistributeBudget() noexcept {
     }
 
     // 넘치면 우선순위가 낮은 것부터 한 mip씩 깎는다. 숨은 축소로 이미 양보한 텍스처는 그만큼
-    // 건너뛴다.
+    // 건너뛴다. 장치의 할당 단위 때문에 한 mip을 깎아도 바이트가 그대로면 줄어드는 데까지 깎는다.
     if (budgeted > effectiveBudget_) {
         sortByRetention();
         bool changed = true;
@@ -133,7 +167,8 @@ void ResidencyPlanner::DistributeBudget() noexcept {
             for (usize at = order_.Size(); at > 0 && budgeted > effectiveBudget_; --at) {
                 PlannedTexture& texture = plannedTextures_[order_[at - 1]];
                 TextureResidency& result = texture.result;
-                if (result.budgetedMips <= result.minMips) {
+                const uint32 cheaper = CheaperMipsOf(texture);
+                if (cheaper == result.budgetedMips) {
                     continue;
                 }
 
@@ -143,9 +178,9 @@ void ResidencyPlanner::DistributeBudget() noexcept {
                     continue;
                 }
 
-                budgeted -= texture.desc.BytesFor(result.budgetedMips) -
-                            texture.desc.BytesFor(result.budgetedMips - 1);
-                --result.budgetedMips;
+                budgeted -=
+                    texture.desc.BytesFor(result.budgetedMips) - texture.desc.BytesFor(cheaper);
+                result.budgetedMips = cheaper;
             }
         }
     }
@@ -188,6 +223,7 @@ void ResidencyPlanner::DistributeBudget() noexcept {
     }
 
     stats_.budgetedBytes = budgeted;
+    RestoreFreeMips();
     for (usize index = 0; index < cycleTextures_; ++index) {
         const PlannedTexture& texture = plannedTextures_[index];
         if (texture.alive) {
@@ -195,6 +231,25 @@ void ResidencyPlanner::DistributeBudget() noexcept {
             stats_.droppedMips += result.DroppedMips();
             stats_.keptMips +=
                 result.budgetedMips > result.idealMips ? result.budgetedMips - result.idealMips : 0;
+        }
+    }
+}
+
+void ResidencyPlanner::RestoreFreeMips() noexcept {
+    // 위에서 돌려주는 일은 예산이 남았을 때만 한다. 값이 없는 mip은 예산이 다 찼을 때도 돌려준다.
+    // 그러지 않으면 얻는 메모리도 없이 이미 있는 mip을 내린다.
+    for (usize index = 0; index < cycleTextures_; ++index) {
+        PlannedTexture& texture = plannedTextures_[index];
+        TextureResidency& result = texture.result;
+        if (!texture.alive) {
+            continue;
+        }
+
+        const uint32 wanted =
+            math::Max(result.idealMips, math::Min(texture.residentMips, result.maxMips));
+        while (result.budgetedMips < wanted && texture.desc.BytesFor(result.budgetedMips + 1) ==
+                                                   texture.desc.BytesFor(result.budgetedMips)) {
+            ++result.budgetedMips;
         }
     }
 }

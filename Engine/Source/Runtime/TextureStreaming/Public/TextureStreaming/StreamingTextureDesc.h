@@ -67,7 +67,8 @@ struct StreamingTextureDesc {
     uint64 tieBreaker = 0;
 
     // mip 수마다의 메모리 크기다. mipBytes[M − 1]은 가장 작은 mip부터 M개를 합친 바이트다. 앞의
-    // mipCount개만 읽으며, 0보다 크고 앞의 값보다 작지 않아야 한다.
+    // mipCount개만 읽으며, 0보다 크고 앞의 값보다 작지 않아야 한다. 장치가 할당 단위로 올린 값을
+    // 넣으면 이웃한 값이 같을 수 있다. 계획은 바이트가 줄지 않는 mip만 깎지는 않는다.
     uint64 mipBytes[MaxStreamingMips] = {};
 
     // mip 수 M이 차지하는 바이트다. M은 mipCount 이하여야 하고 0이면 0이다.

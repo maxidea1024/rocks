@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
@@ -73,6 +74,9 @@ struct StreamingViewpoint {
     ConvexVolume<double> frustum{};
 };
 
+// ResidencyInput::deviceBytes가 이 값이면 장치 메모리를 보지 않는다.
+inline constexpr uint64 UnknownDeviceBytes = NumericLimits<uint64>::Max();
+
 // 상주 계획의 설정이다. 기본값은 UE 5.8과 같다. 창은 모두 프레임 수이며 기본은 초당 60프레임으로
 // 바꾼 값이다.
 struct ResidencySettings {
@@ -83,6 +87,9 @@ struct ResidencySettings {
     uint64 poolBytes = 1000ull * 1024 * 1024;
     // 풀에서 늘 비워 두는 양이다.
     uint64 marginBytes = 5ull * 1024 * 1024;
+    // 장치에 남은 메모리(ResidencyInput::deviceBytes)가 풀보다 작으면 풀을 그만큼으로 줄인다.
+    // 거짓이면 장치에 자리가 더 있을 때 늘리기만 한다.
+    bool limitToDevice = false;
     // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한이다. 0보다 커야 한다. 올림의 자리에서
     // 내림은 빼지 않는다. 이보다 큰 올림은 다른 올림과 자리를 못 얻은 내림이, 큰 내림은 다른 전송이
     // 없을 때 하나씩 나간다.
@@ -117,6 +124,9 @@ struct ResidencyInput {
     // 스트리밍하는 텍스처지만 지금은 계획 밖에서 크기를 고정한 것의 바이트다. 역시 풀에서 뺀다.
     // 계획과 오가는 양이라, 줄어든 만큼 바로 예산에 돌아온다.
     uint64 fixedBytes = 0;
+    // 스트리밍 텍스처 전체가 쓸 수 있는 장치 메모리다(DeviceMemoryBudget). 다른 것이 쓰는 몫은 이미
+    // 뺀 값이다. 풀에 끝이 없으면(poolBytes가 최댓값) 보지 않는다.
+    uint64 deviceBytes = UnknownDeviceBytes;
 };
 
 // mip 전송 요청 하나다.
@@ -196,11 +206,11 @@ struct ResidencyStats {
     uint64 requiredBytes = 0;
     uint64 budgetedBytes = 0;
     uint64 residentBytes = 0;
-    // 계획이 나눌 수 있는 양이다. 풀에서 비스트리밍과 여유분, 고정분을 뺀 값이다. 비스트리밍이
-    // 줄어든 만큼은 천천히 늘고, 고정분이 줄어든 만큼은 바로 는다.
+    // 계획이 나눌 수 있는 양이다. 풀(장치에 맞춘 것)에서 비스트리밍과 여유분, 고정분을 뺀 값이다.
+    // 비스트리밍이 줄어든 만큼은 천천히 늘고, 고정분이 줄어든 만큼은 바로 는다.
     uint64 effectiveBudgetBytes = 0;
-    // 비스트리밍이 조금 줄어, 이대로 이어지면 곧 예산에 돌려줄 바이트다. 0이 아니면 프레임이 지나는
-    // 것만으로 결과가 바뀐다.
+    // 비스트리밍이 조금 줄거나 장치의 자리가 조금 늘어, 이대로 이어지면 곧 예산에 돌려줄 바이트다.
+    // 0이 아니면 프레임이 지나는 것만으로 결과가 바뀐다.
     uint64 growingBudgetBytes = 0;
     // 예산 때문에 깎은 mip의 수와, 필요 없지만 예산이 남아 그대로 둔 mip의 수다.
     uint64 droppedMips = 0;

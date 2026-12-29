@@ -15,6 +15,13 @@ struct TextureStreamingSettings {
     bool enabled = true;
     // 스트리밍 텍스처와 그 밖의 텍스처가 함께 쓰는 풀(MiB)이다. 0이면 제한이 없다.
     uint32 poolMebibytes = 1000;
+    // 장치 메모리의 몇 %까지 쓸지다(0–100). 0이면 장치를 보지 않고 풀 크기만 쓴다. 풀에 제한이
+    // 없을 때도 보지 않는다.
+    uint32 vramPercent = 70;
+    // vramPercent가 남기는 양의 상한(MiB)이다.
+    uint32 vramReserveMebibytes = 1024;
+    // 장치에 남은 메모리가 풀보다 작으면 풀을 그만큼으로 줄인다. 거짓이면 줄이지 않는다.
+    bool limitToVram = false;
     // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한(MiB)이다. 1 이상이다.
     uint32 temporaryMebibytes = 50;
     // 계산을 시작해서 거둘 때까지의 프레임 수다. 기록 10만 개마다 하나씩 더한다. 1 이상이다.

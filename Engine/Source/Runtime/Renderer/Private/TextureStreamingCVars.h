@@ -15,6 +15,7 @@ namespace texture_streaming_cvars_detail {
 
 // 텍스처 품질 묶음(quality.texture)이 등급마다 값을 정하는 설정이다.
 extern CVar<int32> PoolSizeVar;
+extern CVar<bool> LimitToVramVar;
 extern CVar<float> BoostVar;
 
 } // namespace texture_streaming_cvars_detail

@@ -25,6 +25,24 @@ constinit CVar<int32> PoolSizeVar =
               "r.Streaming.PoolSize).")
         .Range(0, 1 << 20);
 
+constinit CVar<int32> VramPercentVar =
+    cvar::Var("render.texture_streaming.vram_percent", static_cast<int32>(Defaults.vramPercent))
+        .Help("Part of the video memory in percent that the pool may use; 0 ignores the video "
+              "memory and uses pool_size_mb alone (UE r.Streaming.PoolSizeVRAMPercentage).")
+        .Range(0, 100);
+
+constinit CVar<int32> VramReserveVar =
+    cvar::Var("render.texture_streaming.vram_reserve_mb",
+              static_cast<int32>(Defaults.vramReserveMebibytes))
+        .Help("Upper limit in MiB of the video memory that vram_percent leaves unused (UE "
+              "r.Streaming.VRAMPercentageClamp).")
+        .Range(0, 1 << 20);
+
+constinit CVar<bool> LimitToVramVar =
+    cvar::Var("render.texture_streaming.limit_to_vram", Defaults.limitToVram)
+        .Help("Shrinks the pool to the video memory that is left; false only grows it when there "
+              "is room (UE r.Streaming.LimitPoolSizeToVRAM).");
+
 constinit CVar<int32> TemporaryVar =
     cvar::Var("render.texture_streaming.temporary_mb",
               static_cast<int32>(Defaults.temporaryMebibytes))
@@ -74,10 +92,10 @@ constinit CVar<float> MaxScreenSizeVar =
 
 Result<void> RegisterTextureStreamingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = texture_streaming_cvars_detail;
-    return context.Register(cvars::EnableVar, cvars::PoolSizeVar, cvars::TemporaryVar,
-                            cvars::FramesPerUpdateVar, cvars::MipBiasVar, cvars::BoostVar,
-                            cvars::HiddenScaleVar, cvars::MaxHiddenBoostVar,
-                            cvars::MaxScreenSizeVar);
+    return context.Register(
+        cvars::EnableVar, cvars::PoolSizeVar, cvars::VramPercentVar, cvars::VramReserveVar,
+        cvars::LimitToVramVar, cvars::TemporaryVar, cvars::FramesPerUpdateVar, cvars::MipBiasVar,
+        cvars::BoostVar, cvars::HiddenScaleVar, cvars::MaxHiddenBoostVar, cvars::MaxScreenSizeVar);
 }
 
 TextureStreamingSettings TextureStreamingSettingsFromCVars() noexcept {
@@ -85,6 +103,9 @@ TextureStreamingSettings TextureStreamingSettingsFromCVars() noexcept {
     TextureStreamingSettings settings;
     settings.enabled = cvars::EnableVar.Get();
     settings.poolMebibytes = static_cast<uint32>(cvars::PoolSizeVar.Get());
+    settings.vramPercent = static_cast<uint32>(cvars::VramPercentVar.Get());
+    settings.vramReserveMebibytes = static_cast<uint32>(cvars::VramReserveVar.Get());
+    settings.limitToVram = cvars::LimitToVramVar.Get();
     settings.temporaryMebibytes = static_cast<uint32>(cvars::TemporaryVar.Get());
     settings.framesPerUpdate = static_cast<uint32>(cvars::FramesPerUpdateVar.Get());
     settings.mipBias = static_cast<uint32>(cvars::MipBiasVar.Get());

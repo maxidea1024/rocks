@@ -5,6 +5,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Task/WorkerScheduler.h>
+#include <TextureStreaming/DeviceMemoryBudget.h>
 #include <TextureStreaming/ResidencyPlanner.h>
 #include <WorldIntegration/Textures/TextureStreamerTypes.h>
 #include <WorldIntegration/Textures/TextureUseRecorder.h>
@@ -50,7 +51,8 @@ namespace rocks {
 //
 // 결정성: 계산은 시작한 뒤 framesPerUpdate번째 Tick에서 거둔다. 사용 기록이 10만 개를 넘으면 10만
 // 개마다 한 Tick 늦다. worker의 빠르기와 수, 등록한 순서는 결과를 바꾸지 않는다. 전송이 끝나는
-// 프레임은 IO와 장치에 달려 있다.
+// 프레임은 IO와 장치에 달려 있다. 풀을 장치 메모리에 맞추면(TextureStreamingSettings::vramPercent)
+// 예산도 장치가 지금 쓰는 양에 달려 있다. 같은 결과가 필요한 시험은 vramPercent를 0으로 둔다.
 //
 // 스레드: 모든 함수는 게임 lane(RenderLane을 시작한 스레드)에서 부른다.
 // 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. 계산은 worker에서
@@ -449,6 +451,8 @@ private:
     // 바뀐 것이 없어도 프레임이 지나는 것만으로 마지막 계산의 결과가 바뀌는지다.
     bool ChangesWithTime() const noexcept;
     void StartCycle(const TextureStreamerInput& input) noexcept;
+    // 쓸 수 있는 장치 메모리를 새로 구한다. 바뀌었으면 변경으로 센다.
+    void UpdateDeviceBytes() noexcept;
     // 모아 둔 변경을 계획에 넣는다. 메모리가 모자라면 거짓이고, 넣지 못한 것은 다음에 다시 한다.
     bool SyncPlan() noexcept;
     bool SyncTexture(uint32 index) noexcept;
@@ -461,6 +465,7 @@ private:
     Allocator& allocator_;
     WorkerScheduler* scheduler_ = nullptr;
     render::RenderLane& lane_;
+    graphics::Device& device_;
     TextureMipProvider& provider_;
     streaming::ResidencySettings settings_;
     float boost_ = 1.0f;
@@ -497,6 +502,15 @@ private:
     // 마지막 Tick의 입력이다.
     Array<streaming::StreamingViewpoint> viewpoints_;
     uint64 nonStreamingBytes_ = 0;
+
+    // 풀을 장치 메모리에 맞추는 값이다.
+    streaming::DeviceBudgetSettings deviceSettings_;
+    streaming::DeviceMemoryBudget deviceBudget_;
+    // 마지막으로 물은 값과, 다시 물을 때까지 남은 Tick 수다.
+    uint64 deviceBudgetBytes_ = 0;
+    uint32 deviceBudgetTicks_ = 0;
+    // 계획에 줄 값이다.
+    uint64 deviceBytes_ = streaming::UnknownDeviceBytes;
 
     // 마지막 계산을 시작한 뒤로 지난 Tick 수와, 도는 계산에 준 수다. 계산을 쉬는 동안은 세지
     // 않는다.
@@ -542,6 +556,7 @@ private:
     bool planFailureLogged_ = false;
     bool transferFailureLogged_ = false;
     bool settingsFailureLogged_ = false;
+    bool deviceBudgetFailureLogged_ = false;
 };
 
 } // namespace rocks

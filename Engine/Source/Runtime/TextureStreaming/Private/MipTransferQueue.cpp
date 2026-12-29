@@ -98,6 +98,7 @@ graphics::TextureDesc ResidentDesc(const graphics::TextureDesc& fullDesc, uint32
 
     desc.mipLevels = mips;
     desc.deferredContents = true;
+    desc.isStreamed = true;
     return desc;
 }
 

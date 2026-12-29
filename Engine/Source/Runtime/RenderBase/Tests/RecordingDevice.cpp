@@ -14,14 +14,14 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       computeTimeline_(allocator, timeline_.DeviceEpoch(), QueueKind::AsyncCompute),
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
-      bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
-      transitions_(allocator), structureBuilds_(allocator), textureRegionCopies_(allocator),
-      bufferUpdates_(allocator), splits_(allocator), pendingSplits_(allocator),
-      pipelines_(allocator), pipelineFormats_(allocator), boundPipelineFormats_(allocator),
-      copyTargetFormats_(allocator), drawDepthStates_(allocator), drawInputs_(allocator),
-      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
-      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
-      readbacks_(allocator),
+      bufferStrides_(allocator), bufferMemory_(allocator), allocator_(allocator),
+      textures_(allocator), transitions_(allocator), structureBuilds_(allocator),
+      textureRegionCopies_(allocator), bufferUpdates_(allocator), splits_(allocator),
+      pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
+      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
+      drawInputs_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
       timestampPool_(allocator) {
@@ -523,7 +523,8 @@ RecordingDevice::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
     HeapState heap;
     heap.kind = desc.kind;
     heap.bytes = desc.bytes;
-    auto added = heaps_.TryAdd(heap);
+    heap.counted = CountedDeviceMemory(memoryCounter_, desc.bytes, false);
+    auto added = heaps_.TryAdd(Move(heap));
     if (!added) {
         return Result<TransientHeapHandle>::Failure(added.Error());
     }
@@ -533,8 +534,10 @@ RecordingDevice::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
 }
 
 void RecordingDevice::RetireTransientHeap(TransientHeapHandle heap) noexcept {
-    if (heaps_.TryRemove(heap.slot)) {
-        Defer();
+    if (HeapState* state = heaps_.Find(heap.slot)) {
+        CountedDeviceMemory counted = Move(state->counted);
+        (void)heaps_.TryRemove(heap.slot);
+        Defer(Move(counted));
     }
 }
 
@@ -847,6 +850,12 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
     }
 
     bufferStrides_[added.Value().index] = desc.stride;
+    if (bufferMemory_.Size() < bufferStrides_.Size() &&
+        !bufferMemory_.TryResize(bufferStrides_.Size())) {
+        return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    bufferMemory_[added.Value().index] = CountedDeviceMemory(memoryCounter_, desc.size, false);
     Record(Op::CreateBuffer, desc.size);
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
 }
@@ -893,6 +902,12 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(reset.Error());
     }
 
+    uint64 bytes = graphics::TextureDataBytes(desc) * desc.sampleCount;
+    if (allocationUnit_ != 0) {
+        bytes = (bytes + allocationUnit_ - 1) / allocationUnit_ * allocationUnit_;
+    }
+
+    state.counted = CountedDeviceMemory(memoryCounter_, bytes, desc.isStreamed);
     auto added = textures_.TryAdd(Move(state));
     if (!added) {
         return Result<TextureHandle>::Failure(added.Error());
@@ -1335,14 +1350,40 @@ Result<void> RecordingDevice::ReadPixels(TextureHandle target, Span<uint8> out) 
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
-void RecordingDevice::Defer() noexcept {
+Result<uint64> RecordingDevice::TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+    ++allocationQueries_;
+    if (allocationUnit_ == 0) {
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto valid = graphics::ValidateTextureDesc(desc); !valid) {
+        return Result<uint64>::Failure(valid.Error());
+    }
+
+    const uint64 bytes = graphics::TextureDataBytes(desc) * desc.sampleCount;
+    return Result<uint64>::Success((bytes + allocationUnit_ - 1) / allocationUnit_ *
+                                   allocationUnit_);
+}
+
+graphics::DeviceMemoryUsage RecordingDevice::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+uint64 RecordingDevice::QueryMemoryBudget() const noexcept {
+    ++budgetQueries_;
+    return memoryBudget_;
+}
+
+void RecordingDevice::Defer(CountedDeviceMemory counted) noexcept {
     // queue마다 마지막 사용이다: 열린 기록의 queue는 그 기록의 값, 다른 queue는 마지막 제출이다.
     Retired entry;
     entry.fenceValue = fenceValue_;
     entry.pending = recording_ && recordingQueue_ == QueueKind::Graphics;
     entry.computeFenceValue = computeFenceValue_;
     entry.computePending = recording_ && recordingQueue_ == QueueKind::AsyncCompute;
-    auto pushed = retired_.TryPushBack(entry);
+    entry.counted = Move(counted);
+    entry.counted.BeginRetiring();
+    auto pushed = retired_.TryPushBack(Move(entry));
     if (!pushed) {
         platform::Fatal("RecordingDevice retire list allocation failed");
     }
@@ -1786,24 +1827,33 @@ void RecordingDevice::Retire(BufferHandle buffer) noexcept {
         return;
     }
 
+    CountedDeviceMemory counted;
+    if (buffer.slot.index < bufferMemory_.Size()) {
+        counted = Move(bufferMemory_[buffer.slot.index]);
+    }
+
     if (buffer.slot.index < placedBuffers_.Size()) {
         placedBuffers_[buffer.slot.index] = PlacedState{};
     }
 
-    Defer();
+    Defer(Move(counted));
     Record(Op::RetireBuffer);
 }
 
 void RecordingDevice::Retire(TextureHandle texture) noexcept {
-    if (!ownership_.Check() || !textures_.TryRemove(texture.slot)) {
+    TextureState* state = ownership_.Check() ? textures_.Find(texture.slot) : nullptr;
+    if (state == nullptr) {
         return;
     }
+
+    CountedDeviceMemory counted = Move(state->counted);
+    (void)textures_.TryRemove(texture.slot);
 
     if (texture.slot.index < placedTextures_.Size()) {
         placedTextures_[texture.slot.index] = PlacedState{};
     }
 
-    Defer();
+    Defer(Move(counted));
     Record(Op::RetireTexture);
 }
 

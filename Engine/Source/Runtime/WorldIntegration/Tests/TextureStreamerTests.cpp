@@ -1201,6 +1201,7 @@ TEST(TextureStreamer_AppliesEverySetting) {
     render::TextureStreamingSettings settings;
     settings.enabled = true;
     settings.poolMebibytes = 7;
+    settings.limitToVram = true;
     settings.temporaryMebibytes = 3;
     settings.framesPerUpdate = 2;
     settings.mipBias = 2;
@@ -1211,6 +1212,7 @@ TEST(TextureStreamer_AppliesEverySetting) {
     REQUIRE(rig.streamer.ApplySettings(settings));
     const streaming::ResidencySettings& applied = rig.streamer.Settings();
     CHECK(applied.poolBytes == 7 * Mebibyte && applied.temporaryBytes == 3 * Mebibyte);
+    CHECK(applied.limitToDevice);
     CHECK(applied.framesPerUpdate == 2 && applied.hiddenScale == 0.25f);
     CHECK(applied.maxHiddenBoost == 2.0f && applied.maxEffectiveScreenSize == 4096.0f);
     rig.Settle();

@@ -509,6 +509,7 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
 
     nonStreamingBytes_ = input.nonStreamingBytes;
     fixedBytes_ = input.fixedBytes;
+    deviceBytes_ = input.deviceBytes;
     elapsedFrames_ = input.elapsedFrames;
     expiringUses_ = 0;
     nextStep_ = 0;

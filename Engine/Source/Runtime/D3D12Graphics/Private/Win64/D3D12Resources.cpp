@@ -290,6 +290,8 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
                                                     IID_PPV_ARGS(record.resource.Out())))) {
             return FailWith<BufferHandle>("buffer creation failed");
         }
+
+        record.counted = CountMemory(resource, false);
     }
 
     record.address = record.resource->GetGPUVirtualAddress();
@@ -619,7 +621,10 @@ Result<TextureHandle> D3D12Device::CreateTextureIn(const TextureDesc& desc,
                                                     IID_PPV_ARGS(record.resource.Out())))) {
             return FailWith<TextureHandle>("texture creation failed");
         }
+
+        record.counted = CountMemory(resource, desc.isStreamed);
     }
+
     auto committed =
         record.committed.Reset(allocator_, record.mipLevels, record.slices, initialState);
     auto current = record.current.Reset(allocator_, record.mipLevels, record.slices, initialState);
@@ -1046,7 +1051,7 @@ void D3D12Device::Retire(BufferHandle handle) noexcept {
     }
     // placed 버퍼는 heap 구간 목록에서 빼고, 자원을 놓은 뒤 heap의 placed 수를 줄인다(GX12).
     ForgetPlaced(record->heap, handle.slot);
-    Defer(Move(record->resource), -1, -1, -1, record->heap);
+    Defer(Move(record->resource), -1, -1, -1, record->heap, Move(record->counted));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1103,7 +1108,8 @@ void D3D12Device::RetireTextureRecord(SlotHandle slot, TextureRecord& record) no
     ForgetPlaced(record.heap, slot);
     Defer(Move(record.resource), record.hasSrv ? static_cast<int64>(record.srv) : int64{-1},
           record.renderTarget ? static_cast<int64>(record.rtv) : int64{-1},
-          record.depthTarget ? static_cast<int64>(record.dsv) : int64{-1}, record.heap);
+          record.depthTarget ? static_cast<int64>(record.dsv) : int64{-1}, record.heap,
+          Move(record.counted));
     auto removed = textures_.TryRemove(slot);
     (void)removed;
 }

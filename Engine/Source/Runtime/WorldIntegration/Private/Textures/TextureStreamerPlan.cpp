@@ -2,6 +2,7 @@
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Graphics/Device.h>
 #include <RenderBase/RenderLane.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
@@ -16,6 +17,10 @@ constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 // 7–11 ms라(Docs/Design/TextureStreaming 4.10절) 초당 60프레임이면 거둘 때까지 끝난다. 걸린 시간이
 // 아니라 수로 정하므로 결과가 worker의 빠르기에 따라 달라지지 않는다.
 constexpr usize UsesPerExtraTick = 100000;
+
+// 운영체제가 준 장치 메모리를 다시 묻는 간격(Tick)이다. 드라이버를 부르는 일이라 프레임마다 하지
+// 않는다.
+constexpr uint32 DeviceBudgetTicks = 60;
 
 bool AreSame(const ConvexVolume<double>& left, const ConvexVolume<double>& right) noexcept {
     bool same = left.planeCount == right.planeCount;
@@ -77,6 +82,7 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
     retryTicks_ -= retryTicks_ != 0 ? 1u : 0u;
     shortTicks_ -= shortTicks_ != 0 ? 1u : 0u;
     elapsedFrames_ = AddSaturated(elapsedFrames_, 1);
+    UpdateDeviceBytes();
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
     CollectTransfers();
@@ -99,6 +105,35 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
         if (stored) {
             StartCycle(input);
         }
+    }
+}
+
+void TextureStreamer::UpdateDeviceBytes() noexcept {
+    const bool limited = settings_.poolBytes != NumericLimits<uint64>::Max();
+    uint64 bytes = streaming::UnknownDeviceBytes;
+    if (limited && deviceSettings_.percent != 0) {
+        if (deviceBudgetTicks_ == 0) {
+            deviceBudgetTicks_ = DeviceBudgetTicks;
+            deviceBudgetBytes_ = device_.QueryMemoryBudget();
+        }
+
+        --deviceBudgetTicks_;
+        bytes = deviceBudget_.Update(deviceSettings_, deviceBudgetBytes_,
+                                     device_.QueryMemoryUsage().otherBytes);
+        if (settings_.limitToDevice && deviceBudgetBytes_ == 0 && !deviceBudgetFailureLogged_) {
+            deviceBudgetFailureLogged_ = true;
+            Log::Warning(LogTextureStreamer,
+                         "The graphics device does not report how much video memory is available; "
+                         "render.texture_streaming.limit_to_vram has no effect");
+        }
+    } else {
+        // 다시 켜면 바로 묻는다.
+        deviceBudgetTicks_ = 0;
+    }
+
+    if (bytes != deviceBytes_) {
+        deviceBytes_ = bytes;
+        ++changeSerial_;
     }
 }
 
@@ -237,6 +272,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     plan.elapsedFrames = elapsedFrames_;
     plan.nonStreamingBytes = input.nonStreamingBytes;
     plan.fixedBytes = fixedBytes_;
+    plan.deviceBytes = deviceBytes_;
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
     streaming::ResidencySettings settings = settings_;

@@ -147,8 +147,8 @@ public:
 
     // ---- 설정 ----
 
-    // 다음 Begin부터 쓸 설정이다. 풀, 여유분, 임시 상한이 바뀌면 유효 예산도 다음 계산에서 바로
-    // 새로 정한다. 값의 범위가 틀리면 InvalidArgument다.
+    // 다음 Begin부터 쓸 설정이다. 풀, 여유분, 임시 상한, limitToDevice가 바뀌면 유효 예산도 다음
+    // 계산에서 바로 새로 정한다. 값의 범위가 틀리면 InvalidArgument다.
     Result<void> SetSettings(const ResidencySettings& settings) noexcept;
     const ResidencySettings& Settings() const noexcept {
         return settings_;
@@ -279,10 +279,14 @@ private:
     void GatherAgain(usize textureIndex) noexcept;
     void PlanTextures() noexcept;
     void PlanTexture(detail::PlannedTexture& texture) const noexcept;
+    // 풀과 장치 메모리에서 스트리밍 텍스처의 몫을 구한다.
+    uint64 AvailableBytes() const noexcept;
     void UpdateEffectiveBudget() noexcept;
     // 조금 는 몫 available이 충분히 이어졌으면 예산에 돌려준다.
     void GrowBudgetSlowly(uint64 available) noexcept;
     void DistributeBudget() noexcept;
+    // 바이트를 더 쓰지 않고 가질 수 있는 mip을 돌려준다.
+    void RestoreFreeMips() noexcept;
     void BuildRequests() noexcept;
     bool IsUnchanged(usize textureIndex) const noexcept;
 
@@ -318,6 +322,7 @@ private:
     uint64 cycle_ = 0;
     uint64 nonStreamingBytes_ = 0;
     uint64 fixedBytes_ = 0;
+    uint64 deviceBytes_ = UnknownDeviceBytes;
     uint32 elapsedFrames_ = 0;
     usize expiringUses_ = 0;
     uint32 nextStep_ = 0;
@@ -335,6 +340,7 @@ private:
     uint64 budgetPoolBytes_ = 0;
     uint64 budgetMarginBytes_ = 0;
     uint64 budgetTemporaryBytes_ = 0;
+    bool budgetLimitsToDevice_ = false;
     bool budgetKnown_ = false;
 };
 

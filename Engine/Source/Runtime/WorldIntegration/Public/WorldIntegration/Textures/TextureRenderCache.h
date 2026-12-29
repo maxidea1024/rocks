@@ -22,6 +22,7 @@
 #include <WorldIntegration/Textures/RenderTargetReads.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
+#include <WorldIntegration/Textures/TextureAllocationSizes.h>
 #include <WorldIntegration/Textures/TexturePlatformDataVisitor.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
@@ -162,7 +163,8 @@ public:
         return static_cast<uint32>(retired_.Size());
     }
 
-    // 스트리밍하지 않는 장치 텍스처가 쓰는 바이트다(진단). streamer에 등록한 텍스처와 render
+    // 스트리밍하지 않는 장치 텍스처가 쓰는 바이트다(진단). 장치가 할당 크기를 답하면 그 값이고,
+    // 아니면 쿠킹 바이트다. streamer에 등록한 텍스처와 render
     // target은 뺀다.
     uint64 NonStreamingBytes() const noexcept {
         return nonStreamingBytes_;
@@ -503,6 +505,7 @@ private:
     AssetManager& manager_;
     render::RenderLane& lane_;
     graphics::Device& device_;
+    TextureAllocationSizes sizes_;
     MipProvider mips_;
     TextureStreamer streamer_;
     // 텍스처 에셋이나 실행 중 render target마다 하나다.
