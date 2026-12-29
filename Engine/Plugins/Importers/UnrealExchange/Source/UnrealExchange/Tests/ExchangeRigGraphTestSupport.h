@@ -313,7 +313,8 @@ struct RigGraphScene : ControlRigImportScene {
         const ControlRigCompileInput input{.document = Rig().document,
                                            .variables = Rig().variables.View(),
                                            .registry = documentNodes.Registry(),
-                                           .catalog = documentNodes.Catalog()};
+                                           .catalog = documentNodes.Catalog(),
+                                           .asset = Guid{}};
         const bool isCompiled = CompileControlRigGraph(input, allocator, diagnostics, bytes).IsOk();
         if (!isCompiled) {
             PrintDiagnostics();

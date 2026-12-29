@@ -1,5 +1,7 @@
 #include "ExchangeRigGraphTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 교환 Control Rig의 실행 줄을 옮기는 시험이다(Docs/Design/UnrealExchange 27.8절): 이벤트, 갈래,
 // 반복, 스위치. 옮긴 그래프를 컴파일하고 돌려 적힌 차례를 견준다.
 using namespace rocks;
@@ -308,7 +310,8 @@ TEST(UnrealExchangeRigFlow_JoinsGraphs) {
     const nodegraph::GraphLayout& layout = scene.Rig().layout.graphs[0];
     REQUIRE(layout.comments.Size() == 1);
     const nodegraph::CommentBox& note = layout.comments[0];
-    CHECK(note.text == "Hello" && note.size == Vec2(300.0f, 120.0f) && note.color.g == 0.25f);
+    CHECK(note.text.View() == StringView("Hello") && note.size == Vec2(300.0f, 120.0f) &&
+          note.color.g == 0.25f);
     usize below = 0;
     for (const nodegraph::NodeLayout& placed : layout.nodes) {
         below += placed.position.y >= 400.0f ? 1 : 0;

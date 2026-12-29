@@ -1,5 +1,7 @@
 #include "ExchangeRigGraphTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 교환 Control Rig의 값을 옮기는 시험이다(Docs/Design/UnrealExchange 27.6절, 27.8절): 변수, 구조의
 // 칸, 일부만 이어진 핀, 고르고 견주는 노드, 배열. 옮긴 그래프를 돌려 값을 본다.
 using namespace rocks;
