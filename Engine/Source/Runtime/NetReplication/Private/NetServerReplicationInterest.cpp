@@ -7,6 +7,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
+#include <Platform/PlatformMath.h>
 
 // 어느 연결이 객체를 받는지다(Docs/Design/GameNetworking 7.13절). 그룹, 소유, 레벨의 번호는 무엇도
 // 이기지 못하는 문이고, 그 안에서 사용자 필터(NetServerReplicationFilters.cpp)와 NetInterest의
@@ -317,11 +318,14 @@ void NetServerReplication::CountScope(uint32 connection) noexcept {
     Connection& target = *ConnectionOf(connection);
     target.counts.scope = 0;
     target.counts.leaving = 0;
-    for (uint32 index = 1; index < slots_.Size(); ++index) {
-        const Record* record = FindRecord(target, index);
-        if (slots_[index].state == SlotState::Live && record != nullptr && IsReceiving(*record)) {
-            ++target.counts.scope;
-            target.counts.leaving += IsLeaving(connection, index) ? 1 : 0;
+    for (usize word = 0; word < target.known.Size(); ++word) {
+        for (uint64 bits = target.known[word]; bits != 0; bits &= bits - 1) {
+            const uint32 index = static_cast<uint32>(word * WordBits) +
+                                 platform::PlatformMath::CountTrailingZeros64(bits);
+            if (slots_[index].state == SlotState::Live && IsReceiving(RecordOf(target, index))) {
+                ++target.counts.scope;
+                target.counts.leaving += IsLeaving(connection, index) ? 1 : 0;
+            }
         }
     }
 }

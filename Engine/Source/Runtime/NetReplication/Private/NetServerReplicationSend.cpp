@@ -23,8 +23,6 @@ namespace rocks::net {
 
 namespace {
 
-constexpr uint32 PendingWordBits = 64;
-
 NetFieldMask Without(NetFieldMask mask, const NetFieldMask& removed) noexcept {
     for (usize word = 0; word < NetFieldMask::WordCount; ++word) {
         mask.words[word] &= ~removed.words[word];
@@ -73,14 +71,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     // 처음 상태를 담지 못하고 파괴된 부분이다. 두면 루트가 회수될 때까지 나가지 못한다.
     DropLostObjects(revision_);
     ConfirmUntouched();
-    for (const UniquePtr<Connection>& connection : connections_) {
-        for (const NetStateRef ref : capture_.Changed()) {
-            if (connection) {
-                Refresh(*connection, indexOf_[store_.Object(ref).slot]);
-            }
-        }
-    }
-
+    RefreshChanged();
     ApplyTouched();
     SwitchInitialOnly();
     if (context.stats != nullptr) {
@@ -93,6 +84,35 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     }
 
     return captured ? Result<void>::Success() : Result<void>::Failure(captured.Error());
+}
+
+// 객체의 대부분은 어느 연결에도 가지 않는다. 레코드가 없으면 Refresh가 바꾸는 것도 없으므로 두
+// bitmap이 겹치는 것만 본다.
+void NetServerReplication::RefreshChanged() noexcept {
+    for (const NetStateRef ref : capture_.Changed()) {
+        const uint32 index = indexOf_[store_.Object(ref).slot];
+        changedObjects_[index / WordBits] |= uint64{1} << (index % WordBits);
+    }
+
+    // 자리를 늘리다 실패했으면 두 bitmap의 크기가 다르다. 둘 다 담는 것은 slots_의 자리까지다.
+    const usize words = (slots_.Size() + WordBits - 1) / WordBits;
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (!connection) {
+            continue;
+        }
+
+        for (usize word = 0; word < words; ++word) {
+            for (uint64 bits = connection->known[word] & changedObjects_[word]; bits != 0;
+                 bits &= bits - 1) {
+                Refresh(*connection, static_cast<uint32>(word * WordBits) +
+                                         platform::PlatformMath::CountTrailingZeros64(bits));
+            }
+        }
+    }
+
+    for (uint64& word : changedObjects_) {
+        word = 0;
+    }
 }
 
 // 등록을 풀지 않고 회수되었거나, 첫 패스 전에 파괴 요청됐거나, 타입을 다시 읽지 못해 복제가 멈춘
@@ -640,10 +660,10 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
     PendingObjects& pending = target->pending[static_cast<usize>(Phase::Large)];
     if (target->waitingBytes != 0) {
         const uint32 waiting = target->waitingIndex;
-        const uint64 bits = pending.bits[waiting / PendingWordBits];
+        const uint64 bits = pending.bits[waiting / WordBits];
         // 메시지의 상한이 그 크기보다 줄었으면 자리가 나도 보낼 수 없다. 다시 써서 가린다.
-        if (((bits >> (waiting % PendingWordBits)) & 1) != 0 &&
-            target->waitingBytes <= room.largest && !HasRoom(*target, room, target->waitingBytes)) {
+        if (((bits >> (waiting % WordBits)) & 1) != 0 && target->waitingBytes <= room.largest &&
+            !HasRoom(*target, room, target->waitingBytes)) {
             if (context.stats != nullptr) {
                 context.stats->Add(StatReplLargeWaiting);
             }
@@ -659,10 +679,10 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
     // 멈춘 곳에서 이어 한 바퀴 돈다.
     for (uint32 step = 0; step < count; ++step) {
         const uint32 index = pending.cursor < count ? pending.cursor : 0;
-        const uint64 rest = pending.bits[index / PendingWordBits] >> (index % PendingWordBits);
+        const uint64 rest = pending.bits[index / WordBits] >> (index % WordBits);
         if ((rest & 1) == 0) {
             // 빈 word는 통째로 건너뛴다. 끝을 넘겨 세면 앞쪽을 보기 전에 한 바퀴가 끝난다.
-            const uint32 whole = PendingWordBits - index % PendingWordBits;
+            const uint32 whole = WordBits - index % WordBits;
             const uint32 empty = whole < count - index ? whole : count - index;
             const uint32 skipped = rest != 0 ? 1 : empty;
             pending.cursor = index + skipped;
@@ -916,7 +936,7 @@ void NetServerReplication::ResolveItem(Connection& connection, const NetPacketIt
             Forget(connection, index);
             return;
         } else {
-            record.state = NetRecordState::Present;
+            SetState(connection, index, NetRecordState::Present);
             if (item.first <= record.acked && item.second > record.acked) {
                 record.acked = item.second;
                 // 앞의 손실로 되돌린 곳을 뒤의 레코드가 이미 채웠을 수 있다.

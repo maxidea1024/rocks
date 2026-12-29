@@ -432,6 +432,11 @@ public:
         return rootMovedByServer_ || partMovedByServer_;
     }
 
+    // World::TrackActorTransform이 추적하는 Actor의 루트이면 그 범위다. 아니면 None이다.
+    ActorTransformTracking PlacementTracking() const noexcept {
+        return placementTracking_;
+    }
+
     // 그 가운데 Actor의 루트라서인지다. 뼈마다의 body(ragdoll)처럼 component의 자리를 정하지 않는
     // 것은 이것을 본다. 루트가 아닌 mesh의 ragdoll은 이쪽 화면만의 것이라 서버가 mesh를 옮겨도
     // 돈다.

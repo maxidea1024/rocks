@@ -192,11 +192,14 @@ void NetPlacementWriter::Update() noexcept {
                                    .teleported = moved.teleported,
                                    .ownMoved = moved.ownMoved,
                                    .ownTeleported = moved.ownTeleported};
-        if (!Write(request)) {
+        Vec3d location;
+        const bool atOnce = readsAtOnce_ && WriteAtOnce(request, location);
+        if (!atOnce && !Write(request)) {
             world_.MarkActorMoved(moved);
         }
 
-        interest_.NoteMoved(moved, object);
+        writtenAtOnce_ += atOnce ? 1 : 0;
+        interest_.NoteMoved(moved, object, atOnce ? &location : nullptr);
     }
 
     moved_.Clear();
@@ -239,21 +242,81 @@ Result<void> NetPlacementWriter::Track(ObjectHandle actor, NetObjectId object,
                                                   : ActorTransformTracking::Own);
 }
 
+Result<NetPlacementWriter::ActorState>
+NetPlacementWriter::ReadActor(ObjectHandle actor) const noexcept {
+    return world_.With<Actor>(actor, [](Actor& value) noexcept {
+        return ActorState{.root = value.RootComponent(),
+                          .follows = value.Replication().replicateTransform,
+                          .velocity = value.Velocity()};
+    });
+}
+
+bool NetPlacementWriter::WriteAtOnce(const WriteRequest& request, Vec3d& location) noexcept {
+    // 딸린 것은 붙은 곳을 기억해야 하고, 순간이동은 횟수를 올려야 한다.
+    if (request.companion || request.teleported || request.ownTeleported) {
+        return false;
+    }
+
+    const auto state = ReadActor(request.actor);
+    if (!state || state.Value().root.IsNull() || !state.Value().velocity.IsFinite()) {
+        return false;
+    }
+
+    Transform world;
+    uint8 absolute = 0;
+    // 부모가 없으면 적을 이동은 자기 것뿐이다. 이미 그렇게 적고 있어야 Track이 할 일이 없다.
+    auto read = world_.With<SceneComponent>(state.Value().root, [&](SceneComponent& root) noexcept {
+        if (!root.Parent().IsNull() || root.PlacementTracking() != ActorTransformTracking::Own) {
+            return false;
+        }
+
+        world = root.WorldTransformOrComponents();
+        location = root.WorldLocation();
+        absolute = NetPlacementSource::AbsoluteFlags(root);
+        return true;
+    });
+    if (!read || !read.Value()) {
+        return false;
+    }
+
+    const Vec3d& velocity = state.Value().velocity;
+    auto written = world_.With<NetTransform>(request.transform, [&](NetTransform& value) noexcept {
+        const NetPlacement current = value.Placement();
+        if (current.mode != NetPlacementMode::World || current.Follows() != state.Value().follows) {
+            return false;
+        }
+
+        NetPlacement next = current;
+        NetPlacementSource::Clear(next);
+        next.mode = NetPlacementMode::World;
+        next.absolute = absolute;
+        NetPlacementSource::SetTransform(next, world);
+        if (NetPlacementSource::Repair(next, current)) {
+            return false; // 오류를 알리는 것은 Write다
+        }
+
+        value.SetPlacement(next);
+        value.SetVelocity(velocity);
+        return true;
+    });
+    if (!written || !written.Value()) {
+        return false;
+    }
+
+    // Write의 끝과 같다. 멈춘 뒤의 0이 한 번 더 나가야 한다.
+    if (velocity != Vec3d()) {
+        world_.MarkActorMoved(request.actor, false);
+    }
+
+    return true;
+}
+
 Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
     const ObjectHandle actor = request.actor;
     const NetObjectId object = request.object;
     const ObjectHandle transform = request.transform;
     const bool last = request.last;
-    struct ActorState {
-        ObjectHandle root{};
-        bool follows = false;
-        Vec3d velocity{};
-    };
-    auto state = world_.With<Actor>(actor, [](Actor& value) noexcept {
-        return ActorState{.root = value.RootComponent(),
-                          .follows = value.Replication().replicateTransform,
-                          .velocity = value.Velocity()};
-    });
+    const auto state = ReadActor(actor);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }

@@ -425,7 +425,7 @@ void NetServerLevels::Start(uint32 connection, Peer& peer, Entry& entry, uint32 
     for (const Member& member : level.members) {
         NetServerReplication::Record& record = NetServerReplication::RecordOf(target, member.index);
         ROCKS_ASSERT(record.state == NetRecordState::None);
-        record.state = NetRecordState::Binding;
+        NetServerReplication::SetState(target, member.index, NetRecordState::Binding);
         record.end = NetServerReplication::NotEnded;
         ++owner_->slots_[member.index].knownBy;
     }
@@ -579,7 +579,7 @@ bool NetServerLevels::SendLates(uint32 connection, Peer& peer, Entry& entry,
             NetServerReplication::Record& record =
                 NetServerReplication::RecordOf(target, late.index);
             ROCKS_ASSERT(record.state == NetRecordState::None);
-            record.state = NetRecordState::Binding;
+            NetServerReplication::SetState(target, late.index, NetRecordState::Binding);
             record.end = NetServerReplication::NotEnded;
             ++owner_->slots_[late.index].knownBy;
             heard.index = late.index;

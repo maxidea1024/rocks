@@ -146,6 +146,10 @@ public:
         return owners_;
     }
 
+    NetPlacementWriter& Placements() noexcept {
+        return placements_;
+    }
+
     const NetComponentWriter& Components() const noexcept {
         return componentStates_;
     }

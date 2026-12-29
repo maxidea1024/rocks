@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <NetGame/NetTransform.h>
 #include <NetReplication/NetObjectId.h>
@@ -80,6 +81,17 @@ public:
     // 등록한 actor의 NetTransform이다. 없으면 null이다.
     ObjectHandle TransformOf(NetObjectId object) const noexcept;
 
+    // 거짓이면 Update가 모두 한 단계씩 읽는 길로 쓴다. 두 길이 같은 값을 쓰는지 시험이 견줄 때
+    // 끈다.
+    void SetReadsAtOnce(bool atOnce) noexcept {
+        readsAtOnce_ = atOnce;
+    }
+
+    // WriteAtOnce로 쓴 횟수다.
+    uint64 WrittenAtOnce() const noexcept {
+        return writtenAtOnce_;
+    }
+
     // 등록한 딸린 Actor의 수다.
     usize CompanionCount() const noexcept {
         return links_.Count();
@@ -105,6 +117,13 @@ private:
         bool operator==(const Link&) const noexcept = default;
     };
 
+    // Actor에서 배치에 쓰는 값이다.
+    struct ActorState {
+        ObjectHandle root{};
+        bool follows = false; // ActorReplication::replicateTransform
+        Vec3d velocity{};
+    };
+
     struct WriteRequest {
         ObjectHandle actor{};
         // null이면 아직 등록하지 않았다.
@@ -119,7 +138,12 @@ private:
         bool last = false;
     };
 
+    Result<ActorState> ReadActor(ObjectHandle actor) const noexcept;
     Result<void> Write(const WriteRequest& request) noexcept;
+    // 대부분의 이동인, 붙지 않은 Actor의 자리만 바뀐 것을 한 번에 읽고
+    // 쓴다(Docs/Design/GameNetworking 7.34절). 참이면 다 썼고 location이 루트의 월드 위치다.
+    // 거짓이면 아무것도 바꾸지 않았으므로 Write를 부른다. Write가 쓸 값과 언제나 같다.
+    bool WriteAtOnce(const WriteRequest& request, Vec3d& location) noexcept;
     // 배치를 쓰거나 거리를 재는 데 필요한 이동을 적게 한다. 둘 가운데 넓은 쪽이다. 이 뒤에 월드
     // 자리를 읽어야 부모의 다음 이동을 적는다.
     Result<void> Track(ObjectHandle actor, NetObjectId object, bool followsParent) noexcept;
@@ -157,6 +181,8 @@ private:
     NetServerReplication& replication_;
     const NetPlacementSource& source_;
     NetInterestSource& interest_;
+    bool readsAtOnce_ = true;
+    uint64 writtenAtOnce_ = 0;
     // 꺼냈고 아직 쓰지 않은 것이다.
     Array<MovedActor> moved_;
     // Take가 마지막으로 꺼낸 것이다.

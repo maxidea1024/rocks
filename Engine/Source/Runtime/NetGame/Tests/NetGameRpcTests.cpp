@@ -1,7 +1,7 @@
-#include "../../NetReplication/Private/NetRpcWire.h"
 #include "NetGameRpcTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NetReplication/Private/NetRpcWire.h>
 
 // 클라이언트 엔진이 부른 RPC가 서버 엔진에서 도는 것을 끝에서 끝까지
 // 본다(Docs/Design/GameNetworking 8.16절). 항목 하나하나의 규칙은 NetReplication의

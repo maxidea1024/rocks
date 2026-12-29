@@ -992,6 +992,8 @@ private:
 
     static_assert(sizeof(Record) == 16);
 
+    // 객체마다 bit 하나인 bitmap의 word다.
+    static constexpr uint32 WordBits = 64;
     static constexpr uint8 NotEnded = 3; // NetRecordEnd에 없는 값이다
     static constexpr usize NoLimit = ~usize{0};
 
@@ -1067,13 +1069,16 @@ private:
 
     struct Connection {
         explicit Connection(Allocator& allocator) noexcept
-            : pages(allocator), pending{PendingObjects(allocator), PendingObjects(allocator),
-                                        PendingObjects(allocator), PendingObjects(allocator)},
+            : pages(allocator), known(allocator),
+              pending{PendingObjects(allocator), PendingObjects(allocator),
+                      PendingObjects(allocator), PendingObjects(allocator)},
               messages(allocator), knownTokens(allocator), waitingSince(allocator),
               allowed(allocator) {
         }
 
         Array<UniquePtr<Page>> pages;
+        // 레코드의 상태가 None이 아닌 객체의 bitmap이다. SetState만 바꾼다.
+        Array<uint64> known;
         // Phase 순서다. 객체 하나는 많아야 한 곳에 있다.
         PendingObjects pending[PhaseCount];
         // 보낸 순서다.
@@ -1203,6 +1208,8 @@ private:
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
+    // 레코드의 상태는 이것으로만 바꾼다.
+    static void SetState(Connection& connection, uint32 index, NetRecordState state) noexcept;
     static const Record* FindRecord(const Connection& connection, uint32 index) noexcept;
     Result<void> TryCover(Connection& connection, uint32 slotCount) noexcept;
     // 자리가 slotCount개가 될 때까지 slots_에 더하는 일이 실패하지 않게 한다.
@@ -1392,6 +1399,8 @@ private:
     void CheckRequired(Connection& connection) noexcept;
     static bool IsValidSchedule(const NetObjectSchedule& schedule) noexcept;
     void Refresh(Connection& connection, uint32 index) noexcept;
+    // 이번 패스에 바뀐 객체를 받는 연결에만 알린다.
+    void RefreshChanged() noexcept;
     void SetPending(Connection& connection, uint32 index, bool on) noexcept;
     void SetBlocked(Connection& connection, uint32 index, bool on) noexcept;
     // 범위에서 나간 객체를 받는 쪽에 둔 채 멈춘다.
@@ -1598,6 +1607,8 @@ private:
     uint32 countedConnection_ = 0;
     // 손실을 처리하는 동안이다. 다시 보낼 것이 기다린 만큼 앞서게 한다.
     bool isLosing_ = false;
+    // RefreshChanged가 쓰는 bitmap이다. slots_의 자리를 모두 담고, 부르지 않는 동안 비어 있다.
+    Array<uint64> changedObjects_;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.
     Array<uint32> touched_;
     // InitialOnlyFields::wanted를 기다리는 자리다. slots_만큼 자리를 잡아 둔다.
