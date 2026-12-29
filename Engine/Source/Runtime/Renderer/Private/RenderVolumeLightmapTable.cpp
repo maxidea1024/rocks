@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/RendererLog.h>
@@ -32,6 +33,13 @@ usize IndexIn(const IntVec3& position, const IntVec3& dimensions) noexcept {
             static_cast<usize>(position.y)) *
                static_cast<usize>(dimensions.x) +
            static_cast<usize>(position.x);
+}
+
+IntVec3 PositionOf(uint32 index, const IntVec3& dimensions) noexcept {
+    const uint32 countX = static_cast<uint32>(dimensions.x);
+    const uint32 countY = static_cast<uint32>(dimensions.y);
+    return IntVec3(static_cast<int32>(index % countX), static_cast<int32>(index / countX % countY),
+                   static_cast<int32>(index / countX / countY));
 }
 
 bool IsInside(const IntVec3& position, const IntVec3& dimensions) noexcept {
@@ -67,6 +75,29 @@ uint32 AmbientWord(const RenderVolumeLightmapLayer& layer, usize texel) noexcept
     return PackBytes(bytes[0], bytes[1], bytes[2], bytes[3]);
 }
 
+// 순서를 지키며 값 하나를 뺀다(없으면 그대로).
+void RemoveValue(Array<uint32>& values, uint32 value) noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (values[index] == value) {
+            (void)values.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+// 커지는 순서로 줄 세우고 겹친 값을 하나로 줄인다.
+void SortUnique(Array<uint32>& values) noexcept {
+    algo::Sort(Span<uint32>(values.Data(), values.Size()));
+    usize count = 0;
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (count == 0 || values[count - 1] != values[index]) {
+            values[count++] = values[index];
+        }
+    }
+
+    (void)values.TryResize(count);
+}
+
 usize BrickTexels(uint32 brickSize) noexcept {
     const usize padded = static_cast<usize>(brickSize) + 1;
     return padded * padded * padded;
@@ -75,7 +106,8 @@ usize BrickTexels(uint32 brickSize) noexcept {
 } // namespace render_volume_lightmap_table_cpp
 
 RenderVolumeLightmapTable::RenderVolumeLightmapTable(Allocator& allocator) noexcept
-    : rows_(allocator), slotUsed_(allocator), merged_(allocator), sampleBricks_(allocator),
+    : rows_(allocator), uploading_(allocator), usedParts_(allocator), slotUsed_(allocator),
+      merged_(allocator), dirtyCells_(allocator), edits_(allocator), sampleBricks_(allocator),
       baseRow_(render_volume_lightmap_table_cpp::NoRow) {
 }
 
@@ -153,10 +185,20 @@ const char* RenderVolumeLightmapTable::ValidateDesc(const RenderVolumeLightmapDe
         return "there are more sub level brick positions than bricks";
     }
 
-    for (const IntVec3& position : desc.subLevelBrickPositions) {
+    // 고칠 칸을 이진 탐색으로 찾으므로 순서가 있어야 한다.
+    usize previous = 0;
+    for (usize brick = 0; brick < desc.subLevelBrickPositions.Size(); ++brick) {
+        const IntVec3& position = desc.subLevelBrickPositions[brick];
         if (!IsInside(position, cells)) {
             return "a sub level brick position is outside the indirection";
         }
+
+        const usize cell = IndexIn(position, cells);
+        if (brick != 0 && cell <= previous) {
+            return "the sub level brick positions repeat or are not in z, y, x order";
+        }
+
+        previous = cell;
     }
 
     return nullptr;
@@ -173,6 +215,13 @@ Result<void> RenderVolumeLightmapTable::Reserve(const SceneChangeList& changes) 
 
     if (auto reserved = rows_.TryEnsureCapacity(count); !reserved) {
         return reserved;
+    }
+
+    // 목록에 넣는 일이 실패하지 않게 행의 수만큼 잡아 둔다.
+    for (Array<uint32>* const list : {&uploading_, &usedParts_}) {
+        if (auto reserved = list->TryEnsureCapacity(count); !reserved) {
+            return reserved;
+        }
     }
 
     while (rows_.Size() < count) {
@@ -196,11 +245,56 @@ void RenderVolumeLightmapTable::Violation(const char* command, RenderVolumeLight
                command, id.slot.index, id.slot.generation, reason);
 }
 
+void RenderVolumeLightmapTable::MarkPartCells(const Row& row) noexcept {
+    // 전부 다시 만들 때는 칸을 모으지 않는다. 바탕이 꺼져 있는 동안이 그렇다.
+    if (!isRebuildNeeded_ && !dirtyCells_.TryAppend(row.positions.View())) {
+        isRebuildNeeded_ = true;
+    }
+}
+
+void RenderVolumeLightmapTable::StartUsing(uint32 row) noexcept {
+    Row& volume = rows_[row];
+    volume.isUsed = true;
+    if (volume.isBase) {
+        isRebuildNeeded_ = true;
+        bounds_ = volume.bounds;
+        return;
+    }
+
+    MarkPartCells(volume);
+    // Reserve가 자리를 잡아 두었다.
+    (void)usedParts_.TryInsert(row, volume.isCell ? usize{usedCellPartCount_} : usedParts_.Size());
+    usedCellPartCount_ += volume.isCell ? 1u : 0u;
+}
+
+void RenderVolumeLightmapTable::StopUsing(uint32 row) noexcept {
+    Row& volume = rows_[row];
+    if (!volume.isUsed) {
+        return;
+    }
+
+    volume.isUsed = false;
+    if (volume.isBase) {
+        isRebuildNeeded_ = true;
+        return;
+    }
+
+    MarkPartCells(volume);
+    render_volume_lightmap_table_cpp::RemoveValue(usedParts_, row);
+    usedCellPartCount_ -= volume.isCell ? 1u : 0u;
+}
+
+void RenderVolumeLightmapTable::StopUploading(uint32 row) noexcept {
+    if (rows_[row].state == RenderVolumeLightmapState::Uploading) {
+        render_volume_lightmap_table_cpp::RemoveValue(uploading_, row);
+    }
+}
+
 void RenderVolumeLightmapTable::Reject(uint32 row, ErrorCode error, const char* reason) noexcept {
     Row& volume = rows_[row];
+    StopUsing(row);
+    StopUploading(row);
     ReleaseSlots(volume);
-    isMergeDirty_ = isMergeDirty_ || volume.isUsed;
-    volume.isUsed = false;
     volume.uploadedBricks = 0;
     volume.state = RenderVolumeLightmapState::Rejected;
     volume.texels = Array<uint32>(rows_.GetAllocator());
@@ -230,10 +324,9 @@ void RenderVolumeLightmapTable::RejectAll(ErrorCode error, const char* reason) n
 }
 
 void RenderVolumeLightmapTable::RejectUploading(ErrorCode error, const char* reason) noexcept {
-    for (uint32 index = 0; index < rows_.Size(); ++index) {
-        if (rows_[index].alive && rows_[index].state == RenderVolumeLightmapState::Uploading) {
-            Reject(index, error, reason);
-        }
+    // 거부한 행은 목록에서 빠진다.
+    while (!uploading_.IsEmpty()) {
+        Reject(uploading_[0], error, reason);
     }
 }
 
@@ -268,7 +361,8 @@ void RenderVolumeLightmapTable::Remove(RenderVolumeLightmapId id) noexcept {
     }
 
     Row& row = rows_[index];
-    isMergeDirty_ = isMergeDirty_ || row.isUsed;
+    StopUsing(index);
+    StopUploading(index);
     ReleaseSlots(row);
     if (index == baseRow_) {
         baseRow_ = render_volume_lightmap_table_cpp::NoRow;
@@ -305,9 +399,18 @@ Result<void> RenderVolumeLightmapTable::CopyBricks(Row& row,
             return sized;
         }
 
+        row.firstCell = desc.subLevelBrickPositions[0];
+        row.lastCell = row.firstCell;
         for (usize brick = 0; brick < row.positions.Size(); ++brick) {
-            row.positions[brick] = static_cast<uint32>(
-                IndexIn(desc.subLevelBrickPositions[brick], desc.indirectionDimensions));
+            const IntVec3& position = desc.subLevelBrickPositions[brick];
+            row.positions[brick] =
+                static_cast<uint32>(IndexIn(position, desc.indirectionDimensions));
+            row.firstCell = IntVec3(math::Min(row.firstCell.x, position.x),
+                                    math::Min(row.firstCell.y, position.y),
+                                    math::Min(row.firstCell.z, position.z));
+            row.lastCell = IntVec3(math::Max(row.lastCell.x, position.x),
+                                   math::Max(row.lastCell.y, position.y),
+                                   math::Max(row.lastCell.z, position.z));
         }
 
         row.brickCount = static_cast<uint32>(row.positions.Size());
@@ -374,8 +477,8 @@ void RenderVolumeLightmapTable::Add(const RenderVolumeLightmapAdd& add) noexcept
     row.alive = true;
     row.generation = add.id.slot.generation;
     row.isBase = desc.IsBase();
+    row.isCell = !row.isBase && desc.isCell;
     row.status = desc.status;
-    row.addSerial = nextSerial_++;
     if (const char* reason = ValidateDesc(desc)) {
         Reject(index, ErrorCode::InvalidArgument, reason);
         return;
@@ -406,11 +509,14 @@ void RenderVolumeLightmapTable::Add(const RenderVolumeLightmapAdd& add) noexcept
     row.bounds = desc.bounds;
     row.indirectionDimensions = desc.indirectionDimensions;
     row.brickSize = static_cast<uint32>(desc.brickSize);
-    row.state = RenderVolumeLightmapState::Uploading;
     if (auto copied = CopyBricks(row, desc); !copied) {
         Reject(index, copied.Error(), "its bricks could not be copied");
         return;
     }
+
+    row.state = RenderVolumeLightmapState::Uploading;
+    // Reserve가 자리를 잡아 두었다.
+    (void)uploading_.TryPushBack(index);
 
     if (row.isBase) {
         baseRow_ = index;
@@ -438,11 +544,10 @@ void RenderVolumeLightmapTable::Use(const RenderVolumeLightmapUse& use) noexcept
         return;
     }
 
-    row.isUsed = use.used;
-    row.useSerial = nextSerial_++;
-    isMergeDirty_ = true;
-    if (row.isBase) {
-        bounds_ = row.bounds;
+    if (use.used) {
+        StartUsing(use.id.slot.index);
+    } else {
+        StopUsing(use.id.slot.index);
     }
 }
 
@@ -486,42 +591,11 @@ RenderVolumeLightmapTable::StateOf(RenderVolumeLightmapId id) const noexcept {
 
 uint32 RenderVolumeLightmapTable::PendingBrickCount() const noexcept {
     uint32 count = 0;
-    for (const Row& row : rows_) {
-        if (row.alive && row.state == RenderVolumeLightmapState::Uploading) {
-            count += row.brickCount - row.uploadedBricks;
-        }
+    for (const uint32 row : uploading_) {
+        count += rows_[row].brickCount - rows_[row].uploadedBricks;
     }
 
     return count;
-}
-
-uint32 RenderVolumeLightmapTable::NextUploading(uint64 afterSerial) const noexcept {
-    uint32 next = render_volume_lightmap_table_cpp::NoRow;
-    for (uint32 index = 0; index < rows_.Size(); ++index) {
-        const Row& row = rows_[index];
-        if (row.alive && row.state == RenderVolumeLightmapState::Uploading &&
-            row.addSerial > afterSerial &&
-            (next == render_volume_lightmap_table_cpp::NoRow ||
-             row.addSerial < rows_[next].addSerial)) {
-            next = index;
-        }
-    }
-
-    return next;
-}
-
-uint32 RenderVolumeLightmapTable::NextUsedPart(uint64 afterSerial) const noexcept {
-    uint32 next = render_volume_lightmap_table_cpp::NoRow;
-    for (uint32 index = 0; index < rows_.Size(); ++index) {
-        const Row& row = rows_[index];
-        if (row.alive && row.isUsed && !row.isBase && row.useSerial > afterSerial &&
-            (next == render_volume_lightmap_table_cpp::NoRow ||
-             row.useSerial < rows_[next].useSerial)) {
-            next = index;
-        }
-    }
-
-    return next;
 }
 
 Result<void> RenderVolumeLightmapTable::Place(uint32 row,
@@ -566,7 +640,7 @@ Result<void> RenderVolumeLightmapTable::Place(uint32 row,
 
     if (next != layout_) {
         layout_ = next;
-        isMergeDirty_ = true;
+        isRebuildNeeded_ = true;
     }
 
     uint32 assigned = 0;
@@ -582,33 +656,43 @@ Result<void> RenderVolumeLightmapTable::Place(uint32 row,
     return Result<void>::Success();
 }
 
-Result<void> RenderVolumeLightmapTable::MergeIndirection() noexcept {
+uint32 RenderVolumeLightmapTable::EntryOf(uint32 cell) const noexcept {
     using namespace render_volume_lightmap_table_cpp;
-    if (!isMergeDirty_) {
-        return Result<void>::Success();
+    const IntVec3 position = PositionOf(cell, layout_.indirectionDimensions);
+    // 덮는 마지막 조각이 이긴다.
+    for (usize index = usedParts_.Size(); index != 0; --index) {
+        const Row& row = rows_[usedParts_[index - 1]];
+        if (position.x < row.firstCell.x || position.y < row.firstCell.y ||
+            position.z < row.firstCell.z || position.x > row.lastCell.x ||
+            position.y > row.lastCell.y || position.z > row.lastCell.z) {
+            continue;
+        }
+
+        const usize brick = algo::BinarySearch(row.positions.View(), cell);
+        if (brick != algo::NotFound) {
+            return PackEntry(layout_.BrickOf(row.slots[brick]), PartBrickCells);
+        }
     }
 
-    if (!IsEnabled()) {
-        merged_.Clear();
-        areSampleBricksDirty_ = true;
-        isMergeDirty_ = false;
-        isIndirectionPending_ = false;
-        return Result<void>::Success();
-    }
+    const Row& base = rows_[baseRow_];
+    const uint32 word = base.indirection[cell];
+    return PackEntry(layout_.BrickOf(base.slots[word & BrickNumberMask]), word >> BrickCellsShift);
+}
 
+Result<void> RenderVolumeLightmapTable::RebuildIndirection() noexcept {
+    using namespace render_volume_lightmap_table_cpp;
     const Row& base = rows_[baseRow_];
     if (auto sized = merged_.TryResize(base.indirection.Size()); !sized) {
         return sized;
     }
 
     for (usize cell = 0; cell < merged_.Size(); ++cell) {
-        const uint32 entry = base.indirection[cell];
-        merged_[cell] = PackEntry(layout_.BrickOf(base.slots[entry & BrickNumberMask]),
-                                  entry >> BrickCellsShift);
+        const uint32 word = base.indirection[cell];
+        merged_[cell] =
+            PackEntry(layout_.BrickOf(base.slots[word & BrickNumberMask]), word >> BrickCellsShift);
     }
 
-    // 켠 차례로 덮어쓴다. 겹치면 나중에 켠 조각이 이긴다.
-    for (uint32 part = NextUsedPart(0); part != NoRow; part = NextUsedPart(rows_[part].useSerial)) {
+    for (const uint32 part : usedParts_) {
         const Row& row = rows_[part];
         for (uint32 brick = 0; brick < row.brickCount; ++brick) {
             merged_[row.positions[brick]] =
@@ -616,9 +700,53 @@ Result<void> RenderVolumeLightmapTable::MergeIndirection() noexcept {
         }
     }
 
-    isMergeDirty_ = false;
-    isIndirectionPending_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> RenderVolumeLightmapTable::UpdateIndirection(VolumeLightmapUploadPlan& out) noexcept {
+    using namespace render_volume_lightmap_table_cpp;
+    // 새 텍스처에는 색인이 없다. 옛 배치의 값도 새 배치에서는 다른 벽돌을 가리킨다.
+    isRebuildNeeded_ = isRebuildNeeded_ || residentLayout_ != layout_;
+    if (!IsEnabled()) {
+        // 다시 켤 때 전부 만든다(바탕을 끄면 isRebuildNeeded_가 참이고, 색인을 올릴 때까지 남는다).
+        areSampleBricksDirty_ = areSampleBricksDirty_ || !merged_.IsEmpty();
+        merged_.Clear();
+        return Result<void>::Success();
+    }
+
+    if (isRebuildNeeded_) {
+        areSampleBricksDirty_ = true;
+        if (auto rebuilt = RebuildIndirection(); !rebuilt) {
+            return rebuilt;
+        }
+
+        out.indirection = merged_.View();
+        return Result<void>::Success();
+    }
+
+    if (dirtyCells_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    SortUnique(dirtyCells_);
+    if (auto sized = edits_.TryResize(dirtyCells_.Size()); !sized) {
+        return sized;
+    }
+
     areSampleBricksDirty_ = true;
+    for (usize index = 0; index < dirtyCells_.Size(); ++index) {
+        const uint32 cell = dirtyCells_[index];
+        merged_[cell] = EntryOf(cell);
+        edits_[index] = {cell, merged_[cell]};
+    }
+
+    // 칸 번호까지 올리는 것이 더 크면 전체를 올린다.
+    if (edits_.Size() * sizeof(VolumeLightmapCellEdit) > merged_.Size() * sizeof(uint32)) {
+        out.indirection = merged_.View();
+    } else {
+        out.cellEdits = edits_.View();
+    }
+
     return Result<void>::Success();
 }
 
@@ -667,8 +795,7 @@ Result<Span<const VolumeLightmapSampleBrick>> RenderVolumeLightmapTable::SampleB
             }
         }
 
-        for (uint32 part = NextUsedPart(0); part != NoRow;
-             part = NextUsedPart(rows_[part].useSerial)) {
+        for (const uint32 part : usedParts_) {
             const Row& row = rows_[part];
             for (uint32 index = 0; index < row.brickCount; ++index) {
                 const VolumeLightmapSampleBrick brick{
@@ -693,18 +820,21 @@ Result<void> RenderVolumeLightmapTable::Plan(const VolumeLightmapUploadLimits& l
     out.copiedSlots = 0;
     out.uploads.Clear();
     out.indirection = Span<const uint32>();
-    for (uint32 row = NextUploading(0); row != NoRow; row = NextUploading(rows_[row].addSerial)) {
-        if (rows_[row].isPlaced) {
-            continue;
+    out.cellEdits = Span<const VolumeLightmapCellEdit>();
+    for (usize index = 0; index < uploading_.Size();) {
+        const uint32 row = uploading_[index];
+        if (!rows_[row].isPlaced) {
+            if (auto placed = Place(row, limits); !placed) {
+                return placed;
+            }
         }
 
-        if (auto placed = Place(row, limits); !placed) {
-            return placed;
-        }
+        // 거부된 행은 목록에서 빠져 다음 행이 이 자리에 온다.
+        index += rows_[row].state == RenderVolumeLightmapState::Uploading ? 1u : 0u;
     }
 
-    if (auto merged = MergeIndirection(); !merged) {
-        return merged;
+    if (auto updated = UpdateIndirection(out); !updated) {
+        return updated;
     }
 
     if (usedSlotCount_ == 0) {
@@ -730,8 +860,11 @@ Result<void> RenderVolumeLightmapTable::Plan(const VolumeLightmapUploadLimits& l
     const uint64 byteBudget = limits.brickBytes / (brickWords * sizeof(uint32));
     uint32 budget = static_cast<uint32>(
         math::Max(uint64{1}, math::Min(byteBudget, static_cast<uint64>(limits.bricks))));
-    for (uint32 index = NextUploading(0); index != NoRow && budget != 0;
-         index = NextUploading(rows_[index].addSerial)) {
+    for (const uint32 index : uploading_) {
+        if (budget == 0) {
+            break;
+        }
+
         const Row& row = rows_[index];
         VolumeLightmapBrickUpload upload;
         upload.row = index;
@@ -746,10 +879,6 @@ Result<void> RenderVolumeLightmapTable::Plan(const VolumeLightmapUploadLimits& l
         budget -= upload.brickCount;
     }
 
-    if (isIndirectionPending_) {
-        out.indirection = merged_.View();
-    }
-
     return Result<void>::Success();
 }
 
@@ -760,6 +889,7 @@ void RenderVolumeLightmapTable::Commit(const VolumeLightmapUploadPlan& plan) noe
         row.uploadedBricks += upload.brickCount;
         if (row.uploadedBricks == row.brickCount) {
             row.texels = Array<uint32>(rows_.GetAllocator());
+            StopUploading(upload.row);
             row.state = RenderVolumeLightmapState::Ready;
             if (row.status != nullptr) {
                 row.status->PublishReady();
@@ -767,8 +897,9 @@ void RenderVolumeLightmapTable::Commit(const VolumeLightmapUploadPlan& plan) noe
         }
     }
 
-    if (!plan.indirection.IsEmpty()) {
-        isIndirectionPending_ = false;
+    if (plan.WritesIndirection()) {
+        isRebuildNeeded_ = false;
+        dirtyCells_.Clear();
     }
 }
 

@@ -826,6 +826,47 @@ TEST(SparksBindingSchema_ImplementedInterfaces) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// `hiddenNames`(SparksBinding 13절 B45): 영문자로 시작하는 영문자·숫자, 대소문자를 무시한 중복과
+// 보이는 필드·이벤트와의 겹침 불가(S1120). C++ 쪽 이름이라 소문자로 시작할 수 있다.
+TEST(SparksBindingSchema_HiddenNames) {
+    SystemAllocator allocator;
+    {
+        const String good =
+            ObjectType(allocator, "object", "\"hiddenNames\": [\"label\", \"Slot2\"]");
+        Read read(allocator);
+        REQUIRE(ReadText(read, good.View()));
+        REQUIRE(read.valid);
+        const SchemaType& type = read.schema.Types()[0];
+        REQUIRE(type.hiddenNameCount == 2);
+        const Span<const SchemaText> names = read.schema.HiddenNames();
+        CHECK(read.schema.Text(names[type.firstHiddenName]) == StringView("label"));
+        CHECK(read.schema.Text(names[type.firstHiddenName + 1]) == StringView("Slot2"));
+
+        const StringView malformed[] = {"\"\"", "\"a_b\"", "\"2d\"", "5"};
+        for (const StringView name : malformed) {
+            const String extra = Join(allocator, "\"hiddenNames\": [", name, "]");
+            const String text = ObjectType(allocator, "asset", extra.View());
+            CHECK(Rejects(text.View(), 10, 17));
+            CHECK(FirstSays(text.View(), "Each hidden name must be ASCII letters and digits that "
+                                         "start with a letter."));
+        }
+
+        const String twice =
+            ObjectType(allocator, "object", "\"hiddenNames\": [\"label\", \"Label\"]");
+        CHECK(Rejects(twice.View(), 10, 26));
+        CHECK(FirstSays(twice.View(), "Hidden name 'Label' is listed twice."));
+
+        const String visible =
+            ObjectType(allocator, "object",
+                       "\"hiddenNames\": [\"died\"],\n\"events\": [{ \"name\": \"Died\", \"id\": "
+                       "\"5a7e0000000000000000000000000002\" }]");
+        CHECK(Rejects(visible.View(), 10, 17));
+        CHECK(FirstSays(visible.View(),
+                        "Hidden name 'died' is a visible field or event of this type."));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // IR-D14 override(ScriptRuntime 40장 a-D2)의 id는 구현한 interface 함수의 ID라 그 interface 항목과
 // 같아도 중복이 아니다. interface key가 없으면 같은 ID는 중복이다.
 TEST(SparksBindingSchema_InterfaceOverrideSharesId) {
@@ -890,6 +931,10 @@ TEST(SparksBindingSchema_KindRestrictedKeys) {
         {"interfaces",
          "object and asset",
          "'interfaces' must be an array.",
+         {"object", "asset", "", ""}},
+        {"hiddenNames",
+         "object and asset",
+         "'hiddenNames' must be an array.",
          {"object", "asset", "", ""}},
         {"scriptImplementable",
          "interface",

@@ -1,0 +1,34 @@
+class Tagged : Actor {
+    var Label: string = "";
+    event Layer();
+    var LOCATION: int = 0;
+    event DAMAGED();
+    var FIND: int = 0;
+    fn MoveTO() { }
+}
+
+class Named : Actor {
+    fn Label() { }
+}
+
+open class Base : Actor {
+}
+
+class Derived : Base {
+    var LABEL: int = 0;
+}
+
+class Part : ScriptableComponent {
+    var Label: int = 0;
+}
+
+struct Note {
+    var Label: string = "";
+}
+
+class Marked : Actor {
+    fn Mark(layer: int) {
+        let label = layer;
+        _ = label;
+    }
+}

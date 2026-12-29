@@ -2425,6 +2425,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScriptVersion::deprecationNote",
+      "id": "fcad856672c241dd9b3aa6cd2a574a59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScriptVersion::deprecationRecommendation",
       "id": "d539c9535e0a451aba872250591832ca",
       "aliases": [],
@@ -2434,6 +2441,20 @@
       "kind": "field",
       "name": "rocks::PlumeScriptVersion::description",
       "id": "ed47a9e645a94cf4bb686211c75fd290",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::experimental",
+      "id": "7ea31d21320d415fa6e31d83bc9d62b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::experimentalNote",
+      "id": "bccf341eaeee4286b663199fa61f71f4",
       "aliases": [],
       "retired": false
     },
@@ -2518,6 +2539,13 @@
       "kind": "field",
       "name": "rocks::PlumeScriptVersion::suggested",
       "id": "2d196320b5064a19b6a3016c2379750f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::usageNote",
+      "id": "67bb1bd088734b4e848fadda1566eb92",
       "aliases": [],
       "retired": false
     },
@@ -3022,6 +3050,13 @@
       "kind": "field",
       "name": "rocks::PlumeSystem::portDefaults",
       "id": "9635f9dad7204d1eac8a2e428d9723f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::portLoadDependencies",
+      "id": "4683cab1e7894777937c2a770d471785",
       "aliases": [],
       "retired": false
     },

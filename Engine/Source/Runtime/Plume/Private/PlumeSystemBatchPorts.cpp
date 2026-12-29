@@ -84,6 +84,8 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
             portPreTick_ || HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::PreTick);
         portPostTick_ = portPostTick_ ||
                         HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::PostTick);
+        portFrameEnd_ = portFrameEnd_ ||
+                        HasPlumePortRuntimeFlag(source.runtime, PlumePortRuntimeFlags::FrameEnd);
         (void)ports_.TryPushBack(ports[index]); // 위에서 자리를 잡았다
         (void)portSources_.TryPushBack(source); // 위에서 자리를 잡았다
     }
@@ -461,6 +463,38 @@ bool PlumeSystemBatch::TickInstancePorts(PlumeSystemInstance& instance, float de
     }
 
     return !rebind || BindInstancePorts(instance);
+}
+
+void PlumeSystemBatch::FrameEndInstancePorts(PlumeSystemInstance& instance) noexcept {
+    // 완료·Disabled면 포트 데이터를 놓았다(portsReady_ 거짓).
+    if (instance.removed_ || !instance.portsReady_) {
+        return;
+    }
+
+    for (uint32 source = 0; source < portSources_.Size(); ++source) {
+        if (!HasPlumePortRuntimeFlag(portSources_[source].runtime,
+                                     PlumePortRuntimeFlags::FrameEnd) ||
+            instance.portLive_[source] == 0) {
+            continue;
+        }
+
+        const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
+        runtime->FrameEndInstance(PortData(instance, source), PortContext(instance, source));
+    }
+}
+
+void PlumeSystemBatch::RunPortFrameEnd() noexcept {
+    if (disabled_ || !portFrameEnd_) {
+        return;
+    }
+
+    // 한 인스턴스의 프레임 끝 일은 자기 데이터만 바꾸므로 목록 차례와 결과는 무관하다.
+    Array<PlumeSystemInstance*>* const lists[] = {&running_, &pending_, &paused_, &pendingPaused_};
+    for (Array<PlumeSystemInstance*>* list : lists) {
+        for (PlumeSystemInstance* instance : *list) {
+            FrameEndInstancePorts(*instance);
+        }
+    }
 }
 
 bool PlumeSystemBatch::TickPorts(float deltaTime, bool post) noexcept {

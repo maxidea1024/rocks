@@ -127,7 +127,7 @@ Result<void> SplitNavigation(const level_detail::LevelStreamingSplitState& state
 
     out.mainNavigation = Move(main.Value());
     for (usize index = 0; index < out.cells.records.Size(); ++index) {
-        auto data = split.CellData(state.partition.cells[index]);
+        auto data = split.CellData(state.NavigationRegions(index));
         if (!data) {
             return Result<void>::Failure(data.Error());
         }

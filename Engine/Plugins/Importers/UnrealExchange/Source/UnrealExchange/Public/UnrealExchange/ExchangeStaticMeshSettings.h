@@ -31,6 +31,7 @@ enum class ExchangeStaticMeshSettingRow : uint32 {
     ComplexCollisionMesh = 14,
     DistanceFieldSelfShadowBias = 32,
     GenerateMeshDistanceField = 33,
+    SupportUniformlyDistributedSampling = 35,
     SupportPhysicalMaterialMasks = 36
 };
 

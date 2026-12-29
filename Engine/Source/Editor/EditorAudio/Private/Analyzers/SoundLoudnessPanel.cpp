@@ -19,6 +19,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -72,7 +73,8 @@ Result<void> SoundLoudnessPanel::Initialize(const SharedPtr<ui::TextShaper>& sha
                                                       SharedPtr<const SoundAnalyzers>(analyzers));
     auto box = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
     auto values = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    if (!root || !bars || !box || !values) {
+    auto scroll = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_);
+    if (!root || !bars || !box || !values || !scroll) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -111,12 +113,17 @@ Result<void> SoundLoudnessPanel::Initialize(const SharedPtr<ui::TextShaper>& sha
         ready = box.Value()->TryAddChild(values.Value());
     }
 
+    // 최소 폭은 스크롤 안쪽에 둔다. 막대가 보여도 값이 바뀔 때 폭이 흔들리지 않는다.
+    if (ready) {
+        ready = scroll.Value()->TryAddChild(box.Value());
+    }
+
     if (ready) {
         ready = root.Value()->TryAddSlot(bars.Value(), {.rule = ui::StackSizeRule::Fill});
     }
 
     if (ready) {
-        ready = root.Value()->TryAddSlot(box.Value(), {.before = ValuesGap});
+        ready = root.Value()->TryAddSlot(scroll.Value(), {.before = ValuesGap});
     }
 
     if (!ready) {
@@ -124,6 +131,7 @@ Result<void> SoundLoudnessPanel::Initialize(const SharedPtr<ui::TextShaper>& sha
     }
 
     bars_ = Move(bars.Value());
+    valuesScroll_ = Move(scroll.Value());
     root_ = Move(root.Value());
     return Result<void>::Success();
 }

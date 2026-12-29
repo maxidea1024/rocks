@@ -57,18 +57,16 @@ public:
     // 달라진 에셋을 정한 수만큼 다시 읽는다(걸지 않았으면 무동작).
     void Tick() noexcept;
 
-    // 편집 World 등록부의 UpdateValidity를 부른다. editingWorld가 null이거나 등록부가 없거나 hook을
-    // 걸지 않았으면 할 일이 없다. 실패하면 Warning을 남기고 다음 프레임에 다시 본다(연속 실패는 한
-    // 번만 알린다).
+    // 편집 World 등록부의 RequestChangedData와 UpdateValidity를 차례로 부른다. editingWorld가
+    // null이거나 등록부가 없거나 hook을 걸지 않았으면 할 일이 없다. 실패하면 Warning을 남기고 다음
+    // 프레임에 다시 본다(연속 실패는 한 번만 알린다).
     void UpdateWorld(World* editingWorld) noexcept;
 
     // 읽을 에셋이 남았거나, 마지막 UpdateWorld 때 등록부가 조명 자료를 기다렸는지다(셸 background
-    // update가 유휴 대기를 줄인다). 옛 판을 쥔 곳이 놓지 않으면 끝없이 기다리므로
-    // MaxDrainingUpdates번을 넘긴 기다림은 세지 않는다.
+    // update가 유휴 대기를 줄인다). 처음 읽는 자료와, 다시 구운 새 판을 기다리는 지난 자료다. 지난
+    // 자료를 너무 오래 기다리면 등록부가 세지 않으므로 끝없이 참이지는 않다
+    // (LevelLightingRegistry::MaxOutdatedUpdates).
     bool HasPendingWork() const noexcept;
-
-    // 다시 구운 자료의 옛 판이 내려가기를 기다리며 유휴를 미루는 최대 UpdateWorld 수다.
-    static constexpr uint32 MaxDrainingUpdates = 600;
 
     // 판정이 쓰는 호스트 프로필이다. 처음 부를 때 읽고, 읽은 뒤에는 늘 같은 값이다. 설정이 잘못되어
     // 읽지 못하면 그 오류를 계속 돌려준다. 잠깐의 실패(IgnisValidityProvider::IsPassingFailure)면
@@ -105,10 +103,8 @@ private:
     LightingValidityProvider* previous_ = nullptr;
     // 앞선 프레임의 갱신이 실패했다(연속 실패는 첫 번째만 알린다).
     bool failing_ = false;
-    // 마지막 UpdateWorld 때 등록부에 읽는 중인 자료가 있었다.
+    // 마지막 UpdateWorld 때 등록부가 기다리는 자료가 있었다.
     bool isLoading_ = false;
-    // 등록부가 옛 판을 기다린 이어진 UpdateWorld 수다.
-    uint32 drainingUpdates_ = 0;
 };
 
 } // namespace rocks::editor

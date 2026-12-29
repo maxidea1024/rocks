@@ -157,6 +157,12 @@ TEST(LevelScriptFieldTask_KeepsWhatTheUserChose) {
     CHECK(fields.stage.bench.Records() == records);
     CHECK(fields.stage.bench.list->Count() == 0);
 
+    // 고른 Actor를 지웠으면 빈 필드다.
+    fields.stage.Destroy(other);
+    fields.Start();
+    CHECK(!fields.wait.IsWaiting());
+    CHECK(fields.stage.Pointed() == fields.stage.gate);
+
     // 다른 레벨 스크립트를 골랐으면 끝난다.
     fields.Start("Door");
     CHECK(fields.wait.IsWaiting());

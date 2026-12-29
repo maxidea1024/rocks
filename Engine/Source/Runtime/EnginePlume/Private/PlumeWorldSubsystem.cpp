@@ -20,6 +20,8 @@
 #include "EnginePlumeLog.h"
 #include "PlumeDebugLineSource.h"
 #include "PlumeOwnerVelocity.h"
+#include "PlumeSkinningDataCache.h"
+#include "PlumeUvMappingCache.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem)
 
@@ -90,6 +92,18 @@ Result<void> PlumeWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     debugLines_ = Move(debugLines.Value());
+    auto uvMappings = UniquePtr<PlumeUvMappingCache>::TryMake(allocator_, allocator_);
+    if (!uvMappings) {
+        return Result<void>::Failure(uvMappings.Error());
+    }
+
+    uvMappings_ = Move(uvMappings.Value());
+    auto skinningData = UniquePtr<PlumeSkinningDataCache>::TryMake(allocator_, allocator_);
+    if (!skinningData) {
+        return Result<void>::Failure(skinningData.Error());
+    }
+
+    skinningData_ = Move(skinningData.Value());
     PlumeSimulationHostSettings settings;
     settings.seed = PlumeWorldHostSeed;
     auto host = UniquePtr<PlumeSimulationHost>::TryMake(allocator_, settings);
@@ -171,10 +185,28 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
     if (debugLines_) {
         debugLines_->Detach(world.GetSubsystem<LineBatchSubsystem>());
     }
+
+    // 캐시가 쥔 매핑(과 그 lease)을 놓는다(9.20.9절). 인스턴스가 쥔 매핑은 인스턴스와 함께 간다.
+    if (uvMappings_) {
+        uvMappings_->Clear();
+    }
+
+    // 공유 skinning 약한 목록을 비운다(9.21.5절 수명 — 항목은 인스턴스와 함께 간다).
+    if (skinningData_) {
+        skinningData_->Clear();
+    }
 }
 
 PlumeDebugLineSource* PlumeWorldSubsystem::DebugLines() const noexcept {
     return debugLines_.Get();
+}
+
+PlumeUvMappingCache* PlumeWorldSubsystem::UvMappings() const noexcept {
+    return uvMappings_.Get();
+}
+
+PlumeSkinningDataCache* PlumeWorldSubsystem::SkinningData() const noexcept {
+    return skinningData_.Get();
 }
 
 void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {
@@ -701,8 +733,11 @@ Result<void> PlumeWorldSubsystem::TickSoloEffect(PlumeEffectHandle effect, Plume
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다.
+    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다. 포트 앞 tick은 이 효과의
+    // phase를 지금 phase로 본다(9.21.5절 tick 3 — 공유 skinning 부탁).
+    soloPhase_ = static_cast<int32>(record->phase);
     auto ticked = PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
+    soloPhase_ = -1;
     (void)DeliverDeferredCalls();
     return ticked;
 }
@@ -989,6 +1024,8 @@ void PlumeWorldSubsystem::DispatchNotices() noexcept {
 
 void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noexcept {
     if (phase == 0) {
+        frameIndex_ = context.frameIndex;
+        frameDeltaSeconds_ = static_cast<float>(context.deltaSeconds);
         if (host_->IsFrameOpen()) {
             // 앞 프레임의 마지막 항목이 돌지 않았다(꺼짐·해제) — 닫고 프레임 끝 일을 한다.
             (void)host_->EndFrame();
@@ -997,6 +1034,8 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
 
         RefreshPhases();
         RelocateEffects();
+        // 캐시만 쥔 UV 매핑을 지운다(9.20.9절 — UE CanBeDestroyed).
+        uvMappings_->Trim();
         if (auto begun = host_->BeginFrame(static_cast<float>(context.deltaSeconds)); !begun) {
             if (!beginWarned_) {
                 beginWarned_ = true;
@@ -1013,6 +1052,12 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
     }
 
     phaseCursor_ = static_cast<int32>(phase);
+    // 공유 skinning 항목을 묶음 일보다 먼저 tick한다(9.21.5절 tick 차례 — phase 0에는 항목 tick이
+    // 없다).
+    if (phase != 0) {
+        skinningData_->TickEntriesInPhase(*world_, phase, frameIndex_);
+    }
+
     SupplyTransforms(phase);
     inGroupTick_ = true;
     auto ticked = host_->TickGroup(phase);
@@ -1041,6 +1086,22 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
         RemoveEmptyEntries();
         // 프레임 끝: 위 자리에서 남은 것(프레임 밖 호출)을 비운다.
         (void)DeliverDeferredCalls();
+    }
+}
+
+void PlumeWorldSubsystem::OnFrameEnd(World& world, const TickContext& context) noexcept {
+    static_cast<void>(world);
+    static_cast<void>(context);
+    if (cleanedUp_ || !host_) {
+        return;
+    }
+
+    // 프레임 끝에는 호스트 Tick·알림이 없다. 실패하면 남은 일은 다음 앞 tick이 한다.
+    if (auto ran = host_->RunPortFrameEnd(); !ran && !frameEndWarned_) {
+        frameEndWarned_ = true;
+        Log::Warning(LogEnginePlume,
+                     "Plume port frame end did not run ({Error}); the next tick finishes the work",
+                     ErrorCodeName(ran.Error()));
     }
 }
 

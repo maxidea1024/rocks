@@ -19,7 +19,9 @@ namespace rocks::level_detail {
 // 상주시킨다.
 //
 // 조명 때문에 레벨 편입을 막지 않는다. 텍스처 하나나 byte를 쓰지 못하면 Warning을 한 번 남기고 몫
-// 전체를 버린다.
+// 전체를 버린다. 셀에 볼륨의 벽돌이 있으면 텍스처가 실패해도 볼륨은 남긴다(벽돌은 텍스처를 쓰지
+// 않는다). 주 몫은 광원을 굽지 않은 것으로 그리므로 볼륨을 남기면 빛이 겹친다. 벽돌의 byte는 읽지
+// 않는다.
 //
 // 순서: Open → RequestTexture(모든 텍스처) → StartRead → 읽기 끝 → BeginDecode → Decode(worker) →
 // 기다리는 텍스처 없음 → Take. Decode 밖은 게임 스레드다. Decode가 도는 동안 게임 스레드가 불러도
@@ -87,6 +89,9 @@ public:
     void Release() noexcept;
 
 private:
+    // 모든 텍스처를 놓는다.
+    void ReleaseTextures() noexcept;
+
     struct Texture {
         AssetId asset{};
         LoadTicket ticket;
@@ -99,6 +104,8 @@ private:
     AssetId asset_{};
     int32 cell_ = -1;
     bool active_ = false;
+    // 텍스처를 읽지 못해 볼륨만 남긴다(셀).
+    bool volumeOnly_ = false;
     BulkDataRef part_{};
     WorldBodyCodec codec_ = WorldBodyCodec::None;
     uint64 rawBytes_ = 0;

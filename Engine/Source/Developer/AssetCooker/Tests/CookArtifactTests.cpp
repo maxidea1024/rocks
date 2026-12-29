@@ -1,5 +1,6 @@
 #include "CookProjectTestSupport.h"
 
+#include <Task/WorkerScheduler.h>
 #include <Platform/File.h>
 #include <TestSupport/NFailAllocator.h>
 #include <ContentHashing/ContentHasher.h>
@@ -73,6 +74,7 @@ public:
         }
 
         sawVerify = request.verifyNuggets;
+        sawScheduler = request.scheduler;
         sawDevelopment = request.settings->cookDevelopmentShaders;
         if (table != nullptr) {
             auto unregistered = table->Unregister(*this);
@@ -117,6 +119,8 @@ public:
     bool failJob = false;
     // 관찰값: 마지막 Run의 verifyNuggets다.
     bool sawVerify = false;
+    // 관찰값: 마지막 Run이 받은 scheduler다.
+    WorkerScheduler* sawScheduler = nullptr;
     Violation violation = Violation::None;
     // 있으면 Run 중에 이 표의 해제·등록을 시도한다(사용 중 Busy).
     CookArtifactStageTable* table = nullptr;
@@ -348,6 +352,27 @@ bool ReportHas(ProjectScene& scene, StringView part) noexcept {
 }
 
 } // namespace
+
+// 쿠킹 요청의 scheduler를 단계가 그대로 받는다(ShaderSystem 16.6절 SSD106). 없으면 null이다.
+TEST(CookArtifact_StageReceivesTheScheduler) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StageScene scene(env, "cook-artifact-scheduler");
+    REQUIRE(scene.ready);
+    CookProjectRequest request = scene.Request();
+    CookProjectResult alone(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, alone));
+    CHECK(scene.stage.runs == 1 && scene.stage.sawScheduler == nullptr);
+
+    WorkerScheduler scheduler(env.allocator);
+    REQUIRE(scheduler.Start(WorkerSchedulerConfig{1}));
+    request.scheduler = &scheduler;
+    request.scratch = &env.allocator;
+    CookProjectResult shared(env.allocator);
+    CHECK(CookProject(env.allocator, request, shared));
+    CHECK(scene.stage.runs == 2 && scene.stage.sawScheduler == &scheduler);
+    CHECK(scheduler.Shutdown());
+}
 
 // 단계 표(10.3.1절 A4f3 2번): 등록·찾기, 같은 종류 AlreadyExists, 모르는 종류 InvalidArgument,
 // 다른 객체 해제 NotFound, 사용 중 등록·해제 Busy(사용 구간이 끝나면 다시 된다), 프로세스 표는

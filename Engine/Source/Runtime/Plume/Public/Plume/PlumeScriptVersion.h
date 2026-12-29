@@ -83,6 +83,14 @@ public:
     ROCKS_PROPERTY(EditorOnly)
     PlumeNumericOutputTypeSelection numericOutputTypeSelection =
         PlumeNumericOutputTypeSelection::Largest;
+    // 폐기 안내 글이다(UE DeprecationMessage — 9.21.14절 PUD392). deprecated일 때만 뜻이 있고,
+    // 컴파일 경고 ScriptDeprecated가 붙여 보인다(PUD393).
+    ROCKS_PROPERTY(EditorOnly) Text deprecationNote;
+    // 실험 기능 표지와 그 안내 글이다(UE bExperimental·ExperimentalMessage — 편집 스택이 보인다).
+    ROCKS_PROPERTY(EditorOnly) bool experimental = false;
+    ROCKS_PROPERTY(EditorOnly) Text experimentalNote;
+    // 모듈 쓰임 안내 글이다(UE NoteMessage — 모듈이 스택에 있으면 편집기가 정보로 보인다).
+    ROCKS_PROPERTY(EditorOnly) Text usageNote;
     // 그래프 변수의 기본값 모드·binding이다(06.12.16절 PU4f2c1 — 열쇠 (name, type), 없는 변수는
     // Value).
     ROCKS_PROPERTY(EditorOnly) Array<PlumeScriptVariable> variables;

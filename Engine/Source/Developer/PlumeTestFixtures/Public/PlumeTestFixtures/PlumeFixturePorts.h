@@ -24,6 +24,11 @@ class TypeRegistry;
 //   생성·갱신, roles = 이미터 갱신만, roles = 처리기만(PU8b1 대상·역할 시험 —
 //   09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.11절).
 // - CaseEcho(판 0): Value float → value float(대소문자만 다른 입출력 — "value#Out" key).
+// - Counter(판 0, → result float): UsesRandomCounter, 대상 CPU(행 난수 카운터 시험 —
+//   09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절).
+// - MakeCoord(판 0): value float → Coord PlumeMeshTriCoordinate, ReadCoord(판 0): Coord
+//   PlumeMeshTriCoordinate → result float. 대상 CPU(포트 함수 struct 출력 → struct 입력 연결
+//   시험 — 실행 객체는 결합하지 않는다).
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixturePortDesc() noexcept;
 
 // PlumeFixtureOtherPort 서술이다: 멤버 핀 "Other", 대상 CPU, 함수 Value(판 1, → result float),
@@ -44,13 +49,13 @@ inline constexpr uint32 PlumeFixtureEchoVersion = 1;
 inline constexpr uint32 PlumeFixtureOtherValueVersion = 1;
 
 // PlumeFixtureTickPort 서술이다: 멤버 핀 "Tick", 대상 CPU, 데이터 PlumeFixtureTickDataSize byte,
-// 실행 bit PreTick·PostTick·TickGroups, 갱신 함수 없음. 함수(판 0):
+// 실행 bit PreTick·PostTick·TickGroups·FrameEnd, 갱신 함수 없음. 함수(판 0):
 // - Scale: value float → result float = value × (초기화 때의 port scale).
 // - InitCount: → result float = 이 데이터의 초기화 번호(실행 객체마다 1부터 — 재초기화하면 는다).
 // - PreTicks: → result float = 이 데이터가 받은 앞 tick 수.
 // PlumeFixturePort 실행 객체(MakeRuntime)가 결합하는 함수:
 // - Scale(value × scale), Echo·CaseEcho(value), SystemOnly·EmitterOnly·EventOnly(scale), Emit(출력
-//   없음).
+//   없음), Counter(그 행 카운터 값 — 부를 때마다 하나씩 는다).
 // - Tagged: Mode가 Linear면 (scale, 2·scale, 3·scale), 그 밖은 NotFound.
 // - GpuOnly: NotFound.
 // Other 실행 객체는 Value(PlumeFixtureOtherValue)를 결합하고, Clash·Late·Lossy는 모든 함수가

@@ -6,7 +6,7 @@
     "usage.vertexInputs": "StaticMesh",
     "traits.blendMode": "Translucent",
     "traits.translucency.pass": "BeforeDepthOfField",
-    "traits.translucency.lightingMode": "Surface"
+    "traits.translucency.lightingMode": "VolumetricNonDirectional"
   },
   "graph": {
     "format": "rocks.graph-document",

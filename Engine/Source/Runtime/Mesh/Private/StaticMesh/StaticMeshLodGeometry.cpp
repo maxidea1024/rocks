@@ -1,6 +1,6 @@
 #include <Mesh/StaticMesh/StaticMeshLodGeometry.h>
 
-#include "StaticMeshLodReader.h"
+#include "../Common/MeshLodReader.h"
 
 namespace rocks {
 
