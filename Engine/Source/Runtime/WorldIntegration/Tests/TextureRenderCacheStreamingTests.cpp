@@ -782,16 +782,47 @@ TEST(WorldIntegration_TextureCacheChecksTheFullSize) {
     CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == 0);
 }
 
+// 차원마다의 큰 텍스처다. 3D의 깊이는 작은 mip에서 1이 된다.
+TextureNode NodeOf(TextureDimension dimension) noexcept {
+    TextureNode node = LargeNode();
+    node.dimension = dimension;
+    node.depth = dimension == TextureDimension::Volume ? LargeSide / 2 : 1;
+    node.slices = dimension == TextureDimension::Texture2DArray ? MaxSlices - 1 : 1;
+    return node;
+}
+
+// 3D와 배열도 모든 mip을 올리고, 올린 byte는 쿠킹한 것이다.
+TEST(WorldIntegration_TextureCacheStreamsVolumesAndArrays) {
+    for (const TextureDimension dimension :
+         {TextureDimension::Volume, TextureDimension::Texture2DArray}) {
+        const TextureNode node = NodeOf(dimension);
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, node, Full, true));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(TextureA) == LargeMips);
+        CHECK(UploadedAll(rig, node, 0, rig.InfoOf(TextureA).handle));
+    }
+}
+
 // 읽지 않은 mip의 메타가 틀린 텍스처는 꼬리를 올리기 전에 실패한다. 길이와 bulk가 똑같이 틀리면
 // 읽기도 해시도 이상을 알지 못하므로, 여기서 거르지 않으면 앞부분만 읽은 틀린 그림이 된다.
 TEST(WorldIntegration_TextureCacheChecksTheMipsItDoesNotRead) {
-    const TextureMipFault faults[] = {TextureMipFault::Long, TextureMipFault::Short,
-                                      TextureMipFault::Width, TextureMipFault::Height};
-    for (const TextureMipFault fault : faults) {
+    // 깊이는 3D에서만, slice는 배열에서만 뜻이 있다.
+    const struct {
+        TextureDimension dimension;
+        TextureMipFault fault;
+    } cases[] = {{TextureDimension::Texture2D, TextureMipFault::Long},
+                 {TextureDimension::Texture2D, TextureMipFault::Short},
+                 {TextureDimension::Texture2D, TextureMipFault::Width},
+                 {TextureDimension::Texture2D, TextureMipFault::Height},
+                 {TextureDimension::Volume, TextureMipFault::Depth},
+                 {TextureDimension::Volume, TextureMipFault::Short},
+                 {TextureDimension::Texture2DArray, TextureMipFault::Slice}};
+    for (const auto& [dimension, fault] : cases) {
         for (uint32 level = 0; level < LargeStreamed; ++level) {
             for (const bool isOptional : {false, true}) {
                 // 선택 mip은 설치하지 않은 배포에서도 메타가 있으므로 똑같이 본다.
-                TextureNode node = LargeNode();
+                TextureNode node = NodeOf(dimension);
                 node.optionalMips = isOptional ? 1 : 0;
                 node.fault = fault;
                 node.faultyMip = level;
@@ -800,8 +831,9 @@ TEST(WorldIntegration_TextureCacheChecksTheMipsItDoesNotRead) {
                 REQUIRE(rig.SettleStreaming());
                 const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
                 CHECK(info.state == TextureRenderState::Failed && info.handle.IsNull());
-                const bool hasWrongBytes =
-                    fault == TextureMipFault::Long || fault == TextureMipFault::Short;
+                const bool hasWrongBytes = fault == TextureMipFault::Long ||
+                                           fault == TextureMipFault::Short ||
+                                           fault == TextureMipFault::Slice;
                 CHECK(info.error == ErrorCode::CorruptData);
                 CHECK(info.issue == (hasWrongBytes ? render::CookedTextureIssue::MipByteSize
                                                    : render::CookedTextureIssue::MipExtent));
@@ -915,13 +947,19 @@ TEST(WorldIntegration_TextureCacheKeepsGoingWithoutOptionalMips) {
     CHECK(!rig.cache->HasReadyNext());
 }
 
-// 장치가 선택 mip의 크기를 만들 수 없으면 필수 mip까지만 쓴다.
+// 장치가 선택 mip의 크기를 만들 수 없으면 필수 mip까지만 쓴다. 3D의 깊이는 mip마다 절반이다.
 TEST(WorldIntegration_TextureCacheLimitsOptionalMipsToTheDevice) {
-    TextureRenderCacheRig rig;
-    REQUIRE(StartWith(rig, OptionalNode(1, true), Full, false));
-    rig.device.MutableCaps().limits.textureSize2D = LargeSide / 2;
-    REQUIRE(rig.SettleStreaming());
-    CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
+    for (const bool isVolume : {false, true}) {
+        TextureNode node = OptionalNode(1, true);
+        node.dimension = isVolume ? TextureDimension::Volume : TextureDimension::Texture2D;
+        node.depth = isVolume ? LargeSide : 1;
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, node, Full, false));
+        rig.device.MutableCaps().limits.textureSize2D = LargeSide / 2;
+        rig.device.MutableCaps().limits.textureSize3D = LargeSide / 2;
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
+    }
 }
 
 // 꼬리 말고는 모두 선택인 텍스처다. 파일이 없으면 등록하지 않고 처음부터 Ready다. 있으면 Streamed

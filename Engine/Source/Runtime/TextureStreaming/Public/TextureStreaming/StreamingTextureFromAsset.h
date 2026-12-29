@@ -16,7 +16,7 @@ struct StreamingTextureOptions {
     bool optionalMipsAvailable = false;
     // 시네마틱 mip을 쓰는 텍스처인지다. 강제 상주와 함께일 때만 듣는다.
     bool useCinematicMips = false;
-    // 품질·메모리 등급 때문에 더 줄이는 mip 수다. 정하는 쪽은 TS2의 연결 코드다.
+    // 품질·메모리 등급 때문에 더 줄이는 mip 수다. 아직 정하는 쪽이 없다(TS3).
     uint32 mipBias = 0;
     // 크기 계수다. 라이트맵과 섀도맵 그룹은 둘 가운데 작은 값을 쓴다(UE 기본 0.2).
     float assetScale = DefaultStreamingAssetScale;

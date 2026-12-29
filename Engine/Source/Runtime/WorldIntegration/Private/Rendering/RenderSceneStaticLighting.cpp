@@ -208,7 +208,8 @@ void RenderSceneStaticLighting::Poll(const RenderSceneConnection& connection,
                                      RenderSceneLightingChange& change) noexcept {
     using namespace render_scene_static_lighting_cpp;
     for (Data& data : data_) {
-        if (data.state != DataState::Waiting) {
+        const bool isRecoverable = data.state == DataState::Failed && !data.atlases.IsEmpty();
+        if (data.state != DataState::Waiting && !isRecoverable) {
             continue;
         }
 
@@ -219,17 +220,21 @@ void RenderSceneStaticLighting::Poll(const RenderSceneConnection& connection,
             const RenderLightmapAtlasState state = connection.LightmapAtlasState(atlas.key);
             ready = ready && state == RenderLightmapAtlasState::Ready;
             if (state == RenderLightmapAtlasState::Failed) {
-                Log::Warning(LogRenderStaticLighting,
-                             "A texture of lightmap atlas {Asset} could not be prepared; its "
-                             "level is drawn unbuilt",
-                             atlas.key.coefficients);
-                // atlas는 자료가 내려갈 때 놓는다(놓았다 다시 잡으면 실패를 되풀이한다).
+                if (data.state == DataState::Waiting) {
+                    Log::Warning(LogRenderStaticLighting,
+                                 "A texture of lightmap atlas {Asset} could not be prepared; its "
+                                 "level is drawn unbuilt until the texture is ready",
+                                 atlas.key.coefficients);
+                }
+
+                // atlas는 자료가 내려갈 때까지 쥔다. 텍스처는 다시 저장하거나 스트리밍을 껐다 켜면
+                // 회복하는데, 놓으면 그것을 알 수 없다.
                 data.state = DataState::Failed;
                 break;
             }
         }
 
-        if (data.state == DataState::Waiting && ready) {
+        if (ready) {
             data.state = DataState::Ready;
             // 셀을 적지 못하면 모두 다시 묻게 한다.
             const bool isNoted = data.isCell && readyCells_.TryPushBack(data.level).IsOk();

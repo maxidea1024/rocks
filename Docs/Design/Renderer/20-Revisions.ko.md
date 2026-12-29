@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 829(2026-12-29): 라이트맵 텍스처를 읽지 못한 Level도 텍스처가 회복하면 구운 결과를 쓴다(30.6절). 전에는 Level을 다시 열 때까지 "굽지 않음"으로 남았다.
 - 개정 828(2026-12-29): 양자화 dither의 비트 수를 CVar `render.post_processing.quantization_dither_bits`로 정한다(29장 RS6c). UE `r.BackbufferQuantizationDitheringOverride`와 같다. 기본값에서는 화면이 그대로다.
 - 개정 827(2026-12-29): 투영의 검사와 절두체를 만드는 코드를 RenderData의 `ViewFrustum.h`로 옮겼다(22.4절). 변위의 범위(`PolyteDisplacementRange`)도 RenderData에 둔다. 텍스처 스트리밍이 렌더러와 같은 영역으로 보이는지를 판단한다. 결과는 바뀌지 않는다.
 - 개정 826(2026-12-29): 처음 찍는 반사 capture와 sky 장면 capture는 텍스처의 큰 mip이 처음 올라올 때까지 기다린다(30.3절). 게임 lane이 `SceneChangeList::texturesSettling`으로 알리고 상한도 게임 lane이 센다. 이미 찍은 capture는 기다리지 않는다. 자세한 규칙은 TextureStreaming 5.7.7절이다.
