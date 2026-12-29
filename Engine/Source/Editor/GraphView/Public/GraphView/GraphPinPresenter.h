@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <GraphView/GraphNodePresentation.h>
 #include <GraphView/GraphPinPresentation.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
@@ -61,6 +63,28 @@ public:
         (void)view;
         (void)node;
         (void)title;
+        return Result<void>::Success();
+    }
+
+    // 노드마다 달라지는 모양을 고친다(11.4.23절 GD-V167). 등록부에 상자가 아닌 꼴로 등록한 종류만
+    // 묻는다. out은 종류의 모양으로 들어온다. 마지막 Update의 상태로 답하고, 모양이 바뀌면 Update가
+    // 참을 돌려준다.
+    virtual void PresentNode(const nodegraph::GraphReadView& view, const nodegraph::GraphNode& node,
+                             GraphNodePresentation& out) const noexcept {
+        (void)view;
+        (void)node;
+        (void)out;
+    }
+
+    // 포인터를 node에 올렸을 때 함께 올린 모양으로 보일 노드를 out에 더한다(GD-V171). 간선으로
+    // 알 수 있는 것은 캔버스가 찾으므로 도메인만 아는 것을 준다. 보이는 그래프에 없는 id는
+    // 무시한다. 오류: 할당 실패.
+    virtual Result<void> CollectRelatedNodes(const nodegraph::GraphReadView& view,
+                                             const nodegraph::GraphNode& node,
+                                             Array<Guid>& out) const noexcept {
+        (void)view;
+        (void)node;
+        (void)out;
         return Result<void>::Success();
     }
 };
