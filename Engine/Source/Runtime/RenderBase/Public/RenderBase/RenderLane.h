@@ -371,6 +371,22 @@ public:
         return config_.frameSlots;
     }
 
+    // GPU가 아직 끝내지 않은 프레임을 몇 개까지 두는가다. Start가 frameSlots로 맞춘다. 게임 lane
+    // 전용이다.
+    uint32 FramesInFlight() const noexcept {
+        return framesInFlight_;
+    }
+
+    // 그 상한을 실행 중에 바꾼다(5.3절). 다음 BeginFrame부터 적용된다. 크면 CPU가 늦은 프레임에도
+    // GPU가 일할 것이 남고, 작으면 입력이 화면에 빨리 나온다. slot 수와 GPU 자원은 바뀌지 않으므로
+    // 바꿀 호스트는 큰 쪽의 slot 수로 시작한다. 실패: MinFrameSlots–FrameSlots() 밖
+    // InvalidArgument, 시작 전·종료 뒤 ShuttingDown, 다른 스레드 WrongThread.
+    //
+    //   config.frameSlots = render::MaxFrameSlots;
+    //   lane.Start(config);
+    //   lane.SetFramesInFlight(2);
+    Result<void> SetFramesInFlight(uint32 count) noexcept;
+
     // 장치 자원 내용 갱신 작업이다(6.2절 "갱신", GX8 업로드 ring). lane이 handle의 장치 자원에
     // 업로드를 기록하고, 다음 제출 앞에서 실행된다. 같은 프레임 안의 갱신 순서는 lane FIFO가
     // 지킨다. Ready가 아닌 handle이면 그 갱신은 버리고 LaneFailed 통지를 하지
@@ -600,6 +616,8 @@ private:
     RenderLaneConfig config_;
     char threadName_[platform::MaxThreadNameBytes + 1] = {};
     uint64 gameThread_ = 0;
+    // 게임 lane만 읽고 쓴다.
+    uint32 framesInFlight_ = DefaultFrameSlots;
     // lane 스레드의 번호다(gate_ 보호). Inline 모드와 시작 작업 전에는 0이다.
     uint64 laneThread_ = 0;
     // stallWriter_가 읽는 값이다. 게임 lane이 그 스레드가 돌지 않을 때만 쓴다.

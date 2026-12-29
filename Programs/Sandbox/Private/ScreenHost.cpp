@@ -498,7 +498,14 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
     config.mode = mode;
     config.processor = &renderer_;
     config.pump = pump;
-    if (auto started = lane_.Start(config); !started) {
+    // 겹치는 프레임 수를 실행 중에 고를 수 있게 slot은 가장 많은 쪽으로 만든다.
+    config.frameSlots = render::MaxFrameSlots;
+    auto started = lane_.Start(config);
+    if (started) {
+        started = lane_.SetFramesInFlight(framesInFlight_);
+    }
+
+    if (!started) {
         Log::Error(LogSandboxScreen, "The render lane could not start: {Error}",
                    ErrorCodeName(started.Error()));
         return started;
@@ -1385,6 +1392,18 @@ void ScreenHost::SetTripleBuffer(bool enabled) noexcept {
     if (started_ && !surfaceLost_ && window_ != nullptr) {
         ReleaseSurface();
         RecreateSurface(*window_);
+    }
+}
+
+void ScreenHost::SetFramesInFlight(uint32 count) noexcept {
+    framesInFlight_ = math::Clamp(count, render::MinFrameSlots, render::MaxFrameSlots);
+    if (!started_) {
+        return;
+    }
+
+    if (auto set = lane_.SetFramesInFlight(framesInFlight_); !set) {
+        Log::Error(LogSandboxScreen, "The number of frames in flight could not change: {Error}",
+                   ErrorCodeName(set.Error()));
     }
 }
 

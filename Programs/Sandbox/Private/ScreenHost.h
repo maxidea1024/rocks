@@ -277,6 +277,15 @@ public:
     // 버퍼 수를 바꾼다. 창 표면을 다시 만드는 규칙은 SetVerticalSync와 같다.
     void SetTripleBuffer(bool enabled) noexcept;
 
+    // GPU가 아직 끝내지 않은 프레임을 몇 개까지 두는가다(기본 2).
+    uint32 FramesInFlight() const noexcept {
+        return framesInFlight_;
+    }
+
+    // 그 수를 2나 3으로 바꾼다. 다음 프레임부터 적용되고 창 표면은 그대로다. 범위 밖이면 가까운
+    // 값으로 맞춘다.
+    void SetFramesInFlight(uint32 count) noexcept;
+
     // 마지막으로 낸 프레임에서 장면을 그린 크기다. 장면이 없었으면 0이다.
     IntVec2 SceneRenderSize() const noexcept {
         return sceneRenderSize_;
@@ -618,6 +627,7 @@ private:
     IntVec2 sceneRenderSize_{};
     bool verticalSync_ = graphics::SwapChainDesc{}.vsync;
     bool tripleBuffer_ = true;
+    uint32 framesInFlight_ = render::DefaultFrameSlots;
     uint32 width_ = 0;
     uint32 height_ = 0;
     uint64 submitted_ = 0;

@@ -342,7 +342,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | 탭 | 옵션 |
 | --- | --- |
 | Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
-| FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
+| FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 미리 보내는 프레임 수(2, 3, 시작은 2), 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
 | Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native, XeSS Native), SMAA 품질, TSR 품질 |
 | Lighting | 간접광(Off, SVOTI 세 방식, Radia, Ray Traced), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계, Ray Traced), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
 | Ray Tracing | 간접광·반사(Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명 |
@@ -356,7 +356,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 - 설정 이름(`render.*`, 품질 묶음 `quality.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다. 적용될 때까지 옵션창은 보이던 값을 그대로 둔다: 그 프레임에 다시 읽으면 옛 값이 비친다. 적용할 때마다 고른 줄을 모두 로그에 남긴다.
 - 후처리 값(간접광 방식, 반사 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
-- 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화와 트리플 버퍼는 창 표면을 다시 만들어 바꾼다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
+- 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화와 트리플 버퍼는 창 표면을 다시 만들어 바꾼다. 미리 보내는 프레임 수("Pre-Rendered Frames")는 GPU가 아직 끝내지 않은 프레임의 상한이고 다음 프레임부터 바뀐다(RenderBase 5.3절). 이 값이 3일 때 GPU가 더 바빠지는지는 3070 Ti에서 견줘 보고 시작 값을 정한다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
 
 안티에일리어싱의 DLAA, FSR Native, XeSS Native는 외부 업스케일러를 화면 해상도 그대로 돌리는 방식이다(`render.temporal_upscaler`와 `render.upscaler_quality=1`). 업스케일러를 고르면 그 업스케일러가 안티에일리어싱을 맡으므로 이 값들은 업스케일러가 Off일 때 쓴다. 구름 해상도에는 16프레임에 걸쳐 나눠 그리는 방식(`render.volumetric_render_target.mode=2`)을 넣지 않는다. 가까운 구름을 뚫고 나는 장면에서 구름이 길게 끌린다.
 
