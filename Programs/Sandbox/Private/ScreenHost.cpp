@@ -1,7 +1,6 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
-#include "SandboxFonts.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -11,6 +10,7 @@
 #include <Core/Move.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
+#include <GameFonts/GameFontService.h>
 #include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -1456,7 +1456,8 @@ void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView
         }
 
         // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
-        auto drawn = ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper);
+        auto drawn =
+            ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper, debugFont_);
         if (shown) {
             shown = Move(drawn);
         }
@@ -1557,7 +1558,7 @@ Result<void> ScreenHost::PrepareGameViewport(GameInstanceClient* client,
     // 그린다.
     if (fonts_ != nullptr) {
         ui::WorldWidgetSubsystem* const widgets = FindWorldWidgets(client);
-        const SandboxFonts::Changes changes = fonts_->BeginFrame();
+        const ui::GameFontService::Changes changes = fonts_->BeginFrame();
         fontError_ = changes.error;
         worldTextStale_ |= changes.shaping;
         worldGlyphsStale_ |= changes.glyphs;

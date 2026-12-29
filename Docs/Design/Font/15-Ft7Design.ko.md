@@ -99,17 +99,21 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 
 ### 15.7 FT7c — Sandbox와 Tryout
 
-- `SandboxFonts`, `SANDBOX_TOOL_FONTS`, `IsSupported()`를 지운다. 빌드로 가르던 자리는 실행 중에 셰이퍼가 있는지로 가른다. 월드 패널은 셰이퍼가 없으면 지금의 글꼴 없는 빌드처럼 글자를 뺀다.
+- `SandboxFonts`, `SANDBOX_TOOL_FONTS`, `IsSupported()`를 지운다. 빌드로 가르던 자리는 실행 중에 셰이퍼가 있는지로 가른다. 월드 패널은 글꼴을 읽기 전에 만들어진다. 그래서 글자는 셰이퍼가 온 뒤 화면을 처음 만들 때 더하고, 셰이퍼가 없으면 뺀다.
 - HUD 동작 표시줄의 기대값은 "3 entries"로 합치고, 인벤토리·대화 검사의 건너뛰는 분기를 없앤다.
 - **쿠킹 결과 없이 띄운 실행에는 글자가 없다.** 지금은 도구 글꼴 덕분에 디버그 문자열이 보인다. 개발 빌드만 다른 글꼴 길을 타면 출시 빌드의 결함이 가려지므로 도구 글꼴로 대신하지 않는다. 쿠킹 명령을 적은 경고를 한 번 남긴다.
 - 한글이 나눔고딕에서 `DroidSansFallback`으로 바뀐다. HUD 스냅샷을 눈으로 확인한다.
-- Strata의 Tryout은 셸의 셰이퍼를 게임에 준다. 그래서 게임 글자가 도구 글꼴로 보이고 `defaultFont`도 무시된다. Tryout에는 `defaultFont`(비면 `/Engine/Fonts/Roboto`)를 기본 글꼴 키로 가진 셰이퍼를 따로 만들어 준다. 출시 게임과 글자 폭이 같아진다.
+- Strata의 Tryout은 셸의 셰이퍼를 게임에 준다. 그래서 게임 글자가 도구 글꼴로 보이고 `defaultFont`도 무시된다. Tryout에는 `defaultFont`(비면 `/Engine/Fonts/Roboto`)를 기본 글꼴 키로 가진 셰이퍼를 따로 만들어 준다. 출시 게임과 글자 폭이 같아진다. 설정은 셸이 아니라 게임의 것을 읽어야 하므로, `TryoutGameUi`가 게임 엔진에 붙을 때 `ShellSceneConnection::MakeGameTextShaper`로 만든다. 디버그 글자의 글꼴도 이때 정한다. 셸은 에셋을 기다리지 않고 읽으므로, 세션이 도는 동안 기본 글꼴을 쥐어 첫 글자를 쓰기 전에 읽기 시작한다. 그래도 세션 첫머리의 글자는 글꼴이 준비될 때까지 비어 있을 수 있다. 에셋을 읽는 연결이 서지 못했으면 지금처럼 셸의 셰이퍼를 쓴다.
 
 ### 15.8 FT7d — 제품의 고지 파일
 
 `binaryNoticeRequired`는 읽기만 하고 쓰는 곳이 없다. 라이선스 원문은 설치 SDK에만 복사된다. 글꼴(OFL·Apache)과 ICU(Unicode)를 제품에 넣으면 원문을 함께 주어야 하고, 이미 링크하는 다른 라이브러리도 같다.
 
-- 클라이언트·서버 제품을 빌드하면 실행 파일 옆에 `ThirdPartyNotices.txt`를 만든다. 링크한 서드파티 모듈 가운데 `binaryNoticeRequired`인 것의 이름과 라이선스 원문을 이름 순서로 담는다. iOS·Android 패키저도 앱에 넣는다.
+- 타깃 종류가 Game·Client·Server인 빌드가 성공하면 실행 파일 옆(`bin/`)에 `ThirdPartyNotices.txt`를 만든다. 링크한 서드파티 모듈 가운데 `binaryNoticeRequired`인 것의 이름, 버전, 라이선스 원문을 이름 순서로 담는다. 원문은 byte 그대로 넣고, 한 라이브러리 안에서 내용이 같은 원문은 한 번만 넣는다. 고지할 것이 없으면 앞 빌드가 남긴 파일을 지운다.
+- iOS 패키저는 앱 번들의 루트에(서명하기 전에), Android 패키저는 APK의 `assets/`에 같은 파일을 넣는다.
+- **감사 문구.** FreeType(FTL)과 libjpeg-turbo(IJG)는 원문 말고도 제품 문서에 정해진 문장을 적으라고 한다. manifest의 라이선스 항목에 선택 필드 `credit`을 더하고, 원문 앞에 그 문장을 적는다. `binaryNoticeRequired`가 거짓인 항목에 `credit`이 있으면 manifest 오류다.
+- **설치 SDK로 만든 게임.** SDK에는 라이선스 원문만 있어 무엇을 고지해야 하는지 알 수 없다. SDK 내보내기가 `Licenses/<Lib>/`에 그 라이브러리의 `ThirdParty.json`도 싣고, 게임 빌드가 그것을 읽어 같은 파일을 만든다. 이전 SDK에는 이 파일이 없으므로 SDK manifest 버전을 올린다.
+- 고지 파일은 링크한 코드와 배포하는 데이터만 다룬다. 빌드가 실행 파일 옆에 복사하는 미리 빌드한 재배포 파일(`nvngx_dlss.dll` 등)은 원문이 저장소에 없고 배포 조건도 저마다 달라 담지 않는다. 이런 파일이 있는 제품을 내보낼 때는 사람이 그 조건을 확인한다.
 - 데이터 라이브러리는 `embeddedIn`으로 고른다. 배포하는 글꼴 넷(Roboto, DroidSansMono, DroidSansFallback, NotoNaskhArabic)과 `IcuData`에 `["GameFonts"]`를 적는다.
 - Roboto와 NotoNaskhArabic의 `binaryNoticeRequired`를 참으로 바꾼다. 배포하는 글꼴 넷의 "Not shipped in any product" 문구와 `IcuData`의 옛 배치 계획 문구, 8.3–8.5절을 고친다. 폴더 이름 `TestFont*`는 바꾸지 않는다. 시험도 계속 쓴다.
 - FT7d가 끝나기 전에는 새 글꼴이 든 제품을 밖에 내보내지 않는다.
@@ -127,4 +131,4 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 | 프로젝트 기본 글꼴 | 빈 `font`에만 쓰임, 언어 전환·재저장을 따라감, 읽기 실패는 엔진 글꼴이 되고, 읽지 못한 까닭과 엔진 글꼴로 그린다는 것을 글꼴마다 한 번씩 경고 |
 | 다시 하기 | 바탕 글꼴의 첫 읽기가 취소된 레이블이 다음 프레임에 글자를 가짐 |
 | Sandbox | `--hud` self-test를 Debug와 Release에서. 전용 서버가 `GameFonts`를 링크하지 않음 |
-| 고지 파일 | 필요한 라이브러리가 모두 있고 없는 것은 빠짐, 원문이 byte 그대로임, 다시 만들어도 같음 |
+| 고지 파일 | 필요한 라이브러리가 모두 있고 없는 것은 빠짐, 원문이 byte 그대로임, 감사 문구가 원문 앞에 있음, 다시 만들어도 같음, 고지할 것이 없으면 옛 파일이 없어짐, SDK에 실은 자료로 만든 것이 저장소에서 만든 것과 같음, APK에 들어 있음 |

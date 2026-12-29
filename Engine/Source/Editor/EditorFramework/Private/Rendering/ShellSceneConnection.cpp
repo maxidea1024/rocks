@@ -247,13 +247,6 @@ Result<void> ShellSceneConnection::BuildGameText() noexcept {
     }
 
     fontSource_ = source.Value();
-    auto shaper =
-        SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, font_, fontSource_);
-    if (!shaper) {
-        return Result<void>::Failure(shaper.Error());
-    }
-
-    gameShaper_ = Move(shaper.Value());
     return Result<void>::Success();
 }
 
@@ -316,8 +309,23 @@ ui::UiAssetResolver* ShellSceneConnection::UiAssets() const noexcept {
     return brushes_.Get();
 }
 
-SharedPtr<ui::TextShaper> ShellSceneConnection::GameTextShaper() const noexcept {
-    return gameShaper_;
+Result<SharedPtr<ui::TextShaper>>
+ShellSceneConnection::MakeGameTextShaper(ui::UiAssetKey defaultFont) const noexcept {
+    if (!IsRunning()) {
+        return Result<SharedPtr<ui::TextShaper>>::Failure(ErrorCode::NotReady);
+    }
+
+    auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, font_, fontSource_,
+                                                         defaultFont);
+    if (!shaper) {
+        return Result<SharedPtr<ui::TextShaper>>::Failure(shaper.Error());
+    }
+
+    return Result<SharedPtr<ui::TextShaper>>::Success(Move(shaper.Value()));
+}
+
+ui::UiAssetFonts* ShellSceneConnection::GameFonts() const noexcept {
+    return fonts_.Get();
 }
 
 void ShellSceneConnection::StepGarbageCollection() noexcept {
@@ -393,7 +401,6 @@ void ShellSceneConnection::Teardown() noexcept {
     }
 
     // 게임 글자를 쓰는 Tryout은 먼저 끝났다.
-    gameShaper_.Reset();
     font_.RemoveFontSource(fontSource_);
     fontSource_ = ui::UiFontSourceId::None;
     fonts_.Reset();

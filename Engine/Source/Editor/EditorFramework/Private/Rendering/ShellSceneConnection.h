@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <Platform/AsyncFile.h>
 #include <Task/WorkerScheduler.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiWindowHost/Text/UiFontSourceId.h>
 
 namespace rocks {
@@ -103,13 +104,19 @@ public:
     // 화면).
     ui::UiAssetResolver* UiAssets() const noexcept;
 
-    // 게임 글자의 셰이퍼다. 글리프 그림은 셸 글꼴과 나눠 쓰고, 게임 위젯이 고른 글꼴 에셋을 이
-    // AssetManager에서 읽는다. 그 글꼴이 바뀌어도 셸의 글자는 다시 셰이핑하지 않는다. 서지
-    // 않았으면 null이다. 이 셰이퍼를 쓴 글자가 이 객체보다 먼저 사라져야 한다.
-    SharedPtr<ui::TextShaper> GameTextShaper() const noexcept;
+    // 게임 글자의 셰이퍼를 만든다. 글리프 그림은 셸 글꼴과 나눠 쓰고, 게임 위젯이 고른 글꼴 에셋을
+    // 이 AssetManager에서 읽는다. 글꼴을 고르지 않은 글자는 defaultFont로 그린다
+    // (DefaultGameFont). 그 글꼴이 바뀌어도 셸의 글자는 다시 셰이핑하지 않는다. 셰이퍼와 그것을 쓴
+    // 글자가 이 객체보다 먼저 사라져야 한다.
+    // 오류: 서지 않았으면 NotReady, 할당 실패.
+    Result<SharedPtr<ui::TextShaper>> MakeGameTextShaper(ui::UiAssetKey defaultFont) const noexcept;
+
+    // 게임 글자의 글꼴 에셋을 읽는 곳이다. 게임이 도는 동안 기본 글꼴을 쥐어(Acquire) 첫 글자를
+    // 쓰기 전에 읽게 한다. 이 객체보다 먼저 Release한다. 서지 않았으면 null이다.
+    ui::UiAssetFonts* GameFonts() const noexcept;
 
 private:
-    // 게임 글자의 글꼴 소스와 셰이퍼를 만든다.
+    // 게임 글자의 글꼴 소스를 만들어 font_에 붙인다.
     Result<void> BuildGameText() noexcept;
     // 재료를 만드는 순서다. 실패하면 stage에 단계 이름을 쓴다.
     Result<void> Build(AssetPrepareService& service, StringBuilderBase& stage) noexcept;
@@ -140,10 +147,9 @@ private:
     UniquePtr<ui::UiAssetBrushes> brushes_;
     // 해석기가 아직 읽는 에셋이 있다.
     bool brushesLoading_ = false;
-    // 게임 위젯의 글꼴 에셋이다. font_에 붙인 번호와 그것을 쓰는 셰이퍼가 함께 있다.
+    // 게임 위젯의 글꼴 에셋과, 그것을 font_에 붙인 번호다.
     UniquePtr<ui::UiAssetFonts> fonts_;
     ui::UiFontSourceId fontSource_ = ui::UiFontSourceId::None;
-    SharedPtr<ui::TextShaper> gameShaper_;
     UniquePtr<RenderSceneConnection> connection_;
     UniquePtr<RenderSceneEngineSubsystem> engineSubsystem_;
     // 바깥 표에 넣은 키다(Teardown이 그것만 지운다).

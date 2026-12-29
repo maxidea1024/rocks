@@ -376,6 +376,23 @@ TEST(ShowDebugTexts_RecoversFromAllocationFailure) {
     CHECK(finished);
 }
 
+// 글꼴을 읽는 동안에는 시간을 재지 않아, 한 프레임짜리 글자도 글꼴이 준비된 뒤에 한 번 보인다.
+TEST(ShowDebugTexts_KeepsTextsUntilTheFontIsReady) {
+    GameTextBench bench;
+    REQUIRE(bench.ready);
+    bench.shaper->pending = true;
+    REQUIRE(bench.Add(At(0.0, 0.0), "once", 0.0));
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Show());
+    CHECK(bench.Texts().Texts().Size() == 1);
+
+    bench.shaper->pending = false;
+    ++bench.shaper->generation;
+    REQUIRE(bench.Show());
+    CHECK(bench.Shows(0, {"once"}) && bench.Shows(1, {"once"}));
+    CHECK(bench.Texts().Texts().IsEmpty());
+}
+
 // 플레이어가 빠지면 그 Element도 사라지고, 남은 플레이어는 당겨진 번호의 시점으로 보인다.
 TEST(ShowDebugTexts_FollowsRemovedPlayers) {
     GameTextBench bench;

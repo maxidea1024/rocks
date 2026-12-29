@@ -36,6 +36,8 @@ namespace rocks::ui {
 // 오류: 보일 글자가 있는데 shaper가 null이거나 WorldWidgetSubsystem이 없으면 NotReady, 글자
 // 셰이핑 오류, 할당 실패. 한 플레이어가 실패해도 나머지는 보이고
 // 첫 오류를 돌려준다. NotReady와 할당 실패에서는 글자의 시간을 재지 않는다(다음에 다시 보인다).
+// 글꼴을 아직 읽는 중이라 빈 글자가 있을 때도 그렇다(오류는 아니다). 한 프레임만 보일 글자도 글꼴이
+// 준비되면 보인다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_UIWORLD_API Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,

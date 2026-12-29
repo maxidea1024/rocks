@@ -149,6 +149,16 @@ void DebugTextLayer::Clear() noexcept {
     TrimSlots();
 }
 
+bool DebugTextLayer::HasPendingText() const noexcept {
+    for (const Slot& slot : slots_) {
+        if (slot.used && slot.label->IsTextPending()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint64 DebugTextLayer::KeyOf(StringView text, float fontSize, float shadowOffset) noexcept {
     const uint64 sized = HashCombine(HashStringBytes(text), platform::BitCast<uint32>(fontSize));
     return HashCombine(sized, platform::BitCast<uint32>(shadowOffset));

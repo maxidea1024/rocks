@@ -38,6 +38,10 @@ public:
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        if (pending) {
+            return label.SetPendingText(view.source);
+        }
+
         const float advance = size * 0.5f;
         Array<text::TextCluster> clusters(allocator_);
         Array<LabelGlyph> glyphs(allocator_);
@@ -73,6 +77,8 @@ public:
     FontStyle lastStyle{};
     uint64 generation = 0;
     StringView refused = "refused";
+    // 참이면 글꼴 에셋을 읽는 중인 셰이퍼처럼 빈 글자로 둔다.
+    bool pending = false;
 
 private:
     Allocator& allocator_;

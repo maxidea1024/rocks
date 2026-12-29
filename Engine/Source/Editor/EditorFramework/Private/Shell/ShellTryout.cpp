@@ -780,9 +780,8 @@ void ShellTryout::StartSession() noexcept {
         .notifyState = this};
     start.first.screen.ui.assets =
         sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
-    if (sceneConnection_ != nullptr && sceneConnection_->GameTextShaper()) {
-        start.first.screen.ui.shaper = sceneConnection_->GameTextShaper();
-    }
+    start.first.screen.ui.connection =
+        sceneConnection_ != nullptr && sceneConnection_->IsRunning() ? sceneConnection_ : nullptr;
 
     start.windows = windows_;
     // 구경하며 시작하면 주 플레이어 하나만 돈다(STD386).

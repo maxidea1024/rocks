@@ -17,6 +17,7 @@
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/ViewDesc.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
@@ -31,17 +32,12 @@ class GameViewportUi;
 
 namespace ui {
 
+class GameFontService;
 class WorldWidgetSubsystem;
 
 } // namespace ui
 
 } // namespace rocks
-
-namespace sandbox {
-
-class SandboxFonts;
-
-} // namespace sandbox
 
 // Sandbox 엔진 창 렌더 경로의 게임 lane 쪽이다(Docs/Design/RenderBase 18.5절 1·2·9항 —
 // SM1·SM2·UT5). 장치와 렌더 lane을 묶고, 엔진 프레임 끝에 첫 LocalPlayer의 카메라와 Sandbox
@@ -330,10 +326,11 @@ public:
 
     // 게임 viewport UI의 글꼴 서비스를 붙인다(null이면 뗀다 — Docs/Design/UiToolkit/
     // 53-Ut6Completion/53.07-Uh3Design.ko.md UH3e4). 게임 viewport를 기록하는 프레임마다 기록
-    // 앞뒤로 BeginFrame·Upload를 부르고, 바뀐 것을 화면과 월드 위젯에 알린다. fonts는 붙어 있는
-    // 동안 산다. 게임 lane 전용이다.
-    void AttachFonts(SandboxFonts* fonts) noexcept {
+    // 앞뒤로 BeginFrame·Upload를 부르고, 바뀐 것을 화면과 월드 위젯에 알린다. debugFont는 디버그
+    // 글자의 글꼴이다(EngineFontStyle의 Small). fonts는 붙어 있는 동안 산다. 게임 lane 전용이다.
+    void AttachFonts(ui::GameFontService* fonts, const ui::FontStyle& debugFont = {}) noexcept {
         fonts_ = fonts;
+        debugFont_ = debugFont;
     }
 
     // 붙인 글꼴 서비스가 아직 읽는 글꼴 에셋이 있는지다. 글꼴이 없으면 거짓이다.
@@ -504,7 +501,8 @@ private:
     UniquePtr<ScreenOverlay> overlay_;
     // 붙인 게임 viewport UI와 마지막으로 맞춘 크기다(AttachGameViewport).
     GameViewportUi* gameViewport_ = nullptr;
-    SandboxFonts* fonts_ = nullptr;
+    ui::GameFontService* fonts_ = nullptr;
+    ui::FontStyle debugFont_{};
     uint32 gameViewportWidth_ = 0;
     uint32 gameViewportHeight_ = 0;
     platform::Window* window_ = nullptr;

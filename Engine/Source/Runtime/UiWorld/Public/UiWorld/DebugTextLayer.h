@@ -83,6 +83,9 @@ public:
     // 글자를 모두 지운다.
     void Clear() noexcept;
 
+    // 보일 글자 가운데 글꼴 에셋을 아직 읽는 중이라 비어 있는 것이 있는지다.
+    bool HasPendingText() const noexcept;
+
     // 지금 그리는 글자다. 월드 글자가 먼저이고 화면 줄이 뒤다.
     Span<const Item> Items() const noexcept {
         return items_.View();

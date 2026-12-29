@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectAccessContext.h>
 #include <UiCore/Rendering/UiTexture.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks {
@@ -29,6 +30,8 @@ class VectorImageResolver;
 
 namespace rocks::editor {
 
+class ShellSceneConnection;
+
 // 게임 UI를 그릴 셸의 재료다. 모두 세션보다 오래 산다.
 struct TryoutGameUiArgs {
     // null이면 게임 UI를 그리지 않는다. 입력은 그대로 받는다(시험).
@@ -36,8 +39,10 @@ struct TryoutGameUiArgs {
     ui::VectorImageResolver* vectorImages = nullptr;
     // 게임 위젯이 쓰는 텍스처와 머티리얼을 푼다. null이면 그 그림은 비어 있다.
     ui::UiAssetResolver* assets = nullptr;
-    // 게임 글자의 셰이퍼다. FontText는 셸과 나눠 쓰므로 atlas도 하나다. 게임의 글꼴 에셋을 푸는
-    // 소스가 붙은 셰이퍼면 위젯이 고른 글꼴로 그린다(ShellSceneConnection::GameTextShaper).
+    // 게임의 글꼴 에셋을 푸는 연결이다. 있으면 세션마다 게임의 설정으로 셰이퍼를 만들어, 출시
+    // 게임과 같은 기본 글꼴과 디버그 글꼴로 그린다. 서 있는 연결만 넣는다.
+    const ShellSceneConnection* connection = nullptr;
+    // connection이 null일 때 쓰는 게임 글자의 셰이퍼다. 셸의 글꼴로 그린다.
     SharedPtr<ui::TextShaper> shaper{};
 };
 
@@ -82,6 +87,9 @@ public:
     // 그리지 않게 한다.
     void NoteTexturesUploaded(uint64 beforeUpload) noexcept;
 
+    // 아직 읽는 게임 글꼴이 있는지다. 있으면 그 글꼴의 글자는 비어 있다.
+    bool IsLoadingFonts() const noexcept;
+
     // 마지막으로 그린 텍스처다. 그린 적이 없거나 마지막 Record가 실패했으면 빈 id다.
     ui::UiTextureId Texture() const noexcept {
         return drawn_ ? texture_ : ui::UiTextureId{};
@@ -95,6 +103,11 @@ private:
     Result<void> PlaceWorldContent(World* world, const PlayerCamera* camera, IntVec2 size) noexcept;
 
     TryoutGameUiArgs args_;
+    // 이 세션의 게임 글자가 쓰는 셰이퍼와, 디버그 글자의 글꼴이다.
+    SharedPtr<ui::TextShaper> shaper_;
+    ui::FontStyle debugFont_{};
+    // 세션 동안 쥔 게임의 기본 글꼴이다.
+    ui::UiAssetKey heldFont_{};
     GameViewportUiSubsystem* viewports_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
     ui::UiTextureId texture_{};

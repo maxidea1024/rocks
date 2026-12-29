@@ -131,7 +131,7 @@ public:
         resolver_ = resolver;
     }
 
-    // HUD 트리에 줄 글꼴 서비스다(Show 전에 부른다 — SandboxFonts::Shaper). null이면 글자 없이
+    // HUD 트리에 줄 글꼴 서비스다(Show 전에 부른다 — GameFontService::Shaper). null이면 글자 없이
     // 띄우고(동작 표시줄은 아이콘만) inventory를 열 수 없다.
     void SetTextShaper(SharedPtr<ui::TextShaper> shaper) noexcept {
         shaper_ = Move(shaper);

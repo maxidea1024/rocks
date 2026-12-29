@@ -9,7 +9,6 @@
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTrack.h"
 #include "PngFile.h"
-#include "SandboxFonts.h"
 #include "SandboxWorldPanel.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
@@ -49,6 +48,8 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAssets/HostCookedTexts.h>
+#include <GameFonts/GameFontService.h>
+#include <UiWorld/EngineFontSettings.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -2323,7 +2324,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // capture 실행은 --hud일 때만 띄운다(기존 기준 영상이 그대로다). --hud면 못 띄울 때 실패다.
     // 엔진 Shutdown 전에 Hide하고 지운다(붙은 Widget의 Registry가 살아 있을 때).
     // 글꼴은 HUD 뒤에 부수고 렌더 lane을 멈추기(엔진 Shutdown) 전에 부순다.
-    UniquePtr<SandboxFonts> fonts;
+    UniquePtr<ui::GameFontService> fonts;
     UniquePtr<SandboxGameHud> hud;
     // HUD가 없는 공중 항모 데모의 게임 viewport다(SkyCarrierHud가 전체 화면 층에 붙는다).
     UniquePtr<SkyCarrierViewport> carrierViewport;
@@ -2359,39 +2360,49 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (screenHost && (!capturing || options.hud)) {
         auto* const engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
-        AssetManager* const fontAssets =
-            engineAssets != nullptr ? &engineAssets->Manager() : nullptr;
-        auto madeFonts = UniquePtr<SandboxFonts>::TryMake(allocator, allocator);
-        auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer(), fontAssets)
-                                     : Result<bool>::Failure(madeFonts.Error());
-        if (loadedFonts) {
-            fonts = Move(madeFonts.Value());
-            if (loadedFonts.Value()) {
-                screenHost->AttachFonts(fonts.Get());
+        if (engineAssets == nullptr) {
+            // HUD도 쿠킹 결과에 있어 뜨지 않는다. 디버그 글자가 없는 까닭을 알린다.
+            Log::Warning(LogSandboxHost,
+                         "The game UI has no text because there is no cooked engine content. Run "
+                         "Commandlet asset-cook --engine --profile={Profile}",
+                         ResolveRuntimeProfile(
+                             SandboxStringSetting(*engine.Settings(), "asset.runtime_profile")));
+        } else {
+            AssetManager& assets = engineAssets->Manager();
+            const EngineFontSettings* const settings = FindEngineFontSettings(engine.Settings());
+            auto madeFonts = UniquePtr<ui::GameFontService>::TryMake(allocator, allocator);
+            const ui::GameFontAssets use{.defaultFont = DefaultGameFont(settings, assets)};
+            const auto loadedFonts =
+                madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer(), assets, use)
+                          : Result<void>::Failure(madeFonts.Error());
+            if (loadedFonts) {
+                fonts = Move(madeFonts.Value());
+                screenHost->AttachFonts(fonts.Get(),
+                                        EngineFontStyle(settings, EngineFontKind::Small, assets));
                 // 엔진이 스스로 만드는 화면(자막 — SubtitleUi)이 이 셰이퍼를 쓴다. HUD는 자기
                 // 트리에 따로 받는다.
                 if (auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>()) {
                     viewports->SetTextShaper(fonts->Shaper());
                 }
-            }
-        } else {
-            // 글꼴은 엔진 Shutdown 전에 놓는다.
-            if (madeFonts) {
-                madeFonts.Value().Reset();
-            }
+            } else {
+                // 글꼴은 엔진 Shutdown 전에 놓는다.
+                if (madeFonts) {
+                    madeFonts.Value().Reset();
+                }
 
-            // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
-            if (options.hud) {
-                Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
-                           ErrorCodeName(loadedFonts.Error()));
-                (void)engine.Shutdown();
-                return 1;
-            }
+                // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
+                if (options.hud) {
+                    Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
+                               ErrorCodeName(loadedFonts.Error()));
+                    (void)engine.Shutdown();
+                    return 1;
+                }
 
-            Log::Warning(LogSandboxHost,
-                         "The game HUD is shown without text because its fonts could not be "
-                         "loaded: {Error}",
-                         ErrorCodeName(loadedFonts.Error()));
+                Log::Warning(LogSandboxHost,
+                             "The game HUD is shown without text because its fonts could not be "
+                             "loaded: {Error}",
+                             ErrorCodeName(loadedFonts.Error()));
+            }
         }
 
         auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -4744,12 +4755,10 @@ constexpr uint32 SandboxHudFrames = 240;
 constexpr const char SandboxHudCaptureAfter[] = "2";
 constexpr int32 SandboxHudRegionRadius = 2;
 // 동작 표시줄 준비 Info 줄과 그 뒤 기대 문구다(아이콘이 보이는 실행·`ui.input.show_keys` 거짓
-// 실행). 글꼴이 있는 빌드는 inventory 항목이 하나 더 있다(53.7.5절 UH3e4).
+// 실행). 항목은 메뉴 둘과 inventory다(53.7.5절 UH3e4).
 constexpr StringView SandboxHudReadyLine = "[Info][Sandbox] The HUD action bar is ready at frame";
-constexpr StringView SandboxHudReadyShown =
-    SandboxFonts::IsSupported() ? "3 entries, 3 icons shown" : "2 entries, 2 icons shown";
-constexpr StringView SandboxHudReadyHidden =
-    SandboxFonts::IsSupported() ? "3 entries, 0 icons shown" : "2 entries, 0 icons shown";
+constexpr StringView SandboxHudReadyShown = "3 entries, 3 icons shown";
+constexpr StringView SandboxHudReadyHidden = "3 entries, 0 icons shown";
 // 막대 표본의 UI x(채운 길이 안)와 아래에서 잰 UI y(틀 가운데)다.
 constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
 constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
@@ -5302,17 +5311,12 @@ bool InventoryEntriesAreVirtual(StringView log, StringView line, uint64& entries
 // inventory 검사다(UH3e4): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름 실행은
 // 열기·초점 이동·사용(HUD 화면 스택 위 ViewModel 결합)·보기 전환·닫기의 로그 순서와 엔트리 수가
 // 화면 분량인지(1만 항목)를, 캡처 실행은 열린 채 찍힌 캡처(SandboxInventory.png — 그림은 사람이
-// 본다)를 본다. 쿠킹이나 글꼴이 없으면 NOT RUN(2), 실패 수(0·1)다.
+// 본다)를 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxInventory() noexcept {
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
         printf("  [NOT RUN] engine host: sandbox inventory (no TestContent cook)\n");
-        return 2;
-    }
-
-    if (!SandboxFonts::IsSupported()) {
-        printf("  [NOT RUN] engine host: sandbox inventory (this build has no text fonts)\n");
         return 2;
     }
 
@@ -5549,18 +5553,13 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
     return 0;
 }
 
-// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이나 글꼴이
-// 없으면 NOT RUN(2), 하나라도 실패하면 1이다.
+// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이 없으면
+// NOT RUN(2), 하나라도 실패하면 1이다.
 uint32 CheckSandboxConversations() noexcept {
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
         printf("  [NOT RUN] engine host: sandbox conversations (no TestContent cook)\n");
-        return 2;
-    }
-
-    if (!SandboxFonts::IsSupported()) {
-        printf("  [NOT RUN] engine host: sandbox conversations (this build has no text fonts)\n");
         return 2;
     }
 
