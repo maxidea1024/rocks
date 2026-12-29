@@ -706,6 +706,25 @@ TEST(TextureStreamer_NonStreamingBytesShrinkThePool) {
     CHECK(rig.streamer.ResidentMips(texture) == 10);
 }
 
+// 고정 목표를 풀면 그 바이트가 바로 예산에 돌아온다. 풀보다 큰 임시 상한(기본값)에서도 기다리지
+// 않는다.
+TEST(TextureStreamer_ReleasedFixedTargetReturnsItsBytes) {
+    StreamerRig rig;
+    rig.settings.poolBytes = 8 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    REQUIRE(rig.settings.temporaryBytes > rig.settings.poolBytes);
+    rig.Configure();
+    const StreamedTextureId planned = rig.Add(AssetOf(1), 11, 4);
+    const StreamedTextureId fixed = rig.Add(AssetOf(2), 11, 4);
+    rig.streamer.SetFixedMips(fixed, 11);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(planned) == 10 && rig.streamer.ResidentMips(fixed) == 11);
+    rig.streamer.SetFixedMips(fixed, 0);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(planned) == 11 && rig.streamer.ResidentMips(fixed) < 11);
+}
+
 TEST(TextureStreamer_SourcesThatCannotOpenFail) {
     StreamerRig rig;
     rig.mips.openError = ErrorCode::NotFound;

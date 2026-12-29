@@ -53,6 +53,7 @@ struct Scene {
     uint32 elapsedFrames = 0;
     ResidencySettings settings;
     uint64 nonStreamingBytes = 0;
+    uint64 fixedBytes = 0;
 };
 
 TextureUseDesc RandomUse(RandomStream& random, bool unsized) noexcept {
@@ -143,6 +144,7 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
     constexpr float HiddenScales[] = {0.1f, 0.25f, 0.5f, 1.0f};
     scene.settings.hiddenScale = HiddenScales[random.NextUInt32Below(4)];
     scene.nonStreamingBytes = random.NextUInt32Below(20) * Mebibyte;
+    scene.fixedBytes = random.NextUInt32Below(10) * Mebibyte;
 }
 
 // ---- 기준 모형 ----
@@ -415,7 +417,7 @@ void SortModels(const Scene& scene, const Model (&models)[TextureCount],
 }
 
 void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
-    const uint64 taken = scene.nonStreamingBytes + scene.settings.marginBytes;
+    const uint64 taken = scene.nonStreamingBytes + scene.fixedBytes + scene.settings.marginBytes;
     const int64 budget = static_cast<int64>(scene.settings.poolBytes) - static_cast<int64>(taken);
     const auto bytesOf = [&](usize index, uint32 mips) noexcept {
         return static_cast<int64>(scene.textures[index].desc.BytesFor(mips));
@@ -500,6 +502,7 @@ void RunScene(ResidencyPlanner& planner, const Scene& scene, WorkerScheduler* sc
     input.viewpoints = Span<const StreamingViewpoint>(scene.views, scene.viewCount);
     input.elapsedFrames = scene.elapsedFrames;
     input.nonStreamingBytes = scene.nonStreamingBytes;
+    input.fixedBytes = scene.fixedBytes;
     REQUIRE(planner.Begin(input));
     while (planner.IsRunning()) {
         REQUIRE(planner.Advance(scheduler));

@@ -201,6 +201,29 @@ TEST(TextureStreaming_EffectiveBudgetShrinksAtOnceAndGrowsSlowly) {
     CHECK(budget(990 * Mebibyte) == 25 * Mebibyte);
 }
 
+// 고정분은 계획과 오가는 바이트라 늘든 줄든 바로 듣는다. 비스트리밍의 작은 감소는 여전히 기다린다.
+TEST(TextureStreaming_FixedBytesReturnToTheBudgetAtOnce) {
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.poolBytes = 1000 * Mebibyte;
+    settings.marginBytes = 5 * Mebibyte;
+    settings.temporaryBytes = 50 * Mebibyte;
+    fixture.Configure(settings);
+    const auto budget = [&fixture](uint64 nonStreaming, uint64 fixed) noexcept {
+        fixture.input.nonStreamingBytes = nonStreaming;
+        fixture.input.fixedBytes = fixed;
+        fixture.Run();
+        return fixture.planner.Stats().effectiveBudgetBytes;
+    };
+    CHECK(budget(100 * Mebibyte, 30 * Mebibyte) == 865 * Mebibyte);
+    CHECK(budget(100 * Mebibyte, 40 * Mebibyte) == 855 * Mebibyte);
+    CHECK(budget(100 * Mebibyte, 0) == 895 * Mebibyte);
+    CHECK(budget(90 * Mebibyte, 0) == 895 * Mebibyte);
+    CHECK(budget(90 * Mebibyte, 20 * Mebibyte) == 875 * Mebibyte);
+    CHECK(budget(90 * Mebibyte, 2000 * Mebibyte) == 0);
+    CHECK(budget(90 * Mebibyte, 0) == 895 * Mebibyte);
+}
+
 TEST(TextureStreaming_SmallPoolIsUsedFromTheStart) {
     // 풀이 임시 상한 + 여유분보다 작아도 첫 계산부터 쓴다.
     Fixture fixture;

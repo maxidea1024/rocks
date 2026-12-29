@@ -508,6 +508,7 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
     }
 
     nonStreamingBytes_ = input.nonStreamingBytes;
+    fixedBytes_ = input.fixedBytes;
     elapsedFrames_ = input.elapsedFrames;
     expiringUses_ = 0;
     nextStep_ = 0;
@@ -546,7 +547,7 @@ Result<bool> ResidencyPlanner::Advance(WorkerScheduler* scheduler) noexcept {
 
     running_ = false;
     PlanTextures();
-    UpdateEffectiveBudget(nonStreamingBytes_);
+    UpdateEffectiveBudget();
     DistributeBudget();
     BuildRequests();
     return Result<bool>::Success(true);

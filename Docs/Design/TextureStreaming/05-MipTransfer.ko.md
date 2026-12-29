@@ -61,7 +61,7 @@
   - D3D12: 행의 byte 수가 256의 배수이고 slice마다의 시작이 512 byte 정렬이면 바로 복사한다. RGBA8은 폭 64, BC7·BC3은 폭 64, BC1은 폭 128부터다. 그보다 작은 mip은 ring을 거치지만 작다.
   - Vulkan: 시작이 texel 블록 크기의 정렬이면 바로 복사한다. 전송은 512 byte 정렬로 놓으므로 블록 크기가 2의 거듭제곱인 형식은 늘 그렇다(3채널 형식만 ring을 거칠 수 있다).
 - 회수는 업로드 fence 완료 뒤다. 업로드에 쓰지 않은 staging(읽기 실패, 취소)은 놓는 즉시 돌아온다. 회수를 부를 다음 제출이 없을 수 있기 때문이다. 크기 상한은 4.5절 IO·decode staging 예산이다.
-- IO 우선순위는 둘이다(`RenderStreamPriority`). 고정 전송과 급한 올림은 `Normal`, 나머지는 `Low`다. 급한 올림은 상주 mip이 min(예산을 나눈 mip, 보이는 mip)보다 적고, 강제 전체 상주·지형·먼저 읽는 그룹이거나 그 차이가 2 mip("저해상도로 보임"이면 1 mip)을 넘는 것이다(5.8.2절). UE(`ES/StreamingTexture.cpp:600–609`)와 다른 점은 둘이다. UE는 목표가 보이는 크기를 넘으면 급하지 않은 것으로 본다. 많이 모자란지는 `r.Streaming.LowResHandlingMode`를 켰을 때만 보고 기본은 끔이다. 텍스처는 `High` 위로 올리지 않는다. 늦은 텍스처는 잠깐 흐릴 뿐이지만, 같은 IO를 쓰는 소리의 읽기가 늦으면 소리가 끊긴다. 올림을 시작하는 순서는 로드 우선순위(4.7절)다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
+- IO 우선순위는 둘이다(`RenderStreamPriority`). 고정 전송과 급한 올림은 `Normal`, 나머지는 `Low`다. 급한 올림은 상주 mip이 min(예산을 나눈 mip, 보이는 mip)보다 적고, 강제 전체 상주·지형·먼저 읽는 그룹이거나 그 차이가 2 mip("저해상도로 보임"이면 1 mip)을 넘는 것이다(5.8.2절). UE(`ES/StreamingTexture.cpp:600–609`)와 다른 점은 둘이다. UE는 목표가 보이는 크기를 넘으면 급하지 않은 것으로 본다. 많이 모자란지는 `r.Streaming.LowResHandlingMode`를 켰을 때만 보고 기본은 끔이다. 텍스처는 `Normal` 위로 올리지 않는다. 늦은 텍스처는 잠깐 흐릴 뿐이지만, 같은 IO를 쓰는 소리의 읽기가 늦으면 소리가 끊긴다. 올림을 시작하는 순서는 로드 우선순위(4.7절)다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
 - IO·hash 실패는 그 전송을 오류로 끝낸다. 그 텍스처는 현재 상주 상태를 유지하고 실패 상한(4.7절)에 기록한다. 상주 꼬리 실패는 4.6절 fallback이다.
 - 선택 mip 읽기(`AssetManager::OpenStreamedBulk`의 Optional entry)의 오류는 둘로 나눈다(AssetSystem 21.1절 5).
   - `NotFound`(가용 상태 Absent — IO 없음)는 "선택 mip 없음"이다. 오류로 세지 않고 실패 상한에도 넣지 않는다. 4.3절 규칙으로 `maxMips`가 N − O로 내려가 다시 요청하지 않는다.
@@ -244,7 +244,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 | `Streamed` | 머티리얼과 런타임 머티리얼의 텍스처 테이블 | 꼬리가 준비되면 `Ready`다. 상주 mip이 프레임 사이에 바뀔 수 있다 |
 
 - 기본이 `Full`이므로, 이 규칙을 모르는 코드는 지금과 같은 텍스처를 받는다. 렌더 자원 인터페이스(`RenderSceneResources::AcquireTexture`, `ReleaseTexture`, `FindTexture`)도 종류를 받는다.
-- 머티리얼은 텍스처가 `Uploading`인 동안 준비된 것으로 보지 않는다(`TexturesSettled`, `ProfileTexturesSettled`, 런타임 머티리얼의 같은 판단). 지금은 `Loading`만 기다린다. 그대로 두면 꺼져 있을 때도 꼬리로 그렸다가 선명해지고, profile 텍스처는 꼬리의 크기와 mip 수를 값으로 적은 채 다시 고쳐지지 않는다.
+- 머티리얼은 텍스처가 `Uploading`인 동안 준비된 것으로 보지 않는다(`TexturesSettled`, `ProfileTexturesSettled`, 런타임 머티리얼의 같은 판단). `Loading`만 기다리면 꺼져 있을 때도 꼬리로 그렸다가 선명해지고, profile 텍스처는 꼬리의 크기와 mip 수를 값으로 적은 채 다시 고쳐지지 않는다.
 - 텍스처를 만들 때는 늘 꼬리만 올린다. sidecar의 mip은 비동기로만 읽을 수 있기 때문이다. `Full` 사용자가 있으면 고정 목표를 전체로 두고 전송으로 마저 올린다.
 - `Full` 사용자가 나중에 생겨도 같다. handle이 바뀌지 않으므로 이미 그리던 `Streamed` 사용자는 아무것도 다시 만들지 않는다.
 - `Full` 사용자가 모두 떠나면 고정 목표를 푼다.
@@ -322,7 +322,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 **어디에 두는가.** 변수의 정의와 등록은 Renderer다(`TextureStreamingCVars.cpp`). 품질 묶음 `quality.texture`가 Renderer에 있고, 묶음의 항목은 다른 모듈의 변수를 가리킬 수 없다(모듈마다 DLL인 빌드에서 그 주소가 상수가 아니다). 값은 `render::TextureStreamingSettings`(RenderData)로 묶어 읽고(`TextureStreamingSettingsFromCVars`), 호스트가 프레임마다 `TextureStreamer::ApplySettings`에 준다. 앞에서 준 값과 같으면 아무 일도 하지 않는다. 다르면 다음 계산부터 듣는다.
 
-**품질 등급.** `quality.texture`의 등급 0–4가 풀을 400·600·800·1000·3000 MiB로, `boost`를 0.3·1·1·1·1로 정한다(UE TextureQuality와 같다). UE의 등급 0·1은 `r.Streaming.MipBias`도 16·1로 정하지만 옮기지 않는다. UE에서 그 값은 `r.Streaming.UsePerTextureBias`(기본 켬)와 함께, 예산이 모자랄 때 텍스처마다 최대 해상도를 몇 mip까지 깎아도 되는지를 뜻한다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞춘다(4.10절). UE의 등급이 함께 바꾸는 세 값도 아직 없다(TS3): 등급 0만 켜는 `r.Streaming.AmortizeCPUToGPUCopy`와 `MaxNumTexturesToStreamPerFrame` 1, 등급 0–2가 켜는 `r.Streaming.LimitPoolSizeToVRAM`(`Engine/Config/BaseScalability.ini:743–792`).
+**품질 등급.** `quality.texture`의 등급 0–4가 풀을 400·600·800·1000·3000 MiB로, `boost`를 0.3·1·1·1·1로 정한다(UE TextureQuality와 같다). UE의 등급 0·1은 `r.Streaming.MipBias`도 16·1로 정하지만 옮기지 않는다. UE에서 그 값은 `r.Streaming.UsePerTextureBias`(기본 켬)와 함께, 예산이 모자랄 때 텍스처마다 최대 해상도를 몇 mip까지 깎아도 되는지를 뜻한다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞춘다(4.10절). UE의 등급이 함께 바꾸는 세 값도 아직 없다(TS3): 등급 0만 켜는 `r.Streaming.AmortizeCPUToGPUCopy`와 `MaxNumTexturesToStreamPerFrame` 1, 등급 0–2가 켜는 `r.Streaming.LimitPoolSizeToVRAM`(`Engine/Config/BaseScalability.ini:743–792`). 그룹의 품질 등급별·메모리 등급별 최대 크기와 bias(`maxLodSizeLow`–`maxLodSizeEpic`, `maxLodSizeSmaller`·`Smallest`, `lodBiasSmaller`·`Smallest`)도 쿠킹 메타에만 있고 아직 듣지 않는다(TS3). UE에서도 품질 등급별 크기는 `r.TextureGroupQualityLevel`이나 `r.TextureGroupMaxQualityLevel`을 정해야 듣고, 둘 다 기본은 -1(쓰지 않음)이다(`TextureLODSettings.cpp:39, 97–105, 297–316`).
 
 **`mip_bias`.** 늘 빼는 mip이다. UE에서 `UsePerTextureBias`를 끈 것과 같다. 지형 height·weight 맵과 HierarchicalLOD 그룹에서는 빼지 않는다(UE `IsMaxResolutionAffectedByGlobalBias`, `ES/StreamingTexture.h:251–258`). 그 함수는 `IgnoreStreamingMipBias`를 켜고 강제로 상주시킨 텍스처와, 에디터에서 강제로 상주시킨 텍스처도 뺀다. Rocks에는 그 텍스처별 설정이 없고 에디터에는 아예 0을 주므로, 게임에서 강제로 상주시킨 텍스처는 UE의 기본처럼 bias를 받는다. 고정 목표인 등록(재지 않는 쪽이 모든 mip을 요구한 것, 스트리밍을 끈 때)에서도 빼지 않는다. 등록의 desc는 그대로 두고, 계획에 넣을 때 더한다. 에디터 뷰포트에는 0을 준다. 편집하는 텍스처가 저절로 흐려지면 안 된다(UE도 `GIsEditor`면 0이다).
 
@@ -355,7 +355,7 @@ UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드)
 | 선형 | UV 채널 하나의 U·V 계수 둘 × 파라미터 인수들 + 변하지 않는 값 |
 | 모름 | 나머지 모두 |
 
-변하지 않음은 IR의 빈도로 정하지 않는다. `Time`도 화면 좌표도 빈도가 같은 문맥 값이 있기 때문이다. 문맥 값은 표의 `MaterialDerivative::Zero`이고 인자도 변하지 않을 때, 연산은 피연산자가 모두 변하지 않을 때다. 정점 단계에서는 빈도가 `Instance` 이하인 문맥 값만 그렇다.
+변하지 않음은 IR의 빈도로 정하지 않는다. `Time`도 화면 좌표도 빈도가 같은 문맥 값이 있기 때문이다. 문맥 값은 표의 `MaterialDerivative::Zero`이고 인자도 변하지 않을 때(UE 선언이 `Zero`여도 픽셀마다 다른 `PrecomputedAoMask`와 `TangentToWorld`는 표에서 `Zero`가 아니다. 입자 값은 리본에서 픽셀마다 다르지만, 입자를 그리는 쪽은 재지 않는 사용자라 배율을 쓰지 않는다), 연산은 피연산자가 모두 변하지 않을 때다. 정점 단계에서는 빈도가 `Instance` 이하인 문맥 값만 그렇다.
 
 | 연산 | 결과 |
 |---|---|
@@ -435,7 +435,7 @@ UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드)
 - 지켜보는 동안 또 새로 쓰기 시작하면 지금 것이 끝난 뒤 한 번 더 본다. 매 프레임 새 물체가 같은 텍스처를 쓰기 시작해도 앞의 것은 끝난다. 앞의 것을 볼 계산이 아직 시작하지 않았으면 같은 계산이 함께 보므로 한 번으로 친다. 한 프레임에 여러 물체가 나타나도 기다림이 길어지지 않는다.
 - 끝났을 때 mip이 늘었으면 그 에셋에 새 번호를 준다(`SettledRevision`). 번호는 streamer 안에서 늘기만 한다.
 
-**에디터 뷰포트.** 끝난 전송이 있는 프레임은 셸에 내용이 바뀌었다고 알린다(`NotifyContentChanged`). `IsSettled`가 거짓인 동안은 유휴 대기에 들어가지 않는다(`ShellSceneConnection::NeedsFrames`). 그래야 Realtime을 끈 뷰포트도 선명해질 때까지 다시 그린다. 장면의 `texturesSettling`(아래)이 거짓이 된 프레임에도 그 장면의 뷰포트를 다시 그린다(`RenderSceneSubsystem::TakeTextureWaitEnded`). 기다림은 마지막 전송보다 늦게 끝나거나 전송 없이 끝날 수 있고, 렌더러는 그 뒤의 프레임에서 미룬 캡처를 찍는다. `HasPendingWork`에는 넣지 않는다. 썸네일과 저장하지 않은 편집본이 그것이 거짓이 되기를 기다리는데, 움직이는 물체가 있는 장면에서는 `IsSettled`가 늘 거짓일 수 있다.
+**에디터 뷰포트.** 끝난 전송이 있는 프레임은 셸에 내용이 바뀌었다고 알린다(`NotifyContentChanged`). `IsSettled`가 거짓인 동안은 유휴 대기에 들어가지 않는다(셸의 background update가 `ShellSceneRendering::AreTexturesSettled`를 본다). 그래야 Realtime을 끈 뷰포트도 선명해질 때까지 다시 그린다. 장면의 `texturesSettling`(아래)이 거짓이 된 프레임에도 그 장면의 뷰포트를 다시 그린다(`RenderSceneSubsystem::TakeTextureWaitEnded`). 기다림은 마지막 전송보다 늦게 끝나거나 전송 없이 끝날 수 있고, 렌더러는 그 뒤의 프레임에서 미룬 캡처를 찍는다. `HasPendingWork`에는 넣지 않는다. 썸네일과 저장하지 않은 편집본이 그것이 거짓이 되기를 기다리는데, 움직이는 물체가 있는 장면에서는 `IsSettled`가 늘 거짓일 수 있다.
 
 **완료를 기다리는 쪽.** `SceneLoadsInFlight`는 바꾸지 않는다. 노출과 시간 이력의 시작, 준비 중 안내, 에셋을 못 찾았다는 판단이 이것을 쓰는데, 텍스처가 선명해지는 것과는 상관이 없다. 다 선명한 그림이 필요한 쪽만 따로 기다린다.
 
@@ -443,7 +443,7 @@ UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드)
 |---|---|---|
 | 썸네일(`ThumbnailSceneView`, 판단은 `ThumbnailFrameGate`) | `IsSettled` | 로드가 끝난 뒤 120프레임. 다른 뷰포트에서 물체가 움직이면 끝내 참이 되지 않을 수 있다 |
 | 메시와 머티리얼 미리보기의 자체 검사 | `SettlingTextures`가 0 | 검사의 시간 상한 |
-| Sandbox의 장면 캡처(`IsSceneLoading`) | 그 World의 `SettlingTextures(world)`가 0 | 캡처의 마감 프레임 |
+| Sandbox의 장면 캡처(`IsSceneLoading`) | 그 World의 `SettlingTextures(world)`가 0이고 `IsSettled` | 캡처의 마감 프레임 |
 | 반사 캡처와 sky 캡처의 첫 촬영 | 그 World의 `SettlingTextures(world)`가 0 | World마다 로드가 끝나고 view가 생긴 뒤 120프레임 |
 
 **반사 캡처와 sky 캡처.** 렌더러는 로드가 끝난 프레임에 찍는다. 그때 텍스처는 대개 꼬리만 있어서 흐린 하늘과 벽이 cube에 남는다. 그래서 아직 보인 적이 없는 캡처는 처음 올라오는 텍스처도 기다린다.

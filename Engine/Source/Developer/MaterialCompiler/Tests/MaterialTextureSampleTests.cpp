@@ -136,6 +136,14 @@ TEST(MaterialTextureSample_FollowsArithmetic) {
     }
 
     {
+        // 라이트맵에서 읽는 값도 픽셀마다 다르다.
+        SampleGraph graph;
+        const IrValueId mask =
+            graph.Splat(graph.Context("PrecomputedAoMask", 1, IrFrequency::Pixel));
+        CHECK(graph.Scale(graph.Binary(IrOp::Add, graph.Uv(), mask)) == Unmeasured);
+    }
+
+    {
         // 인자가 변하는 문맥 값도 변한다.
         SampleGraph graph;
         const IrValueId arguments[] = {graph.Pick(graph.Uv(), {0})};

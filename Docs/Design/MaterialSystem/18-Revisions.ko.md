@@ -4,7 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 210 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(105)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 번역 규칙 12, 번역 값 버전 8, 너겟 0x13, 공통 계약 2다. 모든 머티리얼 셰이더를 다시 컴파일한다 |
+| 210 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(105)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 12, 번역 값 버전 8, 너겟 0x13, 공통 계약 2다. 모든 머티리얼 셰이더를 다시 컴파일한다 |
 | 209 | 2026-12-29 | 12.5절: 텍스처마다 메시 UV를 몇 배로 읽는지를 번역이 IR에서 구해 `MaterialArtifact::textureSamples`·`textureSampleFactors`로 쿠킹한다(TextureStreaming 5.7.6절, 개정 22). 번역 너겟의 part 6에 값이 생겨 너겟 0x12, 번역 값 버전 7, 처리기 버전 5(인스턴스 6)다. 채우지 않던 `MaterialBase::textureSamplingScales`는 지웠다. 생성 원문은 바뀌지 않는다. 202–208은 다른 세션 몫 |
 | 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 24)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
 | 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |

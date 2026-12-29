@@ -38,22 +38,26 @@ int32 RetentionPriorityOf(const PlannedTexture& texture, uint32 decayFrames) noe
 
 } // namespace
 
-void ResidencyPlanner::UpdateEffectiveBudget(uint64 nonStreamingBytes) noexcept {
+void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
     const uint64 pool = cycleSettings_.poolBytes;
     const uint64 margin = cycleSettings_.marginBytes;
-    uint64 available = pool > nonStreamingBytes ? pool - nonStreamingBytes : 0;
+    uint64 available = pool > nonStreamingBytes_ ? pool - nonStreamingBytes_ : 0;
     available = available > margin ? available - margin : 0;
 
     // 줄 때는 바로 줄인다. 늘 때는 임시 할당이나 여유분 때문에 잠깐 흔들린 것이 아닌지 보고 늘린다.
-    const bool grows = available > effectiveBudget_ &&
-                       available - effectiveBudget_ > cycleSettings_.temporaryBytes &&
-                       available - effectiveBudget_ - cycleSettings_.temporaryBytes > margin;
+    const bool grows = available > streamingBudget_ &&
+                       available - streamingBudget_ > cycleSettings_.temporaryBytes &&
+                       available - streamingBudget_ - cycleSettings_.temporaryBytes > margin;
     const bool settingsChanged = !budgetKnown_ || pool != budgetPoolBytes_ ||
                                  margin != budgetMarginBytes_ ||
                                  cycleSettings_.temporaryBytes != budgetTemporaryBytes_;
-    if (settingsChanged || available < effectiveBudget_ || grows) {
-        effectiveBudget_ = available;
+    if (settingsChanged || available < streamingBudget_ || grows) {
+        streamingBudget_ = available;
     }
+
+    // 고정분은 계획과 오가는 바이트다. 돌아온 텍스처의 요구가 계획에 더해지므로 그 몫도 바로
+    // 돌아와야 한다. 위의 판단에 넣으면 자리가 있는데도 mip을 깎는다.
+    effectiveBudget_ = streamingBudget_ > fixedBytes_ ? streamingBudget_ - fixedBytes_ : 0;
 
     budgetPoolBytes_ = pool;
     budgetMarginBytes_ = margin;

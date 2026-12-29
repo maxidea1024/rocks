@@ -105,7 +105,7 @@ inline constexpr uint64 StagingMipAlignment = 512;
 //       if (begun) { continue; }
 //       if (begun.Error() == ErrorCode::CapacityExceeded ||
 //           begun.Error() == ErrorCode::OutOfMemory) { break; }        // 다음에 다시
-//       planner.ReportFailure(..., request.targetMips, ...);           // 다시 해도 안 될 요청이다
+//       planner.ReportFailure(request.texture, request.targetMips);    // 다시 해도 안 될 요청이다
 //   }
 //   transfers.Update(results);      // 읽기가 끝난 것을 렌더 lane에 넘기고 끝난 것을 받는다
 //   for (const MipTransferResult& result : results) {
@@ -113,7 +113,7 @@ inline constexpr uint64 StagingMipAlignment = 512;
 //       if (result.canRetry) {
 //           // 메모리가 잠깐 모자랐다. 몇 프레임 쉬었다가 새 전송을 시작한다.
 //       } else if (result.error != ErrorCode::None && result.error != ErrorCode::Cancelled) {
-//           planner.ReportFailure(..., result.targetMips, ...);
+//           planner.ReportFailure(..., result.targetMips);
 //       }
 //   }
 //

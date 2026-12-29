@@ -236,10 +236,13 @@ constexpr MaterialContextValue ContextValues[] = {
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::Valid, {}, false),
     // UE PrecomputedAOMask.
+    // 라이트맵에서 읽어 픽셀마다 다르다. UE 선언은 Derivative=Zero지만 UE 번역기는 미분을 모르는
+    // 값으로
+    // 낸다(HLSLMaterialTranslator.cpp:11580–11600). 뒤의 것을 따른다.
     ContextValue("PrecomputedAoMask", "PrecomputedAOMask", MaterialPinType::Float1,
                  MaterialContextValueForm::Field, 0, MaterialContextFeature::Lightmap,
                  AllMaterialDomains, MaterialPixelStage, MaterialCapabilityTier::Sm5,
-                 MaterialDerivative::Zero, {}, false),
+                 MaterialDerivative::NotAware, {}, false),
     // UE PreSkinnedPosition.
     ContextValue("PreSkinnedPosition", "PreSkinnedPosition", MaterialPinType::Float3,
                  MaterialContextValueForm::Field, 0, MaterialContextFeature::Skin,
@@ -565,10 +568,13 @@ constexpr MaterialContextValue ContextValues[] = {
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::Zero, {}, false),
     // UE TangentToWorld.
+    // 보간한 법선과 탄젠트라 픽셀마다 다르다. UE 선언의 Derivative=Zero는 굽은 면에서 틀리므로
+    // 옮기지
+    // 않는다.
     ContextValue("TangentToWorld", "TangentToWorld", MaterialPinType::Float3x3,
                  MaterialContextValueForm::Field, 0, MaterialContextFeature::Vertex,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::Zero, {}, false),
+                 MaterialDerivative::NotAware, {}, false),
     // UE TranslatedWorldToCameraView.
     ContextValue("TranslatedWorldToCameraView", "TranslatedWorldToCameraView",
                  MaterialPinType::Float4x4, MaterialContextValueForm::Field, 0,

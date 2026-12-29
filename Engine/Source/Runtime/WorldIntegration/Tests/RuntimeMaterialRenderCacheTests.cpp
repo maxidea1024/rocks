@@ -436,6 +436,34 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextureScales) {
     bench.cache.Release(bench.id);
 }
 
+// 부모를 고쳐 저장해 표면을 미는 거리만 바뀌어도 쓰임을 다시 적게 한다. 보임을 판단하는 여유가 그
+// 거리다. 거리가 그대로인 새 판은 알리지 않는다.
+TEST(WorldIntegration_RuntimeMaterialCacheReachChanges) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                   RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    const auto refresh = [&bench]() noexcept {
+        bench.cache.ClearTextureChanges();
+        RenderResourceSwap swap(bench.allocator);
+        CHECK(swap.materials.TryPushBack(ParentAsset));
+        bench.cache.NoteRefreshed(swap);
+        bench.cache.Update();
+        return bench.cache.HaveTexturesChanged(bench.id);
+    };
+    CHECK(!refresh());
+    bench.resources.Ensure(ParentAsset).worldOffsetReach = 10.0f;
+    CHECK((refresh() && bench.Info().worldOffsetReach == 10.0f));
+    CHECK(!refresh());
+    bench.resources.Ensure(ParentAsset).displacementReach = 3.0f;
+    CHECK((refresh() && bench.Info().displacementReach == 3.0f));
+    CHECK(!refresh());
+    bench.cache.Release(bench.id);
+}
+
 // 쿠킹한 셰이더가 읽지 않는 텍스처 파라미터(접힌 분기의 것)는 종류를 모르므로 어떤 차원이든 받는다.
 TEST(WorldIntegration_RuntimeMaterialCacheUnreadTexture) {
     Bench bench;

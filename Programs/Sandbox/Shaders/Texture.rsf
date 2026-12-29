@@ -47,6 +47,30 @@ float4 LoadMipPS(float4 position : SV_Position) : SV_Target0 {
     return Source.Load(int3(0, 0, int(position.x)));
 }
 
+Texture2DArray<float4> LayerMips;
+
+// 열 x가 mip × layer 수 + layer다(texel (0, 0)).
+float4 ArrayMipPS(float4 position : SV_Position) : SV_Target0 {
+    uint width;
+    uint height;
+    uint layers;
+    LayerMips.GetDimensions(width, height, layers);
+    uint column = uint(position.x);
+    return LayerMips.Load(int4(0, 0, int(column % layers), int(column / layers)));
+}
+
+Texture3D<float4> VolumeMips;
+
+// 열 x가 mip × 깊이(mip 0) + slice다(texel (0, 0)). 작은 mip에 없는 slice의 열은 뜻이 없다.
+float4 VolumeMipPS(float4 position : SV_Position) : SV_Target0 {
+    uint width;
+    uint height;
+    uint depth;
+    VolumeMips.GetDimensions(width, height, depth);
+    uint column = uint(position.x);
+    return VolumeMips.Load(int4(0, 0, int(column % depth), int(column / depth)));
+}
+
 Texture3D<float4> Wrapped;
 SamplerState WrappedSampler;
 

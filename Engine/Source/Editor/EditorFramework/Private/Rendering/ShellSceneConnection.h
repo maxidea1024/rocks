@@ -80,13 +80,9 @@ public:
     void PumpAssets() noexcept;
 
     // viewport 에셋 일이 남았는가다(셸 background update가 유휴 대기를 줄인다 — 37.13절 4): 연결
-    // 준비 대기, 메시·머티리얼·텍스처 로드·업로드 대기, 돌릴 GC. 서지 않았으면 거짓이다.
+    // 준비 대기, 메시·머티리얼·텍스처 로드·업로드 대기, 돌릴 GC. 서지 않았으면 거짓이다. 텍스처의
+    // 큰 mip은 들지 않는다(움직이는 물체가 있으면 끝나지 않을 수 있다 — AreTexturesSettled).
     bool HasPendingWork() const noexcept;
-
-    // 유휴 대기를 하지 않고 프레임을 이어서 돌려야 하는가다. HasPendingWork이거나 텍스처의 mip이
-    // 아직 맞춰지는 중이다. 뒤의 것은 움직이는 물체가 있으면 끝나지 않을 수 있으므로, 일이 끝나기를
-    // 기다리는 쪽은 HasPendingWork를 본다.
-    bool NeedsFrames() const noexcept;
 
     // 재료가 서 있는가다.
     bool IsRunning() const noexcept {

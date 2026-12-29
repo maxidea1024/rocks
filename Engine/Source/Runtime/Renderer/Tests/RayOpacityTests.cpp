@@ -573,6 +573,43 @@ TEST(RaySceneInstances_OpacityContentsFollowTheTextures) {
     CHECK(bench.instances.DirtyRecords().IsEmpty());
 }
 
+// 테이블이 여럿이면 어느 것을 다시 구해도 지문이 바뀐다. 뒤의 테이블만 보면 앞의 것을 놓친다.
+TEST(RaySceneInstances_OpacityContentsSeeEveryTable) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId masked = MaterialId(MaskedMaterial);
+    const RenderMaterialId sections[] = {masked, masked, masked};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
+    // 가운데 구획은 비어 있어 테이블이 둘이다.
+    add.desc.mesh = BoxMeshId(1);
+    add.desc.sectionMaterials = sections;
+    REQUIRE(bench.Add(add));
+    REQUIRE(bench.opacity.TableCount() == 2);
+    uint64 textures = 1;
+    const auto evaluateOne = [&]() noexcept {
+        bench.opacity.RefreshTextures([&](RenderMaterialId) noexcept { return textures; });
+        RayOpacityJob job;
+        const bool found = bench.opacity.NextJob(AnyWords, job);
+        CHECK(found);
+        if (found) {
+            bench.opacity.Accept(job);
+        }
+
+        return bench.instances.ApplyOpacity(bench.opacity)
+                   ? bench.instances.Views()[0].opacityContents
+                   : 0;
+    };
+    (void)evaluateOne();
+    uint64 contents = evaluateOne();
+    textures = 2;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(bench.Apply());
+        const uint64 next = evaluateOne();
+        CHECK(next != contents);
+        contents = next;
+    }
+}
+
 // 반투명 구획의 투과 테이블은 경로 추적 view가 있을 때만 요청한다. 빛을 가리지 않는 Additive와
 // 광선의 그림자를 끈 머티리얼에는 없다. 반투명한 것이 보이는 view를 표시한다.
 TEST(RaySceneInstances_PathTracedViewsRequestTransmission) {

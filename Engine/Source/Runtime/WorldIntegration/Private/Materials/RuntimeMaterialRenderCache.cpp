@@ -1243,6 +1243,10 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
         changed = !(entry.current->textureScales[index] == scales[index]);
     }
 
+    // 부모가 표면을 미는 거리가 바뀌면 보임을 판단하는 여유가 달라진다.
+    const MaterialRenderInfo& parent = entry.layout.parentInfo;
+    changed = changed || entry.info.worldOffsetReach != parent.worldOffsetReach ||
+              entry.info.displacementReach != parent.displacementReach;
     if (changed) {
         NoteTextureChange(entry);
     }

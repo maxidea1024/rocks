@@ -9,7 +9,7 @@
 // 그려진다. 함수 표만 받으므로 시험은 가짜 함수로 실패를 만든다.
 namespace rocks::graphics::gles {
 
-// glTexStorage 계열 하나의 인자다. samples가 0이면 단일 표본이다.
+// glTexStorage 계열 하나의 인자다. samples는 target이 다중 표본일 때만 본다.
 struct GlesTextureStorage {
     GLenum target = 0;
     GLsizei levels = 1;

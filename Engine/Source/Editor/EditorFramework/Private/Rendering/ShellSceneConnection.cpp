@@ -278,10 +278,6 @@ bool ShellSceneConnection::HasPendingWork() const noexcept {
            connection_->IsWaitingForMaterialShaders();
 }
 
-bool ShellSceneConnection::NeedsFrames() const noexcept {
-    return connection_.Get() != nullptr && (HasPendingWork() || !scenes_.AreTexturesSettled());
-}
-
 ui::UiAssetResolver* ShellSceneConnection::UiAssets() const noexcept {
     return brushes_.Get();
 }

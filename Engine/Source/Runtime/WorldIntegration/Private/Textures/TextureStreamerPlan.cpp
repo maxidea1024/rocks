@@ -232,7 +232,8 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     streaming::ResidencyInput& plan = cycleInput_;
     plan.viewpoints = cycleViewpoints_.View();
     plan.elapsedFrames = elapsedFrames_;
-    plan.nonStreamingBytes = input.nonStreamingBytes + fixedBytes_;
+    plan.nonStreamingBytes = input.nonStreamingBytes;
+    plan.fixedBytes = fixedBytes_;
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
     streaming::ResidencySettings settings = settings_;

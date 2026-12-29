@@ -1605,7 +1605,7 @@ TEST(RendererSettings_TextureStreamingValues) {
 
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
-    const render::TextureStreamingSettings expected{.enabled = true,
+    const render::TextureStreamingSettings expected{.enabled = false,
                                                     .poolMebibytes = 700,
                                                     .temporaryMebibytes = 60,
                                                     .framesPerUpdate = 7,

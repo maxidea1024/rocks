@@ -22,6 +22,8 @@ constexpr int StreamColorTolerance = 2;
 // BC7 블록의 크기다.
 constexpr uint32 BlockExtent = 4;
 constexpr uint32 BlockBytes = 16;
+// 시험하는 텍스처의 가장 작은 mip이 갖는 byte의 상한이다. BC7 블록 하나씩 다섯 면이 가장 크다.
+constexpr usize MaxLastMipBytes = 80;
 
 // 시험하는 텍스처 하나다. 전체 사슬은 1×1×1까지다. tailMips는 처음에 상주하는 mip 수다.
 struct StreamCase {
@@ -320,14 +322,14 @@ void CreateOnLane(render::RenderLaneContext& context, ProbeJob& job) noexcept {
         return;
     }
 
-    // 2D는 mip마다, 배열과 3D는 가장 큰 상주 mip의 면마다 texel 하나를 읽는다.
+    // 상주한 mip과 면(배열의 layer, 3D의 깊이)마다 texel 하나를 읽는다.
     const bool isVolume = full.dimension == TextureDimension::Texture3D;
     const bool isArray = full.dimension == TextureDimension::Texture2DArray;
-    const shaders::ShaderTypeDesc& shader = isVolume  ? shaders::TextureVolumePS
-                                            : isArray ? shaders::TextureArrayPS
+    const shaders::ShaderTypeDesc& shader = isVolume  ? shaders::TextureVolumeMipPS
+                                            : isArray ? shaders::TextureArrayMipPS
                                                       : shaders::TextureLoadMipPS;
-    const char* binding = isVolume ? "Volume" : isArray ? "Layers" : "Source";
-    const uint32 columns = isVolume ? full.depth : isArray ? full.arraySize : full.mipLevels;
+    const char* binding = isVolume ? "VolumeMips" : isArray ? "LayerMips" : "Source";
+    const uint32 columns = full.mipLevels * SlicesOf(full, 0);
     const bool isBound = context.Handles().BindTexture(probe.texture, created.Value()).IsOk();
     probe.isCreated = isBound && probe.bench.Initialize(context.Device(), columns, shader, binding);
 }
@@ -369,19 +371,14 @@ bool SamePixels(StreamProbe& probe, TextureHandle texture, uint32 mips) noexcept
 
     const TextureDesc& full = probe.data->desc;
     const uint32 top = full.mipLevels - mips;
-    if (full.dimension == TextureDimension::Texture2D) {
-        for (uint32 mip = 0; mip < mips; ++mip) {
-            if (!probe.data->Matches(probe.bench.Pixel(mip), top + mip, 0, 0, 0)) {
+    // 셰이더는 지금 상주한 가장 큰 mip의 면 수로 열을 나눈다.
+    const uint32 stride = SlicesOf(full, top);
+    for (uint32 mip = 0; mip < mips; ++mip) {
+        for (uint32 slice = 0; slice < SlicesOf(full, top + mip); ++slice) {
+            if (!probe.data->Matches(probe.bench.Pixel(mip * stride + slice), top + mip, slice, 0,
+                                     0)) {
                 return false;
             }
-        }
-
-        return true;
-    }
-
-    for (uint32 slice = 0; slice < SlicesOf(full, top); ++slice) {
-        if (!probe.data->Matches(probe.bench.Pixel(slice), top, slice, 1, 1)) {
-            return false;
         }
     }
 
@@ -397,8 +394,12 @@ void CompareOnLane(render::RenderLaneContext& context, ProbeJob& job) noexcept {
         device.Info().backend != Backend::OpenGL ||
         GetPixelFormatInfo(probe.data->desc.format).kind != PixelFormatKind::Compressed;
     probe.sameBytes = !canRead || SameBytes(device, probe, texture, job.mips);
-    uint8 texel[16];
-    probe.sameMipCount = !device.ReadTexture(texture, job.mips, 0, Span<uint8>(texel, 4));
+    // 사슬은 1×1×1에서 끝나므로, mip이 더 있다면 그 크기는 마지막 mip과 같다.
+    const uint32 last = probe.data->desc.mipLevels - 1;
+    uint8 extra[MaxLastMipBytes];
+    const usize extraBytes = probe.data->Mip(last).Size();
+    probe.sameMipCount = extraBytes <= MaxLastMipBytes &&
+                         !device.ReadTexture(texture, job.mips, 0, Span<uint8>(extra, extraBytes));
     probe.samePixels = SamePixels(probe, texture, job.mips);
 }
 

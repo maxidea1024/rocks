@@ -55,6 +55,22 @@ TEST(TextureContents_FollowsTheResidentMips) {
     const render::RenderHandle second[] = {{}, handle};
     CHECK(render::TextureContents(bench.device, bench.handles, first) !=
           render::TextureContents(bench.device, bench.handles, second));
+
+    // mip 수가 같은 다른 텍스처도 구별한다.
+    auto other = bench.handles.Reserve(render::RenderResourceKind::Texture);
+    REQUIRE(other);
+    REQUIRE(bench.handles.BindTexture(other.Value(), Created(bench, 2)));
+    const uint64 replaced = contents(other.Value());
+    CHECK(replaced != blurry);
+
+    // 놓은 자리에 들어온 새 텍스처도 구별한다. 번호는 같고 세대만 다르다.
+    REQUIRE(bench.handles.BeginRetire(other.Value()));
+    REQUIRE(bench.handles.Remove(other.Value()));
+    auto reused = bench.handles.Reserve(render::RenderResourceKind::Texture);
+    REQUIRE(reused);
+    REQUIRE(reused.Value().slot.index == other.Value().slot.index);
+    REQUIRE(bench.handles.BindTexture(reused.Value(), Created(bench, 2)));
+    CHECK(contents(reused.Value()) != replaced);
 }
 
 } // namespace texture_contents_tests_file

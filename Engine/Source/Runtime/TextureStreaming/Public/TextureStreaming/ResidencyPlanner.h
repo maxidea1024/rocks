@@ -279,7 +279,7 @@ private:
     void GatherAgain(usize textureIndex) noexcept;
     void PlanTextures() noexcept;
     void PlanTexture(detail::PlannedTexture& texture) const noexcept;
-    void UpdateEffectiveBudget(uint64 nonStreamingBytes) noexcept;
+    void UpdateEffectiveBudget() noexcept;
     void DistributeBudget() noexcept;
     void BuildRequests() noexcept;
     bool IsUnchanged(usize textureIndex) const noexcept;
@@ -315,13 +315,17 @@ private:
     // Begin을 부른 횟수다.
     uint64 cycle_ = 0;
     uint64 nonStreamingBytes_ = 0;
+    uint64 fixedBytes_ = 0;
     uint32 elapsedFrames_ = 0;
     usize expiringUses_ = 0;
     uint32 nextStep_ = 0;
     bool running_ = false;
 
+    // 스트리밍 텍스처 전체(계획과 고정)의 몫이다. 늘 때는 천천히 는다.
+    uint64 streamingBudget_ = 0;
+    // 계획이 나눌 예산이다. 위에서 고정분을 뺀 것이다.
     uint64 effectiveBudget_ = 0;
-    // 유효 예산을 마지막으로 정한 계산의 설정이다. 이 값이 바뀌면 유효 예산을 바로 새로 정한다.
+    // 몫을 마지막으로 정한 계산의 설정이다. 이 값이 바뀌면 몫을 바로 새로 정한다.
     uint64 budgetPoolBytes_ = 0;
     uint64 budgetMarginBytes_ = 0;
     uint64 budgetTemporaryBytes_ = 0;

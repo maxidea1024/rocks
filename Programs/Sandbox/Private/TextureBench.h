@@ -23,7 +23,7 @@ void PrintLastError(rocks::graphics::Device& device) noexcept;
 // 장치를 가진 스레드에서만 부른다. Release를 부르지 않으면 장치 자원이 남는다.
 struct TextureBench {
     // 대상의 최대 폭이다.
-    static constexpr rocks::uint32 MaxColumns = 16;
+    static constexpr rocks::uint32 MaxColumns = 64;
 
     // texture는 셰이더의 텍스처 이름이다. 실패하면 까닭을 stdout에 쓰고 거짓이다.
     bool Initialize(rocks::graphics::Device& owner, rocks::uint32 width,
