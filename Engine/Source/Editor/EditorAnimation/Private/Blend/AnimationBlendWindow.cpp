@@ -334,6 +334,10 @@ Result<void> AnimationBlendWindow::BuildDocks(const AnimationBlendWindowArgs& ar
     area.SetTextShaper(shaper_);
     Result<void> ready = RegisterTabs(area);
     if (ready) {
+        ready = BuildSkeletonTree(args, area);
+    }
+
+    if (ready) {
         ready = PlaceTabs(area);
     }
 
@@ -415,7 +419,13 @@ Result<void> AnimationBlendWindow::PlaceTabs(ui::DockManager& area) noexcept {
     }
 
     if (ready) {
-        ready = area.DockAtEdge(AnimationBlendDetailsTab, ui::DockSide::Left, SideShare);
+        ready = area.DockAtEdge(AnimationBlendSkeletonTreeTab, ui::DockSide::Left, SideShare);
+    }
+
+    if (ready) {
+        // 나중에 넣은 Details가 앞에 온다.
+        ready = area.Dock(AnimationBlendDetailsTab, AnimationBlendSkeletonTreeTab,
+                          ui::DockSide::Center);
     }
 
     if (ready) {

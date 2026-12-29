@@ -70,6 +70,7 @@ class AnimationGraphSignatures;
 class AnimationSlotManagerPanel;
 class AssetEditorWindow;
 class AnimationSkeletonPreferences;
+class AnimationSkeletonTreeTab;
 class AssetKindRegistry;
 class EditorAssetSession;
 class EditorViewportModuleApi;
@@ -211,6 +212,11 @@ public:
         return curves_.Get();
     }
 
+    // Skeleton Tree 탭이다. Release 뒤에도 요소는 남지만 비어 있다.
+    AnimationSkeletonTreeTab* SkeletonTree() const noexcept {
+        return skeletonTree_.Get();
+    }
+
     // Pose Watch 탭이다. Release 뒤에는 줄이 없다.
     AnimationGraphPoseWatchPanel* PoseWatch() const noexcept {
         return poseWatch_.Get();
@@ -318,6 +324,9 @@ private:
     // 탭들의 기본 자리다.
     Result<void> PlaceTabs(ui::DockManager& area) noexcept;
     // Preview Scene Settings 탭을 Details 뒤에 둔다. 설정 위에 Preview In 묶음을 놓는다.
+    // Skeleton Tree 탭을 등록한다.
+    Result<void> BuildSkeletonTree(const AnimationGraphWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
     Result<void> BuildPreviewScene(const AnimationGraphWindowArgs& args,
                                    ui::DockManager& area) noexcept;
     Result<void> BuildCurves(const AnimationGraphWindowArgs& args) noexcept;
@@ -420,6 +429,7 @@ private:
     SharedPtr<AnimationGraphCurvesPanel> curves_;
     SharedPtr<AnimationGraphOuterBox> outerBox_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
     SharedPtr<AnimationGraphPoseWatchPanel> poseWatch_;
     SharedPtr<ui::DockManager> docks_;
     SharedPtr<ui::CommandList> commands_;

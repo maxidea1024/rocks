@@ -7,6 +7,7 @@
 #include "../AssetName.h"
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
+#include "../Preview/AnimationSkeletonTreeTab.h"
 #include "AnimationGraphApplying.h"
 #include "Curves/AnimationGraphCurvesPanel.h"
 #include "Live/AnimationGraphLiveCanvas.h"
@@ -183,6 +184,18 @@ bool AnimationGraphWindow::NeedsPoseWatch() const noexcept {
            (docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab) && poseWatch_->NeedsUpdate());
 }
 
+Result<void> AnimationGraphWindow::BuildSkeletonTree(const AnimationGraphWindowArgs& args,
+                                                     ui::DockManager& area) noexcept {
+    auto tree = AddAnimationSkeletonTreeTab(allocator_, area, AnimationGraphEditorSkeletonTreeTab,
+                                            *args.editor, preview_->Panel());
+    if (!tree) {
+        return Result<void>::Failure(tree.Error());
+    }
+
+    skeletonTree_ = Move(tree.Value());
+    return Result<void>::Success();
+}
+
 Result<void> AnimationGraphWindow::BuildPreviewScene(const AnimationGraphWindowArgs& args,
                                                      ui::DockManager& area) noexcept {
     auto box = SharedPtr<AnimationGraphOuterBox>::TryMake(allocator_, allocator_);
@@ -252,6 +265,10 @@ void AnimationGraphWindow::ReleasePreview() noexcept {
 
     if (outerBox_) {
         outerBox_->Release();
+    }
+
+    if (skeletonTree_) {
+        skeletonTree_->Release();
     }
 
     if (previewScene_) {

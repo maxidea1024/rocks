@@ -7,6 +7,7 @@
 #include <EditorFramework/Settings/UserSettingsWriter.h>
 #include <SkeletonView/BoneDrawMode.h>
 #include <SkeletonView/LocalAxesMode.h>
+#include <SkeletonView/SkeletonViewFlag.h>
 #include <SkeletonView/SkeletonViewSettings.h>
 
 namespace rocks::config {
@@ -48,7 +49,7 @@ public:
     // 오류(Error 로그를 남긴다): 층 입력, Sync, 저장의 오류.
     Result<void> SetBoneDrawMode(BoneDrawMode mode) noexcept;
     Result<void> SetLocalAxesMode(LocalAxesMode mode) noexcept;
-    Result<void> SetMultiColorBones(bool multiColor) noexcept;
+    Result<void> SetFlag(SkeletonViewFlag flag, bool isSet) noexcept;
 
     // 설정 문맥을 붙인다(같은 문맥이면 무동작). 문맥은 Detach까지 산다. 오류: 다른 문맥이 붙어 있음
     // InvalidArgument, 문맥에 SkeletonViewSettings가 없음 NotFound(Warning).

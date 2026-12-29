@@ -2,6 +2,9 @@
 
 #include "AnimationBlendEditsTestBench.h"
 
+#include <Animation/BoneHierarchy.h>
+#include <Core/Math/Transform.h>
+#include <Core/Move.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -39,6 +42,34 @@ inline bool MakePreviewMeshes(AssetEditsScene& assets) noexcept {
            MakePreviewMesh(assets, "/Game/bear", BearId, SkeletonId) &&
            MakePreviewMesh(assets, "/Game/Ant", AntId, SkeletonId) &&
            MakePreviewMesh(assets, "/Game/Aardvark", HorseId, OtherSkeletonId);
+}
+
+// 로드한 시험 메시(SkinnedAssets)의 본 이름이다. arm은 root의 자식이다.
+inline constexpr StringView PreviewBoneNames[] = {"root", "arm"};
+
+inline bool AddPreviewBones(AssetEditsScene& assets, BoneHierarchy& bones) noexcept {
+    for (const StringView text : PreviewBoneNames) {
+        const auto name = assets.env.names.TryIntern(text);
+        BoneInfo bone(assets.Packages().Registry().ObjectAllocator());
+        bone.parentIndex = bones.bones.IsEmpty() ? NoParentBone : 0;
+        if (!name || !bone.exportName.TryAssign(text)) {
+            return false;
+        }
+
+        bone.name = name.Value();
+        if (!bones.bones.TryPushBack(Move(bone)) || !bones.referencePose.TryPushBack(Transform())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 저장하지 않고 메시 에셋에 로드한 메시와 같은 본을 더한다.
+inline bool AddMeshBones(AssetEditsScene& assets, uint64 mesh) noexcept {
+    return assets.Change<SkeletalMesh>(assets.Asset(mesh), [&assets](SkeletalMesh& value) noexcept {
+        return AddPreviewBones(assets, value.bones);
+    });
 }
 
 } // namespace rocks::editor::animation_preview_mesh_test_support

@@ -5,18 +5,16 @@
 #include "../Private/Preview/AnimationPreviewSkeleton.h"
 #include "../Private/Preview/AnimationSkeletonCommands.h"
 #include "../Private/Preview/AnimationSkeletonPreferences.h"
-#include "AnimationBlendPreviewTestBench.h"
+#include "AnimationPreviewSkeletonTestBench.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector3.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
-#include <EditorViewport/EditorViewportProjection.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
-#include <RenderData/RenderSimpleElements.h>
-#include <RenderData/ViewDesc.h>
 #include <SkeletonView/SkeletonViewCommands.h>
 #include <SkeletonView/SkeletonViewOverlay.h>
 #include <UiFramework/Application/Commands.h>
@@ -31,103 +29,9 @@ namespace animation_preview_skeleton_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor;
-using namespace rocks::editor::animation_blend_preview_test_support;
+using namespace rocks::editor::animation_preview_skeleton_test_support;
 
 namespace {
-
-constexpr StringView BoneNames[] = {"root", "arm"};
-
-// 메시와 스켈레톤 에셋에도 로드한 메시와 같은 본이 있는 장면이다.
-struct SkeletonBench : BlendPreviewBench {
-    SkeletonBench() noexcept : out(screen.allocator) {
-        ready =
-            ready &&
-            assets.Change<rocks::Skeleton>(
-                assets.Asset(SkeletonId),
-                [this](rocks::Skeleton& value) noexcept { return AddBones(value.bones); }) &&
-            assets.Change<SkeletalMesh>(assets.Asset(AntId), [this](SkeletalMesh& value) noexcept {
-                return AddBones(value.bones);
-            });
-    }
-
-    bool AddBones(BoneHierarchy& bones) noexcept {
-        for (usize index = 0; index < 2; ++index) {
-            BoneInfo bone(assets.Packages().Registry().ObjectAllocator());
-            bone.name = Intern(BoneNames[index]);
-            bone.parentIndex = index == 0 ? NoParentBone : 0;
-            if (!bone.exportName.TryAssign(BoneNames[index]) ||
-                !bones.bones.TryPushBack(Move(bone)) ||
-                !bones.referencePose.TryPushBack(Transform())) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    Name Intern(StringView text) noexcept {
-        const auto name = assets.env.names.TryIntern(text);
-        CHECK(name);
-        return name ? name.Value() : Name{};
-    }
-
-    // 저장하지 않고 소켓을 더한다.
-    template <class Asset>
-    bool AddSocket(uint64 id, StringView name) noexcept {
-        BoneSocket socket;
-        socket.name = Intern(name);
-        socket.boneName = Intern("arm");
-        return assets.Change<Asset>(assets.Asset(id), [&socket](Asset& value) noexcept {
-            return value.sockets.TryPushBack(socket).IsOk();
-        });
-    }
-
-    AnimationPreviewSkeleton& Skeleton() noexcept {
-        return *Preview().Panel()->Skeleton();
-    }
-
-    bool HasItem(SkeletonItemKind kind, StringView name) noexcept {
-        return Skeleton().Model().Find({.kind = kind, .name = Intern(name)}) != NoSkeletonItem;
-    }
-
-    bool Draw() noexcept {
-        out.Clear();
-        return Skeleton().DrawElements(render::ViewDesc{}, out).IsOk();
-    }
-
-    usize Lines() const noexcept {
-        return out.Lines(render::RenderDepthGroup::Foreground).Size();
-    }
-
-    static constexpr Guid SkeletonCommand(SkeletonViewCommand command) noexcept {
-        return SkeletonViewCommandRange{.domain = AnimationBlendEditorCommandDomain,
-                                        .first = AnimationSkeletonFirstCommand}
-            .Id(command);
-    }
-
-    bool RunSkeleton(SkeletonViewCommand command) noexcept {
-        const ui::CommandList& commands = *content.commands;
-        return commands.IsEnabled(SkeletonCommand(command)) &&
-               commands.Execute(SkeletonCommand(command));
-    }
-
-    bool IsSkeletonChecked(SkeletonViewCommand command) const noexcept {
-        return content.commands->IsChecked(SkeletonCommand(command));
-    }
-
-    // 에셋에 적힌 본 크기다.
-    float SavedSize(uint64 mesh) noexcept {
-        float size = 0.0f;
-        CHECK(
-            assets.Change<SkeletalMesh>(assets.Asset(mesh), [&size](SkeletalMesh& value) noexcept {
-                size = value.boneDrawSize;
-                return true;
-            }));
-        return size;
-    }
-
-    SceneViewElements out;
-};
 
 bool AreNear(const Vec3d& left, const Vec3d& right) noexcept {
     constexpr double Tolerance = 0.01;

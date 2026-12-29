@@ -17,6 +17,7 @@
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <SkeletonView/SkeletonView.module.generated.h>
+#include <SkeletonView/SkeletonViewFlag.h>
 #include <SkeletonView/SkeletonViewSettings.generated.h>
 #include <TestSupport/Test.h>
 
@@ -28,6 +29,7 @@ using namespace rocks;
 using editor::AnimationSkeletonPreferences;
 using editor::BoneDrawMode;
 using editor::LocalAxesMode;
+using editor::SkeletonViewFlag;
 using editor::SkeletonViewSettings;
 
 namespace {
@@ -124,7 +126,7 @@ TEST(EditorAnimation_SkeletonPreferencesKeepTheirOwnValues) {
           !preferences.Options().multiColorBones);
     REQUIRE(preferences.SetBoneDrawMode(BoneDrawMode::None));
     REQUIRE(preferences.SetLocalAxesMode(LocalAxesMode::Selected));
-    REQUIRE(preferences.SetMultiColorBones(true));
+    REQUIRE(preferences.SetFlag(SkeletonViewFlag::MultiColorBones, true));
     preferences.Detach();
     CHECK(preferences.Options().boneDrawMode == BoneDrawMode::None &&
           preferences.Options().localAxesMode == LocalAxesMode::Selected &&
@@ -140,7 +142,7 @@ TEST(EditorAnimation_SkeletonPreferencesSaveToTheUserLayer) {
     // 같은 값은 쓰지 않는다.
     REQUIRE(preferences.SetBoneDrawMode(BoneDrawMode::Selected));
     CHECK(!fixture.HasFile());
-    REQUIRE(preferences.SetMultiColorBones(true));
+    REQUIRE(preferences.SetFlag(SkeletonViewFlag::MultiColorBones, true));
     CHECK(fixture.HasFile() && preferences.Options().multiColorBones);
 
     constexpr BoneDrawMode modes[] = {BoneDrawMode::None,

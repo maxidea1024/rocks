@@ -60,7 +60,7 @@ constexpr StringView ClipMenuSection = "AnimationComposition";
 constexpr ui::VectorImageKey KindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/AnimationComposition");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 3;
+constexpr uint32 LayoutVersion = 4;
 // viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
 constexpr StringView LodSection = "AnimationCompositionLod";
 constexpr AnimationPreviewMeshBarDesc MeshBar{

@@ -46,7 +46,7 @@ constexpr TextLiteral OneAxisText = Loc("AssetKind.AnimationBlend1D", "Animation
 constexpr StringView MenuOwnerName = "EditorAnimation.AnimationBlendEditor";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/AnimationBlend");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 3;
 // viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
 constexpr StringView LodSection = "AnimationBlendLod";
 constexpr AnimationPreviewMeshBarDesc MeshBar{

@@ -54,6 +54,7 @@ class AnimationSlotManagerPanel;
 struct AnimationCompositionWorkspace;
 struct AnimationTimelineOptions;
 class AnimationSkeletonPreferences;
+class AnimationSkeletonTreeTab;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
 class AssetEditorWindow;
@@ -161,6 +162,11 @@ public:
         return preview_;
     }
 
+    // Skeleton Tree 탭이다. Release 뒤에도 요소는 남지만 비어 있다.
+    AnimationSkeletonTreeTab* SkeletonTree() const noexcept {
+        return skeletonTree_.Get();
+    }
+
     // Composition Sections 탭의 내용이다. 요소는 Release 뒤에도 남는다.
     const SharedPtr<AnimationCompositionSectionsPanel>& Sections() const noexcept {
         return sections_;
@@ -209,6 +215,9 @@ private:
     // ---- 미리 보기(AnimationCompositionWindowPreview.cpp) ----
 
     Result<void> BuildPreview(const AnimationCompositionWindowArgs& args) noexcept;
+    // Skeleton Tree 탭을 등록한다.
+    Result<void> BuildSkeletonTree(const AnimationCompositionWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
     Result<void> BuildPreviewScene(const AnimationCompositionWindowArgs& args,
                                    ui::DockManager& area) noexcept;
     void ConnectPreviewScene() noexcept;
@@ -286,6 +295,7 @@ private:
     AnimationSlotSaveQuestion saveQuestion_;
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
     SharedPtr<AnimationCompositionSectionsPanel> sections_;
     SharedPtr<ui::CommandList> windowCommands_;
     // 눈금에 마지막으로 준 미리 보기의 시간이다. 같으면 다시 주지 않아 눈금만 옮길 수 있다.

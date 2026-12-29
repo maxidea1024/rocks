@@ -503,6 +503,10 @@ AnimationCompositionWindow::BuildDocks(const AnimationCompositionWindowArgs& arg
     area.SetTextShaper(shaper_);
     auto ready = RegisterTabs(area);
     if (ready) {
+        ready = BuildSkeletonTree(args, area);
+    }
+
+    if (ready) {
         ready = PlaceTabs(args, area);
     }
 
@@ -584,7 +588,13 @@ Result<void> AnimationCompositionWindow::PlaceTabs(const AnimationCompositionWin
     }
 
     if (ready) {
-        ready = area.DockAtEdge(AnimationCompositionAssetDetailsTab, ui::DockSide::Left, SideShare);
+        ready = area.DockAtEdge(AnimationCompositionSkeletonTreeTab, ui::DockSide::Left, SideShare);
+    }
+
+    if (ready) {
+        // 나중에 넣은 Asset Details가 앞에 온다.
+        ready = area.Dock(AnimationCompositionAssetDetailsTab, AnimationCompositionSkeletonTreeTab,
+                          ui::DockSide::Center);
     }
 
     if (ready) {

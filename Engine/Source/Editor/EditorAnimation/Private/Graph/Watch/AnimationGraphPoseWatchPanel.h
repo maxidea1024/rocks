@@ -49,6 +49,11 @@ public:
     ui::SearchBox* Search() const noexcept;
     ui::CheckBox* FollowSwitch() const noexcept;
 
+    // 빈 곳을 눌러도 캔버스가 초점을 잃게 한다. 그래야 Delete 같은 키가 고른 노드에 닿지 않는다.
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 

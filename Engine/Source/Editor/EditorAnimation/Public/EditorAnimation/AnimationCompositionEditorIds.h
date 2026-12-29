@@ -11,6 +11,8 @@ namespace rocks::editor {
 // 않는다. 다른 모듈이 이 편집기의 툴바나 메뉴에 항목을 더할 때 쓴다.
 inline constexpr StringView AnimationCompositionEditorName = "AnimationCompositionEditor";
 inline constexpr StringView AnimationCompositionTimelineTab = "AnimationCompositionEditor.Timeline";
+inline constexpr StringView AnimationCompositionSkeletonTreeTab =
+    "AnimationCompositionEditor.SkeletonTree";
 inline constexpr StringView AnimationCompositionAssetDetailsTab =
     "AnimationCompositionEditor.AssetDetails";
 inline constexpr StringView AnimationCompositionDetailsTab = "AnimationCompositionEditor.Details";

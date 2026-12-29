@@ -657,6 +657,10 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
     }
 
     if (ready) {
+        ready = BuildSkeletonTree(args, area);
+    }
+
+    if (ready) {
         ready = PlaceTabs(area);
     }
 
@@ -763,6 +767,11 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
     if (ready) {
         ready = area.SetClosedPlace(AnimationGraphEditorCurvesTab, AnimationGraphEditorMembersTab,
                                     ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(AnimationGraphEditorSkeletonTreeTab,
+                                    AnimationGraphEditorMembersTab, ui::DockSide::Center);
     }
 
     if (ready) {

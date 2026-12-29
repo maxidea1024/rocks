@@ -22,6 +22,8 @@ inline constexpr StringView AnimationGraphEditorPreviewParametersTab =
 inline constexpr StringView AnimationGraphEditorSlotManagerTab = "AnimationGraphEditor.SlotManager";
 inline constexpr StringView AnimationGraphEditorCurvesTab = "AnimationGraphEditor.Curves";
 inline constexpr StringView AnimationGraphEditorPoseWatchTab = "AnimationGraphEditor.PoseWatch";
+inline constexpr StringView AnimationGraphEditorSkeletonTreeTab =
+    "AnimationGraphEditor.SkeletonTree";
 inline constexpr StringView AnimationGraphEditorAssetBrowserTab =
     "AnimationGraphEditor.AssetBrowser";
 

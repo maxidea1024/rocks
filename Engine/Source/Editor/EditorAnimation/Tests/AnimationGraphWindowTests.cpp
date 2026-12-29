@@ -73,6 +73,9 @@ TEST(EditorAnimation_GraphWindowOpens) {
           docks.IsActive(AnimationGraphEditorPreviewParametersTab));
     CHECK(!docks.IsOpen(AnimationGraphEditorFindResultsTab));
     CHECK(!docks.IsOpen(AnimationGraphEditorMessagesTab));
+    CHECK(!docks.IsOpen(AnimationGraphEditorCurvesTab) &&
+          !docks.IsOpen(AnimationGraphEditorPoseWatchTab) &&
+          !docks.IsOpen(AnimationGraphEditorSkeletonTreeTab));
     CHECK(bench.NodeCount() == 1 && bench.graphDetailsMade == 1);
     CHECK(bench.graphWindow->TitleBar()->Trail()->CrumbCount() == 1);
     CHECK(bench.Crumb(0) == "Moves");

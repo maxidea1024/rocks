@@ -73,7 +73,7 @@ TEST(EditorAnimation_BlendRegistrationRegistersTheKindCreationsAndEditor) {
     }
 
     CHECK(bench.extensions.AssetEditorName(type) == AnimationBlendEditorName);
-    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 2);
+    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 3);
 
     // 창의 단축키다. 단축키가 겹치는지는 공용 편집 셋과 함께 본다.
     const ui::CommandSet* const set =

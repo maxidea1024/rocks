@@ -10,6 +10,9 @@ namespace animation_skeleton_preferences {
 constexpr StringView BoneDrawModeTarget = "Editor.SkeletonView.boneDrawMode";
 constexpr StringView LocalAxesModeTarget = "Editor.SkeletonView.localAxesMode";
 constexpr StringView MultiColorBonesTarget = "Editor.SkeletonView.multiColorBones";
+constexpr StringView FlattenTarget = "Editor.SkeletonView.flattenWhenFiltering";
+constexpr StringView HideParentsTarget = "Editor.SkeletonView.hideParentsWhenFiltering";
+constexpr StringView BoneIndexTarget = "Editor.SkeletonView.showBoneIndex";
 
 // 열거형은 이름으로 쓴다.
 StringView NameOf(BoneDrawMode mode) noexcept {
@@ -73,10 +76,21 @@ Result<void> AnimationSkeletonPreferences::SetLocalAxesMode(LocalAxesMode mode) 
                animation_skeleton_preferences::NameOf(mode));
 }
 
-Result<void> AnimationSkeletonPreferences::SetMultiColorBones(bool multiColor) noexcept {
-    return Set(&SkeletonViewSettings::multiColorBones, multiColor,
-               animation_skeleton_preferences::MultiColorBonesTarget,
-               multiColor ? StringView("true") : StringView("false"));
+Result<void> AnimationSkeletonPreferences::SetFlag(SkeletonViewFlag flag, bool isSet) noexcept {
+    using namespace animation_skeleton_preferences;
+    const StringView text = isSet ? StringView("true") : StringView("false");
+    switch (flag) {
+    case SkeletonViewFlag::FlattenWhenFiltering:
+        return Set(&SkeletonViewSettings::flattenWhenFiltering, isSet, FlattenTarget, text);
+    case SkeletonViewFlag::HideParentsWhenFiltering:
+        return Set(&SkeletonViewSettings::hideParentsWhenFiltering, isSet, HideParentsTarget, text);
+    case SkeletonViewFlag::MultiColorBones:
+        return Set(&SkeletonViewSettings::multiColorBones, isSet, MultiColorBonesTarget, text);
+    case SkeletonViewFlag::ShowBoneIndex:
+        break;
+    }
+
+    return Set(&SkeletonViewSettings::showBoneIndex, isSet, BoneIndexTarget, text);
 }
 
 Result<void> AnimationSkeletonPreferences::Attach(config::ConfigContext& config,

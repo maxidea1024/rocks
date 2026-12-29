@@ -13,6 +13,7 @@
 #include <Animation/Skeleton.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
@@ -26,15 +27,29 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/ObjectRegistry.h>
 #include <SkeletonView/SkeletonPoseReading.h>
+#include <SkeletonView/SkeletonViewFlag.h>
 #include <SkeletonView/SkeletonViewOverlay.h>
+#include <SkeletonView/SkeletonViewPick.h>
+#include <SkeletonView/SkinnedBoneNames.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 namespace rocks::editor {
 
 namespace animation_preview_skeleton {
+
+using PickHandler = EditorPreviewViewport::PickHandler;
+using FocusHandler = EditorPreviewViewport::FocusHandler;
+
+// Skeleton Tree 탭이 쓰는 설정이 같은지다.
+bool AreSameItems(const SkeletonViewSettings& left, const SkeletonViewSettings& right) noexcept {
+    return left.flattenWhenFiltering == right.flattenWhenFiltering &&
+           left.hideParentsWhenFiltering == right.hideParentsWhenFiltering &&
+           left.showBoneIndex == right.showBoneIndex;
+}
 
 // viewport가 그리는 데 쓰는 설정이 같은지다.
 bool AreSameDrawing(const SkeletonViewSettings& left, const SkeletonViewSettings& right) noexcept {
@@ -45,8 +60,9 @@ bool AreSameDrawing(const SkeletonViewSettings& left, const SkeletonViewSettings
 } // namespace animation_preview_skeleton
 
 AnimationPreviewSkeleton::AnimationPreviewSkeleton(Allocator& allocator) noexcept
-    : allocator_(allocator), selection_(allocator), sources_(allocator), model_(allocator),
-      pose_(allocator), painter_(allocator) {
+    : allocator_(allocator), selection_(allocator), modelChanged_(allocator), sources_(allocator),
+      model_(allocator), requiredBones_(allocator), weightedBones_(allocator), pose_(allocator),
+      painter_(allocator) {
 }
 
 AnimationPreviewSkeleton::~AnimationPreviewSkeleton() noexcept {
@@ -91,7 +107,13 @@ Result<void> AnimationPreviewSkeleton::Start(StartArgs&& args) noexcept {
         {.packages = &args_.assets->Packages(),
          .history = args_.history,
          .onChanged = Delegate<void()>::CreateRaw(this, &AnimationPreviewSkeleton::Redraw)});
-    args_.preview->Viewport()->SetTool(this);
+    shownOptions_ = Options();
+    EditorPreviewViewport& viewport = *args_.preview->Viewport();
+    viewport.SetTool(this);
+    viewport.SetOnPick(animation_preview_skeleton::PickHandler::CreateRaw(
+        this, &AnimationPreviewSkeleton::HandlePick));
+    viewport.SetOnFocus(animation_preview_skeleton::FocusHandler::CreateRaw(
+        this, &AnimationPreviewSkeleton::FocusSelected));
     return Result<void>::Success();
 }
 
@@ -100,14 +122,21 @@ void AnimationPreviewSkeleton::Release() noexcept {
         return;
     }
 
-    args_.preview->Viewport()->SetTool(nullptr);
-    (void)args_.preview->Viewport()->SetOverlay({});
+    EditorPreviewViewport& viewport = *args_.preview->Viewport();
+    viewport.SetOnPick({});
+    viewport.SetOnFocus({});
+    viewport.SetTool(nullptr);
+    (void)viewport.SetOverlay({});
     overlay_->ClearAll();
     extra_ = {};
     boneSize_.Release();
     (void)selection_.OnChanged().Remove(selectionChanged_);
     selection_.Clear();
+    picker_.Forget();
     model_ = SkeletonModel(allocator_);
+    ++itemsRevision_;
+    lod_ = {};
+    hasLodBones_ = false;
     sources_.Clear();
     hasSources_ = false;
     isReadPending_ = false;
@@ -143,17 +172,32 @@ AssetId AnimationPreviewSkeleton::ShownMesh() const noexcept {
     return shown;
 }
 
+AssetId AnimationPreviewSkeleton::NextMesh() const noexcept {
+    const AssetId shown = ShownMesh();
+    return shown.IsNull() && args_.preview->IsFollowing() ? mesh_ : shown;
+}
+
+AnimationSkeletonStatus AnimationPreviewSkeleton::Status() const noexcept {
+    if (mesh_.IsNull()) {
+        return AnimationSkeletonStatus::NoMesh;
+    }
+
+    return unreadRevision_ ? AnimationSkeletonStatus::Unreadable : AnimationSkeletonStatus::Ready;
+}
+
 bool AnimationPreviewSkeleton::NeedsUpdate() const noexcept {
+    using namespace animation_preview_skeleton;
     if (args_.preview == nullptr) {
         return false;
     }
 
-    return NeedsRead() || boneSize_.IsLocked() != args_.preview->IsFollowing() ||
-           !animation_preview_skeleton::AreSameDrawing(shownOptions_, Options());
+    const SkeletonViewSettings options = Options();
+    return NeedsRead() || NeedsLodBones() || boneSize_.IsLocked() != args_.preview->IsFollowing() ||
+           !AreSameDrawing(shownOptions_, options) || !AreSameItems(shownOptions_, options);
 }
 
 bool AnimationPreviewSkeleton::NeedsRead() const noexcept {
-    return isReadPending_ || !(ShownMesh() == mesh_) ||
+    return isReadPending_ || !(NextMesh() == mesh_) ||
            (hasSources_ && sources_.HaveChanged(args_.assets->Packages())) ||
            (unreadRevision_ && *unreadRevision_ != args_.assets->Revision());
 }
@@ -163,16 +207,33 @@ void AnimationPreviewSkeleton::Update() noexcept {
         return;
     }
 
+    using namespace animation_preview_skeleton;
     boneSize_.SetLocked(args_.preview->IsFollowing());
-    if (const SkeletonViewSettings options = Options();
-        !animation_preview_skeleton::AreSameDrawing(shownOptions_, options)) {
-        shownOptions_ = options;
+    const SkeletonViewSettings options = Options();
+    const bool isDrawingChanged = !AreSameDrawing(shownOptions_, options);
+    const bool areItemsChanged = !AreSameItems(shownOptions_, options);
+    shownOptions_ = options;
+    if (isDrawingChanged) {
         Redraw();
     }
 
     if (NeedsRead()) {
-        ReadModel(ShownMesh());
+        ReadModel(NextMesh());
     }
+
+    if (NeedsLodBones()) {
+        ReadLodBones();
+    }
+
+    // 다른 창이나 Editor Preferences가 바꾼 것이다.
+    if (areItemsChanged) {
+        NotifyItems();
+    }
+}
+
+void AnimationPreviewSkeleton::NotifyItems() noexcept {
+    ++itemsRevision_;
+    modelChanged_.Broadcast();
 }
 
 void AnimationPreviewSkeleton::ReadModel(AssetId mesh) noexcept {
@@ -183,6 +244,7 @@ void AnimationPreviewSkeleton::ReadModel(AssetId mesh) noexcept {
         return;
     }
 
+    const AnimationSkeletonStatus before = Status();
     const bool isNew = !(mesh == mesh_);
     // 여러 번 읽어 보아도 한 번만 남긴다.
     if (!read && (isNew || !unreadRevision_)) {
@@ -196,11 +258,25 @@ void AnimationPreviewSkeleton::ReadModel(AssetId mesh) noexcept {
     hasSources_ = next.hasSources;
     unreadRevision_ = read ? Optional<uint64>() : Optional<uint64>(args_.assets->Revision());
     boneSize_.Follow(next.mesh, next.boneSize);
-    if (!read) {
-        next.model = SkeletonModel(allocator_);
+    if (isNew) {
+        lod_ = {};
+        hasLodBones_ = false;
     }
 
-    if (isNew || !next.model.IsSame(model_)) {
+    if (!read) {
+        next.model = SkeletonModel(allocator_);
+    } else if (hasLodBones_) {
+        next.model.SetLodBones(requiredBones_.View(), weightedBones_.View());
+    }
+
+    const bool isChanged = isNew || !next.model.IsSame(model_);
+    if (isChanged) {
+        if (isNew || !next.model.HasSameItems(model_)) {
+            ++itemsRevision_;
+        }
+
+        // 그린 소켓의 번호가 다른 것을 가리킬 수 있다.
+        picker_.Forget();
         model_ = Move(next.model);
     }
 
@@ -209,8 +285,64 @@ void AnimationPreviewSkeleton::ReadModel(AssetId mesh) noexcept {
         selection_.KeepIn(model_);
     }
 
+    if (isChanged || Status() != before) {
+        modelChanged_.Broadcast();
+    }
+
     // 본 크기만 바뀌었을 수도 있다.
     Redraw();
+}
+
+Optional<SkeletonPoseKey> AnimationPreviewSkeleton::ShownLod() const noexcept {
+    Optional<SkeletonPoseKey> shown;
+    if (args_.preview->HasScene()) {
+        (void)args_.preview->Scene()->GetWorld().With<SkeletalMeshComponent>(
+            args_.preview->ShownCharacter(), [&shown](SkeletalMeshComponent& mesh) noexcept {
+                const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh();
+                const int32 lod = mesh.RenderLod();
+                if (shared != nullptr && lod >= 0 &&
+                    static_cast<usize>(lod) < shared->lods.Size()) {
+                    shown = SkeletonPoseKey{.generation = shared->generation,
+                                            .lod = static_cast<uint32>(lod)};
+                }
+            });
+    }
+
+    return shown;
+}
+
+bool AnimationPreviewSkeleton::NeedsLodBones() const noexcept {
+    const Optional<SkeletonPoseKey> shown = ShownLod();
+    return shown.HasValue() && shown != lod_;
+}
+
+void AnimationPreviewSkeleton::ReadLodBones() noexcept {
+    // 읽지 못해도 다음 메시나 LOD까지 다시 읽지 않는다.
+    lod_ = ShownLod();
+    Array<Name> required(allocator_);
+    Array<Name> weighted(allocator_);
+    NamePool* const names = args_.assets->Packages().Registry().Names();
+    Result<void> read = Result<void>::Failure(ErrorCode::NotReady);
+    if (names != nullptr) {
+        read = args_.preview->Scene()->GetWorld().With<SkeletalMeshComponent>(
+            args_.preview->ShownCharacter(), [&](SkeletalMeshComponent& mesh) noexcept {
+                return ReadSkeletonLodBones(*mesh.LoadedSkinnedMesh(), lod_.Value().lod, *names,
+                                            required, weighted);
+            });
+    }
+
+    if (!read) {
+        Log::Warning(LogEditorAnimation,
+                     "The bones of LOD {Lod} of the preview mesh could not be read ({Error})",
+                     lod_.Value().lod, ErrorCodeName(read.Error()));
+        return;
+    }
+
+    requiredBones_ = Move(required);
+    weightedBones_ = Move(weighted);
+    hasLodBones_ = true;
+    model_.SetLodBones(requiredBones_.View(), weightedBones_.View());
+    NotifyItems();
 }
 
 Result<void> AnimationPreviewSkeleton::ReadAssets(AssetId mesh, Reading& out) const noexcept {
@@ -286,7 +418,21 @@ void AnimationPreviewSkeleton::SetLocalAxesMode(LocalAxesMode mode) noexcept {
 
 void AnimationPreviewSkeleton::ToggleMultiColorBones() noexcept {
     if (args_.preferences != nullptr) {
-        WarnOption(args_.preferences->SetMultiColorBones(!Options().multiColorBones));
+        ToggleOption(SkeletonViewFlag::MultiColorBones);
+    }
+}
+
+void AnimationPreviewSkeleton::ToggleOption(SkeletonViewFlag flag) noexcept {
+    if (args_.preferences != nullptr) {
+        WarnOption(args_.preferences->SetFlag(flag, !IsSkeletonViewFlagSet(Options(), flag)));
+    }
+}
+
+void AnimationPreviewSkeleton::SetSocketFilter(SkeletonSocketFilter filter) noexcept {
+    if (socketFilter_ != filter && args_.preview != nullptr) {
+        socketFilter_ = filter;
+        NotifyItems();
+        Redraw();
     }
 }
 
@@ -359,13 +505,7 @@ Result<void> AnimationPreviewSkeleton::DrawElements(const render::ViewDesc& view
     }
 
     const SkeletonViewSettings options = Options();
-    const SkeletonViewFrame frame{.pose = pose_,
-                                  .model = model_,
-                                  .selection = selection_,
-                                  .options = options,
-                                  .boneSize = boneSize_.Value(),
-                                  .areSocketsShown = areSocketsShown_,
-                                  .areNamesShown = areNamesShown_};
+    const SkeletonViewFrame frame = FrameOf(options);
     const auto skipped = Draw(frame, out);
     if (!skipped) {
         overlay_->ClearAll();
@@ -374,6 +514,18 @@ Result<void> AnimationPreviewSkeleton::DrawElements(const render::ViewDesc& view
 
     overlay_->SetSkipped(skipped.Value() | ShowNames(frame, projection.Value()));
     return Result<void>::Success();
+}
+
+SkeletonViewFrame
+AnimationPreviewSkeleton::FrameOf(const SkeletonViewSettings& options) const noexcept {
+    return {.pose = pose_,
+            .model = model_,
+            .selection = selection_,
+            .options = options,
+            .filter = socketFilter_,
+            .boneSize = boneSize_.Value(),
+            .areSocketsShown = areSocketsShown_,
+            .areNamesShown = areNamesShown_};
 }
 
 Result<uint32> AnimationPreviewSkeleton::Draw(const SkeletonViewFrame& frame,
@@ -402,6 +554,72 @@ uint32 AnimationPreviewSkeleton::ShowNames(const SkeletonViewFrame& frame,
 
     overlay_->SetNames(painter_.Names(), *names, args_.preview->Viewport()->View().DpiScale());
     return skipped ? skipped.Value() : 0;
+}
+
+// --- 고르기 ---
+
+void AnimationPreviewSkeleton::OnClick(const EditorViewportClick& click) noexcept {
+    (void)click;
+    picker_.Remember(pose_);
+}
+
+void AnimationPreviewSkeleton::HandlePick(const EditorPreviewPick& pick) noexcept {
+    const SkeletonViewPick answer = picker_.Answer(pick, pose_, model_);
+    if (auto picked = SkeletonViewPicker::Apply(answer, selection_); !picked) {
+        WarnPick(picked.Error());
+    }
+}
+
+void AnimationPreviewSkeleton::OnMarquee(const EditorViewportMarquee& marquee) noexcept {
+    const EditorViewportView& view = args_.preview->Viewport()->View();
+    const Optional<EditorViewportProjection> projection =
+        EditorViewportProjection::Make(view.Navigation().Camera(), view.PixelSize());
+    if (!projection.HasValue()) {
+        return;
+    }
+
+    const SkeletonViewSettings options = Options();
+    auto picked =
+        SkeletonViewPicker::JointsIn(allocator_, marquee, FrameOf(options), projection.Value());
+    if (!picked) {
+        WarnPick(picked.Error());
+    } else if (!picked.Value().IsEmpty()) {
+        selection_.Select(Move(picked.Value()));
+    }
+}
+
+void AnimationPreviewSkeleton::WarnPick(ErrorCode error) const noexcept {
+    Log::Warning(LogEditorAnimation, "The bones could not be selected ({Error})",
+                 ErrorCodeName(error));
+}
+
+bool AnimationPreviewSkeleton::FocusSelected() noexcept {
+    if (args_.preview == nullptr || selection_.Items().IsEmpty()) {
+        return false;
+    }
+
+    // 숨은 탭에서는 마지막에 그린 자세가 오래되었을 수 있다.
+    ReadPose();
+    const SkeletonViewSettings options = Options();
+    const Optional<Box<double>> bounds = SelectedSkeletonBounds(FrameOf(options));
+    if (!bounds.HasValue()) {
+        return false;
+    }
+
+    if (auto framed = args_.preview->Viewport()->View().FrameBox(bounds.Value().Center(),
+                                                                 bounds.Value().HalfExtents());
+        !framed) {
+        Log::Warning(LogEditorAnimation, "The preview could not frame the selected bones ({Error})",
+                     ErrorCodeName(framed.Error()));
+    }
+
+    return true;
+}
+
+void AnimationPreviewSkeleton::FrameSelected() noexcept {
+    if (args_.preview != nullptr && !FocusSelected()) {
+        args_.preview->Viewport()->RequestFrame();
+    }
 }
 
 // --- 입력 ---

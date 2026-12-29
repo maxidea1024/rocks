@@ -2,13 +2,16 @@
 
 #include "../AssetSources.h"
 #include "AnimationBoneDrawSize.h"
+#include "AnimationSkeletonStatus.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
 #include <Object/AssetId.h>
 #include <SkeletonView/BoneDrawMode.h>
@@ -16,8 +19,12 @@
 #include <SkeletonView/SkeletonModel.h>
 #include <SkeletonView/SkeletonPose.h>
 #include <SkeletonView/SkeletonSelection.h>
+#include <SkeletonView/SkeletonTreeFilter.h>
+#include <SkeletonView/SkeletonTreeSource.h>
 #include <SkeletonView/SkeletonViewControl.h>
+#include <SkeletonView/SkeletonViewFlag.h>
 #include <SkeletonView/SkeletonViewPainter.h>
+#include <SkeletonView/SkeletonViewPicker.h>
 #include <SkeletonView/SkeletonViewSettings.h>
 
 namespace rocks {
@@ -34,11 +41,13 @@ class EditorAssetSession;
 class EditorViewportProjection;
 class SkeletonViewOverlay;
 class TransactionHistory;
+struct EditorPreviewPick;
 
-// 애니메이션 미리 보기의 뼈대, 소켓, 이름이다(Docs/Design/AnimationGraph 23.8.1절). viewport의
-// 도구지만 포인터와 키는 받지 않는다. 그릴 때마다 화면에 보이는 캐릭터의 자세를 읽으므로 다른
-// 캐릭터를 따라 하는 동안에는 그 캐릭터의 뼈대다. 소켓과 본 크기는 저장하지 않은 편집도 보이게 연
-// 에셋에서 읽는다. AnimationPreviewPanel이 하나를 갖는다. UI 스레드 전용이다.
+// 애니메이션 미리 보기의 뼈대, 소켓, 이름이다(Docs/Design/AnimationGraph 23.8.1–23.8.2절).
+// viewport의 도구지만 누름과 키는 받지 않는다. 클릭과 사각형으로 본과 소켓을 고르고, Skeleton Tree
+// 탭도 이것을 읽는다. 그릴 때마다 화면에 보이는 캐릭터의 자세를 읽으므로 다른 캐릭터를 따라 하는
+// 동안에는 그 캐릭터의 뼈대다. 소켓과 본 크기는 저장하지 않은 편집도 보이게 연 에셋에서 읽는다.
+// AnimationPreviewPanel이 하나를 갖는다. UI 스레드 전용이다.
 //
 // 사용 예(패널):
 //   (void)skeleton_.Start({.preview = preview_.Get(), .assets = assets_,
@@ -47,7 +56,8 @@ class TransactionHistory;
 //   if (skeleton_.NeedsUpdate()) { skeleton_.Update(); }   // 프레임마다, 장면을 그리기 전에
 //   skeleton_.Release();                                   // 미리 보기를 놓기 전에
 class AnimationPreviewSkeleton final : public EditorPreviewViewportTool,
-                                       public SkeletonViewControl {
+                                       public SkeletonViewControl,
+                                       public SkeletonTreeSource {
 public:
     // 포인터는 Release까지 산다.
     struct StartArgs {
@@ -84,14 +94,35 @@ public:
     // 화면에 보이는 캐릭터의 메시다. 없거나 놓은 뒤면 빈 id다.
     AssetId ShownMesh() const noexcept;
 
-    // 본과 소켓이다. 메시를 읽지 못했으면 비어 있다.
-    const SkeletonModel& Model() const noexcept {
+    // 보일 뼈대가 있는지다. 바뀌면 OnModelChanged로 알린다.
+    AnimationSkeletonStatus Status() const noexcept;
+
+    // 고른 본과 소켓에 카메라를 맞춘다. 고른 것이 없거나 지금 자세에 없으면 캐릭터를 맞춘다. 놓은
+    // 뒤면 무동작이다.
+    void FrameSelected() noexcept;
+
+    // --- SkeletonTreeSource ---
+    // 메시를 읽지 못했으면 비어 있다.
+    const SkeletonModel& Model() const noexcept override {
         return model_;
     }
 
-    // 고른 본과 소켓이다.
-    SkeletonSelection& Selection() noexcept {
+    SkeletonSelection& Selection() noexcept override {
         return selection_;
+    }
+
+    SkeletonSocketFilter SocketFilter() const noexcept override {
+        return socketFilter_;
+    }
+    void SetSocketFilter(SkeletonSocketFilter filter) noexcept override;
+    void ToggleOption(SkeletonViewFlag flag) noexcept override;
+
+    uint64 ItemsRevision() const noexcept override {
+        return itemsRevision_;
+    }
+
+    MulticastDelegate<void()>& OnModelChanged() noexcept override {
+        return modelChanged_;
     }
 
     // --- SkeletonViewControl ---
@@ -138,12 +169,14 @@ public:
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
 
-    // --- EditorViewportInteraction --- (모두 카메라의 것이다)
+    // --- EditorViewportInteraction --- (누름과 끌기는 카메라의 것이다)
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnRelease(const EditorViewportPointer& pointer) noexcept override;
     void OnPressLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+    void OnClick(const EditorViewportClick& click) noexcept override;
+    void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;
 
 private:
     // 에셋에서 한 번에 읽은 것이다.
@@ -159,6 +192,15 @@ private:
         bool hasSources = false;
     };
 
+    // 다음에 보일 메시다. 다른 캐릭터를 따라가기 시작했거나 Viewport 탭이 가려진 동안에는 새 메시를
+    // 아직 모르므로 앞의 것이다.
+    AssetId NextMesh() const noexcept;
+    // 화면에 보이는 메시와 LOD다. 로드하기 전이면 빈 값이다.
+    Optional<SkeletonPoseKey> ShownLod() const noexcept;
+    bool NeedsLodBones() const noexcept;
+    // 그 LOD가 자세를 구하는 본과 가중치가 있는 본을 모델에 넣는다.
+    void ReadLodBones() noexcept;
+    void NotifyItems() noexcept;
     // 메시나 에셋이 바뀌어 다시 읽을 때인지다.
     bool NeedsRead() const noexcept;
     // 그 메시와 스켈레톤을 읽는다. 읽지 못하면 모델을 비우고 Warning을 남긴다. 고른 것은 다음에
@@ -168,11 +210,17 @@ private:
     // 지금 자세를 World 자리로 읽는다. 보이는 캐릭터가 없으면 비운다.
     void ReadPose() noexcept;
     Result<void> ReadPoseOf(const SkeletalMeshComponent& mesh) noexcept;
+    // 지금 자세로 그릴 뼈대다. options는 돌려준 값보다 오래 산다.
+    SkeletonViewFrame FrameOf(const SkeletonViewSettings& options) const noexcept;
     // 그리고, 너무 많아 그리지 않은 것을 돌려준다.
     Result<uint32> Draw(const SkeletonViewFrame& frame, SceneViewElements& out) noexcept;
     uint32 ShowNames(const SkeletonViewFrame& frame,
                      const EditorViewportProjection& projection) noexcept;
     void Redraw() noexcept;
+    void HandlePick(const EditorPreviewPick& pick) noexcept;
+    // 고른 것에 카메라를 맞춘다. 맞출 것이 없으면 거짓이다.
+    bool FocusSelected() noexcept;
+    void WarnPick(ErrorCode error) const noexcept;
     void WarnOption(const Result<void>& saved) noexcept;
 
     Allocator& allocator_;
@@ -183,6 +231,11 @@ private:
     SkeletonSelection selection_;
     DelegateHandle selectionChanged_{};
 
+    SkeletonViewPicker picker_;
+    MulticastDelegate<void()> modelChanged_;
+    uint64 itemsRevision_ = 0;
+    SkeletonSocketFilter socketFilter_ = SkeletonSocketFilter::Active;
+
     // 읽은 메시와 그때의 표지다.
     AssetId mesh_{};
     AssetSources sources_;
@@ -192,6 +245,11 @@ private:
     bool isReadPending_ = false;
     // 읽지 못했을 때의 색인 번호다. 바뀌면 다시 읽어 본다.
     Optional<uint64> unreadRevision_;
+    // 본을 읽은 LOD와 그 본들이다. 에셋을 다시 읽으면 새 모델에도 넣는다.
+    Optional<SkeletonPoseKey> lod_;
+    Array<Name> requiredBones_;
+    Array<Name> weightedBones_;
+    bool hasLodBones_ = false;
 
     SkeletonPose pose_;
     SkeletonViewPainter painter_;

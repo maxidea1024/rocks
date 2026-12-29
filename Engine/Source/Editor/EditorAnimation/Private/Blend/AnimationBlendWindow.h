@@ -39,6 +39,7 @@ class AnimationBlendPreview;
 class AnimationBlendSampleCells;
 class AssetEditorWindow;
 class AnimationSkeletonPreferences;
+class AnimationSkeletonTreeTab;
 class AssetKindRegistry;
 class EditorViewportModuleApi;
 class PreviewSceneTab;
@@ -118,6 +119,11 @@ public:
         return preview_;
     }
 
+    // Skeleton Tree 탭이다. Release 뒤에도 요소는 남지만 비어 있다.
+    AnimationSkeletonTreeTab* SkeletonTree() const noexcept {
+        return skeletonTree_.Get();
+    }
+
     AnimationBlendStatus Status() noexcept;
 
     // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 표본 아홉 개로 채워 화면을 찍는다. 실패는
@@ -138,6 +144,9 @@ private:
     Result<void> PlaceTabs(ui::DockManager& area) noexcept;
     // 격자 화면과 그 아래의 재생 막대다.
     Result<SharedPtr<ui::Element>> MakeGridContent() noexcept;
+    // Skeleton Tree 탭을 등록한다.
+    Result<void> BuildSkeletonTree(const AnimationBlendWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
     Result<void> BuildPreviewScene(const AnimationBlendWindowArgs& args,
                                    ui::DockManager& area) noexcept;
     void ConnectPreviewScene() noexcept;
@@ -178,6 +187,7 @@ private:
     SharedPtr<AnimationBlendDropTarget> drops_;
     SharedPtr<AnimationBlendPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
     SharedPtr<ui::CommandList> windowCommands_;
     AssetDetailsContent details_{};
     SharedPtr<ui::Element> clips_;

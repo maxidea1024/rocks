@@ -9,6 +9,7 @@
 #include "../Preview/AnimationPreviewCommandList.h"
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
+#include "../Preview/AnimationSkeletonTreeTab.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
@@ -115,6 +116,19 @@ Result<void> AnimationCompositionWindow::BuildSections() noexcept {
 }
 
 Result<void>
+AnimationCompositionWindow::BuildSkeletonTree(const AnimationCompositionWindowArgs& args,
+                                              ui::DockManager& area) noexcept {
+    auto tree = AddAnimationSkeletonTreeTab(allocator_, area, AnimationCompositionSkeletonTreeTab,
+                                            *args.editor, preview_->Panel());
+    if (!tree) {
+        return Result<void>::Failure(tree.Error());
+    }
+
+    skeletonTree_ = Move(tree.Value());
+    return Result<void>::Success();
+}
+
+Result<void>
 AnimationCompositionWindow::BuildPreviewScene(const AnimationCompositionWindowArgs& args,
                                               ui::DockManager& area) noexcept {
     auto scene = AddAnimationPreviewSceneTab(allocator_, area, AnimationCompositionPreviewSceneTab,
@@ -192,6 +206,10 @@ void AnimationCompositionWindow::DisconnectPreview() noexcept {
 }
 
 void AnimationCompositionWindow::ReleasePreview() noexcept {
+    if (skeletonTree_) {
+        skeletonTree_->Release();
+    }
+
     if (previewScene_) {
         previewScene_->Release();
     }

@@ -157,6 +157,10 @@ TEST(EditorAnimation_CompositionWindowOpensTheTimelineAndDetails) {
           !docks.IsTabWellHidden(AnimationCompositionAssetDetailsTab));
     CHECK(docks.IsOpen(AnimationCompositionDetailsTab) &&
           docks.IsOpen(AnimationCompositionAssetBrowserTab));
+    // Asset Details의 묶음에서 그 뒤에 있다.
+    CHECK(docks.IsOpen(AnimationCompositionSkeletonTreeTab) &&
+          !docks.IsActive(AnimationCompositionSkeletonTreeTab) &&
+          docks.IsActive(AnimationCompositionAssetDetailsTab));
     CHECK(bench.Lanes().GetGeometry().size.x > 0.0f);
     CHECK(Near(bench.editor->Timeline().Length(), 2.5));
     CHECK(bench.detailsMade == 2 && bench.detailsReleased == 0 && bench.pickers == 1);
