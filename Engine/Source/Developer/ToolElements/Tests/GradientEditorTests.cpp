@@ -50,6 +50,7 @@ struct GradientBench {
     ChannelSource blue{allocator, curves[2]};
     ChannelSource alpha{allocator, curves[3]};
     SharedPtr<GradientEditor> editor;
+    Vec2 view = GradientView;
 
     static bool AddKey(ChannelSource& source, double time, double value) noexcept {
         return source.AddKey(time, value, {.interp = CurveInterp::Linear}).IsOk();
@@ -90,7 +91,7 @@ struct GradientBench {
     }
 
     bool Paint() noexcept {
-        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(GradientView, {}), 1));
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(view, {}), 1));
     }
 
     bool Send(PointerEventType type, Vec2 at, input::MouseButton button = input::MouseButton::Left,
@@ -383,6 +384,7 @@ TEST(ToolElements_GradientEditorMenus) {
 // 밖에서 더한 항목은 어느 메뉴에서든 끝에 온다.
 TEST(ToolElements_GradientEditorMenuExtension) {
     GradientBench bench;
+    bench.view.y = 300; // 제목까지 든 메뉴가 창 안에 다 들어간다
     REQUIRE(bench.MakeThree());
     int runs = 0;
     bench.editor->SetMenuExtension(MenuFill::CreateLambda([&runs](MenuBuilder& menu) noexcept {
