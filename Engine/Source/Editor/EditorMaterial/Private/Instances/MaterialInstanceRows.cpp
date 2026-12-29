@@ -46,12 +46,11 @@ constexpr StringView TraitOverridesField = "traitOverrides";
 constexpr StringView SceneTextureOverridesField = "userSceneTextureOverrides";
 
 // 켜고 끌 수 있는 사용 대상이다. 머티리얼이 다른 이름을 선언했으면 그 이름의 줄이 더 생긴다.
-constexpr StringView KnownVertexInputs[] = {
-    material::StaticMeshVertexInputName,       material::SkinnedMeshVertexInputName,
-    material::SkinnedMeshMorphVertexInputName, material::SkinnedMeshClothVertexInputName,
-    material::TerrainVertexInputName,          material::PlumeSpriteVertexInputName,
-    material::PlumeRibbonVertexInputName,      material::PlumeMeshVertexInputName,
-};
+// 사람이 켜고 끄는 사용 대상이다. Polyte는 쿠커가 정하므로 없다(PolyteVertexInputName).
+constexpr Span<const StringView> KnownVertexInputs[] = {
+    material::MeshVertexInputNames, Span<const StringView>(&material::TerrainVertexInputName, 1),
+    material::PlumeVertexInputNames,
+    Span<const StringView>(&material::RenderTargetQuadVertexInputName, 1)};
 
 bool HasNodeType(NamePool& names, const MaterialInstanceParameter& parameter,
                  StringView type) noexcept {
@@ -339,14 +338,16 @@ Result<void> AppendParentRows(EditorPackageSet& packages, const MaterialInstance
     const ObjectAccessContext access = packages.Access();
     SystemAllocator scratch;
     Array<Name> inputs(scratch);
-    for (const StringView known : KnownVertexInputs) {
-        auto name = registry.Names()->TryIntern(known);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
+    for (const Span<const StringView>& known : KnownVertexInputs) {
+        for (const StringView text : known) {
+            auto name = registry.Names()->TryIntern(text);
+            if (!name) {
+                return Result<void>::Failure(name.Error());
+            }
 
-        if (auto added = inputs.TryPushBack(name.Value()); !added) {
-            return added;
+            if (auto added = inputs.TryPushBack(name.Value()); !added) {
+                return added;
+            }
         }
     }
 
@@ -434,6 +435,7 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
 
     out.unknownOverrides = unknown.Value();
     out.usesSubsurfaceProfile = facts.usesSubsurfaceProfile;
+    out.usesSpecularProfile = facts.usesSpecularProfile;
     out.usesToonProfile = facts.usesToonProfile;
     if (auto added = AppendParameterRows(packages, parameters, out); !added) {
         return added;
@@ -533,12 +535,14 @@ Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
     out.assets.Clear();
     out.unknownOverrides = 0;
     out.usesSubsurfaceProfile = false;
+    out.usesSpecularProfile = false;
     out.usesToonProfile = false;
     auto listed = ListRows(packages, catalog, instance, applied, function, out);
     if (!listed) {
         out.rows.Clear();
         out.unknownOverrides = 0;
         out.usesSubsurfaceProfile = false;
+        out.usesSpecularProfile = false;
         out.usesToonProfile = false;
     }
 
