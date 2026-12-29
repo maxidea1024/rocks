@@ -50,7 +50,8 @@ class SandboxFonts;
 // hook 다섯을 lane 종료 단계에 잇는다(5.5절).
 //
 // 사용 예(창 모드 엔진 호스트):
-//   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12, false);
+//   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12,
+//                                            screen::ScreenValidation::Off);
 //   screen::ScreenHost host(allocator, *device.Value(), shaders::Host(),
 //                           render::RendererStartupSettingsFromCVars());
 //   host.EnableOverlay();
@@ -106,11 +107,21 @@ inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
 
+// 화면 장치의 API 검증이다.
+enum class ScreenValidation : uint8 {
+    Off,
+    // API 검증 계층(`--graphics-validation`)이다.
+    Api,
+    // 검증 계층에 D3D12의 GPU 기반 검증을 더한다(`--gpu-validation`, 아주 느리다). 다른
+    // backend는 Api와 같다.
+    Gpu
+};
+
 // 장치를 만든다(Auto는 위 순서로 시도). 실패는 Warning(생성 보고의 단계·원인)과 그 오류다.
 // vulkanExtensions는 플러그인이 요청한 Vulkan 확장(호스트 서비스 — Renderer 50.7절 UP3a2, null이면
 // 없음)이다.
 Result<UniquePtr<graphics::Device>>
-CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                    const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // order(쿠킹 매니페스트의 graphicsBackends 순서 — ShaderSystem 16.1절 SSD48, 미리보기 backend는
@@ -118,7 +129,7 @@ CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
 // 장치를 만든다. Metal 등 이 실행 파일이 만들지 않는 backend는 건너뛴다. 모두 실패하면 마지막 오류
 // (없으면 Unsupported)다.
 Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(
-    Allocator& allocator, Span<const graphics::Backend> order, bool validation,
+    Allocator& allocator, Span<const graphics::Backend> order, ScreenValidation validation,
     const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // 엔진 셰이더를 열 원천(쿠킹 라이브러리 원천이나 공급자)이 있는가. 없으면(Release·Android) 렌더

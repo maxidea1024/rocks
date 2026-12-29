@@ -161,8 +161,8 @@ struct EngineHostOptions {
     // 창 모드의 렌더 경로다(Docs/Design/RenderBase 18.5절 1항, `--graphics=`·`--no-render`).
     bool render = true;
     screen::ScreenBackend graphics = screen::ScreenBackend::Auto;
-    // API 검증 계층을 켠다(`--graphics-validation`).
-    bool graphicsValidation = false;
+    // API 검증 계층이다(`--graphics-validation`, `--gpu-validation`).
+    screen::ScreenValidation graphicsValidation = screen::ScreenValidation::Off;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
     // 창을 화면에 띄우지 않는다(`--hidden-window` — 그리기·capture는 그대로 돌고 시작 화면도 없다).

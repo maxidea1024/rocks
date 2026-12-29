@@ -279,11 +279,12 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
 namespace {
 
 Result<UniquePtr<graphics::Device>>
-CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                       bool quietUnsupported,
                       const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     graphics::DeviceDesc desc;
-    desc.enableValidation = validation;
+    desc.enableValidation = validation != ScreenValidation::Off;
+    desc.enableGpuValidation = validation == ScreenValidation::Gpu;
     desc.vulkanExtensions = vulkanExtensions;
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
@@ -323,7 +324,7 @@ CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validati
 } // namespace
 
 Result<UniquePtr<graphics::Device>>
-CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                    const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     if (backend != ScreenBackend::Auto) {
         return CreateOneScreenDevice(allocator, backend, validation, false, vulkanExtensions);
@@ -346,7 +347,7 @@ CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
 
 Result<UniquePtr<graphics::Device>>
 CreateScreenDeviceInOrder(Allocator& allocator, Span<const graphics::Backend> order,
-                          bool validation,
+                          ScreenValidation validation,
                           const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
