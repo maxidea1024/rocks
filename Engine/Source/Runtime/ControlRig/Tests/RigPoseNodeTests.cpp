@@ -15,8 +15,8 @@ namespace {
 using Type = RigValueType;
 
 constexpr StringView PoseNodes[] = {
-    "Rig.GetPose",       "Rig.SetPose",      "Rig.MakePoseItem",
-    "Rig.BreakPoseItem", "Rig.FindPoseItem", "Rig.BlendPoses",
+    "Rig.GetPose",      "Rig.SetPose",    "Rig.MakePoseItem", "Rig.BreakPoseItem",
+    "Rig.FindPoseItem", "Rig.BlendPoses", "Rig.ComparePoses",
 };
 
 constexpr int32 LocalSpace = static_cast<int32>(RigSpace::Local);
@@ -37,6 +37,19 @@ enum SetPin : uint32 {
     SetSpace,
     SetWeight,
     SetChildren
+};
+
+enum ComparePin : uint32 {
+    CompareA,
+    CompareB,
+    CompareAll,
+    CompareItems,
+    CompareKind,
+    CompareSpace,
+    ComparePosition,
+    CompareRotation,
+    CompareScale,
+    CompareCurve
 };
 
 // 자식을 부모보다 먼저 만든다. 번호의 차례와 부모의 차례가 다르다.
@@ -89,6 +102,21 @@ struct PoseScene : RigNodeProbe {
         for (uint32 index = 0; isSame && index < found.Size(); ++index) {
             isSame = found[index].element.key == hierarchy.Key(list[index]) &&
                      found[index].element.lastFound == list[index];
+        }
+
+        return isSame;
+    }
+
+    // Compare Poses가 차례로 elements를 냈는지다.
+    template <typename... Elements>
+    bool Differs(Elements... elements) noexcept {
+        const uint32 list[] = {elements..., NoElement};
+        const Span<const RigElementRef> found = Output(1).AsArray().Values<RigElementRef>();
+        bool isSame = found.Size() == sizeof...(elements) &&
+                      Output(0).Get<bool>() == (sizeof...(elements) == 0);
+        for (uint32 index = 0; isSame && index < found.Size(); ++index) {
+            isSame = found[index].key == hierarchy.Key(list[index]) &&
+                     found[index].lastFound == list[index];
         }
 
         return isSame;
@@ -503,9 +531,117 @@ TEST(RigPoseNodes_BlendMixesTheItemsOfA) {
           scene.Pose().IsEmpty());
 }
 
+TEST(RigPoseNodes_CompareUsesEachThreshold) {
+    PoseScene scene("Rig.ComparePoses");
+    const RigPoseItem from = scene.Item(scene.root);
+    RigPoseItem to = scene.Item(scene.root, Turned(0.0, 0.0, 2.0, 0.1));
+    to.local.scale = Vec3d(1.0, 1.5, 1.0);
+    scene.Give(CompareA, from, scene.Curve(scene.smile, 1.0));
+    scene.Give(CompareB, to, scene.Curve(scene.smile, 1.25));
+    // 처음 값은 자리만 견준다. 차이가 문턱과 같으면 달라진 것이다.
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.root));
+    scene.Input(ComparePosition).Get<double>() = 0.11;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+
+    scene.Input(ComparePosition).Get<double>() = 0.0;
+    scene.Input(CompareRotation).Get<double>() = 1.9;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.root));
+    scene.Input(CompareRotation).Get<double>() = -2.1;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+
+    scene.Input(CompareScale).Get<double>() = 0.5;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.root));
+    scene.Input(CompareScale).Get<double>() = 0.6;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+
+    scene.Input(CompareCurve).Get<double>() = 0.25;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.smile));
+    scene.Input(CompareCurve).Get<double>() = 0.3;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+
+    // 값이 없는 커브는 0이다.
+    scene.Give(CompareA, from, scene.Item(scene.smile));
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.smile));
+
+    for (const uint32 pin : {ComparePosition, CompareRotation, CompareScale, CompareCurve}) {
+        PoseScene broken("Rig.ComparePoses");
+        broken.Input(pin).Get<double>() = NotNumber;
+        CHECK(IsFailure(broken.Run(), RigNodeError::NotFinite, RigElementKey()));
+    }
+}
+
+// 179°와 -179°는 2°만 다르다. UE는 오일러 각을 빼서 358°로 본다.
+TEST(RigPoseNodes_CompareTakesTheShortTurn) {
+    PoseScene scene("Rig.ComparePoses");
+    scene.Give(CompareA, scene.Item(scene.root, Turned(0.0, 179.0, 0.0, 0.0)));
+    scene.Give(CompareB, scene.Item(scene.root, Turned(0.0, -179.0, 0.0, 0.0)));
+    scene.Input(CompareRotation).Get<double>() = 3.0;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+    scene.Input(CompareRotation).Get<double>() = 1.0;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.root));
+}
+
+TEST(RigPoseNodes_CompareUsesTheSpace) {
+    PoseScene scene("Rig.ComparePoses");
+    RigPoseItem to = scene.Item(scene.root);
+    to.global.translation.x = 5.0;
+    RigPoseItem channel = scene.Item(scene.slider);
+    channel.global.translation.x = 5.0;
+    scene.Give(CompareA, scene.Item(scene.root), scene.Item(scene.slider));
+    scene.Give(CompareB, to, channel);
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+    scene.Input(CompareSpace).Get<int32>() = GlobalSpace;
+    CHECK(scene.Run().failureCount == 0 &&
+          (scene.hierarchy.IsChannel(scene.slider) ? scene.Differs(scene.root)
+                                                   : scene.Differs(scene.root, scene.slider)));
+}
+
+TEST(RigPoseNodes_CompareFindsMissingItems) {
+    PoseScene scene("Rig.ComparePoses");
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+
+    // A의 차례 뒤에 B에만 있는 것이 온다. 같은 요소가 여럿이면 뒤의 것이 이긴다.
+    scene.Give(CompareA, scene.Item(scene.pivot), scene.Item(scene.tip, At(9.0, 0.0, 0.0)),
+               scene.Item(scene.tip), scene.Item(scene.root), RigPoseItem());
+    scene.Give(CompareB, scene.Item(scene.smile), scene.Item(scene.root, At(9.0, 0.0, 0.0)),
+               scene.Item(scene.wheel), scene.Item(scene.tip), scene.Item(scene.root));
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.pivot, scene.smile, scene.wheel));
+    scene.Input(CompareKind).Get<int32>() = static_cast<int32>(RigElementFilter::Control);
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.wheel));
+
+    // 한쪽이 비었으면 다른 쪽의 모두다.
+    scene.Input(CompareKind).Get<int32>() = static_cast<int32>(RigElementFilter::All);
+    scene.Give(CompareB);
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.pivot, scene.tip, scene.root));
+}
+
+TEST(RigPoseNodes_CompareChoosesItems) {
+    PoseScene scene("Rig.ComparePoses");
+    scene.Give(CompareA, scene.Item(scene.root), scene.Item(scene.tip), scene.Item(scene.wheel));
+    scene.Give(CompareB, scene.Item(scene.root, At(1.0, 0.0, 0.0)),
+               scene.Item(scene.tip, At(1.0, 0.0, 0.0)), scene.Item(scene.wheel));
+    scene.Input(CompareAll).Get<bool>() = false;
+    CHECK(scene.Run().failureCount == 0 && scene.Differs());
+    // 두 pose에 모두 없는 것도 달라진 것이다(UE와 같다). 고른 차례이고 한 번씩만 낸다.
+    CHECK(scene.Input(CompareItems).Resize(5));
+    const Span<RigElementRef> items = scene.Input(CompareItems).Values<RigElementRef>();
+    const uint32 wanted[] = {scene.pivot, scene.tip, scene.wheel, scene.tip, scene.root};
+    for (uint32 index = 0; index < 5; ++index) {
+        items[index] = scene.RefTo(wanted[index]);
+    }
+
+    CHECK(scene.Run().failureCount == 0 && scene.Differs(scene.pivot, scene.tip, scene.root));
+    // rig에 없는 것은 알리고 뺀다.
+    items[0].key = {RigElementKind::Bone, scene.Text("nowhere")};
+    items[0].lastFound = NoElement;
+    CHECK(IsFailure(scene.Run(), RigNodeError::MissingElement, items[0].key));
+    CHECK(scene.Differs(scene.tip, scene.root));
+}
+
 // 긴 pose를 반복 안에서 다루는 rig가 편집기를 멈추지 않는다.
 TEST(RigPoseNodes_SpendInstructions) {
-    for (const StringView key : {"Rig.SetPose", "Rig.BlendPoses", "Rig.FindPoseItem"}) {
+    for (const StringView key :
+         {"Rig.SetPose", "Rig.BlendPoses", "Rig.FindPoseItem", "Rig.ComparePoses"}) {
         PoseScene scene(key);
         CHECK(scene.Input(0).Resize(1000));
         if (key == "Rig.FindPoseItem") {

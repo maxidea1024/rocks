@@ -60,6 +60,8 @@ Span<const RigNodeType> BuildNodes() noexcept;
 Span<const RigNodeType> ImportNodes() noexcept;
 // 여러 요소의 자세를 담고 섞고 되돌리기다.
 Span<const RigNodeType> PoseNodes() noexcept;
+// 두 pose에서 달라진 요소를 찾기다.
+Span<const RigNodeType> ComparePosesNodes() noexcept;
 // 만들기에서 컨트롤을 더하기다.
 Span<const RigNodeType> AddControlNodes() noexcept;
 // 시간과 그에 따라 변하는 값의 모양이다.

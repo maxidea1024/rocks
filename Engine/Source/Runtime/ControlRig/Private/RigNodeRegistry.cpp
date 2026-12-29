@@ -338,6 +338,7 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::BuildNodes(),
         rig_nodes::ImportNodes(),
         rig_nodes::PoseNodes(),
+        rig_nodes::ComparePosesNodes(),
         rig_nodes::AddControlNodes(),
         rig_nodes::TimeNodes(),
         rig_nodes::RandomNodes(),

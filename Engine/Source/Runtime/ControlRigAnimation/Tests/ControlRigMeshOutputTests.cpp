@@ -63,6 +63,34 @@ TEST(ControlRigMeshOutput_PosesBonesAndCurvesWithTheSameName) {
     CHECK(scene.MeshCurve(scene.body, "tint") < 0.0f);
 }
 
+// 화면이 없는 서버다. 본을 계산하는 메시(소켓으로 판정하는 것)만 자세를 받고, 화면이 생기면 보인다.
+TEST(ControlRigMeshOutput_OnADedicatedServer) {
+    for (const bool refreshesBones : {false, true}) {
+        PosingScene scene;
+        REQUIRE(scene.Start());
+        scene.world->SetDedicatedServer(true);
+        const ObjectHandle part = scene.AddPart(scene.actor, "Part");
+        scene.WithMesh(scene.body, [&](SkeletalMeshComponent& mesh) noexcept {
+            mesh.SetVisibilityBasedPoseTick(
+                refreshesBones ? VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones
+                               : VisibilityBasedPoseTick::AlwaysTickPose);
+        });
+        (void)scene.LinkMesh(scene.MeshOutput("Body"));
+        (void)scene.Link(scene.Output("Part", RigElementKind::Bone, "arm"));
+        for (int frame = 0; frame < 3; ++frame) {
+            scene.arm.translation.z += 5.0;
+            scene.Step();
+            CHECK(scene.MeshState(0) == ControlRigLinkState::Linked);
+            CHECK(IsNear(scene.Place(part), scene.arm));
+            CHECK(!refreshesBones || scene.IsPosed());
+        }
+
+        scene.world->SetDedicatedServer(false);
+        scene.Step();
+        CHECK(scene.IsPosed());
+    }
+}
+
 // 프레임마다 다른 자세가 그 프레임에 보인다. 컴포넌트를 만든 순서는 상관없다.
 TEST(ControlRigMeshOutput_ShowsThePoseOfTheSameFrame) {
     PosingScene scene;

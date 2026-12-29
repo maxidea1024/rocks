@@ -395,6 +395,29 @@ TEST(ControlRigModuleCommands_RenameChangesTheCase) {
     CHECK(scene.result.changes.IsEmpty() && scene.Compile(scene.rig));
 }
 
+// 저장하는 중인 rig는 바꾸지 않는다. 저장이 끝나면 된다.
+TEST(ControlRigModuleCommands_WaitForTheSave) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Add(scene.leg, "leg_l", scene.Bone("calf_l")) == ErrorCode::None);
+    REQUIRE(scene.Add(scene.toe, "toe_l", scene.Socket("leg_l/ankle")) == ErrorCode::None);
+    const ModuleListContent before = scene.Content();
+    {
+        auto pin = scene.Registry().PinForEncode(scene.Registry().OwnerAccess(), scene.rig.object);
+        REQUIRE(pin);
+        CHECK(scene.Add(scene.toe, "late") == ErrorCode::Busy);
+        CHECK(scene.Rename("leg_l", "limb") == ErrorCode::Busy);
+        CHECK(scene.MoveTo("toe_l", "") == ErrorCode::Busy);
+        CHECK(scene.Disconnect("leg_l", "base") == ErrorCode::Busy);
+        CHECK(scene.Replace("leg_l", scene.toe.object) == ErrorCode::Busy);
+        CHECK(scene.Remove("toe_l") == ErrorCode::Busy);
+        CHECK(scene.Content() == before && scene.result.changes.IsEmpty() &&
+              scene.result.module.IsNone());
+    }
+
+    CHECK(scene.Rename("leg_l", "limb") == ErrorCode::None && !(scene.Content() == before));
+}
+
 // 모듈 넷이 서로를 가리키는 목록이다. 명령의 메모리는 failing에서 온다.
 struct FailingScene final : Scene {
     FailingScene() noexcept : failing(system) {

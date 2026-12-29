@@ -391,9 +391,18 @@ TEST(ControlRigComponentAsset_SavesItsLinks) {
     link.offset = Placed(At(1.0, 2.0, 3.0));
     link.usesOtherActor = true;
     link.actor = WeakObjectRef<Actor>(actor.Value());
+    ControlRigMeshLink meshLink;
+    meshLink.componentName = scene.Text("Body");
+    meshLink.direction = ControlRigLinkDirection::Input;
+    meshLink.space = ControlRigLinkSpace::World;
+    meshLink.linksCurves = false;
+    meshLink.usesOtherActor = true;
+    meshLink.actor = WeakObjectRef<Actor>(actor.Value());
     scene.WithRig(added.Value(), [&](ControlRigComponent& rig) noexcept {
         CHECK(rig.AddLink(link));
         CHECK(rig.AddLink(scene.Output("Arm", RigElementKind::Bone, "arm")));
+        CHECK(rig.AddMeshLink(meshLink));
+        CHECK(rig.AddMeshLink(ControlRigMeshLink{}));
         rig.updatesOnTick = false;
         rig.resetsToInitial = false;
     });
@@ -424,6 +433,12 @@ TEST(ControlRigComponentAsset_SavesItsLinks) {
     CHECK(NearTransform(first.offset.ToTransform3d(), link.offset.ToTransform3d()));
     CHECK(first.actor.Handle() == readActor);
     CHECK(rig->Links()[1].direction == ControlRigLinkDirection::Output);
+    REQUIRE(rig->MeshLinks().Size() == 2);
+    const ControlRigMeshLink& mesh = rig->MeshLinks()[0];
+    CHECK((mesh.componentName == meshLink.componentName && mesh.direction == meshLink.direction));
+    CHECK((mesh.space == meshLink.space && !mesh.linksCurves && mesh.usesOtherActor));
+    CHECK(mesh.actor.Handle() == readActor);
+    CHECK((rig->MeshLinks()[1].componentName.IsNone() && rig->MeshLinks()[1].linksCurves));
 }
 
 } // namespace control_rig_component_asset_tests_file

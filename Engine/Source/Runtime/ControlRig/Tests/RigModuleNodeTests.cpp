@@ -328,6 +328,14 @@ TEST(RigModuleNodes_PoseItemsAreFoundByShortNames) {
     CHECK(blend.Output(0).Values<RigPoseItem>()[0].local.translation.x == 2.0);
     CHECK(blend.RunIn(blend.right).failureCount == 0);
     CHECK(blend.Output(0).Values<RigPoseItem>()[0].local.translation.x == 0.0);
+
+    RigModuleScene compare("Rig.ComparePoses");
+    CHECK(compare.Input(0).Resize(1) && compare.Input(1).Resize(1));
+    compare.Input(0).Values<RigPoseItem>()[0] = PoseOf(compare.Written("hand"), 0.0);
+    compare.Input(1).Values<RigPoseItem>()[0] = PoseOf(compare.RefTo(compare.leftHand), 4.0);
+    CHECK(compare.RunIn(compare.left).failureCount == 0 && compare.Gives(1, compare.leftHand));
+    CHECK(compare.RunIn(compare.right).failureCount == 0 &&
+          compare.Gives(1, compare.rightHand, compare.leftHand));
 }
 
 TEST(RigModuleNodes_GetItemsStaysInTheModule) {
