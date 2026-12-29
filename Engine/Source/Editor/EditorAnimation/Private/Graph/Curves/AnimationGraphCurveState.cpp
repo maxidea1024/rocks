@@ -229,9 +229,10 @@ void AnimationGraphCurveState::ReadSkeleton(const Seen& now) noexcept {
 
 void AnimationGraphCurveState::ReadCharacter() noexcept {
     readings_.Clear();
+    Result<void> read = Result<void>::Success();
     // 메시를 로드하는 동안에는 앞 메시의 커브를 둔다.
     args_.preview->VisitCharacter(AnimationGraphPreview::CharacterVisitor::CreateLambda(
-        [this](const SkeletalMeshComponent& mesh, NamePool& names) noexcept {
+        [this, &read](const SkeletalMeshComponent& mesh, NamePool& names) noexcept {
             NamePool* const documentNames = args_.assets->Packages().Registry().Names();
             const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh();
             if (documentNames == nullptr || shared == nullptr) {
@@ -240,7 +241,6 @@ void AnimationGraphCurveState::ReadCharacter() noexcept {
 
             isOwnSkeleton_ = shared->skeleton == seen_.skeleton;
 
-            Result<void> read = Result<void>::Success();
             if (shared->generation != meshGeneration_) {
                 read = ReadMesh(*shared, names, *documentNames);
             }
@@ -248,12 +248,15 @@ void AnimationGraphCurveState::ReadCharacter() noexcept {
             if (read && !IsShowingPose()) {
                 read = ReadValues(mesh, names, *documentNames);
             }
-
-            Warn(read, "be read");
         }));
     if (IsShowingPose()) {
-        Warn(ReadPose(), "be read");
+        // 메시를 읽지 못했어도 pose는 보인다.
+        Result<void> pose = ReadPose();
+        read = read ? Move(pose) : Move(read);
     }
+
+    // 뒤의 성공이 앞의 실패를 지우면 프레임마다 다시 경고한다.
+    Warn(read, "be read");
 }
 
 Result<void> AnimationGraphCurveState::ReadPose() noexcept {

@@ -152,6 +152,25 @@ TEST(EditorAnimation_PoseWatchTabSearches) {
     CHECK(bench.Lines().RootCount() == 2 && bench.HidesEmpty());
 }
 
+// 탭을 열기 전에 켠 것은 고르지 않는다.
+TEST(EditorAnimation_PoseWatchTabOpensWithoutASelection) {
+    PanelBench bench;
+    REQUIRE(bench.OpenTwo());
+    CHECK(!bench.Lines().HasSelection());
+}
+
+// 찾는 글에 걸러진 채로 켠 것은 글을 지워도 고르지 않는다. 사용자가 고른 줄이 남는다.
+TEST(EditorAnimation_PoseWatchTabKeepsTheSelectionAfterSearching) {
+    PanelBench bench;
+    REQUIRE(bench.OpenTwo() && bench.Toggle(bench.clip) && bench.Step());
+    REQUIRE(bench.Lists({bench.second}) && bench.SelectOnlyRow(bench.second));
+    REQUIRE(bench.Panel().Search()->SetText("nothing") && bench.Settle());
+    REQUIRE(bench.Toggle(bench.clip) && bench.Step());
+    CHECK(bench.Lines().RootCount() == 0);
+    REQUIRE(bench.Panel().Search()->SetText("") && bench.Settle());
+    CHECK(bench.Lines().RootCount() == 2 && !bench.IsRowSelected(bench.clip));
+}
+
 // --- 눈과 색 ---
 
 TEST(EditorAnimation_PoseWatchTabEyeTogglesItsRow) {

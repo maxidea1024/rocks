@@ -3,6 +3,8 @@
 #include <AnimationGraph/Trace/AnimationCapturedPose.h>
 #include <AnimationRuntime/PoseAdditive.h>
 #include <Base/Compiler.h>
+#include <Core/Math/RandomStream.h>
+#include <TestSupport/NFailAllocator.h>
 
 #include <Base/InitializerList.h>
 
@@ -67,11 +69,13 @@ bool ShowsX(const AnimationGraphInstance& graph, const Key& key, float x) noexce
            Near(pose.component[Tip].translation.y, 20.0f, PlayTolerance);
 }
 
-// 출력(0) <- 섞기(1, 클립 0은 2번이고 클립 1은 3번)이다. 자리는 4와 10이다.
+// 출력(0) <- 섞기(1, 클립 0은 2번이고 클립 1은 3번)이다. 자리는 4와 10이다. hasEvent면 클립 0에
+// 내내 이어지는 구간 이벤트가 있다.
 struct MixScene : PlayScene {
-    MixScene() noexcept {
+    explicit MixScene(bool hasEvent = false) noexcept {
         REQUIRE(ready && AddHold(4.0f) && AddHold(10.0f) &&
-                clips.AddCurve(0, "Smile", 1.0f, 1.0f) && clips.AddCurve(1, "Smile", 3.0f, 3.0f));
+                clips.AddCurve(0, "Smile", 1.0f, 1.0f) && clips.AddCurve(1, "Smile", 3.0f, 3.0f) &&
+                (!hasEvent || clips.AddEvent(0, 0.0f, 1.0f)));
         weight = Float("Weight", 0.5f);
         (void)t.Pose(AnimationOutputNodeKey, {1});
         (void)Blend(2, 3, weight);
@@ -198,16 +202,47 @@ TEST(AnimationGraphPoseCapture_QueriesDoNotCount) {
           graph.DebugCapturedPose(MainKey(1))->evaluation == evaluation);
 }
 
-// 갱신하지 않은 그래프는 자세를 내지 못한다. 앞의 자세를 지금 것처럼 보이지 않는다.
-TEST(AnimationGraphPoseCapture_FailedEvaluationKeepsNothing) {
+// 갱신하지 않은 그래프는 기준 자세를 내고 노드는 돌지 않는다. 앞의 자세를 지금 것처럼 보이지
+// 않는다.
+TEST(AnimationGraphPoseCapture_WithoutAnUpdateNothingIsKept) {
     MixScene scene;
     REQUIRE(scene.started);
     AnimationGraphInstance& graph = *scene.graph;
     REQUIRE(Ask(graph, MainKey(1)));
-    CHECK(!scene.Evaluate() && IsState(graph, MainKey(1), State::NotEvaluated));
+    CHECK(scene.Evaluate() && IsState(graph, MainKey(1), State::NotEvaluated));
     CHECK(Near(scene.Slide(0.125), 7.0f, PlayTolerance) && ShowsX(graph, MainKey(1), 7.0f));
     graph.Reset();
-    CHECK(!scene.Evaluate() && IsState(graph, MainKey(1), State::NotEvaluated));
+    CHECK(scene.Evaluate() && IsState(graph, MainKey(1), State::NotEvaluated));
+}
+
+// 갱신이 실패하면 평가도 실패한다. 다시 되면 새로 남긴다.
+TEST(AnimationGraphPoseCapture_FailedUpdateKeepsNothing) {
+    MixScene scene(true);
+    REQUIRE(scene.started);
+    NFailAllocator failing(scene.Memory());
+    AnimationGraphInstance graph(failing);
+    REQUIRE(graph.Initialize(scene.binding) && graph.SetParameters(scene.values.View()));
+    REQUIRE(Ask(graph, MainKey(1)));
+    AnimationGraphStep step;
+    step.deltaSeconds = 0.125;
+    const auto evaluate = [&]() noexcept {
+        return graph.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+    };
+    REQUIRE(graph.Update(step) && evaluate());
+    REQUIRE(ShowsX(graph, MainKey(1), 7.0f));
+
+    // 이벤트를 처음 모을 때 할당한다.
+    RandomStream random(1);
+    AnimationGraphEventStep events{random};
+    step.events = &events;
+    failing.FailOnAttempt(1);
+    const bool updated = graph.Update(step).IsOk();
+    failing.DisableFailure();
+    REQUIRE(!updated);
+    CHECK(evaluate().Error() == ErrorCode::NotReady &&
+          IsState(graph, MainKey(1), State::NotEvaluated));
+    REQUIRE(graph.Update(step) && evaluate());
+    CHECK(ShowsX(graph, MainKey(1), 7.0f));
 }
 
 // --- 노드의 종류 ---

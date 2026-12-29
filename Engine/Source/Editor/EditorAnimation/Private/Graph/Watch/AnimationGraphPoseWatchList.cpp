@@ -126,6 +126,8 @@ Result<void> AnimationGraphPoseWatchList::Initialize(Args&& args) noexcept {
     ready = ready ? BuildCommands() : Move(ready);
     if (ready) {
         list_ = Move(list.Value());
+        // 탭을 열기 전에 켠 것은 새것이 아니다.
+        newest_ = NewestOrder();
         // 스크롤 막대의 칸만큼 머리글 줄의 오른쪽을 비운다.
         list_->SetHeaderRow(header_);
         list_->SetSelectionMode(ui::ListSelectionMode::Multi);
@@ -337,8 +339,26 @@ Result<void> AnimationGraphPoseWatchList::ShowEmptyText(const TextLiteral& text)
     return ui::BindPlainLabel(*empty_, args_.shaper, Text(text), ui::NormalFontSize);
 }
 
+uint64 AnimationGraphPoseWatchList::NewestOrder() const noexcept {
+    uint64 newest = 0;
+    if (isReleased_) {
+        return newest;
+    }
+
+    const AnimationGraphPoseWatching& watching = Watching();
+    for (const AnimationGraphPoseWatch& watch : watching.Watches().Items()) {
+        if (!watch.isTemporary && watching.Names().Find(watch.node) != nullptr) {
+            newest = math::Max(newest, watch.order);
+        }
+    }
+
+    return newest;
+}
+
 Result<void> AnimationGraphPoseWatchList::SelectNew() noexcept {
+    // 찾는 글에 걸러진 것도 본 것이다. 글을 지울 때 사용자가 고른 줄을 풀지 않는다.
     const uint64 seen = newest_;
+    newest_ = math::Max(seen, NewestOrder());
     Optional<uint32> first;
     for (uint32 index = 0; index < shown_.Size(); ++index) {
         const uint64 key = shown_[index].key;
@@ -351,7 +371,6 @@ Result<void> AnimationGraphPoseWatchList::SelectNew() noexcept {
             list_->ClearSelection();
         }
 
-        newest_ = math::Max(newest_, key);
         if (auto selected = list_->SetItemSelection(key, true); !selected) {
             return selected;
         }

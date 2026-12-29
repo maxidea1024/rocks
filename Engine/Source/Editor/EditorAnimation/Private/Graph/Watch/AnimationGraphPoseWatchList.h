@@ -150,6 +150,8 @@ private:
     bool Matches(StringView name) const noexcept;
     Result<void> CollectShown(Array<Shown>& out) const noexcept;
     Result<void> CollectSelected(Array<Guid>& out) const noexcept;
+    // 줄이 될 수 있는 것 가운데 가장 늦게 켠 것의 order다. 찾는 글은 보지 않는다. 없으면 0이다.
+    uint64 NewestOrder() const noexcept;
     // 마지막 Sync 뒤에 켠 줄을 고르고 보이게 한다.
     Result<void> SelectNew() noexcept;
     bool IsEverySelectedVisible() const noexcept;

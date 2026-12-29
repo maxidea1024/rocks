@@ -235,6 +235,8 @@ TEST(EditorAnimation_SkeletonTreeAfterRelease) {
     auto* const panel = ui::ElementCast<AnimationSkeletonTreePanel>(content.Value().Get());
     REQUIRE(panel != nullptr);
     const SharedPtr<AnimationBlendWindow> window = bench.window;
+    // 내용을 떼어 두어야 닫은 뒤에 다시 달 수 있다.
+    REQUIRE(window->Docks()->CloseTab(AnimationBlendSkeletonTreeTab));
     bench.CloseContent();
     CHECK(panel->Tree()->Source().Model().Items().IsEmpty() && !panel->Tree()->CanCopyBoneNames());
     CHECK(window->SkeletonTree()->Content().Error() == ErrorCode::NotReady);
