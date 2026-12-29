@@ -56,6 +56,23 @@ bool PlacedRangesOverlap(const PlacedRange& first, const PlacedRange& second) no
 // GetResourceAllocationInfo가 잘못된 설정에 돌려주는 크기다.
 constexpr uint64 InvalidAllocationBytes = NumericLimits<uint64>::Max();
 
+// heap이 그래픽 메모리에서 늦게 밀려나게 한다. 하위 16비트는 같은 등급 안의 순서이고 큰 heap이
+// 앞선다(크기 / 10 MiB — Windows의 기본 순서와 같다). 실패하면 기본 우선순위로 둔다.
+void PreferResidency(ID3D12Device* device, ID3D12Pageable* heap, uint64 bytes) noexcept {
+    ComRef<ID3D12Device1> device1;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(device1.Out())))) {
+        return;
+    }
+
+    constexpr uint64 SizeStep = 10ull << 20;
+    constexpr uint64 MaxSizeRank = 0xffffu;
+    const uint64 steps = bytes / SizeStep;
+    const uint32 rank = static_cast<uint32>(steps < MaxSizeRank ? steps : MaxSizeRank);
+    const auto priority = static_cast<D3D12_RESIDENCY_PRIORITY>(
+        static_cast<uint32>(D3D12_RESIDENCY_PRIORITY_HIGH) | rank);
+    (void)device1->SetResidencyPriority(1, &heap, &priority);
+}
+
 } // namespace
 
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation).
@@ -94,6 +111,7 @@ D3D12Device::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
             created == E_OUTOFMEMORY ? ErrorCode::OutOfMemory : failed.Error());
     }
 
+    PreferResidency(device_.Get(), record.heap.Get(), desc.bytes);
     auto added = heaps_.TryAdd(Move(record));
     if (!added) {
         return Result<TransientHeapHandle>::Failure(added.Error());

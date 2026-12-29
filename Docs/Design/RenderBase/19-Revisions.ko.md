@@ -169,3 +169,4 @@
 - 개정 112(2026-12-28): `RenderLane::HasReadback`. 실패한 readback은 자리를 남기지 않으므로(개정 105) 통지를 읽지 않는 쪽은 결과를 기다리는 중인지 실패했는지 가릴 수 없었다. UI 머티리얼 값 읽기(`LaneUiRenderer::TakeMaterialValues`)가 끝없이 `NotReady`를 돌려주던 것을 `DependencyFailed`로 고쳤다.
 - 개정 113(2026-12-29): GPU가 놀지 않게 하는 두 상한을 정한다(5.3절). D3D12 기록 저장소 상한을 8에서 64로 올리고 기다리면 로그를 남긴다. 스왑체인 버퍼 수를 `SwapChainDesc::bufferCount`(2–3)로 고른다. GPU 사용률 효과는 측정 전이다.
 - 개정 119(2026-12-29): transient heap을 graphics fence를 기다리지 않고 다음 그래프가 다시 쓴다(8절 "프레임 사이 heap 재사용"). 두 프레임이 겹칠 때 heap이 두 벌 생겨 3 GB GPU에서 화면 크기 pass가 크게 느려졌다. D3D12는 버퍼를 획득할 때마다 aliasing barrier를 내고, 일부 subresource만 전이할 때 빠지던 UAV barrier를 낸다.
+- 개정 120(2026-12-29): D3D12 transient heap에 상주 우선순위 `HIGH`를 준다(8절). 효과는 측정 전이다.
