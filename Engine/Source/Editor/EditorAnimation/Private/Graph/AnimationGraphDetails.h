@@ -59,6 +59,8 @@ struct AnimationGraphDetailsArgs {
     AssetId asset{};
     // 하지 못한 편집을 창 알림으로 보인다. 글과 보조 글이다.
     Delegate<void(Text&&, Text&&)> notify{};
+    // Slot 노드의 단추가 Slot Manager를 연다. None이면 슬롯을 고르지 않는다.
+    Delegate<void(Name)> openSlotManager{};
 };
 
 // 애니메이션 그래프 창의 Details 탭이다(Docs/Design/AnimationGraph 24.8.3절). 그래프에서 고른 노드,

@@ -194,7 +194,8 @@ Result<void> AnimationGraphDetails::Start(AnimationGraphDetailsArgs&& args) noex
                         .model = args_.model,
                         .members = args_.members,
                         .asset = args_.asset,
-                        .notify = Move(args_.notify)});
+                        .notify = Move(args_.notify),
+                        .openSlotManager = Move(args_.openSlotManager)});
     assetLayout_->Start({.packages = args_.packages,
                          .names = &args_.nodes->Names(),
                          .cells = &cells_,

@@ -2,6 +2,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Slots/AnimationSlotManagerPanel.h"
+#include "../Private/Slots/AnimationSlotTree.h"
+#include "../Private/Slots/AnimationSlotTreeItem.h"
 #include "AnimationGraphCallTestBench.h"
 #include "InspectorRowsTestSupport.h"
 
@@ -9,6 +12,8 @@
 #include <AnimationGraph/AnimationValueType.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/String.h>
+#include <Core/Text/NamePool.h>
+#include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -23,6 +28,8 @@
 #include <NodeGraph/GraphNodeName.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/RuntimeTypeOps.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -158,6 +165,19 @@ struct DetailsBench : CallBench {
         const SharedPtr<ui::Element> cell = Cell(category, tag);
         const ui::EditableTextBox* const box = Part<ui::EditableTextBox>(cell);
         return box != nullptr && box->Editor().GetText() == text;
+    }
+
+    // 슬롯 칸 옆의 단추를 누른다. 단추가 없으면 거짓이다.
+    bool PressSlotManager() noexcept {
+        const SharedPtr<ui::Element> cell = Cell("Slot", "slot");
+        for (uint32 number = 0;; ++number) {
+            ui::Button* const button = Part<ui::Button>(cell, number);
+            if (button == nullptr ||
+                TipShows(button, "Opens the Slot Manager to edit the slots and slot groups of "
+                                 "the skeleton.")) {
+                return Press(button) && Settle();
+            }
+        }
     }
 
     bool HasRow(StringView category, StringView tag) const noexcept {
@@ -527,6 +547,26 @@ TEST(EditorAnimation_GraphDetailsWarnsAboutSlots) {
     CHECK(bench.Warns("Slot", "slot", "The skeleton has no slot named Arms."));
     REQUIRE(bench.Enter("Slot", "slot", "DefaultSlot"));
     CHECK(bench.Warns("Slot", "slot", {}));
+}
+
+// 슬롯 칸 옆의 단추는 Slot Manager를 열고 그 노드의 슬롯을 고른다. 노란 표시가 붙은 칸에도 있다.
+// 스켈레톤에 없는 슬롯이면 열기만 한다.
+TEST(EditorAnimation_GraphDetailsOpensTheSlotManager) {
+    DetailsBench bench;
+    REQUIRE(bench.OpenMembers() && bench.AddShown("Slot", NodeSpot) != Guid{});
+    REQUIRE(!bench.graphWindow->Docks()->IsOpen(AnimationGraphEditorSlotManagerTab));
+    REQUIRE(bench.Enter("Slot", "slot", "Arms"));
+    REQUIRE(bench.PressSlotManager());
+    CHECK(bench.graphWindow->Docks()->IsOpen(AnimationGraphEditorSlotManagerTab));
+    const AnimationSlotTree& tree = *bench.graphWindow->SlotManager()->Tree();
+    CHECK(tree.Selected() == nullptr);
+
+    REQUIRE(bench.Enter("Slot", "slot", "DefaultSlot"));
+    REQUIRE(bench.PressSlotManager());
+    const AnimationSlotTreeItem* const row = tree.Selected();
+    REQUIRE(row != nullptr && !row->isGroup);
+    CHECK(row->name ==
+          bench.registration.Nodes().Documents().Names().TryFind("DefaultSlot").Value());
 }
 
 // 에셋 칸은 스켈레톤이 같은 클립만 받는다.

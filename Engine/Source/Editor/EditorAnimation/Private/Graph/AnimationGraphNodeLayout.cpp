@@ -7,6 +7,7 @@
 #include "../AssetObject.h"
 #include "../Details/AnimationCells.h"
 #include "../EditorAnimationLog.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
 #include "AnimationGraphAssetMatch.h"
 #include "AnimationGraphSignatures.h"
 #include "Members/AnimationGraphMemberNameCell.h"
@@ -19,6 +20,7 @@
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationLayerProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationPlayRandomProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.generated.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
@@ -43,6 +45,7 @@
 #include <NodeGraph/GraphReadView.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <UiCore/Styles/CoreIcons.h>
 
 namespace rocks::editor {
 
@@ -51,6 +54,7 @@ namespace animation_graph_node_layout {
 using ElementResult = Result<SharedPtr<ui::Element>>;
 
 constexpr StringView NamePath = "properties.name";
+constexpr StringView SlotPath = "properties.slot";
 constexpr StringView InputsPath = "properties.inputs";
 constexpr StringView ParametersPath = "properties.parameters";
 
@@ -274,6 +278,11 @@ Result<void> AnimationGraphNodeLayout::ReadNode(const GraphNodeObject& object,
         reader.machine = value->machine;
     }
 
+    if (const auto* const slot = object.properties.Get<AnimationSlotNodeProperties>()) {
+        out.slot = !out.hasSlots || out.slot == slot->slot ? slot->slot : Name{};
+        out.hasSlots = true;
+    }
+
     // 하나를 골랐을 때만 쓴다.
     out.called = CalledGraph(object.properties);
     auto added = out.readers.TryPushBack(reader);
@@ -339,9 +348,9 @@ Result<void> AnimationGraphNodeLayout::ReadCall(const AnimationGraphNodeContext&
 
 Result<void> AnimationGraphNodeLayout::WriteKey(Plan& out) const noexcept {
     StringBuilder<> key(allocator_);
-    auto written =
-        key.TryAppendFormat("{} {} {} {}\n", static_cast<uint32>(out.kind), out.assets.Size(),
-                            out.locksName ? 1 : 0, static_cast<uint32>(out.call));
+    auto written = key.TryAppendFormat("{} {} {} {} {}\n", static_cast<uint32>(out.kind),
+                                       out.assets.Size(), out.locksName ? 1 : 0,
+                                       out.hasSlots ? 1 : 0, static_cast<uint32>(out.call));
     for (const AnimationNameIssue& issue : out.issues) {
         written = written ? key.TryAppendFormat("{} {}\n", issue.path.View(), issue.name.View())
                           : Move(written);
@@ -472,8 +481,15 @@ Result<void> AnimationGraphNodeLayout::EditNames(InspectorLayoutBuilder& layout)
         }
     }
 
+    bool hasSlotRow = false;
     for (const AnimationNameIssue& issue : plan_.issues) {
         InspectorFieldEdit edit;
+        if (issue.path.View() == SlotPath) {
+            // 필드 하나는 한 번만 꾸밀 수 있다.
+            AddSlotButton(edit);
+            hasSlotRow = true;
+        }
+
         edit.nameWarning = issue.text.Clone();
         // 표시는 한 줄이라 넘치면 줄어든다.
         edit.toolTip = issue.text.Clone();
@@ -482,7 +498,44 @@ Result<void> AnimationGraphNodeLayout::EditNames(InspectorLayoutBuilder& layout)
         }
     }
 
-    return Result<void>::Success();
+    if (!plan_.hasSlots || hasSlotRow) {
+        return Result<void>::Success();
+    }
+
+    InspectorFieldEdit edit;
+    AddSlotButton(edit);
+    return layout.EditField(SlotPath, Move(edit));
+}
+
+void AnimationGraphNodeLayout::AddSlotButton(InspectorFieldEdit& edit) noexcept {
+    if (!args_.openSlotManager.IsBound()) {
+        return;
+    }
+
+    const WeakPtr<AnimationGraphNodeLayout> weak = WeakFromThis();
+    edit.makeAfterValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
+        const SharedPtr<AnimationGraphNodeLayout> self = weak.Lock();
+        return self ? self->MakeSlotButton(allocator) : animation_graph_node_layout::NotReady();
+    });
+}
+
+Result<SharedPtr<ui::Element>>
+AnimationGraphNodeLayout::MakeSlotButton(Allocator& allocator) noexcept {
+    if (args_.cells == nullptr) {
+        return animation_graph_node_layout::NotReady();
+    }
+
+    const WeakPtr<AnimationGraphNodeLayout> weak = WeakFromThis();
+    return args_.cells->MakeButton(
+        allocator, rowUi_,
+        {.icon = ui::icons::BrowseContent,
+         .toolTip = Delegate<Text()>::CreateLambda(
+             []() noexcept { return Text(AnimationSlotManagerOpenToolTip); }),
+         .run = Delegate<void()>::CreateLambda([weak]() noexcept {
+             if (const SharedPtr<AnimationGraphNodeLayout> self = weak.Lock()) {
+                 self->args_.openSlotManager.ExecuteIfBound(self->plan_.slot);
+             }
+         })});
 }
 
 Result<void> AnimationGraphNodeLayout::EditAssets(InspectorLayoutBuilder& layout) noexcept {

@@ -58,11 +58,13 @@ struct AnimationGraphNodeLayoutArgs {
     AssetId asset{};
     // 하지 못한 편집을 창 알림으로 보인다. 글과 보조 글이다.
     Delegate<void(Text&&, Text&&)> notify{};
+    // Slot Manager를 열고 그 슬롯을 고른다. None이면 열기만 한다. 비면 단추가 없다.
+    Delegate<void(Name)> openSlotManager{};
 };
 
 // 애니메이션 그래프 노드의 Inspector 배치다(Docs/Design/AnimationGraph 24.8.3절). 속성은 필드 줄
-// 그대로 두고 다음을 더한다: 없는 이름의 노란 표시, 받는 에셋의 판정, 입력 pose의 이름 칸, 부르는
-// 노드의 파라미터 확인란, 노드 하나의 입력 핀 값.
+// 그대로 두고 다음을 더한다: 없는 이름의 노란 표시, 슬롯 칸 옆의 Slot Manager 단추, 받는 에셋의
+// 판정, 입력 pose의 이름 칸, 부르는 노드의 파라미터 확인란, 노드 하나의 입력 핀 값.
 //
 // 사용 예(AnimationGraphDetails):
 //   layouts[0] = layout->MakeLayout();   // AssetDetailsArgs::instanceLayouts
@@ -126,6 +128,9 @@ private:
         AnimationGraphMemberNode place{};
         // 이름이 노드마다 달라야 하는데 여럿을 골랐다.
         bool locksName = false;
+        // 고른 것이 Slot 노드인지와 그 슬롯이다. 노드마다 다르면 슬롯은 None이다.
+        bool hasSlots = false;
+        Name slot{};
         AssetId called{};
         CallState call = CallState::None;
         Array<AnimationNameReader> readers;
@@ -140,6 +145,8 @@ private:
 
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept;
     Result<void> EditNames(InspectorLayoutBuilder& layout) noexcept;
+    // 슬롯 칸이면 뒤에 Slot Manager 단추를 단다.
+    void AddSlotButton(InspectorFieldEdit& edit) noexcept;
     Result<void> EditAssets(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddInputPoseName(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddCallParameters(InspectorLayoutBuilder& layout) noexcept;
@@ -160,6 +167,7 @@ private:
     bool CanEdit() const noexcept;
 
     Result<SharedPtr<ui::Element>> MakeNameCell(Allocator& allocator) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSlotButton(Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeParameterCell(Name parameter, Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakePinCell(Name pin, Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeCallNotice(Allocator& allocator) noexcept;

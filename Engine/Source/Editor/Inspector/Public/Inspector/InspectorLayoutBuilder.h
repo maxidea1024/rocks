@@ -201,7 +201,9 @@ struct InspectorCustomRow {
 // InspectorCustomRow의 같은 이름과 같다. 비운 것은 필드의 것 그대로다. 이름을 바꾼 행은 필드 표시
 // 이름으로도 찾는다. enabled가 거짓이면 행과 자식이 꺼지고 쓰기를 거절한다. hidden이면 행과 자식을
 // 만들지 않고 나머지는 쓰지 않는다. HideField와 달리 struct 안의 필드도 숨긴다. 같은 필드의 경로
-// 행은 그대로 보인다. delegate는 보기가 놓일 때까지 불릴 수 있다.
+// 행은 그대로 보인다. makeAfterValue는 값 칸 뒤에 붙는 요소다(29장 ST6d26 — 그 값과 이어진 화면을
+// 여는 작은 단추 등). 값 칸은 남은 폭을 채운다. 행이 꺼지거나 읽기 전용이면 이것도 꺼진다. 값 칸이
+// 없는 행(배열 머리 등)에는 붙지 않는다. delegate는 보기가 놓일 때까지 불릴 수 있다.
 //
 // 사용 예(없는 이름의 경고):
 //   InspectorFieldEdit edit;
@@ -219,6 +221,7 @@ struct InspectorFieldEdit {
     Optional<InspectorSliderRange> slider{};
     Delegate<bool()> enabled{};
     Delegate<bool(AssetId)> acceptsAsset{};
+    InspectorRowFactory makeAfterValue{};
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -629,6 +632,8 @@ public:
         // 필드 경로 행의 자식 행 이름이다(row.childNames에서 옮겼다 — 기록의 row.childNames는 빈
         // Span).
         Array<Text> childNames;
+        // 값 칸 뒤에 붙는 요소다(inPlace만 — InspectorFieldEdit::makeAfterValue).
+        InspectorRowFactory makeAfterValue{};
     };
 
     // 기록한 범주 머리 내용이다(원본이 TakeCategoryHeaders로 자기 저장소로 옮긴다).

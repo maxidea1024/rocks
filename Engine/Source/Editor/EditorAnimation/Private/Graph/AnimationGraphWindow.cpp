@@ -607,7 +607,9 @@ Result<void> AnimationGraphWindow::FollowSelection(const AnimationGraphWindowArg
                                .content = &details_,
                                .asset = asset_,
                                .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
-                                   this, &AnimationGraphWindow::NotifyProblem)});
+                                   this, &AnimationGraphWindow::NotifyProblem),
+                               .openSlotManager = Delegate<void(Name)>::CreateRaw(
+                                   this, &AnimationGraphWindow::OpenSlotManager)});
 }
 
 Result<void> AnimationGraphWindow::BuildApplying(const AnimationGraphWindowArgs& args) noexcept {
