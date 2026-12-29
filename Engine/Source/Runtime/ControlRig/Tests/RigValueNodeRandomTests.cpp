@@ -136,9 +136,11 @@ void AddElements(RigNodeProbe& probe) noexcept {
 
 // 받은 값을 그대로 옮기는 노드다. NaN을 넣으면 NaN이 나온다. 계산하거나 요소에 쓰는 노드가 막는다.
 bool MovesValues(StringView key) noexcept {
-    // Blend Poses는 짝이 없거나 섞지 못한 항목을 A의 것 그대로 낸다.
+    // Blend Poses는 짝이 없거나 섞지 못한 항목을 A의 것 그대로 낸다. 메타데이터와 애니메이션 속성은
+    // 없으면 Default를 그대로 낸다.
     return key.StartsWith("Rig.Array.") || key.StartsWith("Rig.GetMetadata") ||
-           key == "Rig.BreakPoseItem" || key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
+           key == "Rig.GetAnimationAttribute" || key == "Rig.BreakPoseItem" ||
+           key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
 }
 
 } // namespace

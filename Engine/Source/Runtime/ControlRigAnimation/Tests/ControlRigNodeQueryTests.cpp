@@ -1,6 +1,7 @@
 #include "ControlRigNodeTestScene.h"
 
 #include <AnimationRuntime/RequiredBones.h>
+#include <ControlRig/RigAttributeAccess.h>
 #include <Core/Math/RandomStream.h>
 #include <Platform/Memory.h>
 #include <Platform/Thread.h>
@@ -33,12 +34,13 @@ struct Character {
     PoseChannels channels;
 };
 
-// 자세와 커브가 비트까지 같은지다.
+// 자세, 커브, 속성이 비트까지 같은지다.
 bool IsSame(const Character& left, const Character& right) noexcept {
     const usize bytes = left.pose.Local().Size() * sizeof(Transform3f);
     if (left.pose.Local().Size() != right.pose.Local().Size() ||
         !platform::MemoryEquals(left.pose.Local().Data(), right.pose.Local().Data(), bytes) ||
-        left.channels.curves.Size() != right.channels.curves.Size()) {
+        left.channels.curves.Size() != right.channels.curves.Size() ||
+        left.channels.attributes.Size() != right.channels.attributes.Size()) {
         return false;
     }
 
@@ -49,11 +51,18 @@ bool IsSame(const Character& left, const Character& right) noexcept {
         }
     }
 
+    for (const AnimationAttribute& attribute : left.channels.attributes.Values()) {
+        const AnimationAttributeValue* const other = right.channels.attributes.Find(attribute.key);
+        if (other == nullptr || !IsSameAnimationAttributeValue(attribute.value, *other)) {
+            return false;
+        }
+    }
+
     return true;
 }
 
-// 이어지는 상태, 끊겨도 남는 상태, 앞의 결과, 컨트롤, 만들기, 커브, 자리를 모두 쓰는 rig다. 장면을
-// 바꾸지 않으므로 여러 캐릭터와 스레드가 함께 쓴다.
+// 이어지는 상태, 끊겨도 남는 상태, 앞의 결과, 컨트롤, 만들기, 커브, 속성, 자리를 모두 쓰는 rig다.
+// 장면을 바꾸지 않으므로 여러 캐릭터와 스레드가 함께 쓴다.
 struct BusyScene : RigNodeScene {
     BusyScene() noexcept {
         AddBones();
@@ -65,6 +74,8 @@ struct BusyScene : RigNodeScene {
         tip = N("tip");
         smile = N("Smile");
         made = N("Made");
+        heat = N("Heat");
+        follow = N("Follow");
         added = N("added");
         count = tables.Variable(N("count"), tables.Constant(RigValueType::Int, 1), true);
         log = tables.Variable(N("log"), tables.NumberArray());
@@ -120,6 +131,16 @@ struct BusyScene : RigNodeScene {
             CHECK(rig.SetTransform(end, rig.Transform(extra, RigSpace::Global), RigSpace::Global));
         }
 
+        // 메모리가 모자라면 쓰지 못한다.
+        RigAttributeAccess& attributes = *context.Attributes();
+        Vec3d followed;
+        CHECK(attributes.Read(Child, self.follow, RigValueSlot(RigValueType::Vec3, &followed)));
+        followed.z = followed.z + memory;
+        (void)attributes.Write(Child, self.follow, RigValueView(RigValueType::Vec3, &followed));
+        (void)attributes.Write(Tip, self.heat, RigValueView(RigValueType::Float, &memory));
+        (void)attributes.WriteText(Root, self.heat,
+                                   pulled > 0.0 ? "The grip pulls the hand along the rail."
+                                                : "The grip pushes the hand along the rail.");
         const uint32 curve = Of(rig, RigElementKind::Curve, self.smile);
         CHECK(rig.SetCurveValue(curve, rig.CurveValue(curve) + memory));
         if (pulled > 0.0) {
@@ -149,6 +170,8 @@ struct BusyScene : RigNodeScene {
     Name tip;
     Name smile;
     Name made;
+    Name heat;
+    Name follow;
     Name added;
     RigOperand count;
     RigOperand log;

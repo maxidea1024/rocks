@@ -7,6 +7,7 @@ namespace rocks {
 
 class CollisionQuery;
 class ControlRigBones;
+class RigAttributeAccess;
 class RigDebugOutput;
 
 // 이벤트를 한 번 실행할 때 밖에서 주는 것이다(Docs/Design/ControlRig 4.1절).
@@ -29,6 +30,9 @@ struct RigExecuteInput {
     // World의 충돌을 묻는 상대다(17장). nullptr이면 충돌을 묻는 노드는 닿지 않았다고 답한다. 부르는
     // 동안만 쓴다.
     const CollisionQuery* collision = nullptr;
+    // pose의 애니메이션 속성이다(17.7절). nullptr이면 속성의 노드는 없다고 답하고 쓰지 않는다.
+    // bones와 같은 메시의 것이어야 한다. 부르는 동안만 쓴다.
+    RigAttributeAccess* attributes = nullptr;
 };
 
 } // namespace rocks

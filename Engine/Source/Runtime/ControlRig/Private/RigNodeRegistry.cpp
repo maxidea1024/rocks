@@ -358,6 +358,7 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::SplineNodes(),
         rig_nodes::SplineChainNodes(),
         rig_nodes::CollisionNodes(),
+        rig_nodes::AttributeNodes(),
         rig_nodes::DebugNodes(),
     };
 

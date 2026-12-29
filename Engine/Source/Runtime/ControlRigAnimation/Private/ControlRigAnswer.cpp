@@ -41,8 +41,8 @@ Result<void> ControlRigAnswer::Create(uint32 boneCount) noexcept {
 }
 
 Result<void> ControlRigAnswer::KeepInput(const Transform3d& place, Span<const uint16> bones,
-                                         Span<const Transform3f> pose,
-                                         const CurveSet& curves) noexcept {
+                                         Span<const Transform3f> pose, const CurveSet& curves,
+                                         const AnimationAttributeSet& attributes) noexcept {
     ROCKS_ASSERT(pose.Size() == input_.Size());
     isKnown_ = false;
     place_ = place;
@@ -55,22 +55,28 @@ Result<void> ControlRigAnswer::KeepInput(const Transform3d& place, Span<const ui
         input_[bone] = pose[bone];
     }
 
-    return control_rig_answer::Copy(curves, inputCurves_);
+    if (auto copied = control_rig_answer::Copy(curves, inputCurves_); !copied) {
+        return copied;
+    }
+
+    return inputAttributes_.TryAssign(attributes);
 }
 
-void ControlRigAnswer::KeepOutput(Span<const Transform3f> pose, const CurveSet& curves) noexcept {
+void ControlRigAnswer::KeepOutput(Span<const Transform3f> pose, const CurveSet& curves,
+                                  const AnimationAttributeSet& attributes) noexcept {
     for (usize bone = 0; bone < bones_.Size(); ++bone) {
         if (bones_[bone]) {
             output_[bone] = pose[bone];
         }
     }
 
-    isKnown_ = control_rig_answer::Copy(curves, outputCurves_).IsOk();
+    isKnown_ = control_rig_answer::Copy(curves, outputCurves_).IsOk() &&
+               outputAttributes_.TryAssign(attributes).IsOk();
 }
 
 bool ControlRigAnswer::IsSameInput(const Transform3d& place, Span<const uint16> bones,
-                                   Span<const Transform3f> pose,
-                                   const CurveSet& curves) const noexcept {
+                                   Span<const Transform3f> pose, const CurveSet& curves,
+                                   const AnimationAttributeSet& attributes) const noexcept {
     using control_rig_answer::IsSameBits;
     if (!isKnown_ || !IsSameBits(place, place_)) {
         return false;
@@ -88,19 +94,49 @@ bool ControlRigAnswer::IsSameInput(const Transform3d& place, Span<const uint16> 
         }
     }
 
+    for (const AnimationAttribute& attribute : inputAttributes_.Values()) {
+        const AnimationAttributeValue* const given = attributes.Find(attribute.key);
+        if (given != nullptr && !IsSameAnimationAttributeValue(*given, attribute.value)) {
+            return false;
+        }
+    }
+
     return true;
 }
 
 Result<bool> ControlRigAnswer::Give(const Transform3d& place, Span<const uint16> bones,
                                     Span<Transform3f> pose, CurveSet& curves,
+                                    AnimationAttributeSet& attributes,
                                     bool evaluatesCurves) const noexcept {
-    if (!IsSameInput(place, bones, pose, curves)) {
+    if (!IsSameInput(place, bones, pose, curves, attributes)) {
         return Result<bool>::Success(false);
     }
 
     for (const uint16 bone : bones) {
         if (bones_[bone]) {
             pose[bone] = output_[bone];
+        }
+    }
+
+    // rig는 속성을 지우지 않으므로 결과에 있는 것만 옮긴다. 묻지 않은 본의 것은 뺀다.
+    usize asked = 0;
+    for (const AnimationAttribute& attribute : outputAttributes_.Values()) {
+        while (asked < bones.Size() && bones[asked] < attribute.key.bone) {
+            ++asked;
+        }
+
+        if (asked == bones.Size()) {
+            break;
+        }
+
+        if (bones[asked] != attribute.key.bone) {
+            continue;
+        }
+
+        if (auto set = attributes.TrySet(attribute.key.bone, attribute.key.name, attribute.value,
+                                         attribute.mode);
+            !set) {
+            return Result<bool>::Failure(set.Error());
         }
     }
 

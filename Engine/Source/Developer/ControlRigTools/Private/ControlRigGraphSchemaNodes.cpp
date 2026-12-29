@@ -1,6 +1,7 @@
 #include "ControlRigCallTarget.h"
 
 #include <ControlRig/RigControlValueProperties.generated.h>
+#include <ControlRig/RigAttributeProperties.generated.h>
 #include <ControlRig/RigMetadataProperties.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigSpaceValueProperties.generated.h>
@@ -219,6 +220,27 @@ bool FindMetadataType(const RigNodeType& node, RigValueType type, bool isArray, 
     return true;
 }
 
+// 애니메이션 속성 노드의 타입을 끌어온 핀에 맞출지다.
+bool FindAttributeType(const RigNodeType& node, RigValueType type, bool isFromOutput,
+                       RigAttributeType& out) noexcept {
+    // 이름의 출력은 값이 아니라 Name이나 Bone에 이으려는 것일 수 있다. 읽는 노드의 값은 Default와
+    // Value 양쪽에 있고 쓰는 노드의 값은 입력뿐이다.
+    const bool isWriter = node.kind == RigNodeKind::Execution;
+    if (isFromOutput ? type == RigValueType::Name : isWriter) {
+        return false;
+    }
+
+    for (uint32 number = 0; number < RigAttributeTypeCount; ++number) {
+        const auto each = static_cast<RigAttributeType>(number);
+        if (RigPinValueTypeOf(each) == type) {
+            out = each;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 값의 타입을 속성으로 고르는 엔진 노드를 끌어온 핀에 맞춘다. 맞는 타입이 없으면 그대로 둔다.
 Result<void> FitValueType(const RegisteredRigNode& node, const nodegraph::PinDescriptor& from,
                           Allocator& allocator, Array<uint8>& properties) noexcept {
@@ -239,6 +261,13 @@ Result<void> FitValueType(const RegisteredRigNode& node, const nodegraph::PinDes
 
     if (isArray) {
         return Result<void>::Success();
+    }
+
+    if (&schema == &GeneratedType<RigAttributeProperties>::Schema()) {
+        RigAttributeType found = RigAttributeType::Float;
+        return FindAttributeType(node.type, type, isFromOutput, found)
+                   ? WriteType(schema, found, allocator, properties)
+                   : Result<void>::Success();
     }
 
     if (&schema == &GeneratedType<RigSpaceValueProperties>::Schema()) {

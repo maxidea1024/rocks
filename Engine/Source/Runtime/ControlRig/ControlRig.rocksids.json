@@ -465,6 +465,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigAttributeProperties::type",
+      "id": "9d68b3cdce974e29bfe36f0ef2e4f31a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigChainReachProperties::isTargetInSpace",
       "id": "3047cc5f6eae4f30956a507f4e07cb3e",
       "aliases": [],
@@ -1153,6 +1160,20 @@
       "kind": "type",
       "name": "rocks::RigAlphaInterpolateProperties",
       "id": "82d20ca046bd4f35a26edf009f2c6652",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAttributeProperties",
+      "id": "5f8864ed610b455daaec488b6da0686e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAttributeType",
+      "id": "872ab5ed85ed4569a7b844cf71d45ff2",
       "aliases": [],
       "retired": false
     },

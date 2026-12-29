@@ -13,6 +13,11 @@ public:
         return *hierarchy_;
     }
 
+    // pose의 애니메이션 속성이다. pose 없이 도는 rig면 nullptr이다.
+    RigAttributeAccess* Attributes() const noexcept {
+        return attributes_;
+    }
+
     // 요소를 더하고 빼는 쪽이다. Construction이 아니면 NotAllowed를 알리고 nullptr이다. 구조를
     // 바꾸면 전에 찾은 요소의 번호는 낡는다.
     RigHierarchyBuilder* Builder() noexcept;

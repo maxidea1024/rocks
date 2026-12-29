@@ -100,6 +100,8 @@ Span<const RigNodeType> SplineNodes() noexcept;
 Span<const RigNodeType> SplineChainNodes() noexcept;
 // World의 충돌을 묻기다.
 Span<const RigNodeType> CollisionNodes() noexcept;
+// pose의 애니메이션 속성을 읽고 쓰기다.
+Span<const RigNodeType> AttributeNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

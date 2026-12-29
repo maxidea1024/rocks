@@ -169,6 +169,8 @@ public:
                           .bones = context.Required().Evaluate(),
                           .pose = result.Local(),
                           .curves = result.Channels().curves,
+                          .attributes = result.Channels().attributes,
+                          .attributeModes = context.Options().attributeModes,
                           .evaluatesCurves = context.Options().evaluatesCurves,
                           .weight = weight_,
                           .work = work,
@@ -227,7 +229,9 @@ private:
     }
 
     Result<void> Play(AnimationEvaluateContext& context, ControlRigRun& run) noexcept {
-        if (auto kept = answer_.KeepInput(run.rigToWorld, run.bones, run.pose, run.curves); !kept) {
+        if (auto kept =
+                answer_.KeepInput(run.rigToWorld, run.bones, run.pose, run.curves, run.attributes);
+            !kept) {
             return kept;
         }
 
@@ -242,7 +246,7 @@ private:
         pending_.isInterrupted = false;
         player_.Rig().LogNewFailures();
         if (!ran) {
-            // 되돌리기는 끝났다. 커브를 적다가 멈췄다.
+            // 되돌리기는 끝났다. 속성이나 커브를 적다가 멈췄다.
             pending_.isReset = false;
             return Result<void>::Failure(ran.Error());
         }
@@ -253,14 +257,14 @@ private:
             context.ReportInvalid();
         }
 
-        answer_.KeepOutput(run.pose, run.curves);
+        answer_.KeepOutput(run.pose, run.curves, run.attributes);
         return Result<void>::Success();
     }
 
     // 다음 평가의 결과를 바꾸지 않고 답한다.
     Result<void> Ask(AnimationEvaluateContext& context, ControlRigRun& run) noexcept {
-        auto given =
-            answer_.Give(run.rigToWorld, run.bones, run.pose, run.curves, run.evaluatesCurves);
+        auto given = answer_.Give(run.rigToWorld, run.bones, run.pose, run.curves, run.attributes,
+                                  run.evaluatesCurves);
         if (!given) {
             return Result<void>::Failure(given.Error());
         }

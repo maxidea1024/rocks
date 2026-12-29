@@ -1,5 +1,6 @@
 #include "ControlRigEditScene.h"
 
+#include <ControlRig/RigAttributeType.h>
 #include <ControlRig/RigMetadataType.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigValueType.h>
@@ -249,6 +250,33 @@ TEST(ControlRigEdit_NewMetadataNodesFitThePin) {
         CHECK(valuePin("Rig.SetMetadataArray", type, true, false) == usualMany);
         CHECK(valuePin("Rig.SetMetadataArray", type, false, true) == usualMany);
     }
+}
+
+// 애니메이션 속성의 노드도 값의 핀에만 맞춘다.
+TEST(ControlRigEdit_NewAttributeNodesFitThePin) {
+    ToolsEnv env;
+    REQUIRE(env.ready && RegisterBuiltInRigNodes(env.nodes) && env.documentNodes.Update());
+    GraphScene scene(env);
+    const auto valuePin = [&scene](StringView key, nodegraph::PinTypeId from,
+                                   bool isFromOutput) noexcept {
+        return TypeOfPin(scene, AddFitted(scene, key, from, isFromOutput), "Value");
+    };
+    const nodegraph::PinTypeId usual = RigPinTypeOf(RigValueType::Float, false);
+    for (uint32 number = 0; number < RigAttributeTypeCount; ++number) {
+        const RigValueType type = RigPinValueTypeOf(static_cast<RigAttributeType>(number));
+        const nodegraph::PinTypeId one = RigPinTypeOf(type, false);
+        // 이름의 출력은 Name과 Bone에 이으려는 것일 수 있다.
+        const nodegraph::PinTypeId fromOutput = type == RigValueType::Name ? usual : one;
+        CHECK(valuePin("Rig.GetAnimationAttribute", one, true) == fromOutput);
+        CHECK(valuePin("Rig.SetAnimationAttribute", one, true) == fromOutput);
+        CHECK(valuePin("Rig.GetAnimationAttribute", one, false) == one);
+        CHECK(valuePin("Rig.SetAnimationAttribute", one, false) == usual);
+        CHECK(valuePin("Rig.SetAnimationAttribute", RigPinTypeOf(type, true), true) == usual);
+    }
+
+    // 속성에 없는 타입은 그대로 둔다.
+    CHECK(valuePin("Rig.SetAnimationAttribute", RigPinTypeOf(RigValueType::Rotator, false), true) ==
+          usual);
 }
 
 TEST(ControlRigEdit_PastedEventsGetNewNames) {

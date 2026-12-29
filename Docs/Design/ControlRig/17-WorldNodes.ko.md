@@ -1,6 +1,6 @@
 # 17. World를 묻는 노드
 
-CTR9의 앞쪽(CTR9a)이다. 발이 디딜 땅이나 손이 닿을 벽을 rig 안에서 찾는다. UE `RigUnit_WorldCollision.h`의 노드 여섯에 해당한다(5.0에서 폐기한 `Sphere Trace` 하나는 빼고 센 것이다). 뒤쪽(CTR9b, 애니메이션 속성)은 클립과 pose가 속성을 나르게 된 뒤에 만든다(17.7절).
+CTR9의 앞쪽(CTR9a)이다. 발이 디딜 땅이나 손이 닿을 벽을 rig 안에서 찾는다. UE `RigUnit_WorldCollision.h`의 노드 여섯에 해당한다(5.0에서 폐기한 `Sphere Trace` 하나는 빼고 센 것이다). 뒤쪽(CTR9b)은 pose의 애니메이션 속성을 읽고 쓰는 노드 둘이다(17.7절).
 
 독립 설계, 반례, 사실 확인의 셋으로 교차 검증하고 반영했다.
 
@@ -135,10 +135,42 @@ UE의 profile로 묻는 구는 반지름의 기본이 0이다. 옮길 때(CTR13)
 
 ## 17.7 애니메이션 속성(CTR9b)
 
-UE의 `Get/Set Animation Attribute`는 클립에 든 값(본마다 이름이 있는 정수, 실수, 글, 벡터, 회전, 변환)을 그래프에서 읽고 쓴다. 우리 클립과 pose에는 그런 값이 없다. 클립의 트랙, 표본, 섞기, 가져오기를 [애니메이션 런타임 10장](../AnimationRuntime/10-Attributes.ko.md)의 AR7로 먼저 만든다. 노드의 규칙은 그 10.7절에 있다. 다른 쓰임(속성으로 정하는 root motion)도 같은 것을 기다린다.
+UE의 `Get/Set Animation Attribute`는 클립에 든 값(본마다 이름이 있는 정수, 실수, 글, 벡터, 회전, 변환)을 그래프에서 읽고 쓴다. 값이 클립에서 pose까지 흐르는 길은 [애니메이션 런타임 10장](../AnimationRuntime/10-Attributes.ko.md)이 정한다. 노드의 핀과 섞는 규칙은 그 10.7절에 있고, 여기에는 rig 쪽의 구조와 오류를 적는다.
+
+`ControlRig` 모듈은 pose를 모른다. 그래서 인터페이스 `RigAttributeAccess`를 두고, rig를 돌리는 쪽이 `RigExecuteInput::attributes`로 준다.
+
+```cpp
+class RigAttributeAccess {
+public:
+    // 거짓이면 그런 속성이 없다. 타입은 핀의 타입(Float, Int, Vec3, Quaternion, Transform)으로 고른다.
+    virtual bool Read(uint32 bone, Name name, const RigValueSlot& value) const noexcept = 0;
+    virtual bool ReadText(uint32 bone, Name name, StringView& text) const noexcept = 0;
+    // 오류: 할당 실패.
+    virtual Result<void> Write(uint32 bone, Name name, const RigValueView& value) noexcept = 0;
+    virtual Result<void> WriteText(uint32 bone, Name name, StringView text) noexcept = 0;
+};
+```
+
+- 값을 보는 일은 노드가 한다. 구현은 유한하고 float의 범위 안이며 회전의 길이가 1인 값만 받는다.
+- 구현은 `ControlRigAnimation`의 `ControlRigAttributes`다. 처음 쓸 때 입력을 작업 사본으로 옮긴다. 읽기만 하는 rig는 옮기지 않는다. 앞 실행의 사본을 하나 더 두어, 프레임마다 같은 글을 쓰면 글을 다시 할당하지 않는다.
+- `ControlRigComponent`에는 pose의 속성이 없다. 그 rig의 `Found`와 `Success`는 거짓이다.
+- 만들기 이벤트에서도 쓸 수 있다. 만들기를 하지 않은 프레임에는 그 값이 없다.
+- 화면의 자세를 다시 묻는 것(11.8절)은 속성의 입력도 견주고, 답에 속성을 넣는다.
+
+| 상황 | `Get` | `Set` |
+|---|---|---|
+| 메시나 속성이 없는 rig, 빈 `Name` | `Default`. 알리지 않는다 | `Success`가 거짓. 알리지 않는다 |
+| 메시에 없는 본, 소켓 | `Default`. 알리지 않는다 | `MissingElement` |
+| 유한하지 않은 값 | | `NotFinite` |
+| float의 범위를 넘는 수, 길이가 0인 회전 | | `InvalidValue` |
+| 이름이 될 수 없는 글 | `InvalidValue`와 `Default` | |
+| 이름의 한도(10.7절)에 닿음 | `LimitExceeded`와 `Default` | |
+
+편집기에서 핀을 끌어 노드를 만들면 타입을 그 핀에 맞춘다. 이름의 출력에서 끌어왔을 때는 `Name`이나 `Bone`에 이으려는 것일 수 있어 맞추지 않는다. 메타데이터의 노드(9.8절)와 같다.
 
 ## 17.8 시험
 
 - 가짜 `CollisionQuery`로: 물음에 그대로 가는 것(끝점, 반지름, 고르는 법 셋, `traceComplex`), 기본값, 공간 바꾸기(이동, 회전, 축마다 다른 크기, 거울), 되돌린 면의 방향이 바꾼 평면에 수직인지, 크기 0, 닿지 않은 답, 위 표의 알림 모두, 없는 상대, 상대가 있을 때와 없을 때의 한도, 한 블록에서 한 번만 묻는지, 만들기, 풀이, 이름을 붙인 이벤트.
 - 진짜 물리 장면으로(`ActorCollisionQuery`): 채널, 물체 종류, profile과 옛 이름, 질의 채널만 든 목록, 없는 profile이 World의 경고 없이 `InvalidFilter`인지, 자기 Actor, 삼각형과 단순한 모양, 처음부터 겹친 구와 선, 길이 0, 장면이 없는 World.
 - 이어진 길: 본 그래프, 후처리 그래프, 자세를 묻는 것, `ControlRigComponent`의 세 이벤트. 쉬는 컴포넌트가 움직이는 장애물을 따라 다시 푸는지.
+- 속성: 가짜 `RigAttributeAccess`로 타입 여섯, 뿌리와 소켓과 없는 본, 위 표의 알림 모두, 만들기를 본다. 그래프에서는 가중, 섞는 방식, 이벤트 사이에 이어지는 값, 도중에 멈춘 실행, LOD로 빠진 본, 같은 글의 재사용, 물음의 답, 할당 실패, 여러 스레드를 본다.

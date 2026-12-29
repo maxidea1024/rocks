@@ -169,6 +169,8 @@ Result<ControlRigRunResult> ControlRigPlayer::Run(const ControlRigRun& run) noex
     // 넣는다. 컨트롤 아래의 본은 컨트롤보다 나중에 넣어야 받은 자리에 있다(CTRD27).
     result.isRejected = !SetVariables(run);
     RigExecuteInput input = ExecuteInputOf(run);
+    attributes_.Begin(run.attributes, run.attributeModes);
+    input.attributes = &attributes_;
     if (!rig_.ConstructIfRequested(input)) {
         result.restReason = rig_.IsConstructionStopped() ? NotConstructed : NoMemory;
         return Ran::Success(result);
@@ -192,6 +194,10 @@ Result<ControlRigRunResult> ControlRigPlayer::Run(const ControlRigRun& run) noex
             result.restReason = StoppedEvent;
             return Ran::Success(result);
         }
+    }
+
+    if (auto written = attributes_.Finish(run.bones, run.weight); !written) {
+        return Ran::Failure(written.Error());
     }
 
     if (run.evaluatesCurves) {

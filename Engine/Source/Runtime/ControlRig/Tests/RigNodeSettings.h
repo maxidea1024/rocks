@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ControlRig/RigAddControlProperties.generated.h>
+#include <ControlRig/RigAttributeProperties.generated.h>
 #include <ControlRig/RigControlValueProperties.generated.h>
 #include <ControlRig/RigMetadataProperties.generated.h>
 #include <ControlRig/RigNoiseProperties.generated.h>
@@ -47,6 +48,10 @@ struct RigNodeSettings {
 
     RigNodeSettings(RigMetadataType type) noexcept {
         WriteEnum(GeneratedType<RigMetadataProperties>::Schema(), "type", type);
+    }
+
+    RigNodeSettings(RigAttributeType type) noexcept {
+        WriteEnum(GeneratedType<RigAttributeProperties>::Schema(), "type", type);
     }
 
     RigNodeSettings(RigRandomType type) noexcept {

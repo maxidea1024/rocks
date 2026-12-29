@@ -21,6 +21,7 @@ namespace rocks {
 
 class CollisionQuery;
 class ControlRigBones;
+class RigAttributeAccess;
 class RigDebugOutput;
 class RigProgramRunner;
 
@@ -81,6 +82,12 @@ public:
     // 노드는 RigNodeType::changesOverTime을 켜고, 묻는 만큼 Spend를 부른다.
     const CollisionQuery* Collision() const noexcept {
         return collision_;
+    }
+
+    // pose의 애니메이션 속성이다. pose 없이 도는 rig면 nullptr이다. 쓰는 노드는
+    // RigExecutionContext::Attributes를 쓴다.
+    const RigAttributeAccess* Attributes() const noexcept {
+        return attributes_;
     }
 
     // 프로그램에서 이 노드의 번호다. RigDebugOutput::Print에 준다.
@@ -238,6 +245,7 @@ protected:
     ~RigNodeContext() noexcept = default;
 
     RigHierarchy* hierarchy_ = nullptr;
+    RigAttributeAccess* attributes_ = nullptr;
 
 private:
     friend class RigProgramRunner;

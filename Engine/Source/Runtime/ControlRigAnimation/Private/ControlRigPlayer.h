@@ -1,9 +1,11 @@
 #pragma once
 
+#include "ControlRigAttributes.h"
 #include "ControlRigNodeSettings.h"
 #include "ControlRigNodeShared.h"
 
 #include <AnimationGraph/AnimationValueSlot.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeSet.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <Base/Types.h>
 #include <ControlRig/ControlRigInstance.h>
@@ -41,6 +43,10 @@ struct ControlRigRun {
     // 입력이고, 결과가 된다.
     Span<Transform3f> pose;
     CurveSet& curves;
+    // 입력이고, 결과가 된다.
+    AnimationAttributeSet& attributes;
+    // rig가 쓴 속성을 섞는 방식이다. nullptr이면 모두 Blend다.
+    const AnimationAttributeBlendModeTable* attributeModes = nullptr;
     // 거짓이면 curves를 읽지도 쓰지도 않는다.
     bool evaluatesCurves = true;
     float weight = 1.0f;
@@ -68,14 +74,16 @@ struct ControlRigRunResult {
 class ControlRigPlayer {
 public:
     explicit ControlRigPlayer(Allocator& allocator) noexcept
-        : rig_(allocator), transfer_(allocator), curves_(allocator), builtPins_(allocator) {
+        : rig_(allocator), transfer_(allocator), curves_(allocator), attributes_(allocator),
+          builtPins_(allocator) {
     }
 
     // shared의 rig는 비어 있지 않아야 한다. 오류: OutOfMemory.
     Result<void> Bind(const ControlRigNodeSettings& settings,
                       const ControlRigNodeShared& shared) noexcept;
 
-    // 오류: 커브를 더할 메모리가 없음. 그 밖의 실패는 결과의 restReason이고 입력은 그대로다.
+    // 오류: 속성이나 커브를 더할 메모리가 없음. 그 밖의 실패는 결과의 restReason이고 입력은
+    // 그대로다.
     Result<ControlRigRunResult> Run(const ControlRigRun& run) noexcept;
 
     // 다음 Run의 결과가 source와 같게 한다. 오류: OutOfMemory. 그때는 다시 옮길 때까지 쓰지 않는다.
@@ -115,6 +123,7 @@ private:
     // 아래는 이 번호의 만들기에 맞는다.
     uint64 serial_ = 0;
     Array<RigCurve> curves_;
+    ControlRigAttributes attributes_;
     // 마지막으로 만들 때의 핀이다. rebuildsRig인 변수의 칸만 본다.
     Array<AnimationValueSlot> builtPins_;
     // 쓸 수 없다고 알린 컨트롤의 핀이다. settings.controls의 차례로 비트 하나씩이다.
