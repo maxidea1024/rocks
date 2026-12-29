@@ -141,3 +141,7 @@
 - 개정 79(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
 - 개정 80(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
 - 개정 81(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
+- 개정 82(2026-12-28): 하위 그래프 이동의 설계(11.4.20절 GD-V154–GD-V159). 지나온 길, 이동 줄, 키, 안에 진단이 있다는 표시. AnimationGraph 21.8절의 GR1과 GR12에서 나옴. 코드와 시험을 썼고 빌드와 시험 실행은 묶음 끝에 한다. 구현하며 고친 것: 자식 목록은 하나여도 연다(UE와 같음), 알림 까닭의 이름, 그래프 이름의 규칙, 호스트 메뉴 `OpenMenu`. 변환 노드를 끼우는 연결이 찬 입력을 바꿔 잇는다(8.6절, GR2 — `ConnectCheck::replacesInput`). 모든 도메인에 적용된다.
+- 개정 83(2026-12-28): 노드 이름을 화면에서 고치기(11.4.21절 GD-V160–GD-V164, 07장 `ReadNodeName`과 `BuildNodeRename`). AnimationGraph 21.8절의 GR7에서 나옴.
+- 개정 84(2026-12-28): Details에 두는 핀 값 칸 `GraphPinValueField`와 핀 목록, 되돌리기(11.4.22절 GD-V165·GD-V166). 값을 쓰는 부분을 캔버스에서 `GraphPinValueWriter`로 떼어 함께 쓴다. AnimationGraph 24.8.3절에서 나옴.
+- 개정 85(2026-12-29): 이름 칸을 다시 쓸 때도 글 전체를 고르고, 조합하는 동안의 `Esc`는 IME의 것이다(11.4.21절). Details의 핀 값 칸에서 `Esc`가 친 글을 되돌린다(11.4.22절). 시험을 처음 돌려 찾았다.

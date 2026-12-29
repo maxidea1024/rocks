@@ -42,29 +42,43 @@ void RenderSceneCaches::NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept {
     meshes_.NoteAddUnsent(mesh);
 }
 
-Result<void> RenderSceneCaches::AcquireMaterial(AssetId material) noexcept {
-    return materials_.Acquire(material);
+Result<void> RenderSceneCaches::AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept {
+    return materials_.Acquire(material, kind);
 }
 
-void RenderSceneCaches::ReleaseMaterial(AssetId material) noexcept {
-    (void)materials_.Release(material);
+void RenderSceneCaches::ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept {
+    (void)materials_.Release(material, kind);
 }
 
 bool RenderSceneCaches::FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept {
     return materials_.Find(material, out);
 }
 
-Result<void> RenderSceneCaches::AcquireTexture(const RenderTargetRef& texture) noexcept {
-    return textures_.Acquire(texture);
+Result<void> RenderSceneCaches::AcquireTexture(const RenderTargetRef& texture,
+                                               TextureUserKind kind) noexcept {
+    return textures_.Acquire(texture, kind);
 }
 
-void RenderSceneCaches::ReleaseTexture(const RenderTargetRef& texture) noexcept {
-    (void)textures_.Release(texture);
+void RenderSceneCaches::ReleaseTexture(const RenderTargetRef& texture,
+                                       TextureUserKind kind) noexcept {
+    (void)textures_.Release(texture, kind);
 }
 
-bool RenderSceneCaches::FindTexture(const RenderTargetRef& texture,
+bool RenderSceneCaches::FindTexture(const RenderTargetRef& texture, TextureUserKind kind,
                                     TextureRenderInfo& out) const noexcept {
-    return textures_.Find(texture, out);
+    return textures_.Find(texture, out, kind);
+}
+
+TextureUseRecorder* RenderSceneCaches::TextureUses() noexcept {
+    return &textures_.Streamer();
+}
+
+uint32 RenderSceneCaches::SettlingTextures(uint32 world) const noexcept {
+    return textures_.Streamer().SettlingTextures(world);
+}
+
+uint64 RenderSceneCaches::SettledTextureRevision() const noexcept {
+    return textures_.Streamer().SettledRevision();
 }
 
 uint64 RenderSceneCaches::TextureContentEpoch() const noexcept {
@@ -99,7 +113,7 @@ void RenderSceneCaches::NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept {
 void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
                                     RenderResourceSwap& out) noexcept {
     out.Clear();
-    if (textures_.NextCount() == 0 && textures_.UnreportedRetired() == 0 &&
+    if (!textures_.HasReadyNext() && textures_.UnreportedRetired() == 0 &&
         sparseVolumeTextures_.NextCount() == 0 && materials_.NextCount() == 0 &&
         !materials_.HasBlankTextures() && !materials_.HasDraftChanges()) {
         return;

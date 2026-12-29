@@ -141,10 +141,14 @@ StringView EditableText::SelectedText() const noexcept {
 }
 
 void EditableText::RememberFocusText() noexcept {
+    SetRevertText(text_.View());
+}
+
+void EditableText::SetRevertText(StringView text) noexcept {
     canRevert_ = false;
     focusText_.Clear();
     if (focused_ && revertOnEscape_ && !password_) {
-        canRevert_ = static_cast<bool>(focusText_.TryAssign(text_.View()));
+        canRevert_ = static_cast<bool>(focusText_.TryAssign(text));
     }
 }
 

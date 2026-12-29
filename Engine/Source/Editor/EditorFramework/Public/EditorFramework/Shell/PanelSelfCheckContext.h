@@ -62,6 +62,9 @@ struct PanelSelfCheckContext {
     // `--self-test-type=<이름>`). 비면 게임 타입 검사를 하지 않는다. 셸 self-test가 끝날 때까지
     // 산다.
     StringView selfTestType{};
+    // 참이면 self-test가 Sparks 프로그램을 실었다(`--self-test-scripts=<.rocksproject>`). 거짓이면
+    // Sparks 클래스가 있어야 하는 검사를 하지 않는다.
+    bool hasScripts = false;
     // 에셋 편집 창이 열렸는지·닫기다(36장 36.3절 20 — Outliner Edit 검사가 연 창을 뒤 검사 전에
     // 닫는다). 비어 있으면 그 검사를 하지 않는다.
     PanelSelfCheckAssetEditor assetEditorOpen{};

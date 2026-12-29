@@ -119,6 +119,10 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
         menu.AddCommand(LevelEditorDetachCommand, *levelCommands_, ui::MenuCheckKind::None,
                         OutlinerDetachIcon);
     }
+
+    if (selected.Size() == 1) {
+        FillLevelScriptActor(menu, selected[0]);
+    }
 }
 
 Result<void> OutlinerView::FillVisibility(ui::MenuBuilder& menu) noexcept {

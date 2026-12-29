@@ -40,6 +40,13 @@ inline constexpr uint64 IrTextureSamplerTypeMask = 0xFF;
 inline constexpr uint32 IrTextureSamplerShift = 16;
 inline constexpr uint64 IrTextureSamplerMask = 0xFF;
 
+// 텍스처 스트리밍이 큰 mip을 늦게 올릴 수 있는 종류인가다(TextureStreaming 5.8.1절). 큐브는 늘 모든
+// mip이 올라오고, sparse volume texture는 상주를 따로 관리한다.
+constexpr bool StreamsTextureMips(IrTextureKind kind) noexcept {
+    return kind == IrTextureKind::Texture2D || kind == IrTextureKind::Texture2DArray ||
+           kind == IrTextureKind::Texture3D;
+}
+
 struct IrTexture {
     IrTextureSource source = IrTextureSource::Asset;
     Guid id;
@@ -52,6 +59,9 @@ struct IrTexture {
     // 에셋과 비교한다. 다른 종류의 slot은 기본값이다.
     rocks::VirtualTextureContent virtualTextureContent = rocks::VirtualTextureContent::BaseColor;
     bool isAdaptive = false;
+    // 모든 mip이 올라와 있어야 옳게 읽히는가다(모듈 표만). gather나 Custom HLSL이 원본의 mip이나
+    // texel을 직접 다루면 참이고, 이런 텍스처는 스트리밍하지 않는다(TextureStreaming 5.8.1절).
+    bool wholeResident = false;
 };
 
 } // namespace rocks::material

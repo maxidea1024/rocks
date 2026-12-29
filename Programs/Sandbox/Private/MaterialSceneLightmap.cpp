@@ -293,16 +293,13 @@ render::ViewDesc MakeLightmapSceneView(render::RenderPath path, LightmapSceneFra
     return desc;
 }
 
-render::RenderReflectionCaptureDesc LightmapSceneCapture(uint32 side,
-                                                         LightmapSceneFrame frame) noexcept {
+render::RenderReflectionCaptureDesc LightmapSceneCapture(uint32 side) noexcept {
     render::RenderReflectionCaptureDesc desc;
     desc.position = Vec3d(CaptureDistance, side == 0 ? -CaptureOffset : CaptureOffset, 0.0);
     desc.influenceRadius = CaptureRadius;
     desc.brightness = CaptureBrightness;
     desc.source = render::RenderReflectionCaptureSource::SpecifiedCubemap;
-    // 선언한 밉 수가 텍스처와 다르면 렌더러가 slot을 비운다.
-    desc.cubemapMips = frame == LightmapSceneFrame::SkyEmptySlots ? SpecifiedCaptureCubeMips + 1
-                                                                  : SpecifiedCaptureCubeMips;
+    desc.cubemapMips = SpecifiedCaptureCubeMips;
     return desc;
 }
 

@@ -17,6 +17,7 @@
 #include "SkyCarrierTunnelScene.h"
 #include "SourceShowcase.h"
 #include "SourceShowcases.h"
+#include "TextureStreamingShowcase.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -453,6 +454,11 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     if (game.showcase == SandboxShowcase::LightingRoom) {
         return PopulateLightingRoom(world, game.showcaseTour, game.showcaseTourStart,
                                     game.showcaseFocus);
+    }
+
+    if (IsTextureStreamingShowcase(game.showcase)) {
+        return PopulateTextureStreaming(world,
+                                        game.showcase == SandboxShowcase::TextureStreamingWhole);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));

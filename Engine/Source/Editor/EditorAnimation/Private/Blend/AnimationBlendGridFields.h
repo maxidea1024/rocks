@@ -45,7 +45,11 @@ public:
 
     // platform은 칸의 복사와 붙이기가 쓰는 클립보드다. 한 번만 부른다(AlreadyExists). 셰이퍼가
     // 없거나 글꼴 크기가 양수가 아니면 InvalidArgument다.
-    Result<void> Initialize(float fontSize, const ui::Platform& platform) noexcept;
+    //
+    // onlyAxis를 주면 그 축의 칸만 이름 없이 만든다. 축마다 한 줄인 속성 화면이 쓴다. 그때 칸은
+    // 줄의 폭을 다 쓴다. 그 축이 축의 수보다 크면 InvalidArgument다.
+    Result<void> Initialize(float fontSize, const ui::Platform& platform,
+                            const Optional<uint32>& onlyAxis = {}) noexcept;
     // 보일 표본이다. 지금 값을 다시 읽는다. 칸을 끄는 동안 같은 표본이면 칸의 값을 건드리지 않고,
     // 다른 표본이면 끌기를 취소한다.
     void Show(AnimationBlendGridSource* source, const Optional<uint32>& sample) noexcept;
@@ -53,7 +57,7 @@ public:
     // 돌아간 뒤다. 끄는 동안에는 부르지 않는다.
     void SetOnMoveRefused(RefusedHandler&& handler) noexcept;
 
-    // 숫자 칸이다. Initialize 전이면 null이다.
+    // 숫자 칸이다. Initialize 전이거나 만들지 않은 축이면 null이다.
     ui::NumericEntryBox* Box(uint32 axis) const noexcept;
 
 protected:
@@ -62,12 +66,13 @@ protected:
 private:
     struct Field {
         SharedPtr<ui::NumericEntryBox> box;
+        // 이름을 보이지 않는 칸이면 null이다.
         SharedPtr<ui::TextLabel> label;
         // 마지막으로 보인 소스의 값이다.
         Optional<double> shown{};
     };
 
-    Result<void> MakeField(uint32 axis, const ui::Platform& platform) noexcept;
+    Result<void> MakeField(uint32 axis, const ui::Platform& platform, bool isOnly) noexcept;
     // isOther면 앞에 보인 것과 다른 표본이다. 치던 글을 버린다.
     Result<void> RefreshField(uint32 axis, bool isOther) noexcept;
     void Refresh(bool isOther = false) noexcept;

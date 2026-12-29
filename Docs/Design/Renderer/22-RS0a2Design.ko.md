@@ -42,6 +42,7 @@
 
 ### 22.4 `RenderView`·`ViewHistory`(RS0a2b)
 
+- 투영의 검사와 view·clip 행렬, 절두체는 RenderData의 `ViewFrustum.h`(`ValidateViewProjection`, `TryMakeViewToClip`, `TryMakeViewFrustum`)가 만든다. 텍스처 스트리밍이 렌더러 없이 같은 절두체를 쓴다([텍스처 스트리밍](../TextureStreaming/05b-ShadersAndVisibility.ko.md) 5.8.2절).
 - `RenderView`는 `ViewDesc`에서 만든다. 좌표는 UE와 같다(1절): translated world = world − 카메라 위치(PreViewTranslation = −카메라), view 공간 +X 오른쪽·+Y 위·+Z 전방.
   - `translatedWorldToView` = `MakeViewRotation(cameraRotation)`(Core `MatrixFactory`). `translatedWorldToCameraView` = 같은 값(일반 view — 그림자 view만 다르다).
   - `viewToClip`: 원근은 `TryMakePerspective(horizontalFov / 2, renderSize.x, renderSize.y, nearPlane)`(reversed-Z 무한 원평면 — UE `FReversedZPerspectiveMatrix`). 직교는 `TryMakeOrtho`(reversed-Z, `orthoWidth`·`renderSize` 비율·`orthoNearPlane`·`orthoFarPlane` — UE `FReversedZOrthoMatrix`).

@@ -21,6 +21,7 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/ListView.h>
 #include <World/Lights/PointLightComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
@@ -112,6 +113,41 @@ struct PickerScene {
 };
 
 } // namespace
+
+// 레벨 스크립트의 더하기 목록이다: 한 타입의 파생을 모두 빼고 나머지는 순서까지 그대로다.
+TEST(ComponentCatalog_ExcludesDerivedTypes) {
+    CatalogTypes setup(true);
+    REQUIRE(setup.ready);
+    Array<ComponentCatalogEntry> all(setup.allocator);
+    Array<ComponentCatalogEntry> kept(setup.allocator);
+    REQUIRE(ComponentCatalog::Collect(setup.types, all) &&
+            ComponentCatalog::Collect(setup.types, kept));
+    REQUIRE(ComponentCatalog::Exclude(setup.types, ObjectTypeIdOf<PrimitiveComponent>(), kept));
+    CHECK(FindEntry(kept.View(), ComponentCatalogRank::Common, "Static Mesh") == IndexNone);
+    CHECK(FindEntry(kept.View(), ComponentCatalogRank::BasicShapes, "Cube") == IndexNone);
+    CHECK(FindEntry(kept.View(), ComponentCatalogRank::Common, "Scene") != IndexNone);
+    usize at = 0;
+    for (const ComponentCatalogEntry& entry : all) {
+        auto primitive = setup.types.IsA(entry.type, ObjectTypeIdOf<PrimitiveComponent>());
+        REQUIRE(primitive);
+        if (primitive.Value()) {
+            continue;
+        }
+
+        REQUIRE(at < kept.Size());
+        CHECK(kept[at].type == entry.type && kept[at].rank == entry.rank);
+        ++at;
+    }
+
+    CHECK(at == kept.Size() && at < all.Size());
+
+    // 등록되지 않은 기준 타입은 오류이고 목록이 빈다.
+    CatalogTypes empty(false);
+    REQUIRE(empty.ready);
+    REQUIRE(!all.IsEmpty());
+    CHECK(!ComponentCatalog::Exclude(empty.types, ObjectTypeIdOf<PrimitiveComponent>(), all));
+    CHECK(all.IsEmpty());
+}
 
 TEST(ComponentCatalog_OrdersGroupsAndNames) {
     CatalogTypes setup(true);

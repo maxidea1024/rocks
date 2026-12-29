@@ -92,9 +92,10 @@ public:
     bool Find(AssetId texture, TextureRenderInfo& out) const noexcept;
 
     // Acquire한 texture를 UI 브러시나 UI 머티리얼이 읽을 UI 텍스처로 잇는다(화소를 복사하지
-    // 않는다). 텍스처가 새 판으로 바뀌면 TextureRenderInfo::handle이 달라진다. 그때 앞 id를 놓고
-    // 다시 잇는다. Release(texture)보다 먼저 UnshareTexture로 놓는다. 오류: 텍스처가 Ready가 아님
-    // NotReady, 2D가 아님 Unsupported, UI 렌더러의 오류.
+    // 않는다). 텍스처가 새 판으로 바뀌면 TextureRenderInfo::handle이 달라지고, 읽지 못했던 큰 mip이
+    // 뒤에 올라오면 baseMip만 달라진다. 어느 쪽이든 앞 id를 놓고 다시 잇는다. 그러지 않으면 이미
+    // 그린 그림이 흐린 채로 남는다. Release(texture)보다 먼저 UnshareTexture로 놓는다. 오류:
+    // 텍스처가 Ready가 아님 NotReady, 2D가 아님 Unsupported, UI 렌더러의 오류.
     //
     // 사용 예:
     //   auto shared = textures.ShareTexture(id);

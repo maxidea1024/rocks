@@ -11,6 +11,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Editing/ElementInput.h>
+#include <ToolElements/Editing/ReplaceHandler.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -95,16 +96,6 @@ bool IsThin(const AnimationBlendLayout& layout, const AnimationBlendTriangle& tr
 
 Text ShowNumber(double value) noexcept {
     return math::IsFinite(value) ? NumberText.Format({{"Value", value}}) : Text(UnknownText);
-}
-
-// 처리기를 바꾼다. 빈 것은 그 처리기가 실행되는 동안에도 뗄 수 있다.
-template <class Handler>
-void SetHandler(Handler& target, Handler&& handler) noexcept {
-    if (handler.IsBound()) {
-        target = Move(handler);
-    } else {
-        target.Unbind();
-    }
 }
 
 } // namespace animation_blend_grid_view
@@ -240,34 +231,33 @@ const Optional<Vec2d>& AnimationBlendGridView::Preview() const noexcept {
 }
 
 void AnimationBlendGridView::SetOnPreviewMoved(PreviewHandler&& handler) noexcept {
-    animation_blend_grid_view::SetHandler(onPreviewMoved_, Move(handler));
+    ui::ReplaceHandler(onPreviewMoved_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnSelectionChanged(ChangedHandler&& handler) noexcept {
-    animation_blend_grid_view::SetHandler(onSelectionChanged_, Move(handler));
+    ui::ReplaceHandler(onSelectionChanged_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnStateChanged(ChangedHandler&& handler) noexcept {
-    animation_blend_grid_view::SetHandler(onStateChanged_, Move(handler));
+    ui::ReplaceHandler(onStateChanged_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnRightClick(ClickHandler&& handler) noexcept {
-    animation_blend_grid_view::SetHandler(onRightClick_, Move(handler));
+    ui::ReplaceHandler(onRightClick_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnDoubleClick(ClickHandler&& handler) noexcept {
-    animation_blend_grid_view::SetHandler(onDoubleClick_, Move(handler));
+    ui::ReplaceHandler(onDoubleClick_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnKey(KeyHandler&& handler) noexcept {
-    animation_blend_grid_view::SetHandler(onKey_, Move(handler));
+    ui::ReplaceHandler(onKey_, Move(handler));
 }
 
 void AnimationBlendGridView::SetDropHandler(AnimationBlendGridDropHandler&& handler) noexcept {
-    using animation_blend_grid_view::SetHandler;
-    SetHandler(dropHandler_.over, Move(handler.over));
-    SetHandler(dropHandler_.drop, Move(handler.drop));
-    SetHandler(dropHandler_.leave, Move(handler.leave));
+    ui::ReplaceHandler(dropHandler_.over, Move(handler.over));
+    ui::ReplaceHandler(dropHandler_.drop, Move(handler.drop));
+    ui::ReplaceHandler(dropHandler_.leave, Move(handler.leave));
 }
 
 void AnimationBlendGridView::SetDropMarks(Span<const AnimationBlendDropMark> marks) noexcept {

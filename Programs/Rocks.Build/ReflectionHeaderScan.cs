@@ -75,35 +75,43 @@ public static class ReflectionHeaderScan
     /// <see cref="Discover"/>와 같은 범위·순서로 셰이더 파라미터 구조체 헤더를 찾는다(MetaCompiler 셰이더 파라미터 모드의 입력 — 16.2절 SSD49).
     /// </summary>
     public static IReadOnlyList<ReflectionHeader> DiscoverShaderParameters(string moduleDirectory, IReadOnlyList<string> publicIncludeDirectories,
-        IReadOnlyList<string> privateIncludeDirectories) =>
-        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories,
-            path => FileHasMarkup(path, ShaderParameterTails, HasShaderParameterMarkup));
+        IReadOnlyList<string> privateIncludeDirectories, SourceTreeSnapshot? snapshot = null) =>
+        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories, HeaderMarks.ShaderParameters, snapshot ?? new());
 
     /// <summary>
     /// moduleDirectory(절대 경로) 안의 include 디렉터리에서 리플렉션 헤더를 찾는다. 반환 목록은 철자 순서다. 없는 디렉터리는 건너뛴다.
+    /// snapshot을 주면 그 기억으로 읽는다(같은 트리를 여러 번 찾을 때). 생략하면 이 호출에서 새로 읽는다.
     /// </summary>
     public static IReadOnlyList<ReflectionHeader> Discover(string moduleDirectory, IReadOnlyList<string> publicIncludeDirectories,
-        IReadOnlyList<string> privateIncludeDirectories) =>
-        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories, path => FileHasMarkup(path, MarkupTails, HasMarkup));
+        IReadOnlyList<string> privateIncludeDirectories, SourceTreeSnapshot? snapshot = null) =>
+        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories, HeaderMarks.Reflection, snapshot ?? new());
 
     private static IReadOnlyList<ReflectionHeader> DiscoverMatching(string moduleDirectory, IReadOnlyList<string> publicIncludeDirectories,
-        IReadOnlyList<string> privateIncludeDirectories, Func<string, bool> marked)
+        IReadOnlyList<string> privateIncludeDirectories, HeaderMarks wanted, SourceTreeSnapshot snapshot)
     {
         string module = Path.GetFullPath(moduleDirectory);
+        return snapshot.Search([nameof(DiscoverMatching), wanted.ToString(), module, .. publicIncludeDirectories.Select(Path.GetFullPath), "",
+            .. privateIncludeDirectories.Select(Path.GetFullPath)],
+            () => DiscoverIn(module, publicIncludeDirectories, privateIncludeDirectories, wanted, snapshot));
+    }
+
+    private static IReadOnlyList<ReflectionHeader> DiscoverIn(string module, IReadOnlyList<string> publicIncludeDirectories,
+        IReadOnlyList<string> privateIncludeDirectories, HeaderMarks wanted, SourceTreeSnapshot snapshot)
+    {
         var seen = new HashSet<string>(PathComparer);
         var found = new List<ReflectionHeader>();
         foreach ((IReadOnlyList<string> directories, bool isPrivate) in new[] { (publicIncludeDirectories, false), (privateIncludeDirectories, true) })
         {
             foreach (string directory in directories.Select(Path.GetFullPath))
             {
-                if (!IsInside(directory, module) || !Directory.Exists(directory))
+                if (!IsInside(directory, module) || snapshot.Directory(directory) is null)
                 {
                     continue;
                 }
 
-                foreach (string full in Headers(directory, []))
+                foreach (string full in Headers(directory, [], snapshot))
                 {
-                    if (!seen.Add(full) || !marked(full))
+                    if (!seen.Add(full) || (snapshot.Marks(full, ReadMarks) & wanted) == 0)
                     {
                         continue;
                     }
@@ -121,10 +129,12 @@ public static class ReflectionHeaderScan
     /// 빌드가 찾지도 않으므로(조용히 빠진다) 빌드가 거부한다(1.10절). 모듈 시험·빌드 출력·외부 라이브러리 폴더(<see cref="SkippedFolders"/>)와
     /// excluded(모듈 폴더 안의 다른 모듈 폴더)에는 들어가지 않는다.
     /// </summary>
-    public static IReadOnlyList<string> MarkedOutside(string moduleDirectory, IEnumerable<string> scanned, IEnumerable<string> excluded)
+    public static IReadOnlyList<string> MarkedOutside(string moduleDirectory, IEnumerable<string> scanned, IEnumerable<string> excluded,
+        SourceTreeSnapshot? snapshot = null)
     {
+        snapshot ??= new();
         string root = Path.GetFullPath(moduleDirectory);
-        if (!Directory.Exists(root))
+        if (snapshot.Directory(root) is null)
         {
             return [];
         }
@@ -136,26 +146,32 @@ public static class ReflectionHeaderScan
             return [];
         }
 
-        return [.. Headers(root, skipped).Where(path => FileHasMarkup(path, MarkupTails, HasMarkup)).Order(StringComparer.Ordinal)];
+        return snapshot.Search<string>([nameof(MarkedOutside), root, .. skipped],
+            () => [.. Headers(root, skipped, snapshot).Where(path => (snapshot.Marks(path, ReadMarks) & HeaderMarks.Reflection) != 0)
+                .Order(StringComparer.Ordinal)]);
     }
 
-    // path(헤더 파일)에 표지가 있는가다. 파일을 byte로 읽어 표지 낱말(ROCKS_ + tails의 하나)이 없으면 문자열로 바꾸지 않고 거짓이다 —
+    // path(헤더 파일)의 표지다. 파일을 byte로 한 번 읽어 두 종류를 함께 판정한다. 표지 낱말(ROCKS_ + 꼬리)이 없으면 문자열로 바꾸지 않는다 —
     // 대부분의 헤더가 여기서 끝난다(no-op 빌드가 모든 헤더를 훑는다, Docs/Design/BuildReuse 9.2절). 낱말이 있으면
     // File.ReadAllText와 같은 해석(UTF-8, BOM 감지)으로 원문을 만들어 text 판정(textMarked)을 부른다. UTF-16·UTF-32 BOM 파일은 byte로
     // 거르지 않는다.
-    private static bool FileHasMarkup(string path, string[] tails, Func<string, bool> textMarked)
+    private static HeaderMarks ReadMarks(string path)
     {
         byte[] bytes = File.ReadAllBytes(path);
         ReadOnlySpan<byte> head = bytes;
         bool wide = head.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) || head.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ||
             head.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]);
-        if (!wide && !ContainsWord(bytes, tails))
+        bool reflection = wide || ContainsWord(bytes, MarkupTails);
+        bool shaderParameters = wide || ContainsWord(bytes, ShaderParameterTails);
+        if (!reflection && !shaderParameters)
         {
-            return false;
+            return HeaderMarks.None;
         }
 
         using var reader = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return textMarked(reader.ReadToEnd());
+        string text = reader.ReadToEnd();
+        return (reflection && HasMarkup(text) ? HeaderMarks.Reflection : HeaderMarks.None) |
+            (shaderParameters && HasShaderParameterMarkup(text) ? HeaderMarks.ShaderParameters : HeaderMarks.None);
     }
 
     // bytes에 ROCKS_ 뒤로 tails의 하나가 이어지는 자리가 있는가다.
@@ -194,26 +210,31 @@ public static class ReflectionHeaderScan
     }
 
     // directory 아래의 .h 파일이다(절대 경로). skipped 디렉터리, SkippedFolders 이름의 폴더, 디렉터리 링크에는 들어가지 않는다.
-    private static IEnumerable<string> Headers(string directory, string[] skipped)
+    private static IEnumerable<string> Headers(string directory, string[] skipped, SourceTreeSnapshot snapshot)
     {
         var pending = new Stack<string>([directory]);
         while (pending.Count != 0)
         {
             string current = pending.Pop();
-            foreach (string file in Directory.EnumerateFiles(current))
+            // 목록을 읽은 뒤 사라진 하위 디렉터리에는 헤더가 없다.
+            if (snapshot.Directory(current) is not SourceDirectory listing)
+            {
+                continue;
+            }
+
+            foreach (string file in listing.Files)
             {
                 if (file.EndsWith(HeaderExtension, StringComparison.Ordinal))
                 {
-                    yield return Path.GetFullPath(file);
+                    yield return Path.GetFullPath(Path.Join(current, file));
                 }
             }
 
-            foreach (string child in Directory.EnumerateDirectories(current))
+            foreach (SourceSubdirectory child in listing.Directories)
             {
-                string full = Path.GetFullPath(child);
+                string full = Path.GetFullPath(Path.Join(current, child.Name));
                 // 디렉터리 링크(symlink·junction)에는 들어가지 않는다 — 같은 헤더를 두 경로로 찾거나 순환하지 않게.
-                bool link = (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0;
-                if (!link && !SkippedFolders.Contains(Path.GetFileName(full)) && !skipped.Any(skip => IsInside(full, skip)))
+                if (!child.Link && !SkippedFolders.Contains(child.Name) && !skipped.Any(skip => IsInside(full, skip)))
                 {
                     pending.Push(full);
                 }

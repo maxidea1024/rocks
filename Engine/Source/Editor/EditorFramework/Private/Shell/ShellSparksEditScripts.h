@@ -1,7 +1,5 @@
 #pragma once
 
-#include "SparksProgramChange.h"
-
 #include "ShellSparksLevelContext.h"
 #include "ShellTryoutSparks.h"
 
@@ -12,6 +10,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Shell/SparksProgramChange.h>
 #include <Localization/Text.h>
 
 namespace rocks {

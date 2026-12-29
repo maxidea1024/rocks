@@ -1,6 +1,6 @@
 #pragma once
 
-#include "AnimationBlendClipProblem.h"
+#include "../AnimationClipProblem.h"
 
 #include <Animation/Blend/AnimationBlendValidation.h>
 #include <Core/Error.h>
@@ -16,7 +16,7 @@ namespace rocks::editor {
 Text AnimationBlendIssueText(const AnimationBlendDiagnostic& issue) noexcept;
 
 // 클립을 놓을 수 없는 까닭이다. None이면 빈 Text다.
-Text AnimationBlendClipProblemText(AnimationBlendClipProblem problem) noexcept;
+Text AnimationBlendClipProblemText(AnimationClipProblem problem) noexcept;
 
 // 클립의 패키지를 열지 못했다.
 Text AnimationBlendClipNotOpenedText() noexcept;

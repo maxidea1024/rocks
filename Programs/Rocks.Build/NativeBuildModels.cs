@@ -832,6 +832,10 @@ public sealed record NativeBuildRequest
     // 존재를 요구하지 않는다. BuildAsync는 받지 않는다(IdePlanner.Plan만 쓴다).
     public NativePlanMode PlanMode { get; init; } = NativePlanMode.Build;
 
+    // 여러 계획이 함께 쓰는 소스 트리 기억이다(Docs/Design/ProjectFiles.ko.md 8.1절). null이면 계획이 소스를 직접 읽는다. 빌드는 주지 않는다 —
+    // 빌드하는 동안 바뀐 소스를 보지 못한다.
+    public SourceTreeSnapshot? Snapshot { get; init; }
+
     // ISPC 컴파일러다(Docs/Design/BuildTargets 3.12절 BD45). null이면 빌드 엔진이 ISPC 원본을 가진 모듈이 있을 때만 찾는다
     // (IspcTools.DiscoverAsync — ROCKS_ISPC, 그다음 기본 위치). 시험은 직접 넣는다. IDE 계획은 쓰지 않는다.
     public IspcTool? Ispc { get; init; }

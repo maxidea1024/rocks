@@ -242,6 +242,7 @@ bool GlobalDistanceFieldComparer::PackTerrains(uint32 clipmap) noexcept {
 
 uint32
 GlobalDistanceFieldComparer::HitTerrains(uint32 clipmap, const Vec3d& position, double reach,
+                                         bool forCards,
                                          TerrainHit (&hits)[MaxTerrainBatches]) const noexcept {
     // 이만큼(voxel) 옮긴 네 점의 거리가 이보다 많이 다르면 그 자리에서 튄다.
     constexpr double Nudge = 0.02;
@@ -268,7 +269,8 @@ GlobalDistanceFieldComparer::HitTerrains(uint32 clipmap, const Vec3d& position, 
         TerrainHit& hit = hits[count - 1];
         const double gap = GapToBox(position, entry.bounds);
         const bool tied = math::Abs(gap - reach) < ReachTie * voxel;
-        if (hit.found || (gap >= reach && !tied)) {
+        if (hit.found || !(forCards ? entry.hasCard : entry.inDistanceField) ||
+            (gap >= reach && !tied)) {
             continue;
         }
 
@@ -329,7 +331,7 @@ GlobalDistanceFieldComparer::Evaluate(uint32 clipmap, const Vec3d& position) con
     }
 
     TerrainHit hits[MaxTerrainBatches];
-    const uint32 hitCount = HitTerrains(clipmap, position, influence, hits);
+    const uint32 hitCount = HitTerrains(clipmap, position, influence, false, hits);
     for (uint32 index = 0; index < hitCount; ++index) {
         const TerrainHit& hit = hits[index];
         out.torn = out.torn || hit.torn;
@@ -431,7 +433,11 @@ void GlobalDistanceFieldComparer::ComparePage(uint32 clipmap, uint32 layer, cons
     if (allocated) {
         const bool marked = (entry & render::GlobalDistanceFieldPageCoverageBit) != 0;
         // 메시를 합칠 때 적은 bit는 지형이 coverage를 채워도 남는다.
-        const bool filled = marked && !pageTerrains_.IsEmpty();
+        bool filled = false;
+        for (const uint32 index : pageTerrains_) {
+            filled = filled || (marked && terrains_[index].inDistanceField);
+        }
+
         counts.wrongCoverageBits += marked == partlyCovered || filled ? 0u : 1u;
     }
 
@@ -522,7 +528,7 @@ bool GlobalDistanceFieldComparer::ObjectCellMatches(uint32 clipmap, const Vec3d&
     }
 
     TerrainHit hits[MaxTerrainBatches];
-    const uint32 hitCount = HitTerrains(clipmap, position, farthest, hits);
+    const uint32 hitCount = HitTerrains(clipmap, position, farthest, true, hits);
     for (uint32 index = 0; index < hitCount; ++index) {
         const TerrainHit& hit = hits[index];
         if (hit.torn) {

@@ -198,6 +198,32 @@ TEST(GraphView_CommentRename) {
     CHECK(canvas.RenamingComment() == Guid{} && comment.TextIs(InnerComment, "Core"));
 }
 
+// 조합하던 글자와 손대지 않은 칸의 규칙은 노드와 같다.
+TEST(GraphView_CommentRenameComposedAndUntouched) {
+    CommentBench comment;
+    REQUIRE(comment.ok && comment.UseTextInput());
+    GraphCanvas& canvas = comment.Canvas();
+    REQUIRE(canvas.RenameComment(InnerComment) && comment.bench.Paint());
+    REQUIRE(comment.Compose(canvas.CommentRenameBox()));
+    REQUIRE(comment.Click(CommentEmptyPoint));
+    CHECK(canvas.RenamingComment() == Guid{} && comment.TextIs(InnerComment, "xyz"));
+    REQUIRE(comment.Undo() && comment.TextIs(InnerComment, "Inner"));
+    REQUIRE(canvas.RenameComment(InnerComment) && comment.bench.Paint());
+    REQUIRE(comment.Compose(canvas.CommentRenameBox()));
+    REQUIRE(canvas.RenameComment(OuterComment) && comment.bench.Paint());
+    CHECK(comment.TextIs(InnerComment, "xyz"));
+    // 칸이 이미 초점을 갖고 있어도 새 글 전체를 고른다.
+    REQUIRE(canvas.CommentRenameBox() != nullptr);
+    CHECK(canvas.CommentRenameBox()->Editor().SelectedText() == "Outer");
+
+    // 칸이 열린 동안 되돌리면 글이 바뀐다. 손대지 않은 칸은 그 글을 되돌리지 않는다.
+    REQUIRE(canvas.RenameComment(InnerComment) && comment.bench.Paint());
+    REQUIRE(comment.Undo());
+    REQUIRE(comment.TextIs(InnerComment, "Inner") && canvas.RenamingComment() == InnerComment);
+    REQUIRE(comment.Click(CommentEmptyPoint));
+    CHECK(canvas.RenamingComment() == Guid{} && comment.TextIs(InnerComment, "Inner"));
+}
+
 // 고치는 도중에 그래프를 바꾸면 확정하고, 주석이 사라지면 버린다. 고칠 수 없으면 열리지 않는다.
 TEST(GraphView_CommentRenameInterrupted) {
     CommentBench comment;
@@ -271,9 +297,11 @@ TEST(GraphView_CommentRenameKeyText) {
     REQUIRE(canvas.RenamingComment() == created);
     REQUIRE(comment.Type("c") && comment.Type("c"));
     CHECK(canvas.CommentRenameBox()->Editor().GetText() == "Comment");
+    CHECK(!canvas.CommentRenameBox()->Editor().AllowsInputMethod());
     REQUIRE(comment.bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::C)));
     REQUIRE(comment.Type("cd"));
     CHECK(canvas.CommentRenameBox()->Editor().GetText() == "cd");
+    CHECK(canvas.CommentRenameBox()->Editor().AllowsInputMethod());
     REQUIRE(comment.Press(input::Key::Enter));
     CHECK(comment.TextIs(created, "cd"));
 

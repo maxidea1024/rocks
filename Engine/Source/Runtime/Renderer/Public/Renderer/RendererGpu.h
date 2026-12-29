@@ -4088,9 +4088,13 @@ private:
     Result<void> AddPathTracingVoxelGrid(const SceneGpuFrame& frame, const RenderViewResult& view,
                                          const RayHitContext& context,
                                          PathTracingInputs& inputs) noexcept;
-    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
-    uint64 PathTracingVoxelGridContents(graphics::Device& device,
+    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되거나 그
+    // 텍스처의 mip 수가 달라지면 바뀐다.
+    uint64 PathTracingVoxelGridContents(const SceneGpuFrame& frame,
                                         const HeterogeneousVolumeVoxelGrid& grid) noexcept;
+    // 광원 함수 atlas에 그리는 머티리얼들의 지문이다. 셰이더가 준비되거나 그 텍스처의 mip 수가
+    // 달라지면 바뀐다.
+    uint64 PathTracingLightFunctionContents(const SceneGpuFrame& frame) noexcept;
     // 경로가 걷는 구름의 머티리얼을 부른다(13.9절).
     class PathTracingClouds;
     // 누적을 이을지 정하는 이번 프레임의 값이다. clouds는 구름을 걸을 수 있을 때만 있다.

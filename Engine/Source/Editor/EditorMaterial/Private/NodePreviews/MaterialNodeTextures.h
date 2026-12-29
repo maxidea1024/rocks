@@ -8,8 +8,9 @@ namespace rocks::editor {
 
 // 창 하나의 노드 그림이 쓰는 텍스처다. 같은 텍스처를 쓰는 그림은 UI 텍스처 하나를 나눠 쓴다.
 //
-// 텍스처가 새 판으로 바뀌면 Update가 새 id로 다시 잇고 참을 돌려준다. 앞 id를 쓰는 브러시를 모두
-// 새로 만든 뒤 ReleaseRetired로 앞 것을 놓는다.
+// 텍스처가 새 판으로 바뀌거나 더 큰 mip이 올라오면 Update가 새 id로 다시 잇고 참을 돌려준다.
+// 보이던 텍스처를 더는 그릴 수 없으면(CPU 전용으로 다시 저장) id를 비우고 Failed로 둔 뒤 참을
+// 돌려준다. 앞 id를 쓰는 브러시를 모두 새로 만든 뒤 ReleaseRetired로 앞 것을 놓는다.
 //
 // 사용 예:
 //   (void)textures.Hold(id);
@@ -33,7 +34,8 @@ public:
     // Hold 한 번을 되돌린다. 마지막이면 다음 ReleaseRetired가 놓는다.
     void Drop(AssetId texture) noexcept;
 
-    // 올라온 텍스처를 잇는다. 이미 쓰던 id가 바뀌었으면 참이다.
+    // 올라온 텍스처를 잇는다. 이미 쓰던 id가 바뀌었으면 참이고, 그러면 다음 Update 앞에
+    // ReleaseRetired를 부른다.
     bool Update() noexcept;
     // Update가 할 일이 있는가다.
     bool NeedsUpdate() const noexcept;
@@ -50,6 +52,7 @@ private:
         uint32 users = 0;
         MaterialNodeTextureState state = MaterialNodeTextureState::Waiting;
         render::RenderHandle handle{};
+        uint32 baseMip = 0;
         ui::UiTextureId texture = ui::NoUiTexture;
     };
 

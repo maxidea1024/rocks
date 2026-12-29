@@ -133,11 +133,14 @@ CreateWarpTexture(Allocator& allocator, graphics::Device& device, const WarpText
     // 장치 배치도 mip 순, slice(깊이) 순, 행 우선이라 순서를 바꾸지 않는다.
     Array<float> values(allocator);
     const uint32 channels = description.singleChannel ? 1 : ColorChannels;
-    if (auto reserved = values.TryReserve(texels.texels.Size() * channels); !reserved) {
+    const usize first = texels.mips[description.missingMips].firstTexel;
+    const Span<const LinearColor> uploaded =
+        texels.texels.View().Slice(first, texels.texels.Size() - first);
+    if (auto reserved = values.TryReserve(uploaded.Size() * channels); !reserved) {
         return Result<graphics::TextureHandle>::Failure(reserved.Error());
     }
 
-    for (const LinearColor& texel : texels.texels) {
+    for (const LinearColor& texel : uploaded) {
         const float components[ColorChannels] = {texel.r, texel.g, texel.b, texel.a};
         for (uint32 channel = 0; channel < channels; ++channel) {
             (void)values.TryPushBack(components[channel]);
@@ -146,12 +149,12 @@ CreateWarpTexture(Allocator& allocator, graphics::Device& device, const WarpText
 
     graphics::TextureDesc desc;
     desc.dimension = DimensionOf(description.kind);
-    desc.width = description.sizeX;
-    desc.height = description.sizeY;
-    desc.depth = description.depth;
+    desc.width = math::Max(description.sizeX >> description.missingMips, 1u);
+    desc.height = math::Max(description.sizeY >> description.missingMips, 1u);
+    desc.depth = math::Max(description.depth >> description.missingMips, 1u);
     desc.arraySize = description.layers;
     desc.format = FormatOf(description);
-    desc.mipLevels = description.mips;
+    desc.mipLevels = description.mips - description.missingMips;
     desc.sampler.filter = static_cast<graphics::Filter>(description.filter);
     desc.sampler.addressU = static_cast<graphics::AddressMode>(description.address);
     desc.sampler.addressV = desc.sampler.addressU;

@@ -10,6 +10,16 @@ TEST(Harness_SeedIsAccessible) {
     CHECK(test::CurrentSeed() == first);
 }
 
+TEST(Harness_IsRegistered) {
+    // 등록된 이름은 참, 없는 이름·앞부분만 같은 이름·null·빈 이름은 거짓이다.
+    CHECK(rocks::test::IsRegistered("Harness_IsRegistered"));
+    CHECK(rocks::test::IsRegistered("Harness_SeedIsAccessible"));
+    CHECK(!rocks::test::IsRegistered("Harness_IsRegistere"));
+    CHECK(!rocks::test::IsRegistered("Harness_NoSuchTest"));
+    CHECK(!rocks::test::IsRegistered(nullptr));
+    CHECK(!rocks::test::IsRegistered(""));
+}
+
 TEST(Diagnostics_BoundedCaptureReportsLoss) {
     LogBuffer buffer;
     for (usize i = 0; i < LogBuffer::Capacity; ++i) {

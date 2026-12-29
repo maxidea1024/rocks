@@ -1089,6 +1089,22 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
     }
 }
 
+void PlumeWorldSubsystem::OnFrameEnd(World& world, const TickContext& context) noexcept {
+    static_cast<void>(world);
+    static_cast<void>(context);
+    if (cleanedUp_ || !host_) {
+        return;
+    }
+
+    // 프레임 끝에는 호스트 Tick·알림이 없다. 실패하면 남은 일은 다음 앞 tick이 한다.
+    if (auto ran = host_->RunPortFrameEnd(); !ran && !frameEndWarned_) {
+        frameEndWarned_ = true;
+        Log::Warning(LogEnginePlume,
+                     "Plume port frame end did not run ({Error}); the next tick finishes the work",
+                     ErrorCodeName(ran.Error()));
+    }
+}
+
 void PlumeWorldSubsystem::OnTickFunction(World& world, uint8 function,
                                          const TickContext& context) noexcept {
     static_cast<void>(world);

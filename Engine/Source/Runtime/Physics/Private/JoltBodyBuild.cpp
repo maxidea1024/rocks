@@ -1284,6 +1284,19 @@ JPH::uint64 ElementUserDataAt(const JPH::Shape& shape, const JPH::SubShapeID& su
     return 0;
 }
 
+JPH::TransformedShape LeafTransformedShapeAt(const JPH::TransformedShape& root,
+                                             JPH::SubShapeID& subShape) noexcept {
+    JPH::TransformedShape leaf = root;
+    while (leaf.mShape->GetType() == JPH::EShapeType::Compound ||
+           leaf.mShape->GetType() == JPH::EShapeType::Decorated) {
+        JPH::SubShapeID rest;
+        leaf = leaf.GetSubShapeTransformedShape(subShape, rest);
+        subShape = rest;
+    }
+
+    return leaf;
+}
+
 Vec3d PrincipalInertia(const JPH::Mat44& inertia) noexcept {
     // UE처럼 kg·cm²로 판정한다(대각합 하한이 절대값이다).
     double tensor[3][3];

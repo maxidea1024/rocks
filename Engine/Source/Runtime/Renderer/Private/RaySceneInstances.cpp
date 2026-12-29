@@ -510,7 +510,40 @@ Result<void> RaySceneInstances::RequestHits(const RenderScene& scene,
     return Result<void>::Success();
 }
 
+// 메시의 테이블은 장면이 함께 쓴다. 고른 구획의 차례와 범위는 다른 view의 카메라에도 따르므로,
+// 늘기만 하는 번호의 가장 큰 값만 본다. 지형의 테이블은 view의 것이라 그 view의 지문에만 섞는다.
+// 그러지 않으면 다른 view가 움직일 때마다 멈춰 있는 경로 추적 view가 누적을 다시 시작한다.
+void RaySceneInstances::UpdateOpacityContents(const RayOpacityCache& opacity) noexcept {
+    for (RaySceneViewInstances& view : views_) {
+        view.opacityContents = 0;
+    }
+
+    for (const RayMaskedRecord& masked : maskedRecords_) {
+        const RayOpacitySlot* const table = opacity.FindReady(masked.opacity);
+        if (table == nullptr) {
+            continue;
+        }
+
+        if (table->key.view.IsNull()) {
+            meshTexturesSerial_ = math::Max(meshTexturesSerial_, table->texturesSerial);
+            continue;
+        }
+
+        for (RaySceneViewInstances& view : views_) {
+            if (view.view == table->key.view) {
+                view.opacityContents = HashCombine(
+                    HashCombine(view.opacityContents, table->readyStamp), table->texturesSerial);
+            }
+        }
+    }
+
+    for (RaySceneViewInstances& view : views_) {
+        view.opacityContents = HashCombine(view.opacityContents, meshTexturesSerial_);
+    }
+}
+
 Result<void> RaySceneInstances::ApplyOpacity(const RayOpacityCache& opacity) noexcept {
+    UpdateOpacityContents(opacity);
     if (maskedRecords_.IsEmpty()) {
         return Result<void>::Success();
     }

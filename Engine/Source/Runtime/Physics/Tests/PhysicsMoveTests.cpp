@@ -235,6 +235,31 @@ TEST(PhysicsMove_InitialOverlapDirection) {
     CHECK(scene.X(stuck) == Overlapping);
 }
 
+// 벽에 맞닿은 상자는 벽에서 떠난다. 벽을 따라가는 이동이 막히면 법선은 벽의 것이다(sweep을 마주
+// 보는 방향이 아니다 — 4.5.3절).
+TEST(PhysicsMove_LeavesTouchingWall) {
+    constexpr double AwayDistance = 50.0;
+    constexpr double NormalTolerance = 5.0e-3;
+    const Vec3d awayFromWall(-1.0, 0.0, 0.0);
+    MoveWorld scene;
+    REQUIRE(scene.started);
+    scene.Box(WallX);
+    const ObjectHandle mover = scene.Box(WallX - 2.0 * BoxHalf);
+    HitResult hit;
+    auto moved = scene.Move(mover, Vec3d(0.0, AwayDistance, 0.0), true, &hit);
+    REQUIRE(moved);
+    CHECK(moved.Value() == !hit.blockingHit);
+    CHECK(!hit.blockingHit || (hit.normal - awayFromWall).Length() <= NormalTolerance);
+
+    const double start = scene.X(mover);
+    hit = HitResult{};
+    moved = scene.Move(mover, awayFromWall * AwayDistance, true, &hit);
+    REQUIRE(moved);
+    CHECK(moved.Value());
+    CHECK(!hit.blockingHit);
+    CHECK(math::Abs(scene.X(mover) - (start - AwayDistance)) <= MoveTolerance);
+}
+
 // hit 발행(UE DispatchBlockingHit): 자기 Actor가 먼저(selfMoved 참, 맞은 면 법선), 그다음 상대
 // Actor(selfMoved 거짓, 뒤집은 법선)다.
 TEST(PhysicsMove_HitDispatchOrder) {

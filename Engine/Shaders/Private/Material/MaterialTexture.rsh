@@ -7,6 +7,8 @@
 //   const float4 m7 = MaterialUnpackNormalMap(MaterialSample2D(MaterialTexture0, MaterialTexture0Sampler, m5));
 #pragma once
 
+#include "/Engine/Shared/TextureResidentMip.h"
+
 // decal 샘플을 mip 0으로 읽는 형식인가(UE Texture2DSample_Decal의 METAL_ES3_1_PROFILE·
 // COMPILER_GLSL_ES3_1 — 형식 정의가 켠다).
 #ifndef MATERIAL_DECAL_SAMPLE_LEVEL_ZERO
@@ -26,6 +28,59 @@
 #ifndef MATERIAL_FORCE_TEXTURE_MIP
 #define MATERIAL_FORCE_TEXTURE_MIP 0
 #endif
+
+// 화면 미분 대신 세 점에서 계산한 기울기로 표본하는가(광선 추적과 Polyte — MaterialSystem 7.9절)와, 그
+// 가운데 변위 함수만 그렇게 하는가다. 이 파일을 먼저 읽는 셰이더가 있어 기본값을 여기에도 둔다.
+#ifndef MATERIAL_ANALYTIC_DERIVATIVES
+#define MATERIAL_ANALYTIC_DERIVATIVES 0
+#endif
+#ifndef MATERIAL_DISPLACEMENT_DERIVATIVES
+#define MATERIAL_DISPLACEMENT_DERIVATIVES 0
+#endif
+
+#if MATERIAL_FORCE_TEXTURE_MIP && MATERIAL_DISPLACEMENT_DERIVATIVES
+#error "MATERIAL_FORCE_TEXTURE_MIP reads a bias as a mip, but MATERIAL_DISPLACEMENT_DERIVATIVES reads it as a scale"
+#endif
+
+// 원본의 mip을 상주한 장치 텍스처의 mip으로 바꾼다(Docs/Design/TextureStreaming 5.8.1절). 생성 원문이
+// 부른다. size는 상수 블록에 있는 원본의 크기, mip은 원본의 mip이다. 배열의 slice 수는 mip이
+// 올라가도 줄지 않으므로 크기로 세지 않는다.
+float MaterialResidentTextureMip(Texture2D t, float2 size, float mip) {
+    uint width;
+    uint height;
+    t.GetDimensions(width, height);
+    return TextureResidentMip2D(size.x, size.y, width, height, mip);
+}
+
+float MaterialResidentTextureMip(Texture2DArray t, float3 size, float mip) {
+    uint width;
+    uint height;
+    uint slices;
+    t.GetDimensions(width, height, slices);
+    return TextureResidentMip2D(size.x, size.y, width, height, mip);
+}
+
+float MaterialResidentTextureMip(Texture3D t, float3 size, float mip) {
+    uint width;
+    uint height;
+    uint depth;
+    t.GetDimensions(width, height, depth);
+    return TextureResidentMip3D(size.x, size.y, size.z, width, height, depth, mip);
+}
+
+// 노드가 정한 mip bias다. bias를 mip으로 읽는 셰이더(MATERIAL_FORCE_TEXTURE_MIP)에서만 바꾼다. 분석
+// 기울기를 쓰는 셰이더는 bias를 기울기의 배율로 쓰므로 받은 값 그대로다.
+#if MATERIAL_FORCE_TEXTURE_MIP && !MATERIAL_ANALYTIC_DERIVATIVES
+#define MATERIAL_RESIDENT_TEXTURE_BIAS(t, size, bias) MaterialResidentTextureMip(t, size, bias)
+#else
+#define MATERIAL_RESIDENT_TEXTURE_BIAS(t, size, bias) bias
+#endif
+
+float MaterialResidentTextureBias(Texture2D t, float2 size, float bias) {
+    return MATERIAL_RESIDENT_TEXTURE_BIAS(t, size, bias);
+}
+
+#undef MATERIAL_RESIDENT_TEXTURE_BIAS
 
 // 종류마다 같은 샘플 함수 묶음이다(Texture = HLSL 자원 타입, Name = 함수 이름 조각, Uv·Gradient =
 // 좌표·미분 타입, BiasLevel = 강제 mip일 때 bias 샘플의 mip 식).

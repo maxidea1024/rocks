@@ -13,6 +13,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Materials/SlotHandleHash.h>
 #include <WorldIntegration/Materials/RuntimeMaterialValue.h>
+#include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 namespace rocks::material {
 
@@ -75,12 +76,25 @@ public:
     void DetachStore(const RuntimeMaterialStore& store) noexcept;
 
     // 사용자를 하나 더한다. 첫 사용자면 부모를 요청하고 이미 준비됐으면 바로 사본을 만든다. 오류:
-    // 이은 저장소에 없는 번호 NotFound, 부모 요청 오류, 할당 실패.
-    Result<void> Acquire(RuntimeMaterialId id) noexcept;
+    // 이은 저장소에 없는 번호 NotFound, 부모 요청 오류, 할당 실패. kind는
+    // MaterialRenderCache::Acquire와 같다. Unmeasured인 사용자가 있는 동안 부모도 그 종류로 하나 더
+    // 잡고, 이 머티리얼이 바꾼 텍스처의 모든 mip을 요구한다.
+    Result<void> Acquire(RuntimeMaterialId id,
+                         MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // 사용자를 하나 뺀다. 0이면 사본·텍스처·부모를 모두 놓는다. 그 머티리얼을 렌더러에서 지운
     // packet 뒤의 lane 마커가 도달한 다음에 부른다(보낸 적이 없으면 바로). 모르는 번호는
-    // 무동작이다.
-    void Release(RuntimeMaterialId id) noexcept;
+    // 무동작이다. kind는 Acquire에 준 것이다. 그 종류의 사용자가 없으면 Error 로그를 남기고 빼지
+    // 않는다. 다른 사용자가 남아 있으면 바로 불러도 된다.
+    void Release(RuntimeMaterialId id,
+                 MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
+    // 마지막 ClearTextureChanges 뒤에 쓰는 텍스처(MaterialRenderInfo::textureAssets)나 읽는
+    // 배율(textureScales)이 바뀐 머티리얼이 있는지와, id가 그런지다. 처음 준비된 것도 바뀐 것이다.
+    // 장면이 텍스처의 사용 기록을 고치는 데 쓴다(Docs/Design/TextureStreaming 5.7.4절).
+    bool HasTextureChanges() const noexcept {
+        return hasTextureChanges_;
+    }
+    bool HaveTexturesChanged(RuntimeMaterialId id) const noexcept;
+    void ClearTextureChanges() noexcept;
 
     // 부모·텍스처 준비와 저장소의 새 값을 반영한다. packet을 만드는 중에는 부르지 않는다(desc가
     // 바뀐다).
@@ -210,8 +224,9 @@ private:
     void DropCells(Array<Cell>& cells) noexcept;
     // 렌더러에 있던 옛 배치와 그것으로 만든 보내지 않은 사본을 놓는다.
     void DropKept(Entry& entry) noexcept;
-    // 보이는 텍스처가 새 판으로 바뀐 칸이다. 셰이더와 다른 차원이면 칸을 비운다(부모 텍스처).
-    void RefreshShown(const Entry& entry, const Layout& layout, Cell& cell) noexcept;
+    // 보이는 텍스처가 새 판으로 바뀐 칸이다. 셰이더와 다른 차원이면 칸을 비운다(부모 텍스처). 이
+    // 칸을 그려 둔 가상 텍스처의 페이지를 다시 그려야 하면 참이다.
+    bool RefreshShown(const Entry& entry, const Layout& layout, Cell& cell) noexcept;
     // 준비된 부모의 정보다(열린 항목의 것, 없으면 부모 에셋의 것). 아직 모르면 거짓이다.
     bool FindParent(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
     // 저장소의 새 값과 텍스처의 준비를 배치에 반영한다(record가 null이면 준비만).
@@ -220,7 +235,7 @@ private:
     // 저장소의 텍스처 값을 칸에 옮긴다.
     void SyncCells(Layout& layout, const RuntimeMaterialStore::Record& record) noexcept;
     // 칸이 바라는 텍스처를 보이게 할 수 있으면 바꾼다. 아직 읽는 중이면 참이다.
-    bool ResolveCell(const Entry& entry, Layout& layout, Cell& cell) noexcept;
+    bool ResolveCell(Entry& entry, Layout& layout, Cell& cell) noexcept;
     // layout에 저장소의 값을 넣은 사본을 만든다.
     Result<UniquePtr<Snapshot>> MakeSnapshot(Entry& entry, const Layout& layout,
                                              const RuntimeMaterialStore::Record& record) noexcept;
@@ -231,10 +246,20 @@ private:
     // 쓸 수 없는 cell.wanted를 로그로 알려야 하는가다(같은 문제를 이미 알렸으면 거짓).
     bool ReportsTexture(const Entry& entry, const Layout& layout, const Cell& cell) const noexcept;
     void ReportIgnored(Entry& entry, const RuntimeMaterialValue& value, ErrorCode error) noexcept;
-    Result<void> Hold(const RuntimeMaterialTexture& texture) noexcept;
-    void Drop(const RuntimeMaterialTexture& texture) noexcept;
+    Result<void> Hold(const RuntimeMaterialTexture& texture, TextureUserKind user) noexcept;
+    void Drop(const RuntimeMaterialTexture& texture, TextureUserKind user) noexcept;
+    // 그릴 수 있는 텍스처를 찾는다. 모든 mip이 필요한 텍스처의 큰 mip을 읽지 못했으면 지금 있는
+    // mip이다.
+    bool FindTexture(const RenderTargetRef& texture, TextureUserKind user,
+                     TextureRenderInfo& out) const noexcept;
     void DropSnapshot(UniquePtr<Snapshot>& snapshot) noexcept;
     void ReleaseEntry(Entry& entry) noexcept;
+    // 재지 않는 사용자가 있는지에 맞춰 부모의 사용자와 자기 텍스처의 재지 않는 사용자를 맞춘다.
+    // 메모리가 모자라면 다음 Update에서 다시 한다.
+    void SyncUnmeasured(Entry& entry) noexcept;
+    Result<void> CountUnmeasured(Entry& entry) noexcept;
+    // entry가 쓰는 텍스처나 읽는 배율이 바뀌었다고 적는다.
+    void NoteTextureChange(Entry& entry) noexcept;
 
     Allocator& allocator_;
     RenderSceneResources& resources_;
@@ -242,6 +267,9 @@ private:
     HashMap<RuntimeMaterialId, UniquePtr<Entry>> entries_;
     HashMap<SlotHandle, LaneTexture, SlotHandleHash> laneUsers_;
     bool laneContentChanged_ = false;
+    // Entry::textureChangeSerial이 이 값인 머티리얼의 텍스처가 바뀌었다.
+    uint64 textureChangeSerial_ = 1;
+    bool hasTextureChanges_ = false;
     uint32 unmarkedRetired_ = 0;
     // 놓을 목록에 있는 사본 수다.
     uint32 retiredCount_ = 0;

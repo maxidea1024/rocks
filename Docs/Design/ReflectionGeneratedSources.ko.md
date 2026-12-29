@@ -1,6 +1,6 @@
 # 리플렉션 생성 소스 설계
 
-기준일: 2026-12-07, 개정 8. 메타 컴파일러가 내는 리플렉션 코드를 둘로 나눈다.
+기준일: 2026-12-30, 개정 9. 메타 컴파일러가 내는 리플렉션 코드를 둘로 나눈다.
 - **생성 헤더**(`X.generated.h`): 선언, 컴파일 타임 형질, 작은 inline 함수만 둔다.
 - **생성 소스**(`X.generated.cpp`): 스키마 표, 필드 연산 표, 등록 함수 같은 본문을 둔다. 모듈이 한 번만 컴파일한다.
 
@@ -222,6 +222,11 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)의 Unre
 - 도구 빌드 ID: 생성 소스는 다른 소스와 같이 action 입력이다. 생성 내용에 호스트 경로를 넣지 않는 지금 규칙이 생성 소스에도 적용된다.
 - `compile_commands.json`에 생성 소스 항목이 들어간다. 정책 감사는 생성 헤더와 같은 규칙으로 생성 소스를 건너뛴다.
 - **MetaCompiler 인자는 응답 파일로 넘긴다**(개정 6, 2026-11-26). 헤더마다 `--input`·`--include` 쌍이 붙어, 헤더가 200개 가까운 모듈(MaterialSchema 노드 속성 — MaterialSystem 19.13절)은 Windows 명령줄 상한(32,767자)을 넘는다. `MetadataRunner`가 인자를 stage의 `<모듈>.metacompiler.rsp`(한 줄에 인자 하나, UTF-8 — 모듈 출력 루트 밖이라 `--check`의 남는 파일 검사와 게시에 섞이지 않는다)에 쓰고 `dotnet <MetaCompiler> @<경로>`로 부른다. MetaCompiler는 인자가 `@<경로>` 하나면 그 줄들을 인자로 쓴다. 경로·인자에 줄바꿈이 없으므로 따옴표 규칙이 필요 없다. 버린 대안은 모듈을 쪼개는 것(구조를 도구 한계에 맞추는 우회)과 길이가 넘을 때만 파일을 쓰는 것(경로가 둘이 되어 한쪽이 덜 시험된다)이다.
+- **셰이더 파라미터 단계도 같은 방식이다**(개정 9, 2026-12-30). 이 단계만 인자를 명령줄로 넘기고 있었다. include 디렉터리 수는 헤더 수와 상관없이 의존 모듈 수만큼 늘고 그 길이는 작업 폴더의 깊이에 비례하므로, 깊은 폴더에서 의존이 많은 모듈(SandboxSource 타깃)은 프로세스를 시작하지도 못했다.
+  - `ShaderParameterRunner`가 `<out>/Metadata/<모듈>.shader-parameters.rsp`에 쓴다. 단계 key의 인자 digest는 파일 경로가 아니라 펼친 인자로 만든다([빌드 결과 재사용](BuildReuse/02-MetadataIncremental.ko.md) 2.3절).
+  - MetaCompiler는 `@<경로>`를 명령을 가르기 전에 펼친다. 그래서 어느 명령이든 파일로 받는다. `serve`가 받지 않는 명령(`shader-parameters`)은 파일로 와도 거절한다.
+  - 파일은 빌드 도구의 함수 하나(`MetadataActions.WriteResponseFile`)가 쓴다. 비었거나 줄바꿈이 든 인자는 이 형식으로 나타낼 수 없으므로 오류다. 조용히 빠지면 뒤 인자의 짝이 어긋난다.
+  - MetaCompiler가 부르는 clang도 같은 include 목록을 받는다. `ClangInvocation`은 명령줄이 호스트 한도를 넘을 때만 clang의 응답 파일로 넘긴다. native compile과 같은 판정(`ResponseFile.ExceedsHostLimit`)이다.
 - **모듈 메타 생성의 시간 제한은 멈춤을 끊는 장치다**(개정 7, 2026-11-27). 제한은 `MetadataRunner.MetaCompilerModuleTimeout`(20분)이다. 성능 예산이 아니라, MetaCompiler나 Clang이 멈췄을 때 빌드를 끝내기 위한 값이다. 전에는 숫자 3분이 박혀 있었다. 헤더 211개인 MaterialSchema를 여러 세션이 동시에 빌드해 CPU가 100%인 기계에서 돌리면, 메타 생성이 3분을 넘겨 `Process/pipe deadline expired`로 Commandlet 빌드가 세 번 연속 실패했다. 빌드 자체의 결함은 아니었다. 모듈 크기와 기계 부하에 따라 정상 시간이 몇 배까지 달라지므로, 검사 단계의 제한(meta 30분·그 밖 10분, `Program.cs`)과 같은 성격으로 넉넉히 둔다. 버린 대안: 모듈을 쪼개 시간을 맞추기(구조를 도구 한계에 맞추는 우회), 헤더 수에 비례한 제한(부하가 지배적이라 헤더 수가 시간을 예측하지 못한다). `ids` 명령의 2분 제한(`RunIdsAsync`)도 같은 이름 있는 상수 규칙으로 `MetaIdsCommandTimeout`(10분)이 된다.
 - 설치 SDK는 생성 헤더만 싣는다. `Source/`는 public include 루트 밖이라 실리지 않고, 생성 소스의 object는 `ModuleOutputs`의 라이브러리로 실린다(`Programs/Rocks.Build.Cli/InstalledSdk.cs:102–116`). `ImportedMetadata`(descriptor·identity 명세)는 그대로다. 소스가 없던 리플렉션 모듈이 SDK에 들어가면 이제 라이브러리도 함께 실린다.
 
@@ -418,3 +423,4 @@ GS0·GS1 측정 조건(2026-11-20): 같은 장비에서 두 commit을 각각 내
 | 6 | 2026-11-26 | 6.3절: MetaCompiler 인자를 응답 파일(stage의 `<모듈>.metacompiler.rsp`, `@<경로>`)로 넘긴다. 헤더가 많은 모듈이 Windows 명령줄 상한을 넘었다(MaterialSchema MS1b) |
 | 7 | 2026-11-27 | 6.3절: 모듈 메타 생성 시간 제한을 이름 있는 상수 `MetaCompilerModuleTimeout`(20분, 전에는 숫자 3분)으로, `ids` 명령 제한을 `MetaIdsCommandTimeout`(10분, 전에는 2분)으로 바꿨다. 둘 다 멈춤을 끊는 장치이고, 부하가 큰 기계에서 MaterialSchema(헤더 211개) 메타 생성이 3분을 넘겨 Commandlet 빌드가 실패한 것이 계기다. |
 | 8 | 2026-12-07 | 5.5절: 모듈 생성 소스가 의존 모듈의 모듈 생성 헤더를 include하지 않고 `RegisterModuleTypes` 선언을 직접 낸다. import 범위는 도달이고 include 루트는 보임이라, 비공개 의존 쪽 리플렉션 모듈(UiRender → MaterialRuntime → MaterialSchema)이 소비 모듈(UiWorld) 생성 소스에서 헤더를 찾지 못했다 |
+| 9 | 2026-12-30 | 6.3절: 셰이더 파라미터 단계의 인자와, 한도를 넘는 clang 명령도 응답 파일로 넘긴다. 루트가 112자인 작업 폴더에서 SandboxSource의 셰이더 파라미터 단계가 시작하지 못했다 |
