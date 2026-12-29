@@ -186,6 +186,7 @@ struct CookScene {
         return Edit([&](SkeletalMesh& value) noexcept {
             return value.renderData.lods.IsEmpty() && value.renderData.sphereRadius == 0.0 &&
                    value.renderData.inverseBindMatrices.IsEmpty() &&
+                   value.renderData.samplingRegions.IsEmpty() &&
                    value.minLod.defaultValue == minLod;
         });
     }

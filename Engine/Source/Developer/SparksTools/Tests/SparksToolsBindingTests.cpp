@@ -341,6 +341,16 @@ TEST(SparksBinding_EngineSchemasCompile) {
         CHECK(RunCommand(allocator, platform::PhysicalFileSystem(), arguments, rejected) ==
               ExitFailure);
         CHECK(rejected.output.View().Contains("SetRelativeLocation"));
+
+        // 편집 전용 필드 `label`은 Sparks에 보이지 않지만 같은 이름의 필드는 S0310이다(13절).
+        REQUIRE(temp.Write("Pkg/Mover.spark", "class Mover : Actor {\n"
+                                              "    var Label: string = \"\";\n"
+                                              "}\n"));
+        BufferOutput hidden(allocator);
+        CHECK(RunCommand(allocator, platform::PhysicalFileSystem(), arguments, hidden) ==
+              ExitFailure);
+        CHECK(hidden.output.View().Contains("S0310", StringComparison::CaseSensitive));
+        CHECK(hidden.output.View().Contains("'label'", StringComparison::CaseSensitive));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

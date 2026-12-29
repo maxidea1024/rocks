@@ -245,21 +245,26 @@ TEST(PlumeCook_ScriptSourceOptionalSections) {
     CHECK(imports(PlumeScriptRole::Function, "\"properties\": {\"ROLE\": \"function\"}, ", 4));
 }
 
-// Text 칸: category·description·keywords·changeNote는 결정적 id의 Localized(원문 같음, 고정 에셋
-// id의 golden)이고 키 대소문자를 무시하며(id는 정해진 철자), 재가져오기에서 같은 id, 필드마다 다른
-// id다. 빈 문자열은 빈 Text, 모듈 의존 설명은 경로 필드의 Localized다.
+// Text 칸: category·description·keywords·changeNote·deprecationNote·experimentalNote·usageNote는
+// 결정적 id의 Localized(원문 같음, 고정 에셋 id의 golden)이고 키 대소문자를 무시하며(id는 정해진
+// 철자), 재가져오기에서 같은 id, 필드마다 다른 id다(뒤 셋은 9.21.14절 PUD392). 빈 문자열은 빈 Text,
+// 모듈 의존 설명은 경로 필드의 Localized다. experimental은 Text가 아닌 대입 칸이다.
 TEST(PlumeCook_ScriptSourceTexts) {
     SourceEnv env;
     REQUIRE(env.ready);
     const String graph = SourceGraphText(env.system, {});
-    const String text = SourceText(env.system, "", SourceVersionA,
-                                   "{\"CATEGORY\": \"Forces\", \"description\": \"Adds gravity\", "
-                                   "\"keywords\": \"gravity force\", \"changeNote\": \"First\"}",
-                                   graph.View());
+    const String text =
+        SourceText(env.system, "", SourceVersionA,
+                   "{\"CATEGORY\": \"Forces\", \"description\": \"Adds gravity\", "
+                   "\"keywords\": \"gravity force\", \"changeNote\": \"First\", "
+                   "\"DeprecationNote\": \"Use another\", \"experimental\": true, "
+                   "\"experimentalNote\": \"Early\", \"usageNote\": \"Place last\"}",
+                   graph.View());
     const AssetId asset = SourceAssetId(SourceTextAsset);
     SourceRun run(env, text.View(), asset);
     REQUIRE(run.result);
-    TextId ids[4] = {};
+    constexpr usize SourceTextCount = 7;
+    TextId ids[SourceTextCount] = {};
     CHECK(env.With<PlumeScriptVersion>(
         env.FirstVersion(run.context.output), [&](PlumeScriptVersion& value) noexcept {
             CHECK(SourceTextIs(value.category, asset, "category", "Forces"));
@@ -270,11 +275,19 @@ TEST(PlumeCook_ScriptSourceTexts) {
             ids[1] = SourceTextId(value.description);
             ids[2] = SourceTextId(value.keywords);
             ids[3] = SourceTextId(value.changeNote);
+            CHECK(SourceTextIs(value.deprecationNote, asset, "deprecationNote", "Use another"));
+            CHECK(SourceTextIs(value.experimentalNote, asset, "experimentalNote", "Early"));
+            CHECK(SourceTextIs(value.usageNote, asset, "usageNote", "Place last"));
+            CHECK(value.experimental);
+            CHECK(!value.deprecated);
+            ids[4] = SourceTextId(value.deprecationNote);
+            ids[5] = SourceTextId(value.experimentalNote);
+            ids[6] = SourceTextId(value.usageNote);
         }));
     CHECK(ids[0] == SourceCategoryGolden);
     CHECK(ids[1] == SourceDescriptionGolden);
-    for (usize left = 0; left < 4; ++left) {
-        for (usize right = left + 1; right < 4; ++right) {
+    for (usize left = 0; left < SourceTextCount; ++left) {
+        for (usize right = left + 1; right < SourceTextCount; ++right) {
             CHECK(!(ids[left] == ids[right]));
         }
     }
@@ -365,6 +378,33 @@ TEST(PlumeCook_ScriptSourceTexts) {
                                "Friction"));
             CHECK(SourceTextId(value.moduleDependencies[3].description) !=
                   SourceTextId(value.moduleDependencies[1].description));
+        }));
+}
+
+// 새 Text 칸 하나만 주면 다른 Text 칸(changeNote)은 비어 있다(칸을 이름표로 찾는다 — 9.21.14절
+// PUD392, 옛 삼항식은 모르는 칸을 changeNote에 썼다). 폐기 추천 대상 패키지가 아직 없어도 가져오기는
+// 성공한다(soft 참조 — 엔진 원본 34가 35보다 먼저 가져와지는 차례).
+TEST(PlumeCook_ScriptSourceNewTextFields) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    const String graph = SourceGraphText(env.system, {});
+    const String text = SourceText(env.system, "", SourceVersionA,
+                                   "{\"usageNote\": \"Place last\", \"deprecated\": true, "
+                                   "\"deprecationRecommendation\": "
+                                   "\"7a1f0c3e-5b2d-4e8f-9a61-0c2d4e6f8a10\"}",
+                                   graph.View());
+    const AssetId asset = SourceAssetId(SourceTextAsset + 3);
+    SourceRun run(env, text.View(), asset);
+    REQUIRE(run.result);
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(run.context.output), [&](PlumeScriptVersion& value) noexcept {
+            CHECK(SourceTextIs(value.usageNote, asset, "usageNote", "Place last"));
+            CHECK(value.changeNote.IsEmpty());
+            CHECK(value.deprecationNote.IsEmpty());
+            CHECK(value.experimentalNote.IsEmpty());
+            CHECK(value.deprecated);
+            CHECK(!value.deprecationRecommendation.IsNull());
+            CHECK(value.deprecationRecommendation.objectPath.IsEmpty());
         }));
 }
 

@@ -592,7 +592,7 @@ class Package:
                          "default": default, "autoDefault": auto_default,
                          "defaultObject": self.ref_path(default_object),
                          "defaultText": default_text.get("text", ""), "links": links,
-                         "hidden": bool(bits & 1), "owner": owner, "persistent": persistent})
+                         "hidden": bool(bits & 1), "owner": owner, "persistent": persistent, "bits": bits})
         return pins
 
     def read_all(self):

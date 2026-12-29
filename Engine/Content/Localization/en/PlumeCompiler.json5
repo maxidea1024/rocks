@@ -340,6 +340,22 @@
       "source": "Variable: {Name} cannot be a RapidIterationParameter input node because it isn't a supported type",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.ScriptDeprecated": {
+      "source": "Function call \"{Name}\" is deprecated. No recommendation was provided.",
+      "note": "Plume compile message. Name is the function call name."
+    },
+    "Plume.Compile.ScriptDeprecatedReason": {
+      "source": "Function call \"{Name}\" is deprecated. Reason:\n{Detail} ",
+      "note": "Plume compile message. Name is the function call name and Detail the deprecation reason."
+    },
+    "Plume.Compile.ScriptDeprecatedReasonAndRecommendation": {
+      "source": "Function call \"{Name}\" is deprecated. Reason:\n{Detail}.\nPlease use {Suggestion} instead.",
+      "note": "Plume compile message. Name is the function call name, Detail the deprecation reason and Suggestion the recommended script path."
+    },
+    "Plume.Compile.ScriptDeprecatedRecommendation": {
+      "source": "Function call \"{Name}\" is deprecated. Please use {Suggestion} instead.",
+      "note": "Plume compile message. Name is the function call name and Suggestion the recommended script path."
+    },
     "Plume.Compile.ScriptNotFound": {
       "source": "Function call missing FunctionScript and invalid signature ({Name})",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."

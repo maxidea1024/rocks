@@ -1,0 +1,531 @@
+// StaticMeshVelocity: mesh sampling module, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 4d6d59f9-5d04-4112-86aa-cecbafff5a66.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "b9f2b516-68ae-4784-aac7-ae594498087f",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Hidden",
+      "category": "Velocity",
+      "description": "Add velocity based on the normals from a static mesh\nand the inherited velocity of a static mesh.",
+      "moduleUsageMask": 504,
+      "numericOutputTypeSelection": "Largest",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "SampleStaticMesh",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "AllScripts"
+    },
+    "variables": [
+      {
+        "name": "Module.Sampled Mesh Normal",
+        "type": "vec3",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Sampled Mesh Velocity",
+        "type": "vec3",
+        "defaultMode": "Custom"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "45de4d97-d4f7-5c25-9557-ae377e1f3ac4",
+    "graphs": [
+      {
+        "id": "45de4d97-d4f7-5c25-9557-ae377e1f3ac4",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "94fc19ab-7aff-518a-8c2a-eb86e406b8b5",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -3360.0,
+              "y": 64.0
+            }
+          },
+          {
+            "id": "c8106181-6d93-5e2f-8f45-ee4ae0e62f2a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -5936.0,
+              "y": 64.0
+            }
+          },
+          {
+            "id": "959c8a53-887f-5653-ad1e-94a568f9d8a4",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -3648.0,
+              "y": 64.0
+            }
+          },
+          {
+            "id": "b266442b-24ce-5f94-b673-05cede319e3e",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Madd"
+              }
+            },
+            "layout": {
+              "x": -5040.0,
+              "y": 336.0
+            }
+          },
+          {
+            "id": "58209a0b-fc3f-5df8-bae2-540825a550ce",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Enable Inherit Velocity",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Sampled Mesh Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Inherit Velocity From Mesh Amount",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Enable Mesh Normal Sampling",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Sampled Mesh Normal",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Add Velocity Along Mesh Normals",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Enable Inherit Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Inherit Velocity From Mesh Amount Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Module.Enable Mesh Normal Sampling Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Module.Add Velocity Along Mesh Normals Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAgQQ=="
+                }
+              },
+              "Particles.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -5680.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "e0494dc7-6fd3-5f50-827f-062e9f52b422",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -6480.0,
+              "y": 176.0
+            }
+          },
+          {
+            "id": "650c1b59-c2d3-5c63-84a2-3eb0a3be86ac",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.SampleStaticMesh.MeshVelocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SampleStaticMesh.MeshNormal",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.SampleStaticMesh.MeshVelocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.SampleStaticMesh.MeshNormal Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -6240.0,
+              "y": 176.0
+            }
+          },
+          {
+            "id": "8460ba65-787c-5b5d-8d10-73ab262adca2",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Madd"
+              }
+            },
+            "layout": {
+              "x": -4320.0,
+              "y": 208.0
+            }
+          },
+          {
+            "id": "f4eea83e-ac57-5027-a98b-a5ad0c26f7b0",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -4032.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "37cfb21d-2b5f-5008-b303-cddb9e1e3d1d",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -4784.0,
+              "y": 288.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "959c8a53-887f-5653-ad1e-94a568f9d8a4",
+              "Dest"
+            ],
+            "to": [
+              "94fc19ab-7aff-518a-8c2a-eb86e406b8b5",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c8106181-6d93-5e2f-8f45-ee4ae0e62f2a",
+              "Output"
+            ],
+            "to": [
+              "959c8a53-887f-5653-ad1e-94a568f9d8a4",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "f4eea83e-ac57-5027-a98b-a5ad0c26f7b0",
+              "Vector"
+            ],
+            "to": [
+              "959c8a53-887f-5653-ad1e-94a568f9d8a4",
+              "Particles.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Sampled Mesh Normal"
+            ],
+            "to": [
+              "b266442b-24ce-5f94-b673-05cede319e3e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Add Velocity Along Mesh Normals"
+            ],
+            "to": [
+              "b266442b-24ce-5f94-b673-05cede319e3e",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Particles.Velocity"
+            ],
+            "to": [
+              "b266442b-24ce-5f94-b673-05cede319e3e",
+              "C"
+            ]
+          },
+          {
+            "from": [
+              "650c1b59-c2d3-5c63-84a2-3eb0a3be86ac",
+              "Particles.SampleStaticMesh.MeshVelocity"
+            ],
+            "to": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Sampled Mesh Velocity Default"
+            ]
+          },
+          {
+            "from": [
+              "650c1b59-c2d3-5c63-84a2-3eb0a3be86ac",
+              "Particles.SampleStaticMesh.MeshNormal"
+            ],
+            "to": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Sampled Mesh Normal Default"
+            ]
+          },
+          {
+            "from": [
+              "c8106181-6d93-5e2f-8f45-ee4ae0e62f2a",
+              "Output"
+            ],
+            "to": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e0494dc7-6fd3-5f50-827f-062e9f52b422",
+              "Output"
+            ],
+            "to": [
+              "650c1b59-c2d3-5c63-84a2-3eb0a3be86ac",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Sampled Mesh Velocity"
+            ],
+            "to": [
+              "8460ba65-787c-5b5d-8d10-73ab262adca2",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Inherit Velocity From Mesh Amount"
+            ],
+            "to": [
+              "8460ba65-787c-5b5d-8d10-73ab262adca2",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "37cfb21d-2b5f-5008-b303-cddb9e1e3d1d",
+              "Vector"
+            ],
+            "to": [
+              "8460ba65-787c-5b5d-8d10-73ab262adca2",
+              "C"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Enable Inherit Velocity"
+            ],
+            "to": [
+              "f4eea83e-ac57-5027-a98b-a5ad0c26f7b0",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "8460ba65-787c-5b5d-8d10-73ab262adca2",
+              "Result"
+            ],
+            "to": [
+              "f4eea83e-ac57-5027-a98b-a5ad0c26f7b0",
+              "Vector if True"
+            ]
+          },
+          {
+            "from": [
+              "37cfb21d-2b5f-5008-b303-cddb9e1e3d1d",
+              "Vector"
+            ],
+            "to": [
+              "f4eea83e-ac57-5027-a98b-a5ad0c26f7b0",
+              "Vector if False"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Module.Enable Mesh Normal Sampling"
+            ],
+            "to": [
+              "37cfb21d-2b5f-5008-b303-cddb9e1e3d1d",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "b266442b-24ce-5f94-b673-05cede319e3e",
+              "Result"
+            ],
+            "to": [
+              "37cfb21d-2b5f-5008-b303-cddb9e1e3d1d",
+              "Vector if True"
+            ]
+          },
+          {
+            "from": [
+              "58209a0b-fc3f-5df8-bae2-540825a550ce",
+              "Particles.Velocity"
+            ],
+            "to": [
+              "37cfb21d-2b5f-5008-b303-cddb9e1e3d1d",
+              "Vector if False"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

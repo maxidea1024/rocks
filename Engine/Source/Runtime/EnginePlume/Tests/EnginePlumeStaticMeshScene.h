@@ -6,6 +6,7 @@
 #include "../Private/StaticMeshPortRuntime.h"
 #include "../Private/StaticMeshPortSocketText.h"
 #include "../Private/StaticMeshPortTransforms.h"
+#include "EnginePlumePortVmRun.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -58,9 +59,8 @@ inline constexpr uint32 SceneUvChannels = 2;
 inline constexpr float SceneDeltaSeconds = 0.5f;
 // 접선이 법선과 같은 정점이다.
 inline constexpr uint32 SceneDegenerateVertex = 17;
-// 한 호출의 성분 수 상한이다(소켓 13·bounds 18·행렬 16 + 입력).
-inline constexpr uint32 SceneVmMaxComponents = 24;
-inline constexpr int32 SceneVmTrue = -1;
+inline constexpr uint32 SceneVmMaxComponents = engine_plume_port_vm_test::PortVmMaxComponents;
+inline constexpr int32 SceneVmTrue = engine_plume_port_vm_test::PortVmTrue;
 
 // 섹션 하나다: 머티리얼 슬롯·삼각형 수(앞 섹션 뒤에 이어 붙는다).
 struct SceneSection {
@@ -89,17 +89,11 @@ inline Allocator& SceneAllocator() noexcept {
     return allocator;
 }
 
-inline uint32 FloatBits(float value) noexcept {
-    uint32 bits = 0;
-    memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
-
-inline float BitsFloat(uint32 bits) noexcept {
-    float value = 0.0f;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
+using engine_plume_port_vm_test::BitsFloat;
+using engine_plume_port_vm_test::FloatBits;
+using engine_plume_port_vm_test::PortFunction;
+using engine_plume_port_vm_test::RunPortVm;
+using SceneVmResult = engine_plume_port_vm_test::PortVmResult;
 
 // 정점 v의 접선·법선·부호·색·UV다(정점마다 다르게 — 기저가 단위축이 아니고 부호가 섞인다).
 inline LodVertex SceneVertex(uint32 vertex) noexcept {
@@ -289,258 +283,16 @@ struct StaticMeshSceneState {
 
 // 서술의 함수 name이다(없으면 null).
 inline const PlumePortFunction* SceneFunction(StringView name) noexcept {
-    plume_hand_test::Need(RegisterEnginePlumePorts().IsOk(),
-                          "Plume engine ports were not registered");
-    auto type = PlumeTypeRegistry::Find(static_mesh_port::Type);
-    const PlumePortClassDesc* desc = type ? PlumePortRegistry::Find(type.Value()) : nullptr;
-    if (desc == nullptr) {
-        return nullptr;
-    }
-
-    for (const PlumePortFunction& function : desc->functions) {
-        if (function.name == name) {
-            return &function;
-        }
-    }
-
-    return nullptr;
+    return PortFunction(static_mesh_port::Type, name);
 }
 
-// 인자 목록의 성분 종류(float이면 참)를 차례로 kinds에 더한다(타입마다 float 칸 → int 칸).
-inline bool AppendKinds(Span<const PlumePortArgument> arguments, bool* kinds,
-                        uint32& count) noexcept {
-    for (const PlumePortArgument& argument : arguments) {
-        auto type = PlumeTypeRegistry::Find(argument.type);
-        const PlumeTypeLayout* layout = type ? PlumeTypeRegistry::Layout(type.Value()) : nullptr;
-        if (layout == nullptr) {
-            return false;
-        }
-
-        const usize floats = layout->floatOffsets.Size();
-        const usize total = floats + layout->int32Offsets.Size();
-        for (usize index = 0; index < total; ++index) {
-            if (count >= SceneVmMaxComponents) {
-                return false;
-            }
-
-            kinds[count++] = index < floats;
-        }
-    }
-
-    return true;
-}
-
-// 함수 한 번의 결과다: 행마다 출력 성분 bit(행 우선).
-struct SceneVmResult {
-    SceneVmResult() noexcept : bits(SceneAllocator()) {
-    }
-
-    float Float(int32 row, uint32 component) const noexcept {
-        return BitsFloat(bits[static_cast<usize>(row) * outputs + component]);
-    }
-
-    int32 Int(int32 row, uint32 component) const noexcept {
-        return static_cast<int32>(bits[static_cast<usize>(row) * outputs + component]);
-    }
-
-    Vec3 Vec(int32 row, uint32 first) const noexcept {
-        return Vec3(Float(row, first), Float(row, first + 1), Float(row, first + 2));
-    }
-
-    Array<uint32> bits;
-    uint32 outputs = 0;
-    // 외부 함수 호출 명령의 시작 code word 번호다(비결정 난수 Random01의 site).
-    uint32 site = 0;
-    bool ran = false;
-};
-
-// runtime으로 state를 결합한 name 함수를 rows 행으로 부른다. inputBits는 행 우선 입력 성분 bit다
-// (행마다 서술 입력 성분 수). 서술 flag에 UsesRandomCounter가 있으면 외부 함수 선언에 카운터 flag를
-// 둔다. World 시험은 효과 인스턴스에 붙인 실행 객체의 칸으로 부른다.
+// runtime으로 state를 결합한 name 함수를 rows 행으로 부른다(RunPortVm). World 시험은 효과
+// 인스턴스에 붙인 실행 객체의 칸으로 부른다.
 inline SceneVmResult RunPortFunction(const StaticMeshPortRuntime& runtime,
                                      StaticMeshPortInstanceData& state, StringView name,
                                      Span<const uint32> inputBits, int32 rows = 1) noexcept {
-    SceneVmResult result;
-    const PlumePortFunction* function = SceneFunction(name);
-    if (function == nullptr) {
-        return result;
-    }
-
-    bool inputFloat[SceneVmMaxComponents] = {};
-    bool outputFloat[SceneVmMaxComponents] = {};
-    uint32 inputs = 0;
-    uint32 outputs = 0;
-    if (!AppendKinds(function->inputs, inputFloat, inputs) ||
-        !AppendKinds(function->outputs, outputFloat, outputs) ||
-        inputs + outputs > SceneVmMaxComponents ||
-        inputBits.Size() != static_cast<usize>(inputs) * static_cast<usize>(rows)) {
-        return result;
-    }
-
-    PlumePortBindInfo info;
-    info.function = name;
-    info.functionVersion = static_mesh_port::FunctionVersion;
-    info.inputCount = inputs;
-    info.outputCount = outputs;
-    auto bound = runtime.Bind(info, &state);
-    if (!bound) {
-        return result;
-    }
-
-    uint16 floatIns = 0;
-    uint16 floatOuts = 0;
-    for (uint32 index = 0; index < inputs; ++index) {
-        floatIns = static_cast<uint16>(floatIns + (inputFloat[index] ? 1 : 0));
-    }
-
-    for (uint32 index = 0; index < outputs; ++index) {
-        floatOuts = static_cast<uint16>(floatOuts + (outputFloat[index] ? 1 : 0));
-    }
-
-    const auto intIns = static_cast<uint16>(inputs - floatIns);
-    const auto intOuts = static_cast<uint16>(outputs - floatOuts);
-    const bool counter =
-        (function->flags & PlumePortFunctionFlags::UsesRandomCounter) != PlumePortFunctionFlags{};
-    PlumeVmProgramBuilder builder;
-    const uint16 dataSet = builder.AddDataSet({{floatIns, intIns, 0}, {floatOuts, intOuts, 0}});
-    const uint16 external =
-        builder.AddExternal(0, name, static_cast<uint8>(inputs), static_cast<uint8>(outputs),
-                            counter ? PlumeVmExternalUsesRandomCounter : 0);
-    const uint16 first = builder.AddRegisters(static_cast<uint16>(inputs + outputs));
-    uint16 words[1 + SceneVmMaxComponents] = {external};
-    uint16 floatIndex = 0;
-    uint16 intIndex = 0;
-    for (uint32 input = 0; input < inputs; ++input) {
-        const auto target = static_cast<uint16>(first + input);
-        if (inputFloat[input]) {
-            builder.Emit(PlumeVmOp::InputDataFloat, {dataSet, floatIndex, target});
-            ++floatIndex;
-        } else {
-            builder.Emit(PlumeVmOp::InputDataInt32, {dataSet, intIndex, target});
-            ++intIndex;
-        }
-
-        words[1 + input] = target;
-    }
-
-    for (uint32 output = 0; output < outputs; ++output) {
-        words[1 + inputs + output] = static_cast<uint16>(first + inputs + output);
-    }
-
-    result.site =
-        builder.Emit(PlumeVmOp::ExternalFuncCall, Span<const uint16>(words, 1 + inputs + outputs));
-    if (outputs > 0) {
-        builder.Emit(PlumeVmOp::AcquireIndex, {dataSet, builder.LiteralInt(SceneVmTrue)});
-        floatIndex = 0;
-        intIndex = 0;
-        for (uint32 output = 0; output < outputs; ++output) {
-            const auto source = static_cast<uint16>(first + inputs + output);
-            if (outputFloat[output]) {
-                builder.Emit(PlumeVmOp::OutputDataFloat, {dataSet, floatIndex, source});
-                ++floatIndex;
-            } else {
-                builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, intIndex, source});
-                ++intIndex;
-            }
-        }
-    }
-
-    builder.Emit(PlumeVmOp::Done, {});
-    Array<uint8> bytes(SceneAllocator());
-    PlumeVmProgram program;
-    PlumeVmLoadRejection rejection;
-    if (!builder.Finish(bytes) || !PlumeVmProgram::Load(bytes.View(), program, rejection)) {
-        return result;
-    }
-
-    // 열(성분마다 rows 값)이다. 저장 간격은 한 행 이상이다(0행이면 빈 열의 Data()가 null이라 VM이
-    // binding을 거부한다).
-    const usize rowCount = static_cast<usize>(rows);
-    const usize stride = rowCount > 0 ? rowCount : 1;
-    Array<float> floatColumns(SceneAllocator());
-    Array<int32> intColumns(SceneAllocator());
-    Array<float> floatOutColumns(SceneAllocator());
-    Array<int32> intOutColumns(SceneAllocator());
-    if (!floatColumns.TryResize(floatIns * stride) || !intColumns.TryResize(intIns * stride) ||
-        !floatOutColumns.TryResize(floatOuts * stride) ||
-        !intOutColumns.TryResize(intOuts * stride)) {
-        return result;
-    }
-
-    for (usize row = 0; row < rowCount; ++row) {
-        floatIndex = 0;
-        intIndex = 0;
-        for (uint32 input = 0; input < inputs; ++input) {
-            const uint32 bits = inputBits[row * inputs + input];
-            if (inputFloat[input]) {
-                floatColumns[floatIndex * stride + row] = BitsFloat(bits);
-                ++floatIndex;
-            } else {
-                intColumns[intIndex * stride + row] = static_cast<int32>(bits);
-                ++intIndex;
-            }
-        }
-    }
-
-    const float* floatIn[SceneVmMaxComponents] = {};
-    const int32* intIn[SceneVmMaxComponents] = {};
-    float* floatOut[SceneVmMaxComponents] = {};
-    int32* intOut[SceneVmMaxComponents] = {};
-    for (usize index = 0; index < floatIns; ++index) {
-        floatIn[index] = floatColumns.Data() + index * stride;
-    }
-
-    for (usize index = 0; index < intIns; ++index) {
-        intIn[index] = intColumns.Data() + index * stride;
-    }
-
-    for (usize index = 0; index < floatOuts; ++index) {
-        floatOut[index] = floatOutColumns.Data() + index * stride;
-    }
-
-    for (usize index = 0; index < intOuts; ++index) {
-        intOut[index] = intOutColumns.Data() + index * stride;
-    }
-
-    PlumeVmDataSetBinding binding;
-    binding.inputFloat = Span<const float* const>(floatIn, floatIns);
-    binding.inputInt32 = Span<const int32* const>(intIn, intIns);
-    binding.inputRowCount = rows;
-    binding.outputFloat = Span<float* const>(floatOut, floatOuts);
-    binding.outputInt32 = Span<int32* const>(intOut, intOuts);
-    binding.outputCapacity = rows;
-    PlumeVmExecuteArgs args;
-    args.rowCount = rows;
-    args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
-    args.externals = Span<const PlumeVmBoundExternal>(&bound.Value(), 1);
-    auto ran = ExecutePlumeVm(program, args);
-    if (!ran || (outputs > 0 && ran.Value().outputCount[0] != rows)) {
-        return result;
-    }
-
-    if (!result.bits.TryResize(rowCount * outputs)) {
-        return result;
-    }
-
-    for (usize row = 0; row < rowCount; ++row) {
-        floatIndex = 0;
-        intIndex = 0;
-        for (uint32 output = 0; output < outputs; ++output) {
-            if (outputFloat[output]) {
-                result.bits[row * outputs + output] =
-                    FloatBits(floatOutColumns[floatIndex * stride + row]);
-                ++floatIndex;
-            } else {
-                result.bits[row * outputs + output] =
-                    static_cast<uint32>(intOutColumns[intIndex * stride + row]);
-                ++intIndex;
-            }
-        }
-    }
-
-    result.outputs = outputs;
-    result.ran = true;
-    return result;
+    return RunPortVm(static_mesh_port::Type, static_mesh_port::FunctionVersion, runtime, &state,
+                     name, inputBits, rows);
 }
 
 // 장면 칸의 name 함수를 rows 행으로 부른다(RunPortFunction).

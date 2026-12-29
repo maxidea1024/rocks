@@ -121,10 +121,10 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0307 | `reserved-name` | 사용자 선언 이름이 예약 이름(부록 A — 내장 타입·prelude·핵심 엔진 타입·검증 리터럴·문맥 이름·RPC 접두·`Changed`)이다 | 다른 이름 |
 | S0308 | `hook-name` | 수명 클래스의 멤버 이름이 hook 이름·`On`+hook·Unity hook 이름이다 | `on Start()`처럼 hook으로 |
 | S0309 | `duplicate-declaration` | 같은 선언 공간에 같은 이름(대소문자 무시)이 다시 나온다(둘째부터) | 한쪽 이름을 바꾼다 |
-| S0310 | `name-conflict` | 선언 이름이 다른 출처의 보이는 이름과 겹친다(§3.9 비교 규칙 — 엔진 타입, 최상위 fn·const, import한 선언, 문맥 이름, 둘러싼 지역 이름, Sparks 멤버) | 다른 이름 |
+| S0310 | `name-conflict` | 선언 이름이 다른 출처의 보이는 이름과 겹친다(§3.9 비교 규칙 — 엔진 타입, 최상위 fn·const, import한 선언, 문맥 이름, 둘러싼 지역 이름, Sparks 멤버). 필드·이벤트 이름이 Sparks에 보이지 않는 엔진 기반의 필드와 겹칠 때도다(`hiddenNames`) | 다른 이름 |
 | S0311 | `import-conflict` | import가 도입한 이름이 앞선 import·현재 파일의 최상위 선언과 같거나 별칭이 그것들·엔진 타입과 같다(import 줄당 하나) | 별칭을 붙이거나 이름을 바꾼다 |
 | S0312 | `member-type-name` | class·struct 멤버 이름이 보이는 타입 이름과 같다(`var Health: Health?`) | 멤버 이름을 바꾼다(`HealthComp`) |
-| S0313 | `hides-inherited-member` | 멤버 이름이 상속 멤버와 같다(`override fn` 예외) | 다른 이름, 재정의 가능하면 `override fn` |
+| S0313 | `hides-inherited-member` | 멤버 이름이 상속 멤버와 같다(`override fn` 예외). 필드·이벤트는 엔진 기반의 필드·이벤트와 대소문자만 달라도다 | 다른 이름, 재정의 가능하면 `override fn` |
 | S0314 | `override-without-target` | `override fn`이 재정의할 상속 함수가 없다(같은 이름이 함수가 아니거나 재정의할 수 없는 경우 포함) | `override`를 지우거나 이름을 고친다 |
 | S0315 | `override-signature-mismatch` | `override fn`의 매개변수 타입·수·반환 타입·`async`가 대상과 다르다 | 대상의 시그니처로 |
 | S0316 | `misplaced-open` | `open fn`이 `open class` 밖에 있다 | `open`을 지우거나 class에 `open`을 붙인다 |

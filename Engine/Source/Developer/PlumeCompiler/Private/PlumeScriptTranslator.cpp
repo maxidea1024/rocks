@@ -250,7 +250,32 @@ void PlumeScriptTranslator::ReportSeverityAt(PlumeCompileMessageCode code,
     message.pin = pin;
     message.line = line;
     message.column = column;
-    if (!message.subject.TryAppend(subject) || !PlaceMessage(message)) {
+    if (!message.subject.TryAppend(subject)) {
+        outOfMemory_ = true;
+        return;
+    }
+
+    AddMessage(Move(message), emitter);
+}
+
+void PlumeScriptTranslator::ReportDetail(PlumeCompileMessageCode code, Guid node,
+                                         StringView subject, StringView detail,
+                                         StringView suggestion) noexcept {
+    PlumeCompileMessage message(allocator_);
+    message.severity = PlumeCompileMessageSeverity(code);
+    message.code = code;
+    message.node = node;
+    if (!message.subject.TryAppend(subject) || !message.detail.TryAppend(detail) ||
+        !message.suggestion.TryAppend(suggestion)) {
+        outOfMemory_ = true;
+        return;
+    }
+
+    AddMessage(Move(message), Guid());
+}
+
+void PlumeScriptTranslator::AddMessage(PlumeCompileMessage&& message, Guid emitter) noexcept {
+    if (!PlaceMessage(message)) {
         outOfMemory_ = true;
         return;
     }
@@ -668,7 +693,59 @@ uint32 PlumeScriptTranslator::ForwardValue(uint32 node, Name pin, PlumePinTypeRe
         return ErrorValue();
     }
 
+    // 일반 수치 출력(Op·Select 등의 수치 wildcard 핀)이 스칼라로 풀려 벡터 입력에 닿으면 성분마다
+    // 퍼진다(06.12.4절 PUD408 — UE는 Static Switch·Select가 값을 타입 그대로 넘기고 HLSL 스칼라
+    // 확장이 퍼뜨린다. UE 편집기 연결은 스칼라 → 벡터를 막으므로 이 흐름은 일반 수치 핀으로만
+    // 생긴다).
+    if (BroadcastsFromNumeric(source, value, type)) {
+        return FitValue(value, type.type, GraphNodeOf(node).id, pin);
+    }
+
+    // 일반 수치 출력이 position으로 풀려 vec3 입력에 닿거나 그 반대면 성분 그대로다(06.12.4절
+    // PUD410 — 예: Traverse Skeletal Mesh의 위치 + 벡터 Add를 vec3 디버그 칸에 쓴다).
+    if (RelabelsFromNumeric(source, value, type)) {
+        Array<PlumeIrValue> parts(allocator_);
+        for (const PlumeIrValue part : Components(value)) {
+            if (!parts.TryPushBack(part)) {
+                outOfMemory_ = true;
+                return ErrorValue();
+            }
+        }
+
+        return MakeValue(type.type, parts.View());
+    }
+
     return Retype(value, type, GraphNodeOf(node).id, pin);
+}
+
+bool PlumeScriptTranslator::RelabelsFromNumeric(const FrontSource& source, uint32 value,
+                                                PlumePinTypeRef type) noexcept {
+    const FrontValue& found = values_[value];
+    const bool pair = (found.type == PlumeTypes::Position && type.type == PlumeTypes::Vec3) ||
+                      (found.type == PlumeTypes::Vec3 && type.type == PlumeTypes::Position);
+    if (!pair || source.kind != FrontSource::Kind::Node || found.isStatic || found.isMap ||
+        type.isStatic) {
+        return false;
+    }
+
+    const nodegraph::PinDescriptor* declared = FindPin(source.node, source.pin);
+    return declared != nullptr && PlumePinTypeOf(declared->type).type == PlumeTypes::GenericNumeric;
+}
+
+bool PlumeScriptTranslator::BroadcastsFromNumeric(const FrontSource& source, uint32 value,
+                                                  PlumePinTypeRef type) noexcept {
+    const FrontValue& found = values_[value];
+    if (source.kind != FrontSource::Kind::Node || found.isStatic || found.isMap || type.isStatic ||
+        (found.type != PlumeTypes::Float && found.type != PlumeTypes::Int)) {
+        return false;
+    }
+
+    const bool vector = type.type == PlumeTypes::Vec2 || type.type == PlumeTypes::Vec3 ||
+                        type.type == PlumeTypes::Vec4 || type.type == PlumeTypes::Color ||
+                        type.type == PlumeTypes::Quat || type.type == PlumeTypes::Position;
+    const nodegraph::PinDescriptor* declared = FindPin(source.node, source.pin);
+    return vector && declared != nullptr &&
+           PlumePinTypeOf(declared->type).type == PlumeTypes::GenericNumeric;
 }
 
 PlumeTypeId PlumeScriptTranslator::LinkedType(uint32 node, Name pin) noexcept {
