@@ -14,10 +14,13 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <EnginePlume/CollisionQueryPort.generated.h>
+#include <EnginePlume/CollisionQueryPort.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <EnginePlume/EffectComponent.h>
 #include <EnginePlume/DebugDrawPort.generated.h>
@@ -30,6 +33,7 @@
 #include <EnginePlume/SkeletalMeshPort.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
 #include <EnginePlume/StaticMeshPort.h>
+#include <EnginePlume/Tests/EnginePlumeCollisionQueryBox.h>
 #include <EnginePlume/Tests/EnginePlumeSkeletalMeshPackages.h>
 #include <EnginePlume/Tests/EnginePlumeStaticMeshPackages.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
@@ -48,6 +52,7 @@
 #include <Plume/MatrixArrayPort.h>
 #include <Plume/PositionArrayPort.generated.h>
 #include <Plume/PositionArrayPort.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Plume/ParticleBuffer.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -61,6 +66,9 @@
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Debug/LineBatchSubsystem.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeComponent.generated.h>
 #include <World/World.h>
 
 // PU5h3b2 쿠킹 → 로드 왕복 시험 틀이다(Docs/Design/Plume/08-Simulation/
@@ -154,6 +162,13 @@ inline constexpr uint64 LoadSkinnedOneQuad = 47;
 inline constexpr uint64 LoadSkinnedTwoQuads = 48;
 inline constexpr StringView LoadSkeletalMeshObjectName = "UserSkinned";
 inline constexpr uint64 LoadSkinnedSourceContextHigh = 0x504c4c534b4e4300ull;
+
+// PU8g5c CollisionQuery 끝에서 끝·흐름 시험(09.22-Pu8g5CollisionQueryPort.ko.md 9.22.8절)의
+// 패키지 id다(SkeletalMesh 뒤): User.Col(CollisionQueryPort — 기본 객체는 시스템 하위 객체)의
+// 동기·비동기 질의 시스템, 같은 모양에 둘째 갱신 호출·생성 호출을 더한 시스템(번호 시험).
+inline constexpr uint64 LoadCollisionLow = 49;
+inline constexpr uint64 LoadCollisionNumbersLow = 50;
+inline constexpr StringView LoadCollisionObjectName = "UserCollision";
 
 // 스킨 메시 id 아래 값의 사각형 수다(모르는 값은 0).
 inline constexpr uint32 LoadSkinnedQuads(uint64 low) noexcept {
@@ -474,6 +489,40 @@ inline Array<uint8> LoadCookedSkeletalMeshSystem(Allocator& allocator, uint64 lo
     return bytes;
 }
 
+// CollisionQuery 시스템 패키지(id low) byte다(PU8g5c — 9.22.8절). User.Col 기본 객체는 시스템 하위
+// CollisionQueryPort다. numbers면 둘째 갱신 호출과 생성 호출을 더한다(번호 시험).
+inline Array<uint8> LoadCookedCollisionSystem(Allocator& allocator, uint64 low,
+                                              bool numbers) noexcept {
+    EnginePlumeCookScene scene;
+    Need(scene.ready, "collision query cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = low;
+    shape.callScript = false;
+    shape.userCollisionQuery = true;
+    shape.collisionSecondCall = numbers;
+    shape.collisionSpawnCall = numbers;
+    shape.spawnCount = LoadArraySpawnCount;
+    scene.Build(shape);
+    const ObjectHandle port =
+        scene.NewInner<CollisionQueryPort>(scene.system, LoadCollisionObjectName);
+    scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& system) noexcept {
+        const ObjectHandle targets[1] = {port};
+        return scene.Objects()
+            .AssignReferences(scene.Access(), scene.system, system.userParameterObjects,
+                              Span<const ObjectHandle>(targets))
+            .IsOk();
+    });
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    SystemCookOpener opener;
+    Need(static_cast<bool>(scene.Cook(out, &opener)), "collision query system cook failed");
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
 // Float 배열 기본 객체 값(LoadArrayDefaults)이다.
 inline void FillFloatDefaults(FloatArrayPort& port) noexcept {
     for (const float value : LoadArrayDefaults) {
@@ -512,10 +561,17 @@ struct CookLoadRig {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
-        ready = ready && token.IsOk();
+        auto box = RegisterNativeClass<engine_plume_collision_test::CollisionQueryBox>(types);
+        ready = ready && token.IsOk() && box.IsOk();
+        // 하나만 성공해도 그것은 소멸자가 놓는다.
         if (token) {
             actorToken = token.Value();
-            registeredToken = true;
+            registeredActor = true;
+        }
+
+        if (box) {
+            boxToken = box.Value();
+            registeredBox = true;
         }
 
         subsystemTypes[0] = ComponentAssetLoader::Type();
@@ -533,7 +589,11 @@ struct CookLoadRig {
         }
 
         manager.Reset();
-        if (registeredToken) {
+        if (registeredBox) {
+            CHECK(types.Unregister(boxToken).IsOk());
+        }
+
+        if (registeredActor) {
             CHECK(types.Unregister(actorToken).IsOk());
         }
 
@@ -636,6 +696,14 @@ struct CookLoadRig {
             return false;
         }
 
+        if (collision &&
+            (!AddFile(LoadCollisionLow,
+                      LoadCookedCollisionSystem(allocator, LoadCollisionLow, false)) ||
+             !AddFile(LoadCollisionNumbersLow,
+                      LoadCookedCollisionSystem(allocator, LoadCollisionNumbersLow, true)))) {
+            return false;
+        }
+
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
@@ -735,11 +803,24 @@ struct CookLoadRig {
         desc.context = {0x504c4c4f4144ull, 1};
         desc.timeStep = {LoadFrameSeconds, 0.25, 8};
         desc.kind = kind;
-        // lineBatch면 LineBatchSubsystem을 Plume 뒤에 더한다(DebugDraw 시험 — 9.19.11절).
+        // lineBatch면 LineBatchSubsystem을 Plume 뒤에 더한다(DebugDraw 시험 — 9.19.11절). physics면
+        // PhysicsWorldSubsystem을, extraSubsystem이 있으면 그것을 그 뒤에 더한다(CollisionQuery
+        // 흐름 시험 — 9.22.8절).
         constexpr usize BaseSubsystems = 2;
-        subsystemTypes[BaseSubsystems] = LineBatchSubsystem::Type();
-        desc.subsystems =
-            Span<const WorldSubsystemType>(subsystemTypes, BaseSubsystems + (lineBatch ? 1 : 0));
+        usize count = BaseSubsystems;
+        if (lineBatch) {
+            subsystemTypes[count++] = LineBatchSubsystem::Type();
+        }
+
+        if (physics) {
+            subsystemTypes[count++] = PhysicsWorldSubsystem::Type();
+        }
+
+        if (extraSubsystem.HasValue()) {
+            subsystemTypes[count++] = extraSubsystem.Value();
+        }
+
+        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, count);
         // override 이름은 World name pool 이름이다(객체 override 시험).
         desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -890,7 +971,9 @@ struct CookLoadRig {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
-    bool registeredToken = false;
+    TypeRegistrationToken boxToken{};
+    bool registeredActor = false;
+    bool registeredBox = false;
     NamePool names;
     CookedManifest manifest;
     Array<Array<uint8>> files;
@@ -898,7 +981,7 @@ struct CookLoadRig {
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType subsystemTypes[3];
+    WorldSubsystemType subsystemTypes[5];
     UniquePtr<World> world;
     bool ready = false;
     // StartWorld 전에 고른다: World에 LineBatchSubsystem을 넣는가다.
@@ -908,6 +991,11 @@ struct CookLoadRig {
     // StartAssets 전에 고른다: SkeletalMesh 시스템·스켈레톤·스킨 메시 패키지를 쓰는가다(PU8g4c —
     // 9.21.12절).
     bool skeletalMeshes = false;
+    // StartAssets 전에 고른다: CollisionQuery 시스템 셋을 쓰는가다(PU8g5c — 9.22.8절).
+    bool collision = false;
+    // StartWorld 전에 고른다: World에 PhysicsWorldSubsystem을 넣는가와 더할 시험 Subsystem이다.
+    bool physics = false;
+    Optional<WorldSubsystemType> extraSubsystem;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.

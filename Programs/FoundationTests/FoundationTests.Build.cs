@@ -706,7 +706,9 @@ public abstract class TestsModule : ModuleRules
         // processor tests (PU5h3b2) write and load cooked packages (ObjectSerialization, AssetTestFixtures, AssetRuntime, ContentHashing), use the nugget cache
         // (AssetNugget) and drive effect components in a World (EnginePlume, EngineAssets, World); the static mesh port cook tests place static mesh
         // actors as the port source (WorldIntegration — Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md PU8g3b).
-        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration"],
+        // The PU8g5c CollisionQuery cook tests run cooked systems in a physics World (PhysicsWorldSubsystem — Docs/Design/Plume/09-DataPorts/
+        // 09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8).
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration", "Physics"],
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
