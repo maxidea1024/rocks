@@ -22,6 +22,8 @@ bool IsNear(const Vec3d& left, const Vec3d& right, double tolerance) noexcept;
 
 // 루트의 상대 자리를 바꾼다. 붙어 있지 않으면 월드 자리다.
 void MoveActor(World& world, ObjectHandle actor, const Vec3d& location) noexcept;
+// 월드 자리로 순간이동한다. 아래에 붙은 것도 순간이동한 것으로 적힌다.
+void TeleportActor(World& world, ObjectHandle actor, const Vec3d& location) noexcept;
 // 루트를 component의 socket에 상대 값을 지키며 붙인다.
 void AttachActor(World& world, ObjectHandle actor, ObjectHandle component,
                  StringView socket = {}) noexcept;

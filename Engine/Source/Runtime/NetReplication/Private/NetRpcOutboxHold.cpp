@@ -15,10 +15,14 @@ namespace {
 
 constexpr uint64 NsPerMs = 1'000'000;
 
-void EndLine(NetRpcHold& hold, NetRpcHold::Line& line, NetRpcOutboxHost& host,
+// host가 없으면 버리기만 한다. 판정을 기다리는 것은 host가 없어도 쥔다.
+void EndLine(NetRpcHold& hold, NetRpcHold::Line& line, NetRpcOutboxHost* host,
              NetRpcDrop why) noexcept {
     hold.Sift(line, [&](NetHeldRpc& call) noexcept {
-        host.OnHeldCall(call.object, call.Schema(), {.drop = why});
+        if (host != nullptr) {
+            host->OnHeldCall(call.object, call.Schema(), {.drop = why});
+        }
+
         return true;
     });
 }
@@ -212,7 +216,10 @@ usize NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release
             break;
         }
 
-        host_->OnHeldCall(call.object, call.Schema(), result);
+        if (host_ != nullptr) {
+            host_->OnHeldCall(call.object, call.Schema(), result);
+        }
+
         return true;
     });
     return unjudged;
@@ -224,7 +231,7 @@ void NetRpcOutbox::EndHeld(NetRpcDrop why) noexcept {
     }
 
     for (usize line = 0; line < hold_->Lines(); ++line) {
-        EndLine(*hold_, hold_->At(line), *host_, why);
+        EndLine(*hold_, hold_->At(line), host_, why);
     }
 
     hold_->Trim();
@@ -233,7 +240,7 @@ void NetRpcOutbox::EndHeld(NetRpcDrop why) noexcept {
 
 void NetRpcOutbox::DropHeld(ObjectHandle object, NetRpcDrop why) noexcept {
     if (NetRpcHold::Line* line = hold_->Find(object); line != nullptr) {
-        EndLine(*hold_, *line, *host_, why);
+        EndLine(*hold_, *line, host_, why);
         hold_->Trim();
         ReportHeld();
     }

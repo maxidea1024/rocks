@@ -153,6 +153,25 @@ constinit CVar<int32> RpcUnreliableLifeVar =
               "dropped. The first try is always made.")
         .Range(0, 60'000)
         .Clamp();
+constinit CVar<double> InterestCellSizeVar =
+    cvar::Var("net.interest.cell_size", Defaults.interest.cellSize)
+        .Help("Size in centimeters of the grid cells a server sorts replicated actors into. A "
+              "little more than the usual cull distance is best. It changes only the cost, not "
+              "who receives what.")
+        .Range(1'000.0, 1'000'000.0)
+        .Clamp();
+constinit CVar<int32> InterestRefineVar =
+    cvar::Var("net.interest.refine_ms", static_cast<int32>(Defaults.interest.refineMs))
+        .Help("Milliseconds between two full checks of which actors are near a player. Fast moves "
+              "and new actors are checked every send pass. 0 checks everything every pass.")
+        .Range(0, 1'000)
+        .Clamp();
+constinit CVar<int32> InterestLeaveDelayVar =
+    cvar::Var("net.interest.leave_delay_ms", static_cast<int32>(Defaults.interest.leaveDelayMs))
+        .Help("Milliseconds an actor stays on a client after it is no longer near. It keeps an "
+              "actor at the edge from being created again and again.")
+        .Range(0, 30'000)
+        .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
         .Help("Mark the length of every replicated record so that a serializer that reads less or "
@@ -201,7 +220,8 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     if (registered) {
         registered = context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
                                       RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcMaxLargeBytesVar,
-                                      RpcUnreliableLifeVar);
+                                      RpcUnreliableLifeVar, InterestCellSizeVar, InterestRefineVar,
+                                      InterestLeaveDelayVar);
     }
 
     if (!registered) {
@@ -279,6 +299,9 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.skipUntouched = SkipUntouchedVar.Get();
     settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
     settings.assetWaitWarnMs = static_cast<uint32>(AssetWaitWarnVar.Get());
+    settings.interest.cellSize = InterestCellSizeVar.Get();
+    settings.interest.refineMs = static_cast<uint32>(InterestRefineVar.Get());
+    settings.interest.leaveDelayMs = static_cast<uint32>(InterestLeaveDelayVar.Get());
     settings.rpc.defaultRate = RpcRateVar.Get();
     settings.rpc.defaultBurst = static_cast<uint32>(RpcBurstVar.Get());
     settings.rpc.maxPerSecond = RpcMaxPerSecondVar.Get();

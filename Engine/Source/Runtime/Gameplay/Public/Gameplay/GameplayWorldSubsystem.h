@@ -49,6 +49,7 @@ struct GameStateRecord {
 struct PlayerControllerRecord {
     ObjectHandle object;
     Vec3d streamingOrigin;
+    uint32 streamingOriginCount = 0;
 };
 
 } // namespace detail

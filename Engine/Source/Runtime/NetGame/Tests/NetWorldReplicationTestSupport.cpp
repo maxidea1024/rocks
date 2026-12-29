@@ -5,6 +5,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <NetGame/NetGame.module.generated.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetSendLedger.h>
 #include <Object/PropertyPath.h>
@@ -50,6 +51,15 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
         event.message.Contains(expectedText, StringComparison::CaseSensitive)) {
         ++expected;
         Keep(event.message, lastExpected);
+        return Result<void>::Success();
+    }
+
+    const auto has = [&event](StringView text) noexcept {
+        return event.message.Contains(text, StringComparison::CaseSensitive);
+    };
+    if (ours && event.level == LogLevel::Warning &&
+        (has("Pawn replicates by distance but has no place") || has("looks at nothing"))) {
+        ++placeless;
         return Result<void>::Success();
     }
 
@@ -173,6 +183,7 @@ void ServerWorld::Send() noexcept {
     replication->Prepare();
     ++tick;
     replication->Capture(tick, {.nowMs = uint64{tick} * 100, .tickMs = 100.0});
+    Server().Rpcs().BeginPass(0); // 부른 때도 0이라 쥔 것이 낡지 않는다
 }
 
 void ServerWorld::Deliver(uint32 connection) noexcept {
@@ -204,6 +215,7 @@ ObjectHandle ServerWorld::SpawnDeferred(TypeId type, bool replicated, ObjectHand
     }
 
     if (replicated) {
+        CHECK(SetFilter(actor.Value(), NetFilterKind::Always));
         CHECK(SetReplicated(actor.Value(), true));
     }
 
@@ -255,7 +267,13 @@ Result<void> ServerWorld::Configure(ObjectHandle actor, NetFilterKind filter, bo
         return written;
     }
 
-    CHECK(ParsePropertyPath(type.Value(), StringView("replication.filter"), path));
+    return SetFilter(actor, filter);
+}
+
+Result<void> ServerWorld::SetFilter(ObjectHandle actor, NetFilterKind filter) noexcept {
+    auto type = types.Acquire(ObjectTypeIdOf<Actor>());
+    PropertyPathBuffer path;
+    CHECK(type && ParsePropertyPath(type.Value(), StringView("replication.filter"), path));
     FieldValue kind(allocator);
     kind.kind = ValueKind::Enum;
     kind.type = TypeIdOf<NetFilterKind>();

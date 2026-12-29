@@ -42,6 +42,7 @@ class RpcActor final : public Actor {
 
 public:
     explicit RpcActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     ROCKS_FUNCTION(Rpc = "Server", Reliable) void Use(int32 amount) noexcept {

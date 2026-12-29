@@ -4,6 +4,7 @@
 #include "NetServerCalls.h"
 #include "NetServerCommands.h"
 #include "NetServerStart.h"
+#include "NetServerViews.h"
 #include "NetWorldReplication.h"
 
 #include <Core/Containers/Array.h>
@@ -82,6 +83,11 @@ public:
         return replication_.Get();
     }
 
+    // 접속자마다의 시점이다. Replication이 null이면 null이다.
+    NetServerViews* Views() noexcept {
+        return views_.Get();
+    }
+
     // 이 접속자의 PlayerController다. 아직 없으면 null이다.
     ObjectHandle ControllerOf(uint32 connectionId) const noexcept;
     // 이 PlayerController로 플레이하는 접속자다. 없거나 나가는 중이면 null이다.
@@ -151,7 +157,7 @@ private:
     // 모두 MaxWrittenRosters개까지다.
     void WriteRoster(const Guid& key) noexcept;
     ObjectHandle ControllerOf(const Entry& entry) const noexcept;
-    // 복제에 그 사람의 PlayerController와 Pawn을 알린다.
+    // 복제에 그 사람의 PlayerController와 Pawn, 보는 자리를 알린다.
     void SyncPlayer(const Entry& entry) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
@@ -166,14 +172,17 @@ private:
     Array<Entry> players_{NetAllocator()};
     // World가 끝나기 시작할 때까지다.
     UniquePtr<NetWorldReplication> replication_;
-    // 둘은 replication_과 함께 있고 먼저 없앤다. 앞은 접속자가 보낸 RPC, 뒤는 이 World가 부른
+    // 셋은 replication_과 함께 있고 먼저 없앤다. 접속자의 시점, 접속자가 보낸 RPC, 이 World가 부른
     // RPC다.
+    UniquePtr<NetServerViews> views_;
     UniquePtr<NetServerRpcs> rpcs_;
     UniquePtr<NetServerCalls> calls_;
     NetServerCommands commands_{*this, shared_};
     // 마지막으로 연 World가 복제하는 타입이다.
     NetSchemaDigest schema_;
     World* world_ = nullptr;
+    // World가 바뀌어도 이어 센다. 앞 World의 NetViewId가 새 시점을 가리키지 않는다.
+    uint64 lastView_ = 0;
     Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
     GameInstance* game_ = nullptr;

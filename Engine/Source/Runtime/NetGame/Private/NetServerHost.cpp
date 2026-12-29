@@ -185,6 +185,12 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
         return Result<void>::Failure(calls.Error());
     }
 
+    auto views = UniquePtr<NetServerViews>::TryMake(NetAllocator(), world,
+                                                    made.Value()->Replication(), lastView_);
+    if (!views) {
+        return Result<void>::Failure(views.Error());
+    }
+
     if (auto attached = calls.Value()->TryAttach(); !attached) {
         return attached;
     }
@@ -194,6 +200,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     replication_ = Move(made.Value());
     rpcs_ = Move(rpcs.Value());
     calls_ = Move(calls.Value());
+    views_ = Move(views.Value());
     lastStepNs_ = session_.Endpoint().NowNs();
     return Result<void>::Success();
 }
@@ -201,6 +208,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
 void NetServerHost::EndWorld() noexcept {
     commands_.Detach();
     // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
+    views_.Reset();
     calls_.Reset();
     rpcs_.Reset();
     replication_.Reset();
@@ -582,12 +590,13 @@ void NetServerHost::Send() noexcept {
 }
 
 void NetServerHost::Replicate() noexcept {
+    const NetReplicationSettings settings = shared_.Replication();
+    replication_->Replication().Interest().SetSettings(settings.interest);
     replication_->Prepare();
     for (const Entry& entry : players_) {
         SyncPlayer(entry);
     }
 
-    const NetReplicationSettings settings = shared_.Replication();
     replication_->Replication().RpcLog().BeginPass(settings.logRpc, session_.Endpoint().NowNs());
     rpcs_->SetSettings(settings.rpc);
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
@@ -695,6 +704,7 @@ void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     auto pawn = world_->With<PlayerController>(
         owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
     replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});
+    views_->Sync(entry.link, owner, entry.connectionId);
 }
 
 Result<void> NetServerHost::ListConnectionIds(Array<uint32>& ids) const noexcept {
@@ -891,6 +901,11 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
 
     players_.Last().link = link.Value();
     replication_->Replication().SetLogNumber(link.Value(), player.Id());
+    if (auto added = views_->TryAddConnection(link.Value()); !added) {
+        RemoveEntry(handle);
+        return added;
+    }
+
     if (auto added = rpcs_->AddConnection(link.Value(), session_.Endpoint().NowNs()); !added) {
         RemoveEntry(handle);
         return added;
@@ -926,6 +941,7 @@ void NetServerHost::RemoveEntry(ObjectHandle player) noexcept {
         if (players_[index].player.Handle() == player) {
             if (players_[index].link != 0) {
                 rpcs_->RemoveConnection(players_[index].link);
+                views_->RemoveConnection(players_[index].link);
                 replication_->RemoveConnection(players_[index].link);
             }
 

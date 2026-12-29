@@ -120,8 +120,9 @@ public:
     ROCKS_NETREPLICATION_API void Configure(const NetRpcSettings& settings,
                                             NetStatBlock* stats) noexcept;
 
-    // host는 SetHost(nullptr)까지 산다. 없으면 등록되지 않은 객체는 모두 NotRegistered다. 바꾸면
-    // 쥔 것을 앞의 host에 WorldEnded로 알리고 버린다.
+    // host는 SetHost(nullptr)까지 산다. 없으면 등록되지 않은 객체는 모두 NotRegistered이고, 판정을
+    // 기다리느라 쥔 것의 결말은 알리지 않는다. 바꾸면 쥔 것을 앞의 host에 WorldEnded로
+    // 알리고 버린다.
     ROCKS_NETREPLICATION_API void SetHost(NetRpcOutboxHost* host) noexcept;
 
     // 지금 부르면 받을 연결이 있거나 쥘 수 있는지다. rpc는 RPC 번호(TypeLease::NetRpcAt)다. None이

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetComponentWriter.h"
+#include "NetInterestSource.h"
 #include "NetOwnerTree.h"
 #include "NetPlacedValues.h"
 #include "NetPlacedObjects.h"
@@ -73,8 +74,9 @@ public:
 
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
-    // 움직인 Actor의 배치를 쓰고, 바뀐 상태를 읽고, 거리로 받을 연결을 정한다. 소유와 조종을 적은
-    // 뒤에 부른다. 실패해도 담긴 것은 보낼 수 있다.
+    // 움직인 Actor의 배치를 쓰고, 바뀐 상태를 읽고, 거리로 받을 연결을 정한다. 소유와 조종, 연결의
+    // 시점과 고정(NetInterest::SetViews·SetPins)을 적은 뒤에 부른다. 실패해도 담긴 것은 보낼 수
+    // 있다.
     void Capture(uint32 serverTick, const NetInterestPass& pass) noexcept;
     // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
     // 하지 않는다. Capture 뒤에 부른다.
@@ -273,10 +275,12 @@ private:
     // actor가 등록되지 않은 채 CanReplicate가 거짓이 되었다. 등록을 기다리던 딸린 것이 그 위의 것을
     // 따르게 한다.
     void NoteCannotLead(ObjectHandle actor) noexcept;
-    // 딸린 actor를 받는 연결을 붙은 곳의 것과 맞춘다. 바뀌었으면 참이다. 오류: OutOfMemory.
+    // 딸린 actor를 받는 연결과 묶음을 붙은 곳의 것과 맞춘다. 바뀌었으면 참이다. 오류: OutOfMemory.
     Result<bool> FollowAudience(ObjectHandle actor, NetObjectId object) noexcept;
-    // 움직인 딸린 것 모두를 맞춘다. 배치를 쓰기 앞에 부른다. 메모리가 없어 못 한 것은 표시가 남아
-    // 다음에 다시 한다.
+    // 묶음이 바뀌었는지다. 함께 뿌리가 된 것이 있으면 거기에 붙은 것도 다시 정하게 한다.
+    bool NoteFollowed(const NetInterestSource::Followed& followed) noexcept;
+    // 움직인 것 모두의 묶음(7.15절)과 딸린 것의 받는 연결을 맞춘다. 배치를 쓰기 앞에 부른다.
+    // 메모리가 없어 못 한 것은 표시가 남아 다음에 다시 한다.
     void FollowAudiences() noexcept;
     // actor를 클라이언트에 남기며 끝내기 앞이다. LeaderOf가 actor인 딸린 것을 가장 아래의 것부터
     // 같은 방식으로 끝낸다.
@@ -348,6 +352,7 @@ private:
     NetPlacedObjects placed_;
     NetServerReplication replication_;
     NetPlacementSource placementSource_;
+    NetInterestSource interestSource_;
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;
     NetOwnerTree owners_;

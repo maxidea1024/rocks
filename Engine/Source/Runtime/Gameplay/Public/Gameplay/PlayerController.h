@@ -123,6 +123,11 @@ public:
         return streamingOrigin_;
     }
 
+    // SetStreamingOrigin이 자리를 받은 횟수다. 같은 자리로 다시 정한 것도 안다. 권한 쪽에만 있다.
+    uint32 StreamingOriginCount() const noexcept {
+        return streamingOriginCount_;
+    }
+
     // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
     bool PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
 
@@ -678,6 +683,7 @@ private:
     bool hasStreamingOrigin_ = false;
     ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "streamingOrigin")
     Vec3d streamingOrigin_{};
+    ROCKS_NATIVE() uint32 streamingOriginCount_ = 0;
     // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
     ROCKS_NATIVE() ObjectHandle linkedPawn_;
     ROCKS_NATIVE() ObjectHandle announcedPawn_;

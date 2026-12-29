@@ -32,6 +32,7 @@ class LateClassActor final : public Actor {
 
 public:
     explicit LateClassActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 };
 
@@ -368,14 +369,17 @@ TEST(NetWorldReplication_FiltersFollowTheSettings) {
 
     // 다시 등록하지 않고 바꾼다.
     const NetObjectId object = server.Find(actor);
-    REQUIRE(server.Configure(actor, NetFilterKind::Spatial, false));
+    REQUIRE(server.Configure(actor, NetFilterKind::Always, false));
     CHECK(server.Find(actor) == object && server.Reaches(other, actor));
     GameLogCounter logs(server.allocator);
     REQUIRE(server.Configure(actor, NetFilterKind::Custom, false));
     REQUIRE(server.Configure(actor, NetFilterKind::OwnerOnly, false));
     CHECK(!server.Reaches(other, actor));
+    // 아직 고를 수 없으므로 소유한 쪽에만 간다. 모두에게 새는 것보다 낫다.
+    REQUIRE(server.Configure(actor, NetFilterKind::Always, false));
     REQUIRE(server.Configure(actor, NetFilterKind::Custom, false));
-    CHECK(server.Reaches(other, actor) && logs.warnings == 1);
+    CHECK(server.Reaches(mine, actor) && !server.Reaches(other, actor));
+    CHECK(logs.errors == 1 && logs.warnings == 0);
 
     // 소유자가 바뀔 때 앞 소유자에게 남길지는 그때의 설정이다.
     const ObjectHandle second = server.Spawn(ObjectTypeIdOf<Actor>(), false);

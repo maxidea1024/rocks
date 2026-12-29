@@ -171,6 +171,10 @@ public:
 
     ROCKS_NETREPLICATION_API void SetRequiresCell(uint32 index, bool isRequired) noexcept;
 
+    // 뿌리의 월드 크기다. 앞에 준 것과 다르면 NoteMemberMoved와 같다. 거리를 정하는 VisitStale의
+    // fn에서도 부른다. 그래야 그 거리가 어느 크기에서 잰 것인지 남는다.
+    ROCKS_NETREPLICATION_API void NoteScale(uint32 root, const Vec3d& scale) noexcept;
+
     // 구성원이 뿌리에 대해 움직였다. 묶음의 모든 구성원의 거리를 다시 정해야 한다.
     ROCKS_NETREPLICATION_API void NoteMemberMoved(uint32 index) noexcept;
 
@@ -178,7 +182,7 @@ public:
     ROCKS_NETREPLICATION_API void SetOffset(uint32 index, double offset) noexcept;
 
     // 거리를 다시 정해야 하는 구성원을 준다. fn(구성원, 뿌리). 뿌리 자신은 주지 않는다. fn은
-    // SetOffset만 부른다. Judge가 반경을 다시 구하면 비워진다.
+    // SetOffset과 NoteScale(그 뿌리)만 부른다. Judge가 반경을 다시 구하면 비워진다.
     template <typename Fn>
     void VisitStale(Fn&& fn) const noexcept {
         for (const uint32 root : stale_) {
@@ -270,9 +274,19 @@ public:
         return objects_[index].root;
     }
 
+    // 이것이 뿌리이고 함께 다니는 것이 있는지다.
+    bool HasMembers(uint32 index) const noexcept {
+        return objects_[index].root == index && objects_[index].next != index;
+    }
+
     // 마지막으로 정한 자리다. 뿌리의 것만 지금의 자리다.
     const Vec3d& PlaceOf(uint32 root) const noexcept {
         return objects_[root].place;
+    }
+
+    // SetPlace가 자리를 한 번이라도 받았는지다. 아니면 뿌리일 때 어디서나 가깝다.
+    bool HasPlace(uint32 index) const noexcept {
+        return (objects_[index].flags & Placed) != 0;
     }
 
     // 묶음의 반경이다. 어디서나 가까우면 0이다.
@@ -312,6 +326,8 @@ private:
 
     struct Object {
         Vec3d place;
+        // 구성원의 거리를 잰 때의 뿌리의 크기다.
+        Vec3d scale;
         double range = 0.0;
         double offset = 0.0; // 100 cm로 올림한 것
         // 묶음은 고리로 이어진다. 혼자면 자기를 가리킨다.

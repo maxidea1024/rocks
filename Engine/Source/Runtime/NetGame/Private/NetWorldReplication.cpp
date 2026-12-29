@@ -22,7 +22,8 @@ namespace rocks::net {
 NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noexcept
     : world_(world), stats_(stats), placed_(world),
       replication_(world.Objects(), world.Access(), types_.Schemas(), types_.Table()),
-      placementSource_(world, replication_), placements_(world, replication_, placementSource_),
+      placementSource_(world, replication_), interestSource_(world, replication_),
+      placements_(world, replication_, placementSource_, interestSource_),
       componentStates_(world, replication_, placementSource_),
       owners_(world, replication_, &placements_), players_(NetAllocator()),
       baseParts_(NetAllocator()), components_(NetAllocator()), removedParts_(NetAllocator()),
@@ -216,10 +217,7 @@ Result<void> NetWorldReplication::RemoveGroup(NetGroupId group) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (placements_.CompanionCount() != 0) {
-        FollowAudiences();
-    }
-
+    FollowAudiences();
     return replication_.RemoveGroup(group);
 }
 
@@ -237,6 +235,7 @@ void NetWorldReplication::Prepare() noexcept {
 void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass) noexcept {
     FollowAudiences();
     placements_.Update();
+    interestSource_.Finish();
     componentStates_.Update();
     JudgePlaced();
     auto captured = replication_.BeginPass(serverTick, Context());
@@ -415,6 +414,7 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     if (settings) {
         (void)replication_.SetFilter(object, FilterOf(settings.Value()),
                                      settings.Value().keepWhenOutOfScope);
+        interestSource_.SetRange(actor, object, settings.Value(), false);
     }
 
     placements_.MarkChanged(actor);
@@ -428,12 +428,14 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
 NetObjectFilter NetWorldReplication::FilterOf(const ActorReplication& settings) noexcept {
     if (settings.filter == NetFilterKind::Custom && !toldCustom_) {
         toldCustom_ = true;
-        Log::Warning(LogNetGame, "Custom replication filters are not available yet; the actors "
-                                 "that use one go to every connection");
+        Log::Error(LogNetGame, "Custom replication filters are not available yet; the actors that "
+                               "use one go only to the connection that owns them");
     }
 
-    return settings.filter == NetFilterKind::OwnerOnly ? NetObjectFilter::OwnerOnly
-                                                       : NetObjectFilter::Always;
+    // 감추려던 것이 모두에게 가지 않게 Custom은 좁은 쪽이다.
+    return settings.filter == NetFilterKind::Always    ? NetObjectFilter::Always
+           : settings.filter == NetFilterKind::Spatial ? NetObjectFilter::Spatial
+                                                       : NetObjectFilter::OwnerOnly;
 }
 
 bool NetWorldReplication::IsInUnknownLevel(ObjectHandle actor) const noexcept {
@@ -510,6 +512,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         auto registered = replication_.Register(desc, Context());
         if (registered) {
             object = registered.Value();
+            interestSource_.SetRange(actor, object, settings.Value(), true);
         } else {
             done = Result<void>::Failure(registered.Error());
         }
@@ -611,14 +614,15 @@ void NetWorldReplication::LeaveOnClients(ObjectHandle actor) noexcept {
         return;
     }
 
+    ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
+    stopping_ = actor;
+    // 같은 프레임에 붙은 것은 아직 앞의 묶음과 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
+    FollowAudiences();
     if (placements_.CompanionCount() != 0 || !waiting_.IsEmpty()) {
-        ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
-        stopping_ = actor;
-        // 같은 프레임에 붙은 것은 아직 앞의 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
-        FollowAudiences();
         StopCompanionsOf(actor);
-        stopping_ = {};
     }
+
+    stopping_ = {};
 
     StopObject(actor);
 }

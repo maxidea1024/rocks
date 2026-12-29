@@ -167,6 +167,7 @@ uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
             ROCKS_NET_DIRTY(hasStreamingOrigin_);
             streamingOrigin_ = record.streamingOrigin;
             ROCKS_NET_DIRTY(streamingOrigin_);
+            streamingOriginCount_ = record.streamingOriginCount;
             record.object = {};
             ++changed;
             break;

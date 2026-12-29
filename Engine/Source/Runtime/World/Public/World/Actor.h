@@ -235,6 +235,10 @@ public:
     // 소유 Actor를 바꾼다. null은 소유자 없음이다. 이 World의 살아 있는 Actor가 아니면 StaleHandle,
     // 소유 고리(자기 자신 포함)는 InvalidArgument(Error 로그)다. World 장부 밖 객체는
     // InvalidArgument다.
+    //
+    // 서버에서는 받는 연결도 바꾼다. 소유한 Spatial Actor는 거리와 무관하게 그 연결에 가고, 거기에
+    // 붙어 있거나 그것이 붙은 Spatial Actor도 함께 간다. 적의 차에 붙인 폭탄을 소유하면 그 차가
+    // 어디서나 보인다. 원하지 않으면 붙은 것의 소유자를 정하지 않는다.
     Result<void> SetOwner(ObjectHandle owner) noexcept;
 
     // 이 Actor를 만든 원인(보통 Pawn — UE Instigator)이다. 게임 논리 참조다.

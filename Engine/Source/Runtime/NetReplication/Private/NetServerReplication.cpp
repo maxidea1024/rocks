@@ -911,6 +911,10 @@ uint32 NetServerReplication::OwnerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].owner : 0;
 }
 
+NetObjectFilter NetServerReplication::FilterOf(NetObjectId id) const noexcept {
+    return IsRegistered(id) ? slots_[id.Index()].filter : NetObjectFilter::OwnerOnly;
+}
+
 uint32 NetServerReplication::ControllerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].controller : 0;
 }

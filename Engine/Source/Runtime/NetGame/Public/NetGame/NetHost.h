@@ -189,6 +189,25 @@ public:
     // 쓰는 것이다. 그 안에서 부른 RPC가 이 그룹에 간다. 그래서 마지막 Actor의 OnDestroy에서 부르면
     // Busy다.
     Result<void> RemoveGroup(NetGroupId group) noexcept;
+    // 접속자가 볼 자리를 더한다. 그 둘레의 Spatial Actor도 그 접속자에게 간다. 카메라가 보는 대상과
+    // 조종하는 Pawn은 저절로 들어 있으므로, 서버가 모르는 것만 더한다: 감시 카메라 화면,
+    // 클라이언트만 바꾼 카메라. 접속자마다 NetMaxAddedViews개까지다. actor면 그 눈의 위치를
+    // 따라가고, actor가 없어지면 시점도 없어진다. 접속이나 World가 끝나도 없어진다. 오류: 서버의
+    // World가 없으면 NotReady, 그런 접속자나 actor가 없으면 NotFound, 루트가 없는 actor나 유한하지
+    // 않은 자리면 InvalidArgument, 넘으면 CapacityExceeded.
+    //
+    // 사용 예:
+    //   auto view = host.AddView(player.ConnectionId(), securityCamera);
+    //   ...
+    //   host.RemoveView(view.Value()); // 화면을 껐다
+    Result<NetViewId> AddView(uint32 connectionId, ObjectHandle actor) noexcept;
+    Result<NetViewId> AddView(uint32 connectionId, const Vec3d& place) noexcept;
+    // 더한 시점을 옮긴다. actor를 따라가던 것에 자리를 주면 그 자리에 멈춘다. 오류: AddView와 같다.
+    // 없어진 view면 NotFound다.
+    Result<void> SetView(NetViewId view, ObjectHandle actor) noexcept;
+    Result<void> SetView(NetViewId view, const Vec3d& place) noexcept;
+    // 이미 없어진 view면 아무것도 하지 않는다.
+    void RemoveView(NetViewId view) noexcept;
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 

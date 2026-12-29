@@ -20,7 +20,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | `GameState` | 켬 | `Always` | 모든 클라이언트의 World가 이것으로 시작한다 |
 | `PlayerState` | 켬 | `Always` | 순위표처럼 멀리 있는 플레이어의 것도 쓴다. 봇의 것도 같다 |
 | `PlayerController` | 켬 | `OwnerOnly` | 남의 것은 없다 |
-| `Pawn` | 켬 | `Spatial` | NW8c 전에는 모든 연결에 간다(6c장) |
+| `Pawn` | 켬 | `Spatial` | 루트가 없으면 자리를 몰라 모두에게 가고 경고한다(7.14절) |
 | `Controller`·`AiController`·`GameDirector` | 끔 | — | 서버에만 있다 |
 
 - 기본값은 생성자에서 넣는다. 게임의 파생 클래스와 클래스 기본값이 바꿀 수 있다.

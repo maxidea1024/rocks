@@ -1022,16 +1022,18 @@ public:
     //   }
     Result<void> TrackActorTransform(ObjectHandle actor, ActorTransformTracking tracking) noexcept;
 
-    // 추적하는 actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못했거나 다음에도 봐야 할 때 부른다.
-    // 추적하지 않는 것이면 무시한다. 메모리가 없어도 잃지 않는다.
+    // 추적하는 actor를 스스로 움직인 것으로 적는다. 다음에도 봐야 할 때 부른다. 추적하지 않는
+    // 것이면 무시한다. 메모리가 없어도 잃지 않는다.
     void MarkActorMoved(ObjectHandle actor, bool teleported = false) noexcept;
+    // 꺼냈지만 다루지 못한 것을 그대로 되돌려 적는다. 그 밖의 규칙은 위와 같다.
+    void MarkActorMoved(const MovedActor& moved) noexcept;
 
     // 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 파괴 대기인 것도 준다. 오류: OutOfMemory(적은 것은
     // 그대로 남는다).
     Result<void> TakeMovedActors(Array<MovedActor>& out) noexcept;
-    // 아직 꺼내지 않은 순간이동이 있었는지 돌려주고 그것만 지운다. actor 하나를 먼저 읽을 때
-    // 쓴다(복제를 끝낼 때).
-    bool TakeActorTeleport(ObjectHandle actor) noexcept;
+    // 아직 꺼내지 않은 순간이동(teleported, ownTeleported)을 돌려주고 그것만 지운다. actor 하나를
+    // 먼저 읽을 때 쓴다(복제를 끝낼 때). 이 World에 없으면 모두 거짓이다.
+    MovedActor TakeActorTeleport(ObjectHandle actor) noexcept;
 
     // component 하나의 배치와 상태를 같은 규칙으로 적게 한다(6.35절). Actor의 추적과는 따로다. 한
     // component가 둘 다일 수 있다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다(누가
@@ -3507,6 +3509,9 @@ private:
         ActorTransformTracking transformTracking = ActorTransformTracking::None;
         bool moved = false;
         bool teleported = false;
+        // 그 가운데 부모가 아니라 Actor 자신의 것이 있었는지다.
+        bool ownMoved = false;
+        bool ownTeleported = false;
         // 서버가 위치를 정한다(SetActorMovedByServer).
         bool movedByServer = false;
         // 루트가 바뀌어 꺼내기를 기다린다(TakeRerootedActors).

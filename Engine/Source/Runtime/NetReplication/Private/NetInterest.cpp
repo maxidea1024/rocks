@@ -426,6 +426,16 @@ void NetInterest::NoteMemberMoved(uint32 index) noexcept {
     }
 }
 
+void NetInterest::NoteScale(uint32 root, const Vec3d& scale) noexcept {
+    Object& object = objects_[root];
+    if (object.scale != scale) {
+        object.scale = scale;
+        if (HasMembers(root)) {
+            AddTo(stale_, InStale, root);
+        }
+    }
+}
+
 void NetInterest::SetOffset(uint32 index, double offset) noexcept {
     objects_[index].offset =
         math::IsFinite(offset) && offset > 0.0 ? math::Ceil(offset / OffsetStep) * OffsetStep : 0.0;

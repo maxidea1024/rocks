@@ -381,6 +381,34 @@ Result<void> NetHost::RemoveGroup(NetGroupId group) noexcept {
                                   : Result<void>::Failure(ErrorCode::NotReady);
 }
 
+Result<NetViewId> NetHost::AddView(uint32 connectionId, ObjectHandle actor) noexcept {
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Add(server_->ReplicationLinkOf(connectionId), actor)
+                            : Result<NetViewId>::Failure(ErrorCode::NotReady);
+}
+
+Result<NetViewId> NetHost::AddView(uint32 connectionId, const Vec3d& place) noexcept {
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Add(server_->ReplicationLinkOf(connectionId), place)
+                            : Result<NetViewId>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NetHost::SetView(NetViewId view, ObjectHandle actor) noexcept {
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Set(view, actor) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NetHost::SetView(NetViewId view, const Vec3d& place) noexcept {
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Set(view, place) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void NetHost::RemoveView(NetViewId view) noexcept {
+    if (NetServerViews* views = server_ ? server_->Views() : nullptr) {
+        views->Remove(view);
+    }
+}
+
 const NetClientReplication* NetHost::ClientReplication() const noexcept {
     return receiver_ ? &receiver_->Replication() : nullptr;
 }

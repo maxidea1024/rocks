@@ -6,6 +6,7 @@
 #include <Crypto/Channel.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetInterest.h>
 #include <NetReplication/NetRpc.h>
 #include <NetSession/NetAuthProvider.h>
 #include <NetSession/NetServerStatus.h>
@@ -81,6 +82,20 @@ protected:
     ~NetHostHandler() = default;
 };
 
+// NetHost::AddView가 더한 시점 하나다. 0이면 없음이다. 다시 쓰지 않는다.
+struct NetViewId {
+    uint64 value = 0;
+
+    constexpr bool IsNull() const noexcept {
+        return value == 0;
+    }
+
+    friend constexpr bool operator==(NetViewId, NetViewId) noexcept = default;
+};
+
+// 접속자 하나에 게임이 더할 수 있는 시점의 수다.
+inline constexpr uint32 NetMaxAddedViews = 4;
+
 // 복제의 상한과 검증이다(Docs/Design/GameNetworking 6.40절). 같은 이름의 CVar(net.repl.*,
 // net.debug.*)가 있는 엔진에서는 CVar의 값을 쓴다.
 struct NetReplicationSettings {
@@ -107,6 +122,8 @@ struct NetReplicationSettings {
     uint32 maxNewNames = 16'384;
     // 서버가 쓴 prefab을 클라이언트가 이만큼(ms) 읽고 있으면 경고한다.
     uint32 assetWaitWarnMs = 5000;
+    // 거리로 거르는 일의 격자와 때다(net.interest.*). 도는 동안 바꿔도 된다.
+    NetInterestSettings interest{};
     // RPC의 빈도와 대기의 한도다(net.rpc.*). 서버와 클라이언트가 저마다 제 값을 쓰고, 도는 동안
     // 바꿔도 된다.
     NetRpcSettings rpc{};

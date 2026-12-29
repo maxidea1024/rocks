@@ -72,7 +72,10 @@ void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
     const bool teleported = detail::t_moveTeleport != TeleportMode::None;
     if (placementTracking_ == ActorTransformTracking::WithParent ||
         (placementTracking_ == ActorTransformTracking::Own && !fromParent)) {
-        world.MarkActorMoved(GetOwner(), teleported);
+        world.MarkActorMoved(MovedActor{.actor = GetOwner(),
+                                        .teleported = teleported,
+                                        .ownMoved = !fromParent,
+                                        .ownTeleported = teleported && !fromParent});
     }
 
     if (TransformTracking() == ComponentTransformTracking::WithParent ||

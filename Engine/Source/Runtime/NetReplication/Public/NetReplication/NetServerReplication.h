@@ -279,6 +279,9 @@ public:
     // 소유 연결이다. 없거나 옛 번호면 0이다.
     ROCKS_NETREPLICATION_API uint32 OwnerOf(NetObjectId id) const noexcept;
 
+    // 지금의 필터다. 옛 번호면 OwnerOnly다.
+    ROCKS_NETREPLICATION_API NetObjectFilter FilterOf(NetObjectId id) const noexcept;
+
     // 소유 연결을 바꾼다. 0이면 없앤다. 오류: 옛 번호나 없는 연결이면 InvalidArgument.
     ROCKS_NETREPLICATION_API Result<void> SetOwner(NetObjectId id, uint32 connection) noexcept;
 

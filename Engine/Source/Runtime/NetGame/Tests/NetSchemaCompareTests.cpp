@@ -138,15 +138,15 @@ struct ActorDiff {
     usize level = 0;
 };
 
-// RpcActor 하나만 다르다고 한 서버의 답이다. 자기 필드는 없고 RPC가 다섯이다.
+// RpcActor 하나만 다르다고 한 서버의 답이다. 자기 필드는 없고 RPC가 아홉이다.
 struct RpcDiff {
     RpcDiff() noexcept {
         Array<NetSchemaListType> theirs = ListOf(side.digest);
         theirs[PlaceOf(theirs, ObjectTypeIdOf<RpcActor>())].hash ^= 1;
         side.Compare(theirs.View(), diff);
         REQUIRE((diff.types.Size() == 1 && diff.types[0].hasFields));
-        REQUIRE((diff.types[0].rpcCount == 7 && diff.RpcsOf(diff.types[0]).Size() == 7));
-        REQUIRE(diff.fields.Size() == usize{diff.types[0].fieldCount} + 7);
+        REQUIRE((diff.types[0].rpcCount == 9 && diff.RpcsOf(diff.types[0]).Size() == 9));
+        REQUIRE(diff.fields.Size() == usize{diff.types[0].fieldCount} + 9);
     }
 
     // 서버의 RPC 하나다.
