@@ -84,3 +84,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [58. 레벨 메시 묶기 메뉴(ST14 상세 설계)](58-MeshBatchMenus.ko.md)
 - [59. Actor 복제(AD1 상세 설계)](59-ActorDuplicate.ko.md)
 - [60. 끊긴 참조가 있는 에셋의 저장(상세 설계)](60-MissingReferenceSave.ko.md)
+- [61. 레벨의 복제 명령(DC 상세 설계)](61-DuplicateCommand.ko.md)
