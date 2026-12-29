@@ -1,4 +1,5 @@
 #include "RigModuleScene.h"
+#include "RigNodeCase.h"
 
 #include <Base/InitializerList.h>
 #include <ControlRig/RigDebugOutput.h>
