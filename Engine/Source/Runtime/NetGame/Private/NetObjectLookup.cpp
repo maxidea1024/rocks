@@ -4,6 +4,7 @@
 #include "NetWorldReceiver.h"
 #include "NetWorldReplication.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Text/NumberText.h>
 #include <NetBase/NetMemory.h>

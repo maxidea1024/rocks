@@ -11,7 +11,7 @@ namespace rocks::net {
 
 namespace {
 
-constexpr double Percent = 100.0;
+constexpr double LimitPercent = 100.0;
 
 StringView StageName(NetRpcStage stage) noexcept {
     switch (stage) {
@@ -146,7 +146,7 @@ void NetRpcMeter::WriteRow(const Row& row, StringBuilderBase& out) noexcept {
     out.AppendFormat("{:>8} {:>8} {:>8} {:>8} {:>10} {:>6.0f}%  {}", row.Of(NetRpcTally::Enqueued),
                      row.Of(NetRpcTally::Executed) + row.Of(NetRpcTally::Local),
                      row.Of(NetRpcTally::Resent), dropped, row.Of(NetRpcTally::SentBytes),
-                     row.rate * Percent, row.rpc->FullName());
+                     row.rate * LimitPercent, row.rpc->FullName());
     if (why != NetRpcDrop::None) {
         out.AppendFormat("  ({} {})", most, NetRpcDropName(why));
     }
@@ -183,7 +183,7 @@ void NetRpcMeter::WriteDetail(const Row& row, StringBuilderBase& out) noexcept {
     }
 
     if (row.rate != 0.0) {
-        out.AppendFormat("  used at most {:.0f}% of its rate limit\n", row.rate * Percent);
+        out.AppendFormat("  used at most {:.0f}% of its rate limit\n", row.rate * LimitPercent);
     }
 }
 

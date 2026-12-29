@@ -10,6 +10,7 @@
 
 #include <Core/Containers/HashMap.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpcOutbox.h>
@@ -20,20 +21,10 @@
 namespace rocks::net {
 namespace {
 
-constexpr uint64 NsPerMs = 1'000'000;
-constexpr uint32 EpochShift = 16;
 // 같은 까닭의 경고를 다시 내기까지의 간격이다.
 constexpr uint64 CutWarningNs = 1'000'000'000;
-static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
 // 흐름 안의 두 RPC가 같은 순번을 갖지 않는다.
 static_assert(NetRpcOutbox::MaxStreamCalls < (uint32{1} << 16));
-
-NetPacketItem ItemOf(NetObjectId object, uint16 sequence, uint8 epoch) noexcept {
-    return NetPacketItem{.kind = NetRpcItemKind,
-                         .id = object.Index(),
-                         .first = uint32{sequence} | uint32{epoch} << EpochShift,
-                         .second = object.Generation()};
-}
 
 } // namespace
 
@@ -600,7 +591,7 @@ bool NetRpcOutbox::MustWait(uint32 connection, const Call& call) const noexcept 
         case NetRecordState::None:
         case NetRecordState::Destroying:
             // 판정받지 못하는 것이 뒤의 RPC까지 영영 막지 않게 한다.
-            if (!IsJudged(target.object) && nowNs_ - call.calledNs < MaxArgumentWaitMs * NsPerMs) {
+            if (!IsJudged(target.object) && nowNs_ - call.calledNs < NetMsToNs(MaxArgumentWaitMs)) {
                 return true;
             }
 
@@ -1231,7 +1222,7 @@ bool NetRpcOutbox::SendHead(Peer& peer, Stream& stream, NetMessageSender& sender
     }
 
     (void)peer.messages.TryPushBack(Peer::Message{
-        .sequence = sequence.Value(), .item = ItemOf(item.object, head.sequence, epoch)});
+        .sequence = sequence.Value(), .item = NetRpcItemOf(item.object, head.sequence, epoch)});
     CountSent(head);
     head.inFlight = true;
     head.sent = true;
@@ -1315,8 +1306,8 @@ void NetRpcOutbox::Track(uint32 connection, NetPacketWriter& packet, usize first
         if (entry.reliable) {
             const uint32 index = entry.stream->index;
             const NetObjectId id(index, replication_->slots_[index].generation);
-            packet.Track(ItemOf(id, entry.stream->reliable[entry.entry].sequence,
-                                NetServerReplication::RecordOf(target, index).stream));
+            packet.Track(NetRpcItemOf(id, entry.stream->reliable[entry.entry].sequence,
+                                      NetServerReplication::RecordOf(target, index).stream));
         }
     }
 }
@@ -1332,8 +1323,8 @@ Result<void> NetRpcOutbox::TryListWritten(uint32 connection,
         const uint32 index = entry.stream->index;
         const NetObjectId id(index, replication_->slots_[index].generation);
         if (auto added =
-                out.TryPushBack(ItemOf(id, entry.stream->reliable[entry.entry].sequence,
-                                       NetServerReplication::RecordOf(target, index).stream));
+                out.TryPushBack(NetRpcItemOf(id, entry.stream->reliable[entry.entry].sequence,
+                                             NetServerReplication::RecordOf(target, index).stream));
             !added) {
             return added;
         }
@@ -1397,7 +1388,7 @@ void NetRpcOutbox::OnItem(uint32 connection, const NetPacketItem& item, bool del
     Peer& peer = *FindPeer(connection);
     for (usize at = 0; at < stream->reliable.Size(); ++at) {
         Entry& entry = stream->reliable[at];
-        const NetPacketItem mine = ItemOf(id, entry.sequence, record.stream);
+        const NetPacketItem mine = NetRpcItemOf(id, entry.sequence, record.stream);
         if (!entry.inFlight || mine.first != item.first || mine.second != item.second) {
             continue;
         }

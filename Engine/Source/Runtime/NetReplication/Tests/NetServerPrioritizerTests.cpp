@@ -2,6 +2,7 @@
 #include "NetServerFilterTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 #include <string.h>
 
 // 게임이 정하는 우선순위다(Docs/Design/GameNetworking 7.27절).
@@ -82,7 +83,9 @@ TEST(NetServerPrioritizer_BrokenAnswersAreReported) {
     ReplicationTypes types;
     TestPrioritizer broken;
     const uint32 plain = WaitOfFavored(types, nullptr);
-    for (const double factor : {__builtin_nan(""), __builtin_inf(), -__builtin_inf()}) {
+    for (const double factor :
+         {platform::PlatformMath::QuietNaN<double>(), platform::PlatformMath::Infinity<double>(),
+          -platform::PlatformMath::Infinity<double>()}) {
         broken.factor = factor;
         LogCounter logs(types.allocator);
         CHECK((WaitOfFavored(types, &broken) == plain && logs.errors == 1));
@@ -91,7 +94,7 @@ TEST(NetServerPrioritizer_BrokenAnswersAreReported) {
     LogCounter logs(types.allocator);
     FilterBed scene(types, 1);
     TestPrioritizer other;
-    other.factor = __builtin_nan("");
+    other.factor = platform::PlatformMath::QuietNaN<double>();
     const auto object = scene.bed.Add();
     CHECK(scene.Server().SetObjectFilterData(object.id, 1));
     const auto touch = [&](const NetPrioritizer* prioritizer) noexcept {

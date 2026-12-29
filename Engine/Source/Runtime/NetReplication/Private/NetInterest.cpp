@@ -246,7 +246,7 @@ void NetInterest::PutRejudged(uint32 index, bool isRejudged) noexcept {
 
     ROCKS_ASSERT((flags & Settled) != 0);
     flags = static_cast<uint16>(flags ^ Rejudged);
-    unjudged_ += isRejudged ? 1 : ~uint32{0};
+    unjudged_ = isRejudged ? unjudged_ + 1 : unjudged_ - 1;
 }
 
 void NetInterest::SetSpatial(uint32 index, bool isSpatial) noexcept {
@@ -442,7 +442,7 @@ void NetInterest::PutRequiresCell(uint32 index, bool isRequired) noexcept {
 
     flags = static_cast<uint16>((flags ^ RequiresCell) & ~uint32{AwaitsCells});
     Put(cellObjects_, index, isRequired);
-    cellObjectCount_ += isRequired ? 1 : ~uint32{0};
+    cellObjectCount_ = isRequired ? cellObjectCount_ + 1 : cellObjectCount_ - 1;
 }
 
 void NetInterest::SetAwaitsCells(uint32 root, bool isAwaiting) noexcept {

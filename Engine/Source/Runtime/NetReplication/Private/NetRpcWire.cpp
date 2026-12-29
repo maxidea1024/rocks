@@ -7,7 +7,6 @@
 namespace rocks::net {
 namespace {
 
-constexpr uint32 WorldEpochBits = 4;
 constexpr uint32 IndexBitsBits = 5;
 constexpr uint32 GenerationBits = NetObjectId::GenerationBits;
 constexpr uint32 BasePartBits = 8;
@@ -15,7 +14,7 @@ constexpr uint32 NumberBits = 8;
 constexpr uint32 ShortLengthBits = 7;
 constexpr uint32 WholeSequenceBits = 16;
 constexpr uint32 ServerTickBits = 32;
-static_assert(NetBitsPerByte + WorldEpochBits + IndexBitsBits + ServerTickBits +
+static_assert(NetBitsPerByte + NetWorldEpochBits + IndexBitsBits + ServerTickBits +
                   NetObjectId::IndexBits + GenerationBits + NetRpcStreamBits + WholeSequenceBits +
                   1 + NetPartSerialBits + NumberBits + NetRpcLargeLengthBits + NetBitsPerByte <=
               NetRpcMessageOverheadBytes * NetBitsPerByte);
@@ -93,13 +92,13 @@ void ReadCall(NetBitReader& reader, NetRpcItem& item, uint32 lengthBits) noexcep
 } // namespace
 
 void WriteRpcHeader(NetBitWriter& writer, uint8 worldEpoch, uint32 indexBits) noexcept {
-    writer.WriteBits(worldEpoch, WorldEpochBits);
+    writer.WriteBits(worldEpoch, NetWorldEpochBits);
     writer.WriteBits(indexBits, IndexBitsBits);
 }
 
 NetRpcHeader ReadRpcHeader(NetBitReader& reader) noexcept {
     NetRpcHeader header;
-    header.worldEpoch = static_cast<uint8>(reader.ReadBits(WorldEpochBits));
+    header.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
     header.indexBits = static_cast<uint32>(reader.ReadBits(IndexBitsBits));
     return header;
 }

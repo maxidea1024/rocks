@@ -972,7 +972,7 @@ private:
     static_assert(sizeof(Record) == 16);
 
     static constexpr uint8 NotEnded = 3; // NetRecordEnd에 없는 값이다
-    static constexpr usize NoLimit = ~usize{0};
+    static constexpr usize NoLimit = MaxSize;
 
     // sender, 필터, 우선순위를 부르는 동안 쥔다.
     class Sending {
