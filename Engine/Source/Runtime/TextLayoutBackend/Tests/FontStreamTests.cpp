@@ -139,8 +139,10 @@ struct Scene {
 
         Outcome outcome{.value = geometry.unitsPerEm};
         for (const text::GeometryPoint& point : geometry.points) {
-            outcome.value = HashCombine(outcome.value, static_cast<uint64>(point.x));
-            outcome.value = HashCombine(outcome.value, static_cast<uint64>(point.y));
+            outcome.value =
+                HashCombine(outcome.value, static_cast<uint64>(static_cast<int64>(point.x)));
+            outcome.value =
+                HashCombine(outcome.value, static_cast<uint64>(static_cast<int64>(point.y)));
         }
 
         return outcome;

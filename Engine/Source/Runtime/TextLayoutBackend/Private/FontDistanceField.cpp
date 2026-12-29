@@ -1,4 +1,4 @@
-// 전처리 geometry와 거리장 생성이다(Docs/Design/Font 6.5·6.8절 FT2e). 규칙은 UE
+// 글리프 geometry와 거리장 생성이다(Docs/Design/Font 6.5·6.8절 FT2e). 규칙은 UE
 // SlateSdfGenerator.cpp(FGlyphSdfMapping::Wrap·SetSpread 126–193행, FFreeTypeShapeBuilder::Build
 // 221–297행, FSdfGeneratorTask::DoOutlineDecomposition·MakePlaceholder 412–520행)와 같다. msdfgen
 // 1.13.1은 출력 bitmap의 y축 방향을 받으므로 UE의 inverseYAxis 뒤집기 대신 Y_DOWNWARD 출력으로 첫
@@ -137,8 +137,9 @@ Result<void> ExtractGlyphGeometry(FT_Face face, uint32 glyphIndex, GlyphGeometry
 
             const msdfgen::Point2* points = edge->controlPoints();
             for (int32 index = 0; index <= edge->type(); ++index) {
-                const GeometryPoint point{static_cast<int32>(math::Round(points[index].x)),
-                                          static_cast<int32>(math::Round(points[index].y))};
+                // FreeType이 준 글꼴 단위 정수다(생략된 on-curve 중점도 정수로 계산한다).
+                const GeometryPoint point{static_cast<float>(math::Round(points[index].x)),
+                                          static_cast<float>(math::Round(points[index].y))};
                 if (auto added = out.points.TryPushBack(point); !added) {
                     return added;
                 }

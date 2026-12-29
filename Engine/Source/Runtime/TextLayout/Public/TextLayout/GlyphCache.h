@@ -134,6 +134,8 @@ struct GlyphCacheStats {
     // 칸의 여백은 쓰는 것으로 치지 않는다.
     usize texturePixels = 0;
     usize glyphPixels = 0;
+    // 교차를 풀지 못해 거리장에 홈이 남을 수 있는 글리프 수다(cache를 만든 뒤의 누계).
+    uint32 unresolvedOutlines = 0;
 };
 
 // cache에 든 글리프를 face와 래스터 설정이 같은 것끼리 센 것이다(ui.font.dump_cache_stats).
@@ -322,6 +324,7 @@ private:
     HashMap<DistanceFieldKey, DistanceFieldEntry, DistanceFieldKeyHash> distanceFields_;
     // 값이 비면 geometry를 만들 수 없는 글리프다.
     HashMap<GeometryKey, SharedPtr<const GlyphGeometry>, GeometryKeyHash> geometries_;
+    uint32 unresolvedOutlines_ = 0;
     // 만든 거리장이다(CommitDistanceFields가 칸에 쓴다).
     struct GeneratedField {
         explicit GeneratedField(Allocator& allocator) noexcept : field(allocator) {

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/ContainerDetail.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
@@ -47,10 +48,11 @@ public:
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    Result<void> GenerateDistanceField(const text::GlyphGeometry&,
+    Result<void> GenerateDistanceField(const text::GlyphGeometry& outline,
                                        const text::DistanceFieldRequest& request,
                                        text::GlyphBitmap& out) const noexcept override {
         ++calls;
+        contourCount = outline.contourEdgeEnds.Size();
         // 근사가 아닌 생성(GenerateDistanceFields — 잠금 밖)에서 한 번 hook을 부르고 메모리 부족을
         // 낸다(생성 중에 소유 스레드가 작업을 넣는 장면).
         if (!request.approximate && generating != nullptr) {
@@ -91,6 +93,12 @@ public:
     int32 rasterCount = 0;
     // 참이면 연 face가 geometry를 준다(거리장을 만든다).
     bool geometry = false;
+    // 참이면 geometry가 풀 수 없는 윤곽(좌표 범위 초과)이다.
+    bool oversized = false;
+    // ExtractGeometry를 부른 수다.
+    int32 extractCount = 0;
+    // 마지막 거리장 요청이 받은 윤곽 수다.
+    mutable usize contourCount = 0;
     SystemAllocator faceAllocator;
 };
 
@@ -145,9 +153,29 @@ public:
         return Result<void>::Success();
     }
 
-    Result<void> ExtractGeometry(uint32, text::GlyphGeometry&) noexcept override {
-        return owner_.geometry ? Result<void>::Success()
-                               : Result<void>::Failure(ErrorCode::Unsupported);
+    // 겹친 두 삼각형이다. 풀면 윤곽이 하나가 된다.
+    Result<void> ExtractGeometry(uint32, text::GlyphGeometry& out) noexcept override {
+        ++owner_.extractCount;
+        if (!owner_.geometry) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        const float top = owner_.oversized ? 90000.0f : 900.0f;
+        const text::GeometryPoint corners[] = {{0, 0},   {300, top}, {600, 0},
+                                               {200, 0}, {500, top}, {800, 0}};
+        out.Clear();
+        out.unitsPerEm = 1000;
+        for (usize index = 0; index < 6; ++index) {
+            const usize next = index % 3 == 2 ? index - 2 : index + 1;
+            if (!out.points.TryPushBack(corners[index]) || !out.points.TryPushBack(corners[next]) ||
+                !out.edgeKinds.TryPushBack(text::GeometryEdgeKind::Line)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return out.contourEdgeEnds.TryPushBack(3) && out.contourEdgeEnds.TryPushBack(6)
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
 private:
@@ -606,6 +634,63 @@ TEST(TextLayout_GlyphCacheWideningFailureKeepsTheField) {
     CHECK(retried.Value().valid && !retried.Value().distanceField);
     CHECK((retried.Value().rect == wide.Value().rect));
     CHECK(backend.calls == callsAfterFailure);
+}
+
+// 겹친 윤곽은 글리프마다 한 번만 뽑아 풀고, 자리표시와 최종 거리장이 푼 윤곽을 함께
+// 쓴다(Docs/Design/ Font 14.8절). 풀지 못하면 원본을 쓰고 수를 센다.
+TEST(TextLayout_GlyphCacheResolvesOutlinesOnce) {
+    SystemAllocator allocator;
+    for (const bool oversized : {false, true}) {
+        FakeFaces faces;
+        REQUIRE(faces.Create(allocator));
+        FakeFieldBackend& backend = *faces.backend;
+        backend.geometry = true;
+        backend.oversized = oversized;
+        auto created = text::GlyphCache::TryCreate(allocator, *faces.cache, {});
+        REQUIRE(created);
+        text::GlyphCache& cache = *created.Value();
+        const usize contours = oversized ? 2 : 1;
+
+        auto placeholder = cache.FindOrAdd(FieldKey(faces.id, 0));
+        REQUIRE(placeholder && placeholder.Value().distanceField);
+        CHECK(backend.contourCount == contours);
+        auto wide = cache.FindOrAdd(FieldKey(faces.id, WideOutline * WideOutline * WideOutline));
+        CHECK(wide && wide.Value().distanceField);
+        auto made = cache.RunPendingDistanceFields(4);
+        CHECK(made && made.Value() == 2 && backend.contourCount == contours);
+        CHECK(backend.extractCount == 1);
+        CHECK(cache.Stats().unresolvedOutlines == (oversized ? 1u : 0u));
+    }
+}
+
+// 푸는 중의 메모리 부족은 기억하지 않는다. 다음 요청이 푼 윤곽으로 만든다.
+TEST(TextLayout_GlyphCacheRetriesResolvingAfterOutOfMemory) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    FakeFieldBackend& backend = *faces.backend;
+    backend.geometry = true;
+    auto created = text::GlyphCache::TryCreate(allocator, *faces.cache, {});
+    REQUIRE(created);
+    text::GlyphCache& cache = *created.Value();
+    int32 failures = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 500; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        auto made = cache.FindOrAdd(FieldKey(faces.id, 0));
+        allocator.DisableFailure();
+        if (made) {
+            CHECK(made.Value().valid && made.Value().distanceField);
+            finished = true;
+        } else {
+            CHECK(made.Error() == ErrorCode::OutOfMemory);
+            ++failures;
+        }
+    }
+
+    CHECK(finished && failures > 10);
+    CHECK(backend.contourCount == 1 && cache.Stats().unresolvedOutlines == 0);
 }
 
 // 생성(GenerateDistanceFields)은 페이지를 건드리지 않고 반영 대기로 두며, 반영

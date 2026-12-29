@@ -9,6 +9,7 @@
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <TextLayout/GlyphCache.h>
+#include <TextLayout/GlyphGeometryResolve.h>
 #include <string.h>
 
 namespace rocks::text {
@@ -240,7 +241,15 @@ Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(FontFaceId faceId,
     const Result<void> extracted = face.Value() != nullptr
                                        ? face.Value()->ExtractGeometry(glyphIndex, *made.Value())
                                        : Result<void>::Failure(ErrorCode::Unsupported);
+    bool unresolved = false;
     if (extracted) {
+        // 자리표시와 최종 거리장이 같은 윤곽을 쓰게 여기서 한 번만 푼다(14.8절).
+        auto resolved = ResolveGlyphGeometry(*made.Value());
+        if (!resolved) {
+            return Result<SharedPtr<const GlyphGeometry>>::Failure(resolved.Error());
+        }
+
+        unresolved = resolved.Value() == GeometryResolution::Unresolved;
         geometry = SharedPtr<const GlyphGeometry>(Move(made.Value()));
     } else if (IsTransientGlyphFailure(face.Value(), extracted.Error())) {
         return Result<SharedPtr<const GlyphGeometry>>::Failure(extracted.Error());
@@ -250,6 +259,14 @@ Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(FontFaceId faceId,
             geometries_.Insert(GeometryKey(key), SharedPtr<const GlyphGeometry>(geometry));
         !inserted) {
         return Result<SharedPtr<const GlyphGeometry>>::Failure(inserted.Error());
+    }
+
+    if (unresolved && unresolvedOutlines_++ == 0) {
+        const FontFaceName name = faces_.Name(faceId);
+        Log::Warning(LogTextLayout,
+                     "The overlapping outline of glyph {Glyph} in \"{Family}\" ({Style}) could not "
+                     "be resolved; its distance field may show notches",
+                     glyphIndex, name.family, name.style);
     }
 
     return Result<SharedPtr<const GlyphGeometry>>::Success(Move(geometry));
@@ -870,6 +887,7 @@ GlyphCacheStats GlyphCache::Stats() const noexcept {
     stats.colorPages = static_cast<uint32>(colorPages_.Size());
     stats.distanceFieldPages = static_cast<uint32>(distanceFieldPages_.Size());
     stats.nonAtlasTextures = static_cast<uint32>(nonAtlasTextures_.Size());
+    stats.unresolvedOutlines = unresolvedOutlines_;
     for (const FontTexture& texture : textures_) {
         stats.textureBytes += static_cast<usize>(texture.width) * texture.height *
                               FontAtlasBytesPerPixel(texture.content);
