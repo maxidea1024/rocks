@@ -89,6 +89,9 @@ struct RayOpacitySlot {
     uint64 evaluatedFrame = NumericLimits<uint64>::Max();
     // 모든 삼각형을 한 번 이상 평가했다.
     bool ready = false;
+    // 마지막으로 평가하려 했을 때 할 수 없었고, 기다려도 되지 않는다(쓸 셰이더가 없음, 읽을 수 없는
+    // 정점). 다 구하지 않은 채로 둔다. 머티리얼이 바뀌면 될 수 있어 프레임마다 다시 해 본다.
+    bool isUnevaluable = false;
 
     // 다 구했지만 그 뒤에 모양이나 텍스처의 mip이 바뀌었다.
     bool IsStale() const noexcept {
@@ -120,7 +123,7 @@ struct RayOpacityJob {
 //   cache.RefreshTextures([&](RenderMaterialId material) noexcept { return ...; });
 //   RayOpacityJob job;
 //   while (cache.NextJob(wordCapacity, job)) {                // GPU 쪽
-//       if (... 평가할 수 있다 ...) { cache.Accept(job); }
+//       if (... 평가할 수 있다 ...) { cache.Accept(job); } else { cache.Decline(job, false); }
 //   }
 //   const uint32 place = cache.PlaceOf(ref);                  // 구획 기록의 넷째 값
 //
@@ -163,8 +166,12 @@ public:
     // 삼각형 하나를 준다.
     bool NextJob(uint32 wordCapacity, RayOpacityJob& out) noexcept;
 
-    // NextJob이 준 구간을 평가하기로 했다. 부르지 않은 구간은 다음 프레임에 다시 나온다.
+    // NextJob이 준 구간을 평가하기로 했다. 그러지 않은 구간은 다음 프레임에 다시 나온다.
     void Accept(const RayOpacityJob& job) noexcept;
+
+    // NextJob이 준 구간을 평가하지 못했다. isImpossible이면 기다려도 되지 않는 것이라, 그 테이블을
+    // 기다리지 않게 표시한다. 거짓이면 표시를 지운다.
+    void Decline(const RayOpacityJob& job, bool isImpossible) noexcept;
 
     // 테이블의 내용을 잃었다. 모두 다시 구한다.
     void ResetBuilds() noexcept;
@@ -177,6 +184,14 @@ public:
 
     // ref의 다 구한 테이블이다. 없거나 아직 다 구하지 않았으면 null이다.
     const RayOpacitySlot* FindReady(const RayOpacityRef& ref) const noexcept;
+
+    // ref의 테이블을 더 기다릴 까닭이 없는가다: 다 구했거나, 자리를 잡지 못했거나, 평가할 수 없다.
+    // 빈 ref면 거짓이다.
+    bool IsSettled(const RayOpacityRef& ref) const noexcept;
+
+    // 이번 BeginRequests 뒤에 요청받은 것 가운데 다음 프레임이 이어서 구할 테이블이 있는가다.
+    // 평가할 수 없는 것과, 버퍼가 가질 수 있는 word 수 wordLimit 밖의 것은 세지 않는다.
+    bool HasUnfinishedTables(uint32 wordLimit) const noexcept;
 
     // 칸 수(빈 칸을 포함한 번호 상한)와 칸이다.
     uint32 SlotCount() const noexcept {

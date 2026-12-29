@@ -28,6 +28,7 @@
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/VirtualTexturePreloadRequest.h>
+#include <Renderer/RenderMeshPrepareRequest.h>
 #include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -711,6 +712,19 @@ public:
     // 장면을 그리지 않는 동안 쌓아 두는 미리 부르기의 상한이다. 넘는 것은 CapacityExceeded다.
     static constexpr usize MaxPendingVirtualTexturePreloads = 256;
 
+    // 메시를 바꾸기 전의 준비 요청이다(53.14.8절). 광선 장면이 보고 끝낸다. 끝난 것과 취소한 것도
+    // ReleaseSettledMeshPrepares까지 들어 있다.
+    Span<RenderMeshPrepareRequest> MeshPrepares() noexcept {
+        return Span<RenderMeshPrepareRequest>(meshPrepares_.Data(), meshPrepares_.Size());
+    }
+
+    bool HasWaitingMeshPrepares() const noexcept;
+
+    // 끝난 요청과 취소한 요청이 잡은 메시와 머티리얼의 사용자를 놓는다. 렌더러가 메시와 머티리얼을
+    // 지우기 전에 모든 장면에 부른다.
+    void ReleaseSettledMeshPrepares(RenderMeshTable& meshes,
+                                    RenderMaterialTable& materials) noexcept;
+
     // 이번 적용에서 가상 텍스처의 그림이 바뀐 범위를 모은다(8.3절).
     // UpdateVirtualTexturePrimitives와 머티리얼 변화의 적용 뒤에 부른다. materials는 이 장면이 쓰는
     // 테이블이다.
@@ -812,6 +826,19 @@ private:
     const char* MeshUpdateViolation(const RenderInstanceMeshUpdate& update,
                                     const RenderMeshTable& meshes,
                                     const RenderMaterialTable& materials) const noexcept;
+    // 종류와 메시, section 목록이 서로 맞는가다(위반이면 이유 — 통과면 nullptr).
+    static const char* MeshSectionsViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                             Span<const RenderMaterialId> sectionMaterials,
+                                             Span<const uint8> sectionStates,
+                                             const RenderMaterialTable& materials) noexcept;
+    // 새 준비 요청을 받는다. 맞지 않는 요청은 Error를 남기고 실패로 끝낸다.
+    void ApplyMeshPrepares(const SceneChangeList& changes, RenderMeshTable& meshes,
+                           RenderMaterialTable& materials) noexcept;
+    // 빼는 행의 요청을 NotFound로 끝낸다. 없으면 아무것도 하지 않는다.
+    void FailMeshPrepare(uint32 row, RenderMeshTable& meshes,
+                         RenderMaterialTable& materials) noexcept;
+    void RemoveMeshPrepare(usize index, RenderMeshTable& meshes,
+                           RenderMaterialTable& materials) noexcept;
     // section의 상태 플래그와 메시가 끈 표시를 합친 값이다.
     static uint8 SectionFlagsOf(const RenderMesh& mesh, Span<const uint8> states,
                                 usize section) noexcept;
@@ -1060,6 +1087,8 @@ private:
     RenderVirtualTextureVolumeTable virtualTextureVolumes_;
     VirtualTexturePrimitives virtualTextureRows_;
     Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
+    // 행마다 하나 이하다.
+    Array<RenderMeshPrepareRequest> meshPrepares_;
     RenderTerrainTable terrains_;
     RenderTerrainVirtualTextures terrainVirtualTextures_;
     RenderVolumeLightmapTable volumeLightmaps_;

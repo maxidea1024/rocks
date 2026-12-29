@@ -91,7 +91,10 @@ Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, Re
                                                  const RenderMesh& mesh, uint32 row, uint32 gpuRow,
                                                  uint64 frame,
                                                  const RayDeformShape& shape) noexcept {
+    // 옛 칸이 이미 놓인 뒤에 실패하면 다음 요청은 urgent가 아니다. 상한 안에서 빌드된다.
+    bool replacesBuilt = false;
     if (Holds(ref) && slots_[ref.slot].mesh != id) {
+        replacesBuilt = slots_[ref.slot].state == RayGeometryState::Built;
         Release(ref.slot);
     }
 
@@ -108,6 +111,7 @@ Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, Re
 
         ref = RayDeformedGeometryRef{acquired.Value(), slots_[acquired.Value()].serial};
         slots_[ref.slot].deformed = true;
+        slots_[ref.slot].urgent = replacesBuilt;
     }
 
     slots_[ref.slot].shape = shape.stamp;
@@ -253,6 +257,12 @@ void RayGeometryCache::List(uint32 slot) noexcept {
 
     if (geometry.state == RayGeometryState::Pending) {
         (void)pending_.TryPushBack(slot);
+        // 앞의 urgent 칸들 바로 뒤로 옮긴다. 나머지의 차례는 그대로다.
+        for (usize index = pending_.Size() - 1;
+             geometry.urgent && index > 0 && !slots_[pending_[index - 1]].urgent; --index) {
+            pending_[index] = pending_[index - 1];
+            pending_[index - 1] = slot;
+        }
     } else if (geometry.state == RayGeometryState::Built && !IsCurrent(slot)) {
         (void)updates_.TryPushBack(slot);
     } else {
@@ -264,7 +274,7 @@ void RayGeometryCache::List(uint32 slot) noexcept {
 
 bool RayGeometryCache::CanBuild(uint32 slot, uint32 plannedCount,
                                 uint32 plannedTriangles) const noexcept {
-    return builtCount_ + plannedCount == 0 ||
+    return slots_[slot].urgent || builtCount_ + plannedCount == 0 ||
            uint64{builtTriangles_} + plannedTriangles + slots_[slot].triangleCount <=
                uint64{budget_};
 }
@@ -272,6 +282,7 @@ bool RayGeometryCache::CanBuild(uint32 slot, uint32 plannedCount,
 void RayGeometryCache::MarkBuilt(uint32 slot) noexcept {
     ROCKS_ASSERT(slots_[slot].state == RayGeometryState::Pending);
     slots_[slot].state = RayGeometryState::Built;
+    slots_[slot].urgent = false;
     slots_[slot].updatedFrame = frame_;
     slots_[slot].builtShape = slots_[slot].shape;
     ++builtCount_;

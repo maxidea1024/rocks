@@ -173,7 +173,8 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
                                        const RenderMaterialTable& materials,
                                        Span<const ViewDesc> views,
                                        Span<const RayTerrainViewLods> terrainLods, uint64 frame,
-                                       Span<const ViewId> shadowViews) noexcept {
+                                       Span<const ViewId> shadowViews,
+                                       Span<RenderMeshPrepareRequest> meshPrepares) noexcept {
     views_.Clear();
     bool shadesHits = false;
     for (const ViewDesc& view : views) {
@@ -207,6 +208,12 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
         }
     }
 
+    if (!views.IsEmpty() && views_.IsEmpty()) {
+        for (RenderMeshPrepareRequest& request : meshPrepares) {
+            request.source->Finish();
+        }
+    }
+
     if (!views_.IsEmpty()) {
         lastRequestFrame_ = frame;
         active_ = true;
@@ -226,9 +233,19 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
     geometries_.BeginRequests(frame);
     opacity_.BeginRequests(frame);
     hitBins_.BeginRequests(frame);
-    return instances.Value()->Update(scene, gpuScene, meshes, materials, geometries_, opacity_,
-                                     views_.View(), settings_, frame,
-                                     shadesHits ? &hitBins_ : nullptr);
+    if (auto updated = instances.Value()->Update(scene, gpuScene, meshes, materials, geometries_,
+                                                 opacity_, views_.View(), settings_, frame,
+                                                 shadesHits ? &hitBins_ : nullptr);
+        !updated) {
+        return updated;
+    }
+
+    if (!views_.IsEmpty()) {
+        instances.Value()->JudgeMeshPrepares(scene, meshes, materials, geometries_, opacity_,
+                                             views_.View(), settings_, frame, meshPrepares);
+    }
+
+    return Result<void>::Success();
 }
 
 void RendererRayScenes::RemoveScene(RenderSceneId scene) noexcept {
@@ -241,7 +258,12 @@ void RendererRayScenes::RemoveScene(RenderSceneId scene) noexcept {
 }
 
 RaySceneInstances* RendererRayScenes::FindScene(RenderSceneId scene) noexcept {
-    for (UniquePtr<SceneEntry>& entry : scenes_) {
+    return const_cast<RaySceneInstances*>(
+        static_cast<const RendererRayScenes*>(this)->FindScene(scene));
+}
+
+const RaySceneInstances* RendererRayScenes::FindScene(RenderSceneId scene) const noexcept {
+    for (const UniquePtr<SceneEntry>& entry : scenes_) {
         if (entry->id == scene) {
             return &entry->instances;
         }

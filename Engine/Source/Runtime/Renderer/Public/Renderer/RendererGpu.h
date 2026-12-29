@@ -3137,6 +3137,9 @@ private:
                                          uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시
+    // 해 보지 않는다. 아직 만들지 않았거나 메모리가 모자랐던 것이면 거짓이다.
+    bool HasFailedMaterial(RenderMaterialId id) const noexcept;
     // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
     // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,

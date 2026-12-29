@@ -5205,6 +5205,17 @@ void RendererGpu::FlushRetiringMaterials(graphics::Device& device, bool all) noe
     }
 }
 
+bool RendererGpu::HasFailedMaterial(RenderMaterialId id) const noexcept {
+    const RenderMaterial* const material = renderer_->Materials().Find(id);
+    const usize row = id.slot.index;
+    if (material == nullptr || row >= materials_.Size() || materials_[row] == nullptr) {
+        return false;
+    }
+
+    const MaterialGpu& entry = *materials_[row];
+    return entry.id == id && entry.revision == material->revision && !entry.ready;
+}
+
 RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                                        RenderMaterialId id) noexcept {
     const RenderMaterial* found = renderer_->Materials().Find(id);

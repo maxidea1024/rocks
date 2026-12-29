@@ -61,6 +61,14 @@ TEST(EditorFramework_SceneChangeMarkerIndirectMeshes) {
     CHECK(render::HasDrawnSceneChanges(changes));
 }
 
+// 준비 요청은 그림을 바꾸지 않지만, 그리는 프레임이 있어야 끝난다(Renderer 53.14.8절).
+TEST(EditorFramework_SceneChangeMarkerMeshPrepares) {
+    SceneChangeList changes;
+    const render::RenderInstanceMeshPrepare prepare{};
+    changes.meshPrepares = Span<const render::RenderInstanceMeshPrepare>(&prepare, 1);
+    CHECK(HasSceneChanges(changes) && !render::HasDrawnSceneChanges(changes));
+}
+
 TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileUpdates));

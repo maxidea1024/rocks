@@ -15,6 +15,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderInstanceMeshPrepare.h>
 #include <RenderData/RenderPrimitiveVirtualTexture.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
@@ -411,6 +412,9 @@ struct SceneChangeList {
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
     Span<const RenderClothUpdate> clothUpdates;
     Span<const RenderMaterialAssignment> materialAssignments;
+    // 메시를 바꾸기 전에 광선 장면을 준비하는 요청이다(53.14.8절). 머티리얼 배정 뒤에 받는다. 끝난
+    // 요청의 메시와 머티리얼은 같은 packet에서 지울 수 있다.
+    Span<const RenderInstanceMeshPrepare> meshPrepares;
     Span<const RenderMeshId> meshRemoves;
     // 라이트맵 atlas 제거다(인스턴스 제거 뒤).
     Span<const RenderLightmapAtlasId> lightmapAtlasRemoves;
@@ -527,7 +531,9 @@ struct SceneChangeList {
 // 사용 예(받아들여진 packet마다):
 //   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
 //
-// HasDrawnSceneChanges는 간접 메시만 뺀 것이다. 간접 메시를 읽지 않는 그림(경로 추적의 누적)이
+// 준비 요청(meshPrepares)은 그림을 바꾸지 않지만, 그리는 프레임이 있어야 준비가 나아가므로 본다.
+//
+// HasDrawnSceneChanges는 간접 메시와 준비 요청을 뺀 것이다. 둘을 읽지 않는 그림(경로 추적의 누적)이
 // 본다.
 inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
@@ -572,7 +578,8 @@ inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
 }
 
 inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
-    return HasDrawnSceneChanges(changes) || !changes.indirectMeshes.IsEmpty();
+    return HasDrawnSceneChanges(changes) || !changes.indirectMeshes.IsEmpty() ||
+           !changes.meshPrepares.IsEmpty();
 }
 
 // 장면을 바꾸지 않지만 렌더러가 한 번은 받아야 하는 요청이 있는지다. 그릴 view와 바뀜이 없는

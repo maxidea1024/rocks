@@ -181,11 +181,12 @@ const char* SectionStatesViolation(Span<const uint8> states, usize sectionCount)
     return nullptr;
 }
 
-// 종류와 메시, section 목록이 서로 맞는가다(위반이면 이유 — 통과면 nullptr).
-const char* MeshSectionsViolation(RenderInstanceKind kind, const RenderMesh* mesh,
-                                  Span<const RenderMaterialId> sectionMaterials,
-                                  Span<const uint8> sectionStates,
-                                  const RenderMaterialTable& materials) noexcept {
+} // namespace
+
+const char* RenderScene::MeshSectionsViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                               Span<const RenderMaterialId> sectionMaterials,
+                                               Span<const uint8> sectionStates,
+                                               const RenderMaterialTable& materials) noexcept {
     if (mesh == nullptr) {
         return "mesh id is not live";
     }
@@ -207,6 +208,8 @@ const char* MeshSectionsViolation(RenderInstanceKind kind, const RenderMesh* mes
 
     return SectionStatesViolation(sectionStates, sectionMaterials.Size());
 }
+
+namespace {
 
 bool AreBonesFinite(Span<const RenderSkinBone> bones) noexcept {
     for (const RenderSkinBone& bone : bones) {
@@ -257,8 +260,8 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
       localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
       virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
-      virtualTexturePreloads_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator),
-      volumeLightmaps_(allocator), lightmapTexels_(allocator) {
+      virtualTexturePreloads_(allocator), meshPrepares_(allocator), terrains_(allocator),
+      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -966,6 +969,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         // 그리는 모양은 늘 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
         shapeFrame_[row] = frame;
     }
+
+    ApplyMeshPrepares(changes, meshes, materials);
 
     // 직전 프레임에 움직였고 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고 다시 올린다(22.3절).
     for (const uint32 row : movedLastFrame_) {
@@ -2119,6 +2124,7 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     }
 
     ReleaseIndirectMesh(row, meshes, materials);
+    FailMeshPrepare(row, meshes, materials);
     SetStaticLighting(row, {}, {});
     RowSections& sections = rows_[row];
     for (const RenderMaterialId material : sections.materials) {
