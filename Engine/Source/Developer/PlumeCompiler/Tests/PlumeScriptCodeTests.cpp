@@ -144,8 +144,8 @@ constexpr int32 LowerEnumHigh = 9;
 constexpr int32 LowerStaticInput = 7;
 // Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation,
 // InvalidWriteNamespace, DuplicateOutputNode, 결합 넷, DefaultPinLinkIgnored, EventSourceDisabled,
-// EmitterOrderCycle, StaticVariableScriptsDiffer).
-constexpr uint32 LowerWarningCodes = 21;
+// EmitterOrderCycle, StaticVariableScriptsDiffer, ScriptDeprecated).
+constexpr uint32 LowerWarningCodes = 22;
 constexpr usize LowerVectorComponents = 3;
 constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;
@@ -1565,7 +1565,8 @@ TEST(PlumeCompiler_CodeRandomErrors) {
 TEST(PlumeCompiler_CodeMessageTable) {
     // 모든 code에 영어 문구가 있고, Warning은 StaticSwitchOutOfRange·위치 검사 아홉·
     // CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode·결합 넷·
-    // DefaultPinLinkIgnored·EventSourceDisabled·EmitterOrderCycle·StaticVariableScriptsDiffer뿐이다.
+    // DefaultPinLinkIgnored·EventSourceDisabled·EmitterOrderCycle·StaticVariableScriptsDiffer·
+    // ScriptDeprecated뿐이다.
     uint32 warnings = 0;
     for (uint32 index = 0; index < PlumeCompileMessageCodeCount; ++index) {
         const auto code = static_cast<PlumeCompileMessageCode>(index);

@@ -448,6 +448,10 @@
       "source": "Maps & Modes",
       "context": "rocks::MapsSettings DisplayName"
     },
+    "b685a186-e927-e492-bee0-35ae474f3882": {
+      "source": "Lighting Volume",
+      "context": "rocks::StreamingCellRecord::lightingVolume DisplayName"
+    },
     "b7d3dcf8-e998-55af-0e15-a0c3c75901f7": {
       "source": "Type",
       "context": "rocks::StreamingActorDescriptor::type DisplayName"

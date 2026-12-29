@@ -2,13 +2,13 @@
 
 #include "../IgnisAllocator.h"
 #include "FindPublishLevel.h"
-#include "VolumeAtlasLayout.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Ignis/BakeExtractResult.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Volume/BakedVolume.h>
+#include <StaticLighting/Volume/VolumeBrickAtlas.h>
 
 namespace rocks::bake_publish {
 
@@ -57,12 +57,15 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        // 주 Level을 게시하지 않아도 그 색인은 온전한 게시와 같다.
+        const uint32 mainCount = brickCounts_.IsEmpty() ? 0 : brickCounts_[0];
+        const IntVec3 mainAtlas = mainCount > 0 ? VolumeBrickAtlasSize(mainCount) : IntVec3();
         // 벽돌은 거친 것부터라 고운 벽돌이 색인을 덮어쓴다.
         uint32 mainBricks = 0;
         for (usize brick = 0; brick < baked_.bricks.Size(); ++brick) {
             const ignis::BakeVolumeBrick& info = baked_.bricks[brick];
             if (info.level == 0) {
-                WriteIndirection(info, VolumeAtlasSlot(mainBricks++));
+                WriteIndirection(info, VolumeBrickAtlasSlot(mainAtlas, mainBricks++));
             }
 
             const uint32 number = partOfLevel_[info.level];
@@ -75,7 +78,7 @@ public:
                 (void)part.brickCells.TryPushBack(info.cell);
             }
 
-            WriteTexels(brick, part, VolumeAtlasSlot(part.brickCount++));
+            WriteTexels(brick, part, VolumeBrickAtlasSlot(part.atlasBricks, part.brickCount++));
         }
 
         out_.indexCells = baked_.indexCells;
@@ -135,7 +138,7 @@ private:
             part.level = publishLevelOf(level);
             part.levelInstance = extracted_.levels[level].levelInstance;
             part.isMain = level == 0;
-            part.atlasBricks = VolumeAtlasBricks(brickCounts_[level]);
+            part.atlasBricks = VolumeBrickAtlasSize(brickCounts_[level]);
             if (!Allocate(part, brickCounts_[level]) || !out_.parts.TryPushBack(Move(part))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

@@ -4,16 +4,22 @@
 
 #include "../../GraphView/Tests/GraphViewTestShaper.h"
 #include "../Private/Analyzers/SoundAnalyzers.h"
+#include "../Private/Analyzers/SoundLoudnessPanel.h"
+#include "../Private/Analyzers/SoundLoudnessView.h"
 #include "../Private/Analyzers/SoundMeterView.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Accessibility/AccessibleValue.h>
+#include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 레벨 미터의 접근성 값 시험이다(Docs/Design/AudioSystem 3.65.5절): 채널 이름, 무음, 넘친 채널,
-// 그린 값과 같음, 작은 변화는 같은 글자.
+// 그린 값과 같음, 작은 변화는 같은 글자. 낮은 칸의 눈금과 Loudness 값의 스크롤(3.60c.6절)도 본다.
 namespace sound_meter_view_tests_file {
 
 using namespace rocks;
@@ -60,9 +66,38 @@ struct MeterScene {
         }
     }
 
-    bool Paint() noexcept {
+    bool Paint(Vec2 area = Area) noexcept {
         view->Refresh();
-        return app.UpdatePaintCache(ui::Geometry::Root(Area, {}), 1).IsOk();
+        return app.UpdatePaintCache(ui::Geometry::Root(area, {}), 1).IsOk();
+    }
+
+    // 그린 눈금선의 수다(소리가 없을 때). 그리지 못하면 0이다.
+    usize GridLines() const noexcept {
+        ui::PaintList list(allocator);
+        // 선 하나가 점 둘이다.
+        return view->OnPaint(list, 0) ? list.Points().Size() / 2 : 0;
+    }
+
+    // 보이는 눈금 글자의 수다. 서로 겹치면 0이다.
+    usize ClearMarks() const noexcept {
+        usize count = 0;
+        for (usize index = 0; index < view->MarkCount(); ++index) {
+            if (!view->IsMarkShown(index)) {
+                continue;
+            }
+
+            ++count;
+            const Box2<float> box = view->MarkBounds(index);
+            for (usize other = 0; other < index; ++other) {
+                const Box2<float> before = view->MarkBounds(other);
+                if (view->IsMarkShown(other) && box.min.y < before.max.y &&
+                    before.min.y < box.max.y) {
+                    return 0;
+                }
+            }
+        }
+
+        return count;
     }
 
     bool Reads(StringView text) const noexcept {
@@ -146,6 +181,71 @@ TEST(EditorAudio_SoundMeterReadsWhatIsDrawn) {
     scene.Feed({0.0f, 0.0f}, SettleBlocks * 5);
     REQUIRE(scene.Paint());
     CHECK(scene.Reads("L Silent, R Silent"));
+}
+
+// 낮은 칸에서는 눈금 글자를 겹치지 않게 솎고, 다시 높아지면 모두 보인다(3.60c.6절).
+TEST(EditorAudio_SoundMeterThinsMarks) {
+    MeterScene scene;
+    REQUIRE(scene.Paint());
+    const usize all = scene.view->MarkCount();
+    CHECK(all == 6 && scene.ClearMarks() == all);
+
+    // 글자 네 개의 높이다. 위아래 반 글자를 빼면 셋이 선다.
+    const Box2<float> mark = scene.view->MarkBounds(0);
+    const float height = mark.max.y - mark.min.y;
+    REQUIRE(height > 0.0f && scene.Paint({Area.x, height * 4.0f}));
+    const usize some = scene.ClearMarks();
+    CHECK(some > 1 && some < all && scene.view->IsMarkShown(0));
+    // 글자가 빠져도 선은 남는다.
+    CHECK(scene.GridLines() == all);
+
+    REQUIRE(scene.Paint({Area.x, height}));
+    CHECK(scene.ClearMarks() == 1 && scene.view->IsMarkShown(0));
+    REQUIRE(scene.Paint({Area.x, 0.0f}));
+    CHECK(scene.ClearMarks() == 1);
+    REQUIRE(scene.Paint());
+    CHECK(scene.ClearMarks() == all);
+}
+
+// Loudness의 값과 단추는 낮은 칸에서 스크롤한다.
+TEST(EditorAudio_SoundLoudnessValuesScroll) {
+    MeterScene scene;
+    auto shaper =
+        SharedPtr<editor::test::GraphViewTestShaper>::TryMake(scene.allocator, scene.allocator);
+    auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
+    REQUIRE(shaper && root);
+    editor::SoundLoudnessPanel loudness(scene.allocator);
+    REQUIRE(loudness.Initialize(SharedPtr<ui::TextShaper>(shaper.Value()), scene.analyzers) &&
+            root.Value()->TryAddChild(loudness.Root()));
+    ui::Application app(scene.allocator);
+    app.SetRoot(root.Value());
+    const auto paint = [&app](float height) noexcept {
+        return app.UpdatePaintCache(ui::Geometry::Root({Area.x, height}, {}), 1).IsOk();
+    };
+    REQUIRE(paint(Area.y));
+    const ui::ScrollView& scroll = *loudness.ValuesScroll();
+    CHECK(scroll.GetMaxScrollOffset() == 0.0f);
+    REQUIRE(paint(30.0f));
+    CHECK(scroll.GetMaxScrollOffset() > 0.0f);
+
+    // 막대가 보이는 동안 값이 길어져도 그림의 폭은 그대로다. 0.05는 약 -23 LUFS다.
+    const float width = loudness.Bars()->GetGeometry().size.x;
+    REQUIRE(paint(30.0f));
+    const float settled = loudness.Bars()->GetGeometry().size.x;
+    CHECK(settled <= width);
+    REQUIRE(scene.analyzers->Reset(2, Rate));
+    scene.analyzers->BeginLoudness();
+    scene.Feed({0.05f, 0.05f});
+    loudness.Update(-23.0f, -1.0f);
+    REQUIRE(scene.analyzers->Loudness().Values().integrated.HasValue());
+    CHECK(!(loudness.IntegratedLabel()->GetText() == StringView("-")));
+    REQUIRE(paint(30.0f) && paint(30.0f));
+    CHECK(loudness.Bars()->GetGeometry().size.x == settled);
+
+    REQUIRE(loudness.ValuesScroll()->ScrollIntoView(*loudness.ResetButton(),
+                                                    ui::ScrollIntoViewAlignment::Nearest) &&
+            paint(30.0f));
+    CHECK(scroll.GetScrollOffset() > 0.0f);
 }
 
 } // namespace sound_meter_view_tests_file

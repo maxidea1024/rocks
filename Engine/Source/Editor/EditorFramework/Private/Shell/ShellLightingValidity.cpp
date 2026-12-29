@@ -108,25 +108,16 @@ void ShellLightingValidity::Tick() noexcept {
 void ShellLightingValidity::UpdateWorld(World* editingWorld) noexcept {
     isLoading_ = false;
     if (!provider_ || editingWorld == nullptr) {
-        drainingUpdates_ = 0;
         return;
     }
 
     auto* registry = editingWorld->GetSubsystem<LevelLightingRegistry>();
     if (registry == nullptr) {
-        drainingUpdates_ = 0;
         return;
     }
 
-    const LevelLightingRegistryStats stats = registry->Stats();
-    // 묶이지 않은 등록부의 자료는 프레임이 돌아도 오지 않는다.
-    isLoading_ = registry->Manager() != nullptr && stats.pending > stats.draining;
-    if (stats.draining == 0) {
-        drainingUpdates_ = 0;
-    } else if (drainingUpdates_ <= MaxDrainingUpdates) {
-        ++drainingUpdates_;
-    }
-
+    // viewport가 그리지 않는 프레임에도 다시 구운 자료의 새 판을 요청한다.
+    registry->RequestChangedData();
     // 실패한 등록부는 다음 프레임에 다시 본다.
     auto updated = registry->UpdateValidity();
     if (!updated && !failing_) {
@@ -136,11 +127,13 @@ void ShellLightingValidity::UpdateWorld(World* editingWorld) noexcept {
     }
 
     failing_ = !updated;
+    const LevelLightingRegistryStats stats = registry->Stats();
+    // 묶이지 않은 등록부의 자료는 프레임이 돌아도 오지 않는다.
+    isLoading_ = registry->Manager() != nullptr && stats.pending + stats.outdated > 0;
 }
 
 bool ShellLightingValidity::HasPendingWork() const noexcept {
-    const bool isDraining = drainingUpdates_ > 0 && drainingUpdates_ <= MaxDrainingUpdates;
-    return provider_ && (provider_->PendingCount() > 0 || isLoading_ || isDraining);
+    return provider_ && (provider_->PendingCount() > 0 || isLoading_);
 }
 
 } // namespace rocks::editor

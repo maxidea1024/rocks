@@ -1,0 +1,91 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content bd30bd4bf9c7f9909957d5cac191f73c24b5a344c4c48b7908971ec29ecde5da
+interface 7f5a2c7497fa863f974aa92873b289a03cbe6756ff3b467010bc16076f21fb56
+t0 = "Panel.Plain"
+t1 = ">i64"
+t2 = "Panel.Count"
+t3 = "this"
+t4 = "Panel"
+t5 = "Panel.Reset"
+t6 = "Panel.Check"
+t7 = "Panel.Refresh"
+t8 = "Panel.$init"
+t9 = "Board.Refresh"
+t10 = "Board"
+t11 = "Board.Clear"
+t12 = "ScriptableComponent"
+t13 = "Count"
+t14 = "int"
+t15 = "sparks 0.4.0"
+t16 = "Main"
+ref0 = field Panel.Count args ">i64"
+ref1 = function Panel.Reset #1
+class0 = Panel : ScriptableComponent s1 r0 b0 init Panel.$init base 5a7e0000000000000000000000000007
+  field Count s0 x1 int
+class1 = Board : class0 s0 r0 b0
+button0 = Panel.Reset
+button1 = Panel.Check
+button2 = Panel.Refresh
+button3 = Board.Clear
+
+function Panel.Plain  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body aeea613db8536a609a80fe43a84c36b38975cc9cd1a7e6772cb5481fbd09d391
+  param this: Panel  r0  0000..0004
+  @5:9
+  0000  LOADI  s0, 3    ; 5:17
+  0001  SETF.S  r0, s0, ref0    ; 5:9
+  @6:5
+  0003  RET  -    ; 6:5
+
+function Panel.Reset  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 7b7606373f1c5c8d316d265f966f0d3abbd4b3086071894fa4494d355e8ccd89
+  param this: Panel  r0  0000..0004
+  @9:9
+  0000  LOADI  s0, 0    ; 9:17
+  0001  SETF.S  r0, s0, ref0    ; 9:9
+  @10:5
+  0003  RET  -    ; 10:5
+
+function Panel.Check  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
+  body 21f9d351fa331d218d15be70d5bfb21516b36336343b1d5d70daa3f591158684
+  param this: Panel  r0  0000..0002
+  @13:9
+  0000  LOADI  s0, 0    ; 13:9
+  0001  RET  s0 x1    ; 13:9
+
+function Panel.Refresh  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 9a8179fd321f35cec2fee27282d583fafe393e4388590adc1ee17b3f4ff1799e
+  param this: Panel  r0  0000..0004
+  @17:9
+  0000  LOADI  s0, 1    ; 17:17
+  0001  SETF.S  r0, s0, ref0    ; 17:9
+  @18:5
+  0003  RET  -    ; 18:5
+
+function Panel.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body b8c85836383d05a2392b62605168f04a09a1ea58ac74005ee3904a374428368e
+  param this: Panel  r0  0000..0004
+  @2:9
+  0000  LOADI  s0, 0    ; 2:5
+  0001  SETF.S  r0, s0, ref0    ; 2:5
+  0003  RET  -    ; 19:1
+
+function Board.Refresh  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body dcc770bc8856b0140f93d4e8984615a433008bdbf51457e03a94af344161ee87
+  param this: Board  r0  0000..0004
+  @23:9
+  0000  LOADI  s0, 2    ; 23:17
+  0001  SETF.S  r0, s0, ref0    ; 23:9
+  @24:5
+  0003  RET  -    ; 24:5
+
+function Board.Clear  scalar=0/0 ref=1/2 buf=0/0 params=0/1/0 returns sx0
+  body cd02af4ee29cf7875b94f590839d44a0ebf9fb446bd94e44738303f280a8d143
+  param this: Board  r0  0000..0003
+  @27:9
+  0000  MOV.R  r1, r0    ; 27:9
+  0001  CALL  ref1    ; 27:9
+  @28:5
+  0002  RET  -    ; 28:5

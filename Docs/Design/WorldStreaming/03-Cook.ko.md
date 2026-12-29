@@ -78,6 +78,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |
 | `componentData` | `Array<LevelComponentData>` | 셀 Actor의 componentData 행 |
 | `lightingPart`·`lightingCodec`·`lightingRawBytes`·`lightingTextures` | [Ignis 14.17.4절](../Ignis/14-Stages/14.17-IG13Details.ko.md) | 셀 Actor와 배치의 구운 조명과 그 텍스처. 주 본문의 몫은 `LevelAsset`의 같은 이름 칸에 있다 |
+| `lightingVolume` | [Ignis 14.17.7절](../Ignis/14-Stages/14.17-IG13Details.ko.md) | 셀에 놓인 볼륨 라이트맵 벽돌의 byte |
 
 배치 기록과 펼친 노드 참조 행은 에셋 칸이 아니라 본문 graph 안 `Level` 객체의 필드다(`Level.h` — `placements`·`expandedReferences`). 셀 본문의 `Level` 객체가 자기 셀 몫을 가진다.
 
@@ -201,3 +202,4 @@ Actor는 아니지만 자리가 있어 셀에 나눠 실을 자료다. 첫 사�
 4. 공간 자료만 든 셀은 Actor가 없다. 본문은 빈 `Level`이고 편입·내림은 보통 셀과 같다. "빈 셀은 없다"는 규칙은 행도 공간 자료도 없는 셀이 없다는 뜻이 된다.
 5. 상자가 유효하지 않거나 격자에 놓을 수 없으면 issue(`InvalidRegion`·`RegionOutOfRange`)를 남기고 `InvalidArgument`다. issue는 행 번호(`row`)가 아니라 새 칸 `region`에 자료 번호를 적는다. 진단을 만드는 쪽은 기술자 행을 읽기 전에 이 둘을 가른다.
 6. 자료의 byte는 공간 자료를 넣은 기능이 셀마다 만들어 `StreamingCellRecord`의 자기 칸에 둔다. 셀 나누기는 내용을 모른다.
+7. 넣는 기능은 둘이다: navigation 묶음(NV9)과 볼륨 라이트맵 벽돌(Ignis IG13e). 레벨 쿠킹이 이 순서로 한 입력에 잇고, 번호의 구간은 `LevelStreamingSplitState`(`NavigationRegions`·`VolumeRegions`)가 가른다. 기능은 `StreamingCellPlan::regions`를 바로 읽지 않는다.

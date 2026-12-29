@@ -1,0 +1,10 @@
+# Fields and events share one set of names with the engine base type, and letter case does not
+# count (3.9, SparksBinding 13). A name in the schema's 'hiddenNames' is S0310, also through a
+# Sparks base; a visible field or event in another letter case is S0313. Functions, parameters,
+# locals, structs and types without that engine base are free to use the names.
+error S0310 2:9
+error S0310 3:11
+error S0313 4:9
+error S0313 5:11
+error S0310 18:9
+stage names

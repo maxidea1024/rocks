@@ -78,8 +78,9 @@ public:
             return Result<PlumeResolvedScript>::Failure(ErrorCode::NotFound);
         }
 
-        return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
-            graph_, Span<const PlumeCompileVariable>(), SystemCookDirectVersion});
+        return Result<PlumeResolvedScript>::Success(
+            PlumeResolvedScript{graph_, Span<const PlumeCompileVariable>(), SystemCookDirectVersion,
+                                false, StringView(), StringView()});
     }
 
 private:

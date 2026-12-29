@@ -11,6 +11,7 @@
 #include <PlumeSchema/PlumeGraphSchema.h>
 #include <PlumeSchema/PlumeOutputNodeProperties.generated.h>
 #include <PlumeSchema/PlumePinType.h>
+#include <TextLayout/Whitespace.h>
 
 // 단계 스크립트 번역기의 호출 인라인과 이름 별칭이다(Docs/Design/Plume/
 // 06-ScriptGraphAndCompile.ko.md 6.12.7절, UE FunctionCall·FNiagaraAliasContext). 피호출 그래프는
@@ -27,6 +28,23 @@ bool CallIsCalleeRole(int64 role, bool& module) noexcept {
     module = role == static_cast<int64>(PlumeScriptRole::Module);
     return module || role == static_cast<int64>(PlumeScriptRole::Function) ||
            role == static_cast<int64>(PlumeScriptRole::DynamicInput);
+}
+
+// text가 비었거나 모두 공백인지다(UE FText::IsEmptyOrWhitespace — ICU u_isWhitespace 집합이라
+// U+3000 같은 Unicode 공백도 공백이다). 잘못된 UTF-8은 공백이 아니다(글 그대로 이유로 보인다).
+bool CallNoteIsBlank(StringView text) noexcept {
+    auto points = text.TryCodePoints();
+    if (!points) {
+        return false;
+    }
+
+    for (const char32_t point : points.Value()) {
+        if (!text::IsWhitespace(point)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool CallSamePinType(const PlumePinTypeRef& left, const PlumePinTypeRef& right) noexcept {
@@ -94,6 +112,17 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
 
         Report(PlumeCompileMessageCode::ScriptNotFound, id, Name(), callName);
         return FrontNone;
+    }
+
+    // 폐기된 판을 부르는 켜진 호출은 Warning이다(UE NiagaraNodeFunctionCall Compile — 이유는
+    // 공백뿐이면 없는 것으로 본다(UE IsEmptyOrWhitespace), 09.21.14절 PUD393).
+    const PlumeResolvedScript& resolved = document.Value();
+    if (resolved.deprecated &&
+        GraphNodeOf(node).enableState != nodegraph::NodeEnableState::Disabled) {
+        const StringView reason =
+            CallNoteIsBlank(resolved.deprecationNote) ? StringView() : resolved.deprecationNote;
+        ReportDetail(PlumeCompileMessageCode::ScriptDeprecated, id, callName, reason,
+                     resolved.deprecationRecommendation);
     }
 
     // 부른 틀 사슬에 같은 문서가 있으면 순환이다(키는 해석기가 돌려준 문서 — 빈 버전과 노출

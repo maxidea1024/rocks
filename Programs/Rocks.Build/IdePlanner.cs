@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Rocks.Build;
 
 /// <summary>계획 방식이다(<see cref="NativeBuildRequest.PlanMode"/>).</summary>
@@ -82,10 +85,31 @@ public static class IdePlanner
     /// 계획에서 IDE 대상 논리 명령을 고른다: 출력 아래 소스(리플렉션 생성 소스·생성 TU·공개 헤더 검사 TU)를 뺀 손으로 쓴 소스의 명령이다.
     /// IDE 계획과 빌드 계획(낡음 경고, Docs/Design/ProjectFiles.ko.md 9절)이 같은 필터를 쓴다.
     /// </summary>
-    internal static IdeCompile[] Select(NativePlan plan, string output) => [.. plan.LogicalCompiles
-        .Where(compile => !Fingerprints.IsUnder(compile.Source, output))
-        .Select(compile => new IdeCompile(compile.Module, compile.Source, NativeAction.Resolve(compile.Arguments, [compile.Object]),
-            compile.ForcedIncludes, compile.PchHeader))];
+    internal static IdeCompile[] Select(NativePlan plan, string output)
+    {
+        // 모듈의 명령이 함께 쓰는 앞부분에 자리 표시가 없으면(보통) 풀어도 같으므로 그대로 함께 쓴다.
+        var plain = new Dictionary<IReadOnlyList<string>, bool>(ReferenceEqualityComparer.Instance);
+        IReadOnlyList<string> Resolved(LogicalCompile compile)
+        {
+            if (compile.Arguments is not SharedArguments shared)
+            {
+                return NativeAction.Resolve(compile.Arguments, [compile.Object]);
+            }
+
+            if (!plain.TryGetValue(shared.Common, out bool same))
+            {
+                same = NativeAction.Resolve(shared.Common, [compile.Object]).SequenceEqual(shared.Common, StringComparer.Ordinal);
+                plain.Add(shared.Common, same);
+            }
+
+            return same
+                ? new SharedArguments(shared.Common, NativeAction.Resolve(shared.Own, [compile.Object]))
+                : NativeAction.Resolve(compile.Arguments, [compile.Object]);
+        }
+
+        return [.. plan.LogicalCompiles.Where(compile => !Fingerprints.IsUnder(compile.Source, output))
+            .Select(compile => new IdeCompile(compile.Module, compile.Source, Resolved(compile), compile.ForcedIncludes, compile.PchHeader))];
+    }
 
     // 지문 정규 텍스트의 구분자다(줄, 칸, 목록 항목).
     private const char Line = '\n';
@@ -100,12 +124,47 @@ public static class IdePlanner
     /// </summary>
     public static string Fingerprint(IReadOnlyList<IdeCompile> compiles, string? executable, string toolchain)
     {
-        // object 경로(/Fo…, -o <경로>)는 유니티·PCH 변형 디렉터리에 따라 달라 지문에서 뺀다.
-        string[] lines = [.. compiles.Select(compile => string.Join(Field, compile.Module, compile.Source,
-                string.Join(Item, CompileObjectArguments.Without(compile.Arguments)),
-                string.Join(Item, compile.ForcedIncludes), compile.PchHeader ?? ""))
-            .Order(StringComparer.Ordinal)];
-        string text = string.Join(Line, [toolchain, executable ?? "", .. lines]);
-        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+        // 정규 텍스트는 계획 하나에 수백 MB라 한 문자열로 만들지 않고 차례로 해시한다. 줄은 전체 텍스트의 ordinal 순서다: 모듈과 소스가
+        // 거의 언제나 순서를 정하고, 둘이 같은 줄만 나머지를 견준다.
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void Append(string text) => hash.AppendData(Encoding.UTF8.GetBytes(text));
+        Append(toolchain + Line + (executable ?? ""));
+        var commonBytes = new Dictionary<IReadOnlyList<string>, byte[]?>(ReferenceEqualityComparer.Instance);
+        foreach (var group in compiles.GroupBy(compile => compile.Module + Field + compile.Source + Field, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            foreach (IdeCompile compile in group.Count() == 1 ? group.AsEnumerable() : group.OrderBy(FingerprintRest, StringComparer.Ordinal))
+            {
+                Append(Line + group.Key);
+                if (compile.Arguments is SharedArguments { Common.Count: > 0 } shared && CompileObjectArguments.Without(shared.Own).Any() &&
+                    CommonBytes(shared.Common) is byte[] bytes)
+                {
+                    hash.AppendData(bytes);
+                    Append(FingerprintRest(compile with { Arguments = shared.Own }));
+                }
+                else
+                {
+                    Append(FingerprintRest(compile));
+                }
+            }
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+
+        // 여러 명령이 함께 쓰는 앞부분의 정규 byte다(뒤 항목과의 구분자까지). object 경로 인자가 들어 있으면 null이다(나눠 처리하지 않는다).
+        byte[]? CommonBytes(IReadOnlyList<string> common)
+        {
+            if (!commonBytes.TryGetValue(common, out byte[]? bytes))
+            {
+                bytes = CompileObjectArguments.Without(common).Count() == common.Count ? Encoding.UTF8.GetBytes(string.Join(Item, common) + Item) : null;
+                commonBytes.Add(common, bytes);
+            }
+
+            return bytes;
+        }
     }
+
+    // 지문 정규 텍스트의 한 줄에서 모듈·소스 뒤의 칸들이다. object 경로(/Fo…, -o <경로>)는 유니티·PCH 변형 디렉터리에 따라 달라 뺀다.
+    private static string FingerprintRest(IdeCompile compile) => string.Join(Field, string.Join(Item, CompileObjectArguments.Without(compile.Arguments)),
+        string.Join(Item, compile.ForcedIncludes), compile.PchHeader ?? "");
 }

@@ -1,0 +1,196 @@
+// SimulationStageIterationInfo: mesh sampling function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id cff6634f-b0a2-464e-8e6b-439edec2919d.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "c4bb4896-15a8-4908-bc05-d04c08a8d411",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "description": "Returns information about the current simulation stage iteration.",
+      "moduleUsageMask": 504,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "e44c50e2-3365-5ecc-848a-32facbef6f8c",
+    "graphs": [
+      {
+        "id": "e44c50e2-3365-5ecc-848a-32facbef6f8c",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "12329184-602d-5f75-b008-8c1687888c4f",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Iteration Index",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Max Iterations",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Iteration Index",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Loop Index",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Number Of Loops",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Loop Index",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 352.0,
+              "y": -208.0
+            }
+          },
+          {
+            "id": "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "#if GPU_SIMULATION\nIterationIndex = SimulationStage_GetIterationIndex();\nMaxIterations = SimulationStage_GetNumIterations();\nNormalizedIterationIndex = SimulationStage_GetNormalizedIterationIndex();\nLoopIndex = SimulationStage_GetLoopIndex();\nNumberOfLoops = SimulationStage_GetNumLoops();\nNormalizedLoopIndex = SimulationStage_GetNormalizedLoopIndex();\n#else\nIterationIndex = 0;\nMaxIterations = 0;\nNormalizedIterationIndex = 0.0f;\nLoopIndex = 0;\nNumberOfLoops = 0;\nNormalizedLoopIndex = 0.0f;\n#endif\n",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "IterationIndex",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "MaxIterations",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "NormalizedIterationIndex",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "LoopIndex",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "NumberOfLoops",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "NormalizedLoopIndex",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -352.0,
+              "y": -240.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+              "IterationIndex"
+            ],
+            "to": [
+              "12329184-602d-5f75-b008-8c1687888c4f",
+              "Iteration Index"
+            ]
+          },
+          {
+            "from": [
+              "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+              "MaxIterations"
+            ],
+            "to": [
+              "12329184-602d-5f75-b008-8c1687888c4f",
+              "Max Iterations"
+            ]
+          },
+          {
+            "from": [
+              "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+              "NormalizedIterationIndex"
+            ],
+            "to": [
+              "12329184-602d-5f75-b008-8c1687888c4f",
+              "Normalized Iteration Index"
+            ]
+          },
+          {
+            "from": [
+              "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+              "LoopIndex"
+            ],
+            "to": [
+              "12329184-602d-5f75-b008-8c1687888c4f",
+              "Loop Index"
+            ]
+          },
+          {
+            "from": [
+              "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+              "NumberOfLoops"
+            ],
+            "to": [
+              "12329184-602d-5f75-b008-8c1687888c4f",
+              "Number Of Loops"
+            ]
+          },
+          {
+            "from": [
+              "45d2096d-cc97-5551-b9d6-3a02dacd2f2a",
+              "NormalizedLoopIndex"
+            ],
+            "to": [
+              "12329184-602d-5f75-b008-8c1687888c4f",
+              "Normalized Loop Index"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
