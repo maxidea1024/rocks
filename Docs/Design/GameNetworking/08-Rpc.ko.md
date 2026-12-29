@@ -41,7 +41,7 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, Door::PlayOpenEffect)
 
 - 서버 쪽 검사: `Server` RPC를 받으면 보낸 연결이 그 객체의 소유 연결인지 본다. 아니면 버린다. 다만 클라이언트가 보낸 뒤에 서버에서 일어난 일과 엇갈린 것은 위반이 아니다: 대상이 없거나 generation이 다른 경우(파괴, slot 재사용)와 소유가 바뀐 것을 그 연결이 아직 확정하지 않은 경우는 세기만 한다(`no_object`·`not_owner`). 그 밖의 소유 불일치는 위반으로 센다(8.16절, 2.8절 — 정상 클라이언트는 보내지 않는다).
 - 단독 실행(`NetHost` 없음)에서는 모든 `Send<이름>`이 본문을 바로 부른다. `AllClients`도 한 번 실행된다.
-- 플레이어 호스팅의 서버 World에는 로컬 플레이어가 없다(2.7절). `AllClients`가 서버 World에서 실행되는 일은 없다.
+- 서버 World에는 로컬 플레이어가 없다(2.7절). `AllClients`가 서버 World에서 실행되는 일은 없다.
 - **`AllClients`의 대상은 그 순간 범위에 든 연결이다.** 범위 밖 연결과 나중에 들어온 연결은 받지 않는다. 그런 연결도 알아야 하는 것은 상태 필드로 둔다. FishNet의 "마지막 호출 보관"(BufferLast) 같은 선택지는 두지 않는다 — 상태가 그 일을 한다.
 
 ## 8.3 전달
@@ -104,7 +104,7 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, Door::PlayOpenEffect)
   - 뺀 자리에 실행이 닿으면 지나가지 않고 fault `StrippedCode`가 난다(Sparks SD89). 위 규칙에서는 닿을 수 없으므로 엔진의 오류를 드러내는 안전망이다.
   - 실행 파일의 타깃과 뺀 방식이 다른 스크립트 프로그램은 시작할 때 `Unsupported`로 실패한다.
   - RPC 함수는 interface 함수를 구현할 수 없다(S0621). interface로 부르면 RPC라는 것이 부르는 자리에 드러나지 않고 본문이 부른 쪽에서 돈다.
-- **C++.** 자동으로 빼지 않는다. 서버 전용 구현은 `#if ROCKS_WITH_SERVER_CODE`, 클라이언트 전용 구현은 `#if ROCKS_WITH_CLIENT_CODE` 안에 둔다. 메타 컴파일러는 RPC 본문이 가드 밖에 있어도 오류로 보지 않는다(플레이어 호스팅을 쓰는 게임은 양쪽 다 필요하다).
+- **C++.** 자동으로 빼지 않는다. 서버 전용 구현은 `#if ROCKS_WITH_SERVER_CODE`, 클라이언트 전용 구현은 `#if ROCKS_WITH_CLIENT_CODE` 안에 둔다. 메타 컴파일러는 RPC 본문이 가드 밖에 있어도 오류로 보지 않는다(`Game`의 단독 플레이와 `Editor`는 양쪽 다 필요하다).
 - 목적은 클라이언트 실행 파일에 서버 로직(판정식, 드롭 표)이 실리지 않게 하는 것이다. schema 해시는 본문과 무관하므로 양쪽 빌드가 서로 붙는다. 스크립트의 `contentHash`와 `interfaceHash`도 타깃과 무관하게 같다(함수별 `bodyHash`는 다르므로 양쪽을 견주는 데 쓰지 않는다).
 
 ## 8.7 엔진이 쓰는 RPC

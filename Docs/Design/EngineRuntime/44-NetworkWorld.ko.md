@@ -11,7 +11,7 @@
 | 44.1 | 고정 누적 속도 | NW11 |
 | 44.2 | 네트워크 엔진 단계 여섯 | NW4(수신·송신), NW11(나머지) |
 | 44.3 | 고정 스텝마다 물리 결과 반영 | NW13 전 |
-| 44.4 | `NetHost` 소유와 World 연결, 한 Engine에 GameInstance 여럿 | NW4(소유·연결), NW14(여럿) |
+| 44.4 | `NetHost` 소유와 World 연결, 한 Engine에 GameInstance 여럿 | NW4(소유·연결), NW17(여럿) |
 | 44.5 | 접속·로그인·끊김 | NW4·NW6, 재접속 NW16 |
 | 44.6 | 클라이언트 World의 시작 | NW6 |
 | 44.7 | 월드 전환 이어받기 | NW16 |
@@ -92,15 +92,15 @@
 - 호출은 `OnInstanceTick` 안, 곧 World Tick 밖이다. 그래서 `OpenWorld`가 바로 실행된다.
 - 결과 보고(`ReportResult`)와 보충(`OpenBackfill`·`CloseBackfill`)은 게임이 부르는 API라 `NetInstanceSubsystem`에 둔다. GameInstance에 전달 함수를 만들지 않는다.
 
-**인스턴스 여럿.** 플레이어 호스팅(서버와 클라이언트를 한 프로세스에), Tryout 다중 클라이언트, `NetBot`의 `full` 방식에 쓴다. Engine의 client는 지금처럼 하나이고, `GameInstanceClient`가 인스턴스 목록을 가진다.
+**인스턴스 여럿.** 개발용 프로세스 안 서버(Tryout과 시험에서 서버와 클라이언트를 한 프로세스에), Tryout 다중 클라이언트, `NetBot`의 `full` 방식에 쓴다. Engine의 client는 지금처럼 하나이고, `GameInstanceClient`가 인스턴스 목록을 가진다.
 
-- `GameInstanceClient::AddInstance(const GameInstanceConfig&) → Result<ObjectHandle>`, `RemoveInstance(ObjectHandle)`. 생성자에 준 설정의 인스턴스가 주 인스턴스이고 `Instance()`·`WithInstance`는 그대로 주 인스턴스를 뜻한다. 주 인스턴스는 `RemoveInstance`로 없앨 수 없다. 플레이어 호스팅에서 주 인스턴스는 화면을 가진 클라이언트 쪽이고 서버 인스턴스를 나중에 더한다.
+- `GameInstanceClient::AddInstance(const GameInstanceConfig&) → Result<ObjectHandle>`, `RemoveInstance(ObjectHandle)`. 생성자에 준 설정의 인스턴스가 주 인스턴스이고 `Instance()`·`WithInstance`는 그대로 주 인스턴스를 뜻한다. 주 인스턴스는 `RemoveInstance`로 없앨 수 없다. 서버를 함께 둘 때 주 인스턴스는 화면을 가진 클라이언트 쪽이고 서버 인스턴스를 나중에 더한다.
 - World Tick 안에서 부른 추가·제거는 `WrongContext`다. 추가는 18.2절 표의 ①–⑦을 그 인스턴스에 대해 실행하고, 실패하면 역순으로 정리한다. 설정은 인스턴스가 복사해 가진다.
 - 인스턴스마다 따로인 것: `NetMode`, 시간 정책, 현재 World와 미룬 `OpenWorld` 요청, LocalPlayer 목록, GameInstance·LocalPlayer Subsystem, World 바깥 조회 창, `NetHost`, CVar의 네트워크 역할. 같이 쓰는 것: Engine과 EngineSubsystem, 엔진 Registry, 이름 pool, 태그 사전, 에셋.
-- 순서: `OnEngineTick`은 인스턴스를 만든 순서, `OnEngineShutdown`은 역순이다. World Tick은 지금처럼 **World를 만든 순서**다. 플레이어 호스팅에서는 클라이언트가 서버의 승인을 받은 뒤 세션 World를 열므로 처음에는 서버 World가 앞이고, 월드 전환 뒤에도 서버가 먼저 연다. 어느 쪽이 앞이든 결과는 맞아야 한다. 바뀌는 것은 프레임 하나의 지연뿐이다.
+- 순서: `OnEngineTick`은 인스턴스를 만든 순서, `OnEngineShutdown`은 역순이다. World Tick은 지금처럼 **World를 만든 순서**다. 서버를 함께 둔 프로세스에서는 클라이언트가 서버의 승인을 받은 뒤 세션 World를 열므로 처음에는 서버 World가 앞이고, 월드 전환 뒤에도 서버가 먼저 연다. 어느 쪽이 앞이든 결과는 맞아야 한다. 바뀌는 것은 프레임 하나의 지연뿐이다.
 - **표시 없는 서버 World.** 설정의 World Subsystem 목록에서 빼는 것으로는 모자란다. `moduleSubsystems`가 켜지면 로드된 모듈이 내놓은 목록(렌더 장면·오디오 포함)이 뒤에 붙는다. `WorldSubsystemType`에 `presentation` 표지를 더해 `RenderSceneSubsystem`·`AudioWorldSubsystem`처럼 화면과 소리만을 위한 형이 스스로 밝히고, `NetMode::DedicatedServer` 인스턴스는 두 목록을 합칠 때 그 형을 뺀다. 설정이 직접 넣은 것도 뺀다. 렌더와 오디오 컴포넌트는 Subsystem이 없으면 상태를 만들지 않는다. 월드 스트리밍은 서버 모드를 쓴다([월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9절).
-- 콘솔 명령은 주 인스턴스를 대상으로 한다. 다른 인스턴스를 고르는 방법은 NW14에서 정한다.
-- **`NetMode::ListenServer` 삭제(확인 대기).** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 사용자 확인 항목(게임 네트워킹 11.6절 Q2)이라 확인된 뒤 열거 값과 `NetModeName`에서 지운다. 지금 이 값을 쓰는 실행 경로는 없다.
+- 콘솔 명령은 주 인스턴스를 대상으로 한다. 다른 인스턴스를 고르는 방법은 NW17에서 정한다.
+- **`NetMode::ListenServer` 삭제.** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 플레이어 호스팅도 두지 않으므로(NWD146) 열거 값과 `NetModeName`에서 지운다. 지금 이 값을 쓰는 실행 경로는 없다.
 
 ### 44.5 접속·로그인·끊김(19–21장)
 

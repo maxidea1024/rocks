@@ -103,7 +103,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 ## 5.7 재접속
 
 - 서버는 `JoinAccepted`에 재접속 토큰(32 byte 난수)을 준다.
-- 연결이 timeout·경로 실패로 끊기면(상대가 `Close`를 보내지 않은 종료) 서버는 PlayerController를 파괴하지 않고 "연결 끊김" 상태로 `net.session.resume_window`(기본 30 s) 동안 둔다. GameDirector는 `OnPlayerDisconnected(Controller&)`를 받고 Pawn을 어떻게 둘지 정한다(기본: 그대로 두고 입력 없음).
+- 연결이 timeout으로 끊기면(상대가 `Close`를 보내지 않은 종료) 서버는 PlayerController를 파괴하지 않고 "연결 끊김" 상태로 `net.session.resume_window`(기본 30 s) 동안 둔다. GameDirector는 `OnPlayerDisconnected(Controller&)`를 받고 Pawn을 어떻게 둘지 정한다(기본: 그대로 두고 입력 없음).
 - 클라이언트는 자동으로 다시 붙는다: 새 Hello → `JoinRequest`(재접속 토큰 포함). 서버는 토큰이 맞으면 Login을 건너뛰고 기존 PlayerController를 새 연결에 잇는다(`OnPlayerReconnected`). 그 플레이어의 옛 연결이 아직 살아 있으면 `Superseded`로 닫고 진행한다. 복제 상태는 처음부터 다시 보낸다(연결별 확정 상태는 이어받지 않는다).
 - 이어 붙었다는 표시가 든 `JoinAccepted`를 받은 클라이언트는 **복제 상태를 버린다**: 동적 복제 객체를 모두 파괴하고, 레벨 배치 객체의 묶음을 풀고, index 표·저장소·미해결 참조·예측 이력·객체 흐름 순번을 비운 뒤 `WorldReady`부터 다시 한다. 월드는 다시 로드하지 않는다. 끊긴 동안 서버의 slot이 다시 쓰였을 수 있으므로 옛 index 표를 이어 쓰지 않는다.
 - 창이 지나면 `Logout`이 돌고 PlayerState는 비활성 목록으로 간다(새로 만들지 않고 원래 객체를 목록으로 옮긴다 — 기본 300 s·16개, 엔진 런타임 44장). 같은 계정이 새로 들어오면 GameDirector가 비활성 PlayerState를 찾아 붙일 수 있다.
@@ -130,25 +130,24 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 | 15 | `RpcValidationFailed`·16 `RpcFlood` | RPC 검증 실패·빈도 한도(8.5절) |
 | 17 | `ServerShutdown` | 서버 종료 |
 | 18 | `Travel` | 월드 전환 실패 |
-| 19 | `PathLost` | 경로 실패 뒤 대체 경로 없음(4.6절) |
-| 20 | `Superseded` | 같은 계정의 새 연결이 대체 |
-| 21 | `InternalError` | 서버 쪽 오류 |
-| 22 | `JoinTimeout` | 참가 요청이 시한 안에 오지 않음, 또는 요청을 기다리는 연결이 많아 밀려남 |
-| 23 | `StartTimeout` | 클라이언트가 `PlayerStart`를 받고도 시한(`net.client.start_timeout_ms`) 안에 플레이어를 시작하지 못했거나, 서버의 시한(`net.session.start_timeout_ms`) 안에 레벨을 알리고 처음 상태를 다 받지 못함(6.66·6.68절) |
+| 19 | `Superseded` | 같은 계정의 새 연결이 대체 |
+| 20 | `InternalError` | 서버 쪽 오류 |
+| 21 | `JoinTimeout` | 참가 요청이 시한 안에 오지 않음, 또는 요청을 기다리는 연결이 많아 밀려남 |
+| 22 | `StartTimeout` | 클라이언트가 `PlayerStart`를 받고도 시한(`net.client.start_timeout_ms`) 안에 플레이어를 시작하지 못했거나, 서버의 시한(`net.session.start_timeout_ms`) 안에 레벨을 알리고 처음 상태를 다 받지 못함(6.66·6.68절) |
 
 ## 5.9 세션 찾기와 서버 정보
 
 ```cpp
 class NetSessionProvider {   // 세션 광고·조회·참가. 온라인 서비스 adapter가 구현한다
 public:
-    virtual void Advertise(const NetSessionInfo& info, NetSessionSink& sink) noexcept = 0;   // 호스트·서버가 주기적으로. 첫 답에 세션 ID와 (있으면) ticket
+    virtual void Advertise(const NetSessionInfo& info, NetSessionSink& sink) noexcept = 0;   // 서버가 주기적으로. 첫 답에 세션 ID
     virtual void Unadvertise(NetSessionId id) noexcept = 0;                                  // 닫을 때 바로 내린다
     virtual void Find(const NetSessionQuery& query, NetSessionSink& sink) noexcept = 0;
-    virtual void Join(const NetSessionJoin& join, NetSessionJoinSink& sink) noexcept = 0;    // 세션 ID 또는 참가 코드 → 세션 정보(주소·서버 공개키·ticket)와 승인 토큰
+    virtual void Join(const NetSessionJoin& join, NetSessionJoinSink& sink) noexcept = 0;    // 세션 ID 또는 참가 코드 → 세션 정보(주소·서버 공개키)와 승인 토큰
 };
 ```
 
-- `NetSessionInfo`: 세션 ID, 이름, 월드, 인원·정원, 빌드 묶음(12.3절 — 찾기는 묶음이 같은 세션만 보여 준다)과 빌드 ID(표시용), 서버 공개키와 그 신뢰 수준(`keyTrust` — `Verified`·`Unverified`), 주소(있으면), rendezvous·relay 주소와 ticket(있으면), 게임 정의 속성.
+- `NetSessionInfo`: 세션 ID, 이름, 월드, 인원·정원, 빌드 묶음(12.3절 — 찾기는 묶음이 같은 세션만 보여 준다)과 빌드 ID(표시용), 서버 공개키와 그 신뢰 수준(`keyTrust` — `Verified`·`Unverified`), 서버 주소, 게임 정의 속성.
 - 내장 구현:
   - **직접 주소.** `net.open <주소>[:port]` 콘솔 명령과 `net.connect` 설정(명령줄에서는 `--set=net.connect=<주소>`). 개발용(3.3절의 키 신뢰 주의).
   - **LAN 찾기.** 게임 port의 범위(`net.lan.port`부터 `net.lan.port_count`개, 기본 7777부터 8개)로 IPv4 broadcast와 IPv6 link-local multicast 질의(종류 32)를 보내고 응답(종류 33)을 모은다. 서버는 게임 소켓으로 답한다. 찾기 전용 소켓과 port를 두면 한 기기에 띄운 서버 여럿이 그 port를 나눠 받아야 한다. 응답에 세션 정보와 서버 공개키가 실린다. 이 키는 인증되지 않은 키다(같은 LAN의 누구나 응답을 꾸밀 수 있다). `keyTrust`가 `Unverified`로 표시되고, 배포 빌드에서 이런 세션에 붙으려면 프로젝트 설정 `net.lan.allow_unverified_key`가 필요하다.
@@ -156,12 +155,12 @@ public:
   - 질의: `32 ‖ 형식 번호(1) ‖ 난수(8) ‖ 1,200 byte까지 0`. 응답: `33 ‖ 형식 번호(1) ‖ 난수(8) ‖ 정보`. 길이가 1,200이 아닌 질의는 버리므로 응답이 질의보다 클 수 없다(증폭 방지). 받는 쪽은 자기가 낸 난수의 응답만 본다.
   - 정보(`NetServerStatus`): instance 번호(8 — 서버를 띄울 때 뽑은 난수), 프로토콜 번호, tick rate, 인원(승인 대기 포함)·정원, 비밀번호가 필요한지, 서버 공개키, schema 묶음 해시, 콘텐츠 해시, 서버 이름(≤64), 월드 이름(≤256), 빌드 ID(≤64), 게임이 정한 속성(16개, 합계 512 byte까지). 가장 긴 값으로 채워도 1,200 byte 안이다. 해시가 있어 찾는 쪽이 붙을 수 없는 서버를 미리 표시한다. 세션이 아는 값을 먼저 채우고 게임이 `DescribeServer`에서 이름과 속성을 더한다.
   - 한도는 주소 prefix(IPv4 /32, IPv6 /64, link-local은 주소와 망 번호 전체 — LAN의 모두가 `fe80::/64`를 쓴다)마다 초당 5개(몰아서 10개)와 서버 전체 초당 200개다. 넘으면 답하지 않고 센다(`net.query.limited`). prefix 한도를 먼저 보아 한 곳의 홍수가 전체 몫을 쓰지 못한다.
-  - 끝점은 종류 16 이상의 datagram을 `NetRawDatagramHandler`로 넘기고 `TrySendRaw`로 답을 받는다. `TrySendRaw`는 끝점의 어느 콜백에서나 부를 수 있다. NW14의 rendezvous·relay도 같은 입구를 쓴다.
+  - 끝점은 종류 16 이상의 datagram을 `NetRawDatagramHandler`로 넘기고 `TrySendRaw`로 답을 받는다. `TrySendRaw`는 끝점의 어느 콜백에서나 부를 수 있다.
 - **`NetServerBrowser`**(`NetSession`)가 묻는 쪽이다. 주소 하나를 묻거나(`TryQuery`) LAN을 찾는다(`TrySearchLan`). 자기 소켓을 갖고 접속과 무관하게 돈다. `Update`를 frame마다 부르면 결과가 `OnServerFound`와 `OnQueryFinished`로 온다.
   - 질의는 0·250·500·1,000 ms에 네 번 보내고 2 s에 끝난다(UDP 손실). 보낼 때마다 난수가 달라 RTT를 정확히 잰다. 주소 질의는 첫 답에서 끝나고 LAN 찾기는 시한까지 모은다.
   - LAN 찾기가 보내는 곳: 켜져 있는 망마다 그 subnet의 directed broadcast 주소(`255.255.255.255`는 여러 망 가운데 하나로만 나간다)와 IPv6 multicast 그룹 `ff12::526f:636b`, 그리고 이 기계(`127.0.0.1`). 서버는 소켓을 열 때 망마다 그룹에 든다. 나중에 생긴 망은 IPv4로만 찾힌다.
   - 여러 망으로 같은 서버의 답이 오면 instance 번호로 하나로 합치고 먼저 온 주소를 쓴다. 찾은 서버는 256개까지다(LAN의 누가 꾸민 답으로 메모리를 쓰지 못한다).
-  - 휴대 기기의 제약: Android는 `WifiManager.MulticastLock`과 `CHANGE_WIFI_MULTICAST_STATE` 권한이 없으면 multicast(기기에 따라 broadcast도)를 거를 수 있고, iOS는 multicast·broadcast를 보내는 데 entitlement가 필요하다. 휴대 기기에서 찾는 쪽은 보내고 unicast 답만 받으면 되므로 Android는 그대로 되고, 휴대 기기가 여는 서버(플레이어 호스팅, NW14)를 LAN에서 찾히게 할 때 lock과 권한을 넣는다. iOS entitlement는 iOS 플랫폼 작업에서 넣는다. 그 전에는 주소를 직접 쳐서 붙는다.
+  - 휴대 기기의 제약: Android는 `WifiManager.MulticastLock`과 `CHANGE_WIFI_MULTICAST_STATE` 권한이 없으면 multicast(기기에 따라 broadcast도)를 거를 수 있고, iOS는 multicast·broadcast를 보내는 데 entitlement가 필요하다. 휴대 기기에서 찾는 쪽은 보내고 unicast 답만 받으면 되므로 Android는 그대로 되고, lock과 권한은 필요 없다(휴대 기기는 서버가 되지 않는다). iOS entitlement는 iOS 플랫폼 작업에서 넣는다. 그 전에는 주소를 직접 쳐서 붙는다.
 - **매치메이킹 서버.** `NetSessionMatch`가 `NetMatch`의 세션 목록과 참가 코드를 쓴다(12.11절).
 - 매치메이킹은 12·13장이다. 그 결과물도 `NetSessionInfo` 하나와 승인 토큰이다. 친구 목록과 초대 알림은 범위 밖이다.
 
@@ -230,7 +229,7 @@ public:
 ### 5.11.4 설정 문맥과 진단
 
 - `ConfigContext::SetNetworkRole`은 서버가 듣기 시작할 때 `Server`, 클라이언트가 세션 World를 열 때 `Client`, 끝나면 `Standalone`이다. 설정 문맥이 없는 엔진(시험)에서는 건너뛴다.
-- `NetHost`가 `NetDiagnostics`를 가진다. 끝점 이름은 `server`와 `client`다. 명령은 Subsystem 초기화 때 묶는다. 한 설정 문맥에 GameInstance가 둘이면 나중에 만든 쪽이 명령을 받는다(인스턴스 여럿은 NW14).
+- `NetHost`가 `NetDiagnostics`를 가진다. 끝점 이름은 `server`와 `client`다. 명령은 Subsystem 초기화 때 묶는다. 한 설정 문맥에 GameInstance가 둘이면 나중에 만든 쪽이 명령을 받는다(인스턴스 여럿은 NW17).
 
 ### 5.11.5 명령과 CVar(NW4c3)
 
@@ -252,7 +251,7 @@ public:
 
 ### 5.11.6 시험
 
-엔진 하나와 엔진 없는 상대 세션을 메모리 망으로 잇는다(엔진 둘은 NW14).
+엔진 하나와 엔진 없는 상대 세션을 메모리 망으로 잇는다(엔진 둘은 NW17).
 
 - 서버: 접속 → 로그인 → `PlayerStart`, 이름·계정·옵션 전달, 게임 규칙 거절과 문구, 옵션 끼워 넣기 거절, 나감(정상·시한)과 로그아웃·비활성 PlayerState, 로그인 실패, 월드 바꾸기(`Travel`과 새 월드 번호), 엔진 종료(`ServerShutdown`), port 충돌, 확인하지 않는 승인 금지, pause 중 송수신과 tick 멈춤.
 - 클라이언트: 접속 → 월드 열기 → `WorldReady` → 시작, 고정 스텝, 모르는 월드, 거절과 메뉴 World 유지, 끊김 뒤 기본 맵, 나가기, 세션 중 `OpenWorld`, 키 묻기와 금지, 준비 중 취소, 알림 안의 재접속.

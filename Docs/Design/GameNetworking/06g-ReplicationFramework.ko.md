@@ -289,7 +289,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | [5.1절](05-Session.ko.md) | `PlayerStart`는 번호 대신 PlayerState 유무, `JoinRejected`의 `asksForTypes`, `JoinRequest`의 콘텐츠 요약, 종류 8 `SchemaList`·9 `SchemaDiff` | f2·f4 |
 | 5.2절 | 콘텐츠 해시는 레벨과 prefab의 저장 내용. 목록을 견주는 순서와 한도 | f4 |
 | 5.6절 | 이 장의 6.66–6.68절을 가리킨다. 로딩 화면은 `Started`에서 내린다 | f2·f3 |
-| 5.8절 | 사유 23 `StartTimeout`: 월드에 들어온 뒤 시한 안에 시작하지 못함 | f2 |
+| 5.8절 | 사유 `StartTimeout`: 월드에 들어온 뒤 시한 안에 시작하지 못함 | f2 |
 | 월드 스트리밍·레벨 인스턴스 | `World::AddLoadQuery`와 `World::IsLoadSettled`, Pawn이 없을 때의 스트리밍 소스 | f2 |
 | 에셋 시스템의 manifest | 항목의 `contentHash`, 전체 콘텐츠 해시, 형식 번호 | f4 |
 | 엔진 런타임 44.6절 | 잇기와 알리기를 나눔, 부르는 hook의 목록, 시작 자리 | f1·f2 |
