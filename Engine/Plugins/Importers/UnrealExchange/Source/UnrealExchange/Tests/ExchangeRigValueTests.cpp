@@ -178,8 +178,8 @@ TEST(UnrealExchangeRigValue_Expressions) {
     text.Log("Constant.Value");
     REQUIRE(scene.Start());
     CHECK(scene.Logs(5, 3, 5, 2, 6));
-    // 재경유와 구조의 조립은 노드를 남기지 않는다.
-    CHECK(scene.Count("Rig.Constant") == 0);
+    // 재경유와 구조의 조립은 노드를 남기지 않는다. 변수를 읽는 칸은 묶을 때의 값으로 굳힌다.
+    CHECK(scene.Count("Rig.GetVariable") == 6 && scene.Count("Rig.Array.Make") == 0);
 }
 
 // 이어진 상수만 받은 Any는 UE의 타입을 정한다. 요소는 이름이 이어지면 Make Item으로 만든다.

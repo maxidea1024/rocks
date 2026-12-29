@@ -20,7 +20,8 @@
 // 교환 Control Rig의 그래프를 옮기는 시험이 함께 쓰는 환경이다(Docs/Design/UnrealExchange 27.14절).
 namespace rocks::exchange_test {
 
-// 시험에 쓰는 구조와 열거형이다. Mode의 값은 차례와 다르고 띄엄띄엄하다.
+// 시험에 쓰는 구조와 열거형이다. Mode의 값은 차례와 다르고 띄엄띄엄하다. EulerTransform의 칸은
+// UE가 적는 차례다.
 inline constexpr StringView RigGraphTypes = R"([
   {"path": "/Script/Test.Item", "kind": "Struct", "fields": [
     {"name": "Weight", "type": "double", "typeObject": "", "isArray": false},
@@ -28,7 +29,22 @@ inline constexpr StringView RigGraphTypes = R"([
   {"path": "/Script/Test.Mode", "kind": "Enum", "values": [
     {"name": "Low", "value": 0}, {"name": "High", "value": 5}, {"name": "Far", "value": 100}]},
   {"path": "/Script/Test.Small", "kind": "Enum", "values": [
-    {"name": "Two", "value": 2}, {"name": "One", "value": 1}]}])";
+    {"name": "Two", "value": 2}, {"name": "One", "value": 1}]},
+  {"path": "/Script/Test.Other", "kind": "Enum", "values": [
+    {"name": "Two", "value": 4}, {"name": "Second", "value": 2}]},
+  {"path": "/Script/Test.Pair", "kind": "Struct", "fields": [
+    {"name": "X", "type": "double", "typeObject": "", "isArray": false},
+    {"name": "Y", "type": "double", "typeObject": "", "isArray": false}]},
+  {"path": "/Script/Test.Bag", "kind": "Struct", "fields": [
+    {"name": "Size", "type": "double", "typeObject": "", "isArray": false},
+    {"name": "Values", "type": "double", "typeObject": "", "isArray": true}]},
+  {"path": "/Script/AnimationCore.EulerTransform", "kind": "Struct", "fields": [
+    {"name": "Location", "type": "FVector", "typeObject": "/Script/CoreUObject.Vector",
+     "isArray": false},
+    {"name": "Rotation", "type": "FRotator", "typeObject": "/Script/CoreUObject.Rotator",
+     "isArray": false},
+    {"name": "Scale", "type": "FVector", "typeObject": "/Script/CoreUObject.Vector",
+     "isArray": false}]}])";
 
 // 덤프의 그래프를 짧은 글로 적는다.
 //
@@ -57,6 +73,11 @@ struct RigGraphText {
             {"FItem", "/Script/Test.Item"},
             {"EMode", "/Script/Test.Mode"},
             {"ESmall", "/Script/Test.Small"},
+            {"EOther", "/Script/Test.Other"},
+            {"FPair", "/Script/Test.Pair"},
+            {"FBag", "/Script/Test.Bag"},
+            {"FRotator", "/Script/CoreUObject.Rotator"},
+            {"FEulerTransform", "/Script/AnimationCore.EulerTransform"},
             {"UObject", "/Script/CoreUObject.Object"},
         };
         for (const auto& item : known) {

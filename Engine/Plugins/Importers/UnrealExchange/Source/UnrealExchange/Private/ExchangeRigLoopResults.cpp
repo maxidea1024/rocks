@@ -95,8 +95,7 @@ Result<uint32> ExchangeRigAssembly::MakeLoopResult(uint32 pin) noexcept {
 
     const bool changesAtBreak = isEach ? isElement : isIndex;
     const bool needsNext = isIndex || (isElement && !breaks.IsEmpty());
-    const auto next =
-        needsNext ? AddNextIndex({"int32", StringView(), false}) : Made::Success(uint32(0));
+    auto next = needsNext ? AddNextIndex({"int32", StringView(), false}) : Made::Success(uint32(0));
     if (!next) {
         return next;
     }
@@ -104,8 +103,7 @@ Result<uint32> ExchangeRigAssembly::MakeLoopResult(uint32 pin) noexcept {
     Array<uint32> getters(allocator_);
     for (uint32 cell = 0; cell < cells.Size(); ++cell) {
         const auto variable = AddHidden(name, cells[cell]);
-        const auto part =
-            variable ? expressions_.Cell(value, cell) : Made::Failure(variable.Error());
+        auto part = variable ? expressions_.Cell(value, cell) : Made::Failure(variable.Error());
         if (!part) {
             return part;
         }
@@ -128,7 +126,7 @@ Result<uint32> ExchangeRigAssembly::MakeLoopResult(uint32 pin) noexcept {
             }
         }
 
-        const auto getter =
+        auto getter =
             done ? ReadHidden(variable.Value(), cells[cell]) : Made::Failure(done.Error());
         if (!getter) {
             return getter;
@@ -178,7 +176,7 @@ Result<uint32> ExchangeRigAssembly::AddNextElement(uint32 cell, uint32 nextIndex
     const auto isInside = length ? Add("Rig.Logic.Less") : Result<uint32>::Failure(length.Error());
     const auto item =
         isInside ? Add("Rig.Array.GetAtIndex") : Result<uint32>::Failure(isInside.Error());
-    const auto chosen = item ? Add(ControlRigIfNodeKey) : Result<uint32>::Failure(item.Error());
+    auto chosen = item ? Add(ControlRigIfNodeKey) : Result<uint32>::Failure(item.Error());
     if (!chosen) {
         return chosen;
     }
@@ -195,7 +193,7 @@ Result<uint32> ExchangeRigAssembly::AddNextElement(uint32 cell, uint32 nextIndex
         placement.target = target.Value();
         return placements_.TryPushBack(placement);
     };
-    const auto itemValue = Value(item.Value(), "Result", type);
+    auto itemValue = Value(item.Value(), "Result", type);
     if (!itemValue) {
         return itemValue;
     }
