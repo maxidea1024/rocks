@@ -4,7 +4,8 @@
 
 namespace rocks::ui {
 
-FontTextShaper::FontTextShaper(Allocator&, FontText& text) noexcept : text_(text) {
+FontTextShaper::FontTextShaper(Allocator&, FontText& text, UiFontSourceId source) noexcept
+    : text_(text), source_(source) {
 }
 
 Result<void> FontTextShaper::Shape(TextLabel& label, const Text& text, float fontSize) noexcept {
@@ -20,13 +21,13 @@ Result<void> FontTextShaper::Shape(TextLabel& label, const Text& text, float fon
 
 Result<void> FontTextShaper::ShapeStyled(TextLabel& label, StringView resolved,
                                          const FontStyle& style) noexcept {
-    return text_.SetText(label, resolved, style);
+    return text_.SetText(label, resolved, style, source_);
 }
 
 Result<void> FontTextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plain,
                                        Span<const TextShapeRun> runs,
                                        const ParagraphShapeOptions& options) noexcept {
-    return text_.ShapeRuns(label, plain, runs, options);
+    return text_.ShapeRuns(label, plain, runs, options, source_);
 }
 
 Result<void> FontTextShaper::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {

@@ -20,7 +20,6 @@ struct PlayerCamera;
 
 namespace rocks::ui {
 
-class FontText;
 class UiAssetResolver;
 class UiDrawBuffer;
 class UiRenderer;
@@ -37,9 +36,8 @@ struct TryoutGameUiArgs {
     ui::VectorImageResolver* vectorImages = nullptr;
     // 게임 위젯이 쓰는 텍스처와 머티리얼을 푼다. null이면 그 그림은 비어 있다.
     ui::UiAssetResolver* assets = nullptr;
-    // 게임 글자의 셰이퍼와 그 글꼴이다. 셸과 나눠 쓰므로 atlas도 하나다.
+    // 게임 글자의 셰이퍼다. 글꼴은 셸과 나눠 쓰므로 atlas도 하나다.
     SharedPtr<ui::TextShaper> shaper{};
-    const ui::FontText* font = nullptr;
 };
 
 // Tryout의 게임 UI 그림이다(Docs/Design/RocksStrata 53.5a절). 게임 화면 UI(GameViewportUi)를 자기

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Localization/TextContext.h>
@@ -8,6 +10,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/LabelUnderline.h>
+#include <UiFramework/Text/FontUse.h>
 #include <UiFramework/Text/LabelVisibleRun.h>
 #include <UiFramework/Text/TextOverflow.h>
 #include <UiFramework/Text/TextTransformPolicy.h>
@@ -68,6 +71,15 @@ public:
     // 글자는 원문 그대로다. 보통 셰이퍼가 부른다. 잘못된 UTF-8은 InvalidArgument, 할당 실패는 그
     // 오류이고 레이블은 그대로다.
     Result<void> SetPendingText(StringView source) noexcept;
+    // 지금 글자가 쓰는 글꼴 에셋의 사용권을 쥔다. 셰이퍼가 SetShapedText나 SetPendingText에 성공한
+    // 바로 뒤에 부른다. 두 함수는 앞 사용권을 놓으므로 호스트 기본 글꼴만 쓰면 부르지 않는다.
+    void HoldFontUses(Array<SharedPtr<FontUse>>&& uses) noexcept;
+    // 쥔 사용권을 꺼낸다. 임시 레이블에 셰이핑한 글리프를 다른 레이블로 옮기는 쪽이 함께 옮긴다.
+    //
+    // 사용 예:
+    //   (void)label.SetShapedText(text, clusters.View(), probe.ShapedGlyphs(), height, false);
+    //   label.HoldFontUses(probe.TakeFontUses());
+    Array<SharedPtr<FontUse>> TakeFontUses() noexcept;
     // 글꼴을 기다리는 중인지다. 크기나 클러스터 수가 0인 까닭이 이것인지 볼 때 쓴다.
     bool IsTextPending() const noexcept;
     // 클러스터 장식만 바꾼다(배치는 그대로 — 링크 hover·초점 표시). 비우면 장식이 없다. 개수가
@@ -287,8 +299,8 @@ protected:
     void ApplyTextContext(const UiHostServices& host) noexcept override;
 
 private:
-    // 셰이핑 밖에서 글자를 바꾸면 ShapeValue의 기억과 묶음을 버린다(SetShapedText·SetPendingText
-    // 공용).
+    // 새 글자를 받으며 앞 글자의 글꼴 사용권과 ShapeValue의 기억을 버린다. 셰이핑 밖에서 바꾼
+    // 글자면 묶음도 버린다(SetShapedText·SetPendingText 공용).
     void ForgetTextOrigin() noexcept;
     // 묶인 문구를 context로 풀어 셰이핑한다(force면 같은 글자여도 셰이핑한다). shown은 레이블이
     // context로 푼 글자(또는 원문 패턴)를 보이게 되면 참이다 — 셰이핑 실패나 보일 패턴이 없는
@@ -415,6 +427,8 @@ private:
     bool elided_ = false;
     // 글꼴을 기다리는 글자다(SetPendingText).
     bool textPending_ = false;
+    // 글자가 쓰는 글꼴 에셋의 사용권이다(호스트 기본 글꼴만 쓰면 비어 있다).
+    Array<SharedPtr<FontUse>> fontUses_;
     // 표지의 글꼴을 기다리느라 말줄임하지 못했다. 표지가 준비되면 다시 배치한다.
     bool elisionWaitsForMarker_ = false;
     // 그리는 클러스터 수다(비면 모두 — SetRevealedClusters).

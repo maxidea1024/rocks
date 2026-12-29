@@ -472,10 +472,7 @@ Result<void> RichText::ShapeLabel(StringView plain, Span<const TextShapeRun> run
                                   Span<ObjectRecord> objects) noexcept {
     Result<void> shaped = Result<void>::Success();
     if (plain.IsEmpty()) {
-        auto height = shaper_->MeasureLineHeight(allocator_, defaultFont);
-        shaped = !height          ? Result<void>::Failure(height.Error())
-                 : height.Value() ? label_->SetShapedText({}, {}, {}, *height.Value(), false)
-                                  : label_->SetPendingText({});
+        shaped = shaper_->ShapeEmptyLine(allocator_, *label_, defaultFont);
     } else {
         shaped = shaper_->ShapeRuns(allocator_, *label_, plain, runs, {.defaultFont = defaultFont});
     }
@@ -535,8 +532,10 @@ Result<void> RichText::RestoreLabel() noexcept {
     // 앞 글자가 글꼴을 기다리던 것이면 그 상태로 돌린다(장식과 링크 표도 비어 있다). 세대를
     // 기억하지 않았으므로 다음 문구 적용이 다시 만든다.
     if (shownPending_) {
+        Array<SharedPtr<FontUse>> uses = label_->TakeFontUses();
         auto pending = label_->SetPendingText(plain_.View());
         if (pending) {
+            label_->HoldFontUses(Move(uses));
             InvalidateLayout();
         }
 

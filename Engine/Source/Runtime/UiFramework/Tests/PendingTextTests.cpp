@@ -243,21 +243,24 @@ TEST(UiFramework_PendingLabelReshapesWhenTheFontArrives) {
     CHECK(!value.IsTextPending() && value.ShapedClusters().Size() == 2);
 }
 
-// 줄 높이는 준비 중이면 비어 있고(오류가 아니다), 글꼴 에셋을 모르는 셰이퍼는 거부한다.
-TEST(UiFramework_PendingFontHasNoLineHeight) {
+// 빈 줄은 글꼴의 높이만 갖는다. 준비 중이면 빈 글자로 기다리고(오류가 아니다), 글꼴 에셋을 모르는
+// 셰이퍼는 거부한다.
+TEST(UiFramework_ShaperMakesAnEmptyLine) {
     SystemAllocator allocator;
     const SharedPtr<RichTestShaper> shaper = MakeShaper(allocator);
     REQUIRE(shaper);
     const FontStyle font{.size = PendingFontSize};
     shaper->pending = true;
-    auto waiting = shaper->MeasureLineHeight(allocator, font);
-    REQUIRE(waiting);
-    CHECK(!waiting.Value());
+    TextLabel empty(allocator);
+    REQUIRE(shaper->ShapeEmptyLine(allocator, empty, font));
+    CHECK(empty.IsTextPending() && empty.GetText().IsEmpty() && empty.LineHeight() == 0);
     shaper->pending = false;
-    auto ready = shaper->MeasureLineHeight(allocator, font);
-    REQUIRE(ready && ready.Value());
-    CHECK(*ready.Value() == PendingLineHeight);
-    CHECK(!shaper->MeasureLineHeight(allocator, FontStyle{.size = 0}));
+    REQUIRE(shaper->ShapeEmptyLine(allocator, empty, font));
+    CHECK(!empty.IsTextPending() && empty.GetText().IsEmpty());
+    CHECK(empty.LineHeight() == PendingLineHeight && empty.ShapedClusters().IsEmpty());
+    // 잴 수 없는 글꼴이면 앞 줄이 남는다.
+    CHECK(!shaper->ShapeEmptyLine(allocator, empty, FontStyle{.size = 0}));
+    CHECK(empty.LineHeight() == PendingLineHeight);
 
     // Shape만 있는 셰이퍼다.
     class PlainShaper final : public TextShaper {

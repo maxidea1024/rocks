@@ -8,7 +8,7 @@
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <UiCore/Rendering/UiRenderer.h>
-#include <UiWindowHost/Text/FontText.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -51,7 +51,7 @@ Result<void> TryoutGameUi::Attach(Engine& engine, GameViewportUi& viewport) noex
         viewports_->SetTextShaper(args_.shaper);
     }
 
-    fontGeneration_ = args_.font != nullptr ? args_.font->ShapingGeneration() : 0;
+    fontGeneration_ = args_.shaper ? args_.shaper->ShapingGeneration() : 0;
     return Result<void>::Success();
 }
 
@@ -81,8 +81,8 @@ void TryoutGameUi::Detach() noexcept {
 }
 
 void TryoutGameUi::SyncFont(World* world) noexcept {
-    if (args_.font != nullptr && args_.font->ShapingGeneration() != fontGeneration_) {
-        fontGeneration_ = args_.font->ShapingGeneration();
+    if (args_.shaper && args_.shaper->ShapingGeneration() != fontGeneration_) {
+        fontGeneration_ = args_.shaper->ShapingGeneration();
         viewport_->App().InvalidateTextShaping();
         worldTextStale_ = true;
     }

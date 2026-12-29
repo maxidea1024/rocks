@@ -81,7 +81,7 @@ Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
     }
 
     state.shaper = Move(shaper.Value());
-    state.shapingSeen = state.text.ShapingGeneration();
+    state.shapingSeen = state.shaper->ShapingGeneration();
     state_ = Move(made.Value());
     return Result<bool>::Success(true);
 }
@@ -117,7 +117,7 @@ SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
         changes.error = pumped.Error();
     }
 
-    const uint64 generation = text.ShapingGeneration();
+    const uint64 generation = state_->shaper->ShapingGeneration();
     changes.shaping = generation != state_->shapingSeen;
     state_->shapingSeen = generation;
     return changes;

@@ -9,6 +9,9 @@
 // 단위)의 Regular로 셰이핑한다. 단어 경계는 ICU(text::TextBackend FindBoundaries(Word) — UE
 // FTextBreakIterator)다. FontText는 이 셰이퍼를 쥔 Element보다 오래 살아야 한다.
 //
+// 글꼴 에셋(FontStyle::font)은 만들 때 준 소스(FontText::AddFontSource)가 푼다. 소스를 주지 않으면
+// 호스트 기본 글꼴로 보인다.
+//
 // 사용 예:
 //   auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, fontText);
 //   auto box = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(), platform,
@@ -17,7 +20,8 @@ namespace rocks::ui {
 
 class ROCKS_UIWINDOWHOST_API FontTextShaper final : public TextShaper {
 public:
-    FontTextShaper(Allocator& allocator, FontText& text) noexcept;
+    FontTextShaper(Allocator& allocator, FontText& text,
+                   UiFontSourceId source = UiFontSourceId::None) noexcept;
 
     Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept override;
     // 양식 그대로 셰이핑한다(FontText::SetText — 굵기·자간 유지).
@@ -28,13 +32,15 @@ public:
                            Span<const TextShapeRun> runs,
                            const ParagraphShapeOptions& options) noexcept override;
     Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept override;
-    // 글꼴 언어 세대다(FontText::ShapingGeneration — Docs/Design/Localization 9.3절 LZ3f1).
+    // 글꼴 언어와 이 셰이퍼의 소스가 든 세대다(FontText::ShapingGeneration — Docs/Design/
+    // Localization 9.3절 LZ3f1). 다른 소스의 글꼴이 준비되어도 그대로다.
     uint64 ShapingGeneration() const noexcept override {
-        return text_.ShapingGeneration();
+        return text_.ShapingGeneration(source_);
     }
 
 private:
     FontText& text_;
+    UiFontSourceId source_;
 };
 
 } // namespace rocks::ui

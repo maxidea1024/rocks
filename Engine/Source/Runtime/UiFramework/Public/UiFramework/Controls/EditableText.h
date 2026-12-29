@@ -252,9 +252,9 @@ private:
     void ExtendUnitSelection(usize begin, usize end) noexcept;
     // caret 깜박임을 처음부터 다시 센다(22.5절).
     void MarkInteraction() noexcept;
-    // 빈 글자의 줄 높이다(셰이퍼로 잰 글꼴 줄 높이 — 없거나 실패하면 글꼴 크기, 22.5절). 글꼴을
-    // 아직 읽는 중이면 비어 있다(기억하지 않는다).
-    Optional<float> EmptyLineHeight(const FontStyle& font) noexcept;
+    // 레이블을 빈 줄로 둔다(셰이퍼로 잰 글꼴 줄 높이 — 셰이퍼가 없거나 재지 못하면 글꼴 크기,
+    // 22.5절). 글꼴을 아직 읽는 중이면 준비 중인 빈 글자다.
+    Result<void> ShapeEmptyLine(const FontStyle& font) noexcept;
     // pos가 든 클러스터의 끝이다(이미 경계거나 글꼴을 기다리면 그대로).
     usize ClusterEndAt(usize pos) const noexcept;
     // 글꼴이 준비된 뒤 caret과 선택의 양 끝을 클러스터 경계에 맞춘다.
@@ -341,9 +341,8 @@ private:
     usize unitBegin_ = 0;
     usize unitEnd_ = 0;
     CaretBlink blink_;
-    // 잰 빈 줄 높이와 그 글꼴이다(글꼴이 바뀌면 다시 잰다).
-    float emptyLineHeight_ = 0;
-    FontStyle emptyLineFont_{};
+    // 빈 줄 높이를 재지 못한 글꼴이다.
+    Optional<FontStyle> failedEmptyLine_{};
     // 레이블을 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 글꼴
     // 언어가 바뀐 것이라 문구 적용 훅이 다시 셰이핑한다).
     uint64 shapedGeneration_ = 0;

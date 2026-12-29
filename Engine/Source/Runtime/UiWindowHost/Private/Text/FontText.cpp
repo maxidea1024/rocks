@@ -1,4 +1,5 @@
 #include "FontCacheCommands.h"
+#include "FontSourceTable.h"
 
 #include <UiWindowHost/Text/FontText.h>
 
@@ -175,6 +176,7 @@ FontText::~FontText() noexcept {
     // 텍스처를 먼저 놓고 cache·글꼴·face 순으로 파괴한다(cache와 글꼴이 face를 가리킨다).
     textures_.Reset();
     cache_ = UniquePtr<text::GlyphCache>();
+    sources_ = UniquePtr<FontSourceTable>();
     font_ = UniquePtr<text::ResolvedCompositeFont>();
 }
 
@@ -202,6 +204,11 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
         }
     }
 
+    auto sources = FontSourceTable::TryCreate(allocator_, *faces.Value());
+    if (!sources) {
+        return Result<void>::Failure(sources.Error());
+    }
+
     auto cache = text::GlyphCache::TryCreate(allocator_, *faces.Value(), cacheSettings);
     if (!cache) {
         return Result<void>::Failure(cache.Error());
@@ -221,6 +228,7 @@ Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
 
     faces_ = Move(faces.Value());
     font_ = Move(font.Value());
+    sources_ = Move(sources.Value());
     cache_ = Move(cache.Value());
     worker_ = Move(worker.Value());
     return Result<void>::Success();
@@ -234,6 +242,31 @@ void FontText::RequestFlush() noexcept {
     if (cache_.Get() != nullptr) {
         cache_->RequestFlush();
     }
+}
+
+Result<UiFontSourceId> FontText::AddFontSource(UiFontSource& source) noexcept {
+    return sources_.Get() != nullptr ? sources_->Add(source)
+                                     : Result<UiFontSourceId>::Failure(ErrorCode::NotReady);
+}
+
+void FontText::RemoveFontSource(UiFontSourceId source) noexcept {
+    if (sources_.Get() != nullptr && sources_->Remove(source)) {
+        cache_->RequestFlush();
+    }
+}
+
+void FontText::ReleaseUnusedFonts() noexcept {
+    if (sources_.Get() != nullptr && sources_->ReleaseUnused()) {
+        cache_->RequestFlush();
+    }
+}
+
+usize FontText::AssetFontCount() const noexcept {
+    return sources_.Get() != nullptr ? sources_->FontCount() : 0;
+}
+
+uint64 FontText::ShapingGeneration(UiFontSourceId source) const noexcept {
+    return generation_ + (sources_.Get() != nullptr ? sources_->Generation(source) : 0);
 }
 
 void FontText::LogCacheStats() const noexcept {
@@ -284,6 +317,11 @@ bool FontText::BeginFrame() noexcept {
         cache_->RequestFlush();
     }
 
+    const FontSourceTable::Changes fonts = sources_->Update(culture_.View());
+    if (fonts.flush) {
+        cache_->RequestFlush();
+    }
+
     // 읽기 오류로 잃은 face를 쓰는 글자를 다른 face로 다시 셰이핑한다. 이미 만든 글리프는 맞으므로
     // cache는 그대로다.
     (void)faces_->CollectLostFaces();
@@ -294,12 +332,13 @@ bool FontText::BeginFrame() noexcept {
     }
 
     if (!cache_->AdvanceFrame()) {
-        return lostFace;
+        return lostFace || fonts.generation;
     }
 
     // cache를 비운 뒤라 face 번호를 쥔 것은 이미 셰이핑한 글리프뿐이다. 없어진 칸의 번호는 찾지
     // 못할 뿐 다른 face로 읽히지 않는다.
     textures_.Reset();
+    (void)sources_->ReleaseUnused();
     faces_->ReleaseUnused(unloadFacesOnFlush_);
     ++resourceRevision_;
     ++generation_;
@@ -332,9 +371,19 @@ Result<void> FontText::SetCulture(StringView culture) noexcept {
     }
 
     if (font_.Get() != nullptr) {
-        if (auto cultured = font_->SetCulture(culture); !cultured) {
-            return cultured;
+        // 모든 글꼴의 표를 만든 뒤 한꺼번에 바꾼다(일부만 새 언어가 되지 않게).
+        Array<text::CompositeFontCulture> assets(allocator_);
+        auto host = font_->BuildCulture(culture);
+        if (!host) {
+            return Result<void>::Failure(host.Error());
         }
+
+        if (auto built = sources_->BuildCulture(culture, assets); !built) {
+            return built;
+        }
+
+        font_->ApplyCulture(Move(host.Value()));
+        sources_->ApplyCulture(assets);
     }
 
     culture_ = Move(copy);
@@ -388,16 +437,78 @@ Result<void> FontText::SetText(TextLabel& label, StringView value, int32 pixelHe
     const float size = static_cast<float>(pixelHeight) *
                        static_cast<float>(text::FontPointsPerInch) /
                        static_cast<float>(text::FontRenderDpi);
-    return Shape(label, value, size, "Regular", 0, 0.0f);
+    return font_.Get() != nullptr ? Shape(label, *font_, value, size, "Regular", 0, 0.0f)
+                                  : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-Result<void> FontText::SetText(TextLabel& label, StringView value, const FontStyle& font) noexcept {
+Result<void> FontText::SetText(TextLabel& label, StringView value, const FontStyle& font,
+                               UiFontSourceId source) noexcept {
     if (!(font.size > 0) || !math::IsFinite(font.skew)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Shape(label, value, font.size, TypefaceName(font.typeface), font.letterSpacing,
-                 ClampFontTextSkew(font.skew));
+    if (font_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    AssetFonts assets(allocator_);
+    auto composite = FindFont(source, font, assets);
+    auto shaped = !composite       ? Result<void>::Failure(composite.Error())
+                  : assets.pending ? label.SetPendingText(value)
+                                   : Shape(label, *composite.Value(), value, font.size,
+                                           TypefaceName(font.typeface), font.letterSpacing,
+                                           ClampFontTextSkew(font.skew));
+    return FinishAssetText(label, source, assets, Move(shaped));
+}
+
+Result<text::ResolvedCompositeFont*>
+FontText::FindFont(UiFontSourceId source, const FontStyle& font, AssetFonts& assets) noexcept {
+    using Found = Result<text::ResolvedCompositeFont*>;
+    if (font.font.IsNull()) {
+        return Found::Success(font_.Get());
+    }
+
+    assets.requested = true;
+    auto used = sources_->Use(source, font.font, culture_.View());
+    if (!used) {
+        return Found::Failure(used.Error());
+    }
+
+    assets.pending |= used.Value().pending;
+    bool held = false;
+    for (const SharedPtr<FontUse>& use : assets.uses) {
+        held |= use.Get() == used.Value().use.Get();
+    }
+
+    if (!held) {
+        if (auto added = assets.uses.TryPushBack(Move(used.Value().use)); !added) {
+            return Found::Failure(added.Error());
+        }
+    }
+
+    text::ResolvedCompositeFont* const composite = used.Value().composite;
+    return Found::Success(composite != nullptr ? composite : font_.Get());
+}
+
+Result<void> FontText::FinishAssetText(TextLabel& label, UiFontSourceId source, AssetFonts& assets,
+                                       Result<void> shaped) noexcept {
+    if (shaped) {
+        if (!assets.uses.IsEmpty()) {
+            label.HoldFontUses(Move(assets.uses));
+        }
+
+        return shaped;
+    }
+
+    // 앞 글자가 보이는 레이블은 그대로 두면 된다. 보이는 글자가 없으면 빈 칸으로 굳지 않게 다시
+    // 한다.
+    const bool blank =
+        label.IsTextPending() || (assets.requested && label.ShapedClusters().IsEmpty());
+    if (blank && text::FontFaceCache::IsRetryable(shaped.Error())) {
+        sources_->RequestReshape(source);
+    }
+
+    return shaped;
 }
 
 Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {
@@ -410,24 +521,22 @@ Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) no
                                             out);
 }
 
-Result<void> FontText::Shape(TextLabel& label, StringView value, float size, StringView typeface,
-                             int32 letterSpacing, float skew) noexcept {
-    if (font_.Get() == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
+Result<void> FontText::Shape(TextLabel& label, text::ResolvedCompositeFont& font, StringView value,
+                             float size, StringView typeface, int32 letterSpacing,
+                             float skew) noexcept {
     // 셰이핑은 되었는데 글리프를 만들다가 face를 잃을 수 있다. 다른 face로 처음부터 다시 한다.
     return text::RetryLostFaces(*faces_, [&]() noexcept {
-        return ShapeOnce(label, value, size, typeface, letterSpacing, skew);
+        return ShapeOnce(label, font, value, size, typeface, letterSpacing, skew);
     });
 }
 
-Result<void> FontText::ShapeOnce(TextLabel& label, StringView value, float size,
-                                 StringView typeface, int32 letterSpacing, float skew) noexcept {
+Result<void> FontText::ShapeOnce(TextLabel& label, text::ResolvedCompositeFont& font,
+                                 StringView value, float size, StringView typeface,
+                                 int32 letterSpacing, float skew) noexcept {
     text::TextBackend& backend = faces_->Backend();
     Array<text::ShapedGlyph> shaped(allocator_);
     if (auto made = text::ShapeText(
-            backend, *font_, value,
+            backend, font, value,
             {.size = size, .typeface = typeface, .letterSpacing = letterSpacing}, shaped);
         !made) {
         return made;
@@ -457,7 +566,7 @@ Result<void> FontText::ShapeOnce(TextLabel& label, StringView value, float size,
         return resolved;
     }
 
-    auto metrics = font_->LineMetrics(typeface, size, 1.0f);
+    auto metrics = font.LineMetrics(typeface, size, 1.0f);
     if (!metrics) {
         return Result<void>::Failure(metrics.Error());
     }
@@ -864,7 +973,8 @@ Result<void> FontText::PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyp
 }
 
 Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
-                                 const ParagraphShapeOptions& options) noexcept {
+                                 const ParagraphShapeOptions& options,
+                                 UiFontSourceId source) noexcept {
     if (font_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -890,7 +1000,23 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
         return reserved;
     }
 
+    AssetFonts assets(allocator_);
+    auto paragraphFont = FindFont(source, options.defaultFont, assets);
+    if (!paragraphFont) {
+        return FinishAssetText(label, source, assets, Result<void>::Failure(paragraphFont.Error()));
+    }
+
     for (const TextShapeRun& run : runs) {
+        text::ResolvedCompositeFont* runFont = paragraphFont.Value();
+        if (!run.object) {
+            auto found = FindFont(source, run.font, assets);
+            if (!found) {
+                return FinishAssetText(label, source, assets, Result<void>::Failure(found.Error()));
+            }
+
+            runFont = found.Value();
+        }
+
         auto added = paragraphRuns.TryPushBack({.byteEnd = run.byteEnd,
                                                 .object = run.object,
                                                 .typeface = TypefaceName(run.font.typeface),
@@ -898,24 +1024,30 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
                                                 .letterSpacing = run.font.letterSpacing,
                                                 .objectAdvance = run.objectAdvance,
                                                 .objectAscent = run.objectAscent,
-                                                .objectDescent = run.objectDescent});
+                                                .objectDescent = run.objectDescent,
+                                                .font = runFont});
         if (!added) {
             return added;
         }
     }
 
-    return text::RetryLostFaces(*faces_, [&]() noexcept {
-        return ShapeRunsOnce(label, plain, runs, paragraphRuns.View(), options);
-    });
+    if (assets.pending) {
+        return FinishAssetText(label, source, assets, label.SetPendingText(plain));
+    }
+
+    return FinishAssetText(label, source, assets, text::RetryLostFaces(*faces_, [&]() noexcept {
+                               return ShapeRunsOnce(label, *paragraphFont.Value(), plain, runs,
+                                                    paragraphRuns.View(), options);
+                           }));
 }
 
-Result<void> FontText::ShapeRunsOnce(TextLabel& label, StringView plain,
-                                     Span<const TextShapeRun> runs,
+Result<void> FontText::ShapeRunsOnce(TextLabel& label, text::ResolvedCompositeFont& font,
+                                     StringView plain, Span<const TextShapeRun> runs,
                                      Span<const text::ParagraphRun> paragraphRuns,
                                      const ParagraphShapeOptions& options) noexcept {
     text::ShapedParagraph shaped(allocator_);
     if (auto made =
-            text::ShapeParagraphRuns(faces_->Backend(), *font_, plain, paragraphRuns,
+            text::ShapeParagraphRuns(faces_->Backend(), font, plain, paragraphRuns,
                                      {.culture = options.culture,
                                       .direction = options.direction,
                                       .defaultTypeface = TypefaceName(options.defaultFont.typeface),

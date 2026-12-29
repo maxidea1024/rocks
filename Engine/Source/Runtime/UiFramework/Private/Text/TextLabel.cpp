@@ -71,7 +71,7 @@ void AddIdentifierBreaks(StringView source, Array<text::TextCluster>& clusters) 
 TextLabel::TextLabel(Allocator& allocator) noexcept
     : Element(allocator), allocator_(allocator), source_(allocator), clusters_(allocator),
       glyphs_(allocator), layout_(allocator), positioned_(allocator), visualGlyphStarts_(allocator),
-      decorations_(allocator), visibleRuns_(allocator), markers_(allocator) {
+      decorations_(allocator), visibleRuns_(allocator), markers_(allocator), fontUses_(allocator) {
     SetVisibility(Visibility::SelfHitTestInvisible);
 }
 
@@ -174,6 +174,7 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
 }
 
 void TextLabel::ForgetTextOrigin() noexcept {
+    fontUses_.Clear();
     // ShapeValue 기억은 그 호출이 셰이핑을 마친 뒤 다시 적는다(다른 경로의 글자는 기억하지 않는다).
     valueShaper_ = nullptr;
     // 묶인 문구 밖에서 글자를 바꾸면(성공했을 때만) 묶음을 푼다(다음 언어 전환에 옛 Text로
@@ -214,6 +215,14 @@ Result<void> TextLabel::SetPendingText(StringView source) noexcept {
     rightToLeft_ = false;
     InvalidateLayout();
     return Result<void>::Success();
+}
+
+void TextLabel::HoldFontUses(Array<SharedPtr<FontUse>>&& uses) noexcept {
+    fontUses_ = Move(uses);
+}
+
+Array<SharedPtr<FontUse>> TextLabel::TakeFontUses() noexcept {
+    return Move(fontUses_);
 }
 
 bool TextLabel::IsTextPending() const noexcept {

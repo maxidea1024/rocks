@@ -11,10 +11,12 @@
 #include <TextLayout/TextShaping.h>
 #include <UiCore/GlyphResolver.h>
 #include <UiCore/Style.h>
+#include <UiFramework/Assets/UiFontSource.h>
 #include <UiFramework/Text/ParagraphShapeOptions.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShapeRun.h>
 #include <UiRender/GlyphCacheTextures.h>
+#include <UiWindowHost/Text/UiFontSourceId.h>
 
 // 글꼴 시스템으로 레이블 글자를 셰이핑·래스터한다(Docs/Design/UiToolkit 33.4절 — UiDemo
 // DemoText에서 옮김). 호출자가 만든 text::TextBackend와 조합 글꼴 설정으로 ShapeText → GlyphCache를
@@ -36,7 +38,13 @@
 // 글꼴 face는 글자가 처음 필요로 할 때 연다(Docs/Design/Font 13.3절). 글꼴 파일이 늘 있어야 하는
 // 호스트는 Initialize 뒤 OpenAllFaces로 오류를 미리 안다. 글리프가 atlas를 넘치면 cache가 비움을
 // 요청하고, 호스트가 프레임 앞에서 부르는 BeginFrame이 비운다.
+//
+// 게임이 고른 글꼴 에셋(FontStyle::font)은 AddFontSource로 붙인 소스가 푼다(Docs/Design/UiToolkit
+// 53.21.5절). 글꼴을 읽는 동안 그 글자는 준비 중이고(TextLabel::IsTextPending), 준비되면
+// BeginFrame이 그 소스의 셰이퍼 세대만 올린다. 읽지 못하면 호스트 기본 글꼴로 보인다.
 namespace rocks::ui {
+
+class FontSourceTable;
 
 class ROCKS_UIWINDOWHOST_API FontText final : public GlyphResolver {
 public:
@@ -78,13 +86,37 @@ public:
         return faces_.Get() != nullptr ? faces_->OpenFaceCount() : 0;
     }
 
-    // 프레임 경계다. 요청된 비움이 있으면 글리프 cache와 GPU 텍스처를 비우고 쓰지 않는 face를 닫은
-    // 뒤 참을 돌려준다 — ShapingGeneration과 ResourceRevision이 오르므로 부른 쪽이 이 글꼴을 쓰는
-    // 모든 화면에 Application::InvalidateTextShaping을 부른다. 앞에서 기록하고 아직 제출하지 않은
-    // 그리기 목록이 없는 자리에서, 이 글꼴을 쓰는 화면을 배치하기 전에 프레임마다 한 번 부른다
-    // (UiWindowSet은 Step이 부른다). 콘솔 명령 ui.font.dump_cache_stats의 로그도 여기서 남긴다.
-    // 앞 프레임에 원본을 읽지 못해 잃은 face가 있으면 비우지 않고 ShapingGeneration만 올린 뒤 참을
-    // 돌려준다 — 다시 셰이핑한 글자가 다른 face를 고른다. Initialize 전이면 거짓이다.
+    // 글꼴 에셋을 푸는 소스를 붙이고 번호를 준다. 그 번호로 만든 FontTextShaper의 글자만 이 소스를
+    // 쓴다. 번호는 다시 쓰지 않는다. 한 소스를 여러 FontText에 붙여도 된다. source는
+    // RemoveFontSource나 이 객체의 소멸까지 살아 있어야 한다. 오류: Initialize 전이면 NotReady,
+    // 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto id = font.AddFontSource(fonts);
+    //   auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font, id.Value());
+    Result<UiFontSourceId> AddFontSource(UiFontSource& source) noexcept;
+
+    // 소스를 떼고 그 글꼴을 모두 놓는다. 뒤에 그 번호로 에셋 글꼴을 셰이핑하면 Destroyed다. 이미
+    // 만든 글리프는 다음 비움까지 그려지지만 다른 크기로는 그려지지 않을 수 있으므로, 이 소스를
+    // 쓰는 화면을 먼저 없앤다. 없는 번호와 이미 뗀 번호는 아무 일도 없다.
+    void RemoveFontSource(UiFontSourceId source) noexcept;
+
+    // 쓰는 레이블이 없는 글꼴 에셋을 지금 놓는다(레벨을 바꾼 뒤처럼). 부르지 않아도 다음 비움이
+    // 놓는다. 숨기거나 배치하지 않은 레이블의 글꼴은 놓지 않는다.
+    void ReleaseUnusedFonts() noexcept;
+
+    // 지금 쥔 글꼴 에셋 수다(읽는 중과 실패한 것 포함 — 진단·시험).
+    usize AssetFontCount() const noexcept;
+
+    // 프레임 경계다. 붙인 소스가 바뀌었는지 보고, 준비된 글꼴을 쓰는 글자를 다시 셰이핑하게 한다.
+    // 쓰던 글꼴이 새 판이 되었으면 비움을 요청한다. 요청된 비움이 있으면 글리프 cache와 GPU
+    // 텍스처를 비우고 쓰지 않는 face를 닫은 뒤 참을 돌려준다 — ShapingGeneration과
+    // ResourceRevision이 오르므로 부른 쪽이 이 글꼴을 쓰는 모든 화면에
+    // Application::InvalidateTextShaping을 부른다. 앞에서 기록하고 아직 제출하지 않은 그리기 목록이
+    // 없는 자리에서, 이 글꼴을 쓰는 화면을 배치하기 전에 프레임마다 한 번 부른다 (UiWindowSet은
+    // Step이 부른다). 콘솔 명령 ui.font.dump_cache_stats의 로그도 여기서 남긴다. 앞 프레임에 원본을
+    // 읽지 못해 잃은 face가 있으면 비우지 않고 ShapingGeneration만 올린 뒤 참을 돌려준다 — 다시
+    // 셰이핑한 글자가 다른 face를 고른다. Initialize 전이면 거짓이다.
     //
     // 사용 예(창 묶음 없이 화면을 그리는 호스트):
     //   if (font.BeginFrame()) { app.InvalidateTextShaping(); }
@@ -106,6 +138,11 @@ public:
     uint64 ShapingGeneration() const noexcept {
         return generation_;
     }
+
+    // source로 만든 글자의 세대다. 공통 세대에 그 소스의 글꼴이 준비되거나 바뀐 횟수를 더한 값이라,
+    // 다른 소스의 글꼴이 바뀌어도 그대로다. 글꼴 에셋을 쓰는 화면은 이것을 본다
+    // (FontTextShaper::ShapingGeneration).
+    uint64 ShapingGeneration(UiFontSourceId source) const noexcept;
 
     // 기기 래스터 정책(ui.font.distance_field_* — UiWindowSet::SetFontRasterPolicySource가 창마다
     // 그리기 앞에서 넘긴다, Docs/Design/UiToolkit 49.2절 UO1b1)을 정한다. face의 거리장
@@ -136,18 +173,24 @@ public:
     // value를 글꼴 지정(typeface·96 DPI 포인트 크기 — UE FSlateFontInfo)으로 shaping해 label에
     // 넣는다. 글자만 바꾸고 외곽선(font.outline)은 넣지 않는다(Docs/Design/UiToolkit 45.2절 3항 —
     // 크기만 받는 TextShaper::Shape도 이 함수를 부른다). 외곽선은 TextLabel::SetOutline이나
-    // BindText로 준다. font.skew는 UE처럼 ±5로 잘라 글리프를 래스터하고 PaintGlyphSource::skew에
-    // 넣는다(49.2절 UO1b3). size가 0 이하이거나 skew가 유한하지 않으면 InvalidArgument다.
-    Result<void> SetText(TextLabel& label, StringView value, const FontStyle& font) noexcept;
+    // BindText로 준다. font.font가 있으면 source가 푼 글꼴이고, 아직 읽는 중이면 label을 준비
+    // 중으로 두고 성공이다. 소스 없이(None) 부른 에셋 글꼴은 호스트 기본 글꼴로 보이고 키마다
+    // Warning을 한 번 남긴다. 뗀 소스면 Destroyed다. font.skew는 UE처럼 ±5로 잘라 글리프를
+    // 래스터하고 PaintGlyphSource::skew에 넣는다(49.2절 UO1b3). size가 0 이하이거나 skew가 유한하지
+    // 않으면 InvalidArgument다.
+    Result<void> SetText(TextLabel& label, StringView value, const FontStyle& font,
+                         UiFontSourceId source = UiFontSourceId::None) noexcept;
 
     // 글꼴이 섞인 문단을 run대로 셰이핑해 label에 넣는다(Docs/Design/UiToolkit 27.6절 — 공용
     // text::ShapeParagraphRuns). 클러스터는 run 글꼴 기준선 값을 싣고, 장식에 클러스터 글꼴의
     // 밑줄 자리·두께를 채운다(다른 장식 칸은 비어 있다). 실패하면 label은 이전 텍스트를 유지한다.
     // run 글꼴의 skew는 SetText와 같이 다룬다(유한하지 않으면 InvalidArgument).
     // run마다 다른 외곽선은 아직 없어서, 보이는 외곽선이 든 run·기본 글꼴은 Unsupported다(45.2절
-    // 12항 — 레이블 전체 외곽선은 TextLabel::SetOutline).
+    // 12항 — 레이블 전체 외곽선은 TextLabel::SetOutline). 글꼴 에셋은 SetText와 같이 다룬다.
+    // 하나라도 읽는 중이면 문단 전체가 준비 중이고, 나머지 글꼴도 함께 읽기 시작한다.
     Result<void> ShapeRuns(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
-                           const ParagraphShapeOptions& options) noexcept;
+                           const ParagraphShapeOptions& options,
+                           UiFontSourceId source = UiFontSourceId::None) noexcept;
 
     // utf8의 ICU 단어 경계를 글꼴 언어(Culture)의 규칙으로 out에 쓴다(0은 빼고 끝은 넣는다 —
     // text::TextBackend FindBoundaries(Word), 편집 텍스트 더블클릭·Ctrl 이동). Initialize 전이면
@@ -199,13 +242,37 @@ public:
     }
 
 private:
+    // 글자 하나를 셰이핑하는 동안 모은 글꼴 에셋이다.
+    struct AssetFonts {
+        explicit AssetFonts(Allocator& allocator) noexcept : uses(allocator) {
+        }
+
+        // 성공하면 레이블에 줄 사용권이다.
+        Array<SharedPtr<FontUse>> uses;
+        // 글꼴 에셋을 고른 글자다.
+        bool requested = false;
+        // 읽는 중인 글꼴이 있다.
+        bool pending = false;
+    };
+
+    // font가 쓸 조합 글꼴이다(에셋이 없거나 쓸 수 없으면 호스트 기본 글꼴). 사용권과 준비 상태를
+    // assets에 더한다.
+    Result<text::ResolvedCompositeFont*> FindFont(UiFontSourceId source, const FontStyle& font,
+                                                  AssetFonts& assets) noexcept;
+    // 셰이핑이 끝난 label에 사용권을 준다. 보이던 글자가 없는 label이 잠깐의 오류로 실패했으면 다음
+    // BeginFrame이 다시 셰이핑하게 한다.
+    Result<void> FinishAssetText(TextLabel& label, UiFontSourceId source, AssetFonts& assets,
+                                 Result<void> shaped) noexcept;
+
     // skew는 자른 값이다.
-    Result<void> Shape(TextLabel& label, StringView value, float size, StringView typeface,
-                       int32 letterSpacing, float skew) noexcept;
+    Result<void> Shape(TextLabel& label, text::ResolvedCompositeFont& font, StringView value,
+                       float size, StringView typeface, int32 letterSpacing, float skew) noexcept;
     // Shape·ShapeRuns의 한 번이다. 도중에 face를 잃어 실패하면 부른 쪽이 다시 부른다.
-    Result<void> ShapeOnce(TextLabel& label, StringView value, float size, StringView typeface,
-                           int32 letterSpacing, float skew) noexcept;
-    Result<void> ShapeRunsOnce(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
+    Result<void> ShapeOnce(TextLabel& label, text::ResolvedCompositeFont& font, StringView value,
+                           float size, StringView typeface, int32 letterSpacing,
+                           float skew) noexcept;
+    Result<void> ShapeRunsOnce(TextLabel& label, text::ResolvedCompositeFont& font,
+                               StringView plain, Span<const TextShapeRun> runs,
                                Span<const text::ParagraphRun> paragraphRuns,
                                const ParagraphShapeOptions& options) noexcept;
 
@@ -236,9 +303,12 @@ private:
 
     Allocator& allocator_;
     GlyphCacheTextures textures_;
-    // backend와 연 face를 쥔다. font_와 cache_가 가리키므로 먼저 두고 나중에 부순다.
+    // backend와 연 face를 쥔다. font_·sources_·cache_가 가리키므로 먼저 두고 나중에 부순다.
     UniquePtr<text::FontFaceCache> faces_;
+    // 호스트 기본 글꼴이다.
     UniquePtr<text::ResolvedCompositeFont> font_;
+    // 붙인 소스와 그 글꼴 에셋이다.
+    UniquePtr<FontSourceTable> sources_;
     UniquePtr<text::GlyphCache> cache_;
     UniquePtr<DistanceFieldWorker> worker_;
     String culture_;

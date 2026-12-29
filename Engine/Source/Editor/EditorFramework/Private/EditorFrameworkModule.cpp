@@ -382,9 +382,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        args.previewTextService);
     tryout.SetScreen(&scenes, &tryoutViewports);
     // 게임 글자는 셸과 셰이퍼, 글꼴을 나눠 쓴다(53.5a절).
-    tryout.SetGameUi(
-        {.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper, .font = &font},
-        &sceneConnection);
+    tryout.SetGameUi({.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper},
+                     &sceneConnection);
     if (auto named =
             tryout.SetWindowNames(args.projectName, graphics::BackendName(args.graphicsBackend));
         !named) {

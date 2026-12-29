@@ -87,28 +87,26 @@ Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
     return Shape(label, Text::FromValue(resolved), style.size);
 }
 
-Result<Optional<float>> TextShaper::MeasureLineHeight(Allocator& allocator,
-                                                      const FontStyle& font) noexcept {
-    using Measured = Result<Optional<float>>;
-    auto probe = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!probe) {
-        return Measured::Failure(probe.Error());
+Result<void> TextShaper::ShapeEmptyLine(Allocator& allocator, TextLabel& label,
+                                        const FontStyle& font) noexcept {
+    // 실패해도 label이 그대로이게 다른 레이블에 잰다.
+    TextLabel probe(allocator);
+    if (auto shaped = ShapeStyled(probe, " ", font); !shaped) {
+        return shaped;
     }
 
-    if (auto shaped = ShapeStyled(*probe.Value(), " ", font); !shaped) {
-        return Measured::Failure(shaped.Error());
+    const float height = probe.LineHeight();
+    if (!probe.IsTextPending() && (!math::IsFinite(height) || height <= 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (probe.Value()->IsTextPending()) {
-        return Measured::Success({});
+    auto set = probe.IsTextPending() ? label.SetPendingText({})
+                                     : label.SetShapedText({}, {}, {}, height, false);
+    if (set) {
+        label.HoldFontUses(probe.TakeFontUses());
     }
 
-    const float height = probe.Value()->LineHeight();
-    if (!math::IsFinite(height) || height <= 0) {
-        return Measured::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return Measured::Success(height);
+    return set;
 }
 
 Result<void> TextShaper::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {

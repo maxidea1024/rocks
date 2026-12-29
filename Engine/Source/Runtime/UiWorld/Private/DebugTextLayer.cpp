@@ -446,10 +446,11 @@ float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept 
         return lineHeight_;
     }
 
-    auto measured = shaper_->MeasureLineHeight(allocator_, FontStyle{.size = fontSize});
-    if (measured && measured.Value()) {
+    ui::TextLabel line(allocator_);
+    auto measured = shaper_->ShapeEmptyLine(allocator_, line, FontStyle{.size = fontSize});
+    if (measured && !line.IsTextPending()) {
         lineFontSize_ = fontSize;
-        lineHeight_ = *measured.Value();
+        lineHeight_ = line.LineHeight();
         return lineHeight_;
     }
 

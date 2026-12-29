@@ -382,10 +382,7 @@ Result<void> EditableText::ShapeLabel(StringView text, const FontStyle& font,
 
     if (text.IsEmpty()) {
         // 빈 줄도 글꼴의 줄 높이다(글자가 있을 때와 caret 높이·자리가 같다 — 22.5절).
-        const Optional<float> height = EmptyLineHeight(font);
-        auto empty =
-            height ? label_->SetShapedText({}, {}, {}, *height, false) : label_->SetPendingText({});
-        if (!empty) {
+        if (auto empty = ShapeEmptyLine(font); !empty) {
             return empty;
         }
     } else if (password) {
@@ -414,7 +411,7 @@ void EditableText::ApplyTextContext(const UiHostServices& host) noexcept {
     // 글꼴 언어가 바뀌었거나 기다리던 글꼴이 준비됐다(9.3절 LZ3f4) — 빈 줄 높이는 새 글꼴로 다시
     // 재고, 보이는 글자를 새 글리프로 다시 셰이핑한다. 실패하면 이전 글리프를 두고 세대도 그대로라
     // 다음 문구 적용 때 다시 시도한다.
-    emptyLineHeight_ = 0;
+    failedEmptyLine_ = {};
     const bool wasPending = label_->IsTextPending();
     const StringView shown = composing_ ? preview_.View() : text_.View();
     if (auto reshaped = ShapeLabel(shown, font_, password_); !reshaped) {
@@ -469,8 +466,14 @@ Result<void> EditableText::ShapePassword(StringView text, const FontStyle& font)
         return shaped;
     }
 
+    // 글꼴의 사용권은 가림 글리프와 함께 옮긴다.
     if (bullet.IsTextPending()) {
-        return label_->SetPendingText(text);
+        auto waiting = label_->SetPendingText(text);
+        if (waiting) {
+            label_->HoldFontUses(bullet.TakeFontUses());
+        }
+
+        return waiting;
     }
 
     if (bullet.ShapedClusters().Size() != 1) {
@@ -508,7 +511,13 @@ Result<void> EditableText::ShapePassword(StringView text, const FontStyle& font)
         }
     }
 
-    return label_->SetShapedText(text, clusters.View(), glyphs.View(), bullet.LineHeight(), false);
+    auto set =
+        label_->SetShapedText(text, clusters.View(), glyphs.View(), bullet.LineHeight(), false);
+    if (set) {
+        label_->HoldFontUses(bullet.TakeFontUses());
+    }
+
+    return set;
 }
 
 TextLabel& EditableText::Label() const noexcept {
@@ -1654,33 +1663,23 @@ void EditableText::MarkInteraction() noexcept {
     blink_.Restart(*this, focused_);
 }
 
-Optional<float> EditableText::EmptyLineHeight(const FontStyle& font) noexcept {
-    if (!shaper_) {
-        return font.size;
-    }
+Result<void> EditableText::ShapeEmptyLine(const FontStyle& font) noexcept {
+    const bool failedBefore = failedEmptyLine_ && failedEmptyLine_->SameShaping(font);
+    if (shaper_ && !failedBefore) {
+        auto shaped = shaper_->ShapeEmptyLine(allocator_, *label_, font);
+        if (shaped) {
+            return shaped;
+        }
 
-    if (emptyLineHeight_ > 0 && emptyLineFont_.SameShaping(font)) {
-        return emptyLineHeight_;
-    }
-
-    auto measured = shaper_->MeasureLineHeight(allocator_, font);
-    if (measured && !measured.Value()) {
-        return {};
-    }
-
-    // 실패도 기억한다 — 같은 글꼴로 프레임마다 다시 재고 경고를 되풀이하지 않는다(글꼴을 바꾸면
-    // 다시 잰다).
-    emptyLineFont_ = font;
-    if (!measured) {
+        // 실패를 기억한다 — 같은 글꼴로 프레임마다 다시 재고 경고를 되풀이하지 않는다. 글꼴이
+        // 바뀌면 다시 잰다.
+        failedEmptyLine_ = font;
         Log::Warning(LogEditableText,
                      "The empty line height could not be measured ({Error}); using the font size",
-                     ErrorCodeName(measured.Error()));
-        emptyLineHeight_ = font.size;
-        return emptyLineHeight_;
+                     ErrorCodeName(shaped.Error()));
     }
 
-    emptyLineHeight_ = *measured.Value();
-    return emptyLineHeight_;
+    return label_->SetShapedText({}, {}, {}, font.size, false);
 }
 
 void EditableText::OnPointerCaptureLost(PointerSource source, uint32 user,

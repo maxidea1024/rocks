@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Core/Optional.h>
 #include <Localization/Text.h>
 #include <UiFramework/Text/ParagraphShapeOptions.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -16,7 +15,7 @@ namespace rocks::ui {
 // 글꼴 에셋(FontStyle::font)을 아직 읽는 중이면 셰이퍼는 TextLabel::SetPendingText를 부르고 성공을
 // 돌려준다(오류도 로그도 아니다 — Docs/Design/UiToolkit 53.21.4절). 준비되면 ShapingGeneration이
 // 오르고, 묶인 레이블은 스스로 다시 셰이핑한다. 셰이퍼를 직접 불러 채운 레이블은 부른 쪽이 세대를
-// 보고 다시 셰이핑한다.
+// 보고 다시 셰이핑한다. 에셋 글꼴을 쓴 셰이퍼는 레이블에 사용권도 준다(TextLabel::HoldFontUses).
 //
 // 사용 예:
 //   class GameShaper final : public TextShaper { ... };
@@ -43,15 +42,17 @@ public:
     virtual Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
                                    Span<const TextShapeRun> runs,
                                    const ParagraphShapeOptions& options) noexcept;
-    // font의 줄 높이다(공백 하나를 셰이핑해 잰다 — 빈 편집기의 caret·높이가 글자가 있을 때와 같게,
-    // Docs/Design/UiToolkit 22.5절). 글꼴을 아직 읽는 중이면 값이 비어 있다 — 부른 쪽은 기억하지
-    // 않고 ShapingGeneration이 오르면 다시 잰다. 셰이핑 실패는 그 오류, 줄 높이가 양의 유한수가
-    // 아니면 InvalidArgument다.
+    // label을 font의 빈 줄로 둔다(글자 없이 줄 높이만 있다 — 빈 편집기의 caret과 높이가 글자가 있을
+    // 때와 같게, Docs/Design/UiToolkit 22.5절). 공백 하나를 셰이핑해 재고, 글꼴의 사용권도 label에
+    // 준다. 글꼴을 아직 읽는 중이면 label은 준비 중인 빈 글자다(IsTextPending). 셰이핑 실패는 그
+    // 오류, 줄 높이가 양의 유한수가 아니면 InvalidArgument이고 label은 그대로다. allocator는 이
+    // 호출 동안만 쓴다.
     //
     // 사용 예:
-    //   auto height = shaper->MeasureLineHeight(allocator, FontStyle{.size = 13});
-    //   if (height && height.Value()) { lineHeight = *height.Value(); }
-    Result<Optional<float>> MeasureLineHeight(Allocator& allocator, const FontStyle& font) noexcept;
+    //   auto empty = shaper->ShapeEmptyLine(allocator, *label, FontStyle{.size = 13});
+    //   if (empty && !label->IsTextPending()) { height = label->LineHeight(); }
+    Result<void> ShapeEmptyLine(Allocator& allocator, TextLabel& label,
+                                const FontStyle& font) noexcept;
     // utf8의 단어 경계 byte 위치를 out에 쓴다(0은 빼고 끝은 넣는다, 오름차순 — text::TextBackend
     // FindBoundaries(Word)와 같은 모양, Docs/Design/UiToolkit 22.4절). 편집 텍스트의 더블클릭 단어
     // 선택이 쓴다. 기본 구현은 문자 부류(공백·문장부호·그 밖)가 바뀌는 곳과 문장부호 하나하나에서
