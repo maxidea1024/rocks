@@ -222,10 +222,13 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept {
         ScreenBackend backend;
     };
 
-    static constexpr Name Names[] = {
-        {"auto", ScreenBackend::Auto},     {"d3d12", ScreenBackend::D3D12},
-        {"d3d11", ScreenBackend::D3D11},   {"vulkan", ScreenBackend::Vulkan},
-        {"opengl", ScreenBackend::OpenGL}, {"metal", ScreenBackend::Metal}};
+    static constexpr Name Names[] = {{"auto", ScreenBackend::Auto},
+                                     {"d3d12", ScreenBackend::D3D12},
+                                     {"d3d12-warp", ScreenBackend::D3D12Warp},
+                                     {"d3d11", ScreenBackend::D3D11},
+                                     {"vulkan", ScreenBackend::Vulkan},
+                                     {"opengl", ScreenBackend::OpenGL},
+                                     {"metal", ScreenBackend::Metal}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             backend = name.backend;
@@ -262,6 +265,8 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
         return "Auto";
     case ScreenBackend::D3D12:
         return "D3D12";
+    case ScreenBackend::D3D12Warp:
+        return "D3D12 WARP";
     case ScreenBackend::D3D11:
         return "D3D11";
     case ScreenBackend::Vulkan:
@@ -280,17 +285,20 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
 namespace {
 
 Result<UniquePtr<graphics::Device>>
-CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                       bool quietUnsupported,
                       const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     graphics::DeviceDesc desc;
-    desc.enableValidation = validation;
+    desc.enableValidation = validation != ScreenValidation::Off;
+    desc.enableGpuValidation = validation == ScreenValidation::Gpu;
+    desc.preferSoftware = backend == ScreenBackend::D3D12Warp;
     desc.vulkanExtensions = vulkanExtensions;
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     switch (backend) {
     case ScreenBackend::D3D12:
+    case ScreenBackend::D3D12Warp:
         created = graphics::CreateD3D12Device(allocator, desc, &report);
         break;
     case ScreenBackend::D3D11:
@@ -324,7 +332,7 @@ CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validati
 } // namespace
 
 Result<UniquePtr<graphics::Device>>
-CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                    const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     if (backend != ScreenBackend::Auto) {
         return CreateOneScreenDevice(allocator, backend, validation, false, vulkanExtensions);
@@ -347,7 +355,7 @@ CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
 
 Result<UniquePtr<graphics::Device>>
 CreateScreenDeviceInOrder(Allocator& allocator, Span<const graphics::Backend> order,
-                          bool validation,
+                          ScreenValidation validation,
                           const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
@@ -501,7 +509,13 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
     config.mode = mode;
     config.processor = &renderer_;
     config.pump = pump;
-    if (auto started = lane_.Start(config); !started) {
+    config.frameSlots = ScreenFrameSlots;
+    auto started = lane_.Start(config);
+    if (started) {
+        started = lane_.SetFramesInFlight(framesInFlight_);
+    }
+
+    if (!started) {
         Log::Error(LogSandboxScreen, "The render lane could not start: {Error}",
                    ErrorCodeName(started.Error()));
         return started;
@@ -1417,6 +1431,18 @@ void ScreenHost::SetTripleBuffer(bool enabled) noexcept {
     if (started_ && !surfaceLost_ && window_ != nullptr) {
         ReleaseSurface();
         RecreateSurface(*window_);
+    }
+}
+
+void ScreenHost::SetFramesInFlight(uint32 count) noexcept {
+    framesInFlight_ = math::Clamp(count, render::MinFrameSlots, render::MaxFrameSlots);
+    if (!started_) {
+        return;
+    }
+
+    if (auto set = lane_.SetFramesInFlight(framesInFlight_); !set) {
+        Log::Error(LogSandboxScreen, "The number of frames in flight could not change: {Error}",
+                   ErrorCodeName(set.Error()));
     }
 }
 

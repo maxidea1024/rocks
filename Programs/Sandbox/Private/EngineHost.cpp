@@ -1851,6 +1851,7 @@ struct SandboxSourceBackend {
 SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested) noexcept {
     switch (requested) {
     case screen::ScreenBackend::D3D12:
+    case screen::ScreenBackend::D3D12Warp:
         return {requested, graphics::Backend::D3D12};
     case screen::ScreenBackend::D3D11:
         return {requested, graphics::Backend::D3D11};

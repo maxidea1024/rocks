@@ -12,7 +12,7 @@ if p=='normal':
         for dy in(-1,0,1):
             for dx in(-1,0,1): yy=np.clip(y+dy,0,len(a)-1); xx=np.clip(x+dx,0,len(a)-1); w=g[yy,xx].astype(np.float32); s0+=n[yy,xx]*w[:,None]; c+=w
         k=c>0; n[y[k],x[k]]=s0[k]/c[k,None]; bad[y[k],x[k]]=False
-    n[bad]=(0,0,1); n/=np.linalg.norm(n,axis=2,keepdims=True); a=((n*.5+.5)*255+.5).astype(np.uint8); print(s,p,'filled %',round(100*first,3))
+    n[bad]=(0,0,1); slope=np.linalg.norm(n[...,:2],axis=2)/np.maximum(n[...,2],1e-3); n[...,:2]*=np.where(slope>.5,(.5+.4*np.tanh((slope-.5)/.4))/np.maximum(slope,1e-3)*1.,1.)[...,None]; n/=np.linalg.norm(n,axis=2,keepdims=True); a=((n*.5+.5)*255+.5).astype(np.uint8); print(s,p,'filled %',round(100*first,3))
 else:
     # The gaps between the islands take the colour around them: a coarse triangle of the virtual geometry may reach into a gap.
     full=a.astype(np.float32); have=(a.sum(2)>0).astype(np.float32); levels=[(full*have[...,None],have)]

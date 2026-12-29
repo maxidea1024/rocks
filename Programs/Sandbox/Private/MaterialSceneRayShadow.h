@@ -35,7 +35,9 @@ enum class RayShadowScenePhase : rocks::uint8 {
     // 광선 하나로, 잡음을 없애 그린다.
     Denoised,
     // 같은 광원을 새 id로 바꿔 넣는다. 이력 없이 다시 시작한다.
-    Restarted
+    Restarted,
+    // 크기가 있는 광원 여럿을 한꺼번에 켜고 잡음을 없애 그린다. 신호 텍스처의 층이 여럿이다.
+    Several
 };
 
 // 화면을 읽어 둘 자리다.
@@ -48,11 +50,15 @@ enum class RayShadowSceneImage : rocks::uint8 {
     DenoisedFirst,
     DenoisedLast,
     Restarted,
+    Several,
     Count
 };
 
 // 크기가 있는 광원마다 잡음을 없애 그리는 프레임 수다.
 inline constexpr rocks::uint32 RayShadowSceneDenoisedFrames = 24;
+
+// 크기가 있는 첫 광원이다. 뒤는 모두 크기가 있다.
+inline constexpr rocks::uint32 RayShadowSceneFirstSoft = 3;
 
 // 프레임 하나다.
 struct RayShadowSceneStep {
@@ -62,6 +68,7 @@ struct RayShadowSceneStep {
     // 이 프레임까지 읽은 화면으로 견줄 것이 있다.
     bool comparesTraced = false;
     bool comparesDenoised = false;
+    bool comparesSeveral = false;
 
     // 광선 추적 그림자를 쓰는 프레임인가다.
     bool Traces() const noexcept {
@@ -70,7 +77,8 @@ struct RayShadowSceneStep {
     }
 
     bool Denoises() const noexcept {
-        return phase == RayShadowScenePhase::Denoised || phase == RayShadowScenePhase::Restarted;
+        return phase == RayShadowScenePhase::Denoised || phase == RayShadowScenePhase::Restarted ||
+               phase == RayShadowScenePhase::Several;
     }
 };
 
@@ -89,7 +97,12 @@ struct RayShadowSceneImages {
         : images{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
                  rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
                  rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator)},
+          alone{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                rocks::Array<rocks::uint8>(allocator)} {
     }
 
     rocks::Array<rocks::uint8>& Of(RayShadowSceneImage image) noexcept {
@@ -101,6 +114,8 @@ struct RayShadowSceneImages {
     }
 
     rocks::Array<rocks::uint8> images[static_cast<rocks::usize>(RayShadowSceneImage::Count)];
+    // 크기가 있는 광원마다 홀로 켰을 때의 DenoisedLast다. 여럿을 켠 화면의 답이 된다.
+    rocks::Array<rocks::uint8> alone[RayShadowSceneLights];
 };
 
 using RayShadowSceneCheckFn = void (*)(bool, const char*) noexcept;
@@ -111,6 +126,10 @@ void CheckRayShadowScene(rocks::uint32 light, const RayShadowSceneImages& images
 
 // 광원 하나의 잡음을 없앤 화면을 견준다. 광선을 추적하는 장치에서만 부른다.
 void CheckRayShadowDenoise(rocks::uint32 light, const RayShadowSceneImages& images,
+                           RayShadowSceneCheckFn check) noexcept;
+
+// firstLight부터 끝까지의 광원을 함께 켠 화면을 광원마다 따로 그린 화면의 합과 견준다.
+void CheckRayShadowSeveral(rocks::uint32 firstLight, const RayShadowSceneImages& images,
                            RayShadowSceneCheckFn check) noexcept;
 
 } // namespace sandbox

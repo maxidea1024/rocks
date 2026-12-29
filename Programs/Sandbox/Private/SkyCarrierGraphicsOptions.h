@@ -49,7 +49,7 @@ struct SkyCarrierGraphicsOption {
 };
 
 // 옵션의 수다.
-inline constexpr rocks::usize SkyCarrierGraphicsOptionCount = 69;
+inline constexpr rocks::usize SkyCarrierGraphicsOptionCount = 70;
 
 // 옵션 전부다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스 옵션"). 탭의 순서대로 이어져 있다. 엔진
 // 설정이 늘면 표에 줄을 더한다.

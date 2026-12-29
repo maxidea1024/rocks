@@ -18,13 +18,27 @@ r,c,c0=partner(O['Trousers'].data,src['Trousers']); print('TROUSERS hem',len(r),
 C0=np.empty(nh*3); old.vertices.foreach_get('co',C0); C0=C0.reshape(-1,3)
 n=len(me.vertices); C=np.empty(n*3); me.vertices.foreach_get('co',C); C=C.reshape(-1,3); nk=n-nh; q,_,_=partner(me,old); idx=np.r_[q,np.arange(nh)].astype(int); print('HEM',nk,'unmatched',(q<0).sum())
 # weights: the place of every point on the simulated sheet, in the pose it was cut in
-B=S['weights'].shape[1]; cut=P['cut']; tri=P['tri']; tree=BVHTree.FromPolygons([tuple(x) for x in cut],[tuple(t) for t in tri]); hc=P['hi_cut']; W=np.zeros((nh,B)); far=0
+B=S['weights'].shape[1]; cut=P['cut']; tri=P['tri']; tree=BVHTree.FromPolygons([tuple(x) for x in cut],[tuple(t) for t in tri]); hc=P['hi_cut'].astype(float); W=np.zeros((nh,B)); far=0; sheet=P['rest']; X=np.zeros((nh,3)); AP=np.tensordot(P['weights'],P['model'].reshape(len(P['bones']),16),1).reshape(-1,4,4)[:,:3,:3]
+# The fine shirt folds deeper into the armpit than the sheet, and the fold would stay as a slit when the arm goes up: its points are spread evenly on the sheet. The cut edges of collar, cuffs and waist are evened out along the edge.
+e=np.empty(len(old.edges)*2,np.int64); old.edges.foreach_get('vertices',e); e=e.reshape(-1,2); deg=np.bincount(e.ravel(),minlength=nh); lo=[lp for f in old.polygons for lp in f.edge_keys]; from collections import Counter
+rim=np.array([k for k,v in Counter(lo).items() if v==1]); on=np.zeros(nh,bool); on[rim.ravel()]=True; rd=np.maximum(np.bincount(rim.ravel(),minlength=nh),1)
+near=lambda ids: np.array([tree.find_nearest(V(hc[i]))[0][:] for i in ids]); mean=lambda x,e,deg: np.stack([np.bincount(e[:,0],x[e[:,1],k],nh)+np.bincount(e[:,1],x[e[:,0],k],nh) for k in range(3)],1)/np.maximum(deg,1)[:,None]
+def grow(m,k):
+    for _ in range(k): g=m.copy(); g[e[m[e[:,0]],1]]=True; g[e[m[e[:,1]],0]]=True; m=g
+    return m
+sheet_rim=KDTree(int(P['boundary'].sum())); [sheet_rim.insert(x,0) for x in cut[P['boundary']]]; sheet_rim.balance(); edge=grow(on,4)
+off=np.linalg.norm(near(range(nh))-hc,axis=1); deep=(off>.0012)&~edge; fold=grow(deep,6)&~edge; print('FOLD points',int(deep.sum()),'spread',int(fold.sum()),'at',np.unique((hc[deep]*20).round()/20,axis=0)[:12].tolist())
+for _ in range(60): x=mean(hc,rim,rd); hc[on]+=.5*(x-hc)[on]
+for k in range(30): x=mean(hc,e,deg); m=edge&~on; hc[m]+=.5*(x-hc)[m]
+ids=np.nonzero(fold)[0]; before=hc.copy()
+for k in range(200): x=mean(hc,e,deg); hc[ids]+=.7*(x-hc)[ids]; hc[ids]=near(ids)
+print('FOLD moved mm p50 max',(np.percentile(np.linalg.norm(hc-before,axis=1)[ids],[50,100])*1000).round(1),round(time.time()-t0,1))
 for i in range(nh):
     p,_,f,dd=tree.find_nearest(V(hc[i])); far=max(far,dd); A,Bv,Cv=cut[tri[f]]; M=np.stack([A,Bv,Cv],1); b=np.linalg.lstsq(np.r_[M,[[1,1,1]]*1],np.r_[np.array(p),1],rcond=None)[0]; b=np.clip(b,0,1); b/=b.sum(); W[i]=b@S['weights'][tri[f]]
-e=np.empty(len(old.edges)*2,np.int64); old.edges.foreach_get('vertices',e); e=e.reshape(-1,2); deg=np.bincount(e.ravel(),minlength=nh)
+    X[i]=b@sheet[tri[f]]+np.linalg.inv(np.tensordot(b,AP[tri[f]],1))@(hc[i]-b@M.T)      # the place in the bind pose comes from the sheet too: the skin weights of the shirt jump at the bottom of the armpit and would tear it there
 for _ in range(2): W=.5*W+.5*np.stack([np.bincount(e[:,0],W[e[:,1],k],nh)+np.bincount(e[:,1],W[e[:,0],k],nh) for k in range(B)],1)/deg[:,None]
 o=np.argsort(-W,axis=1)[:,:7]; keep=np.zeros_like(W); np.put_along_axis(keep,o,np.take_along_axis(W,o,1),1); keep[keep<.004]=0; lost=1-keep.sum(1)/W.sum(1); W=keep/keep.sum(1,keepdims=True); print('WEIGHTS far mm',round(far*1000,2),'lost p99 max',np.percentile(lost,[99,100]).round(3),'influences',(W>0).sum(1).max())
-X=P['hi_bind']; bm=bmesh.new(); bm.from_mesh(old)
+np.savez(H+'/fine.npz',weights=W.astype(np.float32),rest=X); print('BIND moved mm p50 p99 max',(np.percentile(np.linalg.norm(X-P['hi_bind'],axis=1),[50,99,100])*1000).round(1)); bm=bmesh.new(); bm.from_mesh(old)
 for v,x in zip(bm.verts,X): v.co=x
 bm.normal_update(); N=np.array([v.normal[:] for v in bm.verts]); bm.free(); D=np.einsum('ij,ij->i',C[nk:]-C0,C[nk:]-C0)**.5; Y=np.r_[X[idx[:nk]]-N[idx[:nk]]*.0018,X]
 np.savez(H+'/hi_shirt.npz',rest=X,weights=W.astype(np.float32),idx=idx,hem=nk)
@@ -35,6 +49,11 @@ for v in tz: k=int((np.arctan2(v.y,v.x)+np.pi)/(2*np.pi)*48)%48; top[k]=max(top.
 bm=bmesh.new(); bm.from_mesh(me); arm=np.r_[P['hi_w'][idx]][:,[[str(x) for x in P['bones']].index(b+s) for b in('UpperArm_','Forearm_','Hand_') for s in 'LR']].sum(1); low=np.array([arm[v.index]<.3 and v.co.z<top[int((np.arctan2(v.co.y,v.co.x)+np.pi)/(2*np.pi)*48)%48]-.025 for v in bm.verts]); fs=[f for f in bm.faces if all(low[v.index] for v in f.verts)]; lay=bm.verts.layers.int.new('src')
 for v in bm.verts: v[lay]=v.index
 bmesh.ops.delete(bm,geom=fs,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS'); bm.verts.index_update(); src_=np.array([v[lay] for v in bm.verts]); bm.to_mesh(me); bm.free(); me.update(); me.attributes.remove(me.attributes['src']); print('TUCKED',len(fs),'faces, trousers top',round(min(top.values()),3),round(max(top.values()),3))
+# what paint.py needs: the shirt spread out as it was cut, and its new place at rest
+bm=bmesh.new(); bm.from_mesh(old)
+for v,x in zip(bm.verts,hc): v.co=x
+bm.normal_update(); Nc=np.array([v.normal[:] for v in bm.verts]); bm.free(); flat=np.r_[hc[idx[:nk]]-Nc[idx[:nk]]*.0018,hc][src_]
+(me.attributes.get('cut') or me.attributes.new('cut','FLOAT_VECTOR','POINT')).data.foreach_set('vector',flat.astype(np.float32).ravel()); me.attributes['rest'].data.foreach_set('vector',vecs(me).astype(np.float32).ravel())
 # bones: H000.. sit at the centres, children of the bone that carries them most
 names=[str(x) for x in P['bones']]; pw=P['weights']; cen=S['centres']; ce=P['rest'][cen]; par=[names[int(np.argmax(S['weights'][:,k]**2@pw))] for k in range(B)]
 bpy.context.view_layer.objects.active=rig; rig.select_set(True); bpy.ops.object.mode_set(mode='EDIT')

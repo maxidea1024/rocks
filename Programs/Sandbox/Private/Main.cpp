@@ -91,11 +91,13 @@
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
-//                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
-//                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
-//                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
-//                                  없이 창만 연다 (Docs/Design/RenderBase 18.5절). 창 모드는 엔진이
-//                                  설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
+//                                  --graphics=<auto|d3d12|d3d12-warp|d3d11|vulkan|opengl>는 창 렌더
+//                                  경로의 장치다(기본 auto — D3D12 → Vulkan → OpenGL ES,
+//                                  d3d12-warp는 소프트웨어 장치라 아주 느리다),
+//                                  --graphics-validation은 API 검증 계층을, --gpu-validation은
+//                                  D3D12의 GPU 기반 검증까지 켜고(아주 느리다), --no-render는
+//                                  렌더 없이 창만 연다(Docs/Design/RenderBase 18.5절). 창 모드는
+//                                  엔진이 설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
 //                                  (Docs/Design/SplashScreen 4절). --hidden-window는 창과 시작
 //                                  화면을 화면에 띄우지 않고 같은 일을 한다(자동 시험·캡처)
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
@@ -251,7 +253,8 @@ int Usage() noexcept {
             "[--self-test-scenes=<SCENE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
-            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--graphics=auto|d3d12|d3d12-warp|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--gpu-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--log-input] "
             "[--fixed-frame-delta] [--fixed-frame-rate N] [--hud] [--inventory] "
             "[--conversation=dialogue|chat|subtitles] [--hud-only] "
@@ -571,6 +574,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             hudSelfTest = true;
         } else if (Is(argument, "--gpu-validation")) {
             gpuValidation = true;
+            options.graphicsValidation = sandbox::screen::ScreenValidation::Gpu;
         } else if (Is(argument, "--window")) {
             options.window = true;
         } else if (Is(argument, "--no-splash")) {
@@ -642,7 +646,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
-            options.graphicsValidation = true;
+            // --gpu-validation은 이것을 품으므로 되돌리지 않는다.
+            if (options.graphicsValidation == sandbox::screen::ScreenValidation::Off) {
+                options.graphicsValidation = sandbox::screen::ScreenValidation::Api;
+            }
         } else if (argument.StartsWith("--self-test-device=",
                                        rocks::StringComparison::CaseSensitive)) {
             constexpr rocks::usize PrefixBytes = sizeof("--self-test-device=") - 1;

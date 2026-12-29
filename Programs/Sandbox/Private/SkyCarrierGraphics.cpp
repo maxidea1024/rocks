@@ -52,6 +52,7 @@ constexpr StringView GiName = "post.gi";
 constexpr StringView ReflectionsName = "post.reflections";
 constexpr StringView ReflectionQualityName = "quality.reflections";
 constexpr StringView TripleBufferName = "window.triple_buffer";
+constexpr StringView FramesInFlightName = "window.frames_in_flight";
 constexpr StringView RayShadowsName = "render.ray_shadows.enabled";
 constexpr StringView RadiaRaysName = "render.radia.hardware_ray_tracing";
 constexpr StringView RadiaHitLightingName = "render.radia.hardware_ray_tracing.lighting_mode";
@@ -669,6 +670,8 @@ void SkyCarrierGraphics::ApplyWindow(StringView name, StringView value) noexcept
         screen_.SetVerticalSync(CountOf(value) != 0);
     } else if (Same(name, TripleBufferName)) {
         screen_.SetTripleBuffer(CountOf(value) != 0);
+    } else if (Same(name, FramesInFlightName)) {
+        screen_.SetFramesInFlight(CountOf(value));
     } else if (Same(name, "window.frame_limit")) {
         frameLimit_ = CountOf(value);
     } else if (Same(name, UpscalingName)) {
@@ -798,6 +801,10 @@ bool SkyCarrierGraphics::RestoreWindow() noexcept {
 
     if (dropped(TripleBufferName)) {
         screen_.SetTripleBuffer(true);
+    }
+
+    if (dropped(FramesInFlightName)) {
+        screen_.SetFramesInFlight(render::DefaultFrameSlots);
     }
 
     if (dropped("window.frame_limit")) {
@@ -1058,6 +1065,10 @@ bool SkyCarrierGraphics::Holds(StringView name, StringView value) const noexcept
 
     if (Same(name, TripleBufferName)) {
         return screen_.TripleBuffer() == (CountOf(value) != 0);
+    }
+
+    if (Same(name, FramesInFlightName)) {
+        return screen_.FramesInFlight() == CountOf(value);
     }
 
     if (Same(name, "window.frame_limit")) {

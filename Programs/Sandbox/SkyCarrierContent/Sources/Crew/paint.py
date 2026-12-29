@@ -1,5 +1,5 @@
-# -b crew7.blend -P paint.py -- sheet size pass...   passes: orm normal shooter director checker : bakes tex/<Sheet>_<pass>.png
-import bpy,sys,os,time
+# -b crew7c.blend -P paint.py -- sheet size pass...   passes: orm normal shooter director checker : bakes tex/<Sheet>_<pass>.png
+import bpy,sys,os,time,numpy as np
 H=os.environ['CREW_WORK']; a=sys.argv[sys.argv.index('--')+1:]; SHEET,SIZE,PASSES=a[0],int(a[1]),a[2:]; O=bpy.data.objects; sc=bpy.context.scene; os.makedirs(H+'/tex',exist_ok=True)
 from mathutils import Vector
 SIL=(.40,.41,.42); ORG=(.62,.075,.012); BLACK=(.014,.014,.015); YEL=(.70,.40,.010); YELV=(.52,.335,.028); YF=(.60,.455,.115); WHT=(.60,.59,.55); WHTV=(.50,.49,.45); GRN=(.030,.105,.040); KHAKI=(.27,.205,.125); NAVY=(.020,.024,.040); TAN=(.30,.165,.065)
@@ -83,13 +83,14 @@ def build(n,mode):
         if n in('ShellFront','ShellBack','EarCups','Radio','Soles'): h=add(h,mul(ramp(noise(70,8,.8,same),.66,.70),-.35))
         bp=N.new('ShaderNodeBump'); bp.inputs['Strength'].default_value=1; bp.inputs['Distance'].default_value=.001; L.new(h,bp.inputs['Height']); b=N.new('ShaderNodeBsdfDiffuse'); L.new(bp.outputs[0],b.inputs['Normal']); o=N.new('ShaderNodeOutputMaterial'); L.new(b.outputs[0],o.inputs[0]); return m,t
     e=N.new('ShaderNodeEmission'); L.new(out,e.inputs[0]); o=N.new('ShaderNodeOutputMaterial'); L.new(e.outputs[0],o.inputs[0]); return m,t
+flat=O['Jersey'].data; at=np.empty(len(flat.vertices)*3,np.float32); flat.attributes['cut'].data.foreach_get('vector',at); at[0::3]+=4.; flat.vertices.foreach_set('co',at); flat.update()      # the shirt is painted spread out as it was cut: in the pose of the rig the cloth under the arms is crumpled and would get pits; and aside, because spread out it runs through the sides of the vest and would shade them black
 for n in O['Rig'].children: n.hide_render=n.name not in names and n.name not in ('Vest','Jersey','Trousers','Gaiter')
 for p in PASSES:
     t0=time.time(); im=bpy.data.images.new(p,SIZE,SIZE,alpha=False,float_buffer=False); im.colorspace_settings.name='sRGB' if p in ROLE else 'Non-Color'
     if p=='normal': im.generated_color=(.5,.5,1,1)
     bpy.ops.object.select_all(action='DESELECT')
     for n in names:
-        o=O[n]; m,t=build(n,p); o.data.materials.clear(); o.data.materials.append(m); [setattr(f,'material_index',0) for f in ()]; import numpy as np; o.data.polygons.foreach_set('material_index',np.zeros(len(o.data.polygons),np.int32)); q=t.nodes.new('ShaderNodeTexImage'); q.image=im; t.nodes.active=q; o.select_set(True)
+        o=O[n]; m,t=build(n,p); o.data.materials.clear(); o.data.materials.append(m); [setattr(f,'material_index',0) for f in ()]; o.data.polygons.foreach_set('material_index',np.zeros(len(o.data.polygons),np.int32)); q=t.nodes.new('ShaderNodeTexImage'); q.image=im; t.nodes.active=q; o.select_set(True)
         for md in o.modifiers: md.show_render=md.show_viewport=False
     bpy.context.view_layer.objects.active=O[names[0]]; sc.cycles.samples=4 if p in ROLE else 6 if p=='orm' else 6
     if p=='normal': bpy.ops.object.bake(type='NORMAL',normal_space='TANGENT',margin=3,margin_type='EXTEND',use_clear=False)

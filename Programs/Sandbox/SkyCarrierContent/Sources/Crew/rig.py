@@ -115,10 +115,11 @@ for n,it in (('Skin',0),('Gloves',2),('Boots',4),('Soles',0),('Laces',0),('BootS
     if it: W=smooth(o,W,12 if n=='Jersey' else it)
     put(o,twist(W,P))
 # the vest hangs on the trunk; whatever is fastened to it copies its weights
-ve=O['Vest']; W=sample(pts(ve))
+# only the straps ride up with the collar bones: sides that followed them would swing out and leave the armholes gaping
+ve=O['Vest']; W=sample(pts(ve)); q=np.clip((pts(ve)[:,2]-1.30)/.12,0,1); rise=1-.60*q*q*(3-2*q)
 for s in 'LR':
     for a in ('UpperArm_','Forearm_','Hand_'): move(W,a+s,'Clavicle_'+s)
-    move(W,'Clavicle_'+s,'Chest',.45); move(W,'Thigh_'+s,'Pelvis',.75)
+    move(W,'Clavicle_'+s,'Chest',rise); move(W,'Thigh_'+s,'Pelvis',.75)
 move(W,'Neck','Chest'); move(W,'Head','Chest'); W=smooth(ve,W,40); put(ve,W); vk=KDTree(len(ve.data.vertices)); VP=pts(ve); [vk.insert(p,i) for i,p in enumerate(VP)]; vk.balance()
 near=lambda P:np.array([np.mean([W[i] for _,i,_ in vk.find_n(p,6)],0) for p in P])
 for n in ('Piping','Webbing','Buckle','Pockets','Tape','Snaps','Stencil'): put(O[n],near(pts(O[n])))

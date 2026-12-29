@@ -1,6 +1,6 @@
 # 조명 확인용 방
 
-간접광의 품질을 눈으로 확인하는 실내 장면이다. SkyCarrier 데모는 카메라와 물체가 빠르게 움직이고 하늘빛이 강해서, SVOTI와 Radia의 얼룩·번짐·밝기를 판단하기 어렵다. 이 방은 물체가 멈춰 있고 하늘과 해가 없다. 개정 2, 2026-12-27.
+간접광의 품질을 눈으로 확인하는 실내 장면이다. SkyCarrier 데모는 카메라와 물체가 빠르게 움직이고 하늘빛이 강해서, SVOTI와 Radia의 얼룩·번짐·밝기를 판단하기 어렵다. 이 방은 물체가 멈춰 있고 하늘과 해가 없다. 개정 3, 2026-12-29.
 
 ```text
 Sandbox --engine --window --showcase lighting-room [--showcase-focus wide|table|consoles|lamp] [--showcase-tour [--showcase-tour-start <초>]]
@@ -24,6 +24,7 @@ Sandbox --engine --window --showcase lighting-room [--showcase-focus wide|table|
 - 방은 14 × 10 m, 높이 4.2 m다. 원점은 바닥 가운데다. 디자인은 이 프로젝트의 것이다.
 - 벽은 폭 2 m 모듈 여섯 가지, 바닥과 천장은 2 × 2 m 타일이다. 면마다 메시를 나누어야 한다: 방 전체를 메시 하나로 두면 거리장이 거칠고, 카드가 안쪽 벽을 보지 못해 Radia에서 어두워진다(SkyCarrier "그래픽스 옵션" 절의 선체 조각과 같은 까닭).
 - 빛은 면 광원 넷과 발광 재질이다. 휘도는 실제 단위(cd/m²)다: 천장 등 1200, 띠 700, 푸른 고리 420, 화면 170. 면 광원은 천장 등의 띠를 대신하며, 값은 띠 휘도의 절반이다: 면 광원에 nits를 적으면 그 두 배 휘도의 면처럼 비춘다(UE와 같은 규칙이다). 두 번 세지 않도록 천장 등 메시는 `AffectDynamicIndirectLighting`을 끈다(Radia와 SVOTI가 모두 지킨다). 나머지 띠와 화면은 간접광만이 주변을 밝힌다.
+- 방의 메시는 모두 `Static`으로 둔다(`SpawnFixedPart`, 개정 3). 렌더러는 움직이지 않는 물체의 그림자를 한 번 그려 캐시에 두고, `Movable` 물체는 멈춰 있어도 프레임마다 다시 그린다(`ShadowCasterOftenMoving`, UE와 같은 규칙). 처음에는 항모의 움직이는 부품용 함수(`SpawnPart`)를 그대로 써서 모든 메시가 `Movable`이었다. 그래서 면 광원 넷의 그림자 24장을 프레임마다 다시 그렸다. SVOTI의 정적 층과 전역 거리장의 정적 몫도 이 구분을 쓴다.
 - 간접광과 반사는 Radia로 시작한다. 옵션창(F10)에서 Off, SVOTI, Radia를 같은 자리에서 바꿔 보고, Debug 탭으로 중간 결과를 본다. 옵션창은 SkyCarrier와 같은 것이고, 고른 값은 `LightingRoomGraphics.json`에 따로 저장한다.
 - 노출은 EV100 7.4로 고정한다. 자동 노출은 간접광을 끄거나 바꾼 차이를 지우고 시점마다 밝기를 따로 맞춘다. 7.4는 기준 그림의 노출(휘도 ÷ 100 × 2^-0.75)과 같은 값이다.
 - `--showcase-focus`는 그 시점에 카메라를 세워 두고 시점의 화각까지 쓴다. T 키를 누르면 그 자리에서 직접 움직인다.
@@ -48,7 +49,17 @@ SkyCarrier 콘텐츠 프로젝트의 `/Game/LightingRoom`에 둔다. 쿠킹, 서
 
 재질이 모두 불투명하므로 메시 25개를 모두 Polyte로 그린다. 설정은 항모와 같다(대체 메시를 줄이지 않아 Polyte를 꺼도 그림이 같다).
 
-GTX 1060에서는 Polyte를 켜면 이 방이 더 느리다. 같은 커밋에서 간접광 Off, 1080p로 잰 GPU 시간(중앙값, 2026-12-28)은 프레임이 64.3 → 88.9 ms, 그중 그림자가 19.5 → 38.6 ms(`ShadowDepth` → `PolyteShadowDepth`)다. 방이 Polyte가 아니던 앞 전달본은 Release에서 프레임당 59 ms, 이 판은 88 ms였다. 이 차이는 회귀가 아니다.
+GTX 1060에서는 Polyte를 켜면 이 방이 더 느리다. 같은 커밋에서 간접광 Off, 1080p로 잰 GPU 시간(중앙값, 2026-12-28)은 프레임이 64.3 → 88.9 ms, 그중 그림자가 19.5 → 38.6 ms(`ShadowDepth` → `PolyteShadowDepth`)다. 방이 Polyte가 아니던 앞 전달본은 Release에서 프레임당 59 ms, 이 판은 88 ms였다. 두 판 모두 방의 메시가 `Movable`이라 그림자를 프레임마다 다시 그렸다. 개정 3 뒤에는 다시 재야 한다.
+
+2026-12-29 전달본(Release, Low, 간접광과 반사 끔)을 GTX 1060 3GB에서 잰 값은 다음과 같다.
+
+| 해상도 | 프레임 GPU 시간 | 내용 |
+| --- | --- | --- |
+| 720p | 35–36 ms | `PolyteShadowDepth` 17.8 ms, `ShadowCacheCopy` 1.8 ms |
+| 1080p | 약 395 ms, 또는 59 ms와 381 ms가 번갈아 나옴 | transient heap이 두 벌이 되어 화면 크기 pass가 느려졌다(RenderBase 개정 119) |
+| 1080p, heap을 한 벌만 쓴 실행 파일 | 50–51 ms | 그림자는 그대로 프레임마다 그렸다 |
+
+그림자 캐시의 예산은 150 MB다(`render.shadow.whole_scene_cache_mb`, UE와 같다). 면 하나의 깊이는 1024에서 2 MB라 24장이 48 MB지만, 2048에서는 192 MB라 예산을 넘는다. 넘친 면은 캐시 없이 프레임마다 그린다.
 
 ## 비교 결과
 

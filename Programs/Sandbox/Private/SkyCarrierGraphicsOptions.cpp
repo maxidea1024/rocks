@@ -80,6 +80,9 @@ constexpr Choice VerticalSync[] = {{"Off", "window.vsync=0"}, {"On", "window.vsy
 // 셋이면 화면에 나갈 차례를 기다리는 그림이 있어도 다음 그림을 그린다.
 constexpr Choice TripleBuffering[] = {{"Off", "window.triple_buffer=0"},
                                       {"On", "window.triple_buffer=1"}};
+// GPU가 아직 끝내지 않은 프레임의 수다(RenderBase 5.3절).
+constexpr Choice PreRenderedFrames[] = {{"2", "window.frames_in_flight=2"},
+                                        {"3", "window.frames_in_flight=3"}};
 constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
     {"120", "window.frame_limit=120"}, {"144", "window.frame_limit=144"},
@@ -420,6 +423,9 @@ constexpr Option Options[] = {
     {Tab::FrameRate, "Triple Buffering",
      "Keeps the graphics card busy with a third picture. Off can lower the delay.",
      TripleBuffering},
+    {Tab::FrameRate, "Pre-Rendered Frames",
+     "Frames sent ahead to the graphics card. 3 can keep it busier but adds delay.",
+     PreRenderedFrames},
     {Tab::FrameRate, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
 
     {Tab::Scaling, "Upscaler",

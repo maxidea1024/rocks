@@ -71,13 +71,16 @@ constexpr uint32 MinimumSoftPixels = 2000;
 constexpr uint32 MinimumPenumbraPixels = 300;
 // 그림자 맵의 화면과의 차이(빛의 평균에 대한 비율)다.
 constexpr double MappedMeanLimit = 0.1;
-// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로 따로 구현한 CPU
-// 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
+// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로
+// 따로 구현한 CPU 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
 constexpr double DenoisedShareLimit = 0.35;
 constexpr double DenoisedMeanLimit = 0.04;
+// 여럿을 켠 화면과 따로 그린 화면의 합의 차이(빛의 합에 대한 비율)다. 잡음만큼만 다르다.
+constexpr double SeveralMeanLimit = 0.05;
+constexpr double SeveralBiasLimit = 0.02;
 
 bool IsSoft(uint32 light) noexcept {
-    return light >= 3;
+    return light >= RayShadowSceneFirstSoft;
 }
 
 render::RenderLightKind KindOf(uint32 light) noexcept {
@@ -331,6 +334,20 @@ bool BuildRayShadowSceneSteps(bool traces, Array<RayShadowSceneStep>& steps) noe
         ok = ok && add(Phase::Restarted, Image::Restarted, light, false, true);
     }
 
+    // 크기가 있는 광원을 모두 켠다. 마지막 프레임에는 첫 광원을 빼, 지난 신호의 층 수와 자리가
+    // 이번과 다르다.
+    for (uint32 index = 0; ok && traces && index < RayShadowSceneDenoisedFrames; ++index) {
+        ok = add(Phase::Several, Image::Several, RayShadowSceneFirstSoft);
+    }
+
+    if (ok && traces) {
+        steps[steps.Size() - 1].comparesSeveral = true;
+        ok = add(Phase::Several, Image::Several, RayShadowSceneFirstSoft + 1);
+        if (ok) {
+            steps[steps.Size() - 1].comparesSeveral = true;
+        }
+    }
+
     return ok;
 }
 
@@ -499,6 +516,36 @@ void CheckRayShadowDenoise(uint32 light, const RayShadowSceneImages& images,
           "scene RS the denoiser removes the noise of one ray");
     check(settled < first, "scene RS the denoiser gathers its previous frames");
     check(restarted > settled, "scene RS a new light starts without a history");
+}
+
+void CheckRayShadowSeveral(uint32 firstLight, const RayShadowSceneImages& images,
+                           RayShadowSceneCheckFn check) noexcept {
+    const Array<uint8>& unlitImage = images.Of(RayShadowSceneImage::Unlit);
+    const Array<uint8>& severalImage = images.Of(RayShadowSceneImage::Several);
+    double lightSum = 0.0;
+    double errorSum = 0.0;
+    double biasSum = 0.0;
+    for (int32 index = 0; index < RayShadowSceneSize.x * RayShadowSceneSize.y; ++index) {
+        const usize pixel = static_cast<usize>(index);
+        const double unlit = radia_test::PixelColor(unlitImage, pixel).x;
+        double expected = 0.0;
+        for (uint32 light = firstLight; light < RayShadowSceneLights; ++light) {
+            expected += radia_test::PixelColor(images.alone[light], pixel).x - unlit;
+        }
+
+        const double error = radia_test::PixelColor(severalImage, pixel).x - unlit - expected;
+        lightSum += expected;
+        errorSum += math::Abs(error);
+        biasSum += error;
+    }
+
+    const double scale = 1.0 / math::Max(lightSum, 1.0e-6);
+    printf("    scene RS %u lights together: mean error %.4f, bias %.4f of the light\n",
+           RayShadowSceneLights - firstLight, errorSum * scale, biasSum * scale);
+    // NaN도 틀린 값이다.
+    check(lightSum > 0.0 && errorSum * scale <= SeveralMeanLimit &&
+              math::Abs(biasSum * scale) <= SeveralBiasLimit,
+          "scene RS several lights add up to the same lights drawn alone");
 }
 
 } // namespace sandbox

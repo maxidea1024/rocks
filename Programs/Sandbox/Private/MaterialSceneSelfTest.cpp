@@ -17549,6 +17549,10 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
     Array<RayShadowSceneStep> steps(allocator);
     // 장면에 있는 광원이다. 첫 프레임에는 없다.
     render::RenderLightId id;
+    // 함께 켜는 광원의 id는 홀로 켠 것과 겹치지 않는다.
+    const auto severalId = [](uint32 light) noexcept {
+        return render::RenderLightId{SlotHandle{light, 3u}};
+    };
     bool ok = opened && BuildRayShadowSceneSteps(rayCaps.supported, steps);
     for (uint32 index = 0; ok && index < steps.Size(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
@@ -17569,6 +17573,15 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         const render::RenderLightAdd lightAdd{id, RayShadowSceneLight(light, phase)};
         const render::RenderLightUpdate lightUpdate{id, lightAdd.desc};
+        const bool several = phase == RayShadowScenePhase::Several;
+        const bool severalStarts =
+            several && steps[index - 1].phase != RayShadowScenePhase::Several;
+        render::RenderLightAdd severalAdds[RayShadowSceneLights];
+        for (uint32 each = RayShadowSceneFirstSoft; each < RayShadowSceneLights; ++each) {
+            severalAdds[each] = {severalId(each), RayShadowSceneLight(each, phase)};
+        }
+
+        const render::RenderLightId severalRemove = severalStarts ? previous : severalId(light - 1);
         render::RendererFramePacket packet;
         packet.scene = RayShadowSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -17579,6 +17592,15 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = objects;
+        } else if (several) {
+            if (severalStarts) {
+                packet.changes.lightAdds = Span<const render::RenderLightAdd>(
+                    severalAdds + light, RayShadowSceneLights - light);
+            }
+
+            if (severalStarts || light != steps[index - 1].light) {
+                packet.changes.lightRemoves = Span<const render::RenderLightId>(&severalRemove, 1);
+            }
         } else if (replaces) {
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
             if (!previous.slot.IsNull()) {
@@ -17635,6 +17657,11 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
 
         if (ok && step.comparesDenoised) {
             CheckRayShadowDenoise(light, images, &Check);
+            images.alone[light] = Move(images.Of(RayShadowSceneImage::DenoisedLast));
+        }
+
+        if (ok && step.comparesSeveral) {
+            CheckRayShadowSeveral(light, images, &Check);
         }
     }
 

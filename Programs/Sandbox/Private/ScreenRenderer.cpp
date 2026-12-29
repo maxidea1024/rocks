@@ -123,7 +123,7 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
 // 준다(Renderer 53.1절 FU1).
 render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler,
                                       const render::RendererStartupSettings& startup) noexcept {
-    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::RendererDesc desc{&scheduler, ScreenFrameSlots};
     render::RendererGpuDesc gpuDesc;
     render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
     return desc;
