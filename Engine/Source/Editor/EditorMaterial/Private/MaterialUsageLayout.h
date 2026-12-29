@@ -51,6 +51,9 @@ public:
     // 사용 대상이 켜졌는지다. 읽지 못하면 Indeterminate다.
     ui::CheckState StateOf(Name vertexInput) const noexcept;
 
+    // UI 머티리얼인지다. 그러면 Static Mesh 줄만 보인다.
+    bool IsUserInterface() const noexcept;
+
     // 사용 대상을 켜거나 끈다(undo 하나). 이미 그 상태면 아무 일도 없다. title은 undo의 이름이다.
     // 거절되면 Warning을 남기고 오류를 돌려준다.
     Result<void> SetUsed(Name vertexInput, bool isUsed, StringView title) noexcept;
@@ -64,7 +67,6 @@ private:
     Result<void> SetUsed(Name vertexInput, bool isUsed) noexcept;
     // 새 머티리얼의 값과 다른지다.
     bool Differs(Name vertexInput) const noexcept;
-    bool IsUserInterface() const noexcept;
     void Copy(Name vertexInput) const noexcept;
     void Paste(Name vertexInput) noexcept;
 

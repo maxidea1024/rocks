@@ -87,11 +87,11 @@
   - **줄.** 사람이 고르는 사용 대상 열 가지다: Skeletal Mesh, Morph Targets, Clothing, Spline Mesh, Terrain, Plume Sprites, Plume Ribbons, Plume Mesh Particles, Render Target, Static Mesh. 이름은 "Used with Skeletal Mesh"처럼 적는다. 인스턴스 창의 사용 대상 묶음(15.5절)과 같은 표를 쓴다. `Polyte`는 쿠커가 정하므로 없다.
   - **Static Mesh는 고급 줄이다.** UE의 `bUsedWithStaticMesh`가 `AdvancedDisplay`다.
   - **UserInterface 머티리얼은 Static Mesh만 보인다.** UE `FMaterialDetailCustomization`과 같다. 영역을 바꾸면 바로 따라 바뀐다. 숨긴 줄의 값은 지우지 않는다.
-  - **표에 없는 이름**이 배열에 있으면 그 이름 그대로 한 줄을 보인다. 끄면 배열에서 빠진다. 조용히 숨기면 무엇 때문에 셰이더가 늘었는지 알 수 없다.
+  - **표에 없는 이름**이 배열에 있으면 그 이름 그대로 한 줄을 보인다. 끄면 배열에서 빠진다. 조용히 숨기면 무엇 때문에 셰이더가 늘었는지 알 수 없다. 이름은 `Name`처럼 ASCII 대소문자를 가리지 않으므로 `staticmesh`는 Static Mesh 줄이다.
   - **편집.** 한 번 누르면 undo 하나다. 켜면 배열 끝에 더하고, 끄면 같은 이름을 모두 뺀다. 이미 그 상태면 기록을 남기지 않는다.
   - **되돌리기 화살표의 기준**은 새 머티리얼이다(Static Mesh만 켜짐 — UE 기본값과 같다). 클래스 기본값은 빈 배열이라 쓰지 않는다.
   - **복사·붙여넣기**는 보통 bool 칸과 같은 글(`true`·`false`)이다.
   - **읽기 전용 문서**에서는 줄이 꺼진다.
 - **구조.** UE처럼 창마다 거는 배치다(`AssetDetailsArgs::instanceLayouts`). `MaterialUsageLayout`이 `usage` 필드의 행을 숨기고 자기 줄을 넣는다. 사용자 정의 행만 남은 분류는 맨 뒤로 가므로 `SortCategories`로 7.4절 앞의 순서(Material, Layered Surface, Usage)를 지킨다. 창이 문서를 놓기 전에 배치도 문서를 놓는다.
 - **자동으로 켜지 않는다.** UE의 `bAutomaticallySetUsageInEditor`에 대응하는 설정은 없다. 쿠커가 참조에서 사용 대상을 더하기 때문이다(MaterialSystem 8.4절). 그래서 툴팁은 직접 켜야 하는 경우를 적는다: 코드가 실행 중에 붙이는 머티리얼, 유도하지 않는 Render Target.
-- **시험.** `MaterialUsageLayout_*`: 줄의 이름과 순서, 켜기·끄기·undo 하나, 같은 값, 되돌리기, 표에 없는 이름, 영역에 따른 보임, 복사·붙여넣기, 읽기 전용, 문서를 놓은 뒤. 화면은 창의 self-check가 `MaterialUsages.ppm`으로 남긴다.
+- **시험.** `MaterialUsageLayout_*`: 줄의 이름과 순서, 켜기·끄기·undo 하나, 같은 값, 되돌리기, 표에 없는 이름, 대소문자만 다른 이름, 영역에 따른 보임, 복사·붙여넣기, 읽기 전용, 문서를 놓은 뒤. 화면은 창의 self-check가 `MaterialUsages.ppm`으로 남긴다.

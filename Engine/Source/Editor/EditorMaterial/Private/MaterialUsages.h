@@ -21,7 +21,8 @@ struct MaterialUsage {
 // 머티리얼 창에 보이는 차례다.
 Span<const MaterialUsage> MaterialUsages() noexcept;
 
-// 정점 입력 이름이 vertexInput인 줄이다. 표에 없으면 null이다.
+// 정점 입력 이름이 vertexInput인 줄이다. Name처럼 ASCII 대소문자를 가리지 않는다. 표에 없으면
+// null이다.
 const MaterialUsage* FindMaterialUsage(StringView vertexInput) noexcept;
 
 } // namespace rocks::editor

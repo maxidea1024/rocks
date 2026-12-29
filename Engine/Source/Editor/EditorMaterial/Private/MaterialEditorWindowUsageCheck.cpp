@@ -63,8 +63,9 @@ bool MaterialEditorWindow::SelfCheckUsages(const PanelSelfCheckContext& context)
     const auto shows = [grid](StringView row) noexcept {
         return FindCheckRow(grid->Source(), 0, row) != 0;
     };
+    // 처음부터 UI 머티리얼이면 Static Mesh 줄만 있다.
     expect(grid->SetSearchText(UsageCheckSearch) && context.drawFrames.Execute() &&
-               shows(UsageCheckRow) && shows(UsageCheckStaticRow),
+               shows(UsageCheckRow) != usages_->IsUserInterface() && shows(UsageCheckStaticRow),
            "every usage has a row");
 
     const ui::CheckState before = usages_->StateOf(splineMesh.Value());

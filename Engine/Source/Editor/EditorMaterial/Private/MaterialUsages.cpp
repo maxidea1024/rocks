@@ -75,7 +75,7 @@ Span<const MaterialUsage> MaterialUsages() noexcept {
 
 const MaterialUsage* FindMaterialUsage(StringView vertexInput) noexcept {
     for (const MaterialUsage& usage : MaterialUsageTable) {
-        if (usage.vertexInput == vertexInput) {
+        if (EqualsIgnoringAsciiCase(usage.vertexInput, vertexInput)) {
             return &usage;
         }
     }

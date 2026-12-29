@@ -244,6 +244,23 @@ TEST(MaterialUsageLayout_ShowsUnknownNames) {
     CHECK(panel.Holds({OldInput, material::StaticMeshVertexInputName, OldInput}));
 }
 
+// Name은 대소문자를 가리지 않으므로 대소문자만 다른 이름은 표의 줄이다. 줄을 따로 더하지 않는다.
+TEST(MaterialUsageLayout_IgnoresNameCase) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok);
+    UsagePanel panel(bench, {"staticmesh", "TERRAIN"});
+    REQUIRE(panel.ready);
+    CHECK(panel.CountOf(panel.Find({UsageRoot})) == 10);
+    for (const StringView name : {StaticRow, TerrainRow}) {
+        auto* check = panel.FindInValue<ui::CheckBox>({UsageRoot, name});
+        REQUIRE(check != nullptr);
+        CHECK(check->GetState() == ui::CheckState::Checked);
+    }
+
+    REQUIRE(panel.Press(TerrainRow));
+    CHECK(panel.Holds({material::StaticMeshVertexInputName}));
+}
+
 // UI 머티리얼은 Static Mesh만 보인다. 숨긴 줄의 값은 남는다.
 TEST(MaterialUsageLayout_UserInterfaceShowsStaticMeshOnly) {
     MaterialInstanceBench bench;
