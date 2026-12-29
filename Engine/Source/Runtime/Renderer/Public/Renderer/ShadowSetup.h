@@ -202,6 +202,9 @@ struct ShadowViewSetup {
     // 이 view에 그리는 물체다(30.6.6절 RS7e2c). Object에서 Baked면 그 물체가 받는 정적
     // 그림자(preshadow)라 그 물체가 아니라 구운 물체들을 그린다.
     ShadowCasterSet casters = ShadowCasterSet::All;
+    // 그린 물체도 이 그림자를 받는가다. 받지 않으면 자기 그림자 얼룩이 없어 물체별 그림자(Object)의
+    // 깊이 bias와 전이 폭이 0이다.
+    bool castersReceive = true;
     UnbuiltCasterRule unbuiltCasters = UnbuiltCasterRule::Draw;
     // 구운 그림자 mask를 읽는 view만 쓰는가다. Cascade면 그 view가 mask를 읽는가다.
     bool forMaskedViews = false;
@@ -413,12 +416,14 @@ ROCKS_RENDERER_API ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light
                                                     const ShadowSettings& settings) noexcept;
 
 // 구운 물체들이 이동 물체 하나(receiverRow)에 드리우는 그림자 view다(30.6.6절). 투영은
-// MakeObjectShadow와 같다. 받는 물체를 그리지 않으므로 깊이 bias와 전이 폭이 없다(UE
-// UpdateShaderDepthBias·ComputeTransitionSize의 preshadow 갈래).
+// MakeObjectShadow와 같다. castersReceive는 구운 물체의 화소도 이 그림자를 받는가다. 거짓이면 깊이
+// bias와 전이 폭이 없고(UE UpdateShaderDepthBias·ComputeTransitionSize의 preshadow 갈래), 참이면
+// 얼룩을 막으려고 자기 그림자와 같은 값을 쓴다.
 ROCKS_RENDERER_API ShadowViewSetup MakePreshadow(const RenderLightDesc& light, uint32 lightRow,
                                                  uint32 index, uint32 receiverRow,
                                                  const Vec3d& center, double radius,
                                                  const LocalShadowResolution& resolution,
+                                                 bool castersReceive,
                                                  const ShadowSettings& settings) noexcept;
 
 // 물체별 그림자의 받는 쪽 거리 fade다(UE PerObjectShadowFadeStart·InvPerObjectShadowFadeLength):

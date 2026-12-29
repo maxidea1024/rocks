@@ -118,6 +118,9 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
         }
     }
 
+    // 볼륨 라이트맵이 켜져 있고 채널이 0이면 구운 물체는 모두 자기 mask를 읽는다. 아니면 라이트맵이
+    // 없는 구운 물체의 화소가 preshadow를 받는다(30.6.6절).
+    const bool castersReceive = sun.shadowMapChannel != 0 || !scene.VolumeLightmaps().IsEnabled();
     // CSM이 없는 view(직교, cascade 0)의 물체는 거리와 상관없이 정적 그림자를 따로 받는다.
     const auto hasCascade = [&](usize viewIndex) noexcept {
         for (const ShadowViewSetup& setup : shadows_.views) {
@@ -225,7 +228,7 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
 
         const ShadowViewSetup preshadow =
             MakePreshadow(sun, lightRow, number, object.row, bounds.origin, bounds.sphereRadius,
-                          received, shadowSettings_);
+                          received, castersReceive, shadowSettings_);
         if (auto pushed = PushShadowView(preshadow, firstView); !pushed) {
             return pushed;
         }
