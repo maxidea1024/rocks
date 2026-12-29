@@ -48,6 +48,9 @@ public:
     // Placements의 글을 준비한다. 번호가 바뀐 노드만 source에 묻는다. 다음 Arrange가 놓는다. 글
     // 하나를 짓지 못하면 Warning을 남기고 그 글만 뺀다. 오류: 할당 실패.
     Result<void> Place(const GraphNodeActivitySource& source, float layoutScale) noexcept;
+    // 마지막 Place가 준비한 노드의 글을 배치 앞에서 바꾼다. 배치 안에서 바꾸면 다음 프레임에 한 번
+    // 더 재고 놓는다. 준비하지 않은 노드면 아무것도 하지 않는다(다음 Place가 묻는다).
+    void RefreshCaption(Guid node, uint32 caption, const GraphNodeActivitySource& source) noexcept;
     // 준비한 글의 세기와 투명도만 바꾼다. 없는 노드면 아무것도 하지 않는다.
     void SetLook(Guid node, float level, float opacity) noexcept;
 

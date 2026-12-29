@@ -20,6 +20,16 @@ namespace {
 // 폭의 절반과, 여섯 줄에 말풍선을 더한 높이보다 넓다.
 constexpr float GraphCaptionSearchMargin = 200.0f;
 
+// 글이 보일 수 있는 노드를 찾을 자리다(그래프 좌표). 글은 노드의 위에만 있으므로 위로는 넓히지
+// 않는다.
+Box2<float> CaptionSearchArea(const GraphViewTransform& view, Vec2 panelSize) noexcept {
+    Box2<float> area(view.PanelToGraph({0.0f, 0.0f}), view.PanelToGraph(panelSize));
+    area.min.x -= GraphCaptionSearchMargin;
+    area.max.x += GraphCaptionSearchMargin;
+    area.max.y += GraphCaptionSearchMargin;
+    return area;
+}
+
 // 0에서 1로 자른다. 비유한 값은 0이다.
 float ClampActivity(float value) noexcept {
     return value > 0.0f && math::IsFinite(value) ? math::Min(value, 1.0f) : 0.0f;
@@ -103,16 +113,12 @@ void GraphCanvas::SetNodeActivitySource(const SharedPtr<GraphNodeActivitySource>
         captionLayer_->ClearCaptions();
     }
 
-    if (source) {
-        InvalidateArrangement();
-        RefreshNodeActivity();
-        return;
-    }
-
+    // 앞 처리기의 상태를 남기지 않는다. 새 처리기에 묻지 못해도 그렇다.
     nodes_.ForEach([this](const Guid& id, NodeEntry& entry) noexcept {
         (void)ApplyNodeActivity(id, GraphNodeActivity{}, entry);
     });
     hasCaptions_ = false;
+    RefreshNodeActivity();
     RefreshArrowActivity();
     InvalidateArrangement();
 }
@@ -134,12 +140,24 @@ void GraphCanvas::RefreshNodeActivity() noexcept {
         return;
     }
 
+    // 글이 보이지 않는 노드의 번호만 바뀌면 다시 놓지 않는다. 보기가 바뀌면 배치가 다시 찾는다.
+    const bool showsCaptions =
+        captionLayer_.Get() != nullptr && view_.Detail() >= GraphDetail::Medium;
+    const Box2<float> area = CaptionSearchArea(view_, GetGeometry().size);
     bool changesCaption = false;
     for (const nodegraph::GraphNode& node : graph->nodes) {
         // 아직 만들지 않은 노드에는 채울 때 묻는다.
-        if (NodeEntry* entry = nodes_.Find(node.id)) {
-            changesCaption = ApplyNodeActivity(node.id, activitySource_->Activity(node), *entry) ||
-                             changesCaption;
+        NodeEntry* entry = nodes_.Find(node.id);
+        if (entry == nullptr ||
+            !ApplyNodeActivity(node.id, activitySource_->Activity(node), *entry) ||
+            !showsCaptions) {
+            continue;
+        }
+
+        const Vec2 corner = entry->element->GraphPosition();
+        if (Box2<float>(corner, corner + entry->element->Layout().size).Overlaps(area)) {
+            captionLayer_->RefreshCaption(node.id, entry->activity.caption, *activitySource_);
+            changesCaption = true;
         }
     }
 
@@ -184,12 +202,9 @@ Result<void> GraphCanvas::PlaceCaptions(const ui::Geometry& geometry) noexcept {
     Array<GraphCaptionPlacement>& placements = captionLayer_->Placements();
     placements.Clear();
     if (activitySource_ && hasCaptions_ && view_.Detail() >= GraphDetail::Medium) {
-        // 글은 노드의 위에만 있으므로 위로는 넓히지 않는다.
-        Box2<float> area(view_.PanelToGraph({0.0f, 0.0f}), view_.PanelToGraph(geometry.size));
-        area.min.x -= GraphCaptionSearchMargin;
-        area.max.x += GraphCaptionSearchMargin;
-        area.max.y += GraphCaptionSearchMargin;
-        if (auto found = nodeLayer_->CollectNodes(area, captionNodes_); !found) {
+        if (auto found =
+                nodeLayer_->CollectNodes(CaptionSearchArea(view_, geometry.size), captionNodes_);
+            !found) {
             return found;
         }
 

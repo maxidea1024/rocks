@@ -38,8 +38,6 @@ using ui::PointerEventType;
 namespace {
 
 constexpr float Tolerance = 1e-3f;
-// 비활성 시험 노드(통과 쌍 없는 종류)다.
-constexpr Guid GateNode = Id(96);
 // 퍼뜨린 표본의 보기다(배율 1, 그래프 (−100, −300)이 패널 왼쪽 위).
 constexpr Vec2 SpreadViewOffset{-100.0f, -300.0f};
 // 퍼뜨린 표본에서 화면 밖으로 보낸 노드 자리다.
@@ -164,19 +162,8 @@ bool Hover(CanvasBench& bench, Vec2 at) noexcept {
 TEST(GraphView_CanvasWireLooks) {
     CanvasBench bench;
     TestEnv& env = bench.env;
-    const PinDescriptor gatePins[] = {InputPin(env.pinIn, TestFloatType, "In"),
-                                      OutputPin(env.pinOut, TestFloatType, "Out")};
-    NodeTypeDescriptor gate;
-    gate.type = env.Intern("Test.Gate");
-    gate.staticPins = gatePins;
-    gate.capabilities = DefaultNodeCapabilities | NodeCapabilities::AllowDisable;
-    REQUIRE(env.registry.RegisterNodeType(env.domain, gate, ModuleLease()));
-    GraphNode gateNode = MakeNode(env, GateNode, gate.type);
-    gateNode.enableState = NodeEnableState::Disabled;
-    REQUIRE(bench.sample.Main().nodes.TryPushBack(Move(gateNode)));
-    REQUIRE(bench.sample.layout.graphs[0].nodes.TryPushBack(MakeLayout(env, GateNode, 200, 100)));
-    const GraphEdge gateEdge = MakeEdge(SampleParamB, env.pinValue, GateNode, env.pinIn);
-    REQUIRE(bench.sample.Main().edges.TryPushBack(gateEdge));
+    REQUIRE(bench.AddDisabledGate());
+    const GraphEdge gateEdge = bench.GateEdge();
     // 모델이 표본 문서를 제자리에서 고치므로 간선 수를 먼저 잡는다.
     const usize edgeCount = bench.sample.Main().edges.Size();
     REQUIRE(bench.Make());
@@ -239,7 +226,8 @@ TEST(GraphView_CanvasWireLooks) {
 
     // 켜고 끄기는 닿은 선 모양을 다시 정한다.
     GraphCommandList enable(env.allocator);
-    REQUIRE(enable.SetEnableState(SampleMain, GateNode, NodeEnableState::Enabled));
+    REQUIRE(
+        enable.SetEnableState(SampleMain, editor::test::CanvasGateNode, NodeEnableState::Enabled));
     REQUIRE(bench.model->Execute(enable, Text::FromValue("Enable")).IsSuccess());
     REQUIRE(bench.Paint());
     look = canvas.PaintedWireLook(gateEdge);

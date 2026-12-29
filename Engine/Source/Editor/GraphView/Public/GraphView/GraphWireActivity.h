@@ -45,8 +45,8 @@ struct GraphWireActivity {
     Span<const float> history;
 };
 
-// 화면 안 연결선마다 그릴 때 부른다. 끈 노드에 닿은 선은 묻지 않는다. 처리기 안에서 캔버스를 바꾸지
-// 않는다.
+// 화면 안 연결선마다 그릴 때 부른다. 끈 노드에 닿은 선은 묻지 않는다. 끈 노드의 통과 핀에 닿은 선은
+// 끈 모양이 아니므로 묻는다. 처리기 안에서 캔버스를 바꾸지 않는다.
 using GraphWireActivitySource = Delegate<GraphWireActivity(const nodegraph::GraphEdge&)>;
 
 // Value 연결선의 색과 Idle, Weight 연결선의 색과 두께를 정한다. 나머지 종류는 look 그대로다.

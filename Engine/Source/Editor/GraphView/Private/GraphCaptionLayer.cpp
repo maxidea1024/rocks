@@ -35,6 +35,8 @@ void GraphCaptionLayer::ClearCaptions() noexcept {
 
 void GraphCaptionLayer::SetNodeStyle(const GraphNodeStyle& style) noexcept {
     style_ = style;
+    // 말줄임표도 글꼴 크기를 따른다. 다음 Place가 다시 만든다.
+    ellipsis_.Reset();
     ClearCaptions();
 }
 
@@ -177,6 +179,19 @@ Result<void> GraphCaptionLayer::Place(const GraphNodeActivitySource& source,
     }
 
     return Result<void>::Success();
+}
+
+void GraphCaptionLayer::RefreshCaption(Guid node, uint32 caption,
+                                       const GraphNodeActivitySource& source) noexcept {
+    const usize* found = lookup_.Find(node);
+    if (caption == 0 || found == nullptr) {
+        return;
+    }
+
+    Entry& entry = entries_[*found];
+    if (entry.isUsed && entry.caption != caption) {
+        BindCaption(entry, caption, source);
+    }
 }
 
 void GraphCaptionLayer::SetLook(Guid node, float level, float opacity) noexcept {
