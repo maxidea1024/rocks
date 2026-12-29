@@ -389,7 +389,6 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
         captured.connection = id_;
         captured.datagramBytes = static_cast<uint16>(packet.datagramBytes);
         captured.direction = NetCaptureDirection::Received;
-        captured.path = path_;
         captured.body = body;
         capture_.Add(captured);
     }
@@ -860,7 +859,6 @@ usize NetConnection::SealPacket(const NetPacketWriter& packet, uint64 nowNs, Net
         captured.connection = id_;
         captured.datagramBytes = static_cast<uint16>(datagramBytes);
         captured.direction = NetCaptureDirection::Sent;
-        captured.path = path_;
         captured.body = body;
         capture_.Add(captured);
     }

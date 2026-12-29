@@ -96,7 +96,7 @@ FishNet은 규모 구조(객체마다 연결마다 조건을 평가하는 관심
 있는 것:
 
 - `Crypto/Channel.h`: `NoiseHandshake`(NK), `DatagramSealer`·`DatagramOpener`(64 bit counter, 2048 창), `ChannelServerKey`. 구현과 시험이 끝났다.
-- `GameInstance`의 `NetMode`(Standalone·DedicatedServer·ListenServer·Client)와 `GameplayWorldSubsystem::HasAuthority`. 실행 경로는 Standalone·DedicatedServer만 있다(엔진 런타임 18·20장).
+- `GameInstance`의 `NetMode`(Standalone·DedicatedServer·Client)와 `GameplayWorldSubsystem::HasAuthority`. 실행 경로는 Standalone·DedicatedServer만 있다(엔진 런타임 18·20장).
 - GameDirector·GameState·PlayerState·PlayerController 뼈대(19·20장). 복제는 없다.
 - CharacterMovement의 권한 단독 실행 경로(35장, ERD90). 저장 이동·보정·smoothing은 CR28로 미뤄져 있다.
 - 월드 스트리밍의 서버 방식 `AllCellsWithoutClientOnly`(4.9절).

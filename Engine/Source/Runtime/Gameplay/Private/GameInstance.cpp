@@ -52,8 +52,6 @@ WorldStreamingMode StreamingModeOf(NetMode mode) noexcept {
     switch (mode) {
     case NetMode::DedicatedServer:
         return WorldStreamingMode::AllCellsWithoutClientOnly;
-    case NetMode::ListenServer:
-        return WorldStreamingMode::AllCells;
     case NetMode::Standalone:
     case NetMode::Client:
         break;

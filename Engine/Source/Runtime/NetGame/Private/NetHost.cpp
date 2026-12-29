@@ -4,6 +4,7 @@
 #include "NetGameCommands.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
+#include "NetHostTarget.h"
 #include "NetServerHost.h"
 #include "NetWorldReceiver.h"
 
@@ -428,6 +429,11 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
     const bool joins = client_ && client_->IsOpeningWorld();
     if (!serves && !joins) {
         return Opened::Success();
+    }
+
+    if (serves && !MayHostGame(build::CurrentTargetType(), ROCKS_BUILD_RELEASE != 0)) {
+        Log::Error(LogNetGame, "This build cannot host a game; use the dedicated server");
+        return Opened::Failure(ErrorCode::Unsupported);
     }
 
     if (serves && !server_) {

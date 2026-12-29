@@ -16,7 +16,6 @@
 #include <NetTransport/NetConnectionSettings.h>
 #include <NetTransport/NetLossWindow.h>
 #include <NetTransport/NetPacketWriter.h>
-#include <NetTransport/NetPath.h>
 #include <NetTransport/NetPathValidator.h>
 #include <NetTransport/NetRateController.h>
 #include <NetTransport/NetReliableChannel.h>
@@ -129,10 +128,6 @@ public:
 
     const NetAddress& RemoteAddress() const noexcept {
         return remote_;
-    }
-
-    NetPathKind PathKind() const noexcept {
-        return path_;
     }
 
     // 서버가 받은 연결인지다.
@@ -372,7 +367,6 @@ private:
     uint32 remoteIndex_ = 0;
     NetAddress remote_;
     NetConnectionState state_ = NetConnectionState::Connecting;
-    NetPathKind path_ = NetPathKind::Direct;
     bool accepted_ = false;
 
     UniquePtr<NetHandshakeClient> handshake_; // Connecting인 동안만 있다

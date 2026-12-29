@@ -138,7 +138,7 @@ GameInstance
 
 - **게임 서버는 전용 서버뿐이다(NWD146, 사용자 결정 2026-12-29).** 플레이어의 기기가 서버를 맡지 않는다. 한 World가 서버와 클라이언트를 겸하는 형태(UE listen server)도, 플레이어의 프로세스에 서버 World를 따로 띄워 남을 받는 형태도 만들지 않는다. 플레이어가 여는 방은 전용 서버에 열린다(12.12절).
   - 얻는 것: 게임 코드의 경우가 "권한 측"과 "클라이언트" 둘뿐이다. 서버가 언제나 공인 주소에 있어 NAT를 뚫을 일이 없다(4장). 플레이어가 권한을 쥐지 않으므로 결과를 믿을 수 있다.
-  - `NetMode::ListenServer`는 지운다(엔진 런타임 18장, 11.5절).
+  - `NetMode`는 `Standalone`·`DedicatedServer`·`Client` 셋이다(엔진 런타임 18장).
 - **한 프로세스 안의 서버**는 개발용이다. 서버 `NetHost`는 `Server`·`Editor`·`Program` 타깃에서 만든다. `Game` 타깃은 개발 구성에서만 되고 배포(Release) 구성이면 서버 World를 열 때 `Unsupported`다. `Game`과 `Program`은 매크로가 같으므로 `build::CurrentTargetType()`으로 가른다. 접속은 메모리 소켓으로 하고 암호화도 그대로 한다. 전용 서버에 붙는 길과 코드가 하나다.
 - Strata의 Tryout은 같은 방법으로 서버 하나와 클라이언트 여럿을 띄운다(10.16절).
 - 엔진 런타임 18장은 지금 한 Engine에 GameInstance 하나와 게임 World 하나를 둔다. Tryout 다중 클라이언트와 `NetBot`의 `full` 방식은 한 Engine에 GameInstance를 여럿 둬야 하고 인스턴스마다 `NetMode`·World·`NetHost`·CVar 네트워크 역할(8.7절)이 따로다. 18장 개정 요청이다(11.5절).

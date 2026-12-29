@@ -100,7 +100,7 @@
 - 순서: `OnEngineTick`은 인스턴스를 만든 순서, `OnEngineShutdown`은 역순이다. World Tick은 지금처럼 **World를 만든 순서**다. 서버를 함께 둔 프로세스에서는 클라이언트가 서버의 승인을 받은 뒤 세션 World를 열므로 처음에는 서버 World가 앞이고, 월드 전환 뒤에도 서버가 먼저 연다. 어느 쪽이 앞이든 결과는 맞아야 한다. 바뀌는 것은 프레임 하나의 지연뿐이다.
 - **표시 없는 서버 World.** 설정의 World Subsystem 목록에서 빼는 것으로는 모자란다. `moduleSubsystems`가 켜지면 로드된 모듈이 내놓은 목록(렌더 장면·오디오 포함)이 뒤에 붙는다. `WorldSubsystemType`에 `presentation` 표지를 더해 `RenderSceneSubsystem`·`AudioWorldSubsystem`처럼 화면과 소리만을 위한 형이 스스로 밝히고, `NetMode::DedicatedServer` 인스턴스는 두 목록을 합칠 때 그 형을 뺀다. 설정이 직접 넣은 것도 뺀다. 렌더와 오디오 컴포넌트는 Subsystem이 없으면 상태를 만들지 않는다. 월드 스트리밍은 서버 모드를 쓴다([월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9절).
 - 콘솔 명령은 주 인스턴스를 대상으로 한다. 다른 인스턴스를 고르는 방법은 NW17에서 정한다.
-- **`NetMode::ListenServer` 삭제.** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 플레이어 호스팅도 두지 않으므로(NWD146) 열거 값과 `NetModeName`에서 지운다. 지금 이 값을 쓰는 실행 경로는 없다.
+- **`NetMode::ListenServer` 삭제.** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 플레이어 호스팅도 두지 않으므로(NWD146) 열거 값과 `NetModeName`에서 지웠다(2026-12-29). `WorldStreamingMode::AllCells`도 쓰는 곳이 없어져 함께 지웠다.
 
 ### 44.5 접속·로그인·끊김(19–21장)
 

@@ -10,10 +10,10 @@ namespace rocks::net {
 // 메시지(NetSession)와 복제 frame(NetReplication)의 형식 가운데 무엇이든 바꾸면 올린다.
 inline constexpr uint32 NetProtocolVersion = 3;
 
-// 직접 경로의 UDP payload 상한이다. IPv6 최소 MTU 안이라 조각나지 않는다.
+// UDP payload 상한이다. IPv6 최소 MTU 안이라 조각나지 않는다.
 inline constexpr usize NetMaxDatagramBytes = 1200;
 
-// 첫 byte인 datagram 종류다. 16 이상은 rendezvous·홀펀칭·relay·상태 질의의 것이다.
+// 첫 byte인 datagram 종류다. 16 이상은 연결에 속하지 않는 상태 질의의 것이다.
 enum class NetDatagramKind : uint8 {
     Hello = 1,
     Welcome = 2,
@@ -64,7 +64,7 @@ constexpr bool IsAckEliciting(NetFrameKind kind) noexcept {
            kind != NetFrameKind::Close;
 }
 
-// 연결을 닫은 까닭이다. Close frame에 싣는다. 값을 바꾸지 않고 끝에 덧붙인다.
+// 연결을 닫은 까닭이다. Close frame에 싣는다. 값을 바꾸면 NetProtocolVersion을 올린다.
 enum class NetCloseReason : uint8 {
     None = 0,
     Quit = 1,
@@ -85,15 +85,14 @@ enum class NetCloseReason : uint8 {
     RpcFlood = 16,
     ServerShutdown = 17,
     Travel = 18,
-    PathLost = 19,
-    Superseded = 20,
-    InternalError = 21,
-    JoinTimeout = 22,
+    Superseded = 19,
+    InternalError = 20,
+    JoinTimeout = 21,
     // 서버가 시작해도 된다고 했지만 클라이언트가 시한 안에 시작하지 못했다.
-    StartTimeout = 23,
+    StartTimeout = 22,
 };
 
-inline constexpr uint8 NetCloseReasonCount = 24;
+inline constexpr uint8 NetCloseReasonCount = 23;
 
 // 로그와 통계에 쓰는 snake_case 이름이다. 모르는 값은 "unknown"이다.
 ROCKS_NETTRANSPORT_API const char* NetCloseReasonName(NetCloseReason reason) noexcept;
@@ -107,7 +106,6 @@ constexpr bool IsAbnormalClose(NetCloseReason reason) noexcept {
     case NetCloseReason::ReliableOverflow:
     case NetCloseReason::RpcValidationFailed:
     case NetCloseReason::RpcFlood:
-    case NetCloseReason::PathLost:
     case NetCloseReason::InternalError:
     case NetCloseReason::StartTimeout:
         return true;

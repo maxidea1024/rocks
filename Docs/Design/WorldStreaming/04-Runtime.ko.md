@@ -353,8 +353,8 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 
 ## 4.9 서버
 
-- 전용 서버와 listen 서버는 셀을 거리로 스트리밍하지 않는다. 층 상태가 허락하는 셀을 모두 활성으로 원한다(UE 서버 스트리밍 기본 끔). `clientOnlyVisible` 격자의 셀은 전용 서버가 읽지 않는다.
-- `World::SetStreamingMode(WorldStreamingMode)`: `BySources`(기본) · `AllCells`(listen 서버) · `AllCellsWithoutClientOnly`(전용 서버). `GameInstance::OpenWorldNow`가 `NetMode`로 정한다. World는 네트워크 종류를 모른다. 소스를 보지 않는 두 방식은 동시에 준비하는 셀 수에 한도를 두지 않는다(모든 셀이 필요하다). 제공자도 부르지 않는다. 그래서 제공자의 실패나 플레이어의 움직임으로 셀을 다시 고르지 않는다.
+- 전용 서버는 셀을 거리로 스트리밍하지 않는다. 층 상태가 허락하는 셀을 모두 활성으로 원한다(UE 서버 스트리밍 기본 끔). `clientOnlyVisible` 격자의 셀은 읽지 않는다.
+- `World::SetStreamingMode(WorldStreamingMode)`: `BySources`(기본) · `AllCellsWithoutClientOnly`(전용 서버). `GameInstance::OpenWorldNow`가 `NetMode`로 정한다. World는 네트워크 종류를 모른다. 소스를 보지 않는 전용 서버의 방식은 동시에 준비하는 셀 수에 한도를 두지 않는다(모든 셀이 필요하다). 제공자도 부르지 않는다. 그래서 제공자의 실패나 플레이어의 움직임으로 셀을 다시 고르지 않는다.
 - 층 상태 복제, 클라이언트가 가진 셀 목록, 서버 스트리밍은 네트워크 단계다(5.2절).
 
 ## 4.10 다른 기능이 보는 셀 Level

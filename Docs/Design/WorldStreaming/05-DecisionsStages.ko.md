@@ -86,7 +86,7 @@
 | 보낸 곳 | 요청 | 받을 때 |
 | --- | --- | --- |
 | 게임 네트워킹 11.5절 | 셀이 들어오고 나가는 통지(서버와 클라이언트가 `LevelBlock`에 쓴다). 레벨 listener의 `AdoptionFinished`(새로 더함)와 `Removing`이다(4.10절). 셀마다 복제되는 배치 객체 목록은 거두었다 — 양쪽이 `GetEntityId` 순으로 정렬한다(게임 네트워킹 6.17절) | NW6e 앞 |
-| 게임 네트워킹 NWD3 | listen server 언급 삭제 | 사용자 결정(게임 네트워킹 11.6절 Q2) 뒤 |
+| 게임 네트워킹 NWD3·NWD146 | listen server 언급과 `WorldStreamingMode::AllCells` 삭제 | 반영함(2026-12-29) |
 
 ## 5.5 시험
 

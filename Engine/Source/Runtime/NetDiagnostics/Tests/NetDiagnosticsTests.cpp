@@ -336,8 +336,7 @@ TEST(NetDiagnostics_OverlayShowsTheFirstOpenConnection) {
     value.rttMs = 45.4;
     value.isSendLimited = true;
     REQUIRE(AppendNetOverlay(text, value));
-    CHECK(text.View() ==
-          StringView("ping 45 ms loss 0.0% in 0 kbps out 0 kbps direct SEND LIMITED"));
+    CHECK(text.View() == StringView("ping 45 ms loss 0.0% in 0 kbps out 0 kbps SEND LIMITED"));
 
     scene.bed.ClientConnection(0)->Close(NetCloseReason::Quit);
     scene.Run(5);
