@@ -231,9 +231,8 @@ void ExecuteSetValue(RigExecutionContext& context, const void*, Inputs inputs, O
     // 만들기가 끝나면 Current가 Initial로 돌아가므로 둘 다 써야 값이 남는다.
     constexpr RigPoseKind Both[] = {RigPoseKind::Initial, RigPoseKind::Current};
     const RigPoseKind chosen[] = {ReadPose(inputs[3])};
-    const Span<const RigPoseKind> poses = context.Event() == RigEvent::Construction
-                                              ? Span<const RigPoseKind>(Both)
-                                              : Span<const RigPoseKind>(chosen);
+    const Span<const RigPoseKind> poses =
+        context.IsConstructing() ? Span<const RigPoseKind>(Both) : Span<const RigPoseKind>(chosen);
     for (const RigPoseKind pose : poses) {
         const RigControlValue from = hierarchy.ControlValue(control, pose);
         RigControlValue to = from;

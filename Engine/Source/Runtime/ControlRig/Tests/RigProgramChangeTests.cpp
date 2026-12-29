@@ -91,6 +91,26 @@ TEST(RigProgramChange_FollowsTheCalledEvents) {
     }
 }
 
+// Forward의 앞뒤에서 도는 이벤트도 매 프레임 돈다. PostConstruction은 만들기다.
+TEST(RigProgramChange_EventsAroundForward) {
+    for (const RigEvent event :
+         {RigEvent::PreForward, RigEvent::PostForward, RigEvent::PostConstruction}) {
+        for (const bool hasForward : {false, true}) {
+            RigProgramScene scene;
+            if (hasForward) {
+                scene.tables.Event(RigEvent::Forward);
+                (void)scene.tables.Emit(RigOpcode::End);
+            }
+
+            scene.tables.Event(event);
+            scene.Append(1.0);
+            (void)scene.tables.Emit(RigOpcode::End);
+            scene.Start();
+            CHECK(scene.program.ChangesWithoutInput() == (event != RigEvent::PostConstruction));
+        }
+    }
+}
+
 // Forward가 없는 rig다.
 TEST(RigProgramChange_NoForward) {
     RigProgramScene scene;

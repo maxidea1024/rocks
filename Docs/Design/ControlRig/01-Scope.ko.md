@@ -30,6 +30,7 @@
 | `FRigUnit`(USTRUCT 하나가 노드 하나) | `RigNodeType`을 등록한 함수(3.3절) |
 | `FRigVMDispatchFactory`(타입마다 펼치는 노드) | 타입을 받는 노드(3.3절) |
 | `RigUnit_PrepareForExecution` / `BeginExecution` / `InverseExecution` / `InteractionExecution` | `Construction` / `Forward` / `Backward` / `Interaction` |
+| `RigUnit_PostPrepareForExecution` / `PreBeginExecution` / `PostBeginExecution` | `PostConstruction` / `PreForward` / `PostForward` |
 | `FAnimNode_ControlRig` | 애니메이션 그래프 노드 `ControlRig` |
 | `UControlRigComponent` | `ControlRigComponent` |
 | `UControlRigShapeLibrary` | `ControlShapeLibrary`(CTR11) |

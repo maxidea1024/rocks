@@ -1,5 +1,6 @@
 #include "RigProgramLinker.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 
 // 이벤트의 구간, 반복의 짝, 점프를 검사한다(Docs/Design/ControlRig 7.3절).
@@ -225,12 +226,7 @@ bool RigProgramLinker::ChangesByItself(const RigInstruction& instruction) const 
 }
 
 Result<void> RigProgramLinker::FindChanges() noexcept {
-    const uint32 forward = program_.FindEvent(RigEvent::Forward);
-    if (forward == RigProgram::NoIndex) {
-        return Result<void>::Success();
-    }
-
-    // Forward와 그것이 부르는 이벤트다. 저마다 한 번만 본다.
+    // 매 프레임 도는 이벤트와 그것이 부르는 이벤트다. 저마다 한 번만 본다.
     Array<uint32> found(allocator_);
     Array<bool> isFound(allocator_);
     if (auto resized = isFound.TryResize(program_.events_.Size()); !resized) {
@@ -241,8 +237,13 @@ Result<void> RigProgramLinker::FindChanges() noexcept {
         return reserved;
     }
 
-    isFound[forward] = true;
-    (void)found.TryPushBack(forward);
+    for (const RigEvent event : {RigEvent::PreForward, RigEvent::Forward, RigEvent::PostForward}) {
+        if (const uint32 index = program_.FindEvent(event); index != RigProgram::NoIndex) {
+            isFound[index] = true;
+            (void)found.TryPushBack(index);
+        }
+    }
+
     for (usize next = 0; next < found.Size(); ++next) {
         const RigProgram::Event& event = program_.events_[found[next]];
         for (uint32 index = event.firstInstruction; index < event.endInstruction; ++index) {

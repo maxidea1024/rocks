@@ -97,7 +97,7 @@ Result<void> DescribeWeightPins(nodegraph::NodePropertyReader& properties,
 // 부모를 바꾸는 자세들이다. 만들기가 끝나면 Current가 Initial로 돌아가므로 둘 다 바꾼다.
 Span<const RigPoseKind> ChangedPoses(const RigNodeContext& context) noexcept {
     static constexpr RigPoseKind Poses[] = {RigPoseKind::Current, RigPoseKind::Initial};
-    return Span<const RigPoseKind>(Poses, context.Event() == RigEvent::Construction ? 2 : 1);
+    return Span<const RigPoseKind>(Poses, context.IsConstructing() ? 2 : 1);
 }
 
 // Initial에서 따르던 부모들로 돌아간다.

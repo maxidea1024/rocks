@@ -120,12 +120,12 @@ Result<void> ReadPinRows(AnimationSettingsReader& reader, Result<NodePropertyLis
 Result<void> ReadEvent(AnimationSettingsReader& row, usize index,
                        Span<RigEventSettings> values) noexcept {
     constexpr uint32 First = static_cast<uint32>(AnimationRigEventType::Forward);
+    constexpr uint32 Last = static_cast<uint32>(AnimationRigEventType::Named);
     static_assert(First == static_cast<uint32>(RigEvent::Forward) &&
-                  static_cast<uint32>(AnimationRigEventType::Named) ==
-                      static_cast<uint32>(RigEvent::Named));
+                  Last == static_cast<uint32>(RigEvent::Named));
     uint32 event = First;
     animation_nodes::AnimationPropertyFields fields(row.Properties());
-    fields.Count("event", First, RigEventCount - 1, event);
+    fields.Count("event", First, Last, event);
     if (auto read = fields.Finish(); !read) {
         return read;
     }

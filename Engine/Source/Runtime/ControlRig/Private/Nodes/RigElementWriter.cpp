@@ -21,7 +21,7 @@ Transform3d RigElementWriter::Read(uint32 element) const noexcept {
 }
 
 Span<const RigPoseKind> RigElementWriter::Poses() const noexcept {
-    const bool isBoth = pose_ == RigPoseKind::Initial && context_.Event() == RigEvent::Construction;
+    const bool isBoth = pose_ == RigPoseKind::Initial && context_.IsConstructing();
     return isBoth ? Span<const RigPoseKind>(BothPoses) : Span<const RigPoseKind>(&pose_, 1);
 }
 
@@ -36,7 +36,7 @@ void RigElementWriter::Write(uint32 element, const Transform3d& target,
 
     bool isWritten = false;
     if (pose_ == RigPoseKind::Initial && hierarchy.Kind(element) == RigElementKind::Control) {
-        if (context_.Event() == RigEvent::Construction) {
+        if (context_.IsConstructing()) {
             // 놓은 자리에서 값이 처음 값이게 한다.
             const RigControlValue start = RigControlFromTransform(
                 hierarchy.ControlSettings(element), Transform3d(), Rotator<double>());

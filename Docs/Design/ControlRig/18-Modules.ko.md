@@ -183,7 +183,7 @@ struct ControlRigModuleData {
 
 **매 프레임**: 모든 모듈의 `PreForward`, 모든 모듈의 `Forward`, 모든 모듈의 `PostForward`다. 밖에서는 `Forward` 하나다. 역방향과 이름 붙인 이벤트에는 앞뒤가 없다(UE와 같다).
 
-`RigEvent`에 `PostConstruction`(5), `PreForward`(6), `PostForward`(7), `Connect`(8)를 더한다. 보통 rig도 앞의 셋을 쓴다.
+`RigEvent`에 `PostConstruction`(5), `PreForward`(6), `PostForward`(7)를 더한다. 보통 rig도 쓴다. `Connect`(8)는 CTR10f에서 더한다.
 
 - 셋 가운데 하나만 있어도 `HasEvent(Forward)`가 참이고, 입력 없이 바뀌는지(12.5절)도 셋과 모든 모듈을 함께 본다.
 - `PostConstruction`은 만들기 이벤트다. 앞 장에서 "만들기 이벤트에서만"이라고 적은 것은 모두 둘 다다.

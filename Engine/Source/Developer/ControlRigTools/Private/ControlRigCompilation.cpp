@@ -256,6 +256,9 @@ Result<bool> ControlRigCompilation::IsExecuted(uint32 node) const noexcept {
     case Kind::Forward:
     case Kind::Backward:
     case Kind::Interaction:
+    case Kind::PostConstruction:
+    case Kind::PreForward:
+    case Kind::PostForward:
     case Kind::NamedEvent:
     case Kind::If:
     case Kind::Select:

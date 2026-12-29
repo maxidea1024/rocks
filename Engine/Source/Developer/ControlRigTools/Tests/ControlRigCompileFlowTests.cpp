@@ -456,6 +456,44 @@ TEST(ControlRigCompile_EventsCallEvents) {
     CHECK(scene.program->Events()[2].name == env.N("First"));
 }
 
+TEST(ControlRigCompile_EventsAroundTheOthers) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.Log(1.0);
+    struct Step {
+        StringView key;
+        RigEvent event;
+    };
+
+    const Step steps[] = {{ControlRigPostForwardNodeKey, RigEvent::PostForward},
+                          {ControlRigPreForwardNodeKey, RigEvent::PreForward},
+                          {ControlRigPostConstructionNodeKey, RigEvent::PostConstruction}};
+    double value = 2.0;
+    for (const Step& step : steps) {
+        scene.From(scene.Add(step.key), "Then");
+        scene.Log(value);
+        value += 1.0;
+    }
+
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(1.0));
+    value = 2.0;
+    for (const Step& step : steps) {
+        (void)scene.Run(step.event);
+        CHECK(scene.TakeLog(value));
+        value += 1.0;
+    }
+
+    // 문서에 하나씩만 둔다.
+    CompileScene twice(env);
+    (void)twice.Add(ControlRigPreForwardNodeKey);
+    (void)twice.Add(ControlRigPreForwardNodeKey);
+    CHECK(twice.Compile() == ErrorCode::InvalidArgument);
+    REQUIRE(twice.diagnostics.items.Size() == 1);
+    CHECK(twice.diagnostics.items[0].code == static_cast<uint32>(Code::DuplicateEvent));
+}
+
 TEST(ControlRigCompile_ConstructionAddsElements) {
     ToolsEnv env;
     REQUIRE(env.ready);

@@ -24,6 +24,8 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 | 이벤트 | 언제 | 계층의 구조를 바꾸는지 |
 |---|---|---|
 | `Construction` | 처음, 메시가 바뀐 뒤, 요청했을 때. 그 뒤의 첫 이벤트보다 먼저 | 바꾼다 |
+| `PostConstruction` | `Construction`에 이어서 | 바꾼다 |
+| `PreForward`, `PostForward` | `Forward`의 앞과 뒤 | 못 바꾼다 |
 | `Forward` | 게임의 매 프레임 | 못 바꾼다 |
 | `Backward` | 애니메이션을 컨트롤로 옮길 때 | 못 바꾼다 |
 | `Interaction` | 편집기에서 컨트롤을 끄는 동안, `Forward`보다 먼저 | 못 바꾼다 |
@@ -31,7 +33,7 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 
 **만들기의 순서.** 계층을 에셋의 것으로 되돌리고, 골랐으면 메시의 기준 pose를 본의 `Initial`에 넣고, 이벤트를 실행하고, `Current`를 `Initial`과 같게 한다. `Initial`과 다르게 바뀐 컨트롤은 지킨다. 같은 키의 컨트롤이 다시 생기면 앞의 부모와 값을 넣는다. 컨트롤의 종류가 달라졌거나 부모가 없어졌으면 넣지 않는다. 이벤트가 없어도 나머지는 한다. 세부는 11.4절이다.
 
-CTR10b에서 `PostConstruction`, `PreForward`, `PostForward`를 더한다. 조립 rig에서 모듈 사이의 차례를 정한다(18.7절).
+`PostConstruction`, `PreForward`, `PostForward`는 밖에서 따로 부르지 못한다. `Construction`이나 `Forward`를 부르면 차례로 함께 돌고, 명령의 한도 하나를 나눠 쓴다. 보통 rig에서는 그래프를 나눠 적는 데 쓰고, 조립 rig에서는 모듈 사이의 차례를 정한다(18.7절). 셋 가운데 하나만 있는 rig도 돈다.
 
 한 프레임에 이벤트 여럿을 차례로 실행할 수 있다. 예: 편집기에서 `Backward` 다음에 `Forward`를 해서 되돌아오는지 본다.
 

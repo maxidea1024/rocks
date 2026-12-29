@@ -334,7 +334,6 @@ public:
 |---|---|
 | `Collection` 타입과 그 노드 | UE도 배열로 옮겨 가는 중이다. 배열로 다 된다 |
 | 여러 컨트롤의 값을 한꺼번에(`SetMultiControl*`) | `For Each`와 `Set Control Value`로 된다. UE는 반복의 비용을 피하려고 두었다 |
-| 앞뒤 이벤트(`Post Construction`, `Pre/Post Forwards Solve`) | 조립 rig에서 모듈 사이의 차례를 정하는 것이다. CTR10b에서 넣는다(18.7절) |
 | `Setup Shape Library`, `Shape Exists` | 모양의 라이브러리는 편집기의 것이다(CTR11) |
 | `Get User Data`, `Component` 노드 | 게임의 자료는 변수로 넣는다. 요소에 붙는 부품(`FRigBaseComponent`)이 Rocks에 없다 |
 | `Send Event`(자동 키 요청), `Is Interacting` | 편집기와 시퀀스의 것이다(CTR11, CTR12) |

@@ -58,6 +58,11 @@ public:
         return event_;
     }
 
+    // 계층의 구조를 바꿀 수 있는 이벤트인지다. Initial에 쓴 값도 이때만 Current에 함께 들어간다.
+    bool IsConstructing() const noexcept {
+        return IsConstructionEvent(event_);
+    }
+
     // 이번 실행이 나아가는 시간(초)이다. 0 이상이고 유한하다.
     double DeltaSeconds() const noexcept {
         return deltaSeconds_;

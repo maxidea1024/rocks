@@ -64,12 +64,13 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;
     context.countedVisits_ = context.hierarchy_->VisitedCount();
-    if (context.event_ == RigEvent::Construction) {
+    if (context.IsConstructing()) {
         newNameCount_ = 0;
     }
 
     Run run{context, RigExecuteResult()};
     run.result.isComplete = RunEvent(event, run);
+    run.result.instructionCount = input.maxInstructions - context.remaining_;
     return run.result;
 }
 

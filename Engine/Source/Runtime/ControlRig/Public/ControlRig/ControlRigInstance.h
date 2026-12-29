@@ -95,12 +95,15 @@ public:
     // 만들기를 요청만 했으면 앞의 수다.
     uint64 ConstructionSerial() const noexcept;
 
-    // name은 Named에만 쓴다.
+    // name은 Named에만 쓴다. Forward는 PreForward와 PostForward만 있어도 참이고, Construction은
+    // PostConstruction만 있어도 참이다.
     bool HasEvent(RigEvent event, Name name = Name()) const noexcept;
 
-    // 이벤트 하나를 끝까지 실행한다. 예약된 만들기를 먼저 한다. rig에 없는 이벤트면 아무 일도 하지
-    // 않고 isComplete가 참이다. 쓸 수 없는 rig면 거짓이다. Construction이면 다시 만든다. input의
-    // bones는 이 인스턴스의 것으로 바꾼다. 로그는 적지 않는다.
+    // 이벤트 하나를 끝까지 실행한다. Forward는 PreForward, Forward, PostForward를 차례로 돌고, 셋이
+    // 명령의 한도 하나를 나눠 쓴다. event는 Named보다 앞의 것이다. 예약된 만들기를 먼저 한다. rig에
+    // 없는 이벤트면 아무 일도 하지 않고 isComplete가 참이다. 쓸 수 없는 rig면 거짓이다.
+    // Construction이면 다시 만든다. input의 bones는 이 인스턴스의 것으로 바꾼다. 로그는 적지
+    // 않는다.
     RigExecuteResult Execute(RigEvent event, const RigExecuteInput& input) noexcept;
     // 이름을 붙인 이벤트다.
     RigExecuteResult Execute(Name event, const RigExecuteInput& input) noexcept;
@@ -131,6 +134,8 @@ private:
     struct Body;
 
     RigExecuteResult ExecuteEvent(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
+    // 만들었는지를 보지 않고 event가 뜻하는 이벤트들을 돈다.
+    RigExecuteResult RunSteps(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
 
     Allocator& allocator_;
     SharedPtr<const ControlRigData> rig_;

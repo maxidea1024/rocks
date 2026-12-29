@@ -37,11 +37,40 @@ StringView EventText(RigEvent event) noexcept {
         return "Backward";
     case RigEvent::Interaction:
         return "Interaction";
+    case RigEvent::PostConstruction:
+        return "PostConstruction";
+    case RigEvent::PreForward:
+        return "PreForward";
+    case RigEvent::PostForward:
+        return "PostForward";
     case RigEvent::Named:
         break;
     }
 
     return "";
+}
+
+// 밖에서 event를 부르면 차례로 도는 이벤트다(18.7절).
+Span<const RigEvent> StepsOf(const RigEvent& event) noexcept {
+    static constexpr RigEvent Constructions[] = {RigEvent::Construction,
+                                                 RigEvent::PostConstruction};
+    static constexpr RigEvent Forwards[] = {RigEvent::PreForward, RigEvent::Forward,
+                                            RigEvent::PostForward};
+    return event == RigEvent::Construction ? Span<const RigEvent>(Constructions)
+           : event == RigEvent::Forward    ? Span<const RigEvent>(Forwards)
+                                           : Span<const RigEvent>(&event, 1);
+}
+
+// 이어서 돈 것의 결과를 하나로 모은다. 처음 난 오류가 남는다.
+void AddResult(const RigExecuteResult& added, RigExecuteResult& result) noexcept {
+    if (result.failureCount == 0) {
+        result.firstFailure = added.firstFailure;
+    }
+
+    result.isComplete = added.isComplete;
+    result.isOutOfMemory = result.isOutOfMemory || added.isOutOfMemory;
+    result.failureCount += added.failureCount;
+    result.instructionCount += added.instructionCount;
 }
 
 // 메시와 이름이 같은 본의 Initial에 메시의 기준 자세를 넣는다. 오류: OutOfMemory.
@@ -260,27 +289,21 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     }
 
     body.hierarchy.ResetToInitial();
-    RigExecuteResult result;
-    const uint32 event = rig_->program->FindEvent(RigEvent::Construction);
-    if (event != RigProgram::NoIndex) {
-        RigExecuteInput construction = input;
-        construction.deltaSeconds = 0.0;
-        construction.bones = bones_.Get();
-        result = body.runner.Execute(event, construction);
-        if (!result.isComplete) {
-            body.construction = result;
-            body.state = Body::State::Stopped;
-            body.stoppedLimit = input.maxInstructions;
-            body.NoteStop(RigEvent::Construction, Name());
-            return false;
-        }
+    RigExecuteInput construction = input;
+    construction.deltaSeconds = 0.0;
+    const RigExecuteResult result = RunSteps(RigEvent::Construction, Name(), construction);
+    if (!result.isComplete) {
+        body.construction = result;
+        body.state = Body::State::Stopped;
+        body.stoppedLimit = input.maxInstructions;
+        return false;
+    }
 
-        // 본이 빠진 rig로 도는 대신 메모리가 돌아오면 다시 만든다.
-        if (result.isOutOfMemory) {
-            body.construction = result;
-            body.construction.isComplete = false;
-            return false;
-        }
+    // 본이 빠진 rig로 도는 대신 메모리가 돌아오면 다시 만든다.
+    if (result.isOutOfMemory) {
+        body.construction = result;
+        body.construction.isComplete = false;
+        return false;
     }
 
     body.hierarchy.ResetToInitial();
@@ -312,12 +335,18 @@ uint64 ControlRigInstance::ConstructionSerial() const noexcept {
 
 bool ControlRigInstance::HasEvent(RigEvent event, Name name) const noexcept {
     ROCKS_ASSERT(IsBound());
-    return rig_->program->FindEvent(event, name) != RigProgram::NoIndex;
+    for (const RigEvent step : control_rig_instance::StepsOf(event)) {
+        if (rig_->program->FindEvent(step, name) != RigProgram::NoIndex) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 RigExecuteResult ControlRigInstance::Execute(RigEvent event,
                                              const RigExecuteInput& input) noexcept {
-    ROCKS_ASSERT(IsBound() && event != RigEvent::Named);
+    ROCKS_ASSERT(IsBound() && event < RigEvent::Named);
     if (event != RigEvent::Construction) {
         return ExecuteEvent(event, Name(), input);
     }
@@ -340,22 +369,38 @@ RigExecuteResult ControlRigInstance::Execute(Name event, const RigExecuteInput& 
 
 RigExecuteResult ControlRigInstance::ExecuteEvent(RigEvent event, Name name,
                                                   const RigExecuteInput& input) noexcept {
-    RigExecuteResult result;
     if (!ConstructIfRequested(input)) {
+        RigExecuteResult result;
         result.isComplete = false;
         return result;
     }
 
-    const uint32 found = rig_->program->FindEvent(event, name);
-    if (found == RigProgram::NoIndex) {
-        return result;
-    }
+    return RunSteps(event, name, input);
+}
 
+RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
+                                              const RigExecuteInput& input) noexcept {
     RigExecuteInput run = input;
     run.bones = bones_.Get();
-    result = body_->runner.Execute(found, run);
-    if (!result.isComplete) {
-        body_->NoteStop(event, name);
+    RigExecuteResult result;
+    for (const RigEvent step : control_rig_instance::StepsOf(event)) {
+        const uint32 found = rig_->program->FindEvent(step, name);
+        if (found == RigProgram::NoIndex) {
+            continue;
+        }
+
+        // 밖에서 부른 실행 하나가 한도 하나를 나눠 쓴다.
+        run.maxInstructions = input.maxInstructions - result.instructionCount;
+        control_rig_instance::AddResult(body_->runner.Execute(found, run), result);
+        if (!result.isComplete) {
+            body_->NoteStop(step, name);
+            break;
+        }
+
+        // 만들기는 메모리가 모자라면 처음부터 다시 한다.
+        if (result.isOutOfMemory && IsConstructionEvent(step)) {
+            break;
+        }
     }
 
     return result;

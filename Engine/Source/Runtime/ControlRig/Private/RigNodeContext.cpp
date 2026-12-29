@@ -197,7 +197,7 @@ Result<Name> RigNodeContext::FindOrMakeName(StringView text, bool isExact) noexc
 
     // 캐릭터마다 거는 한도는 만들기에 걸지 않는다. 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든 이름을
     // 쓰므로 만들기의 이름은 캐릭터의 수만큼 늘지 않는다.
-    const bool isCounted = event_ != RigEvent::Construction;
+    const bool isCounted = !IsConstructing();
     uint32 remaining = isCounted ? RigProgramRunner::MaxNewNames - runner_->newNameCount_ : 1;
     RigNameBudget& budget = *runner_->nameBudget_;
     NamePool& names = *runner_->program_->names_;
@@ -246,7 +246,7 @@ void RigNodeContext::Fail(RigNodeError error, const RigElementKey& element) noex
 }
 
 RigHierarchyBuilder* RigExecutionContext::Builder() noexcept {
-    if (Event() != RigEvent::Construction) {
+    if (!IsConstructing()) {
         Fail(RigNodeError::NotAllowed);
         return nullptr;
     }

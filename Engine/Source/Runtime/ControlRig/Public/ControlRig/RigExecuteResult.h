@@ -13,6 +13,8 @@ struct RigExecuteResult {
     bool isOutOfMemory = false;
     // 이번 실행에서 난 오류의 수다. 반복 안에서 차례마다 난 것도 센다.
     uint32 failureCount = 0;
+    // 돈 명령의 수다. RigExecuteInput::maxInstructions를 여러 실행이 나눠 쓸 때 뺀다.
+    uint64 instructionCount = 0;
     // failureCount가 0이 아니면 처음 난 오류다.
     RigNodeFailure firstFailure;
 };
