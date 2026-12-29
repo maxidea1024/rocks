@@ -1,5 +1,6 @@
 #include <Animation/AnimationClip.generated.h>
 #include <AnimationRuntime/MorphTargetWeights.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -26,6 +27,7 @@
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
+#include "SkeletalMeshShownPose.h"
 
 namespace rocks {
 
@@ -230,6 +232,13 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     if (targets.Size() != weights.Size()) {
         return;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (shownPose_) {
+        WriteShownMorphs(*shared, targets, weights);
+        return;
+    }
+#endif
 
     float maxWeight = 0.0f;
     bool hasMaxWeight = false;

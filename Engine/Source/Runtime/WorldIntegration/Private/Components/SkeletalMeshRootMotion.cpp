@@ -34,6 +34,7 @@
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPoseTickPlan.h"
 #include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshShownPose.h"
 
 // 애니메이션 시간의 진행과 root motion이다(Docs/Design/AnimationComposition 8.3절). 캐릭터 이동이
 // 시간을 먼저 진행하면 컴포넌트의 Tick은 pose 평가와 이벤트만 이어서 한다.
@@ -65,7 +66,7 @@ Transform WorldTransformOf(const SceneComponent& scene) noexcept {
 } // namespace skeletal_mesh_root_motion
 
 bool SkeletalMeshComponent::CanAnimate() const noexcept {
-    return IsRegistered() && enableAnimation_ && !noSkeletonUpdate_ &&
+    return IsRegistered() && enableAnimation_ && !noSkeletonUpdate_ && !shownPose_ &&
            LeaderPoseComponent().IsNull();
 }
 
@@ -226,6 +227,8 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 }
 
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
+    // leader의 pose가 밖에서 받은 자세를 이긴다.
+    shownPose_.Reset();
     clipLocalShown_ = false;
     ForgetInertialPoseHistory();
     // leader도 같은 출처로 Tick을 건다. 새 leader의 것은 남기고, 끊은 뒤에는 평가할 때 다시 건다.

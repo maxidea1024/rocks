@@ -457,6 +457,11 @@ SkeletalMeshComponent::AppendRequiredBonesForLeader(Array<uint16>& bones) const 
 }
 
 void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
+    // 밖에서 받은 자세를 덮지 않는다. 그만둘 때 다시 평가한다.
+    if (shownPose_) {
+        return;
+    }
+
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     const Span<Transform3f> component = MutableComponentSpace();
     if (mesh == nullptr || component.Size() != mesh->bones.BoneCount()) {
@@ -690,7 +695,8 @@ void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     clipLocalShown_ = false;
     ForgetInertialPose();
 
-    if (!clipPoseApplied_) {
+    // 밖에서 받은 자세는 그만둘 때 지운다.
+    if (!clipPoseApplied_ || shownPose_) {
         return;
     }
 

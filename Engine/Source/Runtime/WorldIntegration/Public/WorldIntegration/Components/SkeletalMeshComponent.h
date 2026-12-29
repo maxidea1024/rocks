@@ -97,6 +97,7 @@ struct SkeletalMeshClothSources;
 struct SkeletalMeshPostProcess;
 struct SkeletalMeshPreviewBase;
 struct SkeletalMeshPreviewPose;
+struct SkeletalMeshShownPose;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -1176,6 +1177,29 @@ public:
     // 처리기 안 Busy, 다시 시작하지 못함(할당 실패). 마지막 경우에는 새 판을 시작하지 못했을 때처럼
     // 재생이 멈춘다.
     Result<void> DebugRestartAnimation(SkeletalMeshGraphRole role) noexcept;
+
+    // 다른 캐릭터에서 읽은 자세를 그대로 보인다. 부르는 동안 자기 재생, 컴포지션, 후처리는 시간이
+    // 멈추고 이벤트를 내지 않는다. 다음에 부르거나 그만둘 때까지 같은 자세다. 두 World 사이라
+    // leader pose를 쓸 수 없는 편집기의 미리 보기가 Tryout의 캐릭터를 따라 할 때 쓴다.
+    //
+    // mesh는 자세가 나온 메시다. 이 컴포넌트에도 같은 메시를 먼저 넣는다. lod는 morphs의 차례를
+    // 정하는 LOD(그 캐릭터의 RenderLod)이고, 그릴 LOD는 SetForcedLodModel로 따로 맞춘다. pose는
+    // component 공간의 모든 본이다. 받은 값은 복사한다. 화면에는 다음 진행(AdvanceInEditor)이
+    // 보낸다.
+    //
+    // 사용 예(프레임마다. pose와 morphs는 다른 World에서 복사해 둔 것이다):
+    //   (void)mesh.SetForcedLodModel(lod + 1);
+    //   (void)mesh.DebugShowPose(heroMesh, lod, pose.View(), morphs.View());
+    //   (void)mesh.AdvanceInEditor(0.0);
+    //
+    // 오류: 다른 컴포넌트의 pose를 따르는 중 Unsupported, 애니메이션 이벤트의 처리기 안 Busy,
+    // 메시가 다르거나 아직 로드하지 않았거나 본이나 morph의 수가 다름(다른 판) NotReady, 할당 실패.
+    // 실패하면 앞의 자세가 그대로다.
+    Result<void> DebugShowPose(AssetId mesh, int32 lod, Span<const Transform3f> pose,
+                               Span<const float> morphs) noexcept;
+    // 받은 자세를 버리고 자기 재생으로 돌아간다. 시간은 멈춘 데서 이어진다. 보이는 것이 없으면
+    // 할 일이 없다.
+    void DebugStopShowingPose() noexcept;
 
     // 준 파라미터 값을 values로 통째로 바꾼다. SetAnimationParameter로 준 것도 사라지고, 빠진
     // 파라미터는 시작 값이나 그래프의 기본값으로 돌아간다. 다음 갱신부터 쓴다. 이름은 경로이고
@@ -2324,7 +2348,7 @@ private:
     // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
     void FinalizeDeferredPose() noexcept;
     // 애니메이션 시간을 진행할 수 있는 컴포넌트인지다(AnimationComposition 6.9절). leader의 pose를
-    // 따르거나 애니메이션을 껐으면 거짓이다.
+    // 따르거나, 밖에서 받은 자세를 보이거나, 애니메이션을 껐으면 거짓이다.
     bool CanAnimate() const noexcept;
     // 이번 프레임의 시간 진행(이동이 이미 했으면 건너뛴다), Actor 이동, pose 평가, 이벤트를 차례로
     // 한다. pose를 계산하는 Tick이었는지 돌려준다.
@@ -2782,6 +2806,12 @@ private:
 
     // 가중치를 0으로 하고 커브와 override를 차례로 쓴다.
     void WriteMorphWeights(Span<float> weights) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // DebugShowPose가 받은 가중을 같은 이름의 target에 쓴다. 계약: 보이는 중이고 weights는 모두 0,
+    // 길이는 targets와 같다.
+    void WriteShownMorphs(const SkinnedMeshShared& mesh, Span<const SkinnedMorphTarget> targets,
+                          Span<float> weights) const noexcept;
+#endif
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
@@ -3134,6 +3164,8 @@ private:
     // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다. 에디터 데이터가 없는 빌드에서는 늘
     // null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
+    // 밖에서 받은 자세를 보이는 중이면 있다. 에디터 데이터가 없는 빌드에서는 늘 null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshShownPose> shownPose_;
     // 가산 블렌드의 미리 보기 바탕이다. 주지 않았거나 에디터 데이터가 없는 빌드면 null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewBase> previewBase_;
     // slotLayers 대신 쓸 레이어다. 미리 보기 슬롯이 없거나 에디터 데이터가 없는 빌드면 비어 있다.
