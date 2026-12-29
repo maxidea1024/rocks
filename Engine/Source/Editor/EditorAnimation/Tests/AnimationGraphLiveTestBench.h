@@ -13,6 +13,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphValidation.h>
@@ -65,8 +66,15 @@ struct LiveScene {
     Guid AddPose(StringView key, Guid graph = LiveMain) noexcept {
         const Guid node = Add(key, graph);
         CHECK(map.poses.TryPushBack(AnimationSourceNode{graph, node}));
+        CHECK(map.firstInputNames.TryPushBack(static_cast<uint32>(map.inputNames.Size())));
         CHECK(frame.poses.TryPushBack(AnimationGraphLiveFrame::Pose{}));
         return node;
+    }
+
+    // 마지막에 더한 pose 노드의 자세 입력 하나가 컴파일한 때 보이던 이름이다.
+    void NameInput(StringView name) noexcept {
+        String text(allocator);
+        CHECK(text.TryAssign(name) && map.inputNames.TryPushBack(Move(text)));
     }
 
     // 접은 그래프와 그 입출구다.

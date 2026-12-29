@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Graph/Live/AnimationGraphLive.h"
+#include "../Private/Graph/Live/AnimationGraphLiveCanvas.h"
 #include "AnimationEditsTestSupport.h"
 #include "AnimationGraphPreviewTestBench.h"
 
@@ -44,6 +45,24 @@ struct LiveBench : GraphPreviewBench {
         return LoadGraph(spec);
     }
 
+    // 클립 노드의 설정을 options의 비트로 정한다. 값이 다르면 프로그램도 다르다.
+    bool SetPlayback(uint32 options) noexcept {
+        const auto isOn = [options](uint32 bit) noexcept { return (options >> bit & 1u) != 0; };
+        nodegraph::NodePropertyWriter writer(screen.allocator,
+                                             GeneratedType<AnimationClipNodeProperties>::Schema());
+        if (!writer.WriteGuid("clip", FixedId(WalkId).value) ||
+            !writer.WriteBool("loop", !isOn(0)) || !writer.WriteBool("resetOnRelevant", isOn(1)) ||
+            !writer.WriteBool("ignoreForAutomatic", isOn(2)) ||
+            !writer.WriteBool("startAtOwnPosition", isOn(3))) {
+            return false;
+        }
+
+        auto bytes = writer.Finish();
+        nodegraph::GraphCommandList list(screen.allocator);
+        return bytes && list.SetNodeProperties(Canvas().Graph(), clip, bytes.Value().View()) &&
+               Execute(list);
+    }
+
     LiveKind Shown(Guid node) noexcept {
         return Canvas().NodeActivity(node).kind;
     }
@@ -78,10 +97,67 @@ TEST(EditorAnimation_GraphLiveShowsThePreview) {
     CHECK(paused.kind == LiveKind::Running && bench.Canvas().NodeActivity(bench.clip) == paused &&
           bench.graphWindow->Live().Revision() == revision &&
           !bench.graphWindow->Live().NeedsUpdate());
+}
 
-    // viewport가 그리지 않는 동안에도 남는다.
-    REQUIRE(bench.Frame() && bench.Frame());
-    CHECK(bench.Canvas().NodeActivity(bench.clip) == paused);
+// Realtime을 끄거나 viewport가 가려지면 캐릭터가 그 자리에 멈추고 표시도 남는다.
+TEST(EditorAnimation_GraphLiveStaysWhileThePreviewWaits) {
+    LiveBench bench;
+    REQUIRE(bench.OpenLive() && bench.Preview().IsPlaying());
+    bench.View().SetRealtime(false);
+    REQUIRE(bench.Step() && bench.Step());
+    const GraphNodeActivity waiting = bench.Canvas().NodeActivity(bench.clip);
+    const uint64 stopped = bench.graphWindow->Live().Revision();
+    REQUIRE(bench.Step() && bench.Step());
+    CHECK(waiting.kind == LiveKind::Running && bench.Canvas().NodeActivity(bench.clip) == waiting &&
+          bench.graphWindow->Live().Revision() == stopped);
+
+    bench.View().SetRealtime(true);
+    REQUIRE(bench.Step() && bench.Step());
+    CHECK(bench.graphWindow->Live().Revision() != stopped);
+    ui::DockManager& docks = *bench.content.docks;
+    REQUIRE(docks.CloseTab(AnimationGraphEditorViewportTab) && bench.Settle());
+    const GraphNodeActivity hidden = bench.Canvas().NodeActivity(bench.clip);
+    const uint64 closed = bench.graphWindow->Live().Revision();
+    REQUIRE(bench.Step() && bench.Step());
+    CHECK(hidden.kind == LiveKind::Running && bench.Canvas().NodeActivity(bench.clip) == hidden &&
+          bench.graphWindow->Live().Revision() == closed);
+    REQUIRE(docks.OpenTab(AnimationGraphEditorViewportTab) && bench.Settle() && bench.Step() &&
+            bench.Step());
+    CHECK(bench.graphWindow->Live().Revision() != closed);
+}
+
+// 캐릭터의 상태를 읽을 수 없으면 앞의 표시가 남지 않는다.
+TEST(EditorAnimation_GraphLiveClearsWithoutAGraph) {
+    LiveBench bench;
+    REQUIRE(bench.OpenLive() && bench.Shown(bench.clip) == LiveKind::Running);
+    const SoftObjectRef<AnimationGraph> none(bench.screen.allocator);
+    REQUIRE(bench.With([&none](SkeletalMeshComponent& mesh) noexcept {
+        return mesh.SetAnimationGraph(none).IsOk();
+    }));
+    REQUIRE(bench.Step() && bench.Step());
+    CHECK(bench.Shown(bench.clip) == LiveKind::None &&
+          bench.Shown(bench.result) == LiveKind::None && !bench.graphWindow->Live().NeedsUpdate());
+}
+
+// 저장해 적용한 판은 그 뒤에 몇 번을 고쳐 검사해도 남는다.
+TEST(EditorAnimation_GraphLiveKeepsTheAppliedProgram) {
+    constexpr uint32 Edits = AnimationGraphMaps::MaxRecent + 2;
+    LiveBench bench;
+    REQUIRE(bench.OpenLive());
+    const ContentHash applied = bench.Checker().Map().program;
+    ContentHash first{};
+    // 1부터라 처음 문서와 같은 설정이 없다.
+    for (uint32 edit = 1; edit <= Edits; ++edit) {
+        REQUIRE(bench.SetPlayback(edit) && bench.Settle() && bench.Checker().ErrorCount() == 0);
+        const ContentHash checked = bench.Checker().Map().program;
+        REQUIRE(!(checked == applied));
+        first = edit == 1 ? checked : first;
+    }
+
+    const AnimationGraphMaps& maps = bench.graphWindow->Live().Maps();
+    CHECK(maps.Find(applied) != nullptr && maps.Find(first) == nullptr);
+    REQUIRE(bench.Step());
+    CHECK(bench.Shown(bench.clip) == LiveKind::Running);
 }
 
 // 고친 뒤 새 판이 들어올 때까지 앞의 표로 보인다.
@@ -163,7 +239,7 @@ TEST(EditorAnimation_GraphLiveOfThePostProcess) {
     CHECK(bench.Shown(bench.clip) == LiveKind::Running);
 }
 
-// 놓은 창의 캔버스에는 처리기가 없다.
+// 놓은 창은 값을 남기지 않는다.
 TEST(EditorAnimation_GraphLiveAfterRelease) {
     LiveBench bench;
     REQUIRE(bench.OpenLive());
@@ -174,8 +250,29 @@ TEST(EditorAnimation_GraphLiveAfterRelease) {
     CHECK(canvas->NodeActivity(clip).kind == LiveKind::None);
     CHECK(!window->Live().NeedsUpdate() &&
           window->Live().Values().Activity(clip).kind == LiveKind::None);
-    canvas->RefreshNodeActivity();
-    canvas->RefreshWireActivity();
+}
+
+// 뗀 처리기는 캔버스에 남지 않는다.
+TEST(EditorAnimation_GraphLiveDetaches) {
+    LiveBench bench;
+    REQUIRE(bench.OpenLive());
+    GraphTab& tab = bench.graphWindow->Tabs().FirstTab();
+    auto own = SharedPtr<AnimationGraphLiveCanvas>::TryMake(bench.screen.allocator);
+    REQUIRE(own);
+    AnimationGraphLiveCanvas& live = *own.Value();
+    CHECK(!live.IsOf(tab) && !live.NeedsRefresh(bench.graphWindow->Tabs()));
+    live.Attach(tab, bench.graphWindow->Live());
+    REQUIRE(live.IsOf(tab) && live.NeedsRefresh(bench.graphWindow->Tabs()));
+    live.Refresh(bench.graphWindow->Tabs());
+    CHECK(bench.Shown(bench.clip) == LiveKind::Running &&
+          !live.NeedsRefresh(bench.graphWindow->Tabs()));
+
+    live.Detach();
+    live.Detach();
+    CHECK(!live.IsOf(tab) && bench.Shown(bench.clip) == LiveKind::None);
+    // 떼고 나면 창의 값이 바뀌어도 그대로다.
+    REQUIRE(bench.Step() && bench.Step());
+    CHECK(bench.Shown(bench.clip) == LiveKind::None);
 }
 
 } // namespace animation_graph_live_window_tests_file

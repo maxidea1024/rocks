@@ -2,6 +2,8 @@
 
 #include <AnimationGraph/AnimationProgramFormat.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/Nodes/AnimationSelectByNameProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSelectByNameProperties.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
@@ -83,9 +85,9 @@ struct MappedProgram {
 };
 
 bool IsEmptyMap(const AnimationGraphSourceMap& map) noexcept {
-    return map.poses.IsEmpty() && map.blends.IsEmpty() && map.machines.IsEmpty() &&
-           map.states.IsEmpty() && map.transitions.IsEmpty() && map.values.IsEmpty() &&
-           map.program == ContentHash();
+    return map.poses.IsEmpty() && map.blends.IsEmpty() && map.firstInputNames.IsEmpty() &&
+           map.inputNames.IsEmpty() && map.machines.IsEmpty() && map.states.IsEmpty() &&
+           map.transitions.IsEmpty() && map.values.IsEmpty() && map.program == ContentHash();
 }
 
 // --- 노드와 값 ---
@@ -122,6 +124,43 @@ TEST(AnimationGraphSourceMap_BlendsOfNodes) {
                                                                 : Optional<uint32>();
         CHECK(mapped.map.blends[index] == expected);
     }
+}
+
+// 화면에 보이는 이름이고 프로그램의 입력 순서다. 자세 입력이 하나면 이름이 없다.
+TEST(AnimationGraphSourceMap_InputNames) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene scene(env);
+    AnimationSelectByNameProperties properties(env.Memory());
+    REQUIRE(properties.names.TryPushBack(env.N("Walk")) &&
+            properties.names.TryPushBack(env.N("Run")));
+    const Guid select = scene.Add(AnimationSelectByNameNodeKey, env.Save(properties));
+    const Guid blend = scene.Add(AnimationTwoWayBlendNodeKey);
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", select, "Pose1");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", select, "Pose0");
+    scene.Connect(blend, "Pose", select, "Default");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", blend, "A");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", blend, "B");
+    scene.Connect(select, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+
+    const MappedProgram mapped(scene);
+    REQUIRE(mapped.ready && mapped.map.firstInputNames.Size() == mapped.map.poses.Size());
+    for (uint32 index = 0; index < mapped.map.poses.Size(); ++index) {
+        const Guid node = mapped.map.poses[index].node;
+        const Span<const String> names = mapped.map.InputNames(index);
+        if (node == select) {
+            REQUIRE(names.Size() == 3);
+            CHECK(names[0].View() == "Default" && names[1].View() == "Walk" &&
+                  names[2].View() == "Run");
+        } else if (node == blend) {
+            REQUIRE(names.Size() == 2);
+            CHECK(names[0].View() == "A" && names[1].View() == "B");
+        } else {
+            CHECK(names.IsEmpty());
+        }
+    }
+
+    CHECK(mapped.map.InputNames(static_cast<uint32>(mapped.map.poses.Size())).IsEmpty());
 }
 
 // 이어지지 않은 노드와 상수는 프로그램에 없다.

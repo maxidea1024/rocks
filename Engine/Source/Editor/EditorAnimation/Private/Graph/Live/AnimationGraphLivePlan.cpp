@@ -5,9 +5,6 @@
 #include "AnimationGraphLivePlan.h"
 
 #include <AnimationGraph/AnimationNodeKeys.h>
-#include <AnimationGraph/AnimationNodePin.h>
-#include <AnimationGraph/AnimationNodePinList.h>
-#include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraph/AnimationNodeType.h>
 #include <AnimationGraph/AnimationPinType.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
@@ -79,8 +76,8 @@ Result<void> AnimationGraphLivePlan::Build(const nodegraph::GraphReadView& view,
                                            const AnimationGraphCatalog& catalog,
                                            const AnimationGraphSourceMap& map) noexcept {
     Clear();
-    Work work(allocator_, view, catalog);
-    Result<void> filled = Fill(work, map);
+    Work work(allocator_, view, catalog, map);
+    Result<void> filled = Fill(work);
     if (!filled) {
         Clear();
     }
@@ -88,12 +85,12 @@ Result<void> AnimationGraphLivePlan::Build(const nodegraph::GraphReadView& view,
     return filled;
 }
 
-Result<void> AnimationGraphLivePlan::Fill(Work& work, const AnimationGraphSourceMap& map) noexcept {
+Result<void> AnimationGraphLivePlan::Fill(Work& work) noexcept {
     if (auto collected = CollectGraphs(work); !collected) {
         return collected;
     }
 
-    if (auto added = AddProgram(map); !added) {
+    if (auto added = AddProgram(work.map); !added) {
         return added;
     }
 
@@ -243,36 +240,21 @@ Result<void> AnimationGraphLivePlan::AddDocumentNode(Work& work, const nodegraph
     }
 
     return nodes_[found].kind == NodeKind::Pose && ShowsTopInput(type->key)
-               ? AddInputNames(nodes_[found], node, work)
+               ? AddInputNames(nodes_[found], work.map)
                : Result<void>::Success();
 }
 
-Result<void> AnimationGraphLivePlan::AddInputNames(Node& entry, const nodegraph::GraphNode& node,
-                                                   Work& work) noexcept {
-    AnimationNodePinList pins(allocator_);
-    const Result<void> collected = CollectAnimationNodePins(
-        *work.catalog.Find(node.type), node.properties.bytes.View(), allocator_, pins);
-    if (!collected) {
-        // 읽을 수 없는 속성은 검사가 알린다. 여기서는 이름 없이 둔다.
-        return collected.Error() == ErrorCode::OutOfMemory
-                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                   : Result<void>::Success();
-    }
-
+Result<void> AnimationGraphLivePlan::AddInputNames(Node& entry,
+                                                   const AnimationGraphSourceMap& map) noexcept {
     entry.firstName = static_cast<uint32>(names_.Size());
-    for (const AnimationNodePin& pin : pins.View()) {
-        if (!pin.input || pin.type != AnimationPinType::Pose) {
-            continue;
-        }
-
-        String name(allocator_);
-        if (auto copied = name.TryAssign(pin.displayName.IsEmpty() ? pin.key : pin.displayName);
-            !copied) {
+    for (const String& name : map.InputNames(entry.index)) {
+        auto copied = name.TryClone(allocator_);
+        if (!copied) {
             return Result<void>::Failure(copied.Error());
         }
 
-        if (auto added = names_.TryPushBack(Move(name)); !added) {
-            return Result<void>::Failure(added.Error());
+        if (auto added = names_.TryPushBack(Move(copied.Value())); !added) {
+            return added;
         }
 
         ++entry.nameCount;

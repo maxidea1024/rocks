@@ -154,17 +154,20 @@ TEST(EditorAnimation_GraphLivePlaybacks) {
 
 // 가장 큰 입력은 노드의 가중에서 차지하는 몫으로 보인다.
 TEST(EditorAnimation_GraphLiveTopInputs) {
-    NodeScene scene(AnimationSelectByBoolNodeKey);
-    REQUIRE(scene.built);
+    NodeScene scene(AnimationSelectByNameNodeKey);
+    // 문서에는 없는 이름이다. 도는 프로그램의 것을 보인다.
+    scene.NameInput("Default");
+    scene.NameInput("Walk");
+    REQUIRE(scene.built && scene.Build());
     Frame::Pose& pose = scene.Run(1, 0.5f);
     pose.inputCount = 2;
     pose.topInput = 1;
     pose.topInputWeight = 0.4f;
-    CHECK(scene.Update() && scene.Says(scene.node, "50%\nFalse 80%"));
+    CHECK(scene.Update() && scene.Says(scene.node, "50%\nWalk 80%"));
     pose.topInput = 0;
-    CHECK(scene.Update() && scene.Says(scene.node, "50%\nTrue 80%"));
+    CHECK(scene.Update() && scene.Says(scene.node, "50%\nDefault 80%"));
     pose.topInputWeight = 0.75f;
-    CHECK(scene.Update() && scene.Says(scene.node, "50%\nTrue 100%"));
+    CHECK(scene.Update() && scene.Says(scene.node, "50%\nDefault 100%"));
 
     // 몫을 말할 수 없거나 핀과 입력의 짝을 모르면 그 줄이 없다.
     pose.weight = 0.0f;
@@ -175,7 +178,9 @@ TEST(EditorAnimation_GraphLiveTopInputs) {
 
     // 둘을 섞기만 하는 노드에는 없다.
     NodeScene blend(AnimationTwoWayBlendNodeKey);
-    REQUIRE(blend.built);
+    blend.NameInput("A");
+    blend.NameInput("B");
+    REQUIRE(blend.built && blend.Build());
     Frame::Pose& mixed = blend.Run(1, 0.5f);
     mixed.inputCount = 2;
     mixed.topInput = 1;

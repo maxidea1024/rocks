@@ -211,6 +211,32 @@ TEST(EditorAnimation_GraphLiveSavedPoses) {
     CHECK(scene.Shows(save, LiveKind::Running, 0.75f) && scene.Says(first, "25%"));
 }
 
+// 상태의 결과는 상태 기계 안의 비율이 아니라 전체에서의 비율이다. 안의 선과 같은 기준이다.
+TEST(EditorAnimation_GraphLiveStateResults) {
+    constexpr Guid Inside{4, 1};
+    LiveScene scene;
+    REQUIRE(scene.ready);
+    (void)scene.AddPose(AnimationOutputNodeKey);
+    const Guid machine = scene.AddPose(AnimationStateMachineNodeKey);
+    const Guid state = scene.Add(AnimationStateNodeKey);
+    REQUIRE(scene.AddGraph(Inside, nodegraph::GraphRole::DomainDefined, state));
+    const Guid result = scene.Add(AnimationOutputNodeKey, Inside);
+    const Guid clip = scene.AddPose(AnimationClipNodeKey, Inside);
+    const auto toResult = scene.Connect(clip, "Pose", result, "Result", Inside);
+    scene.AddMachine(machine, Span<const Guid>(&state, 1), {});
+    REQUIRE(scene.Build());
+
+    (void)scene.Run(0, 1.0f);
+    (void)scene.Run(1, 0.5f);
+    (void)scene.Run(2, 0.25f);
+    CHECK(scene.frame.machines.TryPushBack({.machine = 0, .state = 0, .seconds = 1.0}));
+    CHECK(scene.frame.states.TryPushBack({.machine = 0, .state = 0, .weight = 0.5f}));
+    CHECK(scene.Update());
+    CHECK(scene.Shows(result, LiveKind::Running, 0.25f) && scene.Says(result, "25%") &&
+          scene.ShowsWire(toResult, WireKind::Weight, 0.25f));
+    CHECK(scene.Shows(state, LiveKind::Running, 0.5f));
+}
+
 // 같은 해시의 표는 새것으로 바뀌고, 적용한 것은 최근의 것에 밀려도 남는다.
 TEST(EditorAnimation_GraphLiveMaps) {
     LiveScene scene;

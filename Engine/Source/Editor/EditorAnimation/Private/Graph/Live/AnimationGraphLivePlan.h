@@ -54,7 +54,8 @@ public:
         uint32 index = 0;
         // Relay와 Result의 첫 출처다(Sources). 없으면 NoIndex다.
         uint32 firstSource = NoIndex;
-        // 자세 입력의 이름이다(InputName). 고르기와 여럿 섞기에만 있다.
+        // 자세 입력의 이름이다(InputName). 고르기와 여럿 섞기에만 있다. 문서의 이름은 고치는 중일
+        // 수 있어 대응표의 것을 쓴다.
         uint32 firstName = 0;
         uint32 nameCount = 0;
     };
@@ -112,25 +113,26 @@ private:
     // Build 동안만 있는 것이다.
     struct Work {
         Work(Allocator& allocator, const nodegraph::GraphReadView& view,
-             const AnimationGraphCatalog& catalog) noexcept
-            : view(view), catalog(catalog), collapsed(allocator), byOwner(allocator) {
+             const AnimationGraphCatalog& catalog, const AnimationGraphSourceMap& map) noexcept
+            : view(view), catalog(catalog), map(map), collapsed(allocator), byOwner(allocator) {
         }
 
         const nodegraph::GraphReadView& view;
         const AnimationGraphCatalog& catalog;
+        const AnimationGraphSourceMap& map;
         Array<Collapsed> collapsed;
         // 접은 그래프의 노드로 collapsed의 번호를 찾는다.
         HashMap<Guid, uint32> byOwner;
         usize nodeCount = 0;
     };
 
-    Result<void> Fill(Work& work, const AnimationGraphSourceMap& map) noexcept;
+    Result<void> Fill(Work& work) noexcept;
     Result<void> AddProgram(const AnimationGraphSourceMap& map) noexcept;
     // 접은 그래프들과 노드의 수를 적는다.
     Result<void> CollectGraphs(Work& work) noexcept;
     Result<void> AddDocumentNode(Work& work, const nodegraph::Graph& graph,
                                  const nodegraph::GraphNode& node) noexcept;
-    Result<void> AddInputNames(Node& entry, const nodegraph::GraphNode& node, Work& work) noexcept;
+    Result<void> AddInputNames(Node& entry, const AnimationGraphSourceMap& map) noexcept;
     Result<void> AddSources(const Work& work, const nodegraph::Graph& graph) noexcept;
     Result<void> AddSource(uint32 node, Name pin, const Work& work, const nodegraph::Graph& graph,
                            const nodegraph::GraphEdge& edge) noexcept;

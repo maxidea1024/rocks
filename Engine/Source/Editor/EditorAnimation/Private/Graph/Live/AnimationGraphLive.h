@@ -55,6 +55,10 @@ public:
         return maps_;
     }
 
+    const AnimationGraphMaps& Maps() const noexcept {
+        return maps_;
+    }
+
     // mesh의 role 그래프의 상태를 옮겨 적는다. 캐릭터가 진행할 때마다 부른다. 읽을 수 없으면 다음
     // Update가 표시를 지운다. 돌지 않는 것(NotReady)이 아닌 오류는 바뀔 때 한 번 로그를 남긴다.
     void Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role) noexcept;
@@ -80,9 +84,8 @@ private:
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
-    // 도는 프로그램에 맞는 표로 준비물을 맞춘다. 표가 없으면 거짓이다.
+    // 도는 프로그램에 맞는 표로 준비물을 맞춘다. 표가 없거나 문서를 아직 읽을 수 없으면 거짓이다.
     bool Prepare() noexcept;
-    Result<void> BuildPlan(const AnimationGraphSourceMap& map) noexcept;
     void ClearValues() noexcept;
 
     SharedPtr<GraphViewModel> model_;
@@ -100,7 +103,10 @@ private:
     uint64 planned_ = 0;
     // 마지막 Update가 본 표의 번호다. 뒤에 넣은 표가 도는 프로그램의 것일 수 있다.
     uint64 seenMap_ = 0;
+    // 같은 오류를 프레임마다 남기지 않으려고 마지막 것을 둔다.
     ErrorCode takeError_ = ErrorCode::None;
+    ErrorCode readError_ = ErrorCode::None;
+    ErrorCode valuesError_ = ErrorCode::None;
     bool hasPending_ = false;
     // 준비물을 만든 뒤 문서의 내용이 바뀌었다.
     bool isPlanStale_ = false;

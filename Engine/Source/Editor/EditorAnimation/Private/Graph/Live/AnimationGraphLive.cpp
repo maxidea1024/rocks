@@ -110,10 +110,15 @@ void AnimationGraphLive::Update() noexcept {
     }
 
     const auto updated = values_.Update(shown_);
-    if (!updated) {
+    const ErrorCode error = updated ? ErrorCode::None : updated.Error();
+    if (error != valuesError_ && error != ErrorCode::None) {
         Log::Warning(LogEditorAnimation,
                      "The running state of the animation graph could not be shown ({Error})",
-                     ErrorCodeName(updated.Error()));
+                     ErrorCodeName(error));
+    }
+
+    valuesError_ = error;
+    if (!updated) {
         ClearValues();
         return;
     }
@@ -131,12 +136,30 @@ bool AnimationGraphLive::Prepare() noexcept {
         return true;
     }
 
-    // 값은 준비물의 순서로 있다. 실패해도 같은 표로 프레임마다 다시 만들지 않는다. 준비물이 비어
-    // 모든 노드가 평소 모양이다.
+    // 값은 준비물의 순서로 있다.
     ClearValues();
+    const auto read = model_->Read();
+    const ErrorCode error = read ? ErrorCode::None : read.Error();
+    if (error != readError_ && error != ErrorCode::None) {
+        Log::Warning(
+            LogEditorAnimation,
+            "The animation graph could not be read for showing the running state ({Error})",
+            ErrorCodeName(error));
+    }
+
+    readError_ = error;
+    if (!read) {
+        // 문서가 다시 바뀌지 않아도 다음 Update가 다시 읽는다.
+        isPlanStale_ = true;
+        isDocumentTouched_ = true;
+        return false;
+    }
+
+    // 실패해도 같은 문서와 표로 프레임마다 다시 만들지 않는다. 준비물이 비어 모든 노드가 평소
+    // 모양이다.
     planned_ = known->version;
     isPlanStale_ = false;
-    if (auto built = BuildPlan(known->map); !built) {
+    if (auto built = plan_.Build(read.Value().View(), *catalog_, known->map); !built) {
         Log::Warning(LogEditorAnimation,
                      "The nodes of the animation graph could not be matched with the running "
                      "program ({Error})",
@@ -144,16 +167,6 @@ bool AnimationGraphLive::Prepare() noexcept {
     }
 
     return true;
-}
-
-Result<void> AnimationGraphLive::BuildPlan(const AnimationGraphSourceMap& map) noexcept {
-    const auto read = model_->Read();
-    if (!read) {
-        plan_.Clear();
-        return Result<void>::Failure(read.Error());
-    }
-
-    return plan_.Build(read.Value().View(), *catalog_, map);
 }
 
 void AnimationGraphLive::ClearValues() noexcept {

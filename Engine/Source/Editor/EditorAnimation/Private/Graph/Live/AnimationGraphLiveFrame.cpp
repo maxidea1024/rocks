@@ -10,9 +10,25 @@
 #include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Move.h>
 
 namespace rocks::editor {
+
+namespace animation_graph_live_frame {
+
+// 셀 수 없는 수는 자기와도 같지 않아, 멈춰 있어도 자료가 늘 바뀐 것이 된다.
+template <typename T>
+T Finite(T value) noexcept {
+    return math::IsFinite(value) ? value : T{};
+}
+
+Vec2d Finite(Vec2d value) noexcept {
+    return Vec2d(Finite(value.x), Finite(value.y));
+}
+
+} // namespace animation_graph_live_frame
 
 void AnimationGraphLiveFrame::Clear() noexcept {
     isValid = false;
@@ -47,6 +63,7 @@ Result<void> AnimationGraphLiveFrame::Read(const AnimationGraphTrace& trace, uin
 
 Result<void> AnimationGraphLiveFrame::ReadPoses(const AnimationGraphTrace& trace,
                                                 uint32 graph) noexcept {
+    using namespace animation_graph_live_frame;
     const AnimationTracedGraph& traced = trace.graphs[graph];
     const Span<const AnimationPoseNode> nodes = traced.binding->Data().program->Poses();
     if (auto sized = poses.TryResize(nodes.Size()); !sized) {
@@ -58,7 +75,7 @@ Result<void> AnimationGraphLiveFrame::ReadPoses(const AnimationGraphTrace& trace
     for (const AnimationTracedNode& node : ran) {
         Pose& pose = poses[node.node];
         pose.hasRun = true;
-        pose.weight = node.weight;
+        pose.weight = Finite(node.weight);
     }
 
     for (const AnimationTracedNode& node : ran) {
@@ -84,6 +101,7 @@ Result<void> AnimationGraphLiveFrame::ReadPoses(const AnimationGraphTrace& trace
 
 Result<void> AnimationGraphLiveFrame::ReadPlaybacks(const AnimationGraphTrace& trace, uint32 graph,
                                                     AnimationGraphLiveNames& names) noexcept {
+    using namespace animation_graph_live_frame;
     NamePool& pool = trace.graphs[graph].binding->Data().program->Names();
     for (const AnimationTracedPlayback& traced : trace.playbacks) {
         const AnimationTracedNode& node = trace.nodes[traced.node];
@@ -94,13 +112,13 @@ Result<void> AnimationGraphLiveFrame::ReadPlaybacks(const AnimationGraphTrace& t
         Playback playback;
         playback.kind = traced.kind;
         playback.asset = traced.asset;
-        playback.position = traced.position;
-        playback.length = traced.length;
-        playback.weight = traced.weight;
+        playback.position = Finite(traced.position);
+        playback.length = Finite(traced.length);
+        playback.weight = Finite(traced.weight);
         playback.leadsSync = traced.leadsSync;
         playback.followsComposition = traced.followsComposition;
-        playback.blendInput = traced.blendInput;
-        playback.blendSmoothed = traced.blendSmoothed;
+        playback.blendInput = Finite(traced.blendInput);
+        playback.blendSmoothed = Finite(traced.blendSmoothed);
         if (!traced.syncGroup.IsNone()) {
             const auto group = names.Add(pool, traced.syncGroup);
             if (!group) {
@@ -126,6 +144,7 @@ Result<void> AnimationGraphLiveFrame::ReadPlaybacks(const AnimationGraphTrace& t
 
 Result<void> AnimationGraphLiveFrame::ReadMachines(const AnimationGraphTrace& trace,
                                                    uint32 graph) noexcept {
+    using namespace animation_graph_live_frame;
     const auto isShown = [&trace, graph](uint32 machine) noexcept {
         return trace.nodes[trace.machines[machine].node].graph == graph;
     };
@@ -136,7 +155,7 @@ Result<void> AnimationGraphLiveFrame::ReadMachines(const AnimationGraphTrace& tr
 
         if (auto added = states.TryPushBack(State{.machine = trace.machines[traced.machine].machine,
                                                   .state = traced.state,
-                                                  .weight = traced.weight});
+                                                  .weight = Finite(traced.weight)});
             !added) {
             return added;
         }
@@ -153,7 +172,7 @@ Result<void> AnimationGraphLiveFrame::ReadMachines(const AnimationGraphTrace& tr
             if (auto shown = ShowTransition({.machine = machine,
                                              .transition = step,
                                              .level = 1.0f,
-                                             .progress = Optional<float>(traced.alpha)});
+                                             .progress = Optional<float>(Finite(traced.alpha))});
                 !shown) {
                 return shown;
             }
@@ -166,13 +185,14 @@ Result<void> AnimationGraphLiveFrame::ReadMachines(const AnimationGraphTrace& tr
             continue;
         }
 
-        if (auto added = machines.TryPushBack(Machine{
-                .machine = traced.machine, .state = traced.stateIndex, .seconds = traced.seconds});
+        const double seconds = Finite(traced.seconds);
+        if (auto added = machines.TryPushBack(
+                Machine{.machine = traced.machine, .state = traced.stateIndex, .seconds = seconds});
             !added) {
             return added;
         }
 
-        const double left = 1.0 - traced.seconds / AnimationGraphEndedTransitionSeconds;
+        const double left = 1.0 - seconds / AnimationGraphEndedTransitionSeconds;
         if (left <= 0.0) {
             continue;
         }

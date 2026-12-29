@@ -11,6 +11,7 @@
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
 
 #include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 
 // 도는 그래프의 상태를 옮겨 적는 시험이다(Docs/Design/AnimationGraph 26.2절). 시간은 모두 이진
 // 소수다.
@@ -189,18 +190,19 @@ TEST(EditorAnimation_GraphLiveReadsTransitions) {
     CHECK(frame.machines[0].state == 1 && frame.states.Size() == 2);
     CHECK(frame.transitions.Size() == 1 && scene.reader.HasTransition(0, 1.0f, 0.25f));
 
-    // 돌아가는 전이가 겹친다.
+    // 돌아가는 전이가 겹친다. 섞는 시간은 A의 남은 몫인 0.5초다.
+    REQUIRE(scene.Step(0.25));
     scene.Off(scene.toB);
     scene.On(scene.toA);
-    REQUIRE(scene.Step(0.25));
-    CHECK(frame.transitions.Size() == 2 && scene.reader.HasTransition(0, 1.0f, 0.5f) &&
+    REQUIRE(scene.Step(0.125));
+    CHECK(frame.transitions.Size() == 2 && scene.reader.HasTransition(0, 1.0f, 0.625f) &&
           scene.reader.HasTransition(1, 1.0f, 0.25f));
 
-    // 같은 전이를 다시 타면 나중에 시작한 것만 보인다.
+    // 같은 전이를 다시 타면 나중에 시작한 것만 보인다. B의 남은 몫은 0.53125초다.
     scene.Off(scene.toA);
     scene.On(scene.toB);
-    REQUIRE(scene.Step(0.25));
-    CHECK(frame.transitions.Size() == 2 && scene.reader.HasTransition(0, 1.0f, 0.25f) &&
+    REQUIRE(scene.Step(0.125));
+    CHECK(frame.transitions.Size() == 2 && scene.reader.HasTransition(0, 1.0f, 4.0f / 17.0f) &&
           scene.reader.HasTransition(1, 1.0f, 0.5f));
 }
 
@@ -225,6 +227,52 @@ TEST(EditorAnimation_GraphLiveReadsInstantTransitions) {
 
     REQUIRE(scene.Step(0.5));
     CHECK(frame.transitions.IsEmpty() && frame.machines[0].state == 1);
+}
+
+// 바로 이어서 돌아가면 마지막 길만 남는다. 앞의 전이가 다 흐려지기 전이어도 그렇다.
+TEST(EditorAnimation_GraphLiveReadsChainedInstantTransitions) {
+    TransitionOptions inertial;
+    inertial.mode = AnimationTransitionMode::Inertial;
+    BackAndForth scene(inertial);
+    REQUIRE(scene.StartMachine() && scene.Step(0.25));
+    scene.On(scene.toB);
+    REQUIRE(scene.Step(0.125));
+    const AnimationGraphLiveFrame& frame = scene.reader.frame;
+    REQUIRE(frame.transitions.Size() == 1 && frame.transitions[0].transition == 0);
+
+    scene.Off(scene.toB);
+    scene.On(scene.toA);
+    REQUIRE(scene.Step(0.125) && frame.machines.Size() == 1);
+    CHECK(frame.machines[0].state == 0 && frame.transitions.Size() == 1 &&
+          frame.transitions[0].transition == 1 && frame.transitions[0].level > 0.0f &&
+          !frame.transitions[0].progress);
+}
+
+// 셀 수 없는 수는 0이다. 그대로 두면 멈춰 있어도 자료가 앞의 것과 늘 다르다.
+TEST(EditorAnimation_GraphLiveReadsNumbersThatAreNotFinite) {
+    CallScene scene;
+    REQUIRE(scene.AddHold(1.0f) && scene.AddHold(5.0f));
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.Blend(2, 3, scene.t.Constant(0.25f));
+    (void)scene.PlayClip(0);
+    (void)scene.PlayClip(1);
+    REQUIRE(scene.Start() && scene.Update(0.125));
+    Reader reader(scene.Memory());
+    REQUIRE(reader.Read(scene) && reader.trace.playbacks.Size() == 2);
+    for (AnimationTracedNode& node : reader.trace.nodes) {
+        node.weight = platform::PlatformMath::QuietNaN<float>();
+    }
+
+    reader.trace.playbacks[0].weight = platform::PlatformMath::Infinity<float>();
+    reader.trace.playbacks[0].blendInput.y = platform::PlatformMath::QuietNaN<double>();
+    REQUIRE(reader.frame.Read(reader.trace, 0, reader.names));
+    CHECK(reader.frame.poses[1].hasRun && reader.frame.poses[1].weight == 0.0f &&
+          reader.frame.poses[1].topInputWeight == 0.0f);
+    CHECK(reader.frame.playbacks[0].weight == 0.0f &&
+          reader.frame.playbacks[0].blendInput.y == 0.0);
+    AnimationGraphLiveFrame again(scene.Memory());
+    REQUIRE(again.Read(reader.trace, 0, reader.names));
+    CHECK(again == reader.frame);
 }
 
 // 분기점을 거친 길은 모두 보인다. 마지막 길에도 있지만 섞는 중인 쪽을 보인다.

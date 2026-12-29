@@ -6,15 +6,37 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 
 namespace rocks::editor {
 
 namespace animation_graph_maps {
 
+Result<void> CopyNames(Span<const String> from, Array<String>& to) noexcept {
+    if (auto reserved = to.TryEnsureCapacity(from.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const String& name : from) {
+        auto copied = name.TryClone(to.GetAllocator());
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+
+        if (auto added = to.TryPushBack(Move(copied.Value())); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CopyMap(const AnimationGraphSourceMap& from, AnimationGraphSourceMap& to) noexcept {
     to.program = from.program;
     Result<void> copied = to.poses.TryAppend(from.poses.View());
     copied = copied ? to.blends.TryAppend(from.blends.View()) : Move(copied);
+    copied = copied ? to.firstInputNames.TryAppend(from.firstInputNames.View()) : Move(copied);
+    copied = copied ? CopyNames(from.inputNames.View(), to.inputNames) : Move(copied);
     copied = copied ? to.machines.TryAppend(from.machines.View()) : Move(copied);
     copied = copied ? to.states.TryAppend(from.states.View()) : Move(copied);
     copied = copied ? to.transitions.TryAppend(from.transitions.View()) : Move(copied);
