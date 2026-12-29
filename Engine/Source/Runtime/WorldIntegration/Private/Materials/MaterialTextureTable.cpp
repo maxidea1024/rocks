@@ -110,4 +110,13 @@ Result<void> BuildMaterialSparseVolumeTextureTable(
                       [](usize, ObjectHandle, ObjectHandle) noexcept { return true; });
 }
 
+Result<void> BuildMaterialVirtualTextureTable(Span<const ObjectHandle> baseVirtualTextures,
+                                              Span<const ObjectHandle> parameterTextures,
+                                              Array<material::MaterialParameterInfo>& parameters,
+                                              Array<ObjectHandle>& table) noexcept {
+    return BuildTable(material::MaterialParameterType::RuntimeVirtualTexture, baseVirtualTextures,
+                      parameterTextures, parameters, table,
+                      [](usize, ObjectHandle, ObjectHandle) noexcept { return true; });
+}
+
 } // namespace rocks

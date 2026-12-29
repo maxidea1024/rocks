@@ -15,6 +15,7 @@
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialParameterReference.h>
 #include <MaterialSchema/ParameterKey.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/AssetId.h>
@@ -79,8 +80,8 @@ public:
     }
 
     // 테이블을 out으로 옮긴다(out을 비우고 채운다 — 이름은 names에 intern,
-    // Texture·SparseVolumeTexture 파라미터의 기본 에셋은 textureIndex(type, asset)가 그 종류의 주인
-    // 번호 공간 번호로 바꾼다 — 없으면 NoMaterialReference를 돌려주는 함수, null 기본값은
+    // HasReferenceValue인 파라미터의 기본 에셋은 textureIndex(type, asset)가 그 종류의 주인 번호
+    // 공간 번호로 바꾼다 — 없으면 NoMaterialReference를 돌려주는 함수, null 기본값은
     // NoMaterialReference 그대로). 오류: 기본 에셋을 찾지 못함 InvalidArgument, intern 실패, 할당
     // 실패.
     template <class TextureIndex>
@@ -195,9 +196,7 @@ Result<void> ParameterTable::Emit(NamePool& names, TextureIndex&& textureIndex,
             info.defaults[index] = entry.defaults[index];
         }
 
-        const bool assetValued = entry.type == material::MaterialParameterType::Texture ||
-                                 entry.type == material::MaterialParameterType::SparseVolumeTexture;
-        if (assetValued && !(entry.texture == Guid{})) {
+        if (material::HasReferenceValue(entry.type) && !(entry.texture == Guid{})) {
             info.texture = textureIndex(entry.type, entry.texture);
             if (info.texture == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,

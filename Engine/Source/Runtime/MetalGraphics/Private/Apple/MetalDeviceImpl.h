@@ -83,6 +83,9 @@ struct TextureRecord {
     uint32 sampleCount = 1;
     // 다른 텍스처의 자원을 공유하는 view다. 업로드·readback·그리기 대상이 될 수 없다.
     bool view = false;
+    // view면 원 텍스처의 기록이다(원 텍스처의 샘플러를 바꿀 때 따라간다, SetTextureSampler). 자원은
+    // view가 스스로 붙들므로 원 텍스처를 먼저 Retire해 stale이어도 된다.
+    SlotHandle source;
     // 셰이더가 읽을 수 있다(형식이 Sampled). 아니면 SetTexture는 흰 텍스처로 대신한다.
     bool sampled = false;
     // 쓰기 view(ViewAccess::ReadWrite)다.
@@ -94,6 +97,20 @@ struct TextureRecord {
     SamplerDesc requestedSampler{};
     bool comparison = false;
 };
+
+// 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
+inline TextureDesc DescribeRecord(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = TextureArraySizeFromSlices(record.dimension, record.slices);
+    desc.format = record.format;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
 
 // mip level의 깊이 면 수다(3D만 1보다 크다).
 inline uint32 MipDepth(const TextureRecord& record, uint32 level) noexcept {
@@ -224,8 +241,8 @@ struct UploadOp {
     uint32 slice = 0;
     uint32 level = 0;
     MTLSize extent = {1, 1, 1};
-    // BufferToTexture의 대상 원점이다(mip 전체 업로드는 0 — 사각형 갱신 UpdateTextureRegion만
-    // 쓴다).
+    // BufferToTexture의 대상 원점이거나 TextureToBuffer의 원본 원점이다(mip 전체는 0 — 사각형
+    // 갱신과 3D의 깊이 면 하나를 읽는 readback만 쓴다).
     MTLOrigin origin = {0, 0, 0};
     MTLBlitOption options = MTLBlitOptionNone;
 };
@@ -322,6 +339,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -332,7 +351,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -353,6 +373,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
@@ -440,6 +462,8 @@ private:
     Result<void> CopyBuffer(BufferHandle destination, uint64 destinationOffset, BufferHandle source,
                             uint64 sourceOffset, uint64 size) noexcept override;
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                   const TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
     Result<void> CopyPassTarget(TextureHandle destination) noexcept override;
     void Transition(Span<const ResourceTransition> transitions) noexcept override;
@@ -554,7 +578,8 @@ private:
     // --- 자원(MetalResources.mm) ---
 
     Result<id<MTLSamplerState>> SamplerFor(const SamplerDesc& desc) noexcept;
-    Result<TextureHandle> CreateWritableTextureView(const TextureRecord& source, PixelFormat format,
+    Result<TextureHandle> CreateWritableTextureView(TextureHandle texture,
+                                                    const TextureRecord& source, PixelFormat format,
                                                     const ResolvedSubresourceRange& range,
                                                     TextureDimension dimension) noexcept;
     // layer의 drawable 크기를 맞춘다(메인 스레드).
@@ -578,7 +603,8 @@ private:
     id<MTLRenderPipelineState> CopyPipelineFor(MTLPixelFormat format) noexcept;
     id<MTLLibrary> UtilityLibrary() noexcept;
     id<MTLComputePipelineState> FillPipeline() noexcept;
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
 

@@ -27,7 +27,7 @@ Result<int32> TerrainCommandReport::Misused(const TerrainCommandUsage& wrong,
         return Result<int32>::Failure(printed.Error());
     }
 
-    return Ended(context_.Print(CommandletStream::Error, "{}", usage), WrongUsage);
+    return Ended(output_.write(output_.context, CommandletStream::Error, usage), WrongUsage);
 }
 
 } // namespace rocks

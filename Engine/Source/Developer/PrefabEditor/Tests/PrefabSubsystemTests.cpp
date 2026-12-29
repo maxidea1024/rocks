@@ -13,6 +13,8 @@
 #include <Prefab/PrefabSubsystem.h>
 #include <World/EntityRef.h>
 #include <WorldBody/WorldBody.h>
+#include <WorldTestFixtures/InspectorPlatformFixture.generated.h>
+#include <WorldTestFixtures/InspectorPlatformFixture.h>
 
 // 게임 World 배치 펼치기 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e3):
 // 편집기에서 배치와 펼친 Actor를 SoftEntityId로 가리키는 본문 Actor를 저장한 레벨을 쿠킹하고, Game
@@ -367,6 +369,169 @@ struct GameScene {
     LevelLoader* loader = nullptr;
     PrefabSubsystem* prefabs = nullptr;
 };
+
+using PlatformProbe = world_fixture::InspectorPlatformProbeComponent;
+
+// 플랫폼별 값 시험이 쓰는 이름이다. 시험 쿠킹의 대상 프로파일은 Windows다.
+struct PlatformNames {
+    explicit PlatformNames(NamePool& names) noexcept
+        : windows(names.TryIntern("Windows").Value()), android(names.TryIntern("Android").Value()) {
+    }
+
+    Name windows;
+    Name android;
+};
+
+constexpr int32 PlatformTableKey = 7;
+
+bool SetPlatformScale(PerPlatformFloat& value, float fallback, Name platform,
+                      float overridden) noexcept {
+    value.defaultValue = fallback;
+    return value.perPlatform.InsertOrAssign(platform, overridden).IsOk();
+}
+
+// 원형에 둘 값이다.
+bool FillPrefabPlatforms(PlatformProbe& probe, const PlatformNames& names,
+                         Allocator& allocator) noexcept {
+    PerPlatformFloat row(allocator);
+    PerPlatformFloat size(allocator);
+    if (!SetPlatformScale(probe.scale, 1.0f, names.windows, 0.5f) ||
+        !probe.scale.perPlatform.Insert(names.android, 0.25f) ||
+        !probe.minLod.perPlatform.Insert(names.windows, 3) ||
+        !probe.visible.perPlatform.Insert(names.windows, true) ||
+        !probe.gated.perPlatform.Insert(names.windows, 6) ||
+        !probe.entries.TryEmplaceBack(allocator) || !probe.entries.TryEmplaceBack(allocator) ||
+        !SetPlatformScale(probe.entries[0].screenSize, 2.0f, names.windows, 4.0f) ||
+        !SetPlatformScale(row, 1.0f, names.windows, 9.0f) ||
+        !probe.table.Insert(PlatformTableKey, Move(row)) ||
+        !SetPlatformScale(size, 1.0f, names.android, 5.0f) ||
+        !probe.sizes.TryPushBack(Move(size))) {
+        return false;
+    }
+
+    probe.minLod.defaultValue = 1;
+    probe.gated.defaultValue = 5;
+    probe.entries[1].screenSize.defaultValue = 3.0f;
+    return true;
+}
+
+// 배치에서 바꿀 값이다: 기본값만(scale), 덮어쓴 값만(minLod), 덮어쓴 값 지움(visible), 통째로 적는
+// 배열과 Map(entries, table), 원형에 없던 Optional(maybe), 둘 다(gated). sizes는 그대로 둔다.
+bool ChangePlatforms(PlatformProbe& probe, const PlatformNames& names,
+                     Allocator& allocator) noexcept {
+    probe.scale.defaultValue = 10.0f;
+    probe.gated.defaultValue = 50;
+    PerPlatformFloat* const row = probe.table.Find(PlatformTableKey);
+    return row != nullptr && probe.minLod.perPlatform.InsertOrAssign(names.windows, 8) &&
+           probe.gated.perPlatform.InsertOrAssign(names.windows, 60) &&
+           probe.visible.perPlatform.Erase(names.windows) &&
+           SetPlatformScale(probe.entries[0].screenSize, 20.0f, names.windows, 40.0f) &&
+           SetPlatformScale(*row, 1.0f, names.windows, 90.0f) &&
+           SetPlatformScale(probe.maybe.Emplace(allocator), 1.0f, names.windows, 2.0f);
+}
+
+// 게임이 읽은 값이다(없는 자리는 -1).
+struct PlatformValues {
+    float scale = -1.0f;
+    int32 minLod = -1;
+    bool visible = false;
+    int32 gated = -1;
+    float entries[2] = {-1.0f, -1.0f};
+    float table = -1.0f;
+    float sizes = -1.0f;
+    float maybe = -1.0f;
+};
+
+PlatformValues ReadPlatforms(World& world, ObjectHandle probe) noexcept {
+    PlatformValues out;
+    (void)world.With<PlatformProbe>(probe, [&](PlatformProbe& value) noexcept {
+        out.scale = value.scale.defaultValue;
+        out.minLod = value.minLod.defaultValue;
+        out.visible = value.visible.defaultValue;
+        out.gated = value.gated.defaultValue;
+        for (usize index = 0; index < 2 && index < value.entries.Size(); ++index) {
+            out.entries[index] = value.entries[index].screenSize.defaultValue;
+        }
+
+        const PerPlatformFloat* const row = value.table.Find(PlatformTableKey);
+        out.table = row != nullptr ? row->defaultValue : -1.0f;
+        out.sizes = value.sizes.Size() == 1 ? value.sizes[0].defaultValue : -1.0f;
+        out.maybe = value.maybe.HasValue() ? value.maybe.Value().defaultValue : -1.0f;
+    });
+    return out;
+}
+
+// ChangePlatforms로 바꾼 값의 Windows 값인가. scale은 기본값만 바꿨으므로 원형의 Windows 값이
+// 이긴다.
+bool IsChanged(const PlatformValues& values) noexcept {
+    return values.scale == 0.5f && values.minLod == 8 && !values.visible && values.gated == 60 &&
+           values.entries[0] == 40.0f && values.entries[1] == 3.0f && values.table == 90.0f &&
+           values.sizes == 1.0f && values.maybe == 2.0f;
+}
+
+// 저작 원형에 probe를 더해 다시 저장한다.
+bool AuthorPlatformPrefab(PlacementScene& scene, const PlatformNames& names) noexcept {
+    World& world = *scene.author;
+    auto probe = world.AddComponent<PlatformProbe>(scene.authored);
+    if (!probe) {
+        return false;
+    }
+
+    auto filled = world.With<PlatformProbe>(probe.Value(), [&](PlatformProbe& value) noexcept {
+        return FillPrefabPlatforms(value, names, world.Objects().ObjectAllocator());
+    });
+    AuthoredGuids guids;
+    guids.value = probe.Value();
+    const ObjectHandle roots[] = {scene.authored};
+    return filled && filled.Value() &&
+           SavePrefab(scene.env.allocator, *scene.set, scene.lock, world,
+                      MakePrefabBodySaveInput(roots, guids.Guids()), FixedId(PrefabId))
+               .IsOk();
+}
+
+// 배치 둘과 보통 Actor 하나를 둔 레벨을 저장한다. 첫 배치는 원형의 probe를 바꾸고 probe 하나를 더
+// 갖는다(scale 기본 1, Windows 0.75). 둘째 배치는 그대로다. 보통 Actor의 probe는 scale 기본 1,
+// Windows 0.3이다.
+bool SavePlatformLevel(PlacementScene& scene, const PlatformNames& names) noexcept {
+    EditorSide side(scene);
+    if (!side.Start(2) || !side.Open()) {
+        return false;
+    }
+
+    auto changed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    auto plain = side.Place(SecondInstance, At(0.0, SecondY, 0.0));
+    if (!changed || !plain) {
+        return false;
+    }
+
+    World& world = *side.world;
+    Allocator& allocator = world.Objects().ObjectAllocator();
+    const ObjectHandle actor = side.ActorOf(changed.Value());
+    const ObjectHandle placedProbe = FindComponent<PlatformProbe>(world, actor);
+    SpawnParams params;
+    params.level = side.level;
+    auto holder = world.SpawnActor<SaveActor>(params);
+    if (placedProbe.IsNull() || !holder) {
+        return false;
+    }
+
+    auto rewritten = world.With<PlatformProbe>(placedProbe, [&](PlatformProbe& value) noexcept {
+        return ChangePlatforms(value, names, allocator);
+    });
+    auto added = world.AddComponent<PlatformProbe>(actor);
+    auto own = world.AddComponent<PlatformProbe>(holder.Value());
+    if (!rewritten || !rewritten.Value() || !added || !own) {
+        return false;
+    }
+
+    auto addedSet = world.With<PlatformProbe>(added.Value(), [&](PlatformProbe& value) noexcept {
+        return SetPlatformScale(value.scale, 1.0f, names.windows, 0.75f);
+    });
+    auto ownSet = world.With<PlatformProbe>(own.Value(), [&](PlatformProbe& value) noexcept {
+        return SetPlatformScale(value.scale, 1.0f, names.windows, 0.3f);
+    });
+    return addedSet && addedSet.Value() && ownSet && ownSet.Value() && side.Save().IsOk();
+}
 
 } // namespace
 
@@ -764,6 +929,163 @@ TEST(PrefabSubsystem_NestedInstancePlacementSpawns) {
     CHECK(record->archetype->HeldLeaseCount() == 2);
     REQUIRE(game.loader->UnloadLevel(Move(north.level)));
     REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+}
+
+// 쿠킹이 푸는 플랫폼별 값(Docs/Design/VirtualTexture 5.4절): 레벨 본문의 component, 프리팹의 쿠킹
+// 원형, 레벨에 놓은 프리팹의 덮어쓰기(기본값만·덮어쓴 값만·지움·통째로 적는 배열과 Map·새 Optional·
+// 추가 노드)가 모두 게임에서 Windows의 값이다. 게임은 기본값 자리만 읽는다.
+TEST(PrefabSubsystem_PlatformValuesCookToTarget) {
+    PlacementScene scene("prefab-subsystem-platform-values");
+    REQUIRE(scene.ready);
+    const PlatformNames names(scene.names);
+    REQUIRE(AuthorPlatformPrefab(scene, names));
+    REQUIRE(SavePlatformLevel(scene, names));
+
+    GameScene game(scene);
+    REQUIRE(game.Start());
+    LoadRecord north;
+    auto ticket = game.Request(north, NorthInstance);
+    REQUIRE(ticket);
+    REQUIRE(game.Run(north, north));
+    REQUIRE(north.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 0);
+    World& world = *game.world;
+
+    // 바뀐 배치다.
+    const ObjectHandle changed = game.ExpandedOf(NorthInstance);
+    REQUIRE(!changed.IsNull());
+    Array<ObjectHandle> probes(scene.env.allocator);
+    REQUIRE(world.With<Actor>(changed, [&](Actor& value) noexcept {
+        for (const ObjectHandle component : value.Components()) {
+            (void)probes.TryPushBack(component);
+        }
+    }));
+    ObjectHandle original{};
+    ObjectHandle added{};
+    for (const ObjectHandle component : probes) {
+        if (!world.With<PlatformProbe>(component, [](PlatformProbe&) noexcept {})) {
+            continue;
+        }
+
+        // 더한 probe에는 배열 원소가 없다.
+        const bool isOriginal = ReadPlatforms(world, component).entries[0] >= 0.0f;
+        (isOriginal ? original : added) = component;
+    }
+
+    REQUIRE(!original.IsNull() && !added.IsNull());
+    const PlatformValues placed = ReadPlatforms(world, original);
+    CHECK(IsChanged(placed));
+    CHECK(ReadPlatforms(world, added).scale == 0.75f);
+
+    // 그대로 둔 배치는 원형의 값이다.
+    PrefabWorld& owner = *game.prefabs->Prefabs();
+    const PrefabInstanceRecord* const record = owner.FindInstance(
+        owner.FindInstanceByGuid(PrefabInstanceKey(NorthInstance, SecondInstance)));
+    REQUIRE(record != nullptr && record->actors.Size() == 1);
+    const PlatformValues plain =
+        ReadPlatforms(world, FindComponent<PlatformProbe>(world, record->actors[0]));
+    CHECK(plain.scale == 0.5f && plain.minLod == 3 && plain.visible && plain.gated == 6);
+    CHECK(plain.entries[0] == 4.0f && plain.entries[1] == 3.0f);
+    CHECK(plain.table == 9.0f && plain.sizes == 1.0f && plain.maybe == -1.0f);
+
+    // 레벨 본문의 보통 Actor다.
+    Array<ObjectHandle> actors(scene.env.allocator);
+    REQUIRE(world.With<Level>(north.level.Level(), [&](Level& value) noexcept {
+        (void)actors.TryAppend(value.Actors());
+    }));
+    usize found = 0;
+    for (const ObjectHandle actor : actors) {
+        const ObjectHandle own = FindComponent<PlatformProbe>(world, actor);
+        if (!world.With<SaveActor>(actor, [](SaveActor&) noexcept {}) || own.IsNull()) {
+            continue;
+        }
+
+        ++found;
+        CHECK(ReadPlatforms(world, own).scale == 0.3f);
+    }
+
+    CHECK(found == 1);
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+}
+
+// 추가 중첩 층의 플랫폼별 값(주소가 [G, …]인 덮어쓰기 — Docs/Design/VirtualTexture 5.4절): 층의
+// probe를 바꾼 배치도 쿠킹하면 대상 프로파일의 값이다.
+TEST(PrefabSubsystem_NestedPlatformValuesCookToTarget) {
+    PlacementScene scene("prefab-subsystem-nested-platforms");
+    REQUIRE(scene.ready);
+    PlatformNames names(scene.names);
+    REQUIRE(AuthorPlatformPrefab(scene, names));
+    Guid holderNode{};
+    REQUIRE(AuthorSingleActorPrefab<SaveActor>(scene, HolderId, HolderPath, holderNode));
+    const Guid lampNode = EntityOf(*scene.author, scene.authored);
+    const auto edit = [](World& world, ObjectHandle actor, void* user) noexcept {
+        auto changed = world.With<PlatformProbe>(
+            FindComponent<PlatformProbe>(world, actor), [&](PlatformProbe& value) noexcept {
+                return ChangePlatforms(value, *static_cast<const PlatformNames*>(user),
+                                       world.Objects().ObjectAllocator());
+            });
+        return changed && changed.Value();
+    };
+    REQUIRE(SaveNestedPlacementLevel(scene, PrefabId, lampNode, false, false, edit, &names));
+
+    GameScene game(scene);
+    REQUIRE(game.extraPrefabs.TryPushBack(HolderId));
+    REQUIRE(game.Start());
+    LoadRecord north;
+    auto ticket = game.Request(north, NorthInstance);
+    REQUIRE(ticket);
+    REQUIRE(game.Run(north, north));
+    REQUIRE(north.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 0);
+    PrefabWorld& owner = *game.prefabs->Prefabs();
+    const PrefabInstanceId id =
+        owner.FindInstanceByGuid(PrefabInstanceKey(NorthInstance, FirstInstance));
+    const Guid layer[] = {NestedLayerNode};
+    auto layerActor = FindPrefabNode(owner, id, layer, lampNode);
+    REQUIRE(layerActor);
+    CHECK(IsChanged(
+        ReadPlatforms(*game.world, FindComponent<PlatformProbe>(*game.world, layerActor.Value()))));
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+}
+
+// 배치가 더한 노드의 Record가 깨졌으면 쿠킹이 실패한다(5.4절 6 — 기본값을 조용히 쓰지 않는다).
+TEST(LevelCook_BrokenPlatformRecordFails) {
+    PlacementScene scene("level-cook-broken-platform");
+    REQUIRE(scene.ready);
+    const PlatformNames names(scene.names);
+    REQUIRE(AuthorPlatformPrefab(scene, names));
+    REQUIRE(SavePlatformLevel(scene, names));
+    InstancedStruct<> element;
+    REQUIRE(SavedPlacement(scene, element));
+    PrefabOverrideSet& set = element.Get<PrefabPlacement>()->overrides;
+    REQUIRE(set.added.Size() == 1);
+    CookRig cook(scene.env.allocator, scene.env.types);
+    REQUIRE(cook.ready);
+    {
+        auto whole = element.TryClone(scene.env.allocator);
+        REQUIRE(whole);
+        CookOutput out(scene.env.allocator);
+        CookCall call(scene, out);
+        REQUIRE(call.Prepare(LevelId));
+        CHECK(cook.prefab.CookPlacement(call.context, whole.Value()));
+    }
+
+    // 덮어쓴 값의 이름 앞에 있는 길이(U32)를 크게 만든다.
+    Array<uint8>& record = set.added[0].record;
+    const StringView key = "Windows";
+    usize found = 0;
+    for (usize at = sizeof(uint32); found == 0 && at + key.ByteCount() <= record.Size(); ++at) {
+        if (StringView(reinterpret_cast<const char*>(record.Data()) + at, key.ByteCount()) == key) {
+            found = at;
+        }
+    }
+
+    REQUIRE(found != 0);
+    record[found - 1] = 0x7f;
+    CookOutput out(scene.env.allocator);
+    CookCall call(scene, out);
+    REQUIRE(call.Prepare(LevelId));
+    CHECK(!cook.prefab.CookPlacement(call.context, element));
 }
 
 } // namespace rocks::prefab_subsystem_tests_file

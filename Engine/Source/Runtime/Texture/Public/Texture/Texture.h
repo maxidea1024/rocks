@@ -17,7 +17,7 @@
 namespace rocks {
 
 // 텍스처 공통 설정이다(UE UTexture — 추상).
-ROCKS_CLASS(Abstract)
+ROCKS_CLASS(Abstract, ScriptType)
 class ROCKS_TEXTURE_API Texture : public StreamableRenderAsset {
     ROCKS_GENERATED_BODY()
 

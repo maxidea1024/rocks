@@ -24,7 +24,11 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/RenderLightmapTexelTable.h>
 #include <Renderer/RenderVolumeLightmapTable.h>
+#include <Renderer/RenderTerrainVirtualTextures.h>
+#include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/VirtualTexturePreloadRequest.h>
+#include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
@@ -306,6 +310,8 @@ public:
         return actorWorldPosition_[row];
     }
 
+    // RenderInstanceFlagBits다. 런타임 가상 텍스처 때문에 주 pass에서 빠진 행은 게임이 숨긴 행처럼
+    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives).
     uint32 Flags(uint32 row) const noexcept {
         return flags_[row];
     }
@@ -431,6 +437,15 @@ public:
     const BoxSphereBounds<double>& WorldBounds(uint32 row) const noexcept {
         return worldBounds_[row];
     }
+
+    // WPO 변위를 더하지 않은 world bounds다. 가상 텍스처의 페이지는 WPO를 그리지 않아 이것을 쓴다.
+    const BoxSphereBounds<double>& MeshBounds(uint32 row) const noexcept {
+        return meshBounds_[row];
+    }
+
+    // 단면 머티리얼로 그릴 때의 컬 방향이다. 거울상으로 시작하는 스플라인 메시는 한 번 더
+    // 뒤집힌다(56.5절). 인스턴스 묶음은 자리마다의 부호를 따로 본다.
+    graphics::CullMode ObjectCull(uint32 row) const noexcept;
 
     // localToWorld 행렬식이 음수인가.
     bool NegativeDeterminant(uint32 row) const noexcept {
@@ -628,8 +643,73 @@ public:
         return heterogeneousVolumes_;
     }
 
-    // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
-    // Apply한다).
+    // 장면의 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절). 렌더러가 이종 볼륨 뒤에
+    // Apply하고 Polyte를 쓸지 정한 뒤 Choose한다.
+    RenderVirtualTextureVolumeTable& VirtualTextureVolumes() noexcept {
+        return virtualTextureVolumes_;
+    }
+
+    const RenderVirtualTextureVolumeTable& VirtualTextureVolumes() const noexcept {
+        return virtualTextureVolumes_;
+    }
+
+    // 게임이 부른 다시 그리기와 미리 부르기를 받는다(8.3–8.4절). VirtualTextureVolumes의 Apply 뒤에
+    // 부른다. 볼륨의 가상 텍스처를 실제로 만드는 볼륨이 다른 것이어도 그 가상 텍스처에 적용한다.
+    // 없는 볼륨이면 Error를 남기고 버린다.
+    void ApplyVirtualTextureRequests(const SceneChangeList& changes) noexcept;
+
+    // 아직 시작하지 않은 미리 부르기다. RuntimeVirtualTextures::TakePreloads가 가져가고 비운다.
+    Array<VirtualTexturePreloadRequest>& PendingVirtualTexturePreloads() noexcept {
+        return virtualTexturePreloads_;
+    }
+
+    // 기다리는 미리 부르기를 모두 실패로 끝낸다. 가상 텍스처를 그리지 않는 렌더러가 부른다.
+    void FailVirtualTexturePreloads(ErrorCode error) noexcept;
+
+    // 장면을 그리지 않는 동안 쌓아 두는 미리 부르기의 상한이다. 넘는 것은 CapacityExceeded다.
+    static constexpr usize MaxPendingVirtualTexturePreloads = 256;
+
+    // 이번 적용에서 가상 텍스처의 그림이 바뀐 범위를 모은다(8.3절).
+    // UpdateVirtualTexturePrimitives와 머티리얼 변화의 적용 뒤에 부른다. materials는 이 장면이 쓰는
+    // 테이블이다.
+    void CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept;
+
+    // 다시 그려야 하는 가상 텍스처의 범위다. 지형의 것은 TerrainVirtualTextures().Damage()에 따로
+    // 있다. 이 장면의 가상 텍스처를 고치는 쪽이 쓰고 비운다.
+    VirtualTextureDamage& PendingVirtualTextureDamage() noexcept {
+        return virtualTextureRows_.Damage();
+    }
+
+    // 가상 텍스처를 가진 row(VirtualTextureRows에 있는 행)를 지금 페이지에 그리는가다. 게임이 숨긴
+    // 것과 인스턴스가 없는 묶음은 그리지 않는다. 8.2절로 주 pass에서 뺀 것은 그린다.
+    bool DrawsInVirtualTextures(uint32 row) const noexcept;
+
+    // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
+    const VirtualTexturePrimitives& VirtualTextureRows() const noexcept {
+        return virtualTextureRows_;
+    }
+
+    // 주 pass에서 뺄 행을 다시 정하고 플래그나 그리기 거리가 바뀐 행을 변경 행으로 둔다. 가상
+    // 텍스처 볼륨을 고른 뒤, Polyte 섹션과 GPU Scene 갱신 앞에 적용마다 부른다. enabled는 가상
+    // 텍스처가 켜졌는가, shown은 뺄 물체를 보이는 view가 이번 packet에 있는가다. 바뀐 행이 있으면
+    // 참이다. packet에 변경이 없어도 장면의 그림이 달라진다.
+    bool UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept;
+
+    // 지형 component를 적용한다(45.2.3절 TNR1). 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
+    // 부른다. Reserve가 성공한 뒤에만 부른다.
+    void ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
+                       GpuScene& gpuScene) noexcept;
+
+    // 가상 텍스처에 그리는 지형이다(Docs/Design/VirtualTexture 8.2절). 행 번호는 Terrains의 것이다.
+    RenderTerrainVirtualTextures& TerrainVirtualTextures() noexcept {
+        return terrainVirtualTextures_;
+    }
+
+    const RenderTerrainVirtualTextures& TerrainVirtualTextures() const noexcept {
+        return terrainVirtualTextures_;
+    }
+
+    // 장면 지형 테이블이다(45.2.3절 TNR1).
     RenderTerrainTable& Terrains() noexcept {
         return terrains_;
     }
@@ -667,6 +747,21 @@ private:
     void MarkSectionsChanged(uint32 row) noexcept;
     // skinned 행에 skin 헤더 자리를 준다. 용량은 Reserve가 확보했다.
     void TakeSkinSlot(uint32 row) noexcept;
+    // 가상 텍스처에 그리는 row의 그림을 정하는 값들의 해시다(VirtualTexture 8.3절). 인스턴스 묶음의
+    // 자리마다의 값은 넣지 않는다. 그쪽은 바뀐 자리만 따로 본다.
+    uint64 VirtualTextureStamp(uint32 row, const RenderMaterialTable& materials) const noexcept;
+    // 가상 텍스처에 그릴 LOD의 목록을 받는다(VirtualTexture 6.2.1절). 계약에 맞지 않는 목록은
+    // 버리고 앞의 것을 남긴다.
+    void ApplyVirtualTextureLods(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                 RenderMaterialTable& materials) noexcept;
+    // 목록이 잡은 메시와 머티리얼의 사용자를 놓는다. 목록은 부른 쪽이 비우거나 바꾼다.
+    void ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
+                                   RenderMaterialTable& materials) noexcept;
+    // 구조가 바뀐 머티리얼을 목록에 가진 행의 그림을 다시 본다. all이면 목록이 있는 모든 행이다.
+    void TouchVirtualTextureLods(const RenderMaterialTable& materials, bool all) noexcept;
+    // update가 바꾸는 자리들의 지금 세계 상자다. 자리가 너무 많으면 묶음 전체다.
+    Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
+                                       bool whole) const noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
@@ -858,7 +953,11 @@ private:
     RenderDecalTable decals_;
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
+    RenderVirtualTextureVolumeTable virtualTextureVolumes_;
+    VirtualTexturePrimitives virtualTextureRows_;
+    Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
     RenderTerrainTable terrains_;
+    RenderTerrainVirtualTextures terrainVirtualTextures_;
     RenderVolumeLightmapTable volumeLightmaps_;
     RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;

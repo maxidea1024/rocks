@@ -34,6 +34,7 @@
 #include <Texture/Texture.h>
 #include <World/World.h>
 #include <World/WorldSubsystemCatalog.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
 #include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
@@ -64,6 +65,7 @@ inline constexpr uint64 ServiceMaxEngineFileBytes = 1024u * 1024u;
 // 지형 subsystem을 catalog에 올리는 소유자 이름이다.
 inline constexpr StringView ServiceSubsystemOwner = "TerrainEditorTests";
 inline constexpr StringView ServiceLoaderOwner = "TerrainEditorTests.Assets";
+inline constexpr StringView ServiceRenderSceneOwner = "TerrainEditorTests.RenderScene";
 // FinalWeightBlending 칠 layer가 하나뿐일 때 정규화한 weight다.
 inline constexpr int32 ServiceNormalizedWeight = 255;
 // 저장 전 처리를 확인할 때 높이를 읽는 정점이다.
@@ -129,7 +131,22 @@ struct ServiceCatalog {
         return added.IsOk();
     }
 
+    // World의 렌더 장면(RenderSceneSubsystem)도 올린다. 연결은 없다. World를 열기 전에 부른다.
+    bool AddRenderScene() noexcept {
+        auto added =
+            catalog.Add(ServiceRenderSceneOwner, Span<const WorldSubsystemType>(&sceneType, 1));
+        if (added) {
+            sceneToken = added.Value();
+        }
+
+        return added.IsOk();
+    }
+
     ~ServiceCatalog() {
+        if (sceneToken) {
+            catalog.Remove(*sceneToken);
+        }
+
         if (loaderToken) {
             catalog.Remove(*loaderToken);
         }
@@ -142,9 +159,11 @@ struct ServiceCatalog {
     // catalog는 목록을 복사하지 않는다. 그래서 떼기 전까지 여기에 둔다.
     WorldSubsystemType terrainType = TerrainWorldSubsystem::Type();
     WorldSubsystemType loaderType = ComponentAssetLoader::Type();
+    WorldSubsystemType sceneType = RenderSceneSubsystem::Type();
     WorldSubsystemCatalog catalog;
     SubsystemCatalogToken token{};
     Optional<SubsystemCatalogToken> loaderToken;
+    Optional<SubsystemCatalogToken> sceneToken;
     bool ready = false;
 };
 

@@ -44,9 +44,10 @@ TEST(MaterialTextureFit_KindAcceptsItsOwnDimensionOnly) {
     CHECK(FitsOnly(MaterialTextureKind::TextureCubeArray, TextureDimension::TextureCubeArray));
 }
 
-// SVT 자리는 텍스처 하나가 아니라 page table과 tile을 따로 묶는다.
-TEST(MaterialTextureFit_SparseVolumeAndUnknownKindsAcceptNothing) {
+// SVT와 가상 텍스처 자리는 텍스처 하나가 아니라 page table과 tile(layer)을 따로 묶는다.
+TEST(MaterialTextureFit_BundledAndUnknownKindsAcceptNothing) {
     CHECK(FitsNothing(MaterialTextureKind::SparseVolumeTexture));
+    CHECK(FitsNothing(MaterialTextureKind::RuntimeVirtualTexture));
     CHECK(FitsNothing(MaterialTextureKind::None));
 }
 

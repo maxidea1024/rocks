@@ -8,6 +8,7 @@
 #define DECAL_RENDERSTAGE DECAL_RENDERSTAGE_BEFORELIGHTING
 #include "/Engine/Private/Decal/DecalCommon.rsh"
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 DecalPixelOutput DeferredDecalPixel(float4 svPosition : SV_Position) {
     return DecalPixelMain(svPosition);
 }

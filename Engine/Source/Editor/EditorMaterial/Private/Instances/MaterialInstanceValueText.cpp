@@ -330,7 +330,8 @@ bool ReadValue(const MaterialInstanceRow& row, StringView text,
     case MaterialInstanceCell::Mask:
         return ReadFlags(text, out.numbers);
     case MaterialInstanceCell::Texture:
-    case MaterialInstanceCell::SparseVolumeTexture: {
+    case MaterialInstanceCell::SparseVolumeTexture:
+    case MaterialInstanceCell::VirtualTexture: {
         AssetId asset;
         if (!ReadAsset(text, row.cell, assets, asset)) {
             return false;
@@ -400,6 +401,7 @@ Result<void> AppendValue(const MaterialInstanceRow& row, const MaterialInstanceA
     }
     case MaterialInstanceCell::Texture:
     case MaterialInstanceCell::SparseVolumeTexture:
+    case MaterialInstanceCell::VirtualTexture:
         return AppendAsset(AssetId{row.own.value.asset}, assets, out);
     case MaterialInstanceCell::None:
     case MaterialInstanceCell::SceneTexture:

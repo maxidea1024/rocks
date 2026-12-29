@@ -87,6 +87,11 @@ public:
     // page 버퍼가 가질 수 있는 칸 수다(장치 상한).
     uint32 PageSlotLimit() const noexcept;
 
+    // 설정과 장치가 Polyte를 그릴 수 있게 하는가다. Polyte가 있는 메시가 아직 없어도 참이다.
+    bool IsUsable() const noexcept {
+        return settings_.enabled && caps_.supported && caps_.deferredShaders && !unavailable_;
+    }
+
     // 켜져 있는가다. 거짓이면 GPU 쪽이 자원을 놓는다.
     bool IsActive() const noexcept {
         return active_;
@@ -111,8 +116,8 @@ private:
     };
 
     void ApplyCapacity() noexcept;
-    // 장치와 셰이더가 Polyte를 그릴 수 있다.
-    bool IsUsable() const noexcept {
+    // 장치와 셰이더가 Polyte를 그릴 수 있다. 설정과 열기의 실패는 보지 않는다.
+    bool HasDeviceSupport() const noexcept {
         return caps_.supported && caps_.deferredShaders;
     }
 

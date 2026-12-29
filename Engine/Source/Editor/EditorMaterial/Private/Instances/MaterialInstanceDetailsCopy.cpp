@@ -50,6 +50,8 @@ TypeId AssetTypeOf(MaterialInstanceCell cell) noexcept {
         return MaterialReferenceRoleType(MaterialAssetReferenceRole::Texture);
     case MaterialInstanceCell::SparseVolumeTexture:
         return MaterialReferenceRoleType(MaterialAssetReferenceRole::SparseVolumeTexture);
+    case MaterialInstanceCell::VirtualTexture:
+        return MaterialReferenceRoleType(MaterialAssetReferenceRole::VirtualTexture);
     case MaterialInstanceCell::Curve:
         return MaterialReferenceRoleType(MaterialAssetReferenceRole::ColorCurve);
     default:

@@ -216,6 +216,29 @@ TEST(EditorViewport_ViewVolumeLightmapSamples) {
     CHECK(!view.IsVolumeLightmapSamplesVisible());
 }
 
+// 가상 텍스처에만 그리는 물체의 표시도 바뀔 때만 다시 그리고 알리며, 기본은 끔이다(Docs/Design/
+// VirtualTexture 9.1.5절).
+TEST(EditorViewport_ViewVirtualTexturePrimitives) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    CHECK(!view.IsVirtualTexturePrimitivesVisible());
+    int32 told = 0;
+    view.SetOnShowOptionChanged(
+        EditorViewportView::ShowOptionChangedHandler::CreateLambda([&told]() noexcept { ++told; }));
+    const uint64 before = view.RedrawChanges();
+    view.SetVirtualTexturePrimitivesVisible(false);
+    CHECK(told == 0 && view.RedrawChanges() == before);
+    view.SetVirtualTexturePrimitivesVisible(true);
+    CHECK(view.IsVirtualTexturePrimitivesVisible());
+    CHECK(!view.IsVolumeLightmapSamplesVisible());
+    CHECK(told == 1 && view.RedrawChanges() == before + 1);
+
+    view.UseDefaultShowFlags();
+    CHECK(!view.IsVirtualTexturePrimitivesVisible());
+    CHECK(told == 2);
+}
+
 TEST(EditorViewport_ViewArrangeAndRealtime) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);

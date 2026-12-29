@@ -124,6 +124,9 @@ material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
         MakeMaterialCookTarget(material::MaterialQualityLevel::None, facts,
                                state.profile.shaderSettings, shader::ShaderRenderPathForwardPlus);
     target.lightBake = use == BakeMaterialUse::Surface;
+    // 구운 결과가 그때 카메라가 본 페이지에 따라 달라지면 안 된다. 읽는 노드는 비어 있을 때의
+    // 상수를 내고 CheckTranslation이 알린다(VirtualTexture 7.7절).
+    target.runtimeVirtualTextures = false;
     return target;
 }
 
@@ -161,6 +164,26 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
         }
 
         return TranslationFailed(pass.state, record, MaterialTranslationErrorBase);
+    }
+
+    // 가상 텍스처를 읽는 노드가 상수를 냈으면 구운 색이 보이는 색과 다르다. 번역마다 한 번 알린다.
+    for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
+        if (item.code != material::ToDiagnosticCode(
+                             material::MaterialDiagnosticCode::VirtualTextureUnavailable)) {
+            continue;
+        }
+
+        bake_material::BakeScanSite site;
+        site.op = material::IrOp::VirtualTextureLoad;
+        site.node = item.node;
+        if (auto added =
+                AddMaterialDiagnostic(pass.state, record, IgnisDiagnosticCode::MaterialApproximated,
+                                      IgnisDiagnosticSeverity::Warning, site.Detail(), site.node);
+            !added) {
+            return added;
+        }
+
+        break;
     }
 
     // 번역 의존은 모은 참조 안이어야 한다(쿠킹 MaterialDependencyUndeclared와 같은 검사).

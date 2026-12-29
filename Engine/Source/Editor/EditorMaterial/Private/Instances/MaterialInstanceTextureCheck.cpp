@@ -78,6 +78,8 @@ StringView KindName(IrTextureKind kind) noexcept {
         return "External Texture";
     case IrTextureKind::SparseVolumeTexture:
         return "Sparse Volume Texture";
+    case IrTextureKind::RuntimeVirtualTexture:
+        return "Runtime Virtual Texture";
     case IrTextureKind::None:
         break;
     }

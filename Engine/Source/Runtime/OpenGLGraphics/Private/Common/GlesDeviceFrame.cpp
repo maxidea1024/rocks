@@ -120,6 +120,25 @@ void GlesDevice::ResolveAttachments() noexcept {
     gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 }
 
+void GlesDevice::ClearColorBuffer(uint32 drawBuffer, PixelFormat format,
+                                  const ClearColor& color) noexcept {
+    const ClearColor clear = ResolveClearColor(format, color);
+    const PixelShaderType type = GetPixelFormatInfo(format).shaderType;
+    const GLint buffer = static_cast<GLint>(drawBuffer);
+    if (type == PixelShaderType::Uint) {
+        const GLuint values[4] = {static_cast<GLuint>(clear.r), static_cast<GLuint>(clear.g),
+                                  static_cast<GLuint>(clear.b), static_cast<GLuint>(clear.a)};
+        gl_.ClearBufferuiv(GL_COLOR, buffer, values);
+    } else if (type == PixelShaderType::Int) {
+        const GLint values[4] = {static_cast<GLint>(clear.r), static_cast<GLint>(clear.g),
+                                 static_cast<GLint>(clear.b), static_cast<GLint>(clear.a)};
+        gl_.ClearBufferiv(GL_COLOR, buffer, values);
+    } else {
+        const GLfloat values[4] = {clear.r, clear.g, clear.b, clear.a};
+        gl_.ClearBufferfv(GL_COLOR, buffer, values);
+    }
+}
+
 Result<GpuFencePoint> GlesDevice::EndFrame() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
@@ -275,20 +294,7 @@ void GlesDevice::StartPass(const PassDesc& pass) noexcept {
         const PixelFormat format = pass_.swapChain.IsNull()
                                        ? textures_.Find(pass_.colors[index].slot)->format
                                        : pass_.format;
-        const PixelShaderType type = GetPixelFormatInfo(format).shaderType;
-        const GLint drawBuffer = static_cast<GLint>(index);
-        if (type == PixelShaderType::Uint) {
-            const GLuint values[4] = {static_cast<GLuint>(clear.r), static_cast<GLuint>(clear.g),
-                                      static_cast<GLuint>(clear.b), static_cast<GLuint>(clear.a)};
-            gl_.ClearBufferuiv(GL_COLOR, drawBuffer, values);
-        } else if (type == PixelShaderType::Int) {
-            const GLint values[4] = {static_cast<GLint>(clear.r), static_cast<GLint>(clear.g),
-                                     static_cast<GLint>(clear.b), static_cast<GLint>(clear.a)};
-            gl_.ClearBufferiv(GL_COLOR, drawBuffer, values);
-        } else {
-            const GLfloat values[4] = {clear.r, clear.g, clear.b, clear.a};
-            gl_.ClearBufferfv(GL_COLOR, drawBuffer, values);
-        }
+        ClearColorBuffer(index, format, clear);
     }
 
     const TextureRecord* depth = textures_.Find(pass_.depth.slot);

@@ -2,11 +2,14 @@
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <MaterialSchema/PolyteMaterialSupport.h>
+#include <Platform/Memory.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/InstanceVisibility.h>
+#include <Renderer/InstanceWorldMatrix.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/PolyteDisplacement.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
@@ -54,6 +57,18 @@ DrawItemKey CustomDepthItem(const material::MaterialShaderTraitsFixed& traits, R
 
 // 배율 0의 WPO 끄기 거리²(cm²)다(0은 끄기 거리가 없다는 뜻이다).
 constexpr double MinDisableDistanceSquared = 1e-6;
+
+Box<double> WorldBoxOf(const BoxSphereBounds<double>& bounds) noexcept {
+    return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
+}
+
+// 바뀐 자리의 상자를 하나씩 구할 만한 갱신인가다. 더 많으면 묶음의 대부분이라 전체와 다르지 않다.
+bool ListsFewSlots(const RenderInstanceGroupUpdate& update) noexcept {
+    constexpr usize MaxListedSlots = 1024;
+    return update.transformSlots.Size() + update.randomSlots.Size() + update.customSlots.Size() +
+               update.emptied.Size() <=
+           MaxListedSlots;
+}
 
 // 유한한 0 이상 거리인가다.
 bool IsFiniteDistance(double value) noexcept {
@@ -177,7 +192,9 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
       changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator),
       volumeLightmaps_(allocator), lightmapTexels_(allocator) {
 }
 
@@ -202,7 +219,15 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         return reserved;
     }
 
+    if (auto reserved = virtualTextureVolumes_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = terrains_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = terrainVirtualTextures_.Reserve(changes, terrains_.RowCount()); !reserved) {
         return reserved;
     }
 
@@ -361,6 +386,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         return grown;
     }
 
+    if (auto grown = virtualTextureRows_.Reserve(changes, rows); !grown) {
+        return grown;
+    }
+
     // 천 결과 복사 용량이다(38.5e절 RS12e — 갱신은 행의 천 자료 전체를 바꾸므로 갱신 하나의 크기면
     // 된다).
     usize scratchEntries = 0;
@@ -480,6 +509,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
+        if (const char* reason = VirtualTexturePrimitives::Violation(desc.virtualTexture);
+            reason != nullptr) {
+            Violation("add", add.id, reason);
+            continue;
+        }
+
         if (!desc.localToWorld.IsFinite() || !desc.actorWorldPosition.IsFinite() ||
             !IsFiniteDistance(desc.maxDrawDistance) || !IsFiniteDistance(desc.minDrawDistance) ||
             !IsFiniteDistance(desc.worldPositionOffsetDisableDistance) ||
@@ -503,7 +538,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         localToWorld_[row] = desc.localToWorld;
         previousLocalToWorld_[row] = desc.localToWorld;
         actorWorldPosition_[row] = desc.actorWorldPosition;
-        flags_[row] = desc.flags;
+        flags_[row] = virtualTextureRows_.Add(row, desc);
         wireframeColor_[row] = desc.wireframeColor;
         drawsBackFaces_[row] = desc.drawBackFaces;
         customDepth_[row] = desc.customDepth;
@@ -729,13 +764,14 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const uint32 row = update.id.slot.index;
+        const uint32 flags = virtualTextureRows_.SetFlags(row, update.flags);
         // Polyte의 셰이딩 bin은 그리기 상태를 담는다(Docs/Design/Polyte 6.2.1절).
-        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
+        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(flags)) {
             MarkSectionsChanged(row);
         }
 
-        const bool choiceChanged = ((flags_[row] ^ update.flags) & RenderInstancePolyteOnly) != 0;
-        flags_[row] = update.flags;
+        const bool choiceChanged = ((flags_[row] ^ flags) & RenderInstancePolyteOnly) != 0;
+        flags_[row] = flags;
         // section 머티리얼을 고르는 셰이더가 바뀐다(지형 16.5절).
         if (choiceChanged) {
             (void)RebuildDrawItems(row, materials);
@@ -785,6 +821,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         shapeFrame_[row] = frame;
     }
+
+    ApplyVirtualTextureLods(changes, meshes, materials);
 
     // 머티리얼 배정이다(23.4절 순서 8 — 인스턴스 제거·추가 뒤, 머티리얼 제거 앞).
     for (const RenderMaterialAssignment& assignment : changes.materialAssignments) {
@@ -888,8 +926,10 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
         return;
     }
 
+    terrainVirtualTextures_.MarkMaterialsChanged();
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
+    TouchVirtualTextureLods(materials, all || defaultChange == RenderMaterialChange::Structure);
     const usize dirtyCount = dirtyRows_.Size();
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {
@@ -934,6 +974,45 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     }
 }
 
+void RenderScene::ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
+                                GpuScene& gpuScene) noexcept {
+    terrains_.Apply(changes, materials, gpuScene);
+    terrainVirtualTextures_.Apply(changes, terrains_);
+}
+
+bool RenderScene::UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept {
+    bool changed =
+        terrainVirtualTextures_.UpdateMainPass(virtualTextureVolumes_, enabled, shown, terrains_);
+    if (!virtualTextureRows_.Update(virtualTextureVolumes_, enabled, shown)) {
+        return changed;
+    }
+
+    const usize dirtyCount = dirtyRows_.Size();
+    for (const uint32 row : virtualTextureRows_.Rows()) {
+        const uint32 flags = virtualTextureRows_.EffectiveFlags(row);
+        const double farthest = virtualTextureRows_.EffectiveMaxDrawDistance(row);
+        if (flags == flags_[row] && farthest == drawDistance_[row].maximum) {
+            continue;
+        }
+
+        // 플래그 갱신과 같이 Polyte의 셰이딩 bin을 다시 정한다.
+        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(flags)) {
+            MarkSectionsChanged(row);
+        }
+
+        flags_[row] = flags;
+        drawDistance_[row].maximum = farthest;
+        MarkShapeDirty(row, lastFrame_);
+        changed = true;
+    }
+
+    if (dirtyRows_.Size() != dirtyCount) {
+        dirtyRows_.Sort();
+    }
+
+    return changed;
+}
+
 void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept {
     // 제거 행 목록은 행 수만큼 용량이 있다(Reserve) — 행마다 한 번이다.
     removedRows_.Clear();
@@ -946,6 +1025,7 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
     // 지형 component도 머티리얼 사용자를 잡았다(45.2.3절 TNR1 — 같은 장면 제거의 머티리얼 제거가
     // Busy가 되지 않게 놓는다).
     terrains_.Clear(materials);
+    terrainVirtualTextures_.Clear();
     for (UniquePtr<RenderInstanceGroup>& group : groups_) {
         group.Reset();
     }
@@ -958,6 +1038,8 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
 
     splinesMovedThis_.Clear();
     splinesMovedLast_.Clear();
+    virtualTextureRows_.Clear();
+    virtualTexturePreloads_.Clear();
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();
@@ -1208,6 +1290,31 @@ Result<void> RenderScene::ReserveInstanceGroups(const SceneChangeList& changes) 
     return Result<void>::Success();
 }
 
+Box<double> RenderScene::InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
+                                                bool whole) const noexcept {
+    const RenderInstanceGroup& group = *groups_[row];
+    if (whole) {
+        return group.LiveCount() == 0 ? Box<double>::Empty() : WorldBoxOf(worldBounds_[row]);
+    }
+
+    const RenderLocalBounds& mesh = localBounds_[row];
+    const BoxSphereBounds<double> local{mesh.center, mesh.extent, mesh.sphereRadius};
+    Box<double> box = Box<double>::Empty();
+    const Span<const uint32> lists[] = {update.transformSlots, update.randomSlots,
+                                        update.customSlots, update.emptied};
+    for (const Span<const uint32> slots : lists) {
+        for (const uint32 slot : slots) {
+            if (group.IsOccupied(slot)) {
+                box = box.Union(WorldBoxOf(TransformBoxSphereBounds(
+                    local, InstanceWorldMatrix(group.Local(slot), localToWorld_[row]))));
+            }
+        }
+    }
+
+    const double pad = rows_[row].worldOffsetExtent;
+    return box.IsEmpty() ? box : box.ExpandedBy(Vec3d::Splat(pad));
+}
+
 void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept {
     for (const RenderInstanceGroupUpdate& update : changes.instanceGroupUpdates) {
         if (!CheckLive(update.id, "instance group update")) {
@@ -1226,8 +1333,21 @@ void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint
             continue;
         }
 
+        // 가상 텍스처는 바뀐 자리의 옛 상자와 새 상자만 다시 그린다(VirtualTexture 8.3절).
+        const bool painted = virtualTextureRows_.Find(row) != nullptr;
+        const bool whole = static_cast<bool>(update.all) ||
+                           update.values.customDataCount != group.Values().customDataCount ||
+                           !ListsFewSlots(update);
+        if (painted) {
+            virtualTextureRows_.DamagePart(row, InstanceGroupUpdateBox(row, update, whole));
+        }
+
         const RenderInstanceGroup::Changes changed = group.Apply(update, frame);
         UpdateWorldState(row);
+        if (painted) {
+            virtualTextureRows_.DamagePart(row, InstanceGroupUpdateBox(row, update, whole));
+        }
+
         if (changed.shape || (changed.materialInputs && DepthUsesMaterial(row))) {
             shapeFrame_[row] = frame;
         }
@@ -1386,6 +1506,7 @@ void RenderScene::ListDirty(uint32 row, uint64 frame) noexcept {
 
 void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
     shapeFrame_[row] = frame;
+    virtualTextureRows_.Touch(row);
     MarkDirty(row, frame);
 }
 
@@ -1587,6 +1708,13 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
     return SectionStatesViolation(desc.sectionStates, desc.sectionMaterials.Size());
 }
 
+graphics::CullMode RenderScene::ObjectCull(uint32 row) const noexcept {
+    const bool isMirrored =
+        negativeDeterminant_[row] !=
+        (IsSplineMesh(row) && IsSplineMeshStartMirrored(splines_[row]->current));
+    return isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
+}
+
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
     ++sections.materialStamp;
@@ -1611,14 +1739,8 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     float worldOffsetExtent = 0.0f;
     float displacementReach = 0.0f;
     sections.items.Clear();
-    const RenderMaterial* engineDefault = materials.FindEngineDefault();
-    // 거울상으로 시작하는 스플라인 메시는 한 번 더 뒤집힌다(56.5절).
-    const bool isMirrored =
-        negativeDeterminant_[row] !=
-        (IsSplineMesh(row) && IsSplineMeshStartMirrored(splines_[row]->current));
     const bool isPolyteOnly = (flags_[row] & RenderInstancePolyteOnly) != 0;
-    const graphics::CullMode objectCull =
-        isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
+    const graphics::CullMode objectCull = ObjectCull(row);
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
         // 숨겼거나 메시가 끈 섹션(49.10절 SP-RN2d)은 항목이 없어 모든 pass에서 빠지고, 대기·WPO
         // 변위에도 세지 않는다.
@@ -1627,39 +1749,19 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         const RenderMaterialId own = sections.materials[section];
-        const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
+        const MeshSectionMaterial chosen = ChooseMeshSectionMaterial(materials, own, isPolyteOnly);
         SectionState state;
+        state.verdict = chosen.verdict;
+        state.reason = chosen.reason;
+        state.choice = chosen.choice;
         // Volume 영역은 볼륨 안개 voxel화 항목 하나만 갖는다(40.5i절 VF5 — 엔진 기본 머티리얼로
         // 바꾸지 않는다).
+        const RenderMaterial* const ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
         const bool volume =
             ownMaterial != nullptr && ownMaterial->traits.domain == MaterialDomain::Volume;
-        if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface &&
-            !volume) {
-            // decal 등 표면이 아닌 머티리얼은 메시가 그릴 수 없다(대체 로그의 원인 — 30.5절 개정
-            // 133).
-            state.verdict = RenderMaterialVerdict::Skip;
-            state.reason = RenderMaterialReason::NotSurfaceDomain;
-        } else if (ownMaterial != nullptr) {
-            state.verdict = ownMaterial->verdict;
-            state.reason = ownMaterial->reason;
-        }
-
-        state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
-        // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형
-        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2). Polyte로만 그리는 행은 Polyte
-        // 셰이더를 본다(지형 16.5절).
-        if (state.choice == SectionMaterialChoice::Own &&
-            !(isPolyteOnly ? ownMaterial->polyteShaders : ownMaterial->meshReady)) {
-            state.verdict = RenderMaterialVerdict::Skip;
-            state.reason = isPolyteOnly ? RenderMaterialReason::NoPolyteShaders
-                                        : RenderMaterialReason::NoMeshShaders;
-            state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
-        }
-
-        // 그리는 머티리얼이다(대체면 엔진 기본 머티리얼).
-        const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
-        const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
-        const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
+        const bool substituted = chosen.choice == SectionMaterialChoice::EngineDefault;
+        const RenderMaterialId id = chosen.id;
+        const RenderMaterial* const material = chosen.material;
         SectionState& previous = sections.states[section];
         if (state.verdict != previous.verdict || state.reason != previous.reason ||
             state.choice != previous.choice) {
@@ -1884,6 +1986,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 }
 
 void RenderScene::MarkSectionsChanged(uint32 row) noexcept {
+    virtualTextureRows_.Touch(row);
     if (!sectionsChanged_[row]) {
         sectionsChanged_[row] = true;
         PushReserved(changedSectionRows_, row);
@@ -1911,6 +2014,8 @@ void RenderScene::TakeSkinSlot(uint32 row) noexcept {
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
+    ReleaseVirtualTextureLods(row, meshes, materials);
+    virtualTextureRows_.Remove(row);
     MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {
         meshes.RemoveUser(mesh_[row]);

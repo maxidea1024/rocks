@@ -121,7 +121,7 @@ TEST(Terrain_TexturePatchValues) {
             CHECK(value.SetHeightSource(TerrainPatchSourceKind::TextureAsset));
         }));
         CHECK(isNew == scene.Change([](TerrainTexturePatch& value) noexcept {
-            SoftObjectRef<Texture2D> texture(TerrainAllocator());
+            SoftObjectRef<Texture> texture(TerrainAllocator());
             CHECK(texture.TryAssign(ComponentTexture, StringView()));
             CHECK(value.SetHeightTexture(texture));
             CHECK(value.HeightTexture().asset == ComponentTexture);

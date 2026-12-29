@@ -47,11 +47,12 @@ struct Bench {
     bool Apply(const SceneChangeList& changes = {}) noexcept {
         ++draw.frame;
         RenderTerrainTable& table = draw.scene.Terrains();
-        if (!table.Reserve(changes)) {
+        if (!draw.scene.Reserve(changes)) {
             return false;
         }
 
-        table.Apply(changes, draw.materials.table, draw.gpu);
+        draw.scene.ApplyTerrains(changes, draw.materials.table, draw.gpu);
+        (void)draw.scene.UpdateVirtualTexturePrimitives(true, showsVirtualTexturePrimitives);
         if (!draw.gpu.Update(draw.scene, draw.meshes, draw.frame)) {
             return false;
         }
@@ -65,6 +66,7 @@ struct Bench {
             views[view].view = view == 0 ? FirstView : SecondView;
             views[view].terrainLods = Span<const float>(lods[view], table.LodCellCount());
             views[view].terrainLodBlock = view + 3;
+            views[view].showVirtualTexturePrimitives = showsVirtualTexturePrimitives && view == 0;
         }
 
         return table.LodCellCount() <= 2 &&
@@ -127,6 +129,8 @@ struct Bench {
     float lods[2][2] = {};
     uint32 viewCount = 1;
     bool shadesHits = false;
+    // 첫 view만 가상 텍스처에만 그리는 지형을 보인다.
+    bool showsVirtualTexturePrimitives = false;
     bool ready = false;
 };
 
@@ -256,7 +260,7 @@ TEST(RaySceneTerrain_UpdatesWhenTheTerrainChanges) {
     REQUIRE(bench.Apply());
     CHECK(cache.Updates().IsEmpty());
 
-    // 잃어버린 BLAS는 모양이 그대로여도 다음 요청 때 다시 빌드한다.
+    // 잃어버린 BLAS는 모양이 그대로여도 다시 빌드한다. 목록에 없던 칸은 다음 요청 때 오른다.
     cache.MarkLost(bench.SlotOf(0));
     CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().IsEmpty());
     REQUIRE(bench.Apply());
@@ -456,6 +460,37 @@ TEST(RaySceneTerrain_MasksFollowTheTerrainFlags) {
     removal.terrainRemoves = Span<const RenderTerrainId>(&id, 1);
     REQUIRE(bench.Apply(removal));
     CHECK(bench.instances.Candidates().IsEmpty());
+}
+
+// 가상 텍스처에만 그리는 component는 장면에서 빠진다. 다른 view가 보이라고 해서 남으면 이
+// view에서는 화면에서 나간 광선에만 보이지 않는다(메시와 같다).
+TEST(RaySceneTerrain_VirtualTextureOnlyTerrainLeavesCameraRays) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.viewCount = 2;
+    const RenderVirtualTextureId texture{AssetId{Guid{0x5254, 7}}};
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.castShadow = true;
+    desc.virtualTexture.textures = Span<const RenderVirtualTextureId>(&texture, 1);
+    desc.virtualTexture.mainPass = RenderVirtualTextureMainPass::Never;
+    const RenderTerrainAdd add{Terrain(0), desc};
+    SceneChangeList changes;
+    changes.terrainAdds = Span<const RenderTerrainAdd>(&add, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.instances.Candidates().IsEmpty());
+
+    bench.showsVirtualTexturePrimitives = true;
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK(bench.MaskOf(0) == (SeenMask | ShadowMask));
+    CHECK(bench.MaskOf(1) == ((SeenMask | ShadowMask) & ~uint32{RayMaskCamera}));
+
+    // 숨은 그림자만 드리운다.
+    bench.showsVirtualTexturePrimitives = false;
+    desc.virtualTexture.castHiddenShadow = true;
+    REQUIRE(bench.Change(0, desc));
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK(bench.MaskOf(0) == ShadowMask && bench.MaskOf(1) == ShadowMask);
 }
 
 uint32 IndexAt(const Array<uint8>& bytes, usize index, uint32 indexBytes) noexcept {
