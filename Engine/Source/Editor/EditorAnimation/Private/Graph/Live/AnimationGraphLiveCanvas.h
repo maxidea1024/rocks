@@ -74,9 +74,9 @@ public:
 
 private:
     GraphWireActivity WireActivity(const nodegraph::GraphEdge& edge) noexcept;
-    // pin이 내거나 받는 값이다. 재경유 점과 접은 그래프를 지난다. 프로그램에 없는 값이면 비어
-    // 있다.
-    Optional<AnimationSourceValue> FindPinValue(const GraphPinRef& pin) const noexcept;
+    // pin이 내거나 받는 값을 value에 쓴다. 재경유 점과 접은 그래프를 지난다. 프로그램에 없는
+    // 값이면 비운다. 문서를 읽지 못했으면 거짓이다.
+    bool FindPinValue(const GraphPinRef& pin, Optional<AnimationSourceValue>& value) const noexcept;
 
     Allocator& allocator_;
     GraphTab* tab_ = nullptr;

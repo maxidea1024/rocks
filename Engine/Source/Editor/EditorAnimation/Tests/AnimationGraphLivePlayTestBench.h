@@ -48,7 +48,9 @@ struct LivePlayBench : GraphPreviewBench {
     // 지금 문서를 저장하고 컴파일한 것을 재생한다. 클립은 모두 시험 클립이다. 다른 그래프를 부르는
     // 문서는 재생하지 못한다.
     bool Play() noexcept {
-        return Save() && Settle() && Checker().ErrorCount() == 0 && Load(MakeCompiled()) && Step();
+        // 재생할 에셋은 장면이 도는 프레임에 정해진다. 그 뒤에 자료를 넣는다.
+        return Save() && Settle() && Checker().ErrorCount() == 0 && Step(0.0) &&
+               Load(MakeCompiled()) && Step();
     }
 
     // frames 프레임을 진행하고 화면에 보인다.

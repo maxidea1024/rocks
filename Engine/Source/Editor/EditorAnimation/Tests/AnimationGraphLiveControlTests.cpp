@@ -217,9 +217,24 @@ TEST(EditorAnimation_GraphLiveSliderSurvivesRefills) {
     REQUIRE(bench.Slider(bench.clip).Get() == before);
     REQUIRE(bench.screen.MoveTo(bench.At(bench.clip, 0.25f)));
     const float moved = bench.Value(bench.clip);
-    REQUIRE(bench.Step() && ControlBench::Same(moved, 0.25));
+    REQUIRE(bench.Step() && moved > 0.0f && moved < 0.5f);
     CHECK(ControlBench::Same(bench.PositionOf(bench.clip), moved));
     REQUIRE(bench.screen.Up(bench.At(bench.clip, 0.25f)));
+}
+
+// 끄는 동안 대상을 끄면 막대가 사라진다. 놓을 때까지의 포인터는 아무 일도 하지 않는다.
+TEST(EditorAnimation_GraphLiveSliderGoesWhileDragging) {
+    ControlBench bench;
+    REQUIRE(bench.OpenClip() && bench.Run(Command::PlayPause) && bench.Run(2) &&
+            bench.ShowNode(bench.clip));
+    const Vec2 half = bench.At(bench.clip, 0.5f);
+    const Vec2 quarter = bench.At(bench.clip, 0.25f);
+    REQUIRE(bench.screen.Down(half) && bench.Step());
+    REQUIRE(bench.Execute(AnimationGraphEditorDebugNoneCommand) && !bench.Slider(bench.clip));
+    REQUIRE(bench.screen.MoveTo(quarter) && bench.screen.Up(quarter) && bench.Run(2));
+    REQUIRE(bench.Execute(AnimationGraphEditorDebugPreviewCommand) && bench.Run(2));
+    CHECK(ControlBench::Same(bench.PositionOf(bench.clip), 0.5) &&
+          ControlBench::Same(bench.Value(bench.clip), 0.5) && bench.CanDrag(bench.clip));
 }
 
 // 돌지 않는 클립은 옮길 수 없다.

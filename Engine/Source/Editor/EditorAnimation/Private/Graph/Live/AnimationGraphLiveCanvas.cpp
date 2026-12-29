@@ -119,18 +119,23 @@ AnimationGraphLiveCanvas::WireActivity(const nodegraph::GraphEdge& edge) noexcep
     return live_ != nullptr ? live_->Values().WireActivity(edge) : GraphWireActivity{};
 }
 
-Optional<AnimationSourceValue>
-AnimationGraphLiveCanvas::FindPinValue(const GraphPinRef& pin) const noexcept {
+bool AnimationGraphLiveCanvas::FindPinValue(const GraphPinRef& pin,
+                                            Optional<AnimationSourceValue>& value) const noexcept {
+    value.Reset();
     const AnimationGraphSourceMap* const map = live_->ShownMap();
+    if (map == nullptr) {
+        return true;
+    }
+
     const auto read = live_->Model()->Read();
-    if (map == nullptr || !read) {
-        return {};
+    if (!read) {
+        return false;
     }
 
     const nodegraph::GraphReadView view = read.Value().View();
     const nodegraph::Graph* const graph = view.FindGraph(tab_->Canvas()->Graph());
     if (graph == nullptr) {
-        return {};
+        return true;
     }
 
     nodegraph::GraphEdge edge;
@@ -138,7 +143,7 @@ AnimationGraphLiveCanvas::FindPinValue(const GraphPinRef& pin) const noexcept {
         const nodegraph::GraphEdge* const into =
             AnimationGraphSourceWalk::FindInto(view, *graph, pin.node, pin.pin);
         if (into == nullptr) {
-            return {};
+            return true;
         }
 
         edge = *into;
@@ -150,15 +155,17 @@ AnimationGraphLiveCanvas::FindPinValue(const GraphPinRef& pin) const noexcept {
 
     AnimationGraphSourceWalk walk(allocator_);
     if (!walk.Build(view)) {
-        // 값이 없는 툴팁이 된다.
-        return {};
+        return false;
     }
 
     const AnimationGraphSourceWalk::End end = walk.Follow(*graph, edge);
-    const AnimationSourceValue* const value =
+    const AnimationSourceValue* const found =
         end.node != nullptr ? map->FindValue(end.node->id, end.pin) : nullptr;
-    return value != nullptr ? Optional<AnimationSourceValue>(*value)
-                            : Optional<AnimationSourceValue>();
+    if (found != nullptr) {
+        value = *found;
+    }
+
+    return true;
 }
 
 Text AnimationGraphLiveCanvas::PinToolTip(const GraphPinRef& pin) noexcept {
@@ -168,7 +175,12 @@ Text AnimationGraphLiveCanvas::PinToolTip(const GraphPinRef& pin) noexcept {
     }
 
     if (!valuePin_ || !(*valuePin_ == pin) || valuePlan_ != live_->PlanRevision()) {
-        value_ = FindPinValue(pin);
+        valuePin_.Reset();
+        if (!FindPinValue(pin, value_)) {
+            // 다음 프레임에 다시 읽는다.
+            return {};
+        }
+
         valuePin_ = pin;
         valuePlan_ = live_->PlanRevision();
     }

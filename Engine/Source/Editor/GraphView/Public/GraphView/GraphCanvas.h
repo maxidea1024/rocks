@@ -572,7 +572,7 @@ public:
     //       [this](const GraphPinRef& pin) noexcept { return DescribePin(pin); }));
     void SetPinToolTipSource(PinToolTipSource&& source) noexcept;
     // 떠 있는 핀 툴팁의 글을 다시 묻는다. 글이 자주 바뀌는 쪽(재생 중인 값)이 부른다. 툴팁은 닫히지
-    // 않는다. 떠 있지 않으면 할 일이 없다.
+    // 않는다. 핀에 들어갈 때 비었던 글이 생겼으면 그때부터 툴팁을 단다.
     void RefreshPinToolTip() noexcept;
     // 연결선의 세기를 주는 쪽이다(GraphWireActivity.h). 빈 처리기를 주면 평소 모양이다. 캔버스가
     // 쥔다. 세기가 바뀌면 RefreshWireActivity를 부른다.

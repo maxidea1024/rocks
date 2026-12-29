@@ -187,7 +187,7 @@ TEST(EditorAnimation_GraphDebugTargetCombo) {
     const SharedPtr<ui::Element> menu = bench.MakeMenu(*combo->fill);
     REQUIRE(menu);
     ui::MenuRow* const preview = RowOf(menu, "Preview");
-    ui::MenuRow* const none = RowOf(menu, "No Debug Target");
+    ui::MenuRow* const none = RowOf(menu, "None");
     REQUIRE(preview != nullptr && none != nullptr);
     CHECK(preview->IsChecked() && !none->IsChecked());
     none->Invoke();

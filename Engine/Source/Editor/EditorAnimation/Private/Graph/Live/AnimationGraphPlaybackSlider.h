@@ -73,6 +73,7 @@ private:
 
     void OnMoved(float ratio) noexcept;
     bool CanMove() const noexcept;
+    ToolTipKind WantedToolTip() const noexcept;
     void ShowToolTip() noexcept;
     Text ToolTipText() const noexcept;
     Result<SharedPtr<ui::Element>> MakePlaybackToolTip() noexcept;
@@ -92,7 +93,9 @@ private:
     ToolTipKind toolTipKind_ = ToolTipKind::None;
     // 떠 있는 툴팁의 글이다. 프레임마다 고친다.
     WeakPtr<ui::TextLabel> toolTipLabel_;
-    Text toolTipText_;
+    // 그 글을 만든 재생과 막대의 값이다. 같으면 글을 다시 만들지 않는다.
+    Optional<Playback> toolTipPlayback_;
+    float toolTipValue_ = 0.0f;
 };
 
 } // namespace rocks::editor

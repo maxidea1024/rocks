@@ -167,14 +167,24 @@ void AnimationGraphPlaybackSlider::OnMoved(float ratio) noexcept {
     ShowToolTip();
 }
 
-Text AnimationGraphPlaybackSlider::ToolTipText() const noexcept {
-    using namespace animation_graph_playback_slider;
+AnimationGraphPlaybackSlider::ToolTipKind
+AnimationGraphPlaybackSlider::WantedToolTip() const noexcept {
     if (!playback_ || !(playback_->length > 0.0)) {
-        return {};
+        return ToolTipKind::None;
     }
 
-    if (playback_->followsComposition) {
+    return playback_->followsComposition ? ToolTipKind::FollowsComposition : ToolTipKind::Position;
+}
+
+Text AnimationGraphPlaybackSlider::ToolTipText() const noexcept {
+    using namespace animation_graph_playback_slider;
+    switch (WantedToolTip()) {
+    case ToolTipKind::None:
+        return {};
+    case ToolTipKind::FollowsComposition:
         return Text(CompositionText);
+    case ToolTipKind::Position:
+        break;
     }
 
     const double seconds = static_cast<double>(bar_->GetValue()) * playback_->length;
@@ -189,10 +199,8 @@ Text AnimationGraphPlaybackSlider::ToolTipText() const noexcept {
 }
 
 void AnimationGraphPlaybackSlider::ShowToolTip() noexcept {
-    Text text = ToolTipText();
-    const ToolTipKind kind = text.IsEmpty()                  ? ToolTipKind::None
-                             : playback_->followsComposition ? ToolTipKind::FollowsComposition
-                                                             : ToolTipKind::Position;
+    // 프레임마다 불린다. 글은 떠 있는 툴팁에서 바뀔 때만 만든다.
+    const ToolTipKind kind = WantedToolTip();
     Result<void> shown = Result<void>::Success();
     if (kind != toolTipKind_) {
         // factory가 바뀌면 떠 있는 툴팁이 닫힌다. 글만 바뀔 때는 두고 고친다.
@@ -203,12 +211,14 @@ void AnimationGraphPlaybackSlider::ShowToolTip() noexcept {
                 ? SetToolTipFactory({})
                 : SetToolTipFactory(ToolTipFactory::CreateRaw(
                                         this, &AnimationGraphPlaybackSlider::MakePlaybackToolTip),
-                                    text);
+                                    ToolTipText());
     } else if (const SharedPtr<ui::TextLabel> label = toolTipLabel_.Lock();
-               label && !text.IsIdentical(toolTipText_)) {
+               label && !(toolTipPlayback_ == playback_ && toolTipValue_ == bar_->GetValue())) {
+        const Text text = ToolTipText();
         shown =
             ui::BindPlainLabel(*label, shaper_, ui::BlankIfEmpty(text), ui::ToolTipTextSize(*this));
-        toolTipText_ = Move(text);
+        toolTipPlayback_ = playback_;
+        toolTipValue_ = bar_->GetValue();
     }
 
     if (!shown) {
@@ -222,7 +232,7 @@ void AnimationGraphPlaybackSlider::ShowToolTip() noexcept {
 
 Result<SharedPtr<ui::Element>> AnimationGraphPlaybackSlider::MakePlaybackToolTip() noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
-    Text text = ToolTipText();
+    const Text text = ToolTipText();
     auto label =
         ui::MakePlainLabel(allocator_, shaper_, ui::BlankIfEmpty(text), ui::ToolTipTextSize(*this));
     auto tip = SharedPtr<ui::ToolTip>::TryMake(allocator_, allocator_);
@@ -235,7 +245,8 @@ Result<SharedPtr<ui::Element>> AnimationGraphPlaybackSlider::MakePlaybackToolTip
     }
 
     toolTipLabel_ = WeakPtr<ui::TextLabel>(label.Value());
-    toolTipText_ = Move(text);
+    toolTipPlayback_ = playback_;
+    toolTipValue_ = bar_->GetValue();
     return Made::Success(SharedPtr<ui::Element>(Move(tip.Value())));
 }
 

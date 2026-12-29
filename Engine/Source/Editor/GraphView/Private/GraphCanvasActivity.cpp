@@ -229,6 +229,12 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeWireToolTip() noexcept {
 }
 
 void GraphCanvas::RefreshPinToolTip() noexcept {
+    if (hoveredPin_ && !HasToolTip()) {
+        // 핀에 들어갈 때 비었던 글이 생겼을 수 있다. 여전히 비었으면 그대로다.
+        UpdateToolTip();
+        return;
+    }
+
     const SharedPtr<ui::TextLabel> label = pinToolTipLabel_.Lock();
     if (!label || !hoveredPin_) {
         return;

@@ -160,6 +160,13 @@ TEST(GraphView_CanvasPinToolTips) {
     REQUIRE(bench.MoveTo(input));
     REQUIRE(bench.Wait());
     CHECK(canvas.HoveredPin() && !canvas.HasToolTip() && !bench.IsOpen());
+    canvas.RefreshPinToolTip();
+    CHECK(!canvas.HasToolTip());
+    // 머무는 동안 글이 생기면 포인터를 떼지 않아도 뜬다.
+    bench.input = "Later";
+    canvas.RefreshPinToolTip();
+    REQUIRE(bench.Wait());
+    CHECK(bench.IsOpen() && bench.shaper->LastText() == "Later");
 
     REQUIRE(bench.MoveTo(output));
     REQUIRE(bench.Wait());
