@@ -84,7 +84,7 @@ public:
     void SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     double MaxScrollOffset() const noexcept;
-    // 사용자가 휠로 넘겼을 때 부른다.
+    // 사용자가 휠로 넘겼을 때 부른다. 이 클래스의 처리기는 실행되는 동안에도 빈 것으로 뗄 수 있다.
     void SetOnScrolled(ChangedHandler&& handler) noexcept;
 
     usize SelectedCount() const noexcept;
@@ -196,7 +196,7 @@ private:
     struct MarkerLine {
         TrackItemId id = TrackItemId::None;
         double time = 0;
-        LinearColor color;
+        ColorRef color{};
         // 요소 로컬의 위쪽 끝이다. 줄이 화면 위로 넘어갔으면 0이다.
         float top = 0;
     };

@@ -93,7 +93,7 @@ struct AnimationCompositionBlend {
 
 ## 4.4 섹션과 이벤트의 기준
 
-섹션과 자체 이벤트의 시간은 타임라인 기준 초가 정본이다. UE의 Link Method(Absolute, Relative, Proportional)는 세그먼트를 옮길 때 시간을 어떻게 고칠지 정하는 편집 기능이므로 편집기 전용 필드로 둔다. 런타임은 읽지 않는다. 필드와 계산은 [13.4.3절](13-EditorDetail.ko.md)에 있다.
+섹션과 자체 이벤트의 시간은 타임라인 기준 초가 정본이다. UE의 Link Method(Absolute, Relative, Proportional)는 세그먼트를 옮길 때 시간을 어떻게 고칠지 정하는 편집 기능이므로 편집기 전용 필드로 둔다. 런타임은 읽지 않는다. 필드와 계산은 [13.4.3절](13-EditorDetail/13.04-EditDraft.ko.md)에 있다.
 
 ## 4.5 재생 자료
 

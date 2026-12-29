@@ -2,7 +2,6 @@
 
 #include "AnimationValueRecord.h"
 
-#include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -287,7 +286,7 @@ Result<void> AnimationGraphCompilation::CheckStateValue(uint32 index) noexcept {
     }
 
     // StateSeconds에는 state가 없다.
-    const bool takesState = !(node.type->key == AnimationStateSecondsNodeKey);
+    const bool takesState = ReadsAnimationState(node.type->key);
     auto machineText = reader.Value().ReadText("machine");
     auto stateText =
         takesState ? reader.Value().ReadText("state") : Result<StringView>::Success(StringView());

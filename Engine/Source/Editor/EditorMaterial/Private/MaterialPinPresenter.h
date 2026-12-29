@@ -8,6 +8,7 @@
 #include "NodeTitles/MaterialAssetTitles.h"
 #include "Parameters/MaterialNodeTitleColors.h"
 
+#include <Core/Optional.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <MaterialSchema/MaterialOutputPins.h>

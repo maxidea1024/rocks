@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Base/Compiler.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -14,5 +17,16 @@ struct AnimationGraphAppliedSignature {
     // 동안 살아 있어야 하고 비어 있으면 안 된다.
     const AnimationGraphSignature* signature = nullptr;
 };
+
+// applied에 graph의 것이 있으면 signature의 입력 pose와 파라미터를 그것으로 바꾼다. 없으면
+// 그대로다. 컴파일과 편집기가 같은 서명을 보게 한다.
+//
+// 사용 예:
+//   auto used = UseAppliedAnimationSignature(options.appliedSignatures, called, signature);
+//
+// 오류: 할당 실패.
+ROCKS_ANIMATIONGRAPHTOOLS_API Result<void>
+UseAppliedAnimationSignature(Span<const AnimationGraphAppliedSignature> applied, AssetId graph,
+                             AnimationGraphSignature& signature) noexcept;
 
 } // namespace rocks

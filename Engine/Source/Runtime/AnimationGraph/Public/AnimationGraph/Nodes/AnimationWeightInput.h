@@ -2,9 +2,9 @@
 
 #include <Animation/Composition/BlendEasing.h>
 #include <AnimationGraph/Nodes/AnimationWeightSource.h>
-#include <Base/Guid.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -74,7 +74,11 @@ struct AnimationWeightInput {
                    ShowIf = "source == AnimationWeightSource::Bool")
     BlendEasing easing = BlendEasing::Hermite;
     // easing이 Custom일 때 쓰는 FloatCurveAsset의 id다.
-    ROCKS_PROPERTY() Guid customCurve;
+    ROCKS_PROPERTY(
+        Edit, Category = "Weight", DisplayName = "Custom Blend Curve",
+        AllowedTypes = "rocks::FloatCurveAsset",
+        ShowIf = "source == AnimationWeightSource::Bool && easing == BlendEasing::Custom")
+    AssetId customCurve{};
 };
 
 } // namespace rocks

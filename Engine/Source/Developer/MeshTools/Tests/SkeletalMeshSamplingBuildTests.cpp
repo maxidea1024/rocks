@@ -248,22 +248,24 @@ bool IsSamplingCleared(const SkeletalMeshRenderData& data) noexcept {
     return data.samplingRegions.IsEmpty();
 }
 
-// 영역 여덟을 더한다(아래 Regions 시험의 기대값 차례).
+// 영역 여덟을 더한다(아래 Regions 시험의 기대값 차례): 모두(LOD −1), arm과 자식, arm만, root
+// 자식에서 arm 자식 빼기(+ 넓이 표), 원본 1, 원본 2, 원본 3, 없는 뼈(LOD −1 + 넓이 표). AddRegion이
+// 돌려준 원소 포인터는 다음 더하기에서 배열이 옮겨지면 무효라, 필터는 다 더한 뒤 번호로 단다.
 bool AddEveryRegion(SamplingScene& scene) noexcept {
-    SkeletalMeshSamplingRegion* all = scene.AddRegion(-1);
-    SkeletalMeshSamplingRegion* armTree = scene.AddRegion(0);
-    SkeletalMeshSamplingRegion* armOnly = scene.AddRegion(0);
-    SkeletalMeshSamplingRegion* notArm = scene.AddRegion(0, true);
-    SkeletalMeshSamplingRegion* skipped = scene.AddRegion(1);
-    SkeletalMeshSamplingRegion* last = scene.AddRegion(2);
-    SkeletalMeshSamplingRegion* outside = scene.AddRegion(3);
-    SkeletalMeshSamplingRegion* missing = scene.AddRegion(-1, true);
-    return all && armTree && armOnly && notArm && skipped && last && outside && missing &&
-           scene.AddFilter(*armTree, "arm", true, true) &&
-           scene.AddFilter(*armOnly, "arm", true, false) &&
-           scene.AddFilter(*notArm, "root", true, true) &&
-           scene.AddFilter(*notArm, "arm", false, true) &&
-           scene.AddFilter(*missing, "tail", true, true);
+    constexpr int32 lodIndices[] = {-1, 0, 0, 0, 1, 2, 3, -1};
+    constexpr bool uniform[] = {false, false, false, true, false, false, false, true};
+    for (usize index = 0; index < sizeof(lodIndices) / sizeof(lodIndices[0]); ++index) {
+        if (scene.AddRegion(lodIndices[index], uniform[index]) == nullptr) {
+            return false;
+        }
+    }
+
+    auto& regions = scene.mesh.samplingRegions;
+    return scene.AddFilter(regions[1], "arm", true, true) &&
+           scene.AddFilter(regions[2], "arm", true, false) &&
+           scene.AddFilter(regions[3], "root", true, true) &&
+           scene.AddFilter(regions[3], "arm", false, true) &&
+           scene.AddFilter(regions[7], "tail", true, true);
 }
 
 } // namespace

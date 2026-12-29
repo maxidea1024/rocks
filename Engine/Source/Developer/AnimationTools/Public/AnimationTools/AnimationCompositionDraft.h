@@ -5,6 +5,7 @@
 #include <AnimationTools/AnimationCompositionSegmentIndex.h>
 #include <AnimationTools/AnimationEventDraft.h>
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 
 namespace rocks {
 
@@ -28,11 +29,17 @@ namespace rocks {
 // 스레드: 한 스레드에서만 쓴다. 어느 스레드든 된다.
 class ROCKS_ANIMATIONTOOLS_API AnimationCompositionDraft final {
 public:
+    // 없는 항목의 안쪽 번호다(TrackId, SegmentId, SectionId).
+    static constexpr uint32 NoId = NumericLimits<uint32>::Max();
+
     explicit AnimationCompositionDraft(Allocator& allocator) noexcept;
 
     // 고칠 값을 떠 온다. 앞의 내용은 버린다. 규칙을 어긴 에셋도 읽는다. 고치려고 여는 것이기
     // 때문이다. 오류: frame이 유한한 양수가 아니거나 defaultSection을 쓸 수 없음 InvalidArgument.
     Result<void> Read(const AnimationCompositionDraftInput& input) noexcept;
+    // other의 지금 값을 안쪽 번호까지 그대로 떠 온다. 앞의 내용은 버린다. SlotTracks는 Finish를
+    // 부를 때까지 비어 있다.
+    Result<void> CopyFrom(const AnimationCompositionDraft& other) noexcept;
 
     // ---- 세그먼트(13.4.4절) ----
 
@@ -56,8 +63,9 @@ public:
                              double offset) noexcept;
     // 클립을 처음부터 끝까지 쓰게 한다. 오류: 클립의 길이를 모름 NotReady.
     Result<void> ResetSegmentLength(uint32 track, uint32 segment) noexcept;
-    // 구간, 배율, 반복을 바꾼다. value.clip은 보지 않는다. 오류: 쓸 수 없는 배율이나 반복, 바꾼
-    // 구간이 뒤집혔거나 클립 밖 InvalidArgument.
+    // 구간, 배율, 반복을 바꾼다. value.clip은 보지 않는다. 문제가 있는 에셋을 한 칸씩 고칠 수 있게,
+    // 그대로 둔 칸은 보지 않는다. 구간의 두 끝은 함께 바꿨거나 앞의 구간이 맞았을 때만 순서를 본다.
+    // 오류: 바꾼 값이 쓸 수 없는 배율이나 반복, 클립 밖의 끝, 뒤집힌 구간 InvalidArgument.
     Result<void> SetSegment(uint32 track, uint32 segment,
                             const AnimationCompositionSegment& value) noexcept;
     // 클립만 바꾼다. 전체를 쓰고 있었으면 새 클립도 전체를 쓰고, 아니면 새 클립의 길이로 자른다.
@@ -142,9 +150,38 @@ public:
         return state_.syncSlot;
     }
 
-    // 지금 초안의 값이다. Finish를 기다리지 않는다.
+    // ---- 안쪽 번호 ----
+
+    // 자리가 바뀌어도 같은 항목이면 같은 번호다. 고치기 전과 뒤의 항목을 잇는 데 쓴다. Read는 읽은
+    // 순서로 0부터 준다(세그먼트는 트랙, 세그먼트 순서). 지운 번호를 다시 쓰지 않는다. 종류가
+    // 다르면 번호가 겹친다. 없는 자리면 NoId다.
+    //
+    // 사용 예(고친 뒤에도 같은 세그먼트를 고른다):
+    //   const uint32 id = draft.SegmentId(track, segment);
+    //   (void)draft.MoveSegments(track, segments, offset);
+    //   ... SegmentId가 id인 세그먼트를 찾는다
+    uint32 TrackId(uint32 track) const noexcept;
+    uint32 SegmentId(uint32 track, uint32 segment) const noexcept;
+    uint32 SectionId(uint32 section) const noexcept;
+
+    // ---- 지금 값 ----
+
+    // Finish를 기다리지 않는다.
     uint32 TrackCount() const noexcept {
         return static_cast<uint32>(state_.slots.Size());
+    }
+
+    // 없는 트랙이면 None이다.
+    Name TrackSlot(uint32 track) const noexcept;
+    // 세그먼트의 값이다. clip은 Clips의 번호이고, 없는 클립이면 Clips보다 크다. 없는 자리면
+    // null이다. 다음에 고칠 때까지 산다.
+    const AnimationCompositionSegment* FindSegmentValue(uint32 track,
+                                                        uint32 segment) const noexcept;
+    // TrimSegment가 자를 수 있는지다(NotReady가 아닌지다).
+    bool CanTrimSegment(uint32 track, uint32 segment) const noexcept;
+    // 시작이 가장 이른 섹션이다. 옮길 수 없다. 섹션이 없으면 0이다.
+    uint32 FirstSection() const noexcept {
+        return FirstSection(state_);
     }
 
     // 없는 트랙이면 0이다.
@@ -173,18 +210,29 @@ private:
         explicit State(Allocator& allocator) noexcept;
 
         Result<void> CopyFrom(const State& other) noexcept;
+        // 끝에 더하고 새 번호를 준다. 실패하면 그대로다.
+        Result<void> AddTrack(Name slot) noexcept;
+        Result<void> AddSection(const AnimationCompositionSection& section) noexcept;
 
         Array<AnimationCompositionDraftClip> clips;
         Array<Name> slots;
+        // slots와 짝이 맞는 안쪽 번호다.
+        Array<uint32> trackIds;
         Array<Segment> segments;
         Array<AnimationCompositionSection> sections;
+        // sections와 짝이 맞는 안쪽 번호다.
+        Array<uint32> sectionIds;
         AnimationEventDraft events;
         Array<AnimationCompositionSlotTrack> slotTracks;
         Name syncSlot{};
-        uint32 nextId = 0;
+        uint32 nextTrackId = 0;
+        uint32 nextSegmentId = 0;
+        uint32 nextSectionId = 0;
     };
 
-    // 없으면 segments_의 크기다.
+    // 자를 수 있는 세그먼트인지다. at은 있는 자리다.
+    bool CanTrim(usize at) const noexcept;
+    // 없으면 segments의 크기다.
     usize FindSegment(uint32 track, uint32 segment) const noexcept;
     const AnimationCompositionDraftClip* ClipOf(const State& state,
                                                 const Segment& segment) const noexcept;

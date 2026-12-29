@@ -4,6 +4,7 @@
 #include "AnimationBlendEdits.h"
 #include "AnimationBlendGrid.h"
 #include "AnimationBlendGridView.h"
+#include "AnimationBlendSampleCells.h"
 #include "AnimationBlendSampleText.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -14,6 +15,7 @@
 #include <Input/InputTypes.h>
 #include <Localization/Loc.h>
 #include <UiCore/KeyEvent.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -118,6 +120,8 @@ void AnimationBlendGridCommands::Release() noexcept {
     args_.onNotice.Unbind();
     args_.grid.Reset();
     args_.shaper.Reset();
+    args_.samples.Reset();
+    args_.rowUi = {};
     args_.edits = nullptr;
     args_.shell = nullptr;
     args_.platform = {};
@@ -214,6 +218,10 @@ Result<SharedPtr<ui::Element>> AnimationBlendGridCommands::MakeMenu() noexcept {
     }
 
     ui::MenuBuilder menu(context.Value(), view.Menu());
+    if (menuSample_ && args_.samples) {
+        AddSampleFields(menu, *menuSample_);
+    }
+
     menu.BeginSection(Text(SampleHeading));
     if (menuSample_) {
         if (menuCommands_) {
@@ -232,6 +240,28 @@ Result<SharedPtr<ui::Element>> AnimationBlendGridCommands::MakeMenu() noexcept {
     args_.grid->AddViewOptions(menu);
     auto panel = menu.MakePanel();
     return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
+}
+
+void AnimationBlendGridCommands::AddSampleFields(ui::MenuBuilder& menu, uint32 sample) noexcept {
+    // 옮기거나 복사하면 메뉴를 연 자리의 뜻이 바뀐다. 메뉴를 닫는다.
+    auto panel = args_.samples->MakePanel(
+        sample, allocator_, args_.rowUi,
+        Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+            const SharedPtr<AnimationBlendGridCommands> self = weak.Lock();
+            ui::Application* const app =
+                self && self->args_.grid ? ui::Application::Find(*self->args_.grid) : nullptr;
+            if (app != nullptr) {
+                app->DismissPopups();
+            }
+        }));
+    if (!panel) {
+        Log::Warning(LogEditorAnimation,
+                     "The fields of the blend sample could not be shown: {Error}",
+                     ErrorCodeName(panel.Error()));
+        return;
+    }
+
+    menu.AddWidget(Text(), panel.Value());
 }
 
 void AnimationBlendGridCommands::AddAssetEntry(ui::MenuBuilder& menu, TextLiteral label,

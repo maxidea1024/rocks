@@ -66,6 +66,12 @@ ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureTickPortDesc()
 // "Refresh", 실행 bit에 RefreshInPlace를 더한다(9.13.5절 — 값만 바꾼 User 포트의 제자리 갱신).
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureRefreshPortDesc() noexcept;
 
+// PlumeFixtureIssuePort 서술이다(09.23-Pu8hExternalPortAndIssues.ko.md 9.23.7절): 멤버 핀
+// "Issue", 대상 CPU, 함수 없음, 문제 종류 셋 — 0 Error(고침: fixCount 하나 더함)·1 Warning·
+// 2 Info. 수집 함수는 칸 값대로 낸다(PlumeFixtureIssuePort 주석). 시험이 직접 등록한다.
+ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureIssuePortDesc() noexcept;
+// PlumeFixtureIssuePort가 reportUnknown일 때 내는 서술에 없는 kind다.
+inline constexpr uint32 PlumeFixtureIssueUnknownKind = 9;
 // 이 모듈의 리플렉션 타입(시험 포트들)을 등록한다. Plume 타입이 먼저 등록돼 있어야 한다.
 ROCKS_PLUMETESTFIXTURES_API Result<void>
 RegisterPlumeTestFixturesTypes(ModuleRegistration& registration) noexcept;
