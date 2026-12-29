@@ -1,3 +1,4 @@
+using Rocks.Build;
 using Rocks.Build.Rules;
 
 // NVIDIA DLSS temporal upscaler adapter (Docs/Design/Renderer section 50.7 UP3d). Links the NGX SDK from the NvidiaDlss
@@ -11,4 +12,10 @@ public sealed class NvidiaDlssUpscaler : PluginModuleRules
 
     protected override string[] PrivateDependencies =>
         ["Renderer", "RenderGraph", "RenderBase", "Graphics", "ModuleLoader", "Config", "Core", "NvidiaDlss", "VulkanHeaders"];
+
+    // version.dll reads the file version of nvngx_dlss.dll (Renderer section 50.8a).
+    public override NativeModuleInput Configure(BuildContext context) => base.Configure(context) with
+    {
+        SystemLibraries = context.Platform == NativePlatform.Windows ? ["version"] : []
+    };
 }

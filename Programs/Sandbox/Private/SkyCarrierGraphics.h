@@ -5,6 +5,7 @@
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRefs.h>
 #include <PlatformWindow/Window.h>
 
@@ -125,6 +126,10 @@ public:
     bool IsOffered(rocks::usize option, rocks::usize choice) const noexcept;
     // 이 값의 조건(offeredWhen)을 초안에서 먼저 고른다. 조건이 없으면 아무것도 하지 않는다.
     void StageNeeds(rocks::usize option, rocks::usize choice) noexcept;
+    // 창에 보일 이름을 text에 쓴다. 표의 이름에 이 실행에서만 아는 것을 더한다: 업스케일러의
+    // 버전과, 화면 해상도 그대로 돌리는 품질 모드를 그 업스케일러가 부르는 이름(DLSS는 DLAA)이다.
+    void WriteLabel(rocks::usize option, rocks::usize choice,
+                    rocks::FixedStringBuilder& text) const noexcept;
     // 이 장치에서 쓸 수 없는 값이면 그 이유, 아니면 null이다.
     const char* Blocked(rocks::usize option, rocks::usize choice) const noexcept;
 

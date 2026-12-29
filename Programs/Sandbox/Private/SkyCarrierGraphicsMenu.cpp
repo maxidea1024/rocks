@@ -660,7 +660,10 @@ void SkyCarrierGraphicsMenu::WriteRows() noexcept {
                 value.color = Gold;
             }
 
-            row.value.Write(described.choices[choice].label, Vec2(middle, y), value);
+            char letters[ValueLetters];
+            FixedStringBuilder label{Span<char>(letters)};
+            graphics_.WriteLabel(option, choice, label);
+            row.value.Write(label.View(), Vec2(middle, y), value);
             continue;
         }
 

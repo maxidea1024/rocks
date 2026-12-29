@@ -41,6 +41,7 @@ constexpr StringView RenderPrefix = "render.";
 constexpr StringView QualityPrefix = "quality.";
 constexpr StringView PostPrefix = "post.";
 constexpr StringView UpscalerName = "render.temporal_upscaler";
+constexpr StringView UpscalerQualityName = "render.upscaler_quality";
 constexpr StringView WindowModeName = "window.mode";
 constexpr StringView WindowSizeName = "window.size";
 constexpr StringView MonitorName = "window.monitor";
@@ -107,6 +108,8 @@ constexpr ReflectionMethod ReflectionMethods[] = {
 constexpr StringView RadiaValue = "2";
 // 광선 추적을 고른 값이다(두 표의 자리).
 constexpr StringView RayTracedValue = "3";
+// render.temporal_upscaler의 DLSS다.
+constexpr StringView DlssValue = "2";
 // 화면 공간 반사를 고른 값이다.
 constexpr StringView ScreenReflectionValue = "1";
 // render.ssr.quality의 값 전부다.
@@ -1123,6 +1126,28 @@ void SkyCarrierGraphics::StageNeeds(usize option, usize choice) noexcept {
     }
 }
 
+void SkyCarrierGraphics::WriteLabel(usize option, usize choice,
+                                    FixedStringBuilder& text) const noexcept {
+    const SkyCarrierGraphicsChoice& picked = SkyCarrierGraphicsOptions()[option].choices[choice];
+    // DLSS의 100 % 모드는 이름이 DLAA다. FSR과 XeSS는 표의 이름(Native AA)을 쓴다.
+    StringView value;
+    StringView upscaler;
+    const bool named = FindAssignment(picked, UpscalerName, upscaler);
+    if (!named && FindAssignment(picked, UpscalerQualityName, value) &&
+        CountOf(value) == static_cast<uint32>(render::UpscalerQualityMode::NativeAA) &&
+        WillHold(UpscalerName, DlssValue)) {
+        (void)text.TryAppend("DLAA");
+        return;
+    }
+
+    (void)text.TryAppend(StringView(picked.label));
+    const render::UpscalerVersion version =
+        named ? screen_.Renderer().UpscalerVersionOf(CountOf(upscaler)) : render::UpscalerVersion{};
+    if (version.IsKnown()) {
+        (void)text.TryAppendFormat(" {}.{}.{}", version.major, version.minor, version.patch);
+    }
+}
+
 const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexcept {
     const SkyCarrierGraphicsChoice& picked = SkyCarrierGraphicsOptions()[option].choices[choice];
     StringView value;
@@ -1252,8 +1277,10 @@ void SkyCarrierGraphics::Load() noexcept {
         const auto choices = options[option].choices;
         for (usize index = 0; index < choices.Size(); ++index) {
             // 뽑은 모니터는 고르지 않은 것으로 본다.
-            if (saved.GetString() == StringView(choices[index].label) &&
-                IsConnected(option, index)) {
+            const bool named = saved.GetString() == StringView(choices[index].label) ||
+                               (choices[index].formerLabel[0] != '\0' &&
+                                saved.GetString() == StringView(choices[index].formerLabel));
+            if (named && IsConnected(option, index)) {
                 draft_[option] = static_cast<int32>(index);
             }
         }

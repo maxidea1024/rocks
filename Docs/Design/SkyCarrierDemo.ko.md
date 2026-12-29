@@ -343,7 +343,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | --- | --- |
 | Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
 | FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 미리 보내는 프레임 수(2, 3, 시작은 2), 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
-| Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native, XeSS Native), SMAA 품질, TSR 품질 |
+| Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, DLSS 모델(Auto, DLSS 4의 K, DLSS 4.5의 M·L), 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native AA, XeSS Native AA), SMAA 품질, TSR 품질 |
 | Lighting | 간접광(Off, SVOTI 세 방식, Radia, Ray Traced), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계, Ray Traced), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
 | Ray Tracing | 간접광·반사(Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
@@ -358,7 +358,11 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 - 후처리 값(간접광 방식, 반사 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
 - 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화와 트리플 버퍼는 창 표면을 다시 만들어 바꾼다. 미리 보내는 프레임 수("Pre-Rendered Frames")는 GPU가 아직 끝내지 않은 프레임의 상한이고 다음 프레임부터 바뀐다(RenderBase 5.3절). 이 값이 3일 때 GPU가 더 바빠지는지는 3070 Ti에서 견줘 보고 시작 값을 정한다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
 
-안티에일리어싱의 DLAA, FSR Native, XeSS Native는 외부 업스케일러를 화면 해상도 그대로 돌리는 방식이다(`render.temporal_upscaler`와 `render.upscaler_quality=1`). 업스케일러를 고르면 그 업스케일러가 안티에일리어싱을 맡으므로 이 값들은 업스케일러가 Off일 때 쓴다. 구름 해상도에는 16프레임에 걸쳐 나눠 그리는 방식(`render.volumetric_render_target.mode=2`)을 넣지 않는다. 가까운 구름을 뚫고 나는 장면에서 구름이 길게 끌린다.
+안티에일리어싱의 DLAA, FSR Native AA, XeSS Native AA는 외부 업스케일러를 화면 해상도 그대로 돌리는 방식이다(`render.temporal_upscaler`와 `render.upscaler_quality=1`). 업스케일러를 고르면 그 업스케일러가 안티에일리어싱을 맡으므로 이 값들은 업스케일러가 Off일 때 쓴다. 구름 해상도에는 16프레임에 걸쳐 나눠 그리는 방식(`render.volumetric_render_target.mode=2`)을 넣지 않는다. 가까운 구름을 뚫고 나는 장면에서 구름이 길게 끌린다.
+
+외부 업스케일러의 이름 뒤에는 이 실행에서 읽은 버전을 붙인다(예: `NVIDIA DLSS 310.9.16`, `AMD FSR 3.1.6`). 표에는 적지 않고 렌더러에 묻는다(Renderer 50.8a절). 품질 모드의 Native AA는 DLSS를 고른 동안 DLAA로 보인다: NVIDIA가 부르는 이름이다. 저장하는 파일에는 표의 이름만 쓰고, 이름을 고친 값은 옛 이름도 읽는다(`formerLabel`).
+
+DLSS 모델(`render.dlss.model`)은 DLSS나 DLAA를 고른 동안만 보인다. 시작은 Auto이고 SDK가 품질 모드마다 정한다. DLSS 4.5의 M과 L은 RTX 20·30에서 부담이 커서 기본으로 삼지 않는다.
 
 TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱이고, 렌더 배율이 100 %보다 작으면 업스케일도 한다. 외부 업스케일러와 DLAA도 이 방식 위에서 돌린다: 외부 방식을 쓸 수 없으면 렌더러가 TAA보다 TSR을 먼저 쓴다. TSR 품질은 `quality.anti_aliasing` 묶음이다. Ultra부터 이력을 출력의 두 배 해상도로 쌓는다.
 

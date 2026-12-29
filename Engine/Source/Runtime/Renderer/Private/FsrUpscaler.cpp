@@ -240,6 +240,7 @@ UpscalerCaps FsrUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const noex
     out.needsPreTranslucencyColor = true;
     out.minFraction = FsrMinFraction;
     out.maxFraction = FsrMaxFraction;
+    out.version = FsrUpscalerVersion;
     return out;
 }
 

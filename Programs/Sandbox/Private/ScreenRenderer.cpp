@@ -308,6 +308,7 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         for (uint32 method = 0; method < render::TemporalUpscalerMethodCount; ++method) {
             support |= (upscalers.methods[method].registered ? 1u : 0u) << (2 * method);
             support |= (upscalers.methods[method].supported ? 2u : 0u) << (2 * method);
+            upscalerVersions_[method] = upscalers.methods[method].version;
         }
 
         upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
@@ -348,6 +349,11 @@ ScreenUpscalerSupport ScreenRenderer::UpscalerSupport(uint32 method) const noexc
     }
 
     return (bits & 2u) != 0 ? ScreenUpscalerSupport::Supported : ScreenUpscalerSupport::Unsupported;
+}
+
+render::UpscalerVersion ScreenRenderer::UpscalerVersionOf(uint32 method) const noexcept {
+    return UpscalerSupport(method) == ScreenUpscalerSupport::Missing ? render::UpscalerVersion{}
+                                                                     : upscalerVersions_[method];
 }
 
 bool ScreenRenderer::Supports(ScreenFeature feature) const noexcept {
