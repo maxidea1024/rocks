@@ -17,7 +17,8 @@ namespace rocks::clip_retarget {
 
 namespace {
 
-// 원본의 frame rate 그대로 재생 데이터를 만들고 원본 메시에 묶는다.
+// 원본의 frame rate 그대로 재생 데이터를 만들고 원본 메시에 묶는다. 속성은 리타깃이 쓰지 않으므로
+// 넣지 않는다. 새 클립의 속성은 ClipFields가 그대로 옮긴다.
 Result<void> BuildPlayback(const AnimationClip& clip, const Skeleton& skeleton,
                            const PoseSkeleton& bones, const ClipSource& source,
                            ClipRetargetItem& item, LoadedClip& out) noexcept {
@@ -25,7 +26,6 @@ Result<void> BuildPlayback(const AnimationClip& clip, const Skeleton& skeleton,
     input.source = &source;
     input.curves = clip.source.curves.View();
     input.transformCurves = clip.source.transformCurves.View();
-    input.attributes = clip.source.attributes.View();
     input.skeleton = &skeleton;
     input.targetRate = source.frameRate;
     ClipBuildReport report(out.playback.tracks.GetAllocator());
@@ -36,8 +36,7 @@ Result<void> BuildPlayback(const AnimationClip& clip, const Skeleton& skeleton,
     }
 
     if (!report.warnings.IsEmpty()) {
-        Log::Warning(LogClipRetarget,
-                     "{}: {} tracks or attributes have no bone in the skeleton and are left out",
+        Log::Warning(LogClipRetarget, "{}: {} tracks have no bone in the skeleton and are left out",
                      item.sourcePath.View(), report.warnings.Size());
     }
 

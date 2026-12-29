@@ -50,7 +50,9 @@ ROCKS_ANIMATION_API Result<void> ValidateClipAttributes(Span<const ClipAttribute
 ROCKS_ANIMATION_API Result<void> CopyClipAttributes(Span<const ClipAttributeTrack> attributes,
                                                     Array<ClipAttributeTrack>& out) noexcept;
 
-// 저장 형태를 재생 형태로 바꿔 out의 뒤에 붙인다. 키는 그대로다. 할당에 실패하면 out에 앞부분이
+// 저장 형태를 재생 형태로 바꿔 out의 뒤에 붙인다. 키는 그대로다. 글은 out의 할당기로 만들고 out이
+// 사라진 뒤에도 pose에 남을 수 있다. 그래서 그 할당기는 그보다 오래 살고 어느 스레드에서나 쓸 수
+// 있어야 한다. 할당에 실패하면 out에 앞부분이
 // 남을 수 있다. 계약: attributes는 ValidateClipAttributes를 통과했다.
 ROCKS_ANIMATION_API Result<void>
 ReadClipPlaybackAttributes(Span<const ClipAttributeTrack> attributes,
@@ -61,7 +63,8 @@ ROCKS_ANIMATION_API Result<void>
 WriteClipPlaybackAttributes(Span<const ClipPlaybackAttribute> attributes,
                             Array<ClipAttributeTrack>& out) noexcept;
 
-// 이어지는 같은 값의 가운데 키를 뺀다. 모두 같으면 첫 키만 남긴다. 평가한 값은 그대로다.
+// 이어지는 같은 값의 가운데 키를 뺀다. 모두 같으면 첫 키만 남긴다. 평가한 값은 그대로다. 다만
+// 회전은 키 사이에서만 정규화하므로 길이가 정확히 1이 아닌 회전은 그만큼 다를 수 있다.
 ROCKS_ANIMATION_API void FoldClipAttributeKeys(ClipPlaybackAttribute& attribute) noexcept;
 
 } // namespace rocks

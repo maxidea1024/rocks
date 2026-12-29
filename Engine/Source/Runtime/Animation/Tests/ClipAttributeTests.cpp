@@ -185,6 +185,14 @@ TEST(ClipAttributes_RefuseBrokenTracks) {
     expect(
         3, [](Track& track) noexcept { track.numbers[3] = 1.1f; },
         ClipIssue::AttributeRotationNotNormalized, 0);
+    // 회전은 키마다 본다.
+    expect(
+        3,
+        [](Track& track) noexcept {
+            (void)track.times.TryPushBack(0.5f);
+            (void)Append(track.numbers, {0.0f, 0.0f, 0.0f, 1.1f});
+        },
+        ClipIssue::AttributeRotationNotNormalized, 1);
     // 변환에서는 회전의 자리만 본다. 이동과 크기는 무엇이든 된다.
     expect(
         4, [](Track& track) noexcept { track.numbers[6] = 0.5f; },
@@ -248,6 +256,27 @@ TEST(ClipAttributes_AcceptTheLastKeyOfEveryLength) {
     }
 
     CHECK(hasLonger);
+}
+
+TEST(ClipAttributes_AcceptTheLimits) {
+    AttributeFixture fixture;
+    REQUIRE(fixture.ready);
+    Array<ClipAttributeTrack> attributes(fixture.allocator);
+    REQUIRE(FillAttributes(fixture.names, attributes));
+    String text(fixture.allocator);
+    for (uint32 at = 0; at < ClipMaxAttributeTextBytes; ++at) {
+        REQUIRE(text.TryAppend("a"));
+    }
+
+    attributes[5].texts[1] = Move(text);
+    ClipAttributeTrack& step = attributes[1];
+    step.times.Clear();
+    for (uint32 key = 0; key <= ClipMaxFrames; ++key) {
+        REQUIRE(step.times.TryPushBack(static_cast<float>(key)));
+    }
+
+    REQUIRE(step.integers.TryResize(ClipMaxFrames + 1));
+    CHECK(ValidateClipAttributes(attributes.View(), static_cast<double>(ClipMaxFrames)));
 }
 
 TEST(ClipAttributes_ComeBackFromPlayback) {

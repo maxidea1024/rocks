@@ -322,6 +322,30 @@ TEST(ClipRetargetBatch_ReportsTheDroppedTransformCurves) {
     CHECK(plan.items[0].droppedTransformCurves == 1);
 }
 
+// 규칙을 어긴 속성은 그 클립의 실패로 알린다.
+TEST(ClipRetargetBatch_ReportsBrokenAttributes) {
+    using namespace clip_retarget_batch_tests_file;
+    ClipRetargetBatchScene scene("clip-batch-attributes");
+    AnimationClip* const source = scene.AddClip("Walk");
+    REQUIRE(scene.ready);
+    // 키는 셋인데 값은 하나다.
+    ClipAttributeTrack broken(scene.Memory());
+    broken.bone = scene.assets.Intern("root");
+    broken.name = scene.assets.Intern("Glow");
+    REQUIRE(broken.times.TryPushBack(0.0f) && broken.times.TryPushBack(0.01f) &&
+            broken.times.TryPushBack(0.02f) && broken.numbers.TryPushBack(1.0f));
+    REQUIRE(source->source.attributes.TryPushBack(Move(broken)));
+    scene.Write();
+    REQUIRE(scene.ready);
+    ClipRetargetProject project(scene);
+    ClipRetargetPlan plan(scene.Memory());
+    const AssetId clips[] = {scene.Id("Walk")};
+    (void)RunAll(project, scene.Request(clips), plan);
+    REQUIRE(plan.items.Size() == 1);
+    CHECK(plan.items[0].diagnostic.code == AssetDiagnosticCode::InvalidClipData);
+    CHECK(plan.items[0].diagnostic.asset == scene.Id("Walk"));
+}
+
 // 커브를 모두 복사하고, 이름을 바꾸는 표가 같은 이름의 원본을 이긴다.
 TEST(ClipRetargetBatch_RenamesTheCurves) {
     using namespace clip_retarget_batch_tests_file;

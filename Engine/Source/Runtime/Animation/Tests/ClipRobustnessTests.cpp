@@ -37,7 +37,19 @@ bool FillFullClip(asset_test::AssetEnv& env, AnimationClip& clip, MemoryBulkSour
     }
 
     if (!MakeCurve(env.names, "Blink", blink) || !clip.source.curves.TryPushBack(Move(blink)) ||
-        !clip.source.transformCurves.TryPushBack(Move(layer))) {
+        !clip.source.transformCurves.TryPushBack(Move(layer)) ||
+        !AddFloatAttribute(env.names, "root", "Glow", 1.0f, clip.source.attributes)) {
+        return false;
+    }
+
+    ClipAttributeTrack note(env.allocator);
+    String text(env.allocator);
+    note.bone = Intern(env.names, "hand_l");
+    note.name = Intern(env.names, "Note");
+    note.type = AnimationAttributeType::Text;
+    if (!text.TryAssign("a note long enough to need its own allocation") ||
+        !note.times.TryPushBack(0.5f) || !note.texts.TryPushBack(Move(text)) ||
+        !clip.source.attributes.TryPushBack(Move(note))) {
         return false;
     }
 
@@ -48,6 +60,7 @@ bool FillFullClip(asset_test::AssetEnv& env, AnimationClip& clip, MemoryBulkSour
 
     ClipBuildInput input;
     input.source = &source;
+    input.attributes = clip.source.attributes.View();
     input.curves = clip.source.curves.View();
     input.transformCurves = clip.source.transformCurves.View();
     input.skeleton = &skeleton;

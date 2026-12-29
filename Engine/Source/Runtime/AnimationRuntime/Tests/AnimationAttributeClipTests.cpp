@@ -159,6 +159,39 @@ TEST(AnimationAttributeClip_ReadsBetweenKeys) {
     CHECK(read(100.0) == -1.0f);
 }
 
+// 키의 바로 옆에서도 값이 기본값 쪽으로 새지 않는다.
+TEST(AnimationAttributeClip_StaysLinearNextToKeys) {
+    ClipAttributeScene scene;
+    scene.Add(scene.playback, "root", "Far", AnimationAttributeType::Float, {0.0f, 2.0f, 4.0f},
+              {1.0e5f, 1.0e5f, 0.0f});
+    REQUIRE(scene.Bind({Root}));
+    for (const double seconds : {1.0e-5, 1.8e-5, 1.0, 1.99999, 2.0}) {
+        const AnimationAttributeValue* value =
+            scene.At(seconds, Root, "Far", AnimationAttributeType::Float);
+        REQUIRE(value != nullptr);
+        CHECK(value->Get<float>() == 1.0e5f);
+    }
+}
+
+// 키의 시각은 float이다. 클립의 끝을 double 길이로 물어도 끝 키의 값이다.
+TEST(AnimationAttributeClip_ReachesTheLastKeyOfEveryLength) {
+    ClipAttributeScene scene;
+    ClipPlaybackAttribute& step =
+        scene.Add(scene.playback, "root", "Step", AnimationAttributeType::Int, {0.0f, 1.0f});
+    REQUIRE(step.integers.TryPushBack(3) && step.integers.TryPushBack(8));
+    scene.playback.sampleRate = FrameRate::TryCreate(30, 1).Value();
+    REQUIRE(scene.Bind({Root}));
+    for (uint32 frames = 1; frames <= 300; ++frames) {
+        scene.playback.sampleCount = frames + 1;
+        const double length = scene.playback.Length();
+        scene.playback.attributes[0].times[1] = static_cast<float>(length);
+        const AnimationAttributeValue* value =
+            scene.At(length, Root, "Step", AnimationAttributeType::Int);
+        REQUIRE(value != nullptr);
+        CHECK(value->Get<int32>() == 8);
+    }
+}
+
 TEST(AnimationAttributeClip_ReadsEveryType) {
     ClipAttributeScene scene;
     ClipPlaybackAttribute& step =
@@ -280,10 +313,10 @@ TEST(AnimationAttributeClip_SubtractsTheBase) {
     CHECK(Near(glow(scene.Input(AdditiveBasePose::Scaled), 2.0), 4.0f - 1.0f, Tolerance));
     // pose와 같은 기준 시각을 쓴다(UE의 키 수 비율).
     CHECK(Near(glow(scene.Input(AdditiveBasePose::Frame, 0), 2.0), 4.0f, Tolerance));
-    const float frame = glow(scene.Input(AdditiveBasePose::Frame, 2), 2.0);
-    CHECK(frame < 4.0f && frame >= 2.0f);
+    CHECK(Near(glow(scene.Input(AdditiveBasePose::Frame, 2), 2.0), 4.0f - 4.0f / 3.0f, Tolerance));
     CHECK(Near(glow(scene.Input(AdditiveBasePose::LocalFrame, 0), 3.0), 6.0f, Tolerance));
-    CHECK(glow(scene.Input(AdditiveBasePose::LocalFrame, 4), 3.0) < 6.0f);
+    // 프레임 / 키 수의 비율이다. 4 / 5 × 4초 = 3.2초에 6.4다.
+    CHECK(Near(glow(scene.Input(AdditiveBasePose::LocalFrame, 4), 3.0), 6.0f - 6.4f, Tolerance));
 
     // 클립에 있는 것만 나온다. 기준에 없으면 값 그대로이고 글도 그대로다.
     evaluate(scene.Input(AdditiveBasePose::Frame, 0), 2.0);
