@@ -124,7 +124,8 @@
 | 화면 시험에서 누른 자리에 아무 일도 없거나, 단추를 누르는 시험이 프로그램을 끝내거나, Details가 "The selected nodes could not be shown in Details (NotFound)"를 남긴다 | 7.38 |
 | `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다 | 7.44 |
 | 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다 | 7.45 |
-| 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.50 |
+| 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
+| 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.51 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -861,7 +862,16 @@
 - **확인한 방법:** EditorTests의 필터 463개가 모두 종료 코드 1이었다. 고친 뒤 같은 필터가 모두 0이다.
 - **고침:** 값을 돌려주는 함수로 바꾼다. `AnimationBlendEditsTests.cpp`의 `MoveLabel()`이 그 예다.
 
-### 7.50 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다
+### 7.50 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`로, 조명 굽기가 `IGN017 ... CorruptData`로 실패한다
+
+- **증상:** 방금 빌드한 RocksStrata의 self-test에서 셰이더 컴파일이 모두 `BadInputFile`(invalid format definition)로 끝난다. 조명 굽기는 "The lighting worker could not read the scene file (CorruptData)"로 실패한다.
+- **조건:** 같은 `out`에 출력 폴더를 정한 빌드(`--output`, `NativeOutput`)와 정하지 않은 빌드를 섞어 썼다.
+- **원인:** 옛 워커가 실행됐다. 워커는 출력 폴더를 정하지 않으면 `dotnet-windows-shadercompileworker-development`에, 정하면 `<그 폴더>-shadercompileworker`에 지어진다. 찾는 쪽은 앞의 것을 먼저 보았다. 그래서 새 워커가 있어도 이틀 전 워커가 옛 형식으로 읽었다.
+- **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
+- **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
+- **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
+
+### 7.51 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다
 
 - **증상:** `GetSubsystem<T>()`가 EngineModular나 RocksStrata에서만 `nullptr`이다. EngineTests는 통과한다. 예: 메시가 덮어쓴 머티리얼의 물리 재질이 비어 `MeshMaterial_OverrideResolvesThroughLoader`가 실패했다.
 - **원인:** 타입의 번호를 템플릿 안의 전역 주소로 정한다. DLL마다 그 전역이 따로 있어 같은 타입의 번호가 달라진다.

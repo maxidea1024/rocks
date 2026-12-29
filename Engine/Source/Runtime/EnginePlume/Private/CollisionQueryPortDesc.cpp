@@ -250,7 +250,9 @@ constexpr PlumePortClassDesc CollisionQueryDesc{
     .instanceDataSize = static_cast<uint32>(sizeof(CollisionQueryPortInstanceData)),
     .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
                PlumePortRuntimeFlags::FrameEnd,
-    .classFlags = PlumePortClassFlags::None};
+    .classFlags = PlumePortClassFlags::None,
+    .issueKinds = {},
+    .collectIssues = nullptr};
 
 } // namespace
 
