@@ -874,10 +874,17 @@ TEST(OutlinerModel_HidesEmptyFolders) {
     REQUIRE(model.SetFilter({}).IsOk());
 
     // 방금 만든 폴더는 비어 있어도 조상과 함께 보인다. 다시 만들어도 그대로다.
-    model.KeepFolder(Box);
+    const Guid kept[] = {Box};
+    REQUIRE(model.KeepFolders(kept).IsOk());
     REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.RootCount() == 2u);
     CHECK(shown(Attic) && shown(Box));
+
+    // 여럿을 정할 수 있고 앞에 정한 것은 잊는다.
+    const Guid other[] = {Attic, House};
+    REQUIRE(model.KeepFolders(other).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    CHECK(shown(Attic) && !shown(Box));
 
     REQUIRE(model.SetHideEmptyFolders(true).IsOk());
     CHECK(!shown(Attic) && !shown(Box));

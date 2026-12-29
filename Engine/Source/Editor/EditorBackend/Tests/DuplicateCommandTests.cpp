@@ -538,10 +538,11 @@ TEST(WorldCommands_DuplicateRejections) {
           CommandStatus::Rejected);
     CHECK(unchanged());
 
-    // Actor를 빌린 동안에는 만들 수 없다.
-    auto borrowed = world.With<Actor>(refusing, [&](Actor&) noexcept { return run(one); });
-    REQUIRE(borrowed);
-    CHECK(!borrowed.Value().IsSuccess());
+    // 다른 끌기가 문서를 잡고 있는 동안에는 받지 않는다.
+    REQUIRE(fixture.History().BeginExclusiveInteraction().IsOk());
+    const CommandResult busy = run(one);
+    CHECK(busy.status == CommandStatus::Rejected && busy.issue == CommandIssue::Busy);
+    fixture.History().EndExclusiveInteraction();
     CHECK(unchanged());
 }
 

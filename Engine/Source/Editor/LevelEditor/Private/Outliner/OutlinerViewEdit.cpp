@@ -539,13 +539,10 @@ Result<void> OutlinerView::BuildCommands() noexcept {
              }),
              .deleteSelection =
                  Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
-             .canDuplicate = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->AllowsStructure() && LevelDuplication::CanRun(self->Target());
-             }),
-             .duplicateSelection = Delegate<void()>::CreateLambda([self]() noexcept {
-                 DuplicateLevelSelection(self->allocator_, self->worldSource_, self->viewports_,
-                                         self->notifications_);
-             })});
+             .canDuplicate = Delegate<bool()>::CreateLambda(
+                 [self]() noexcept { return self->CanDuplicateSelection(); }),
+             .duplicateSelection = Delegate<void()>::CreateLambda(
+                 [self]() noexcept { self->DuplicateSelection(); })});
         mapped = edits_.Map(*list.Value(), *generic);
     }
 

@@ -6,7 +6,7 @@
 
 레벨에서 고른 Actor를 복제하는 화면 쪽 설계다. 복제하고 기록하는 일은 [59장](59-ActorDuplicate.ko.md) `DuplicateActorsRecorded`가 한다. 편집 명령을 편집 모드에 먼저 묻는 규칙은 [51장](51-EditorModes.ko.md) STD336, gizmo 끌기는 [42장](42-LevelViewportEditing.ko.md) 42.8절이다.
 
-상태: 개정 2(2026-12-29 — DC1 구현, 빌드 전). 검증에서 바뀐 것은 61.9절에 있다.
+상태: 개정 3(2026-12-29 — DC1, DC2 구현, 빌드 전). 검증에서 바뀐 것은 61.9절에 있다.
 
 ### 61.1 확인한 UE 5.8 사실
 
@@ -128,11 +128,11 @@ public:
 
 **폴더(DC2).** `ActorFolders::Duplicate(target, revision, folders, copies, created)`가 새 폴더를 만들고 사본을 옮긴다.
 
-- 새 이름은 폴더 이름의 번호 규칙(`UniqueFolderName`)이다. 고른 폴더의 부모도 골랐으면 새 부모 아래에 둔다.
+- 새 이름은 폴더 이름의 번호 규칙(`UniqueFolderName`)이다. 고른 폴더의 부모도 골랐으면 새 부모 아래에 같은 이름으로 둔다.
 - 옮기는 사본은 `target.level`에 있고, 폴더가 고른 폴더이고, 붙어 있지 않은 것이다. 붙어 있는 사본은 부모를 따른다(STD291). 다른 레벨의 사본은 그대로 둔다. 폴더 id는 레벨 안에서만 뜻이 있다.
 - 폴더 수 상한은 쓰기 전에 본다.
-- Outliner의 Duplicate는 `CanRun`이거나, 폴더를 골랐고 레벨 스크립트도 컴포넌트도 고르지 않았을 때 켜진다. 고른 Actor가 없으면 빈 폴더만 만든다.
-- 범위 하나 안에서 Actor를 복제한 뒤 폴더를 만든다. 줄을 다시 만든 뒤 새 폴더의 줄을 사본의 줄과 함께 고른다. 폴더 하나를 고르고 이름 편집을 여는 지금의 길(`RunPendingFolder`)과 따로 둔다.
+- Outliner의 Duplicate는 `CanRun`이거나, 폴더를 골랐고 레벨 스크립트도 컴포넌트도 고르지 않았을 때 켜진다. 고른 Actor가 없거나 모두 복제할 수 없으면 빈 폴더만 만들고 문서의 선택을 비운다. 제목은 Actor를 골랐으면 "Duplicate Actors", 폴더만 골랐으면 "Duplicate Folders"다.
+- 범위 하나 안에서 Actor를 복제한 뒤 폴더를 만든다. 줄을 다시 만든 뒤 원래 폴더의 고름을 풀고 새 폴더의 줄을 사본의 줄과 함께 고른다. 검색에 빠진 새 폴더는 고르지 않는다. 빈 폴더를 감추고 있어도 새 폴더는 보인다(`OutlinerModel::KeepFolders`). 폴더 하나를 고르고 이름 편집을 여는 지금의 길(`RunPendingFolder`)과 따로 둔다.
 - 폴더 메뉴에 "Duplicate Hierarchy"를 더한다. 고른 폴더의 하위 폴더와 안의 Actor(부착 자손 포함)를 모두 모아 복제한다. 범위의 제목은 "Duplicate Folders Hierarchy"다. 검색이나 접힘과 관계없이 World와 폴더 트리에서 모은다. 그래서 선택을 먼저 바꾸지 않는다.
 
 **Alt 끌기(DC3).** `LevelViewportGizmo`가 한다.
@@ -162,7 +162,8 @@ UE는 복제를 편집 모드에 알린다(`ActorsDuplicatedNotify`). 듣는 모
 | `LevelDuplication_*` | 켜짐(빈 선택, 컴포넌트, 레벨 스크립트, Tryout), 거부된 것을 빼고 진행, 모두 거부, 까닭마다의 글, 여럿의 글 |
 | `LevelDuplicateOffset_*` | 보기 종류 일곱과 viewport 없음 |
 | `LevelEditCommands_*` | Duplicate가 지우지 않음, 모드가 `Skip`, `Process`, `Halt`일 때, gizmo를 끄는 동안, Tryout 중 |
-| `ActorFolders_Duplicate*` | 빈 폴더, 이름 번호, 부모와 하위 폴더를 함께, 부모만, 부착 자식, 다른 레벨의 사본, 폴더 수 상한, undo |
+| `ActorFolders_Duplicate*` | 빈 폴더, 이름 번호, 부모와 하위 폴더를 함께, 부모만, 부착 자식, 다른 레벨의 사본, 부모가 다른 같은 이름, undo. 폴더 수 상한(65,536)은 Debug에서 폴더를 채우는 데 오래 걸려 시험하지 않는다 |
+| `OutlinerFolderActions_Duplicate*` | Actor와 폴더가 기록 하나, 사본의 폴더와 선택, 폴더만, 모두 거부, 실패하면 아무것도 남지 않음 |
 | `LevelViewportGizmo_AltDrag*` | 문턱 전에는 아무것도 바뀌지 않고 기록도 없음, 원래 것은 제자리, undo 하나로 사본이 사라지고 redo가 옮긴 자리로 되살림, 제자리로 돌아와도 사본이 남음, 부착 자식을 함께 고름, 회전과 크기 부위와 Ctrl+Alt는 받지 않음, 컴포넌트를 골랐을 때, 복제 실패와 그 뒤의 쓰기 실패, 끄는 중의 Alt(기록 둘), 움직이기 전의 Alt, capture를 잃음 |
 | self-test | Ctrl+D와 주 메뉴, 문맥 메뉴의 화면, 거부 알림의 화면, 폴더와 함께 복제한 Outliner, 검색 중의 Duplicate Hierarchy, Alt 끌기 전후. Asset Browser의 Ctrl+D는 레벨을 바꾸지 않음 |
 

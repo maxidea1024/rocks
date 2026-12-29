@@ -329,6 +329,12 @@ public:
     // 고른 폴더 하나 안에 빈 폴더를 만든다(이름 편집까지 — UE CreateSubFolder). 폴더 하나만 고른
     // 것이 아니면 아무것도 하지 않는다.
     void CreateSubfolder() noexcept;
+    // 고른 Actor와 폴더를 복제하고 새것을 고른다(Duplicate 명령 — Docs/Design/RocksStrata/
+    // 61-DuplicateCommand.ko.md 61.6절, 기록 하나). 폴더 안의 고르지 않은 것은 복제하지 않는다.
+    void DuplicateSelection() noexcept;
+    // 고른 폴더 하나를 안의 폴더와 Actor까지 모두 복제한다(검색에 빠진 것도 — UE Duplicate
+    // Hierarchy). 폴더 하나만 고른 것이 아니면 아무것도 하지 않는다.
+    void DuplicateFolderHierarchy() noexcept;
     // Create Folder 단추와 그 오른쪽 설정 단추다(self-test).
     ui::Button* CreateFolderButton() const noexcept;
     ui::MenuAnchor* SettingsButton() const noexcept;
@@ -559,6 +565,15 @@ private:
     void ShowCreatedFolder(const CommandResult& result, const Guid& created) noexcept;
     // 만든 폴더 고르기·이름 편집이 걸려 있으면 한다(다시 만든 뒤 — 프레임 일·FlushRebuild).
     void RunPendingFolder() noexcept;
+    // Duplicate를 실행할 수 있는 상태인지다(Actor나 폴더를 골랐고 레벨 스크립트·컴포넌트는 고르지
+    // 않았다 — OutlinerViewDuplicate.cpp).
+    bool CanDuplicateSelection() const noexcept;
+    // folders와 actors를 title 기록 하나로 복제하고 거부를 알린다.
+    void DuplicateItems(Span<const Guid> folders, Span<const ObjectHandle> actors,
+                        StringView title) noexcept;
+    // 복제한 폴더 고르기가 걸려 있으면 한다(다시 만든 뒤 — 프레임 일·FlushRebuild). 사본의 줄은
+    // 고른 채로 둔다. 이름 편집은 열지 않는다. 검색에 빠진 폴더는 고르지 않는다.
+    void RunPendingDuplicates() noexcept;
     // 도구 줄의 Create Folder 단추를 만든다.
     Result<SharedPtr<ui::Button>> MakeCreateFolderButton() noexcept;
     // 도구 줄의 설정 단추와 그 메뉴다(46.6절 — OutlinerViewSettings.cpp).
@@ -633,6 +648,11 @@ private:
     // 레벨에서 부르고, 끝나면 폴더가 없고 같은 부착에 child 하나를 고른 상태로 둔다.
     bool CheckFolders(ObjectHandle parent, ObjectHandle child,
                       const PanelSelfCheckContext& context) noexcept;
+    // 폴더 복제 검사다(61.8절 — OutlinerViewDuplicateSelfTest.cpp). outer 안에 parent와 폴더
+    // inner가 있고 inner 안에 child가 있는 레벨에서 부른다. 끝나면 폴더와 Actor는 그대로이고
+    // child 하나를 고른 상태다.
+    bool CheckFolderDuplicate(const Guid& outer, const Guid& inner, ObjectHandle parent,
+                              ObjectHandle child, const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
@@ -708,6 +728,8 @@ private:
     Optional<uint64> pendingRename_;
     // 다음 다시 만들기 뒤 고르고 이름 편집을 열 새 폴더다.
     Optional<Guid> pendingFolder_;
+    // 다음 다시 만들기 뒤 사본과 함께 고를 새 폴더다.
+    Array<Guid> pendingDuplicates_;
     // 끄는 것이 머무는 접힌 폴더와 펼칠 때까지의 타이머다.
     Optional<uint64> hoverExpand_;
     SharedPtr<ui::UiTimer> hoverTimer_;

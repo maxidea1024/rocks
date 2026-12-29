@@ -7,6 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -70,7 +71,7 @@ public:
 
 // 편집 World 하나와 그 문서, 명령이다(소멸: 문서 표 해제 → 문서 → World → 등록).
 struct Fixture {
-    explicit Fixture(WorldKind kind = WorldKind::Editor) noexcept
+    Fixture() noexcept
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), structure(allocator, documents) {
         registered = RegisterWorldTypes(modules).IsOk();
@@ -84,7 +85,7 @@ struct Fixture {
         desc.name = "LevelDuplication";
         desc.context = {0x4C44554Cull, 1u};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = kind;
+        desc.kind = WorldKind::Editor;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return;
@@ -207,14 +208,28 @@ TEST(LevelDuplication_CanRun) {
     CHECK(!LevelDuplication::CanRun(fixture.Target()));
 }
 
-// 도는 게임의 World에서는 구조를 바꾸지 않는다.
+// 문이 있는 문서(도는 게임의 World — 54장 STD373)에서는 구조를 바꾸지 않는다.
 TEST(LevelDuplication_GameWorldIsOff) {
-    Fixture fixture(WorldKind::Tryout);
+    class OpenGate final : public editor::EditDocumentGate {
+    public:
+        Result<void> Enter() noexcept override {
+            return Result<void>::Success();
+        }
+
+        void Leave() noexcept override {
+        }
+    };
+
+    OpenGate gate;
+    Fixture fixture;
     REQUIRE(fixture.Start());
     const ObjectHandle actor = fixture.Spawn("Box");
     const ObjectHandle one[] = {actor};
     REQUIRE(fixture.Select(one));
+    CHECK(LevelDuplication::CanRun(fixture.Target()));
+    fixture.document->SetGate(&gate);
     CHECK(!LevelDuplication::CanRun(fixture.Target()));
+    fixture.document->SetGate(nullptr);
 }
 
 // 복제할 수 없는 것은 빼고 나머지를 복제해 고른다. 모두 뺐으면 아무것도 바꾸지 않는다.

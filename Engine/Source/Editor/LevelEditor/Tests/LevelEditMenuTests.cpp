@@ -176,31 +176,35 @@ TEST(LevelEditMenu_RunsLevelCommands) {
     context.notifications = &window.notifications;
     ViewportPanelTryout tryout;
     context.tryout = &tryout;
-    REQUIRE(window.Fill(menus, &context));
+    // 줄은 메뉴를 열 때 켜짐을 정하므로 상태를 바꿀 때마다 다시 채운다.
+    const auto enabled = [&](bool expected) noexcept {
+        return window.Fill(menus, &context) && window.rowCount == 2 &&
+               window.rows[0]->IsEnabled() == expected && window.rows[1]->IsEnabled() == expected;
+    };
+    CHECK(enabled(false));
     REQUIRE(window.rowCount == 2);
-    ui::MenuRow& duplicate = *window.rows[0];
-    ui::MenuRow& remove = *window.rows[1];
-    CHECK(duplicate.LabelText() == "Duplicate" && remove.LabelText() == "Delete");
-    CHECK(!duplicate.IsEnabled() && !remove.IsEnabled());
+    CHECK(window.rows[0]->LabelText() == "Duplicate" && window.rows[1]->LabelText() == "Delete");
 
     const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
     const CommandResult placed =
         OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
                                     ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
     REQUIRE(placed.IsSuccess());
-    CHECK(duplicate.IsEnabled() && remove.IsEnabled());
+    CHECK(enabled(true));
     tryout.inProgress = true;
-    CHECK(!duplicate.IsEnabled() && !remove.IsEnabled());
+    CHECK(enabled(false));
     tryout.inProgress = false;
     // 모드에 먼저 묻는다.
     REQUIRE(modes.Activate("A"));
     script.editState = EditorModeEditState::Halt;
-    CHECK(!duplicate.IsEnabled() && !remove.IsEnabled());
+    CHECK(enabled(false));
     REQUIRE(modes.Activate(SelectionModeId));
+    CHECK(enabled(true));
 
     World* world = scene.levels->GetWorld();
     SelectionSet& selection = scene.levels->Document()->Selection();
-    MenuWindow::Press(duplicate);
+    REQUIRE(window.rowCount == 2);
+    MenuWindow::Press(*window.rows[0]);
     REQUIRE(selection.Elements().Size() == 1);
     const ObjectHandle copy = selection.Elements()[0];
     CHECK(copy != placed.created && world->HasActor(copy));
@@ -253,11 +257,18 @@ TEST(LevelDuplication_Notices) {
     REQUIRE(window.list->Count() == 2);
     CHECK(last() == "2 actors were not duplicated");
 
-    result.status = CommandStatus::Failed;
+    // 하나면 이름과 까닭을 말한다.
+    result.status = CommandStatus::Success;
     result.issue = CommandIssue::None;
+    const Span<const ActorDuplicateRefused> single(refused, 1);
+    NotifyDuplication(&window.notifications, env.allocator, world, result, single);
+    REQUIRE(window.list->Count() == 3);
+    CHECK(last().Contains("is not saved with the level and cannot be duplicated."));
+
+    result.status = CommandStatus::Failed;
     result.error = ErrorCode::InvalidArgument;
     NotifyDuplication(&window.notifications, env.allocator, world, result, all);
-    REQUIRE(window.list->Count() == 3);
+    REQUIRE(window.list->Count() == 4);
     CHECK(last() == "The selection could not be duplicated.");
     // 알림 서비스가 없어도 된다.
     NotifyDuplication(nullptr, env.allocator, world, result, all);

@@ -29,6 +29,11 @@ namespace rocks::editor {
 //   if (spawned.IsSuccess()) { focus(spawned.created); }
 class ROCKS_EDITORBACKEND_API WorldCommands {
 public:
+#if ROCKS_WITH_EDITOR_DATA
+    // DuplicateActors가 여는 범위 이름이다.
+    static constexpr StringView DuplicateActorsTitle = "Duplicate Actors";
+#endif
+
     WorldCommands(Allocator& allocator, EditDocuments& documents) noexcept;
 
     WorldCommands(const WorldCommands&) = delete;

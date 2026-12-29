@@ -38,7 +38,6 @@ constexpr StringView RemoveLevelScriptTitle = "Remove Level Script";
 constexpr StringView AttachTitle = "Attach";
 constexpr StringView DetachTitle = "Detach";
 #if ROCKS_WITH_EDITOR_DATA
-constexpr StringView DuplicateActorsTitle = "Duplicate Actors";
 constexpr StringView SetVisibilityTitle = "Set Item Visibility";
 constexpr StringView MakeCurrentFolderTitle = "Make Current Folder";
 constexpr StringView ClearCurrentFolderTitle = "Clear Current Folder";
