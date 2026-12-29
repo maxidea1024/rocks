@@ -655,8 +655,33 @@ inline constexpr AssetId PlumeEngineScriptUpdate_MeshReproductionSpriteId{
 inline constexpr Guid PlumeEngineScriptUpdate_MeshReproductionSpriteVersionId{
     0x07b23f2c42cd4659ull, 0x8e3e0e49d9b2b15aull};
 
+// GetCameraPropertiesGPU(Functions/Camera/GetCameraPropertiesGPU — 09.23.5절 PU8h3): GPU 시점
+// 값에서 카메라 위치·방향을 낸다(ScaleAttributesByCameraDistance의 GPU 길).
+inline constexpr AssetId PlumeEngineScriptGetCameraPropertiesGPUId{
+    Guid{0xe755a3eff8ed4e5cull, 0x8685668b0db35560ull}};
+inline constexpr Guid PlumeEngineScriptGetCameraPropertiesGPUVersionId{0xaf141ad67c5d4c5bull,
+                                                                       0xae85bbd2ee32280cull};
+
+// DistanceToCamera(DynamicInputs/Camera/DistanceToCamera — 09.23.5절 PU8h3): 위치와 지금 카메라
+// 사이 거리를 낸다(동적 입력).
+inline constexpr AssetId PlumeEngineScriptDistanceToCameraId{
+    Guid{0x6c70dc7646ff40f3ull, 0x9fdaf36462c74a79ull}};
+inline constexpr Guid PlumeEngineScriptDistanceToCameraVersionId{0xb0b380cdf82148dfull,
+                                                                 0x9288cd29daf3386eull};
+
+// ScaleAttributesByCameraDistance(Modules/Update/Camera/ScaleAttributesByCameraDistance — 09.23.5절
+// PU8h3): 카메라 거리를 최소·최대 거리로 정규화해(Output.Module.NormalizedCameraDistance) 초기
+// sprite 크기에 최소·최대 배율 사이 값을 곱한다.
+inline constexpr AssetId PlumeEngineScriptScaleAttributesByCameraDistanceId{
+    Guid{0x0178795f1de54216ull, 0xb3ef74c3389fb249ull}};
+inline constexpr Guid PlumeEngineScriptScaleAttributesByCameraDistanceVersionId{
+    0xa55f201448354fb4ull, 0x81b3c3a0c965c9c6ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
+    {PlumeEngineScriptDistanceToCameraId, PlumeEngineScriptDistanceToCameraVersionId,
+     "/Engine/Plume/DynamicInputs/Camera/DistanceToCamera",
+     "SourceArt/Plume/DynamicInputs/Camera/DistanceToCamera.rplumescript"},
     {PlumeEngineScriptRandomTriCoordinate_SkeletalMeshId,
      PlumeEngineScriptRandomTriCoordinate_SkeletalMeshVersionId,
      "/Engine/Plume/DynamicInputs/DataInterface/RandomTriCoordinate_SkeletalMesh",
@@ -683,6 +708,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptCalculateTriangleAreaId, PlumeEngineScriptCalculateTriangleAreaVersionId,
      "/Engine/Plume/Functions/CalculateTriangleArea",
      "SourceArt/Plume/Functions/CalculateTriangleArea.rplumescript"},
+    {PlumeEngineScriptGetCameraPropertiesGPUId, PlumeEngineScriptGetCameraPropertiesGPUVersionId,
+     "/Engine/Plume/Functions/Camera/GetCameraPropertiesGPU",
+     "SourceArt/Plume/Functions/Camera/GetCameraPropertiesGPU.rplumescript"},
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
      "/Engine/Plume/Functions/DirectionAndLengthSafe",
      "SourceArt/Plume/Functions/DirectionAndLengthSafe.rplumescript"},
@@ -955,6 +983,10 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptSystemStateId, PlumeEngineScriptSystemStateVersionId,
      "/Engine/Plume/Modules/System/SystemState",
      "SourceArt/Plume/Modules/System/SystemState.rplumescript"},
+    {PlumeEngineScriptScaleAttributesByCameraDistanceId,
+     PlumeEngineScriptScaleAttributesByCameraDistanceVersionId,
+     "/Engine/Plume/Modules/Update/Camera/ScaleAttributesByCameraDistance",
+     "SourceArt/Plume/Modules/Update/Camera/ScaleAttributesByCameraDistance.rplumescript"},
     {PlumeEngineScriptScaleColorId, PlumeEngineScriptScaleColorVersionId,
      "/Engine/Plume/Modules/Update/Color/ScaleColor",
      "SourceArt/Plume/Modules/Update/Color/ScaleColor.rplumescript"},

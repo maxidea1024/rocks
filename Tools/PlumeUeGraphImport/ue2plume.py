@@ -79,6 +79,7 @@ UE_ENUMS = {
     "ENiagara_AttributeSamplingApplyOutput": "PlumeAttributeSamplingApplyOutput",
     "ENiagaraHSVToRGBInputSelector": "PlumeHsvToRgbInput",
     "ENiagaraCompileUsageStaticSwitch": "PlumeCompileUsage", "ENiagaraScriptContextStaticSwitch": "PlumeScriptContext",
+    "ENiagaraSimTarget": "PlumeSimTarget",
     "ENiagaraExecutionState": "PlumeExecutionState", "ENiagara_ScaleSpriteSize": "PlumeScaleSpriteSize",
     "ENiagara_SubUVLookupModeV2": "PlumeSubUvLookupModeV2",
     "ENiagara_AutomaticManual": "PlumeAutomaticManual",
@@ -125,6 +126,7 @@ NATIVE_ENUMS = {
     "ENiagaraCoordinateSpace": ["Simulation", "World", "Local"],
     "ENiagaraCompileUsageStaticSwitch": ["Spawn", "Update", "Event", "SimulationStage", "Default"],
     "ENiagaraScriptContextStaticSwitch": ["System", "Emitter", "Particle"],
+    "ENiagaraSimTarget": ["CPUSim", "GPUComputeSim"],
     "ENiagaraExecutionState": ["Active", "Inactive", "InactiveClear", "Complete", "Disabled"],
     # NiagaraTypes.h 569·600(06.12.24 PU4f5c — Management의 숨긴 Num은 개수 마커라 뺀다).
     "ENiagaraExecutionStateSource": ["Scalability", "Internal", "Owner", "InternalCompletion"],
@@ -188,6 +190,9 @@ OLD_VERSIONS = {
                    "TriangleCenter": "position"}},
     # 1.0과 노출 1.1은 핀과 식이 같다(1.1은 같은 단위 AngleUnitConverter를 거칠 뿐 — 09.21.14 규칙 8).
     ("Functions/Rotation/XYZRotationToQuaternion", "AD28D47F44AD2612D8E6F9A08C359A77"): {},
+    # 1.0은 노출 1.1과 그래프가 다르다(1.1은 위치 입력·SaturateFloat·Select, 1.0은 vec3 입력·If — 9.23.5 PU8h3,
+    # ScaleAttributesByCameraDistance가 1.0을 부른다). UE가 부르는 1.0 그래프를 그대로 펼친다.
+    ("Functions/NormalizeDistanceRange", "12512CE44F87DA1B105BF6A023F01206"): {"inline": True},
 }
 # UE 변수 목록에만 있고 피호출 그래프에 노드가 없어 Rocks 인터페이스에 넣지 않은 호출 핀(06.12.15절·06.12.16절).
 # 호출 노드의 이 핀과 그 전파는 값이 아무 데도 닿지 않으므로 버린다(연결이 있으면 오류).
@@ -195,7 +200,7 @@ INTERFACE_ONLY_PINS = {
     ("Functions/Rotation/TransformStack/TransformStack_Rotation", "in", "Rotation Angle Type"),
 }
 # 커브 DI class → (Rocks 포트 class, [(UE 커브 칸, Rocks 커브 칸)], UE ExposedName 기본값)(09.11.9 PU8e2).
-# 대응이 없는 DI 타입은 dataPort(막힌 포트 마커 — PUD112)이고 그 하위 객체는 ConvertError다.
+# 대응이 없는 DI 타입은 BLOCKED_PORTS(막힌 포트 마커 — PUD112)이고 그 하위 객체는 ConvertError다.
 CURVE_PORTS = {
     "NiagaraDataInterfaceCurve": ("CurvePort", [("Curve", "curve")], "Float Curve"),
     "NiagaraDataInterfaceVector2DCurve": (
@@ -241,6 +246,72 @@ ARRAY_PORTS = {
     "NiagaraDataInterfaceArrayNiagaraID": ("IdArrayPort", "IntData", "id"),
 }
 DATA_PORTS |= {ue: item[0] for ue, item in ARRAY_PORTS.items()}
+# 아직 포트가 없는 DI class → (계획한 Rocks 포트 class, 9.4절 등급)(막힌 포트 마커 — PUD112, 9.23.5 PU8h3).
+# 이 테이블의 DI 타입은 그 포트 단계까지 dataPort이고, 테이블에도 DATA_PORTS·CURVE_PORTS에도 없는 DI는
+# ConvertError다(조용한 대체 금지 — PUD350). 등급은 B·C·later(물·머리카락·Chaos — 각 기능 모듈 몫)뿐이고
+# 등급 A는 모두 대응이 있다(ue2plume_tests의 test_blocked_ports가 본다). MRQ는 제외(1.4절)라 이 테이블에도 없고,
+# UE 예제 플러그인 MousePosition은 PU8h2가 DATA_PORTS에 대응 줄을 더한다(9.23.4절 — 그 전에는 ConvertError).
+BLOCKED_PORTS = {
+    "NiagaraDataInterfaceArrayDistributionInt": ("ArrayIntDistributionPort", "B"),
+    "NiagaraDataInterfaceTexture": ("TexturePort", "B"),
+    "NiagaraDataInterfaceCubeTexture": ("CubeTexturePort", "B"),
+    "NiagaraDataInterface2DArrayTexture": ("Texture2DArrayPort", "B"),
+    "NiagaraDataInterfaceVolumeTexture": ("VolumeTexturePort", "B"),
+    "NiagaraDataInterfaceRenderTarget2D": ("RenderTarget2DPort", "B"),
+    "NiagaraDataInterfaceRenderTarget2DArray": ("RenderTarget2DArrayPort", "B"),
+    "NiagaraDataInterfaceRenderTargetCube": ("RenderTargetCubePort", "B"),
+    "NiagaraDataInterfaceRenderTargetVolume": ("RenderTargetVolumePort", "B"),
+    "NiagaraDataInterfaceIntRenderTarget2D": ("IntRenderTarget2DPort", "B"),
+    "NiagaraDataInterfaceGrid2DCollection": ("Grid2DPort", "B"),
+    "NiagaraDataInterfaceGrid2DCollectionReader": ("Grid2DReaderPort", "B"),
+    "NiagaraDataInterfaceGrid3DCollection": ("Grid3DPort", "B"),
+    "NiagaraDataInterfaceGrid3DCollectionReader": ("Grid3DReaderPort", "B"),
+    "NiagaraDataInterfaceNeighborGrid3D": ("NeighborGrid3DPort", "B"),
+    "NiagaraDataInterfaceNeighborQuery": ("NeighborQueryPort", "B"),
+    "NiagaraDataInterfaceRasterizationGrid3D": ("RasterGrid3DPort", "B"),
+    "NiagaraDataInterfaceSimpleCounter": ("SimpleCounterPort", "B"),
+    "NiagaraDataInterfaceMemoryBuffer": ("MemoryBufferPort", "B"),
+    "NiagaraDataInterfaceDataChannelRead": ("ChannelReadPort", "B"),
+    "NiagaraDataInterfaceDataChannelWrite": ("ChannelWritePort", "B"),
+    "NiagaraDataInterfaceSpline": ("SplinePort", "B"),
+    "NiagaraDataInterfacePhysicsAsset": ("PhysicsAssetPort", "B"),
+    "NiagaraDataInterfaceRigidMeshCollisionQuery": ("RigidMeshCollisionPort", "B"),
+    "NiagaraDataInterfaceSocketReader": ("SocketReaderPort", "B"),
+    "NiagaraDataInterfaceActorComponent": ("ActorComponentPort", "B"),
+    "NiagaraDataInterfaceUObjectPropertyReader": ("PropertyReaderPort", "B"),
+    "NiagaraDataInterfaceConsoleVariable": ("ConsoleVariablePort", "B"),
+    "NiagaraDataInterfacePlatformSet": ("PlatformSetPort", "B"),
+    "NiagaraDataInterfaceOcclusion": ("OcclusionPort", "B"),
+    "NiagaraDataInterfaceGBuffer": ("SceneBufferPort", "B"),
+    "NiagaraDataInterfaceVectorField": ("VectorFieldPort", "B"),
+    "NiagaraDataInterfacePropertyInterface": ("PropertyInterfacePort", "C"),
+    "NiagaraDataInterfaceStaticMeshIndirect": ("StaticMeshIndirectPort", "C"),
+    "NiagaraDataInterfaceArrayMesh": ("ArrayMeshPort", "C"),
+    "NiagaraDataInterfaceDynamicMesh": ("DynamicMeshPort", "C"),
+    "NiagaraDataInterfaceLandscape": ("TerrainPort", "C"),
+    "NiagaraDataInterfaceAudioSpectrum": ("AudioSpectrumPort", "C"),
+    "NiagaraDataInterfaceAudioOscilloscope": ("AudioOscilloscopePort", "C"),
+    "NiagaraDataInterfaceAudioPlayer": ("AudioPlayerPort", "C"),
+    "NiagaraDataInterfaceDataTable": ("DataTablePort", "C"),
+    "NiagaraDataInterfaceVirtualTexture": ("VirtualTexturePort", "C"),
+    "NiagaraDataInterfaceVirtualTextureSample": ("VirtualTextureSamplePort", "C"),
+    "NiagaraDataInterfaceSparseVolumeTexture": ("SparseVolumeTexturePort", "C"),
+    "NiagaraDataInterfaceVolumeCache": ("VolumeCachePort", "C"),
+    "NiagaraDataInterfaceSceneCapture2D": ("SceneCapture2DPort", "C"),
+    "NiagaraDataInterfaceAsyncGpuTrace": ("AsyncGpuTracePort", "C"),
+    "NiagaraDataInterfaceSimCacheReader": ("RecordingReaderPort", "C"),
+    "NiagaraDataInterfaceMaterialInstanceDynamic": ("MaterialInstancePort", "C"),
+    "NiagaraDataInterfaceMaterialParameterCollection": ("MaterialCollectionPort", "C"),
+    "NiagaraDataInterfaceWater": ("WaterPort", "later"),
+    "NiagaraDataInterfaceHairStrands": ("HairStrandsPort", "later"),
+    "NiagaraDataInterfaceVelocityGrid": ("HairVelocityGridPort", "later"),
+    "NiagaraDataInterfacePressureGrid": ("HairPressureGridPort", "later"),
+    "NiagaraDataInterfaceChaosDestruction": ("ChaosDestructionPort", "later"),
+    "NiagaraDataInterfaceGeometryCollection": ("GeometryCollectionPort", "later"),
+    "NiagaraDataInterfacePhysicsField": ("PhysicsFieldPort", "later"),
+}
+# 막힌 포트 테이블이 받는 등급이다(9.4절 등급 B 이하 — PU9 이후 단계).
+BLOCKED_PORT_TIERS = ("B", "C", "later")
 # 배열 DI가 읽지 않는 칸: UE PostLoad가 편집 칸에서 다시 만드는 Internal* 유도 칸이다.
 ARRAY_IGNORED_FIELDS = ("InternalFloatData", "InternalQuatData", "InternalMatrixData", "InternalIntData")
 # UE ENiagaraGpuSyncMode 글 → Rocks PlumeGpuSyncMode 열거자(같은 이름).
@@ -443,9 +514,11 @@ def rocks_type(ref):
         return CURVE_PORTS[name][0]
     if name in DATA_PORTS:
         return DATA_PORTS[name]
-    if name.startswith(DATA_INTERFACE_PREFIX):
-        # 대응이 없는 데이터 인터페이스는 그 포트 단계까지 dataPort다(막힌 포트 마커 — PUD112).
+    if name in BLOCKED_PORTS:
+        # 포트가 아직 없는 데이터 인터페이스는 그 포트 단계까지 dataPort다(막힌 포트 마커 — PUD112).
         return "dataPort"
+    if name.startswith(DATA_INTERFACE_PREFIX):
+        raise ConvertError(f"UE data interface {name!r} has no Plume port and no BLOCKED_PORTS row")
     raise ConvertError(f"unknown UE type {ref!r}")
 
 
@@ -1632,11 +1705,12 @@ def convert(spec):
             for link in linked(pin):
                 connect(link["label"], name, pin)
 
-    def connect(label, name, pin, target_pin=None, target_type=None):
+    def connect(label, name, pin, target_pin=None, target_type=None, target_id=None):
         """Edge from a UE link into (name, pin). vec3 ↔ position links get a component Convert (06.12.19 PUD110).
         target_pin·target_type name a Rocks pin that is not the UE pin's own (a map get default pin is
-        "<output> Default" of the output's type)."""
-        target = [node_id(name), target_pin or pin_name(name, "in", pin["name"])]
+        "<output> Default" of the output's type). target_id names a Rocks node that is not the UE node's own (a node
+        of an inlined call graph — 9.23.5 PU8h3)."""
+        target = [target_id or node_id(name), target_pin or pin_name(name, "in", pin["name"])]
         source_name, source = ue_source_pin(label)
         # 옛 버전 호출의 retype 핀은 노출 판 타입이다(PUD110 — TransformPosition 1.0 vec3 → position).
         from_type = retyped.get((source_name, "out", source["name"])) or pin_type(source)
@@ -1644,7 +1718,8 @@ def convert(spec):
         if {from_type, to_type} != {"vec3", "position"}:
             edges.append({"from": source_ref(label), "to": target})
             return
-        key = f"{name}/{target_pin or pin['name']} Convert"
+        key = f"{name}/{target_pin or pin['name']} Convert" if target_id is None else \
+            f"{name}/{target_id}/{target_pin} Convert"
         source_node = by_name[label.split(".", 1)[0]].get("props", {})
         target_node = by_name[name].get("props", {})
         nodes.append({
@@ -1657,13 +1732,6 @@ def convert(spec):
                        "y": (float(source_node.get("NodePosY", 0)) + float(target_node.get("NodePosY", 0))) / 2}})
         edges.append({"from": source_ref(label), "to": [node_id(key), "Input"]})
         edges.append({"from": [node_id(key), "Output"], "to": target})
-
-    def require_same_kind(label, to_type, where):
-        """Direct edges that skip connect() must not need the vec3 ↔ position Convert (PUD110)."""
-        source_name, source = ue_source_pin(label)
-        from_type = retyped.get((source_name, "out", source["name"])) or pin_type(source)
-        if {from_type, to_type} == {"vec3", "position"}:
-            raise ConvertError(f"{where}: {from_type} → {to_type} link needs a component Convert on this path")
 
     def literal_defaults(export, typed=True):
         node = export["name"]
@@ -1909,7 +1977,8 @@ def convert(spec):
         sub_text, _, _ = convert({
             "engine": spec["engine"], "content": spec.get("content"), "ue_exports": ue_scripts.exports(path),
             "source": ue_scripts.source_for(path, call_versions[name]), "path": f"{spec['path']}/{name}",
-            "role": "Function", "asset_id": ZERO_GUID, "version_id": ZERO_GUID, "properties": {}, "header": []})
+            "role": "Function", "asset_id": ZERO_GUID, "version_id": ZERO_GUID, "properties": {}, "header": [],
+            "ue_callees": spec.get("ue_callees")})
         body = json.loads("".join(line for line in sub_text.splitlines(True) if not line.startswith("//")))
         graph = body["graph"]["graphs"][0]
         by_id = {node["id"]: node for node in graph["nodes"]}
@@ -1919,7 +1988,23 @@ def convert(spec):
             if node["id"] in inputs or node["id"] in outputs:
                 continue
             if node["type"] == "Plume.Call":
-                raise ConvertError(f"{name}: inlined {path} has calls")
+                # 펼친 판 안의 호출은 그대로 옮긴다(9.23.5 PU8h3 — NormalizeDistanceRange 1.0이 DirectionAndLengthSafe
+                # 옛 판을 부른다). UE에서는 피호출 그래프 안의 이름이라 부르는 쪽 호출과 겹치지 않으므로, 겹치면 UE
+                # GetUniqueName 꼴로 새 이름을 준다. 이름이 Module 별칭·맵 이름에 닿는 피호출은 이름을 바꿀 수 없다.
+                value = node["properties"]["value"]
+                if not value.get("script") or value.get("function"):
+                    raise ConvertError(f"{name}: inlined {path} calls a port function")
+                unique = unique_call_name(value["name"], taken)
+                if unique != value["name"]:
+                    nested = callees.read(callees.source_of(value["script"]), ())
+                    if nested["moduleAlias"]:
+                        raise ConvertError(f"{name}: inlined call name {value['name']!r} is not unique and the callee "
+                                           "uses Module aliases")
+                    if value["name"].lower() in graph_parts:
+                        raise ConvertError(f"{name}: inlined call name {value['name']!r} is not unique and a map name "
+                                           "uses it")
+                    value["name"] = unique
+                taken.add(unique.lower())
             nodes.append(node)
         call_pins = {pin["name"]: pin for pin in real_pins(export, "in")}
         for edge in graph["edges"]:
@@ -1934,9 +2019,10 @@ def convert(spec):
                     raise ConvertError(f"{name}: inlined input {value['name']!r} has no call pin")
                 pin = call_pins[value["name"]]
                 if linked(pin):
+                    # 펼친 판의 입력 타입으로 잇는다(vec3 ↔ position은 성분 Convert — UE 판 핀의 암묵 변환, PUD110).
                     for link in linked(pin):
-                        require_same_kind(link["label"], pin_type(pin), f"{name}: inlined input {value['name']!r}")
-                        edges.append({"from": source_ref(link["label"]), "to": [to_id, to_pin]})
+                        connect(link["label"], name, pin, target_pin=to_pin, target_type=value["type"],
+                                target_id=to_id)
                     continue
                 target = by_id[to_id]
                 if target["type"] == "Plume.Op":
