@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-29 · 개정 135 · 상태: **구현 중(NW1–NW6f push, NW7·NW8 구현 끝(push 전), 다음은 NW9)**
+기준일: 2026-12-29 · 개정 136 · 상태: **구현 중(NW1–NW6f push, NW7·NW8 구현 끝(push 전), 다음은 NW9a)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -21,11 +21,12 @@
 | [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
 | [7b. 관심·우선순위의 구현 규칙](07b-InterestDesign.ko.md) | 문과 가까움, 층이 있는 격자, 함께 다니는 묶음, 시점과 고정, 판정, 보내는 순서, 송신 주기, 사용자 필터·의존·셀, 단계 NW8a–NW8f |
 | [7c. 사용자 필터·우선순위·의존·셀·진단](07c-InterestExtensions.ko.md) | NW8e·NW8f의 API와 구현: `NetFilter`, `NetPrioritizer`, 연결 쪽 값, `AddDependency`, 자리에서 셀을 찾는 질의, `net.why`·`net.scope`·`net.grid`와 통계 |
+| [7d. 병렬 실행과 규모](07d-ParallelDesign.ko.md) | NW9의 구현 규칙: 단계와 실행기, 재는 도구와 장면, 한 스레드에서 고칠 것, 연결 작업·판정·양자화의 병렬, 공통 레코드, 수신 lane, 단계 NW9a–NW9g |
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
 | [8. RPC — 구현 규칙](08b-RpcDesign.ko.md) | 8.9–8.21절(NW7: 생성되는 보내는 함수, 갈래, 문맥, 객체 흐름의 순번과 회차, 두 방향의 형식과 받는 순서, 큰 인자, 엔진이 쓰는 RPC, 진단, 시험) |
 | [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성, 애니메이션 동기화 |
 | [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
-| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD160, UE와 다른 점, 단계 NW1–NW21, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD169, UE와 다른 점, 단계 NW1–NW21, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
 | [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정, 승인 토큰 발급, 플레이어가 여는 방, 보충과 재참가, 평점과 저장소, 세션 목록 |
 | [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
 
@@ -220,3 +221,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 132 | 2026-12-29 | NW8f1 구현(7.31절): `NetScopeHistory`, `NetServerReplication::LinkCounts`·`MatchesScope`, `net.interest.*`·`net.priority.*`·`net.lod.skipped` 통계, `ScopeChanged` 이벤트. 고리의 까닭에서 "끝남"을 빼고 필터를 더함, 이벤트는 1초마다 보고 정함 |
 | 133 | 2026-12-29 | NW8f2 구현(7.31절): `NetInterest::Explain`, `net.why`·`net.scope`·`net.grid`·`net.filters`와 `net.object`의 묶음·`near`·`leaving` 줄. 글의 모양과 보내지 않는 까닭을 구현과 맞춤(`held`는 옛 패킷의 결말을 기다리는 것이다), 지금 판정하면 달라질 것도 까닭으로 적음 |
 | 135 | 2026-12-29 | NW8f3 구현(7.32절): 엔진의 판정과 무관하게 셈하는 전체 무작위 시험과 그 기대값의 규칙. NW8f 전체 리뷰와 이 시험이 찾은 것을 반영(7.31절): 범위 밖이어도 닫힌 레벨을 적음, 끌어오려는 것이 문에 막혔으면 거리 대신 그 문을 적음, 그룹 뒤에서 멀어진 것은 둘 다 적음, 첫 판정 앞의 연결에 필터가 거절했다고 하지 않음, `unsent_passes`를 보낸 뒤에 넣음, `deferred`·`lod.skipped`·`leave_pending`·`cell_moves`의 셈, `net.grid`가 반경을 정한 구성원의 타입을 적음 |
+| 136 | 2026-12-29 | NW9의 구현 규칙(7d장, NWD161–NWD169)과 교차 검증 셋의 반영: 병렬 앞에 한 스레드의 구조와 메모리를 고침, 토큰의 번호는 값을 담을 때, 연결의 끝냄과 알림은 작업 밖에서 연결 순으로, 수신 lane은 받기만 함(2.4·3.3·3.9절을 바꿈), 침묵은 지켜본 시간으로, keep-alive는 끝점의 송신 문 안에서, 공통 레코드는 재고 나서. 단계를 NW9a–NW9g로 나눔 |

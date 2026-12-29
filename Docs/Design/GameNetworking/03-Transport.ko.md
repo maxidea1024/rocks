@@ -24,7 +24,7 @@ public:
 }
 ```
 
-- 통계 블록은 호출마다 받는다. 수신 lane과 송신 lane이 같은 소켓을 쓰므로 소켓이 블록 하나를 갖고 있으면 쓰는 스레드가 둘이 된다(10.2절).
+- 통계 블록은 호출마다 받는다. 수신 lane과 게임 스레드가 같은 소켓을 쓰므로 소켓이 블록 하나를 갖고 있으면 쓰는 스레드가 둘이 된다(10.2절).
 - 소켓이 오류로 닫히면 그 끝점의 `Receive`·`Send`가 `IoError`를 돌려준다. `TryRebind`가 성공하면 오류가 지워지고 연결은 이어진다(주소 이동과 같은 길). 서버는 소켓을 잃으면 끝낸다.
 - `TrySend`가 돌려주는 것은 **처리한** 개수다. 송신 버퍼가 차면 거기서 멈추고(`socket.send_blocked`) 호출자가 나머지를 다음에 다시 넘긴다. 한 datagram만의 실패(닿을 수 없는 주소, 너무 큰 길이)는 그 하나를 세고(`socket.send_failed`) 넘어간다. 한 목적지의 오류가 같은 묶음의 다른 연결을 막지 않게 하기 위해서다.
 - 받는 buffer보다 긴 datagram은 버리고 센다(`socket.recv_truncated`). 그 자리를 메우느라 slot끼리 buffer가 바뀔 수 있다.
@@ -38,8 +38,8 @@ public:
 
 | backend | 수신 | 송신 | 비고 |
 | --- | --- | --- | --- |
-| Win64 | non-blocking `WSARecvFrom` 반복 | `WSASendTo` 반복 | `SIO_UDP_CONNRESET`을 꺼서 ICMP port unreachable이 수신 오류로 돌아오지 않게 한다. Registered I/O는 NW9 측정에서 수신·송신이 병목일 때만 더한다 |
-| Posix | `recvmsg` 반복. Linux는 `recvmmsg` | `sendmsg` 반복. Linux는 `sendmmsg` | Linux `UDP_SEGMENT`(GSO)는 NW9 측정 뒤. 서버는 `SO_REUSEPORT`로 수신 lane마다 소켓을 둘 수 있다 |
+| Win64 | non-blocking `WSARecvFrom` 반복 | `WSASendTo` 반복 | `SIO_UDP_CONNRESET`을 꺼서 ICMP port unreachable이 수신 오류로 돌아오지 않게 한다. Registered I/O는 NW9g 측정에서 수신·송신이 병목일 때만 더한다 |
+| Posix | `recvmsg` 반복. Linux는 `recvmmsg` | `sendmsg` 반복. Linux는 `sendmmsg` | Linux `UDP_SEGMENT`(GSO)와 `SO_REUSEPORT`는 NW9g의 측정으로 정한다(7.41절) |
 | 메모리 | 프로세스 안 queue | 같은 queue | 시험, 프로세스 안 연결, `NetBot`의 한 프로세스 부하. 시간은 호출자가 넣는다(3.11절) |
 
 - 소켓 옵션: 수신·송신 버퍼(서버 기본 4 MiB, 클라이언트 512 KiB — `net.socket.recv_buffer`·`net.socket.send_buffer`), IP 조각 금지(DF), 수신 시각은 수신 lane이 monotonic clock으로 찍는다.
@@ -70,7 +70,7 @@ public:
 모든 연결은 암호화한다. 평문 모드는 없다. 메모리 소켓(3.11절)도 같다.
 
 1. 클라이언트는 서버 주소와 서버 공개키(`ChannelPublicKey` — 세션 정보로 받거나 개발용 고정 키)를 갖고 Hello를 보낸다. 응답이 없으면 250 ms부터 두 배씩 늘려 다시 보내고(같은 e) 5 s 뒤 실패한다.
-2. 서버 수신 lane은 형식과 `serverKeyId`를 본다. 부하 상태(half-open 수나 초당 Hello 수가 `net.handshake.cookie_threshold`를 넘음 — 3.12절)면 쿠키를 요구하고(없으면 CookieReply), 쿠키로 확인된 주소에 prefix별 token bucket을 건다(보안 채널 4.2절). 부하 상태가 아닐 때의 한도는 전역 handshake 예산뿐이다. 확인되지 않은 출발 주소로 prefix bucket을 깎으면 위조 주소로 남의 접속을 막을 수 있기 때문이다. 통과하면 Task로 넘겨 DH를 한다.
+2. 서버(게임 스레드의 `NetReceive`)는 형식과 `serverKeyId`를 본다. 부하 상태(half-open 수나 초당 Hello 수가 `net.handshake.cookie_threshold`를 넘음 — 3.12절)면 쿠키를 요구하고(없으면 CookieReply), 쿠키로 확인된 주소에 prefix별 token bucket을 건다(보안 채널 4.2절). 부하 상태가 아닐 때의 한도는 전역 handshake 예산뿐이다. 확인되지 않은 출발 주소로 prefix bucket을 깎으면 위조 주소로 남의 접속을 막을 수 있기 때문이다. 통과하면 그 자리에서 DH를 한다. 접속이 몰릴 때의 비용이 크면 Task로 넘긴다(7.40절).
 3. 서버는 half-open 레코드를 만들고 Welcome을 보낸다. 같은 e의 Hello가 다시 오면 저장한 Welcome을 그대로 다시 보낸다.
 4. 클라이언트는 Welcome을 읽어 세션을 만들고 첫 Transport 패킷을 보낸다. 첫 패킷 본문에는 자기 `receiverIndex`를 실은 `Open` frame과 접속 요청(5.1절)이 든다.
 5. 서버는 첫 유효 Transport 패킷을 받으면 half-open을 연결로 올린다. 그 전에는 Hello 하나에 Welcome 한 번 말고 아무것도 보내지 않는다(증폭 방지).
@@ -99,7 +99,7 @@ public:
 - **확인에 걸린 시간.** 지금 경로로 보낸, ACK를 부르는 패킷이 처음 확인되면(손실로 처리한 뒤여도) `받은 시각 − 보낸 시각`을 최근 10–20 s의 최댓값으로 기억하고(평활 RTT + 1 s까지), 손실 시한은 그 1.25배보다 짧지 않다. 표본만으로는 모자란다. 소켓은 도착한 때가 아니라 읽은 때를 알리므로, 받는 쪽의 frame이 100 ms면 앞의 패킷은 100 ms를 기다리는데 표본은 거의 기다리지 않은 마지막 패킷(`largest`)에서만 나온다. 과부하이거나 10 fps 아래인 상대와의 연결에서 도착한 패킷의 3분의 1 이상을 계속 손실로 보게 된다. 늦은 것만 기억하면 잊을 때마다 몇 개를 다시 손실로 보므로 제때 온 것도 기억한다. 번호가 3 넘게 앞선 ACK로 손실을 아는 길은 그대로이므로 시한이 길어져도 이어 보내는 연결의 재전송은 늦지 않는다.
 - 기록의 자리를 뒤의 패킷이 다시 쓴 뒤에 온 ACK는 보낸 때를 모른다. 왕복 시간이 기록 ring이 덮는 시간보다 길다는 뜻이므로, 그때마다 시한을 두 배로 늘린다(10 s까지). 시한이 ring보다 길어지면 ring이 차서 송신이 쉬고, 다음 ACK는 표본이 된다.
 - 연결을 닫으며 놓는 기록은 항목에 손실로 통지하되 손실 통계에는 넣지 않는다.
-- 손실로 처리한 기록은 결말을 바꾸지 않는다. 내용은 이미 다시 보냈고 받는 쪽은 중복을 거른다(3.6·7.11절). 그 뒤에 온 그 번호의 ACK는 도착으로 치지 않고(`net.packet.ack_unknown`, 손실률에서는 뺀다. 손실로 세지 않은 ACK만 든 패킷은 여기서도 세지 않는다. 주소를 옮기기 전에 보낸 것은 손실률에 없으므로 빼지 않는다) **RTT 표본으로는 쓴다**. 번호를 다시 쓰지 않으므로 모호하지 않다(RFC 9002 5.1절과 같다). 표본에서 빼면 지연이 손실 시한보다 길어진 순간부터 모든 ACK가 늦은 것이 되어, 시한이 영영 늘지 않고 신뢰 내용이 하나도 확정되지 않는다. 송신 lane이 직접 보낸 keep-alive(3.9절)는 기록이 없으므로 그 번호의 ACK도 같은 길로 무시된다.
+- 손실로 처리한 기록은 결말을 바꾸지 않는다. 내용은 이미 다시 보냈고 받는 쪽은 중복을 거른다(3.6·7.11절). 그 뒤에 온 그 번호의 ACK는 도착으로 치지 않고(`net.packet.ack_unknown`, 손실률에서는 뺀다. 손실로 세지 않은 ACK만 든 패킷은 여기서도 세지 않는다. 주소를 옮기기 전에 보낸 것은 손실률에 없으므로 빼지 않는다) **RTT 표본으로는 쓴다**. 번호를 다시 쓰지 않으므로 모호하지 않다(RFC 9002 5.1절과 같다). 표본에서 빼면 지연이 손실 시한보다 길어진 순간부터 모든 ACK가 늦은 것이 되어, 시한이 영영 늘지 않고 신뢰 내용이 하나도 확정되지 않는다. 수신 lane이 직접 보낸 keep-alive(3.9절)는 기록이 없으므로 그 번호의 ACK도 같은 길로 무시된다.
 - RTT: ACK의 `largest`가 새로 확정될 때 `받은 시각 − 보낸 시각 − delayUs`를 표본으로 삼아 평활 RTT와 편차를 갱신한다(RFC 6298의 계수). 최솟값(최근 10 s)도 함께 둔다.
 - 통계: 연결마다 RTT·편차·최솟값, 손실률(1 s·10 s 창), 늦게 온 패킷, 중복, ACK 지연을 항상 센다. 손실률에서는 상대가 `late`로 알린 수를 뺀다(순서 바뀜은 혼잡 신호가 아니다. 3.8절의 조절이 이 값을 쓴다).
 
@@ -188,7 +188,8 @@ Transport 패킷의 평문 본문은 frame의 나열이다. frame은 byte 경계
 | handshake 재시도 총 시간 | 5 s | `net.conn.handshake_timeout` |
 | 수신이 끊긴 지 이 시간이 지나면 "불안정" 표시(게임 UI용 이벤트) | 1 s | `net.conn.unstable_after` |
 
-- 로드 중에도 수신 lane과 keep-alive는 돈다(게임 스레드가 로드로 막혀도 연결이 유지된다). 게임 스레드가 keep-alive 간격 넘게 `NetSend`를 돌리지 못하면 송신 lane의 timer가 연결의 송신 잠금(2.4절)을 잡고 `Ping` 하나만 든 패킷을 보낸다. 이 패킷은 ACK를 싣지 않고 송신 기록을 남기지 않는다.
+- 로드 중에도 수신 lane과 keep-alive는 돈다(게임 스레드가 로드로 막혀도 연결이 유지된다). 게임 스레드가 keep-alive 간격 넘게 `NetSend`를 돌리지 못하면 수신 lane이 끝점의 송신 문을 잡아 보고 연결마다 `Ping` 하나만 든 패킷을 보낸다(7.40절). 이 패킷은 ACK를 싣지 않고 송신 기록을 남기지 않는다.
+- **침묵은 지켜본 시간으로 잰다**(NWD167). 패킷을 처리하면 0으로 돌리고, 연결의 시각을 갱신할 때마다 지난번부터의 시간을 한 번에 1초까지만 더한다. 자기가 멈춰 있던 시간을 상대의 침묵으로 세지 않는다. timeout과 불안정 표시가 이것을 쓴다.
 - 디버거로 멈춘 프로세스: 개발 빌드는 `net.conn.timeout 0`(끄기)을 쓸 수 있고 Strata Tryout은 기본으로 끈다.
 - 종료는 `Close` frame을 3번(연속 3 tick) 보내고 닫는다. 아직 도착하지 않은 신뢰 메시지는 버린다. 거절 사유처럼 메시지를 보내고 끊을 때는 `CloseAfterMessages`를 쓴다(모두 도착하거나 2 s가 지나면 닫는다). 받은 쪽은 응답 없이 닫는다.
 

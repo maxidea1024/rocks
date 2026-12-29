@@ -45,7 +45,7 @@
 ```text
 GameInstance
 └─ NetHost                     한 게임 세션의 네트워크 끝점(서버 또는 클라이언트). 전역 상태 없음
-   ├─ NetSocket                소켓 하나(서버는 수신 lane 수만큼)
+   ├─ NetSocket                소켓 하나
    ├─ NetConnection[]          서버는 클라이언트마다, 클라이언트는 서버 하나
    │  ├─ ChannelSession        봉인·열기 객체(Crypto)
    │  ├─ NetPathValidator      상대가 주소를 옮겼을 때의 확인(3.10절)
@@ -79,22 +79,21 @@ GameInstance
 
 | 실행 주체 | 하는 일 | 건드리는 상태 |
 | --- | --- | --- |
-| 수신 lane(`DedicatedLane`, 서버는 `net.recv.lanes` 개) | 일괄 수신 → 종류 분기 → 연결 조회 → 열기(복호) → 연결별 수신 queue에 평문 넣기. handshake 패킷은 쿠키·token bucket 검사 뒤 Task로 넘긴다 | 연결 조회 테이블(읽기 전용 snapshot), 연결의 `DatagramOpener`, 수신 queue(쓰는 쪽), lane 지역 통계 |
-| 게임 스레드 | 수신 queue 비우기와 frame 처리, 세션 처리, 상태 적용, RPC 실행, 송신 준비(dirty 병합·범위 밖 전역 단계), 연결 추가·제거 | 게임 객체, 등록부, 상태 저장소(쓰기) |
+| 수신 lane(`DedicatedLane` 하나, `net.recv.inline 0`일 때) | 일괄 수신 → 도착 시각과 주소를 적어 받은 그대로 줄에 넣기. 게임 스레드가 멈춘 동안의 keep-alive(7.40절) | 소켓의 읽기, 줄(쓰는 쪽), lane 지역 통계. keep-alive는 송신 문을 잡은 동안만 연결의 봉인 상태 |
+| 게임 스레드 | 받은 datagram의 종류 분기, 접속 절차(DH 포함), 연결 조회, 열기(복호), frame 처리, 세션 처리, 상태 적용, RPC 실행, 송신 준비(dirty 병합·범위 밖 전역 단계), 봉인한 datagram의 일괄 송신, 연결의 끝냄과 추가·제거 | 게임 객체, 등록부, 상태 저장소(쓰기), 소켓의 쓰기 |
 | 연결 작업(worker, `ParallelFor`) | 연결 하나의 범위 갱신·우선순위·패킷 쓰기·봉인 | 그 연결의 상태만 쓰고, 상태 저장소·격자는 읽기만 |
 | 양자화 작업(worker) | dirty 객체를 chunk 단위로 양자화 | 자기 chunk만 쓰고, 게임 객체는 읽기만 |
-| 송신 lane | 봉인된 datagram 일괄 송신 | 송신 목록 |
 
 규칙:
 
 - **게임 객체를 worker가 읽는 구간은 `NetSend` 단계뿐이다.** 이 구간에는 게임 스레드가 게임 객체를 바꾸지 않는다. 연결 작업은 게임 객체를 읽지 않고 상태 저장소만 읽는다(1.3절 원칙 4).
 - 수신 시각은 수신 lane이 패킷마다 찍는다. 게임 스레드가 늦어도 RTT와 tick 시계 추정이 흐려지지 않는다.
-- 연결 조회 테이블은 게임 스레드가 새 판을 만들어 atomic 포인터로 바꾼다. 수신 lane은 잠금 없이 읽고, 옛 판은 lane이 한 바퀴 돈 뒤 해제한다.
-- 연결별 수신 queue에는 상한이 있다(`net.conn.recv_queue`, 기본 256 패킷). 게임 스레드가 비우지 못해 차면 새 패킷을 버리고 센다(`net.conn.recv_queue_full`). 버려진 패킷은 ACK되지 않으므로 상대가 손실로 처리한다.
-- **연결의 송신 상태(`DatagramSealer`의 counter 포함)는 연결별 송신 잠금 아래에서만 쓴다.** 평소에 잠금을 잡는 것은 그 연결의 연결 작업(병렬 구간 밖에서는 게임 스레드의 즉시 송신) 하나라 경합이 없다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 송신 lane이 같은 잠금을 잡고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 잠금 밖 봉인은 금지이고 개발 빌드는 잠금 소유 검사로 잡는다. ACK 상태와 송신 기록은 게임 스레드 단계만 건드린다(lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다).
+- 연결 조회 테이블은 게임 스레드만 읽고 쓴다. lane은 연결을 모른다(NWD166).
+- 줄(`net.recv.queue`, 기본 4,096 datagram)과 연결별 수신 queue(`net.conn.recv_queue`, 기본 256 패킷)에는 상한이 있다. 차면 새 것을 버리고 센다(`net.socket.recv_queue_full`, `net.conn.recv_queue_full`). 버려진 패킷은 ACK되지 않으므로 상대가 손실로 처리한다.
+- **연결의 봉인(`DatagramSealer`의 counter)과 소켓 쓰기는 끝점의 송신 문을 쥐고만 한다.** 게임 스레드가 연결 작업의 앞부터 소켓에 다 쓸 때까지 쥐고, 그 안에서 연결 하나의 봉인은 작업 하나만 한다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 수신 lane이 같은 문을 잡아 보고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 문 밖 봉인은 금지이고 개발 빌드는 소유 검사로 잡는다. lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다. 자세한 규칙은 7.40절이다.
 - 병렬을 끄는 디버그 스위치: `net.send.parallel 0`(연결 작업을 게임 스레드에서 차례로), `net.recv.inline 1`(수신 lane 없이 `NetReceive` 단계에서 직접 수신). 결과는 같아야 하고 시험이 둘을 비교한다(11.4절).
 - 클라이언트도 같은 구조다. 연결이 하나라 연결 작업은 게임 스레드에서 바로 돈다.
-- 단계 나눔: NW2–NW8의 끝점은 수신과 handshake의 DH를 `NetReceive`를 부른 스레드에서 한다(`net.recv.inline 1`과 같은 구성). 코드는 "소켓 → 연결별 수신 queue"와 "queue → frame 처리"로 나눠 두고, 수신 lane·DH Task·송신 lane의 keep-alive는 NW9에서 앞부분만 옮긴다.
+- 단계 나눔: NW2–NW9e의 끝점은 `net.recv.inline 1`과 같은 구성이다. 수신 lane과 keep-alive는 NW9f에서 더한다.
 
 ## 2.5 고정 tick
 
