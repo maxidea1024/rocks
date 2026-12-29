@@ -111,10 +111,36 @@ struct ResidencySettings {
                                      const ResidencySettings&) noexcept = default;
 };
 
-// 계산 한 번의 입력이다. Begin이 필요한 값을 복사하므로 viewpoints는 Begin이 끝날 때까지만 살아
-// 있으면 된다.
+// 텍스처 하나에 mip이 mips개 있어야 한다는 요구다(Docs/Design/TextureStreaming 5.10.4절). 승인하면
+// 화면의 요구와 상관없이 올리고, 예산이 모자라도 그 아래로 깎지 않는다.
+struct ResidencyPin {
+    StreamingTextureHandle texture;
+    // 가장 작은 mip부터 센 수다. 0보다 커야 한다. 읽을 수 있는 수보다 크면 그 수로 본다.
+    uint32 mips = 0;
+    // 자리가 모자랄 때의 순서다. 큰 것이 먼저다.
+    int32 priority = 0;
+    // 앞의 계산이 승인했다. 우선순위가 같으면 먼저 본다. 그러지 않으면 같은 pin 둘이 번갈아
+    // 승인된다.
+    bool approved = false;
+};
+
+// 계산이 pin 하나에 준 답이다.
+struct ResidencyPinResult {
+    // 읽을 수 있는 수로 자른 요구다. 필수 mip이 다 올라오기 전에도 선택 mip까지 센다. 0이면
+    // 텍스처가 계획에 없어 정하지 못했다.
+    uint32 mips = 0;
+    bool approved = false;
+    // 전송이 실패한 mip이 요구에 들어 있다. 승인하지 않는다.
+    bool failed = false;
+};
+
+// 계산 한 번의 입력이다. Begin이 필요한 값을 복사하므로 viewpoints와 pins는 Begin이 끝날 때까지만
+// 살아 있으면 된다.
 struct ResidencyInput {
     Span<const StreamingViewpoint> viewpoints;
+    // 지금 살아 있는 pin 전부다. 답은 ResidencyPlanner::PinResults가 같은 순서로 준다. 우선순위와
+    // 승인 여부와 텍스처의 tieBreaker가 모두 같으면 앞의 것이 먼저다.
+    Span<const ResidencyPin> pins;
     // 앞의 Begin 뒤로 지난 프레임 수다. 화면을 벗어난 물체가 이만큼 오래된 것이 된다. 계산을 쉰
     // 동안은 넣지 않아도 된다: 그러면 방금까지 보던 것이 오래 쉰 뒤에도 보이는 것으로 남는다.
     uint32 elapsedFrames = 0;
@@ -215,6 +241,8 @@ struct ResidencyStats {
     // 예산 때문에 깎은 mip의 수와, 필요 없지만 예산이 남아 그대로 둔 mip의 수다.
     uint64 droppedMips = 0;
     uint64 keptMips = 0;
+    // 승인한 pin 때문에 더 지켜야 하는 바이트다. budgetedBytes에 들어 있다.
+    uint64 pinnedBytes = 0;
     // 임시 상한 때문에 이번에 내지 못한 전송의 수다.
     usize deferredTransfers = 0;
     // deferredTransfers 가운데 내림이다.

@@ -23,8 +23,11 @@ constexpr uint32 ImportantMissingMipsLowResolution = 1;
 // 않게 한다.
 constexpr uint32 AllowedExtraMips = 1;
 
+// 승인한 pin의 모자란 mip도 먼저 올린다. 곧 보일 텍스처라 아직 화면에 없을 때가 많다. 숨은 것으로
+// 치면 카메라가 움직이는 동안 보이는 올림이 자리를 다 쓴다.
 bool IsLoadedFirst(const PlannedTexture& texture) noexcept {
-    return texture.forcedFull || texture.desc.terrain || texture.desc.highPriority;
+    return texture.forcedFull || texture.desc.terrain || texture.desc.highPriority ||
+           texture.pinnedMips > texture.residentMips;
 }
 
 // target이 지금보다 많이 큰지다.

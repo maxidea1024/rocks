@@ -52,6 +52,10 @@ struct PlannedTexture {
     // loadFully 기록이 있다.
     bool loadsFully = false;
     uint32 missingMips = 0;
+    // 선택 mip까지, 전송의 실패는 빼지 않고 센 최대 mip 수다.
+    uint32 reachableMips = 0;
+    // 승인한 pin 가운데 가장 큰 요구다. 0이면 없다.
+    uint32 pinnedMips = 0;
     bool forcedFull = false;
     // 보이는 쓰임이 있거나 새 기록의 크기를 아직 모른다. 거짓이면 아무도 보지 않는 텍스처다.
     bool isSeen = false;
@@ -209,8 +213,9 @@ public:
 
     // 입력을 고정하고 새 계산을 시작한다. 진행 중이던 계산과 앞 계산의 요청 목록은 버린다. 버린
     // 계산이 아직 재지 않은 기록은 그 계산의 elapsedFrames를 세지 않으므로, 화면에서 벗어난 뒤의
-    // 유예가 그만큼 길어진다. 계산이 끝난 뒤에 부르면 잃는 것이 없다. 관찰 지점의 값이 틀리면
-    // InvalidArgument, 메모리가 모자라면 OutOfMemory다.
+    // 유예가 그만큼 길어진다. 계산이 끝난 뒤에 부르면 잃는 것이 없다. 관찰 지점의 값이 틀리거나
+    // pin의 mips가 0이면 InvalidArgument, 메모리가 모자라면 OutOfMemory다. 지운 텍스처의 pin은
+    // 오류가 아니다.
     Result<void> Begin(const ResidencyInput& input) noexcept;
 
     // 계산을 한 조각 나아간다. 마지막 조각이 끝나면 참을 돌려준다. framesPerUpdate번 부르면 끝난다.
@@ -236,6 +241,11 @@ public:
     // 다음 계산이 새 요청을 낸다.
     Span<const StreamingTextureHandle> Cancellations() const noexcept {
         return cancellations_.View();
+    }
+
+    // 마지막 Begin의 pins에 준 답이다. 순서가 같다. 계산이 끝난 뒤 다음 Begin까지 유효하다.
+    Span<const ResidencyPinResult> PinResults() const noexcept {
+        return pinResults_.View();
     }
 
     // 마지막으로 끝난 계산이 텍스처에 내린 결정이다. 아직 계산에 든 적이 없으면 NotFound, 죽은
@@ -282,6 +292,9 @@ private:
     void UpdateEffectiveBudget() noexcept;
     // 조금 는 몫 available이 충분히 이어졌으면 예산에 돌려준다.
     void GrowBudgetSlowly(uint64 available) noexcept;
+    // pin이 쓸 자리를 정해 승인하고, 승인한 텍스처의 최소 mip을 올린다.
+    void ApprovePins() noexcept;
+    void ApplyPin(detail::PlannedTexture& texture) noexcept;
     void DistributeBudget() noexcept;
     // 바이트를 더 쓰지 않고 가질 수 있는 mip을 돌려준다.
     void RestoreFreeMips() noexcept;
@@ -302,6 +315,10 @@ private:
     // 관찰 지점들의 절두체 평면이다. viewpoints_가 가리킨다.
     Array<Plane<double>> frustumPlanes_;
     Array<uint32> order_;
+    // 이번 계산의 pin과 그 답이다. pinOrder_는 pins_의 자리를 보는 차례로 늘어놓은 것이다.
+    Array<ResidencyPin> pins_;
+    Array<ResidencyPinResult> pinResults_;
+    Array<uint32> pinOrder_;
 
     Array<MipTransferRequest> streamOuts_;
     Array<MipTransferRequest> streamIns_;

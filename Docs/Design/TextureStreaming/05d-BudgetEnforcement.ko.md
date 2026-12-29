@@ -158,7 +158,7 @@ ceiling  = share + temporary
 
 **구현 — 개정 50.** 위와 같다. `share`의 계산은 `StreamingShare`(`TextureStreaming/DeviceMemoryBudget.h`)이고 계획과 승인이 함께 쓴다. 지금의 상한은 `TextureStreamerStats::memoryCeiling`, 만들기로 한 바이트는 `MipTransferStats::promisedBytes`로 본다.
 
-### 5.10.4 pin(TS3d)
+### 5.10.4 pin(TS3d, 구현 — 개정 51)
 
 **무엇에 쓰는가.** 컷신과 캡처의 준비(TS4), 가상 텍스처의 타일(5.10.6절), 게임이 "이 텍스처는 곧 가까이서 보인다"를 미리 알릴 때다. 모든 mip이 필요한 셰이더는 지금처럼 `Full` 사용자를 쓴다.
 
@@ -166,12 +166,13 @@ ceiling  = share + temporary
 // 게임 lane(TextureRenderCache). 고정이 아니라 "필요하다"를 요구하고 답을 받는다.
 auto pin = textures.Pin({.texture = asset, .mips = 11, .priority = 10, .frames = 0});
 // 프레임마다:
-switch (textures.PinState(pin.Value())) {
+switch (textures.PinStatus(pin.Value()).state) {
 case TexturePinState::Waiting:  break;   // 아직 정하지 않았다
 case TexturePinState::Loading:  break;   // 승인됐고 올리는 중이다
 case TexturePinState::Ready:    break;   // 요구한 mip이 GPU에 있다
 case TexturePinState::Rejected: break;   // 예산이 없다. 부른 쪽이 정한다
 case TexturePinState::Failed:   break;   // 읽지 못했다
+case TexturePinState::Released: break;   // 놓았거나 기한이 지났다
 }
 textures.Unpin(pin.Value());
 ```
@@ -179,26 +180,35 @@ textures.Unpin(pin.Value());
 | 칸 | 뜻 |
 |---|---|
 | `texture` | 텍스처의 `AssetId`. 아직 쓰는 곳이 없는 것도 된다. 올라오면 그때 정한다. pin이 텍스처를 불러오지는 않는다 |
-| `mips` | 필요한 mip 수(가장 작은 것부터). 읽을 수 있는 수보다 크면 그 수로 본다. 필수 mip이 다 올라오기 전에도 선택 mip까지 센 수다. 줄인 결과는 `PinnedMips`로 읽는다 |
+| `mips` | 필요한 mip 수(가장 작은 것부터). 읽을 수 있는 수보다 크면 그 수로 본다. 필수 mip이 다 올라오기 전에도 선택 mip까지 센 수다. 줄인 결과는 `PinStatus`의 `mips`로 읽는다 |
 | `priority` | 자리가 모자랄 때의 순서. 큰 것이 먼저다 |
-| `frames` | 이만큼의 프레임 뒤에 저절로 풀린다. 0이면 `Unpin`할 때까지다 |
+| `frames` | 이만큼의 `Tick` 동안만 산다. 0이면 `Unpin`할 때까지다 |
 
 **승인.** 상주 계산이 정한다. 결정이 worker의 빠르기에 따라 달라지지 않는다.
 1. 깎을 수 없는 것을 예산에서 뺀 것이 pin이 쓸 수 있는 양이다. 보통의 텍스처는 최소 mip, 지형과 멀리 있는 물체를 합친 텍스처(HLOD)는 이상적 mip이다. 뒤의 둘은 예산을 나눌 때 깎이지 않으므로 최소로 세면 pin과 함께 예산을 계속 넘긴다.
-2. pin을 (우선순위, 지금 승인된 것 먼저, 텍스처의 `tieBreaker`, 번호)의 차례로 본다. 그 pin 때문에 더 필요한 바이트가 남은 양에 들면 승인한다. 들지 않으면 거절하고 다음 것을 본다. 같은 텍스처의 pin 둘은 큰 쪽의 바이트만 든다.
+2. pin을 (우선순위, 지금 승인된 것 먼저, 텍스처의 `tieBreaker`, pin의 자리 번호)의 차례로 본다. 그 pin 때문에 더 필요한 바이트가 남은 양에 들면 승인한다. 들지 않으면 거절하고 다음 것을 본다. 전송이 실패한 mip이 든 요구는 승인하지 않고 자리도 잡지 않는다. 같은 텍스처의 pin 둘은 큰 쪽의 바이트만 든다.
 3. 승인된 텍스처의 최소 mip은 pin의 mip이 된다. 그래서 요구가 작아도 올라가고, 예산이 모자라도 깎이지 않는다. 다른 텍스처가 그만큼 더 깎인다.
 4. 승인된 pin의 모자란 mip은 화면에 보이는 것처럼 올리고 급한 것으로 친다. 컷신을 준비하는 텍스처는 아직 보이지 않는다. 숨은 것으로 치면 카메라가 움직이는 동안 보이는 올림이 자리를 다 써서 끝내 올라오지 않는다.
 
-- **철회.** 예산이 줄면 같은 차례로 다시 정한다. 들지 못하게 된 것은 `Rejected`가 된다. 한 번 승인됐다가 잃은 것인지는 `wasApproved`로 안다. 부른 쪽은 프레임마다 상태를 보거나 `PinChanges()`의 목록을 읽는다. 거절된 pin은 남아 있고, 자리가 생기면 다시 승인된다.
+- **철회.** 예산이 줄면 같은 차례로 다시 정한다. 들지 못하게 된 것은 `Rejected`가 된다. 한 번 승인됐다가 잃은 것인지는 `wasApproved`로 안다. 부른 쪽은 프레임마다 `PinStatus`를 본다. 바뀐 것만 모은 목록은 쓸 곳이 생기면 더한다. 거절된 pin은 남아 있고, 자리가 생기면 다시 승인된다.
 - **언제의 답인가.** 계산은 worker에서 돈다. 결정은 계산을 거둘 때 게임 lane의 표로 옮겨 두고, 다음에 거둘 때까지 그 값을 준다. 부른 쪽이 계산을 기다리지 않는다.
 - **기한**은 `Tick`이 센다. 계획의 프레임은 쉬는 동안 멈추므로 쓰지 않는다. 풀리면 계산을 다시 하게 한다.
-- **준비.** `Ready`는 요구한 mip이 GPU에 올라와 handle이 그것을 가리키고, 진행 중인 내림이 끝나도 그대로일 때만이다(`KeptMips ≥ PinnedMips`). 읽기가 끝난 것만으로는 `Ready`가 아니다(계획 9.5절). 실패 상한(4.7절)이 요구보다 낮으면 `Failed`다. 장치 메모리가 모자라 올리지 못한 것은 `Failed`가 아니라 `Rejected`다. 자리가 나면 다시 된다.
+- **준비.** `Ready`는 요구한 mip이 GPU에 올라와 handle이 그것을 가리키고, 진행 중인 내림이 끝나도 그대로일 때만이다(`KeptMips ≥ mips`). 읽기가 끝난 것만으로는 `Ready`가 아니다(계획 9.5절). 실패 상한(4.7절)이 요구보다 낮으면 `Failed`다. 장치 메모리가 모자라 올리지 못한 것은 `Failed`가 아니라 `Rejected`다. 자리가 나면 다시 된다.
 - **바이트.** pin의 바이트는 텍스처의 크기에 든다. 풀에서 두 번 빼지 않는다. 통계에는 pin 때문에 더 든 바이트를 따로 적는다.
-- **고정 목표와 만날 때.** 고정 목표인 텍스처는 계획에 없으므로 `TextureStreamer`가 바로 정하고 승인된 것으로 적는다. 바이트를 더 쓰지 않는다. 고정이 풀리면 다음 계산부터 예산을 받고, 그때 잃으면 철회로 알린다. 스트리밍을 끄면 모든 등록이 이 길이다.
+- **고정 목표와 만날 때.** 고정 목표인 텍스처는 계획에 없으므로 `TextureStreamer`가 바로 정하고 승인된 것으로 적는다. 바이트를 더 쓰지 않는다. 고정 목표보다 큰 요구는 이루어질 수 없으므로 `Rejected`다. 고정이 풀리면 다음 계산부터 예산을 받고, 그때 잃으면 철회로 알린다. 스트리밍을 끄면 모든 등록이 이 길이다.
 - **bias.** `mip_bias`와 그룹의 상한은 pin에도 듣는다. 품질 등급이 정한 크기를 pin이 넘지 않는다. 시네마틱 mip은 TS4가 정한다.
 - **전역 강제 상주와 Skybox는 pin으로 바꾸지 않는다.** 4.6절은 영구 pin이라고 했다. 이런 텍스처는 수가 많을 수 있고, 승인이 실패해도 답을 받을 쪽이 없다. 지금처럼 `forceResident`로 가장 늦게 깎는다(UE와 같다).
-- **스트리밍하지 않는 텍스처**(UI, cube, `NeverStream`, 불러오지 못한 것)는 `TextureStreamer`에 없다. 거기서는 아직 등록 전인 것과 구별할 수 없어 pin이 끝없이 기다린다. 그래서 상태를 묻는 함수를 `TextureRenderCache`에 둔다. 캐시는 텍스처가 올라왔으면 `Ready`, 불러오기에 실패했으면 `Failed`, 아직이면 `Waiting`을 준다. pin의 표와 승인은 `TextureStreamer`에 있다.
-- 텍스처를 지우면 pin은 `Waiting`으로 돌아가 다시 올라오기를 기다린다.
+- **스트리밍하지 않는 텍스처**(UI, cube, `NeverStream`, 불러오지 못한 것)는 `TextureStreamer`에 없다. 거기서는 아직 등록 전인 것과 구별할 수 없어 pin이 끝없이 기다린다. 그래서 상태를 묻는 함수를 `TextureRenderCache`에 둔다. 캐시는 텍스처가 올라왔으면 `Ready`, 불러오기에 실패했거나 GPU에 올리지 않는 텍스처면 `Failed`, 아직이면 `Waiting`을 준다. 만들 때 뺀 mip(5.10.2절)은 요구에서도 뺀다. pin의 목록은 `TextureStreamer`에, 승인은 상주 계획에 있다.
+- 텍스처를 지우면 pin은 `Waiting`으로 돌아가 다시 올라오기를 기다린다. 다시 저장한 텍스처의 새 판으로 바뀔 때도 새 판을 본 계산이 끝날 때까지 `Waiting`이다. 전에 승인된 것이라 차례는 그대로 앞이다.
+
+**구현 — 개정 51.**
+
+| 하는 일 | 자리 |
+|---|---|
+| 승인하고 최소 mip을 올리기 | `ResidencyPlanner::ApprovePins`(`ResidencyPins.cpp`). 입력은 `ResidencyInput::pins`, 답은 `PinResults()` |
+| pin의 목록, 기한, 고정된 텍스처의 답 | `TextureStreamer::Pin`, `Unpin`, `PinStatus`(`TextureStreamerPins.cpp`) |
+| 스트리밍하지 않는 텍스처의 답 | `TextureRenderCache::PinStatus` |
+| pin 때문에 더 든 바이트 | `ResidencyStats::pinnedBytes` |
 
 ### 5.10.5 장치 메모리가 모자랄 때(TS3e)
 

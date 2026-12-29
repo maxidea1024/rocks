@@ -234,3 +234,6 @@
   - 고정 목표는 다 올린 크기로 계획에 알린다. 그래야 계획이 자리를 비운다.
   - 내림의 승인은 두지 않는다. 계획이 이미 같은 상한으로 막는다.
   - 새 CVar `render.texture_streaming.max_uploads_per_frame`, `upload_mb_per_frame`과 콘솔 명령 `render.texture_streaming.retry_failed`가 생겼다.
+- 개정 51(2026-12-29): TS3d를 구현했다(5.10.4절). 텍스처의 mip을 미리 올려 지키라고 요구하고, 되는지 답을 받는다. 처음 설계와 다른 점:
+  - 상태, mip 수, 승인된 적이 있는지를 `PinStatus` 하나로 준다. 바뀐 pin의 목록(`PinChanges`)은 쓰는 곳이 없어 두지 않았다.
+  - 고정 목표보다 큰 요구는 `Rejected`다.

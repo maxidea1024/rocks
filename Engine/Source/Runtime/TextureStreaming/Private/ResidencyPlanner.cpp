@@ -87,8 +87,9 @@ void ClearDemand(PlannedTexture& texture) noexcept {
 ResidencyPlanner::ResidencyPlanner(Allocator& allocator) noexcept
     : textures_(allocator), uses_(allocator), changedTextures_(allocator), changedUses_(allocator),
       plannedTextures_(allocator), plannedUses_(allocator), demands_(allocator),
-      viewpoints_(allocator), frustumPlanes_(allocator), order_(allocator), streamOuts_(allocator),
-      streamIns_(allocator), cancellations_(allocator) {
+      viewpoints_(allocator), frustumPlanes_(allocator), order_(allocator), pins_(allocator),
+      pinResults_(allocator), pinOrder_(allocator), streamOuts_(allocator), streamIns_(allocator),
+      cancellations_(allocator) {
 }
 
 ResidencyPlanner::~ResidencyPlanner() noexcept = default;
@@ -454,6 +455,12 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
         planeCount += viewpoint.frustum.planeCount;
     }
 
+    for (const ResidencyPin& pin : input.pins) {
+        if (pin.mips == 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     // 마지막 조각이 실패하지 않도록 쓸 메모리를 모두 먼저 확보한다.
     const usize count = textures_.Size();
     if (auto reserved = viewpoints_.TryReserve(input.viewpoints.Size()); !reserved) {
@@ -465,6 +472,19 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
     }
 
     if (auto reserved = order_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    const usize pinCount = input.pins.Size();
+    if (auto reserved = pins_.TryReserve(pinCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = pinResults_.TryReserve(pinCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = pinOrder_.TryReserve(pinCount); !reserved) {
         return reserved;
     }
 
@@ -489,6 +509,15 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
         (void)frustumPlanes_.TryAppend(planes);
         (void)viewpoints_.TryPushBack(
             PlanViewpoint(viewpoint, frustumPlanes_.View().Slice(first, planes.Size()), settings_));
+    }
+
+    pins_.Clear();
+    pinResults_.Clear();
+    pinOrder_.Clear();
+    (void)pins_.TryAppend(input.pins);
+    for (usize index = 0; index < pinCount; ++index) {
+        (void)pinResults_.TryPushBack(ResidencyPinResult{});
+        (void)pinOrder_.TryPushBack(static_cast<uint32>(index));
     }
 
     streamOuts_.Clear();
@@ -549,6 +578,7 @@ Result<bool> ResidencyPlanner::Advance(WorkerScheduler* scheduler) noexcept {
     running_ = false;
     PlanTextures();
     UpdateEffectiveBudget();
+    ApprovePins();
     DistributeBudget();
     BuildRequests();
     return Result<bool>::Success(true);

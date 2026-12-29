@@ -8,8 +8,8 @@
 #include <RenderData/TextureStreamingSettings.h>
 
 // 등록과 사용 기록의 표, 공개 함수다. 계산은 TextureStreamerPlan.cpp, 전송은
-// TextureStreamerTransfers.cpp, 다 올라왔는지의 판단은 TextureStreamerSettle.cpp에 있다
-// (Docs/Design/TextureStreaming 5.7.2절).
+// TextureStreamerTransfers.cpp, 다 올라왔는지의 판단은 TextureStreamerSettle.cpp, pin은
+// TextureStreamerPins.cpp에 있다(Docs/Design/TextureStreaming 5.7.2절).
 namespace rocks {
 
 namespace {
@@ -29,11 +29,12 @@ TextureStreamer::TextureStreamer(Allocator& allocator, WorkerScheduler* schedule
     : allocator_(allocator), scheduler_(scheduler), lane_(lane), device_(device),
       provider_(provider), planner_(allocator), transfers_(allocator, lane, device),
       textures_(allocator), assets_(allocator), assetWorlds_(allocator), users_(allocator),
-      uses_(allocator), assetIndices_(allocator), dirtyTextures_(allocator), dirtyUses_(allocator),
-      removedTextures_(allocator), removedUses_(allocator), waitingFixed_(allocator),
-      watchedUsers_(allocator), watchedWorlds_(allocator), texturesByPlan_(allocator),
-      activeTransfers_(allocator), results_(allocator), changes_(allocator), viewpoints_(allocator),
-      cycleViewpoints_(allocator) {
+      uses_(allocator), assetIndices_(allocator), pins_(allocator), dirtyTextures_(allocator),
+      dirtyUses_(allocator), removedTextures_(allocator), removedUses_(allocator),
+      waitingFixed_(allocator), watchedUsers_(allocator), watchedWorlds_(allocator),
+      texturesByPlan_(allocator), activeTransfers_(allocator), results_(allocator),
+      changes_(allocator), viewpoints_(allocator), cycleViewpoints_(allocator),
+      cyclePins_(allocator), cyclePinOwners_(allocator) {
 }
 
 TextureStreamer::~TextureStreamer() noexcept {
@@ -877,6 +878,7 @@ TextureStreamerStats TextureStreamer::Stats() const noexcept {
     stats.textures = textures_.Size();
     stats.users = users_.Size();
     stats.uses = uses_.Size();
+    stats.pins = pins_.Size();
     for (const TextureRow& row : textures_) {
         const uint32 target = FixedTarget(row);
         stats.plannedTextures += row.planned ? 1u : 0u;

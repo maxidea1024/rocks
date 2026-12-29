@@ -40,6 +40,52 @@ struct TextureUserId {
     friend constexpr bool operator==(const TextureUserId&, const TextureUserId&) noexcept = default;
 };
 
+struct TexturePinId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    friend constexpr bool operator==(const TexturePinId&, const TexturePinId&) noexcept = default;
+};
+
+// 텍스처 하나에 필요한 mip을 미리 올려 달라는 요구다(TextureRenderCache::Pin).
+struct TexturePinDesc {
+    // 아직 쓰는 곳이 없어도 된다. pin이 텍스처를 불러오지는 않는다.
+    AssetId texture;
+    // 필요한 mip 수다(가장 작은 것부터). 0보다 커야 한다. 읽을 수 있는 수보다 크면 그 수로 본다.
+    uint32 mips = 0;
+    // 자리가 모자랄 때의 순서다. 큰 것이 먼저다.
+    int32 priority = 0;
+    // 이만큼의 Tick 동안만 산다. 0이면 Unpin할 때까지다.
+    uint32 frames = 0;
+};
+
+enum class TexturePinState : uint8 {
+    // 텍스처가 아직 없거나, 자리가 있는지 아직 정하지 않았다.
+    Waiting,
+    // 자리를 얻었고 올리는 중이다.
+    Loading,
+    // 요구한 mip이 모두 GPU에 있고 handle이 그것을 가리킨다. pin이 자리를 지키는 동안 내리지
+    // 않는다.
+    Ready,
+    // 메모리 예산에 자리가 없다. pin은 남아 있고 자리가 나면 다시 올린다.
+    Rejected,
+    // 요구한 mip을 읽지 못했거나 텍스처를 불러오지 못했다.
+    Failed,
+    // 놓았거나, 기한이 지났거나, 없는 id다.
+    Released
+};
+
+struct TexturePinStatus {
+    TexturePinState state = TexturePinState::Released;
+    // 읽을 수 있는 수로 자른 요구다. 0이면 아직 모른다.
+    uint32 mips = 0;
+    // 한 번이라도 자리를 얻었다. Rejected이면서 참이면 있던 자리를 잃은 것이다.
+    bool wasApproved = false;
+};
+
 // 전송이 읽을 mip을 여는 곳이다. 텍스처 캐시가 구현한다(에셋의 sidecar). 시험은 메모리로 구현한다.
 class TextureMipProvider {
 public:
@@ -147,6 +193,8 @@ struct TextureStreamerStats {
     usize plannedTextures = 0;
     usize users = 0;
     usize uses = 0;
+    // 살아 있는 pin의 수다. pin 때문에 더 지키는 바이트는 plan.pinnedBytes다.
+    usize pins = 0;
     // 고정 목표에 아직 닿지 못한 등록과, 실패해서 멈춘 등록의 수다.
     usize fixedWaiting = 0;
     usize fixedFailed = 0;

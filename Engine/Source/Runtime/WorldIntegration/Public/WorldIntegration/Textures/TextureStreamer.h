@@ -165,6 +165,23 @@ public:
     // 실패한 전송을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
     void ClearFailures() noexcept;
 
+    // ---- pin(Docs/Design/TextureStreaming 5.10.4절) ----
+
+    // 화면에 아직 보이지 않는 텍스처의 mip을 미리 올리고 지킨다. 게임은 TextureRenderCache의 같은
+    // 함수를 쓴다: 스트리밍하지 않는 텍스처는 여기에 없어 PinStatus가 늘 Waiting이다.
+    //
+    // 자리가 있는지는 상주 계산이 정한다. 계획이 정하는 등록만 예산을 쓴다. 고정 목표인 등록은 그
+    // 목표까지의 요구를 바로 받아들이고, 그보다 큰 요구는 Rejected다.
+    // 오류: texture가 null이거나 mips가 0 InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패
+    // OutOfMemory.
+    Result<TexturePinId> Pin(const TexturePinDesc& desc) noexcept;
+    // 죽은 id는 무시한다.
+    void Unpin(TexturePinId pin) noexcept;
+    // 마지막으로 거둔 계산이 정한 것과 지금 상주하는 mip으로 답한다. 계산을 기다리지 않는다.
+    TexturePinStatus PinStatus(TexturePinId pin) const noexcept;
+    // pin을 만들 때 준 값이다. 죽은 id면 null이다. 다음 Pin, Unpin, Tick까지 유효하다.
+    const TexturePinDesc* FindPin(TexturePinId pin) const noexcept;
+
     // ---- 사용 기록(TextureUseRecorder) ----
 
     // 컴포넌트 하나를 더한다. 같은 텍스처가 여러 번 있으면 가장 큰 요구가 듣는다. 오류: place나
@@ -374,6 +391,25 @@ private:
         bool watched = false;
     };
 
+    struct PinRow {
+        TexturePinDesc desc;
+        // 남은 Tick 수다. desc.frames가 0이면 쓰지 않는다.
+        uint32 framesLeft = 0;
+        // 아래의 결정이 본 등록이다. 지금의 primary 등록과 다르면 아직 정하지 않은 것이다.
+        StreamedTextureId decided;
+        uint32 mips = 0;
+        // 다음 계산은 이것을 보고, 우선순위가 같으면 이미 승인된 것을 먼저 승인한다.
+        bool approved = false;
+        bool failed = false;
+        bool wasApproved = false;
+    };
+
+    // 도는 계산에 넣은 pin이다.
+    struct CyclePin {
+        TexturePinId pin;
+        StreamedTextureId texture;
+    };
+
     // 큐가 진행하는 전송 하나다. 등록을 지운 뒤에도 결과를 받을 때까지 남는다.
     struct ActiveTransfer {
         uint32 texture = NoIndex;
@@ -445,6 +481,17 @@ private:
     // 목표의 방법이나 값이 바뀐 뒤 부른다.
     void UpdateTarget(uint32 index) noexcept;
 
+    // ---- pin ----
+    // pin이 가리키는 에셋의 primary 등록이다. 없으면 NoIndex다.
+    uint32 PinnedTexture(const PinRow& pin) const noexcept;
+    // 고정 목표인 등록의 pin을 바로 정한다. 나머지는 그대로다.
+    void DecideFixedPin(PinRow& pin) const noexcept;
+    // Tick마다 부른다. 기한이 지난 pin을 지우고, 고정 목표인 등록의 것을 정한다.
+    void StepPins() noexcept;
+    // 도는 계산의 입력을 만든다. 할당에 실패하면 거짓이다.
+    bool ListCyclePins() noexcept;
+    void CollectPins() noexcept;
+
     // ---- 전송 ----
     void CollectTransfers() noexcept;
     // 스트리밍 텍스처가 전송하는 동안까지 쓸 수 있는 장치 메모리다.
@@ -505,6 +552,7 @@ private:
     SlotArray<UserRow> users_;
     SlotArray<UseRow> uses_;
     HashMap<AssetId, uint32, AssetIdHash> assetIndices_;
+    SlotArray<PinRow> pins_;
 
     // 계획에 넣을 변경이다. 등록이나 기록을 더할 때 자리를 미리 잡으므로 넣는 일은 실패하지 않는다.
     Array<uint32> dirtyTextures_;
@@ -545,6 +593,9 @@ private:
     // 도는 계산의 입력이다. 그동안의 Tick이 viewpoints_를 바꾸므로 따로 둔다.
     Array<streaming::StreamingViewpoint> cycleViewpoints_;
     streaming::ResidencyInput cycleInput_;
+    // 순서가 같다.
+    Array<streaming::ResidencyPin> cyclePins_;
+    Array<CyclePin> cyclePinOwners_;
     // 작업이 없는데 cycleRunning_이면 거두는 Tick이 바로 계산한다.
     WorkerTaskHandle cycleTask_;
     // 계산을 거둘 때까지 남은 Tick 수다.

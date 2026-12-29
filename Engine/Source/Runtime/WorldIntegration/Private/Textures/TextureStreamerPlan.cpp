@@ -100,6 +100,9 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
         (void)StartRequests(planner_.StreamIns());
     }
 
+    // 여기까지의 실패를 본 뒤, 다음 계산이 기한이 지난 pin을 보기 전이다.
+    StepPins();
+
     if (!cycleRunning_) {
         SettleWatchedUsers();
         SettleWatchedWorlds();
@@ -222,6 +225,7 @@ bool TextureStreamer::CollectCycle() noexcept {
     planFailureLogged_ = false;
     finishedSerial_ = cycleSerial_;
     planStats_ = planner_.Stats();
+    CollectPins();
     const bool settled = planner_.Cancellations().IsEmpty() && planner_.StreamOuts().IsEmpty() &&
                          planner_.StreamIns().IsEmpty() && planStats_.deferredTransfers == 0;
     // 프레임이 지나 숨은 것이 생긴 계산은 바뀐 것이 없어도 요청을 낸다. 그 요청을 시작하지 못할 수
@@ -257,7 +261,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     }
 
     cycleViewpoints_.Clear();
-    if (!cycleViewpoints_.TryAppend(viewpoints_.View())) {
+    if (!cycleViewpoints_.TryAppend(viewpoints_.View()) || !ListCyclePins()) {
         LogPlanFailure(ErrorCode::OutOfMemory);
         return;
     }
@@ -271,6 +275,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
 
     streaming::ResidencyInput& plan = cycleInput_;
     plan.viewpoints = cycleViewpoints_.View();
+    plan.pins = cyclePins_.View();
     plan.elapsedFrames = elapsedFrames_;
     plan.nonStreamingBytes = input.nonStreamingBytes;
     plan.fixedBytes = fixedBytes_;
@@ -518,6 +523,7 @@ void TextureStreamer::Shutdown() noexcept {
     uses_.Clear();
     users_.Clear();
     assetWorlds_.Clear();
+    pins_.Clear();
     textures_.Clear();
     assets_.Clear();
     assetIndices_.Clear();

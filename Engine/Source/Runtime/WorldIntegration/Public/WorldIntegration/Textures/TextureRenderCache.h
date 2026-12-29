@@ -255,6 +255,32 @@ public:
     // 호스트에서는 다음 Update가 올린다.
     void PostRenderTargetReads() noexcept;
 
+    // 곧 필요한 텍스처의 mip을 미리 올리고, 놓을 때까지 지킨다(Docs/Design/TextureStreaming
+    // 5.10.4절). 컷신이나 캡처를 준비할 때 쓴다. 예산에 자리가 없으면 올리지 않고 그렇다고 답한다.
+    // 텍스처를 불러오지는 않으므로 쓰는 쪽이 Acquire도 한다. 모든 mip이 꼭 있어야 하는 쪽은 pin
+    // 대신 Full 사용자가 된다.
+    //
+    //   auto pin = textures.Pin({.texture = asset, .mips = 11, .priority = 10});
+    //   // 프레임마다:
+    //   switch (textures.PinStatus(pin.Value()).state) {
+    //   case TexturePinState::Ready: 시작한다. break;
+    //   case TexturePinState::Rejected: 자리가 없다. 기다리거나 그대로 시작한다. break;
+    //   ...
+    //   }
+    //   textures.Unpin(pin.Value());
+    //
+    // 오류: TextureStreamer::Pin과 같다.
+    Result<TexturePinId> Pin(const TexturePinDesc& desc) noexcept {
+        return streamer_.Pin(desc);
+    }
+    // 놓는다. mip은 자리가 모자랄 때 내려간다. 죽은 id는 무시한다.
+    void Unpin(TexturePinId pin) noexcept {
+        streamer_.Unpin(pin);
+    }
+    // pin의 지금 상태다. 스트리밍하지 않는 텍스처(UI, cube, render target 등)는 올라왔으면 Ready,
+    // 불러오지 못했거나 GPU에 올리지 않는 것이면 Failed다. 만들 때 뺀 mip은 세지 않는다.
+    TexturePinStatus PinStatus(TexturePinId pin) const noexcept;
+
     // 상주 mip을 정하는 streamer다. 스트리밍을 켜고 끄거나, 설정과 사용 기록을 넣는 데 쓴다. 등록과
     // Tick과 Shutdown은 캐시가 하므로 부르지 않는다.
     TextureStreamer& Streamer() noexcept {

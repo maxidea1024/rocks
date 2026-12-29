@@ -278,6 +278,27 @@ TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
     return info;
 }
 
+TexturePinStatus TextureRenderCache::PinStatus(TexturePinId pin) const noexcept {
+    TexturePinStatus status = streamer_.PinStatus(pin);
+    const TexturePinDesc* desc = streamer_.FindPin(pin);
+    const Entry* entry = desc != nullptr ? entries_.Find(desc->texture) : nullptr;
+    // 등록한 텍스처는 streamer가 답한다.
+    if (entry == nullptr || !entry->current.streamed.IsNull()) {
+        return status;
+    }
+
+    const TextureRenderInfo& info = entry->current.info;
+    if (info.state == TextureRenderState::Ready) {
+        status.state = TexturePinState::Ready;
+        status.mips = math::Min(desc->mips, info.mips - info.baseMip);
+    } else if (info.state == TextureRenderState::Failed ||
+               info.state == TextureRenderState::CpuPlaceholder) {
+        status.state = TexturePinState::Failed;
+    }
+
+    return status;
+}
+
 void TextureRenderCache::CollectChanges() noexcept {
     for (const StreamedTextureChange& change : streamer_.Changes()) {
         Entry* entry = entries_.Find(change.asset);
