@@ -17,6 +17,7 @@ using namespace rocks::sparks::vm_test_support;
 namespace {
 
 constexpr uint32 BufBank = 2;
+constexpr uint32 BankCount = 3;
 constexpr uint64 BoxHandle = 0x10;
 
 // BoxHandle만 살아 있는 host다. 엔진 호출은 없다.
@@ -97,6 +98,67 @@ void BuildNest(Assembler& assembler, uint32 depth) noexcept {
         assembler.Emit(EncodeABC(Opcode::MovB, 0, 1, 0));
     }
 
+    assembler.Emit(EncodeABC(Opcode::Ret, 0, 1, 2));
+    assembler.End();
+}
+
+// 원소가 있는 것처럼 보이는(count가 0이 아닌) 버퍼다.
+enum class CountedBuffer : uint8 {
+    String,
+    Struct,
+    Result,
+    Array,
+    Map,
+    Set
+};
+
+// source 버퍼를 b0에 만들고 op(GETKEY·GETVAL)로 0번 항목을 bank 레지스터에 읽는 함수다. 원소와 값은
+// 정수 1이다.
+void BuildEntryRead(Assembler& assembler, CountedBuffer source, Opcode op, uint32 bank) noexcept {
+    const StringView names[] = {"Value"};
+    const uint8 banks[] = {0};
+    const uint8 slots[] = {1};
+    const uint32 structure = assembler.StructRef("Boxed", names, banks, slots);
+    const uint32 type = assembler.Ref(BytecodeRefKind::Type, "Container");
+    const uint32 element = EncodeContainerMarker(0, 1, 0, 0);
+    Shape shape = BufferShape();
+    shape.registers[0] = 3;
+    shape.frame[0] = 3;
+    shape.registers[1] = 1;
+    shape.frame[1] = 1;
+    assembler.Begin("Read", shape);
+    assembler.Emit(EncodeAsBx(Opcode::LoadI, 0, 0));
+    assembler.Emit(EncodeAsBx(Opcode::LoadI, 1, 1));
+    switch (source) {
+    case CountedBuffer::String:
+        assembler.Emit(EncodeABx(Opcode::LoadStr, 0, assembler.String("eight by")));
+        break;
+    case CountedBuffer::Struct:
+        assembler.Emit(EncodeABx(Opcode::NewS, 0, structure));
+        assembler.Emit(EncodeABC(Opcode::SetSFS, 0, 1, 1));
+        assembler.Emit(EncodeAx(Opcode::Extra, assembler.FieldRef(structure, 0)));
+        break;
+    case CountedBuffer::Result:
+        assembler.Emit(EncodeABC(Opcode::Err, 0, 1, 0));
+        break;
+    case CountedBuffer::Array:
+    case CountedBuffer::Set:
+        assembler.Emit(
+            EncodeABx(source == CountedBuffer::Array ? Opcode::NewA : Opcode::NewSet, 0, type));
+        assembler.Emit(EncodeABC(Opcode::Append, 0, 1, 0));
+        assembler.Emit(EncodeAx(Opcode::Extra, element));
+        break;
+    case CountedBuffer::Map:
+        assembler.Emit(EncodeABx(Opcode::NewM, 0, type));
+        assembler.Emit(EncodeABC(Opcode::Put, 0, 1, 1));
+        assembler.Emit(EncodeAx(Opcode::Extra, EncodeContainerMarker(0, 1, 0, 1)));
+        break;
+    }
+
+    // 결과 자리는 s2, r0, b1이다.
+    const uint32 results[BankCount] = {2, 0, 1};
+    assembler.Emit(EncodeABC(op, results[bank], 0, 0));
+    assembler.Emit(EncodeAx(Opcode::Extra, EncodeContainerMarker(bank, 1, 0, 0)));
     assembler.Emit(EncodeABC(Opcode::Ret, 0, 1, 2));
     assembler.End();
 }
@@ -189,6 +251,36 @@ TEST(SparksVmHostile_ContainersCannotHoldThemselves) {
     assembler.Emit(EncodeABC(Opcode::Ret, 0, 1, 2));
     assembler.End();
     CHECK(VerifyBytecode(assembler.module).error == BytecodeLoadError::BadOperand);
+}
+
+TEST(SparksVmHostile_OnlyContainersHaveEntries) {
+    // GETKEY·GETVAL은 컨테이너의 원소만 읽는다. 문자열·struct·Result의 byte를 원소로 읽으면 정수가
+    // 버퍼 포인터가 된다. 컨테이너에서는 종류와 원소의 bank가 모두 맞는 짝만 읽힌다.
+    for (const CountedBuffer source :
+         {CountedBuffer::String, CountedBuffer::Struct, CountedBuffer::Result, CountedBuffer::Array,
+          CountedBuffer::Map, CountedBuffer::Set}) {
+        for (const Opcode op : {Opcode::GetKey, Opcode::GetVal}) {
+            const bool readable =
+                source == CountedBuffer::Map ||
+                source == (op == Opcode::GetKey ? CountedBuffer::Set : CountedBuffer::Array);
+            for (uint32 bank = 0; bank < BankCount; ++bank) {
+                SystemAllocator allocator;
+                Assembler assembler(allocator);
+                BuildEntryRead(assembler, source, op, bank);
+                REQUIRE(Verify(assembler));
+                VmExecution execution(allocator);
+                const Outcome outcome = Run(execution, assembler.Linked(), 0, Span<const uint64>());
+                if (readable && bank == 0) {
+                    CHECK(outcome.outcome == VmOutcome::Returned);
+                } else {
+                    CHECK(Faults(outcome, VmFaultKind::ContractViolation));
+                }
+
+                execution.ReleaseReturned();
+                CHECK(execution.LiveBuffers() == 0);
+            }
+        }
+    }
 }
 
 TEST(SparksVmHostile_NestingHasALimit) {
