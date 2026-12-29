@@ -20,7 +20,7 @@ void NetInterest::Judge(const NetInterestPass& pass, const NetInterestGates& gat
 
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         Connection* connection = ConnectionOf(number);
-        if (connection == nullptr) {
+        if (connection == nullptr || connection->hasFailed) {
             continue;
         }
 
@@ -89,7 +89,7 @@ void NetInterest::StartInherited() noexcept {
     for (const uint32 index : inherited_) {
         for (UniquePtr<Connection>& connection : connections_) {
             if (connection != nullptr && Has(connection->leaving, index)) {
-                connection->leftAt[index] = static_cast<uint16>(nowMs_);
+                LeftAt(*connection, index) = static_cast<uint16>(nowMs_);
             }
         }
     }
@@ -174,7 +174,8 @@ void NetInterest::JudgeConnection(uint32 number, Connection& connection, bool is
     }
 
     AdmitWanted(connection);
-    if (isFull) {
+    // 자리를 잡지 못했으면 묶음의 bit가 서로 다를 수 있다. 곧 끝날 연결이므로 더 하지 않는다.
+    if (isFull && !connection.hasFailed) {
         ReleaseUnwanted(number, connection, gates);
         connection.lastFull = pass_;
         connection.isJudged = true;
@@ -435,7 +436,7 @@ NetInterestWhy NetInterest::Explain(uint32 connection, uint32 index,
     NetInterestWhy why{.isNear = Has(viewer.close, index), .isLeaving = Has(viewer.leaving, index)};
     // 물려받은 것의 때는 다음 Judge가 적는다.
     if (why.isLeaving && (object.flags & InInherited) == 0) {
-        why.leavingMs = NetElapsedMs(nowMs_, viewer.leftAt[index]);
+        why.leavingMs = NetElapsedMs(nowMs_, viewer.marks.Read(index).leftAt[index % NetPageSlots]);
     }
 
     why.root = object.root;
@@ -517,7 +518,7 @@ void NetInterest::AgreeGroup(uint32 number, Connection& connection, uint32 root,
             if (isClose && !Has(connection.leaving, member)) {
                 isAnyStaying = true;
             } else if (isClose) {
-                longest = math::Max(longest, NetElapsedMs(nowMs_, connection.leftAt[member]));
+                longest = math::Max(longest, NetElapsedMs(nowMs_, LeftAt(connection, member)));
             }
         }
 
@@ -528,21 +529,34 @@ void NetInterest::AgreeGroup(uint32 number, Connection& connection, uint32 root,
     const bool isLeaving =
         !isAnyStaying && isAnyClose && isAllClose && !IsBlocked(number, connection, root, gates);
     const bool isClose = isStaying || isLeaving;
+    if (isClose && !TryTakeGroup(connection, root)) {
+        return;
+    }
+
     do {
         if (Has(connection.close, member) != isClose) {
             Put(connection.close, member, isClose);
             Put(connection.marked, member, true);
         }
 
-        Put(connection.leaving, member, isLeaving);
-        connection.leftAt[member] = static_cast<uint16>(nowMs_ - longest);
-        connection.distance[member] = FarDistance;
+        if (isClose) {
+            Put(connection.leaving, member, isLeaving);
+            LeftAt(connection, member) = static_cast<uint16>(nowMs_ - longest);
+            DistanceAt(connection, member) = FarDistance;
+        } else {
+            PutFar(connection, member);
+        }
+
         member = objects_[member].next;
     } while (member != root);
 }
 
 void NetInterest::AdmitWanted(Connection& connection) noexcept {
     for (const uint32 root : wantedRoots_) {
+        if (!TryTakeGroup(connection, root)) {
+            return;
+        }
+
         const uint8 distance = Measure(connection, root);
         uint32 member = root;
         do {
@@ -552,7 +566,7 @@ void NetInterest::AdmitWanted(Connection& connection) noexcept {
             }
 
             Put(connection.leaving, member, false);
-            connection.distance[member] = distance;
+            DistanceAt(connection, member) = distance;
             member = objects_[member].next;
         } while (member != root);
     }
@@ -576,18 +590,20 @@ void NetInterest::ReleaseUnwanted(uint32 number, Connection& connection,
 void NetInterest::ReleaseGroup(uint32 number, Connection& connection, uint32 root,
                                const NetInterestGates& gates) noexcept {
     const bool isLeaving = Has(connection.leaving, root);
-    const uint16 leftAt = isLeaving ? connection.leftAt[root] : static_cast<uint16>(nowMs_);
+    const uint16 leftAt = isLeaving ? LeftAt(connection, root) : static_cast<uint16>(nowMs_);
     // 바닥이 없는 연결에는 지연을 주지 않는다. 떨어지는 것이 보인다.
     const bool isOut = NetElapsedMs(nowMs_, leftAt) >= settings_.leaveDelayMs ||
                        IsBlocked(number, connection, root, gates);
     uint32 member = root;
     do {
-        Put(connection.close, member, !isOut);
-        Put(connection.leaving, member, !isOut);
-        connection.leftAt[member] = leftAt;
-        connection.distance[member] = FarDistance;
         if (isOut) {
+            PutFar(connection, member);
             Put(connection.marked, member, true);
+        } else {
+            Put(connection.close, member, true);
+            Put(connection.leaving, member, true);
+            LeftAt(connection, member) = leftAt;
+            DistanceAt(connection, member) = FarDistance;
         }
 
         member = objects_[member].next;

@@ -315,7 +315,7 @@ void NetServerReplication::AskFilter(uint32 index, uint64 nowMs) noexcept {
     uint64 startNs = 0;
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         Connection* connection = ConnectionOf(number);
-        if (connection == nullptr) {
+        if (connection == nullptr || HasFailed(number)) {
             continue;
         }
 

@@ -1157,21 +1157,186 @@ TEST(NetInterest_FailedAllocationsChangeNothing) {
     failEach(1, [](InterestRig& rig) noexcept { return rig.interest.TryAddDependency(1, 2); });
 }
 
-TEST(NetInterest_JudgingNeverAllocates) {
+// 자리를 한 번 잡은 뒤에는, 여유 안에서 들고 나는 동안 할당하지 않는다.
+TEST(NetInterest_SmallSwingsDoNotAllocate) {
     SystemAllocator system;
     rocks::test::NFailAllocator failing(system);
     ScopedNetAllocatorOverride scope(failing);
-    InterestRig rig(500, 3);
+    InterestRig rig(1'000, 3);
     rig.View(1, 0.0);
-    failing.FailFromAttempt(1);
-    for (uint32 index = 1; index < 500; ++index) {
-        rig.Spawn(index, index * 10.0);
+    for (uint32 index = 1; index < 1'000; ++index) {
+        rig.Spawn(index, index * 5.0);
         rig.Attach(index, index % 7 == 0 ? index - 1 : 0);
         rig.interest.SetOwner(index, index % 3 == 0 ? 3 : 0);
     }
 
+    // 첫째는 접속할 때 잡아 둔 묶음에 꼭 들고, 나머지는 넘어서 더 잡았다.
+    rig.View(2, 2'500.0);
     rig.Pass(5);
-    CHECK((failing.Attempts() == 0 && rig.Receives(1, 90) && rig.Receives(3, 498)));
+    CHECK((rig.Receives(1, 180) && rig.Receives(2, 500) && rig.Receives(3, 999)));
+    const usize before = rig.interest.ConnectionBytes(2);
+    failing.FailFromAttempt(1);
+    for (uint32 swing = 1; swing <= 40; ++swing) {
+        rig.View(1, swing % 2 * 150.0);
+        rig.View(2, 2'500.0 - swing % 2 * 250.0);
+        rig.Pass(4);
+        CHECK(rig.Receives(1, 229) == (swing % 2 != 0));
+    }
+
+    CHECK((failing.Attempts() == 0 && rig.interest.ConnectionBytes(2) == before));
+}
+
+// 자리를 잡지 못한 연결 하나만 표시되고 나머지는 그대로다. 다시 접속하면 처음부터 받는다.
+TEST(NetInterest_FailedPagesEndOnlyThatConnection) {
+    constexpr uint32 Objects = 1'000;
+    constexpr uint32 Connections = 3;
+    for (const bool isInherited : {false, true}) {
+        uint32 failures = 0;
+        bool wasReached = true;
+        for (uint64 attempt = 1; wasReached; ++attempt) {
+            SystemAllocator system;
+            rocks::test::NFailAllocator failing(system);
+            ScopedNetAllocatorOverride scope(failing);
+            InterestRig rig(Objects, Connections);
+            for (uint32 number = 1; number <= Connections; ++number) {
+                rig.View(number, 0.0);
+            }
+
+            for (uint32 index = 1; index < Objects; ++index) {
+                rig.Spawn(index, index * 1.0, 2'000.0);
+                rig.Attach(index, index % 7 == 0 ? index - 1 : 0);
+            }
+
+            if (isInherited) {
+                for (uint32 index = 1; index < Objects; ++index) {
+                    rig.SetSpatial(index, false);
+                }
+
+                rig.Pass(2);
+            }
+
+            failing.FailOnAttempt(attempt);
+            for (uint32 index = 1; isInherited && index < Objects; ++index) {
+                rig.SetSpatial(index, true);
+            }
+
+            rig.Pass();
+            wasReached = failing.Attempts() >= attempt;
+            failing.DisableFailure();
+            rig.Pass(2);
+            uint32 failed = 0;
+            for (uint32 number = 1; number <= Connections; ++number) {
+                if (rig.interest.HasFailed(number)) {
+                    ++failed;
+                    rig.Reconnect(number);
+                    CHECK(!rig.interest.HasFailed(number));
+                    rig.Pass();
+                }
+
+                uint32 received = 0;
+                for (uint32 index = 1; index < Objects; ++index) {
+                    received += rig.Receives(number, index) ? 1 : 0;
+                }
+
+                CHECK(received == Objects - 1);
+            }
+
+            // 묶음 하나를 잡으면 여럿 가운데 뒤의 것은 실패해도 된다.
+            CHECK(failed <= (wasReached ? 1U : 0U));
+            failures += failed;
+        }
+
+        CHECK(failures >= Connections);
+    }
+}
+
+// 받던 묶음에 새로 붙은 것의 자리를 잡지 못한다. 묶음이 이미 멀어 들이지 않고 맞추기만 하는
+// 때다. 그 패스의 나머지가 반쯤 맞춘 묶음을 건드리지 않는다.
+TEST(NetInterest_JoiningAKeptGroupWithoutMemoryFailsTheConnection) {
+    constexpr uint32 Joining = 32 * NetPageSlots; // 접속할 때 잡아 둔 묶음에 들지 않는다
+    uint32 failures = 0;
+    bool wasReached = true;
+    for (uint64 attempt = 1; wasReached; ++attempt) {
+        SystemAllocator system;
+        rocks::test::NFailAllocator failing(system);
+        ScopedNetAllocatorOverride scope(failing);
+        InterestRig rig(Joining + 1, 1);
+        rig.View(1, 0.0);
+        for (uint32 index = 1; index < Joining; ++index) {
+            rig.Spawn(index, 0.0);
+        }
+
+        rig.Spawn(Joining, Away);
+        rig.Pass(2);
+        CHECK((rig.Receives(1, 1) && !rig.Receives(1, Joining)));
+        rig.Move(1, Away);
+        rig.Attach(Joining, 1);
+        failing.FailOnAttempt(attempt);
+        rig.Pass();
+        wasReached = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        if (rig.interest.HasFailed(1)) {
+            ++failures;
+            CHECK(!rig.interest.IsNear(1, Joining));
+            rig.Reconnect(1);
+        } else if (!wasReached) {
+            CHECK((rig.Receives(1, Joining) && rig.interest.IsLeaving(1, 1)));
+        }
+
+        rig.Pass(4);
+        CHECK((!rig.interest.HasFailed(1) && rig.Receives(1, 2)));
+        CHECK((!rig.Receives(1, 1) && !rig.Receives(1, Joining)));
+    }
+
+    CHECK(failures == 1);
+}
+
+// Spatial이 아닌 것의 떠나는 중도 자리가 있어야 한다.
+TEST(NetInterest_LeavingWithoutMemoryFailsTheConnection) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ScopedNetAllocatorOverride scope(failing);
+    InterestRig rig(600, 2);
+    for (uint32 index = 1; index < 600; ++index) {
+        rig.SpawnAlways(index);
+    }
+
+    rig.Pass(2);
+    const auto fill = [&](uint32 connection, bool isCopied) noexcept {
+        for (uint32 index = 1; index < 600 && !rig.interest.HasFailed(connection); ++index) {
+            if (isCopied && index != 1) {
+                rig.interest.CopyLeaving(connection, 1, index);
+            } else {
+                rig.interest.SetLeaving(connection, index, true, 40);
+            }
+
+            // 잡지 못한 것은 켜지 않는다.
+            CHECK(rig.interest.IsLeaving(connection, index) == !rig.interest.HasFailed(connection));
+            CHECK((!rig.interest.IsLeaving(connection, index) ||
+                   (rig.interest.HasLeft(connection, index, 240) &&
+                    !rig.interest.HasLeft(connection, index, 239))));
+        }
+    };
+    failing.FailFromAttempt(1);
+    fill(1, false);
+    fill(2, true);
+    failing.DisableFailure();
+    CHECK((rig.interest.HasFailed(1) && rig.interest.HasFailed(2)));
+    rig.Pass();
+    CHECK(rig.interest.Counts().full == 0); // 실패한 연결은 판정하지 않는다
+    for (const uint32 connection : {1u, 2u}) {
+        rig.Reconnect(connection);
+        fill(connection, connection == 2);
+        CHECK(!rig.interest.HasFailed(connection));
+        const usize full = rig.interest.ConnectionBytes(connection);
+        for (uint32 index = 1; index < 600; ++index) {
+            rig.interest.SetLeaving(connection, index, false);
+        }
+
+        rig.interest.ReleasePages();
+        CHECK(rig.interest.ConnectionBytes(connection) < full);
+        CHECK(!rig.interest.IsLeaving(connection, 5));
+    }
 }
 
 TEST(NetInterest_CellSizeCanChange) {

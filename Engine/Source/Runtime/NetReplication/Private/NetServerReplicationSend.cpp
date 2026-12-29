@@ -54,6 +54,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    ReleasePages();
     // 가리키던 필드가 이번 패스에 null이 되도록 담기 전에 한다.
     DropLostObjects(revision_ + 1);
     references_->RefreshPlaced(capture_);
@@ -304,7 +305,7 @@ NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 in
         writer.WriteBits(static_cast<uint8>(NetRecordKind::Destroy), NetRecordKindBits);
         writer.WriteBits(index, indexBits_);
         writer.WriteBits(record.end, NetRecordEndBits);
-        rpcs_->WriteSealed(number, index, record.stream, writer);
+        rpcs_->WriteSealed(number, index, ConnectionOf(number)->streams[index], writer);
         return writer.HasOverflowed() ? WriteOutcome::Full : WriteOutcome::Written;
     }
 
@@ -317,7 +318,7 @@ NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 in
                      NetRecordKindBits);
     writer.WriteBits(index, indexBits_);
     NetRecordGuardWriter guard(writer, recordGuards_);
-    const WriteOutcome outcome = WriteObject(number, record, slot, create, writer, context);
+    const WriteOutcome outcome = WriteObject(number, record, index, create, writer, context);
     if (rpcs.wanted && outcome == WriteOutcome::Written && !writer.HasOverflowed()) {
         // 이 레코드가 정의한 번호도 장부의 자리를 쓴다.
         const usize definitions = references_->RecordDefinitions().Size();
@@ -341,9 +342,9 @@ NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 in
 }
 
 NetServerReplication::WriteOutcome
-NetServerReplication::WriteObject(uint32 number, const Record& record, const Slot& slot,
-                                  bool create, NetBitWriter& writer,
-                                  const NetValueContext& context) noexcept {
+NetServerReplication::WriteObject(uint32 number, const Record& record, uint32 index, bool create,
+                                  NetBitWriter& writer, const NetValueContext& context) noexcept {
+    const Slot& slot = slots_[index];
     const bool controlling = slot.controller == number;
     const NetAudience audience = controlling ? NetAudience::Controller : NetAudience::Observer;
     const auto partCount = static_cast<uint32>(slot.parts.Size());
@@ -379,7 +380,7 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
     NetFieldMask parts;
     if (create) {
         writer.WriteBits(slot.generation, NetObjectId::GenerationBits);
-        writer.WriteBits(record.stream, NetRpcStreamBits);
+        writer.WriteBits(ConnectionOf(number)->streams[index], NetRpcStreamBits);
         writer.WriteBool(slot.owner == number);
         writer.WriteBool(controlling);
         writer.WriteBool(static_cast<bool>(slot.origin));
@@ -425,7 +426,7 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         if (role || structure) {
             writer.WriteBool(role);
             if (role) {
-                writer.WriteBits(record.stream, NetRpcStreamBits);
+                writer.WriteBits(ConnectionOf(number)->streams[index], NetRpcStreamBits);
                 writer.WriteBool(slot.owner == number);
                 writer.WriteBool(controlling);
             }
@@ -588,7 +589,8 @@ void NetServerReplication::CommitRecord(Connection& connection, uint32 index, us
     SetPending(connection, index, isLeft);
     if (isLeft) {
         // 남은 것은 이제부터 기다린다. 두면 패스마다 실리면서 점수만 오른다.
-        connection.waitingSince[index] = static_cast<uint16>(revision_);
+        connection.pages.Find(index)->waitingSince[index % NetPageSlots] =
+            static_cast<uint16>(revision_);
     }
 
     if (const Slot& slot = slots_[index];
@@ -645,7 +647,7 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
                                              const NetValueContext& given) noexcept {
     RequireNotSending();
     Connection* target = ConnectionOf(connection);
-    if (target == nullptr || revision_ == 0) {
+    if (target == nullptr || revision_ == 0 || HasFailed(connection)) {
         return 0;
     }
 
@@ -909,10 +911,11 @@ void NetServerReplication::ResolveItem(Connection& connection, const NetPacketIt
         return;
     }
 
-    Record& record = RecordOf(connection, index);
-    if (record.outstanding == 0) {
+    if (FindRecord(connection, index)->outstanding == 0) {
         return; // 이 번호를 전에 쓰던 연결의 것이다
     }
+
+    Record& record = RecordOf(connection, index);
 
     const bool wasLosing = isLosing_;
     --record.outstanding;
@@ -952,7 +955,7 @@ void NetServerReplication::ResolveItem(Connection& connection, const NetPacketIt
         }
     }
 
-    ResetIfIdle(record);
+    ResetIfIdle(connection, index);
     Refresh(connection, index);
     isLosing_ = wasLosing;
 }

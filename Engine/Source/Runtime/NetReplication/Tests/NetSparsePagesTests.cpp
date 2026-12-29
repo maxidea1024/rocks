@@ -109,6 +109,58 @@ TEST(NetSparsePages_ReleasesOnlyNotedIdlePages) {
     CHECK((IsUnused(*page) && table.PageCount() == 2));
 }
 
+// 놓을지는 부르는 쪽이 정하므로 값이 남은 page도 놓일 수 있다. 다시 잡으면 처음 값이다.
+TEST(NetSparsePages_TakenAgainPagesAreBlank) {
+    Table table;
+    REQUIRE((table.TryCover(64) && Put(table, 3, 7) && Put(table, 40, 8)));
+    table.NoteIdle(3);
+    table.ReleaseIdle([](const Values&, uint32) noexcept { return true; });
+    CHECK((!table.Has(3) && Get(table, 3) == 0 && Get(table, 40) == 8));
+    const Values* page = table.TryTake(20);
+    REQUIRE(page != nullptr);
+    CHECK((IsUnused(*page) && Get(table, 40) == 8));
+}
+
+// 돌려준 묶음의 빈자리에 새 묶음이 들어온다. 그때 빈 page를 찾는 자리는 이미 그 뒤에 있다.
+TEST(NetSparsePages_NewChunksFillTheHoles) {
+    constexpr uint32 Chunks = 8;
+    constexpr uint32 ChunkPages = PerChunk / NetPageSlots;
+    Table table;
+    REQUIRE(table.TryCover(PerChunk * Chunks * 2));
+    const auto put = [&](uint32 page, uint32 value) noexcept {
+        REQUIRE(Put(table, page * NetPageSlots, value));
+    };
+    for (uint32 page = 0; page < Chunks * ChunkPages; ++page) {
+        put(page, page + 1);
+    }
+
+    // 묶음 2, 3, 4와, 6의 하나를 비운다. 여유로 하나(2)만 남고 3과 4의 자리가 빈다.
+    const usize full = table.MemoryBytes();
+    for (uint32 page = 2 * ChunkPages; page < 5 * ChunkPages; ++page) {
+        put(page, 0);
+    }
+
+    put(6 * ChunkPages, 0);
+    Release(table);
+    CHECK(table.MemoryBytes() < full * 7 / 8);
+
+    // 2를 채우고, 6의 하나를 채우고, 빈자리에 묶음을 새로 잡는다.
+    const uint32 first = Chunks * ChunkPages;
+    for (uint32 page = first; page < first + 3 * ChunkPages + 1; ++page) {
+        put(page, page + 1);
+    }
+
+    CHECK((table.PageCount() == Chunks * ChunkPages && table.MemoryBytes() <= full));
+    bool same = true;
+    for (uint32 page = 0; page < first + 3 * ChunkPages + 1; ++page) {
+        const bool isEmpty =
+            (page >= 2 * ChunkPages && page < 5 * ChunkPages) || page == 6 * ChunkPages;
+        same = same && Get(table, page * NetPageSlots) == (isEmpty ? 0 : page + 1);
+    }
+
+    CHECK(same);
+}
+
 // 늘어도 줄어도 남은 page의 주소와 값은 그대로다.
 TEST(NetSparsePages_AddressesStay) {
     constexpr uint32 Slots = PerChunk * 40;

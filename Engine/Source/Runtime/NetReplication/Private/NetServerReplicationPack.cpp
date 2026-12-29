@@ -77,7 +77,8 @@ uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 ind
 }
 
 uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index) const noexcept {
-    const uint32 waited = static_cast<uint16>(revision_ - connection.waitingSince[index]);
+    const uint32 waited = static_cast<uint16>(
+        revision_ - connection.pages.Read(index).waitingSince[index % NetPageSlots]);
     return math::Min(waited, net_pack_detail::MaxWaited);
 }
 
@@ -141,7 +142,8 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
             const uint32 waited = WaitedOf(connection, index);
             if (waited == net_pack_detail::MaxWaited) {
                 // 16 bit가 한 바퀴 돌지 않게 당긴다.
-                connection.waitingSince[index] = static_cast<uint16>(revision_ - waited);
+                connection.pages.Find(index)->waitingSince[index % NetPageSlots] =
+                    static_cast<uint16>(revision_ - waited);
             }
 
             const Slot& slot = slots_[index];
@@ -540,7 +542,7 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
                                       const NetValueContext& given) noexcept {
     RequireNotSending();
     Connection* target = ConnectionOf(connection);
-    if (target == nullptr || revision_ == 0) {
+    if (target == nullptr || revision_ == 0 || HasFailed(connection)) {
         return false;
     }
 

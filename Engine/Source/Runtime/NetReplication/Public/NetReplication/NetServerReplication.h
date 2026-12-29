@@ -555,6 +555,16 @@ public:
     // 결말을 넣지 않는다(같은 번호를 다음 연결이 쓴다).
     ROCKS_NETREPLICATION_API void RemoveConnection(uint32 connection) noexcept;
 
+    // 이 연결이 객체의 자리를 잡지 못한 적이 있는가(메모리가 없었다). 그 뒤로는 이 연결에 아무것도
+    // 보내지 않으므로 RemoveConnection을 부르고 끊어야 한다. 다른 연결은 그대로다. BeginPass 뒤마다
+    // 본다. 없는 연결이면 거짓이다.
+    ROCKS_NETREPLICATION_API bool HasFailed(uint32 connection) const noexcept;
+    // 아는 객체와 결말을 기다리는 객체에는 자리가 있고, 놓아도 되는 자리는 다음 BeginPass가 볼
+    // 것인가. 관심의 것도 본다. 모두 훑으므로 시험이 부른다. 없는 연결이면 참이다.
+    ROCKS_NETREPLICATION_API bool ArePagesRight(uint32 connection) const noexcept;
+    // 켜면 쓰지 않는 자리를 놓지 않는다. 보내는 것은 같고 메모리만 더 쓴다. 시험이 둘을 견준다.
+    ROCKS_NETREPLICATION_API void SetKeepsPages(bool isKept) noexcept;
+
     // BeginPass와 JudgePass가 이 시계의 단계를 옮긴다. null이면 재지 않는다. 시계는 이 복제보다
     // 오래 산다.
     void SetStageClock(NetStageClock* clock) noexcept {
@@ -952,8 +962,8 @@ private:
         bool untouched = false;
     };
 
-    // 연결 하나의 객체 하나다. 상대가 모르고 기다리는 결말도 없으면 흐름의 회차 말고는 처음
-    // 값이다.
+    // 연결 하나의 객체 하나다. 상대가 모르고 기다리는 결말도 없으면 처음 값이고, 그 자리에는 page가
+    // 없을 수 있다(NetSparsePages).
     struct Record {
         uint32 sent = 0;
         uint32 acked = 0;
@@ -962,13 +972,10 @@ private:
         NetRecordState state : 3 = NetRecordState::None;
         // outstanding이 마지막으로 0이던 뒤에 지나간 회차다. EpochCount까지다.
         uint8 epochsUsed : 5 = 0;
-        // RPC 흐름의 회차다(8.14절). 받는 쪽은 이것이 바뀌면 두 방향의 순번을 처음으로 돌린다.
-        // epoch와 달리 소유가 바뀌어 처음부터 다시 보낼 때에는 그대로다.
-        uint8 stream = 0;
         uint8 epoch : 4 = 0; // EpochCount보다 작다
         // 초기 집합에 들고, 상대가 받았는지 아직 모른다. EndInitial만 끈다.
         bool initial : 1 = false;
-        // stream을 실은 레코드를 보낸 적이 있다.
+        // 흐름의 회차(Connection::streams)를 실은 레코드를 보낸 적이 있다.
         bool streamSent : 1 = false;
         bool everSent : 1 = false;
         // 회차를 다 썼다. 옛 결말이 모두 올 때까지 아무것도 보내지 않는다.
@@ -989,6 +996,8 @@ private:
         bool rpcs : 1 = false;
         // 확정되지 않은 구성에 밀려 RPC가 빈 패킷에도 들어가지 않았다. 다음 결말까지 쉰다.
         bool rpcsStalled : 1 = false;
+
+        bool operator==(const Record&) const noexcept = default;
     };
 
     static_assert(sizeof(Record) == 16);
@@ -1018,10 +1027,11 @@ private:
         bool before_;
     };
 
-    static constexpr uint32 PageRecords = 256;
-
+    // 이웃한 객체 여덟의 것이다(Docs/Design/GameNetworking 7.34절).
     struct Page {
-        Record records[PageRecords]{};
+        Record records[NetPageSlots]{};
+        // 보낼 것이 된 순번의 아래 16 bit다. 손실로 돌아온 것은 앞의 값을 둔다.
+        uint16 waitingSince[NetPageSlots]{};
     };
 
     // 보낼 것을 나눈 갈래다. 싣는 차례는 WriteState에 있다.
@@ -1070,14 +1080,18 @@ private:
 
     struct Connection {
         explicit Connection(Allocator& allocator) noexcept
-            : pages(allocator), known(allocator),
+            : streams(allocator), known(allocator),
               pending{PendingObjects(allocator), PendingObjects(allocator),
                       PendingObjects(allocator), PendingObjects(allocator)},
-              messages(allocator), knownTokens(allocator), waitingSince(allocator),
-              allowed(allocator) {
+              messages(allocator), knownTokens(allocator), allowed(allocator) {
         }
 
-        Array<UniquePtr<Page>> pages;
+        // TryTakeRecord가 잡고 BeginPass가 놓는다.
+        NetSparsePages<Page> pages;
+        // 객체마다 RPC 흐름의 회차다(8.14절). 받는 쪽은 이것이 바뀌면 두 방향의 순번을 처음으로
+        // 돌린다. Record::epoch와 달리 소유가 바뀌어 처음부터 다시 보낼 때에는 그대로다. 객체를
+        // 잊은 뒤에도 옛 흐름의 늦은 것을 가려야 하므로 page와 함께 놓지 않는다.
+        Array<uint8> streams;
         // 레코드의 상태가 None이 아닌 객체의 bitmap이다. SetState만 바꾼다.
         Array<uint64> known;
         // Phase 순서다. 객체 하나는 많아야 한 곳에 있다.
@@ -1103,8 +1117,6 @@ private:
         uint32 blocked = 0;
         // remaining은 Record::initial이 켜진 레코드의 수다.
         NetInitialSync initial;
-        // 객체마다 보낼 것이 된 순번의 아래 16 bit다. 손실로 돌아온 것은 앞의 값을 둔다.
-        Array<uint16> waitingSince;
         // 사용자 필터가 받으라고 한 객체의 bitmap이다. 소유와 그룹은 넣지 않는다. 떠나는 중인 것도
         // 켜져 있다(NetInterest::IsLeaving).
         Array<uint64> allowed;
@@ -1129,6 +1141,8 @@ private:
         NetLinkCounts counts;
         uint32 queuedRevision = 0; // 마지막으로 보낼 순서를 정한 패스다. 없으면 접속한 패스다
         bool hasQueued = false;
+        // 레코드의 자리를 잡지 못했다. 다시 끄지 않는다(HasFailed).
+        bool hasFailed = false;
     };
 
     struct Written {
@@ -1208,10 +1222,18 @@ private:
     }
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
+    // 상대가 아는 객체거나 결말을 기다리는 객체여야 한다. 자리가 없으면 Fatal이다. 모를 수 있는
+    // 것은 FindRecord로 먼저 읽는다.
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
+    // 없으면 자리를 잡는다. 메모리가 없으면 nullptr이다. 쓰지 않은 자리는 다음 BeginPass가 놓는다.
+    static Record* TryTakeRecord(Connection& connection, uint32 index) noexcept;
     // 레코드의 상태는 이것으로만 바꾼다.
     static void SetState(Connection& connection, uint32 index, NetRecordState state) noexcept;
+    // 자리가 없는 객체면 처음 값이다. nullptr은 번호가 범위 밖일 때뿐이다.
     static const Record* FindRecord(const Connection& connection, uint32 index) noexcept;
+    static bool IsPageIdle(const Page& page) noexcept;
+    // 쓰지 않는 자리를 놓는다. Record&를 쥔 곳이 없을 때만 부른다.
+    void ReleasePages() noexcept;
     Result<void> TryCover(Connection& connection, uint32 slotCount) noexcept;
     // 자리가 slotCount개가 될 때까지 slots_에 더하는 일이 실패하지 않게 한다.
     Result<void> TryCoverSlots(uint32 slotCount) noexcept;
@@ -1372,9 +1394,9 @@ private:
     void OpenBinding(Connection& connection, uint32 index) noexcept;
     static void NextEpoch(Record& record) noexcept;
     // 상대가 객체를 새로 만들거나 새로 잇는다. RPC의 흐름도 새것이다.
-    static void StartStream(Record& record) noexcept;
-    // 상대가 모르고 기다리는 결말도 없으면 처음 값으로 되돌린다. 흐름의 회차만 남긴다.
-    static void ResetIfIdle(Record& record) noexcept;
+    static void StartStream(Connection& connection, uint32 index) noexcept;
+    // 상대가 모르고 기다리는 결말도 없으면 처음 값으로 되돌리고, 자리를 놓을 수 있다고 적는다.
+    static void ResetIfIdle(Connection& connection, uint32 index) noexcept;
     // 다음 레코드가 역할과 흐름의 회차를 싣는지다. 생성은 언제나 싣는다.
     static bool CarriesRole(const Record& record) noexcept {
         return record.acked == 0;
@@ -1456,7 +1478,7 @@ private:
     WriteOutcome WriteRecord(uint32 number, const Record& record, uint32 index,
                              NetBitWriter& writer, RpcSpace& rpcs,
                              const NetValueContext& context) noexcept;
-    WriteOutcome WriteObject(uint32 number, const Record& record, const Slot& slot, bool create,
+    WriteOutcome WriteObject(uint32 number, const Record& record, uint32 index, bool create,
                              NetBitWriter& writer, const NetValueContext& context) noexcept;
     void WriteStructure(const Slot& slot, NetBitWriter& writer) const noexcept;
     // 레벨에 놓인 객체의 기본 부분 가운데 없는 것이 있는지다.
@@ -1656,6 +1678,7 @@ private:
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
     bool skipUntouched_ = true;
+    bool keepsPages_ = false;
     bool sending_ = false;
 };
 

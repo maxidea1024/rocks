@@ -176,7 +176,23 @@ NetServerReplication::Connection* NetServerReplication::ConnectionOf(uint32 numb
 
 NetServerReplication::Record& NetServerReplication::RecordOf(Connection& connection,
                                                              uint32 index) noexcept {
-    return connection.pages[index / PageRecords]->records[index % PageRecords];
+    Page* page = connection.pages.Find(index);
+    if (page == nullptr) {
+        platform::Fatal("A replication record was changed before its slot was taken");
+    }
+
+    return page->records[index % NetPageSlots];
+}
+
+NetServerReplication::Record* NetServerReplication::TryTakeRecord(Connection& connection,
+                                                                  uint32 index) noexcept {
+    Page* page = connection.pages.TryTake(index);
+    if (page == nullptr) {
+        return nullptr;
+    }
+
+    connection.pages.NoteIdle(index); // 이번에 쓰지 않을 수도 있다
+    return &page->records[index % NetPageSlots];
 }
 
 void NetServerReplication::SetState(Connection& connection, uint32 index,
@@ -189,12 +205,70 @@ void NetServerReplication::SetState(Connection& connection, uint32 index,
 
 const NetServerReplication::Record* NetServerReplication::FindRecord(const Connection& connection,
                                                                      uint32 index) noexcept {
-    const uint32 page = index / PageRecords;
-    return page < connection.pages.Size() ? &connection.pages[page]->records[index % PageRecords]
-                                          : nullptr;
+    return connection.pages.Covers(index)
+               ? &connection.pages.Read(index).records[index % NetPageSlots]
+               : nullptr;
 }
 
-// 자리 slotCount개를 담는다. 미리 잡아 두므로 범위와 소유가 바뀌는 일은 실패하지 않는다.
+bool NetServerReplication::IsPageIdle(const Page& page) noexcept {
+    bool isIdle = true;
+    for (const Record& record : page.records) {
+        isIdle = isIdle && record.state == NetRecordState::None && record.outstanding == 0;
+    }
+
+    return isIdle;
+}
+
+void NetServerReplication::ReleasePages() noexcept {
+    if (keepsPages_) {
+        return;
+    }
+
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (connection) {
+            connection->pages.ReleaseIdle(
+                [](const Page& page, uint32) noexcept { return IsPageIdle(page); });
+        }
+    }
+
+    interest_.ReleasePages();
+}
+
+bool NetServerReplication::ArePagesRight(uint32 connection) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    if (target == nullptr) {
+        return true;
+    }
+
+    bool isRight = interest_.ArePagesRight(connection);
+    for (uint32 index = 0; index < slots_.Size(); ++index) {
+        // page가 없으면 읽히는 것은 처음 값이다. known이 켜져 있으면 어긋난다.
+        const bool isKnown = (target->known[index / WordBits] >> (index % WordBits) & 1) != 0;
+        isRight = isRight && isKnown == (FindRecord(*target, index)->state != NetRecordState::None);
+    }
+
+    target->pages.VisitPages([&](const Page& page, uint32 first) noexcept {
+        isRight = isRight && (!IsPageIdle(page) || target->pages.IsNoted(first));
+        for (uint32 at = 0; at < NetPageSlots; ++at) {
+            // 다시 쓰는 page와 새 page가 같아야 한다.
+            const Record& record = page.records[at];
+            isRight = isRight && (record.state != NetRecordState::None || record.outstanding != 0 ||
+                                  (record == Record{} && page.waitingSince[at] == 0));
+        }
+    });
+    return isRight;
+}
+
+bool NetServerReplication::HasFailed(uint32 connection) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    return target != nullptr && (target->hasFailed || interest_.HasFailed(connection));
+}
+
+void NetServerReplication::SetKeepsPages(bool isKept) noexcept {
+    keepsPages_ = isKept;
+}
+
+// 자리 slotCount개를 물을 수 있게 한다. 레코드의 자리는 객체를 들일 때 잡는다.
 Result<void> NetServerReplication::TryCover(Connection& connection, uint32 slotCount) noexcept {
     const usize words = (slotCount + WordBits - 1) / WordBits;
     for (PendingObjects& pending : connection.pending) {
@@ -217,25 +291,13 @@ Result<void> NetServerReplication::TryCover(Connection& connection, uint32 slotC
         }
     }
 
-    while (connection.waitingSince.Size() < slotCount) {
-        if (auto pushed = connection.waitingSince.TryPushBack(0); !pushed) {
-            return pushed;
+    if (connection.streams.Size() < slotCount) {
+        if (auto grown = connection.streams.TryResize(slotCount); !grown) {
+            return grown;
         }
     }
 
-    const usize pages = (slotCount + PageRecords - 1) / PageRecords;
-    while (connection.pages.Size() < pages) {
-        auto page = UniquePtr<Page>::TryMake(NetAllocator());
-        if (!page) {
-            return Result<void>::Failure(page.Error());
-        }
-
-        if (auto pushed = connection.pages.TryPushBack(Move(page.Value())); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
+    return connection.pages.TryCover(slotCount);
 }
 
 Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
@@ -690,7 +752,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
             continue;
         }
 
-        Record& record = RecordOf(*connection, index);
+        const Record& record = *FindRecord(*connection, index);
         if (record.state == NetRecordState::Creating && !record.everSent) {
             SetPending(*connection, index, false);
             Forget(*connection, index);
@@ -699,7 +761,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
             BeginDestroy(*connection, index, static_cast<uint8>(NetRecordEnd::Detached));
         } else if (record.state != NetRecordState::None) {
             if (restarted && record.state != NetRecordState::Destroying) {
-                NextEpoch(record);
+                NextEpoch(RecordOf(*connection, index));
             }
 
             Refresh(*connection, index);
@@ -1014,13 +1076,13 @@ bool NetServerReplication::IsInStreamedLevel(NetObjectId id) const noexcept {
 void NetServerReplication::Rescope(uint32 connection, uint32 index, bool revealed) noexcept {
     const Slot& slot = slots_[index];
     Connection& target = *ConnectionOf(connection);
-    Record& record = RecordOf(target, index);
+    const Record& record = *FindRecord(target, index);
     const bool inScope = InScope(index, connection);
     const bool stopping = slot.state == SlotState::Stopping;
     // 옛 mask나 역할로 쓴 레코드의 확정을 받아들이지 않도록 처음부터 다시 보낸다.
     if (revealed && (inScope || stopping || slot.keepWhenOutOfScope) &&
         (record.state == NetRecordState::Creating || record.state == NetRecordState::Present)) {
-        NextEpoch(record);
+        NextEpoch(RecordOf(target, index));
     }
 
     // 끝내는 중인 객체는 이미 아는 연결에 마지막 값을 보내고 있다. 범위는 더 바뀌지 않는다.
@@ -1495,7 +1557,7 @@ Result<void> NetServerReplication::SetFieldReplicated(ObjectHandle object, Guid 
 
     // 너무 커서 보내지 못하던 객체는 필드를 빼면 갈 수 있다.
     for (const UniquePtr<Connection>& connection : connections_) {
-        if (connection && RecordOf(*connection, id.Index()).blocked) {
+        if (connection && FindRecord(*connection, id.Index())->blocked) {
             Refresh(*connection, id.Index());
         }
     }
@@ -1649,9 +1711,9 @@ void NetServerReplication::ConfirmUntouched() noexcept {
                 }
 
                 // 담기 전에 찍었으면 상태를 기다리고 있다. 이제 갈 것이 없다.
-                Record& record = RecordOf(*connection, index);
+                const Record& record = *FindRecord(*connection, index);
                 if (record.initial && !NeedsInitial(record, slot)) {
-                    EndInitial(*connection, record);
+                    EndInitial(*connection, RecordOf(*connection, index));
                 }
             }
         }
@@ -1675,9 +1737,7 @@ NetReplicationMemory NetServerReplication::Memory() const noexcept {
         }
 
         used.connectionBytes += sizeof(Connection) + words * sizeof(uint64) +
-                                connection->pages.Capacity() * sizeof(UniquePtr<Page>) +
-                                connection->pages.Size() * sizeof(Page) +
-                                connection->waitingSince.Capacity() * sizeof(uint16) +
+                                connection->pages.MemoryBytes() + connection->streams.Capacity() +
                                 interest_.ConnectionBytes(connection->number);
     }
 
@@ -1719,6 +1779,10 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
         return Result<uint32>::Failure(covered.Error());
     }
 
+    if (auto reserved = made.Value()->pages.TryReserve(); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
     if (auto ready = made.Value()->history.TryInitialize(); !ready) {
         return Result<uint32>::Failure(ready.Error());
     }
@@ -1756,6 +1820,11 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
         }
     }
 
+    if (HasFailed(number)) {
+        RemoveConnection(number);
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
     return Result<uint32>::Success(number);
 }
 
@@ -1784,7 +1853,7 @@ void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
         slot.owner = slot.owner == connection ? 0 : slot.owner;
         slot.controller = slot.controller == connection ? 0 : slot.controller;
 
-        if (RecordOf(*removed, index).state != NetRecordState::None) {
+        if (FindRecord(*removed, index)->state != NetRecordState::None) {
             Forget(*removed, index);
         }
     }
@@ -1818,15 +1887,17 @@ void NetServerReplication::ClearRecord(Connection& connection, uint32 index) noe
     SetBlocked(connection, index, false);
     EndInitial(connection, record);
     // 다시 알 때까지 미루면, 레벨을 다시 여는 동안 옛 흐름의 늦은 RPC가 맞는 것으로 보인다.
-    StartStream(record);
-    ResetIfIdle(record);
+    StartStream(connection, index);
+    ResetIfIdle(connection, index);
 }
 
-void NetServerReplication::ResetIfIdle(Record& record) noexcept {
+void NetServerReplication::ResetIfIdle(Connection& connection, uint32 index) noexcept {
+    Page& page = *connection.pages.Find(index);
+    Record& record = page.records[index % NetPageSlots];
     if (record.state == NetRecordState::None && record.outstanding == 0) {
-        const uint8 stream = record.stream;
         record = Record{};
-        record.stream = stream;
+        page.waitingSince[index % NetPageSlots] = 0;
+        connection.pages.NoteIdle(index);
     }
 }
 
@@ -1863,26 +1934,35 @@ void NetServerReplication::NextEpoch(Record& record) noexcept {
 
 // 앞의 회차가 상대에게 갔을 수 있을 때에만 올린다. 범위의 끝을 드나들기만 해서는 한 바퀴 돌지
 // 않는다.
-void NetServerReplication::StartStream(Record& record) noexcept {
+void NetServerReplication::StartStream(Connection& connection, uint32 index) noexcept {
+    Record& record = RecordOf(connection, index);
     if (record.streamSent) {
-        ++record.stream;
+        ++connection.streams[index];
         record.streamSent = false;
     }
 }
 
 void NetServerReplication::Enter(uint32 connection, uint32 index) noexcept {
     Connection& target = *ConnectionOf(connection);
-    Record& record = RecordOf(target, index);
-    if (record.state == NetRecordState::Creating || record.state == NetRecordState::Present) {
-        record.paused = false;
+    const Record& known = *FindRecord(target, index);
+    if (known.state == NetRecordState::Creating || known.state == NetRecordState::Present) {
+        RecordOf(target, index).paused = false;
         Refresh(target, index);
         return;
     }
 
     // 레벨에 놓인 객체는 레벨의 번호가 도착해야 보낸다(OpenBinding).
-    if (slots_[index].level != 0) {
+    if (slots_[index].level != 0 || HasFailed(connection)) {
         return;
     }
+
+    Record* taken = TryTakeRecord(target, index);
+    if (taken == nullptr) {
+        target.hasFailed = true;
+        return;
+    }
+
+    Record& record = *taken;
 
     // 파괴를 보내는 중이었으면 확인을 기다리지 않는다. 받는 쪽은 패킷을 번호 순으로 처리하므로,
     // 파괴가 도착했으면 새로 만들고 사라졌으면 있던 객체에 전체 상태를 쓴다.
@@ -1891,14 +1971,14 @@ void NetServerReplication::Enter(uint32 connection, uint32 index) noexcept {
     }
 
     NextEpoch(record);
-    StartStream(record);
+    StartStream(target, index);
     SetState(target, index, NetRecordState::Creating);
     Refresh(target, index);
 }
 
 void NetServerReplication::Leave(uint32 connection, uint32 index) noexcept {
     Connection& target = *ConnectionOf(connection);
-    Record& record = RecordOf(target, index);
+    const Record& record = *FindRecord(target, index);
     if (record.state == NetRecordState::Creating && !record.everSent) {
         SetPending(target, index, false);
         Forget(target, index);
@@ -1957,14 +2037,14 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     ROCKS_ASSERT(slot.state != SlotState::Held && slot.state != SlotState::Free);
     const bool reaches = Reaches(index, connection.number);
     if (slot.state == SlotState::Dying) {
-        StartStream(record); // 붙일 RPC가 있으면 받는 쪽은 회차를 처음 듣는다
+        StartStream(connection, index); // 붙일 RPC가 있으면 받는 쪽은 회차를 처음 듣는다
         BeginDestroy(connection, index, DyingEnd(slot));
     } else if (slot.state == SlotState::Stopping && !reaches) {
         BeginDestroy(connection, index, static_cast<uint8>(NetRecordEnd::Detached));
     } else {
         // 회차를 두면 이 자리를 쓰던 옛 레코드의 결말이 확정 순번을 올려 전체 상태가 빠진다.
         NextEpoch(record);
-        StartStream(record);
+        StartStream(connection, index);
         SetState(connection, index, NetRecordState::Present);
         if (!reaches) {
             Pause(connection, index);
@@ -1981,7 +2061,7 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
 }
 
 void NetServerReplication::Refresh(Connection& connection, uint32 index) noexcept {
-    const Record& record = RecordOf(connection, index);
+    const Record& record = *FindRecord(connection, index);
     const Slot& slot = slots_[index];
     // 마지막 값과 RPC까지 확인한 연결에는 이제 끊는다고 알린다.
     if (slot.state == SlotState::Stopping && record.state == NetRecordState::Present &&
@@ -2006,7 +2086,7 @@ bool NetServerReplication::IsRequired(const Slot& slot, const Connection& connec
 }
 
 void NetServerReplication::SetPending(Connection& connection, uint32 index, bool on) noexcept {
-    const Record& record = RecordOf(connection, index);
+    const Record& record = *FindRecord(connection, index);
     const Phase phase = record.state == NetRecordState::Destroying     ? Phase::Destroy
                         : record.large                                 ? Phase::Large
                         : IsRequired(slots_[index], connection, index) ? Phase::Required
@@ -2020,7 +2100,8 @@ void NetServerReplication::SetPending(Connection& connection, uint32 index, bool
     }
 
     if (on && !wasOn && !isLosing_) {
-        connection.waitingSince[index] = static_cast<uint16>(revision_);
+        connection.pages.Find(index)->waitingSince[index % NetPageSlots] =
+            static_cast<uint16>(revision_);
     }
 
     if (on && phase == Phase::Rest && queueConnection_ == connection.number) {
@@ -2085,10 +2166,11 @@ NetRpcPeer NetServerReplication::RpcPeerOf(uint32 connection, NetObjectId id) co
         return NetRpcPeer{};
     }
 
-    const Record& record = *FindRecord(*ConnectionOf(connection), id.Index());
+    const Connection& target = *ConnectionOf(connection);
+    const Record& record = *FindRecord(target, id.Index());
     // 멈춘 동안 바뀐 역할은 돌아올 때 간다.
     return NetRpcPeer{.state = state,
-                      .stream = record.stream,
+                      .stream = target.streams[id.Index()],
                       .owned = slots_[id.Index()].owner == connection,
                       .roleConfirmed = state == NetRecordState::Present && !CarriesRole(record)};
 }

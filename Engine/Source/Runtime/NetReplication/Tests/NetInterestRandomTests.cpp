@@ -44,6 +44,7 @@ public:
         : random_(seed), seen_(seen), count_(count), rig_(count, Connections),
           isFullEveryPass_(tickMs > 50.0) {
         rig_.tickMs = tickMs;
+        rig_.keepsPages = seed % 4 == 0;
         for (uint32 number = 1; number <= Connections; ++number) {
             rig_.View(number, Place());
         }

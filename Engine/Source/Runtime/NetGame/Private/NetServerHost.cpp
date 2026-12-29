@@ -419,7 +419,9 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
         return true;
     }
 
-    if (!entry.start.IsSynced(*replication_, entry.link)) {
+    // 받을 객체를 다 적지 못한 연결은 남은 것이 없어 보인다. 다음 Replicate가 닫는다.
+    if (replication_->Replication().HasFailed(entry.link) ||
+        !entry.start.IsSynced(*replication_, entry.link)) {
         return false;
     }
 
@@ -719,7 +721,15 @@ void NetServerHost::Replicate() noexcept {
     for (Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
-        if (player != nullptr) {
+        if (player != nullptr && replication_->Replication().HasFailed(entry.link)) {
+            if (player->Connection().State() == NetConnectionState::Open) {
+                Log::Error(LogNetGame,
+                           "Player {Player} is removed: there was no memory to track an object "
+                           "it receives",
+                           player->Id());
+                player->Connection().Close(NetCloseReason::InternalError);
+            }
+        } else if (player != nullptr) {
             PublishScope(entry, player->Connection());
             NetConnectionSender sender(player->Connection());
             replication_->SendMessages(entry.link, sender);

@@ -218,13 +218,17 @@ void NetServerLevels::Close(uint32 connection, Peer& peer, Entry& entry) noexcep
     if (entry.level != 0) {
         NetServerReplication::Connection& target = *owner_->ConnectionOf(connection);
         const auto drop = [&](uint32 index) noexcept {
+            if (NetServerReplication::FindRecord(target, index)->state == NetRecordState::None) {
+                return;
+            }
+
             // 날아가던 레코드의 결말이 기록을 되살리지 못하게 한다.
             NetServerReplication::NextEpoch(NetServerReplication::RecordOf(target, index));
             owner_->SetPending(target, index, false);
             owner_->ClearRecord(target, index);
         };
         for (const Member& member : levels_[entry.level - 1]->members) {
-            if (NetServerReplication::RecordOf(target, member.index).state !=
+            if (NetServerReplication::FindRecord(target, member.index)->state !=
                 NetRecordState::None) {
                 drop(member.index);
                 owner_->ReleaseKnown(member.index);
@@ -281,7 +285,7 @@ void NetServerLevels::SendMessages(uint32 connection, NetMessageSender& sender,
                                    NetStatBlock* stats) noexcept {
     owner_->RequireNotSending();
     Peer* peer = PeerOf(connection);
-    if (peer == nullptr || !peer->dirty || peer->mismatched) {
+    if (peer == nullptr || !peer->dirty || peer->mismatched || owner_->HasFailed(connection)) {
         return;
     }
 
@@ -494,6 +498,14 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
     }
 
     writer.AlignToByte();
+    // 보낸 뒤에는 실패할 수 없다. 잡지 못하면 아직 약속한 것이 없으므로 다음 패스에 다시 한다.
+    NetServerReplication::Connection& target = *owner_->ConnectionOf(connection);
+    for (const Member& member : level.members) {
+        if (first == 0 && NetServerReplication::TryTakeRecord(target, member.index) == nullptr) {
+            return false;
+        }
+    }
+
     const SentMessage tracked{.serial = entry.serial, .kind = MessageKind::Roster};
     if (!Send(peer, writer, last ? &tracked : nullptr, sender)) {
         return false;
@@ -505,7 +517,6 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
     }
 
     // 여기 적은 끝은 다시 보내지 않는다. 이 뒤에 끝난 것은 번호가 도착한 뒤에 레코드로 간다.
-    NetServerReplication::Connection& target = *owner_->ConnectionOf(connection);
     for (uint32 at = first; anyEnded && at < end; ++at) {
         const Member& member = level.members[at];
         if (member.end == NetMemberEnd::None) {
@@ -550,7 +561,7 @@ bool NetServerLevels::SendLates(uint32 connection, Peer& peer, Entry& entry,
 
         if (late.member != NetLateMemberDesc::NotInRoster) {
             const NetServerReplication::Record& record =
-                NetServerReplication::RecordOf(target, level.members[late.member].index);
+                *NetServerReplication::FindRecord(target, level.members[late.member].index);
             const bool told = record.state == NetRecordState::None ||
                               (record.state == NetRecordState::Binding &&
                                record.end != NetServerReplication::NotEnded);
@@ -566,6 +577,10 @@ bool NetServerLevels::SendLates(uint32 connection, Peer& peer, Entry& entry,
         }
 
         const bool alive = late.end == NetMemberEnd::None;
+        if (alive && NetServerReplication::TryTakeRecord(target, late.index) == nullptr) {
+            return false;
+        }
+
         NetBitWriter writer(Span<uint8>(message_.Data(), message_.Size()));
         WriteLate(entry, late, writer);
         const SentMessage tracked{.serial = entry.serial, .late = at, .kind = MessageKind::Late};

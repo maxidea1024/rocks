@@ -91,6 +91,8 @@ struct SceneDesc {
     uint32 seed = 1;
     // 진단을 모두 부른다. 부르지 않아도 같은 패킷이 나가야 한다.
     bool asks = true;
+    // 쓰지 않는 자리를 놓지 않는다. 역시 같은 패킷이 나가야 한다.
+    bool keepsPages = false;
 };
 
 class WholeScene {
@@ -103,6 +105,7 @@ public:
         constexpr uint32 Delays[] = {200, 200, 0, 500};
         tickMs_ = Ticks[desc.seed % 3];
         host_.server.tickMs = tickMs_;
+        Server().SetKeepsPages(desc.keepsPages);
         const uint32 refineMs = Refines[Below(4)];
         const uint32 delayMs = Delays[Below(4)];
         Interest().SetSettings({.cellSize = Below(2) == 0 ? 700.0 : 5'000.0,
@@ -1519,6 +1522,7 @@ private:
 
             CHECK(Server().Rpcs().FailureOf(guests_[client].connection) ==
                   NetRpcOutboxFailure::None);
+            CHECK(Server().ArePagesRight(guests_[client].connection));
         }
 
         return IsBalanced();
@@ -2018,21 +2022,22 @@ TEST(NetServerWhole_RandomChangesKeepThePromises) {
     CHECK(all.slowestQuiet < 80);
 }
 
-// net.why를 부르든 말든 같은 패킷이 나간다. 같은 seed는 언제나 같다.
+// net.why를 부르든 말든, 쓰지 않는 자리를 놓든 말든 같은 패킷이 나간다. 같은 seed는 언제나 같다.
 TEST(NetServerWhole_SameSeedsSendTheSameBytes) {
     ReplicationTypes types;
     LogCounter logs(types.allocator);
     for (uint32 seed = 1; seed <= 6; ++seed) {
-        uint64 digests[2] = {};
-        for (uint32 turn = 0; turn < 2; ++turn) {
+        uint64 digests[3] = {};
+        for (uint32 turn = 0; turn < 3; ++turn) {
             auto scene = UniquePtr<WholeScene>::TryMake(
-                types.allocator, types, SceneDesc{.seed = seed * 104'729, .asks = turn == 0});
+                types.allocator, types,
+                SceneDesc{.seed = seed * 104'729, .asks = turn == 0, .keepsPages = turn == 2});
             REQUIRE(scene);
             CHECK(scene.Value()->Run(100));
             digests[turn] = scene.Value()->digest;
         }
 
-        CHECK((digests[0] != 0 && digests[0] == digests[1]));
+        CHECK((digests[0] != 0 && digests[0] == digests[1] && digests[0] == digests[2]));
     }
 }
 

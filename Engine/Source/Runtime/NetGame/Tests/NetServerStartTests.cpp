@@ -6,6 +6,8 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetServerReplication.h>
+#include <TestSupport/NFailAllocator.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 서버가 접속자를 시작시키는 시험이다(Docs/Design/GameNetworking 6.68절). 올린 레벨을 다 알리고
@@ -175,6 +177,64 @@ TEST(NetServerStart_WaitsForTheReportAndTheState) {
         CHECK(stats.Distribution(StatInitialSyncObjects).Mean() >= 3.0);
         CHECK((stats.Total(StatInitialSyncBlocked) == 0 &&
                stats.Total(StatInitialSyncTimeouts) == 0));
+    }
+}
+
+// 받을 객체의 자리를 잡지 못한 접속자는 InternalError로 끝난다. 적지 못한 것은 남은 것으로 세지
+// 않으므로 다 받은 것처럼 보이는데, 그래도 시작시키지 않는다. 서버는 그대로 돈다. 보고가 오는
+// frame의 앞뒤 모두에서 실패시킨다.
+TEST(NetServerStart_NoMemoryForItsObjectsEndsThePlayer) {
+    bool hasStarted = false;
+    for (uint32 delay = 0; !hasStarted; ++delay) {
+        REQUIRE(delay < Second);
+        SystemAllocator system;
+        rocks::test::NFailAllocator failing(system);
+        ScopedNetAllocatorOverride memory(failing);
+        GameLogCounter logs(system);
+        Lobby lobby;
+        Table& table = lobby.table;
+        REQUIRE(table.Start());
+        World& world = lobby.Server();
+        // 접속할 때 잡아 두는 것보다 많다.
+        constexpr uint32 Count = 300;
+        Array<ObjectHandle> actors(system);
+        const auto setFilter = [&world](ObjectHandle actor, NetFilterKind filter) noexcept {
+            CHECK(world.With<Actor>(actor, [filter](Actor& value) noexcept {
+                return value.SetReplicationFilter(filter);
+            }));
+        };
+        for (uint32 at = 0; at < Count; ++at) {
+            const ObjectHandle actor = SpawnReplicated(table);
+            setFilter(actor, NetFilterKind::OwnerOnly);
+            REQUIRE(actors.TryPushBack(actor));
+        }
+
+        PeerClient& peer = lobby.First();
+        peer.reportsReady = false;
+        lobby.Enter();
+        lobby.Run(Second); // 받을 것은 다 받았다
+        peer.ReportReady();
+        lobby.Run(delay);
+        hasStarted = table.state.starts != 0;
+        const uint32 link = LinkAt(table, 0);
+        const NetServerReplication& replication = *table.Host().ServerReplication();
+        CHECK((link != 0 && !replication.HasFailed(link) && logs.errors == 0));
+        failing.FailFromAttempt(1);
+        for (const ObjectHandle actor : actors) {
+            setFilter(actor, NetFilterKind::Always);
+        }
+
+        failing.DisableFailure();
+        CHECK(replication.HasFailed(link));
+        CHECK(lobby.RunUntil([&]() noexcept { return peer.closed == 1; }));
+        CHECK(peer.reason == NetCloseReason::InternalError);
+        lobby.Run(Second);
+        CHECK(table.state.starts == (hasStarted ? 1U : 0U));
+        CHECK(peer.started <= table.state.starts);
+        CHECK(logs.errors == 1);
+        CHECK(StringView(logs.last).Contains("there was no memory to track an object",
+                                             StringComparison::CaseSensitive));
+        CHECK((table.Host().PlayerCount() == 0 && table.Current() != nullptr));
     }
 }
 

@@ -226,7 +226,7 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
     JudgeFilters(pass.nowMs);
     for (const UniquePtr<Connection>& connection : connections_) {
-        if (connection && connection->checksRequired) {
+        if (connection && connection->checksRequired && !HasFailed(connection->number)) {
             CheckRequired(*connection);
         }
     }
@@ -239,8 +239,8 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     interest_.Judge(pass, Gates(*this));
     EnterStage(NetStage::SendApply);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (!connections_[number - 1]) {
-            continue;
+        if (!connections_[number - 1] || HasFailed(number)) {
+            continue; // 곧 닫힌다. 반쯤 판정한 것을 따르지 않는다
         }
 
         // 앞뒤의 차이가 아니라 범위와 레코드를 맞춘다. 물려받은 것은 bit가 바뀌지 않았어도 레코드가
@@ -293,14 +293,14 @@ NetScopeCause NetServerReplication::JudgedCause(uint32 connection, uint32 index,
 void NetServerReplication::FollowScope(uint32 connection, uint32 index, bool isInScope,
                                        NetScopeCause cause) noexcept {
     Connection& target = *ConnectionOf(connection);
-    const bool wasReceiving = IsReceiving(RecordOf(target, index));
+    const bool wasReceiving = IsReceiving(*FindRecord(target, index));
     if (isInScope) {
         Enter(connection, index);
     } else {
         Leave(connection, index);
     }
 
-    const bool isReceiving = IsReceiving(RecordOf(target, index));
+    const bool isReceiving = IsReceiving(*FindRecord(target, index));
     if (isReceiving == wasReceiving || !target.isJudged || !interest_.IsSettled(index)) {
         return;
     }
@@ -353,7 +353,7 @@ const NetScopeHistory* NetServerReplication::ScopeHistoryOf(uint32 connection) c
 bool NetServerReplication::MatchesScope(uint32 connection, NetObjectId id) const noexcept {
     const Connection* target = ConnectionOf(connection);
     const uint32 index = id.Index();
-    if (target == nullptr || id.IsNull() || !(IdAt(index) == id) ||
+    if (target == nullptr || HasFailed(connection) || id.IsNull() || !(IdAt(index) == id) ||
         slots_[index].state != SlotState::Live) {
         return true;
     }

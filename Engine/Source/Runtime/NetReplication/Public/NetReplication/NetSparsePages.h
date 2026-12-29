@@ -60,6 +60,10 @@ public:
                           : Blank;
     }
 
+    bool Covers(uint32 index) const noexcept {
+        return index / NetPageSlots < pageOf_.Size();
+    }
+
     bool Has(uint32 index) const noexcept {
         return pageOf_[index / NetPageSlots] != 0;
     }
@@ -97,6 +101,13 @@ public:
             chunks_[chunk]->noted |= uint32{1} << (place - 1) % ChunkPages;
             noted_[chunk / WordBits] |= uint64{1} << chunk % WordBits;
         }
+    }
+
+    // page가 있고, 다음 ReleaseIdle이 다시 볼 것인가.
+    bool IsNoted(uint32 index) const noexcept {
+        const uint32 place = pageOf_[index / NetPageSlots];
+        return place != 0 &&
+               (chunks_[(place - 1) / ChunkPages]->noted >> ((place - 1) % ChunkPages) & 1) != 0;
     }
 
     // 적어 둔 page 가운데 isIdle(page, 첫 객체 번호)이 참인 것을 놓는다. 남는 묶음도 돌려준다.

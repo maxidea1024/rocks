@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <NetReplication/NetInterestGrid.h>
+#include <NetReplication/NetSparsePages.h>
 
 namespace rocks::net {
 
@@ -99,8 +100,10 @@ struct NetInterestWhy {
 // 바꾼 것은 VisitMarked가 준다. Fill과 SetSpatial(거짓)은 표시 없이 지우므로 부르는 쪽이 그
 // 자리에서 범위를 다시 정한다.
 //
-// 할당은 TryCover, TryAddConnection, TryAddDependency만 한다. 나머지는 실패하지 않는다. 객체 번호와
-// 연결 번호는 1부터다. 객체의 설정을 바꾸는 함수는 Fill과 Drop 사이에만 부른다.
+// TryCover, TryAddConnection, TryAddDependency는 실패하면 돌아온다. 가깝게 하거나 떠나는 중으로
+// 두는 함수(Judge, Inherit, SetLeaving, CopyLeaving)도 그 연결의 자리를 잡을 수 있고, 잡지 못하면
+// 그 연결에 적는다(HasFailed). 나머지는 할당하지 않는다. 객체 번호와 연결 번호는 1부터다. 객체의
+// 설정을 바꾸는 함수는 Fill과 Drop 사이에만 부른다.
 //
 // 사용 예(한 패스):
 //   interest.VisitUngrouped([&](uint32 object) noexcept { /* 뿌리를 다시 구할 것에 넣는다 */ });
@@ -139,6 +142,14 @@ public:
 
     // 이 번호의 연결이 없어야 한다. 실패하면 그대로다. 오류: OutOfMemory.
     ROCKS_NETREPLICATION_API Result<void> TryAddConnection(uint32 number) noexcept;
+    // 이 연결의 자리를 잡지 못한 적이 있는가. 참이면 그 뒤의 가까움은 맞지 않고, Judge도 이 연결을
+    // 건너뛴다. 연결을 끝내야 한다. 없는 연결이면 거짓이다.
+    ROCKS_NETREPLICATION_API bool HasFailed(uint32 number) const noexcept;
+    // 가깝지도 떠나는 중이지도 않은 객체의 자리를 놓는다. 부르지 않아도 결과는 같다.
+    ROCKS_NETREPLICATION_API void ReleasePages() noexcept;
+    // 가깝거나 떠나는 중인 객체에는 자리가 있고, 놓아도 되는 자리는 다음 ReleasePages가 볼 것인가.
+    // 자리를 잡지 못한 연결이면 참이다. 모두 훑으므로 시험이 부른다. 연결이 있어야 한다.
+    ROCKS_NETREPLICATION_API bool ArePagesRight(uint32 number) const noexcept;
     // 연결이 객체마다 갖는 표의 byte 수다. 없는 연결이면 0이다.
     ROCKS_NETREPLICATION_API usize ConnectionBytes(uint32 number) const noexcept;
     // 연결과 무관하게 객체마다 갖는 표와 격자의 byte 수다.
@@ -392,7 +403,9 @@ public:
         }
 
         const Connection& receiver = *connections_[connection - 1];
-        return Has(receiver.close, index) ? receiver.distance[index] : FarDistance;
+        return Has(receiver.close, index)
+                   ? receiver.marks.Read(index).distance[index % NetPageSlots]
+                   : FarDistance;
     }
 
     // 없으면 0이다. Spatial이 아닌 것은 언제나 없다.
@@ -506,6 +519,14 @@ private:
         uint32 prevIn = 0; // 0이면 target의 첫 자리다
     };
 
+    // 이웃한 객체 여덟의 것이다. close나 leaving이 켜진 객체에는 언제나 있다.
+    struct Marks {
+        // 떠나기 시작한 때(ms)의 아래 16 bit다. leaving일 때만 뜻이 있다.
+        uint16 leftAt[NetPageSlots]{};
+        // DistanceOf다. close일 때만 뜻이 있다.
+        uint8 distance[NetPageSlots]{};
+    };
+
     struct Connection {
         Connection() noexcept;
 
@@ -514,9 +535,7 @@ private:
         Array<uint64> leaving;
         Array<uint64> marked;
         Array<uint64> owned;
-        // 떠나기 시작한 때(ms)의 아래 16 bit다.
-        Array<uint16> leftAt;
-        Array<uint8> distance;
+        NetSparsePages<Marks> marks;
         Vec3d views[NetMaxInterestViews];
         uint32 viewCount = 0;
         uint32 pins[NetMaxInterestPins] = {};
@@ -527,6 +546,7 @@ private:
         bool isJudged = false;
         bool isForced = false;
         bool hasJumped = false;
+        bool hasFailed = false;
     };
 
     static bool Has(const Array<uint64>& bits, uint32 index) noexcept {
@@ -538,6 +558,24 @@ private:
         uint64& word = bits[index / WordBits];
         word = value ? word | bit : word & ~bit;
     }
+
+    // 이 객체의 자리다. close나 leaving이 켜져 있거나 막 잡았어야 한다.
+    static uint16& LeftAt(Connection& connection, uint32 index) noexcept {
+        return connection.marks.Find(index)->leftAt[index % NetPageSlots];
+    }
+
+    static uint8& DistanceAt(Connection& connection, uint32 index) noexcept {
+        return connection.marks.Find(index)->distance[index % NetPageSlots];
+    }
+
+    // close나 leaving을 켜기 앞에 부른다. 거짓이면 연결에 적었고, 아무것도 켜지 않는다.
+    static bool TryTake(Connection& connection, uint32 index) noexcept;
+    // 묶음의 모두에게 자리를 잡는다. 묶음의 bit는 함께 바뀌어야 하므로 켜기 앞에 모두 잡는다.
+    bool TryTakeGroup(Connection& connection, uint32 root) const noexcept;
+    // 이 자리의 여덟 객체가 모두 멀다. first는 첫 객체다.
+    static bool IsPageIdle(const Connection& connection, uint32 first) noexcept;
+    // 둘을 모두 끈다.
+    static void PutFar(Connection& connection, uint32 index) noexcept;
 
     void PutRequiresCell(uint32 index, bool isRequired) noexcept;
     static Result<void> TryCoverConnection(Connection& connection, uint32 count) noexcept;
