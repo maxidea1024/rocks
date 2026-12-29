@@ -423,6 +423,8 @@ TEST(EditorAnimation_CompositionWindowRunsTimelineCommands) {
     const ui::DragEvent event = BlendWindowBench::EventAt(
         drag.Value(), bench.Lanes().GetGeometry().render.Apply((box->min + box->max) * 0.5f));
     REQUIRE(area.OnDragOver(event) == ui::DragOverReply::Accept && area.OnDrop(event));
+    // 창은 자기 것으로 고친다. 장면의 것은 다시 읽어야 한다.
+    (void)bench.assets.edits.Revision();
     CHECK(bench.assets.Order(1, "Jog,Run"));
 
     REQUIRE(openMenu());

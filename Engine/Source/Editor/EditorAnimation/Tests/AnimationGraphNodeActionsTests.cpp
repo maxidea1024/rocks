@@ -167,8 +167,8 @@ TEST(EditorAnimation_GraphNodeActionsChangeInputs) {
     const Guid curves = bench.FindNode(AnimationModifyCurvesNodeKey);
     REQUIRE(bench.Run(curves, AnimationGraphEditorAddCurvePinCommand));
     CHECK(bench.HasInput(curves, "Value0"));
-    REQUIRE(bench.OpenPin(curves, "Alpha"));
-    CHECK(bench.Row("Remove Curve Pin") == nullptr);
+    // 뺄 수 없고 이어지지도 않은 핀에는 메뉴가 없다.
+    CHECK(bench.HasInput(curves, "Alpha") && !bench.OpenPin(curves, "Alpha"));
     REQUIRE(bench.OpenPin(curves, "Value0") && bench.Choose("Remove Curve Pin"));
     CHECK(!bench.HasInput(curves, "Value0"));
 

@@ -165,9 +165,10 @@ TEST(EditorAnimation_GraphPreviewWaitsForTheLastOne) {
     CHECK(bench.PreviewWrites() == writes && bench.registration.NeedsFrames());
     REQUIRE(bench.SetClip(clip, FixedId(JogId)));
     CHECK(bench.PreviewWrites() == writes);
-    // 기다리는 동안 오류가 생기면 보낼 것이 없다.
-    REQUIRE(bench.SetClip(clip, AssetId{}));
-    CHECK(!bench.registration.NeedsFrames());
+    // 기다리는 동안 오류가 생기면 보낼 것이 없다. 고른 노드의 Details는 그리는 동안 문서를
+    // 따라가므로 한 프레임 뒤에 멈춘다.
+    REQUIRE(bench.SetClip(clip, AssetId{}) && bench.Frame());
+    CHECK(bench.PreviewWrites() == writes && !bench.registration.NeedsFrames());
     REQUIRE(bench.SetClip(clip, FixedId(JogId)));
     bench.previews.isUpdating = false;
     REQUIRE(bench.Frame());
