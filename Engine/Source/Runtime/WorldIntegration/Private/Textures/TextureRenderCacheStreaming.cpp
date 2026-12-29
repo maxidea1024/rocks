@@ -143,9 +143,9 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
     desc.handle = version.info.handle;
     desc.fullDesc = full;
     desc.plan = plan.Value();
+    desc.group = streaming::MakeTextureGroupLimits(data.streaming);
     UseAllocatedSizes(sizes_, describe, desc.plan);
     desc.residentMips = tail.mipLevels;
-    version.requiredMips = data.numMips - optional;
     version.pending = Move(pending.Value());
     return Result<void>::Success();
 }
@@ -246,7 +246,7 @@ bool TextureRenderCache::IsStreamedReady(const Version& version) const noexcept 
     // 한 번이라도 켜져 있었으면 그때 이미 보였다.
     return version.streamed.IsNull() || version.shownStreamed || streamer_.IsEnabled() ||
            version.enabledChanges != streamer_.EnabledChanges() ||
-           streamer_.KeptMips(version.streamed) >= version.requiredMips ||
+           streamer_.KeptMips(version.streamed) >= streamer_.RequiredMips(version.streamed) ||
            streamer_.HasFixedFailed(version.streamed);
 }
 

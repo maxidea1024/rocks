@@ -8,6 +8,7 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <Texture/TextureLightProfile.h>
+#include <TextureStreaming/StreamingTextureFromAsset.h>
 
 namespace rocks {
 
@@ -374,8 +375,11 @@ void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
             const uint32 streamedMips = StreamedMipsOf(asset, package);
             CachePackageReader reader{&package};
             PlatformTextureSource source(allocator_);
+            const uint32 firstMip = streamedMips != 0
+                                        ? streamedMips
+                                        : streaming::TopMipsToSkip(asset, streamer_.GroupLevels());
             if (auto made = MakePlatformTextureSource(data, &ReadCachePackageBulk, &reader, source,
-                                                      streamedMips);
+                                                      firstMip);
                 !made) {
                 error = made.Error();
                 return;

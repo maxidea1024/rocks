@@ -15,15 +15,20 @@ void PlanMipRange(const PlannedTexture& texture, TextureResidency& result) noexc
     const StreamingTextureDesc& desc = texture.desc;
     const uint32 count = desc.mipCount;
     const uint32 tail = desc.residentTailMips;
-    uint32 maximum = count;
+    const auto lower = [tail](uint32 mips, uint32 amount) noexcept {
+        return amount < mips - tail ? mips - amount : tail;
+    };
 
+    // 먼저 뺀 것은 그룹의 상한에 이미 들어 있으므로 두 번 깎이지 않는다. 전역 값은 그 뒤에 뺀다.
     const uint32 cinematic = desc.forceResident && desc.useCinematicMips ? 0 : desc.cinematicMips;
-    const uint64 bias = static_cast<uint64>(desc.mipBias) + cinematic;
-    if (bias > 0) {
-        maximum = bias < count - tail ? count - static_cast<uint32>(bias) : tail;
-        if (maximum < count) {
-            result.limits = result.limits | MipLimitReason::Bias;
-        }
+    uint32 maximum = lower(lower(count, cinematic), desc.mipBias);
+    if (desc.groupMaxMips != 0) {
+        maximum = math::Clamp(desc.groupMaxMips, tail, maximum);
+    }
+
+    maximum = lower(maximum, desc.globalMipBias);
+    if (maximum < count) {
+        result.limits = result.limits | MipLimitReason::Bias;
     }
 
     const uint32 required = count - desc.optionalMips;

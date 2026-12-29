@@ -320,6 +320,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 | `render.texture_streaming.vram_percent`, `vram_reserve_mb`, `limit_to_vram` | 70, 1024, false | 풀을 장치 메모리에 맞춘다. [5.10.1절](05d-BudgetEnforcement.ko.md) |
 | `render.texture_streaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수. 기록 10만 개마다 하나씩 더한다(5.7.2절) |
 | `render.texture_streaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |
+| `render.texture_group.quality_level`, `max_quality_level`, `memory_tier` | −1, −1, 0 | 그룹의 등급별 최대 크기를 고른다. 뒤의 둘은 시작할 때만 정한다. [5.10.2절](05d-BudgetEnforcement.ko.md) |
 | `render.texture_streaming.boost` | 1 | 요구 크기에 곱한다 |
 | `render.texture_streaming.hidden_scale` | 0.5 | 숨은 것의 요구 |
 | `render.texture_streaming.max_hidden_boost` | 1.5 | view의 확대 배율 가운데 숨은 것에도 적용하는 최댓값 |

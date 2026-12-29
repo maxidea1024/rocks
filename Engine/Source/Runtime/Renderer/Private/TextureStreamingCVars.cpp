@@ -88,6 +88,26 @@ constinit CVar<float> MaxScreenSizeVar =
               "0 uses the width of the view (UE r.Streaming.MaxEffectiveScreenSize).")
         .Range(0.0f, 100000.0f);
 
+constinit CVar<int32> GroupQualityVar =
+    cvar::Var("render.texture_group.quality_level", Defaults.groupQualityLevel)
+        .Help("Quality level 0-3 (low, medium, high, epic) whose texture group size limit streamed "
+              "textures keep to; -1 uses none (UE r.TextureGroupQualityLevel).")
+        .Range(-1, 3);
+
+constinit CVar<int32> GroupMaxQualityVar =
+    cvar::Var("render.texture_group.max_quality_level", Defaults.groupMaxQualityLevel)
+        .Help("Highest level quality_level can reach; its size limit applies to every texture, "
+              "streamed or not; -1 sets none (UE r.TextureGroupMaxQualityLevel).")
+        .Range(-1, 3)
+        .ConsoleReadOnly();
+
+constinit CVar<int32> GroupMemoryTierVar =
+    cvar::Var("render.texture_group.memory_tier", static_cast<int32>(Defaults.groupMemoryTier))
+        .Help("Texture group limits for devices with little memory: 0 none, 1 smaller, 2 smallest. "
+              "Device profiles set it by the memory of the system.")
+        .Range(0, 2)
+        .ConsoleReadOnly();
+
 } // namespace texture_streaming_cvars_detail
 
 Result<void> RegisterTextureStreamingCVars(config::ConfigContext& context) noexcept {
@@ -95,7 +115,8 @@ Result<void> RegisterTextureStreamingCVars(config::ConfigContext& context) noexc
     return context.Register(
         cvars::EnableVar, cvars::PoolSizeVar, cvars::VramPercentVar, cvars::VramReserveVar,
         cvars::LimitToVramVar, cvars::TemporaryVar, cvars::FramesPerUpdateVar, cvars::MipBiasVar,
-        cvars::BoostVar, cvars::HiddenScaleVar, cvars::MaxHiddenBoostVar, cvars::MaxScreenSizeVar);
+        cvars::BoostVar, cvars::HiddenScaleVar, cvars::MaxHiddenBoostVar, cvars::MaxScreenSizeVar,
+        cvars::GroupQualityVar, cvars::GroupMaxQualityVar, cvars::GroupMemoryTierVar);
 }
 
 TextureStreamingSettings TextureStreamingSettingsFromCVars() noexcept {
@@ -109,6 +130,9 @@ TextureStreamingSettings TextureStreamingSettingsFromCVars() noexcept {
     settings.temporaryMebibytes = static_cast<uint32>(cvars::TemporaryVar.Get());
     settings.framesPerUpdate = static_cast<uint32>(cvars::FramesPerUpdateVar.Get());
     settings.mipBias = static_cast<uint32>(cvars::MipBiasVar.Get());
+    settings.groupQualityLevel = cvars::GroupQualityVar.Get();
+    settings.groupMaxQualityLevel = cvars::GroupMaxQualityVar.Get();
+    settings.groupMemoryTier = static_cast<uint32>(cvars::GroupMemoryTierVar.Get());
     settings.boost = cvars::BoostVar.Get();
     settings.hiddenScale = cvars::HiddenScaleVar.Get();
     settings.maxHiddenBoost = cvars::MaxHiddenBoostVar.Get();

@@ -149,7 +149,7 @@ struct MipTransferRequest {
 // 최대 mip 수를 낮춘 이유다. 여럿이 함께 켜질 수 있다.
 enum class MipLimitReason : uint8 {
     None = 0,
-    // 품질·메모리 등급이나 시네마틱 mip을 뺀 것이다.
+    // 품질·메모리 등급, 시네마틱 mip, 전역 mip bias로 줄인 것이다.
     Bias = 1 << 0,
     // 선택 mip을 읽을 수 없거나, 필수 mip이 아직 다 상주하지 않았다.
     OptionalMips = 1 << 1,

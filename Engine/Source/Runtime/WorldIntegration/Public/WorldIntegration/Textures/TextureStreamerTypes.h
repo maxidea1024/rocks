@@ -10,6 +10,7 @@
 #include <TextureStreaming/MipTransferQueue.h>
 #include <TextureStreaming/ResidencyTypes.h>
 #include <TextureStreaming/StreamingTextureDesc.h>
+#include <TextureStreaming/TextureGroupLimits.h>
 
 namespace rocks::render {
 class RenderStreamSource;
@@ -63,8 +64,11 @@ struct StreamedTextureDesc {
     render::RenderHandle handle;
     // 모든 mip이 상주할 때의 장치 텍스처 설정이다. mipLevels는 plan.mipCount와 같다.
     graphics::TextureDesc fullDesc;
-    // 상주 계획이 보는 값이다. tieBreaker는 streamer가 asset에서 정하므로 채우지 않아도 된다.
+    // 상주 계획이 보는 값이다. tieBreaker, mipBias, groupMaxMips, globalMipBias는 streamer가
+    // asset과 아래의 group, 설정에서 정하므로 채우지 않아도 된다.
     streaming::StreamingTextureDesc plan;
+    // 그룹의 등급별 최대 크기다(TextureStreamer::SetGroupLevels).
+    streaming::TextureGroupLimits group;
     uint32 residentMips = 0;
     // 0이면 계획이 목표를 정한다. 0이 아니면 고정 목표다(TextureStreamer::SetFixedMips).
     uint32 fixedMips = 0;

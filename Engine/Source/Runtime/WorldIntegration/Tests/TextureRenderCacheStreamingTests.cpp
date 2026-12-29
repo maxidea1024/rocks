@@ -474,6 +474,62 @@ TEST(WorldIntegration_TextureCacheCountsNonStreamingBytes) {
     REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
 }
 
+// 그룹의 상한까지 올라오면 Ready다. 꺼져 있을 때도 상한 위의 mip을 기다리지 않는다. 상한이
+// 올라가면 Ready인 채로 나머지가 올라온다.
+TEST(WorldIntegration_TextureCacheStopsAtTheGroupLimit) {
+    for (const TextureUserKind kind : {Full, Streamed}) {
+        TextureRenderCacheRig rig;
+        TextureNode node = LargeNode();
+        node.lowSize = LargeSide / 2;
+        REQUIRE(StartWith(rig, node, kind, false));
+        REQUIRE(rig.cache->Streamer().SetGroupLevels({.quality = 0}));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 1) && IsReadyWith(rig, Streamed, 1));
+        CHECK(rig.DeviceMips(TextureA) == LargeMips - 1);
+
+        REQUIRE(rig.cache->Streamer().SetGroupLevels({}));
+        CHECK(IsReadyWith(rig, kind, 1));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 0) && IsReadyWith(rig, Streamed, 0));
+        REQUIRE(rig.cache->Release(FixedId(TextureA), kind));
+    }
+}
+
+// 스트리밍하지 않는 텍스처는 메모리 등급과 품질 등급의 상한만큼 위쪽 mip을 만들지 않는다. 실행
+// 중에 바뀌는 품질 등급은 보지 않는다.
+TEST(WorldIntegration_TextureCacheSkipsMipsOfNonStreamingTextures) {
+    struct Case {
+        streaming::TextureGroupLevels levels;
+        TextureGroup group;
+        uint32 baseMip;
+        uint64 bytes;
+    };
+    constexpr uint64 Whole = 4 * (256 + 64 + 16 + 4 + 1);
+    const Case cases[] = {
+        {{.quality = 0}, TextureGroup::World, 0, Whole},
+        {{.maxQuality = 0}, TextureGroup::World, 2, 4 * (16 + 4 + 1)},
+        // 꼬리의 mip까지 건너뛴다.
+        {{.memoryTier = 2}, TextureGroup::World, 4, 4},
+        {{.memoryTier = 2}, TextureGroup::UI, 0, Whole},
+    };
+    for (const Case& each : cases) {
+        TextureNode node = LargeNode();
+        node.sidecar = false;
+        node.group = each.group;
+        node.lowSize = 4;
+        node.smallestSize = 1;
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, node, Full, false));
+        REQUIRE(rig.cache->Streamer().SetGroupLevels(each.levels));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, each.baseMip));
+        CHECK(rig.DeviceMips(TextureA) == LargeMips - each.baseMip);
+        CHECK(rig.InfoOf(TextureA).width == LargeSide && rig.InfoOf(TextureA).mips == LargeMips);
+        CHECK(rig.cache->NonStreamingBytes() == each.bytes);
+        REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+    }
+}
+
 // 켜고 끄기: 켜져 있을 때 꼬리로 보인 텍스처는 꺼도 계속 Ready고, 나머지 mip이 올라온다. 다시 켜면
 // 예산에 맞게 줄어든다.
 TEST(WorldIntegration_TextureCacheTogglesWhileRunning) {

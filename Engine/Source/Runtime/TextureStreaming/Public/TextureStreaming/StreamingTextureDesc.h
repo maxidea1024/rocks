@@ -37,11 +37,15 @@ struct StreamingTextureDesc {
     // 8 아래로 내려가지 않는다.
     int32 streamedMips = -1;
 
-    // 최대 mip 수를 줄이는 값이다. cinematicMips는 시네마틱에서만 쓰는 위쪽 mip의 수이고, 평소에는
-    // mipBias와 함께 뺀다. forceResident와 useCinematicMips를 함께 켠 텍스처에서는 빼지 않는다.
-    uint32 mipBias = 0;
+    // 최대 mip 수를 줄이는 값이다. 적힌 차례로 적용한다. cinematicMips는 시네마틱에서만 쓰는 위쪽
+    // mip의 수이고, forceResident와 useCinematicMips를 함께 켠 텍스처에서는 빼지 않는다. mipBias는
+    // 메모리 등급이 빼는 수, groupMaxMips는 그룹의 최대 크기에서 나온 상한(0이면 없음)이다
+    // (TextureGroupLimits.h의 TextureMipLimit). globalMipBias는 모든 텍스처에서 빼는 전역 설정이다.
     uint32 cinematicMips = 0;
     bool useCinematicMips = false;
+    uint32 mipBias = 0;
+    uint32 groupMaxMips = 0;
+    uint32 globalMipBias = 0;
 
     // 요구 크기에 곱하는 계수다. 0보다 큰 유한 값이어야 한다.
     float assetScale = DefaultStreamingAssetScale;

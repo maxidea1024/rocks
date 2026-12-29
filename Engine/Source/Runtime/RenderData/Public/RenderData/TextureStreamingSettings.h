@@ -29,6 +29,12 @@ struct TextureStreamingSettings {
     // 모든 스트리밍 텍스처에서 빼는 위쪽 mip의 수다. 지형 height·weight 맵과 멀리 있는 물체를 합친
     // 텍스처(HierarchicalLOD 그룹)에서는 빼지 않는다.
     uint32 mipBias = 0;
+    // 텍스처 그룹의 최대 크기를 고르는 등급이다(5.10.2절). 품질 등급과 그 상한은 0–3이고 −1이면
+    // 쓰지 않는다. 메모리 등급은 0(보통)–2(메모리가 아주 적음)다. 상한과 메모리 등급은 스트리밍하지
+    // 않는 텍스처에도 듣고, 그런 텍스처는 만들 때 한 번만 본다.
+    int32 groupQualityLevel = -1;
+    int32 groupMaxQualityLevel = -1;
+    uint32 groupMemoryTier = 0;
     // 요구 크기에 곱한다. 0보다 크다.
     float boost = 1.0f;
     // 숨은 것의 요구 크기에 곱한다(0 초과 1 이하).

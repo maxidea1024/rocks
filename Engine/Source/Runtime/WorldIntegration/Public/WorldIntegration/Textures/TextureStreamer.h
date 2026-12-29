@@ -7,6 +7,7 @@
 #include <Task/WorkerScheduler.h>
 #include <TextureStreaming/DeviceMemoryBudget.h>
 #include <TextureStreaming/ResidencyPlanner.h>
+#include <TextureStreaming/TextureGroupLimits.h>
 #include <WorldIntegration/Textures/TextureStreamerTypes.h>
 #include <WorldIntegration/Textures/TextureUseRecorder.h>
 
@@ -75,7 +76,7 @@ public:
     //
     //   textures.Streamer().ApplySettings(render::TextureStreamingSettingsFromCVars());
     //
-    // 아래의 SetSettings, SetEnabled, SetMipBias, SetBoost를 한 번에 부르는 것과 같다. 오류: 값의
+    // 아래의 Set 함수를 한 번에 부르는 것과 같다. 오류: 값의
     // 범위가 틀리면 InvalidArgument이고 아무것도 바꾸지 않는다. 처음 한 번은 로그에도 적는다.
     Result<void> ApplySettings(const render::TextureStreamingSettings& settings) noexcept;
 
@@ -96,6 +97,14 @@ public:
     // 모든 등록에서 빼는 위쪽 mip의 수다. 처음 값은 0이다. 지형 맵과 HierarchicalLOD 그룹, 고정
     // 목표인 등록에서는 빼지 않는다.
     void SetMipBias(uint32 mipBias) noexcept;
+    // 그룹의 최대 크기를 고르는 등급이다(Docs/Design/TextureStreaming 5.10.2절). 처음 값은 아무것도
+    // 줄이지 않는다. 고정 목표인 등록에도 듣는다. 상한이 내려가면 계획이 정하는 등록은 내리고,
+    // 고정 목표인 등록은 이미 올린 mip을 그대로 둔다. 오류: 범위 밖이면 InvalidArgument이고
+    // 그대로다.
+    Result<void> SetGroupLevels(const streaming::TextureGroupLevels& levels) noexcept;
+    const streaming::TextureGroupLevels& GroupLevels() const noexcept {
+        return groupLevels_;
+    }
     // 관찰 지점의 배율에 곱하는 값이다. 처음 값은 1이다. 오류: 0보다 크고 100 이하가 아니면
     // InvalidArgument.
     Result<void> SetBoost(float boost) noexcept;
@@ -141,6 +150,8 @@ public:
     // mip과, 고정 목표로 올리다 읽지 못한 선택 mip은 세지 않는다. 계획이 올리다 읽지 못한 것은
     // 모자란 것으로 본다. 고정 목표가 생기면 그 mip을 다시 읽어 보기 때문이다. 죽은 id는 거짓이다.
     bool HasAllMips(StreamedTextureId texture) const noexcept;
+    // 선택 mip을 뺀 mip 수다. 그룹의 상한이 더 작으면 그 수다. 죽은 id는 0이다.
+    uint32 RequiredMips(StreamedTextureId texture) const noexcept;
     // 고정 목표에 닿았는지, 닿지 못하고 멈췄는지다. 고정 목표가 없거나 죽은 id면 둘 다 거짓이다.
     bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;
     bool HasFixedFailed(StreamedTextureId texture) const noexcept;
@@ -415,8 +426,9 @@ private:
     }
 
     // ---- 목표 ----
-    static uint32 RequiredMips(const TextureRow& row) noexcept;
-    static uint32 AvailableMips(const TextureRow& row) noexcept;
+    // 둘 다 그룹의 상한에서 자른 값이다.
+    uint32 RequiredMips(const TextureRow& row) const noexcept;
+    uint32 AvailableMips(const TextureRow& row) const noexcept;
     // 전에 실패해 멈춘 mip을 다시 시도하게 한다. 계획이 적어 둔 것은 다음 계산을 시작할 때 지운다.
     static void ForgetFailures(TextureRow& row) noexcept;
     // 진행 중인 전송이 끝나도 남아 있을 mip 수다.
@@ -470,6 +482,7 @@ private:
     streaming::ResidencySettings settings_;
     float boost_ = 1.0f;
     uint32 mipBias_ = 0;
+    streaming::TextureGroupLevels groupLevels_;
     // 계산 작업이 도는 동안(cycleRunning_)에는 만지지 않는다.
     streaming::ResidencyPlanner planner_;
     streaming::MipTransferQueue transfers_;

@@ -360,7 +360,11 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
     streaming::StreamingTextureDesc desc = row->desc.plan;
     const AssetRow& asset = assets_.ElementAt(row->asset);
     // 지형 맵과 멀리 있는 물체를 합친 텍스처의 해상도는 전역 값으로 깎지 않는다.
-    desc.mipBias += desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+    desc.globalMipBias = desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+    const streaming::TextureMipLimit limit =
+        streaming::SelectTextureMipLimit(row->desc.group, groupLevels_);
+    desc.mipBias = limit.mipBias;
+    desc.groupMaxMips = limit.maxMips;
     // 자리를 모르는 사용자가 있으면 늘 보이는 것으로 친다. 자리를 아는 쓰임은 기록으로 넣는다.
     desc.usedAnywhere = primary && asset.unmeasured != 0;
     if (!row->planned) {

@@ -318,9 +318,6 @@ private:
         UniquePtr<StreamedTextureDesc> pending;
         // streamer의 등록이다. 스트리밍하지 않으면 null이다.
         StreamedTextureId streamed;
-        // Streamed 사용자가 스트리밍을 끈 채로 기다릴 mip 수다. 선택 mip은 세지 않는다.
-        // 스트리밍하는 판만 채운다.
-        uint32 requiredMips = 0;
         // streamer에 준 고정 목표다.
         uint32 fixedMips = 0;
         // 마지막으로 실패한 전송의 오류다.

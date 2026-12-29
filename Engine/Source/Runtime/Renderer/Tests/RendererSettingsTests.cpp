@@ -1630,6 +1630,9 @@ TEST(RendererSettings_TextureStreamingValues) {
         {"render.texture_streaming.hidden_scale", "0.25", "0", "1.5"},
         {"render.texture_streaming.max_hidden_boost", "2", "0.5", "101"},
         {"render.texture_streaming.max_screen_size", "1920", "-1", "100001"},
+        {"render.texture_group.quality_level", "2", "-2", "4"},
+        {"render.texture_group.max_quality_level", "1", "-2", "4"},
+        {"render.texture_group.memory_tier", "2", "-1", "3"},
     };
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
     config::ConfigContext& context = settings.Context();
@@ -1648,6 +1651,9 @@ TEST(RendererSettings_TextureStreamingValues) {
                                                     .temporaryMebibytes = 60,
                                                     .framesPerUpdate = 7,
                                                     .mipBias = 2,
+                                                    .groupQualityLevel = 2,
+                                                    .groupMaxQualityLevel = 1,
+                                                    .groupMemoryTier = 2,
                                                     .boost = 1.5f,
                                                     .hiddenScale = 0.25f,
                                                     .maxHiddenBoost = 2.0f,

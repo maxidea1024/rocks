@@ -54,9 +54,13 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
     residency.hiddenScale = settings.hiddenScale;
     residency.maxHiddenBoost = settings.maxHiddenBoost;
     residency.maxEffectiveScreenSize = settings.maxScreenSize;
-    // 실패하면 아무것도 바꾸지 않도록 실패할 수 있는 것을 먼저 한다. SetBoost는 여기서 실패하지
-    // 않는다.
-    const Result<void> set = IsBoostValid(settings.boost) && settings.vramPercent <= 100
+    // 실패하면 아무것도 바꾸지 않도록 실패할 수 있는 것을 먼저 한다. SetBoost와 SetGroupLevels는
+    // 여기서 실패하지 않는다.
+    const streaming::TextureGroupLevels levels{.quality = settings.groupQualityLevel,
+                                               .maxQuality = settings.groupMaxQualityLevel,
+                                               .memoryTier = settings.groupMemoryTier};
+    const Result<void> set = IsBoostValid(settings.boost) && settings.vramPercent <= 100 &&
+                                     streaming::AreTextureGroupLevelsValid(levels)
                                  ? SetSettings(residency)
                                  : Result<void>::Failure(ErrorCode::InvalidArgument);
     if (!set) {
@@ -74,6 +78,7 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
     deviceSettings_.percent = settings.vramPercent;
     deviceSettings_.reserveBytes = settings.vramReserveMebibytes * Mebibyte;
     (void)SetBoost(settings.boost);
+    (void)SetGroupLevels(levels);
     SetMipBias(settings.mipBias);
     SetEnabled(settings.enabled);
     return Result<void>::Success();
@@ -125,6 +130,26 @@ void TextureStreamer::SetMipBias(uint32 mipBias) noexcept {
             MarkTexture(static_cast<uint32>(index));
         }
     }
+}
+
+Result<void> TextureStreamer::SetGroupLevels(const streaming::TextureGroupLevels& levels) noexcept {
+    if (!streaming::AreTextureGroupLevelsValid(levels)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (groupLevels_ == levels) {
+        return Result<void>::Success();
+    }
+
+    groupLevels_ = levels;
+    for (usize index = 0; index < textures_.SlotCount(); ++index) {
+        if (TextureRow* row = textures_.FindAt(index)) {
+            row->descChanged = true;
+            UpdateTarget(static_cast<uint32>(index));
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TextureStreamer::SetBoost(float boost) noexcept {
@@ -342,13 +367,27 @@ void TextureStreamer::ClearFailures() noexcept {
     }
 }
 
-uint32 TextureStreamer::RequiredMips(const TextureRow& row) noexcept {
-    return row.desc.plan.mipCount - row.desc.plan.optionalMips;
+uint32 TextureStreamer::RequiredMips(StreamedTextureId texture) const noexcept {
+    const TextureRow* row = textures_.Find(texture.slot);
+    return row != nullptr ? RequiredMips(*row) : 0;
 }
 
-uint32 TextureStreamer::AvailableMips(const TextureRow& row) noexcept {
-    const bool optional = row.desc.plan.optionalMipsAvailable && !row.optionalFailed;
-    return optional ? row.desc.plan.mipCount : RequiredMips(row);
+uint32 TextureStreamer::RequiredMips(const TextureRow& row) const noexcept {
+    const streaming::StreamingTextureDesc& plan = row.desc.plan;
+    const streaming::TextureMipLimit limit =
+        streaming::SelectTextureMipLimit(row.desc.group, groupLevels_);
+    return math::Min(plan.mipCount - plan.optionalMips,
+                     limit.Apply(plan.mipCount, plan.residentTailMips));
+}
+
+uint32 TextureStreamer::AvailableMips(const TextureRow& row) const noexcept {
+    const streaming::StreamingTextureDesc& plan = row.desc.plan;
+    if (!plan.optionalMipsAvailable || row.optionalFailed) {
+        return RequiredMips(row);
+    }
+
+    return streaming::SelectTextureMipLimit(row.desc.group, groupLevels_)
+        .Apply(plan.mipCount, plan.residentTailMips);
 }
 
 void TextureStreamer::ForgetFailures(TextureRow& row) noexcept {

@@ -455,8 +455,12 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     connection_->DeliverResults(notices_.View());
     render::TextureStreamingSettings settings = render::TextureStreamingSettingsFromCVars();
     // 편집하는 텍스처가 저절로 흐려지면 안 된다(Docs/Design/TextureStreaming 5.7.5절).
-    settings.mipBias = 0;
-    settings.limitToVram = false;
+    constexpr render::TextureStreamingSettings Defaults;
+    settings.mipBias = Defaults.mipBias;
+    settings.groupQualityLevel = Defaults.groupQualityLevel;
+    settings.groupMaxQualityLevel = Defaults.groupMaxQualityLevel;
+    settings.groupMemoryTier = Defaults.groupMemoryTier;
+    settings.limitToVram = Defaults.limitToVram;
     (void)textures_->Streamer().ApplySettings(settings);
     TextureStreamerInput streaming;
     streaming.viewpoints = connection_->TextureViewpoints();

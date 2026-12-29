@@ -27,7 +27,8 @@ public:
         for (uint32 index = 0; index < TextureCount; ++index) {
             StreamedTextureDesc& desc = descs_[index];
             desc = rig.Describe(AssetOf(index + 1), 7 + random_.NextUInt32Below(4), 3);
-            desc.plan.mipBias = random_.NextUInt32Below(4) == 0 ? 1 : 0;
+            desc.group.smallerBias = random_.NextUInt32Below(4) == 0 ? 1 : 0;
+            desc.group.qualitySizes[0] = random_.NextUInt32Below(4) == 0 ? 32 : 0;
             desc.plan.optionalMips = random_.NextUInt32Below(4) == 0 ? 1 : 0;
             desc.plan.optionalMipsAvailable = random_.NextBool();
             desc.plan.terrain = random_.NextUInt32Below(8) == 0;
@@ -97,6 +98,9 @@ public:
         case 8:
             mipBias_ = random_.NextUInt32Below(3);
             rig_.streamer.SetMipBias(mipBias_);
+            levels_.quality = random_.NextUInt32Below(3) == 0 ? 0 : -1;
+            levels_.memoryTier = random_.NextUInt32Below(2);
+            CHECK(rig_.streamer.SetGroupLevels(levels_));
             break;
         case 9: {
             constexpr float Boosts[] = {0.5f, 1.0f, 2.0f};
@@ -165,7 +169,11 @@ public:
             usize uses = 0;
             bool hasSizedUse = isUsedAnywhere_[index];
             streaming::StreamingTextureDesc desc = descs_[index].plan;
-            desc.mipBias += desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+            desc.globalMipBias = desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+            desc.mipBias = levels_.memoryTier == 1 ? descs_[index].group.smallerBias : 0;
+            // 32 texel이면 mip 6개다.
+            desc.groupMaxMips =
+                levels_.quality == 0 && descs_[index].group.qualitySizes[0] != 0 ? 6 : 0;
             desc.usedAnywhere = isUsedAnywhere_[index];
             auto texture = planner.AddTexture(desc, resident);
             REQUIRE(texture);
@@ -301,6 +309,7 @@ private:
     streaming::StreamingViewpoint views_[ViewedWorlds];
     bool isUsedAnywhere_[TextureCount] = {};
     uint32 mipBias_ = 0;
+    streaming::TextureGroupLevels levels_;
     float boost_ = 1.0f;
     TextureUse uses_[UserCount][4];
     uint32 useCounts_[UserCount] = {};

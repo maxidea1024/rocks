@@ -81,7 +81,7 @@ share     = limit_to_vram 이거나 device > pool 이면 device, 아니면 pool
 
 - 화면 시험(5.9절)은 풀의 크기를 정해 놓고 요구와 배분을 견준다. 이 시험들은 `vram_percent`를 0으로 둔다. 장치마다 답이 달라지면 견줄 수 없다.
 
-### 5.10.2 그룹의 등급별 최대 크기(TS3b)
+### 5.10.2 그룹의 등급별 최대 크기(TS3b, 구현 — 개정 49)
 
 쿠킹 메타(`TextureStreamingMeta`)에 이미 있는 값을 읽는다. 품질 등급의 넷은 쿠킹이 빈 등급까지 채워 둔다. 상한은 mip 수로 바꾼다: `min(N, ceil(log2(크기)) + 1)`. UE의 `MaxLOD`와 같은 식이다(`EP/TextureLODSettings.cpp:320–331`).
 
@@ -91,7 +91,7 @@ share     = limit_to_vram 이거나 device > pool 이면 device, 아니면 pool
 | `render.texture_group.max_quality_level`(−1–3, 기본 −1) | 시작할 때만 | 위의 상한. 위가 −1이어도 이 등급의 최대 크기를 쓴다 |
 | `render.texture_group.memory_tier`(0–2, 기본 0) | 시작할 때만 | 1은 `…Smaller`, 2는 `…Smallest`(없으면 `…Smaller`) |
 
-- **메모리 등급**은 엔진이 직접 재지 않는다. 기기 프로필이 시스템 메모리의 크기로 고르고 CVar를 정하는 일을 이미 한다([ConfigSystem](../ConfigSystem.ko.md) 6절). TS3b가 엔진의 기본 프로필에 이 CVar를 더한다. 경계는 UE의 Smaller·Smallest와 같다: 8 GiB 이상 0, 6 GiB 이상 1, 그 아래 2. 더하지 않으면 값이 있어도 아무 일도 하지 않는다.
+- **메모리 등급**은 엔진이 직접 재지 않는다. 기기 프로필이 시스템 메모리의 크기로 고르고 CVar를 정한다([ConfigSystem](../ConfigSystem.ko.md) 6절). 엔진의 기본 프로필(`Engine/Config/DeviceProfiles.json5`)이 Small에서 1, Tiny에서 2를 준다. 경계는 UE의 Smaller·Smallest와 같다: 8 GiB 이상 0, 6 GiB 이상 1, 그 아래 2. 그래서 Small이 시작하는 크기를 4 GiB에서 6 GiB로 올렸다. Small과 Tiny에 함께 걸린 오디오 값은 서로 같아서 바뀌지 않는다.
 - **작은 쪽을 쓴다.** 세 크기 가운데 하나로 바꾸는 것이 아니라 가장 작은 것이 상한이다. 메모리 등급이 512로 줄인 텍스처를 Epic 등급의 2048이 도로 키우면 안 된다. UE도 등급을 적용한 크기로 품질별 크기를 다시 자른다(`EP/TextureLODSettings.cpp:53–108, 300–316`). `quality_level`은 `max_quality_level`보다 높아질 수 없다. 값이 −1인 등급은 건너뛴다.
 - **빼는 차례.** `min(N − 시네마틱 − 등급의 bias, 상한) − mip_bias`다. 등급의 bias는 상한보다 먼저 빼고 전역 `mip_bias`는 나중에 뺀다(UE와 같다). 먼저 뺀 것은 상한에 이미 들어 있으므로 두 번 깎이지 않는다. 그래서 상한을 계획의 desc에 새 칸 `groupMaxMips`(0이면 없음)로 따로 준다. 전역 값도 `mipBias`에 더하지 않고 `globalMipBias`로 나눈다.
 - **등급의 bias.** `lodBiasSmaller`·`lodBiasSmallest`는 쿠킹이 이미 뺀 `lodBias`보다 큰 만큼만 더 뺀다. UE는 쿠킹한 플랫폼에서 그룹의 `LODBias`를 읽지 않으므로(`EP/TextureLODSettings.cpp:268–278`), 이 두 값은 실행 중에 아무 일도 하지 않는다. 메모리가 적은 기기에서 줄이라고 만든 값이 듣지 않는 것이라 UE의 결함으로 보고 Rocks에서는 듣게 한다.
@@ -99,6 +99,16 @@ share     = limit_to_vram 이거나 device > pool 이면 device, 아니면 pool
 - **고정 목표**의 "읽을 수 있는 mip"과 "필수 mip"은 둘 다 이 상한에서 잘린다. 하나만 자르면, 스트리밍을 껐을 때 상한까지 다 올린 텍스처가 필수 mip을 영영 기다린다. 텍스처 캐시는 등록할 때 적은 필수 mip 수 대신 `TextureStreamer::RequiredMips`를 묻는다. 실행 중에 상한이 올라가면 모든 등록의 목표를 다시 정한다. 이미 올라온 것은 내리지 않는다(지금의 규칙). 실행 중에 등급을 낮추면 고정된 텍스처는 다음에 새로 올릴 때부터 듣는다.
 - 에디터에서는 셋 다 쓰지 않는다. 편집하는 텍스처가 흐려지면 안 된다(UE도 `!GIsEditor`).
 - 진단의 `MipLimitReason::Bias`에 함께 적는다.
+
+**어디에 있는가.**
+
+| 하는 일 | 자리 |
+|---|---|
+| 크기와 bias의 표, 등급, 고르기 | TextureStreaming 모듈의 `TextureGroupLimits`, `TextureGroupLevels`, `SelectTextureMipLimit` |
+| 쿠킹 메타에서 표 만들기 | `MakeTextureGroupLimits`(`StreamingTextureFromAsset.h`) |
+| 비스트리밍 텍스처가 건너뛸 mip 수 | `TopMipsToSkip`(같은 헤더) |
+| 등급을 모든 등록에 적용 | `TextureStreamer::SetGroupLevels`. 텍스처의 표는 등록할 때 `StreamedTextureDesc::group`으로 받는다 |
+| 필수 mip 묻기 | `TextureStreamer::RequiredMips` |
 
 ### 5.10.3 전송의 승인과 프레임당 상한(TS3c)
 

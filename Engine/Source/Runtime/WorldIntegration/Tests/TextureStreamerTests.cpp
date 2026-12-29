@@ -1117,7 +1117,7 @@ TEST(TextureStreamer_MipBiasLowersPlannedTextures) {
     StreamedTextureId textures[Count];
     for (uint32 index = 0; index < Count; ++index) {
         StreamedTextureDesc desc = rig.Describe(AssetOf(index + 1), 9, 3);
-        desc.plan.mipBias = index == Own ? 1 : 0;
+        desc.group.smallerBias = index == Own ? 1 : 0;
         desc.plan.terrain = index == Terrain;
         desc.plan.hierarchicalLod = index == Merged;
         desc.fixedMips = index == Fixed ? 9 : 0;
@@ -1125,6 +1125,7 @@ TEST(TextureStreamer_MipBiasLowersPlannedTextures) {
         rig.Use(AssetOf(index + 1), 1.0, 256.0f);
     }
 
+    REQUIRE(rig.streamer.SetGroupLevels({.memoryTier = 1}));
     rig.Settle();
     const auto check = [&](uint32 plain, uint32 own) noexcept {
         CHECK(rig.streamer.ResidentMips(textures[Plain]) == plain);
@@ -1147,6 +1148,80 @@ TEST(TextureStreamer_MipBiasLowersPlannedTextures) {
     check(9, 8);
     rig.streamer.SetMipBias(0);
     CHECK(rig.streamer.IsSettled());
+}
+
+// 그룹의 상한은 계획과 고정 목표에 모두 듣는다. 이미 올린 고정 목표는 내리지 않는다.
+TEST(TextureStreamer_GroupLevelsLimitEveryTexture) {
+    StreamerRig rig;
+    enum : uint32 {
+        Planned,
+        Terrain,
+        Fixed,
+        Late,
+        Count
+    };
+    StreamedTextureId textures[Count];
+    const auto add = [&](uint32 index) noexcept {
+        StreamedTextureDesc desc = rig.Describe(AssetOf(index + 1), 9, 3);
+        desc.plan.terrain = index == Terrain;
+        // 64 texel이면 mip 7개, 128이면 8개다.
+        desc.group.qualitySizes[0] = 64;
+        desc.group.qualitySizes[1] = 128;
+        desc.group.smallestSize = 2;
+        desc.fixedMips = index >= Fixed ? 9 : 0;
+        textures[index] = rig.Add(desc);
+        rig.Use(AssetOf(index + 1), 1.0, 256.0f);
+    };
+    const auto check = [&](uint32 index, uint32 mips) noexcept {
+        CHECK(rig.streamer.ResidentMips(textures[index]) == mips);
+        CHECK(rig.streamer.HasAllMips(textures[index]));
+    };
+    for (uint32 index = 0; index < Late; ++index) {
+        add(index);
+    }
+
+    rig.Settle();
+    check(Planned, 9);
+    check(Terrain, 9);
+    check(Fixed, 9);
+    CHECK(rig.streamer.RequiredMips(textures[Planned]) == 9);
+
+    REQUIRE(rig.streamer.SetGroupLevels({.quality = 0}));
+    CHECK(!rig.streamer.IsSettled());
+    rig.Settle();
+    check(Planned, 7);
+    check(Terrain, 7);
+    check(Fixed, 9);
+    CHECK(rig.streamer.RequiredMips(textures[Planned]) == 7);
+    CHECK(rig.streamer.RequiredMips(textures[Fixed]) == 7);
+    // 나중에 올리는 고정 목표는 상한까지만 올린다.
+    add(Late);
+    rig.Settle();
+    check(Late, 7);
+    CHECK(rig.streamer.HasReachedFixedMips(textures[Late]));
+
+    // 상한이 올라가면 고정 목표도 다시 올라간다.
+    REQUIRE(rig.streamer.SetGroupLevels({.quality = 3, .maxQuality = 1}));
+    rig.Settle();
+    check(Planned, 8);
+    check(Late, 8);
+    CHECK(rig.streamer.SetGroupLevels({.quality = 4}).Error() == ErrorCode::InvalidArgument);
+    CHECK((rig.streamer.GroupLevels() ==
+           streaming::TextureGroupLevels{.quality = 3, .maxQuality = 1}));
+    CHECK(rig.streamer.SetGroupLevels({.quality = 3, .maxQuality = 1}));
+    CHECK(rig.streamer.IsSettled());
+
+    // 꺼도 상한은 듣는다. 상한이 꼬리보다 작으면 꼬리까지다.
+    rig.streamer.SetEnabled(false);
+    rig.Settle();
+    check(Planned, 8);
+    REQUIRE(rig.streamer.SetGroupLevels({.memoryTier = 2}));
+    CHECK(rig.streamer.RequiredMips(textures[Planned]) == 3);
+    REQUIRE(rig.streamer.SetGroupLevels({}));
+    rig.Settle();
+    check(Planned, 9);
+    check(Late, 9);
+    CHECK(rig.streamer.RequiredMips(StreamedTextureId{}) == 0);
 }
 
 // boost는 관찰 지점의 배율에 곱한다. 스스로 확대한 관찰 지점에도 듣는다.
@@ -1205,6 +1280,9 @@ TEST(TextureStreamer_AppliesEverySetting) {
     settings.temporaryMebibytes = 3;
     settings.framesPerUpdate = 2;
     settings.mipBias = 2;
+    settings.groupQualityLevel = 2;
+    settings.groupMaxQualityLevel = 1;
+    settings.groupMemoryTier = 2;
     settings.boost = 4.0f;
     settings.hiddenScale = 0.25f;
     settings.maxHiddenBoost = 2.0f;
@@ -1213,6 +1291,8 @@ TEST(TextureStreamer_AppliesEverySetting) {
     const streaming::ResidencySettings& applied = rig.streamer.Settings();
     CHECK(applied.poolBytes == 7 * Mebibyte && applied.temporaryBytes == 3 * Mebibyte);
     CHECK(applied.limitToDevice);
+    const streaming::TextureGroupLevels levels{.quality = 2, .maxQuality = 1, .memoryTier = 2};
+    CHECK(rig.streamer.GroupLevels() == levels);
     CHECK(applied.framesPerUpdate == 2 && applied.hiddenScale == 0.25f);
     CHECK(applied.maxHiddenBoost == 2.0f && applied.maxEffectiveScreenSize == 4096.0f);
     rig.Settle();
@@ -1222,7 +1302,7 @@ TEST(TextureStreamer_AppliesEverySetting) {
     CHECK(rig.streamer.IsSettled());
 
     const streaming::ResidencySettings before = applied;
-    for (uint32 field = 0; field < 3; ++field) {
+    for (uint32 field = 0; field < 4; ++field) {
         render::TextureStreamingSettings wrong = settings;
         wrong.enabled = false;
         wrong.poolMebibytes = 100;
@@ -1230,8 +1310,10 @@ TEST(TextureStreamer_AppliesEverySetting) {
         wrong.boost = field == 0 ? 0.0f : 1.0f;
         wrong.framesPerUpdate = field == 1 ? 0 : 1;
         wrong.hiddenScale = field == 2 ? 0.0f : 1.0f;
+        wrong.groupMemoryTier = field == 3 ? 3 : 0;
         CHECK(rig.streamer.ApplySettings(wrong).Error() == ErrorCode::InvalidArgument);
         CHECK(rig.streamer.Settings() == before && rig.streamer.IsEnabled());
+        CHECK(rig.streamer.GroupLevels() == levels);
         CHECK(rig.streamer.IsSettled());
     }
 

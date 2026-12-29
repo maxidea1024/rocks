@@ -535,6 +535,28 @@ TEST(TextureStreaming_MaximumLimits) {
     desc.mipBias = NumericLimits<uint32>::Max();
     CHECK(maximum(desc, 5).maxMips == 5 && maximum(desc, 5).minMips == 5);
 
+    // 시네마틱 mip과 등급의 bias는 그룹의 상한에 이미 들어 있고, 전역 값은 그 뒤에 더 뺀다.
+    desc = SquareTexture(11, 5);
+    desc.groupMaxMips = 9;
+    CHECK(maximum(desc, 5).maxMips == 9 && maximum(desc, 5).limits == MipLimitReason::Bias);
+    desc.cinematicMips = 1;
+    desc.mipBias = 1;
+    CHECK(maximum(desc, 5).maxMips == 9);
+    desc.mipBias = 2;
+    CHECK(maximum(desc, 5).maxMips == 8);
+    desc.globalMipBias = 2;
+    CHECK(maximum(desc, 5).maxMips == 6);
+    desc.globalMipBias = NumericLimits<uint32>::Max();
+    CHECK(maximum(desc, 5).maxMips == 5);
+    desc = SquareTexture(11, 5);
+    desc.globalMipBias = 1;
+    CHECK(maximum(desc, 5).maxMips == 10 && maximum(desc, 5).limits == MipLimitReason::Bias);
+    desc.globalMipBias = 0;
+    desc.groupMaxMips = 2;
+    CHECK(maximum(desc, 5).maxMips == 5);
+    desc.groupMaxMips = 40;
+    CHECK(maximum(desc, 5).maxMips == 11 && maximum(desc, 5).limits == MipLimitReason::None);
+
     desc = SquareTexture(11, 5);
     desc.optionalMips = 2;
     CHECK(maximum(desc, 9).maxMips == 9);

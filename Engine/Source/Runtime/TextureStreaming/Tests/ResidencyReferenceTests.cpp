@@ -120,6 +120,8 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
         desc.streamedMips = random.NextUInt32Below(4) == 0 ? 3 : -1;
         desc.mipBias = random.NextUInt32Below(5) == 0 ? 1 : 0;
         desc.cinematicMips = random.NextUInt32Below(6) == 0 ? 1 : 0;
+        desc.groupMaxMips = random.NextUInt32Below(5) == 0 ? 1 + random.NextUInt32Below(12) : 0;
+        desc.globalMipBias = random.NextUInt32Below(6) == 0 ? 1 : 0;
         desc.useCinematicMips = random.NextBool();
         desc.optionalMips = random.NextUInt32Below(4) == 0 ? 1 : 0;
         desc.optionalMipsAvailable = random.NextBool();
@@ -296,9 +298,17 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
         bias += desc.cinematicMips;
     }
 
-    model.maximum = math::Clamp(
-        desc.mipCount - math::Min(bias, desc.mipCount - tail), tail,
-        desc.optionalMipsAvailable && texture.resident >= required ? desc.mipCount : required);
+    int64 maximum = static_cast<int64>(desc.mipCount) - bias;
+    if (desc.groupMaxMips != 0 && maximum > desc.groupMaxMips) {
+        maximum = desc.groupMaxMips;
+    }
+
+    maximum = math::Max(maximum, static_cast<int64>(tail)) - desc.globalMipBias;
+    model.maximum = static_cast<uint32>(
+        math::Clamp(maximum, static_cast<int64>(tail),
+                    static_cast<int64>(desc.optionalMipsAvailable && texture.resident >= required
+                                           ? desc.mipCount
+                                           : required)));
     model.minimum = desc.streamedMips > 0
                         ? math::Clamp(desc.mipCount - static_cast<uint32>(desc.streamedMips), tail,
                                       model.maximum)

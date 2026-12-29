@@ -85,6 +85,10 @@ struct TextureNode {
     uint32 seed = 0;
     // 메타에 적는 꼬리의 mip 수다. mip을 놓는 자리는 이 값과 상관없이 늘 작은 mip 둘이 꼬리다.
     uint32 tailMips = ResidentTailMips;
+    // 그룹과, 품질 등급 Low와 메모리 등급 2의 최대 크기다.
+    TextureGroup group = TextureGroup::World;
+    int32 lowSize = -1;
+    int32 smallestSize = -1;
 };
 
 inline uint32 MipDepthOf(const TextureNode& node, uint32 level) noexcept {
@@ -150,6 +154,9 @@ inline bool FillTexture(Texture2D& value, const TextureNode& node, const Texture
     data.numSlices = node.slices;
     data.numMips = mipCount;
     data.streaming.numOptionalMips = node.optionalMips;
+    data.streaming.maxLodSizeLow = node.lowSize;
+    data.streaming.maxLodSizeSmallest = node.smallestSize;
+    value.lodGroup = node.group;
     data.residentTailMips = node.tailMips;
     data.tailBulk = tailRef;
     data.swizzleA = node.alpha;
