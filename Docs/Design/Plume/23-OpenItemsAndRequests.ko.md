@@ -72,6 +72,10 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | 구현함(2026-12-28 — RocksStrata 37.21절 STD414). 조종 중인 Tryout은 player 카메라가 있어 넣지 않음 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
 | PUO34 | 전역 원근 near clip 설정(UE `r.SetNearClipPlane`)과 `render::ViewDesc::nearPlane` 기본값을 `CameraViewInfo::GlobalPerspectiveNearClipPlane`에 잇기 | PU8g1 push 뒤 렌더 세션에 요청 | CameraPort는 상수 10cm(UE 기본 — 9.18.8절) |
 | PUO35 | 새 매개변수·모듈 입력 등 포트 호출 밖 편집기 길의 기본값이 타입 편집기 기본값(`PlumeTypeEditorDefaultBytes` — 9.19.9절 PUD340)을 쓰는지 확인 | PU13 편집기 단계 | 포트 호출 입력만 고침(PU8g2) |
+| PUO36 | 컴포넌트 정점 색 override(UE `LODData.OverrideVertexColors` — 메시 페인트)가 Rocks에 없어 메시 색만 읽는다(9.20.7절) | 메시 페인트 기능이 생길 때 | `GetVertexColor`·`GetTriangleColor`는 메시 색 |
+| PUO37 | (닫음 — 24.152절 7) CVar 2의 조건은 `allowSamplingFromStreamingLods`만 본다(9.20.4절) | — | — |
+| PUO38 | Actor 찾기 재귀(UE `GetParentActor` — ChildActorComponent)가 Rocks에 없다(9.20.4절) | ChildActor 기능이 생길 때 | 재귀는 아무것도 하지 않음 |
+| PUO39 | UE `DrawDebugHud`(포트 인스턴스 글 — 메시·컴포넌트 이름) | Plume 디버거 HUD 단계(PU22) | 넣지 않음(포트 공용 틀로 더함) |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

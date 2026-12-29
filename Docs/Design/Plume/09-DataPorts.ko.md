@@ -140,3 +140,8 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 - [9.17 PU8g 엔진 객체 포트](09-DataPorts/09.17-Pu8gEngineObjectPorts.ko.md)
 - [9.18 PU8g1 Camera 포트](09-DataPorts/09.18-Pu8g1CameraPort.ko.md)
 - [9.19 PU8g2 DebugDraw 포트](09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md)
+- [9.20 PU8g3 StaticMesh 포트](09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md)
+  - [9.20.7 VM 함수 의미](09-DataPorts/09.20.7-Pu8g3StaticMeshFunctions.ko.md)
+  - [9.20.8 면적 가중 표본 표](09-DataPorts/09.20.8-Pu8g3SampleTables.ko.md)
+  - [9.20.9 UV 찾기](09-DataPorts/09.20.9-Pu8g3UvMapping.ko.md)
+  - [9.20.10–9.20.14 편집기·컴포넌트 API·변환기·시험·결정](09-DataPorts/09.20.10-Pu8g3EditorTestsDecisions.ko.md)

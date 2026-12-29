@@ -28,6 +28,10 @@ VertexFormat FormatOf(const MeshRenderStream& stream) noexcept {
 
 } // namespace
 
+uint32 StaticMeshInlinedLodCount(const StaticMeshRenderData& renderData) noexcept {
+    return static_cast<uint32>(renderData.lods.Size());
+}
+
 Result<StaticMeshLodVertices>
 StaticMeshLodVertices::Open(const StaticMesh& mesh, const Package& package, uint32 lod) noexcept {
     using OpenResult = Result<StaticMeshLodVertices>;
