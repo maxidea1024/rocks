@@ -91,7 +91,7 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
         return reserved;
     }
 
-    if (auto reserved = shortIndices_.Reserve(source.shortIndices_.Size()); !reserved) {
+    if (auto reserved = shortIndices_.Reserve(source.shortIndices_.Count()); !reserved) {
         return reserved;
     }
 

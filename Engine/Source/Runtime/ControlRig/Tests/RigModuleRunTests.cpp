@@ -728,10 +728,10 @@ TEST(RigModuleRuns_RunsLikeTheRigAlone) {
 
         const uint32 toe = FindIn(owner, context, Bone, "toe");
         REQUIRE(toe != NoElement);
-        CHECK(rig.SetTransform(toe,
-                               Turned(10.0 * owner.mode, 5.0, 0.0, 1.5 * owner.mode) *
-                                   rig.Transform(toe, RigSpace::Local),
-                               RigSpace::Local));
+        const Transform3d turned =
+            Transform3d::MultiplyDiscardShear(Turned(10.0 * owner.mode, 5.0, 0.0, 1.5 * owner.mode),
+                                              rig.Transform(toe, RigSpace::Local));
+        CHECK(rig.SetTransform(toe, turned, RigSpace::Local));
     };
     ControlRigInstance single(scene.allocator);
     REQUIRE(single.Bind(SharedPtr<const ControlRigData>(Move(made.Value())), scene.bones));

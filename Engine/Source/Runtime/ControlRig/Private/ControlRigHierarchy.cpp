@@ -761,6 +761,7 @@ Result<void> AddModuleElements(const ControlRigModuleData& module, uint32 module
     const ElementSource source{
         .elements = module.rig->elements.View(),
         .controls = module.rig->controls.View(),
+        .connectors = {},
         .module = &module,
         .moduleIndex = moduleIndex,
         .connections = &connections,
