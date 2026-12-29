@@ -177,6 +177,10 @@ public:
     // element는 오류와 함께 알릴 요소다.
     Name MakeName(StringView text, const RigElementKey& element = RigElementKey()) noexcept;
 
+    // MakeName과 같고, 이름의 글이 대소문자까지 text와 같다. MakeName은 이미 있는 이름이 대소문자만
+    // 다르면 그것을 준다. 이름이 아니라 글을 옮길 때 쓴다. 풀의 잠금을 한 번 더 지난다.
+    Name MakeExactName(StringView text, const RigElementKey& element = RigElementKey()) noexcept;
+
     // MakeName과 같고 오류를 알리지 않는다. 이름이 되지 못해도 괜찮은 글에 쓴다. 오류:
     // CapacityExceeded(길거나 한도에 닿음), InvalidArgument(이름이 될 수 없는 글), OutOfMemory.
     Result<Name> TryMakeName(StringView text) noexcept;
@@ -250,6 +254,9 @@ protected:
 private:
     friend class RigProgramRunner;
 
+    Result<Name> FindOrMakeName(StringView text, bool isExact) noexcept;
+    // 실패했으면 오류를 알리고 빈 이름이다.
+    Name Reported(const Result<Name>& name, const RigElementKey& element) noexcept;
     // 넘치거나 할당하지 못하면 오류를 알리고 nullptr이다. count가 0이면 nullptr이다.
     void* ScratchBytes(usize count, usize size) noexcept;
     // 얻지 못하면 nullptr이다.

@@ -4,6 +4,7 @@
 #include <ControlRig/ControlRigBones.h>
 #include <ControlRig/RigAttributeAccess.h>
 #include <ControlRig/RigAttributeType.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
 
 // pose의 애니메이션 속성을 읽고 쓰는 노드를 가짜 상대로 시험한다(Docs/Design/ControlRig 17.7절).
@@ -15,6 +16,8 @@ namespace rig_attribute_node_tests_file {
 namespace {
 
 using Type = RigValueType;
+
+constexpr double Infinite = __builtin_inf();
 
 constexpr StringView GetNode = "Rig.GetAnimationAttribute";
 constexpr StringView SetNode = "Rig.SetAnimationAttribute";
@@ -34,7 +37,7 @@ public:
         Name name;
         Type type = Type::Float;
         double numbers[10] = {};
-        char text[64] = {};
+        char text[RigNodeContext::MaxNameBytes + 1] = {};
         usize textBytes = 0;
     };
 
@@ -92,6 +95,9 @@ public:
         return nullptr;
     }
 
+    static constexpr uint32 MaxEntries = 8;
+
+    Entry entries[MaxEntries];
     uint32 count = 0;
     // 거짓이면 쓰기가 할당에 실패한 것처럼 답한다.
     bool hasMemory = true;
@@ -111,10 +117,7 @@ private:
         return &entry;
     }
 
-    static constexpr uint32 MaxEntries = 8;
-
     RigNodeProbe& probe;
-    Entry entries[MaxEntries];
 };
 
 // 메시의 본은 root와 hand이고 grip은 소켓이다. 처음에는 hand의 Step을 다룬다.
@@ -267,6 +270,54 @@ TEST(RigAttributeNodes_TextComesAsNames) {
     CHECK(IsFailure(get.Run(), RigNodeError::InvalidValue,
                     RigElementKey{RigElementKind::Bone, get.Text("hand")}));
     CHECK(!get.Output(1).Get<bool>() && get.Output(0).Get<Name>() == fallback);
+    // 이름보다 긴 글도 같다.
+    char letters[RigNodeContext::MaxNameBytes + 1];
+    for (char& letter : letters) {
+        letter = 'a';
+    }
+
+    CHECK(get.attributes.WriteText(1, get.step, StringView(letters, sizeof(letters))));
+    CHECK(IsFailure(get.Run(), RigNodeError::LimitExceeded,
+                    RigElementKey{RigElementKind::Bone, get.Text("hand")}));
+    CHECK(!get.Output(1).Get<bool>() && get.Output(0).Get<Name>() == fallback);
+    CHECK(get.attributes.WriteText(1, get.step, StringView(letters, sizeof(letters) - 1)));
+    CHECK(get.Finds());
+}
+
+// 대소문자만 다른 이름이 먼저 있어도 글은 그대로 지나간다.
+TEST(RigAttributeNodes_TextKeepsItsLetters) {
+    AttributeScene get(GetNode, RigAttributeType::Text);
+    (void)get.Text("Attack");
+    CHECK(get.attributes.WriteText(1, get.step, "attack") && get.Finds());
+    const auto shown = get.names.Acquire(get.Output(0).Get<Name>());
+    CHECK(shown && shown.Value().View() == "attack");
+
+    AttributeScene set(SetNode, RigAttributeType::Text);
+    (void)set.Text("Attack");
+    set.Input(ValueInput).Get<Name>() = set.Text("attack");
+    CHECK(set.Sets());
+    const FakeAttributes::Entry* const stored = set.attributes.Find(1, set.step, Type::Name);
+    REQUIRE(stored != nullptr);
+    CHECK(StringView(stored->text, stored->textBytes) == "attack");
+}
+
+// 글은 이름 풀에 가므로 다른 이름 노드처럼 명령을 더 쓴다. 빈 글은 가지 않는다.
+TEST(RigAttributeNodes_TextCostsInstructions) {
+    for (const StringView key : AttributeNodeNames) {
+        AttributeScene scene(key, RigAttributeType::Text);
+        CHECK(scene.attributes.WriteText(1, scene.step, StringView()));
+        scene.input.maxInstructions = 60;
+        CHECK(scene.Run().isComplete);
+        CHECK(scene.attributes.WriteText(1, scene.step, "walk"));
+        scene.Input(ValueInput).Get<Name>() = scene.Text("run");
+        CHECK(!scene.Run().isComplete);
+        const FakeAttributes::Entry* const stored =
+            scene.attributes.Find(1, scene.step, Type::Name);
+        REQUIRE(stored != nullptr);
+        CHECK(StringView(stored->text, stored->textBytes) == "walk");
+        scene.input.maxInstructions = 120;
+        CHECK(scene.Run().isComplete && scene.Output(key == GetNode ? 1 : 0).Get<bool>());
+    }
 }
 
 TEST(RigAttributeNodes_BonesAreThoseOfTheMesh) {
@@ -382,6 +433,52 @@ TEST(RigAttributeNodes_RotationsAreNormalized) {
     REQUIRE(found != nullptr);
     CHECK(math::Abs(found->numbers[2] - 0.6) < 1.0e-12 &&
           math::Abs(found->numbers[3] - 0.8) < 1.0e-12);
+}
+
+// 아무 값을 주어도 적히는 수는 float에 드는 유한한 수이고 회전의 길이는 1이다.
+TEST(RigAttributeNodes_WrittenValuesAreAlwaysUsable) {
+    constexpr double Edges[] = {0.0,    -0.0,     1.0,  -1.0,  1.0e-9,   1.0e30,    5.0e-324,
+                                3.0e38, -1.0e200, Huge, -Huge, Infinite, -Infinite, NotNumber};
+    constexpr int32 EdgeCount = static_cast<int32>(sizeof(Edges) / sizeof(Edges[0]));
+    RandomStream random(20261229);
+    for (const RigAttributeType chosen : NumberTypes) {
+        AttributeScene scene(SetNode, chosen);
+        const Type type = RigPinValueTypeOf(chosen);
+        // 변환에서 회전이 앞이다.
+        const bool isTurned = type == Type::Quaternion || type == Type::Transform;
+        uint32 writtenCount = 0;
+        for (uint32 round = 0; round < 2000; ++round) {
+            double numbers[10] = {};
+            for (double& number : numbers) {
+                const int32 edge = random.NextInt32InRange(0, EdgeCount * 6);
+                number = edge < EdgeCount && type != Type::Int
+                             ? Edges[edge]
+                             : -10.0 + 20.0 * random.NextDouble01();
+            }
+
+            scene.attributes.count = 0;
+            (void)scene.WriteValue(type, numbers, scene.Input(ValueInput).Data());
+            const RigExecuteResult result = scene.Run();
+            const bool isWritten = scene.Output(0).Get<bool>();
+            CHECK(result.isComplete && (result.failureCount == 0) == isWritten &&
+                  scene.attributes.count == (isWritten ? 1 : 0));
+            if (!isWritten) {
+                continue;
+            }
+
+            ++writtenCount;
+            const FakeAttributes::Entry& entry = scene.attributes.entries[0];
+            double length = 0.0;
+            for (uint32 index = 0; index < 10; ++index) {
+                CHECK(math::Abs(entry.numbers[index]) <= 3.5e38);
+                length += index < 4 ? entry.numbers[index] * entry.numbers[index] : 0.0;
+            }
+
+            CHECK(!isTurned || math::Abs(length - 1.0) < 1.0e-9);
+        }
+
+        CHECK(writtenCount > 50 && (writtenCount < 2000 || type == Type::Int));
+    }
 }
 
 // 만들기에서도 읽고 쓴다.

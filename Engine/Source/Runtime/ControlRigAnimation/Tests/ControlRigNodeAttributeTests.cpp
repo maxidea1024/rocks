@@ -166,6 +166,108 @@ TEST(ControlRigNodeAttributes_BlendByTheWeight) {
     }
 }
 
+// 입력에 없던 속성은 타입마다 기본값에서 섞는다.
+TEST(ControlRigNodeAttributes_EveryTypeBlends) {
+    AttributeScene scene;
+    REQUIRE(scene.StartHeated());
+    scene.action = [](RigNodeScene& owner, RigExecutionContext& context, int32, double&) noexcept {
+        AttributeScene& self = static_cast<AttributeScene&>(owner);
+        const Quatd turn = Quatd(0.0, 0.0, 0.6, 0.8);
+        const Transform3d grip(turn, Vec3d(4.0, 8.0, 12.0), Vec3d(3.0, 3.0, 3.0));
+        CHECK(self.Write(context, Root, self.heat, RigValueType::Int, int32{10}) &&
+              self.Write(context, Root, self.heat, RigValueType::Quaternion, turn) &&
+              self.Write(context, Root, self.heat, RigValueType::Transform, grip));
+        CHECK(context.Attributes()->WriteText(Root, self.heat, "hot"));
+    };
+    AnimationAttributeSet written(scene.Memory());
+    REQUIRE(scene.Frame());
+    REQUIRE(written.TryAssign(scene.Attributes()));
+    for (const float weight : {0.75f, 0.3f}) {
+        scene.Set(scene.weight, weight);
+        REQUIRE(scene.Frame());
+        AnimationAttributeSet expected(scene.Memory());
+        REQUIRE(expected.TryAssign(scene.input));
+        REQUIRE(BlendAnimationAttributes(expected, written, weight));
+        for (const AttributeType type : {AttributeType::Int, AttributeType::Quaternion,
+                                         AttributeType::Transform, AttributeType::Text}) {
+            const AnimationAttributeValue* const found = scene.Get(Root, scene.heat, type);
+            const AnimationAttributeValue* const wanted = expected.Find({Root, scene.heat, type});
+            REQUIRE((found != nullptr && wanted != nullptr));
+            CHECK(IsSameAnimationAttributeValue(*found, *wanted));
+        }
+    }
+}
+
+// 만들기가 쓴 것은 만든 프레임에만 있다.
+TEST(ControlRigNodeAttributes_ConstructionWritesOnce) {
+    AttributeScene scene;
+    REQUIRE(scene.ready);
+    scene.On(RigEvent::Construction, 1);
+    scene.action = [](RigNodeScene& owner, RigExecutionContext& context, int32 step,
+                      double&) noexcept {
+        AttributeScene& self = static_cast<AttributeScene&>(owner);
+        CHECK(step != 1 || self.WriteHeat(self, context, Root, 8.0));
+    };
+    REQUIRE((scene.StartRig() && scene.Frame()));
+    const AnimationAttributeValue* const heat = scene.Get(Root, scene.heat, AttributeType::Float);
+    CHECK(heat != nullptr && heat->Get<float>() == 8.0f);
+    REQUIRE(scene.Frame());
+    CHECK(scene.Get(Root, scene.heat, AttributeType::Float) == nullptr);
+}
+
+// 메모리가 모자란 평가가 성공했다면 입력 그대로이거나 다 쓴 것이다.
+TEST(ControlRigNodeAttributes_AllocationFailuresKeepWholeResults) {
+    AttributeScene scene;
+    REQUIRE(scene.StartHeated());
+    scene.action = [](RigNodeScene& owner, RigExecutionContext& context, int32, double&) noexcept {
+        AttributeScene& self = static_cast<AttributeScene&>(owner);
+        (void)self.WriteHeat(self, context, Root, 8.0);
+    };
+    NFailAllocator failing(scene.Memory());
+    uint64 used = 0;
+    uint32 restedCount = 0;
+    // 그래프를 만든 뒤의 첫 평가에서 attempt번째 할당이 실패한다. 0이면 실패하지 않는다.
+    const auto run = [&](uint64 attempt) noexcept {
+        failing.DisableFailure();
+        auto bound = scene.BindData(scene.data, failing);
+        AnimationGraphInstance graph(failing);
+        Pose pose(failing);
+        PoseChannels channels(failing);
+        REQUIRE((bound && graph.Initialize(bound.Value()) && pose.Reset(scene.clips.bones) &&
+                 graph.SetParameters(scene.values.View()) && graph.Update(scene.Step())));
+        failing.DisableFailure();
+        if (attempt > 0) {
+            failing.FailOnAttempt(attempt);
+        }
+
+        const bool isDone = graph.Evaluate(scene.clips.required, pose, channels).IsOk();
+        used = failing.Attempts();
+        failing.DisableFailure();
+        if (!isDone) {
+            CHECK(attempt > 0);
+            return;
+        }
+
+        const AnimationAttributeValue* const heat =
+            channels.attributes.Find({Root, scene.heat, AttributeType::Float});
+        if (heat == nullptr) {
+            CHECK(attempt > 0 && AttributeScene::IsSameSet(channels.attributes, scene.input));
+            ++restedCount;
+            return;
+        }
+
+        CHECK(channels.attributes.Size() == scene.input.Size() + 1 && heat->Get<float>() == 8.0f);
+    };
+    run(0);
+    const uint64 attempts = used;
+    CHECK(attempts > 5);
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        run(attempt);
+    }
+
+    CHECK(restedCount > 0);
+}
+
 // 프로젝트가 정한 방식으로 섞는다.
 TEST(ControlRigNodeAttributes_UseTheProjectModes) {
     AttributeScene scene;

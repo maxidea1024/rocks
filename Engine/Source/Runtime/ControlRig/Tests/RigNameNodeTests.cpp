@@ -449,6 +449,37 @@ TEST(RigNameNodes_AFullPoolIsNotCounted) {
     CHECK(names.Shutdown());
 }
 
+// 글까지 같은 이름은 대소문자만 다른 이름이 있어도 따로 만들고 하나로 센다.
+TEST(RigNameNodes_ExactNamesKeepTheirLetters) {
+    RigScene scene;
+    const Name first = scene.Text("Attack_7");
+    RigNameBudget budget;
+    uint32 remaining = 2;
+    const auto shows = [&](const Result<Name>& name, StringView text) noexcept {
+        const auto shown = scene.names.Acquire(name ? name.Value() : Name());
+        return name && name.Value() == first && shown && shown.Value().View() == text;
+    };
+    CHECK(shows(budget.FindOrMake(scene.names, "attack_7", remaining), "Attack_7"));
+    CHECK(shows(budget.FindOrMakeExact(scene.names, "Attack_7", remaining), "Attack_7"));
+    CHECK(budget.Count() == 0 && remaining == 2);
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(shows(budget.FindOrMakeExact(scene.names, "attack_7", remaining), "attack_7"));
+        CHECK(budget.Count() == 1 && remaining == 1);
+    }
+
+    // 빈 이름으로 읽는 글은 만들지 않는다.
+    for (const StringView text : {"none", "None", "_7"}) {
+        const auto none = budget.FindOrMakeExact(scene.names, text, remaining);
+        CHECK(none && none.Value().IsNone());
+    }
+
+    CHECK(budget.Count() == 1 && remaining == 1);
+    remaining = 0;
+    CHECK(budget.FindOrMakeExact(scene.names, "ATTACK_7", remaining).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(shows(budget.FindOrMakeExact(scene.names, "attack_7", remaining), "attack_7"));
+}
+
 namespace {
 
 // 스레드 하나가 만드는 이름들이다. 모두 같은 때에 시작한다.

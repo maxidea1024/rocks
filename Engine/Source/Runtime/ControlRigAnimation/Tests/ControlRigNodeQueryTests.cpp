@@ -34,7 +34,7 @@ struct Character {
     PoseChannels channels;
 };
 
-// 자세, 커브, 속성이 비트까지 같은지다.
+// 자세와 커브가 비트까지 같고 속성의 값이 같은지다.
 bool IsSame(const Character& left, const Character& right) noexcept {
     const usize bytes = left.pose.Local().Size() * sizeof(Transform3f);
     if (left.pose.Local().Size() != right.pose.Local().Size() ||

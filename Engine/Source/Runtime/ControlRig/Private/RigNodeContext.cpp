@@ -157,6 +157,10 @@ StringView RigNodeContext::ElementText(uint32 element) noexcept {
 }
 
 Result<Name> RigNodeContext::TryMakeName(StringView text) noexcept {
+    return FindOrMakeName(text, false);
+}
+
+Result<Name> RigNodeContext::FindOrMakeName(StringView text, bool isExact) noexcept {
     if (text.IsEmpty()) {
         return Result<Name>::Success(Name());
     }
@@ -169,7 +173,10 @@ Result<Name> RigNodeContext::TryMakeName(StringView text) noexcept {
     // 쓰므로 만들기의 이름은 캐릭터의 수만큼 늘지 않는다.
     const bool isCounted = event_ != RigEvent::Construction;
     uint32 remaining = isCounted ? RigProgramRunner::MaxNewNames - runner_->newNameCount_ : 1;
-    auto name = runner_->nameBudget_->FindOrMake(*runner_->program_->names_, text, remaining);
+    RigNameBudget& budget = *runner_->nameBudget_;
+    NamePool& names = *runner_->program_->names_;
+    auto name = isExact ? budget.FindOrMakeExact(names, text, remaining)
+                        : budget.FindOrMake(names, text, remaining);
     if (isCounted) {
         runner_->newNameCount_ = RigProgramRunner::MaxNewNames - remaining;
     }
@@ -183,7 +190,14 @@ Result<Name> RigNodeContext::TryMakeName(StringView text) noexcept {
 }
 
 Name RigNodeContext::MakeName(StringView text, const RigElementKey& element) noexcept {
-    const auto name = TryMakeName(text);
+    return Reported(FindOrMakeName(text, false), element);
+}
+
+Name RigNodeContext::MakeExactName(StringView text, const RigElementKey& element) noexcept {
+    return Reported(FindOrMakeName(text, true), element);
+}
+
+Name RigNodeContext::Reported(const Result<Name>& name, const RigElementKey& element) noexcept {
     if (name) {
         return name.Value();
     }

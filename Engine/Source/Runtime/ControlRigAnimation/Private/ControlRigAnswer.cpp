@@ -26,6 +26,20 @@ Result<void> Copy(const CurveSet& from, CurveSet& to) noexcept {
     return Result<void>::Success();
 }
 
+// 본의 목록을 앞에서부터 한 번만 지나며 찾는다. bones는 오름차순이고, 묻는 본도 오름차순이다.
+struct BoneCursor {
+    Span<const uint16> bones;
+    usize next = 0;
+
+    bool Contains(uint16 bone) noexcept {
+        while (next < bones.Size() && bones[next] < bone) {
+            ++next;
+        }
+
+        return next < bones.Size() && bones[next] == bone;
+    }
+};
+
 } // namespace control_rig_answer
 
 Result<void> ControlRigAnswer::Create(uint32 boneCount) noexcept {
@@ -94,9 +108,28 @@ bool ControlRigAnswer::IsSameInput(const Transform3d& place, Span<const uint16> 
         }
     }
 
+    return IsSameInputAttributes(bones, attributes);
+}
+
+bool ControlRigAnswer::IsSameInputAttributes(
+    Span<const uint16> bones, const AnimationAttributeSet& attributes) const noexcept {
+    // rig는 속성이 있는지도 읽는다. 한쪽에만 있어도 다른 입력이다.
+    control_rig_answer::BoneCursor asked{bones};
     for (const AnimationAttribute& attribute : inputAttributes_.Values()) {
+        if (!bones_[attribute.key.bone] || !asked.Contains(attribute.key.bone)) {
+            continue;
+        }
+
         const AnimationAttributeValue* const given = attributes.Find(attribute.key);
-        if (given != nullptr && !IsSameAnimationAttributeValue(*given, attribute.value)) {
+        if (given == nullptr || !IsSameAnimationAttributeValue(*given, attribute.value)) {
+            return false;
+        }
+    }
+
+    asked.next = 0;
+    for (const AnimationAttribute& attribute : attributes.Values()) {
+        if (bones_[attribute.key.bone] && asked.Contains(attribute.key.bone) &&
+            inputAttributes_.Find(attribute.key) == nullptr) {
             return false;
         }
     }
@@ -119,17 +152,9 @@ Result<bool> ControlRigAnswer::Give(const Transform3d& place, Span<const uint16>
     }
 
     // rig는 속성을 지우지 않으므로 결과에 있는 것만 옮긴다. 묻지 않은 본의 것은 뺀다.
-    usize asked = 0;
+    control_rig_answer::BoneCursor asked{bones};
     for (const AnimationAttribute& attribute : outputAttributes_.Values()) {
-        while (asked < bones.Size() && bones[asked] < attribute.key.bone) {
-            ++asked;
-        }
-
-        if (asked == bones.Size()) {
-            break;
-        }
-
-        if (bones[asked] != attribute.key.bone) {
+        if (!asked.Contains(attribute.key.bone)) {
             continue;
         }
 

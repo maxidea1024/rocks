@@ -1,5 +1,6 @@
 #include "BuiltInRigNodes.h"
 #include "RigArrayOperation.h"
+#include "RigNameText.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
 
@@ -97,7 +98,12 @@ bool ReadTextValue(RigNodeContext& context, const RigAttributeAccess& attributes
         return false;
     }
 
-    const Name made = context.MakeName(text, BoneKey(inputs));
+    if (!text.IsEmpty() && !context.Spend(NameWorkCost)) {
+        return false;
+    }
+
+    // 쓰는 노드로 다시 내보내도 글이 바뀌지 않는다.
+    const Name made = context.MakeExactName(text, BoneKey(inputs));
     // 이름이 되지 못한 글은 이미 알렸다.
     if (made.IsNone() && !text.IsEmpty()) {
         return false;
@@ -209,6 +215,10 @@ bool WriteValue(RigNodeContext& context, RigAttributeAccess& attributes, uint32 
 
 bool WriteTextValue(RigNodeContext& context, RigAttributeAccess& attributes, uint32 bone, Name name,
                     Name value, const RigElementKey& key) noexcept {
+    if (!value.IsNone() && !context.Spend(NameWorkCost)) {
+        return false;
+    }
+
     const auto text = context.NameText(value);
     if (!text) {
         context.Fail(RigNodeError::InvalidValue, key);
@@ -251,9 +261,10 @@ constexpr RigNodeType Nodes[] = {
     WithProperties(
         PureNode("Rig.GetAnimationAttribute", "Get Animation Attribute", Category, {}, &EvaluateGet,
                  "Anim Bone Custom Data Value Load",
-                 "Returns an animation attribute of the input pose. Bone is a bone of the mesh, "
-                 "and the root bone when it is empty. Returns Default when the pose has no "
-                 "attribute with the name and the type. Text comes as a name."),
+                 "Returns an animation attribute of the input pose, or the value that this rig "
+                 "has already written in this frame. Bone is a bone of the mesh, and the root "
+                 "bone when it is empty. Returns Default when there is no attribute with the "
+                 "name and the type. Text comes as a name."),
         &GeneratedType<RigAttributeProperties>::Schema, &DescribeGetPins),
     WithProperties(
         ExecutionNode("Rig.SetAnimationAttribute", "Set Animation Attribute", Category, {},

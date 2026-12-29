@@ -230,9 +230,11 @@ bool FindAttributeType(const RigNodeType& node, RigValueType type, bool isFromOu
         return false;
     }
 
+    // 각도로 적은 회전은 저절로 바뀐다.
+    const RigValueType wanted = type == RigValueType::Rotator ? RigValueType::Quaternion : type;
     for (uint32 number = 0; number < RigAttributeTypeCount; ++number) {
         const auto each = static_cast<RigAttributeType>(number);
-        if (RigPinValueTypeOf(each) == type) {
+        if (RigPinValueTypeOf(each) == wanted) {
             out = each;
             return true;
         }

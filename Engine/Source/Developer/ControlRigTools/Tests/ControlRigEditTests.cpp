@@ -274,8 +274,13 @@ TEST(ControlRigEdit_NewAttributeNodesFitThePin) {
         CHECK(valuePin("Rig.SetAnimationAttribute", RigPinTypeOf(type, true), true) == usual);
     }
 
+    // 각도로 적은 회전은 저절로 바뀌므로 회전의 속성이다.
+    const nodegraph::PinTypeId turn = RigPinTypeOf(RigValueType::Quaternion, false);
+    const nodegraph::PinTypeId angles = RigPinTypeOf(RigValueType::Rotator, false);
+    CHECK(valuePin("Rig.SetAnimationAttribute", angles, true) == turn &&
+          valuePin("Rig.GetAnimationAttribute", angles, false) == turn);
     // 속성에 없는 타입은 그대로 둔다.
-    CHECK(valuePin("Rig.SetAnimationAttribute", RigPinTypeOf(RigValueType::Rotator, false), true) ==
+    CHECK(valuePin("Rig.SetAnimationAttribute", RigPinTypeOf(RigValueType::Color, false), true) ==
           usual);
 }
 

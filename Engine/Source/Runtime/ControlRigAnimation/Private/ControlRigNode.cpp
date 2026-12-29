@@ -319,8 +319,8 @@ constexpr AnimationNodeType MakeType() noexcept {
             WithSettings<ControlRigNodeSettings, &ReadControlRigNodeSettings>(
                 PoseNode<Node>(ControlRigNodeKey, "Control Rig", "Poses|Control Rig", OutputPins,
                                AnimationPoseRule::Pose,
-                               "Runs a control rig on the input pose and gives its bones and "
-                               "curves."),
+                               "Runs a control rig on the input pose and gives its bones, "
+                               "curves, and animation attributes."),
                 &GeneratedType<AnimationControlRigProperties>::Schema),
             &DescribeControlRigPins),
         &CollectWeightReference);

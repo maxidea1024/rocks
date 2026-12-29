@@ -143,6 +143,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugRecorder.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugSubsystem.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugView.h",
+        // 시험이 기억한 답을 그래프 없이 묻는다(ControlRig 11.8절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnswer.h",
         // 시험이 컴포넌트와 요소의 자리, 가중, 입력 쓰기를 World 없이 돌리고 rig의 표를 World에 넣는다(ControlRig 12.8절 — EngineModular 링크).
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDriverSubsystem.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigElementValue.h",

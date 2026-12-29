@@ -123,7 +123,7 @@ struct ClipAttributeTrack {
 | 게임이 준 pose(`GivePose`) | 준 것. 주지 않으면 없다. `ControlRigComponent`가 준 자세에도 없다 |
 | 다른 메시의 pose 복사 | 노드를 만들 때 정한다(10.5절) |
 | 리타깃 노드 | 대상의 입력에서 온 것만 남는다 |
-| Control Rig 노드 | 입력의 것이 그대로 지나간다. rig가 속성을 읽고 쓰게 되면(10.7절) 기억한 답(`ControlRigAnswer`)의 입력 비교와 출력에도 넣는다 |
+| Control Rig 노드 | rig가 쓰지 않은 것은 그대로 지나간다. 쓴 것은 가중만큼 섞는다(10.7절). 기억한 답(`ControlRigAnswer`)도 속성을 견주고 준다 |
 | IK Rig 노드 | 입력의 것이 그대로 지나간다. 참조 자세에서 시작하게 했으면 입력을 받지 않으므로 없다 |
 | 물리 섞기 | 바꾸지 않는다 |
 | 컴포지션의 자체 커브 | 속성은 없다 |
