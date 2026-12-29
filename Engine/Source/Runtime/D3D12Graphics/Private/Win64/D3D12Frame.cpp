@@ -958,12 +958,12 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
     constexpr uint32 BatchCapacity = 32;
     D3D12_RESOURCE_BARRIER barriers[BatchCapacity] = {};
     uint32 used = 0;
-    bool emitted = false;
+    // 상태가 그대로인 subresource가 있는지다(UAV면 전이가 앞 쓰기를 기다려 주지 않는다).
+    bool unchanged = uniform && firstState == after;
     auto flush = [&]() noexcept {
         if (used != 0) {
             list_->ResourceBarrier(used, barriers);
             used = 0;
-            emitted = true;
         }
     };
     if (uniform) {
@@ -975,6 +975,7 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
              ++slice) {
             for (uint32 mip = range.firstMip; mip < range.firstMip + range.mipCount; ++mip) {
                 const D3D12_RESOURCE_STATES before = record.current.At(mip, slice);
+                unchanged = unchanged || before == after;
                 for (uint32 plane = 0; plane < record.devicePlanes && plane < MaxPlanes; ++plane) {
                     if (before == after) {
                         continue;
@@ -993,7 +994,11 @@ void D3D12Device::TrackTransition(TextureRecord& record, SlotHandle slot,
         }
     }
 
-    if (used == 0 && !emitted && uavOrder) {
+    if (unchanged && uavOrder) {
+        if (used == BatchCapacity) {
+            flush();
+        }
+
         barriers[used++] = UavBarrier(record.resource.Get());
     }
 
