@@ -14,6 +14,8 @@
 #include <World/ActorPlacement.h>
 
 namespace rocks {
+class Actor;
+class SceneComponent;
 class World;
 } // namespace rocks
 
@@ -21,6 +23,7 @@ namespace rocks::net {
 
 class NetInterestSource;
 class NetServerReplication;
+class NetTransform;
 
 // 서버 World에서 복제하는 Actor의 자리를 NetTransform에 쓴다(Docs/Design/GameNetworking
 // 6.28–6.30절). World가 움직였다고 적은 Actor만 읽는다. NetWorldReplication의 한 부분이다. 게임
@@ -82,10 +85,14 @@ public:
     // 등록한 actor의 NetTransform이다. 없으면 null이다.
     ObjectHandle TransformOf(NetObjectId object) const noexcept;
 
-    // 거짓이면 Update가 모두 한 단계씩 읽는 길로 쓴다. 두 길이 같은 값을 쓰는지 시험이 견줄 때
-    // 끈다.
+    // 거짓이면 빠른 길을 쓰지 않는다: Update가 모두 한 단계씩 읽고, 움직이기만 한 것도 묶음을 다시
+    // 찾는다. 두 길이 같은 값을 쓰는지 시험이 견줄 때 끈다.
     void SetReadsAtOnce(bool atOnce) noexcept {
         readsAtOnce_ = atOnce;
+    }
+
+    bool ReadsAtOnce() const noexcept {
+        return readsAtOnce_;
     }
 
     // WriteAtOnce로 쓴 횟수다.
@@ -125,6 +132,17 @@ private:
         Vec3d velocity{};
     };
 
+    // WriteAtOnce가 쓰는 객체의 주소다. Update가 여럿을 한 번에 빌려 얻는다. 값은 제 차례에
+    // 읽는다. 앞의 것을 쓰는 동안 바뀔 수 있다.
+    struct Located {
+        Actor* actor = nullptr;
+        // root는 빌릴 때의 루트다.
+        ObjectHandle rootHandle{};
+        SceneComponent* root = nullptr;
+        ObjectHandle transformHandle{};
+        NetTransform* transform = nullptr;
+    };
+
     struct WriteRequest {
         ObjectHandle actor{};
         // null이면 아직 등록하지 않았다.
@@ -139,12 +157,15 @@ private:
         bool last = false;
     };
 
+    // moved 하나하나를 쓴다. 한 번에 빌릴 수 있는 수를 넘지 않는다.
+    void UpdateBatch(Span<const MovedActor> moved) noexcept;
     Result<ActorState> ReadActor(ObjectHandle actor) const noexcept;
     Result<void> Write(const WriteRequest& request) noexcept;
     // 대부분의 이동인, 붙지 않은 Actor의 자리만 바뀐 것을 한 번에 읽고
     // 쓴다(Docs/Design/GameNetworking 7.34절). 참이면 다 썼고 location이 루트의 월드 위치다.
-    // 거짓이면 아무것도 바꾸지 않았으므로 Write를 부른다. Write가 쓸 값과 언제나 같다.
-    bool WriteAtOnce(const WriteRequest& request, Vec3d& location) noexcept;
+    // 거짓이면 아무것도 바꾸지 않았으므로 Write를 부른다. Write가 쓸 값과 언제나 같다. at에 빌리지
+    // 못한 것이 있어도 거짓이다.
+    bool WriteAtOnce(const WriteRequest& request, const Located& at, Vec3d& location) noexcept;
     // 배치를 쓰거나 거리를 재는 데 필요한 이동을 적게 한다. 둘 가운데 넓은 쪽이다. 이 뒤에 월드
     // 자리를 읽어야 부모의 다음 이동을 적는다.
     Result<void> Track(ObjectHandle actor, NetObjectId object, bool followsParent) noexcept;

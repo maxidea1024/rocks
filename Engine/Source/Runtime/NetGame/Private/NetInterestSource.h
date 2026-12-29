@@ -49,6 +49,9 @@ public:
     // 스스로 복제하는 actor나, 따를 것이 없는 딸린 것의 묶음을 붙은 곳에서 다시 구한다. Custom이면
     // 판정을 빌려 오는 곳이다.
     Followed FollowRoot(ObjectHandle actor, NetObjectId object) noexcept;
+    // MovedActor::isLoose인 actor의 묶음이 그대로인지다. 참이면 FollowRoot를 부르지 않아도 된다:
+    // 부모가 없고, 앞에 붙어 있던 것도 아니다. 딸린 것에는 쓰지 않는다.
+    bool StandsAlone(ObjectHandle actor, NetObjectId object) const noexcept;
     // 딸린 것을 leader의 묶음에 넣는다. leader의 묶음이 아직 없으면 그대로 둔다.
     Followed FollowLeader(NetObjectId object, NetObjectId leader) noexcept;
 

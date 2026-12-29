@@ -4,6 +4,7 @@
 #include "NetTold.h"
 #include "NetWorldScene.h"
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerLevels.h>
@@ -177,6 +178,22 @@ NetInterestSource::Followed NetInterestSource::FollowRoot(ObjectHandle actor,
     }
 
     return Follow(object.Index(), FindRoot(actor, object));
+}
+
+bool NetInterestSource::StandsAlone([[maybe_unused]] ObjectHandle actor,
+                                    NetObjectId object) const noexcept {
+    const NetObjectFilter filter = replication_.FilterOf(object);
+    const bool standsAlone = filter == NetObjectFilter::Custom ? IsJudge(object)
+                             : filter == NetObjectFilter::Spatial
+                                 ? replication_.Interest().RootOf(object.Index()) == object.Index()
+                                 : true;
+#if ROCKS_BUILD_DEBUG
+    ObjectHandle component = RootOf(world_, actor);
+    ROCKS_ASSERT(ParentOf(world_, component).IsNull());
+    ROCKS_ASSERT(!standsAlone || filter != NetObjectFilter::Spatial ||
+                 FindRoot(actor, object) == object.Index());
+#endif
+    return standsAlone;
 }
 
 NetInterestSource::Followed NetInterestSource::FollowLeader(NetObjectId object,
