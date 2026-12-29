@@ -2,6 +2,7 @@
 
 #include "AnimationTimelineOptions.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Interval.h>
 #include <Core/Memory/SharedPtr.h>
@@ -95,7 +96,16 @@ public:
     // Initialize가 처음 값으로 한 번 부르므로 그 전에 준다.
     void SetOnOptionsChanged(OptionsHandler&& handler) noexcept;
 
-    // 사용자가 눈금을 긁는 중인지다. 그동안에는 재생의 시간을 주지 않는다.
+    // 다른 탭에 놓을 눈금 줄이다. 이 화면의 눈금과 같은 시간을 보이고, 긁으면 이 화면의 눈금을 긁은
+    // 것과 같다. 아래의 화면은 SharedScale을 함께 보고 너비가 같아야 한다. Release 뒤에는 긁어도
+    // 알리지 않는다. 오류: Initialize 전이거나 Release 뒤 NotReady, 할당 실패.
+    //
+    // 사용 예(Curve Editor):
+    //   auto ruler = timeline.MakeRuler();
+    //   (void)curves->SetTimeScale(timeline.SharedScale());
+    Result<SharedPtr<ui::TimeRuler>> MakeRuler() noexcept;
+
+    // 사용자가 눈금을 긁는 중인지다. MakeRuler의 것도 센다. 그동안에는 재생의 시간을 주지 않는다.
     bool IsScrubbing() const noexcept;
     // 아래 줄의 Options 왼쪽을 채운다(예: 재생 줄). null이면 비운다. Initialize 뒤에 부른다. 오류:
     // Initialize 전 NotReady, 할당 실패.
@@ -134,6 +144,10 @@ public:
     // Initialize가 성공한 뒤에만 부른다.
     ui::TrackLaneView& Lanes() const noexcept;
     ui::TimeScale& Scale() const noexcept;
+    const SharedPtr<ui::TimeScale>& SharedScale() const noexcept {
+        return scale_;
+    }
+
     // 트랙을 감싼 요소다. 편집기의 키, 메뉴, 끌어 놓기를 단다. Release가 뗀다.
     AnimationTimelineTrackArea& TrackArea() const noexcept;
 
@@ -199,6 +213,8 @@ private:
     SharedPtr<ui::SpinBox> time_;
     SharedPtr<AnimationTimelineRowList> rows_;
     SharedPtr<ui::TimeRuler> ruler_;
+    // ruler_와 MakeRuler로 만든 것이다.
+    Array<SharedPtr<ui::TimeRuler>> rulers_;
     SharedPtr<ui::TrackLaneView> lanes_;
     SharedPtr<AnimationTimelineTrackArea> area_;
     SharedPtr<ui::ComboButton> options_;

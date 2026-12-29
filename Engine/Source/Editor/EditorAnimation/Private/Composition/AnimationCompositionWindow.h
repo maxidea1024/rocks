@@ -45,6 +45,7 @@ class AnimationCompositionDropTarget;
 class AnimationCompositionItemDetails;
 class AnimationCompositionPreview;
 class AnimationCompositionSectionsPanel;
+class AnimationCurveEditorPanel;
 struct AnimationCompositionWorkspace;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
@@ -75,7 +76,7 @@ struct AnimationCompositionWindowArgs {
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
 // FAnimationEditor). 독 영역에 미리 보기, 타임라인과 재생 줄, Asset Details, 고른 것의 Details,
 // Preview Scene Settings, 놓을 수 있는 클립의 Asset Browser, Composition Sections를 두고 편집
-// 클래스와 트랙을 잇는다. UI 스레드 전용이다.
+// 클래스와 트랙을 잇는다. Curve Editor 탭은 처음에 닫혀 있다. UI 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -146,6 +147,11 @@ public:
         return sections_;
     }
 
+    // Curve Editor 탭의 내용이다. 요소는 Release 뒤에도 남는다.
+    const SharedPtr<AnimationCurveEditorPanel>& CurveEditor() const noexcept {
+        return curveEditor_;
+    }
+
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
@@ -162,6 +168,9 @@ public:
 
 private:
     Result<void> BuildTimeline(const AnimationCompositionWindowArgs& args) noexcept;
+    Result<void> BuildCurveEditor(const AnimationCompositionWindowArgs& args) noexcept;
+    // Curve Editor를 열거나 앞으로 가져와 커브를 보인다.
+    void EditCurve(uint32 curve) noexcept;
 
     // ---- 미리 보기(AnimationCompositionWindowPreview.cpp) ----
 
@@ -236,6 +245,7 @@ private:
     // 화면이 편집 묶음을 알리는 곳이다. rows_에 전한다.
     AnimationCompositionDragFollower follower_;
     SharedPtr<AnimationTimelineView> timeline_;
+    SharedPtr<AnimationCurveEditorPanel> curveEditor_;
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<AnimationCompositionSectionsPanel> sections_;

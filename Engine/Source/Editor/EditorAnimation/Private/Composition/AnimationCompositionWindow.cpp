@@ -4,6 +4,7 @@
 
 #include "AnimationCompositionWindow.h"
 
+#include "../Curves/AnimationCurveEditorPanel.h"
 #include "../EditorAnimationLog.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
@@ -69,6 +70,8 @@ constexpr TextLiteral NothingSelectedText =
         "Select a section, a segment or an event to see its details");
 constexpr TextLiteral SectionsText =
     Loc("AnimationCompositionEditor.Tab.Sections", "Composition Sections");
+constexpr TextLiteral CurveEditorText =
+    Loc("AnimationCompositionEditor.Tab.CurveEditor", "Curve Editor");
 constexpr TextLiteral ClipsText =
     Loc("AnimationCompositionEditor.Tab.AssetBrowser", "Asset Browser");
 
@@ -190,6 +193,10 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
     }
 
     if (built) {
+        built = BuildCurveEditor(args);
+    }
+
+    if (built) {
         built = BuildPreview(args);
     }
 
@@ -256,6 +263,31 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
                                   .preferences = args.preferences});
 }
 
+Result<void>
+AnimationCompositionWindow::BuildCurveEditor(const AnimationCompositionWindowArgs& args) noexcept {
+    auto panel = SharedPtr<AnimationCurveEditorPanel>::TryMake(allocator_, allocator_);
+    auto ruler = timeline_->MakeRuler();
+    if (!panel || !ruler) {
+        return Result<void>::Failure(!panel ? panel.Error() : ruler.Error());
+    }
+
+    curveEditor_ = Move(panel.Value());
+    return curveEditor_->Build({.shaper = shaper_,
+                                .platform = args.platform,
+                                .editing = &curveEditing_,
+                                .scale = timeline_->SharedScale(),
+                                .ruler = Move(ruler.Value())});
+}
+
+void AnimationCompositionWindow::EditCurve(uint32 curve) noexcept {
+    if (isReleased_ || !docks_) {
+        return;
+    }
+
+    curveEditor_->Show(curve);
+    ShowTab(AnimationCompositionCurveEditorTab);
+}
+
 AnimationCompositionWorkspace
 AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept {
     return {.edits = &edits_,
@@ -295,7 +327,9 @@ AnimationCompositionWindow::BuildCommands(const AnimationCompositionWindowArgs& 
                           .openAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
                               self, &AnimationCompositionWindow::OpenClip),
                           .browseAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
-                              self, &AnimationCompositionWindow::BrowseClip)});
+                              self, &AnimationCompositionWindow::BrowseClip),
+                          .editCurve = Delegate<void(uint32)>::CreateWeak(
+                              self, &AnimationCompositionWindow::EditCurve)});
     return started ? drops_->Start(MakeWorkspace(args.platform)) : Move(started);
 }
 
@@ -430,7 +464,8 @@ Result<void> AnimationCompositionWindow::RegisterTabs(ui::DockManager& area) noe
         {AnimationCompositionDetailsTab, DetailsText, itemDetails_.element, panel_icons::Details,
          itemDetails_.lease},
         {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent},
-        {AnimationCompositionSectionsTab, SectionsText, sections_->Element(), {}}};
+        {AnimationCompositionSectionsTab, SectionsText, sections_->Element(), {}},
+        {AnimationCompositionCurveEditorTab, CurveEditorText, curveEditor_->Element(), {}}};
     for (const Row& row : rows) {
         auto spawner =
             ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content, row.lease);
@@ -487,6 +522,12 @@ Result<void> AnimationCompositionWindow::PlaceTabs(const AnimationCompositionWin
     }
 
     if (ready) {
+        // 처음에는 닫혀 있고, 열면 타임라인과 같은 묶음에 온다(UE와 같다).
+        ready = area.SetClosedPlace(AnimationCompositionCurveEditorTab,
+                                    AnimationCompositionTimelineTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
         ready = BuildPreviewScene(args, area);
     }
 
@@ -529,6 +570,10 @@ void AnimationCompositionWindow::Release() noexcept {
     drops_.Reset();
     ReleasePreview();
     // 끌던 것은 여기서 취소된다. edits_가 아직 문서를 쥐고 있어야 한다.
+    if (curveEditor_) {
+        curveEditor_->Release();
+    }
+
     if (timeline_) {
         timeline_->Release();
     }
@@ -749,6 +794,7 @@ void AnimationCompositionWindow::Update() noexcept {
     const uint64 revision = edits_.Revision();
     UpdateTimeline();
     UpdatePreview();
+    curveEditor_->Update();
     if (session_->Revision() != listedIndex_ || !(edits_.Skeleton() == listedSkeleton_)) {
         listedIndex_ = session_->Revision();
         listedSkeleton_ = edits_.Skeleton();

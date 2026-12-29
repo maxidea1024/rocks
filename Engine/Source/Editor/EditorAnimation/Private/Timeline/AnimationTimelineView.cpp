@@ -110,7 +110,8 @@ void Warn(const Result<void>& done, StringView what) noexcept {
 } // namespace animation_timeline_view
 
 AnimationTimelineView::AnimationTimelineView(Allocator& allocator) noexcept
-    : StackPanel(allocator, ui::StackDirection::Vertical), allocator_(allocator) {
+    : StackPanel(allocator, ui::StackDirection::Vertical), allocator_(allocator),
+      rulers_(allocator) {
 }
 
 AnimationTimelineView::~AnimationTimelineView() noexcept {
@@ -172,7 +173,7 @@ Result<void> AnimationTimelineView::Initialize(Args&& args) noexcept {
 Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     using namespace animation_timeline_view;
     using Made = Result<SharedPtr<ui::Element>>;
-    auto ruler = SharedPtr<ui::TimeRuler>::TryMake(allocator_, allocator_, args_.shaper);
+    auto ruler = MakeRuler();
     auto lanes = SharedPtr<ui::TrackLaneView>::TryMake(allocator_, allocator_, args_.shaper);
     auto playhead = SharedPtr<ui::PlayheadOverlay>::TryMake(allocator_, allocator_);
     auto area = SharedPtr<AnimationTimelineTrackArea>::TryMake(allocator_, allocator_);
@@ -185,12 +186,8 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
     ruler_ = Move(ruler.Value());
     lanes_ = Move(lanes.Value());
     area_ = Move(area.Value());
-    auto done = ruler_->Initialize({.scale = scale_});
-    if (done) {
-        done = lanes_->Initialize(
-            {.scale = scale_, .source = args_.source, .listener = args_.listener});
-    }
-
+    auto done =
+        lanes_->Initialize({.scale = scale_, .source = args_.source, .listener = args_.listener});
     if (done) {
         done = playhead.Value()->Initialize({.scale = scale_});
     }
@@ -219,11 +216,6 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
         return Made::Failure(done.Error());
     }
 
-    ruler_->SetPlayRangeLocked(true);
-    // 이 키는 창의 재생 명령이다.
-    ruler_->SetHandlesPlayheadKeys(false);
-    ruler_->SetOnScrub(
-        ui::TimeRuler::ScrubHandler::CreateRaw(this, &AnimationTimelineView::OnScrub));
     lanes_->SetOnScrolled(Delegate<void()>::CreateLambda([this]() noexcept {
         if (rows_) {
             rows_->Update();
@@ -478,9 +470,11 @@ void AnimationTimelineView::Release() noexcept {
         time_->SetOnCommitted({});
     }
 
-    if (ruler_) {
-        ruler_->SetOnScrub({});
+    for (const SharedPtr<ui::TimeRuler>& ruler : rulers_) {
+        ruler->SetOnScrub({});
     }
+
+    rulers_.Clear();
 
     if (area_) {
         area_->SetOnPressed({});
@@ -528,8 +522,39 @@ Result<void> AnimationTimelineView::SetFooter(const SharedPtr<ui::Element>& foot
 
 // ---- 시간 ----
 
+Result<SharedPtr<ui::TimeRuler>> AnimationTimelineView::MakeRuler() noexcept {
+    using Made = Result<SharedPtr<ui::TimeRuler>>;
+    if (!scale_ || !args_.shaper) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    auto ruler = SharedPtr<ui::TimeRuler>::TryMake(allocator_, allocator_, args_.shaper);
+    if (!ruler) {
+        return ruler;
+    }
+
+    auto done = ruler.Value()->Initialize({.scale = scale_});
+    done = done ? rulers_.TryPushBack(ruler.Value()) : Move(done);
+    if (!done) {
+        return Made::Failure(done.Error());
+    }
+
+    ruler.Value()->SetPlayRangeLocked(true);
+    // 이 키는 창의 재생 명령이다.
+    ruler.Value()->SetHandlesPlayheadKeys(false);
+    ruler.Value()->SetOnScrub(
+        ui::TimeRuler::ScrubHandler::CreateRaw(this, &AnimationTimelineView::OnScrub));
+    return ruler;
+}
+
 bool AnimationTimelineView::IsScrubbing() const noexcept {
-    return ruler_ && ruler_->IsScrubbing();
+    for (const SharedPtr<ui::TimeRuler>& ruler : rulers_) {
+        if (ruler->IsScrubbing()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool AnimationTimelineView::ShowsFrames() const noexcept {
