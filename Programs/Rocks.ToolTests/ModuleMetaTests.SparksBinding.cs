@@ -11,7 +11,7 @@ internal static partial class ModuleMetaTests
     private const string BindingLower =
         "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\nnamespace probe {\n" +
         "ROCKS_ENUM(ScriptType)\nenum class Kind : rocks::uint8 { Small, Large };\n" +
-        "ROCKS_CLASS()\nstruct ROCKS_LOWER_API Hidden : public rocks::Object {};\n" +
+        "ROCKS_CLASS()\nstruct ROCKS_LOWER_API Hidden : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 depth = 0;\n};\n" +
         "ROCKS_CLASS(ScriptExtensible)\nclass ROCKS_LOWER_API Base : public rocks::Object {\npublic:\n" +
         "ROCKS_PROPERTY(ScriptReadOnly, ScriptName = \"Total\") rocks::int32 count_ = 0;\n};\n}\n";
 
@@ -26,7 +26,7 @@ internal static partial class ModuleMetaTests
         {
             using Layout layout = new(options, environment);
             layout.Write("Lower/Public/Lower/Parent.h", BindingLower);
-            layout.Manifest("Lower", ["probe::Kind", "probe::Hidden", "probe::Base"], ["probe::Base::count_"]);
+            layout.Manifest("Lower", ["probe::Kind", "probe::Hidden", "probe::Base"], ["probe::Base::count_", "probe::Hidden::depth"]);
             ProcessResult lower = await layout.RunModuleAsync("Lower", "Lower/Parent.h", []);
             Verify.Equal(0, lower.ExitCode, "lower module: " + lower.StdErr);
 
@@ -49,6 +49,21 @@ internal static partial class ModuleMetaTests
             {
                 string[] names = schema.RootElement.GetProperty("types").EnumerateArray().Select(type => type.GetProperty("name").GetString() ?? "").ToArray();
                 Verify.That(names.SequenceEqual(["Base", "Kind"]), "lower exposes Base and Kind only");
+            }
+
+            // 노출하지 않은 import 기반의 필드 이름은 파생이 싣는다(13절 B40 — schema의 사슬이 끊긴다).
+            layout.Write("Upper/Public/Upper/Value.h",
+                "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n#include <Lower/Parent.h>\nnamespace probe {\n" +
+                "ROCKS_CLASS(ScriptExtensible)\nstruct Cut : public Hidden {\nROCKS_PROPERTY() rocks::int32 area = 0;\n};\n}\n");
+            layout.Manifest("Upper", ["probe::Cut"], ["probe::Cut::area"]);
+            ProcessResult cut = await layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]);
+            Verify.Equal(0, cut.ExitCode, "cut chain: " + cut.StdErr);
+            using (JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(layout.BindingSchema("Upper"))))
+            {
+                JsonElement type = schema.RootElement.GetProperty("types").EnumerateArray().Single();
+                Verify.That(!type.TryGetProperty("base", out _), "a hidden base is not written");
+                string[] hidden = [.. type.GetProperty("hiddenNames").EnumerateArray().Select(name => name.GetString() ?? "")];
+                Verify.That(hidden.SequenceEqual(["area", "depth"]), "names of the imported hidden base: " + string.Join(",", hidden));
             }
 
             // 기반 모듈 필드의 Sparks 이름(ScriptName "Total")과 겹친다.

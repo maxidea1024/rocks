@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -98,10 +99,6 @@ public static class MetadataLayout
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    // 디렉터리 목록에서 파일 이름을 찾을 때의 비교다 — File.Exists와 같게 파일 시스템의 기본 규칙(Windows·macOS 대소문자 무시)을 따른다.
-    private static readonly StringComparer FileNameComparer =
-        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
     // ActionGraph와 같이 모듈 이름은 대소문자를 무시해 비교한다.
     private static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
 
@@ -122,8 +119,10 @@ public static class MetadataLayout
         }
 
         HashSet<string> reachable = Reachable(roots, byName);
-        // 이 배치 계산 안의 경로 해소 기억이다(Canonical). 계산 동안 파일 시스템은 그대로라고 본다(빌드 입력 안정 검사가 따로 본다).
-        var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 여러 계획이 함께 쓰는 기억이 없으면 이 배치 계산만의 것을 만든다(같은 헤더를 종류마다 다시 읽지 않는다).
+        SourceTreeSnapshot tree = context.Snapshot ?? new();
+        // 경로 해소 기억이다(Canonical). 계산 동안 파일 시스템은 그대로라고 본다(빌드 입력 안정 검사가 따로 본다).
+        ConcurrentDictionary<string, string> resolved = tree.ResolvedPaths;
         // 모듈 폴더 전체를 훑을 때 그 안에 든 다른 모듈의 폴더는 그 모듈 몫이다(1.10절).
         string[] moduleDirectories = [.. (allModules ?? modules).Where(module => !string.IsNullOrWhiteSpace(module.ModuleDirectory))
             .Select(module => context.PathInRoot(module.ModuleDirectory!)).Distinct(PathComparer)];
@@ -145,7 +144,7 @@ public static class MetadataLayout
                     "by their ROCKS_CLASS/ROCKS_STRUCT/ROCKS_ENUM markup (Docs/Design/ReflectionFoundations.ko.md section 1.10). Remove the list.");
             }
 
-            IReadOnlyList<ReflectionHeader> discovered = Discover(context, module, moduleDirectories);
+            IReadOnlyList<ReflectionHeader> discovered = Discover(context, module, moduleDirectories, tree);
             if (discovered.Count == 0)
             {
                 if (CheckOrphanManifest(context, module) is string reservation)
@@ -212,18 +211,18 @@ public static class MetadataLayout
             });
         }
 
-        List<ShaderParameterModule> shaderParameters = AddShaderParameterModules(context, updated, reachable, createDirectories);
+        List<ShaderParameterModule> shaderParameters = AddShaderParameterModules(context, updated, reachable, createDirectories, tree);
         CheckGeneratedSpellings(generated);
         AddModuleEntrySources(updated, generated);
         var plan = new MetadataPlan(updated, generated, reserved) { ShaderParameters = shaderParameters };
-        CheckShadowing(plan, reachable, resolved);
+        CheckShadowing(plan, reachable, resolved, tree);
         return plan;
     }
 
     // 도달 모듈 가운데 셰이더 파라미터 구조체 헤더(ROCKS_SHADER_PARAMETERS 표지)를 가진 모듈을 찾고, 그 생성 C++ 헤더의 include 루트를 모듈
     // include 디렉터리에 더한다(원본이 public이면 public — Docs/Design/ShaderSystem 16.2절 SSD51).
     private static List<ShaderParameterModule> AddShaderParameterModules(BuildContext context, List<NativeModuleInput> updated,
-        HashSet<string> reachable, bool createDirectories)
+        HashSet<string> reachable, bool createDirectories, SourceTreeSnapshot tree)
     {
         var found = new List<ShaderParameterModule>();
         for (int index = 0; index < updated.Count; ++index)
@@ -236,7 +235,7 @@ public static class MetadataLayout
 
             string directory = context.PathInRoot(module.ModuleDirectory!);
             IReadOnlyList<ReflectionHeader> headers = ReflectionHeaderScan.DiscoverShaderParameters(directory, module.PublicIncludeDirectories,
-                module.PrivateIncludeDirectories);
+                module.PrivateIncludeDirectories, tree);
             if (headers.Count == 0)
             {
                 continue;
@@ -348,7 +347,7 @@ public static class MetadataLayout
     /// 구성 요소마다 Exists·ResolveLinkTarget으로 다시 풀던 비용이다(Docs/Design/BuildReuse 9.2절). 키는 철자 그대로(Ordinal)다 — 결과가
     /// 입력 철자의 대소문자를 지키므로.
     /// </summary>
-    public static string Canonical(string path, Dictionary<string, string>? resolved = null, int depth = 0)
+    public static string Canonical(string path, ConcurrentDictionary<string, string>? resolved = null, int depth = 0)
     {
         if (depth > 40)
         {
@@ -356,6 +355,11 @@ public static class MetadataLayout
         }
 
         string full = DirectoryPath.Full(path);
+        if (resolved is not null && resolved.TryGetValue(full, out string? whole))
+        {
+            return whole;
+        }
+
         string root = Path.GetPathRoot(full) ?? throw new IOException("Input path has no filesystem root: " + full);
         string current = root;
         foreach (string component in full[root.Length..].Split(
@@ -380,7 +384,13 @@ public static class MetadataLayout
             current = next;
         }
 
-        return DirectoryPath.Full(current);
+        current = DirectoryPath.Full(current);
+        if (resolved is not null)
+        {
+            resolved[full] = current;
+        }
+
+        return current;
     }
 
     private static string InsideRoot(BuildContext context, string relative, string what)
@@ -414,7 +424,8 @@ public static class MetadataLayout
     // - ModuleDirectory가 있으면 모듈 폴더 전체(시험·빌드 출력·서드파티 폴더와 그 안의 다른 모듈 폴더 제외)에서 include 디렉터리 밖의 표지
     //   헤더 — 생성 헤더가 원본을 포함할 철자가 없다(RMC2003 — 리플렉션 선언이 모듈 입력에 없다).
     // - ModuleDirectory가 없으면 프로젝트 루트 안 include 디렉터리의 표지 헤더 — 명세 위치를 정할 수 없다(RMC2100).
-    private static IReadOnlyList<ReflectionHeader> Discover(BuildContext context, NativeModuleInput module, IReadOnlyList<string> moduleDirectories)
+    private static IReadOnlyList<ReflectionHeader> Discover(BuildContext context, NativeModuleInput module, IReadOnlyList<string> moduleDirectories,
+        SourceTreeSnapshot tree)
     {
         if (module.ImportedMetadata is not null || module.ThirdParty)
         {
@@ -431,7 +442,7 @@ public static class MetadataLayout
                 !include.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("ThirdParty", StringComparer.OrdinalIgnoreCase)))
             {
                 // 다른 모듈 폴더 안의 헤더는 그 모듈 몫이다(시험 실행 파일 모듈이 Core/Source/Runtime 같은 상위 폴더를 include로 둔다).
-                if (ReflectionHeaderScan.MarkedOutside(include, [], moduleDirectories) is { Count: > 0 } stray)
+                if (ReflectionHeaderScan.MarkedOutside(include, [], moduleDirectories, tree) is { Count: > 0 } stray)
                 {
                     throw new ArgumentException($"RMC2100: Module '{module.Name}' has reflection header '{stray[0]}' but no ModuleDirectory " +
                         "(the identity manifest location); set ModuleDirectory in its rules (Docs/Design/ReflectionFoundations.ko.md section 1.10).");
@@ -443,7 +454,7 @@ public static class MetadataLayout
 
         string directory = InsideRoot(context, module.ModuleDirectory, $"Module '{module.Name}' ModuleDirectory");
         IReadOnlyList<string> nested = [.. moduleDirectories.Where(other => !PathComparer.Equals(other, directory) && IsUnder(other, directory))];
-        IReadOnlyList<string> outside = ReflectionHeaderScan.MarkedOutside(directory, includes, nested);
+        IReadOnlyList<string> outside = ReflectionHeaderScan.MarkedOutside(directory, includes, nested, tree);
         if (outside.Count != 0)
         {
             throw new ArgumentException($"RMC2003: Module '{module.Name}': reflection header '{outside[0]}' is not under the module's include " +
@@ -451,7 +462,7 @@ public static class MetadataLayout
                 "(Docs/Design/ReflectionFoundations.ko.md section 1.10).");
         }
 
-        return ReflectionHeaderScan.Discover(directory, module.PublicIncludeDirectories, module.PrivateIncludeDirectories);
+        return ReflectionHeaderScan.Discover(directory, module.PublicIncludeDirectories, module.PrivateIncludeDirectories, tree);
     }
 
     // path가 directory 자신이거나 그 아래인가다.
@@ -463,7 +474,7 @@ public static class MetadataLayout
 
     // 찾은 헤더의 정규 경로(symlink 해석)가 프로젝트 루트 안인지 확인한다.
     private static MetadataHeader ResolveHeader(BuildContext context, NativeModuleInput module, ReflectionHeader found,
-        Dictionary<string, string> resolved)
+        ConcurrentDictionary<string, string> resolved)
     {
         string canonical = Canonical(found.Path, resolved);
         string fromRoot = Path.GetRelativePath(Canonical(context.RootDirectory, resolved), canonical);
@@ -476,7 +487,7 @@ public static class MetadataLayout
     }
 
     // 명세 경로 규칙: 루트 안, 제외 디렉터리 밖, symlink 아님, 출력 디렉터리 밖. history 검사는 접미사로 찾는다.
-    private static void ValidateManifest(BuildContext context, string manifest, string module, Dictionary<string, string> resolved)
+    private static void ValidateManifest(BuildContext context, string manifest, string module, ConcurrentDictionary<string, string> resolved)
     {
         if (!File.Exists(manifest))
         {
@@ -549,36 +560,17 @@ public static class MetadataLayout
     }
 
     // 생성 헤더는 원본을 같은 철자로 포함한다. 그 철자를 쓰는 모든 모듈의 검색 순서에서 같은 파일이어야 한다.
-    private static void CheckShadowing(MetadataPlan plan, HashSet<string> reachable, Dictionary<string, string> resolved)
+    private static void CheckShadowing(MetadataPlan plan, HashSet<string> reachable, ConcurrentDictionary<string, string> resolved,
+        SourceTreeSnapshot tree)
     {
         var byName = plan.Modules.ToDictionary(module => module.Name, NameComparer);
-        // 같은 (디렉터리, 철자)를 소비 모듈마다 다시 묻지 않는다(검사 한 번 안에서 파일 시스템은 그대로다 — 생성 모듈 × 소비 모듈 × 헤더 × include
-        // 디렉터리만큼의 File.Exists·경로 정규화가 no-op 빌드에서 10초를 넘었다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
-        // 조합(디렉터리 × 철자)마다 File.Exists를 부르지 않고 부모 디렉터리의 파일 이름 목록을 한 번 읽어 찾는다 — 조합은 수만 개지만
-        // 디렉터리는 수백 개다(조합마다 묻는 것이 no-op 빌드에서 2.5초였다). 이름 비교는 파일 시스템의 기본 대소문자 규칙(Windows·macOS
-        // 무시, 그 밖 구분)을 따른다.
-        var exists = new Dictionary<string, bool>(PathComparer);
-        var listings = new Dictionary<string, HashSet<string>?>(PathComparer);
+        // 생성 모듈 × 소비 모듈 × 헤더 × include 디렉터리(수백 개)를 하나씩 묻지 않는다. 철자마다 그 파일이 있는 디렉터리(보통 하나나 둘)를 한 번
+        // 찾아 두고, 소비 모듈의 검색 순서에서 가장 앞선 것을 고른다(Docs/Design/ReflectionHeaderParser.ko.md HP7c). 파일이 있는지는 부모
+        // 디렉터리의 이름 목록으로 본다.
+        IncludeSearch[] consumers = [.. plan.Modules.Where(module => reachable.Contains(module.Name))
+            .Select(module => new IncludeSearch(module, IncludeOrder(module, byName)))];
+        var holders = new IncludeHolders(consumers.SelectMany(consumer => consumer.Order).Distinct(PathComparer), tree);
         var canonical = new Dictionary<string, string>(PathComparer);
-        var orders = new Dictionary<string, IReadOnlyList<string>>(NameComparer);
-        bool Exists(string path)
-        {
-            if (!exists.TryGetValue(path, out bool value))
-            {
-                string directory = Path.GetDirectoryName(path) ?? path;
-                if (!listings.TryGetValue(directory, out HashSet<string>? names))
-                {
-                    names = FileNames(directory);
-                    listings[directory] = names;
-                }
-
-                value = names is not null && names.Contains(Path.GetFileName(path));
-                exists[path] = value;
-            }
-
-            return value;
-        }
-
         string CanonicalOf(string path)
         {
             if (!canonical.TryGetValue(path, out string? value))
@@ -592,77 +584,142 @@ public static class MetadataLayout
 
         foreach (MetadataModule owner in plan.Generated)
         {
-            foreach (NativeModuleInput consumer in plan.Modules.Where(module => reachable.Contains(module.Name)))
+            foreach (IncludeSearch search in consumers)
             {
+                NativeModuleInput consumer = search.Module;
                 bool self = NameComparer.Equals(consumer.Name, owner.Name);
                 if (!self && !DependsOn(consumer, owner.Name, byName))
                 {
                     continue;
                 }
 
-                if (!orders.TryGetValue(consumer.Name, out IReadOnlyList<string>? order))
-                {
-                    order = IncludeOrder(consumer, byName);
-                    orders[consumer.Name] = order;
-                }
-
                 foreach (MetadataHeader header in owner.Headers.Where(header => self || !header.Private))
                 {
-                    string? found = order.Select(directory => Path.Combine(directory, header.Include)).FirstOrDefault(Exists);
+                    string? found = search.First(holders.Of(header.Include)) is int first ? Path.Combine(search.Order[first], header.Include) : null;
                     if (found is null || !PathComparer.Equals(CanonicalOf(found), header.Path))
                     {
                         throw new ArgumentException($"RMC1001: module '{consumer.Name}' resolves '{header.Include}' to '{found ?? "<not found>"}' instead of the reflected header '{header.Path}' of module '{owner.Name}'. Remove or rename the shadowing header.");
                     }
 
-                    CheckGeneratedShadow(consumer, owner, order, header.Include[..^2] + ".generated.h", header.Private ? owner.GeneratedPrivate : owner.GeneratedPublic, Exists);
+                    CheckGeneratedShadow(search, owner, header.Include[..^2] + ".generated.h", header.Private ? owner.GeneratedPrivate : owner.GeneratedPublic, holders);
                 }
 
                 // 모듈 생성 헤더도 생성 루트보다 앞선 디렉터리의 같은 철자 파일에 가려지면 안 된다.
                 if (owner.Headers.Any(header => !header.Private))
                 {
-                    CheckGeneratedShadow(consumer, owner, order, $"{owner.Name}/{owner.Name}.module.generated.h", owner.GeneratedPublic, Exists);
+                    CheckGeneratedShadow(search, owner, $"{owner.Name}/{owner.Name}.module.generated.h", owner.GeneratedPublic, holders);
                 }
 
                 if (self && owner.Headers.Any(header => header.Private))
                 {
-                    CheckGeneratedShadow(consumer, owner, order, $"{owner.Name}/{owner.Name}.private.module.generated.h", owner.GeneratedPrivate, Exists);
+                    CheckGeneratedShadow(search, owner, $"{owner.Name}/{owner.Name}.private.module.generated.h", owner.GeneratedPrivate, holders);
                 }
             }
-        }
-    }
-
-    // directory의 파일 이름 집합이다(FileNameComparer). 없거나 읽을 수 없는 디렉터리는 null — File.Exists가 그 안의 파일을 없다고 보는
-    // 것과 같다.
-    private static HashSet<string>? FileNames(string directory)
-    {
-        try
-        {
-            return Directory.Exists(directory)
-                ? Directory.EnumerateFiles(directory).Select(file => Path.GetFileName(file)).ToHashSet(FileNameComparer) : null;
-        }
-        catch (Exception error) when (error is UnauthorizedAccessException or IOException)
-        {
-            return null;
         }
     }
 
     // 생성 철자는 검색 순서에서 그 생성 루트보다 앞선 디렉터리에 같은 철자 파일이 없어야 한다(작성자 디렉터리의 낡은
     // .generated.h가 생성 헤더를 가리지 않게).
-    private static void CheckGeneratedShadow(NativeModuleInput consumer, MetadataModule owner, IReadOnlyList<string> order, string spelling, string root,
-        Func<string, bool> exists)
+    private static void CheckGeneratedShadow(IncludeSearch search, MetadataModule owner, string spelling, string root, IncludeHolders holders)
     {
-        string generatedRoot = DirectoryPath.Full(root);
-        foreach (string directory in order)
+        if (search.First(holders.Of(spelling)) is int first && !(search.IndexOf(DirectoryPath.Full(root)) <= first))
         {
-            if (PathComparer.Equals(directory, generatedRoot))
+            throw new ArgumentException($"RMC1001: module '{search.Module.Name}' resolves generated header '{spelling}' of module '{owner.Name}' to " +
+                $"'{Path.Combine(search.Order[first], spelling)}' before the generated root. Remove the stale or shadowing file.");
+        }
+    }
+
+    // 소비 모듈 하나의 include 검색 순서다.
+    private sealed class IncludeSearch(NativeModuleInput module, IReadOnlyList<string> order)
+    {
+        // IncludeOrder는 같은 디렉터리를 두 번 넣지 않는다.
+        private readonly Dictionary<string, int> indexes = order.Select((directory, index) => (directory, index))
+            .ToDictionary(pair => pair.directory, pair => pair.index, PathComparer);
+
+        public NativeModuleInput Module { get; } = module;
+
+        public IReadOnlyList<string> Order { get; } = order;
+
+        // 검색 순서에서 directory의 자리다. 순서에 없으면 null이다.
+        public int? IndexOf(string directory) => indexes.TryGetValue(directory, out int index) ? index : null;
+
+        // directories 가운데 검색 순서에서 가장 앞선 것의 자리다. 순서에 하나도 없으면 null이다.
+        public int? First(IReadOnlyList<string> directories)
+        {
+            int? first = null;
+            foreach (string directory in directories)
             {
-                return;
+                if (IndexOf(directory) is int index && !(first <= index))
+                {
+                    first = index;
+                }
             }
 
-            string candidate = Path.Combine(directory, spelling);
-            if (exists(candidate))
+            return first;
+        }
+    }
+
+    // include 철자마다 그 파일이 있는 include 디렉터리를 찾는다. 찾은 것은 기억한다.
+    private sealed class IncludeHolders(IEnumerable<string> directories, SourceTreeSnapshot tree)
+    {
+        private readonly string[] all = [.. directories];
+
+        // 철자의 디렉터리 부분("Base/Private" 등) → 그 하위 디렉터리가 있는 include 디렉터리와 그 목록.
+        private readonly Dictionary<string, (string Directory, SourceDirectory Listing)[]> parents = new(PathComparer);
+
+        private readonly Dictionary<string, string[]> spellings = new(PathComparer);
+
+        public IReadOnlyList<string> Of(string spelling)
+        {
+            if (spellings.TryGetValue(spelling, out string[]? found))
             {
-                throw new ArgumentException($"RMC1001: module '{consumer.Name}' resolves generated header '{spelling}' of module '{owner.Name}' to '{candidate}' before the generated root. Remove the stale or shadowing file.");
+                return found;
+            }
+
+            string parent = Path.GetDirectoryName(spelling) ?? "";
+            if (!parents.TryGetValue(parent, out var listings))
+            {
+                string[] parts = parent.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+                listings = [.. all.Select(directory => (directory, Listing: Listing(directory, parts)))
+                    .Where(pair => pair.Listing is not null).Select(pair => (pair.directory, pair.Listing!))];
+                parents.Add(parent, listings);
+            }
+
+            string name = Path.GetFileName(spelling);
+            found = [.. listings.Where(pair => pair.Listing.HasFile(name)).Select(pair => pair.Directory)];
+            spellings.Add(spelling, found);
+            return found;
+        }
+
+        // directory에서 parts를 차례로 내려간 디렉터리의 목록이다. 대부분의 include 디렉터리에는 첫 부분부터 없으므로 부모 목록에 있는
+        // 이름만 내려간다(조합마다 파일 시스템에 묻지 않는다).
+        private SourceDirectory? Listing(string directory, string[] parts)
+        {
+            SourceDirectory? listing = Listing(directory);
+            foreach (string part in parts)
+            {
+                if (listing is null || (part is not ("." or "..") && !listing.HasDirectory(part)))
+                {
+                    return null;
+                }
+
+                directory = Path.Combine(directory, part);
+                listing = Listing(directory);
+            }
+
+            return listing;
+        }
+
+        // 없거나 읽을 수 없는 디렉터리는 null이다. File.Exists가 그 안의 파일을 없다고 보는 것과 같다.
+        private SourceDirectory? Listing(string directory)
+        {
+            try
+            {
+                return tree.Directory(directory);
+            }
+            catch (Exception error) when (error is UnauthorizedAccessException or IOException)
+            {
+                return null;
             }
         }
     }

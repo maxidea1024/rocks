@@ -518,7 +518,11 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         material.shadowRevision = ++shadowRevisionCounter_;
     }
 
-    if (extentChanged) {
+    // 가상 텍스처에 그리는 행이 자기 그림을 다시 견준다.
+    const bool redrawsPages = material.lateTextureRevision != update.lateTextureRevision &&
+                              material.traits.virtualTextureOutputs != 0;
+    material.lateTextureRevision = update.lateTextureRevision;
+    if (extentChanged || redrawsPages) {
         MarkChanged(update.id.slot.index, RenderMaterialChange::Structure);
     }
 
@@ -764,6 +768,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     material.referencedTextureCount = desc.referencedTextureCount;
     material.parameterCollectionCount = desc.parameterCollectionCount;
     material.textureContentRevision = desc.textureContentRevision;
+    material.lateTextureRevision = desc.lateTextureRevision;
     material.cookedDataValid = false;
     material.contentDropped = false;
     return Result<void>::Success();

@@ -1,6 +1,7 @@
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <UiWindowHost/WindowHostLog.h>
 
+#include "UiWindowChildService.h"
 #include "UiWindowModalService.h"
 #include "UiWindowSystemModalService.h"
 
@@ -47,7 +48,7 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
                          TitleFactory&& makeTitle) noexcept
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
-      closed_(allocator), modals_(allocator), systemModalTasks_(allocator),
+      closed_(allocator), modals_(allocator), children_(allocator), systemModalTasks_(allocator),
       systemModalDisabled_(allocator), pumpQueue_(allocator), filtered_(allocator) {
     materialOrigin_ = ReadMaterialClock();
 }
@@ -680,6 +681,10 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
+    if (auto attached = AttachChildService(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
     if (auto attached = AttachSystemModalService(host); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
@@ -739,7 +744,16 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     // owner인 모달을 먼저 뺀다(OS가 owner와 함께 owned 창을 부순다 — UE RequestDestroyWindow도
     // 자식이 먼저다).
     RemoveOwnedModals(slot);
+    RemoveOwnedChildren(slot);
+    // 위의 알림이 이 창을 이미 뺐을 수 있다.
+    if (windows_.Find(slot) == nullptr) {
+        return;
+    }
+
     UiWindow& window = *windows_[slot];
+    const bool wasActive = window.wasActive_;
+    SlotHandle opener;
+    const ChildWindowId child = StartChildRemoval(slot, opener);
     for (usize index = 0; index < listeners_.Size(); ++index) {
         listeners_[index]->OnWindowRemoved(window);
     }
@@ -752,6 +766,10 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
         window.modal_->Detach();
     }
 
+    if (window.child_) {
+        window.child_->Detach();
+    }
+
     if (window.systemModal_) {
         window.systemModal_->Detach();
     }
@@ -759,10 +777,24 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     OnWindowRemovedForModal(slot);
     // slot을 먼저 비우고 창은 그 뒤에 부순다(33.18절 3 — 창 소멸 중 내용 Element가 창 목록을 모아도
     // 소멸 중인 창이 들지 않는다).
-    auto taken = windows_.TryTake(slot);
-    if (!taken) {
-        Log::Error(LogUiWindowHost, "A window could not be taken out of the window set ({Error})",
-                   ErrorCodeName(taken.Error()));
+    {
+        auto taken = windows_.TryTake(slot);
+        if (!taken) {
+            Log::Error(LogUiWindowHost,
+                       "A window could not be taken out of the window set ({Error})",
+                       ErrorCodeName(taken.Error()));
+        }
+    }
+
+    // 쓰던 자식 창이 빠졌으면 연 창이 이어받는다.
+    if (auto* next = windows_.Find(opener);
+        next != nullptr && wasActive && !IsInputBlocked(**next)) {
+        RevealWindow(**next);
+    }
+
+    if (child != 0) {
+        const Delegate<void()> closed = FinishChildRemoval(child);
+        closed.ExecuteIfBound();
     }
 }
 
@@ -1581,6 +1613,11 @@ Result<bool> UiWindowSet::Step() noexcept {
         // 이번 차례에 열린 모달이 막은 창이다. Update와 같이 요청을 지운다.
         if (requested && IsInputBlocked(window)) {
             window.window_->ClearCloseRequest();
+            continue;
+        }
+
+        if (requested && !PrepareChildClose(handle)) {
+            painted = true;
             continue;
         }
 

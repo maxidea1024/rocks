@@ -18,12 +18,15 @@ class RenderHandleTable;
 class RenderTerrainTable;
 struct TerrainRenderDesc;
 
-// 전역 거리장에 넣는 지형 component 하나의 값이다. 거리에 드는 값만 담는다: 같으면 다시 만들지
-// 않는다.
+// 전역 거리장이나 Radia 카드에 쓰는 지형 component 하나의 값이다. 거리와 객체 격자에 드는 값만
+// 담는다: 같으면 다시 만들지 않는다.
 struct ROCKS_RENDERER_API TerrainFieldEntry {
     // RenderTerrainTable의 행과 GPU Scene의 행이다.
     uint32 row = 0;
     uint32 gpuRow = 0;
+    // 거리장에 거리를 쓰는가와, Radia 카드를 두는가다. 적어도 하나는 참이다(37.5s절 RDD168).
+    bool inDistanceField = true;
+    bool hasCard = true;
     // world 상자다.
     Box<double> bounds;
     Mat4d localToWorld = Mat4d::Identity();
@@ -53,8 +56,8 @@ struct TerrainFieldInput {
     float thickness = 4.0f;
 };
 
-// 장면 하나에서 전역 거리장에 넣는 지형 목록이다(Docs/Design/Renderer 37.5s절 3.1). 텍스처가
-// 준비됐는지는 GPU 쪽만 알므로 GPU 준비 단계가 적어 두고, 다음 갱신이 넣는다(RDD159).
+// 장면 하나에서 전역 거리장과 Radia 카드에 쓰는 지형 목록이다(Docs/Design/Renderer 37.5s절 3.1).
+// 텍스처가 준비됐는지는 GPU 쪽만 알므로 GPU 준비 단계가 적어 두고, 다음 갱신이 넣는다(RDD159).
 //
 // 사용 예:
 //   (void)terrains.Update(scene.Terrains(), {settings.terrain, settings.terrainThickness});

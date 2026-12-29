@@ -154,10 +154,10 @@ internal static class ResponseFileTests
         string tool = OperatingSystem.IsWindows() ? @"C:\t\x.exe" : "/t/x";
         long room = OperatingSystem.IsWindows()
             ? ResponseFile.WindowsCommandLineLimit - 1 - (tool.Length + 2) - 1
-            : NativeCommandLine.PosixArgumentLimit - (tool.Length + 1) - 1;
+            : ResponseFile.PosixArgumentLimit - (tool.Length + 1) - 1;
         string[] fits = [new string('a', (int)room)];
         string[] over = [new string('a', (int)room + 1)];
-        Check(!NativeCommandLine.ExceedsHostLimit(tool, fits) && NativeCommandLine.ExceedsHostLimit(tool, over),
+        Check(!ResponseFile.ExceedsHostLimit(tool, fits) && ResponseFile.ExceedsHostLimit(tool, over),
             "host limit boundary is off by one");
         Check(NativeCommandLine.ResponseFileSyntax(ResponseFileMode.Auto, ResponseFileQuoting.Gnu, tool, fits) is null &&
             NativeCommandLine.ResponseFileSyntax(ResponseFileMode.Auto, ResponseFileQuoting.Gnu, tool, over) == ResponseFileQuoting.Gnu &&
@@ -170,9 +170,9 @@ internal static class ResponseFileTests
         {
             // 배치 파일 wrapper는 cmd.exe가 실행하므로 cmd.exe 한계(cmd.exe 몫을 남긴 기준)로 판정한다.
             string batch = @"C:\t\clang-cl-wrapper.cmd";
-            int batchRoom = NativeCommandLine.WindowsBatchCommandLineLimit - 1 - (batch.Length + 2) - 1;
-            Check(!NativeCommandLine.ExceedsHostLimit(batch, [new string('a', batchRoom)]) &&
-                NativeCommandLine.ExceedsHostLimit(batch, [new string('a', batchRoom + 1)]), "batch file tools must use the cmd.exe limit");
+            int batchRoom = ResponseFile.WindowsBatchCommandLineLimit - 1 - (batch.Length + 2) - 1;
+            Check(!ResponseFile.ExceedsHostLimit(batch, [new string('a', batchRoom)]) &&
+                ResponseFile.ExceedsHostLimit(batch, [new string('a', batchRoom + 1)]), "batch file tools must use the cmd.exe limit");
         }
     }
 
@@ -378,7 +378,7 @@ internal static class ResponseFileTests
             foreach (NativeAction action in plan.Actions)
             {
                 string[] arguments = action.ResolveArguments(action.Outputs);
-                Check(NativeCommandLine.ExceedsHostLimit(action.Tool, arguments),
+                Check(ResponseFile.ExceedsHostLimit(action.Tool, arguments),
                     $"{action.Id} command line ({ResponseFile.WindowsCommandLineLength(action.Tool, arguments)} characters) does not exceed the Windows limit");
             }
 

@@ -635,7 +635,9 @@ Result<uint32> ReuseImport(GraphState& state, ResourceRecord& known, uint32 inde
                            const char* label, const GraphImportOptions& options) noexcept {
     if (known.kind == GraphResourceKind::Texture) {
         const uint32 knownDepth = known.textureDesc.depth;
-        if (known.mipLevels != options.mipLevels || known.slices != options.slices ||
+        // 장치의 mip 수를 쓰는 import는 선언한 수가 옛 값일 수 있어 견주지 않는다.
+        const bool sameMips = options.mipLevelsFromDevice || known.mipLevels == options.mipLevels;
+        if (!sameMips || known.slices != options.slices ||
             (knownDepth > 1 && options.depth > 1 && knownDepth != options.depth)) {
             return Result<uint32>::Failure(RecordGraphError(
                 state, ErrorCode::InvalidArgument, true,
@@ -703,20 +705,25 @@ Result<uint32> AddImportedResource(FrameArena& arena, GraphState& state, GraphRe
     record.finalAccess = options.finalAccess;
     // 장치가 텍스처 구성을 알려 주면 선언과 대조한다(다르면 전이가 일부 subresource를 빠뜨리거나
     // 장치 범위 밖이 된다). 장치가 지원하지 않으면(Unsupported) 선언을 믿는다.
+    uint32 mipLevels = options.mipLevels;
     if (texture && state.device != nullptr) {
         auto shape = state.device->GetTextureSubresources(graphics::TextureHandle{device});
-        if (shape && (shape.Value().mipLevels != options.mipLevels ||
-                      shape.Value().slices != options.slices)) {
+        if (shape && options.mipLevelsFromDevice &&
+            shape.Value().mipLevels <= MaxGraphTextureMips) {
+            mipLevels = shape.Value().mipLevels;
+        }
+
+        if (shape &&
+            (shape.Value().mipLevels != mipLevels || shape.Value().slices != options.slices)) {
             return Result<uint32>::Failure(RecordGraphError(
                 state, ErrorCode::InvalidArgument, true,
                 "texture '{}' import declares {} mips x {} slices but the device texture has {} x "
                 "{}",
-                label, options.mipLevels, options.slices, shape.Value().mipLevels,
-                shape.Value().slices));
+                label, mipLevels, options.slices, shape.Value().mipLevels, shape.Value().slices));
         }
     }
 
-    record.mipLevels = texture ? options.mipLevels : 1u;
+    record.mipLevels = texture ? mipLevels : 1u;
     record.slices = texture ? options.slices : 1u;
     if (texture) {
         SetImportDepth(record, options.depth);
@@ -887,6 +894,13 @@ Result<GraphTexture> RenderGraph::ImportDeviceTexture(graphics::TextureHandle te
     }
 
     return Result<GraphTexture>::Success(GraphTexture{added.Value(), state.serial});
+}
+
+uint32 RenderGraph::MipLevels(GraphTexture texture) const noexcept {
+    const bool known = state_ != nullptr && texture.graph == state_->serial &&
+                       texture.index < state_->resources.Size() &&
+                       state_->resources[texture.index].kind == GraphResourceKind::Texture;
+    return known ? state_->resources[texture.index].mipLevels : 0;
 }
 
 Result<GraphBuffer> RenderGraph::ImportBuffer(RenderHandle handle, const char* name,

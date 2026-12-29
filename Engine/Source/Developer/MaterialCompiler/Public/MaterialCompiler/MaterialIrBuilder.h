@@ -129,6 +129,14 @@ public:
     // 텍스처 slot의 논리 크기(texel이면 1/크기)다. 2DArray·Texture3D는 Float3, 2D는 Float2다.
     // 오류: 다른 종류이거나 텍스처가 아니면 InvalidArgument.
     Result<IrValueId> TextureSize(IrValueId texture, bool texel) noexcept;
+    // 원본 텍스처 기준의 mip을 장치 텍스처의 mip으로 바꾼 값이다(TextureStreaming 5.8.1절). 큰
+    // mip이 아직 올라오지 않은 텍스처도 요청한 해상도로 읽게 한다. texture는 표본에 넘길
+    // 값(SampledTexture 결과)이어야 표본과 같은 slot을 본다. 텍스처의 논리 크기는 스스로 만든다.
+    // 오류: 텍스처가 2D· 2DArray·3D가 아니거나 mip이 Float 스칼라가 아니면 InvalidArgument.
+    //
+    //   auto level = builder.ResidentTextureMip(texture, mip, IrResidentMip::Level);
+    Result<IrValueId> ResidentTextureMip(IrValueId texture, IrValueId mip,
+                                         IrResidentMip meaning) noexcept;
     // Double 값을 성분마다 주소 모드(modes — 2 bit씩, 성분 0이 하위)로 Float로 낮춘다.
     Result<IrValueId> AddressDemote(IrValueId operand, uint32 modes) noexcept;
 

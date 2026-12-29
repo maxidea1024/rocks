@@ -137,6 +137,7 @@ constexpr OperationRow Operations[] = {
     {IrOp::VirtualTextureLoad, Contract, bake_material::OpContract},
     {IrOp::VirtualTextureSample, Contract, bake_material::OpContract},
     {IrOp::VirtualTextureUnpack, Contract, bake_material::OpContract},
+    {IrOp::ResidentTextureMip, Exact, bake_material::OpResidentTextureMip},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

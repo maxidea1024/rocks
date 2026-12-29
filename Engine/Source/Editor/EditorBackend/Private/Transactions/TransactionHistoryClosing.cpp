@@ -34,6 +34,10 @@ void TransactionHistory::RemoveClosingListener(TransactionClosingListener& liste
     }
 }
 
+bool TransactionHistory::HasOpenEdit(ObjectHandle object) const noexcept {
+    return depth_ > 0 && transactions_[transactions_.Size() - 1]->HasEdit(object);
+}
+
 void TransactionHistory::NotifyClosing(uint64 id) noexcept {
     // 통지 중 추가된 구독자는 다음 닫기부터다(지금 수까지만 돈다). 통지가 열고 닫지 않은 것을
     // 알아보려고 지금 상태를 둔다.

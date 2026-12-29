@@ -122,6 +122,17 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     static constexpr graphics::AddressMode ClampAddress = graphics::AddressMode::Clamp;
     const graphics::SamplerDesc wrap = MaterialSharedSamplerDesc(WrapAddress);
     const graphics::SamplerDesc clamp = MaterialSharedSamplerDesc(ClampAddress);
+    // 준 샘플러는 다음 그리기에도 남는다(CommandContext::SetSampler). 라이트맵의 clamp 샘플러가
+    // 머티리얼 텍스처에 남으면 반복하는 텍스처가 가장자리 색으로 늘어난다.
+    for (usize place = 0; place < material.textureSamplerSlots.Size(); ++place) {
+        const uint32 stage = static_cast<uint32>(place % MaterialStageCount);
+        const uint32 slot = material.textureSamplerSlots[place];
+        if (slot != NoMaterialBindingSlot &&
+            !commands.SetSampler(MaterialBindStage(material.compute, stage), slot, nullptr)) {
+            return false;
+        }
+    }
+
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         const graphics::ShaderStage bindStage = MaterialBindStage(material.compute, stage);
         if (material.constantSlots[stage] != NoMaterialBindingSlot) {

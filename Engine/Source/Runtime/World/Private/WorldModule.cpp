@@ -11,6 +11,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <World/Camera/Lens/CinematicCameraSettings.generated.h>
 #include <World/Camera/Lens/CinematicCameraSettings.h>
+#include <World/Camera/NearClipPlane.h>
 #include <World/CheatSystem.h>
 #include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
@@ -48,6 +49,11 @@ public:
         // 월드 경계 판정 CVar(Docs/Design/WorldSettings 3.4.4절).
         if (Result<void> bounds = RegisterWorldBoundsSettings(context); !bounds) {
             return bounds;
+        }
+
+        // 전역 원근 near clip CVar(Docs/Design/EngineRuntime 37.14절).
+        if (Result<void> nearClip = RegisterCameraSettings(context); !nearClip) {
+            return nearClip;
         }
 
         // 디버그 글자 상한 CVar(Docs/Design/EngineRuntime 45.2절).

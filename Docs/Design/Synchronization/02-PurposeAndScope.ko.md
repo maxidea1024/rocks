@@ -9,7 +9,7 @@
   - 앱 정보 D4는 프레임마다 게시하는 refcount 묶음을 worker에 넘긴다(`AppInfoCommandLine` 18절).
   - 렌더 기반은 완료 통지 큐와 lane 간 전달을 쓴다(`Docs/Design/RenderBase` 2·5.2절).
   - 에셋 lease 해제 큐는 "미리 할당한 큐 항목"을 요구한다(`AssetSystem` 337행). 이것은 호출자 소유 노드의 MPSC 큐다.
-  - 텍스처 스트리밍은 IO 완료 worker가 단계를 넘긴다(`TextureStreaming.ko.md` 274–275행).
+  - 텍스처 스트리밍은 IO 완료 worker가 단계를 넘긴다([텍스처 스트리밍](../TextureStreaming/05-MipTransfer.ko.md) 5.1절).
 - 모듈이 각자 만든 spin·free list·세대 대기를 공용 장치로 바꿀 근거를 둔다(4.5절).
 
 ### 2.2 범위

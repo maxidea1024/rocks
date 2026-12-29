@@ -57,7 +57,43 @@ Result<bool> IsHistoryRemapAlive(ObjectRegistry& registry, const ObjectAccessCon
     return Result<bool>::Success(state.Value() == ObjectLifecycle::Alive);
 }
 
+// 필드 기록 하나를 object의 지금 형에 묶는다(코어 CN-D32).
+Result<void> RebindRecord(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, TransactionField& field) noexcept {
+    return field.box.Get() != nullptr
+               ? RebindUndoValue(registry, access, object, *field.box)
+               : RebindUndoReferences(registry, access, object, *field.reference);
+}
+
+// 다시 묶기 오류가 "지금 형에 맞는 자리가 없다"인지다(그 필드 기록을 버린다).
+bool IsUnfitRecord(ErrorCode error) noexcept {
+    return error == ErrorCode::NotFound || error == ErrorCode::TypeMismatch;
+}
+
 } // namespace
+
+usize TransactionHistory::RebindRevived(TransactionTarget& target) noexcept {
+    usize dropped = 0;
+    bool pending = false;
+    for (usize index = target.fields.Size(); index > 0; --index) {
+        const Result<void> rebound =
+            RebindRecord(registry_, access_, target.object, target.fields[index - 1]);
+        if (rebound) {
+            continue;
+        }
+
+        if (IsUnfitRecord(rebound.Error())) {
+            (void)target.fields.TryRemoveAt(index - 1, 1);
+            ++dropped;
+            continue;
+        }
+
+        pending = true;
+    }
+
+    target.needsRebind = pending;
+    return dropped;
+}
 
 Result<ObjectRemapOutcome>
 TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
@@ -110,7 +146,8 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
             ++count.replaced;
         }
 
-        // 지금 없는 대상(구조 단계 hold)은 묶지 않는다 — 되살린 뒤 적용이 필드마다 모양을 맞춘다.
+        // 지금 없는 대상(구조 단계 hold)은 묶을 형이 없다 — 되살린 뒤 적용이 묶게 표시한다(Apply가
+        // RebindRevived를 부른다).
         auto living = IsHistoryRemapAlive(registry_, access_, target.object);
         if (!living) {
             fail(living.Error());
@@ -118,6 +155,7 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
         }
 
         const bool alive = living.Value();
+        target.needsRebind = target.needsRebind || (!alive && table.HasRevisedTypes());
         bool revise = moved && alive;
         if (!moved && alive && table.HasRevisedTypes()) {
             auto lease = registry_.AcquireType(access_, target.object);
@@ -131,17 +169,13 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
 
         for (usize index = target.fields.Size(); revise && index > 0; --index) {
             TransactionField& field = target.fields[index - 1];
-            const Result<void> rebound =
-                field.box.Get() != nullptr
-                    ? RebindUndoValue(registry_, access_, target.object, *field.box)
-                    : RebindUndoReferences(registry_, access_, target.object, *field.reference);
+            const Result<void> rebound = RebindRecord(registry_, access_, target.object, field);
             if (rebound) {
                 ++outcome.rebound;
                 continue;
             }
 
-            if (rebound.Error() == ErrorCode::NotFound ||
-                rebound.Error() == ErrorCode::TypeMismatch) {
+            if (IsUnfitRecord(rebound.Error())) {
                 (void)target.fields.TryRemoveAt(index - 1, 1);
                 ++outcome.droppedFields;
                 continue;

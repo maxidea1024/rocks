@@ -37,7 +37,12 @@ Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value, float size
     // 3683행).
     label.Value()->SetColor(ColorRef{ColorSource::Foreground});
     (void)label.Value()->SetRenderOpacity(style_.hintOpacity);
-    label.Value()->SetClipToBounds(true);
+    // 좁은 칸에서는 잘린 글자 대신 줄임표로 끝난다(22.5절 — 숫자 칸의 "Multiple Values").
+    ready = EnableEllipsis(*label.Value(), allocator, shaper_, size);
+    if (!ready) {
+        return Result<SharedPtr<TextLabel>>::Failure(ready.Error());
+    }
+
     label.Value()->SetVisibility(label_->GetText().IsEmpty() ? Visibility::HitTestInvisible
                                                              : Visibility::Collapsed);
     ready = TryAddChild(label.Value());
@@ -141,10 +146,14 @@ StringView EditableText::SelectedText() const noexcept {
 }
 
 void EditableText::RememberFocusText() noexcept {
+    SetRevertText(text_.View());
+}
+
+void EditableText::SetRevertText(StringView text) noexcept {
     canRevert_ = false;
     focusText_.Clear();
     if (focused_ && revertOnEscape_ && !password_) {
-        canRevert_ = static_cast<bool>(focusText_.TryAssign(text_.View()));
+        canRevert_ = static_cast<bool>(focusText_.TryAssign(text));
     }
 }
 

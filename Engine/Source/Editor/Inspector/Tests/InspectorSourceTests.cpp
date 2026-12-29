@@ -3,6 +3,7 @@
 #include "../Private/Editors/ValueEditorSupport.h"
 #include "../Private/InspectorFieldLookup.h"
 
+#include <Base/InitializerList.h>
 #include <Base/Compiler.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
@@ -197,6 +198,18 @@ TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
     CHECK(options.values[0] == 0 && options.values[1] == 1 && options.values[2] == 3);
     for (usize index = 0; index < options.texts.Size(); ++index) {
         CHECK(options.texts[index].SourcePattern() == options.views[index]);
+    }
+
+    // 숨김 열거자는 선택지가 아니지만 이미 적힌 값의 이름은 나온다. 보통 값·모르는 값은 빈
+    // 문구다.
+    constexpr int64 HiddenValue = static_cast<int64>(world_fixture::InspectorProbeMode::Debug);
+    CHECK(options.IndexOf(HiddenValue) == -1);
+    auto hidden = editor::HiddenEnumeratorText(mode.Value().Enum(), HiddenValue);
+    REQUIRE(hidden.IsOk());
+    CHECK(hidden.Value().SourcePattern() == StringView("Debug"));
+    for (const int64 value : {int64{0}, int64{1}, int64{3}, int64{99}}) {
+        auto none = editor::HiddenEnumeratorText(mode.Value().Enum(), value);
+        CHECK(none.IsOk() && none.Value().IsEmpty());
     }
 
     // 도움말은 열거자 번호의 EnumeratorHelp다(LZ5a3b3 — Hidden 뒤의 Pause는 열거자 3번).

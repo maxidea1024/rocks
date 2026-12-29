@@ -85,7 +85,8 @@
 //                                  길이만큼 렌더한다(영상과 어긋나지 않는다)
 //                                  --capture-video <path>는 --capture-frame N(기본 1)부터
 //                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
-//                                  초당 60장)
+//                                  초당 60장). --capture-after-scene-ready K와 함께 주면 첫
+//                                  프레임부터 찍고 그 캡처가 끝날 때 멈춘다
 //                                  --fullscreen은 테두리 없이 화면 전체를 쓴다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
@@ -178,7 +179,12 @@
 //                                  있어야 하고 --frames는 상한이다).
 //                                  --streaming-cells는 그 프레임 R 뒤에 스트리밍 셀을 모두 내리거나
 //                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
-//                                  (Docs/Design/Ignis 14.17.9절). --volume-lightmap-samples는
+//                                  (Docs/Design/Ignis 14.17.9절). --texture-streaming-lower N은
+//                                  그 프레임 R 뒤에 텍스처의 mip을 N개 내렸다가 다시 올리고
+//                                  그때부터 K를 센다. --texture-streaming-report는 찍은 프레임의
+//                                  텍스처마다 mip 수를 파일로 쓴다(Docs/Design/TextureStreaming
+//                                  5.9.2절).
+//                                  --volume-lightmap-samples는
 //                                  볼륨 라이트맵의 표본을 구로 보인다(--window가 있어야 한다).
 //                                  --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
@@ -256,7 +262,8 @@ int Usage() noexcept {
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K | --capture-after-scene-ready K "
-            "[--streaming-cells unloaded|reloaded] | --capture-after-terrain-ready K]] "
+            "[--streaming-cells unloaded|reloaded] [--texture-streaming-lower <1-16>] "
+            "[--texture-streaming-report <path>] | --capture-after-terrain-ready K]] "
             "[--volume-lightmap-samples] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
             "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
@@ -268,7 +275,8 @@ int Usage() noexcept {
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
             "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
-            "--showcase terrain-mountain | --showcase terrain-display] [--radia-view <1-13>] "
+            "--showcase terrain-mountain | --showcase terrain-display | "
+            "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] "
             "[--config <file>] [--culture=<tag>] "
@@ -393,6 +401,9 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
     frames = value;
     return value != 0;
 }
+
+// --texture-streaming-lower의 상한이다(render.texture_streaming.mip_bias의 상한과 같다).
+constexpr rocks::uint64 MaxTextureStreamingLower = 16;
 
 // `unloaded`나 `reloaded`를 읽는다.
 bool ParseStreamingCells(StringView text, sandbox::StreamingCellsView& view) noexcept {
@@ -732,6 +743,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                 options.showcase = sandbox::SandboxShowcase::SkyCarrier;
             } else if (Is(showcase, "lighting-room")) {
                 options.showcase = sandbox::SandboxShowcase::LightingRoom;
+            } else if (Is(showcase, "texture-streaming")) {
+                options.showcase = sandbox::SandboxShowcase::TextureStreaming;
+            } else if (Is(showcase, "texture-streaming-whole")) {
+                options.showcase = sandbox::SandboxShowcase::TextureStreamingWhole;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
                        Is(showcase, "terrain-display")) {
 #if SANDBOX_EDITOR_SOURCE
@@ -794,6 +809,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--streaming-cells") && hasValue &&
                    ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
+            ++index;
+        } else if (Is(argument, "--texture-streaming-report") && hasValue) {
+            options.textureStreamingReport = arguments[++index].Data();
+        } else if (Is(argument, "--texture-streaming-lower") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.textureStreamingLower) &&
+                   options.textureStreamingLower <= MaxTextureStreamingLower) {
             ++index;
         } else if (Is(argument, "--volume-lightmap-samples")) {
             options.volumeLightmapSamples = true;
@@ -1026,7 +1047,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 장면 준비 캡처는 장면이 있는 창 캡처에서만 쓰고 프레임 상한이 있어야 하며 다른 캡처 프레임과
     // 같이 줄 수 없다(Docs/Design/Renderer 29.9절).
     if (options.captureAfterSceneReady != 0 &&
-        (!options.window || !options.render || options.hudOnly || options.capturePath == nullptr ||
+        (!options.window || !options.render || options.hudOnly ||
+         (options.capturePath == nullptr && options.captureVideoPath == nullptr) ||
          options.captureFrame != 0 || options.captureAfterSupply != 0 ||
          options.captureAfterHudReady != 0 || !framesGiven)) {
         return Usage();
@@ -1035,6 +1057,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 셀을 내리고 올리는 화면은 장면 준비 캡처가 찍는다(Docs/Design/Ignis 14.17.9절).
     if (options.streamingCells != sandbox::StreamingCellsView::None &&
         options.captureAfterSceneReady == 0) {
+        return Usage();
+    }
+
+    // 텍스처 스트리밍의 보고와 내렸다 올리기도 장면 준비 캡처에만 있다(Docs/Design/TextureStreaming
+    // 5.9.2절). 셀을 움직이는 화면과는 같이 쓰지 않는다.
+    if ((options.textureStreamingReport != nullptr || options.textureStreamingLower != 0) &&
+        (options.captureAfterSceneReady == 0 ||
+         options.streamingCells != sandbox::StreamingCellsView::None)) {
         return Usage();
     }
 
@@ -1110,8 +1140,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     // 머티리얼 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
-    const bool showcaseMap = demo || options.showcase == sandbox::SandboxShowcase::Materials;
-    if (showcaseMap && !demo && !skyGiven) {
+    // 텍스처 스트리밍 시험 장면에는 하늘이 없다.
+    const bool textureStreaming = sandbox::IsTextureStreamingShowcase(options.showcase);
+    if (textureStreaming && skyGiven) {
+        return Usage();
+    }
+
+    const bool showcaseMap =
+        demo || textureStreaming || options.showcase == sandbox::SandboxShowcase::Materials;
+    if (showcaseMap && !demo && !textureStreaming && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
@@ -1119,11 +1156,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 쇼케이스와 같은 규칙).
     const bool levelMap = !options.levelPath.IsEmpty();
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
-    const char* const contentUser = skyCarrier    ? "--showcase sky-carrier"
-                                    : demo        ? "--showcase lighting-room"
-                                    : showcaseMap ? "--showcase materials"
-                                    : levelMap    ? "--level"
-                                                  : "--sky hdri";
+    const char* const contentUser = skyCarrier         ? "--showcase sky-carrier"
+                                    : demo             ? "--showcase lighting-room"
+                                    : textureStreaming ? "--showcase texture-streaming"
+                                    : showcaseMap      ? "--showcase materials"
+                                    : levelMap         ? "--level"
+                                                       : "--sky hdri";
     const char* const contentProject = demo ? "SkyCarrierContent" : "TestContent";
     if (demo) {
         for (const DefaultSetting& added : DemoSettings) {

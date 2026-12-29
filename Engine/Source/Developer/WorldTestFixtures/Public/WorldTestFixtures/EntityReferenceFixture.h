@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <World/Component.h>
@@ -9,8 +10,8 @@
 namespace rocks::world_fixture {
 
 // 저장되는 객체 참조(SoftEntityId) 편집 시험의 Component다(Docs/Design/RocksStrata 29장 ST6d16):
-// 보통 필드, 이 Component만 고르는 필드(NoClear), 원소, setter가 있는 필드(anchorAssigned가 Apply가
-// 불린 수), 고칠 수 없는 필드, 배치가 후보를 주는 Guid 필드.
+// 보통 필드, 이 Component만 고르는 필드(NoClear), 배열 원소, Map 값, setter가 있는
+// 필드(anchorAssigned가 Apply가 불린 수), 고칠 수 없는 필드, 배치가 후보를 주는 Guid 필드.
 ROCKS_CLASS()
 class ROCKS_WORLDTESTFIXTURES_API EntityReferenceProbeComponent final : public Component {
     ROCKS_GENERATED_BODY()
@@ -18,7 +19,7 @@ class ROCKS_WORLDTESTFIXTURES_API EntityReferenceProbeComponent final : public C
 public:
     explicit EntityReferenceProbeComponent(Allocator& allocator) noexcept
         : Component(allocator), target(allocator), part(allocator), others(allocator),
-          shown(allocator), anchor_(allocator) {
+          keyed(allocator), shown(allocator), anchor_(allocator) {
     }
 
     const SoftEntityId& Anchor() const noexcept {
@@ -30,6 +31,7 @@ public:
                    AllowedTypes = "rocks::world_fixture::EntityReferenceProbeComponent")
     SoftEntityId part;
     ROCKS_PROPERTY(Edit, Category = "Links") Array<SoftEntityId> others;
+    ROCKS_PROPERTY(Edit, Category = "Links") OrderedMap<int32, SoftEntityId> keyed;
     ROCKS_PROPERTY(DisplayOnly, Category = "Links") SoftEntityId shown;
     ROCKS_PROPERTY(Edit, Category = "Links") Guid choice {};
     ROCKS_NATIVE() uint32 anchorAssigned = 0;

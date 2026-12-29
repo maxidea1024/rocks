@@ -4,6 +4,13 @@
 
 ## 20. 개정 이력
 
+- 개정 840(2026-12-30): 정적 물체의 화소가 preshadow를 받을 수 있는 장면(볼륨 라이트맵이 꺼졌거나 태양의 채널이 0이 아님)에서는 preshadow에 자기 그림자의 깊이 bias와 전이 폭을 쓴다(30.6.6절). 개정 850이 둘을 0으로 한 뒤 그런 정적 물체에 자기 그림자 얼룩이 생겼다.
+- 개정 850(2026-12-29): 이동 물체가 받는 정적 그림자(preshadow)의 사라지는 기준을 자기 그림자와 나눈다(30.6.6절, UE `r.Shadow.PreShadowFadeResolution`·`r.Shadow.MinPreShadowResolution`). 전에는 화면에서 반지름이 약 25픽셀보다 작은 물체가 그늘에서도 해를 받았다. preshadow의 깊이 bias와 전이 폭도 UE처럼 0으로 둔다. 전에는 물체의 광원 쪽 끝이 밝게 남았다. 831–849는 다른 작업에 쓴다.
+- 개정 834(2026-12-29): 라이트맵 텍스처를 읽지 못한 Level도 텍스처가 회복하면 구운 결과를 쓴다(30.6절). 전에는 Level을 다시 열 때까지 "굽지 않음"으로 남았다.
+- 개정 833(2026-12-29): 양자화 dither의 비트 수를 CVar `render.post_processing.quantization_dither_bits`로 정한다(29장 RS6c). UE `r.BackbufferQuantizationDitheringOverride`와 같다. 기본값에서는 화면이 그대로다.
+- 개정 832(2026-12-29): 투영의 검사와 절두체를 만드는 코드를 RenderData의 `ViewFrustum.h`로 옮겼다(22.4절). 변위의 범위(`PolyteDisplacementRange`)도 RenderData에 둔다. 텍스처 스트리밍이 렌더러와 같은 영역으로 보이는지를 판단한다. 결과는 바뀌지 않는다.
+- 개정 831(2026-12-29): 처음 찍는 반사 capture와 sky 장면 capture는 텍스처의 큰 mip이 처음 올라올 때까지 기다린다(30.3절). 게임 lane이 `SceneChangeList::texturesSettling`으로 알리고 상한도 게임 lane이 센다. 이미 찍은 capture는 기다리지 않는다. 자세한 규칙은 TextureStreaming 5.7.7절이다.
+- 개정 830(2026-12-29): 머티리얼을 묶을 때 머티리얼 텍스처마다의 샘플러 자리를 비운다(30.6.4절). 앞 그리기가 같은 자리에 준 라이트맵의 clamp 샘플러가 남아, 반복하는 텍스처가 가장자리 색으로 늘어났다.
 - 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
@@ -15,6 +22,7 @@
 - 개정 822(2026-12-28): 프레임 생성의 optical flow(FG1b)를 구현하기 전에 FFX1 host와 달리할 여섯 가지를 정했다(57.5절). 히스토그램을 두 벌로 나눠 원본의 읽기·지우기 경쟁을 없애고, 검색의 입력과 출력을 다른 텍스처로 나눠 화면 끝 블록이 비지 않게 한다. wave가 32보다 작은 장치에서 틀리는 판정 pass의 합에 그룹 장벽을 더한다. 가장 작은 창 크기는 축마다 64다.
 - 개정 821(2026-12-28): Radia가 읽고 있는 고해상도 페이지를 버려 화면 밝기가 갑자기 바뀌던 것을 고쳤다. 원한 페이지와 읽은 페이지를 따로 적는다(37.5l절 4.1, RDD168·RDD169). 화면 공간 반사의 시간 필터가 섞는 비율을 1/8에서 1/16으로 낮췄다(34.2절). 노이즈 주기를 32로 늘린 뒤(개정 808) 금속의 반사가 느리게 출렁이던 것을 줄인다. 둘 다 UE와 다르다.
 - 개정 820(2026-12-28): Radia 지형 카드의 최소 크기는 여유(`terrain_margin`)만큼 넓히기 전의 상자로 잰다(37.5s절 4). 전에는 넓힌 상자로 재서 `mesh_cards.min_size`보다 작은 지형도 카드를 받았다.
+- 개정 819(2026-12-28): 지형이 `affectDynamicIndirectLighting`을 따른다(37.5s절 RDD168). `TerrainRenderDesc`에 같은 이름의 필드를 더한다. 끄면 Radia 카드가 없고, 경로 추적의 간접 광선에 보이지 않는다. `affectDistanceFieldLighting`만 끈 지형은 이제 카드를 남긴다(전에는 카드도 없었다). 셰이더 셋(`GlobalDistanceFieldTerrain*.rsf`)이 바뀌어 엔진 셰이더를 다시 쿠킹한다.
 - 개정 818(2026-12-28): 뒷면 그리기를 인스턴스 플래그에서 `RenderInstanceDesc::drawBackFaces`로 옮겼다(53.3절). 플래그의 비트 27이 지형의 `RenderInstancePolyteOnly`와 겹쳐, 뒷면을 그리는 메시가 Polyte로만 그리는 인스턴스로 읽혔다. 바꾸면 인스턴스를 다시 추가한다.
 - 개정 817(2026-12-27): 인스턴스 플래그 `RenderInstanceDrawBackFaces`를 더했다. 켜진 인스턴스는 모든 pass에서 뒷면도 그린다(53.3절).
 - 개정 816(2026-12-28): 스킨 Polyte와 변위(개정 797·815)를 인스턴스 묶음·스플라인 메시와 합쳤다. 스플라인 메시의 Polyte 정점은 나누기와 변위에서도 휘고, 변위의 방향은 휜 법선이다(56.10.4절). 항목은 13 float4라 기본 용량의 버퍼도 그만큼 커진다(22.7절).

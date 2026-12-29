@@ -37,13 +37,13 @@ struct MeshMaterialSlot {                                            // 참조 s
     ROCKS_PROPERTY(EditorOnly) Name importedSlotName;                // 다각형 묶음 MaterialSlotName과 맞추는 키
     ROCKS_PROPERTY() ObjectRef<MaterialBase> material;               // Hard. 비면 엔진 기본 머티리얼
     ROCKS_PROPERTY() ObjectRef<MaterialBase> overlayMaterial;        // Hard. 비어도 됨
-    ROCKS_PROPERTY() MeshUvDensity uvDensity;                        // 텍스처 스트리밍 sampling scale 입력
+    ROCKS_PROPERTY() MeshUvDensity uvDensity;                        // 텍스처 스트리밍 UV 밀도 입력
 };
 // StaticMesh·SkeletalMesh 필드: ROCKS_PROPERTY() StructRefArray<MeshMaterialSlot> materialSlots;
 ```
 
 - 다각형 묶음 → 슬롯 대응은 `importedSlotName` 일치로 정한다. 일치하는 슬롯이 없으면 묶음 번호와 같은 번호의 슬롯을 쓰고 `MaterialSlotFallback` 경고를 낸다. UE는 묶음 ID 값으로 대체한다(StaticMeshBuilder.cpp:1613-1623).
-- `MeshUvDensity`는 UE `FMeshUVChannelInfo`(bInitialized·bOverrideDensities·LocalUVDensities[4])에 대응한다. 계산은 [텍스처 스트리밍](../TextureStreaming.ko.md) 단계에서 한다(소비자와 함께 — 5.5.1절 4). 그때까지 빌드는 값을 바꾸지 않는다.
+- `MeshUvDensity`는 UE `FMeshUVChannelInfo`(bInitialized·bOverrideDensities·LocalUVDensities[4])에 대응한다. 쿠킹이 쿠킹한 LOD에서 계산해 쿠킹 패키지에만 채운다([텍스처 스트리밍](../TextureStreaming/05-MipTransfer.ko.md) 5.7.1절).
 - 섹션의 슬롯 번호가 슬롯 수 밖이면(슬롯 대체·섹션 정보 덮어쓰기) 엔진 기본 머티리얼로 그린다(UE와 같다 — 5.5.1절 9).
 
 ### 4.4 섹션 정보 `MeshSectionInfo`

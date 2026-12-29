@@ -205,6 +205,8 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<PhysicalMaterial>::Id()},
         {&GeneratedType<MaterialInstanceObject>::Schema, "subsurfaceProfile",
          GeneratedType<SubsurfaceProfile>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "specularProfile",
+         GeneratedType<SpecularProfile>::Id()},
         {&GeneratedType<MaterialInstanceObject>::Schema, "toonProfile",
          GeneratedType<ToonProfile>::Id()},
         {&GeneratedType<MaterialInstanceObject>::Schema, "polyteMaterial",

@@ -52,6 +52,10 @@
       "source": "Show Border",
       "context": "rocks::editor::MaterialEditorSettings::flatShowsBorder DisplayName"
     },
+    "0d16303c-9ba6-73e9-07e8-5e7dd7e3156f": {
+      "source": "Virtual Texture",
+      "context": "rocks::editor::MaterialParameterObject::virtualTexture DisplayName"
+    },
     "0d30cf47-bf84-eafa-8e1a-fd9dcdc2544b": {
       "source": "Vector",
       "context": "rocks::editor::MaterialParameterObject::vector DisplayName"
@@ -111,6 +115,10 @@
     "28f92d4d-5b99-bcea-c574-4e2188ec9857": {
       "source": "Material Property Overrides",
       "context": "Category General|Material Property Overrides"
+    },
+    "28fecf65-d300-8ad7-f055-fe2ed6aecb6c": {
+      "source": "Specular Profile",
+      "context": "rocks::editor::MaterialInstanceObject::specularProfile DisplayName"
     },
     "2902db9a-3ac5-18d6-ec79-de543ee877c7": {
       "source": "Draw a line around the preview when its editor opens.",
@@ -183,6 +191,10 @@
     "51b1238b-851c-4946-9be2-e0a89baaa528": {
       "source": "Previewing",
       "context": "Category Previewing"
+    },
+    "5247d9df-d8d3-5313-567c-799f3e12f4d8": {
+      "source": "Uses Specular Profile",
+      "context": "rocks::editor::MaterialInstanceObject::usesSpecularProfile DisplayName"
     },
     "52a0a143-9ec9-81d3-1ef6-4eebbcdfbb8c": {
       "source": "What is drawn behind the preview when its editor opens.",
@@ -439,6 +451,10 @@
     "c227636e-a461-7995-c635-01b666132b6d": {
       "source": "Polyte Override Material",
       "context": "rocks::editor::MaterialInstanceObject::polyteMaterial DisplayName"
+    },
+    "c38fdc7d-aada-e3e6-5210-7615987b850f": {
+      "source": "Override Specular Profile",
+      "context": "rocks::editor::MaterialInstanceObject::overrideSpecularProfile DisplayName"
     },
     "c660f5f6-aff5-b12c-8cd3-789da915eb94": {
       "source": "Preview Mesh",

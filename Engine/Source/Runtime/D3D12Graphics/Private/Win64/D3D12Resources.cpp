@@ -844,7 +844,8 @@ D3D12Device::TextureDescCheck D3D12Device::CheckTextureDesc(const TextureDesc& d
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
     const uint64 size = TextureDataBytes(desc);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     // BC는 최상위 크기가 블록 배수여야 한다(D3D12 요구, PixelFormatInfo::topLevelBlockAligned).
     const bool aligned = !info.topLevelBlockAligned ||
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
@@ -914,7 +915,8 @@ Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
                                                        const Placement* placement) noexcept {
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     auto sampler = SamplerFor(desc.sampler);
     if (!sampler) {
         return FailWith<TextureHandle>("sampler descriptor heap is full");

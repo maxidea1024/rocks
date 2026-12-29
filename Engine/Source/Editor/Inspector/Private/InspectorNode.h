@@ -157,11 +157,14 @@ struct InspectorNode {
     // 사용자 정의 행·묶음의 원본 저장소 번호다(29장 ST6d4 — 아니면 InspectorNoCustom).
     uint32 custom = InspectorNoCustom;
     // 필드 경로 행의 원본 저장소 번호다(29장 ST6d7 — 보통 필드 마디지만 이름·활성·검색 글은 기록을
-    // 따른다. 그 자식과 다른 마디는 InspectorNoCustom).
+    // 따른다. 그 자식과 다른 마디는 InspectorNoCustom). 제자리에서 꾸민 필드·원소 행(ST6d25)이면
+    // 그 기록 번호다.
     uint32 pathCustom = InspectorNoCustom;
     // 필드 경로 행이 Atomic struct 안의 멤버인지다(되돌리기 단위가 아니다 — 표에 그 struct 마디가
     // 없다).
     bool insideAtomic = false;
+    // pathCustom이 제자리에서 꾸민 기록인지다(보통 행 그대로라 행을 찾을 때는 필드 행이다).
+    bool editedInPlace = false;
     // 필드 경로 행(과 그 자식)의 읽기 상태다(ReadPathRows): rowOff는 배치의 enabled가 거짓,
     // pathStale은 경로가 지나는 배열의 원소 수가 지을 때와 달라 다시 짓기를 기다림.
     bool rowOff = false;

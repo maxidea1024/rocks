@@ -992,6 +992,19 @@ public:
                                              const TextureRegion2D& region, uint64 sourceRowPitch,
                                              Span<const uint8> pixels) noexcept = 0;
 
+    // 텍스처 mip 구간을 다른 텍스처로 복사한다(GPU 복사, 모든 slice·깊이 면 — TextureStreaming
+    // 5.6절, UE CopySharedMips). 상주 mip 수를 바꾼 새 텍스처에 옛 텍스처의 공유 mip을 옮길 때
+    // 쓴다. 프레임 기록이 아니라 업로드 기록에 쌓이므로 프레임 밖에서 부르고, 실행 순서는
+    // UploadTextureFromStaging과 같다: 앞서 부른 업로드 뒤, 다음 제출 앞이다. 부른 뒤 source를 바로
+    // Retire해도 된다(복사가 끝날 때까지 장치가 붙든다).
+    // 실패: 모르는 handle StaleHandle, view·같은 텍스처·CheckTextureMipCopy 규칙 위반
+    // InvalidArgument.
+    // 사용 예(256×256 9-mip을 512×512 10-mip으로 올림 — 옛 mip 0–8이 새 mip 1–9다):
+    //   device.CopyTextureMips(grown, 1, current, 0, 9);
+    virtual Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                         TextureHandle source, uint32 sourceMip,
+                                         uint32 mipCount) noexcept = 0;
+
     // RenderTarget 텍스처의 모든 mip과 층(cube 면, 3D 깊이 면)을 color로 지운다
     // (Docs/Design/RenderTargetTexture 5.1절). 패스의 load clear는 mip과 층 하나씩이라 패스가
     // 많아진다. 색은 패스의 clear와 같이 쓴다: sRGB 형식은 인코딩하고 정수 형식은 정수로 바꾼다
@@ -1028,11 +1041,15 @@ public:
     virtual UploadStats UploadStatistics() const noexcept = 0;
 
     // 스트리밍 staging을 받는다(스레드 안전). 프레임 업로드 ring과 따로인 pool이며 IO 목적지로 바로
-    // 쓸 수 있는 CPU 가시 메모리다(TextureStreaming 5.4절). 실패: 0·예산 초과 크기 InvalidArgument,
-    // 예산이 찼으면 CapacityExceeded.
+    // 쓸 수 있는 CPU 가시 메모리다(TextureStreaming 5.4절). 예산보다 큰 것은 다른 staging이 하나도
+    // 없을 때 하나만 준다. 실패: 0 InvalidArgument, 예산이 찼으면 CapacityExceeded(다른 쪽이
+    // 돌려준 뒤 다시 부른다).
     virtual Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept = 0;
 
     // staging의 offset부터 텍스처 mip 하나(모든 slice·깊이 면, UpdateTexture와 같은 배치)를 올린다.
+    // 배치가 장치의 복사 규칙에 맞으면 staging에서 바로 복사한다(D3D12: 행의 byte 수가 256의
+    // 배수이고 slice마다의 시작이 512 byte 정렬). 아니면 업로드 ring에 옮겨 올리며, 이때는
+    // UpdateTexture처럼 ring이 빌 때까지 기다릴 수 있다.
     // 실패: stale handle StaleHandle, 범위 밖과 render target·깊이·view InvalidArgument. staging은
     // 이 업로드의 fence 뒤까지 재사용되지 않는다.
     virtual Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
@@ -1045,6 +1062,7 @@ public:
                                                  uint64 size) noexcept = 0;
 
     // staging을 돌려준다(스레드 안전). 그것을 읽는 업로드의 fence가 끝나면 pool이 다시 쓴다.
+    // 업로드에 쓴 적이 없으면 바로 다시 쓴다.
     virtual void ReleaseStaging(StagingHandle staging) noexcept = 0;
 
     // staging pool 진단이다(스레드 안전).

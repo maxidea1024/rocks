@@ -26,6 +26,7 @@
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/ShowDebugTexts.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <World/Camera/NearClipPlane.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Meshes/MeshRenderCache.h>
@@ -395,7 +396,8 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
     // UE 기본 종횡비 축(수평 FOV 유지): 화면 비율로 세로 계수를 정한다(18.5절 2항).
     auto projection =
         TryMakePerspective(math::DegreesToRadians(camera.fov) * 0.5, static_cast<double>(width),
-                           static_cast<double>(height), ScreenNearPlane);
+                           static_cast<double>(height),
+                           ResolvePerspectiveNearClipPlane(camera.perspectiveNearClipPlane));
     if (!projection) {
         return Result<ScreenView>::Failure(projection.Error());
     }
@@ -862,7 +864,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
     out.lodDistanceFactor = host.sceneLodDistanceFactor_;
-    out.nearPlane = ScreenNearPlane;
+    out.nearPlane = ResolvePerspectiveNearClipPlane(host.sceneCamera_.perspectiveNearClipPlane);
     out.viewRectMin = rect.min;
     out.renderSize = rect.size;
     out.bufferSize = IntVec2(rect.min.x + rect.size.x, rect.min.y + rect.size.y);
@@ -893,6 +895,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.post.upscalerSharpness = upscalerSharpness;
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
     out.post.propagateAlpha = render::PropagateAlphaSetting();
+    out.post.quantizationDitherBits = render::QuantizationDitherBitsSetting();
     // Subsurface 투과 기준 거리는 설정
     // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
     out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();
@@ -950,7 +953,14 @@ bool ScreenHost::IsSceneLoading(World& world) const noexcept {
         return true;
     }
 
-    return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
+    return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_) ||
+           scenes_->SettlingTextures(scene->TextureWorld()) != 0 || !cache_->Streamer().IsSettled();
+}
+
+void ScreenHost::RestartSceneClock() noexcept {
+    contentReady_ = false;
+    contentDrawn_ = false;
+    contentFrames_ = 0;
 }
 
 bool ScreenHost::SceneContentStarting(World& world) noexcept {
@@ -970,7 +980,12 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
     const bool loading = scenes_ != nullptr && cache_ != nullptr &&
                          SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
     contentLoadSeen_ = contentLoadSeen_ || loading;
-    if (loading && !contentDrawn_) {
+    // 그림을 견주는 실행은 텍스처의 큰 mip까지 기다린다. 보통 실행은 기다리지 않는다: 움직이는
+    // 물체가 있으면 스트리밍은 늘 조금씩 바뀐다.
+    const bool streaming =
+        sceneClockWhenReady_ && cache_ != nullptr && !cache_->Streamer().IsSettled();
+    const bool waiting = loading || streaming;
+    if (waiting && !contentDrawn_) {
         contentReady_ = false;
     }
 
@@ -978,7 +993,7 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
         return false;
     }
 
-    if (!loading) {
+    if (!waiting) {
         contentReady_ = true;
         contentReadyThisFrame_ = true;
         // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.
@@ -1256,6 +1271,13 @@ void ScreenHost::AddEngineTextures() noexcept {
 
         engineEntries_[index] = added.Value();
     }
+}
+
+bool ScreenHost::IsInspectorStep(const input::InputState& input) noexcept {
+    constexpr uint32 FirstGamepad = 0;
+    return input.WasPressed(input::Key::Period) || input.WasPressed(input::Key::Comma) ||
+           input.WasPressed(FirstGamepad, input::GamepadButton::DPadRight) ||
+           input.WasPressed(FirstGamepad, input::GamepadButton::DPadLeft);
 }
 
 void ScreenHost::HandleInspectorInput(const input::InputState& input) noexcept {

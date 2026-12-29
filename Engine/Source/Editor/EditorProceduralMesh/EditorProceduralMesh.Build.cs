@@ -18,11 +18,11 @@ public sealed class EditorProceduralMesh : EngineModuleRules
 
     // ModuleLoader: the module entry. ProceduralMesh: the component. MeshSource, Mesh, PhysicsAssets, Material: the static mesh values.
     // EditorBackend, AssetDatabase, AssetRuntime, ObjectRuntime: creating the asset and writing its package.
-    // Inspector: the details layout with the button. EditorFramework: the path dialog. ToolElements, UiFramework, UiCore: the button and the
-    // error dialog. Localization: their texts.
+    // Inspector: the details layout with the button. EditorFramework: the path dialog and the error dialog. UiFramework, UiCore: the button.
+    // Localization: their texts.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "ProceduralMesh", "MeshSource", "Mesh", "PhysicsAssets", "Material", "EditorBackend", "AssetDatabase", "AssetRuntime",
-        "ObjectRuntime", "Inspector", "EditorFramework", "ToolElements", "UiFramework", "UiCore", "Localization"
+        "ObjectRuntime", "Inspector", "EditorFramework", "UiFramework", "UiCore", "Localization"
     ];
 }

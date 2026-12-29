@@ -315,6 +315,9 @@ struct PostSettings {
     // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은
     // CPU 정확 대조용 Rocks 확장)다.
     bool quantizationDither = true;
+    // 양자화 dither가 가정하는 채널의 비트 수다. 0이면 표시 대상의 8이다. 크게 하면 dither가
+    // 약해진다. 호스트는 CVar render.post_processing.quantization_dither_bits를 준다.
+    int32 quantizationDitherBits = 0;
     // bloom 방식(51.8.11절 PP5c)이다. 아래 Gaussian·threshold·크기·tint는 Standard만,
     // convolutionBloom은 Convolution만 쓴다.
     BloomMethod bloomMethod = BloomMethod::Standard;
@@ -464,6 +467,13 @@ struct PostSettings {
     // 머티리얼 노드 PostProcessVolumeFlagTest가 읽는 32 bit다(51.9.7절 PP6d — UE UserFlags).
     uint32 userFlags = 0;
 };
+
+// jitter와 내장 TAA가 출력 해상도로 쌓는가다(Renderer 50.5절 3). temporalUpsampling이거나, 외부
+// 방식을 골랐거나, AA가 TemporalSuperResolution이다. AA가 temporal 방식일 때만 뜻이 있다.
+constexpr bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
+    return post.temporalUpsampling || post.temporalUpscaler != TemporalUpscalerMethod::Builtin ||
+           post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
+}
 
 // ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).
 // weight가 NaN이거나 0 이하면 바꾸지 않고(참), 1을 넘으면 1로 자른다. 앞에서부터 같은 cubemap이면

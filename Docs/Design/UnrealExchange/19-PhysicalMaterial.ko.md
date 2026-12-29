@@ -74,4 +74,4 @@ UE `UPhysicalMaterialMask`(그림의 색으로 물리 재질을 나누는 에셋
 - 명령: 마스크, 물리 재질, 머티리얼, 인스턴스를 한 묶음으로 임포트한다. 두 칸의 참조, 빈 칸, 재임포트가 옛 참조를 지움, 틀린 배열과 참조 모양의 거부, 실패한 마스크를 쓰는 에셋의 실패.
 - 정적 메시: `bSupportPhysicalMaterialMasks`가 명세로 가고 경고가 없다.
 - 계획: 마스크가 머티리얼보다 먼저이고, 없는 마스크는 경고다.
-- golden: `make_golden_content.py mask`가 만드는 `/Game/RxGoldenMask`의 묶음 `GoldenMask.rxbundle`이다. UE를 실행할 수 있을 때 만들고, 그때 `UnrealExchange_GoldenPhysicalMaterialMask`를 더한다.
+- golden: `make_golden_content.py mask`가 만드는 `/Game/RxGoldenMask`의 묶음 `GoldenMask.rxbundle`이다(UE 5.8.4). `UnrealExchange_GoldenPhysicalMaterialMask`가 일곱 에셋을 임포트해 마스크의 설정과 크기, 머티리얼과 인스턴스의 두 칸, 메시의 표지를 보고, 재임포트한 뒤 같은 값을 다시 본다.

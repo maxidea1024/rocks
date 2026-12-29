@@ -65,11 +65,11 @@ ClipRetargetIssue FindCopyIssue(const EditorPackageSet& set, AssetId source,
         return ClipRetargetIssue::Unreadable;
     }
 
-    if (!info.unresolved.IsEmpty()) {
+    if (const PackageUnresolvedImport* lost = set.FirstUnresolved(info); lost != nullptr) {
         diagnostic = {.code = AssetDiagnosticCode::MissingDependency,
                       .error = ErrorCode::InvalidArgument,
                       .asset = source,
-                      .related = info.unresolved[0].target};
+                      .related = lost->target};
         return ClipRetargetIssue::DependencyFailed;
     }
 

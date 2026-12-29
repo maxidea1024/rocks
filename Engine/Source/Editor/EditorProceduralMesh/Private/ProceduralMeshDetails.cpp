@@ -4,13 +4,13 @@
 
 #include "EditorProceduralMeshLog.h"
 #include "ProceduralMeshDetails.h"
-#include "ShellStaticMeshDialogs.h"
 #include "StaticMeshConversion.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/ShellNewAssetDialogs.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Localization/Loc.h>
@@ -43,8 +43,7 @@ constexpr TextLiteral CreateStaticMeshToolTipText =
 struct ConversionRow {
     ConversionRow(Allocator& allocatorIn, ObjectRegistry& registryIn,
                   const ObjectAccessContext& accessIn, ObjectHandle componentIn,
-                  const InspectorRowUi& uiIn,
-                  const SharedPtr<StaticMeshConversionDialogs>& dialogsIn) noexcept
+                  const InspectorRowUi& uiIn, const SharedPtr<NewAssetDialogs>& dialogsIn) noexcept
         : allocator(allocatorIn), registry(registryIn), access(accessIn), component(componentIn),
           ui(uiIn), dialogs(dialogsIn) {
     }
@@ -79,7 +78,7 @@ struct ConversionRow {
     ObjectAccessContext access;
     ObjectHandle component;
     InspectorRowUi ui;
-    SharedPtr<StaticMeshConversionDialogs> dialogs;
+    SharedPtr<NewAssetDialogs> dialogs;
 };
 
 Result<SharedPtr<ui::Element>> MakeConversionCell(Allocator& allocator,
@@ -136,7 +135,7 @@ Result<void> LayoutProceduralMesh(InspectorLayoutBuilder& layout) noexcept {
 
     // 보기를 닫아도 경로 대화 상자는 남을 수 있다. 저장할 에셋 세션의 allocator를 쓴다.
     Allocator& allocator = ui.assets.assets->Packages().Registry().ObjectAllocator();
-    auto dialogs = SharedPtr<ShellStaticMeshDialogs>::TryMake(
+    auto dialogs = SharedPtr<ShellNewAssetDialogs>::TryMake(
         allocator, allocator, *ui.assets.browsing, ui.shaper, ui.platform);
     if (!dialogs) {
         return Result<void>::Failure(dialogs.Error());

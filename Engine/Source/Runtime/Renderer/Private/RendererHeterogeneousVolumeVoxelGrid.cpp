@@ -803,6 +803,7 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         bound.compute = rasterize.compute;
         bound.slotMap = rasterize.slotMap;
         bound.resourceMap = rasterize.resourceMap.Get();
+        bound.textureSamplerSlots = rasterize.textureSamplerSlots.View();
         bound.constants = material->constants;
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             bound.constantSlots[stage] = rasterize.constantSlots[stage];

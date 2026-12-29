@@ -238,7 +238,7 @@ Sandbox(실행 파일)에 둔다. 엔진 층에는 SM3 셰이더와 그 타입�
      - `WithPlatformData(id, visit)`: lease가 있는 항목의 쿠킹 데이터와 bulk reader를 방문하는 동안 빌려 준다. 도구·self-test가 CPU 기준값을 만들 때 쓴다.
    - **Sandbox로 남는 것.**
      - 메모리 플랫폼 데이터 업로드(엔진 절차 텍스처·메모리 장면)는 에셋이 아니다. 그래서 캐시를 거치지 않고 옮긴 변환만 쓴다(`ScreenHost::AddTexture`).
-     - `CookedTextureLibrary`는 매니페스트의 텍스처 항목을 경로 순서로 `Acquire`하고, `Uploading` 이후 항목을 표시 목록에 더한다(`ScreenHost::AddCachedTexture`). 그 handle은 캐시 것이라 ScreenHost가 Retire하지 않는다. self-test 기준 데이터는 `WithPlatformData`로 읽는다.
+     - `CookedTextureLibrary`는 매니페스트의 텍스처 항목을 경로 순서로 `Acquire`하고, `Uploading` 이후 항목을 표시 목록에 더한다(`ScreenHost::AddCachedTexture`). 엔진 호스트는 사용자가 목록을 처음 넘길 때 요청한다. 요청한 텍스처는 전체가 상주해 스트리밍하지 않는다. 그 handle은 캐시 것이라 ScreenHost가 Retire하지 않는다. self-test 기준 데이터는 `WithPlatformData`로 읽는다.
      - ScreenHost는 거둔 통지를 표시 목록과 캐시에 함께 넘긴다.
      - 종료 hook `BeginShutdown`은 `TextureRenderCache::Shutdown` → `ScreenHost::BlockFrames` 순으로 부른다.
    - **한계.**

@@ -111,6 +111,11 @@ struct EditorShellArgs {
     // 30.4절 9 ST7e2, 프로젝트 인자와 함께 준다). 비면 그 검사를 하지 않는다. RunShell이 끝날
     // 때까지 산다.
     StringView selfTestType{};
+    // self-test가 함께 실을 Sparks 프로젝트의 기술자 경로다(`--self-test-scripts=<.rocksproject>` —
+    // Docs/Design/LevelScript 11.10절 "창 검사"). 그 프로젝트의 Editor 타깃 출력에서 컴파일된
+    // 프로그램을 읽고 파일은 바꾸지 않는다. 프로젝트 인자 없는 self-test에서만 쓴다. RunShell이
+    // 끝날 때까지 산다.
+    StringView selfTestScripts{};
     // 시작 때 열 레벨의 논리 경로다(`--level=/Game/Maps/Arena` — Docs/Design/RocksStrata 38장
     // STD204, UE 명령줄 맵 토큰). Load Level at Startup 설정보다 먼저 본다. 비면 설정을 따른다.
     // 사람 없는 실행·엔진 전용·게임 모듈을 붙이지 못한 실행은 Warning과 함께 무시한다. RunShell이

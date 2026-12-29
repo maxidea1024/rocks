@@ -52,6 +52,9 @@ struct RaySceneViewInstances {
     bool translucents = false;
     bool waters = false;
     bool subsurfaces = false;
+    // 이 view의 광선이 보는 불투명도 테이블의 내용의 지문이다. ApplyOpacity가 적는다. 테이블을 다른
+    // 텍스처 mip이나 다른 모양으로 다시 구하면 바뀐다. 처음 다 구한 것은 구획 기록이 알린다.
+    uint64 opacityContents = 0;
 };
 
 // 장면 하나의 광선 추적 인스턴스와 구획 테이블이다(Docs/Design/RayScene 4.2·4.3절, UE
@@ -82,7 +85,7 @@ public:
                         uint64 frame, RayHitBins* hitBins = nullptr) noexcept;
 
     // 이번 Update가 고른 마스크 구획과 투과 테이블을 요청한 반투명 구획의 기록에 테이블의 자리를
-    // 적는다. 오류: 할당 실패(기록은 그대로다).
+    // 적고, view마다 테이블 내용의 지문을 맞춘다. 오류: 할당 실패(기록은 그대로다).
     Result<void> ApplyOpacity(const RayOpacityCache& opacity) noexcept;
 
     Span<const RaySceneViewInstances> Views() const noexcept {
@@ -145,6 +148,7 @@ private:
                                 uint32 row, uint32 gpuRow) noexcept;
     Result<void> RequestHits(const RenderScene& scene, const RenderMaterialTable& materials,
                              RayHitBins& hitBins, uint32 row) noexcept;
+    void UpdateOpacityContents(const RayOpacityCache& opacity) noexcept;
     void FreeRecords(Row& row) noexcept;
 
     Array<Row> rows_;
@@ -160,6 +164,8 @@ private:
     // 지금 보는 행에서 고른 GPU Scene 행이다.
     Array<uint32> pickedRows_;
     uint64 update_ = 0;
+    // 지금까지 본 메시 테이블의 RayOpacitySlot::texturesSerial 가운데 가장 큰 것이다.
+    uint64 meshTexturesSerial_ = 0;
     // 이번 Update에 경로 추적 view가 있다. 반투명 구획의 머티리얼은 그때만 평가하고, 물의 구획은
     // 그때만 넣는다.
     bool pathTraced_ = false;

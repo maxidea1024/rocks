@@ -33,7 +33,8 @@ bool IsBefore(const TerrainFieldEntry& left, const TerrainFieldEntry& right) noe
 
 bool TerrainFieldEntry::operator==(const TerrainFieldEntry& other) const noexcept {
     // worldToLocal은 localToWorld에서 나온다.
-    return row == other.row && gpuRow == other.gpuRow && bounds.min == other.bounds.min &&
+    return row == other.row && gpuRow == other.gpuRow && inDistanceField == other.inDistanceField &&
+           hasCard == other.hasCard && bounds.min == other.bounds.min &&
            bounds.max == other.bounds.max && localToWorld == other.localToWorld &&
            subsectionQuads == other.subsectionQuads && subsections == other.subsections &&
            heightmap == other.heightmap && heightmapRevision == other.heightmapRevision &&
@@ -134,7 +135,8 @@ Result<void> TerrainFieldScene::UpdateRows(const RenderTerrainTable& table,
 bool TerrainFieldScene::MakeEntry(const RenderTerrainTable& table, uint32 row,
                                   TerrainFieldEntry& out) noexcept {
     const TerrainRenderDesc& desc = table.Desc(row);
-    if (!desc.visibleInMainPass || !desc.affectDistanceFieldLighting) {
+    if (!desc.visibleInMainPass ||
+        (!desc.affectDistanceFieldLighting && !desc.affectDynamicIndirectLighting)) {
         return false;
     }
 
@@ -145,6 +147,8 @@ bool TerrainFieldScene::MakeEntry(const RenderTerrainTable& table, uint32 row,
 
     out.row = row;
     out.gpuRow = table.GpuRow(row);
+    out.inDistanceField = desc.affectDistanceFieldLighting;
+    out.hasCard = desc.affectDynamicIndirectLighting;
     out.bounds = Box<double>(desc.bounds.origin - desc.bounds.boxExtent,
                              desc.bounds.origin + desc.bounds.boxExtent);
     out.localToWorld = desc.localToWorld;

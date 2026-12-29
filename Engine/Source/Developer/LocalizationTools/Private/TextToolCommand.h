@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CodeFormatMatch.h"
+
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -126,6 +128,12 @@ public:
         collectMetadata_ = true;
     }
 
+    // Collect 전에 부르면 `Format` 호출과 헤더의 상수도 읽는다(text-check 인자 대조 — 7.7절 (3a)).
+    // 빌드 규칙(`.Build.cs`)은 읽지 않는다.
+    void IncludeFormats() noexcept {
+        collectFormats_ = true;
+    }
+
     // Collect처럼 루트(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순)만 찾는다(코드는 읽지
     // 않는다 — 번역 파일만 다루는 text-accept·text-status). 오류: IO 실패(FailedAt)·할당 실패.
     Result<void> CollectRoots() noexcept;
@@ -205,6 +213,11 @@ public:
 
     Span<const TextToolInvariant> Invariants() const noexcept {
         return invariants_.View();
+    }
+
+    // 호출이나 상수가 있는 파일이다(걷기 순서 — IncludeFormats 뒤 Collect).
+    Span<const CodeFormatFile> Formats() const noexcept {
+        return formats_.View();
     }
 
     usize Modules() const noexcept {
@@ -321,6 +334,10 @@ private:
     // 규칙").
     TextDomainUse ModuleUse(StringView relative, StringView name, bool programs) const noexcept;
     Result<void> ScanFile(StringView path, StringView shown, usize domain) noexcept;
+    // text(shown의 내용)의 `Format` 호출과 상수를 읽어 formats_에 더한다. scan은 같은 text의
+    // 문구다.
+    Result<void> ScanFormats(StringView text, StringView shown, usize domain,
+                             const CodeTextScanResult& scan) noexcept;
     Result<void> ReadIdsFile(StringView path, StringView shown, StringView module) noexcept;
     // 모은 코드 문구 하나를 domain에 더하고 센다. shown은 진단에 적을 경로다.
     Result<void> AddText(TextSyncDomain& domain, const CodeTextValues& values, StringView shown,
@@ -382,6 +399,8 @@ private:
     bool walkCode_ = true;
     // 모듈 폴더의 귀속 파일도 읽는지다(IncludeMetadata).
     bool collectMetadata_ = false;
+    // `Format` 호출도 읽는지다(IncludeFormats).
+    bool collectFormats_ = false;
     Array<TextSyncRoot> roots_;
     // roots_ 안 프로젝트 루트의 자리다(없으면 IndexNone).
     usize projectRoot_ = IndexNone;
@@ -389,6 +408,7 @@ private:
     Array<Array<MetadataGatherModule>> metadataModules_;
     Array<String> pluginNames_;
     Array<TextToolInvariant> invariants_;
+    Array<CodeFormatFile> formats_;
     // 낸 언어 파일 진단(정렬 — FirstDiagnostic)이다.
     Array<String> shownDiagnostics_;
     Array<uint8> bytes_;

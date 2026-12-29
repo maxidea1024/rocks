@@ -58,6 +58,7 @@ void D3D12Device::InitializeComputeQueue() noexcept {
         return;
     }
 
+    computeFenceSource_.device = this;
     computeFenceSource_.fence = fence.Get();
     computeFenceSource_.event = computeWatcherEvent_;
     computeQueue_ = Move(queue);
@@ -140,7 +141,7 @@ Result<uint32> D3D12Device::PickComputeAllocator() noexcept {
     const uint64 completed = computeFence_->GetCompletedValue();
     if (completed == D3D12FenceSource::RemovedFenceValue) {
         computeTimeline_.MarkLost();
-        timeline_.MarkLost();
+        DetectRemovedFence();
         return Result<uint32>::Failure(ErrorCode::Destroyed);
     }
 
@@ -203,7 +204,7 @@ Result<void> D3D12Device::WaitComputeOwner(uint64 value) noexcept {
     const uint64 completed = computeFence_->GetCompletedValue();
     if (completed == D3D12FenceSource::RemovedFenceValue) {
         computeTimeline_.MarkLost();
-        timeline_.MarkLost();
+        DetectRemovedFence();
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 

@@ -38,9 +38,10 @@ constexpr usize StallTextBytes = 1024;
 
 } // namespace
 
-// Retire 하나의 fence 통지 문맥이다. 통지가 끝나면 스스로 해제한다.
-struct RenderLane::RetireWait {
+// Retire나 업로드 제출 하나의 fence 통지 문맥이다. 통지가 끝나면 스스로 해제한다.
+struct RenderLane::CompletionWait {
     RenderLane* lane = nullptr;
+    InboxKind kind = InboxKind::RetireCompleted;
     RenderHandle handle;
 };
 
@@ -750,9 +751,12 @@ void RenderLane::PushInbox(const InboxItem& item) noexcept {
     }
 
     if (wake && config_.mode == RenderLaneMode::Thread) {
-        // 실패(종료 중)는 무시한다. Stop이 남은 통지를 게임 lane에서 처리한다.
-        auto posted = PostLaneTask([this]() noexcept { ProcessInbox(); });
-        (void)posted;
+        if (!PostLaneTask([this]() noexcept { ProcessInbox(); })) {
+            // 종료 중이면 Stop이 남은 통지를 게임 lane에서 처리한다. 메모리가 모자란 것이면 다음
+            // 통지나 lane 작업이 함께 처리한다. 깨운 것으로 적어 두면 다음 통지도 깨우지 않는다.
+            platform::LockGuard lock(inboxGate_);
+            wakePending_ = false;
+        }
     }
 
     // Inline 모드에서 기다리는 게임 lane을 깨워 통지를 처리하게 한다.
@@ -768,7 +772,6 @@ void RenderLane::ProcessInbox() noexcept {
         return;
     }
 
-    bool reclaimed = false;
     for (;;) {
         InboxItem batch[InboxBatch];
         usize count = 0;
@@ -794,10 +797,8 @@ void RenderLane::ProcessInbox() noexcept {
         }
 
         // fence가 끝난 회수 대기 자원을 먼저 지운 뒤 통지한다(ResourceRetired는 해제 뒤다).
-        if (!reclaimed) {
-            device_.ReclaimCompleted();
-            reclaimed = true;
-        }
+        // 묶음마다 한다. 앞 묶음을 처리하는 동안 끝난 fence의 통지는 앞의 회수가 보지 못했다.
+        device_.ReclaimCompleted();
 
         for (usize index = 0; index < count; ++index) {
             const InboxItem& item = batch[index];
@@ -805,6 +806,11 @@ void RenderLane::ProcessInbox() noexcept {
             notice.error = item.error;
             if (item.kind == InboxKind::ReadbackCompleted) {
                 FinishReadback(item.frame, item.error);
+                continue;
+            }
+
+            if (item.kind == InboxKind::UploadsCompleted) {
+                // 위의 ReclaimCompleted가 할 일을 마쳤다.
                 continue;
             }
 
@@ -895,20 +901,24 @@ void RenderLane::RetireOnDevice(RenderHandle handle,
     // 장치 Retire 또는 Retire 대행자(풀 반납, 결정 R15)로 넘긴다.
     ReleaseRetiredResource(device_, handle, retired);
 
+    // lane 작업 사이에는 기록 중인 프레임이 없으므로 장치 내부 last-use는 지금까지의 마지막 제출
+    // 이하다. 그 지점이 끝나면 장치가 해제할 수 있다.
+    NotifyWhenComplete(InboxKind::RetireCompleted, handle);
+}
+
+void RenderLane::NotifyWhenComplete(InboxKind kind, RenderHandle handle) noexcept {
     {
         platform::LockGuard lock(gate_);
         ++outstandingNotifies_;
     }
 
-    // lane 작업 사이에는 기록 중인 프레임이 없으므로 장치 내부 last-use는 지금까지의 마지막 제출
-    // 이하다. 그 지점이 끝나면 장치가 해제할 수 있다.
     const graphics::GpuFencePoint point = device_.LastSubmittedFence();
-    auto memory = allocator_.Allocate(sizeof(RetireWait), alignof(RetireWait));
+    auto memory = allocator_.Allocate(sizeof(CompletionWait), alignof(CompletionWait));
     if (!memory) {
         // 통지 문맥을 만들 수 없다. 이 lane에서 GPU 완료를 기다린 뒤 끝낸다.
         auto waited = device_.WaitFence(point);
         InboxItem item;
-        item.kind = InboxKind::RetireCompleted;
+        item.kind = kind;
         item.error = waited ? ErrorCode::None : waited.Error();
         item.handle = handle;
         PushInbox(item);
@@ -918,20 +928,21 @@ void RenderLane::RetireOnDevice(RenderHandle handle,
         return;
     }
 
-    auto* wait = ConstructAt<RetireWait>(memory.Value());
+    auto* wait = ConstructAt<CompletionWait>(memory.Value());
     wait->lane = this;
+    wait->kind = kind;
     wait->handle = handle;
-    auto notified = device_.NotifyFence(point, &RenderLane::OnRetireFence, wait);
+    auto notified = device_.NotifyFence(point, &RenderLane::OnCompletionFence, wait);
     if (!notified) {
-        OnRetireFence(notified.Error(), wait);
+        OnCompletionFence(notified.Error(), wait);
     }
 }
 
-void RenderLane::OnRetireFence(ErrorCode result, void* context) noexcept {
-    auto* wait = static_cast<RetireWait*>(context);
+void RenderLane::OnCompletionFence(ErrorCode result, void* context) noexcept {
+    auto* wait = static_cast<CompletionWait*>(context);
     RenderLane& lane = *wait->lane;
     InboxItem item;
-    item.kind = InboxKind::RetireCompleted;
+    item.kind = wait->kind;
     item.error = result;
     item.handle = wait->handle;
     static_assert(IsTriviallyDestructibleV<RemovePointerT<decltype(wait)>>);
@@ -988,6 +999,23 @@ Result<void> RenderLane::UpdateTextureRegion(RenderHandle texture, uint32 mipLev
     update.rowPitch = sourceRowPitch;
     update.data = Move(pixels);
     return PostResource(Move(update), &ApplyContentUpdate);
+}
+
+Result<void> RenderLane::SubmitUploads() noexcept {
+    return PostLaneTask([this]() noexcept {
+        ProcessInbox();
+        // 소유권을 놓은 뒤(종료)의 작업은 할 일이 없다. 종료가 WaitIdle로 모두 끝낸다.
+        if (!laneOwnsDevice_) {
+            return;
+        }
+
+        if (auto submitted = device_.SubmitUploads(); !submitted) {
+            RecordFailure(submitted.Error());
+            return;
+        }
+
+        NotifyWhenComplete(InboxKind::UploadsCompleted, RenderHandle{});
+    });
 }
 
 Result<uint64> RenderLane::RequestReadback(RenderHandle texture, uint64 tag, uint32 mipLevel,

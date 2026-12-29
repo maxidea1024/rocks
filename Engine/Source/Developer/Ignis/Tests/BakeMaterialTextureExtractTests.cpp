@@ -142,8 +142,9 @@ bool MakeEmptyTexture(Fixture& fixture, AssetId id, StringView path) noexcept {
 }
 
 // 텍스처 파라미터 표본 count개(uv·파라미터가 같고 샘플러 출처만 다르다)를 더해 BaseColor에 잇는
-// 머티리얼이다. 기본 텍스처는 DefaultTextureId다.
-Result<void> BuildTextureGraph(Fixture& fixture, TestMaterialGraph& graph, uint32 count) noexcept {
+// 머티리얼이다. 기본 텍스처는 DefaultTextureId다. 표본은 모두 mipMode로 mip을 고른다.
+Result<void> BuildTextureGraph(Fixture& fixture, TestMaterialGraph& graph, uint32 count,
+                               material::TextureMipValueMode mipMode) noexcept {
     auto name = fixture.set.Registry().Names()->TryIntern("Surface");
     if (!name) {
         return Result<void>::Failure(name.Error());
@@ -158,6 +159,8 @@ Result<void> BuildTextureGraph(Fixture& fixture, TestMaterialGraph& graph, uint3
         sample.parameterName = name.Value();
         sample.parameterId = SurfaceParameterId;
         sample.samplerSource = Sources[index];
+        sample.mipValueMode = mipMode;
+        sample.constMipValue = mipMode == material::TextureMipValueMode::None ? -1 : 1;
         if (auto added =
                 graph.Add(TestMaterialNode(index), "Material.TextureSampleParameter2D", sample);
             !added) {
@@ -183,11 +186,13 @@ Result<void> BuildTextureGraph(Fixture& fixture, TestMaterialGraph& graph, uint3
 }
 
 // 텍스처 파라미터 머티리얼을 만들고 그래프 참조를 맞춘다(저장이 하는 일).
-bool MakeTextureMaterial(Fixture& fixture, uint32 samples) noexcept {
+bool MakeTextureMaterial(
+    Fixture& fixture, uint32 samples,
+    material::TextureMipValueMode mipMode = material::TextureMipValueMode::None) noexcept {
     if (!MakeEmptyTexture(fixture, DefaultTextureId, "/Game/Ignis/T_Default") ||
         !MakeTestMaterial(fixture.set, RootId, "/Game/Ignis/M_Textured",
                           [&](TestMaterialGraph& graph, Material&) noexcept {
-                              return BuildTextureGraph(fixture, graph, samples);
+                              return BuildTextureGraph(fixture, graph, samples, mipMode);
                           })) {
         return false;
     }
@@ -483,6 +488,10 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         CookedShape,
         MissingBulk,
     };
+    // 정한 mip을 읽는 표본은 텍스처의 크기도 묻는다. 텍스처가 잘못이면 크기가 0이라는 진단을 따로
+    // 내지 않고 같은 진단 하나만 낸다.
+    constexpr material::TextureMipValueMode MipModes[] = {material::TextureMipValueMode::None,
+                                                          material::TextureMipValueMode::MipLevel};
     const struct {
         Case which;
         uint64 detail;
@@ -496,62 +505,67 @@ TEST(BakeMaterialTextureExtract_Diagnostics) {
         // 검사는 byte를 읽지 않으므로 없는 bulk는 표면 단계가 빌드하다 안다(이유 3, 원인 있음).
         {Case::MissingBulk,
          CannotBuild | (static_cast<uint64>(AssetDiagnosticCode::InvalidSource) << CauseShift)}};
-    for (const auto& item : cases) {
-        Fixture fixture;
-        REQUIRE(fixture.ready);
-        REQUIRE(fixture.Build());
-        const bool cube = item.which == Case::OtherClass || item.which == Case::CookedShape;
-        const Array<LinearColor> texels = MakeTexels(fixture.env.allocator, cube ? CubeSlices : 1);
-        BakeTestTextureSpec spec = PlaneSpec("/Game/Ignis/T_Override", texels);
-        // CookedShape는 Texture2D 에셋에 cube 쿠킹 데이터를 둔 것이다(손상된 에셋).
-        spec.cube = cube;
-        spec.plainTexture2D = item.which != Case::OtherClass;
-        spec.cooked = item.which == Case::CookedShape;
-        AssetId texture = EmptyTextureId;
-        if (item.which == Case::Empty) {
-            REQUIRE(MakeEmptyTexture(fixture, EmptyTextureId, "/Game/Ignis/T_Empty"));
-        } else if (item.which == Case::RenderTarget) {
-            auto path = ParseLogicalPath(fixture.env.allocator, "/Game/Ignis/RT_Override");
-            REQUIRE((path &&
-                     fixture.set.Create(path.Value(), GeneratedType<RenderTargetTexture2D>::Id(),
-                                        EmptyTextureId)));
-        } else {
-            auto made = MakeBakeTestTexture(fixture.set, Seed, spec);
-            REQUIRE(static_cast<bool>(made));
-            texture = made.Value();
-        }
+    for (const material::TextureMipValueMode mipMode : MipModes) {
+        for (const auto& item : cases) {
+            Fixture fixture;
+            REQUIRE(fixture.ready);
+            REQUIRE(fixture.Build());
+            const bool cube = item.which == Case::OtherClass || item.which == Case::CookedShape;
+            const Array<LinearColor> texels =
+                MakeTexels(fixture.env.allocator, cube ? CubeSlices : 1);
+            BakeTestTextureSpec spec = PlaneSpec("/Game/Ignis/T_Override", texels);
+            // CookedShape는 Texture2D 에셋에 cube 쿠킹 데이터를 둔 것이다(손상된 에셋).
+            spec.cube = cube;
+            spec.plainTexture2D = item.which != Case::OtherClass;
+            spec.cooked = item.which == Case::CookedShape;
+            AssetId texture = EmptyTextureId;
+            if (item.which == Case::Empty) {
+                REQUIRE(MakeEmptyTexture(fixture, EmptyTextureId, "/Game/Ignis/T_Empty"));
+            } else if (item.which == Case::RenderTarget) {
+                auto path = ParseLogicalPath(fixture.env.allocator, "/Game/Ignis/RT_Override");
+                REQUIRE((path && fixture.set.Create(path.Value(),
+                                                    GeneratedType<RenderTargetTexture2D>::Id(),
+                                                    EmptyTextureId)));
+            } else {
+                auto made = MakeBakeTestTexture(fixture.set, Seed, spec);
+                REQUIRE(static_cast<bool>(made));
+                texture = made.Value();
+            }
 
-        if (item.which == Case::MissingBulk) {
-            REQUIRE(EditTexture(fixture, texture, [](Texture& value) noexcept {
-                value.source.bulk.bulkId += UnknownBulkOffset;
-                return true;
-            }));
-        }
+            if (item.which == Case::MissingBulk) {
+                REQUIRE(EditTexture(fixture, texture, [](Texture& value) noexcept {
+                    value.source.bulk.bulkId += UnknownBulkOffset;
+                    return true;
+                }));
+            }
 
-        REQUIRE(MakeTextureMaterial(fixture, 1));
-        REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_First", texture));
-        REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
-        BakeExtractResult result;
-        REQUIRE(fixture.Extract(result).IsOk());
-        PrintDiagnostics(result);
-        CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 0);
-        const bool failed = item.detail != 0;
-        CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTextureMissing) == (failed ? 1u : 0u));
-        // 원본이 없다는 경고는 차원이 어긋난 쿠킹 데이터에도 그대로 나온다(둘 다 에셋의 문제다).
-        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) ==
-              (item.which == Case::CookedShape ? 1u : 0u));
-        // 막힌 추출에는 표면이 없다.
-        CHECK(result.scene.materialSurfaces.IsEmpty() == failed);
-        if (!failed) {
-            continue;
-        }
+            REQUIRE(MakeTextureMaterial(fixture, 1, mipMode));
+            REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_First", texture));
+            REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
+            BakeExtractResult result;
+            REQUIRE(fixture.Extract(result).IsOk());
+            PrintDiagnostics(result);
+            CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 0);
+            const bool failed = item.detail != 0;
+            CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTextureMissing) ==
+                  (failed ? 1u : 0u));
+            // 원본이 없다는 경고는 차원이 어긋난 쿠킹 데이터에도 그대로 나온다(둘 다 에셋의
+            // 문제다).
+            CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) ==
+                  (item.which == Case::CookedShape ? 1u : 0u));
+            // 막힌 추출에는 표면이 없다.
+            CHECK(result.scene.materialSurfaces.IsEmpty() == failed);
+            if (!failed) {
+                continue;
+            }
 
-        const BakeDiagnostic* diagnostic =
-            FindFor(result, IgnisDiagnosticCode::MaterialTextureMissing, FirstInstanceId);
-        REQUIRE(diagnostic != nullptr);
-        CHECK(diagnostic->detail == item.detail);
-        CHECK(diagnostic->severity == IgnisDiagnosticSeverity::Error);
-        CHECK(diagnostic->node == TestMaterialNode(0));
+            const BakeDiagnostic* diagnostic =
+                FindFor(result, IgnisDiagnosticCode::MaterialTextureMissing, FirstInstanceId);
+            REQUIRE(diagnostic != nullptr);
+            CHECK(diagnostic->detail == item.detail);
+            CHECK(diagnostic->severity == IgnisDiagnosticSeverity::Error);
+            CHECK(diagnostic->node == TestMaterialNode(0));
+        }
     }
 }
 

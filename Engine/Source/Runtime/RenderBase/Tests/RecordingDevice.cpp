@@ -25,7 +25,8 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
       retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
-      timestamps_(allocator), timestampPool_(allocator) {
+      mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
+      timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
     tickSource_.pool = &timestampPool_;
     // compute 그룹 수 한도는 D3D12와 같은 축별 65535다(SetComputeGroupLimit로 바꾼다).
@@ -44,6 +45,10 @@ TimestampReadState RecordingDevice::TickSource::ReadTimestamps(TimestampRange ra
 }
 
 Result<StagingMemory> RecordingDevice::CpuStaging::CreateStaging(uint64 bytes) noexcept {
+    if (createError != ErrorCode::None) {
+        return Result<StagingMemory>::Failure(createError);
+    }
+
     auto memory = allocator->Allocate(static_cast<usize>(bytes), 16);
     if (!memory) {
         return Result<StagingMemory>::Failure(memory.Error());
@@ -63,6 +68,8 @@ void RecordingDevice::CpuStaging::DestroyStaging(const StagingMemory& memory) no
 // 제출 하나를 만든다(시험이 완료를 미루면 Complete까지 끝나지 않는다).
 uint64 RecordingDevice::SubmitInternal() noexcept {
     const uint64 value = ++fenceValue_;
+    // 실제 backend처럼, 앞서 기록한 staging 업로드는 다음 제출의 fence 뒤에 돌아간다.
+    staging_.AssignPending(value);
     timeline_.Submitted(value, nullptr);
     bool hold = false;
     {
@@ -213,15 +220,69 @@ Result<StagingBuffer> RecordingDevice::AcquireStaging(uint64 bytes) noexcept {
 Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                                        StagingHandle staging,
                                                        uint64 offset) noexcept {
-    (void)offset;
-    if (!textures_.IsValid(texture.slot) || !staging_.Find(staging)) {
+    if (stagingUploadError_ != ErrorCode::None) {
+        return Result<void>::Failure(stagingUploadError_);
+    }
+
+    const TextureState* target = textures_.Find(texture.slot);
+    auto memory = staging_.Find(staging);
+    if (target == nullptr || !memory) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 실제 backend와 같은 범위 검사다.
+    const uint64 size = TextureMipBytes(target->desc, mipLevel);
+    if (mipLevel >= target->desc.mipLevels || size == 0 || offset > memory.Value().size ||
+        size > memory.Value().size - offset) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint8* data = memory.Value().data + offset;
+    const uint32 crc =
+        size <= HashedUploadBytes ? Crc32(Span<const uint8>(data, static_cast<usize>(size))) : 0u;
+    auto pushed = stagingUploads_.TryPushBack(
+        StagingUpload{texture, mipLevel, offset, size, data[0], data[size - 1], crc});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
     }
 
     auto marked = staging_.MarkPending(staging);
     pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, mipLevel);
     return marked;
+}
+
+Result<void> RecordingDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                              TextureHandle source, uint32 sourceMip,
+                                              uint32 mipCount) noexcept {
+    if (copyTextureMipsError_ != ErrorCode::None) {
+        return Result<void>::Failure(copyTextureMipsError_);
+    }
+
+    const TextureState* to = textures_.Find(destination.slot);
+    const TextureState* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(to->desc, destinationMip, from->desc, sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    auto pushed =
+        mipCopies_.TryPushBack(MipCopy{destination, destinationMip, source, sourceMip, mipCount});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    pendingUpload_ = true;
+    Record(Op::CopyTextureMips, mipCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 Result<void> RecordingDevice::UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -271,12 +332,10 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, u
         return Result<ReadbackRequest>::Failure(readbackError_);
     }
 
-    // 앞서 기록한 staging 업로드도 이 제출의 fence 뒤에 돌아간다.
     Record(Op::RequestReadback);
     lastReadbackMip_ = mipLevel;
     lastReadbackLayer_ = layer;
     const uint64 value = SubmitInternal();
-    staging_.AssignPending(value);
     Readback readback;
     readback.fenceValue = value;
     readback.bytes = ReadbackBytes(target, mipLevel);
@@ -967,11 +1026,26 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(owner.Error());
     }
 
+    if (createTextureEntered_ != nullptr) {
+        platform::ManualResetEvent& entered = *createTextureEntered_;
+        platform::ManualResetEvent& open = *createTextureOpen_;
+        createTextureEntered_ = nullptr;
+        createTextureOpen_ = nullptr;
+        entered.Signal();
+        (void)open.Wait();
+    }
+
     if (createTextureError_ != ErrorCode::None) {
         return Result<TextureHandle>::Failure(createTextureError_);
     }
 
+    // 나중에 채우는 텍스처에 초기 픽셀을 주는 것은 모든 장치가 거부한다.
+    if (desc.deferredContents && !pixels.IsEmpty()) {
+        return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     TextureState state;
+    state.desc = desc;
     const uint32 mipLevels =
         desc.mipLevels == 0 || desc.mipLevels > MaxTrackedMips ? 1u : desc.mipLevels;
     const uint32 slices = TextureSliceCount(desc) == 0 ? 1u : TextureSliceCount(desc);
@@ -1379,6 +1453,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     pendingSplits_.Clear();
     pendingUpload_ = false;
     const uint64 value = ++fenceValue_;
+    staging_.AssignPending(value);
     for (Retired& entry : retired_) {
         if (entry.pending) {
             entry.pending = false;
@@ -1952,6 +2027,12 @@ void RecordingDevice::ReclaimCompleted() noexcept {
             (void)removed;
             ++reclaimed_;
         }
+    }
+
+    if (completeAfterReclaim_ != 0) {
+        const uint64 value = completeAfterReclaim_;
+        completeAfterReclaim_ = 0;
+        Complete(value);
     }
 }
 

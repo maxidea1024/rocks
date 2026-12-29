@@ -949,6 +949,121 @@ TEST(RenderHandleTable_ReserveBindRetireRemove) {
     CHECK(table.Remove(failed.Value()).Error() == ErrorCode::InvalidArgument);
 }
 
+// mip 전송의 게시(TextureStreaming 5.6절): handle은 그대로이고 가리키는 장치 텍스처만 바뀐다.
+TEST(RenderHandleTable_ExchangeTextureKeepsTheHandle) {
+    SystemAllocator allocator;
+    RenderHandleTable table(allocator);
+    const graphics::TextureHandle first{SlotHandle{3, 1}};
+    const graphics::TextureHandle second{SlotHandle{4, 1}};
+    auto handle = table.Reserve(RenderResourceKind::Texture);
+    REQUIRE(handle);
+    // 아직 이어지지 않은 handle은 바꿀 것이 없다.
+    CHECK(table.ExchangeTexture(handle.Value(), second).Error() == ErrorCode::NotFound);
+    REQUIRE(table.BindTexture(handle.Value(), first));
+
+    auto exchanged = table.ExchangeTexture(handle.Value(), second);
+    REQUIRE(exchanged);
+    CHECK(exchanged.Value() == first);
+    CHECK(table.Texture(handle.Value()).Value() == second);
+    CHECK(table.State(handle.Value()).Value() == RenderResourceState::Ready);
+
+    // null 텍스처는 받지 않고 지금 것을 지킨다.
+    CHECK(table.ExchangeTexture(handle.Value(), graphics::TextureHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(table.Texture(handle.Value()).Value() == second);
+
+    // Retire는 바꾼 뒤의 텍스처를 넘긴다.
+    auto retired = table.BeginRetire(handle.Value());
+    REQUIRE(retired);
+    CHECK(retired.Value().device == second.slot);
+    CHECK(table.ExchangeTexture(handle.Value(), first).Error() == ErrorCode::ShuttingDown);
+    REQUIRE(table.Remove(handle.Value()));
+    CHECK(table.ExchangeTexture(handle.Value(), first).Error() == ErrorCode::StaleHandle);
+}
+
+// 기록이 옛 텍스처를 쓰는 동안(lease)에는 바꾸지 않고, 놓은 뒤에는 바꾼다.
+TEST(RenderHandleTable_ExchangeTextureWaitsForLeases) {
+    SystemAllocator allocator;
+    RenderHandleTable table(allocator);
+    const graphics::TextureHandle first{SlotHandle{3, 1}};
+    const graphics::TextureHandle second{SlotHandle{4, 1}};
+    auto handle = table.Reserve(RenderResourceKind::Texture);
+    REQUIRE(handle);
+    REQUIRE(table.BindTexture(handle.Value(), first));
+    auto lease = table.AcquireLease(handle.Value(), RenderResourceKind::Texture);
+    REQUIRE(lease);
+    CHECK(table.ExchangeTexture(handle.Value(), second).Error() == ErrorCode::Busy);
+    CHECK(table.Texture(handle.Value()).Value() == first);
+    table.ReleaseLease(lease.Value());
+    CHECK(table.ExchangeTexture(handle.Value(), second));
+    // 새 lease는 새 텍스처를 준다.
+    auto next = table.AcquireLease(handle.Value(), RenderResourceKind::Texture);
+    REQUIRE(next);
+    CHECK(next.Value().device == second.slot);
+    table.ReleaseLease(next.Value());
+}
+
+// 다른 종류의 handle과 장치 텍스처의 소유자가 따로 있는 handle은 바꾸지 않는다.
+TEST(RenderHandleTable_ExchangeTextureRejectsForeignOwners) {
+    struct Sink final : RenderRetireSink {
+        void OnRenderRetire(RenderHandle, RenderResourceKind, SlotHandle,
+                            graphics::GpuFencePoint) noexcept override {
+        }
+    };
+
+    SystemAllocator allocator;
+    RenderHandleTable table(allocator);
+    const graphics::TextureHandle first{SlotHandle{3, 1}};
+    const graphics::TextureHandle second{SlotHandle{4, 1}};
+    auto buffer = table.Reserve(RenderResourceKind::Buffer);
+    REQUIRE(buffer);
+    REQUIRE(table.BindBuffer(buffer.Value(), graphics::BufferHandle{SlotHandle{5, 1}}));
+    CHECK(table.ExchangeTexture(buffer.Value(), second).Error() == ErrorCode::TypeMismatch);
+
+    Sink sink;
+    auto pooled = table.Reserve(RenderResourceKind::Texture);
+    REQUIRE(pooled);
+    REQUIRE(table.BindTexture(pooled.Value(), first, &sink));
+    CHECK(table.ExchangeTexture(pooled.Value(), second).Error() == ErrorCode::InvalidArgument);
+    CHECK(table.Texture(pooled.Value()).Value() == first);
+    table.DetachRetireSink(pooled.Value(), &sink);
+    CHECK(table.ExchangeTexture(pooled.Value(), second));
+}
+
+// 시험 장치의 mip 복사도 장치 규칙을 따른다(전송 시험의 기반).
+TEST(RecordingDevice_CopyTextureMipsFollowsDeviceRules) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    graphics::TextureDesc desc;
+    desc.width = 8;
+    desc.height = 8;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    desc.mipLevels = 4;
+    desc.deferredContents = true;
+    const uint8 pixels[4] = {};
+    CHECK(device.CreateTexture(desc, Span<const uint8>(pixels, sizeof(pixels))).Error() ==
+          ErrorCode::InvalidArgument);
+    auto large = device.CreateTexture(desc, {});
+    desc.width = 4;
+    desc.height = 4;
+    desc.mipLevels = 3;
+    auto small = device.CreateTexture(desc, {});
+    REQUIRE(large && small);
+    REQUIRE(device.CopyTextureMips(large.Value(), 1, small.Value(), 0, 3));
+    REQUIRE(device.MipCopies().Size() == 1);
+    CHECK(device.MipCopies()[0].destination == large.Value());
+    CHECK(device.MipCopies()[0].source == small.Value());
+    CHECK(device.MipCopies()[0].destinationMip == 1 && device.MipCopies()[0].mipCount == 3);
+    CHECK(device.CopyTextureMips(large.Value(), 0, small.Value(), 0, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(device.CopyTextureMips(large.Value(), 0, large.Value(), 0, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    device.Retire(small.Value());
+    CHECK(device.CopyTextureMips(large.Value(), 1, small.Value(), 0, 3).Error() ==
+          ErrorCode::StaleHandle);
+    CHECK(device.MipCopies().Size() == 1);
+}
+
 TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
     SystemAllocator allocator;
     RecordingDevice device(allocator);

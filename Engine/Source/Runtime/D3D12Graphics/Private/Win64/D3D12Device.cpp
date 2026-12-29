@@ -212,6 +212,7 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     if (watcherEvent_ == nullptr) {
         return Fail("CreateEventW (watcher)", HRESULT_FROM_WIN32(GetLastError()));
     }
+    fenceSource_.device = this;
     fenceSource_.fence = fence_.Get();
     fenceSource_.event = watcherEvent_;
     auto watching = timeline_.StartWatcher(fenceSource_, "D3D12Fence");
@@ -632,6 +633,33 @@ void D3D12Device::DetectLost(HRESULT failure) noexcept {
     }
 }
 
+void D3D12Device::DetectRemovedFence() noexcept {
+    DetectLost(DXGI_ERROR_DEVICE_REMOVED);
+}
+
+bool D3D12FenceSource::WaitSubmission(uint64 value, void* token) noexcept {
+    (void)token;
+    uint64 completed = fence->GetCompletedValue();
+    if (completed != RemovedFenceValue && completed < value) {
+        const HRESULT requested = fence->SetEventOnCompletion(value, event);
+        if (FAILED(requested)) {
+            device->DetectLost(requested);
+            return false;
+        }
+
+        WaitForSingleObject(event, INFINITE);
+        completed = fence->GetCompletedValue();
+    }
+
+    if (completed == RemovedFenceValue) {
+        // 다른 스레드는 타임라인의 손실만 보고 돌아설 수 있다. 이유는 여기서 남긴다.
+        device->DetectRemovedFence();
+        return false;
+    }
+
+    return true;
+}
+
 // DeviceCreateReport를 채운다(생성 실패, CreateD3D12Device가 부른다).
 void D3D12Device::FillReport(ErrorCode code, DeviceCreateReport& report) const noexcept {
     report = DeviceCreateReport{};
@@ -666,7 +694,7 @@ Result<uint64> D3D12Device::SignalQueue() noexcept {
 void D3D12Device::PublishObserved() noexcept {
     const uint64 completed = fence_->GetCompletedValue();
     if (completed == D3D12FenceSource::RemovedFenceValue) {
-        timeline_.MarkLost();
+        DetectRemovedFence();
         return;
     }
     timeline_.Publish(completed);
@@ -690,7 +718,7 @@ Result<uint32> D3D12Device::AddCommandAllocator() noexcept {
 Result<uint32> D3D12Device::PickCommandAllocator() noexcept {
     const uint64 completed = fence_->GetCompletedValue();
     if (completed == D3D12FenceSource::RemovedFenceValue) {
-        timeline_.MarkLost();
+        DetectRemovedFence();
         return Result<uint32>::Failure(ErrorCode::Destroyed);
     }
     uint32 oldest = NumericLimits<uint32>::Max();

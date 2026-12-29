@@ -6,6 +6,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <MaterialCook/MaterialInstanceParameterWrite.h>

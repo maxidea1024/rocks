@@ -62,6 +62,8 @@ public:
         // 값은 LastTextureSampler()다.
         SetTextureSampler,
         UploadFromStaging,
+        // value는 MipCopies()의 순번이다.
+        CopyTextureMips,
         RequestReadback,
         WriteTimestamp,
         PushMarker,
@@ -495,6 +497,12 @@ public:
     void Retire(graphics::ShaderHandle shader) noexcept override;
     void Retire(graphics::SwapChainHandle swapChain) noexcept override;
     void ReclaimCompleted() noexcept override;
+    // 다음 ReclaimCompleted가 거둔 직후 value까지의 제출을 끝낸다. 회수하는 도중에 끝난 fence를
+    // 흉내 낸다. 장치 소유 스레드가 회수하지 않는 동안 부른다.
+    void CompleteAfterNextReclaim(uint64 value) noexcept {
+        completeAfterReclaim_ = value;
+    }
+
     Result<void> WaitIdle() noexcept override;
     Result<void> UpdateBuffer(graphics::BufferHandle buffer, uint64 offset,
                               Span<const uint8> data) noexcept override;
@@ -510,6 +518,9 @@ public:
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(graphics::TextureHandle destination, uint32 destinationMip,
+                                 graphics::TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(graphics::TextureHandle texture, uint32 mipLevel,
                                           graphics::StagingHandle staging,
                                           uint64 offset) noexcept override;
@@ -526,6 +537,49 @@ public:
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 받아들인 CopyTextureMips 하나다(부른 순서).
+    struct MipCopy {
+        graphics::TextureHandle destination;
+        uint32 destinationMip = 0;
+        graphics::TextureHandle source;
+        uint32 sourceMip = 0;
+        uint32 mipCount = 0;
+    };
+
+    Span<const MipCopy> MipCopies() const noexcept {
+        return mipCopies_.View();
+    }
+
+    // 받아들인 UploadTextureFromStaging 하나다(부른 순서). 첫 byte와 마지막 byte로 무엇을 올렸는지
+    // 확인한다.
+    struct StagingUpload {
+        graphics::TextureHandle texture;
+        uint32 mipLevel = 0;
+        uint64 offset = 0;
+        uint64 size = 0;
+        uint8 firstByte = 0;
+        uint8 lastByte = 0;
+        // 올린 byte의 CRC-32다. HashedUploadBytes보다 크면 0이다(큰 시험이 느려지지 않게).
+        uint32 crc = 0;
+    };
+
+    static constexpr uint64 HashedUploadBytes = 65536;
+
+    Span<const StagingUpload> StagingUploads() const noexcept {
+        return stagingUploads_.View();
+    }
+
+    // 살아 있는(Retire하지 않은) 텍스처의 설정이다. 모르는 handle은 null이다.
+    const graphics::TextureDesc* TextureDescOf(graphics::TextureHandle texture) const noexcept {
+        const TextureState* state = textures_.Find(texture.slot);
+        return state != nullptr ? &state->desc : nullptr;
+    }
+
+    // 살아 있는 텍스처와 view의 수다(누수 시험).
+    usize LiveTextures() const noexcept {
+        return textures_.Size();
+    }
 
     // 마지막 RequestReadback의 mip과 layer다(시험이 lane 전달을 확인한다).
     uint32 LastReadbackMip() const noexcept {
@@ -675,6 +729,30 @@ public:
     // 부른다.
     void SetCreateTextureError(ErrorCode error) noexcept {
         createTextureError_ = error;
+    }
+
+    // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
+    // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
+    // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
+    void HoldNextCreateTexture(platform::ManualResetEvent& entered,
+                               platform::ManualResetEvent& open) noexcept {
+        createTextureEntered_ = &entered;
+        createTextureOpen_ = &open;
+    }
+
+    // None이 아니면 UploadTextureFromStaging·CopyTextureMips가 이 오류로 실패하고 아무것도 쌓지
+    // 않는다(텍스처를 채우다 실패하는 경로 시험). 장치를 쓰기 전에 부른다.
+    void SetStagingUploadError(ErrorCode error) noexcept {
+        stagingUploadError_ = error;
+    }
+
+    // None이 아니면 AcquireStaging이 새 staging을 만들 때 이 오류로 실패한다(메모리 부족 시험).
+    void SetCreateStagingError(ErrorCode error) noexcept {
+        stagingSource_.createError = error;
+    }
+
+    void SetCopyTextureMipsError(ErrorCode error) noexcept {
+        copyTextureMipsError_ = error;
     }
 
     // None이 아니면 ClearRenderTexture가 이 오류로 실패한다(처음 내용을 지우지 못하는 경로 시험).
@@ -864,6 +942,8 @@ private:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
         uint32 sampleCount = 1;
         bool comparison = false;
+        // 만든 설정이다(view는 원 텍스처의 것 — CopyTextureMips 규칙 검사).
+        graphics::TextureDesc desc;
         // 만든 용도다(view는 None).
         graphics::TextureUsage usage = graphics::TextureUsage::None;
     };
@@ -878,6 +958,7 @@ private:
         void DestroyStaging(const graphics::StagingMemory& memory) noexcept override;
 
         Allocator* allocator = nullptr;
+        ErrorCode createError = ErrorCode::None;
     };
 
     // 기록한 tick을 pool 칸에서 읽는다(GPU 완료 뒤에만 Harvest가 부른다).
@@ -981,12 +1062,18 @@ private:
 
     graphics::FenceTimeline timeline_;
     graphics::FenceTimeline computeTimeline_;
+    // CompleteAfterNextReclaim의 값이다. 0이면 없다.
+    uint64 completeAfterReclaim_ = 0;
     graphics::DeviceCaps caps_;
     graphics::PixelFormatCaps pixelFormatCaps_ = graphics::PixelFormatCaps::None;
     graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    platform::ManualResetEvent* createTextureEntered_ = nullptr;
+    platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
+    ErrorCode stagingUploadError_ = ErrorCode::None;
+    ErrorCode copyTextureMipsError_ = ErrorCode::None;
     // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
     uint32 drawConstantSuccesses_ = 0;
     bool failsDrawConstants_ = false;
@@ -1114,6 +1201,8 @@ private:
     graphics::SamplerDesc lastSampler_{};
     graphics::TextureDesc lastTextureDesc_{};
     graphics::TextureRegion2D lastRegion_{};
+    Array<MipCopy> mipCopies_;
+    Array<StagingUpload> stagingUploads_;
     uint32 lastReadbackMip_ = 0;
     uint32 lastReadbackLayer_ = 0;
     uint64 lastRegionPitch_ = 0;

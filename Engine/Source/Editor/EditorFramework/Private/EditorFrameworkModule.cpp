@@ -58,12 +58,14 @@
 #include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellPackageReclaim.h"
+#include "Shell/ShellMissingReferences.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDebug.h"
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksCommands.h"
 #include "Shell/ShellSparksMessageLog.h"
+#include "Shell/ShellSparksProject.h"
 #include "Shell/ShellSparksRetire.h"
 #include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStatusBarToolBar.h"
@@ -96,6 +98,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <Core/Text/Path.h>
 #include <AssetRuntime/AssetPrepareService.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Config/ConfigContext.h>
@@ -359,13 +362,30 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
     // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
     // Tryout이 돌릴 Sparks 프로그램은 연 프로젝트의 Editor 타깃 출력이다(ScriptRuntime 35장 32.93절
-    // f-D1). self-test가 새로 만든 프로젝트·엔진 전용은 재료가 없다(스크립트 없음).
-    const ShellTryoutScripts tryoutScripts =
-        scratchProject || projectDirectory.IsEmpty()
-            ? ShellTryoutScripts{}
-            : ShellTryoutScripts{.projectDirectory = projectDirectory,
-                                 .projectName = args.projectName,
-                                 .configuration = args.buildConfiguration};
+    // f-D1). self-test가 새로 만든 프로젝트는 인자로 받은 프로젝트의 것을 쓴다(없으면 스크립트
+    // 없음). 엔진 전용은 재료가 없다.
+    ShellTryoutScripts tryoutScripts;
+    if (scratchProject && !args.selfTestScripts.IsEmpty()) {
+        const auto directory = Path::Directory(args.selfTestScripts);
+        const auto name = Path::BaseFileName(args.selfTestScripts);
+        if (!directory || !name || name.Value().IsEmpty()) {
+            Log::Error(LogEditorFramework,
+                       "--self-test-scripts needs the path of a .rocksproject file: {Path}",
+                       args.selfTestScripts);
+            return ExitCode(ShellExit::InvalidArguments);
+        }
+
+        // 폴더 없이 파일 이름만 주면 지금 폴더의 프로젝트다.
+        tryoutScripts = {.projectDirectory =
+                             directory.Value().IsEmpty() ? StringView(".") : directory.Value(),
+                         .projectName = name.Value(),
+                         .configuration = args.buildConfiguration};
+    } else if (!scratchProject && !projectDirectory.IsEmpty()) {
+        tryoutScripts = {.projectDirectory = projectDirectory,
+                         .projectName = args.projectName,
+                         .configuration = args.buildConfiguration};
+    }
+
     // 게임 화면을 끼울 자리다(53.2절 STD380 — 패널과 Tryout이 함께 쓰므로 둘보다 먼저 만든다).
     TryoutViewports tryoutViewports(allocator);
 
@@ -452,6 +472,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
     assetEditing.SetNotifications(&notifications);
+    levels.SetNotifications(&notifications);
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -522,7 +543,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 나가기·프로젝트 바꾸기 저장 물음이다(33.10절 10 ST8d2c — 레벨 물음 다음 Save Content). 에셋
     // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
+    // 끊긴 참조 때문에 거부된 저장은 에셋 창과 Save Content가 같은 창으로 묻는다(60장).
+    ShellMissingReferences missingReferences(allocator, assetEditing, shaper.Value());
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
+    saveContent.SetMissingReferences(&missingReferences);
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
@@ -623,6 +647,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      ErrorCodeName(set.Error()));
     }
 
+    // 원문을 만들고 그 클래스를 기다리는 명령이 쓰는 Sparks 재료다(LevelScript 11.10절 LS4c5 — 패널
+    // 재료라 등록부보다 먼저 만들어 나중에 부순다). 저장 compile은 뒤에서 단다.
+    ShellSparksProject sparksProject(allocator, tryoutScripts, sparksEditScripts);
+
     // Message Log listing 등록부다(ScriptRuntime 32.126절 d3-D2 — 패널 재료라 등록부보다 먼저
     // 만들어 나중에 부순다).
     MessageLogRegistry messageLogs(allocator);
@@ -648,6 +676,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .settings = args.settings,
                                        .modules = args.modules,
                                        .sourceCode = &sourceCode,
+                                       .sparks = &sparksProject,
                                        .messageLogs = &messageLogs,
                                        .scenes = &scenes,
                                        .startupProject = &startup,
@@ -672,6 +701,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     assetEditors.SetAssetEvents(&assets.Events());
     assetEditors.SetHostProfile(&hostProfile);
     assetEditors.SetAppliedEdits(&appliedEdits);
+    assetEditors.SetMissingReferences(&missingReferences);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -777,6 +807,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(started.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    sparksProject.Connect(&sparksSave, sparksTool.SdkRoot());
+    ROCKS_ON_SCOPE_EXIT {
+        sparksProject.Connect(nullptr, {});
+    };
 
     // 은퇴 결과 알림과 Retire ID 흐름이다(37-EI6f4d.ko.md 32.127절 d4-D5). 은퇴 부품은 listing보다
     // 먼저 만들어 나중에 부순다(listing 행 메뉴가 가리킨다).
@@ -1003,6 +1038,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellUnbuiltLighting* unbuiltLighting;
         const ShellLightingViewFeed* lightingViews;
         const ShellSceneConnection* sceneConnection;
+        const ShellSceneRendering* scenes;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
@@ -1020,6 +1056,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .unbuiltLighting = &unbuiltLighting,
                                         .lightingViews = &lightingViews,
                                         .sceneConnection = &sceneConnection,
+                                        .scenes = &scenes,
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
                                         .thumbnails = &thumbnails,
@@ -1105,7 +1142,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
         // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기, 구운
-        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절).
+        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절). 텍스처의 큰 mip이 올라오는
+        // 동안에도 프레임을 이어서 돌려야 Realtime을 끈 viewport가 선명해진다(TextureStreaming
+        // 5.7.7절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
@@ -1116,6 +1155,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->unbuiltLighting->HasPendingWork() ||
                background->lightingViews->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
+               !background->scenes->AreTexturesSettled() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
                background->extensions->FrameExtensionsNeedFrames();
@@ -1383,7 +1423,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                             .tryout = &tryout,
                                             .assets = &assets.Session(),
                                             .browsing = &assetBrowsing,
-                                            .kinds = &kinds};
+                                            .kinds = &kinds,
+                                            .sparks = &sparksProject,
+                                            .sourceCode = &sourceCode,
+                                            .notifications = &notifications,
+                                            .window = content.Value().root.Get(),
+                                            .shaper = shaper.Value()};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // Home 탭이 앞일 때의 막대다(43.4.4절 STD394 — 명령 항목이 없어 명령 목록을 받지 않는다).
     ShellMenuBar homeMenuBar(allocator, menus, makeLabel);
@@ -1533,6 +1578,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
         unsavedWork.DetachWindow();
+        missingReferences.CloseQuestion();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());
@@ -1783,13 +1829,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
     // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).
     ShellToolBar toolBar(allocator, menus, levels, tryout, assetBrowsing, shaper.Value(),
-                         {.levels = &levels.Session(),
-                          .types = &assets.Types(),
-                          .settings = args.settings,
-                          .tryout = &tryout,
-                          .assets = &assets.Session(),
-                          .browsing = &assetBrowsing,
-                          .kinds = &kinds});
+                         levelMenuContext);
     // 스크립트가 멈춰 있는 동안 누를 수 있는 Resume·Stop이 이 툴바에 있다.
     sparksDebug.SetToolBar(&toolBar);
     ROCKS_ON_SCOPE_EXIT {
@@ -1875,14 +1915,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
             notifications, fileNotices, progress, elementTree, recent, projectSwitch,
             projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
-            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetEditors : nullptr, drawers,
-            toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
-            sparksDictionary, tryout, assetSource, *args.modules, scenes,
+            scratchProject && !tryoutScripts.projectDirectory.IsEmpty(), shaper.Value(), kinds,
+            assetEditing.IsStarted() ? &assetEditors : nullptr, drawers, toolBar, statusToolBar,
+            exits, assetEditing.IsStarted() ? &saveContent : nullptr, sparksDictionary, tryout,
+            assetSource, *args.modules, scenes,
             {.menus = &menus,
              .bake = &lightBake,
              .results = &lightingResults,
              .unbuilt = &unbuiltLighting},
-            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar});
+            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing);
     }
 
     if (args.snapshot) {
@@ -1992,6 +2033,13 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
     if (args.homeTest && !args.selfTest) {
         Log::Error(LogEditorFramework, "--home-test needs --self-test");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (!args.selfTestScripts.IsEmpty() &&
+        (!args.selfTest || args.homeTest || !args.projectDirectory.IsEmpty())) {
+        Log::Error(LogEditorFramework,
+                   "--self-test-scripts needs --self-test without a project or --home-test");
         return ExitCode(ShellExit::InvalidArguments);
     }
 

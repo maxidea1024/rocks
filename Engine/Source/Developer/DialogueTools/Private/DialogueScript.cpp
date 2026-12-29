@@ -435,17 +435,18 @@ Result<bool> GatherScript(CommandletOutput& output, commandlet_host::EditSession
         ErrorCode error = ErrorCode::None;
         auto package = set.Open(entry->id, &session.warnings, &opening);
         const EditorPackageInfo* info = package ? set.Find(entry->id) : nullptr;
+        const PackageUnresolvedImport* lost =
+            info != nullptr ? set.FirstUnresolved(*info) : nullptr;
         if (!package) {
             error = package.Error();
-        } else if (info != nullptr && !info->unresolved.IsEmpty()) {
+        } else if (lost != nullptr) {
             // 열지 못한 clip은 null로 이어진다. clip이 없는 문맥으로 잘못 보지 않게 줄 전체를
             // 실패로 다룬다.
-            const PackageUnresolvedImport& missing = info->unresolved[0];
-            opening.code = missing.code;
-            opening.error = missing.error;
+            opening.code = lost->code;
+            opening.error = lost->error;
             opening.asset = entry->id;
-            opening.related = missing.target;
-            error = missing.error;
+            opening.related = lost->target;
+            error = lost->error;
         } else if (auto read =
                        ReadLine(set.Registry(), package.Value(), lineIndex, texts, allocator, out);
                    !read) {

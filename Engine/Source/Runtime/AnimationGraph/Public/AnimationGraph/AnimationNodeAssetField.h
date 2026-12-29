@@ -27,7 +27,7 @@ using AnimationReadNodeAssetFn = Result<SharedPtr<const AnimationNodeAsset>> (*)
 //       {"rig", &TypeIdOf<IkRig>, &ReadIkRigNodeAsset},
 //   };
 struct AnimationNodeAssetField {
-    // 속성 struct의 Guid 필드다.
+    // 속성 struct의 AssetId 필드다. 편집기에서 고르려면 필드에 Edit과 AllowedTypes를 적는다.
     StringView field;
     // 고를 수 있는 에셋의 타입이다. 파생 타입은 받지 않는다. 타입이 같은 칸은 노드가 달라도 read가
     // 같아야 한다.

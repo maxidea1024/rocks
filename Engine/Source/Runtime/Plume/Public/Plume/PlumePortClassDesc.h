@@ -6,6 +6,8 @@
 #include <Meta/TypeSchema.h>
 #include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortIssueFunction.h>
+#include <Plume/PlumePortIssueKindDesc.h>
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortTargets.h>
 #include <Plume/PlumePortUpgradeFunction.h>
@@ -24,6 +26,9 @@ namespace rocks {
 //   PUD268).
 // - classFlags: 선언 제한 bit(09.14-Pu8f3RendererInfoPorts.ko.md 9.14.4절 — 켠 bit의 User 선언·
 //   System 이름공간을 시스템 컴파일이 오류로 막는다, PUD298).
+// - issueKinds·collectIssues: 편집기 문제 종류 테이블과 수집 함수(Docs/Design/Plume/09-DataPorts/
+//   09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절 — PUD413). 둘 다 비거나 둘 다 있다. 칸은 모든
+//   빌드에 있고, 편집 데이터가 없는 빌드는 비워 둔다(수집 함수 몸은 편집 데이터 빌드에만).
 // 수명: 등록표는 이 struct를 값으로 복사하지만 functions 테이블과 모든 문자열(StringView)은 주소를
 // 쥐므로 프로세스 끝까지 살아야 한다(정적 저장소).
 struct PlumePortClassDesc {
@@ -35,6 +40,8 @@ struct PlumePortClassDesc {
     uint32 instanceDataSize = 0;
     PlumePortRuntimeFlags runtime = PlumePortRuntimeFlags::None;
     PlumePortClassFlags classFlags = PlumePortClassFlags::None;
+    Span<const PlumePortIssueKindDesc> issueKinds;
+    PlumePortIssueFunction collectIssues = nullptr;
 };
 
 } // namespace rocks

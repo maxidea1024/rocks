@@ -6,6 +6,7 @@
 #include "TrackLaneMetrics.h"
 
 #include <ToolElements/Editing/LabelPool.h>
+#include <ToolElements/Editing/ReplaceHandler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveIcons.h>
@@ -243,7 +244,7 @@ double TrackLaneView::MaxScrollOffset() const noexcept {
 }
 
 void TrackLaneView::SetOnScrolled(ChangedHandler&& handler) noexcept {
-    onScrolled_ = Move(handler);
+    ReplaceHandler(onScrolled_, Move(handler));
 }
 
 usize TrackLaneView::VisibleLaneCount() const noexcept {
@@ -615,6 +616,8 @@ Result<SharedPtr<Element>> TrackLaneView::MakeHoverToolTip() noexcept {
     Text text;
     if (hovered_.part == TrackItemPart::Icon && !item.iconToolTip.IsEmpty()) {
         text = item.iconToolTip.Clone();
+    } else if (!item.toolTip.IsEmpty()) {
+        text = item.toolTip.Clone();
     } else if (item.kind == TrackItemKind::Bar) {
         text = TrackBarToolTipText.Format({{"Name", item.name},
                                            {"Start", Text::FromValue(start.View())},

@@ -1,0 +1,174 @@
+// RandomTriCoordinate_StaticMesh: mesh sampling dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 3cc2791f-6bbf-41e8-b139-a28f00244e6b.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "037d6d45-9824-43d2-85c7-424ae03fd32e",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Mesh",
+      "keywords": "Mesh Static Tri Coord Coordinate Random",
+      "description": "Creates a random tri coord for a Static mesh asset.",
+      "moduleUsageMask": 4,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "1019d285-aa2b-5b56-86eb-0e6bba409d63",
+    "graphs": [
+      {
+        "id": "1019d285-aa2b-5b56-86eb-0e6bba409d63",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "3804bf64-6c12-5f90-8aa5-a6daa1845232",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Mesh Tri Coordinate",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -64.0,
+              "y": -160.0
+            }
+          },
+          {
+            "id": "3ed1ba7f-f75d-5386-af05-90540671b62a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -688.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "e438b211-249b-556f-bf75-424d92695880",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Static Mesh",
+                    "type": "StaticMeshPort",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -512.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "24951474-342d-5f80-a83e-71951e71ea90",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DeprecatedRandomTriCoord",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "DeprecatedRandomTriCoord",
+                "portType": "StaticMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "StaticMesh",
+                    "type": "StaticMeshPort",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 3
+              }
+            },
+            "layout": {
+              "x": -272.0,
+              "y": -160.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "24951474-342d-5f80-a83e-71951e71ea90",
+              "Coord"
+            ],
+            "to": [
+              "3804bf64-6c12-5f90-8aa5-a6daa1845232",
+              "Mesh Tri Coordinate"
+            ]
+          },
+          {
+            "from": [
+              "3ed1ba7f-f75d-5386-af05-90540671b62a",
+              "Output"
+            ],
+            "to": [
+              "e438b211-249b-556f-bf75-424d92695880",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e438b211-249b-556f-bf75-424d92695880",
+              "Module.Static Mesh"
+            ],
+            "to": [
+              "24951474-342d-5f80-a83e-71951e71ea90",
+              "StaticMesh"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

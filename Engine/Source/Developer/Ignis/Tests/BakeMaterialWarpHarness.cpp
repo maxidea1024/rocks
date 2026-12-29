@@ -65,6 +65,11 @@ constexpr shader::ShaderDefine BufferModeDefines[] = {{"MATERIAL_SUPPLY_VERTEX",
 constexpr shader::ShaderDefine InterpolatedModeDefines[] = {{"MATERIAL_SUPPLY_VERTEX", "1"},
                                                             {"MATERIAL_SUPPLY_VIEW", "1"},
                                                             {"IGNIS_EVAL_TEXCOORD_SOURCE", "1"}};
+// WarpCase::forcesTextureMip인 경우의 정의다.
+constexpr shader::ShaderDefine ForcedMipModeDefines[] = {{"MATERIAL_SUPPLY_VERTEX", "1"},
+                                                         {"MATERIAL_SUPPLY_VIEW", "1"},
+                                                         {"IGNIS_EVAL_TEXCOORD_SOURCE", "0"},
+                                                         {"MATERIAL_FORCE_TEXTURE_MIP", "1"}};
 // 구름 pass가 include하는 생성 파라미터 원문이다(GpuSceneRead.rsh).
 constexpr shader::ShaderParameterLayout CloudPassLayouts[] = {
     shader::ShaderParameterLayoutOf<render::ViewConstants>(),
@@ -843,7 +848,9 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         job.materialSource = entry.source.View();
         job.entryPoint = StringView(VertexEntry);
         job.stage = shader::ShaderStageVertex;
-        job.defines = Span<const shader::ShaderDefine>(BufferModeDefines);
+        job.defines = entry.item->forcesTextureMip
+                          ? Span<const shader::ShaderDefine>(ForcedMipModeDefines)
+                          : Span<const shader::ShaderDefine>(BufferModeDefines);
         if (entry.item->cloud) {
             job.defines = {};
             job.parameterLayouts = CloudPassLayouts;

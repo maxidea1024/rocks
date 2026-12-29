@@ -185,13 +185,16 @@ struct ExpectationContext {
     uint32 requested = 0;
     const char* path = nullptr;
     Array<SceneCheck>* checks = nullptr;
+    // 읽지 못한 mip이 있다. 그 mip의 픽셀 검사를 만들 수 없다.
+    bool unreadable = false;
 };
 
-void AppendMipChecks(const ExpectationContext& context, const TexturePlatformData& data,
+void AppendMipChecks(ExpectationContext& context, const TexturePlatformData& data,
                      PlatformBulkReader reader, void* readerContext, graphics::PixelFormat format,
                      uint32 level, uint32 frame, const char* name) noexcept {
     auto bytes = MipBytes(data, reader, readerContext, level);
     if (!bytes) {
+        context.unreadable = true;
         return;
     }
 
@@ -361,9 +364,10 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
                     (void)path.TryAppend(library->PathOf(request));
                     context.path = path.CStr();
                     context.checks = &checks;
-                    CookedCheck(
-                        library->InspectCookedData(request, &ComputeExpectation, &context).IsOk(),
-                        name, "cooked data is readable for the CPU reference");
+                    const bool inspected =
+                        library->InspectCookedData(request, &ComputeExpectation, &context).IsOk();
+                    CookedCheck(inspected && !context.unreadable, name,
+                                "cooked data is readable for the CPU reference");
                 }
 
                 cookedFormatsListed = true;

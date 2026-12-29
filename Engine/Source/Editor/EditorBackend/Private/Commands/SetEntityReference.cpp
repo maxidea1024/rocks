@@ -24,6 +24,7 @@ namespace {
 
 // 명령이 여는 범위 이름이다.
 constexpr StringView SetEntityReferenceTitle = "Set Reference";
+constexpr StringView ClearEntityReferenceTitle = "Clear Reference";
 
 // 쓰기 문맥이다(EditObjects 쓰기 함수 — 대상마다 부른다). values는 대상마다의 새 값이다. 같은
 // 객체라도 대상의 Level에 따라 값이 다르다.
@@ -101,6 +102,35 @@ ValueType EntityValueTypeOf(const FieldSchema& field, const PathStep& last) noex
     return isInner ? field.element : field.value;
 }
 
+// 검사를 마친 대상마다 values의 값을 쓰고 기록 하나로 남긴다.
+void CommitEntityReferences(EditDocument& document, Span<const ObjectHandle> targets,
+                            PropertyPath path, EntityReferenceWrite& write, EditOrigin origin,
+                            StringView title, CommandResult& result) noexcept {
+    TransactionHistory& history = document.History();
+    auto begun = history.Begin(title);
+    if (!begun) {
+        Fail(result, begun.Error());
+        result.revision = document.Revision();
+        return;
+    }
+
+    const EditItem items[] = {{.path = path, .kind = EditChangeKind::Committed}};
+    const EditRequest request{.objects = targets, .items = items, .origin = origin};
+    auto edited = EditObjects(write.registry, write.access, request, WriteEntityReference, &write,
+                              EntityReferenceDiffers);
+    if (!edited) {
+        Fail(result, edited.Error());
+    } else {
+        result.outcome = edited.Value();
+        if (result.outcome.failed + result.outcome.partial > 0) {
+            Fail(result, result.outcome.firstError);
+        }
+    }
+
+    CloseScope(history, begun.Value());
+    result.revision = document.Revision();
+}
+
 } // namespace
 
 CommandResult EditCommands::SetEntityReference(const CommandHeader& header,
@@ -175,10 +205,55 @@ CommandResult EditCommands::SetEntityReference(const CommandHeader& header,
         return result;
     }
 
-    auto begun = history.Begin(title.IsEmpty() ? SetEntityReferenceTitle : title);
-    if (!begun) {
-        Fail(result, begun.Error());
-        result.revision = document->Revision();
+    EntityReferenceWrite write{.registry = registry,
+                               .access = access,
+                               .paths = paths.Value(),
+                               .values = values,
+                               .allocator = allocator_,
+                               .hasSetter = chain.topSetter};
+    CommitEntityReferences(*document, targets, path, write, ToEditOrigin(header.origin),
+                           title.IsEmpty() ? SetEntityReferenceTitle : title, result);
+    return result;
+}
+
+CommandResult EditCommands::ClearEntityReference(const CommandHeader& header, ObjectHandle target,
+                                                 PropertyPath path, StringView title) noexcept {
+    CommandResult result = StartResult(header);
+    EditDocument* document = nullptr;
+    if (!CheckDocument(documents_, header, true, document, result)) {
+        return result;
+    }
+
+    ObjectRegistry& registry = document->History().Registry();
+    const ObjectAccessContext& access = document->History().Access();
+    const ObjectHandle targets[] = {target};
+    if (!CheckTargets(*document, registry, access, targets, result)) {
+        return result;
+    }
+
+    auto paths = EntityMemberPaths::Of(path);
+    PathFieldChain chain;
+    auto resolved = paths ? ResolvePathFields(registry, access, target, path, chain)
+                          : Result<void>::Failure(paths.Error());
+    if (!resolved) {
+        Reject(result, CommandIssue::UnknownField, NoTargetIndex, resolved.Error());
+        return result;
+    }
+
+    // InstancedStruct에 담긴 값은 필드의 형식으로 알 수 없으므로 두 멤버를 읽어 본다.
+    EntityRef current(allocator_);
+    if (auto read = paths.Value().Read(registry, access, target, current); !read) {
+        Reject(result, CommandIssue::TypeMismatch, 0, read.Error());
+        return result;
+    }
+
+    if (CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    Array<EntityRef> values(allocator_);
+    if (auto added = values.TryPushBack(EntityRef(allocator_)); !added) {
+        Fail(result, added.Error());
         return result;
     }
 
@@ -188,22 +263,8 @@ CommandResult EditCommands::SetEntityReference(const CommandHeader& header,
                                .values = values,
                                .allocator = allocator_,
                                .hasSetter = chain.topSetter};
-    const EditItem items[] = {{.path = path, .kind = EditChangeKind::Committed}};
-    const EditRequest request{
-        .objects = targets, .items = items, .origin = ToEditOrigin(header.origin)};
-    auto edited = EditObjects(registry, access, request, WriteEntityReference, &write,
-                              EntityReferenceDiffers);
-    if (!edited) {
-        Fail(result, edited.Error());
-    } else {
-        result.outcome = edited.Value();
-        if (result.outcome.failed + result.outcome.partial > 0) {
-            Fail(result, result.outcome.firstError);
-        }
-    }
-
-    CloseScope(history, begun.Value());
-    result.revision = document->Revision();
+    CommitEntityReferences(*document, targets, path, write, ToEditOrigin(header.origin),
+                           title.IsEmpty() ? ClearEntityReferenceTitle : title, result);
     return result;
 }
 

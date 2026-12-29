@@ -693,10 +693,6 @@ Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::
         return checked;
     }
 
-    if (entry->handle == handle && entry->desc.width == width && entry->desc.height == height) {
-        return Result<void>::Success();
-    }
-
     entry->handle = handle;
     entry->desc.width = width;
     entry->desc.height = height;

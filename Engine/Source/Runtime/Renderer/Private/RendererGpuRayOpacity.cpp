@@ -17,6 +17,7 @@
 
 #include "RayMaterialDispatch.h"
 #include "RayOpacityTable.h"
+#include "TextureContents.h"
 
 namespace rocks::render {
 
@@ -169,6 +170,13 @@ Result<bool> RendererGpu::RayOpacityPasses::PlanTerrain(const SceneGpuFrame& fra
     }
 
     return planned;
+}
+
+uint64 RendererGpu::RayOpacityPasses::OpacityTextures(const SceneGpuFrame& frame,
+                                                      RenderMaterialId material) noexcept {
+    const MaterialGpu* const owner = gpu_.PrepareMaterial(frame.device, material);
+    return owner != nullptr ? TextureContents(frame.device, frame.handles, owner->textures.View())
+                            : 0;
 }
 
 Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& frame,

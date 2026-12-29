@@ -243,6 +243,8 @@ Result<void> AudioInspectorModulationView::AddSection(
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 패널이 낮으면 구획이 내용보다 작다. 넘친 글이 다음 구획에 겹치지 않게 한다.
+    stack.Value()->SetClipToBounds(true);
     label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     auto added = stack.Value()->TryAddSlot(label.Value(), {.before = TitlePadding,
                                                            .after = TitlePadding,

@@ -37,6 +37,9 @@ struct SkeletalMeshImportLod {
     // 없거나 다른 타입이면 쿠킹이 알린다.
     AssetId bakePose{};
     AssetId bakePoseOverride{};
+    // 쿠킹이 이 LOD의 삼각형 넓이 표를
+    // 만든다(SkeletalMeshSourceLod::supportUniformlyDistributedSampling — Plume 9.21.7절).
+    bool supportUniformlyDistributedSampling = false;
     // 섹션 → 천 바인딩이다(section 엄격 증가, dataIndex = 명세 clothing 번호, clothLod = 그 천
     // lodMap[이 LOD] — ClothSimulation 7.7절).
     Span<const SkeletalMeshClothBinding> clothBindings{};

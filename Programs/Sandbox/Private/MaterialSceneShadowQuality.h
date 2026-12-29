@@ -18,6 +18,8 @@
 // RS7e2c). 구운 mask를 읽지 못하는 형식에서는 장면 전체 그림자로 같은 답이다.
 // - Stationary spot은 구운 물체와 움직이는 물체의 그림자를 따로 걸러 곱한다. 비스듬한 벽은 PCF 폭
 // 안에서 스스로 조금 가려지므로, 한 번에 거른 그림자가 아니라 상자만의 가시도 × 벽만의 가시도다.
+// 구운 mask를 읽지 못하는 경로(OpenGL ES의 Deferred)는 장면 전체를 한 번에 거르므로 나누지 않은
+// 그림자와 같다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 ShadowQualitySceneSize(256, 256);
@@ -64,8 +66,9 @@ rocks::render::RendererSystemSettings ShadowQualitySettings(ShadowQualityFrame f
 
 using ShadowQualityCheck = void (*)(bool, const char*) noexcept;
 
-// images는 프레임마다 장면 색(RGBA16F, ShadowQualitySceneSize)이다.
+// images는 프레임마다 장면 색(RGBA16F, ShadowQualitySceneSize)이다. readsStaticShadows는 그린
+// 경로가 구운 그림자 mask를 읽는지다(ReadsStaticShadows).
 void CheckShadowQualityScene(const rocks::Array<rocks::Array<rocks::uint8>>& images,
-                             ShadowQualityCheck check) noexcept;
+                             bool readsStaticShadows, ShadowQualityCheck check) noexcept;
 
 } // namespace sandbox

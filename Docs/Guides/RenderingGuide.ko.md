@@ -244,20 +244,20 @@
 
 ![텍스처 스트리밍의 두 층](img/Rendering/10-texture-streaming.svg)
 
-화면 마일스톤 다음에 구현한다(설계, TS1–TS4). 그 전까지는 텍스처의 가장 작은 mip들(상주 꼬리, 7개 이상)과 전체 상주만 쓴다.
+상주 계획(TS1)과 mip 전송(TS2)은 구현했다. 예산의 나머지 규칙과 실패 복구(TS3), 시네마틱 준비(TS4), 메시 LOD(TS5)가 남았다. 텍스처는 가장 작은 mip들(상주 꼬리, 보통 7개)로 시작하고, 계획이 요구하는 만큼 더 올린다.
 
 - **상주 계획**(게임 쪽 worker, CPU 전용, 결정적)
-  - 입력: 사용 기록(bounds·texel 계수)과 관찰 지점(위치·표본 해상도·boost).
+  - 입력: 사용 기록(bounds·texel 계수)과 관찰 지점(위치·표본 해상도·boost·절두체). 보이는지는 bounds와 절두체로 판단한다.
   - 필요 mip = texel 계수 × 화면 크기 ÷ AABB까지 거리로 구하고, mip 수로 바꿔 허용 범위로 자른다.
   - 예산(상주 풀·pin 예약·전환 여유분·임시 peak·staging·업로드)에 맞춰 우선순위가 낮은 것부터 깎는다. 이미 상주한 mip은 예산이 허락하는 한 유지한다.
   - 결과는 요청 목록이다.
-- **mip 전송**(렌더 lane + IO 완료 worker)
-  - 순서: 승인 → 새 mip 수의 텍스처 할당 → mip 덩어리 읽기 → 크기·hash 검증 → 공유 mip 복사·새 mip 업로드 기록 → 다음 프레임 경계에서 바인딩 snapshot 게시와 구 텍스처 `Retire` → fence 뒤 정리·통지.
+- **mip 전송**(게임 lane·렌더 lane + IO 완료 worker)
+  - 순서: 승인 → mip 덩어리 읽기 → hash 검증 → 새 mip 수의 텍스처 할당 → 공유 mip 복사·새 mip 업로드 기록 → 프레임 경계에서 handle이 가리키는 텍스처 교체와 구 텍스처 `Retire` → 정리·통지. 읽기를 끝낸 뒤에 할당하므로 구 텍스처와 새 텍스처가 함께 있는 시간이 짧다.
 - **안전 규칙**
   - 요청은 (asset revision, device generation, 요청 generation)으로 식별하고, 늦게 온 결과는 대조해 버린다. 재임포트·장치 교체로 생긴 취소는 절대 게시하지 않는다.
   - 그리기는 논리 handle만 든다. descriptor를 제자리에서 덮어쓰지 않는다.
 
-근거 문서: [텍스처 스트리밍](../Design/TextureStreaming.ko.md), [렌더 기반](../Design/RenderBase/06-ResourceLifetime.ko.md) 6.5절(쿠킹 텍스처 데이터 계약).
+근거 문서: [텍스처 스트리밍](../Design/TextureStreaming/README.ko.md), [렌더 기반](../Design/RenderBase/06-ResourceLifetime.ko.md) 6.5절(쿠킹 텍스처 데이터 계약).
 
 ## 11. 시작과 종료
 
@@ -290,7 +290,7 @@
 | 셰이더 컴파일·쿠킹·런타임 객체 | 설계 | 셰이더 시스템 SH0–SH4, RenderBase RB3·RB4. 화면 마일스톤 |
 | 자원 수명·내장 자원 팩·정점 입력 타입·계측 | 설계 | RB2·RB5–RB7. 화면 마일스톤 |
 | 렌더 그래프 | 설계 | RG1–RG2는 화면 마일스톤, RG3–RG5는 후속 |
-| 텍스처 스트리밍 | 설계 | TS1–TS4. 화면 마일스톤 다음 |
+| 텍스처 스트리밍 | 진행 중 | TS1·TS2 구현, TS3–TS5 남음 |
 | 정식 렌더러(Forward+·Deferred·GI) | 후속 | 계획 11·14절 |
 
 전체 순서는 다음과 같다.
@@ -310,7 +310,7 @@
 | [엔진 런타임](../Design/EngineRuntime/README.ko.md) | 엔진 상태 기계·World·Tick·입력·Graphics 최소 경로 |
 | [렌더 기반](../Design/RenderBase/README.ko.md) | 렌더 lane·자원 수명·렌더 그래프·셰이더 런타임·정점 입력·화면 마일스톤 범위 |
 | [셰이더 시스템](../Design/ShaderSystem/README.ko.md) | 셰이더 언어·형식·바인딩 규약·도구·워커·키·라이브러리 |
-| [텍스처 스트리밍](../Design/TextureStreaming.ko.md) | 상주 계획·mip 전송 |
+| [텍스처 스트리밍](../Design/TextureStreaming/README.ko.md) | 상주 계획·mip 전송 |
 | [픽셀 형식](../Design/PixelFormat/README.ko.md) | 형식 번호표·정보 표·형식 능력·backend 형식 대응·sRGB·깊이/스텐실 |
 | [엔진 구현 계획](../Design/EngineImplementationPlan.ko.md) | 8절 실행 규약, 11절 렌더러·RHI·렌더 그래프, 14절 조명·GI |
 | [에셋 시스템](../Design/AssetSystem/README.ko.md) | 에셋·쿠킹·텍스처 설정 |

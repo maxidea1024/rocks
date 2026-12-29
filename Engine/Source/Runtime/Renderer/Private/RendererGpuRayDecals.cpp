@@ -22,6 +22,7 @@
 #include <TraceCapture/TraceCpuScope.h>
 
 #include "RayMaterialDispatch.h"
+#include "TextureContents.h"
 
 namespace rocks::render {
 
@@ -149,7 +150,7 @@ Result<void> RendererGpu::RayDecalPasses::Plan(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-uint64 RendererGpu::RayDecalPasses::Contents() const noexcept {
+uint64 RendererGpu::RayDecalPasses::Contents(const SceneGpuFrame& frame) const noexcept {
     uint64 contents = 0;
     for (const Decal& decal : decals_) {
         const SlotHandle id = decal.id.slot;
@@ -158,9 +159,8 @@ uint64 RendererGpu::RayDecalPasses::Contents() const noexcept {
         contents = HashCombine(contents, uint64{pipeline.index} << 32 | pipeline.generation);
         // 수명에 따라 옅어지는 데칼은 장면이 그대로여도 바뀐다.
         contents = HashCombine(contents, platform::BitCast<uint32>(decal.constants.decalParams.y));
-        for (const RenderHandle texture : decal.material->textures) {
-            contents = HashCombine(contents, texture.IsNull() ? 0u : 1u);
-        }
+        contents = HashCombine(contents, TextureContents(frame.device, frame.handles,
+                                                         decal.material->textures.View()));
     }
 
     return contents;

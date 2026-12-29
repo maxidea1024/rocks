@@ -188,6 +188,7 @@
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
+#include <WorldIntegration/Textures/TexturePlatformDataVisitor.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -1621,14 +1622,12 @@ Result<Span<const uint8>> ReadBulk(void* context, const BulkDataRef& ref) noexce
     return static_cast<const Package*>(context)->BulkBytes(ref);
 }
 
-Result<render::RenderHandle> UploadTexture(graphics::Device& device,
-                                           render::RenderHandleTable& handles, Allocator& allocator,
-                                           const Texture& texture, const Package& package,
-                                           uint32& outMips,
-                                           graphics::ChannelSwizzle& outSwizzle) noexcept {
+Result<render::RenderHandle>
+UploadTexture(graphics::Device& device, render::RenderHandleTable& handles, Allocator& allocator,
+              const TexturePlatformData& data, PlatformBulkReader reader, void* readerContext,
+              uint32& outMips, graphics::ChannelSwizzle& outSwizzle) noexcept {
     PlatformTextureSource converted(allocator);
-    auto made = MakePlatformTextureSource(texture.platformData, &ReadBulk,
-                                          const_cast<Package*>(&package), converted);
+    auto made = MakePlatformTextureSource(data, reader, readerContext, converted);
     if (!made) {
         return Result<render::RenderHandle>::Failure(made.Error());
     }
@@ -1661,6 +1660,32 @@ Result<render::RenderHandle> UploadTexture(graphics::Device& device,
     }
 
     return handle;
+}
+
+// VisitTexturePlatformData가 연 텍스처를 올린다. uploaded.object는 부르는 쪽이 채운다.
+struct TextureUploadVisit {
+    graphics::Device* device = nullptr;
+    render::RenderHandleTable* handles = nullptr;
+    Allocator* allocator = nullptr;
+    UploadedTexture uploaded;
+    // 올렸으면 None이다. 부르기 전에는 연 적이 없다는 뜻의 NotFound다.
+    ErrorCode error = ErrorCode::NotFound;
+};
+
+void UploadVisitedTexture(void* context, const TexturePlatformData& data, PlatformBulkReader reader,
+                          void* readerContext) noexcept {
+    auto& visit = *static_cast<TextureUploadVisit*>(context);
+    UploadedTexture& uploaded = visit.uploaded;
+    auto handle = UploadTexture(*visit.device, *visit.handles, *visit.allocator, data, reader,
+                                readerContext, uploaded.mips, uploaded.swizzle);
+    if (!handle) {
+        visit.error = handle.Error();
+        return;
+    }
+
+    uploaded.handle = handle.Value();
+    uploaded.extent = render::RenderTextureExtent{data.sizeX, data.sizeY, 1};
+    visit.error = ErrorCode::None;
 }
 
 // lane 없는 회수 경로다(RenderHandle.h — BeginRetire → 장치 Retire, GPU 완료 뒤 Remove).
@@ -13174,7 +13199,8 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderLightAdd lightAdds[] = {{render::RenderLightId{SlotHandle{0, 1}},
                                                  ShadowQualityLight(ShadowQualityFrame::Quality0)}};
-    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+    const render::StaticShadowCaps staticShadows = gpu.StaticShadowCapsFor(device);
+    renderer.SetStaticShadowCaps(staticShadows);
     const render::ViewDesc view = MakeShadowQualityView(path);
     Array<Array<uint8>> images(allocator);
     for (uint32 index = 0; index < ShadowQualityFrameCount; ++index) {
@@ -13265,7 +13291,7 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
 
     close();
     if (complete) {
-        CheckShadowQualityScene(images, &Check);
+        CheckShadowQualityScene(images, render::ReadsStaticShadows(path, staticShadows), &Check);
     }
 }
 
@@ -16050,6 +16076,33 @@ bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
     return true;
 }
 
+// 면이 하나뿐인 2D 텍스처를 만들어 handle을 새로 예약해 묶는다. 렌더러는 지정 cube 자리에 온 이
+// 텍스처를 거부하고 capture의 slot을 비운다. 실패하면 null handle이다.
+render::RenderHandle CreateRejectedCaptureCube(graphics::Device& device,
+                                               render::RenderHandleTable& handles) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.mipLevels = SpecifiedCaptureCubeMips;
+    // 거부하지 않으면 벽이 밝아져 검사가 잡는다.
+    const uint16 one = platform::PlatformMath::FloatToHalf(1.0f);
+    const uint16 texel[4] = {one, one, one, one};
+    auto created = device.CreateTexture(
+        desc, Span<const uint8>(reinterpret_cast<const uint8*>(texel), sizeof(texel)));
+    if (!created) {
+        return {};
+    }
+
+    auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+    if (!handle || !handles.BindTexture(handle.Value(), created.Value())) {
+        device.Retire(created.Value());
+        return {};
+    }
+
+    return handle.Value();
+}
+
 // 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8, MaterialSceneRadiaGather.h)를 그리고 대조한다.
 // view의 world probe 버퍼를 되읽는다.
 bool ReadRadiaWorldProbes(graphics::Device& device, render::RenderHandleTable& handles,
@@ -17844,6 +17897,9 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     complete = complete && BindSpecifiedCaptureCube(device, allocator, handles, cubes[0],
                                                     SpecifiedCaptureColor(0));
     Check(complete, "scene SC creates its first cubemap");
+    const render::RenderHandle rejectedCube = CreateRejectedCaptureCube(device, handles);
+    complete = complete && !rejectedCube.IsNull();
+    Check(!rejectedCube.IsNull(), "scene SC creates the texture its renderer rejects");
     SpecifiedCaptureImages images(allocator);
     const render::ViewDesc view = MakeSpecifiedCaptureView(path);
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
@@ -17855,7 +17911,9 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
         const auto captureOf = [&](uint32 side) noexcept {
             render::RenderReflectionCaptureDesc capture = SpecifiedCaptureDesc(side, kind);
             if (capture.source == render::RenderReflectionCaptureSource::SpecifiedCubemap) {
-                capture.cubemap = render::RenderTextureRef{cubes[side].slot};
+                const bool rejected = side == 0 && kind == Frame::LeftRejected;
+                capture.cubemap =
+                    render::RenderTextureRef{(rejected ? rejectedCube : cubes[side]).slot};
             }
 
             return capture;
@@ -17969,6 +18027,7 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
         CheckSpecifiedCaptureScene(images, &Check);
     }
 
+    RetireHandle(device, handles, rejectedCube, removals);
     for (const render::RenderHandle handle : cubes) {
         RetireHandle(device, handles, handle, removals);
     }
@@ -18122,6 +18181,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     Check(complete, "scene LM creates its reflection cubemaps");
+    const render::RenderHandle rejectedCube = CreateRejectedCaptureCube(device, handles);
+    complete = complete && !rejectedCube.IsNull();
+    Check(!rejectedCube.IsNull(), "scene LM creates the texture its renderer rejects");
     // 화면 AO를 만드는 선반이다. 라이트맵이 없다.
     const render::RenderMaterialId shelfMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
     render::RenderInstanceAdd shelf;
@@ -18211,8 +18273,10 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         render::RenderReflectionCaptureAdd captureAdds[LightmapSceneSideCount];
         render::RenderReflectionCaptureUpdate captureUpdates[LightmapSceneSideCount];
         for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
-            render::RenderReflectionCaptureDesc capture = LightmapSceneCapture(side, sceneFrame);
-            capture.cubemap = render::RenderTextureRef{cubes[side].slot};
+            const bool rejected = sceneFrame == LightmapSceneFrame::SkyEmptySlots;
+            render::RenderReflectionCaptureDesc capture = LightmapSceneCapture(side);
+            capture.cubemap =
+                render::RenderTextureRef{(rejected ? rejectedCube : cubes[side]).slot};
             captureAdds[side] = render::RenderReflectionCaptureAdd{captureIds[side], capture};
             captureUpdates[side] = render::RenderReflectionCaptureUpdate{captureIds[side], capture};
         }
@@ -18390,6 +18454,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         RetireHandle(device, handles, handle, removals);
     }
 
+    RetireHandle(device, handles, rejectedCube, removals);
     for (const render::RenderHandle handle : cubes) {
         RetireHandle(device, handles, handle, removals);
     }
@@ -34492,39 +34557,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     continue;
                 }
 
-                (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
-                    ObjectRegistry& registry = manager.Registry();
-                    const ObjectAccessContext access = registry.OwnerAccess();
-                    auto texture = registry.Resolve<Texture>(access, object);
-                    auto package = registry.Resolve<Package>(access, lease->Package());
-                    auto textureValue = texture ? texture.Value().Get()
-                                                : Result<Texture*>::Failure(texture.Error());
-                    auto packageValue = package ? package.Value().Get()
-                                                : Result<Package*>::Failure(package.Error());
-                    if (!textureValue || !packageValue) {
-                        loaded = false;
-                        return;
-                    }
-
-                    uint32 mips = 0;
-                    graphics::ChannelSwizzle swizzle;
-                    auto uploaded = UploadTexture(device, handles, allocator, *textureValue.Value(),
-                                                  *packageValue.Value(), mips, swizzle);
-                    loaded = loaded && uploaded.IsOk();
-                    if (!uploaded) {
-                        printf("    test texture %zu was not uploaded: %s\n", textureIndex,
-                               ErrorCodeName(uploaded.Error()));
-                    }
-
-                    if (uploaded) {
-                        const Texture& value = *textureValue.Value();
-                        (void)content.textures.TryPushBack(UploadedTexture{
-                            object, uploaded.Value(),
-                            render::RenderTextureExtent{value.platformData.sizeX,
-                                                        value.platformData.sizeY, 1},
-                            mips, swizzle});
-                    }
-                });
+                TextureUploadVisit upload{&device, &handles, &allocator, {}};
+                auto visited = VisitTexturePlatformData(allocator, manager, *lease,
+                                                        &UploadVisitedTexture, &upload);
+                (void)manager.With(
+                    *lease, [&](ObjectHandle object) noexcept { upload.uploaded.object = object; });
+                const ErrorCode failure = visited ? upload.error : visited.Error();
+                loaded = loaded && failure == ErrorCode::None;
+                if (failure != ErrorCode::None) {
+                    printf("    test texture %zu was not uploaded: %s\n", textureIndex,
+                           ErrorCodeName(failure));
+                } else {
+                    (void)content.textures.TryPushBack(upload.uploaded);
+                }
             }
 
             // 장면 P IES profile 셋(고정 id — TestContent Sources/Ies/import_ies.sh)을 올리고 쿠킹
@@ -34560,8 +34605,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     const Texture& value = *textureValue.Value();
                     uint32 mips = 0;
                     graphics::ChannelSwizzle swizzle;
-                    auto uploaded = UploadTexture(device, handles, allocator, value,
-                                                  *packageValue.Value(), mips, swizzle);
+                    auto uploaded = UploadTexture(device, handles, allocator, value.platformData,
+                                                  &ReadBulk, packageValue.Value(), mips, swizzle);
                     PlatformTextureSource converted(allocator);
                     const bool made = MakePlatformTextureSource(value.platformData, &ReadBulk,
                                                                 packageValue.Value(), converted)

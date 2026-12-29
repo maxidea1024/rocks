@@ -48,4 +48,20 @@ ROCKS_PLUMESCHEMA_API Result<void>
 PlumeUpgradePortCalls(nodegraph::GraphDocument& document, ObjectRegistry& registry,
                       Allocator& scratch, Array<PlumePortUpgradeEntry>& out) noexcept;
 
+// source를 고치지 않고 판 올림 사본을 만든다(쿠킹·컴파일 입력 — 자산 객체는 빌린 채 그대로다,
+// 9.7.4절 PUD405). 올린 노드가 있으면 참이고 out을 올린 사본으로 바꾼다(out 배열 allocator로
+// 만든다). 올릴 노드가 없으면 거짓이고 out은 그대로다. entries는 PlumeUpgradePortCalls의 out과
+// 같다(NoUpgrade·Newer 노드는 사본에서도 그대로라 컴파일이 Error로 알린다).
+// 사용 예:
+//   nodegraph::GraphDocument upgraded(allocator);
+//   auto made = PlumeUpgradePortCallsCopy(version.graph, objects, scratch, upgraded, entries);
+//   if (!made) { ... }
+//   const nodegraph::GraphDocument& compiled = made.Value() ? upgraded : version.graph;
+// 오류(out은 그대로, entries는 빈다): PlumeUpgradePortCalls와 같다.
+// 스레드: registry 소유 스레드.
+ROCKS_PLUMESCHEMA_API Result<bool>
+PlumeUpgradePortCallsCopy(const nodegraph::GraphDocument& source, ObjectRegistry& registry,
+                          Allocator& scratch, nodegraph::GraphDocument& out,
+                          Array<PlumePortUpgradeEntry>& entries) noexcept;
+
 } // namespace rocks

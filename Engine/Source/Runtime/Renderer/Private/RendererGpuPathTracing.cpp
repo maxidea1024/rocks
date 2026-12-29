@@ -13,6 +13,7 @@
 #include "RendererGpuPathTracingClouds.h"
 #include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
+#include "TextureContents.h"
 
 // 경로 추적 view의 누적과 합성이다(Docs/Design/RayScene 10장).
 namespace rocks::render {
@@ -163,14 +164,36 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history, 
 } // namespace
 
 uint64
-RendererGpu::PathTracingVoxelGridContents(graphics::Device& device,
+RendererGpu::PathTracingVoxelGridContents(const SceneGpuFrame& frame,
                                           const HeterogeneousVolumeVoxelGrid& grid) noexcept {
     uint64 contents = HeterogeneousVolumeVoxelGridContents(grid);
     for (const HeterogeneousVolumeViewItem& item : grid.volumes) {
-        const MaterialGpu* const material = PrepareMaterial(device, item.material);
+        const MaterialGpu* const material = PrepareMaterial(frame.device, item.material);
         const bool ready = material != nullptr && material->hasHeterogeneousVolume &&
                            material->hasHeterogeneousVolumeGridRasterize;
         contents = HashCombine(contents, ready ? 1u : 0u);
+        if (ready) {
+            contents = HashCombine(
+                contents, TextureContents(frame.device, frame.handles, material->textures.View()));
+        }
+    }
+
+    return contents;
+}
+
+uint64 RendererGpu::PathTracingLightFunctionContents(const SceneGpuFrame& frame) noexcept {
+    // 칸의 차례는 광원과 모든 view의 거리로 정해진다. 다른 view가 움직여 차례만 바뀐 것은 그림을
+    // 바꾸지 않으므로 더해서 섞는다.
+    uint64 contents = 0;
+    for (const RenderMaterialId id : renderer_->LightFunctionSlots()) {
+        const MaterialGpu* const material = PrepareMaterial(frame.device, id);
+        uint64 state = 0;
+        if (material != nullptr && material->hasLightFunction) {
+            state = HashCombine(
+                1u, TextureContents(frame.device, frame.handles, material->textures.View()));
+        }
+
+        contents += HashCombine(uint64{id.slot.index} << 32 | id.slot.generation, state);
     }
 
     return contents;
@@ -233,13 +256,14 @@ RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& 
     }
 
     state.settings.holdout = PathTracingHoldoutOf(view.constants.viewFlags, volumeHoldout);
-    const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
-    const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(), 1u) : 0u;
-    const uint64 volumeContents =
-        HashCombine(HashCombine(PathTracingVoxelGridContents(frame.device, view.pathTracingGrid),
-                                cloudContents),
-                    buffers.skyCaptureSerial);
-    state.contents = HashCombine(HashCombine(rays.contents, surfaceContents), volumeContents);
+    const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents(frame));
+    const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(frame), 1u) : 0u;
+    const uint64 volumeContents = HashCombine(
+        HashCombine(PathTracingVoxelGridContents(frame, view.pathTracingGrid), cloudContents),
+        buffers.skyCaptureSerial);
+    const uint64 lightContents = PathTracingLightFunctionContents(frame);
+    state.contents = HashCombine(HashCombine(rays.contents, surfaceContents),
+                                 HashCombine(volumeContents, lightContents));
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
 }

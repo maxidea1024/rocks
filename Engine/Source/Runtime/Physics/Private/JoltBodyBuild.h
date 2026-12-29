@@ -37,6 +37,7 @@
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
 #include <Jolt/Physics/Body/MassProperties.h>
 // clang-format on
@@ -411,6 +412,11 @@ private:
 // 따라 내려가며 처음 만나는 마커 값이다(공유 안쪽 형상은 마커가 없고 body 감싸기가 가진다 — Jolt
 // GetSubShapeUserData는 잎 값이라 쓰지 않는다). 마커가 없으면 0이다.
 JPH::uint64 ElementUserDataAt(const JPH::Shape& shape, const JPH::SubShapeID& subShape) noexcept;
+
+// 하위 형상 ID가 가리키는 잎 형상과 그 월드 자리·배율이다. compound·감싸기를 모두 지나 내려가고,
+// subShape는 잎에서 본 ID로 바뀐다.
+JPH::TransformedShape LeafTransformedShapeAt(const JPH::TransformedShape& root,
+                                             JPH::SubShapeID& subShape) noexcept;
 
 // 원소의 실효 역할이다(motionRule을 body 운동에 적용한 값 — 7.1.29절 PH6d1b).
 struct ElementRoles {

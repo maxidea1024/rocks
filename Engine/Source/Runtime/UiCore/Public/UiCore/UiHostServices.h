@@ -11,6 +11,7 @@
 #include <UiCore/FrameTime.h>
 #include <UiCore/InvalidationReason.h>
 #include <UiCore/LinkService.h>
+#include <UiCore/ChildWindowService.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/WindowAttentionService.h>
 #include <UiCore/ScreenColorService.h>
@@ -73,6 +74,9 @@ public:
     // 모달 창 서비스다(41.3절 — 이 창이 owner인 모달 창을 연다).
     void SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
     const SharedPtr<ModalWindowService>& ModalWindows() const noexcept;
+    // 자식 창 서비스다(33.27절 — 이 창 위에 모달이 아닌 창을 연다).
+    void SetChildWindowService(SharedPtr<ChildWindowService> service) noexcept;
+    const SharedPtr<ChildWindowService>& ChildWindows() const noexcept;
     // 시스템 모달 서비스다(Docs/Design/RocksStrata 23장 STD59 — 이 창을 owner로 OS 모달 대화상자를
     // 연다).
     void SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
@@ -259,6 +263,7 @@ private:
     SharedPtr<AnnouncementService> announcements_;
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
+    SharedPtr<ChildWindowService> childWindows_;
     SharedPtr<SystemModalService> systemModal_;
     SharedPtr<UiClockSource> clocks_[UiClockCount];
     FrameTime time_{};

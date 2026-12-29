@@ -1,0 +1,201 @@
+#pragma once
+
+#include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <EditorViewport/EditorPreviewMesh.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Error.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
+
+namespace rocks {
+
+class SkeletalMeshComponent;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+class EditorPreviewScene;
+class EditorPreviewViewport;
+class EditorViewportModuleApi;
+struct AssetEditorArgs;
+
+// 애니메이션의 root motion을 미리 보기가 어떻게 쓰는지다(Docs/Design/AnimationGraph 23.5절).
+enum class AnimationPreviewRootMotion : uint8 {
+    // 캐릭터가 제자리에 있다.
+    Ignore,
+    // 캐릭터가 움직이고, 바닥의 끝에 닿으면 반대쪽에서 이어 간다.
+    Loop,
+    // Loop와 같고, 한 바퀴를 돌면 시작 자리로 돌아간다. 언제 돌았는지는 재생하는 쪽이 알므로 그쪽이
+    // ResetCharacter를 부른다.
+    LoopAndReset
+};
+
+// 애니메이션 편집기들이 함께 쓰는 캐릭터 미리 보기다(Docs/Design/AnimationGraph 23.5절): 장면,
+// viewport, 캐릭터 하나, 한 프레임의 순서, root motion과 바닥. 무엇을 재생하고 얼마나 진행할지는
+// 모른다. 그것은 쓰는 쪽이 SetDrive로 정한다.
+//
+// 한 프레임은 이 순서다: 장면의 갱신 → LOD → Drive → 바닥 안으로 → AfterDrive. viewport가 화면에
+// 없으면 뒤의 넷을 하지 않는다.
+//
+// 사용 예(창 내용 짓기):
+//   auto preview = UniquePtr<AnimationPreview>::TryMake(allocator, allocator);
+//   if (auto built = preview.Value()->Build(args, "AnimationGraphPreview"); !built) { return built;
+//   }
+//   ...preview.Value()->Viewport()를 Viewport 탭 내용으로...
+//   preview.Value()->SetDrive(AnimationPreview::Drive::CreateRaw(this, &Window::Advance));
+//   (void)preview.Value()->ShowMesh(hero);
+//   preview.Value()->Release();   // 재생하던 에셋을 놓기 전, 창보다 먼저
+//
+// 수명: 셸 서비스는 Release까지 산다. viewport 요소는 창이 더 쥘 수 있다(Release 뒤에는 안내 글만
+// 보인다). 스레드: UI 스레드 전용이다.
+class AnimationPreview final : private PreviewWorldFrameClient {
+public:
+    // 자동 LOD다(화면 크기로 고른다).
+    static constexpr int32 AutoLod = -1;
+
+    explicit AnimationPreview(Allocator& allocator) noexcept;
+    ~AnimationPreview() noexcept;
+
+    AnimationPreview(const AnimationPreview&) = delete;
+    AnimationPreview& operator=(const AnimationPreview&) = delete;
+
+    // viewport와 장면을 짓는다. name은 World와 로그의 이름이고 이 객체보다 오래 산다. 장면을 만들
+    // 수 없으면(셸 렌더가 없음, 만들기 실패) viewport만 두고 성공이다. 까닭은 로그와 안내 글이고,
+    // HasScene이 거짓이다. viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만
+    // 남는다). 오류: 이미 지음 AlreadyExists, viewport 만들기의 오류.
+    Result<void> Build(const AssetEditorArgs& editor, StringView name,
+                       EditorViewportModuleApi* viewports = nullptr) noexcept;
+
+    // 장면을 부순다. 여러 번 불러도 된다. 뒤로는 Drive와 AfterDrive를 부르지 않는다.
+    void Release() noexcept;
+
+    const SharedPtr<EditorPreviewViewport>& Viewport() const noexcept {
+        return viewport_;
+    }
+
+    bool HasScene() const noexcept {
+        return static_cast<bool>(scene_);
+    }
+
+    // 장면이다(없으면 null).
+    EditorPreviewScene* Scene() const noexcept {
+        return scene_.Get();
+    }
+
+    // 캐릭터의 SkeletalMeshComponent다(장면이 없으면 null handle). ShowMesh가 메시를 바꿔도 같다.
+    ObjectHandle Character() const noexcept {
+        return mesh_.Component();
+    }
+
+    // 캐릭터의 메시를 바꾼다. 빈 id면 아무것도 보이지 않는다. 재생하던 것과 자리는 남는다. 카메라는
+    // 처음 보인 메시에만 맞추고, 바닥은 메시마다 맞춘다. 오류: 장면이 없음 NotReady, 할당 실패.
+    // 메시를 로드하지 못한 것은 오류가 아니다(Mesh로 본다).
+    Result<void> ShowMesh(AssetId mesh) noexcept;
+
+    // 메시의 LOD 수다. 아직 로드하지 않았으면 0이다.
+    int32 LodCount() const noexcept;
+
+    // 메시의 지금 상태다(장면이 없으면 기본값).
+    EditorPreviewMeshState Mesh() const noexcept {
+        return mesh_.Read();
+    }
+
+    // 프레임마다 캐릭터를 진행하는 함수다. 캐릭터를 움직이는 일은 모두 여기서 한다. 받는 시간은
+    // 지난 실제 시간(초)이다. 비우면 기준 자세나 재생하던 자세로 멈춰 있다. 부르는 대상이 부서지기
+    // 전에 비운다. 돌려준 오류는 처음 한 번 로그로 남기고 Failure가 준다.
+    using Drive = Delegate<Result<void>(SkeletalMeshComponent&, double seconds)>;
+    void SetDrive(Drive&& drive) noexcept;
+
+    // 진행한 뒤의 캐릭터를 읽는 함수다. Drive가 실패한 프레임에는 부르지 않는다. 부르는 대상이
+    // 부서지기 전에 비운다.
+    using AfterDrive = Delegate<void(SkeletalMeshComponent&)>;
+    void SetAfterDrive(AfterDrive&& after) noexcept;
+
+    // 마지막 프레임의 오류다(없으면 None).
+    ErrorCode Failure() const noexcept {
+        return failure_;
+    }
+
+    // 그릴 LOD를 정한다(AutoLod면 자동). 다음 프레임부터 쓴다. 메시의 LOD보다 크면 마지막 LOD다.
+    // 오류: AutoLod보다 작음 InvalidArgument.
+    Result<void> SetLod(int32 lod) noexcept;
+
+    int32 Lod() const noexcept {
+        return lod_;
+    }
+
+    // root motion을 쓰는 법을 정한다. Ignore로 바꾸면 캐릭터가 원점으로 돌아간다. 장면이 없으면
+    // 기억만 한다. 오류: 캐릭터를 옮기는 오류(방식은 바뀌었다).
+    Result<void> SetRootMotion(AnimationPreviewRootMotion motion) noexcept;
+
+    AnimationPreviewRootMotion RootMotion() const noexcept {
+        return rootMotion_;
+    }
+
+    // 캐릭터를 원점에 처음 방향으로 돌려놓는다. 재생을 처음부터 다시 시작할 때 부른다. 장면이
+    // 없으면 할 일이 없다. 오류: 캐릭터를 옮기는 오류.
+    Result<void> ResetCharacter() noexcept;
+
+    // 위와 같다. Drive와 AfterDrive 안에서는 캐릭터를 이미 잡고 있으므로 받은 컴포넌트로 부른다.
+    static Result<void> ResetCharacter(SkeletalMeshComponent& mesh) noexcept;
+
+    // PreviewWorldHost가 프레임마다 부른다. 장면보다 나중이다.
+    void UpdateFrame(double seconds) noexcept override;
+
+private:
+    // 마지막으로 그린 캐릭터다. Realtime이 꺼진 동안 다시 그릴지 견준다.
+    struct Drawn {
+        explicit Drawn(Allocator& allocator) noexcept : pose(allocator), morphs(allocator) {
+        }
+
+        Array<Transform3f> pose;
+        Array<float> morphs;
+        Vec3d location{};
+        Quatd rotation = Quatd::Identity();
+        uint64 generation = 0;
+        int32 lod = 0;
+        bool isKnown = false;
+    };
+
+    Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
+    void ReleaseScene() noexcept;
+    Result<void> Advance(SkeletalMeshComponent& mesh, double seconds) noexcept;
+    Result<void> KeepOnFloor(SkeletalMeshComponent& mesh) const noexcept;
+    void ApplyRootMotion(SkeletalMeshComponent& mesh) const noexcept;
+    // 새 메시가 로드되면 바닥을 맞춘다.
+    void FollowMesh(const SkeletalMeshComponent& mesh) noexcept;
+    // 그린 것과 달라졌으면 적어 두고 참이다. 적어 둘 메모리가 없으면 늘 참이다.
+    bool TakeChange(const SkeletalMeshComponent& mesh) noexcept;
+    void ReportFailure(ErrorCode error) noexcept;
+    Optional<Box<double>> TargetBounds() const noexcept;
+    Optional<Box<double>> RestBounds() const noexcept;
+
+    Allocator& allocator_;
+    StringView name_;
+    PreviewWorldHost* worlds_ = nullptr;
+    SharedPtr<EditorPreviewViewport> viewport_;
+    UniquePtr<EditorPreviewScene> scene_;
+    EditorPreviewMesh mesh_;
+    Drive drive_;
+    AfterDrive after_;
+    Drawn drawn_;
+    // 바닥을 맞춘 메시의 세대다(0이면 아직 없다).
+    uint64 stagedGeneration_ = 0;
+    int32 lod_ = AutoLod;
+    AnimationPreviewRootMotion rootMotion_ = AnimationPreviewRootMotion::Loop;
+    ErrorCode failure_ = ErrorCode::None;
+    // 경계가 빈 메시를 맞췄다. 경계가 생기면 한 번 다시 맞춘다.
+    bool isFramedEmpty_ = false;
+};
+
+} // namespace rocks::editor
