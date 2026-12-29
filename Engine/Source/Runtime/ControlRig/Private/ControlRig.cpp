@@ -40,10 +40,11 @@ void LogProblem(const ControlRig& rig, const ControlRigProblem& problem, NamePoo
                lease ? lease.Value().View() : StringView());
 }
 
-void LogModuleProblem(const ControlRig& rig, const ControlRigModuleProblem& problem,
-                      NamePool& names) noexcept {
-    const Name module =
-        problem.module != ControlRigModuleProblem::None ? rig.modules[problem.module].name : Name();
+void LogModuleProblem(const ControlRig& rig, const ControlRigModuleRigs& modules,
+                      const ControlRigModuleProblem& problem, NamePool& names) noexcept {
+    const Name module = problem.module != ControlRigModuleProblem::None
+                            ? modules.Views()[problem.module].name
+                            : Name();
     auto moduleText = names.Acquire(module);
     auto text = names.Acquire(problem.name);
     Log::Write(problem.IsError() ? LogLevel::Error : LogLevel::Warning, LogControlRig,
@@ -53,9 +54,9 @@ void LogModuleProblem(const ControlRig& rig, const ControlRigModuleProblem& prob
                text ? text.Value().View() : StringView());
 }
 
-Result<void> ReadModules(const ControlRig& rig, const ControlRigModuleRigs* modules,
-                         NamePool& names, const RigNodeRegistry& nodes,
-                         ControlRigData& data) noexcept {
+Result<void> ReadModules(const ControlRig& rig, const ControlRigModuleRigs& modules,
+                         NamePool& names, const RigNodeRegistry& nodes, ControlRigData& data,
+                         Array<ControlRigModuleProblem>* reported) noexcept {
     Allocator& allocator = data.hierarchy.GetAllocator();
     Array<ControlRigModuleRig::Variable> variables(allocator);
     for (uint32 index = 0; index < data.VariableCount(); ++index) {
@@ -64,13 +65,12 @@ Result<void> ReadModules(const ControlRig& rig, const ControlRigModuleRigs* modu
         }
     }
 
-    const ControlRigModuleRigs none(allocator);
-    Array<ControlRigModuleProblem> problems(allocator);
-    auto read = ReadControlRigModules({rig, modules != nullptr ? *modules : none, data.hierarchy,
-                                       variables.View(), names, &nodes},
-                                      data.modules, problems);
-    for (const ControlRigModuleProblem& problem : problems) {
-        LogModuleProblem(rig, problem, names);
+    Array<ControlRigModuleProblem> logged(allocator);
+    Array<ControlRigModuleProblem>& problems = reported != nullptr ? *reported : logged;
+    auto read = ReadControlRigModules(
+        {rig, modules, data.hierarchy, variables.View(), names, &nodes}, data.modules, problems);
+    for (const ControlRigModuleProblem& problem : logged) {
+        LogModuleProblem(rig, modules, problem, names);
     }
 
     if (!read) {
@@ -184,8 +184,12 @@ uint32 ControlRigData::FindVariable(Name name) const noexcept {
 }
 
 Result<void> ReadControlRigData(const ControlRig& rig, NamePool& names, ControlRigData& out,
-                                const RigNodeRegistry& nodes,
-                                const ControlRigModuleRigs* modules) noexcept {
+                                const RigNodeRegistry& nodes, const ControlRigModuleRigs* modules,
+                                Array<ControlRigModuleProblem>* moduleProblems) noexcept {
+    if (moduleProblems != nullptr) {
+        moduleProblems->Clear();
+    }
+
     if (rig.program.IsEmpty()) {
         Log::Error(LogControlRig, "Control rig {Asset} is not compiled", rig.Id());
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -226,8 +230,17 @@ Result<void> ReadControlRigData(const ControlRig& rig, NamePool& names, ControlR
     }
 
     data.program = Move(program.Value());
-    if (rig.modules.Size() != 0) {
-        if (auto read = ReadModules(rig, modules, names, nodes, data); !read) {
+    ControlRigModuleRigs listed(allocator);
+    if (modules == nullptr) {
+        if (auto opened = listed.OpenWithoutRigs(rig); !opened) {
+            return opened;
+        }
+
+        modules = &listed;
+    }
+
+    if (!modules->Views().IsEmpty()) {
+        if (auto read = ReadModules(rig, *modules, names, nodes, data, moduleProblems); !read) {
             return read;
         }
     }

@@ -17,9 +17,9 @@ class RigNodeRegistry;
 
 // ReadControlRigModules의 입력이다. 모두 부르는 동안 살아 있어야 한다.
 struct ControlRigModulesInput {
-    // 조립 rig다.
+    // 조립 rig다. 모듈의 목록은 보지 않는다.
     const ControlRig& rig;
-    // rig의 모듈이 가리키는 에셋이다.
+    // 읽을 모듈의 목록이다. rig의 것이거나 편집기가 넣으려는 것이다.
     const ControlRigModuleRigs& modules;
     // rig의 요소로 만든 계층이다. 모듈의 요소는 없다.
     const RigHierarchy& hierarchy;

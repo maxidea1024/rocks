@@ -194,12 +194,19 @@ Result<bool> CheckModules(const ControlRig& rig, const ControlRigModuleRigs* mod
         }
     }
 
-    const ControlRigModuleRigs none(allocator);
+    ControlRigModuleRigs listed(allocator);
+    if (modules == nullptr) {
+        if (auto opened = listed.OpenWithoutRigs(rig); !opened) {
+            return Checked::Failure(opened.Error());
+        }
+
+        modules = &listed;
+    }
+
     Array<ControlRigModuleData> read(allocator);
     Array<ControlRigModuleProblem> problems(allocator);
-    const auto checked = ReadControlRigModules(
-        {rig, modules != nullptr ? *modules : none, hierarchy, variables.View(), names}, read,
-        problems);
+    const auto checked =
+        ReadControlRigModules({rig, *modules, hierarchy, variables.View(), names}, read, problems);
     if (!checked && checked.Error() != ErrorCode::InvalidArgument) {
         return Checked::Failure(checked.Error());
     }

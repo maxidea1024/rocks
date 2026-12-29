@@ -3,6 +3,7 @@
 #include "Nodes/RigValueConversion.h"
 
 #include <ControlRig/ControlRig.h>
+#include <ControlRig/ControlRigModuleOrder.h>
 #include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRig/ControlRigModules.h>
 #include <Core/Containers/HashMap.h>
@@ -71,13 +72,20 @@ private:
         return problems_.TryPushBack(problem);
     }
 
-    const ControlRigModuleEntry& Entry(uint32 module) const noexcept {
-        return input_.rig.modules[order_[module]];
+    const ControlRigModuleView& Source(uint32 entry) const noexcept {
+        return input_.modules.Views()[entry];
+    }
+
+    const ControlRigModuleView& Entry(uint32 module) const noexcept {
+        return Source(order_[module]);
+    }
+
+    uint32 EntryCount() const noexcept {
+        return static_cast<uint32>(input_.modules.Views().Size());
     }
 
     Result<void> ReadNames() noexcept;
     Result<void> ReadParents() noexcept;
-    // 부모가 앞이고, 부모가 같으면 목록의 차례다.
     Result<void> OrderModules() noexcept;
     Result<void> OpenModules() noexcept;
     Result<void> OpenModule(uint32 module) noexcept;
@@ -121,7 +129,7 @@ private:
 };
 
 Result<void> ModulesReader::Read() noexcept {
-    if (input_.rig.modules.Size() == 0) {
+    if (EntryCount() == 0) {
         return Result<void>::Success();
     }
 
@@ -131,7 +139,7 @@ Result<void> ModulesReader::Read() noexcept {
         }
     }
 
-    if (input_.rig.modules.Size() > RigHierarchy::MaxModules) {
+    if (EntryCount() > RigHierarchy::MaxModules) {
         auto reported = Report(Kind::TooManyModules, ControlRigModuleProblem::None);
         return reported ? Result<void>::Failure(ErrorCode::InvalidArgument) : Move(reported);
     }
@@ -170,8 +178,8 @@ Result<void> ModulesReader::Read() noexcept {
 }
 
 Result<void> ModulesReader::ReadNames() noexcept {
-    for (uint32 entry = 0; entry < input_.rig.modules.Size(); ++entry) {
-        const Name name = input_.rig.modules[entry].name;
+    for (uint32 entry = 0; entry < EntryCount(); ++entry) {
+        const Name name = Source(entry).name;
         bool isValid = !IsEmptyName(name);
         if (isValid) {
             auto text = input_.names.Acquire(name);
@@ -207,8 +215,8 @@ Result<void> ModulesReader::ReadNames() noexcept {
 }
 
 Result<void> ModulesReader::ReadParents() noexcept {
-    for (uint32 entry = 0; entry < input_.rig.modules.Size(); ++entry) {
-        const Name parent = input_.rig.modules[entry].parent;
+    for (uint32 entry = 0; entry < EntryCount(); ++entry) {
+        const Name parent = Source(entry).parent;
         const uint32* const found = IsEmptyName(parent) ? nullptr : entries_.Find(parent);
         if (auto pushed = parents_.TryPushBack(found != nullptr ? *found : NoModule); !pushed) {
             return pushed;
@@ -227,61 +235,24 @@ Result<void> ModulesReader::ReadParents() noexcept {
 }
 
 Result<void> ModulesReader::OrderModules() noexcept {
-    const auto count = static_cast<uint32>(parents_.Size());
-    if (auto resized = places_.TryResize(count); !resized) {
+    // 서로를 부모로 삼아도 나머지 잘못까지 보게 하나를 뿌리로 삼는다.
+    Array<uint32> cycles(allocator_);
+    if (auto ordered = OrderControlRigModules(parents_.View(), order_, cycles); !ordered) {
+        return ordered;
+    }
+
+    for (const uint32 entry : cycles) {
+        if (auto reported = Report(Kind::ParentCycle, entry, Source(entry).name); !reported) {
+            return reported;
+        }
+    }
+
+    if (auto resized = places_.TryResize(order_.Size()); !resized) {
         return resized;
     }
 
-    if (auto reserved = order_.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    for (uint32& place : places_) {
-        place = NoModule;
-    }
-
-    const auto visit = [&](uint32 entry) noexcept {
-        places_[entry] = static_cast<uint32>(order_.Size());
-        (void)order_.TryPushBack(uint32(entry));
-    };
-    // 방금 온 모듈에서 아직 가지 않은 첫 자식으로 내려가고, 없으면 부모로 돌아간다. 모듈이 256개를
-    // 넘지 않아 훑어도 된다.
-    const auto descend = [&](uint32 root) noexcept {
-        visit(root);
-        uint32 current = root;
-        while (current != NoModule) {
-            uint32 child = 0;
-            while (child < count && (parents_[child] != current || places_[child] != NoModule)) {
-                ++child;
-            }
-
-            if (child < count) {
-                visit(child);
-                current = child;
-            } else {
-                current = current == root ? NoModule : parents_[current];
-            }
-        }
-    };
-    for (uint32 entry = 0; entry < count; ++entry) {
-        if (parents_[entry] == NoModule) {
-            descend(entry);
-        }
-    }
-
-    // 뿌리에서 닿지 못했으면 부모를 따라 올라가다 돌고 있다. 나머지 잘못도 보게 뿌리로 삼는다.
-    for (uint32 entry = 0; entry < count; ++entry) {
-        if (places_[entry] != NoModule) {
-            continue;
-        }
-
-        if (auto reported = Report(Kind::ParentCycle, entry, input_.rig.modules[entry].name);
-            !reported) {
-            return reported;
-        }
-
-        parents_[entry] = NoModule;
-        descend(entry);
+    for (uint32 module = 0; module < order_.Size(); ++module) {
+        places_[order_[module]] = module;
     }
 
     return Result<void>::Success();
@@ -315,7 +286,7 @@ Result<void> ModulesReader::OpenModules() noexcept {
 
 Result<void> ModulesReader::OpenModule(uint32 module) noexcept {
     const uint32 entry = order_[module];
-    const ControlRig* const rig = input_.modules.Rig(entry);
+    const ControlRig* const rig = Source(entry).rig;
     if (rig == nullptr) {
         return Report(Kind::MissingRig, entry);
     }
@@ -341,7 +312,7 @@ Result<void> ModulesReader::OpenModule(uint32 module) noexcept {
 Result<SharedPtr<const ControlRigModuleRig>>
 ModulesReader::ReadRig(uint32 module, const ControlRig& rig) noexcept {
     for (uint32 earlier = 0; earlier < module; ++earlier) {
-        if (out_[earlier].rig && input_.modules.Rig(order_[earlier]) == &rig) {
+        if (out_[earlier].rig && Entry(earlier).rig == &rig) {
             return Result<SharedPtr<const ControlRigModuleRig>>::Success(
                 SharedPtr<const ControlRigModuleRig>(out_[earlier].rig));
         }
@@ -497,17 +468,12 @@ Result<uint32> ModulesReader::FindOwner(const RigElementKey& key) noexcept {
         return Found::Failure(lease.Error());
     }
 
-    const StringView text = lease.Value().View();
-    usize end = 0;
-    while (end < text.ByteCount() && text.Data()[end] != rig_nodes::ModuleSeparator) {
-        ++end;
-    }
-
-    if (end == text.ByteCount()) {
+    const StringView module = RigModuleNameOf(lease.Value().View());
+    if (module.IsEmpty()) {
         return Found::Success(uint32(NoModule));
     }
 
-    auto name = input_.names.TryFind(StringView(text.Data(), end));
+    auto name = input_.names.TryFind(module);
     if (!name) {
         return name.Error() == ErrorCode::NotFound ? Found::Success(uint32(NoModule))
                                                    : Found::Failure(name.Error());
@@ -671,7 +637,7 @@ Result<void> ModulesReader::FindBindingCycles() noexcept {
 
             // 쓰지 못한 항목이 앞에 있으면 번호가 에셋과 다르다.
             const Name variable = out_[module].rig->variables[first.variable].name;
-            const Array<ControlRigModuleBinding>& sources = Entry(module).bindings;
+            const Span<const ControlRigModuleBinding> sources = Entry(module).bindings;
             uint32 item = 0;
             while (sources[item].variable != variable) {
                 ++item;

@@ -5,48 +5,91 @@
 #include <Object/ObjectRegistry.h>
 
 namespace rocks {
+namespace control_rig_module_rigs {
+
+ControlRigModuleView ViewOf(const ControlRigModuleEntry& entry) noexcept {
+    ControlRigModuleView view;
+    view.name = entry.name;
+    view.parent = entry.parent;
+    view.values = entry.values.View();
+    view.bindings = entry.bindings.View();
+    view.connections = entry.connections.View();
+    return view;
+}
+
+} // namespace control_rig_module_rigs
 
 ControlRigModuleRigs::ControlRigModuleRigs(Allocator& allocator) noexcept
-    : borrows_(allocator), rigs_(allocator) {
+    : borrows_(allocator), views_(allocator) {
+}
+
+void ControlRigModuleRigs::Clear() noexcept {
+    views_.Clear();
+    borrows_.Clear();
 }
 
 Result<void> ControlRigModuleRigs::Open(ObjectRegistry& registry, const ObjectAccessContext& access,
                                         const ControlRig& rig) noexcept {
-    rigs_.Clear();
-    borrows_.Clear();
-    const usize count = rig.modules.Size();
-    if (auto reserved = rigs_.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = borrows_.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    for (usize index = 0; index < count; ++index) {
-        const ObjectHandle target = rig.modules[index].rig.Handle();
-        const ControlRig* found = nullptr;
-        if (!target.IsNull() && target == rig.Handle()) {
-            // 쓰려고 빌린 rig를 다시 빌릴 수 없다.
-            found = &rig;
-        } else if (!target.IsNull()) {
-            auto borrowed = registry.Resolve<ControlRig>(access, target);
-            auto value =
-                borrowed ? borrowed.Value().Get() : Result<ControlRig*>::Failure(borrowed.Error());
-            if (value) {
-                found = value.Value();
-                (void)borrows_.TryPushBack(Move(borrowed.Value()));
-            } else if (value.Error() == ErrorCode::OutOfMemory) {
-                rigs_.Clear();
-                borrows_.Clear();
-                return Result<void>::Failure(value.Error());
-            }
+    Clear();
+    for (usize index = 0; index < rig.modules.Size(); ++index) {
+        const ControlRigModuleEntry& entry = rig.modules[index];
+        if (auto added = Add(registry, access, rig, entry.rig.Handle(),
+                             control_rig_module_rigs::ViewOf(entry));
+            !added) {
+            Clear();
+            return added;
         }
-
-        (void)rigs_.TryPushBack(found);
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ControlRigModuleRigs::OpenWithoutRigs(const ControlRig& rig) noexcept {
+    Clear();
+    for (usize index = 0; index < rig.modules.Size(); ++index) {
+        if (auto added = views_.TryPushBack(control_rig_module_rigs::ViewOf(rig.modules[index]));
+            !added) {
+            Clear();
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigModuleRigs::Add(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                       const ControlRig& owner, ObjectHandle target,
+                                       const ControlRigModuleView& view) noexcept {
+    ControlRigModuleView added = view;
+    added.rig = nullptr;
+    if (target.IsNull()) {
+        return views_.TryPushBack(added);
+    }
+
+    if (target == owner.Handle()) {
+        // 쓰려고 빌린 rig를 다시 빌릴 수 없다.
+        added.rig = &owner;
+        return views_.TryPushBack(added);
+    }
+
+    auto borrowed = registry.Resolve<ControlRig>(access, target);
+    auto value = borrowed ? borrowed.Value().Get() : Result<ControlRig*>::Failure(borrowed.Error());
+    if (!value) {
+        return value.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(value.Error())
+                                                       : views_.TryPushBack(added);
+    }
+
+    added.rig = value.Value();
+    if (auto pushed = borrows_.TryPushBack(Move(borrowed.Value())); !pushed) {
+        return pushed;
+    }
+
+    auto pushed = views_.TryPushBack(added);
+    if (!pushed) {
+        borrows_.TryPopBack();
+    }
+
+    return pushed;
 }
 
 } // namespace rocks

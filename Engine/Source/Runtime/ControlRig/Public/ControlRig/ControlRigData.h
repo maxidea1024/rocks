@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <ControlRig/ControlRigModuleData.h>
+#include <ControlRig/ControlRigModuleProblem.h>
 #include <ControlRig/ControlRigModuleRig.h>
 #include <ControlRig/RigConnections.h>
 #include <ControlRig/RigHierarchy.h>
@@ -77,10 +78,12 @@ struct ROCKS_CONTROLRIG_API ControlRigData {
 //
 // 조립 rig면 modules에 모듈 rig들을 연 것을 준다. 모듈 하나라도 읽지 못하면 InvalidArgument다.
 // 다리가 빠진 채 도는 캐릭터를 만들지 않는다. 없는 커넥터나 변수를 적은 것처럼 그 항목만 쓰지 않는
-// 잘못은 경고로 남기고 읽는다.
+// 잘못은 경고로 남기고 읽는다. moduleProblems가 있으면 모듈 목록의 잘못을 로그 대신 거기에 담는다.
+// 편집기가 고치는 중인 목록을 읽을 때 쓴다.
 ROCKS_CONTROLRIG_API Result<void>
 ReadControlRigData(const ControlRig& rig, NamePool& names, ControlRigData& out,
                    const RigNodeRegistry& nodes = EngineRigNodes(),
-                   const ControlRigModuleRigs* modules = nullptr) noexcept;
+                   const ControlRigModuleRigs* modules = nullptr,
+                   Array<ControlRigModuleProblem>* moduleProblems = nullptr) noexcept;
 
 } // namespace rocks
