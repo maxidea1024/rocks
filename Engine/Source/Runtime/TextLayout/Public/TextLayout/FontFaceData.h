@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
@@ -50,7 +51,7 @@ using FontLoadWake = void (*)() noexcept;
 class ROCKS_TEXTLAYOUT_API FontFaceData {
 public:
     // 원본의 최대 byte 수다(글꼴 라이브러리의 파일 크기가 부호 있는 32 bit다).
-    static constexpr uint64 MaxByteCount = 0x7FFFFFFF;
+    static constexpr uint64 MaxByteCount = NumericLimits<int32>::Max();
     // 스트림이 쥐는 블록 수의 기본값이다.
     static constexpr usize DefaultStreamCacheBlocks = 16;
     // 소스에 한 번에 부탁하는 크기의 기준이다(블록 경계에 맞추므로 조금 넘을 수 있다).

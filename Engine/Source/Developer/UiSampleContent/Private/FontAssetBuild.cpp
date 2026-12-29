@@ -1,5 +1,6 @@
 #include "FontAssetBuild.h"
 
+#include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
 #include <Font/Font.generated.h>
 #include <Font/FontFace.generated.h>

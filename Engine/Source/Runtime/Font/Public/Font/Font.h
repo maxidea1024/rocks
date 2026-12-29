@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>

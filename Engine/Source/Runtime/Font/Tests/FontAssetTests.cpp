@@ -1,5 +1,6 @@
 #include "FontAssetScene.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Font/FontConversions.h>
 #include <Object/ConstructionContext.h>

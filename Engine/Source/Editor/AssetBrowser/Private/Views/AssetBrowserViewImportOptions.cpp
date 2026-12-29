@@ -47,7 +47,7 @@ constexpr StringView OptionsCheckAnswers[] = {"Yes", "No", "Only if Missing"};
 constexpr StringView OptionsCheckFaceColumns[] = {"Index", "Family", "Style"};
 constexpr StringView OptionsCheckFaceCells[] = {
     "0", "Roboto", "Regular", "1", "Noto Naskh Arabic", "Regular"};
-constexpr StringView OptionsCheckNote =
+constexpr char OptionsCheckNote[] =
     "A font asset groups font faces so that text can use them. Choose No to import only the font "
     "face and add it to an existing font asset later.";
 constexpr StringView OptionsCheckFontPath = "/Game/SelfTestFont";
@@ -130,7 +130,7 @@ Result<void> FillNotedCheckPreview(AssetImportOptionPreview& preview) noexcept {
         }
 
         if (filled) {
-            preview.rows[preview.rows.Size() - 1].note = Text::FromValue(OptionsCheckNote);
+            preview.rows[preview.rows.Size() - 1].note = Invariant(OptionsCheckNote);
         }
     }
 
@@ -247,7 +247,7 @@ bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) 
         }
 
         ui::CheckBox* const applyAll = prompter_->ApplyToAllCheck();
-        expect(view->NoteShown(0) == OptionsCheckNote && applyAll != nullptr &&
+        expect(view->NoteShown(0) == StringView(OptionsCheckNote) && applyAll != nullptr &&
                    applyAll->GetState() == ui::CheckState::Unchecked &&
                    applyAll->SetState(ui::CheckState::Checked).IsOk() &&
                    prompter_->OpenDialog()->PressButton(OptionsCheckImportButton).IsOk() &&

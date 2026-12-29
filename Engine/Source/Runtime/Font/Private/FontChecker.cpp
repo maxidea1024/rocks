@@ -1,5 +1,6 @@
 #include "FontChecker.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/Name.h>
 #include <Font/Font.generated.h>

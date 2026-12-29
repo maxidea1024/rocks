@@ -3,6 +3,7 @@
 #include "OutlineIntersections.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -14,7 +15,7 @@ namespace detail {
 
 namespace {
 
-constexpr uint32 InvalidIndex = ~0u;
+constexpr uint32 InvalidIndex = NumericLimits<uint32>::Max();
 
 // 두 조각이 같은 자리를 지나는 것으로 보는 거리다. 꼭짓점을 묶는 거리의 두 배라, 묶인 끝에서
 // 출발한 같은 조각을 놓치지 않는다.

@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/BulkData.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Font/FontDistanceFieldSettings.h>

@@ -377,6 +377,8 @@ public static partial class PolicyChecks
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
         // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
         "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
+        // 시험이 typeface 이름 테이블을 따로 만들어 가득 찬 때를 본다(UiToolkit 53.21.3절).
+        "Engine/Source/Runtime/UiCore/Private/Styles/TypefaceNameTable.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
