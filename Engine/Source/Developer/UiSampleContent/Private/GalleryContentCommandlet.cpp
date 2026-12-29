@@ -31,16 +31,7 @@ constexpr StringView GalleryFontImporter = "font_face";
 Result<int32> WriteFontFace(SampleContentWriter& writer, const SampleContentAsset& asset) noexcept {
     const ui::GalleryFontFace& face = *static_cast<const ui::GalleryFontFace*>(asset.data);
     String source(writer.WorkAllocator());
-    auto joined = source.TryAppend(writer.Session().layout.EngineDirectory());
-    if (joined) {
-        joined = source.TryAppend("/");
-    }
-
-    if (joined) {
-        joined = source.TryAppend(face.sourceFile);
-    }
-
-    if (!joined) {
+    if (auto joined = writer.EngineFile(face.sourceFile, source); !joined) {
         return Result<int32>::Failure(joined.Error());
     }
 

@@ -4,7 +4,8 @@ using Rocks.Build.Rules;
 // Font asset tools (Docs/Design/Font chapter 14, stage FT4b): the font file importer (font_face for ttf, ttc, otf and otc files — UE
 // UFontFileImportFactory). It makes a FontFace and, on a new import, a Font that uses it. Developer module: editors and tool programs link
 // it. It doesn't depend on TextLayoutBackend, which only client targets link; the host passes the function that opens the faces. The cook
-// processors of both assets (stage FT4c) check them and put the font file where the loading policy says.
+// processors of both assets (stage FT4c) check them and put the font file where the loading policy says. The one of TextLibraryData (stage
+// FT7a) keeps the ICU data inside the package and leaves it out of server cooks.
 public sealed class FontTools : EngineModuleRules
 {
     protected override string Group => "Developer";

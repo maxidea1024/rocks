@@ -388,8 +388,9 @@ public abstract class TestsModule : ModuleRules
         ["TranslationEditor"] = ["LocalizationTools"],
         // The sample command tests run the command in process with the asset command test scene (AssetCommandlets/Tests). TextureTools: the
         // texture importers the command imports the sample icon PNGs with (Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4b).
-        // FontTools and TextLayoutBackend: the font importer of the gallery font command (Docs/Design/Font section 14.7).
-        ["UiSampleContent"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "TextureTools", "FontTools", "TextLayoutBackend"],
+        // FontTools and TextLayoutBackend: the font importer of the font commands (Docs/Design/Font sections 14.7 and 15.3). ToolFontSet: the
+        // layout the engine font is compared with.
+        ["UiSampleContent"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "TextureTools", "FontTools", "TextLayoutBackend", "ToolFontSet"],
         // The inventory sample tests run the plugin command and validate --ui in process and open the written screen with a stand-in text shaper
         // (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md UH3e3).
         ["UiInventorySampleTools"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "ToolElements", "UiAssetTools", "UiWidget",

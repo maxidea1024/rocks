@@ -1,12 +1,9 @@
 #include "FontCookSupport.h"
 #include "FontToolsLog.h"
 
-#include <AssetCooker/CookBulkSource.h>
 #include <Font/FontFace.generated.h>
 #include <Font/FontValidation.h>
 #include <FontTools/FontFaceCook.h>
-#include <Object/ObjectRegistry.h>
-#include <TargetProfiles/TargetProfile.h>
 #include <TextLayout/FontFileInfo.h>
 
 namespace rocks {
@@ -34,22 +31,6 @@ Result<FaceFacts> ReadFacts(const CookContext& context, ObjectHandle face) noexc
 
     const FontFace& data = *value.Value();
     return Out::Success({data.sourceData, data.loadingPolicy, data.subFaceCount});
-}
-
-Result<void> SetSource(const CookContext& context, ObjectHandle face,
-                       const BulkDataRef& source) noexcept {
-    auto borrowed = context.registry->ResolveForWrite<FontFace>(context.access, face);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    value.Value()->sourceData = source;
-    return Result<void>::Success();
 }
 
 Result<void> CheckSettings(const CookContext& context, ObjectHandle face) noexcept {
@@ -80,13 +61,9 @@ Result<void> ReadSource(const CookContext& context, const FaceFacts& facts, Arra
         return font_cook::Fail(context, AssetDiagnosticCode::InvalidSource, ErrorCode::NotReady);
     }
 
-    if (context.bulkSource == nullptr) {
-        return font_cook::Fail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
-    }
-
-    auto read = context.bulkSource->ReadTransientBulk(facts.source, scratch);
+    auto read = font_cook::ReadBulk(context, facts.source, scratch);
     if (!read) {
-        return font_cook::Fail(context, AssetDiagnosticCode::InvalidSource, read.Error());
+        return Result<void>::Failure(read.Error());
     }
 
     bytes = read.Value();
@@ -113,29 +90,6 @@ Result<void> ReadSource(const CookContext& context, const FaceFacts& facts, Arra
     return Result<void>::Success();
 }
 
-// 읽은 byte를 쿠킹할 자리에 더하고 그 ref를 준다. 화면이 없는 프로파일이면 빈 ref다.
-Result<BulkDataRef> PlaceSource(const CookContext& context, const FaceFacts& facts,
-                                Span<const uint8> bytes, CookChainedBulkSource& bulk) noexcept {
-    if (context.profile->graphicsBackends.IsEmpty()) {
-        return Result<BulkDataRef>::Success(BulkDataRef{});
-    }
-
-    auto placed =
-        bulk.Add(bytes, facts.policy == FontLoadingPolicy::Inline ? PackageBulkPlacement::Package
-                                                                  : PackageBulkPlacement::Sidecar);
-    if (!placed) {
-        return placed;
-    }
-
-    // Add는 받은 byte의 해시를 새로 계산하므로, 손상된 원본이 새 해시로 통과하지 않게 견준다.
-    if (placed.Value().rawBytes != facts.source.rawBytes ||
-        placed.Value().hash != facts.source.hash) {
-        return Result<BulkDataRef>::Failure(ErrorCode::CorruptData);
-    }
-
-    return placed;
-}
-
 } // namespace
 
 Result<void> FontFaceCookProcessor::Cook(CookContext& context) const noexcept {
@@ -160,29 +114,10 @@ Result<void> FontFaceCookProcessor::Cook(CookContext& context) const noexcept {
         return read;
     }
 
-    CookChainedBulkSource bulk(*context.allocator, context.bulkSource);
-    auto placed = PlaceSource(context, facts.Value(), bytes, bulk);
-    if (!placed) {
-        return font_cook::Fail(context,
-                               placed.Error() == ErrorCode::CorruptData
-                                   ? AssetDiagnosticCode::InvalidSource
-                                   : AssetDiagnosticCode::None,
-                               placed.Error());
-    }
-
-    if (auto set = SetSource(context, face.Value(), placed.Value()); !set) {
-        return font_cook::Fail(context, AssetDiagnosticCode::None, set.Error());
-    }
-
-    CookContext write = context;
-    write.bulkSource = &bulk;
-    const Result<void> cooked = WriteCookedPackage(write, 0);
-    // 되돌리지 못하면 에디터 객체가 쿠킹의 ref를 쥔 채 남으므로 쓰기 오류보다 먼저 알린다.
-    if (auto restored = SetSource(context, face.Value(), facts.Value().source); !restored) {
-        return font_cook::Fail(context, AssetDiagnosticCode::None, restored.Error());
-    }
-
-    return cooked ? Result<void>::Success() : Result<void>::Failure(cooked.Error());
+    return font_cook::WriteWithBulk(
+        context, face.Value(), &FontFace::sourceData, facts.Value().source, bytes,
+        facts.Value().policy == FontLoadingPolicy::Inline ? PackageBulkPlacement::Package
+                                                          : PackageBulkPlacement::Sidecar);
 }
 
 Result<void> RegisterFontFaceCookProcessor(void* state, CookProcessorTable& table) noexcept {

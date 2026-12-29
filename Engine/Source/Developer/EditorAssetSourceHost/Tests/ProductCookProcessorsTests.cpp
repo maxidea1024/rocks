@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Font/Font.generated.h>
 #include <Font/FontFace.generated.h>
+#include <Font/TextLibraryData.generated.h>
 #include <HostConfig/HostSettings.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -51,6 +52,10 @@ TEST(ProductCookProcessors_RegistersLevelComponentCookers) {
         auto font = table.Find(GeneratedType<Font>::Id());
         REQUIRE(fontFace && font);
         CHECK(fontFace.Value() == &processors.fontFace && font.Value() == &processors.font);
+        // 빠지면 기본 처리기가 서버 패키지에도 ICU 자료를 넣는다.
+        auto textLibraryData = table.Find(GeneratedType<TextLibraryData>::Id());
+        REQUIRE(textLibraryData);
+        CHECK(textLibraryData.Value() == &processors.textLibraryData);
         // 이미 걸린 타입은 다시 걸 수 없다.
         const TerrainComponentDataCooker components;
         const TerrainCollisionDataCooker collision;

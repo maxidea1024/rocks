@@ -19,6 +19,7 @@
 #include <CurveAssetTools/CurveTableCook.h>
 #include <FontTools/FontCook.h>
 #include <FontTools/FontFaceCook.h>
+#include <FontTools/TextLibraryDataCook.h>
 #include <GameFeaturesCook/GameFeatureDataCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
@@ -113,6 +114,8 @@ struct ProductCookProcessors {
     // 둔다).
     FontFaceCookProcessor fontFace;
     FontCookProcessor font;
+    // 텍스트 라이브러리의 자료(Docs/Design/Font 15.3절 — 화면이 없는 프로파일에서는 비운다).
+    TextLibraryDataCookProcessor textLibraryData;
     // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
     // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
     PlumeSystemCookProcessor plumeSystem;

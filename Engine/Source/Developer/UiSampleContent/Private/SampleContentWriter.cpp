@@ -277,6 +277,19 @@ ObjectRegistry& SampleContentWriter::Objects() const noexcept {
     return session_->service->Packages().Registry();
 }
 
+Result<void> SampleContentWriter::EngineFile(StringView relative, String& out) const noexcept {
+    out.Clear();
+    if (auto appended = out.TryAppend(session_->layout.EngineDirectory()); !appended) {
+        return appended;
+    }
+
+    if (auto appended = out.TryAppend("/"); !appended) {
+        return appended;
+    }
+
+    return out.TryAppend(relative);
+}
+
 Result<ObjectHandle> SampleContentWriter::OpenAsset(AssetId id) noexcept {
     EditorPackageSet& set = session_->service->Packages();
     auto package = set.Open(id);
@@ -393,10 +406,14 @@ Result<int32> RunSampleContentCommand(const SampleContentCommand& command, void*
         return Write(output, CommandletStream::Output, command.usage, 0);
     }
 
+    if (command.scope == AssetSessionScope::EngineOnly && !parsed.project.IsEmpty()) {
+        return Write(output, CommandletStream::Error, command.usage, 2);
+    }
+
     EditSession session(asset);
     Result<int32> failure = Result<int32>::Success(1);
     if (!OpenSession(output, allocator, command.name, parsed.project, asset.engineDirectory,
-                     parsed.wait, true, session, failure)) {
+                     parsed.wait, true, session, failure, command.scope)) {
         return failure;
     }
 

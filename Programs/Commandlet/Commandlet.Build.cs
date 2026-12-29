@@ -77,7 +77,7 @@ public sealed class CommandletHost : ModuleRules
         // UiWidget, UiScreens and UiWorld come from the Sandbox game HUD (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5);
         // UiWidget is also an asset type module (WidgetAsset). UiSampleContent (Developer): the ui-sample-content command that writes the
         // Sandbox HUD widget asset and the ui-gallery-content command that writes the font sample of the UiDemo gallery (Docs/Design/Font
-        // section 14.7). UiInventorySampleTools (plugin UiInventorySample enabled by the Commandlet target): the ui-inventory-content
+        // section 14.7) and the engine-font-content command that writes the default font assets of the engine (section 15.3). UiInventorySampleTools (plugin UiInventorySample enabled by the Commandlet target): the ui-inventory-content
         // command that writes the inventory sample screen (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 c).
         // UiConversationSampleTools (plugin UiConversationSample): the ui-conversation-content command that writes the dialogue and chat samples
         // (53.09-Uh4Design.ko.md section 53.9.5 item 17).

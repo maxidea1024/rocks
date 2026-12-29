@@ -44,6 +44,7 @@
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiConversationSampleTools/ConversationSampleContentCommandlet.h>
 #include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
+#include <UiSampleContent/EngineFontContentCommandlet.h>
 #include <UiSampleContent/GalleryContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfImporterSet.h>
@@ -487,6 +488,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered = registry.Register({UiGalleryContentCommandName,
                                     "Write the font sample assets of the UiDemo gallery.",
                                     &RunUiGalleryContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({EngineFontContentCommandName,
+                                    "Write the default font assets of the engine.",
+                                    &RunEngineFontContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

@@ -633,6 +633,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextLibraryData::data",
+      "id": "784e13ca4cac4b44b721433064728ddc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TypefaceDesc::entries",
       "id": "e3fe6f920bab49c1884270e1e82e0f60",
       "aliases": [],
@@ -817,6 +824,13 @@
       "kind": "type",
       "name": "rocks::PrebakedFontImportOptions",
       "id": "88a683aab2584d9c9136caea88726913",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextLibraryData",
+      "id": "dbf0cc7a01ce40898afb70134721cf55",
       "aliases": [],
       "retired": false
     },
