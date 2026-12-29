@@ -9,7 +9,7 @@
 // view를 텍스처의 관찰 지점으로 바꾸는 시험이다(Docs/Design/TextureStreaming 5.7.4절).
 using namespace rocks;
 
-namespace texture_viewpoint_tests_file {
+namespace rocks::texture_viewpoint_tests_file {
 
 constexpr int32 RenderWidth = 960;
 constexpr int32 OutputWidth = 1920;
@@ -31,9 +31,9 @@ float WidthOf(const render::ViewDesc& view) noexcept {
     return viewpoint.HasValue() ? viewpoint.Value().sampleWidth : 0.0f;
 }
 
-} // namespace texture_viewpoint_tests_file
+} // namespace rocks::texture_viewpoint_tests_file
 
-using namespace texture_viewpoint_tests_file;
+using namespace rocks::texture_viewpoint_tests_file;
 
 // 출력 해상도로 쌓는 view만 출력 폭을 쓴다. 렌더러가 그 방식을 쓰지 못하는 조건은 모두 렌더 폭이다.
 TEST(TextureViewpoint_SampleWidth) {

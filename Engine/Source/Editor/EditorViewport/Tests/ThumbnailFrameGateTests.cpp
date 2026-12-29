@@ -2,7 +2,7 @@
 #include <TestSupport/Test.h>
 
 // 썸네일 한 장이 다 그려졌는지의 판단이다(Docs/Design/TextureStreaming 5.7.7절).
-namespace thumbnail_frame_gate_tests_file {
+namespace rocks::thumbnail_frame_gate_tests_file {
 
 using namespace rocks;
 using editor::ThumbnailFrameGate;
@@ -21,9 +21,9 @@ uint32 FramesUntilDrawn(ThumbnailFrameGate& gate, bool isLoading,
     return frame;
 }
 
-} // namespace thumbnail_frame_gate_tests_file
+} // namespace rocks::thumbnail_frame_gate_tests_file
 
-using namespace thumbnail_frame_gate_tests_file;
+using namespace rocks::thumbnail_frame_gate_tests_file;
 
 // 준비된 프레임이 이어져야 한다. 도중에 로드나 텍스처가 남으면 처음부터 센다.
 TEST(ThumbnailFrameGate_NeedsReadyFramesInARow) {
