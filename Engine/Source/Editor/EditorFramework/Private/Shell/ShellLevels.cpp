@@ -7,6 +7,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Commands/HistoryMenuText.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
 #include <AssetDatabase/LogicalPath.h>
@@ -28,6 +29,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -55,6 +57,14 @@ constexpr TextLiteral PromptMessageText =
 constexpr TextLiteral PromptSaveText = ui::CommonText::Save;
 constexpr TextLiteral PromptDiscardText = Loc("Levels.Prompt.Discard", "Don''t Save");
 constexpr TextLiteral PromptCancelText = ui::CommonText::Cancel;
+constexpr TextLiteral MissingOneText =
+    Loc("Levels.Saved.MissingOne",
+        "Level saved. A referenced asset could not be found; save the level again after it "
+        "returns.");
+constexpr TextLiteral MissingManyText =
+    Loc("Levels.Saved.MissingMany",
+        "Level saved. {Count} referenced assets could not be found; save the level again after "
+        "they return.");
 constexpr TextLiteral ErrorTitleText = Loc("Levels.Error.Title", "Level");
 constexpr TextLiteral OpenFailedText =
     Loc("Levels.Error.Open", "The level could not be opened ({Error}, {Diagnostic}).");
@@ -525,8 +535,26 @@ bool ShellLevels::SaveLevel() noexcept {
         return false;
     }
 
+    NoticeMissingReferences(saved.Value().missingReferences);
     saved_.ExecuteIfBound(session_.LevelId());
     return true;
+}
+
+void ShellLevels::NoticeMissingReferences(uint32 count) noexcept {
+    // 대상마다의 로그는 저장이 남겼다.
+    if (count == 0 || notifications_ == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = count == 1 ? Text(MissingOneText)
+                           : Text::Format(MissingManyText, {{"Count", static_cast<uint64>(count)}});
+    if (notifications_->HasShowLog()) {
+        (void)notifications_->AddShowLogLink(info);
+    }
+
+    // 더하지 못한 까닭은 Add가 Warning으로 남긴다(STD93).
+    (void)notifications_->Add(Move(info));
 }
 
 void ShellLevels::Undo() noexcept {

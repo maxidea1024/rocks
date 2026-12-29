@@ -1611,6 +1611,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             bound.compute = shaders.compute;
             bound.slotMap = shaders.slotMap;
             bound.resourceMap = shaders.resourceMap.Get();
+            bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
             bound.constants = material->constants;
             for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
                 bound.constantSlots[stage] = shaders.constantSlots[stage];
@@ -2640,6 +2641,7 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         bound.compute = shadowShaders->compute;
         bound.slotMap = shadowShaders->slotMap;
         bound.resourceMap = shadowShaders->resourceMap.Get();
+        bound.textureSamplerSlots = shadowShaders->textureSamplerSlots.View();
         bound.constants = material->constants;
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             bound.constantSlots[stage] = shadowShaders->constantSlots[stage];

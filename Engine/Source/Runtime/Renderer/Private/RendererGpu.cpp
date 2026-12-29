@@ -3029,8 +3029,8 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device&
                        imported) {
                 source = imported.Value();
             } else {
-                // 선언 mip·slice가 장치 텍스처와 다르다(import가 Error를 남겼다) — 이 cube는
-                // 다시 찍지 않는다.
+                // 면의 수가 장치 텍스처와 다르다(import가 Error를 남겼다) — 이 cube는 다시 찍지
+                // 않는다.
                 captureCubemapRejected_ = job.cubemap;
             }
         }
@@ -6369,7 +6369,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         } else if (auto imported = ImportSkyLightSpecifiedCubemap(
                        device, handles, graph, frame.desc.cubemap, frame.desc.cubemapMips);
                    !imported) {
-            // 선언 mip·slice가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
+            // 면의 수가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
             // 이 cube는 거부하고 sky light 없음으로 그린다(프레임은 계속, 매 프레임 다시 하지
             // 않음).
             skyCubemapRejected_ = frame.desc.cubemap;

@@ -1097,7 +1097,7 @@ TEST(ShellUnsavedEdits_RefusesToApplyBrokenReferences) {
     REQUIRE(rig.scene.Open(rig.env));
     const AssetId hero = FixedId(HeroId);
     REQUIRE(rig.Packages().Open(hero));
-    REQUIRE(!rig.Packages().Find(hero)->unresolved.IsEmpty());
+    REQUIRE(!rig.Packages().Find(hero)->openUnresolved.IsEmpty());
     ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
                             rig.SavedDirectory(), rig.host);
     edits.Start();

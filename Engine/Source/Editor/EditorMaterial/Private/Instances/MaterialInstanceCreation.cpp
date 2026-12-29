@@ -7,17 +7,14 @@
 #include "MaterialInstanceAssets.h"
 #include "MaterialInstanceRows.h"
 
-#include <AssetDatabase/AssetIndex.h>
-#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <EditorBackend/AssetEditing/SuggestAssetPath.h>
+#include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialFunctionBase.generated.h>
@@ -209,7 +206,7 @@ Result<bool> MakesFunctionInstance(EditorPackageSet& packages, ObjectHandle pare
 
 Result<void> SuggestMaterialInstancePath(EditorAssetSession& session, AssetId parent,
                                          String& folder, String& name) noexcept {
-    return SuggestAssetPath(session, parent, InstanceNameSuffix, folder, name);
+    return SuggestSiblingAssetPath(session, parent, {.suffix = InstanceNameSuffix}, folder, name);
 }
 
 Result<AssetId> CreateMaterialInstance(EditorAssetSession& session,

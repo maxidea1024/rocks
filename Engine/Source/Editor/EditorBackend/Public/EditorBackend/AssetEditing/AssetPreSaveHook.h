@@ -19,6 +19,10 @@ struct AssetPreSaveArgs {
     ObjectHandle object{};
     EditorPackageSet& packages;
     Array<EditorWarning>* warnings = nullptr;
+    // 이 저장이 버려도 되는 끊긴 참조다(EditorSaveOptions::approvedDrops). 저장이 끝나야 뜻이 있는
+    // 알림은 packages.FirstUnresolved(info, approvedDrops)가 null일 때만 한다. 아니면 저장이
+    // 거부되고, 사용자가 답한 뒤 hook이 다시 불린다.
+    Span<const EditorApprovedDrop> approvedDrops{};
 };
 
 // 대표 객체의 파생 값을 저장 직전에 맞추는 hook이다(예: 머티리얼이 그래프에서 참조 목록을 다시

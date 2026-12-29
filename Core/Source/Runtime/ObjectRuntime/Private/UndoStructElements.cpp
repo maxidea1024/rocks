@@ -411,7 +411,9 @@ bool CanRecordStructElement(const StructView& type) noexcept {
 
 bool MatchesRecordedElements(const PreparedStructElements& stage, const StructElementOps& element,
                              const TypeLease& type) noexcept {
-    return PreparedStructElementsAccess::Element(stage) == &element &&
+    const StructElementOps* const bound = PreparedStructElementsAccess::Element(stage);
+    return bound != nullptr && bound->size == element.size &&
+           bound->alignment == element.alignment &&
            &PreparedStructElementsAccess::ElementType(stage).Struct().Schema() ==
                &type.Struct().Schema();
 }

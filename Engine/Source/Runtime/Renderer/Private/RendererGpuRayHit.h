@@ -34,7 +34,8 @@ public:
                                         const RayHitSurfaceRequest& request) noexcept;
 
     // 이 view의 히트에서 표면을 구할 수 있는 묶음과 셰이더의 지문이다. 늦게 준비된 셰이더나 버퍼가
-    // 들어오면 바뀐다. AddSurfaces와 같은 객체에 부르지 않는다. 오류: 할당·그래프 실패.
+    // 들어오거나 텍스처의 mip 수가 달라지면 바뀐다. AddSurfaces와 같은 객체에 부르지 않는다. 오류:
+    // 할당·그래프 실패.
     Result<uint64> Contents(const SceneGpuFrame& frame, ViewId view) noexcept;
 
 private:

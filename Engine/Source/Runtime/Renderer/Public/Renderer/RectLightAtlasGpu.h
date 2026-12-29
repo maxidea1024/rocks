@@ -42,8 +42,8 @@ ROCKS_RENDERER_API graphics::TextureDesc
 RectLightAtlasTextureDesc(const RectLightAtlasLayout& layout) noexcept;
 
 // atlas(RectLightAtlasTextureDesc로 만든 그래프 텍스처)를 채우는 pass들을 넣는다. 원 texture는
-// slot의 handle을 import한다(GPU mip 수 = source.mips). 실패: 열지 않은 셰이더·빈 배치
-// InvalidArgument, 그래프 arena·파이프라인 오류.
+// slot의 handle을 import한다. mip 수는 보낸 뒤에 스트리밍이 바꿀 수 있어 장치의 값을 쓴다. 실패:
+// 열지 않은 셰이더·빈 배치 InvalidArgument, 그래프 arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<void> AddRectLightAtlasPasses(RenderGraph& graph, PipelineCache& cache,
                                                         ShaderSet& shaders,
                                                         const RectLightAtlasShaders& opened,

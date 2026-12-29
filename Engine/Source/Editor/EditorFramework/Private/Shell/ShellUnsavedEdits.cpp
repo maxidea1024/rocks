@@ -165,7 +165,8 @@ bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexc
     return package.dirty && CanCopy(package);
 }
 
-UnshownEditsReason ShellUnsavedEdits::CopyProblemOf(const EditorPackageInfo& package) noexcept {
+UnshownEditsReason
+ShellUnsavedEdits::CopyProblemOf(const EditorPackageInfo& package) const noexcept {
     // 원천 색인에 파일이 없거나(새 패키지·사라진 파일) 저장할 수 없는 패키지는 사본도 쓸 수 없다.
     if (package.unsaved || package.missing) {
         return UnshownEditsReason::NoFile;
@@ -175,8 +176,8 @@ UnshownEditsReason ShellUnsavedEdits::CopyProblemOf(const EditorPackageInfo& pac
         return UnshownEditsReason::ReadOnly;
     }
 
-    return package.unresolved.IsEmpty() ? UnshownEditsReason::None
-                                        : UnshownEditsReason::MissingReference;
+    return packages_.FirstUnresolved(package) == nullptr ? UnshownEditsReason::None
+                                                         : UnshownEditsReason::MissingReference;
 }
 
 UnshownEditsReason ShellUnsavedEdits::WhyUnshown(AssetId asset) const noexcept {

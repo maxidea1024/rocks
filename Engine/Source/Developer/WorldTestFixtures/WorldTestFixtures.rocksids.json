@@ -962,6 +962,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorHolderComponent::fixedHolder",
+      "id": "6c44be638d2a438d928c8e49c126e6c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorHolderComponent::holder",
+      "id": "d3e04ce8cddb49dbb219c3cea2563942",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorHolderComponent::holders",
+      "id": "abdd2966b46d453b9a40f8522a0006a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorHolderComponent::other",
+      "id": "38058ad711d449d2a984904eeeab5ccd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorLimitedEntry::free",
       "id": "ec3831d87d724ccbbac725155fe976f0",
       "aliases": [],
@@ -1412,6 +1440,34 @@
       "kind": "field",
       "name": "rocks::world_fixture::InspectorProbeComponent::verbose",
       "id": "c9af23cbd913416f99c4aefbf6823cff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeHolder::count",
+      "id": "4327afd7eece4ad2b365b29559a58fa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeHolder::link",
+      "id": "b69243eb97a34533b1bbb409f3a0d102",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeHolder::stored",
+      "id": "d5bc0139817247b39d4f04f22b54b799",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeHolder::weight",
+      "id": "958573b60e694cbd84420ca85fa5668f",
       "aliases": [],
       "retired": false
     },
@@ -3624,6 +3680,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::InspectorHolderComponent",
+      "id": "8e582564fde44b378de33b5b7f7a8b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::InspectorLimitedEntry",
       "id": "f95c557c4ef54438aec533806d8c599f",
       "aliases": [],
@@ -3696,6 +3759,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeHidingComponent",
       "id": "c6d1e7365d934d8db7c0553d25df55bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeHolder",
+      "id": "7a33a6c50f0a456a9864b308c1435394",
       "aliases": [],
       "retired": false
     },

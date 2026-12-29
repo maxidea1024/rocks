@@ -97,7 +97,7 @@ struct EditorPreviewViewportArgs {
     double initialPitch = -11.25;
     double initialYaw = -112.5;
     // 원근의 가까운 평면(cm)이다. 작은 물체를 가까이 보는 편집기는 줄인다(UE OverrideNearClipPlane
-    // — 정적 메시와 머티리얼 편집기는 1).
+    // — 정적 메시와 머티리얼 편집기는 1). 기본값은 엔진 설정 world.camera.near_clip_plane을 따른다.
     double nearPlane = EditorViewportDefaultNearPlane;
     // 선택 — viewport에서 바꾼 조명(방향광·하늘 회전, 배경·바닥 보이기)을 고른 프로필에 저장할
     // 모듈이다. 장면이 설정을 따라갈 때(EditorPreviewScene::FollowSettings)만 저장한다. 없으면 이

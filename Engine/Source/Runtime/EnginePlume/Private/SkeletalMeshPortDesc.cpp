@@ -1,8 +1,10 @@
 #include "SkeletalMeshPortDesc.h"
 
+#include "MeshPortIssueCollect.h"
 #include "SkeletalMeshPortInstanceData.h"
 #include "SkeletalMeshPortNames.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/SkeletalMeshPort.generated.h>
@@ -624,7 +626,15 @@ constexpr PlumePortClassDesc SkeletalMeshDesc{
     .instanceDataSize = static_cast<uint32>(sizeof(SkeletalMeshPortInstanceData)),
     .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::RefreshInPlace |
                PlumePortRuntimeFlags::TickGroups,
-    .classFlags = PlumePortClassFlags::None};
+    .classFlags = PlumePortClassFlags::None,
+#if ROCKS_WITH_EDITOR_DATA
+    .issueKinds = detail::SkeletalMeshIssueKinds,
+    .collectIssues = &detail::CollectSkeletalMeshPortIssues,
+#else
+    .issueKinds = {},
+    .collectIssues = nullptr,
+#endif
+};
 
 } // namespace
 

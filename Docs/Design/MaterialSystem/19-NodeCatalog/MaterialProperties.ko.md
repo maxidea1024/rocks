@@ -190,7 +190,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `ToonProfiles` | 393 | `toonProfiles` | 필드 | `ObjectRefArray<ToonProfile>`(Hard — 개정 158). 노드 profile에서 참조 동기화가 모은다. 빈 노드 profile은 기본 profile(행 0)이다 |
 | `NeuralProfile` | 397 | `neuralProfile` | 필드 + TODO | MPQ-NeuralProfile |
 | `LightmassSettings` | 410 | `lightBakeSettings` | 필드 | 정적 조명 굽기가 읽는다(19.12절) |
-| `bTextureStreamingDataSorted`·`TextureStreamingDataVersion`·`TextureStreamingData` | 415–422 | `textureSamplingScales` | 필드 | 12.5절(TextureStreaming T4) |
+| `bTextureStreamingDataSorted`·`TextureStreamingDataVersion`·`TextureStreamingData` | 415–422 | `MaterialArtifact::textureSamples` | 번역 산출 | 12.5절(TextureStreaming T4) |
 | `ReferencedDefaultTextures` | 426 | — | 다른 곳 | 텍스처 Hard 참조 보고(4.4절) |
 | `AssetUserData` | 430 | — | 다른 곳 | 에셋 공통 기능(AssetSystem) |
 

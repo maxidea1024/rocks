@@ -27,6 +27,9 @@ struct WarpTexture {
     // Texture2DArray의 층 수, TextureCubeArray의 cube 수다(그 밖 1).
     uint32 layers = 1;
     uint32 mips = 1;
+    // GPU 텍스처에 없는 큰 mip의 수다. CPU 자료와 셰이더가 아는 원본의 크기에는 다 있다(텍스처
+    // 스트리밍이 큰 mip을 아직 올리지 않은 때와 같다). mips보다 작다.
+    uint32 missingMips = 0;
     // 참이면 R32F(단일 채널 — Border 색 규칙 확인), 거짓이면 RGBA32F다.
     bool singleChannel = false;
     TextureSamplerFilter filter = TextureSamplerFilter::Bilinear;
@@ -39,7 +42,8 @@ struct WarpTexture {
 Result<void> MakeWarpBakeTexture(const WarpTexture& description, uint32 seed,
                                  bake_texture::BakeTexture& out) noexcept;
 
-// 같은 texel의 GPU 텍스처다(기본 샘플러 = 자기 샘플러). 오류: 할당·장치 오류.
+// 같은 texel의 GPU 텍스처다(기본 샘플러 = 자기 샘플러, missingMips개의 큰 mip은 뺀다). 오류:
+// 할당·장치 오류.
 Result<graphics::TextureHandle> CreateWarpTexture(Allocator& allocator, graphics::Device& device,
                                                   const WarpTexture& description,
                                                   const bake_texture::BakeTexture& texels) noexcept;

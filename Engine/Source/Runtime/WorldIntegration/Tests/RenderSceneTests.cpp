@@ -2201,7 +2201,16 @@ TEST(WorldIntegration_RenderSceneRectLightSourceTexture) {
     CHECK(rig.resources.Find(FlatAsset)->users == 1);
     rig.connection->Commit(true);
 
+    // 셰이더가 크기와 mip 수를 광원 값에서 읽는다. 꼬리만 올라왔으면 더 기다린다.
+    CHECK(flat.streamedUsers == 0);
     flat.textureState = TextureRenderState::Ready;
+    flat.textureTailOnly = true;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightAdds.Size() == 0 &&
+          frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    flat.textureTailOnly = false;
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& ready = frame.packets[0].changes;
     REQUIRE(ready.lightAdds.Size() == 1);
@@ -2463,8 +2472,10 @@ TEST(WorldIntegration_RenderSceneLightFunction) {
     rig.connection->Commit(true);
     REQUIRE(rig.Settle());
     REQUIRE(rig.Frame(frame));
+    // 텍스처의 크기를 재지 않는 쓰임이라 두 종류로 하나씩 잡았다.
     CHECK(rig.resources.Find(LightFunctionAsset)->users == 0 &&
-          rig.resources.Find(LightFunctionAsset)->releases == 1);
+          rig.resources.Find(LightFunctionAsset)->unmeasuredUsers == 0 &&
+          rig.resources.Find(LightFunctionAsset)->releases == 2);
     rig.connection->Commit(true);
 
     // 빼면 남은 머티리얼 사용자도 놓는다.

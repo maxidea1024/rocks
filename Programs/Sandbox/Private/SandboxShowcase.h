@@ -14,6 +14,10 @@ enum class SandboxShowcase : rocks::uint8 {
     SkyCarrier,
     // 조명 확인용 방(`--showcase lighting-room` — Docs/Design/LightingRoom.ko.md)이다.
     LightingRoom,
+    // 텍스처 스트리밍 시험 장면(`--showcase texture-streaming` — Docs/Design/TextureStreaming
+    // 5.9.2절)과, 스트리밍하지 않는 짝 텍스처로 그리는 같은 장면(`…-whole`)이다.
+    TextureStreaming,
+    TextureStreamingWhole,
     // 지형 구멍 장면(`--showcase terrain-holes` — Docs/Design/Terrain 14.7.4절)이다.
     TerrainHoles,
     // 산맥 장면(`--showcase terrain-mountain` — Docs/Design/Terrain 14.7.5절)이다.
@@ -25,6 +29,12 @@ enum class SandboxShowcase : rocks::uint8 {
 // SkyCarrierContent 쿠킹과 그래픽스 옵션창을 쓰는 데모인가다.
 inline bool IsDemoShowcase(SandboxShowcase showcase) noexcept {
     return showcase == SandboxShowcase::SkyCarrier || showcase == SandboxShowcase::LightingRoom;
+}
+
+// 텍스처 스트리밍 시험 장면인가다.
+constexpr bool IsTextureStreamingShowcase(SandboxShowcase showcase) noexcept {
+    return showcase == SandboxShowcase::TextureStreaming ||
+           showcase == SandboxShowcase::TextureStreamingWhole;
 }
 
 // 에디터 에셋 소스로만 도는 쇼케이스(SourceShowcase)인지다. SandboxSource 타깃에만 있다.

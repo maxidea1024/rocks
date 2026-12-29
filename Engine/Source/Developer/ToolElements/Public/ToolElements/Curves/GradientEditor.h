@@ -13,6 +13,7 @@
 #include <ToolElements/Curves/GradientSources.h>
 #include <ToolElements/Curves/GradientStopMark.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 #include <UiCore/GradientStop.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -24,7 +25,6 @@ class CurveKeyDrag;
 class Frame;
 class GradientStopTable;
 class MenuAnchor;
-class MenuBuilder;
 class TextLabel;
 class TextShaper;
 class UiTimer;
@@ -113,11 +113,15 @@ public:
     // 열린 창과 메뉴다. 닫혀 있으면 null이다.
     ColorPicker* Picker() const noexcept;
     Element* ContextMenuContent() const noexcept;
+    // 오른쪽 클릭 메뉴 끝에 항목을 더하는 함수다. 규칙은 CurveView::SetMenuExtension과 같다.
+    void SetMenuExtension(MenuFill&& fill) noexcept;
 
     // 소스가 바뀌었는지 지금 확인한다(보통은 프레임마다 스스로 한다).
     void Refresh() noexcept;
     // 정지점이 놓이는 자리(창 좌표)다.
     Vec2 StopPosition(const GradientStopMark& stop) const noexcept;
+    // 창 좌표 position에 보이는 정지점이 있는지다.
+    bool IsStopAt(Vec2 position) const noexcept;
     bool IsDraggingStop() const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
@@ -208,6 +212,7 @@ private:
     // 다른 정지점을 고를 때마다 는다.
     uint32 selectionVersion_ = 0;
     ChangedHandler onSelectionChanged_;
+    MenuFill menuExtension_;
     SharedPtr<MenuAnchor> menu_;
     SharedPtr<MenuAnchor> pickerAnchor_;
     WeakPtr<ColorPicker> picker_;

@@ -41,6 +41,7 @@
 
 ## 20. 변경 이력
 
+- **개정 16(2026-12-28, RocksStrata ST6d23)**: 7.4절 `TangentCurve::IsIdenticalTo`. Plume 커브 포트와 오디오 patch 곡선 편집기가 따로 두었던 비교를 합쳤다.
 - **개정 15(2026-12-21, Renderer 51장 PP1a 요청)**: 5.10절 키 span 평가 `EvaluateTangentCurveKeys`(`TangentCurve::Evaluate`가 부른다).
 - **개정 14(2026-11-27, D22)**: 5.9절 쿠킹용 결정적 평가(수학 정책 인자, `TangentCurve::EvaluateDeterministic`), 17절 CV11, 문서를 장별 폴더로 나눔(08f5d4964).
 - **개정 1 초안(2026-11-18, 36027f9)**: 값 타입·평가·편집·핸들·압축 설계, 결정 D1–D15, 단계 CV1–CV7.

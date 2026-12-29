@@ -878,6 +878,10 @@ struct RuntimeValueOps {
     // null이다.
     const RuntimeValueOps* optionalElement = nullptr;
     const void* (*optionalValue)(const void* optional) noexcept = nullptr;
+    // C++ 형식의 이름이다(detail::NativeTypeName<T>() — Object/NativeTypeName.h, 정적 수명).
+    // nativeType이 모듈마다 다른 형식을 다른 모듈이 만든 표와 견줄 때 쓴다(Docs/Design/
+    // ChangeNotification.ko.md CN-D32). Monolithic 타깃과 실행 중에 만든 표는 비어 있다.
+    StringView typeName{};
 };
 
 // 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1·

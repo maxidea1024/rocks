@@ -424,6 +424,8 @@ private:
     // "MaterialTexture<slot><suffix>"를 쓴다.
     Result<void> TextureName(uint64 slot, StringView suffix) noexcept;
     Result<void> AddressDemote(const IrValue& value) noexcept;
+    // 원본의 mip을 장치 텍스처의 mip으로 바꾸는 식이다(TextureStreaming 5.8.1절).
+    Result<void> ResidentTextureMip(const IrValue& value) noexcept;
 
     bool IsConstantOutput(usize id) const noexcept {
         return constantMember_[id] != NoConstantMember;
@@ -1885,6 +1887,29 @@ Result<void> SourceWriter::AddressDemote(const IrValue& value) noexcept {
     return Raw(")");
 }
 
+Result<void> SourceWriter::ResidentTextureMip(const IrValue& value) noexcept {
+    // MaterialResidentTextureMip(텍스처, 논리 크기, mip) 또는 …Bias(…)다(MaterialTexture.rsh).
+    const bool bias = value.immediate[0] == static_cast<uint64>(IrResidentMip::Bias);
+    if (auto head = Raw(bias ? "MaterialResidentTextureBias(" : "MaterialResidentTextureMip(");
+        !head) {
+        return head;
+    }
+
+    for (uint8 index = 0; index < value.operandCount; ++index) {
+        if (index > 0) {
+            if (auto comma = Raw(", "); !comma) {
+                return comma;
+            }
+        }
+
+        if (auto operand = Operand(value.operands[index]); !operand) {
+            return operand;
+        }
+    }
+
+    return Raw(")");
+}
+
 Result<void> SourceWriter::ConstantBlocks() noexcept {
     // cbuffer MaterialConstants { float4 materialFloats[N]; }와 컬렉션마다 cbuffer
     // MaterialCollection<k> { float4 materialCollection<k>Vectors[N]; }다(6.10절 MS2c2).
@@ -1976,6 +2001,10 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
     if (value.op == IrOp::AddressDemote) {
         return AddressDemote(value);
+    }
+
+    if (value.op == IrOp::ResidentTextureMip) {
+        return ResidentTextureMip(value);
     }
 
     if (InvolvesDouble(value)) {

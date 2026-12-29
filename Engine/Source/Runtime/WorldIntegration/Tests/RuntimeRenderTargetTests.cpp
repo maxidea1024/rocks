@@ -300,6 +300,40 @@ TEST(WorldIntegration_RuntimeRenderTargetCacheReshapeUnused) {
     CHECK(cache.Count() == 0);
 }
 
+// 스트리밍하는 사용자(Streamed)로 잡아도 여느 사용자와 같다. 스트리밍에 등록하지 않고, 모양을
+// 바꿔도 그렇다. 잡은 종류로 놓아야 한다.
+TEST(WorldIntegration_RuntimeRenderTargetCacheStreamedUser) {
+    StoreRig bench;
+    REQUIRE(bench.ready);
+    TextureRenderCache& cache = *bench.rig.cache;
+    cache.Streamer().SetEnabled(true);
+    auto made = bench.store.Create(DescOf(16, 16));
+    REQUIRE(made);
+    const RuntimeRenderTargetId id = made.Value();
+    REQUIRE(cache.Acquire(id, TextureUserKind::Streamed));
+    REQUIRE(bench.rig.RunFrame());
+    const auto isReady = [&](uint32 size) noexcept {
+        bool ready = true;
+        for (const TextureUserKind kind : {TextureUserKind::Full, TextureUserKind::Streamed}) {
+            TextureRenderInfo info;
+            ready = ready && cache.Find(id, info, kind) &&
+                    info.state == TextureRenderState::Ready && info.isRenderTarget &&
+                    info.baseMip == 0 && info.width == size;
+        }
+
+        return ready && cache.Streamer().Stats().textures == 0 && cache.NonStreamingBytes() == 0;
+    };
+    CHECK(isReady(16));
+    REQUIRE(cache.ReshapeRenderTarget(id, ShapeOf(32, 32)));
+    REQUIRE(bench.rig.RunFrame());
+    CHECK(bench.Publish() == 1 && isReady(32));
+    CHECK(cache.Release(id, TextureUserKind::Full).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(cache.Release(id, TextureUserKind::Streamed));
+    REQUIRE(bench.store.Release(id));
+    REQUIRE(bench.rig.RunFrame());
+    CHECK(bench.LiveTextures() == 0);
+}
+
 // 저장소에서 모양을 바꾸면 새 텍스처를 옆에 만들고, 읽는 쪽은 PublishNext까지 옛 텍스처를 본다.
 // 쓰는 쪽은 바꾼 틱부터 새 텍스처에 쓴다. 장치가 못 만들면 지금 텍스처가 남는다.
 TEST(WorldIntegration_RuntimeRenderTargetCacheReshape) {

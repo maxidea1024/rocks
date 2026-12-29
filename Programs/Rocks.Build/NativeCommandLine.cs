@@ -27,12 +27,6 @@ internal enum ResponseFileMode
 internal static class NativeCommandLine
 {
     /// <summary>
-    /// POSIX 호스트의 기준(인자 영역 byte)이다. macOS ARG_MAX(1 MiB, 환경 포함)보다 훨씬 작게 잡아 환경 크기와 무관하게 안전하다.
-    /// 이보다 짧은 명령은 지금처럼 직접 넘긴다 — macOS는 CI에서만 검증하므로 실제로 필요한 경우에만 경로를 바꾼다.
-    /// </summary>
-    public const long PosixArgumentLimit = 128 * 1024;
-
-    /// <summary>
     /// action 임시 디렉터리 안 response file 이름이다. 같은 디렉터리의 staged 출력 이름(16진 object, 모듈 이름 기반 lib·exe·pdb —
     /// 모듈 이름은 영숫자·<c>_ - .</c>만)과 겹칠 수 없게 <c>+</c>를 넣는다.
     /// </summary>
@@ -68,39 +62,6 @@ internal static class NativeCommandLine
     }
 
     /// <summary>
-    /// Windows 배치 파일 도구(<c>.cmd</c>·<c>.bat</c> — <c>--compiler</c>나 PATH의 wrapper)의 기준이다. CreateProcess가 배치 파일을
-    /// <c>cmd.exe /c</c>로 실행하므로 cmd.exe의 명령줄 한계 8,191자가 적용된다. cmd.exe 경로와 <c>/c</c> 몫으로 512자를 남긴다.
-    /// </summary>
-    public const int WindowsBatchCommandLineLimit = 8191 - 512;
-
-    /// <summary>
-    /// 이 호스트에서 그대로는 프로세스를 시작할 수 없는(또는 기준을 넘는) 명령이면 참이다. Windows는 .NET이 만드는 명령줄이
-    /// <see cref="ResponseFile.WindowsCommandLineLimit"/>(끝 NUL 포함, 배치 파일 도구는 <see cref="WindowsBatchCommandLineLimit"/>)를
-    /// 넘을 때, POSIX는 인자 영역이 <see cref="PosixArgumentLimit"/>를 넘을 때다.
-    /// </summary>
-    public static bool ExceedsHostLimit(string tool, IReadOnlyList<string> arguments)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return ResponseFile.PosixArgumentBytes(tool, arguments) > PosixArgumentLimit;
-        }
-
-        int limit = IsBatchFile(tool) ? WindowsBatchCommandLineLimit : ResponseFile.WindowsCommandLineLimit;
-        return ResponseFile.WindowsCommandLineLength(tool, arguments) + 1 > limit;
-    }
-
-    /// <summary>이 호스트의 기준을 진단 문구로 돌려준다(예: "limit 32767 including NUL").</summary>
-    public static string LimitText(string tool) => !OperatingSystem.IsWindows()
-        ? $"response file threshold {PosixArgumentLimit} argument bytes"
-        : IsBatchFile(tool)
-            ? $"limit {WindowsBatchCommandLineLimit} for a batch file run by cmd.exe"
-            : $"limit {ResponseFile.WindowsCommandLineLimit} including NUL";
-
-    private static bool IsBatchFile(string tool) =>
-        Path.GetExtension(tool).Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetExtension(tool).Equals(".bat", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
     /// response file로 넘길 때 쓸 규칙이다. 넘기지 않으면 null이다 — 규칙을 모르는 도구(quoting이 null)는 어느 방식에서도 넘기지 않는다.
     /// </summary>
     public static ResponseFileQuoting? ResponseFileSyntax(ResponseFileMode mode, ResponseFileQuoting? quoting, string tool,
@@ -110,7 +71,7 @@ internal static class NativeCommandLine
         {
             ResponseFileMode.Always => true,
             ResponseFileMode.Never => false,
-            _ => ExceedsHostLimit(tool, arguments)
+            _ => ResponseFile.ExceedsHostLimit(tool, arguments)
         };
         return use ? quoting : null;
     }

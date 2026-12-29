@@ -31,8 +31,9 @@ public:
         return decals_.IsEmpty();
     }
 
-    // 쌓을 데칼과 그 셰이더, 텍스처의 지문이다. 늦게 준비된 것이 들어오면 바뀐다.
-    uint64 Contents() const noexcept;
+    // 쌓을 데칼과 그 셰이더, 텍스처의 지문이다. 늦게 준비된 것이 들어오거나 텍스처의 mip
+    // 수가 달라지면 바뀐다.
+    uint64 Contents(const SceneGpuFrame& frame) const noexcept;
 
     // gathered의 데칼 기록을 채운다. request는 places와 paths를 채운 것이고 Plan한 데칼이 하나라도
     // 있어야 한다. 오류: 할당·파이프라인·그래프 실패.

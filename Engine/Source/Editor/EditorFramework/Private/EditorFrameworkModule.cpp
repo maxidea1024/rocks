@@ -58,6 +58,7 @@
 #include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellPackageReclaim.h"
+#include "Shell/ShellMissingReferences.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDebug.h"
@@ -471,6 +472,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
     assetEditing.SetNotifications(&notifications);
+    levels.SetNotifications(&notifications);
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -541,7 +543,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 나가기·프로젝트 바꾸기 저장 물음이다(33.10절 10 ST8d2c — 레벨 물음 다음 Save Content). 에셋
     // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
+    // 끊긴 참조 때문에 거부된 저장은 에셋 창과 Save Content가 같은 창으로 묻는다(60장).
+    ShellMissingReferences missingReferences(allocator, assetEditing, shaper.Value());
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
+    saveContent.SetMissingReferences(&missingReferences);
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
@@ -696,6 +701,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     assetEditors.SetAssetEvents(&assets.Events());
     assetEditors.SetHostProfile(&hostProfile);
     assetEditors.SetAppliedEdits(&appliedEdits);
+    assetEditors.SetMissingReferences(&missingReferences);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -1032,6 +1038,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellUnbuiltLighting* unbuiltLighting;
         const ShellLightingViewFeed* lightingViews;
         const ShellSceneConnection* sceneConnection;
+        const ShellSceneRendering* scenes;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
@@ -1049,6 +1056,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .unbuiltLighting = &unbuiltLighting,
                                         .lightingViews = &lightingViews,
                                         .sceneConnection = &sceneConnection,
+                                        .scenes = &scenes,
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
                                         .thumbnails = &thumbnails,
@@ -1134,7 +1142,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
         // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기, 구운
-        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절).
+        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절). 텍스처의 큰 mip이 올라오는
+        // 동안에도 프레임을 이어서 돌려야 Realtime을 끈 viewport가 선명해진다(TextureStreaming
+        // 5.7.7절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
@@ -1145,6 +1155,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->unbuiltLighting->HasPendingWork() ||
                background->lightingViews->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
+               !background->scenes->AreTexturesSettled() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
                background->extensions->FrameExtensionsNeedFrames();
@@ -1567,6 +1578,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
         unsavedWork.DetachWindow();
+        missingReferences.CloseQuestion();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());

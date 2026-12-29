@@ -54,6 +54,9 @@ private:
     Result<void> Collect(Span<const StringView> folders, Array<AssetId>& assets, bool& level,
                          bool& readOnlyLevel) const noexcept;
 
+    // 열린 레벨을 저장한다(저장 길이 없으면 Error와 거짓).
+    bool SaveLevel() noexcept;
+
     Allocator& allocator_;
     ShellSaveContent* content_ = nullptr;
     const EditorLevelSession& level_;

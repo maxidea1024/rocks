@@ -37,6 +37,9 @@ ObjectGraphLoadOptions StageOptions(const PackageLoadOptions& options,
         // 풀리지 않은 이벤트 바인딩은 보존해 다시 저장할 때 잃지 않는다(Docs/Design/
         // EventReflection.ko.md ED24 — 쿠킹 데이터는 쿠킹이 거부했으므로 없다).
         load.keepUnresolvedEventBindings = true;
+        // 끊긴 참조의 자리를 모은다(AS 7.1절 33 — InstantiatePackages가 달라고 할 때만).
+        load.droppedReference = &detail::PackageLoadHooks::NoteDropped;
+        load.droppedReferenceUser = &hooks;
     }
 
     return load;
@@ -64,6 +67,39 @@ Result<T> ClassifyGraphFailure(AssetDiagnostic* failure, ErrorCode error, AssetI
                             error == ErrorCode::InvalidArgument ? ErrorCode::CorruptData : error,
                             asset, static_cast<uint32>(PackageSectionKind::Objects), 0);
     }
+}
+
+// 이 패키지가 비운 참조를 sites에 옮긴다. 기록 records는 이 패키지의 것만이고 import 순이다. 에셋
+// 전체가 풀리지 않으면 첫 import에만 기록이 있으므로, 앞에서 가장 가까운 기록이 그 참조의 것이다.
+Result<void> AppendUnresolvedSites(const detail::PackageLoadHooks& hooks, AssetId package,
+                                   Span<const ObjectHandle> nodes,
+                                   Span<const PackageUnresolvedImport> records,
+                                   Array<PackageUnresolvedSite>& sites) noexcept {
+    for (const detail::PackageLoadHooks::DroppedUse& use : hooks.droppedUses) {
+        const PackageUnresolvedImport* record = nullptr;
+        for (const PackageUnresolvedImport& one : records) {
+            if (one.import <= use.import) {
+                record = &one;
+            }
+        }
+
+        ROCKS_ASSERT(record != nullptr && use.objectIndex < nodes.Size());
+
+        PackageUnresolvedSite site(sites.GetAllocator());
+        site.package = package;
+        site.target = record->target;
+        site.object = nodes[use.objectIndex];
+        const Span<const PathStep> path(hooks.droppedSteps.Data() + use.start, use.length);
+        if (auto copied = site.path.TryAppend(path); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = sites.TryPushBack(Move(site)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // resolver가 준 handle이 asset의 공개된 Package인지 본다. null·회수된 handle·Package가 아닌
@@ -94,9 +130,9 @@ Result<void> CheckResolvedPackage(ConstructionContext& transaction, ObjectHandle
 namespace detail {
 
 PackageLoadHooks::PackageLoadHooks(Allocator& allocator, bool cooked, bool collectPresent) noexcept
-    : softUses(allocator), bulkUses(allocator), presentObjects(allocator), presentStarts(allocator),
-      presentLengths(allocator), presentIds(allocator), cooked_(cooked),
-      collectPresent_(collectPresent) {
+    : softUses(allocator), bulkUses(allocator), droppedUses(allocator), droppedSteps(allocator),
+      presentObjects(allocator), presentStarts(allocator), presentLengths(allocator),
+      presentIds(allocator), cooked_(cooked), collectPresent_(collectPresent) {
     observed_[0] = GeneratedType<BulkDataRef>::Id();
 }
 
@@ -140,6 +176,25 @@ Result<void> PackageLoadHooks::NotePresent(const PresentInfo& info) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> PackageLoadHooks::NoteDropped(const GraphDroppedReference& dropped,
+                                           void* user) noexcept {
+    auto& self = *static_cast<PackageLoadHooks*>(user);
+    // 패키지 로드는 노드를 건너뛰지 않으므로 외부 참조만 온다.
+    if (!self.collectDropped || !dropped.external) {
+        return Result<void>::Success();
+    }
+
+    const DroppedUse use{.objectIndex = dropped.objectIndex,
+                         .import = dropped.target - 1,
+                         .start = static_cast<uint32>(self.droppedSteps.Size()),
+                         .length = static_cast<uint32>(dropped.path.Size())};
+    if (auto appended = self.droppedSteps.TryAppend(dropped.path); !appended) {
+        return appended;
+    }
+
+    return self.droppedUses.TryPushBack(use);
 }
 
 Result<void> PackageLoadHooks::Report(const FieldDiagnostic& diagnostic) noexcept {
@@ -715,6 +770,9 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
     for (usize index = 0; index < packages.Size(); ++index) {
         PackageLoadState& state = *packages[index];
         const Span<const PackageImportEntry> imports = state.contents_.imports.View();
+        const bool wantsSites = nullMissing && options.unresolvedSites != nullptr;
+        const usize firstRecord = nullMissing ? options.unresolved->Size() : 0;
+        state.hooks_.collectDropped = wantsSites;
         Array<ObjectHandle> targets(state.allocator_);
         if (auto reserved = targets.TryReserve(imports.Size()); !reserved) {
             return FailAsset<void>(failure, AssetDiagnosticCode::None, reserved.Error(),
@@ -905,6 +963,17 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
             }
 
             return ClassifyGraphFailure<void>(failure, applied.Error(), state.Id());
+        }
+
+        if (wantsSites) {
+            const Span<const PackageUnresolvedImport> records(
+                options.unresolved->Data() + firstRecord, options.unresolved->Size() - firstRecord);
+            if (auto noted = AppendUnresolvedSites(state.hooks_, state.Id(), state.stage_.Nodes(),
+                                                   records, *options.unresolvedSites);
+                !noted) {
+                return FailAsset<void>(failure, AssetDiagnosticCode::None, noted.Error(),
+                                       state.Id());
+            }
         }
     }
 
