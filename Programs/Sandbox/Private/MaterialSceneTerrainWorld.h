@@ -29,6 +29,8 @@ namespace sandbox {
 struct TerrainWorldSceneInput {
     // 장치 이름이다(글과 그림 파일 이름).
     const char* name = "";
+    // 장면 이름이다(오류 글). 이 틀을 함께 쓰는 장면이 바꾼다.
+    const char* scene = "TW";
     rocks::graphics::Device* device = nullptr;
     rocks::Allocator* allocator = nullptr;
     // Inline 렌더 lane이다(World heightmap을 만들고 놓는다 — 모든 handle이 이 lane 테이블에 있다).

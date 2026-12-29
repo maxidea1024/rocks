@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
@@ -9,7 +10,8 @@
 #include "SceneMeshRecord.h"
 
 // 장면 연결의 실행 중 메시다(Docs/Design/UiToolkit 53.11.7절 UH6e2): 첫 사용자 때 버퍼를 올리고,
-// 마지막 사용자가 놓으면 제거가 받아들여진 뒤의 lane 마커에서 버퍼를 놓는다.
+// 마지막 사용자가 놓으면 제거가 받아들여진 뒤의 lane 마커에서 버퍼를 놓는다. 정점이 바뀌면 프레임을
+// 만들 때 바뀐 부분만 다시 올린다(Docs/Design/DynamicMesh 4.4절).
 namespace rocks {
 
 namespace {
@@ -100,6 +102,7 @@ RenderSceneConnection::UseSceneMesh(const SharedPtr<SceneMesh>& mesh) noexcept {
         return Used::Failure(error);
     }
 
+    mesh->AcknowledgeVertexChanges();
     return Used::Success(render::RenderMeshId{slot.Value()});
 }
 
@@ -147,10 +150,68 @@ bool RenderSceneConnection::IsSceneMeshSendable(const SceneMesh& mesh) const noe
     return record != nullptr && ((*record)->added || (*record)->addInFlight);
 }
 
+uint64 RenderSceneConnection::UploadedSceneMeshVertices(const SceneMesh& mesh) const noexcept {
+    const SharedPtr<SceneMeshRecord>* record = sceneMeshes_.Find(&mesh);
+    ROCKS_ASSERT(record != nullptr);
+    return (*record)->uploadedVertices;
+}
+
+Result<void> RenderSceneConnection::SendSceneMeshVertices(const SceneMeshRecord& record) noexcept {
+    const SceneMesh& mesh = *record.mesh;
+    const Span<const uint8> bytes = mesh.BufferBytes();
+    SceneMesh::ByteRange ranges[SceneMesh::MaxUpdateRanges];
+    const uint32 count =
+        mesh.UpdateByteRanges(mesh.VerticesChangedSince(record.uploadedVertices), ranges);
+    // 사본을 모두 만든 뒤에 보낸다. 일부만 올라가면 위치와 법선이 어긋난다. 보내다가 실패하면
+    // 앞의 구간은 이미 갔으므로, 다시 보내는 다음 프레임까지 어긋날 수 있다.
+    render::RenderBlob blobs[SceneMesh::MaxUpdateRanges];
+    for (uint32 index = 0; index < count; ++index) {
+        auto copied = render::RenderBlob::TryCopy(
+            allocator_, bytes.Slice(ranges[index].offset, ranges[index].size));
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+
+        blobs[index] = Move(copied.Value());
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        if (auto sent = lane_.UpdateBuffer(record.buffer, ranges[index].offset, Move(blobs[index]));
+            !sent) {
+            return sent;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderSceneConnection::UpdateSceneMeshVertices(SceneMeshRecord& record) noexcept {
+    if (record.uploadedVertices == record.mesh->VertexRevision()) {
+        return;
+    }
+
+    if (auto sent = SendSceneMeshVertices(record); !sent) {
+        if (!record.updateFailed) {
+            record.updateFailed = true;
+            Log::Warning(LogRenderSceneMeshes,
+                         "The changed vertices of a scene mesh ({Vertices} vertices) could not be "
+                         "sent ({Error}); they are sent again every frame",
+                         record.mesh->VertexCount(), ErrorCodeName(sent.Error()));
+        }
+
+        return;
+    }
+
+    record.updateFailed = false;
+    record.uploadedVertices = record.mesh->VertexRevision();
+    record.mesh->AcknowledgeVertexChanges();
+}
+
 usize RenderSceneConnection::PrepareSceneMeshes() noexcept {
     usize adds = 0;
     sceneMeshes_.ForEach(
-        [&adds](const SceneMesh* const&, SharedPtr<SceneMeshRecord>& record) noexcept {
+        [this, &adds](const SceneMesh* const&, SharedPtr<SceneMeshRecord>& record) noexcept {
+            UpdateSceneMeshVertices(*record);
             record->addInFlight = !record->added;
             adds += record->addInFlight ? 1u : 0u;
         });

@@ -12,6 +12,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothingDataCopy.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <Object/ObjectRegistry.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
@@ -692,8 +693,9 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
-    // 메시 물리 에셋이다(보존 재임포트면 옛 참조를 둔다).
+    // 메시 물리 에셋과 LOD 설정 에셋이다(보존 재임포트면 옛 참조를 둔다).
     ObjectHandle physics{};
+    ObjectHandle lodSettings{};
     if (!keepSettings) {
         auto opened = OpenTyped(context, spec.physicsAsset, TypeIdOf<PhysicsAsset>(),
                                 spec.slots.Size() * ReferencesPerSlot + 1);
@@ -702,6 +704,13 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
 
         physics = opened.Value();
+        auto settings = OpenTyped(context, spec.lodSettings, TypeIdOf<SkeletalMeshLodSettings>(),
+                                  spec.slots.Size() * ReferencesPerSlot + 2);
+        if (!settings) {
+            return Result<void>::Failure(settings.Error());
+        }
+
+        lodSettings = settings.Value();
     }
 
     // 2. 스켈레톤(보조 출력·참조·본 더하기).
@@ -776,6 +785,9 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.bonesToRemove = Move(interned.removes[index]);
         lod.bonesToPrioritize = Move(interned.prioritizes[index]);
         if (!lod.lodMaterialMap.TryAppend(source.lodMaterialMap) ||
+            !lod.sectionsToPrioritize.TryAppend(source.sectionsToPrioritize) ||
+            !lod.bakePose.TryAssign(source.bakePose, {}) ||
+            !lod.bakePoseOverride.TryAssign(source.bakePoseOverride, {}) ||
             (!keepSettings && !lod.clothBindings.TryAppend(source.clothBindings))) {
             return OutOfMemory(context);
         }
@@ -855,6 +867,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.lodMaterialMap.Clear();
         lod.bonesToRemove.Clear();
         lod.bonesToPrioritize.Clear();
+        lod.sectionsToPrioritize.Clear();
         if (step) {
             step = lod.lodMaterialMap.TryAppend(old.lodMaterialMap.View());
         }
@@ -869,6 +882,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
         if (step) {
             step = lod.bonesToPrioritize.TryAppend(old.bonesToPrioritize.View());
+        }
+
+        if (step) {
+            step = lod.sectionsToPrioritize.TryAppend(old.sectionsToPrioritize.View());
+        }
+
+        if (step) {
+            step = lod.bakePose.TryAssign(old.bakePose);
+        }
+
+        if (step) {
+            step = lod.bakePoseOverride.TryAssign(old.bakePoseOverride);
         }
 
         // 옛 천 바인딩(같은 원본 LOD 번호 — UE RestoreClothingFromBackup).
@@ -996,6 +1021,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
     if (step && !keepSettings) {
         step = registry.SetReference(access, output, mesh.physicsAsset, physics);
+    }
+
+    if (step && !keepSettings) {
+        step = registry.SetReference(access, output, mesh.lodSettings, lodSettings);
     }
 
     if (step && !keepSettings) {

@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::virtualTexturePrimitives",
+      "id": "28475ee476d64b3cb87bd0beae7e5848",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LevelViewportInstanceSettings::volumeLightmapSamples",
       "id": "656594481fd2428593519c73514326dd",
       "aliases": [],

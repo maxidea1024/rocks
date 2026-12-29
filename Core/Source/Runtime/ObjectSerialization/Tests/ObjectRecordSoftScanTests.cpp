@@ -150,6 +150,41 @@ Result<Array<uint8>> AllPositions(Allocator& allocator) noexcept {
     return record.Build();
 }
 
+// 찾은 Record의 집계다.
+struct RecordTally {
+    Allocator& allocator;
+    usize count = 0;
+    usize firstBytes = 0;
+    ErrorCode fail = ErrorCode::None;
+};
+
+// Record마다 첫 필드(Soft 값)의 asset low 첫 byte에 SoftCount를 더한다(byte 수는 그대로다).
+Result<void> ShiftFirstSoft(void* user, Guid type, Span<uint8> record) noexcept {
+    RecordTally& tally = *static_cast<RecordTally*>(user);
+    if (tally.fail != ErrorCode::None) {
+        return Result<void>::Failure(tally.fail);
+    }
+
+    if (tally.count++ == 0) {
+        tally.firstBytes = record.Size();
+    }
+
+    const Span<const uint8> bytes(record.Data(), record.Size());
+    auto opened = RecordReader::Open(tally.allocator, bytes, type, 1, 1);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    auto field = opened.Value().Find(FieldOf(1));
+    if (!field) {
+        return Result<void>::Failure(field.Error());
+    }
+
+    uint8& low = record[static_cast<usize>(field.Value().payload.Data() - bytes.Data())];
+    low = static_cast<uint8>(low + SoftCount);
+    return Result<void>::Success();
+}
+
 // 찾은 Guid 값의 집계다.
 struct GuidTally {
     usize count = 0;
@@ -365,6 +400,61 @@ TEST(ObjectRecord_RewriteWireSoftReferencesAllPositions) {
         REQUIRE(unit.TryResize(unit.Size() - 1));
         CHECK(RewriteWireSoftReferences(allocator, Tag(WireType::SoftObjectReference), unit.View(),
                                         &ShiftEvenAssets, &asked)
+                  .Error() == ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// Record 걷기(Docs/Design/VirtualTexture 5.4절 4): 바깥 Record가 먼저고 중첩 Record·Record 목록
+// 원소·InstancedStruct의 Record를 모두 넘긴다. 콜백은 제자리에서 고친다(고친 바깥 Record의 나머지
+// 필드도 그대로 걷는다). Bytes는 opaque다. visit null은 InvalidArgument, 콜백 오류는 그대로, 잘린
+// Record는 CorruptData다.
+TEST(ObjectRecord_RewriteWireRecords) {
+    SystemAllocator allocator;
+    {
+        auto record = AllPositions(allocator);
+        REQUIRE(record);
+        const uint32 wire = Tag(WireType::Record);
+        RecordTally tally{.allocator = allocator};
+        auto rewritten =
+            RewriteWireRecords(allocator, wire, record.Value().View(), &ShiftFirstSoft, &tally);
+        REQUIRE(rewritten);
+        // 바깥, 중첩(F), 목록(G), InstancedStruct(H)다.
+        constexpr usize Records = 4;
+        CHECK(rewritten.Value().visited == Records && tally.count == Records);
+        CHECK(rewritten.Value().opaque == 1);
+        CHECK(tally.firstBytes == record.Value().Size());
+
+        // 네 Record의 첫 Soft 값(A, F, G, H)만 바뀌었다. A는 Set에도 하나 있다.
+        SoftTally soft;
+        auto scanned =
+            ScanWireSoftReferences(allocator, wire, record.Value().View(), &CountSoft, &soft);
+        REQUIRE(scanned);
+        CHECK(soft.other == Records);
+        for (usize index = 0; index < SoftCount; ++index) {
+            CHECK(soft.byAsset[index] == (index < 5 ? 1u : 0u));
+        }
+
+        // Record가 아닌 값에는 넘길 것이 없다.
+        ArchiveWriter single(allocator);
+        REQUIRE(AppendSoft(single, 1));
+        Array<uint8> unit(allocator);
+        REQUIRE(unit.TryAppend(single.View()));
+        auto none = RewriteWireRecords(allocator, Tag(WireType::SoftObjectReference), unit.View(),
+                                       &ShiftFirstSoft, &tally);
+        REQUIRE(none);
+        CHECK(none.Value().visited == 0 && tally.count == Records);
+
+        CHECK(
+            RewriteWireRecords(allocator, wire, record.Value().View(), nullptr, nullptr).Error() ==
+            ErrorCode::InvalidArgument);
+        RecordTally failing{.allocator = allocator, .fail = ErrorCode::Overflow};
+        CHECK(RewriteWireRecords(allocator, wire, record.Value().View(), &ShiftFirstSoft, &failing)
+                  .Error() == ErrorCode::Overflow);
+        constexpr usize CutBytes = 3;
+        REQUIRE(record.Value().TryResize(record.Value().Size() - CutBytes));
+        CHECK(RewriteWireRecords(allocator, wire, record.Value().View(), &ShiftFirstSoft, &tally)
                   .Error() == ErrorCode::CorruptData);
     }
 

@@ -1,7 +1,4 @@
 #include "AnimationIndexedPins.h"
-#include "AnimationNodeLod.h"
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <Animation/BranchFilter.generated.h>
@@ -13,7 +10,10 @@
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationLayeredBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationLayeredBlendProperties.h>
+#include <AnimationGraph/Nodes/AnimationNodeLod.h>
 #include <AnimationGraph/Nodes/AnimationPoseLayer.generated.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/BoneMask.h>
 #include <AnimationRuntime/CurveBlend.h>

@@ -26,8 +26,11 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // (Docs/Design/AudioSystem section 3.59.4). Abilities, GameFeatures and GameplayInteractions: the ability effect, game feature data, state tree,
     // behavior tree, blackboard, environment query and smart object definition assets (Docs/Design/Abilities section 3.6), linked for the same reason.
     // AbilityCues: the ability cue asset (section 8.4); AbilitiesCook defines its hook. AbilityFeatures: the ability actions that game feature data
-    // holds (section 11.2.2).
+    // holds (section 11.2.2). PoseRetarget: the pose retarget asset and, with its dependency, the IK rig (Docs/Design/PoseRetarget section 6.5).
+    // IkRigAnimation: the IK rig node of animation graphs (Docs/Design/IkRig section 5.2).
+    // PoseRetargetAnimation: the pose retarget node of animation graphs (Docs/Design/PoseRetarget section 5.3).
+    // VirtualTextureTypes: the runtime virtual texture asset (Docs/Design/VirtualTexture section 5.1).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes"];
 }

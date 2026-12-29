@@ -14,10 +14,13 @@ namespace rocks::detail {
 inline constexpr usize MinConvexPoints = 4;
 inline constexpr usize MaxConvexPoints = 65535;
 
+// 물리 엔진이 버리지 않을 만큼 넓은 삼각형이면 true다.
+bool HasArea(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept;
+
 // 넓이가 있는 삼각형이 하나라도 있으면 true다. 번호와 위치는 온전해야 한다.
-bool HasSurface(const ProceduralMeshSection& section) noexcept;
+ROCKS_PROCEDURALMESH_API bool HasSurface(const ProceduralMeshSection& section) noexcept;
 
 // 점들이 유한하고 껍질에 부피가 있으면 true다. 한 점·한 줄·한 평면에 모인 점들은 아니다.
-bool IsSolidConvex(Span<const Vec3> points) noexcept;
+ROCKS_PROCEDURALMESH_API bool IsSolidConvex(Span<const Vec3> points) noexcept;
 
 } // namespace rocks::detail

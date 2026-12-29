@@ -28,6 +28,7 @@ Result<void> asset_index_detail::CopyIndexEntry(Allocator& allocator, const Asse
     to.copyOf = from.copyOf;
     to.copyUse = from.copyUse;
     to.importRecord.present = from.importRecord.present;
+    to.importRecord.unreadable = from.importRecord.unreadable;
     to.importRecord.owner = from.importRecord.owner;
     to.importRecord.importerId = from.importRecord.importerId;
     to.importRecord.importerVersion = from.importRecord.importerVersion;

@@ -37,6 +37,18 @@ bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
     return bench.Apply(changes);
 }
 
+// 뒷면도 그리는 인스턴스를 더한다.
+bool AddWithBackFaces(PolyteSceneBench& bench, uint32 index, RenderMaterialId material) {
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(
+        index, TranslationOf(200.0 * index), PlainInstanceFlags, renderer_test::BoxMeshId());
+    add.id = InstanceId(index);
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+    add.desc.drawBackFaces = true;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    return bench.Apply(changes);
+}
+
 // 섹션이 하나인 인스턴스의 섹션 상태를 바꾼다.
 bool SetSectionState(PolyteSceneBench& bench, uint32 index, uint8 state) {
     const RenderInstanceSectionStates update{InstanceId(index), Span<const uint8>(&state, 1)};
@@ -285,6 +297,15 @@ TEST(PolyteSectionTable_BinsFollowTheDrawState) {
     CHECK(sections.States()[sections.StartOf(2) - 1] ==
           (2u << polyte_layout::PolyteSectionBinShift | polyte_layout::PolyteSectionTwoSided));
     CHECK(sections.Bins().KeyOf(2).material == PolyteSceneBench::TwoSidedId);
+    sections.MarkUploaded();
+
+    // 뒷면을 그리는 인스턴스의 섹션은 머티리얼이 단면이어도 양면이다. bin은 그대로다.
+    REQUIRE(AddWithBackFaces(bench, 3, DrawMaterialId));
+    CHECK(binOf(3) == 1);
+    CHECK(sections.States()[sections.StartOf(3) - 1] ==
+          (1u << polyte_layout::PolyteSectionBinShift | polyte_layout::PolyteSectionTwoSided));
+    CHECK(sections.States()[sections.StartOf(0) - 1] == 1u << polyte_layout::PolyteSectionBinShift);
+    REQUIRE(bench.Remove(3));
     sections.MarkUploaded();
 
     // 플래그만 바뀌어도 그 행의 줄을 다시 올리고, 그리기 상태가 같으면 올리지 않는다.

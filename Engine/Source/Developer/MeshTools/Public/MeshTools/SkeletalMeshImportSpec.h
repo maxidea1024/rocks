@@ -55,9 +55,13 @@ struct SkeletalMeshImportSpec {
     // 메시의 물리 에셋이다(SkeletalMesh::physicsAsset — null이면 비움). 재임포트에서
     // replaceSettingsOnReimport가 거짓이면 버리고 옛 참조를 둔다.
     AssetId physicsAsset{};
+    // 메시가 쓸 LOD 설정 에셋이다(SkeletalMesh::lodSettings — null이면 비움). LOD 값은 명세의 것을
+    // 그대로 쓰고, 에셋의 값은 쿠킹과 메시 편집기가 적용한다. 재임포트에서
+    // replaceSettingsOnReimport가 거짓이면 버리고 옛 참조를 둔다.
+    AssetId lodSettings{};
     // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·커브 정보·bounds
-    // 확장·minLod·virtualGeometry·천·물리 에셋)을 명세 값으로 바꾼다. 거짓이면 재임포트가 옛 설정을
-    // 보존한다(UE와 같다).
+    // 확장·minLod·virtualGeometry·천·물리 에셋·LOD 설정 에셋)을 명세 값으로 바꾼다. 거짓이면
+    // 재임포트가 옛 설정을 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
 };
 

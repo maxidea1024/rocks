@@ -2,10 +2,9 @@
 
 #include <Base/Types.h>
 #include <RenderData/RenderIds.h>
+#include <Renderer/RenderMaterialTable.h>
 
 namespace rocks::render {
-
-struct RenderMaterial;
 
 // 지형 component 한 LOD의 머티리얼 고르기 결과다(Docs/Design/Renderer 45.2.9절 TNR1b3 —
 // RenderTerrainTable::ChooseMaterial).
@@ -28,6 +27,9 @@ struct TerrainMaterialPick {
     TerrainMaterialOutcome outcome = TerrainMaterialOutcome::Skip;
     RenderMaterialId id;
     const RenderMaterial* material = nullptr;
+    // component의 머티리얼을 그대로 쓰지 못한 까닭이다. 그대로 쓰면 None이다. outcome과 상관없이
+    // 뜻이 있다.
+    RenderMaterialReason reason = RenderMaterialReason::None;
 };
 
 } // namespace rocks::render

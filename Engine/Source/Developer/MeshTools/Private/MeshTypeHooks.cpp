@@ -7,10 +7,12 @@
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/MorphTargetEditing.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <Object/ObjectRegistry.h>
 
 // 메시 에셋 정점 입력 태그 hook이다(Docs/Design/MeshAnimationAssets 5.6절 MA8, MaterialSystem
@@ -19,8 +21,8 @@
 namespace rocks {
 namespace {
 
-// 등록 수다(StaticMesh·SkeletalMesh의 hook과 bounds 확장).
-constexpr usize MeshHookCount = 4;
+// 등록 수다(StaticMesh·SkeletalMesh의 hook과 bounds 확장, SkeletalMeshLodSettings의 hook).
+constexpr usize MeshHookCount = 5;
 
 struct MeshTypeHookRow {
     TypeId type;
@@ -160,11 +162,11 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
                          : Result<void>::Success();
 }
 
-// 다른 에셋(EditorOnly 참조)의 패키지를 Build 의존으로 더한다. 비었거나 같은 패키지(자기 참조 포함
-// — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로 판정한다(복제 사본의
-// context.asset은 사본 id다).
-Result<void> AddBuildDependency(const AssetTypeHookContext& context, ObjectHandle other,
-                                AssetDependencySink& sink) noexcept {
+// 다른 에셋(메시의 EditorOnly 참조, 높이 그림, 스켈레톤)의 패키지를 Build 의존으로 더한다. 비었거나
+// 같은 패키지(자기 참조 포함 — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로
+// 판정한다(복제 사본의 context.asset은 사본 id다).
+Result<void> AddObjectBuildDependency(const AssetTypeHookContext& context, ObjectHandle other,
+                                      AssetDependencySink& sink) noexcept {
     if (other.IsNull()) {
         return Result<void>::Success();
     }
@@ -228,17 +230,102 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
         }
     }
 
-    if (auto added = AddBuildDependency(context, complex, sink); !added) {
+    if (auto added = AddObjectBuildDependency(context, complex, sink); !added) {
         return added;
     }
 
     for (const ObjectHandle heightMap : heightMaps) {
-        if (auto added = AddBuildDependency(context, heightMap, sink); !added) {
+        if (auto added = AddObjectBuildDependency(context, heightMap, sink); !added) {
             return added;
         }
     }
 
-    return AddBuildDependency(context, replacement, sink);
+    return AddObjectBuildDependency(context, replacement, sink);
+}
+
+// 본을 빼면서 굽는 클립과, 그 클립을 메시 본으로 푸는 데 쓰는 스켈레톤이다(Docs/Design/
+// MeshAnimationAssets 6.8.7절 5). 굽는 LOD가 없는 메시는 스켈레톤이 바뀌어도 다시 쿠킹하지 않는다.
+// LOD 설정 에셋을 쓰면 뺄 본은 쿠킹이 에셋에서 다시 정하므로(6.9.3절 4), 굽는지 따지지 않고 메시의
+// 클립을 모두 더한다. 에셋의 클립은 에셋의 hook이 더한다.
+Result<void> SkeletalMeshBuildDependencies(const AssetTypeHookContext& context,
+                                           AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+    ObjectHandle skeleton;
+    ObjectHandle settings;
+    {
+        auto borrowed = context.registry.Resolve<SkeletalMesh>(context.access, context.object);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const SkeletalMesh& mesh = *value.Value();
+        settings = mesh.lodSettings.Handle();
+        for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+            if (settings.IsNull() && !SkeletalMeshLodBakesPose(mesh, lod)) {
+                continue;
+            }
+
+            skeleton = mesh.skeleton.Handle();
+            const SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
+            const AssetId clips[] = {source.bakePoseOverride.asset, source.bakePose.asset};
+            for (const AssetId clip : clips) {
+                if (clip.IsNull() || clip == context.asset) {
+                    continue;
+                }
+
+                if (auto added = sink.Add(clip); !added) {
+                    return added;
+                }
+            }
+        }
+    }
+
+    if (auto added = AddObjectBuildDependency(context, settings, sink); !added) {
+        return added;
+    }
+
+    return AddObjectBuildDependency(context, skeleton, sink);
+}
+
+// 에셋이 고른 굽는 클립이다. 이 에셋을 쓰는 메시의 쿠킹이 읽는다. 클립의 스켈레톤은 클립의 hook이
+// 더하고, 쿠킹 키는 Build 의존을 따라 이어진다.
+Result<void> SkeletalMeshLodSettingsBuildDependencies(const AssetTypeHookContext& context,
+                                                      AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+    auto borrowed =
+        context.registry.Resolve<SkeletalMeshLodSettings>(context.access, context.object);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    for (const SkeletalMeshLodPreset& preset : value.Value()->lods) {
+        const AssetId clip = preset.bakePose.asset;
+        if (clip.IsNull() || clip == context.asset) {
+            continue;
+        }
+
+        if (auto added = sink.Add(clip); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -258,14 +345,18 @@ Result<void> RegisterMeshTypeHooks(void* state, AssetTypeHookTable& table,
     staticBounds.extensionKind = AssetBoundsExtension;
     AssetTypeHooks skeletalHooks;
     skeletalHooks.tags = &SkeletalMeshTags;
+    skeletalHooks.buildDependencies = &SkeletalMeshBuildDependencies;
     AssetTypeHooks skeletalBounds;
     skeletalBounds.extension = &mesh_source_bounds::SkeletalMeshBoundsHook;
     skeletalBounds.extensionKind = AssetBoundsExtension;
+    AssetTypeHooks lodSettingsHooks;
+    lodSettingsHooks.buildDependencies = &SkeletalMeshLodSettingsBuildDependencies;
     const MeshTypeHookRow rows[MeshHookCount] = {
         {TypeIdOf<StaticMesh>(), staticHooks},
         {TypeIdOf<StaticMesh>(), staticBounds},
         {TypeIdOf<SkeletalMesh>(), skeletalHooks},
         {TypeIdOf<SkeletalMesh>(), skeletalBounds},
+        {TypeIdOf<SkeletalMeshLodSettings>(), lodSettingsHooks},
     };
 
     // 하나라도 실패하면 앞 등록은 여기서 소멸하며 표에서 지워진다(tokens에 더한 것이 없다).

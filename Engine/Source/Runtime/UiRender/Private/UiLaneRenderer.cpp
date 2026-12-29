@@ -347,6 +347,8 @@ enum class DrawKind : uint8 {
     GammaRetained,
     AlphaMask,
     Rounded,
+    RoundedImage,
+    GammaRoundedImage,
     Line,
     SdfText,
     MsdfText,
@@ -374,6 +376,16 @@ DrawKind KindForTexture(const UiFrameTexture& texture) noexcept {
     }
 
     return DrawKind::Count;
+}
+
+// 텍스처를 곱하는 둥근 상자의 그리기 종류다. 채움색에 곱하는 것은 직선 알파 그림뿐이다. 마스크나
+// premultiplied 표면(계약 위반)은 Count다(흰 상자로 조용히 그리지 않는다).
+DrawKind RoundedKindForTexture(const UiFrameTexture& texture) noexcept {
+    if (texture.sampling != UiTextureSampling::Image) {
+        return DrawKind::Count;
+    }
+
+    return texture.gammaSource ? DrawKind::GammaRoundedImage : DrawKind::RoundedImage;
 }
 
 // 거리장 모드의 그리기 종류다. 모르는 값(계약 위반)은 Count다.
@@ -427,6 +439,8 @@ struct UiLaneRenderer::Pipelines {
     graphics::PipelineHandle gammaRetained{};
     graphics::PipelineHandle alphaMask{};
     graphics::PipelineHandle rounded{};
+    graphics::PipelineHandle roundedImage{};
+    graphics::PipelineHandle gammaRoundedImage{};
     graphics::PipelineHandle line{};
     graphics::PipelineHandle sdfText{};
     graphics::PipelineHandle msdfText{};
@@ -503,6 +517,10 @@ struct UiLaneRenderer::Pipelines {
             return alphaMask;
         case DrawKind::Rounded:
             return rounded;
+        case DrawKind::RoundedImage:
+            return roundedImage;
+        case DrawKind::GammaRoundedImage:
+            return gammaRoundedImage;
         case DrawKind::Line:
             return line;
         case DrawKind::SdfText:
@@ -547,7 +565,8 @@ struct UiLaneRenderer::Pipelines {
     void Retire(graphics::Device& device) noexcept {
         for (graphics::PipelineHandle* pipeline :
              {&solid, &image, &gammaImage, &mask, &retained, &gammaRetained, &alphaMask, &rounded,
-              &line, &sdfText, &msdfText, &blur, &blurResample, &blurUpsample, &glass}) {
+              &roundedImage, &gammaRoundedImage, &line, &sdfText, &msdfText, &blur, &blurResample,
+              &blurUpsample, &glass}) {
             if (!pipeline->IsNull()) {
                 device.Retire(*pipeline);
                 *pipeline = {};
@@ -573,14 +592,19 @@ struct UiLaneRenderer::Pipelines {
     // 텍스처와 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 next의 더미는 놓는다.
     void Adopt(graphics::Device& device, Pipelines& next) noexcept {
         graphics::PipelineHandle* const olds[] = {
-            &solid,         &image,     &gammaImage,   &mask,         &retained,
-            &gammaRetained, &alphaMask, &rounded,      &line,         &sdfText,
-            &msdfText,      &blur,      &blurResample, &blurUpsample, &glass};
-        graphics::PipelineHandle* const fresh[] = {
-            &next.solid,        &next.image,         &next.gammaImage, &next.mask,
-            &next.retained,     &next.gammaRetained, &next.alphaMask,  &next.rounded,
-            &next.line,         &next.sdfText,       &next.msdfText,   &next.blur,
-            &next.blurResample, &next.blurUpsample,  &next.glass};
+            &solid,         &image,     &gammaImage, &mask,         &retained,
+            &gammaRetained, &alphaMask, &rounded,    &roundedImage, &gammaRoundedImage,
+            &line,          &sdfText,   &msdfText,   &blur,         &blurResample,
+            &blurUpsample,  &glass};
+        graphics::PipelineHandle* const fresh[] = {&next.solid,        &next.image,
+                                                   &next.gammaImage,   &next.mask,
+                                                   &next.retained,     &next.gammaRetained,
+                                                   &next.alphaMask,    &next.rounded,
+                                                   &next.roundedImage, &next.gammaRoundedImage,
+                                                   &next.line,         &next.sdfText,
+                                                   &next.msdfText,     &next.blur,
+                                                   &next.blurResample, &next.blurUpsample,
+                                                   &next.glass};
         static_assert(sizeof(olds) == sizeof(fresh), "Adopt must move every pipeline");
         for (usize index = 0; index < sizeof(olds) / sizeof(olds[0]); ++index) {
             if (!olds[index]->IsNull()) {
@@ -815,6 +839,8 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
         {&pipelines.gammaRetained, &DrawBatchRenderer::CreateGammaRetainedPipeline},
         {&pipelines.alphaMask, &DrawBatchRenderer::CreateAlphaMaskPipeline},
         {&pipelines.rounded, &DrawBatchRenderer::CreateRoundedBoxPipeline},
+        {&pipelines.roundedImage, &DrawBatchRenderer::CreateRoundedImagePipeline},
+        {&pipelines.gammaRoundedImage, &DrawBatchRenderer::CreateGammaRoundedImagePipeline},
         {&pipelines.line, &DrawBatchRenderer::CreateLinePipeline},
         {&pipelines.sdfText, &DrawBatchRenderer::CreateSdfTextPipeline},
         {&pipelines.msdfText, &DrawBatchRenderer::CreateMsdfTextPipeline},
@@ -837,6 +863,7 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     auto mask = UiPixelTextureSlot(shaders, UiMaskPixelType, UiTextureName);
     auto retained = UiPixelTextureSlot(shaders, UiRetainedPixelType, UiTextureName);
     auto alphaMask = UiPixelTextureSlot(shaders, UiAlphaMaskPixelType, UiTextureName);
+    auto roundedImage = UiPixelTextureSlot(shaders, UiRoundedImagePixelType, UiTextureName);
     auto sdfText = UiPixelTextureSlot(shaders, UiSdfTextPixelType, UiTextureName);
     auto msdfText = UiPixelTextureSlot(shaders, UiMsdfTextPixelType, UiTextureName);
     auto blur = UiPixelTextureSlot(shaders, UiBlurPixelType, UiBackdropName);
@@ -846,8 +873,8 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     auto glassBackdrop = UiPixelTextureSlot(shaders, UiGlassPixelType, UiBackdropName);
     auto glassResult = UiPixelTextureSlot(shaders, UiGlassPixelType, UiBlurResultName);
     for (const Result<uint32>* slot :
-         {&image, &mask, &retained, &alphaMask, &sdfText, &msdfText, &blur, &blurResult,
-          &resampleSource, &upsampleSource, &glassBackdrop, &glassResult}) {
+         {&image, &mask, &retained, &alphaMask, &roundedImage, &sdfText, &msdfText, &blur,
+          &blurResult, &resampleSource, &upsampleSource, &glassBackdrop, &glassResult}) {
         if (!*slot) {
             return fail(slot->Error());
         }
@@ -857,8 +884,9 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     // 유리는 자기 slot을 따로 묶는다 — 상수 버퍼가 있어 Vulkan에서 텍스처 binding이 밀린다(43.8절
     // 15).
     if (mask.Value() != image.Value() || retained.Value() != image.Value() ||
-        alphaMask.Value() != image.Value() || sdfText.Value() != image.Value() ||
-        msdfText.Value() != image.Value() || upsampleSource.Value() != resampleSource.Value()) {
+        alphaMask.Value() != image.Value() || roundedImage.Value() != image.Value() ||
+        sdfText.Value() != image.Value() || msdfText.Value() != image.Value() ||
+        upsampleSource.Value() != resampleSource.Value()) {
         return fail(ErrorCode::InvalidArgument);
     }
 
@@ -925,6 +953,8 @@ bool UiLaneRenderer::PrepareStencilPipelines(graphics::Device& device,
                                             &DrawBatchRenderer::CreateGammaRetainedPipeline,
                                             &DrawBatchRenderer::CreateAlphaMaskPipeline,
                                             &DrawBatchRenderer::CreateRoundedBoxPipeline,
+                                            &DrawBatchRenderer::CreateRoundedImagePipeline,
+                                            &DrawBatchRenderer::CreateGammaRoundedImagePipeline,
                                             &DrawBatchRenderer::CreateLinePipeline,
                                             &DrawBatchRenderer::CreateSdfTextPipeline,
                                             &DrawBatchRenderer::CreateMsdfTextPipeline,
@@ -1319,6 +1349,62 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
     return Result<graphics::TextureHandle>::Success(created.Value());
 }
 
+namespace {
+
+// batch가 읽는 텍스처 가운데 이 그래프에 이미 들어온 것이다(겹치지 않는다). 자기가 그리는 대상은
+// 뺀다 — 한 pass가 같은 텍스처를 읽으면서 쓴다고 선언하면 그래프가 프레임 전체를 거절한다.
+Result<Span<const render::GraphTexture>>
+FindImportedReads(render::RenderGraph& graph, const UiFrameBatch& batch,
+                  Span<const detail::UiMaterialBinding*> materials,
+                  render::GraphTexture target) noexcept {
+    using ResultType = Result<Span<const render::GraphTexture>>;
+    usize capacity = 0;
+    for (const UiFrameTexture& texture : batch.textures) {
+        capacity += texture.external ? 1 : 0;
+    }
+
+    for (const detail::UiMaterialBinding* material : materials) {
+        capacity += material != nullptr ? material->textureCount : 0;
+    }
+
+    if (capacity == 0) {
+        return ResultType::Success({});
+    }
+
+    auto reads = graph.Arena().TryNewArray<render::GraphTexture>(capacity);
+    if (!reads) {
+        return ResultType::Failure(reads.Error());
+    }
+
+    usize count = 0;
+    const auto add = [&](render::RenderHandle handle) noexcept {
+        const render::GraphTexture texture = graph.FindImportedTexture(handle);
+        bool isKnown = texture.IsNull() || texture == target;
+        for (usize index = 0; !isKnown && index < count; ++index) {
+            isKnown = reads.Value()[index] == texture;
+        }
+
+        if (!isKnown) {
+            reads.Value()[count++] = texture;
+        }
+    };
+    for (const UiFrameTexture& texture : batch.textures) {
+        if (texture.external) {
+            add(texture.handle);
+        }
+    }
+
+    for (const detail::UiMaterialBinding* material : materials) {
+        for (uint32 index = 0; material != nullptr && index < material->textureCount; ++index) {
+            add(material->textures[index].handle);
+        }
+    }
+
+    return ResultType::Success(Span<const render::GraphTexture>(reads.Value().Data(), count));
+}
+
+} // namespace
+
 Result<void> UiLaneRenderer::AddBatchPass(
     render::RenderGraph& graph, render::RenderLaneContext& context, const UiFrameBatch& batch,
     uint32 width, uint32 height, UiMaterialTargetKind targetKind, graphics::PixelFormat format,
@@ -1411,13 +1497,24 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
     const Span<const detail::UiMaterialBinding*> materials = resolvedMaterials.Value();
 
-    // 같은 그래프의 표면 pass가 그린 타깃을 읽으면 읽기 접근을 선언한다(전이). 그 밖의 텍스처
-    // (정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙). 머티리얼 텍스처도
-    // 같다. 흐림 지점에서 나눈 구간 pass(18.9절 1)는 모두 같은 버퍼·읽기를 선언한다.
+    auto importedReads = FindImportedReads(graph, batch, materials, target.texture);
+    if (!importedReads) {
+        return Result<void>::Failure(importedReads.Error());
+    }
+
+    // 같은 그래프의 표면 pass가 그린 타깃을 읽으면 읽기 접근을 선언한다(전이). 이 그래프에 이미
+    // 들어온 바깥 텍스처(같은 프레임에 장면이 그린 render target — RenderTargetTexture 6.1절)도
+    // 같다. 그 밖의 텍스처(정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙).
+    // 머티리얼 텍스처도 같다. 흐림 지점에서 나눈 구간 pass(18.9절 1)는 모두 같은 버퍼·읽기를
+    // 선언한다.
     const auto declareReads = [&](render::GraphPassAccesses& accesses) noexcept {
         if (draws) {
             accesses.Buffer(vertices, graphics::ResourceAccess::VertexOrIndex)
                 .Buffer(indices, graphics::ResourceAccess::VertexOrIndex);
+        }
+
+        for (const render::GraphTexture texture : importedReads.Value()) {
+            accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
         }
 
         const auto declareRead = [&](render::RenderHandle handle) noexcept {
@@ -1981,14 +2078,16 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     // 거리장은 비트맵 글리프와 같은 R8 페이지에 있다 — 49.2절 UO1a).
                     const bool distanceField =
                         textured && command.distanceField.mode != PaintDistanceFieldMode::None;
-                    const DrawKind kind = glass                ? DrawKind::Glass
-                                          : backdrop           ? DrawKind::Blur
-                                          : command.roundedBox ? DrawKind::Rounded
-                                          : command.line       ? DrawKind::Line
-                                          : distanceField
-                                              ? DistanceFieldDrawKind(command.distanceField.mode)
-                                          : textured ? KindForTexture(batch.textures[index])
-                                                     : DrawKind::Solid;
+                    const DrawKind kind =
+                        glass      ? DrawKind::Glass
+                        : backdrop ? DrawKind::Blur
+                        : command.roundedBox
+                            ? (textured ? RoundedKindForTexture(batch.textures[index])
+                                        : DrawKind::Rounded)
+                        : command.line  ? DrawKind::Line
+                        : distanceField ? DistanceFieldDrawKind(command.distanceField.mode)
+                        : textured      ? KindForTexture(batch.textures[index])
+                                        : DrawKind::Solid;
                     const graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
                     // 모르는 읽기 방식·거리장 모드(계약 위반)는 pipeline이 없어 그리지 않고 끝에
                     // Error로 센다.

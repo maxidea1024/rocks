@@ -13,6 +13,7 @@
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshContentSources.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileInfo.h>
@@ -106,6 +107,12 @@ public:
     // 메시 편집기가 그리는 본의 크기(cm)다(UE BoneDrawSize — Docs/Design/MeshEditor 17.5절 5). 쿠킹
     // 키에 넣지 않는다.
     ROCKS_PROPERTY(EditorOnly) float boneDrawSize = 1.0f;
+    // LOD 값을 정하는 에셋이다(UE LODSettings — Docs/Design/MeshAnimationAssets 6.9절, Build 의존).
+    // sourceLods 앞쪽의 값과 minLod는 이 에셋의 것을 옮겨 둔 것이고, 쿠킹이 다시 옮긴다. 지정과
+    // 적용은 메시 편집기가 함께 한다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Settings",
+                   Help = "Asset that sets the LOD values of every mesh that uses it.")
+    ObjectRef<SkeletalMeshLodSettings> lodSettings;
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)

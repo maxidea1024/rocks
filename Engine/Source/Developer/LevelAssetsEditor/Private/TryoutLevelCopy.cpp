@@ -397,6 +397,60 @@ void TakeEncodedBody(LevelBodyEncodeResult& encoded, TryoutLevelBody& out) noexc
 
 } // namespace
 
+Result<void> CopyTryoutLevelBody(const TryoutLevelBody& from, TryoutLevelBody& out) noexcept {
+    out.level = from.level;
+    out.lightingData = from.lightingData;
+    out.levelTransform = from.levelTransform;
+    out.levelInstanceGuid = from.levelInstanceGuid;
+    out.actorCount = from.actorCount;
+    out.main = from.main;
+    out.streaming.enabled = from.streaming.enabled;
+    out.streaming.hooks = from.streaming.hooks;
+    Allocator& allocator = out.bytes.GetAllocator();
+    Result<void> copied = Result<void>::Success();
+    const auto copy = [&copied](const auto& source, auto& target) noexcept {
+        target.Clear();
+        if (copied) {
+            copied = target.TryAppend(source.View());
+        }
+    };
+    copy(from.bytes, out.bytes);
+    copy(from.types, out.types);
+    copy(from.subobjects, out.subobjects);
+    copy(from.classTypes, out.classTypes);
+    copy(from.streaming.layers, out.streaming.layers);
+    copy(from.streaming.navigation, out.streaming.navigation);
+    out.streaming.descriptors.Clear();
+    if (copied) {
+        copied =
+            CopyStreamingDescriptors(from.streaming.descriptors.View(), out.streaming.descriptors);
+    }
+
+    out.nativeData.Clear();
+    for (const Array<uint8>& block : from.nativeData) {
+        Array<uint8> bytes(allocator);
+        copy(block, bytes);
+        if (copied) {
+            copied = out.nativeData.TryPushBack(Move(bytes));
+        }
+    }
+
+    out.nativeNodes.Clear();
+    for (const EntityRef& node : from.nativeNodes) {
+        EntityRef ref(allocator);
+        ref.entity = node.entity;
+        if (copied) {
+            copied = ref.subPath.TryAssign(node.subPath.View());
+        }
+
+        if (copied) {
+            copied = out.nativeNodes.TryPushBack(Move(ref));
+        }
+    }
+
+    return copied;
+}
+
 Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
                                   TryoutLevelBody& out, const AssetTypeHookTable* hooks) noexcept {
     LevelBodyEncodeResult encoded(allocator);

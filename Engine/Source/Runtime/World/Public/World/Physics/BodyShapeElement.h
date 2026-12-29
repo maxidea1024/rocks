@@ -10,6 +10,7 @@
 #include <World/Physics/HeightfieldData.h>
 #include <World/Physics/PreparedShape.h>
 #include <World/Physics/TriangleMeshData.h>
+#include <World/Physics/TriangleUvData.h>
 #include <World/Physics/BodyGeometryKind.h>
 
 namespace rocks {
@@ -76,6 +77,10 @@ struct BodyShapeElement {
     SharedPtr<ConvexHullPoints> convex;
     // TriangleMesh의 정점·삼각형이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
     SharedPtr<TriangleMeshData> triangles;
+    // TriangleMesh의 모서리 UV다(공유 — 바꾸지 않는다, PhysicsModule 14.6절). 메시가 물리 재질
+    // 마스크를 쓰지 않고 물리 설정 supportUvFromHitResults도 꺼져 있으면 비어 있다. 형상을 바꾸지
+    // 않으므로 공유 형상을 나누는 데는 쓰지 않는다.
+    SharedPtr<const TriangleUvData> triangleUvs;
     // Heightfield의 표본·칸 재질이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
     SharedPtr<HeightfieldData> heightfield;
     // Convex·TriangleMesh·Heightfield의 쿠킹 형상이다(공유 — 바꾸지 않는다, 위 설명). 없으면 비어

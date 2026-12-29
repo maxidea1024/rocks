@@ -1,7 +1,6 @@
 #pragma once
 
-#include "AnimationNodeEasing.h"
-
+#include <AnimationGraph/Nodes/AnimationNodeEasing.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>

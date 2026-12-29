@@ -299,6 +299,10 @@ public:
     Result<void> OnLaneStart(render::RenderLaneContext& context) noexcept override;
     void OnLaneStop(render::RenderLaneContext& context) noexcept override;
 
+    render::EngineRenderResources* EngineResources() noexcept override {
+        return &resources_;
+    }
+
     // lane이 끝난 뒤 게임 lane이 읽는다.
     const ScreenRendererStats& Stats() const noexcept {
         return stats_;

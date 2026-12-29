@@ -1,5 +1,5 @@
 #include "ProceduralMeshAllocator.h"
-#include "ProceduralMeshCookSubsystem.h"
+#include "RuntimeCollisionCookSubsystem.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
@@ -18,7 +18,7 @@ namespace {
 class ProceduralMeshModule final : public ModuleImplementation {
 public:
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {ProceduralMeshCookSubsystem::Type()};
+        static const WorldSubsystemType types[] = {RuntimeCollisionCookSubsystem::Type()};
         return worldOffer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "ProceduralMesh",
                                  Span<const WorldSubsystemType>(types));
     }

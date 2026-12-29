@@ -110,6 +110,17 @@ inline constexpr uint32 ComponentAnimationLayerAssetSlotCount = 64;
 // 후처리 애니메이션 그래프에 고른 레이어의 slot 범위다. 주 그래프의 레이어와 같은 방법으로 쓴다.
 inline constexpr uint32 ComponentPostProcessLayerAssetSlotFirst =
     ComponentAnimationLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
+inline constexpr uint32 ComponentPostProcessLayerAssetSlotCount =
+    ComponentAnimationLayerAssetSlotCount;
+
+// 런타임 가상 텍스처 에셋 slot이다(VirtualTextureVolumeComponent — Docs/Design/VirtualTexture
+// 5.3절).
+inline constexpr uint32 ComponentVirtualTextureAssetSlot =
+    ComponentPostProcessLayerAssetSlotFirst + ComponentPostProcessLayerAssetSlotCount;
+
+// 노드의 것 대신 쓸 리타깃 에셋 slot이다(PoseRetargetComponent — PoseRetarget 5.3절).
+inline constexpr uint32 ComponentPoseRetargetAssetSlot =
+    ComponentPostProcessLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
 
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");

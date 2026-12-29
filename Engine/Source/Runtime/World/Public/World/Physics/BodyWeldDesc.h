@@ -8,6 +8,7 @@
 #include <Object/ObjectHandle.h>
 #include <Collision/BodyMaterial.h>
 #include <World/Physics/BodyShapeElement.h>
+#include <World/Physics/TriangleMaterialMask.h>
 
 namespace rocks {
 
@@ -44,6 +45,8 @@ struct BodyWeldDesc {
     BodyMaterial material;
     // 이 부분 삼각형 메시 원소의 슬롯별 재질 표다(BodyCreateDesc::triangleMaterials와 같다).
     Span<const BodyMaterial> triangleMaterials;
+    // 이 부분의 슬롯별 물리 재질 마스크 표다(BodyCreateDesc::triangleMasks와 같다).
+    Span<const SharedPtr<const TriangleMaterialMask>> triangleMasks;
 };
 
 } // namespace rocks

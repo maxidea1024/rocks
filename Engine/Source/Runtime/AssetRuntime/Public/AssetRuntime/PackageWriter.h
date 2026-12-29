@@ -193,6 +193,7 @@ struct PackageWriteOptions {
     // 패키지는 기록하지 않는다. 에디터 패키지에서 빈 값이면 InvalidArgument다.
     EngineVersion engineVersion{};
     // 쿠킹 패키지 Summary 값이다(프로파일 id 1–4096 byte, 프로파일 출력 설정 SHA-256, 쿠커 버전).
+    // 저장하는 플랫폼별 값(PerPlatformFloat 등)은 이 프로파일의 값으로 쓴다(PerPlatformResolver).
     StringView profileId{};
     ContentHash profileSettings{};
     uint32 cookerVersion = 0;

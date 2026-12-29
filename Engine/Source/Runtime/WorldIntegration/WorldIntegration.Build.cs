@@ -26,8 +26,9 @@ public sealed class WorldIntegration : EngineModuleRules
     // skinning outputs of the skinned mesh components (Docs/Design/EngineRuntime chapter 38). AnimationGraph: the graph a skeletal mesh
     // component plays (Docs/Design/AnimationGraph chapter 15). Cloth: the cloth collision data the skinned
     // mesh load copy carries (Docs/Design/ClothSimulation section 13.3.14) and the runtime settings and solver iteration types the
-    // public cloth interactors expose (section 13.6).
-    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "AnimationGraph", "Cloth"];
+    // public cloth interactors expose (section 13.6). VirtualTextureTypes: RuntimeVirtualTexture, the asset a virtual texture volume
+    // component references (Docs/Design/VirtualTexture section 5.2).
+    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "AnimationGraph", "Cloth", "VirtualTextureTypes"];
 
     // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
     // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.

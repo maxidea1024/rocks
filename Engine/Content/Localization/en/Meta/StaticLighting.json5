@@ -276,6 +276,10 @@
       "source": "Volume Lightmap Data",
       "context": "rocks::VolumeLightmapData DisplayName"
     },
+    "d182c04e-562a-a749-c179-0824031681b4": {
+      "source": "Publish Id",
+      "context": "rocks::LevelLightingData::publishId DisplayName"
+    },
     "d2cfb8ac-92e8-52a9-b305-083278d3ab5b": {
       "source": "Brick Data Dimensions",
       "context": "rocks::VolumeLightmapData::brickDataDimensions DisplayName"

@@ -99,6 +99,7 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 | `penetrationDepth` | 시작 겹침의 MTD 깊이(`normal` 방향, cm). MTD를 못 구하면 법선 +Z·깊이 0(UE `CollisionConversions.cpp:617–628`) |
 | `blockingHit`·`startPenetrating` | 막음 여부·시작 겹침 여부. `IsValidBlockingHit` = 막음 && !시작 겹침 |
 | `faceIndex` | 맞은 삼각형의 번호(`returnFaceIndex`일 때만). 삼각형 메시는 원소의 삼각형 번호이고, 형상을 만들며 퇴화·중복 삼각형이 빠지거나 메시가 나뉘어도 바뀌지 않는다(Jolt 삼각형마다 원래 번호를 싣는다 — 삼각형마다 4 byte, UE face remap 테이블과 같은 몫). heightfield는 칸 번호 × 2 + 칸 안 삼각형이다(UE와 같다). 다른 형상은 −1 |
+| `body`·`triangleWeights` | 맞은 body와 맞은 점의 삼각형 안 자리다. 자리는 `returnFaceIndex`이고 메시에 UV가 있을 때만 채운다. `FindCollisionUv`가 읽는다([14.11절](14-MaterialMasks.ko.md)) |
 | `component`·`actor` | 맞은 컴포넌트·Actor(약한 참조). weld 자식은 원래 자식 컴포넌트 |
 | `item`·`myItem` | 번호 body(뼈 body 9.4절·인스턴스 body 13.2절)면 그 `bodyIndex`(UE `Item` — physics asset body 번호·인스턴스 번호), 아니면 −1 |
 | `boneName`·`myBoneName` | 뼈 body의 뼈 이름(인스턴스 body·컴포넌트 body는 None) |

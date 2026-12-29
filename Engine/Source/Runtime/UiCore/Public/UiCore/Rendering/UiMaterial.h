@@ -56,6 +56,9 @@ struct UiMaterialDesc {
     // override를 덧붙인 표 크기 — 쿠킹 데이터 검증에 쓴다). UI는 SVT를 그리지 않는다: 고른
     // artifact가 SVT를 표본하면 그 머티리얼은 Failed다(MaterialSystem 6.14절 8항).
     uint32 referencedSparseVolumeTextureCount = 0;
+    // 런타임 가상 텍스처 표 크기다(규칙은 같다). UI 영역의 셰이더는 가상 텍스처를 읽지 않지만
+    // (VirtualTexture 7.6절) 파라미터 표에는 그 번호가 남는다.
+    uint32 virtualTextureCount = 0;
     // 텍스처다. 앞 referencedTextureCount 칸은 렌더 표 순(없는 텍스처는 NoUiTexture)이고, 그 뒤는
     // 소유자가 붙인 런타임 칸이다(참조 번호 referencedTextureCount + k — MaterialSystem 9.6절).
     // 수가 referencedTextureCount보다 작으면 InvalidArgument다.

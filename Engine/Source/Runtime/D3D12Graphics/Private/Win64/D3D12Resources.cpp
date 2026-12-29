@@ -812,9 +812,7 @@ Result<TextureHandle> D3D12Device::CreateTexture(const TextureDesc& desc,
 D3D12Device::TextureDescCheck D3D12Device::CheckTextureDesc(const TextureDesc& desc,
                                                             usize pixelBytes) const noexcept {
     TextureDescCheck check;
-    const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     // 형식·용도·차원 능력을 먼저 본다(능력 밖은 다른 인자 검사보다 앞서 Unsupported다).
     if (IsValidPixelFormat(desc.format) && IsValidTextureDimension(desc.dimension) &&
@@ -846,8 +844,7 @@ D3D12Device::TextureDescCheck D3D12Device::CheckTextureDesc(const TextureDesc& d
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
     const uint64 size = TextureDataBytes(desc);
-    // 렌더 타깃·깊이·Storage는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool empty = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     // BC는 최상위 크기가 블록 배수여야 한다(D3D12 요구, PixelFormatInfo::topLevelBlockAligned).
     const bool aligned = !info.topLevelBlockAligned ||
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
@@ -917,9 +914,7 @@ Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
                                                        const Placement* placement) noexcept {
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    // 렌더 타깃·깊이·Storage는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool empty = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     auto sampler = SamplerFor(desc.sampler);
     if (!sampler) {
         return FailWith<TextureHandle>("sampler descriptor heap is full");
@@ -1070,21 +1065,22 @@ Result<void> D3D12Device::CreateTextureViews(TextureRecord& record,
 // attachment (mip, slice)의 RTV다. 배열·cube·cube 배열은 2D 배열 RTV의 층 하나, 3D는 깊이 면
 // 하나다(텍스처 GX2 C부).
 void D3D12Device::WriteRenderTargetView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
-                                        D3D12_CPU_DESCRIPTOR_HANDLE handle) noexcept {
+                                        D3D12_CPU_DESCRIPTOR_HANDLE handle,
+                                        uint32 sliceCount) noexcept {
     D3D12_RENDER_TARGET_VIEW_DESC view = {};
     view.Format = d3d12::MappingOf(record.format).rtv;
     if (record.sampleCount > 1 && record.dimension == TextureDimension::Texture2DArray) {
         // MSAA 배열의 층 하나다(텍스처 GX2 나머지 C부).
         view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY;
         view.Texture2DMSArray.FirstArraySlice = slice;
-        view.Texture2DMSArray.ArraySize = 1;
+        view.Texture2DMSArray.ArraySize = sliceCount;
     } else if (record.sampleCount > 1) {
         view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMS;
     } else if (record.dimension == TextureDimension::Texture3D) {
         view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D;
         view.Texture3D.MipSlice = mipLevel;
         view.Texture3D.FirstWSlice = slice;
-        view.Texture3D.WSize = 1;
+        view.Texture3D.WSize = sliceCount;
     } else if (record.dimension == TextureDimension::Texture2D) {
         view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipSlice = mipLevel;
@@ -1092,7 +1088,7 @@ void D3D12Device::WriteRenderTargetView(const TextureRecord& record, uint32 mipL
         view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
         view.Texture2DArray.MipSlice = mipLevel;
         view.Texture2DArray.FirstArraySlice = slice;
-        view.Texture2DArray.ArraySize = 1;
+        view.Texture2DArray.ArraySize = sliceCount;
     }
 
     device_->CreateRenderTargetView(record.resource.Get(), &view, handle);

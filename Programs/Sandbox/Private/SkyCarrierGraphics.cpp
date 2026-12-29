@@ -80,15 +80,15 @@ static_assert(sizeof(OsdNames) / sizeof(OsdNames[0]) == SkyCarrierOsd::ItemCount
 constexpr StringView DebugNames[] = {"debug.view",           "debug.polyte", "debug.radia",
                                      "debug.distance_field", "debug.post",   "debug.path_tracing"};
 static_assert(sizeof(DebugNames) / sizeof(DebugNames[0]) == SkyCarrierDebug::ItemCount);
-// debug.view의 값이다. 이보다 작으면 렌더러의 보기 모드다.
+// debug.view의 값이다. 이보다 작으면 렌더러의 보기 모드다. 옵션 표에 수로 적혀 있으므로 보기 모드가
+// 늘어도 밀리지 않게 떨어뜨려 둔다.
 enum DebugKind : uint32 {
-    ViewPolyte = render::LastRenderViewMode + 1,
+    ViewPolyte = 100,
     ViewRadia,
     ViewDistanceField,
     ViewPostProcess
 };
-// 옵션 표에 적힌 수다.
-static_assert(ViewPolyte == 9);
+static_assert(render::LastRenderViewMode < ViewPolyte);
 constexpr float PostStart[] = {0.0f, 1.0f, 0.7f, 0.675f, 0.0f, 0.0f, 0.4f};
 static_assert(sizeof(PostNames) / sizeof(PostNames[0]) == PostCount &&
               sizeof(PostStart) / sizeof(PostStart[0]) == PostCount);

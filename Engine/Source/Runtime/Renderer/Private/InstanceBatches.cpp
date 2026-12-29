@@ -1,6 +1,5 @@
 #include <Renderer/InstanceBatches.h>
 
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/GpuScene.h>
@@ -113,6 +112,16 @@ void ApplyPassKey(MeshPass pass, uint32 passKey, InstanceBatch& batch) noexcept 
     batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
 }
 
+// 인스턴스까지 본 컬 방향이다(53.3절). 뒷면을 그리는 인스턴스는 모든 pass에서, 양면으로 그림자를
+// 드리우는 인스턴스는 그림자 pass에서만 컬하지 않는다.
+graphics::CullMode DrawCullOf(const RenderScene& scene, uint32 row, MeshPass pass,
+                              graphics::CullMode cull) noexcept {
+    const bool isShadow = pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
+    const bool bothSides = scene.DrawsBackFaces(row) ||
+                           (isShadow && (scene.Flags(row) & RenderInstanceCastShadowTwoSided) != 0);
+    return bothSides ? graphics::CullMode::None : cull;
+}
+
 // 입자 항목 하나의 묶음이다(53.13절 — 정렬·컬링 색인은 표가 view마다 한 번 만든다). 그릴 입자가
 // 없으면 count가 0이다.
 Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const RenderScene& scene,
@@ -131,61 +140,6 @@ Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const Rend
     batch.count = range.Value().count;
     batch.particleDraw = key.section;
     return Result<InstanceBatch>::Success(batch);
-}
-
-// 뒤집힌 인스턴스를 그리는 컬 방향이다.
-graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept {
-    switch (cull) {
-    case graphics::CullMode::Front:
-        return graphics::CullMode::Back;
-    case graphics::CullMode::Back:
-        return graphics::CullMode::Front;
-    case graphics::CullMode::None:
-        break;
-    }
-
-    return cull;
-}
-
-// 행 하나를 컬 방향마다 나눈 부분이다. 낱개 행과 양면은 부분 하나다.
-struct FacingPart {
-    InstanceFacing facing = InstanceFacing::Any;
-    graphics::CullMode cull = graphics::CullMode::None;
-    uint32 count = 0;
-};
-
-struct FacingParts {
-    FacingPart parts[2];
-    usize count = 0;
-
-    Span<const FacingPart> View() const noexcept {
-        return Span<const FacingPart>(parts, count);
-    }
-
-    void Add(const FacingPart& part) noexcept {
-        if (part.count != 0) {
-            parts[count++] = part;
-        }
-    }
-};
-
-FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept {
-    FacingParts out;
-    if (!drawn.IsGroup() || cull == graphics::CullMode::None) {
-        out.Add(FacingPart{InstanceFacing::Any, cull, drawn.Count(InstanceFacing::Any)});
-        return out;
-    }
-
-    out.Add(FacingPart{InstanceFacing::Upright, cull, drawn.Count(InstanceFacing::Upright)});
-    out.Add(FacingPart{InstanceFacing::Mirrored, FlippedCull(cull),
-                       drawn.Count(InstanceFacing::Mirrored)});
-    return out;
-}
-
-// 목록 상한까지 남은 수다.
-uint32 IndexRoom(const Array<uint32>& indices, usize maxIndices) noexcept {
-    const usize left = maxIndices > indices.Size() ? maxIndices - indices.Size() : 0;
-    return static_cast<uint32>(math::Min<usize>(left, NumericLimits<uint32>::Max()));
 }
 
 // primitive 자체가 움직였는가다.
@@ -364,7 +318,7 @@ Result<uint32> AppendTranslucentBatches(
 
         const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
         const RowInstances drawn(scene, gpuScene, rows.instances, entry.row, 0, false);
-        const FacingParts parts = SplitFacing(drawn, key.cull);
+        const FacingParts parts = SplitFacing(drawn, DrawCullOf(scene, entry.row, pass, key.cull));
         for (const FacingPart& part : parts.View()) {
             const uint32 count = math::Min(part.count, IndexRoom(indices, maxIndices));
             undrawn += part.count - count;
@@ -460,13 +414,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
             }
 
-            // 양면 시전(53.3절)은 그림자 묶음의 cull만 끈다.
-            const bool shadowPass =
-                pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
-            const graphics::CullMode cull =
-                shadowPass && (instanceFlags & RenderInstanceCastShadowTwoSided) != 0
-                    ? graphics::CullMode::None
-                    : key.cull;
+            const graphics::CullMode cull = DrawCullOf(scene, row, pass, key.cull);
 
             if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
                 pass == MeshPass::SingleLayerWater) {

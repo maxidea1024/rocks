@@ -787,6 +787,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshAliasTableData::aliases",
+      "id": "e668eecce2c041a48a7d8b3c3698a172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAliasTableData::probabilities",
+      "id": "66300f84e84f477cb3f4775ef11b0471",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAliasTableData::totalWeight",
+      "id": "638c6d9bd6b241ffbf98ba8fff9401b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshBuildSettings::buildReversedIndexBuffer",
       "id": "4f8d9921782945279e7e2c3ee19afe41",
       "aliases": [],
@@ -1600,6 +1621,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::lodSettings",
+      "id": "df8c0804429649ea84feefa371373fb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::materialSlots",
       "id": "35295cccd6c84aa2848a362e740ba23a",
       "aliases": [],
@@ -1705,6 +1733,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshBoneFilterEntry::bone",
+      "id": "3f60553473f344509783e73c59742cb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshBoneFilterEntry::excludeSelf",
+      "id": "b197aebe8b7f4632be0df5b15f6a8541",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshClothBinding::clothLod",
       "id": "78b96c7c394345c7890a8fae7e865790",
       "aliases": [],
@@ -1742,6 +1784,83 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshContentSources::skinWeights",
       "id": "683149b531b84272a7d02f6ce6d9969f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::bakePose",
+      "id": "de16540ac66e46febc2b567d06fc83f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::boneFilter",
+      "id": "81df019f0e5a424b98d7f3cb99d3471c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::bones",
+      "id": "5fad0aed7cd24758b3c755e871b9d9c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::bonesToPrioritize",
+      "id": "1d73cb3a556b466b8628161150e335de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::lodHysteresis",
+      "id": "6fd176c6bf724b48aa974f668d51ae5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::reduction",
+      "id": "f1789f20be5943758c1c6a46a142bbf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::screenSize",
+      "id": "8ac091e4fd0f4083bfbebae34f49494a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::sectionsToPrioritize",
+      "id": "c180d37e806a4adfbe4f3572d991deb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::weightOfPrioritization",
+      "id": "a91940cdeacf4a0f9799e8e6e632d1ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodSettings::lods",
+      "id": "d84f070408904760a22ff3b4619978f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodSettings::minLod",
+      "id": "e14439b018d3494ebaca3c275da46479",
       "aliases": [],
       "retired": false
     },
@@ -1964,6 +2083,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakePose",
+      "id": "67cb366b078c4ce8ae4cddafee79351a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakePoseOverride",
+      "id": "3a29bd42198a4565b38e8fba49546c09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::bakedSource",
       "id": "4bac8bd1082e4cf8a790ca575eea8d3a",
       "aliases": [],
@@ -2057,6 +2190,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::screenSize",
       "id": "9bbe420daddd4b8fa05a96229798544e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::sectionsToPrioritize",
+      "id": "6253f708cd6b49cd978dcd962c72ea24",
       "aliases": [],
       "retired": false
     },
@@ -2545,8 +2685,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::supportPhysicalMaterialMasks",
+      "id": "8041026717f24dc5b5bf3bbed800500c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::supportUniformlyDistributedSampling",
+      "id": "ff2c0b6daa854a9b81f4e66927bb7e01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::virtualGeometry",
       "id": "799d832dd6f7488e86f1f2844b13dd15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshAreaSampling::sectionTriangles",
+      "id": "4a8275f6f8344476bd0aaf6552beebde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshAreaSampling::sections",
+      "id": "d189df0968b542f09cb006bb0b9d4353",
       "aliases": [],
       "retired": false
     },
@@ -2615,8 +2783,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleUvChannels",
+      "id": "02245b9dc7a34156b2776c148b8842bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleUvs",
+      "id": "c443343c6f4949eb9aa6070613eba70d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshCookedCollision::triangles",
       "id": "08137a2318364ec98ab3dace56f43459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::trianglesFromOtherMesh",
+      "id": "72aa473bc52d4c1bb11e8710f4e6c2f8",
       "aliases": [],
       "retired": false
     },
@@ -2694,6 +2883,13 @@
       "kind": "field",
       "name": "rocks::StaticMeshRenderData::sphereRadius",
       "id": "290a006af4fa46ec91f3ec11007ead6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::areaWeightedSampling",
+      "id": "933bd77c22b64007a2963a5117b09e4d",
       "aliases": [],
       "retired": false
     },
@@ -3119,6 +3315,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MeshAliasTableData",
+      "id": "3f3fb003fd3248d191794f60c84237f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MeshBuildSettings",
       "id": "5a5e1138c19c41fa870a58eeb11173ba",
       "aliases": [],
@@ -3226,6 +3429,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SkeletalMeshBoneFilter",
+      "id": "679282c9928e43e1aea20ec12a5868a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshBoneFilterEntry",
+      "id": "457876f1818a475daaf052b14f9b4cdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SkeletalMeshClothBinding",
       "id": "dc1ee025999a46ad8ea6a90390ed6ad6",
       "aliases": [],
@@ -3242,6 +3459,20 @@
       "kind": "type",
       "name": "rocks::SkeletalMeshContentSources",
       "id": "20f723790e2842eb8c5f08052ad7d4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshLodPreset",
+      "id": "80867f013b4546e5a29c8a65884be5db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshLodSettings",
+      "id": "431440fd0c864829a640a982cd707559",
       "aliases": [],
       "retired": false
     },
@@ -3347,6 +3578,13 @@
       "kind": "type",
       "name": "rocks::StaticMesh",
       "id": "f592ecd4c98c480180a0df95bfe3fed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshAreaSampling",
+      "id": "872966a2cdcd43289d3ab8e49cd61171",
       "aliases": [],
       "retired": false
     },

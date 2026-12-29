@@ -15,7 +15,7 @@ namespace rocks::net {
 // World 하나가 복제하는 타입의 표다(Docs/Design/GameNetworking 6.23절). 서버와 클라이언트가 같은
 // 방법으로 만들어 번호가 같다. World를 열 때 만들고 닫을 때 없앤다. 있는 동안 그 타입들의 모듈을
 // 내릴 수 없다.
-class NetReplicatedTypes {
+class ROCKS_NETGAME_API NetReplicatedTypes {
 public:
     NetReplicatedTypes() noexcept = default;
     NetReplicatedTypes(const NetReplicatedTypes&) = delete;

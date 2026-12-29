@@ -20,6 +20,7 @@
 #include "EnginePlumeLog.h"
 #include "PlumeDebugLineSource.h"
 #include "PlumeOwnerVelocity.h"
+#include "PlumeUvMappingCache.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem)
 
@@ -90,6 +91,12 @@ Result<void> PlumeWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     debugLines_ = Move(debugLines.Value());
+    auto uvMappings = UniquePtr<PlumeUvMappingCache>::TryMake(allocator_, allocator_);
+    if (!uvMappings) {
+        return Result<void>::Failure(uvMappings.Error());
+    }
+
+    uvMappings_ = Move(uvMappings.Value());
     PlumeSimulationHostSettings settings;
     settings.seed = PlumeWorldHostSeed;
     auto host = UniquePtr<PlumeSimulationHost>::TryMake(allocator_, settings);
@@ -171,10 +178,19 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
     if (debugLines_) {
         debugLines_->Detach(world.GetSubsystem<LineBatchSubsystem>());
     }
+
+    // 캐시가 쥔 매핑(과 그 lease)을 놓는다(9.20.9절). 인스턴스가 쥔 매핑은 인스턴스와 함께 간다.
+    if (uvMappings_) {
+        uvMappings_->Clear();
+    }
 }
 
 PlumeDebugLineSource* PlumeWorldSubsystem::DebugLines() const noexcept {
     return debugLines_.Get();
+}
+
+PlumeUvMappingCache* PlumeWorldSubsystem::UvMappings() const noexcept {
+    return uvMappings_.Get();
 }
 
 void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {
@@ -997,6 +1013,8 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
 
         RefreshPhases();
         RelocateEffects();
+        // 캐시만 쥔 UV 매핑을 지운다(9.20.9절 — UE CanBeDestroyed).
+        uvMappings_->Trim();
         if (auto begun = host_->BeginFrame(static_cast<float>(context.deltaSeconds)); !begun) {
             if (!beginWarned_) {
                 beginWarned_ = true;

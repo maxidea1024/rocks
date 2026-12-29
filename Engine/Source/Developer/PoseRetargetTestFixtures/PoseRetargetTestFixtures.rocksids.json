@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition::creation",
+      "id": "823f9208d2ba48a6ab69d8be52bb62fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition::height",
+      "id": "4af6eb42459b418fb124ff8e6dbc2d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftRange::chain",
+      "id": "516bc8f3ebf24164878889523884a4c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftRange::maximum",
+      "id": "7eea4511db684cd39c23fdba623e92c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftRange::minimum",
+      "id": "9e3b4b2621884e519c3bd9d9a27cec36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::count",
+      "id": "a57fe49067bd4db8bf51055c9395865c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::fixed",
+      "id": "9ea417c7224a4eaea85a86af879e76c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::name",
+      "id": "3fd168cc3dc84335bc8632c25ede17fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::needsPose",
+      "id": "668a30dccda24d1aaadbd2c0c96fcb70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::note",
+      "id": "cb61adb6f88f40f79ea3e24dac04688f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::offset",
+      "id": "c12102656dc641c1a54cded15e4c1fab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::poseName",
+      "id": "87776f8e570045e198fe71b67edaea5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::range",
+      "id": "e4e43a0b553f46fab7549f7a6d318d1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::sourceChain",
+      "id": "9dac4975d69044b3ac1f73d5d89dcc4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::bone",
+      "id": "bfccfe0264b34262a1d9e951483f2efb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::creation",
+      "id": "66bd7d4a3b8c4144a3aa67a45140a0b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::height",
+      "id": "98f300a7730d4e199f7750d02c7b26a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition::settings",
+      "id": "640d5125c5704170bacef7172220f092",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftGoalStepDefinition",
+      "id": "7f7d675ff79040778184bd96d157a28e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftRange",
+      "id": "25cb546b4ca645df8ac881d591f20deb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings",
+      "id": "afdf7a75163d4a079d76575fe6594cc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestLiftStepDefinition",
+      "id": "18ab47a63707493da868cc662aaf9fdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::pose_retarget_fixture::TestStepCreation",
+      "id": "1dedee2960b8450f9ad04ae568d9c845",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

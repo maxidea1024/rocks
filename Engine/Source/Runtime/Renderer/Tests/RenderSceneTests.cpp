@@ -550,6 +550,10 @@ TEST(RenderScene_MorphWeightsAndRecords) {
     CHECK(!render::ValidateRenderMeshDesc(noBuffers.desc));
     CHECK(!render::ValidateRenderMeshDesc(misaligned.desc));
     REQUIRE(render::ValidateRenderMeshDesc(morphMesh.desc));
+    // skinned 메시의 정점은 만든 뒤에 바꾸지 못한다.
+    render::RenderMeshDesc dynamicSkin = morphMesh.desc;
+    dynamicSkin.hasDynamicVertices = true;
+    CHECK(!render::ValidateRenderMeshDesc(dynamicSkin));
 
     const Mat4d place = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
     const RenderMeshAdd meshAdds[] = {{MeshId(0), morphMesh.desc}};

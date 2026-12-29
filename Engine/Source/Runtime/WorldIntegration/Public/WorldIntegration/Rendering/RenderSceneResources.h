@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <World/Textures/RenderTargetRef.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
@@ -13,6 +14,7 @@ namespace rocks {
 
 class AssetLease;
 class AssetManager;
+class TextureRenderCache;
 
 // 놓기를 기다리는 옛 판 수다(종류별 — 먼저 바뀐 것부터 센다).
 struct RenderResourceRetired {
@@ -28,12 +30,13 @@ struct RenderResourceRetired {
 // 한 번의 PublishNext가 바꾼 것이다(Docs/Design/RocksStrata 49.4절).
 struct RenderResourceSwap {
     explicit RenderResourceSwap(Allocator& allocator) noexcept
-        : textures(allocator), sparseVolumeTextures(allocator), materials(allocator),
-          refilledMaterials(allocator) {
+        : textures(allocator), renderTargets(allocator), sparseVolumeTextures(allocator),
+          materials(allocator), refilledMaterials(allocator) {
     }
 
     void Clear() noexcept {
         textures.Clear();
+        renderTargets.Clear();
         sparseVolumeTextures.Clear();
         materials.Clear();
         refilledMaterials.Clear();
@@ -42,6 +45,8 @@ struct RenderResourceSwap {
 
     // 새 판으로 바뀐 에셋이다.
     Array<AssetId> textures;
+    // 새 GPU 텍스처로 바뀐 실행 중 render target이다.
+    Array<RuntimeRenderTargetId> renderTargets;
     Array<AssetId> sparseVolumeTextures;
     Array<AssetId> materials;
     // 텍스처 handle이나 저장하지 않은 기본값만 바뀐 머티리얼이다(profile·SVT 목록은 그대로다).
@@ -78,9 +83,20 @@ public:
     virtual Result<void> AcquireMaterial(AssetId material) noexcept = 0;
     virtual void ReleaseMaterial(AssetId material) noexcept = 0;
     virtual bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept = 0;
-    virtual Result<void> AcquireTexture(AssetId texture) noexcept = 0;
-    virtual void ReleaseTexture(AssetId texture) noexcept = 0;
-    virtual bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept = 0;
+    // 텍스처 에셋과 실행 중 render target을 함께 받는다.
+    virtual Result<void> AcquireTexture(const RenderTargetRef& texture) noexcept = 0;
+    virtual void ReleaseTexture(const RenderTargetRef& texture) noexcept = 0;
+    virtual bool FindTexture(const RenderTargetRef& texture,
+                             TextureRenderInfo& out) const noexcept = 0;
+    // render target을 쓰고 읽는 캐시다(RenderTargetScene이 저장소를 붙인다). 쓰기를 받지 않는
+    // 자원은 null이다.
+    virtual TextureRenderCache* RenderTargetCache() noexcept = 0;
+    // render target의 내용 번호 가운데 가장 큰 것이다(TextureRenderInfo::contentRevision). 앞
+    // packet과 같으면 연결이 머티리얼을 훑지 않는다.
+    virtual uint64 TextureContentEpoch() const noexcept = 0;
+    // 쌓인 render target 읽기를 lane에 올린다. 연결이 packet을 낸 뒤에 부른다(거부된 packet은
+    // 빼고).
+    virtual void PostTextureReads() noexcept = 0;
     // sparse volume texture(Renderer 48.9절 10 — SVT3b)다. NoteSparseVolumeTextureAddSent는 그
     // desc를 실은 추가를 BuildFrame이 packet에 넣었을 때(제출 전) 한 번,
     // NoteSparseVolumeTextureAddUnsent는 그 packet이 거부됐을 때(Commit(false)) 한 번이다

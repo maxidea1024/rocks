@@ -202,8 +202,7 @@ Result<bool> ParameterTable::Merge(
     }
 
     if (functionOverride != nullptr) {
-        if (node.type == material::MaterialParameterType::Texture ||
-            node.type == material::MaterialParameterType::SparseVolumeTexture) {
+        if (material::HasReferenceValue(node.type)) {
             texture = functionOverride->texture;
         } else {
             for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
@@ -607,9 +606,7 @@ Guid ParameterTable::DefaultTexture(uint32 index) const noexcept {
     }
 
     const auto& entry = entries_[index];
-    const bool holdsTexture = entry.type == material::MaterialParameterType::Texture ||
-                              entry.type == material::MaterialParameterType::SparseVolumeTexture;
-    return holdsTexture ? entry.texture : Guid{};
+    return material::HasReferenceValue(entry.type) ? entry.texture : Guid{};
 }
 
 } // namespace rocks::detail

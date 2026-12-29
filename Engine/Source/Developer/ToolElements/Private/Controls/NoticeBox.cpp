@@ -56,7 +56,7 @@ Result<void> NoticeBox::Initialize(Args&& args) noexcept {
     }
 
     label.Value()->SetColor(NoticeTextColor);
-    icon.Value()->SetDesiredSize(icons::Icon24);
+    icon.Value()->SetDesiredSize(IconSize());
     auto built = label.Value()->SetLayoutOptions(0, text::TextAlignment::Left, args.autoWrap);
     if (built) {
         built = TryAddChild(icon.Value());
@@ -83,7 +83,7 @@ Result<void> NoticeBox::Initialize(Args&& args) noexcept {
 
 Result<void> NoticeBox::ApplyKind() noexcept {
     InvalidatePaint();
-    return icon_->SetStyleBrush(StyleBrush::Svg(KindIcon(kind_), icons::Icon24, KindSlot()));
+    return icon_->SetStyleBrush(StyleBrush::Svg(KindIcon(kind_), IconSize(), KindSlot()));
 }
 
 Result<void> NoticeBox::SetMessage(const Text& message) noexcept {
@@ -129,8 +129,9 @@ Vec2 NoticeBox::ComputeDesiredSize(float) const noexcept {
     const Vec2 text = label_->SlotDesiredSize();
     const float content = ContentWidth();
     const float contentHeight = content > 0 ? content_->SlotDesiredSize().y : 0.0f;
-    return {style_.padding * 2 + icons::Icon24.x + style_.iconGap + text.x + content,
-            style_.padding * 2 + math::Max(icons::Icon24.y, math::Max(text.y, contentHeight))};
+    return {style_.leadingInset + style_.padding * 2 + style_.iconSize + style_.iconGap + text.x +
+                content,
+            style_.padding * 2 + math::Max(style_.iconSize, math::Max(text.y, contentHeight))};
 }
 
 Result<void> NoticeBox::Arrange(const Geometry& geometry) noexcept {
@@ -141,14 +142,15 @@ Result<void> NoticeBox::Arrange(const Geometry& geometry) noexcept {
 
     const float inner = geometry.size.y - style_.padding * 2;
     const float content = ContentWidth();
-    const float textX = style_.padding + icons::Icon24.x + style_.iconGap;
+    const float iconX = style_.leadingInset + style_.padding;
+    const float textX = iconX + style_.iconSize + style_.iconGap;
     const float textWidth = math::Max(0.0f, geometry.size.x - textX - style_.padding - content);
     const float textHeight = label_->MeasureText(textWidth).y;
     const auto centered = [&](float height) noexcept {
         return style_.padding + (inner - height) * 0.5f;
     };
     auto arranged = icon_->ArrangeInSlot(GetGeometry().MakeChild(
-        icons::Icon24, {1, 0, 0, 1, style_.padding, centered(icons::Icon24.y)}, {}, {}));
+        IconSize(), {1, 0, 0, 1, iconX, centered(style_.iconSize)}, {}, {}));
     if (arranged) {
         arranged = label_->ArrangeInSlot(GetGeometry().MakeChild(
             {textWidth, textHeight}, {1, 0, 0, 1, textX, centered(textHeight)}, {}, {}));
@@ -214,7 +216,8 @@ void NoticeBox::ApplyStyles(const UiHostServices& host) noexcept {
 }
 
 Result<void> NoticeBox::ApplyNoticeStyle(const NoticeBoxStyle& style) noexcept {
-    const float lengths[] = {style.padding, style.iconGap, style.cornerRadius, style.outline};
+    const float lengths[] = {style.padding, style.leadingInset, style.iconSize,
+                             style.iconGap, style.cornerRadius, style.outline};
     for (float length : lengths) {
         if (!math::IsFinite(length) || length < 0) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -229,8 +232,10 @@ Result<void> NoticeBox::ApplyNoticeStyle(const NoticeBoxStyle& style) noexcept {
     const NoticeBoxStyle previous = style_;
     style_ = style;
     if (icon_) {
+        icon_->SetDesiredSize(IconSize());
         if (auto kind = ApplyKind(); !kind) {
             style_ = previous;
+            icon_->SetDesiredSize(IconSize());
             return kind;
         }
     }

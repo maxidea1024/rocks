@@ -17,6 +17,7 @@
 #include <MeshTools/Clothing/ClothBoneCook.h>
 #include <MeshTools/Clothing/ClothWeightMapPush.h>
 #include <MeshTools/Clothing/ClothingEditing.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -253,6 +254,7 @@ struct EditScene {
         context.package = package;
         context.names = &names;
         context.warnings = &warnings;
+        context.bakePoses = bakePoses;
         return context;
     }
 
@@ -399,6 +401,8 @@ struct EditScene {
     ObjectHandle packageHandle{};
     ObjectHandle mesh{};
     const Package* package = nullptr;
+    // 있으면 섹션을 만들 때 LOD의 굽는 pose로 준다.
+    const SkeletalMeshBakePoses* bakePoses = nullptr;
     bool ready = false;
 };
 
@@ -690,6 +694,69 @@ TEST(ClothingEditing_CreateFromReducedLod) {
     const ClothSimMesh& sim = scene.Mesh()->clothing[made.Value()].lods[0].simMesh;
     CHECK(sim.positions.Size() >= 3 && sim.positions.Size() < GridVertices);
     for (const Vec3& position : sim.positions) {
+        CHECK(position.z == 0.0f);
+    }
+
+    CHECK(scene.Valid());
+}
+
+// 본을 빼며 pose를 굽는 LOD의 천은 구운 모양에서 뽑는다. pose를 받지 못하면 만들지 않는다. 굽지
+// 않는 LOD에는 필요 없다.
+TEST(ClothingEditing_CreateFromBakedPoseLod) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    constexpr double Lift = 30.0;
+    REQUIRE(scene.Run([&](SkeletalMesh& value) noexcept {
+        SkeletalMeshSourceLod& lod = value.sourceLods[1];
+        lod.hasBakedSource = false;
+        lod.bakedSource = MeshSourceData(scene.allocator);
+        lod.reduction.percentTriangles = 1.0f;
+        lod.hasSource = false;
+        lod.source = MeshSourceData(scene.allocator);
+        CHECK(lod.bonesToRemove.TryPushBack(value.bones.bones[1].name) &&
+              lod.bakePose.TryAssign(OtherAsset, ""));
+        return Result<void>::Success();
+    }));
+    const Array<uint8> before = scene.Bytes();
+    MeshDiagnostic failure;
+    CHECK(!scene.Create(1, 0, "Missing", &failure));
+    CHECK(Rejected(failure, MeshIssue::ClothEditBakePose, 1));
+    CHECK(SameBytes(before, scene.Bytes()));
+    REQUIRE(scene.Create(0, 0, "Full"));
+
+    SkeletalMeshBakePoses poses(scene.allocator);
+    Array<Transform> pose(scene.allocator);
+    REQUIRE(pose.TryAppend(scene.Mesh()->bones.referencePose.View()));
+    pose[1].translation.z += Lift;
+    REQUIRE(poses.poses.TryPushBack(Move(pose)) &&
+            poses.lods.TryPushBack(SkeletalMeshBakePoses::Lod{}) &&
+            poses.lods.TryPushBack(SkeletalMeshBakePoses::Lod{.pose = 0}));
+    // 다른 LOD만 읽은 값은 없는 것과 같다.
+    scene.bakePoses = &poses;
+    CHECK(!scene.Create(1, 0, "Unread", &failure));
+    CHECK(Rejected(failure, MeshIssue::ClothEditBakePose, 1));
+    poses.lods[1].read = true;
+    auto made = scene.Create(1, 0, "Baked");
+    REQUIRE(made);
+    // 격자의 정점은 모두 뺀 본(b1과 그 자식)에 붙었다.
+    const ClothSimMesh& sim = scene.Mesh()->clothing[made.Value()].lods[0].simMesh;
+    CHECK(sim.positions.Size() == GridVertices);
+    for (const Vec3& position : sim.positions) {
+        CHECK(math::Abs(position.z - static_cast<float>(Lift)) <= 1.0e-3f);
+    }
+
+    CHECK(scene.warnings.IsEmpty());
+
+    // 클립의 스켈레톤이 달라 굽지 않은 LOD는 원래 모양이고 경고한다. 실패하면 경고도 없다.
+    poses.lods[1] = SkeletalMeshBakePoses::Lod{.mismatched = true, .read = true};
+    CHECK(!scene.Create(1, 0, "None", &failure) && scene.warnings.IsEmpty());
+    auto unbaked = scene.Create(1, 0, "Unbaked");
+    REQUIRE(unbaked && scene.warnings.Size() == 1);
+    const MeshDiagnostic& warning = scene.warnings[0];
+    CHECK(warning.issue == MeshIssue::ClothEditBakePose && warning.index == 1 &&
+          warning.code == AssetDiagnosticCode::SkeletonMismatch &&
+          warning.error == ErrorCode::None);
+    for (const Vec3& position : scene.Mesh()->clothing[unbaked.Value()].lods[0].simMesh.positions) {
         CHECK(position.z == 0.0f);
     }
 

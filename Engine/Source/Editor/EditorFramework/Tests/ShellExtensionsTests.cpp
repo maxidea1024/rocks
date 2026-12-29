@@ -318,6 +318,28 @@ TEST(ShellExtensions_AttachAndRelease) {
     extensions.Detach();
 }
 
+// 패널을 열거나 앞으로 가져오면 패널 영역이 든 메이저 탭을 앞으로 부른다(RocksStrata 43.4.4절).
+TEST(PanelRegistry_OpeningAPanelRevealsItsArea) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    int revealed = 0;
+    scene.panels->SetAreaRevealer(
+        Delegate<void()>::CreateLambda([&revealed]() noexcept { ++revealed; }));
+    REQUIRE(scene.panels->Open(LogId));
+    CHECK(revealed == 1);
+    REQUIRE(scene.panels->Close(LogId));
+    CHECK(revealed == 1);
+    CHECK(!scene.panels->Open("Missing"));
+    CHECK(revealed == 1);
+    REQUIRE(scene.panels->Open(LogId));
+    CHECK(revealed == 2);
+
+    scene.panels->SetAreaRevealer({});
+    REQUIRE(scene.panels->Open(LogId));
+    CHECK(revealed == 2);
+}
+
 // 셸 에셋 세션 걸기다(Docs/Design/MaterialEditor 5.8절 ME1d 세부 1): 걸기 전 null, 건 뒤 그 세션,
 // Detach 뒤 null.
 TEST(ShellExtensions_AttachAssetSession) {
@@ -1405,12 +1427,33 @@ TEST(ShellExtensions_WindowCommands) {
     press(input::Key::Digit2);
     CHECK(late == 1);
 
+    // 범위를 주고 다시 걸면 그 요소가 보일 때만 듣는다(RocksStrata 43.4.4절 STD394). 나중에 더한
+    // 목록도 같다.
+    second.Value().Reset();
+    extensions.Detach();
+    auto scope = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(scope);
+    REQUIRE(root.Value()->TryAddChild(scope.Value()));
+    extensions.AttachWindowCommands(app, scope.Value());
+    second = extensions.RegisterWindowCommands(lateList, {});
+    REQUIRE(second);
+    scope.Value()->SetVisibility(ui::Visibility::Collapsed);
+    press(input::Key::Digit1);
+    press(input::Key::Digit2);
+    CHECK(early == 1);
+    CHECK(late == 1);
+    scope.Value()->SetVisibility(ui::Visibility::Visible);
+    press(input::Key::Digit1);
+    press(input::Key::Digit2);
+    CHECK(early == 2);
+    CHECK(late == 2);
+
     first.Value().Reset();
     press(input::Key::Digit1);
-    CHECK(early == 1);
+    CHECK(early == 2);
     extensions.Detach();
     press(input::Key::Digit2);
-    CHECK(late == 1);
+    CHECK(late == 2);
     second.Value().Reset();
     app.SetRoot({});
 }
@@ -1526,6 +1569,10 @@ struct TryoutHostProbe final : editor::ShellTryoutHost {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    Result<void> RunInEverySession(const Delegate<void(Engine&)>&) noexcept override {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     bool EndSessionOf(uint64 extension) noexcept override {
         ++calls;
         last = extension;
@@ -1619,6 +1666,33 @@ TEST(ShellExtensions_TextPicker) {
     extensions.PickText({.text = text, .context = source});
     CHECK(picked == 1);
     CHECK(extensions.RegisterTextPicker(makeExtension()));
+}
+
+TEST(ShellExtensions_ActiveViewport) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    const ui::UiTextureId target{.index = 3, .generation = 1};
+    const auto makeExtension = [&target]() noexcept {
+        return editor::ActiveViewportExtension{
+            .owner = "Probe",
+            .renderTarget =
+                Delegate<ui::UiTextureId()>::CreateLambda([&target]() noexcept { return target; })};
+    };
+    CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
+    auto unbound = extensions.RegisterActiveViewport({.owner = "Probe"});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+    auto unnamed = makeExtension();
+    unnamed.owner = {};
+    auto refused = extensions.RegisterActiveViewport(Move(unnamed));
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterActiveViewport(makeExtension());
+    REQUIRE(token);
+    auto second = extensions.RegisterActiveViewport(makeExtension());
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+    CHECK(extensions.ActiveViewportTarget() == target);
+    token.Value().Reset();
+    CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
 }
 
 } // namespace shell_extensions_tests_file

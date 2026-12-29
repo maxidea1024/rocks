@@ -8,6 +8,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/StaticMeshImport.h>
+#include <Object/AssetId.h>
 
 // 스킨 메시 임포트 명세의 원본 LOD 하나다(Docs/Design/MeshAnimationAssets 6.7.3절 5 — UE
 // FSkeletalMeshLODInfo + FSkeletalMeshSourceModel). 기본값은 SkeletalMeshSourceLod와 같다.
@@ -29,7 +30,13 @@ struct SkeletalMeshImportLod {
     // 본 이름이다(축소 보존 값 — 메시 본에 없어도 된다, UE와 같다).
     Span<const StringView> bonesToRemove{};
     Span<const StringView> bonesToPrioritize{};
+    // 우선 섹션 번호다(원본에 없는 번호는 축소가 건너뛴다).
+    Span<const int32> sectionsToPrioritize{};
     float weightOfPrioritization = SkeletalMeshSourceLod::DefaultWeightOfPrioritization;
+    // 뺀 본이 취할 pose의 클립이다(null이면 비움). Soft 참조로 적을 뿐 임포트는 열지 않는다. 클립이
+    // 없거나 다른 타입이면 쿠킹이 알린다.
+    AssetId bakePose{};
+    AssetId bakePoseOverride{};
     // 섹션 → 천 바인딩이다(section 엄격 증가, dataIndex = 명세 clothing 번호, clothLod = 그 천
     // lodMap[이 LOD] — ClothSimulation 7.7절).
     Span<const SkeletalMeshClothBinding> clothBindings{};

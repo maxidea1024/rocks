@@ -187,6 +187,16 @@ Result<void> EditorPackageSet::PendingSaves(AssetId id, Array<AssetId>& out,
 }
 
 Result<void> EditorPackageSet::CheckWritable(AssetId id, AssetDiagnostic* failure) const noexcept {
+    return CheckPackageFile(id, true, failure);
+}
+
+Result<void> EditorPackageSet::CheckReplaceable(AssetId id,
+                                                AssetDiagnostic* failure) const noexcept {
+    return CheckPackageFile(id, false, failure);
+}
+
+Result<void> EditorPackageSet::CheckPackageFile(AssetId id, bool writesReferences,
+                                                AssetDiagnostic* failure) const noexcept {
     const auto fail = [failure, id](AssetDiagnosticCode code, ErrorCode error,
                                     AssetId related = {}) noexcept {
         AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(code, error, id);
@@ -207,7 +217,7 @@ Result<void> EditorPackageSet::CheckWritable(AssetId id, AssetDiagnostic* failur
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
-    if (!info->unresolved.IsEmpty()) {
+    if (writesReferences && !info->unresolved.IsEmpty()) {
         return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
                     info->unresolved[0].target);
     }

@@ -122,6 +122,8 @@ struct MaterialShaderTraitsFixed {
     bool usesTerrainGrass = false;
     bool usesDisplacement = false;
     bool castsRayTracedShadow = true;
+    uint8 virtualTextureOutputs = 0;
+    bool usesVirtualTexture = false;
 };
 
 } // namespace rocks::material

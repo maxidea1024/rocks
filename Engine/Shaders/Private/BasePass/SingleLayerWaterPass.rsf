@@ -18,6 +18,10 @@
 #define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 이 pass가 깊이를 쓰므로 자르는
+// 머티리얼은 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MATERIAL_USES_OPACITY_MASK
 #include "/Engine/Shared/StaticLightingPolicy.h"
 #ifndef STATIC_LIGHTING_POLICY
 #define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
@@ -157,18 +161,27 @@ WaterShadedSurface ShadeWater(VertexInputVaryings varyings, MaterialInputs input
     return result;
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void SingleLayerWaterForwardPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                                   out float4 sceneColor : SV_Target0) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     const WaterShadedSurface shaded = ShadeWater(varyings, inputs, varyings.tangentToWorld0.w);
     // forward 렌더러는 물 pass가 반사(IBL)를 더한다(UE BasePassPixelShader.usf:1498 — !SLW || FORWARD_SHADING).
     sceneColor = float4((shaded.color + shaded.skySpecular) * preExposure, 0.0);
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
     // holdout(46.8절 HO5 — UE 물도 불투명 base pass holdout, BasePassPixelShader.usf:2598–2630)이다.
     if (MeshPassPrimitiveAlphaHoldout()) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
     }
+
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                                   out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
                                   out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3) {
@@ -189,6 +202,12 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 읽은 페이지의 색이고 물 합성을 건너뛴다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+        data.shadingModel = ShadingModelUnlit;
+    }
+
     // holdout(46.8절 HO5)은 장면 색 (0, 0, 0, 1)·GBuffer Unlit이다(물 합성이 SingleLayerWater
     // shading model만 읽으므로 건너뛴다 — UE GBuffer 0과 같다).
     if (MeshPassPrimitiveAlphaHoldout()) {
@@ -199,4 +218,5 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }

@@ -7,6 +7,8 @@
 #define MATERIAL_PASS_SHADOW_DEPTH 1
 // 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
 #define MESH_PASS_POLYTE_RASTER 1
+// View 상수는 화면의 것이지만 이 pass의 결과에는 시간 누적이 없다. 가상 텍스처의 두 level을 섞는다.
+#define MATERIAL_PASS_BLENDS_VIRTUAL_TEXTURE_LEVELS 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
 #include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"

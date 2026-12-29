@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderBase/TerrainTargetDrawing.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/RenderPolyteReport.h>
 #include <World/Materials/SceneMaterialRef.h>
@@ -24,7 +25,8 @@ namespace rocks {
 
 namespace render {
 class EngineShaderHost;
-}
+struct RenderTargetDrawTag;
+} // namespace render
 
 class RenderSceneSubsystem;
 class SceneMesh;
@@ -169,6 +171,9 @@ public:
     // 사용 예(다 갖춘 그림을 기다리는 도구):
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
+    // 끝나지 않은 render target 그리기가 있는 World가 있는가다. 프레임이 돌아야 끝나므로, 화면이
+    // 그대로면 쉬는 호스트는 그동안 프레임을 낸다(Docs/Design/RenderTargetTexture 7.1절).
+    bool HasRenderTargetDraws() const noexcept;
 
     // 공급자가 마지막으로 만든 엔진·머티리얼 셰이더 라이브러리의 순번이다. 어느 쪽이든 다시
     // 만들면 오른다. 렌더 lane은 프레임을 받을 때만 새 라이브러리를 채택하므로, 호스트는 순번이
@@ -215,6 +220,11 @@ public:
     }
 
     bool FindMaterial(const SceneMaterialRef& material, MaterialRenderInfo& out) const noexcept;
+    // render target을 쓰고 읽는 캐시다(없으면 null — RenderSceneResources::RenderTargetCache).
+    TextureRenderCache* RenderTargetCache() noexcept {
+        return resources_.RenderTargetCache();
+    }
+
     // 런타임 머티리얼의 렌더 쪽 사본이다(값 종류 확인·삽입 텍스처 사용 여부를 묻는다).
     const RuntimeMaterialRenderCache& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
@@ -239,6 +249,9 @@ public:
     void UnuseSceneMesh(const SceneMesh& mesh) noexcept;
     // 메시 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
     bool IsSceneMeshSendable(const SceneMesh& mesh) const noexcept;
+    // 렌더 버퍼에 올라간 정점의 판 번호다(SceneMesh::VertexRevision). 올리기에 실패했으면 메시의
+    // 판보다 작다. UseSceneMesh로 잡은 메시여야 한다.
+    uint64 UploadedSceneMeshVertices(const SceneMesh& mesh) const noexcept;
 
     uint32 LiveSceneMeshes() const noexcept {
         return static_cast<uint32>(sceneMeshes_.Count());
@@ -252,6 +265,9 @@ public:
     Result<void> UseTexture(AssetId texture) noexcept;
     void UnuseTexture(AssetId texture) noexcept;
     bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept;
+    // render target의 내용 번호 가운데 가장 큰 것이다(TextureRenderInfo::contentRevision). 앞 값과
+    // 같으면 바뀐 내용이 없다.
+    uint64 TextureContentEpoch() const noexcept;
 
     // --- sparse volume texture(Renderer 48.9절 10 — SVT3b, 소비자가 쓴다 — 사용자 수) ---
     // 머티리얼이 참조하는 SVT의 사용자는 연결이 스스로 잡고 놓는다(MaterialSystem 6.14절 8항).
@@ -343,6 +359,9 @@ public:
     Result<void> UpdateLaneTextureRegion(render::RenderHandle texture, uint32 mipLevel,
                                          const graphics::TextureRegion2D& region,
                                          uint64 sourceRowPitch, Span<const uint8> pixels) noexcept;
+    // 지형을 render target에 그린다(render::DrawTerrainTargetOnLane). 먼저 올린 텍스처 작업 뒤,
+    // 뒤에 거는 Retire 앞에 돈다. 오류: 할당·lane 오류.
+    Result<void> DrawTerrainTarget(render::TerrainTargetDrawing&& drawing) noexcept;
     // 텍스처를 회수한다(lane Retire — 쓰는 쪽은 그 텍스처를 가리키던 값을 바꾼 packet이 받아들여진
     // 뒤 부른다). 실패는 Warning이다.
     void RetireLaneTexture(render::RenderHandle texture) noexcept;
@@ -364,17 +383,18 @@ public:
     // lane 마커를 단다.
     void Commit(bool accepted) noexcept;
 
-    // --- 지형 grass map(Renderer 55.7절 TNR10) ---
+    // --- 렌더러의 결과(지형 grass map — Renderer 55.7절 TNR10, render target 그리기) ---
     // 이 프로세스에서 겹치지 않는 요청 번호다(0은 주지 않는다). 연결을 다시 만들어도 lane에 남은 옛
     // 통지와 섞이지 않는다.
     static uint32 NextTerrainGrassMapRequest() noexcept;
-    // 거둔 통지 가운데 grass map의 결과를 가져와 그것을 요청한 월드에 넘긴다. 호스트가 lane의
-    // 통지를 거둔 뒤 프레임마다 한 번 부른다(다른 통지는 보지 않는다).
+    // 거둔 통지 가운데 grass map과 render target 그리기(Docs/Design/RenderTargetTexture 7.4절)의
+    // 결과를 가져와 그것을 요청한 월드에 넘기고, 끝난 그리기의 done을 부른다. 호스트가 lane의
+    // 통지를 거둔 뒤 프레임마다 한 번 부른다(다른 통지는 보지 않는다). 통지가 없어도 부른다.
     //
     // 사용 예(호스트 — 게임 lane, 프레임 처음):
     //   lane.Notices().TakeAll(notices);
-    //   connection.DeliverTerrainGrassMaps(notices.View());
-    void DeliverTerrainGrassMaps(Span<const render::RenderNotice> notices) noexcept;
+    //   connection.DeliverResults(notices.View());
+    void DeliverResults(Span<const render::RenderNotice> notices) noexcept;
 
     uint32 WorldCount() const noexcept {
         return static_cast<uint32>(worlds_.Size());
@@ -487,8 +507,14 @@ private:
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
-        // 이번 BuildFrame에 런타임 머티리얼 값 교체를 실었다.
+        // 이번 BuildFrame에 머티리얼 값 교체를 실었다(런타임 머티리얼의 새 값, render target의 새
+        // 내용).
         bool updateInFlight = false;
+        // 머티리얼이 render target을 읽는다(마지막으로 실은 텍스처 기준).
+        bool readsRenderTarget = false;
+        // 렌더러가 받은, 그리고 이번 BuildFrame에 실은 render target 내용 번호다.
+        uint64 contentSent = 0;
+        uint64 contentInFlight = 0;
         // 라이트맵 atlas의 새 판을 그릴 수 없다고 알렸다(그릴 수 있게 되면 지운다).
         bool replaceFailureReported = false;
         // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
@@ -684,7 +710,7 @@ private:
     // 텍스처의 새 판을 받은 material의 profile 텍스처를 그 profile의 보내는 값에 옮긴다(나머지 값은
     // 그대로 — 다른 머티리얼이 먼저 가져온 새 값을 옛 값으로 덮지 않는다).
     void RefreshProfileTextures(AssetId material) noexcept;
-    // 머티리얼 추가 desc 복사본의 텍스처 테이블을 arena로 옮긴다.
+    // 머티리얼 추가·갱신 desc 복사본의 텍스처 테이블을 arena로 옮긴다.
     static Result<void> CopyTextures(FrameArena& arena, render::RenderMaterialDesc& desc) noexcept;
     // 기록한 profile의 연결 id 테이블(arena)과 override id다(기록이 null이면 비어 있다).
     template <class Id, class Value>
@@ -714,10 +740,16 @@ private:
     // 렌더러가 마지막으로 받은 추가·교체의 id를 채운다. 오류: arena 할당 실패.
     Result<void> FillSentIds(FrameArena& arena, const SceneMaterialRef& material,
                              render::RenderMaterialDesc& desc) const noexcept;
-    // 렌더러가 가진 런타임 머티리얼 가운데 값이 바뀐 것의 값 교체를 arena에 만든다(updateInFlight를
-    // 세운다). 오류: arena 할당 실패.
+    // 렌더러가 가진 머티리얼 가운데 값이 바뀐 런타임 머티리얼과, 읽는 render target의 내용이 바뀐
+    // 머티리얼의 값 교체를 arena에 만든다(updateInFlight를 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
     BuildMaterialUpdates(FrameArena& arena) noexcept;
+    // 머티리얼이 읽는 render target의 내용 번호 가운데 가장 큰 것이다(없으면 0).
+    uint64 TextureContentOf(const MaterialRenderInfo& info, bool& readsRenderTarget) const noexcept;
+    // desc에 render target의 내용 번호를 싣고 shared에 적는다(Commit이 받아들여지면 contentSent가
+    // 된다).
+    void CarryTextureContent(const MaterialRenderInfo& info, Shared& shared,
+                             render::RenderMaterialDesc& desc) const noexcept;
     // --- 실행 중 만든 메시(RenderSceneMeshes.cpp) ---
     // 버퍼를 만들어 올린다. 오류: lane 오류, 할당 실패.
     Result<render::RenderHandle> UploadSceneMesh(const SceneMesh& mesh) noexcept;
@@ -725,8 +757,11 @@ private:
     void RetireSceneMeshBuffer(render::RenderHandle buffer) noexcept;
     // 사용자가 없는 기록을 지우고 제거를 줄 세운다(월드의 Prepare 뒤, 추가를 세기 전).
     void RetireUnusedSceneMeshes() noexcept;
-    // 이번 packet에 실을 추가를 정하고 그 수를 준다.
+    // 이번 packet에 실을 추가를 정하고 그 수를 준다. 바뀐 정점을 lane에 올린다.
     usize PrepareSceneMeshes() noexcept;
+    // 버퍼에 아직 없는 정점을 올린다. 실패는 Warning이고 다음 프레임에 다시 한다.
+    void UpdateSceneMeshVertices(SceneMeshRecord& record) noexcept;
+    Result<void> SendSceneMeshVertices(const SceneMeshRecord& record) noexcept;
     void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
     void CommitSceneMeshes(bool accepted) noexcept;
     // 남은 메시의 버퍼를 모두 회수한다(ReleaseAll).
@@ -740,6 +775,9 @@ private:
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
+    // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
+    void DeliverTargetDraw(const render::RenderNotice& notice,
+                           const render::RenderTargetDrawTag& draw) noexcept;
     // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
     // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
     // DependencyFailed.
@@ -808,7 +846,7 @@ private:
     Array<PolyteReportSlot> polyteReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
-    // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.
+    // DeliverResults가 본, lane이 메모리 부족으로 버린 통지 수다.
     uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.
     bool nextWaitsForShaders_ = false;
@@ -824,6 +862,11 @@ private:
     bool shaderFatalReported_ = false;
     const render::EngineShaderHost* shaderHost_ = nullptr;
     bool buildOpen_ = false;
+    // 렌더러에 다 전한 내용 번호와, 이번 BuildFrame이 전하는 번호다. 갱신을 싣지 않은
+    // BuildFrame(관리용 packet)이면 contentEpochCarried_가 거짓이다.
+    uint64 contentEpochSent_ = 0;
+    uint64 contentEpochInFlight_ = 0;
+    bool contentEpochCarried_ = false;
     bool highQualityLightmaps_ = true;
     bool staticLighting_ = true;
     uint32 notReadyFrames_ = 0;

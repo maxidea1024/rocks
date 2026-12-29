@@ -84,6 +84,16 @@ public:
     }
 };
 
+// 상태를 보이는 자세 노드다.
+class ShownPose : public StatefulPose {
+public:
+    using StatefulPose::StatefulPose;
+
+    uint32 Describe() const noexcept {
+        return 0;
+    }
+};
+
 struct ProbeSettings {
     uint32 value = 0;
 };
@@ -314,6 +324,36 @@ TEST(AnimationNodeRegistry_InertialFunctions) {
     CHECK(RegisterChanged(env, [&](AnimationNodeType& type) noexcept {
               type.pose.makesInertialRequests = makes;
           }) == ErrorCode::InvalidArgument);
+}
+
+// 보일 상태가 있는 노드만 그 함수를 갖고, 함수와 타입은 함께 있다.
+TEST(AnimationNodeRegistry_DebugFunctions) {
+    GraphTestEnv env;
+    REQUIRE(env.ready);
+    constexpr AnimationPoseFunctions Shown = AnimationPoseFunctionsOf<ShownPose>();
+    static_assert(Shown.describe != nullptr && Shown.debugKey != nullptr);
+    static_assert(AnimationPoseFunctionsOf<StatefulPose>().describe == nullptr);
+    static_assert(AnimationPoseFunctionsOf<StatefulPose>().debugKey == nullptr);
+    CHECK(Shown.debugKey() == TypeKeyOf<uint32>());
+    const auto registers = [&](const AnimationPoseFunctions& functions) noexcept {
+        return RegisterChanged(env, [&](AnimationNodeType& type) noexcept {
+            type.kind = AnimationNodeKind::Pose;
+            type.pins = PoseOutputPins;
+            type.evaluate = nullptr;
+            type.pose = functions;
+        });
+    };
+    CHECK(registers(Shown) == ErrorCode::None);
+    AnimationPoseFunctions broken = Shown;
+    broken.debugKey = nullptr;
+    CHECK(registers(broken) == ErrorCode::InvalidArgument);
+    broken = Shown;
+    broken.describe = nullptr;
+    CHECK(registers(broken) == ErrorCode::InvalidArgument);
+    AnimationPoseFunctions stateless = AnimationPoseFunctionsOf<ProbePose>();
+    stateless.debugKey = Shown.debugKey;
+    stateless.describe = Shown.describe;
+    CHECK(registers(stateless) == ErrorCode::InvalidArgument);
 }
 
 // 구조 핀은 상태 기계 그래프의 노드에만 있다.

@@ -24,9 +24,16 @@ namespace rocks {
 //
 // 사용 예(작업 스레드):
 //   BodyShapeElement element = BodyShapeElement::DeformableTriangleMesh(triangles);
+//   if (!CanPrepareBodyShape(element)) { return Result<void>::Success(); }
 //   if (auto made = PrepareBodyShape(element, scale, settings); !made) { return made; }
 //   // 게임 스레드: geometry.Add(element);
 ROCKS_PHYSICS_API Result<void> PrepareBodyShape(BodyShapeElement& element, const Vec3d& scale,
                                                 const PhysicsSettings& settings) noexcept;
+
+// PrepareBodyShape가 받는 원소인지다: 소스가 있는 runtimeSource Convex와 deformable TriangleMesh.
+// 상자·구처럼 값만 있는 원소와 에셋의 원소는 거짓이고, 그대로 body에 넣는다.
+//
+// 스레드: 어느 스레드에서나 부른다.
+ROCKS_PHYSICS_API bool CanPrepareBodyShape(const BodyShapeElement& element) noexcept;
 
 } // namespace rocks

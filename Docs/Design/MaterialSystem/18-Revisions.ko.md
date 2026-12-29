@@ -6,6 +6,9 @@
 |---|---|---|
 | 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |
 | 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 10(버전 9를 쓴 개정 207이 먼저 트렁크에 올랐다). 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
+| 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 26), 번역 너겟의 값 버전 7 |
+| 203 | 2026-12-28 | 4장·19장(PhysicsModule PH15c): 물리 재질 마스크를 `ObjectRef<PhysicalMaterialMask>`, 색마다의 물리 재질을 색 이름의 필드를 가진 `MaskPhysicalMaterials`로 바꾸고 두 필드의 선행 검사를 없앰. 셰이더 번역 키는 그대로다. 198–202는 다른 브랜치의 몫이다 |
+| 202 | 2026-12-28 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
 | 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 24)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
 | 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
 | 199 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 23). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |

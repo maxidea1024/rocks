@@ -969,6 +969,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MaterialMaskAddress",
+      "id": "13c78c6cdafc495f989d38e2780c67f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PhysicalSurfaceName",
       "id": "fef094c7c9594fd38c62ad4ee40057c7",
       "aliases": [],

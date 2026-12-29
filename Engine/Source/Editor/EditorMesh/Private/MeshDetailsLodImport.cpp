@@ -73,6 +73,17 @@ void MeshDetailsLayout::ImportLod(uint32 generation, uint32 lod, MeshLodImportMo
         return;
     }
 
+    // 시작할 수 없으면 묻지 않고 까닭만 알린다.
+    if (!CanImportLods() || !AskImportOverLodGroup(generation, lod, mode)) {
+        StartLodImport(lod, mode);
+    }
+}
+
+void MeshDetailsLayout::StartLodImport(uint32 lod, MeshLodImportMode mode) noexcept {
+    if (lodImport_ == nullptr) {
+        return;
+    }
+
     if (auto started = lodImport_->Import(lod, mode); !started) {
         Warn("import the LOD", started.Error());
     }
@@ -131,7 +142,12 @@ MeshDetailsLayout::MakeLodImportCombo(Allocator& allocator) noexcept {
                  return layout ? layout->MakeLodImportMenu(*combo)
                                : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
              })});
-    return built ? ElementResult::Success(made.Value()) : ElementResult::Failure(built.Error());
+    if (!built) {
+        return ElementResult::Failure(built.Error());
+    }
+
+    lodImportCombo_ = made.Value();
+    return ElementResult::Success(made.Value());
 }
 
 Result<SharedPtr<ui::Element>>

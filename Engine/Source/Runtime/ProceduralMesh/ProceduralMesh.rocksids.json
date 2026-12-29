@@ -27,7 +27,7 @@
       "name": "rocks::ProceduralMeshComponent::useAsyncCooking_",
       "id": "9c141b5503ff47ed8e31f5b4c7a2c452",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -135,6 +135,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::RuntimeCollisionMeshComponent::useAsyncCooking_",
+      "id": "50f1bae31ab1486690c4c7c1380cf550",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::ProceduralMeshComponent::ClearAllMeshSections",
       "id": "1c56182b5aef4a5c863c2dc5d406dd42",
@@ -160,7 +167,7 @@
       "name": "rocks::ProceduralMeshComponent::IsCollisionPending",
       "id": "47ade183869846d4880ac4ff10d8c225",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "function",
@@ -286,7 +293,7 @@
       "name": "rocks::ProceduralMeshComponent::SetUseAsyncCooking",
       "id": "e392b24dd0ab42faab3dd38ffc0d916c",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "function",
@@ -300,7 +307,7 @@
       "name": "rocks::ProceduralMeshComponent::UsesAsyncCooking",
       "id": "e2b41d62eca7401c845408e0be31a1f5",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "function",
@@ -352,6 +359,27 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::RuntimeCollisionMeshComponent::IsCollisionPending",
+      "id": "df8e7f6a351c4094888bfa3333bc8228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::RuntimeCollisionMeshComponent::SetUseAsyncCooking",
+      "id": "df002c5299a84768b590ab346ae07917",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::RuntimeCollisionMeshComponent::UsesAsyncCooking",
+      "id": "f6ff0a590a17407d9aa6fc733b38aefc",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ProceduralCollisionConvex",
       "id": "766e5d02749c4bafa49dd23900685982",
@@ -397,6 +425,13 @@
       "kind": "type",
       "name": "rocks::ProceduralMeshVertex",
       "id": "0c15adeec0ed46079c48fe2d807b3d83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RuntimeCollisionMeshComponent",
+      "id": "8ed21771139b47dda5a0f43d728757c8",
       "aliases": [],
       "retired": false
     }

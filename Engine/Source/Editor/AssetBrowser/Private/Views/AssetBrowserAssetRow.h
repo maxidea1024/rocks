@@ -50,6 +50,8 @@ public:
     ui::InlineEditableText* NameEditor() const noexcept;
     // 지금 보이는 형식 글자 레이블이다(self-test).
     ui::TextLabel* TypeLabel() const noexcept;
+    // 폴더 카드인가다(self-test).
+    bool ShowsFolder() const noexcept;
     // 본체의 타일 크기에 맞춘다(크기를 바꿨을 때 — 이름 편집은 이어진다). 목록 보기면 무동작이다.
     void ApplyThumbnailSize() noexcept;
     // 이 크기의 타일이 이름과 형식을 보이는지다(가장 작은 타일은 이름을 고치는 동안만 보인다).
@@ -84,7 +86,7 @@ private:
     Result<void> ShowPicture(AssetId asset, ui::VectorImageKey icon, ui::ThemeSlot tint,
                              bool isFolder) noexcept;
     // 이름과 형식 글의 보임과 이름 툴팁을 지금 크기에 맞춘다.
-    Result<void> SyncCaption(StringView name) noexcept;
+    Result<void> SyncCaption(StringView name, bool isFolder) noexcept;
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeListRow(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeBareRow(const ui::Geometry& geometry) noexcept;
@@ -103,6 +105,7 @@ private:
     SharedPtr<AssetPreviewOverlay> preview_;
     ui::TableItem item_{};
     bool selected_ = false;
+    bool showsFolder_ = false;
     bool initialized_ = false;
 };
 

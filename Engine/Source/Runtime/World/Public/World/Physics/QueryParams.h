@@ -23,6 +23,7 @@ struct QueryParams {
     // shape trace의 시작점 겹침을 hit로 돌려준다(PH3c).
     bool findInitialOverlaps = true;
     // 삼각형 형상 hit의 삼각형 번호(HitResult::faceIndex)를 채운다(UE bReturnFaceIndex).
+    // FindCollisionUv를 부를 질의는 켠다.
     bool returnFaceIndex = false;
     // hit의 물리 재질·표면 종류를 채운다(PhysicsModule 7.1.32절 PH7b3 — UE
     // bReturnPhysicalMaterial).

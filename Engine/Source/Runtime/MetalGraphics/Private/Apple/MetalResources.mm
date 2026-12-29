@@ -562,7 +562,7 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    const bool attachment = renderTarget || depthTarget || storage;
+    const bool empty = !TakesInitialPixels(desc.usage);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
@@ -570,7 +570,7 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     const bool aligned = !info.topLevelBlockAligned ||
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
     if (size == 0 || !aligned || desc.mipLevels > MaxMipLevels ||
-        (attachment ? pixels.Size() != 0 : pixels.Size() != size) || (depthTarget && !depth)) {
+        (empty ? pixels.Size() != 0 : pixels.Size() != size) || (depthTarget && !depth)) {
         return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -660,7 +660,7 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
         return FailWith<TextureHandle>("newTextureWithDescriptor");
     }
 
-    if (!attachment) {
+    if (!empty) {
         usize offset = 0;
         for (uint32 level = 0; level < desc.mipLevels; ++level) {
             const uint64 bytes = MipBytes(record, level);
@@ -716,7 +716,8 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
 
     const TextureDimension dimension = TextureViewDimensionOf(source->dimension, desc);
     if (desc.access == ViewAccess::ReadWrite) {
-        return CreateWritableTextureView(*source, resolved.Value(), range.Value(), dimension);
+        return CreateWritableTextureView(texture, *source, resolved.Value(), range.Value(),
+                                         dimension);
     }
 
     // sRGB 짝 view는 짝 형식이, plane view는 원 형식이 샘플 가능해야 한다.
@@ -755,6 +756,7 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
     record.usage = source->usage;
     record.sampleCount = source->sampleCount;
     record.view = true;
+    record.source = texture.slot;
     record.sampled = true;
     record.sampler = source->sampler;
     record.requestedSampler = source->requestedSampler;
@@ -768,7 +770,8 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
 }
 
 // Storage 텍스처 mip 하나(slice 범위)의 쓰기 view다(잠금 안). cube 계열은 면 단위 2D 배열이다.
-Result<TextureHandle> MetalDevice::CreateWritableTextureView(const TextureRecord& source,
+Result<TextureHandle> MetalDevice::CreateWritableTextureView(TextureHandle texture,
+                                                             const TextureRecord& source,
                                                              PixelFormat format,
                                                              const ResolvedSubresourceRange& range,
                                                              TextureDimension dimension) noexcept {
@@ -803,6 +806,7 @@ Result<TextureHandle> MetalDevice::CreateWritableTextureView(const TextureRecord
     record.format = format;
     record.usage = source.usage;
     record.view = true;
+    record.source = texture.slot;
     record.writable = true;
     record.sampler = source.sampler;
     record.requestedSampler = source.requestedSampler;

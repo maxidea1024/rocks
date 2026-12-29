@@ -123,6 +123,15 @@ struct PhysicsSettings {
                    Help = "Max delta time in seconds that the physics simulation is allowed to "
                           "take in a single frame.")
     float maxPhysicsDeltaTime = DefaultPhysicsMaxDeltaTime;
+    // 삼각형 충돌에 UV를 함께 두어 FindCollisionUv가 hit의 UV를 찾게 한다(UE
+    // bSupportUVFromHitResults — PhysicsModule 14.11절). 모든 메시의 충돌 데이터가 커진다. 정적
+    // 메시는 쿠킹할 때, 절차 메시와 편집 메시는 충돌을 만들 때 읽는다.
+    ROCKS_PROPERTY(Edit, Category = "Optimization", DisplayName = "Support UV From Hit Results",
+                   Help = "Stores the mesh UVs with triangle collision so that a trace hit can be "
+                          "turned into a UV. Collision data of every mesh becomes larger. Static "
+                          "meshes are cooked again when this changes. Procedural and dynamic "
+                          "meshes use it the next time their collision is built.")
+    bool supportUvFromHitResults = false;
 };
 
 // Physics 모듈의 리플렉션 타입(PhysicsSettings)을 registration에 등록한다

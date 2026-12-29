@@ -68,8 +68,7 @@ Result<void> TerrainTexturePatch::SetFalloff(float falloff) noexcept {
                                                   : component_checks::Invalid();
 }
 
-Result<void>
-TerrainTexturePatch::SetHeightTexture(const SoftObjectRef<Texture2D>& texture) noexcept {
+Result<void> TerrainTexturePatch::SetHeightTexture(const SoftObjectRef<Texture>& texture) noexcept {
     if (auto valid = texture.Validate(); !valid) {
         return valid;
     }

@@ -51,7 +51,7 @@ Transform3f ModifyRootMotion(World& world, ObjectHandle actor,
 
 ## 4.2 재생에서 읽는 것
 
-`MotionWarpingComponent`는 움직임이 어느 재생의 어느 범위에서 나왔는지 알아야 한다. 스켈레탈 메시 컴포넌트에 읽기 함수를 더한다. 이 API는 AnimationComposition 세션이 더한다.
+`MotionWarpingComponent`는 움직임이 어느 재생의 어느 범위에서 나왔는지 알아야 한다. 스켈레탈 메시 컴포넌트에 읽기 함수를 더한다. 이 API는 AnimationComposition 세션이 더한다(AnimationComposition 8.6–8.8절, ACM12).
 
 ```cpp
 // AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h
@@ -64,16 +64,18 @@ struct AnimationCompositionRootMotionSource {
     Transform3f motion;                             // 이 재생의 움직임(component 공간, 가중을 곱하지 않음)
 };
 
-// SkeletalMeshComponent: 마지막 AdvanceRootMotion이 돌려준 움직임에 든 재생들이다(시작한 순서).
+// SkeletalMeshComponent: 마지막 AdvanceRootMotion이 돌려준 움직임에 든 재생들이다. 진행한 차례이고,
+// 한 진행 안에서는 시작한 차례다.
 Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
 ```
 
-- 목록과 `ranges`는 이 컴포넌트의 다음 진행이나 조작 함수까지만 유효하다. 자료와 연결은 소유 참조라 재생이 지워져도 남는다. `MotionWarpingComponent`는 처리기를 부르기 전에 목록을 자기 버퍼로 옮긴다.
+- 목록과 `ranges`는 이 컴포넌트의 다음 진행까지만 유효하다. 재생을 멈추거나 새로 시작하는 것으로는 바뀌지 않는다. 자료와 연결은 소유 참조라 재생이 지워져도 남는다. `MotionWarpingComponent`는 처리기를 부르기 전에 목록을 자기 버퍼로 옮긴다.
 - 한 번의 진행이 조각 여럿으로 나뉘어도 범위를 모두 담는다. 블렌드 아웃을 시작한 뒤의 범위처럼 움직임을 내지 않은 부분은 뺀다. `ranges`에서 다시 뽑은 움직임이 `motion`과 같아야 한다.
-- 컴포넌트가 스스로 진행해 갖고 있던 움직임(8.3.2절의 `keptRootMotion_`)을 돌려줄 때는 그 진행의 범위가 앞에 온다. 범위를 함께 갖고 있어야 한다.
+- 컴포넌트가 스스로 진행해 갖고 있던 움직임(8.3.2절의 `keptRootMotion_`)을 돌려줄 때는 그 진행의 항목이 앞에 온다. 그래서 같은 재생이 두 번 나올 수 있다. 재생이 둘이면 앞 진행의 A와 B, 이번 진행의 A와 B 차례다. 구간의 상태는 항목이 아니라 `handle`로 잇고, 항목은 목록의 차례대로 고친다. 재생마다 합치면 이어 붙이는 차례가 바뀌어 회전이 있을 때 결과가 달라진다.
+- 이번 진행의 이동이 0이어도 root motion이 켜진 재생이면 항목이 있다. 구간이 제자리 동작에서 끝날 때 남은 거리를 그 범위에서 옮긴다.
 - `rootMotionMode`가 `AnimationCompositionsOnly`면 재생들의 움직임을 이어 붙인 것이 전체 움직임이다. 재생마다 고쳐서 다시 이어 붙인다.
 - `Everything`이면 여러 움직임을 가중으로 섞은 값이다. 구간을 지나는 활성 재생이 있으면 그 재생을 고친 움직임이 전체를 대신하고, 없으면 섞은 값을 그대로 쓴다. 그런 재생이 여럿이면 가장 늦게 시작한 것을 쓴다. 블렌드 아웃 중인 재생은 보지 않는다. UE도 멈춘 montage는 보지 않는다. 애니메이션 그래프를 지나 나온 움직임도 이 경로다. 블렌드 인 중에 구간을 지나면 섞은 값에서 갑자기 바뀔 수 있으므로, 구간은 블렌드 인이 끝난 뒤에 두는 것이 좋다.
-- 기준점이 본이면(2.3절) 타임라인의 한 순간에서 본 하나의 변환이 필요하다. 재생 자료, 연결, 타임라인 위치, 본 번호를 받아 첫 트랙의 클립에서 본과 조상만 계산하는 순수 함수가 필요하다. 겹친 레이어와 단일 클립은 넣지 않는다(UE도 첫 트랙만 본다). 시간이 섹션이나 세그먼트의 경계면 그 바로 앞의 자세를 준다. 구간의 끝에서 읽기 때문이다. root를 고정하지 않은 자세이고, 기준 자세의 root 회전이 들어 있다. 계산에 넘기는 `RootTransform`은 메시가 따라가는 변환이라 기준 자세의 root 회전을 뺀다(`애니메이션의 root × 기준 자세의 root⁻¹`). 둘을 섞으면 root 본이 돌아 있는 스켈레톤에서 기준점이 엉뚱한 쪽에 놓인다.
+- 기준점이 본이면(2.3절) 타임라인의 한 순간에서 본 하나의 변환이 필요하다. `ExtractAnimationCompositionBoneTransform`(AnimationComposition 8.7절)이 재생 자료, 연결, 타임라인 위치, 본 번호를 받아 첫 트랙의 클립에서 본과 조상만 계산한다. 작업 버퍼(`AnimationCompositionBoneScratch`)는 컴포넌트가 하나를 계속 쓴다. 겹친 레이어와 단일 클립은 넣지 않는다(UE도 첫 트랙만 본다). 구간의 끝에서 읽으므로 `atSectionEnd`에 참을 준다. 시간이 섹션이나 세그먼트의 경계면 그 바로 앞의 자세가 나온다. root를 고정하지 않은 자세이고, 기준 자세의 root 회전이 들어 있다. 계산에 넘기는 `RootTransform`은 메시가 따라가는 변환이라 기준 자세의 root 회전을 뺀다(`애니메이션의 root × 기준 자세의 root⁻¹`). 둘을 섞으면 root 본이 돌아 있는 스켈레톤에서 기준점이 엉뚱한 쪽에 놓인다.
 
 ## 4.3 컴포넌트
 

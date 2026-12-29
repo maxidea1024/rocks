@@ -135,6 +135,31 @@ TEST(VoxelRowTracker_RotationMovesTheEnds) {
     }
 }
 
+// 정점이 바뀌면 자리가 그대로여도 다시 만든다. 조금씩 움직이던 행도 만든 자리를 지운다.
+TEST(VoxelRowTracker_ChangedVerticesAreRemade) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.clipmap.Configure(SmallSettings()));
+    const Vec3d extent(10.0, 10.0, 10.0);
+    render::VoxelRowPose pose = Pose(Vec3d(50.0, 50.0, 50.0), extent);
+    pose.vertexFrame = 7;
+    REQUIRE(scene.Step(&pose));
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.updates.IsEmpty());
+    pose.vertexFrame = 8;
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.Count(Static, 0) == 1 && scene.Count(Static, 1) == 1);
+
+    pose.localToWorld = Pose(Vec3d(51.0, 50.0, 50.0), extent).localToWorld;
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.updates.IsEmpty());
+    pose.vertexFrame = 9;
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.Count(Static, 0) == 1 && scene.Count(Static, 1) == 1);
+    REQUIRE(scene.Step(&pose));
+    CHECK(scene.updates.IsEmpty());
+}
+
 // 사라지거나 메시·section·층이 바뀐 행은 바로 다시 만든다. 층이 바뀌면 옛 층과 새 층 모두다.
 TEST(VoxelRowTracker_RemovalAndReplacement) {
     SystemAllocator allocator;

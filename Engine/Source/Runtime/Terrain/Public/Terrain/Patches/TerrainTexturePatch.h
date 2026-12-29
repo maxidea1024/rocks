@@ -41,7 +41,7 @@ struct EditChange;
 //   world.With<TerrainTexturePatch>(patch, [&](TerrainTexturePatch& stamp) noexcept {
 //       (void)stamp.SetUnscaledCoverage(Vec2d(4000.0, 4000.0));
 //       (void)stamp.SetFalloff(500.0f);
-//       (void)stamp.SetHeightTexture(mountain);          // SoftObjectRef<Texture2D>, 회색
+//       (void)stamp.SetHeightTexture(mountain);          // SoftObjectRef<Texture>, 회색
 //       (void)stamp.SetHeightSource(TerrainPatchSourceKind::TextureAsset);
 //       (void)stamp.SetHeightEncoding(TerrainPatchHeightEncoding::ZeroToOne);
 //       (void)stamp.SetHeightEncodingValues(0.0, 400.0);
@@ -86,7 +86,7 @@ public:
         return heightSource_;
     }
 
-    const SoftObjectRef<Texture2D>& HeightTexture() const noexcept {
+    const SoftObjectRef<Texture>& HeightTexture() const noexcept {
         return heightTexture_;
     }
 
@@ -171,7 +171,7 @@ public:
     Result<void> SetFalloffMode(TerrainPatchFalloffMode mode) noexcept;
     Result<void> SetFalloff(float falloff) noexcept;
     Result<void> SetHeightSource(TerrainPatchSourceKind source) noexcept;
-    Result<void> SetHeightTexture(const SoftObjectRef<Texture2D>& texture) noexcept;
+    Result<void> SetHeightTexture(const SoftObjectRef<Texture>& texture) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 높이를 내부 데이터 id로 하고 소스를 Internal로 바꾼다. id는 AddData가 준 높이 데이터여야
@@ -288,8 +288,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "heightTexture", Edit,
                    Category = "Height Patch", DisplayName = "Texture Asset",
                    ShowIf = "heightSource == TerrainPatchSourceKind::TextureAsset",
-                   Help = "Texture to use when the source mode is Texture Asset.")
-    SoftObjectRef<Texture2D> heightTexture_;
+                   AllowedTypes = "rocks::Texture2D,rocks::RenderTargetTexture2D",
+                   Help = "Texture or render target to use when the source mode is Texture Asset. "
+                          "A render target is read again whenever something draws to it.")
+    SoftObjectRef<Texture> heightTexture_;
     ROCKS_SETTER(AssignHeightTexture, heightTexture_)
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "heightData")

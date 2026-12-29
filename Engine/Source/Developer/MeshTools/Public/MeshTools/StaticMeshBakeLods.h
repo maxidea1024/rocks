@@ -11,6 +11,7 @@ class NamePool;
 class Package;
 class PackageBulkSource;
 class StaticMesh;
+struct StaticMeshLodAdjustment;
 
 // 정적 메시의 굽기 LOD 자료를 빌드한다(Docs/Design/Ignis 14.8.4절 — 정적 조명 굽기 추출). out에
 // 쿠킹 LOD마다 빌드 결과 하나를 쿠킹 LOD 순서로 담는다. 쿠킹과 같은 LOD 입력 선택(생성 LOD의 baked
@@ -22,6 +23,8 @@ class StaticMesh;
 // - mesh: 에디터에서 연 정적 메시(원본 LOD가 있어야 한다).
 // - package: mesh를 담은 패키지다. 원본 bulk를 이 패키지에서 읽는다.
 // - names: mesh를 담은 Registry의 Name pool이다(슬롯 이름·속성 이름).
+// - adjustment: 이 에디터의 대상 프로파일에서 찾은 mesh의 LOD 그룹
+//   보정이다(FindStaticMeshLodAdjustment). 쿠킹처럼 적용한다.
 // - out: 성공하면 통째로 바뀐다. 실패하면 그대로다.
 // - failure: 실패하면 원본 읽기·빌드 진단을 채운다(없으면 null). failedLod: 실패한 쿠킹 LOD 번호다.
 //
@@ -30,13 +33,15 @@ class StaticMesh;
 //
 // 예:
 //   Array<StaticMeshBuildResult> lods(allocator);
-//   if (auto built = BuildStaticMeshBakeLods(mesh, package, *registry.Names(), lods); !built) {
+//   if (auto built = BuildStaticMeshBakeLods(mesh, package, *registry.Names(), adjustment, lods);
+//       !built) {
 //       return built;
 //   }
 //
 // 스레드: package·mesh를 읽기만 한다(그 Registry 소유 스레드에서 부른다 — MeshSource::Load).
 ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
                                                          const Package& package, NamePool& names,
+                                                         const StaticMeshLodAdjustment& adjustment,
                                                          Array<StaticMeshBuildResult>& out,
                                                          MeshDiagnostic* failure = nullptr,
                                                          uint32* failedLod = nullptr) noexcept;
@@ -46,6 +51,7 @@ ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
 // 스레드에서 부른다.
 ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
                                                          PackageBulkSource& bulk, NamePool& names,
+                                                         const StaticMeshLodAdjustment& adjustment,
                                                          Array<StaticMeshBuildResult>& out,
                                                          MeshDiagnostic* failure = nullptr,
                                                          uint32* failedLod = nullptr) noexcept;

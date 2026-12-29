@@ -14,6 +14,8 @@
 #include "Panel/Patch/TerrainPatchDetails.h"
 #include "Panel/Proxy/TerrainProxyDetails.h"
 #include "Panel/Spline/TerrainSplineDetails.h"
+#include "RenderTargets/TerrainTargetCommands.h"
+#include "RenderTargets/TerrainTargetShell.h"
 #include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
 
@@ -58,9 +60,11 @@ namespace {
 
 class TerrainEditorModule final : public ModuleImplementation {
 public:
-    // 사용자 설정을 등록한다(설정 화면의 Terrain Editor 절과 도구 값의 저장 자리 — 7.9.4절).
+    // 사용자 설정(설정 화면의 Terrain Editor 절과 도구 값의 저장 자리 — 7.9.4절)과 render target
+    // 콘솔 명령(17.6절)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<TerrainEditorUserSettings>();
+        auto registered = context.RegisterSettings<TerrainEditorUserSettings>();
+        return registered ? RegisterTerrainTargetCommands(context) : Move(registered);
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -129,6 +133,13 @@ public:
             return registered;
         }
 
+        if (auto attached = AttachRenderTargets(*shell, context); !attached) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain render target commands could not be attached: {Error}",
+                       ErrorCodeName(attached.Error()));
+            return attached;
+        }
+
         if (auto registered = RegisterMode(*shell, levelEditor->Modes(), context); !registered) {
             return registered;
         }
@@ -149,6 +160,7 @@ public:
         grassToken_.Reset();
         exportToken_.Reset();
         importToken_.Reset();
+        renderTargets_.Reset();
         token_.Reset();
         service_.Reset();
         grassRenderer_.Reset();
@@ -194,6 +206,19 @@ private:
         grassRenderer_ = Move(renderer.Value());
         service.SetGrassRenderer(grassRenderer_.Get());
         return Result<void>::Success();
+    }
+
+    // 콘솔 명령으로 지형과 render target 사이에서 값을 주고받게 한다(17.7절).
+    Result<void> AttachRenderTargets(editor::EditorShell& shell,
+                                     ModuleStartContext& context) noexcept {
+        auto made = UniquePtr<TerrainTargetShell>::TryMake(TerrainAllocator(), *service_,
+                                                           shell.Extensions());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        renderTargets_ = Move(made.Value());
+        return renderTargets_->Register(context.Lease());
     }
 
     // 창 없이 부르는 명령들을 더한다. 등록한 서비스를 쓴다.
@@ -341,6 +366,8 @@ private:
     // 서비스가 토큰보다 먼저 선언된다(소멸은 거꾸로 — 토큰이 등록을 푼 뒤 서비스가 부서진다).
     UniquePtr<TerrainEditorWorldService> service_;
     editor::EditorWorldServiceToken token_;
+    // 서비스를 쓴다.
+    UniquePtr<TerrainTargetShell> renderTargets_;
     // 명령도 서비스를 쓴다.
     editor::ShellExtensionToken importToken_;
     editor::ShellExtensionToken exportToken_;

@@ -75,6 +75,14 @@ TEST(RenderGraph_RejectsDeadDeviceTexturesAndTheirExport) {
     }
 
     {
+        // 빈 렌더 handle은 렌더 handle이 없는 장치 텍스처와 같은 자원이 아니다.
+        RenderGraph graph(bench.Next());
+        REQUIRE(graph.ImportDeviceTexture(borrowed, "Borrowed"));
+        CHECK(!graph.ImportTexture({}, "Null"));
+        CHECK(!graph.Execute());
+    }
+
+    {
         // 텍스처의 구성과 선언이 다르다.
         RenderGraph graph(bench.Next());
         GraphImportOptions options;

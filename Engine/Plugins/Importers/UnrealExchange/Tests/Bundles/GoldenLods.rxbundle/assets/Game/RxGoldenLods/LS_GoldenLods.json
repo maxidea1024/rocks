@@ -1,0 +1,138 @@
+{
+  "objectPath": "/Game/RxGoldenLods/LS_GoldenLods.LS_GoldenLods",
+  "class": "SkeletalMeshLODSettings",
+  "ueClass": "/Script/Engine.SkeletalMeshLODSettings",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim",
+      "class": "AnimSequence",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "MinQualityLevelLod": {
+      "Default": 0,
+      "PerQuality": []
+    },
+    "MinLod": {
+      "Default": 1,
+      "PerPlatform": []
+    },
+    "DisableBelowMinLodStripping": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "bOverrideLODStreamingSettings": false,
+    "bSupportLODStreaming": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "MaxNumStreamedLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "MaxNumOptionalLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "NoRefStreamingLODBias": {
+      "Default": -1,
+      "PerQuality": []
+    },
+    "LODGroups": [
+      {
+        "ScreenSize": {
+          "Default": 1,
+          "PerPlatform": []
+        },
+        "LODHysteresis": 0,
+        "BoneFilterActionOption": "Remove",
+        "BoneList": [],
+        "BonesToPrioritize": [],
+        "SectionsToPrioritize": [],
+        "WeightOfPrioritization": 1,
+        "BakePose": null,
+        "ReductionSettings": {
+          "TerminationCriterion": "SMTC_NumOfTriangles",
+          "NumOfTrianglesPercentage": 1,
+          "NumOfVertPercentage": 0.5,
+          "MaxNumOfTriangles": 4,
+          "MaxNumOfVerts": 6,
+          "MaxNumOfTrianglesPercentage": 4294967295,
+          "MaxNumOfVertsPercentage": 4294967295,
+          "MaxDeviationPercentage": 0.5,
+          "ReductionMethod": "SMOT_NumOfTriangles",
+          "SilhouetteImportance": "SMOI_Normal",
+          "TextureImportance": "SMOI_Normal",
+          "ShadingImportance": "SMOI_Normal",
+          "SkinningImportance": "SMOI_Normal",
+          "bRemapMorphTargets": false,
+          "bRecalcNormals": true,
+          "WeldingThreshold": 0.100000001,
+          "NormalsThreshold": 60,
+          "MaxBonesPerVertex": 4,
+          "bEnforceBoneBoundaries": false,
+          "bMergeCoincidentVertBones": true,
+          "VolumeImportance": 1,
+          "bLockEdges": false,
+          "bLockColorBounaries": false,
+          "bImproveTrianglesForCloth": true,
+          "BaseLOD": 0
+        },
+        "bAllowMeshDeformer": true
+      },
+      {
+        "ScreenSize": {
+          "Default": 0.375,
+          "PerPlatform": []
+        },
+        "LODHysteresis": 0.0625,
+        "BoneFilterActionOption": "Remove",
+        "BoneList": [
+          {
+            "bExcludeSelf": false,
+            "BoneName": "Tip"
+          }
+        ],
+        "BonesToPrioritize": [],
+        "SectionsToPrioritize": [
+          0
+        ],
+        "WeightOfPrioritization": 2.5,
+        "BakePose": {
+          "objectPath": "/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+        },
+        "ReductionSettings": {
+          "TerminationCriterion": "SMTC_NumOfTriangles",
+          "NumOfTrianglesPercentage": 0.5,
+          "NumOfVertPercentage": 0.5,
+          "MaxNumOfTriangles": 4,
+          "MaxNumOfVerts": 6,
+          "MaxNumOfTrianglesPercentage": 4294967295,
+          "MaxNumOfVertsPercentage": 4294967295,
+          "MaxDeviationPercentage": 0.5,
+          "ReductionMethod": "SMOT_NumOfTriangles",
+          "SilhouetteImportance": "SMOI_Normal",
+          "TextureImportance": "SMOI_Normal",
+          "ShadingImportance": "SMOI_Normal",
+          "SkinningImportance": "SMOI_Normal",
+          "bRemapMorphTargets": false,
+          "bRecalcNormals": true,
+          "WeldingThreshold": 0.100000001,
+          "NormalsThreshold": 60,
+          "MaxBonesPerVertex": 4,
+          "bEnforceBoneBoundaries": false,
+          "bMergeCoincidentVertBones": true,
+          "VolumeImportance": 1,
+          "bLockEdges": false,
+          "bLockColorBounaries": false,
+          "bImproveTrianglesForCloth": true,
+          "BaseLOD": 0
+        },
+        "bAllowMeshDeformer": true
+      }
+    ]
+  },
+  "data": {}
+}

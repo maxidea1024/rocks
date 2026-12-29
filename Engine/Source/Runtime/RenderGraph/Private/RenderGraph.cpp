@@ -88,6 +88,12 @@ ResourceAccess ForbiddenAccess(GraphPassKind kind) noexcept {
     return ResourceAccess::Unknown;
 }
 
+// import한 텍스처의 차원이다. 깊이를 받았으면 3D이고, 그 밖은 slice 수만 아는 2D로 본다.
+graphics::TextureDimension ImportedDimension(const ResourceRecord& resource) noexcept {
+    return resource.textureDesc.depth > 1 ? graphics::TextureDimension::Texture3D
+                                          : graphics::TextureDimension::Texture2D;
+}
+
 GraphAccessFlags CombineFlags(GraphAccessFlags left, GraphAccessFlags right) noexcept {
     // 생략 표시는 두 선언이 모두 가질 때만 남는다(하나라도 순서가 필요하면 barrier).
     return left == GraphAccessFlags::NoUavBarrier && right == GraphAccessFlags::NoUavBarrier
@@ -418,17 +424,18 @@ Result<GraphTexture> RenderGraph::CreateTexture(const graphics::TextureDesc& des
 
     // GPU가 채우는 그래프 텍스처(렌더 타깃·깊이·Storage)는 번호표 안의 비압축 형식이어야 한다(블록
     // 압축 형식은 렌더 타깃·UAV가 될 수 없다, PixelFormatInfo). Sampled 그래프 텍스처는 내용을
-    // 업로드로만 받으므로(UploadTexture) 압축 형식도 된다. 장치가 그 형식·차원·표본 수를
-    // 지원하는지는 풀 할당 때 장치 생성이 판단한다(Unsupported).
+    // 업로드로만 받고(UploadTexture) CopyDestination은 복사로만 받으므로 압축 형식도 된다. 장치가
+    // 그 형식·차원·표본 수를 지원하는지는 풀 할당 때 장치 생성이 판단한다(Unsupported).
     const graphics::PixelFormatInfo& format = graphics::GetPixelFormatInfo(desc.format);
     const bool sampled = desc.usage == graphics::TextureUsage::Sampled;
+    const bool copied = desc.usage == graphics::TextureUsage::CopyDestination;
     // 차원·mip·표본 수 모양은 장치 규칙(ValidateTextureDesc)과 같다(RG1 남은 것 A부: 2D 밖 렌더
     // 타깃·mip 사슬·깊이·Storage·MSAA).
     const bool shaped = graphics::ValidateTextureDesc(desc).IsOk();
     if (desc.width == 0 || desc.height == 0 || desc.mipLevels == 0 ||
         desc.mipLevels > MaxGraphTextureMips || !shaped ||
         !graphics::IsValidPixelFormat(desc.format) ||
-        (!sampled && format.compression != graphics::PixelCompression::None) ||
+        (!sampled && !copied && format.compression != graphics::PixelCompression::None) ||
         // 업로드 자리(초기 데이터 byte)가 uint64·usize를 넘치는 Sampled desc는 받지 않는다.
         (sampled && (graphics::TextureDataBytes(desc) == 0 ||
                      graphics::TextureDataBytes(desc) > NumericLimits<usize>::Max())) ||
@@ -436,8 +443,8 @@ Result<GraphTexture> RenderGraph::CreateTexture(const graphics::TextureDesc& des
         return Result<GraphTexture>::Failure(RecordGraphError(
             state, ErrorCode::InvalidArgument, true,
             "texture '{}' has an invalid description (graph textures are uncompressed render "
-            "targets, depth stencils or storage textures, or uploaded sampled textures, format "
-            "{})",
+            "targets, depth stencils or storage textures, or textures filled by uploads or "
+            "copies, format {})",
             name != nullptr ? name : "", graphics::PixelFormatName(desc.format)));
     }
 
@@ -540,7 +547,7 @@ RenderGraph::CreateTextureView(GraphTexture texture,
     bool formatMatches = true;
     if (resource.imported) {
         dimension = resource.slices > 1 ? graphics::TextureDimension::Texture2DArray
-                                        : graphics::TextureDimension::Texture2D;
+                                        : ImportedDimension(resource);
         usage = desc.access == graphics::ViewAccess::ReadWrite ? graphics::TextureUsage::Storage
                                                                : graphics::TextureUsage::Sampled;
     } else {
@@ -615,6 +622,39 @@ Result<GraphBuffer> RenderGraph::CreateBuffer(const graphics::BufferDesc& desc,
 
 namespace {
 
+// import한 3D 텍스처의 깊이를 적는다(그 밖의 차원은 slice 수로 안다).
+void SetImportDepth(ResourceRecord& record, uint32 depth) noexcept {
+    if (depth > 1) {
+        record.textureDesc.dimension = graphics::TextureDimension::Texture3D;
+        record.textureDesc.depth = depth;
+    }
+}
+
+// 이미 들인 handle의 import다. 같은 자원이므로 앞의 것을 돌려준다.
+Result<uint32> ReuseImport(GraphState& state, ResourceRecord& known, uint32 index,
+                           const char* label, const GraphImportOptions& options) noexcept {
+    if (known.kind == GraphResourceKind::Texture) {
+        const uint32 knownDepth = known.textureDesc.depth;
+        if (known.mipLevels != options.mipLevels || known.slices != options.slices ||
+            (knownDepth > 1 && options.depth > 1 && knownDepth != options.depth)) {
+            return Result<uint32>::Failure(RecordGraphError(
+                state, ErrorCode::InvalidArgument, true,
+                "texture '{}' import declares {} mips x {} slices x {} deep but the graph already "
+                "imported it as '{}' with {} x {} x {}",
+                label, options.mipLevels, options.slices, options.depth, known.name,
+                known.mipLevels, known.slices, knownDepth));
+        }
+
+        SetImportDepth(known, options.depth);
+    }
+
+    if (options.finalAccess != ResourceAccess::Unknown) {
+        known.finalAccess = options.finalAccess;
+    }
+
+    return Result<uint32>::Success(index);
+}
+
 // import 설정을 본다.
 Result<void> CheckImportOptions(GraphState& state, GraphResourceKind kind, const char* label,
                                 const GraphImportOptions& options) noexcept {
@@ -623,12 +663,13 @@ Result<void> CheckImportOptions(GraphState& state, GraphResourceKind kind, const
     }
 
     const bool texture = kind == GraphResourceKind::Texture;
-    if (texture && (options.mipLevels == 0 || options.mipLevels > MaxGraphTextureMips ||
+    if (texture && (options.depth == 0 || (options.depth > 1 && options.slices > 1) ||
+                    options.mipLevels == 0 || options.mipLevels > MaxGraphTextureMips ||
                     options.slices == 0 || options.slices > MaxGraphTextureSlices)) {
         return Result<void>::Failure(
             RecordGraphError(state, ErrorCode::InvalidArgument, true,
-                             "texture '{}' import has {} mip levels and {} slices", label,
-                             options.mipLevels, options.slices));
+                             "texture '{}' import has {} mip levels, {} slices and depth {}", label,
+                             options.mipLevels, options.slices, options.depth));
     }
 
     if ((options.initialAccess != ResourceAccess::Unknown &&
@@ -677,6 +718,10 @@ Result<uint32> AddImportedResource(FrameArena& arena, GraphState& state, GraphRe
 
     record.mipLevels = texture ? options.mipLevels : 1u;
     record.slices = texture ? options.slices : 1u;
+    if (texture) {
+        SetImportDepth(record, options.depth);
+    }
+
     record.subresources = record.mipLevels * record.slices;
     record.firstTrack = static_cast<uint32>(state.tracks.Size());
     SubresourceTrack initial;
@@ -703,6 +748,14 @@ Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourc
     const char* label = name != nullptr ? name : "";
     if (auto valid = CheckImportOptions(state, kind, label, options); !valid) {
         return Result<uint32>::Failure(valid.Error());
+    }
+
+    // 장치 텍스처 import는 렌더 handle이 비어 있으므로 빈 handle과 같다고 보지 않는다.
+    for (usize index = 0; index < state.resources.Size() && !handle.IsNull(); ++index) {
+        ResourceRecord& known = state.resources[index];
+        if (known.imported && known.kind == kind && known.handle == handle) {
+            return ReuseImport(state, known, static_cast<uint32>(index), label, options);
+        }
     }
 
     auto lease = state.handles->AcquireLease(handle, kind == GraphResourceKind::Texture
@@ -849,6 +902,31 @@ Result<GraphBuffer> RenderGraph::ImportBuffer(RenderHandle handle, const char* n
     }
 
     return Result<GraphBuffer>::Success(GraphBuffer{imported.Value(), state_->serial});
+}
+
+GraphTexture RenderGraph::FindImportedTexture(RenderHandle handle) const noexcept {
+    if (state_ == nullptr || handle.IsNull()) {
+        return {};
+    }
+
+    for (usize index = 0; index < state_->resources.Size(); ++index) {
+        const ResourceRecord& known = state_->resources[index];
+        if (known.imported && known.kind == GraphResourceKind::Texture && known.handle == handle) {
+            return GraphTexture{static_cast<uint32>(index), state_->serial};
+        }
+    }
+
+    return {};
+}
+
+bool RenderGraph::IsProduced(GraphTexture texture) const noexcept {
+    if (state_ == nullptr || texture.graph != state_->serial ||
+        texture.index >= state_->resources.Size()) {
+        return false;
+    }
+
+    const ResourceRecord& known = state_->resources[texture.index];
+    return known.kind == GraphResourceKind::Texture && known.produced;
 }
 
 Result<RenderHandle> RenderGraph::ExportTexture(GraphTexture texture,
@@ -1139,6 +1217,17 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
                 passName, resource.name));
         }
 
+        // 복사로 채우는 그래프 텍스처에 쓰는 접근은 복사뿐이다(장치 용도에 다른 쓰기가 없다).
+        if (resource.kind == GraphResourceKind::Texture && !resource.imported &&
+            resource.textureDesc.usage == graphics::TextureUsage::CopyDestination &&
+            graphics::IsWritableAccess(access.access) &&
+            access.access != ResourceAccess::CopyDestination) {
+            return rollback(RecordGraphError(
+                state, ErrorCode::InvalidArgument, true,
+                "pass '{}' writes copy destination graph texture '{}'; only copy passes fill it",
+                passName, resource.name));
+        }
+
         // 가속 구조 버퍼는 가속 구조 접근만, 다른 버퍼는 그 밖의 접근만 받는다.
         if (resource.kind == GraphResourceKind::Buffer && !resource.imported &&
             !graphics::IsBufferAccessAllowed(resource.bufferDesc.usage, access.access)) {
@@ -1209,9 +1298,8 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
             }
 
             // 3D는 mip 하나가 subresource 하나다(slice는 깊이 면).
-            const graphics::TextureDimension dimension = resource.imported
-                                                             ? graphics::TextureDimension::Texture2D
-                                                             : resource.textureDesc.dimension;
+            const graphics::TextureDimension dimension =
+                resource.imported ? ImportedDimension(resource) : resource.textureDesc.dimension;
             if (!graphics::IsAttachmentInRange(dimension, resource.textureDesc.depth,
                                                resource.mipLevels, resource.slices, mip, slice)) {
                 return Result<void>::Failure(

@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Meta/Annotations.h>
@@ -167,6 +168,24 @@ public:
     // Login·SetPlayer 뒤다(UE PostLogin): HandleStartingNewPlayer.
     virtual void PostLogin(ObjectHandle playerController) noexcept;
 
+    // Pawn 없이 구경만 할 플레이어인지다(UE MustSpectate). 참이면 HandleStartingNewPlayer와
+    // RestartPlayer가 아무 일도 하지 않는다. 기본은 PlayerState::IsOnlySpectator다.
+    virtual bool MustSpectate(ObjectHandle controller) noexcept;
+
+    // 구경만 하던 플레이어를 게임에 들인다(UE SpawnPlayerFromSimulate): 구경 표시를 지우고
+    // RestartPlayer를 부른다. PlayerStart가 없으면 새 Pawn을 보던 자리(location, rotation — Roll은
+    // 버린다)로 옮긴다. World가 시작한 뒤에 GameInstance::JoinSpectator가 부른다. 이 안에서 부른
+    // OpenWorld를 미루려면 그 함수를 거쳐야 한다.
+    //
+    // 사용 예(파생 — 들어올 때 처음 장비를 준다):
+    //   void StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
+    //                         const Rotator<double>& rotation) noexcept override {
+    //       GameDirector::StartSpectatorAt(controller, location, rotation);
+    //       GiveStartingItems(controller);
+    //   }
+    virtual void StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
+                                  const Rotator<double>& rotation) noexcept;
+
     // 플레이어가 화면을 보기 시작한다. 접속한 사람이면 레벨을 읽고 처음 상태를 모두 받은
     // 때다(Docs/Design/GameNetworking 6.68절). PostLogin은 그보다 먼저라 Pawn은 로딩하는 동안
     // 이미 World에 있다. 그동안 Pawn을 지키려면 PostLogin에서 켜고 여기서 끈다. 상대가 시한
@@ -184,13 +203,14 @@ public:
     //   }
     virtual void OnPlayerStarted(ObjectHandle playerController) noexcept;
 
-    // 새 플레이어를 시작시킨다(UE HandleStartingNewPlayer): RestartPlayer.
+    // 새 플레이어를 시작시킨다(UE HandleStartingNewPlayer): RestartPlayer. 구경만 할
+    // 플레이어(MustSpectate)면 아무 일도 하지 않는다.
     virtual void HandleStartingNewPlayer(ObjectHandle playerController) noexcept;
 
     // 플레이어에게 Pawn을 준다(UE RestartPlayer): FindPlayerStart → (Pawn이 없으면)
-    // SpawnDefaultPawnFor → FinishRestartPlayer. 파괴 대기 Controller는 하지 않고, Pawn이 있으면 그
-    // Pawn을 다시 쓴다. Pawn을 만들지 못하면 Controller는 그대로(Spectating)이고, 만든 Pawn을
-    // Possess하지 못하면 파괴한다.
+    // SpawnDefaultPawnFor → FinishRestartPlayer. 파괴 대기 Controller와 구경만 할
+    // 플레이어(MustSpectate)는 하지 않고, Pawn이 있으면 그 Pawn을 다시 쓴다. Pawn을 만들지 못하면
+    // Controller는 그대로(Spectating)이고, 만든 Pawn을 Possess하지 못하면 파괴한다.
     virtual void RestartPlayer(ObjectHandle controller) noexcept;
 
     // 기본 Pawn을 만든다(UE SpawnDefaultPawnFor): defaultPawnType(비면 Pawn)을 시작 위치(없으면
@@ -228,10 +248,12 @@ public:
     }
 
 protected:
-    // Login하는 player의 PlayerController를 만든다(UE SpawnPlayerController). type이 비면
-    // playerControllerType이고 그것도 비면 PlayerController다. 접속한 사람의 것이면 hook이 돌기
-    // 전부터 IsLocalController가 거짓이고, 같은 계정이 간직해 둔 PlayerState가 있으면 새로 만들지
-    // 않고 잇는다. 오류: PlayerController가 아닌 타입이면 InvalidArgument, 그 밖은 Spawn의 오류.
+    // Login하는 player의 PlayerController를 만든다(UE SpawnPlayerController). 맵 options에
+    // `SpectatorOnly=1`이 있으면 맵을 여는 동안 들어온 로컬 플레이어를 구경만 하게 한다. type이
+    // 비면 playerControllerType이고 그것도 비면 PlayerController다. 접속한 사람의 것이면 hook이
+    // 돌기 전부터 IsLocalController가 거짓이고, 같은 계정이 간직해 둔 PlayerState가 있으면 새로
+    // 만들지 않고 잇는다. 오류: PlayerController가 아닌 타입이면 InvalidArgument, 그 밖은 Spawn의
+    // 오류.
     //
     // 사용 예:
     //   Result<ObjectHandle> Login(ObjectHandle player) noexcept override {

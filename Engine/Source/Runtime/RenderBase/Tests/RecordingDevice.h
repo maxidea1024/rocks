@@ -57,6 +57,10 @@ public:
         UpdateTexture,
         // value는 (mip << 32) | 원본 byte다. 사각형은 LastTextureRegion()이다.
         UpdateTextureRegion,
+        // 색은 LastRenderTextureClear()다.
+        ClearRenderTexture,
+        // 값은 LastTextureSampler()다.
+        SetTextureSampler,
         UploadFromStaging,
         RequestReadback,
         WriteTimestamp,
@@ -105,6 +109,8 @@ public:
         SetConstantData,
         // 가속 구조 빌드다. value는 StructureBuilds의 순번이다(하위 빌드는 하나마다 넣는다).
         BuildAccelerationStructure,
+        // 텍스처 일부 복사다. value는 TextureRegionCopies의 순번이다. 거부된 호출은 넣지 않는다.
+        CopyTextureRegion,
         // present한 스왑체인 기록의 present다(EndFrame 바로 뒤). value는 스왑체인 slot 번호다.
         Present
     };
@@ -276,6 +282,17 @@ public:
 
     Span<const BufferUpdateCall> BufferUpdates() const noexcept {
         return bufferUpdates_.View();
+    }
+
+    // CopyTextureRegion 호출 하나다.
+    struct TextureRegionCopy {
+        graphics::TextureHandle destination;
+        graphics::TextureHandle source;
+        graphics::TextureCopyRegion region;
+    };
+
+    Span<const TextureRegionCopy> TextureRegionCopies() const noexcept {
+        return textureRegionCopies_.View();
     }
 
     // 가속 구조 빌드 기록이다.
@@ -486,6 +503,10 @@ public:
     Result<void> UpdateTextureRegion(graphics::TextureHandle texture, uint32 mipLevel,
                                      const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(graphics::TextureHandle texture,
+                                    const graphics::ClearColor& color) noexcept override;
+    Result<void> SetTextureSampler(graphics::TextureHandle texture,
+                                   const graphics::SamplerDesc& sampler) noexcept override;
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -497,13 +518,28 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(graphics::StagingHandle staging) noexcept override;
     graphics::StagingStats StagingStatistics() const noexcept override;
-    Result<graphics::ReadbackRequest>
-    RequestReadback(graphics::TextureHandle target) noexcept override;
+    Result<graphics::ReadbackRequest> RequestReadback(graphics::TextureHandle target,
+                                                      uint32 mipLevel,
+                                                      uint32 layer) noexcept override;
     Result<bool> TryReadback(graphics::ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(graphics::ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 마지막 RequestReadback의 mip과 layer다(시험이 lane 전달을 확인한다).
+    uint32 LastReadbackMip() const noexcept {
+        return lastReadbackMip_;
+    }
+
+    uint32 LastReadbackLayer() const noexcept {
+        return lastReadbackLayer_;
+    }
+
+    // 살아 있는(놓지 않은) readback 수다.
+    usize LiveReadbacks() const noexcept {
+        return readbacks_.Size();
+    }
 
     // 마지막 UpdateTextureRegion의 사각형과 원본 행 간격이다(시험이 lane 전달을 확인한다).
     graphics::TextureRegion2D LastTextureRegion() const noexcept {
@@ -514,9 +550,34 @@ public:
         return lastRegionPitch_;
     }
 
+    // 마지막 ClearRenderTexture의 색이다.
+    graphics::ClearColor LastRenderTextureClear() const noexcept {
+        return lastClear_;
+    }
+
+    // 마지막 SetTextureSampler의 값이다.
+    const graphics::SamplerDesc& LastTextureSampler() const noexcept {
+        return lastSampler_;
+    }
+
+    // 마지막으로 성공한 CreateTexture의 설정이다.
+    const graphics::TextureDesc& LastTextureDesc() const noexcept {
+        return lastTextureDesc_;
+    }
+
     // readback이 돌려줄 byte 값이다(시험이 결과를 알아본다).
     void SetReadbackFill(uint8 value) noexcept {
         readbackFill_ = value;
+    }
+
+    // None이 아니면 RequestReadback이 이 오류로 실패한다(장치 손실 경로 시험).
+    void SetReadbackError(ErrorCode error) noexcept {
+        readbackError_ = error;
+    }
+
+    // None이 아니면 TryReadback이 이 오류로 실패한다(GPU를 기다리는 동안의 장치 손실).
+    void SetReadbackWaitError(ErrorCode error) noexcept {
+        readbackWaitError_ = error;
     }
 
     graphics::GpuFencePoint LastSubmittedFence(
@@ -552,6 +613,18 @@ public:
     void SetBeginFrameFailure(uint32 succeeding, ErrorCode error) noexcept {
         beginFrameSuccesses_ = succeeding;
         beginFrameError_ = error;
+    }
+
+    // 성공한 SetDrawConstants가 succeeding번 나온 뒤의 하나가 OutOfMemory로 실패하게 한다(업로드
+    // 공간이 모자란 장치).
+    void SetDrawConstantFailure(uint32 succeeding) noexcept {
+        drawConstantSuccesses_ = succeeding;
+        failsDrawConstants_ = true;
+    }
+
+    // 파이프라인 만들기를 실제 backend가 셰이더를 거부할 때처럼 DependencyFailed로 실패하게 한다.
+    void SetPipelineFailure(bool fails) noexcept {
+        failsPipelines_ = fails;
     }
 
     // CreateShader를 arrivals번째 호출이 들어올 때까지 붙잡는다(명시 gate — 경쟁하는 생성이 모두
@@ -604,6 +677,11 @@ public:
         createTextureError_ = error;
     }
 
+    // None이 아니면 ClearRenderTexture가 이 오류로 실패한다(처음 내용을 지우지 못하는 경로 시험).
+    void SetClearRenderTextureError(ErrorCode error) noexcept {
+        clearRenderTextureError_ = error;
+    }
+
     // None이 아니면 CreateBuffer가 이 오류로 실패한다(버퍼 생성 실패 경로 시험).
     void SetCreateBufferError(ErrorCode error) noexcept {
         createBufferError_ = error;
@@ -646,6 +724,34 @@ public:
     // 보는 시험).
     Span<const graphics::PixelFormat> CopyPassTargetFormats() const noexcept {
         return copyTargetFormats_.View();
+    }
+
+    // 그리기(Draw) 하나가 받은 것이다. 첫 색 대상만 적는다.
+    struct DrawInput {
+        static constexpr usize MaxConstantBytes = 256;
+
+        graphics::TextureHandle target;
+        uint32 slice = 0;
+        // 그 pass를 시작할 때 지운 색이다. 지우지 않는 pass면 cleared가 false다.
+        bool cleared = false;
+        graphics::ClearColor clear{};
+        // 그 pass에서 정한 적이 없으면 크기가 0이다.
+        graphics::ScissorRect scissor{};
+        // 묶인 파이프라인에 마지막으로 준 그리기별 상수의 앞부분이다.
+        uint32 constantBytes = 0;
+        alignas(16) uint8 constants[MaxConstantBytes] = {};
+        // 그 pass에서 픽셀 단계의 앞 칸들에 마지막으로 묶은 텍스처다.
+        static constexpr uint32 MaxTextures = 4;
+        graphics::TextureHandle textures[MaxTextures] = {};
+    };
+
+    // KeepDrawInputs(true)를 부른 뒤의 그리기들이다(순서대로).
+    Span<const DrawInput> DrawInputs() const noexcept {
+        return drawInputs_.View();
+    }
+
+    void KeepDrawInputs(bool keep) noexcept {
+        keepsDrawInputs_ = keep;
     }
 
     // 그리기(Draw·DrawIndexed) 하나의 깊이·stencil 상태다(Docs/Design/UiToolkit 45.7절 SH-F4 —
@@ -711,6 +817,9 @@ private:
         uint64 value = 0;
     };
 
+    // 텍스처의 mip 이미지 한 장의 byte다(실제 장치의 readback 크기).
+    uint64 ReadbackBytes(graphics::TextureHandle target, uint32 mipLevel) const noexcept;
+
     struct Readback {
         uint64 fenceValue = 0;
         uint64 bytes = 0;
@@ -755,6 +864,8 @@ private:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
         uint32 sampleCount = 1;
         bool comparison = false;
+        // 만든 용도다(view는 None).
+        graphics::TextureUsage usage = graphics::TextureUsage::None;
     };
 
     // view가 묶이는 원 텍스처 범위의 상태가 모두 allowed 가운데 하나인지 본다(아니면 검증 오류).
@@ -836,6 +947,9 @@ private:
     Result<void> BuildTopLevel(const graphics::TopLevelBuild& build) noexcept override;
     Result<void> CopyTexture(graphics::TextureHandle destination,
                              graphics::TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(graphics::TextureHandle destination,
+                                   graphics::TextureHandle source,
+                                   const graphics::TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(graphics::BufferViewHandle view,
                                          uint32 value) noexcept override;
     Result<void> SetDrawConstants(Span<const uint8> bytes) noexcept override;
@@ -873,6 +987,10 @@ private:
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
     ErrorCode createBufferError_ = ErrorCode::None;
+    // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
+    uint32 drawConstantSuccesses_ = 0;
+    bool failsDrawConstants_ = false;
+    bool failsPipelines_ = false;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;
@@ -883,6 +1001,9 @@ private:
     uint64 computeFenceValue_ = 0;
     // 지금 기록의 queue다.
     graphics::QueueKind recordingQueue_ = graphics::QueueKind::Graphics;
+    // 지금 pass의 색·깊이 attachment다(영역 복사의 규칙).
+    graphics::TextureHandle passAttachments_[graphics::MaxColorTargets + 1];
+    uint32 passAttachmentCount_ = 0;
     // queue마다 QueueWait로 기다린 상대 queue 값의 최댓값이다(QueueKind 순번).
     uint64 waited_[2] = {};
     Array<QueueUse> textureUses_;
@@ -898,6 +1019,7 @@ private:
     SlotArray<TextureState> textures_;
     Array<TransitionCall> transitions_;
     Array<StructureBuild> structureBuilds_;
+    Array<TextureRegionCopy> textureRegionCopies_;
     Array<BufferUpdateCall> bufferUpdates_;
     // 열린 분리 전이 짝과 그 전이다.
     graphics::SplitTransitionTracker splits_;
@@ -934,6 +1056,10 @@ private:
     Array<graphics::PixelFormat> copyTargetFormats_;
     // 그리기마다의 깊이·stencil 상태와 pass 시작마다의 깊이 attachment다.
     Array<DrawDepthState> drawDepthStates_;
+    Array<DrawInput> drawInputs_;
+    // 다음 그리기가 받을 것이다.
+    DrawInput drawInput_;
+    bool keepsDrawInputs_ = false;
     Array<PassDepthTarget> passDepthTargets_;
     // 지금 pass의 깊이 attachment 형식과 stencil 기준 값이다.
     graphics::PixelFormat passDepthFormat_ = graphics::PixelFormat::Unknown;
@@ -981,7 +1107,15 @@ private:
     CpuStaging stagingSource_;
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
+    ErrorCode readbackError_ = ErrorCode::None;
+    ErrorCode readbackWaitError_ = ErrorCode::None;
+    graphics::ClearColor lastClear_{};
+    ErrorCode clearRenderTextureError_ = ErrorCode::None;
+    graphics::SamplerDesc lastSampler_{};
+    graphics::TextureDesc lastTextureDesc_{};
     graphics::TextureRegion2D lastRegion_{};
+    uint32 lastReadbackMip_ = 0;
+    uint32 lastReadbackLayer_ = 0;
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;
     Array<uint64> timestampPool_;

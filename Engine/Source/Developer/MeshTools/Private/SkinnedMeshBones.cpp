@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 
 #include "SkinInfluenceRebuild.h"
+#include "SkinPoseBake.h"
 
 // LOD에서 본 빼기(Docs/Design/MeshAnimationAssets 6.8.2절, UE MeshBoneReduction.cpp
 // GetBoneReductionData·FixUpSectionBoneMaps)다.
@@ -12,8 +13,8 @@ namespace {
 
 namespace skinned_mesh_bones {
 
-bool ValidBones(const BoneHierarchy& bones, const SkinnedMeshBuildResult& mesh,
-                Span<const uint16> requiredByOthers) noexcept {
+bool ValidHierarchy(const BoneHierarchy& bones, const SkinnedMeshBuildResult& mesh,
+                    Span<const uint16> requiredByOthers) noexcept {
     const usize count = bones.bones.Size();
     if (count > static_cast<usize>(NumericLimits<uint16>::Max()) + 1) {
         return false;
@@ -36,6 +37,13 @@ bool ValidBones(const BoneHierarchy& bones, const SkinnedMeshBuildResult& mesh,
     };
     return inside(mesh.boneMap.View()) && inside(mesh.requiredBones.View()) &&
            inside(requiredByOthers);
+}
+
+bool ValidInput(const BoneHierarchy& bones, const SkinnedMeshBoneRemoval& removal,
+                const SkinnedMeshBuildResult& mesh) noexcept {
+    return skin_influences::ValidSkin(mesh) &&
+           ValidHierarchy(bones, mesh, removal.requiredByOthers) &&
+           skin_pose_bake::ValidPose(bones, mesh, removal.bakePose);
 }
 
 // 본마다 대신 쓸 본이다. 남는 본은 자기 번호다.
@@ -112,18 +120,17 @@ Result<void> KeepRequired(const BoneHierarchy& bones, Span<const uint16> replace
 
 } // namespace
 
-Result<void> RemoveSkinnedMeshBones(const BoneHierarchy& bones, Span<const Name> bonesToRemove,
-                                    Span<const uint16> requiredByOthers,
-                                    SkinnedMeshBuildResult& mesh, Allocator* scratch) noexcept {
-    if (!skin_influences::ValidSkin(mesh) ||
-        !skinned_mesh_bones::ValidBones(bones, mesh, requiredByOthers)) {
+Result<void> RemoveSkinnedMeshBones(const BoneHierarchy& bones,
+                                    const SkinnedMeshBoneRemoval& removal,
+                                    SkinnedMeshBuildResult& mesh) noexcept {
+    if (!skinned_mesh_bones::ValidInput(bones, removal, mesh)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     Allocator& allocator = mesh.influences.GetAllocator();
-    Allocator& temporary = scratch != nullptr ? *scratch : allocator;
+    Allocator& temporary = removal.scratch != nullptr ? *removal.scratch : allocator;
     Array<uint16> replacements(temporary);
-    auto removes = skinned_mesh_bones::FindReplacements(bones, bonesToRemove, replacements);
+    auto removes = skinned_mesh_bones::FindReplacements(bones, removal.bonesToRemove, replacements);
     if (!removes) {
         return Result<void>::Failure(removes.Error());
     }
@@ -151,10 +158,19 @@ Result<void> RemoveSkinnedMeshBones(const BoneHierarchy& bones, Span<const Name>
     }
 
     if (auto kept =
-            skinned_mesh_bones::KeepRequired(bones, replacements.View(), requiredByOthers,
+            skinned_mesh_bones::KeepRequired(bones, replacements.View(), removal.requiredByOthers,
                                              temporary, mesh.requiredBones, rebuilt.requiredBones);
         !kept) {
         return kept;
+    }
+
+    // 옮기는 영향은 본을 바꾸기 전의 것이다. 실패하면 정점을 건드리지 않는다.
+    if (!removal.bakePose.IsEmpty()) {
+        if (auto baked = skin_pose_bake::BakeRemovedBones(bones, removal.bakePose,
+                                                          replacements.View(), temporary, mesh);
+            !baked) {
+            return baked;
+        }
     }
 
     mesh.influencesPerVertex = rebuilt.influencesPerVertex;
@@ -163,6 +179,29 @@ Result<void> RemoveSkinnedMeshBones(const BoneHierarchy& bones, Span<const Name>
     mesh.boneMap = Move(rebuilt.boneMap);
     mesh.requiredBones = Move(rebuilt.requiredBones);
     return Result<void>::Success();
+}
+
+Result<void> BakeSkinnedMeshBones(const BoneHierarchy& bones, const SkinnedMeshBoneRemoval& removal,
+                                  SkinnedMeshBuildResult& mesh) noexcept {
+    if (!skinned_mesh_bones::ValidInput(bones, removal, mesh)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (removal.bakePose.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Allocator& temporary =
+        removal.scratch != nullptr ? *removal.scratch : mesh.influences.GetAllocator();
+    Array<uint16> replacements(temporary);
+    auto removes = skinned_mesh_bones::FindReplacements(bones, removal.bonesToRemove, replacements);
+    if (!removes) {
+        return Result<void>::Failure(removes.Error());
+    }
+
+    return removes.Value() ? skin_pose_bake::BakeRemovedBones(bones, removal.bakePose,
+                                                              replacements.View(), temporary, mesh)
+                           : Result<void>::Success();
 }
 
 } // namespace rocks

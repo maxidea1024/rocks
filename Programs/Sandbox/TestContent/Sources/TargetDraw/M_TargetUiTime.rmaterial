@@ -1,0 +1,139 @@
+// Render target draw test (make_target_draw.py): User Interface: time, real time and delta time.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.domain": "UserInterface"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "e59cdcb7-2577-53f0-a14d-df25ba23000c",
+    "graphs": [
+      {
+        "id": "e59cdcb7-2577-53f0-a14d-df25ba23000c",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "a2a53919-61cf-51b1-a22f-a158457ddf87",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "241c9ab4-7f61-53ec-a958-e08c607eb124",
+            "type": "Material.Time",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TimeProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "194bece9-b51c-5dad-b2ce-9774e7ead447",
+            "type": "Material.Time",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TimeProperties",
+              "value": {
+                "ignorePause": true
+              }
+            }
+          },
+          {
+            "id": "5663fb1b-bab6-58b5-ad8d-86b197b62d5a",
+            "type": "Material.DeltaTime",
+            "typeVersion": 1
+          },
+          {
+            "id": "d45285f5-023d-5c9a-894e-ed654a92c455",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "735eb812-1d9c-5ed2-9843-e3375bf29ac1",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "19ded92c-c298-5606-8947-7cc79063801b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "241c9ab4-7f61-53ec-a958-e08c607eb124",
+              "Result"
+            ],
+            "to": [
+              "d45285f5-023d-5c9a-894e-ed654a92c455",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "194bece9-b51c-5dad-b2ce-9774e7ead447",
+              "Result"
+            ],
+            "to": [
+              "d45285f5-023d-5c9a-894e-ed654a92c455",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d45285f5-023d-5c9a-894e-ed654a92c455",
+              "Result"
+            ],
+            "to": [
+              "735eb812-1d9c-5ed2-9843-e3375bf29ac1",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "5663fb1b-bab6-58b5-ad8d-86b197b62d5a",
+              "Result"
+            ],
+            "to": [
+              "735eb812-1d9c-5ed2-9843-e3375bf29ac1",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "735eb812-1d9c-5ed2-9843-e3375bf29ac1",
+              "Result"
+            ],
+            "to": [
+              "a2a53919-61cf-51b1-a22f-a158457ddf87",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "19ded92c-c298-5606-8947-7cc79063801b",
+              "Result"
+            ],
+            "to": [
+              "a2a53919-61cf-51b1-a22f-a158457ddf87",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

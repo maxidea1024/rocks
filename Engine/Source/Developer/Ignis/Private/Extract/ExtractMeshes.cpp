@@ -15,6 +15,7 @@
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ObjectRegistry.h>
 
 // 메시 단계다(Docs/Design/Ignis 14.8.4절 "원본 열기"·"메시 인스턴스" 2–5항): 메시 에셋마다 에디터
@@ -52,7 +53,7 @@ AssetId AssetOfObject(EditorPackageSet& packages, ObjectHandle object) noexcept 
 
 // 열린 메시에서 굽기 LOD·슬롯 머티리얼·제약 값을 읽는다.
 Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& package,
-                      EditorPackageSet& packages) noexcept {
+                      EditorPackageSet& packages, const TargetProfile& profile) noexcept {
     NamePool* names = packages.Registry().Names();
     if (names == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -63,7 +64,14 @@ Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& p
         return Result<void>::Success();
     }
 
-    if (auto built = BuildStaticMeshBakeLods(mesh, package, *names, asset.lods); !built) {
+    // 쿠킹과 같은 LOD를 굽는다(LOD 그룹의 플랫폼 보정 — Docs/Design/MeshAnimationAssets 5.8.3절).
+    auto adjustment = FindStaticMeshLodAdjustment(profile, *names, mesh);
+    if (!adjustment) {
+        return Result<void>::Failure(adjustment.Error());
+    }
+
+    if (auto built = BuildStaticMeshBakeLods(mesh, package, *names, adjustment.Value(), asset.lods);
+        !built) {
         if (IsHardFailure(built.Error())) {
             return built;
         }
@@ -72,7 +80,8 @@ Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& p
         return Result<void>::Success();
     }
 
-    auto shapeKey = ComputeStaticMeshBakeShapeKey(packages.Registry(), packages.Access(), mesh);
+    auto shapeKey = ComputeStaticMeshBakeShapeKey(packages.Registry(), packages.Access(), mesh,
+                                                  adjustment.Value());
     if (!shapeKey) {
         return Result<void>::Failure(shapeKey.Error());
     }
@@ -122,7 +131,8 @@ Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& p
 }
 
 // 메시 에셋 하나를 열고 읽는다. 열 수 없거나 StaticMesh가 아니면 failure = 1이다.
-Result<void> LoadMesh(EditorPackageSet& packages, MeshAsset& asset) noexcept {
+Result<void> LoadMesh(EditorPackageSet& packages, const TargetProfile& profile,
+                      MeshAsset& asset) noexcept {
     auto opened = packages.Open(asset.asset);
     if (!opened) {
         if (IsHardFailure(opened.Error())) {
@@ -151,7 +161,7 @@ Result<void> LoadMesh(EditorPackageSet& packages, MeshAsset& asset) noexcept {
         return Result<void>::Success();
     }
 
-    return ReadMesh(asset, *meshValue.Value(), *packageValue.Value(), packages);
+    return ReadMesh(asset, *meshValue.Value(), *packageValue.Value(), packages, profile);
 }
 
 // 컴포넌트의 라이트맵 해상도다(override 반영).
@@ -493,7 +503,7 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
 Result<void> ResolveMeshes(ExtractState& state) noexcept {
     // 1) 메시 에셋마다 열고 빌드한다(게임 스레드 — 에디터 객체·패키지 bulk).
     for (MeshAsset& mesh : state.meshes) {
-        if (auto loaded = extract_meshes::LoadMesh(state.packages, mesh); !loaded) {
+        if (auto loaded = extract_meshes::LoadMesh(state.packages, state.profile, mesh); !loaded) {
             return loaded;
         }
     }

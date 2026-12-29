@@ -1,0 +1,42 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-12-28T01:22:37Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxGoldenLods/LS_GoldenLods.LS_GoldenLods",
+      "class": "SkeletalMeshLODSettings",
+      "file": "assets/Game/RxGoldenLods/LS_GoldenLods.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column.SK_Column",
+      "class": "SkeletalMesh",
+      "file": "assets/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim",
+      "class": "AnimSequence",
+      "file": "assets/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_Anim.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_PhysicsAsset.SK_Column_PhysicsAsset",
+      "class": "PhysicsAsset",
+      "file": "assets/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_PhysicsAsset.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton",
+      "class": "Skeleton",
+      "file": "assets/Game/RxGoldenLods/SK_Column/SkeletalMeshes/SK_Column_Skeleton.json"
+    }
+  ],
+  "redirects": []
+}

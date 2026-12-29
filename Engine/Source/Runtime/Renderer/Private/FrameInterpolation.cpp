@@ -226,7 +226,7 @@ Result<GraphTexture> CreateClearedTexture(RenderGraph& graph, UpscalerClearList&
 }
 
 // 읽을 것이 없는 자리에 묶는 1×1 값 0이다.
-Result<GraphTexture> CreateZeroTexture(RenderGraph& graph) noexcept {
+Result<GraphTexture> CreateInterpolationZero(RenderGraph& graph) noexcept {
     const uint8 zero[sizeof(uint16) * 4] = {};
     return CreateUpscalerConstantTexture(graph, 1, ColorFormat, zero, "FrameInterpolationZero");
 }
@@ -465,7 +465,7 @@ Result<GraphTexture> FrameInterpolation::AddInterpolation(RenderGraph& graph, Pi
                                        "FrameInterpolationMotionPyramid", motionPlan.levels);
     auto output =
         CreateTexture(graph, inputs.windowSize, ColorFormat, "FrameInterpolationSceneColor");
-    auto zero = CreateZeroTexture(graph);
+    auto zero = CreateInterpolationZero(graph);
     for (const ResultType* created :
          {&dilatedMotion, &dilatedDepth, &previousDepth, &middleDepth, &motionX, &motionY, &flowX,
           &flowY, &mask, &motionPyramid, &output, &zero}) {

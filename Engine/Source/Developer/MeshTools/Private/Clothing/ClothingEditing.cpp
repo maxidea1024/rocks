@@ -169,20 +169,31 @@ Result<Name> MakeClothName(const SkeletalMesh& mesh, NamePool& names, StringView
 
 // mesh의 lod를 쿠킹과 같은 방법으로 만든다(6.8.3절 7 — 앞 LOD를 줄이는 LOD면 그 앞 LOD부터 만든다).
 // 천은 정밀도를 잃지 않게 늘 16비트 가중치를 읽는다.
-Result<void> BuildClothLod(const SkeletalMesh& mesh, uint32 lod, const MeshSource& source,
-                           Span<const StringView> slots, SkinnedMeshBuildResult& out,
-                           MeshDiagnostic* failure) noexcept {
+Result<void> BuildClothLod(const SkeletalMesh& mesh, const SkeletalMeshBakePoses* bakePoses,
+                           uint32 lod, const MeshSource& source, Span<const StringView> slots,
+                           SkinnedMeshBuildResult& out, MeshDiagnostic* failure) noexcept {
     Allocator& allocator = out.influences.GetAllocator();
     mesh_cook::SkeletalLodPlan plan(allocator);
     if (auto read = mesh_cook::ReadSkeletalLodPlan(mesh, lod, plan); !read) {
         return Result<void>::Failure(FailWith(failure, read.Error()));
     }
 
+    if (SkeletalMeshLodBakesPose(mesh, lod)) {
+        if (bakePoses == nullptr || lod >= bakePoses->lods.Size() || !bakePoses->lods[lod].read) {
+            return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditBakePose, lod));
+        }
+
+        if (auto copied = plan.bakePose.TryAppend(bakePoses->PoseOf(lod)); !copied) {
+            return Result<void>::Failure(FailWith(failure, copied.Error()));
+        }
+    }
+
     plan.choice.settings.useHighPrecisionSkinWeights = true;
     SkinnedMeshBuildResult base(allocator);
     if (plan.choice.reduceFrom != MeshNoIndex) {
         // 기준은 앞 LOD라 끝난다.
-        if (auto built = BuildClothLod(mesh, plan.choice.reduceFrom, source, slots, base, failure);
+        if (auto built = BuildClothLod(mesh, bakePoses, plan.choice.reduceFrom, source, slots, base,
+                                       failure);
             !built) {
             return built;
         }
@@ -238,7 +249,9 @@ Result<void> BuildClothSection(const SkeletalMesh& mesh, const ClothEditContext&
     }
 
     SkinnedMeshBuildResult built(allocator);
-    if (auto done = BuildClothLod(mesh, lod, source, slots.View(), built, failure); !done) {
+    if (auto done =
+            BuildClothLod(mesh, context.bakePoses, lod, source, slots.View(), built, failure);
+        !done) {
         return done;
     }
 
@@ -337,6 +350,51 @@ void CommitBudgetWarning(const ClothEditContext& context, int32 budget,
     warning.count = static_cast<uint64>(budget);
     // 용량을 PrepareBudgetWarning에서 잡았다.
     (void)context.warnings->TryPushBack(warning);
+}
+
+// 고른 클립의 스켈레톤이 메시와 달라 굽지 못한 LOD마다 visit(번호)를 부른다. lod와 그것이 줄이는 앞
+// LOD들을 본다.
+template <class Fn>
+void ForEachUnbakedLod(const SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
+                       Fn&& visit) noexcept {
+    for (; lod != MeshNoIndex; lod = ChooseSkeletalLodBuild(mesh, lod).reduceFrom) {
+        if (SkeletalMeshLodBakesPose(mesh, lod) && context.bakePoses->lods[lod].mismatched) {
+            visit(lod);
+        }
+    }
+}
+
+// 섹션을 지은 뒤에 부른다(굽는 LOD의 pose가 있음을 BuildClothLod가 보았다).
+Result<void> PrepareBakeWarning(const SkeletalMesh& mesh, const ClothEditContext& context,
+                                uint32 lod, MeshDiagnostic* failure) noexcept {
+    if (context.warnings == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 예산 경고 하나의 자리를 함께 둔다.
+    usize count = context.warnings->Size() + 1;
+    ForEachUnbakedLod(mesh, context, lod, [&count](uint32) noexcept { ++count; });
+    if (auto reserved = context.warnings->TryReserve(count); !reserved) {
+        return Result<void>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void CommitBakeWarning(const SkeletalMesh& mesh, const ClothEditContext& context,
+                       uint32 lod) noexcept {
+    if (context.warnings == nullptr) {
+        return;
+    }
+
+    ForEachUnbakedLod(mesh, context, lod, [&context](uint32 unbaked) noexcept {
+        MeshDiagnostic warning;
+        warning.code = AssetDiagnosticCode::SkeletonMismatch;
+        warning.issue = MeshIssue::ClothEditBakePose;
+        warning.index = unbaked;
+        // 용량을 PrepareBakeWarning에서 잡았다.
+        (void)context.warnings->TryPushBack(warning);
+    });
 }
 
 void ClearTransitions(ClothingData& cloth) noexcept {
@@ -656,6 +714,10 @@ Result<uint32> CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext
         return Result<uint32>::Failure(prepared.Error());
     }
 
+    if (auto prepared = PrepareBakeWarning(mesh, context, lod, failure); !prepared) {
+        return Result<uint32>::Failure(prepared.Error());
+    }
+
     // 2. 메시에 넣는다. 넣은 뒤 단계가 실패하면 원소를 지운다.
     ObjectRegistry& registry = *context.registry;
     auto added = registry.AddElement(*context.access, context.mesh, mesh.clothing);
@@ -686,6 +748,7 @@ Result<uint32> CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext
 
     // 3. 실패하지 않는 마무리다.
     CommitSectionDisable(mesh, lod, section, plan);
+    CommitBakeWarning(mesh, context, lod);
     CommitBudgetWarning(context, settings.vertexBudget, vertexCount);
     return Result<uint32>::Success(static_cast<uint32>(index));
 }
@@ -760,6 +823,10 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
         return Result<uint32>::Failure(prepared.Error());
     }
 
+    if (auto prepared = PrepareBakeWarning(mesh, context, lod, failure); !prepared) {
+        return Result<uint32>::Failure(prepared.Error());
+    }
+
     // 2. 끝에 더하기는 마지막 실패 가능 단계다. 바꾸기는 LOD 설정을 두고 메시·마스크만 바꾼다.
     if (clothLod == cloth.lods.Size()) {
         if (auto pushed = cloth.lods.TryPushBack(Move(fresh)); !pushed) {
@@ -775,6 +842,7 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
     cloth.usedBoneIndices = Move(boneIndices);
     ClearTransitions(cloth);
     CommitSectionDisable(mesh, lod, section, plan);
+    CommitBakeWarning(mesh, context, lod);
     CommitBudgetWarning(context, settings.vertexBudget, vertexCount);
     return Result<uint32>::Success(clothLod);
 }

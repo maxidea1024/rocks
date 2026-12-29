@@ -1,6 +1,6 @@
 # Rocks Strata — 53. Tryout 게임 화면(ST10e 상세 설계)
 
-개정 11(2026-12-28 — 게임 입력란의 IME, 53.5절 5). 개정 10(2026-12-27 — 스크립트가 멈춘 동안의 마우스와 커서, 53.5절 12). 개정 9(2026-12-27 — ST10e4c 구현 반영, 53.5d절). 개정 8(2026-12-27 — ST10e4b 구현 반영, 53.5c절). 개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
+개정 12(2026-12-28 — 플레이어가 보는 시점을 게임에 줌, 53.4절). 개정 11(2026-12-28 — 게임 입력란의 IME, 53.5절 5). 개정 10(2026-12-27 — 스크립트가 멈춘 동안의 마우스와 커서, 53.5절 12). 개정 9(2026-12-27 — ST10e4c 구현 반영, 53.5d절). 개정 8(2026-12-27 — ST10e4b 구현 반영, 53.5c절). 개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
 
 ## 53. Tryout 게임 화면
 
@@ -77,6 +77,7 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 - 첫 장면 프레임이 타깃을 그리기 전에는 검은 화면이다. 맵을 옮기면 다시 검은 화면에서 시작한다.
 - 일시 정지 중에도 그린다. 게임 시간은 멈춰 있고 화면은 같다.
 - 렌더러 CVar는 셸 문맥의 값이다. 장면 프레임 하나에 편집 World와 Tryout World가 함께 실리기 때문이다. Tryout에서 바꾼 `render.*` 값은 화면에 닿지 않는다(한계).
+- 갱신마다 플레이어가 보는 시점(`PlayerSceneView`)을 게임에 준다([터치 입력](../TouchInput.ko.md) 5.5절). 게임은 다음 프레임에 마우스와 터치가 가리키는 Actor를 이 시점으로 찾는다. 배치 전이거나, 카메라가 없거나, 조종을 놓은 동안에는 비운다. 커서가 World 위에 있는지는 게임 UI가 답한다(`GameViewportUi::IsCursorOverWorld`).
 
 ### 53.5 입력
 
@@ -92,7 +93,7 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 7. 초점이 없는 화면의 포인터 이동은 게임 UI의 hover에만 쓰인다. 게임에는 놓는 것(`FocusLost`, `PointerCaptureLost`, `MouseLeave`, 놓은 패드)만 간다. 초점을 잃으면 눌린 키와 단추를 모두 놓는다(`InputEvent::FocusLost`).
 8. `Mouse Control` 명령(Shift+F1, `Strata.PlayWorld` 7번)은 게임 화면의 초점과 잡기를 모두 푼다. 세션을 멈춰도 같다. 이어 하면 게임 화면이 초점을 얻지만 마우스는 잡지 않는다(UE `TogglePlayPause_Clicked` — 에디터에서는 누름만 잡는다).
 9. 커서 숨기기와 가두기는 셸 창의 `CursorService`에 건다(UiToolkit 23.5절). 숨기기는 커서가 화면 위에 있거나 화면이 마우스를 쥔 동안만, 가두기는 초점이 있는 동안만이다. 화면을 닫거나 다른 창으로 옮기면 되돌린다. 게임이 커서를 옮기는 청은 초점이 있을 때만 듣는다.
-10. 이벤트는 세션 안에서 거른다(`ShellTryoutHost::RunInSession` — 게임 UI의 처리기가 게임 코드이기 때문이다). 세션이 바쁘면(게임 프레임이나 거르기 안) 미뤘다가 다음 게임 프레임이 온 차례대로 거른다. 거르지 못하면 그 이벤트를 버리고 눌린 것을 모두 놓는다.
+10. 이벤트는 세션 안에서 거른다(`TryoutGameRunner::RunInSession` — 게임 UI의 처리기가 게임 코드이기 때문이다). 세션이 바쁘면(게임 프레임이나 거르기 안) 미뤘다가 다음 게임 프레임이 온 차례대로 거른다. 거르지 못하면 그 이벤트를 버리고 눌린 것을 모두 놓는다.
     - 이벤트마다 `GameInputFilter::Route`만 부르고, `SyncPlayers`는 게임 프레임마다 한 번 부른다. 다음 프레임으로 미룬 일(`FlushPressedKeys`)이 앞당겨지지 않는다.
     - 미룬 `FocusLost`를 거르기 전에 초점을 되찾았으면, 거른 자리에서 게임 UI에 초점을 다시 알린다.
 11. 게임 화면을 보이는 동안 레벨 viewport의 편집 툴바는 숨고, 편집 단축키는 듣지 않는다.
@@ -135,7 +136,7 @@ UE 5.8의 `SLevelViewport`(`OnGetViewportBorderBrush`, `ShowMouseCaptureLabel`, 
 
 UE 5.8의 `PlayLevel.cpp`(`GeneratePIEViewportWindow`, `TeardownPlaySession`)와 `DebuggerCommands.cpp`(`PlayInViewport`, `PlayInEditorFloating`, `RepeatLastPlay`)를 따른다.
 
-1. Play 방식은 둘이다: `Selected Viewport`(지금 레벨 viewport 안)와 `New Editor Window`(새 창). 툴바 Play Options 메뉴와 단축키 설정에 명령으로 있다(기본 키 없음).
+1. Play 방식은 둘이다: `Selected Viewport`(지금 레벨 viewport 안)와 `New Editor Window`(새 창). 메뉴에는 그 아래에 Simulate가 있다([54.6절](54-TryoutWorldViews.ko.md)). 툴바 Play Options 메뉴와 단축키 설정에 명령으로 있다(기본 키 없음).
    - 고르면 그 방식을 `TryoutPlaySettings::lastPlayMode`에 기억하고 바로 시작한다. 이미 돌고 있으면 기억하고 세션을 끝낸다.
    - 툴바의 Play와 Alt+P는 마지막 방식으로 시작한다. 아이콘과 툴팁도 그 방식의 것이다(`CommandAction::icon`, UiToolkit 32장 개정 7).
    - 메뉴 끝의 `Advanced Settings...`는 Editor Preferences의 Tryout 절을 연다(SettingsEditor 모듈이 더한다).
@@ -181,7 +182,6 @@ UE 5.8의 `SLevelViewport::BuildPIEViewportToolbar`(`SLevelViewport.cpp`)와 `Cr
 - viewport 여러 개에 나눠 보이기(분할 화면, 여러 세션)는 ST10d다.
 - 카메라의 직교 투영, 중심이 어긋난 투영, 화면비 고정(위아래 검은 띠)은 화면에 반영하지 않는다. Sandbox도 같다. 두 화면이 같은 함수를 쓰므로 함께 넣는다.
 - Tryout이 도는 동안 다시 저장한 메시는 먼저 읽은 버전이 보인다. 세션의 에셋 관리자가 렌더 연결의 cache와 달라 메시를 에셋 id로 청하고, cache는 id마다 하나를 쥐기 때문이다. 세션을 다시 시작하면 새 버전이다.
-- Tryout 화면에서 편집 카메라로 빠져나오기(UE Eject, F8)는 후속이다.
 - 화면 공간 월드 위젯은 첫 플레이어의 시점에만 놓는다(`SetPlayerView(0)`). 분할 화면과 함께 넓힌다.
 - 한 프레임만 보이는 디버그 글자(지속 시간 0)는 게임 프레임 사이에 화면을 다시 그리면 그 그림에서 빠진다.
 - 월드 공간에 그려지는 위젯(`WorldWidgetComponent`의 World 공간)은 보이지 않는다. 장면 렌더러가 위젯 텍스처를 붙인 판을 받는 길이 없기 때문이다. Sandbox도 같다. 화면 공간 위젯은 보인다.
@@ -201,3 +201,4 @@ UE 5.8의 `SLevelViewport::BuildPIEViewportToolbar`(`SLevelViewport.cpp`)와 `Cr
 | 9 | 2026-12-27 | ST10e4c 구현 반영: 53.5d절, STD365–STD367 |
 | 10 | 2026-12-27 | 스크립트가 디버거에 멈춘 동안의 마우스와 커서: 53.5절 12, STD368. ST10e4 리뷰 반영: 새 창의 자리와 크기를 물리 픽셀로 맞춤(53.5c절 4) |
 | 11 | 2026-12-28 | 게임 입력란의 IME: 53.5절 5, STD395 |
+| 12 | 2026-12-28 | 플레이어가 보는 시점을 게임에 줌(53.4절) — Tryout에서도 마우스와 터치 이벤트가 Actor에 닿음 |

@@ -4,7 +4,7 @@
 // base color·emissive는 흡수층 위 top 층(coverage = 머티리얼 Opacity)이고 반사는 그 위다.
 #pragma once
 
-#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ThinTranslucentTransmittance.rsh"
 
 // UE NoV 하한(ThinTranslucentCommon.ush:23 — saturate(|N·V| + 1e-5))이다.

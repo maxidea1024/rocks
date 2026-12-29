@@ -173,6 +173,7 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     features.indirectFirstInstance = true;
     features.multiDrawIndirect = true;
     features.textureCubeArray = true;
+    features.textureRegionCopyReinterpret = true;
     features.anisotropicPointFilter = options19Known && options19.AnisoFilterWithPointMipSupported;
     features.textureViewSwizzle = true;
     features.textureViewRanges = true;

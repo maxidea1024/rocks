@@ -177,6 +177,22 @@ constexpr char PixelStorageSource[] =
     "RWByteAddressBuffer Words;\n"
     "float4 WordsPS(float4 p : SV_Position) : SV_Target0 { Words.Store(0, 1u); return p; }\n";
 
+// 직접 적은 u 번호(Board)와 자동 배정(Marks)을 섞은 원문이다. FXC는 쓰지 않는 자원의 적은 번호도
+// 비워 두므로 번호마다 원문을 나눈다.
+constexpr char FixedStorageSource[] =
+    "ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Marks;\n"
+    "ROCKS_IMAGE_FORMAT(r32ui) RWTexture2D<uint> Board : register(u7);\n"
+    "float4 FixedPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    Marks[uint3(p.xy, 0)] = 3u; Board[uint2(p.xy)] = 5u; return p;\n"
+    "}\n";
+// 적은 번호가 자동 배정의 첫 자리다.
+constexpr char NextStorageSource[] =
+    "ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Marks;\n"
+    "ROCKS_IMAGE_FORMAT(r32ui) RWTexture2D<uint> First : register(u1);\n"
+    "float4 NextPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    Marks[uint3(p.xy, 0)] = 3u; First[uint2(p.xy)] = 5u; return p;\n"
+    "}\n";
+
 // 64 bit 정수 이미지다(개정 93). D3D12 리플렉션은 원소를 32 bit로 답하므로 표가 정한다.
 constexpr char Wide64Source[] =
     "ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> Values;\n"
@@ -204,6 +220,8 @@ constexpr char TraceEntry[] = "/Project/Trace.rsf";
 constexpr char BindEntry[] = "/Project/Bind.rsf";
 constexpr char Wide64Entry[] = "/Project/Wide64.rsf";
 constexpr char PixelStorageEntry[] = "/Project/PixelStorage.rsf";
+constexpr char FixedStorageEntry[] = "/Project/FixedStorage.rsf";
+constexpr char NextStorageEntry[] = "/Project/NextStorage.rsf";
 constexpr char QueryEntry[] = "/Project/Query.rsf";
 constexpr char CubeEntry[] = "/Project/Cube.rsf";
 constexpr char UnformattedEntry[] = "/Project/Unformatted.rsf";
@@ -270,6 +288,10 @@ struct BindingCase {
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Query.rsf", QuerySource));
         SHADER_MANAGER_TEST_REQUIRE(
             test.fixture.Write("Project/Shaders/PixelStorage.rsf", PixelStorageSource));
+        SHADER_MANAGER_TEST_REQUIRE(
+            test.fixture.Write("Project/Shaders/FixedStorage.rsf", FixedStorageSource));
+        SHADER_MANAGER_TEST_REQUIRE(
+            test.fixture.Write("Project/Shaders/NextStorage.rsf", NextStorageSource));
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Wide64.rsf", Wide64Source));
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Trace.rsf", TraceSource));
         SHADER_MANAGER_TEST_REQUIRE(
@@ -759,8 +781,9 @@ TEST(ShaderBindingRules_WorkerPixelStorageImages) {
     const ShaderFormatSnapshot& vulkan = binding.test.vulkan;
     Array<ShaderCompileJob> jobs(TestAllocator());
     const auto add = [&](const ShaderFormatSnapshot& format, const char* point, uint32 stage,
-                         uint32 features, bool hlsl2021 = false) noexcept {
-        ShaderCompileJob job = binding.Job(format, PixelStorageEntry, point, stage);
+                         uint32 features, bool hlsl2021 = false,
+                         const char* entry = PixelStorageEntry) noexcept {
+        ShaderCompileJob job = binding.Job(format, entry, point, stage);
         job.requiredFeatures = features;
         if (hlsl2021) {
             job.options.hlsl2021 = true;
@@ -781,6 +804,11 @@ TEST(ShaderBindingRules_WorkerPixelStorageImages) {
     add(d3d12, "MarkPS", ShaderStagePixel, 0);
     add(vulkan, "MarkVS", ShaderStageVertex, storage);
     add(d3d12, "WordsPS", ShaderStagePixel, storage);
+    // 9–12: D3D11의 직접 적은 번호 — FXC 직접 경로와 SPIRV-Cross 대체 경로.
+    add(d3d11, "FixedPS", ShaderStagePixel, storage, false, FixedStorageEntry);
+    add(d3d11, "FixedPS", ShaderStagePixel, storage, true, FixedStorageEntry);
+    add(d3d11, "NextPS", ShaderStagePixel, storage, false, NextStorageEntry);
+    add(d3d11, "NextPS", ShaderStagePixel, storage, true, NextStorageEntry);
 
     Array<ShaderCompileJobResult> results(TestAllocator());
     REQUIRE(Compile(binding, "PixelStorageWork", jobs.View(), results));
@@ -807,6 +835,24 @@ TEST(ShaderBindingRules_WorkerPixelStorageImages) {
     CHECK(Failed(results[6], "pixelStorage"));
     CHECK(Failed(results[7], "uavStages"));
     CHECK(Failed(results[8], "uavStages"));
+
+    for (const usize index : {9u, 10u}) {
+        REQUIRE(ReadLayout(results[index], layout));
+        const ShaderBindingResource* marks = Named(layout, "Marks");
+        const ShaderBindingResource* board = Named(layout, "Board");
+        REQUIRE(marks != nullptr && board != nullptr);
+        CHECK(board->slot == 7);
+        CHECK(marks->slot == 1);
+    }
+
+    for (const usize index : {11u, 12u}) {
+        REQUIRE(ReadLayout(results[index], layout));
+        const ShaderBindingResource* marks = Named(layout, "Marks");
+        const ShaderBindingResource* first = Named(layout, "First");
+        REQUIRE(marks != nullptr && first != nullptr);
+        CHECK(first->slot == 1);
+        CHECK(marks->slot == 2);
+    }
 }
 
 // 64 bit 정수 이미지(개정 93): D3D12와 Vulkan이 컴파일하고, 표의 원소 타입과 맞는다. 표가 없으면

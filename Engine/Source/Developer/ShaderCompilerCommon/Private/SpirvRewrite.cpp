@@ -307,7 +307,7 @@ public:
             return pushed;
         }
 
-        auto bound = RenumberResources(stage);
+        auto bound = RenumberResources(stage, options.keptBindings);
         if (!bound) {
             return bound;
         }
@@ -822,8 +822,9 @@ private:
         }
     }
 
-    // set = 단계, binding = 종류 순서로 다시 매긴다(ShaderSystem 7.2절 4항).
-    Result<void> RenumberResources(uint32 stage) noexcept {
+    // set = 단계, binding = 종류 순서로 다시 매긴다(ShaderSystem 7.2절 4항). keptBindings 이상인
+    // UAV binding은 원문이 직접 적은 번호라 그대로 둔다(13항).
+    Result<void> RenumberResources(uint32 stage, uint32 keptBindings) noexcept {
         for (const Variable& variable : variables_) {
             if (variable.id == rootId_ ||
                 (variable.storage != StorageUniformConstant && variable.storage != StorageUniform &&
@@ -867,11 +868,24 @@ private:
         });
         // compute 파이프라인은 단계가 하나라 set 0이다(ShaderSystem 7.2절 4항: VS 0, PS 1, CS 0).
         const uint32 newSet = stage == ShaderStagePixel ? 1u : 0u;
-        for (usize index = 0; index < resources_.Size(); ++index) {
-            const Decoration* set = FindDecoration(resources_[index].id, DecorationDescriptorSet);
-            const Decoration* binding = FindDecoration(resources_[index].id, DecorationBinding);
+        uint32 next = 0;
+        for (const Resource& resource : resources_) {
+            const Decoration* set = FindDecoration(resource.id, DecorationDescriptorSet);
+            const Decoration* binding = FindDecoration(resource.id, DecorationBinding);
             words_[set->literal] = newSet;
-            words_[binding->literal] = static_cast<uint32>(index);
+            const bool kept = keptBindings != 0 && resource.binding >= keptBindings &&
+                              (resource.kind == RewriteKind::StorageImage ||
+                               resource.kind == RewriteKind::StorageBuffer);
+            if (kept) {
+                continue;
+            }
+
+            if (keptBindings != 0 && next >= keptBindings) {
+                return Reject(diagnostics_,
+                              StringView("too many resources to keep explicit bindings apart"));
+            }
+
+            words_[binding->literal] = next++;
         }
 
         return Result<void>::Success();

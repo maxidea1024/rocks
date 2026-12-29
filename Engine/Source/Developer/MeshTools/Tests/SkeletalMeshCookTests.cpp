@@ -312,6 +312,21 @@ TEST(SkeletalMeshCook_LodInputs) {
     CHECK(mesh->minLod.defaultValue == 1);
     CHECK(scene.EditorUntouched(2));
 
+    // 프로파일이 덮어쓴 minLod도 쿠킹 LOD 번호로 옮기고, 에디터의 표는 되돌린다.
+    const Name windows = scene.names.TryIntern("Windows").Value();
+    REQUIRE(scene.Edit([&](SkeletalMesh& value) noexcept {
+        value.minLod.defaultValue = 0;
+        return value.minLod.perPlatform.Insert(windows, 2).IsOk();
+    }));
+    CookOut overriddenOut(scene.allocator);
+    Loaded overriddenLoaded;
+    const SkeletalMesh* overridden = CookAndLoad(scene, processor, overriddenOut, overriddenLoaded);
+    REQUIRE(overridden != nullptr);
+    CHECK(overridden->renderData.lods.Size() == 2 && overridden->minLod.defaultValue == 1);
+    CHECK(scene.EditorUntouched(0));
+    CHECK(scene.Edit(
+        [&](SkeletalMesh& value) noexcept { return value.minLod.Resolve(windows) == 2; }));
+
     CookScene baked;
     REQUIRE(baked.ready);
     REQUIRE(baked.Make(5, 1));

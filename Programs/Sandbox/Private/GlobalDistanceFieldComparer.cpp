@@ -246,6 +246,9 @@ GlobalDistanceFieldComparer::HitTerrains(uint32 clipmap, const Vec3d& position, 
     // 이만큼(voxel) 옮긴 네 점의 거리가 이보다 많이 다르면 그 자리에서 튄다.
     constexpr double Nudge = 0.02;
     constexpr double TornStep = 0.08;
+    // 상자까지의 거리가 reach와 이만큼(voxel) 안으로 같으면 셰이더의 float 반올림이 지형을 볼지
+    // 정한다. 기울어진 표면까지의 거리는 상자까지의 거리보다 짧아 두 경우의 값이 다르다.
+    constexpr double ReachTie = 1.0e-3;
     const double voxel = layout_.VoxelSize(clipmap);
     const Vec3d relative = position - placed_[clipmap].center;
     uint32 count = 0;
@@ -263,7 +266,9 @@ GlobalDistanceFieldComparer::HitTerrains(uint32 clipmap, const Vec3d& position, 
 
         previous = &entry;
         TerrainHit& hit = hits[count - 1];
-        if (hit.found || GapToBox(position, entry.bounds) >= reach) {
+        const double gap = GapToBox(position, entry.bounds);
+        const bool tied = math::Abs(gap - reach) < ReachTie * voxel;
+        if (hit.found || (gap >= reach && !tied)) {
             continue;
         }
 
@@ -278,7 +283,7 @@ GlobalDistanceFieldComparer::HitTerrains(uint32 clipmap, const Vec3d& position, 
             at(Nudge, Nudge, Nudge), at(-Nudge, -Nudge, Nudge), at(-Nudge, Nudge, -Nudge),
             at(Nudge, -Nudge, -Nudge)};
         for (const render::GlobalFieldTerrainDistance& nudged : around) {
-            hit.torn = hit.torn || nudged.found != center.found ||
+            hit.torn = hit.torn || (tied && center.found) || nudged.found != center.found ||
                        math::Abs(nudged.distance - center.distance) > TornStep * voxel;
         }
 

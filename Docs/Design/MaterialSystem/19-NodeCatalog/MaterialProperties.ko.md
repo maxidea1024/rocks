@@ -20,8 +20,8 @@
 | UE `UMaterial` 속성 | 줄 | Rocks | 상태 | 비고 |
 |---|---|---|---|---|
 | `PhysMaterial` | 462 | `physicalMaterial : ObjectRef<PhysicalMaterial>`(Hard) | 구현(물리 PH7b1a — 개정 66) | — |
-| `PhysMaterialMask` | 466 | `physicalMaterialMask : MaterialAssetReference` | 필드 + TODO | MPQ-PhysicalMaterial |
-| `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaterialAssetReference[8]` | 필드 + TODO | MPQ-PhysicalMaterial |
+| `PhysMaterialMask` | 466 | `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>` | 구현(물리 PH15c) | |
+| `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaskPhysicalMaterials` | 구현(물리 PH15c) | |
 | `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
 | `MaterialDomain` | 481 | `traits.domain` | 필드 | Renderer 14.2 영역 번호표 |
 | `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 LayeredSurface 10장, AlphaHoldout은 Renderer 46.7절 HO4 |
@@ -202,7 +202,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `ScalarParameterValues`·`VectorParameterValues`·`DoubleVectorParameterValues`·`TextureParameterValues` | `scalarOverrides`·`vectorOverrides`·`doubleVectorOverrides`·`textureOverrides` | 필드 |
 | `ParameterCollectionParameterValues` | `collectionOverrides` | 필드 |
 | `TextureCollectionParameterValues` | `textureCollectionOverrides` | 필드 + TODO(MPQ-TextureCollection) |
-| `RuntimeVirtualTextureParameterValues` | `virtualTextureOverrides` | 필드 + TODO(MPQ-VirtualTexture) |
+| `RuntimeVirtualTextureParameterValues` | `virtualTextureOverrides` | 구현(VirtualTexture 7.5절 VT5a) |
 | `SparseVolumeTextureParameterValues` | `sparseVolumeTextureOverrides` | 구현(6.14절 MS12a2) |
 | `FontParameterValues` | `fontOverrides : Array<FontParameterOverride>`(글꼴 + page) | 필드 + TODO(MPQ-Font) |
 | `UserSceneTextureOverrides` | `userSceneTextureOverrides` | 필드(효과는 Renderer 후처리) |
@@ -211,9 +211,9 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `BasePropertyOverrides` | `traitOverrides : MaterialTraitOverrides`(아래) | 필드 |
 | (UE `LightmassSettings`의 `bOverride*`) | `lightBakeOverrides : MaterialLightBakeOverrides` | 필드(정적 조명 굽기가 읽는다) |
 | (9.3절 Static Enum) | `staticEnumOverrides` | 필드 |
-| `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaterialAssetReference[8]`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
+| `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaskPhysicalMaterials`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 구현(물리 PH15c) |
 | `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
-| MIC `PhysMaterialMask` | `physicalMaterialMask : MaterialAssetReference`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
+| MIC `PhysMaterialMask` | `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 구현(물리 PH15c) |
 | `NaniteOverrideMaterial` | `virtualizedGeometryOverride` | 필드 + TODO(MPQ-VirtualizedGeometry) |
 | `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드. 셋 모두 `override*` bool과 `ObjectRef` override로 구현했다(개정 94·158·181) |
 | `bOverrideBlendableLocation`·`BlendableLocationOverride`·`bOverrideBlendablePriority`·`BlendablePriorityOverride` | `traitOverrides.blendableLocation`·`blendablePriority` | 필드(효과는 Renderer) |

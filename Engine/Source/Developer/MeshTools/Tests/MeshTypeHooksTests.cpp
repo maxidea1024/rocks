@@ -1,3 +1,4 @@
+#include <Animation/Skeleton.generated.h>
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
@@ -8,6 +9,7 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <MeshTools/MorphTargetEditing.h>
@@ -241,6 +243,161 @@ TEST(MeshTypeHooks_StaticMeshComplexCollisionDependency) {
 
     REQUIRE(collect(count, first));
     CHECK(count == 0);
+}
+
+// 스킨 메시는 본을 빼며 pose를 굽는 LOD가 있을 때만 클립과 스켈레톤에 Build 의존을 건다
+// (MeshAnimationAssets 6.8.7절 5). 자기 패키지와 같은 클립은 한 번이다.
+TEST(MeshTypeHooks_SkeletalMeshBakePoseDependencies) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    constexpr uint64 MeshSeed = 50;
+    constexpr uint64 SkeletonSeed = 51;
+    constexpr uint64 ClipSeed = 52;
+    constexpr uint64 OtherSeed = 53;
+    const ObjectHandle mesh = scene.Make<SkeletalMesh>(MeshSeed);
+    const ObjectHandle skeleton = scene.Make<Skeleton>(SkeletonSeed);
+    REQUIRE(!mesh.IsNull() && !skeleton.IsNull());
+    const StringView plain[] = {"Position"};
+    REQUIRE(scene.AddLod(mesh, plain, {}) && scene.AddLod(mesh, plain, {}));
+    const auto edit = [&](auto&& fn) noexcept {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    };
+    const auto depends = [&](Span<const uint64> seeds) noexcept {
+        AssetDependencySink sink(scene.allocator);
+        if (!scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), mesh,
+                                                  TypeIdOf<SkeletalMesh>(), MeshId(MeshSeed),
+                                                  sink) ||
+            sink.Dependencies().Size() != seeds.Size()) {
+            return false;
+        }
+
+        for (const uint64 seed : seeds) {
+            bool found = false;
+            for (const auto& dependency : sink.Dependencies()) {
+                found = found || dependency.asset == MeshId(seed);
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    REQUIRE(edit([&](SkeletalMesh& value) noexcept {
+        for (const int32 parent : {NoParentBone, 0}) {
+            BoneInfo bone(scene.allocator);
+            bone.name = scene.names.TryIntern(parent == 0 ? "tip" : "root").Value();
+            bone.parentIndex = parent;
+            if (!value.bones.bones.TryPushBack(Move(bone)) ||
+                !value.bones.referencePose.TryPushBack(Transform())) {
+                return false;
+            }
+        }
+
+        return scene.registry->SetReference(scene.Access(), mesh, value.skeleton, skeleton)
+                   .IsOk() &&
+               value.sourceLods[1].bakePose.TryAssign(MeshId(ClipSeed), "").IsOk();
+    }));
+    // 뺄 본이 없으면 클립이 있어도 의존이 없다.
+    CHECK(depends({}));
+    REQUIRE(edit([](SkeletalMesh& value) noexcept {
+        return value.sourceLods[1].bonesToRemove.TryPushBack(value.bones.bones[1].name).IsOk();
+    }));
+    const uint64 one[] = {SkeletonSeed, ClipSeed};
+    CHECK(depends(one));
+    REQUIRE(edit([](SkeletalMesh& value) noexcept {
+        return value.sourceLods[1].bakePoseOverride.TryAssign(MeshId(OtherSeed), "").IsOk() &&
+               value.sourceLods[0].bakePose.TryAssign(MeshId(ClipSeed), "").IsOk() &&
+               value.sourceLods[0].bonesToRemove.TryPushBack(value.bones.bones[1].name).IsOk();
+    }));
+    const uint64 two[] = {SkeletonSeed, ClipSeed, OtherSeed};
+    CHECK(depends(two));
+    REQUIRE(edit([](SkeletalMesh& value) noexcept {
+        for (SkeletalMeshSourceLod& lod : value.sourceLods) {
+            CHECK(lod.bakePose.TryAssign(MeshId(MeshSeed), "Pose"));
+            CHECK(lod.bakePoseOverride.TryAssign(AssetId{}, ""));
+        }
+
+        return true;
+    }));
+    const uint64 own[] = {SkeletonSeed};
+    CHECK(depends(own));
+}
+
+// LOD 설정 에셋은 preset의 클립에, 그것을 쓰는 메시는 에셋과 자기 클립에 Build 의존을 건다. 뺄 본은
+// 쿠킹이 에셋에서 다시 정하므로 메시의 목록이 비어도 덮어쓰는 클립을 건다(MeshAnimationAssets
+// 6.9.1절).
+TEST(MeshTypeHooks_LodSettingsDependencies) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    constexpr uint64 MeshSeed = 60;
+    constexpr uint64 SettingsSeed = 61;
+    constexpr uint64 ClipSeed = 62;
+    constexpr uint64 OverrideSeed = 63;
+    const ObjectHandle mesh = scene.Make<SkeletalMesh>(MeshSeed);
+    const ObjectHandle settings = scene.Make<SkeletalMeshLodSettings>(SettingsSeed);
+    REQUIRE(!mesh.IsNull() && !settings.IsNull());
+    const StringView plain[] = {"Position"};
+    REQUIRE(scene.AddLod(mesh, plain, {}));
+    const auto depends = [&](ObjectHandle object, TypeId type, uint64 self,
+                             Span<const uint64> seeds) noexcept {
+        AssetDependencySink sink(scene.allocator);
+        if (!scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), object, type,
+                                                  MeshId(self), sink) ||
+            sink.Dependencies().Size() != seeds.Size()) {
+            return false;
+        }
+
+        for (const uint64 seed : seeds) {
+            bool found = false;
+            for (const auto& dependency : sink.Dependencies()) {
+                found = found || dependency.asset == MeshId(seed);
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const TypeId settingsType = TypeIdOf<SkeletalMeshLodSettings>();
+    CHECK(depends(settings, settingsType, SettingsSeed, {}));
+    {
+        auto borrowed =
+            scene.registry->ResolveForWrite<SkeletalMeshLodSettings>(scene.Access(), settings);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        for (const uint64 seed : {ClipSeed, uint64{0}, ClipSeed}) {
+            SkeletalMeshLodPreset preset(scene.allocator);
+            const AssetId clip = seed != 0 ? MeshId(seed) : AssetId{};
+            REQUIRE(preset.bakePose.TryAssign(clip, "") &&
+                    value.Value()->lods.TryPushBack(Move(preset)));
+        }
+    }
+
+    const uint64 clips[] = {ClipSeed};
+    CHECK(depends(settings, settingsType, SettingsSeed, clips));
+    {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        SkeletalMesh& target = *value.Value();
+        REQUIRE(target.sourceLods[0].bakePoseOverride.TryAssign(MeshId(OverrideSeed), "") &&
+                scene.registry->SetReference(scene.Access(), mesh, target.lodSettings, settings));
+    }
+
+    const uint64 both[] = {SettingsSeed, OverrideSeed};
+    CHECK(depends(mesh, TypeIdOf<SkeletalMesh>(), MeshSeed, both));
 }
 
 // 스킨 메시는 커브 정보와 morph target의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 2).
@@ -552,8 +709,8 @@ TEST(MeshTypeHooks_RegisterIsAtomic) {
         taken.Value().Release();
         // 자리가 비면 다시 등록된다.
         REQUIRE(RegisterMeshTypeHooks(nullptr, table, tokens));
-        // 타입마다 hook과 bounds 확장이다.
-        CHECK(tokens.Size() == 4 && table.Count() == 4);
+        // 메시 타입마다 hook과 bounds 확장이고, LOD 설정 에셋은 hook 하나다.
+        CHECK(tokens.Size() == 5 && table.Count() == 5);
         tokens.Clear();
     }
 

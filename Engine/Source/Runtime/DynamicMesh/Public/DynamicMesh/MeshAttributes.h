@@ -8,6 +8,10 @@
 
 namespace rocks {
 
+namespace detail {
+struct DynamicMeshAccess;
+}
+
 struct MeshAppendOffsets;
 
 // DynamicMesh의 속성 층을 모두 갖는다(UE FDynamicMeshAttributeSet — Docs/Design/DynamicMesh 5.5절).
@@ -15,8 +19,8 @@ struct MeshAppendOffsets;
 // 층이 모두 함께 바뀐다.
 //
 // 오류: 층을 켜는 함수는 할당에 실패하면 아무것도 바꾸지 않는다. 이미 켠 층을 다시 켜면 그대로
-// 둔다. 수명: 층을 끄거나 메시를 대입·CopyFrom·파괴할 때까지 층의 포인터가 유효하다. 다른 층을 켜고
-// 꺼도 된다.
+// 둔다. 수명: 층을 끄거나 메시를 대입·CopyFrom·ReadDynamicMesh·파괴할 때까지 층의 포인터가
+// 유효하다. 다른 층을 켜고 꺼도 된다.
 class ROCKS_DYNAMICMESH_API MeshAttributes {
 public:
     static constexpr uint32 MaxUvLayers = 8;
@@ -113,6 +117,7 @@ public:
 private:
     friend class DynamicMesh;
     friend class MeshChange;
+    friend struct detail::DynamicMeshAccess;
 
     // 켜 둔 층이다.
     struct LayerSet {

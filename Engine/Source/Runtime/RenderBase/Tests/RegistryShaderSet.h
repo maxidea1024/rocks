@@ -29,6 +29,8 @@ struct RegistryShaderSet {
     using LayoutFill = bool (*)(const shader::ShaderTypeDesc& type,
                                 shader::ShaderBindingLayout& layout) noexcept;
 
+    // features는 형식의 기능(shader::ShaderFeature*)이다. 기능을 요구하는 타입은 여기에 적어야
+    // 라이브러리에 담긴다.
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
                       const shader::ShaderTypeRegistry& registry, LayoutFill fill = nullptr,
                       uint32 features = 0) noexcept

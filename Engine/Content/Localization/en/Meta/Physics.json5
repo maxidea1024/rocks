@@ -12,6 +12,10 @@
       "source": "Min Delta Velocity for Hit Events",
       "context": "rocks::PhysicsSettings::minDeltaVelocityForHitEvents DisplayName"
     },
+    "0880d560-d0ae-3a9d-2c19-1160c266a949": {
+      "source": "Support UV From Hit Results",
+      "context": "rocks::PhysicsSettings::supportUvFromHitResults DisplayName"
+    },
     "0d5cebb7-10c7-5e36-df37-8b530f432669": {
       "source": "Maximum body pairs the broad phase finds in one step.",
       "context": "rocks::PhysicsSettings::maxBodyPairs Help"
@@ -92,6 +96,10 @@
       "source": "Max Body Pairs",
       "context": "rocks::PhysicsSettings::maxBodyPairs DisplayName"
     },
+    "b38fa6eb-b6be-41ed-75c6-ad0906e7ea5a": {
+      "source": "Stores the mesh UVs with triangle collision so that a trace hit can be turned into a UV. Collision data of every mesh becomes larger. Static meshes are cooked again when this changes. Procedural and dynamic meshes use it the next time their collision is built.",
+      "context": "rocks::PhysicsSettings::supportUvFromHitResults Help"
+    },
     "b6e551e8-272f-bdef-bdbb-2c586e766155": {
       "source": "Max Physics Delta Time",
       "context": "rocks::PhysicsSettings::maxPhysicsDeltaTime DisplayName"
@@ -99,6 +107,10 @@
     "cfbdf618-38c5-f062-b394-e71b21452dfa": {
       "source": "XYPlane",
       "context": "rocks::SettingsDof::XYPlane DisplayName"
+    },
+    "e8a7afd0-46a5-4fc4-4356-9fd3865e0104": {
+      "source": "Optimization",
+      "context": "Category Optimization"
     },
     "e8c0f791-187a-19dd-c95d-13abc996e43a": {
       "source": "Max Bodies",

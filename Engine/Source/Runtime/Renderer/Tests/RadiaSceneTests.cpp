@@ -615,6 +615,13 @@ TEST(RenderMeshTable_Cards) {
     CHECK(bench.meshes.Add(BoxMeshId(2), desc).Error() == ErrorCode::InvalidArgument);
     desc.distanceField = &fieldDesc;
     CHECK(bench.meshes.Add(BoxMeshId(2), desc));
+    // 카드와 거리장은 바뀐 정점을 따라가지 못한다.
+    desc.hasDynamicVertices = true;
+    CHECK(ValidateRenderMeshDesc(desc).Error() == ErrorCode::InvalidArgument);
+    desc.cards = nullptr;
+    CHECK(ValidateRenderMeshDesc(desc).Error() == ErrorCode::InvalidArgument);
+    desc.cards = &cards.desc;
+    desc.hasDynamicVertices = false;
 
     const auto rejects = [&]() noexcept {
         return ValidateRenderMeshCards(cards.desc).Error() == ErrorCode::InvalidArgument;

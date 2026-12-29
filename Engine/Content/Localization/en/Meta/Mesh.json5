@@ -6,7 +6,7 @@
   "texts": {
     "003c6147-c1b8-4af0-e33a-b925ed4f04af": {
       "source": "Root Page Count",
-      "context": "rocks::StaticMeshPolyte::rootPageCount DisplayName"
+      "context": "rocks::MeshPolyte::rootPageCount DisplayName"
     },
     "0080e587-7048-1ff7-d5be-be8360dae38f": {
       "source": "High Weight",
@@ -80,6 +80,10 @@
       "source": "Render Data",
       "context": "rocks::StaticMesh::renderData DisplayName"
     },
+    "08ff7109-3b3c-d883-d336-050ee374f270": {
+      "source": "Bone List",
+      "context": "rocks::SkeletalMeshLodPreset::bones DisplayName"
+    },
     "09988469-1f01-c0a0-8dbe-f7a4a221c7a9": {
       "source": "Index Format",
       "context": "rocks::StaticMeshRenderLod::indexFormat DisplayName"
@@ -99,6 +103,10 @@
     "0c7e226e-a376-2a4a-7c6d-52889b9a2f67": {
       "source": "Relative Error",
       "context": "rocks::VirtualGeometryFallbackTarget::RelativeError DisplayName"
+    },
+    "0cc604eb-f8cf-1f04-df1c-601180796c9e": {
+      "source": "Bones to Prioritize",
+      "context": "rocks::SkeletalMeshLodPreset::bonesToPrioritize DisplayName"
     },
     "0d4e0a19-d3e4-89d2-af47-b5f3a246ad3d": {
       "source": "Silhouette Importance",
@@ -120,6 +128,10 @@
       "source": "Two-Sided Distance Field Generation",
       "context": "rocks::MeshBuildSettings::generateDistanceFieldAsIfTwoSided DisplayName"
     },
+    "1080896a-dcc6-0b24-41f4-f1c00f39da43": {
+      "source": "Center",
+      "context": "rocks::MeshDisplacementMap::center DisplayName"
+    },
     "108f60a3-6f98-92cd-3cd2-47af98d5a34d": {
       "source": "Low Weight",
       "context": "rocks::ClothWeightedValue::low DisplayName"
@@ -127,6 +139,10 @@
     "1096bf88-47d7-e570-c407-eaae567783cd": {
       "source": "Environmental Properties",
       "context": "Category Environmental Properties"
+    },
+    "128dd56d-671a-2a66-44ae-0518155ea0a3": {
+      "source": "LOD Hysteresis",
+      "context": "rocks::SkeletalMeshLodPreset::lodHysteresis DisplayName"
     },
     "12c54470-3664-7e4c-afea-920958481154": {
       "source": "Low",
@@ -262,7 +278,7 @@
     },
     "208a2fdc-a761-2610-22b0-e7f134f79924": {
       "source": "Dependency Count",
-      "context": "rocks::StaticMeshPolyte::dependencyCount DisplayName"
+      "context": "rocks::MeshPolyte::dependencyCount DisplayName"
     },
     "2126cd94-44b1-c2f8-37d7-4438780b5dbe": {
       "source": "Self Collision Sphere Radius Cull Multiplier",
@@ -360,6 +376,10 @@
       "source": "Enable Linear Acceleration Clamping",
       "context": "rocks::ClothConfig::enableLinearAccelerationClamping DisplayName"
     },
+    "292f1050-7dbe-f027-f8c5-6cf14e80774b": {
+      "source": "LODs",
+      "context": "rocks::SkeletalMeshLodSettings::lods DisplayName"
+    },
     "2939e4ae-0acd-c9ae-fc33-f2b23e99bc3f": {
       "source": "Backstop Distance",
       "context": "rocks::ClothWeightTarget::BackstopDistance DisplayName"
@@ -378,7 +398,7 @@
     },
     "2a9862f9-4152-4c9f-707a-e4427d052f26": {
       "source": "Cluster Count",
-      "context": "rocks::StaticMeshPolyte::clusterCount DisplayName"
+      "context": "rocks::MeshPolyte::clusterCount DisplayName"
     },
     "2b6ad617-804b-455b-8c84-9df430360016": {
       "source": "Angular Velocity Scale",
@@ -404,6 +424,10 @@
       "source": "Use Bending Elements",
       "context": "rocks::ClothConfig::useBendingElements DisplayName"
     },
+    "2d49f95d-6740-9009-8458-f88b2a9d1086": {
+      "source": "Screen Size",
+      "context": "rocks::SkeletalMeshLodPreset::screenSize DisplayName"
+    },
     "2d8ccbe1-08ec-6c5d-d26e-a179c2844c74": {
       "source": "Simulation",
       "context": "Category Simulation"
@@ -415,6 +439,10 @@
     "2dc3b73b-83f0-d0a1-777d-6326b3e542cb": {
       "source": "Has Source",
       "context": "rocks::SkeletalMeshSourceLod::hasSource DisplayName"
+    },
+    "2dfeb887-707a-4ddc-2a4c-4061fa623867": {
+      "source": "Minimum LOD",
+      "context": "rocks::SkeletalMeshLodSettings::minLod DisplayName"
     },
     "2e261103-884f-bb33-552c-366fb19497e8": {
       "source": "Skeletal Mesh Reduction Termination",
@@ -447,6 +475,10 @@
     "314aa958-2a13-e15f-8356-01e13e00a8a8": {
       "source": "Render Data",
       "context": "rocks::SkeletalMesh::renderData DisplayName"
+    },
+    "32217d62-2e6c-4158-5af4-8e9d0a4534a7": {
+      "source": "Skeletal Mesh Bone Filter",
+      "context": "rocks::SkeletalMeshBoneFilter DisplayName"
     },
     "3269149f-08fe-5c5c-6558-afffe9dc2a69": {
       "source": "Skinned Cloth Section",
@@ -490,7 +522,7 @@
     },
     "344c3809-684c-9337-2a11-ca116ad474a5": {
       "source": "Colors",
-      "context": "rocks::StaticMeshPolyte::colors DisplayName"
+      "context": "rocks::MeshPolyte::colors DisplayName"
     },
     "35618b66-3f0a-cae1-d4f8-f4d03f8901bb": {
       "source": "Data",
@@ -503,6 +535,10 @@
     "36fb41e7-9a55-12ab-4b13-44d53ed5769f": {
       "source": "Weighted Value",
       "context": "Category Weighted Value"
+    },
+    "375230b7-68af-8d03-154f-5940612327bd": {
+      "source": "Only keep the joints specified and parents",
+      "context": "rocks::SkeletalMeshBoneFilter::Keep DisplayName"
     },
     "37a4cc6b-c7a0-f5f5-a93c-594cfab701e8": {
       "source": "Tether Ends Mask",
@@ -584,6 +620,10 @@
       "source": "Clothing LOD",
       "context": "Category Clothing LOD"
     },
+    "3f56b3d8-d52e-fa96-f594-484dd64631cb": {
+      "source": "Skeletal Mesh Lod Settings",
+      "context": "rocks::SkeletalMeshLodSettings DisplayName"
+    },
     "3f9e0486-3471-9587-952a-15a147fa2750": {
       "source": "Imported with Base",
       "context": "rocks::SkeletalMeshSourceLod::importedWithBase DisplayName"
@@ -654,7 +694,7 @@
     },
     "452e643d-31dc-0a93-4a51-bd6465c2ae64": {
       "source": "Normal Bits",
-      "context": "rocks::StaticMeshPolyte::normalBits DisplayName"
+      "context": "rocks::MeshPolyte::normalBits DisplayName"
     },
     "45dd3353-678b-a44d-b141-23ba5ac9259d": {
       "source": "Absolute Vertices",
@@ -703,6 +743,10 @@
     "4bbfcb55-317b-09bb-363a-f74abd79af60": {
       "source": "Absolute Triangles",
       "context": "rocks::SkeletalMeshReductionTermination::AbsoluteTriangles DisplayName"
+    },
+    "4bf8d0d1-6a43-e1ea-2ceb-ba5adf59502b": {
+      "source": "Mesh Displacement Map",
+      "context": "rocks::MeshDisplacementMap DisplayName"
     },
     "4c15e175-cf3c-85f1-88a4-970f7ee96c3f": {
       "source": "Mesh Section Info Entry",
@@ -760,9 +804,17 @@
       "source": "Enable Polyte Support",
       "context": "rocks::VirtualGeometrySettings::enabled DisplayName"
     },
+    "51d95964-e20e-3f8f-5785-7c05625f681f": {
+      "source": "Leave this bone out of the filter. Remove starts at its children, and Keep starts at its parent.",
+      "context": "rocks::SkeletalMeshBoneFilterEntry::excludeSelf Help"
+    },
     "52a6706b-9bde-a30d-7823-2f010c138d78": {
       "source": "Screen Size",
       "context": "rocks::SkeletalMeshSourceLod::screenSize DisplayName"
+    },
+    "52aefc7e-a101-f363-6808-0ff5541649f2": {
+      "source": "Clip that is used instead of Bake Pose. Its first frame is baked into the vertices of the removed bones.",
+      "context": "rocks::SkeletalMeshSourceLod::bakePoseOverride Help"
     },
     "52d9c394-d525-9bc2-fc3a-a548c0cade2a": {
       "source": "Overlay Material",
@@ -781,8 +833,8 @@
       "context": "rocks::StaticMesh::lightMapResolution DisplayName"
     },
     "5461ca02-7670-b3a8-0f0f-69bf0fcd85f1": {
-      "source": "Static Mesh Polyte",
-      "context": "rocks::StaticMeshPolyte DisplayName"
+      "source": "Mesh Polyte",
+      "context": "rocks::MeshPolyte DisplayName"
     },
     "5471c8aa-8bb0-f138-f8ee-a6b07303d650": {
       "source": "Enable Outer Drag",
@@ -800,6 +852,10 @@
       "source": "Friction Coefficient",
       "context": "rocks::ClothConfig::frictionCoefficient DisplayName"
     },
+    "5632c9ff-9f06-a14e-eaa6-28f3acd0aa60": {
+      "source": "Skeletal Mesh Bone Filter Entry",
+      "context": "rocks::SkeletalMeshBoneFilterEntry DisplayName"
+    },
     "569d8af4-5ede-331d-1a6d-88f489b4c109": {
       "source": "None",
       "context": "rocks::ClothWeightTarget::None DisplayName"
@@ -811,6 +867,10 @@
     "57322ead-8040-685c-6173-187841dfe5e3": {
       "source": "Lowest",
       "context": "rocks::MeshFeatureImportance::Lowest DisplayName"
+    },
+    "583b489e-2ad5-e79c-562a-9b8be5b8d08b": {
+      "source": "Stores UVs with the complex collision so that physical material masks work on this mesh. Increases collision memory.",
+      "context": "rocks::StaticMesh::supportPhysicalMaterialMasks Help"
     },
     "58c1b17d-f344-31bf-9b4c-302c9c5b005f": {
       "source": "Skeletal Mesh Content",
@@ -824,17 +884,29 @@
       "source": "Static Mesh Source Lod",
       "context": "rocks::StaticMeshSourceLod DisplayName"
     },
+    "5a0ed8a2-261f-b745-6b69-25ad22c98104": {
+      "source": "Sections to Prioritize",
+      "context": "rocks::SkeletalMeshLodPreset::sectionsToPrioritize DisplayName"
+    },
     "5a86ed14-fbd9-d02b-99a7-11947791f44a": {
       "source": "Morph Files",
       "context": "rocks::SkeletalMeshSourceLod::morphFiles DisplayName"
     },
+    "5af49050-ae67-96dc-a143-abd61a4e796a": {
+      "source": "Bake Pose",
+      "context": "rocks::SkeletalMeshLodPreset::bakePose DisplayName"
+    },
     "5b1c8c68-5c83-8333-7615-d552a7b2b1ed": {
       "source": "Group Count",
-      "context": "rocks::StaticMeshPolyte::groupCount DisplayName"
+      "context": "rocks::MeshPolyte::groupCount DisplayName"
     },
     "5b35c1f1-c887-c37d-cd14-2ddaec927f85": {
       "source": "Reference Bone Space",
       "context": "rocks::ClothSimulationSpace::ReferenceBoneSpace DisplayName"
+    },
+    "5bc740f4-c27b-4d05-00af-13f97d88ff9d": {
+      "source": "Texture",
+      "context": "rocks::MeshDisplacementMap::texture DisplayName"
     },
     "5c870f69-1af9-60c0-61c4-d380e26389e5": {
       "source": "Cloth Weighted Value",
@@ -887,6 +959,10 @@
     "6144b897-ad95-5822-e4e3-f45fc525e94b": {
       "source": "Buckling Stiffness",
       "context": "rocks::ClothConfig::bucklingStiffnessWeighted DisplayName"
+    },
+    "6149261b-fa7f-f616-31f6-cd26481f2427": {
+      "source": "Asset that sets the LOD values of every mesh that uses it.",
+      "context": "rocks::SkeletalMesh::lodSettings Help"
     },
     "61aeb1cb-1fc8-d847-8f2f-d45bca657392": {
       "source": "Normal Precision",
@@ -1004,9 +1080,13 @@
       "source": "Outer Drag",
       "context": "rocks::ClothWeightTarget::OuterDrag DisplayName"
     },
+    "6cd1bac0-e7f4-1589-d359-e348b9e4e095": {
+      "source": "Bone Filter Action",
+      "context": "rocks::SkeletalMeshLodPreset::boneFilter DisplayName"
+    },
     "6ce94f54-082b-d5bb-8634-8e61a9e538bf": {
       "source": "Node Count",
-      "context": "rocks::StaticMeshPolyte::nodeCount DisplayName"
+      "context": "rocks::MeshPolyte::nodeCount DisplayName"
     },
     "6e3306fc-5c6f-93c4-b6f6-232c730443c7": {
       "source": "Build Scale",
@@ -1026,7 +1106,7 @@
     },
     "700f41d4-d27f-177c-5a96-886b8ef58873": {
       "source": "Position Precision",
-      "context": "rocks::StaticMeshPolyte::positionPrecision DisplayName"
+      "context": "rocks::MeshPolyte::positionPrecision DisplayName"
     },
     "70170174-b3ed-0233-48ff-ff0c7876fbb7": {
       "source": "Positions",
@@ -1046,7 +1126,7 @@
     },
     "73520396-20c0-e881-1cd4-b59526513a4c": {
       "source": "Tables",
-      "context": "rocks::StaticMeshPolyte::tables DisplayName"
+      "context": "rocks::MeshPolyte::tables DisplayName"
     },
     "73722942-bd57-e5e9-cae7-72dd5859d742": {
       "source": "Enabled",
@@ -1059,6 +1139,10 @@
     "74d67be6-6ed6-c41e-38f2-3bd1fbbd2ac4": {
       "source": "Has Baked Source",
       "context": "rocks::StaticMeshSourceLod::hasBakedSource DisplayName"
+    },
+    "751c4674-b075-8844-9312-61a5879404a6": {
+      "source": "Triangles from Other Mesh",
+      "context": "rocks::StaticMeshCookedCollision::trianglesFromOtherMesh DisplayName"
     },
     "7568ecbb-4d58-727c-8308-611f4f0213a3": {
       "source": "Enable Angular Velocity Clamping",
@@ -1130,7 +1214,7 @@
     },
     "7d8b76ba-4a0b-131b-7fbf-0aa31f59cc0a": {
       "source": "Section Count",
-      "context": "rocks::StaticMeshPolyte::sectionCount DisplayName"
+      "context": "rocks::MeshPolyte::sectionCount DisplayName"
     },
     "7df04551-7f2a-1ec2-7ecc-d4015f841c4b": {
       "source": "Center",
@@ -1160,6 +1244,10 @@
       "source": "Pixel Error",
       "context": "rocks::MeshReductionSettings::pixelError DisplayName"
     },
+    "84db4709-aabf-1ca9-b39e-1e7a174e61e3": {
+      "source": "Bake Pose",
+      "context": "rocks::SkeletalMeshSourceLod::bakePose DisplayName"
+    },
     "865b9e70-cdde-553e-68ef-397e29ad3ccd": {
       "source": "Skeletal Mesh",
       "context": "rocks::SkeletalMesh DisplayName"
@@ -1187,6 +1275,10 @@
     "8774c2bc-6524-5916-d012-c5897e5d2437": {
       "source": "Format",
       "context": "rocks::StaticMeshCookedCollision::format DisplayName"
+    },
+    "878d31f5-d264-71df-c8fa-502f04b42fcc": {
+      "source": "Exclude Self",
+      "context": "rocks::SkeletalMeshBoneFilterEntry::excludeSelf DisplayName"
     },
     "887bbc0f-5808-1516-3c84-c52bf1805b0d": {
       "source": "Bone Weights",
@@ -1360,6 +1452,10 @@
       "source": "Indices",
       "context": "rocks::SkinnedRenderLod::indices DisplayName"
     },
+    "983f7c51-37a3-7136-15e1-99806159db2e": {
+      "source": "LOD Settings",
+      "context": "rocks::SkeletalMesh::lodSettings DisplayName"
+    },
     "98a9244c-510c-5c78-cded-dda642bb6feb": {
       "source": "Backstop Radius",
       "context": "rocks::ClothWeightTarget::BackstopRadius DisplayName"
@@ -1398,7 +1494,7 @@
     },
     "9d88f620-070b-2522-d72d-a8ec35cc4a02": {
       "source": "Parent Count",
-      "context": "rocks::StaticMeshPolyte::parentCount DisplayName"
+      "context": "rocks::MeshPolyte::parentCount DisplayName"
     },
     "9e3adc58-1edb-e13c-820d-9d620ca5f5eb": {
       "source": "Local UV Densities",
@@ -1479,6 +1575,10 @@
     "a72ec3af-bdc8-ae9f-4cf4-cf6b903465cc": {
       "source": "Data Index",
       "context": "rocks::SkinnedClothSection::dataIndex DisplayName"
+    },
+    "a753bdf3-060f-57f2-0294-6557f4936887": {
+      "source": "Uv Densities",
+      "context": "rocks::MeshPolyte::uvDensities DisplayName"
     },
     "a7fc4158-c515-0e51-a852-17e05e9b006f": {
       "source": "Material Index",
@@ -1672,6 +1772,10 @@
       "source": "Skinned Asset",
       "context": "rocks::SkinnedAsset DisplayName"
     },
+    "bc7b0360-0245-8dfd-6ed3-2082a38ee9c8": {
+      "source": "Weight Of Prioritization",
+      "context": "rocks::SkeletalMeshLodPreset::weightOfPrioritization DisplayName"
+    },
     "bcda0bb8-7da8-1292-46d6-3194aef2786c": {
       "source": "LOD",
       "context": "Category LOD"
@@ -1702,7 +1806,7 @@
     },
     "bd6d03fa-2c01-0342-bd34-4de041ff770b": {
       "source": "Part Count",
-      "context": "rocks::StaticMeshPolyte::partCount DisplayName"
+      "context": "rocks::MeshPolyte::partCount DisplayName"
     },
     "be430300-4f78-ad45-4159-5bfca624eb92": {
       "source": "Lift",
@@ -1716,6 +1820,10 @@
       "source": "Virtual Geometry Settings",
       "context": "rocks::VirtualGeometrySettings DisplayName"
     },
+    "beb431b3-bd8d-c049-882b-10fb5290335d": {
+      "source": "Support Physical Material Masks",
+      "context": "rocks::StaticMesh::supportPhysicalMaterialMasks DisplayName"
+    },
     "bf330c29-d61e-1cf2-671e-17c5f0aabe1b": {
       "source": "Skin Weight Profile Render Lod",
       "context": "rocks::SkinWeightProfileRenderLod DisplayName"
@@ -1723,6 +1831,10 @@
     "bf669891-738e-ac9c-b2e9-d6f39603262a": {
       "source": "Used Bone Indices",
       "context": "rocks::ClothingData::usedBoneIndices DisplayName"
+    },
+    "c0ada132-72e4-99ae-64f3-fec32da31917": {
+      "source": "Polyte",
+      "context": "rocks::SkeletalMesh::polyte DisplayName"
     },
     "c0b1bd86-4f8a-6855-ce31-77d7f2e58939": {
       "source": "Sections",
@@ -1735,6 +1847,10 @@
     "c20bafcc-da0b-0551-ca97-fd955509f0fc": {
       "source": "Outer Drag",
       "context": "rocks::ClothConfig::outerDrag DisplayName"
+    },
+    "c20dd18f-7524-73b9-1242-eb0efc863dc2": {
+      "source": "Bone Count",
+      "context": "rocks::MeshPolyte::boneCount DisplayName"
     },
     "c290634c-d1e0-bc44-ed78-8633d3b6d6ec": {
       "source": "Direction",
@@ -1752,17 +1868,25 @@
       "source": "Minimum LOD",
       "context": "rocks::SkeletalMesh::minLod DisplayName"
     },
+    "c3a5e20c-292f-b98b-5235-ba4315b9ce54": {
+      "source": "Bone Filter",
+      "context": "Category Bone Filter"
+    },
     "c3b2b6c7-97b0-f1bd-210a-ebc925341ee8": {
       "source": "Batch Starts",
       "context": "rocks::ClothTethers::batchStarts DisplayName"
     },
     "c3e5609f-f183-9bed-f659-ff680e235d9e": {
       "source": "Hierarchy Depth",
-      "context": "rocks::StaticMeshPolyte::hierarchyDepth DisplayName"
+      "context": "rocks::MeshPolyte::hierarchyDepth DisplayName"
     },
     "c59a1ae6-7cb3-a566-f28a-eb22fb01a8a7": {
       "source": "Distance Field Replacement Mesh",
       "context": "rocks::StaticMesh::distanceFieldReplacementMesh DisplayName"
+    },
+    "c6aef1a1-4510-b2d0-c775-bed776988aa8": {
+      "source": "Reduction",
+      "context": "rocks::SkeletalMeshLodPreset::reduction DisplayName"
     },
     "c708c70e-4b69-2b12-9f80-5e47559bd8e6": {
       "source": "Cloth Simulation Space",
@@ -1792,13 +1916,17 @@
       "source": "Clothing Lod",
       "context": "rocks::ClothingLod DisplayName"
     },
+    "caff4d13-c967-ccac-03b5-ddd0e48780e9": {
+      "source": "Displacement Maps",
+      "context": "rocks::StaticMesh::displacementMaps DisplayName"
+    },
     "cb4c5aad-3004-0be3-04b2-1c2f3fd7b8c3": {
       "source": "Max Triangle Count",
       "context": "rocks::SkeletalMeshReductionSettings::maxTrianglesFromPercent DisplayName"
     },
     "cbc2ec00-caa3-854b-f380-593a08c632b6": {
       "source": "Triangle Count",
-      "context": "rocks::StaticMeshPolyte::triangleCount DisplayName"
+      "context": "rocks::MeshPolyte::triangleCount DisplayName"
     },
     "cc04e28f-886a-ead8-bca5-f60574411a17": {
       "source": "Explicit Tangents",
@@ -1908,6 +2036,10 @@
       "source": "Platform Default",
       "context": "rocks::VirtualGeometryFallbackMode::PlatformDefault DisplayName"
     },
+    "dac01a27-e608-6962-364e-f9cefc1ee181": {
+      "source": "Node Bone Word Count",
+      "context": "rocks::MeshPolyte::nodeBoneWordCount DisplayName"
+    },
     "dbcf693c-a457-df87-e635-9c5ba4029716": {
       "source": "Density",
       "context": "rocks::ClothMassMode::Density DisplayName"
@@ -1916,9 +2048,17 @@
       "source": "Linear Velocity Scale",
       "context": "rocks::ClothConfig::linearVelocityScale DisplayName"
     },
+    "dd132bf4-ec78-e934-3fa1-a85096ec1850": {
+      "source": "Triangle Uvs",
+      "context": "rocks::StaticMeshCookedCollision::triangleUvs DisplayName"
+    },
     "dd286018-fb7b-3366-f890-606705700482": {
       "source": "Visible in Ray Tracing",
       "context": "rocks::MeshRenderSection::visibleInRayTracing DisplayName"
+    },
+    "ddb92163-3761-9ff6-70df-c06d64c460ec": {
+      "source": "Triangle Uv Channels",
+      "context": "rocks::StaticMeshCookedCollision::triangleUvChannels DisplayName"
     },
     "dddc940a-fce2-830f-5f78-49527495a4ea": {
       "source": "Created at Import",
@@ -1959,6 +2099,10 @@
     "e1d259c5-394d-4bc8-cf68-65b96218f97c": {
       "source": "Material Slots",
       "context": "rocks::StaticMesh::materialSlots DisplayName"
+    },
+    "e22c3904-2610-4e0a-8062-d9ac0790c8ef": {
+      "source": "Bone Name",
+      "context": "rocks::SkeletalMeshBoneFilterEntry::bone DisplayName"
     },
     "e2455912-b649-b0b9-0034-3fa25d03b2e5": {
       "source": "Smooth Transition",
@@ -2006,7 +2150,7 @@
     },
     "e672f609-f237-6756-6211-262ab57425da": {
       "source": "Pages",
-      "context": "rocks::StaticMeshPolyte::pages DisplayName"
+      "context": "rocks::MeshPolyte::pages DisplayName"
     },
     "e69497b7-8856-4f03-4e1d-fbc10f233513": {
       "source": "Generate Unique Lightmap UVs",
@@ -2036,6 +2180,10 @@
       "source": "Cloth Mass Mode",
       "context": "rocks::ClothMassMode DisplayName"
     },
+    "e989da6c-ece8-0b0b-5dbe-fa14cfa42b75": {
+      "source": "Sections to Prioritize",
+      "context": "rocks::SkeletalMeshSourceLod::sectionsToPrioritize DisplayName"
+    },
     "e990caae-c558-9493-2218-a631d071a2c4": {
       "source": "Fallback Triangle Percent",
       "context": "rocks::VirtualGeometrySettings::fallbackPercentTriangles DisplayName"
@@ -2051,6 +2199,10 @@
     "ea79a7e9-caf2-10ac-ae13-9b17af8c3f4b": {
       "source": "Position Bary Coords and Dist",
       "context": "rocks::ClothRenderMapping::positionBaryCoordsAndDist DisplayName"
+    },
+    "ebc72412-b79d-75db-a173-6b1df52ebc30": {
+      "source": "Remove the specified joints and children",
+      "context": "rocks::SkeletalMeshBoneFilter::Remove DisplayName"
     },
     "ec25909c-51dc-4dac-e816-a1944acc9d13": {
       "source": "Skin Weights",
@@ -2070,7 +2222,7 @@
     },
     "ed44d694-ae91-f4f4-bce9-729d78579ef0": {
       "source": "Tangent Bits",
-      "context": "rocks::StaticMeshPolyte::tangentBits DisplayName"
+      "context": "rocks::MeshPolyte::tangentBits DisplayName"
     },
     "ed5cb9ca-72ac-2302-9d4b-725c82e3b2e3": {
       "source": "Static Mesh Render Data",
@@ -2086,7 +2238,7 @@
     },
     "ee1d2ce9-eacb-92cf-7da8-6c5c46ce36a8": {
       "source": "Tex Coord Channels",
-      "context": "rocks::StaticMeshPolyte::texCoordChannels DisplayName"
+      "context": "rocks::MeshPolyte::texCoordChannels DisplayName"
     },
     "ee383d8b-ddd5-d74b-80c7-e92061348d34": {
       "source": "Max Distance",
@@ -2111,6 +2263,10 @@
     "f05a7a0e-340a-040a-82c9-0c6114351765": {
       "source": "Vertex Color Importance",
       "context": "rocks::MeshReductionSettings::vertexColorImportance DisplayName"
+    },
+    "f093e495-bf5d-9324-69ef-f7a81db6a681": {
+      "source": "Bake Pose Override",
+      "context": "rocks::SkeletalMeshSourceLod::bakePoseOverride DisplayName"
     },
     "f12761fa-26dc-8c97-4df6-9c232cefdcd0": {
       "source": "Enable Collision",
@@ -2148,6 +2304,10 @@
       "source": "Cooked Collision",
       "context": "rocks::StaticMesh::cookedCollision DisplayName"
     },
+    "f37d3109-8d1b-ee0d-89e1-f81c47bc1ab8": {
+      "source": "Magnitude",
+      "context": "rocks::MeshDisplacementMap::magnitude DisplayName"
+    },
     "f43a1683-78f1-679c-6e56-e74283efd38a": {
       "source": "Offset",
       "context": "rocks::MeshRenderStream::offset DisplayName"
@@ -2159,6 +2319,10 @@
     "f48b979a-7d6e-c9a9-1e90-5d14d937ecf5": {
       "source": "Merge Coincident Vertices Bones",
       "context": "rocks::SkeletalMeshReductionSettings::mergeCoincidentVertexBones DisplayName"
+    },
+    "f4953267-3079-237d-34a6-0e21d833a592": {
+      "source": "Skeletal Mesh Lod Preset",
+      "context": "rocks::SkeletalMeshLodPreset DisplayName"
     },
     "f5968377-302e-10e7-32c6-e567933c4f32": {
       "source": "Position Precision",

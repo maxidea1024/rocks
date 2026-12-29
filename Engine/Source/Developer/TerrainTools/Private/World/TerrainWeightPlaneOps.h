@@ -22,9 +22,9 @@ struct TerrainLayerOpsStack;
 // 진행 중 편집 Busy, 묶음 열기, 기록, 병합 예약의 오류(Error 로그). 예:
 //   auto moved = TerrainMoveWeightPlanes(world, stack, oldInfo, newInfo, sink, "layer info
 //   change");
-Result<bool> TerrainMoveWeightPlanes(World& world, const TerrainLayerOpsStack& stack,
-                                     const AssetId& from, const AssetId& to,
-                                     TerrainChangeSink& sink, StringView operation) noexcept;
+ROCKS_TERRAINTOOLS_API Result<bool>
+TerrainMoveWeightPlanes(World& world, const TerrainLayerOpsStack& stack, const AssetId& from,
+                        const AssetId& to, TerrainChangeSink& sink, StringView operation) noexcept;
 
 } // namespace rocks
 

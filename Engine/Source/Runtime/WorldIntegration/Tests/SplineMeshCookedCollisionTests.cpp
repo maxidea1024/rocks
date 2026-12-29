@@ -71,6 +71,9 @@ bool MakeRow(Allocator& allocator, const SplineMeshCurve& curve, const StaticMes
         }
 
         out.triangles = Move(shape.Value());
+        if (!FindMirroredTriangles(curve, *info.triangles, out.mirroredTriangles)) {
+            return false;
+        }
     }
 
     out.key = SplineMeshCookedCollision::KeyOf(curve, mesh);
@@ -228,6 +231,83 @@ TEST(SplineMesh_CookedRowBytes) {
     auto refusedRow = SplineMeshCookedCollision::TryRead(unused.View(), allocator);
     REQUIRE(refusedRow);
     CHECK(refusedRow.Value()->hasRefusedTriangles && !refusedRow.Value()->triangles);
+}
+
+// 거울상 삼각형의 번호는 행에 남고, 행을 쓰는 컴포넌트의 UV는 그 번호로 차례를 맞춘다. 커지지 않는
+// 번호와 형상 없는 번호, 메시에 없는 번호는 받지 않는다.
+TEST(SplineMesh_CookedRowMirroredTriangles) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    constexpr uint32 Triangles = SlabSegments * 2;
+    StaticMeshLoadInfo info(scene.allocator);
+    REQUIRE(MakeSlabInfo(scene.allocator, false, true, info));
+    info.triangleUvs = MakeCornerUvs(scene.allocator, Triangles);
+    REQUIRE(info.triangleUvs);
+    SplineMeshParams params = ArchParams();
+    params.startScale = params.endScale = Vec2d(-1.0, 1.0);
+    SplineMeshCookedCollision row(scene.allocator);
+    REQUIRE(MakeRow(scene.allocator, RowCurve(params), info, SlabAsset, row));
+    REQUIRE(row.mirroredTriangles.Size() == Triangles);
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(row.TryWrite(bytes));
+    auto read = SplineMeshCookedCollision::TryRead(bytes.View(), scene.allocator);
+    REQUIRE(read && read.Value()->mirroredTriangles.Size() == Triangles);
+    for (uint32 triangle = 0; triangle < Triangles; ++triangle) {
+        CHECK(read.Value()->mirroredTriangles[triangle] == triangle);
+    }
+
+    for (const usize cut : {usize{1}, sizeof(uint32), sizeof(uint32) * Triangles}) {
+        auto shorter = SplineMeshCookedCollision::TryRead(bytes.View().Slice(0, bytes.Size() - cut),
+                                                          scene.allocator);
+        CHECK(!shorter && shorter.Error() == ErrorCode::CorruptData);
+    }
+
+    // 마지막 번호를 0으로 바꾼다.
+    Array<uint8> broken(scene.allocator);
+    REQUIRE(broken.TryAppend(bytes.View()));
+    broken[broken.Size() - sizeof(uint32)] = 0;
+    auto unordered = SplineMeshCookedCollision::TryRead(broken.View(), scene.allocator);
+    CHECK(!unordered && unordered.Error() == ErrorCode::CorruptData);
+
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        SoftObjectRef<StaticMesh> reference(scene.allocator);
+        REQUIRE(reference.TryAssign(SlabAsset, {}));
+        REQUIRE(mesh.SetStaticMesh(reference));
+        REQUIRE(ReadRow(mesh, bytes.View()));
+        REQUIRE(mesh.ApplyLoadedMeshInfo(SlabAsset, info));
+        CHECK(mesh.SetSpline(params));
+        const PrimitiveComponent& primitive = mesh;
+        BodyGeometry geometry(scene.allocator);
+        REQUIRE(primitive.BuildBodyGeometry(geometry));
+        REQUIRE(geometry.View().Size() == 1u && geometry.View()[0].cooked);
+        REQUIRE(geometry.View()[0].triangleUvs);
+        const TriangleUvData& uvs = *geometry.View()[0].triangleUvs;
+        for (uint32 triangle = 0; triangle < Triangles; ++triangle) {
+            CHECK(uvs.At(1, triangle, 0) == info.triangleUvs->At(1, triangle, 0));
+            CHECK(uvs.At(1, triangle, 1) == info.triangleUvs->At(1, triangle, 2));
+            CHECK(uvs.At(1, triangle, 2) == info.triangleUvs->At(1, triangle, 1));
+        }
+    }));
+
+    // 메시의 삼각형보다 큰 번호다. 형식은 맞지만 쓸 수 없다.
+    row.mirroredTriangles[Triangles - 1] = Triangles;
+    bytes.Clear();
+    REQUIRE(row.TryWrite(bytes));
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        REQUIRE(ReadRow(mesh, bytes.View()));
+        const PrimitiveComponent& primitive = mesh;
+        BodyGeometry geometry(scene.allocator);
+        CHECK(primitive.BuildBodyGeometry(geometry).Error() == ErrorCode::CorruptData);
+    }));
+
+    bytes.Clear();
+    row.mirroredTriangles[Triangles - 1] = 0;
+    CHECK(row.TryWrite(bytes).Error() == ErrorCode::InvalidArgument);
+    row.mirroredTriangles[Triangles - 1] = Triangles - 1;
+    row.triangles.Reset();
+    CHECK(row.TryWrite(bytes).Error() == ErrorCode::InvalidArgument);
 }
 
 // 쿠킹이 거부한 껍질은 메시에 소스 점이 있어도 다시 만들지 않는다. 다시 만들면 body 전체가

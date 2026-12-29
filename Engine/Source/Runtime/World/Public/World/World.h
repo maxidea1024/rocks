@@ -1874,8 +1874,8 @@ public:
     // 출처·같은 hook 자신·Fixed hook과 다른 hook
     //   사이 의존은 InvalidArgument, 사용자 간선이 순환을 만들면 CycleDetected(상태 불변,
     //   World.Tick Warning — 시작 전 선언을 포함한 선언 전체에서 검사한다). 자동
-    //   출처(Attachment·Framework)는 순환이면 걸지 않고 Warning 뒤 성공이다. 이미 있는 의존은
-    //   성공(출처만 더한다)이다.
+    //   출처(Attachment·Framework)는 순환이면 걸지 않고 Warning 뒤 성공이다. World가 기억했다가
+    //   막던 의존이 없어지면 건다. 이미 있는 의존은 성공(출처만 더한다)이다.
     //
     // 사용 예:
     //   world.AddTickPrerequisite({turret}, {vehicle});                    // vehicle OnTick 먼저
@@ -2295,8 +2295,9 @@ public:
     Result<void> AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
     Result<void> RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
 
-    // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 오류: 제공자의 오류(이번에 더한
-    // 것은 모두 뺀다), 모으는 중이면 Busy.
+    // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 플레이어를 대신하는 제공자가 있으면
+    // (ReplacesPlayerViews) 플레이어 제공자는 건너뛴다. 오류: 제공자의 오류(이번에 더한 것은 모두
+    // 뺀다), 모으는 중이면 Busy.
     //
     // 사용 예:
     //   Array<StreamingSource> sources(allocator);
@@ -4368,6 +4369,13 @@ private:
         uint32 mark = 0;
     };
 
+    // 순환이라 걸지 않은 자동 간선이다. 막던 간선이 없어지면 건다(15.3절 ERD254).
+    struct SkippedTickEdge {
+        TickPoint dependent;
+        TickPoint prerequisite;
+        uint8 sources = 0;
+    };
+
     struct EngineStageSlot {
         EngineStageFunction function = nullptr;
         void* user = nullptr;
@@ -4389,6 +4397,16 @@ private:
     Result<void> WriteTickSetting(ObjectHandle object, TickSettingField field,
                                   const TickSettings& source) noexcept;
     void PruneTickDeclarations(TickDeclarations& node) noexcept;
+    // 순환이라 걸지 않은 자동 간선을 기억한다. 처음이면 경고한다. 오류: 할당 실패.
+    Result<void> SkipTickPrerequisite(const TickPoint& dependent, const TickPoint& prerequisite,
+                                      TickEdgeSource source) noexcept;
+    // 기억한 간선에서 source를 뺀다. 기억하지 않았으면 거짓이다.
+    bool ForgetSkippedTickEdge(const TickPoint& dependent, const TickPoint& prerequisite,
+                               TickEdgeSource source) noexcept;
+    // 앞서 부른 뒤로 간선이 없어졌으면, 기억한 간선 가운데 이제 순환이 아닌 것을 건다. 단계를
+    // 시작하기 전에 부른다. 떼는 자리에서 바로 걸면, 다시 붙이는 도중에 옛 간선이 새 부착보다 먼저
+    // 걸린다.
+    void RetrySkippedTickEdges() noexcept;
     Result<bool> TickDeclarationReaches(const TickPoint& from, const TickPoint& to) noexcept;
     void WarnTickCycle(const TickPoint& before, const TickPoint& after, bool automatic) noexcept;
     // 막 등록한 지점 self(handle)에 선언된 의존(양방향)을 스케줄러에 건다. primary가 있으면 그
@@ -4904,6 +4922,9 @@ private:
     // (객체 slot × 4 + hook) → 선언이다. 순환 검사 방문 번호와 탐색 스택은 재사용한다.
     HashMap<uint64, TickDeclarations> tickDeclarations_{allocator_};
     uint32 tickDeclarationMark_ = 0;
+    Array<SkippedTickEdge> skippedTickEdges_{allocator_};
+    // 간선이 없어져 skippedTickEdges_를 다시 볼 것인지다.
+    bool retriesSkippedTickEdges_ = false;
     Array<TickPoint> tickDeclarationStack_{allocator_};
     EngineStageSlot engineStages_[EngineStageCount];
     uint32 engineStageFailures_ = 0;

@@ -209,6 +209,11 @@ public:
         return brushImages_;
     }
 
+    // 텍스처 패치가 읽는 텍스처다(15.5절). 셸이 render target을 잇는다.
+    TerrainEditorPatchImages& PatchImages() noexcept {
+        return patchImages_;
+    }
+
     // spline 점 메시의 socket을 읽는 곳이다(8.13.3절).
     TerrainSplineMeshSource& SplineMeshes() noexcept {
         return splineMeshes_;

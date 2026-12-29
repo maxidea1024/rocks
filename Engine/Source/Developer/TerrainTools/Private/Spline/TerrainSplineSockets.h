@@ -20,9 +20,9 @@ struct TerrainSplinePointValues;
 
 // point의 메시 mesh에서 destination(spline 좌표)을 향한 가장 좋은 socket이다. 점수가 같으면 앞의
 // 것이다. socket이 없으면 빈 값이다(UE ULandscapeSplineControlPoint::GetBestConnectionTo).
-TerrainSplineSocket BestTerrainSplineSocket(const TerrainSplinePointValues& point,
-                                            const TerrainSplineMeshInfo& mesh,
-                                            const Vec3d& destination) noexcept;
+ROCKS_TERRAINTOOLS_API TerrainSplineSocket
+BestTerrainSplineSocket(const TerrainSplinePointValues& point, const TerrainSplineMeshInfo& mesh,
+                        const Vec3d& destination) noexcept;
 
 // 두 점을 막 이은 segment의 두 socket을 고른다. 서로 상대 점의 자리를 향한다(UE AddSegment). 메시가
 // 없거나 읽지 못한 끝은 비운다. 오류: 할당 실패.

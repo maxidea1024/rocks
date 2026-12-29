@@ -52,7 +52,7 @@ class EffectSpecState;
 //
 // 능력을 부르는 동안에는 목록이 잠긴다. 그동안 온 부여와 회수, 스스로 다시 시작하기는 가장 바깥의
 // 부르기가 끝난 뒤 온 순서대로 한다. 다른 능력의 시작과 끝은 미루지 않는다.
-class AbilityList {
+class ROCKS_ABILITIES_API AbilityList {
 public:
     // 잠금 하나가 풀릴 때 하는 미룬 일의 한도다. 넘으면 능력들이 서로를 끝없이 주는 것이다.
     static constexpr uint32 MaxChanges = 1024;

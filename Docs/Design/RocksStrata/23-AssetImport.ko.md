@@ -95,6 +95,11 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
    - 확장 검사 문맥: `PanelSelfCheck`는 `bool(ui::Element&, const PanelSelfCheckContext&)`다. `PanelSelfCheckContext{scratchProject}` — 참이면 self-test가 만든 버려도 되는 프로젝트라 확장 검사가 콘텐츠를 바꿔도 된다. `ShellExtensions::RunSelfChecks(area, context)`가 넘긴다. 29장 개정 5(ST6b2c)에서 화면 캡처 함수 `capture`(파일 이름 → 프레임을 그려 주 창을 PPM으로 쓴다)를 더했다. ScriptRuntime 55장(EI13b3)에서 `captureNotifications`를 더했다. `capture`는 알림을 숨기고 찍지만, 이 함수는 떠 있는 알림과 함께 주 창을 찍는다.
    - Asset Browser `SelfCheck(context)`: 처음에 Show Engine Content를 켜고(22장 검사가 엔진 콘텐츠를 본다) 끝에 처음 값으로 되돌린다(폴더·이력 되돌리기 앞). 22장 검사(트리·보기·조작) 뒤 `scratchProject`이면 임포트 검사, 아니면 Info로 건너뜀을 알린다.
    - 임포트 검사 순서: (1) 켜짐 — `/Engine`·All에서 `CanImportHere` 거짓, `/Game`에서 참(Import 단추는 `CanImportHere`를 묶는다 — 묶음 있음도 본다). (2) 원본 — 프로젝트 `Sources/SelfTestRock.tga`(4×4 비압축 32bit TGA, `WriteFileAtomically`). (3) `/Game`(지금 폴더)에서 OS 끌기 판정을 본체에 직접 부른다(ST8a5c 끌기 검사와 같은 방식 — 라우팅·bubble은 UiFramework DT3 시험 몫): 모르는 확장자 경로는 판 Reject·바닥줄 그대로·놓기 거짓, All 행(`AssetBrowserAllViewKey`)은 Reject, TGA는 판 Accept·바닥줄 받을 파일 1, 놓기 참·바닥줄 원래대로. (4) 놓기 뒤 작업이 묻지 않고 끝났고(`IsBusy` 거짓) `/Game/SelfTestRock`이 색인에 소유 기록으로 있다. (5) Undo → 색인에서 빠짐, Redo → 다시 소유 기록, Reimport → 끝남 콜백·작업 끝·여전히 소유 기록. 각 동작은 끝남 콜백으로 끝을 확인한다(동기 — 물음이 없으면 콜백이 돌아오기 전에 불린다).
+7. **기록 없는 에셋의 Import...**(개정 13 — PhysicsModule 14.12절): 새 에셋 메뉴로 만든 빈 에셋에 원본을 넣는다(UE는 형식별 에셋 메뉴의 Import).
+   - 재임포트 묶음의 첫 항목이다. 하나만 골랐고, 쓸 수 있는 콘텐츠이고, 임포트 기록이 없고, 그 타입을 채우는 임포터가 있을 때만 나온다(세션 `CanImportInto`). 대부분의 에셋에는 쓸 일이 없으므로 꺼진 항목으로 두지 않는다.
+   - 파일 열기 대화상자(제목 "Import into '{Name}'", 파일 하나)의 필터는 그 출력 타입의 임포터만이고, 임포터의 `readableExtensions`도 넣는다. 처음 폴더와 마지막 폴더의 기억은 임포트와 같다.
+   - 고른 뒤는 "Reimport with New File..."과 같은 길이다(`AssetBrowserActions::ImportInto` — 편집 버리기 물음, 실패 목록, 진행). 문구만 임포트로 적는다. 실행 취소는 없다.
+   - 시험: 나오는 조건 넷(기록 있음·임포터 없음·`/Engine`·여럿 고름), 흐름의 성공과 실패, 열린 dirty 에셋의 물음, 필터.
 
 ### 23.6 시험
 
@@ -170,6 +175,7 @@ UE는 `UAssetToolsImpl::ImportAssetsInternal`이 `FScopedSlowTask(파일 수, "I
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 13 | 2026-12-28 | 기록 없는 에셋의 "Import..."(23.5절 7 — 물리 재질 마스크 PH15f, AssetSystem 7.1절 32) |
 | 12 | 2026-12-25 | 임포트 옵션 창(23.10절): 임포터가 고를 것을 답하고 창 하나를 같이 쓴다(처음은 OpenVDB), 시퀀스 이름과 끌어 놓은 시퀀스 파일 묶기, 진행 작업 바인딩과 파일 하나의 취소 |
 | 11 | 2026-12-12 | ST8c5 리뷰 반영: STD59 이어짐 then(파일 대화상자 결과는 범위 밖에서 처리 — 진행 창·Cancel이 범위 안에서 막힘), 23.9절 1 시스템 모달 밖 시작·동기 답 재진입 막기, 3 재임포트 버리기 예 뒤 취소·총량 주의, 4 Warning 동작마다 한 번·계수 실패면 작업 끝냄, 6 시험 |
 | 10 | 2026-12-12 | ST8c5 진행 창·취소 세부(23.9절): 동기 구간마다 Blocking 진행 작업, 파일 수 계수·파일마다 문구, 여러 파일이면 취소 가능, 취소는 파일 사이·대화상자 앞 요청 기억, hub 꺼짐, 시험. STD57·23.7절 고침 |

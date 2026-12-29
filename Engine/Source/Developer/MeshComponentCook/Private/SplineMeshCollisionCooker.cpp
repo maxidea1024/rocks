@@ -228,7 +228,8 @@ Result<void> CookSplineTriangles(CookContext& context, const PhysicsSettings& ph
 
     out.triangles = Move(cooked.Value());
     out.hasRefusedTriangles = !out.triangles;
-    return Result<void>::Success();
+    return out.triangles ? FindMirroredTriangles(curve, triangles, out.mirroredTriangles)
+                         : Result<void>::Success();
 }
 
 bool HasSplineHull(Span<const BodyShapeElement> elements) noexcept {

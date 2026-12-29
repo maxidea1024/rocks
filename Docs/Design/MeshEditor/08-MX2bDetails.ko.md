@@ -234,8 +234,9 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - LOD 수가 줄어 고른 LOD가 없어지면 Auto다.
    - 보이지 않는 LOD 범주는 배치에 넣지 않고, 상태가 바뀌면 다시 짓는다(`Request`). 그래서 8.6절 8의 행 상한은 보이는 LOD만 센다. LOD Picker 행과 보이는 LOD마다의 머리 글·설정 행 자리를 먼저 떼어 두고, 남은 자리를 섹션 행이 쓴다.
 3. **스킨 메시 LOD Info 묶음**(P 2791행): 이름 "LOD Info", 섹션 목록 뒤, 처음에는 접혀 있다. 필드 경로 행이고 순서는 다음과 같다.
-   - `sourceLods[n].screenSize`, `lodHysteresis`, `bonesToPrioritize`, `weightOfPrioritization`, `bonesToRemove`.
-   - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks에는 그 에셋이 없으므로 늘 켜짐이다.
+   - `sourceLods[n].screenSize`, `lodHysteresis`, `bonesToPrioritize`, `sectionsToPrioritize`, `weightOfPrioritization`, `bakePose`, `bakePoseOverride`, `bonesToRemove`.
+   - `bakePose`와 `bakePoseOverride`의 에셋 목록에는 메시와 같은 스켈레톤의 클립만 나온다(P `FilterOutBakePose`). 메시에 스켈레톤이 없으면 비어 있다.
+   - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks도 같다. 끄는 행은 [MeshAnimationAssets 6.9.4절](../MeshAnimationAssets/06-SkeletonSkinned.ko.md) 4에 있다.
 4. **스킨 메시 축소·빌드 묶음**(P 3148·3165행): `sourceLods[n].build` struct를 경로 행 하나로 넣는다. 축소 묶음은 모았다가 적용하는 행이다(19.5절). 머리 이름은 "Reduction Settings"·"Build Settings"이고 처음에는 접혀 있다.
    - 멤버 순서·이름·범위·종료 기준별 보임은 필드 메타데이터가 이미 UE와 같다(`SkeletalMeshReductionSettings.h`). 배치가 멤버를 따로 나열하지 않는다.
    - MX2c1부터 축소 묶음은 메시 축소기가 있을 때만 보인다(9.2절 1 — UE P 3151행).
@@ -293,7 +294,7 @@ UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와
 5. **되돌리기 뒤 보이는 값**: UE 정적 메시는 null을 쓴 뒤 칸에 엔진 기본 머티리얼을 보인다(S 2953행). Rocks는 두 종류 모두 "None"을 보인다(null = 엔진 기본 머티리얼 — 스킨 메시 UE와 같은 모양).
 6. **붙여넣기 실패**: UE는 조용히 무시한다. Rocks는 Warning 로그를 남긴다(조용한 실패 금지).
 7. **슬롯 수 글**: UE 정적 메시는 복수형 없이 "{N} Material Slots"다(S 2939행). Rocks는 두 종류 모두 스킨 메시 글(복수형 — "1 Material Slot")을 쓴다.
-8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
+8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
 9. **Screen Size 행의 값 칸**: MXR12(Inspector ST6d8)로 UE와 같은 모양이 됐다. 머리 행에 기본값 칸과 덮어쓰기 더하기 단추가 있고, 덮어쓰기마다 지우기 단추가 있는 행이 있다. 남은 차이는 RocksStrata 29장 ST6d8에 적는다.
 10. **LOD 설정 행의 되돌리기 화살표 없음**: 배열 원소 안의 값(`sourceLods[n].*`)은 저장 차이 단위가 아니라 Inspector의 다른 원소 행처럼 화살표가 없다. 값은 실행 취소로 되돌린다.
 11. **텍스처 메뉴의 순서와 갱신**: 메뉴는 이름 순서다(UE는 셰이더 식 순서). 단추 켜짐은 UE처럼 프레임마다 보지 않고 8.7.1절 5의 때에 맞춘다. 저장하거나 컴파일하지 않은 그래프 편집도 목록에 반영된다(UE는 컴파일한 뒤).

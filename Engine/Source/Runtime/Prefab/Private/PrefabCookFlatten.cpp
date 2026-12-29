@@ -5,6 +5,8 @@
 
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
+#include <AssetRuntime/PerPlatformResolver.h>
+#include <Base/Endian.h>
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
@@ -13,10 +15,14 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Object/PathKey.h>
+#include <Object/PropertyPath.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabGraphStage.h>
 #include <Prefab/PrefabLimits.h>
+#include <Serialization/Record.h>
 #include <World/Actor.generated.h>
 #include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
@@ -83,6 +89,12 @@ public:
           keep_(allocator), kept_(allocator), keptInfo_(allocator), keptEntities_(allocator),
           omittedHandles_(allocator), omittedEntities_(allocator), graphs_(allocator),
           softUses_(allocator), classUses_(allocator) {
+    }
+
+    // 쿠킹 대상 프로파일과, 검증만 할 때 함께 읽을 플랫폼별 값이다.
+    void SetPlatform(StringView profileId, Span<PrefabPlatformRead> reads) noexcept {
+        profileId_ = profileId;
+        reads_ = reads;
     }
 
     // 본문을 올리고 검증·빼기·Cooked 인코딩까지 한다(registry가 살아 있는 동안). checkOnly면
@@ -185,8 +197,12 @@ private:
             nodes = stage->Nodes();
         }
 
-        if (auto checked = Validate(registry, access, nodes); !checked || checkOnly) {
+        if (auto checked = Validate(registry, access, nodes); !checked) {
             return checked;
+        }
+
+        if (checkOnly) {
+            return ReadPlatformValues(registry, access, nodes);
         }
 
         if (auto marked = MarkOmitted(registry, access, nodes); !marked) {
@@ -221,10 +237,10 @@ private:
         }
 
         const PrefabOmittedNodes omitted{omittedHandles_.View(), omittedEntities_.View()};
-        if (auto made = EncodePrefabGraphs(allocator_, registry, types_, access,
-                                           ClassDefaultsConfiguration::Cooked, kept_.View(),
-                                           keptInfo_.View(), keptEntities_.View(), starts.View(),
-                                           graphs_, failure_, &omitted, &softUses_, &classUses_);
+        if (auto made = EncodePrefabGraphs(
+                allocator_, registry, types_, access, ClassDefaultsConfiguration::Cooked,
+                kept_.View(), keptInfo_.View(), keptEntities_.View(), starts.View(), graphs_,
+                failure_, &omitted, &softUses_, &classUses_, profileId_);
             !made) {
             if (failure_ != nullptr) {
                 failure_->asset = Asset();
@@ -234,6 +250,88 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // reads_의 값을 올린 객체에서 읽는다.
+    Result<void> ReadPlatformValues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    Span<const ObjectHandle> nodes) noexcept {
+        if (reads_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        Array<uint8> keyWire(allocator_);
+        PathKeyValue key;
+        key.kind = ValueKind::Name;
+        key.text = profileId_;
+        if (auto made = AppendPathKey(key, keyWire); !made) {
+            return CookFail(failure_, AssetDiagnosticCode::None, made.Error(), Asset());
+        }
+
+        const PathKey keys[] = {{ValueKind::Name, keyWire.View()}};
+        for (PrefabPlatformRead& read : reads_) {
+            auto done = ReadPlatformValue(registry, access, nodes, keys, read);
+            if (!done) {
+                Log::Error(LogPrefabCook,
+                           "Prefab {Prefab} node {Node} per-platform value could not be read for "
+                           "profile {Profile}: {Error}",
+                           Asset().value, read.node, profileId_, ErrorCodeName(done.Error()));
+                return CookFail(failure_, AssetDiagnosticCode::None, done.Error(), Asset());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ReadPlatformValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   Span<const ObjectHandle> nodes, Span<const PathKey> keys,
+                                   PrefabPlatformRead& read) noexcept {
+        const PerPlatformFields fields = PerPlatformFieldsOf(read.type);
+        const usize depth = read.path.Size();
+        if (read.node >= nodes.Size() || depth == 0 || depth >= MaxPropertyPathSteps ||
+            fields.perPlatform == Guid{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        for (usize index = 0; index < depth; ++index) {
+            steps[index].fieldId = read.path[index];
+        }
+
+        steps[depth] = PathStep{fields.perPlatform, 0, PathSelector::Key};
+        const Span<const PathStep> path(steps, depth + 1);
+        FieldValue value(allocator_);
+        PropertyPathFailure why;
+        auto found =
+            PathRead(registry, access, nodes[read.node], PropertyPath{path, keys}, value, &why);
+        if (!found && why.reason == PropertyPathError::KeyNotFound) {
+            steps[depth] = PathStep{fields.defaultValue};
+            found = PathRead(registry, access, nodes[read.node], PropertyPath{path}, value);
+        }
+
+        if (!found) {
+            return found;
+        }
+
+        // 값 필드 하나의 저장 byte다(FieldValueWire.h WriteValueWire와 같다).
+        switch (value.kind) {
+        case ValueKind::Bool:
+            read.wireType = static_cast<uint32>(WireType::Bool);
+            read.byteCount = sizeof(uint8);
+            read.bytes[0] = value.boolean ? uint8{1} : uint8{0};
+            return Result<void>::Success();
+        case ValueKind::Float32:
+            read.wireType = static_cast<uint32>(WireType::F32);
+            read.byteCount = sizeof(uint32);
+            StoreLittleEndian<uint32>(read.bytes, platform::BitCast<uint32>(value.float32));
+            return Result<void>::Success();
+        case ValueKind::Int32:
+            read.wireType = static_cast<uint32>(WireType::I64);
+            read.byteCount = sizeof(uint64);
+            StoreLittleEndian<uint64>(read.bytes, static_cast<uint64>(value.signedInteger));
+            return Result<void>::Success();
+        default:
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     // 1: 편집기 본문을 Editor 구성으로 올리고 root를 공개한다.
@@ -490,6 +588,8 @@ private:
     const PrefabArchetype& editor_;
     PrefabCookedArchetype& out_;
     AssetDiagnostic* failure_ = nullptr;
+    StringView profileId_{};
+    Span<PrefabPlatformRead> reads_{};
     // 노드마다 남는지(1)다.
     Array<uint8> keep_;
     Array<ObjectHandle> kept_;
@@ -561,7 +661,8 @@ Result<void> RunPrefabCookStaged(Allocator& allocator, TypeRegistry& types, Name
 
 Result<void> CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& types,
                                             NamePool* names, const PrefabArchetype& archetype,
-                                            AssetDiagnostic* failure) noexcept {
+                                            AssetDiagnostic* failure, StringView profileId,
+                                            Span<PrefabPlatformRead> reads) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -574,18 +675,20 @@ Result<void> CheckPrefabArchetypeEditorOnly(Allocator& allocator, TypeRegistry& 
         return CookFail(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, asset);
     }
 
-    if (archetype.NodeCount() == 0) {
+    if (archetype.NodeCount() == 0 && reads.IsEmpty()) {
         return Result<void>::Success();
     }
 
     PrefabCookedArchetype unused(allocator);
     PrefabCookFlattener flattener(allocator, types, archetype, unused, failure);
+    flattener.SetPlatform(profileId, reads);
     return RunPrefabCookStaged(allocator, types, names, archetype, flattener, true, failure);
 }
 
 Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, NamePool* names,
                                  const PrefabArchetype& editor, const ContentHash& cookedRevision,
-                                 PrefabCookedArchetype& out, AssetDiagnostic* failure) noexcept {
+                                 PrefabCookedArchetype& out, AssetDiagnostic* failure,
+                                 StringView profileId) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -605,6 +708,7 @@ Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, Name
     }
 
     PrefabCookFlattener flattener(allocator, types, editor, out, failure);
+    flattener.SetPlatform(profileId, {});
     if (editor.NodeCount() != 0) {
         if (auto rewritten =
                 RunPrefabCookStaged(allocator, types, names, editor, flattener, false, failure);

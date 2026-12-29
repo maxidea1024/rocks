@@ -54,8 +54,9 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         FillTerrainLodBlock(table, origin, viewToClip, overrides, result.terrainLods.View());
     }
 
-    if (auto visible = ComputeVisibleTerrain(table, result.view, *scheduler_, *allocator_,
-                                             result.visibleTerrain);
+    if (auto visible =
+            ComputeVisibleTerrain(table, scene.TerrainVirtualTextures().Rows(), result.view,
+                                  *scheduler_, *allocator_, result.visibleTerrain);
         !visible) {
         return visible;
     }

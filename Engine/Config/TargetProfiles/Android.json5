@@ -33,5 +33,14 @@
     "Pixels2D": {"minLodSize": 1, "maxLodSize": 16384, "lodBias": 0, "minMagFilter": "Point", "mipFilter": "Point", "mipGenSettings": "SimpleAverage"},
     "8BitData": {"lodBias": 0, "minMagFilter": "Point", "mipFilter": "Point", "mipGenSettings": "NoMipmaps"},
     "16BitData": {"lodBias": 0, "minMagFilter": "Point", "mipFilter": "Point", "mipGenSettings": "NoMipmaps"}
+  },
+  "meshLodGroups": {
+    "LevelArchitecture": {"displayName": "Level Architecture", "lodCount": 4, "lightMapResolution": 32, "lodPercentTriangles": 0.5, "pixelError": 12, "silhouetteImportance": "High"},
+    "SmallProp": {"displayName": "Small Prop", "lodCount": 4, "lodPercentTriangles": 0.5, "pixelError": 10},
+    "LargeProp": {"displayName": "Large Prop", "lodCount": 4, "lodPercentTriangles": 0.5, "pixelError": 10},
+    "Deco": {"displayName": "Deco", "lodCount": 4, "lodPercentTriangles": 0.5, "pixelError": 10},
+    "Vista": {"displayName": "Vista", "lodCount": 1},
+    "Foliage": {"displayName": "Foliage", "lodCount": 1},
+    "HighDetail": {"displayName": "High Detail", "lodCount": 6, "lodPercentTriangles": 0.5, "pixelError": 6}
   }
 }

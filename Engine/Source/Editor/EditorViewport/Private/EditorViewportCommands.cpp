@@ -20,7 +20,7 @@ static_assert(sizeof(EditorViewportGizmoSpaceCommands) /
               static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
                   5 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
-                  static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 6 ==
+                  static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 7 ==
               EditorViewportCommandCount);
 
 Result<void> AddViewportCommand(ui::CommandSet& set, Guid id, TextLiteral label,
@@ -85,6 +85,14 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
             AddViewportCommand(set, EditorViewportToggleVolumeLightmapSamplesCommand,
                                EditorViewportVolumeLightmapSamplesLabelText,
                                EditorViewportVolumeLightmapSamplesDescriptionText, ui::KeyChord{});
+        !added) {
+        return added;
+    }
+
+    if (auto added = AddViewportCommand(set, EditorViewportToggleVirtualTexturePrimitivesCommand,
+                                        EditorViewportVirtualTexturePrimitivesLabelText,
+                                        EditorViewportVirtualTexturePrimitivesDescriptionText,
+                                        ui::KeyChord{});
         !added) {
         return added;
     }
