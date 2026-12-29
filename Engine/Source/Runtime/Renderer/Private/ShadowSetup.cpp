@@ -156,6 +156,39 @@ void LocalBias(const RenderLightDesc& light, const ShadowSettings& settings,
     out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
 }
 
+// 물체별 그림자의 해상도 규칙이다: 원하는 해상도에 곱하는 배율과, 곱한 값이 사라지기 시작하는
+// 해상도와 없어지는 해상도다.
+struct ObjectResolutionRule {
+    double factor;
+    uint32 fadeResolution;
+    uint32 minResolution;
+};
+
+// UE CreatePerObjectProjectedShadow의 해상도와 fade다(ShadowSetup.cpp:3570–3592, 3660, 3729).
+LocalShadowResolution ResolveObjectResolution(double screenRadius, float resolutionScale,
+                                              const ShadowSettings& settings,
+                                              const ObjectResolutionRule& rule) noexcept {
+    LocalShadowResolution result;
+    const uint32 maxInner = MaxInnerResolution(settings);
+    const double clamped =
+        ClampShadowResolution(screenRadius * settings.texelsPerPixel, resolutionScale, maxInner);
+    // fade는 배율과 상한을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 기본 1).
+    const float fade = ShadowFadeAlpha(clamped * rule.factor, rule.fadeResolution,
+                                       rule.minResolution, settings.fadeExponent);
+    if (fade < ShadowMinFadeAlpha) {
+        return result;
+    }
+
+    // UE MaxDesiredResolution(정수 — 자름) → 2^(⌈log2⌉ − 1), 상한.
+    const uint32 desired =
+        MaxU(static_cast<uint32>(clamped), MinU(settings.minResolution, maxInner));
+    const uint32 log =
+        CeilLogTwo(MaxU(static_cast<uint32>(static_cast<double>(desired) * rule.factor), 1u));
+    result.innerResolution = MinU(log > 0 ? (1u << (log - 1)) : 1u, maxInner);
+    result.fadeAlpha = fade;
+    return result;
+}
+
 // 물체별 그림자를 누가 받는가다(셰이더 ObjectShadowWeight — 0 모두, 1 자기만, 2 구운 mask가 없는
 // 화소만).
 float ObjectReceiverCode(const ShadowViewSetup& setup) noexcept {
@@ -464,26 +497,17 @@ LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
 }
 
 LocalShadowResolution ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
-                                                    const ShadowSettings& settings,
-                                                    float factor) noexcept {
-    const double unclamped = screenRadius * settings.texelsPerPixel;
-    // fade와 안쪽 0 판정은 local 그림자와 같은 식이다.
-    LocalShadowResolution result =
-        ComputeLocalShadowResolution(unclamped, resolutionScale, settings);
-    if (result.innerResolution == 0) {
-        result.fadeAlpha = 0.0f;
-        return result;
-    }
+                                                    const ShadowSettings& settings) noexcept {
+    const ObjectResolutionRule rule{1.0, settings.fadeResolution, settings.minResolution};
+    return ResolveObjectResolution(screenRadius, resolutionScale, settings, rule);
+}
 
-    // UE MaxDesiredResolution(정수 — 자름) → 2^(⌈log2⌉ − 1), 상한.
-    const uint32 maxInner = MaxInnerResolution(settings);
-    const double clamped = ClampShadowResolution(unclamped, resolutionScale, maxInner);
-    const uint32 desired =
-        MaxU(static_cast<uint32>(clamped), MinU(settings.minResolution, maxInner));
-    const uint32 scaled = static_cast<uint32>(static_cast<double>(desired) * factor);
-    const uint32 log = CeilLogTwo(MaxU(scaled, 1u));
-    result.innerResolution = MinU(log > 0 ? (1u << (log - 1)) : 1u, maxInner);
-    return result;
+LocalShadowResolution ComputePreshadowResolution(double screenRadius, float resolutionScale,
+                                                 const ShadowSettings& settings) noexcept {
+    const ObjectResolutionRule rule{static_cast<double>(settings.objectPreshadowResolutionFactor),
+                                    settings.objectPreshadowFadeResolution,
+                                    settings.objectPreshadowMinResolution};
+    return ResolveObjectResolution(screenRadius, resolutionScale, settings, rule);
 }
 
 ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, uint32 index,

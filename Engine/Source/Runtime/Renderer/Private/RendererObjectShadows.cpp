@@ -118,6 +118,41 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
         }
     }
 
+    // CSM이 없는 view(직교, cascade 0)의 물체는 거리와 상관없이 정적 그림자를 따로 받는다.
+    const auto hasCascade = [&](usize viewIndex) noexcept {
+        for (const ShadowViewSetup& setup : shadows_.views) {
+            if (setup.kind == ShadowViewKind::Cascade && setup.viewIndex == viewIndex) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    // 물체가 받는 정적 그림자(UE preshadow)의 해상도다. 받지 않으면 0이다. CSM 안에서는 정적 물체가
+    // CSM에 있다.
+    const auto receivedResolution = [&](uint32 row, double radius) noexcept {
+        const uint32 flags = scene.Flags(row);
+        if (maskedView == nullptr || (flags & RenderInstanceBakedOccluder) != 0 ||
+            ReadsSingleSampleShadow(scene, row, sun)) {
+            return LocalShadowResolution{};
+        }
+
+        const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+        for (usize index = 0; index < viewCount; ++index) {
+            const RenderViewResult& view = views[index];
+            if (view.readsStaticShadows &&
+                IsInstanceVisible(bounds, flags, scene.DrawDistance(row), view.view) &&
+                NeedsPreshadow(view.view,
+                               hasCascade(firstView + index) ? fade : ShadowDistanceFade{},
+                               bounds.origin, bounds.sphereRadius)) {
+                return ComputePreshadowResolution(radius, sun.shadowResolutionScale,
+                                                  shadowSettings_);
+            }
+        }
+
+        return LocalShadowResolution{};
+    };
+
     // 화면에서 큰 것부터 상한까지다. 그림자가 화면에 닿지 않는 물체는 상한을 쓰지 않는다.
     Array<ShadowCandidate> objects(*allocator_);
     uint32 dropped = 0;
@@ -147,8 +182,12 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
                                                                      bounds.sphereRadius));
         }
 
-        if (ComputeObjectShadowResolution(radius, sun.shadowResolutionScale, shadowSettings_)
-                    .innerResolution == 0 ||
+        // 자기 그림자가 사라질 만큼 작아도 정적 그림자는 받는다.
+        const bool hasShadow =
+            ComputeObjectShadowResolution(radius, sun.shadowResolutionScale, shadowSettings_)
+                    .innerResolution != 0 ||
+            receivedResolution(row, radius).innerResolution != 0;
+        if (!hasShadow ||
             !MayShowObjectShadow(sun, bounds.origin, bounds.sphereRadius, shadowSettings_, views)) {
             continue;
         }
@@ -162,16 +201,6 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
 
     // 화면 view 묶음만 센다.
     shadows_.droppedObjects += shadows_.groups.IsEmpty() ? dropped : 0u;
-    // CSM이 없는 view(직교, cascade 0)의 물체는 거리와 상관없이 정적 그림자를 따로 받는다.
-    const auto hasCascade = [&](usize viewIndex) noexcept {
-        for (const ShadowViewSetup& setup : shadows_.views) {
-            if (setup.kind == ShadowViewKind::Cascade && setup.viewIndex == viewIndex) {
-                return true;
-            }
-        }
-
-        return false;
-    };
     uint32 made = 0;
     for (const ShadowCandidate& object : objects) {
         const LocalShadowResolution resolution = ComputeObjectShadowResolution(
@@ -179,33 +208,18 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
         const uint32 flags = scene.Flags(object.row);
         const BoxSphereBounds<double>& bounds = scene.WorldBounds(object.row);
         const uint32 number = made++;
-        ShadowViewSetup setup = MakeObjectShadow(
-            sun, lightRow, number, object.row, bounds.origin, bounds.sphereRadius, resolution,
-            (flags & RenderInstanceSelfShadowOnly) != 0, shadowSettings_);
-        setup.forMaskedViews = !WantsOwnShadow(flags);
-        if (auto pushed = PushShadowView(setup, firstView); !pushed) {
-            return pushed;
+        if (resolution.innerResolution != 0) {
+            ShadowViewSetup setup = MakeObjectShadow(
+                sun, lightRow, number, object.row, bounds.origin, bounds.sphereRadius, resolution,
+                (flags & RenderInstanceSelfShadowOnly) != 0, shadowSettings_);
+            setup.forMaskedViews = !WantsOwnShadow(flags);
+            if (auto pushed = PushShadowView(setup, firstView); !pushed) {
+                return pushed;
+            }
         }
 
-        // 물체가 받는 정적 그림자(UE preshadow)다. CSM 안에서는 정적 물체가 CSM에 있다.
-        bool needsPreshadow = false;
-        const bool readsSingleSample = ReadsSingleSampleShadow(scene, object.row, sun);
-        for (usize index = 0; index < viewCount; ++index) {
-            const RenderViewResult& view = views[index];
-            needsPreshadow =
-                needsPreshadow ||
-                (maskedView != nullptr && view.readsStaticShadows && !readsSingleSample &&
-                 (flags & RenderInstanceBakedOccluder) == 0 &&
-                 IsInstanceVisible(bounds, flags, scene.DrawDistance(object.row), view.view) &&
-                 NeedsPreshadow(view.view,
-                                hasCascade(firstView + index) ? fade : ShadowDistanceFade{},
-                                bounds.origin, bounds.sphereRadius));
-        }
-
-        const LocalShadowResolution received = ComputeObjectShadowResolution(
-            object.screenRadius, sun.shadowResolutionScale, shadowSettings_,
-            shadowSettings_.objectPreshadowResolutionFactor);
-        if (!needsPreshadow || received.innerResolution == 0) {
+        const LocalShadowResolution received = receivedResolution(object.row, object.screenRadius);
+        if (received.innerResolution == 0) {
             continue;
         }
 
