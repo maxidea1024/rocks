@@ -45,6 +45,8 @@ constexpr uint32 UvChannels = 2;
 // 슬롯 수가 이보다 많으면 Jolt 메시를 나눈다.
 constexpr usize SlotsBeyondJoltLimit = 33;
 constexpr uint8 MaskSurface = 7;
+// 마스크 색 재질의 반발이다(표면 재질 기본값 0.3과 구별한다 — Plume PUR18 hit 계수).
+constexpr double MaskRestitution = 0.8;
 constexpr float StepSeconds = 1.0f / 60.0f;
 
 AssetId MaterialOf(uint64 number) noexcept {
@@ -109,6 +111,7 @@ SharedPtr<const TriangleMaterialMask> MakeMask(Allocator& allocator, uint32 uvCh
         material.friction = 0.0;
         material.frictionCombineMode = CombineMode::Min;
         material.surfaceType = MaskSurface;
+        material.restitution = MaskRestitution;
         material.source = MaterialOf(ColorNumber + static_cast<uint64>(color));
         mask.Value()->SetMaterial(color, material);
     }
@@ -264,6 +267,10 @@ struct MaskScene {
                 CHECK(found);
                 CHECK(hit.physicalMaterial == MaterialOf(sample.material));
                 CHECK(hit.surfaceType == (sample.material == SurfaceNumber ? 0 : MaskSurface));
+                // hit 계수는 맞은 재질(마스크 색 재질이나 표면 재질)의 값이다.
+                const bool masked = sample.material != SurfaceNumber;
+                CHECK(hit.friction == (masked ? 0.0 : surface.friction));
+                CHECK(hit.restitution == (masked ? MaskRestitution : surface.restitution));
             }
         }
     }

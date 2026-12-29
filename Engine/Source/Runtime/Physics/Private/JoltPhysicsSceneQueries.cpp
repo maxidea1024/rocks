@@ -572,6 +572,8 @@ void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryP
             masked != nullptr ? *masked : PartMaterialAt(part, shape, record.subShape);
         hit.physicalMaterial = material.source;
         hit.surfaceType = material.surfaceType;
+        hit.friction = material.friction;
+        hit.restitution = material.restitution;
     }
 
     if (params.returnFaceIndex) {

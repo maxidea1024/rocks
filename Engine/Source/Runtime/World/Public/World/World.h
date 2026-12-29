@@ -138,6 +138,18 @@ public:
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
 
+    // 매 Tick 프레임 끝에 초기화 차례로 불린다(Docs/Design/EngineRuntime 15.4절 — UE
+    // FWorldDelegates::OnWorldPostActorTick·FinishAsyncTrace 자리). 그 프레임의 모든 tick
+    // phase·엔진 단계·시스템 상태 다시 만들기·파괴 정리 뒤, ScriptFrameEnd 앞이다. pause 중에도,
+    // BeginPlay 전 프레임에도 불린다(판단은 context.paused로). context.phase는 PreRender이고
+    // delta는 그 프레임 값이다. 편집 프레임(UpdateEditorFrame)에는 불리지 않는다.
+    //
+    // 이 안에서는 객체를 만들거나 파괴하지 않는다(그 프레임 정리가 끝났다 — 요청은 다음 프레임
+    // 정리 몫이다). 그 프레임의 장면을 읽고 자기 상태를 마무리하는 자리다(예: Plume 비동기 충돌
+    // 질의를 돌린다 — Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절).
+    virtual void OnFrameEnd(World&, const TickContext&) noexcept {
+    }
+
     // World::RegisterSubsystemTickFunction으로 등록한 Tick 함수 function(0–3)이 그 단계에서 불린다
     // (Docs/Design/EngineRuntime 16.8절 ERD195 — UE World 관리자가 거는 Actor 없는 FTickFunction).
     // context.phase가 등록한 단계다. 등록·해제·켜짐 바꾸기는 이 안에서도 된다(해제·끄기는 남은
@@ -4553,6 +4565,8 @@ private:
     // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
     void RunEditorTickableSubsystems() noexcept;
     void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
+    // 모든 Subsystem의 OnFrameEnd를 초기화 차례로 부른다(Tick 끝 — 15.4절).
+    void RunFrameEndSubsystems(const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.

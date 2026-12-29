@@ -464,16 +464,16 @@ const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
 }
 
 const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
-    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureTickPort>(),
-                                         .memberPinName = "Tick",
-                                         .functions = plume_fixture_ports::TickFunctions,
-                                         .targets = PlumePortTargets::Cpu,
-                                         .upgrade = nullptr,
-                                         .instanceDataSize = PlumeFixtureTickDataSize,
-                                         .runtime = PlumePortRuntimeFlags::PreTick |
-                                                    PlumePortRuntimeFlags::PostTick |
-                                                    PlumePortRuntimeFlags::TickGroups,
-                                         .classFlags = PlumePortClassFlags::None};
+    static const PlumePortClassDesc desc{
+        .objectType = TypeIdOf<PlumeFixtureTickPort>(),
+        .memberPinName = "Tick",
+        .functions = plume_fixture_ports::TickFunctions,
+        .targets = PlumePortTargets::Cpu,
+        .upgrade = nullptr,
+        .instanceDataSize = PlumeFixtureTickDataSize,
+        .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
+                   PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::FrameEnd,
+        .classFlags = PlumePortClassFlags::None};
     return desc;
 }
 

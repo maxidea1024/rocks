@@ -513,4 +513,79 @@ TEST(PlumePortRuntime_PausedAndWarmup) {
     CHECK(Paired(particleLog));
 }
 
+TEST(PlumePortRuntime_FrameEnd) {
+    // 09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절: RunPortFrameEnd는 flag FrameEnd 근원(Tick 포트
+    // — 시스템 1·입자 2)을 인스턴스마다 한 번 부른다. 생성 대기(Tick 전)·일시정지·solo 인스턴스도
+    // 받고, 지운·완료·Disabled 인스턴스는 받지 않는다. 호스트 Tick 안(Busy)이나 전진 안이면
+    // WrongContext이고 부르지 않는다. Scale(FrameEnd 없는 Fixture 포트) 근원이 함께 있어도 Tick
+    // 근원만 받는다.
+    PortScriptEnv env;
+    RuntimeLog systemLog;
+    RuntimeLog particleLog;
+    RuntimeLog scaleLog;
+    LogRuntime system(systemLog, LogSettings());
+    const LogRuntime particle(particleLog, LogSettings());
+    const ScaleRuntime scale(scaleLog, false);
+    {
+        RuntimeScene scene(env);
+        BindingScene(scene);
+        RuntimeRun run(env, scene);
+        auto batch = run.Add(run.Pick(&system, &particle, &scale));
+        REQUIRE(static_cast<bool>(batch));
+        PlumeSystemInstance* first = RuntimeRun::Instance(*batch.Value());
+        PlumeSystemInstance* second = RuntimeRun::Instance(*batch.Value());
+        // 생성 대기 인스턴스 둘도 받는다.
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 2);
+        CHECK(particleLog.frameEnds == 4);
+        run.Tick();
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 4);
+        CHECK(particleLog.frameEnds == 8);
+        // 일시정지 인스턴스도 받는다.
+        REQUIRE(second->SetPaused(true).IsOk());
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 6);
+        CHECK(particleLog.frameEnds == 12);
+        REQUIRE(second->SetPaused(false).IsOk());
+        // solo 묶음의 인스턴스도 받는다.
+        REQUIRE(run.host.SetSolo(*first, true).IsOk());
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 8);
+        REQUIRE(run.host.SetSolo(*first, false).IsOk());
+        // 지운 인스턴스는 데이터가 없어 받지 않는다.
+        REQUIRE(batch.Value()->RemoveInstance(second).IsOk());
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 9);
+        CHECK(particleLog.frameEnds == 18);
+        // 호스트 Tick 안과 전진(AdvanceSimulation — step 사이) 안에서는 WrongContext이고 아무것도
+        // 부르지 않는다.
+        system.ProbeFrameEnd(&run.host);
+        run.Tick();
+        CHECK(systemLog.probeError == ErrorCode::WrongContext);
+        systemLog.probeError = ErrorCode::None;
+        REQUIRE(run.host.AdvanceSimulation(*first, 2, RuntimeDelta).IsOk());
+        system.ProbeFrameEnd(nullptr);
+        CHECK(systemLog.probeError == ErrorCode::WrongContext);
+        CHECK(systemLog.frameEnds == 9);
+        CHECK(particleLog.frameEnds == 18);
+        // 완료(곧바로 비활성)·Disabled 인스턴스는 포트 데이터를 놓아 받지 않는다. 새 인스턴스(생성
+        // 대기)는 받는다.
+        first->Deactivate(true);
+        REQUIRE(first->IsComplete());
+        PlumeSystemInstance* third = RuntimeRun::Instance(*batch.Value());
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 10);
+        CHECK(particleLog.frameEnds == 20);
+        third->SetRequestedExecutionState(PlumeExecutionState::Disabled);
+        REQUIRE(third->IsComplete());
+        REQUIRE(run.host.RunPortFrameEnd().IsOk());
+        CHECK(systemLog.frameEnds == 10);
+        CHECK(particleLog.frameEnds == 20);
+    }
+
+    CHECK(Paired(systemLog));
+    CHECK(Paired(particleLog));
+}
+
 } // namespace rocks::plume_compiler_test::port_runtime_test
