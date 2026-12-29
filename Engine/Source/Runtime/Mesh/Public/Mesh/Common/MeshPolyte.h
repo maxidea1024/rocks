@@ -59,6 +59,8 @@ struct MeshPolyte {
     ROCKS_PROPERTY() uint32 tangentBits = 0;
     ROCKS_PROPERTY() uint32 texCoordChannels = 0;
     ROCKS_PROPERTY() bool colors = false;
+    // voxel cluster가 하나라도 있다(Docs/Design/Polyte 10장).
+    ROCKS_PROPERTY() bool voxels = false;
     // cluster가 쓰는 섹션 번호는 renderData LOD 0의 섹션 번호다. 수도 같다.
     ROCKS_PROPERTY() uint32 sectionCount = 0;
     ROCKS_PROPERTY() uint32 rootPageCount = 0;

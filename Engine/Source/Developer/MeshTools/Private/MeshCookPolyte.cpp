@@ -23,7 +23,7 @@ namespace mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"MeshCookPolyte"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 5;
+constexpr uint32 PolyteHeaderVersion = 6;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
 // 변위를 끝까지 나누지 못한 경고의 setting이다(앞 번호는 MeshDisplacementInput.cpp가 쓴다).
@@ -48,6 +48,7 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.tangentBits = from.tangentBits;
     to.texCoordChannels = from.texCoordChannels;
     to.colors = from.colors;
+    to.voxels = from.voxels;
     to.sectionCount = from.sectionCount;
     to.rootPageCount = from.rootPageCount;
     to.partCount = from.partCount;
@@ -81,6 +82,7 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(shape.tangentBits);
     writer.WriteU32LE(shape.texCoordChannels);
     writer.WriteU8(shape.colors ? 1 : 0);
+    writer.WriteU8(shape.voxels ? 1 : 0);
     writer.WriteU32LE(shape.sectionCount);
     writer.WriteU32LE(shape.rootPageCount);
     writer.WriteU32LE(shape.partCount);
@@ -135,6 +137,7 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     shape.tangentBits = reader.ReadU32LE();
     shape.texCoordChannels = reader.ReadU32LE();
     shape.colors = ReadFlag(reader, valid);
+    shape.voxels = ReadFlag(reader, valid);
     shape.sectionCount = reader.ReadU32LE();
     shape.rootPageCount = reader.ReadU32LE();
     shape.partCount = reader.ReadU32LE();
@@ -478,6 +481,7 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.tangentBits = encoded.tangentBits;
     shape.texCoordChannels = encoded.format.texCoordChannels;
     shape.colors = encoded.format.colors;
+    shape.voxels = encoded.voxels;
     shape.sectionCount = sectionCount;
     shape.rootPageCount = counts.rootPages;
     shape.partCount = counts.parts;

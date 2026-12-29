@@ -186,11 +186,11 @@ UE는 절단면에 든 brick마다 삼각형 하나를 놓아 대체 메시를 �
 
 ### 10.6.1 culling
 
-계층과 cluster 시험은 그대로다. cluster 머리의 word 0을 하나 더 읽어 voxel이면 voxel 목록에 넣는다.
+계층과 cluster 시험은 그대로다. cluster 머리의 word 0을 하나 더 읽어, 하드웨어로 그릴 voxel이면 voxel 목록에도 넣는다. 삼각형 수의 통계에는 voxel cluster를 세지 않는다.
 
 **휘는 메시.** 스플라인 메시의 brick은 가운데 자리의 곡선 단면으로 구한 affine 변환 하나로 옮긴다. 단면의 두 축과 원점은 brick 가운데 자리의 것을 쓰고, 진행 축은 brick 양 끝 단면의 자리를 이은 벡터를 길이로 나눈 것이다. 가운데의 접선을 쓰면 휜 자리에서 이웃한 brick의 끝이 벌어진다. 스킨의 "brick마다 본 하나"와 같은 방식이다. voxel이 한 픽셀쯤일 때 brick은 네 픽셀쯤이라 휨의 오차가 보이지 않는다. page가 아직 올라오지 않아 거친 voxel을 가까이서 그릴 때도 빈자리 없이 대략의 모양이 나온다. UE는 culling 상자만 휘고 brick은 곧은 자리에 그린다(PYD77).
 
-**voxel이 있는 메시.** `PolyteMeshes`의 형식에 bit 하나(`PolyteMeshVoxelsShift` 19)를 두고, CPU의 메시 기록도 같은 값을 갖는다. 아래의 voxel 그리기와 목록의 칸은 후보에 이런 메시가 있는 view에서만 만든다. voxel을 쓰지 않는 장면은 새 비용이 없다.
+**voxel이 있는 메시.** 메시의 렌더 자료(`RenderMeshPolyteDesc::voxels`)가 voxel cluster를 가졌는지를 담는다. 아래의 voxel 그리기와 목록의 칸은 그릴 수 있는 메시 가운데 하나라도 가졌을 때만 만든다(`PolyteBinding::hasVoxels`). GPU의 메시 표에는 두지 않는다. 셰이더는 cluster 머리를 보므로 읽을 곳이 없다. voxel을 쓰지 않는 장면은 새 비용이 없다.
 
 CPU 참조(`PolyteCullReference`)도 voxel cluster와 휜 상자를 같은 규칙으로 본다.
 
@@ -199,7 +199,7 @@ CPU 참조(`PolyteCullReference`)도 voxel cluster와 휜 상자를 같은 규�
 보이는 cluster 목록은 지금 양 끝에서 쓴다(앞은 소프트웨어, 뒤는 하드웨어). voxel은 셰이더가 다르므로 따로 모아야 간접 그리기 하나로 그릴 수 있다. visibility 코드가 보이는 목록의 번호라서 목록 자체는 하나여야 한다.
 
 - 보이는 cluster는 지금처럼 앞이나 뒤에 넣는다. 소프트웨어 래스터는 그룹 하나가 cluster 하나이므로, 같은 셰이더가 머리의 `PolyteVoxels`를 보고 brick 길로 간다. 목록을 나누지 않는다.
-- 하드웨어 쪽 voxel cluster는 뒤쪽 목록에 넣고, 그 번호를 **voxel 그리기 목록**에도 적는다. voxel 그리기는 그 목록으로 간접 그리기 하나를 한다. 삼각형 하드웨어 셰이더는 voxel cluster의 정점을 NaN으로 버린다(드물다). 카운터 둘(`PolyteStateHardwareVoxels`와 Post가 시작할 때의 값)과 간접 그리기 인자 하나를 더하고, 목록은 보이는 목록 버퍼 뒤에 이어 붙인다. Vulkan의 raw 버퍼 상한 넷을 넘지 않는다. 보이는 cluster 하나의 자리가 12 byte에서 16 byte가 되므로 장치의 버퍼 한도로 용량을 구하는 식도 16으로 나눈다.
+- 하드웨어 쪽 voxel cluster는 뒤쪽 목록에 넣고, 그 번호를 **voxel 그리기 목록**에도 적는다. voxel 그리기는 그 목록으로 간접 그리기 하나를 한다. 삼각형 하드웨어 셰이더는 voxel cluster의 정점을 NaN으로 버린다(드물다). 카운터 둘(`PolyteStateHardwareVoxels`와 Post가 시작할 때의 값)과 간접 그리기 인자 하나를 더하고, 목록은 보이는 목록 버퍼 뒤에 이어 붙인다. Vulkan의 raw 버퍼 상한 넷을 넘지 않는다. voxel을 가진 메시가 하나라도 그릴 수 있으면 보이는 cluster 하나의 자리가 12 byte에서 16 byte가 되므로, 그때는 장치의 버퍼 한도로 용량을 구하는 식도 16으로 나눈다.
 - 소프트웨어로 보내는 조건은 삼각형과 같은 식이다: 가까운 평면에 걸치지 않고, 투영한 brick 대각선이 `render.polyte.min_pixels_per_edge_hw`(기본 32)보다 작다. 그래서 brick의 화면 사각형은 한 변이 그 값 + 2픽셀 안이다.
 
 알맞은 거리에서는 voxel 하나가 약 한 픽셀이므로 거의 모두 소프트웨어다. 하드웨어 길은 page가 덜 올라온 순간, `max_pixels_per_edge`를 키운 설정, 카메라가 상자 안인 경우에 쓴다. UE는 compute만 있고 30픽셀에서 사각형을 잘라, 이런 경우 brick의 일부가 빠진다.

@@ -51,6 +51,7 @@ render::RenderMeshPolyteDesc StreamedMesh::Desc(render::RenderStreamSource* sour
     desc.tangentBits = encoded.tangentBits;
     desc.texCoordChannels = encoded.format.texCoordChannels;
     desc.colors = encoded.format.colors;
+    desc.voxels = encoded.voxels;
     desc.tables = Span<const uint8>(reinterpret_cast<const uint8*>(tables.Data()),
                                     tables.Size() * sizeof(uint32));
     desc.pageBytes = pageBytes.View();

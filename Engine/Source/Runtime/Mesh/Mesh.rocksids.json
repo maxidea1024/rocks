@@ -1173,6 +1173,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshPolyte::voxels",
+      "id": "1ba48c6192d34b0ca2f77c0c0242eebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshReductionSettings::baseLod",
       "id": "b13a6b9643354436960f02389495edb2",
       "aliases": [],

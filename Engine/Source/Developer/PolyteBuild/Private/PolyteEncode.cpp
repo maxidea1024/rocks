@@ -184,6 +184,11 @@ private:
 
         out_.repeatedVertices = stored > vertices ? static_cast<uint32>(stored - vertices) : 0;
         out_.clusterCount = static_cast<uint32>(pieces_.Size());
+        out_.voxels = false;
+        for (const PolyteCluster& cluster : dag_.set.clusters) {
+            out_.voxels = out_.voxels || cluster.IsVoxels();
+        }
+
         return Result<void>::Success();
     }
 

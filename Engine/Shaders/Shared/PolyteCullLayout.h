@@ -71,6 +71,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteMaxCullViews = 4096u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemViewMask = PolyteMaxCullViews - 1u;
 // 보이는 cluster를 하드웨어로 그린다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemHardware = 1u << 31u;
+// 하드웨어로 그릴 voxel cluster의 목록(Docs/Design/Polyte 10.6.2절)이다. 보이는 cluster 목록 뒤에 이어지며
+// 항목은 그 목록의 번호다. voxel을 가진 메시가 없으면 자리가 없다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteVoxelDrawWords = 1u;
 
 // ---- 카운터(PolyteState): uint 칸 ----
 // 세 목록의 양 끝에 넣으려 한 항목의 합이다. 용량을 넘을 수 있다.
@@ -96,7 +99,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelEnd = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateInstances = 14u;
 // 머티리얼 래스터의 목록 하나에 넣으려 한 항목 수다(Main과 Post 가운데 큰 값). 용량을 넘을 수 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateMaterialClusters = 15u;
-// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계). 2^32를 넘으면 처음으로
+// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계, voxel cluster는 0). 2^32를 넘으면 처음으로
 // 돌아간다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateSoftwareTriangles = 16u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareTriangles = 17u;
@@ -104,7 +107,10 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareTriangles = 17u;
 // 수다(Main과 Post 가운데 큰 값 — 9.4절). 용량을 넘을 수 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStatePatches = 18u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateMicroTriangles = 19u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 20u;
+// 하드웨어로 그릴 voxel cluster의 목록에 넣은 수와 Post가 시작할 때의 값이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareVoxels = 20u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainHardwareVoxels = 21u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 22u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -117,7 +123,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count ==
                                PolyteViewCullCameras + PolyteViewCullCameraLimit,
                            "the distance cameras are the last rows of a view");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateMicroTriangles < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateMainHardwareVoxels < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT
