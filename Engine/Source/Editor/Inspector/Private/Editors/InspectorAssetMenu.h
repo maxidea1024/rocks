@@ -38,6 +38,11 @@ public:
     virtual ~InspectorAssetValue() noexcept = default;
 
     virtual Current Read() const noexcept = 0;
+    // 값이 비었을 때 대신 쓰이는 에셋이다(InspectorAssetEntryArgs::fallback). 없으면 null이다.
+    virtual AssetId Fallback() const noexcept {
+        return {};
+    }
+
     // 읽기 전용이면 고르기·붙여넣기·비우기가 꺼진다(찾아가기는 둔다).
     virtual bool IsReadOnly() const noexcept = 0;
     // "None"·Clear가 있는지다.
@@ -113,9 +118,11 @@ public:
         value_->Warn(action, error);
     }
 
-    // 콤보 글이다: 에셋 이름, 빈 값 "None", 대상마다 다르면 "Multiple Values", 색인에 없으면
-    // "Missing Asset".
+    // 콤보 글이다: 에셋 이름, 빈 값 "None"(대신 쓰이는 에셋이 있으면 그 이름), 대상마다 다르면
+    // "Multiple Values", 색인에 없으면 "Missing Asset".
     Text Label() const noexcept;
+    // 값이 비어 Label이 대신 쓰이는 에셋의 이름인지다. 콤보가 흐리게 보인다.
+    bool ShowsFallback() const noexcept;
 
     // Current Asset 묶음(UE 순서 Edit·Copy·Paste·Clear)이다. Can*이 거짓이면 항목을 끈다(Edit는
     // 값이 없으면 항목도 없다 — UE와 같다).

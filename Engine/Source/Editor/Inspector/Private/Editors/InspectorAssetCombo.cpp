@@ -3,6 +3,7 @@
 #include "../InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/ColorRef.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -64,6 +65,7 @@ Result<void> InspectorAssetCombo::Initialize() noexcept {
         return ready;
     }
 
+    SyncColor();
     return Construct({.content = label_,
                       .makeMenu = MenuFactory::CreateRaw(this, &InspectorAssetCombo::MakeMenu),
                       // Browse 선택기의 검색 칸으로 초점을 옮긴다(UE bFocusSearchBoxWhenOpened).
@@ -75,7 +77,13 @@ Result<void> InspectorAssetCombo::Refresh() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    SyncColor();
     return ui::BindPlainLabel(*label_, shaper_, menu_->Label(), fontSize_);
+}
+
+void InspectorAssetCombo::SyncColor() noexcept {
+    label_->SetColor(ui::ColorRef{menu_->ShowsFallback() ? ui::ColorSource::SubduedForeground
+                                                         : ui::ColorSource::Foreground});
 }
 
 Result<SharedPtr<ui::Element>> InspectorAssetCombo::MakeMenu() noexcept {

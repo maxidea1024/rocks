@@ -562,6 +562,33 @@ TEST(InspectorAssetEntry_PickAndClear) {
           ErrorCode::InvalidArgument);
 }
 
+// 값이 비면 대신 쓰이는 에셋의 이름을 보인다. 값이 아니므로 비우거나 복사하거나 찾아갈 수 없다.
+TEST(InspectorAssetEntry_Fallback) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    AssetId value{};
+    AssetId fallback = FixedId(AxleId);
+    auto made = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda(
+             [&value](AssetId asset) noexcept { value = asset; }),
+         .fallback =
+             Delegate<AssetId()>::CreateLambda([&fallback]() noexcept { return fallback; })});
+    REQUIRE(made.IsOk());
+    InspectorAssetMenu& menu = *made.Value()->Menu();
+    CHECK(LabelIs(menu, StringView("Axle")) && menu.ShowsFallback());
+    CHECK(!menu.HasValue() && !menu.CanClear() && !menu.CanCopy() && !menu.CanBrowse());
+    // 같은 에셋이라도 고르면 값이다.
+    menu.Pick(FixedId(AxleId));
+    CHECK(value == FixedId(AxleId) && !menu.ShowsFallback() && menu.CanBrowse());
+    menu.Clear();
+    CHECK(value.IsNull() && menu.ShowsFallback());
+    fallback = AssetId{};
+    CHECK(LabelIs(menu, StringView("None")) && !menu.ShowsFallback());
+}
+
 // accepts가 거른 에셋은 고르거나 붙일 수 없고, 이미 정한 값은 그대로 보인다.
 TEST(InspectorAssetEntry_AcceptsOnPasteAndUseSelected) {
     Scene scene;
