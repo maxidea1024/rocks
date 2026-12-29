@@ -2231,6 +2231,11 @@ TEST(ToolElements_PropertyGridNameWarningWraps) {
     const Geometry& row = shadow->GetGeometry();
     CHECK(label.size.y + 0.01f >= warning->ComputeDesiredSize(1).y);
     CHECK(label.render.Apply({}).y + label.size.y <= row.render.Apply({}).y + row.size.y);
+    // 여러 줄이 된 이름 칸의 글은 행의 위아래 경계에 닿지 않는다.
+    const TextLabel* name = FindGridLabel(*shadow, "Cast Shadow");
+    REQUIRE(name);
+    CHECK(name->GetGeometry().render.Apply({}).y >= row.render.Apply({}).y + 4);
+    CHECK(label.render.Apply({}).y + label.size.y + 4 <= row.render.Apply({}).y + row.size.y);
 
     bench.source.warningText = "Needs a light";
     REQUIRE(grid.Refresh());

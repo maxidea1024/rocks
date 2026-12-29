@@ -37,6 +37,8 @@ constexpr usize ValueSlot = 1;
 constexpr Vec2 RowIconSize{12, 12};
 // 이름 아래 경고의 표지와 글 사이다.
 constexpr float NameWarningGap = 4;
+// 경고로 이름 칸이 행보다 높아질 때 글이 행 경계에 닿지 않게 하는 위아래 여백이다.
+constexpr float NameWarningPadding = 4;
 // 비활성 이름·값의 흐림이다(UE 비활성 전경 — 편집 조건 끔·enabled 거짓).
 constexpr float DisabledOpacity = 0.45f;
 
@@ -266,7 +268,9 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
         return Result<SharedPtr<Element>>::Failure(lines.Error());
     }
 
-    auto built = lines.Value()->TryAddSlot(label.Value(), {});
+    const bool hasWarning = HasGridText(item.nameWarning);
+    auto built =
+        lines.Value()->TryAddSlot(label.Value(), {.before = hasWarning ? NameWarningPadding : 0});
     if (built && HasGridText(item.nameNote)) {
         auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text,
                                   Typeface::Regular, ColorRef{ColorSource::SubduedForeground});
@@ -278,13 +282,13 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
         built = lines.Value()->TryAddSlot(note.Value(), {});
     }
 
-    if (built && HasGridText(item.nameWarning)) {
+    if (built && hasWarning) {
         auto warning = MakeNameWarning(grid, item);
         if (!warning) {
             return warning;
         }
 
-        built = lines.Value()->TryAddSlot(warning.Value(), {});
+        built = lines.Value()->TryAddSlot(warning.Value(), {.after = NameWarningPadding});
     }
 
     return built ? Result<SharedPtr<Element>>::Success(lines.Value())
