@@ -4,6 +4,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectSlotHold.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -1283,6 +1285,73 @@ TEST(ExternalLifecycle_EditorWorldConstructs) {
     CHECK(!Logged('a', 'C') && !Logged('c', 'C'));
     CHECK(Logged('a', 'A') && Logged('c', 'A'));
     REQUIRE(game.world->Shutdown());
+}
+
+// 값을 읽어 만든 Component는 생성 초기화를 받지 않는다: 바깥에서 만들어 넣은 것(Docs/Design/
+// RocksStrata/62-ComponentDuplicate.ko.md 62.3절)과 스냅샷에서 되살린 것이다. 클래스 Tick 기본값도
+// 다시 쓰지 않는다.
+TEST(ExternalLifecycle_ReadComponentsAreNotConstructed) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(actor);
+    ResetLog();
+
+    RootRef<Object> held[2];
+    {
+        auto permit = world.BeginExternalCreation();
+        REQUIRE(permit);
+        auto context = permit.Value().CreateContext(fixture.allocator);
+        REQUIRE(context);
+        nextTag = 'c';
+        auto first = context.Value()->Create<Component>(KindId(Kind::ComponentConstruct),
+                                                        actor.Value(), "Read_0");
+        auto second = context.Value()->Create<Component>(KindId(Kind::ComponentDefaults),
+                                                         actor.Value(), "Read_1");
+        REQUIRE(first && second);
+        const ObjectHandle roots[] = {first.Value(), second.Value()};
+        REQUIRE(context.Value()->Commit(roots, held));
+    }
+
+    const ObjectHandle adopted[] = {held[0].Handle(), held[1].Handle()};
+    REQUIRE(world.AdoptComponents(actor.Value(), held));
+    REQUIRE(world.FinishAddingComponent(adopted[0]));
+    REQUIRE(world.FinishAddingComponent(adopted[1]));
+    CHECK(!AnyPathLogged());
+    auto priority = world.With<LifeComponent>(
+        adopted[1], [](LifeComponent& value) noexcept { return value.Ticks().priority; });
+    CHECK(priority && priority.Value() == 0);
+    auto added = fixture.AddComponent(actor.Value(), Kind::ComponentDefaults, 'd');
+    REQUIRE(added);
+    priority = world.With<LifeComponent>(
+        added.Value(), [](LifeComponent& value) noexcept { return value.Ticks().priority; });
+    CHECK(priority && priority.Value() == -2);
+
+    // 삭제와 undo다.
+    Array<uint8> snapshot(fixture.allocator);
+    {
+        ObjectGraphSaveOptions options;
+        options.writeNodeTable = true;
+        options.unsaveable = UnsaveablePolicy::Keep;
+        const ObjectHandle nodes[] = {adopted[0]};
+        auto saved =
+            SaveObjectGraphSet(fixture.allocator, world.Objects(), world.Access(), nodes, options);
+        REQUIRE(saved && snapshot.TryAppend(saved.Value().Bytes()));
+    }
+
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyComponent(adopted[0], hold));
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    ResetLog();
+    auto restored = world.RestoreComponent(actor.Value(), snapshot.View(), {}, hold, 0);
+    REQUIRE(restored);
+    CHECK(restored.Value() == adopted[0]);
+    CHECK(!AnyPathLogged());
+    hold.Release();
+    REQUIRE(world.Shutdown());
 }
 
 // 편집 World Construct의 Faulted는 그 만들기의 실패다(DependencyFailed): Spawn은 Actor가 없어지고,

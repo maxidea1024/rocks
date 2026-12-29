@@ -3175,6 +3175,56 @@ public:
     // Component가 파괴 대기면 InvalidArgument.
     Result<void> FinishAddingComponent(ObjectHandle component) noexcept;
 
+    // actor에 더할 Component의 이름을 짓는다: AddComponent와 같은 `<타입 도구 이름>_<n>`이고 번호도
+    // 이어 쓴다. actor 아래에 있는 이름과 used에 든 이름은 건너뛴다(ASCII 대소문자 무시). 그래프로
+    // Component 여럿을 만들 때 앞에서 지은 이름을 used로 준다(Docs/Design/RocksStrata/
+    // 62-ComponentDuplicate.ko.md 62.3절). 게임 스레드 전용이다.
+    //
+    // 사용 예:
+    //   String name(allocator);
+    //   auto made = world.MakeComponentName(actor, type, names.View(), name); //
+    //   "HealthComponent_2"
+    //
+    // 오류: 모르는 actor StaleHandle, 등록되지 않은 type NotFound, 할당 실패 OutOfMemory.
+    Result<void> MakeComponentName(ObjectHandle actor, TypeId type, Span<const String> used,
+                                   String& out) noexcept;
+
+    // 바깥 생성 허가(BeginExternalCreation)의 문맥으로 만들어 공개한 Component들을 actor의 목록
+    // 끝에 차례로 넣는다(Docs/Design/RocksStrata/62-ComponentDuplicate.ko.md 62.3절 — 복제). 편집
+    // World 전용이다. 넣은 것은 AddComponentDeferred가 돌려준 것과 같은 상태다: hook을 부르지
+    // 않았고 하나씩 FinishAddingComponent로 끝낸다. 저장된 부착 부모와 socket은 비우므로 부르는
+    // 쪽이 붙인다. 값은 이미 읽은 것으로 본다(클래스 Tick 기본값을 다시 쓰지 않고, 외부 instance의
+    // 생성 초기화를 부르지 않는다). 타입 규칙은 모두 넣은 뒤 본다.
+    //
+    // components의 Outer는 actor이고 어느 World에도 들지 않은 것이어야 한다. 늘 소비한다: 오류면
+    // 모두 파괴 요청하고 actor는 그대로다.
+    //
+    // 사용 예:
+    //   ...  // stage.CreateObjects(transaction, actor) → ApplyFields → PrepareComponentCluster →
+    //   Commit if (auto adopted = world.AdoptComponents(actor, held.View()); adopted) {
+    //       (void)world.FinishAddingComponent(made);
+    //   }
+    //
+    // 오류: 초기화 전 InvalidArgument·종료 이후 ShuttingDown, 편집 World가 아님·기록하는 에디터
+    // 버튼 안 Unsupported, hook 안 Busy, 모르는 actor StaleHandle·파괴 대기 Destroyed, 빈
+    // 목록·null·겹침· 다른 Outer·이미 World에 든 것 InvalidArgument, Component가 아님 TypeMismatch,
+    // 타입 규칙 위반(그 오류), 할당 실패 OutOfMemory.
+    Result<void> AdoptComponents(ObjectHandle actor, Span<RootRef<Object>> components) noexcept;
+
+    // 열린 생성 문맥의 components를 actor가 든 Level 클러스터에 가입시킨다(Commit 전). Component만
+    // 준다. 그 아래 하위 객체는 가입하지 않는다(PrepareActorCluster와 같은 까닭). null은 건너뛴다.
+    // actor가 가입하지 않았으면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   if (auto joined = world.PrepareComponentCluster(transaction, actor, made.View()); !joined)
+    //   {
+    //       return joined;
+    //   }
+    //
+    // 오류: 모르는 actor StaleHandle, ConstructionContext::JoinCluster의 오류.
+    Result<void> PrepareComponentCluster(ConstructionContext& transaction, ObjectHandle actor,
+                                         Span<const ObjectHandle> components) const noexcept;
+
     // 아직 진행하지 않은 component를, 소유 Actor의 FinishSpawning이 함께 끝내지 않게 한다.
     // FinishAddingComponent를 부르면 풀린다. 복제 계층이 붙을 곳을 기다리는 component에 쓴다. 푸는
     // 것을 잊으면 등록하지 않은 채 남는다. 오류: 이 World에 없는 handle이면 StaleHandle, 이미
@@ -4303,6 +4353,8 @@ private:
     void DestroySystemStates(Component& component) noexcept;
     // 다시 만들 표시가 있는 Component의 시스템 상태를 다시 만든다(PreRender 단계 끝).
     void FlushSystemStateUpdates() noexcept;
+    // AdoptComponents가 받을 수 있는 component인지 본다(바꾸지 않는다).
+    Result<void> CheckAdoptedComponent(ObjectHandle actor, ObjectHandle component) noexcept;
     // AddComponent의 타입 규칙·EditorOnly 검사다(등록 전).
     Result<void> CheckComponentRules(ObjectHandle actor, ObjectHandle component) noexcept;
     // 레코드에 든 actor의 모든 Component에 같은 검사를 한 번에 한다(묶음 편입 — Component마다
@@ -4339,7 +4391,9 @@ private:
     // 아래 이름이 비어 있는 첫 수이고, n + 1을 다음 번호로 남긴다(Docs/Design/Prefab 10.7절 — UE
     // MakeUniqueObjectName의 Outer·클래스별 번호). 번호 칸을 늘리지 못하면 OutOfMemory, 타입 조회·
     // IsNameTaken 오류는 그대로 돌려준다.
-    Result<usize> ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out) noexcept;
+    // used에 든 이름은 쓰지 않는다.
+    Result<usize> ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out,
+                                       Span<const String> used = {}) noexcept;
 
     // --- Actor 묶음 편입(WorldLevelAdoption.cpp — detail::ActorBatch 주석) ---
 
