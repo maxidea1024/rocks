@@ -82,6 +82,16 @@ bool IsValidLocalBounds(const RenderLocalBounds& bounds) noexcept {
            IsFiniteDistance(bounds.sphereRadius);
 }
 
+bool Contains(Span<const RenderMaterialId> materials, RenderMaterialId wanted) noexcept {
+    for (const RenderMaterialId material : materials) {
+        if (material == wanted) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 아래 둘은 용량을 먼저 확보한 배열만 부른다(실패하지 않는다 — Reserve).
 template <typename T>
 void ResizeReserved(Array<T>& values, usize size) noexcept {
@@ -185,17 +195,17 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
       materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
-      freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
-      groupsMovedThis_(allocator), groupsMovedLast_(allocator), splines_(allocator),
-      splinesMovedThis_(allocator), splinesMovedLast_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
-      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
-      virtualTexturePreloads_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator),
-      volumeLightmaps_(allocator), lightmapTexels_(allocator) {
+      rows_(allocator), rowLods_(allocator), instanceLods_(allocator), kind_(allocator),
+      skins_(allocator), skinSlot_(allocator), freeSkinSlots_(allocator), cloths_(allocator),
+      groups_(allocator), groupsMovedThis_(allocator), groupsMovedLast_(allocator),
+      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
+      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
+      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), terrains_(allocator),
+      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -387,6 +397,14 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto grown = virtualTextureRows_.Reserve(changes, rows); !grown) {
+        return grown;
+    }
+
+    if (auto grown = instanceLods_.Reserve(changes, rows); !grown) {
+        return grown;
+    }
+
+    if (auto grown = ReserveRowLods(changes, rows); !grown) {
         return grown;
     }
 
@@ -822,7 +840,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         shapeFrame_[row] = frame;
     }
 
-    ApplyInstanceLods(changes, meshes, materials);
+    ApplyInstanceLods(changes, meshes, materials, frame);
 
     // 머티리얼 배정이다(23.4절 순서 8 — 인스턴스 제거·추가 뒤, 머티리얼 제거 앞).
     for (const RenderMaterialAssignment& assignment : changes.materialAssignments) {
@@ -937,18 +955,10 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
         }
 
         RenderMaterialChange change =
-            all ? RenderMaterialChange::Structure : RenderMaterialChange::None;
-        const RowSections& sections = rows_[row];
-        for (usize section = 0;
-             change != RenderMaterialChange::Structure && section < sections.materials.Size();
-             ++section) {
-            const RenderMaterialChange own = materials.ChangeOf(sections.materials[section]);
-            const RenderMaterialChange substitute =
-                sections.states[section].verdict == RenderMaterialVerdict::Skip
-                    ? defaultChange
-                    : RenderMaterialChange::None;
-            const RenderMaterialChange larger = own > substitute ? own : substitute;
-            change = larger > change ? larger : change;
+            all ? RenderMaterialChange::Structure : ChangeOf(rows_[row], materials, defaultChange);
+        for (const RowSections& lod : CoarserLods(row)) {
+            const RenderMaterialChange coarser = ChangeOf(lod, materials, defaultChange);
+            change = coarser > change ? coarser : change;
         }
 
         if (change == RenderMaterialChange::None) {
@@ -1451,14 +1461,117 @@ void RenderScene::SettleSplineMeshes(uint64 frame) noexcept {
 }
 
 bool RenderScene::DepthUsesMaterial(uint32 row) const noexcept {
-    for (const DrawItemKey& item : rows_[row].items) {
-        if (item.pass == MeshPass::ShadowMaterial || item.pass == MeshPass::MaterialDepth ||
-            item.pass == MeshPass::Translucent) {
-            return true;
+    for (uint32 order = 0; order < DrawLodCount(row); ++order) {
+        for (const DrawItemKey& item : LodDrawItems(row, order)) {
+            if (item.pass == MeshPass::ShadowMaterial || item.pass == MeshPass::MaterialDepth ||
+                item.pass == MeshPass::Translucent) {
+                return true;
+            }
         }
     }
 
     return false;
+}
+
+bool RenderScene::SelectsInstanceLods(uint32 row) const noexcept {
+    const RenderInstanceGroup* const group = InstanceGroup(row);
+    if (group == nullptr || CoarserLods(row).IsEmpty() ||
+        group->Values().lodSelection == RenderInstanceLodSelection::Fixed) {
+        return false;
+    }
+
+    // 섹션 번호는 LOD마다 뜻이 다르다(55.6절).
+    for (const SectionState& state : rows_[row].states) {
+        if ((state.flags & RenderSectionStateMask) != 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> RenderScene::ReserveRowLods(const SceneChangeList& changes, usize rowCount) noexcept {
+    for (const RenderInstanceLods& update : changes.instanceLods) {
+        const uint32 row = update.id.slot.index;
+        if (update.lods.Size() < 2 || update.lods.Size() > RenderMaxInstanceLods ||
+            update.id.IsNull() || row >= rowCount || !groups_[row]) {
+            continue;
+        }
+
+        if (rowLods_.Size() < rowCount) {
+            if (auto grown = rowLods_.TryResize(rowCount); !grown) {
+                return grown;
+            }
+        }
+
+        if (!rowLods_[row]) {
+            auto created = UniquePtr<RowLods>::TryMake(*allocator_, *allocator_);
+            if (!created) {
+                return Result<void>::Failure(created.Error());
+            }
+
+            rowLods_[row] = Move(created.Value());
+        }
+
+        Array<RowSections>& lods = rowLods_[row]->lods;
+        for (usize index = 0; index + 1 < update.lods.Size(); ++index) {
+            if (index == lods.Size()) {
+                if (auto grown = lods.TryEmplaceBack(*allocator_); !grown) {
+                    return Result<void>::Failure(grown.Error());
+                }
+            }
+
+            const usize sections = update.lods[index + 1].sectionMaterials.Size();
+            Result<void> grown = lods[index].materials.TryEnsureCapacity(sections);
+            if (grown) {
+                grown = lods[index].states.TryEnsureCapacity(sections);
+            }
+
+            if (grown) {
+                grown = lods[index].items.TryEnsureCapacity(sections * DrawItemsPerSection);
+            }
+
+            if (!grown) {
+                return grown;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderScene::ResetRowLods(uint32 row, const RenderMeshTable& meshes) noexcept {
+    if (row >= rowLods_.Size() || !rowLods_[row]) {
+        return;
+    }
+
+    for (RowSections& sections : CoarserLods(row)) {
+        DropSectionCounts(sections);
+        sections.materials.Clear();
+        sections.states.Clear();
+        sections.items.Clear();
+    }
+
+    RowLods& held = *rowLods_[row];
+    held.count = 0;
+    const Span<const SceneInstanceLod> lods = instanceLods_.Lods(row);
+    if (InstanceGroup(row) == nullptr || lods.Size() < 2 || lods[0].mesh != mesh_[row]) {
+        return;
+    }
+
+    held.count = static_cast<uint32>(lods.Size() - 1);
+    for (usize index = 0; index < held.count; ++index) {
+        const SceneInstanceLod& lod = lods[index + 1];
+        // 사용자를 센 메시라 살아 있다.
+        const RenderMesh& mesh = *meshes.Find(lod.mesh);
+        RowSections& sections = held.lods[index];
+        (void)sections.materials.TryAppend(instanceLods_.Materials(row, lod));
+        for (const RenderMeshSection& section : mesh.sections) {
+            SectionState state{RenderMaterialVerdict::Draw, RenderMaterialReason::None};
+            state.flags = section.disabled ? SectionDisabledByMesh : uint8{0};
+            (void)sections.states.TryPushBack(state);
+        }
+    }
 }
 
 void RenderScene::ResetCloth(uint32 row) noexcept {
@@ -1639,6 +1752,8 @@ Result<void> RenderScene::SetParticleDraws(Span<const ParticleRowDraws> draws,
             draw.worldOffsetActive != sections.worldOffsetActive) {
             sections.worldOffsetActive = draw.worldOffsetActive;
             sections.worldOffsetExtent = extent;
+            sections.firstLodWorldOffsetActive = draw.worldOffsetActive;
+            sections.firstLodWorldOffsetExtent = extent;
             UpdatePaddedBounds(draw.row);
             MarkShapeDirty(draw.row, frame);
         }
@@ -1715,29 +1830,82 @@ graphics::CullMode RenderScene::ObjectCull(uint32 row) const noexcept {
     return isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
 }
 
-bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
-    RowSections& sections = rows_[row];
-    ++sections.materialStamp;
-    MarkSectionsChanged(row);
+RenderMaterialChange RenderScene::ChangeOf(const RowSections& sections,
+                                           const RenderMaterialTable& materials,
+                                           RenderMaterialChange defaultChange) noexcept {
+    RenderMaterialChange change = RenderMaterialChange::None;
+    for (usize section = 0;
+         change != RenderMaterialChange::Structure && section < sections.materials.Size();
+         ++section) {
+        const RenderMaterialChange own = materials.ChangeOf(sections.materials[section]);
+        const RenderMaterialChange substitute =
+            sections.states[section].verdict == RenderMaterialVerdict::Skip
+                ? defaultChange
+                : RenderMaterialChange::None;
+        const RenderMaterialChange larger = own > substitute ? own : substitute;
+        change = larger > change ? larger : change;
+    }
+
+    return change;
+}
+
+void RenderScene::DropSectionCounts(RowSections& sections) noexcept {
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;
     sections.waiting = 0;
     skySections_ -= sections.sky;
     sections.sky = 0;
-    // 그리는 모든 section의 켜진 WPO와 최대 변위다(UE bAnyMaterialHasWorldPositionOffset·
-    // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
-    bool worldOffsetActive = false;
-    sections.pixelAnimation = false;
-    // 거리장 구성이다(37.5b절 1).
-    bool opaqueSection = false;
-    bool excludedSection = false;
-    // 모든 section을 불투명이나 마스크로 그릴 수 있어야 Polyte로 그린다(UE
-    // Nanite::IsSupportedMaterial — 한 section이라도 아니면 인스턴스 전체가 대체 메시다).
-    bool polyteSupported = sections.materials.Size() != 0;
-    bool maskedSection = false;
-    float worldOffsetExtent = 0.0f;
-    float displacementReach = 0.0f;
+}
+
+void RenderScene::ReportSectionChoice(uint32 row, uint32 order, uint32 section,
+                                      const SectionState& state,
+                                      RenderMaterialId own) const noexcept {
+    // 행의 메시는 번호로 안다. 목록의 다른 LOD만 이름을 적는다.
+    constexpr StringView LodNames[RenderMaxInstanceLods] = {"",       " LOD 1", " LOD 2", " LOD 3",
+                                                            " LOD 4", " LOD 5", " LOD 6", " LOD 7"};
+    const StringView lodName =
+        order == 0 ? LodNames[0] : LodNames[instanceLods_.Lods(row)[order].lod];
+    const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
+    const bool isPolyteOnly = (flags_[row] & RenderInstancePolyteOnly) != 0;
+    if (state.choice == SectionMaterialChoice::MissingDefault) {
+        Log::Error(LogRenderer,
+                   "Render instance {Index}:{Generation}{Lod} section {Section} needs the engine "
+                   "default material ({Reason}, material {Material}:{MaterialGeneration}) "
+                   "but it is not in the material table or cannot be drawn",
+                   row, generation_[row], lodName, section, RenderMaterialReasonName(state.reason),
+                   own.slot.index, own.slot.generation);
+    } else if (substituted && isPolyteOnly && state.reason != RenderMaterialReason::Compiling &&
+               state.reason != RenderMaterialReason::CompileFailed) {
+        // 이 행은 기본 머티리얼로 그리지 않는다. 지형을 heightmap으로 그린다(지형 16.6절).
+        Log::Info(LogRenderer,
+                  "Render instance {Index}:{Generation}{Lod} section {Section} is not drawn "
+                  "with Polyte: {Reason} (material {Material}:{MaterialGeneration})",
+                  row, generation_[row], lodName, section, RenderMaterialReasonName(state.reason),
+                  own.slot.index, own.slot.generation);
+    } else if (substituted && state.reason != RenderMaterialReason::Compiling &&
+               state.reason != RenderMaterialReason::CompileFailed) {
+        // 컴파일 중은 로그가 없고 빠진 묶음은 머티리얼 판정이 Error를 한 번
+        // 남겼다(MaterialSystem 11.6절 MDS7).
+        Log::Warning(LogRenderer,
+                     "Render instance {Index}:{Generation}{Lod} section {Section} is drawn with "
+                     "the engine default material: {Reason} (material "
+                     "{Material}:{MaterialGeneration})",
+                     row, generation_[row], lodName, section,
+                     RenderMaterialReasonName(state.reason), own.slot.index, own.slot.generation);
+    } else if (state.choice == SectionMaterialChoice::Wait) {
+        Log::Info(LogRenderer,
+                  "Render instance {Index}:{Generation}{Lod} section {Section} waits: {Reason} "
+                  "(material {Material}:{MaterialGeneration})",
+                  row, generation_[row], lodName, section, RenderMaterialReasonName(state.reason),
+                  own.slot.index, own.slot.generation);
+    }
+}
+
+void RenderScene::BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh,
+                                    RowSections& sections, const RenderMaterialTable& materials,
+                                    SectionTotals& totals) noexcept {
+    DropSectionCounts(sections);
     sections.items.Clear();
     const bool isPolyteOnly = (flags_[row] & RenderInstancePolyteOnly) != 0;
     const graphics::CullMode objectCull = ObjectCull(row);
@@ -1765,39 +1933,9 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         SectionState& previous = sections.states[section];
         if (state.verdict != previous.verdict || state.reason != previous.reason ||
             state.choice != previous.choice) {
-            if (state.choice == SectionMaterialChoice::MissingDefault) {
-                Log::Error(
-                    LogRenderer,
-                    "Render instance {Index}:{Generation} section {Section} needs the engine "
-                    "default material ({Reason}, material {Material}:{MaterialGeneration}) "
-                    "but it is not in the material table or cannot be drawn",
-                    row, generation_[row], section, RenderMaterialReasonName(state.reason),
-                    own.slot.index, own.slot.generation);
-            } else if (substituted && isPolyteOnly &&
-                       state.reason != RenderMaterialReason::Compiling &&
-                       state.reason != RenderMaterialReason::CompileFailed) {
-                // 이 행은 기본 머티리얼로 그리지 않는다. 지형을 heightmap으로 그린다(지형 16.6절).
-                Log::Info(LogRenderer,
-                          "Render instance {Index}:{Generation} section {Section} is not drawn "
-                          "with Polyte: {Reason} (material {Material}:{MaterialGeneration})",
-                          row, generation_[row], section, RenderMaterialReasonName(state.reason),
-                          own.slot.index, own.slot.generation);
-            } else if (substituted && state.reason != RenderMaterialReason::Compiling &&
-                       state.reason != RenderMaterialReason::CompileFailed) {
-                // 컴파일 중은 로그가 없고 빠진 묶음은 머티리얼 판정이 Error를 한 번
-                // 남겼다(MaterialSystem 11.6절 MDS7).
-                Log::Warning(LogRenderer,
-                             "Render instance {Index}:{Generation} section {Section} is drawn with "
-                             "the engine default material: {Reason} (material "
-                             "{Material}:{MaterialGeneration})",
-                             row, generation_[row], section, RenderMaterialReasonName(state.reason),
-                             own.slot.index, own.slot.generation);
-            } else if (state.choice == SectionMaterialChoice::Wait) {
-                Log::Info(LogRenderer,
-                          "Render instance {Index}:{Generation} section {Section} waits: {Reason} "
-                          "(material {Material}:{MaterialGeneration})",
-                          row, generation_[row], section, RenderMaterialReasonName(state.reason),
-                          own.slot.index, own.slot.generation);
+            // 첫 LOD가 같은 머티리얼로 이미 남긴 로그는 되풀이하지 않는다.
+            if (order == 0 || !Contains(rows_[row].materials.View(), own)) {
+                ReportSectionChoice(row, order, section, state, own);
             }
 
             state.flags = previous.flags;
@@ -1813,40 +1951,43 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         if (volume) {
-            polyteSupported = false;
+            totals.polyteSupported = false;
             if (state.choice == SectionMaterialChoice::Own) {
-                (void)sections.items.TryPushBack(DrawItemKey{MeshPass::VolumetricFogVoxelize,
-                                                             mesh_[row], graphics::CullMode::None,
-                                                             own, section});
+                (void)sections.items.TryPushBack(DrawItemKey{
+                    MeshPass::VolumetricFogVoxelize, mesh, graphics::CullMode::None, own, section});
             }
 
             continue;
         }
 
         if (state.choice != SectionMaterialChoice::Own && !substituted) {
-            polyteSupported = false;
+            totals.polyteSupported = false;
             continue;
         }
 
-        worldOffsetActive = worldOffsetActive ||
-                            (material->traits.usesWpo &&
-                             (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
-        worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
+        totals.worldOffsetActive =
+            totals.worldOffsetActive ||
+            (material->traits.usesWpo &&
+             (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
+        totals.worldOffsetExtent =
+            math::Max(totals.worldOffsetExtent, material->maxWorldPositionOffset);
         // 대체 메시로 그릴 때는 밀지 않지만, 무엇으로 그릴지는 view마다 정한다.
         if (material->traits.usesDisplacement) {
-            displacementReach = math::Max(
-                displacementReach, PolyteDisplacementRangeOf(material->displacement).Reach());
+            totals.displacementReach =
+                math::Max(totals.displacementReach,
+                          PolyteDisplacementRangeOf(material->displacement).Reach());
         }
 
-        opaqueSection = opaqueSection || !TranslucentPassNeeded(material->traits);
+        totals.opaqueSection = totals.opaqueSection || !TranslucentPassNeeded(material->traits);
         const bool ownPass =
             SingleLayerWaterPassNeeded(material->traits) || SkyPassNeeded(material->traits);
-        excludedSection = excludedSection || ownPass;
+        totals.excludedSection = totals.excludedSection || ownPass;
         const material::PolyteMaterialSupport polyteSupport =
             material::PolyteMaterialSupportOf(material->traits);
-        polyteSupported =
-            polyteSupported && polyteSupport != material::PolyteMaterialSupport::Unsupported;
-        maskedSection = maskedSection || polyteSupport == material::PolyteMaterialSupport::Masked;
+        totals.polyteSupported =
+            totals.polyteSupported && polyteSupport != material::PolyteMaterialSupport::Unsupported;
+        totals.maskedSection =
+            totals.maskedSection || polyteSupport == material::PolyteMaterialSupport::Masked;
 
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
@@ -1854,7 +1995,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // custom depth(51.9.5절 PP6b)는 물·반투명 section도 같은 규칙이라 갈래 앞에서 넣는다.
         if (customDepth_[row].enabled && CustomDepthPassNeeded(material->traits)) {
             (void)sections.items.TryPushBack(
-                CustomDepthItem(material->traits, mesh_[row], cull, id, section));
+                CustomDepthItem(material->traits, mesh, cull, id, section));
         }
 
         // 라이트맵으로 그리는 항목(불투명·투명·물)의 atlas와 UV 쌍이다(30.6.3절).
@@ -1872,60 +2013,58 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // 머티리얼은 굴절 누적 항목도 갖는다(28.4절).
         if (TranslucentPassNeeded(material->traits)) {
             (void)sections.items.TryPushBack(
-                withLightmap(DrawItemKey{MeshPass::Translucent, mesh_[row], cull, id, section}));
+                withLightmap(DrawItemKey{MeshPass::Translucent, mesh, cull, id, section}));
             if (DistortionPassNeeded(material->traits)) {
                 (void)sections.items.TryPushBack(
-                    DrawItemKey{MeshPass::Distortion, mesh_[row], cull, id, section});
+                    DrawItemKey{MeshPass::Distortion, mesh, cull, id, section});
             }
 
             if (TranslucentVelocityPassNeeded(material->traits)) {
                 (void)sections.items.TryPushBack(
-                    DrawItemKey{MeshPass::TranslucentVelocity, mesh_[row], cull, id, section});
+                    DrawItemKey{MeshPass::TranslucentVelocity, mesh, cull, id, section});
             }
 
             if (RadiaFrontLayerPassNeeded(material->traits)) {
                 (void)sections.items.TryPushBack(
-                    DrawItemKey{MeshPass::RadiaFrontLayer, mesh_[row], cull, id, section});
+                    DrawItemKey{MeshPass::RadiaFrontLayer, mesh, cull, id, section});
             }
 
             (void)sections.items.TryPushBack(
-                WireframeItem(material->traits, mesh_[row], cull, id, section));
+                WireframeItem(material->traits, mesh, cull, id, section));
             (void)sections.items.TryPushBack(HitProxyItem(
-                MeshPass::HitProxyTranslucent, material->traits, mesh_[row], cull, id, section));
+                MeshPass::HitProxyTranslucent, material->traits, mesh, cull, id, section));
             continue;
         }
 
         // 물 section(32.13절 RS9d3a)은 물 항목과 그림자 항목이다(UE SingleLayerWaterPass — depth
         // prepass·velocity·base pass에 오지 않는다).
         if (SingleLayerWaterPassNeeded(material->traits)) {
-            (void)sections.items.TryPushBack(withLightmap(
-                DrawItemKey{MeshPass::SingleLayerWater, mesh_[row], cull, id, section}));
+            (void)sections.items.TryPushBack(
+                withLightmap(DrawItemKey{MeshPass::SingleLayerWater, mesh, cull, id, section}));
             (void)sections.items.TryPushBack(
                 ShadowDepthMaterialNeeded(material->traits)
-                    ? DrawItemKey{MeshPass::ShadowMaterial, mesh_[row], cull, id, section}
-                    : DrawItemKey{MeshPass::ShadowDepth, mesh_[row], cull, {}, section});
+                    ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
+                    : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
             (void)sections.items.TryPushBack(
-                WireframeItem(material->traits, mesh_[row], cull, id, section));
+                WireframeItem(material->traits, mesh, cull, id, section));
             (void)sections.items.TryPushBack(
-                HitProxyItem(MeshPass::HitProxy, material->traits, mesh_[row], cull, id, section));
+                HitProxyItem(MeshPass::HitProxy, material->traits, mesh, cull, id, section));
             continue;
         }
 
         // 하늘 section(53.2절 FU2)은 base pass 끝에서 깊이 쓰기 없이 그린다. 그림자도 없다(UE
         // ShouldIncludeMaterialInDefaultOpaquePass — 모든 불투명 pass가 하늘을 뺀다).
         if (SkyPassNeeded(material->traits)) {
+            (void)sections.items.TryPushBack(DrawItemKey{MeshPass::Sky, mesh, cull, id, section});
             (void)sections.items.TryPushBack(
-                DrawItemKey{MeshPass::Sky, mesh_[row], cull, id, section});
+                WireframeItem(material->traits, mesh, cull, id, section));
             (void)sections.items.TryPushBack(
-                WireframeItem(material->traits, mesh_[row], cull, id, section));
-            (void)sections.items.TryPushBack(
-                HitProxyItem(MeshPass::HitProxy, material->traits, mesh_[row], cull, id, section));
+                HitProxyItem(MeshPass::HitProxy, material->traits, mesh, cull, id, section));
             ++sections.sky;
             continue;
         }
 
         const bool materialDepth = DepthPassVertexNeeded(material->traits);
-        const RenderMeshId mesh = mesh_[row];
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section});
@@ -1935,9 +2074,9 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // 머티리얼만 번호를 갖는다(54.1절 5 — 그 묶음의 그리기가 표시를 쓴다).
         const bool materialVelocity = OpaqueMaterialVelocityNeeded(material->traits);
         const bool pixelAnimation = material->traits.hasPixelAnimation;
-        sections.pixelAnimation = sections.pixelAnimation || pixelAnimation ||
-                                  material->traits.usesTemporalResponsiveness ||
-                                  material->traits.usesMotionVectorOffset;
+        totals.pixelAnimation = totals.pixelAnimation || pixelAnimation ||
+                                material->traits.usesTemporalResponsiveness ||
+                                material->traits.usesMotionVectorOffset;
         (void)sections.items.TryPushBack(
             materialVelocity ? DrawItemKey{MotionVectorOffsetPassNeeded(material->traits)
                                                ? MeshPass::MotionVectorOffset
@@ -1963,21 +2102,45 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     missingDefault_ += sections.missingDefault;
     waiting_ += sections.waiting;
     skySections_ += sections.sky;
+}
+
+bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
+    RowSections& sections = rows_[row];
+    ++sections.materialStamp;
+    MarkSectionsChanged(row);
+    SectionTotals totals;
+    totals.polyteSupported = sections.materials.Size() != 0;
+    BuildSectionItems(row, 0, mesh_[row], sections, materials, totals);
+    // 거리장과 Polyte, 광선 장면, voxel은 첫 LOD만 그린다(55.6절).
+    const bool distanceField = totals.opaqueSection && !totals.excludedSection;
+    const PolyteMaterials polyte = !totals.polyteSupported ? PolyteMaterials::Unsupported
+                                   : totals.maskedSection  ? PolyteMaterials::Masked
+                                                           : PolyteMaterials::Opaque;
+    const bool firstActive = totals.worldOffsetActive;
+    const float firstExtent = firstActive ? totals.worldOffsetExtent : 0.0f;
+    const Span<RowSections> coarser = CoarserLods(row);
+    for (uint32 index = 0; index < coarser.Size(); ++index) {
+        BuildSectionItems(row, index + 1, instanceLods_.Lods(row)[index + 1].mesh, coarser[index],
+                          materials, totals);
+    }
+
     ++drawItemRebuilds_;
-    const float extent = worldOffsetActive ? worldOffsetExtent : 0.0f;
-    const bool distanceField = opaqueSection && !excludedSection;
-    const PolyteMaterials polyte = !polyteSupported ? PolyteMaterials::Unsupported
-                                   : maskedSection  ? PolyteMaterials::Masked
-                                                    : PolyteMaterials::Opaque;
+    const bool worldOffsetActive = totals.worldOffsetActive;
+    const float extent = worldOffsetActive ? totals.worldOffsetExtent : 0.0f;
     const bool changed = extent != sections.worldOffsetExtent ||
-                         displacementReach != sections.displacementReach ||
+                         totals.displacementReach != sections.displacementReach ||
                          worldOffsetActive != sections.worldOffsetActive ||
+                         firstExtent != sections.firstLodWorldOffsetExtent ||
+                         firstActive != sections.firstLodWorldOffsetActive ||
                          distanceField != sections.distanceField || polyte != sections.polyte;
     sections.polyte = polyte;
     sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;
-    sections.displacementReach = displacementReach;
+    sections.firstLodWorldOffsetActive = firstActive;
+    sections.firstLodWorldOffsetExtent = firstExtent;
+    sections.displacementReach = totals.displacementReach;
+    sections.pixelAnimation = totals.pixelAnimation;
     if (changed) {
         UpdatePaddedBounds(row);
     }
@@ -2015,6 +2178,8 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
     ReleaseInstanceLods(row, meshes, materials);
+    instanceLods_.Remove(row);
+    ResetRowLods(row, meshes);
     virtualTextureRows_.Remove(row);
     MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {
@@ -2034,12 +2199,7 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
         }
     }
 
-    missingDefault_ -= sections.missingDefault;
-    sections.missingDefault = 0;
-    waiting_ -= sections.waiting;
-    sections.waiting = 0;
-    skySections_ -= sections.sky;
-    sections.sky = 0;
+    DropSectionCounts(sections);
     sections.materials.Clear();
     sections.states.Clear();
     sections.items.Clear();

@@ -412,8 +412,8 @@ TEST(VirtualTextureSceneDamage_LodListsHideTheCameraLod) {
     CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 2 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
     REQUIRE(bench.SendLods(InstanceId(0), lods));
     CHECK(bench.Boxes().IsEmpty() && bench.meshes.UserCount(BoxMeshId(1)) == 1);
-    REQUIRE(bench.scene.VirtualTextureRows().Lods(0).Size() == 2);
-    CHECK(bench.scene.VirtualTextureRows().Lods(0)[1].mesh == BoxMeshId(1));
+    REQUIRE(bench.scene.InstanceLods().Lods(0).Size() == 2);
+    CHECK(bench.scene.InstanceLods().Lods(0)[1].mesh == BoxMeshId(1));
 
     // 새 행의 번호는 달라도 된다.
     RenderInstanceAdd coarse = DamageBench::Painted(
@@ -435,7 +435,7 @@ TEST(VirtualTextureSceneDamage_LodListsHideTheCameraLod) {
     coarse.desc.virtualTexture.lodBias = 1;
     REQUIRE(bench.Replace(3, 3, coarse, {}));
     CHECK(!bench.Boxes().IsEmpty());
-    CHECK(bench.scene.VirtualTextureRows().Lods(3).IsEmpty());
+    CHECK(bench.scene.InstanceLods().Lods(3).IsEmpty());
     CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 0 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
 }
 
@@ -526,8 +526,8 @@ TEST(VirtualTextureSceneDamage_RefusesBrokenLodLists) {
     REQUIRE(bench.Step(changes));
     CHECK(bench.scene.ContractViolations() == 7);
     CHECK(bench.scene.PendingVirtualTextureDamage().IsEmpty());
-    REQUIRE(bench.scene.VirtualTextureRows().Lods(0).Size() == 2);
-    CHECK(bench.scene.VirtualTextureRows().Lods(0)[1].lod == 2);
+    REQUIRE(bench.scene.InstanceLods().Lods(0).Size() == 2);
+    CHECK(bench.scene.InstanceLods().Lods(0)[1].lod == 2);
     CHECK(bench.meshes.UserCount(BoxMeshId(0)) == 3 && bench.meshes.UserCount(BoxMeshId(1)) == 1);
 }
 

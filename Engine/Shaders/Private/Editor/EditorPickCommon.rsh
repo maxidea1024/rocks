@@ -13,19 +13,26 @@ float4 EditorHitProxyColor(uint instanceIndex) {
     return float4(bytes) / 255.0;
 }
 
-// hit proxy pass의 색 대상 둘이다: 인스턴스 id와 섹션(49.10절 SP-RN2d — UE는 섹션마다 hit proxy를 따로 둔다).
+// hit proxy pass의 색 대상 둘이다: 인스턴스 id와 섹션·LOD(49.10절 SP-RN2d — UE는 섹션마다 hit proxy를 따로 둔다).
 struct EditorHitProxyTargets {
     float4 id : SV_Target0;
     float4 section : SV_Target1;
 };
 
 // 섹션 색은 sectionValue(섹션 + 1, 0은 섹션 없음)의 byte 둘(R = 하위, G = 상위)이다. 보통 메시는 그리기가 drawFlags
-// 상위 bit(EditorPickDrawSectionShift)에 싣고, Polyte는 삼각형의 섹션에서 얻는다.
-EditorHitProxyTargets EditorHitProxyOutput(uint instanceIndex, uint sectionValue) {
+// 상위 bit(EditorPickDrawSectionShift)에 싣고, Polyte는 삼각형의 섹션에서 얻는다. B는 lodValue(LOD + 1, 0은 LOD
+// 없음)다.
+EditorHitProxyTargets EditorHitProxyOutput(uint instanceIndex, uint sectionValue, uint lodValue) {
     EditorHitProxyTargets targets;
     targets.id = EditorHitProxyColor(instanceIndex);
-    targets.section = float4(float2(uint2(sectionValue & 0xFFu, sectionValue >> 8)) / 255.0, 0.0, 0.0);
+    targets.section = float4(float3(uint3(sectionValue & 0xFFu, sectionValue >> 8, lodValue)) / 255.0, 0.0);
     return targets;
+}
+
+// 보통 메시의 출력이다. drawFlags는 그리기 상수의 것이다.
+EditorHitProxyTargets EditorHitProxyDrawOutput(uint instanceIndex, uint drawFlags) {
+    return EditorHitProxyOutput(instanceIndex, drawFlags >> EditorPickDrawSectionShift,
+                                (drawFlags >> EditorPickDrawLodShift) & EditorPickDrawLodMask);
 }
 
 // 선택 코드다(UE EditorSelection stencil 식 — SceneHitProxyRendering.cpp:1112–1186): 하위 선택은 색 1·고유 id

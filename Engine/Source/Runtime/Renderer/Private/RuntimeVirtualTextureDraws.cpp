@@ -283,8 +283,7 @@ private:
             return Result<void>::Success();
         }
 
-        const VirtualTexturePrimitives& painted = scene.VirtualTextureRows();
-        const Span<const SceneInstanceLod> lods = painted.Lods(row);
+        const Span<const SceneInstanceLod> lods = scene.InstanceLods().Lods(row);
         if (lods.IsEmpty()) {
             const Span<const RenderMaterialId> materials = scene.SectionMaterials(row);
             const auto states = scene.SectionStates(row);
@@ -305,7 +304,7 @@ private:
 
         const SceneInstanceLod& lod = ChooseLod(lods, lodBias, ratio);
         const RenderMesh* const mesh = source_.meshes.Find(lod.mesh);
-        const Span<const RenderMaterialId> materials = painted.LodMaterials(row, lod);
+        const Span<const RenderMaterialId> materials = scene.InstanceLods().Materials(row, lod);
         for (usize section = 0; mesh != nullptr && section < materials.Size(); ++section) {
             if (mesh->sections[section].disabled) {
                 continue;

@@ -343,7 +343,7 @@ struct SceneChangeList {
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
     Span<const RenderInstanceSectionStates> sectionStateUpdates;
-    // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절 — 섹션 상태 다음, 머티리얼 배정 앞에
+    // 렌더러가 고를 LOD의 목록(55.6절, VirtualTexture 6.2.1절 — 섹션 상태 다음, 머티리얼 배정 앞에
     // 적용)이다. 추가한 packet에 없으면 인스턴스의 메시로 그린다.
     Span<const RenderInstanceLods> instanceLods;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.

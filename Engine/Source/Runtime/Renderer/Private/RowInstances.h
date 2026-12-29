@@ -7,6 +7,7 @@
 #include <Graphics/PipelineState.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/ElementRangeAllocator.h>
+#include <Renderer/InstanceLodSelection.h>
 #include <Renderer/VisibleInstances.h>
 
 namespace rocks::render {
@@ -24,6 +25,59 @@ enum class InstanceFacing : uint8 {
     Mirrored,
 };
 
+// 행 하나를 그리는 LOD 하나다(Docs/Design/Renderer 55.6절).
+struct RowLod {
+    // 이 LOD의 자리를 아는 판정표와 그 항목이다. null이면 모든 자리다.
+    const InstanceLodSelection* selection = nullptr;
+    const InstanceGroupLods* group = nullptr;
+    // 그리기 항목의 순번이다(RenderScene::LodDrawItems).
+    uint32 order = 0;
+};
+
+// 행 하나가 그릴 LOD들이다. 판정표가 없거나 그 행을 판정하지 않았으면 첫 LOD 하나다.
+//
+// 사용 예:
+//   for (RowLods lods(rows, row); !lods.IsDone(); lods.Next()) {
+//       const RowInstances drawn(scene, gpuScene, rows.instances, row, candidate, false,
+//                                lods.Current());
+//       for (const DrawItemKey& key : scene.LodDrawItems(row, lods.Current().order)) { ... }
+//   }
+class RowLods {
+public:
+    RowLods(const DrawRows& rows, uint32 row) noexcept
+        : group_(rows.lods != nullptr ? rows.lods->Find(row) : nullptr), selection_(rows.lods),
+          left_(group_ != nullptr ? group_->lodMask : 1u) {
+    }
+
+    bool IsDone() const noexcept {
+        return left_ == 0;
+    }
+
+    void Next() noexcept {
+        left_ &= left_ - 1;
+    }
+
+    RowLod Current() const noexcept {
+        return Lod(static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left_)));
+    }
+
+    // 순번 하나를 고른 것이다.
+    RowLod Lod(uint32 order) const noexcept {
+        return group_ != nullptr ? RowLod{selection_, group_, order} : RowLod{};
+    }
+
+    // 카메라가 LOD를 고른 행인가다.
+    bool IsSelected() const noexcept {
+        return group_ != nullptr;
+    }
+
+private:
+    const InstanceGroupLods* group_ = nullptr;
+    const InstanceLodSelection* selection_ = nullptr;
+    // 아직 보지 않은 순번의 bit다.
+    uint32 left_ = 0;
+};
+
 // 장면 행 하나에서 그리는 인스턴스다(Docs/Design/Renderer 55.5절). 낱개 행은 인스턴스 하나이고,
 // 묶음 행은 보이는 chunk의 점유한 자리다. 아직 GPU 행을 받지 못한 자리는 빠진다.
 //
@@ -34,10 +88,11 @@ enum class InstanceFacing : uint8 {
 class RowInstances {
 public:
     // firstCandidate는 이 행의 첫 후보 번호다(CandidatesOfRow의 앞선 합). movingOnly면 velocity를
-    // 쓰는 인스턴스만 남긴다. 인자는 이 값보다 오래 살아야 한다.
+    // 쓰는 인스턴스만 남긴다. lod를 주면 그 LOD로 그리는 인스턴스만 남긴다. 인자는 이 값보다 오래
+    // 살아야 한다.
     RowInstances(const RenderScene& scene, const GpuScene& gpuScene,
                  const VisibleInstances* visible, uint32 row, uint32 firstCandidate,
-                 bool movingOnly) noexcept;
+                 bool movingOnly, const RowLod& lod = {}) noexcept;
 
     // 그릴 수 있는 인스턴스가 있을 수 있는가다. 거짓이면 Count는 모두 0이다.
     bool HasRows() const noexcept {
@@ -92,6 +147,7 @@ private:
     ElementRange rows_;
     uint32 row_ = 0;
     uint32 firstCandidate_ = 0;
+    RowLod lod_;
     // 모든 인스턴스가 velocity를 쓴다(EveryInstanceHasVelocity).
     bool everyMoving_ = false;
     // 이 프레임에 움직인 자리만 그린다.
@@ -123,7 +179,30 @@ struct FacingParts {
 // 뒤집힌 인스턴스를 그리는 컬 방향이다.
 graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept;
 
-// cull로 그리는 행을 컬 방향마다 나눈다. 그릴 인스턴스가 없는 부분은 빠진다.
+// 행(또는 그 LOD 하나)을 컬 방향마다 나눈다. 섹션이 여럿이어도 방향마다 인스턴스를 한 번만 센다.
+//
+// 사용 예:
+//   FacingSplitter splitter(drawn);
+//   for (섹션) { const FacingParts parts = splitter.Split(cull); ... }
+class FacingSplitter {
+public:
+    // drawn은 이 값보다 오래 살아야 한다.
+    explicit FacingSplitter(const RowInstances& drawn) noexcept : drawn_(&drawn) {
+    }
+
+    // cull로 그릴 때의 부분이다. 그릴 인스턴스가 없는 부분은 빠진다.
+    FacingParts Split(graphics::CullMode cull) noexcept;
+
+private:
+    uint32 CountOf(InstanceFacing facing) noexcept;
+
+    const RowInstances* drawn_;
+    // InstanceFacing 순서다. known_의 bit가 켜진 것만 셌다.
+    uint32 counts_[3] = {};
+    uint32 known_ = 0;
+};
+
+// 한 번만 나눌 때의 FacingSplitter다.
 FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept;
 
 // indices가 maxIndices가 될 때까지 더 붙일 수 있는 수다.
