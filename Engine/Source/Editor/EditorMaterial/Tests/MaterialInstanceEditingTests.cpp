@@ -13,7 +13,7 @@ namespace material_instance_test {
 
 namespace {
 
-constexpr usize KnownInputCount = 9;
+constexpr usize KnownInputCount = 10;
 
 // 쓰지 못한 편집의 통지를 센다.
 struct RejectionLog {

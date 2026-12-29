@@ -49,7 +49,8 @@ constexpr StringView SceneTextureOverridesField = "userSceneTextureOverrides";
 // 사람이 켜고 끄는 사용 대상이다. Polyte는 쿠커가 정하므로 없다(PolyteVertexInputName).
 constexpr Span<const StringView> KnownVertexInputs[] = {
     material::MeshVertexInputNames, Span<const StringView>(&material::TerrainVertexInputName, 1),
-    material::PlumeVertexInputNames};
+    material::PlumeVertexInputNames,
+    Span<const StringView>(&material::RenderTargetQuadVertexInputName, 1)};
 
 bool HasNodeType(NamePool& names, const MaterialInstanceParameter& parameter,
                  StringView type) noexcept {

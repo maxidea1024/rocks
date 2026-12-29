@@ -516,4 +516,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 33 | 2026-12-26 | ME9g: Layer Stack의 입력을 쓸 수 있는 레이어와 혼합에 맞춤, 핀 이름에 종류를 붙임(15.9절) |
 | 34 | 2026-12-26 | ME9g: 숫자 기본값을 Apply 전에도 레벨에 보임(MED116) |
 | 35 | 2026-12-26 | ME9g 리뷰 반영: 묶음을 옮기면 안의 묶음도 함께 감, 취소한 끌기의 값을 레벨에서 되돌림, 렌더 lane이 읽는 파라미터를 제자리에서 고치지 않음(15.9절) |
-| 36 | 2026-12-28 | 15.5절 2: 빠져 있던 Specular Profile 칸을 넣음. Specular와 Toon은 덮은 profile이 있으면 그래프가 쓰지 않아도 보임. 사용 대상에 빠져 있던 SplineMesh를 넣음. 15.11절: 물리 재질 마스크는 UE처럼 칸을 두지 않음 |
+| 36 | 2026-12-28 | 15.5절 2: 빠져 있던 Specular Profile 칸을 넣음. Specular와 Toon은 덮은 profile이 있으면 그래프가 쓰지 않아도 보임. 사용 대상에 빠져 있던 SplineMesh와 RenderTargetQuad를 넣음. 15.11절: 물리 재질 마스크는 UE처럼 칸을 두지 않음 |

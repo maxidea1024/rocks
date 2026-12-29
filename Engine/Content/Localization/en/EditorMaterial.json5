@@ -1787,6 +1787,9 @@
     "MaterialEditor.Usage.PlumeSprites": {
       "source": "Plume Sprites"
     },
+    "MaterialEditor.Usage.RenderTarget": {
+      "source": "Render Target"
+    },
     "MaterialEditor.Usage.SkeletalMesh": {
       "source": "Skeletal Mesh"
     },

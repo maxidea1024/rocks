@@ -165,6 +165,8 @@ constexpr UsageName UsageNames[] = {
      Loc("MaterialEditor.Usage.PlumeRibbons", "Plume Ribbons")},
     {material::PlumeMeshVertexInputName,
      Loc("MaterialEditor.Usage.PlumeMeshes", "Plume Mesh Particles")},
+    {material::RenderTargetQuadVertexInputName,
+     Loc("MaterialEditor.Usage.RenderTarget", "Render Target")},
 };
 
 constexpr StringView InstanceChannelNames[MaterialInstanceChannelCount] = {"R", "G", "B", "A"};

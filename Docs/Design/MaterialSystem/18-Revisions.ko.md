@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 209 | 2026-12-29 | 5.6.1절(Terrain 요청): 불투명 지형 머티리얼이 `OpacityMask`에 `Terrain.VisibilityMask`를 이으면 V5를 내지 않는다. 노드 표지 `MasksOpaqueVariant`를 더했다. 번역 규칙 버전은 그대로이고, 결과가 바뀌는 그래프는 이 노드를 쓰는 것뿐이라 노드의 lowering 버전을 2로 올렸다 |
 | 208 | 2026-12-29 | 12.8절: 아직 효과가 없는 속성에 값이 있으면 쿠킹이 `PrerequisiteMissing`으로 실패하고, 파라미터 override 목록과 편집기의 다시 만들기는 경고한다. 검사 함수는 있었지만 쿠킹이 부르지 않아 Polyte Override Material 같은 값이 조용히 무시됐다. 번역 규칙 버전은 그대로다 |
 | 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |
 | 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 10(버전 9를 쓴 개정 207이 먼저 트렁크에 올랐다). 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
