@@ -285,6 +285,31 @@ TEST(UiFramework_EditableTextPasswordAndHintBeforeInitialize) {
     CHECK(editor.SetStyle(style).Error() == ErrorCode::InvalidArgument);
 }
 
+// 힌트가 칸보다 길면 줄임표로 끝나고, 칸이 넓어지면 전체를 보인다. 본문은 줄이지 않는다(22.5절).
+TEST(UiFramework_EditableTextShortensLongHint) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.SetHintText(Text::FromValue("Multiple Values")));
+    REQUIRE(editor.Initialize("", EditFontSize));
+    REQUIRE(editor.ChildCount() == 2);
+    const auto& hint = static_cast<const TextLabel&>(*editor.ChildAt(1));
+    REQUIRE(editor.Arrange(Geometry::Root({60, 20}, {})));
+    CHECK(hint.IsElided());
+    REQUIRE(editor.Arrange(Geometry::Root({200, 20}, {})));
+    CHECK(!hint.IsElided());
+    // 글자 크기를 바꿔 다시 만든 힌트도 같다.
+    REQUIRE(editor.SetFontSize(EditFontSize + 2));
+    REQUIRE(editor.ChildCount() == 2);
+    const auto& resized = static_cast<const TextLabel&>(*editor.ChildAt(1));
+    REQUIRE(editor.Arrange(Geometry::Root({60, 20}, {})));
+    CHECK(resized.IsElided());
+    REQUIRE(editor.SetText("abcdefghijklmnop"));
+    REQUIRE(editor.Arrange(Geometry::Root({60, 20}, {})));
+    CHECK(!editor.Label().IsElided());
+}
+
 TEST(UiFramework_EditableTextKeepsNinetyNineUndoSteps) {
     SystemAllocator allocator;
     EditBench bench(allocator);
