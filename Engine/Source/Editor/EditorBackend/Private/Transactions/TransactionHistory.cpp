@@ -23,6 +23,28 @@ struct TargetOrder {
     uint32 index = 0;
 };
 
+// target의 지금 필드 기록을 네 배열 자리에 처음부터 다시 쓰고 그 view를 담은 적용 대상을 돌려준다.
+// 자리는 줄기 전 필드 수만큼 있다(기록을 버린 뒤 부른다 — RebindRevived).
+UndoTarget RefillTarget(TransactionTarget& target, Guid* fields, DetachedValue** values,
+                        Guid* referenceFields, UndoReferenceValue** references) noexcept {
+    usize valueCount = 0;
+    usize referenceCount = 0;
+    for (TransactionField& field : target.fields) {
+        if (field.reference.Get() != nullptr) {
+            referenceFields[referenceCount] = field.field;
+            references[referenceCount++] = field.reference.Get();
+        } else {
+            fields[valueCount] = field.field;
+            values[valueCount++] = field.box.Get();
+        }
+    }
+
+    return UndoTarget{target.object, Span<const Guid>(fields, valueCount),
+                      Span<DetachedValue* const>(values, valueCount),
+                      Span<const Guid>(referenceFields, referenceCount),
+                      Span<UndoReferenceValue* const>(references, referenceCount)};
+}
+
 // object의 Outer 사슬 길이다(Outer 없음이면 0, 읽지 못하면 그때까지).
 uint32 OuterDepth(const ObjectRegistry& registry, const ObjectAccessContext& access,
                   ObjectHandle object) noexcept {
@@ -2202,8 +2224,40 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             continue;
         }
 
+        // 앞 구조 단계가 되살린 대상 가운데 reload 때 없던 것은 여기서 지금 형에 묶는다. 맞지 않는
+        // 필드 기록은 버리고, 남은 필드가 없는 대상은 이번 단계에서 뺀다.
         const usize begin = ranges[index];
-        const usize count = ranges[index + 1] - begin;
+        const usize end = ranges[index + 1];
+        usize count = 0;
+        for (usize at = begin; at < end; ++at) {
+            TransactionTarget& target = *chosen[at];
+            UndoTarget write = targets[at];
+            if (target.needsRebind) {
+                const usize dropped = RebindRevived(target);
+                if (dropped > 0) {
+                    applied.droppedFields += dropped;
+                    Log::Info(LogEditorBackend,
+                              "{Count} recorded value(s) of object #{Slot} in transaction "
+                              "'{Title}' were dropped: its class changed while it was deleted",
+                              dropped, target.object.slot, transaction.Title());
+                    write = RefillTarget(
+                        target, fields.Data() + (write.fields.Data() - fields.Data()),
+                        boxes.Data() + (write.values.Data() - boxes.Data()),
+                        referenceFields.Data() +
+                            (write.referenceFields.Data() - referenceFields.Data()),
+                        references.Data() + (write.references.Data() - references.Data()));
+                }
+            }
+
+            if (target.fields.IsEmpty()) {
+                continue;
+            }
+
+            targets[begin + count] = write;
+            chosen[begin + count] = &target;
+            ++count;
+        }
+
         if (count == 0) {
             continue;
         }

@@ -183,17 +183,24 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
         REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, false, true, true)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, false, false, true)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, false, true, false)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, false, false, true)));
         Array<WorldBodyReferenceRow> rows(env.allocator);
         REQUIRE(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
                                             LevelReferenceRules(AssetId{}), rows));
-        REQUIRE(rows.Size() == 6);
+        REQUIRE(rows.Size() == 8);
         CHECK(rows[0].kind == WorldBodyReferenceKind::Hard);
         CHECK(rows[1].kind == WorldBodyReferenceKind::Soft);
         CHECK(rows[2].kind == WorldBodyReferenceKind::None);
         CHECK(rows[3].kind == WorldBodyReferenceKind::Soft);
         CHECK(rows[4].kind == WorldBodyReferenceKind::EditorOnly);
-        CHECK(rows[5].kind == WorldBodyReferenceKind::None &&
-              rows[5].issue == WorldBodyReferenceIssue::Missing);
+        // 없는 대상은 Soft로 남긴다(EditorOnly 쓰임만 있으면 남기지 않는다).
+        for (usize row = 5; row < 8; ++row) {
+            CHECK(rows[row].issue == WorldBodyReferenceIssue::Missing);
+            CHECK(rows[row].kind ==
+                  (row < 7 ? WorldBodyReferenceKind::Soft : WorldBodyReferenceKind::None));
+        }
+
         // 자기 에셋 규칙(프리팹 — WorldBodyEditor): 대상이 self면 None이고 색인을 보지 않는다.
         {
             WorldBodyReferenceRules self;
@@ -211,7 +218,7 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
         {
             REQUIRE(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
                                                 LevelReferenceRules(FixedId(LevelId)), rows));
-            REQUIRE(rows.Size() == 6);
+            REQUIRE(rows.Size() == 8);
             CHECK(rows[0].kind == WorldBodyReferenceKind::Hard);
             CHECK(rows[1].kind == WorldBodyReferenceKind::None &&
                   rows[1].issue == WorldBodyReferenceIssue::None);

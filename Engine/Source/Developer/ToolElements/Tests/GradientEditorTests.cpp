@@ -50,6 +50,7 @@ struct GradientBench {
     ChannelSource blue{allocator, curves[2]};
     ChannelSource alpha{allocator, curves[3]};
     SharedPtr<GradientEditor> editor;
+    Vec2 view = GradientView;
 
     static bool AddKey(ChannelSource& source, double time, double value) noexcept {
         return source.AddKey(time, value, {.interp = CurveInterp::Linear}).IsOk();
@@ -90,7 +91,7 @@ struct GradientBench {
     }
 
     bool Paint() noexcept {
-        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(GradientView, {}), 1));
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(view, {}), 1));
     }
 
     bool Send(PointerEventType type, Vec2 at, input::MouseButton button = input::MouseButton::Left,
@@ -377,6 +378,60 @@ TEST(ToolElements_GradientEditorMenus) {
     REQUIRE(bench.Click(row.render.Apply(row.size * 0.5f)));
     CHECK(bench.editor->IsSeparateOpacity());
     CHECK(bench.editor->ContextMenuContent() == nullptr);
+    bench.app.Shutdown();
+}
+
+// 밖에서 더한 항목은 어느 메뉴에서든 끝에 온다.
+TEST(ToolElements_GradientEditorMenuExtension) {
+    GradientBench bench;
+    bench.view.y = 300; // 제목까지 든 메뉴가 창 안에 다 들어간다
+    REQUIRE(bench.MakeThree());
+    int runs = 0;
+    bench.editor->SetMenuExtension(MenuFill::CreateLambda([&runs](MenuBuilder& menu) noexcept {
+        menu.BeginSection(Invariant("More"));
+        menu.AddEntry(Invariant("Extra"),
+                      {.execute = Delegate<void()>::CreateLambda([&runs]() noexcept { ++runs; })});
+        return Result<void>::Success();
+    }));
+    Array<MenuRow*> rows(bench.allocator);
+    REQUIRE(bench.Click({106.5f, 8}, input::MouseButton::Right));
+    REQUIRE(bench.editor->ContextMenuContent() != nullptr);
+    CollectMenuRows(*bench.editor->ContextMenuContent(), rows);
+    REQUIRE(rows.Size() == 3);
+    CHECK(rows[2]->LabelText() == "Extra");
+    REQUIRE(bench.Tap(input::Key::Escape));
+
+    REQUIRE(bench.Click({100, 37}, input::MouseButton::Right));
+    REQUIRE(bench.editor->ContextMenuContent() != nullptr);
+    rows.Clear();
+    CollectMenuRows(*bench.editor->ContextMenuContent(), rows);
+    REQUIRE(rows.Size() == 2);
+    const Geometry& row = rows[1]->GetGeometry();
+    REQUIRE(bench.Click(row.render.Apply(row.size * 0.5f)));
+    CHECK(runs == 1 && bench.editor->ContextMenuContent() == nullptr);
+
+    bench.editor->SetMenuExtension({});
+    REQUIRE(bench.Click({100, 37}, input::MouseButton::Right));
+    REQUIRE(bench.editor->ContextMenuContent() != nullptr);
+    rows.Clear();
+    CollectMenuRows(*bench.editor->ContextMenuContent(), rows);
+    CHECK(rows.Size() == 1);
+    bench.app.Shutdown();
+}
+
+// 정지점은 제 줄에서만 잡힌다. 보이는 시간 밖의 것은 없는 것이다.
+TEST(ToolElements_GradientEditorFindsStops) {
+    GradientBench bench;
+    REQUIRE(bench.MakeThree());
+    REQUIRE(bench.Colors().Size() == 3);
+    const Vec2 middle = bench.editor->StopPosition(bench.Colors()[1]);
+    CHECK(bench.editor->IsStopAt(middle));
+    CHECK(!bench.editor->IsStopAt({middle.x + 40, middle.y}));
+    CHECK(!bench.editor->IsStopAt({middle.x, 37}));
+    CHECK(!bench.editor->IsStopAt({-50, middle.y}));
+    REQUIRE(bench.editor->SetTimeRange({0.6, 1}));
+    REQUIRE(bench.Paint());
+    CHECK(!bench.editor->IsStopAt(bench.editor->StopPosition(bench.Colors()[1])));
     bench.app.Shutdown();
 }
 

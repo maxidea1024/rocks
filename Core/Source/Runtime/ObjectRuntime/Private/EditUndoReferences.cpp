@@ -105,6 +105,22 @@ UndoReferenceShape ShapeOf(const TypeLease& type, usize position) noexcept {
     }
 }
 
+// 두 준비 연산 표가 같은 컨테이너 형식의 것인지다. 표는 thunk를 인스턴스화한 모듈마다 따로 생기므로
+// 주소가 다르면 형식 이름으로 견준다(Docs/Design/ChangeNotification.ko.md CN-D32 "모듈 사이의 같은
+// 형식" — 이름이 없으면 다르다고 본다). Map 키 enum의 등록은 SameKeyEnum이 따로 본다.
+bool SameContainerType(const detail::ReferenceStageOps* left,
+                       const detail::ReferenceStageOps* right) noexcept {
+    return left == right || (left != nullptr && right != nullptr && !left->typeName.IsEmpty() &&
+                             left->typeName == right->typeName);
+}
+
+// 두 필드의 Map 키 enum이 같은 등록의 것인지다(둘 다 enum 키가 아니어도 참). 새 revision enum은
+// 바탕 형이 다를 수 있어 사본의 배치를 믿을 수 없다(값 상자의 키 enum 대조와 같은 규칙).
+bool SameKeyEnum(const TypeLease& left, usize leftField, const TypeLease& right,
+                 usize rightField) noexcept {
+    return left.FieldKeyEnum(leftField) == right.FieldKeyEnum(rightField);
+}
+
 // Struct 모양 기록의 struct 등록이다(기록이 쥔 클래스 lease의 필드 — 그 lease가 수명을 지킨다).
 StructView RecordedStruct(const UndoReferenceValue& record) noexcept {
     const TypeLease& lease = UndoReferenceAccess::Lease(record);
@@ -626,7 +642,8 @@ Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessCo
 
     const FieldSchema& current = lease.Value().Schema().fields[position];
     if (ShapeOf(lease.Value(), position) != record.Shape() ||
-        !detail::SameFieldShape(held.Schema().fields[recorded], current)) {
+        !detail::SameFieldShape(held.Schema().fields[recorded], current) ||
+        !SameKeyEnum(held, recorded, lease.Value(), position)) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -644,6 +661,8 @@ Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessCo
                 UndoReferenceAccess::ContainerAllocator(record)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
+
+        UndoReferenceAccess::Element(record) = PreparedStructElementsAccess::Element(probe);
     }
 
     // 같은 TypeId라도 다시 적재된 struct는 배치가 다를 수 있다 — 같은 등록일 때만 맞바꿀 수 있다.
@@ -662,12 +681,15 @@ Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessCo
             return captured;
         }
 
-        if (UndoReferenceAccess::Ops(probe) != UndoReferenceAccess::Ops(record) ||
+        if (!SameContainerType(UndoReferenceAccess::Ops(probe), UndoReferenceAccess::Ops(record)) ||
             (record.Shape() == UndoReferenceShape::Map &&
              UndoReferenceAccess::ContainerAllocator(probe) !=
                  UndoReferenceAccess::ContainerAllocator(record))) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
+
+        // 지금 컨테이너의 표를 쥔다(다른 모듈이 만든 같은 형식의 표일 수 있다).
+        UndoReferenceAccess::Ops(record) = UndoReferenceAccess::Ops(probe);
     }
 
     held = Move(lease.Value());
@@ -795,8 +817,27 @@ Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAc
             return Result<void>::Failure(counted.Error());
         }
 
-        if (PreparedReferencesAccess::Ops(unit.stage) != UndoReferenceAccess::Ops(*record)) {
+        if (!SameContainerType(PreparedReferencesAccess::Ops(unit.stage),
+                               UndoReferenceAccess::Ops(*record))) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        // 다시 묶지 않고 다른 revision 객체에 쓰는 Map 기록이다(AssignDetachedValues). 키 enum의
+        // 등록도 같아야 한다.
+        if (record->Shape() == UndoReferenceShape::Map) {
+            const TypeLease& held = UndoReferenceAccess::Lease(*record);
+            auto current = registry.AcquireType(access, object);
+            if (!current) {
+                return Result<void>::Failure(current.Error());
+            }
+
+            const usize recorded = held.FieldIndex(fields[index]);
+            const usize position = current.Value().FieldIndex(fields[index]);
+            if (&held.Schema() != &current.Value().Schema() &&
+                (recorded == TypeLease::NoField || position == TypeLease::NoField ||
+                 !SameKeyEnum(held, recorded, current.Value(), position))) {
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
         }
 
         // Map 사본은 컨테이너 allocator로 만들었다 — 다른 Registry의 기록이면 게시할 수 없다.

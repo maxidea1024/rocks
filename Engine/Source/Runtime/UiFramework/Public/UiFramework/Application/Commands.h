@@ -182,6 +182,8 @@ struct CommandAction {
     Delegate<void()> execute{};
     Delegate<bool()> canExecute{};
     Delegate<bool()> isChecked{};
+    // 메뉴·툴바에 자리를 둘지다. 실행은 막지 않는다: 숨긴 명령도 단축키로 실행된다(UE
+    // FUICommandList와 같다). 실행을 막으려면 canExecute를 묶는다.
     Delegate<bool()> isVisible{};
     bool repeat = false;
     // 지금 상태를 말하는 툴팁 글이다(예: 꺼진 까닭). 툴팁을 열 때마다 부른다. 묶지 않거나 빈 Text를

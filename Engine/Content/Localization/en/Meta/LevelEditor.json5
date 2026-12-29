@@ -8,6 +8,10 @@
       "source": "Viewports",
       "context": "rocks::editor::LevelViewportUserSettings::viewports DisplayName"
     },
+    "092aff9b-f763-bb8b-62a5-71a07bc710ef": {
+      "source": "Virtual Texture Primitives",
+      "context": "rocks::editor::LevelViewportInstanceSettings::virtualTexturePrimitives DisplayName"
+    },
     "0975a2d1-85a7-45a9-daa2-b79a776e0fec": {
       "source": "What the Outliner shows.",
       "context": "rocks::editor::OutlinerUserSettings Help"
