@@ -267,3 +267,4 @@
 - [24.155 PU8g3c UV 찾기 구현](24-Revisions/24.155-Pu8g3cImplementation.ko.md)
 - [24.156 PU8g3d 편집기·변환기 설계 정정](24-Revisions/24.156-Pu8g3dDesign.ko.md)
 - [24.157 PU8g3d 편집기·변환기 구현](24-Revisions/24.157-Pu8g3dImplementation.ko.md)
+- [24.158 PU8g4 SkeletalMesh 포트 설계](24-Revisions/24.158-Pu8g4Design.ko.md)

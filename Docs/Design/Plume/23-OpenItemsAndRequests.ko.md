@@ -78,6 +78,12 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO37 | (닫음 — 24.152절 7) CVar 2의 조건은 `allowSamplingFromStreamingLods`만 본다(9.20.4절) | — | — |
 | PUO38 | Actor 찾기 재귀(UE `GetParentActor` — ChildActorComponent)가 Rocks에 없다(9.20.4절) | ChildActor 기능이 생길 때 | 재귀는 아무것도 하지 않음 |
 | PUO39 | UE `DrawDebugHud`(포트 인스턴스 글 — 메시·컴포넌트 이름) | Plume 디버거 HUD 단계(PU22) | 넣지 않음(포트 공용 틀로 더함) |
+| PUO40 | SkeletalMesh 포트 `FilteredBonesLodOut`의 가상 뼈 이름 판정(9.21.11절) | PU8g4e 구현 | — |
+| PUO41 | 천 섹션 표본(UE 변형 geometry 읽기 `readDeformedGeometry`)과 그 설정 켬 글 | PU9 | CPU 길은 칸을 읽지 않음(UE와 같다) |
+| PUO42 | 컴포넌트 연속성: 순간 이동·pose 건너뜀 프레임에 메시 포트 이전 값을 버릴지(StaticMesh·SkeletalMesh 함께) | 컴포넌트가 "이번 프레임 pose 이어짐"을 내놓는 API | 이어지지 않은 항목만 이전 = 지금(9.21.5절) |
+| PUO43 | SkeletalMesh 포트 cloth 시뮬레이션 위치 섞기(UE `GetTypedSkinnedVertexPositionWithCloth`) | PU8g4c 시작 때 ClothSimulation API 확인, 없으면 천 세션 요청 | 천 섹션 정점은 skinning 위치 |
+| PUO44 | 가중치 프로필·override(UE `GetSkinWeightBuffer(LOD)`) | Rocks 컴포넌트 가중치 override 기능 | 쿠킹한 기본 가중치 |
+| PUO45 | StaticMesh 포트 속도 dt를 SkeletalMesh 포트(PUD368 (y) — 프레임 dt)와 맞출지 | PU8g4 구현 뒤 StaticMesh 포트 개정 | step dt·`captureTransformsPerFrame`(9.20.5절) |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록
