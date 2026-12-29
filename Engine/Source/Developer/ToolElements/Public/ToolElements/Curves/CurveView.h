@@ -314,7 +314,9 @@ private:
     // 선택이나 키가 바뀌었다. 공통 값을 버리고 듣는 쪽에 알린다.
     void KeysChanged() noexcept;
     void Fit(bool selected, bool fitTime, bool fitValue) noexcept;
-    void FitTo(const Interval<double>& time, const Interval<double>& value) noexcept;
+    // 빈 축은 지금 범위 그대로다. 값이 있는 축에는 여백을 더한다.
+    void FitTo(const Optional<Interval<double>>& time,
+               const Optional<Interval<double>>& value) noexcept;
     void ApplyPendingFit() noexcept;
 
     Result<void> PaintLanes(PaintList& list, int32 layer) const noexcept;

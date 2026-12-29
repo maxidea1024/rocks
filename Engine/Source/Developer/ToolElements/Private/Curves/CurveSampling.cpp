@@ -7,7 +7,10 @@ namespace {
 
 // 구간이 직선인지 보는 자리다(UE InterpTimes — 가운데 대칭인 S자 곡선도 놓치지 않는다).
 constexpr double CurveProbeAt[] = {0.25, 0.5, 0.6};
+// 이보다 좁은 구간은 더 나누지 않는다.
 constexpr double CurveProbePixels = 1.0;
+// 직선과 이만큼 떨어지면 나눈다. UE의 1픽셀은 완만하게 굽은 자리에서 꺾인 선이 보인다.
+constexpr double CurveStraightPixels = 0.25;
 constexpr int32 CurveMaxRefineDepth = 12;
 
 struct CurvePoint {
@@ -89,7 +92,7 @@ Result<void> RefineCurve(const CurveSource& source, const CurveSpace& space, Cur
     const double span = to.time - from.time;
     if (span * space.PixelsPerTime() >= CurveProbePixels && depth < CurveMaxRefineDepth &&
         !writer.IsFull()) {
-        const double tolerance = CurveProbePixels / space.PixelsPerValue();
+        const double tolerance = CurveStraightPixels / space.PixelsPerValue();
         CurvePoint probes[3];
         bool straight = true;
         for (usize index = 0; index < 3; ++index) {
