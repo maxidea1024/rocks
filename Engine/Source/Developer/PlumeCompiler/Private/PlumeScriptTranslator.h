@@ -196,6 +196,11 @@ public:
     void ReportSeverityAt(PlumeCompileMessageCode code, PlumeCompileSeverity severity, Guid node,
                           Name pin, StringView subject, uint32 line, uint32 column,
                           Guid emitter = Guid()) noexcept;
+    // 문구 틀의 {Detail}·{Suggestion}도 채워 남긴다(위치 없음 — 폐기 호출 ScriptDeprecated).
+    void ReportDetail(PlumeCompileMessageCode code, Guid node, StringView subject,
+                      StringView detail, StringView suggestion) noexcept;
+    // 메시지 틀·위치를 정하고 같은 메시지가 없으면 더한다(Report 갈래의 공통 끝).
+    void AddMessage(PlumeCompileMessage&& message, Guid emitter) noexcept;
     // node Guid가 있는 메시지 틀이다: 지금 낮추는 노드의 틀 → 그 노드가 연 틀 → 조상 틀 순으로
     // 찾고, 없으면 지금 틀이다(틀이 없으면 FrontNone). 같은 모듈을 두 곳에서 부르면 Guid가 겹쳐
     // Guid만으로는 틀을 모른다(06.12.11 PU4e5).

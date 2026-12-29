@@ -120,7 +120,7 @@ bool EnginePackageGraphText(Allocator& allocator, NamePool& names, ObjectRegistr
 
 // 비교하는 칸 수다(스키마 필드 수 — 칸이 늘면 시험이 실패해 비교를 더하게 한다).
 constexpr usize EnginePackageScriptFields = 5;
-constexpr usize EnginePackageVersionFields = 20;
+constexpr usize EnginePackageVersionFields = 24;
 constexpr usize EnginePackageAssetVersionFields = 4;
 constexpr usize EnginePackageDependencyFields = 6;
 constexpr usize EnginePackageRenameFields = 2;
@@ -238,6 +238,10 @@ void EnginePackageVersionSame(const PlumeScriptVersion& stored, NamePool& stored
     CHECK(stored.category.IsIdentical(fresh.category));
     CHECK(stored.description.IsIdentical(fresh.description));
     CHECK(stored.keywords.IsIdentical(fresh.keywords));
+    CHECK(stored.deprecationNote.IsIdentical(fresh.deprecationNote));
+    CHECK(stored.experimental == fresh.experimental);
+    CHECK(stored.experimentalNote.IsIdentical(fresh.experimentalNote));
+    CHECK(stored.usageNote.IsIdentical(fresh.usageNote));
     CHECK(stored.libraryVisibility == fresh.libraryVisibility);
     CHECK(stored.suggested == fresh.suggested);
     CHECK(stored.moduleUsageMask == fresh.moduleUsageMask);
@@ -424,13 +428,16 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
 } // namespace
 
 // Content/Plume 아래(하위 폴더 포함) 모든 패키지가 표의 패키지이고 표의 모든 패키지가 그 목록에
-// 있다(표에 없는 엔진 Plume 패키지·지우지 않은 옛 패키지가 없다).
+// 있다(표에 없는 엔진 Plume 패키지·지우지 않은 옛 패키지가 없다). 표는 97줄이다(PU8g4f까지 — 앞
+// 단계 60·새 메시 라이브러리 37, 09.21.14절). 줄을 더하거나 빼면 이 수도 함께 고친다.
 TEST(PlumeCook_EnginePackageList) {
     SystemAllocator allocator;
     Array<String> packages(allocator);
     REQUIRE(BenchListEngineFiles(EnginePackagePlumeFolder, EnginePackageExtension, allocator,
                                  packages));
-    CHECK(packages.Size() == sizeof(PlumeEngineScripts) / sizeof(PlumeEngineScripts[0]));
+    constexpr usize EnginePackageRows = 97;
+    CHECK(sizeof(PlumeEngineScripts) / sizeof(PlumeEngineScripts[0]) == EnginePackageRows);
+    CHECK(packages.Size() == EnginePackageRows);
     for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
         String file(allocator);
         REQUIRE(EnginePackageFile(entry.packagePath, file));
@@ -454,8 +461,9 @@ TEST(PlumeCook_EnginePackagesCurrent) {
 }
 
 // UE bSuggested가 참인 엔진 스크립트(Add Velocity 1.2, RGBToHSV·HSVToRGB 2.0, Shape Location
-// 1.1, Scale Color 1.1, Spawn Rate 1.0, Spawn Burst Instantaneous 1.1)만 suggested다(원본 버전 속성
-// — 06.12.16·06.12.17·06.12.19·06.12.21·06.12.23절).
+// 1.1, Scale Color 1.1, Spawn Rate 1.0, Spawn Burst Instantaneous 1.1, Transform
+// Quaternion·Skeletal Mesh Location — 09.21.14절)만 suggested다(원본 버전 속성 —
+// 06.12.16·06.12.17·06.12.19·06.12.21· 06.12.23절).
 TEST(PlumeCook_EngineScriptsSuggested) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -466,14 +474,18 @@ TEST(PlumeCook_EngineScriptsSuggested) {
             id == PlumeEngineScriptAddVelocityId || id == PlumeEngineScriptRGBToHSVId ||
             id == PlumeEngineScriptHSVToRGBId || id == PlumeEngineScriptShapeLocationId ||
             id == PlumeEngineScriptScaleColorId || id == PlumeEngineScriptSpawnRateId ||
-            id == PlumeEngineScriptSpawnBurst_InstantaneousId;
+            id == PlumeEngineScriptSpawnBurst_InstantaneousId ||
+            id == PlumeEngineScriptTransformQuaternionId ||
+            id == PlumeEngineScriptSkeletalMeshLocationId;
         CHECK(bench.Version(index).suggested == expected);
     }
 }
 
-// 라이브러리 목록에 보이는 범위는 UE 노출 판 값이다: Drag Velocity·Transform Stack Rotation은
-// Unexposed, Random Range Float는 Hidden이고 나머지는 Library다(06.12.20 PU4f3b — 생성 도구
-// visibility 칸, 06.12.23절 PU4f5b).
+// 라이브러리 목록에 보이는 범위는 UE 노출 판 값이다: Drag Velocity·Transform Stack Rotation·Find
+// Skeletal Mesh Triangle Normal은 Unexposed, Random Range Float·Integer와 메시 표본 모듈
+// 일곱(Sample Static Mesh 둘, Static Mesh Velocity, Sample Skeletal Mesh Skeleton, Surface 둘)은
+// Hidden이고 나머지는 Library다(06.12.20 PU4f3b, 06.12.23절 PU4f5b, 09.21.14절 — UE 메타데이터에서
+// 읽는다).
 TEST(PlumeCook_EngineScriptsVisibility) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -482,13 +494,64 @@ TEST(PlumeCook_EngineScriptsVisibility) {
         const AssetId id = PlumeEngineScripts[index].id;
         PlumeLibraryVisibility expected = PlumeLibraryVisibility::Library;
         if (id == PlumeEngineScriptDragVelocityId ||
-            id == PlumeEngineScriptTransformStack_RotationId) {
+            id == PlumeEngineScriptTransformStack_RotationId ||
+            id == PlumeEngineScriptFindSkeletalMeshTriangleNormalId) {
             expected = PlumeLibraryVisibility::Unexposed;
-        } else if (id == PlumeEngineScriptRandomRangeFloatId) {
+        } else if (id == PlumeEngineScriptRandomRangeFloatId ||
+                   id == PlumeEngineScriptRandomRangeIntegerId ||
+                   id == PlumeEngineScriptSampleStaticMeshId ||
+                   id == PlumeEngineScriptSampleStaticMesh_PositionOnlyId ||
+                   id == PlumeEngineScriptStaticMeshVelocityId ||
+                   id == PlumeEngineScriptSampleSkeletalMeshSkeletonId ||
+                   id == PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedId ||
+                   id == PlumeEngineScriptSampleSkeletalMeshSurfaceId) {
             expected = PlumeLibraryVisibility::Hidden;
         }
 
         CHECK(bench.Version(index).libraryVisibility == expected);
+    }
+}
+
+// 폐기 판은 Sample Static Mesh Position Only(추천 Sample Static Mesh)와 옛 Sample Skeletal Mesh
+// Surface(추천 Surface 아래 새 판)뿐이고 이유 글은 없다(UE DeprecationMessage가 빔). 폐기가 아니면
+// 추천도 없다. 실험 표지는 없다(09.21.14절 PUD392).
+TEST(PlumeCook_EngineScriptsDeprecated) {
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    for (usize index = 0; index < bench.Count(); ++index) {
+        const AssetId id = PlumeEngineScripts[index].id;
+        const PlumeScriptVersion& version = bench.Version(index);
+        AssetId recommendation{};
+        if (id == PlumeEngineScriptSampleStaticMesh_PositionOnlyId) {
+            recommendation = PlumeEngineScriptSampleStaticMeshId;
+        } else if (id == PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedId) {
+            recommendation = PlumeEngineScriptSampleSkeletalMeshSurfaceId;
+        }
+
+        CHECK(version.deprecated == !recommendation.IsNull());
+        CHECK(version.deprecationRecommendation.asset == recommendation);
+        CHECK(version.deprecationRecommendation.objectPath.IsEmpty());
+        CHECK(version.deprecationNote.IsEmpty());
+        CHECK(!version.experimental);
+        CHECK(version.experimentalNote.IsEmpty());
+    }
+}
+
+// 쓰임 안내 글(UE NoteMessage)은 Export Particle Data To Blueprint·SubUV Animation과 Skeletal Mesh
+// 따라가기 모듈 셋(Initialize·Prepare·Traverse)에만 있다(09.21.14절 PUD392).
+TEST(PlumeCook_EngineScriptsUsageNote) {
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    for (usize index = 0; index < bench.Count(); ++index) {
+        const AssetId id = PlumeEngineScripts[index].id;
+        const bool expected = id == PlumeEngineScriptExportParticleDataToBlueprintId ||
+                              id == PlumeEngineScriptSubUVAnimationId ||
+                              id == PlumeEngineScriptInitializeTraverseSkeletalMeshId ||
+                              id == PlumeEngineScriptPrepareTraverseSkeletalMeshId ||
+                              id == PlumeEngineScriptTraverseSkeletalMeshId;
+        CHECK(bench.Version(index).usageNote.IsEmpty() == !expected);
     }
 }
 

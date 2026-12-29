@@ -1,0 +1,470 @@
+// PrepareTraverseSkeletalMesh: mesh sampling module, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 7957dc1b-5997-4601-ae90-b3100fdf14c5.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "603d8a68-0288-4633-87fe-2e1deceff669",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Mesh",
+      "description": "The \"Prepare Traverse Skeletal Mesh\" module will calculate the travel/search vector prepare each particle for the mesh traversal process. It should be placed at the end of Particle Update. ",
+      "moduleUsageMask": 176,
+      "numericOutputTypeSelection": "Largest",
+      "providedDependencies": "Traverse Skeletal Mesh Particle Update",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "SolveForcesAndVelocityUpdate",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "SameScript",
+      "moduleDependencies[0].evaluateUsageMask": 16,
+      "moduleDependencies[0].description": "Velocity should be integrated into position before running the mesh traversal code.",
+      "moduleDependencies[1]": "{}",
+      "moduleDependencies[1].id": "Traverse Skeletal Mesh Particle Spawn",
+      "moduleDependencies[1].type": "PreDependency",
+      "moduleDependencies[1].scriptConstraint": "AllScripts",
+      "moduleDependencies[1].description": "\"Initialize Traverse Skeletal Mesh\" will set variables that are needed for skeletal mesh traversal. The module should be placed at the end of Particle Spawn. ",
+      "moduleDependencies[2]": "{}",
+      "moduleDependencies[2].id": "TraverseSkeletalMesh",
+      "moduleDependencies[2].type": "PostDependency",
+      "moduleDependencies[2].scriptConstraint": "AllScripts",
+      "moduleDependencies[2].description": "\"Traverse Skeletal Mesh\" calculates a new position along mesh surfaces. It should be placed in it's own Simulation Stage after Particle Update.",
+      "moduleDependencies[3]": "{}",
+      "moduleDependencies[3].id": "Traverse Skeletal Mesh Application",
+      "moduleDependencies[3].type": "PostDependency",
+      "moduleDependencies[3].scriptConstraint": "AllScripts",
+      "moduleDependencies[3].description": "\"Apply Traverse Skeletal Mesh Update\" sets the particle's position and velocity. It should be placed in it's own Simulation Stage after the simulation stage containing \"Traverse Skeletal Mesh\".",
+      "usageNote": "This module calculates the vector along along the mesh's surface using the particle's velocity.\r\n\r\nThe necessary steps to complete the effect are:\r\n\r\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \r\n\r\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \r\n\r\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. Increase the simulation stage iteration count as needed.\r\n\r\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\r\n"
+    },
+    "variables": [
+      {
+        "name": "Particles.Previous.Position",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Engine.Emitter.SimulationPosition",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Engine.InverseDeltaTime",
+        "type": "float",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Particles.NextMeshTraversalSearchVector",
+        "type": "vec3",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Particles.Position",
+        "type": "position",
+        "defaultMode": "Binding",
+        "defaultBinding": "Engine.Emitter.SimulationPosition"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "59ba0355-4378-5a23-b8bb-768e67f40271",
+    "graphs": [
+      {
+        "id": "59ba0355-4378-5a23-b8bb-768e67f40271",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "f463761b-d725-539e-8832-e8bb1df079b2",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 2320.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "69cbe5fa-ef88-5b45-8dd5-059a5b120d35",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -624.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "fa5469c9-fcc2-50d6-bb40-93ac0057a800",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Previous.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Previous.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 1376.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "7aca893b-caa1-5b25-9932-005d71e7b48b",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 1872.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "f4701f77-1c8c-5efa-b8aa-ad658c96fc0d",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Previous.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Engine.InverseDeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Previous.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Engine.InverseDeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "c3e73e3e-d625-5cc5-936f-e2437b2b1816",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 64.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "84480516-46cf-598c-b83f-86f8c5bd1c7b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 256.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "a81d522c-3dfc-5a0b-bbb0-2395a2aa3349",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.NextMeshTraversalSearchVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 448.0,
+              "y": -80.0
+            }
+          },
+          {
+            "id": "c9ba5893-b85e-568a-865d-dc6d0ae36d2e",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Calculate Search Vector From Motion",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 864.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "9c1f445a-0260-5f2f-81f4-07062ae9ae24",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Calculate Search Vector From Motion",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "7aca893b-caa1-5b25-9932-005d71e7b48b",
+              "Dest"
+            ],
+            "to": [
+              "f463761b-d725-539e-8832-e8bb1df079b2",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c9ba5893-b85e-568a-865d-dc6d0ae36d2e",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "fa5469c9-fcc2-50d6-bb40-93ac0057a800",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c9ba5893-b85e-568a-865d-dc6d0ae36d2e",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "7aca893b-caa1-5b25-9932-005d71e7b48b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "fa5469c9-fcc2-50d6-bb40-93ac0057a800",
+              "Particles.Previous.Position"
+            ],
+            "to": [
+              "7aca893b-caa1-5b25-9932-005d71e7b48b",
+              "Particles.Position"
+            ]
+          },
+          {
+            "from": [
+              "69cbe5fa-ef88-5b45-8dd5-059a5b120d35",
+              "Output"
+            ],
+            "to": [
+              "f4701f77-1c8c-5efa-b8aa-ad658c96fc0d",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "f4701f77-1c8c-5efa-b8aa-ad658c96fc0d",
+              "Particles.Position"
+            ],
+            "to": [
+              "c3e73e3e-d625-5cc5-936f-e2437b2b1816",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "f4701f77-1c8c-5efa-b8aa-ad658c96fc0d",
+              "Particles.Previous.Position"
+            ],
+            "to": [
+              "c3e73e3e-d625-5cc5-936f-e2437b2b1816",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "c3e73e3e-d625-5cc5-936f-e2437b2b1816",
+              "Result"
+            ],
+            "to": [
+              "84480516-46cf-598c-b83f-86f8c5bd1c7b",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "f4701f77-1c8c-5efa-b8aa-ad658c96fc0d",
+              "Engine.InverseDeltaTime"
+            ],
+            "to": [
+              "84480516-46cf-598c-b83f-86f8c5bd1c7b",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "69cbe5fa-ef88-5b45-8dd5-059a5b120d35",
+              "Output"
+            ],
+            "to": [
+              "a81d522c-3dfc-5a0b-bbb0-2395a2aa3349",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "84480516-46cf-598c-b83f-86f8c5bd1c7b",
+              "Result"
+            ],
+            "to": [
+              "a81d522c-3dfc-5a0b-bbb0-2395a2aa3349",
+              "Particles.NextMeshTraversalSearchVector"
+            ]
+          },
+          {
+            "from": [
+              "a81d522c-3dfc-5a0b-bbb0-2395a2aa3349",
+              "Dest"
+            ],
+            "to": [
+              "c9ba5893-b85e-568a-865d-dc6d0ae36d2e",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "69cbe5fa-ef88-5b45-8dd5-059a5b120d35",
+              "Output"
+            ],
+            "to": [
+              "c9ba5893-b85e-568a-865d-dc6d0ae36d2e",
+              "NiagaraParameterMap if false"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

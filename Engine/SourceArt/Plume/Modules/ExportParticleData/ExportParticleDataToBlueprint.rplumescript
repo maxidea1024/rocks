@@ -14,7 +14,8 @@
       "category": "Export",
       "keywords": "Gameplay Code BP Blueprint",
       "moduleUsageMask": 250,
-      "numericOutputTypeSelection": "Largest"
+      "numericOutputTypeSelection": "Largest",
+      "usageNote": "The setup to export particle data is somewhat complex. There is an example asset under the Learn tab of the Epic Games Launcher in the Content Examples project which shows how this works and how the connection is made."
     },
     "variables": [
       {

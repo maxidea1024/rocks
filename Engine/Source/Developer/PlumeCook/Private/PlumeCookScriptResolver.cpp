@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <PlumeCompiler/PlumeCompileVariables.h>
@@ -16,10 +17,50 @@ namespace rocks {
 
 PlumeCookScriptResolver::PlumeCookScriptResolver(Allocator& allocator, ObjectRegistry& registry,
                                                  const ObjectAccessContext& access,
-                                                 CookDependencyOpener& opener,
-                                                 AssetId owner) noexcept
+                                                 CookDependencyOpener& opener, AssetId owner,
+                                                 const AssetIndex* index) noexcept
     : allocator_(&allocator), registry_(&registry), access_(access), opener_(&opener),
-      owner_(owner), opened_(allocator), resolved_(allocator), versions_(allocator) {
+      owner_(owner), index_(index), opened_(allocator), resolved_(allocator), versions_(allocator) {
+}
+
+Result<void> PlumeCookScriptResolver::FindRecommendation(const PlumeScriptVersion& version,
+                                                         String& out) const noexcept {
+    out.Clear();
+    if (!version.deprecated || version.deprecationRecommendation.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 추천은 쿠킹 의존이 아니라(soft) 색인으로 경로만 찾는다. 색인에 없으면(NotFound — 지운 에셋)
+    // 에셋 id 글이다. 그 밖 오류(같은 id 둘 — AlreadyExists 등)는 쿠킹 실패로 전한다.
+    const AssetId recommended = version.deprecationRecommendation.asset;
+    if (index_ != nullptr) {
+        auto found = index_->FindById(recommended);
+        if (found) {
+            return out.TryAppend(found.Value()->path.View());
+        }
+
+        if (found.Error() != ErrorCode::NotFound) {
+            return Result<void>::Failure(found.Error());
+        }
+    }
+
+    auto text = TryFormat(*allocator_, "{}", recommended);
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
+    return out.TryAppend(text.Value().View());
+}
+
+PlumeResolvedScript
+PlumeCookScriptResolver::MakeResolved(const Resolved& entry,
+                                      const PlumeScriptVersion& version) noexcept {
+    return PlumeResolvedScript{&version.graph,
+                               entry.variables.View(),
+                               version.version.id,
+                               version.deprecated,
+                               version.deprecationNote.SourcePattern(),
+                               entry.recommendation.View()};
 }
 
 Result<void> PlumeCookScriptResolver::Open(Span<const Guid> roots) noexcept {
@@ -143,8 +184,7 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
                 return Result<PlumeResolvedScript>::Failure(value.Error());
             }
 
-            return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
-                &value.Value()->graph, entry.variables.View(), value.Value()->version.id});
+            return Result<PlumeResolvedScript>::Success(MakeResolved(entry, *value.Value()));
         }
     }
 
@@ -223,6 +263,16 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         return discard("a script variable type is unknown", built.Error());
     }
 
+    if (auto found = FindRecommendation(*picked.Value(), entry.recommendation); !found) {
+        if (found.Error() == ErrorCode::OutOfMemory) {
+            (void)resolved_.TryPopBack();
+            return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return discard("the deprecation recommendation has no single asset index entry",
+                       found.Error());
+    }
+
     const Guid pickedVersion = picked.Value()->version.id;
     bool recorded = false;
     for (const PlumeCookResolvedVersion& earlier : versions_) {
@@ -235,8 +285,7 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
     }
 
-    return Result<PlumeResolvedScript>::Success(
-        PlumeResolvedScript{&picked.Value()->graph, entry.variables.View(), pickedVersion});
+    return Result<PlumeResolvedScript>::Success(MakeResolved(entry, *picked.Value()));
 }
 
 } // namespace rocks

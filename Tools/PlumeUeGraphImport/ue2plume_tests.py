@@ -106,12 +106,30 @@ def variable(name, mode, binding):
                       "DefaultBinding": {"Name": binding}}}
 
 
-def run(nodes, extra=(), role="Module"):
+def ue_script_package(versions=None, source="NiagaraScriptSource_0"):
+    """A UE callee package: no versioning (versions None) or (guid, source) pairs with the first one exposed."""
+    if versions is None:
+        props = {"bVersioningEnabled": False, "VersionData": [{"Version": {"VersionGuid": "0" * 32},
+                                                              "Source": {"ref": f"X.{source}"}}]}
+    else:
+        props = {"bVersioningEnabled": True, "ExposedVersion": versions[0][0],
+                 "VersionData": [{"Version": {"VersionGuid": guid}, "Source": {"ref": f"X.{name}"}}
+                                 for guid, name in versions]}
+    return [{"class": "NiagaraScript", "name": "X", "props": props}]
+
+
+def run(nodes, extra=(), role="Module", ue_callees=None):
+    """Converts nodes. Callees without a package in ue_callees get an unversioned UE package."""
     graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
              "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+    callees = dict(ue_callees or {})
+    for item in nodes:
+        ref = ((item.get("props") or {}).get("FunctionScript") or {}).get("ref")
+        if ref:
+            callees.setdefault(ue2plume.ref_name_path(ref), ue_script_package())
     text, _, _ = convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, *extra], "source": SOURCE,
                           "path": PATH, "role": role, "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
-                          "properties": {}, "header": []})
+                          "properties": {}, "header": [], "ue_callees": callees})
     return json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
 
 
@@ -127,9 +145,9 @@ def edges(document):
     return [(tuple(edge["from"]), tuple(edge["to"])) for edge in document["graph"]["graphs"][0]["edges"]]
 
 
-def raises(nodes, text, extra=(), role="Module"):
+def raises(nodes, text, extra=(), role="Module", ue_callees=None):
     try:
-        run(nodes, extra, role)
+        run(nodes, extra, role, ue_callees)
     except ConvertError as error:
         return text in str(error)
     return False
@@ -423,14 +441,18 @@ def function_output(pin_names, variables):
 
 def test_function_output_pins():
     # 함수 출력 노드 핀은 차례로 Outputs 이름이다(UE Translator->Output — 배포 EmitterChangeState의 핀은 옛 이름
-    # "Source", 변수는 "OutputMap", 06.12.24 PUD128). 모듈 출력 맵 핀은 Source다. 핀·변수 수가 다르면 ConvertError다.
+    # "Source", 변수는 "OutputMap", 06.12.24 PUD128). 동적 입력도 같다(PUD389 — PlumeSchema UsesOutputList). 모듈 출력
+    # 맵 핀은 Source다. 핀·변수 수가 다르면 ConvertError다.
     function = run([map_input(), function_output(["Source"], ["OutputMap"])], role="Function")
+    dynamic = run([map_input(), function_output(["Source"], ["OutputMap"])], role="DynamicInput")
     module_output = node("NiagaraNodeOutput", "Out", [pin("ParameterMap", "in", MAP, links=[f"{INPUT}.InputMap"])],
                          {"Outputs": [], "ScriptType": "ENiagaraScriptUsage::Module"})
     module = run([map_input(), module_output])
     output = find(function, "Out")["properties"]["value"]["outputs"]
     return (edges(function) == [((node_id(INPUT), "Output"), (node_id("Out"), "OutputMap"))]
             and [item["name"] for item in output] == ["OutputMap"]
+            and edges(dynamic) == edges(function)
+            and [item["name"] for item in find(dynamic, "Out")["properties"]["value"]["outputs"]] == ["OutputMap"]
             and edges(module) == [((node_id(INPUT), "Output"), (node_id("Out"), "Source"))]
             and raises([map_input(), function_output(["Source"], ["OutputMap", "Other"])],
                        "1 output pins for 2 outputs", role="Function"))
@@ -481,7 +503,11 @@ def test_duplicate_call_names():
             and raises(call_chain(["State", "State"], EMITTER_STATE), "callee uses Module aliases")
             and raises(call_chain(["Change", "Change"], write="Local.Change.Value"), "a map name uses it")
             and call_names(run(call_chain(["Change", "Other"], write="Local.Change.Value"))) == ["Change", "Other"]
-            and raises(port_duplicate(), "port call name")
+            # 포트 호출은 이름을 바꾸지 않고 이름 겹침 판단에도 들지 않는다(09.21.14 PUD388): 포트 뒤 같은 이름
+            # 스크립트 호출은 그대로, 스크립트 호출끼리는 지금처럼 바꾼다.
+            and call_names(run(*port_duplicate())) == ["Change", "Change"]
+            and call_names(run(*port_duplicate(port=1))) == ["Change", "Change"]
+            and call_names(run(*port_duplicate(["Change", "Change", "Change"]))) == ["Change", "Change", "Change001"]
             # UE IsNumeric: 부호·소수점 하나도 숫자다("-12" 접미를 떼면 X).
             and call_names(run(call_chain(["X-12", "X-12"]))) == ["X-12", "X"]
             # UE는 FName 숫자 접미(_1)를 떼고 비교한다 — 바꿔야 하면 ConvertError, 겹치지 않으면 그대로.
@@ -489,12 +515,19 @@ def test_duplicate_call_names():
             and call_names(run(call_chain(["Change_1", "Change_01"]))) == ["Change_1", "Change_01"])
 
 
-def port_duplicate():
-    """call_chain with the second call a port call (no FunctionScript — an exec call, its map pins need the flag)."""
-    nodes = call_chain(["Change", "Change"])
-    nodes[2]["props"]["FunctionScript"] = {}
-    nodes[2]["props"].setdefault("Signature", {})["bRequiresExecPin"] = True
-    return nodes
+PORT_ARRAY_INPUT = "NiagaraNodeInput_Array"
+
+
+def port_duplicate(displays=("Change", "Change"), port=2):
+    """(nodes, extra) of call_chain with call `port` (node index) an exec port call (no FunctionScript, an array
+    port pin first, map pins with the exec flag)."""
+    ref = array_di("NiagaraDataInterfaceArrayFloat")
+    nodes = call_chain(list(displays))
+    nodes[port]["props"]["FunctionScript"] = {}
+    nodes[port]["props"]["Signature"] = {"Name": "Length", "bRequiresExecPin": True}
+    nodes[port]["pins"].insert(0, pin("Array", "in", ref, links=[f"{PORT_ARRAY_INPUT}.Array"]))
+    nodes.insert(0, curve_input(PORT_ARRAY_INPUT, "Di", ref, "Array"))
+    return nodes, [curve_di(PORT_ARRAY_INPUT, "Di", {}, "NiagaraDataInterfaceArrayFloat")]
 
 
 def test_port_call_map_pins():
@@ -514,8 +547,9 @@ def callee_node(kind, value):
     return {"type": kind, "properties": {"value": value}}
 
 
-def nested_module_alias(inner_name, self_call=False):
-    """Callees.find of Outer, which calls Inner (MapGet inner_name) and, with self_call, itself."""
+def nested_module_alias(inner_name, self_call=False, port_call=False):
+    """Callees.find of Outer, which calls Inner (MapGet inner_name), with self_call itself and with port_call a port
+    function (script id zero — no source to follow)."""
     outer_asset, inner_asset = str(uuid.uuid5(NAMESPACE, "outer")), str(uuid.uuid5(NAMESPACE, "inner"))
     with tempfile.TemporaryDirectory() as engine:
         root = Path(engine) / "SourceArt" / "Plume" / "Test"
@@ -523,6 +557,8 @@ def nested_module_alias(inner_name, self_call=False):
         calls = [callee_node("Plume.Call", {"script": inner_asset})]
         if self_call:
             calls.insert(0, callee_node("Plume.Call", {"script": outer_asset}))
+        if port_call:
+            calls.insert(0, callee_node("Plume.Call", {"script": ZERO_GUID, "function": "GetX"}))
         (root / "Outer.rplumescript").write_bytes(callee_source(outer_asset, calls).encode("utf-8"))
         inner = [callee_node("Plume.MapGet", {"inputs": [], "outputs": [{"name": inner_name}]})]
         (root / "Inner.rplumescript").write_bytes(callee_source(inner_asset, inner).encode("utf-8"))
@@ -531,9 +567,12 @@ def nested_module_alias(inner_name, self_call=False):
 
 def test_nested_module_alias():
     # UE 별칭은 호출 스택 전체를 잇는다(BuildCurrentAliases — Outer.Call.Inner.X): 피호출 안 호출이 Module 별칭을
-    # 쓰면 피호출도 쓰는 것으로 본다(자기 호출은 한 번만 따라간다 — 06.12.24 PUD128).
+    # 쓰면 피호출도 쓰는 것으로 본다(자기 호출은 한 번만 따라간다 — 06.12.24 PUD128). 포트 호출(스크립트 id 0·함수
+    # 이름)은 열 틀이 없어 따라가지 않는다(09.21.14 PU8g4f).
     return (nested_module_alias("Module.X") and not nested_module_alias("Local.X")
-            and not nested_module_alias("Local.X", self_call=True))
+            and not nested_module_alias("Local.X", self_call=True)
+            and nested_module_alias("Module.X", port_call=True)
+            and not nested_module_alias("Local.X", port_call=True))
 
 
 # ---- 커브 DI 기본값(09.11.9 PU8e2) ----
@@ -771,7 +810,7 @@ def test_ue_luts_full_list():
     # 경로 인자를 줘도 --ue-luts는 SCRIPTS 전체에서 만든다(convert_script를 SCRIPTS마다 부른다 — 패키지 없이 확인).
     seen = []
     original, original_ids = generate_library.convert_script, generate_library.load_ids
-    generate_library.convert_script = lambda content, script, ids, ue_luts=None, warnings=None: (
+    generate_library.convert_script = lambda content, script, ids, ue_luts=None, warnings=None, notices=None: (
         seen.append((script["path"], ue_luts is not None)) or ("", 0, 0))
     generate_library.load_ids = lambda: {script["path"]: (ZERO_GUID, ZERO_GUID) for script in generate_library.SCRIPTS}
     first = generate_library.SCRIPTS[0]["path"]
@@ -1656,7 +1695,297 @@ def test_debug_draw_golden_header():
             and rows.findall(re.sub(r"\s+", " ", written)) == rows.findall(re.sub(r"\s+", " ", model)))
 
 
-TESTS = [test_skeletal_mesh_port_mapping, test_skeletal_mesh_library_enums, test_skeletal_mesh_tables_match_engine,
+# ---- 엔진 원본 라이브러리(09.21.14 PU8g4f) ----
+
+def exits(call):
+    """True when call stops the generator (SystemExit)."""
+    try:
+        call()
+    except SystemExit:
+        return True
+    return False
+
+
+def ue_version(**fields):
+    """A UE version data record with the defaults the reader yields."""
+    data = {"Version": {"MajorVersion": 1, "MinorVersion": 0, "VersionGuid": "1" * 32,
+                        "bIsVisibleInVersionSelector": True},
+            "Source": {"ref": "X.NiagaraScriptSource_0"}, "ModuleUsageBitmask": 1,
+            "LibraryVisibility": "ENiagaraScriptLibraryVisibility::Library",
+            "NumericOutputTypeSelectionMode": "ENiagaraNumericOutputTypeSelectionMode::Largest",
+            "ConversionScriptExecution": "ENiagaraPythonUpdateScriptReference::ScriptAsset",
+            "UpdateScriptExecution": "ENiagaraPythonUpdateScriptReference::None", "LastGeneratedVMId": {"a": 1},
+            "DeprecationMessage": {"text": ""}, "NoteMessage": {"text": ""}, "InlineGraphFormat": []}
+    data.update(fields)
+    return data
+
+
+def test_library_version_choice():
+    # 판 결정(PUD386): 판 관리가 꺼지면 VersionData[0](ExposedVersion이 없어도), 켜지면 노출 판, 노출 판이 없으면 오류.
+    first, second = ue_version(), ue_version(Source={"ref": "X.NiagaraScriptSource_1"})
+    second["Version"] = dict(second["Version"], VersionGuid="2" * 32)
+    off = {"bVersioningEnabled": False, "ExposedVersion": "9" * 32, "VersionData": [first, second]}
+    on = {"bVersioningEnabled": True, "ExposedVersion": "2" * 32, "VersionData": [first, second]}
+    lost = {"bVersioningEnabled": True, "ExposedVersion": "9" * 32, "VersionData": [first, second]}
+    return (generate_library.ue_converted_version(off, "P") is first
+            and generate_library.ue_converted_version(on, "P") is second
+            and exits(lambda: generate_library.ue_converted_version(lost, "P")))
+
+
+def test_library_metadata():
+    # UE 메타데이터 읽기(PUD391·PUD392): major·minor, 폐기 추천 id·이유는 폐기일 때만, 실험·안내 글, 추천 대상 id가
+    # 없으면 오류.
+    ids = {"Modules/Target": ("aaaaaaaa-0000-0000-0000-000000000001", ZERO_GUID)}
+    script = {"path": "Modules/Old"}
+    recommendation = {"ref": "/Niagara/Modules/Target.Target"}
+    major = ue_version(Version={"MajorVersion": 2, "MinorVersion": 1, "VersionGuid": "1" * 32})
+    deprecated = ue_version(bDeprecated=True, DeprecationRecommendation=recommendation,
+                            DeprecationMessage={"text": "Use Target."}, NoteMessage={"text": "Place last."},
+                            bExperimental=True, ExperimentalMessage={"text": "Early."})
+    quiet = ue_version(DeprecationRecommendation=recommendation, DeprecationMessage={"text": "Unused."},
+                       ExperimentalMessage={"text": "Unused."})
+    missing = ue_version(bDeprecated=True, DeprecationRecommendation={"ref": "/Niagara/Modules/Gone.Gone"})
+    first = generate_library.version_properties(script, {}, major, ids)
+    second = generate_library.version_properties(script, {}, deprecated, ids)
+    third = generate_library.version_properties(script, {}, quiet, ids)
+    moved = ("deprecated", "deprecationRecommendation", "deprecationNote", "experimental", "experimentalNote",
+             "usageNote")
+    return (first["version.major"] == 2 and first["version.minor"] == 1
+            and second["deprecated"] is True and second["deprecationRecommendation"] == ids["Modules/Target"][0]
+            and second["deprecationNote"] == "Use Target." and second["usageNote"] == "Place last."
+            and second["experimental"] is True and second["experimentalNote"] == "Early."
+            and not any(key in third for key in moved)
+            and exits(lambda: generate_library.version_properties(script, {}, missing, ids)))
+
+
+def test_library_metadata_closed_list():
+    # 닫힌 목록(PUD395): 모르는 키·옮기지 않는 키의 기본값 아닌 값·모르는 미룸 값은 오류, 미룸 키의 아는 값은 알림.
+    def check(data, script_props=None, exports=()):
+        notices = []
+        generate_library.check_metadata("P", list(exports), script_props or {"VersionData": []}, data, notices)
+        return notices
+
+    rule = {"class": "NiagaraValidationRule_NoFixedDeltaTime", "name": "NiagaraValidationRule_NoFixedDeltaTime_0",
+            "outer": "X", "props": {}}
+    other_rule = dict(rule, **{"class": "NiagaraValidationRule_NoEvents"})
+    rules = {"VersionData": [], "ValidationRules": [{"ref": "X.NiagaraValidationRule_NoFixedDeltaTime_0"}]}
+    core = [{"Definitions": {"ref": "/Niagara/ParameterDefinitions/CoreParameters.CoreParameters"}}]
+    timeline = [["NiagaraTimelineSectionClass", "MovieSceneNiagaraEmitterSection"], ["TimelineMode", "Key"]]
+    return (check(ue_version()) == []
+            and exits(lambda: check(ue_version(Unknown=1)))
+            and exits(lambda: check(ue_version(DebugDrawMessage={"text": "x"})))
+            and exits(lambda: check(ue_version(UpdateScriptExecution="ENiagaraPythonUpdateScriptReference::ScriptAsset")))
+            and exits(lambda: check(ue_version(Version={"MajorVersion": 1, "Extra": 1})))
+            and exits(lambda: check(ue_version(), {"VersionData": [], "Strange": 1}))
+            and len(check(ue_version(ParameterDefinitionsSubscriptions=core))) == 1
+            and exits(lambda: check(ue_version(ParameterDefinitionsSubscriptions=[
+                {"Definitions": {"ref": "/Game/Defs.Defs"}}])))
+            and len(check(ue_version(ScriptMetaData=timeline))) == 1
+            and exits(lambda: check(ue_version(ScriptMetaData=[["Other", "Value"]])))
+            and len(check(ue_version(), rules, [rule])) == 1
+            and exits(lambda: check(ue_version(), rules, [other_rule]))
+            and exits(lambda: check(ue_version(), rules, [dict(rule, props={"Severity": 1})])))
+
+
+def test_library_names():
+    # 이름(PUD396): SCRIPTS 이름은 id 표 줄 이름과 같고, 대소문자를 무시해 겹치면 오류다.
+    def check(scripts, text):
+        original = generate_library.SCRIPTS
+        generate_library.SCRIPTS = scripts
+        try:
+            generate_library.check_names(text)
+        finally:
+            generate_library.SCRIPTS = original
+
+    row = ('inline constexpr AssetId PlumeEngineScriptAlphaId{};\n'
+           '    {PlumeEngineScriptAlphaId, PlumeEngineScriptAlphaVersionId, "/Engine/Plume/A/Alpha",\n')
+    return (not exits(lambda: check([{"path": "A/Alpha", "name": "Alpha"}, {"path": "B/Beta", "name": "Beta"}], row))
+            and exits(lambda: check([{"path": "A/Alpha", "name": "Other"}], row))
+            and exits(lambda: check([{"path": "B/alpha", "name": "alpha"}], row))
+            and exits(lambda: check([{"path": "B/X", "name": "Beta"}, {"path": "C/X", "name": "BETA"}], row))
+            and not exits(lambda: check(generate_library.SCRIPTS,
+                                        generate_library.IDS_HEADER.read_text(encoding="utf-8"))))
+
+
+def versioned_engine(engine):
+    """A temporary engine folder with the Test/Versioned callee (input X, output Y) and the real tables convert reads."""
+    root = Path(engine) / "SourceArt" / "Plume" / "Test"
+    root.mkdir(parents=True)
+    callee = [callee_node("Plume.Input", {"usage": "Parameter", "name": "X", "type": "float"}),
+              callee_node("Plume.Output", {"outputs": [{"name": "Y", "type": "float"}]})]
+    (root / "Versioned.rplumescript").write_bytes(
+        callee_source(str(uuid.uuid5(NAMESPACE, "versioned")), callee).encode("utf-8"))
+    module_sources = [source for source, _ in ue2plume.ROCKS_MODULE_ENUM_TABLES.values()]
+    for rel in {"Runtime/PlumeSchema/Private/PlumeOpTable.cpp", *ue2plume.ROCKS_ENUM_SOURCES, *module_sources}:
+        target = Path(engine) / "Source" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ENGINE / "Source" / rel).read_bytes())
+
+
+def versioned_call(selected, callee="Test/Versioned"):
+    """A function call node to callee with SelectedScriptVersion selected (an input X, an output Y)."""
+    return node("NiagaraNodeFunctionCall", "Call", [pin("X", "in", FLOAT, default="1.0"), pin("Y", "out", FLOAT)],
+                {"FunctionScript": {"ref": f"/Niagara/{callee}.{callee.rsplit('/', 1)[-1]}"},
+                 "FunctionDisplayName": "Call", "SelectedScriptVersion": selected})
+
+
+def test_call_version_choice():
+    # 호출 판 결정(PUD386 — UE FixupFunctionScriptVersion): 판 관리가 꺼진 피호출의 판 고름은 무시, 켜진 피호출의 빈 판은
+    # 첫 판(노출 판과 다르면 옛 판 규칙을 찾고 없으면 오류), VersionData에 없는 판은 오류, 노출 판은 규칙 없이 통과.
+    first, exposed = "A" * 32, "B" * 32
+    path = "Test/Versioned"
+    versioned = {path: ue_script_package([(exposed, "NiagaraScriptSource_1"), (first, "NiagaraScriptSource_0")])}
+    first_first = {path: ue_script_package([(first, "NiagaraScriptSource_0"), (exposed, "NiagaraScriptSource_1")])}
+    first_first[path][0]["props"]["ExposedVersion"] = exposed
+    plain = {path: ue_script_package()}
+    with tempfile.TemporaryDirectory() as engine:
+        versioned_engine(engine)
+
+        def attempt(selected, callees):
+            try:
+                graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+                         "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.Call"}]}}
+                convert({"engine": engine, "content": None, "ue_exports": [graph, versioned_call(selected)],
+                         "source": SOURCE, "path": PATH, "role": "Function", "asset_id": ZERO_GUID,
+                         "version_id": ZERO_GUID, "properties": {}, "header": [], "ue_callees": callees})
+            except ConvertError as error:
+                return str(error)
+            return "ok"
+
+        return (attempt("C" * 32, plain) == "ok"
+                and attempt("", versioned) == "ok"
+                and "is not exposed and has no rule" in attempt("", first_first)
+                and "does not exist" in attempt("C" * 32, versioned)
+                and attempt(exposed, versioned) == "ok")
+
+
+def stale_call(pin_fields, direction="in"):
+    """A call to SetBoolByTimer-like callee with an extra old pin Old (fields override the pin)."""
+    old = pin("Old", direction, FLOAT, default="0.0", persistent=ue2plume.ZERO_PERSISTENT)
+    old.update(pin_fields)
+    return old
+
+
+def test_stale_call_pins():
+    # 옛 핀(PUD387 — UE ReallocatePins): 연결 없고 기본값이 자동 값이거나 무시 표지면 버리고, 연결·고친 값·Guid·orphan
+    # 표지·타입 다름은 ConvertError다. 버림은 방향별이다(출력 Y와 같은 이름의 옛 입력 Y를 버려도 출력 Y는 남는다).
+    # Guid 없는 같은 이름 핀은 타입이 달라도 UE가 짝짓는다(PinMatchPredicateGuid): 연결·고친 값이 없으면 새 타입·피호출
+    # 기본값으로 다시 짝짓고, 있으면 ConvertError다. 새 핀이 숫자 일반 타입이면 옛 타입을 그대로 둔다.
+    path = "Test/Versioned"
+    with tempfile.TemporaryDirectory() as engine:
+        versioned_engine(engine)
+
+        def attempt(extra_pin, retype_x=None, x_fields=None, inputs=None):
+            call = versioned_call("")
+            if extra_pin:
+                call["pins"].append(extra_pin)
+            if retype_x:
+                call["pins"][0]["type"] = {"category": "Type", "object": retype_x}
+            call["pins"][0].update(x_fields or {})
+            graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+                     "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.Call"}]}}
+            try:
+                text, _, _ = convert({"engine": engine, "content": None, "ue_exports": [graph, call],
+                                      "source": SOURCE, "path": PATH, "role": "Function", "asset_id": ZERO_GUID,
+                                      "version_id": ZERO_GUID, "properties": {}, "header": [],
+                                      "ue_callees": {path: ue_script_package()}})
+            except ConvertError as error:
+                return str(error)
+            if inputs is not None:
+                document = json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
+                calls = [item for item in document["graph"]["graphs"][0]["nodes"] if item["type"] == "Plume.Call"]
+                found = [(record["name"], record["type"]) for record in calls[0]["properties"]["value"]["inputs"]]
+                values = calls[0].get("inputDefaults") or {}
+                # 피호출 X는 기본값이 없어 새 핀 값은 float 0이다(옛 int 값 7은 버린다).
+                zero = base64.b64encode(struct.pack("<f", 0.0)).decode()
+                return found == inputs and values["X"]["value"]["value"] == zero and "ok"
+            return "Old" not in text and ('"Y"' in text) and "ok"
+
+        same = stale_call({"autoDefault": "0.0"})
+        ignored = stale_call({"default": "5.0", "autoDefault": "0.0", "bits": 8})
+        changed = stale_call({"default": "5.0", "autoDefault": "0.0"})
+        guid = stale_call({"autoDefault": "0.0", "persistent": "1" * 32})
+        orphan = stale_call({"autoDefault": "0.0", "bits": 32})
+        linked_pin = stale_call({"autoDefault": "0.0", "links": [{"label": "Other.Out"}]})
+        linked_output = stale_call({"default": "", "autoDefault": "", "links": [{"label": "Other.In"}]}, "out")
+        output = stale_call({"default": "", "autoDefault": ""}, "out")
+        shadow = stale_call({"name": "Y", "autoDefault": "0.0"})
+        rezero = {"persistent": ue2plume.ZERO_PERSISTENT, "default": "7", "autoDefault": "7"}
+        return (attempt(same) == "ok" and attempt(ignored) == "ok" and attempt(output) == "ok"
+                and attempt(shadow) == "ok"
+                and "orphan" in attempt(changed) and "orphan" in attempt(guid) and "orphan" in attempt(orphan)
+                and "orphan" in attempt(linked_pin) and "output 'Old'" in attempt(linked_output)
+                and "orphan" in attempt(same, retype_x=INT)
+                and attempt(None, INT, rezero, [("X", "float")]) == "ok"
+                and "reset the value" in attempt(None, INT, dict(rezero, default="3"))
+                and "move the link" in attempt(None, INT, dict(rezero, links=[{"label": "Other.Out"}]))
+                and "orphan" in attempt(None, INT, dict(rezero, bits=32))
+                and attempt(None, NUMERIC, rezero, [("X", "float")]) == "ok")
+
+
+def test_old_version_rules():
+    # 옛 판 규칙(09.21.14 규칙 2·8 — 06.12.19 PUD110): FindPlaneNormal 1.0은 Plane Point가 Vector3f라 노출 판 타입
+    # (position)으로 부르고 연결마다 성분 Convert를 넣는다. XYZRotationToQuaternion 1.0은 핀 그대로 노출 판을 부른다.
+    exposed = "B" * 32
+    plane_old, xyz_old = "AF29DEF34712E8BB960473AD5B65E372", "AD28D47F44AD2612D8E6F9A08C359A77"
+
+    def versioned(old):
+        return ue_script_package([(exposed, "NiagaraScriptSource_1"), (old, "NiagaraScriptSource_0")])
+
+    point = node("NiagaraNodeInput", "Point", [pin("Point", "out", VEC3)],
+                 {"Input": {"name": "Point", "type": type_ref(VEC3)}, "Usage": "ENiagaraInputNodeUsage::Parameter"})
+    plane_pins = [pin(f"Plane Point {index}", "in", VEC3, links=["Point.Point"]) for index in (1, 2, 3)]
+    plane_pins += [pin("PlaneNormal", "out", VEC3), pin("ValidPlane", "out", BOOL),
+                   pin("UnnormalizedNormal", "out", VEC3), pin("TriangleCenter", "out", VEC3)]
+    plane = node("NiagaraNodeFunctionCall", "Plane", plane_pins,
+                 {"FunctionScript": {"ref": "/Niagara/Functions/V2/FindPlaneNormal.FindPlaneNormal"},
+                  "FunctionDisplayName": "Plane", "SelectedScriptVersion": plane_old})
+    xyz = node("NiagaraNodeFunctionCall", "Xyz",
+               [pin(axis, "in", FLOAT, default="0.0") for axis in "XYZ"]
+               + [pin("Quaternion", "out", "/Script/CoreUObject.Quat4f")],
+               {"FunctionScript": {"ref": "/Niagara/Functions/Rotation/XYZRotationToQuaternion.XYZRotationToQuaternion"},
+                "FunctionDisplayName": "Xyz", "SelectedScriptVersion": xyz_old})
+    document = run([point, plane, xyz], role="Function",
+                   ue_callees={"Functions/V2/FindPlaneNormal": versioned(plane_old),
+                               "Functions/Rotation/XYZRotationToQuaternion": versioned(xyz_old)})
+    converts = [item for item in document["graph"]["graphs"][0]["nodes"] if item["type"] == "Plume.Convert"]
+    plane_inputs = {item["name"]: item["type"] for item in find(document, "Plane")["properties"]["value"]["inputs"]}
+    plane_outputs = {item["name"]: item["type"] for item in find(document, "Plane")["properties"]["value"]["outputs"]}
+    convert_types = {(item["properties"]["value"]["inputs"][0]["type"],
+                      item["properties"]["value"]["outputs"][0]["type"]) for item in converts}
+    into_plane = {target[1] for source, target in edges(document)
+                  if target[0] == node_id("Plane") and source[0] in {item["id"] for item in converts}}
+    xyz_value = find(document, "Xyz")["properties"]["value"]
+    return (len(converts) == 3 and convert_types == {("vec3", "position")}
+            and into_plane == {"Plane Point 1", "Plane Point 2", "Plane Point 3"}
+            and set(plane_inputs.values()) == {"position"} and plane_outputs["TriangleCenter"] == "position"
+            and [item["name"] for item in xyz_value["inputs"]] == ["X", "Y", "Z"]
+            and [(item["name"], item["type"]) for item in xyz_value["outputs"]] == [("Quaternion", "quat")])
+
+
+def test_engine_constant_case():
+    # 엔진 상수 대소문자(PUD390): 숨은 자동 binding 입력은 표 철자로, 표에 없는 이름은 오류, 맵 핀의 대소문자 다름은 오류.
+    def hidden(name):
+        props = {"Input": {"name": name, "type": type_ref("/Script/Niagara.NiagaraBool")},
+                 "Usage": "ENiagaraInputNodeUsage::Parameter",
+                 "ExposureOptions": {"bExposed": False, "bCanAutoBind": True, "bHidden": True}}
+        return node("NiagaraNodeInput", INPUT, [pin(name, "out", BOOL)], props)
+
+    def map_get(name):
+        return node("NiagaraNodeParameterMapGet", "Get", [pin("Source", "in", MAP, links=[f"{INPUT}.InputMap"]),
+                                                          pin(name, "out", BOOL)])
+
+    document = run([hidden("Emitter.Localspace")])
+    names = [item["properties"]["value"]["name"] for item in document["graph"]["graphs"][0]["nodes"]
+             if item["type"] == "Plume.Input"]
+    return (names == ["Emitter.LocalSpace"]
+            and raises([hidden("Emitter.NoSuchConstant")], "is not an engine constant")
+            and raises([map_input(), map_get("Emitter.Localspace")], "only in case"))
+
+
+TESTS = [test_library_version_choice, test_library_metadata, test_library_metadata_closed_list, test_library_names,
+         test_call_version_choice, test_stale_call_pins, test_old_version_rules, test_engine_constant_case,
+         test_skeletal_mesh_port_mapping, test_skeletal_mesh_library_enums, test_skeletal_mesh_tables_match_engine,
          test_skeletal_mesh_call_notes, test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums,
          test_static_mesh_tables_match_engine, test_static_mesh_call_notes,
          test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,

@@ -1,0 +1,243 @@
+// NearlyEqual: mesh sampling function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id f9dadde4-eec8-499c-8106-ed3cb5a7be67.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "f466fb63-e2a5-40fa-8489-a354a6dde0aa",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Numeric",
+      "keywords": "almost similar compare delta",
+      "description": "Checks if two numeric inputs are nearly equal.",
+      "moduleUsageMask": 7929,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "b7c6a3c4-98a5-546e-9fec-4e6381bf5be7",
+    "graphs": [
+      {
+        "id": "b7c6a3c4-98a5-546e-9fec-4e6381bf5be7",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "735b9309-7747-5e24-ad3b-34181e36f82e",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Is Equal",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 512.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "9db86971-ccc5-5248-a029-30871a4f7eec",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "A",
+                "type": "genericNumeric",
+                "defaultValue": "",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -368.0,
+              "y": 4.0
+            }
+          },
+          {
+            "id": "b5f3f6b9-6ecc-5426-803b-a2ba90268041",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "B",
+                "type": "genericNumeric",
+                "defaultValue": "",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -368.0,
+              "y": 104.0
+            }
+          },
+          {
+            "id": "aa5a1490-6585-5f64-8edf-076e33b0f6de",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Error Tolerance",
+                "type": "float",
+                "defaultValue": "rMUnNw==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -16.0,
+              "y": 192.0
+            }
+          },
+          {
+            "id": "7a9bab25-255f-58cc-b7bb-a25e2d18463c",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": -160.0,
+              "y": 48.0
+            }
+          },
+          {
+            "id": "64d63c37-8d3e-5b54-82c7-0b1370ebf53d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Abs"
+              }
+            },
+            "layout": {
+              "x": 80.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "7d05a18a-5b10-5706-98f3-fe0d2cc81162",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpLE"
+              }
+            },
+            "layout": {
+              "x": 304.0,
+              "y": 128.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "7d05a18a-5b10-5706-98f3-fe0d2cc81162",
+              "Result"
+            ],
+            "to": [
+              "735b9309-7747-5e24-ad3b-34181e36f82e",
+              "Is Equal"
+            ]
+          },
+          {
+            "from": [
+              "9db86971-ccc5-5248-a029-30871a4f7eec",
+              "Output"
+            ],
+            "to": [
+              "7a9bab25-255f-58cc-b7bb-a25e2d18463c",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b5f3f6b9-6ecc-5426-803b-a2ba90268041",
+              "Output"
+            ],
+            "to": [
+              "7a9bab25-255f-58cc-b7bb-a25e2d18463c",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "7a9bab25-255f-58cc-b7bb-a25e2d18463c",
+              "Result"
+            ],
+            "to": [
+              "64d63c37-8d3e-5b54-82c7-0b1370ebf53d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "64d63c37-8d3e-5b54-82c7-0b1370ebf53d",
+              "Result"
+            ],
+            "to": [
+              "7d05a18a-5b10-5706-98f3-fe0d2cc81162",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "aa5a1490-6585-5f64-8edf-076e33b0f6de",
+              "Output"
+            ],
+            "to": [
+              "7d05a18a-5b10-5706-98f3-fe0d2cc81162",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

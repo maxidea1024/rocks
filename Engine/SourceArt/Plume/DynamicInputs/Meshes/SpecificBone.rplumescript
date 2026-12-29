@@ -1,0 +1,202 @@
+// SpecificBone: mesh sampling dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 35146752-1c1c-4540-b61b-eae0d6d23e0c.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "90c3dbf0-9710-4dff-a822-7fdabe18fe7a",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Dynamic Inputs",
+      "keywords": "Bones, Skeletal Mesh, Mesh",
+      "description": "Gets the actual Bone Index for the Specific Bone at the passed index.",
+      "moduleUsageMask": 252,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "37df5791-7fa7-57ce-8400-fa78ba76ae37",
+    "graphs": [
+      {
+        "id": "37df5791-7fa7-57ce-8400-fa78ba76ae37",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "b2b9f330-33ed-5303-b08b-6d421dce5aae",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "BoneIndex",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 304.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "d363977c-5197-570a-a4c7-430a74b4e70b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -544.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "61422286-f201-5cd2-be17-f140175aacfe",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Mesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.SpecificBoneIndex",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.SpecificBoneIndex Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -304.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "8191e5c5-7b79-52cc-b5ba-b070bbbd8bea",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetFilteredBone",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "GetFilteredBone",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Bone Index",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Bone",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": 16.0,
+              "y": -16.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "8191e5c5-7b79-52cc-b5ba-b070bbbd8bea",
+              "Bone"
+            ],
+            "to": [
+              "b2b9f330-33ed-5303-b08b-6d421dce5aae",
+              "BoneIndex"
+            ]
+          },
+          {
+            "from": [
+              "d363977c-5197-570a-a4c7-430a74b4e70b",
+              "Output"
+            ],
+            "to": [
+              "61422286-f201-5cd2-be17-f140175aacfe",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "61422286-f201-5cd2-be17-f140175aacfe",
+              "Module.Mesh"
+            ],
+            "to": [
+              "8191e5c5-7b79-52cc-b5ba-b070bbbd8bea",
+              "SkeletalMesh"
+            ]
+          },
+          {
+            "from": [
+              "61422286-f201-5cd2-be17-f140175aacfe",
+              "Module.SpecificBoneIndex"
+            ],
+            "to": [
+              "8191e5c5-7b79-52cc-b5ba-b070bbbd8bea",
+              "Bone Index"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -9,6 +9,8 @@
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
 #include <Core/Text/String.h>
+#include <EnginePlume/EnginePlumeModule.h>
+#include <EnginePlume/EnginePlumePorts.h>
 #include <Localization/Text.h>
 #include <Platform/File.h>
 #include <Plume/PlumeCompiledFormat.h>
@@ -23,6 +25,7 @@
 #include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCook/PlumeScriptSourceImporter.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
 
 #include <stdio.h>
 
@@ -227,14 +230,25 @@ inline const PlumeEngineScriptEntry& BenchEntry(AssetId id) noexcept {
     return PlumeEngineScripts[0];
 }
 
+// EnginePlume 포트를 env 멤버보다 먼저 등록한다(ScriptEnv 생성자가 카탈로그 핀 타입 테이블을
+// 만들 때 포트 타입이 이미 있어야 한다 — 그래서 멤버가 아닌 첫 기반 클래스다).
+struct BenchEnginePortStart {
+    BenchEnginePortStart() noexcept {
+        plume_compiler_test::Need(RegisterEnginePlumePorts().IsOk(),
+                                  "bench engine ports were not registered");
+    }
+};
+
 // 엔진 스크립트를 가져와 붙잡고 해석기로 내준다. 해석은 id와 버전이 모두 같아야 한다(빈 버전은
-// 노출 버전).
-class ModuleBench final : public PlumeScriptResolver {
+// 노출 버전). 메시 표본 원본(09.21.14절)의 포트 기본값·포트 타입이 EnginePlume 포트라 EnginePlume
+// 포트와 객체 타입(World 타입 위)도 등록한다.
+class ModuleBench final : BenchEnginePortStart, public PlumeScriptResolver {
 public:
     ModuleBench() noexcept
-        : ready(RegisterPlumeTypes(env.modules).IsOk()), roots(env.allocator), ids_(env.allocator),
-          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator),
-          variables_(env.allocator) {
+        : ready(RegisterPlumeTypes(env.modules).IsOk() && RegisterWorldTypes(env.modules).IsOk() &&
+                RegisterEnginePlumeTypes(env.modules).IsOk()),
+          roots(env.allocator), ids_(env.allocator), versionIds_(env.allocator),
+          scripts_(env.allocator), versions_(env.allocator), variables_(env.allocator) {
     }
 
     // entry의 원본을 읽어 가져오고 노출 버전을 빌려 둔다. 원본을 읽지 못하거나 가져오기가
@@ -349,8 +363,24 @@ public:
                                               Guid version) const noexcept override {
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script && (version == Guid{} || version == versionIds_[index])) {
-                return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{&Graph(index), Variables(index), versionIds_[index]});
+                // 폐기 추천은 엔진 표의 패키지 경로다(쿠킹 해석기의 색인 경로와 같다 — PUD393).
+                const PlumeScriptVersion& value = Version(index);
+                StringView recommendation;
+                if (value.deprecated && !value.deprecationRecommendation.IsNull()) {
+                    for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+                        if (entry.id == value.deprecationRecommendation.asset) {
+                            recommendation = entry.packagePath;
+                        }
+                    }
+
+                    plume_compiler_test::Need(!recommendation.IsEmpty(),
+                                              "bench deprecation recommendation is not an engine "
+                                              "script");
+                }
+
+                return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+                    &Graph(index), Variables(index), versionIds_[index], value.deprecated,
+                    value.deprecationNote.SourcePattern(), recommendation});
             }
         }
 

@@ -8,13 +8,16 @@
 // PU4e5). 모듈 밖에 보이지 않는다.
 namespace rocks::detail {
 
-// 같은 메시지인가: (code, node, pin, subject, line, column, emitter, role, callPath).
+// 같은 메시지인가: (code, node, pin, subject, line, column, emitter, role, callPath, detail,
+// suggestion).
 inline bool PlumeSameCompileMessage(const PlumeCompileMessage& left,
                                     const PlumeCompileMessage& right) noexcept {
     if (left.code != right.code || !(left.node == right.node) || left.pin != right.pin ||
         left.subject.View() != right.subject.View() || left.line != right.line ||
         left.column != right.column || !(left.emitter == right.emitter) ||
-        left.role != right.role || left.callPath.Size() != right.callPath.Size()) {
+        left.role != right.role || left.callPath.Size() != right.callPath.Size() ||
+        left.detail.View() != right.detail.View() ||
+        left.suggestion.View() != right.suggestion.View()) {
         return false;
     }
 
@@ -40,7 +43,9 @@ inline bool PlumeAppendCompileMessage(const PlumeCompileMessage& from,
     message.emitter = from.emitter;
     message.role = from.role;
     return message.subject.TryAppend(from.subject.View()) &&
-           message.callPath.TryAppend(from.callPath.View()) && to.TryPushBack(Move(message));
+           message.callPath.TryAppend(from.callPath.View()) &&
+           message.detail.TryAppend(from.detail.View()) &&
+           message.suggestion.TryAppend(from.suggestion.View()) && to.TryPushBack(Move(message));
 }
 
 } // namespace rocks::detail

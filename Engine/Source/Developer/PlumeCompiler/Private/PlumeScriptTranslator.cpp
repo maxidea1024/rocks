@@ -250,7 +250,32 @@ void PlumeScriptTranslator::ReportSeverityAt(PlumeCompileMessageCode code,
     message.pin = pin;
     message.line = line;
     message.column = column;
-    if (!message.subject.TryAppend(subject) || !PlaceMessage(message)) {
+    if (!message.subject.TryAppend(subject)) {
+        outOfMemory_ = true;
+        return;
+    }
+
+    AddMessage(Move(message), emitter);
+}
+
+void PlumeScriptTranslator::ReportDetail(PlumeCompileMessageCode code, Guid node,
+                                         StringView subject, StringView detail,
+                                         StringView suggestion) noexcept {
+    PlumeCompileMessage message(allocator_);
+    message.severity = PlumeCompileMessageSeverity(code);
+    message.code = code;
+    message.node = node;
+    if (!message.subject.TryAppend(subject) || !message.detail.TryAppend(detail) ||
+        !message.suggestion.TryAppend(suggestion)) {
+        outOfMemory_ = true;
+        return;
+    }
+
+    AddMessage(Move(message), Guid());
+}
+
+void PlumeScriptTranslator::AddMessage(PlumeCompileMessage&& message, Guid emitter) noexcept {
+    if (!PlaceMessage(message)) {
         outOfMemory_ = true;
         return;
     }

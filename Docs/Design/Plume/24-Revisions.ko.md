@@ -274,3 +274,4 @@
 - [24.162 PU8g4d UV 찾기 구현](24-Revisions/24.162-Pu8g4dImplementation.ko.md)
 - [24.163 PU8g4e 편집기·변환기 구현](24-Revisions/24.163-Pu8g4eImplementation.ko.md)
 - [24.164 PU8g4f 엔진 원본 라이브러리 설계 리뷰 반영](24-Revisions/24.164-Pu8g4fDesignReview.ko.md)
+- [24.165 PU8g4f 엔진 원본 라이브러리 구현](24-Revisions/24.165-Pu8g4fImplementation.ko.md)

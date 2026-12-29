@@ -1,0 +1,1344 @@
+// Update_MeshReproductionSprite: mesh sampling module, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 54d2c2f3-7f71-4a61-b00f-51634bee1db0.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "07b23f2c-42cd-4659-8e3e-0e49d9b2b15a",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Mesh",
+      "description": "To reproduce a skeletal mesh with this module do the following: \r\n\r\n-Place this module in the particle update stack\r\n \r\n-Place the \"Initialize_MeshReproductionSprite\" module in the particle spawn stack \r\n\r\n-Set the sprite's render alignment setting to custom alignment\r\n\r\n-Set the facing mode to Custom \r\n\r\n-Set the custom facing vector mask to 1,1,1  \r\n\r\n-Within your material, use \"Niagara_MeshReproductionSpriteUVs\" to sample the mesh's uvs \r\n\r\nIf \"Module.Overwrite Intrinsic Variables\" is set to false make sure that this module's output variables are used to drive the particle's position, alignment, etc.\r\n\r\nNote: this workflow will change as Niagara progresses.",
+      "moduleUsageMask": 248,
+      "numericOutputTypeSelection": "Largest",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "Mesh Reproduction",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "AllScripts",
+      "moduleDependencies[0].description": "This module requires you to specify a mesh tri coordinate and a \"UV Width\" which are both derived by Initialize_MeshReproductionSprite."
+    },
+    "variables": [
+      {
+        "name": "Module.Mesh Tri Coordinate",
+        "type": "PlumeMeshTriCoordinate",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.UV Width",
+        "type": "float",
+        "defaultMode": "Custom"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "55050648-7350-5f87-86c5-0e823c5d6724",
+    "graphs": [
+      {
+        "id": "55050648-7350-5f87-86c5-0e823c5d6724",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "69b8b332-ad41-5fe3-a8ef-2dec1806822d",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 3632.0,
+              "y": 624.0
+            }
+          },
+          {
+            "id": "d8d35957-87fa-5b0a-a968-d02fd57d83c4",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1808.0,
+              "y": 608.0
+            }
+          },
+          {
+            "id": "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Output.Module.Mesh Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Triangle Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Sprite Facing",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Normals",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Sprite Alignment",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.DynamicMaterialParameter3",
+                    "type": "vec4",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 720.0,
+              "y": 608.0
+            }
+          },
+          {
+            "id": "edf42f29-9649-54db-96de-62d454607ca8",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Input",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "X",
+                    "toPin": "Output",
+                    "toComponent": "X"
+                  },
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "Y",
+                    "toPin": "Output",
+                    "toComponent": "Y"
+                  },
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "Z",
+                    "toPin": "Output",
+                    "toComponent": "Z"
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 336.0,
+              "y": 616.0
+            }
+          },
+          {
+            "id": "92b86c95-1b27-5cf6-a5e3-4b0a241f5c75",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Input 1",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "UVSideLength",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Input4",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output 1",
+                    "type": "vec4",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Input 1",
+                    "fromComponent": "X",
+                    "toPin": "Output 1",
+                    "toComponent": "X"
+                  },
+                  {
+                    "fromPin": "Input 1",
+                    "fromComponent": "Y",
+                    "toPin": "Output 1",
+                    "toComponent": "Y"
+                  },
+                  {
+                    "fromPin": "UVSideLength",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "Z"
+                  },
+                  {
+                    "fromPin": "Input4",
+                    "fromComponent": "Value",
+                    "toPin": "Output 1",
+                    "toComponent": "W"
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 368.0,
+              "y": 912.0
+            }
+          },
+          {
+            "id": "d27c1f84-1e6f-50b0-be61-42d93ad3f4d2",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAvw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 784.0
+            }
+          },
+          {
+            "id": "f046acb5-bb31-5275-9a18-57575007b1be",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Mesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Mesh Tri Coordinate",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.UV Width",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -816.0,
+              "y": 688.0
+            }
+          },
+          {
+            "id": "1149d9e4-7927-5b8c-86a0-efaff6cb03f5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1504.0,
+              "y": 720.0
+            }
+          },
+          {
+            "id": "2dc99e2c-8d14-5b89-af5e-70644207e663",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Initialize_MeshReproductionSprite.Mesh Tri Coordinate",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Initialize_MeshReproductionSprite.UV Width",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Initialize_MeshReproductionSprite.Mesh Tri Coordinate Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAAAAAA=="
+                }
+              },
+              "Particles.Initialize_MeshReproductionSprite.UV Width Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1296.0,
+              "y": 720.0
+            }
+          },
+          {
+            "id": "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Overwrite Intrinsic Variables",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Triangle Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Sprite Facing",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.Mesh Sprite Alignment",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.DynamicMaterialParameter3",
+                    "type": "vec4",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteFacing",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteAlignment",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.DynamicMaterialParameter3",
+                    "type": "vec4",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteSize",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Overwrite Intrinsic Variables Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "Output.Module.Mesh Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.Mesh Triangle Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.Mesh Sprite Facing Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.Mesh Sprite Alignment Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Output.Module.DynamicMaterialParameter3 Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAAAAAA=="
+                }
+              },
+              "Module.Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              },
+              "Particles.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.Velocity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.SpriteFacing Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.SpriteAlignment Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Particles.DynamicMaterialParameter3 Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAAAAAA=="
+                }
+              },
+              "Particles.SpriteSize Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              }
+            },
+            "layout": {
+              "x": 2192.0,
+              "y": 704.0
+            }
+          },
+          {
+            "id": "98223c2f-3384-5952-a559-51c43c8d185f",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteFacing",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteAlignment",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.DynamicMaterialParameter3",
+                    "type": "vec4",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteSize",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 3216.0,
+              "y": 624.0
+            }
+          },
+          {
+            "id": "e61451d2-e8ca-5ee2-af75-72e376e9d8d2",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Input",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "X",
+                    "toPin": "Output",
+                    "toComponent": "X"
+                  },
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "Y",
+                    "toPin": "Output",
+                    "toComponent": "Y"
+                  },
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "Z",
+                    "toPin": "Output",
+                    "toComponent": "Z"
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 3016.0,
+              "y": 672.0
+            }
+          },
+          {
+            "id": "c02149bc-8896-5a43-906d-e43d0fe04260",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "SpriteFacing",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "SpriteAlignment",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Dyn Param 3",
+                    "type": "vec4",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "sprite size",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 2816.0,
+              "y": 720.0
+            }
+          },
+          {
+            "id": "d931c9a2-729d-5d2d-9a37-a5d9feb9b9e9",
+            "type": "Plume.Convert",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeConvertNodeProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Input",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Output",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "connections": [
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "X",
+                    "toPin": "Output",
+                    "toComponent": "X"
+                  },
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "Y",
+                    "toPin": "Output",
+                    "toComponent": "Y"
+                  },
+                  {
+                    "fromPin": "Input",
+                    "fromComponent": "Z",
+                    "toPin": "Output",
+                    "toComponent": "Z"
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 2504.0,
+              "y": 712.0
+            }
+          },
+          {
+            "id": "621927f0-13be-5fee-9afd-ba68f77a82fc",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": 1504.0,
+              "y": 1200.0
+            }
+          },
+          {
+            "id": "21d3d546-fde2-5e37-9c4e-76999aadb4f7",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Particles.Initialize_MeshReproductionSprite.Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Particles.Initialize_MeshReproductionSprite.Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              }
+            },
+            "layout": {
+              "x": 1696.0,
+              "y": 1200.0
+            }
+          },
+          {
+            "id": "0903be2b-2219-56ed-a10a-119f857f39b9",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetSkinnedTriangleDataWS",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "GetSkinnedTriangleDataWS",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normal",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Binormal",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Tangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": -48.0,
+              "y": 624.0
+            }
+          },
+          {
+            "id": "bb74d7b7-81ee-577c-a56a-bdb878540091",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetTriUV",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "GetTriUV",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "UV Set",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "UV",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": -48.0,
+              "y": 864.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Dest"
+            ],
+            "to": [
+              "69b8b332-ad41-5fe3-a8ef-2dec1806822d",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d8d35957-87fa-5b0a-a968-d02fd57d83c4",
+              "Output"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "Position"
+            ],
+            "to": [
+              "edf42f29-9649-54db-96de-62d454607ca8",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "edf42f29-9649-54db-96de-62d454607ca8",
+              "Output"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Output.Module.Mesh Position"
+            ]
+          },
+          {
+            "from": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "Velocity"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Output.Module.Mesh Triangle Velocity"
+            ]
+          },
+          {
+            "from": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "Normal"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Output.Module.Mesh Sprite Facing"
+            ]
+          },
+          {
+            "from": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "Normal"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Output.Module.Normals"
+            ]
+          },
+          {
+            "from": [
+              "d27c1f84-1e6f-50b0-be61-42d93ad3f4d2",
+              "Result"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Output.Module.Mesh Sprite Alignment"
+            ]
+          },
+          {
+            "from": [
+              "92b86c95-1b27-5cf6-a5e3-4b0a241f5c75",
+              "Output 1"
+            ],
+            "to": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Output.Module.DynamicMaterialParameter3"
+            ]
+          },
+          {
+            "from": [
+              "bb74d7b7-81ee-577c-a56a-bdb878540091",
+              "UV"
+            ],
+            "to": [
+              "92b86c95-1b27-5cf6-a5e3-4b0a241f5c75",
+              "Input 1"
+            ]
+          },
+          {
+            "from": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.UV Width"
+            ],
+            "to": [
+              "92b86c95-1b27-5cf6-a5e3-4b0a241f5c75",
+              "UVSideLength"
+            ]
+          },
+          {
+            "from": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.UV Width"
+            ],
+            "to": [
+              "92b86c95-1b27-5cf6-a5e3-4b0a241f5c75",
+              "Input4"
+            ]
+          },
+          {
+            "from": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "Tangent"
+            ],
+            "to": [
+              "d27c1f84-1e6f-50b0-be61-42d93ad3f4d2",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2dc99e2c-8d14-5b89-af5e-70644207e663",
+              "Particles.Initialize_MeshReproductionSprite.Mesh Tri Coordinate"
+            ],
+            "to": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.Mesh Tri Coordinate Default"
+            ]
+          },
+          {
+            "from": [
+              "2dc99e2c-8d14-5b89-af5e-70644207e663",
+              "Particles.Initialize_MeshReproductionSprite.UV Width"
+            ],
+            "to": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.UV Width Default"
+            ]
+          },
+          {
+            "from": [
+              "d8d35957-87fa-5b0a-a968-d02fd57d83c4",
+              "Output"
+            ],
+            "to": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "1149d9e4-7927-5b8c-86a0-efaff6cb03f5",
+              "Output"
+            ],
+            "to": [
+              "2dc99e2c-8d14-5b89-af5e-70644207e663",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Dest"
+            ],
+            "to": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "840dc439-b8eb-5f46-ab62-b9c86a13b7da",
+              "Dest"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Position"
+            ],
+            "to": [
+              "e61451d2-e8ca-5ee2-af75-72e376e9d8d2",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "e61451d2-e8ca-5ee2-af75-72e376e9d8d2",
+              "Output"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Particles.Position"
+            ]
+          },
+          {
+            "from": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Velocity"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Particles.Velocity"
+            ]
+          },
+          {
+            "from": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "SpriteFacing"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Particles.SpriteFacing"
+            ]
+          },
+          {
+            "from": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "SpriteAlignment"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Particles.SpriteAlignment"
+            ]
+          },
+          {
+            "from": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Dyn Param 3"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Particles.DynamicMaterialParameter3"
+            ]
+          },
+          {
+            "from": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "sprite size"
+            ],
+            "to": [
+              "98223c2f-3384-5952-a559-51c43c8d185f",
+              "Particles.SpriteSize"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Module.Overwrite Intrinsic Variables"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Output.Module.Mesh Position"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Position if True"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Output.Module.Mesh Triangle Velocity"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Velocity if True"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Output.Module.Mesh Sprite Facing"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "SpriteFacing if True"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Output.Module.Mesh Sprite Alignment"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "SpriteAlignment if True"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Output.Module.DynamicMaterialParameter3"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Dyn Param 3 if True"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Module.Sprite Size"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "sprite size if True"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Particles.Position"
+            ],
+            "to": [
+              "d931c9a2-729d-5d2d-9a37-a5d9feb9b9e9",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "d931c9a2-729d-5d2d-9a37-a5d9feb9b9e9",
+              "Output"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Position if False"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Particles.Velocity"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Velocity if False"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Particles.SpriteFacing"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "SpriteFacing if False"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Particles.SpriteAlignment"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "SpriteAlignment if False"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Particles.DynamicMaterialParameter3"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "Dyn Param 3 if False"
+            ]
+          },
+          {
+            "from": [
+              "00689cf0-7b3a-5c1d-acd4-d6c59ee56f52",
+              "Particles.SpriteSize"
+            ],
+            "to": [
+              "c02149bc-8896-5a43-906d-e43d0fe04260",
+              "sprite size if False"
+            ]
+          },
+          {
+            "from": [
+              "621927f0-13be-5fee-9afd-ba68f77a82fc",
+              "Output"
+            ],
+            "to": [
+              "21d3d546-fde2-5e37-9c4e-76999aadb4f7",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.Mesh"
+            ],
+            "to": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "SkeletalMesh"
+            ]
+          },
+          {
+            "from": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.Mesh Tri Coordinate"
+            ],
+            "to": [
+              "0903be2b-2219-56ed-a10a-119f857f39b9",
+              "Coord"
+            ]
+          },
+          {
+            "from": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.Mesh"
+            ],
+            "to": [
+              "bb74d7b7-81ee-577c-a56a-bdb878540091",
+              "SkeletalMesh"
+            ]
+          },
+          {
+            "from": [
+              "f046acb5-bb31-5275-9a18-57575007b1be",
+              "Module.Mesh Tri Coordinate"
+            ],
+            "to": [
+              "bb74d7b7-81ee-577c-a56a-bdb878540091",
+              "Coord"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

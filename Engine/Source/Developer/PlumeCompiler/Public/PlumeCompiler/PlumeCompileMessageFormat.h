@@ -16,4 +16,10 @@ namespace rocks {
 
 ROCKS_PLUMECOMPILER_API Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept;
 
+// message의 영어 문구 틀(Loc 원문 — ICU 서식)이다. 보통은 PlumeCompileMessageText(code)와 같고
+// ScriptDeprecated만 detail·suggestion 유무로 UE 넷 중 하나를 고른다({Detail}·{Suggestion} 자리).
+// 영어 쿠킹 로그처럼 번역 없이 원문이 필요한 곳이 쓴다. 모르는 code면 빈 문자열이다.
+ROCKS_PLUMECOMPILER_API StringView
+PlumeCompileMessageSourceText(const PlumeCompileMessage& message) noexcept;
+
 } // namespace rocks

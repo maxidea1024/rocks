@@ -29,7 +29,7 @@ class ScriptLibrary final : public PlumeScriptResolver {
 public:
     ScriptLibrary() noexcept
         : ids_(TestAllocator()), documents_(TestAllocator()), variables_(TestAllocator()),
-          versions_(TestAllocator()) {
+          versions_(TestAllocator()), deprecations_(TestAllocator()) {
     }
 
     // doc을 정규 순서로 두고 id로 등록한다(doc·variables는 해석기보다 오래 산다). variables는
@@ -42,8 +42,22 @@ public:
              "callee document was not canonicalized");
         Need(ids_.TryPushBack(id).IsOk() && documents_.TryPushBack(&doc.document).IsOk() &&
                  variables_.TryPushBack(variables).IsOk() &&
-                 versions_.TryPushBack(Guid{CallScriptVersionHigh, ids_.Size()}).IsOk(),
+                 versions_.TryPushBack(Guid{CallScriptVersionHigh, ids_.Size()}).IsOk() &&
+                 deprecations_.TryPushBack(Deprecation{}).IsOk(),
              "script library failed");
+    }
+
+    // 등록한 id를 폐기로 표시한다(note는 폐기 이유, recommendation은 추천 경로 글 — 빈 글이면 없음,
+    // 둘 다 해석기보다 오래 산다 — 09.21.14절 PUD393). 등록하지 않은 id면 시험 실패다.
+    void SetDeprecated(AssetId id, StringView note, StringView recommendation) noexcept {
+        for (usize index = 0; index < ids_.Size(); ++index) {
+            if (ids_[index] == id) {
+                deprecations_[index] = Deprecation{true, note, recommendation};
+                return;
+            }
+        }
+
+        Need(false, "script library id is not registered");
     }
 
     // id의 노출 판이다(빈 판 요청이 푸는 판 — 등록하지 않은 id는 빈 Guid).
@@ -105,8 +119,10 @@ public:
 
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script) {
-                return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{documents_[index], variables_[index], resolved});
+                const Deprecation& deprecation = deprecations_[index];
+                return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+                    documents_[index], variables_[index], resolved, deprecation.deprecated,
+                    deprecation.note, deprecation.recommendation});
             }
         }
 
@@ -120,10 +136,17 @@ public:
     bool emptyVersion = false;
 
 private:
+    struct Deprecation {
+        bool deprecated = false;
+        StringView note;
+        StringView recommendation;
+    };
+
     Array<AssetId> ids_;
     Array<const nodegraph::GraphDocument*> documents_;
     Array<Span<const PlumeCompileVariable>> variables_;
     Array<Guid> versions_;
+    Array<Deprecation> deprecations_;
     AssetId alternateId_;
     const nodegraph::GraphDocument* alternate_ = nullptr;
     // 번갈아 돌려주는 id의 해석 수다(해석은 const라 바뀌는 셈만 mutable).

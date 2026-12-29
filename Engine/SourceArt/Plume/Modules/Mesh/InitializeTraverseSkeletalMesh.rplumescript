@@ -1,0 +1,456 @@
+// InitializeTraverseSkeletalMesh: mesh sampling module, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 161cbfdd-c2a2-4d98-ba9d-7de5f2d1ed46.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "28ada690-2561-496d-9a55-cbe7a8cea6e7",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Mesh",
+      "description": "\"Initialize Traverse Skeletal Mesh\" will set variables that are needed for skeletal mesh traversal. The module should be placed at the end of Particle Spawn. ",
+      "moduleUsageMask": 24,
+      "numericOutputTypeSelection": "Largest",
+      "providedDependencies": "Traverse Skeletal Mesh Particle Spawn",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "SkeletalMeshLocation",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "SameScript",
+      "moduleDependencies[0].description": "The traverse skeletal mesh module requires that a starting point on the mesh be established. This module set's the necessary variables. \r\n\r\nThe necessary steps to complete the effect are:\r\n\r\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \r\n\r\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \r\n\r\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. \r\n\r\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\r\n",
+      "moduleDependencies[1]": "{}",
+      "moduleDependencies[1].id": "Traverse Skeletal Mesh Particle Update",
+      "moduleDependencies[1].type": "PostDependency",
+      "moduleDependencies[1].scriptConstraint": "AllScripts",
+      "moduleDependencies[1].description": "The \"Prepare Traverse Skeletal Mesh\" module will calculate the travel/search vector prepare each particle for the mesh traversal process. It should be placed at the end of Particle Update. ",
+      "moduleDependencies[2]": "{}",
+      "moduleDependencies[2].id": "TraverseSkeletalMesh",
+      "moduleDependencies[2].type": "PostDependency",
+      "moduleDependencies[2].scriptConstraint": "AllScripts",
+      "moduleDependencies[2].description": "\"Traverse Skeletal Mesh\" calculates a new position along mesh surfaces. It should be placed in it's own Simulation Stage after Particle Update.",
+      "moduleDependencies[3]": "{}",
+      "moduleDependencies[3].id": "Traverse Skeletal Mesh Application",
+      "moduleDependencies[3].type": "PostDependency",
+      "moduleDependencies[3].scriptConstraint": "AllScripts",
+      "moduleDependencies[3].description": "\"Apply Traverse Skeletal Mesh Update\" sets the particle's position and velocity. It should be placed in it's own Simulation Stage after the simulation stage containing \"Traverse Skeletal Mesh.\"",
+      "usageNote": "This module should be used at the end of particle spawn.\r\n\r\nThe initial tri coordinate parameter can be filled in by the skeletal mesh location module. Change the module to sample triangles and reference Output.SkeletalMeshLocation.SampledTriCoord here.\r\n\r\n\r\nThe necessary steps to complete the effect are:\r\n\r\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \r\n\r\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \r\n\r\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. Increase the simulation stage iteration count as needed.\r\n\r\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\r\n"
+    },
+    "variables": [
+      {
+        "name": "Particles.NextTriangleTriCoordinate",
+        "type": "PlumeMeshTriCoordinate",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Output.SkeletalMeshLocation.SampledTriCoord",
+        "type": "PlumeMeshTriCoordinate",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Module.Initial Triangle Tri Coordinate",
+        "type": "PlumeMeshTriCoordinate",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Particles.NextMeshTraversalSearchVector",
+        "type": "vec3",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "7a3586de-6877-5376-a5ae-3be92db1d5dc",
+    "graphs": [
+      {
+        "id": "7a3586de-6877-5376-a5ae-3be92db1d5dc",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "80d9b49d-5880-508e-9f88-cd8ed5976f73",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1744.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "4144f0d0-9a0d-5c4a-802f-f68cc5e98383",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -624.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "8a98c1d7-788e-501f-89a8-39985d9b759c",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Initial Triangle Tri Coordinate",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Initial Triangle Tri Coordinate Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 976.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "4a4721f7-a9fb-58f8-9085-63ebb0edb30c",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.NextTriangleTriCoordinate",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 1344.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "c317d91c-8f6d-57f7-b25e-0cef7c21bf10",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Initial Particle Traversal Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Traversal Direction Vector Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Initial Particle Traversal Direction Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Traversal Direction Vector Space Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -432.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "aac0acf0-0e7d-580e-9dd5-8a9eac569faa",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.NextMeshTraversalSearchVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 512.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "a1f35417-87cc-500d-944a-57408b5524b9",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Output.SkeletalMeshLocation.SampledTriCoord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Output.SkeletalMeshLocation.SampledTriCoord Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAAAAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 608.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "8893729b-ca02-5047-b775-ac623ac873ea",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": 384.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "ba9dcec8-1903-57e1-b668-2001b78239d5",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 128.0,
+              "y": 32.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "4a4721f7-a9fb-58f8-9085-63ebb0edb30c",
+              "Dest"
+            ],
+            "to": [
+              "80d9b49d-5880-508e-9f88-cd8ed5976f73",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "aac0acf0-0e7d-580e-9dd5-8a9eac569faa",
+              "Dest"
+            ],
+            "to": [
+              "8a98c1d7-788e-501f-89a8-39985d9b759c",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "aac0acf0-0e7d-580e-9dd5-8a9eac569faa",
+              "Dest"
+            ],
+            "to": [
+              "4a4721f7-a9fb-58f8-9085-63ebb0edb30c",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "8a98c1d7-788e-501f-89a8-39985d9b759c",
+              "Module.Initial Triangle Tri Coordinate"
+            ],
+            "to": [
+              "4a4721f7-a9fb-58f8-9085-63ebb0edb30c",
+              "Particles.NextTriangleTriCoordinate"
+            ]
+          },
+          {
+            "from": [
+              "4144f0d0-9a0d-5c4a-802f-f68cc5e98383",
+              "Output"
+            ],
+            "to": [
+              "c317d91c-8f6d-57f7-b25e-0cef7c21bf10",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "4144f0d0-9a0d-5c4a-802f-f68cc5e98383",
+              "Output"
+            ],
+            "to": [
+              "aac0acf0-0e7d-580e-9dd5-8a9eac569faa",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "ba9dcec8-1903-57e1-b668-2001b78239d5",
+              "OutVector"
+            ],
+            "to": [
+              "aac0acf0-0e7d-580e-9dd5-8a9eac569faa",
+              "Particles.NextMeshTraversalSearchVector"
+            ]
+          },
+          {
+            "from": [
+              "8893729b-ca02-5047-b775-ac623ac873ea",
+              "Output"
+            ],
+            "to": [
+              "a1f35417-87cc-500d-944a-57408b5524b9",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c317d91c-8f6d-57f7-b25e-0cef7c21bf10",
+              "Module.Initial Particle Traversal Direction"
+            ],
+            "to": [
+              "ba9dcec8-1903-57e1-b668-2001b78239d5",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "c317d91c-8f6d-57f7-b25e-0cef7c21bf10",
+              "Module.Traversal Direction Vector Space"
+            ],
+            "to": [
+              "ba9dcec8-1903-57e1-b668-2001b78239d5",
+              "Source Space"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

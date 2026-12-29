@@ -1,0 +1,654 @@
+// TransformQuaternion: mesh sampling function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 88563b29-5646-444e-8a7a-41770c1ee7c3.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "a4cace0b-678d-4754-bb4c-1b668b060b5c",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "suggested": true,
+      "category": "Utility",
+      "keywords": "Localspace Transform",
+      "description": "Transforms a Quaternion from a Source coordinate space into the Destination coordinate space.",
+      "moduleUsageMask": 7,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "d7bf492d-d490-56d1-bcba-eba295d2cf30",
+    "graphs": [
+      {
+        "id": "d7bf492d-d490-56d1-bcba-eba295d2cf30",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "e6b67c24-7d93-5f7b-b8bc-1088f134bea9",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "143c8a3f-fb8b-5cf1-ae79-df6e1b19efcc",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Source Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AQAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -656.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "b4216ba6-7a2d-555b-8544-7cfd7a96aab4",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Destination Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -672.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "NF_TransformBase",
+                "script": "f62fee9b-69db-421c-b703-0dfea3cd13a2",
+                "scriptVersion": "6647bc86-4e02-4282-8b63-d370c9c48a4b",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "LocalToWorldTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "WorldToLocalTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "bLocalSpace",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "bUseOriginal",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "OutTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -288.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "96d52a6e-835c-545a-b0b8-c9038b614ad5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Apply Scale",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1216.0,
+              "y": 768.0
+            }
+          },
+          {
+            "id": "71f338f1-51bb-5e6e-886b-1187922dde58",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemLocalToWorld",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 6,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1376.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "b19ea9a7-943c-5924-ba2d-0346c80d0d27",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemWorldToLocal",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 7,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1392.0,
+              "y": 432.0
+            }
+          },
+          {
+            "id": "4c07168c-5c9f-55dd-8570-3d5b58c377b7",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemLocalToWorldNoScale",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 8,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1424.0,
+              "y": 544.0
+            }
+          },
+          {
+            "id": "0040e9b0-f55c-5fa0-a9f6-cb26aa4edd0e",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemWorldToLocalNoScale",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 9,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1440.0,
+              "y": 656.0
+            }
+          },
+          {
+            "id": "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "LocalToWorld",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "WorldToLocal",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -768.0,
+              "y": 288.0
+            }
+          },
+          {
+            "id": "388cdc7d-89a9-50d9-9d10-c482daf0663c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Emitter.LocalSpace",
+                "type": "bool",
+                "defaultValue": "",
+                "callSortPriority": 10,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -672.0,
+              "y": 592.0
+            }
+          },
+          {
+            "id": "8a0b988d-c3c6-5ed6-83fd-abd7d46003f6",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "Quat4f",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 544.0,
+              "y": 112.0
+            }
+          },
+          {
+            "id": "bbcfde48-6b4f-573d-832e-f1982c37b531",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Quaternion",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 11,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -640.0,
+              "y": -80.0
+            }
+          },
+          {
+            "id": "fc16599e-8b71-5ad5-9580-39d8b137bffe",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "QuaternionToRotationMatrix",
+                "script": "c6347cf3-9d27-4938-a5ba-3cce4e30435d",
+                "scriptVersion": "58d63df8-8810-4d64-9f8f-5765fed1f2cd",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Matrix",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -224.0,
+              "y": 48.0
+            }
+          },
+          {
+            "id": "027e7d7b-f1c5-535b-883d-28ec14a8a46a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Matrix::MatrixMultiply"
+              }
+            },
+            "layout": {
+              "x": 96.0,
+              "y": 192.0
+            }
+          },
+          {
+            "id": "fb596bc3-f54c-5a28-847e-57057840264b",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MatrixToQuaternion",
+                "script": "defbc49f-aa20-4d61-9553-0089cf914c71",
+                "scriptVersion": "2abbcdd9-0205-457c-a2f3-d815b140699a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "NewInput",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 336.0,
+              "y": 192.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "8a0b988d-c3c6-5ed6-83fd-abd7d46003f6",
+              "Quat4f"
+            ],
+            "to": [
+              "e6b67c24-7d93-5f7b-b8bc-1088f134bea9",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "143c8a3f-fb8b-5cf1-ae79-df6e1b19efcc",
+              "Output"
+            ],
+            "to": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "b4216ba6-7a2d-555b-8544-7cfd7a96aab4",
+              "Output"
+            ],
+            "to": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "Destination Space"
+            ]
+          },
+          {
+            "from": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "LocalToWorld"
+            ],
+            "to": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "LocalToWorldTransform"
+            ]
+          },
+          {
+            "from": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "WorldToLocal"
+            ],
+            "to": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "WorldToLocalTransform"
+            ]
+          },
+          {
+            "from": [
+              "388cdc7d-89a9-50d9-9d10-c482daf0663c",
+              "Output"
+            ],
+            "to": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "bLocalSpace"
+            ]
+          },
+          {
+            "from": [
+              "71f338f1-51bb-5e6e-886b-1187922dde58",
+              "Output"
+            ],
+            "to": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "LocalToWorld if True"
+            ]
+          },
+          {
+            "from": [
+              "b19ea9a7-943c-5924-ba2d-0346c80d0d27",
+              "Output"
+            ],
+            "to": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "WorldToLocal if True"
+            ]
+          },
+          {
+            "from": [
+              "4c07168c-5c9f-55dd-8570-3d5b58c377b7",
+              "Output"
+            ],
+            "to": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "LocalToWorld if False"
+            ]
+          },
+          {
+            "from": [
+              "0040e9b0-f55c-5fa0-a9f6-cb26aa4edd0e",
+              "Output"
+            ],
+            "to": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "WorldToLocal if False"
+            ]
+          },
+          {
+            "from": [
+              "96d52a6e-835c-545a-b0b8-c9038b614ad5",
+              "Output"
+            ],
+            "to": [
+              "aa8ca288-5efc-5e7f-ad90-caa53da69c0d",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "bbcfde48-6b4f-573d-832e-f1982c37b531",
+              "Output"
+            ],
+            "to": [
+              "8a0b988d-c3c6-5ed6-83fd-abd7d46003f6",
+              "Quat4f if True"
+            ]
+          },
+          {
+            "from": [
+              "fb596bc3-f54c-5a28-847e-57057840264b",
+              "Quat"
+            ],
+            "to": [
+              "8a0b988d-c3c6-5ed6-83fd-abd7d46003f6",
+              "Quat4f if False"
+            ]
+          },
+          {
+            "from": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "bUseOriginal"
+            ],
+            "to": [
+              "8a0b988d-c3c6-5ed6-83fd-abd7d46003f6",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "bbcfde48-6b4f-573d-832e-f1982c37b531",
+              "Output"
+            ],
+            "to": [
+              "fc16599e-8b71-5ad5-9580-39d8b137bffe",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "fc16599e-8b71-5ad5-9580-39d8b137bffe",
+              "Matrix"
+            ],
+            "to": [
+              "027e7d7b-f1c5-535b-883d-28ec14a8a46a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "a2658f1f-b0a5-5481-84ca-a1072b0f3e72",
+              "OutTransform"
+            ],
+            "to": [
+              "027e7d7b-f1c5-535b-883d-28ec14a8a46a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "027e7d7b-f1c5-535b-883d-28ec14a8a46a",
+              "Result"
+            ],
+            "to": [
+              "fb596bc3-f54c-5a28-847e-57057840264b",
+              "NewInput"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
