@@ -205,13 +205,9 @@ void NetInterest::WantAll(uint32 number, const Connection& connection,
                           const NetInterestGates& gates) noexcept {
     for (uint32 at = 0; at < connection.viewCount; ++at) {
         const Span<const Vec3d> view(&connection.views[at], 1);
-        grid_.VisitAround(view[0], [&](uint32 root) noexcept {
-            if (Has(wanted_, root)) {
-                return;
-            }
-
-            ++counts_.candidates;
-            if (IsInRange(connection, view, root) && !IsBlocked(number, connection, root, gates)) {
+        counts_.candidates += grid_.VisitAround(view[0], [&](uint32 root, bool isInside) noexcept {
+            if (!Has(wanted_, root) && (isInside || IsInRange(connection, view, root)) &&
+                !IsBlocked(number, connection, root, gates)) {
                 Want(root);
             }
         });
@@ -425,7 +421,8 @@ uint32 NetInterest::FindBringer(uint32 number, const Connection& connection, uin
 
 bool NetInterest::IsBlocked(uint32 number, const Connection& connection, uint32 root,
                             const NetInterestGates& gates) const noexcept {
-    return (objects_[root].flags & RequiresCell) != 0 && !grid_.IsEverywhere(root) &&
+    // cellObjects_는 RequiresCell과 같다. 거의 언제나 여기서 끝나므로 객체를 읽지 않는다.
+    return Has(cellObjects_, root) && !grid_.IsEverywhere(root) &&
            !gates.HasCells(number, root, IsKept(connection, root));
 }
 

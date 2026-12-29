@@ -370,8 +370,7 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
         out.AppendFormat("  conn {}:", ShownConnection(options, number));
         const Span<const Vec3d> views = interest_.ViewsOf(number);
         for (usize view = 0; view < views.Size(); ++view) {
-            uint32 around = 0;
-            grid.VisitAround(views[view], [&around](uint32) noexcept { ++around; });
+            const uint32 around = grid.VisitAround(views[view], [](uint32, bool) noexcept {});
             out.AppendFormat("{} view {} looks through {} groups", view == 0 ? "" : ",", view,
                              around);
         }

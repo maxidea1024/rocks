@@ -170,6 +170,10 @@ private:
 
     Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object, TypeId as) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
+    // refs를 한 번에 빌려 차례로 담는다. BorrowBatch::MaxCount개까지다. 오류: 객체를 읽을 수 없으면
+    // Registry의 오류이고 하나도 담지 않았다. 없어진 것은 오류가 아니다.
+    Result<void> CaptureBatch(Span<const NetStateRef> refs, const NetValueContext& context,
+                              NetCaptureResult& result) noexcept;
     // 생겼거나 값이 바뀌었는지를 돌려준다.
     bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
                        NetCaptureResult& result) noexcept;

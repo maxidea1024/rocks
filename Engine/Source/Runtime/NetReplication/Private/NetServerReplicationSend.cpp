@@ -296,6 +296,10 @@ bool NetServerReplication::IsWritable(const Slot& slot) const noexcept {
     return true;
 }
 
+bool NetServerReplication::AreAllWritable() const noexcept {
+    return store_.PendingCreations() == 0 && capture_.LostCount() == lostSeen_;
+}
+
 NetServerReplication::WriteOutcome
 NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 index,
                                   NetBitWriter& writer, RpcSpace& rpcs,
@@ -674,6 +678,10 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
         }
 
         target->waitingBytes = 0;
+    }
+
+    if (pending.count == 0) {
+        return 0; // 거의 언제나 그렇다
     }
 
     usize sent = 0;

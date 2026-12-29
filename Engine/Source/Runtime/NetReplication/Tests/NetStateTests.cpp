@@ -127,6 +127,46 @@ TEST(NetStateStore_CellsAreReusedClean) {
     CHECK(!schema->Schema().IsSame(title, store.State(refs[71]), store.State(refs[72])));
 }
 
+// 첫 값을 기다리는 것의 수는 자리를 비우고 다시 쓰는 동안에도 맞다.
+TEST(NetStateStore_CountsStatesWithoutTheirFirstValues) {
+    Scene scene;
+    const auto schema = scene.SchemaOf(TypeIdOf<ReplicatedWriter>());
+    NetStateStore store;
+    NetStateRef refs[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        auto added = store.Add(schema, FakeObject(index));
+        REQUIRE(added);
+        refs[index] = added.Value();
+    }
+
+    CHECK(store.PendingCreations() == 0);
+    store.SetCreation(refs[0], NetRevisionPending);
+    store.SetCreation(refs[0], NetRevisionPending);
+    CHECK(store.PendingCreations() == 1);
+    store.SetCreation(refs[1], NetRevisionPending);
+    store.SetCreation(refs[2], 4);
+    CHECK(store.PendingCreations() == 2);
+    store.SetCreation(refs[0], 5);
+    store.SetCreation(refs[0], 6);
+    CHECK(store.PendingCreations() == 1);
+
+    // 기다리던 채로 빠진 자리를 다시 써도 한 번만 뺀다.
+    store.Remove(refs[1]);
+    CHECK(store.PendingCreations() == 0);
+    store.Remove(refs[2]);
+    CHECK(store.PendingCreations() == 0);
+    auto again = store.Add(schema, FakeObject(7));
+    REQUIRE(again);
+    CHECK((again.Value() == refs[1] && store.PendingCreations() == 0));
+    store.SetCreation(refs[1], 7);
+    CHECK(store.PendingCreations() == 0);
+    store.SetCreation(refs[1], NetRevisionPending);
+    CHECK(store.PendingCreations() == 1);
+    store.Remove(refs[1]);
+    store.Remove(refs[0]);
+    CHECK((store.PendingCreations() == 0 && store.ReleaseEmptyPools() == 1));
+}
+
 // 바뀐 필드의 표시는 필드 수만큼만 가진다. word의 경계와 옆 객체를 넘지 않는다.
 TEST(NetStateStore_WideTypesMarkEveryField) {
     constexpr usize FieldCount = 130;
@@ -284,6 +324,83 @@ TEST(NetStateCapture_FirstPassSendsEveryFieldOfANewObject) {
     }
 
     CHECK(store.Count() == 0);
+}
+
+// 여럿을 한 번에 빌려 담는다. 없어진 것이 섞여도 나머지를 자리 순서로 담고, 읽을 수 없으면 아무것도
+// 잃지 않는다.
+TEST(NetStateCapture_LongPassesSkipOnlyWhatIsGone) {
+    constexpr uint32 Count = 150;
+    Scene scene;
+    NetStateStore store;
+    const NetValueContext context;
+    NetStateCapture capture(scene.registry, scene.access, scene.schemas, store);
+    REQUIRE(capture.TryAttach());
+    Array<RootRef<ReplicatedWriter>> roots(scene.allocator);
+    for (uint32 index = 0; index < Count; ++index) {
+        REQUIRE(roots.TryPushBack(scene.Make<ReplicatedWriter>()));
+        REQUIRE(capture.Add(roots[index].Handle(), NetStateOrigin::Spawned, context));
+    }
+
+    // 첫 값을 담기 전에 없어진 것은 빠진다. 묶음의 처음과 끝에도 있다.
+    const auto isLost = [](uint32 index) noexcept {
+        return index % 7 == 3 || index == 0 || index == 63 || index == 64 || index == 149;
+    };
+    uint32 lost = 0;
+    for (uint32 index = 0; index < Count; ++index) {
+        if (isLost(index)) {
+            ++lost;
+            REQUIRE(scene.registry.RequestDestroy(scene.access, roots[index].Handle()));
+        }
+    }
+
+    {
+        // 다른 World의 문맥에서는 읽을 수 없다. 모두 다음 패스에 그대로 남는다.
+        const ObjectAccessScope scope(ObjectAccessContext{{0x4e535441, 2}});
+        CHECK(capture.Capture(1, context).Error() == ErrorCode::WrongContext);
+        CHECK((store.DirtyCount() == Count && capture.Changed().IsEmpty()));
+        CHECK(capture.LostCount() == 0);
+    }
+
+    const auto isSorted = [&]() noexcept {
+        const Span<const NetStateRef> changed = capture.Changed();
+        for (usize index = 1; index < changed.Size(); ++index) {
+            if (changed[index - 1].cell >= changed[index].cell) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    auto first = capture.Capture(2, context);
+    REQUIRE(first);
+    CHECK((first.Value().objects == Count - lost && capture.Changed().Size() == Count - lost));
+    CHECK((capture.LostCount() == lost && store.Count() == Count - lost && isSorted()));
+    CHECK((store.DirtyCount() == 0 && store.PendingCreations() == 0));
+
+    // 담은 뒤에 없어진 것은 마지막 값으로 남는다. 다시 보지 않는다.
+    uint32 changed = 0;
+    for (uint32 index = 0; index < Count; ++index) {
+        if (isLost(index)) {
+            CHECK(!capture.Find(roots[index].Handle()).IsValid());
+            continue;
+        }
+
+        REQUIRE(scene.Get(roots[index]).SetSpeed(static_cast<int32>(index) + 1));
+        if (index % 5 == 1) {
+            REQUIRE(scene.registry.RequestDestroy(scene.access, roots[index].Handle()));
+        } else {
+            ++changed;
+        }
+    }
+
+    auto second = capture.Capture(3, context);
+    REQUIRE(second);
+    CHECK((second.Value().objects == changed && capture.Changed().Size() == changed));
+    CHECK((isSorted() && store.DirtyCount() == 0 && store.Count() == Count - lost));
+    for (uint32 index = 0; index < Count; ++index) {
+        const NetStateRef ref = capture.Find(roots[index].Handle());
+        CHECK((isLost(index) || store.Revision(ref) == (index % 5 == 1 ? 2u : 3u)));
+    }
 }
 
 // 한 패스에 많이 바뀐 뒤에도 그 목록을 끝까지 쥐지 않는다.

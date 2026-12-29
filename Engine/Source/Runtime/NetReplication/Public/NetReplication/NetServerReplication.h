@@ -1081,6 +1081,8 @@ private:
         }
 
         Array<uint64> bits;
+        // 켜진 bit의 수다. SetPending만 바꾼다.
+        uint32 count = 0;
         // 다음 패킷이 처음 볼 객체다. Rest는 RPC만 남은 객체를 돌 때에만 쓴다.
         uint32 cursor = 0;
     };
@@ -1470,6 +1472,8 @@ private:
                                const NetSchema& schema, bool first) const noexcept;
     // 처음 상태를 다 담았는지다.
     bool IsWritable(const Slot& slot) const noexcept;
+    // 참이면 어느 객체를 물어도 IsWritable이 참이다. 거짓이면 하나씩 묻는다.
+    bool AreAllWritable() const noexcept;
 
     // 패킷을 채우는 일이다(NetServerReplicationPack.cpp).
 
@@ -1481,6 +1485,8 @@ private:
     // 지금 순번의 간격이다. 기다리지 않을 것이면 1이다.
     uint32 IntervalOf(const Connection& connection, uint32 index) const noexcept;
     bool IsSendTurn(const Connection& connection, uint32 index) const noexcept;
+    // interval은 IntervalOf의 값이다.
+    bool IsSendTurn(const Connection& connection, uint32 index, uint32 interval) const noexcept;
     // 이번 패스에 보낼 것이 남았다. 꺼낸 것을 순서에 되돌린 뒤에 묻는다.
     bool HasUnsent(const Connection& connection) const noexcept;
     bool HasRequiredTurn(const Connection& connection) const noexcept;

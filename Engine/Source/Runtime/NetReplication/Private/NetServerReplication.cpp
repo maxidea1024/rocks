@@ -2149,9 +2149,13 @@ void NetServerReplication::SetPending(Connection& connection, uint32 index, bool
     const uint64 bit = uint64{1} << (index % WordBits);
     bool wasOn = false;
     for (usize number = 0; number < PhaseCount; ++number) {
-        uint64& word = connection.pending[number].bits[index / WordBits];
-        wasOn = wasOn || (word & bit) != 0;
-        word = on && number == static_cast<usize>(phase) ? word | bit : word & ~bit;
+        PendingObjects& pending = connection.pending[number];
+        uint64& word = pending.bits[index / WordBits];
+        const bool was = (word & bit) != 0;
+        const bool is = on && number == static_cast<usize>(phase);
+        wasOn = wasOn || was;
+        word = is ? word | bit : word & ~bit;
+        pending.count = pending.count + (is ? 1 : 0) - (was ? 1 : 0);
     }
 
     if (on && !wasOn && !isLosing_) {
@@ -2241,10 +2245,8 @@ bool NetServerReplication::IsSettled(uint32 connection) const noexcept {
     }
 
     for (const PendingObjects& pending : target->pending) {
-        for (const uint64 word : pending.bits) {
-            if (word != 0) {
-                return false;
-            }
+        if (pending.count != 0) {
+            return false;
         }
     }
 

@@ -27,9 +27,15 @@ constexpr uint32 MaxMisses = 4;
 constexpr uint32 MaxWaited = 32'767;
 
 // first부터 끝까지, 이어서 처음부터 first 앞까지 켜진 bit를 준다. fn이 거짓을 답하면 멈춘다. fn은
-// bit를 끌 수 있다.
-template <typename Fn>
-void VisitFrom(const Array<uint64>& bits, uint32 first, uint32 count, Fn&& fn) noexcept {
+// bit를 끌 수 있다. 켜진 것이 없으면 훑지 않는다. 그 수는 불린 때에 읽는다. 앞 단계를 쓰는 동안
+// 생긴 것도 보아야 한다.
+template <typename Pending, typename Fn>
+void VisitFrom(const Pending& pending, uint32 first, uint32 count, Fn&& fn) noexcept {
+    if (pending.count == 0) {
+        return;
+    }
+
+    const Array<uint64>& bits = pending.bits;
     const uint32 start = first < count ? first : 0;
     for (uint32 pass = 0; pass < 2; ++pass) {
         uint32 index = pass == 0 ? start : 0;
@@ -97,15 +103,23 @@ NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uin
 }
 
 bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index) const noexcept {
-    const uint32 interval = IntervalOf(connection, index);
+    return IsSendTurn(connection, index, IntervalOf(connection, index));
+}
+
+bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index,
+                                      uint32 interval) const noexcept {
+    if (interval == 1) {
+        return true;
+    }
+
     const uint32 root = interest_.RootOf(index);
-    return interval == 1 || NetIsSendTurn(revision_, FindRecord(connection, index)->sent,
-                                          root != 0 ? root : index, interval);
+    return NetIsSendTurn(revision_, FindRecord(connection, index)->sent, root != 0 ? root : index,
+                         interval);
 }
 
 bool NetServerReplication::HasRequiredTurn(const Connection& connection) const noexcept {
     bool isFound = false;
-    net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(Phase::Required)].bits, 0,
+    net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(Phase::Required)], 0,
                                static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
                                    isFound = IsSendTurn(connection, index);
                                    return !isFound;
@@ -124,7 +138,7 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
         counts.pending = 0;
         counts.starved = 0;
         counts.longestWait = 0;
-        net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(Phase::Required)].bits, 0,
+        net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(Phase::Required)], 0,
                                    static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
                                        counts.skipped += IsSendTurn(connection, index) ? 0 : 1;
                                        return true;
@@ -132,9 +146,10 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
     }
 
     net_pack_detail::VisitFrom(
-        connection.pending[static_cast<usize>(Phase::Rest)].bits, 0,
-        static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
-            if (!IsSendTurn(connection, index)) {
+        connection.pending[static_cast<usize>(Phase::Rest)], 0, static_cast<uint32>(slots_.Size()),
+        [&](uint32 index) noexcept {
+            const uint32 interval = IntervalOf(connection, index);
+            if (!IsSendTurn(connection, index, interval)) {
                 counts.skipped += isFirst ? 1 : 0;
                 return true;
             }
@@ -146,9 +161,8 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
                     static_cast<uint16>(revision_ - waited);
             }
 
-            const Slot& slot = slots_[index];
-            const uint32 interval = IntervalOf(connection, index);
-            if (isFirst && IsWritable(slot)) {
+            // Weigh가 게임 코드를 부르므로 객체마다 다시 본다.
+            if (isFirst && (AreAllWritable() || IsWritable(slots_[index]))) {
                 const uint32 passes = NetWaitedPasses(waited, interval);
                 ++counts.pending;
                 counts.starved += passes > sendSettings_.starvePasses ? 1 : 0;
@@ -376,7 +390,7 @@ void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) noe
     const auto turnOf = [&](uint32 index) noexcept {
         return (index + count - connection.lastCaller - 1) % count;
     };
-    VisitFrom(pending.bits, pending.cursor, count, [&](uint32 index) noexcept {
+    VisitFrom(pending, pending.cursor, count, [&](uint32 index) noexcept {
         if (IsInPacket(index) || !IsSendTurn(connection, index)) {
             return true;
         }
@@ -433,7 +447,7 @@ void NetServerReplication::WriteDestroys(Packing& packing, usize maxBits, usize 
         return;
     }
 
-    VisitFrom(pending.bits, pending.cursor, static_cast<uint32>(slots_.Size()),
+    VisitFrom(pending, pending.cursor, static_cast<uint32>(slots_.Size()),
               [&](uint32 index) noexcept {
                   if (IsInPacket(index)) {
                       return true;
@@ -508,7 +522,7 @@ void NetServerReplication::WriteLeftRpcs(Packing& packing) noexcept {
         uint32 firstMissed = 0;
         uint32 firstCut = 0; // 하나라도 실은 뒤에 들어가지 않은 첫째다
         bool hasWritten = false;
-        VisitFrom(pending.bits, pending.cursor, static_cast<uint32>(slots_.Size()),
+        VisitFrom(pending, pending.cursor, static_cast<uint32>(slots_.Size()),
                   [&](uint32 index) noexcept {
                       const Record& record = RecordOf(connection, index);
                       if (!record.rpcs || record.rpcsStalled || IsInPacket(index)) {
@@ -621,7 +635,7 @@ bool NetServerReplication::HasUnsent(const Connection& connection) const noexcep
             return;
         }
 
-        net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(phase)].bits, 0, count,
+        net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(phase)], 0, count,
                                    [&](uint32 index) noexcept {
                                        const Record& record = *FindRecord(connection, index);
                                        isFound = !needsRpcs || (record.rpcs && !record.rpcsStalled);

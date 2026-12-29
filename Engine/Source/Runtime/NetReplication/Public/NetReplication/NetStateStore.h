@@ -33,8 +33,8 @@ inline constexpr uint32 NetRevisionPending = NumericLimits<uint32>::Max();
 // 순번은 송신 패스마다 오르는 수다. 필드의 순번은 그 값이 마지막으로 바뀐 패스이고, 0은 쿠킹된 값
 // 그대로라는 뜻이다. 연결은 자기가 보낸 순번보다 큰 필드만 보내면 된다.
 //
-// 추가와 제거는 한 스레드에서 한다. 그 밖의 때에는 여러 스레드가 함께 읽을 수 있고, 서로 다른
-// 객체의 상태는 함께 쓸 수 있다(dirty는 제외 — chunk마다 한 스레드).
+// 추가와 제거와 SetCreation은 한 스레드에서 한다. 그 밖의 때에는 여러 스레드가 함께 읽을 수 있고,
+// 서로 다른 객체의 상태는 함께 쓸 수 있다(dirty는 제외 — chunk마다 한 스레드).
 //
 // 사용 예:
 //   NetStateStore store;
@@ -114,7 +114,15 @@ public:
     }
 
     void SetCreation(NetStateRef ref, uint32 revision) noexcept {
-        HeadOf(ref).creations[ref.cell % ChunkObjects] = revision;
+        uint32& creation = HeadOf(ref).creations[ref.cell % ChunkObjects];
+        pendingCreations_ += revision == NetRevisionPending ? 1 : 0;
+        pendingCreations_ -= creation == NetRevisionPending ? 1 : 0;
+        creation = revision;
+    }
+
+    // Creation이 NetRevisionPending인 객체의 수다.
+    usize PendingCreations() const noexcept {
+        return pendingCreations_;
     }
 
     // revision은 지금까지의 순번보다 작지 않아야 한다.
@@ -248,6 +256,7 @@ private:
     Array<UniquePtr<Pool>> pools_;
     HashMap<const NetTypeSchema*, uint32, TypeAddressHash> poolOf_;
     usize count_ = 0;
+    usize pendingCreations_ = 0;
 };
 
 } // namespace rocks::net

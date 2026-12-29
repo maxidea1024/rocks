@@ -159,6 +159,8 @@ void NetStateStore::Remove(NetStateRef ref) noexcept {
         pool.type->Schema().ReleaseState(StateOf(ref));
     }
 
+    // 자리의 값은 남는다. 다음 Add는 그것을 보지 않고 0으로 덮는다.
+    pendingCreations_ -= Creation(ref) == NetRevisionPending ? 1 : 0;
     ChunkHead& head = HeadOf(ref);
     const uint64 bit = uint64{1} << (ref.cell % ChunkObjects);
     head.used &= ~bit;

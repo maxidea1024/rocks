@@ -58,7 +58,7 @@ struct NetInterestPass {
 // 마지막 Judge가 한 일이다.
 struct NetInterestCounts {
     uint32 cellMoves = 0;       // 앞의 Judge 뒤로 칸을 옮긴 묶음
-    uint32 candidates = 0;      // 거리를 잰 (연결, 묶음, 시점의 둘레)
+    uint32 candidates = 0;      // 둘레의 칸에서 본 (연결, 묶음, 시점)
     uint32 instant = 0;         // 모든 연결과 바로 견준 묶음
     uint32 instantDeferred = 0; // 많아서 다음 전체 판정에 맡긴 묶음
     uint32 full = 0;            // 전체 판정을 한 연결
