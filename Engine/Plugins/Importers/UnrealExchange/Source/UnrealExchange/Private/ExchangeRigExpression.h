@@ -125,6 +125,15 @@ public:
         return hasOldName;
     }
 
+    // UE의 값 하나를 담는 Rocks의 타입이다. 구조면 UnresolvedPinType이다.
+    nodegraph::PinTypeId PinTypeOf(const ExchangeRigTypeRef& type) const noexcept {
+        Leaf leaf;
+        return FindLeaf(type, leaf) ? leaf.type : nodegraph::UnresolvedPinType;
+    }
+
+    // 타입이 type인 Constant 노드다. 입력 Value를 준다. 출력은 Result다. 오류: 할당 실패.
+    Result<ExchangeRigPort> AddConstantNode(nodegraph::PinTypeId type) noexcept;
+
     // Any 핀이면 식이 정한 타입, 아니면 핀의 타입이다. 모르면 UnresolvedPinType이다.
     nodegraph::PinTypeId OutputType(const ExchangeRigPort& port) const noexcept;
 
@@ -152,8 +161,6 @@ private:
     template <typename Make>
     Result<uint32> Derive(uint32 index, uint32 step, Make&& make) noexcept;
     bool FindLeaf(const ExchangeRigTypeRef& type, Leaf& out) const noexcept;
-    // 타입이 type인 Constant 노드다. 입력 Value를 준다.
-    Result<ExchangeRigPort> AddConstantNode(nodegraph::PinTypeId type) noexcept;
     // 상수인 부분의 수와 이름을 out 뒤에 더한다. 나머지는 기본값이다.
     Result<void> Gather(uint32 index, const Leaf& leaf, ControlRigValue& out) noexcept;
     Result<void> GatherJson(JsonValue json, const Leaf& leaf, ControlRigValue& out) noexcept;

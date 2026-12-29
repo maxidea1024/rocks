@@ -186,6 +186,36 @@ Result<bool> ExchangeRigTypes::Flatten(const ExchangeRigTypeRef& type,
     return added;
 }
 
+Result<bool> ExchangeRigTypes::CellTypes(const ExchangeRigTypeRef& type,
+                                         Array<ExchangeRigTypeRef>& out) const noexcept {
+    Array<ExchangeRigCell> cells(out.GetAllocator());
+    auto isKnown = Flatten(type, cells);
+    if (!isKnown || !isKnown.Value()) {
+        return isKnown;
+    }
+
+    const auto added = AddCellTypes(type, out);
+    return added ? Move(isKnown) : Result<bool>::Failure(added.Error());
+}
+
+Result<void> ExchangeRigTypes::AddCellTypes(const ExchangeRigTypeRef& type,
+                                            Array<ExchangeRigTypeRef>& out) const noexcept {
+    ExchangeRigLeaf leaf = ExchangeRigLeaf::Float;
+    JsonValue enumValues;
+    if (FindLeaf(type, leaf, enumValues)) {
+        return out.TryPushBack(type);
+    }
+
+    ExchangeRigField field;
+    for (usize index = 0; FieldAt(type, index, field); ++index) {
+        if (auto added = AddCellTypes(field.type, out); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool ExchangeRigTypes::FindLeaf(const ExchangeRigTypeRef& type, ExchangeRigLeaf& leaf,
                                 JsonValue& enumValues) const noexcept {
     enumValues = JsonValue();

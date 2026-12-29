@@ -9,9 +9,11 @@
 #include "ExchangeObjectList.h"
 #include "ExchangeRigContext.h"
 #include "ExchangeRigElements.h"
+#include "ExchangeRigGraphConversion.h"
 #include "ExchangeRigNames.h"
 #include "ExchangeRigTypes.h"
 #include "ExchangeRigValue.h"
+#include "ExchangeRigVariables.h"
 
 // 교환 Control Rig → ControlRig 변환이다(Docs/Design/UnrealExchange 27.4절).
 
@@ -53,6 +55,8 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
     exchange_detail::ExchangeRigNames elementNames;
     exchange_detail::ExchangeRigNames variableNames;
     exchange_detail::ExchangeRigTypes types;
+    // 그래프에서 변수를 찾는 표다.
+    exchange_detail::ExchangeRigVariables graphVariables;
     Array<exchange_control_rig::RenamedVariable> renamedVariables;
 
     // settings의 key가 가리키는 에셋이다. 묶음에 없으면 비우고 알린다.
@@ -115,13 +119,16 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
                                              "imported"));
         }
 
+        const usize first = out.variables_.Size();
         for (const exchange_detail::ExchangeRigCell& cell : cells) {
             if (auto added = AddVariable(item, text, cell); !added) {
                 return added;
             }
         }
 
-        return Result<void>::Success();
+        const auto name = names.TryIntern(text);
+        return name ? graphVariables.Add(name.Value(), first, cells.Size())
+                    : Result<void>::Failure(name.Error());
     }
 
     Result<void> AddVariable(JsonValue item, StringView text,
@@ -246,6 +253,20 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
                                                     : Result<void>::Success();
     }
 
+    Result<void> ConvertGraphs(JsonValue graphs) noexcept {
+        if (out.type_ == ExchangeControlRigType::ModularRig) {
+            // UE도 조립 rig 자신의 그래프는 돌리지 않는다.
+            return WarnIfAny("graphs", Row::Graphs, "data.graphs",
+                             "the graphs of a modular rig do not run; they are not imported");
+        }
+
+        const exchange_detail::ExchangeRigGraphConversionInput conversionInput{
+            graphs,         types,         elementNames, graphVariables,
+            out.variables_, out.document_, out.layout_};
+        exchange_detail::ExchangeRigGraphConversion conversion(*this, conversionInput);
+        return conversion.Run();
+    }
+
     // 빈 주 그래프를 만든다.
     Result<void> AddMainGraph() noexcept {
         auto domain = names.TryIntern(ControlRigDomainName);
@@ -313,10 +334,8 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
             return read;
         }
 
-        if (auto warned = WarnIfAny("graphs", Row::Graphs, "data.graphs",
-                                    "the graphs are not imported; the rig has no nodes");
-            !warned) {
-            return warned;
+        if (auto converted = ConvertGraphs(Member(data, "graphs")); !converted) {
+            return converted;
         }
 
         if (auto warned = WarnIfAny("modules", Row::Modules, "data.modules",
@@ -354,6 +373,7 @@ Result<void> ExchangeControlRig::Build(const ExchangeControlRigInput& input,
         {names, *allocator_},
         {names, *allocator_},
         exchange_detail::ExchangeRigTypes(*allocator_),
+        {variables_, *allocator_},
         Array<exchange_control_rig::RenamedVariable>(*allocator_)};
     return builder.Run();
 }

@@ -103,10 +103,20 @@ public:
     Result<bool> Flatten(JsonValue typed, Array<ExchangeRigCell>& out) const noexcept;
     Result<bool> Flatten(const ExchangeRigTypeRef& type,
                          Array<ExchangeRigCell>& out) const noexcept;
+    // 칸마다의 UE 타입을 같은 차례로 out 뒤에 더한다. 거짓인 때와 오류는 Flatten과 같다.
+    Result<bool> CellTypes(const ExchangeRigTypeRef& type,
+                           Array<ExchangeRigTypeRef>& out) const noexcept;
 
     // type의 원소가 값 하나인지다(구조면 거짓). leaf가 Enum이면 enumValues에 열거자의 목록을 둔다.
     bool FindLeaf(const ExchangeRigTypeRef& type, ExchangeRigLeaf& leaf,
                   JsonValue& enumValues) const noexcept;
+
+    // 열거형의 열거자 목록([{name, value}])이다. 열거형이 아니거나 모르면 없는 값이다.
+    JsonValue EnumValues(const ExchangeRigTypeRef& type) const noexcept {
+        ExchangeRigLeaf leaf = ExchangeRigLeaf::Float;
+        JsonValue values;
+        return FindLeaf(type, leaf, values) ? values : JsonValue();
+    }
 
     // owner의 index번째 칸이다. 벡터와 변환처럼 값 하나인 구조의 칸도 안다. owner가 구조의 배열이면
     // 칸은 그 칸만 모은 배열이다. 거짓이면 없는 칸이거나 배열 안의 배열이다.
@@ -123,6 +133,9 @@ private:
         usize arrayBytes;
     };
 
+    // Flatten이 받은 타입의 칸을 더한다.
+    Result<void> AddCellTypes(const ExchangeRigTypeRef& type,
+                              Array<ExchangeRigTypeRef>& out) const noexcept;
     // path는 지금 내려간 자리다.
     Result<bool> AddType(const ExchangeRigTypeRef& type, StringView path, uint32 depth,
                          Walk& walk) const noexcept;
