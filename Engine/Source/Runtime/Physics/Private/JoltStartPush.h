@@ -48,11 +48,16 @@ bool IsTriangle(const JPH::TransformedShape& target, const JPH::SubShapeID& subS
 bool IsFaceContact(const JPH::TransformedShape& target, const JPH::SubShapeID& subShape,
                    JPH::Vec3Arg normal) noexcept;
 
-// 삼각형 next가 contact에서 삼각형 face를 이어 가는지다: 거의 같은 평면이거나, face에 닿은 형상
-// 쪽으로 솟지 않는다(내리막). faceNormal은 face가 형상을 밀어낼 단위 방향이다. 벽이나 오르막은
-// 거짓이다.
+// 삼각형 next가 contact에서 삼각형 face를 이어 가는지다: 꺾인 각이 5도보다 작거나, face의 평면을
+// 넘지 않거나, contact에서 face에 닿은 형상 쪽으로 솟지 않는다(내리막). faceNormal은 face가 형상을
+// 밀어낼 단위 방향이고, face가 변으로 닿아 모르면 0이다(꺾인 각만 본다). 벽이나 오르막은 거짓이다.
 bool ContinuesFace(const JPH::TransformedShape& target, const JPH::SubShapeID& face,
                    JPH::Vec3Arg faceNormal, const JPH::SubShapeID& next,
                    JPH::RVec3Arg contact) noexcept;
+
+// 삼각형 next가 삼각형 face와 5도보다 작게 꺾이고, 단위 방향 up으로 face의 가장 높은 꼭짓점을 넘지
+// 않는지다. face를 무시해도 되면 next도 그렇다.
+bool ExtendsFace(const JPH::TransformedShape& target, const JPH::SubShapeID& face, JPH::Vec3Arg up,
+                 const JPH::SubShapeID& next, JPH::RVec3Arg contact) noexcept;
 
 } // namespace rocks::physics

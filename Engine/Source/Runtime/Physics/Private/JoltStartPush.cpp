@@ -46,6 +46,47 @@ bool IsPointSymmetric(JPH::EShapeSubType type) noexcept {
            type == JPH::EShapeSubType::Capsule || type == JPH::EShapeSubType::Cylinder;
 }
 
+// 삼각형 전체가 up 방향으로 높이 limit을 넘지 않는지다.
+bool StaysBelow(const JPH::Shape::SupportingFace& corners, JPH::Vec3Arg up, float limit) noexcept {
+    for (const JPH::Vec3& corner : corners) {
+        if (corner.Dot(up) > limit + CenterOnPlaneDistance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 원점에서 닿은 삼각형이 그 자리에서 안쪽으로 가며 up 방향으로 5도 이상 솟는지다. 삼각형은 up에
+// 수직인 평면에서 5도 이상 꺾여 있다. 먼 꼭짓점의 기울기만 보면 낮고 넓은 턱을 놓친다.
+bool RisesFromOrigin(const JPH::Shape::SupportingFace& corners, JPH::Vec3Arg front,
+                     JPH::Vec3Arg up) noexcept {
+    for (const JPH::Vec3& corner : corners) {
+        if (corner.Dot(up) > GentleBendSine * corner.Length() + CenterOnPlaneDistance) {
+            return true;
+        }
+    }
+
+    // 원점을 지나는 변마다, 가장 가파르게 오르는 방향이 그 변의 안쪽이어야 삼각형 안으로 솟는다.
+    const JPH::Vec3 climb = (up - front * up.Dot(front)).Normalized();
+    for (JPH::uint index = 0; index < TriangleCorners; ++index) {
+        const JPH::Vec3 corner = corners[index];
+        const JPH::Vec3 edge = corners[(index + 1) % TriangleCorners] - corner;
+        const JPH::Vec3 opposite = corners[(index + 2) % TriangleCorners] - corner;
+        JPH::Vec3 inward = front.Cross(edge).NormalizedOr(JPH::Vec3::sZero());
+        if (inward.Dot(opposite) < 0.0f) {
+            inward = -inward;
+        }
+
+        const float distance = -corner.Dot(inward);
+        if (distance <= CenterOnPlaneDistance && climb.Dot(inward) <= 0.0f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool FindHeightfieldNormal(const JPH::TransformedShape& target, const JPH::SubShapeID& subShape,
@@ -112,16 +153,37 @@ bool ContinuesFace(const JPH::TransformedShape& target, const JPH::SubShapeID& f
         return false;
     }
 
+    const JPH::Vec3 up = side > 0.0f ? faceFront : -faceFront;
+    JPH::Shape::SupportingFace base;
     JPH::Shape::SupportingFace corners;
+    target.GetSupportingFace(face, faceFront, contact, base);
     target.GetSupportingFace(next, nextFront, contact, corners);
-    for (const JPH::Vec3& corner : corners) {
-        if (corner.Dot(side > 0.0f ? faceFront : -faceFront) >
-            GentleBendSine * corner.Length() + CenterOnPlaneDistance) {
-            return false;
-        }
+    if (base.size() != TriangleCorners || corners.size() != TriangleCorners) {
+        return false;
     }
 
-    return true;
+    return StaysBelow(corners, up, base[0].Dot(up)) || !RisesFromOrigin(corners, nextFront, up);
+}
+
+bool ExtendsFace(const JPH::TransformedShape& target, const JPH::SubShapeID& face, JPH::Vec3Arg up,
+                 const JPH::SubShapeID& next, JPH::RVec3Arg contact) noexcept {
+    JPH::Vec3 faceFront;
+    JPH::Vec3 nextFront;
+    if (!FrontNormal(target, face, faceFront) || !FrontNormal(target, next, nextFront) ||
+        math::Abs(faceFront.Dot(nextFront)) < GentleBendCosine) {
+        return false;
+    }
+
+    JPH::Shape::SupportingFace base;
+    JPH::Shape::SupportingFace corners;
+    target.GetSupportingFace(face, faceFront, contact, base);
+    target.GetSupportingFace(next, nextFront, contact, corners);
+    if (base.size() != TriangleCorners || corners.size() != TriangleCorners) {
+        return false;
+    }
+
+    const float top = math::Max(base[0].Dot(up), math::Max(base[1].Dot(up), base[2].Dot(up)));
+    return StaysBelow(corners, up, top);
 }
 
 } // namespace rocks::physics

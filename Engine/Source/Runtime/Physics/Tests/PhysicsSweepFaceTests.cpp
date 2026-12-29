@@ -1043,6 +1043,60 @@ TEST(PhysicsSweepFace_AllGentleClimb) {
     CHECK(math::Abs(last.location.x + ProbeRadius - lines[2].x) <= PointTolerance);
 }
 
+// 낮고 넓은 턱도 5도 이상 솟으면 막는다. 삼각형이 옆으로 길어도 기울기는 면의 것으로 본다. 바닥
+// 높이까지만 도로 올라오는 얕은 홈은 막지 않는다.
+TEST(PhysicsSweepFace_AllLowCurbAndDip) {
+    constexpr double FloorDepth = 3.0;
+    constexpr double DipSlope = 10.0;
+    constexpr double DipRun = 14.0;
+    const Vec3d start(-0.5 * LedgeLength, 0.13 * LedgeHalfWidth, ProbeRadius - FloorDepth);
+    const Vec3d delta(SweepReach, 0.0, 1.0);
+    const CollisionShape box = CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius));
+    struct Curb {
+        double run;
+        double rise;
+    };
+
+    for (const Curb& curb : {Curb{5.0, 5.0}, Curb{10.0, 3.6}, Curb{1.0, 5.6}, Curb{0.0, 1.0}}) {
+        const Vec2d lines[] = {Vec2d(-LedgeLength, 0.0), Vec2d(0.0, 0.0),
+                               Vec2d(curb.run, curb.rise), Vec2d(LedgeLength, curb.rise)};
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        BodyShapeElement ground[] = {
+            BodyShapeElement::DeformableTriangleMesh(MakeStrip(Span<const Vec2d>(lines)))};
+        ground[0].doubleSided = true;
+        REQUIRE(scene.Add(ground));
+        const Array<HitResult> hits = scene.TraceAll(start, delta, box);
+        REQUIRE(!hits.IsEmpty());
+        const HitResult& last = hits[hits.Size() - 1];
+        CHECK(!last.startPenetrating);
+        CHECK(last.normal.x < 0.0);
+        CHECK(math::Abs(last.location.x + ProbeRadius) <= PointTolerance);
+    }
+
+    // 바닥에서 파인 홈과, 4도로 완만하게 올랐다가 20도로 내려가는 언덕이다. 언덕의 내리막을 가르는
+    // 대각선도 지난다.
+    const double bottom = -DipRun * math::Tan(math::DegreesToRadians(DipSlope));
+    const Vec2d dip[] = {Vec2d(-LedgeLength, 0.0), Vec2d(0.0, 0.0), Vec2d(DipRun, bottom),
+                         Vec2d(2.0 * DipRun, 0.0), Vec2d(LedgeLength, 0.0)};
+    const Vec2d hump[] = {Vec2d(-LedgeLength, 0.0), Vec2d(0.0, 0.0), Vec2d(20.0, 1.4),
+                          Vec2d(30.0, -2.24), Vec2d(LedgeLength, -2.24)};
+    for (const Span<const Vec2d> lines : {Span<const Vec2d>(dip), Span<const Vec2d>(hump)}) {
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        BodyShapeElement ground[] = {BodyShapeElement::DeformableTriangleMesh(MakeStrip(lines))};
+        ground[0].doubleSided = true;
+        REQUIRE(scene.Add(ground));
+        const Array<HitResult> hits =
+            scene.TraceAll(start + Forward * (0.5 * SweepReach), delta, box);
+        REQUIRE(!hits.IsEmpty());
+        for (const HitResult& hit : hits) {
+            CHECK(hit.startPenetrating);
+            CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
+        }
+    }
+}
+
 // 촘촘한 바닥에 놓인 상자는 닿은 삼각형이 많다. 모든 hit의 법선이 바닥의 것이다.
 TEST(PhysicsSweepFace_AllTouchingDenseFloor) {
     constexpr uint32 Cells = 24;

@@ -114,12 +114,18 @@ public:
         }
 
         // 버린 이웃 대신 그 이웃을 대신한 면과 견준다. 이웃끼리만 견주면 조금씩 꺾이는 오르막이
-        // 통째로 버려진다.
+        // 통째로 버려진다. 버린 이웃보다 높이 솟지 않고 이어지는 것(내리막의 대각선 너머)은 이웃과
+        // 함께 버린다.
         const uint32 kept = hits_[index].keptBy;
         const QueryHitRecord& face = hits_[kept];
         const float length = face.axis.Length();
-        if (length > 0.0f && ContinuesFace(target_, face.subShape, -face.axis / length,
-                                           edge_.subShape, edge_.contact)) {
+        // 변으로 닿은 면은 형상이 어느 쪽에 있는지 말해 주지 않는다.
+        const JPH::Vec3 push =
+            face.faceContact && length > 0.0f ? -face.axis / length : JPH::Vec3::sZero();
+        const bool extends =
+            kept != index && push.LengthSq() > 0.0f &&
+            ExtendsFace(target_, hits_[index].subShape, push, edge_.subShape, edge_.contact);
+        if (extends || ContinuesFace(target_, face.subShape, push, edge_.subShape, edge_.contact)) {
             found = true;
             keptBy = kept;
             ForceEarlyOut();
@@ -179,7 +185,10 @@ void JoltPhysicsScene::RefineStartHits(const SweptShape& swept, const Vec3d& del
         const float length = record.axis.Length();
         const bool hasAxis = length > 0.0f && math::IsFinite(length);
         JPH::Vec3 push = hasAxis ? -record.axis / length : JPH::Vec3::sZero();
-        if (FindHeightfieldNormal(target, record.subShape, push) ||
+        const JPH::Vec3 raw = push;
+        const bool heightfield = FindHeightfieldNormal(target, record.subShape, push);
+        record.edgeStart = heightfield && hasAxis && !IsFaceContact(target, record.subShape, raw);
+        if (heightfield ||
             FindCenteredNormal(target, record.subShape, swept, record.contact, push)) {
             record.axis = -push;
             record.depth = hasAxis ? record.depth : 0.0f;
@@ -219,9 +228,9 @@ Result<void> JoltPhysicsScene::MarkSeamContacts(const JPH::TransformedShape& tar
         record.keptBy = static_cast<uint32>(index);
         // 삼각형이 아닌 원소는 hit가 하나라 견줄 이웃이 없다.
         const float length = record.axis.Length();
-        record.faceContact =
-            !IsTriangle(target, record.subShape) ||
-            (length > 0.0f && IsFaceContact(target, record.subShape, record.axis / length));
+        record.faceContact = !IsTriangle(target, record.subShape) ||
+                             (!record.edgeStart && length > 0.0f &&
+                              IsFaceContact(target, record.subShape, record.axis / length));
         if (!record.faceContact) {
             if (auto pushed = seamOrder_.TryPushBack(static_cast<uint32>(index)); !pushed) {
                 return pushed;
