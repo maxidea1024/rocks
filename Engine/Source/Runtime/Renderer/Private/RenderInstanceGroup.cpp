@@ -506,7 +506,7 @@ void RenderInstanceGroup::Reset() noexcept {
     randoms_.Clear();
     customData_.Clear();
     generations_.Clear();
-    spheres_ = Array<Vec4>(*allocator_);
+    spheres_.Clear();
     occupied_.Clear();
     mirrored_.Clear();
     chunks_.Clear();

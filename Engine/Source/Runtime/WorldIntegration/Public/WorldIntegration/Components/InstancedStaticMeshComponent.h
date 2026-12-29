@@ -335,6 +335,8 @@ protected:
     // 컴포넌트 월드 변환이 바뀌면 AllTransformsChanged를 보낸다(teleport는 이동 방식, 인스턴스가
     // 없으면 보내지 않는다). 알림 안에서 컴포넌트를 옮겨도 된다(인스턴스 변경이 아니다).
     void OnTransformUpdated() noexcept override;
+    // LOD를 정하는 필드는 렌더러가 고르는 방법(LodSelection)도 바꾼다.
+    void MarkRenderPrimitiveLodDirty() noexcept override;
     // 저장 데이터를 맞춘다(43.2절 — 등록 때). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
 

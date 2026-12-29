@@ -282,6 +282,38 @@ TEST(WorldIntegration_GroupLodsForcedLodSwapsTheInstance) {
     CHECK(rig.Rests());
 }
 
+// 컴포넌트의 고정 LOD가 인스턴스의 메시와 같으면 인스턴스는 그대로다. 그래도 고르는 방법이 바뀐
+// 것을 보낸다.
+TEST(WorldIntegration_GroupLodsForcedFieldSendsValues) {
+    using Selection = render::RenderInstanceLodSelection;
+    GroupLodRig rig;
+    REQUIRE(rig.ShowGroup());
+    const auto force = [&rig](int32 model) noexcept {
+        return rig.Static([model](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetForcedLodModel(model).IsOk();
+        });
+    };
+    REQUIRE(force(1));
+    RenderSceneFrame frame;
+    REQUIRE(rig.ViewFrame(frame));
+    CHECK(KeepsInstances(frame) && rig.SendsValues(frame, Selection::Fixed, 1.0f));
+    rig.connection->Commit(true);
+    CHECK(rig.Rests());
+
+    REQUIRE(force(0));
+    bool isSelecting = false;
+    bool isListed = false;
+    for (int32 round = 0; round < 3 && !(isSelecting && isListed); ++round) {
+        REQUIRE(rig.ViewFrame(frame));
+        CHECK(KeepsInstances(frame));
+        isSelecting = isSelecting || rig.SendsValues(frame, Selection::Instance, 1.0f);
+        isListed = isListed || rig.Lists(frame, 0, 1, 2);
+        rig.connection->Commit(true);
+    }
+
+    CHECK(isSelecting && isListed && rig.Rests());
+}
+
 // 고를 것이 없는 묶음은 목록 없이 Fixed다.
 TEST(WorldIntegration_GroupLodsOnlyWhereNeeded) {
     enum class Reason : uint8 {

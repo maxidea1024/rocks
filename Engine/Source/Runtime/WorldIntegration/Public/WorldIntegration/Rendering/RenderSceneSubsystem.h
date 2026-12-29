@@ -323,7 +323,8 @@ public:
                                          render::EditorPickInstanceSlot slot) const noexcept;
     // 그 인스턴스가 그리는 메시 LOD다(FindComponent와 같은 조건 — 아니면 비어 있다). 새 LOD를
     // 기다리는 동안에는 컴포넌트의 RenderLod와 다르다. picking 결과의 섹션 번호가 어느 LOD의 것인지
-    // 가린다.
+    // 가린다. 카메라가 인스턴스마다 LOD를 고르는 묶음에서는 묶음의 메시(첫 LOD)이고, 칸을 그린
+    // LOD는 EditorPickResult::lods가 준다.
     //
     // 사용 예(섹션 클릭 — 앞 LOD의 답은 버린다):
     //   if (scene->FindInstanceLod(instance) == shownLod) { select(section); }

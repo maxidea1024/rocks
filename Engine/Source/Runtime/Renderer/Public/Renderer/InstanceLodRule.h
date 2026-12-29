@@ -34,9 +34,8 @@ struct InstanceLodCamera {
 // 쓴다.
 //
 // 사용 예:
-//   const render::InstanceLodRule rule(camera, scene.InstanceLods().Lods(row),
-//   values.lodScreenScale); const uint32 order = rule.Choose(radius, (center -
-//   camera.location).LengthSquared());
+//   const render::InstanceLodRule rule(camera, lods, values.lodScreenScale);
+//   const uint32 order = rule.Choose(radius, (center - camera.location).LengthSquared());
 class InstanceLodRule {
 public:
     InstanceLodRule() noexcept = default;

@@ -270,7 +270,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | `lodSelection` | `Fixed`: 행의 메시로 그린다(기본 — 목록이 없는 묶음). `Group`: 묶음 전체의 경계로 카메라마다 LOD 하나를 고른다(`useGpuLodSelection`이 거짓). `Instance`: 인스턴스마다 고른다 |
 | `lodScreenScale` | 문턱에 곱하는 배율이다. `render.static_mesh.lod_distance_scale` × (`instanceLodDistanceScale` > 0이면 1 ÷ 그 값, 아니면 1). 0 이상의 유한한 값이다 |
 
-`render.force_lod`가 0 이상이거나 LOD를 고정한 컴포넌트는 `Fixed`다. 두 CVar가 바뀌면 묶음 값을 다시 보낸다.
+`render.force_lod`가 0 이상이거나 LOD를 고정한 컴포넌트는 `Fixed`다. 두 CVar나 컴포넌트의 고정·최소 LOD가 바뀌면 묶음 값을 다시 보낸다. 고정한 LOD가 행의 메시와 같으면 행은 다시 만들지 않으므로 값만으로 방식이 바뀐다.
 
 **선택식**(`InstanceLodRule.h`). 화면 반지름의 제곱은 정적 메시와 같은 식이다: (배율 × 구 반지름)² ÷ max(1, 거리²). 배율은 `max(M00, M11) ÷ 2`이고 직교 투영은 거리를 보지 않는다. 문턱은 `(screenSize × lodScreenScale × view의 lodDistanceFactor ÷ 2)²`다. 문턱이 화면 반지름의 제곱보다 큰 LOD 가운데 가장 거친 것이다. 없으면 첫 LOD다. 카메라가 여럿이면(local 그림자) 가장 자세한 것이다. 카메라가 없으면 첫 LOD다.
 
@@ -376,6 +376,8 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 거리에 걸리는 인스턴스가 한도에서 0.01 cm 넘게 떨어져 있는지 먼저 확인한다. 물체가 움직인 프레임에 velocity 화소가 늘었는지, 버퍼가 실제로 늘었는지, 묶음의 그림자가 캐시에 담겨 그대로 쓰였는지도 본다. velocity는 이전 프레임이 있는 둘째 프레임부터 대조한다. 머티리얼은 `M_InstanceValues`와 `M_InstanceSpace`다. 뒤의 것은 정점 변위에 Local → World 변환과 `ObjectPosition`을 써서 MRD41을 확인한다. VCT run은 바뀐 것이 없는 둘째 프레임에 다시 만든 page가 0인지도 본다. 장치가 VCT를 받지 못하면 두 run을 건너뛴다.
 
 LOD run의 거친 LOD는 같은 cube에서 면을 뺀 것이라 잘못 고르면 화면, 깊이, 그림자가 모두 달라진다. 셋째 LOD는 섹션이 둘이고 앞의 두 묶음은 둘째 섹션에 서로의 머티리얼을 쓴다. 세 LOD를 모두 쓰는지, 카메라가 움직인 마지막 프레임에만 LOD가 바뀌는지, 문턱에 붙은 인스턴스가 없는지, 거친 LOD가 그림을 바꾸는지를 먼저 확인한다. 낱개 메시 하나는 LOD도 하나라 두 view에 다른 LOD를 줄 수 없어서 직교 view는 그리지 않는다. view마다 따로 고르는 것은 유닛 시험이 본다.
+
+**장면 PK의 묶음 LOD run**(RSI5c — `MaterialSceneSelfTest.cpp`). picking 장면(49.8절 9)의 벽을 묶음의 자리 하나로 놓는다. 첫 LOD는 섹션이 하나이고 렌더러가 고르는 LOD는 섹션이 둘이다. LOD 번호는 목록의 순번과 다르고 자리 번호는 0이 아니다. 점 지도의 벽 칸은 그 LOD 번호, 섹션, 자리, 자리의 세대를 주고 다른 칸에는 자리와 LOD가 없어야 한다.
 
 **장면 RD의 묶음 run**(RSI3b — `MaterialSceneRadiaCards.{h,cpp}`). Radia 카드 capture 장면(37.5g절 5)을 낱개와 묶음으로 한 번씩 돌린다. 물체 넷을 묶음 셋으로 놓는다: 같은 머티리얼의 둘은 한 묶음의 서로 다른 chunk에 있고 하나는 거울상이다. 컴포넌트는 회전하고 배율이 2다. 두 run 모두 atlas의 texel을 CPU 식과 대조하므로 허용 오차가 같다. 거리장 object와 Radia 테이블은 CPU가 채우는 자료라 유닛 시험이 낱개와 견준다(`DistanceFieldInstances_*`, `RadiaInstances_*`, `RadiaSceneTables_Groups*`).
 

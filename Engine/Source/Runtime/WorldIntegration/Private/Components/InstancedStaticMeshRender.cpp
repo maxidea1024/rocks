@@ -65,6 +65,11 @@ void InstancedStaticMeshComponent::OnGroupValuesAssigned() noexcept {
     renderChanges_.NoteValues();
 }
 
+void InstancedStaticMeshComponent::MarkRenderPrimitiveLodDirty() noexcept {
+    StaticMeshComponent::MarkRenderPrimitiveLodDirty();
+    renderChanges_.NoteValues();
+}
+
 void InstancedStaticMeshComponent::NoteLodSettingsChanged() noexcept {
     renderChanges_.NoteValues();
 }
