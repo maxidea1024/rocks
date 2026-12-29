@@ -109,6 +109,24 @@ public:
     //   host.DescribeObject("Main Door", 0, text);
     Result<void> DescribeObject(StringView target, uint32 connectionId,
                                 StringBuilderBase& out) noexcept;
+    // 아래 넷은 누가 무엇을 왜 받는지다(7.31절). 서버만 안다. 클라이언트면 그렇게 적는다.
+
+    // 객체를 왜 받거나 받지 않는지를 적는다(net.why). target은 DescribeObject와 같다. 연결을 주면
+    // 막는 것과 가깝게 하는 것을 모두, 보내는 일이 어디까지 갔는지와 그 연결의 시점과 함께 적고,
+    // 0이면 연결마다 결론만 적는다.
+    //
+    // 사용 예:
+    //   host.DescribeWhy("Main Door", 3, text);
+    Result<void> DescribeWhy(StringView target, uint32 connectionId,
+                             StringBuilderBase& out) noexcept;
+    // 연결이 받는 것을 클래스와 까닭마다 세고, 막힌 까닭마다의 수, 가장 오래 기다린 것, 최근에 들고
+    // 난 것을 적는다(net.scope). 객체를 아직 모를 때 여기서 시작한다.
+    Result<void> DescribeScope(uint32 connectionId, StringBuilderBase& out) noexcept;
+    // 거리로 거르는 Actor가 격자에 어떻게 퍼졌는지를 적는다(net.grid). 한곳에 몰렸거나 반경이 너무
+    // 큰 것을 찾는다.
+    Result<void> DescribeGrid(StringBuilderBase& out) noexcept;
+    // 사용자 필터(AddFilter)마다 쓰는 Actor와 물은 수, 한 번에 걸린 시간을 적는다(net.filters).
+    Result<void> DescribeFilters(StringBuilderBase& out) noexcept;
     // 이 World에서 복제할 수 있는 클래스를 한 줄씩 적는다(net.schemas).
     Result<void> DescribeSchemas(StringBuilderBase& out) noexcept;
     // 지난 1초에 가장 많이 보낸 것을 적는다(net.top). view는 "schemas", "objects", "fields"다. 뒤의

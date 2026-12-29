@@ -1,6 +1,8 @@
 #pragma once
 
 #include <NetReplication/NetSchema.h>
+#include <NetReplication/NetScopeHistory.h>
+#include <NetReplication/NetServerReplication.h>
 #include <NetReplication/NetStateText.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -22,6 +24,16 @@ inline uint32 ShownConnection(const NetObjectTextOptions& options, uint32 connec
 
 // 따옴표로 묶은 필터의 이름이다. 이름이 없으면 ""다.
 void AppendFilterName(StringBuilderBase& out, ObjectRegistry& registry, Name name) noexcept;
+
+// 필터나 우선순위를 묻는 중에 부른 진단의 답이다.
+inline constexpr StringView NetJudgingText =
+    "the server is choosing what to send; ask again after this pass\n";
+
+StringView RecordStateName(NetRecordState state) noexcept;
+
+// "left 12 passes ago: its cell is not loaded there"다. revision은 지금의 패스다.
+void AppendScopeChange(StringBuilderBase& out, const NetScopeChange& change,
+                       uint32 revision) noexcept;
 
 // 문자 하나를 escape해 붙인다. quote는 글을 묶은 따옴표다.
 void AppendEscaped(StringBuilderBase& out, char32_t point, char32_t quote) noexcept;

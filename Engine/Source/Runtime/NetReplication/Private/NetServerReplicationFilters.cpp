@@ -9,6 +9,7 @@
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <Platform/PlatformMath.h>
 
 #include "NetStateTextParts.h"
@@ -309,6 +310,9 @@ void NetServerReplication::AskFilter(uint32 index, uint64 nowMs) noexcept {
     const NetFilterObject object = FilterObjectOf(index);
     const bool hasDelay =
         entry.usesLeaveDelay && !slot.isFilterNew && interest_.LeaveDelayMs() != 0;
+    const bool isTimed = filters_.IsTimed(slot.custom);
+    uint32 asked = 0;
+    uint64 startNs = 0;
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         Connection* connection = ConnectionOf(number);
         if (connection == nullptr) {
@@ -318,12 +322,21 @@ void NetServerReplication::AskFilter(uint32 index, uint64 nowMs) noexcept {
         const bool isDue = slot.asksFilter || connection->asksFilters ||
                            !interest_.HasJudged(number) || interest_.HasJumped(number) ||
                            interest_.HasLeft(number, index, nowMs) ||
-                           (uint64{filterPass_} + number + index) % entry.slicePasses == 0;
+                           SlicePassesLeft(filterPass_, number, index, entry.slicePasses) == 0;
         if (isDue) {
+            if (asked++ == 0 && isTimed) {
+                startNs = platform::MonotonicNanoseconds();
+            }
+
             TakeAnswer(*connection, index,
                        entry.filter->Allows(FilterConnectionOf(*connection), object), hasDelay,
                        nowMs);
         }
+    }
+
+    if (asked != 0) {
+        filters_.NoteAsked(slot.custom, filterPass_, asked,
+                           isTimed ? platform::MonotonicNanoseconds() - startNs : 0);
     }
 
     slot.asksFilter = false;

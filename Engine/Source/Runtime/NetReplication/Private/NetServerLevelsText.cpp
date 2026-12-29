@@ -174,6 +174,60 @@ void NetServerLevels::DescribeMember(uint32 index, StringBuilderBase& out) const
     out.Append("\n");
 }
 
+void NetServerLevels::AppendCell(StringBuilderBase& out, uint32 connection,
+                                 NetServerLevelId id) const noexcept {
+    const Level* level = LevelOf(id);
+    if (level == nullptr) {
+        out.Append("a level that was removed is not counted");
+        return;
+    }
+
+    Peer& peer = *PeerOf(connection);
+    AppendQuoted(out, level->name.View());
+    if (!level->published) {
+        out.Append(" is still being registered and is not counted");
+        return;
+    }
+
+    if (Holds(peer, level->key)) {
+        out.Append(" is loaded there");
+        return;
+    }
+
+    out.Append(LinkOf(connection, level->key) == NetLevelLink::Closing ? " is closing there"
+                                                                       : " is not loaded there");
+    if (peer.awaited[id.number - 1]) {
+        // 판정이 시작을 적기 앞이면 아직 하나도 지나지 않았다.
+        const uint64 waited =
+            level->hasWaitStart ? owner_->interest_.NowMs() - level->waitStartMs : 0;
+        const uint32 limit = owner_->interest_.CellWaitMs();
+        out.AppendFormat(" but is awaited for {} ms more, so what is near already stays",
+                         waited < limit ? limit - waited : uint64{0});
+    }
+}
+
+void NetServerLevels::AppendMissingCells(StringBuilderBase& out, uint32 connection,
+                                         Span<const NetServerLevelId> levels,
+                                         bool isKept) const noexcept {
+    Peer& peer = *PeerOf(connection);
+    bool isFirst = true;
+    for (const NetServerLevelId id : levels) {
+        if (IsMissing(peer, id, isKept)) {
+            AppendCell(out.Append(isFirst ? "cell " : "; cell "), connection, id);
+            isFirst = false;
+        }
+    }
+}
+
+void NetServerLevels::DescribeCells(StringBuilderBase& out, uint32 connection,
+                                    Span<const NetServerLevelId> levels) const noexcept {
+    for (usize at = 0; at < levels.Size(); ++at) {
+        AppendCell(out.Append(at == 0 ? "" : "; "), connection, levels[at]);
+    }
+
+    out.Append(levels.IsEmpty() ? "none at its place\n" : "\n");
+}
+
 bool NetServerLevels::IsOpen(uint32 connection, uint32 level) const noexcept {
     return LinkOf(connection, levels_[level - 1]->key) == NetLevelLink::Open;
 }

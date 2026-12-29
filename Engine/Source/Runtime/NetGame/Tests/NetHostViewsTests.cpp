@@ -7,6 +7,7 @@
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <NetGame/NetGameStats.h>
 #include <NetReplication/NetServerReplication.h>
@@ -142,6 +143,25 @@ struct Watched {
         CHECK(Here().With<Actor>(pawn,
                                  [](Actor& value) noexcept { return value.SetReplicated(true); }));
         return pawn;
+    }
+
+    // net.why가 이 접속자와 actor에 대해 이렇게 말하는지다.
+    bool Says(ObjectHandle actor, StringView expected, bool isShown = false) noexcept {
+        StringBuilder<32> target(NetAllocator());
+        CHECK(target.TryAppendFormat("{}", table.Host().ServerReplication()->Find(actor).Index()));
+        StringBuilder<> text(NetAllocator());
+        CHECK(table.Host().DescribeWhy(target.View(), connection, text));
+        const bool isTold = text.View().Contains(expected);
+        if (!isTold && isShown) {
+            printf("%.*s", static_cast<int>(text.View().ByteCount()), text.View().Data());
+        }
+
+        return isTold;
+    }
+
+    // 아니면 글을 보여 준다.
+    bool Tells(ObjectHandle actor, StringView expected) noexcept {
+        return Says(actor, expected, true);
     }
 
     bool IsNear(ObjectHandle actor) noexcept {
@@ -483,6 +503,72 @@ TEST(NetHostViews_WhatThePlayerStandsOnIsPinned) {
     stand({});
     seat.table.Run(LeaveFrames);
     CHECK(!seat.Sees(ship));
+}
+
+// net.why가 시점마다 어디서 왔는지와 고정한 까닭을 말한다.
+TEST(NetHostViews_WhyNamesWhereViewsComeFrom) {
+    Watched seat;
+    NetHost& host = seat.table.Host();
+    CHECK(!seat.Says(seat.near0, "  view 0"));
+    CHECK(seat.Tells(seat.near0, "too far: this connection looks at nothing"));
+    seat.StartAt(10.0);
+    seat.table.Run(2);
+    CHECK(seat.Tells(seat.near0,
+                     "  view 0       (10, 0, 0) from PlayerController::StreamingOrigin\n"));
+    const ObjectHandle pawn = seat.Body(0.0);
+    seat.Possess(pawn);
+    seat.table.Run(LeaveFrames);
+    CHECK(seat.Tells(seat.near0, "from the view target of its camera\n"));
+    const ObjectHandle first = seat.Tiny(Side);
+    seat.Look(first);
+    seat.table.Run(LeaveFrames);
+    CHECK(seat.Tells(seat.near0, "from the view target of its camera\n  view 1       (0, 0, "));
+    CHECK(seat.Tells(seat.near0, "from the pawn it plays\n"));
+    CHECK(seat.Tells(first, " is the view target of its camera\n"));
+    CHECK(seat.Tells(first, "  => in scope: pinned as #"));
+    const ObjectHandle second = seat.Tiny(Away);
+    seat.Look(second, 10.0);
+    seat.table.Run(2);
+    CHECK(seat.Tells(first, " is the view target its camera is leaving\n"));
+    CHECK(seat.Tells(first, "from the view target its camera is leaving\n"));
+    CHECK(seat.Tells(second, " is the view target of its camera\n"));
+    REQUIRE(host.AddView(seat.connection, Vec3d(3.0, -4.0, 5.0)));
+    seat.table.Run(2);
+    CHECK(seat.Tells(seat.near0, "(3, -4, 5) from NetHost::AddView\n"));
+
+    // 언제나 받는 것은 시점과 상관이 없다.
+    const ObjectHandle ship = seat.Thing(-20'000.0);
+    CHECK(seat.Here().With<PlayedPawn>(
+        pawn, [&](PlayedPawn& value) noexcept { value.base = RootOf(seat.Here(), ship); }));
+    seat.table.Run(2);
+    CHECK(seat.Tells(ship, " is the actor its pawn stands on\n"));
+    WriteFilter(seat.Here(), ship, NetFilterKind::Always);
+    seat.table.Run(2);
+    CHECK(seat.Tells(ship, "  => in scope: every connection receives it\n"));
+    CHECK(!seat.Says(ship, " from "));
+}
+
+// 조종하던 Pawn이 없어지면 PlayerController가 적어 둔 놓은 자리고, 관전하던 것이 없어지면
+// 마지막으로 본 자리다.
+TEST(NetHostViews_WhyNamesTheLastPlace) {
+    for (const bool plays : {true, false}) {
+        Watched seat;
+        const ObjectHandle actor = seat.Body(Away);
+        if (plays) {
+            seat.Possess(actor);
+        } else {
+            seat.Look(actor);
+        }
+
+        seat.table.Run(LeaveFrames);
+        CHECK(seat.Tells(seat.nearAway, "from the view target of its camera\n"));
+        REQUIRE(seat.Here().DestroyActor(actor));
+        seat.table.Run(5);
+        CHECK(seat.Tells(seat.nearAway,
+                         plays ? "from PlayerController::StreamingOrigin\n"
+                               : "from where it looked last; it has no pawn or view target\n"));
+        CHECK(seat.Tells(seat.nearAway, "  => in scope: "));
+    }
 }
 
 // 설정은 도는 동안에도 다음 송신부터 쓴다. CVar가 있으면 그 값이다.

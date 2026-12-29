@@ -114,13 +114,8 @@ void NetInterest::RefreshReach() noexcept {
             continue;
         }
 
-        double reach = object.range;
-        for (uint32 at = object.next; at != root; at = objects_[at].next) {
-            if ((objects_[at].flags & CountsRange) != 0) {
-                reach = math::Max(reach, objects_[at].range + objects_[at].offset);
-            }
-        }
-
+        uint32 widest = 0;
+        const double reach = WantedReach(root, widest);
         // 설정이 아니라 구성원의 움직임으로 커진 것이다. 놓쳐도 전체 판정이 잡는다.
         if (reach > ReachOf(root)) {
             AddTo(hurry_, InHurry, root);
@@ -130,6 +125,30 @@ void NetInterest::RefreshReach() noexcept {
     }
 
     stale_.Clear();
+}
+
+double NetInterest::WantedReach(uint32 root, uint32& widest) const noexcept {
+    double reach = objects_[root].range;
+    widest = root;
+    for (uint32 at = objects_[root].next; at != root; at = objects_[at].next) {
+        const Object& member = objects_[at];
+        if ((member.flags & CountsRange) != 0 && member.range + member.offset > reach) {
+            reach = member.range + member.offset;
+            widest = at;
+        }
+    }
+
+    return reach;
+}
+
+bool NetInterest::IsReachKnown(uint32 root) const noexcept {
+    return (objects_[root].flags & (InStale | InChanged)) == 0 && grid_.Contains(root);
+}
+
+bool NetInterest::IsReachCut(uint32 root) const noexcept {
+    uint32 widest = 0;
+    return objects_[root].root == root && IsReachKnown(root) && !grid_.IsEverywhere(root) &&
+           grid_.ReachOf(root) < WantedReach(root, widest);
 }
 
 void NetInterest::PlaceRoot(uint32 root, double reach) noexcept {
@@ -191,8 +210,12 @@ void NetInterest::WantAll(uint32 number, const Connection& connection,
     for (uint32 at = 0; at < connection.viewCount; ++at) {
         const Span<const Vec3d> view(&connection.views[at], 1);
         grid_.VisitAround(view[0], [&](uint32 root) noexcept {
-            if (!Has(wanted_, root) && IsInRange(connection, view, root) &&
-                !IsBlocked(number, connection, root, gates)) {
+            if (Has(wanted_, root)) {
+                return;
+            }
+
+            ++counts_.candidates;
+            if (IsInRange(connection, view, root) && !IsBlocked(number, connection, root, gates)) {
                 Want(root);
             }
         });
@@ -268,10 +291,15 @@ void NetInterest::WantOne(uint32 number, const Connection& connection, uint32 in
         return;
     }
 
-    if (IsHeld(connection, root) ||
-        ((IsInRange(connection, Span<const Vec3d>(connection.views, connection.viewCount), root) ||
-          IsBrought(number, connection, root, gates)) &&
-         !IsBlocked(number, connection, root, gates))) {
+    if (FindPinned(connection, root) != 0 || FindOwned(connection, root) != 0) {
+        Want(root);
+        return;
+    }
+
+    counts_.candidates += grid_.IsEverywhere(root) ? 0 : 1;
+    if ((IsInRange(connection, Span<const Vec3d>(connection.views, connection.viewCount), root) ||
+         FindBringer(number, connection, root, gates) != 0) &&
+        !IsBlocked(number, connection, root, gates)) {
         Want(root);
     }
 }
@@ -328,12 +356,11 @@ bool NetInterest::IsKept(const Connection& connection, uint32 root) const noexce
 }
 
 bool NetInterest::IsInRange(const Connection& connection, Span<const Vec3d> views,
-                            uint32 root) noexcept {
+                            uint32 root) const noexcept {
     if (grid_.IsEverywhere(root)) {
         return true;
     }
 
-    ++counts_.candidates;
     const double scale = IsKept(connection, root) ? NetInterestKeepScale : 1.0;
     const double reach = grid_.ReachOf(root) * scale;
     for (const Vec3d& view : views) {
@@ -345,27 +372,31 @@ bool NetInterest::IsInRange(const Connection& connection, Span<const Vec3d> view
     return false;
 }
 
-bool NetInterest::IsHeld(const Connection& connection, uint32 root) const noexcept {
+uint32 NetInterest::FindPinned(const Connection& connection, uint32 root) const noexcept {
     for (const uint32 pin : connection.pins) {
         if (objects_[pin].root == root) {
-            return true;
+            return pin;
         }
     }
 
+    return 0;
+}
+
+uint32 NetInterest::FindOwned(const Connection& connection, uint32 root) const noexcept {
     uint32 at = root;
     do {
         if (Has(connection.owned, at)) {
-            return true;
+            return at;
         }
 
         at = objects_[at].next;
     } while (at != root);
 
-    return false;
+    return 0;
 }
 
-bool NetInterest::IsBrought(uint32 number, const Connection& connection, uint32 root,
-                            const NetInterestGates& gates) const noexcept {
+uint32 NetInterest::FindBringer(uint32 number, const Connection& connection, uint32 root,
+                                const NetInterestGates& gates) const noexcept {
     uint32 member = root;
     do {
         for (uint32 at = objects_[member].firstIn; at != 0; at = dependencies_[at].nextIn) {
@@ -380,20 +411,65 @@ bool NetInterest::IsBrought(uint32 number, const Connection& connection, uint32 
                           Has(connection.close, source) && !Has(connection.leaving, source) &&
                           gates.IsOpen(number, source);
             if (isStaying && gates.IsOpen(number, member)) {
-                return true;
+                return at;
             }
         }
 
         member = objects_[member].next;
     } while (member != root);
 
-    return false;
+    return 0;
 }
 
 bool NetInterest::IsBlocked(uint32 number, const Connection& connection, uint32 root,
                             const NetInterestGates& gates) const noexcept {
     return (objects_[root].flags & RequiresCell) != 0 && !grid_.IsEverywhere(root) &&
            !gates.HasCells(number, root, IsKept(connection, root));
+}
+
+NetInterestWhy NetInterest::Explain(uint32 connection, uint32 index,
+                                    const NetInterestGates& gates) const noexcept {
+    const Connection& viewer = *connections_[connection - 1];
+    const Object& object = objects_[index];
+    NetInterestWhy why{.isNear = Has(viewer.close, index), .isLeaving = Has(viewer.leaving, index)};
+    // 물려받은 것의 때는 다음 Judge가 적는다.
+    if (why.isLeaving && (object.flags & InInherited) == 0) {
+        why.leavingMs = NetElapsedMs(nowMs_, viewer.leftAt[index]);
+    }
+
+    why.root = object.root;
+    if (why.root == 0) {
+        return why;
+    }
+
+    const uint32 root = why.root;
+    why.isPending = !IsReachKnown(root);
+    if (why.isPending) {
+        return why;
+    }
+
+    (void)WantedReach(root, why.widest);
+    why.isEverywhere = grid_.IsEverywhere(root);
+    why.isKept = IsKept(viewer, root);
+    if (!why.isEverywhere) {
+        why.reach = grid_.ReachOf(root);
+        for (uint32 at = 0; at < viewer.viewCount; ++at) {
+            why.distances[at] = Distance(viewer.views[at], grid_.CenterOf(root));
+        }
+    }
+
+    why.isInRange = IsInRange(viewer, Span<const Vec3d>(viewer.views, viewer.viewCount), root);
+    why.owned = FindOwned(viewer, root);
+    why.pinned = FindPinned(viewer, root);
+    if (const uint32 bringer = FindBringer(connection, viewer, root, gates); bringer != 0) {
+        why.source = dependencies_[bringer].source;
+        why.target = dependencies_[bringer].target;
+    }
+
+    why.isBlocked = IsBlocked(connection, viewer, root, gates);
+    why.isWanted =
+        why.owned != 0 || why.pinned != 0 || ((why.isInRange || why.source != 0) && !why.isBlocked);
+    return why;
 }
 
 uint8 NetInterest::Measure(const Connection& connection, uint32 root) const noexcept {

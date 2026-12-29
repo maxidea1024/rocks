@@ -2,13 +2,14 @@
 
 #include "NetClientHost.h"
 #include "NetHostShared.h"
+#include "NetObjectLookup.h"
 #include "NetPlayerText.h"
 #include "NetRosterText.h"
 #include "NetServerHost.h"
+#include "NetServerViews.h"
 #include "NetWorldReceiver.h"
 
 #include <Base/Compiler.h>
-#include <Core/Text/NumberText.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Meta/TypeSchema.h>
 #include <NetReplication/NetClientRpcs.h>
@@ -23,122 +24,25 @@
 
 // 복제를 들여다보는 콘솔 명령의 본문이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
 // net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절), net.player(6.65절),
-// net.rpcs(8.19절).
+// net.rpcs(8.19절), net.why, net.scope, net.grid, net.filters(7.31절).
 // 읽기만 하고 게임 코드를 부르지 않는다.
 namespace rocks::net {
 namespace {
 
-// 이름에 맞는 Actor를 이만큼만 보인다.
-constexpr usize MaxListedActors = 16;
-
 constexpr StringView NoWorldText = "no replicated world is open\n";
+constexpr StringView OnlyServerText = "only the server decides who receives an actor; a developer "
+                                      "can run this there with net.server.exec\n";
 
 // ASCII 대소문자를 가리지 않는다.
 bool IsSameName(StringView left, StringView right) noexcept {
     return left.ByteCount() == right.ByteCount() && left.StartsWith(right);
 }
-
-bool HasName(World& world, ObjectHandle actor, StringView name) noexcept {
-    const auto type = world.Objects().AcquireType(world.Access(), actor);
-    if (type && IsSameName(NetTypeName(type.Value()), name)) {
-        return true;
-    }
-
-#if ROCKS_WITH_EDITOR_DATA
-    const auto labelled = world.With<Actor>(
-        actor, [name](Actor& value) noexcept { return IsSameName(value.Label(), name); });
-    return labelled && labelled.Value();
-#else
-    return false;
-#endif
-}
-
-// "#12.3", "12.3", "12"다. generation이 없으면 -1이다.
-bool ParseObjectId(StringView text, uint32& index, int32& generation) noexcept {
-    const usize start = text.StartsWith("#") ? 1 : 0;
-    const StringView digits = text.SliceBytes(start, text.ByteCount() - start);
-    const usize dot = digits.Find(".");
-    const auto number = TryParseUInt64(dot == IndexNone ? digits : digits.SliceBytes(0, dot));
-    if (!number || number.Value() > NetObjectId::MaxIndex) {
-        return false;
-    }
-
-    index = static_cast<uint32>(number.Value());
-    generation = -1;
-    if (dot == IndexNone) {
-        return true;
-    }
-
-    const auto after = TryParseUInt64(digits.SliceBytes(dot + 1, digits.ByteCount() - dot - 1));
-    if (!after || after.Value() > NumericLimits<uint8>::Max()) {
-        return false;
-    }
-
-    generation = static_cast<int32>(after.Value());
-    return true;
-}
-
-// 두 쪽 가운데 열려 있는 복제다.
-struct Side {
-    NetWorldReplication* server = nullptr;
-    const NetWorldReceiver* client = nullptr;
-
-    NetObjectId IdAt(uint32 index) const noexcept {
-        return server != nullptr ? server->Replication().IdAt(index)
-                                 : client->Replication().IdAt(index);
-    }
-
-    NetObjectId Find(ObjectHandle actor) const noexcept {
-        return server != nullptr ? server->Replication().Find(actor) : client->Find(actor);
-    }
-
-    ObjectHandle RootOf(NetObjectId id) const noexcept {
-        if (server == nullptr) {
-            return client->Replication().Find(id);
-        }
-
-        const Span<const NetObjectPart> parts = server->Replication().Parts(id);
-        return parts.IsEmpty() ? ObjectHandle{} : parts[0].object;
-    }
-
-    void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept {
-        if (server != nullptr) {
-            server->WhyNotReplicated(actor, out);
-        } else {
-            client->WhyNotReplicated(actor, out);
-        }
-    }
-};
-
-// 번호와 클래스, 표시 이름을 한 줄에 쓴다. 줄은 끝내지 않는다.
-Result<void> AppendActor(World& world, ObjectHandle actor, NetObjectId id,
-                         StringBuilderBase& out) noexcept {
-    String label(NetAllocator());
-    if (auto read = ReadActorLabel(world, actor, label); !read) {
-        return read;
-    }
-
-    if (id.IsNull()) {
-        out.Append("-");
-    } else {
-        AppendObjectId(out, id);
-    }
-
-    const auto type = world.Objects().AcquireType(world.Access(), actor);
-    out.AppendFormat(" {}", type ? NetTypeName(type.Value()) : StringView("(gone)"));
-    if (!label.IsEmpty()) {
-        AppendQuoted(out.Append(" "), label.View());
-    }
-
-    return out.Status();
-}
-
 } // namespace
 
 Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
                                      StringBuilderBase& out) noexcept {
-    const Side side{.server = server_ ? server_->Replication() : nullptr,
-                    .client = receiver_.Get()};
+    const NetObjectSide side{.server = server_ ? server_->Replication() : nullptr,
+                             .client = receiver_.Get()};
     if (world_ == nullptr || (side.server == nullptr && side.client == nullptr)) {
         return out.TryAppend(NoWorldText);
     }
@@ -161,74 +65,8 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
     }
 
     NetObjectId id;
-    uint32 index = 0;
-    int32 generation = -1;
-    // 묶은 것은 수로 보여도 이름이다.
-    const bool quoted = target.ByteCount() >= 2 && target.StartsWith("\"") && target.EndsWith("\"");
-    const StringView name = quoted ? target.SliceBytes(1, target.ByteCount() - 2) : target;
-    if (!quoted && ParseObjectId(target, index, generation)) {
-        id = side.IdAt(index);
-        if (id.IsNull()) {
-            return out.TryAppendFormat("no object uses number {}\n", index);
-        }
-
-        if (generation >= 0 && generation != id.Generation()) {
-            out.AppendFormat("#{}.{} is gone; the number is used again\n", index, generation);
-        }
-    } else {
-        Array<ObjectHandle> found(NetAllocator());
-        usize count = 0;
-        auto failed = ErrorCode::None;
-        world_->ForEachActor([&](ObjectHandle actor) noexcept {
-            if (!HasName(*world_, actor, name)) {
-                return;
-            }
-
-            ++count;
-            if (count <= MaxListedActors) {
-                if (auto pushed = found.TryPushBack(actor); !pushed) {
-                    failed = pushed.Error();
-                }
-            }
-        });
-
-        if (failed != ErrorCode::None) {
-            return Result<void>::Failure(failed);
-        }
-
-        if (count == 0) {
-            out.Append("no actor has the name or the class ");
-            AppendQuoted(out, name);
-            out.Append("\n");
-            return out.Status();
-        }
-
-        if (count > 1) {
-            for (const ObjectHandle actor : found) {
-                if (auto written = AppendActor(*world_, actor, side.Find(actor), out); !written) {
-                    return written;
-                }
-
-                out.Append("\n");
-            }
-
-            if (count > found.Size()) {
-                out.AppendFormat("{} more\n", count - found.Size());
-            }
-
-            return out.Status();
-        }
-
-        id = side.Find(found[0]);
-        if (id.IsNull()) {
-            if (auto written = AppendActor(*world_, found[0], id, out); !written) {
-                return written;
-            }
-
-            side.WhyNotReplicated(found[0], out.Append(" is not replicated: "));
-            out.Append("\n");
-            return out.Status();
-        }
+    if (auto found = FindNetObject(*world_, side, target, id, out); !found || id.IsNull()) {
+        return found;
     }
 
     String label(NetAllocator());
@@ -258,6 +96,89 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
     return called != nullptr
                ? called->DescribeStream(id, client_->Session()->Endpoint().NowNs(), out)
                : out.Status();
+}
+
+Result<void> NetHost::DescribeWhy(StringView target, uint32 connectionId,
+                                  StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || server == nullptr) {
+        return out.TryAppend(world_ != nullptr && receiver_ ? OnlyServerText : NoWorldText);
+    }
+
+    const uint32 link = server_->ReplicationLinkOf(connectionId);
+    if (connectionId != 0 && link == 0) {
+        return out.TryAppendFormat("connection {} does not receive this world\n", connectionId);
+    }
+
+    Array<uint32> shown(NetAllocator());
+    if (auto listed = server_->ListConnectionIds(shown); !listed) {
+        return listed;
+    }
+
+    NetObjectId id;
+    if (auto found = FindNetObject(*world_, {.server = server}, target, id, out);
+        !found || id.IsNull()) {
+        return found;
+    }
+
+    const NetActorLabels labels(*world_);
+    if (auto written = server->Replication().DescribeWhy(
+            id, {.labels = &labels, .connection = link, .shownConnections = shown.View()}, out);
+        !written) {
+        return written;
+    }
+
+    if (link != 0) {
+        server_->Views()->Describe(link, id, out);
+    }
+
+    return out.Status();
+}
+
+Result<void> NetHost::DescribeScope(uint32 connectionId, StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || server == nullptr) {
+        return out.TryAppend(world_ != nullptr && receiver_ ? OnlyServerText : NoWorldText);
+    }
+
+    const uint32 link = server_->ReplicationLinkOf(connectionId);
+    if (link == 0) {
+        return out.TryAppendFormat("connection {} does not receive this world\n", connectionId);
+    }
+
+    Array<uint32> shown(NetAllocator());
+    if (auto listed = server_->ListConnectionIds(shown); !listed) {
+        return listed;
+    }
+
+    const NetActorLabels labels(*world_);
+    return server->Replication().DescribeScope(
+        {.labels = &labels, .connection = link, .shownConnections = shown.View()}, out);
+}
+
+Result<void> NetHost::DescribeGrid(StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || server == nullptr) {
+        return out.TryAppend(world_ != nullptr && receiver_ ? OnlyServerText : NoWorldText);
+    }
+
+    Array<uint32> shown(NetAllocator());
+    if (auto listed = server_->ListConnectionIds(shown); !listed) {
+        return listed;
+    }
+
+    const NetActorLabels labels(*world_);
+    return server->Replication().DescribeGrid({.labels = &labels, .shownConnections = shown.View()},
+                                              out);
+}
+
+Result<void> NetHost::DescribeFilters(StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || server == nullptr) {
+        return out.TryAppend(world_ != nullptr && receiver_ ? OnlyServerText : NoWorldText);
+    }
+
+    return server->Replication().DescribeFilters(out);
 }
 
 Result<void> NetHost::DescribeRpcs(StringView name, StringBuilderBase& out) noexcept {

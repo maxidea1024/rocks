@@ -20,6 +20,7 @@ struct Seen {
     uint32 returned = 0; // 떠나다가 돌아왔다
     uint32 pulled = 0;   // 의존으로만 가깝다
     uint32 blocked = 0;
+    uint32 explained = 0;
     uint32 merged = 0;    // 표가 정했다
     uint32 instant = 0;   // 바로 하는 판정이 들였어야 한다
     uint32 ungrouped = 0; // 묶음 없이 판정을 지났다
@@ -552,6 +553,35 @@ private:
         since_[number][index] = next.since;
     }
 
+    // 판정 직후에 까닭을 물으면 판정과 같은 답이다. 전체 판정을 하지 않은 연결은 아직 들이거나 빼지
+    // 않은 것이 있다.
+    void CompareWhy(uint32 number, uint32 index, bool isFull) noexcept {
+        const NetInterestWhy why = rig_.interest.Explain(number, index, rig_);
+        const uint32 root = group_[index];
+        CHECK((why.root == root && !why.isPending && why.reach == reach_[root]));
+        CHECK(why.isNear == rig_.interest.IsNear(number, index));
+        CHECK(why.isLeaving == rig_.interest.IsLeaving(number, index));
+        CHECK((group_[why.widest] == root && why.isBlocked == IsBlockedNow(number, root)));
+        CHECK((why.owned == 0 || (owner_[why.owned] == number && group_[why.owned] == root)));
+        CHECK((why.pinned == 0 || (pins_[number] == why.pinned && group_[why.pinned] == root)));
+        CHECK(
+            (why.source == 0 || (depends_[why.source][why.target] && group_[why.target] == root)));
+        for (uint32 view = 0; view < rig_.viewCount[number]; ++view) {
+            CHECK(why.distances[view] == Distance(rig_.views[number][view], rig_.place[root]));
+        }
+
+        if (isFull) {
+            CHECK(why.isWanted == (why.isNear && !why.isLeaving));
+            seen_.explained += why.isWanted ? 1 : 0;
+        }
+    }
+
+    // 판정한 뒤의 상태로 본 것이다.
+    bool IsBlockedNow(uint32 number, uint32 root) const noexcept {
+        const bool isKept = rig_.interest.IsNear(number, root);
+        return requires_[root] && rig_.missing[number][root] && !(isKept && rig_.waiting[number]);
+    }
+
     void Step() noexcept {
         // Pass가 하는 것과 같다. 두 번째는 바뀐 것이 없다.
         rig_.SyncRoots(random_.NextBool());
@@ -577,6 +607,7 @@ private:
                 if (group_[index] != 0) {
                     CHECK(rig_.interest.RootOf(index) == group_[index]);
                     CHECK(rig_.interest.ReachOf(group_[index]) == reach_[group_[index]]);
+                    CompareWhy(number, index, isFull[number]);
                     Compare(number, index, isFull[number]);
                 } else if (IsJudged(index)) {
                     CHECK(rig_.interest.IsNear(number, index) == near_[number][index]);
@@ -640,7 +671,7 @@ TEST(NetInterest_MatchesThePlainCalculation) {
     // 견준 것이 비어 있지 않았는지 본다.
     CHECK((seen.entered > 5'000 && seen.left > 5'000 && seen.returned > 500));
     CHECK((seen.pulled > 5'000 && seen.blocked > 200 && seen.merged > 500));
-    CHECK(seen.ungrouped > 200);
+    CHECK((seen.ungrouped > 200 && seen.explained > 50'000));
 }
 
 // 패스마다 전체 판정을 하지 않는 rate다. 바로 들어와야 할 것과 까닭 없는 것을 패스마다 보고, 멈추면

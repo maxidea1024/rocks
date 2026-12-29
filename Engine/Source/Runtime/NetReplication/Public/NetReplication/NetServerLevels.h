@@ -317,6 +317,8 @@ private:
     // 주는 것도 갖고 있는 것으로 친다.
     bool HasCells(uint32 connection, Span<const NetServerLevelId> levels,
                   bool isKept) const noexcept;
+    // HasCells를 거짓으로 만드는 레벨인가.
+    bool IsMissing(Peer& peer, NetServerLevelId id, bool isKept) const noexcept;
     // 기다려 주는 시간이 지난 레벨을 그만 기다린다. 판정 앞에 부른다.
     void AdvanceWaits(uint64 nowMs) noexcept;
 
@@ -344,6 +346,13 @@ private:
     void DescribeLevel(const Level& level, StringBuilderBase& out) const noexcept;
     // 레벨에 놓인 것이면 그 레벨과 자리, 보내는 까닭을 적는다(net.object).
     void DescribeMember(uint32 index, StringBuilderBase& out) const noexcept;
+    // 갖고 있지 않아 HasCells를 거짓으로 만드는 것이다. 글은 줄을 끝내지 않는다.
+    void AppendMissingCells(StringBuilderBase& out, uint32 connection,
+                            Span<const NetServerLevelId> levels, bool isKept) const noexcept;
+    // 레벨마다 이 연결이 갖고 있는지다. 줄을 끝낸다.
+    void DescribeCells(StringBuilderBase& out, uint32 connection,
+                       Span<const NetServerLevelId> levels) const noexcept;
+    void AppendCell(StringBuilderBase& out, uint32 connection, NetServerLevelId id) const noexcept;
     bool IsOpen(uint32 connection, uint32 level) const noexcept;
     StringView LinkTextOf(uint32 connection, uint32 level) const noexcept;
     // 상대의 것과 견준다. 다르면 mismatch를 적는다.

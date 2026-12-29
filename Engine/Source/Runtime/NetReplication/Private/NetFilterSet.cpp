@@ -47,11 +47,25 @@ Result<uint32> NetFilterSet::TryAdd(Name name, const NetFilter& filter) noexcept
         return Result<uint32>::Failure(ErrorCode::AlreadyExists);
     }
 
-    entry.filter = &filter;
-    entry.slicePasses = slices;
-    entry.usesLeaveDelay = filter.UsesLeaveDelay();
-    entry.isTold = false;
+    // 같은 이름을 앞에 쓰던 필터의 수는 남기지 않는다.
+    entry = Entry{.name = entry.name,
+                  .filter = &filter,
+                  .slicePasses = slices,
+                  .usesLeaveDelay = filter.UsesLeaveDelay()};
     return number;
+}
+
+void NetFilterSet::NoteAsked(uint32 number, uint32 pass, uint32 asked, uint64 elapsedNs) noexcept {
+    Entry& entry = entries_[number];
+    if (IsTimed(number)) {
+        entry.timedAsked = asked;
+        entry.timedNs = elapsedNs;
+    }
+
+    ++entry.rounds;
+    entry.asked += asked;
+    entry.askedInPass = (entry.askedPass == pass ? entry.askedInPass : 0) + asked;
+    entry.askedPass = pass;
 }
 
 uint32 NetFilterSet::Remove(Name name) noexcept {

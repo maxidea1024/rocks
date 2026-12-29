@@ -18,7 +18,18 @@ public:
         bool usesLeaveDelay = false;
         // 등록되지 않았다고 알렸다.
         bool isTold = false;
+        // 아래는 진단이 본다(NoteAsked).
+        uint64 asked = 0; // 이 필터를 더한 뒤로 물은 수다
+        uint32 askedPass = 0;
+        uint32 askedInPass = 0; // askedPass에 물은 수다
+        uint32 rounds = 0;      // 하나라도 물은 객체의 수다
+        // 마지막으로 잰 객체 하나의 것이다. 재지 않았으면 0이다.
+        uint32 timedAsked = 0;
+        uint64 timedNs = 0;
     };
+
+    // 이만큼 물은 객체마다 하나의 시간을 잰다. 2의 거듭제곱이면 조각과 맞물려 늘 같은 객체를 잰다.
+    static constexpr uint32 TimedRounds = 61;
 
     ROCKS_NETREPLICATION_API NetFilterSet() noexcept;
     NetFilterSet(const NetFilterSet&) = delete;
@@ -43,6 +54,15 @@ public:
     void SetTold(uint32 number) noexcept {
         entries_[number].isTold = true;
     }
+
+    // 다음에 물을 객체의 시간을 재는가.
+    bool IsTimed(uint32 number) const noexcept {
+        return entries_[number].rounds % TimedRounds == 0;
+    }
+
+    // 객체 하나를 pass에 연결 asked개에 대해 물었다. elapsedNs는 IsTimed였을 때 걸린 시간이다.
+    ROCKS_NETREPLICATION_API void NoteAsked(uint32 number, uint32 pass, uint32 asked,
+                                            uint64 elapsedNs) noexcept;
 
     // 번호는 1부터 이것 앞까지다.
     uint32 End() const noexcept {
