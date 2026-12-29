@@ -294,7 +294,7 @@ TEST(UiFramework_EditableTextShortensLongHint) {
     REQUIRE(editor.SetHintText(Text::FromValue("Multiple Values")));
     REQUIRE(editor.Initialize("", EditFontSize));
     REQUIRE(editor.ChildCount() == 2);
-    const auto& hint = static_cast<const TextLabel&>(*editor.ChildAt(1));
+    const auto& hint = *StaticElementCast<TextLabel>(editor.ChildAt(1));
     REQUIRE(editor.Arrange(Geometry::Root({60, 20}, {})));
     CHECK(hint.IsElided());
     REQUIRE(editor.Arrange(Geometry::Root({200, 20}, {})));
@@ -302,7 +302,7 @@ TEST(UiFramework_EditableTextShortensLongHint) {
     // 글자 크기를 바꿔 다시 만든 힌트도 같다.
     REQUIRE(editor.SetFontSize(EditFontSize + 2));
     REQUIRE(editor.ChildCount() == 2);
-    const auto& resized = static_cast<const TextLabel&>(*editor.ChildAt(1));
+    const auto& resized = *StaticElementCast<TextLabel>(editor.ChildAt(1));
     REQUIRE(editor.Arrange(Geometry::Root({60, 20}, {})));
     CHECK(resized.IsElided());
     REQUIRE(editor.SetText("abcdefghijklmnop"));
