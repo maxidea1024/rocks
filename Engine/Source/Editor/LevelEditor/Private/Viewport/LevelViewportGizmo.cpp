@@ -406,8 +406,8 @@ bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept 
 
     const EditorViewportGizmoMode partMode = EditorViewportGizmoModeOf(part);
     if (duplicates) {
-        Array<ObjectHandle> actors(allocator_);
-        if (partMode != EditorViewportGizmoMode::Translate || !ReadDuplicateActors(actors)) {
+        DuplicateSources sources(allocator_);
+        if (partMode != EditorViewportGizmoMode::Translate || !ReadDuplicateSources(sources)) {
             return false;
         }
     }

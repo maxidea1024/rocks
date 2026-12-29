@@ -9,6 +9,9 @@
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
 
 namespace rocks::editor {
 
@@ -133,6 +136,53 @@ CommandResult LevelDuplication::RunSelected(const OutlinerEditTarget& target, co
     }
 
     return made;
+}
+
+bool LevelDuplication::CopiesStayPut(World& world, Span<const ObjectHandle> components) noexcept {
+    const auto isPicked = [components](ObjectHandle object) noexcept {
+        for (const ObjectHandle component : components) {
+            if (component == object) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const auto parentOf = [&world](ObjectHandle component) noexcept {
+        return world.With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { return value.Parent(); });
+    };
+
+    for (const ObjectHandle component : components) {
+        auto parent = parentOf(component);
+        if (!parent && parent.Error() == ErrorCode::TypeMismatch) {
+            continue; // 자리가 없다
+        }
+
+        auto root = world.With<Actor>(world.GetOwningActor(component),
+                                      [](Actor& value) noexcept { return value.RootComponent(); });
+        if (!parent || !root || root.Value() == component) {
+            return false;
+        }
+
+        if (isPicked(parent.Value())) {
+            continue; // 부모의 사본에 붙는다. 그 자리는 부모를 볼 때 본다.
+        }
+
+        while (parent && !parent.Value().IsNull()) {
+            if (isPicked(parent.Value())) {
+                return false;
+            }
+
+            parent = parentOf(parent.Value());
+        }
+
+        if (!parent) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::editor

@@ -147,9 +147,9 @@ SceneComponent의 자식은 복제하지 않는다. 값의 규칙은 59.5절과 
 - `WorldCommands::DuplicateComponents(header, components, select, copies)`는 `DuplicateActors`와 같은 모양이다. 고르는 것은 `[Actor, 사본…]`이다.
 - `ComponentActions::CanDuplicate(world, components)`는 빈 목록, 여러 Actor의 것, WorldSettings의 것, 복제할 수 없는 것이 하나라도 있으면 거짓이다. `Duplicate(target, revision, components)`는 47.6.1절의 다른 동작과 같다. 결과의 `created`는 첫 사본이고, 여럿이면 `copies`로 받는다. 잠긴 탭은 편집기 선택을 바꾸지 않고 자기 고름만 바꾼다. 보이는 대상은 더하기와 같이 `ShowOwnTargets`로 다시 읽는다.
 - 컴포넌트 트리: Ctrl+D와 문맥 메뉴의 Duplicate다. 메뉴의 차례는 Duplicate, Delete, Rename이다. 지금의 Rename, Delete를 UE의 차례로 바꾼다. 하나를 복제했으면 이름 편집을 열고, 여럿이면 첫 사본으로 스크롤한다. 레벨에서 복제하면 이름 편집을 열지 않는다.
-- 레벨: `LevelDuplication::CanRun`은 컴포넌트를 골랐으면 `ComponentActions::CanDuplicate`를 본다. 레벨 viewport, Outliner, 주 메뉴, Modes 패널의 Ctrl+D가 컴포넌트를 복제한다. 폴더를 함께 골랐으면 꺼진다. 지금의 `CanDuplicateSelection`은 폴더를 `CanRun`보다 나중에 보므로 컴포넌트가 있으면 먼저 거짓을 돌려준다. 실행하는 네 자리(Outliner의 행, 레벨 선택, 폴더 동작, gizmo)는 Actor를 읽기 전에 컴포넌트인지 본다. 보지 않으면 주인 Actor를 복제한다. DC4c 전의 gizmo는 컴포넌트를 골랐으면 복제하지 않는다.
+- 레벨: `LevelDuplication::CanRun`은 컴포넌트를 골랐으면 `ComponentActions::CanDuplicate`를 본다. 레벨 viewport, Outliner, 주 메뉴, Modes 패널의 Ctrl+D가 컴포넌트를 복제한다. 폴더를 함께 골랐으면 꺼진다. 지금의 `CanDuplicateSelection`은 폴더를 `CanRun`보다 나중에 보므로 컴포넌트가 있으면 먼저 거짓을 돌려준다. 실행하는 네 자리(Outliner의 행, 레벨 선택, 폴더 동작, gizmo)는 Actor를 읽기 전에 컴포넌트인지 본다. 보지 않으면 주인 Actor를 복제한다.
 - 실패하면 61.4절의 알림 `The selection could not be duplicated.`를 낸다. 트리도 같은 알림을 쓴다.
-- gizmo: `ReadDuplicateActors`를 고른 것이 Actor인지 컴포넌트인지 담는 `ReadDuplicateSources`로 바꾼다. 컴포넌트면 `DuplicateComponents`를 부른다. 끄는 중에 Alt를 새로 누르면 컴포넌트의 사본을 남긴다. 남긴 사본의 부모나 그 조상이 끄는 대상이면 사본도 따라가므로 남긴 자리에 서지 않는다. 그런 것이 하나라도 있으면 남기지 않는다. 루트의 사본은 루트에 붙으므로 여기에 든다. Alt를 먼저 누르고 끌면 사본을 끌고 원래 것은 서 있으므로 이 조건이 없다.
+- gizmo: `ReadDuplicateSources`가 복제할 것과, 그것이 Actor인지 컴포넌트인지를 담는다. 컴포넌트면 `DuplicateComponents`를 부른다. 끄는 중에 Alt를 새로 누르면 컴포넌트의 사본을 남긴다. 남긴 사본이 끄는 대상 아래에 붙으면 사본도 따라가므로 남긴 자리에 서지 않는다. 그런 것이 하나라도 있으면 남기지 않는다(`LevelDuplication::CopiesStayPut`). 루트의 사본은 루트에 붙으므로 여기에 든다. 부모를 고르지 않고 더 위의 조상을 고른 것도 든다. 부모도 골랐으면 사본이 부모의 사본에 붙으므로(STD445) 들지 않는다. Alt를 먼저 누르고 끌면 사본을 끌고 원래 것은 서 있으므로 이 조건이 없다.
 
 ### 62.7 단계
 
@@ -174,7 +174,7 @@ SceneComponent의 자식은 복제하지 않는다. 값의 규칙은 59.5절과 
 | `ComponentActions_Duplicate*` | 기록 하나, 선택, 잠긴 탭, revision 다름 |
 | `ComponentTree*` | Ctrl+D, 메뉴의 차례, 하나일 때의 이름 편집, 여럿일 때의 고름, Tryout 중 |
 | `LevelDuplication_Components*` | 네 자리의 Ctrl+D, 섞인 것이 있으면 꺼짐, 폴더와 함께 |
-| `LevelViewportGizmo_AltDragComponent*` | 사본만 움직임, undo 하나, 끄는 중의 Alt, 부모나 먼 조상을 함께 끄는 중, 루트 |
+| `LevelViewportGizmo_AltDragComponent*`, `LevelDuplication_CopiesStayPut` | 사본만 움직임, undo 하나, 끄는 중의 Alt, 부모나 먼 조상을 함께 끄는 중, 루트 |
 | self-test | 트리에서 Ctrl+D 뒤의 이름 편집(`InspectorDuplicateComponent`), 문맥 메뉴 |
 
 ### 62.9 교차 검증에서 바뀐 것

@@ -14,6 +14,7 @@
 
 namespace rocks::editor {
 
+struct CommandHeader;
 class EditDocument;
 class EditorMode;
 class EditorModeManager;
@@ -50,8 +51,9 @@ struct LevelViewportGizmoTarget {
 // SceneComponent, 아니면 actor의 루트. 파괴 대기·루트 없음·조상이 함께 선택된 것은 뺀다).
 //
 // 복제 끌기(61장 61.6절 — UE EditorTRSGizmo의 Alt 끌기): Alt를 누르고 옮기기 부위를 잡으면 끌기
-// 문턱을 넘을 때 고른 Actor를 제자리에 복제하고 사본을 끈다. 끄는 중에 Alt를 새로 누르면 그 자리에
-// 사본을 하나 남긴다. 복제할 수 없으면 Alt 누름을 받지 않는다(카메라 궤도).
+// 문턱을 넘을 때 고른 것(Actor나 컴포넌트 — 62장)을 제자리에 복제하고 사본을 끈다. 끄는 중에 Alt를
+// 새로 누르면 그 자리에 사본을 하나 남긴다. 사본이 끌리는 컴포넌트를 따라갈 자리면 남기지 않는다.
+// 복제할 수 없으면 Alt 누름을 받지 않는다(카메라 궤도).
 //
 // 편집 모드(51장 51.5절): 활성 모드가 GizmoTarget을 주면 선택 대신 그것을 움직인다. 기록은 그
 // 대상이 한다. 대상을 주지 않고 UsesTransformGizmo가 거짓이면 gizmo가 없다.
@@ -204,11 +206,23 @@ private:
     // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다). 복제 끌기면 문턱을 넘은 첫 걸음에서
     // 먼저 복제한다.
     void StepDrag(const Vec2d& pixel) noexcept;
-    // 고른 Actor를 끌면서 복제할 수 있으면 actors에 쓰고 참이다: Tryout이 돌지 않고, 모드가 복제를
+    // 끌면서 복제할 것이다: 고른 Actor들이거나 한 Actor의 컴포넌트들이다.
+    struct DuplicateSources {
+        explicit DuplicateSources(Allocator& allocator) noexcept : objects(allocator) {
+        }
+
+        Array<ObjectHandle> objects;
+        bool components = false;
+    };
+
+    // 고른 것을 끌면서 복제할 수 있으면 sources에 쓰고 참이다: Tryout이 돌지 않고, 모드가 복제를
     // 맡거나 막지 않고, LevelDuplication::CanRun이고, 복제할 수 없는 것이 하나도 없다
     // (LevelViewportGizmoDuplicate.cpp).
-    bool ReadDuplicateActors(Array<ObjectHandle>& actors) const noexcept;
-    // 열린 Transaction에서 고른 Actor를 제자리에 복제하고 끌기 대상을 사본으로 바꾼다. 실패하면
+    bool ReadDuplicateSources(DuplicateSources& sources) const noexcept;
+    // sources를 제자리에 복제한다(header의 Transaction 안). 실패하면 알린다.
+    bool RunDuplicate(const CommandHeader& header, const DuplicateSources& sources,
+                      bool select) noexcept;
+    // 열린 Transaction에서 고른 것을 제자리에 복제하고 끌기 대상을 사본으로 바꾼다. 실패하면
     // 알리고 거짓이다.
     bool DuplicateForDrag() noexcept;
     // 지금 자리에 사본을 하나 남기고 끌기를 새 기록에서 잇는다. 할 수 없으면 그대로다.

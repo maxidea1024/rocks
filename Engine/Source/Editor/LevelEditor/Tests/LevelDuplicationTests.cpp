@@ -264,6 +264,44 @@ TEST(LevelDuplication_ComponentsStayInActor) {
           CommandIssue::UnknownDocument);
 }
 
+// 끄는 중에 남긴 사본이 끌리는 것을 따라가지 않는지다.
+TEST(LevelDuplication_CopiesStayPut) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Spawn("Box");
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    // 루트 아래로 top, middle, leaf가 차례로 붙는다.
+    ObjectHandle chain[3];
+    ObjectHandle parent = root.Value();
+    for (ObjectHandle& link : chain) {
+        auto part = world.AddComponent<SceneComponent>(actor);
+        REQUIRE(part);
+        REQUIRE(world.With<SceneComponent>(part.Value(), [parent](SceneComponent& value) noexcept {
+            return value.AttachTo(parent, AttachmentRules::KeepRelativeTransform(), {});
+        }));
+        link = part.Value();
+        parent = link;
+    }
+
+    const auto [top, middle, leaf] = chain;
+    const auto stays = [&world](const auto&... picked) noexcept {
+        const ObjectHandle components[] = {picked...};
+        return LevelDuplication::CopiesStayPut(world, components);
+    };
+    CHECK(stays(leaf));
+    CHECK(stays(top, middle, leaf));
+    CHECK(stays(leaf, middle));
+    CHECK(!stays(top, leaf));
+    CHECK(!stays(leaf, top));
+    CHECK(!stays(root.Value()));
+    CHECK(!stays(root.Value(), top));
+    CHECK(!stays(root.Value(), leaf));
+    CHECK(!stays(ObjectHandle()));
+}
+
 // 문이 있는 문서(도는 게임의 World — 54장 STD373)에서는 구조를 바꾸지 않는다.
 TEST(LevelDuplication_GameWorldIsOff) {
     class OpenGate final : public editor::EditDocumentGate {

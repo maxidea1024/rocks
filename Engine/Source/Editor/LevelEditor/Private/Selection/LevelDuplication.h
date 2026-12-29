@@ -62,6 +62,12 @@ public:
     // Components"). 아니면 고른 Actor를 Run으로 복제한다. 오류는 Run과 같다.
     static CommandResult RunSelected(const OutlinerEditTarget& target, const Vec3d& offset,
                                      LevelDuplicationOutcome& out) noexcept;
+
+    // 고른 컴포넌트 components를 끄는 중에 제자리에 복제하면 사본이 그 자리에 남는지다. 사본이
+    // 끌리는 것 아래에 붙으면 거짓이다: 루트의 사본은 루트에 붙고, 부모를 고르지 않았는데 더 위
+    // 조상을 골랐으면 부모와 함께 끌린다. 부모도 골랐으면 사본이 부모의 사본에 붙는다. 읽지 못하면
+    // 거짓이다.
+    static bool CopiesStayPut(World& world, Span<const ObjectHandle> components) noexcept;
 };
 
 } // namespace rocks::editor

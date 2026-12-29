@@ -23,11 +23,13 @@
 #include <UiFramework/Notifications/NotificationList.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/LightBake/LightBakePortalComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // 레벨 viewport gizmo의 복제 끌기 시험이다(Docs/Design/RocksStrata/61-DuplicateCommand.ko.md
-// 61.6·61.8절): 문턱, 기록 하나, 제자리로 돌아온 끌기, 함께 고른 부착 자식, 받지 않는 누름, 실패,
-// 끄는 중의 Alt.
+// 61.6·61.8절, 62-DuplicateComponents.ko.md 62.6절): 문턱, 기록 하나, 제자리로 돌아온 끌기, 함께
+// 고른 부착 자식, 받지 않는 누름, 실패, 끄는 중의 Alt.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace level_viewport_gizmo_duplicate_tests_file {
@@ -125,6 +127,44 @@ struct DragScene {
             Target(), Document().Revision(), ObjectTypeIdOf<Actor>(), "Actor", location, false);
         world->FlushDeferredEditEffects();
         return placed.created;
+    }
+
+    // source의 자리에 parent 아래로 붙는 SceneComponent를 더한다.
+    ObjectHandle AddPart(ObjectHandle parent) noexcept {
+        auto part = world->AddComponent<SceneComponent>(source);
+        if (!part) {
+            return {};
+        }
+
+        auto attached = world->With<SceneComponent>(part.Value(), [&](SceneComponent& value) {
+            return value.AttachTo(parent, AttachmentRules::KeepRelativeTransform(), {});
+        });
+        world->FlushDeferredEditEffects();
+        return attached ? part.Value() : ObjectHandle();
+    }
+
+    // source와 그 컴포넌트들을 고르고 원점의 손잡이에 포인터를 둔다.
+    bool GrabComponents(Span<const ObjectHandle> components) noexcept {
+        Array<ObjectHandle> selected(allocator);
+        return selected.TryPushBack(source) && selected.TryAppend(components) &&
+               OutlinerActions::Select(Target(), selected.View()).IsSuccess() && Grab(Vec3d());
+    }
+
+    ObjectHandle ParentOf(ObjectHandle component) noexcept {
+        auto parent = world->With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { return value.Parent(); });
+        return parent ? parent.Value() : ObjectHandle();
+    }
+
+    bool IsPartAt(ObjectHandle component, double x) noexcept {
+        return math::Abs(ViewportPanelWorldLocation(*world, component).x - x) <=
+               ViewportPanelGizmoTolerance;
+    }
+
+    usize ComponentCount() noexcept {
+        auto count = world->With<Actor>(
+            source, [](Actor& value) noexcept { return value.Components().Size(); });
+        return count ? count.Value() : 0;
     }
 
     // origin에 놓인 gizmo의 X 이동 손잡이에 포인터를 둔다.
@@ -428,9 +468,11 @@ TEST(LevelViewportGizmo_AltDragRefusals) {
     drag.Release();
     REQUIRE(drag.modes.Activate(SelectionModeId));
 
-    // 컴포넌트를 골랐거나, 복제할 수 없는 것이 섞였다.
-    const ObjectHandle component[] = {drag.source, ViewportPanelRoot(*drag.world, drag.source)};
-    REQUIRE(OutlinerActions::Select(drag.Target(), component).IsSuccess());
+    // 복제할 수 없는 컴포넌트나 Actor가 섞였다.
+    auto hidden = drag.world->AddComponent<LightBakePortalComponent>(drag.source);
+    REQUIRE(hidden);
+    const ObjectHandle components[] = {ViewportPanelRoot(*drag.world, drag.source), hidden.Value()};
+    REQUIRE(drag.GrabComponents(components));
     CHECK(refuses());
     const ObjectHandle unsaved = drag.SpawnUnsaved();
     REQUIRE(!unsaved.IsNull());
@@ -600,6 +642,147 @@ TEST(LevelViewportGizmo_AltDragDropsFromTheCopy) {
     CHECK(drag.X(copy) > before + 1.0 && drag.IsAt(drag.source, 0.0));
     CHECK(drag.History().UndoCount() == undos + 2);
     REQUIRE(drag.modes.Activate(SelectionModeId));
+}
+
+// 컴포넌트를 골랐으면 그 사본만 움직인다. Actor는 늘지 않고 기록은 하나다.
+TEST(LevelViewportGizmo_AltDragComponent) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DragScene drag(env);
+    REQUIRE(drag.ready);
+    const ObjectHandle root = ViewportPanelRoot(*drag.world, drag.source);
+    const ObjectHandle part = drag.AddPart(root);
+    REQUIRE(!part.IsNull());
+    const ObjectHandle components[] = {part};
+    REQUIRE(drag.GrabComponents(components));
+    const usize actors = drag.ActorCount();
+    const usize count = drag.ComponentCount();
+    const usize undos = drag.History().UndoCount();
+
+    REQUIRE(drag.Press(true));
+    drag.Drag(20.0);
+    drag.Drag(20.0);
+    REQUIRE(drag.Selection().Count() == 2);
+    CHECK(drag.Selection().Elements()[0] == drag.source);
+    const ObjectHandle copy = drag.Selection().Elements()[1];
+    drag.Release();
+    CHECK(copy != part && drag.world->GetOwningActor(copy) == drag.source);
+    CHECK(drag.ParentOf(copy) == root);
+    const double placed = ViewportPanelWorldLocation(*drag.world, copy).x;
+    CHECK(placed > 1.0 && drag.IsPartAt(part, 0.0) && drag.IsAt(drag.source, 0.0));
+    CHECK(drag.ActorCount() == actors && drag.ComponentCount() == count + 1);
+    CHECK(drag.History().UndoCount() == undos + 1);
+    CHECK(drag.History().NextUndoTitle() == DuplicateDragTitle);
+
+    REQUIRE(drag.Undo());
+    CHECK(drag.ComponentCount() == count && drag.IsPartAt(part, 0.0));
+    CHECK(drag.Selection().Count() == 2 && drag.Selection().Contains(part));
+    REQUIRE(drag.Redo());
+    CHECK(drag.ComponentCount() == count + 1 && drag.IsPartAt(copy, placed));
+    CHECK(drag.IsPartAt(part, 0.0) && drag.Selection().Contains(copy));
+}
+
+// 루트를 끌어 복제하면 사본이 루트에 붙어 움직이고 Actor는 서 있다.
+TEST(LevelViewportGizmo_AltDragComponentRoot) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DragScene drag(env);
+    REQUIRE(drag.ready);
+    const ObjectHandle root = ViewportPanelRoot(*drag.world, drag.source);
+    const ObjectHandle components[] = {root};
+    REQUIRE(drag.GrabComponents(components));
+    const usize count = drag.ComponentCount();
+    REQUIRE(drag.Press(true));
+    drag.Drag(20.0);
+    drag.Release();
+    REQUIRE(drag.Selection().Count() == 2 && drag.ComponentCount() == count + 1);
+    const ObjectHandle copy = drag.Selection().Elements()[1];
+    CHECK(copy != root && drag.ParentOf(copy) == root);
+    CHECK(ViewportPanelWorldLocation(*drag.world, copy).x > 1.0);
+    CHECK(drag.IsAt(drag.source, 0.0));
+}
+
+// 끄는 중에 Alt를 누르면 사본이 그 자리에 남고 원래 것이 이어서 움직인다. 부모도 함께 끌면 사본은
+// 부모의 사본에 붙어 남는다.
+TEST(LevelViewportGizmo_AltDragComponentDropsDuplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DragScene drag(env);
+    REQUIRE(drag.ready);
+    const ObjectHandle root = ViewportPanelRoot(*drag.world, drag.source);
+    const ObjectHandle parent = drag.AddPart(root);
+    const ObjectHandle child = drag.AddPart(parent);
+    REQUIRE(!parent.IsNull() && !child.IsNull());
+    const ObjectHandle components[] = {parent, child};
+    REQUIRE(drag.GrabComponents(components));
+    const usize count = drag.ComponentCount();
+    const usize undos = drag.History().UndoCount();
+
+    REQUIRE(drag.Press(false));
+    drag.Drag(20.0);
+    const double dropped = ViewportPanelWorldLocation(*drag.world, parent).x;
+    REQUIRE(dropped > 1.0);
+    drag.Alt(true);
+    CHECK(drag.ComponentCount() == count + 2 && drag.History().UndoCount() == undos + 1);
+    CHECK(drag.Selection().Count() == 3 && drag.Selection().Contains(parent) &&
+          drag.Selection().Contains(child));
+    drag.Drag(20.0);
+    drag.Release();
+    CHECK(drag.ComponentCount() == count + 2);
+    CHECK(ViewportPanelWorldLocation(*drag.world, parent).x > dropped + 1.0);
+    CHECK(drag.History().UndoCount() == undos + 2);
+    CHECK(drag.History().NextUndoTitle() == DropTitle);
+
+    usize copies = 0;
+    Array<ObjectHandle> all(drag.allocator);
+    REQUIRE(drag.world->With<Actor>(
+        drag.source, [&all](Actor& value) noexcept { return all.TryAppend(value.Components()); }));
+    for (const ObjectHandle component : all) {
+        if (component != root && component != parent && component != child) {
+            ++copies;
+            CHECK(drag.IsPartAt(component, dropped));
+            CHECK(drag.ParentOf(component) != parent && drag.ParentOf(component) != child);
+        }
+    }
+
+    CHECK(copies == 2);
+    REQUIRE(drag.Undo());
+    CHECK(drag.ComponentCount() == count && drag.IsPartAt(parent, dropped));
+}
+
+// 사본이 끌리는 것 아래에 붙으면 남기지 않고 끌기만 이어진다.
+TEST(LevelViewportGizmo_AltDragComponentKeepsDragging) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DragScene drag(env);
+    REQUIRE(drag.ready);
+    const ObjectHandle root = ViewportPanelRoot(*drag.world, drag.source);
+    const ObjectHandle top = drag.AddPart(root);
+    const ObjectHandle middle = drag.AddPart(top);
+    const ObjectHandle leaf = drag.AddPart(middle);
+    REQUIRE(!top.IsNull() && !middle.IsNull() && !leaf.IsNull());
+    const usize count = drag.ComponentCount();
+    const auto keepsDragging = [&](Span<const ObjectHandle> components) noexcept {
+        if (!drag.GrabComponents(components) || !drag.Press(false)) {
+            return false;
+        }
+
+        const usize undos = drag.History().UndoCount();
+        drag.Drag(20.0);
+        const double before = ViewportPanelWorldLocation(*drag.world, leaf).x;
+        drag.Alt(true);
+        drag.Drag(20.0);
+        const bool moved = ViewportPanelWorldLocation(*drag.world, leaf).x > before + 1.0;
+        drag.Release();
+        return moved && drag.ComponentCount() == count && drag.History().UndoCount() == undos + 1 &&
+               drag.Undo();
+    };
+
+    const ObjectHandle farAncestor[] = {top, leaf};
+    CHECK(keepsDragging(farAncestor));
+    const ObjectHandle rootOnly[] = {root};
+    CHECK(keepsDragging(rootOnly));
+    CHECK(drag.list->Count() == 0);
 }
 
 } // namespace level_viewport_gizmo_duplicate_tests_file
