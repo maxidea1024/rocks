@@ -15,6 +15,18 @@
 #include "/Engine/Private/Polyte/PolyteDisplacement.rsh"
 #endif
 
+// 이 픽셀(center), 오른쪽, 아래의 정점 값이다. 이웃은 같은 표면 위의 자리다.
+struct MeshPassPolyteCorners {
+    VertexInputVaryings center;
+    VertexInputVaryings right;
+    VertexInputVaryings below;
+    bool isFrontFace;
+    // 법선이 이미 보는 쪽이라 양면의 부호가 늘 1이다.
+    bool isVoxel;
+};
+
+#include "/Engine/Private/BasePass/MeshPassPolyteVoxel.rsh"
+
 struct MeshPassVertexInput {
     uint vertexId : SV_VertexID;
 };
@@ -76,8 +88,8 @@ void MeshPassPolyteDisplace(inout MeshPassTriangle surface, float3 normals[3], f
 #endif
 
 // pixel은 SV_Position의 xy, depth는 거기에 래스터가 남긴 깊이다. 변위 머티리얼만 쓴다.
-MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleIndex, float2 pixel, float depth) {
-    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, PolyteCluster cluster, uint triangleIndex, float2 pixel,
+                                        float depth) {
     const MeshPassPolyteAttributes attributes = LoadMeshPassPolyteAttributes(draw, cluster, triangleIndex);
     MeshPassTriangle result;
     [unroll]
@@ -114,9 +126,30 @@ VertexInputVaryings MeshPassPolyteVaryings(MeshPassTriangle surface, float3 weig
     return varyings;
 }
 
+// pixel과 ndc, depth의 뜻은 MeshPassPolyteVoxelCorners와 같다.
+MeshPassPolyteCorners MeshPassPolyteTriangleCorners(PolyteDrawCluster draw, PolyteCluster cluster, uint triangleIndex,
+                                                    float2 pixel, float2 ndc, float depth) {
+    const MeshPassTriangle surface = MeshPassPolyteTriangle(draw, cluster, triangleIndex, pixel, depth);
+    const PolyteWeights weights =
+        PolyteBarycentricsWithNeighbors(surface.clip[0], surface.clip[1], surface.clip[2], ndc,
+                                        float2(invRenderSize.x * 2.0, invRenderSize.y * -2.0));
+    MeshPassPolyteCorners corners;
+    corners.center = MeshPassPolyteVaryings(surface, weights.center, pixel);
+    corners.right = MeshPassPolyteVaryings(surface, weights.right, pixel + float2(1.0, 0.0));
+    corners.below = MeshPassPolyteVaryings(surface, weights.below, pixel + float2(0.0, 1.0));
+#if MATERIAL_USES_DISPLACEMENT
+    corners.isFrontFace = surface.isFrontFace;
+#else
+    corners.isFrontFace = weights.isFrontFace;
+#endif
+    corners.isVoxel = false;
+    return corners;
+}
+
 // 그 자리의 머티리얼 입력이다. corner는 0 = 이 픽셀, 1 = 오른쪽, 2 = 아래다.
-MaterialInputs MeshPassPolyteInputs(VertexInputVaryings varyings, uint corner, bool isFrontFace) {
-    MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
+MaterialInputs MeshPassPolyteInputs(VertexInputVaryings varyings, uint corner, MeshPassPolyteCorners corners) {
+    MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, corners.isFrontFace);
+    inputs.twoSidedSign = corners.isVoxel ? 1.0 : inputs.twoSidedSign;
     inputs.derivativeCorner = corner;
     MaterialPassStoreTexCoords(corner);
 #if MATERIAL_SUPPLY_LIGHTMAP
@@ -153,22 +186,22 @@ MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
     MeshPassPolyteRow = result.draw.row;
 #endif
     result.depth = visible.depth;
-    const MeshPassTriangle surface = MeshPassPolyteTriangle(result.draw, visible.triangleIndex, pixel, visible.depth);
     const float2 ndc = float2(place.x * invRenderSize.x * 2.0 - 1.0, 1.0 - place.y * invRenderSize.y * 2.0);
-    const PolyteWeights weights =
-        PolyteBarycentricsWithNeighbors(surface.clip[0], surface.clip[1], surface.clip[2], ndc,
-                                        float2(invRenderSize.x * 2.0, invRenderSize.y * -2.0));
-#if MATERIAL_USES_DISPLACEMENT
-    const bool isFrontFace = surface.isFrontFace;
-#else
-    const bool isFrontFace = weights.isFrontFace;
-#endif
-    MaterialNeighborX = MeshPassPolyteInputs(
-        MeshPassPolyteVaryings(surface, weights.right, pixel + float2(1.0, 0.0)), 1u, isFrontFace);
-    MaterialNeighborY = MeshPassPolyteInputs(
-        MeshPassPolyteVaryings(surface, weights.below, pixel + float2(0.0, 1.0)), 2u, isFrontFace);
-    result.varyings = MeshPassPolyteVaryings(surface, weights.center, pixel);
-    MaterialInputs inputs = MeshPassPolyteInputs(result.varyings, 0u, isFrontFace);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, result.draw.place);
+    MeshPassPolyteCorners corners;
+    [branch]
+    if (cluster.brickCount != 0u) {
+        corners =
+            MeshPassPolyteVoxelCorners(result.draw, cluster, visible.triangleIndex, pixel, ndc, visible.depth);
+    } else {
+        corners =
+            MeshPassPolyteTriangleCorners(result.draw, cluster, visible.triangleIndex, pixel, ndc, visible.depth);
+    }
+
+    MaterialNeighborX = MeshPassPolyteInputs(corners.right, 1u, corners);
+    MaterialNeighborY = MeshPassPolyteInputs(corners.below, 2u, corners);
+    result.varyings = corners.center;
+    MaterialInputs inputs = MeshPassPolyteInputs(corners.center, 0u, corners);
     // 깊이를 읽는 머티리얼과 뒤의 pass가 같은 값을 쓰게 래스터가 남긴 깊이로 둔다.
     inputs.svPosition.z = visible.depth;
     VertexInputFinishMaterialInputs(inputs);

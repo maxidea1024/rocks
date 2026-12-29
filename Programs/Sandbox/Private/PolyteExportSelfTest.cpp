@@ -95,6 +95,8 @@ struct ExportCase {
     const char* name = "";
     // 이전 HZB가 모두 가리고, Post 앞에 더 가까운 깊이가 들어온다.
     bool second = false;
+    // 큰 구 대신 voxel로 줄인 잎 다발을 그린다(10.7절).
+    bool voxels = false;
 };
 
 struct ExportImage {
@@ -142,6 +144,8 @@ private:
     bool AddColorClear(render::RenderGraph& graph, render::GraphTexture texture,
                        const graphics::ClearColor& clear) noexcept;
     bool AddWall(render::RenderGraph& graph, render::GraphTexture depth) noexcept;
+    // code가 그린 것이 voxel의 brick인가다.
+    bool IsVoxel(const ExportImage& image, uint32 code) const noexcept;
     bool AddVisualizations(const render::SceneGpuFrame& frame, const render::PolyteViewInputs& view,
                            const render::PolyteViewOutput& drawn, render::GraphTexture depth,
                            Exported& out) noexcept;
@@ -357,8 +361,13 @@ bool PolyteExportRun::AddVisualizations(const render::SceneGpuFrame& frame,
 bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
                                 Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
-    constexpr uint32 Sections[] = {layout::PolyteSectionPixelAnimation |
-                                   ExportAnimatedBin << layout::PolyteSectionBinShift};
+    // 잎 다발은 섹션이 둘이라 같은 상태를 이어 둔다.
+    constexpr uint32 AnimatedState =
+        layout::PolyteSectionPixelAnimation | ExportAnimatedBin << layout::PolyteSectionBinShift;
+    constexpr uint32 Sections[] = {AnimatedState, AnimatedState};
+    render::PolyteSettings settings = renderer_.Polyte().Settings();
+    // 가까운 다발도 voxel이 되게 한다.
+    settings.maxPixelsPerEdge = drawn.voxels ? 4.0f : settings.maxPixelsPerEdge;
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
     auto groups = UploadNoInstanceValues(graph);
     auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
@@ -394,18 +403,16 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     inputs.sections = sections.Value();
     inputs.depth = render::PolyteExportDepth{depth.Value(), depthFormat, ExportOrigin};
     inputs.previousHzb = drawn.second ? closed.Value() : render::GraphTextureView{};
-    views_.BeginFrame(frame, renderer_.Polyte().Settings());
-    auto main = views_.AddMain(frame, renderer_.Polyte().Settings(), inputs);
+    views_.BeginFrame(frame, settings);
+    auto main = views_.AddMain(frame, settings, inputs);
     if (!test_.Check(main.IsOk() && !main.Value().IsEmpty(), "the main pass is recorded")) {
         return false;
     }
 
-    if (drawn.second && !test_.Check(AddWall(graph, depth.Value()) &&
-                                         views_
-                                             .AddPost(frame, renderer_.Polyte().Settings(), inputs,
-                                                      main.Value(), open.Value())
-                                             .IsOk(),
-                                     "the second pass is recorded")) {
+    if (drawn.second &&
+        !test_.Check(AddWall(graph, depth.Value()) &&
+                         views_.AddPost(frame, settings, inputs, main.Value(), open.Value()).IsOk(),
+                     "the second pass is recorded")) {
         return false;
     }
 
@@ -418,7 +425,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
                     .IsOk(),
             "the velocity export is recorded") &&
         renderer_.AddVisibilityRead(graph, main.Value().visibility, out.words) &&
-        AddVisualizations(frame, inputs, main.Value(), depth.Value(), out);
+        (drawn.voxels || AddVisualizations(frame, inputs, main.Value(), depth.Value(), out));
     const auto handleOf = [](const Result<render::RenderHandle>& exported) noexcept {
         return exported ? exported.Value() : render::RenderHandle{};
     };
@@ -513,6 +520,18 @@ Vec3d PolyteExportRun::VelocityAt(const ExportInstance& instance, int32 x, int32
     return Vec3d((beforeX - ndcX) * 0.5, (beforeY - ndcY) * -0.5, distance / beforeDistance - 1.0);
 }
 
+bool PolyteExportRun::IsVoxel(const ExportImage& image, uint32 code) const noexcept {
+    const usize item = usize{(code >> layout::PolyteVisibilityTriangleBits) - 1};
+    const uint32 place = image.visible[item * layout::PolyteItemWords + 1];
+    const usize header =
+        usize{place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
+        layout::PolytePageHeaderWords +
+        usize{place & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
+    const Span<const uint32> pages = renderer_.Pages();
+    const usize word = header + layout::PolyteClusterVertexWord;
+    return word < pages.Size() && (pages[word] & layout::PolyteVoxels) != 0;
+}
+
 void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image) noexcept {
     const float wall =
         drawn.second ? static_cast<float>(PolyteTestNear / ExportWallDistance) : 0.0f;
@@ -521,6 +540,8 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
     uint32 written = 0;
     uint32 wrongVelocity = 0;
     uint32 hidden = 0;
+    // velocity를 쓴 voxel의 픽셀이다.
+    uint32 voxels = 0;
     double worst = 0.0;
     for (int32 y = 0; y < ExportBufferSize.y; ++y) {
         for (int32 x = 0; x < ExportBufferSize.x; ++x) {
@@ -554,6 +575,7 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
             }
 
             ++written;
+            voxels += IsVoxel(image, code) ? 1u : 0u;
             if (row >= instances_.Size()) {
                 ++wrongVelocity;
                 continue;
@@ -578,9 +600,11 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
         }
     }
 
-    printf("    %s Polyte export %s: %u pixels drawn, %u behind the wall, %u with velocity, wrong "
-           "depth %u, wrong velocity %u, largest velocity error %.6f\n",
-           test_.backend, drawn.name, covered, hidden, written, wrongDepth, wrongVelocity, worst);
+    printf("    %s Polyte export %s: %u pixels drawn, %u behind the wall, %u with velocity (%u "
+           "voxels), wrong depth %u, wrong velocity %u, largest velocity error %.6f\n",
+           test_.backend, drawn.name, covered, hidden, written, voxels, wrongDepth, wrongVelocity,
+           worst);
+    (void)test_.Check(drawn.voxels == (voxels > 0), "only the voxel mesh draws voxels");
     (void)test_.Check(covered > 0 && written > 0 && written < covered - hidden,
                       "some instances write velocity and some do not");
     (void)test_.Check(drawn.second == (hidden > 0), "the wall hides what is behind it");
@@ -640,7 +664,8 @@ void PolyteExportRun::Run(const ExportCase& drawn) noexcept {
     });
     ExportImage image(allocator_);
     ok = ok && Read(exported, image);
-    if (ok) {
+    // voxel의 시각화는 10.8절의 것이다.
+    if (ok && !drawn.voxels) {
         CompareVisualizations(drawn, exported, image);
     }
 
@@ -699,7 +724,26 @@ uint32 RunPolyteExportChecks(const char* name, graphics::Device& device,
         run.Close();
     }
 
-    (void)test.Check(large.IsReleased() && small.IsReleased(),
+    PolyteTestShape leaves(allocator);
+    PolyteTestMesh bundle(allocator);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = true;
+    voxels.level = 1;
+    if (test.Check(leaves.MakeLeaves(3000, 12.0f) && bundle.BuildVoxels(leaves, voxels),
+                   "the voxel mesh is built")) {
+        PolyteExportRun run(test, device, allocator, *set);
+        if (run.Open(*set, bundle, small)) {
+            const ExportCase cases[] = {{"voxels in the first pass", false, true},
+                                        {"voxels in the second pass", true, true}};
+            for (const ExportCase& drawn : cases) {
+                run.Run(drawn);
+            }
+        }
+
+        run.Close();
+    }
+
+    (void)test.Check(large.IsReleased() && small.IsReleased() && bundle.IsReleased(),
                      "the renderer released every source");
     (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
     return test.failures;

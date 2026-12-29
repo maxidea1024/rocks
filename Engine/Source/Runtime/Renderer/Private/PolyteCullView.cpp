@@ -69,6 +69,8 @@ PolyteCullView MakePolyteCullView(const ViewConstants& constants,
     view.nearPlane = constants.nearPlane;
     // 자기 카메라라 상대 위치는 0이다.
     view.cullCameraCount = 1;
+    // 셰이딩이 같은 규칙으로 구한다(BasePass/MeshPassPolyteVoxel.rsh MeshPassPolyteNoiseFrame).
+    view.noiseFrame = constants.temporalAaParams.y > 1.0f ? constants.stateFrameIndex : 0u;
     return view;
 }
 

@@ -623,11 +623,50 @@ Double3 VisibleNormalSample(const Double3& v, double ax, double ay, double u0, d
     return Normalize(Double3{ax * nh.x, ay * nh.y, fmax(0.0, nh.z)});
 }
 
+// 법선 히스토그램의 한 변이다.
+constexpr uint32 NormalBins = 32;
+
+// 칸마다 고른 수를 기대 확률과 견준다(χ²). expected의 합도 1이어야 한다.
+void ReportNormalDistribution(ProbeContext& context, const char* label, Span<const double> expected,
+                              Span<const double> counts, double total) noexcept {
+    // 기대 표본이 적은 칸은 하나로 합친다(χ² 근사 조건).
+    constexpr double MinimumExpected = 20.0;
+    double chi = 0.0;
+    double restExpected = 0.0;
+    double restCount = 0.0;
+    double probabilitySum = 0.0;
+    uint32 degrees = 0;
+    for (usize bin = 0; bin < expected.Size(); ++bin) {
+        probabilitySum += expected[bin];
+        const double e = expected[bin] * total;
+        if (e < MinimumExpected) {
+            restExpected += e;
+            restCount += counts[bin];
+            continue;
+        }
+
+        chi += (counts[bin] - e) * (counts[bin] - e) / e;
+        ++degrees;
+    }
+
+    if (restExpected >= MinimumExpected) {
+        chi += (restCount - restExpected) * (restCount - restExpected) / restExpected;
+        ++degrees;
+    }
+
+    const double critical = ChiSquareCritical(static_cast<double>(degrees - 1));
+    char detail[192];
+    snprintf(detail, sizeof(detail),
+             "%.0f samples, chi-square %.1f in %u bins (critical %.1f), pdf sum over bins %.4f",
+             total, chi, degrees, critical, probabilitySum);
+    ReportProbe(context, label, chi <= critical && fabs(probabilitySum - 1.0) <= IntegralTolerance,
+                detail);
+}
+
 void RunVisibleNormalProbes(ProbeContext& context) noexcept {
     constexpr uint32 BigSide = 1024;
-    constexpr uint32 Bins = 32;
+    constexpr uint32 Bins = NormalBins;
     constexpr uint32 SubSamples = 8;
-    constexpr double MinimumExpected = 20.0;
     const double thetas[3] = {0.2, 1.0, 1.45};
     const double alphas[3][2] = {{0.3, 0.3}, {0.5, 0.15}, {0.08, 0.08}};
     char label[96];
@@ -680,39 +719,9 @@ void RunVisibleNormalProbes(ProbeContext& context) noexcept {
                 const uint32 bx = phi >= 1.0 ? Bins - 1 : static_cast<uint32>(phi * Bins);
                 counts[by * Bins + bx] += 1.0;
             });
-        // 기대 표본이 적은 칸은 하나로 합친다(χ² 근사 조건).
-        const double total = static_cast<double>(CaseCount(sample));
-        double chi = 0.0;
-        double restExpected = 0.0;
-        double restCount = 0.0;
-        double probabilitySum = 0.0;
-        uint32 degrees = 0;
-        for (uint32 bin = 0; bin < Bins * Bins; ++bin) {
-            probabilitySum += expected[bin];
-            const double e = expected[bin] * total;
-            if (e < MinimumExpected) {
-                restExpected += e;
-                restCount += counts[bin];
-                continue;
-            }
-
-            chi += (counts[bin] - e) * (counts[bin] - e) / e;
-            ++degrees;
-        }
-
-        if (restExpected >= MinimumExpected) {
-            chi += (restCount - restExpected) * (restCount - restExpected) / restExpected;
-            ++degrees;
-        }
-
-        const double critical = ChiSquareCritical(static_cast<double>(degrees - 1));
-        char detail[192];
-        snprintf(detail, sizeof(detail),
-                 "2^20 samples, chi-square %.1f in %u bins (critical %.1f), pdf sum over bins %.4f",
-                 chi, degrees, critical, probabilitySum);
         snprintf(label, sizeof(label), "SampleWarping.VisibleNormalDistribution[%u]", index);
-        ReportProbe(context, label,
-                    chi <= critical && fabs(probabilitySum - 1.0) <= IntegralTolerance, detail);
+        ReportNormalDistribution(context, label, expected, counts,
+                                 static_cast<double>(CaseCount(sample)));
 
         // GPU pdf(D·G1는 MicrofacetTerms)의 반구 적분 = 1.
         constexpr uint32 PdfWidth = 256;
@@ -734,12 +743,115 @@ void RunVisibleNormalProbes(ProbeContext& context) noexcept {
                 }
             }
 
+            char detail[192];
             snprintf(detail, sizeof(detail),
                      "integral of the GPU pdf over the hemisphere %.4f (limit 1 +- %.2f)", integral,
                      IntegralTolerance);
             snprintf(label, sizeof(label), "SampleWarping.GgxVisibleNormalPdf[%u]", index);
             ReportProbe(context, label, fabs(integral - 1.0) <= IntegralTolerance, detail);
         }
+    }
+}
+
+// SGGX에서 보이는 법선 n의 pdf다(Heitz 외 2015 식 2와 10). a는 고윳값의 제곱근이다.
+double SggxVisiblePdf(const Double3& v, const Double3& a, const Double3& n) noexcept {
+    const double x = n.x / a.x;
+    const double y = n.y / a.y;
+    const double z = n.z / a.z;
+    const double squared = x * x + y * y + z * z;
+    const Double3 stretched{a.x * v.x, a.y * v.y, a.z * v.z};
+    const double projected = sqrt(Dot(stretched, stretched));
+    return fmax(Dot(v, n), 0.0) / (Pi * a.x * a.y * a.z * squared * squared * projected);
+}
+
+// SampleSggxVisibleNormal의 배정밀도 기준이다.
+Double3 SggxVisibleSample(const Double3& v, const Double3& a, double u0, double u1) noexcept {
+    const Double3 w = Normalize(Double3{a.x * v.x, a.y * v.y, a.z * v.z});
+    const double sign = signbit(w.z) ? -1.0 : 1.0;
+    const double scale = -1.0 / (sign + w.z);
+    const double cross = w.x * w.y * scale;
+    const Double3 tangent{1.0 + sign * w.x * w.x * scale, sign * cross, -sign * w.x};
+    const Double3 bitangent{cross, sign + w.y * w.y * scale, -w.y};
+    // 동심원 사상(EngineShaderReferenceSampling.cpp SampleReference와 같은 식)이다.
+    const double x = 2.0 * u0 - 1.0;
+    const double y = 2.0 * u1 - 1.0;
+    const bool wide = fabs(x) > fabs(y);
+    const double radius = wide ? x : y;
+    const double phi =
+        wide ? Pi * 0.25 * (y / x) : Pi * 0.5 - Pi * 0.25 * (x / (y == 0.0 ? 1.0 : y));
+    const Double3 disk{radius * cos(phi), radius * sin(phi), 0.0};
+    const double height = fmax(sqrt(fmax(1.0 - radius * radius, 0.0)), 1.0e-4);
+    const Double3 n = Add(Add(Scale(tangent, disk.x), Scale(bitangent, disk.y)), Scale(w, height));
+    return Normalize(Double3{a.x * n.x, a.y * n.y, a.z * n.z});
+}
+
+// Polyte voxel의 법선 분포다(Docs/Design/Polyte 10.7절): 평평한 잎, 고른 분포, 줄기.
+void RunSggxProbes(ProbeContext& context) noexcept {
+    constexpr uint32 BigSide = 1024;
+    constexpr uint32 SubSamples = 8;
+    constexpr uint32 Fine = NormalBins * SubSamples;
+    const double thetas[] = {0.2, 1.0, 1.5, 1.0};
+    const float axes[][3] = {
+        {0.3f, 0.3f, 1.0f}, {1.0f, 1.0f, 1.0f}, {0.25f, 0.25f, 1.0f}, {1.0f, 1.0f, 0.2f}};
+    char label[96];
+    for (uint32 index = 0; index < 4; ++index) {
+        const Double3 direction = Normalize(
+            Double3{sin(thetas[index]) * 0.8, sin(thetas[index]) * 0.6, cos(thetas[index])});
+        ProbeRequest sample = MakeProbeRequest(ProbeSggxSample, 0, BigSide, BigSide);
+        sample.values[0] = static_cast<float>(direction.x);
+        sample.values[1] = static_cast<float>(direction.y);
+        sample.values[2] = static_cast<float>(direction.z);
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            sample.values[4 + axis] = axes[index][axis];
+        }
+
+        const Double3 v{sample.values[0], sample.values[1], sample.values[2]};
+        const Double3 a{axes[index][0], axes[index][1], axes[index][2]};
+        // 구 전체를 cos θ와 φ로 고르게 나눈다.
+        double expected[NormalBins * NormalBins] = {};
+        for (uint32 y = 0; y < Fine; ++y) {
+            const double z = 1.0 - 2.0 * (y + 0.5) / Fine;
+            const double side = sqrt(1.0 - z * z);
+            for (uint32 x = 0; x < Fine; ++x) {
+                const double phi = 2.0 * Pi * (x + 0.5) / Fine;
+                const Double3 n{side * cos(phi), side * sin(phi), z};
+                expected[y / SubSamples * NormalBins + x / SubSamples] +=
+                    SggxVisiblePdf(v, a, n) * 4.0 * Pi / (Fine * Fine);
+            }
+        }
+
+        // 축의 비만큼 각의 오차가 커진다.
+        const double spread = fmax(a.x, fmax(a.y, a.z)) / fmin(a.x, fmin(a.y, a.z));
+        double counts[NormalBins * NormalBins] = {};
+        uint32 behind = 0;
+        snprintf(label, sizeof(label), "SampleWarping.SampleSggxVisibleNormal[%u]", index);
+        CheckFloatProbe(
+            context, label, sample, UniformTolerance(4.0 * SpecTrigAbsolute * spread, 0.0),
+            [&](uint32 c, const float* gpu, ProbeExpectation& e) {
+                const Double3 n = SggxVisibleSample(v, a, ProbeUnit(c, 0, 0), ProbeUnit(c, 1, 0));
+                e.value[0] = n.x;
+                e.value[1] = n.y;
+                e.value[2] = n.z;
+                e.mask = 0x7u;
+                const Double3 drawn{gpu[0], gpu[1], gpu[2]};
+                // 단위 벡터를 float로 적은 만큼은 넘을 수 있다.
+                behind += Dot(drawn, v) >= -1.0e-6 ? 0u : 1u;
+                double phi = atan2(drawn.y, drawn.x) / (2.0 * Pi);
+                phi -= floor(phi);
+                const double height = fmax((1.0 - drawn.z) * 0.5, 0.0);
+                const uint32 y =
+                    height >= 1.0 ? NormalBins - 1 : static_cast<uint32>(height * NormalBins);
+                const uint32 x =
+                    phi >= 1.0 ? NormalBins - 1 : static_cast<uint32>(phi * NormalBins);
+                counts[y * NormalBins + x] += 1.0;
+            });
+        snprintf(label, sizeof(label), "SampleWarping.SggxVisibleNormalDistribution[%u]", index);
+        ReportNormalDistribution(context, label, expected, counts,
+                                 static_cast<double>(CaseCount(sample)));
+        char detail[96];
+        snprintf(detail, sizeof(detail), "%u normals face away from the viewer", behind);
+        snprintf(label, sizeof(label), "SampleWarping.SggxNormalsFaceTheViewer[%u]", index);
+        ReportProbe(context, label, behind == 0, detail);
     }
 }
 
@@ -751,6 +863,7 @@ void RunShadingProbes(ProbeContext& context) noexcept {
     RunEnvironmentProbes(context);
     RunSurfaceProbes(context);
     RunVisibleNormalProbes(context);
+    RunSggxProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

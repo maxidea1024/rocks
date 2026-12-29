@@ -24,6 +24,8 @@ static const uint PolyteBrickMaxSteps = 10u;
 // brick을 지나는 구간의 양 끝을 이만큼(voxel) 줄인다. 상자 면 위의 점은 반올림으로 밖의 칸이 될 수 있다.
 static const float PolyteBrickMargin = 0.04;
 static const float PolyteBrickFar = 1.0e30;
+// 저장한 비율이 뜻하는 가장 큰 값이다(C++ PolyteSggx의 MaxRoughness).
+static const float PolyteMaxVoxelRoughness = 1.0e4;
 
 // cluster의 voxel이 함께 쓰는 값이다.
 struct PolyteVoxelCluster {
@@ -31,6 +33,8 @@ struct PolyteVoxelCluster {
     float size;
     // 거짓이면 모든 칸이 다 가린다.
     bool hasCoverage;
+    // 거짓이면 정점 법선이 그대로 voxel의 법선이다.
+    bool hasRoughness;
     PolyteAttributeLayout attributes;
 };
 
@@ -90,7 +94,9 @@ PolyteVoxelCluster LoadPolyteVoxelCluster(ByteAddressBuffer pages, uint place, P
         cluster.page + (PolytePageHeaderWords + (place & PolytePlaceClusterBits) * PolyteClusterWords) * 4u;
     PolyteVoxelCluster voxels;
     voxels.size = asfloat(pages.Load(cluster.page + cluster.positionPlace * 4u));
-    voxels.hasCoverage = (pages.Load(header + PolyteClusterVertexWord * 4u) & PolyteVoxelCoverage) != 0u;
+    const uint shape = pages.Load(header + PolyteClusterVertexWord * 4u);
+    voxels.hasCoverage = (shape & PolyteVoxelCoverage) != 0u;
+    voxels.hasRoughness = (shape & PolyteVoxelRoughness) != 0u;
     voxels.attributes = LoadPolyteAttributeLayout(pages, place);
     return voxels;
 }
@@ -122,6 +128,16 @@ uint PolyteCellVoxel(PolyteBrick brick, uint cell) {
     const uint count = cell < 32u ? countbits(brick.mask.x & before)
                                   : countbits(brick.mask.x) + countbits(brick.mask.y & before);
     return brick.firstVoxel + count;
+}
+
+// 법선이 흩어진 모양의 비율이다(10.3.5절, C++ DecodeSggxRoughness). 0에 가까우면 축 둘레에 모였고, 크면 축에 수직으로
+// 흩어졌다. hasRoughness가 거짓인 cluster에서는 부르지 않는다. 가림 앞에 있다.
+float LoadPolyteVoxelRoughness(ByteAddressBuffer pages, PolyteVoxelCluster voxels, uint voxel) {
+    const uint tail = voxels.hasCoverage ? 2u : 1u;
+    uint bit = (voxel + 1u) * voxels.attributes.stride - tail * PolyteVoxelShapeBits;
+    const float stored =
+        float(TakePolyteAttributeBits(pages, voxels.attributes, bit, PolyteVoxelShapeBits)) * (1.0 / 255.0);
+    return stored <= 0.5 ? 2.0 * stored : 0.5 / max(1.0 - stored, 0.5 / PolyteMaxVoxelRoughness);
 }
 
 // voxel이 가리는 비율이다(255가 전부). 속성의 끝에 있다.
@@ -188,6 +204,19 @@ PolyteBrickPlacement PlacePolyteBrick(PolyteBrick brick, float voxelSize, Polyte
     }
 
     return placement;
+}
+
+// 목록의 cluster에 든 brick을 인스턴스 local에 놓는다. row는 GPU Scene 행, bones는 PolyteSkinPose의 값(0이면 움직이지
+// 않는다), previous는 이전 프레임의 곡선을 쓰는가다.
+PolyteBrickPlacement LoadPolyteBrickPlacement(ByteAddressBuffer pages, Buffer<float4> skin, PolyteCluster cluster,
+                                              PolyteBrick brick, uint index, float voxelSize, uint row, uint bones,
+                                              bool previous) {
+    PolyteSkinMatrix bone = (PolyteSkinMatrix)0;
+    if (bones != 0u) {
+        bone = LoadPolyteSkinMatrix(pages, skin, cluster, index, bones);
+    }
+
+    return PlacePolyteBrick(brick, voxelSize, LoadPolyteDeform(row, previous), bones != 0u, bone);
 }
 
 PolyteBrickFrame ProjectPolyteBrick(PolyteBrickPlacement placement, PolyteTransform transform,

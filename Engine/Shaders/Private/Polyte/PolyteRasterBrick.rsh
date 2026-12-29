@@ -38,14 +38,8 @@ uint LoadPolyteNoiseFrame(uint view) {
 PolyteBrickFrame LoadPolyteBrickFrame(PolyteDrawCluster draw, PolyteCluster cluster, PolyteBrick brick, uint index,
                                       float voxelSize, PolyteBrickProjection projection) {
     const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
-    const bool moves = pose.current != 0u;
-    PolyteSkinMatrix bone = (PolyteSkinMatrix)0;
-    if (moves) {
-        bone = LoadPolyteSkinMatrix(polytePages, polyteSkin, cluster, index, pose.current);
-    }
-
-    const PolyteBrickPlacement placement =
-        PlacePolyteBrick(brick, voxelSize, LoadPolyteDeform(draw.row, false), moves, bone);
+    const PolyteBrickPlacement placement = LoadPolyteBrickPlacement(polytePages, polyteSkin, cluster, brick, index,
+                                                                    voxelSize, draw.row, pose.current, false);
     return ProjectPolyteBrick(placement, LoadPolyteTransform(draw), projection);
 }
 

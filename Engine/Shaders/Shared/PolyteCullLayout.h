@@ -40,6 +40,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteViewProjection = 15u;
 // HZB의 mip 수, 이전 HZB의 mip 수, 그리기 거리를 재는 카메라 수(0이면 재지 않는다), voxel이 가리는 잡음의
 // 프레임이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewMips = 16u;
+// 그 프레임이 처음으로 돌아가는 수다. 셰이딩도 같은 프레임을 쓴다(BasePass/MeshPassPolyteVoxel.rsh).
+ROCKS_POLYTE_CULL_CONSTANT PolyteNoiseFrameCount = 1024u;
 // 그 카메라들의 위치다(현재 카메라에 상대적인 world, xyz).
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewCullCameras = 17u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewCullCameraLimit = 4u;

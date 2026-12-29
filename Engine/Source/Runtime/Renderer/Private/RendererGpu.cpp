@@ -11641,12 +11641,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto preparePolyteTiles = [&]() noexcept -> const polyte_bins::TilePassInputs* {
             if (!polyteTilesMade) {
                 polyteTilesMade = true;
-                const auto made =
-                    polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
-                                                 polyteTilePass.bins, view.view.bufferSize);
-                if (made) {
+                const auto make = [&]() noexcept -> Result<void> {
+                    // 머티리얼 문맥이 있으면 늘 있다.
+                    if (systemTextures_.blueNoise.IsNull()) {
+                        return Result<void>::Failure(ErrorCode::NotReady);
+                    }
+
+                    const auto blueNoise = ImportTextureOnce(
+                        device, handles, graph, importedTextures, systemTextures_.blueNoise);
+                    if (!blueNoise) {
+                        return Result<void>::Failure(blueNoise.Error());
+                    }
+
+                    const auto made =
+                        polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
+                                                     polyteTilePass.bins, view.view.bufferSize);
+                    if (!made) {
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    polyteTilePass.blueNoise = blueNoise.Value();
                     polyteTiles = made.Value();
-                } else {
+                    return Result<void>::Success();
+                };
+                if (const auto made = make(); !made) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(made.Error()));
                 }
             }

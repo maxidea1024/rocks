@@ -78,7 +78,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 
 셰이딩 pass가 하지 않는 일이 둘 있다. Masked의 버림은 래스터가 이미 했으므로 다시 버리지 않는다. pixel depth offset도 래스터가 옮긴 깊이를 남겼으므로 `SV_Depth`를 내지 않는다. 이 pass의 깊이 대상은 머티리얼 깊이라 내면 bin 시험이 깨진다.
 
-**자원.** visibility buffer와 page는 메시 pass의 공용 파라미터가 아니라 `PolyteSurfaceParameters`로 따로 바인딩한다(PYD29). 이름 있는 버퍼 자리 가운데 정적 메시가 쓰지 않는 넷(skin, morph, cloth, 지형)을 page, 보이는 cluster 목록, bin 상태, 타일 목록이 다시 쓴다. Vulkan의 raw 버퍼 상한(셰이더마다 넷) 안에서 픽셀 셰이더와 정점 셰이더가 둘씩 쓴다. GPU 머티리얼은 보통 pass와 Polyte pass의 자원 표를 하나씩 가진다.
+**자원.** visibility buffer와 page는 메시 pass의 공용 파라미터가 아니라 `PolyteSurfaceParameters`로 따로 바인딩한다(PYD29). 이름 있는 버퍼 자리 가운데 정적 메시가 쓰지 않는 넷(skin, morph, cloth, 지형)을 page, 보이는 cluster 목록, bin 상태, 타일 목록이 다시 쓴다. Vulkan의 raw 버퍼 상한(셰이더마다 넷) 안에서 픽셀 셰이더와 정점 셰이더가 둘씩 쓴다. 섹션 표(`polyteSections`)와 blue noise(`polyteBlueNoise`)는 voxel(10.7절)이 UV 밀도와 법선 표본에 쓴다. GPU 머티리얼은 보통 pass와 Polyte pass의 자원 표를 하나씩 가진다.
 
 이웃 픽셀의 법선과 반사 벡터는 노멀맵을 다시 읽지 않는다. 정점 법선의 변화를 이 픽셀의 최종 법선에 더해 편다. 이 값은 텍스처 좌표가 반사 벡터나 픽셀 법선에서 나온 때(예: 반사 벡터로 cube 읽기)의 mip을 정하는 데만 쓰인다.
 

@@ -81,16 +81,6 @@ bool IsMeshPassPolyteFlipped(GpuSceneInstance instance) {
 }
 
 #if MESH_PASS_POLYTE_DISPLACED
-// 섹션의 UV 채널마다 UV 1이 덮는 길이(인스턴스 배율 1의 cm)다. 모르면 0이다(Shared/PolyteVisibilityLayout.h).
-float4 MeshPassPolyteUvDensities(uint row, uint section) {
-    const uint start =
-        (uint)sceneResources_instanceData[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].w;
-    const uint first = start - 1u - PolyteSectionDensityWords * (section + 1u);
-    const uint2 words = uint2(polyteSections[first], polyteSections[first + 1u]);
-    return float4(f16tof32(words.x & 0xFFFFu), f16tof32(words.x >> 16u), f16tof32(words.y & 0xFFFFu),
-                  f16tof32(words.y >> 16u));
-}
-
 // UV를 채널마다 shifts만큼 u나 v로 옮긴 이웃 자리의 머티리얼 입력이다.
 MaterialInputs MeshPassPolyteDisplacementInputs(VertexInputVaryings vertex, float4 shifts, bool alongU, uint corner) {
     const float4 first = alongU ? float4(shifts.x, 0.0, shifts.y, 0.0) : float4(0.0, shifts.x, 0.0, shifts.y);

@@ -5,6 +5,7 @@
 #include <Core/Math/IntVector.h>
 #include <Renderer/PolyteSettings.h>
 #include <ShaderCore/ShaderParameterTypes.h>
+#include <Shared/PolyteCullLayout.h>
 
 // Polyte culling이 읽는 view 하나와 그 표의 행이다(Docs/Design/Polyte 5.2절, 배치는
 // Shared/PolyteCullLayout.h).
@@ -43,7 +44,7 @@ enum class PolyteRasterMode : uint8 {
 };
 
 // PolyteCullView::noiseFrame이 처음으로 돌아가는 프레임 수다.
-inline constexpr uint32 PolyteNoiseFrames = 1024;
+inline constexpr uint32 PolyteNoiseFrames = polyte_layout::PolyteNoiseFrameCount;
 
 // 인스턴스의 그리기 거리를 재는 카메라 수의 상한이다(MaxShadowCullCameras와 같다).
 inline constexpr usize PolyteCullCameraCount = 4;
@@ -73,7 +74,8 @@ struct PolyteCullView {
 };
 
 // 장면 view의 상수가 정한 카메라로 view를 만든다. forward는 보는 방향(단위 길이), size는 그리는
-// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 이 카메라에서 잰다.
+// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 이 카메라에서 잰다. 잡음은 상수의
+// temporal AA 표본 수가 1보다 클 때만 프레임마다 바뀐다.
 //
 // 사용 예: views.TryPushBack(MakePolyteCullView(constants, forward, renderSize));
 ROCKS_RENDERER_API PolyteCullView MakePolyteCullView(const ViewConstants& constants,

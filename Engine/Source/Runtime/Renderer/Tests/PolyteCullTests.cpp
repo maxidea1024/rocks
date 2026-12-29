@@ -98,6 +98,20 @@ TEST(PolyteCullView_MeasuresFromItsCamera) {
     CHECK(MakePolyteCullView(constants, forward, CullViewSize).cullCameraCount == 1);
 }
 
+// voxel의 잡음은 temporal AA가 프레임을 섞을 때만 움직인다.
+TEST(PolyteCullView_NoiseFollowsTemporalAntiAliasing) {
+    ViewConstants constants;
+    const shader::ShaderFloat3 forward{1.0f, 0.0f, 0.0f};
+    constants.viewToClip = MakeCullView(Vec3(0.0f, 0.0f, 0.0f)).current.viewToClip;
+    constants.stateFrameIndex = PolyteNoiseFrames + 7;
+    CHECK(MakePolyteCullView(constants, forward, CullViewSize).noiseFrame == 0);
+    constants.temporalAaParams = {3.0f, 8.0f, 0.0f, 0.0f};
+    const PolyteCullView view = MakePolyteCullView(constants, forward, CullViewSize);
+    shader::ShaderFloat4 rows[PolyteCullViewRows];
+    EncodePolyteCullView(view, PolyteSettings{}, rows);
+    CHECK(rows[polyte_layout::PolyteViewMips].w == 7.0f);
+}
+
 TEST(PolyteCullView_FlagsFollowTheProjection) {
     const auto flags = [](const PolyteCullView& view) {
         shader::ShaderFloat4 rows[PolyteCullViewRows];
