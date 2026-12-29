@@ -151,6 +151,15 @@ usize NetInterest::ConnectionBytes(uint32 number) const noexcept {
            connection->leftAt.Capacity() * sizeof(uint16) + connection->distance.Capacity();
 }
 
+usize NetInterest::ObjectBytes() const noexcept {
+    const usize listed = stale_.Capacity() + changed_.Capacity() + must_.Capacity() +
+                         hurry_.Capacity() + ungrouped_.Capacity() + inherited_.Capacity() +
+                         newRoots_.Capacity() + instant_.Capacity() + wantedRoots_.Capacity();
+    return objects_.Capacity() * sizeof(Object) + dependencies_.Capacity() * sizeof(Dependency) +
+           (cellObjects_.Capacity() + wanted_.Capacity()) * sizeof(uint64) +
+           listed * sizeof(uint32) + grid_.MemoryBytes();
+}
+
 void NetInterest::RemoveConnection(uint32 number) noexcept {
     Connection* connection = ConnectionOf(number);
     if (connection == nullptr) {

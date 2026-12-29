@@ -1,21 +1,19 @@
 #include "NetLoadServer.h"
 
+#include "NetLoadField.h"
+
 #include <Config/Config.module.generated.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
-#include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
-#include <Gameplay/PlayerController.generated.h>
-#include <Gameplay/PlayerController.h>
 #include <Input/InputSettings.h>
+#include <NetBase/NetMemory.h>
 #include <NetDiagnostics/NetDiagnostics.h>
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetInstanceSubsystem.h>
-#include <NetGame/NetPlayer.generated.h>
-#include <NetGame/NetPlayer.h>
 #include <NetLoad/NetLoad.module.generated.h>
 #include <NetLoad/NetLoadActors.generated.h>
 #include <NetSession/NetSessionSettings.h>
@@ -27,13 +25,8 @@
 namespace rocks::net {
 namespace {
 
-// 게임 객체가 NetHost에 줄 값을 찾는 곳이다. 서버가 하나뿐이라 하나면 된다.
-struct ActiveLoadServer {
-    NetMemoryNetwork* network = nullptr;
-    NetAuthProvider* auth = nullptr;
-};
-
-constinit ActiveLoadServer activeLoadServer;
+// 게임 객체가 서버를 찾는 곳이다. 서버가 하나뿐이라 하나면 된다.
+constinit NetLoadServer* activeLoadServer = nullptr;
 
 class NetLoadDirector final : public GameDirector {
     ROCKS_NATIVE_TYPE(NetLoadDirector, GameDirector, 0x6d1f03a9c27e4b58ull, 0x91b0e47d5c3a286full)
@@ -41,6 +34,11 @@ class NetLoadDirector final : public GameDirector {
 public:
     explicit NetLoadDirector(Allocator& allocator) noexcept : GameDirector(allocator) {
         defaultPawnType = ObjectTypeIdOf<NetLoadPawn>();
+    }
+
+    // 원점에서 시작했다가 다음 tick에 제자리로 가면 원점의 객체가 들었다 나간다.
+    Result<ObjectHandle> SpawnDefaultPawnFor(ObjectHandle, ObjectHandle) noexcept override {
+        return activeLoadServer->TrySpawnPawn(GetWorld());
     }
 };
 
@@ -53,12 +51,7 @@ public:
 
 protected:
     Result<void> OnPostInit() noexcept override {
-        NetHostDesc desc;
-        desc.auth = activeLoadServer.auth;
-        desc.memoryNetwork = activeLoadServer.network;
-        // 쿠킹한 콘텐츠가 없다. 봇은 이 값을 세션에서 읽어 그대로 낸다.
-        desc.contentHash.bytes[0] = 1;
-        return GetSubsystem<NetInstanceSubsystem>()->Host().TryConfigure(Move(desc));
+        return activeLoadServer->TryConfigureHost(GetSubsystem<NetInstanceSubsystem>()->Host());
     }
 };
 
@@ -97,8 +90,8 @@ NetLoadServer::~NetLoadServer() noexcept {
     engine_.Reset();
     client_.Reset();
     settings_.Reset();
-    if (activeLoadServer.network == &network_) {
-        activeLoadServer = {};
+    if (activeLoadServer == this) {
+        activeLoadServer = nullptr;
     }
 
     // 만들다 만 것도 닫을 수 있다. 더 할 일이 없으므로 결과는 보지 않는다.
@@ -179,6 +172,11 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
         }
     }
 
+    // 메모리의 합격선은 캡처 ring을 빼고 본다(11.4절).
+    if (auto set = SetNumber("net.capture.ring_bytes", 0); !set) {
+        return set;
+    }
+
     if (auto set = Set("net.server.allow_unverified_players", "true"); !set) {
         return set;
     }
@@ -192,16 +190,26 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
     return settings_->Sync();
 }
 
-Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& desc) noexcept {
-    if (activeLoadServer.network != nullptr) {
+Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& desc,
+                                     const NetLoadField& field) noexcept {
+    if (activeLoadServer != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (auto ready = network_.TryInitialize({}); !ready) {
-        return ready;
+    {
+        // 가상 망의 대기열이 자라는 것은 서버의 할당이 아니다.
+        const ScopedNetAllocatorOverride scope(allocator_);
+        if (auto ready = network_.TryInitialize({}); !ready) {
+            return ready;
+        }
     }
 
-    activeLoadServer = {&network_, &auth_};
+    if (auto reserved = pawns_.TryReserve(desc.connections); !reserved) {
+        return reserved;
+    }
+
+    field_ = &field;
+    activeLoadServer = this;
     if (auto ready = TryPrepareSettings(desc); !ready) {
         return ready;
     }
@@ -261,18 +269,25 @@ NetHost& NetLoadServer::Host() noexcept {
     return *host;
 }
 
-ObjectHandle NetLoadServer::PawnOf(uint32 player) noexcept {
-    ObjectHandle controller;
-    (void)client_->WithInstance([&](GameInstance& game) noexcept {
-        const ObjectHandle handle =
-            game.GetSubsystem<NetInstanceSubsystem>()->Host().PlayerAt(player);
-        (void)game.WithPlayer<NetPlayer>(handle, [&](NetPlayer& value) noexcept {
-            controller = value.PlayerControllerHandle();
-        });
-    });
-    auto pawn = CurrentWorld().With<PlayerController>(
-        controller, [](PlayerController& value) noexcept { return value.PawnHandle(); });
-    return pawn ? pawn.Value() : ObjectHandle{};
+Result<ObjectHandle> NetLoadServer::TrySpawnPawn(World& world) noexcept {
+    const Vec3d place = field_->PlayerPlace(static_cast<uint32>(pawns_.Size()));
+    auto made = world.SpawnActor<NetLoadPawn>(
+        SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One())));
+    if (made) {
+        // 자리는 미리 잡았다.
+        (void)pawns_.TryPushBack(made.Value());
+    }
+
+    return made;
+}
+
+Result<void> NetLoadServer::TryConfigureHost(NetHost& host) noexcept {
+    NetHostDesc desc;
+    desc.auth = &auth_;
+    desc.memoryNetwork = &network_;
+    // 쿠킹한 콘텐츠가 없다. 봇은 이 값을 세션에서 읽어 그대로 낸다.
+    desc.contentHash.bytes[0] = 1;
+    return host.TryConfigure(Move(desc));
 }
 
 } // namespace rocks::net

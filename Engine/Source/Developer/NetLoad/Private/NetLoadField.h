@@ -22,7 +22,7 @@ public:
 
     // 재기 전부터 있을 Actor를 모두 만든다. 오류: World의 것, OutOfMemory.
     Result<void> TryFill(NetLoadServer& server) noexcept;
-    // 걷는 것과 접속자의 Pawn을 이 tick의 자리로 옮긴다.
+    // 걷는 것과 접속자의 Pawn을 이 tick의 자리로 옮긴다. tick은 하나씩 는다.
     Result<void> Move(NetLoadServer& server, uint32 tick) noexcept;
 
     Result<void> TrySpawnBurst(NetLoadServer& server) noexcept;
@@ -31,7 +31,11 @@ public:
     // Pawn의 소유자에게 RPC 하나를 보낸다. 아직 없는 Pawn이면 아무것도 하지 않는다.
     void CallPawn(World& world, ObjectHandle pawn, uint32 number, bool reliable) noexcept;
 
-    // 맵의 한 변(cm)이다. 접속자 하나의 둘레에 걷는 것 desc.neighbors개가 들게 정한다.
+    // 접속자가 지금의 tick에 있을 자리다. player는 시작한 차례다.
+    Vec3d PlayerPlace(uint32 player) const noexcept;
+
+    // 맵의 한 변(cm)이다. desc가 정하지 않았으면 맵의 가장자리에서 먼 접속자의 둘레에 걷는 것
+    // desc.neighbors개가 들게 한다. 가장자리에서는 그보다 적다.
     double Side() const noexcept {
         return side_;
     }
@@ -55,6 +59,7 @@ private:
     // 서버의 네트워크 할당기와 섞이지 않게 따로 둔다.
     SystemAllocator allocator_;
     double side_ = 0.0;
+    uint32 tick_ = 0;
     double tickSeconds_ = 0.0;
     static constexpr uint32 TitleCount = 64;
     Name titles_[TitleCount];

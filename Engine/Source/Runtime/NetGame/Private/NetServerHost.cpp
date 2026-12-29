@@ -347,6 +347,8 @@ void NetServerHost::CloseWorld(GameInstance& game, World& world) noexcept {
     const Engine& engine = game.GetEngine();
     const bool ending = engine.State() != EngineState::Running || engine.IsExitRequested();
     session_.CloseAll(ending ? NetCloseReason::ServerShutdown : NetCloseReason::Travel);
+    // 되풀이해 보내는 것은 새 tick이 아니다. 지금이나 다음 tick의 것에 함께 든다.
+    const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendFinish);
     for (uint32 index = 0; index < CloseSendCount && listening_; ++index) {
         Send();
     }

@@ -679,6 +679,46 @@ TEST(NetGame_PublishesStageTimes) {
     CHECK(host.Distribution(StatTickStageMs[0]).Count() == whole.Count());
 }
 
+// 단계의 이름이 제 일에 붙어 있다. 합은 이름이 틀려도 맞으므로 차례를 따로 본다.
+TEST(NetGame_StagesFollowTheTick) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    NetStageClock& stages = table.Host().ServerSession()->Endpoint().Stages();
+    Array<NetStage> trace(NetAllocator());
+    stages.SetTrace(&trace);
+    table.Run(1);
+    stages.SetTrace(nullptr);
+    // 받은 뒤에는 접속의 답을 모아 소켓에 쓴다.
+    constexpr NetStage Expected[] = {
+        NetStage::ReceiveProcess, NetStage::ReceiveSocket,  NetStage::ReceiveProcess,
+        NetStage::SendFlush,      NetStage::ReceiveProcess, NetStage::SendPrepare,
+        NetStage::SendCapture,    NetStage::SendApply,      NetStage::SendJudge,
+        NetStage::SendApply,      NetStage::SendWrite,      NetStage::SendFlush,
+        NetStage::SendWrite,      NetStage::SendFinish,
+    };
+    REQUIRE(trace.Size() == sizeof(Expected) / sizeof(Expected[0]));
+    for (usize index = 0; index < trace.Size(); ++index) {
+        CHECK(trace[index] == Expected[index]);
+    }
+}
+
+// World를 닫으며 되풀이해 보내는 것은 tick으로 세지 않는다.
+TEST(NetGame_ClosingAWorldIsNotATick) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
+    const NetStatBlock& host = endpoint.Stats().Host();
+    const uint64 ticks = host.Distribution(StatTickNetworkMs).Count();
+    REQUIRE(table.Open("Arena"));
+    table.Run(3);
+    CHECK(host.Distribution(StatTickNetworkMs).Count() == ticks + 3);
+    CHECK(!endpoint.Stages().IsRunning());
+}
+
 // 접속자가 들어오는 tick에는 할당이 있고, 연결의 표는 접속자마다 같은 크기만큼 늘어난다. 진단
 // 단계를 낮추면 세지 않는다.
 TEST(NetGame_PublishesMemoryAndAllocations) {

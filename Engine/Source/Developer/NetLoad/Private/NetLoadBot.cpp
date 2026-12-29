@@ -6,6 +6,7 @@
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetSession/NetSessionServer.h>
 #include <NetSocket/NetConditionSimulator.h>
+#include <NetSocket/NetSocketStats.h>
 
 namespace rocks::net {
 
@@ -52,6 +53,10 @@ Result<void> NetLoadBot::Step(NetTick tick) noexcept {
 
     auto sent = session_.Send(tick);
     return sent ? Result<void>::Success() : Result<void>::Failure(sent.Error());
+}
+
+uint64 NetLoadBot::DroppedDatagrams() noexcept {
+    return session_.Endpoint().LaneStats().Total(StatSocketSimDropped);
 }
 
 void NetLoadBot::OnJoinAccepted(const NetJoinAccepted& accepted) noexcept {

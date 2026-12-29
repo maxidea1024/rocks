@@ -122,6 +122,10 @@ public:
         }
     }
 
+    usize MemoryBytes() const noexcept {
+        return entries_.Capacity() * sizeof(Entry) + heads_.Capacity() * sizeof(uint32);
+    }
+
 private:
     static constexpr uint8 Everywhere = LayerCount;
     static constexpr uint8 Absent = LayerCount + 1;

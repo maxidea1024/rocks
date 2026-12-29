@@ -1660,6 +1660,20 @@ NetReplicationMemory NetServerReplication::Memory() const noexcept {
     return used;
 }
 
+usize NetServerReplication::ObjectBytes() const noexcept {
+    const usize numbers = indexOf_.Capacity() + touched_.Capacity() + switching_.Capacity() +
+                          untouchedCandidates_.Capacity();
+    usize bytes = slots_.Capacity() * sizeof(Slot) + customs_.Capacity() * sizeof(uint64) +
+                  numbers * sizeof(uint32) + interest_.ObjectBytes();
+    for (const Slot& slot : slots_) {
+        bytes += slot.parts.Capacity() * sizeof(NetObjectPart);
+        bytes += slot.options ? sizeof(SlotOptions) : 0;
+        bytes += slot.origin ? sizeof(NetKeptOrigin) : 0;
+    }
+
+    return bytes;
+}
+
 Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept {
     RequireNotSending();
     if (maxObjects_ == 0) {

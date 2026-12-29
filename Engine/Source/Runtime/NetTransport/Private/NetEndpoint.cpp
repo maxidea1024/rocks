@@ -634,11 +634,19 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
     (void)stages_.Enter(NetStage::SendWrite);
     const bool isTimed = lane_.Detail() >= NetStatDetailed && stages_.IsRunning();
     for (usize index = 0; index < connections_.Size(); ++index) {
-        const uint64 begin = isTimed ? platform::MonotonicNanoseconds() : 0;
-        SendConnection(*connections_[index], nowNs, tick);
-        if (isTimed) {
-            stages_.NoteConnection(platform::MonotonicNanoseconds() - begin);
+        if (!isTimed) {
+            SendConnection(*connections_[index], nowNs, tick);
+            continue;
         }
+
+        // 묶음이 차면 쓰는 도중에 다른 연결의 것까지 소켓으로 나간다. 그 시간은 이 연결의 것이
+        // 아니다.
+        const uint64 flushed = stages_.Current().ElapsedNs(NetStage::SendFlush);
+        const uint64 begin = platform::MonotonicNanoseconds();
+        SendConnection(*connections_[index], nowNs, tick);
+        const uint64 elapsed = platform::MonotonicNanoseconds() - begin;
+        const uint64 inSocket = stages_.Current().ElapsedNs(NetStage::SendFlush) - flushed;
+        stages_.NoteConnection(elapsed > inSocket ? elapsed - inSocket : 0);
     }
 
     Flush();

@@ -28,6 +28,7 @@ TEST(NetStageClock_StagesAddUpToTheWhole) {
 
     clock.FinishTick();
     CHECK(clock.Current().TotalNs() == 0 && !clock.IsRunning());
+    CHECK(clock.Last().TotalNs() == 90 && clock.Last().ElapsedNs(NetStage::SendWrite) == 32);
 }
 
 // 구간 밖에서는 재지 않는다. 끝점만 쓰는 도구와 시험이 그렇다.

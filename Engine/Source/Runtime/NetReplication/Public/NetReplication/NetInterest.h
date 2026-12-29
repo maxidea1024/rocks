@@ -141,6 +141,8 @@ public:
     ROCKS_NETREPLICATION_API Result<void> TryAddConnection(uint32 number) noexcept;
     // 연결이 객체마다 갖는 표의 byte 수다. 없는 연결이면 0이다.
     ROCKS_NETREPLICATION_API usize ConnectionBytes(uint32 number) const noexcept;
+    // 연결과 무관하게 객체마다 갖는 표와 격자의 byte 수다.
+    ROCKS_NETREPLICATION_API usize ObjectBytes() const noexcept;
     ROCKS_NETREPLICATION_API void RemoveConnection(uint32 number) noexcept;
 
     // 이 번호를 새 객체가 쓴다. 앞의 객체가 남긴 것을 모두 지운다. 묶음은 아직 없다.

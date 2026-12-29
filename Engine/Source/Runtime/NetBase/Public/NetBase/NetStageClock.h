@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Platform/Clock.h>
 
 // 한 tick의 네트워크 일이 어디에서 시간을 쓰는지 재는
@@ -65,6 +66,7 @@ public:
         if (isRunning_) {
             Add(nowNs);
             stage_ = stage;
+            Trace();
         }
 
         return previous;
@@ -74,6 +76,7 @@ public:
         isRunning_ = true;
         stage_ = stage;
         sinceNs_ = nowNs;
+        Trace();
     }
 
     void End(uint64 nowNs) noexcept {
@@ -83,7 +86,8 @@ public:
         }
     }
 
-    // 연결 하나의 패킷을 만드는 데 걸린 시간이다. 가장 긴 것만 남긴다.
+    // 연결 하나의 패킷을 만드는 데 걸린 시간이다. 그사이 소켓에 쓴 시간은 뺀다. 가장 긴 것만
+    // 남긴다.
     void NoteConnection(uint64 elapsedNs) noexcept {
         current_.longestConnectionNs =
             elapsedNs > current_.longestConnectionNs ? elapsedNs : current_.longestConnectionNs;
@@ -109,7 +113,18 @@ public:
         current_ = {};
     }
 
+    // 단계에 들 때마다 그 단계를 trace에 더한다. 시험이 차례를 본다. nullptr이면 끈다.
+    void SetTrace(Array<NetStage>* trace) noexcept {
+        trace_ = trace;
+    }
+
 private:
+    void Trace() noexcept {
+        if (trace_ != nullptr) {
+            (void)trace_->TryPushBack(stage_);
+        }
+    }
+
     void Add(uint64 nowNs) noexcept {
         current_.elapsedNs[static_cast<usize>(stage_)] += nowNs > sinceNs_ ? nowNs - sinceNs_ : 0;
         sinceNs_ = nowNs;
@@ -117,6 +132,7 @@ private:
 
     NetStageTimes current_{};
     NetStageTimes last_{};
+    Array<NetStage>* trace_ = nullptr;
     uint64 sinceNs_ = 0;
     NetStage stage_ = NetStage::ReceiveSocket;
     bool isRunning_ = false;

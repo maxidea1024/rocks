@@ -1,18 +1,17 @@
-#include <Core/Algorithms.h>
-#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NumberText.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
-#include <NetLoad/NetLoadRun.h>
+#include <NetLoad/NetLoadSummary.h>
 #include <stdio.h>
 
 // 네트워킹 부하 측정 도구다(Docs/Design/GameNetworking 7.34절). 장면마다 여러 번 돌려 가운데 값을
 // 낸다. 같은 seed의 실행끼리 봇이 받은 평문이 다르면 결과를 내지 않고 실패한다.
 //
 // 사용: NetBench [--scene steady|burst|busy|crowd]... [--runs N] [--json] [--connections N]
-//   [--actors N] [--movers N] [--neighbors N] [--burst N] [--crowd N] [--crowd-movers N]
-//   [--tick-rate N] [--warm N] [--ticks N] [--send-rate N] [--seed N] [--set <CVar>=<값>]...
+//   [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N] [--crowd N]
+//   [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N] [--send-rate N] [--seed N]
+//   [--set <CVar>=<값>]...
 // --scene이 없으면 넷을 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
 namespace {
 
@@ -21,14 +20,11 @@ using namespace rocks::net;
 
 constexpr int ExitUsage = 2;
 constexpr int ExitFailed = 1;
-constexpr double BytesPerMebibyte = 1024.0 * 1024.0;
-constexpr double NsPerMillisecond = 1e6;
 constexpr usize MaxSettings = 32;
-constexpr uint32 MaxRuns = 32;
 
-// steady의 합격선이다.
-constexpr double PassNetworkMs = 4.0;
-constexpr double PassMemoryMiB = 150.0;
+constexpr const char* BuildName = ROCKS_BUILD_DEBUG         ? "debug"
+                                  : ROCKS_BUILD_DEVELOPMENT ? "development"
+                                                            : "release";
 
 constexpr const char* StageNames[] = {
     "receive.socket", "receive.process", "send.prepare", "send.capture", "send.judge",
@@ -45,95 +41,21 @@ struct BenchOptions {
     usize settingCount = 0;
 };
 
-// 한 번 돌린 결과다. 여러 번의 가운데 값도 같은 모양이다.
-struct BenchResult {
-    NetLoadSpread network;
-    NetLoadSpread frame;
-    NetLoadSpread longest;
-    NetLoadSpread stages[NetStageCount];
-    NetLoadSpread allocations;
-    double totalMiB = 0.0;
-    double storeMiB = 0.0;
-    double connectionMiB = 0.0;
-    double bytesPerSecond = 0.0; // 연결 하나의 평균
-    double meanScope = 0.0;
-    double starved = 0.0;
-    double pending = 0.0;
-    double overruns = 0.0; // 네트워크만으로 한 tick을 넘긴 tick의 수
-};
-
-constexpr usize ResultValues = sizeof(BenchResult) / sizeof(double);
-static_assert(sizeof(BenchResult) == ResultValues * sizeof(double));
-
-template <class Read>
-NetLoadSpread SpreadOver(const NetLoadReport& report, Span<double> scratch, Read&& read) noexcept {
-    for (usize index = 0; index < scratch.Size(); ++index) {
-        scratch[index] = read(report.ticks[index]);
+const char* GoalName(const NetLoadDesc& load, const NetLoadSummary& result) noexcept {
+    if (load.scene != NetLoadScene::Steady) {
+        return "none";
     }
 
-    return SpreadOf(scratch);
-}
-
-Result<BenchResult> Reduce(Allocator& allocator, const NetLoadDesc& desc,
-                           const NetLoadReport& report) noexcept {
-    Array<double> values(allocator);
-    if (auto sized = values.TryResize(report.ticks.Size()); !sized) {
-        return Result<BenchResult>::Failure(sized.Error());
+    switch (JudgeSteady(result)) {
+    case NetLoadGoal::Met:
+        return "met";
+    case NetLoadGoal::NotMet:
+        return "not met";
+    case NetLoadGoal::NotMeasured:
+        return "not measured";
     }
 
-    const Span<double> scratch = values.View();
-    BenchResult result;
-    result.network = SpreadOver(report, scratch, [](const NetLoadTick& tick) noexcept {
-        return static_cast<double>(tick.network.TotalNs()) / NsPerMillisecond;
-    });
-    result.frame = SpreadOver(report, scratch, [](const NetLoadTick& tick) noexcept {
-        return static_cast<double>(tick.frameNs) / NsPerMillisecond;
-    });
-    result.longest = SpreadOver(report, scratch, [](const NetLoadTick& tick) noexcept {
-        return static_cast<double>(tick.network.longestConnectionNs) / NsPerMillisecond;
-    });
-    result.allocations = SpreadOver(report, scratch, [](const NetLoadTick& tick) noexcept {
-        return static_cast<double>(tick.network.allocations);
-    });
-    for (usize stage = 0; stage < NetStageCount; ++stage) {
-        result.stages[stage] = SpreadOver(report, scratch, [&](const NetLoadTick& tick) noexcept {
-            return static_cast<double>(tick.network.elapsedNs[stage]) / NsPerMillisecond;
-        });
-    }
-
-    const double tickMs = 1000.0 / desc.tickRate;
-    for (const NetLoadTick& tick : report.ticks) {
-        result.overruns +=
-            static_cast<double>(tick.network.TotalNs()) / NsPerMillisecond > tickMs ? 1.0 : 0.0;
-    }
-
-    const double seconds = static_cast<double>(desc.ticks) / desc.tickRate;
-    result.totalMiB = static_cast<double>(report.totalBytes) / BytesPerMebibyte;
-    result.storeMiB = static_cast<double>(report.storeBytes) / BytesPerMebibyte;
-    result.connectionMiB = static_cast<double>(report.connectionBytes) / BytesPerMebibyte;
-    result.bytesPerSecond =
-        static_cast<double>(report.sentBytes) / seconds / static_cast<double>(desc.connections);
-    result.meanScope = report.meanScope;
-    result.starved = report.mostStarved;
-    result.pending = report.mostPending;
-    return Result<BenchResult>::Success(result);
-}
-
-// 값마다 따로 가운데를 고른다. 짝수면 큰 쪽이다.
-BenchResult MedianOf(Span<const BenchResult> results) noexcept {
-    BenchResult median;
-    double* target = reinterpret_cast<double*>(&median);
-    for (usize value = 0; value < ResultValues; ++value) {
-        double sorted[MaxRuns];
-        for (usize run = 0; run < results.Size(); ++run) {
-            sorted[run] = reinterpret_cast<const double*>(&results[run])[value];
-        }
-
-        algo::Sort(Span<double>(sorted, results.Size()));
-        target[value] = sorted[results.Size() / 2];
-    }
-
-    return median;
+    return "unknown";
 }
 
 void PrintRow(const char* name, const NetLoadSpread& spread) noexcept {
@@ -141,12 +63,15 @@ void PrintRow(const char* name, const NetLoadSpread& spread) noexcept {
            spread.most);
 }
 
-void PrintTable(const BenchOptions& options, const BenchResult& result, uint64 hash) noexcept {
+void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
+                const NetLoadTotals& totals) noexcept {
     const NetLoadDesc& load = options.load;
     const StringView scene = NetLoadSceneName(load.scene);
-    printf("%.*s: %u connections, %u actors, %u movers, %u Hz, %u ticks, median of %u runs\n",
-           static_cast<int>(scene.ByteCount()), scene.Data(), load.connections, load.actors,
-           load.movers, load.tickRate, load.ticks, options.runs);
+    printf("%.*s (%s): %u connections, %u actors, %u movers, map side %.0f m, %u Hz, %u ticks, "
+           "median of %u runs\n",
+           static_cast<int>(scene.ByteCount()), scene.Data(), BuildName, load.connections,
+           load.actors, load.movers, totals.mapSide / 100.0, load.tickRate, load.ticks,
+           options.runs);
     printf("  %-22s %9s %9s %9s %9s\n", "ms per tick", "mean", "median", "p99", "max");
     PrintRow("network", result.network);
     for (usize stage = 0; stage < NetStageCount; ++stage) {
@@ -154,22 +79,19 @@ void PrintTable(const BenchOptions& options, const BenchResult& result, uint64 h
     }
 
     PrintRow("longest connection", result.longest);
-    PrintRow("engine frame", result.frame);
-    PrintRow("allocations (count)", result.allocations);
-    printf("  memory %.1f MiB (store %.1f, connections %.1f)\n", result.totalMiB, result.storeMiB,
-           result.connectionMiB);
-    printf("  sent %.0f byte/s per connection, scope %.0f, starved %.0f, pending %.0f, "
-           "ticks over the tick length %.0f\n",
-           result.bytesPerSecond, result.meanScope, result.starved, result.pending,
-           result.overruns);
-    printf("  plaintext hash %016llx\n", static_cast<unsigned long long>(hash));
+    PrintRow("whole frame", result.frame);
+    printf("  memory %.1f MiB: states %.1f, object tables %.1f, connection tables %.1f\n",
+           result.totalMiB, result.storeMiB, result.objectMiB, result.connectionMiB);
+    printf("  per connection: %.0f byte/s, %.0f objects, at most %.0f waiting to be sent\n",
+           result.bytesPerSecond, result.meanScope, result.pending);
+    const NetLoadFaults& faults = result.faults;
+    printf("  worst run: %.0f allocations, %.0f starved, ticks too long %.0f (network alone "
+           "%.0f)\n",
+           faults.allocations, faults.starved, faults.frameOverruns, faults.networkOverruns);
+    printf("  plaintext hash %016llx\n", static_cast<unsigned long long>(totals.plaintextHash));
     if (load.scene == NetLoadScene::Steady) {
-        const bool isPassed = result.network.p99 <= PassNetworkMs && result.overruns == 0.0 &&
-                              result.starved == 0.0 && result.totalMiB <= PassMemoryMiB &&
-                              result.allocations.most == 0.0;
-        printf("  goal (p99 <= %.0f ms, no overrun, none starved, <= %.0f MiB, no allocation): "
-               "%s\n",
-               PassNetworkMs, PassMemoryMiB, isPassed ? "met" : "not met");
+        printf("  goal (network p99 <= %.0f ms, memory <= %.0f MiB, none of the worst): %s\n",
+               NetLoadGoalMs, NetLoadGoalMiB, GoalName(load, result));
     }
 }
 
@@ -178,16 +100,36 @@ void PrintSpread(const char* name, const NetLoadSpread& spread) noexcept {
            spread.median, spread.p99, spread.most);
 }
 
-void PrintJson(const BenchOptions& options, const BenchResult& result, uint64 hash) noexcept {
+void PrintText(StringView text) noexcept {
+    printf("\"");
+    for (const char letter : text) {
+        printf(letter == '"' || letter == '\\' ? "\\%c" : "%c", letter);
+    }
+
+    printf("\"");
+}
+
+void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
+               const NetLoadTotals& totals) noexcept {
     const NetLoadDesc& load = options.load;
-    const StringView scene = NetLoadSceneName(load.scene);
-    printf("{\"scene\":\"%.*s\",\"connections\":%u,\"actors\":%u,\"movers\":%u,\"neighbors\":%u,"
-           "\"tickRate\":%u,\"ticks\":%u,\"sendRate\":%u,\"seed\":%llu,\"runs\":%u,"
-           "\"plaintextHash\":\"%016llx\"",
-           static_cast<int>(scene.ByteCount()), scene.Data(), load.connections, load.actors,
-           load.movers, load.neighbors, load.tickRate, load.ticks, load.sendRate,
-           static_cast<unsigned long long>(load.seed), options.runs,
-           static_cast<unsigned long long>(hash));
+    printf("{\"scene\":");
+    PrintText(NetLoadSceneName(load.scene));
+    printf(",\"build\":\"%s\",\"connections\":%u,\"actors\":%u,\"movers\":%u,\"neighbors\":%u,"
+           "\"mapSideCm\":%.0f,\"burstActors\":%u,\"crowdActors\":%u,\"crowdMovers\":%u,"
+           "\"tickRate\":%u,\"warmTicks\":%u,\"ticks\":%u,\"sendRate\":%u,\"seed\":%llu,"
+           "\"runs\":%u,\"settings\":{",
+           BuildName, load.connections, load.actors, load.movers, load.neighbors, totals.mapSide,
+           load.burstActors, load.crowdActors, load.crowdMovers, load.tickRate, load.warmTicks,
+           load.ticks, load.sendRate, static_cast<unsigned long long>(load.seed), options.runs);
+    for (usize index = 0; index < options.settingCount; ++index) {
+        printf(index == 0 ? "" : ",");
+        PrintText(options.settings[index].name);
+        printf(":");
+        PrintText(options.settings[index].value);
+    }
+
+    printf("},\"plaintextHash\":\"%016llx\"",
+           static_cast<unsigned long long>(totals.plaintextHash));
     PrintSpread("network_ms", result.network);
     for (usize stage = 0; stage < NetStageCount; ++stage) {
         char name[64];
@@ -197,45 +139,47 @@ void PrintJson(const BenchOptions& options, const BenchResult& result, uint64 ha
 
     PrintSpread("longest_connection_ms", result.longest);
     PrintSpread("frame_ms", result.frame);
-    PrintSpread("allocations", result.allocations);
-    printf(",\"totalMiB\":%.3f,\"storeMiB\":%.3f,\"connectionMiB\":%.3f,"
-           "\"bytesPerSecondPerConnection\":%.1f,\"meanScope\":%.1f,\"starved\":%.0f,"
-           "\"pending\":%.0f,\"overruns\":%.0f}\n",
-           result.totalMiB, result.storeMiB, result.connectionMiB, result.bytesPerSecond,
-           result.meanScope, result.starved, result.pending, result.overruns);
+    const NetLoadFaults& faults = result.faults;
+    printf(",\"totalMiB\":%.3f,\"storeMiB\":%.3f,\"objectMiB\":%.3f,\"connectionMiB\":%.3f,"
+           "\"bytesPerSecondPerConnection\":%.1f,\"meanScope\":%.1f,\"pending\":%.0f,"
+           "\"allocations\":%.0f,\"starved\":%.0f,\"overruns\":%.0f,\"networkOverruns\":%.0f,"
+           "\"goal\":\"%s\"}\n",
+           result.totalMiB, result.storeMiB, result.objectMiB, result.connectionMiB,
+           result.bytesPerSecond, result.meanScope, result.pending, faults.allocations,
+           faults.starved, faults.frameOverruns, faults.networkOverruns, GoalName(load, result));
 }
 
 bool RunScene(ModuleLoader& modules, const BenchOptions& options) noexcept {
     SystemAllocator allocator;
-    BenchResult results[MaxRuns];
+    NetLoadReport report(allocator);
+    NetLoadSummary runs[NetLoadMaxRuns];
     uint64 hash = 0;
     for (uint32 run = 0; run < options.runs; ++run) {
-        NetLoadReport report;
         if (auto ran = RunNetLoad(modules, options.load, report); !ran) {
-            printf("NetBench failed: %s\n", ErrorCodeName(ran.Error()));
+            fprintf(stderr, "NetBench failed: %s\n", ErrorCodeName(ran.Error()));
             return false;
         }
 
-        if (run != 0 && report.plaintextHash != hash) {
-            printf("NetBench failed: two runs with the same seed sent different bytes\n");
+        if (run != 0 && report.totals.plaintextHash != hash) {
+            fprintf(stderr, "NetBench failed: two runs with the same seed sent different bytes\n");
             return false;
         }
 
-        hash = report.plaintextHash;
-        auto reduced = Reduce(allocator, options.load, report);
-        if (!reduced) {
-            printf("NetBench failed: %s\n", ErrorCodeName(reduced.Error()));
+        hash = report.totals.plaintextHash;
+        auto summary = TrySummarize(options.load, report);
+        if (!summary) {
+            fprintf(stderr, "NetBench failed: %s\n", ErrorCodeName(summary.Error()));
             return false;
         }
 
-        results[run] = reduced.Value();
+        runs[run] = summary.Value();
     }
 
-    const BenchResult median = MedianOf(Span<const BenchResult>(results, options.runs));
+    const NetLoadSummary combined = CombineRuns(Span<const NetLoadSummary>(runs, options.runs));
     if (options.isJson) {
-        PrintJson(options, median, hash);
+        PrintJson(options, combined, report.totals);
     } else {
-        PrintTable(options, median, hash);
+        PrintTable(options, combined, report.totals);
     }
 
     fflush(stdout);
@@ -298,6 +242,10 @@ bool Parse(Span<const StringView> arguments, BenchOptions& options) noexcept {
             auto seed = TryParseUInt64(value);
             isRead = seed.IsOk();
             load.seed = isRead ? seed.Value() : 0;
+        } else if (name == StringView("--map-side")) {
+            auto side = TryParseDouble(value);
+            isRead = side.IsOk();
+            load.mapSide = isRead ? side.Value() : 0.0;
         } else {
             for (const auto& number : numbers) {
                 if (number.name == name) {
@@ -313,13 +261,13 @@ bool Parse(Span<const StringView> arguments, BenchOptions& options) noexcept {
         }
     }
 
-    return options.runs != 0 && options.runs <= MaxRuns;
+    return options.runs != 0 && options.runs <= NetLoadMaxRuns;
 }
 
 int RunMain(launch::ApplicationContext& context) noexcept {
     BenchOptions options;
     if (!Parse(context.Arguments(), options)) {
-        printf("NetBench: wrong arguments, see Programs/NetBench/Private/Main.cpp\n");
+        fprintf(stderr, "NetBench: wrong arguments, see Programs/NetBench/Private/Main.cpp\n");
         return ExitUsage;
     }
 

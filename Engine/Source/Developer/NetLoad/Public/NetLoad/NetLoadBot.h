@@ -57,6 +57,9 @@ public:
         return receivedBytes_;
     }
 
+    // 망의 조건이 버린 것이다. 받는 것과 보내는 것을 더했다.
+    uint64 DroppedDatagrams() noexcept;
+
 private:
     void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override;
     void OnSessionClosed(const NetSessionEnd& end) noexcept override;

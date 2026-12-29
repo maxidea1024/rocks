@@ -450,6 +450,9 @@ public:
 
     // 연결마다 표의 크기만 읽는다. 객체 수와 무관하게 빠르다.
     ROCKS_NETREPLICATION_API NetReplicationMemory Memory() const noexcept;
+    // 연결과 무관하게 객체마다 갖는 표의 byte 수다. 양자화한 상태는 들지 않는다. 객체를 모두 돌므로
+    // 진단과 도구가 가끔 부른다.
+    ROCKS_NETREPLICATION_API usize ObjectBytes() const noexcept;
 
     const NetGroupSet& Groups() const noexcept {
         return groups_;

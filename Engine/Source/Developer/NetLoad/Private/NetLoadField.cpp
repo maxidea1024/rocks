@@ -7,7 +7,6 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetLoad/NetLoadActors.generated.h>
 #include <NetLoad/NetLoadActors.h>
-#include <World/Actor.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -39,6 +38,11 @@ double Bounce(double value, double side) noexcept {
 
 NetLoadField::NetLoadField(const NetLoadDesc& desc) noexcept
     : desc_(desc), tickSeconds_(1.0 / static_cast<double>(desc.tickRate)) {
+    if (desc.mapSide > 0.0) {
+        side_ = desc.mapSide;
+        return;
+    }
+
     // 반경 안의 넓이가 맵의 neighbors / movers가 되게 한다. 걷는 것이 없으면 모두를 센다.
     const double radius = ActorReplication{}.cullDistance;
     const uint32 spread = desc.movers != 0 ? desc.movers : desc.actors;
@@ -70,6 +74,12 @@ Vec3d NetLoadField::PlaceAt(const Walker& walker, uint32 tick) const noexcept {
     const double steps = static_cast<double>(tick);
     return Vec3d(Bounce(walker.start.x + walker.step.x * steps, side_),
                  Bounce(walker.start.y + walker.step.y * steps, side_), 0.0);
+}
+
+Vec3d NetLoadField::PlayerPlace(uint32 player) const noexcept {
+    const bool isCrowd = desc_.scene == NetLoadScene::Crowd;
+    const Walker walker = WalkerOf(LoadPawnStream, player, isCrowd);
+    return isCrowd ? walker.start : PlaceAt(walker, tick_);
 }
 
 Result<ObjectHandle> NetLoadField::TrySpawn(World& world, const Vec3d& place,
@@ -164,6 +174,7 @@ Result<void> NetLoadField::MoveActor(World& world, ObjectHandle actor, const Vec
 
 Result<void> NetLoadField::Move(NetLoadServer& server, uint32 tick) noexcept {
     World& world = server.CurrentWorld();
+    tick_ = tick;
     for (uint32 number = 0; number < walkers_.Size(); ++number) {
         if (auto moved =
                 MoveActor(world, actors_[number], PlaceAt(walkers_[number], tick), tick, number);
@@ -190,18 +201,11 @@ Result<void> NetLoadField::Move(NetLoadServer& server, uint32 tick) noexcept {
         }
     }
 
-    const uint32 players = server.Host().PlayerCount();
-    for (uint32 player = 0; player < players; ++player) {
-        const ObjectHandle pawn = server.PawnOf(player);
-        if (pawn.IsNull()) {
-            continue;
-        }
-
-        const Walker walker = WalkerOf(LoadPawnStream, player, desc_.scene == NetLoadScene::Crowd);
-        const Vec3d place =
-            desc_.scene == NetLoadScene::Crowd ? walker.start : PlaceAt(walker, tick);
-        auto moved = world.With<Actor>(
-            pawn, [&](Actor& value) noexcept { return value.SetActorLocation(place); });
+    const Span<const ObjectHandle> pawns = server.Pawns();
+    for (uint32 player = 0; player < pawns.Size(); ++player) {
+        auto moved = world.With<NetLoadPawn>(pawns[player], [&](NetLoadPawn& value) noexcept {
+            return value.SetActorLocation(PlayerPlace(player));
+        });
         if (!moved) {
             return moved;
         }

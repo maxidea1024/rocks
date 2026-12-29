@@ -1,13 +1,14 @@
 #include "NetLoadField.h"
 #include "NetLoadServer.h"
 
-#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogCategory.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <NetGame/NetGameStats.h>
 #include <NetLoad/NetLoadBot.h>
+#include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetSession/NetSessionServer.h>
 #include <NetSocket/NetSocketStats.h>
@@ -23,10 +24,12 @@ constexpr uint64 LoadNsPerSecond = 1'000'000'000;
 constexpr uint32 LoadJoinsPerTick = 4;
 // 봇이 모두 들어오기를 기다리는 시간이다.
 constexpr uint32 LoadJoinSeconds = 60;
-// Burst가 재는 동안 일을 벌이는 tick이다.
-constexpr uint32 LoadBurstSpawnTick = 60;
-constexpr uint32 LoadBurstJoinTick = 120;
-constexpr uint32 LoadBurstDestroyTick = 300;
+// Burst가 재기 시작한 뒤 일을 벌이는 때(초)다. 들어오는 것은 1초 걸린다.
+constexpr uint32 LoadBurstSpawnSeconds = 1;
+constexpr uint32 LoadBurstJoinSeconds = 2;
+constexpr uint32 LoadBurstDestroySeconds = 5;
+// 맵이 가질 수 있는 가장 긴 변(cm)이다.
+constexpr double LoadMaxMapSide = 1e9;
 // Busy의 접속자마다의 RPC다.
 constexpr uint32 LoadRpcsPerSecond = 20;
 
@@ -41,32 +44,36 @@ public:
 
 private:
     Result<void> TryJoin() noexcept;
-    Result<void> Step() noexcept;
+    // measured는 재는 tick의 번호다. 재는 중이 아니면 0이다.
+    Result<void> Step(uint32 measured = 0) noexcept;
     Result<void> StepBots() noexcept;
     Result<void> RunUntilAllPlay(uint32 wanted) noexcept;
-    Result<void> RunBurst(uint32 tick) noexcept;
+    // 재는 tick의 일이다. 들어오는 봇은 재는 시간에 넣지 않고, 만들고 없애는 것은 넣는다.
+    Result<void> JoinBurst(uint32 tick) noexcept;
+    Result<void> ChangeBurst(uint32 tick) noexcept;
+    bool AreAllPlaying() const noexcept;
     void CallRpcs() noexcept;
-    void Record(uint64 frameNs) noexcept;
-    Result<void> Summarize() noexcept;
-
-    const NetStatBlock& LaneStats() noexcept {
-        return server_.Host().ServerSession()->Endpoint().LaneStats();
-    }
+    void Record() noexcept;
+    // 서버의 누적된 수다. 재기 앞에 빼고 뒤에 더해 그사이의 것만 남긴다.
+    void AddCounts(bool isEnd) noexcept;
+    void Finish() noexcept;
+    uint32 CountObjects() noexcept;
 
     const NetLoadDesc& desc_;
     NetLoadReport& report_;
     SystemAllocator botMemory_;
+    // server_가 가리킨다.
+    NetLoadField field_;
     NetLoadServer server_;
     // server_의 망을 쓴다.
     Array<UniquePtr<NetLoadBot>> bots_{botMemory_};
-    NetLoadField field_;
     uint32 tick_ = 0;
     uint32 calls_ = 0;
     uint64 frameNs_ = 0;
 };
 
 Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
-    if (auto started = server_.TryStart(modules, desc_); !started) {
+    if (auto started = server_.TryStart(modules, desc_, field_); !started) {
         return started;
     }
 
@@ -87,29 +94,35 @@ Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
         }
     }
 
-    const uint64 bytes = LaneStats().Total(StatSocketSentBytes);
-    const uint64 datagrams = LaneStats().Total(StatSocketSentDatagrams);
     if (auto reserved = report_.ticks.TryReserve(desc_.ticks); !reserved) {
         return reserved;
     }
 
-    for (uint32 tick = 0; tick < desc_.ticks; ++tick) {
+    report_.totals.objectsAtStart = CountObjects();
+    report_.totals.mostObjects = report_.totals.objectsAtStart;
+    AddCounts(false);
+    for (uint32 tick = 1; tick <= desc_.ticks; ++tick) {
         if (isBurst) {
-            if (auto done = RunBurst(tick); !done) {
-                return done;
+            if (auto joined = JoinBurst(tick); !joined) {
+                return joined;
             }
         }
 
-        if (auto stepped = Step(); !stepped) {
+        if (auto stepped = Step(tick); !stepped) {
             return stepped;
         }
 
-        Record(frameNs_);
+        Record();
     }
 
-    report_.sentBytes = LaneStats().Total(StatSocketSentBytes) - bytes;
-    report_.sentDatagrams = LaneStats().Total(StatSocketSentDatagrams) - datagrams;
-    return Summarize();
+    AddCounts(true);
+    if (bots_.Size() != desc_.connections || !AreAllPlaying()) {
+        Log::Error(LogNetLoad, "Some bots were still joining when the load ended");
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    Finish();
+    return Result<void>::Success();
 }
 
 Result<void> LoadRun::TryJoin() noexcept {
@@ -136,8 +149,15 @@ Result<void> LoadRun::TryJoin() noexcept {
     return bots_.TryPushBack(Move(bot.Value()));
 }
 
-Result<void> LoadRun::Step() noexcept {
+Result<void> LoadRun::Step(uint32 measured) noexcept {
     ++tick_;
+    const uint64 startNs = platform::MonotonicNanoseconds();
+    if (desc_.scene == NetLoadScene::Burst) {
+        if (auto changed = ChangeBurst(measured); !changed) {
+            return changed;
+        }
+    }
+
     if (auto moved = field_.Move(server_, tick_); !moved) {
         return moved;
     }
@@ -146,7 +166,6 @@ Result<void> LoadRun::Step() noexcept {
         CallRpcs();
     }
 
-    const uint64 startNs = platform::MonotonicNanoseconds();
     if (auto ran = server_.RunFrame(); !ran) {
         return ran;
     }
@@ -186,12 +205,7 @@ Result<void> LoadRun::RunUntilAllPlay(uint32 wanted) noexcept {
             return stepped;
         }
 
-        bool areAllPlaying = bots_.Size() == wanted;
-        for (const UniquePtr<NetLoadBot>& bot : bots_) {
-            areAllPlaying = areAllPlaying && bot->IsPlaying();
-        }
-
-        if (areAllPlaying) {
+        if (bots_.Size() == wanted && AreAllPlaying()) {
             return Result<void>::Success();
         }
     }
@@ -200,22 +214,34 @@ Result<void> LoadRun::RunUntilAllPlay(uint32 wanted) noexcept {
     return Result<void>::Failure(ErrorCode::DependencyFailed);
 }
 
-Result<void> LoadRun::RunBurst(uint32 tick) noexcept {
-    if (tick == LoadBurstSpawnTick) {
+bool LoadRun::AreAllPlaying() const noexcept {
+    for (const UniquePtr<NetLoadBot>& bot : bots_) {
+        if (!bot->IsPlaying()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> LoadRun::ChangeBurst(uint32 tick) noexcept {
+    if (tick == LoadBurstSpawnSeconds * desc_.tickRate) {
         return field_.TrySpawnBurst(server_);
     }
 
-    if (tick == LoadBurstDestroyTick) {
-        return field_.DestroyBurst(server_);
-    }
+    return tick == LoadBurstDestroySeconds * desc_.tickRate ? field_.DestroyBurst(server_)
+                                                            : Result<void>::Success();
+}
 
-    if (tick < LoadBurstJoinTick || tick >= LoadBurstJoinTick + desc_.tickRate) {
+Result<void> LoadRun::JoinBurst(uint32 tick) noexcept {
+    const uint32 begin = LoadBurstJoinSeconds * desc_.tickRate;
+    if (tick < begin || tick >= begin + desc_.tickRate) {
         return Result<void>::Success();
     }
 
     // 나머지를 1초에 고르게 나눈다.
     const uint32 first = desc_.connections / 2;
-    const uint64 step = tick - LoadBurstJoinTick + 1;
+    const uint64 step = tick - begin + 1;
     const uint64 wanted = first + (desc_.connections - first) * step / desc_.tickRate;
     while (bots_.Size() < wanted) {
         if (auto joined = TryJoin(); !joined) {
@@ -228,59 +254,90 @@ Result<void> LoadRun::RunBurst(uint32 tick) noexcept {
 
 void LoadRun::CallRpcs() noexcept {
     World& world = server_.CurrentWorld();
-    const uint32 players = server_.Host().PlayerCount();
-    for (uint32 player = 0; player < players; ++player) {
-        // 접속자마다 다른 tick에 부른다. 부를 차례를 초당 20번이 되게 센다.
+    const Span<const ObjectHandle> pawns = server_.Pawns();
+    for (uint32 player = 0; player < pawns.Size(); ++player) {
+        // 접속자마다 차례를 어긋나게 해 한 tick에 몰리지 않는다. 접속자 하나에게는 신뢰와 비신뢰가
+        // 번갈아 간다.
         const uint64 before = uint64{tick_ - 1 + player} * LoadRpcsPerSecond / desc_.tickRate;
         const uint64 after = uint64{tick_ + player} * LoadRpcsPerSecond / desc_.tickRate;
-        if (after != before) {
+        for (uint64 call = before; call < after; ++call) {
             ++calls_;
-            field_.CallPawn(world, server_.PawnOf(player), calls_, after % 2 == 0);
+            field_.CallPawn(world, pawns[player], calls_, call % 2 == 0);
         }
     }
 }
 
-void LoadRun::Record(uint64 frameNs) noexcept {
-    NetEndpoint& endpoint = server_.Host().ServerSession()->Endpoint();
-    NetLoadTick tick;
-    tick.network = endpoint.Stages().Last();
-    tick.frameNs = frameNs;
-    // 자리는 미리 잡았다.
-    (void)report_.ticks.TryPushBack(tick);
-    uint32 starved = 0;
-    endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
-        starved += static_cast<uint32>(connection.Stats().Value(StatPriorityStarved));
-        const auto pending = static_cast<uint32>(connection.Stats().Value(StatPriorityPending));
-        report_.mostPending = pending > report_.mostPending ? pending : report_.mostPending;
-    });
-    report_.mostStarved = starved > report_.mostStarved ? starved : report_.mostStarved;
+uint32 LoadRun::CountObjects() noexcept {
+    return server_.Host().ServerReplication()->ObjectCount();
 }
 
-Result<void> LoadRun::Summarize() noexcept {
+void LoadRun::AddCounts(bool isEnd) noexcept {
     NetEndpoint& endpoint = server_.Host().ServerSession()->Endpoint();
-    double scope = 0.0;
-    endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
-        scope += connection.Stats().Value(StatInterestScopeSize);
-        ++report_.connections;
-    });
-    report_.meanScope = report_.connections != 0 ? scope / report_.connections : 0.0;
-    report_.totalBytes = NetAllocationStats().liveBytes;
-    const NetReplicationMemory memory = server_.Host().ServerReplication()->Memory();
-    report_.storeBytes = memory.storeBytes;
-    report_.connectionBytes = memory.connectionBytes;
-    for (const UniquePtr<NetLoadBot>& bot : bots_) {
-        report_.plaintextHash =
-            (report_.plaintextHash ^ bot->PlaintextHash()) * 0x0000'0100'0000'01b3;
+    const NetStatBlock& host = endpoint.Stats().Host();
+    const NetStatBlock& lane = endpoint.LaneStats();
+    NetLoadTotals& totals = report_.totals;
+    const struct {
+        uint64* total;
+        uint64 now;
+    } counts[] = {
+        {&totals.sentBytes, lane.Total(StatSocketSentBytes)},
+        {&totals.sentDatagrams, lane.Total(StatSocketSentDatagrams)},
+        {&totals.rpcsEnqueued, host.Total(StatRpcEnqueued)},
+        {&totals.rpcsConfirmed, host.Total(StatRpcConfirmed)},
+        {&totals.rpcsUnreliableSent, host.Total(StatRpcUnreliableSent)},
+    };
+    for (const auto& count : counts) {
+        *count.total = isEnd ? count.now - *count.total : count.now;
     }
+}
 
-    return Result<void>::Success();
+void LoadRun::Record() noexcept {
+    NetEndpoint& endpoint = server_.Host().ServerSession()->Endpoint();
+    // 자리는 미리 잡았다.
+    (void)report_.ticks.TryPushBack({endpoint.Stages().Last(), frameNs_});
+    NetLoadTotals& totals = report_.totals;
+    uint32 starved = 0;
+    endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
+        ++totals.connectionTicks;
+        starved += static_cast<uint32>(connection.Stats().Value(StatPriorityStarved));
+        const auto pending = static_cast<uint32>(connection.Stats().Value(StatPriorityPending));
+        totals.mostPending = math::Max(totals.mostPending, pending);
+    });
+    totals.mostStarved = math::Max(totals.mostStarved, starved);
+    totals.mostObjects = math::Max(totals.mostObjects, CountObjects());
+}
+
+void LoadRun::Finish() noexcept {
+    NetLoadTotals& totals = report_.totals;
+    double scope = 0.0;
+    server_.Host().ServerSession()->Endpoint().ForEachConnection(
+        [&](NetConnection& connection) noexcept {
+            scope += connection.Stats().Value(StatInterestScopeSize);
+            ++totals.connections;
+        });
+    totals.meanScope = totals.connections != 0 ? scope / totals.connections : 0.0;
+    const NetServerReplication& replication = *server_.Host().ServerReplication();
+    const NetReplicationMemory memory = replication.Memory();
+    totals.totalBytes = NetAllocationStats().liveBytes;
+    totals.storeBytes = memory.storeBytes;
+    totals.connectionBytes = memory.connectionBytes;
+    totals.objectBytes = replication.ObjectBytes();
+    totals.objectsAtEnd = CountObjects();
+    totals.mapSide = field_.Side();
+    for (const UniquePtr<NetLoadBot>& bot : bots_) {
+        totals.plaintextHash =
+            (totals.plaintextHash ^ bot->PlaintextHash()) * 0x0000'0100'0000'01b3;
+        totals.droppedDatagrams += bot->DroppedDatagrams();
+    }
 }
 
 bool IsValidLoad(const NetLoadDesc& desc) noexcept {
-    const bool hasBurst = desc.scene != NetLoadScene::Burst || desc.ticks > LoadBurstDestroyTick;
+    const bool hasBurst =
+        desc.scene != NetLoadScene::Burst || desc.ticks > LoadBurstDestroySeconds * desc.tickRate;
     return desc.connections != 0 && desc.neighbors != 0 && desc.ticks != 0 &&
            desc.movers <= desc.actors && desc.crowdMovers <= desc.crowdActors &&
-           desc.tickRate >= 10 && desc.tickRate <= 240 && hasBurst;
+           desc.tickRate >= 10 && desc.tickRate <= 240 && desc.mapSide >= 0.0 &&
+           desc.mapSide < LoadMaxMapSide && hasBurst;
 }
 
 } // namespace
@@ -306,32 +363,12 @@ Result<void> RunNetLoad(ModuleLoader& modules, const NetLoadDesc& desc,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    report = {};
+    report.ticks.Clear();
+    report.totals = {};
     // 엔진과 봇을 모두 갖고 있어 스택에 두지 않는다.
     SystemAllocator allocator;
     auto run = UniquePtr<LoadRun>::TryMake(allocator, desc, report);
     return run ? run.Value()->Run(modules) : Result<void>::Failure(run.Error());
-}
-
-NetLoadSpread SpreadOf(Span<double> values) noexcept {
-    NetLoadSpread spread;
-    if (values.IsEmpty()) {
-        return spread;
-    }
-
-    algo::Sort(values);
-    double sum = 0.0;
-    for (const double value : values) {
-        sum += value;
-    }
-
-    const usize count = values.Size();
-    spread.mean = sum / static_cast<double>(count);
-    spread.median = values[count / 2];
-    // 값의 99%가 이 이하다.
-    spread.p99 = values[(count * 99 + 99) / 100 - 1];
-    spread.most = values[count - 1];
-    return spread;
 }
 
 } // namespace rocks::net
