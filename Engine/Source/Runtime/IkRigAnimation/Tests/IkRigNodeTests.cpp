@@ -32,7 +32,9 @@ TEST(IkRigNode_FullWeightIsTheSolve) {
     CHECK(Near(scene.Solve(), PinTarget));
     // 솔버가 옮기지 않은 본과 커브는 입력의 것이다.
     CHECK(scene.X() == IkNodeScene::ClipX);
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
+    CHECK(scene.poseChannels.attributes.Size() == 2);
+    CHECK(scene.FollowX(Child) == IkNodeScene::ClipX);
     CHECK(!scene.graph->TakeInvalidValue());
     CHECK(scene.BuffersAreFree());
 
@@ -69,7 +71,7 @@ TEST(IkRigNode_HalfWeightBlendsEachBone) {
     const Vec3 clip = IkNodeScene::ClipTip();
     CHECK(Near(tip, clip + (PinTarget - clip) * 0.25f));
     CHECK(scene.X() == IkNodeScene::ClipX);
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
     CHECK(scene.BuffersAreFree());
 }
 
@@ -125,7 +127,7 @@ TEST(IkRigNode_StartsFromTheReferencePose) {
     REQUIRE(scene.StartIk({{"hand"}}, {weight, scene.Vector("Hand", PinTarget)}, options));
     CHECK(Near(scene.Solve(), PinTarget));
     CHECK(scene.X() == 0.0f);
-    CHECK(scene.poseCurves.Get(scene.N("Smile")) == 0.0f);
+    CHECK(scene.poseChannels.curves.Get(scene.N("Smile")) == 0.0f);
     scene.Set(weight, 0.0f);
     CHECK(Near(scene.Solve(), Vec3(0.0f, 20.0f, 0.0f)));
 }
@@ -443,7 +445,7 @@ TEST(IkRigNode_AllocationFailures) {
             return updated;
         }
 
-        return instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        return instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     REQUIRE(run());
     const uint64 attempts = failing.Attempts();

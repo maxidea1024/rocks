@@ -126,7 +126,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     // 다시 등록하면 설정한 재생을 한다. 주는 쪽은 자리가 비었는지 보고 다시 잡는다.
     if (givenPose_) {
         givenPose_.Reset();
-        clipCurves_.Clear();
+        clipChannels_.Clear();
         RestoreReferencePose();
     }
 
@@ -137,13 +137,13 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
 
     if (holdsGraph_) {
         CloseAnimationGraph(!tearingDown);
-        clipCurves_.Clear();
+        clipChannels_.Clear();
         RestoreReferencePose();
     }
 
     if (postProcess_ && !postProcess_->held.IsNull()) {
         ClosePostProcess(!tearingDown);
-        clipCurves_.Clear();
+        clipChannels_.Clear();
         RestoreReferencePose();
     }
 
@@ -191,7 +191,7 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
     ForgetInertialPose();
     clipLocalShown_ = false;
-    clipCurves_.Clear();
+    clipChannels_.Clear();
 #if ROCKS_WITH_EDITOR_DATA
     BindPreviewBase();
 #endif
@@ -524,7 +524,7 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
         return;
     }
 
-    clipCurves_.Clear();
+    clipChannels_.Clear();
     RestoreReferencePose();
 }
 
@@ -541,7 +541,7 @@ void SkeletalMeshComponent::ShowRemainingPose() noexcept {
         return;
     }
 
-    clipCurves_.Clear();
+    clipChannels_.Clear();
     RestoreReferencePose();
 }
 
@@ -611,7 +611,7 @@ bool SkeletalMeshComponent::BindLoadedClip(const SkinnedMeshShared& mesh) noexce
     // 메시에 맞춘다(EnsureClipRequiredBones).
     clipCurveValues_.Clear();
     if (!clipCurveValues_.TryResize(clip.playback.curves.Size()) ||
-        !clipCurves_.TryReserve(static_cast<uint32>(clip.playback.curves.Size()))) {
+        !clipChannels_.curves.TryReserve(static_cast<uint32>(clip.playback.curves.Size()))) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} evaluation buffers could not be allocated",
                      currentClip_.asset);

@@ -5,7 +5,7 @@
 #include "ControlRigMeshPose.h"
 #include "ControlRigSolvedInput.h"
 
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <Base/Types.h>
 #include <ControlRigAnimation/ControlRigLink.h>
 #include <ControlRigAnimation/ControlRigLinkSpace.h>
@@ -134,7 +134,8 @@ private:
         Array<ControlRigMeshRow> curves;
 
         // 아래는 출력에만 쓴다.
-        CurveSet given;
+        // 속성은 늘 비어 있다.
+        PoseChannels given;
         bool hasValues = false;
         // 마지막으로 준 뒤로 값이 바뀌지 않았다.
         bool isCurrent = false;

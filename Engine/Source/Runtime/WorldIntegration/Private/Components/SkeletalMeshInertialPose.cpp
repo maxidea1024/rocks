@@ -184,7 +184,7 @@ void SkeletalMeshComponent::ApplyInertialPose(const SkinnedMeshShared& mesh) noe
     }
 
     if (auto applied = inertialPose_->Apply(*this, mesh, clipRequired_, seconds, clipLocal_.View(),
-                                            clipCurves_);
+                                            clipChannels_.curves);
         !applied) {
         Log::Warning(skeletal_mesh_inertial_pose::LogSkeletalMeshInertialPose,
                      "Skinned mesh {Mesh} ended its inertial blend early: {Error}",

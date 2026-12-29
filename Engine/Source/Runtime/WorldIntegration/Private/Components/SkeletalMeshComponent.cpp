@@ -17,6 +17,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAttributeModes.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
@@ -43,7 +44,7 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
       clipExtraBones_(allocator), clipEventHits_(allocator), blendEventHits_(allocator),
       clipEvents_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
-      clipCurves_(allocator), rootMotionSources_(allocator), morphOverrideNames_(allocator),
+      clipChannels_(allocator), rootMotionSources_(allocator), morphOverrideNames_(allocator),
       morphOverrideValues_(allocator), previousMorphWeights_(allocator), bodies_(allocator),
       bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
       bodyScales_(allocator), bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
@@ -255,7 +256,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     // follower는 자기 커브 대신 leader 커브다(자기 pose를 평가하지 않는다).
     const ObjectHandle leader = LeaderPoseComponent();
     if (leader.IsNull()) {
-        applyCurves(ShownCurves());
+        applyCurves(ShownChannels().curves);
     }
 
     // follower는 leader override가 먼저다(UE UpdateFollowerComponent :2486–2515). leader가
@@ -266,7 +267,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
                 // UE bPropagateCurvesToFollowers: leader 커브를 follower morph에 쓴다(38.10절
                 // CM7e3 — follower는 자기 pose를 평가하지 않아 자기 커브가 없다).
                 if (component.propagateCurvesToFollowers_) {
-                    applyCurves(component.ShownCurves());
+                    applyCurves(component.ShownChannels().curves);
                 }
 
                 ApplyMorphOverrides(component.morphOverrideNames_.View(),

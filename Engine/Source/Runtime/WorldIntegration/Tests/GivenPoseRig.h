@@ -3,7 +3,7 @@
 #include "AnimationPostProcessRig.h"
 #include "PoseUpdateRig.h"
 
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 
 #include <Base/InitializerList.h>
 
@@ -50,14 +50,14 @@ struct GivenRig : StepRig<Base> {
 
         local[Root].translation.x = root;
         local[Arm].translation.x = arm;
-        CurveSet curves(this->fixture.allocator);
-        if (morph >= 0.0f && !curves.TrySet(this->N("m0"), morph)) {
+        PoseChannels channels(this->fixture.allocator);
+        if (morph >= 0.0f && !channels.curves.TrySet(this->N("m0"), morph)) {
             return ErrorCode::OutOfMemory;
         }
 
         ErrorCode error = ErrorCode::OutOfMemory;
         (void)this->Edit([&](SkeletalMeshComponent& c) noexcept {
-            error = ErrorOf(c.GivePose(from, Span<const Transform3f>(local, bones), curves));
+            error = ErrorOf(c.GivePose(from, Span<const Transform3f>(local, bones), channels));
         });
         return error;
     }

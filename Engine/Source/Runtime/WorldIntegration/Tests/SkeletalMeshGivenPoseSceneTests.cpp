@@ -158,13 +158,14 @@ TEST(SkeletalMeshGivenPose_BodiesFollow) {
         bool isGiven = false;
         rig.Inspect(rig.mesh, [&](SkeletalMeshComponent& c) noexcept {
             Array<Transform3f> local(rig.fixture.allocator);
-            const CurveSet curves(rig.fixture.allocator);
+            const PoseChannels channels(rig.fixture.allocator);
             if (!local.TryAppend(c.LoadedSkinnedMesh()->bones.ReferenceLocal())) {
                 return;
             }
 
             local[Arm].translation.x += moved;
-            isGiven = c.TakePose(source).IsOk() && c.GivePose(source, local.View(), curves).IsOk();
+            isGiven =
+                c.TakePose(source).IsOk() && c.GivePose(source, local.View(), channels).IsOk();
         });
         rig.Frames(1);
         return isGiven;

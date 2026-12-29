@@ -93,8 +93,31 @@ TEST(ControlRigNode_IdleRigsKeepTheInput) {
         REQUIRE(scene.StartRig({}, scene.t.Constant(weight)));
         for (uint32 frame = 0; frame < 3; ++frame) {
             REQUIRE(scene.Frame());
-            CHECK(scene.IsClip() && scene.poseCurves.Get(scene.N("Smile")) == 0.5f);
-            CHECK(scene.poseCurves.Size() == 1 && scene.Shown().changedBoneCount == 0);
+            CHECK(scene.IsClip() && scene.poseChannels.curves.Get(scene.N("Smile")) == 0.5f);
+            CHECK(scene.poseChannels.curves.Size() == 1 && scene.Shown().changedBoneCount == 0);
+        }
+    }
+}
+
+// rig가 본을 옮겨도 속성은 입력의 것이다. 묻기만 할 때도, 가중이 0이어도 같다.
+TEST(ControlRigNode_KeepsTheInputAttributes) {
+    for (const float weight : {1.0f, 0.5f, 0.0f}) {
+        RigNodeScene scene;
+        REQUIRE(scene.ready);
+        scene.AddBones();
+        scene.action = [](RigNodeScene& moved, RigExecutionContext& context, int32,
+                          double&) noexcept {
+            moved.Move3(context, "child", Vec3d(8.0, 0.0, 0.0));
+        };
+        scene.On(RigEvent::Forward);
+        REQUIRE(scene.StartRig({}, scene.t.Constant(weight)));
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            REQUIRE(scene.Frame());
+            CHECK(scene.IsAt(Child, ClipX + 8.0f * weight, 10.0f, 0.0f));
+            CHECK(scene.poseChannels.attributes.Size() == 2 && scene.FollowX(Child) == ClipX);
+            REQUIRE(scene.Ask());
+            CHECK(scene.IsAt(Child, ClipX + 8.0f * weight, 10.0f, 0.0f));
+            CHECK(scene.poseChannels.attributes.Size() == 2 && scene.FollowX(Child) == ClipX);
         }
     }
 }
@@ -333,7 +356,7 @@ struct CurveScene : RigNodeScene {
 
     // 결과의 커브의 값이다. 없으면 −1이다.
     float Curve(StringView name) noexcept {
-        return poseCurves.Contains(N(name)) ? poseCurves.Get(N(name)) : -1.0f;
+        return poseChannels.curves.Contains(N(name)) ? poseChannels.curves.Get(N(name)) : -1.0f;
     }
 };
 
@@ -380,7 +403,7 @@ TEST(ControlRigNode_CurvesCanStayOut) {
     bare.evaluatesCurves = false;
     scene.mode = CurveScene::Makes;
     REQUIRE((scene.Update(scene.Step()) && scene.EvaluateWith(bare)));
-    CHECK(scene.poseCurves.Size() == 0);
+    CHECK(scene.poseChannels.curves.Size() == 0);
 }
 
 // --- 돌 수 없는 rig ---

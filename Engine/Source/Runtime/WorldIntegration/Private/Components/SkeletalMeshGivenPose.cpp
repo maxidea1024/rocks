@@ -1,6 +1,5 @@
 #include "SkeletalMeshGivenPose.h"
 
-#include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
@@ -38,16 +37,16 @@ bool IsLiveSource(World& world, ObjectHandle source) noexcept {
 } // namespace skeletal_mesh_given_pose
 
 SkeletalMeshGivenPose::SkeletalMeshGivenPose(Allocator& allocator, ObjectHandle source) noexcept
-    : source_(source), local_(allocator), curves_(allocator) {
+    : source_(source), local_(allocator), channels_(allocator) {
 }
 
 Result<void> SkeletalMeshGivenPose::Give(Span<const Transform3f> local,
-                                         const CurveSet& curves) noexcept {
+                                         const PoseChannels& channels) noexcept {
     if (auto sized = local_.TryResize(local.Size()); !sized) {
         return sized;
     }
 
-    if (auto copied = OverrideCurves(curves_, curves); !copied) {
+    if (auto copied = channels_.TryAssign(channels); !copied) {
         return copied;
     }
 
@@ -125,7 +124,7 @@ Result<void> SkeletalMeshComponent::TakePose(ObjectHandle source) noexcept {
 }
 
 Result<void> SkeletalMeshComponent::GivePose(ObjectHandle source, Span<const Transform3f> local,
-                                             const CurveSet& curves) noexcept {
+                                             const PoseChannels& channels) noexcept {
     if (source.IsNull() || PoseSource() != source) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
@@ -135,11 +134,15 @@ Result<void> SkeletalMeshComponent::GivePose(ObjectHandle source, Span<const Tra
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (local.Size() != mesh->bones.BoneCount()) {
+    // 속성은 본의 순서로 들어 있어 마지막 것의 본 번호가 가장 크다.
+    const usize boneCount = mesh->bones.BoneCount();
+    const Span<const AnimationAttribute> attributes = channels.attributes.Values();
+    if (local.Size() != boneCount ||
+        (!attributes.IsEmpty() && attributes.Last().key.bone >= boneCount)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return givenPose_->Give(local, curves);
+    return givenPose_->Give(local, channels);
 }
 
 void SkeletalMeshComponent::ReleasePose(ObjectHandle source) noexcept {

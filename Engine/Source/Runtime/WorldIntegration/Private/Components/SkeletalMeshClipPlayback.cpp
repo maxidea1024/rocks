@@ -1,5 +1,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlendModeTable.h>
+#include <AnimationRuntime/Attributes/ClipAttributeEvaluation.h>
 #include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/ClipPoseContext.h>
 #include <AnimationRuntime/CurveBlend.h>
@@ -394,7 +396,9 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
 
     // 칸 계약(AnimationRuntime 3.5절 — Pose::Reset): 필요 본이 바뀌면 local을 기준 local로 다시
     // 채운다. 평가 목록에서 빠진 본(component 목록의 소켓 본 등)이 옛 애니메이션 local을 쓰지 않게.
+    // 빠진 본의 속성도 남기지 않는다.
     clipLocalShown_ = false;
+    clipChannels_.attributes.Clear();
     const Span<const Transform3f> reference = mesh->bones.ReferenceLocal();
     for (usize bone = 0; bone < boneCount; ++bone) {
         clipLocal_[bone] = reference[bone];
@@ -472,7 +476,7 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
             previewPose_.Reset();
         }
 
-        clipCurves_.Clear();
+        clipChannels_.Clear();
         RestoreReferencePose();
         return false;
     }
@@ -488,9 +492,10 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
     const bool hasLocalPose = clipLocalShown_;
     if (hasLocalPose && postProcess_ && postProcess_->isShown) {
         // 관성은 후처리 앞에 있으므로 고치기 전의 pose에서 잇는다. 아니면 후처리가 두 번 들어간다.
-        SeedInertialPose(*mesh, postProcess_->inputLocal.View(), postProcess_->inputCurves);
+        SeedInertialPose(*mesh, postProcess_->inputLocal.View(),
+                         postProcess_->inputChannels.curves);
     } else if (hasLocalPose) {
-        SeedInertialPose(*mesh, clipLocal_.View(), clipCurves_);
+        SeedInertialPose(*mesh, clipLocal_.View(), clipChannels_.curves);
     }
 
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
@@ -501,15 +506,15 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
     }
 
     if (!hasLocalPose) {
-        clipCurves_.Clear();
-        SeedInertialPose(*mesh, mesh->bones.ReferenceLocal(), clipCurves_);
+        clipChannels_.Clear();
+        SeedInertialPose(*mesh, mesh->bones.ReferenceLocal(), clipChannels_.curves);
     }
 
     constexpr bool UsesBaseCurves = true;
     if (playsGraph) {
         constexpr bool IsQuery = false;
         if (auto evaluated = EvaluateAnimationGraph(*mesh, clipRequired_, IsQuery,
-                                                    clipLocal_.View(), clipCurves_);
+                                                    clipLocal_.View(), clipChannels_);
             !evaluated) {
             // 화면에는 앞 pose가 남는다.
             Log::Warning(LogSkeletalMeshClipPlayback,
@@ -518,7 +523,7 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
             return false;
         }
     } else if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(),
-                                                  component, clipCurves_, UsesBaseCurves);
+                                                  component, clipChannels_, UsesBaseCurves);
                !evaluated) {
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Animation compositions on skinned mesh {Mesh} could not be applied to the "
@@ -530,7 +535,7 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
 
     // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
     if (!allowAnimCurveEvaluation_) {
-        clipCurves_.Clear();
+        clipChannels_.curves.Clear();
     }
 
     ApplyPostProcess(*mesh);
@@ -556,16 +561,15 @@ void SkeletalMeshComponent::FillAnimationPose(const SkinnedMeshShared& mesh,
     FillComponentSpace(mesh.bones, ShownLocalPose(), clipRequired_.Component(), component);
 }
 
-Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,
-                                                      const RequiredBones& required,
-                                                      Span<Transform3f> local,
-                                                      Span<Transform3f> component, CurveSet& curves,
-                                                      bool usesBaseCurves) noexcept {
+Result<void> SkeletalMeshComponent::EvaluateLocalPose(
+    const SkinnedMeshShared& mesh, const RequiredBones& required, Span<Transform3f> local,
+    Span<Transform3f> component, PoseChannels& channels, bool usesBaseCurves) noexcept {
     const auto evaluateBase = [&]() noexcept {
         EvaluateBasePose(mesh, required, local, component);
-        curves.Clear();
+        channels.curves.Clear();
+        EvaluateBaseAttributes(required, channels.attributes);
         if (usesBaseCurves) {
-            EvaluateBaseCurves(curves);
+            EvaluateBaseCurves(channels.curves);
         }
     };
 
@@ -581,11 +585,14 @@ Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& m
     }
 
     // 재생이 온몸을 덮으면 바탕을 계산하지 않는다(UE FAnimNode_Slot::Evaluate_AnyThread).
-    if (!covered.Value()) {
+    if (covered.Value()) {
+        channels.Clear();
+    } else {
         evaluateBase();
     }
 
-    auto layered = animationCompositions_->EvaluateLayers(*this, mesh, required, local, curves);
+    auto layered = animationCompositions_->EvaluateLayers(*this, mesh, required, AttributeModes(),
+                                                          local, channels);
     if (!layered && covered.Value()) {
         evaluateBase();
     }
@@ -643,7 +650,7 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
     }
 
     if (HasGivenPose()) {
-        if (auto copied = OverrideCurves(curves, givenPose_->Curves()); !copied) {
+        if (auto copied = OverrideCurves(curves, givenPose_->Channels().curves); !copied) {
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Curves given to skinned mesh {Mesh} could not be stored: {Error}",
                          GetSkinnedAsset().asset, ErrorCodeName(copied.Error()));
@@ -694,6 +701,39 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
             curves.Clear();
             return;
         }
+    }
+}
+
+void SkeletalMeshComponent::EvaluateBaseAttributes(const RequiredBones& required,
+                                                   AnimationAttributeSet& attributes) noexcept {
+    attributes.Clear();
+    const AnimationAttributeBlendModeTable* const modes = AttributeModes();
+    auto evaluated = Result<void>::Success();
+    if (HasGivenPose()) {
+        evaluated = attributes.TryAssign(givenPose_->Channels().attributes, required);
+        if (evaluated && modes != nullptr) {
+            modes->ApplyTo(attributes);
+        }
+    } else if (hasClipBinding_ && loadedClip_) {
+        evaluated = EvaluateClipAttributes(clipBinding_, loadedClip_->playback, required, clipTime_,
+                                           attributes);
+        if (evaluated && modes != nullptr) {
+            modes->ApplyTo(attributes);
+        }
+    } else if (hasClipBinding_) {
+        evaluated = blendPlayback_->EvaluateAttributes(required, modes, attributes);
+#if ROCKS_WITH_EDITOR_DATA
+        if (evaluated && ShowsPreviewBase()) {
+            evaluated = previewBase_->AddAttributes(required, modes, attributes);
+        }
+#endif
+    }
+
+    if (!evaluated) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation attributes of skinned mesh {Mesh} could not be stored: {Error}",
+                     GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
+        attributes.Clear();
     }
 }
 

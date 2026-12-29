@@ -4,7 +4,7 @@
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <ControlRig/RigTransformMath.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -279,11 +279,12 @@ struct MeshScene : ComponentScene {
             bones[bone] = local[bone].RoundToTransform3f();
         }
 
-        CurveSet curves(allocator);
-        CHECK(curves.TrySet(Text("smile"), smile));
+        PoseChannels channels(allocator);
+        CHECK(channels.curves.TrySet(Text("smile"), smile));
         WithMesh(mesh, [&](SkeletalMeshComponent& component) noexcept {
             CHECK(component.TakePose(poser));
-            CHECK(component.GivePose(poser, Span<const Transform3f>(bones, local.Size()), curves));
+            CHECK(
+                component.GivePose(poser, Span<const Transform3f>(bones, local.Size()), channels));
         });
     }
 

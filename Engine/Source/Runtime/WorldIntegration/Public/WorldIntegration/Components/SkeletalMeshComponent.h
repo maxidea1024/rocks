@@ -16,7 +16,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Cloth/ClothCollisionData.h>
@@ -76,6 +76,7 @@
 
 namespace rocks {
 
+class AnimationAttributeBlendModeTable;
 class AnimationComposition;
 class ClothSimulationInteractor;
 class CollisionQuery;
@@ -83,6 +84,7 @@ class NamePool;
 class PoseUpdateRate;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshAnimationText;
+class SkeletalMeshAttributeModes;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
 class SkeletalMeshGivenPose;
@@ -1444,7 +1446,7 @@ public:
     //   if (mesh.PoseSource() != Handle()) {
     //       if (auto taken = mesh.TakePose(Handle()); !taken) { return taken; }
     //   }
-    //   return mesh.GivePose(Handle(), local, curves); // 메시의 다음 pose 갱신이 쓴다
+    //   return mesh.GivePose(Handle(), local, channels); // 메시의 다음 pose 갱신이 쓴다
     //   ...
     //   mesh.ReleasePose(Handle());                    // 설정한 재생을 처음부터 한다
 
@@ -1459,12 +1461,13 @@ public:
     // 실패는 빼고).
     Result<void> CanTakePose(ObjectHandle source) const noexcept;
 
-    // 본마다의 local과 커브를 준다. 복사하므로 부른 뒤에 지워도 된다. 메시를 바꾸면 버리므로 새
-    // 메시에 맞춰 다시 준다. 오류: source가 주는 쪽이 아니면 StaleHandle, 메시를 로드하지 않았으면
-    // NotReady, local의 길이가 메시의 본 수와 다르면 InvalidArgument, 할당 실패. 실패하면 앞서 준
-    // pose가 남는다.
+    // 본마다의 local과 커브와 애니메이션 속성을 준다. 복사하므로 부른 뒤에 지워도 된다. 속성을 섞는
+    // 방식은 프로젝트 설정의 것을 쓴다. 메시를 바꾸면 버리므로 새 메시에 맞춰 다시 준다. 오류:
+    // source가 주는 쪽이 아니면 StaleHandle, 메시를 로드하지 않았으면 NotReady, local의 길이가
+    // 메시의 본 수와 다르거나 속성의 본 번호가 그 수를 넘으면 InvalidArgument, 할당 실패. 실패하면
+    // 앞서 준 pose가 남는다.
     Result<void> GivePose(ObjectHandle source, Span<const Transform3f> local,
-                          const CurveSet& curves) noexcept;
+                          const PoseChannels& channels) noexcept;
 
     // 자리를 비우고 설정한 재생을 처음부터 시작한다. source가 주는 쪽이 아니면 아무것도 하지
     // 않는다.
@@ -2534,7 +2537,7 @@ private:
     // 평가를 바꾸지 않는다. 오류: AnimationGraphInstance::Evaluate와 같다.
     Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
                                         const RequiredBones& required, bool isQuery,
-                                        Span<Transform3f> local, CurveSet& curves) noexcept;
+                                        Span<Transform3f> local, PoseChannels& channels) noexcept;
     // 그래프가 inputs의 이번 프레임 상태를 읽으므로 그 Tick 뒤에 돌게 한다. 앞서 기다리던 것 가운데
     // inputs에 없는 것은 놓는다. 이미 돌고 있는 이번 Tick의 순서는 바뀌지 않는다.
     void WaitForAnimationInputs(const AnimationTickPrerequisites& inputs) noexcept;
@@ -2550,7 +2553,7 @@ private:
     AnimationGraphEvaluation MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                  const RequiredBones& required,
                                                  const CollisionQuery& collision,
-                                                 bool isQuery) const noexcept;
+                                                 bool isQuery) noexcept;
     // Everything일 때 그래프와 그 슬롯에 보이는 컴포지션의 움직임을 합친 것이다.
     Optional<Transform3f> CollectGraphRootMotion(bool compositionsAdvanced) noexcept;
     static void OnGraphReady(const ComponentAssetReady& ready) noexcept;
@@ -2595,11 +2598,11 @@ private:
     void ReportUnusedPostProcessParameters() const noexcept;
     void AdvancePostProcess(double deltaSeconds) noexcept;
     Result<void> UpdatePostProcess(double deltaSeconds, bool isStarting) noexcept;
-    // 새로 계산한 clipLocal_과 clipCurves_를 고친다. 실패하면 Warning을 내고 그대로 둔다.
+    // 새로 계산한 clipLocal_과 clipChannels_를 고친다. 실패하면 Warning을 내고 그대로 둔다.
     void ApplyPostProcess(const SkinnedMeshShared& mesh) noexcept;
     // 물어보기만 하는 local을 고친다. 오류: AnimationGraphInstance::Evaluate와 같다.
     Result<void> QueryPostProcess(const SkinnedMeshShared& mesh, const RequiredBones& required,
-                                  Span<Transform3f> local, CurveSet& curves) noexcept;
+                                  Span<Transform3f> local, PoseChannels& channels) noexcept;
     // endsActive면 진행 중인 구간만 끝낸다.
     void SendPostProcessEvents(bool sendsClipEvents, bool endsActive) noexcept;
     // path가 후처리 그래프의 것인지다.
@@ -2746,9 +2749,9 @@ private:
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const SkeletalMeshAnimationSource& source) noexcept;
-    // 지금 시간의 pose와 커브를 clipLocal_과 clipCurves_에 계산한다. 애니메이션 그래프를 재생하면
-    // 그 결과이고, 아니면 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다. 보일 pose를 새로
-    // 계산했으면 참이다. 재생하는 것이 없으면 참조 pose로 돌아가고 거짓이다.
+    // 지금 시간의 pose와 커브와 속성을 clipLocal_과 clipChannels_에 계산한다. 애니메이션 그래프를
+    // 재생하면 그 결과이고, 아니면 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다. 보일 pose를
+    // 새로 계산했으면 참이다. 재생하는 것이 없으면 참조 pose로 돌아가고 거짓이다.
     bool ComputeAnimationPose() noexcept;
     // 계산한 pose를 component 공간에 쓴다. 보간하는 중이면 보이는 pose를 쓴다.
     void ShowAnimationPose() noexcept;
@@ -2786,10 +2789,10 @@ private:
     void MoveBodiesToPose() noexcept;
     // 보이는 pose가 마지막으로 계산한 pose보다 뒤처져 있는지다.
     bool ShowsEarlierPose() const noexcept;
-    // 화면에 보이는 local pose와 커브다.
+    // 화면에 보이는 local pose와, 함께 나르는 커브와 속성이다.
     Span<Transform3f> ShownLocalPose() noexcept;
     Span<const Transform3f> ShownLocalPose() const noexcept;
-    const CurveSet& ShownCurves() const noexcept;
+    const PoseChannels& ShownChannels() const noexcept;
     void WarnPoseNotInterpolated(ErrorCode error) const noexcept;
     // 편집 미리 보기가 옮긴 본이 있거나, 방금 모두 빼서 자세를 한 번 더 계산해야 하는지다.
     bool HasPreviewPose() const noexcept {
@@ -2823,18 +2826,25 @@ private:
 #endif
 
     // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
-    // component는 작업 버퍼로 쓴다. curves에는 컴포지션까지 합친 커브를 쓴다. usesBaseCurves가
-    // 거짓이면 단일 클립의 커브는 넣지 않는다. 오류: 할당 실패. 그래도 pose는 정해져 있다
-    // (AnimationComposition 7.2절).
+    // component는 작업 버퍼로 쓴다. channels에는 컴포지션까지 합친 커브와 속성을 쓴다.
+    // usesBaseCurves가 거짓이면 단일 클립의 커브는 넣지 않는다. 오류: 할당 실패. 그래도 pose는
+    // 정해져 있다 (AnimationComposition 7.2절).
     Result<void> EvaluateLocalPose(const SkinnedMeshShared& mesh, const RequiredBones& required,
                                    Span<Transform3f> local, Span<Transform3f> component,
-                                   CurveSet& curves, bool usesBaseCurves) noexcept;
+                                   PoseChannels& channels, bool usesBaseCurves) noexcept;
     // 단일 클립의 local pose를 required의 평가 목록 칸에 쓴다. 클립이 없으면 참조 pose다.
     // component는 작업 버퍼로 쓴다.
     void EvaluateBasePose(const SkinnedMeshShared& mesh, const RequiredBones& required,
                           Span<Transform3f> local, Span<Transform3f> component) const noexcept;
     // 단일 클립의 커브를 curves에 쓴다. 클립이 없으면 비운다.
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
+    // 단일 클립의 애니메이션 속성을 attributes에 쓴다. 커브의 평가를 꺼도 쓴다. 클립이 없으면
+    // 비운다.
+    void EvaluateBaseAttributes(const RequiredBones& required,
+                                AnimationAttributeSet& attributes) noexcept;
+    // 프로젝트 설정의 속성을 섞는 방식이다(AnimationAttributeSettings). 설정이 바뀌었으면 다시
+    // 읽는다. nullptr이면 모두 Blend다. 다음에 부를 때까지 유효하다.
+    const AnimationAttributeBlendModeTable* AttributeModes() noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
     // 필요 본을 만들 LOD와, 만들어 둔 것이 지금 LOD, 보이기 상태, follower에 맞는지다.
@@ -2859,7 +2869,7 @@ private:
     // pose를 새로 계산하기 전에, 기억한 것이 없으면 지금 보이는 pose를 넣는다.
     void SeedInertialPose(const SkinnedMeshShared& mesh, Span<const Transform3f> local,
                           const CurveSet& curves) noexcept;
-    // 새로 계산한 clipLocal_과 clipCurves_에 적용한다.
+    // 새로 계산한 clipLocal_과 clipChannels_에 적용한다.
     void ApplyInertialPose(const SkinnedMeshShared& mesh) noexcept;
     // 보이던 pose가 애니메이션의 것이 아니게 됐을 때 모두 버린다(메시 교체, 참조 pose).
     void ForgetInertialPose() noexcept;
@@ -3163,8 +3173,10 @@ private:
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
     ROCKS_NATIVE() Array<float> clipCurveValues_;
-    // morph 갈래가 읽는 지금 커브다. 단일 클립과 컴포지션을 합친 값이다(없으면 비었다).
-    ROCKS_NATIVE() CurveSet clipCurves_;
+    // 마지막으로 계산한 커브와 속성이다. 단일 클립과 컴포지션을 합친 값이다(없으면 비었다).
+    ROCKS_NATIVE() PoseChannels clipChannels_;
+    // 속성을 섞는 방식을 바꾼 프로젝트에서만 만든다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshAttributeModes> attributeModes_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
     // component 공간의 pose가 ShownLocalPose와 clipRequired_로 만든 것인지다. 거짓이면 참조

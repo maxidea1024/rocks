@@ -168,7 +168,7 @@ public:
                           .rigToWorld = place,
                           .bones = context.Required().Evaluate(),
                           .pose = result.Local(),
-                          .curves = result.Curves(),
+                          .curves = result.Channels().curves,
                           .evaluatesCurves = context.Options().evaluatesCurves,
                           .weight = weight_,
                           .work = work,

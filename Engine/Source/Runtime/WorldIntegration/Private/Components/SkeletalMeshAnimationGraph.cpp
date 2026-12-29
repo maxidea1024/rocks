@@ -6,7 +6,7 @@
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationGraphStep.h>
 #include <AnimationGraph/AnimationPathTarget.h>
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/PoseInertializerFrame.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
@@ -567,7 +567,7 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double deltaSeconds,
 Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
                                                            const RequiredBones& required,
                                                            bool isQuery, Span<Transform3f> local,
-                                                           CurveSet& curves) noexcept {
+                                                           PoseChannels& channels) noexcept {
     const ActorCollisionQuery collision(GetWorld(), GetOwner());
     AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, collision, isQuery);
     AnimationInputStorage storage;
@@ -576,7 +576,7 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShar
         WaitForAnimationInputs(storage.waits);
     }
 
-    return graphPlayback_->Evaluate(required, options, local, curves);
+    return graphPlayback_->Evaluate(required, options, local, channels);
 }
 
 void SkeletalMeshComponent::WaitForAnimationInputs(
@@ -655,10 +655,11 @@ bool SkeletalMeshComponent::PoseReadsCurves() const noexcept {
 AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                                     const RequiredBones& required,
                                                                     const CollisionQuery& collision,
-                                                                    bool isQuery) const noexcept {
+                                                                    bool isQuery) noexcept {
     AnimationGraphEvaluation options;
     options.collision = &collision;
     options.isQuery = isQuery;
+    options.attributeModes = AttributeModes();
     options.evaluatesCurves = allowAnimCurveEvaluation_ && (!isQuery || PoseReadsCurves());
     const PoseInertializerFrame frame = SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
     // world의 자리를 쓰는 노드(IK)와 순간 이동에 끊기는 노드(Control Rig)는 물어볼 때도 본다.

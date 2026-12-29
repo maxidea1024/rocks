@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AnimationAttributeBlendModeSetup::mode",
+      "id": "ddb542d2a11c489bb5ccc4016a090726",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationAttributeBlendModeSetup::name",
+      "id": "867d1b314f7d48cb99441f9d7bfcbd60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationAttributeSettings::blendModes",
+      "id": "080e1e37d25b449ea17b25a79f24cad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationAttributeSettings::defaultBlendMode",
+      "id": "ba3c38ef6d9c40eba13941b35c8946d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionChange::composition",
       "id": "720456dadb2543d7bbde4b4cced46783",
       "aliases": [],
@@ -1979,6 +2007,20 @@
       "kind": "subobject",
       "name": "rocks::StaticMeshActor::staticMeshComponent",
       "id": "c5ad09bc20c64113b18e9ebf5f74c86b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeBlendModeSetup",
+      "id": "e2fab2b6639a4678b9dba8a1538128b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeSettings",
+      "id": "67d95d09c29b4f2d8e8fe558fcecf6ef",
       "aliases": [],
       "retired": false
     },

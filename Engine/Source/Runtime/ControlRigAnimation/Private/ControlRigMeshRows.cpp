@@ -243,7 +243,7 @@ Result<void> ControlRigMeshRows::FinishOutputs(Array<Mesh>& meshes) noexcept {
                    [](const ControlRigMeshRow& left, const ControlRigMeshRow& right) noexcept {
                        return left.bone < right.bone;
                    });
-        if (auto reserved = mesh.given.TryReserve(static_cast<uint32>(mesh.curves.Size()));
+        if (auto reserved = mesh.given.curves.TryReserve(static_cast<uint32>(mesh.curves.Size()));
             !reserved) {
             return reserved;
         }
@@ -549,11 +549,11 @@ Result<void> ControlRigMeshRows::Write(World& world, ObjectHandle self, usize in
                 next += row.weight > 0.0f ? 1 : 0;
             }
 
-            mesh.given.Clear();
+            mesh.given.curves.Clear();
             for (const ControlRigMeshRow& row : mesh.curves) {
                 const float value = static_cast<float>(row.value * row.weight);
                 if (written && math::IsFinite(value)) {
-                    written = mesh.given.TrySet(row.curve, value);
+                    written = mesh.given.curves.TrySet(row.curve, value);
                 }
             }
 

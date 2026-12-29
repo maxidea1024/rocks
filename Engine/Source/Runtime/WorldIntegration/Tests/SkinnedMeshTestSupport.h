@@ -99,8 +99,14 @@ struct Fixture {
             }
         }
 
+        MakeWorld(kind, nullptr);
+    }
+
+    // World를 새로 만든다. settings가 있으면 World가 그 문맥의 설정을 읽는다.
+    void MakeWorld(rocks::WorldKind kind, rocks::config::ConfigContext* settings) noexcept {
         rocks::WorldDesc desc;
         desc.name = "Skinned";
+        desc.settings = settings;
         desc.context = {0x534b494eull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = kind;

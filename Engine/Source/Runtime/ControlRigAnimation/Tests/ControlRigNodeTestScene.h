@@ -97,6 +97,8 @@ struct RigNodeScene : PlayScene {
         : rigNodes(Memory()), tables(Memory()), hierarchy(Memory()), builder(hierarchy),
           variables(Memory()), controls(Memory()), events(Memory()), variablePins(Memory()),
           controlPins(Memory()) {
+        // 본만 옮기므로 속성은 입력의 값에 남는다.
+        checksAttributes = false;
         current = this;
         rig_test::RegisterTestNodes(rigNodes);
         RigNodeType act = rig_test::ExecutionNode("Test.Action", ActionPins, &Act);
@@ -295,7 +297,7 @@ struct RigNodeScene : PlayScene {
     }
 
     bool EvaluateWith(const AnimationGraphEvaluation& options) noexcept {
-        return graph->Evaluate(clips.required, pose, poseCurves, options).IsOk();
+        return graph->Evaluate(clips.required, pose, poseChannels, options).IsOk();
     }
 
     // 갱신하고 평가한다.
@@ -303,7 +305,7 @@ struct RigNodeScene : PlayScene {
         return Update(Step(seconds, lod)) && Evaluate();
     }
 
-    // 묻기만 한다. 결과는 pose와 poseCurves다.
+    // 묻기만 한다. 결과는 pose와 poseChannels다.
     bool Ask(AnimationGraphEvaluation options = {}) noexcept {
         options.isQuery = true;
         return EvaluateWith(options);

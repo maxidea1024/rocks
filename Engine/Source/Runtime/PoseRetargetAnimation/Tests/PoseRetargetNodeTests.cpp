@@ -126,11 +126,26 @@ TEST(PoseRetargetNode_InputPoseIsItsOwnSource) {
     CHECK(Near(scene.At(Root), shift));
     CHECK(Near(scene.At(Child), Vec3(RetargetNodeScene::ClipX, 10.0f, 0.0f) + shift));
     CHECK(Near(scene.At(Tip), Vec3(RetargetNodeScene::ClipX, 20.0f, 0.0f) + shift));
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
     // 부모 메시가 있어도 입력을 쓴다.
     const Vec3 tip = scene.At(Tip);
     REQUIRE(scene.Step());
     CHECK(Near(scene.At(Tip), tip) && scene.log.binds == 1);
+}
+
+// 속성은 본의 것이라 다른 메시에서 넘어오지 않는다. 대상의 입력에서 온 것만 남는다.
+TEST(PoseRetargetNode_KeepsOnlyItsOwnAttributes) {
+    RetargetNodeScene own;
+    REQUIRE(own.ready && own.StartNode(FromInput));
+    REQUIRE((own.Update(Frame) && own.Evaluate()));
+    CHECK(own.poseChannels.attributes.Size() == 2);
+    CHECK(own.FollowX(Child) == RetargetNodeScene::ClipX);
+
+    RetargetNodeScene parent;
+    REQUIRE(parent.ready && parent.StartNode());
+    REQUIRE(parent.sourceAttributes.TrySet(Child, parent.N("Follow"), Vec3(1.0f, 0.0f, 0.0f)));
+    REQUIRE(parent.Step());
+    CHECK(parent.FollowsSource() && parent.poseChannels.attributes.IsEmpty());
 }
 
 // --- 시간 ---
@@ -354,17 +369,17 @@ TEST(PoseRetargetNode_GivesAndCopiesTheCurvesOfTheSource) {
     REQUIRE(scene.Step());
     REQUIRE(scene.log.curves.Size() == 1);
     CHECK(scene.log.curves[0].name == smile && scene.log.curves[0].value == 0.75f);
-    CHECK(scene.poseCurves.Get(smile) == 0.75f);
+    CHECK(scene.poseChannels.curves.Get(smile) == 0.75f);
     // 커브를 구하지 않는 평가도 pose에 쓰는 커브는 읽는다.
     AnimationGraphEvaluation withoutCurves;
     withoutCurves.evaluatesCurves = false;
     REQUIRE(scene.Follow(withoutCurves));
-    CHECK(scene.log.curves.Size() == 1 && scene.poseCurves.Values().IsEmpty());
+    CHECK(scene.log.curves.Size() == 1 && scene.poseChannels.curves.Values().IsEmpty());
     // 원본에 커브가 없으면 비운다.
     SkeletalMeshPoseView view = scene.SourceView();
     view.curves = nullptr;
     REQUIRE((scene.Update(Frame) && scene.EvaluateFrom(view)));
-    CHECK(scene.log.curves.IsEmpty() && scene.poseCurves.Values().IsEmpty());
+    CHECK(scene.log.curves.IsEmpty() && scene.poseChannels.curves.Values().IsEmpty());
 }
 
 // --- 버린 값 ---
@@ -449,7 +464,7 @@ TEST(PoseRetargetNode_AllocationFailures) {
             return updated;
         }
 
-        return instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        return instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     REQUIRE(run());
     const uint64 attempts = failing.Attempts();

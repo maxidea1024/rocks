@@ -154,9 +154,9 @@ struct ControlRigLink {
 // 컴포넌트가 주고 있으면 AlreadyExists, 다른 메시를 따라 하면 Unsupported, 등록 전이거나 메시가 없으면
 // NotReady, 끝을 받은 처리기가 자리를 놓으면 StaleHandle.
 Result<void> TakePose(ObjectHandle source) noexcept;
-// 본마다의 local과 커브를 준다. 복사하므로 부른 뒤에 지워도 된다. 오류: source가 주는 쪽이 아니면
-// StaleHandle, 본의 수가 메시와 다르면 InvalidArgument, 할당 실패.
-Result<void> GivePose(ObjectHandle source, Span<const Transform3f> local, const CurveSet& curves) noexcept;
+// 본마다의 local과 커브, 속성을 준다. 복사하므로 부른 뒤에 지워도 된다. 오류: source가 주는 쪽이
+// 아니면 StaleHandle, 본의 수가 메시와 다르거나 속성의 본이 메시에 없으면 InvalidArgument, 할당 실패.
+Result<void> GivePose(ObjectHandle source, Span<const Transform3f> local, const PoseChannels& channels) noexcept;
 // source가 주는 쪽이 아니면 아무것도 하지 않는다.
 void ReleasePose(ObjectHandle source) noexcept;
 ObjectHandle PoseSource() const noexcept;

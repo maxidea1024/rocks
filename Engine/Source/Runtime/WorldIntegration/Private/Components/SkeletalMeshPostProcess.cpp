@@ -11,7 +11,6 @@
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationGraphStep.h>
 #include <AnimationGraph/AnimationPathTarget.h>
-#include <AnimationRuntime/CurveBlend.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -50,19 +49,19 @@ constexpr uint64 RandomSeedSalt = 0x506f737450726f63ull;
 
 SkeletalMeshPostProcess::SkeletalMeshPostProcess(Allocator& allocator) noexcept
     : playback(allocator, SkeletalMeshGraphRole::PostProcess), inputLocal(allocator),
-      inputCurves(allocator), events(allocator),
+      inputChannels(allocator), events(allocator),
       eventRandom(SkeletalMeshComponent::ClipEventRandomSeed ^
                   skeletal_mesh_post_process::RandomSeedSalt) {
 }
 
 Result<void> SkeletalMeshPostProcess::KeepInput(Span<const Transform3f> local,
-                                                const CurveSet& curves) noexcept {
+                                                const PoseChannels& channels) noexcept {
     inputLocal.Clear();
     if (auto copied = inputLocal.TryAppend(local); !copied) {
         return copied;
     }
 
-    return OverrideCurves(inputCurves, curves);
+    return inputChannels.TryAssign(channels);
 }
 
 // --- 설정 ---
@@ -549,20 +548,20 @@ void SkeletalMeshComponent::ApplyPostProcess(const SkinnedMeshShared& mesh) noex
         return;
     }
 
-    auto applied = post.KeepInput(clipLocal_.View(), clipCurves_);
+    auto applied = post.KeepInput(clipLocal_.View(), clipChannels_);
     if (applied) {
         constexpr bool IsQuery = false;
         const ActorCollisionQuery collision(GetWorld(), GetOwner());
         AnimationGraphEvaluation options =
             MakeGraphEvaluation(mesh, clipRequired_, collision, IsQuery);
         options.input.local = post.inputLocal.View();
-        options.input.curves = &post.inputCurves;
+        options.input.channels = &post.inputChannels;
         AnimationInputStorage storage;
         if (CollectAnimationInputs(*this, post.playback.Instance(), storage, options.inputs)) {
             WaitForAnimationInputs(storage.waits);
         }
 
-        applied = post.playback.Evaluate(clipRequired_, options, clipLocal_.View(), clipCurves_);
+        applied = post.playback.Evaluate(clipRequired_, options, clipLocal_.View(), clipChannels_);
     }
 
     post.isShown = applied.IsOk();
@@ -576,16 +575,16 @@ void SkeletalMeshComponent::ApplyPostProcess(const SkinnedMeshShared& mesh) noex
 Result<void> SkeletalMeshComponent::QueryPostProcess(const SkinnedMeshShared& mesh,
                                                      const RequiredBones& required,
                                                      Span<Transform3f> local,
-                                                     CurveSet& curves) noexcept {
-    // 평가가 끝난 뒤에야 local과 curves에 쓰므로 입력과 출력이 같은 것이어도 된다.
+                                                     PoseChannels& channels) noexcept {
+    // 평가가 끝난 뒤에야 local과 channels에 쓰므로 입력과 출력이 같은 것이어도 된다.
     constexpr bool IsQuery = true;
     const ActorCollisionQuery collision(GetWorld(), GetOwner());
     AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, collision, IsQuery);
     options.input.local = local;
-    options.input.curves = &curves;
+    options.input.channels = &channels;
     AnimationInputStorage storage;
     (void)CollectAnimationInputs(*this, postProcess_->playback.Instance(), storage, options.inputs);
-    return postProcess_->playback.Evaluate(required, options, local, curves);
+    return postProcess_->playback.Evaluate(required, options, local, channels);
 }
 
 } // namespace rocks

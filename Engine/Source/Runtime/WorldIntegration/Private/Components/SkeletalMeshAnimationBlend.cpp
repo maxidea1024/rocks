@@ -124,7 +124,7 @@ bool SkeletalMeshComponent::BindLoadedBlend(const SkinnedMeshShared& mesh) noexc
     Array<SharedAnimationClipWarning> warnings(clipLocal_.GetAllocator());
     auto bound = blendPlayback_->Bind(mesh.bones, warnings);
     if (bound) {
-        bound = clipCurves_.TryReserve(blendPlayback_->CurveCapacity());
+        bound = clipChannels_.curves.TryReserve(blendPlayback_->CurveCapacity());
     }
 
     if (!bound) {

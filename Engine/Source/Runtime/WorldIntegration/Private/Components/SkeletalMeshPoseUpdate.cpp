@@ -145,7 +145,7 @@ bool SkeletalMeshComponent::KeepShownPose() noexcept {
         shownPose_ = Move(made.Value());
     }
 
-    if (auto kept = shownPose_->Keep(clipLocal_.View(), clipCurves_); !kept) {
+    if (auto kept = shownPose_->Keep(clipLocal_.View(), clipChannels_); !kept) {
         WarnPoseNotInterpolated(kept.Error());
         return false;
     }
@@ -160,8 +160,8 @@ void SkeletalMeshComponent::CatchUpShownPose() noexcept {
 }
 
 void SkeletalMeshComponent::BlendShownPose() noexcept {
-    if (auto moved =
-            shownPose_->MoveToward(clipRequired_, clipLocal_.View(), clipCurves_, poseStep_.blend);
+    if (auto moved = shownPose_->MoveToward(clipRequired_, clipLocal_.View(), clipChannels_,
+                                            poseStep_.blend);
         !moved) {
         WarnPoseNotInterpolated(moved.Error());
     }
@@ -202,8 +202,8 @@ Span<const Transform3f> SkeletalMeshComponent::ShownLocalPose() const noexcept {
     return ShowsEarlierPose() ? shown->Local() : clipLocal_.View();
 }
 
-const CurveSet& SkeletalMeshComponent::ShownCurves() const noexcept {
-    return ShowsEarlierPose() ? shownPose_->Curves() : clipCurves_;
+const PoseChannels& SkeletalMeshComponent::ShownChannels() const noexcept {
+    return ShowsEarlierPose() ? shownPose_->Channels() : clipChannels_;
 }
 
 void SkeletalMeshComponent::ShowAnimationPose() noexcept {

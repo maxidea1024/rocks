@@ -30,10 +30,10 @@
 // pose와 함께 나르는 값이다.
 class PoseChannels {
 public:
-    // 둘 다 비운다.
+    // 둘 다 비운다. 커브만 끄는 곳은 curves.Clear()를 부른다.
     void Clear() noexcept;
-    // 커브의 평가를 끈 곳이 부른다. 속성은 남는다.
-    void ClearCurves() noexcept;
+    // 실패하면 내용은 그대로다.
+    Result<void> TryAssign(const PoseChannels& other) noexcept;
 
     CurveSet curves;
     AnimationAttributeSet attributes;
@@ -97,6 +97,16 @@ struct ClipAttributeTrack {
 
 **방식을 정하는 곳.** 프로젝트 설정에 기본 방식과 이름별 방식을 둔다. UE와 같다. 속성이 묶음에 들어올 때(클립의 평가, rig, 게임이 준 pose) 표에서 찾아 값에 적는다. 프레임마다 다시 찾으므로 설정을 바꾸면 다음 평가부터 따른다. 방식은 여러 pose를 섞을 때만 쓴다. 번호로 쓰는 정수(`ComboStep`)는 이름별로 `Override`를 적는다.
 
+```json5
+// Engine.json5
+{ "AnimationAttributes": { "defaultBlendMode": "Blend",
+                           "blendModes": [{ "name": "ComboStep", "mode": "Override" }] } }
+```
+
+- 이름이 비었거나 겹치면(대소문자는 가리지 않는다) 그 설정 층을 쓰지 않고 경고한다.
+- `AnimationRuntime`은 설정을 모른다. 표(`AnimationAttributeBlendModeTable`)를 인자로 받고, 없으면 모두 `Blend`다. 슬롯은 `AnimationSlotOptions::attributeModes`, 그래프는 `AnimationGraphEvaluation::attributeModes`로 받는다.
+- 설정의 이름은 글이고 표의 이름은 World의 이름 풀에 있다. `SkeletalMeshComponent`가 바꿔 두고 설정이 바뀌었을 때만 다시 만든다. 설정이 기본값이면 표를 만들지 않는다.
+
 ## 10.4 지나는 곳
 
 | 곳 | 속성 |
@@ -110,9 +120,10 @@ struct ClipAttributeTrack {
 | 갱신을 건너뛴 프레임 | 건너뛴 프레임의 보간 |
 | 자세를 묻는 것 | 화면과 같은 속성을 준다 |
 | 게임이 준 pose(`GivePose`) | 준 것. 주지 않으면 없다. `ControlRigComponent`가 준 자세에도 없다 |
-| 다른 메시의 pose 복사 | 본 이름으로 옮긴다. 옵션이고 기본은 끈다 |
+| 다른 메시의 pose 복사 | 본 이름으로 옮긴다. 옵션이고 기본은 끈다. `SkeletalMeshPoseView::attributes`에서 읽는다(AR7d) |
 | 리타깃 노드 | 대상의 입력에서 온 것만 남는다 |
-| Control Rig 노드 | 10.7절. 기억한 답(`ControlRigAnswer`)의 입력 비교와 출력에도 넣는다 |
+| Control Rig 노드 | 입력의 것이 그대로 지나간다. rig가 속성을 읽고 쓰게 되면(10.7절) 기억한 답(`ControlRigAnswer`)의 입력 비교와 출력에도 넣는다 |
+| IK Rig 노드 | 입력의 것이 그대로 지나간다 |
 | 물리 섞기 | 바꾸지 않는다 |
 | 컴포지션의 자체 커브 | 속성은 없다 |
 
@@ -123,7 +134,9 @@ struct ClipAttributeTrack {
 | `AnimationPoseBufferPool`, `AnimationGraphEvaluation`, `SkeletalMeshSingleNode`, 참조 자세로 돌아갈 때 | 둘 다 |
 | 커브의 평가를 끈 `SkeletalMeshClipPlayback`, `SkeletalMeshBoneQuery`, `SlotAnimationNode` | 커브만 |
 
-메시나 LOD가 바뀌면 보관한 묶음의 속성을 버린다. 본 번호가 옛것이다.
+메시가 바뀌면 보관한 묶음의 속성을 버린다. 본 번호가 옛것이다. LOD가 바뀌면 빠진 본의 속성을 버린다. 슬롯이 바탕을 완전히 가려 바탕을 평가하지 않은 프레임에는 바탕의 속성을 비운다. 그러지 않으면 앞 LOD의 것이 남는다.
+
+`GivePose`가 받은 속성의 본 번호가 메시의 본 수 이상이면 `InvalidArgument`다.
 
 거울은 아직 없다. 만들 때 UE처럼 짝인 본의 값을 맞바꾼다.
 
@@ -165,10 +178,10 @@ UE 교환 묶음에 타입, 본, 이름, 키의 시각과 값을 싣는다. 지�
 |---|---|
 | AR7a | (구현) 타입, `AnimationAttributeSet`, `AnimationAttributeBlender`, 차이, 보간, 방식의 표 |
 | AR7b | (구현) 클립의 원본, 검증, 쿠킹, 연결, 평가, 가산 클립, 재쿠킹 |
-| AR7c | `PoseChannels`로 바꾸고 10.4절의 모든 곳을 지나게 하기, 프로젝트 설정 |
+| AR7c | (구현) `PoseChannels`로 바꾸고 10.4절의 모든 곳을 지나게 하기, 프로젝트 설정 |
 | AR7d | 컴포넌트의 읽는 함수와 Sparks, pose 복사의 옵션 |
 | AR7e | UE 교환 |
-| CTR9b | rig의 두 노드 |
+| CTR9b | rig의 두 노드, 기억한 답의 비교와 출력 |
 
 속성으로 정하는 root motion과 속성의 편집기는 이 뒤에 따로 정한다.
 

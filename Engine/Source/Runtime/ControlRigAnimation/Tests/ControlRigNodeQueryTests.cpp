@@ -13,7 +13,7 @@ using namespace control_rig_node_test;
 // 장면의 그래프를 도는 캐릭터 하나다.
 struct Character {
     explicit Character(Allocator& allocator) noexcept
-        : graph(allocator), pose(allocator), curves(allocator) {
+        : graph(allocator), pose(allocator), channels(allocator) {
     }
 
     bool Start(RigNodeScene& scene) noexcept {
@@ -25,12 +25,12 @@ struct Character {
     }
 
     bool Evaluate(RigNodeScene& scene, const AnimationGraphEvaluation& options) noexcept {
-        return graph.Evaluate(scene.clips.required, pose, curves, options).IsOk();
+        return graph.Evaluate(scene.clips.required, pose, channels, options).IsOk();
     }
 
     AnimationGraphInstance graph;
     Pose pose;
-    CurveSet curves;
+    PoseChannels channels;
 };
 
 // 자세와 커브가 비트까지 같은지다.
@@ -38,12 +38,13 @@ bool IsSame(const Character& left, const Character& right) noexcept {
     const usize bytes = left.pose.Local().Size() * sizeof(Transform3f);
     if (left.pose.Local().Size() != right.pose.Local().Size() ||
         !platform::MemoryEquals(left.pose.Local().Data(), right.pose.Local().Data(), bytes) ||
-        left.curves.Size() != right.curves.Size()) {
+        left.channels.curves.Size() != right.channels.curves.Size()) {
         return false;
     }
 
-    for (const CurveValue& curve : left.curves.Values()) {
-        if (!right.curves.Contains(curve.name) || right.curves.Get(curve.name) != curve.value) {
+    for (const CurveValue& curve : left.channels.curves.Values()) {
+        if (!right.channels.curves.Contains(curve.name) ||
+            right.channels.curves.Get(curve.name) != curve.value) {
             return false;
         }
     }
@@ -262,7 +263,7 @@ TEST(ControlRigNodeQuery_AnswersWithTheShownBones) {
     // 화면에 나가기 전에 물은 답, 화면의 자세, 나간 뒤에 물은 답이다.
     REQUIRE(scene.Ask(query));
     CHECK(scene.IsAt(Child, ClipX, 10.0f, 25.0f) && scene.IsAt(Tip, 0.0f, 10.0f, 0.0f));
-    REQUIRE(scene.graph->Evaluate(few, scene.pose, scene.poseCurves));
+    REQUIRE(scene.graph->Evaluate(few, scene.pose, scene.poseChannels));
     CHECK(scene.IsAt(Child, ClipX, 10.0f, 25.0f));
     REQUIRE(scene.Ask(query));
     CHECK(scene.IsAt(Child, ClipX, 10.0f, 25.0f) && scene.IsAt(Tip, 0.0f, 10.0f, 0.0f));
