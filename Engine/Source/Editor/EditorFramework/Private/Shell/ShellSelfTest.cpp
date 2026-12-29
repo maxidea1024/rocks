@@ -34,6 +34,7 @@
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
+#include "ShellSelfTestCurves.h"
 #include "ShellSelfTestMissing.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
@@ -4783,6 +4784,10 @@ int32 RunShellSelfTest(
                    RunMissingReferencesSelfTest(allocator, windows, assets, *assetEditors,
                                                 *saveContent->MissingReferences()),
                "saving an asset with missing references asks first");
+        // 디테일의 곡선 값 칸과 떨어진 곡선 창이다(29.8 세부 ST6d23).
+        expect(assetEditors != nullptr &&
+                   RunCurveCellSelfTest(allocator, windows, assets, kinds, *assetEditors),
+               "the curve cells edit a curve in the details and its own window");
         // 저장하지 않은 변경도 보이는지다(50.6절 AP3b2).
         expect(
             assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
