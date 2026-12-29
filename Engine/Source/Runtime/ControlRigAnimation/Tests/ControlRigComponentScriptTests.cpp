@@ -156,7 +156,8 @@ constexpr StringView Program =
                                         Element: "hook");
         let added = rig.AddLink(link);
         Expect((added.Value ?? 9) == 0);
-        Expect(rig.LinkState(0) == ControlRigLinkState.NotReady);
+        // 재생하는 동안 더한 것은 바로 찾는다.
+        Expect(rig.LinkState(0) == ControlRigLinkState.Linked);
         let mesh = ControlRigScriptMeshLink(ComponentName: "Part");
         Expect((rig.AddMeshLink(mesh).Value ?? 9) == 0);
         Expect((rig.AddLink(ControlRigScriptLink(Element: "gone")).Value ?? 9) == 1);

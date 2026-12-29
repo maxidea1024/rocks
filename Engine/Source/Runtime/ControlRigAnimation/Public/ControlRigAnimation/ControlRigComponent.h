@@ -124,7 +124,8 @@ public:
     // 모두 바꾼다. 요소와 대상이 같은 줄은 이어진다: 가중이나 offset만 바꿔도 된다. 오류: Busy,
     // OutOfMemory(앞의 것이 남는다).
     Result<void> SetLinks(Span<const ControlRigLink> links) noexcept;
-    // 마지막으로 돌 때의 상태다. 없는 번호거나 rig를 연결하기 전이면 NotReady다.
+    // 마지막으로 찾았을 때의 상태다. 재생하는 동안 더한 것은 바로 찾고, 그 밖에는 돌 때마다
+    // 찾는다. 없는 번호거나 rig를 연결하기 전이면 NotReady다.
     ROCKS_FUNCTION(ScriptCallable, Pure)
     ControlRigLinkState LinkState(uint32 index) const noexcept;
 
