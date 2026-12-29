@@ -1,5 +1,6 @@
 #include "ExchangeRigGraphTestSupport.h"
 
+#include <NodeGraph/GraphValidation.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 교환 Control Rig의 옮기지 못한 노드와 되풀이해도 같은 결과를 보는 시험이다(Docs/Design/
@@ -40,7 +41,10 @@ bool ConnectAgain(RigGraphScene& scene) noexcept {
         }
     }
 
-    return made.toNode != Guid{} && graph.edges.TryPushBack(made).IsOk();
+    return made.toNode != Guid{} && graph.edges.TryPushBack(made).IsOk() &&
+           nodegraph::CanonicalizeGraphDocument(scene.Rig().document, nullptr, scene.names,
+                                                scene.allocator)
+               .IsOk();
 }
 
 bool HasComment(RigGraphScene& scene, StringView part) noexcept {

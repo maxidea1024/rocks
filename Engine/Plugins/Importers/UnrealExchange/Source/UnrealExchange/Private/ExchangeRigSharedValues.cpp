@@ -270,21 +270,15 @@ Result<void> ExchangeRigSharedValues::MakeVariable(Group& group) noexcept {
         }
     }
 
-    // 실행 노드의 출력은 그 노드 바로 뒤에서, 값 노드의 것은 처음 쓰는 자리의 앞에서 담는다. 쓰는
-    // 자리가 여러 이벤트에 있으면 고치는 노드마다 담는다.
+    // 실행 노드의 출력은 그 노드 바로 뒤에서, 값 노드의 것은 처음 쓰는 자리의 앞에서 담는다. 여러
+    // 이벤트가 쓰는 값 노드는 이벤트마다 다시 셈하므로 이벤트마다 한 번 담는다.
     Array<uint32> places(assembly_.allocator_);
     const uint32 where = assembly_.order_.Where(owner);
     const bool isBefore = where != owner || isComputed;
-    if (where != ExchangeRigNone) {
-        if (auto kept = places.TryPushBack(where); !kept) {
-            return kept;
-        }
-    } else {
-        for (const uint32 pin : group.pins) {
-            if (auto kept = places.TryPushBack(NodeOf(pin)); !kept) {
-                return kept;
-            }
-        }
+    auto placed = where != ExchangeRigNone ? places.TryPushBack(where)
+                                           : assembly_.order_.FindPlaces(owner, places);
+    if (!placed) {
+        return placed;
     }
 
     for (const uint32 place : places) {

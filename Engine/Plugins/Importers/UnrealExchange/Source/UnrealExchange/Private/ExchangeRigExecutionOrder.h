@@ -35,6 +35,10 @@ public:
         return places_[node].where;
     }
 
+    // 값 노드 node가 계산되는 자리를 이벤트마다 하나씩 out에 더한다. 이벤트 하나에서만 쓰면 Where와
+    // 같다. 오류: 할당 실패.
+    Result<void> FindPlaces(uint32 node, Array<uint32>& out) const noexcept;
+
     // 이벤트에서 닿는 노드인지다. 닿는 실행 노드가 쓰는 값 노드도 그렇다.
     bool IsReached(uint32 node) const noexcept {
         return places_[node].isReached;

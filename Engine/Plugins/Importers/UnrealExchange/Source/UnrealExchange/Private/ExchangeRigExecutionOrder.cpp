@@ -130,6 +130,51 @@ Result<void> ExchangeRigExecutionOrder::FindUsers() noexcept {
     return kept;
 }
 
+Result<void> ExchangeRigExecutionOrder::FindPlaces(uint32 node, Array<uint32>& out) const noexcept {
+    Array<bool> uses(allocator_);
+    if (auto sized = uses.TryResize(places_.Size()); !sized) {
+        return sized;
+    }
+
+    // 값 노드만 거쳐 node에 닿는 노드를 모두 찾는다.
+    uses[node] = true;
+    bool hasMore = true;
+    while (hasMore) {
+        hasMore = false;
+        for (const ExchangeRigSourceGraph& graph : source_.Graphs()) {
+            for (const ExchangeRigSourceLink& link : source_.LinksOf(graph)) {
+                if (uses[link.from.node] && !places_[link.from.node].isExecuted &&
+                    !uses[link.to.node]) {
+                    uses[link.to.node] = true;
+                    hasMore = true;
+                }
+            }
+        }
+    }
+
+    const usize first = out.Size();
+    for (uint32 user = 0; user < places_.Size(); ++user) {
+        if (!uses[user] || !places_[user].isExecuted) {
+            continue;
+        }
+
+        bool isKnown = false;
+        for (usize index = first; index < out.Size() && !isKnown; ++index) {
+            const uint32 common = Common(out[index], user);
+            isKnown = common != ExchangeRigNone;
+            out[index] = isKnown ? common : out[index];
+        }
+
+        if (!isKnown) {
+            if (auto added = out.TryPushBack(user); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 uint32 ExchangeRigExecutionOrder::Common(uint32 left, uint32 right) const noexcept {
     while (left != right && left != ExchangeRigNone && right != ExchangeRigNone) {
         if (places_[left].depth >= places_[right].depth) {

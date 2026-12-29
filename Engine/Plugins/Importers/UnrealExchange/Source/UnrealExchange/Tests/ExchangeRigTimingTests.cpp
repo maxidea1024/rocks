@@ -135,10 +135,15 @@ TEST(UnrealExchangeRigTiming_SharesAcrossEvents) {
     AddTo(text, "Backward", "Make.Array");
     AddTo(text, "Again", "Backward.Array");
     LogLength(text, "Again.Array");
+    // 고치지 않고 읽기만 하는 이벤트도 자기 것을 셈한다.
+    text.Event("Setup", "/Script/ControlRig.RigUnit_PrepareForExecution");
+    LogLength(text, "Make.Array");
     REQUIRE(scene.Start());
-    CHECK(scene.Logs(3));
+    CHECK(scene.Logs(3) && HiddenCount(scene) == 1);
     scene.Run(RigEvent::Backward);
     CHECK(scene.TakeLog(4));
+    scene.Run(RigEvent::Construction);
+    CHECK(scene.TakeLog(2));
 }
 
 // 다른 이벤트의 출력은 그 이벤트가 앞에 적은 값이다.

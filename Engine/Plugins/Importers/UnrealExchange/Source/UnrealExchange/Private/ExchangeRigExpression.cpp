@@ -175,6 +175,13 @@ Result<uint32> ExchangeRigExpressions::List(const ExchangeRigTypeRef& type,
 Result<uint32> ExchangeRigExpressions::Retyped(uint32 index,
                                                const ExchangeRigTypeRef& type) noexcept {
     ExchangeRigExpression item = items_[index];
+    Leaf leaf;
+    if (item.kind == ExchangeRigExpressionKind::Constant &&
+        (!FindLeaf(type, leaf) || leaf.leaf != ExchangeRigLeaf::Enum)) {
+        // 열거자의 상수는 이름으로 적혀 있어 원래 타입으로만 읽힌다. 수로 놓는 것은 놓을 때 한다.
+        return Result<uint32>::Success(uint32(index));
+    }
+
     item.type = type;
     return Add(item);
 }

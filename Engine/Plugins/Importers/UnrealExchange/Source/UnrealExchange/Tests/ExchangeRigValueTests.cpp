@@ -121,16 +121,24 @@ TEST(UnrealExchangeRigValue_ChoosesAndCompares) {
     text.Link("Item.Value", "If.True");
     text.Log("If.Result.Weight");
     LogInt(text, "If.Result.Count");
-    text.Dispatch("Select", "SelectInt32",
-                  "In Index int32 0; In Values double[] [10,20,30]; Out Result double");
+    constexpr StringView SelectPins =
+        "In Index int32 0; In Values double[] [10,20,30]; Out Result double";
+    text.Dispatch("Select", "SelectInt32", SelectPins);
     text.Link("Index.Value", "Select.Index");
     text.Link("Item.Value.Weight", "Select.Values.2");
     text.Log("Select.Result");
     text.Set("SetIndex", "Index", "int32", "2");
+    // 값 노드는 처음 쓸 때 한 번 셈한다.
     text.Log("Select.Result");
+    text.Dispatch("Later", "SelectInt32", SelectPins);
+    text.Link("Index.Value", "Later.Index");
+    text.Link("Item.Value.Weight", "Later.Values.2");
+    text.Log("Later.Result");
     // 범위 밖이면 0번이다.
     text.Set("SetFar", "Index", "int32", "-1");
-    text.Log("Select.Result");
+    text.Dispatch("Far", "SelectInt32", SelectPins);
+    text.Link("Index.Value", "Far.Index");
+    text.Log("Far.Result");
     text.Dispatch("Same", "CoreEquals",
                   R"(In A FItem {"Weight":2.5,"Count":4}; In B FItem {"Weight":0,"Count":0}; )"
                   "Out Result bool");
@@ -142,7 +150,7 @@ TEST(UnrealExchangeRigValue_ChoosesAndCompares) {
     text.Link("Item.Value", "Differs.B");
     LogBool(text, "Differs.Result", "1", "0");
     REQUIRE(scene.Start());
-    CHECK(scene.Logs(2.5, 4, 20, 2.5, 10, 1, 1));
+    CHECK(scene.Logs(2.5, 4, 20, 20, 2.5, 10, 1, 1));
 }
 
 // 노드가 되지 않고 식으로 풀리는 것들이다.

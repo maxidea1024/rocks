@@ -173,11 +173,12 @@ TEST(UnrealExchangeRigFlow_WalksArrays) {
 }
 
 TEST(UnrealExchangeRigFlow_Switches) {
+    constexpr uint32 NoItem = 0xFFFFFFFF;
     struct Case {
         StringView type;
         StringView index;
         StringView kind;
-        // 이은 갈래 셋이다.
+        // 이은 갈래다. NoItem은 잇지 않는다.
         uint32 items[3];
         // 고른 값이다. 없는 값이면 Completed로만 간다.
         double logged;
@@ -192,8 +193,8 @@ TEST(UnrealExchangeRigFlow_Switches) {
         {"SwitchInt32", "2", "int32", {0, 2, 70}, 2, true},
         {"SwitchInt32", "9", "int32", {0, 2, 70}, -1, true},
         // 갈래의 번호는 열거자의 차례이고 값이 아니다.
-        {"SwitchEnum", R"("Two")", "ESmall", {0, 1, 2}, 0, false},
-        {"SwitchEnum", R"("One")", "ESmall", {0, 1, 2}, 1, false},
+        {"SwitchEnum", R"("Two")", "ESmall", {0, 1, NoItem}, 0, false},
+        {"SwitchEnum", R"("One")", "ESmall", {0, 1, NoItem}, 1, false},
         {"SwitchEnum", R"("Far")", "EMode", {0, 1, 2}, 2, true},
         {"SwitchEnum", R"("High")", "EMode", {0, 1, 2}, 1, true},
     };
@@ -209,6 +210,10 @@ TEST(UnrealExchangeRigFlow_Switches) {
         text.Dispatch("Switch", item.type, pins.View());
         text.Join("Switch");
         for (const uint32 number : item.items) {
+            if (number == NoItem) {
+                continue;
+            }
+
             StringBuilder<> place(scene.allocator);
             StringBuilder<> value(scene.allocator);
             CHECK(place.TryAppendFormat("Switch.Cases.{}", number) &&
