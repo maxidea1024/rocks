@@ -11,6 +11,9 @@
 // 대체 메시가 함께 쓴다.
 namespace rocks::polyte_build {
 
+// UV 이음매를 지킨 축소의 오차가 넘은 축소의 이 배수 이하면 지킨 것을 쓴다(2.2절).
+inline constexpr float UvSeamErrorAllowance = 2.0f;
+
 // 축소기에 넘길 속성 가중치다.
 struct ReductionWeights {
     float values[MeshSimplifyMaxAttributes] = {};

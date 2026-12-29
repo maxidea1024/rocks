@@ -421,6 +421,54 @@ TEST(PolyteDag_AttributesStayValid) {
     }
 }
 
+TEST(PolyteDag_KeepsUvsInsideTheirIsland) {
+    // 이음매를 넘어 줄이면 새 정점의 UV가 조각 밖으로 나가 옆 조각의 색을 읽는다. 조각을 텍스처
+    // 한가운데에 두고, 줄인 정점의 UV가 조각 크기의 1%보다 멀리 나가지 않는지 본다.
+    constexpr float Low = 0.3f;
+    constexpr float Size = 0.2f;
+    constexpr float Allowed = Size * 0.01f;
+    constexpr float TorusTurns = 4.0f;
+    const auto inside = [](float value) noexcept {
+        return value >= Low - Allowed && value <= Low + Size + Allowed;
+    };
+
+    SystemAllocator allocator;
+    TestMesh torus(allocator);
+    MakeTorus(torus, 96, 48);
+    for (Vec2& uv : torus.texCoords) {
+        uv = Vec2(Low + uv.x / TorusTurns * Size, Low + uv.y * Size);
+    }
+
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteDag(torus.Input(), dag));
+    CheckHierarchy(dag);
+    const PolyteVertexFormat& format = dag.set.format;
+    REQUIRE(format.texCoordChannels == 1);
+    uint32 reduced = 0;
+    for (const PolyteCluster& cluster : dag.set.clusters) {
+        const Span<const float> attributes = dag.set.Attributes(cluster);
+        reduced += cluster.level != 0 ? 1 : 0;
+        for (uint32 vertex = 0; vertex < cluster.vertexCount; ++vertex) {
+            const float* const uv = &attributes[vertex * format.Stride() + format.UvAt(0)];
+            CHECK(inside(uv[0]) && inside(uv[1]));
+        }
+    }
+
+    CHECK(reduced > 0);
+    PolyteFallbackSettings settings;
+    settings.targetTriangles = 600;
+    PolyteFallbackMesh fallback(allocator);
+    REQUIRE(BuildPolyteFallback(dag, settings, fallback));
+    CheckShape(fallback);
+    CHECK(fallback.indices.Size() / 3 <= 600);
+    const usize stride = fallback.format.Stride();
+    REQUIRE(fallback.attributes.Size() == fallback.positions.Size() * stride);
+    for (usize vertex = 0; vertex < fallback.positions.Size(); ++vertex) {
+        const float* const uv = &fallback.attributes[vertex * stride + fallback.format.UvAt(0)];
+        CHECK(inside(uv[0]) && inside(uv[1]));
+    }
+}
+
 TEST(PolyteDag_LongEdgesRaiseTheError) {
     SystemAllocator allocator;
     TestMesh box(allocator);
