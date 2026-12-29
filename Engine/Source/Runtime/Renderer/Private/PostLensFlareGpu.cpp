@@ -41,6 +41,9 @@ constexpr float GuardAreaInverse = 1.0f / (GuardScale * GuardScale);
 // texel마다 사각형을 그리는 Rocks가 texel 넷 가운데 하나만 그리는 UE와 평균 밝기를 맞추는
 // 배율이다(51.7.4절 이름 있는 차이).
 constexpr float QuadShare = 0.25f;
+// 보케 폭 안에 들어가는 칸 수의 목표다(51.7.4절 개정 838). 늘리면 결과가 texel마다 그린 것에 더
+// 가깝고 채우는 픽셀이 제곱으로 는다.
+constexpr float CellsPerBokeh = 12.0f;
 // 이보다 작은 배율의 상은 점이라 그리지 않는다.
 constexpr float MinFlareScale = 1.0e-4f;
 // half의 최댓값이다.
@@ -111,7 +114,7 @@ Result<graphics::PipelineHandle> FindFlareBlurPipeline(PipelineCache& cache, Sha
     return pipeline;
 }
 
-// 밝은 texel마다 보케 하나를 더해 그린다.
+// 밝은 texel을 칸으로 묶어 칸마다 보케 하나를 더해 그린다.
 Result<GraphTexture> AddFlareBlurPass(RenderGraph& graph, PipelineCache& cache,
                                       const PostSettings& settings, const PostLensInputs& lens,
                                       const LensFlareInputs& inputs) noexcept {
@@ -152,12 +155,12 @@ Result<GraphTexture> AddFlareBlurPass(RenderGraph& graph, PipelineCache& cache,
     parameters->lensFlareBlurInput.texture = inputs.source;
     parameters->lensFlareBokeh.texture = bokeh.texture;
     parameters->lensFlareBokeh.sampler = BilinearSampler(graphics::AddressMode::Clamp);
-    const uint32 quads =
-        static_cast<uint32>(inputs.sourceSize.x) * static_cast<uint32>(inputs.sourceSize.y);
     record.pipeline = pipeline.Value();
     record.map = opened.lensFlareBlur.map.Get();
     record.parameters = parameters;
     record.constants = MakeLensFlareBlurConstants(settings.lens, inputs.sourceSize, bokeh);
+    const IntVec2 cells = LensFlareCellCount(inputs.sourceSize, record.constants.flareBlurSize.z);
+    const uint32 quads = static_cast<uint32>(cells.x) * static_cast<uint32>(cells.y);
     record.indices = indices.Value();
     record.instanceCount = (quads + post_pass::QuadsPerInstance - 1) / post_pass::QuadsPerInstance;
     record.size = inputs.sourceSize;
@@ -250,13 +253,22 @@ Result<PostLensTexture> AddBuiltinLensFlareBokeh(RenderGraph& graph) noexcept {
     return ResultType::Success(result);
 }
 
+int32 LensFlareCellSize(float bokehWidth) noexcept {
+    return math::Max(static_cast<int32>(bokehWidth / CellsPerBokeh), 1);
+}
+
+IntVec2 LensFlareCellCount(IntVec2 size, int32 cellSize) noexcept {
+    return IntVec2((size.x + cellSize - 1) / cellSize, (size.y + cellSize - 1) / cellSize);
+}
+
 LensFlareBlurConstants MakeLensFlareBlurConstants(const PostLensSettings& lens, IntVec2 size,
                                                   const PostLensTexture& bokeh) noexcept {
     const float kernel = lens.lensFlareBokehSize * PercentToFraction * static_cast<float>(size.x);
     const double texels = static_cast<double>(math::Max(bokeh.size.x, bokeh.size.y)) /
                           math::Max(static_cast<double>(kernel), 1.0);
     LensFlareBlurConstants constants{};
-    constants.flareBlurSize = {size.x, size.y, 0, 0};
+    const int32 cellSize = LensFlareCellSize(kernel);
+    constants.flareBlurSize = {size.x, size.y, cellSize, LensFlareCellCount(size, cellSize).x};
     constants.flareBlurShape = {kernel, lens.lensFlareThreshold,
                                 QuadShare / math::Max(kernel * kernel, 1.0f),
                                 static_cast<float>(NearestMip(texels, bokeh.mips))};
