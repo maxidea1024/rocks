@@ -4,6 +4,9 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
+#include <Object/StructRefArray.h>
+#include <World/Actor.h>
 #include <World/Component.h>
 
 namespace rocks::world_fixture {
@@ -80,6 +83,35 @@ public:
     }
 
     ROCKS_PROPERTY(Edit, Category = "Child") int32 extra = 0;
+};
+
+// 내놓지 않은 struct 멤버의 편집 시험 struct다(Docs/Design/RocksStrata 29장 ST6d23): 행으로 보이는
+// 멤버 하나, 값 칸이 직접 고치는 멤버, 형식이 다른 멤버, 강한 참조(StructRefArray 원소가 되는 참조
+// struct).
+ROCKS_STRUCT()
+struct InspectorProbeHolder {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit) int32 weight = 1;
+    ROCKS_PROPERTY() InspectorProbeRange stored;
+    ROCKS_PROPERTY() int32 count = 0;
+    ROCKS_PROPERTY() ObjectRef<Actor> link;
+};
+
+// 위 struct를 쓰는 자리 셋이다: 필드, 배열 원소, 고칠 수 없는 필드.
+ROCKS_CLASS()
+class InspectorHolderComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit InspectorHolderComponent(Allocator& allocator) noexcept
+        : Component(allocator), holders(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Holder") InspectorProbeHolder holder;
+    ROCKS_PROPERTY(Edit, Category = "Holder") StructRefArray<InspectorProbeHolder> holders;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Holder") InspectorProbeHolder fixedHolder;
+    ROCKS_PROPERTY(Edit, Category = "Holder") int32 other = 0;
 };
 
 // 부모 필드를 숨기는 클래스다(EditorMetadata 2.12절 — 값 하나, struct 통째, FlattenStruct).

@@ -675,6 +675,94 @@ TEST(EditorLevelSession_AutosaveParticipant) {
     REQUIRE(autosave.Shutdown(true));
 }
 
+// 참조하던 에셋이 사라진 레벨도 자동 저장과 저장이 되고 본문의 id를 지킨다(Docs/Design/AssetSystem
+// 7.1절 33). 색인에는 Soft 의존이 남고, 대상이 돌아온 뒤 저장하면 Hard로 돌아온다.
+TEST(EditorLevelSession_SavesWithMissingAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorAssetSession& session = scene.base.session;
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(scene.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(session.Packages().Close(FixedId(PlainAssetId)));
+    auto dependency = [&]() noexcept {
+        const AssetIndexEntry* entry = scene.base.Entry(MainLevelPath);
+        if (entry != nullptr) {
+            for (const PackageDependencyEntry& item : entry->dependencies) {
+                if (item.asset == FixedId(PlainAssetId)) {
+                    return item.kind;
+                }
+            }
+        }
+
+        return static_cast<PackageDependencyKind>(0);
+    };
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    const ObjectHandle actor = scene.Spawn();
+    REQUIRE(!actor.IsNull() && scene.SetScore(actor, ParentScore));
+    REQUIRE(levels.GetWorld()->With<SaveActor>(actor, [](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(PlainAssetId), "").IsOk();
+    }));
+    REQUIRE(scene.SaveSettled());
+    CHECK(dependency() == PackageDependencyKind::Hard);
+    REQUIRE(levels.Close());
+    if (session.Packages().Find(FixedId(PlainAssetId)) != nullptr) {
+        REQUIRE(session.Packages().Close(FixedId(PlainAssetId)));
+    }
+
+    AssetOperationReport deleted(scene.allocator);
+    REQUIRE(session.Delete(PlainAssetPath, AssetDeleteMode::Force, deleted));
+
+    // 의존 목록의 칸이 비지만 본문의 id는 그대로다.
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(scene.Info(MainLevelId) != nullptr);
+    CHECK(!scene.Info(MainLevelId)->openUnresolved.IsEmpty());
+    CHECK(session.Packages().FirstUnresolved(*scene.Info(MainLevelId)) != nullptr);
+    auto keepsId = [&]() noexcept {
+        auto kept = levels.GetWorld()->With<SaveActor>(
+            scene.FindByScore(ParentScore),
+            [](SaveActor& value) noexcept { return value.asset.asset == FixedId(PlainAssetId); });
+        return kept && kept.Value();
+    };
+    CHECK(keepsId());
+
+    // 자동 저장이 건너뛰지 않는다.
+    editor::LoadingSavingSettings settings;
+    settings.intervalMinutes = LevelAutosaveMinutes;
+    editor::AutosaveService autosave(scene.allocator, session.Packages(),
+                                     platform::PhysicalFileSystem(), session.Layout(), settings);
+    const DateTime start = DateTime::TryFromUnixSeconds(LevelAutosaveStartUnixSeconds).Value();
+    REQUIRE(autosave.Start(start));
+    REQUIRE(levels.SetAutosave(&autosave));
+    REQUIRE(!scene.Spawn().IsNull());
+    auto ticked = autosave.Tick(
+        start + TimeSpan::FromTicks(LevelAutosaveMinutes * editor::AutosaveSecondsPerMinute *
+                                    TimeSpan::TicksPerSecond));
+    REQUIRE(ticked);
+    CHECK(ticked.Value().written == 1 && ticked.Value().failed == 0);
+    REQUIRE(levels.SetAutosave(nullptr));
+    REQUIRE(autosave.Shutdown(true));
+
+    auto saved = levels.Save();
+    REQUIRE(saved);
+    CHECK(saved.Value().missingReferences == 1);
+    CHECK(session.Packages().FirstUnresolved(*scene.Info(MainLevelId)) == nullptr);
+    CHECK(dependency() == PackageDependencyKind::Soft);
+
+    // 다시 열어도 id가 남고, 대상이 돌아온 뒤 저장하면 Hard다.
+    REQUIRE(levels.Close());
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(keepsId() && scene.Info(MainLevelId)->openUnresolved.IsEmpty());
+    REQUIRE(session.Undo(deleted));
+    REQUIRE(!scene.Spawn().IsNull());
+    auto restored = levels.Save();
+    REQUIRE(restored);
+    CHECK(restored.Value().missingReferences == 0);
+    CHECK(dependency() == PackageDependencyKind::Hard);
+}
+
 // CreateLevel: 빈 경로면 그 이름, 차 있으면 복제 이름 규칙의 다음 이름으로 새 레벨을 저장하고
 // 닫는다(Create 단계 — before = after). undo는 휴지통, redo는 되살림이다. 열린 dirty 레벨의 undo는
 // closer가 거부한다(Busy — 레벨은 열린 채). `/Game` 밖은 InvalidArgument다.
