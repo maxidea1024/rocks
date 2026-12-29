@@ -24,9 +24,13 @@
 #include <EnginePlume/DebugDrawPort.h>
 #include <EnginePlume/EnginePlumeModule.h>
 #include <EnginePlume/EnginePlumePorts.h>
+#include <EnginePlume/PlumeSkeletalMeshSourceMode.h>
 #include <EnginePlume/PlumeStaticMeshSourceMode.h>
+#include <EnginePlume/SkeletalMeshPort.generated.h>
+#include <EnginePlume/SkeletalMeshPort.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
 #include <EnginePlume/StaticMeshPort.h>
+#include <EnginePlume/Tests/EnginePlumeSkeletalMeshPackages.h>
 #include <EnginePlume/Tests/EnginePlumeStaticMeshPackages.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
 #include <Object/ObjectRegistry.h>
@@ -137,6 +141,24 @@ inline constexpr uint64 LoadMeshTwoQuads = 43;
 inline constexpr StringView LoadStaticMeshObjectName = "UserMesh";
 inline constexpr StringView LoadStaticMeshSecondObjectName = "UserMesh2";
 inline constexpr uint64 LoadMeshSourceContextHigh = 0x504c4c4d53524300ull;
+
+// PU8g4c SkeletalMesh 끝에서 끝 시험(09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.12절)의 패키지
+// id다(StaticMesh 메시 뒤 — 두 묶음을 함께 켜도 id 오름차순): User.SK(SkeletalMeshPort — 기본
+// 객체는 시스템 하위 객체)가 모드 Default·기본 메시 사각형 하나인 시스템, 같은 모양에 모드
+// AttachParent·기본 메시 없음인 시스템, 스켈레톤(뼈 둘 — skeletal_mesh_package_test), 그
+// 스켈레톤을 쓰는 스킨 메시 둘(사각형 하나·둘 — 정점 4·8, 모두 leg에 붙음).
+inline constexpr uint64 LoadSkeletalMeshLow = 44;
+inline constexpr uint64 LoadSkeletalMeshParentLow = 45;
+inline constexpr uint64 LoadSkeletonPackage = 46;
+inline constexpr uint64 LoadSkinnedOneQuad = 47;
+inline constexpr uint64 LoadSkinnedTwoQuads = 48;
+inline constexpr StringView LoadSkeletalMeshObjectName = "UserSkinned";
+inline constexpr uint64 LoadSkinnedSourceContextHigh = 0x504c4c534b4e4300ull;
+
+// 스킨 메시 id 아래 값의 사각형 수다(모르는 값은 0).
+inline constexpr uint32 LoadSkinnedQuads(uint64 low) noexcept {
+    return low == LoadSkinnedOneQuad ? 1u : low == LoadSkinnedTwoQuads ? 2u : 0u;
+}
 
 // 메시 id 아래 값의 사각형 수다(모르는 값은 0).
 inline constexpr uint32 LoadMeshQuads(uint64 low) noexcept {
@@ -408,6 +430,50 @@ inline Array<uint8> LoadCookedStaticMeshSystem(Allocator& allocator, uint64 low,
     return bytes;
 }
 
+// SkeletalMesh 시스템 패키지(id low) byte다(PU8g4c — 9.21.12절). User.SK 기본 객체는 시스템 하위
+// SkeletalMeshPort(모드 mode, defaultMeshLow가 0이 아니면 그 메시 — 쿠킹이 Hard 의존으로 적으므로
+// 의존 열기에 빈 메시 패키지를 둔다)다.
+inline Array<uint8> LoadCookedSkeletalMeshSystem(Allocator& allocator, uint64 low,
+                                                 PlumeSkeletalMeshSourceMode mode,
+                                                 uint64 defaultMeshLow) noexcept {
+    EnginePlumeCookScene scene;
+    Need(scene.ready, "skeletal mesh cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = low;
+    shape.callScript = false;
+    shape.userSkeletalMesh = true;
+    shape.spawnCount = LoadArraySpawnCount;
+    scene.Build(shape);
+    const ObjectHandle port =
+        scene.NewInner<SkeletalMeshPort>(scene.system, LoadSkeletalMeshObjectName);
+    SkeletalMeshPort& value = scene.At<SkeletalMeshPort>(port);
+    value.sourceMode = mode;
+    SystemCookOpener opener;
+    RootRef<Package> meshPackage;
+    if (defaultMeshLow != 0) {
+        const AssetId mesh = SystemCookId(defaultMeshLow);
+        Need(value.defaultMesh.TryAssign(mesh, StringView()).IsOk(), "default mesh was not set");
+        (void)scene.NewRepresentative(mesh, TypeIdOf<SkeletalMesh>(), meshPackage);
+        opener.Add(mesh, meshPackage.Handle());
+    }
+
+    scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& system) noexcept {
+        const ObjectHandle targets[1] = {port};
+        return scene.Objects()
+            .AssignReferences(scene.Access(), scene.system, system.userParameterObjects,
+                              Span<const ObjectHandle>(targets))
+            .IsOk();
+    });
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    Need(static_cast<bool>(scene.Cook(out, &opener)), "skeletal mesh system cook failed");
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
 // Float 배열 기본 객체 값(LoadArrayDefaults)이다.
 inline void FillFloatDefaults(FloatArrayPort& port) noexcept {
     for (const float value : LoadArrayDefaults) {
@@ -566,6 +632,10 @@ struct CookLoadRig {
             return false;
         }
 
+        if (skeletalMeshes && !AddSkeletalMeshFiles()) {
+            return false;
+        }
+
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
@@ -626,6 +696,35 @@ struct CookLoadRig {
         }
 
         return true;
+    }
+
+    // SkeletalMesh 시스템 둘, 스켈레톤, 스킨 메시 둘을 쓴다(skeletalMeshes — id 오름차순).
+    bool AddSkeletalMeshFiles() noexcept {
+        using namespace rocks::skeletal_mesh_package_test;
+        UniquePtr<ObjectRegistry> source = static_mesh_package_test::MakeMeshSourceRegistry(
+            allocator, types, names, ContextId{LoadSkinnedSourceContextHigh, 1});
+        const AssetId meshes[2] = {SystemCookId(LoadSkinnedOneQuad),
+                                   SystemCookId(LoadSkinnedTwoQuads)};
+        const uint32 quads[2] = {LoadSkinnedQuads(LoadSkinnedOneQuad),
+                                 LoadSkinnedQuads(LoadSkinnedTwoQuads)};
+        SkeletalPackageSet packages(allocator);
+        if (!source ||
+            !WriteSkeletalPackages(allocator, *source, names, SystemCookId(LoadSkeletonPackage),
+                                   Span<const AssetId>(meshes), Span<const uint32>(quads),
+                                   packages) ||
+            !AddFile(LoadSkeletalMeshLow,
+                     LoadCookedSkeletalMeshSystem(allocator, LoadSkeletalMeshLow,
+                                                  PlumeSkeletalMeshSourceMode::Default,
+                                                  LoadSkinnedOneQuad)) ||
+            !AddFile(LoadSkeletalMeshParentLow,
+                     LoadCookedSkeletalMeshSystem(allocator, LoadSkeletalMeshParentLow,
+                                                  PlumeSkeletalMeshSourceMode::AttachParent, 0)) ||
+            !AddFile(LoadSkeletonPackage, Move(packages.skeleton))) {
+            return false;
+        }
+
+        return AddFile(LoadSkinnedOneQuad, Move(packages.meshes[0])) &&
+               AddFile(LoadSkinnedTwoQuads, Move(packages.meshes[1]));
     }
 
     // World를 만들고 시작한다. 편집 World(kind Editor)는 BeginPlay하지 않는다(배열 포트 설정 거절
@@ -806,6 +905,9 @@ struct CookLoadRig {
     bool lineBatch = false;
     // StartAssets 전에 고른다: StaticMesh 시스템·메시 패키지를 쓰는가다(PU8g3b — 9.20.13절).
     bool staticMeshes = false;
+    // StartAssets 전에 고른다: SkeletalMesh 시스템·스켈레톤·스킨 메시 패키지를 쓰는가다(PU8g4c —
+    // 9.21.12절).
+    bool skeletalMeshes = false;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.

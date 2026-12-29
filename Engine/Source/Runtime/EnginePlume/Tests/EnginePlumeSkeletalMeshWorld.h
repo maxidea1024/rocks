@@ -68,6 +68,7 @@
 #include "../Private/SkeletalMeshPortInstanceData.h"
 #include "../Private/SkeletalMeshPortRuntime.h"
 #include "../Private/SkeletalMeshPortSettings.h"
+#include "EnginePlumeSkeletalMeshPackages.h"
 #include "EnginePlumeSkeletalMeshScene.h"
 #include "EnginePlumeStaticMeshPackages.h"
 #include "EnginePlumeTestSupport.h"
@@ -86,9 +87,8 @@ namespace rocks::engine_plume_skeletal_mesh_world_test {
 using namespace rocks::asset_test;
 using namespace rocks::engine_plume_test;
 using namespace rocks::engine_plume_skeletal_mesh_test;
+using namespace rocks::skeletal_mesh_package_test;
 using rocks::static_mesh_package_test::MakeMeshSourceRegistry;
-using skinned_lod_test_support::SkinnedLodLayout;
-using skinned_lod_test_support::SkinnedLodVertex;
 
 inline constexpr double SkinnedFrameSeconds = 1.0 / 60.0;
 inline constexpr float SkinnedFrameSecondsFloat = 1.0f / 60.0f;
@@ -125,41 +125,11 @@ inline constexpr StringView RegionGone = "Gone";
 inline constexpr int32 BodyLodCount = 2;
 inline constexpr uint32 BodyLod0Vertices = 8;
 inline constexpr uint32 BodyLod1Vertices = 4;
-inline constexpr uint32 SkinnedQuadCorners = 4;
-inline constexpr uint32 SkinnedQuadIndices = 6;
 // Body LOD 0 사각형 한 변(cm)이다(넓이 100·400).
 inline constexpr float BodyQuadSizes[] = {10.0f, 20.0f};
 
 inline AssetId SkinnedId(uint64 low) noexcept {
     return FixedId(low);
-}
-
-// 사각형 하나(z = 0 평면, 왼쪽 아래 left, 한 변 size, 모든 정점이 boneMap 번호 bone 하나에
-// 무게 255)를 vertices·indices 끝에 더한다.
-inline bool AppendSkinnedQuad(Array<SkinnedLodVertex>& vertices, Array<uint32>& indices, float left,
-                              float size, uint16 bone) noexcept {
-    constexpr uint32 Triangles[SkinnedQuadIndices] = {0, 2, 1, 0, 3, 2};
-    const uint32 first = static_cast<uint32>(vertices.Size());
-    const Vec3 corners[SkinnedQuadCorners] = {Vec3(left, 0.0f, 0.0f), Vec3(left + size, 0.0f, 0.0f),
-                                              Vec3(left + size, size, 0.0f),
-                                              Vec3(left, size, 0.0f)};
-    for (const Vec3& corner : corners) {
-        SkinnedLodVertex vertex;
-        vertex.base.position = corner;
-        vertex.bones[0] = bone;
-        vertex.weights[0] = 255;
-        if (!vertices.TryPushBack(vertex)) {
-            return false;
-        }
-    }
-
-    for (const uint32 index : Triangles) {
-        if (!indices.TryPushBack(first + index)) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // 원소 count개의 균등 alias 표(칸마다 자기 원소, 합 total)다.
@@ -315,50 +285,15 @@ struct SkeletalMeshWorldRig {
     bool AddRenderLod(SkeletalMesh& mesh, MemoryBulkSource& bulk,
                       Span<const SkinnedLodVertex> vertices, Span<const uint32> indices,
                       bool weighted, float total) noexcept {
-        auto lod = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
-        Array<uint8> bytes(allocator);
-        SkinnedLodLayout layout;
-        layout.boneMapSize = static_cast<usize>(SceneBoneCount - 1);
-        if (!lod || !skinned_lod_test_support::WriteSkinnedLod(*lod.Value(), bytes, vertices,
-                                                               indices, layout)) {
+        if (!AddSkinnedRenderLod(mesh, bulk, allocator, vertices, indices,
+                                 static_cast<usize>(SceneBoneCount - 1))) {
             return false;
         }
 
-        if (weighted &&
-            !FillUniformTable(lod.Value()->areaWeightedSampling, indices.Size() / 3, total)) {
-            return false;
-        }
-
-        auto stored = bulk.Add(Move(bytes));
-        if (!stored) {
-            return false;
-        }
-
-        lod.Value()->data = stored.Value();
-        return true;
-    }
-
-    // 메시 뼈 수 × 항등 inverse bind다.
-    bool AddInverseBinds(SkeletalMesh& mesh, MemoryBulkSource& bulk) noexcept {
-        constexpr float Identity[16] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-                                        0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-        Array<uint8> bytes(allocator);
-        const usize bones = mesh.bones.bones.Size();
-        if (!bytes.TryResize(bones * sizeof(Identity))) {
-            return false;
-        }
-
-        for (usize bone = 0; bone < bones; ++bone) {
-            memcpy(bytes.Data() + bone * sizeof(Identity), Identity, sizeof(Identity));
-        }
-
-        auto stored = bulk.Add(Move(bytes));
-        if (!stored) {
-            return false;
-        }
-
-        mesh.renderData.inverseBindMatrices = stored.Value();
-        return true;
+        return !weighted ||
+               FillUniformTable(
+                   mesh.renderData.lods[mesh.renderData.lods.Size() - 1].areaWeightedSampling,
+                   indices.Size() / 3, total);
     }
 
     // 영역 하나(원본·쿠킹 값)다. lod −1이면 쿠킹이 LOD를 찾지 못한 영역이다. weight가 0보다 크면
@@ -450,7 +385,7 @@ struct SkeletalMeshWorldRig {
         mesh.renderData.box =
             Box<double>(Vec3d(-100.0, -100.0, -100.0), Vec3d(100.0, 100.0, 100.0));
         mesh.renderData.sphereRadius = 200.0;
-        if (!FillBones(mesh.bones) || !AddInverseBinds(mesh, bulk)) {
+        if (!FillBones(mesh.bones) || !AddIdentityInverseBinds(mesh, bulk, allocator)) {
             return false;
         }
 
